@@ -72,3 +72,41 @@ TEST(Rp2xxxBringup, PadClearPerPart)
         EXPECT_EQ(pad_clear(c.func, c.release, OD), c.clr) << c.what;
     }
 }
+
+TEST(Rp2xxxBringup, GrantResetReleasesOnlyTheUartThatIsNotTheConsole)
+{
+    using kickos::rp2xxx::grant_reset;
+    using kickos::rp2xxx::UartResets;
+    // Each part's UART bases (platform/<part>/chip.yaml) and RESETS bits (regs/resets.h).
+    constexpr UartResets RP2040 = {0x40034000u, 0x40038000u, 1u << 22, 1u << 23};
+    constexpr UartResets RP2350 = {0x40070000u, 0x40078000u, 1u << 26, 1u << 27};
+    struct Case
+    {
+        UartResets part;
+        uintptr_t console;
+        uintptr_t base;
+        uint32_t bit;
+        char const* what;
+    };
+    Case const cases[] = {
+        {RP2040, RP2040.uart0_base, RP2040.uart1_base, RP2040.uart1_reset,
+         "RP2040, UART1 beside a UART0 console"},
+        {RP2040, RP2040.uart1_base, RP2040.uart0_base, RP2040.uart0_reset,
+         "RP2040, UART0 beside a UART1 console"},
+        {RP2040, RP2040.uart0_base, RP2040.uart0_base, 0u, "RP2040, the console UART0"},
+        {RP2040, RP2040.uart1_base, RP2040.uart1_base, 0u, "RP2040, the console UART1"},
+        {RP2040, RP2040.uart0_base, RP2040.uart1_base + 4u, 0u,
+         "RP2040, inside UART1, not its base"},
+        {RP2040, RP2040.uart0_base, 0x4003c000u, 0u, "RP2040, the block after UART1"},
+        {RP2350, RP2350.uart1_base, RP2350.uart0_base, RP2350.uart0_reset,
+         "RP2350, UART0 beside a UART1 console"},
+        {RP2350, RP2350.uart0_base, RP2350.uart1_base, RP2350.uart1_reset,
+         "RP2350, UART1 beside a UART0 console"},
+        {RP2350, RP2350.uart1_base, RP2350.uart1_base, 0u, "RP2350, the console UART1"},
+        {RP2350, RP2350.uart1_base, RP2040.uart0_base, 0u, "RP2350, the RP2040's UART0 base"},
+    };
+    for (Case const& c : cases)
+    {
+        EXPECT_EQ(grant_reset(c.part, c.console, c.base), c.bit) << c.what;
+    }
+}

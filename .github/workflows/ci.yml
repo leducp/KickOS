@@ -35,6 +35,7 @@ jobs:
       x86: ${{ steps.scope.outputs.x86 }}
       xtensa: ${{ steps.scope.outputs.xtensa }}
       rx: ${{ steps.scope.outputs.rx }}
+      version: ${{ steps.version.outputs.version }}
     steps:
       # Without the base's history git cannot diff the range, and every job runs.
       - uses: actions/checkout@v4
@@ -56,6 +57,12 @@ jobs:
             *) range=all ;;
           esac
           .github/scripts/ci-scope.sh "$range" | tee -a "$GITHUB_OUTPUT"
+      # The other jobs clone shallow, so the tags the build would read reach them from here.
+      - name: Read the version from the tags
+        id: version
+        run: |
+          version=$(cmake -D source="$PWD" -P cmake/kickos_version.cmake)
+          echo "version=$version" | tee -a "$GITHUB_OUTPUT"
 
   # The tree checks whose corpus holds a docs file. code-quality runs them on any other change.
   docs-tree:
@@ -184,10 +191,10 @@ jobs:
     if: needs.changes.outputs.tree == 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 20
+    env:
+      KICKOS_VERSION: ${{ needs.changes.outputs.version }}
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
       - uses: ./.github/actions/kconfiglib
       - uses: ./.github/actions/build-tools
         with:
@@ -209,10 +216,10 @@ jobs:
     if: needs.changes.outputs.host == 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 40
+    env:
+      KICKOS_VERSION: ${{ needs.changes.outputs.version }}
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
       - uses: ./.github/actions/kconfiglib
       - uses: ./.github/actions/build-tools
         with:
@@ -245,12 +252,11 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 40
     env:
+      KICKOS_VERSION: ${{ needs.changes.outputs.version }}
       CFLAGS: "-fsanitize=undefined -fno-sanitize-recover=all"
       CXXFLAGS: "-fsanitize=undefined -fno-sanitize-recover=all"
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
       - uses: ./.github/actions/kconfiglib
       - uses: ./.github/actions/build-tools
         with:
@@ -275,14 +281,13 @@ jobs:
                flat-qemu-m3, microbit]
     # Allow timeout headroom for loaded runners.
     env:
+      KICKOS_VERSION: ${{ needs.changes.outputs.version }}
       # Match the selftest timeout and provide a default for other scripts.
       QEMU_TIMEOUT: "180"
       # These images run until poll_image stops them.
       POLLED: "hello|fp_switch|mpu_fault|reclaimwit_park"
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
       - uses: ./.github/actions/kconfiglib
       - uses: ./.github/actions/build-tools
         with:
@@ -416,6 +421,8 @@ jobs:
         run: |
           cmake --preset microbit
           cmake --build --preset microbit
+          cmake --preset microbit -B build/microbit-debug -DCMAKE_BUILD_TYPE=Debug
+          cmake --build build/microbit-debug --target hello
           ctest --preset microbit -E "$POLLED" -LE tree --no-tests=error --output-on-failure
           # The Cortex-M0 has no FPU or MPU, so those tests are absent.
           tests/ci/ctest_named.sh 'hello|reclaimwit_park' \
@@ -437,12 +444,11 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 40
     env:
+      KICKOS_VERSION: ${{ needs.changes.outputs.version }}
       # Match the selftest timeout and provide a default for other scripts.
       QEMU_TIMEOUT: "180"
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
       - uses: ./.github/actions/kconfiglib
       - uses: ./.github/actions/build-tools
         with:
@@ -490,12 +496,11 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 40
     env:
+      KICKOS_VERSION: ${{ needs.changes.outputs.version }}
       # Match the selftest timeout and provide a default for other scripts.
       QEMU_TIMEOUT: "180"
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
       - uses: ./.github/actions/kconfiglib
       - uses: ./.github/actions/build-tools
         with:
@@ -545,10 +550,10 @@ jobs:
     if: needs.changes.outputs.arm64 == 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 40
+    env:
+      KICKOS_VERSION: ${{ needs.changes.outputs.version }}
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
       - uses: ./.github/actions/kconfiglib
       - uses: ./.github/actions/build-tools
         with:
@@ -573,11 +578,10 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 40
     env:
+      KICKOS_VERSION: ${{ needs.changes.outputs.version }}
       QEMU_TIMEOUT: "180"
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
       - uses: ./.github/actions/kconfiglib
       - uses: ./.github/actions/build-tools
         with:
@@ -613,12 +617,11 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 40
     env:
+      KICKOS_VERSION: ${{ needs.changes.outputs.version }}
       # Match the selftest timeout and provide a default for other scripts.
       QEMU_TIMEOUT: "180"
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
       - uses: ./.github/actions/kconfiglib
       - uses: ./.github/actions/build-tools
         with:
@@ -659,12 +662,11 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 40
     env:
+      KICKOS_VERSION: ${{ needs.changes.outputs.version }}
       # Match the selftest timeout and provide a default for other scripts.
       QEMU_TIMEOUT: "180"
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
       - uses: ./.github/actions/kconfiglib
       - uses: ./.github/actions/build-tools
         with:
@@ -741,12 +743,11 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 40
     env:
+      KICKOS_VERSION: ${{ needs.changes.outputs.version }}
       # Match the selftest timeout and provide a default for other scripts.
       QEMU_TIMEOUT: "180"
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
       - uses: ./.github/actions/kconfiglib
       - uses: ./.github/actions/build-tools
         with:
@@ -835,12 +836,11 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 40
     env:
+      KICKOS_VERSION: ${{ needs.changes.outputs.version }}
       # Match the selftest timeout and provide a default for other scripts.
       QEMU_TIMEOUT: "180"
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
       - uses: ./.github/actions/kconfiglib
       - uses: ./.github/actions/build-tools
         with:
@@ -874,12 +874,11 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 40
     env:
+      KICKOS_VERSION: ${{ needs.changes.outputs.version }}
       # Match the selftest timeout and provide a default for other scripts.
       QEMU_TIMEOUT: "180"
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
       - uses: ./.github/actions/kconfiglib
       - uses: ./.github/actions/build-tools
         with:
@@ -940,12 +939,11 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 40
     env:
+      KICKOS_VERSION: ${{ needs.changes.outputs.version }}
       # Match the selftest timeout and provide a default for other scripts.
       QEMU_TIMEOUT: "180"
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
       - uses: ./.github/actions/kconfiglib
       - uses: ./.github/actions/build-tools
         with:
@@ -1002,11 +1000,10 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 40
     env:
+      KICKOS_VERSION: ${{ needs.changes.outputs.version }}
       QEMU_TIMEOUT: "180"
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
       - uses: ./.github/actions/kconfiglib
       - uses: ./.github/actions/build-tools
         with:
@@ -1047,11 +1044,10 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     env:
+      KICKOS_VERSION: ${{ needs.changes.outputs.version }}
       QEMU_TIMEOUT: "180"
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
       - uses: ./.github/actions/kconfiglib
       - uses: ./.github/actions/build-tools
         with:
@@ -1080,10 +1076,10 @@ jobs:
     if: needs.changes.outputs.xtensa == 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 40
+    env:
+      KICKOS_VERSION: ${{ needs.changes.outputs.version }}
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
       - uses: ./.github/actions/kconfiglib
       - uses: ./.github/actions/build-tools
         with:
@@ -1128,10 +1124,10 @@ jobs:
       fail-fast: false
       matrix:
         preset: [rx72m, rx72m-flat]
+    env:
+      KICKOS_VERSION: ${{ needs.changes.outputs.version }}
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
       - uses: ./.github/actions/kconfiglib
       - uses: ./.github/actions/build-tools
         with:
@@ -1167,10 +1163,10 @@ jobs:
         include:
           - preset: qemu-telem
             emulator: qemu-system-arm
+    env:
+      KICKOS_VERSION: ${{ needs.changes.outputs.version }}
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
       - uses: ./.github/actions/kconfiglib
       - uses: ./.github/actions/build-tools
         with:
@@ -1228,10 +1224,10 @@ jobs:
       matrix:
         preset: [frdmk64f, f411disco, blackpill, pizero2350, teensy41,
                  xmc4800-relax, picopi]
+    env:
+      KICKOS_VERSION: ${{ needs.changes.outputs.version }}
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
       - uses: ./.github/actions/kconfiglib
       - uses: ./.github/actions/build-tools
         with:
@@ -1272,10 +1268,10 @@ jobs:
     if: needs.changes.outputs.arm == 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 40
+    env:
+      KICKOS_VERSION: ${{ needs.changes.outputs.version }}
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
       - uses: ./.github/actions/kconfiglib
       - uses: ./.github/actions/build-tools
         with:

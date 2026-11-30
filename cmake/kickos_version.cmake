@@ -3,10 +3,42 @@
 
 # kickos_version(<source dir> <version var> <package version var> <inputs var>)
 #
-# The version is the highest valid tag v<major>.<minor>.<patch>[suffix] merged into HEAD, `unknown`
-# (package 0.0.0) where there is no git of the source dir's own or no such tag. The inputs are the
-# files whose change can move that answer: the loose tags, the packed refs, HEAD and its branch.
+# The version is the KICKOS_VERSION environment variable where it is set, else the highest valid tag
+# v<major>.<minor>.<patch>[suffix] merged into HEAD, `unknown` (package 0.0.0) where there is no git
+# of the source dir's own or no such tag. The inputs are the files whose change can move the tag
+# answer: the loose tags, the packed refs, HEAD and its branch.
+#
+# `cmake -D source=<dir> -P kickos_version.cmake` prints the version.
+set(_KICKOS_VERSION_RE "(([0-9]+)[.]([0-9]+)[.]([0-9]+)[-+.A-Za-z0-9]*)$")
+
 function(kickos_version source version_var package_var inputs_var)
+  set(version "unknown")
+  set(package "0.0.0")
+  set(inputs "")
+  set(given "$ENV{KICKOS_VERSION}")
+  if(given STREQUAL "")
+    kickos_version_from_git("${source}" version package inputs)
+  elseif(given MATCHES "^${_KICKOS_VERSION_RE}")
+    set(version "${CMAKE_MATCH_1}")
+    set(package "${CMAKE_MATCH_2}.${CMAKE_MATCH_3}.${CMAKE_MATCH_4}")
+  elseif(NOT given STREQUAL "unknown")
+    message(FATAL_ERROR "KICKOS_VERSION=${given} is neither <major>.<minor>.<patch>[suffix] nor "
+                        "unknown")
+  endif()
+  file(STRINGS "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../user/include/kickos/sys/banner_identity.h"
+       max REGEX "BANNER_IDENTITY_VERSION_MAX = [0-9]+")
+  string(REGEX REPLACE ".*= ([0-9]+).*" "\\1" max "${max}")
+  string(LENGTH "${version}" len)
+  if(len GREATER max)
+    message(FATAL_ERROR "version ${version} is ${len} characters, past the banner's "
+                        "${max}-character BANNER_IDENTITY_VERSION_MAX")
+  endif()
+  set(${version_var} "${version}" PARENT_SCOPE)
+  set(${package_var} "${package}" PARENT_SCOPE)
+  set(${inputs_var} "${inputs}" PARENT_SCOPE)
+endfunction()
+
+function(kickos_version_from_git source version_var package_var inputs_var)
   set(version "unknown")
   set(package "0.0.0")
   set(inputs "")
@@ -32,7 +64,7 @@ function(kickos_version source version_var package_var inputs_var)
       string(REGEX REPLACE "[^\n]*;[^\n]*" "" tags "${tags}")
       string(REPLACE "\n" ";" tags "${tags}")
       foreach(tag IN LISTS tags)
-        if(tag MATCHES "^v(([0-9]+)[.]([0-9]+)[.]([0-9]+)[-+.A-Za-z0-9]*)$")
+        if(tag MATCHES "^v${_KICKOS_VERSION_RE}")
           set(version "${CMAKE_MATCH_1}")
           set(package "${CMAKE_MATCH_2}.${CMAKE_MATCH_3}.${CMAKE_MATCH_4}")
           break()
@@ -62,15 +94,12 @@ function(kickos_version source version_var package_var inputs_var)
       endforeach()
     endif()
   endif()
-  file(STRINGS "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../user/include/kickos/sys/banner_identity.h"
-       max REGEX "BANNER_IDENTITY_VERSION_MAX = [0-9]+")
-  string(REGEX REPLACE ".*= ([0-9]+).*" "\\1" max "${max}")
-  string(LENGTH "${version}" len)
-  if(len GREATER max)
-    message(FATAL_ERROR "version ${version} is ${len} characters, past the banner's "
-                        "${max}-character BANNER_IDENTITY_VERSION_MAX")
-  endif()
   set(${version_var} "${version}" PARENT_SCOPE)
   set(${package_var} "${package}" PARENT_SCOPE)
   set(${inputs_var} "${inputs}" PARENT_SCOPE)
 endfunction()
+
+if(CMAKE_SCRIPT_MODE_FILE STREQUAL CMAKE_CURRENT_LIST_FILE)
+  kickos_version("${source}" version package inputs)
+  execute_process(COMMAND "${CMAKE_COMMAND}" -E echo "${version}")
+endif()

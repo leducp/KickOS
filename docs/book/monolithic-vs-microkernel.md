@@ -322,9 +322,9 @@ which is a small step toward a hybrid: the kernel owns one more device, and no
 driver task runs for it.
 
 `printf` does not need to know which owner is active. KickOS's `_write`, which the
-C library calls, sends the bytes as a message on slot 0 of the thread's table, and
-falls back to the kernel console only when no driver serves it. The application is
-the same either way.
+C library calls, sends the bytes as a message on slot 0 of the thread's table. A thread
+whose slot 0 is empty writes through the kernel console until a driver is published,
+and the publish seats it on the driver. The application is the same either way.
 
 **Privileged threads.** Only one thread runs privileged: `idle`, the thread that
 runs when nothing else is ready, one per core. Every other thread runs unprivileged, including the first program the kernel

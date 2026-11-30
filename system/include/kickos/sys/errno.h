@@ -39,10 +39,10 @@ enum kos_errno
     KOS_EOVERFLOW = 75,  // a count would exceed its field: a refcount or semaphore at its maximum
     KOS_ENOTSUP = 95,    // valid request unsupported by the device, e.g. frame format or rate
     KOS_ETIMEDOUT = 110, // deadline expired before completion; effects depend on the operation
-    KOS_ECONNREFUSED = 111, // endpoint has no receiver
+    KOS_ECONNREFUSED = 111, // endpoint has no receiver and no holder able to seat one
     KOS_EALREADY = 114,  // requested state already present, e.g. an IRQ notification is pending
     KOS_ECANCELED = 125, // wait cancelled; the thread is expected to exit
-    KOS_EOWNERDEAD = 130 // mutex acquired after owner death; protected state may be inconsistent
+    KOS_EOWNERDEAD = 130 // a mutex acquired after owner death, or a status the dead init left torn
 };
 
 #endif

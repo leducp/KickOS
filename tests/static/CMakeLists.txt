@@ -158,6 +158,8 @@ _add_test(NAME trap_redzone_walk
           COMMAND python3 -B "${CMAKE_CURRENT_SOURCE_DIR}/test_trap_redzone.py")
 _add_test(NAME image_link_exports
           COMMAND python3 -B "${CMAKE_CURRENT_SOURCE_DIR}/test_image_link.py")
+_add_test(NAME cap_cdc_uncook
+          COMMAND python3 -B "${CMAKE_CURRENT_SOURCE_DIR}/test_cap_cdc.py")
 _add_test(NAME app_stack_control
           COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/check_app_stack.sh" "${CMAKE_CXX_COMPILER}"
           WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")

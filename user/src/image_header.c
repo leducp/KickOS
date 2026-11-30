@@ -17,6 +17,7 @@
 
 #include <kickos/sys/image.h>
 #include <kickos/sys/init.h>
+#include <kickos/sys/user_cas.h>
 
 #include <stddef.h>
 #include <stdint.h>
@@ -108,7 +109,6 @@ extern struct kickos_image_decls const kickos_image_decls;
 /* The arches with no atomic: a switch rewinds a thread interrupted inside this window. */
 #if defined(__ARM_ARCH_6M__) or defined(__RX__)
 #define KOS_IMAGE_CAS 1
-void kickos_user_cas(void);
 void kickos_user_cas_store(void);
 #endif
 

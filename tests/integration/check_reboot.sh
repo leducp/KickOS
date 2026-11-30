@@ -208,19 +208,20 @@ if ! judging_capture; then
 fi
 
 # Per boot: A, C and D for the announcement, the countdown and the decline in arrival order, and
-# the banner's build, app and commit rows.
+# the banner's build, app and commit rows. A reset can cut a boot inside a row, so in every boot but
+# the last an identity row counts only once a later banner row or the announcement follows it.
 verdict="$(printf '%s\n' "$lines" | KOS_A="$ANNOUNCE" KOS_C="$COUNTDOWN" KOS_D="$DECLINED" \
     KOS_T="$KOS_BANNER_TITLE_ERE" awk '
     function prefix(s) { return substr("ACD", 1, length(s)) == s }
     $0 ~ ENVIRON["KOS_T"] || /^K [0-9]/ { n++; seq[n] = ""; next }
     n == 0 { next }
-    index($0, ENVIRON["KOS_A"]) == 1 { seq[n] = seq[n] "A"; next }
+    index($0, ENVIRON["KOS_A"]) == 1 { seq[n] = seq[n] "A"; pending[n] = ""; next }
     index($0, ENVIRON["KOS_C"]) == 1 { seq[n] = seq[n] "C"; next }
     index($0, ENVIRON["KOS_D"]) == 1 { seq[n] = seq[n] "D"; next }
-    /^   (build|app|commit) / {
+    /^   [a-z]+ / {
+        pending[n] = ""
         k = $1
-        if (!((n, k) in row)) { row[n, k] = $0 }
-        if (!(k in ref)) { ref[k] = $0; refboot[k] = n }
+        if (k ~ /^(build|app|commit)$/ && !((n, k) in row)) { row[n, k] = $0; pending[n] = k }
     }
     END {
         for (i = 1; i <= n; i++) {
@@ -264,13 +265,20 @@ verdict="$(printf '%s\n' "$lines" | KOS_A="$ANNOUNCE" KOS_C="$COUNTDOWN" KOS_D="
             printf "second-boot|no boot that declined is followed by a boot of the image that reached main (%d boot(s))\n", n
             exit
         }
+        split("build app commit", ids, " ")
+        for (i = 1; i < n; i++) {
+            if (pending[i] != "") { delete row[i, pending[i]] }
+        }
         for (i = 1; i <= n; i++) {
             if (substr(seq[i], 1, 1) == "A" && !((i, "commit") in row)) {
                 printf "same-image|boot %d reached main with no commit row, so nothing says which image it is\n", i
                 exit
             }
-            for (k in ref) {
-                if ((i, k) in row && row[i, k] != ref[k]) {
+            for (j = 1; j <= 3; j++) {
+                k = ids[j]
+                if (!((i, k) in row)) { continue }
+                if (!(k in ref)) { ref[k] = row[i, k]; refboot[k] = i; continue }
+                if (row[i, k] != ref[k]) {
                     printf "same-image|boot %d is another image: [%s] where boot %d has [%s]\n", i, row[i, k], refboot[k], ref[k]
                     exit
                 }

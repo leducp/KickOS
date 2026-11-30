@@ -486,12 +486,9 @@ int arch_periph_enable(uintptr_t base)
         return -KOS_EINVAL;
     }
 
-    unlock_registers(true);
-    r32(reg) &= ~bit;
-    unlock_registers(false);
-    if ((r32(reg) & bit) != 0u)
+    if (not clocktree::module_start(reg, bit))
     {
-        return -KOS_EPERM; // the protect bracket did not take
+        return -KOS_EIO;
     }
     return 0;
 }

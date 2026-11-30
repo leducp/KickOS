@@ -30,10 +30,10 @@
     X(KOS_EOVERFLOW,  "a count is at its maximum and cannot take one more")                       \
     X(KOS_ENOTSUP,    "well formed, but this backend cannot express it")                          \
     X(KOS_ETIMEDOUT,  "the deadline passed and nothing happened")                                 \
-    X(KOS_ECONNREFUSED, "endpoint has no receiver")                                               \
+    X(KOS_ECONNREFUSED, "endpoint has no receiver and none can be seated")                        \
     X(KOS_EALREADY,   "already in that state, so the call changed nothing")                       \
     X(KOS_ECANCELED,  "this thread was cancelled and is expected to exit")                        \
-    X(KOS_EOWNERDEAD, "mutex ACQUIRED but the prior owner died holding it")
+    X(KOS_EOWNERDEAD, "mutex ACQUIRED but its owner died, or the init died writing the status")
 
 // Casting a value the enumeration cannot represent is what the guard below prevents; the
 // range is the smallest bit-field holding every enumerator, so this is the bound to test.

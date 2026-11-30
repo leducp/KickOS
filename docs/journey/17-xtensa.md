@@ -129,17 +129,19 @@ start `IRAM1`, 64 bytes apart:
 
 ### Stop 3: the chip comes up
 **Where:** `arch/xtensa/chip/esp32/chip_esp32.cc`, `arch_init`, `wdt_disable`,
-`clock_init_240mhz`, `timg_clock_init`, `uart0_irq_setup`; `arch/xtensa/lx6/arch_xtensa.cc`,
+`clock_init_240mhz`, `console_uart_init`, `timg_clock_init`, `uart_irq_setup`;
+`arch/xtensa/lx6/arch_xtensa.cc`,
 `kickos_lx6_init`, `atomctl_seat_or_refuse`
 
 The ROM leaves three watchdogs armed, and each would reset the chip within seconds, so
-`wdt_disable` comes first. Then the CPU clock goes to 240 MHz, and the TIMG0 timer that will be
-the clock (Stop 6) starts. `kickos_lx6_init` sets up the core: every CPU interrupt disabled
+`wdt_disable` comes first. Then the CPU clock goes to 240 MHz, the console UART is brought up
+where the ROM left it alone (`console_uart_init`), and the TIMG0 timer that will be the clock (Stop 6)
+starts. The console comes up this early so that a refusal in the next step can print. `kickos_lx6_init` sets up the core: every CPU interrupt disabled
 (`INTENABLE` = 0), the FPU enabled for every thread (`CPENABLE`, once per core), and `ATOMCTL`, a
 register that decides whether the atomic compare-and-swap instruction `s32c1i` really locks the bus
 or only works inside one core. KickOS's kernel lock is built on `s32c1i`, so the boot refuses to
-continue if `ATOMCTL` cannot be set to the bus-locking mode. Finally `uart0_irq_setup` routes the
-console UART's interrupt (Stop 5).
+continue if `ATOMCTL` cannot be set to the bus-locking mode. Finally `uart_irq_setup` routes every
+UART's interrupt (Stop 5).
 
 **Why, and the contract:** [Reference: porting, "The critical section"](../reference/porting.md)
 
@@ -185,13 +187,14 @@ four instructions above at `0x400a0340`.
 
 Each LX6 core has 32 CPU interrupts, and a register, `INTERRUPT`, that says which are pending.
 Peripherals are not wired to them directly. The ESP32's *interrupt matrix* lets software route
-any of its peripheral sources to any CPU interrupt of either core. KickOS routes the console UART
-(`uart0_irq_setup`) and records the binding with `kickos_lx6_bind_dev_int`. When a level-1
+any of its peripheral sources to any CPU interrupt of either core. KickOS routes each UART to a CPU
+interrupt of its own (`uart_irq_setup`) and records each binding with `kickos_lx6_bind_dev_int`,
+so every UART has its own logical line and a driver granted one waits on that UART's line alone. When a level-1
 interrupt arrives, `kickos_lx6_dispatch_l1` reads `INTERRUPT & INTENABLE`, and for each pending
 CPU interrupt calls the right service: the timer (CPU interrupt 6), the software-raised lines
 (7), or
-the chip's demultiplexer `kickos_lx6_dispatch_dev`, which reads the UART's own status register
-and raises the kernel's logical line.
+the chip's demultiplexer `kickos_lx6_dispatch_dev`, which maps the pending CPU interrupt to its
+UART and raises that UART's logical line.
 
 The kernel's lines are a software controller, as on x86_64 and partly on RX: a mask cell and a
 pending cell per line in memory. A device line additionally masks its CPU interrupt in

@@ -1,0 +1,67 @@
+# SPDX-License-Identifier: CECILL-C
+# Copyright (c) 2026 Philippe Leduc
+#
+# Recorded on esp32c6-wroom: the capture's own reset cuts the first boot inside its build row, which
+# runs on into the ROM's next line (the reset's one garbage byte dropped), then two boots that
+# decline the bootloader request.
+
+
+  ==============================================
+                  KickOS unknown
+  ==============================================
+   board   esp32c6-wroom
+   arch    rv32imac
+   cpu     rv32imac_zicsr_zifencei
+   mpu     enforce
+   sched   tickless
+   build   2026-11-27ESP-ROM:esp32c6-20220919
+Build:Sep 19 2022
+rst:0x1 (POWERON),boot:0xc (SPI_FAST_FLASH_BOOT)
+SPIWP:0xee
+mode:DIO, clock div:2
+load:0x40800000,len:0x12cb0
+entry 0x40800000
+
+  ==============================================
+                  KickOS unknown
+  ==============================================
+   board   esp32c6-wroom
+   arch    rv32imac
+   cpu     rv32imac_zicsr_zifencei
+   mpu     enforce
+   sched   tickless
+   build   2026-11-27 12:10:55 +0100
+   app     rebootdemo Nov 27 2026 11:24:27 +0100
+   commit  cf0f12f9d
+   heap    30 KiB available
+   kstack  1184 B x 5 = 5920 B
+
+[rebootdemo] KickOS reboot-to-bootloader demo
+[rebootdemo] handing the chip to its bootloader in 3s
+[rebootdemo] reboot declined: rc=-38
+ESP-ROM:esp32c6-20220919
+Build:Sep 19 2022
+rst:0x3 (LP_SW_HPSYS),boot:0xc (SPI_FAST_FLASH_BOOT)
+Saved PC:0x40800c92
+SPIWP:0xee
+mode:DIO, clock div:2
+load:0x40800000,len:0x12cb0
+entry 0x40800000
+
+  ==============================================
+                  KickOS unknown
+  ==============================================
+   board   esp32c6-wroom
+   arch    rv32imac
+   cpu     rv32imac_zicsr_zifencei
+   mpu     enforce
+   sched   tickless
+   build   2026-11-27 12:10:55 +0100
+   app     rebootdemo Nov 27 2026 11:24:27 +0100
+   commit  cf0f12f9d
+   heap    30 KiB available
+   kstack  1184 B x 5 = 5920 B
+
+[rebootdemo] KickOS reboot-to-bootloader demo
+[rebootdemo] handing the chip to its bootloader in 3s
+[rebootdemo] reboot declined: rc=-38

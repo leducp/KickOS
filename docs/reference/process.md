@@ -39,6 +39,9 @@ carry a rule, they are quoted with their date.
   `../../tests/lib/gate.sh`, which holds the planted controls and the corpus walk once, so a gate
   carries only its rule and its planted file. The rules a gate holds over the source are marked
   **gated** in `style.md`.
+  - The corpus is `git ls-files`, so an untracked file is not read: `git add` before gating.
+  - An empty corpus, or a failed `git ls-files`, stops the gate with `FAIL:` rather than letting it
+    pass.
 - **A gate's replacement is proven once and keeps no test of its own** (maintainer, 2026-10-07).
   The commit that deletes a gate plants that gate's defect, shows the build refusing it with the
   error text, and reverts.
@@ -53,6 +56,9 @@ carry a rule, they are quoted with their date.
   list holds only the commands that job runs, or one job prepares the environment once and every
   other job restores it. Otherwise the install cost and the concurrent apt traffic grow with every
   job added, and a job sticks in its install against a throttled mirror.
+- **CI reads the version once**, in the `changes` job, whose checkout carries the full history
+  (`fetch-depth: 0`). Every job that configures a build gets it as `KICKOS_VERSION`, since those
+  jobs clone shallow and see no tag. The rule itself is `../../README.md`, *Version*.
 - What CI builds and runs per ISA is in `boards.md`, *CI coverage & cross toolchains*.
 
 ## The bench

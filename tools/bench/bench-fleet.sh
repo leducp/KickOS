@@ -210,8 +210,10 @@ bench_one() {
   env "${VARS[@]}" "$BENCH" "$board" ${sn:+"$sn"} > "$out" 2>&1 < /dev/null
   rc=$?
   if [ $rc -ne 0 ]; then
-    record "$label" "FAILED rc=$rc: $(grep -m1 -E 'REFUSING|FAIL' "$out" || echo 'see log below')"
-    grep -E 'REFUSING|FAIL|Error|error:' "$out" | head -5 | sed 's/^/    /'
+    # -a: a judge's line can quote a capture's raw bytes, and grep reads those as a binary file.
+    record "$label" "FAILED rc=$rc: $(grep -a -m1 -E '^(REFUSING|FAIL):' "$out" \
+      || grep -a -m1 -E 'REFUSING|FAIL' "$out" || echo 'see log below')"
+    grep -a -E 'REFUSING|FAIL|Error|error:' "$out" | head -5 | sed 's/^/    /'
     rm -f "$out"
     return 1
   fi

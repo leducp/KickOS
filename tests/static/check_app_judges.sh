@@ -224,7 +224,7 @@ tests/integration/check_rxirq.sh|rxirq.capture||pass|order|[rxirq] cycle 5:|[rxi
 tests/integration/check_rxirq.sh|rxirq.capture||pass|drop|[rxirq] PASS|
 tests/integration/check_rxirq.sh|rxirq.capture||error|after|[rxirq] cycle 5:|[rxirq] FAIL
 tests/integration/check_rxirq.sh|rxirq.capture||panic|after|[rxirq] cycle 2:|KERNEL PANIC: planted
-tests/integration/check_c6blink.sh|c6blink.capture||holder|swap|holder rc -38 (want -38)|holder rc -1 (want -38)
+tests/integration/check_c6blink.sh|c6blink.capture||holder|swap|holder rc -22 (want -22)|holder rc -1 (want -22)
 tests/integration/check_c6blink.sh|c6blink.capture||blink-start|drop|blinking GPIO10|
 tests/integration/check_c6blink.sh|c6blink.capture||blink|drop|PASS (pad tracked|
 tests/integration/check_c6blink.sh|c6blink.capture||error|swap|[c6blink] blink 4 pad=1/1|[c6blink] FAIL blink 4 pad=1/0
@@ -1106,6 +1106,7 @@ tests/integration/check_reboot.sh;reset|rebootdemo-reset.capture||same-image|dro
 tests/integration/check_reboot.sh;reset|rebootdemo-reset.capture||no-banner|drop|KickOS 0.||drop|KickOS unknown|
 tests/integration/check_reboot.sh;reset|rebootdemo-reset-truncated.capture||same-image|last-swap|2026-11-05 13:24:|2026-11-04 13:24:44 +0100
 tests/integration/check_reboot.sh;reset|rebootdemo-reset-cutline-truncated.capture||same-image|last-swap|commit  70a1a9b4|commit  70a1a9b5
+tests/integration/check_reboot.sh;reset|rebootdemo-reset-cutbanner.capture||same-image|last-swap|commit  cf0f12f9d|commit  cf0f12f9e
 tests/integration/check_reboot.sh;bootloader|rebootdemo-bootloader.capture|KICKOS_BOARD:STRING=picopi|announce|drop|[rebootdemo] KickOS reboot-to-bootloader demo|
 tests/integration/check_reboot.sh;bootloader|rebootdemo-bootloader.capture|KICKOS_BOARD:STRING=picopi|countdown|drop|[rebootdemo] handing the chip to its bootloader in 3s|
 tests/integration/check_reboot.sh;bootloader|rebootdemo-bootloader.capture|KICKOS_BOARD:STRING=picopi|order|order|[rebootdemo] KickOS reboot-to-bootloader demo|[rebootdemo] handing the chip to its bootloader in 3s

@@ -335,7 +335,6 @@ lines publish `argc`/`argv` for the init (into app-side storage, because the ini
 unprivileged), then print the banner, then build the kernel's objects:
 
 ```c++
-        kdiag_led_init();
         kbanner();
         sched::init();
         domain_init();
@@ -1139,19 +1138,12 @@ extern "C" void kickos_program_entry(void* args)
 `kickos_task_enter` runs the image's startup, records which declaration the task is (the one
 `kos_self` answers) and returns the task's record from the table. `kickos_program_run` calls
 the record's program entry, the application's `main`, with the argument vector the create
-passed, or the system's where it passed none:
+passed. An empty vector stays empty, so `main` then sees `argc == 0`.
 
 ```c++
 extern "C" void kickos_program_run(kos_table_task const* t, kos_task_args* a)
 {
-    int argc = static_cast<int>(a->argc);
-    char** argv = a->argv;
-    if (argc == 0)
-    {
-        argc = kickos_init_args.argc;
-        argv = kickos_init_args.argv;
-    }
-    exit(t->entry.program(argc, argv));
+    exit(t->entry.program(static_cast<int>(a->argc), a->argv));
 }
 ```
 
