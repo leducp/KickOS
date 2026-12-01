@@ -14,7 +14,10 @@
 #error "KICKOS_AMP_CONSOLES gives the ESP32-C6 LP node a UART, and it drives none: name it none"
 #endif
 
+#include <kickos/arch/clk_q32.h>
 #include <kickos/sys/atomic.h>
+
+#include "lp_rtc_arm.h"
 
 #include <stdint.h>
 
@@ -29,12 +32,23 @@ extern "C"
 namespace
 {
     constexpr uintptr_t RTC = 0x600B0C00u;
+    // Fixed for the node's life: HP publishes the rate once, before it wakes the node.
+    uint64_t g_rtc_ns_q32 = 0;
+    uint64_t g_rtc_ticks_q64 = 0;
+
+    struct Rtc
+    {
+        arch_irq_state_t mask() { return arch_irq_save(); }
+        void unmask(arch_irq_state_t state) { arch_irq_restore(state); }
+        void latch() { r32(RTC + 0x10u) |= 1u << 28; }
+        uint32_t low() { return r32(RTC + 0x14u); }
+        uint32_t high() { return r32(RTC + 0x18u); }
+    };
+
     uint64_t rtc_ticks()
     {
-        r32(RTC + 0x10u) |= 1u << 28; // latch the current 48-bit slow-clock count
-        uint32_t const lo = r32(RTC + 0x14u);
-        uint32_t const hi = r32(RTC + 0x18u) & 0xFFFFu;
-        return (static_cast<uint64_t>(hi) << 32) | lo;
+        Rtc rtc;
+        return kickos::esp32c6::lp_rtc::count(rtc);
     }
 }
 
@@ -49,26 +63,27 @@ void arch_init(void)
     r32(RTC + 0x0Cu) = 0;
     r32(RTC + 0x44u) = 1u << 31;
     r32(RTC + 0x40u) |= 1u << 31;
+    uint32_t const hz = kickos_c6_amp_rtc_hz;
+    g_rtc_ns_q32 = kickos::arch_clk_recip_q32(hz);
+    g_rtc_ticks_q64 = kickos::esp32c6::lp_rtc::ticks_per_ns_q64(hz);
     kickos_rv32_init();
 }
 
 uint64_t arch_clock_now(void)
 {
-    uint32_t const hz = kickos_c6_amp_rtc_hz;
-    uint64_t const ticks = rtc_ticks();
-    return (ticks / hz) * 1000000000ull + ((ticks % hz) * 1000000000ull) / hz;
+    return kickos::arch_clk_mul_q32(rtc_ticks(), g_rtc_ns_q32);
 }
 
 void arch_timer_arm(uint64_t deadline_ns)
 {
-    uint32_t const hz = kickos_c6_amp_rtc_hz;
-    // Splitting at a second keeps the product in range for the RTC's 48-bit lifetime and
-    // the divisor constant: no variable 64-bit divide in the masked arm path.
-    uint64_t const ticks = (deadline_ns / 1000000000ull) * hz
-                           + ((deadline_ns % 1000000000ull) * hz) / 1000000000ull;
-    r32(RTC + 0x0Cu) = 0;
-    r32(RTC + 0x08u) = static_cast<uint32_t>(ticks);
-    r32(RTC + 0x0Cu) = (1u << 31) | static_cast<uint32_t>((ticks >> 32) & 0xFFFFu);
+    (void)kickos::esp32c6::lp_rtc::arm(
+        kickos::esp32c6::lp_rtc::ticks_of(deadline_ns, g_rtc_ticks_q64),
+        [](uint64_t target) {
+            r32(RTC + 0x0Cu) = 0;
+            r32(RTC + 0x08u) = static_cast<uint32_t>(target);
+            r32(RTC + 0x0Cu) = (1u << 31) | static_cast<uint32_t>((target >> 32) & 0xFFFFu);
+        },
+        rtc_ticks);
 }
 
 void arch_timer_disarm(void)

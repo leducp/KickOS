@@ -682,7 +682,8 @@ namespace selftest
 #endif
 
     // One node's write through its mapping of the share, read back through this node's: the
-    // echo peer marks its line before it first receives, so a peer that answered has.
+    // echo peer marks its line before it first receives, so a peer that answered has. A RISC-V
+    // peer whose syscall wrote on its own stack marks it 0x5344xxxx instead (main_echo.c).
     void t_amp_share_crossing()
     {
         uint32_t far_node = 0;

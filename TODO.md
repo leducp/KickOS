@@ -164,6 +164,10 @@ milestone does not close while any of them still composes a system.
           - **C6 alias:** C6 `userbench` on `base` with sixteen aliases, its miss at least four times
             its hit (M10.8.5).
           - **c6blink rerun:** its holder's `periph_enable` answered -22 (M10.8.11).
+          - **C6 LP syscall stack (M10.8.12):** the amp2 selftest's `amp_share_crossing` reading
+            node 1's word as 0x53480001, its echo's sleep leaving the band below the sp it parked
+            untouched; and a run with the LP arm of `.Ltrap_from_m_ctx` (switch.S) removed reading
+            0x53440001.
         - **blackpill:** the console capture and handover (`f4uartirq`).
         - **An i.MX 8M Plus EVK:**
           - **The SError witness:** a selftest driver's 16-bit store into its ENET window ending its

@@ -22,6 +22,13 @@ reserved_pins:
   GPIO15: strapping
   GPIO12: usb_jtag
   GPIO13: usb_jtag
+  GPIO24: flash
+  GPIO25: flash
+  GPIO26: flash
+  GPIO27: flash
+  GPIO28: flash
+  GPIO29: flash
+  GPIO30: flash
 
 # The module's SPI flash, which the ROM boots from and the cache maps task text out of.
 flash: { size: 0x400000, ref: "ESP32-C6-WROOM-1 datasheet v0.1, 1.2 Description, Table 1" }

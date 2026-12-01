@@ -51,6 +51,7 @@
 #include "regs/intmtx.h"
 #include "regs/intpri.h"
 #include "regs/plic.h"
+#include "regs/pmu.h"
 #include "led_rmt.h"
 #include "rmt_clock.h"
 #include "regs/pcr.h"
@@ -887,7 +888,7 @@ void arch_init(void)
 #if KICKOS_AMP_OWN_IMAGE
     // LP_TRIGGER_HP sets PMU_SW_INT. Route that level to an HP CPU vector
     // separate from the UART and software-inject vectors.
-    r32(0x600B0164u) |= 1u << 29;
+    r32(reg::pmu::HP_INT_ENA) |= reg::pmu::HP_SW_INT;
     r32(reg::intmtx::PMU_MAP) = KICKOS_RV_AMP_DOORBELL_CPU_INT;
     r32(reg::plic::MXINT_PRI_BASE + 4u * KICKOS_RV_AMP_DOORBELL_CPU_INT) = DOORBELL_PRIO;
     r32(reg::plic::MXINT_TYPE) &= ~(1u << KICKOS_RV_AMP_DOORBELL_CPU_INT);
@@ -1021,11 +1022,12 @@ void arch_amp_release_peers(void)
         c6_refuse("KickOS: ESP32-C6 partition gate: the LP CPU's security mode does not hold\n");
     }
     r32(0x600B1048u) = (r32(0x600B1048u) & ~(1u << 31)) | (1u << 30);
-    r32(0x600B0174u) |= 1u << 31;
-    r32(0x600B017Cu) |= 3u << 30;
-    r32(0x600B0180u) |= 1u;
+    namespace pmu = reg::pmu;
+    r32(pmu::LP_INT_ENA) |= pmu::LP_HP_SW_TRIGGER_INT;
+    r32(pmu::LP_CPU_PWR0) |= pmu::LP_CPU_SLP_BYPASS_INTR_EN | pmu::LP_CPU_SLP_RESET_EN;
+    r32(pmu::LP_CPU_PWR1) |= pmu::LP_CPU_WAKE_HP_TRIGGER;
     __asm volatile("fence iorw, iorw" ::: "memory");
-    r32(0x600B0184u) = 1u << 31;
+    r32(pmu::HP_LP_CPU_COMM) = pmu::HP_TRIGGER_LP;
 }
 #endif
 

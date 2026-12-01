@@ -171,3 +171,11 @@ pins:
   GPIO15: { gpio: gpio.15 }
   GPIO16: { f0: uart0.tx, gpio: gpio.16 }
   GPIO17: { f0: uart0.rx, gpio: gpio.17 }
+  # The SPI flash pads: SPICS0, SPIQ, SPIWP, VDD_SPI, SPIHD, SPICLK, SPID (Table 7.12-1, p.262).
+  GPIO24: { gpio: gpio.24 }
+  GPIO25: { gpio: gpio.25 }
+  GPIO26: { gpio: gpio.26 }
+  GPIO27: { gpio: gpio.27 }
+  GPIO28: { gpio: gpio.28 }
+  GPIO29: { gpio: gpio.29 }
+  GPIO30: { gpio: gpio.30 }

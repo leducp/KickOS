@@ -800,7 +800,8 @@ class Generated(unittest.TestCase):
                       "PIN(0, 8) PIN(0, 9) PIN(0, 10) PIN(0, 11) /*", esp32)
         self.assertIn("#define KICKOS_BOARD_KERNEL_PINS(PIN) PIN(1, 2) PIN(1, 3) /*", teensy)
         self.assertIn("#define KICKOS_BOARD_KERNEL_PINS(PIN) PIN(0, 16) PIN(0, 17) PIN(0, 9) PIN(0, 15) "
-                      "PIN(0, 12) PIN(0, 13) /*", c6)
+                      "PIN(0, 12) PIN(0, 13) PIN(0, 24) PIN(0, 25) PIN(0, 26) PIN(0, 27) PIN(0, 28) PIN(0, 29) "
+                      "PIN(0, 30) /*", c6)
         self.assertIn("#define KICKOS_BOARD_KERNEL_PINS(PIN) PIN(0, 89) PIN(0, 88) /*", pins("rx72m", "rx72m", "rxv3"))
         # Every pin the chip file names with a `gpio` function, the board's or not.
         self.assertIn("#define KICKOS_CHIP_PINS(PIN) PIN(1, 0) PIN(1, 1) PIN(1, 2) PIN(1, 3) PIN(1, 4) PIN(1, 5) "

@@ -3,7 +3,8 @@
  *
  * The geometry trap_entry (switch.S) requires of the stacks it builds frames on: the
  * interrupted thread's own KERNEL stack for a U-mode entry and for the two M-mode causes that
- * keep the interrupted sp, and the per-hart trap stack for every other M-mode trap.
+ * keep the interrupted sp (on the M-only LP node, for those two causes interrupting a thread on
+ * its own stack too), and the per-hart trap stack for every other M-mode trap.
  *
  * NO TRAP FIGURE HERE RESERVES AN UNPRIVILEGED THREAD'S STACK: a U-mode entry builds its frame
  * on ctx.kernel_sp and only remembers and bounds the sp the thread chose, because mret resumes
