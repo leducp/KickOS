@@ -47,7 +47,7 @@ namespace
         }
         if (static_cast<size_t>(rc) < sizeof(struct kos_bus_rsp))
         {
-            return -KOS_EINVAL; // reply too short to carry a status header
+            return -KOS_EIO; // reply too short to carry a status header
         }
         struct kos_bus_rsp rsp;
         mem_copy(&rsp, buf, sizeof(rsp));
@@ -115,7 +115,7 @@ int32_t kos_spi_device_open(struct kos_spi_device* d, struct kos_spi_bus* b,
     }
     if (static_cast<size_t>(got) < sizeof(uint32_t))
     {
-        return -KOS_EINVAL; // a CONFIG reply without an achieved rate is not an answer
+        return -KOS_EIO; // a CONFIG reply without an achieved rate is not an answer
     }
     uint32_t hz = 0u;
     mem_copy(&hz, buf + off, sizeof(hz));
@@ -174,7 +174,7 @@ int32_t kos_spi_transfer(struct kos_spi_device* d, struct kos_bus_seg const* seg
     {
         // Full duplex: a transfer that clocked returns exactly as many bytes as it sent, so
         // anything else is a truncated transaction the caller cannot resume.
-        return -KOS_EINVAL;
+        return -KOS_EIO;
     }
     mem_copy(buf, msg + off, len);
     return static_cast<int32_t>(len);

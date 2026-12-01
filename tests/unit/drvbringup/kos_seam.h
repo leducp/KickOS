@@ -35,6 +35,8 @@ struct kos_seam_control
     // A park on a word: the producer publishes it and wakes the parked thread, or nothing comes and
     // the park lasts until its deadline.
     bool publish_on_park;
+    // What kos_word_wait answers without parking, as for a word in uncached memory; 0 = it parks.
+    int park_refused;
 };
 
 extern struct kos_seam_control g_seam;

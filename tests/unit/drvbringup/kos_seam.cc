@@ -25,6 +25,8 @@ namespace
     uint32_t g_spawns;
     void* g_spawn_args[8];
     int64_t g_now_ns;
+    bool g_park_refused_once;
+    int64_t g_park_refused_at;
 
     // snprintf returns the length it WOULD have written, so advancing a cursor by it walks
     // past the buffer on the first truncation and makes the next `cap - len` underflow.
@@ -83,6 +85,8 @@ void kos_seam_reset()
     g_spawns = 0;
     memset(g_spawn_args, 0, sizeof(g_spawn_args));
     g_now_ns = 0;
+    g_park_refused_once = false;
+    g_park_refused_at = 0;
 }
 
 char const* kos_seam_trace()
@@ -223,6 +227,19 @@ extern "C"
     // Notes the park's span in nanoseconds from the fake clock to its deadline.
     int kos_word_wait(uint32_t* word, uint32_t expected, kos_monotonic_t until)
     {
+        if (g_seam.park_refused != 0)
+        {
+            // A second refusal at one clock reading is a waiter retrying with no pause, which
+            // would never end on this clock: it is noted and taken to the deadline.
+            if (g_park_refused_once and g_park_refused_at == g_now_ns)
+            {
+                note("spin");
+                g_now_ns = until.ns;
+            }
+            g_park_refused_once = true;
+            g_park_refused_at = g_now_ns;
+            return g_seam.park_refused;
+        }
         if (*word != expected)
         {
             note("park?");

@@ -8,6 +8,7 @@
 
 #include <errno.h>
 #include <sys/stat.h>
+#include <sys/types.h>
 #include <unistd.h>
 
 #include <kickos/sys/emit.h>
@@ -18,11 +19,11 @@ extern "C"
     int _read(int fd, char* buf, int len);
     int _close(int fd);
     int _isatty(int fd);
-    int _lseek(int fd, int offset, int whence);
+    off_t _lseek(int fd, off_t offset, int whence);
     int _fstat(int fd, struct stat* st);
     int kos_ut_plain_close(int fd);
     int kos_ut_plain_isatty(int fd);
-    int kos_ut_plain_lseek(int fd, int offset, int whence);
+    off_t kos_ut_plain_lseek(int fd, off_t offset, int whence);
 }
 
 namespace

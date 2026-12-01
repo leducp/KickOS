@@ -128,7 +128,11 @@ extern "C" int kvsnprintf(char* buf, size_t size, char const* fmt, va_list ap)
             case 'i':
             {
                 int64_t v;
-                if (longness >= 2)
+                if (longness == 3)
+                {
+                    v = va_arg(ap, ptrdiff_t);
+                }
+                else if (longness >= 2)
                 {
                     v = va_arg(ap, long long);
                 }
