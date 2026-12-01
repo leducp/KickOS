@@ -94,7 +94,7 @@ def admit_partition(paths, manifest_path, node):
 
 
 def mem_grants(admitted):
-    return [grant for task in admitted.tasks for grant in task.grants]
+    return [grant for task in admitted.tasks for grant in task.grants] + admitted.dynamic.grants
 
 
 def check_devices(files, admitted):
@@ -158,17 +158,16 @@ def check_led(files, admitted):
         if k == LED_NODE:
             continue
         windows = led_windows(made)
-        for task in made.tasks:
-            for grant in task.grants:
-                if grant.space != "mem":
-                    continue
-                for name, base, end in windows:
-                    if grant.base < end and base < grant.end():
-                        files[k].refuse(grant.node, "partition.led",
-                                        "%s holds `%s` on node %d, and node %d's kernel drives the board's "
-                                        "addressable diagnostic LED through `%s` at its terminal panic"
-                                        % (task.label(), grant.path, k, LED_NODE, name))
-                        break
+        for grant in mem_grants(made):
+            if grant.space != "mem":
+                continue
+            for name, base, end in windows:
+                if grant.base < end and base < grant.end():
+                    files[k].refuse(grant.node, "partition.led",
+                                    "%s holds `%s` on node %d, and node %d's kernel drives the board's "
+                                    "addressable diagnostic LED through `%s` at its terminal panic"
+                                    % (grant.task.label(), grant.path, k, LED_NODE, name))
+                    break
 
 
 def check_unserved(files, admitted, manifest):

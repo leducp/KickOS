@@ -182,17 +182,35 @@ both list.
 | `cluster` | string | on a multi-architecture part, unless `board` is absent | the cluster this image runs on |
 | `stdout` | path, or `kernel` | yes | where every task's standard output goes |
 | `ends` | `never`, or a task's name | yes | what ends the system |
-| `accepts` | list of names | no | platform-wide limitations the composition runs with knowingly |
+| `accepts` | list of names | no | platform-wide limitations the composition runs with knowingly, and the grant-level ones its `dynamic_devices` need |
 | `heap` | integer | unless `board` is absent | the image's libc heap, in bytes, which the link carries and no kernel figure sets; `heap: 0` carves none |
 | `init` | mapping | no | the init's own: `priority`, which the init lowers itself to at boot, one above the kernel build's lowest when absent |
 | `shared` | list | no | shared regions: `name` (a `/shm` path), a nonzero `size` and `cache`, and `partition: true` for a partition region, which lives in the partition's user share and every node naming it maps |
 | `tasks` | list | yes | in declaration order; ready tasks start in that order |
+| `dynamic_devices` | list of device paths | no | device windows no task holds at boot, any of which a task holding `memory` may grant a task it spawns at run time |
 
 A composition naming no board takes what it leaves out of `cluster`, `heap` and `accepts`, and an
 `program` task's `stack`, from the default composition of the build's board, the stack
-being that of the default's own `program` task. What it states is admitted as it is under a named board, an
+being that of the default's own `program` task, and the `accepts` only the default's platform-wide names. What it states is admitted as it is under a named board, an
 empty `accepts` included, so the one file states only what its app adds to every board's default.
 A `program` task's `ceiling` is never taken from the default: every such task states its own.
+
+`dynamic_devices` names device windows no task holds at boot, as a task's `devices` names them, a
+register window or a port range. Each entry must be a device path of the board's chip that the
+kernel does not hold for life, and not the console a `stdout` leaves to another. It may overlap no
+window a task holds or another entry of the list, and share no gate unit with a task's device or
+the kernel's. A window must be one the protection unit encodes. Each entry is also checked for the grant-level limitations
+a task's device is checked for: a bus master, a gate or translating page wider than the window, a
+port bank driving a pin the board spends elsewhere, a channel of a module whose other channel
+another holder takes, each entry counting as a holder of its own, and a device the unit does not
+see. Since no task holds the entry, each limitation found needs its name in the composition's own
+`accepts`. A bus master among the entries also makes a `cached` region need `cached_incoherent`,
+as a task's does. The init grants none of them: a task holding
+`memory` passes one, or part of one, in a spawn's window list, and the kernel admits it there as
+any other window, exclusive while a thread holds it. Where the chip has a partition gate, each
+window is a row of its node, as a held device's is, so on the ESP32-C6 the APM opens it to that
+node's user mode. On a chip without one, the list is checked and changes nothing the kernel does, its
+run-time windows being admitted by the protection unit alone.
 
 A task has a `name`; exactly one of `program` (a
 CMake target, an executable whose `main` is the task's entry; `main` names the executable
@@ -286,7 +304,8 @@ file states what the part is, never a verdict -- and each name says where it may
 | `cached_incoherent` | composition | a `cached` region shared without coherence | `clusters_coherent: false`, `data_cache`, or a `bus_master` reaching the region |
 
 A platform-wide limitation is accepted once, at the top of the composition; one that belongs to
-a grant is accepted on the task holding it, so the risk sits beside the grant that takes it. A
+a grant is accepted on the task holding it, so the risk sits beside the grant that takes it, and
+for a window of `dynamic_devices`, which no task holds, at the top of the composition. A
 name nothing in the composition needs is refused, so a stale acceptance cannot hide a change.
 Need is judged across every build of the part from the chip and board files alone, so one file
 fits every build of its board: a name only some builds need, as `no_protection` is needed by a

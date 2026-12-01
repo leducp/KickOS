@@ -649,6 +649,12 @@ class Partitioned(unittest.TestCase):
             (1, 1, 0x70000000, 0x400, "rwx", 0),
         ])
 
+    def test_a_dynamic_device_opens_for_its_node_as_a_held_one_does(self):
+        dynamic = ("heap: 0\n", "heap: 0\ndynamic_devices: [/dev/uart1]\n")
+        rows = self.rows(C6_PAIR, C6_AMP, {0: [dynamic]})
+        self.assertIn((0, 0, 0x60001000, 0x1000, "rw", 0), rows)
+        self.assertEqual([row for row in rows if row[1] == 0], [(0, 0, 0x60001000, 0x1000, "rw", 0)])
+
     def test_the_c6_rows_give_node_1_the_slice_the_list_sizes(self):
         uneven = C6_AMP.replace("[[0x40800000, 0x3C000], [0x4083C000, 0x3C000]]",
                                 "[[0x40800000, 0x50000], [0x40850000, 0x28000]]")
