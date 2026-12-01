@@ -247,6 +247,26 @@ that has not been ported keeps today's panic path with no edit at all.
   write-1-to-clear must also clear them here: unlike the panic path this fault is not the
   last, so a bit left set mislabels the NEXT thread's fault with this one's status.
 
+**A thread's fault taken over a handler's entry (armv7m).** A store's error can come back as an
+imprecise BusFault with no fixed place relative to the store (ARMv7-M ARM B1.5; every Cortex-M7
+store faults this way, TRM 5.3), so it can land after a later exception has started, where
+`EXC_RETURN` names handler mode and the rule above would panic. Every exception below the
+faults' priority therefore starts with `dsb`, which completes the thread's stores before the
+handler runs anything else: `SVC_Handler` and `PendSV_Handler` inline, and every other vector
+from SVCall on through `KICKOS_VECTOR(<handler>)` in the chip's `startup.S`, which names the
+`<handler>_dsb` stub `KICKOS_ENTRY_STUB <handler>` emits (`arch/arm/common/core_vectors.inc`). A
+new vector names its handler the same way, and `check_trap_redzone.sh` refuses a table entry
+from SVCall on that does not start with the barrier. The reporter then asks
+`armv7m_entry_fault_is_threads`: an IMPRECISERR and no other status, `CONTROL.nPRIV` set, the
+preempted handler's stacked `EXC_RETURN` naming Secure thread mode on the PSP, and its stacked
+PC on the barrier at its vector. Such a fault is recorded against the running thread
+(`taken at exception N's entry` in its record) and its kill is deferred
+(`kickos_fault_defer_kill`): the handler resumes and finishes, PendSV is pended, and once
+`PendSV_Handler` has saved the thread's context it fires the claim
+(`kickos_thread_claim_deferred`), whose slay exit is the fault exit. An SVCall preempted this
+way never dispatches: its fastpath refuses on `PENDSVSET` and its slow path's trampoline takes
+the pended PendSV before `syscall_dispatch`.
+
 **The handler MUST NOT PRINT.** Printing from a fault handler forces `kpanic_enter`, which
 masks interrupts and reclaims the console permanently (the contract above, and
 `invariants.md`, `panic-console-probe-independent`), and a system that is meant to survive
@@ -2656,7 +2676,8 @@ relaxing early is the only unsafe half. Four chips set flash wait-states on this
 `EEFCn_FMR.FWS`), and `xmc4800`'s runtime retune is the only backend that walks BOTH directions:
 widen then staircase `K2DIV` down on a rise, staircase up then relax on a fall. `mk64f` applies
 the identical discipline to the divider it has instead -- `SIM_CLKDIV1` widened before the MCG
-walks `FEI -> FBE -> PBE -> PEE`, dropped after `PEE -> FEI`. Over-provisioning is always the
+walks `FEI -> FBE -> PBE -> PEE`, and kept across the descent `PEE -> PBE -> FBE -> FEI`, PBE
+being PEE's only permitted exit (K64 RM 25.4.1). Over-provisioning is always the
 safe side: `sam3x8e` sets `FWS = 4` unconditionally because it also covers the RC and
 crystal-less fallbacks. The voltage half has no in-tree implementation yet -- the RT1062's DCDC
 higher-OPP step is part of its deferred 600 MHz tree -- so a port that raises voltage owes the

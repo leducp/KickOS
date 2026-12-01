@@ -19,7 +19,7 @@ g_isr_vector:
     KICKOS_CORE_VECTORS_V7M
 
     .rept KICKOS_MAX_IRQ
-    .word kickos_arm_default_irq
+    .word KICKOS_VECTOR(kickos_arm_default_irq)
     .endr
     .size g_isr_vector, . - g_isr_vector
 

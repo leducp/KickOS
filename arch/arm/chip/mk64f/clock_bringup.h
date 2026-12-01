@@ -27,12 +27,18 @@ namespace kickos::mk64f::clocktree
         return kickos::arch::wait_bits<uint8_t>(r8(reg::mcg::S), mask, want);
     }
 
-    // Back to the FEI reset posture: after a partial bring-up the core would run at 50/120 MHz
-    // while software believes 20.97 MHz, with CLKS=EXT armed so a late reference completes the
-    // switch mid-run. The landed rate is ASSUMED, not confirmed: the two waits are best-effort.
-    static inline bool fail_to_fei()
+    // Back to FEI from any mode the bring-up reaches; a failure left with CLKS armed would let a
+    // late reference move the clock mid-run. PEE's only permitted exit is PBE (RM 25.4.1). The
+    // landed rate is ASSUMED, not confirmed: the waits are best-effort.
+    static inline bool mcg_to_fei()
     {
-        r8(reg::mcg::C6) = 0;
+        if ((r8(reg::mcg::C6) & reg::mcg::C6_PLLS) != 0u)
+        {
+            r8(reg::mcg::C1) = reg::mcg::C1_CLKS_EXT | reg::mcg::C1_FRDIV_1536;
+            mcg_wait(reg::mcg::S_CLKST_MASK, reg::mcg::S_CLKST_EXT);
+            r8(reg::mcg::C6) = 0;
+            mcg_wait(reg::mcg::S_PLLST, 0);
+        }
         r8(reg::mcg::C5) = 0;
         r8(reg::mcg::C1) = reg::mcg::C1_IREFS_INT;
         mcg_wait(reg::mcg::S_IREFST, reg::mcg::S_IREFST);
@@ -40,8 +46,8 @@ namespace kickos::mk64f::clocktree
         return false;
     }
 
-    // FEI -> FBE -> PBE -> PEE; a failure after the external switch restores FEI. The caller
-    // widens SIM_CLKDIV1 before the rise and records the landed rate.
+    // FEI -> FBE -> PBE -> PEE, and back to FEI on any failure. The caller widens SIM_CLKDIV1
+    // before the rise.
     static inline bool mcg_to_pee()
     {
         // EREFS0=0 bypasses the crystal oscillator.
@@ -52,11 +58,11 @@ namespace kickos::mk64f::clocktree
         r8(reg::mcg::C1) = reg::mcg::C1_CLKS_EXT | reg::mcg::C1_FRDIV_1536;
         if (not mcg_wait(reg::mcg::S_IREFST, 0))
         {
-            return fail_to_fei();
+            return mcg_to_fei();
         }
         if (not mcg_wait(reg::mcg::S_CLKST_MASK, reg::mcg::S_CLKST_EXT))
         {
-            return fail_to_fei();
+            return mcg_to_fei();
         }
 
         // PLL ref 2.5 MHz, VCO 120 MHz.
@@ -64,17 +70,17 @@ namespace kickos::mk64f::clocktree
         r8(reg::mcg::C6) = reg::mcg::C6_PLLS | reg::mcg::C6_VDIV_48;
         if (not mcg_wait(reg::mcg::S_PLLST, reg::mcg::S_PLLST))
         {
-            return fail_to_fei();
+            return mcg_to_fei();
         }
         if (not mcg_wait(reg::mcg::S_LOCK0, reg::mcg::S_LOCK0))
         {
-            return fail_to_fei();
+            return mcg_to_fei();
         }
 
         r8(reg::mcg::C1) = reg::mcg::C1_CLKS_PLL | reg::mcg::C1_FRDIV_1536;
         if (not mcg_wait(reg::mcg::S_CLKST_MASK, reg::mcg::S_CLKST_PLL))
         {
-            return fail_to_fei();
+            return mcg_to_fei();
         }
         return true;
     }

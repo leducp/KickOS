@@ -83,13 +83,13 @@
  * by IRQ's chain, which bounds the reporter those vectors actually take. */
 #define KICKOS_X86_64_TRAP_DEPTH_IST 704
 
-/* The fault and slay stubs on the block with an interrupt nested below: 1016 on qemu-x86_64
+/* The fault and slay stubs on the block with an interrupt nested below: 1032 on qemu-x86_64
  * under GCC 16.2, a dying task's teardown releasing its address space down the map editor's
  * walks. */
-#define KICKOS_X86_64_TRAP_DEPTH_EXITK 1024
+#define KICKOS_X86_64_TRAP_DEPTH_EXITK 1040
 
-/* The same stubs through the switch: 1016 on qemu-x86_64 under GCC 16.2, down EXITK's chain. */
-#define KICKOS_X86_64_TRAP_DEPTH_EXITKSW 1024
+/* The same stubs through the switch: 1032 on qemu-x86_64 under GCC 16.2, down EXITK's chain. */
+#define KICKOS_X86_64_TRAP_DEPTH_EXITKSW 1040
 
 /* idle_entry's own frame and arch_idle_wait's, above the interrupt idle waits for: 24 on both
  * presets. */

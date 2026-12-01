@@ -500,7 +500,7 @@ class Ctors(unittest.TestCase):
 
     def test_a_table_read_before_the_array_leaves_its_word_size(self):
         class T(self.D):
-            tables = [('vectors', 0, '', False)]
+            tables = [('vectors', 0, '', False, None, None)]
         path = os.path.join(self.tmp, 'image')
         elf(path, False, [0x1000, 0x1004], table=True)
         out = trap_redzone.vector_refusals(T(), path, {'ctor_a', 'ctor_b'},
@@ -510,7 +510,7 @@ class Ctors(unittest.TestCase):
 
     def test_a_table_entry_a_vector_family_names_passes(self):
         class T(self.D):
-            tables = [('vectors', 0, '', False)]
+            tables = [('vectors', 0, '', False, None, None)]
             vectors = {'ctor_*': 'fault'}
         path = os.path.join(self.tmp, 'image')
         elf(path, False, [0x1000], table=True)
@@ -519,13 +519,34 @@ class Ctors(unittest.TestCase):
 
     def test_a_vector_family_prices_no_handler_outside_it(self):
         class T(self.D):
-            tables = [('vectors', 0, '', False)]
+            tables = [('vectors', 0, '', False, None, None)]
             vectors = {'ctor_b*': 'fault'}
         path = os.path.join(self.tmp, 'image')
         elf(path, False, [0x1000], table=True)
         out = trap_redzone.vector_refusals(T(), path, set(), lambda names: 'ctor_a' in names)
         self.assertEqual(len(out), 1)
         self.assertIn('ctor_a', out[0][1])
+
+    # The table names its own two words, so each handler's first code word is its own address.
+    def test_a_handler_that_starts_with_the_entry_word_passes_and_another_is_refused(self):
+        class T(self.D):
+            tables = [('vectors', 0, '', False, 0x1000, 0)]
+        path = os.path.join(self.tmp, 'image')
+        elf(path, False, [0x1000], table=True)
+        out = trap_redzone.vector_refusals(T(), path, {'ctor_a', 'ctor_b'},
+                                           lambda names: 'ctor_a' in names)
+        self.assertEqual(len(out), 1)
+        self.assertIn('ENTRY WITHOUT ITS BARRIER', out[0][1])
+        self.assertIn('slot 1', out[0][1])
+        self.assertIn('0x00001004', out[0][1])
+
+    def test_a_slot_below_entry_from_is_not_read(self):
+        class T(self.D):
+            tables = [('vectors', 0, '', False, 0x1004, 1)]
+        path = os.path.join(self.tmp, 'image')
+        elf(path, False, [0x1000], table=True)
+        self.assertEqual(trap_redzone.vector_refusals(T(), path, {'ctor_a', 'ctor_b'},
+                                                      lambda names: 'ctor_a' in names), [])
 
     def test_the_elf_beside_a_converted_map_is_read(self):
         for name in ('a.efi.map', 'a.efi', 'a.efi.elf', 'b.map', 'b'):

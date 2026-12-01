@@ -22,4 +22,6 @@ if(NOT EXISTS "${_v7f_header}")
 endif()
 kickos_add_unit_test(NAME v7m_fault_frame SOURCES frame_v7m.cc
   DEFINITIONS "KICKOS_V7M_FAULT_FRAME_H=\"${_v7f_header}\""
-              "KICKOS_ARM_EXC_RETURN_H=\"${PROJECT_SOURCE_DIR}/arch/arm/common/exc_return.h\"")
+              "KICKOS_ARM_EXC_RETURN_H=\"${PROJECT_SOURCE_DIR}/arch/arm/common/exc_return.h\""
+              "KICKOS_V7M_ENTRY_FAULT_H=\"${PROJECT_SOURCE_DIR}/arch/arm/armv7m/entry_fault.h\""
+  INCLUDES "${PROJECT_SOURCE_DIR}/arch/arm/armv7m/include")

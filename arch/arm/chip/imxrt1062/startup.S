@@ -34,13 +34,17 @@ g_isr_vector:
      * monotonic-clock wrap (chip_imxrt1062.cc). The total and the kernel IRQ table are ONE
      * fact (MAX_IRQ). */
     .rept KICKOS_LAYOUT_LINE_GPT1_IRQ
-    .word kickos_arm_default_irq
+    .word KICKOS_VECTOR(kickos_arm_default_irq)
     .endr
-    .word kickos_gpt1_clock_isr      /* GPT1 rollover (clock wrap) */
+    .word KICKOS_VECTOR(kickos_gpt1_clock_isr) /* GPT1 rollover (clock wrap) */
     .rept KICKOS_MAX_IRQ - KICKOS_LAYOUT_LINE_GPT1_IRQ - 1
-    .word kickos_arm_default_irq
+    .word KICKOS_VECTOR(kickos_arm_default_irq)
     .endr
     .size g_isr_vector, . - g_isr_vector
+
+#if KICKOS_ENTRY_BARRIER
+    KICKOS_ENTRY_STUB kickos_gpt1_clock_isr
+#endif
 
     .text
     .thumb_func

@@ -455,6 +455,20 @@ namespace kickos
 #endif
         }
 
+        // The pass that claims a slain `current` whose context the switcher holds saved: a switch,
+        // into that thread itself where it is still the one to run. Returns the context to resume,
+        // or nullptr where nothing is runnable.
+        struct arch_context* claim_current(KernelCore cpu, Held held)
+        {
+            Thread* const next = policy_pick_next();
+            if (next == nullptr)
+            {
+                return nullptr;
+            }
+            switch_book(next, cpu, held);
+            return &kernel().current(cpu)->ctx;
+        }
+
         // Returns the context to resume, or nullptr when containment is refused.
         extern "C" struct arch_context* kickos_thread_contain_wild_stack(
             struct arch_context* offender, char const** slain_name)
@@ -493,14 +507,25 @@ namespace kickos
             // and stashed the incoming thread's regions.
             if (k.current(cpu) == bad)
             {
-                Thread* const next = policy_pick_next();
-                if (next == nullptr)
-                {
-                    return nullptr;
-                }
-                switch_book(next, cpu, lock);
+                return claim_current(cpu, lock);
             }
             return &k.current(cpu)->ctx;
+        }
+
+        extern "C" struct arch_context* kickos_thread_claim_deferred(struct arch_context* victim)
+        {
+            if (victim == nullptr)
+            {
+                return nullptr;
+            }
+            IrqLock lock;
+            KernelCore const cpu = kickos_kernel_core();
+            Thread* const t = sched::context_owner(victim, lock);
+            if (t == nullptr or kernel().current(cpu) != t or not thread_slay_claim_pending(t))
+            {
+                return nullptr;
+            }
+            return claim_current(cpu, lock);
         }
 
         void switch_to(Thread* next, KernelCore me, Held held)
@@ -1292,6 +1317,10 @@ extern "C" void kickos_thread_slay_exit(void* arg)
                   or kickos_fault_frame_on_kernel_stack(__builtin_stack_address(), 0));
 #endif
     ::kickos::kconsole_slain();
+    if (::kickos::sched::current()->fault_deferred != 0)
+    {
+        kickos_thread_fault_exit();
+    }
     ::kickos::fault_contained_print(::kickos::sched::current());
     ::kickos::sched::exit_current(KOS_EXIT_CANCELLED, ::kickos::sched::EXIT_RETURN);
 }

@@ -58,6 +58,8 @@ namespace
         bool valid;
         PcKind pc_kind;
         bool svc_dropped;
+        // The exception whose entry the fault was taken in, 0 for none.
+        uint32_t at_entry;
         // Null on every record but a contained M-profile PSP refusal's.
         char const* why;
         char const* site;
@@ -90,6 +92,7 @@ extern "C" void kickos_fault_record(char const* status_name, uint64_t status,
     r.valid = true;
     r.pc_kind = PcKind::EXACT;
     r.svc_dropped = false;
+    r.at_entry = 0;
     r.why = nullptr;
 }
 
@@ -103,6 +106,23 @@ extern "C" void kickos_fault_record_unverified_pc(char const* status_name, uint6
 extern "C" void kickos_fault_record_svc_dropped(void)
 {
     fault_record().svc_dropped = true;
+}
+
+extern "C" void kickos_fault_record_at_entry(uint32_t exception)
+{
+    fault_record().at_entry = exception;
+}
+
+extern "C" bool kickos_fault_defer_kill(void)
+{
+    ::kickos::Thread* const c = ::kickos::sched::current();
+    if (c == nullptr or c == ::kickos::sched::idle() or c->dying)
+    {
+        return false;
+    }
+    ::kickos::IrqLock lock;
+    c->fault_deferred = 1;
+    return true;
 }
 
 extern "C" void kickos_fault_record_no_pc(char const* status_name, uint64_t status,
@@ -330,6 +350,7 @@ namespace
         bool const addr_valid = r.addr_valid;
         PcKind const pc_kind = r.pc_kind;
         bool const svc_dropped = r.svc_dropped;
+        uint32_t const at_entry = r.at_entry;
         if (owned)
         {
             // Consumed, so a later kill that somehow reaches here without a fresh capture
@@ -382,6 +403,10 @@ namespace
         if (svc_dropped)
         {
             ::kickos::kprintf_record(KDIAG_F_FAULT_SVC_DROPPED);
+        }
+        if (at_entry != 0)
+        {
+            ::kickos::kprintf_record(KDIAG_F_FAULT_AT_ENTRY, static_cast<unsigned>(at_entry));
         }
     }
 }

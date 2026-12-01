@@ -82,11 +82,12 @@
 # would refuse the exit's stack as a CONTAINED wild PSP.
 #
 # `storesvc' (faultsurvive_storesvc, KICKOS_FS_MODE 15, frdmk64f): the worker stores to main's
-# word and executes `svc` at once. The SYSMPU denies the store as an imprecise BusFault, and where
-# that error meets the SVCall's entry the claim is wildsvc's, with IMPRECISERR in the record. Where
-# it lands is the bus's timing, which the worker cannot force: one that lands before the svc pends
-# no SVCall and fails here as witnessing nothing, never as a pass. wildsvc, which the same board
-# builds, pends the SVCall on every run.
+# word and executes `svc` at once. The SYSMPU denies the store as an imprecise BusFault, with
+# IMPRECISERR in the record, and where it lands is the bus's timing, which the worker cannot force.
+# Landing during the SVCall's stacking, the claim is wildsvc's. Landing at the SVCall's entry
+# barrier, the record says so and the syscall must not run, so the worker never prints its error
+# line. One that lands before the svc pends no SVCall and fails here as witnessing nothing, never
+# as a pass. wildsvc, which the same board builds, pends the SVCall on every run.
 #
 # `bxns' and `blxns' (faultsurvive_bxns and faultsurvive_blxns, KICKOS_FS_MODE 16 and 17, v8-M
 # with the Security Extension): the worker branches to Non-secure state at its own code, which
@@ -468,9 +469,12 @@ case "$arm" in
     pending ran on the dead worker's exit"
             fi
             if [ "$arm" = wildsvc ] || [ "$arm" = storesvc ]; then
-                if ! kill_record | grep -qx "  SVCall dropped"; then
-                    cfail svc "$arm: the kill dropped no pending SVCall, so the fault was taken before
-    the svc and this arm witnessed nothing"
+                met="dropped"
+                if [ "$arm" = storesvc ] && kill_record | grep -qx "  taken at exception 11's entry"; then
+                    met="entry"
+                elif ! kill_record | grep -qx "  SVCall dropped"; then
+                    cfail svc "$arm: the kill dropped no pending SVCall, nor was the fault taken at the
+    SVCall's entry, so the fault was taken before the svc and this arm witnessed nothing"
                 fi
                 if has "kword] CORRUPTED"; then
                     cfail kwrite "$arm: main's word changed under the worker"
@@ -521,6 +525,11 @@ case "$arm" in
                         cfail cause "storesvc: CFSR=0x$cfsr carries no IMPRECISERR, so the store faulted precisely and the SVC never met it"
                     fi
                     why="CFSR=0x$cfsr, an imprecise store ahead of the svc"
+                    if [ "$met" = entry ]; then
+                        why="$why, taken at the SVCall's entry and the syscall not run"
+                    else
+                        why="$why, the SVCall dropped"
+                    fi
                     ;;
                 armv7m:overflow | armv7m:unread | armv7m:fpunread | armv7m:offstack | armv7m:wildsvc)
                     # No PC: the frame was refused unread, aborted or off the stack.
