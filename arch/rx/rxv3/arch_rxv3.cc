@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Philippe Leduc
 
 #include <kickos/arch/arch.h>
+#include <kickos/arch/clk_q32.h>
 #include <kickos/chip_limits.h>
 #include "ctx_redirect.h"
 #include <kickos/arch/rx_trap_stack.h>
@@ -36,8 +37,8 @@ namespace kickos::rxv3
     constexpr uintptr_t ICU_IPR_BASE = KICKOS_LAYOUT_ICU_BASE + 0x300;
     constexpr uintptr_t ICU_SWINTR = KICKOS_LAYOUT_ICU_BASE + 0x2E0;
     constexpr uintptr_t ICU_SWINT2R = KICKOS_LAYOUT_ICU_BASE + 0x2E1;
-    // SWINT (27) and SWINT2 (26) SHARE ICU.IPR[3] (Renesas RX72N BSP iodefine, same RX700
-    // ICU: "SWINT2,SWINT share IPR level"). An IPR left at 0 means "never accepted", so a
+    // SWINT (27) and SWINT2 (26) SHARE ICU.IPR[3] (UM sec.15.3.1 Table 15.5 names IPR003 on
+    // SWINT2's row and none on SWINT's). An IPR left at 0 means "never accepted", so a
     // wrong address or index makes the switch silently dead on the first arch_switch.
     constexpr uintptr_t ICU_IPR_SWINT = ICU_IPR_BASE + 3;
 
@@ -266,16 +267,13 @@ namespace
         return g_clk_wrap.read();
     }
 
+    // Priced once, by kickos_rxv3_init, from the kickos_rx_timer_hz arch_init landed on.
+    uint64_t g_ns_mult_q32 = 0;
+    uint64_t g_max_delta_ns = ~0ull;
+
     inline uint64_t cycles_to_ns(uint64_t cyc)
     {
-        uint64_t f = kickos_rx_timer_hz;
-        if (f == 0)
-        {
-            return 0;
-        }
-        uint64_t sec = cyc / f;
-        uint64_t rem = cyc % f;
-        return sec * 1_s + (rem * 1_s) / f;
+        return kickos::arch_clk_mul_q32(cyc, g_ns_mult_q32);
     }
 
     inline uint64_t ns_to_cycles(uint64_t ns)
@@ -314,7 +312,7 @@ namespace
         uint8_t ipr;
     };
     constexpr ipr_map_entry IPR_MAP[] = {
-        {SWINT2_VECTOR, 3}, // SWINT2(26)+SWINT(27) share ICU.IPR[3] (RX72x BSP)
+        {SWINT2_VECTOR, 3}, // SWINT2(26)+SWINT(27) share ICU.IPR[3] (UM Table 15.5)
         {SWINT_VECTOR, 3},
         {CMWI0_VECTOR, 6},  // CMTW0 CMWI0(30) -> ICU.IPR[6]
     };
@@ -345,7 +343,7 @@ extern "C"
 //   [+0 A0LO][+4 A0HI][+8 A0GU][+12 A1LO][+16 A1HI][+20 A1GU][+24 FPSW]
 //   [+28 R1=arg .. +84 R15]
 // and, ABOVE the frame, [+88] = the address a returning entry() RTSes into
-// (kickos_thread_return for a kernel thread, kickos_user_thread_return for a user one).
+// (kickos_thread_return for a kernel thread, kickos_image_thread_return for a user one).
 // The PC and PSW go in the context, never on the stack: the PSW carries PM.
 void arch_context_init(struct arch_context* ctx,
                        void (*entry)(void*), void* arg,
@@ -697,14 +695,8 @@ void arch_timer_arm(uint64_t deadline_ns)
     }
     // Clamp to the 32-bit one-shot range BEFORE converting, so a far-future deadline cannot
     // overflow ns*freq. A clamped deadline fires early and the kernel re-arms the remainder.
-    uint64_t f = kickos_rx_timer_hz;
-    uint64_t max_delta_ns = ~0ull;
-    if (f != 0)
-    {
-        max_delta_ns = (static_cast<uint64_t>(0xFFFFFFFFu) * 1_s) / f;
-    }
     uint64_t cyc;
-    if (delta_ns >= max_delta_ns)
+    if (delta_ns >= g_max_delta_ns)
     {
         cyc = 0xFFFFFFFFu;
     }
@@ -1112,6 +1104,13 @@ __attribute__((interrupt)) void kickos_rx_line_isr(void)
 void kickos_rxv3_init(void)
 {
     g_in_isr = 0;
+
+    uint64_t const f = kickos_rx_timer_hz;
+    if (f != 0)
+    {
+        g_ns_mult_q32 = kickos::arch_clk_recip_q32(f);
+        g_max_delta_ns = (static_cast<uint64_t>(0xFFFFFFFFu) * 1_s) / f;
+    }
 
     // SWINT is the deferred-switch line, at the lowest active priority so a switch requested
     // from an ISR is accepted only after every other ISR drains, and below IPL_LOCK so an

@@ -4,8 +4,11 @@
 // ESP32 SoC clock-generation constants that are NOT a single MMIO
 // peripheral: the BBPLL analog register file (reached over the internal reg-I2C
 // bus, not memory-mapped), the ANA_CONFIG analog gate, and the fixed SoC clock
-// rates. Register/analog facts are clean-room from the ESP32 TRM (RTC_CNTL + DPORT
-// clock chapters, analog-PLL description). chip_esp32.cc holds ROM_REGI2C_WRITE.
+// rates. The TRM documents the RTC_CNTL and DPORT clock bits and the rates. It documents
+// neither the ANA_CONFIG gate nor anything behind reg-I2C: those, the BBPLL register indices
+// and values chip_esp32.cc writes, and its ROM_REGI2C_WRITE entry are from ESP-IDF v6.1-dev
+// (soc/esp32 regi2c_defs.h and regi2c_bbpll.h, esp_hal_clock/esp32 clk_tree_ll.h,
+// esp_hal_regi2c/esp32 regi2c_ctrl_ll.h and rom.regi2c.ld).
 
 #ifndef KICKOS_ARCH_XTENSA_CHIP_ESP32_REGS_SYSTEM_H
 #define KICKOS_ARCH_XTENSA_CHIP_ESP32_REGS_SYSTEM_H
