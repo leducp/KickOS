@@ -25,6 +25,8 @@ namespace kickos::xmc::clocktree
 
     // fVCO = 12 MHz * NDIV/PDIV = 288 MHz; fPLL = fVCO/K2DIV. Each PLLCON1 field is written as
     // (value-1).
+    constexpr uint32_t FVCO_HZ = 12000000u * scu::PLL_NDIV / scu::PLL_PDIV;
+
     static inline uint32_t pllcon1_value(uint32_t k2div)
     {
         return ((scu::PLL_NDIV - 1u) << scu::PLLCON1_NDIV_SHIFT)
@@ -32,15 +34,33 @@ namespace kickos::xmc::clocktree
              | ((scu::PLL_PDIV - 1u) << scu::PLLCON1_PDIV_SHIFT);
     }
 
-    // Lets a K2DIV step settle (~50 us).
-    static inline void clock_delay()
+    // The spins of clock_delay that fill 50 us at fcpu_hz, one spin being 3 cycles at least.
+    constexpr uint32_t settle_spins(uint32_t fcpu_hz)
     {
-        // Volatile so -Os keeps the wait.
-        for (volatile uint32_t i = 0; i < 8000u;)
+        return fcpu_hz / (20000u * 3u) + 1u;
+    }
+
+    // 50 to 84 us at fcpu_hz: SUBS plus a taken BNE is 3 to 5 cycles (Cortex-M4 TRM 3.3.1), fetch
+    // stalls aside.
+    static inline void clock_delay(uint32_t fcpu_hz)
+    {
+        uint32_t n = settle_spins(fcpu_hz);
+#if defined(__arm__)
+        __asm volatile("1: subs %0, %0, #1\n\tbne 1b" : "+r"(n) : : "cc");
+#else
+        while (n != 0u)
         {
-            i = i + 1;
-            __asm volatile("nop");
+            __asm volatile("" : "+r"(n));
+            n--;
         }
+#endif
+    }
+
+    // fCPU = fSYS = fPLL once the step lands.
+    static inline void k2div_step(uint32_t k2div)
+    {
+        r32(scu::PLLCON1) = pllcon1_value(k2div);
+        clock_delay(FVCO_HZ / k2div);
     }
 
     // Flash read wait-states: an fCPU increase past the current setting's access window makes a
@@ -63,14 +83,12 @@ namespace kickos::xmc::clocktree
         while (k > to_k2)
         {
             k--;
-            r32(scu::PLLCON1) = pllcon1_value(k);
-            clock_delay();
+            k2div_step(k);
         }
         while (k < to_k2)
         {
             k++;
-            r32(scu::PLLCON1) = pllcon1_value(k);
-            clock_delay();
+            k2div_step(k);
         }
     }
 
@@ -133,10 +151,10 @@ namespace kickos::xmc::clocktree
 
         // Stepped, to avoid a VDDC droop.
         r32(scu::PLLCON0) &= ~scu::PLLCON0_OSCDISCDIS;
-        r32(scu::PLLCON1) = pllcon1_value(6); clock_delay(); // 288/6 = 48 MHz
-        r32(scu::PLLCON1) = pllcon1_value(4); clock_delay(); // 288/4 = 72 MHz
-        r32(scu::PLLCON1) = pllcon1_value(3); clock_delay(); // 288/3 = 96 MHz
-        r32(scu::PLLCON1) = pllcon1_value(2); clock_delay(); // 288/2 = 144 MHz
+        k2div_step(6); // 48 MHz
+        k2div_step(4); // 72 MHz
+        k2div_step(3); // 96 MHz
+        k2div_step(2); // 144 MHz
 
         // fPLL stays the system clock through SLEEP, or a post-print WFI rescales the USIC baud
         // mid-shift.

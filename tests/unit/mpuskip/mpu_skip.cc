@@ -113,6 +113,31 @@ TEST_F(MpuSkip, the_fixed_rows_enable_keeps_the_mpu_in_hardfault_and_nmi)
     EXPECT_EQ(g_mpu.ctrl, MPU_CTRL_ENABLED);
 }
 
+// The fixed-rows enable makes every implemented slot live before any commit has written one:
+// a slot above the fixed rows that a boot ROM or a warm restart left enabled outranks them.
+TEST_F(MpuSkip, the_fixed_rows_enable_leaves_no_stale_slot_above_them)
+{
+    static kickos_arm_mpu_fixed_region const rows[2] = {{0x60000000u, 0x0300003Fu},
+                                                        {0x70000000u, 0x0300003Du}};
+    kickos::testfix::mpu_reset(16);
+    kickos::testfix::mpu_set_fixed(rows, 2);
+    for (size_t i = 0; i < kickos::testfix::MPU_HW_SLOTS; i++)
+    {
+        g_mpu.desc[i].rasr = 0x0300002Bu; // enabled, as the reset value is UNKNOWN
+    }
+
+    kickos_arm_mpu_fixed_init();
+
+    EXPECT_EQ(g_mpu.desc[0].rasr, rows[0].rasr);
+    EXPECT_EQ(g_mpu.desc[1].rasr, rows[1].rasr);
+    for (size_t i = 2; i < kickos::testfix::MPU_HW_SLOTS; i++)
+    {
+        EXPECT_EQ(g_mpu.desc[i].rasr, 0u) << "slot " << i;
+    }
+    EXPECT_EQ(g_mpu.ctrl, MPU_CTRL_ENABLED);
+    EXPECT_EQ(g_mpu.unknown_reads, 0u);
+}
+
 // The whole point: a switch between two threads of one domain rewrites the stack descriptor
 // and leaves the other seven standing.
 TEST_F(MpuSkip, a_switch_within_a_domain_writes_one_descriptor)
@@ -253,11 +278,12 @@ TEST_F(MpuSkip, a_commit_never_reaches_a_chip_fixed_row)
 TEST_F(MpuSkip, the_tail_past_the_image_is_disabled_once)
 {
     kickos::testfix::mpu_reset(16);
+    invalidate_record();
+    // Seeded after the invalidation, which disables every slot itself.
     for (size_t i = 0; i < kickos::testfix::MPU_HW_SLOTS; i++)
     {
-        g_mpu.desc[i].rasr = 0xFFFFFFFFu; // stale enables, as a reset part would not have
+        g_mpu.desc[i].rasr = 0xFFFFFFFFu;
     }
-    invalidate_record();
     kickos::testfix::mpu_clear_trace();
 
     struct arch_mpu_encoded a = {};

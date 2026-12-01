@@ -100,6 +100,17 @@ void kickos_mps2_clock_isr(void)
     g_clk_wrap.on_overflow();
 }
 
+// QEMU's mps2.c gives every core it builds the bit-band alias, the AN500's M7 included; the AN505
+// (mps2-tz.c), which compiles this file too, has none.
+int arch_bitband_present(void)
+{
+#if defined(__ARM_ARCH_8M_MAIN__)
+    return 0;
+#else
+    return 1;
+#endif
+}
+
 // QEMU's DWT reads zero, so the trace clock is the low word of the clock's own count.
 uint32_t arch_trace_now(void)
 {

@@ -23,6 +23,7 @@
 #include "mpu.h"
 #include "regs.h"
 #include "aipstz_gate.h"
+#include "pinmux.h"
 #include "mpu_rows.h"
 #include <kickos/chip_mmap.h>
 #include "board_pins.h"
@@ -128,22 +129,14 @@ namespace
     static_assert(offsetof(flexspi_mem_config, serialClkFreq) == 0x046, "serialClkFreq @0x46");
     static_assert(offsetof(flexspi_mem_config, lookupTable) == 0x080, "lookupTable @0x80");
 
-    // Serial-NOR configuration block (RM 9.6.3.2). The RM's Table 9-18 tail is imprecise; this
-    // mirrors the ROM's flexspi_nor_config_t so the block is exactly 512 B.
+    // Serial-NOR configuration block (RM 9.6.3.2, Table 9-18).
     struct flexspi_nor_config
     {
         flexspi_mem_config memConfig;     // 0x000
         uint32_t pageSize;                // 0x1C0
         uint32_t sectorSize;              // 0x1C4
         uint8_t ipCmdSerialClkFreq;       // 0x1C8
-        uint8_t isUniformBlockSize;       // 0x1C9
-        uint8_t reserved0[2];             // 0x1CA
-        uint8_t serialNorType;            // 0x1CC
-        uint8_t needExitNoCmdMode;        // 0x1CD
-        uint8_t halfClkForNonReadCmd;     // 0x1CE
-        uint8_t needRestoreNoCmdMode;     // 0x1CF
-        uint32_t blockSize;               // 0x1D0
-        uint32_t reserved1[11];           // 0x1D4
+        uint8_t reserved[55];             // 0x1C9: Table 9-18 prints 0x1CC, which overruns 512 B
     };
     static_assert(sizeof(flexspi_nor_config) == 0x200, "serial-NOR FCB must be 512 B");
 
@@ -187,9 +180,6 @@ namespace
         256,   // pageSize
         4096,  // sectorSize
         1,     // ipCmdSerialClkFreq = 30 MHz
-        0, {0, 0},
-        0, 0, 0, 0,
-        0,     // blockSize
         {0},
     };
 
@@ -374,6 +364,20 @@ namespace
 #define KICKOS_CHIP_PIN(p, bit) and ((p) == 1 or (p) == 2)
     static_assert(true KICKOS_CHIP_PINS(KICKOS_CHIP_PIN), "sw_mux addresses the pads of GPIO banks 1 and 2 alone");
 #undef KICKOS_CHIP_PIN
+    constexpr bool daisy_spares_console()
+    {
+        for (kickos::imxrt1062::pinmux::daisy_row const& row : kickos::imxrt1062::pinmux::DAISY)
+        {
+            if (row.select_input == CONSOLE.rx_select
+                and not kickos::board_pin_kernel_owned(row.port, row.pin))
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+    static_assert(daisy_spares_console(),
+                  "a daisy row hands the console's RX to a pad the kernel does not own");
     static_assert(KICKOS_BOARD_LED_PORT == 2, "this backend clocks and drives the LED through GPIO2 alone");
     constexpr uint32_t LED_BIT = 1u << KICKOS_BOARD_LED_BIT;
 
@@ -566,8 +570,9 @@ void arch_console_reclaim_window(uintptr_t* base, size_t* size)
 // Panic-path reclaim after a userspace driver may have garbled every register in the window.
 // Runs privileged with IRQs masked; MUST be idempotent and re-entrant, so straight-line
 // ABSOLUTE stores only, no read-modify-write and no loops. GLOBAL[RST] resets every register
-// at once with no minimum delay (RM 49.6.1.4). The pin mux and the CCGR gate are out of any
-// driver's reach, so neither needs restoring.
+// at once with no minimum delay (RM 49.6.1.4). Neither the pin mux nor the RX daisy is
+// restored: the console's pads are kernel-owned and daisy_spares_console keeps its daisy behind
+// one, and the CCGR gate is out of any driver's reach.
 void arch_console_reclaim(void)
 {
     // Silence first: a stale TIE storms the console IRQ through the whole dump, and CTRL may be
@@ -622,19 +627,8 @@ void arch_diag_led_set(int on)
     }
 }
 
-// Daisy (SELECT_INPUT) table, keyed by func bits[15:8]: a SELECT_INPUT belongs to a
-// (pad, MUX_MODE) pair, not to a pad.
-static uintptr_t const imxrt_daisy[] = {
-    reg::iomuxc::LPUART6_RX_SELECT_INPUT, // index 0
-};
-
-// KOS_SYS_PINMUX_SET. func encoding:
-//   bits[4:0]  = MUX_MODE | SION (SION = bit4), written to SW_MUX_CTL_PAD
-//   bit[16]    = has-daisy
-//   bits[15:8] = daisy-table index (imxrt_daisy)
-//   bits[23:20]= daisy value written to the SELECT_INPUT register
-// SW_PAD_CTL stays at its reset default, NOT safe for every pad. All validation happens BEFORE
-// any register write.
+// KOS_SYS_PINMUX_SET, func encoded as pinmux::set states. SW_PAD_CTL stays at its reset default,
+// NOT safe for every pad.
 int arch_pinmux_set(uint32_t port, uint32_t pin, uint32_t func)
 {
     if (not pad_listed(port, pin))
@@ -645,18 +639,7 @@ int arch_pinmux_set(uint32_t port, uint32_t pin, uint32_t func)
     {
         return -KOS_EBUSY;
     }
-    bool const has_daisy = (func & (1u << 16)) != 0u;
-    uint32_t const daisy_idx = (func >> 8) & 0xFFu;
-    if (has_daisy and daisy_idx >= sizeof(imxrt_daisy) / sizeof(imxrt_daisy[0]))
-    {
-        return -KOS_EINVAL;
-    }
-    r32(reg::iomuxc::sw_mux(port, pin)) = func & reg::iomuxc::MUX_FIELD_MASK;
-    if (has_daisy)
-    {
-        r32(imxrt_daisy[daisy_idx]) = (func >> 20) & 0xFu;
-    }
-    return 0;
+    return kickos::imxrt1062::pinmux::set(port, pin, func, r32);
 }
 
 uint64_t arch_clock_now(void)

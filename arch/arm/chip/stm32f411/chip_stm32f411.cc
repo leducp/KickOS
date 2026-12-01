@@ -21,6 +21,7 @@
 #include "stm32_gpio.h"
 #include "stm32_usart.h"
 #include "clock_bringup.h"
+#include "pinmux.h"
 
 #include <kickos/arch/arch.h>
 #include <kickos/arch/bounded_wait.h>
@@ -373,7 +374,7 @@ constexpr uint32_t PINMUX_OUT_HIGH = 1u << 8;
 // reset.
 int arch_pinmux_set(uint32_t port, uint32_t pin, uint32_t func)
 {
-    if (port > 7u or pin > 15u)
+    if (not kickos::stm32f411::pinmux::port_present(port) or pin > 15u)
     {
         return -KOS_EINVAL;
     }
