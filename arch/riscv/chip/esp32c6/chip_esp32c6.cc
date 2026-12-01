@@ -1016,8 +1016,9 @@ void arch_amp_release_peers(void)
     r32(lp_mem + 0x20Cu) = 0;
     __asm volatile("fence iorw, iorw" ::: "memory");
     // Before the wake: node 1's rows are at its NODE_MODE, and no row grants its reset REE2.
-    r32(reg::apm::LP_TEE_M0_MODE_CTRL) = kickos::esp32c6::apm::NODE_MODE[1];
-    if ((r32(reg::apm::LP_TEE_M0_MODE_CTRL) & reg::apm::MODE_MASK) != kickos::esp32c6::apm::NODE_MODE[1])
+    namespace apm = kickos::esp32c6::apm;
+    r32(reg::apm::LP_TEE_M0_MODE_CTRL) = apm::NODE_MODE[apm::LP_NODE];
+    if ((r32(reg::apm::LP_TEE_M0_MODE_CTRL) & reg::apm::MODE_MASK) != apm::NODE_MODE[apm::LP_NODE])
     {
         c6_refuse("KickOS: ESP32-C6 partition gate: the LP CPU's security mode does not hold\n");
     }

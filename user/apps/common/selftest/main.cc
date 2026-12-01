@@ -4156,7 +4156,8 @@ namespace
     // main holds AUTH_MEMORY and AUTH_BUS_MASTER. A window over the kernel's own data lies in no
     // aperture the chip states. A window over the chip's first bus master is refused a spawner
     // holding AUTH_MEMORY alone, and main's spawn of it passes that check, as an admission or as
-    // a holder's -KOS_EBUSY.
+    // a holder's -KOS_EBUSY; on a chip whose bus gate opens nothing to the bus masters, it is
+    // -KOS_EPERM.
     constexpr uint32_t APW = 0x100u;
 #if defined(KICKOS_SELFTEST_REGION_BUS_MASTER)
     int g_apw_master_rc = -99;
@@ -4195,7 +4196,11 @@ namespace
         stray = kos::thread::create(grant_noop, nullptr, "apwbm", 10, KOS_POLICY_FIFO, 0ns, nullptr,
                                     0,
                                     DeviceWindow(KICKOS_SELFTEST_REGION_BUS_MASTER, APW).list(), 1);
+#if defined(KICKOS_SELFTEST_BUS_MASTER_REFUSED)
+        TAP_CHECK(stray.error() == -KOS_EPERM);
+#else
         TAP_CHECK(stray.valid() or stray.error() == -KOS_EBUSY);
+#endif
         if (stray.valid())
         {
             TAP_CHECK(thread_end(&stray) == 0);

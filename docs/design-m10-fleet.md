@@ -739,8 +739,9 @@ the chip file, a window crossing a range's edge being `chip.gate-straddle`; a pe
 names each device's register as the device's `gate_register`.
 
 **The ESP32-C6's APM** (TRM v1.2 chapter 16). The chip file states three gates. HP_APM holds 16
-regions and fronts the HP peripherals (0x6000_0000 to 0x600A_FFFF), the CPU peripherals
-(0x600C_0000 to 0x600C_FFFF) and HP SRAM as the LP CPU reaches it. LP_APM holds 4 and fronts the LP
+regions and fronts the HP peripherals (0x6000_0000 to 0x600A_FFFF) and HP SRAM as the LP CPU
+reaches it; the chip file gives it no range over the CPU peripherals (0x600C_0000 to 0x600C_FFFF),
+so no row opens TRACE, whose window the kernel refuses as a bus master's anyway. LP_APM holds 4 and fronts the LP
 peripherals (0x600B_0000 to 0x600B_FFFF) and LP SRAM in low-speed mode (Table 5.3-2, Figure
 16.3-1). LP_APM0 holds 4 and fronts LP SRAM's high-speed path (0x5000_0000 to 0x5000_3FFF), which
 no node is given, so it holds no row. Region 0 of each is the reset catch-all that denies, permissions OR across regions, and a

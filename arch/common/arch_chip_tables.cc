@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Philippe Leduc
 
 #include <kickos/arch/arch.h>
+#include <kickos/chip_limits.h>
 
 #include "chip_tables.h"
 
@@ -24,3 +25,12 @@ struct arch_reserved_span arch_port_apertures(void)
 {
     return kickos::chip::port_apertures;
 }
+
+#if not KICKOS_CHIP_SILENT_BUS_GATE
+int arch_window_gate_open(uintptr_t base, size_t size)
+{
+    (void)base;
+    (void)size;
+    return 1;
+}
+#endif

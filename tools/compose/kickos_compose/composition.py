@@ -1634,11 +1634,12 @@ def check_window_rule(f, node, chip, cluster, manifest):
 def check_encoding(f, tasks, dynamic, chip, cluster, manifest):
     # The spawn checks a window's encoding and count whether or not the build enforces.
     windows = device_windows(chip, cluster)
+    silent = [view for view, unit in unit_views(chip, cluster) if unit.silent_gate]
     for grant in dynamic.grants:
-        check_window_encoding(f, dynamic, grant, chip, cluster, manifest, windows)
+        check_window_encoding(f, dynamic, grant, chip, cluster, manifest, windows, silent)
     for task in tasks:
         for grant in task.grants:
-            check_window_encoding(f, task, grant, chip, cluster, manifest, windows)
+            check_window_encoding(f, task, grant, chip, cluster, manifest, windows, silent)
         count = len(task.grants) + len(task.maps)
         if task.watches:
             count = count + 1
@@ -1649,8 +1650,14 @@ def check_encoding(f, tasks, dynamic, chip, cluster, manifest):
                                                                                 manifest.thread_windows))
 
 
-def check_window_encoding(f, holder, grant, chip, cluster, manifest, windows):
+def check_window_encoding(f, holder, grant, chip, cluster, manifest, windows, silent):
     if grant.space != "mem":
+        return
+    if grant.device.bus_master and silent:
+        f.refuse(grant.node, "encoding.bus-master",
+                 "%s holds `%s`, a bus master, and the bus gate of %s refuses an access without a fault, "
+                 "so a transfer it refused would go unseen; the kernel refuses every window over a bus master "
+                 "where the bus gate is silent" % (holder.label(), grant.path, view_name(chip, silent[0])))
         return
     if not encodable(manifest, grant.base, grant.size):
         f.refuse(grant.node, "encoding.window",

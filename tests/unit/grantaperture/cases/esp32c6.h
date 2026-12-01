@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// The esp32c6 windows, from ESP32-C6 TRM Table 5.3-2.
+// The esp32c6 windows, from ESP32-C6 TRM Table 5.3-2, as the HP node's real gate answers them.
 
 #ifndef KICKOS_TESTS_UNIT_GRANTAPERTURE_CASES_ESP32C6_H
 #define KICKOS_TESTS_UNIT_GRANTAPERTURE_CASES_ESP32C6_H
 
 #include "../aperture_case.h"
+
+#include "esp32c6_rows.h"
 
 constexpr ApertureCase CASES[] = {
     {"SPI0", 0x60002000u, 0x1000u, -KOS_EINVAL},
@@ -29,9 +31,17 @@ constexpr ApertureCase CASES[] = {
     {"ASSIST_DEBUG", 0x600C2000u, 0x1000u, -KOS_EINVAL},
     {"INTPRI", 0x600C5000u, 0x1000u, -KOS_EINVAL},
     {"UART1", 0x60001000u, 0x1000u, 0},
-    {"RMT", 0x60006000u, 0x1000u, 0},
-    {"LP_I2C", 0x600B1800u, 0x400u, 0},
+    {"UART1 upper half", 0x60001800u, 0x800u, 0},
     {"RTC_WDT", 0x600B1C00u, 0x400u, 0},
+    // In an aperture, and no row opens them.
+    {"RMT", 0x60006000u, 0x1000u, -KOS_EPERM},
+    {"LP_I2C", 0x600B1800u, 0x400u, -KOS_EPERM},
+    // Bus masters, opened by a row or not.
+    {"GDMA", 0x60080000u, 0x1000u, -KOS_EPERM},
+    {"GDMA channel page", 0x60080100u, 0x100u, -KOS_EPERM},
+    {"SDIO", 0x60016000u, 0x1000u, -KOS_EPERM},
+    {"MEM_MONITOR", 0x60092000u, 0x1000u, -KOS_EPERM},
+    {"TRACE", 0x600C0000u, 0x1000u, -KOS_EPERM},
 };
 
 #endif

@@ -899,10 +899,23 @@ word the gate rests on, on HP_APM, LP_APM and LP_APM0, reads each back once all 
 refuses the boot naming a word that does not hold (`arch/riscv/chip/esp32c6/apm_rows.h`); overlaps are a permit
 UNION (16.3.2.3), so a later region granting `R0_R | R0_W` beats it on the overlap. `arch_init`
 programs each gate's rows into its regions from 1 up and writes its `FILTER_EN` whole, so a region
-no row names stays off: for REE0 each device node 0's composition grants and nothing else, none in
-an image linking no composition, so a U-mode task reaches through the APM only a device a
-composition grants it, and no CPU peripheral and no HP SRAM, which PMP alone gates for the HP CPU
-(Table 16.1-1); for the LP node, which `arch_amp_release_peers` moves to
+no row names stays off: for REE0 each device node 0's composition grants or lists under
+`dynamic_devices` and nothing else, none in an image linking no composition, so a U-mode task reaches
+through the APM only a device its composition names, and no CPU peripheral and no HP SRAM, which
+PMP alone gates for the HP CPU (Table 16.1-1). A window granted at run time, by a spawn's window
+list, is therefore over a device of `dynamic_devices`. The kernel refuses with `-KOS_EPERM` every
+device window that no REE0 row opens for reads and writes (`arch_window_gate_open`, asked by
+`grant_device_window_admit` on a spawn's window list on every build, and on an image's declared
+spans where the build checks them, `KICKOS_IMAGE_CHECK_SPANS`, which only an enforcing build does):
+an HP thread runs in user mode, so REE0, whether or not the build enforces the PMP. So
+every PMP entry over a device lies inside a row, and an HP user access the APM would refuse is a
+PMP fault first where the build enforces, and refused at admission where it does not. It is a
+permission refusal: the window is a device the composition did not give this node. No row opens anything to REE2, the mode
+of every bus master (GDMA, SDIO, MEM_MONITOR, TRACE), so a DMA transfer could only be refused in
+silence: the kernel refuses every window over a bus master with `-KOS_EPERM` on every build, and
+the composition tool refuses its declaration (`encoding.bus-master`). The LP node links the same
+rows and refuses, the same way, every device window no node 1 row opens: its threads run in REE1
+whatever the build enforces. For the LP node, which `arch_amp_release_peers` moves to
 REE1 before it wakes it because every other bus master shares REE2 at power-up (16.3.2 Note),
 its slice, the shared window, the LP spans its kernel uses (its PMU row covering only the kernel's own
 words, PMU_LP_INT_ST to PMU_HP_LP_CPU_COMM) and its granted devices. The APM registers are writable only in TEE mode

@@ -180,8 +180,10 @@ and gates on CDC host-drain, so app/boot output is dropped; UART0 does not.
 - **`esp32c6-wroom`: a DMA master reaches HP SRAM only through the APM.** Every master but the
   two CPUs reaches HP SRAM through the HP_APM M1 path in REE2, its reset mode, and the APM denies
   every REE mode at reset (C6 TRM 16.1, Table 16.1-1, p.559; 16.3.2, p.563). KickOS opens no region
-  to REE2, so a task granted the GDMA window moves nothing into SRAM. The window itself needs `AUTH_BUS_MASTER`, the
-  chip file marking GDMA, SDIO, MEM_MONITOR and TRACE as bus masters.
+  to REE2, so a DMA transfer could only be refused in silence: the kernel refuses every window over
+  GDMA, SDIO, MEM_MONITOR and TRACE, the chip file's bus masters, with `-KOS_EPERM`, and the
+  composition tool refuses their declaration (`architecture.md`, the APM section). DMA on this
+  chip waits for the driver era (`TODO.md`).
 - **`imx8mp-evk` IS THE FLEET'S FIRST MODEL OF A REAL PART RATHER THAN OF A BOARD, and every
   number below is emulator-grade.** There is no i.MX8MP on this bench; the witness is
   `qemu-system-aarch64 -M imx8mp-evk` (11.1.0) and nothing else. The board is `arch/arm64` /
@@ -1444,8 +1446,8 @@ loads a line straight into UART0's FIFO, calls `arch_console_flush_sync`, and ho
 transmitter in reset the moment the flush returns, so `tests/integration/check_c6txidle.sh` finds
 the line's last byte whole only where the flush waited for the frame. The image also times the
 wait against the measured frame and reads `ST_UTX_OUT` while the line shifts and after 10 ms of
-quiet line. It cannot be a U-mode thread: the APM answers an ungranted REE0 read of UART0 with 0
-and drops the store, without a trap, and 0 is the idle encoding under test. The C6 keeps
+quiet line. It cannot be a U-mode thread: the kernel console keeps UART0, and the default
+composition declares no UART0 window, so no APM row opens it to user mode either. The C6 keeps
 `ST_UTX_OUT` in `FSM_STATUS[7:4]`; `[3:0]` is the receiver's state machine, which reads idle through
 a whole transmission. Its capture:
 

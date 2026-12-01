@@ -19,7 +19,12 @@ RegionSeam g_region_seam = {.min_region = KICKOS_CHIP_REGION_GRANULE,
                             .pow2 = KICKOS_CHIP_REGION_POW2,
                             .reserved = kickos::chip::reserved_blocks,
                             .apertures = kickos::chip::window_apertures,
-                            .bus_masters = kickos::chip::bus_master_apertures};
+                            .bus_masters = kickos::chip::bus_master_apertures,
+#if defined(CASE_GATE)
+                            .bitband = 0,
+                            .gate = CASE_GATE
+#endif
+};
 
 namespace
 {

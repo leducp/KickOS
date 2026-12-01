@@ -23,6 +23,8 @@ struct RegionSeam
     struct arch_reserved_span apertures = {};
     struct arch_reserved_span bus_masters = {};
     int bitband = 0;
+    // arch_window_gate_open's answer; null opens every window.
+    int (*gate)(uintptr_t base, size_t size) = nullptr;
 };
 
 extern RegionSeam g_region_seam;

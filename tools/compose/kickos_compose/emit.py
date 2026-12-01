@@ -185,8 +185,9 @@ def node_of(manifest_path):
 
 def emits_gate(manifest, chip):
     """Whether this build's system target carries the gate assignment: node 0 of a partition, or
-    a build outside any partition of a chip stating a partition gate."""
-    return manifest.amp_node == 0 or (manifest.amp_node is None and chip.partition_gate is not None)
+    any build of a chip stating a partition gate, every node of a partition linking the partition's
+    rows."""
+    return manifest.amp_node == 0 or chip.partition_gate is not None
 
 
 def single_gate(f, admitted):

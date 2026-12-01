@@ -2,12 +2,14 @@
 # Copyright (c) 2026 Philippe Leduc
 #
 # The suite on node 1, serving the first port the partition names it and using every port it
-# names another node.
+# names another node, beside a dynamic window its device arms take: the APM opens to node 1 only
+# what its composition names.
 
 version: 1
 stdout: /amp/6
 ends: main
 heap: 0
+dynamic_devices: [/dev/timg1]
 
 shared:
   - name: /shm/share

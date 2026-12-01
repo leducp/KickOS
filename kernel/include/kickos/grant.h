@@ -108,7 +108,8 @@ namespace kickos
 
     // The device arm every device window passes, at a spawn and in a declaration at boot: 0,
     // -KOS_EINVAL (empty, wrapping, outside every aperture, not one region) or -KOS_EPERM (the
-    // kernel's own device, a bit-band alias). Neither authority nor occupancy.
+    // kernel's own device, a bit-band alias, a window the chip's bus gate keeps closed,
+    // arch_window_gate_open). Neither authority nor occupancy.
     int grant_device_window_admit(uintptr_t base, size_t size);
 }
 

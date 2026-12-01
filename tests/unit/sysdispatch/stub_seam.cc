@@ -199,6 +199,11 @@ extern "C"
         return {};
     }
 
+    int arch_window_gate_open(uintptr_t, size_t)
+    {
+        return 1;
+    }
+
     int arch_bitband_present(void)
     {
         return 0;
