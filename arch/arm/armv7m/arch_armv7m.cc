@@ -427,7 +427,14 @@ void arch_fault_redirect_to_exit(void* frame)
     }
     else if (armv7m_user_frame_trusted(frame, cfsr))
     {
-        kickos_fault_record("CFSR", cfsr, f[6], addr, addr_valid);
+        if ((cfsr & ARMV7M_CFSR_IMPRECISERR) != 0u) // the stacked PC is past the faulting store
+        {
+            kickos_fault_record_unverified_pc("CFSR", cfsr, f[6], addr, addr_valid);
+        }
+        else
+        {
+            kickos_fault_record("CFSR", cfsr, f[6], addr, addr_valid);
+        }
     }
     else
     {

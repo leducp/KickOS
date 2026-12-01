@@ -26,6 +26,9 @@ namespace kickos
     namespace ampfix
     {
         uint32_t g_node = 0;
+        uint32_t g_mask_depth = 0;
+        uint32_t g_unmasked_ids = 0;
+        uint32_t g_init_unmasked = 0;
         uint32_t g_sends = 0;
         uint32_t g_sent_mask = 0;
         void (*g_on_raise)() = nullptr;
@@ -82,12 +85,14 @@ namespace kickos
             }
             // ONCE PER NODE IDENTITY: window_init seats THIS node's own rows and no other's,
             // and the arms below consume at more than one.
+            uint32_t const unmasked = g_unmasked_ids;
             for (uint32_t n = 0; n < amp::NODE_MAX; n++)
             {
                 g_node = n;
                 amp::window_init();
                 amp::calls_open();
             }
+            g_init_unmasked = g_unmasked_ids - unmasked;
             g_node = 0;
             g_sends = 0;
             g_sent_mask = 0;
@@ -188,6 +193,10 @@ extern "C"
 #if KICKOS_NUM_CORES > 1
 uint32_t arch_cpu_id(void)
 {
+    if (kickos::ampfix::g_mask_depth == 0)
+    {
+        kickos::ampfix::g_unmasked_ids++;
+    }
     return kickos::ampfix::g_node;
 }
 
@@ -209,11 +218,14 @@ void arch_ipi_fence(void)
 
 arch_irq_state_t arch_irq_save(void)
 {
-    return 0;
+    arch_irq_state_t const prior = kickos::ampfix::g_mask_depth;
+    kickos::ampfix::g_mask_depth++;
+    return prior;
 }
 
-void arch_irq_restore(arch_irq_state_t)
+void arch_irq_restore(arch_irq_state_t state)
 {
+    kickos::ampfix::g_mask_depth = static_cast<uint32_t>(state);
 }
 
 }

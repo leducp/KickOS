@@ -536,6 +536,19 @@ namespace kickos
                 EXPECT_EQ(run_refs(obj), 2u);
             }
 
+            TEST_F(FrameRunHold, a_flag_past_32_bits_is_refused_not_masked_off)
+            {
+                uint32_t fcap = KCAP_INVALID;
+                uint32_t acap = KCAP_INVALID;
+                ASSERT_EQ(create(G, &fcap), 0);
+                ASSERT_EQ(space_self(&acap), 0);
+                int const obj = obj_of(main_, fcap);
+                uintptr_t const high = static_cast<uintptr_t>(1) << 32;
+                EXPECT_EQ(err(call_as(main_, KOS_SYS_FRAME_MAP, fcap, acap, va_word(0), high)),
+                          -KOS_EINVAL);
+                EXPECT_EQ(run_refs(obj), 1u) << "the narrowed flags mapped the run";
+            }
+
             TEST_F(FrameRunHold, the_address_word_is_checked_as_an_out_word_and_maps_nothing)
             {
                 uint32_t fcap = KCAP_INVALID;

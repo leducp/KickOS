@@ -70,11 +70,11 @@ namespace kickos
                         syscall_dispatch(KOS_SYS_TERMINAL_OUTCOME, outcome, 0, 0, 0, 0));
                 }
 
-                int32_t shutdown(uint32_t authority, uint32_t outcome)
+                int32_t shutdown(uint32_t authority, uintptr_t outcome, uintptr_t status = STATUS)
                 {
                     cap_seat_authority(caller_, authority);
                     return static_cast<int32_t>(
-                        syscall_dispatch(KOS_SYS_SHUTDOWN, STATUS, outcome, 0, 0, 0));
+                        syscall_dispatch(KOS_SYS_SHUTDOWN, status, outcome, 0, 0, 0));
                 }
 
                 void panic(Thread* t, uint32_t authority)
@@ -98,6 +98,33 @@ namespace kickos
             {
                 EXPECT_EQ(shutdown(CAP_AUTH_ALL, KOS_SHUTDOWN_BOOTLOADER + 1), -KOS_EINVAL);
                 expect_untouched();
+            }
+
+            TEST_F(SysShutdown, an_outcome_word_past_32_bits_is_refused_not_narrowed)
+            {
+                static_assert(sizeof(uintptr_t) > sizeof(uint32_t), "the host word is the wider");
+                uintptr_t const wide = (static_cast<uintptr_t>(1) << 32) | KOS_SHUTDOWN_HALT;
+                EXPECT_EQ(shutdown(CAP_AUTH_ALL, wide), -KOS_EINVAL);
+                expect_untouched();
+            }
+
+            TEST_F(SysShutdown, a_status_word_other_than_an_ints_extension_is_refused)
+            {
+                uintptr_t const wide = (static_cast<uintptr_t>(1) << 32) | STATUS;
+                EXPECT_EQ(shutdown(CAP_AUTH_ALL, KOS_SHUTDOWN_REBOOT, wide), -KOS_EINVAL);
+                uintptr_t const unextended = static_cast<uint32_t>(-STATUS);
+                EXPECT_EQ(shutdown(CAP_AUTH_ALL, KOS_SHUTDOWN_REBOOT, unextended), -KOS_EINVAL);
+                expect_untouched();
+            }
+
+            TEST_F(SysShutdown, a_negative_status_halts_with_it)
+            {
+                EXPECT_EXIT(
+                    {
+                        dup2(STDERR_FILENO, STDOUT_FILENO);
+                        shutdown(AUTH_SYSTEM, KOS_SHUTDOWN_HALT, static_cast<uintptr_t>(-STATUS));
+                    },
+                    ::testing::ExitedWithCode(1), "kickos_terminate\\(-7\\) ended the arm");
             }
 
             // Authority answers first: no outcome is examined for a caller that may not end the

@@ -298,6 +298,8 @@ namespace kickos
         uintptr_t base = 0;
         size_t bytes = 0;
         bool done = false;
+        // aspace_cap_map: the pass mapped under a range of its map, not only took tables.
+        bool mapped = false;
     };
 
     // One locked pass of the self-grant: map at most ASPACE_MAP_PASS_PAGES more pages of the
@@ -337,10 +339,10 @@ namespace kickos
     // -KOS_EBUSY. A mapping it starts is `holder`'s (a thread slot index plus one), and a
     // refused first pass leaves nothing; a later one leaves it pending for its holder to take
     // back (aspace_cap_map_unwind). Where `resuming`, a pass of a map whose earlier passes
-    // mapped something, the same mapping found complete is done. Return -KOS_ENOMEM for
-    // unavailable space, -KOS_EINVAL for an invalid range, -KOS_EBUSY where another mapping of
-    // the run carries another memory type, or -KOS_EAGAIN where `payer`, the space's, cannot
-    // take the tables.
+    // mapped something (MapPass::mapped), the same mapping found complete is done. Return
+    // -KOS_ENOMEM for unavailable space, -KOS_EINVAL for an invalid range, -KOS_EBUSY where
+    // another mapping of the run carries another memory type, or -KOS_EAGAIN where `payer`, the
+    // space's, cannot take the tables.
     int aspace_cap_map(Task const* payer, struct arch_aspace* space, VirtualRanges* ranges,
                        uintptr_t* at, int run_obj, arch_phys_addr_t base, uint32_t pages,
                        uint32_t rights, enum arch_map_memtype type, MapPass* pass,

@@ -2364,6 +2364,27 @@ namespace kickos
                 EXPECT_EQ(loose_frames(), used) << "a reserved table frame leaked";
             }
 
+            // A pass that only took tables reserved nothing, so the mapping it then finds is not
+            // its own.
+            TEST_F(SysWideTables, a_second_map_of_a_long_run_at_its_mapped_address_is_refused)
+            {
+                RunCaps const run = mint(LONG_PAGES);
+                ASSERT_NE(run.obj, FRAME_RUN_NONE);
+                ASSERT_GT(arch_aspace_range_tables(RUN_VA, LONG_PAGES), ASPACE_TABLE_PASS_FRAMES)
+                    << "fixture: the reserve fits one pass";
+                ASSERT_EQ(err(call_as(g_main, KOS_SYS_FRAME_MAP, run.fcap, run.acap,
+                                      va_word(RUN_VA), 0)),
+                          0);
+                uint8_t const refs = run_refs(run.obj);
+                EXPECT_EQ(err(call_as(g_main, KOS_SYS_FRAME_MAP, run.fcap, run.acap,
+                                      va_word(RUN_VA), 0)),
+                          -KOS_ENOMEM);
+                EXPECT_EQ(run_refs(run.obj), refs);
+                EXPECT_EQ(record_of(g_main).table_count, 0u);
+                EXPECT_EQ(call_as(g_main, KOS_SYS_FRAME_UNMAP, run.fcap, run.acap, RUN_VA), 0u);
+                EXPECT_EQ(space_mapped(thread_domain(g_main), RUN_VA), 0u);
+            }
+
             TEST_F(SysWideTables, a_long_window_spawn_takes_its_tables_before_it_builds_in_bounded_passes)
             {
                 uintptr_t const blk = reserve_only(LONG_PAGES * G);
@@ -3151,6 +3172,21 @@ namespace kickos
                 uint32_t note_ = KCAP_INVALID;
                 uint32_t poked_inside_ = 0xDEADu;
             };
+
+            TEST_F(SysPresyncWatch, an_undelivered_re_arm_keeps_the_earlier_watch)
+            {
+                watch_while_staged();
+                uint32_t again = KCAP_INVALID;
+                ASSERT_EQ(notify_badge(g_main, note_, WATCH_BIT + 1u, &again), 0);
+                refuse_acquire(uva(EDIT_OUT), 1);
+                EXPECT_EQ(err(call_as(g_main, KOS_SYS_WATCH,
+                                      watch_spec(KOS_WATCH_INSTANCE, KOS_INSTANCE_STARTABLE),
+                                      program_for(g_main), again, uva(EDIT_PARAMS, PROGRAM_AT),
+                                      uva(EDIT_OUT))),
+                          -KOS_EFAULT);
+                unstage(Unstage::BEGIN);
+                EXPECT_EQ(pending(), 1u << WATCH_BIT) << "the refused re-arm took the earlier one";
+            }
 
             TEST_F(SysPresyncWatch, a_call_entering_with_the_copy_staged_raises_the_watch_it_held)
             {

@@ -103,7 +103,7 @@ namespace
         EXPECT_EQ(notify_bind(b.server, b.note), 0);
         EXPECT_EQ(bound_thread(b.obj), b.server);
         EXPECT_EQ(irq_claim(b.server, LINE, 0, &b.claim), 0);
-        EXPECT_EQ(watch_call(b.server, watch_spec(KOS_WATCH_IRQ, KOS_IRQ_FIRED), b.claim, b.note, 0, nullptr), 0);
+        EXPECT_EQ(watch_call(b.server, watch_spec(KOS_WATCH_IRQ, KOS_IRQ_FIRED), b.claim, b.note, 0, 0), 0);
         return b;
     }
 }

@@ -276,7 +276,7 @@ namespace
     {
         uint32_t attr = 0u;
         if (not cap_check_authority(c, AUTH_MEMORY)
-            or not mem_flags_to_attr(static_cast<uint32_t>(a3), &attr))
+            or not mem_flags_to_attr(a3, &attr))
         {
             return;
         }
@@ -553,7 +553,7 @@ namespace
             return crc;
         }
         uint32_t attr = 0u;
-        if (not mem_flags_to_attr(static_cast<uint32_t>(flags), &attr))
+        if (not mem_flags_to_attr(flags, &attr))
         {
             return -KOS_EINVAL;
         }
@@ -570,8 +570,12 @@ namespace
         }
         PresyncRecord* const r = presync_record();
         // Still held at the end, so the death unwind finds it until its address is delivered.
-        r->map_into = target;
-        r->map_at = *va;
+        // Not after a pass that only took tables: the call holds no range yet.
+        if (pass.mapped)
+        {
+            r->map_into = target;
+            r->map_at = *va;
+        }
         if (pass.done)
         {
             presync_commit();
@@ -625,14 +629,12 @@ namespace
             return -KOS_EFAULT;
         }
         // A round the dispatch sends again resumes the map this one left in flight.
-        bool resuming = presync_record()->map_into != nullptr;
         int rc = PASS_MORE;
         while (rc == PASS_MORE)
         {
-            rc = frame_map_pass(fcap, acap, flags, &va, resuming);
+            rc = frame_map_pass(fcap, acap, flags, &va, presync_record()->map_into != nullptr);
             if (rc == PASS_MORE)
             {
-                resuming = true;
                 presync_yield();
             }
         }
@@ -667,6 +669,119 @@ namespace
         return rc;
     }
 #endif
+
+#if UINTPTR_MAX > UINT32_MAX
+    // The argument words each call's stub passes from a 32-bit type: bit n for argument n,
+    // zero-extended, bit n + 8 for an int argument, sign-extended. KOS_SYS_EXIT and
+    // KOS_SYS_CPU_CLOCK_SET are absent: neither has a refusal to answer with.
+    constexpr uint16_t W0 = 1u << 0;
+    constexpr uint16_t W1 = 1u << 1;
+    constexpr uint16_t W2 = 1u << 2;
+    constexpr uint16_t W3 = 1u << 3;
+    constexpr uint16_t W4 = 1u << 4;
+    constexpr unsigned SIGNED_SHIFT = 8;
+    constexpr uint16_t I0 = W0 << SIGNED_SHIFT;
+
+    struct NarrowArgs
+    {
+        uint8_t nr;
+        uint16_t words;
+    };
+    constexpr NarrowArgs NARROW_ARGS[] = {
+        {KOS_SYS_SLEEP, W0 | W1},
+        {KOS_SYS_HANDLE_CLOSE, W0},
+        {KOS_SYS_IRQ_RAISE, W0},
+        {KOS_SYS_AMP_COUNT, W0 | W1},
+        {KOS_SYS_IRQ_CLAIM, I0 | W1},
+        {KOS_SYS_NOTIFY_WAIT, W0 | W1 | W2},
+        {KOS_SYS_IRQ_ACK, W0},
+        {KOS_SYS_MUTEX_LOCK, W1 | W2},
+        {KOS_SYS_NOTIFY_BIND, W0},
+        {KOS_SYS_PINMUX_SET, W0 | W1 | W2},
+        {KOS_SYS_SHUTDOWN, I0 | W1},
+        {KOS_SYS_TERMINAL_OUTCOME, W0},
+        {KOS_SYS_CAP_NARROW, W0 | W1},
+        {KOS_SYS_PERIPH_REG_WRITE, W2},
+        {KOS_SYS_NOTIFY, W0},
+        {KOS_SYS_IRQ_DISCARD, W0},
+        {KOS_SYS_CALL, W0 | W3 | W4},
+        {KOS_SYS_NOTIFY_UNBIND, W0},
+        {KOS_SYS_THREAD_JOIN, W0 | W1 | W2},
+        {KOS_SYS_SEND, W0 | W3 | W4},
+        {KOS_SYS_THREAD_CANCEL, W0},
+        {KOS_SYS_TASK_SLAY, W0},
+        {KOS_SYS_FRAME_MAP, W0 | W1},
+        {KOS_SYS_FRAME_UNMAP, W0 | W1},
+        {KOS_SYS_THREAD_AFFINITY, W0 | W1},
+        {KOS_SYS_TASK_CORES, W0},
+        {KOS_SYS_REPLY_RECV, W0},
+        {KOS_SYS_NOTIFY_BADGE, W0 | W1},
+        {KOS_SYS_TASK_STATE, W0},
+        {KOS_SYS_WORD_WAIT, W1 | W2 | W3},
+        {KOS_SYS_WORD_WAKE, W1 | W2},
+        {KOS_SYS_ENDPOINT_BADGE, W0 | W1},
+        {KOS_SYS_TASK_CREATE, W0},
+        {KOS_SYS_REALTIME_SET, W0 | W1},
+        {KOS_SYS_WATCH, W0 | W2},
+    };
+
+    constexpr size_t narrow_args_end()
+    {
+        size_t end = 0;
+        for (NarrowArgs const& n : NARROW_ARGS)
+        {
+            if (n.nr >= end)
+            {
+                end = n.nr + 1u;
+            }
+        }
+        return end;
+    }
+    constexpr size_t NARROW_ARGS_END = narrow_args_end();
+
+    struct NarrowTable
+    {
+        uint16_t words[NARROW_ARGS_END];
+    };
+    constexpr NarrowTable narrow_table()
+    {
+        NarrowTable t{};
+        for (NarrowArgs const& n : NARROW_ARGS)
+        {
+            t.words[n.nr] = n.words;
+        }
+        return t;
+    }
+    constexpr NarrowTable NARROW_TABLE = narrow_table();
+
+    bool arg_fits(uintptr_t a, uint16_t words, unsigned n)
+    {
+        if ((words & (W0 << n)) != 0 and static_cast<uint32_t>(a) != a)
+        {
+            return false;
+        }
+        if ((words & (I0 << n)) != 0
+            and static_cast<intptr_t>(static_cast<int32_t>(a)) != static_cast<intptr_t>(a))
+        {
+            return false;
+        }
+        return true;
+    }
+
+    // A word whose bits past its 32-bit field are set is refused, never narrowed onto another
+    // value; refused before any other check of the call.
+    bool args_fit(uintptr_t nr, uintptr_t a0, uintptr_t a1, uintptr_t a2, uintptr_t a3,
+                  uintptr_t a4)
+    {
+        if (nr >= NARROW_ARGS_END)
+        {
+            return true;
+        }
+        uint16_t const words = NARROW_TABLE.words[nr];
+        return arg_fits(a0, words, 0) and arg_fits(a1, words, 1) and arg_fits(a2, words, 2)
+               and arg_fits(a3, words, 3) and arg_fits(a4, words, 4);
+    }
+#endif
 }
 
 // The death point of a cancelled thread. A cancel breaks the target's park, so it returns to
@@ -688,6 +803,12 @@ extern "C" uint64_t syscall_dispatch(uintptr_t nr,
     {
         sched::exit_current(KOS_EXIT_CANCELLED, sched::EXIT_RETURN);
     }
+#if UINTPTR_MAX > UINT32_MAX
+    if (not args_fit(nr, a0, a1, a2, a3, a4))
+    {
+        return static_cast<uint64_t>(-KOS_EINVAL);
+    }
+#endif
     uint64_t rc = 0;
 #if KICKOS_PRESYNC
     // One call site keeps syscall_body inlined: a second adds its frame to the trap red zone.
@@ -827,14 +948,8 @@ uint64_t syscall_body(uintptr_t nr,
             {
                 return static_cast<uint64_t>(rc);
             }
-            uint32_t const node = static_cast<uint32_t>(a0);
-            uint32_t const which = static_cast<uint32_t>(a1);
-            if (node != a0 or which != a1)
-            {
-                return static_cast<uint64_t>(-KOS_EINVAL);
-            }
             uint32_t count = 0;
-            rc = amp::count_read(node, which, &count);
+            rc = amp::count_read(static_cast<uint32_t>(a0), static_cast<uint32_t>(a1), &count);
             return out_word_deliver(a2, rc, count);
         }
 #endif
@@ -922,8 +1037,7 @@ uint64_t syscall_body(uintptr_t nr,
         {
             // UNGATED by authority: each kind gates on its source (watch.cc).
             uint32_t const spec = static_cast<uint32_t>(a0);
-            uint32_t h = KCAP_INVALID;
-            uint32_t* out = nullptr;
+            uintptr_t out = 0;
             if ((spec >> KOS_WATCH_KIND_SHIFT) == KOS_WATCH_INSTANCE)
             {
                 int const rc = cap_out_check(a4);
@@ -931,15 +1045,10 @@ uint64_t syscall_body(uintptr_t nr,
                 {
                     return static_cast<uint64_t>(rc);
                 }
-                out = &h;
+                out = a4;
             }
-            int const rc =
-                watch_call(sched::current(), spec, a1, static_cast<uint32_t>(a2), a3, out);
-            if (out == nullptr)
-            {
-                return static_cast<uint64_t>(rc);
-            }
-            return cap_out_deliver(a4, rc, h);
+            return static_cast<uint64_t>(
+                watch_call(sched::current(), spec, a1, static_cast<uint32_t>(a2), a3, out));
         }
         case KOS_SYS_WINDOW_GET:
         {
