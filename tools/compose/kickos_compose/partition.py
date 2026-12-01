@@ -52,6 +52,9 @@ def node_manifest(manifest, node):
     """The manifest as node `node`'s build reads it: this build's, its node index set."""
     made = copy.copy(manifest)
     made.amp_node = node
+    # The arch is this build's node's alone: a peer may run another cluster.
+    if node != manifest.amp_node:
+        made.arch = None
     return made
 
 
@@ -363,8 +366,14 @@ def coherent(chips_views):
 
 
 def check_cached(files, admitted):
-    """partition.cached-incoherent: a `cached` partition region nodes that are not coherent map,
-    unless every node mapping it accepts `cached_incoherent`."""
+    """partition.cached-incoherent: a `cached` partition region nodes that are not coherent map, or
+    one over a data cache while a task of any node holds a bus master, unless every node mapping it
+    accepts `cached_incoherent`."""
+    master = None
+    for k, made in enumerate(admitted):
+        for grant in mem_grants(made):
+            if grant.device.bus_master and master is None:
+                master = (k, grant)
     regions = {}
     for k, made in enumerate(admitted):
         for path, region in partition_regions(made):
@@ -374,19 +383,22 @@ def check_cached(files, admitted):
             if mapping:
                 regions.setdefault(path, []).append(k)
     for path, nodes in regions.items():
-        if len(nodes) < 2:
-            continue
-        if coherent([(admitted[k].chip, cluster_views(admitted[k].chip, admitted[k].cluster)) for k in nodes]):
+        listed = ", ".join(str(n) for n in nodes)
+        if len(nodes) > 1 and not coherent([(admitted[k].chip, cluster_views(admitted[k].chip, admitted[k].cluster))
+                                            for k in nodes]):
+            reason = "nodes %s map it from caches the chip file does not declare coherent" % listed
+        elif master is not None and admitted[nodes[0]].chip.data_cache:
+            reason = ("%s holds `%s` on node %d, a bus master that reaches memory past the data cache of node(s) %s "
+                      "mapping it" % (master[1].task.label(), master[1].path, master[0], listed))
+        else:
             continue
         for k in nodes:
             made = admitted[k]
             if "cached_incoherent" in [name for name, node in made.accepts]:
                 continue
             files[k].refuse(made.shared[path].cache_node, "partition.cached-incoherent",
-                            "partition region `%s` is `cached`, and nodes %s map it from caches the chip file "
-                            "does not declare coherent, so every one of them needs `cached_incoherent` in its "
-                            "`accepts` and does its own cache maintenance"
-                            % (path, ", ".join(str(n) for n in nodes)))
+                            "partition region `%s` is `cached`, and %s, so every one of them needs "
+                            "`cached_incoherent` in its `accepts` and does its own cache maintenance" % (path, reason))
 
 
 def fronted(gate, grant):

@@ -178,9 +178,9 @@ def held_by(task):
 
 def kept_by_init(tasks, manifest):
     """What the init holds for life: its notification, the program its tasks are instances of, each AMP
-    port, every endpoint it creates for a served /svc path, a console driver's included, each
-    watcher's notification, and the INSTANCE watch each task it starts may wait on its last
-    incarnation's death through, all of them at once."""
+    port, every endpoint it creates for a /svc path a task it starts serves, a console driver's
+    included, each watcher's notification, and the INSTANCE watch each task it starts may wait on its
+    last incarnation's death through, all of them at once."""
     kept = Held()
     kept.notifications = 1
     kept.programs = 1
@@ -188,9 +188,10 @@ def kept_by_init(tasks, manifest):
     kept.watches = len([task for task in own_tasks(tasks) if not task.on_request])
     for task in tasks:
         if task.catalogue is not None:
-            kept.endpoints = kept.endpoints + task.catalogue.endpoints
+            if not task.on_request:
+                kept.endpoints = kept.endpoints + task.catalogue.endpoints
         elif task.driver is None:
-            if task.serves is not None and not task.serves[0].startswith("/amp/"):
+            if task.serves is not None and not task.serves[0].startswith("/amp/") and not task.on_request:
                 kept.endpoints = kept.endpoints + 1
             if task.watches:
                 kept.notifications = kept.notifications + 1
@@ -224,11 +225,13 @@ def start_of(task):
 
 def init_peak(tasks, manifest, measure):
     """(the task whose start makes `measure` of the init's holding peak, or None, that Held): what
-    the init keeps for life plus the most one start holds."""
+    the init keeps for life plus the most one of its starts holds."""
     kept = kept_by_init(tasks, manifest)
     largest = None
     peak = Held()
     for task in tasks:
+        if task.on_request:
+            continue
         start = start_of(task)
         if measure(start) > measure(peak):
             largest = task

@@ -18,9 +18,10 @@ from kickos_compose.manifest import read_manifest
 from kickos_compose.subset import File, Report
 from kickos_compose.__main__ import REFUSED
 from test_arms import (
-    ARM64_AMP, ARM64_PAIR, C6_AMP, C6_MANIFEST, C6_PAIR, FAR_STDOUT, IMX_MANIFEST, IMX_SYSTEM, LOCAL, MANIFESTS, ON_REQUEST_SERVING,
-    PLATFORM, REGION_POOLS, RIGHT_BITS, RIGHTS_HEADER, RP_AMP, RP_PAIR, SLOT_BITS, SYSTEMS, TREE, VIRTIO, XMC_PROTECTION,
-    amp_of, defaulted, manifest_of, mutate, read, write,
+    ARM64_AMP, ARM64_PAIR, C6_AMP, C6_MANIFEST, C6_PAIR, CONSOLE_DRIVER, FAR_STDOUT, IMX_MANIFEST, IMX_SYSTEM, LOCAL,
+    MANIFESTS, ON_REQUEST, ON_REQUEST_SERVING, PLAIN_DRIVER, PLATFORM, REGION_POOLS, RIGHTS_HEADER, RIGHT_BITS, RP_AMP,
+    RP_PAIR, SINK_REQUEST, SLOT_BITS, SYSTEMS, TREE, VIRTIO, XMC_PROTECTION, amp_of, defaulted, manifest_of, mutate, read,
+    write,
 )
 
 sys.path.insert(0, os.path.join(TREE, "tools", "manifest"))
@@ -511,11 +512,11 @@ class Emitted(unittest.TestCase):
         run = self.emit_cli(path, missing, outputs)
         self.assertNotIn(run.returncode, (0, REFUSED), run.stdout + run.stderr)
 
-    def cost(self, name, edits=()):
+    def cost(self, name, edits=(), manifest_edits=()):
         path = os.path.join(self.systems, "cost-" + name)
         write(path, mutate(read(os.path.join(SYSTEMS, name)), edits)[0])
         manifest = os.path.join(self.scratch, "manifest.yaml")
-        write(manifest, MANIFESTS[name])
+        write(manifest, mutate(MANIFESTS[name], manifest_edits)[0])
         env = dict(os.environ)
         env["PYTHONPATH"] = os.path.join(TREE, "tools", "compose")
         return subprocess.run([sys.executable, "-m", "kickos_compose", "cost", path, "--manifest", manifest],
@@ -535,6 +536,20 @@ class Emitted(unittest.TestCase):
         self.assertEqual(main.returncode, 0, main.stdout + main.stderr)
         self.assertIn("cap_slots 9\n", main.stdout)
         self.assertIn("cap_slots 10\n", named.stdout)
+
+    def test_the_init_holds_nothing_for_a_task_started_on_request(self):
+        mains = [("program: sensor", "program: main"), ("program: health", "program: main")]
+        console = [PLAIN_DRIVER, CONSOLE_DRIVER]
+        for name, edits, edit, manifest_edits in (("qemu-x86_64.yaml", mains, ON_REQUEST, ()),
+                                                  ("qemu-x86_64.yaml", mains, ON_REQUEST_SERVING, ()),
+                                                  ("qemu-arm64.yaml", [], SINK_REQUEST, console)):
+            alone = self.cost(name, edits, manifest_edits)
+            run = self.cost(name, edits + [edit], manifest_edits)
+            self.assertEqual(alone.returncode, 0, alone.stdout + alone.stderr)
+            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+            for figure in ("cap_slots", "endpoints"):
+                self.assertEqual(re.search(r"^%s \d+$" % figure, run.stdout, re.M).group(0),
+                                 re.search(r"^%s \d+$" % figure, alone.stdout, re.M).group(0), edit)
 
     def test_cost_of_a_refused_composition_prints_its_refusals(self):
         run = self.cost("qemu-x86_64.yaml", [("devices: [/dev/cmos_rtc]", "devices: [/dev/cmos_rtc9]")])
