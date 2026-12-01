@@ -54,6 +54,12 @@ namespace kickos
     // Thread context, no lock held.
     bool kconsole_record_wait(uint32_t need);
     void krecord_end(void);
+    // From an interrupt: one record line, held for a published console's driver and handed to it
+    // at once, or queued in a kernel-owned ring that a TX interrupt drains. 0 where it was dropped:
+    // no held record could take it whole, or the console is reclaimed or panicked, its ring
+    // unarmed, full or with no TX interrupt. It never waits on the device: at most its first byte
+    // goes to a free TX slot, to start the drain.
+    int kconsole_isr_record(char const* buf, size_t n);
     // A thread slain inside its record, its kernel console write or its publish's drain never
     // reaches their ends: its open record is dropped, its chip-writer bracket left, and its
     // hand-off abandoned, the console then the kernel's, polled.

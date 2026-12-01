@@ -92,6 +92,11 @@ int console_tx_armed(void);
 // (console_room_wait).
 int console_tx_insert_line(char const* buf, size_t n, int crlf);
 
+// Caller holds IrqLock. The whole line into an armed ring that a TX interrupt drains, or 0: an
+// unarmed ring, one with no TX interrupt and a full one each refuse it, so nothing waits on the
+// device.
+int console_tx_insert_isr(char const* buf, size_t n, int crlf);
+
 // The ring bytes a line takes once crlf expands each '\n' to CR+LF.
 uint32_t console_tx_line_needed(char const* buf, size_t n, int crlf);
 
@@ -151,9 +156,10 @@ void console_tx_deinit(void);
 // call runs under IrqLock. Records may be open at once, each under the key of the thread
 // writing it; a reader sees one only once committed, in the order of the commits.
 //
-// append: holds a line in `key`'s record, opening it on the first; 0 where nothing can be held,
-// the ring being armed, storageless or too full to open one. A line that does not fit, or would
-// take the record past `max` bytes, is dropped, and so is every later line of that record.
+// append: holds a line in `key`'s record, opening it on the first; 0 where it is not held: the
+// ring armed, storageless or too full to open one, or the line dropped. A line that does not fit,
+// or would take the record past `max` bytes, is dropped, and so is every later line of that
+// record.
 // commit: nonzero where `key` had a record open. Its masked cost is at most L + 6 passes over the
 // ring's storage, L the lines of that record. abandon: drops it.
 // write_sync: writes what is held with console_write_line_sync and changes nothing: the committed

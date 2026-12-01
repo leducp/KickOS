@@ -701,8 +701,8 @@ namespace kickos
     // that can take one, as much as its buffer takes; with none they wait for its next receive.
     // A receiver whose buffer the map loaded now cannot store into is woken to receive again
     // under its own, and the next one is tried: at most one wake per parked receiver. Never
-    // parks. Thread context only: a woken receiver may preempt it at the lock's release. No
-    // assert: the fault reporter is the caller.
+    // parks. A woken receiver may preempt a thread caller at the lock's release, an interrupt's
+    // at its return. No assert: the fault reporter is a caller.
     void cap_console_deliver(Held held);
 
     // Bump one reference to the object named by a global handle. The handle MUST resolve: the

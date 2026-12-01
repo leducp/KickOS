@@ -19,6 +19,7 @@ extern "C"
     uint32_t console_tx_line_needed(char const*, size_t n, int) { return static_cast<uint32_t>(n); }
     void console_tx_flush_sync(void) {}
     void console_tx_disarm(void) {}
+    int console_tx_insert_isr(char const*, size_t, int) { return 0; }
     int console_held_append(uint32_t, char const*, uint32_t, uint32_t) { return 0; }
     int console_held_commit(uint32_t) { return 0; }
     void console_held_abandon(uint32_t) {}
