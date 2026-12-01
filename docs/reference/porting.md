@@ -1628,11 +1628,10 @@ fills in, its acquire being an addition and its release a no-op.
 **An alias holds until its holder next unmasks, and no longer.** Nothing pins the frame or the
 tables an acquire walked: above one kernel core, an edit of the space that removes a leaf or
 detaches a table returns only once every other core that has installed the space has answered the
-doorbell (armv8a and rv64imac the space's resident peers, x86_64 every online core), and a core
-answers only where it unmasks. So the frame of an alias taken under a mask, on a core that has
-installed the space, goes back to the pool only after the alias is released, and a caller holds
-one across no interrupt window. A kernel copy into or out of a space other than the current
-thread's own holds the kernel lock for the whole copy, which is what makes a resident-peer
+doorbell, and a core answers only where it unmasks. So the frame of an alias taken under a mask, on
+a core that has installed the space, goes back to the pool only after the alias is released, and a
+caller holds one across no interrupt window. A kernel copy into or out of a space other than the
+current thread's own holds the kernel lock for the whole copy, which is what makes a resident-peer
 rendezvous sufficient.
 
 **The acquire takes the access it is for, and refuses two leaves.** The kernel passes

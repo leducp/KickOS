@@ -190,9 +190,10 @@ TEST_F(MapShoot, ASpaceNoCoreHasRunIsNeitherInvalidatedNorShotDown)
 
 TEST_F(MapShoot, ASpaceEveryCoreHasLeftIsStillInvalidated)
 {
+    seed(1);
     both_cores_leave();
 
-    ASSERT_EQ(arch_aspace_map(space, va, PA_A, 1, RIGHTS_DATA, ARCH_MAP_NORMAL), ARCH_ASPACE_OK);
+    ASSERT_EQ(arch_aspace_unmap(space, va, 1), ARCH_ASPACE_OK);
 
     ASSERT_EQ(ops_with(OP_INVLPG), 1u);
     EXPECT_EQ(arg_of_nth(OP_INVLPG, 0), va);
@@ -200,20 +201,47 @@ TEST_F(MapShoot, ASpaceEveryCoreHasLeftIsStillInvalidated)
     EXPECT_EQ(arg_of_nth(OP_RENDEZVOUS, 0), PEER_MASK);
 }
 
+TEST_F(MapShoot, AFreshMapRingsNoPeer)
+{
+    ASSERT_EQ(arch_aspace_map(space, va, PA_A, MANY, RIGHTS_DATA, ARCH_MAP_NORMAL),
+              ARCH_ASPACE_OK);
+
+    EXPECT_EQ(ops_with(OP_INVLPG), MANY);
+    EXPECT_EQ(ops_with(OP_RENDEZVOUS), 0u) << "no core caches a translation whose P flag is 0";
+}
+
+TEST_F(MapShoot, AnEditRingsNoCoreTheSpaceWasNeverResidentOn)
+{
+    struct arch_aspace* const here = arch_aspace_create();
+    ASSERT_NE(here, nullptr);
+    arch_aspace_activate(here);
+    ASSERT_EQ(arch_aspace_map(here, va, PA_A, 1, RIGHTS_DATA, ARCH_MAP_NORMAL), ARCH_ASPACE_OK);
+    ops_clear();
+
+    ASSERT_EQ(arch_aspace_unmap(here, va, 1), ARCH_ASPACE_OK);
+    arch_aspace_activate(space);
+    arch_aspace_destroy(here);
+
+    for (size_t i = 0; i < ops_with(OP_RENDEZVOUS); i++)
+    {
+        EXPECT_EQ(arg_of_nth(OP_RENDEZVOUS, i) & PEER_MASK, 0u) << "rendezvous " << i;
+    }
+}
+
 // One rendezvous per mapping change, whatever its page count.
 
-TEST_F(MapShoot, AMapOfManyPagesCostsTheOneRendezvousAMapOfOnePageDoes)
+TEST_F(MapShoot, ARemapOfManyPagesCostsTheOneRendezvousARemapOfOnePageDoes)
 {
-    size_t const g = arch_aspace_granule();
+    seed(MANY);
 
-    ASSERT_EQ(arch_aspace_map(space, va, PA_A, 1, RIGHTS_DATA, ARCH_MAP_NORMAL), ARCH_ASPACE_OK);
+    ASSERT_EQ(arch_aspace_map(space, va, PA_B, 1, RIGHTS_DATA, ARCH_MAP_NORMAL), ARCH_ASPACE_OK);
     ASSERT_EQ(ops_with(OP_RENDEZVOUS), 1u);
     EXPECT_EQ(arg_of_nth(OP_RENDEZVOUS, 0), PEER_MASK);
     ops_clear();
 
-    ASSERT_EQ(arch_aspace_map(space, va + g, PA_B, MANY, RIGHTS_DATA, ARCH_MAP_NORMAL),
+    ASSERT_EQ(arch_aspace_map(space, va, PA_B, MANY, RIGHTS_DATA, ARCH_MAP_NORMAL),
               ARCH_ASPACE_OK);
-    EXPECT_EQ(ops_with(OP_INVLPG), MANY);
+    EXPECT_EQ(ops_with(OP_INVLPG), 2u * MANY);
     ASSERT_EQ(ops_with(OP_RENDEZVOUS), 1u);
     EXPECT_EQ(arg_of_nth(OP_RENDEZVOUS, 0), PEER_MASK);
 }
@@ -515,6 +543,18 @@ TEST(IdentityRun, AHoleInsideTheRangeRecordsNoRun)
     EXPECT_FALSE(kickos::x86_64::aspace_identity_maps(hole))
         << "a run recorded over the hole reaches a frame the boot root does not map";
     EXPECT_TRUE(kickos::x86_64::aspace_identity_maps(hole + PAGE));
+    sysops_reset();
+}
+
+TEST(IdentityRun, ALargeLeafSelectingAHighAttributeEntryMapsAtItsOwnAddress)
+{
+    sysops_reset();
+    uintptr_t const split = firmware_split_ram();
+    uintptr_t const other = split ^ (static_cast<uintptr_t>(1) << 21);
+    firmware_large_leaf_pat(other);
+    kickos::x86_64::aspace_identity_record(0, other, other + 4 * PAGE);
+    EXPECT_TRUE(kickos::x86_64::aspace_identity_maps(other + PAGE))
+        << "the leaf's PAT bit was read as address bit 12";
     sysops_reset();
 }
 

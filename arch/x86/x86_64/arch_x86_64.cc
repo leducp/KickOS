@@ -17,6 +17,7 @@ extern "C" __attribute__((visibility("hidden"), noreturn)) void kfault_terminate
 #include <kickos/arch/arch.h>
 #include "ctx_redirect.h"
 #include "isr_resume.h"
+#include "soft_irq.h"
 #include <kickos/arch/aspace.h>
 #include <kickos/arch/desc.h>
 #include <kickos/arch/doorbell_protocol.h>
@@ -236,16 +237,9 @@ namespace
     // set behind the index is delivered by that ring.
     void dispatch_doorbell(void)
     {
-        uint32_t* const carry = &g_doorbell_lines[arch_cpu_id()];
-        for (int line = 0; line < IRQ_LINES; line++)
-        {
-            uint32_t const bit = 1u << line;
-            if ((__atomic_fetch_and(carry, ~bit, __ATOMIC_ACQ_REL) & bit) == 0)
-            {
-                continue;
-            }
-            kickos_isr_irq(line);
-        }
+        kickos::x86_64::soft_irq_drain(&g_doorbell_lines[arch_cpu_id()], &g_irq_masked,
+                                       &g_irq_pending, IRQ_LINES,
+                                       [](int line) { kickos_isr_irq(line); });
     }
 }
 
@@ -513,7 +507,7 @@ void arch_irq_clear_pending(int line)
     {
         return;
     }
-    __atomic_fetch_and(&g_irq_pending, ~(1u << line), __ATOMIC_SEQ_CST);
+    kickos::x86_64::soft_irq_clear(&g_irq_pending, &g_doorbell_lines[arch_cpu_id()], 1u << line);
 }
 
 void arch_irq_route(int line, uint32_t core)
@@ -550,18 +544,7 @@ bool arch_irq_inject(int irq)
     {
         return false;
     }
-    uint32_t const bit = 1u << irq;
-    if ((__atomic_load_n(&g_irq_masked, __ATOMIC_SEQ_CST) & bit) != 0)
-    {
-        __atomic_fetch_or(&g_irq_pending, bit, __ATOMIC_SEQ_CST);
-        // If unmask won the race before the latch, deliver this raise now.
-        if ((__atomic_load_n(&g_irq_masked, __ATOMIC_SEQ_CST) & bit) == 0
-            and (__atomic_fetch_and(&g_irq_pending, ~bit, __ATOMIC_SEQ_CST) & bit) != 0)
-        {
-            ring_line(irq, line_core(irq));
-        }
-    }
-    else
+    if (kickos::x86_64::soft_irq_latch(&g_irq_masked, &g_irq_pending, 1u << irq))
     {
         ring_line(irq, line_core(irq));
     }

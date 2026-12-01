@@ -43,29 +43,34 @@ namespace kickos::x86_64
 
         constexpr uint64_t efer_sce = 1ull << 0;
 
-        // CR4.TSD set makes RDTSC and RDTSCP privileged.
-        constexpr uint64_t cr4_tsd = 1ull << 2;
         constexpr uint64_t cr4_smep = 1ull << 20;
         constexpr uint64_t cr4_smap = 1ull << 21;
         static_assert((cr4_smep | cr4_smap) == cr4_guard, "ring3.h names the same two bits");
-        // CPUID leaf 7 subleaf 0, EBX (Intel SDM Vol 2A, CPUID).
+        // CPUID leaf 1 EDX, and leaf 7 subleaf 0 EBX (Intel SDM Vol 2A, CPUID).
+        constexpr uint32_t leaf1_edx_mce = 1u << 7;
         constexpr uint32_t leaf7_ebx_smep = 1u << 7;
         constexpr uint32_t leaf7_ebx_smap = 1u << 20;
 
         // Asked of the core that sets the bits: the boot core's floor check says nothing of an AP.
-        uint64_t guard_offered(void)
+        uint64_t cr4_offered(void)
         {
             uint32_t a = 0;
             uint32_t b = 0;
             uint32_t c = 0;
             uint32_t d = 0;
             __asm__ volatile("cpuid" : "=a"(a), "=b"(b), "=c"(c), "=d"(d) : "a"(0u), "c"(0u));
-            if (a < 7)
+            uint32_t const top = a;
+            uint64_t bits = 0;
+            __asm__ volatile("cpuid" : "=a"(a), "=b"(b), "=c"(c), "=d"(d) : "a"(1u), "c"(0u));
+            if ((d & leaf1_edx_mce) != 0)
             {
-                return 0;
+                bits |= cr4_mce;
+            }
+            if (top < 7)
+            {
+                return bits;
             }
             __asm__ volatile("cpuid" : "=a"(a), "=b"(b), "=c"(c), "=d"(d) : "a"(7u), "c"(0u));
-            uint64_t bits = 0;
             if ((b & leaf7_ebx_smep) != 0)
             {
                 bits |= cr4_smep;
@@ -143,7 +148,7 @@ namespace kickos::x86_64
         write_msr(msr_lstar, reinterpret_cast<uint64_t>(&kickos_x86_64_syscall_entry));
         write_msr(msr_fmask, fmask);
         write_msr(msr_efer, read_msr(msr_efer) | efer_sce);
-        write_cr4((read_cr4() & ~cr4_tsd) | guard_offered());
+        write_cr4(cr4_owned(read_cr4(), cr4_offered()));
     }
 
     void ring3_init(void)
@@ -155,9 +160,9 @@ namespace kickos::x86_64
         g_boot_cr4 = read_cr4();
     }
 
-    bool ring3_guard_matches_boot(void)
+    bool ring3_cr4_matches_boot(void)
     {
-        return guard_matches(g_boot_cr4, read_cr4());
+        return read_cr4() == g_boot_cr4;
     }
 
     void cpu_set_kernel_sp(uint64_t top)
