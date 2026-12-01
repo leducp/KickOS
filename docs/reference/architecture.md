@@ -922,13 +922,48 @@ words, PMU_LP_INT_ST to PMU_HP_LP_CPU_COMM) and its granted devices. The APM reg
 (= M-mode), so a REE thread cannot reprogram them even if it somehow held a PMP window over
 `0x6009_9000`; the grant path refuses that window anyway (Rule 7 lists HP_APM and HP_TEE).
 
-**An APM denial does NOT trap.** Per TRM 16.5 a blocked read returns 0, a blocked write is
-DROPPED, and a separate per-master APM interrupt fires -- there is no `mcause` 5/7. So per-thread
-isolation on this chip is proven on the **PMP** fault and never on APM, and a "no fault" result
-from an APM-scope test is not evidence that enforcement is broken. An APM-only denial is
-observable solely through the TRM's per-master exception-info registers, and KickOS defines
-**neither** the interrupt nor those registers: the header above carries only what `arch_init`
-writes, so reading them is a bench step against the TRM, not a call into the tree.
+**An APM refusal does not fault.** Per TRM 16.5 a refused read returns 0 and a refused write is
+dropped; there is no `mcause` 5/7. So per-thread isolation on this chip is proven on the **PMP**
+fault, and admission keeps every HP user access inside a row and every bus master's window out
+(above). The one accessor left that no PMP covers is the LP CPU of an amp2 partition, which runs in
+machine mode only, and the HP kernel takes the APM's violation interrupt for it. `arch_init`, with
+interrupts still off, first unroutes every interrupt matrix source the ROM or an earlier boot left
+on the device CPU interrupt (every map resets to 0, unrouted: TRM Reg 10.59, p.392). It then prints
+each of the seven paths' (HP_APM M0-M3, LP_APM M0-M1, LP_APM0 M0) record still latched, as
+`KickOS: APM <path> refused master <id> mode <m> at <address>, status <s>: latched at boot`, clears
+it (Reg 16.7, 16.11, 16.15, 16.19, 16.31, 16.35, 16.47), routes each path's interrupt matrix source
+to the device CPU interrupt (Table 10.3-1, sources 20, 21, 35-39) and enables it (`INT_EN`, Reg
+16.22, 16.38, 16.50). The interrupt is per path and not per master: the HP CPU shares paths M0, M3,
+LP_APM M1 and LP_APM0 M0 with the other masters. A path holds one record. The handler reads each
+latched record (`STATUS`, `EXCEPTION_INFO0` with the master ID and mode, `EXCEPTION_INFO1` the
+address, all three again where `EXCEPTION_INFO0` moved between two reads), clears it and reads
+`STATUS` again, so a record latched behind the one it cleared is taken in the same run, at most four
+a path (`arch/riscv/chip/esp32c6/apm_record.h`). A path's first record prints `KickOS: APM <path>
+refused master <id> mode <m> at <address>, status <s>: reported` as a record line, which a published
+console's driver receives too; after it only the path's count prints, `KickOS: APM <path> refused
+<n> records`, each time it reaches a power of two, with `; lines dropped: <k>` once the console has
+dropped any of the path's lines. The count stops at 2^32 - 1. A first record's line the console
+dropped is offered again, whole, at each power of two until it is taken.
+
+A path whose record is still latched after its four, or whose source the matrix still asserts with
+none latched when the handler reaches it, has its `INT_EN` bit cleared and its map register zeroed,
+prints `KickOS: APM <path> keeps refusing: its interrupt is off` and is not served again until the
+chip resets. So a burst of more than four refusals on one path within one run of the handler turns
+that path off for good: a later, unrelated refusal on it, by any master sharing it, is never
+reported. A user thread on the HP CPU cannot cause such a burst, since the HP CPU is in the
+handler; only a concurrent master (the LP CPU) or a record that never clears can. The bound is a
+count, not a time: one run of the handler makes, for each of the seven paths, at most 1 + 4 x 8 + 3
+register accesses and four lines, all with interrupts off. A
+record line is never written at the device from the handler: it is held whole for a published
+console's driver or queued whole in a ring that a TX interrupt drains, and dropped otherwise (before
+the ring is armed, after a reclaim or a panic, on a ring with no TX interrupt or with no room).
+
+The record holds no PC and no read, write or fetch kind, and the refused access completes (0 read,
+write dropped) before the interrupt is taken. A path's `EXCEPTION_ID` is the master's ID (TRM 16.5,
+p.565), numbered as in Table 18.4-5 (16.4, p.564; p.609), where the LP CPU is 1. The TRM gives a
+path one record and does not say whether a refusal while it is latched overwrites it. Witnessed on
+silicon, and stated nowhere in the TRM: `STATUS_CLR` de-asserts the path's interrupt, and an LP CPU
+record reads mode 2.
 
 **The C6 GPIO window's granularity is a REGISTER limit, not a PMP limit, and it is a real
 boundary caveat.** The GPIO matrix block is at `0x6009_1000` and the granted window (`c6blink`) is

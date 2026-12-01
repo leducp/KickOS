@@ -7,11 +7,13 @@
 // nothing until node 0 programs the gate.
 //
 // APM QUIRKS:
-//  - An APM denial does NOT trap (TRM 16.5): a read returns 0, a write is dropped,
-//    and a separate HP_APM interrupt fires. Only PMP produces a load/store fault. So
-//    per-thread isolation proofs must ride the PMP fault, never APM.
+//  - An APM denial does NOT trap (TRM 16.5): a read returns 0, a write is dropped, and the
+//    path's interrupt fires once enabled. Only PMP produces a load/store fault. So per-thread
+//    isolation proofs must ride the PMP fault, never APM.
 //  - Permissions are per security mode, never per master: every bus master but the two
 //    CPUs is REE2 at power-up (TRM 16.3.2.3 Note), so a REE2 permit opens to DMA too.
+//  - A violation record holds no read/write/fetch kind and no PC (Reg 16.6-16.9).
+//  - Witnessed on silicon, stated nowhere in the TRM: STATUS_CLR de-asserts the path's interrupt.
 
 #ifndef KICKOS_ARCH_RISCV_CHIP_ESP32C6_REGS_APM_H
 #define KICKOS_ARCH_RISCV_CHIP_ESP32C6_REGS_APM_H
@@ -77,6 +79,40 @@ namespace kickos::esp32c6::reg::apm
     {
         return gate + 0xC4u;
     }
+
+    // --- A path's violation record, path n of its controller: STATUS, STATUS_CLR, INFO0, INFO1
+    //     (HP_APM Reg 16.6-16.21 pp.573-578, LP_APM Reg 16.30-16.37 pp.582-584, LP_APM0 Reg
+    //     16.46-16.49 pp.588-589).
+    constexpr uintptr_t PATH_STRIDE = 0x10u;
+    inline constexpr uintptr_t path_status(uintptr_t gate, uint32_t n)
+    {
+        return gate + 0xC8u + PATH_STRIDE * n;
+    }
+    inline constexpr uintptr_t path_status_clr(uintptr_t gate, uint32_t n)
+    {
+        return gate + 0xCCu + PATH_STRIDE * n;
+    }
+    inline constexpr uintptr_t path_info0(uintptr_t gate, uint32_t n)
+    {
+        return gate + 0xD0u + PATH_STRIDE * n;
+    }
+    inline constexpr uintptr_t path_info1(uintptr_t gate, uint32_t n) // the refused address
+    {
+        return gate + 0xD4u + PATH_STRIDE * n;
+    }
+    // STATUS bit 0 a permission refusal, bit 1 an address no enabled region holds.
+    constexpr uint32_t STATUS_MASK = 0x3u;
+    constexpr uint32_t STATUS_CLR = 1u << 0;
+    // INFO0: the region bits at 15:0 (3:0 on LP_APM and LP_APM0), mode 17:16, master ID 22:18.
+    constexpr uint32_t INFO0_MODE_SHIFT = 16u;
+    constexpr uint32_t INFO0_MODE_MASK = 0x3u;
+    constexpr uint32_t INFO0_ID_SHIFT = 18u;
+    constexpr uint32_t INFO0_ID_MASK = 0x1Fu;
+
+    // INT_EN, bit n path n's interrupt (Reg 16.22 p.578, 16.38 p.585, 16.50 p.589).
+    constexpr uintptr_t HP_APM_INT_EN = HP_APM_BASE + 0x108u;
+    constexpr uintptr_t LP_APM_INT_EN = LP_APM_BASE + 0xE8u;
+    constexpr uintptr_t LP_APM0_INT_EN = LP_APM0_BASE + 0xD8u;
 
     constexpr uintptr_t FILTER_EN = filter_en(HP_APM_BASE);
 
