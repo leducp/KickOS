@@ -21,14 +21,19 @@ endif()
 
 # The generated amp_ports.h answers whatever the PRESET states and sim is a node of nothing.
 # It guards with #ifndef, so the port values below win.
+set(_ampw_posture
+  KICKOS_NUM_CORES=4
+  KICKOS_KERNEL_CORES=1
+  KICKOS_MULTICORE_MODEL_SHARED=0
+  KICKOS_AMP_NODE=1
+  KICKOS_AMP_NODES=4
+  KICKOS_AMP_PORT_COUNT=6
+  KICKOS_AMP_SELF_NODE=0
+  "KICKOS_AMP_PORT_NODE_LIST=3,3,2,2,0,2"
+  "KICKOS_AMP_PORT_PORT_LIST=0,2,4,5,6,8")
 kickos_add_unit_test(NAME amp_window
   SOURCES window.cc amp_seam.cc ${_ampw_kernel_srcs}
-  POSTURE KICKOS_NUM_CORES=4
-          KICKOS_KERNEL_CORES=1
-          KICKOS_MULTICORE_MODEL_SHARED=0
-          KICKOS_AMP_NODE=1
-          KICKOS_AMP_NODES=4
-          KICKOS_AMP_PORT_COUNT=6
-          KICKOS_AMP_SELF_NODE=0
-          "KICKOS_AMP_PORT_NODE_LIST=3,3,2,2,0,2"
-          "KICKOS_AMP_PORT_PORT_LIST=0,2,4,5,6,8")
+  POSTURE ${_ampw_posture})
+kickos_add_unit_test(NAME amp_window_peer
+  SOURCES peer.cc amp_seam.cc ${_ampw_kernel_srcs}
+  POSTURE ${_ampw_posture})

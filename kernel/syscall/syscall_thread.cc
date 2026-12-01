@@ -1468,6 +1468,15 @@ namespace kickos
 #endif
         }
 
+        // A window of `bytes` toward a create's table reserve: two more pages, an unaligned base
+        // and the first pass's one-page minimum.
+        void window_tables(size_t bytes, size_t* pages, size_t* need)
+        {
+            size_t const p = bytes / arch_aspace_granule() + 2u;
+            *pages = *pages + p;
+            *need = *need + arch_aspace_run_tables(p);
+        }
+
         // One locked pass of a create's table reserve, toward a bound over every place its
         // ranges can land, before anything is built: 1 while short, else 0, a refusal kept for
         // the build's arm to answer. A task create's new task does not exist yet: its reserve is
@@ -1481,17 +1490,13 @@ namespace kickos
             {
                 return 0;
             }
-            size_t const g = arch_aspace_granule();
             size_t pages = 0;
             size_t need = 0;
             for (uint16_t i = 0; r->has_windows and i < r->window_count; i++)
             {
                 if (r->windows[i].kind != KOS_WINDOW_PORTS)
                 {
-                    // Two more pages: an unaligned base, and the first pass's one-page minimum.
-                    size_t const p = r->windows[i].size / g + 2u;
-                    pages = pages + p;
-                    need = need + arch_aspace_run_tables(p);
+                    window_tables(r->windows[i].size, &pages, &need);
                 }
             }
             Task const* payer = domain_payer(task_domain(c->task));
@@ -1504,9 +1509,7 @@ namespace kickos
                 }
                 if (tp.block != nullptr and tp.size != 0)
                 {
-                    size_t const p = tp.size / g + 2u;
-                    pages = pages + p;
-                    need = need + arch_aspace_run_tables(p);
+                    window_tables(tp.size, &pages, &need);
                 }
                 int const sel = program_instance(c, prog, tp);
                 if (sel < 0)
@@ -1515,6 +1518,17 @@ namespace kickos
                 }
                 payer = nullptr;
                 kos_task_decl const* const d = image_decl(static_cast<size_t>(sel));
+                if (d != nullptr and (d->flags & KOS_DECL_DRIVER) != 0)
+                {
+                    kos_decl_grant const* const gr = image_decl_grants(d);
+                    for (uint16_t k = 0; k < d->grant_count; k++)
+                    {
+                        if (gr[k].kind == KOS_DECL_DEVICE)
+                        {
+                            window_tables(gr[k].size, &pages, &need);
+                        }
+                    }
+                }
                 if (pages > ASPACE_MAP_PASS_PAGES
                     and (d == nullptr
                          or need > d->budgets[static_cast<size_t>(BudgetKind::PAGES)]))

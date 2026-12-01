@@ -190,7 +190,8 @@ extern "C"
     struct arch_reserved_span arch_window_apertures(void)
     {
         static arch_reserved_block const apertures[] = {
-            {kickos::testfix::STUB_DEVICE_BASE, kickos::testfix::STUB_DEVICE_SIZE}};
+            {kickos::testfix::STUB_DEVICE_BASE, kickos::testfix::STUB_DEVICE_SIZE},
+            {kickos::testfix::STUB_WIDE_DEVICE_BASE, kickos::testfix::STUB_WIDE_DEVICE_SIZE}};
         return apertures;
     }
 

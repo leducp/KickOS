@@ -47,9 +47,9 @@ void dev_shutdown(struct kos_uart* dev)
     (void)kos_uart_close(dev);
 }
 
-int32_t dev_flush(struct kos_uart* dev)
+int32_t dev_drained(struct kos_uart* dev)
 {
-    return kos_uart_flush(dev);
+    return kos_uart_drained(dev);
 }
 
 namespace

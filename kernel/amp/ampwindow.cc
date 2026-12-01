@@ -44,6 +44,10 @@ namespace kickos
             static_assert(RING_SLOTS <= 0xFFu, "a lane count and width must fit a byte");
             Lanes g_lanes[NODE_MAX];
 
+            // Set from window_init to calls_open. Zero is also a node that runs no kernel, which
+            // binds no port and must refuse every call. A node writes its own cell alone.
+            bool g_calls_held[NODE_MAX];
+
             // Shared, unlike the two records above: a count is a report and no validation
             // reads one, so a peer's row may be that peer's own writing.
             KICKOS_AMP_SHARED("counts") Counts g_counts[NODE_MAX];
@@ -1081,7 +1085,8 @@ namespace kickos
             // A lane's worth per lane per sender, which sums to no more than SERVICE_PER_SENDER.
             // RESERVE names the pair's one reply ring, so it ends that sender's every lane.
             done = 0;
-            for (uint32_t from = 0; from < NODE_MAX and done < SERVICE_PER_CALL; from++)
+            for (uint32_t from = 0;
+                 not g_calls_held[me] and from < NODE_MAX and done < SERVICE_PER_CALL; from++)
             {
                 if (from == me)
                 {
@@ -1350,6 +1355,7 @@ namespace kickos
         void window_init(void)
         {
             uint32_t const me = self();
+            g_calls_held[me] = true;
 
             // The mint is the one table-wide write, and each row is stored WHOLE rather than a
             // bit at a time: every node runs this loop over the same build constants, so a
@@ -1398,6 +1404,13 @@ namespace kickos
             // full barrier on each the two may both read the older value.
             arch_ipi_fence();
             IrqLock lock;
+            node_service(lock);
+        }
+
+        void calls_open(void)
+        {
+            IrqLock lock;
+            g_calls_held[self()] = false;
             node_service(lock);
         }
     }

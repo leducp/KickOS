@@ -641,9 +641,10 @@ namespace kickos
         // why a row may sit where a peer reads it.
         void count_deliver_fault(void);
 
-        // Drain every inbox of THIS node, routing a PORT_REPLY to whatever local caller its tag
-        // names and answering every taken CALL the endpoint layer neither delivered nor held with
-        // a REPLY_REFUSED reply carrying the same tag on the sender's PORT_REPLY.
+        // Drain every inbox of THIS node, its calls none from window_init to calls_open, routing a
+        // PORT_REPLY to whatever local caller its tag names and answering every taken CALL the
+        // endpoint layer neither delivered nor held with a REPLY_REFUSED reply carrying the same
+        // tag on the sender's PORT_REPLY.
         //
         // AND DISCHARGE EVERY ANSWER A REFUSED PUBLICATION DEFERRED, between the two drains:
         // after the replies, whose drain makes the deferred answer sendable, and before the
@@ -659,14 +660,18 @@ namespace kickos
         // refuses every index at the first clause. Nothing else here touches kernel() state.
         void node_service(Held held);
 
-        // Seat the static mint and THIS NODE'S OWN rows, then read the rings once. Kernel init,
-        // before any node can be poked.
+        // Seat the static mint and THIS NODE'S OWN rows, then read the rings once, its calls
+        // left unread until calls_open. Kernel init, before any node can be poked.
         //
         // The mint is every row because port_minted is asked about peers; every other table here
         // is this node's alone. A peer is already inside node_service by the time kmain reaches
         // here, having been released in arch_init, so writing a peer's row would race its own
         // drain with nothing ordering the two.
         void window_init(void);
+
+        // Take THIS node's calls from now on, and drain the ones that waited. Kernel init, once
+        // its ports are bound: a call taken before would read its port as bound to nothing.
+        void calls_open(void);
     }
 }
 
