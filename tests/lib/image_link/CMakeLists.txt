@@ -29,6 +29,9 @@ target_link_libraries(ilk_mid PRIVATE ilk_leaf)
 
 add_library(ilk_object OBJECT object.c)
 
+# Links no KickOS target, so it compiles with the toolchain's own C++ flags.
+add_library(ilk_plain_cxx STATIC plain.cc)
+
 add_executable(image_link_program main.cc)
 target_link_libraries(image_link_program PRIVATE ilk_outer ilk_mid ilk_object)
 

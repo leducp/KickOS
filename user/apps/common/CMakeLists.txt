@@ -28,7 +28,7 @@ function(_kos_chip_defines out symbol)
       if(NOT IS_ABSOLUTE "${_src}")
         set(_src "${PROJECT_SOURCE_DIR}/arch/${_src}")
       endif()
-      set_property(DIRECTORY "${CMAKE_SOURCE_DIR}" APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+      set_property(DIRECTORY "${PROJECT_SOURCE_DIR}" APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
                    "${_src}")
       file(READ "${_src}" _txt)
       if(_txt MATCHES "[^A-Za-z0-9_]${symbol}\\([^)]*\\)[ \t\r\n]*{")

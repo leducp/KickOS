@@ -6,6 +6,7 @@
 # valid tag merged into HEAD wins over every invalid one, a tree with no tag or nested in another
 # checkout is `unknown`, a version past the banner's width fails the configure, and HEAD and the
 # branch it names are configure inputs. A KICKOS_VERSION in the environment wins over the tags.
+# The build stamp's commit follows the same own-checkout rule.
 
 set -u
 . "$(dirname "$0")/../lib/gate.sh"
@@ -89,6 +90,19 @@ version_is "$TMP/fits" 0.10.0-abcdefghi 0.10.0
 # A tree nested in another checkout takes none of its tags.
 mkdir -p "$TMP/fits/nested"
 version_is "$TMP/fits/nested" unknown 0.0.0
+
+# The banner's build stamp takes its commit under the same rule, and its time with an offset.
+stamp_is() { # <source dir> <commit>
+    cmake -DOUT="$TMP/stamp.cc" -DSRC="$1" -P "$PWD/cmake/build_stamp.cmake" > /dev/null 2>&1 \
+        || { bad "cmake/build_stamp.cmake fails over $1"; return; }
+    grep -qxF "extern \"C\" char const kickos_build_commit[] = \"$2\";" "$TMP/stamp.cc" \
+        || bad "the build stamp over $1 reads [$(sed -n 's/.*commit\[\] = //p' "$TMP/stamp.cc")], not $2"
+    grep -qE '^extern "C" char const kickos_build_time\[\] = "[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2} [-+][0-9]{4}";$' \
+        "$TMP/stamp.cc" \
+        || bad "the build stamp's time is [$(sed -n 's/.*time\[\] = //p' "$TMP/stamp.cc")], not a time and an offset"
+}
+stamp_is "$TMP/fits" "$(git -C "$TMP/fits" describe --dirty --always)"
+stamp_is "$TMP/fits/nested" nogit
 
 # The environment wins over the tags, and leaves no git input to reconfigure on.
 _ve=$(KICKOS_VERSION=3.1.4-rc2 probe "$TMP/tags" | tail -n 1)

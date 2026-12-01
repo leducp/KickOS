@@ -5,7 +5,8 @@
 # CI gate for the dependency-inversion acceptance criterion: install the KickOS sim package,
 # then configure, build and run a standalone out-of-tree app against it via find_package(KickOS)
 # and a plain add_executable linking KickOS::kernel and KickOS::system_default. The run must
-# print the app's line and end with main's status through the default composition. The MCU
+# print the app's line and end with main's status through the default composition. The same
+# app then builds and runs with the source tree under add_subdirectory(KickOS). The MCU
 # half of the same criterion is check_oot_export_mcu.sh.
 #
 # usage: check_oot_export.sh <kickos-build-dir> <kickos-source-dir> <cmake> <generator>
@@ -131,4 +132,44 @@ echo "== running out-of-tree app through the default composition =="
 "$(dirname "$0")/check_system_default.sh" "$APP" "$APP_LINE" "$APP_STATUS" \
   || fail "the out-of-tree app did not print its line and end with status $APP_STATUS"
 
-echo "PASS: out-of-tree find_package(KickOS) build ran and ended with main's status"
+# The same app with the source tree as a subdirectory of the consumer's project, where the top
+# of the build is the consumer's and not KickOS's.
+echo "== configuring the same app with add_subdirectory(KickOS) =="
+mkdir -p "$TMP/subdir-src"
+cat >"$TMP/subdir-src/CMakeLists.txt" <<EOF
+cmake_minimum_required(VERSION 3.24)
+project(kickos_subdir_app LANGUAGES C CXX)
+set(KICKOS_BUILD_APPS OFF CACHE BOOL "")
+set(KICKOS_BUILD_TESTS OFF CACHE BOOL "")
+add_subdirectory("$KICKOS_SRC" kickos)
+add_executable(subdir_app "$KICKOS_SRC/examples/oot-app/main.cc")
+target_link_libraries(subdir_app PRIVATE KickOS::kickos KickOS::system_default)
+EOF
+cache_of() {
+  sed -n "s/^$1:[A-Z]*=//p" "$KICKOS_BUILD/CMakeCache.txt"
+}
+SUB_TC="$(cache_of CMAKE_TOOLCHAIN_FILE)"
+[ -n "$SUB_TC" ] || fail "$KICKOS_BUILD/CMakeCache.txt names no CMAKE_TOOLCHAIN_FILE"
+"$CMAKE" -S "$TMP/subdir-src" -B "$TMP/subdir" -G "$GEN" \
+  -DCMAKE_MAKE_PROGRAM="$(cache_of CMAKE_MAKE_PROGRAM)" -DCMAKE_TOOLCHAIN_FILE="$SUB_TC" \
+  -DKICKOS_BOARD="$(cache_of KICKOS_BOARD)" -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
+  >"$TMP/subdir.configure.log" 2>&1 || {
+  sed -n '/CMake Error/,$p' "$TMP/subdir.configure.log" | sed -n '1,30p' >&2
+  fail "add_subdirectory(KickOS) does not configure"
+}
+"$CMAKE" --build "$TMP/subdir" --target subdir_app >"$TMP/subdir.build.log" 2>&1 || {
+  grep -m5 -E 'error|Error' "$TMP/subdir.build.log" >&2
+  fail "add_subdirectory(KickOS) does not build the app"
+}
+"$(dirname "$0")/check_system_default.sh" "$TMP/subdir/subdir_app" "$APP_LINE" "$APP_STATUS" \
+  || fail "the add_subdirectory app did not print its line and end with status $APP_STATUS"
+
+echo "== a subdirectory build keeps the warning flags and drops -Werror =="
+SUB_CDB="$TMP/subdir/compile_commands.json"
+grep -q ' -Wall ' "$SUB_CDB" || fail "no TU in $SUB_CDB carries -Wall, so the -Werror check \
+below reads lines the warning flags never reach"
+if grep -qE ' -Werror\b' "$SUB_CDB"; then
+  fail "KickOS built as a consumer's subdirectory turns its warnings into errors"
+fi
+
+echo "PASS: the find_package(KickOS) and add_subdirectory(KickOS) apps ran and ended with main's status"

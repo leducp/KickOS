@@ -86,15 +86,15 @@ endif()
 # Build stamp (cmake/build_stamp.cmake): kickos_build_time[] and kickos_build_commit[] for the
 # kmain banner, and kickos_identity_build_time[] and kickos_identity_commit[], the user side's copy
 # of both, which kickos_user links. The custom target has no OUTPUT, so it runs on every build.
-set(_kos_build_stamp "${CMAKE_BINARY_DIR}/kickos_build_stamp.cc")
-set(_kos_identity_stamp "${CMAKE_BINARY_DIR}/kickos_identity_stamp.cc")
+set(_kos_build_stamp "${PROJECT_BINARY_DIR}/kickos_build_stamp.cc")
+set(_kos_identity_stamp "${PROJECT_BINARY_DIR}/kickos_identity_stamp.cc")
 set(KICKOS_IDENTITY_STAMP "${_kos_identity_stamp}" PARENT_SCOPE)
 add_custom_target(kickos_build_stamp_gen
   BYPRODUCTS "${_kos_build_stamp}" "${_kos_identity_stamp}"
   COMMAND "${CMAKE_COMMAND}"
     "-DOUT=${_kos_build_stamp}" "-DIDENTITY=${_kos_identity_stamp}"
-    "-DSRC=${CMAKE_SOURCE_DIR}"
-    -P "${CMAKE_SOURCE_DIR}/cmake/build_stamp.cmake"
+    "-DSRC=${PROJECT_SOURCE_DIR}"
+    -P "${PROJECT_SOURCE_DIR}/cmake/build_stamp.cmake"
   COMMENT "kickos: stamping build time"
   VERBATIM)
 set_source_files_properties("${_kos_build_stamp}" PROPERTIES GENERATED TRUE)

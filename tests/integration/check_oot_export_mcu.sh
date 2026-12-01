@@ -21,6 +21,8 @@
 #     PRIVATE dependency names, an OBJECT library and a throw holds a symbol of each; where the
 #     package links an image on its own, the image object leaves only the stated bounds
 #     undefined and defines nothing global but its header;
+#   - on a chip with a class leaf, a consumer linking KickOS::kickos_class_<chip> compiles
+#     against every class header;
 #   - no warning flag reaches the consumer's own TUs on either path (our hygiene
 #     policy is not part of the interface);
 #   - every installed header compiles standalone with the package's OWN cross
@@ -408,6 +410,45 @@ for _s in $ILK_SYMS; do
 of image_link_program"
 done
 echo "   read $ILK_FORM: every contribution present"
+
+echo "== a driver linking the class leaf compiles against its headers =="
+CHIP="$(sed -n 's/^set(KICKOS_CHIP "\([A-Za-z0-9_]*\)")$/\1/p' "$PKG_CFG")"
+[ -n "$CHIP" ] || fail "$PKG_CFG states no KICKOS_CHIP"
+CLASS_HDRS=""
+for _h in "$KICKOS_SRC"/arch/*/chip/"$CHIP"/class/*.h; do
+  [ -f "$_h" ] || continue
+  CLASS_HDRS="$CLASS_HDRS $(basename "$_h")"
+done
+if [ -f "$TMP/prefix/lib/libkickos_class_$CHIP.a" ]; then
+  [ -n "$CLASS_HDRS" ] || fail "the package ships libkickos_class_$CHIP.a but no class/*.h \
+of chip $CHIP was found under $KICKOS_SRC/arch, so this arm has nothing to include"
+  mkdir -p "$TMP/class-src"
+  for _h in $CLASS_HDRS; do
+    printf '#include <%s>\n' "$_h"
+  done >"$TMP/class-src/probe.cc"
+  cat >"$TMP/class-src/CMakeLists.txt" <<EOF
+cmake_minimum_required(VERSION 3.24)
+project(kickos_class_probe LANGUAGES C CXX ASM)
+find_package(KickOS REQUIRED)
+add_library(class_probe STATIC probe.cc)
+target_link_libraries(class_probe PRIVATE KickOS::kickos_class_$CHIP)
+EOF
+  "$CMAKE" -S "$TMP/class-src" -B "$TMP/class" -G "$GEN" -DCMAKE_TOOLCHAIN_FILE="$TC" \
+    -DCMAKE_PREFIX_PATH="$TMP/prefix" >"$TMP/class.configure.log" 2>&1 || {
+    sed -n '/CMake Error/,$p' "$TMP/class.configure.log" | sed -n '1,20p' >&2
+    fail "a consumer linking KickOS::kickos_class_$CHIP does not configure"
+  }
+  "$CMAKE" --build "$TMP/class" >"$TMP/class.build.log" 2>&1 || {
+    grep -m5 -E 'error|Error' "$TMP/class.build.log" >&2
+    fail "a consumer linking KickOS::kickos_class_$CHIP cannot compile against$CLASS_HDRS"
+  }
+  echo "   compiled against$CLASS_HDRS"
+elif [ -n "$CLASS_HDRS" ]; then
+  fail "chip $CHIP has class headers ($CLASS_HDRS ) but the package ships no \
+libkickos_class_$CHIP.a"
+else
+  echo "   chip $CHIP has no class leaf"
+fi
 
 echo "== our warning policy must not reach the consumer's TUs =="
 if [ -f "$CDB" ]; then
