@@ -395,7 +395,7 @@ namespace kickos
         return true;
     }
 
-    int start_watch_arm(Thread*, size_t, int, uint32_t, uint32_t*, Held)
+    int start_watch_arm(Thread*, size_t, int, uint32_t, uintptr_t, Held)
     {
         return -KOS_EMFILE;
     }

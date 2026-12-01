@@ -315,6 +315,12 @@ namespace
         void TearDown() override { fix::reset(); }
     };
 
+    TEST_F(AmpWindow, the_window_is_seated_with_the_doorbell_masked)
+    {
+        EXPECT_EQ(fix::g_init_unmasked, 0u);
+        EXPECT_EQ(fix::g_mask_depth, 0u) << "a bracket left open";
+    }
+
     TEST_F(AmpWindow, a_call_crosses_and_leaves_the_ring_empty)
     {
         uint8_t const payload[5] = {0x10u, 0x11u, 0x12u, 0x13u, 0x14u};

@@ -3,6 +3,7 @@
 
 #include <kickos/start_watch.h>
 
+#include <kickos/aspace.h> // kaccess_to_user
 #include <kickos/cap.h>
 #include <kickos/debug.h>
 #include <kickos/instance.h>
@@ -168,7 +169,7 @@ namespace kickos
         }
     }
 
-    int start_watch_arm(Thread* c, size_t decl, int notify_obj, uint32_t bit, uint32_t* out_cap,
+    int start_watch_arm(Thread* c, size_t decl, int notify_obj, uint32_t bit, uintptr_t out,
                         Held held)
     {
         int const slot = kernel().threads.index_of(c);
@@ -184,9 +185,36 @@ namespace kickos
             return -KOS_EOVERFLOW;
         }
         CapEntry* e = nullptr;
+        uint32_t index = 0;
+        uint16_t gen = 0;
         if (self != LINK_NONE)
         {
             e = entry_of(self);
+            index = self & LINK_INDEX_MASK;
+            gen = static_cast<uint16_t>(e->gen + 1u);
+        }
+        else
+        {
+            index = cap_run_peek_free(c->cap_free_head);
+            if (index == KCAP_NO_SLOT)
+            {
+                obj_ref_undo(CapType::CAP_WATCH, notify_obj, 0);
+                return -KOS_EMFILE;
+            }
+            gen = cap_slot(c->caps, index)->gen;
+        }
+        // Delivered before anything changes: a re-arm rewrites the caller's only watch in place.
+        uint32_t const handle = (static_cast<uint32_t>(gen) << KCAP_INDEX_BITS) | index;
+        if (not kaccess_to_user(user_space_of(c), out, &handle, sizeof(handle)))
+        {
+            if (not same)
+            {
+                obj_ref_undo(CapType::CAP_WATCH, notify_obj, 0);
+            }
+            return -KOS_EFAULT;
+        }
+        if (self != LINK_NONE)
+        {
             int const prior = e->obj;
             unlink(decl, e);
             e->obj = notify_obj;
@@ -200,12 +228,6 @@ namespace kickos
         }
         else
         {
-            uint32_t const index = cap_run_peek_free(c->cap_free_head);
-            if (index == KCAP_NO_SLOT)
-            {
-                obj_ref_undo(CapType::CAP_WATCH, notify_obj, 0);
-                return -KOS_EMFILE;
-            }
             e = cap_install_at(c, static_cast<int>(index), notify_obj, CapType::CAP_WATCH, 0,
                                bit + 1u);
             cap_watch_decl_seat(e, static_cast<uint8_t>(decl));
@@ -218,7 +240,6 @@ namespace kickos
             notify_lend_mark(target_of(*e));
             watch_lend_task(dying, held);
         }
-        *out_cap = (static_cast<uint32_t>(e->gen) << KCAP_INDEX_BITS) | (self & LINK_INDEX_MASK);
         return 0;
     }
 

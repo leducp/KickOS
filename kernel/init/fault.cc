@@ -34,8 +34,9 @@ namespace
 {
     // The window between the redirect and the stub is PREEMPTIBLE (`dying` is not set until
     // exit_current runs), so a second thread's fault can overwrite this before the first stub
-    // reads it. `owner` keeps that honest: a stub that does not own the record prints no fault
-    // facts instead of printing another thread's.
+    // reads it, and above one core the stub can run on another core than the fault's. `owner`
+    // keeps that honest: a stub finds the record it owns on any core, and prints no fault facts
+    // where none is left instead of printing another thread's.
     enum class PcKind : uint8_t
     {
         EXACT,
@@ -45,7 +46,8 @@ namespace
 
     struct FaultRecord
     {
-        ::kickos::Thread const* owner;
+        // The thread's handle, so a slot seated again owns none of its predecessor's records.
+        kos_thread_t owner;
         // Non-null only on a record the owner's slay exit prints.
         char const* banner;
         char const* status_name;
@@ -70,37 +72,73 @@ namespace
 
     constinit ::kickos::InstanceLocal<FaultRecord[KICKOS_NUM_CORES]> g_fault_all = {};
 
+    // This core's cell, which only a fault taken on this core writes.
     FaultRecord& fault_record()
     {
         return g_fault_all.get()[arch_cpu_id()];
+    }
+
+    kos_thread_t owner_handle(::kickos::Thread const* t)
+    {
+        int const i = ::kickos::kernel().threads.index_of(t);
+        if (i < 0)
+        {
+            return KOS_THREAD_NONE;
+        }
+        return ::kickos::kernel().threads.handle_for(i);
+    }
+
+    // The valid record `t` owns, on whichever core took its fault, or null. Caller holds IrqLock
+    // until it has read the record, as every writer holds it over the owner and the facts.
+    FaultRecord* owned_record(::kickos::Thread const* t)
+    {
+        kos_thread_t const h = owner_handle(t);
+        if (h == KOS_THREAD_NONE)
+        {
+            return nullptr;
+        }
+        for (FaultRecord& r : g_fault_all.get())
+        {
+            if (r.valid and r.owner == h)
+            {
+                return &r;
+            }
+        }
+        return nullptr;
+    }
+
+    // Runs in the faulting thread's own context, so `current` IS the thread that faulted.
+    void record(char const* status_name, uint64_t status, uintptr_t pc, uintptr_t addr,
+                int addr_valid, PcKind pc_kind)
+    {
+        ::kickos::IrqLock lock;
+        FaultRecord& r = fault_record();
+        r.owner = owner_handle(::kickos::sched::current());
+        r.banner = nullptr;
+        r.status_name = status_name;
+        r.status = status;
+        r.pc = pc;
+        r.addr = addr;
+        r.addr_unit = nullptr;
+        r.addr_valid = (addr_valid != 0);
+        r.valid = true;
+        r.pc_kind = pc_kind;
+        r.svc_dropped = false;
+        r.at_entry = 0;
+        r.why = nullptr;
     }
 }
 
 extern "C" void kickos_fault_record(char const* status_name, uint64_t status,
                                     uintptr_t pc, uintptr_t addr, int addr_valid)
 {
-    // Runs in the faulting thread's own context, so `current` IS the thread that faulted.
-    FaultRecord& r = fault_record();
-    r.owner = ::kickos::sched::current();
-    r.banner = nullptr;
-    r.status_name = status_name;
-    r.status = status;
-    r.pc = pc;
-    r.addr = addr;
-    r.addr_unit = nullptr;
-    r.addr_valid = (addr_valid != 0);
-    r.valid = true;
-    r.pc_kind = PcKind::EXACT;
-    r.svc_dropped = false;
-    r.at_entry = 0;
-    r.why = nullptr;
+    record(status_name, status, pc, addr, addr_valid, PcKind::EXACT);
 }
 
 extern "C" void kickos_fault_record_unverified_pc(char const* status_name, uint64_t status,
-                                                  uintptr_t pc)
+                                                  uintptr_t pc, uintptr_t addr, int addr_valid)
 {
-    kickos_fault_record(status_name, status, pc, 0, 0);
-    fault_record().pc_kind = PcKind::UNVERIFIED;
+    record(status_name, status, pc, addr, addr_valid, PcKind::UNVERIFIED);
 }
 
 extern "C" void kickos_fault_record_svc_dropped(void)
@@ -128,8 +166,7 @@ extern "C" bool kickos_fault_defer_kill(void)
 extern "C" void kickos_fault_record_no_pc(char const* status_name, uint64_t status,
                                           uintptr_t addr, int addr_valid)
 {
-    kickos_fault_record(status_name, status, 0, addr, addr_valid);
-    fault_record().pc_kind = PcKind::NONE;
+    record(status_name, status, 0, addr, addr_valid, PcKind::NONE);
 }
 
 extern "C" void kickos_fault_record_addr_unit(char const* unit)
@@ -231,7 +268,7 @@ extern "C" struct arch_context* kickos_fault_contain_wild_stack(struct arch_cont
     // `current` is not the offender where a booked switch moved it, so the record names the
     // slain thread itself.
     FaultRecord& r = fault_record();
-    r.owner = slain;
+    r.owner = owner_handle(slain);
     r.banner = banner;
     r.status_name = sp_name;
     r.status = sp;
@@ -272,18 +309,32 @@ namespace kickos
         {
             return;
         }
-        FaultRecord& r = fault_record();
-        if (r.valid and r.owner == t and r.banner != nullptr)
+        char const* banner = nullptr;
+        char const* sp_name = nullptr;
+        unsigned long long sp = 0;
+        char const* why = nullptr;
+        char const* site = nullptr;
+        unsigned need = 0;
+        unsigned lo = 0;
+        unsigned hi = 0;
         {
-            char const* const banner = r.banner;
-            char const* const sp_name = r.status_name;
-            unsigned long long const sp = static_cast<unsigned long long>(r.status);
-            char const* const why = r.why;
-            char const* const site = r.site;
-            unsigned const need = r.need;
-            unsigned const lo = r.lo;
-            unsigned const hi = r.hi;
-            r.valid = false;
+            IrqLock lock;
+            FaultRecord* const r = owned_record(t);
+            if (r != nullptr and r->banner != nullptr)
+            {
+                banner = r->banner;
+                sp_name = r->status_name;
+                sp = static_cast<unsigned long long>(r->status);
+                why = r->why;
+                site = r->site;
+                need = r->need;
+                lo = r->lo;
+                hi = r->hi;
+                r->valid = false;
+            }
+        }
+        if (banner != nullptr)
+        {
             kprintf_record("%s", banner);
             kprintf_record(KDIAG_F_FAULT_SP, t->name, sp_name, sp);
             if (why != nullptr)
@@ -336,39 +387,46 @@ namespace
             who = c->name;
         }
         // Read before the first line: a line can wait for the console, and another thread's
-        // fault on this core rewrites the record meanwhile. uint64_t is `unsigned long` on a
-        // 64-bit target and `unsigned long long` on a 32-bit one, so the cast is what keeps ONE
-        // format string -Wformat-clean on both.
-        FaultRecord& r = fault_record();
-        bool const lost = r.valid and r.owner != c;
-        bool const owned = r.valid and r.owner == c;
-        char const* const status_name = r.status_name;
-        unsigned long long const status = static_cast<unsigned long long>(r.status);
-        void* const pc = reinterpret_cast<void*>(r.pc);
-        void* const addr = reinterpret_cast<void*>(r.addr);
-        char const* const addr_unit = r.addr_unit;
-        bool const addr_valid = r.addr_valid;
-        PcKind const pc_kind = r.pc_kind;
-        bool const svc_dropped = r.svc_dropped;
-        uint32_t const at_entry = r.at_entry;
-        if (owned)
+        // fault rewrites the record meanwhile. uint64_t is `unsigned long` on a 64-bit target
+        // and `unsigned long long` on a 32-bit one, so the cast is what keeps ONE format string
+        // -Wformat-clean on both.
+        bool owned = false;
+        char const* status_name = nullptr;
+        unsigned long long status = 0;
+        void* pc = nullptr;
+        void* addr = nullptr;
+        char const* addr_unit = nullptr;
+        bool addr_valid = false;
+        PcKind pc_kind = PcKind::NONE;
+        bool svc_dropped = false;
+        uint32_t at_entry = 0;
         {
-            // Consumed, so a later kill that somehow reaches here without a fresh capture
-            // prints nothing rather than this fault's PC.
-            r.valid = false;
+            ::kickos::IrqLock lock;
+            FaultRecord* const r = owned_record(c);
+            if (r != nullptr)
+            {
+                owned = true;
+                status_name = r->status_name;
+                status = static_cast<unsigned long long>(r->status);
+                pc = reinterpret_cast<void*>(r->pc);
+                addr = reinterpret_cast<void*>(r->addr);
+                addr_unit = r->addr_unit;
+                addr_valid = r->addr_valid;
+                pc_kind = r->pc_kind;
+                svc_dropped = r->svc_dropped;
+                at_entry = r->at_entry;
+                // Consumed, so a later kill that somehow reaches here without a fresh capture
+                // prints nothing of this fault's.
+                r->valid = false;
+            }
         }
         // kprintf_record, not kprintf: a published console DROPS the kernel chip path, and this
         // record is the one line naming the dead thread on the boards whose composition carries
         // a console driver.
         ::kickos::kprintf_record(KDIAG_F_THREAD_FAULT, who);
-        if (lost)
-        {
-            // Left valid: the record belongs to a thread whose own stub has not run yet.
-            ::kickos::kprintf_record(KDIAG_F_FAULT_PC_LOST);
-            return;
-        }
         if (not owned)
         {
+            ::kickos::kprintf_record(KDIAG_F_FAULT_PC_LOST);
             return;
         }
         // status_name is null on v6-M, which latches no status.

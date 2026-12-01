@@ -133,6 +133,33 @@ namespace kickos
                 EXPECT_NE(cap, KCAP_INVALID);
             }
 
+            TEST_F(CapDeliver, a_line_or_flags_word_past_32_bits_is_refused_not_narrowed)
+            {
+                uintptr_t const high = static_cast<uintptr_t>(1) << 32;
+                EXPECT_EQ(err(call_as(main_, KOS_SYS_IRQ_CLAIM, high | CLAIM_LINE, 0u, out())),
+                          -KOS_EINVAL);
+                EXPECT_EQ(err(call_as(main_, KOS_SYS_IRQ_CLAIM, CLAIM_LINE, high, out())),
+                          -KOS_EINVAL);
+                EXPECT_EQ(usage(BudgetKind::IRQ_BINDINGS), 0u) << "the narrowed line was claimed";
+            }
+
+            TEST_F(CapDeliver, a_handle_word_past_32_bits_is_refused_not_narrowed)
+            {
+                uintptr_t const high = static_cast<uintptr_t>(1) << 32;
+                uintptr_t const wide = high | source_;
+                *host<uint32_t>(out()) = KCAP_INVALID;
+                EXPECT_EQ(err(call_as(main_, KOS_SYS_NOTIFY_BADGE, wide, 1u, out())), -KOS_EINVAL);
+                EXPECT_EQ(err(call_as(main_, KOS_SYS_NOTIFY_BADGE, source_, high | 1u, out())),
+                          -KOS_EINVAL);
+                EXPECT_EQ(*host<uint32_t>(out()), KCAP_INVALID) << "a narrowed word minted a badge";
+                EXPECT_EQ(err(call_as(main_, KOS_SYS_NOTIFY, wide)), -KOS_EINVAL);
+                EXPECT_EQ(err(call_as(main_, KOS_SYS_NOTIFY_BIND, wide)), -KOS_EINVAL);
+                EXPECT_EQ(err(call_as(main_, KOS_SYS_CAP_NARROW, wide, 0u)), -KOS_EINVAL);
+                EXPECT_EQ(err(call_as(main_, KOS_SYS_HANDLE_CLOSE, wide)), -KOS_EINVAL);
+                EXPECT_EQ(err(call_as(main_, KOS_SYS_NOTIFY_BIND, source_)), 0)
+                    << "the narrowed handle was narrowed, closed or bound";
+            }
+
             INSTANTIATE_TEST_SUITE_P(EachMint, CapDeliver,
                                      ::testing::Values(Mint::NOTIFY, Mint::NOTIFY_BADGE,
                                                        Mint::PROGRAM, Mint::IRQ, Mint::SPACE));
@@ -261,6 +288,16 @@ namespace kickos
                 EXPECT_EQ(wait(), static_cast<uint64_t>(notify_wait_bits(BIT)));
                 running() = main_;
                 EXPECT_EQ(pending(), 0u) << "the answered bits stayed pending";
+            }
+
+            TEST_F(OutDeliver, a_limit_half_past_32_bits_is_refused_not_narrowed)
+            {
+                ASSERT_EQ(err(call_as(main_, KOS_SYS_NOTIFY_BIND, note_)), 0);
+                ASSERT_TRUE(notify_raise(note(), BIT));
+                uintptr_t const high = static_cast<uintptr_t>(1) << 32;
+
+                EXPECT_EQ(err(call_as(main_, KOS_SYS_NOTIFY_WAIT, BIT, high, 0u)), -KOS_EINVAL);
+                EXPECT_EQ(pending(), BIT) << "a narrowed limit consumed the bits";
             }
 
             TEST_F(OutDeliver, a_wait_by_a_thread_bound_to_nothing_is_refused)

@@ -402,7 +402,7 @@ namespace kickos
                     }
                     uint32_t h = KCAP_INVALID;
                     int const rc = watch_call(c, watch_spec(KOS_WATCH_INSTANCE, KOS_INSTANCE_STARTABLE),
-                                              prog, note, name, &h);
+                                              prog, note, name, reinterpret_cast<uintptr_t>(&h));
                     if (rc != 0)
                     {
                         return rc;
@@ -1297,12 +1297,13 @@ namespace kickos
             EXPECT_EQ(watch(nullptr, note), -KOS_EINVAL) << "no name";
             uint32_t w = KCAP_INVALID;
             EXPECT_EQ(watch_call(c, watch_spec(KOS_WATCH_INSTANCE, 0u), prog_, note,
-                                 reinterpret_cast<uintptr_t>(text("peer0", 40)), &w),
+                                 reinterpret_cast<uintptr_t>(text("peer0", 40)),
+                                 reinterpret_cast<uintptr_t>(&w)),
                       -KOS_EINVAL)
                 << "no event: the close disarms";
             EXPECT_EQ(watch(c, "peer0", note, note), -KOS_EBADF) << "no program";
             EXPECT_EQ(watch_call(c, watch_spec(KOS_WATCH_INSTANCE, KOS_INSTANCE_STARTABLE), prog_,
-                                 note, 0x10u, &w),
+                                 note, 0x10u, reinterpret_cast<uintptr_t>(&w)),
                       -KOS_EFAULT);
             EXPECT_EQ(watch("peer", note), -KOS_ENOENT);
             EXPECT_EQ(watch("main", note), -KOS_EPERM) << "an instance the init alone starts";
@@ -1386,7 +1387,7 @@ namespace kickos
             {
                 uint32_t const note = note_for(c_, 9u, true);
                 ASSERT_EQ(watch_call(c_, watch_spec(KOS_WATCH_TASK, KOS_TASK_DEAD), h_, note, 0,
-                                     nullptr),
+                                     0),
                           0);
             }
 
@@ -1620,7 +1621,7 @@ namespace kickos
             uint32_t base = KCAP_INVALID;
             uint32_t const note = note_for(c_, 9u, false, &base);
             ASSERT_EQ(watch_call(c_, watch_spec(KOS_WATCH_TASK, KOS_TASK_DEAD), h_, note, 0,
-                                 nullptr),
+                                 0),
                       0);
             g_block.lock_word = 0;
             {
@@ -1912,7 +1913,7 @@ namespace kickos
         {
             dying_with_spinner(false);
             uint32_t const note = note_for(c_, BIT, true);
-            ASSERT_EQ(watch_call(c_, watch_spec(KOS_WATCH_TASK, KOS_TASK_DEAD), h_, note, 0, nullptr), 0);
+            ASSERT_EQ(watch_call(c_, watch_spec(KOS_WATCH_TASK, KOS_TASK_DEAD), h_, note, 0, 0), 0);
             wake_next_park(the_deadline_passes_lent);
             EXPECT_EQ(wait(1u << BIT), -KOS_ETIMEDOUT);
             EXPECT_EQ(g_lent.member_prio, PRIO_PEER) << "a live task was lent to";
@@ -1932,8 +1933,8 @@ namespace kickos
             uint32_t live_note = KCAP_INVALID;
             ASSERT_EQ(notify_badge(c_, base, 2u, &live_note), 0);
             uint32_t const spec = watch_spec(KOS_WATCH_TASK, KOS_TASK_DEAD | KOS_TASK_ENDED);
-            ASSERT_EQ(watch_call(c_, spec, h_, ended, 0, nullptr), 0);
-            ASSERT_EQ(watch_call(c_, spec, live, live_note, 0, nullptr), 0);
+            ASSERT_EQ(watch_call(c_, spec, h_, ended, 0, 0), 0);
+            ASSERT_EQ(watch_call(c_, spec, live, live_note, 0, 0), 0);
             ASSERT_EQ(wait(0xFFFFFFFFu), notify_wait_bits(1u << 1)) << "fixture: the end reported";
             g_owner = other;
             wake_next_park(the_deadline_passes_lent);

@@ -856,6 +856,9 @@ static inline size_t kos_call_lens_recv(uintptr_t packed)
 
 // 64-bit ARGUMENTS are passed as two uintptr_t halves, identically on 32-bit (ARM M-class)
 // and 64-bit (sim) targets: never rely on uintptr_t being 64 bits. A limit takes (lo, hi).
+// On a 64-bit target an argument of a 32-bit type, a half included, fills its register
+// zero-extended, or sign-extended for an int. Any other word is refused -KOS_EINVAL, but by
+// KOS_SYS_EXIT and KOS_SYS_CPU_CLOCK_SET, which have no refusal and narrow it.
 // A 64-bit RESULT comes back whole in the psABI's long-long return register pair, so it
 // needs no out-pointer.
 static inline uint32_t kos_u64_lo(uint64_t v)

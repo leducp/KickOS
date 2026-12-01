@@ -61,9 +61,9 @@ namespace
             g_region_seam.pow2 = c.pow2;
             if (c.refused)
             {
-                EXPECT_FALSE(rounds(c, arch_ram_region_size(c.want)))
-                    << "refused by the tool, rounded by C: min " << c.min_region << " pow2 "
-                    << c.pow2 << " want " << c.want;
+                EXPECT_EQ(c.want, arch_ram_region_size(c.want))
+                    << "refused by the tool, not handed back raw by C: min " << c.min_region
+                    << " pow2 " << c.pow2 << " want " << c.want;
                 continue;
             }
             EXPECT_TRUE(rounds(c, arch_ram_region_size(c.want)))

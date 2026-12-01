@@ -347,13 +347,13 @@ namespace kickos
             ASSERT_EQ(notify_create(main_, &note), 0);
             int handle = 0;
             int armed = 0;
-            uint32_t cap = KCAP_INVALID;
             {
                 IrqLock lock;
                 handle = cap_lookup(main_, note)->obj;
-                armed = start_watch_arm(main_, 0u, handle, 2u, &cap, lock);
+                armed = start_watch_arm(main_, 0u, handle, 2u, uva(MAIN_OUT), lock);
             }
             ASSERT_EQ(armed, 0);
+            uint32_t const cap = *host<uint32_t>(uva(MAIN_OUT));
             int const slot = k.notifies.live_index(handle);
             ASSERT_GE(slot, 0);
             EXPECT_EQ(close(main_, note), 0);

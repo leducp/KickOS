@@ -11,7 +11,7 @@
 // arch_ram_alloc directly and are recorded nowhere, which is what stops a caller naming one.
 //
 // Nothing frees a record, as nothing gives an arena block back. A dead task's blocks stay
-// recorded against a task handle whose generation has moved, so they are nameable by nobody.
+// recorded with no owner (free_task clears it), so they are nameable by nobody.
 
 #ifndef KICKOS_RAMOWN_H
 #define KICKOS_RAMOWN_H

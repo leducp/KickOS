@@ -1691,6 +1691,7 @@ namespace kickos
             }
             return mrc;
         }
+        pass->mapped = true;
         *at = va;
         if (pass->done)
         {

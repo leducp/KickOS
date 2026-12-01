@@ -317,7 +317,8 @@ void arch_irq_restore(arch_irq_state_t state);
 // interrupt nests on the caller's kernel block and may switch it out there.
 void arch_irq_window(void);
 
-// Nonzero while executing in interrupt/ISR context.
+// Nonzero while executing in interrupt/ISR context. Above one kernel core, call it masked: a
+// thread moved between the core lookup and the depth load reads the old core's depth.
 int arch_in_isr(void);
 
 // --- Tickless clock + one-shot next-event timer ----------------------------
@@ -482,7 +483,12 @@ static inline size_t arch_ram_region_size(size_t want)
     size_t min = arch_mpu_min_region();
     if (min == 0)
     {
-        return (want + 15u) & ~static_cast<size_t>(15u); // no MPU: byte-granular
+        size_t const rounded = (want + 15u) & ~static_cast<size_t>(15u);
+        if (rounded < want) // size_t overflow: unroundable, hand back the raw request
+        {
+            return want;
+        }
+        return rounded;
     }
     if (want < min)
     {
@@ -1032,7 +1038,8 @@ void kickos_fault_record(char const* status_name, uint64_t status,
 
 // The same, for an asynchronous error: `pc` is where the thread was when it arrived, which need
 // not be the access that raised it.
-void kickos_fault_record_unverified_pc(char const* status_name, uint64_t status, uintptr_t pc);
+void kickos_fault_record_unverified_pc(char const* status_name, uint64_t status, uintptr_t pc,
+                                       uintptr_t addr, int addr_valid);
 
 // The same, for a fault whose frame cannot be trusted, so no PC is known.
 void kickos_fault_record_no_pc(char const* status_name, uint64_t status,

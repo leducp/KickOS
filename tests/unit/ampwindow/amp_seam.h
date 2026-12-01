@@ -15,6 +15,10 @@ namespace kickos
     {
         // Which node arch_cpu_id answers. An arm sets it around the call it wants attributed.
         extern uint32_t g_node;
+        // Brackets open now, and the node lookups window_init made with none open at the last
+        // reset: this node's own doorbell can land between two of its stores there.
+        extern uint32_t g_mask_depth;
+        extern uint32_t g_init_unmasked;
 
         // Doorbells the window raised, and the union of the core masks they named.
         extern uint32_t g_sends;

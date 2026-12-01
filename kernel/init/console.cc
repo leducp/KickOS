@@ -174,7 +174,8 @@ namespace
         }
     }
 
-    // The key the calling context writes under.
+    // The key the calling context writes under. Caller holds IrqLock: unmasked, a thread moved
+    // to another core between arch_in_isr's two reads takes that core's ISR depth.
     void const* line_key(void)
     {
         kickos::Thread const* const t = kickos::sched::current();
@@ -542,10 +543,12 @@ namespace
 // retries (console_line_wait).
 extern "C" int console_write_line_owned(char const* buf, size_t n)
 {
-    void const* const key = line_key();
-    bool const record = in_record(key);
+    void const* key = nullptr;
+    bool record = false;
     {
         kickos::IrqLock lock;
+        key = line_key();
+        record = in_record(key);
         if (line_taken(key))
         {
             return 0;
@@ -747,11 +750,11 @@ namespace kickos
         __attribute__((noinline)) void record_begin(void)
         {
             Thread* const t = sched::current();
+            IrqLock lock;
             if (t == nullptr or arch_in_isr() != 0)
             {
                 return;
             }
-            IrqLock lock;
             if (t->console_record != 0)
             {
                 return;
