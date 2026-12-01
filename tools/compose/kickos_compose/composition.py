@@ -13,7 +13,7 @@ from .subset import FILE_NAME, IDENTIFIER, PROGRAM_NAME, File, Report, index_bel
 
 COMPOSITION_VERSIONS = (1,)
 COMPOSITION_FIELDS = ("version", "board", "cluster", "stdout", "ends", "accepts", "heap", "init", "budgets", "caps",
-                      "reserve", "shared", "tasks")
+                      "reserve", "shared", "tasks", "dynamic_devices")
 INIT_FIELDS = ("priority",)
 TASK_FIELDS = (
     "name", "program", "driver", "stack", "priority", "ceiling", "core", "devices", "lines", "serves", "uses",
@@ -144,6 +144,19 @@ class Task:
         return "task `%s`" % self.name
 
 
+class DynamicDevices:
+    """The composition's `dynamic_devices`: windows no task holds at boot, which a task may be granted
+    at run time."""
+
+    def __init__(self, node):
+        self.node = node
+        self.grants = []
+        self.hosted = None
+
+    def label(self):
+        return "the composition's `dynamic_devices`"
+
+
 class Region:
     def __init__(self, path, node):
         self.path = path
@@ -166,9 +179,11 @@ class Admitted:
     """What a composition checked against a manifest leaves for the emitter."""
 
     def __init__(self, root, tasks, shared, stdout, ends, heap, init_priority, chip, board, cluster, manifest,
-                 translating, accepts, sizing):
+                 translating, accepts, sizing, dynamic):
         self.root = root
         self.tasks = tasks
+        # The DynamicDevices, whose grants the gate opens beside the tasks'.
+        self.dynamic = dynamic
         self.shared = shared
         # `stdout`: "kernel", the task serving it, or a FarStdout.
         self.stdout = stdout
@@ -251,7 +266,7 @@ def admit_composition(path, text, platform, report, cache, manifest, partition=F
     cluster = check_cluster(f, top, root, chip, base)
     accepts = []
     if "accepts" in top:
-        accepts = check_accepts(f, top["accepts"], "the composition's `accepts`", COMPOSITION_LIMITATIONS)
+        accepts = check_accepts(f, top["accepts"], "the composition's `accepts`", composition_scope(top))
     elif base is not None:
         accepts = [(name, root) for name in base.accepts]
     heap = None
@@ -279,6 +294,7 @@ def admit_composition(path, text, platform, report, cache, manifest, partition=F
     for host in list(tasks):
         for node in host.driver_items:
             tasks.append(check_hosted(f, node, len(tasks), host, chip, cluster, console_device(board, manifest)))
+    dynamic = check_dynamic_devices(f, top, root, chip, cluster, console_device(board, manifest))
     # A driver inside a task is no task to watch or end on.
     named = {name: task for name, task in name_tasks(f, tasks).items() if task.hosted is None}
     served = serve_endpoints(f, tasks)
@@ -286,14 +302,14 @@ def admit_composition(path, text, platform, report, cache, manifest, partition=F
     check_slot_owners(f, tasks)
     check_restart(f, top, named)
     if chip is not None:
-        check_ownership(f, tasks, chip, cluster, board, stdout, manifest)
+        check_ownership(f, tasks, dynamic, chip, cluster, board, stdout, manifest)
     if chip is not None and manifest is not None:
         check_window_rule(f, top.get("board", root), chip, cluster, manifest)
-        check_encoding(f, tasks, chip, cluster, manifest)
-        needed = check_enforcement(f, root, tasks, chip, cluster, board, manifest, accepts)
-        check_memory_type(f, tasks, shared, chip, cluster, manifest, accepts, needed)
+        check_encoding(f, tasks, dynamic, chip, cluster, manifest)
+        needed = check_enforcement(f, root, tasks, dynamic, chip, cluster, board, manifest, accepts)
+        check_memory_type(f, tasks, dynamic, shared, chip, cluster, manifest, accepts, needed)
         for name, node in accepts:
-            if name not in needed:
+            if name not in needed and name not in TASK_LIMITATIONS:
                 unneeded(f, node, "the composition's", name)
         check_drivers(f, tasks, manifest)
         check_console_drivers(f, chip, cluster, board, tasks, manifest)
@@ -307,7 +323,7 @@ def admit_composition(path, text, platform, report, cache, manifest, partition=F
         check_ports(f, tasks, manifest)
         check_partitioned(f, tasks, shared, manifest, partition)
         return Admitted(root, tasks, shared, stdout, top.get("ends"), heap, init_priority, chip, board, cluster,
-                        manifest, translating, accepts, sizing)
+                        manifest, translating, accepts, sizing, dynamic)
     return None
 
 
@@ -430,8 +446,8 @@ def board_default(report, manifest):
     if "heap" in top:
         base.heap = g.integer(top["heap"], "`heap`", 32)
     if "accepts" in top:
-        base.accepts = [name for name, _ in check_accepts(g, top["accepts"], "the composition's `accepts`",
-                                                          COMPOSITION_LIMITATIONS)]
+        listed = check_accepts(g, top["accepts"], "the composition's `accepts`", composition_scope(top))
+        base.accepts = [name for name, _ in listed if name in COMPOSITION_LIMITATIONS]
     if "cluster" in top:
         base.cluster = g.name(top["cluster"], "`cluster`", IDENTIFIER)
     for item in g.sequence(top["tasks"], "`tasks`") or ():
@@ -529,6 +545,14 @@ def unique(f, values, what):
             seen[value] = line_of(node)
 
 
+def composition_scope(top):
+    """The names the top of a composition may accept: the grant-level ones too where its
+    `dynamic_devices` may need them."""
+    if "dynamic_devices" in top:
+        return COMPOSITION_LIMITATIONS + TASK_LIMITATIONS
+    return COMPOSITION_LIMITATIONS
+
+
 def check_accepts(f, node, what, scope):
     """The (name, node) of each limitation listed at its scope."""
     items = f.sequence(node, what)
@@ -540,7 +564,8 @@ def check_accepts(f, node, what, scope):
         if name not in scope:
             where = "is platform-wide, so it is accepted once, at the top of the composition"
             if name in TASK_LIMITATIONS:
-                where = "belongs to a grant, so it is accepted on the task holding it"
+                where = ("belongs to a grant, so it is accepted on the task holding it, or at the top of a "
+                         "composition whose `dynamic_devices` needs it")
             f.refuse(item, "form.scope", "%s lists `%s`, which %s" % (what, name, where))
             continue
         values.append((name, item))
@@ -1008,6 +1033,19 @@ def console_line_path(chip, path, console):
     return resolved
 
 
+def check_dynamic_devices(f, top, root, chip, cluster, console):
+    dynamic = DynamicDevices(top.get("dynamic_devices", root))
+    if "dynamic_devices" not in top:
+        return dynamic
+    items = f.sequence(top["dynamic_devices"], "`dynamic_devices`")
+    for node in items or ():
+        grant = resolve_grant(f, chip, cluster, dynamic, node, "dynamic device", console)
+        if grant is not None:
+            dynamic.grants.append(grant)
+    unique(f, [(g.path, g.node) for g in dynamic.grants], "`dynamic_devices`")
+    return dynamic
+
+
 def resolve_grant(f, chip, cluster, task, node, what, console=None):
     path = f.path(node, what)
     if path is None or chip is None:
@@ -1374,12 +1412,14 @@ def check_restart(f, top, named):
                  "%s starts on request, and `ends` names a task the init starts" % ending.label())
 
 
-def check_ownership(f, tasks, chip, cluster, board, stdout, manifest):
+def check_ownership(f, tasks, dynamic, chip, cluster, board, stdout, manifest):
     task_views = cluster_views(chip, cluster)
-    grants = [grant for task in tasks for grant in task.grants]
+    grants = [grant for task in tasks for grant in task.grants] + dynamic.grants
     for i, later in enumerate(grants):
         for earlier in grants[:i]:
-            if earlier.task is later.task or earlier.space != later.space:
+            if earlier.space != later.space:
+                continue
+            if earlier.task is later.task and (earlier.task is not dynamic or earlier.path == later.path):
                 continue
             if earlier.base < later.end() and later.base < earlier.end():
                 held = "which %s holds" % earlier.task.label()
@@ -1387,7 +1427,7 @@ def check_ownership(f, tasks, chip, cluster, board, stdout, manifest):
                     held = "which overlaps `%s`, held by %s" % (earlier.path, earlier.task.label())
                 f.refuse(later.node, "ownership.device",
                          "%s holds `%s`, %s on line %d" % (later.task.label(), later.path, held, line_of(earlier.node)))
-            elif later.space == "mem":
+            elif later.space == "mem" and earlier.task is not later.task:
                 unit = gate_unit(chip, task_views, (earlier.base, earlier.end()), (later.base, later.end()))
                 if unit is not None:
                     f.refuse(later.node, "ownership.gate",
@@ -1591,26 +1631,14 @@ def check_window_rule(f, node, chip, cluster, manifest):
             return
 
 
-def check_encoding(f, tasks, chip, cluster, manifest):
+def check_encoding(f, tasks, dynamic, chip, cluster, manifest):
     # The spawn checks a window's encoding and count whether or not the build enforces.
     windows = device_windows(chip, cluster)
+    for grant in dynamic.grants:
+        check_window_encoding(f, dynamic, grant, chip, cluster, manifest, windows)
     for task in tasks:
         for grant in task.grants:
-            if grant.space != "mem":
-                continue
-            if not encodable(manifest, grant.base, grant.size):
-                f.refuse(grant.node, "encoding.window",
-                         "%s holds `%s`, the 0x%X-byte window at 0x%X, and the protection unit encodes a "
-                         "window only as %s" % (task.label(), grant.path, grant.size, grant.base, window_prose(manifest)))
-            for view, unit in unit_views(chip, cluster):
-                if unit.page is None or whole_pages(unit.page, grant) or page_neighbour(unit.page, windows, grant):
-                    continue
-                f.refuse(grant.node, "encoding.page",
-                         "%s holds `%s`, the 0x%X-byte window at 0x%X, which is not whole 0x%X-byte pages of "
-                         "%s; a device window is mapped as whole pages, never rounded, and a device alone in its page "
-                         "is described at page size in the chip file"
-                         % (task.label(), grant.path, grant.size, grant.base, unit.page, view_name(chip, view)))
-                break
+            check_window_encoding(f, task, grant, chip, cluster, manifest, windows)
         count = len(task.grants) + len(task.maps)
         if task.watches:
             count = count + 1
@@ -1619,6 +1647,24 @@ def check_encoding(f, tasks, chip, cluster, manifest):
                      "%s holds %d windows, its devices, the regions it maps and a watcher's /init/status, and "
                      "a thread holds at most %d, KICKOS_MAX_THREAD_WINDOWS" % (task.label(), count,
                                                                                 manifest.thread_windows))
+
+
+def check_window_encoding(f, holder, grant, chip, cluster, manifest, windows):
+    if grant.space != "mem":
+        return
+    if not encodable(manifest, grant.base, grant.size):
+        f.refuse(grant.node, "encoding.window",
+                 "%s holds `%s`, the 0x%X-byte window at 0x%X, and the protection unit encodes a "
+                 "window only as %s" % (holder.label(), grant.path, grant.size, grant.base, window_prose(manifest)))
+    for view, unit in unit_views(chip, cluster):
+        if unit.page is None or whole_pages(unit.page, grant) or page_neighbour(unit.page, windows, grant):
+            continue
+        f.refuse(grant.node, "encoding.page",
+                 "%s holds `%s`, the 0x%X-byte window at 0x%X, which is not whole 0x%X-byte pages of "
+                 "%s; a device window is mapped as whole pages, never rounded, and a device alone in its page "
+                 "is described at page size in the chip file"
+                 % (holder.label(), grant.path, grant.size, grant.base, unit.page, view_name(chip, view)))
+        break
 
 
 def grant_limits(chip, cluster, board, windows, grant, modules):
@@ -1638,7 +1684,8 @@ def grant_limits(chip, cluster, board, windows, grant, modules):
                            "whose registers drive pin `%s` too, the board's %s" % (pin, board.wired[pin])))
             break
     for task, path in modules.get(grant.device.name, []):
-        if task is not grant.task:
+        # Each entry of `dynamic_devices` may go to a different task.
+        if task is not grant.task or (isinstance(task, DynamicDevices) and path != grant.path):
             holder = "the kernel's console"
             if task is not None:
                 holder = task.label()
@@ -1691,9 +1738,11 @@ def kernel_console_channel(chip, board, tasks):
     return (device.name, board.console)
 
 
-def check_enforcement(f, root, tasks, chip, cluster, board, manifest, accepts):
-    """Refuses each grant the platform cannot enforce unless its limitation is accepted at its scope.
-    Returns the names of the composition-wide limitations some build of the part could need."""
+def check_enforcement(f, root, tasks, dynamic, chip, cluster, board, manifest, accepts):
+    """Refuses each grant the platform cannot enforce unless its limitation is accepted at its scope,
+    the top of the composition for a window of `dynamic_devices`, and judges each grant-level name
+    the top accepts. Returns the names of the composition-wide limitations some build of the part
+    could need."""
     units = unit_views(chip, cluster)
     union = ""
     if cluster is None and len(units) > 1:
@@ -1728,6 +1777,9 @@ def check_enforcement(f, root, tasks, chip, cluster, board, manifest, accepts):
         for grant in task.grants:
             if grant.device.module_gate:
                 modules.setdefault(grant.device.name, []).append((grant.task, grant.path))
+    for grant in dynamic.grants:
+        if grant.device.module_gate:
+            modules.setdefault(grant.device.name, []).append((grant.task, grant.path))
     console = kernel_console_channel(chip, board, tasks)
     if console is not None:
         modules.setdefault(console[0], []).append((None, console[1]))
@@ -1755,6 +1807,28 @@ def check_enforcement(f, root, tasks, chip, cluster, board, manifest, accepts):
                          "by any build of the part, none is unenforceable" % (task.label(), name))
             else:
                 unneeded(f, node, "%s's" % task.label(), name)
+
+    accepted = [name for name, node in accepts]
+    needs = set()
+    for grant in dynamic.grants:
+        if no_build_protects:
+            break
+        for name, causes in grant_limits(chip, cluster, board, windows, grant, modules).items():
+            needs.add(name)
+            if name in accepted or "no_protection" in needed:
+                continue
+            for rule, reason in causes:
+                f.refuse(grant.node, rule, "%s holds `%s`, %s, so the composition needs `%s` in its `accepts`"
+                         % (dynamic.label(), grant.path, reason, name))
+    for name, node in accepts:
+        if name not in TASK_LIMITATIONS or name in needs:
+            continue
+        if no_build_protects:
+            f.refuse(node, "enforcement.unneeded",
+                     "the composition's `accepts` lists `%s`, which `no_protection` subsumes: with no grant "
+                     "enforced by any build of the part, none is unenforceable" % name)
+        else:
+            unneeded(f, node, "the composition's", name)
     return could_need | set(needed)
 
 
@@ -1782,12 +1856,11 @@ def incoherent_part(chip):
     return len(every) != 1 or not chip.smp.get(every[0], False)
 
 
-def check_memory_type(f, tasks, shared, chip, cluster, manifest, accepts, needed):
+def check_memory_type(f, tasks, dynamic, shared, chip, cluster, manifest, accepts, needed):
     master = None
-    for task in tasks:
-        for grant in task.grants:
-            if grant.device.bus_master and master is None:
-                master = grant
+    for grant in [grant for task in tasks for grant in task.grants] + dynamic.grants:
+        if grant.device.bus_master and master is None:
+            master = grant
     accepted = [name for name, node in accepts]
     for task in tasks:
         driver = manifest.drivers.get(task.driver)

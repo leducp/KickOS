@@ -194,6 +194,7 @@ def single_gate(f, admitted):
     manifest = admitted.manifest
     own = manifest.amp_node or 0
     grants = [(own, grant) for task in admitted.tasks for grant in task.grants if grant.space == "mem"]
+    grants = grants + [(own, grant) for grant in admitted.dynamic.grants if grant.space == "mem"]
 
     def refuse(k, grant, message):
         node = admitted.root

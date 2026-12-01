@@ -1055,6 +1055,11 @@ ADMISSION_ARMS = [
      False),
     ("enforcement.unneeded", "qemu-arm64.yaml", [("ends: never\n", "ends: never\naccepts: [cached_incoherent]\n")], [], False),
     (None, "qemu-arm64.yaml", [("cache: cached", "cache: uncached")], [], False),
+    ("enforcement.coarse-gate", "xmc4800-relax.yaml",
+     [("heap: 16384\n", "heap: 16384\ndynamic_devices: [/dev/usic1/ch0, /dev/usic1/ch1]\n")], [], False),
+    (None, "xmc4800-relax.yaml",
+     [("heap: 16384\n", "heap: 16384\naccepts: [coarse_gate]\ndynamic_devices: [/dev/usic1/ch0, /dev/usic1/ch1]\n")], [],
+     False),
     (None, "qemu-x86_64.yaml", [("cache: cached", "cache: uncached")], [], False),
     ("name.driver-unknown", "xmc4800-relax.yaml", [("    driver: xmcssc\n", "    driver: xmcspi\n")], [], False),
     ("driver.line-role", "xmc4800-relax.yaml",
@@ -1797,6 +1802,18 @@ def on_c6(edits, expect, chip_edits=(), names=None, manifest=C6_MANIFEST):
                     manifest=manifest)
 
 
+F411_MANIFEST = manifest_of("f411disco", "stm32f411", "armv7m", XMC_PROTECTION, 1, REGION_POOLS,
+                            (960, 4096, 512, 4096, "4096"))
+F411_DEFAULT = read(os.path.join(TREE, "boards", "f411disco", "composition.yaml"))
+F411_DMA = ("heap: 8192\n", "heap: 8192\ndynamic_devices: [/dev/dma1]\n")
+F411_BUS_MASTER = ("accepts: [no_protection]", "accepts: [no_protection, bus_master]")
+
+
+def on_f411(edits, expect, names=None):
+    """The F411 Discovery board's default composition."""
+    return composed("f411disco.yaml", F411_DEFAULT, edits, expect, names=names, manifest=F411_MANIFEST)
+
+
 C6BLINK = read(os.path.join(TREE, "user", "apps", "esp32c6-wroom", "c6blink", "system.yaml"))
 C6BLINK_COARSE = ("    authority: [pinmux]\n", "    authority: [pinmux]\n    accepts: [coarse_gate]\n")
 
@@ -2280,6 +2297,23 @@ SCENARIOS = [
                                 [("    devices: ", "ownership.kernel")])),
     (None, on_rx([], [])),
     (None, on_c6([("    devices: [/dev/gpio]", "    devices: [/dev/gpio, /dev/rmt]")], [])),
+    (None, on_c6([("heap: 0\n", "heap: 0\ndynamic_devices: [/dev/uart1]\n")], [])),
+    ("ownership.device", on_c6([("heap: 0\n", "heap: 0\ndynamic_devices: [/dev/gpio]\n")], [("dynamic_devices: ", "ownership.device")])),
+    ("ownership.console", on_c6([("heap: 0\n", "heap: 0\ndynamic_devices: [/dev/uart0]\n")], [("dynamic_devices: ", "ownership.console")])),
+    ("ownership.kernel", on_c6([("heap: 0\n", "heap: 0\ndynamic_devices: [/dev/lp_tee]\n")], [("dynamic_devices: ", "ownership.kernel")])),
+    ("name.device-unknown", on_c6([("heap: 0\n", "heap: 0\ndynamic_devices: [/dev/uart9]\n")], [("dynamic_devices: ", "name.device-unknown")])),
+    ("form.duplicate-entry", on_c6([("heap: 0\n", "heap: 0\ndynamic_devices: [/dev/uart1, /dev/uart1]\n")], [("dynamic_devices: ", "form.duplicate-entry")])),
+    ("enforcement.unneeded", on_c6([("heap: 0\n", "heap: 0\ndynamic_devices: [/dev/uart1]\n"),
+                                    ("accepts: [no_protection, no_privilege_split]",
+                                     "accepts: [no_protection, no_privilege_split, coarse_gate]")],
+                                   [("accepts: ", "enforcement.unneeded")], names="subsumes")),
+    (None, on_f411([], [])),
+    ("enforcement.bus-master", on_f411([F411_DMA], [("dynamic_devices: ", "enforcement.bus-master")],
+                                       names="the composition's `dynamic_devices` holds `/dev/dma1`")),
+    (None, on_f411([F411_DMA, F411_BUS_MASTER], [])),
+    ("enforcement.unneeded", on_f411([("heap: 8192\n", "heap: 8192\ndynamic_devices: [/dev/usart1]\n"), F411_BUS_MASTER],
+                                     [("accepts: ", "enforcement.unneeded")], names="`bus_master`, which nothing here needs")),
+    ("form.scope", on_f411([F411_BUS_MASTER], [("accepts: ", "form.scope")])),
     ("ownership.kernel", on_c6([("    devices: [/dev/gpio]", "    devices: [/dev/gpio, /dev/gpio_matrix]")],
                                [("    devices: ", "ownership.kernel")])),
     ("ownership.kernel", on_c6([("    devices: [/dev/gpio]", "    devices: [/dev/gpio, /dev/lp_tee]")],
@@ -2408,6 +2442,10 @@ SCENARIOS = [
     ("memory.cached-incoherent",
      on_imx([("[/dev/sai5, /dev/sai6]", "[/dev/sai5, /dev/sai6, /dev/sdma1]\n    accepts: [bus_master]"),
              ("ends: never\n", "ends: never\nshared:\n  - name: /shm/ring\n    size: 64\n    cache: cached\n")],
+            [("    cache: cached", "memory.cached-incoherent")], IMX_MANIFEST)),
+    ("memory.cached-incoherent",
+     on_imx([("ends: never\n", "ends: never\naccepts: [bus_master]\ndynamic_devices: [/dev/sdma1]\n"
+              "shared:\n  - name: /shm/ring\n    size: 64\n    cache: cached\n")],
             [("    cache: cached", "memory.cached-incoherent")], IMX_MANIFEST)),
     # The console's line left on USIC0 when the console moves: refused; named through the alias, it follows.
     ("ownership.console", on_xmc_board([XMC_ALIASED] + XMC_UNSHARED,
