@@ -315,3 +315,38 @@ TEST(ConsoleHeld, AReclaimAfterAPartTakenStartsOnALine)
         EXPECT_EQ(held(), "");
     });
 }
+
+// An interrupt's record with no room for its mark under a driver is dropped, and says so.
+TEST(ConsoleHeld, AnInterruptsRecordWithNoRoomToHoldIsDroppedAndSaysSo)
+{
+    run_isolated([]() {
+        consoleseam::reset(4u);
+        publish();
+        std::string const line = "KickOS: APM HP_APM_M1 refused 2 records\n";
+        ringleaves::g_in_isr = true;
+        int const took = kickos::kconsole_isr_record(line.data(), line.size());
+        ringleaves::g_in_isr = false;
+        EXPECT_EQ(took, 0);
+        EXPECT_EQ(held(), "");
+        EXPECT_EQ(consoleseam::pushes_after_commit(), 0u);
+    });
+}
+
+// Room for an interrupt's record mark but not its line: the line is dropped and says so, and the
+// next record is not dropped behind it.
+TEST(ConsoleHeld, AnInterruptsLineTheRingHasNoRoomForIsDroppedAndSaysSo)
+{
+    run_isolated([]() {
+        consoleseam::reset(16u);
+        publish();
+        std::string const line = "KickOS: APM HP_APM_M1 refused 2 records\n";
+        std::string const next = "ok\n";
+        ringleaves::g_in_isr = true;
+        int const took = kickos::kconsole_isr_record(line.data(), line.size());
+        int const next_took = kickos::kconsole_isr_record(next.data(), next.size());
+        ringleaves::g_in_isr = false;
+        EXPECT_EQ(took, 0);
+        EXPECT_EQ(next_took, static_cast<int>(next.size()));
+        EXPECT_EQ(held(), next);
+    });
+}

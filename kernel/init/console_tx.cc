@@ -281,6 +281,16 @@ int console_tx_insert_line(char const* buf, size_t n, int crlf)
     return static_cast<int>(n);
 }
 
+int console_tx_insert_isr(char const* buf, size_t n, int crlf)
+{
+    ConsoleTxRing const& r = tx();
+    if (n == 0 or not r.armed or r.irq_line < 0 or not insert_locked(buf, n, crlf))
+    {
+        return 0;
+    }
+    return static_cast<int>(n);
+}
+
 // On a backend with no TX interrupt, until the bytes queued up to `until` have left, whoever sent
 // them. Each byte is pushed under the lock into a slot found free there, so any number of
 // producers drain one ring in order and none holds a byte across a preemption; only the wait for
@@ -771,7 +781,11 @@ int console_held_append(uint32_t key, char const* buf, uint32_t n, uint32_t max)
         }
         r.held_head = r.held_head + HELD_MARK;
     }
-    if ((static_cast<uint8_t>(r.buf[mark]) & HELD_FULL) != 0 or n == 0)
+    if ((static_cast<uint8_t>(r.buf[mark]) & HELD_FULL) != 0)
+    {
+        return 0;
+    }
+    if (n == 0)
     {
         return 1;
     }
@@ -779,7 +793,7 @@ int console_held_append(uint32_t key, char const* buf, uint32_t n, uint32_t max)
     if (n > 0xFFu or held_record_bytes(r, id) + n > max or r.size - r.held_head < HELD_LINE + n)
     {
         r.buf[mark] = static_cast<char>(static_cast<uint8_t>(r.buf[mark]) | HELD_FULL);
-        return 1;
+        return 0;
     }
     r.buf[r.held_head] = static_cast<char>(id);
     r.buf[r.held_head + 1u] = static_cast<char>(n);

@@ -123,6 +123,11 @@ namespace
         return static_cast<uint32_t>(reinterpret_cast<uintptr_t>(kickos::sched::current()));
     }
 
+#if KICKOS_CONSOLE_CHIP
+    // Odd: no thread's key, an aligned TCB address truncated, can equal it.
+    constexpr uint32_t HELD_ISR_KEY = 1u;
+#endif
+
     constexpr uint8_t WRITE_RECORD = 1u;  // a line of a fault record
     constexpr uint8_t WRITE_OFFERED = 2u; // offered again where the chip took part of it
     constexpr uint8_t WRITE_USER = 4u;    // the current thread's own write
@@ -900,6 +905,37 @@ namespace kickos
         {
             cap_console_deliver(lock);
         }
+    }
+
+    int kconsole_isr_record(char const* buf, size_t n)
+    {
+#if KICKOS_CONSOLE_RTT
+        rtt_write_line(buf, n);
+#endif
+#if KICKOS_CONSOLE_CHIP
+        IrqLock lock;
+        ConsoleState const state = g_console_state;
+        if (published(state))
+        {
+            // Not held_key(): the interrupted thread may have its own record open under it.
+            if (console_held_append(HELD_ISR_KEY, buf, static_cast<uint32_t>(n), KDIAG_FAULT_RECORD_MAX) == 0)
+            {
+                console_held_abandon(HELD_ISR_KEY);
+                return 0;
+            }
+            (void)console_held_commit(HELD_ISR_KEY);
+            cap_console_deliver(lock);
+            return static_cast<int>(n);
+        }
+        if (state != ConsoleState::KERNEL_OWNED)
+        {
+            return 0;
+        }
+        return console_tx_insert_isr(buf, n, KICKOS_CONSOLE_CRLF);
+#else
+        (void)buf;
+        return static_cast<int>(n);
+#endif
     }
 
     void kconsole_slain(void)

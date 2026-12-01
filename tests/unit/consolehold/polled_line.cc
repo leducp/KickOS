@@ -68,3 +68,97 @@ TEST(ConsolePolledLine, AnInterruptsLineInsideATasksLineIsDropped)
         EXPECT_EQ(consoleseam::wire(), kLine + "isr line\n");
     });
 }
+
+namespace
+{
+    std::string const kRecord = "KickOS: APM HP_APM_M1 refused master 16 mode 0 at 0x40810000\n";
+    int g_record_took = -1;
+
+    void isr_record()
+    {
+        ringleaves::g_in_isr = true;
+        g_record_took = kickos::kconsole_isr_record(kRecord.data(), kRecord.size());
+        ringleaves::g_in_isr = false;
+    }
+}
+
+TEST(ConsolePolledLine, AnInterruptsRecordInsideATasksLineIsDroppedAndSaysSo)
+{
+    run_isolated([]() {
+        consoleseam::reset(kRing);
+        console_tx_disarm();
+        g_record_took = -1;
+        consoleseam::run_in_gap(consoleseam::gap_count() + 8u, isr_record);
+        write_user_line();
+        ASSERT_TRUE(consoleseam::seat_fired()) << "premise: no interrupt landed inside the line";
+        EXPECT_EQ(consoleseam::wire(), kLine) << "the interrupt's record landed inside the task's line";
+        EXPECT_EQ(g_record_took, 0);
+    });
+}
+
+// An armed ring too full for an interrupt's record drops it: written polled, it would hold
+// interrupts off for the whole line.
+TEST(ConsolePolledLine, AnInterruptsRecordAFullRingRefusesIsDroppedNotPolled)
+{
+    run_isolated([]() {
+        constexpr uint32_t SMALL_RING = 64u;
+        std::string const filler(40u, 'f');
+        consoleseam::reset(SMALL_RING);
+        consoleseam::set_slot_free(0);
+        consoleseam::g_current = thread(1);
+        kickos::kputs((filler + "\n").c_str());
+        g_record_took = -1;
+        isr_record();
+        EXPECT_EQ(g_record_took, 0);
+        EXPECT_EQ(consoleseam::wire().find(kRecord), std::string::npos) << "the interrupt wrote its record polled";
+    });
+}
+
+TEST(ConsolePolledLine, AnInterruptsRecordGoesIntoAnArmedRing)
+{
+    run_isolated([]() {
+        consoleseam::reset(kRing);
+        g_record_took = -1;
+        isr_record();
+        EXPECT_EQ(g_record_took, static_cast<int>(kRecord.size()));
+    });
+}
+
+// No ring to queue an interrupt's record in, or none a TX interrupt drains: it is dropped and
+// says so, never written at the device from the interrupt.
+TEST(ConsolePolledLine, AnInterruptsRecordOnAnUnarmedRingIsDroppedNotPolled)
+{
+    run_isolated([]() {
+        consoleseam::reset(kRing);
+        console_tx_disarm();
+        g_record_took = -1;
+        isr_record();
+        EXPECT_EQ(g_record_took, 0);
+        EXPECT_EQ(consoleseam::wire(), "") << "the interrupt wrote its record polled";
+    });
+}
+
+TEST(ConsolePolledLine, AnInterruptsRecordOnARingWithNoTxInterruptIsDroppedNotPolled)
+{
+    run_isolated([]() {
+        consoleseam::reset(kRing, -1);
+        g_record_took = -1;
+        isr_record();
+        EXPECT_EQ(g_record_took, 0);
+        EXPECT_EQ(consoleseam::wire(), "") << "the interrupt drained its record polled";
+    });
+}
+
+TEST(ConsolePolledLine, AnInterruptsRecordOnAReclaimedConsoleIsDroppedNotPolled)
+{
+    run_isolated([]() {
+        consoleseam::reset(kRing);
+        publish();
+        task_ends();
+        ASSERT_EQ(consoleseam::g_reclaims, 1u) << "premise: the console was not reclaimed";
+        g_record_took = -1;
+        isr_record();
+        EXPECT_EQ(g_record_took, 0);
+        EXPECT_EQ(consoleseam::wire(), kReclaimed) << "the interrupt wrote its record polled";
+    });
+}
