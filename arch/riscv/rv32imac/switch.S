@@ -23,7 +23,8 @@
  * Save frame (128 B, low->high; ctx.sp = its base). Must match arch_context_init
  * (arch_rv32imac.cc). gp and tp stay OUT of the frame: both are U-mode writable, so every
  * resume writes them from the kernel's own values (gp from __global_pointer$, tp from the
- * running context's tls_base). ecall has no compressed form, so the user return is mepc+4.
+ * running context's tls_base, or 0 without KICKOS_TLS). ecall has no compressed form, so the
+ * user return is mepc+4.
  */
 
 #include <kickos/arch/rv_trap_ids.h>
@@ -496,6 +497,8 @@ svc_trampoline:
     la      tp, g_arch_current
     lw      tp, 0(tp)
     lw      tp, F_CTX_TLS_BASE(tp)
+#else
+    li      tp, 0
 #endif
     lw      t0, F_MEPC(sp)
     csrw    mepc, t0

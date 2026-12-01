@@ -470,6 +470,47 @@ namespace
         TAP_CHECK(log_eq("hrlHL"));
     }
 
+#if defined(__riscv)
+    // --- tp across a switch ----------------------------------------------------------
+    // A thread that parks with tp holding a word of its own choosing must not hand that word
+    // to the thread resumed in its place, whether or not KICKOS_TLS gives tp a meaning.
+    kos_sem_t g_tp_go = KOS_SEM_INIT(0);
+    volatile uintptr_t g_tp_planted = 0;
+    uintptr_t read_tp()
+    {
+        uintptr_t v;
+        __asm volatile("mv %0, tp" : "=r"(v));
+        return v;
+    }
+    void tp_scribbler(void*)
+    {
+        uintptr_t const own = read_tp();
+        uintptr_t const junk = ~own;
+        g_tp_planted = junk;
+        __asm volatile("mv tp, %0" ::"r"(junk));
+        (void)kos_sem_wait(&g_tp_go, KOS_NEVER);
+        __asm volatile("mv tp, %0" ::"r"(own));
+    }
+    void t_tp_switched_in()
+    {
+        TAP_ASK(.workers = 1);
+        g_tp_planted = 0;
+        kos::thread::Handle w;
+        ArmHold hold;
+        TAP_HOLD(hold.thread(&w));
+        TAP_CHECK(kos_sem_init(&g_tp_go, 0) == 0);
+        uintptr_t const before = read_tp();
+        // Above main on main's core: it plants and parks before the create returns.
+        w = irq_spawn(tp_scribbler, nullptr, "tpW", 20, nullptr, 0);
+        uintptr_t const after = read_tp();
+        TAP_CHECK(w.valid());
+        TAP_CHECK(g_tp_planted != 0u);
+        TAP_CHECK(after == before);
+        kos_sem_post(&g_tp_go);
+        TAP_CHECK(hold.joined());
+    }
+#endif
+
     void t_periph_clock_hz()
     {
         // A base no backend models returns 0 on EVERY target: the dispatch path and the
@@ -12117,6 +12158,9 @@ int main(int, char**)
 #endif
     TAP_ADD("fifo_order", t_fifo);
     TAP_ADD("preempt_on_ready", t_preempt);
+#if defined(__riscv)
+    TAP_ADD_PINNED("tp_switched_in", t_tp_switched_in);
+#endif
     TAP_ADD("periph_clock_hz", t_periph_clock_hz);
     TAP_ADD("cap_dest", t_cap_dest);
     TAP_ADD("notify_wait_binding", t_notify_wait_binding);

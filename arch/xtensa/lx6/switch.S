@@ -181,7 +181,7 @@ _thread_trampoline:
 /* kickos_panic_stack_enter(msg, file, line, top): leave the interrupted stack for   */
 /* the reporter's own (arch.h). After `entry` the arguments are a2-a5 whatever call   */
 /* size the caller used, so a5 is the seat and a2-a4 are the three the reporter takes.*/
-/* The scratch is a6, an argument slot this seam does not use: a3 would be the file   */
+/* The scratch is a6 and a7, argument slots this seam does not use: a3 is the file    */
 /* pointer. INTLEVEL 15 before the move, or an interrupt taken between the two lands  */
 /* on the stack this exists to leave; a window exception is not maskable and still    */
 /* runs, which is what the reporter's own `entry` needs.                              */
@@ -199,6 +199,11 @@ _thread_trampoline:
 kickos_panic_stack_enter:
     entry   a1, 32
     rsil    a6, 15
+    /* The caller's SP where this frame's overflow reads it, [new a1 - 12]: an interrupt
+       taken before the rsil spilled the caller below the OLD a1, leaving that word stale. */
+    addi    a6, a1, 32
+    addi    a7, a5, -16
+    s32i    a6, a7, 4
     mov     a10, a2               /* msg */
     mov     a11, a3               /* file */
     mov     a12, a4               /* line */
