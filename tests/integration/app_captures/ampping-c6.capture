@@ -1,37 +1,47 @@
 # SPDX-License-Identifier: CECILL-C
 # Copyright (c) 2026 Philippe Leduc
-# Recorded on esp32c6-wroom; the clock line written by hand.
+# Recorded on esp32c6-wroom-amp2 (2026-12-01), unedited.
 ESP-ROM:esp32c6-20220919
 Build:Sep 19 2022
 rst:0x1 (POWERON),boot:0xc (SPI_FAST_FLASH_BOOT)
 SPIWP:0xee
 mode:DIO, clock div:2
-load:0x40800000,len:0x129ac
-load:0x40833000,len:0x16460
+load:0x40800000,len:0x14a40
+load:0x40833000,len:0x17724
 entry 0x40800000
 
   ==============================================
-   KickOS 0.5.1  -  microkernel RTOS
+                  KickOS unknown
   ==============================================
    board   esp32c6-wroom
    arch    rv32imac
    cpu     rv32imac_zicsr_zifencei
    mpu     off
    sched   tickless
-   heap    none
-   kstack  1184 B x 5 = 5920 B
+   build   2026-12-01 02:43:58 +0100
+   app     ampping_n0 Dec  1 2026 01:43:09 +0100
+   commit  d83dd608b
+   heap    1 KiB available
+   kstack  1184 B x 6 = 7104 B
 
-# c6amp: LP RTC 149388 Hz
+# c6amp: LP RTC 149639 Hz
 ampping: node 1 serves port 3
 ampping: 2 of 2 node app(s) alive on the port the partition names, own row 1
 ampping: gate: node 0 runs at 160000000 Hz, node 1 at 20000000 Hz
-ampping: gate: node 0 read 0x2206072 from its timg0, node 1 read 0x2206072 from its timg1 and 0x0 from node 0's timg0
-ampping: gate: node 1 stored 0xbadc0de5 to 0x408163b8, node 0's word at 0x408163b8, and loaded 0x0; node 0 reads 0x600df00d there
+ampping: gate: node 0 read 0x2206072 from its timg0, node 1 read 0x2206072 from its timg1
 ampping: node 0 calls node 1 port 3
   serve 1 -> 2
   ping 1 -> pong 2 from node 1 (4 byte(s))
+  serve 2 -> 3
   ping 2 -> pong 3 from node 1 (4 byte(s))
+  serve 3 -> 4
   ping 3 -> pong 4 from node 1 (4 byte(s))
+  serve 4 -> 5
   ping 4 -> pong 5 from node 1 (4 byte(s))
 ampping: node 1 answered 4 round(s), its own record says 4
+  serve 5 -> 6
+KickOS: APM HP_APM_M2 refused master 1 mode 2 at 0x408194c8, status 0x00000001: node 1 stop requested
+ampping: gate: node 0's call parked on node 1 ended rc -32, a call after the stop rc -32
+ampping: gate: node 1 stored 0xbadc0de5 to 0x408194c8, node 0's word at 0x408194c8; node 0 reads 0x600df00d there
+ampping: gate: node 1's count read 6, then 6 200 ms later
 ampping: node 0 done, 4 round(s) across the partition

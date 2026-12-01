@@ -757,14 +757,15 @@ TEST(C6Apm, AMasterBlockAtTheTopOfTheMapMeetsNothingBelowIt)
     EXPECT_TRUE(apm::meets_master(masters, 0xFFFFFF00u, 0x100u));
 }
 
+// The line a record prints, which tests/integration/check_c6_amp_capture.py reads.
 TEST(C6Apm, ARecordPrintsOneLine)
 {
     char out[apm::APM_LINE_MAX];
     apm::Record const rec = {0x1u, (1u << 18) | (2u << 16), 0x408163b8u};
-    size_t n = apm::line(out, apm::PATHS[2], rec, apm::Outcome::REPORTED);
+    size_t n = apm::line(out, apm::PATHS[2], rec, apm::Outcome::NODE_STOP_REQUESTED);
     EXPECT_EQ(std::string(out, n), "KickOS: APM HP_APM_M2 refused master 1 mode 2 at 0x408163b8, status 0x00000001: "
-                                   "reported\n");
-    n = apm::line(out, apm::PATHS[6], {0x3u, (31u << 18) | (3u << 16), 0xFFFFFFFCu}, apm::Outcome::LATCHED_AT_BOOT);
+                                   "node 1 stop requested\n");
+    n = apm::line(out, apm::PATHS[6], {0x3u, (31u << 18) | (3u << 16), 0xFFFFFFFCu}, apm::Outcome::NODE_STOP_REQUESTED);
     EXPECT_LE(n, apm::APM_LINE_MAX);
     n = apm::line(out, apm::PATHS[1], {0x1u, 16u << 18, 0x40810000u}, apm::Outcome::REPORTED);
     EXPECT_EQ(std::string(out, n),
@@ -793,6 +794,9 @@ struct FakeApm
     // Sources the matrix reports asserted with no record latched, by INT_STATUS word.
     uint32_t raw[2] = {0u, 0u};
     std::vector<std::pair<uintptr_t, uint32_t>> log;
+    // The amp2 HP node's view; false is a single-node build's.
+    bool node_1 = true;
+    uint32_t stops = 0;
     std::vector<std::string> printed;
     // The console drops the first `drops` lines printed and takes every one after.
     size_t drops = 0;
@@ -899,14 +903,15 @@ struct FakeApm
         return taken;
     }
 
-    // One interrupt: the sources are each path with a record latched, or `asserted`.
-    void interrupt(uint32_t asserted_0 = 0u, uint32_t asserted_1 = 0u);
+    // One interrupt: the sources are each path with a record latched, or `asserted`. True where a
+    // node stop was requested.
+    bool interrupt(uint32_t asserted_0 = 0u, uint32_t asserted_1 = 0u);
     void init(uint32_t cpu_int);
 };
 
 FakeApm* g_apm = nullptr;
 
-void FakeApm::interrupt(uint32_t asserted_0, uint32_t asserted_1)
+bool FakeApm::interrupt(uint32_t asserted_0, uint32_t asserted_1)
 {
     uint32_t s0 = asserted_0;
     uint32_t s1 = asserted_1;
@@ -925,9 +930,12 @@ void FakeApm::interrupt(uint32_t asserted_0, uint32_t asserted_1)
         }
     }
     g_apm = this;
-    apm::service(s0, s1, state, [this](char const* text, size_t n) { return print(text, n); });
+    bool const stopped = apm::service(
+        s0, s1, state, node_1, [this]() { stops = stops + 1u; },
+        [this](char const* text, size_t n) { return print(text, n); });
     settle();
     g_apm = nullptr;
+    return stopped;
 }
 
 void FakeApm::init(uint32_t cpu_int)
@@ -940,6 +948,7 @@ void FakeApm::init(uint32_t cpu_int)
 
 constexpr uint32_t PATH_M1 = 1u;
 constexpr uint32_t PATH_M2 = 2u;
+constexpr uint32_t PATH_LP_APM0 = 6u;
 
 uintptr_t status_of(uint32_t path)
 {
@@ -980,6 +989,7 @@ TEST(C6Apm, ARecordThatDoesNotClearTurnsItsPathOff)
     EXPECT_EQ(f.printed.back(), "KickOS: APM HP_APM_M1 keeps refusing: its interrupt is off\n");
     f.interrupt();
     EXPECT_EQ(f.state[PATH_M1].records, apm::PATH_PASSES) << "a path turned off was served again";
+    EXPECT_EQ(f.stops, 0u) << "the LP CPU is never recorded on HP_APM M1";
 }
 
 // A source asserted with no record latched turns its path off rather than re-entering forever.
@@ -1008,7 +1018,8 @@ TEST(C6Apm, AStaleSnapshotLeavesItsPathOn)
     EXPECT_TRUE(f.printed.empty());
 }
 
-// A record whose INFO0 moves between its reads is printed from one read of its three words.
+// A record whose INFO0 moves between its reads is printed, and acted on, from one read of its
+// three words.
 TEST(C6Apm, ARecordThatMovesIsPrintedWhole)
 {
     FakeApm f;
@@ -1017,7 +1028,9 @@ TEST(C6Apm, ARecordThatMovesIsPrintedWhole)
     f.interrupt();
     ASSERT_FALSE(f.printed.empty());
     EXPECT_EQ(f.printed[0],
-              "KickOS: APM HP_APM_M1 refused master 1 mode 2 at 0x408163b8, status 0x00000002: reported\n");
+              "KickOS: APM HP_APM_M1 refused master 1 mode 2 at 0x408163b8, status 0x00000002: node 1 stop "
+              "requested\n");
+    EXPECT_EQ(f.stops, 1u);
 }
 
 // The count stops at its largest value rather than wrapping to 0.
@@ -1091,6 +1104,7 @@ TEST(C6Apm, AnLpRecordLatchedBehindAnothersIsActedOn)
     f.queued[status_of(PATH_M2)].push_back({0x1u, (1u << 18) | (2u << 16), 0x408163b8u});
     f.interrupt();
     EXPECT_EQ(f.state[PATH_M2].records, 2u);
+    EXPECT_EQ(f.stops, 1u);
     EXPECT_TRUE(f.queued[status_of(PATH_M2)].empty());
 }
 
@@ -1110,6 +1124,83 @@ TEST(C6Apm, AFirstRecordTheConsoleDroppedIsOfferedAgain)
     EXPECT_EQ(f.printed, (std::vector<std::string>{first, first,
                                                    "KickOS: APM HP_APM_M1 refused 4 records; lines dropped: 1\n",
                                                    "KickOS: APM HP_APM_M1 refused 8 records; lines dropped: 1\n"}));
+}
+
+// A path the LP CPU can be recorded on, turned off by a record that never clears, stops node 1
+// on the amp2 HP node, whatever master the record names: its refusals go unwatched after.
+TEST(C6Apm, AnUnwatchedLpPathStopsNode1)
+{
+    FakeApm f;
+    f.words[reg::LP_APM0_INT_EN] = 0x1u;
+    f.queued[status_of(PATH_LP_APM0)].push_back({0x1u, 0u, 0x50000000u});
+    f.stuck[status_of(PATH_LP_APM0)] = true;
+    EXPECT_TRUE(f.interrupt());
+    EXPECT_EQ(f.stops, 1u);
+    EXPECT_EQ(f.words[reg::LP_APM0_INT_EN], 0u);
+    ASSERT_FALSE(f.printed.empty());
+    EXPECT_EQ(f.printed.back(), "KickOS: APM LP_APM0_M0 keeps refusing: its interrupt is off; node 1 stop requested: "
+                                "its path is unwatched\n");
+}
+
+// A single-node build has no node 1: the path is turned off and nothing is stopped.
+TEST(C6Apm, AnUnwatchedLpPathStopsNothingOnASingleNode)
+{
+    FakeApm f;
+    f.node_1 = false;
+    f.words[reg::LP_APM0_INT_EN] = 0x1u;
+    f.queued[status_of(PATH_LP_APM0)].push_back({0x1u, 0u, 0x50000000u});
+    f.stuck[status_of(PATH_LP_APM0)] = true;
+    EXPECT_FALSE(f.interrupt());
+    EXPECT_EQ(f.stops, 0u);
+    EXPECT_EQ(f.words[reg::LP_APM0_INT_EN], 0u);
+    ASSERT_FALSE(f.printed.empty());
+    EXPECT_EQ(f.printed.back(), "KickOS: APM LP_APM0_M0 keeps refusing: its interrupt is off\n");
+    f.queued[status_of(PATH_M2)].push_back({0x1u, (1u << 18) | (2u << 16), 0x408163b8u});
+    EXPECT_FALSE(f.interrupt());
+    EXPECT_EQ(f.stops, 0u) << "an LP CPU record stopped a node a single-node build does not have";
+}
+
+// The service says where it requested a node stop, and only there.
+TEST(C6Apm, TheServiceSaysWhereANodeStopWasRequested)
+{
+    FakeApm f;
+    f.queued[status_of(PATH_M2)].push_back({0x1u, 16u << 18, 0x40810000u});
+    EXPECT_FALSE(f.interrupt());
+    f.queued[status_of(PATH_M2)].push_back({0x1u, (1u << 18) | (2u << 16), 0x408163b8u});
+    EXPECT_TRUE(f.interrupt());
+}
+
+// The LP stop sets PWR0's stall and reset and clears its bypass, keeping its other bits, then
+// writes PWR1 whole: SLEEP_REQ set and every WAKEUP_EN bit cleared.
+TEST(C6Apm, TheLpStopWritesPwr0ThenPwr1)
+{
+    FakeApm f;
+    constexpr uint32_t PWR0_OTHER = 0x0000A5A5u;
+    constexpr uint32_t WAKE_ALL = 0xFFFFu;
+    f.words[pmu::LP_CPU_PWR0] = PWR0_OTHER | pmu::LP_CPU_SLP_BYPASS_INTR_EN;
+    f.words[pmu::LP_CPU_PWR1] = WAKE_ALL;
+    g_apm = &f;
+    apm::lp_cpu_stop();
+    f.settle();
+    g_apm = nullptr;
+    EXPECT_EQ(f.words[pmu::LP_CPU_PWR0], PWR0_OTHER | pmu::LP_CPU_SLP_STALL_EN | pmu::LP_CPU_SLP_RESET_EN);
+    EXPECT_EQ(f.words[pmu::LP_CPU_PWR1], pmu::LP_CPU_SLEEP_REQ);
+    size_t pwr0 = f.log.size();
+    size_t pwr1 = f.log.size();
+    for (size_t i = 0; i < f.log.size(); i++)
+    {
+        if (f.log[i].first == pmu::LP_CPU_PWR0 and f.log[i].second != (PWR0_OTHER | pmu::LP_CPU_SLP_BYPASS_INTR_EN))
+        {
+            pwr0 = i;
+        }
+        if (f.log[i].first == pmu::LP_CPU_PWR1 and f.log[i].second == pmu::LP_CPU_SLEEP_REQ)
+        {
+            pwr1 = i;
+        }
+    }
+    ASSERT_LT(pwr0, f.log.size());
+    ASSERT_LT(pwr1, f.log.size());
+    EXPECT_LT(pwr0, pwr1) << "SLEEP_REQ was written before PWR0 set the stall";
 }
 
 volatile uint32_t& kickos::testfix::c6mmio::word(uintptr_t address)

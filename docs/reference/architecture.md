@@ -939,8 +939,8 @@ latched record (`STATUS`, `EXCEPTION_INFO0` with the master ID and mode, `EXCEPT
 address, all three again where `EXCEPTION_INFO0` moved between two reads), clears it and reads
 `STATUS` again, so a record latched behind the one it cleared is taken in the same run, at most four
 a path (`arch/riscv/chip/esp32c6/apm_record.h`). A path's first record prints `KickOS: APM <path>
-refused master <id> mode <m> at <address>, status <s>: reported` as a record line, which a published
-console's driver receives too; after it only the path's count prints, `KickOS: APM <path> refused
+refused master <id> mode <m> at <address>, status <s>: <outcome>` (`reported`, or `node 1 stop
+requested` below) as a record line, which a published console's driver receives too; after it only the path's count prints, `KickOS: APM <path> refused
 <n> records`, each time it reaches a power of two, with `; lines dropped: <k>` once the console has
 dropped any of the path's lines. The count stops at 2^32 - 1. A first record's line the console
 dropped is offered again, whole, at each power of two until it is taken.
@@ -951,19 +951,41 @@ prints `KickOS: APM <path> keeps refusing: its interrupt is off` and is not serv
 chip resets. So a burst of more than four refusals on one path within one run of the handler turns
 that path off for good: a later, unrelated refusal on it, by any master sharing it, is never
 reported. A user thread on the HP CPU cannot cause such a burst, since the HP CPU is in the
-handler; only a concurrent master (the LP CPU) or a record that never clears can. The bound is a
-count, not a time: one run of the handler makes, for each of the seven paths, at most 1 + 4 x 8 + 3
-register accesses and four lines, all with interrupts off. A
+handler; only a concurrent master (the LP CPU) or a record that never clears can. On the amp2 HP
+node, a path turned off that the LP CPU can be recorded on (every path but HP_APM M1, which TRM
+16.3.2.3 gives every master but the two CPUs; HP_APM M0, the CPU_PERI path that Table 16.1-1 marks
+N/A for the LP CPU, is counted too) also stops node 1 as an LP CPU record does, whatever master its
+records named, and its line ends `; node 1 stop requested: its path is unwatched`, so node 1 does
+not run on with a refusal of its going silent. On a single-node build the path is only turned off. The bound is a
+count, not a time: one run of the handler makes, for each of the seven paths, at most 1 + 4 x 11 +
+6 register accesses (a node stop's three PMU accesses with each record and with the turn-off) and
+four lines, then one node service where a stop was requested, all with interrupts off. A
 record line is never written at the device from the handler: it is held whole for a published
 console's driver or queued whole in a ring that a TX interrupt drains, and dropped otherwise (before
 the ring is armed, after a reclaim or a panic, on a ring with no TX interrupt or with no room).
 
+- **Master 1, the LP CPU**, on the amp2 HP node: node 1's stop is requested. The HP kernel
+  requests the PMU's sleep flow with stall and reset enabled and every wake source cleared (TRM
+  3.9.2; Reg 12.54-12.55). No register reports that the LP CPU stalled (`PMU_LP_CPU_PWR1`'s sleep
+  request is write-trigger and reads 0), so the outcome reads `node 1 stop requested` and the stop
+  is not verified by the kernel; the ampping capture witnesses it by node 1's count, which does not
+  move after the line. Every far call or send to node 1 then fails with `-KOS_EPIPE`
+  (`kickos_amp_node_stopped`): one to come at once, one parked once the HP node's node service,
+  which the APM interrupt runs after the stop, has delivered every reply node 1 had already put in
+  its ring. Any record
+  of the LP CPU stops node 1, a read refused as much as a write. On a single-node build the record
+  is reported only.
+- **Any other master**: reported only.
+
 The record holds no PC and no read, write or fetch kind, and the refused access completes (0 read,
-write dropped) before the interrupt is taken. A path's `EXCEPTION_ID` is the master's ID (TRM 16.5,
-p.565), numbered as in Table 18.4-5 (16.4, p.564; p.609), where the LP CPU is 1. The TRM gives a
-path one record and does not say whether a refusal while it is latched overwrites it. Witnessed on
-silicon, and stated nowhere in the TRM: `STATUS_CLR` de-asserts the path's interrupt, and an LP CPU
-record reads mode 2.
+write dropped) before the interrupt is taken, so the stop is imprecise: node 1 runs on for the
+interrupt's latency. A path's `EXCEPTION_ID` is the master's ID (TRM 16.5, p.565), numbered as in
+Table 18.4-5 (16.4, p.564; p.609), where the LP CPU is 1; witnessed on HP_APM M2 alone, the path an
+LP store to HP SRAM takes, and assumed on the others. The TRM gives a path one record and does not
+say whether a refusal while it is latched overwrites it or is lost, so an LP CPU refusal behind
+another master's latched record may stop nothing. Witnessed on silicon, and stated nowhere in the
+TRM: the HP CPU's sleep request stops the LP CPU, `STATUS_CLR` de-asserts the path's interrupt, and
+an LP CPU record reads mode 2.
 
 **The C6 GPIO window's granularity is a REGISTER limit, not a PMP limit, and it is a real
 boundary caveat.** The GPIO matrix block is at `0x6009_1000` and the granted window (`c6blink`) is

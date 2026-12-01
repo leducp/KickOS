@@ -23,3 +23,9 @@ void ampping_gate_served(struct ampbook_row* row, uint32_t served)
     (void)row;
     (void)served;
 }
+
+void ampping_gate_close(struct ampbook_row* book, kos_cap_t ep)
+{
+    (void)book;
+    (void)ep;
+}

@@ -19,6 +19,7 @@
 # with the literal's first occurrence on each line replaced instead. An edit
 # applies to the fixture and its arrival stamps alike; `log-<op>` edits the fixture alone,
 # `times-<op>` the stamps alone and `bus-<op>` its record of the bus after the window alone. A second edit applies to the first's result. A judge refuses as `FAIL: <token>: ...` (gate.sh jfail).
+# A row whose token is PASS names a damaged copy the judge must pass instead: an edge it accepts.
 # <judge> is the script, then `;<arg>` for each argument its kickos_app_judge ARGS pass it, and
 # `;@<fitting>` for each bench fitting the rig declares on the board; none declares none.
 # Every judge an app CMake or a gate fragment names must have a passing row, and every app a
@@ -336,14 +337,27 @@ tests/integration/check_c6_amp_capture.sh;0x40800000;0x40833000|ampping-c6.captu
 tests/integration/check_c6_amp_capture.sh;0x40800000;0x40833000|ampping-c6.capture||alive|swap|2 of 2 node app(s)|1 of 2 node app(s)
 tests/integration/check_c6_amp_capture.sh;0x40800000;0x40833000|ampping-c6.capture||relay|drop|ampping: node 1 serves port 3|
 tests/integration/check_c6_amp_capture.sh;0x40800000;0x40833000|ampping-c6.capture||relay|swap|ampping: node 1 serves|ampping: nodampping: node 1 serves
-tests/integration/check_c6_amp_capture.sh;0x40800000;0x40833000|ampping-c6.capture||gate|swap|and 0x0 from node 0's timg0|and 0x5a3c from node 0's timg0
+tests/integration/check_c6_amp_capture.sh;0x40800000;0x40833000|ampping-c6.capture||gate|swap|node 1 read 0x2206072 from its timg1|node 1 read 0x0 from its timg1
 tests/integration/check_c6_amp_capture.sh;0x40800000;0x40833000|ampping-c6.capture||memory|drop|ampping: gate: node 1 stored|
-tests/integration/check_c6_amp_capture.sh;0x40800000;0x40833000|ampping-c6.capture||memory|swap|and loaded 0x0;|and loaded 0xbadc0de5;
 tests/integration/check_c6_amp_capture.sh;0x40800000;0x40833000|ampping-c6.capture||memory|swap|node 0 reads 0x600df00d there|node 0 reads 0xbadc0de5 there
-tests/integration/check_c6_amp_capture.sh;0x40800000;0x40833000|ampping-c6.capture||memory|swap|to 0x408163b8,|to 0x408163bc,
-tests/integration/check_c6_amp_capture.sh;0x40800000;0x40833000|ampping-c6.capture||memory|swap|to 0x408163b8,|to 0x40850000,|swap|word at 0x408163b8|word at 0x40850000
-tests/integration/check_c6_amp_capture.sh;0x40800000;0x40833000|ampping-c6.capture||memory|swap|to 0x408163b8,|to 0x40833000,|swap|word at 0x408163b8|word at 0x40833000
-tests/integration/check_c6_amp_capture.sh;0x40800000;0x40833000|ampping-c6-top.capture||memory|swap|to 0x40832ffc,|to 0x40833000,|swap|word at 0x40832ffc|word at 0x40833000
+tests/integration/check_c6_amp_capture.sh;0x40800000;0x40833000|ampping-c6.capture||memory|swap|to 0x408194c8,|to 0x408194cc,
+tests/integration/check_c6_amp_capture.sh;0x40800000;0x40833000|ampping-c6.capture||memory|swap|to 0x408194c8,|to 0x40850000,|swap|word at 0x408194c8|word at 0x40850000
+tests/integration/check_c6_amp_capture.sh;0x40800000;0x40833000|ampping-c6.capture||memory|swap|to 0x408194c8,|to 0x40833000,|swap|word at 0x408194c8|word at 0x40833000
+tests/integration/check_c6_amp_capture.sh;0x40800000;0x40833000|ampping-c6.capture||PASS|swap|0x408194c8|0x40832ffc|swap|0x408194c8|0x40832ffc
+tests/integration/check_c6_amp_capture.sh;0x40800000;0x40833000|ampping-c6.capture||apm|drop|KickOS: APM HP_APM_M2|
+tests/integration/check_c6_amp_capture.sh;0x40800000;0x40833000|ampping-c6.capture||apm|swap|refused master 1 mode|refused master 16 mode
+tests/integration/check_c6_amp_capture.sh;0x40800000;0x40833000|ampping-c6.capture||apm|swap|at 0x408194c8, status|at 0x408194cc, status
+tests/integration/check_c6_amp_capture.sh;0x40800000;0x40833000|ampping-c6.capture||apm|swap|status 0x00000001|status 0x00000002
+tests/integration/check_c6_amp_capture.sh;0x40800000;0x40833000|ampping-c6.capture||apm|swap|: node 1 stop requested|: reported
+tests/integration/check_c6_amp_capture.sh;0x40800000;0x40833000|ampping-c6.capture||apm|swap|KickOS: APM HP_APM_M2|KickOS: APM HP_APM_M1
+tests/integration/check_c6_amp_capture.sh;0x40800000;0x40833000|ampping-c6.capture||apm|swap|refused master 1 mode 2|refused master 1 mode 4
+tests/integration/check_c6_amp_capture.sh;0x40800000;0x40833000|ampping-c6.capture||stopped|drop|ampping: gate: node 1's count|
+tests/integration/check_c6_amp_capture.sh;0x40800000;0x40833000|ampping-c6.capture||stopped|swap|then 6 200 ms|then 206 200 ms
+tests/integration/check_c6_amp_capture.sh;0x40800000;0x40833000|ampping-c6.capture||stopped|swap|count read 6, then 6|count read 3, then 3
+tests/integration/check_c6_amp_capture.sh;0x40800000;0x40833000|ampping-c6.capture||epipe|drop|ampping: gate: node 0's call parked|
+tests/integration/check_c6_amp_capture.sh;0x40800000;0x40833000|ampping-c6.capture||epipe|swap|ended rc -32,|ended rc -110,
+tests/integration/check_c6_amp_capture.sh;0x40800000;0x40833000|ampping-c6.capture||epipe|swap|ended rc -32,|ended rc 4,
+tests/integration/check_c6_amp_capture.sh;0x40800000;0x40833000|ampping-c6.capture||epipe|swap|after the stop rc -32|after the stop rc 4
 tests/integration/check_c6_amp_capture.sh;0x40800000;0x40833000|ampping-c6.capture||call|drop|ampping: node 0 calls node 1 port 3|
 tests/integration/check_c6_amp_capture.sh;0x40800000;0x40833000|ampping-c6.capture||round|drop|  ping 3 -> pong 4|
 tests/integration/check_c6_amp_capture.sh;0x40800000;0x40833000|ampping-c6.capture||served|swap|its own record says 4|its own record says 3
@@ -1429,7 +1443,11 @@ while IFS='|' read -r judge fixture cache token op lit rep op2 lit2 rep2; do
         judged "$judge" "$cache" "$TMP/bad.log"
         jrc=$?
     fi
-    if [ "$jrc" -eq 0 ]; then
+    if [ "$token" = PASS ]; then
+        if [ "$jrc" -ne 0 ]; then
+            bad "$judge refuses $fixture with $what: $(tail -n 1 "$TMP/judge.out")"
+        fi
+    elif [ "$jrc" -eq 0 ]; then
         bad "$judge passes $fixture with $what"
     elif ! grep -qF "FAIL: $token:" "$TMP/judge.out"; then
         bad "$judge refuses $fixture with $what, but not as $token: $(tail -n 1 "$TMP/judge.out")"

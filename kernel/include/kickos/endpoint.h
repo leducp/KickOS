@@ -147,6 +147,12 @@ namespace kickos
         uint16_t waiting[KICKOS_AMP_NODES][KOS_AMP_RING_SLOTS] = {};
         uint32_t seen[KICKOS_AMP_NODES][KOS_AMP_RING_SLOTS] = {};
         uint32_t ticket = 0;
+#if KICKOS_AMP_STOPS_NODES
+        // Bit n: node n is stopped for good, and a far send or call to it fails.
+        uint32_t stopped = 0;
+        // Bit n: node n's parked callers and senders are still to be told.
+        uint32_t stop_owed = 0;
+#endif
     };
 
     // Wake this node's threads waiting in a blocking far send or call for a slot of a lane that
@@ -162,6 +168,11 @@ namespace kickos
     void endpoint_far_send_seat(Thread* t, uint32_t node, uint32_t lane, uint32_t tail);
     // Take `t` out of that count, on any unpark.
     void endpoint_far_send_leave(Thread const* t);
+#if KICKOS_AMP_STOPS_NODES
+    // Fail with -KOS_EPIPE every far call and send parked on a node stopped since the last pass.
+    // Run by the node service after its drain, so a reply already in the ring is delivered.
+    void endpoint_far_stopped_abort(Held held);
+#endif
     // Withdraw the far send or call `t` published, as `t` leaves its WAIT_EP_FAR_REPLY park.
     void endpoint_far_call_withdraw(Thread const* t);
 

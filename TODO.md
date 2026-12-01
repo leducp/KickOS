@@ -136,8 +136,6 @@ milestone does not close while any of them still composes a system.
         - **pizero2350-amp2:** ampping, node 1's lines whole through node 0's relay (M10.8.9); the
           console capture and handover; the selftest partition with `amp_far_call_held`,
           `amp_far_send_held`, `amp_far_share` and `amp_far_server_gone` (M10.8.8, M10.8.10).
-          On esp32c6-wroom-amp2, the ampping capture that replaces `ampping-c6.capture`'s
-          hand-written clock line.
         - **picopi:**
           - a driver granted UART1 echoing bytes through a loopback wire (M10.8.11);
           - the panic blink by eye on an official Pico: the bench's board is a clone with no LED on
@@ -164,6 +162,10 @@ milestone does not close while any of them still composes a system.
           - **C6 alias:** C6 `userbench` on `base` with sixteen aliases, its miss at least four times
             its hit (M10.8.5).
           - **c6blink rerun:** its holder's `periph_enable` answered -22 (M10.8.11).
+          - **C6 APM backstop (M10.8.12):** an LP CPU record on a path other than HP_APM_M2 (an LP
+            store through HP_APM M0 or M3, LP_APM or LP_APM0) stopping node 1, the master ID being
+            read off TRM 16.5 there; and a path turned off by a master that keeps re-latching,
+            node 1's stop requested with it.
           - **C6 LP syscall stack (M10.8.12):** the amp2 selftest's `amp_share_crossing` reading
             node 1's word as 0x53480001, its echo's sleep leaving the band below the sp it parked
             untouched; and a run with the LP arm of `.Ltrap_from_m_ctx` (switch.S) removed reading
@@ -332,8 +334,8 @@ milestone does not close while any of them still composes a system.
           now has the LP node store to and load from a word of node 0's own memory; its judge
           requires the load to read 0 and the word unchanged. Silicon at 4e9747176: the
           esp32c6-wroom-amp2 ampping partition judged PASS by `check_c6_amp_capture.sh`
-          (`.session/logs/m1086amp-esp32c6-wroom-ampping_n0.log`), which `ampping-c6.capture` now
-          holds.
+          (`.session/logs/m1086amp-esp32c6-wroom-ampping_n0.log`), which `ampping-c6.capture` then
+          held.
         - 6-F2: node 1's PMU row is the LP kernel's own words, PMU_LP_INT_ST to
           PMU_HP_LP_CPU_COMM (0x600B0170, 0x18), not the page. Arms: `c6apm`, no REE1 row over a
           PMU word outside them and every word the LP kernel uses covered; `test_emit.py`'s C6
@@ -2599,6 +2601,13 @@ below where they were previously mislabeled.
   grant seam; the drivers themselves are anytime coherence). Status in `docs/m2-readiness.md`
   (Driver era subsection) + the fleet peripheral-isolation matrix in
   `docs/reference/architecture.md`.
+  - [ ] **ESP32-C6 DMA needs two things before any bus-master window is admitted.** The APM opens
+        nothing to REE2, the mode of every bus master (GDMA, SDIO, MEM_MONITOR, TRACE), so today
+        the kernel refuses every such window and the composition tool refuses its declaration
+        (M10.8.12). First, APM rows for the DMA masters in REE2, over the buffers a composition
+        declares for them. Second, a way to stop a DMA engine whose access the APM refuses: the
+        violation interrupt names the master, but nothing halts a transfer that keeps running, and
+        the APM backstop now stops only the LP node.
   - [~] **F411 canonical per-thread PMSA driver (f411spi, SPI1 loopback)** -- BUILT +
         fable-reviewed; **silicon-validation still PENDING** although the disco has been on the
         bench (2026-07-29): the loopback arm needs the PA7->PA6 jumper fitted, and under the flip
@@ -2998,7 +3007,6 @@ Touches nearly every file, so it runs after M4.5.8 merges.
       *RISC-V and Xtensa*: the C6 all-ones-NAPOT quirk, why the bootstrap entry uses TOR, is not
       reproducible under QEMU. `arch_pinmux_set` writes the GPIO-matrix out-sel before the
       kernel-owned-pin check, so dropping the matrix stage bypasses console and LED pin protection.
-      APM denial does not trap the way PMP does, so a bad region hangs instead of faulting.
       *RX*: setting SCI6 `SCR.TIE` while `SCR.TE` is 1 raises no TXI6 (UM sec.42.12.2), so the ring's
       prime must also write the first byte; a refactor dropping that write stops the console TX drain
       after idle. An earlier

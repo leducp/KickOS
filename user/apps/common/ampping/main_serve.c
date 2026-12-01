@@ -75,7 +75,7 @@ int main(void)
         // Ahead of the reply: the caller reads this row as soon as its answer lands.
         served++;
         atomic_store_explicit(&row->served, served, memory_order_release);
-        (void)kos_reply(opts.info.reply_cap, rep, sizeof(rep));
         ampping_gate_served(row, served);
+        (void)kos_reply(opts.info.reply_cap, rep, sizeof(rep));
     }
 }

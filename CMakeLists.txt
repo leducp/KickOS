@@ -601,6 +601,12 @@ add_compile_definitions(KICKOS_ROOT_CORE_MASK=${KICKOS_ROOT_CORE_MASK})
 add_compile_definitions(KICKOS_AMP_NODE=${KICKOS_AMP_NODE})
 add_compile_definitions(KICKOS_AMP_NODES=${KICKOS_AMP_NODES})
 add_compile_definitions(KICKOS_AMP_OWN_IMAGE=${KICKOS_AMP_OWN_IMAGE})
+# The ESP32-C6 HP node stops the LP CPU; no other node stops another.
+set(KICKOS_AMP_STOPS_NODES 0)
+if(KICKOS_CHIP STREQUAL "esp32c6" AND KICKOS_AMP_OWN_IMAGE AND KICKOS_AMP_NODE_ID EQUAL 0)
+  set(KICKOS_AMP_STOPS_NODES 1)
+endif()
+add_compile_definitions(KICKOS_AMP_STOPS_NODES=${KICKOS_AMP_STOPS_NODES})
 add_compile_definitions(KICKOS_AMP_CLOCK_SHARED=${KICKOS_AMP_CLOCK_SHARED})
 
 # The lines of the devices the chip file gives the kernel, which irq_line_admit refuses and

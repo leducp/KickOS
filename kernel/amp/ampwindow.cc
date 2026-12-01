@@ -1413,6 +1413,9 @@ extern "C" void kickos_amp_node_service(void)
     // Not inside node_service: the IRQ red zone does not hold both frames. Inert on a node that
     // runs no kernel, whose wait table is zeroed.
     ::kickos::endpoint_far_send_wake(lock);
+#if KICKOS_AMP_STOPS_NODES
+    ::kickos::endpoint_far_stopped_abort(lock);
+#endif
     {
         uint32_t const me = ::kickos::amp::self();
         ::kickos::amp::ring_hold(me);

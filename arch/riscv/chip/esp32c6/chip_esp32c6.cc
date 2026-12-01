@@ -413,12 +413,22 @@ namespace
 
     kickos::esp32c6::apm::PathState g_apm_paths[kickos::esp32c6::apm::PATH_COUNT] = {};
 
-    // noinline: its line buffer stays off the UART dispatch's frame.
-    __attribute__((noinline)) void apm_service(uint32_t status_0, uint32_t status_1)
+    // Never called on a single-node build.
+    void apm_stop_node_1()
     {
-        kickos::esp32c6::apm::service(status_0, status_1, g_apm_paths, [](char const* text, size_t n) {
-            return kickos::kconsole_isr_record(text, n) != 0;
-        });
+#if KICKOS_AMP_STOPS_NODES
+        kickos::esp32c6::apm::lp_cpu_stop();
+        kickos_amp_node_stopped(kickos::esp32c6::apm::LP_NODE);
+#endif
+    }
+
+    // noinline: its line buffer stays off the UART dispatch's frame.
+    __attribute__((noinline)) bool apm_service(uint32_t status_0, uint32_t status_1)
+    {
+        return kickos::esp32c6::apm::service(status_0, status_1, g_apm_paths, KICKOS_AMP_STOPS_NODES != 0,
+                                             apm_stop_node_1, [](char const* text, size_t n) {
+                                                 return kickos::kconsole_isr_record(text, n) != 0;
+                                             });
     }
 }
 
@@ -585,7 +595,16 @@ void kickos_rv_ext_dispatch_dev(void)
     uint32_t const status_1 = r32(reg::intmtx::INT_STATUS_1);
     if ((status_0 & apm::STATUS_0_BITS) != 0u or (status_1 & apm::STATUS_1_BITS) != 0u)
     {
-        apm_service(status_0, status_1);
+        bool const stopped = apm_service(status_0, status_1);
+#if KICKOS_AMP_STOPS_NODES
+        // Here, not through a self-raise of the PMU doorbell, which no capture shows the HP taking.
+        if (stopped)
+        {
+            kickos_amp_node_service();
+        }
+#else
+        (void)stopped;
+#endif
     }
     uint32_t const lines = kickos::esp::lines_to_post(UART_ROUTES, DEV_ROUTE_COUNT, status_1,
                                                       g_dev_unmasked);
