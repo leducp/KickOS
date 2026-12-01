@@ -4,8 +4,9 @@
 // The USB CDC class layer's bulk IN pump and the service's flush over a recording fake
 // controller: a transfer that ends on a full packet is closed by a zero-length one, the flush
 // completes only once the host has taken it, each configuration opens the stream with the
-// identity rows, output flows once a host configures the device, and nothing leaves the ring
-// while the bus is suspended, an unplug included.
+// identity rows, output flows once a host configures the device, nothing leaves the ring
+// while the bus is suspended, an unplug included, and an endpoint halt reaches only the
+// endpoints the configuration declares.
 
 #include <kickos/sys/usb_cdc_service.h>
 
@@ -83,7 +84,7 @@ namespace
             memset(out, 0, n);
             return n;
         }
-        void ep0_stall() {}
+        void ep0_stall() { ep0_stalls++; }
         void ep_in(uint8_t ep, uint8_t const* p, uint32_t n, uint8_t)
         {
             if (ep == KOS_USB_CDC_EP_DATA)
@@ -94,7 +95,10 @@ namespace
         }
         void ep_out_arm(uint8_t, uint8_t) {}
         uint32_t ep_out_read(uint8_t, uint8_t*, uint32_t) { return 0u; }
-        void ep_stall(uint8_t, bool) {}
+        void ep_stall(uint8_t ep, bool) { halted.push_back(ep); }
+
+        uint32_t ep0_stalls = 0u;
+        std::vector<uint8_t> halted;
     };
 
     struct Rig
@@ -147,6 +151,18 @@ namespace
                 before = dev.in_lens.size();
                 complete();
             }
+        }
+
+        void halt(uint16_t ep)
+        {
+            dev.setup = {};
+            dev.setup.bmRequestType =
+                static_cast<uint8_t>(KOS_USB_REQ_TYPE_STANDARD | KOS_USB_REQ_RECIP_ENDPOINT);
+            dev.setup.bRequest = KOS_USB_SET_FEATURE;
+            dev.setup.wValue = KOS_USB_FEATURE_ENDPOINT_HALT;
+            dev.setup.wIndex = ep;
+            dev.events = usb::KOS_USB_EV_SETUP;
+            cdc.service_irq();
         }
 
         void bus(uint32_t event)
@@ -334,4 +350,25 @@ TEST(UsbUnplug, a_suspend_read_after_a_setup_in_the_same_pass_holds)
     r.dev.setup.wValue = KOS_CDC_CTRL_DTR | KOS_CDC_CTRL_RTS;
     r.bus(usb::KOS_USB_EV_SETUP | usb::KOS_USB_EV_SUSPEND);
     EXPECT_TRUE(r.dev.in_lens.empty()) << "the state read last is the bus's now";
+}
+
+TEST(UsbHalt, an_endpoint_halt_reaches_only_the_endpoints_the_configuration_declares)
+{
+    Rig r;
+    uint16_t const undeclared[] = {0x00u, 0x80u, 0x01u, 0x03u, 0x0Fu, 0x8Fu};
+    for (uint16_t ep : undeclared)
+    {
+        r.halt(ep);
+    }
+    EXPECT_TRUE(r.dev.halted.empty());
+    EXPECT_EQ(r.dev.ep0_stalls, 6u);
+    r.dev.ep0_stalls = 0u;
+    uint16_t const declared[] = {0x81u, 0x02u, 0x82u};
+    for (uint16_t ep : declared)
+    {
+        r.halt(ep);
+    }
+    std::vector<uint8_t> const want = {0x81u, 0x02u, 0x82u};
+    EXPECT_EQ(r.dev.halted, want);
+    EXPECT_EQ(r.dev.ep0_stalls, 0u);
 }

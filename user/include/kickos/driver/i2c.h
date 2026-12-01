@@ -274,9 +274,9 @@ extern "C"
     // BLOCKING, AND `until` DOES NOT CROSS THE WIRE. struct kos_bus_req has no field for
     // a deadline, so a proxy implementation of kos_i2c_transfer cannot forward its caller's:
     // the deadline a SERVICE enforces is the service's own policy, and the caller's argument
-    // bounds only its local work. A caller parked in kos_call has no timeout of its own
-    // either; what saves it is the endpoint dead for good, no receiver left and no holder able
-    // to seat one, which wakes it with -KOS_ECONNREFUSED.
+    // bounds only its local work, its own kos_call included, which takes a deadline. A caller
+    // parked in a call with none is saved only by the endpoint dead for good, no receiver left
+    // and no holder able to seat one, which wakes it with -KOS_ECONNREFUSED.
 
 #ifdef __cplusplus
 }

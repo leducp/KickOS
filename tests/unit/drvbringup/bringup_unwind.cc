@@ -500,6 +500,16 @@ namespace
         EXPECT_STREQ(kos_seam_trace(), "park1000000000");
     }
 
+    TEST(DrvReady, a_latch_the_kernel_refuses_to_park_on_is_read_again_after_a_pause)
+    {
+        kos_seam_reset();
+        g_seam.park_refused = -KOS_EINVAL;
+        drv::Latch latch{0u};
+        EXPECT_FALSE(drv::ready_wait(&latch));
+        EXPECT_STREQ(kos_seam_trace(), "");
+        EXPECT_GE(kos_monotonic_now().ns, int64_t{1000000000});
+    }
+
     TEST(DrvReady, a_service_publish_stores_the_service_state_then_wakes_every_waiter)
     {
         kos_seam_reset();
