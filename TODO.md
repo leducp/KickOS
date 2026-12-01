@@ -117,69 +117,79 @@ milestone does not close while any of them still composes a system.
       M10.6.10 and M10.8 rows, the ruled invariants of 2026-11-12, and the ticked boxes of merged
       milestones swept out of this file. A stop of the journey or a chapter of the Book was checked
       against the code, not only the lines listed. Still open in this entry:
-      - **OWED, silicon: the final-tree pass, one run on the M10.8.10 tree.** This is the one list
-        of the silicon runs M10.8 owes; each item's cause is in its entry below, and in the M10.8.1
-        and M10.6.12 boxes. A console capture runs on the board's default UART, no board here
-        wiring another.
-        - pizero2350: a fleet pass (M10.8.6); the console capture and its driver's handover.
-        - pizero2350-amp2 and esp32c6-wroom-amp2: ampping, node 1's lines whole through node 0's
-          relay (M10.8.9), and on pizero2350-amp2 the console capture and handover; the selftest
-          partition with `amp_far_call_held`, `amp_far_send_held`, `amp_far_share` and
-          `amp_far_server_gone` (M10.8.8, M10.8.10). On esp32c6-wroom-amp2 the selftest partition
-          (`AMP_PARTITION=1 APP=selftest VARIANT=amp2-n0`) runs node 0's `selftest_p4` plan to its
-          end, no failure, its peer arms run and not skipped (M10.8.5), and the ampping capture
-          replaces `ampping-c6.capture`'s hand-written clock line.
-        - picopi (RP2040, the fleet's only enforcing armv6m): a fleet pass (M10.8.1: the switch-in
-          order with the MPU enforcing, the reent word seated after the region commit;
-          `trap_scratch` clearing r2, r3 and r12; the kernel-block PSP bound under the pspguard and
-          faultsurvive images; the SVC fastpath masking under real interrupts);
-          `faultsurvive_ovf`, `_off` and `_wildsvc` (M10.8.6); the console capture and handover.
-        - teensy41: `faultsurvive_wildsvc` (M10.8.6); the console capture and handover; a
-          user-mode driver on a non-console LPUART, which opens its bridge slot. The AIPS slot of a
-          granted LPUARTk is `(base - 0x4018_0000) / 16 KiB`, read off IMXRT1060RM rev 3 Table 3-3
-          and section 32.2.1, not tabulated by the RM; if it is off by one, the grant opens a
-          neighbour to user mode. Four checks: (a) a user read of the enabled LPUARTk succeeds;
-          (b) user reads of LPUARTk-1 and LPUARTk+1 still fault; (c) disabling it brings the fault
-          back; (d) the same for slots 5 to 8 (LPUART5 to LPUART8), across the OPACR0/OPACR1
-          boundary. The teensy41 items of "M10.6.12: THE BENCH ITEMS M10.6.11 LEFT OPEN" too.
-        - frdmk64f: `faultsurvive_ovf`, `_wildsvc` and `_storesvc` (M10.8.6; a `_storesvc` whose
-          bus error lands before the `svc` fails as witnessing nothing, never as a pass); the
-          console capture and handover (`k64uartirq`).
-        - The GlaDOS fleet, a full pass, and in it:
-          - f411disco: `faultsurvive_ovf`, `_off` and `_wildsvc` (M10.8.6); the console capture
-            and handover.
-          - rx72m: `faultsurvive_kwrite`, `_misalign` and `_wildspin` printing the fault record
-            (M10.8.6); `rxirq` claiming IRQ15 on P07 and `trap_scratch` on rxv3 (M10.8.7); the
-            console capture and handover (`rxsci`, its TXI on the ordinary line path).
-          - xmc4800-relax: `faultsurvive_wildsvc` (M10.8.6); the console capture and handover
-            (`xmcuartirq`, and `xmcssc` releasing its own module); a driver granted a USIC channel
-            other than U0C1 (U1C0, say) sets its FDR, BRG and CCR through `kos_periph_reg_write`
-            and echoes bytes at its own baud.
-          - esp32-wroom: the console capture and handover (`lx6uart`); a driver granted UART2
-            echoes bytes through a TX/RX loopback on its interrupt line while the console stays
-            on UART0. esp32-wroom-smp: the doorbell check from a `KICKOS_WITNESS_DOORBELL` tree
-            (M10.6.12 FIRST).
-          - esp32c6-wroom: the console capture and handover (`c6uart`); a driver granted UART1
-            echoes bytes through a TX/RX loopback on its interrupt line while the console stays on
-            UART0; a `c6txidle` capture from a `KICKOS_WITNESS_TXIDLE` flat tree (M10.6.12 FIRST);
-            `userbench` on `base` with sixteen aliases, its miss four times its hit at least
-            (M10.8.5).
-        - blackpill: the console capture and handover (`f4uartirq`).
-        - An i.MX 8M Plus EVK: the SError witness, a selftest driver's 16-bit store into its ENET
-          window ending its task, and the EL0 entry and return cost on silicon `userbench`
-          (M10.8.2). The kernel sets a UART's clock root (24M_REF_CLK, undivided), its baud (UFCR,
-          UBIR, UBMR at 115200) and its pads' SW_PAD_CTL, which QEMU does not model: the console
-          capture and handover with the console pads muxed from the board file; a console capture
-          from a board file naming a UART the loader did not bring up, and the boot-span EL
-          refusal printing on it; a driver granted UART2 muxing its pads with `kos_pinmux_set` and
-          echoing bytes through them at that baud; a UART4 driver routing RX with input select 8,
-          a four-bit DAISY value.
-        - By eye, the diagnostic LED (M10.8.10): a terminal panic's blink on f411disco,
-          blackpill, picopi, teensy41, frdmk64f, xmc4800-relax, esp32-wroom and esp32c6-wroom; on
-          esp32c6-wroom a panic with the RMT granted to a task that left it transmitting, and a
-          task granted the RMT enabling it with `kos_periph_enable` and driving the WS2812
-          through it; on esp32-wroom-smp a panic with a task on the other core driving the LED
-          pin; on due (parked) a panic with the LED pin left multi-driven by a task.
+      - **OWED, silicon: what the final-tree runs of 2026-11-27 to 2026-11-29 left.** This is the one
+        list of the silicon M10.8 still owes; each item's cause is in its entry below and in the
+        M10.8.1 and M10.6.12 boxes. Witnessed and dropped from this list:
+        - **GlaDOS, full pass on the M10.8.10 tree:** every selftest clean, the C6 amp2 partition
+          included. Also: f411disco, rx72m and xmc4800-relax `faultsurvive_*`; `rxirq`; the console
+          captures and handovers (`f4uartirq`, `rxsci`, `xmcuartirq`, `lx6uart`, `c6uart`); `xmcssc`
+          releasing its module.
+        - **frdmk64f, full pass on the M10.8.11 tree,** every M10.8.6 `faultsurvive` and
+          `k64uartirq`, and the red LED's panic blink by eye.
+        - **picopi on the M10.8.11 tree:** `selftest` under the enforcing MPU, `faultsurvive_ovf`,
+          `_off` and `_wildsvc`, `panicgate1`, and the USB console capture and handover
+          (`selftest_rpusb`).
+        Still owed:
+        - **pizero2350:** a fleet pass (M10.8.6); the console capture and its driver's handover.
+          Every image ends in BOOTSEL by hand until the test compositions take the bootloader end
+          action.
+        - **pizero2350-amp2:** ampping, node 1's lines whole through node 0's relay (M10.8.9); the
+          console capture and handover; the selftest partition with `amp_far_call_held`,
+          `amp_far_send_held`, `amp_far_share` and `amp_far_server_gone` (M10.8.8, M10.8.10).
+          On esp32c6-wroom-amp2, the ampping capture that replaces `ampping-c6.capture`'s
+          hand-written clock line.
+        - **picopi:**
+          - a driver granted UART1 echoing bytes through a loopback wire (M10.8.11);
+          - the panic blink by eye on an official Pico: the bench's board is a clone with no LED on
+            GPIO25.
+        - **teensy41:** `faultsurvive_wildsvc` (M10.8.6); the console capture and handover; a
+          user-mode driver on a non-console LPUART, which opens its bridge slot.
+          - The AIPS slot of a granted LPUARTk is `(base - 0x4018_0000) / 16 KiB`, read off
+            IMXRT1060RM rev 3 Table 3-3 and section 32.2.1, not tabulated by the RM. If it is off
+            by one, the grant opens a neighbour to user mode.
+          - Four checks:
+            - (a) a user read of the enabled LPUARTk succeeds;
+            - (b) user reads of LPUARTk-1 and LPUARTk+1 still fault;
+            - (c) disabling it brings the fault back;
+            - (d) the same for slots 5 to 8 (LPUART5 to LPUART8), across the OPACR0/OPACR1
+              boundary.
+          - The teensy41 items of "M10.6.12: THE BENCH ITEMS M10.6.11 LEFT OPEN" too.
+        - **GlaDOS, what a plain pass cannot show:**
+          - **Witness trees:** the esp32-wroom-smp doorbell check (`KICKOS_WITNESS_DOORBELL`) and a
+            `c6txidle` capture from a `KICKOS_WITNESS_TXIDLE` flat tree (M10.6.12 FIRST).
+          - **Wired loopbacks:**
+            - esp32-wroom UART2 and esp32c6-wroom UART1 echoing on their own lines;
+            - xmc4800-relax: a driver granted U1C0 setting its FDR, BRG and CCR through
+              `kos_periph_reg_write` and echoing at its own baud.
+          - **C6 alias:** C6 `userbench` on `base` with sixteen aliases, its miss at least four times
+            its hit (M10.8.5).
+          - **c6blink rerun:** its holder's `periph_enable` answered -22 (M10.8.11).
+        - **blackpill:** the console capture and handover (`f4uartirq`).
+        - **An i.MX 8M Plus EVK:**
+          - **The SError witness:** a selftest driver's 16-bit store into its ENET window ending its
+            task, and the EL0 entry and return cost on silicon `userbench` (M10.8.2).
+          - **The UART bring-up, which QEMU does not model:** the kernel sets the clock root
+            (24M_REF_CLK, undivided), the baud (UFCR, UBIR, UBMR at 115200) and the pads'
+            SW_PAD_CTL.
+            - the console capture and handover, with the console pads muxed from the board file;
+            - a console capture from a board file naming a UART the loader did not bring up, and
+              the boot-span EL refusal printing on it;
+            - a driver granted UART2 muxing its pads with `kos_pinmux_set` and echoing bytes
+              through them at that baud;
+            - a UART4 driver routing RX with input select 8, a four-bit DAISY value.
+          - **The watchdogs (M10.8.11):**
+            - a boot with no firmware under it is still up past 16 s, the kernel disabling the
+              power-down counter of WDOG1 and WDOG3 and leaving WDOG2 untouched;
+            - under the vendor firmware, a task granted WDOG2 calls `kos_periph_enable` on it,
+              recording whether that faults the task.
+        - **By eye, the diagnostic LED (M10.8.10):**
+          - a terminal panic's blink on f411disco, blackpill, teensy41, xmc4800-relax, esp32-wroom
+            and esp32c6-wroom;
+          - on esp32c6-wroom, a panic with the RMT granted to a task that left it transmitting,
+            and a task granted the RMT enabling it with `kos_periph_enable` and driving the WS2812
+            through it;
+          - on esp32-wroom-smp, a panic with a task on the other core driving the LED pin;
+          - on due (parked), a panic with the LED pin left multi-driven by a task.
       - The console UART is the board file's choice alone (ruled 2026-11-25, landed M10.8.10):
         every MCU chip drives the UART its board names, and a console driver's composition names
         `/dev/console`. A granted non-console UART comes with its interrupt (ruled 2026-11-25).
@@ -651,6 +661,122 @@ by ruling and sits in `roadmap.md`'s `Later`.
 - [ ] **Q35 COM2 TO COM4 INTERRUPTS THROUGH THE I/O APIC** (ruled out of M10, 2026-11-26). A granted
       COM port other than the console has no interrupt routed, so its driver polls it until the I/O
       APIC routes those lines.
+
+## After M10, from the rulings of 2026-11-27 (maintainer)
+
+- [ ] **A SYSTEM'S END ACTION IS A COMPOSITION CHOICE** (maintainer, 2026-11-29). A system file says
+      what happens when the system ends: halt, reboot or bootloader, through the existing
+      `kos_shutdown` outcomes.
+      - **Defaults:** a product's default stays halt. This project's test compositions default to
+        bootloader on the boards that have one (picopi, pizero2350, teensy41), so an unattended
+        bench pass hands the board back after each image.
+      - **What still needs a hand:** a panic still blinks, and a hang still needs one.
+
+- [ ] **A TASK'S FINAL TEARDOWN IN BOUNDED PASSES.** `arch_aspace_destroy`, called from
+      `free_task`, frees the program image's mapping, the stacks and the page tables in one step
+      with interrupts masked. The bounded passes have already unmapped everything the task mapped
+      at run time, so the step is bounded by the program image the build fixed, not by a run-time
+      size; `docs/reference/architecture.md` states it as a limit. It still matters: a badly
+      written task that faults and is restarted again and again imposes that masked window on
+      every restart, a latency hit on every other task of the core. The fix is the same 32-page
+      passes with interrupts open between.
+- [ ] **POTENTIAL ADDITION: A ZERO-COPY SLOT POOL BETWEEN AMP NODES, FOR BULK DATA.** A user library,
+      no kernel change. Each direction has one pool, owned by the sending node, which alone
+      allocates from it. Several 1:1 lanes share the pool; each lane has a single-writer ready ring
+      and return ring of slot indices, a guaranteed minimum and an optional maximum. The owner
+      checks every index the peer writes, and kernel IPC stays the wake-up. A spike, never merged:
+      branch `spike/slotpool` and reports `.session/reports/2026-11-27-slotpool-*.md`.
+      - **Measured on a PC only:** 3.8x the two-copy path at 4 KiB; the 64 KiB figure is inflated by
+        the baseline's 256 B fragments. It is 2-3x slower at 64-256 B, so small messages stay on
+        kernel IPC.
+      - **A real version needs:**
+        - checked size arithmetic;
+        - a generation per posting, so a stale return cannot free a newer one;
+        - a bounded drain per lock hold;
+        - a mandatory lock;
+        - wake-ups on ring space and pool slots;
+        - a lane reset;
+        - writer regions aligned to the cache line and protection unit, with the peer's region
+          read-only;
+        - a fair baseline.
+      - **Its limits:** a reader copies what it checks before acting on it, and the trust boundary
+        is the node, not the lane.
+      - **Before any work:** a concrete bulk use case across nodes, and a measurement on
+        pizero2350-amp2 and esp32c6-wroom-amp2.
+- [ ] **LINK-TIME OPTIMISATION, THE FIRST SIZE OPTION.** Measured on 2026-11-27 (report
+      `.session/reports/2026-11-27-m10811/lto.md`): the kernel's code shrinks by 15.5 % (microbit
+      57,216 to 48,312 B, f411disco 64,012 to 54,060 B), with no feature lost, and microbit passed
+      17 of 17 image tests under QEMU. The kernel only was optimised. Scope (maintainer): the
+      default build stays without LTO. A family turns it on only where it measures a gain, so the
+      MCUs, for size and speed. A translating part (Arm64, x86_64, RISC-V 64) takes it only if a
+      measurement there shows a gain too. The stack check comes first, because inlining's real
+      worst-case risk is stack depth, not time. Before it is turned on:
+      - **Stack bounds:** the stack-depth and trap red-zone gates must measure the LTO build. Inlining
+        grows frames: syscall_dispatch's own frame goes from 48 to 104 B, and Reset_Handler's from 16
+        to 200 B as kmain and init fold into it.
+      - **The build:** fat LTO objects, because tools/image-link.py reads marks with nm, and gcc-ar and
+        gcc-ranlib for the archives.
+      - **Symbols:** an audit of every symbol referenced only from assembly, the linker script or
+        compiler libcalls, which needs `used`. Four were found on two boards: the fault reports and
+        memcpy, memset, memmove, memcmp.
+      - **Task images:** LTO for the task images too. Today their partial link bypasses it, and the
+        microbit `uatomic` image fails to link.
+      - **The unwinder:** why the app image loses libgcc's unwinder under LTO, and whether user C++
+        exceptions still work.
+      - **Performance:** `userbench` on a cached and an uncached part (f411disco, picopi), and the
+        longest masked sections on qemu-arm64 icount. Smaller must not be slower in the worst case.
+        The first f411disco run (2026-11-27, GlaDOS, logs `m10811nolto`/`m10811lto`) is faster with
+        LTO:
+        - call/reply 8 % faster;
+        - context switch 6 % faster;
+        - local end to end 10 % faster;
+        - spawn and exit 16-17 % faster;
+        - word-wake 4.6 % slower, one run only.
+        It measures averages only. The icount masked-section measurement confirms the worst case,
+        after the stack check.
+- [ ] **SMALL SIZE CUTS THAT KEEP BEHAVIOUR**, from a Codex review on 2026-11-27 (report
+      `.session/reports/2026-11-27-m10811/size-codex.md`): 17 findings, about 1.5 KiB of flash and
+      0.3-0.7 KiB of static RAM in all. Re-measure them after link-time optimisation, which already
+      folds several: the run-time seams answered by constants, and the inlined copies.
+      - **Flash:** the chip's MPU rules as compile-time constants (0.4-0.6 KiB), shared list bodies,
+        the console's fixed IRQ line.
+      - **RAM:** these are worth more on 32 KiB parts.
+        - one region descriptor per domain: 256 B;
+        - one head pointer per scheduler priority: 128 B;
+        - 16-bit pool free lists: 80-128 B;
+        - 32-bit wait-word keys on non-translating parts: 48 B.
+- [ ] **SHORT DIAGNOSTICS AS AN INTEGRATOR'S OPTION.** Restore the short-diagnostics build option,
+      removed on 2026-11-04 together with the 64 KiB boards. Default off: the full text stays the
+      fleet's form.
+      - **What it changes:** error codes print by name (EINVAL), kernel diagnostics use their short
+        column, and an assertion reduces to its file and line.
+      - **Saving:** about 3-4 KiB on microbit (size report candidates 1, 4, 5, 7), on top of LTO.
+      - **Coverage:** one unit test on the table, every code carrying both forms, and one image
+        test in short mode, as the removed qemu-m3 short-mode test did.
+      - **Docs:** the option's help names the panic and refusal lines that change. A judge that
+        matches prose below a banner runs in full mode only.
+- [ ] **KERNEL FEATURES THE COMPOSITION DOES NOT DECLARE ARE NOT BUILT** (maintainer, 2026-11-27).
+      The value is a smaller kernel to trust, review and certify, as well as its size: an estimated
+      2-5 KiB in all (size report candidates 8-10).
+      - **The composition is the truth, not the code:** otherwise "this kernel cannot do X" could
+        not be enforced.
+        - A feature follows the authorities the composition grants: no task holding the
+          task-create authority means no run-time task creation in the kernel.
+        - A short system-level declaration covers the features no authority names: watch, the wall
+          clock, the IPC fast path.
+        - An image that uses an undeclared feature is refused at build time, naming the image and
+          the feature, never answered ENOSYS at run time.
+      - **Whole leaf features only.** Removing one must leave no hook in a shared path, so it
+        means less code, never a second code path. Task creation qualifies only once the boot has
+        a static path, since init uses it today.
+      - **Tested where it ships:**
+        - an absent feature's system call answers `-KOS_ENOSYS`, with a unit test on the dispatch
+          table;
+        - one image test boots and runs a cut-down kernel composed from a system that declares
+          few features;
+        - the selftest keeps the full set.
+      - **Order:** after link-time optimisation and short diagnostics. It is the most work for the
+        fewest bytes.
 
 ## Later, from the M10.6.10 rulings (maintainer, 2026-10-29)
 

@@ -17,7 +17,7 @@ entry 0x40800000
    mpu     enforce
    sched   tickless
 
-[c6blink] PASS periph_enable holder rc -38 (want -38)
+[c6blink] PASS periph_enable holder rc -22 (want -22)
 [c6blink] GPIO_OUT readback 0x0
 [c6blink] blinking GPIO10 via the 64 B pin bank
 [c6blink] blink 1 pad=1/1 pad=0/0

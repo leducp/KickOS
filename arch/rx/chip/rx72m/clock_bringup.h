@@ -2,7 +2,8 @@
 // Copyright (c) 2026 Philippe Leduc
 //
 // ICLK onto the 24 MHz crystal's PLL at 240 MHz, PCLKB at 60 MHz (RX72M UM sec.9), the 20 MHz
-// HOCO if the crystal or the PLL never comes up, and the rates the live tree runs at.
+// HOCO if the crystal or the PLL never comes up, the rates the live tree runs at, and a module
+// taken out of stop.
 
 #ifndef KICKOS_ARCH_RX_CHIP_RX72M_CLOCK_BRINGUP_H
 #define KICKOS_ARCH_RX_CHIP_RX72M_CLOCK_BRINGUP_H
@@ -181,6 +182,15 @@ namespace kickos::rx::clocktree
             return 0u;
         }
         return src >> ick;
+    }
+
+    // Clear a module's stop bit inside its own PRCR bracket. False if the bit reads back set.
+    static inline bool module_start(uintptr_t mstpcr, uint32_t bit)
+    {
+        r16(cgc::PRCR) = cgc::PRCR_UNLOCK;
+        r32(mstpcr) &= ~bit;
+        r16(cgc::PRCR) = cgc::PRCR_LOCK;
+        return (r32(mstpcr) & bit) == 0u;
     }
 
     // The PLL, or the HOCO if the crystal or the PLL never reports stable. Runs inside the PRCR

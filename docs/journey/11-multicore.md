@@ -956,7 +956,7 @@ before root is created:
    `kmain`. Node 0 releases peers only after the window is seated, so a peer can never publish
    into bytes node 0 is about to clear.
 3. `amp_ports_seat`: the partition's crossings, listed once as `CONFIG_KICKOS_AMP_PORTS`
-   (`"0:2,1:3,1:4"`: port 2 is served on node 0, ports 3 and 4 on node 1). Every node reads the
+   (`"0:2,1:3,1:4,1:7"` in `amp2`: port 2 is served on node 0, ports 3, 4 and 7 on node 1). Every node reads the
    same list. An entry naming *this* node becomes a local endpoint bound to that port; an entry
    naming another node becomes a **far endpoint** that root can call. The entry's position in
    the list is its capability index in root's table.

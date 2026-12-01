@@ -108,8 +108,7 @@ creator gets every right: `CAP_WAIT` (receive), `CAP_SIGNAL` (send or call), `CA
 ```
 
 Notice what an `Endpoint` holds: two wait lists (`send_waiters`, `recv_waiters`), two holder
-counts, a `vacated` mark (Stop 10), and a pointer to the thread that last received there
-(`server`). There is no message buffer. The parked side's own buffer is the storage, as the Book explains.
+counts (Stop 10), and a pointer to the thread that last received there (`server`). There is no message buffer. The parked side's own buffer is the storage, as the Book explains.
 
 Notice also that there are two handles in play. The value `main` gets back in `g_ep` names a
 slot in `main`'s handle table. That slot, in turn, stores the endpoint pool's own handle in its
@@ -191,8 +190,8 @@ capability.
 
 The trap arrives as `KOS_SYS_REPLY_RECV` (68) in `endpoint_reply_recv`. It snapshots the
 input half of `opts`, skips the reply half, and calls `endpoint_recv_locked`. That function
-resolves capability 1 for `CAP_WAIT`, then records this thread as the endpoint's `server` and
-clears the endpoint's `vacated` mark (`endpoint_receiver_waits`). It looks at `send_waiters`
+resolves capability 1 for `CAP_WAIT`, then records this thread as the endpoint's `server`
+(`endpoint_server_set`). It looks at `send_waiters`
 for a parked sender and finds none. A receive that may not wait would answer here: `KOS_POLL`
 with `-KOS_EAGAIN`, any other deadline already passed with `-KOS_ETIMEDOUT`. This one waits
 forever, so it parks:
@@ -222,7 +221,7 @@ that park.) `set $srv = c`, `delete`, `break kickos::sched::reschedule`, `contin
 shows `endpoint_recv_locked` as the caller. `p $srv->state` is `BLOCKED` and
 `p $srv->wait_kind` is `kickos::WAIT_EP_RECV`. Then `p *(kickos::Endpoint*)$srv->wait_obj`
 shows `recv_holders = 2` (`main`'s capability and the server's), `handout_holders = 1`,
-`vacated = 0`, the server alone on `recv_waiters`, an empty `send_waiters`, and `server` equal
+the server alone on `recv_waiters`, an empty `send_waiters`, and `server` equal
 to `$srv`. `p/x $srv->ipc` shows `buf = 0x20019fc8`, `len = 0x10` and
 `badge_out = 0x20019ff0`, each beside the union member that shares its word. `badge_out` is
 `buf + 0x28`, the `info` field of the server's `opts` on its own stack.
@@ -565,8 +564,8 @@ mistaken for a call.
 
 Half B of `t_call_from_root` creates a second endpoint, spawns `rtS2` at priority 1, and calls
 at once. `main` outranks the new server, so `rtS2` has not run: `recv_waiters` is empty. The
-endpoint still *takes sends*: `main` holds `CAP_WAIT` on it, and no capability carrying
-`CAP_WAIT` has gone since its creation. So the call does not fail. It parks:
+endpoint can still be served: `main` holds `CAP_WAIT` on it. So the call does not fail. It
+parks:
 
 ```cpp
                 c->ipc.buf = buf;
@@ -619,15 +618,15 @@ the reply is Stop 8 unchanged.
 This is the rendezvous rule from the Book in action: whichever side arrives second does the
 copy, while it holds the lock, out of or into the side that is parked.
 
-If the endpoint could not take sends at all, the call would not park. With no capability
-carrying `CAP_WAIT`, or once the last one has gone and no receiver has waited since (the
-endpoint's `vacated` mark), the call answers `-KOS_ECONNREFUSED` at once, whatever its
-deadline. A receiver seated after the last one left counts only from its first receive, so
-between the death of a server that held the last `CAP_WAIT` and its successor's first receive,
-every caller is refused. The same
-code reaches a client already on `send_waiters`: when the last capability carrying `CAP_WAIT`
-goes (a close, a narrow, or its holder's death), `endpoint_rights_dropped` sets `vacated` and
-`refuse_senders` wakes every parked sender and caller with `-KOS_ECONNREFUSED`.
+A call parks whenever the endpoint can still be served, even with no receiver waiting: some
+capability carries `CAP_WAIT`, or `CAP_HANDOUT`, the right to seat a receiver
+(`endpoint_servable`). Between a server's death and its restart the init still holds the handout
+right, so a caller waits for the new server under its own deadline, as it would for a busy one.
+Only an endpoint dead for good, with neither right left anywhere, makes the call answer
+`-KOS_ECONNREFUSED` at once, whatever its deadline. The same rule reaches a client already on
+`send_waiters`: when the drop of a right (a close, a narrow, or its holder's death) leaves the
+endpoint dead for good, `endpoint_rights_dropped` calls `refuse_senders`, which wakes every
+parked sender and caller with `-KOS_ECONNREFUSED`.
 
 **Try it:** after the prelude, `break kos_call`, `continue`, `continue` (the second
 call), `delete`. Then `break kickos::sched::reschedule`, `continue`, and `up` into `call_once`:

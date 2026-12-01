@@ -16,15 +16,30 @@ provides two halves:
   linker script (which defines the user-RAM region `__kickos_ram_start/_end`), and
   `SystemCoreClock` (defined in the chip C, not the linker script). Optionally a
   chip may override `arch_diag_led_init`/`arch_diag_led_set` (the diagnostic LED), driving the
-  pin its board file's `diagnostic: true` LED names. The pin is a task's GPIO until the terminal
-  panic (ruled 2026-11-25), so the init runs on the panic path with interrupts masked and no
-  lock, re-asserts the pin's clock gate, mux and direction, and writes only that pin's bits:
+  pin its board file's `diagnostic: true` LED names. The kernel drives that LED only for the
+  terminal panic's blink in `kfault_terminate`. Until then the pin is a task's GPIO like any
+  other (ruled 2026-11-25). So the init runs on the panic path with interrupts masked and no
+  lock. It re-asserts the pin's clock gate, mux and direction, and writes only that pin's bits:
   per-pin set/clear registers where the chip has them, a read-modify-write only where the chip
   has none and one core. The chip file's `c: { led: [...] }` lists the kinds (`level`,
   `addressable`) its code drives, and the board's LED picks one; the chip's code follows that
-  choice and claims no other device. Both have no-op fallback TUs
-  (`arch/common/arch_diag_led_{init,set}_default.cc`), so a board with no known LED just
-  leaves them out.
+  choice and claims no other device. A chip that drives an `addressable` LED names the device it
+  drives it through in `c: { addressable_led: <device> }`; the ESP32-C6 names its RMT. That
+  device is grantable too. The kernel takes it back at the blink only on a board whose
+  diagnostic LED is addressable (ruled 2026-11-25): it resets the whole block, which ends every
+  channel's transmission, then drives channel 0. On a C6 board whose LED is a plain level, the
+  kernel never touches the RMT. In an AMP partition, node 0's kernel blinks an addressable LED,
+  and the partition build refuses that device granted on any other node (`partition.led`).
+  Both seams have no-op fallbacks, rows of `arch/seam_defaults.cmake`, so a board with no known
+  LED just leaves them out.
+
+  **What the blink does not take back.** It rewrites the pin's configuration, not its bank. A
+  task, or another AMP node, holding the pin's GPIO bank on a core the blink did not stop can
+  drive the pin during the blink. On `mk64f`, `arch_pinmux_set` writes the raw `PORTx_PCRn`
+  word, whose `LK` bit locks the pin's configuration until reset. A task may lock a pin it
+  holds, but a lock on the diagnostic LED's pin, the one pin the kernel takes back, is refused
+  `-KOS_EINVAL`. The console pins are refused outright, and the console reclaim re-inits only
+  the UART's registers.
 
 `arch/<family>/common/` is not a third layer. It holds what several backends of ONE ISA family
 share and would otherwise copy (`arch/arm64/common/`: the GIC backends, the architected-timer and
@@ -138,7 +153,7 @@ too. Additionally, before a board turns on handover it must supply a real
 `arch_console_reclaim` body (the generic fallback in
 `arch/seam_defaults.cmake` is a no-op -- a silent
 reclaim failure otherwise). Every chip in the tree has one except `an505`, `imx8mp`, `mps2`,
-`nrf51`, `q35`, `sam3x8e`, `stm32f103`, `stm32f302`, `virt_arm64`, `virt_rv32` and `virt_rv64`;
+`nrf51`, `q35`, `sam3x8e`, `virt_arm64`, `virt_rv32` and `virt_rv64`;
 the current set is whatever
 `grep -rn "^void arch_console_reclaim(void)" arch/` reports, minus the declaration in
 `arch/include/kickos/arch/arch.h`.
@@ -426,13 +441,24 @@ question each symbol answers and who answers it.
   selects it; one that writes both paths does not, and then the red zone is what its
   unconverted boards depend on. armv7m is the one arch carrying both.
 
+**The kernel-block depth witness reads a block on the run, and only on QEMU.** A kernel built
+with `KICKOS_WITNESS_KSTACK` prints the block's high-water line at a panic. Configure refuses that
+option unless `tests/integration/check_stackdepth.sh` sets it in its own scratch tree, so no
+ordinary build carries it. The gate, `<tag>_stackdepth`, exists where `KICKOS_KERNEL_STACKS` is 1,
+with no address space, on a board with a QEMU machine. It boots two images and reads the depth
+each reached, against a declared floor of 256 bytes of slack. The figure covers only the paths
+those two images drive; it is not a bound, and the static walk in `tests/static` covers the rest.
+Every `KICKOS_WITNESS_*` option in the root `CMakeLists.txt` (`UACCESS`, `REWIND`, `DOORBELL`,
+`TXIDLE`, `KSTACK`) follows the same rule: its gate's scratch tree only, refused at configure
+anywhere else.
+
 **The escape a too-small part takes is `KICKOS_TLS=n`.** Where the thread pointer is SP masked
 (`ARCH_TLS_FROM_SP`), TLS on aligns every arena block of exactly one stride to that stride, so
 `KICKOS_USER_STACK_SIZE` and `KICKOS_ROOT_STACK_SIZE` must BE powers of two and must be the
 SAME one -- the root `CMakeLists.txt` refuses each failure
 by name at configure, and its message names the two ways out. On a part where that rounding
-costs a thread, turning the knob off costs a `thread_local` and keeps the thread;
-`f302nucleo` and `bluepill-c8` both make that trade. There is no equivalent escape from a
+costs a thread, turning the knob off costs a `thread_local` and keeps the thread; no board in
+the fleet makes that trade today. There is no equivalent escape from a
 mandatory kernel stack, which is why an arch selects that symbol only once its entry has no
 other path to compile.
 
@@ -497,16 +523,20 @@ lists, the conversion buffer, the signal table) allocated in its task's heap.
    in what the board left unset (`if(NOT DEFINED ...)`); a bare-metal board that
    resolves neither value here nor in its own `board.cmake` is refused at
    configure. A new chip must ship one.
-3. `CMakePresets.json` -- add a configure + build preset (only for boards that
-   actually build/link today).
+3. `cmake/presets/<family>.json` -- add a configure + build preset (only for boards that
+   actually build/link today). `CMakePresets.json` only includes the family files.
 4. `arch/arm/chip/<chip>/` -- the chip sources (`*.cc`, `*.S`, auto-globbed), a
    linker script named exactly `<chip>.ld`, which must `#include <sections.ld.h>`
    and invoke `KICKOS_CODE_DEBRIS_SECTIONS`, `KICKOS_NONALLOC_SECTIONS`,
-   `KICKOS_STATIC_RELOC_ASSERT` and `KICKOS_TLS_TEMPLATE` alongside the two arena
-   asserts -- every cross link passes `-Wl,--orphan-handling=error`, so an input
-   section no rule names is a LINK failure printing a section name and no hint of
-   what is owed, and configure refuses a script missing any of the four by name
-   instead (`arch/CMakeLists.txt`). A section only the kernel may supply (the vector table,
+   `KICKOS_STATIC_RELOC_ASSERT`, `KICKOS_TLS_TEMPLATE` and `KICKOS_TLS_FIT_ASSERT` alongside
+   the two arena asserts, plus its arch's own: `KICKOS_TLS_EMUTLS_ASSERT` on rxv3,
+   `KICKOS_TLS_IDLE_ASSERT` where `KICKOS_TLS` is on and the thread pointer is not SP masked,
+   and `KICKOS_KERNEL_CTORS_NONE_ASSERT` on armv7m. Every cross link passes
+   `-Wl,--orphan-handling=error`, so an input section no rule names is a LINK failure
+   printing a section name and no hint of what is owed, and configure refuses a script
+   missing any of these by name instead (`arch/CMakeLists.txt`). A chip that links an image per
+   declared task also owes an image template, `<chip>.image.ld` beside its script or its
+   family's `common/image.ld`, and configure refuses a chip with neither. A section only the kernel may supply (the vector table,
    a boot block, `.init`, `.fini`) is kept through `KICKOS_KERNEL_KEEP(<name>)`
    (`arch/common/sections.ld.h`), never a bare `KEEP(*(<name>))`: it selects the kernel's
    inputs alone, so an image's section of the same name is an orphan and the link refuses it,
@@ -520,7 +550,10 @@ lists, the conversion buffer, the signal table) allocated in its task's heap.
    2.2). The console UART is the board file's choice alone (maintainer, 2026-11-25): the chip
    code drives whichever UART of the chip `board_pins.h` names, deriving its clock, reset and
    line from it, refuses a console that is no UART of the chip, muxes the console pins and
-   drives the LED from those values, and refuses the console pins and the reserved ones in `arch_pinmux_set`. A mux value per pin that the selector does not
+   drives the LED from those values, and refuses the console pins and the reserved ones in `arch_pinmux_set`. Every other UART of the
+   chip is grantable. A driver holding one brings it up through `arch_periph_enable`, so the chip
+   tables each UART whose clock or reset gate sits in a kernel-owned block, and its chip file
+   states each UART's interrupt line (see *Peripheral enable* below). A mux value per pin that the selector does not
    carry, such as the i.MX RT's daisy input, goes in the chip file's pin function. Configure REFUSES a
    chip with no chip file. CMake derives every path from the chip
    name, puts it on the include path, and installs it, so **no root-CMake edit is
@@ -796,8 +829,6 @@ silicon-proven unless the row says otherwise:
 | `q35` | qemu-x86_64 | x86_64 | **x86-64 paging MMU** | QEMU (runnable CI gate, the `qemu-x86_64` job), booted as a PE32+ UEFI application under OVMF firmware the job resolves rather than names, because `-kernel` cannot start such an image at all. The chip translates (`HAS_ASPACE`, `arch/x86/x86_64/aspace_x86_64.cc`): the firmware's identity map is the kernel half and carries no U/S bit, the boot refuses a map that lets ring 3 reach it, each task runs in its own address space, and SMEP and SMAP, which the boot refuses a processor without, keep the kernel out of user pages, the interrupt entry resetting RFLAGS so ring 3's AC cannot lift SMAP, **plus a runtime translation-enforcement gate**, a ring-3 reach into the kernel half (`tests/integration/check_kernel_half_x86_64.sh`) (`../reference/boards.md`, *CI coverage*) |
 | `xmc4800` | xmc4800-relax | M4F | PMSAv7 | **hardware** (LED + USIC VCOM console over the buffered ring; enforcement + the canonical per-thread peripheral-isolation proof) |
 | `stm32f411` | f411disco / blackpill | M4F | PMSAv7 | **hardware** (LED + UART + ping-pong; enforcement selftest + `mpu_fault` MemManage denial + an unprivileged root, all on `f411disco` 2026-07-29). Witnessed on one of the two boards; `blackpill` shares this backend and was not re-run |
-| `stm32f302` | f302nucleo | M4 | -- | **hardware** (LED PB13 + console; the full suite at the `f302nucleo-st` provisioning -- 63 ok / 0 not ok / 5 skipped on 16 KiB SRAM, measured at `124b68c`). Not an enforcement target: the F302R8 line has no MPU, so its chip file states `protection: { unit: none }` and `arch_mpu_min_region()` returns 0 |
-| `stm32f103` | bluepill-c8 | M3 | -- | **hardware** (F103 port HW-proven on the now-retired 10 K clone, 2026-07-14; RAM-limited selftest; c8 build-only). No MPU: the degraded privilege-only build |
 | `rp2040` | picopi | M0+ | PMSAv6-M | **hardware** (selftest over UART0/GP0; v6-M cross-domain fault silicon-proven 2026-07-19) |
 | `rp2350` | pizero2350 | M33 | **PMSAv8** | **hardware** (enforcement selftest + `mpu_fault` MemManage denial + bench/soak). Reuses the `armv7m` backend verbatim; only the MPU descriptor shape differs |
 | `mk64f` | frdmk64f | M4F | SYSMPU | **hardware** (revalidated 2026-07-15: full selftest + buffered console ring; **unprivileged root on the FULL service list**, 2026-07-29). SYSMPU enforces SRAM/domains but is bus-slave-side, so it cannot gate peripherals; the `AIPS0` PACR half of that is `arch_periph_enable`'s, below |
@@ -851,11 +882,16 @@ a task that muxes pins on a chip with no backend fails LOUD rather than silently
 mis-muxing.
 
 Backends exist for `mk64f`, `xmc4800`, `rp2040`, `rp2350`, `esp32c6`, `rx72m`,
-`stm32f411`, `stm32f103`, `stm32f302`, `sam3x8e`, `imxrt1062`, `esp32`. `nrf51`, `mps2`,
-`an505`, `imx8mp`, `q35` and the three `virt_*` machines keep the declining fallback (no central
-mux block -- per-peripheral PSEL, emulated, or virtual). Per-backend caveats: `stm32f103` covers default-mapped
-peripherals only (AFIO_MAPR remap out of scope); `imxrt1062` keys `port`=GPIO-bank /
-`pin`=bit against the chip file's pin list (a hole returns `-KOS_EINVAL`); `esp32c6` packs
+`stm32f411`, `sam3x8e`, `imxrt1062`, `imx8mp` and `esp32`. `nrf51`, `mps2`, `an505`, `q35` and
+the three `virt_*` machines keep the declining fallback (no central mux block --
+per-peripheral PSEL, emulated, or virtual). Per-backend caveats: `imxrt1062` keys
+`port`=GPIO-bank / `pin`=bit against the chip file's pin list (a hole returns `-KOS_EINVAL`)
+and leaves `SW_PAD_CTL` at its reset value; `imx8mp` reaches GPIO5's pads 22 to 29 alone (the
+UART1 to UART4 pads), and its `func` carries the `SW_MUX_CTL` word, an optional `SW_PAD_CTL`
+value and an optional RXD input select, refusing any bit no register field takes; `mk64f`
+writes `func` as the raw `PORTx_PCRn` word, so a holder of `pinmux` can set its `LK` bit and
+lock that pin's configuration until reset, except on the diagnostic LED's pin, where a value
+with `LK` set is `-KOS_EINVAL`; `esp32c6` packs
 BOTH of that family's mux stages into `func` -- the IO_MUX pad word in bits `[15:0]`,
 the GPIO-matrix out-sel signal index in `[31:24]` behind an arm bit `[23]` -- so the
 kernel-owned-pin refusal covers the matrix and not just the pad (`esp32` still muxes
@@ -866,7 +902,9 @@ bit for the `PFS` write in `[9]` -- and does the MPC `PWPR` unlock plus the mand
 that bracket is silently dropped. `port` there is the DENSE register index 0..0x17
 (PORT0..PORTQ; `PORTG` is 0x10), and package pin holes are not modelled -- a pin absent
 from the package is accepted and writes a reserved bit. A task muxes its own pins under the
-`pinmux` authority; the board file states the wiring.
+`pinmux` authority; the board file states the wiring. The authority is chip-wide: its holder may
+mux any pin the board does not keep for the kernel, the diagnostic LED's pin and another task's
+pins included.
 
 `stm32f411` encodes MODER verbatim in `[1:0]`, the AF number in `[7:4]`, and an
 output-preset-high arm in `[8]` (`PINMUX_OUT_HIGH`, chip-local at
@@ -874,8 +912,8 @@ output-preset-high arm in `[8]` (`PINMUX_OUT_HIGH`, chip-local at
 `MODER`, so a pin never drives the `ODR` reset level for even one cycle on its way to
 its idle level -- which is what an active-low chip select needs. The bit is refused
 `-KOS_EINVAL` on any non-output mode. `OSPEEDR` and `PUPDR` stay unreachable through
-this seam. `stm32f302` shares the first two fields and has no third, which is the point
-of `func` being chip-opaque: a new field is a per-chip encoding change, not an ABI one.
+this seam. A new field is a per-chip encoding change, not an ABI one: that is the point of
+`func` being chip-opaque.
 
 ### Peripheral enable (`arch_periph_enable`)
 
@@ -892,25 +930,23 @@ first act without knowing whether the board already did.
 reached as `KOS_SYS_PERIPH_DISABLE` (79) via `kos_periph_disable` under the same possession
 gate, restores the supervisor-protect the enable dropped for the same exact base. It re-gates
 and nothing more: it quiesces nothing, the module is left as it stands, mid-transfer included,
-and the next open's idle writes recover it; and the kernel console reclaims UART0 after its
-driver's death, so the clock stays on. A backend needs one only where the enable opened a
-gate that is per privilege rather
-than per thread, which on `mk64f`'s `AIPS0` opens the slot to every unprivileged thread. `mk64f`
-defines it over the enable's own table; every other chip keeps the `-KOS_ENOSYS` fallback, its
-core MPU gating each unprivileged access per thread already. It is idempotent and an untabled
-base touches nothing.
+and the next open's idle writes recover it. The clock stays on, since the kernel console takes
+its UART back after its driver's death. A backend needs one only where the enable opened a gate
+that is per privilege rather than per thread: `mk64f`'s `AIPS0` and `AIPS1` slots and
+`imxrt1062`'s AIPSTZ slots, which open to every unprivileged thread. Those two chips define it
+over the enable's own table, `imxrt1062` refusing the console's base. Every other chip keeps the
+`-KOS_ENOSYS` fallback, its core MPU gating each unprivileged access per thread already. It is
+idempotent and an untabled base touches nothing.
 
-`imxrt1062` is the case that looks like `mk64f` and is not. Its enable clears USB1's
-Supervisor-Protect bit in the AIPS-TZ bridge too, and nothing sets it back, which is sound: the
-bit is not the gate there. The M7's PMSAv7 MPU runs with `PRIVDEFENA` set
+On `imxrt1062` the bridge bit is not the gate. The M7's PMSAv7 MPU runs with `PRIVDEFENA` set
 (`arch/arm/common/arch_arm_mpu_pmsav7.cc`), and under it an unprivileged access that matches no
 enabled region faults (ARMv7-M ARM, DDI 0403E, B3.5.8 `MPU_CTRL.PRIVDEFENA`: the default map is
-a background region for privileged access only). The chip's fixed regions grant
-unprivileged code nothing, so the one region over USB1 an unprivileged thread can hold is its
-window, and a thread without it faults at the core before the bridge is asked. The K64F's M4 has
-no core MPU at all, only the bus-side SYSMPU, whose slave ports leave the peripheral bridge out,
-which is why `AIPS0`'s bit is the only gate there and the only one this seam closes. A flat
-build enforces neither and claims nothing. A bus engine's close calls it last, after its own register stores.
+a background region for privileged access only). The chip's fixed regions grant unprivileged
+code nothing, so the one region over a block an unprivileged thread can hold is its window, and
+a thread without it faults at the core before the bridge is asked. The bridge's unit is 16 KiB,
+so opening USB1's slot also opens OTG2 and USBNC. The K64F's M4 has no core MPU at all, only the
+bus-side SYSMPU, whose slave ports leave the peripheral bridge out, which is why the `AIPS` bit
+is the only gate there. A flat build enforces neither and claims nothing. A bus engine's close calls it last, after its own register stores.
 The kernel calls it too, for every device window a dying thread holds, in `sched::exit_current`
 while the window is still that thread's, so the block is closed before a second holder can be
 admitted to it: a slot `AIPS0` opens to all user code stays open exactly as long as one thread
@@ -923,7 +959,7 @@ chip's, and the SPI and UART classes promise it nowhere else.
 backend never range-matches. Both the register and the bit are derived from `base`, so
 the ABI carries no register address and no bit number, and a caller cannot name a
 shared block's register or bit. The seam returns 0, `-KOS_EINVAL` (no entry for that
-base) or `-KOS_ENOSYS`. The **declining fallback returns `-KOS_ENOSYS`**
+base), `-KOS_EIO` (a block that never leaves reset) or `-KOS_ENOSYS`. The **declining fallback returns `-KOS_ENOSYS`**
 (`arch/seam_defaults.cmake`) rather than 0, so a driver whose block really is
 gated fails LOUD on a chip with no backend instead of reading registers that BusFault.
 
@@ -949,31 +985,49 @@ adding one must check this before the datasheet. The K64F PIT is the worked case
 which `arch_reserved_blocks` protects by address. So the PIT gets no entry and
 `pit_clock_init` gates it at boot instead (`arch/arm/chip/mk64f/chip_mk64f.cc`).
 
-Backends exist for **five** chips; every other chip keeps the fallback, deliberately
-including `esp32c6` (its bus-side APM rows are derived by `arch_init` from the image's
-composition, not opened per block):
+Backends exist for **nine** chips. `nrf51`, `sam3x8e`, `rp2040`, `mps2`, `an505`, `q35` and the
+three `virt_*` machines keep the fallback. Every backend but `mk64f` refuses the console UART's
+base with `-KOS_EINVAL`: `arch_init` brought it up, and a holder must not gate a block the kernel
+is using. `mk64f` tables its console UART too, because the userspace console driver must open
+that UART's bridge slot before it can reach it. `esp32c6`'s bus-side APM rows are derived by
+`arch_init` from the image's composition, not opened per block.
 
-| Chip | Block | Clock gate | Bus protect |
-|------|-------|------------|-------------|
-| `mk64f` | UART0 `0x4006A000` | `SIM_SCGC4` bit 10 | `AIPS0` slot 106, PACR `0x40000064` bit 22 |
+| Chip | Block | Clock or reset gate | Bus protect |
+|------|-------|---------------------|-------------|
+| `mk64f` | UART0 to UART5 | its `SIM_SCGC4` or `SIM_SCGC1` bit | its `AIPS0` or `AIPS1` slot's SP bit |
 | `mk64f` | DSPI0 `0x4002C000` | `SIM_SCGC6` bit 12 | `AIPS0` slot 44, PACR `0x40000044` bit 14 |
 | `mk64f` | LPTMR0 `0x40040000` | `SIM_SCGC5` bit 0 | `AIPS0` slot 64, PACR `0x40000050` bit 30 |
 | `stm32f411` | SPI1 `0x40013000` | `RCC_APB2ENR` bit 12 | -- none exists for this bus |
-| `rx72m` | RIIC0 `0x00088300` | `MSTPCRB` bit 21 | -- none exists for this bus |
-| `rx72m` | RIIC1 `0x00088320` | `MSTPCRB` bit 20 | -- none exists for this bus |
-| `rx72m` | RIIC2 `0x00088340` | `MSTPCRC` bit 17 | -- none exists for this bus |
+| `stm32f411` | USART1, USART2 and USART6, but the console | its `RCC_APB2ENR` or `RCC_APB1ENR` bit | -- none exists for this bus |
+| `rx72m` | RIIC0, RIIC1, RIIC2 | `MSTPCRB` bits 21 and 20, `MSTPCRC` bit 17, `-KOS_EIO` if it reads back set | -- none exists for this bus |
+| `rx72m` | each SCI channel but the console | its module-stop bit, `-KOS_EIO` if it reads back set | -- none exists for this bus |
+| `xmc4800` | each USIC channel but the console | its module's clock gate and reset, released | -- none exists for this bus |
 | `imxrt1062` | USB1 `0x402E0000` | already done by `usb_clock_init` | `AIPSTZ3` OPACR, the USB1 slot's SP bit |
-| `rp2350` | UART0 `0x40070000` | `RESETS` bit 26 released, `-KOS_EIO` if it never leaves reset | -- none exists for this bus |
+| `imxrt1062` | LPUART1 to LPUART8, but the console | its `CCGR` gate | its AIPSTZ slot's SP bit |
+| `rp2040` | UART0 and UART1, but the console | its `RESETS` bit released, `-KOS_EIO` if it never leaves reset | -- none exists for this bus |
+| `rp2350` | UART0 and UART1, but the console | its `RESETS` bit released, `-KOS_EIO` if it never leaves reset | -- none exists for this bus |
+| `esp32c6` | UART0 and UART1, but the console | its `PCR` bus clock, and its function clock from XTAL | -- |
+| `esp32c6` | RMT `0x60006000` | its `PCR` bus clock out of reset, and its function clock from XTAL | -- |
+| `esp32` | UART0, UART1 and UART2, but the console | its `DPORT` `PERIP_CLK_EN` bit set and `PERIP_RST_EN` bit cleared | -- |
+| `imx8mp` | UART1 to UART4, but the console | its clock root and `CCGR`, then its baud at 115200 | -- |
+| `imx8mp` | WDOG1, WDOG2 and WDOG3 | its `WMCR.PDE` cleared, which on WDOG2 under secure firmware may fault the holder | -- |
 
 The `mk64f` PACR register and bit are **computed** from `base` (`slot_of` / `pacr_of` /
 `pacr_sp_bit`, `arch/arm/chip/mk64f/regs/aips.h`) rather than tabled, and the clock is
-ungated before the protect is dropped. `stm32f411` and `rx72m` are clock-only: no
-privilege-classification register exists for those buses in this tree. `imxrt1062` is the
-mirror image, protect-only: `usb_clock_init` has already done USB1's clock half, so the
-entry clears the USB1 slot's Supervisor-Protect bit in the AIPSTZ bridge's OPACR and
-nothing else. The bridge's unit is 16 KiB, so that necessarily opens OTG2 and USBNC too. That is a
-legitimate backend shape -- the seam does not promise both halves, only that whatever
-the chip has for that block is done.
+ungated before the protect is dropped. Every other row but `imxrt1062`'s is clock-only: no
+privilege-classification register exists for those buses in this tree. `imxrt1062`'s USB1 row
+is protect-only, since `usb_clock_init` has already done USB1's clock half. That is a legitimate
+backend shape -- the seam does not promise both halves, only that whatever the chip has for that
+block is done. `rx72m` answers `-KOS_EPERM` when the module-stop bit reads back set, its `PRCR`
+bracket not having taken. `imx8mp` also writes the UART's own baud registers, and on a clock root
+that reads back off (QEMU's) it leaves the baud as it was.
+
+**A granted UART comes up with its clock, its pads and its interrupt** (ruled 2026-11-25), and
+each has its own source. The clock is this seam's, through the rows above. The pads are the
+driver's, muxed with `kos_pinmux_set` under the `pinmux` authority. The interrupt is the chip
+file's line for that UART, which the task names in its composition's `lines:`. On the ESP32 and
+the ESP32-C6, the chip routes the UART's source through the interrupt matrix when its line is
+first unmasked.
 
 A porter's in-env check is `periph_enable_unheld` (`selftest`, unguarded so it runs on
 every board): it spawns an unprivileged worker holding no DEV window and requires
@@ -1002,7 +1056,8 @@ reset control register. Only the RP2040, RP2350 and i.MX RT1062 have a bootloade
 A backend answers `-KOS_ENOSYS` **before changing anything** for an outcome it has no entry for,
 including a ROM whose table lacks the function, because the caller keeps running. Past that point
 it masks interrupts and does not return: once it has asked the hardware it waits a bounded time for
-the reset to land (`kickos::arch::reset_settle`), and a REBOOT or BOOTLOADER request whose reset
+the reset to land (`kickos::arch::reset_settle`: 2^24 spins of an empty loop, a count and not a
+time, so its length follows the core clock), and a REBOOT or BOOTLOADER request whose reset
 does not land, or whose ROM call returns, is reported once and halts the system
 (`kickos::arch::reboot_failed`, `arch/common/arch_reboot_tail.h`). That tail ends in
 `arch_shutdown`, never in `kfault_terminate`, which applies the terminal outcome and would re-enter
@@ -1026,6 +1081,26 @@ system does not survive does; an ordered end does what it asks and reads none of
 halt, a word whose two halves disagree, or an outcome the chip lacks. Every `kfault_terminate` a
 port defines calls it after its own drain and before it stops the core; the software fault reporter
 ends through `kfault_terminate` (ruled 2026-11-25), so a run it ends never reports success.
+
+**The terminal panic stops the kernel's other cores, within a bound.** Above one kernel core,
+the fallback `kfault_terminate` (`arch/common/kfault_terminate_default.cc`) calls
+`kickos_doorbell_halt_peers` after the terminal outcome and before it takes the LED back. The
+halt raises the doorbell to every other core of this kernel. Each core it can reach stops in
+its doorbell service, masked and for good, and a core spinning masked for the kernel lock
+services the doorbell too. The halter waits until each reachable core has stopped, for 5 s at
+most (`PEER_WAIT_NS`, `arch/include/kickos/arch/doorbell_protocol.h`), or for 2^24 reads of a
+clock that has not moved since the wait began. Past that bound the blink starts anyway. Its
+limits:
+
+- A core that does not service its doorbell within 5 s, one wedged with interrupts masked for
+  example, keeps running and may drive the LED's pin during the blink.
+- A core that has not yet reached its park is not waited on; it stops when it reaches it.
+- Two cores that panic together do not wait on each other: the second one to claim the halt
+  stops where it is.
+- It stops this kernel's cores only. The other nodes of an AMP partition run on.
+- A port that defines its own `kfault_terminate` for a kernel above one core owes the same call.
+  The shutdown dead end (`arch/common/kfault_terminate_shutdown.cc`, for a chip whose fault ends
+  the emulator) halts no core: `arch_shutdown` ends the whole machine.
 
 ### The critical section (`arch_irq_save`, `arch_irq_restore`)
 
@@ -1083,7 +1158,7 @@ the kernel, arch and chip archives wherever the image is split. A kernel that ru
 includes `kickos/arch/atomic_cas_masked.h`: a load, a compare and a store with interrupts masked.
 An arch whose store can be lost (armv8a, rv64imac, lx6 above one core) writes one attempt,
 `arch_cas_u32_once`, and includes `kickos/arch/atomic_cas_bounded.h`, which makes at most
-`ARCH_CAS_U32_STORES` attempts and then answers false with `*expected` unchanged. It is called
+`ARCH_CAS_U32_STORES` attempts (8) and then answers false with `*expected` unchanged. It is called
 under the kernel lock on a word user code can write, so a word another core keeps writing must
 not hold that lock; its caller retries with the lock dropped. The host unit test
 `tests/unit/atomiccas` holds the sim's form, the masked one and the bounded loop to the contract:
@@ -1147,12 +1222,30 @@ to drop the reservation), the lx6 bank, nor the armv7m `clrex`.
 Take any interrupt pending now, then mask again. Called with interrupts masked and no lock held,
 by a system call whose trap entry masked interrupts its caller ran with: the interrupt nests on the
 caller's kernel block, and its exit may switch the caller out mid-call, as it would a privileged
-thread. A port whose syscall entry leaves interrupts as they were does not need it, and only the
-translating ports, whose clear, copy and maintenance of a call's frames call it, define it, each
-with `KICKOS_ARCH_IRQ_WINDOW` in its `context.h`. The nested interrupt's frame must be a resumable
-context like any other: the syscall's own state saved in memory before its dispatch, nothing after
-the dispatch read back from a trap register, and an exit that switches the caller out resuming it
-later, on any core, at the instruction after the window.
+thread. A port whose syscall entry leaves interrupts as they were does not need it: dropping the
+lock between two passes is what lets an interrupt in there. Only the translating ports define it
+(armv8a, rv64imac and x86_64), each with `KICKOS_ARCH_IRQ_WINDOW` in its `context.h`, and
+`kernel/syscall/syscall.cc` refuses a translating build without it. The nested interrupt's frame
+must be a resumable context like any other: the syscall's own state saved in memory before its
+dispatch, nothing after the dispatch read back from a trap register, and an exit that switches
+the caller out resuming it later, on any core, at the instruction after the window.
+
+**An edit of a run whose size the caller chose runs in bounded passes, with a window between
+two** (ruled 2026-11-25). The kernel opens one after each granule a call clears, copies or keeps
+coherent. It also opens one between the passes of a frame map or unmap, a self-grant, a spawn's
+handoff and window maps, and the window unmap and trim a dying thread's exit runs. One pass maps
+or unmaps at most 32 pages (`ASPACE_MAP_PASS_PAGES`, `kernel/include/kickos/aspace.h`), and takes
+or gives back at most 32 table frames (`ASPACE_TABLE_PASS_FRAMES`). A map takes every table it can
+need before it maps its first page, so a shortage refuses it before anything is mapped. That count
+covers the range's whole span, the tables already built included, and a create counts by a bound
+over any placement, so either may refuse a map that would have fit. A caller cancelled or killed
+mid-call dies at the next window, and what its map had done is undone in the same bounded passes.
+The bound is one pass's work, not a time: no per-arch figure is measured.
+
+**The frame pool is a buddy allocator.** A translating chip states its frame pool as
+`__kickos_frame_pool_start/_end` (and `__kickos_frame_pool_delta`), or answers
+`arch_frame_pool_bounds` itself. The kernel runs a binary buddy allocator over it
+(`kernel/include/kickos/frame.h`), whose record takes the pool's last frames.
 
 **An interrupt already signalled to the core must be taken before the re-mask.** armv8a puts an
 `isb` between `msr daifclr` and `msr daifset`; x86_64 puts a `nop` behind `sti`, whose shadow
@@ -1822,9 +1915,7 @@ A porter's in-env check is `periph_reg_write_unheld` (`selftest`, unguarded), TH
    `0x4` and the unnameability guarantee moved from the offset to the BASE.
 
 All three verdicts collapse into one `volatile unsigned char` bitmask, so the added arms
-cost ZERO net static RAM -- which is not cosmetic: see the `bluepill-c8-st` zero-slack note
-under *Program-memory floors*, where any growth in a shared test breaks a link no gate
-covers.
+cost no net static RAM.
 
 It reports PARTIAL where no FREE DEV window can be minted -- on the host sim, because the
 one window the sim admits is the fake register block that `periph_reg_write_mask` holds.
@@ -1864,718 +1955,288 @@ a widening of the window.
 
 ## Minimum hardware requirement
 
-KickOS has **two** floors and they are far apart. Conflating them is the trap this
-section exists to prevent. Both are `-Os` figures, and the second one's SRAM half is a
-**provisioning** statement, not a part size:
+This section answers two questions for a new part: does a small system fit (the **run** floor),
+and does the validation suite fit (the **suite** floor). Every figure below was measured on
+2026-11-27 by linking each board's own defconfig and composition, and reading the linked ELF's
+section headers and layout symbols. Re-measure rather than reuse a figure: each one moves with the
+kernel, the composition and the board's provisioning.
 
-- the **run** floor -- kernel, console and a small app with a couple of threads:
-  **32 KiB program memory + 16 KiB SRAM, at `-Os`**;
-- the **suite** floor -- additionally host the fleet-uniform validation image
-  (`selftest`, the TAP suite every board is witnessed with): **64 KiB program memory at
-  `-Os`**, plus **16 KiB SRAM with a static-allocation profile** -- heap 0 and 1 KiB user
-  stacks -- which buys a clean run of 63 `ok` / 0 `not ok`, 5 of those 63 being named
-  skips. A **zero-skip** run needs a 32 KiB part.
+**The floor:** at `-Os`, **128 KiB of program memory and 32 KiB of SRAM** for both floors, the
+suite split into several images as on `microbit`; `docs/reference/boards.md` states the same. The
+derivation is at the end of *What the measurements say*. A part with region enforcement costs more
+SRAM: the smallest enforcing part measured is 128 KiB.
 
-`f302nucleo` (STM32F302R8, 64 KiB flash / 16 KiB SRAM) is the worked case for both, and
-it is what makes the SRAM half a provisioning statement. At the chip defaults it refuses
-every spawn. At the `f302nucleo-st` provisioning the same 16 KiB part runs the suite on
-silicon at **63 ok / 0 not ok / 5 skipped**, plan `1..63` (measured at `124b68c`,
-`.session/m456-silicon/b5-nuc-selftest-after.log`). That provisioning is one file, the `st` variant's
-defconfig (`../../boards/f302nucleo/configs/st/defconfig`): self-test on,
-a zero heap, two thread slots, and the
-stack sizes (`KICKOS_USER_STACK_SIZE 1024`, `KICKOS_ROOT_STACK_SIZE 1536`,
-`KICKOS_IDLE_STACK_SIZE 512`). **That capture was taken at three slots and the file states
-two**: the unconditional priority ceiling grew `Task` past the slack the third slot needed,
-and the pool assert refused it. It used to be split between the preset and the board's
-defconfig, and a porter had to read both. So "KickOS runs here", "KickOS is validated here with named skips" and "KickOS is
-validated here with none" are three different claims about one board.
-
-A **named** reduced suite is a supported posture, not a degraded one. `microbit` (nRF51,
-**32 KiB** SRAM -- the board deliberately takes the 32 KiB nRF51822 variant rather than the
-BBC micro:bit v1's 16, `arch/arm/chip/nrf51/nrf51.ld`) declares the cases it cannot host as
-an expected-skip set checked by name in CI (`EXPECT_SKIPS`, derived in
-`tests/integration/gates/selftest.cmake` from each arm's own demand against the board's
-provisioning; rationale in `boards.md` under *Per-board caveats*): a skip not in that set fails
-the gate, and so does a named arm that ran. `f302nucleo` has no emulator, so its sets are judged against
-its silicon captures.
-
-**One kind of skip takes no list, on any board.** An arm whose pass rests on a timing window
-checks that the window held and, when it did not, reports `ok N - <name> # SKIP VACUOUS
-<reason>` saying how far outside the span the instant fell; the harness tallies those as
-`# vacuous: N`, apart from `# skipped: N`. `tests/integration/check_tap_stream.sh` permits one
-whatever its name and expects none, which is the opposite rule to the declared set above: that
-set is exact, so an arm that goes vacuous only on some runs would fail every run it did not if it
-were named there. The category is read off the stream and is not looked up
-anywhere, because a list of the arms allowed to go vacuous would be a second authority beside
-the arms, stale the moment one is repaired. Every one is printed by name in the gate's output.
-
-Every figure below names its board, its app and its optimisation level. Flash figures are
-reused from archived `M4.5_footprint_meas.md` section 3; RAM figures are read out of ELFs
-linked at this branch tip.
-
-### The optimisation level is part of every floor
+### The optimisation level is part of every figure
 
 Every byte count in this section is `-Os`. The fleet gets that from `CMAKE_BUILD_TYPE`
-`MinSizeRel` in `cmake/presets/base.json`, which is **in-tree only**: an out-of-tree
-consumer reaching KickOS through `find_package(KickOS)` picks its own `CMAKE_BUILD_TYPE`
-and never sees the presets. Both the empty default and `Debug` are `-O0`.
+`MinSizeRel` in `cmake/presets/base.json`, which is **in-tree only**: an out-of-tree consumer
+reaching KickOS through `find_package(KickOS)` picks its own `CMAKE_BUILD_TYPE` and never sees the
+presets. Both the empty default and `Debug` are `-O0`. The installed package does not override a
+consumer's build type, so the condition travels as documentation and nothing else. A `Debug`
+build links on every board, and on the small boards it fits `hello`-sized images, not the
+selftest's sizing images. On `microbit` the selftest's sizing links overflow the flash by 8,260 B
+to 39,124 B, and so do `userbench`, `chaincheck_full`, `libcmix`, `libcrace` and
+`reclaimwit_drain`, by 420 B to 37,552 B. On `f411disco` the selftest's two sizing links overflow
+by 98,528 B and 202,512 B. `userbench` there fails the user-RAM arena check instead: at `-O0` each
+of its task images pulls in newlib's allocator and locale data (about 1.4 KiB of `.data`), which
+`-Os` leaves out, so the static footprint grows and the arena no longer backs a default stack for
+every thread slot. `MinSizeRel` carries `-g`, so `-Os` costs no symbols.
 
-`f302nucleo` `hello`, same tree, same tip, flash = `.text` + `.data` + `.init_array` +
-`.ARM.exidx`:
+### What a system is made of
 
-| Build type | flash |
-| --- | --- |
-| `MinSizeRel` (`-Os -DNDEBUG`) | 19,088 |
-| `Debug` (`-O0 -g`) | 36,852 |
+A linked image holds the kernel and one image per program: the init's (image 0) and one per task
+the composition declares. `hello` links the board's default composition (`boards/<board>/composition.yaml`):
+the kernel console, the init, and one task, `main`. The program-memory cost is therefore the
+kernel's text and data plus each image's text and data template.
 
-A floor quoted bare is therefore off by 1.9x: "fits in 32 KiB" is true at `-Os` and false
-at `-O0`. Quote the optimisation level with the number. The installed package does
-**not** override a consumer's build type -- that is the consumer's decision -- so the
-condition travels as documentation and nothing else.
+SRAM divides into five spans, each bounded by a linker symbol, so the split is readable from any
+linked ELF:
 
-**`Debug` is not a supported configuration on a 64 KiB part.** The suite floor is an
-`-Os` floor and the `-O0` image does not fit. Measured at `c5d9b0d`, and in both cases
-`selftest` is the ONLY image that fails to link -- every other app on the board fits even
-at `-O0`:
+    SRAM = kernel static + reserve gap + windows + arena + boot stack
+
+- **kernel static**: kernel `.data` and `.bss`. Most of it is the system's pools
+  (`system_pools`, `kernel/include/kickos/pool_storage.h`), sized by the composition's budgets:
+  threads, tasks, domains, endpoints, notifications, IRQ bindings, the RAM owner table and the
+  capability slab. Where `KICKOS_KERNEL_STACKS` is 1 the pools also hold one block of
+  `KICKOS_KERNEL_STACK_SIZE` per thread slot. `g_instance`, the console ring and the panic stack
+  are the rest.
+- **reserve gap**: on a chip that declares a reserve, the windows start at
+  `_kernel_data_top = <kernel data base> + _kernel_data_reserve` (*Configuration from Kconfig*),
+  and the bytes between kernel `.bss`'s end and that address hold nothing. A kernel `.bss` that
+  grows past the reserve is not refused: the windows then start at its end and slide with it
+  (ruled 2026-11-25). A real misfit still fails the link, at the arena asserts below.
+- **windows**: one per image, each holding that image's `.data`, `.bss` and, for a task image,
+  the composition's `heap:`. The init's window carves no heap, and every task image carves the
+  whole `heap:` again, so the heap costs once per declared task. `tools/image-link.py` places the
+  windows largest first. On a chip whose regions are powers of two, each window is rounded up to
+  one and aligned to its size, so a task window holding a 16 KiB heap takes 32 KiB. On the ESP32
+  the windows sit at the top of data RAM, above the arena.
+- **arena**: `[__kickos_ram_start, __kickos_ram_end)`, the user RAM every thread stack and every
+  `kos_ram_alloc` block comes from.
+- **boot stack**: `_kernel_stack_size`, taken off the top of SRAM.
+
+`arm-none-eabi-size` reports the windows and the heap inside its `bss` column, so that column is
+not the kernel's static footprint.
+
+### What the measurements say
+
+The kernel, per board, at the board's base preset (`hello`'s link; the kernel is the same bytes in
+`selftest`'s). "Pools" is the part of kernel static the composition sizes. Bytes, decimal:
+
+| Board | Arch | SRAM | kernel text | kernel static | of which pools | boot stack |
+| --- | --- | --- | --- | --- | --- | --- |
+| `microbit` | armv6m | 32 KiB | 57,224 | 10,000 | 7,936 | 2,048 |
+| `picopi` | armv6m | 264 KiB | 65,004 | 12,172 | 8,480 | 8,192 |
+| `f411disco`, `blackpill` | armv7m | 128 KiB | 64,020 | 12,844 | 9,680 | 8,192 |
+| `frdmk64f` | armv7m | 256 KiB | 64,592 | 13,124 | 9,872 | 8,192 |
+| `teensy41` | armv7m | 512 KiB | 66,772 | 13,412 | 9,680 | 8,192 |
+| `xmc4800-relax` | armv7m | 256 KiB | 65,432 | 18,308 | 9,712 | 8,192 |
+| `pizero2350` | armv7m (M33) | 512 KiB | 65,096 | 14,372 | 9,712 | 8,192 |
+| `due` | armv7m (M3) | 96 KiB | 55,364 | 6,792 | 4,312 | 8,192 |
+| `rx72m` | rxv3 | 512 KiB | 69,140 | 15,600 | 9,856 | 8,192 |
+| `esp32c6-wroom` | rv32imac | 512 KiB | 76,952 | 14,032 | 10,416 | 4,096 |
+| `esp32-wroom` | lx6 | 320 KiB | 57,092 | 7,128 | 4,288 | 8,192 |
+| `qemu-arm64` | armv8a | 64 MiB | 161,472 | 57,760 | 47,904 | 65,536 |
+| `qemu-x86_64` | x86_64 | -- | 131,746 | 261,880 | 52,352 | -- |
+
+The ESP32-C6 kernel text runs from SRAM and the ESP32's from its 128 KiB IRAM, which the SRAM
+column does not count. `qemu-arm64`'s kernel static leaves out its 8 MiB frame pool, which is
+kernel `.bss` there; `qemu-x86_64`'s includes a 128 KiB boot stack. `due` and `esp32-wroom` set
+`KICKOS_KERNEL_STACKS` to 0, so their pools hold no kernel stack blocks.
+
+`hello` and `selftest`, same boards. "SRAM used" runs from the SRAM's base to the top of the arena
+blocks the link replays (the boot stacks, the init's private block and every thread slot's default
+stack), plus the boot stack; "free" is the rest of the arena. Windows count the heap they carve:
+
+| Board | `hello` flash | windows (heap) | arena demand | SRAM used | free | `selftest` flash | SRAM used |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `microbit` | 75,204 | 1,624 (1,024) | 10,880 | 24,576 | 8,192 | 91,892 to 116,164, 6 images | 26,624 to 30,720 |
+| `picopi` | 84,084 | 33,792 (16,384) | 48,128 | 122,880 | 147,456 | 267,060 | 147,456 |
+| `f411disco` | 82,300 | 17,408 (8,192) | 23,552 | 81,920 | 49,152 | 256,704 | 102,400 |
+| `frdmk64f` | 82,864 | 18,240 (16,384) | 42,400 | 81,920 | 180,224 | 257,484 | 139,264 |
+| `teensy41` | 85,088 | 33,792 (16,384) | 48,128 | 221,184 | 303,104 | 259,748 | 245,760 |
+| `xmc4800-relax` | 83,800 | 33,792 (16,384) | 23,552 | 98,304 | 163,840 | 258,148 | 102,400 |
+| `pizero2350` | 83,452 | 18,240 (16,384) | 49,344 | 90,112 | 434,176 | 261,512 | 139,264 |
+| `due` | 73,584 | 18,200 (16,384) | 24,128 | 57,344 | 40,960 | 226,704 | 73,728 |
+| `rx72m` | 84,012 | 17,792 (16,384) | 47,744 | 139,264 | 385,024 | 267,796 | 180,224 |
+| `esp32c6-wroom` | 93,600 | 33,792 (16,384) | 48,128 | 184,320 | 339,968 | 161,424, first of 4 images | 184,320 |
+| `esp32-wroom` | 71,780 | 17,304 (16,384) | 22,080 | 61,992 | 265,688 | 229,072 | 122,064 |
+
+The reserve gap is the column the table does not show. `hello`'s is 20,656 B on `picopi`, 19,984 B
+on `f411disco`, 14,512 B on `xmc4800-relax`, 49,984 B on `rx72m` and 117,712 B on `teensy41`, whose
+reserve is 128 KiB. `microbit`, `frdmk64f`, `pizero2350`, `due` and both ESP32 chips declare no
+reserve.
+
+What the two tables support:
+
+- **Program memory.** The kernel is 54 to 68 KiB on the 32-bit MCU arches, 75 KiB on the
+  ESP32-C6. `hello`, the kernel with the init and one small task, is 70 to 92 KiB. So 64 KiB
+  cannot hold a system, and 128 KiB leaves 36 to 58 KiB for the application. The smallest flash in
+  the fleet is `microbit`'s 256 KiB, so the 128 KiB figure is derived, not witnessed.
+- **SRAM.** `microbit` runs `hello` in 24 KiB of its 32 KiB. Its kernel static alone is 10,000 B,
+  and with the boot stack, the windows and the arena demand `hello` needs 24,552 B, so a 16 KiB
+  part would need a provisioning below anything the fleet measures. 32 KiB is witnessed.
+- **The suite.** One `selftest` image is 221 to 262 KiB of program memory and 72 to 240 KiB of
+  SRAM where a board links it whole. `microbit` splits it into six images
+  (`_selftest_firsts`, `user/apps/common/selftest/CMakeLists.txt`) whose arena each holds its
+  arms: each image is 90 to 114 KiB and uses 26 to 30 KiB of SRAM, and the six together run all
+  133 arms that board registers with no expected skip. So with a split, the suite fits the run
+  floor.
+- **Enforcement.** A region unit costs SRAM of its own: the reserve gap, power-of-two windows and
+  stacks, and the region descriptors in kernel static. The smallest enforcing part in the fleet is
+  `f411disco`'s 128 KiB, where `hello` uses 80 KiB and `selftest` 100 KiB. Nothing smaller with
+  enforcement is measured.
+
+### The arena
+
+The link replays, in order, what `kmain` and the init take from the arena (`boot_stack_alloc` in
+`kernel/init/kmain.cc`): idle's boot stack, root's, the init's private block at one record, then
+one default stack of `KICKOS_USER_STACK_SIZE` for every thread slot but root's. The allocator's rule
+applies at each step (`ram_arena_alloc`, `arch/common/ram_arena.h`): a block is bumped up to its
+alignment, and the largest run-up skipped so far is kept as one free range that the first later
+block that fits takes. The arena never takes a block back. An exited thread's default stack returns
+to a single-size free list on the thread pool instead, so the pool's stacks are a peak figure while
+every `kos_ram_alloc` is spent for good.
+
+Three link-time checks hold the arena:
+
+- `KICKOS_BOOT_ARENA_ASSERT` and `KICKOS_POOL_ARENA_ASSERT` (`arch/common/boot_arena.ld.h`, fed by
+  `cmake/boot_arena.cmake`) replay the boot stacks, and then the private block and the pool's
+  default stacks, against `__kickos_ram_end`. A chip linker script that invokes neither is a
+  configure `FATAL_ERROR`, and the check reads the script the board links, a board-local override
+  included.
+- The composition's own `asserts.ld` (written by `kickos_compose emit`, linked by every image of
+  that system) replays the same blocks and each declared task's default stack, naming the block that
+  does not fit.
+
+Configure prints the demand the chip's asserts replay, and only the demand:
 
 ```
-ld: user/apps/common/selftest/selftest section `.text' will not fit in region `FLASH'
-ld: region `FLASH' overflowed by 7920 bytes      # f302nucleo-st
-ld: region `FLASH' overflowed by 7692 bytes      # bluepill-c8-st
+-- KickOS: boot stacks idle=512->512/16 root=2048->2048/2048 (mpu granule 0 pow2=0)
+-- KickOS: arena model idle=512/16 root=2048/2048 private=64/16 pool=kickos_pool_stacksx2048/2048
 ```
 
-The same `f302nucleo-st` `selftest` at `-Os` uses 54,944 B of its 64 KiB and keeps
-**10,592 B (10.34 KiB) free**. **All five of those figures were measured at `c5d9b0d` and
-are NOT current** -- the tree is at `124b68c` and two further commits have grown the suite,
-so treat them as the shape of the result, never as today's numbers. They move with every
-milestone that grows the suite: they read 5,120 / 4,884 / 12.9 KiB one milestone earlier,
-before two syscalls and three selftest arms landed. Re-measure rather than trusting any
-quoted figure, this one included. This costs no
-debuggability: `MinSizeRel` carries `-g`, so the symbols are all there and only `-O0` is
-unavailable. No gate builds these boards in `Debug`, deliberately -- the link failure
-already names the overflow in bytes.
+No message carries the margin. To read it, link and subtract `__kickos_boot_top` from
+`__kickos_ram_end`.
 
-**The tightest link is the POOL term and not the boot term, on every board measured
-below, and on `bluepill-c8-st` and the in-kernel bench era's `esp32c6-wroom-bench` the pool margin was
-exactly ZERO.** The assert is `<=`, so a
-margin of zero links and the next byte of static footprint below the arena does not.
-Configure prints only the needed side:
+Without the pool assert, an image whose arena cannot back every slot's stack would link and then
+fail a spawn with `-KOS_ENOMEM`, the same code a full thread pool answers. That is why the check is
+at the link.
 
-```
--- KickOS: boot stacks idle=512->512/16 root=1536->1536/16 (mpu granule 0 pow2=1)
--- KickOS: arena model idle=512/16 root=1536/16 private=64/16 pool=2x1024/16
-```
-
-Worst-image margin against `KICKOS_POOL_ARENA_ASSERT`, tightest first (the two bluepill
-variants measured 2026-10-13 and `esp32c6-wroom-bench` 2026-10-10, both with the init's private
-block counted, the other ARM boards 2026-09-20 before it, `frdmk64f` 2026-09-04):
-`bluepill-c8-st` **0 B**, `esp32c6-wroom-bench` **0 B**, `f302nucleo` 288 B,
-`f302nucleo-st` 1,600 B, `bluepill-c8` 2,048 B, `microbit` 2,048 B,
-`frdmk64f +MPU` 24,576 B. The binding image on a split board whose arena base follows
-`.bss` is the one carrying the most static data, `selftest_p3` on `f302nucleo-st` and `microbit`;
-on `bluepill-c8-st` every image reports 0 B, the margin having quantized to the 2 KiB stride, and
-on `frdmk64f` and `esp32c6-wroom{,-bench}` every image reports the same figure, an
-alignment window pinning the base, so there is no binding image to name on those. The
-tightest BOOT margin is `f302nucleo`'s 2,336 B, and no board measured is below zero on either
-assert.
-
-**The margin QUANTIZES to `KICKOS_POOL_STACK_ALIGN` wherever that exceeds the stack size**,
-which is what `KICKOS_TLS` does to every block: the pool base is aligned up, so static
-growth that stays inside one alignment window moves no margin at all and the window's last
-byte moves it by a whole stride. `f302nucleo` aligns to 16 and reports to the byte;
-`bluepill-c8` and `microbit` align to 2,048 and `frdmk64f` to 8,192, so their figures are
-multiples of that and a number between two of them cannot be a current reading.
-
-**A margin is not a spare-slot count, and QUOTING THE STRIDE ALONE IS WHAT MAKES TWO
-PARAGRAPHS DISAGREE.** Dividing a margin by the stride overestimates, because each added slot
-ALSO raises `__kickos_ram_start`. On both `f302nucleo` postures one slot costs the 1,120 B
-pool stride, which carries the thread's libc state, PLUS the slot's static `.bss` below the
-arena: its share of `g_instance` and its cap run (`kernel/syscall/cap.cc`). Measured
-2026-10-22, `f302nucleo-st`'s worst image keeps 1,472 B, and `-DKICKOS_MAX_THREADS=4` fails the
-pool assert; `f302nucleo`'s keeps 2,976 B, and every image links at `-DKICKOS_MAX_THREADS=3`.
-
-Only where a large ROOT alignment absorbs the whole run-up do the margin and the slot count
-agree, and `frdmk64f` is that case: an 8,192 B root and pool alignment quantizes the
-per-slot `.bss` away, so a slot costs one stride there. Across IMAGES at one slot count every
-one of its images has the same `__kickos_ram_start`, the SYSMPU putting app `.bss` in the
-fixed `.appbss` window, so "worst image" is a tie rather than a pick; on the five flat ARM
-boards above it is always the selftest image carrying the LAST region. **`bluepill-c8-st` used to hold this title at exactly zero
-boot slack** (2,560 needed against 2,560 available); surrendering its 8 KiB heap carve in
-M4.9.3 bought that slack back and moved the fleet's fragile edge to the 16 KiB part. Both
-bluepill presets read a worst-image boot margin of 8,192 B, the 2,048 B root alignment
-quantizing it; the base's pool margin is 2,048 B on all but four of its images, which read
-4,096 B.
-
-Both asserts are `<=`, so an exact fit passes and the next byte of static RAM in a SHARED
-test breaks the link. There is no available-vs-needed pair anywhere in the build output and
-neither `ASSERT` message carries numbers, so the failure is loud but mute: to get the margin
-you re-link and subtract the symbols yourself. No ctest gate and no bench run reads the
-margin: the link is the only check, and on `bluepill-c8` that is CI's board build, which links
-both presets.
-
-### The program-memory floor
-
-`hello` -- kernel, arch, chip, console, UART driver, libgcc, minimal app -- across the
-fourteen real boards (archived `M4.5_footprint_meas.md` s.3):
-
-| | Board | `hello` flash, `-Os` |
-| --- | --- | --- |
-| minimum | `microbit` (nRF51, armv6m) | 18,708 |
-| ARM maximum | `teensy41` (imxrt1062, M7) | 20,692 |
-| RX | `rx72m` | 21,732 |
-| Xtensa | `esp32-wroom` | 22,996 |
-
-So the kernel plus a small app costs **18.7 to 23.0 KiB at `-Os`**, of which the kernel core is
-a flat ~12.5 KiB across boards (archived `M4.5_footprint_meas.md` s.4). A 32 KiB part holds
-that with room for an app, but **no chip in the tree declares one**: the floor is 128 KiB of
-flash (boards.md, *Minimum configuration*). The 32 KiB run floor is derived
-from the measured `hello` sizes, not witnessed on a part.
-
-The two non-ARM ISAs cost 1.0 to 2.3 KiB more than the ARM maximum. `esp32c6-wroom`
-looks far larger -- 49,112 bytes in archived `M4.5_footprint_meas.md` s.3 -- but that is
-**region accounting, not code**: its linker script carves no flash region, so code and
-data share the 512 KiB RAM and the figure is whole-RAM occupancy. Measured at tip, its
-`hello` code is ordinary: `.text` 22,840 + `.data` 48 + `.init_array` 8 = 22,896, and
-the rest of the 49,072-byte total is `.bss` 9,792 plus a 16,384-byte `.userheap`
-(the composition's `heap:`). Per-ISA code density accounts for the
-remaining ARM/non-ARM gap; that attribution is **inferred, not measured**.
-
-The suite spans 46,932 to 57,568 bytes at `-Os` across the fleet and both
-settings of the self-test knob of the time (archived `M4.5_footprint_meas.md` s.3), so it needs a
-**64 KiB** part; the tightest shipped configuration keeps 13,820 bytes free.
-
-### The SRAM model
-
-SRAM divides into four spans and a porter must budget all four. Every boundary is a
-linker-script symbol, so the split is readable out of any linked ELF:
-
-    SRAM = static + .userheap + arena + _kernel_stack_size
-
-- **static** -- `.data` plus real `.bss`, dominated by `kickos::detail::g_instance`,
-  the kernel singleton holding every object pool
-  (`kernel/include/kickos/instance.h:65-99`), and -- wherever `KICKOS_KERNEL_STACKS` is 1
-  -- by the per-thread kernel-stack array beside it, the thread slot count blocks of
-  `KICKOS_KERNEL_STACK_SIZE` (`kernel/thread/thread.cc`, `KStackBlock`). That array is a
-  FIRST-ORDER term on a small part, and it sits BELOW the arena, so raising the slot count
-  shrinks the arena while raising the demand on it. `microbit` provisions four threads and
-  not eight for exactly that reason -- the thread slot count is one more, root's, so
-  that is five blocks of the armv6m 896 and not nine -- and its defconfig
-  carries the derivation (`../../boards/microbit/configs/base/defconfig`).
-- **`.userheap`** -- the composition's `heap:`, carved *below* `__kickos_ram_start` by
-  the chip's linker script through the `KICKOS_USER_HEAP_SIZE` link symbol, so it trades against the
-  arena 1:1.
-- **arena** -- `[__kickos_ram_start, __kickos_ram_end)`
-  (`arch/arm/common/cortexm.ld.h`), the MPU-governed user-RAM pool.
-  **Every thread stack comes from here**, as does every `kos_ram_alloc`.
-- **`_kernel_stack_size`** -- the MSP/boot stack, taken off the top
-  (`arch/arm/chip/stm32f411/stm32f411.ld:22`, 8K there; `__kickos_ram_end = _estack -
-  _kernel_stack_size`).
-
-`arm-none-eabi-size` reports `.userheap` inside its `bss` column (the section is
-`ALLOC`/`NOBITS`), so that column is **not** the static footprint.
-
-The arena must hold, allocated in this order (`boot_stack_alloc` in `kernel/init/kmain.cc`):
-
-    arena >= align(KICKOS_IDLE_STACK_SIZE)
-           + align(KICKOS_ROOT_STACK_SIZE)
-           + N * align(KICKOS_USER_STACK_SIZE)
-           + whatever the app kos_ram_alloc's
-
-for N **concurrently live** spawned threads taking a kernel-default stack
-(`kernel/syscall/syscall_thread.cc:354`). `align()` is `arch_ram_region_size` /
-`arch_ram_region_align` (`arch/include/kickos/arch/arch.h`). The **MPU geometry** has three
-modes, keyed on `arch_mpu_min_region()` and `arch_mpu_region_pow2()`. Both return the chip file's
-region rule (`<kickos/chip_limits.h>`, and `chip.cmake` for the build): the `granule` its region
-unit states, and 1 where that unit is `pmsav6`, `pmsav7` or `pmp`. A chip whose unit is `none` or
-`mmu` states no granule and returns 0; the sim returns its host's page.
+**The block geometry.** `align()` above is `arch_ram_region_size` / `arch_ram_region_align`
+(`arch/include/kickos/arch/arch.h`), keyed on `arch_mpu_min_region()` and
+`arch_mpu_region_pow2()`. Both return the chip file's region rule (`<kickos/chip_limits.h>`, and
+`chip.cmake` for the build): the `granule` its region unit states, and 1 where that unit is
+`pmsav6`, `pmsav7` or `pmp`. A chip whose unit is `none` or `mmu`, or not driven, states no
+granule and returns 0; the sim returns its host's page.
 
 | `min` | `pow2()` | size | geometry align | backends |
 |---|---|---|---|---|
-| 0 | 0 | 16-byte granular | 16 | the no-MPU chips (nRF51, STM32F103, STM32F302x8, ESP32) and every translating chip |
-| != 0 | 1 | power of two, >= `min` | the size | ARM PMSAv7 (32), RISC-V PMP NAPOT (8) |
+| 0 | 0 | 16-byte granular | 16 | the no-MPU chips (`nrf51`, `esp32`, and `sam3x8e`, whose unit is not driven) and every translating chip |
+| != 0 | 1 | power of two, >= `min` | the size | ARM PMSAv6 (256), PMSAv7 (32), RISC-V PMP NAPOT (8) |
 | != 0 | 0 | multiple of `min` | `min` | ARM PMSAv8 (32), NXP SYSMPU (32), RX (16) |
 
-**`KICKOS_TLS` is a FOURTH leg on an arch that selects `ARCH_TLS_FROM_SP`, and there it overrides
-all three for one size.** With the knob on, a block whose rounded size is exactly
-`KICKOS_TLS_STRIDE` is aligned to the stride wherever that exceeds the geometry above, whatever
-the descriptor asks for, and every other block keeps the geometry: the ARM thread pointer is SP
-masked down to the thread's own block, so a stack must sit on a stride or a mask lands in a
-neighbour's, and only a block of one stride can be a stack (`tls_stack_admissible`). armv8a, LX6
-and rv32imac seat the register from the context and take no fourth leg. So the row-1 figures are
-the geometry and not the answer for a stack: `microbit` is a no-MPU chip on that row and still
-strides its 2048-byte user and root stacks by **2048**
-(`../../boards/microbit/configs/base/defconfig`). `f302nucleo` and `bluepill-c8` are the
-boards that set `KICKOS_TLS=n` rather than pay the rounding. The composition tool's `ram_align`
-(`tools/compose/kickos_compose/region.py`) mirrors this leg, and the configure asks it for the
-link-time assert's figures, so that assert and the composition's arena check model the geometry
-the allocator actually produces; `tests/unit/ramalign` runs the C and Python copies over one
-table.
+On a v8-M chip the mode depends on the posture: `arch_arm_pmsav8.cc`, which defines
+`pow2() == 0`, enters the link only at `KICKOS_HAVE_MPU=1`, so a flat build of the same chip
+shapes regions with the v7-M power-of-two fallback.
 
-The pow2 mode and the TLS leg are what pay a natural-alignment run-up, and there it can cost
-as much again as the request, so compute it rather than assuming the sum of the sizes. The
-allocator keeps the largest run-up it skipped as one free range, and the first later block that
-fits it takes it, so the run-up is not always lost. A base+limit backend with `KICKOS_TLS` off
-pays at most one granule per block.
+**`KICKOS_TLS` is a fourth leg where the arch selects `ARCH_TLS_FROM_SP`, and there it overrides
+the table for one size.** With the knob on, a block whose rounded size is exactly
+`KICKOS_TLS_STRIDE` is aligned to the stride wherever that exceeds the geometry above. The ARM and
+RX thread pointer is SP masked down to the thread's own block, so a stack must sit on a stride or
+the mask lands in a neighbour's block. armv8a, lx6 and rv32imac seat the register from the context
+and take no fourth leg. `microbit` is a no-MPU chip and still strides its 2,048-byte user and root
+stacks by 2,048. The composition tool's `ram_align` (`tools/compose/kickos_compose/region.py`)
+mirrors this leg, and `tests/unit/ramalign` runs the C and Python copies over one table.
 
-On a v8-M chip the mode is **posture-dependent**: `arch_arm_pmsav8.cc` (which defines
-`pow2() == 0`) enters the link only at `KICKOS_HAVE_MPU=1`, so a non-enforcement build
-of the same chip shapes regions with the v7-M pow2 fallback.
+The power-of-two mode and the TLS leg pay a natural-alignment run-up, which can cost as much again
+as the request, so compute it rather than add the sizes. A base+limit backend with `KICKOS_TLS`
+off pays at most one granule per block.
 
-The arena is a bump allocator that keeps that one run-up (`ram_arena_alloc`,
-`arch/common/ram_arena.h`) and **never takes a block back**. An exited thread's default stack returns to a single-size-class
-free list on the thread pool instead (`kernel/include/kickos/thread.h:203-207`), which
-is why N is a peak-concurrency figure while every `kos_ram_alloc` is permanent.
-
-**A SECOND LIFETIME BUDGET RUNS OUT WITH IT on a region board**, and a port has to provision
-both. Every block `kos_ram_alloc` hands out also spends a slot of the arena-ownership table
-(`kernel/include/kickos/ramown.h`, sized by the RAM owner table size), which records the task
-that reserved it so that a caller naming a block is checked against what it reserved and not
-only against the arena's bounds (`invariants.md`,
-`arena-block-owner-is-the-reserving-task`). Nothing frees a slot either: a dead task's records
-stay spent, and are nameable by nobody, the handle they carry including the task slot's
-generation. So the figure is how many distinct blocks the WHOLE IMAGE may reserve over its
-life, not a live-set count, and a port whose app churns tasks that each reserve a block has to
-budget for the sum.
-
-**A full table answers NULL from `kos_ram_alloc`, exactly as a spent arena does**, that call
-returning a pointer with no route out for an errno (`invariants.md`, `syscall-return-abi`). The
-refusal spends NO arena, the slot being found before the allocation, so a caller that keeps
-asking loses nothing more; but the two causes are indistinguishable from userspace, so a board
-whose probes start reporting NULL has to be checked against BOTH figures. The table is kernel
-`.bss` and therefore below `__kickos_ram_start` on every board whose arena base follows `.bss`:
-each slot is one `uintptr_t` plus two 32-bit words, so raising the knob shrinks the arena it is
-protecting. Only a board with live REGION descriptors builds it; a translating board records
-ownership in its per-space range list (`KICKOS_ASPACE_RANGES`) and a board with no protection
-records none.
-
-**The idle + root terms AND the thread-stack pool are checked at link time on every
-board.** `KICKOS_BOOT_ARENA_ASSERT` (`arch/common/boot_arena.ld.h`, fed by
-`cmake/boot_arena.cmake`) replays those two allocations through the allocator's rule, the
-alignment run-up and the kept range included.
-`KICKOS_POOL_ARENA_ASSERT` (same header) carries the same replay further, over the init's
-private block at one record, the least a system with a task reserves, then a
-block of `align(KICKOS_USER_STACK_SIZE)` for each thread slot the composition's THREADS budgets size. Neither may be opted out
-of by omission: a linker script carrying no invocation is a configure `FATAL_ERROR`, and
-that check reads the script this board actually links, so a BOARD-LOCAL override is covered
-like any chip script.
-Configure prints the demand terms the asserts replay, and only the demand side:
-
-```
--- KickOS: arena model idle=<size>/<align> root=<size>/<align> private=<size>/<align> pool=<count>x<size>/<align>
-```
-
-Without that assert, an image whose arena cannot back every advertised slot's stack links
-clean and fails per-spawn at runtime with `-KOS_ENOMEM` -- the same code as a full slot
-table, so the shortfall is indistinguishable from a legitimate limit. That asymmetry is
-why the two floors are indistinguishable from the build system and obvious on silicon, and
-why the honest place to answer the question is the link.
-
-**Headroom is a LINK-TIME quantity, and whether it is also PER-IMAGE depends on the
-board.** Where `__kickos_ram_start` follows `.bss`, each app's static footprint moves the
-arena base and the FATTEST image is what caps the thread count: on `bluepill-c8-st`
-the images span 2,012 B of base, and the split `selftest_p5` is the binding one. Where an
-alignment window pins the base instead, every image on the board reports the SAME headroom
--- that is `frdmk64f` at `KICKOS_HAVE_MPU=1`, where all images sit at `0x20014340`. Check
-which shape a board has before quoting a number, and never quote a board-wide figure for
-the first shape. Only the linker knows the arena base, which is exactly why the assert
-lives in the linker script and not in CMake.
-
-**Before trimming the demand, price the sections carved between `.bss` and the arena
-base.** Each has a different owner and the demand side may be blameless:
-
-- `.userheap`, sized by the composition's `heap:`, sits immediately below
-  `__kickos_ram_start`, so every byte of heap is a byte of arena. This was the WHOLE
-  deficit on `bluepill-c8`: its heap was 8192, inherited from its
-  128 KiB `stm32f411` sibling, on a part with 20 KiB of SRAM. Its thread provisioning
-  (2 threads x 2048) was never the problem.
-- the `.appdata` enforcement window on an enforcing chip. `frdmk64f` WITHOUT the MPU has
-  **+49,152 B** of pool margin at 16 threads; `KICKOS_HAVE_MPU=1` pins every
-  image's `__kickos_ram_start` at `0x20014320` and the window costs `hello` **94,336 B** of
-  arena (`0x1fffd2a0` flat against `0x20014320` enforcing). There the
-  demand side genuinely had to come down, which is why the enforcing variants provision
-  **8** at 8192-byte stacks (`../../boards/frdmk64f/configs/base/defconfig`, `.../st/`)
-  while `flat` states no thread count at all and keeps the default 16. The 8192 is
-  a power of two because `KICKOS_TLS` strides every stack by one, NOT because the
-  SYSMPU granule asks for it -- that granule is 32 and this backend is the base+limit row
-  of the table above.
-
-The model is validated against the real linker rather than by inspection, on both arena
-shapes, and re-swept 2026-09-04, when this board's suite was still three images.
-`f302nucleo-st` is provisioned at two thread slots,
-measured **+1,952 B** and linked, and FAILED at `-DKICKOS_MAX_THREADS=3` -- on the fattest
-image alone, every other image on the board still linking. At the four-image split the same
-board measures **+1,600 B**, and the fattest image is `selftest_p4`.
-
-**That step costs more than one pool stride, which is the whole reason a margin is not a
-slot count.** A slot also adds its kernel state to the static `.bss` BELOW the arena on this
-board, so `__kickos_ram_start` rises by that much and the demand and the supply move towards
-each other at once, and only the linker can see it: the pool arithmetic above prices the
-stride and never the `.bss` term.
-
-`frdmk64f +MPU` is provisioned at 8 with **+24,576 B**; it links at 9, 10 and 11, and
-FAILS at `-DKICKOS_MAX_THREADS=12` -- at 11 the pool top computes to exactly
-`__kickos_ram_end`, margin zero, which the `<=` accepts. It follows the pure stride model
-where `f302nucleo-st` does not because its 8,192 B root and pool alignment quantizes the
-per-slot `.bss` away, NOT because its base is fixed: the base moves with `.bss` across slot
-counts (`0x20014340` at 8, `0x20015580` at 11) and both round to one root base.
-`bluepill-c8-st`, at heap 0, measures **+2,048 B** on the pool assert and
-+6,144 B on the boot one, and at a heap of 8192 the POOL assert fires on every
-image while the BOOT assert, which the linker script evaluates FIRST, fires on the fattest
-selftest image alone -- that image's 6,144 B of boot slack being the only one under the 8 KiB
-carve. That sweep dates to the three-image split, where the fattest was `selftest_p3`. Which shape a board has is what decides whether a slot costs one stride or more, so
-read the shape before predicting a count.
-
-### The heap is a per-board profile, not a requirement
-
-A zero `heap:` is a supported profile, not a broken one. Newlib falls back to
-unbuffered stdio when the stream-buffer `malloc` fails, so `printf` and `std::cout` still
-emit with no heap. The in-tree precedent is the selftest's composition, which states heap 0
-(`user/apps/common/selftest/system.yaml`). Under the nano profile heap 0 holds only for code that
-never calls a newlib function whose per-thread state nano builds on the heap (`strtok`,
-`localtime`/`asctime`, `rand`, `strtod` and the other floating-point conversions): the
-first such call fails a newlib assertion. `microbit`, whose images default to nano, therefore
-states a 1 KiB heap (`boards.md`, *newlib for cross boards*).
-
-A heapless profile costs stdio **buffering**, and `malloc` for an app that wants it. Under
-full newlib it does not cost the standard-API surface. The project's rule that user-facing
-apps are written against `printf`/`std::cout` rather than `kos_*` requires those APIs to
-work, not a heap.
-
-So the SRAM floor is **16 KiB with a static-allocation profile**, and the carve is a
-decision a composition states in its `heap:`: 1024 on `microbit`.
-
-A part at the floor **plus MPU enforcement** is tighter still, because enforcement costs
-RAM of its own: region descriptors, per-domain data in `g_instance`
-(`kernel/include/kickos/instance.h:95`), and a fixed `.appdata` window carved for app
-globals as one aligned region. The smallest window in the tree is 16 KiB
-(`arch/arm/chip/stm32f411/stm32f411.ld:31`) -- the entire SRAM of a part at the floor. No
-board in the tree is both small and enforcing: the smallest-SRAM MPU/PMP chips are
-`stm32f411` and `xmc4800` at **128 KiB**, and every other one is larger.
-
-### Worked arithmetic
-
-Measured at tip, `-Os`. The four spans sum to the part's SRAM exactly; that identity is
-the first check a porter should run.
-
-| Board | SRAM | App | static | `.userheap` | arena | boot stack |
-| --- | --- | --- | --- | --- | --- | --- |
-| `f302nucleo` | 16,384 | `hello` | 3,776 | 2,048 | **8,512** | 2,048 |
-| `f302nucleo` | 16,384 | `selftest`, chip defaults | 7,760 | 2,064 | **4,512** | 2,048 |
-| `f302nucleo` | 16,384 | `selftest`, `f302nucleo-st` | 8,672 | 0 | **5,664** | 2,048 |
-| `bluepill-c8` | 20,480 | `hello` | 3,456 | 2,048 | **12,928** | 2,048 |
-| `bluepill-c8` | 20,480 | `selftest`, chip defaults | 5,096 | 2,072 | **11,264** | 2,048 |
-| `bluepill-c8` | 20,480 | `selftest`, `bluepill-c8-st` | 5,096 | 24 | **13,312** | 2,048 |
-| `microbit` | 32,768 | `hello` | -- | -- | -- | -- |
-| `microbit` | 32,768 | `selftest` | -- | -- | -- | -- |
-| `f411disco` | 131,072 | `hello` | 6,872 | 8,200 | **107,808** | 8,192 |
-| `f411disco` | 131,072 | `selftest` | 10,760 | 8,216 | **103,904** | 8,192 |
-
-Thread capacity that follows, each board with its own stack sizes:
-
-| Board / app | idle | root | user | arena less boot stacks | N by arena | `MAX_THREADS` | N |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| `f302nucleo` `hello` | 512 | 2,048 | 2,048 | 5,952 | 2 | 2 | **2** |
-| `f302nucleo` `selftest`, chip defaults | 512 | 2,048 | 2,048 | 1,952 | **0** | 2 | **0** |
-| `f302nucleo` `selftest`, `f302nucleo-st` (pre-`124b68c`) | 512 | 2,048 | 1,024 | 3,104 | 3 | 4 | **3** |
-| `bluepill-c8` `hello` | 512 | 2,048 | 2,048 | 10,368 | 5 | 2 | **2** |
-| `bluepill-c8` `selftest`, chip defaults | 512 | 2,048 | 2,048 | 8,704 | 4 | 2 | **2** |
-| `bluepill-c8` `selftest`, `bluepill-c8-st` | 512 | 2,048 | 2,048 | 10,752 | 5 | 2 | **2** |
-| `microbit` `hello` | 512 | 2,048 | 2,048 | -- | -- | 4 | -- |
-| `f411disco` `hello` | 2,048 | 4,096 | 4,096 | 101,664 | 24 | 8 | **8** |
-
-**The `f302nucleo` and `f411disco` rows predate the `124b68c` right-size** (which took
-`KICKOS_ROOT_STACK_SIZE` to 1,536 and the thread count to 3), and the `f302nucleo-st`
-row's N has since moved AGAIN, to **2**: the third slot's 1,984 B no longer fits the 1,952 B
-the arena leaves. Neither the N column nor the byte columns of those rows are current.
-**The `microbit` rows are worse than
-stale and their byte columns are struck out rather than carried**: that board moved to the
-32 KiB nRF51822 at four thread slots, and it also acquired the thread slot count kernel-stack
-blocks in `.bss` below the arena, so both the SRAM constant and every term derived from it
-changed. Only the part constant and the stated stack sizes are kept; re-link the board and
-read the rest. The `bluepill-c8` rows were re-linked at the M4.9.3 heap right-size and are
-current. Either way, re-link and re-read rather than
-quoting (step 5 of the checklist below is that measurement) -- a stale byte column here is
-what made this board look like a thread-provisioning problem for a whole milestone.
-
-Four readings, and they are the point of the section:
-
-- **`f302nucleo` `hello` fits with nothing spare.** It needs exactly two threads
-  (`ping` and `pong` in `../../user/apps/common/hello/main.cc`) and gets exactly two, from both
-  constraints at once. Silicon-witnessed.
-- **`f302nucleo` `selftest` is provisioning-bound, not part-bound.** At the chip defaults
-  it gets zero threads, and on silicon the suite failed every spawning case (17 ok /
-  42 not ok / 10 skipped) on `w >= 0` / `drv >= 0` assertions -- a negative spawn return,
-  which is what N=0 predicts. Raising the thread count to 4 alone moved the tally not
-  at all: the arena bound, not the pool. Surrendering the 2K heap carve and halving
-  `KICKOS_USER_STACK_SIZE` to 1,024 takes the arena to 5,664 and N to 3, and the same
-  part then runs the suite at 63 ok / 0 not ok / 5 skipped. Silicon-witnessed both ways,
-  measured at `124b68c`. That reading predates `9da898e`, which split this board's suite; it is
-  SIX images today, so the board emits no single `1..63` plan; read the plan sizes off the
-  configure line (see `boards.md`, *The selftest ships as SEVERAL images on three boards*).
-- **SRAM size is not the ranking.** `bluepill-c8` has 4 KiB *more* SRAM than `f302nucleo`
-  and used to host *fewer* threads, missing `hello`'s second stack by 96 bytes, purely
-  because its heap carve was 8K against f302's 2K. That 8K was inherited from its
-  128 KiB `stm32f411` sibling; at 2K (and 0 on the `st` variant, which carries the
-  fleet's heaviest static image) the same part seats both of
-  `hello`'s threads with room over. `microbit` carves heap 0 and has the roomiest small-board arena in the
-  fleet; it is no longer the same part class, that board having moved to a 32 KiB
-  nRF51822. **The heap carve, not the part's
-  SRAM, is usually what binds.** (`bluepill-c8` is build-only, so every N here is a model
-  prediction, not a witness.)
-- On a comfortable board the constraint **inverts**: `f411disco`'s arena would hold 24
-  user stacks and its 8 threads are what caps it
-  (`../../boards/f411disco/configs/base/defconfig`). Above roughly 32 KiB of
-  SRAM, provisioning is the knob and the part is not the limit.
+**The RAM owner table is a second lifetime budget on a region board.** Every block
+`kos_ram_alloc` hands out also spends a record of the RAM owner table (`ram_owners` in the system's
+pools), which names the task that reserved it (`invariants.md`,
+`arena-block-owner-is-the-reserving-task`). Nothing frees a record: a dead task's records stay
+spent. So the table bounds how many blocks the whole system may reserve over its life, not how
+many are live. A full table answers NULL from `kos_ram_alloc`, as a spent arena does, and spends
+no arena doing it. The two causes are indistinguishable from userspace, so a board whose
+allocations start answering NULL has to be checked against both. A translating board records
+ownership in its per-space range list (`KICKOS_ASPACE_RANGES`) instead, and a board with no
+protection records none.
 
 ### What binds beyond memory
 
-The arena is one of two independent constraints on a spawn; the other is object-pool
-capacity, all of it inside `g_instance` and all `-D`-overridable. **Only the thread pool is
-checked at link time, on every board** -- `KICKOS_POOL_ARENA_ASSERT`, see
-*The SRAM model*. Every other pool below is unchecked at build time. The suite's own
-requirement, for a zero-skip run:
+The arena is one of two limits on a spawn. The other is the object pools, all inside the system's
+pools and all sized by the composition: `kickos_compose` admits a composition only within the
+pools and budgets its tasks spend, and each refusal names the knob that would have to grow
+(`docs/design-m10-composition.md`, *What one task costs*). At run time a spawn past the thread or
+task pool answers `-KOS_ENOMEM`, the same code as a missing stack block, so a spawn failure is not
+evidence of which limit bound. Check the arena first.
 
-| Knob | Default | Pool | Suite needs | Tight-board value |
-| --- | --- | --- | --- | --- |
-| the thread pool size | 16 (`config/system.h`) | `thread.h` (`ThreadPool`) | **>= 4** | 2 |
-| a declaration's `caps` | the composer's | per-thread cap table | **>= 11** | 8 |
-| the endpoint pool size | 4 (`system.h`) | `instance.h` (`endpoints`) | >= 1 | 4 |
-| the IRQ binding pool size | 8 (`system.h`) | `instance.h` (`irq_bindings`) | >= 1 | 4 (f302) |
-| the domain pool size | 20 translating / 18 region (`system.h`) | `instance.h` (`domains`) | a domain per live task plus the two immortal singletons on a translating board; one per thread at most on a region one | 4 |
-| the task pool size | 18 (`system.h`) | `instance.h` (`tasks`) | one per DISTINCT GROUP live at once, plus idle's and root's; nothing ties it to the thread count. A plain spawn joins the spawner's task and spends none, a spawn with its own grant or a privilege change spends one, and the empty-task create reserves one before any thread joins, as `kos_task_create` does for the instance it starts. A full pool makes the spawn answer -KOS_ENOMEM before any thread slot is claimed, which is the same code thread-pool exhaustion answers. `kernel/task/task.cc` asserts only boot's floor of 2 | 4 |
+`f411disco` links the suite as one image: 149 arms, none expected to skip.
 
-The `Tight-board value` column is the chip default. The `f302nucleo` `st` variant
-overrides threads to **3**, not 4: it was
-cut at `124b68c` once the pool assert made the overcommit a link error, and any text citing
-`arm.json` for four thread slots on this board is stale. The stack sizes are the
-board's own, in its base defconfig
-(`KICKOS_USER_STACK_SIZE` 2048 -> **1024**, `KICKOS_ROOT_STACK_SIZE` 2048 -> **1536**),
-chosen against MEASURED paint-and-scan watermarks:
-deepest pool worker 592 B, root 1,048 B, idle 76 B -- a 488 B (31.8%) margin on the 1,536 B
-root stack. That is the pattern to copy on a tight part: measure the watermark, then
-provision, rather than provisioning for comfort.
+### The heap is a per-board profile, not a requirement
 
-The cap table is the one row that is NOT a board knob. A composition states each
-declaration's `caps: { width, slots }`, and root's width is what the composer computes the init
-holds. A thread takes its task's width unless its spawn asks another, and a spawn whose width
-cannot seat its grant list is refused. The suite's own floor is measured off the suite's own call sites. **Two** of the 63 cases need a 4th concurrent
-worker: `call_infoless_revert`, four mutually-dependent workers spawned before any join
-(`../../user/apps/common/selftest/main.cc`, `t_call_infoless_revert`), and `mutex_chain_boost`,
-a four-link boost chain (`t_mutex_chain` in the same file). **Both** ask first, with `TAP_ASK(.workers = 4, ...)`, and since
-that probe spawns four real threads it tests the arena as much as the pool. Asking first is
-what keeps the outcome a skip rather than a spawn failure. Detecting the shortfall
-from a negative spawn return instead would not say which limit was hit, because
-`kos_thread_create` answers `-KOS_ENOMEM` for a full slot table and for a missing stack block
-alike. The other 61 cases
-need no 4th worker, so a small part loses one chained-priority-inheritance case and
-one call/reply case, not the suite. `mutex_deadlock`'s mutexes and semaphores are words and hold no
-capability, so no object pool binds it.
+A zero `heap:` is a supported profile. Newlib falls back to unbuffered stdio when the
+stream-buffer `malloc` fails, so `printf` and `std::cout` still emit with no heap. The selftest's
+composition states heap 0 (`user/apps/common/selftest/system.yaml`). Under the nano profile heap 0
+holds only for code that never calls a newlib function whose per-thread state nano builds on the
+heap (`strtok`, `localtime`/`asctime`, `rand`, `strtod` and the other floating-point
+conversions): the first such call fails a newlib assertion. `microbit`, whose images default to
+nano, therefore states a 1 KiB heap (`boards.md`, *newlib for cross boards*).
 
-`f302nucleo` walked that ladder one knob at a time: at four thread slots plus
-`KICKOS_USER_STACK_SIZE=1024` and the 2K heap still carved, which bought one more case
-(18 ok / 41 not ok / 11 skipped), the next refusal came from an object pool of 4, not from
-memory; adding a zero heap and a pool of 6 is what took the run to 0 `not ok`. **A spawn failure is not
-evidence that the thread pool is the limit; check the arena first, and expect the next pool
-behind it.** The runtime cannot tell you which one you hit -- `-KOS_ENOMEM` covers both --
-which is why the honest place to answer it is the link, and why `KICKOS_POOL_ARENA_ASSERT`
-exists. Eight of `f302nucleo`'s nine pre-`124b68c` skips were arena starvation labelled
-"pool too small"; see *The 5 skips on a 16 KiB part*.
-
-The thread count counts **spawnable** threads only. The pool is one slot wider than the
-count (the thread slot count, `kernel/include/kickos/config/system.h`): root claims one at boot
-and that slot is RETIRED for the life of the system -- `ThreadPool::alloc` skips `ROOT_INDEX`,
-so root's death does not give the slot back -- and a spawn therefore draws the full stated
-count whether root is alive or not.
-That is why `f302nucleo` runs a two-thread app at a thread count of 2. Idle is the one
-thread the pool does not seat; it runs on `Kernel::idle_tcb`
-(`kernel/include/kickos/instance.h`), handed to `thread_create` by pointer. The knob dominates static RAM: on `f302nucleo` `selftest` at
-a root width of 9 and heap 0, `g_instance` measures 2,448 bytes at 2 threads,
-3,296 at 4, 4,152 at 6 and 5,000 at 8 -- **about 424 bytes per slot**, because each slot
-buys a `Domain` too (`system.h:67`). **Those four figures hold one slot fewer than the same
-knob value gives today**: they were measured with root's TCB outside `g_instance`, so the
-slope carries and the base does not. **Do not correct them with the 424-byte slope**: that
-slope includes a `Domain` per slot, and seating root added a pool slot WITHOUT one, so the
-slope overshoots the real growth by roughly 165 bytes. They were also taken at a 9-slot cap table,
-a width no board in the fleet configures: the root width is not a per-chip knob, it
-is the composition's described above, and part of the per-thread cost is the cap run itself,
-so neither the base nor the slope carries over to a table of another width unmeasured.
-
-Seating root in the pool itself cost almost nothing, measured on four boards. Static RAM is
-**flat to the byte** on `bluepill-c8-st`, `microbit` and `f302nucleo`: the deleted
-`g_root_tcb` pays for the extra pool slot exactly. It is **+8 bytes on `xmc4800-relax`**,
-where `Thread` is 264 bytes with the FPU context and `ThreadPool` grows 272 rather than 266,
-because the extra `gen[]` entry pushes the trailing pointer past an 8-byte boundary. Text grew
-184 to 236 bytes depending on the ISA, the most on `microbit`'s Thumb-1.
-
-The suite also takes blocks from the arena, which never returns one, among others: the
-256-byte domain regions of `t_domain_share` and `t_endpoint_crossdomain`, the self-grant
-blocks (`selfgrant_worker`, `sgnp_worker`) and one spare stack for `t_caller_stack`. Every
-block an arm uses is stated on its `TAP_ADD` line and reserved once at image start, past the
-default stacks of the image's widest worker ask, so what an arm finds does not depend on the
-arms before it. On a region board each image is linked once to size its arena, and the arms that
-arena cannot back are left out of the image and listed by the build
-(`user/apps/common/selftest/arena_fit.py`); its link ASSERT is the exact backstop.
-
-### Deriving the suite's SRAM figures
-
-Measured, not assumed -- but measured BEFORE the `124b68c` right-size, which took
-`KICKOS_ROOT_STACK_SIZE` to 1,536 and the thread count to 3. Every byte column below is
-therefore the older link; the METHOD is what to reuse, and step 5 of the checklist is how.
-`f302nucleo` `selftest` at the then-shipped `f302nucleo-st` provisioning
-(then in `cmake/presets/arm.json`; the cap table was 9 slots wide, a width no
-board configures today -- the root width is the composition's and no chip header
-states it), `-Os`, no-MPU 16-byte granule. `g_instance` measures 3,336. **That figure and the
-`.data`/`.bss` breakdown below it hold one pool slot fewer than the same knob value gives
-today**, for the reason stated above, and the 424-byte slope must NOT be used to correct
-them: it prices a `Domain` per slot, where seating root added a slot without one, so it
-overshoots by roughly 165 bytes.
-
-    static  (.data 380 + .bss 8,260 + 32 alignment)   8,672
-    .userheap  (KICKOS_USER_HEAP_SIZE=0)                  0
-    arena   [__kickos_ram_start, __kickos_ram_end)    5,664
-    _kernel_stack_size                                2,048
-    ------------------------------------------------------
-    SRAM                                             16,384
-
-That arena pays `align(512) + align(2,048) = 2,560` for the boot stacks and then holds
-`floor((5,664 - 2,560) / 1,024) = 3` user stacks with 32 bytes to spare, so
-N = min(3, 4) = **3**, which is what the board carried when **the suite passed on 16 KiB of
-SRAM**, 63 ok / 0 not ok / 5 skipped (measured at `124b68c`, before `9da898e` split this
-board's suite into two images), the cases that do not need a 4th worker all running at
-N = 3. **The board states N = 2 now** and that capture has not been retaken there, so read
-the arithmetic and not the N. This arithmetic is exactly what
-`KICKOS_POOL_ARENA_ASSERT` replays at link time for this chip, with the run-ups and the kept
-range taken against the real arena base instead of a quoted one.
-
-A **zero-skip** run is what needs a bigger part. On top of the 16,384 above it wants a 4th
-user stack (1,024) and the permanent arena allocations the remaining skips decline (the
-4 KiB MMIO page and the `kos_ram_alloc(1)` ladder), plus, at the earlier provisioning, the
-shared domain region and the two cross-domain buffers those four un-skipped cases now do
-take. That is **a 32 KiB part**, and an enforcing chip pays an `.appdata` window
-besides, plus power-of-two natural alignment on every block where
-`arch_mpu_region_pow2()` is 1 (a base+limit backend pays only one granule per block). One of
-the five, `mutex_deadlock`, was not a RAM question at all: it waited on an object pool, and its
-mutexes and semaphores are words, which no pool binds.
-`f411disco` is the zero-skip
-witness (128 KiB SRAM, 0 skips), and it provisions 8 threads
-(`../../boards/f411disco/configs/base/defconfig`), above the measured 4-thread
-peak, so 4 is a floor and not a fitted value.
-
-The 16 KiB result is not slack to spend elsewhere: raising only the thread pool on this
-part fails the **link** at 12 threads, with `KICKOS_BOOT_ARENA_ASSERT`
-reporting that the arena can no longer hold idle + root.
-
-### The 5 skips on a 16 KiB part
-
-**The count below is the three-slot, two-image reading and is not today's.** At
-two threads over four images `f302nucleo-st` measures 18 skips, nearly all of them a
-worker the board cannot seat beside root, and a `caller_stack` partial beside the partials every
-7-slot board reports. They are declared
-per region in `tests/integration/gates/selftest.cmake`, which is where the bench manifest reads
-them from, and that list and not this section is the measurement to compare a capture against.
-
-`f302nucleo` was re-provisioned at `124b68c` and the measured skip count on silicon went
-**9 -> 5**. Silicon, `.session/m456-silicon/b5-nuc-selftest-after.log`: plan `1..63`,
-`# skipped: 5`, `# all tests passed (5 skipped)`. The BEFORE run (`b2-nuc-selftest.log`)
-was `# skipped: 9`, and it also carried a real failure -- `not ok 46 -
-periph_enable_unheld`.
-
-Every skip is a **named** resource decline the case emits about itself, not a silent pass.
-Four are the concurrent-worker ceiling or the arena; one is the cap table:
-
-| Case | TAP skip reason | What actually binds | Site |
-| --- | --- | --- | --- |
-| `mutex_chain_boost` | pool too small (4 interdependent workers) | 4th worker against N = 3 | `main.cc` (`t_mutex_chain`) |
-| `call_infoless_revert` | pool too small (4 interdependent workers) | 4th worker against N = 3 | `main.cc` (`t_call_infoless_revert`) |
-| `mutex_deadlock` | pool too small | 6 live caps against the 3 free the 7-slot supply leaves; the suite's 3 OPTIONAL slots are not granted | `main.cc` (`t_mutex_deadlock`) |
-| `irq_as_event` | 4 KiB MMIO-page alloc failed -- board too small | one 4,096 B block | `main.cc` (`t_irqdrv`) |
-| `mem_self_grant` | arena too small to reach the region ceiling | the `kos_ram_alloc(1)` ladder | `main.cc` (`t_selfgrant`) |
-
-The FOUR that un-skipped are `endpoint_crossdomain`, `mem_self_grant_nonpow2`,
-`region_mode` and `domain_share` -- all four wanted arena, and arena is what the
-re-provisioning bought. `caller_stack` still reports PARTIAL (`t_caller_stack`:
-`accept half not run (arena cannot spare a stack)`) and counts as a pass, not a skip;
-`confused_deputy` carries the same construct and did not trip it on this part.
-
-**8 of the 9 former skips were arena STARVATION wearing a "pool too small" label.** That
-label is not sloppiness in the cases: `kos_thread_create` returns `-KOS_ENOMEM` for BOTH
-"slot table full" and "no stack block", so the two are INDISTINGUISHABLE at runtime and a
-case that only sees a negative spawn return cannot tell which limit it hit. This is the
-same trap *What binds beyond memory* states from the other end -- a spawn failure is not
-evidence that the thread pool is the limit -- and it is why the pool term is now checked at
-LINK time on every board (see *The SRAM model*). At the three slots that capture ran at,
-against an arena that backed exactly three stacks, the two remaining 4th-worker skips are
-honest under either reading. The `st` defconfig provisions two slots today.
-
-**`mutex_deadlock` was mislabelled differently**: its guard was an object pool, not memory at
-all. Its mutexes and semaphores are words, which hold no capability and draw on no pool.
-
-The genuine 16 KiB limits that remain are small and specific: `irq_as_event` needs one
-4,096 B block, and `caller_stack`'s accept half needs 2,064 B.
+A heapless profile costs stdio buffering, and `malloc` for an app that wants it. Under full newlib
+it does not cost the standard-API surface. Since every task image carves the whole `heap:`, a
+composition of several tasks on a small part pays it once per task.
 
 ### Porter's checklist
 
-Given a new part's flash and SRAM, in order:
+Given a new part's program memory and SRAM, in order:
 
-1. **Program memory, and the optimisation level with it.** Below ~24 KiB at `-Os`, stop:
-   the kernel plus a minimal app does not fit -- and the same image is 1.9x larger at
-   `-O0`, so budget roughly double if the consumer does not set `CMAKE_BUILD_TYPE`.
-   Below 64 KiB the part runs KickOS but cannot host the validation suite -- plan to
-   witness it with `hello`, or with the derived expected-skip sets
-   `microbit` runs under.
-2. **Write the board's stack and pool knobs explicitly** in its defconfig. There is
-   no useful default on a small part: the `config/system.h` fallbacks are 64 KiB stacks
-   and 16 threads, sized for the host sim. If the board ships its own header it must
-   restate EVERY knob it needs -- `boards/<board>/include` replaces the chip's header
-   outright and does not layer over it.
-3. **Decide the heap carve first, not last.** The composition's `heap:` comes out of the
-   arena 1:1, and on a 16-20 KiB part it is routinely the difference between one thread
-   and four. Zero is a supported profile: it costs stdio buffering and `malloc`, not
-   `printf`/`std::cout` -- see *The heap is a per-board profile* above.
-4. **Read your chip file's region rule** (its `protection` unit and `granule`) before
-   computing anything. Only a nonzero granule with `pow2() == 1` makes every arena block
-   power-of-two and naturally aligned, which can double the cost of a stack; a base+limit
-   backend rounds to the granule instead. See the table above.
-5. **Link `hello` and read the four spans** out of the ELF -- `_estack`,
-   `_kernel_stack_size`, `_kickos_heap_start`, `__kickos_ram_start`,
-   `__kickos_ram_end`. They must sum to the part's SRAM. This is the measurement, and it
-   costs one build.
-6. **Compute N** = `floor((arena - align(idle) - align(root)) / align(user))`, then
-   `N = min(N, the thread slots the composition's THREADS budgets size)`. That is how many threads the board will host.
-   Subtract any `kos_ram_alloc` the app makes first.
-7. **If N is short**, in decreasing order of yield: cut the composition's `heap:`, cut
-   `KICKOS_USER_STACK_SIZE`, cut the composition's THREADS budgets (~424 bytes of static RAM a
-   thread), then the other pools. Do **not** raise a THREADS budget to fix a spawn failure
-   without checking the arena: on a tight part the arena is usually the binding term,
-   and the raise spends static RAM to make the arena smaller.
-8. **A clean link proves that the boot stacks fit AND that the thread-stack pool fits**,
-   on every board: both `KICKOS_BOOT_ARENA_ASSERT` and `KICKOS_POOL_ARENA_ASSERT` are
-   mandatory, and a linker script missing either is a configure `FATAL_ERROR`. Configure
-   refuses the same script for a second reason: it must also invoke the FOUR
-   shared-vocabulary macros `KICKOS_CODE_DEBRIS_SECTIONS`, `KICKOS_NONALLOC_SECTIONS`,
-   `KICKOS_STATIC_RELOC_ASSERT` and `KICKOS_TLS_TEMPLATE` (`arch/CMakeLists.txt`; their
-   bodies are in `arch/common/sections.ld.h`, which carries a fifth,
-   `KICKOS_TLS_ALIGN_ASSERT`, that configure does not demand). That check exists because
-   every cross link passes `-Wl,--orphan-handling=error` (`CMakeLists.txt` for the fleet,
-   `arch/CMakeLists.txt` for the rp2040 boot2 stage), where an input section no rule names
-   is a link failure naming the section and nothing else. Nothing checks the other pools at
-   build time, so an object create returning a negative handle is still a hardware-first
-   sign. **A script must also STATE the app windows the kernel reads** -- the code and
-   app-data grant, the heap span, and the app image split -- because each is a strong
-   reference (`include/kickos/klink.h`) and an omitted one fails the link naming the
-   symbol. A chip that carves none of a window states it EMPTY with
-   `KICKOS_APP_CODE_WINDOW_NONE`, `KICKOS_APP_DATA_WINDOW_NONE` and
-   `KICKOS_APP_IMAGE_SPLIT_NONE` (`arch/common/sections.ld.h`), which is what keeps empty
-   distinct from absent.
-9. **If your `<chip>.ld` writes an `AT` clause, decide whether the LOADER honours LMA**
-   before writing it, and pin the decision with an `ASSERT` either way -- see *An `AT`
-   clause in `<chip>.ld` is only valid if the LOADER honours LMA* above. An unhonoured LMA
-   is a silent `.data` corruption whose symptom varies by die and does not bisect.
-10. **Put every seam your chip defines in `chip_<chip>.cc`** -- or in another member the link
-    always pulls for some other reason -- and NEVER in a dedicated TU nothing else references.
-    A seam's fallback is a one-symbol archive member, not a weak symbol, so an unanchored
-    definition is never extracted: the fallback answers first and the board silently DECLINES
-    at runtime. Gated by ctest `seam_defaults`; see *Privileged register write* above.
+1. **Program memory, at `-Os`.** Below your arch's `hello` figure a system does not fit: the
+   kernel alone is 54 to 75 KiB and `hello` 70 to 92 KiB on the measured arches. The selftest, linked whole, needs
+   about 260 KiB; below that, split it into images (`_selftest_firsts`) as `microbit` does. A
+   consumer that does not set `CMAKE_BUILD_TYPE` builds at `-O0`, which is larger.
+2. **Write the board's stack knobs** in its defconfig: `KICKOS_IDLE_STACK_SIZE`,
+   `KICKOS_ROOT_STACK_SIZE`, `KICKOS_USER_STACK_SIZE` and, where kernel stacks are on,
+   `KICKOS_KERNEL_STACK_SIZE`. Configure refuses a board that states no idle or root size.
+3. **Write the default composition with its heap.** Every task image carves the `heap:`, and on a
+   small part the heap is routinely what decides the thread count. Zero is a supported profile.
+4. **Read your chip file's region rule** (its `protection` unit and `granule`) before computing
+   anything. A nonzero granule with `pow2() == 1` makes every block and window a naturally aligned
+   power of two, which can double its cost; a base+limit backend rounds to the granule.
+5. **If the chip declares a reserve, size it from the widest image** (*Configuration from
+   Kconfig*). Too small costs nothing but a sliding window base; too large is SRAM no one uses.
+6. **Link `hello` and read the spans** out of the ELF: `__kickos_kernel_data_end`,
+   `_kernel_data_top`, the windows (`__kickos_image<n>_window_size`), `__kickos_ram_start`,
+   `__kickos_boot_top`, `__kickos_ram_end` and `_kernel_stack_size`. They must add up to the part's
+   SRAM. This is the measurement, and it costs one build.
+7. **If the link refuses, lower the demand** in decreasing order of yield: the composition's
+   `heap:`, `KICKOS_USER_STACK_SIZE`, the composition's thread budgets (each slot costs its pool
+   share, its kernel stack block and a default stack), then the other pools. Raising a budget to
+   fix a spawn failure spends static RAM below the arena and makes the arena smaller.
+8. **A clean link proves the boot stacks, the init's private block and every slot's default stack
+   fit**, and nothing more: a `kos_ram_alloc` an app makes at run time is not in it. Configure also
+   refuses a script that does not invoke `KICKOS_CODE_DEBRIS_SECTIONS`,
+   `KICKOS_NONALLOC_SECTIONS`, `KICKOS_STATIC_RELOC_ASSERT`, `KICKOS_TLS_TEMPLATE` and
+   `KICKOS_TLS_FIT_ASSERT` (`arch/CMakeLists.txt`; their bodies are in
+   `arch/common/sections.ld.h`), plus `KICKOS_TLS_EMUTLS_ASSERT` on rxv3,
+   `KICKOS_TLS_IDLE_ASSERT` where the thread pointer is not SP masked and
+   `KICKOS_KERNEL_CTORS_NONE_ASSERT` on armv7m. Every cross link passes
+   `-Wl,--orphan-handling=error`, where an input section no rule names is a link failure naming
+   the section and nothing else. **A script must also state the app windows the kernel reads**:
+   each is a strong reference (`include/kickos/klink.h`), and an omitted one fails the link naming
+   the symbol. A chip that carves none of a window states it empty with
+   `KICKOS_APP_CODE_WINDOW_NONE`, `KICKOS_APP_DATA_WINDOW_NONE` and `KICKOS_APP_IMAGE_SPLIT_NONE`
+   (`arch/common/sections.ld.h`).
+9. **If your `<chip>.ld` writes an `AT` clause, decide whether the LOADER honours LMA** before
+   writing it, and pin the decision with an `ASSERT` either way (*An `AT` clause in `<chip>.ld` is
+   only valid if the LOADER honours LMA*, above).
+10. **Put every seam your chip defines in `chip_<chip>.cc`**, or in another member the link always
+    pulls, and never in a dedicated TU nothing else references. A seam's fallback is a one-symbol
+    archive member, not a weak symbol, so an unanchored definition is never extracted and the board
+    silently declines at run time. Gated by ctest `seam_defaults`; see *Privileged register write*
+    above.
 
 ---
 
@@ -2593,7 +2254,9 @@ Given a new part's flash and SRAM, in order:
 On Cortex-M, `SVC` traps into **handler mode**. If `syscall_dispatch()` ran in the
 SVC handler, then during a blocking call:
 
-- `arch_in_isr()` (IPSR != 0) would read **true** -- contract violation;
+- the IPSR would name SVCall. `arch_in_isr()` answers 0 for SVCall alone, because the register
+  IPC fastpath switches inside the trap on the caller's behalf (`arch/arm/common/arch_arm_common.cc`),
+  so the dispatch would not read as an ISR. The blocking switch below is what breaks;
 - a blocking `arch_switch()` pends **PendSV**, but PendSV is lower priority than
   the active SVC handler, so it **cannot preempt** it. The switch would be
   deferred until SVC returns -- i.e. the syscall would return to the user instead
@@ -2696,7 +2359,7 @@ pins them is `user/apps/common/ringpriv`.
 - **Unprivileged PPB access is a DIFFERENT mechanism, and it is MPU-independent.** B3.1.1
   makes the PPB (`0xE0000000`-`0xE0100000`, which contains the System Control Space)
   privileged-access-only, so an unprivileged read of `SCB->CPUID` BusFaults with the MPU
-  OFF. Confirmed on `f302nucleo` silicon by debugger attach: `CFSR=0x00008200` (BFSR
+  OFF. Confirmed on STM32F302 silicon (the since-retired `f302nucleo`) by debugger attach: `CFSR=0x00008200` (BFSR
   `0x82` = `PRECISERR | BFARVALID`), `BFAR=0xe000ed00` (the exact probed address), and
   `HFSR=0x40000000` (`FORCED`: that image left BusFault disabled; the core bring-up now enables
   it, so the read is taken as a BusFault with `HFSR` clear). Assert `BFAR`,
@@ -2964,7 +2627,7 @@ falls.** A raw core-clock increase past the current wait-state's access window m
 instruction fetch return before the data is valid -- a fetch FAULT, not merely wrong timing --
 and on the way down the old, higher wait-state count is safe across the whole descent, so
 relaxing early is the only unsafe half. Four chips set flash wait-states on this rule at boot
-(`xmc4800` `FCON.WSPFLASH`, `stm32f103` and `stm32f411` `FLASH_ACR.LATENCY`, `sam3x8e`
+(`xmc4800` `FCON.WSPFLASH`, `stm32f411` `FLASH_ACR.LATENCY`, `rx72m` `MEMWAIT`, `sam3x8e`
 `EEFCn_FMR.FWS`), and `xmc4800`'s runtime retune is the only backend that walks BOTH directions:
 widen then staircase `K2DIV` down on a rise, staircase up then relax on a fall. `mk64f` applies
 the identical discipline to the divider it has instead -- `SIM_CLKDIV1` widened before the MCG

@@ -13,8 +13,8 @@ The kernel console is a **write-only debug facility**: the banner, `kprintf` /
 (`stdout: kernel`, and the raw `kos_kconsole_write` syscall).
 It is the standard microkernel *exception* -- a minimal, kernel-owned output path
 that must work during bring-up, in a fault, and before any driver exists. It is
-**not** a general device driver: the eventual userspace UART/console driver is a
-separate thing that will take the peripheral as a capability (see
+**not** a general device driver: a userspace console driver is a separate thing that
+takes the peripheral as a capability (see
 [architecture.md](architecture.md), "Object model, capabilities & IPC" ->
 "Console device handover"). Keep that
 distinction -- much of the design below exists to protect the *debug* console's
@@ -33,15 +33,18 @@ A task writes its standard output through capability 0 with `kickos::stdout_writ
 same whatever serves it:
 
 - **A blocking write blocks** until every byte is taken, as a pipe's writer does, and ends early
-  only at its own kill or slay, or at a refusal: `EFAULT` for a buffer the kernel cannot read,
+  only at its own kill or slay, or at a refusal. It has no deadline: a driver that neither
+  receives nor ends, a dead one the init can still restart, or a kernel console whose transmitter
+  never drains, holds it for as long as that lasts. The refusals: `EFAULT` for a buffer the kernel cannot read,
   `ECANCELED` for a writer cancelled while it waited, `ECONNREFUSED` for a console whose service
   is gone for good, nobody left able to restart it, `EBUSY` for a standard output of the kernel console once a console is published, and
   `EPIPE` or `EINVAL` where the route behind capability 0 refused the message.
 - **A non-blocking write never waits.** With `O_NONBLOCK` set ("Non-blocking stdout") a write that
   would wait returns the bytes that went, or -1 with `errno` `EAGAIN`.
 - **The atomic unit is one chunk.** A write of at most `KICKOS_KCONSOLE_CHUNK` bytes
-  (`<kickos/diag.h>`) reaches the wire whole beside every other writer's; a longer one may meet
-  another writer's bytes at a chunk boundary.
+  (`<kickos/diag.h>`: 128, or `KICKOS_DIAG_LINE_MAX - 1` where a board sets that line bound
+  lower) reaches the wire whole beside every other writer's; a longer one may meet another
+  writer's bytes at a chunk boundary.
 - **A writer killed in a write leaves nothing held**, and the next writer goes on.
 
 ## The pipeline
@@ -183,9 +186,15 @@ A node's tasks write their own UART, or another node's console as an ordinary cr
   (`ipc-call-reply.md`), so nothing is lost and a writer's `write` returning means the relay holds
   its bytes. A cross-node rendezvous cannot complete without waiting, so a non-blocking writer is
   always answered `EAGAIN`. A send the peer's ring refuses ends the write with `EPIPE`, a ring that
-  moved back under it, or `EINVAL`.
+  moved back under it, or `EINVAL`. The atomic unit stays one chunk: the relay writes a message in
+  one write, so a message longer than `KICKOS_KCONSOLE_CHUNK` can meet another writer's bytes at the
+  owner console's chunk boundary.
+- The relay forwards under its own badge, its standard output seat holding `write` alone, so a
+  forwarded request that needs `read` or `control` is refused by the console and answered empty.
 - The relay runs at the priority its composition gives it. A relay that never runs, starved or
-  stopped, leaves its blocking writers waiting, as a pipe nobody reads does.
+  stopped, leaves its blocking writers waiting, as a pipe nobody reads does. The relay is one
+  writer: while the owner's console is dark and can still be restarted, its own write waits, and
+  every far writer waits behind it.
 - An unbuffered standard output writes byte by byte, and each byte is then a cross-node
   rendezvous through the relay. newlib-nano's stdout is unbuffered on a node with no heap for its
   stream buffer. This is the integration's choice, not a kernel or libc matter: the common shape
@@ -394,13 +403,23 @@ console_tx_backend const* arch_console_tx_backend(int* irq_line);
 backend; if present it binds `console_tx_isr` to `irq_line`, unmasks the line
 (priority lands in the `IrqLock`-maskable band), and arms the ring. The generic
 ring never names a register; the chip supplies only these pokes. Every chip supplies one
-(`grep -rn "arch_console_tx_backend(int" arch/`); three illustrative ones:
+(`grep -rn "arch_console_tx_backend(int" arch/`).
 
-- **K64F (Kinetis UART0)** -- `slot_free` = `S1.TDRE`, `push` = `D`, the IRQ gate =
-  `C2.TIE`, line = **IRQ 31** (UART0 RX/TX combined). `arch/arm/chip/mk64f/chip_mk64f.cc`.
-- **XMC4800 (USIC0 CH0, ASC)** -- `slot_free` = `TCSR.TDV` clear, `push` = `TBUF0`,
+**Which UART is the console is the board file's choice alone.** `console: device:` in
+`platform/<chip>/<board>.yaml` names it, or names semihosting where the board has no UART
+console. A chip drives the UART its board names, its base and lines coming from there and never
+from a constant in chip code. A console driver's
+composition names that UART `/dev/console` and its lines `/dev/console/<line>`, which the host
+tools resolve to the board's device (`console_path` in `tools/compose/kickos_compose/composition.py`).
+Three illustrative backends:
+
+- **K64F (Kinetis UART)** -- `slot_free` = `S1.TDRE`, `push` = `D`, the IRQ gate =
+  `C2.TIE`, line = the board's (`KICKOS_BOARD_CONSOLE_LINE_RXTX`; **IRQ 31** for `frdmk64f`'s
+  UART0, RX/TX combined). `arch/arm/chip/mk64f/chip_mk64f.cc`.
+- **XMC4800 (USIC channel, ASC)** -- `slot_free` = `TCSR.TDV` clear, `push` = `TBUF0`,
   the IRQ gate = `CCR.TBIEN` routed by `INPR.TBINP` to service-request output SR0,
-  line = **NVIC 84**. The gate lives in the shared USIC layer
+  line = the board's (`KICKOS_BOARD_CONSOLE_LINE_SR0`; **NVIC 84** for `xmc4800-relax`'s USIC0
+  CH0). The gate lives in the shared USIC layer
   (`usic.cc`: `tx_irq_route`/`enable`/`disable`); the backend is in `usic_uart.cc`.
 - **sim (fictional TX peripheral)** -- `slot_free`/`push`/`irq_enable`/`irq_disable`
   over a host-emulated TX-empty line delivered by `SIGUSR1` (a shared vector with
@@ -484,8 +503,8 @@ names the section above or below that carries its mechanism.
    node's console").
 4. **A fault record's line waits for room with interrupts open.** Refused by a full ring, it
    writes nothing at the device; its thread drains the ring itself or sleeps until the drain
-   frees the room, then offers the line again. One stall window with no byte leaving the ring
-   drops the line, and so does a wait that would wait on the thread's own task ("A fault record's
+   frees the room, then offers the line again. One stall window, 50 ms with no byte leaving the
+   ring, drops the line, and so does a wait that would wait on the thread's own task ("A fault record's
    line waits for room, bounded").
 5. **A publish hands over every line the ring accepted.** It refuses new chip writers
    (`HANDING_OFF`), flushes and disarms the ring under one `IrqLock`, drains the writers already
@@ -661,7 +680,8 @@ on, the chip path refuses it and the same masked read holds it in the record of 
 printing it instead, opening that record on its first such line. `krecord_end` ends the record.
 
 - **Whole.** A record is held in the disarmed ring's storage, idle from the publish on, and a
-  reader sees it only once `krecord_end` commits it, at most `KDIAG_FAULT_RECORD_MAX` bytes. A line
+  reader sees it only once `krecord_end` commits it, at most `KDIAG_FAULT_RECORD_MAX` bytes (285: room for a banner, a PC line and
+  an ADDR line of 95 bytes each). A line
   the room left cannot take ends the record there, so it never carries a cut line. Records of
   several threads written at once are each held, keyed by the thread, and read in the order they
   were committed. A record begun while the kernel still owned the console, with a publish landing
@@ -747,7 +767,7 @@ endpoint, or `KOS_TASK_DEAD`, and no client runs before the wait ends. The wait 
 (maintainer ruling 2026-11-25, dedicated audit C2): a slow bring-up is never cut short, and a
 driver that neither serves nor ends holds every later start. The only bound on a bring-up is the
 driver's own: a thread past its readiness barrier traps once the latch's budget
-(`KOS_DRV_READY_WAIT`) runs out, which ends the task. A task that ends before it is ready, whose end
+(`KOS_DRV_READY_WAIT`, 1 s) runs out, which ends the task. A task that ends before it is ready, whose end
 gives the kernel its console back, is waited to its death, then counted a failed start and
 reported, a user line the console no longer carries.
 
@@ -816,7 +836,9 @@ the last bulk IN packet on USB CDC, where a transfer ending on a full packet is 
 zero-length one. The wait is bounded inside the driver, so a device that never drains costs that bound and
 never the endpoint. In a two-thread driver only the IRQ thread may touch the device, so the
 service thread drains the ring, then asks the IRQ thread for the device's half through the shared
-block and waits for its answer under the same bound.
+block and waits for its answer under the same bound. That bound is `KOS_CONSOLE_FLUSH_MAX` (2000)
+polls at least `KOS_CONSOLE_FLUSH_SLEEP` (100 us) apart for the ring, and as many again for the
+device's half (`<kickos/sys/console_ring.h>`).
 
 ### `KOS_UART_SET_MODE` and the write policy
 

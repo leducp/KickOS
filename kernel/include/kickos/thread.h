@@ -92,8 +92,8 @@ namespace kickos
 
     // Has this thread been asked to die, and how. Zero == CANCEL_NONE, so the thread_create
     // kmemset leaves a fresh TCB un-cancelled. Test against CANCEL_NONE and never for one kind:
-    // the death point (kernel/syscall/syscall.cc) and the re-block refusal (kernel/irq/irq.cc)
-    // are total over the non-zero values.
+    // the death point (kernel/syscall/syscall.cc) and the re-block refusal (park_cancel_pending,
+    // at each park site) are total over the non-zero values.
     enum CancelKind : uint8_t
     {
         CANCEL_NONE = 0,

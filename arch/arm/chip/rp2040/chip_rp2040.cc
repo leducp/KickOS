@@ -68,6 +68,8 @@ namespace
                       or KICKOS_BOARD_CONSOLE_BASE == mmap::UART1_BASE,
                   "the board's console is not a UART of this chip");
     constexpr uint32_t CONSOLE_RESET = uart_reset(KICKOS_BOARD_CONSOLE_BASE);
+    constexpr kickos::rp2xxx::UartResets UARTS = {mmap::UART0_BASE, mmap::UART1_BASE,
+                                                  reg::resets::UART0, reg::resets::UART1};
 }
 
 extern "C"
@@ -94,6 +96,25 @@ console_tx_backend const* arch_console_tx_backend(int* irq_line)
 {
     *irq_line = KICKOS_BOARD_CONSOLE_LINE_IRQ;
     return &kickos::rp2xxx::console_backend;
+}
+
+// Must stay in this TU: arch_init anchors it here, and anywhere else the arch/common fallback
+// resolves the call first and the link still succeeds.
+//
+// The UART that is not the console. Its RESET_DONE asserts only while clk_peri runs.
+int arch_periph_enable(uintptr_t base)
+{
+    uint32_t const bit = kickos::rp2xxx::grant_reset(UARTS, KICKOS_BOARD_CONSOLE_BASE, base);
+    if (bit == 0u)
+    {
+        return -KOS_EINVAL;
+    }
+    r32(reg::resets::RESET + ATOMIC_CLR) = bit;
+    if (not kickos::rp2xxx::wait_mask(reg::resets::RESET_DONE, bit))
+    {
+        return -KOS_EIO;
+    }
+    return 0;
 }
 
 void arch_diag_led_init(void)

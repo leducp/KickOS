@@ -12,7 +12,7 @@ Asking whether KickOS fits a part you have? Start at *Minimum configuration* dir
 
 | tier | flash | SRAM | what it buys |
 |---|---|---|---|
-| **minimum** | 128 KiB | 32 KiB | boots, schedules, IPC, MPU isolation where the chip has one, **4 threads**, `thread_local`, fleet-default cap tables, self-test as **one** image |
+| **minimum** | 128 KiB | 32 KiB | boots, schedules, IPC, MPU isolation where the chip has one, **4 threads**, `thread_local`, fleet-default cap tables, self-test split into several images |
 
 **Do not read a tier as an SRAM number.** The constraint is the arena left after `.bss`, and that
 moves with the thread slot count x `KICKOS_KERNEL_STACK_SIZE` and the cap table, neither of which
@@ -36,9 +36,9 @@ but the thread count:
 - an 8-slot root table and `KICKOS_MAX_SPAWN_GRANTS=7`, so root's table and every child's
   are one 8-slot chunk: 896 bytes of `.bss`.
 
-At 128 KiB of flash the self-test fits as one image: a solo self-test image on `microbit`
-measures text 99,740 + data 420 (measured 2026-08-23), so it wants about 98 KiB. `microbit`
-itself still builds several, which is a residual of its 16 KiB past and not a requirement.
+At 128 KiB of flash the self-test runs split into several images, as on `microbit`, whose six
+images measure 90-114 KiB of flash each (measured 2026-11-27, `docs/reference/porting.md`'s
+*Minimum hardware requirement*).
 
 ## This file is the status of record -- code must not restate it
 
@@ -82,7 +82,7 @@ code wins, then this file.
 | `qemu-riscv64-sv48` | the SAME board and image, `KICKOS_CONFIG_VARIANT=sv48` | -- | as above | `ctest --preset qemu-riscv64-sv48` | (!) **emulated only, and gated in CI**: witnessed 2026-08-29 at 52 of 52, same QEMU, the same set as the base posture. **Sv48 paging: one more table level and one more boot table page**, out of one source tree with no edit between the two postures. See *Per-board caveats* below |
 | `qemu-x86_64` | QEMU q35 (ICH9) / x86_64 | -- | COM1, a 16550 at I/O port `0x3f8`, 115200 | `ctest --preset qemu-x86_64` | (!) **emulated only, and gated in CI**: witnessed 2026-08-28 under `qemu-system-x86_64` 11.0.3 on TCG with OVMF (EDK II) firmware, the image booted as a PE32+ UEFI application off an EFI system partition built per run. There is no x86 silicon on this bench, so there is no hardware run; the chip translates, and the kernel half carries no U/S bit, so ring 3 cannot reach kernel memory; SMEP and SMAP, which the floor requires, keep the kernel out of user pages (`qemu_x86_64_uaccess`). See *Per-board caveats* below |
 | `esp32c6-wroom` | ESP32-C6-WROOM-1 / RV32IMAC | GP8 (WS2812B, LED2) | UART0, GP16/GP17, 115200 -> CH343P VCOM (`/dev/ttyACM0`) | esptool | [x] **the selftest is FOUR images on the enforcing variants (FIVE on the bench one)** (see *The selftest ships as SEVERAL images on three boards*), full selftest + PMP NAPOT enforcement + `mpu_fault` trap + diag-LED + bench; the `c6blink` granted-GPIO window is the canonical per-thread PMP proof. **The core runs at 40 MHz**, the reset selection (XTAL / 1) the ROM leaves: KickOS sets no clock tree, `MTIME` counts `CPU_CLK`, and `Reset_Handler` reads that rate off PCR before the constructors, so a boot that keeps the PLL converts at its rate instead, and a rate that is not 160 MHz >> n stops the boot with a printed refusal that only a reset leaves; `wallclock` holds a kernel sleep against the capture host's arrival stamps. **Second board with an UNPRIVILEGED root, and the first on RISC-V PMP** (2026-07-28) -- see *Unprivileged root* below. **Multiple physical units exist, and the 2026-07-28 pass was luck-dependent**: `esp32c6.ld` linked `.data` with an LMA outside every loaded segment, so `Reset_Handler` copied uninitialised SRAM over correctly-placed `.data`. Whether that corrupted anything load-bearing varied by die and power-on history. Fixed 2026-07-30 and pinned by an `ASSERT` (`_sidata == _sdata` in the shared RV32 body `arch/riscv/common/rv32imac.ld.h`, which `esp32c6.ld` enables with `KICKOS_RV32_LOADS_AT_VMA`), and the post-fix re-witness closes the owed `c6blink` mux-write arm -- see *M4.5.6* below |
-| `esp32-wroom` | ESP32 / Xtensa LX6 @240 MHz | GP2 (D2, active-high) | UART0, GP1/GP3, 115200 -> CH340 (`/dev/ttyUSB1`) | esptool | [x] 8/8 apps incl fault dump + bench |
+| `esp32-wroom` | ESP32 / Xtensa LX6 @240 MHz | GP2 (D2, active-high) | UART0, GP1/GP3, 115200 -> CH340 (`/dev/ttyUSB1`) | esptool | [x] 8/8 apps incl fault dump + bench. **Runs flat: every task can reach every other task's memory and the kernel's** -- see *Per-board caveats* below |
 | `rx72m` | RX72M / RXv3 @240 MHz | -- (LED6, P80, is `rxdrv`'s) | SCI6 ASC, PB1/PB0, 115200 -> FT232 (`/dev/ttyUSB0`); ring | `rfp-cli` (Renesas Flash Programmer) | [x] full selftest + stress + `RX EXCEPTION` dump (2026-07-09); RX-MPU enforcement selftest + `mpu_fault` cross-domain trap + `rxdrv` granted peripheral window (2026-07-17); DPFPU switch + bench. **Fourth board with an UNPRIVILEGED root, and the only one on the RX MPU** (2026-07-28) -- see *Unprivileged root* below. Re-witnessed 2026-07-30 at a clean `270b6fa`, closing the owed stage-4 `rxdrv` mux-write arm and the M4.5.5 granular-shaping debt in one visit -- see *M4.5.6* below. **No CI gate** -- see *CI coverage* below |
 | `xmc4800-relax` | XMC4800 / M4F | P5.9 (LED1) | USIC0 ASC, P1.5/P1.4, 115200 -> VCOM; + RTT | onboard J-Link | [x] full selftest + stress + fault dump (2026-07-09, 144 MHz); PMSAv7 enforcement selftest + `mpu_fault` cross-domain trap + the granted-USIC window (2026-07-17) -- the canonical per-thread PMSA proof, held by `pvprobe` (the granted window, and the kill for an ungranted read) and `xmcssc` (the SSC transfer); console handover to a userspace driver, panic-path reclaim and clock retune all silicon-passed. **First board with an UNPRIVILEGED root** (2026-07-27) -- see *Unprivileged root* below |
 | `f411disco` | STM32F411 / M4F | PD12 (LD4 grn) | USART2, PA2/PA3, 115200 (ext adapter) | onboard ST-Link (`st-flash`) | [x] full selftest + all apps + fault dump + bench + LED; **PMSAv7 enforcement silicon-witnessed 2026-07-29** -- enforcement selftest 62/62 + `mpu_fault` cross-domain MemManage denial, closing the `stm32f411` MPU HW debt for the chip. **Fifth board with an UNPRIVILEGED root, and the second on PMSAv7** (2026-07-29) -- see *Unprivileged root* below |
@@ -143,7 +143,10 @@ and gates on CDC host-drain, so app/boot output is dropped; UART0 does not.
   **SYSMPU** -- is the M2 enforcement backend, and it signed off there. The diagnostic LED is
   the onboard RGB **red, PTB22, active-low** (`arch_diag_led_init`/`_set` in
   `arch/arm/chip/mk64f/chip_mk64f.cc`, the pin from the board file); `arch_pinmux_set` refuses
-  the console pins PTB16/PTB17, and PTB22 is a task's to mux.
+  the console pins PTB16/PTB17, and PTB22 is a task's to mux. A mux is the raw PCR word, and a
+  task may set its lock bit on a pin it holds, except on PTB22, the pin the panic blink takes
+  back, where a lock is refused `-KOS_EINVAL` (see *The diagnostic LED works like the console*
+  below).
 - **`teensy41`** -- the fleet's only **Cortex-M7**, and the M7 is the one core here that
   speculates. Under enforcement a dropped (non-pow2) whole-arena grant leaves a privileged
   thread on the PRIVDEFENA background, which types the whole 1 GiB FlexSPI/SEMC aperture as
@@ -207,10 +210,14 @@ and gates on CDC host-drain, so app/boot output is dropped; UART0 does not.
     `0x30860000` (RM rev 3 section 2.5), which is the one the machine backs with its first
     chardev; the other three are decoded and connected to nothing, so a console pointed at one of
     them is silent rather than faulting. Which UART carries the EVK's debug header is a schematic
-    fact the RM does not carry. The console's CCM gate is opened, and no baud rate is programmed:
-    the divider runs off a clock root this port leaves as reset or a boot stage set it, and the
-    machine ignores it entirely, so no arm here can witness a wrong one. `UCR1.UARTEN` and `UCR2.TXEN` ARE written, correctly for silicon and unwitnessably
-    here, the model emitting on the `UTXD` write whatever those hold.
+    fact the RM does not carry. The kernel muxes the console's pads and their RX input select
+    from the board file, puts the UART's clock root on 24M_REF_CLK undivided, opens its CCM gate,
+    sets 8N1 at 115200 off that root, and enables the transmitter and receiver. A granted UART
+    gets the same root, gate and baud from `kos_periph_enable`, and its pads from
+    `kos_pinmux_set`. The machine models none of this: its CCM reads the root back off, so the
+    kernel leaves the baud registers alone there, and it emits on the `UTXD` write whatever the
+    control registers hold. So no run here witnesses the clock, the baud, the pads or the enable
+    bits; they are written for silicon.
   - **ITS GIC IS THE DIE'S, WHICH IS THE WHOLE REASON THIS PART EARNS A PORT.** A GIC-500, so
     the GICv3 posture is mandatory rather than a variant and there is no `gic-version` option to
     pass; `chip_imx8mp.cc` refuses any other version at compile time, and the Kconfig choice
@@ -400,6 +407,9 @@ and gates on CDC host-drain, so app/boot output is dropped; UART0 does not.
     holds it then. q35 keeps the no-op `arch_console_reclaim`, so nothing restores the device
     first: a holder that reprogrammed the divisor, the line control or the FIFO garbles those
     lines, and the exit line's status recovery above then refuses the run.
+    The board file may name any of the four COM ports as the console. No device interrupt reaches
+    a claim on this chip: the kernel drives no I/O APIC, so a task granted a COM port drives it
+    polled.
   - **The chip translates, and the kernel half is supervisor-only.** `q35` selects
     `HAS_ASPACE`, so each task runs in an address space of its own
     (`../../arch/x86/x86_64/aspace_x86_64.cc`). The boot adopts the firmware's identity map as the
@@ -432,6 +442,12 @@ and gates on CDC host-drain, so app/boot output is dropped; UART0 does not.
     shows a fault is the guard's: ring 0 faults on a present user page only under SMAP for a data
     access and only under SMEP for a fetch. Not witnessed: a real NMI or machine check taken at
     ring 3, which no gate can raise; their route to the panic is the unit `fault_frame`.
+- **`esp32-wroom` isolates nothing.** The chip has no memory protection KickOS drives and the LX6
+  has no privilege ring: kernel and threads run at one level (`PS.UM` is 1 for both,
+  `arch/xtensa/lx6/arch_xtensa.cc`). Any task can read and write every other task's memory and the
+  kernel's, reach any device, and rewrite the vector base. A grant, a capability and a kill on a
+  stray access hold here only against a task that goes through the system calls. See
+  *`esp32-wroom`: the kernel's code in SRAM0* below for why the chip's PID controller is not used.
 - **`pizero2350`** -- Cortex-M33, but it reuses the **armv7m** arch backend verbatim (armv8-M is
   a superset for the switch/NVIC/SVC/PendSV path); only the MPU differs, and PMSAv8 has its own
   backend (`base+limit` RBAR/RLAR + MAIR, compile-gated so the v7-M/v6-M fleet is byte-identical).
@@ -468,16 +484,22 @@ and gates on CDC host-drain, so app/boot output is dropped; UART0 does not.
 - **RTT backend** -- generic and wired on the XMC (`KICKOS_CONSOLE=both`); the
   UART VCOM path is the one confirmed on hardware.
 - **The diagnostic LED works like the console** (ruled 2026-11-25): its pin is an ordinary GPIO
-  that a task may be granted and mux, and the kernel's only use is the terminal blink in
+  that a task may mux, and drive where the chip file lets a task hold the pin's port (not on
+  `stm32f411`, `sam3x8e`, `rp2040` or `rp2350`, whose ports are the kernel's). The kernel's only
+  use is the terminal blink in
   `kfault_terminate`. There `arch_diag_led_init` takes the pin back from whatever state a task
   left it in, re-asserting its clock gate, mux and direction and writing no other pin's bits, and
   `arch_diag_led_set` drives it. No user call reaches the LED. Where the board file gives the
   LED `kind: addressable` (`esp32c6-wroom`'s WS2812B), the chip drives it through RMT channel 0,
   and the RMT too is a device a task may be granted: the kernel resets the block and takes that
   channel only at the terminal panic, and on a C6 board whose LED is a plain pin, or that has
-  none, it never touches the RMT (ruled 2026-11-25). A board whose file marks no LED
+  none, it never touches the RMT (ruled 2026-11-25). On the `amp2` partition only node 0's kernel
+  drives the LED; node 1 links the fallback. A board whose file marks no LED
   `diagnostic: true` (`qemu`, `microbit`, `pizero2350`, `rx72m`) links the no-op fallback
-  (`arch/seam_defaults.cmake`).
+  (`arch/seam_defaults.cmake`). What the takeback does not cover:
+  - The kernel takes back the pin, not its port. Before the blink it halts its other cores, and
+    waits at most 5 s for them before it blinks anyway. Another AMP node is not halted, so a task
+    there that holds the LED's port can drive the pin during the blink.
 
 ## Per-board hardware facts a porter cannot derive
 
@@ -502,7 +524,12 @@ kernel's. RP2040's watchdog block is one: its TICK generator clocks TIMER, the k
 timebase, so a window over it would be a window over the kernel's clock. Every other declared
 watchdog is a device a task may be granted, the i.MX 8M Plus WDOG1 included: the A53 kernel
 still resets through its software reset, by its own mapping of the device space, which no grant
-changes (maintainer, 2026-11-25).
+changes (maintainer, 2026-11-25). A task granted a watchdog can reset the part whenever it
+chooses: a task granted WDOG1 can reset the whole i.MX 8M Plus. Each i.MX 8M Plus WDOG also has a
+power-down counter that asserts `WDOG_B` 16 s after any reset. The kernel disables it on WDOG1 and
+WDOG3 at boot and never touches WDOG2, the TrustZone watchdog. A granted WDOG's counter is
+disabled when its holder calls `kos_periph_enable` on it, and the holder programs `WCR` as before.
+Under secure firmware, that enable of WDOG2 may fault the holder.
 
 ### `pizero2350` (RP2350) -- the boot block and the recomputed bases
 
@@ -651,8 +678,8 @@ and nothing in KickOS writes it.**
 **DCD is NULL** deliberately: the ROM register
 defaults suffice with no SDRAM/SEMC, and RM Table 9-37 makes it optional.
 
-**Console = LPUART6 = Teensy "Serial1" (pins 0/1)**, and every step of the wiring is a distinct
-register block:
+**Console = LPUART6 = Teensy "Serial1" (pins 0/1)**, as the board file names it, and every step
+of the wiring is a distinct register block:
 
 | Step | Register | Address | Value |
 |---|---|---|---|
@@ -663,9 +690,10 @@ register block:
 | controller | LPUART6 (RM Table 3-3) | `0x4019_8000` | GLOBAL/BAUD/STAT/CTRL/DATA at `+0x08`/`0x10`/`0x14`/`0x18`/`0x1C` |
 
 LPUART6 is IRQ **25** (RM Table 4-2, combined TX/RX), buffered TX over the shared `console_tx`
-ring with a synchronous fallback for the panic path -- the same seam as `mk64f`. Baud assumes the
-reset UART clock root (`pll3_80m/1` = 80 MHz, RM chapter 14) with `OSR = 15` and
-`SBR = root / (baud * 16)`; it tracks the real root once the CCM bring-up lands.
+ring with a synchronous fallback for the panic path -- the same seam as `mk64f`. KickOS leaves
+the boot ROM's clock tree in place, and its UART clock root is 20 MHz (`pll3_80m` divided by 4,
+RM Table 9-7 and 14.7.9). With `OSR = 15`, `SBR` rounds 20 MHz / (115200 x 16) to the nearest
+whole number, 11, so the line runs at 113,636 baud, 1.36% slow, inside a receiver's tolerance.
 `arch_pinmux_set` refuses `GPIO1.IO02`/`IO03` so a pinmux request cannot steal the console pads.
 
 Why writable state lives in **OCRAM2** (`0x2020_0000`, 512 KiB) and not DTCM: ITCM and DTCM are
@@ -2576,7 +2604,9 @@ pad=1/1` reads the pad register back against the drive on all ten cycles, and th
 
 **The `periph_enable` split is the two-arm possession probe, and the two codes mean different
 things.** Root answers `-1` (`-KOS_EPERM`): it holds no window, so possession refuses it. The holder
-answers `-38` (`-KOS_ENOSYS`): possession PASSED and the call reached a seam that has no RX backend.
+answered `-38` (`-KOS_ENOSYS`) in this capture: possession PASSED and the call reached a seam that
+had no RX backend then. RX72M now has one, which tables RIIC0 to RIIC2 and the SCI channels but
+the console, so the holder of the port block gets `-22` (`-KOS_EINVAL`), and `rxdrv` expects that.
 A single arm could not separate those, which is the point of running both.
 
 **`esp32c6-wroom` -- a real linker bug, and a recorded witness that had passed by LUCK.**
@@ -2640,7 +2670,9 @@ MPU FAULT: task 'c6blink' attempted write at 0x6009157c -- reported
 ```
 
 Same two-arm possession split as `rxdrv` (`-1` from root, `-38` from the holder), the pad tracked on
-all ten cycles through a 64-byte PMP window, and the ungranted out-select trapped. `selftest`
+all ten cycles through a 64-byte PMP window, and the ungranted out-select trapped. The C6 backend
+now tables the RMT and the UARTs but the console, so the holder of the GPIO bank gets `-22`
+(`-KOS_EINVAL`), and `c6blink` expects that. `selftest`
 post-fix: `1..67`, every case `ok`, `# skipped: 0`, `# all tests passed`, and
 
 ```

@@ -221,8 +221,9 @@ The syscall surface follows from the same paradigm and stays minimal. `read`, `o
 and `socket` are userspace stubs that send IPC to servers, never kernel calls. The
 one sanctioned exception is the debug console write, `kos_kconsole_write`, which lets
 a panic, a fault report or early boot print before any driver exists. The f411
-example uses both paths: its `printf` goes to the UART driver task when one serves
-standard output, and falls back to the kernel console when none does.
+example's default composition publishes no console driver, so its `printf` goes through
+the kernel console. A composition that names a UART driver task as standard output sends
+the same `printf` to that driver instead.
 
 **Where it is developed.** [Chapter 0.4](monolithic-vs-microkernel.md) compares the structures and says what KickOS
 takes from seL4; Chapter 3.9, *[The syscall path](the-syscall-path-trap-dispatch-return.md)*,

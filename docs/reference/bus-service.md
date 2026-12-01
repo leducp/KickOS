@@ -20,8 +20,11 @@ MMIO grant and `kos_reply`s the result. There are TWO status channels, and they 
 distinct:
 
 - **`kos_call`'s return** -- the kernel-level outcome (delivery, `ECONNREFUSED`,
-  `EPIPE`, `ENOMEM`, ...),
-  per `ipc-call-reply.md`.
+  `EPIPE`, `EMFILE`, ...),
+  per `ipc-call-reply.md`. The class proxy calls with `KOS_NEVER`, so it waits for as long
+  as a receiver can still come, a restartable driver included, and is refused
+  `-KOS_ECONNREFUSED` once none can. A driver that dies holding the request answers
+  `-KOS_EPIPE`, and the client cannot tell whether the transfer clocked.
 - **`kos_bus_rsp.status`** -- the SERVICE-level outcome (the driver's own result), only
   meaningful once `kos_call` returned `>= 0`.
 
@@ -75,8 +78,9 @@ Enums (`bus.h`): `KOS_BUS_SEG_MAX = 8`; `KOS_BUS_DEV_MAX = 4`;
 
 A request is `kos_bus_req` (12 B) + `nseg * kos_bus_seg` (4 B each) + the inline payload
 bytes, all in one message capped by `KOS_EP_MSG_MAX` (256). Worst-case framing is
-12 + 8*4 = 44 B, leaving ~212 B of inline data. A typical 2-segment SPI command carries
-~236 B. This covers every first consumer (LAN9252 CSR ops are <= 7 B; sensor/EEPROM
+12 + 8*4 = 44 B, leaving 212 B of inline data. The SPI service and the class both cap a
+transfer at that 212 B (`KOS_SPI_XFER_MAX`) whatever its segment count, and refuse a longer one
+with `-KOS_EINVAL`. This covers every first consumer (LAN9252 CSR ops are <= 7 B; sensor/EEPROM
 traffic is tens of bytes).
 
 The inline path is selected by **`region_cap == -1`**. The region path (a granted shared
@@ -161,9 +165,11 @@ refuse the probe unless it reads this.
 >
 > **A controller that stops moving bytes is `-KOS_EIO` too**, for the same reason: the client
 > named no deadline, so `KOS_ETIMEDOUT` would name one it never set. The K64F DSPI engine ends a
-> transfer once `KICKOS_POLL_SPIN_MAX` polls plus one frame's bus clocks, its CTAR delays
-> included, have moved no byte, with the module halted, both FIFOs flushed and the chip select
-> released, and the next transfer starts the module again.
+> transfer once `KICKOS_POLL_SPIN_MAX` (1,000,000) polls plus one frame's bus clocks, its CTAR
+> delays included, have moved no byte, with the module halted, both FIFOs flushed and the chip
+> select released, and the next transfer starts the module again. The XMC USIC engine waits for
+> each word's receive event at most one worst-case frame at the device's achieved rate plus
+> 10 ms; past that it stops the channel, puts the chip select idle and answers `-KOS_EIO`.
 
 ## Chip-select policy (SPI, driver-internal)
 
@@ -290,7 +296,10 @@ whose right it does not carry, routes
 request in the loop's one buffer, ALWAYS answering a length (the invariant above: an arm
 answering zero would leak the reply capability). The LOOP completes the call, on the
 `KOS_SYS_REPLY_RECV` that takes the next request, and returns when its receive fails
-(`n < 0`) so the driver thread can exit and let root respawn. **The wire is
+(`n < 0`) so the driver thread can exit and let root respawn. `-KOS_EFAULT`, a copy a client's
+buffer refused, is the exception: the loop goes on to the next call. The loop serves
+one call at a time, so a call waits behind every call queued ahead of it, each bounded only by
+its own transfer. **The wire is
 unchanged**: the same `kos_bus_rsp` and the same payload, composed in a different buffer. It owns the slot store (`kickos::spi::SlotTable`, a `serve_loop`
 local, so per-slot state costs driver STACK and no `.bss`) and nothing else.
 

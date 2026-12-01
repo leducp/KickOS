@@ -197,6 +197,20 @@ if grep -q '^esp32c6-wroom amp2-n1 ' "$F/flashed"; then
     bad "a partition's node 1 preset was flashed as an image of its own"
 fi
 
+# A failure is summed up by the judge's first FAIL: line, though it quotes a byte no UTF-8 decoder
+# takes, as a row a reset cut does.
+{
+    printf '[hello] FAIL an app line ahead of the verdict\n'
+    printf 'FAIL: same-image: boot 2 is another image: [   build   2026-11-27\376ESP-ROM]\n'
+} > "$F/hello.fail"
+(LC_ALL=C.UTF-8 && export LC_ALL && fleet "$C6_BUS" esp32c6-wroom)
+got=$?
+rm -f "$F/hello.fail"
+[ "$got" -eq 1 ] || bad "a pass whose judge refused hello exits $got, not 1"
+grep -qa '^esp32c6-wroom/hello  *FAILED rc=1: FAIL: same-image: boot 2 is another image' \
+    "$TMP/fleet.out" || bad "a refused hello is not summed up by its judge's FAIL: line: \
+$(grep -a 'FAILED' "$TMP/fleet.out")"
+
 # A node 0 build shipping a selftest assembles its selftest partition, captured as a selftest.
 cp "$F/esp32c6-wroom-amp2-n0.images" "$F/amp.images"
 printf 'selftest|kernel|tests/integration/check_tap_stream.sh||-\n' >> "$F/esp32c6-wroom-amp2-n0.images"

@@ -189,7 +189,9 @@ the capture runs against the image's row of `<build>/kickos-selftest-manifest.tx
 an image's `kickos_app_judge` names, run with the row's `;`-separated args. `JUDGE_ARGS`, which
 goes with a caller's own `JUDGE`, is split at `;` the same way, so `a b` is one argument. The
 window is the capture time in seconds that an image's `kickos_app_judge` sets with `WINDOW`, or
-`-`. `bench.sh` takes it as `CAP_SECS` when its caller set none.
+`-`. `bench.sh` takes it as `CAP_SECS` when its caller set none. With neither, the capture route's
+own window holds: 40 s on the Espressif boards, 30 s on `teensy41` and `rx72m`, 25 s on the
+others (`bench-capture.sh`). Output after the window is not in the log.
 
 A capture judge reads what an image printed and nothing else. Where its verdict also has a clause
 a capture does not carry, an exit status or the system ending, or one resting on a bench fitting the
@@ -343,6 +345,9 @@ refused, and the run ends in one boot. The figures themselves are read, not judg
 
     APP=userbench JUDGE=tests/integration/check_userbench.sh tools/bench/bench.sh <board>
 
+Its row sets a 90 s capture window on every board, so a capture needs no `CAP_SECS`. A run that
+outlasts it is cut, and the judge refuses it as `the bench did not finish`.
+
 The `bench: posture:` line states what the board owes: kernel cores, the clock (`fine` prints
 p50/p99/max per sample, `average` a mean), the dirty-vector row, address spaces, flash text, and
 main's thread budget.
@@ -411,7 +416,8 @@ are in-kernel era figures and do not compare with `userbench` rows.
   ONE CASE REACHES NO VERDICT: a USB CDC console drops what its ring could not hold before the
   host opened it, and a selftest capture on that route that lost its plan line says so and is
   reconciled by hand. The selftest waits up to 10 s after its plan line for its console to
-  drain before it runs its first arm (`tests/tap/tap.cc`).
+  drain before it runs its first arm (`tests/tap/tap.cc`). Past that it prints `console: nothing
+  read the plan within 10 s, so lines may be missing` and runs on.
 - a SPLIT board restarts TAP numbering at 1 in each image, so a lone first plan line is a
   FRACTION of a run and not a short one, and whatever reports the pass must say which image a
   figure came from. How many images a board ships as is a property of ITS configure, published

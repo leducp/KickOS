@@ -119,4 +119,31 @@ namespace
         sci::BaudSetting bs = {};
         EXPECT_FALSE(sci::baud_select(ct::pclkb_hz(), 115200u, &bs));
     }
+
+    void stop_bit_stays_set(uintptr_t address)
+    {
+        if (address == cgc::MSTPCRB)
+        {
+            rf::seed(cgc::MSTPCRB, rf::value(cgc::MSTPCRB) | cgc::MSTPB_RIIC0);
+        }
+    }
+
+    TEST(ClockBringupRx72m, module_start_clears_only_its_bit_and_relocks)
+    {
+        rf::reset();
+        rf::seed(cgc::MSTPCRB, 0xFFFFFFFFu);
+        EXPECT_TRUE(ct::module_start(cgc::MSTPCRB, cgc::MSTPB_RIIC0));
+        EXPECT_EQ(rf::value(cgc::MSTPCRB), ~cgc::MSTPB_RIIC0);
+        EXPECT_EQ(rf::value(cgc::PRCR), cgc::PRCR_LOCK);
+    }
+
+    TEST(ClockBringupRx72m, module_start_refuses_a_stop_bit_that_reads_back_set)
+    {
+        rf::reset();
+        rf::on_access(stop_bit_stays_set);
+        rf::seed(cgc::MSTPCRB, 0xFFFFFFFFu);
+        EXPECT_FALSE(ct::module_start(cgc::MSTPCRB, cgc::MSTPB_RIIC0));
+        EXPECT_EQ(rf::value(cgc::PRCR), cgc::PRCR_LOCK);
+        rf::on_access(nullptr);
+    }
 }

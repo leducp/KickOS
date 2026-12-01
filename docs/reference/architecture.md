@@ -65,12 +65,13 @@ runtime name server.
 **MPU-first, but not MPU-only, and the MMU half is no longer aspirational.** Most of the fleet
 isolates on an MPU (PMSA, no address translation), and the **Domain / address-space seam is kept
 backend-agnostic** so that a **VMSA (page-table / MMU)** backend slots in behind the same
-abstraction. **Two such backends now ship**: `armv8a` on `virt_arm64` (VMSAv8, EL0/EL1, a fixed
-granule and level count) and `rv64imac` on `virt_rv64` (Sv39 or Sv48, selected per config variant).
-A chip declares which family it is by its chip file's protection unit, a region unit or `mmu`,
-never both, and the configure holds Kconfig's selection to it. What has NOT been built is a translating backend on real application-class silicon:
-both translating boards are emulated, so the discipline the seam was designed for is proven under
-QEMU and not on a part. The design claim the seam makes is unchanged and now measured rather than
+abstraction. **Three such backends ship**: `armv8a` on `virt_arm64` and `imx8mp` (VMSAv8,
+EL0/EL1, a fixed granule and level count), `rv64imac` on `virt_rv64` (Sv39 or Sv48, selected per
+config variant) and `x86_64` on `q35`. A chip declares which family it is by its chip file's
+protection unit, a region unit or `mmu`, never both, and the configure holds Kconfig's selection
+to it. What has NOT been witnessed is a translating backend on real application-class silicon:
+every translating board (`qemu-arm64`, `imx8mp-evk`, `qemu-riscv64`, `qemu-x86_64`) runs under
+QEMU, so the discipline the seam was designed for is proven under QEMU and not on a part. The design claim the seam makes is unchanged and now measured rather than
 promised -- keep MPU/PMSA and VMSA specifics in the **arch/chip layer**, never leaked into the core
 or the syscall ABI (the same arch-neutrality the non-ARM **RX72M** target exists to prove). "One
 address-space abstraction, MPU *or* MMU behind it" is the shape the tree has; see
@@ -92,8 +93,10 @@ because "we are seL4-like" otherwise reads as a promise that these are coming.
 
 - **No untyped memory and no `Retype`.** The kernel owns the arena and bump-allocates it, by
   design. It keeps one free range, the largest alignment run-up a block skipped, for a later
-  block that fits it, and frees no block (`arch/common/ram_arena.h`). Accountability for who may obtain memory comes from Rule 7 grant admission plus the two
-  ways a region reaches a thread -- a spawn grant, and self-grant -- both gated on `AUTH_MEMORY`.
+  block that fits it, and frees no block (`arch/common/ram_arena.h`). Accountability for who may
+  obtain memory comes from Rule 7 grant admission plus the ways memory reaches a thread -- a spawn
+  or task grant, a self-grant, `kos_ram_alloc`, and on a translating board a frame run's create
+  and map -- each gated on `AUTH_MEMORY`.
   Untyped/Retype answers "which memory may this task obtain and from whose budget", and a
   single-owner static arena answers it already, without a derivation object per allocation.
 - **No CNodes and no hierarchical CSpace.** A capability handle is one flat unsigned 32-bit word
@@ -101,23 +104,24 @@ because "we are seL4-like" otherwise reads as a promise that these are coming.
   (`kernel/include/kickos/cap.h`). Both widths are FIXED fleet-wide and neither is derived from
   a table width, so the same logical capability prints the same value on every board. The
   word is spendable in full because the handle no longer travels in an errno-carrying return: a
-  minting syscall returns a status and writes the handle to an out-parameter. One index value is
-  reserved -- the all-ones index is never a slot, which caps a table at `2^16 - 1` entries and is
-  what makes `KOS_CAP_AUTHORITY` and `KOS_CAP_NONE` unmintable. **No board states a width at all**:
-  the composition states each declaration's `caps: { width, slots }`, and root, which is the init, gets a
-  table as wide as the composer computes it holds. Every
-  spawned thread gets its task's width unless its spawn asks another, within its task's slots.
-  The fleet's root widths are the boards' supplies: 16 by default, 7 on `bluepill-c8` and
-  `f302nucleo`, 32 on the x86_64 and arm64 bench presets that state it. Widening a table does not
-  renumber anything.
+  minting syscall returns a status and writes the handle to an out-parameter. The all-ones index
+  is never a slot, which is what makes `KOS_CAP_AUTHORITY` and `KOS_CAP_NONE` unmintable. A table
+  is at most `KICKOS_CAP_WIDTH_MAX` (248) slots wide, whole chunks within the byte the kernel
+  counts a table's IRQ capabilities in (`cmake/cap_geometry.cmake`). **No board states a width at
+  all**: the composition states each declaration's `caps: { width, slots }`, and the composer
+  computes the rest in whole chunks: root, which is the init, gets the reserved indices plus the
+  most it holds at once, and a task that states no width gets the reserved indices plus
+  `KICKOS_MAX_SPAWN_GRANTS`. Every spawned thread gets its task's width unless its spawn asks
+  another, within its task's slots. Widening a table does not renumber anything.
   Hierarchical CSpace exists to address a
   space too large to index directly; at that size the guard/radix machinery would cost more than
   the space it organises. What actually keeps tables small is not the field width but the
   **static** allocation: one slab holds a run per possible thread. A run is NOT one width -- root
   gets the init's width, every spawned thread its task's -- so the
   slab is the sum of every task's capability-slot budget, the init's and the reserve's, in whole
-  chunks of 8 entries of 16 bytes, in `.bss`. Re-derive it from the `KickOS: cap table =` line at configure rather than from this
-  formula.
+  chunks of 8 entries of 16 bytes, in `.bss`. The composer refuses a width past the ceiling or a
+  budget its threads overrun (`supply.cap-width`, `supply.budget`) and emits the slab's size with
+  the other pool sizes, which is the figure to read rather than this formula.
 - **No derivation tree and no recursive revoke.** Refcounted last-close plus cap-generation
   staling already gives the property that matters (a revoked capability stops working, and a stale
   handle cannot be resurrected). A derivation tree buys *transitive* revoke, which needs
@@ -127,27 +131,26 @@ because "we are seL4-like" otherwise reads as a promise that these are coming.
   32-bit generation beside the handle. A DEAD entry's `obj` word carries the run's free-list
   links, so even an empty slot has nothing free. A problem a bigger table makes
   worse rather than better.
-- **No per-instance (per-pin, per-clock, per-line) capabilities.** Roughly **100 muxable pins** on
-  the larger parts, and the cost is not addressing -- the index field would reach them -- it is
+- **No per-instance (per-pin, per-clock, per-line) capabilities.** Take a part with **100 muxable
+  pins**. The cost is not addressing -- the index field would reach them -- it is
   that a run is **statically reserved for every possible thread**, in whole chunks: 100 slots rounds
   to 13 chunks = 104 reserved slots per run. Per-thread width does not rescue this -- the pins would
   be held by a driver thread, and a thread that holds them needs the width -- so at
-  104 slots for each of 18 threads the table is **14,976 bytes** of
-  `.bss`, and still 3,328 bytes for the four threads of a tiny
-  board, against a measured boot arena of 6,560 bytes on `bluepill-c8` -- which those boards would
-  never reach anyway, since their supply is 7 and configure refuses the sum outright. Worse, the
+  104 slots of 16 bytes for each of 18 threads the table is **29,952 bytes** of
+  `.bss`, and still 6,656 bytes for the four threads of a tiny board. Worse, the
   requirement is per *thread*: a bring-up body
   muxing thirty pins needs thirty live slots in its own table, so the cost scales with
   **concurrency** and not with the pin count -- which is what makes it unanswerable at any table
   size. So authority is granted per *class*, the bits `AUTH_MEMORY`, `AUTH_PINMUX`,
-  `AUTH_PSTATE`, `AUTH_IRQ`, `AUTH_SYSTEM`, `AUTH_CONSOLE`, `AUTH_TASKS` and `AUTH_BUS_MASTER`,
-  rather than per instance. The
-  consequence is honest and worth stating: a holder of `AUTH_PINMUX` may mux **any** pin.
+  `AUTH_PSTATE`, `AUTH_IRQ`, `AUTH_SYSTEM`, `AUTH_CONSOLE`, `AUTH_TASKS`, `AUTH_BUS_MASTER`,
+  `AUTH_BOOTLOADER` and `AUTH_REALTIME`, rather than per instance. The
+  consequence is honest and worth stating: a holder of `AUTH_PINMUX` may mux **any** pin but one
+  its board file keeps for the kernel, which is refused `-KOS_EBUSY`.
 
-The common thread is that a run is statically reserved for every possible thread -- the TCB holds only
-the chunk *directory*, and the entries live in one slab carved at boot -- which is what holds the
-fleet's two configured ROOT widths at 7 and 10 slots regardless of what the handle codec
-could address. A spawned thread gets its task's declared width. If that ever changes, two
+The common thread is that a run is statically reserved for every possible thread -- the TCB holds
+only a pointer to its slot's chunk *directory* row, and the entries live in one slab carved at
+boot -- which is what keeps tables at the widths the composer computes, whole chunks of 8,
+regardless of what the handle codec could address. If that ever changes, two
 of the four deserve revisiting -- the CNode and per-instance bullets. The untyped-memory bullet
 never depended on table size at all, and the derivation-tree bullet gets *stronger* as tables
 grow. But the
@@ -155,11 +158,13 @@ static-allocation ethos is not going anywhere, so the honest expectation is that
 
 ## Targets
 
-KickOS runs on a host `sim` (x86-64) plus a fleet spanning five MCU ISAs. Each target earns its
-place by proving a distinct point about the arch/chip seam:
+KickOS runs on a host `sim` (x86-64), a fleet spanning four MCU ISAs (Arm-M, RXv3, Xtensa LX6 and
+RV32), and three translating application-class ISAs (armv8a, rv64imac and x86_64, all under QEMU).
+`boards/` is the list; the targets below are the MCUs, each earning its place by proving a
+distinct point about the arch/chip seam:
 
-- **FRDM-K64F** -- Cortex-M4F, NXP **SYSMPU** (byte-granular bus-master protection, `__MPU_PRESENT=0`
-  -- not the ARM core MPU). It is also the chip that proved a protection unit on a *bus-slave*
+- **FRDM-K64F** -- Cortex-M4F, NXP **SYSMPU** (bus-master protection with a 32-byte granule, not
+  the ARM core MPU). It is also the chip that proved a protection unit on a *bus-slave*
   port cannot gate peripherals at all (see *Memory domains*).
 - **XMC4800** -- Cortex-M4F, ARMv7-M PMSA: the M2 reference pair's ARM half, and the canonical
   per-thread peripheral-isolation proof (a granted MMIO window works, an ungranted poke faults).
@@ -167,11 +172,14 @@ place by proving a distinct point about the arch/chip seam:
 - **RP2350/pizero2350** -- Cortex-M33: ARMv8-M **PMSAv8**, a different descriptor shape
   (`base`+`limit` with MAIR indirection, not pow2 sizes) reached through the same seam.
 - **STM32F411** -- Cortex-M4F, ARMv7-M PMSA core MPU.
-- **i.MX RT1062/Teensy 4.1** -- Cortex-M7: the one **speculating** core in the fleet, which is why
+- **i.MX RT1062/Teensy 4.1** -- Cortex-M7: the one **speculating** MCU core in the fleet, which is why
   a chip may declare thread-invariant *fixed* MPU regions (`kickos_arm_mpu_fixed`) to wrap
   unbacked external apertures as Device before the caches come up.
-- **STM32F103** -- Cortex-M3, *no MPU*: the degraded "privilege-only" build proving the arch
-  layer degrades cleanly.
+- **nRF51/micro:bit** (Cortex-M0, no MPU and no unprivileged mode) and **SAM3X8E/Due** (Cortex-M3,
+  whose MPU no build drives) -- the builds that enforce nothing, proving the arch layer degrades
+  cleanly.
+- **QEMU `mps2` and `an505`** -- emulated Cortex-M3, M4 and M7 (PMSAv7) and Cortex-M33
+  (PMSAv8) parts for CI.
 - **Renesas RX72M** -- RXv3, *non-ARM*, has an MPU: the architecture-honesty check that `arch.h`
   carries no ARM-isms, and a second, independent MPU backend for M2.
 - **ESP32 (Xtensa LX6)** and **ESP32-C6 (RV32IMAC)** -- two more non-ARM ISAs. The C6 has RISC-V
@@ -180,8 +188,10 @@ place by proving a distinct point about the arch/chip seam:
   capabilities (best-effort where absent).
 
 **MPU hardware programming is target-specific (chip or arch), not one shared routine.** The
-switch-in `arch_mpu_apply()` only **stashes** the incoming region set (shared, and not
-overridable); `kickos_arch_mpu_commit()` **programs the hardware** from the context-switch
+switch-in `arch_mpu_apply()` only **stashes** the incoming region set (one shared stash on
+armv6m, armv7m and rv32imac; RXv3 keeps its own, and the sim records the set and opens the arena
+to the kernel until the incoming thread's return to user mode); `kickos_arch_mpu_commit()`
+**programs the hardware** from the context-switch
 epilogue, after the physical swap, and is the per-target definition -- K64F SYSMPU, ARM
 PMSAv7/v6-M (XMC4800, F411, i.MX RT1062, RP2040; the shared fallback TU
 `arch/arm/common/kickos_arch_mpu_commit_default.cc` over the descriptor writer in
@@ -203,9 +213,8 @@ becoming a silent no-op.
 
 - **License: CeCILL-C** (French, GNU LGPL-compatible, file-level copyleft). `LICENSE` + SPDX
   `SPDX-License-Identifier: CECILL-C` headers on every source file.
-- **Inspired, never copy-pasted.** The inspirations carry assorted licenses (NuttX/microC-OS-III/
-  RT-Thread = Apache-2.0, RIOT = LGPL-2.1, ChibiOS = GPL-3/Apache, ThreadX = MIT, RTEMS =
-  BSD-style). We study their designs/algorithms/APIs and write our own code -- no lifting source,
+- **Inspired, never copy-pasted.** The inspirations carry licenses of their own. We study their
+  designs/algorithms/APIs and write our own code -- no lifting source,
   comments, or file structure verbatim. Ideas from a specific project are attributed in a design
   comment/doc, not by copying its implementation.
 - KickCAT (`../KickCAT`) is a separate project; it is *used*, not vendored.
@@ -214,11 +223,15 @@ becoming a silent no-op.
 
 ## Guiding invariants
 
-1. **One porting layer.** All arch-specific behavior sits behind a small `arch::` interface.
-   Adding a target = implementing that interface; kernel/lib/user code is arch-agnostic.
-2. **Scheduling funnels through one function.** `pick_and_seat()` is the *only* place a switch
-   is decided; `sched::reschedule()` and `sched::resched_after_wake()` are its two callers and
-   every trigger goes through one of them. The tick is one optional caller among many.
+1. **One porting layer.** All arch-specific behavior sits behind the `extern "C"` `arch_*` seam
+   in `arch/include/kickos/arch/arch.h`. Adding a target = implementing that interface;
+   kernel/lib/user code is arch-agnostic.
+2. **Scheduling funnels through one policy.** `policy_pick_next()` is the one place the next
+   thread is chosen. `pick_and_seat()`, reached through `sched::reschedule()` and
+   `sched::resched_after_wake()`, books almost every switch; the IPC fastpath books one straight
+   to the server it hands to (`sched::switch_prepare`), wild-stack containment books one after it
+   slays the offender, and boot enters through `sched::start()`. The tick is one optional caller
+   among many.
 3. **Tickless by default.** No mandatory periodic interrupt; a single "next-event" timer is
    armed for the earliest deadline. Pure-FIFO idle arms nothing.
 4. **Identical userspace across arches (on target).** On an MCU, a userspace app links the
@@ -235,8 +248,8 @@ becoming a silent no-op.
    sim end-goal). Kernel **objects** (TCBs, endpoints) live in generational pools inside the instance, and the **runtime core**
    (scheduler/time/syscall pools/sim arch) is aggregated into a `Kernel`/`Instance` struct reached
    via a compile-time-selectable `kernel()` accessor (a static singleton on MCU / for size;
-   thread-local per instance for the multi-slave sim). Full multi-instance in the sim additionally
-   needs per-instance event delivery.
+   thread-local per instance for the multi-slave sim). The multi-instance sim
+   (`KICKOS_MULTI_INSTANCE`) delivers each instance's timer to its own host thread.
 8. **Dependency inversion -- the app consumes the kernel.** The application owns the top-level
    build; KickOS is a prebuilt package (libraries + headers + startup + board linker script +
    flags) consumed as a plain `add_executable` linked against the exported `KickOS::kernel` and
@@ -244,17 +257,20 @@ becoming a silent no-op.
    root thread calls one init seam `kickos_init_entry(argc, argv)` (`<kickos/sys/init.h>`) after
    kernel init. An image linking `KickOS::kernel` takes it from its system target's
    `KickOS::init`, which walks the image's composition and grants each task the authority its
-   `authority:` list declares. App/libstdc++ global ctors run in the root thread BEFORE the
-   seam, and on a translating board again, once, in every other space, whose data starts from
-   the image's pristine copy, ahead of the entry of whichever of its threads runs first
-   (`kickos_task_start`); RETURNING from the seam is a single-shot shutdown with that status --
+   `authority:` list declares. An image's global ctors run once, in whichever of its threads
+   enters it first: the init's in root BEFORE the seam, the app's in the entry thread of the first
+   task the init starts (`kickos_image_start_once`), and on a translating board again, once, in
+   every other space, whose data starts from the image's pristine copy, ahead of the entry of
+   whichever of its threads runs first (`kickos_task_start`); RETURNING from the seam is a
+   single-shot shutdown with that status --
    through the `kos_shutdown` syscall, so it needs `AUTH_SYSTEM` and panics `"root: shutdown
    refused"` if root narrowed that bit away -- and a persistent init never returns
    (parks/loops). A missing init is a build-time error, never a silent fallback.
 9. **Conventions.** `style.md` is the contract: Allman everywhere, 4-space indent, traditional
    include guards, no ternary, spelled logical operators, fixed-width types, and comments only for
    hidden constraints. Shared in shape with the sibling projects `../KickCAT` / `../kickmsg`.
-   There is no formatter; the rules are held by review.
+   There is no formatter; static gates hold the rules `style.md` marks **gated** (the ternary,
+   `while (true)` and include-guard rules among them), and review holds the rest.
 
 ### How KickOS differs from its inspirations
 
@@ -265,7 +281,9 @@ x86 sim. Most (RTEMS, microC/OS, RT-Thread core) are flat-memory. **ThreadX Modu
 Key borrowed ideas, attributed:
 
 - **NuttX** -- `FLAT`/`PROTECTED`/`KERNEL` build-mode taxonomy (KickOS is a **PROTECTED build** on
-  every board: one kernel image, one privilege crossing, and no separately-loaded user binary. The
+  every board with a privilege split: one kernel image, one privilege crossing, and no
+  separately-loaded user binary; `esp32` and `nrf51` have no unprivileged mode, so their builds
+  are flat. The
   region boards are PROTECTED in NuttX's own sense, MPU plus a trap; the translating boards keep the
   same build mode while drawing the boundary in page tables, which is not NuttX's `KERNEL` mode
   because there is still no dynamic loader); the `make export`
@@ -278,28 +296,26 @@ Key borrowed ideas, attributed:
 - **ChibiOS** -- tickless `TIMEDELTA` timer; HAL/driver model; ChibiOS/SB MPU sandboxes.
 - **microC/OS-III** -- RR per-task quantum + yield-quantum; task-local signaling; built-in
   introspection; ISR deferred-post; application hooks.
-- **RTEMS** -- pluggable scheduler-policy interface (FIFO/RR now; EDF/rate-monotonic later);
-  SMP-aware runqueues; newlib.
-- **ThreadX** -- preemption-threshold; Modules -> loadable MPU-isolated user modules.
-- **RT-Thread** -- scalable/config-gated footprint; optional POSIX/CMSIS-RTOS2 compat.
+- **RTEMS** -- pluggable scheduler-policy interface (FIFO/RR built; no EDF or rate-monotonic
+  policy exists); SMP-aware runqueues; newlib.
+- **ThreadX** -- Modules, as the model for MPU-isolated user code. Its preemption-threshold and
+  its loadable modules are not built: KickOS has no dynamic loader.
+- **RT-Thread** -- scalable/config-gated footprint. No POSIX or CMSIS-RTOS2 compatibility layer
+  is built.
 
 ### Toolchain-libc lesson from NuttX (and the cross-libc C++/sim pain it documents)
 
-NuttX ships its **own** libc (`libs/libc/`) whose headers are **deliberately not
-newlib-compatible** -- its own docs warn that mixing them with another libc's headers "is bound to
-cause you problems." NuttX still supports linking the toolchain's own C++ runtime
-(`CONFIG_LIBCXXTOOLCHAIN` + `CONFIG_LIBSUPCXX_TOOLCHAIN`, alongside `CONFIG_LIBCXX`/`CONFIG_UCLIBCXX`),
-but because that runtime was built against the *toolchain's* libc, hosting it over NuttX's own
-libc yields a steady stream of **header/type/namespace ABI mismatches** -- conflicting
-`div_t`/`ldiv_t` between `<cstdlib>` and NuttX's `<stdlib.h>`, `<cmath>` failing because toolchain
-headers `using std::abs;` names NuttX never put in `std`, and having to *add* locale support so
-libstdc++ can sit on top. A secondary tax is the runtime porting layer libsupc++/libgcc assume
-(`_impure_ptr` from `vterminate.o`, unwinder locks).
+NuttX ships its **own** libc, whose headers are not newlib-compatible. A toolchain C++ runtime is
+built against the *toolchain's* libc, so hosting it over a different libc invites a stream of
+**header/type/namespace ABI mismatches**. A secondary tax is the runtime porting layer
+libsupc++/libgcc assume (`_impure_ptr`, unwinder locks).
 
 **KickOS sidesteps the mismatch class by never putting toolchain C++ on our own libc.** The libc
 strategy is layered: an app links `libstdc++`/`libsupc++` over the **libc they were built against**. The
-fleet is on **pinned vendor toolchains that are all newlib** -- Arm GNU Toolchain (ARM),
-RISCStar (RISC-V), GNURX (RX) -- so an app links libstdc++/libsupc++ over their
+fleet is on **the KickOS toolchain** (`tools/kickos-toolchain.sh`), which builds binutils, GCC,
+newlib and libstdc++ together for each family -- `arm-none-eabi`, `aarch64-none-elf`,
+`riscv64-none-elf`, `x86_64-elf`, `rx-elf` and `xtensa-esp32-elf` -- so an app links
+libstdc++/libsupc++ over their
 native **newlib** on every arch, no per-toolchain libc special-casing; our `newlib_stubs.cc`
 fits directly. **Design rule: keep KickOS's own libc newlib-*family*-compatible** so the *sim*
 can ride host `libstdc++` and so freestanding/newlib interop stays clean. What remains on target
@@ -321,17 +337,22 @@ KickOS/
                                     #   sourced boards/Kconfig + arch/Kconfig
   tools/kconfig/genconfig.py       # resolves a board's defconfig into <build>/generated/:
                                     #   .config, include/kickos/board_config.h, kickos_config.cmake
+  platform/<chip>/                 # chip.yaml (protection unit, devices, apertures, owners) and
+                                    #   <board>.yaml (console UART, diagnostic LED, ...): read at
+                                    #   configure into the generated chip tables
+  tools/compose/                   # the composer: checks a composition and emits its table, and
+                                    #   turns the platform files into the chip tables
   cmake/
-    toolchain-{arm-none-eabi,aarch64-none-elf,riscv-none-elf,rx-elf,xtensa-esp32-elf,x86_64-uefi,host}.cmake
+    toolchain-{arm-none-eabi,aarch64-none-elf,riscv-none-elf,rx-elf,xtensa-esp32-elf,x86_64-uefi,host,package-board}.cmake
     toolchain-common.cmake          # what every cross toolchain file spells the same way:
                                     #   descriptor chain, CPU baseline, program search, link rules
     cross_newlib.cmake              # checks the KickOS toolchain's newlib for the
                                     #   board's reentrancy ABI and newlib profile
     kickos.cmake                    # board -> arch/chip resolution + image (.bin/.uf2/.hex) helpers
     cap_geometry.cmake              # the table's structural constants, emitted to C
-    cap_table.cmake                 # the configure-time capability-width sum + supply check
     boot_arena.cmake                # the boot-arena footprint model
     build_stamp.cmake               # the build identity stamped into the image
+    kickos_version.cmake            # the version: KICKOS_VERSION where set, else the git tag
   arch/
     Kconfig                        # arch/chip capability declarations: pure `select`, no knobs,
                                     #   no chip CONSTANT (those live in chip_limits.h)
@@ -342,10 +363,10 @@ KickOS/
                                     #   fixed-region seam (kickos_arm_mpu_fixed)
       armv6m/                       # M0+: PRIMASK crit, ctx-switch asm
       armv7m/                       # M3/M4/M4F/M7/M33: BASEPRI crit, CLZ, ctx-switch asm, cache
-      chip/{mps2,an505,nrf51,mk64f,rp2040,rp2350,imxrt1062,stm32f411,stm32f103,stm32f302,sam3x8e,xmc4800}/
-      chip/stm32f1f3/               # chip-FAMILY unit shared by stm32f103 + stm32f302,
-                                    #   compiled into each of their archives (chip file `family`);
-                                    #   chip/mps2/ is an505's family the same way
+      chip/{mps2,an505,nrf51,mk64f,rp2040,rp2350,imxrt1062,stm32f411,sam3x8e,xmc4800}/
+      chip/rp2xxx/                  # chip-FAMILY unit shared by rp2040 + rp2350, compiled into
+                                    #   each of their archives (chip file `family`); chip/mps2/
+                                    #   is an505's family the same way
     arm64/
       common/                       # shared A53 glue: the GICv2 and GICv3 backends, the
                                     #   architected-timer + semihosting seams (arch_arm64_a53.cc),
@@ -368,8 +389,9 @@ KickOS/
                                     #   and .fini_array discarded), and program.ld links a
                                     #   program at the fixed user base
   kernel/
-    include/kickos/                 # public kernel + syscall-number headers
-    sched/  thread/  task/  sync/  time/  irq/  syscall/  init/  ktrace/  bench/  domain/  grant/
+    include/kickos/                 # kernel headers (the syscall numbers are user/include/kickos/sys/abi.h's)
+    sched/  thread/  task/  sync/  time/  irq/  syscall/  init/  ktrace/  domain/  grant/
+    amp/  klib/  mem/  notify/
   lib/
     libc/                           # freestanding: mem/str (string.cc) + a small vsnprintf (fmt.cc)
                                     #   the kickos_string object carries string.cc, and on
@@ -381,12 +403,14 @@ KickOS/
     include/kickos/sys/             # errno.h (KOS_E* taxonomy), cap_index.h (the well-known cap
                                     #   indices; renumberable downward only), init.h (the init
                                     #   seam)
-    init/                           # the composed init (compose/) + root's authority lowering
+    init/compose/                   # the composed init, which walks the composition's table and
+                                    #   lowers root's priority (root keeps its full authority)
+    service/                        # stock services: amprelay
     cxx/                            # verbose-terminate handler
     driver/<chip>/<driver>/         # the driver LIBS, per chip: esp32/lx6uart, esp32c6/c6uart,
                                     #   imxrt1062/rt1062usb, mk64f/{k64dspi,k64uartirq},
-                                    #   rp2xxx/rpusb, rx72m/rxsci, stm32f411/f4uartirq,
-                                    #   xmc4800/{xmcssc,xmcuartirq}.
+                                    #   rp2xxx/rpusb, rx72m/rxsci, sim/{simcon,simuart},
+                                    #   stm32f411/f4uartirq, xmc4800/{xmcssc,xmcuartirq}.
                                     #   Unprivileged, linked by an app.
   user/
     include/                        # userspace API (kos.h, sys.h, app.h) + driver/ client headers
@@ -394,7 +418,7 @@ KickOS/
     lib/spi_proxy/                  # vendor-neutral proxy backend of the SPI class
     apps/common/                    # fleet-wide apps; a sample, not the list: hello, selftest
                                     #   (TAP gate), stress, mpu_fault, fault,
-                                    #   fp_switch, bench, cxxtest, tele_*
+                                    #   fp_switch, mutexbench, userbench, cxxtest, tele_*
     apps/<board>/                   # that board's own demos (pvprobe, k64drv, rxdrv, c6blink, ...)
   boards/
     Kconfig                        # one stanza per board: the board choice + `select` of its chip
@@ -417,7 +441,9 @@ per-arch in `arch/<arch>/include/kickos/arch/context.h`.
 - `arch_context_init(ctx, entry, arg, stack_base, stack_size, privileged)` -- build an initial
   frame so the first switch-in "returns" into `entry(arg)`. ARM: fabricated register frame on
   the task PSP, `CONTROL.nPRIV=1` for unprivileged threads. Sim: a `ucontext_t` via
-  `makecontext`. When `entry` returns the arch routes into `kickos_thread_return()`.
+  `makecontext`. When `entry` returns, a privileged thread routes into `kickos_thread_return()`
+  and an unprivileged one into its image's `kickos_image_thread_return`, which exits through the
+  exit syscall.
 - `arch_switch(from, to)` -- switch the running context. **May be deferred**: ARM pends PendSV
   and the register swap happens on exception return; sim swaps now, or at signal-exit when
   called from ISR context. Callers must not assume the switch completed on return.
@@ -429,20 +455,24 @@ per-arch in `arch/<arch>/include/kickos/arch/context.h`.
 - `arch_timer_arm(deadline)` / `arch_timer_disarm()` + `arch_clock_now()` -- monotonic clock +
   one-shot next-event timer. ARM: free-running TIM/DWT + compare (or SysTick). Sim:
   `clock_gettime(MONOTONIC)` + `timer_create`/`SIGALRM`.
-- `arch_mpu_apply(regions, n)` -- **stashes** the incoming region set on switch-in (shared, not
-  overridable); `kickos_arch_mpu_commit()` **programs the hardware** from the switch epilogue, per
-  **chip/arch**: K64F **SYSMPU**, ARM **PMSA** (v6-M/v7-M), RISC-V **PMP**, RX **MPU**. Sim:
-  `arch_mpu_apply` `mprotect`s the arena directly (synchronous switch, no deferred commit). F103:
-  no-op.
-- `arch_syscall(nr, a0..a3)` -- the user->kernel trap; runs `syscall_dispatch()` in privileged
+- `arch_mpu_encode(regions, n, out)` encodes a set when it changes, and
+  `arch_mpu_apply(regions, n, image)` **stashes** the incoming set and its encoded image on
+  switch-in; `kickos_arch_mpu_commit()` **programs the hardware** from the switch epilogue, per
+  **chip/arch**: K64F **SYSMPU**, ARM **PMSA** (v6-M/v7-M/v8-M), RISC-V **PMP**, RX **MPU**.
+  `arch_mpu_apply_now` programs a set at once, for a self-grant that must be live before its
+  syscall returns. Sim: `arch_mpu_apply` records the set and opens the arena to the kernel, and
+  the incoming thread's own regions are applied on its own stack as it returns to user mode.
+  No-MPU builds take `arch/common/arch_mpu_none.cc`, whose bodies do nothing.
+- `arch_syscall(nr, a0..a4)` -- the user->kernel trap; runs `syscall_dispatch()` in privileged
   **thread** context so a blocking syscall is an ordinary synchronous switch (see the contract
-  in `arch.h`). 64-bit args/results are split into `uintptr_t` halves (`sys/abi.h`), so no
-  separate result-delivery seam is needed. ARM: SVC. Sim: privilege-flipping trampoline.
+  in `arch.h`). 64-bit args are split into `uintptr_t` halves (`sys/abi.h`), and
+  `arch_syscall64` is the same trap reading the whole 64-bit result. ARM: SVC. Sim: a
+  trampoline that opens the user arena to the kernel for the call.
 - `arch_irq_inject(irq)` -- raise a line as its device would (sim: signal; ARM: pend NVIC);
   false where the controller cannot raise it from software, or holds it banked per core.
-- `arch_console_tx_backend`, `arch_console_write_sync`, `arch_idle_wait`, `arch_init`,
-  `arch_shutdown` -- the console's TX edge and polled writer (`console.md`), idle (WFI /
-  `sigsuspend`), bring-up, halt.
+- `arch_console_write_sync`, `arch_idle_wait`, `arch_init`, `arch_shutdown` -- the console's
+  polled writer (`console.md`), idle (WFI / `sigsuspend`), bring-up, halt. The console's TX edge,
+  `arch_console_tx_backend`, is declared in `lib/include/kickos/console_tx.h`.
 - `kickos_panic_stack_enter(msg, file, line, top)` -- mask, move the stack pointer to `top` and
   branch into `kickos_panic_report`, so the panic reporter's console descent lands on an array
   of its own and no trap red zone reserves for it. Everything travels in registers because the
@@ -476,14 +506,14 @@ started core in its mask runs strictly below it (a same-core handoff is had by p
 that declines it moves it there, and a core whose level falls asks the holder to push it
 (`docs/design-multicore.md` section 8). No core writes a peer's structure: a thread bound for a
 peer is HANDED onto the ring from this core to that one, published where this core's lock span
-ends, and linked by the peer's own dispatch (archived `M9.4_rings_record.md`).
+ends, and linked by the peer's own dispatch (`../design-m9.4-rings.md`).
 
 **Exclusion:** `IrqLock` masks the local core and, above one kernel core,
 holds one BKL across shared-kernel transactions. Per-core ready queues
 restrict who edits a list; they do not let two cores edit shared capability,
 IPC or timer state concurrently. An entry that requires the exclusion takes a
-`Held` (`kickos/held.h`), which only an `IrqLock` or the IPC fastpath,
-entered under its trap's own mask, can make, so a call with no lock in hand
+`Held` (`kickos/held.h`), which only an `IrqLock`, or the IPC fastpath and the switch landing,
+entered under the trap's own mask, can make, so a call with no lock in hand
 does not compile. The token is copyable and storable: it shows the caller was
 handed a lock, not that the lock is held now.
 
@@ -492,22 +522,27 @@ handed a lock, not that the lock is held now.
 declared in `kernel/include/kickos/sched.h`: `policy_pick_next()`, `policy_on_ready(t)`,
 `policy_on_remove(t)`, `policy_on_yield(t)`, `policy_on_slice_expire(t)`, plus the **tickless
 timed-event seam**: `policy_on_switch_in(t)` arms the incoming thread and
-`policy_next_timed_event()` reports the earliest policy deadline (`UINT64_MAX` = none), so the core
-owns the clock and the policy owns the deadline. **FIFO + RR ship first**
+`policy_next_timed_event(t)` reports the earliest policy deadline (`UINT64_MAX` = none), so the core
+owns the clock and the policy owns the deadline. The set also holds `policy_on_switch_in_booked(t)`
+and, above one core, `policy_place`, `policy_push_candidate`, `policy_declined` and
+`policy_on_start`; another policy supplies all of them. **FIFO + RR ship first**
 (`kernel/sched/policy_fifo_rr.cc`: priority bitmap + per-priority FIFO, optional per-thread
 quantum); **EDF / rate-monotonic** would supply the same functions without touching
 `reschedule()`, IPC, or the arch layer.
 
-**`pick_and_seat()`** is the single decision point: ask the policy for `policy_pick_next()`;
-if != current, call `arch_switch(from, to)` (which may defer). `sched::reschedule()` is the bare
-entry to it and `sched::resched_after_wake()` the one that also carries the woken thread, so a
-pass that does not take that thread places it. No caller is privileged
-over another -- **the tick is not special.**
+**`pick_and_seat()`** is the scheduling pass: ask the policy for `policy_pick_next()`;
+if != current, call `arch_switch(from, to)` (which may defer). `sched::reschedule(woken)` and
+`sched::resched_after_wake(woken)` both enter it with the thread just made ready, so above one
+core a pass that does not take that thread places it. `resched_after_wake` takes no pass from a
+current thread that has parked, so that thread's own reschedule is its one switch away. The
+IPC fastpath and wild-stack containment book their switch outside it (guiding invariant 2). No caller is
+privileged over another -- **the tick is not special.**
 
 **Triggers (all equal):**
 
 1. `thread_yield()` -- voluntary.
-2. Block on a contended `word_wait`/`mutex_lock`/endpoint recv -> wait queue -> reschedule.
+2. Block on a contended `word_wait`/`mutex_lock`, an endpoint recv, or a send or call waiting
+   for its receiver -> wait queue -> reschedule.
 3. Wake from **thread** ctx: `word_wake` readies a waiter; if higher prio, reschedule now.
 4. Wake from **IRQ** ctx: an ISR raises a notification -> mark reschedule-needed -> PendSV
    switches on IRQ exit.
@@ -555,15 +590,17 @@ state and no waiter list**, a byte budget the 16 KiB boards care about. The canc
 spawn parenthood (`ThreadAttr::spawner_tag` against `ThreadPool::kill_tag_of`), which is
 non-transferable: there is no table entry for a `cap_grant` to copy, and it hands the caller
 nothing it did not already have. The join passes the same gate, and also any thread of the
-target's own task. Cancel and join decide ONE state oppositely, and that difference is the
+target's own task; a target already EXITED answers 0 to any caller ahead of the gate. Cancel
+and join decide ONE state oppositely, and that difference is the
 point -- see `invariants.md` `join-accepts-the-unreclaimed-exit`.
 
 **Group death is the TASK layer's, not the thread's.** `KOS_SYS_TASK_CREATE` starts a declared
-instance of a program with its entry thread; the empty-task create syscall makes an EMPTY group
-holding a domain built from its own grant and `kos_thread_params::task` seats a member;
-`KOS_SYS_TASK_SLAY` ends the whole group from a supervisor. From inside, the group ends when its
-entry thread, the first member a non-member seated, exits on its own or when any member faults:
-the task reads ENDED and takes no new member. Either way the group ends as a process does: every
+instance of a program with its entry thread, the one member a non-member seats; every thread a
+member creates joins the creator's own task. `KOS_SYS_TASK_SLAY` ends the whole group from a
+supervisor. From inside, the group ends when its entry thread ends by any cause (a cancelled
+entry leaves the status `KOS_EXIT_CANCELLED`), when a `KOS_THREAD_ESSENTIAL` thread ends (status
+`KOS_EXIT_FAULT`), when any member faults, or when a member exits with `KOS_EXIT_TASK`: the task
+reads ENDED and takes no new member. Either way the group ends as a process does: every
 other member is slain at once, a thread that never re-enters the kernel included, and runs no
 further instruction of its own. No member gets a cleanup window, so a device is left as its
 driver last touched it, and the next start of that driver programs it again. It is DEAD once every
@@ -571,8 +608,9 @@ member's capability sweep is done.
 The gate there is CREATORSHIP rather than possession, and the address space stays on `Domain`.
 0 from a cancel or from `KOS_SYS_TASK_SLAY` means the stop is COMMITTED and never that the group
 is gone; neither takes a time argument. Waiting for the end is a join of a member, or the task's
-`KOS_TASK_ENDED` and `KOS_TASK_DEAD` events (`kos_watch`, `KOS_WATCH_TASK`). archived
-`M4_task_layer_record.md` is the record.
+`KOS_TASK_ENDED` and `KOS_TASK_DEAD` events (`kos_watch`, `KOS_WATCH_TASK`). A task whose
+creator is gone reads `KOS_TASK_ORPHANED` beside its state (`kos_task_state`).
+`../design-kill-and-slay.md` is the design.
 
 **A divide by zero is a fault where the core or its run-time ABI traps it.** Where faults are
 isolated it kills the dividing thread, and so ends its task as any member's fault does; where they
@@ -583,11 +621,14 @@ are not, it ends the system. On the other arches the division returns a value an
 
 ## User/kernel separation
 
-- Kernel privileged on **MSP**; threads on **PSP**. User threads unprivileged
-  (`CONTROL.nPRIV=1`); kernel threads privileged.
-- **Syscalls via `SVC`**: handler reads number + args (r0-r3), dispatches through an
-  arch-independent **syscall table**, returns in r0. Sim: a trampoline flips an emulated-
-  privilege flag (+ `mprotect` toggles kernel-mem accessibility) and calls `syscall_dispatch()`.
+- On Arm-M, user threads run unprivileged (`CONTROL.nPRIV=1`) on their **PSP**; **MSP** carries
+  boot and the exception handlers. A syscall runs privileged in thread mode on the caller's own
+  per-thread kernel stack (`KICKOS_KERNEL_STACKS`), except on armv7m's `sam3x8e`, whose MPU no
+  build drives, where it runs on the caller's PSP.
+- **Syscalls via `SVC`**: the number in r0 and the five arguments in r1-r3, r12 and r4; the
+  handler dispatches through an arch-independent **syscall table** and returns 64 bits in r0:r1.
+  Sim: a trampoline opens the whole user arena to kernel code for the call, counted per context,
+  and calls `syscall_dispatch()`; kernel memory is never `mprotect`ed.
 - **Syscall return ABI (`system/include/kickos/sys/errno.h`).** A syscall that can fail returns its
   error as the **negated** code `-KOS_E*`; a success -- a count, a byte-count -- is
   **non-negative**, so `rc < 0` is unambiguously an error and never aliases a valid count (counts
@@ -596,20 +637,26 @@ are not, it ends the system. On the other arches the division returns a value an
   `KOS_SYS_ENDPOINT_CREATE`, `KOS_SYS_IRQ_CLAIM`, `KOS_SYS_THREAD_CREATE`,
   `user/include/kickos/sys/abi.h`) returns a status and writes the handle through an
   out-parameter. So every handle class spends all 32 bits and a live handle may have bit 31 set:
-  `cap.h`'s `KCAP_INDEX_BITS` / `KCAP_GEN_BITS`, the "NO SIGN TEST" notes on `free()` and
-  `resolve()` in `kernel/include/kickos/slotpool.h`, and `ThreadPool::INDEX_BITS`. The code set
+  `cap.h`'s `KCAP_INDEX_BITS` / `KCAP_GEN_BITS`, the "NO SIGN TEST" note on `free()` in
+  `kernel/include/kickos/slotpool.h`, and `ThreadPool::INDEX_BITS`. The code set
   mirrors POSIX magnitudes AND meanings -- `EPERM` `ENOENT` `ESRCH` `EIO` `EBADF` `EAGAIN` `ENOMEM` `EACCES`
   `EFAULT` `EBUSY` `EINVAL` `EMFILE` `EPIPE` `EDEADLK` `ENOSYS` `EOVERFLOW` `ENOTSUP` `ETIMEDOUT`
-  `ECONNREFUSED`
+  `ECONNREFUSED` `EALREADY`
   `ECANCELED`: `EAGAIN` means a later try may succeed, a `KOS_POLL` wait that would block among
   them (I2C arbitration loss can follow partial transfer), `EBUSY` a resource held until
   something is done about it, a mutex a `KOS_POLL` try found held and a thread a `KOS_POLL` join
-  found running among them, `ECONNREFUSED` an
-  endpoint with no receiver, `EACCES` a capability missing a right and `EPERM` missing
-  authority or ownership -- plus
-  **`EOWNERDEAD`**, the robust-mutex case: a mutex *acquired*
+  found running among them, `ECONNREFUSED` a send or call to an endpoint dead for good: no thread
+  holds a receiving (WAIT) copy of it, and none holds a HANDOUT copy that could give one out. A
+  blocking send or call to an endpoint someone can still serve is a rendezvous: it waits for a
+  receiver, under its own deadline (`ETIMEDOUT`; `KOS_NEVER` waits for ever), and `KOS_POLL`
+  answers `EAGAIN`; a cross-node one always answers `KOS_POLL` with `EAGAIN`. `EACCES` is a
+  capability missing a right and `EPERM` missing
+  authority or ownership -- plus `ENOTIFY` (42), which no POSIX name carries: a receive woken by
+  an IRQ notification with no message -- plus
+  **`EOWNERDEAD`**, state whose writer died part-way: a mutex *acquired*
   while its prior owner died holding it, still returned negative (`-KOS_EOWNERDEAD`) for the
-  caller to special-case as HELD. Six of those carry a kernel-specific meaning that has to be
+  caller to special-case as HELD, and a `kos_task_status` record the init died writing. Six of
+  those carry a kernel-specific meaning that has to be
   stated, because the POSIX name does not give it:
   **`ESRCH`** is a one-shot reply cap whose parked caller is gone (aborted or reused);
   **`ENOSYS`** is an arch backend that does not implement the call on this chip -- the
@@ -620,15 +667,17 @@ are not, it ends the system. On the other arches the division returns a value an
   minted into the receiver). TWO conditions produce it, and the second has free slots: the run's
   free list is empty, or the thread already holds `KICKOS_CAP_REPLY_MAX` live `CAP_REPLY` entries;
   **`EOVERFLOW`** is a bounded counter already at its ceiling, refused rather than wrapped --
-  `KOS_SYS_WORD_WAKE` banking a unit past `KOS_SEM_COUNT_MAX` and the object-refcount ceiling behind
-  the console publish syscall and a spawn's delegation batch (`kernel/syscall/syscall.cc`,
-  `kernel/syscall/syscall_thread.cc`; documented per call in `user/include/kickos/sys.h`);
+  `KOS_SYS_WORD_WAKE` banking a unit past `KOS_SEM_COUNT_MAX`, and an object's reference count at
+  its ceiling, which a spawn's delegation batch, a console driver's publish or a watch can meet
+  (documented per call in `user/include/kickos/sys/abi.h`);
   **`ETIMEDOUT`** is a caller-supplied deadline that passed before the operation could happen,
   and it promises that NOTHING happened for the caller: `KOS_SYS_SEND`, `KOS_SYS_REPLY_RECV`,
   `KOS_SYS_CALL`, `KOS_SYS_WORD_WAIT` and `KOS_SYS_THREAD_JOIN` whose deadline passes
   expire with no peer, move no bytes, return no reply, take no unit,
-  and leave the joined thread running. Every time argument is a 64-bit deadline
-  (`kos_monotonic_t`), `KOS_NEVER` for none; a `KOS_POLL` wait answers `EAGAIN` or `EBUSY` as
+  and leave the joined thread running. Every time argument is a 64-bit limit: a monotonic
+  deadline (`kos_monotonic_t`, `KOS_NEVER` for none, `KOS_LIMIT_NONE` at the trap), and on a
+  sleep, a mutex lock and a word wait a kind beside it, realtime or (sleep only) relative
+  (`kos_limit_kind`); a `KOS_POLL` wait answers `EAGAIN` or `EBUSY` as
   above, and a polled plain word wait answers `ETIMEDOUT`. `kernel/time/time.cc` decides only THAT a deadline
   expired and delegates each park's unwind to `thread_abort_park`
   (`kernel/thread/park.cc`), which unlinks the right queue and reverts the right
@@ -640,27 +689,26 @@ are not, it ends the system. On the other arches the division returns a value an
   **`ECANCELED`** is *this* thread having been cancelled by `KOS_SYS_THREAD_CANCEL`: the wait it was
   in, or was about to enter, is abandoned and the thread is expected to exit itself
   (`kernel/thread/park.cc`'s `thread_cancel`/`thread_abort_park` sets `wait_result`, the death point
-  is the next syscall ENTRY in `kernel/syscall/syscall.cc`, and `kernel/irq/irq.cc` refuses to
-  re-block an already-cancelled thread). Four syscalls
+  is the next syscall ENTRY in `kernel/syscall/syscall.cc`, and each park site refuses to
+  re-block an already-cancelled thread through `park_cancel_pending`). Six syscalls
   stay OUT of this scheme by return type: `ram_alloc` returns a pointer (every failure is NULL -- a
   negated errno cast to a pointer would be non-NULL); `cpu_clock_hz`/`cpu_clock_set` answer a u64
   Hz and `KOS_SYS_PERIPH_CLOCK_HZ` a u32 Hz, 0 already meaning unknown / no-silicon-clock at
-  either width.
+  either width; `KOS_SYS_MONOTONIC_NOW` and `KOS_SYS_REALTIME_NOW` answer a u64 that cannot fail.
 - **MPU per domain, first-class** (see *Memory domains* below): the running thread's domain
   region set is reloaded on every switch-in (`arch_mpu_apply` stashes it; `kickos_arch_mpu_commit`
   programs the hardware after the physical swap). A thread touching a domain
-  region not granted to it faults -> kernel reports. Granted **data** regions were isolated from
-  M0; **per-thread stack regions** came with the M2 `Domain` object, which moved a thread's stack
-  out of the kernel pool and into the arena. Under a region backend that set is per-thread, so a
+  region not granted to it faults -> kernel reports. A thread's stack lives in the arena and is a
+  region of its own set. Under a region backend that set is per-thread, so a
   sibling faults on another's stack -- a BACKEND STRENGTHENING, not the portable promise, since a
   translating backend maps a task's stacks task-wide (`design-m6-mmu.md` F9).
-- **Sim isolation**: back "physical RAM" with one `mmap` arena; on every switch-in the running
-  thread's regions are `mprotect`-ed (grant its domain data region, everything else no-access) so
-  a cross-domain pointer raises `SIGSEGV`, translated into the same fault path. **Per-domain data
-  isolation has been enforced in the sim since M0.** Grant *geometry* is validated (page-aligned
-  arena sub-range), and grant *ownership* is no longer taken on the spawner's word: it is
-  authenticated in two halves, the arena bound since M3 and WHICH TASK inside the arena reserved
-  the block since M8.3 (`arena-block-owner-is-the-reserving-task`), and Rule 7
+- **Sim isolation**: back "physical RAM" with one `mmap` arena; at every return to user code the
+  running thread's regions are `mprotect`-ed (grant its domain data region, everything else
+  no-access) so
+  a cross-domain pointer raises `SIGSEGV`, translated into the same fault path. Grant *geometry*
+  is validated (page-aligned arena sub-range), and grant *ownership* is not taken on the
+  spawner's word: it is authenticated in two halves, the arena bound and WHICH TASK inside the
+  arena reserved the block (`arena-block-owner-is-the-reserving-task`), and Rule 7
   (`grant-refuses-kernel-reserved-blocks`) mechanically refuses an inadmissible region for
   **every** granter, privileged ones included. What the sim still cannot
   reproduce is the user<->kernel boundary itself -- a Linux process has no CPU privilege level --
@@ -685,18 +733,30 @@ set and every domain lives in ONE physical address space; where the chip transla
 carries a page-table root and the boundary IS a virtual address space. Ring 0 reaches a task's memory
 only through the kaccess seam's kernel alias of its frames, never through the task's own addresses,
 and the hardware holds it to that: PAN, or an empty TTBR0 root at EL1 on a core without PAN, on
-armv8a; `sstatus.SUM` never set on rv64imac; SMEP and SMAP on x86_64, which its floor requires,
-with the interrupt entry clearing the RFLAGS.AC that would lift SMAP. No code above the arch layer
+armv8a; `sstatus.SUM` never set on rv64imac; SMEP and SMAP on x86_64, which its floor requires
+(a core without both is refused at the boot handover, as is a later core whose `CR4` differs from
+the boot core's), with the interrupt entry clearing the RFLAGS.AC that would lift SMAP. No code above the arch layer
 names an ISA, a register or a descriptor format, and the same call sites serve both. The kernel above
 the seam does know WHICH kind it runs on, deliberately: on `KICKOS_HAVE_ASPACE` the frame pool
 (`FrameAllocator`), the address-space syscalls and the per-task space in the domain layer are
 compiled in, and the region set's enforcing path is compiled out, there being no descriptor for it to
-seat; a region build is the reverse. Model borrowed from
+seat; a region build is the reverse. The frame pool is a binary buddy allocator, so taking or
+freeing a run costs O(log pool) steps whatever its size, and `kos_mem_count` answers its free
+frames and the frames held as translation tables (`KOS_MEM_TABLES_HELD`). A map whose size a
+caller chose -- a self-grant, a frame run's map and unmap, a create's handoff and windows -- and
+the frame runs, handoff and reservations of a task's teardown run in locked passes of at most
+`ASPACE_MAP_PASS_PAGES` (32) pages, with interrupts open between passes, so the interrupt latency
+such a call adds is one pass, not the run's size. Not covered: the teardown's last step,
+`arch_aspace_destroy`, which walks what is left -- the image's mapping, the stacks and the
+tables -- in one step under the lock, whose size the image and the declarations fix.
+A capability table's teardown closes `KCAP_TEARDOWN_CHUNK` (4) slots per pass the same way.
+Model borrowed from
 **Zephyr `k_mem_domain`** / **ARINC 653** spatial partitions (temporal partitioning is *not*
 implied); ThreadX Modules and ChibiOS/SB are the loadable-code cousins.
 
-- **A domain owns a region set** -- code (RX), data/heap (RW-NX), and any granted MMIO -- plus a
-  **privilege posture**.
+- **A domain owns a region set** -- code (RX) and data/heap (RW-NX) -- plus a **privilege
+  posture**. A device window is not in it: on a region backend it is a region of the thread
+  that holds it (below).
 - **Threads belong to a TASK, which owns the domain they share** (cooperative within a domain), **and
   each thread's set carries its own stack region**. So a domain switch reloads the domain regions and
   every switch-in also loads the incoming thread's stack region; the MPU is therefore reprogrammed on
@@ -725,12 +785,11 @@ tasks: a board too small holds one task. Two other shapes were declined:
   it on ARM only (r9 with `-msingle-pic-base`), RX's `-mpid` covers constant data only, and rv32
   and Xtensa have nothing, so it would split the region boards by ISA.
 - **One copy of libc's code shared by every image** (maintainer, 2026-11-01: "libc stays linked
-  into each image"). It took a 1.5 kline newlib patch carried across every newlib upgrade, made
-  malloc and free 21% and printf 5% slower on silicon, put the union of every image's libc state
-  in each task's block (+1 to +3 KiB on a light image), and held the isolation of libc state by
-  the patch's completeness instead of by separate links.
+  into each image"). It took a newlib patch carried across every newlib upgrade, slowed malloc,
+  free and printf, put the union of every image's libc state in each task's block, and held the
+  isolation of libc state by the patch's completeness instead of by separate links.
 
-**Region-set contract (portability keystone).** `arch_mpu_apply(regions, n)` **replaces the
+**Region-set contract (portability keystone).** `arch_mpu_apply(regions, n, image)` **replaces the
 whole active set** for the running thread, and `arch_mpu_region.attr` is the **unprivileged**
 access (supervisor access comes from the background region / SYSMPU RGD0, not from these
 descriptors). Where two regions of one set overlap, the hardware splits four ways, which each
@@ -750,13 +809,14 @@ PMSAv8, equal write rights on a union MPU, and on a priority one a deciding regi
 read wherever the other does and write only where the other does. The spawn refuses
 `-KOS_EINVAL` a child whose set, assembled as `thread_create` would seat it, breaks it, and a
 self-grant that would break it in the caller's set; idle's or root's set breaking it stops the
-boot (`P24`). So one thread's set holds one memory type per byte, and across holders the type rules
+boot (`diag::kBootRegionsOverlap`). So one thread's set holds one memory type per byte, and across holders the type rules
 (`memory_type_free`) admit one type per block. The seam signature does not change (RX72M litmus
 preserved).
 
-**Region budget** (only **8** regions on ARMv6-M/v7-M; ~12 on K64F SYSMPU): kernel needs ~0
-explicit regions (background map); a domain is ~3 (code, data/heap, optional MMIO) + 1 per-thread
-stack + the fault guard -- comfortably within 8. Data/heap placement uses linker sections so a
+**Region budget.** A thread's set holds at most `KICKOS_MPU_MAX_REGIONS` (8) descriptors on every
+region board (`cmake/mpu_geometry.cmake`), the ARMv6-M and ARMv7-M units having eight. The kernel
+needs ~0 explicit regions (background map); a thread spends its domain's code and data, its own
+stack and its own device windows. Data/heap placement uses linker sections so a
 domain's RAM is one region: power-of-two-aligned on a pow2-mode backend, granule-aligned on a
 base+limit one such as the K64F's SYSMPU (`arch_mpu_region_pow2`).
 
@@ -782,10 +842,14 @@ buffer of a kernel copy: a system call's pointer into one answers `-KOS_EFAULT`.
 
 | Chip / unit | MPU covers MMIO? | Separate peripheral gate | Per-thread MMIO isolation | Evidence |
 |---|---|---|---|---|
-| XMC4800 -- ARM v7-M PMSA (CPU-side) | yes | none per-thread (some peripheral registers are PV-write-only at the bus -- a kernel/user split, not a per-master gate) | **yes** | silicon-proven: a granted USIC-SSC DEV window works + an ungranted peripheral poke faults MemManage (`pvprobe`, and the `xmcssc` loopback) |
-| RISC-V PMP (qemu-riscv; ESP32-C6) | yes | ESP32-C6 APM/PMS (per security-mode, default-deny user; opened at boot over each device a composition grants) | **yes** (PMP discriminates per thread; APM per node) | PMP path proven on qemu-riscv; **C6 SRAM enforcement + per-thread peripheral isolation PROVEN on silicon** (18/18 + mpu_fault; `c6blink` drives GPIO10 through the 64 B pin bank its composition grants, the APM opened over it, and a windowless thread's write to the matrix out-sel past the bank PMP-faults) |
-| RX72M, RXv3 MPU (CPU-side) | yes | none (PRCR is an unrelated write-latch, not a privilege gate) | **yes** | silicon-proven: SRAM/domain enforcement (selftest + mpu_fault cross-domain trap, 2026-07-17) AND a real granted peripheral window: `rxdrv` blinks LED6 through the 256-byte port window its composition grants while a windowless thread's write to the console pin's `PB1PFS` in the ungranted MPC faults (thread `rxpoke` killed) |
-| K64F -- SYSMPU (bus-slave-side) | **no** | **AIPS PACR** (by privilege+master, per 4 KB slot, NOT per-thread) | **no** | silicon-proven: an unprivileged PIT access faults via AIPS while SYSMPU latches no error; clearing the slot's PACR SP bit then admits ALL user code |
+| XMC4800 -- ARM v7-M PMSA (CPU-side) | yes | none per-thread (some peripheral registers are PV-write-only at the bus -- a kernel/user split, not a per-master gate) | **yes** | silicon-witnessed: a granted USIC-SSC DEV window works + an ungranted peripheral poke faults MemManage (`pvprobe`, and the `xmcssc` loopback) |
+| RISC-V PMP (qemu-riscv; ESP32-C6) | yes | ESP32-C6 APM/PMS (per security-mode, default-deny user; opened at boot over each device a composition grants) | **yes** (PMP discriminates per thread; APM per node) | PMP path proven on qemu-riscv; **C6 SRAM enforcement + per-thread peripheral isolation witnessed on silicon** (`selftest`, `mpu_fault`; `c6blink` drives GPIO10 through the 64 B pin bank its composition grants, the APM opened over it, and a windowless thread's write to the matrix out-sel past the bank PMP-faults) |
+| RX72M, RXv3 MPU (CPU-side) | yes | none (PRCR is an unrelated write-latch, not a privilege gate) | **yes** | silicon-witnessed: SRAM/domain enforcement (`selftest` + the `mpu_fault` cross-domain trap) AND a real granted peripheral window: `rxdrv` blinks LED6 through the 256-byte port window its composition grants while a windowless thread's write to the console pin's `PB1PFS` in the ungranted MPC faults (thread `rxpoke` killed) |
+| K64F -- SYSMPU (bus-slave-side) | **no** | **AIPS PACR** (by privilege+master, per 4 KB slot, NOT per-thread) | **no** | an unprivileged access to a supervisor-only slot faults via AIPS while SYSMPU latches no error (the Book's K64F bring-up account); a cleared PACR SP bit admits ALL user code, which `k64drv` witnesses on silicon by a windowless thread reading LPTMR0 through the open slot |
+
+Each named device app is judged on its bench capture by `tests/integration/check_<app>.sh`
+(`mpu_fault` by `check_mpu_fault.sh`); the runs are recorded in `../m2-readiness.md` and
+`boards.md`.
 
 **The K64F AIPS `PACR` bit is DERIVED from the block base, not tabled** (`slot_of` / `pacr_of` /
 `pacr_sp_bit`, `arch/arm/chip/mk64f/regs/aips.h`, each pinned by `static_assert`), because a table
@@ -883,7 +947,7 @@ unavailable: the kernel can open a peripheral slot to user mode (clear the AIPS 
 keep it supervisor-only, but once open it is reachable by *every* unprivileged thread -- there is
 no per-domain peripheral boundary. K64F peripheral drivers therefore either accept coarse
 (kernel-vs-user, per-slot) isolation or mediate through a kernel syscall; SRAM/domain isolation is
-unaffected (SYSMPU still enforces it, 17/17). `ARCH_MPU_DEV` is meaningful only where the unit
+unaffected (SYSMPU still enforces it). `ARCH_MPU_DEV` is meaningful only where the unit
 carries a memory-type field (ARM PMSA: device + XN); it is a silent no-op on PMP and RX (R/W/X only).
 
 **Rule 7 -- the grant path refuses kernel-reserved blocks.** Single-ownership of a peripheral is
@@ -892,8 +956,9 @@ controller, MPU, clock/reset gates). The refusal is **mechanical and binds every
 privileged ones included** -- it is not "trust the granter". `grant_region_admissible(base, size,
 attr, caller_authorized)` (`kernel/grant`) is the single-region policy, its fourth argument
 AUTH_MEMORY on the caller's authority cap and never `Thread::privileged`: refuse size-0/wrap,
-refuse ANY reserved-block overlap, then for a **device** grant require that authority + exactly
-one MPU descriptor (no rounding) + not a bit-band alias, or for a **RAM** grant require
+refuse ANY reserved-block overlap, refuse a memory type the chip cannot honour, then for a
+**device** grant require that authority + exactly one MPU descriptor (no rounding) + a window
+inside one bus aperture + not a bit-band alias, or for a **RAM** grant require
 `arch_ram_region_admissible` AND confinement to the user arena **for every caller** (no
 privileged waiver), an own-image AMP partition's user share being the one range outside it
 admitted, its holder root's reservation (`invariants.md`,
@@ -914,8 +979,9 @@ its tick feeds the timebase) and includes every access-permission controller, bu
 included -- the K64F AIPS bridge PACR pages, the ESP32-C6 HP_APM/HP_TEE. On a **bit-band core** (`arch_bitband_present()` != 0) the overlap
 test also covers each reserved block's word-per-bit alias image, and a device grant reaching
 either alias window is refused. `grant_reserved_validate` asserts once at boot (`kmain`) that the
-arena + app extents are reserved-disjoint. Under no enforcement (`KICKOS_HAVE_MPU=0`) the whole
-module is inline no-op stubs, so the call sites pay zero flash. (Design + worked K64F PIT case:
+arena + app extents are reserved-disjoint. Where nothing enforces (`KICKOS_MEMORY_ENFORCED=0`)
+the whole module is inline no-op stubs, so the call sites pay zero flash; a translating board
+enforces without an MPU and takes the real module. (Design + worked K64F PIT case:
 `../design-m4-driver-model.md` sec.7.)
 
 **Arena confinement is all this predicate says about a RAM range's provenance.** WHICH task
@@ -926,19 +992,17 @@ stays arch-seam-only, and its host gate needs no task pool to compile. See
 
 **Domains vs kernel instances (complementary, not competing).** The KickCAT whole-bus sim runs
 many slaves, and **each slave is its own MCU -> its own KickOS kernel instance**; several
-instances co-reside in one host process (invariant #7, instance-scoped state -- the KickCAT
-`EmulatedNetwork`/`LoopbackSocket` path). **Memory domains isolate threads/apps *within* one
+instances co-reside in one host process (`instance-scoped-state-no-arch-crossing` in
+`invariants.md`). **Memory domains isolate threads/apps *within* one
 kernel (one MCU).** The two compose: N simulated MCUs (kernel instances), each internally
 partitioned into domains. A slave is an *instance*, not a domain.
 
-Status: **per-domain isolation is enforced everywhere it can be.** In the sim it has held since
-M0 -- `arch_mpu_apply` `mprotect`s the user-RAM arena to the running thread's granted region set
-on every switch-in, and a cross-domain write faults (CI-covered by the `selftest` domain stage).
-M2 completed the picture: the full `Domain` object (a shared region set several threads
-reference, plus per-thread private stacks) and the per-**chip** hardware backends are in, so the
-same cross-domain write is silicon-proven to fault on SYSMPU, PMSAv6-M/v7/v8, RISC-V PMP and the
-RX MPU. A single per-thread granted region (`kos_thread_params.mem_base`,
-backed by `arch_ram_alloc`) remains the simple case a domain is built from.
+Status: **per-domain isolation is enforced everywhere it can be.** In the sim the user-RAM
+arena is `mprotect`ed to the running thread's granted region set, and a cross-domain write faults
+(CI-covered by the `selftest` domain stage). The `Domain` object (a shared region set several
+threads reference, plus per-thread private stacks) and the per-**chip** hardware backends are
+in, and `mpu_fault`'s cross-domain store faults on SYSMPU, PMSAv6-M/v7/v8, RISC-V PMP and the RX
+MPU (judged by `check_mpu_fault.sh`; the silicon runs are in `../m2-readiness.md`).
 
 ---
 
@@ -949,8 +1013,9 @@ backed by `arch_ram_alloc`) remains the simple case a domain is built from.
 API. Two flavors:
 
 - **In-kernel drivers (privileged)** -- bootstrap/core only: system timer, interrupt controller,
-  MPU, and a **minimal debug console** (write-only, polling, unbuffered `putchar` for
-  panic/early-boot/fault reporting -- the standard microkernel exception, cf. seL4). Direct
+  MPU, and a **minimal debug console** on the UART the board file names (write-only, buffered
+  by a TX ring with a polled path, for panic/early-boot/fault reporting -- the standard
+  microkernel exception, cf. seL4). Direct
   handler: `irq_attach(irq, handler, arg)` runs a privileged callback in handler mode. The
   **full UART driver** (IRQ-driven, buffered, RX/TX, multi-client) is a *userspace* driver, not
   this.
@@ -1054,13 +1119,16 @@ destructor, **no** mutable static, no exceptions/STL -- so it links **unchanged 
 privileged TCB and an unprivileged userspace driver**. RAII-owning handles and STL ergonomics live
 ONLY in the userspace service/inline wrapper above it; the class/service boundary IS the
 constructor-freedom boundary. This is orthogonal to Rule 7: sharing the register *code* is a
-link-time decision, refusing the resource *grant* is a runtime one -- the kernel-owned timer
-instance is never granted even though its register code is shared. (Design:
+link-time decision, refusing the resource *grant* is a runtime one -- sharing a block's register
+code grants no instance of it, and a kernel-owned instance stays refused. The leaf's objects go
+into the chip archive for the kernel and into `kickos_class_<chip>` for a driver
+(`arch/CMakeLists.txt`), so one copy of a chip's register code serves the kernel console and the
+userspace driver alike. (Design:
 `../design-m4-driver-model.md` sec.3-4, 6.)
 
 **Consistency payoff:** identical driver code in the **sim** (IRQ = injected event) and on
 **hardware** (real NVIC line). This is exactly the KickCAT path: the ESC SYNC0/PDI IRQ (real) or
-an EmulatedESC event (sim) wakes a userspace EtherCAT driver task that services the ESC and
+an emulated ESC's event (sim) wakes a userspace EtherCAT driver task that services the ESC and
 feeds the slave app.
 
 ---
@@ -1076,18 +1144,19 @@ feeds the slave app.
   `__cxa_pure_virtual` is never emitted because nothing declares a pure virtual. **`operator
   new/delete` is not provided at all** -- the kernel's link takes no C++ library (`-nostdlib++`,
   `tools/image-link.py`), so a stray `operator new` is a LINK ERROR rather than a silent heap
-  allocation; where the kernel shares the program's link, on the sim, `kernel_alloc`
-  (`tests/static/check_kernel_got.sh`) refuses it (maintainer, 2026-11-25). No implicitly
+  allocation; where the kernel shares the program's link, as on the sim, the allocation leg of
+  `tests/static/check_kernel_got.sh`, run on every backend's kernel archives, refuses it
+  (maintainer, 2026-11-25). No implicitly
   heap-allocating STL. `extern "C"` at asm/startup/syscall seams.
 - **Userspace**: **full C++** (`-fexceptions -frtti`): every app links the toolchain's
-  `libstdc++`/`libsupc++` over the **toolchain's own libc** -- newlib on every arch (Arm GNU / RISCStar / GNURX are all newlib) -- so the C++
+  `libstdc++`/`libsupc++` over the **toolchain's own libc** -- the KickOS toolchain's newlib on every arch -- so the C++
   runtime rides its native libc, no cross-libc header/ABI collision (see the NuttX lesson above).
 - **libc**: one freestanding KickOS libc for the kernel + freestanding userspace, identical on sim
   and target. Its ABI is kept **newlib-family-compatible** so the *sim* rides host `libstdc++` and
   newlib interop stays clean. The bottom edge is a syscall-stub porting layer
   (`_sbrk`, `_write/_read/_close/_fstat/_isatty/_exit/_kill/_getpid`, `_fcntl`, whose
-  `F_SETFL`/`F_GETFL` carry `O_NONBLOCK` for stdout and stderr (`console.md`, "Non-blocking
-  stdout"), `_impure_ptr`/reent,
+  `F_SETFL`/`F_GETFL` carry one `O_NONBLOCK` for fds 0 to 2, which share one task-wide
+  description (`console.md`, "Non-blocking stdout"), `_impure_ptr`/reent,
   newlib's retargetable locks, and C++ guard/lock hooks) routed to KickOS
   syscalls: the same seam under both the sim's host `libstdc++` and a target full-C++ app's
   pinned newlib -- one newlib seam fleet-wide. (The full seam detail: `docs/design-kickcat-k64f.md`.)
@@ -1095,9 +1164,11 @@ feeds the slave app.
   pool thread its own `struct _reent` at the base of its own stack block, below its TLS block, so
   it can overlap no `thread_local`. It is primed by `thread_create`, beside the cell, from the
   image's copy of libc's process-wide state, as the image's `.data` holds it before any start;
-  idle runs on image 0's live process-wide state. The carve ends in a two-word
-  cell that ends at the thread pointer, the state's address then the thread's lock id, both
-  written once by `thread_create`. Under `KICKOS_REENT_PER_THREAD` (armv8a, rv64imac, lx6 and
+  idle runs on image 0's live process-wide state. The carve ends in a cell of
+  `KICKOS_REENT_CELL_WORDS` words that ends at the thread pointer: the user runtime's own words
+  (thread keys and their generations, the onces it runs, the C++ exception state, the
+  `thread_local` destructor list), then the state's address, then the thread's lock id, all
+  written once by `thread_create` (`kernel/include/kickos/reent.h`). Under `KICKOS_REENT_PER_THREAD` (armv8a, rv64imac, lx6 and
   x86_64, whose KickOS-toolchain newlib is dynamic-reent) libc calls `__getreent()`, which reads
   that cell, and no switch writes anything. Elsewhere libc reads one word, `&_impure_ptr`, and
   `kickos_switch_landed` (`kernel/time/time.cc`) rewrites it at every switch, under the incoming
@@ -1108,50 +1179,55 @@ feeds the slave app.
   kernel entry (read through `_impure_ptr` where libc reads that word), and from an
   instance-local word on the sim. The kernel never reads it back: every kernel path takes the
   caller from the scheduler, so a thread that overwrites its copy misleads only itself.
-  `_REENT_INIT_PTR` aims every copy's `_stdin`/`_stdout`/`_stderr` at the one global `__sf[3]`, so
+  newlib's `_REENT_INIT_PTR` (its `sys/reent.h`) aims every copy's `_stdin`/`_stdout`/`_stderr`
+  at the one global `__sf[3]`, so
   **stdio buffering stays process-wide** however many copies exist.
-- **The libc locks**: malloc's lock is its own, and every other newlib static lock and every
-  `FILE` lock is ONE recursive lock, the libc lock (`user/src/newlib_lock.cc`), so a `printf`
-  that allocates nothing never waits behind an allocation and nesting two stdio locks is
-  recursion on one. A stdio call that allocates still waits on malloc's lock while it holds the
-  libc lock. newlib takes malloc's lock inside the libc lock and never the reverse, and a thread
-  taking the libc lock while it holds malloc's traps. Each is a mutex word (`kos_mutex_t`) in the
+- **The libc locks**: each newlib static lock (malloc's, stdio's set-up, the exit handlers', the
+  environment's, ...) and each `FILE`'s lock is a recursive lock of its own
+  (`user/src/newlib_lock.cc`), so a `printf` that allocates nothing never waits behind an
+  allocation. A stdio call that allocates still waits on malloc's lock while it holds its
+  stream's. newlib takes malloc's lock inside the others and never the reverse, and a thread
+  taking any other lock while it holds malloc's traps. Each is a mutex word (`kos_mutex_t`) in the
   static data of the heap's owner, beside a depth only its holder writes; the owner is the word
   itself, compared with the caller's seated lock id (`kickos_self_lock_id`), so neither a take, a
   recursion nor a release enters the kernel unless another thread waits. So priority inheritance
-  holds. A holder that dies holding either lock leaves its dead id in the word and what the lock
+  holds. A holder that dies holding one leaves its dead id in the word and what the lock
   guards torn: a heap, a `FILE`, the environment, the exit-handler table or stdio's set-up. So the
   next take answers `-KOS_EOWNERDEAD` and traps its taker, ending its task; on a chip that holds
   one task, whose init shares the image's libc, it ends the whole image (boards.md). A wait a kill
   cancelled asks again through the contended entry alone (`kickos_mutex_lock_entry`), never the
   compare-and-swap, so the thread dies at that entry. A kill that lands before an uncontended take
   dies at the first system call inside the section, holding the lock: inside stdio that is
-  `_write`, and the libc lock's next taker traps. malloc's section makes no system call (`_sbrk`
+  `_write`, and that lock's next taker traps. malloc's section makes no system call (`_sbrk`
   is a user bump), so a kill never ends a thread inside it. The space's startup is the same case:
-  a starter that is not its task's entry thread, killed before it takes the libc lock, dies at the
+  a starter that is not its task's entry thread, killed before it takes a libc lock, dies at the
   first system call a constructor makes, and the lock's next taker traps, ending the task. A
-  try-acquire tries the mutex with a zero deadline. There is one pair
-  per address space, which is one per heap: a translating board starts each space's copy of the
-  image data at zero, so each task has its own; a region board's tasks share the image's, and any
-  of their threads can take it, so one thread can stall every task's stdio and malloc. Being
+  try-acquire tries the mutex with a zero deadline. There is one set of static locks per address
+  space, which is one per heap, plus one lock per `FILE`: a translating board starts each space's
+  copy of the image data at zero, so each task has its own; a region board's tasks share the
+  image's, and any of their threads can take them, so one thread can stall every task's stdio and
+  malloc. Being
   words, they cost no capability slot, no kernel object and no task budget, and
   `kos_libc_malloc_lock` and `kos_libc_file_lock` name each for a caller that must take one
   directly. The toolchain's newlib must be
-  built with retargetable locking (release 1.1 on): the TU refuses to compile against one
+  built with retargetable locking (KickOS toolchain 1.2 on): the TU refuses to compile against one
   without it, and a link forces its object in ahead of libc's no-op defaults.
 
 ---
 
 ## Build system
 
-- **CMake + Ninja.** Toolchain files `toolchain-arm-none-eabi.cmake` / `toolchain-host.cmake`;
-  presets in `CMakePresets.json` + `cmake/presets/*.json`.
+- **CMake + Ninja.** Toolchain files `cmake/toolchain-*.cmake`, one per toolchain family plus
+  the host's and the installed package's; presets in `CMakePresets.json` + `cmake/presets/*.json`.
 - Board select `-DKICKOS_BOARD=<board>` plus `-DKICKOS_CONFIG_VARIANT=<variant>` (or a preset,
-  which is exactly that pair and nothing else); the board descriptor pins chip, arch,
+  which sets that pair, the toolchain file and test-shape knobs such as `KICKOS_TEST_SHAPE`);
+  the board descriptor pins chip, arch,
   memory map, console driver, clock config, linker script, and the variant's defconfig
   states the configuration, the memory-protection posture included.
-- Static libs: `kickos_kernel` (TCB/scheduler), `kickos_arch_<arch>`, `kickos_lib`, `kickos_user`
-  (linked as one RESCAN link group, since arch<->kernel reference each other). A clean split
+- Static libs link as two groups: the user side's RESCAN group (`kickos_user_<profile>`, one per
+  newlib profile, `kickos_lib` and the libc) and the kernel's (`kickos_kernel` (TCB/scheduler),
+  `kickos_chip_<chip>`, `kickos_arch_<arch>` and `kickos_lib`), since arch, chip and kernel
+  reference each other. A clean split
   separates `kickos_kernel` (TCB/scheduler) from **`kickos_system`** -- the fleet-wide system
   layer: an INTERFACE header home for the syscall error taxonomy (`errno.h`), the
   capability-index convention (`cap_index.h`, renumberable downward only), the init seam
@@ -1159,7 +1235,7 @@ feeds the slave app.
   class/service driver layer plus the composed init, both **populated**.
   `system/driver/<chip>/<name>/` carries the driver libs -- `esp32/lx6uart`, `esp32c6/c6uart`,
   `imxrt1062/rt1062usb`, `mk64f/{k64dspi,k64uartirq}`, `rp2xxx/rpusb`, `rx72m/rxsci`,
-  `stm32f411/f4uartirq`, `xmc4800/{xmcssc,xmcuartirq}` -- and `system/init/compose/`
+  `sim/{simcon,simuart}`, `stm32f411/f4uartirq`, `xmc4800/{xmcssc,xmcuartirq}` -- and `system/init/compose/`
   carries the init, which walks the composition table.
   `kickos_system` carries no archive, so it links separately (never in a RESCAN
   group) and is propagated to every app via `kickos_core`.
@@ -1183,8 +1259,8 @@ feeds the slave app.
   one system target, which carries the init, the emitted table and the heap:
   `kickos_compose(<system> <composition.yaml>)` makes one, `kickos_compose(<system> PARTITION
   <node0.yaml>...)` one on a node of an AMP partition, and `KickOS::system_default` is the
-  board's default composition's (`docs/design-m10-target.md`, section 5), or on a board with none a
-  stub whose link fails on a required symbol naming the remedy. Every exported target
+  board's default composition's (`docs/design-m10-target.md`, section 5); the configure refuses a
+  board with none. Every exported target
   is named `KickOS::<name>`: installed through the export's namespace, in tree through an `ALIAS`
   of the same name, so the package's own CMake names one target either way.
   A flag or link mode the kernel needs is set where inheritance carries it to a library added
@@ -1212,8 +1288,9 @@ feeds the slave app.
   `C_STANDARD 11` posture to every app at directory scope. Switching sim<->MCU is a one-word
   `BOARD`/toolchain change.
   First-class acceptance criterion, gated both ways (`tests/integration/check_oot_export{,_mcu}.sh`)
-  on one board per `KICKOS_ARCH` (`tests/integration/oot_arch_boards.txt`), which is the only
-  thing in the tree that reads an installed package from outside.
+  on one board per `KICKOS_ARCH` (`tests/integration/oot_arch_boards.txt`); these and
+  `check_oot_mcu_run.sh` are the only things in the tree that read an installed package from
+  outside.
   KickOS's own warning flags are **never** part of that interface -- they are this project's
   hygiene policy, applied `PRIVATE` to targets we own, and a consumer's diagnostics stay theirs.
 - **Programs.** A composition's task runs `program: <target>` or `driver:`. A program is an executable whose
@@ -1221,8 +1298,8 @@ feeds the slave app.
   ends its task (ruling D4, 2026-10-29). A signal whose default action ends a process ends the
   task with 128 + sig, so `abort`, a failed `assert` and `std::terminate` in any thread end it with
   134 (ruling D5). A program links `KickOS::kickos` (`kickos` in
-  tree): the user headers and runtime, without the kernel. A program's `main` stays `main`;
-  any other target linking `KickOS::kernel` is compiled with `-Dmain=the renamed app main`.
+  tree): the user headers and runtime, without the kernel. A program's `main` stays `main` at
+  compile; only the image link renames one where it must (below).
   `program: main` is the executable
   linking the system, or the target `kickos_compose(<system> <file> DEFAULT <target>)` names,
   which that call links the system into, and `kickos_emit_image(<system>)` then emits that
@@ -1307,11 +1384,13 @@ feeds the slave app.
   `kickos_emit_image()`, or `kickos_image_link()` for a link nobody emits, makes
   `tools/image-link.py` the target's linker launcher, so an image link starts from CMake's own
   link command. On region and flat boards, the ESP32 and the RX, the tool links each image on its
-  own first (`-r`) and makes every symbol local but the header, image 1's renamed
-  `kickos_image1_header`. An object marked `KOS_IMAGE_INIT_OBJECT()` goes to image 0 alone, one
+  own first (`-r`) and makes every symbol local but the header, image `n`'s renamed
+  `kickos_image<n>_header` past image 0. An object marked `KOS_IMAGE_INIT_OBJECT()` goes to image 0 alone, one
   marked `KOS_IMAGE_BOTH_OBJECT()` and every archive to every image, one marked
   `KOS_IMAGE_TASK_OBJECT(k)` (the table copy and header the composer generates for declaration
-  `k`) to image `k + 1` alone, and any other object to every task image, so declared task `k` runs
+  `k`) to image `k + 1` alone, one marked `KOS_IMAGE_SYSTEM_OBJECT()` to the image of every
+  declaration, a program's included, and any other object to the image of every declaration not
+  running a program of another target, so declared task `k` runs
   image `k + 1`, which holds the whole app. A link holding no marked object is one image. One
   final link then places them with the kernel, each image's window sized from what it holds, its
   `.data`, its `.bss` and the composition's heap, rounded to the protection unit's rule, and that
@@ -1340,9 +1419,9 @@ feeds the slave app.
   device's lines, which the create claimed. `bring_up` spawns the descriptor's other threads into
   the task, delegating each its roles from the entry thread's layout, the threads past `BARRIER`
   waiting on the readiness latch, then runs thread 0's body. `AUTHORITY` names what the entry
-  thread itself runs with; the threads it spawns hold none. The `KICKOS_BOARD` cache-var help and the
-  MPU-enforcement board list are **derived from globs** over `boards/*/board.cmake`, so neither
-  goes stale against the fleet.
+  thread itself runs with; the threads it spawns hold none. The `KICKOS_BOARD` cache-var help is
+  **derived from a glob** over `boards/*/board.cmake`, so it does not go stale against the fleet;
+  a cross build never shows it, its toolchain file having made the cache entry first.
 - **Declaring a QEMU test.** The test helpers are the tree's own, in the uninstalled
   `tests/cmake/kickos_tests.cmake`: `kickos_add_qemu_test([NAME] TARGET SCRIPT ...)` is a QEMU
   boot gate (exit 77 = SKIP) that keeps the per-board QEMU env prefix in exactly one place.
@@ -1351,8 +1430,8 @@ feeds the slave app.
   per-core park/wake event ring (`kickos/smptrace.h`) into `smptrace.cc`, `sync.cc` and `sched.cc`;
   it is a diagnostic knob for an SMP park that never woke, never a posture, and the guarded code
   compiles to nothing when it is off. `kickos_smp_trace_arm`, an object library nothing links,
-  compiles those three TUs with it on under the kernel's flags in every build, so the arm cannot
-  rot unnoticed while every preset ships it off.
+  compiles those three TUs and `smptrace_arm.cc` with it on under the kernel's flags in every
+  build that ships it off, so the arm cannot rot unnoticed.
 
 ---
 
@@ -1361,24 +1440,22 @@ feeds the slave app.
 The object/credential model layered on the MPU enforcement. Enforcement is only meaningful once
 hardware constrains unprivileged userspace, so this model is designed against *all* object types
 that exist (endpoint, notification, IRQ handle, memory grant), not over-fit to one. **Status:
-every `CapType` is live.** The ENDPOINT/IPC (`CAP_ENDPOINT`) path
-landed at M3, silicon-validated under enforcement; `CAP_IRQ` (a tier-1 interrupt-line binding,
-minted by `irq_claim` -- see *Drivers & interrupts* above) and `CAP_REPLY` (the one-shot reply cap,
-minted by `cap_install_reply`) are equally live. `CAP_FRAME` (a RUN of physical frames) and
-`CAP_ASPACE` (an address space, named by a generational domain handle) landed at M6.5 C1 and are
-built only where the board translates; the two of them take the last values the type field holds,
-and `CAP_KIND_MAX` is what a third kind would fail against. Each object pool was added additively
+every `CapType` is live**: `CAP_ENDPOINT`, `CAP_REPLY` (the one-shot reply cap, minted by
+`cap_install_reply`), `CAP_IRQ` (a tier-1 interrupt-line binding, minted by `irq_claim` -- see
+*Drivers & interrupts* above), `CAP_NOTIFY`, `CAP_PROGRAM` and `CAP_WATCH` everywhere, and
+`CAP_FRAME` (a RUN of physical frames) and `CAP_ASPACE` (an address space, named by a
+generational domain handle) only where the board translates. `CAP_KIND_MAX` is checked against
+the entry's 4-bit type field, which holds 16 values. Each object pool was added additively
 via the recipe in Book ch.8.2, and `CAP_ASPACE` adds none and holds no reference: its handle goes
 stale at its task's end, and the space gives back every run it maps at its task's death. A frame run is charged to the
 task that minted it for the run's whole life (`invariants.md`,
 `task-within-its-budget-finds-its-slot`). When the minter dies, a task that holds a capability
 to the run or maps it keeps the run and is charged nothing for it; its capability table, its range
 list and the run pool bound what it can keep. The per-task admission walks the asking task's
-members' tables with interrupts masked: one compare per thread slot, then each member's table width
-in entry reads, each charged entry costing a `SlotPool::live_index` and each `CAP_IRQ` entry one more
-resolve and a `SlotPool::index_of`. That last one divides on the 64-bit targets, where
-`sizeof(Notification)` is 24, and not on the 32-bit ones, where it is 16. An attach pays the walk
-once per task slot (the task pool size). The contract below is code-synced to `kernel/include/kickos/cap.h`,
+members' tables and bindings with interrupts masked, in time linear in their capability slots:
+each charged entry costs a `SlotPool::live_index`, and each IRQ binding's notification a
+`SlotPool::index_of`, which divides on the 64-bit targets, where `sizeof(Notification)` is 24,
+and not on the 32-bit ones, where it is 16. The contract below is code-synced to `kernel/include/kickos/cap.h`,
 `kernel/syscall/cap.cc`, `kernel/syscall/syscall.cc`.
 
 **Every budget is a ceiling, and a pool's budgets sum to at most the pool**, checked on the host
@@ -1393,9 +1470,10 @@ by the composer (maintainer, 2026-10-22; `tools/compose/kickos_compose/supply.py
   run is exactly the declared width; wider tables reserve a ceiling count of chunks, so the last
   chunk's tail is paid for and unaddressable. **The width is per TASK, not per image**: root gets
   the init's width, every spawned thread its task's, and the slab is the sum of every
-  declaration's slots rather than the widest times the pool. Root's table is what the init holds; the grant-list floor `KICKOS_MAX_SPAWN_GRANTS + 1`
-  is the child width, and a board whose supply is below it fails the configure. Do not recompute the
-  `.bss` cost: the `KickOS: cap table =` configure line is the authority. A `CapEntry` is
+  declaration's slots rather than the widest times the pool. Root's table is what the init holds,
+  and a task that states no width takes the reserved indices plus `KICKOS_MAX_SPAWN_GRANTS`, in
+  whole chunks. Do not recompute the `.bss` cost: the composer's widths and the slab size it emits
+  are the authority (`tools/compose/kickos_compose/supply.py`). A `CapEntry` is
   16 bytes and **fully spent**: the global object handle and the whole 32-bit generation of the
   pool slot it names, checked on every lookup (`cap_obj`), `CapType`, the rights bits, the
   cap-gen, a `CAP_REPLY`'s 8-bit call sequence packed into the spare bits beside the type and the
@@ -1413,7 +1491,8 @@ by the composer (maintainer, 2026-10-22; `tools/compose/kickos_compose/supply.py
   precondition is the resolve contract: **the caller holds `IrqLock`, and the resolved pointer is
   used under the SAME continuous lock** -- so a concurrent `handle_close` cannot free the object
   between resolve and use. Two independent generations guard it: per-thread **cap-gen**
-  (use-after-close) plus global **object-gen** (use-after-destroy), both `uint16_t`.
+  (use-after-close, `uint16_t`) plus global **object-gen** (use-after-destroy), the pool slot's
+  32-bit generation, of which a handle carries the low 16 bits.
 - **Rights are four bits, each enforced at a real site (no dead field):** `CAP_WAIT` (endpoint
   receive, notification bind, IRQ ack, discard and bind; a notification wait needs no capability,
   the bind being its authority), `CAP_SIGNAL` (endpoint send, notification signal, IRQ raise),
@@ -1434,14 +1513,14 @@ by the composer (maintainer, 2026-10-22; `tools/compose/kickos_compose/supply.py
   `KOS_CAP_STDOUT` (the send-only console endpoint). A service is reached by
   path, never by a well-known index. Axis-3 authority is deliberately **not** one of them: the
   authority word names no pool object, holds no refcount and bumps no generation, so it lives in
-  the TCB as `Thread::authority` (8 bits in existing padding) and costs no index on any board.
+  the TCB as `Thread::authority` (one 32-bit word in the padding before `slice_deadline_ns`;
+  RXv3 pays its 4 bytes) and costs no index on any board.
   `KOS_CAP_AUTHORITY` survives as a **pseudo-handle** -- `0x7FFFFFFF`, whose index field is the
   all-ones value the codec's capacity rule keeps out of every table, pinned by a `cap.h`
   static_assert -- so `kos_cap_narrow` still has a name for the word without the word owning a
-  slot. **The authority width is 8 bits**, bounded by
-  `Thread::authority` and `kos_thread_params::authority` alike: six are defined, so a seventh and
-  eighth cost nothing and a ninth widens both fields. An
-  **own-create** (`sem`/`endpoint` create) takes the head of the run's free list in O(1)
+  slot. **The authority width is 32 bits**, bounded by
+  `Thread::authority` and `kos_thread_params::authority` alike: ten are defined. An
+  **own-create** (endpoint or notification create) takes the head of the run's free list in O(1)
   (`cap_install` -> `cap_run_peek_free`) and **allocates nothing**, refusing `-KOS_EMFILE` when the
   table is full. It can **never alias a reserved slot**, and not because of a scan floor: the
   reserved plane is simply never THREADED ONTO the list -- `cap_run_free_build` starts at
@@ -1452,21 +1531,24 @@ by the composer (maintainer, 2026-10-22; `tools/compose/kickos_compose/supply.py
   ONLY by the kernel: `cap_install_defaults` seats stdout.
   Userspace only *names* a reserved slot by these constants -- it never chooses the index. The
   range is not frozen, but either direction is an ABI break: renumber **downward** only for a
-  slot nothing seats -- root's table, the board's supply, gains it as a dynamic slot, while a
-  child's, `KICKOS_MAX_SPAWN_GRANTS + KICKOS_CAP_FIRST_DYNAMIC` wide, narrows by it; **append**
-  by raising `KICKOS_CAP_FIRST_DYNAMIC`, which widens every child's table and takes a dynamic
-  slot from root's -- so weigh it
-  first against putting the state in the TCB, as the authority word does. The `cap.h`
-  static_assert floors the dynamic count at >=1 either way, and `abi.h` defines the default
-  delegation index as `KOS_CAP_FIRST_DYNAMIC`.
+  slot nothing seats -- every table gains it as a dynamic slot, and a default width, the
+  reserved indices plus `KICKOS_MAX_SPAWN_GRANTS` in whole chunks, may narrow by it; **append**
+  by raising `KICKOS_CAP_FIRST_DYNAMIC`, which may widen every default table and takes a dynamic
+  slot from each stated one -- so weigh it
+  first against putting the state in the TCB, as the authority word does. A static_assert in
+  `kernel/include/kickos/pool_storage.h` keeps the init's table above the reserved range, one in
+  `kernel/syscall/syscall_thread.cc` pins `KOS_CAP_FIRST_DYNAMIC == 1` (an append lifts it), and
+  `abi.h` defines the default delegation index as `KOS_CAP_FIRST_DYNAMIC`.
 - **B1 wire contract (every in-tree app that builds a spawn grant list depends on it):** a fresh
   child table has cap-gen 0 in every slot, so
   on a fresh table `handle == index`; delegation places delegated cap `i` at child index
   `KOS_SPAWN_DELEGATED_CAP0 + i` (`KICKOS_CAP_FIRST_DYNAMIC + i`, today `i + 1`, so a default grant
   list fills the first dynamic slots and the child's own-creates follow it), and
   `cap_install_defaults` seats the stdout
-  cap at index 0 only once the console is published (pre-publish it seats nothing -- a plain app
-  needs no manifest and falls back to `kconsole_write`). Delegation rides
+  cap at index 0 only once a console is published, and the first publish seats every live
+  thread's empty index 0 too (`console.md`); before any publish it seats nothing, and a plain app
+  needs no manifest, its output going to the kernel console through `kos_kconsole_write`.
+  Delegation rides
   `kos_thread_params.caps` (each entry `(source_cap, rights_mask)`),
   requires the source cap carry `CAP_TRANSFER`, and NARROWS rights subset-only (`child.rights =
   parent.rights & mask`; a mask adding a bit the parent lacks is rejected, never widened); the
@@ -1485,8 +1567,9 @@ by the composer (maintainer, 2026-10-22; `tools/compose/kickos_compose/supply.py
   handle does.
 - **Low-barrier is a hard constraint.** A plain app never writes a capability manifest: the
   runtime/root task wires the default cap set (`cap_install_defaults`), which seats the stdout cap
-  at reserved index 0 once the console is published and nothing before -- `write`/`printf` stays a
-  direct syscall until console handover (#4) gives it a cap argument. Customization is opt-in
+  at reserved index 0 once a console is published and nothing before -- `write`/`printf` reach
+  the kernel console through its syscall until then, and the console service through index 0
+  after, with no fall back to the kernel console (`console.md`). Customization is opt-in
   delegation. Do not resurrect CapDL-manifest-to-boot friction -- the exact seL4 pain KickOS
   exists to avoid.
 
@@ -1519,12 +1602,12 @@ lock/unlock are thread-context only (an ISR owns no thread identity), and no int
 writes a user word.
 
 **What the mutex word reports, and to whom.** A holder's death reaches the next taker through the
-id the dead holder left in the word, with no robust list. The id carries the low 24 to 29 bits of
-its slot's 32-bit generation (`kernel/include/kickos/lock_id.h`), and `ThreadPool::alloc` reclaims
-the lowest exited slot first, so a word left untaken after its holder died names a live owner again
-once a later occupant of the same slot reaches the same truncated generation: 2^24 reuses of one
-slot on a 64-thread board and 2^29 on a small one, about 4.7 hours for a loop that spawns and joins
-1,000 threads a second. Waiters then park behind that thread and boost it, the libc locks, which
+id the dead holder left in the word, with no robust list. The id carries the low 23 bits of its
+slot's 32-bit generation on every system, the slot taking 8 bits for the thread-slot ceiling of
+254 (`kernel/include/kickos/lock_id.h`), and `ThreadPool::alloc` reclaims the slot that exited
+last first, so a word left untaken after its holder died names a live owner again once a later
+occupant of the same slot reaches the same truncated generation: 2^23 reuses of one slot, about
+2.3 hours for a loop that spawns and joins 1,000 threads a second. Waiters then park behind that thread and boost it, the libc locks, which
 have no timeout, hang their later callers, and that thread's own libc take sees itself as the holder
 and runs on the dead holder's depth. On a flat board, which enforces nothing, any task can write a
 word naming a live thread of another task. A lock of that word boosts the named thread to the
@@ -1540,14 +1623,14 @@ fixed kernel buffers rather than aliasing (a fault reporter that `%s`-prints an 
 pointer is an info-leak oracle). Handles then resolve at that already-checked boundary. This
 closes the confused-deputy path a whole-arena syscall raise would leave open.
 
-**Console device handover.** The kernel owns the buffered debug console at boot. Because two
+**Console device handover.** The kernel owns the buffered debug console at boot, on the UART the
+board file names (a composition reaches it as `/dev/console`). Because two
 drivers cannot share one peripheral, an ownership axis `g_console_state`
 (KERNEL_OWNED / HANDING_OFF / USER_OWNED / RECLAIMED / PANICKED) gates `console_emit` ahead of its buffered-vs-sync
 decision: in USER_OWNED the kernel touches the device on no path (RTT still carries kernel
 output). From the publish on, a user write to the kernel console is refused (`-KOS_EBUSY`), a
 reclaim and a panic included: the device comes back to the kernel alone. A console driver's
-create, gated on `AUTH_CONSOLE`, performs the handover, as
-the console publish call does for an empty task an app fills -- it **relinquishes** the buffered
+create, gated on `AUTH_CONSOLE`, performs the handover -- it **relinquishes** the buffered
 path via `console_tx_deinit` (flush, disable the TX interrupt, detach/NVIC-mask, disarm), takes a
 kernel ref on the userspace driver's stdout endpoint, then flips the state to USER_OWNED last; a
 stale chip writer that raced the flip is drained (via the `g_chip_writers` count, the publisher
@@ -1557,14 +1640,16 @@ holding HANDOUT, and the publish seats WAIT on it when it is missing, so the ini
 restarted console driver again and repeats the first handover (see [console.md](console.md),
 "Capability handover"). The **field panic path reclaims** the UART:
 `kpanic_enter` calls `arch_console_reclaim` and flips to PANICKED, and `kickos_isr_fault`
-funnels through `kpanic_enter` so a terminal fault in the driver still reclaims and polled-prints;
-the diag LED stays the always-present 1-bit last resort. A chip `arch_console_reclaim` body
+funnels through `kpanic_enter` so a terminal fault in the driver still reclaims and polled-prints.
+The diagnostic LED the board file names is the 1-bit last resort: a task may hold its pin like any
+GPIO, and the kernel takes the pin back (on an ESP32-C6 board whose LED is RMT-driven, the RMT
+too) only at the terminal panic, to blink it. A chip `arch_console_reclaim` body
 force-retakes the peripheral and rewrites every in-window register to a known baud/state, since
 userspace config is untrusted; every chip has one except `an505`, `imx8mp`, `mps2`, `nrf51`,
-`q35`, `sam3x8e`, `stm32f103`, `stm32f302` and the three `virt_*` machines (the live set is
-`grep -rn "^void arch_console_reclaim(void)" arch/` minus the declaration in
-`arch/include/kickos/arch/arch.h`; the `arch/arm/chip/xmc4800/usic_uart.cc` one is
-silicon-witnessed), and those keep the no-op fallback TU, so on them the reclaim is wiring
+`q35`, `sam3x8e` and the three `virt_*` machines (the live set is
+`grep -rn "^void arch_console_reclaim(void)" arch/*/chip`; the
+`arch/arm/chip/xmc4800/usic_uart.cc` one is silicon-witnessed), and those take the seam default
+(`arch/seam_defaults.cmake`), whose body does nothing, so on them the reclaim is wiring
 with nothing behind it (see [console.md](console.md)). Routing userspace output through a kernel syscall to "share" the device is
 rejected -- an ambient-authority console service contradicts the microkernel split.
 
@@ -1595,16 +1680,16 @@ structs or a tiny IDL.
   (`find_package` + plain `add_executable` linked to `KickOS::kernel` and
   `KickOS::system_default`), runs, and ends with its `main`'s status.
 
-**Silicon.** Both halves are done and the second is what M2 closed:
+**Silicon (bench steps):**
 
-- **Privilege boundary** -- flash; UART output matches the sim. GDB confirms the MSP/PSP split,
-  unprivileged `CONTROL`, and SVC syscalls crossing the boundary.
+- **Privilege boundary** -- flash; UART output matches the sim.
 - **Enforcement** -- per-thread MPU regions are loaded on every switch-in, and a wild
   cross-domain user write **traps**: MemManage on the ARM PMSA parts (XMC4800, i.MX RT1062,
   RP2040 v6-M, RP2350 v8-M), a SYSMPU-reported bus fault on K64F, the access exception via
   MPESTS/MPDEA on RX72M, and `mcause=7` under PMP on ESP32-C6. Proving the *negative* is the
   point: `mpu_fault` is a dedicated binary whose deliberate cross-domain store must NOT
-  complete, because "the MPU is on" is not "the MPU protects" (Book ch.7.4).
+  complete, because "the MPU is on" is not "the MPU protects" (Book ch.7.4), and
+  `tests/integration/check_mpu_fault.sh` judges its capture.
 
 Per-chip evidence, dates and the remaining non-gating tails are in `../m2-readiness.md`;
 which of this CI re-checks on each push -- and which stays a bench step -- is in
@@ -1614,19 +1699,15 @@ which of this CI re-checks on each push -- and which stays a bench step -- is in
 
 ## Sim end-goal (forward-looking -- not built yet, but constrains the sim design now)
 
-The eventual purpose of the sim is to run a **KickCAT EtherCAT slave** (`../KickCAT`, C++17)
-against a software **`EmulatedESC`** as an in-repo example -- full-software EtherCAT testing.
-KickCAT already ships a `freedom-k64f` slave example (NuttX + LAN9252 SPI), the same K64F that
-is our #1 MCU, so the north star is one slave app running on KickOS/K64F (real SPI ESC) *and*
-KickOS/sim (`EmulatedESC`).
+The eventual purpose of the sim is to run a **KickCAT EtherCAT slave** (`../KickCAT`) against a
+software-emulated ESC as an in-repo example -- full-software EtherCAT testing. The north star is
+one slave app running on KickOS/K64F (a real SPI ESC) *and* on KickOS/sim (the emulated one).
 
-What KickCAT needs from the OS is modest: a single-threaded event loop (`slave::Slave::routine()`
-in `while(true)`), an optional timer/condvar, and the two-method `AbstractESC::read/write`.
-`EmulatedESC` is pure software, so an in-sim slave needs no hardware bridge. KickCAT already has
-an OS-abstraction layer (Linux/Windows/PikeOS/NuttX); the out-of-scope integration is adding a
-KickOS backend.
+What a slave needs from the OS is modest: a single-threaded event loop, an optional
+timer/condvar, and the ESC's read/write pair. An emulated ESC is pure software, so an in-sim
+slave needs no hardware bridge; the out-of-scope integration is a KickOS backend for KickCAT's
+OS-abstraction layer.
 
-Hosting shapes (both with KickCAT precedent): preferred = multiple `kernel+userspace` instances
-in one process (KickCAT `LoopbackSocket` + `EmulatedNetwork`); fallback = multiprocess with IPC
-(KickCAT `network_simulator` + TAP-over-shared-memory). This is why invariant #7
-(instance-scoped state) and pluggable external event sources are honored from day one.
+Hosting shapes: preferred = multiple `kernel+userspace` instances in one process; fallback =
+multiprocess with IPC. This is why `instance-scoped-state-no-arch-crossing` and pluggable external
+event sources are honored from day one.

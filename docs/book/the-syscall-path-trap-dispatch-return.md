@@ -466,10 +466,12 @@ is the one place the kernel streams a user buffer privileged instead of copying 
 through the bounce seam (which is why it clamps the length and bounds the buffer against
 the caller's own regions before reading a byte).
 
-The libc bottom edge shows the intended shape working end to end: `_write` prefers IPC,
-sending to the calling thread's own stdout capability, and falls back to the kernel
-console only when there is no such capability or the driver is gone. The kernel path is
-the fallback, not the road.
+The libc bottom edge shows the intended shape working end to end: `_write` sends to the
+calling thread's own stdout capability. Only a thread with no stdout capability writes
+through the kernel console, and only until a console driver is published: the first
+publish seats every such thread on the driver, and from then on the kernel refuses user
+output. A driver that is gone does not send its clients back to the kernel; their writes
+are refused. The kernel path is the bring-up path, not a fallback.
 
 ## What it costs, and when not to use it
 

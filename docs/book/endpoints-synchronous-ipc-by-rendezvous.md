@@ -154,7 +154,7 @@ send(cap, buf, len, deadline):                       // deadline may be "never"
         IrqLock lock
         e = cap_resolve(current, cap, CAP_ENDPOINT, CAP_SIGNAL)   // need the send right
         if e == nullptr:            return -EBADF / -EPERM
-        if not receiving(e):        return -ECONNREFUSED // nobody serves it (below)
+        if not servable(e):         return -ECONNREFUSED // dead for good (below)
         w = wq_pop_highest(e->recv_waiters)
         if w != nullptr:                             // a receiver is parked -> deliver now
             n = min(len, w->ipc.len)
@@ -201,37 +201,37 @@ still name this endpoint?" but "is there a receiver?" `handout_holders` counts t
 carrying the **handout right** (`CAP_HANDOUT`), the one right a delegation may turn into
 another: its holder can seat a receiver by granting `CAP_WAIT` it does not itself hold. That
 is what an init restarting a server needs: it holds the endpoint across the restart without
-being counted as its receiver. A handout holder is never a receiver, so it never makes a
-sender wait. The receiver count drives two behaviours a plain refcount cannot:
+being counted as its receiver. Together the two counts answer the one question a sender
+asks: can anyone still serve this endpoint? They drive two behaviours a plain refcount
+cannot:
 
-- **The no-receiver answer.** A sender finds no receiver when `recv_holders == 0`, or when
-  the endpoint is *vacated*: its last receiver left and no receiver has waited on it since.
-  A server that a handout has seated, but that has not yet reached its first receive, is the
-  second case. The sender does not park, since nothing promises to release it. It is answered
-  `-ECONNREFUSED` at once, whatever its deadline. So from a server's death to the first
-  receive of the server that replaces it, every send and every call is refused. One endpoint
-  is the exception: the published console, while the task it names lives, parks its senders
-  even with no receiver. A send-only client closing its own capability drops
-  `endpoint_refs` but not `recv_holders`, so it must *not* trigger this; that is exactly why
-  the counts are separate.
-- **The parked senders.** When the *last* receive-holder goes away -- closes its
-  capability, narrows `CAP_WAIT` away, or exits -- any senders already parked would
-  otherwise wait forever. So the close protocol ([Chapter 8.2](adding-a-kernel-object-type-the-additive-recipe.md)) for an endpoint, on dropping
-  `recv_holders` to zero, wakes every parked sender with the same answer a new sender would
-  get, `-ECONNREFUSED`:
+- **The no-receiver answer.** A sender that finds no receiver waiting **waits for one**, as
+  it would for a busy server, as long as the endpoint can still be served: some capability
+  still carries `CAP_WAIT` or `CAP_HANDOUT`. A server between its death and its restart is
+  the common case: the init holds the handout right, so the endpoint is not dead, and the
+  sender waits under its own deadline (`-ETIMEDOUT` when it passes; a `KOS_POLL` sender is
+  answered `-EAGAIN`). Only an endpoint **dead for good**, with neither count above zero,
+  refuses a sender at once with `-ECONNREFUSED`, whatever its deadline. One endpoint is
+  the exception: the published console, while the task it names lives, counts as servable
+  even with no holder. A send-only client closing its own capability drops `endpoint_refs`
+  but neither holder count, so it must *not* trigger this; that is exactly why the counts
+  are separate.
+- **The parked senders.** When the drop of a right leaves the endpoint dead for good -- the
+  last `CAP_WAIT` and the last `CAP_HANDOUT` gone, by a close, a narrow, or the holder's
+  exit -- any senders already parked would otherwise wait forever. So the close protocol
+  ([Chapter 8.2](adding-a-kernel-object-type-the-additive-recipe.md)) for an endpoint wakes
+  every parked sender with the same answer a new sender would get, `-ECONNREFUSED`:
 
 ```
 case CAP_ENDPOINT:   // obj_close_protocol arm; runs on close, narrow AND teardown
     ep = resolve(e.obj)
-    if dropped has CAP_HANDOUT:  ep->handout_holders--
-    if dropped has CAP_WAIT and ep->recv_holders > 0:
-        ep->recv_holders--
-        if ep->recv_holders == 0:
-            ep->vacated = 1      // cleared when a receiver next waits here
-            if ep is the published console and its task lives:  return 0
-            while ((s = wq_pop_highest(ep->send_waiters)) != nullptr):
-                s->wait_result = -ECONNREFUSED
-                sched::wake(s)
+    servable = endpoint_servable(ep)   // a holder left, or the live published console
+    if dropped has CAP_HANDOUT and ep->handout_holders > 0:  ep->handout_holders--
+    if dropped has CAP_WAIT and ep->recv_holders > 0:        ep->recv_holders--
+    if servable and not endpoint_servable(ep):    // this drop left it dead for good
+        while ((s = wq_pop_highest(ep->send_waiters)) != nullptr):
+            s->wait_result = -ECONNREFUSED
+            sched::wake(s)
     return 0     // a close is never refused
 ```
 
@@ -240,8 +240,9 @@ capability's own close arm answers (`reference/ipc-call-reply.md`).
 
 The no-receiver answer and the parked senders' wake are gap-free with respect to each other
 precisely because both run under the one `IrqLock`: a sender either parks while the
-endpoint has a receiver (and is later woken by the last close) or finds none and is answered
-at once. There is no window in between.
+endpoint can still be served (and is later taken by a receiver, or woken by the drop that
+leaves it dead for good) or finds it dead and is answered at once. There is no window in
+between.
 
 Note the contrast with the mutex. A mutex has no capability and no rights at all: it is a
 word in user memory, and any thread that can write the word can take the lock

@@ -575,8 +575,8 @@ thread holds, through the same per-type protocol and reference drop as `handle_c
 
 What the close protocol does, type by type:
 
-- **An endpoint.** As on a close: if this was the last capability that could receive, every
-  sender parked on it is answered `-KOS_ECONNREFUSED` at once.
+- **An endpoint.** As on a close: if this was the last capability that could receive or hand
+  out a receiver, every sender parked on it is answered `-KOS_ECONNREFUSED` at once.
 - **A reply capability.** If the thread was a server holding a caller's reply capability, the
   caller is woken with `-KOS_EPIPE` ([Call and reply](05-call-and-reply.md)).
 - **An IRQ capability.** These are released first, all in one locked pass, so a supervisor

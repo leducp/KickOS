@@ -83,13 +83,16 @@ fractured along this line at M1. The implementations:
 |---|---|---|---|---|
 | armv7m (silicon) | DWT `CYCCNT` (enabled by `kickos_armv7m_init`) | 32 | core clk | **uniform arch-layer fallback TU** (`arch/arm/armv7m/arch_trace_now_default.cc`). Cycle-accurate. |
 | armv7m / mps2 and an505 (QEMU, boards `qemu`, `qemu-m3`, `qemu-m7`, `qemu-m33`) | the low word of `arch_clock_now`'s own count, the CMSDK dual timer's timer 1 free-running at SYSCLK (`chip_mps2.cc` defines its own, QEMU's DWT reading zero) | 32 | SYSCLK: 25 MHz on mps2, 20 MHz on an505 | emulated, so structural coverage only; drives the QEMU **structural** CI gate 4 (section 8) so the fragile PendSV-tail asm gets automated coverage. |
-| armv6m / RP2040 (`picopi`) | free-running **1 us TIMER** (one `TIMERAWL` read; same source as `arch_clock_now`) | 32 | 1 MHz | **chip-provided capability** (`chip_rp2040.cc`), no ALARM spent, SysTick untouched. Coarse (below). |
+| armv6m / RP2040 (`picopi`), armv8-M / RP2350 (`pizero2350`) | free-running **1 us TIMER** (one `TIMERAWL` read; same source as `arch_clock_now`) | 32 | 1 MHz | **chip-provided** (`chip_rp2xxx.cc`, which also displaces the armv7m DWT fallback on the RP2350), no ALARM spent, SysTick untouched. Coarse (below). |
 | armv6m / nRF51 (`microbit`, a QEMU vehicle) | the low word of `arch_clock_now`'s own count, TIMER0 free-running at 1 MHz (`chip_nrf51.cc`) | 32 | 1 MHz | structural coverage only, like mps2. |
 | sim | `arch_clock_now` -> **us** as u32 (ns/1000) | 32 | 1 MHz | us not ns, so it wraps at ~71 min not 4.29 s (CI runs never alias). Logic/structural only, not a timing benchmark. |
-| xtensa / esp32 | `CCOUNT` (RSR) -- free-running, independent of the kernel timer (`arch_xtensa.cc`) | 32 | CPU clk | cycle-accurate. |
+| xtensa / esp32 | the low word of TIMG0 T0, the counter `arch_clock_now` also reads (`chip_esp32.cc`) | 32 | 40 MHz (APB / 2) | one time base for both cores, which the per-core `CCOUNT` is not. Not a cycle counter; wraps in about 107 s. |
 | rx / rx72m | the free-running **CMTW1** the RX port already runs for `arch_clock_now` (one `CMWCNT` read; CMTW min prescaler is PCLK/8) (`arch_rxv3.cc`) | 32 | ~PCLK/8 | **not** a "cycle counter" -- RXv3 has none. |
 | riscv / rv32imac, chip `virt` (`qemu-riscv`) | `rdcycle` CSR, low 32 bits (`arch_rv32imac.cc`), read by the kernel only: the virt CPU has S-mode, and `kickos_rv32_init` opens `scounteren.TM` alone, so a U-mode `rdcycle` traps | 32 | CPU clk | emulated, so structural coverage only. |
 | riscv / rv32imac, chip `esp32c6` (`esp32c6-wroom`) | **none.** The HP core implements no Zicntr counter (C6 TRM v1.2 s1.5.1), so the arch `rdcycle` reader is an illegal instruction there, in M-mode as well as U-mode. `HAS_TRACE_CLOCK` is n and telemetry is refused at configure. | -- | -- | the part's own counters (custom `mpccr`, CLINT `MTIME`) are not wired to `arch_trace_now`. |
+
+No other target has a trace clock: armv8a, rv64imac and x86_64 select no `HAS_TRACE_CLOCK`, so
+configure refuses telemetry there as on the ESP32-C6.
 
 **Why RP2040 stays at 1 us.** SysTick **is** the kernel's tickless one-shot timer
 on this port (`arch_armv6m.cc`; re-armed every switch via `ktime_rearm`), so it
@@ -165,7 +168,9 @@ failure mode:
   and a closing SESSION from `kickos_trace_final_session` (called by
   `arch_shutdown` on the flushing backends). Each pairs a u32 trace stamp `t`
   with a u64 `arch_clock_now` anchor `t_anchor`; the two anchors define the
-  tick->ns rate and tie the trace domain to real time (section 7). The decoder's
+  tick->ns rate and tie the trace domain to real time (section 7). Only the sim and
+  mps2 call it from `arch_shutdown`, so a silicon trace carries the opening SESSION
+  alone. The decoder's
   unwrap assumes at most one wrap between consecutive records; in practice the
   clamped SysTick one-shot bounds record gaps far below the wrap period on MCUs
   (the timer ISR is itself traced), and the sim's us clock wraps at ~71 min.
@@ -282,8 +287,9 @@ weakly-ordered or multi-master core injects its real fence there (ESP32 ->
 Cached-core caveat (ESP32/RX72M): the ch1 buffer must be uncached (or
 cache-maintained), which also makes those ports' per-emit cost differ -- factored
 by the per-port probe calibration (section 9). Ring size: `KICKOS_RTT_CH1_SIZE`,
-default 4096 bytes; the sim/CI preset raises it (a host that drains only at
-shutdown must hold a whole run).
+default 4096 bytes, from 256 to 65536; the telemetry presets raise it to 16384 (a host
+that drains only at shutdown must hold a whole run). A record that does not fit is
+dropped whole and counted (rule (c)); the emitter never waits for the host.
 
 ## 5. Instance scoping
 
@@ -300,14 +306,15 @@ thread-pool slot inside `g_instance` and idle's is `Kernel::idle_tcb`, so
 
 ## 6. Config
 
-`KICKOS_TELEMETRY = off | rtt` (cache STRING, per-board default `off`). `off` =>
+The Kconfig choice `TELEMETRY_OFF` / `TELEMETRY_RTT` (default off), read by CMake and C as
+`KICKOS_TELEMETRY` = `off` | `rtt`. `off` =>
 every `ktrace_*` an empty inline, the asm hooks `#if`-compiled out,
 `arch_trace_now` unreferenced -> literal zero cost. `rtt` requires
-`HAS_TRACE_CLOCK` (section 1) AND `KICKOS_CONSOLE in {rtt, both}`, else the
-configure refuses it. The build bakes the SESSION arch id in as
-`KICKOS_TRACE_ARCH` (section 14). Ready-made presets: `sim-telem`
-(`KICKOS_CONSOLE=both`, `KICKOS_RTT_CH1_SIZE=16384`) and `qemu-telem`
-(`KICKOS_CONSOLE=both`), in `cmake/presets/`. Growth path (NuttX-style, section
+`HAS_TRACE_CLOCK` (section 1) AND the RTT console (`CONSOLE_RTT` or `CONSOLE_BOTH`),
+else the configure refuses it. The build bakes the SESSION arch id in as
+`KICKOS_TRACE_ARCH` (section 14). Ready-made presets: `sim-telem` and `qemu-telem`
+(`cmake/presets/`), whose `telem` defconfigs (`boards/sim/configs/telem/`,
+`boards/qemu/configs/telem/`) set `CONSOLE_BOTH` and a 16384-byte ch1 ring. Growth path (NuttX-style, section
 "prior art"): per-event-class enables (switch / syscall / irq) as booleans later.
 
 ## 7. Host decoder (`tools/kicktrace.py`)
@@ -412,8 +419,9 @@ uncorrected the baseline-vs-MPU comparison survives (absolute baselines use
 ## 10. Phasing
 
 - **2a (landed, in-tree):** TCB `uint16_t id` + tid-0 convention;
-  `arch_trace_now` on every port (armv7m DWT, mps2/nrf51 semihosting, RP2040
-  1 us TIMER, sim us, xtensa CCOUNT, rx CMTW1, riscv rdcycle); the layered
+  `arch_trace_now` on every port with a trace clock (armv7m DWT, mps2 dual timer,
+  nrf51 TIMER0, RP2040/RP2350 1 us TIMER, sim us, ESP32 TIMG0, rx CMTW1, rv32 virt
+  rdcycle); the layered
   encoders + record format; `ktrace_*` + SWITCH (physical-swap hook in every
   port's switch path), SYSCALL, IRQ (incl. the timer ISR); the RTT ch1
   record-atomic sink + the CMake publish-barrier seam; `Kernel`-scoped counters;
@@ -488,7 +496,8 @@ The same instrumented stream gives, at increasing cost:
   `telemetry_idmap` gate (section 8) cross-checks the decoder's `ARCH_NAME` /
   `SYSCALL_NAME` tables against the C++ source.
 - **ch1 ring size:** `KICKOS_RTT_CH1_SIZE`, default 4096 bytes (per-board/preset
-  overridable; `sim-telem` uses 16384 because the host drains only at shutdown).
+  overridable; `sim-telem` and `qemu-telem` use 16384 because the host drains only at
+  shutdown).
 - **No-return syscalls** (`KOS_SYS_EXIT`): recorded as `SYSCALL_ENTER` with no
   `SYSCALL_EXIT`. The decoder tolerates unmatched ENTERs (exit(), or threads
   blocked mid-syscall at shutdown) and flags only orphan EXITs; on-CPU

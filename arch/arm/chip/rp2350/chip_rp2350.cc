@@ -65,6 +65,8 @@ namespace
                       or KICKOS_BOARD_CONSOLE_BASE == mmap::UART1_BASE,
                   "the board's console is not a UART of this chip");
     constexpr uint32_t CONSOLE_RESET = uart_reset(KICKOS_BOARD_CONSOLE_BASE);
+    constexpr kickos::rp2xxx::UartResets UARTS = {mmap::UART0_BASE, mmap::UART1_BASE,
+                                                  reg::resets::UART0, reg::resets::UART1};
 }
 
 namespace kickos
@@ -213,15 +215,11 @@ console_tx_backend const* arch_console_tx_backend(int* irq_line)
 // The UART that is not the console. Its RESET_DONE asserts only while clk_peri runs (7.5).
 int arch_periph_enable(uintptr_t base)
 {
-    if (base != mmap::UART0_BASE and base != mmap::UART1_BASE)
+    uint32_t const bit = kickos::rp2xxx::grant_reset(UARTS, KICKOS_BOARD_CONSOLE_BASE, base);
+    if (bit == 0u)
     {
         return -KOS_EINVAL;
     }
-    if (base == KICKOS_BOARD_CONSOLE_BASE)
-    {
-        return -KOS_EINVAL;
-    }
-    uint32_t const bit = uart_reset(base);
     r32(reg::resets::RESET + ATOMIC_CLR) = bit;
     if (not wait_mask(reg::resets::RESET_DONE, bit))
     {

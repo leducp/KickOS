@@ -925,17 +925,17 @@ The kernel's teardown of the dying driver closes every capability it held ([09, 
    EPIPE means "the server died holding your request": the client knows the transaction may have
    half-run.
 2. **The endpoint capability with `WAIT`.** It was the only receive-bearing capability (Stop 3:
-   the init narrowed its own away). `endpoint_rights_dropped` takes the receiver count to zero,
-   marks the endpoint vacated and calls `refuse_senders`: every caller parked waiting for the
-   driver is answered `-KOS_ECONNREFUSED` at once. From then on a new call gets the same answer
-   at once, whatever its deadline: the endpoint is not receiving (`endpoint_receiving`) until a
-   receiver waits on it again. The `KOS_CAP_HANDOUT` the init still holds does not change that.
+   the init narrowed its own away). `endpoint_rights_dropped` takes the receiver count to zero.
+   The endpoint can still be served, though: the init holds `KOS_CAP_HANDOUT`, the right to seat
+   a new receiver. So a caller parked waiting for the driver stays parked, under its own
+   deadline, as it would for a busy server, and a new call parks the same way.
 
 Then the init wakes. `Walk::wake` sees `KOS_TASK_DEAD`, kills the task to reclaim it, and calls
 `Walk::death`. This composition sets no `restart:` on the driver, so its `restart_max` is 0: the
 task goes to the `GONE` phase, and `Walk::drop` closes the init's own capability on the endpoint.
-That was the last `HANDOUT`, so no receiver can ever be seated on this endpoint again, and every
-call keeps answering `-KOS_ECONNREFUSED`. `Walk::propagate` would mark a task still waiting to start on this
+That was the last `HANDOUT`, so no receiver can ever be seated on this endpoint again: it is dead
+for good. `endpoint_rights_dropped` calls `refuse_senders`, which answers every parked caller
+`-KOS_ECONNREFUSED`, and every later call gets the same answer at once, whatever its deadline. `Walk::propagate` would mark a task still waiting to start on this
 service as `DOWN`; the client is already running, so it learns from its calls instead.
 
 What the client sees, through the class, is the kernel's code unchanged: `reply_payload` returns
@@ -946,9 +946,8 @@ prints `[k64dspi] BYTE_TEST attempt N: (xfer ERR rc=-32)`, then
 
 With `restart: { max: 2 }` on the driver task, `Walk::death` puts it back in the `WAITING`
 phase instead, the init keeps the endpoint, and the next `Walk::scan` calls `k64dspi_spi_start`
-again with the same endpoint. Between the death and the new driver's first receive, callers get
-`-KOS_ECONNREFUSED` at once: a receiver seated after the last one left counts only once it has
-waited on the endpoint. The new start muxes the pins again and the new driver thread reopens the
+again with the same endpoint. Between the death and the new driver's first receive, callers wait
+on the endpoint under their own deadlines, and the new driver takes them in turn. The new start muxes the pins again and the new driver thread reopens the
 controller; the old thread's window went back to the kernel when it died. What does not survive
 is the service's state: the new thread's `SlotTable` is empty, so the client's next transfer on
 its old device handle is answered `-KOS_EINVAL` (no device handle for this slot) until it opens

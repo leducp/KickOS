@@ -61,9 +61,9 @@ in: `kos_print`, the C library's `write`, and the test harness.
 (`KOS_CAP_STDOUT` in `system/include/kickos/sys/cap_index.h`). An endpoint is a kernel object two
 threads use to pass messages; when a console driver runs in userspace, it receives on the other
 side. The send goes through `stdout_send`, which passes the deadline `KOS_NEVER` (or `KOS_POLL`
-for a task that set `O_NONBLOCK`). Only if the send is refused for one of two "nobody is serving"
-reasons, an empty handle 0 (`-KOS_EBADF`) or an endpoint nobody serves (`-KOS_ECONNREFUSED`),
-does `stdout_write` fall back to the kernel's own debug console:
+for a task that set `O_NONBLOCK`). Only an empty handle 0 (`-KOS_EBADF`) sends the bytes to the
+kernel's own debug console instead. Every other refusal ends the write, an endpoint nobody can
+serve any more (`-KOS_ECONNREFUSED`) included:
 
 ```
         int32_t const r = stdout_send(s + sent, chunk, nonblock);
@@ -73,11 +73,10 @@ does `stdout_write` fall back to the kernel's own debug console:
             sent += static_cast<size_t>(r);
             continue;
         }
-        if (r != -KOS_EBADF and r != -KOS_ECONNREFUSED)
+        if (r != -KOS_EBADF)
         {
             return {sent, r};
         }
-        // ...
         WriteResult const k = kconsole_offer(s + sent, total - sent);
 ```
 
@@ -518,7 +517,7 @@ with a byte count (`syscall-return-abi`). The codes follow POSIX `errno` values 
 such as one returning a pointer, and why.
 
 The `-9` travels back up the same path you will see in Stop 11, and `stdout_write` reads it as
-"nobody serves my stdout", which is one of its two fallback reasons.
+"this thread has no stdout", the one answer that sends its bytes to the kernel console.
 
 **Try it:** `break kos_send`, `continue`, `finish`:
 
@@ -706,7 +705,7 @@ through semihosting, and on the F411 `arch/arm/chip/stm32f411/chip_stm32f411.cc`
    predict the answer for `(1u << 16) | 2`, which names slot 2 with generation 1. Slot 2 is
    empty, so which test refuses it first, the empty slot or the generation? Check both with
    `break kickos::cap_resolve_e if cap_handle == 40` (and the second value) and `finish`.
-2. In a scratch app, write to a kernel address through the public fallback:
+2. In a scratch app, write to a kernel address through the public kernel console writer:
    `kickos::kconsole_offer(reinterpret_cast<char const*>(0x20004000), 4)` (the raw
    `kos_kconsole_write` is poisoned in app code). Predict the `error` field of the result and the
    function that decides it. In gdb, `finish` out of `kickos::user_readable_ok` and read the answer.

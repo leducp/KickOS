@@ -101,17 +101,18 @@ the reply is safe. A client wanting split tx/rx copies locally.
 | Return | Meaning |
 |---|---|
 | `>= 0` | reply byte count (post-truncation into `recv_cap`) |
-| `-KOS_EINVAL` | `send_len` exceeds `KOS_EP_MSG_MAX` |
-| `-KOS_EFAULT` | `buf` not readable (`send_len`) or not writable (`recv_cap`) by the caller, or the rendezvous copy was refused (see **A copy the boundary check cannot promise** below) |
+| `-KOS_EINVAL` | `send_len` exceeds `KOS_EP_MSG_MAX`, or the shared window refused a far call's publication for a reason other than its ring |
+| `-KOS_EFAULT` | `buf` not readable (`send_len`) or not writable (`recv_cap`) by the caller, or the rendezvous copy was refused (see **A copy the boundary check cannot promise** below), on either node for a far call |
 | `-KOS_EBADF` | bad endpoint cap |
 | `-KOS_EACCES` | missing `CAP_SIGNAL` |
 | `-KOS_EPERM` | no caller context |
 | `-KOS_ECONNREFUSED` | the endpoint is dead for good, whatever the deadline, and nothing was sent: none holds `CAP_WAIT` (`recv_holders == 0`) and none holds `KOS_CAP_HANDOUT` (`handout_holders == 0`), so no receiver can come (`endpoint_servable`). A far call's is the serving node's answer (the far-call section) |
-| `-KOS_EPIPE` | the server died holding the request, mid-transaction |
-| `-KOS_EMFILE` | the server's handle table is full (no free slot to mint the reply cap) |
+| `-KOS_EPIPE` | the server died holding the request, mid-transaction; for a far call, also a peer ring whose index this node cannot believe, or a reply slot a resynchronisation took back |
+| `-KOS_EMFILE` | the server cannot take a reply cap: its handle table has no free slot, or it already holds `KICKOS_CAP_REPLY_MAX` live ones (1, `cmake/cap_geometry.cmake`) |
 | `-KOS_ENOTSUP` | the receiver took an info-less recv and cannot host a call |
 | `-KOS_EAGAIN` | `KOS_POLL`, under which a call, always waiting for its reply, is refused; nothing was sent |
 | `-KOS_ETIMEDOUT` | any other deadline passed; no reply was received and none can arrive later |
+| `-KOS_ECANCELED` | the caller was killed while it waited; it dies at its next system call entry |
 
 Both buffer bound-checks run up front, in caller context, once. Two paths:
 
@@ -142,7 +143,7 @@ half then high (`kos_limit_word`, all ones for no limit).
 - **The lengths share one argument slot.** The trap frame carries five argument slots, and the
   deadline takes two of them, so the stub packs `send_len` and `recv_cap` into a single slot
   (`kos_call_lens_pack`, nine bits each, both bounded by `KOS_EP_MSG_MAX`) and the dispatch arm
-  unpacks. A `kos_call` of no deadline whose two lengths both fit `KOS_CALL_REG_BYTES` tries the
+  unpacks. A `kos_call` of no deadline whose two lengths both fit `KOS_CALL_REG_BYTES` (20) tries the
   register form, `KOS_SYS_CALL_REG`, first, and reissues here where that is refused;
   `kos_call_generic` is the same call issued straight to this trap.
 - The pack SATURATES each field at 511 rather than masking it. The kernel remains the sole
@@ -155,7 +156,9 @@ half then high (`kos_limit_word`, all ones for no limit).
 - **A timeout is not an abort.** If a server already took the request, it keeps its reply
   cap; its later `kos_reply` gets `-KOS_ESRCH` and consumes the cap. Reclaiming that entry
   would reach across a containment boundary, so it is left alone; the residue is bounded by
-  `KICKOS_CAP_REPLY_MAX` against `Thread::cap_reply_live`.
+  `KICKOS_CAP_REPLY_MAX` against `Thread::cap_reply_live`. That bound is 1, so a server holding
+  an abandoned cap takes no further call until it replies to it or closes it: a call meeting it
+  is answered `-KOS_EMFILE`. A server loop that replies before it receives spends the cap first.
 
 ## The reply alone: `KOS_SYS_REPLY_RECV` with no options
 
@@ -681,7 +684,10 @@ was validated readable only. A landing whose copy or info write is refused answe
 `REPLY_FAULTED`, `-KOS_EFAULT`, as a local send whose copy is refused; a receiver slain before its
 landing answers zero, no byte having been taken; a send whose port's endpoint is dead for good is
 answered `REPLY_REFUSED`, `-KOS_ECONNREFUSED`; a send whose sender gives up is withdrawn exactly
-as a call is.
+as a call is. **A withdrawal does not undo a take.** It reaches the serving node at its next
+doorbell, receive or take, so a send a receiver there took first stays taken: its sender reads
+`-KOS_ETIMEDOUT`, or `-KOS_ECANCELED`, for bytes that crossed, as a local caller whose request a
+server took reads `-KOS_ETIMEDOUT`.
 
 **Delivering it (`endpoint_far_reply_deliver`).** The window's `PORT_REPLY` route runs it
 from inside the doorbell service body, so this core's interrupts are masked and that mask
@@ -719,7 +725,7 @@ later reply's bytes. The peer may still overwrite a live held slot outside the p
 the leading released run, so callers may land OUT OF ORDER while reclamation stays in order. A
 starved caller holding the oldest slot delays the tail and nothing else: the serving node reads
 that tail in its admission test and answers RESERVE to further calls from this node until the
-caller runs, which is bounded by `KOS_AMP_RING_SLOTS` replies. The credit raise the admission test
+caller runs, which is bounded by `KOS_AMP_RING_SLOTS` (4) replies. The credit raise the admission test
 depends on is owed by every ADVANCE of the tail, a release, a dropped slot or a
 resynchronisation, and never by the take, which moves nothing.
 
@@ -741,7 +747,8 @@ calls on this arm, which carries the field whole, and after exactly 256 on the l
 lane alone.** The ports are those the partition names the receiving node (`amp::call_ports`); each
 owns an equal run of `amp::lane_slots` slots, the largest power of two that fits
 `KOS_AMP_RING_SLOTS` once per port, with a head and a tail of its own, and the build refuses a node
-serving more ports than the ring has slots. A node serving no port has no call lane. Reclamation
+serving more ports than the ring has slots. At 4 slots, one port owns 4, two ports own 2 each, and
+three or four own 1 each. A node serving no port has no call lane. Reclamation
 stays in order WITHIN a lane, so a port whose receiver holds every slot of its lane, sends held
 for a task that never receives or calls a slow server has not answered, stops that port alone:
 every other port to the same node publishes into its own lane. A send or call to a port whose lane
@@ -810,7 +817,7 @@ drain). **THE SLOT IS HELD BACK ON PURPOSE, AND THAT COSTS A BOUNDED DELAY OF TH
 RATHER THAN A DEAD CALL RING**: what it buys is that no later call lands on a slot whose caller is
 still owed an answer, which releasing it at the refusal gave up.
 
-**AND THE OBLIGATION CARRIES A BOUND OF ITS OWN, `amp::DEFER_PASSES` SERVICE PASSES, BECAUSE THE
+**AND THE OBLIGATION CARRIES A BOUND OF ITS OWN, `amp::DEFER_PASSES` (4) SERVICE PASSES, BECAUSE THE
 PRODUCER'S STRIKE BOUND CANNOT REACH THE STATE THAT NEEDS ONE.** An EXACTLY FULL reply ring is an
 outstanding count of `KOS_AMP_RING_SLOTS`, which is what a well-formed consumer presents while it
 has read nothing, so `tail_believed` believes it and no strike accrues -- deliberately, since
@@ -823,7 +830,7 @@ back and the record dies UNANSWERED: no far index is written, the peer's own unr
 and what is given up is this answer's wire refusal alone -- which is the state that held before
 the slot was ever held back. **The bound is PER RECORD**, so a peer that drains at the last pass
 keeps every obligation behind the one that expired, and the run is back within
-`RING_SLOTS * DEFER_PASSES` passes at worst. A pass is any doorbell this node takes: on a
+`RING_SLOTS * DEFER_PASSES` passes at worst, 16. A pass is any doorbell this node takes: on a
 partition wider than two nodes an unrelated peer's traffic spends the budget too, which is the
 price of measuring in passes rather than in a time this path has no clock for.
 
@@ -838,7 +845,7 @@ The obligation-only shape is correct in both sub-cases and costs one byte per re
 **THE PRODUCER HAS THE SAME STRIKE BOUND THE CONSUMER HAS, AND IT IS THE REPLY RING'S ALONE.** A
 far tail whose outstanding count exceeds the ring's depth cannot come from a well-formed consumer
 at all: that tail only advances, and this node publishes nothing past `KOS_AMP_RING_SLOTS` beyond
-the tail it last read. After `amp::DEPTH_STRIKES` consecutive such readings on one reply ring the
+the tail it last read. After `amp::DEPTH_STRIKES` (4) consecutive such readings on one reply ring the
 index THIS NODE OWNS is resynchronised to the far tail, the publication that reached the bound is
 taken rather than refused once more, and `amp::Counts::tail_reset` counts one
 (`KOS_AMP_COUNT_TAIL_RESET`, the producer's counterpart of `KOS_AMP_COUNT_DEPTH_RESET`). What it abandons is
@@ -945,8 +952,10 @@ in order:
    for it (`endpoint_far_held_refuse`, `amp::inbound_refuse`), after which a send or call to that
    port is refused on the spot. While a `CAP_WAIT` or `KOS_CAP_HANDOUT` holder remains, a server
    that died and may be restarted included, a held request waits under its sender's deadline.
-   A composed node's root keeps the `CAP_WAIT` copy the kernel seats for each port it serves, so
-   such a port is never dead for good while the init holds that copy.
+   On a composed node the init keeps the `CAP_WAIT` copy the kernel seats for a port only until
+   the port's server runs. It then drops `CAP_WAIT` from that copy, keeping `KOS_CAP_HANDOUT`
+   while the server has a restart left, and drops `KOS_CAP_HANDOUT` too once none is left, so the
+   port is then dead for good.
    A held call whose caller leaves (deadline, cancel, slay) is withdrawn, as a local caller
    leaving `send_waiters` withdraws its request: the caller's park unwind marks its still
    outstanding slot (`amp::call_withdraw`, `amp::Slot::withdrawn`) and rings the serving node,
@@ -1054,7 +1063,8 @@ walks a shorter chain and never a torn one.
   mutex mid-transaction. A ~10-line fix (re-run `mutex_lock`'s pass-2 chain walk after the
   D2 raise) is banked for when one does.
 - **An UNTIMED call still parks indefinitely.** A `kos_call` of `KOS_NEVER` has no
-  deadline; a finite timeout is the bounded form, and its deadline covers both phases (the wait on `send_waiters` and
+  deadline, and an endpoint that can still be served keeps it parked, whether or not a server
+  ever comes back; a finite timeout is the bounded form, and its deadline covers both phases (the wait on `send_waiters` and
   the wait for the reply). A timeout does not abort the transaction: a request a server has
   already taken stays taken, and that server still holds the reply cap.
 - **A caller may be root, and an UNTIMED root park is terminal for the whole system.** A pool

@@ -23,6 +23,7 @@
 #include "board_pins.h"
 #include "pin_guard.h"
 #include "pinmux.h"
+#include "wdog.h"
 
 #include "a53.h"
 #include "gic.h"
@@ -74,6 +75,12 @@ namespace
     using kickos::arm64::r32p;
 
     namespace mmap = kickos::imx8mp::mmap;
+
+    void wdog_powerdown_off(uintptr_t wdog)
+    {
+        *reinterpret_cast<volatile uint16_t*>(
+            kickos::arm64::dev_va(wdog + kickos::imx8mp::wdog::WMCR)) = 0u;
+    }
 
     // A UART's clock gate, CCM_CCGR73 to CCM_CCGR76 (IMX8MPRM rev 3 Table 5-9, p.284), its
     // clock root, UART1_CLK_ROOT to UART4_CLK_ROOT (Table 5-1, p.241), and its RXD daisy
@@ -306,6 +313,13 @@ struct kickos_gicv3_map const kickos_gicv3 = {
 
 void arch_init(void)
 {
+    // Each WDOG's WMCR.PDE resets set, and the counter it enables asserts WDOG_B 16 s after any
+    // reset, granted or not.
+    for (uintptr_t const wdog : kickos::imx8mp::wdog::AT_BOOT)
+    {
+        wdog_powerdown_off(wdog);
+    }
+
     console_up<r32p>();
 
     // startup.S programs CNTFRQ_EL0 here; zero means that block was skipped on an EL1
@@ -359,9 +373,15 @@ uint32_t arch_periph_clock_hz(uintptr_t base)
     return uart_root_hz(u.root);
 }
 
-// A UART that is not the console, which arch_init brought up: its root, gate and baud.
+// A UART that is not the console, which arch_init brought up: its root, gate and baud. A WDOG:
+// its power-down counter off, which on WDOG2 under secure firmware may fault the holder.
 int arch_periph_enable(uintptr_t base)
 {
+    if (kickos::imx8mp::wdog::is_wdog(base))
+    {
+        wdog_powerdown_off(base);
+        return 0;
+    }
     uart_clock const u = uart_clock_of(base);
     if (u.base == 0u or base == CONSOLE_BASE)
     {

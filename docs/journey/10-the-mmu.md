@@ -292,8 +292,9 @@ At the first stop the PC is already high but SP and `VBAR_EL1` are still physica
 
 A **frame** is one granule (4 KiB) of physical RAM. Page tables are made of frames, and so is
 every page a task maps that does not come from the linked image: its stack, a reservation, a
-shared buffer. The kernel keeps them in one pool: a bitmap allocator (`FrameAllocator`) over a
-range the linker carves (the `.framepool` section). The arch layer says where that range is,
+shared buffer. The kernel keeps them in one pool: a binary buddy allocator (`FrameAllocator`) over a
+range the linker carves (the `.framepool` section). Taking or freeing a run is bounded by the
+number of block sizes the pool has, whatever the run's length. The arch layer says where that range is,
 through `arch_frame_pool_bounds`.
 
 `kmain` calls `frame_pool_init` before it builds root, because root's stack comes out of the

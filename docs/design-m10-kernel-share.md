@@ -103,8 +103,8 @@ to sections 7 and 6.
 
 ## 3. Handing out receiving, and the errno split (M10.1.4)
 
-**An endpoint whose server is being restarted answers "try again", and one that will never be
-served again answers "refused".** `Endpoint::recv_holders` counts WAIT-bearing capabilities;
+**A sender to an endpoint whose server is being restarted waits for it, and one to an endpoint
+that will never be served again is refused.** `Endpoint::recv_holders` counts WAIT-bearing capabilities;
 `handout_holders` counts capabilities that can delegate WAIT without receiving.
 
 - **The handout right** lets its holder delegate WAIT without holding WAIT
@@ -114,21 +114,21 @@ served again answers "refused".** `Endpoint::recv_holders` counts WAIT-bearing c
 - **`Endpoint::handout_holders`** counts the capabilities carrying it, a byte beside
   `recv_holders`. `endpoint_create` gives the creator all four rights, counted in both.
 - **`kos_cap_narrow` narrows any capability**, not only the authority word; that is how an init
-  drops WAIT and keeps HANDOUT, and a narrow that drops the last WAIT runs the same wake a close
-  does.
-- **The split.** With no local receiver, a send or call answers `-KOS_EAGAIN` while a handout
-  holder exists and `-KOS_ECONNREFUSED` once none does, and parks in neither case.
-  A sender parked when the last receiver leaves is woken with the same choice. The last
-  receiver leaving marks the endpoint vacated, and a receiver counts only once it has waited on
-  it since, so a server a handout seats leaves callers answered `-KOS_EAGAIN` until it first
-  receives; a fresh endpoint's creator counts from the start. `-KOS_EPIPE` keeps
+  drops WAIT and keeps HANDOUT, and a narrow that leaves the endpoint dead for good runs the same
+  wake a close does.
+- **The split.** A blocked send or call is a rendezvous. With no receiver waiting, it parks
+  while a WAIT or HANDOUT holder exists (`endpoint_servable`), under its own deadline
+  (`-KOS_ETIMEDOUT`), as for a busy server; a `KOS_POLL` one answers `-KOS_EAGAIN`. Once neither
+  holder is left, the endpoint is dead for good: a send or call answers `-KOS_ECONNREFUSED` at
+  once, whatever its deadline, and the drop that left it so wakes every parked sender with the
+  same answer. So a caller of a server being restarted waits for the new server. `-KOS_EPIPE` keeps
   exactly one meaning, the server died holding the request, from the reply arm in `cap.cc`. The
   call path's refusal of a dying receiver before it took the request is the no-receiver case.
   The fast path (`kernel/syscall/syscall_ipc_fast.cc`) falls through to `endpoint_call` for
   this decision.
-- **Clients** retain their endpoint capability on `-KOS_EAGAIN`; they close it on
-  `-KOS_ECONNREFUSED`. Far AMP endpoints keep their existing codes because the wire carries no
-  errno and a far node has no local receiver to count.
+- **Clients** close their endpoint capability on `-KOS_ECONNREFUSED`. A far AMP send or call is a
+  rendezvous too: it parks until a receiver on the serving node takes it, so `KOS_POLL` always
+  answers it `-KOS_EAGAIN`.
 - **Publishing the console.** the console publish call takes a capability holding HANDOUT on the
   endpoint and refuses `-KOS_EACCES` for one without it, a WAIT-only capability included. It
   seats WAIT on that capability when it does not hold it already, counted, and the endpoint

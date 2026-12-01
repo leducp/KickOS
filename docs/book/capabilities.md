@@ -264,8 +264,8 @@ So the thread that runs `main` holds:
 Why may this app print at all? `printf` ends in `_write`, which calls
 `stdout_write` (`user/include/kickos/sys/emit.h`). That function first sends the
 bytes on slot 0. The slot is empty, the send answers `-KOS_EBADF`, and
-`stdout_write` falls back to `kos_kconsole_write`, the kernel's debug console.
-That one system call needs no capability and no authority bit: it is the single
+`stdout_write` hands the bytes to `kos_kconsole_write`, the kernel's debug console,
+which takes user output only until a console driver is published. That one system call needs no capability and no authority bit: it is the single
 sanctioned exception to the capability rule, because the kernel must print a
 panic before any driver exists, and the app shares the same door. The kernel
 checks that the buffer is the caller's to read and copies it in; the kernel, not

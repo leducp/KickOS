@@ -1000,9 +1000,9 @@ Four steps:
 2. **The type's close protocol** (`obj_close_protocol`). Most types have nothing to do, a
    program among them, and none refuses the close. An endpoint counts its receivers and its
    `HANDOUT` holders, so `endpoint_rights_dropped` takes this capability's rights off those
-   counts. If it was the last receiver, the endpoint is marked vacated and every parked sender
-   is answered `-KOS_ECONNREFUSED` at once (`refuse_senders`) rather than left waiting, unless
-   the endpoint is the console a task serves.
+   counts. If that leaves no receiver and no `HANDOUT` holder, nobody can serve the endpoint
+   any more, and every parked sender is answered `-KOS_ECONNREFUSED` at once (`refuse_senders`)
+   rather than left waiting, unless the endpoint is the console a live task serves.
 3. **Vacate the slot** (`cap_slot_vacate`): generation + 1, type empty, rights 0, and the slot
    goes to the **tail** of the free list. The tail, not the head, so a slot is reused as late
    as possible and its generation turns over slowly.

@@ -5,7 +5,7 @@
 # The version cmake/kickos_version.cmake reads out of git, over planted repositories: the highest
 # valid tag merged into HEAD wins over every invalid one, a tree with no tag or nested in another
 # checkout is `unknown`, a version past the banner's width fails the configure, and HEAD and the
-# branch it names are configure inputs.
+# branch it names are configure inputs. A KICKOS_VERSION in the environment wins over the tags.
 
 set -u
 . "$(dirname "$0")/../lib/gate.sh"
@@ -19,6 +19,8 @@ scratch_dir
 rc=0
 PROBE="$PWD/tests/static/version_probe.cmake"
 export HOME="$TMP" GIT_CONFIG_NOSYSTEM=1
+# CI hands every job the version read once from the full history.
+unset KICKOS_VERSION
 
 g() { # <repo> <git args>...
     _g_repo=$1
@@ -88,8 +90,20 @@ version_is "$TMP/fits" 0.10.0-abcdefghi 0.10.0
 mkdir -p "$TMP/fits/nested"
 version_is "$TMP/fits/nested" unknown 0.0.0
 
+# The environment wins over the tags, and leaves no git input to reconfigure on.
+_ve=$(KICKOS_VERSION=3.1.4-rc2 probe "$TMP/tags" | tail -n 1)
+[ "$_ve" = "3.1.4-rc2|3.1.4|" ] || bad "KICKOS_VERSION=3.1.4-rc2 over $TMP/tags reads [$_ve]"
+_ve=$(KICKOS_VERSION=unknown probe "$TMP/tags" | tail -n 1)
+[ "$_ve" = "unknown|0.0.0|" ] || bad "KICKOS_VERSION=unknown over $TMP/tags reads [$_ve]"
+for _bad in v3.1.4 '3.1.4"x' 3.1 3.1.4_x 3.1.4-abcdefghijk; do
+    if _l=$(KICKOS_VERSION="$_bad" probe "$TMP/tags"); then
+        bad "KICKOS_VERSION=$_bad configures: $_l"
+    fi
+done
+_vs=$(cmake -D source="$TMP/tags" -P "$PWD/cmake/kickos_version.cmake" 2>&1)
+[ "$_vs" = "0.10.0-rc1" ] || bad "the version module run as a script prints [$_vs], not 0.10.0-rc1"
 if [ "$rc" -eq 0 ]; then
-    echo "PASS: the version is the highest valid tag merged into the tree's own HEAD, refused past"
-    echo "  the banner's width"
+    echo "PASS: the version is KICKOS_VERSION where set, else the highest valid tag merged into the"
+    echo "  tree's own HEAD, refused past the banner's width"
 fi
 exit "$rc"

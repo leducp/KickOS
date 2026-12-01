@@ -2,8 +2,8 @@
 // Copyright (c) 2026 Philippe Leduc
 //
 // The values the RP2xxx bring-up computes, free of the chips' register headers so a host unit
-// test can pin them: the alias offsets, the system timer's tick divisor and the pad side of a pin
-// function.
+// test can pin them: the alias offsets, the system timer's tick divisor, the pad side of a pin
+// function and the RESETS bit a granted UART is released by.
 
 #ifndef KICKOS_ARCH_ARM_CHIP_RP2XXX_BRINGUP_VALUES_H
 #define KICKOS_ARCH_ARM_CHIP_RP2XXX_BRINGUP_VALUES_H
@@ -60,6 +60,33 @@ namespace kickos::rp2xxx
             clr |= od;
         }
         return clr;
+    }
+
+    struct UartResets
+    {
+        uintptr_t uart0_base;
+        uintptr_t uart1_base;
+        uint32_t uart0_reset;
+        uint32_t uart1_reset;
+    };
+
+    // The RESETS bit arch_periph_enable releases for `base`, or 0 for a base it refuses: the
+    // console UART and every base that is not a UART's.
+    constexpr uint32_t grant_reset(UartResets const& part, uintptr_t console, uintptr_t base)
+    {
+        if (base == console)
+        {
+            return 0u;
+        }
+        if (base == part.uart0_base)
+        {
+            return part.uart0_reset;
+        }
+        if (base == part.uart1_base)
+        {
+            return part.uart1_reset;
+        }
+        return 0u;
     }
 }
 

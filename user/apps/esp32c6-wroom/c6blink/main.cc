@@ -113,8 +113,8 @@ int main(int, char**)
         exit(1);
     }
 
-    // The holder reaches arch_periph_enable, whose fallback answers -KOS_ENOSYS.
-    verdict("periph_enable holder", kos_periph_enable(win), -KOS_ENOSYS);
+    // The holder passes possession and reaches arch_periph_enable, which tables no GPIO bank.
+    verdict("periph_enable holder", kos_periph_enable(win), -KOS_EINVAL);
 
     uint32_t const bit = 1u << BLINK_PIN;
     r32(win + ENABLE_W1TS_OFFSET) = bit;

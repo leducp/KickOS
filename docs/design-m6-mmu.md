@@ -1172,9 +1172,10 @@ which F10 owns and T6.2 lands.
 *The guard page is charged to the FRAME POOL and not to virtual space alone.* The allocation takes
 `pages + 1` consecutive frames and maps all but the lowest, so the page below a stack belongs to that
 stack and no later allocation can map it. F7 budgets one granule per thread for exactly this. That is
-what `FrameAllocator::alloc_run` exists for, and its refusal is by RUN rather than by count: it sweeps
-the whole bitmap rather than starting from the single-allocation hint, so a fragmented pool refuses a
-run while the free count still allows one.
+what `FrameAllocator::alloc_run` exists for, and its refusal is by RUN rather than by count: the pool
+is a binary buddy allocator, and a run takes a free block at least as large as itself (or the range's
+first frames, where they are free), so a fragmented pool refuses a run while the free count still
+allows one.
 
 *The release is at thread EXIT and deliberately not at slot reclaim.* `sched::exit_current` frees the
 stack inside its first locked block, BEFORE the task reference is dropped: a space frees what it maps,

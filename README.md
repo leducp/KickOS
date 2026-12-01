@@ -166,6 +166,22 @@ configuration files stay in the build directory. Add a defconfig and preset for 
 variant. Memory enforcement requires a working chip backend and the corresponding linker
 layout.
 
+### Version
+
+Configure fixes the version the boot banner prints and the installed package carries:
+
+- the `KICKOS_VERSION` environment variable where it is set: `<major>.<minor>.<patch>` with an
+  optional suffix, or `unknown`. Any other value stops configure;
+- else the highest valid `v<major>.<minor>.<patch>[suffix]` tag merged into `HEAD`;
+- else `unknown`, which is also the answer when the source tree is not the top of its own git
+  checkout.
+
+A build from a tarball has no tags, so it sets `KICKOS_VERSION`. A version longer than 16
+characters stops configure, since the banner has room for no more. The package version is the
+`<major>.<minor>.<patch>` part alone, and `0.0.0` for `unknown`. A new tag or a moved `HEAD`
+reconfigures the build on its own. A changed `KICKOS_VERSION` does not: run `cmake` again on
+the build directory.
+
 ### Toolchains
 
 Every board builds with KickOS's own toolchain (`docs/design-m10-toolchain.md`): GCC, binutils,

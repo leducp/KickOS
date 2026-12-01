@@ -256,7 +256,8 @@ int arch_kernel_lock_held(void);
 #endif
 
 // Build ctx to enter entry(arg) on [stack_base, stack_base + stack_size).
-// privileged selects kernel or user mode. If entry returns, call kickos_thread_return().
+// privileged selects kernel or user mode. If entry returns, a privileged thread calls
+// kickos_thread_return() and an unprivileged one its image's kickos_image_thread_return.
 void arch_context_init(struct arch_context* ctx,
                        void (*entry)(void* arg), void* arg,
                        void* stack_base, size_t stack_size,

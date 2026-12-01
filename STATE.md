@@ -19,8 +19,7 @@ A milestone's own section leaves this file once the milestone after it merges, a
 
 ## Where we are
 
-**M10 HAS MERGED THROUGH M10.8.9, AND M10.8.10 CLOSES M10.8; THE LAST M10 STEP IS THE DOCS PASS
-THAT FOLLOWS IT.** M9's answer is that the one big kernel lock stays, with per-core ready queues
+**M10 HAS MERGED THROUGH M10.8.10; M10.8.11, THE DOCS PASS, IS THE LAST M10 STEP.** M9's answer is that the one big kernel lock stays, with per-core ready queues
 and per-pair rings under it and CLH arbitration on x86_64 alone. M10 is static composition: a
 declared system, admitted on the host, and an init provider that stays resident. `roadmap.md`'s
 `### M10` section is the ledger and the only place its numbers are assigned; the sections at the
@@ -512,12 +511,6 @@ The whole point of this file. A green fleet pass says none of the following.
   SAY when it did, which is what `check_qemu_panicgate.sh` now does, strict match first and a
   split recovered only by deleting the KNOWN kernel status lines. Reading a published console:
   sound for whole records while the driver keeps one writer.
-- **THE DARK WINDOW'S WAIT IS WITNESSED ON THE SIM AND THE HOST ONLY.** No emulated board declares
-  a console reclaim window, so there the reclaim lands at the driver's task's end and no writer
-  ever waits. `sim_driver_death` case 3 is the one image arm where a writer waits it out (a window
-  thread at the lowest priority, a writer above it), and the host arms carry the rest. On silicon
-  the window is real wherever a chip declares one, and nothing captured there yet shows a writer
-  inside it.
 - **THE RV64 DOORBELL'S INSTRUCTION-SIDE HALF HAS NO OPERATION AT THIS BOARD'S ISA BASELINE, so it
   is not witnessed and cannot be.** The service body carries the TRANSLATION-side fence, which is
   `SFENCE.VMA` and which the ISA gives no way for one hart to perform on behalf of another. The

@@ -1861,6 +1861,7 @@ instance's threads held, and the init keeps its endpoint and ring block for the 
 | M10.8.8 | cross-node IPC: a blocking far send or call waits for a slot, a far send is held until its receiver takes it, each port has its own share of the call ring, ECONNREFUSED for an endpoint nobody serves, POSIX codes for polled waits |
 | M10.8.9 | the AMP console as an ordinary cross-node service: each node's kernel has its own UART or none, other nodes' tasks print through a relay, the shared console claim is gone |
 | M10.8.10 | every blocked send and call is a rendezvous, every user-sized map and teardown runs in bounded passes with interrupts open between, frames come from a buddy allocator, every console comes from the board file, the diagnostic LED pin and RMT are grantable, the banner carries the tagged version, and the references are reconciled with what shipped |
+| M10.8.11 | the docs pass: every reference guarantee states its limits beside it, `architecture.md` matches the code, `porting.md` states the minimum hardware from the current fleet, and the build takes its version from `KICKOS_VERSION` where set |
 
 **THE TOOLCHAIN IS KICKOS'S OWN, BUILT FROM PINNED SOURCES ON ANY HOST** (maintainer,
 2026-09-30). C and full C++ on every target, x86_64 included, from one toolchain version the tree

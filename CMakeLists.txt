@@ -676,13 +676,15 @@ if(KICKOS_ARCH STREQUAL "x86_64")
   endif()
 endif()
 
+# The kernel half links no libstdc++, so it cannot take the std::__glibcxx_assert_fail that
+# GCC 15+ headers call at -O0.
+set(KICKOS_KERNEL_HALF_FLAGS -D_GLIBCXX_NO_ASSERTIONS)
 # armv7m: an exception the kernel takes can execute an FP instruction only as the switcher's own
 # save, after the PSP guard bounds the frame. A kernel FP instruction anywhere else fires a
 # thread's pending lazy save, which no guard has bounded yet and which faults in handler mode.
 # tests/static/check_image_rules.sh, rule armv7m_kernel_fp, holds the linked kernel to it.
-set(KICKOS_KERNEL_HALF_FLAGS "")
 if(KICKOS_ARCH STREQUAL "armv7m")
-  set(KICKOS_KERNEL_HALF_FLAGS -mgeneral-regs-only)
+  list(APPEND KICKOS_KERNEL_HALF_FLAGS -mgeneral-regs-only)
 endif()
 
 foreach(_dir lib arch kernel user system)
