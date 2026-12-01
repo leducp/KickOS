@@ -2075,7 +2075,7 @@ static int spawn_thread(struct kos_thread_params const* params, kos_task_t into,
     }
     if (params->window_count > KICKOS_MAX_THREAD_WINDOWS)
     {
-        return finish(call, -KOS_ENOMEM);
+        return finish(call, -KOS_EINVAL);
     }
     if (params->cap_count > KICKOS_MAX_SPAWN_GRANTS or (params->cap_count != 0u and params->caps == nullptr))
     {

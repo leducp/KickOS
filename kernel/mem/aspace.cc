@@ -685,6 +685,7 @@ namespace kickos
             r->has_params = false;
             r->has_windows = false;
             r->has_task_params = false;
+            r->has_instance = false;
         }
         return entering;
     }

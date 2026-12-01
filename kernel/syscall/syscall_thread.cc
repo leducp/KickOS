@@ -468,7 +468,7 @@ namespace kickos
                 kos_window* const wbuf = kernel().window_stage;
                 if (nwin > KICKOS_MAX_THREAD_WINDOWS)
                 {
-                    return -KOS_ENOMEM;
+                    return -KOS_EINVAL;
                 }
                 if (not staged)
                 {
@@ -565,6 +565,11 @@ namespace kickos
             if (prio < KICKOS_PRIO_MIN or prio > KICKOS_PRIO_MAX)
             {
                 return -KOS_EINVAL;
+            }
+            // A priority inheritance boost is not bounded by this ceiling (sched::set_prio).
+            if (prio > task_prio_ceiling(into))
+            {
+                return -KOS_EPERM;
             }
             int rc = spawn_stack_admit(p, into);
             if (rc == 0)
@@ -1069,12 +1074,7 @@ namespace kickos
         {
             return -KOS_EBUSY;
         }
-        // A priority inheritance boost is not bounded by this ceiling (sched::set_prio).
         uint8_t const prio = spawn_prio(p);
-        if (prio > task_prio_ceiling(tk))
-        {
-            return -KOS_EPERM;
-        }
 #if KICKOS_KERNEL_CORES > 1
         // 0 asks for the task's default set, not for the whole machine.
         uint32_t requested = p->core_mask;
@@ -1884,6 +1884,10 @@ namespace kickos
 
         int task_params_in(uintptr_t pu, kos_task_params* out)
         {
+            if ((pu & (alignof(kos_task_params) - 1)) != 0)
+            {
+                return -KOS_EINVAL;
+            }
             bool copied = false;
 #if KICKOS_PRESYNC
             PresyncRecord const* const r = spawn_record();
@@ -1898,8 +1902,7 @@ namespace kickos
             }
 #endif
             if (not copied
-                and ((pu & (alignof(kos_task_params) - 1)) != 0
-                     or not user_readable_ok(pu, sizeof(*out))
+                and (not user_readable_ok(pu, sizeof(*out))
                      or not kaccess_from_user(out, user_space_of(sched::current()), pu,
                                               sizeof(*out))))
             {
@@ -2016,6 +2019,25 @@ namespace kickos
             return -KOS_ENOENT;
         }
 
+        // instance_named for the create's own name, which a sibling may rewrite between rounds.
+        int create_instance_named(kos_task_params const& tp, size_t program)
+        {
+#if KICKOS_PRESYNC
+            PresyncRecord* const r = presync_record();
+            if (r != nullptr and r->active)
+            {
+                if (not r->has_instance)
+                {
+                    r->instance = static_cast<int16_t>(
+                        instance_named(reinterpret_cast<uintptr_t>(tp.instance), program));
+                    r->has_instance = true;
+                }
+                return r->instance;
+            }
+#endif
+            return instance_named(reinterpret_cast<uintptr_t>(tp.instance), program);
+        }
+
         // The declaration over the program of image `program` a create starts, by index, or
         // the refusal.
         int instance_select(Thread* c, kos_task_params const& tp, size_t program)
@@ -2023,7 +2045,7 @@ namespace kickos
             size_t const n = image_decl_count();
             if (tp.instance != nullptr)
             {
-                int const i = instance_named(reinterpret_cast<uintptr_t>(tp.instance), program);
+                int const i = create_instance_named(tp, program);
                 if (i < 0)
                 {
                     return i;
@@ -2198,6 +2220,13 @@ namespace kickos
             return true;
         }
 
+        struct LinesNote
+        {
+            Notification* n = nullptr;
+            int obj = 0;
+            uint32_t core = 0;
+        };
+
         // The notification the declaration's lines are bound to, its object and its delivery
         // core, or the refusal.
         int lines_notify(Thread* c, kos_task_params const& tp, kos_task_decl const& d,
@@ -2232,10 +2261,11 @@ namespace kickos
         }
 
         // Stages declaration `d`'s windows in window_stage and admits its lines and console: 0, or
-        // the refusal. Caller holds IrqLock. noinline, as window_admit: its locals would otherwise
-        // sit in the armv7m SVC chain's widest frame.
+        // the refusal, with the lines' notification in *note. Caller holds IrqLock. noinline, as
+        // window_admit: its locals would otherwise sit in the armv7m SVC chain's widest frame.
         __attribute__((noinline)) int driver_admit(Thread* c, kos_task_params const& tp,
-                                                   kos_task_decl const& d, kos_thread_params* p)
+                                                   kos_task_decl const& d, kos_thread_params* p,
+                                                   LinesNote* note)
         {
             if (tp.window_count != 0)
             {
@@ -2271,7 +2301,7 @@ namespace kickos
                 }
                 if (windows == KICKOS_MAX_THREAD_WINDOWS)
                 {
-                    return -KOS_ENOMEM;
+                    return -KOS_EINVAL;
                 }
                 kos_window& w = kernel().window_stage[windows];
                 w.base = g[k].base;
@@ -2293,10 +2323,7 @@ namespace kickos
             }
             if (lines != 0)
             {
-                Notification* n = nullptr;
-                int obj = 0;
-                uint32_t core = 0;
-                rc = lines_notify(c, tp, d, &n, &obj, &core);
+                rc = lines_notify(c, tp, d, &note->n, &note->obj, &note->core);
                 if (rc != 0)
                 {
                     return rc;
@@ -2355,15 +2382,12 @@ namespace kickos
             return 0;
         }
 
-        // Claims declaration `d`'s lines into `entry`. Caller holds IrqLock.
-        __attribute__((noinline)) int driver_lines(Thread* c, Thread* entry,
-                                                   kos_task_params const& tp,
-                                                   kos_task_decl const& d)
+        // Claims declaration `d`'s lines into `entry`, bound as driver_admit resolved them. Caller
+        // holds IrqLock.
+        __attribute__((noinline)) int driver_lines(Thread* entry, kos_task_decl const& d,
+                                                   LinesNote const& note)
         {
             kos_decl_grant const* const g = image_decl_grants(&d);
-            Notification* n = nullptr;
-            int obj = 0;
-            uint32_t core = 0;
             uint8_t line = 0;
             for (uint16_t k = 0; k < d.grant_count; k++)
             {
@@ -2371,16 +2395,8 @@ namespace kickos
                 {
                     continue;
                 }
-                int rc = 0;
-                if (line == 0)
-                {
-                    rc = lines_notify(c, tp, d, &n, &obj, &core);
-                }
-                if (rc == 0)
-                {
-                    rc = irq_declared_claim(entry, g[k].line, g[k].trigger, core, g[k].slot, n, obj,
-                                            line);
-                }
+                int const rc = irq_declared_claim(entry, g[k].line, g[k].trigger, note.core,
+                                                  g[k].slot, note.n, note.obj, line);
                 if (rc != 0)
                 {
                     return rc;
@@ -2412,7 +2428,7 @@ namespace kickos
             uintptr_t const vu = reinterpret_cast<uintptr_t>(tp.argv);
             if ((vu & (alignof(char*) - 1)) != 0)
             {
-                return -KOS_EFAULT;
+                return -KOS_EINVAL;
             }
             a->vector = vu;
             size_t used = 0;
@@ -2538,9 +2554,12 @@ namespace kickos
             p.stack_base = tp.stack;
             p.stack_size = tp.stack_size;
             p.authority = d.authority;
+            // Resolved before the publish, which can switch this creator out and let another
+            // create rewrite the shared stages.
+            LinesNote note;
             if (driver)
             {
-                rc = driver_admit(c, tp, d, &p);
+                rc = driver_admit(c, tp, d, &p, &note);
                 if (rc != 0)
                 {
                     return rc;
@@ -2578,7 +2597,7 @@ namespace kickos
             if (driver)
             {
                 // Past the publish, which frees the console's own line from the kernel's handler.
-                rc = driver_lines(c, held, tp, d);
+                rc = driver_lines(held, d, note);
                 if (rc != 0)
                 {
                     task_drop_hold(t, lock);

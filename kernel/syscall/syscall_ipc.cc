@@ -785,6 +785,60 @@ namespace kickos
             }
         }
 
+        // Refuses with `answer` every SEND_WAIT caller on `e` that a pop would reach before the
+        // highest plain sender, and drops the donation they gave `r`.
+        void callers_refuse_above_plain(Endpoint* e, Thread* r, int32_t answer, DeferredWake* dw)
+        {
+            Thread* top = nullptr;
+            Thread* plain = nullptr;
+            for (ListNode* n = e->send_waiters.head; n != nullptr; n = n->next)
+            {
+                Thread* const s = thread_of(n);
+                if (top == nullptr or s->prio > top->prio)
+                {
+                    top = s;
+                }
+                if (s->call_state != CALL_SEND_WAIT and (plain == nullptr or s->prio > plain->prio))
+                {
+                    plain = s;
+                }
+            }
+            if (top == plain)
+            {
+                return;
+            }
+            bool before_plain = true;
+            ListNode* n = e->send_waiters.head;
+            while (n != nullptr)
+            {
+                ListNode* const after = n->next;
+                Thread* const s = thread_of(n);
+                if (s == plain)
+                {
+                    before_plain = false;
+                }
+                else if (s->call_state == CALL_SEND_WAIT
+                         and (plain == nullptr or s->prio > plain->prio
+                              or (before_plain and s->prio == plain->prio)))
+                {
+                    e->send_waiters.unlink(&s->link);
+                    s->clear_wait_edge();
+                    s->call_state = CALL_NONE;
+                    s->wait_result = answer;
+                    if (sched::wake_no_resched(s, dw->held()))
+                    {
+                        dw->offer(s);
+                    }
+                }
+                n = after;
+            }
+            uint8_t const np = thread_effective_prio(r);
+            if (np != r->prio)
+            {
+                sched::set_prio(r, np, dw->held());
+            }
+        }
+
         // The front of the held records, as much as `cap` takes, into a receiver's buffer and
         // metadata, badged as a stdout seat's send. Taken on a refused copy too, or every receive
         // into that buffer refuses it again; kept where the map loaded is not the receiver's
@@ -829,28 +883,21 @@ namespace kickos
             {
                 return held_copy(space, user_space_of(r), buf, cap_len, badge_out, foreign);
             }
-            while (true)
+            // A receive without metadata cannot return a reply cap, nor one at the reply-cap
+            // bound: the callers it would reach first are refused and a plain send still taken.
+            if (badge_out == 0)
             {
-                Thread* s = wq_pop_highest(e->send_waiters);
-                if (s == nullptr)
-                {
-                    break;
-                }
+                callers_refuse_above_plain(e, r, -KOS_ENOTSUP, dw);
+            }
+            else if (not cap_can_take_reply(r))
+            {
+                callers_refuse_above_plain(e, r, -KOS_EMFILE, dw);
+            }
+            Thread* const s = wq_pop_highest(e->send_waiters);
+            if (s != nullptr)
+            {
                 if (s->call_state == CALL_SEND_WAIT)
                 {
-                    // A receive without metadata cannot return a reply cap. Reject the call
-                    // and continue looking for plain sends.
-                    if (badge_out == 0)
-                    {
-                        caller_refuse(r, s, -KOS_ENOTSUP, dw);
-                        continue;
-                    }
-                    // Check reply-cap capacity before committing; later plain sends may still fit.
-                    if (not cap_can_take_reply(r))
-                    {
-                        caller_refuse(r, s, -KOS_EMFILE, dw);
-                        continue;
-                    }
                     size_t const n = ipc_len_min(s->ipc.len, cap_len);
                     bool ok = ep_copy(space, buf, ipc_buf_space(s), s->ipc.buf, n);
                     if (ok)

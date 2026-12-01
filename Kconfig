@@ -700,7 +700,7 @@ config KICKOS_MAX_THREAD_WINDOWS
 	help
 	  What a thread's region set has left after the regions every thread takes:
 	  code, static data, its task's data region and its stack, four of
-	  KICKOS_MPU_MAX_REGIONS. A longer spawn list answers -KOS_ENOMEM. Costs
+	  KICKOS_MPU_MAX_REGIONS. A longer spawn list answers -KOS_EINVAL. Costs
 	  .bss, not caller stack: thread_create_call stages the list in
 	  Kernel::window_stage, one entry per window.
 
