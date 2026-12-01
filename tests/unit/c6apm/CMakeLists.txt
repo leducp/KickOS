@@ -31,3 +31,7 @@ kickos_add_unit_test(NAME c6ledrmt
   INCLUDES "${PROJECT_SOURCE_DIR}" "${PROJECT_SOURCE_DIR}/user/include")
 target_compile_options(c6ledrmt PRIVATE -include "${_mmap}")
 target_include_directories(c6ledrmt BEFORE PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/seam")
+# The LP node's RTC count, clock and one-shot target (arch/riscv/chip/esp32c6/lp_rtc_arm.h).
+kickos_add_unit_test(NAME c6lprtc
+  SOURCES lp_rtc.cc
+  INCLUDES "${PROJECT_SOURCE_DIR}" "${PROJECT_SOURCE_DIR}/include" "${PROJECT_SOURCE_DIR}/arch/include")

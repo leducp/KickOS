@@ -514,7 +514,8 @@ from the `board_pins.h` configure writes; it muxes the console pins and refuses 
 the LED is an edit to the board file alone. The
 status matrix's LED and console columns repeat them for the reader. The F411 pair's crystal is
 the one wiring fact still hand-written, in `boards/<board>/include/kickos/board_wiring.h`. The pin
-guard also refuses the board file's `reserved_pins`, the ESP32 module's flash pins among them.
+guard also refuses the board file's `reserved_pins`, the ESP32 module's flash pins (GPIO6 to
+GPIO11) and the ESP32-C6 module's (GPIO24 to GPIO30) among them.
 
 **A device window lies inside one of the chip file's `apertures:` spans**,
 `platform/<chip>/chip.yaml`. Each span is a run of user peripherals, cited from the manual in its

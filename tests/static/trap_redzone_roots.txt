@@ -132,7 +132,9 @@
 # picks the entry: the .Lintr arms take TRAP, msip takes SWITCH, an ecall takes SYS, and any
 # other exception takes FAULT. mstatus.MPP then picks the stack: an ecall from U-mode is SYS on
 # the thread's kernel block, and every M-mode cause that is not msip is NESTED on the kernel's
-# own trap stack. Idle, the one M-mode thread, makes no ecall.
+# own trap stack. Idle, the one M-mode thread there, makes no ecall. On the LP node every thread
+# runs in M-mode, and an ecall or a deferred switch interrupting one on its own stack takes its
+# kernel block.
 #
 # FAULT is the accepted U-mode fault: .Lfault runs the reporter with sp on the frame the entry
 # built, which is the kernel block, so the whole dump chain lands there.

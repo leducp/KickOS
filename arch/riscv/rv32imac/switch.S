@@ -9,7 +9,8 @@
  * frame on the interrupted thread's own KERNEL stack (ctx.kernel_sp), so the sp the thread
  * chose is never written through. The two M-mode causes whose frame the switcher stores as
  * outgoing->sp (msip, ecall-from-M) keep the interrupted sp, which is that kernel stack when
- * a dispatch was interrupted and a PRIVILEGED thread's own stack when one was running. Every
+ * a dispatch was interrupted and a PRIVILEGED thread's own stack when one was running, except
+ * on the M-only LP node, where a thread on its own stack takes its kernel block. Every
  * other M-mode trap pops its frame and mrets, so its frame and the C below it go on the
  * trusted per-hart trap stack. The frame's F_SP slot carries the sp .Lrestore leaves on,
  * which is what lets one epilogue serve all three.
@@ -142,6 +143,7 @@ trap_entry:
     lw      t0, 0(t0)
     lw      t0, F_CTX_KERNEL_SP(t0)
     beqz    t0, .Ltrap_nokstack    /* a U-mode thread with no kernel stack */
+.Ltrap_kstack:
     addi    t0, t0, -FRAME         /* frame base on the kernel stack */
     sw      ra, F_RA(t0)           /* ra's original into the frame; ra is now scratch */
     sw      t1, F_SP(t0)           /* the sp .Lrestore mrets on */
@@ -153,7 +155,8 @@ trap_entry:
 .Ltrap_from_m:
     /* An M-mode sp is the kernel's and needs no bounds check. msip and ecall-from-M frames
        are a thread's saved context and stay on the interrupted sp, so a privileged thread's
-       syscall descends on its own stack; every other M-mode trap takes the trap stack. */
+       syscall descends on its own stack (on the LP node, its kernel block, below); every other
+       M-mode trap takes the trap stack. */
     csrr    t0, mcause
 #if KICKOS_RV32_LP
     li      t1, 0x8000001e         /* LP's one interrupt can carry a deferred switch */
@@ -171,6 +174,26 @@ trap_entry:
     lw      t0, -4(sp)
     j       .Ltrap_nested          /* sp stays the trap-stack top */
 .Ltrap_from_m_ctx:
+#if KICKOS_RV32_LP
+    /* The LP core has no U-mode, so every thread runs here: a frame interrupting a thread on
+       its own stack takes the U-mode arm's kernel block, which the SYS figures price. */
+    csrr    t1, mscratch           /* t1 = interrupted sp */
+    la      t0, g_arch_current
+    lw      t0, 0(t0)
+    lw      t0, F_CTX_STACK_HI(t0)
+    bgtu    t1, t0, 8f
+    la      t0, g_arch_current
+    lw      t0, 0(t0)
+    lw      t0, F_CTX_STACK_LO(t0)
+    bltu    t1, t0, 8f
+    la      t0, g_arch_current
+    lw      t0, 0(t0)
+    lw      t0, F_CTX_KERNEL_SP(t0)
+    beqz    t0, 8f                 /* idle: no block, its own stack */
+    csrw    mscratch, sp           /* mscratch = trap top: invariant restored */
+    j       .Ltrap_kstack
+8:
+#endif
     lw      t1, -8(sp)
     lw      t0, -4(sp)
     csrrw   sp, mscratch, sp       /* sp = interrupted kernel sp; mscratch = trap top */

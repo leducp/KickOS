@@ -17,9 +17,11 @@
 #include <kickos/sys.h>
 
 // Written before the first receive, so a caller this node has answered reads it. The selftest's
-// amp_share_crossing states the same line and word.
+// amp_share_crossing states the same line and word. A RISC-V node whose sleep wrote below the sp
+// it was made from writes AMP_SHARE_DIRTY there instead.
 #define AMP_SHARE_LINE 64u
 #define AMP_SHARE_MARK(node) (0x53480000u | (uint32_t)(node))
+#define AMP_SHARE_DIRTY(node) (0x53440000u | (uint32_t)(node))
 // The calls this node has received, at this word of its own line. amp_far_call_held reads it.
 #define AMP_SEEN_WORD 4u
 // The sends this node has received, at this word of its own line. amp_far_send_held reads it.
@@ -56,6 +58,56 @@ static bool ampecho_hold(unsigned char const* view, unsigned char seq)
     return false;
 }
 
+#if defined(__riscv) and __riscv_xlen == 32
+// Covers the ecall frame a trap entry that kept the interrupted sp would leave on this stack.
+#define AMP_BAND_WORDS 64u
+#define AMP_BAND_POISON 0x5AFEBA5Eu
+#define AMP_BAND_SLEEP_NS (1000ull * 1000ull)
+
+// A sleep made with sp parked on top of a poisoned band, then the band read back: a syscall
+// writes nothing on its caller's stack. Nothing may touch memory between the sp move and the trap.
+// Not inlined, so what a descent writes below the band is free stack and not the caller's frame.
+__attribute__((noinline)) static bool ampecho_band_intact(void)
+{
+    __attribute__((aligned(16))) volatile uint32_t band[AMP_BAND_WORDS];
+    for (uint32_t i = 0; i < AMP_BAND_WORDS; i++)
+    {
+        band[i] = AMP_BAND_POISON;
+    }
+    uintptr_t const low = (uintptr_t)&band[AMP_BAND_WORDS];
+    uint32_t saved = 0;
+    __asm volatile("mv   %[sv], sp   \n\t"
+                   "mv   sp, %[low]  \n\t"
+                   "mv   a0, %[nr]   \n\t"
+                   "mv   a1, %[lo]   \n\t"
+                   "mv   a2, zero    \n\t"
+                   "mv   a3, %[kind] \n\t"
+                   "mv   a4, zero    \n\t"
+                   "mv   a5, zero    \n\t"
+                   "ecall            \n\t"
+                   "mv   sp, %[sv]   \n\t"
+                   : [sv] "=&r"(saved)
+                   : [low] "r"(low), [nr] "r"((uint32_t)KOS_SYS_SLEEP),
+                     [lo] "r"((uint32_t)AMP_BAND_SLEEP_NS), [kind] "r"((uint32_t)KOS_LIMIT_RELATIVE)
+                   : "a0", "a1", "a2", "a3", "a4", "a5", "a6", "a7",
+                     "t0", "t1", "t2", "t3", "t4", "t5", "t6", "memory");
+    (void)saved;
+    for (uint32_t i = 0; i < AMP_BAND_WORDS; i++)
+    {
+        if (band[i] != AMP_BAND_POISON)
+        {
+            return false;
+        }
+    }
+    return true;
+}
+#else
+static bool ampecho_band_intact(void)
+{
+    return true;
+}
+#endif
+
 int main(void)
 {
     kos_cap_t ep = KOS_CAP_NONE;
@@ -69,8 +121,13 @@ int main(void)
     unsigned char* const view = (unsigned char*)kos_window_addr(share);
     if (view != NULL and kos_window_size(share) >= (KOS_AMP_SELF_NODE + 1u) * AMP_SHARE_LINE)
     {
-        __atomic_store_n((uint32_t*)(view + KOS_AMP_SELF_NODE * AMP_SHARE_LINE),
-                         AMP_SHARE_MARK(KOS_AMP_SELF_NODE), __ATOMIC_RELAXED);
+        uint32_t mark = AMP_SHARE_MARK(KOS_AMP_SELF_NODE);
+        if (not ampecho_band_intact())
+        {
+            mark = AMP_SHARE_DIRTY(KOS_AMP_SELF_NODE);
+        }
+        __atomic_store_n((uint32_t*)(view + KOS_AMP_SELF_NODE * AMP_SHARE_LINE), mark,
+                         __ATOMIC_RELAXED);
     }
     printf("ampecho: node %u echoing on port %u\n", (unsigned)KOS_AMP_SELF_NODE,
            (unsigned)port);

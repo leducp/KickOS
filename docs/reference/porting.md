@@ -2776,7 +2776,9 @@ save-frame, deferred switch.
   KERNEL block (`ctx.kernel_sp`, after bounds-testing the interrupted `sp`; a U-mode
   thread with no block is refused as wild), the two M-mode causes whose frame the
   switcher stores as `outgoing->sp` (msip, ecall-from-M) keep the `sp` they
-  interrupted, and every other M-mode trap uses the trusted per-hart trap stack.
+  interrupted, and every other M-mode trap uses the trusted per-hart trap stack. The
+  ESP32-C6 LP core has no U-mode, so there an ecall or a deferred switch interrupting a
+  thread on its own stack takes that thread's KERNEL block as a U-mode entry does.
   `gp` and `tp` stay OUT of the frame, both being U-mode writable, and are written
   from the kernel's own knowledge on every resume instead: `gp` from the link-time
   `__global_pointer$`, and `tp` from the running context's `tls_base`, the base of the
@@ -2788,7 +2790,8 @@ save-frame, deferred switch.
   `mstatus.MIE`. The CLINT base is chip-provided (`g_clint_msip`).
 - **Syscall** = **`ecall`** -> `svc_trampoline` running **M-mode (privileged) with `sp`
   at the saved frame** (mret with `MPP=M`): the calling thread's own KERNEL block for a
-  U-mode caller, the `sp` the trap interrupted for an M-mode one. Either way the
+  U-mode caller or an LP-core thread, the `sp` the trap interrupted for any other M-mode
+  one. Either way the
   continuation is per-thread (the arch.h contract) and the msip switcher freezes a
   blocking dispatch on that same stack, `sp` being callee-saved across it. This arch
   selects `ARCH_KERNEL_STACKS_MANDATORY` (`arch/Kconfig`), so `KICKOS_KERNEL_STACKS`
