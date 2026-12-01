@@ -108,6 +108,7 @@ namespace kickos
                 sched::reschedule(nullptr, lock);
             }
             amp::window_init();
+            amp::calls_open();
             amp::ReplyTag const tag = {0x0A0B0C0Du, 0x1234u};
             uint32_t record = 0;
             uint32_t kept = KCAP_INVALID;
@@ -172,6 +173,7 @@ namespace kickos
                 sched::reschedule(nullptr, lock);
             }
             amp::window_init();
+            amp::calls_open();
             amp::ReplyTag const tag = {0x0A0B0C0Du, 0x1234u};
             uint32_t kept = KCAP_INVALID;
             {

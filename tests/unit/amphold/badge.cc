@@ -77,6 +77,7 @@ namespace kickos
                 }
                 amphold::window_cold();
                 amp::window_init();
+                amp::calls_open();
             }
 
             class IpcBadge : public KSeam

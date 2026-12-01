@@ -77,7 +77,7 @@ namespace kickos::uart
     {
     }
 
-    int32_t dev_flush(struct kos_uart*)
+    int32_t dev_drained(struct kos_uart*)
     {
         return 0;
     }

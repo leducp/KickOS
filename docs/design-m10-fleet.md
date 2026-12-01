@@ -714,6 +714,7 @@ partition build:
 | rule | refuses | arm |
 | --- | --- | --- |
 | `partition.device` | a device, or a gate around it, two nodes grant | two node compositions granting `/dev/rtc` on `qemu-arm64`, in the tool's tests |
+| `partition.line` | an interrupt source two nodes take, compared by the chip file's source number so each cluster's `line_offset` drops out, whether or not either node holds its device | `/dev/rtc/alarm` taken on both nodes of `qemu-arm64` beside two different lines admitted; the i.MX 8M Plus's `sai5` and `sai6` shared line taken one per cluster |
 | `partition.port` | an `/amp` port the manifest does not list or lists for two nodes, port 1, a `serves` on a node not its server, a port two tasks of one node serve, a task that serves and uses one port, a packaged driver serving one | a mutated node composition each |
 | `partition.unserved` | an `/amp` port a node uses that no task of its server serves | the server's `serves` removed |
 | `partition.bootloader` | `bootloader` held on a node other than the partition's reset owner (`KICKOS_AMP_RESET_OWNER`, node 0 unless stated), whose kernel refuses every reset | the grant on node 1, then on node 0 with the manifest naming node 1 the owner, beside both accepted grants |

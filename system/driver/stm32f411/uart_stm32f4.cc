@@ -281,15 +281,24 @@ uint32_t kos_uart_write(struct kos_uart* u, unsigned char const* src, uint32_t n
 
 int32_t kos_uart_flush(struct kos_uart* u)
 {
-    // THE STRONG CONTRACT ON THIS PART: drained means the last stop bit has left the pin.
-    // TXE alone is only DR handing off to the shift register; TC is set after the stop bit
-    // with TXE already set (RM0383 sec.19.3.2).
     for (uint32_t i = 0; i < KICKOS_POLL_SPIN_MAX; i++)
     {
-        if (tx_idle(u->base))
+        if (kos_uart_drained(u) == 0)
         {
             return 0;
         }
+    }
+    return -KOS_EBUSY;
+}
+
+int32_t kos_uart_drained(struct kos_uart* u)
+{
+    // THE STRONG CONTRACT ON THIS PART: drained means the last stop bit has left the pin.
+    // TXE alone is only DR handing off to the shift register; TC is set after the stop bit
+    // with TXE already set (RM0383 sec.19.3.2).
+    if (tx_idle(u->base))
+    {
+        return 0;
     }
     return -KOS_EBUSY;
 }

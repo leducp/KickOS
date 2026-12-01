@@ -944,7 +944,10 @@ in order:
 
 1. the port's bound endpoint is resolved BY INDEX (`amp::port_endpoint`), the bind itself holding
    a second endpoint reference so the slot cannot be freed under a `g_port_ep1` entry that still
-   names it. A port bound to nothing, or an endpoint dead for good, refuses here.
+   names it. A port bound to nothing, or an endpoint dead for good, refuses here. No call is taken
+   before the serving node has bound its ports at boot (`amp::calls_open`): one published earlier
+   stays unread in its lane, its caller parked as on a busy server, so a port bound to nothing is
+   never one whose node is still booting.
 2. a send or a call finding no receiver parked is held, as a local one waits for a receiver: its
    record is seated and keeps the slot (`endpoint_far_hold`), the endpoint's next receive takes
    the oldest held one without parking and lands it as below, a call as a call and a send as a
