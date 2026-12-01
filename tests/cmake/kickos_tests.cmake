@@ -347,8 +347,8 @@ endfunction()
 #   named macros replaced, and implies KERNEL.
 #
 #   TEST_PREFIX is for a gate built SEVERAL times from one source: every binary defines the
-#   same gtest suite and case names, and without a prefix they would register under one
-#   ctest name and only one geometry would be checked.
+#   same gtest suite and case names, and without a prefix both register under one ctest name,
+#   so they still run but a failure cannot say which binary failed and -R cannot select one.
 #
 #   gtest_discover_tests writes its add_test calls at BUILD time, past the add_test wrapper:
 #   the `host` label and FIXTURES_REQUIRED have to be passed through PROPERTIES here.

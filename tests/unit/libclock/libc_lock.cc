@@ -545,7 +545,7 @@ TEST_F(LibcLock, another_thread_waits_for_the_owner)
         entered = true;
         release(sfp_lock());
     });
-    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    EXPECT_TRUE(parked_on(word_of(sfp_lock()))) << "the second thread never waited";
     EXPECT_FALSE(entered.load()) << "a second thread recursed on the owner's depth";
     release(sfp_lock());
     other.join();
@@ -564,7 +564,7 @@ TEST_F(LibcLock, a_releaser_preempted_after_its_unlock_leaves_the_next_owner_who
         release(file_lock());
         release(file_lock());
     });
-    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    EXPECT_TRUE(parked_on(word_of(file_lock()))) << "the next owner never waited";
     g_preempt_after_unlock = true;
     release(file_lock());
     g_preempt_after_unlock = false;

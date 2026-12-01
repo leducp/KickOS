@@ -545,7 +545,9 @@ namespace selftest
     KICKOS_SELFTEST_LOCAL long cap_census();
     // kos_mem_self_grant. In main's task, the tables it builds outlive the arm and are added to
     // what the tables census expects. Nothing else in the arm may build or free a table during
-    // the call: the count it reads is machine-wide.
+    // the call: the count it reads is machine-wide. The expectation holds where the caller's
+    // stack outlives the arm: a leaf table a worker's stack brought in is one the grant keeps
+    // past the worker, and the call builds nothing.
     KICKOS_SELFTEST_LOCAL int st_self_grant(void* base, size_t size, uint32_t flags);
     // What an arm holds at once: workers beside main, tasks out of the task pool, objects out of
     // main's task budgets, capability slots beyond those objects', the IRQ lines it holds at

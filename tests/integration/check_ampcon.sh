@@ -18,6 +18,9 @@
 set -u
 here="$(dirname "$0")"
 . "$here/../lib/gate.sh"
+# A hang detector, not a speed bound. tests/cmake/kickos_tests.cmake reads this line to register
+# the test with no TIMEOUT.
+: "${KOS_SILENCE_S:=300}"
 
 # <capture> <what>: fails naming <what> on the first broken clause.
 judge() {

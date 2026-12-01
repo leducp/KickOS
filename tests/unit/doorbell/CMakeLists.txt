@@ -3,7 +3,7 @@
 
 # The shared doorbell park, poll and turn wait, instantiated from
 # arch/include/kickos/arch/doorbell_protocol.h over a host part, at two kernel cores.
-kickos_add_unit_test(NAME doorbell_templates
+kickos_add_unit_test(NAME doorbell_templates TEST_PREFIX plain.
   SOURCES seam.cc park.cc poll.cc
   INCLUDES "${CMAKE_CURRENT_SOURCE_DIR}/include"
   POSTURE KICKOS_NUM_CORES=2 KICKOS_KERNEL_CORES=2 KICKOS_DOORBELL_CORES=2
@@ -11,7 +11,7 @@ kickos_add_unit_test(NAME doorbell_templates
 
 # The same park in a KICKOS_WITNESS_DOORBELL kernel, which the doorbell witness drives into the
 # lock's acquire loop.
-kickos_add_unit_test(NAME doorbell_templates_witness
+kickos_add_unit_test(NAME doorbell_templates_witness TEST_PREFIX witness.
   SOURCES seam.cc park.cc poll.cc
   INCLUDES "${CMAKE_CURRENT_SOURCE_DIR}/include"
   POSTURE KICKOS_NUM_CORES=2 KICKOS_KERNEL_CORES=2 KICKOS_DOORBELL_CORES=2

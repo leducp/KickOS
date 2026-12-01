@@ -130,6 +130,31 @@ TEST_F(CapBadge, a_mint_from_a_badged_source_is_refused)
     EXPECT_EQ(badge_of(t, another), 5u);
 }
 
+// A mint at the object's reference ceiling seats nothing: a capability with no reference of its
+// own would outlive the object.
+TEST_F(CapBadge, a_mint_at_the_reference_ceiling_is_refused_and_seats_nothing)
+{
+    Thread* const t = seat_holder(0);
+    uint32_t src = KCAP_INVALID;
+    ASSERT_EQ(notify_create(t, &src), 0);
+    int idx = -1;
+    {
+        IrqLock lock;
+        idx = kernel().notifies.live_index(cap_lookup(t, src)->obj);
+    }
+    ASSERT_GE(idx, 0);
+    uint8_t const held = kernel().notifies.refs()[idx];
+    kernel().notifies.refs()[idx] = UINT8_MAX;
+    uint16_t const free_head = t->cap_free_head;
+
+    uint32_t out = 0u;
+    EXPECT_EQ(notify_badge(t, src, 3u, &out), -KOS_EOVERFLOW);
+    EXPECT_EQ(out, KCAP_INVALID);
+    EXPECT_EQ(kernel().notifies.refs()[idx], UINT8_MAX);
+    EXPECT_EQ(t->cap_free_head, free_head) << "a refused mint seated a capability";
+    kernel().notifies.refs()[idx] = held;
+}
+
 // A badge outside the word is refused rather than truncated into a bit the holder did not ask
 // for.
 TEST_F(CapBadge, a_bit_past_the_word_is_refused)

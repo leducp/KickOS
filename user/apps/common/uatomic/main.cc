@@ -3,9 +3,9 @@
 //
 // std::atomic read-modify-writes in user code, raced. Round-robin threads of one priority, sliced
 // at one clock granule, each fetch_add one std::atomic<int> and one std::atomic<uint8_t>, and
-// fetch_sub the std::atomic<uint16_t> that shares the byte's word, for a run's length and until
-// another's add has landed between two of its own. The run passes when the three totals are the
-// exact ones the workers' rounds make and every worker saw such an add.
+// fetch_sub the std::atomic<uint16_t> that shares the byte's word, all from one start, for a run's
+// length and until every worker has seen another's add land between two of its own. The run
+// passes when the three totals are the exact ones the workers' rounds make.
 
 #include <kickos/kos.h>
 
@@ -18,9 +18,6 @@ namespace
 {
     constexpr unsigned WORKERS = 3;
     constexpr uint64_t RUN_NS = 100000000ull;
-    // A worker goes on past the run's length until another's add has landed, up to this many.
-    constexpr uint64_t RUN_LIMIT = 8u;
-    // Below main, so no worker runs before all are spawned.
     constexpr uint8_t WORKER_PRIO = 1;
 
     struct alignas(4) Lanes
@@ -33,6 +30,11 @@ namespace
     std::atomic<int> g_count{0};
     Lanes g_lanes{};
     volatile uint64_t g_run_ns = 0;
+    // A worker on an idle core starts at its spawn, before main has spawned the others.
+    std::atomic<bool> g_go{false};
+    // Workers that have seen another's add; none leaves before all have, or a late starter races
+    // alone.
+    std::atomic<unsigned> g_seen{0};
     volatile uint32_t g_rounds[WORKERS] = {};
     volatile uint32_t g_interleaved[WORKERS] = {};
 
@@ -55,6 +57,9 @@ namespace
     void worker(void* arg)
     {
         uintptr_t const me = reinterpret_cast<uintptr_t>(arg);
+        while (not g_go.load())
+        {
+        }
         uint64_t const start = kos_monotonic_now().ns;
         uint32_t interleaved = 0;
         uint32_t rounds = 0;
@@ -64,6 +69,10 @@ namespace
             int const was = g_count.fetch_add(1);
             if (rounds != 0u and was != last + 1)
             {
+                if (interleaved == 0u)
+                {
+                    g_seen.fetch_add(1u);
+                }
                 interleaved = interleaved + 1u;
             }
             last = was;
@@ -74,11 +83,7 @@ namespace
             if ((rounds & 1023u) == 0u)
             {
                 uint64_t const ran = kos_monotonic_now().ns - start;
-                if (ran >= g_run_ns * RUN_LIMIT)
-                {
-                    break;
-                }
-                if (ran >= g_run_ns and interleaved != 0u)
+                if (ran >= g_run_ns and g_seen.load() == WORKERS)
                 {
                     break;
                 }
@@ -129,6 +134,7 @@ int main(int, char**)
             return 1;
         }
     }
+    g_go.store(true);
     for (unsigned w = 0; w < WORKERS; w = w + 1u)
     {
         (void)workers[w].join();
