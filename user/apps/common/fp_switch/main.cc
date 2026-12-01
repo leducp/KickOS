@@ -7,7 +7,8 @@
 //     and none of s0-s31 or FPSCR's flags for a thread switched in with no FP state;
 //   - armv8a: all thirty-two vector registers, both halves, and FPCR/FPSR;
 //   - x86_64: the sixteen xmm registers and MXCSR;
-//   - lx6: FCR and FSR across a block, and f0-f15 across a preemption.
+//   - lx6: FCR and FSR across a block, and f0-f15, BR and the MAC16 registers across a
+//     preemption.
 //
 // A caller-saved register is the callee's to clobber, so where the bank is caller-saved the
 // load, the blocking system call and the snapshot are ONE asm statement: nothing but the
@@ -275,13 +276,61 @@ namespace
         __asm volatile("wur.fsr %0" ::"a"(s));
     }
 
-    // The preemption arm: the f-registers are caller-saved, so only the level-1 interrupt frame
-    // keeps them, and only across a preemption landing between the load and the snapshot.
+    // The preemption arm: the f-registers, BR and MAC16 are caller-saved, so only the level-1
+    // interrupt frame keeps them, and only across a preemption landing between the load and the
+    // snapshot.
     volatile uint32_t g_preempts = 0;
 
-    void fp_preempt_cycle(fp_word const* in, fp_word* out, uint32_t spins)
+    // BR, ACCLO, ACCHI, M0-M3. ACCHI reads back sign-extended from bit 7, so both values stay
+    // below 0x80.
+    constexpr int NS = 7;
+    char const* const SREG_NAMES[NS] = {"BR", "ACCLO", "ACCHI", "M0", "M1", "M2", "M3"};
+    constexpr fp_word SREG_SEED[NS] = {0xA5C3u, 0x13572468u, 0x35u, 0x01234567u,
+                                       0x89ABCDEFu, 0x0F1E2D3Cu, 0x4B5A6978u};
+    constexpr fp_word SREG_JUNK[NS] = {0x5A3Cu, 0xECA8DB97u, 0x4Au, 0x7E000000u,
+                                       0x7E000001u, 0x7E000002u, 0x7E000003u};
+
+    __attribute__((always_inline)) inline void sreg_load(fp_word const* in)
     {
+        fp_word t = 0;
         __asm volatile(
+            "l32i %[t], %[in], 0\n\t"
+            "wsr.br %[t]\n\t"
+            "l32i %[t], %[in], 4\n\t"
+            "wsr.acclo %[t]\n\t"
+            "l32i %[t], %[in], 8\n\t"
+            "wsr.acchi %[t]\n\t"
+            "l32i %[t], %[in], 12\n\t"
+            "wsr.m0 %[t]\n\t"
+            "l32i %[t], %[in], 16\n\t"
+            "wsr.m1 %[t]\n\t"
+            "l32i %[t], %[in], 20\n\t"
+            "wsr.m2 %[t]\n\t"
+            "l32i %[t], %[in], 24\n\t"
+            "wsr.m3 %[t]\n\t"
+            : [t] "=&a"(t)
+            : [in] "a"(in)
+            : "b0", "acc", "memory");
+    }
+
+    void fp_preempt_cycle(fp_word const* in, fp_word* out, fp_word* sout, uint32_t spins)
+    {
+        fp_word t = 0;
+        __asm volatile(
+            "l32i %[t], %[sin], 0\n\t"
+            "wsr.br %[t]\n\t"
+            "l32i %[t], %[sin], 4\n\t"
+            "wsr.acclo %[t]\n\t"
+            "l32i %[t], %[sin], 8\n\t"
+            "wsr.acchi %[t]\n\t"
+            "l32i %[t], %[sin], 12\n\t"
+            "wsr.m0 %[t]\n\t"
+            "l32i %[t], %[sin], 16\n\t"
+            "wsr.m1 %[t]\n\t"
+            "l32i %[t], %[sin], 20\n\t"
+            "wsr.m2 %[t]\n\t"
+            "l32i %[t], %[sin], 24\n\t"
+            "wsr.m3 %[t]\n\t"
             "lsi f0, %[in], 0\n\t"
             "lsi f1, %[in], 4\n\t"
             "lsi f2, %[in], 8\n\t"
@@ -316,10 +365,24 @@ namespace
             "ssi f13, %[out], 52\n\t"
             "ssi f14, %[out], 56\n\t"
             "ssi f15, %[out], 60\n\t"
-            : [n] "+a"(spins)
-            : [in] "a"(in), [out] "a"(out)
+            "rsr.br %[t]\n\t"
+            "s32i %[t], %[sout], 0\n\t"
+            "rsr.acclo %[t]\n\t"
+            "s32i %[t], %[sout], 4\n\t"
+            "rsr.acchi %[t]\n\t"
+            "s32i %[t], %[sout], 8\n\t"
+            "rsr.m0 %[t]\n\t"
+            "s32i %[t], %[sout], 12\n\t"
+            "rsr.m1 %[t]\n\t"
+            "s32i %[t], %[sout], 16\n\t"
+            "rsr.m2 %[t]\n\t"
+            "s32i %[t], %[sout], 20\n\t"
+            "rsr.m3 %[t]\n\t"
+            "s32i %[t], %[sout], 24\n\t"
+            : [n] "+a"(spins), [t] "=&a"(t)
+            : [in] "a"(in), [out] "a"(out), [sin] "a"(SREG_SEED), [sout] "a"(sout)
             : "f0", "f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8", "f9", "f10", "f11",
-              "f12", "f13", "f14", "f15", "memory");
+              "f12", "f13", "f14", "f15", "b0", "acc", "memory");
     }
 
     // Above the checker: each wake preempts its spin.
@@ -352,6 +415,7 @@ namespace
                 ::[in] "a"(junk)
                 : "f0", "f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8", "f9", "f10", "f11",
               "f12", "f13", "f14", "f15", "memory");
+            sreg_load(SREG_JUNK);
             g_preempts = g_preempts + 1u;
             kos::sleep_for(std::chrono::milliseconds{1});
         }
@@ -469,7 +533,8 @@ namespace
             }
 #if defined(__XTENSA__)
             uint32_t const before = g_preempts;
-            fp_preempt_cycle(sent, rd, 4000000u);
+            fp_word srd[NS];
+            fp_preempt_cycle(sent, rd, srd, 4000000u);
             if (g_preempts == before)
             {
                 ksnprintf(b, sizeof(b), "  FP FAIL: no preemption landed in the spin (round %d)\n",
@@ -483,6 +548,21 @@ namespace
             {
                 ksnprintf(b, sizeof(b), "  FP FAIL: f%d across a preemption (round %d)\n", bad,
                           rounds);
+                kos::print(b);
+                g_failed = true;
+                continue;
+            }
+            for (int i = 0; i < NS and bad < 0; i++)
+            {
+                if (srd[i] != SREG_SEED[i])
+                {
+                    bad = i;
+                }
+            }
+            if (bad >= 0)
+            {
+                ksnprintf(b, sizeof(b), "  FP FAIL: %s = 0x%x across a preemption (round %d)\n",
+                          SREG_NAMES[bad], static_cast<unsigned>(srd[bad]), rounds);
                 kos::print(b);
                 g_failed = true;
                 continue;

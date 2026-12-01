@@ -870,6 +870,84 @@ namespace
         TAP_CHECK(g_sc1_advanced > 0);
         TAP_CHECK(g_sc1_w == 0);
     }
+
+    // st_movsp_probe(bytes, block): after block() returns, MOVSP a1 down by bytes (a nonzero
+    // multiple of 16), write each word's own address into the space, call block() again, MOVSP
+    // back, and answer how many words changed. block() must block: a switch spills every window
+    // but the running one, so both MOVSPs find this frame's caller in memory and raise the
+    // alloca exception. The _via4 and _via12 forms reach it by call4 and call12, so the handler
+    // reloads a caller window of each size. Assembly because the trap_redzone gate refuses a C
+    // frame of unbounded dynamic size anywhere in the tree.
+    extern "C" uint32_t st_movsp_probe(uint32_t bytes, void (*block)(void));
+    extern "C" uint32_t st_movsp_probe_via4(uint32_t bytes, void (*block)(void));
+    extern "C" uint32_t st_movsp_probe_via12(uint32_t bytes, void (*block)(void));
+    __asm__(".pushsection .text.st_movsp_probe,\"ax\",@progbits\n"
+            ".global st_movsp_probe\n"
+            ".type st_movsp_probe, @function\n"
+            ".align 4\n"
+            "st_movsp_probe:\n"
+            "    entry a1, 32\n"
+            "    mov a4, a1\n"
+            "    callx8 a3\n"
+            "    sub a5, a1, a2\n"
+            "    movsp a1, a5\n"
+            "    mov a5, a1\n"
+            "    srli a6, a2, 2\n"
+            "1:  s32i a5, a5, 0\n"
+            "    addi a5, a5, 4\n"
+            "    addi a6, a6, -1\n"
+            "    bnez a6, 1b\n"
+            "    callx8 a3\n"
+            "    movi a7, 0\n"
+            "    mov a5, a1\n"
+            "    srli a6, a2, 2\n"
+            "2:  l32i a8, a5, 0\n"
+            "    beq a8, a5, 3f\n"
+            "    addi a7, a7, 1\n"
+            "3:  addi a5, a5, 4\n"
+            "    addi a6, a6, -1\n"
+            "    bnez a6, 2b\n"
+            "    movsp a1, a4\n"
+            "    mov a2, a7\n"
+            "    retw\n"
+            ".size st_movsp_probe, . - st_movsp_probe\n"
+            ".global st_movsp_probe_via4\n"
+            ".type st_movsp_probe_via4, @function\n"
+            ".align 4\n"
+            "st_movsp_probe_via4:\n"
+            "    entry a1, 32\n"
+            "    mov a6, a2\n"
+            "    mov a7, a3\n"
+            "    call4 st_movsp_probe\n"
+            "    mov a2, a6\n"
+            "    retw\n"
+            ".size st_movsp_probe_via4, . - st_movsp_probe_via4\n"
+            ".global st_movsp_probe_via12\n"
+            ".type st_movsp_probe_via12, @function\n"
+            ".align 4\n"
+            "st_movsp_probe_via12:\n"
+            "    entry a1, 48\n"
+            "    mov a14, a2\n"
+            "    mov a15, a3\n"
+            "    call12 st_movsp_probe\n"
+            "    mov a2, a14\n"
+            "    retw\n"
+            ".size st_movsp_probe_via12, . - st_movsp_probe_via12\n"
+            ".popsection\n");
+
+    void st_movsp_block()
+    {
+        kos::sleep_for(std::chrono::milliseconds{1});
+    }
+    void t_alloca_after_block()
+    {
+        for (uint32_t bytes = 16; bytes <= 256; bytes = bytes * 4)
+        {
+            TAP_CHECK(st_movsp_probe_via4(bytes, st_movsp_block) == 0);
+            TAP_CHECK(st_movsp_probe(bytes, st_movsp_block) == 0);
+            TAP_CHECK(st_movsp_probe_via12(bytes, st_movsp_block) == 0);
+        }
+    }
 #endif
 
     // --- Sleep ordering (tickless timer) ---------------------------------------
@@ -12017,6 +12095,7 @@ int main(int, char**)
     TAP_ADD("user_cas_switched_out", t_user_cas_switched_out);
 #if defined(__XTENSA__)
     TAP_ADD("user_cas_scompare1", t_user_cas_scompare1);
+    TAP_ADD("alloca_after_block", t_alloca_after_block);
 #endif
     TAP_ADD("sleep_order", t_sleep);
     TAP_ADD_PINNED("multi_wait", t_multi);

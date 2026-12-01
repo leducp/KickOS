@@ -7,8 +7,8 @@
  * frame's FP control slots, which both retw tails reload.
  *
  * Asm-safe: plain object and function-like #defines only, with no C types and no literal
- * suffixes gas cannot parse. arch_xtensa.cc static_asserts F_SIZE and KICKOS_LX6_CTX_TLS_BASE;
- * no C struct mirrors the frame, so nothing checks the other F_* offsets.
+ * suffixes gas cannot parse. arch_xtensa.cc static_asserts F_SIZE, F_END and
+ * KICKOS_LX6_CTX_TLS_BASE; no C struct mirrors the frame, so nothing checks the other F_* offsets.
  */
 #ifndef KICKOS_ARCH_XTENSA_FRAME_H
 #define KICKOS_ARCH_XTENSA_FRAME_H
@@ -45,7 +45,14 @@
 #define F_FCR  0xA0
 #define F_FSR  0xA4
 
-/* Frame size, 16-byte aligned. */
+#define F_BR    0xA8
+#define F_ACCLO 0xAC
+#define F_ACCHI 0xB0
+#define F_M0    0xB4
+#define F_END   0xC4
+
+/* The top 16 bytes stay free: they are the interruptee's base save area, which the entry's
+   FLUSH_WINDOWS fills with its caller's a0-a3. */
 #define F_SIZE 0x100
 
 /* kickos_lx6_switch's own frame (`entry a1, 32`): FCR and FSR of the thread suspended there,

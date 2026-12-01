@@ -15,6 +15,7 @@
     .set PS_EXCM,   0x10
 
     .set EXCCAUSE_LEVEL1INTERRUPT, 4
+    .set EXCCAUSE_ALLOCA, 5
 
 /* arch_context field offsets and resume_kind values (context.h, guarded by the
    static_asserts in arch_xtensa.cc). Must match switch.S. */
@@ -190,6 +191,22 @@ _kickos_int_level1:
     s32i    a2, a1, F_FCR
     rur.fsr a2
     s32i    a2, a1, F_FSR
+    /* Compiled code holds a float compare's result in BR and a 16-bit multiply-accumulate in
+       ACCLO across instructions; both are caller-saved, so only this path banks them. */
+    rsr.br  a2
+    s32i    a2, a1, F_BR
+    rsr.acclo a2
+    s32i    a2, a1, F_ACCLO
+    rsr.acchi a2
+    s32i    a2, a1, F_ACCHI
+    rsr.m0  a2
+    s32i    a2, a1, F_M0
+    rsr.m1  a2
+    s32i    a2, a1, F_M0 + 4
+    rsr.m2  a2
+    s32i    a2, a1, F_M0 + 8
+    rsr.m3  a2
+    s32i    a2, a1, F_M0 + 12
 
     /* Flush the interruptee's ancestor windows to its own stack: a frame that never
        overflowed lives only in the register file, where the next thread would clobber
@@ -323,6 +340,20 @@ _kickos_lx6_irq_restore:
     wur.fcr a2
     l32i    a2, a1, F_FSR
     wur.fsr a2
+    l32i    a2, a1, F_BR
+    wsr.br  a2
+    l32i    a2, a1, F_ACCLO
+    wsr.acclo a2
+    l32i    a2, a1, F_ACCHI
+    wsr.acchi a2
+    l32i    a2, a1, F_M0
+    wsr.m0  a2
+    l32i    a2, a1, F_M0 + 4
+    wsr.m1  a2
+    l32i    a2, a1, F_M0 + 8
+    wsr.m2  a2
+    l32i    a2, a1, F_M0 + 12
+    wsr.m3  a2
 
     l32i    a3,  a1, F_A3
     l32i    a4,  a1, F_A4
@@ -450,17 +481,57 @@ _NMIExceptionVector:    j _kickos_lx6_halt
 _KernelExceptionVector: j _kickos_lx6_halt
 
 /* --- User exception @ 0x340: level-1 interrupts (EXCCAUSE=4) go to the ISR       */
-/*     entry; any other synchronous cause halts. ------------------------------- */
+/*     entry, a MOVSP's alloca (EXCCAUSE=5) to its handler; any other cause halts. */
     .org 0x340
 _UserExceptionVector:
     wsr.excsave1 a0               /* free a0 (original a0 preserved in EXCSAVE1) */
     rsr.exccause a0
     beqi    a0, EXCCAUSE_LEVEL1INTERRUPT, 1f
+    beqi    a0, EXCCAUSE_ALLOCA, 2f
     j       _kickos_lx6_fault     /* unhandled synchronous exception -> tag + halt */
 1:  j       _kickos_int_level1
+2:  j       _kickos_lx6_alloca
 
 /* --- Double exception @ 0x3C0: fatal -> halt. --------------------------------- */
     .org 0x3C0
 _DoubleExceptionVector: j _kickos_lx6_halt
 
     .org 0x400
+
+/* --- Alloca (EXCCAUSE 5): a MOVSP found its caller's window spilled. --------------- */
+/* EXCSAVE1's top two bits are the caller's call increment: the ABI keeps the return address in
+   a0 at a MOVSP (Xtensa ISA 8.3.192). Reloading that window through its underflow handler
+   leaves the rfwu to re-execute the MOVSP, which then finds the caller present. \ret is the
+   faulting frame's a0 as the caller's window names it, which no underflow handler writes. */
+    .macro  ALLOCA_RELOAD inc, ret, underflow
+    rsr.windowbase a0
+    rotw    -\inc
+    rsr.ps  a0
+    extui   a1, a0, 8, 4
+    slli    a1, a1, 8
+    xor     a0, a0, a1
+    slli    a1, \ret, 8
+    or      a0, a0, a1            /* PS.OWB = the faulting frame's WindowBase, for rfwu */
+    wsr.ps  a0
+    rsr.excsave1 \ret
+    rsync
+    j       \underflow
+    .endm
+
+    .align 4
+    .type _kickos_lx6_alloca, @function
+_kickos_lx6_alloca:
+    rsr.excsave1 a0
+    extui   a0, a0, 30, 2
+    beqi    a0, 1, .Lalloca4
+    beqi    a0, 2, .Lalloca8
+    beqi    a0, 3, .Lalloca12
+    movi    a0, EXCCAUSE_ALLOCA   /* no windowed caller: report it */
+    j       _kickos_lx6_fault
+.Lalloca4:
+    ALLOCA_RELOAD 1, a4, _WindowUnderflow4
+.Lalloca8:
+    ALLOCA_RELOAD 2, a8, _WindowUnderflow8
+.Lalloca12:
+    ALLOCA_RELOAD 3, a12, _WindowUnderflow12
+    .size _kickos_lx6_alloca, .-_kickos_lx6_alloca

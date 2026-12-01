@@ -981,6 +981,12 @@ tests, tools and apps, with no ratio (maintainer, 2026-10-09); no gate is writte
               TX-empty dispatches per byte, after which `esp_tx_latch_ack` goes.
         - [ ] `fp_switch` with its preempter holding f0-f15 across a spin: the rounding mode and
               flags stay per thread, red with the control arm planted.
+        - [ ] `fp_switch`'s preemption arm over BR, ACCLO, ACCHI and M0-M3 as well as f0-f15, red
+              with the `F_BR` save and restore taken out of the level-1 frame
+              (an `FP FAIL: BR = ...` line).
+        - [ ] The selftest's `alloca_after_block` on the one-core preset and on -smp, red with the
+              `EXCCAUSE_ALLOCA` branch taken out of `_UserExceptionVector`
+              (`=== XTENSA EXCEPTION (alloca) ===`).
         - [ ] `faultsurvive_off`'s off-stack frame. This flat board builds no `faultsurvive`.
         - [ ] On -smp: a boot row printing ATOMCTL per core and the cross-core wake arms, after
               which `lx6_park_mask`'s ATOMCTL half and `doorbell_generic`'s lx6 clause go. The
