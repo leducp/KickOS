@@ -975,6 +975,12 @@ void kickos_amp_node_service(void);
 
 // Return the machine core assigned to node in the partition map.
 uint32_t kickos_amp_node_core(uint32_t node);
+
+// Node `node` has been stopped for good: every far send and call to it fails with -KOS_EPIPE, at
+// once if it is to come, and if parked at the next kickos_amp_node_service, once it has delivered
+// what the inbound ring already holds. The caller runs that service; this raises nothing.
+// Defined where KICKOS_AMP_STOPS_NODES is 1.
+void kickos_amp_node_stopped(uint32_t node);
 #endif
 
 // Allocate/free a physical frame for translation tables through the kernel

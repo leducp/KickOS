@@ -13,7 +13,8 @@
 //  - Permissions are per security mode, never per master: every bus master but the two
 //    CPUs is REE2 at power-up (TRM 16.3.2.3 Note), so a REE2 permit opens to DMA too.
 //  - A violation record holds no read/write/fetch kind and no PC (Reg 16.6-16.9).
-//  - Witnessed on silicon, stated nowhere in the TRM: STATUS_CLR de-asserts the path's interrupt.
+//  - Witnessed on silicon, stated nowhere in the TRM: STATUS_CLR de-asserts the path's interrupt,
+//    and a record of the LP CPU in REE1 reads mode 2.
 
 #ifndef KICKOS_ARCH_RISCV_CHIP_ESP32C6_REGS_APM_H
 #define KICKOS_ARCH_RISCV_CHIP_ESP32C6_REGS_APM_H
@@ -113,6 +114,10 @@ namespace kickos::esp32c6::reg::apm
     constexpr uintptr_t HP_APM_INT_EN = HP_APM_BASE + 0x108u;
     constexpr uintptr_t LP_APM_INT_EN = LP_APM_BASE + 0xE8u;
     constexpr uintptr_t LP_APM0_INT_EN = LP_APM0_BASE + 0xD8u;
+
+    // The LP CPU's master ID in a record: EXCEPTION_ID is the master's ID (16.5 p.565), numbered
+    // as in Table 18.4-5 (16.4 p.564; p.609). Witnessed on HP_APM_M2 alone.
+    constexpr uint32_t MASTER_LP_CPU = 1u;
 
     constexpr uintptr_t FILTER_EN = filter_en(HP_APM_BASE);
 

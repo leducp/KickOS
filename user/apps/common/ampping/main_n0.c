@@ -142,6 +142,7 @@ int main(void)
         kos_sleep_for(kos_ns(AMPPING_SETTLE_NS));
     }
     printf("ampping: node %u answered %u round(s), its own record says %lu\n", (unsigned)peer, answered, served);
+    ampping_gate_close(book, ep);
     printf("ampping: node %u done, %d round(s) across the partition\n", (unsigned)KOS_AMP_SELF_NODE,
            AMPPING_ROUNDS);
 }

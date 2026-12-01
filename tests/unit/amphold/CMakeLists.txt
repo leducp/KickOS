@@ -24,6 +24,7 @@ kickos_add_kseam(kickos_kseam_amp
           KICKOS_AMP_NODE=1
           KICKOS_AMP_HOLD_COPY_HOOK=1
           KICKOS_AMP_OWN_IMAGE=1
+          KICKOS_AMP_STOPS_NODES=1
           KICKOS_AMP_NODES=3
           KICKOS_AMP_NODE_ID=0
           KICKOS_AMP_SELF_NODE=0

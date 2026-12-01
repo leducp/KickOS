@@ -337,6 +337,12 @@ namespace kickos
                                  ParkToken const& ask, uint32_t* out_epoch, Held held)
         {
             uint32_t const node = endpoint_far_node(e);
+#if KICKOS_AMP_STOPS_NODES
+            if ((kernel().far_send.stopped & (1u << node)) != 0u)
+            {
+                return -KOS_EPIPE;
+            }
+#endif
             amp::Lane const ln = amp::lane_for(amp::Class::CALL, node, e->far_port);
             // The mint refuses a port the peer carries no lane for.
             KICKOS_ASSERT(ln.slots != 0u);
@@ -1587,6 +1593,36 @@ namespace kickos
     {
         far_slot_wake(1u, held);
     }
+
+#if KICKOS_AMP_STOPS_NODES
+    extern "C" void kickos_amp_node_stopped(uint32_t node)
+    {
+        IrqLock lock;
+        FarSendWaits& w = kernel().far_send;
+        w.stopped = w.stopped | (1u << node);
+        w.stop_owed = w.stop_owed | (1u << node);
+    }
+
+    void endpoint_far_stopped_abort(Held held)
+    {
+        Kernel& k = kernel();
+        uint32_t const owed = k.far_send.stop_owed;
+        if (owed == 0u)
+        {
+            return;
+        }
+        k.far_send.stop_owed = 0u;
+        for (int s = 0; s < k.threads.next; s++)
+        {
+            Thread* const t = &k.threads.slots()[s];
+            if ((t->wait_kind == WAIT_EP_FAR_REPLY or t->wait_kind == WAIT_EP_FAR_SEND)
+                and (owed & (1u << t->ipc.far_node)) != 0u)
+            {
+                thread_abort_park(t, -KOS_EPIPE, held);
+            }
+        }
+    }
+#endif
 
     void endpoint_far_send_seat(Thread* t, uint32_t node, uint32_t lane, uint32_t tail)
     {

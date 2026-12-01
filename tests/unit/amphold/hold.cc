@@ -3049,5 +3049,79 @@ namespace kickos
             }
             EXPECT_GT(claimed, 0);
         }
+
+        // --- a stopped node ---------------------------------------------------------------
+        // Once a node is stopped for good, a far call to it fails at once instead of parking; a
+        // caller parked on its answer is told, and so is a sender waiting for its ring, by the
+        // node service the stopping context runs after the stop, once it delivers what the inbound
+        // ring holds; another node's waiter is left alone.
+        namespace
+        {
+            void node_stops(Thread*)
+            {
+                amphold::g_raise_mask = 0;
+                kickos_amp_node_stopped(PEER);
+                EXPECT_EQ(amphold::g_raise_mask, 0u) << "the stop rang a doorbell no capture witnesses";
+                doorbell();
+            }
+
+            void node_stops_behind_its_reply(Thread*)
+            {
+                peer_replies(published_tag());
+                kickos_amp_node_stopped(PEER);
+                doorbell();
+            }
+        }
+
+        TEST_F(AmpReplyHold, a_far_call_to_a_stopped_node_fails_without_parking)
+        {
+            uint32_t far = KCAP_INVALID;
+            Thread* const c = seat_caller(1, PRIO_RECEIVER, &far);
+            kickos_amp_node_stopped(PEER);
+
+            EXPECT_EQ(call(far), -KOS_EPIPE);
+            EXPECT_EQ(c->wait_kind, WAIT_NONE);
+        }
+
+        TEST_F(AmpReplyHold, a_far_caller_parked_on_a_node_that_stops_is_told)
+        {
+            uint32_t far = KCAP_INVALID;
+            Thread* const c = seat_caller(1, PRIO_RECEIVER, &far);
+            wake_next_park(node_stops);
+
+            EXPECT_EQ(call(far), -KOS_EPIPE);
+            EXPECT_EQ(c->wait_kind, WAIT_NONE);
+        }
+
+        TEST_F(AmpReplyHold, a_reply_already_in_the_ring_when_its_node_stops_is_delivered)
+        {
+            uint32_t far = KCAP_INVALID;
+            Thread* const c = seat_caller(1, PRIO_RECEIVER, &far);
+            wake_next_park(node_stops_behind_its_reply);
+
+            ASSERT_EQ(call(far), static_cast<int32_t>(REPLY_LEN));
+            EXPECT_TRUE(cbuf_holds(g_cbuf, REPLY_FILL, REPLY_LEN));
+            EXPECT_EQ(c->wait_kind, WAIT_NONE);
+            EXPECT_EQ(call(far), -KOS_EPIPE) << "the next call to the stopped node parked";
+        }
+
+        TEST_F(AmpHold, senders_waiting_for_a_stopped_nodes_ring_are_told_and_no_other)
+        {
+            run_above_the_waiters();
+            fill_raw(outbound_ring(), OUTBOUND);
+            fill_raw(other_ring(), OTHER_LANE);
+            Thread* const peer = far_waiter(1, PRIO_BELOW, PEER, OUTBOUND);
+            Thread* const other = far_waiter(2, PRIO_BELOW, OTHER, OTHER_LANE);
+
+            kickos_amp_node_stopped(PEER);
+            EXPECT_TRUE(still_waiting(peer)) << "the stop told a waiter before the service ran";
+            doorbell();
+
+            EXPECT_EQ(peer->state, ThreadState::READY);
+            EXPECT_EQ(peer->wait_result, -KOS_EPIPE);
+            EXPECT_EQ(endpoint_far_send_waiting(PEER, OUTBOUND.index), 0u);
+            EXPECT_TRUE(still_waiting(other));
+            EXPECT_EQ(endpoint_far_send_waiting(OTHER, OTHER_LANE.index), 1u);
+        }
     }
 }

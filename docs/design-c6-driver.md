@@ -115,12 +115,11 @@ region 0 still the deny catch-all.
 1. **Whole-port W1TS/W1TC granularity** -- the PMP line is register-bank-level, not single-pin (a
    register limit, not a PMP limit). Documented in `reference/architecture.md`; acceptable for the
    isolation proof, and a real caveat for anyone reasoning about the C6 boundary.
-2. **APM M-path and REE0 mapping** were confirmed by elimination rather than by reading a register
-   back: the HP CPU is HP_APM master **M0** (16.3.2 states M1 carries all masters except the HP and
-   LP CPUs, and the 16.5 worked example plus the default posture both use M0), and
-   `TEE_M0_MODE_CTRL` reset 0 maps U-mode to REE0. Both hold on silicon, since `c6blink` runs at
-   all; a direct read of `HP_APM_M0_EXCEPTION_*` under a controlled denial would confirm them
-   positively and has not been taken.
+2. **APM paths and REE0 mapping.** The APM's paths are per destination, not per master
+   (Figure 16.3-1): the HP CPU reaches the HP peripherals on HP_APM **M3** and the CPU peripherals
+   on **M0**, both shared with the LP CPU and SDIO, and `TEE_M0_MODE_CTRL` reset 0 maps U-mode to
+   REE0. The records of path M2, the LP CPU's way into HP SRAM, have been read on silicon (the
+   `ampping` amp2 witness).
 3. **A timer-IRQ follow-on needs an arch/chip change**, which is why GPIO was the first cut. The C6
    real-device IRQ dispatch is single-source: the one real device wired through the interrupt matrix
    is UART0 TX -> CPU int 30 -> `.Lextdev`, HARD-CODED to the console line, and the tier-1 userspace
