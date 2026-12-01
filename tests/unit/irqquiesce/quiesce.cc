@@ -1031,4 +1031,107 @@ namespace
             << "a raise the controller did not make was answered as made";
         EXPECT_EQ(kickos::irqfix::g_injects, 1u);
     }
+
+    // =======================================================================================
+
+    // Two LEVEL lines raising one bit of one object, both armed by a first wait.
+    struct SharedBit : public IrqQuiesce
+    {
+        void SetUp() override
+        {
+            IrqQuiesce::SetUp();
+            kickos::Notification* const n = kickos::irqfix::the_notification();
+            n->pending = 0;
+            n->signallers = kickos::NOTIFY_SIGNALLER_NONE;
+            claim_level(LINE_TARGET);
+            claim_level(LINE_FREE);
+            wait_takes_the_bit();
+            ASSERT_EQ(kickos::irqfix::last_line_op(LINE_TARGET), kickos::irqfix::OP_UNMASK);
+            ASSERT_EQ(kickos::irqfix::last_line_op(LINE_FREE), kickos::irqfix::OP_UNMASK);
+        }
+
+        static void claim_level(int line)
+        {
+            uint32_t cap = kickos::KCAP_INVALID;
+            ASSERT_EQ(kickos::irq_claim(&g_claim_thread, line, KOS_IRQ_LEVEL, &cap), 0);
+            ASSERT_EQ(kickos::watch_call(&g_claim_thread, watch_spec(KOS_WATCH_IRQ, KOS_IRQ_FIRED),
+                                         cap, 0u, 0, 0),
+                      0);
+        }
+
+        // A wait's two halves over bit 0: the rearm, then the take of what is pending.
+        static void wait_takes_the_bit()
+        {
+            kickos::Notification* const n = kickos::irqfix::the_notification();
+            kickos::IrqLock lock;
+            kickos::irq_signallers_rearm(n, 1u, lock);
+            uint32_t const taken = n->pending & 1u;
+            n->pending = n->pending & ~taken;
+            kickos::irq_signallers_owe_rearm(n, taken);
+        }
+
+        static void wait_rearms()
+        {
+            kickos::IrqLock lock;
+            kickos::irq_signallers_rearm(kickos::irqfix::the_notification(), 1u, lock);
+        }
+    };
+
+    TEST_F(SharedBit, a_take_reopens_only_the_line_whose_raise_it_took)
+    {
+        kickos_isr_irq(LINE_TARGET);
+        wait_takes_the_bit();
+        kickos_isr_irq(LINE_FREE); // while the driver services LINE_TARGET
+
+        wait_rearms();
+
+        EXPECT_EQ(kickos::irqfix::last_line_op(LINE_TARGET), kickos::irqfix::OP_UNMASK);
+        EXPECT_EQ(kickos::irqfix::last_line_op(LINE_FREE), static_cast<int>(OP_MASK))
+            << "a wait reopened a level line its driver has not been told about";
+    }
+
+    TEST_F(SharedBit, a_software_signal_on_the_bit_reopens_no_line)
+    {
+        unsigned const clears = kickos::irqfix::count_of(kickos::irqfix::OP_CLEAR);
+        unsigned const unmasks = kickos::irqfix::count_of(kickos::irqfix::OP_UNMASK);
+        (void)kickos::notify_raise(kickos::irqfix::the_notification(), 1u);
+        wait_takes_the_bit();
+
+        wait_rearms();
+
+        EXPECT_EQ(kickos::irqfix::count_of(kickos::irqfix::OP_CLEAR), clears);
+        EXPECT_EQ(kickos::irqfix::count_of(kickos::irqfix::OP_UNMASK), unmasks)
+            << "a take of a bit no line raised rearmed a line";
+    }
+
+    // The default handler takes no lock, so two cores counting into one cell lose raises. A loss
+    // needs the two cores' increments to overlap, so each round starts both on a barrier.
+    TEST_F(IrqQuiesce, UnclaimedRaisesOnTwoCoresAtOnceAreAllCounted)
+    {
+        constexpr uint32_t ROUNDS = 10;
+        constexpr uint32_t RAISES = 200000;
+        static std::atomic<bool> arrived[2];
+        auto const raise_as = [](uint32_t core) {
+            kickos::irqfix::g_core = core;
+            arrived[core].store(true);
+            while (not arrived[0].load() or not arrived[1].load())
+            {
+            }
+            for (uint32_t i = 0; i < RAISES; i++)
+            {
+                kickos_isr_irq(LINE_FREE);
+            }
+        };
+        uint32_t const before = kickos::irq_spurious_count();
+        for (uint32_t round = 0; round < ROUNDS; round++)
+        {
+            arrived[0].store(false);
+            arrived[1].store(false);
+            std::thread peer(raise_as, 1u);
+            raise_as(0u);
+            peer.join();
+        }
+
+        EXPECT_EQ(kickos::irq_spurious_count(), before + 2u * ROUNDS * RAISES);
+    }
 }

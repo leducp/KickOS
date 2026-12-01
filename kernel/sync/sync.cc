@@ -14,7 +14,6 @@
 #include <kickos/start_watch.h>
 #include <kickos/task.h>
 #include <kickos/time.h>
-#include <kickos/vrange.h>
 #include <kickos/word.h>
 
 #include <kickos/sys/abi.h>
@@ -1112,9 +1111,12 @@ namespace kickos
 
     void mutex_owner_exit(Thread* dying, Held held)
     {
-        // `dying` gets NO recompute: it stays boosted for the remainder of its own teardown, a
-        // bounded inversion since the sweep is chunked. The waiter is woken with
-        // MUTEX_OWNER_DIED, the protected state may be inconsistent, but never stranded.
+        if (dying->held_list == nullptr)
+        {
+            return;
+        }
+        // No pass inside the walk: a switch there resumes it on records other threads moved.
+        Thread* top = nullptr;
         while (dying->held_list != nullptr)
         {
             WordRecord* const m = dying->held_list;
@@ -1139,7 +1141,15 @@ namespace kickos
                 held_remove(next, m);
                 record_free(m);
             }
-            sched::wake(next, held);
+            if (sched::wake_no_resched(next, held))
+            {
+                sched::keep_top(next, &top, held);
+            }
+        }
+        sched::set_prio(dying, thread_effective_prio(dying), held);
+        if (top != nullptr)
+        {
+            sched::resched_after_wake(top, held);
         }
     }
 
@@ -1186,27 +1196,5 @@ namespace kickos
         }
     }
 
-    void word_windows_lost(struct arch_aspace* space, VirtualRanges const* ranges,
-                           uint16_t holder, Held held)
-    {
-        if (kernel().word_active == nullptr or ranges == nullptr)
-        {
-            return;
-        }
-        size_t const g = arch_aspace_granule();
-        Thread* top = nullptr;
-        for (size_t i = 0; i < VirtualRanges::capacity(); i++)
-        {
-            VirtualRange const* const e = ranges->at(i);
-            if (e != nullptr and (e->flags & VR_WINDOW) != 0 and e->holder == holder)
-            {
-                reach_lost_scan(space, e->base, static_cast<size_t>(e->pages) * g, &top, held);
-            }
-        }
-        if (top != nullptr)
-        {
-            sched::resched_after_wake(top, held);
-        }
-    }
 #endif
 }
