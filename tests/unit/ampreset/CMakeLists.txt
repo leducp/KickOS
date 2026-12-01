@@ -9,9 +9,9 @@ set(_ampreset_posture KICKOS_NUM_CORES=1 KICKOS_KERNEL_CORES=1 KICKOS_MULTICORE_
     "KICKOS_AMP_PORT_PORT_LIST=2")
 set(_ampreset_sources reset_owner.cc reset_seam.cc "${PROJECT_SOURCE_DIR}/kernel/init/terminal.cc"
     "${PROJECT_SOURCE_DIR}/kernel/sync/klock.cc")
-kickos_add_unit_test(NAME amp_reset_owner
+kickos_add_unit_test(NAME amp_reset_owner TEST_PREFIX owner.
   SOURCES ${_ampreset_sources}
   POSTURE ${_ampreset_posture} KICKOS_AMP_NODE_ID=0)
-kickos_add_unit_test(NAME amp_reset_other
+kickos_add_unit_test(NAME amp_reset_other TEST_PREFIX other.
   SOURCES ${_ampreset_sources}
   POSTURE ${_ampreset_posture} KICKOS_AMP_NODE_ID=1)

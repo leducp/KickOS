@@ -419,7 +419,7 @@ namespace
         kickos::presync_begin();
         kickos::presync_stage_image(0);
         EXPECT_FALSE(kickos::presync_end());
-        EXPECT_DEATH(kickos::presync_release(true), "");
+        EXPECT_DEATH(kickos::presync_release(true), "KERNEL PANIC: assert: not succeeded\n");
     }
 
     TEST_F(PresyncStage, a_cleared_reservation_is_reserved_or_given_back)

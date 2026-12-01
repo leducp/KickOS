@@ -42,7 +42,7 @@ if(KICKOS_BUILD_UNIT_TESTS)
 
   # Independent targets; consumers of shared fixture libraries follow their providers.
   foreach(_unit IN ITEMS
-      amphold amprelay ampreset ampshare ampwindow atomiccas c6apm ccrbringup clockbringup consolebaud consoleline
+      amphold amprelay ampreset ampshare ampwindow atomiccas c6apm ccrbringup clkanchor clockbringup consolebaud consoleline
       consoleown consolering consoletxsmp ctxredirect dcacheplan
       deathspace doorbell drvbringup espuartroute fastrefuse faultline flashmmu frame fusedwake gthrtimed grantaperture grantlookup
       grantnocache

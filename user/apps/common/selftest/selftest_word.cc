@@ -481,6 +481,10 @@ namespace selftest
         TAP_ASK(.workers = 2, .tasks = 1, .endpoints = 1, .notifies = 1);
         void* const blk = st_ram<WFO_RAM, 0>();
         TAP_CHECK(blk != nullptr);
+#if KICKOS_HAVE_ASPACE
+        // A worker's transient stack can share the block's leaf table, which its grant keeps.
+        TAP_CHECK(st_self_grant(blk, 64, 0) == 0);
+#endif
         kos_cap_t ep = KOS_CAP_NONE;
         kos_cap_t park = KOS_CAP_NONE;
         kos_task_t t = KOS_TASK_NONE;

@@ -1201,6 +1201,10 @@ namespace
         ArmHold hold;
         TAP_HOLD(hold.cap(&irq) and hold.cap(&note) and hold.thread(&drv) and hold.thread(&devw));
         TAP_ASK_LINE(&irq, .workers = 2, .notifies = 1, .irq_line = IRQ_LINE);
+#if KICKOS_HAVE_ASPACE
+        // A worker's transient stack can share the block's leaf table, which its grant keeps.
+        TAP_CHECK(st_self_grant(g_mmio, IRQDRV_BLK, 0) == 0);
+#endif
         note = notify_for_line(irq);
         TAP_CHECK(note != KOS_CAP_NONE);
         kos_cap_grant const raise[] = {{irq, KOS_CAP_SIGNAL}};
@@ -3252,6 +3256,10 @@ namespace
         TAP_ASK(.workers = 2);
         g_dshared = static_cast<volatile int*>(st_ram<DOM_RAM, 0>());
         TAP_CHECK(g_dshared != nullptr);
+#if KICKOS_HAVE_ASPACE
+        // A worker's transient stack can share the block's leaf table, which its grant keeps.
+        TAP_CHECK(st_self_grant(const_cast<int*>(g_dshared), 256, 0) == 0);
+#endif
         kos::thread::Handle w;
         kos::thread::Handle r;
         ArmHold hold;
@@ -3345,6 +3353,10 @@ namespace
         TAP_CHECK(kos_endpoint_create(&ep) == 0);
         void* const theirs = st_ram<XG_RAM, 0>();
         TAP_CHECK(theirs != nullptr);
+#if KICKOS_HAVE_ASPACE
+        // A worker's transient stack can share the block's leaf table, which its grant keeps.
+        TAP_CHECK(st_self_grant(theirs, XG_STK, 0) == 0);
+#endif
         h = kos::thread::create_caps(xg_holder, theirs, "xgH", 10, nullptr, 0, KOS_POLICY_FIFO,
                                      0ns, KOS_AUTH_MEMORY);
         TAP_CHECK(h.valid());
@@ -7868,6 +7880,11 @@ namespace
     }
     void t_periph_enable_unheld()
     {
+#if KICKOS_HAVE_ASPACE
+        // From main, which is unprivileged here: a worker's transient stack can share the
+        // granted block's leaf table, which the grant keeps.
+        periph_enable_worker(nullptr);
+#else
         TAP_ASK(.workers = 1);
         kos::thread::Handle w;
         ArmHold hold;
@@ -7876,6 +7893,7 @@ namespace
                                      KOS_POLICY_FIFO, 0ns, /*authority=*/KOS_AUTH_MEMORY);
         TAP_CHECK(w.valid());
         TAP_CHECK(hold.joined());
+#endif
         int32_t const pe_unheld = g_pe_unheld;
         TAP_CHECK(pe_unheld == -KOS_EPERM);
         int const pe_ram_ran = g_pe_ram_ran;
@@ -11359,6 +11377,11 @@ namespace
     {
         // Unprivileged + AUTH_MEMORY, like t_selfgrant: a privileged caller is
         // answered "already reachable" before the geometry is ever examined.
+#if KICKOS_HAVE_ASPACE
+        // From main, which is unprivileged here: a worker's transient stack can share the
+        // granted block's leaf table, which the grant keeps.
+        sgnp_worker(nullptr);
+#else
         TAP_ASK(.workers = 1);
         kos::thread::Handle w;
         ArmHold hold;
@@ -11367,6 +11390,7 @@ namespace
                                 nullptr, 0, nullptr, 0, /*authority=*/KOS_AUTH_MEMORY);
         TAP_CHECK(w.valid());
         TAP_CHECK(hold.joined());
+#endif
         TAP_CHECK(g_sgnp_ran == 1);
         int32_t const sgnp_rc = g_sgnp_rc;
         TAP_CHECK(sgnp_rc == 0);

@@ -504,6 +504,10 @@ namespace selftest
         TAP_ASK(.workers = 2, .tasks = 1);
         void* const blk = st_ram<AG_RAM, 0>();
         TAP_CHECK(blk != nullptr);
+#if KICKOS_HAVE_ASPACE
+        // A worker's transient stack can share the block's leaf table, which its grant keeps.
+        TAP_CHECK(st_self_grant(blk, AG_BLK, 0) == 0);
+#endif
         TAP_CHECK(kos_sem_init(&g_ag_filled, 0) == 0 and kos_sem_init(&g_ag_read, 0) == 0);
         g_ag = {blk, crossing, -1, -1, -1};
         kos_task_t t = KOS_TASK_NONE;
@@ -621,10 +625,16 @@ namespace selftest
         kos::thread::Handle child;
         ArmHold hold;
         TAP_HOLD(hold.thread(&grants) and hold.thread(&child));
+#if KICKOS_HAVE_ASPACE
+        // From main: a worker's transient stack can share the granted block's leaf table, which
+        // the grant keeps.
+        amp_share_grants(nullptr);
+#else
         grants = kos::thread::create_caps(amp_share_grants, nullptr, "aswG", 10, nullptr, 0,
                                           KOS_POLICY_FIFO, 0ns, KOS_AUTH_MEMORY);
         TAP_CHECK(grants.valid());
         TAP_CHECK(hold.joined());
+#endif
         // The authority control: a reservation of main's own task is admitted.
         TAP_CHECK(g_asw.mine_rc == 0);
         int32_t const grant = g_asw.grant;
