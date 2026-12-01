@@ -324,12 +324,22 @@ namespace kickos
 
         void refuse_senders(Endpoint* ep, Held held)
         {
-            Thread* s;
-            while ((s = wq_pop_highest(ep->send_waiters)) != nullptr)
+            Thread* top = nullptr;
+            while (not ep->send_waiters.empty())
             {
+                Thread* const s = thread_of(ep->send_waiters.head);
+                ep->send_waiters.unlink(&s->link);
+                s->clear_wait_edge();
                 // A SEND_WAIT caller returns via kos_call's call_state clear.
                 s->wait_result = -KOS_ECONNREFUSED;
-                sched::wake(s, held);
+                if (sched::wake_no_resched(s, held))
+                {
+                    sched::keep_top(s, &top, held);
+                }
+            }
+            if (top != nullptr)
+            {
+                sched::resched_after_wake(top, held);
             }
         }
 
@@ -1957,7 +1967,7 @@ namespace kickos
         bool stdout_empty(Thread const* th)
         {
             return thread_cap_capacity(th) != 0 and th->state != ThreadState::EXITED
-                   and cap_slot(th->caps, KOS_CAP_STDOUT)->type
+                   and not th->dying and cap_slot(th->caps, KOS_CAP_STDOUT)->type
                            == static_cast<uint8_t>(CapType::CAP_EMPTY);
         }
 
