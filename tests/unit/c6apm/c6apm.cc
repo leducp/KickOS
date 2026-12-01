@@ -5,6 +5,7 @@
 // file that starts at the TRM's reset values (Reg 16.1-16.5, 16.25-16.29, 16.41-16.45), and read
 // back.
 
+#include "arch/riscv/chip/esp32c6/apm_record.h"
 #include "arch/riscv/chip/esp32c6/apm_rows.h"
 #include "arch/riscv/chip/esp32c6/regs/pmu.h"
 
@@ -14,6 +15,7 @@
 
 #include <map>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace
@@ -664,6 +666,65 @@ TEST(C6Apm, OnlyAnHpNodeRowOpensAWindow)
     EXPECT_FALSE(apm::opens(READ_ONLY, count_of(READ_ONLY), apm::HP_NODE, 0x60001000u, 0x1000u));
 }
 
+namespace
+{
+    // Each path's interrupt matrix source (Table 10.3-1, pp.381-382), its map register at 4 bytes a
+    // source (Reg 10.59, p.392).
+    constexpr uint32_t TRM_SOURCE[apm::PATH_COUNT] = {35u, 36u, 37u, 38u, 20u, 21u, 39u};
+
+    uintptr_t trm_map(uint32_t path)
+    {
+        return mmap::INTMTX_BASE + 4u * TRM_SOURCE[path];
+    }
+}
+
+// Each path's record and interrupt enable at the TRM's offsets: HP_APM Reg 16.6-16.22, LP_APM Reg
+// 16.30-16.38, LP_APM0 Reg 16.46-16.50, and its source at its Table 10.3-1 map register (4 bytes
+// a source) and status bit.
+TEST(C6Apm, EachPathsRecordAndSourceAreTheTrms)
+{
+    struct Expect
+    {
+        uintptr_t status;
+        uintptr_t clr;
+        uintptr_t info0;
+        uintptr_t info1;
+    };
+    Expect const expect[apm::PATH_COUNT] = {
+        {reg::HP_APM_BASE + 0xC8u, reg::HP_APM_BASE + 0xCCu, reg::HP_APM_BASE + 0xD0u, reg::HP_APM_BASE + 0xD4u},
+        {reg::HP_APM_BASE + 0xD8u, reg::HP_APM_BASE + 0xDCu, reg::HP_APM_BASE + 0xE0u, reg::HP_APM_BASE + 0xE4u},
+        {reg::HP_APM_BASE + 0xE8u, reg::HP_APM_BASE + 0xECu, reg::HP_APM_BASE + 0xF0u, reg::HP_APM_BASE + 0xF4u},
+        {reg::HP_APM_BASE + 0xF8u, reg::HP_APM_BASE + 0xFCu, reg::HP_APM_BASE + 0x100u, reg::HP_APM_BASE + 0x104u},
+        {reg::LP_APM_BASE + 0xC8u, reg::LP_APM_BASE + 0xCCu, reg::LP_APM_BASE + 0xD0u, reg::LP_APM_BASE + 0xD4u},
+        {reg::LP_APM_BASE + 0xD8u, reg::LP_APM_BASE + 0xDCu, reg::LP_APM_BASE + 0xE0u, reg::LP_APM_BASE + 0xE4u},
+        {reg::LP_APM0_BASE + 0xC8u, reg::LP_APM0_BASE + 0xCCu, reg::LP_APM0_BASE + 0xD0u, reg::LP_APM0_BASE + 0xD4u},
+    };
+    for (uint32_t i = 0; i < apm::PATH_COUNT; i++)
+    {
+        apm::Path const& p = apm::PATHS[i];
+        EXPECT_EQ(reg::path_status(p.gate_base, p.n), expect[i].status) << p.name;
+        EXPECT_EQ(reg::path_status_clr(p.gate_base, p.n), expect[i].clr) << p.name;
+        EXPECT_EQ(reg::path_info0(p.gate_base, p.n), expect[i].info0) << p.name;
+        EXPECT_EQ(reg::path_info1(p.gate_base, p.n), expect[i].info1) << p.name;
+        EXPECT_EQ(p.map, trm_map(i)) << p.name;
+        EXPECT_EQ(p.status_word, TRM_SOURCE[i] / 32u) << p.name;
+        EXPECT_EQ(p.status_bit, 1u << (TRM_SOURCE[i] % 32u)) << p.name;
+    }
+    EXPECT_EQ(reg::HP_APM_INT_EN, reg::HP_APM_BASE + 0x108u);
+    EXPECT_EQ(reg::LP_APM_INT_EN, reg::LP_APM_BASE + 0xE8u);
+    EXPECT_EQ(reg::LP_APM0_INT_EN, reg::LP_APM0_BASE + 0xD8u);
+    EXPECT_EQ(apm::status_bits(0u), (1u << 20) | (1u << 21));
+    EXPECT_EQ(apm::status_bits(1u), 0xF8u);
+}
+
+// INFO0's master ID and mode (Reg 16.8).
+TEST(C6Apm, ARecordNamesItsMasterAndMode)
+{
+    uint32_t const info0 = (17u << 18) | (3u << 16) | 0x1u;
+    EXPECT_EQ(apm::master_of(info0), 17u);
+    EXPECT_EQ(apm::mode_of(info0), 3u);
+}
+
 // A window over a bus master is refused whatever the rows open; past the masters, what node 0's
 // rows open is admitted, whatever the build enforces: its threads are REE0 in every build.
 TEST(C6Apm, ABusMastersWindowIsNeverAdmitted)
@@ -694,4 +755,370 @@ TEST(C6Apm, AMasterBlockAtTheTopOfTheMapMeetsNothingBelowIt)
     Block const masters[] = {{0xFFFFF000u, 0x1000u}};
     EXPECT_FALSE(apm::meets_master(masters, 0x60001000u, 0x100u));
     EXPECT_TRUE(apm::meets_master(masters, 0xFFFFFF00u, 0x100u));
+}
+
+TEST(C6Apm, ARecordPrintsOneLine)
+{
+    char out[apm::APM_LINE_MAX];
+    apm::Record const rec = {0x1u, (1u << 18) | (2u << 16), 0x408163b8u};
+    size_t n = apm::line(out, apm::PATHS[2], rec, apm::Outcome::REPORTED);
+    EXPECT_EQ(std::string(out, n), "KickOS: APM HP_APM_M2 refused master 1 mode 2 at 0x408163b8, status 0x00000001: "
+                                   "reported\n");
+    n = apm::line(out, apm::PATHS[6], {0x3u, (31u << 18) | (3u << 16), 0xFFFFFFFCu}, apm::Outcome::LATCHED_AT_BOOT);
+    EXPECT_LE(n, apm::APM_LINE_MAX);
+    n = apm::line(out, apm::PATHS[1], {0x1u, 16u << 18, 0x40810000u}, apm::Outcome::REPORTED);
+    EXPECT_EQ(std::string(out, n),
+              "KickOS: APM HP_APM_M1 refused master 16 mode 0 at 0x40810000, status 0x00000001: reported\n");
+}
+
+namespace
+{
+// A fake APM whose every path holds the records queued on it, the head one latched: STATUS_CLR
+// drops it and latches the next, except on a path that never clears. r32 hands each access a
+// slot primed with the register's value, stored back at the next access, so `log` holds every
+// access in order with the value it left.
+struct FakeApm
+{
+    struct Rec
+    {
+        uint32_t status;
+        uint32_t info0;
+        uint32_t addr;
+    };
+    std::map<uintptr_t, std::vector<Rec>> queued; // by STATUS register
+    std::map<uintptr_t, bool> stuck;
+    // By STATUS register: the record that replaces the head once its INFO0 has been read.
+    std::map<uintptr_t, Rec> moves;
+    std::map<uintptr_t, uint32_t> words;
+    // Sources the matrix reports asserted with no record latched, by INT_STATUS word.
+    uint32_t raw[2] = {0u, 0u};
+    std::vector<std::pair<uintptr_t, uint32_t>> log;
+    std::vector<std::string> printed;
+    // The console drops the first `drops` lines printed and takes every one after.
+    size_t drops = 0;
+    apm::PathState state[apm::PATH_COUNT] = {};
+    std::vector<uint32_t> slots = std::vector<uint32_t>(4096);
+    bool pending = false;
+    uintptr_t pending_at = 0;
+
+    uint32_t asserted(uint32_t word)
+    {
+        uint32_t bits = raw[word];
+        for (apm::Path const& p : apm::PATHS)
+        {
+            if (p.status_word == word and not queued[reg::path_status(p.gate_base, p.n)].empty())
+            {
+                bits |= p.status_bit;
+            }
+        }
+        return bits;
+    }
+
+    uint32_t read(uintptr_t at)
+    {
+        if (at == mmap::INTMTX_BASE + 0x134u)
+        {
+            return asserted(0u);
+        }
+        if (at == mmap::INTMTX_BASE + 0x138u)
+        {
+            return asserted(1u);
+        }
+        for (apm::Path const& p : apm::PATHS)
+        {
+            uintptr_t const status = reg::path_status(p.gate_base, p.n);
+            std::vector<Rec>& q = queued[status];
+            Rec head = {0u, 0u, 0u};
+            if (not q.empty())
+            {
+                head = q.front();
+            }
+            if (at == reg::path_status(p.gate_base, p.n))
+            {
+                return head.status;
+            }
+            if (at == reg::path_info0(p.gate_base, p.n))
+            {
+                if (moves.count(status) != 0u and not q.empty())
+                {
+                    q.front() = moves[status];
+                    moves.erase(status);
+                }
+                return head.info0;
+            }
+            if (at == reg::path_info1(p.gate_base, p.n))
+            {
+                return head.addr;
+            }
+        }
+        return words[at];
+    }
+
+    void store(uintptr_t at, uint32_t value)
+    {
+        for (apm::Path const& p : apm::PATHS)
+        {
+            uintptr_t const status = reg::path_status(p.gate_base, p.n);
+            if (at == reg::path_status_clr(p.gate_base, p.n))
+            {
+                if (value == reg::STATUS_CLR and not stuck[status] and not queued[status].empty())
+                {
+                    queued[status].erase(queued[status].begin());
+                }
+                return;
+            }
+        }
+        words[at] = value;
+    }
+
+    void settle()
+    {
+        if (pending)
+        {
+            uint32_t const value = slots[log.size()];
+            log.emplace_back(pending_at, value);
+            store(pending_at, value);
+            pending = false;
+        }
+    }
+
+    volatile uint32_t& access(uintptr_t at)
+    {
+        settle();
+        size_t const index = log.size();
+        slots.at(index) = read(at);
+        pending = true;
+        pending_at = at;
+        return slots[index];
+    }
+
+    bool print(char const* text, size_t n)
+    {
+        bool const taken = printed.size() >= drops;
+        printed.push_back(std::string(text, n));
+        return taken;
+    }
+
+    // One interrupt: the sources are each path with a record latched, or `asserted`.
+    void interrupt(uint32_t asserted_0 = 0u, uint32_t asserted_1 = 0u);
+    void init(uint32_t cpu_int);
+};
+
+FakeApm* g_apm = nullptr;
+
+void FakeApm::interrupt(uint32_t asserted_0, uint32_t asserted_1)
+{
+    uint32_t s0 = asserted_0;
+    uint32_t s1 = asserted_1;
+    for (apm::Path const& p : apm::PATHS)
+    {
+        if (not queued[reg::path_status(p.gate_base, p.n)].empty())
+        {
+            if (p.status_word == 0u)
+            {
+                s0 |= p.status_bit;
+            }
+            else
+            {
+                s1 |= p.status_bit;
+            }
+        }
+    }
+    g_apm = this;
+    apm::service(s0, s1, state, [this](char const* text, size_t n) { return print(text, n); });
+    settle();
+    g_apm = nullptr;
+}
+
+void FakeApm::init(uint32_t cpu_int)
+{
+    g_apm = this;
+    apm::interrupts_init(cpu_int, [this](char const* text, size_t n) { return print(text, n); });
+    settle();
+    g_apm = nullptr;
+}
+
+constexpr uint32_t PATH_M1 = 1u;
+constexpr uint32_t PATH_M2 = 2u;
+
+uintptr_t status_of(uint32_t path)
+{
+    return reg::path_status(apm::PATHS[path].gate_base, apm::PATHS[path].n);
+}
+}
+
+// A master that keeps hitting a refused word prints its first record whole, then only its count.
+TEST(C6Apm, APathPrintsItsFirstRecordThenOnlyItsCount)
+{
+    FakeApm f;
+    for (uint32_t k = 0; k < 8u; k++)
+    {
+        f.queued[status_of(PATH_M1)].push_back({0x1u, 16u << 18, 0x40810000u + 4u * k});
+        f.interrupt();
+    }
+    ASSERT_EQ(f.state[PATH_M1].records, 8u);
+    EXPECT_EQ(f.printed, (std::vector<std::string>{
+                             "KickOS: APM HP_APM_M1 refused master 16 mode 0 at 0x40810000, status 0x00000001: reported\n",
+                             "KickOS: APM HP_APM_M1 refused 2 records\n",
+                             "KickOS: APM HP_APM_M1 refused 4 records\n",
+                             "KickOS: APM HP_APM_M1 refused 8 records\n"}));
+}
+
+// A record STATUS_CLR does not clear turns its path's interrupt off, and the path is left alone.
+TEST(C6Apm, ARecordThatDoesNotClearTurnsItsPathOff)
+{
+    FakeApm f;
+    f.words[reg::HP_APM_INT_EN] = 0xFu;
+    f.words[trm_map(PATH_M1)] = 30u;
+    f.queued[status_of(PATH_M1)].push_back({0x1u, 16u << 18, 0x40810000u});
+    f.stuck[status_of(PATH_M1)] = true;
+    f.interrupt();
+    EXPECT_EQ(f.state[PATH_M1].records, apm::PATH_PASSES);
+    EXPECT_EQ(f.words[reg::HP_APM_INT_EN], 0xFu & ~(1u << 1));
+    EXPECT_EQ(f.words[trm_map(PATH_M1)], 0u) << "the path's source is still routed";
+    ASSERT_FALSE(f.printed.empty());
+    EXPECT_EQ(f.printed.back(), "KickOS: APM HP_APM_M1 keeps refusing: its interrupt is off\n");
+    f.interrupt();
+    EXPECT_EQ(f.state[PATH_M1].records, apm::PATH_PASSES) << "a path turned off was served again";
+}
+
+// A source asserted with no record latched turns its path off rather than re-entering forever.
+TEST(C6Apm, ASourceWithNoRecordTurnsItsPathOff)
+{
+    FakeApm f;
+    f.words[reg::HP_APM_INT_EN] = 0xFu;
+    f.words[trm_map(PATH_M2)] = 30u;
+    f.raw[1] = apm::PATHS[PATH_M2].status_bit;
+    f.interrupt(0u, apm::PATHS[PATH_M2].status_bit);
+    EXPECT_EQ(f.state[PATH_M2].records, 0u);
+    EXPECT_EQ(f.words[reg::HP_APM_INT_EN], 0xFu & ~(1u << 2));
+    EXPECT_EQ(f.words[trm_map(PATH_M2)], 0u) << "the path's source is still routed";
+}
+
+// A source the entry's snapshot saw but the matrix no longer asserts leaves its path on.
+TEST(C6Apm, AStaleSnapshotLeavesItsPathOn)
+{
+    FakeApm f;
+    f.words[reg::HP_APM_INT_EN] = 0xFu;
+    f.words[trm_map(PATH_M2)] = 30u;
+    f.interrupt(0u, apm::PATHS[PATH_M2].status_bit);
+    EXPECT_FALSE(f.state[PATH_M2].off);
+    EXPECT_EQ(f.words[reg::HP_APM_INT_EN], 0xFu);
+    EXPECT_EQ(f.words[trm_map(PATH_M2)], 30u);
+    EXPECT_TRUE(f.printed.empty());
+}
+
+// A record whose INFO0 moves between its reads is printed from one read of its three words.
+TEST(C6Apm, ARecordThatMovesIsPrintedWhole)
+{
+    FakeApm f;
+    f.queued[status_of(PATH_M1)].push_back({0x1u, 16u << 18, 0x40810000u});
+    f.moves[status_of(PATH_M1)] = {0x2u, (1u << 18) | (2u << 16), 0x408163b8u};
+    f.interrupt();
+    ASSERT_FALSE(f.printed.empty());
+    EXPECT_EQ(f.printed[0],
+              "KickOS: APM HP_APM_M1 refused master 1 mode 2 at 0x408163b8, status 0x00000002: reported\n");
+}
+
+// The count stops at its largest value rather than wrapping to 0.
+TEST(C6Apm, ThePathsCountSaturates)
+{
+    FakeApm f;
+    f.state[PATH_M1].records = UINT32_MAX;
+    f.state[PATH_M1].told = true;
+    f.queued[status_of(PATH_M1)].push_back({0x1u, 16u << 18, 0x40810000u});
+    f.interrupt();
+    EXPECT_EQ(f.state[PATH_M1].records, UINT32_MAX);
+    EXPECT_TRUE(f.printed.empty());
+}
+
+// The CPU interrupt is freed of every other source, a record latched before boot is printed and
+// cleared, then each path is routed (Table 10.3-1) and enabled (INT_EN: HP_APM 0x108, LP_APM
+// 0xE8, LP_APM0 0xD8; Reg 16.22, 16.38, 16.50).
+TEST(C6Apm, TheInterruptsAreArmedOverClearedRecords)
+{
+    FakeApm f;
+    uintptr_t const uart0_map = mmap::INTMTX_BASE + 0xACu; // source 43
+    uintptr_t const uart1_map = mmap::INTMTX_BASE + 0xB0u; // source 44
+    uintptr_t const ecc_map = mmap::INTMTX_BASE + 0x130u;  // source 76, the last
+    f.words[uart0_map] = 30u;
+    f.words[uart1_map] = 5u;
+    f.words[ecc_map] = 30u;
+    f.queued[status_of(PATH_M2)].push_back({0x1u, (1u << 18) | (2u << 16), 0x408163b8u});
+    f.init(30u);
+    EXPECT_EQ(f.words[uart0_map], 0u) << "another source is left on the CPU interrupt";
+    EXPECT_EQ(f.words[ecc_map], 0u) << "another source is left on the CPU interrupt";
+    EXPECT_EQ(f.words[uart1_map], 5u);
+    EXPECT_EQ(f.printed, (std::vector<std::string>{"KickOS: APM HP_APM_M2 refused master 1 mode 2 at 0x408163b8, "
+                                                   "status 0x00000001: latched at boot\n"}));
+    EXPECT_TRUE(f.queued[status_of(PATH_M2)].empty());
+    EXPECT_EQ(f.state[PATH_M2].records, 0u);
+    size_t first_route = f.log.size();
+    for (size_t k = 0; k < f.log.size(); k++)
+    {
+        if (f.log[k].first == trm_map(0u) and f.log[k].second == 30u)
+        {
+            first_route = k;
+            break;
+        }
+    }
+    ASSERT_LT(first_route, f.log.size());
+    for (size_t k = first_route; k < f.log.size(); k++)
+    {
+        EXPECT_NE(f.log[k].first, uart0_map) << "a map was cleared after the paths were routed";
+    }
+    for (uint32_t i = 0; i < apm::PATH_COUNT; i++)
+    {
+        apm::Path const& p = apm::PATHS[i];
+        EXPECT_EQ(f.words[trm_map(i)], 30u) << p.name;
+        bool cleared = false;
+        for (size_t k = 0; k < first_route; k++)
+        {
+            cleared = cleared or (f.log[k].first == reg::path_status(p.gate_base, p.n) + 4u and f.log[k].second == 1u);
+        }
+        EXPECT_TRUE(cleared) << p.name << "'s record is not cleared before the routes";
+    }
+    EXPECT_EQ(f.words[reg::HP_APM_BASE + 0x108u], 0xFu);
+    EXPECT_EQ(f.words[reg::LP_APM_BASE + 0xE8u], 0x3u);
+    EXPECT_EQ(f.words[reg::LP_APM0_BASE + 0xD8u], 0x1u);
+}
+
+// The LP CPU's record latched behind another master's is read in the same pass, not dropped.
+TEST(C6Apm, AnLpRecordLatchedBehindAnothersIsActedOn)
+{
+    FakeApm f;
+    f.queued[status_of(PATH_M2)].push_back({0x1u, 16u << 18, 0x40810000u});
+    f.queued[status_of(PATH_M2)].push_back({0x1u, (1u << 18) | (2u << 16), 0x408163b8u});
+    f.interrupt();
+    EXPECT_EQ(f.state[PATH_M2].records, 2u);
+    EXPECT_TRUE(f.queued[status_of(PATH_M2)].empty());
+}
+
+// A first record the console did not take is offered whole again at the next power of two, and the
+// count's lines then say how many lines were dropped.
+TEST(C6Apm, AFirstRecordTheConsoleDroppedIsOfferedAgain)
+{
+    FakeApm f;
+    f.drops = 1u;
+    for (uint32_t k = 0; k < 8u; k++)
+    {
+        f.queued[status_of(PATH_M1)].push_back({0x1u, 16u << 18, 0x40810000u + 4u * k});
+        f.interrupt();
+    }
+    std::string const first =
+        "KickOS: APM HP_APM_M1 refused master 16 mode 0 at 0x40810000, status 0x00000001: reported\n";
+    EXPECT_EQ(f.printed, (std::vector<std::string>{first, first,
+                                                   "KickOS: APM HP_APM_M1 refused 4 records; lines dropped: 1\n",
+                                                   "KickOS: APM HP_APM_M1 refused 8 records; lines dropped: 1\n"}));
+}
+
+volatile uint32_t& kickos::testfix::c6mmio::word(uintptr_t address)
+{
+    if (g_apm == nullptr)
+    {
+        ADD_FAILURE() << "an APM register was reached outside a fake";
+        static uint32_t sink = 0;
+        return sink;
+    }
+    return g_apm->access(address);
 }

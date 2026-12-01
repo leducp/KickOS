@@ -626,14 +626,14 @@ tests/integration/check_app_arms.sh;rootauth;4|rootauth.capture||panic|after|[ro
 tests/integration/check_qemu_fp.sh|fp_switch.capture||error|after|FP OK: 10 rounds|  FP FAIL: s20 = 7, expected 20 (round 11)
 tests/integration/check_qemu_fp.sh|fp_switch.capture||verdict|drop|FP OK:|
 tests/integration/check_qemu_fp.sh|fp_switch.capture||panic|after|FP OK: 20 rounds|KERNEL PANIC: planted
-tests/integration/check_trapnest.sh;480;292|trapnest.capture||error|after|worker parks sp|[trapnest] ERROR: ticker spawn refused
-tests/integration/check_trapnest.sh;480;292|trapnest.capture||worker|drop|[trapnest] worker done|
-tests/integration/check_trapnest.sh;480;292|trapnest.capture||join|drop|main ran after the worker|
-tests/integration/check_trapnest.sh;480;292|trapnest.capture||band|drop|[trapnest] main band intact|
-tests/integration/check_trapnest.sh;480;292|trapnest.capture||band|drop|[trapnest] ticker band intact|
-tests/integration/check_trapnest.sh;480;292|trapnest.capture||band|swap|worker band intact: 0 of 292 words written below the parked sp|worker band CORRUPTED: 3 of 292 words written below the parked sp, the lowest 600 bytes above the band's base
-tests/integration/check_trapnest.sh;480;292|trapnest.capture||band|swap|main band intact: 0 of 292|main band intact: 0 of 291
-tests/integration/check_trapnest.sh;480;292|trapnest.capture||panic|after|main ran after the worker|KERNEL PANIC: planted
+tests/integration/check_trapnest.sh;576;292|trapnest.capture||error|after|worker parks sp|[trapnest] ERROR: ticker spawn refused
+tests/integration/check_trapnest.sh;576;292|trapnest.capture||worker|drop|[trapnest] worker done|
+tests/integration/check_trapnest.sh;576;292|trapnest.capture||join|drop|main ran after the worker|
+tests/integration/check_trapnest.sh;576;292|trapnest.capture||band|drop|[trapnest] main band intact|
+tests/integration/check_trapnest.sh;576;292|trapnest.capture||band|drop|[trapnest] ticker band intact|
+tests/integration/check_trapnest.sh;576;292|trapnest.capture||band|swap|worker band intact: 0 of 292 words written below the parked sp|worker band CORRUPTED: 3 of 292 words written below the parked sp, the lowest 600 bytes above the band's base
+tests/integration/check_trapnest.sh;576;292|trapnest.capture||band|swap|main band intact: 0 of 292|main band intact: 0 of 291
+tests/integration/check_trapnest.sh;576;292|trapnest.capture||panic|after|main ran after the worker|KERNEL PANIC: planted
 tests/integration/check_gpioblink.sh|gpioblink.capture||start|drop|driving port|
 tests/integration/check_gpioblink.sh|gpioblink.capture||error|after|driving port|[gpioblink] ERROR: pinmux rc -1, window /dev/port/5
 tests/integration/check_gpioblink.sh|gpioblink.capture||cycle|swap|cycle 4 led=1 readback=1|cycle 4 led=1 readback=0
@@ -1201,7 +1201,7 @@ tests/integration/check_rootfault.sh;thread-kill|main's fault ended the system w
 tests/integration/check_slaypeer.sh|the system exited 0 once main returned past PASS
 tests/integration/check_system_default.sh;sysdefault: main returns 3;3|main's task ending ended the system with status 3
 tests/integration/check_system_default.sh;sysdefault: main returns 3 while a thread spins;3|main's task ending ended the system with status 3
-tests/integration/check_trapnest.sh;480;292|an injected interrupt was taken inside the syscall dispatch"
+tests/integration/check_trapnest.sh;576;292|an injected interrupt was taken inside the syscall dispatch"
 
 # --listing <kickos-images.txt>: every judge a build's image listing names, with its arguments,
 # has a row above, so no judged (script, args) pair goes without a fixture.

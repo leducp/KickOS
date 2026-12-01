@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Philippe Leduc
 //
 // ESP32-C6 HP node backend: CLINT timer, UART console, interrupt routing, diagnostic LED,
-// APM partition gate. Register addresses from ESP32-C6 TRM v1.2.
+// APM partition gate and its violation records. Register addresses from ESP32-C6 TRM v1.2.
 
 #if KICKOS_AMP_OWN_IMAGE
 #if KICKOS_AMP_NODE_ID == 1
@@ -38,6 +38,7 @@
 #include <stdint.h>
 
 #include <kickos/chip_mmap.h>
+#include "apm_record.h"
 #include "apm_rows.h"
 #include "board_pins.h"
 #include "irq.h"
@@ -296,7 +297,8 @@ namespace
     // Must be one of the C6's external IDs (1-2, 5-6, 8-31; CLINT owns 0/3/4/7) and distinct
     // from the switch.S demux (3=msip, 7=mtip).
     constexpr uint32_t DOORBELL_CPU_INT = KICKOS_RV_INJECT_DOORBELL_CPU_INT;
-    constexpr uint32_t DOORBELL_PRIO = 7; // 1..15; same level as the device routes below
+    constexpr uint32_t DOORBELL_PRIO = 7; // 1..15
+    constexpr uint32_t DEV_PRIO = DOORBELL_PRIO;
 
     // --- Real-device line routing: every UART's source shares KICKOS_RV_DEV_CPU_INT (TRM 10.3.3.2),
     //     and its own map register is its line's mask, 0 disabling the source (TRM 10.3.3.3), so
@@ -310,8 +312,8 @@ namespace
         uint32_t prio; // 1..15
     };
     constexpr dev_route DEV_ROUTES[] = {
-        {UARTS[0].line, UARTS[0].map_reg, KICKOS_RV_DEV_CPU_INT, 7},
-        {UARTS[1].line, UARTS[1].map_reg, KICKOS_RV_DEV_CPU_INT, 7},
+        {UARTS[0].line, UARTS[0].map_reg, KICKOS_RV_DEV_CPU_INT, DEV_PRIO},
+        {UARTS[1].line, UARTS[1].map_reg, KICKOS_RV_DEV_CPU_INT, DEV_PRIO},
     };
     constexpr uint32_t DEV_ROUTE_COUNT = sizeof(DEV_ROUTES) / sizeof(DEV_ROUTES[0]);
     using kickos::esp32c6::UART_ROUTES;
@@ -390,6 +392,33 @@ namespace
         r32(reg::plic::MXINT_ENABLE) |= (1u << DOORBELL_CPU_INT);
         __asm volatile("fence" ::: "memory");                    // settle before MIE is enabled
         __asm volatile("csrs mie, %0" ::"r"(1u << DOORBELL_CPU_INT) : "memory");
+    }
+
+    void cpu_int_enable(uint32_t cpu_int, uint32_t prio)
+    {
+        r32(reg::plic::pri(cpu_int)) = prio;
+        r32(reg::plic::MXINT_TYPE) &= ~(1u << cpu_int);
+        r32(reg::plic::MXINT_ENABLE) |= (1u << cpu_int);
+        __asm volatile("fence" ::: "memory"); // let the APB controller writes settle (TRM section 1.6.3.2)
+        __asm volatile("csrs mie, %0" ::"r"(1u << cpu_int) : "memory");
+    }
+
+    void apm_interrupts_init()
+    {
+        kickos::esp32c6::apm::interrupts_init(KICKOS_RV_DEV_CPU_INT, [](char const* text, size_t n) {
+            return kickos::kconsole_write(text, n) != 0;
+        });
+        cpu_int_enable(KICKOS_RV_DEV_CPU_INT, DEV_PRIO);
+    }
+
+    kickos::esp32c6::apm::PathState g_apm_paths[kickos::esp32c6::apm::PATH_COUNT] = {};
+
+    // noinline: its line buffer stays off the UART dispatch's frame.
+    __attribute__((noinline)) void apm_service(uint32_t status_0, uint32_t status_1)
+    {
+        kickos::esp32c6::apm::service(status_0, status_1, g_apm_paths, [](char const* text, size_t n) {
+            return kickos::kconsole_isr_record(text, n) != 0;
+        });
     }
 }
 
@@ -527,11 +556,7 @@ void arch_rv_hw_unmask(int line)
     }
     g_dev_unmasked = g_dev_unmasked | (1u << static_cast<unsigned>(line));
     r32(r->map_reg) = r->cpu_int;
-    r32(reg::plic::pri(r->cpu_int)) = r->prio;
-    r32(reg::plic::MXINT_TYPE) &= ~(1u << r->cpu_int);   // level (cleared from source)
-    r32(reg::plic::MXINT_ENABLE) |= (1u << r->cpu_int);
-    __asm volatile("fence" ::: "memory"); // let the APB controller writes settle (TRM section 1.6.3.2)
-    __asm volatile("csrs mie, %0" ::"r"(1u << r->cpu_int) : "memory");
+    cpu_int_enable(r->cpu_int, r->prio);
 }
 
 // Per UART: its map register is cleared, which drops its source off the shared CPU interrupt. Its
@@ -549,13 +574,21 @@ void arch_rv_hw_mask(int line)
     __asm volatile("fence" ::: "memory"); // TRM section 1.6.3.2: settle before MIE is restored
 }
 
-// Posts the line of each unmasked UART whose source the matrix reports asserted, once per pass.
+// Services the APM's records, then posts the line of each unmasked UART whose source the matrix
+// reports asserted, once per pass.
 // INT_CLR is left to the block's owner: clearing here would consume latches (overrun, framing,
 // parity counts) it must see.
 void kickos_rv_ext_dispatch_dev(void)
 {
-    uint32_t const lines = kickos::esp::lines_to_post(UART_ROUTES, DEV_ROUTE_COUNT,
-                                                      r32(reg::intmtx::INT_STATUS_1), g_dev_unmasked);
+    namespace apm = kickos::esp32c6::apm;
+    uint32_t const status_0 = r32(reg::intmtx::INT_STATUS_0);
+    uint32_t const status_1 = r32(reg::intmtx::INT_STATUS_1);
+    if ((status_0 & apm::STATUS_0_BITS) != 0u or (status_1 & apm::STATUS_1_BITS) != 0u)
+    {
+        apm_service(status_0, status_1);
+    }
+    uint32_t const lines = kickos::esp::lines_to_post(UART_ROUTES, DEV_ROUTE_COUNT, status_1,
+                                                      g_dev_unmasked);
     for (kickos::esp::UartRoute const& route : UART_ROUTES)
     {
         if ((lines & (1u << static_cast<unsigned>(route.line))) != 0u)
@@ -883,7 +916,8 @@ void arch_init(void)
     }
     c6_early_mark('F');  // mtvec + mie + permissive bootstrap PMP installed
     inject_doorbell_init();
-    c6_early_mark('G');  // inject doorbell wired
+    apm_interrupts_init();
+    c6_early_mark('G');  // inject doorbell and APM records wired
 
 #if KICKOS_AMP_OWN_IMAGE
     // LP_TRIGGER_HP sets PMU_SW_INT. Route that level to an HP CPU vector

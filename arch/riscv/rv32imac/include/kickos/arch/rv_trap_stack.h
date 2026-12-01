@@ -28,11 +28,11 @@
 /* Deliberately ABOVE their measurement: the enforced figure is what a future change is measured
  * against. Do NOT tighten them; the block would fall from 1184 to 1104.
  *
- *   _TRAP  368 on esp32c6-wroom-amp2-n1, the AMP doorbell's node service:
- *          kickos_c6_amp_doorbell_service[16] -> kickos_doorbell_service[16]
- *          -> kickos_amp_node_service[16] -> node_service[80] -> take_call[96]
- *          -> depth_ok[64] -> send[64] -> tail_believed[16]
- *          320 on qemu-riscv and esp32c6-wroom, a timeout's park abort settling inheritance.
+ *   _TRAP  496 on esp32c6-wroom-amp2-n0 and esp32c6-wroom, the APM record line handed to a
+ *          parked console driver:
+ *          kickos_rv_ext_dispatch_dev[32] -> apm_service[176] -> kconsole_isr_record[32]
+ *          -> cap_console_deliver[48] -> receiver_answer[32] -> wake_no_resched[16] -> ...
+ *          432 on esp32c6-wroom-amp2-n1 (the AMP doorbell's node service).
  *   _SYS   736 on esp32c6-wroom-amp2-n0 and -n1, 720 on qemu-riscv, a task create staging
  *          its grants:
  *          syscall_dispatch[64] -> task_create_call[160] -> spawn_locked[272] -> ...
@@ -40,7 +40,7 @@
  * FRAME_SYS + _SYS = 1168, and the lowest word of a block is its overflow canary, so
  * KICKOS_KERNEL_STACK_SIZE is 1184 here: 12 bytes above the canary word.
  */
-#define KICKOS_RV_TRAP_KERNEL_DEPTH 480
+#define KICKOS_RV_TRAP_KERNEL_DEPTH 576
 #define KICKOS_RV_TRAP_KERNEL_DEPTH_SYS 912
 
 /* ENTRY_FRAME is spent ABOVE the validated sp, and a U-mode trap writes nothing on the thread's

@@ -176,7 +176,7 @@ namespace
     }
 }
 
-volatile uint32_t& kickos::testfix::ledrmt::word(uintptr_t address)
+volatile uint32_t& kickos::testfix::c6mmio::word(uintptr_t address)
 {
     return fake(address);
 }
