@@ -258,17 +258,30 @@ namespace
         kickos_x86_64_invlpg(va);
     }
 
-    // Every other online core reloads CR3 before this returns, which with PCIDs off drops every
+    // Each of `peers` reloads CR3 before this returns, which with PCIDs off drops every
     // non-global translation it caches, and global pages are off on every core: one call covers
     // every entry edited before it. A frame an edit stopped mapping may go back to the pool only
     // after this.
-    void peers_reload(void)
-    {
 #if KICKOS_KERNEL_CORES > 1
-        kickos_x86_64_translation_rendezvous(kickos_x86_64_online_cores()
-                                             & ~(1u << arch_cpu_id()));
-#endif
+    void peers_reload(uint32_t peers)
+    {
+        kickos_x86_64_translation_rendezvous(peers);
     }
+
+    uint32_t online_peers(void)
+    {
+        return kickos_x86_64_online_cores() & ~(1u << arch_cpu_id());
+    }
+#else
+    void peers_reload(uint32_t)
+    {
+    }
+
+    uint32_t online_peers(void)
+    {
+        return 0;
+    }
+#endif
 
     void install_root(uint64_t cr3)
     {
@@ -277,10 +290,9 @@ namespace
     }
 
     // No global entries exist, so a CR3 reload drops everything (section 5.10.4.1).
-    void invalidate_all(void)
+    void reload_here(void)
     {
         install_root(kickos_x86_64_read_cr3());
-        peers_reload();
     }
 
     uint64_t root_key(struct arch_aspace* space)
@@ -290,9 +302,19 @@ namespace
 
     // Includes spaces switched away from. Exact only because install_root, like every caller
     // of this, runs under the kernel lock.
+    uint32_t resident_cores(struct arch_aspace* space)
+    {
+        return g_residency.cores(root_key(space));
+    }
+
     bool resident_anywhere(struct arch_aspace* space)
     {
-        return g_residency.cores(root_key(space)) != 0;
+        return resident_cores(space) != 0;
+    }
+
+    uint32_t resident_peers(struct arch_aspace* space)
+    {
+        return resident_cores(space) & ~(1u << arch_cpu_id());
     }
 
     bool memtype_bits(enum arch_map_memtype type, uint64_t* out)
@@ -355,10 +377,11 @@ namespace
             }
             if (is_leaf(desc, height))
             {
-                // A large leaf's address field has its low bits reserved to zero, so the mask
-                // gives the leaf's base and the offset inside it comes from `va`.
+                // Bit 12 of a large leaf is PAT, not address.
                 uintptr_t const inside = va & (span_at(height) - 1);
-                *pa = entry_pa(desc) + static_cast<arch_phys_addr_t>(inside & ~(GRANULE - 1));
+                arch_phys_addr_t const base =
+                    entry_pa(desc) & ~static_cast<arch_phys_addr_t>(span_at(height) - 1);
+                *pa = base + static_cast<arch_phys_addr_t>(inside & ~(GRANULE - 1));
                 if (span != nullptr)
                 {
                     *span = span_at(height);
@@ -454,9 +477,11 @@ namespace
         *entry = table_desc_user(table);
     }
 
-    bool removal_owes(uint64_t)
+    // Every removed leaf: its frame may go back to the pool once the edit returns. A fresh leaf
+    // owes nothing, no core caching an entry whose P flag is 0 (section 5.10.4.3).
+    bool removal_owes(uint64_t desc)
     {
-        return false;
+        return (desc & PTE_P) != 0;
     }
 
     // Only a CR3 reload drops a detached table's paging-structure entries walked for other
@@ -469,15 +494,17 @@ namespace
         }
         if (e.detached != 0)
         {
-            invalidate_all();
-            return;
+            reload_here();
         }
-        peers_reload();
+        if (e.owed or e.detached != 0)
+        {
+            peers_reload(e.peers);
+        }
     }
 
     Edit edit_of(struct arch_aspace* space)
     {
-        Edit const e = {resident_anywhere(space), false, 0, 0, 0};
+        Edit const e = {resident_anywhere(space), false, resident_peers(space), 0, 0};
         return e;
     }
 
@@ -800,7 +827,8 @@ namespace kickos::x86_64
         aspace_identity_record(0, static_cast<arch_phys_addr_t>(ram_base), g_ram_hi);
         aspace_identity_record(1, static_cast<arch_phys_addr_t>(frames_lo),
                                static_cast<arch_phys_addr_t>(frames_hi));
-        invalidate_all();
+        reload_here();
+        peers_reload(online_peers());
     }
 
     void aspace_identity_record(size_t run, arch_phys_addr_t lo, arch_phys_addr_t hi)
@@ -925,8 +953,11 @@ void arch_aspace_destroy(struct arch_aspace* space)
         return;
     }
     uint64_t const key = root_key(space);
-    // Invalidate on every online core, close residency, then free: a freed table can be reused.
-    invalidate_all();
+    // Invalidate on every core the space was resident on, close residency, then free: a freed
+    // table can be reused.
+    uint32_t const peers = resident_peers(space);
+    reload_here();
+    peers_reload(peers);
     g_residency.close(key);
     split_free(table);
     free_subtree(table, walk_top(), true);

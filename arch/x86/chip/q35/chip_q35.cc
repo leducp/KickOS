@@ -108,9 +108,9 @@ namespace
         }
         desc_init_secondary();
         ring3_cpu_init();
-        if (not ring3_guard_matches_boot())
+        if (not ring3_cr4_matches_boot())
         {
-            com1_puts("KickOS: q35 AP SMEP and SMAP are not the boot core's\n");
+            com1_puts("KickOS: q35 AP CR4 is not the boot core's\n");
             arch_shutdown(KICKOS_FATAL_STATUS);
         }
         apic_init_secondary();
@@ -220,6 +220,14 @@ void arch_init(void)
     // BEFORE the interrupt table goes live and before anything sets the interrupt flag: a
     // controller left as firmware had it delivers into vectors this port has just claimed.
     legacy_pic_init();
+#if KICKOS_NUM_CORES > 1
+    // The per-core blocks are indexed by APIC ID, and the APs are started at 1 to N-1.
+    if (boot_apic_id() != 0)
+    {
+        com1_puts("\nx86_64 q35: the boot core's APIC ID is not 0\n");
+        arch_shutdown(KICKOS_FATAL_STATUS);
+    }
+#endif
     desc_init();
     // AFTER desc_init, which loads a null gs selector and would zero the base this seats, and
     // BEFORE any interrupt source is armed: it programs the fast syscall entry's flag mask.

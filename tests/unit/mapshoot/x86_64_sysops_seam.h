@@ -44,6 +44,9 @@ namespace kickos
         uintptr_t firmware_split_ram();
         // Clear the firmware's 4 KiB leaf at `page`, inside the 2 MiB firmware_split_ram split.
         void firmware_clear_leaf(uintptr_t page);
+        // Set the PAT bit of the firmware's 2 MiB leaf at `addr`, outside the
+        // firmware_split_ram split but inside its 1 GiB.
+        void firmware_large_leaf_pat(uintptr_t addr);
         // Map the whole top-level slot holding `addr` in the firmware's root, at its own address.
         void firmware_identity_slot(uintptr_t addr);
         // Adopt the firmware root again, as it now stands.
