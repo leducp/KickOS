@@ -38,10 +38,9 @@ function(kickos_version source version_var package_var inputs_var)
   set(${inputs_var} "${inputs}" PARENT_SCOPE)
 endfunction()
 
-function(kickos_version_from_git source version_var package_var inputs_var)
-  set(version "unknown")
-  set(package "0.0.0")
-  set(inputs "")
+# kickos_git_is_own(<source dir> <out var>): TRUE when <source dir> is the top of a git checkout,
+# FALSE when it has no git or sits inside another project's.
+function(kickos_git_is_own source out_var)
   execute_process(
     COMMAND git -C "${source}" rev-parse --show-toplevel
     OUTPUT_VARIABLE top OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET
@@ -54,6 +53,14 @@ function(kickos_version_from_git source version_var package_var inputs_var)
       set(own_git TRUE)
     endif()
   endif()
+  set(${out_var} ${own_git} PARENT_SCOPE)
+endfunction()
+
+function(kickos_version_from_git source version_var package_var inputs_var)
+  set(version "unknown")
+  set(package "0.0.0")
+  set(inputs "")
+  kickos_git_is_own("${source}" own_git)
   if(own_git)
     execute_process(
       COMMAND git -C "${source}" tag --list "v*" --merged HEAD --sort=-v:refname

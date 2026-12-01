@@ -188,7 +188,7 @@ if(KICKOS_BUILD_TESTS AND NOT (KICKOS_ARCH STREQUAL "sim"))
   endif()
   add_test(
     NAME    no_privileged_tls
-    COMMAND "${CMAKE_SOURCE_DIR}/tests/static/check_no_privileged_tls.sh"
+    COMMAND "${PROJECT_SOURCE_DIR}/tests/static/check_no_privileged_tls.sh"
             "${CMAKE_READELF}" "${CMAKE_NM}"
             ${_no_tls_scan})
   set_tests_properties(no_privileged_tls PROPERTIES TIMEOUT 60 LABELS host)
@@ -201,7 +201,7 @@ endif()
 if(KICKOS_BUILD_TESTS AND KICKOS_HAVE_ASPACE)
   add_test(
     NAME    kernel_got
-    COMMAND "${CMAKE_SOURCE_DIR}/tests/static/check_kernel_got.sh"
+    COMMAND "${PROJECT_SOURCE_DIR}/tests/static/check_kernel_got.sh"
             "${CMAKE_READELF}" "${CMAKE_NM}"
             "$<TARGET_FILE:kickos_kernel>"
             "$<TARGET_FILE:kickos_arch_${KICKOS_ARCH}>"
@@ -246,7 +246,7 @@ if(KICKOS_CHIP AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/${KICKOS_ARCH_FAMILY}/chi
   set(_boot2_src "${CMAKE_CURRENT_SOURCE_DIR}/${KICKOS_ARCH_FAMILY}/chip/${KICKOS_CHIP}/boot2.S")
   if(EXISTS "${_boot2_src}")
     find_package(Python3 COMPONENTS Interpreter REQUIRED)
-    set(_boot2_tool "${CMAKE_SOURCE_DIR}/cmake/${KICKOS_CHIP}_checksum.py")
+    set(_boot2_tool "${PROJECT_SOURCE_DIR}/cmake/${KICKOS_CHIP}_checksum.py")
     set(_boot2_sym "g_${KICKOS_CHIP}_boot2")       # data blob label (checksum tool)
     set(_boot2_entry "_${KICKOS_CHIP}_boot2_entry") # code entry in boot2.S
     if(NOT EXISTS "${_boot2_tool}")
@@ -343,7 +343,7 @@ if(KICKOS_CHIP AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/${KICKOS_ARCH_FAMILY}/chi
     add_library(kickos_class_${KICKOS_CHIP}_objects OBJECT ${_class_src})
     kickos_apply_freestanding(kickos_class_${KICKOS_CHIP}_objects)
     target_include_directories(kickos_class_${KICKOS_CHIP}_objects PRIVATE
-      "${CMAKE_SOURCE_DIR}/include"
+      "${PROJECT_SOURCE_DIR}/include"
       "${CMAKE_CURRENT_SOURCE_DIR}/${KICKOS_ARCH_FAMILY}/chip/${KICKOS_CHIP}"
       "${PROJECT_BINARY_DIR}/generated/chip")
     add_library(kickos_class_${KICKOS_CHIP} STATIC
@@ -352,6 +352,8 @@ if(KICKOS_CHIP AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/${KICKOS_ARCH_FAMILY}/chi
       "$<BUILD_INTERFACE:${_class_dir}>"
       "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>")
     kickos_export_targets(kickos_class_${KICKOS_CHIP})
+    install(DIRECTORY "${_class_dir}/" DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}"
+            FILES_MATCHING PATTERN "*.h")
     target_sources(kickos_chip_${KICKOS_CHIP} PRIVATE
       $<TARGET_OBJECTS:kickos_class_${KICKOS_CHIP}_objects>)
     target_include_directories(kickos_chip_${KICKOS_CHIP} PRIVATE "${_class_dir}")
@@ -360,8 +362,8 @@ if(KICKOS_CHIP AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/${KICKOS_ARCH_FAMILY}/chi
   # boards/<board>/<chip>.ld overrides the chip's script. It keeps the <chip>.ld name so the
   # INSTALL_INTERFACE -T path stays board-independent.
   set(_ld "${CMAKE_CURRENT_SOURCE_DIR}/${KICKOS_ARCH_FAMILY}/chip/${KICKOS_CHIP}/${KICKOS_CHIP}.ld")
-  if(EXISTS "${CMAKE_SOURCE_DIR}/boards/${KICKOS_BOARD}/${KICKOS_CHIP}.ld")
-    set(_ld "${CMAKE_SOURCE_DIR}/boards/${KICKOS_BOARD}/${KICKOS_CHIP}.ld")
+  if(EXISTS "${PROJECT_SOURCE_DIR}/boards/${KICKOS_BOARD}/${KICKOS_CHIP}.ld")
+    set(_ld "${PROJECT_SOURCE_DIR}/boards/${KICKOS_BOARD}/${KICKOS_CHIP}.ld")
   endif()
   set(_ld_stack_defs -DKICKOS_LIBC_REENT=${KICKOS_LIBC_REENT}
                      -DKICKOS_USER_STACK_SIZE=${KICKOS_USER_STACK_SIZE}
@@ -461,7 +463,7 @@ if(KICKOS_CHIP AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/${KICKOS_ARCH_FAMILY}/chi
     endif()
     # KICKOS_BOOT_ARENA_ASSERT: the arena must hold kmain's idle and root stacks including the
     # alignment padding the bump allocator pays. A .ld without the assert fails the configure.
-    include("${CMAKE_SOURCE_DIR}/cmake/boot_arena.cmake")
+    include("${PROJECT_SOURCE_DIR}/cmake/boot_arena.cmake")
     kickos_boot_arena_defs("${_ld}" _boot_defs)
     list(APPEND _ld_defs ${_boot_defs})
     # Preprocessed at configure, so the readers below see the script the link reads, every
@@ -651,7 +653,7 @@ if(KICKOS_BUILD_TESTS AND NOT KICKOS_HAVE_ASPACE)
   endif()
   add_test(
     NAME    kernel_alloc
-    COMMAND "${CMAKE_SOURCE_DIR}/tests/static/check_kernel_got.sh" --alloc-only
+    COMMAND "${PROJECT_SOURCE_DIR}/tests/static/check_kernel_got.sh" --alloc-only
             "${CMAKE_READELF}" "${CMAKE_NM}" ${_alloc_scan})
   set_tests_properties(kernel_alloc PROPERTIES TIMEOUT 60 LABELS host)
 endif()

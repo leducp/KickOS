@@ -66,7 +66,6 @@ kickos_toolchain_flags_init("${_kos_common}")
 # The kernel half's posture: no x87, MMX, SSE or AVX register in the generated code, and a
 # floating-point type in a signature a compile error.
 set(KICKOS_X86_64_KERNEL_FLAGS -mgeneral-regs-only)
-string(APPEND CMAKE_CXX_FLAGS_INIT " -fno-exceptions -fno-rtti")
 
 kickos_toolchain_bare_metal_rules()
 

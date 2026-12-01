@@ -115,7 +115,10 @@ set(KICKOS_WARN_FLAGS
 # Warnings-as-errors: default ON in tree, OFF for a consumer. Riding KICKOS_WARN_FLAGS
 # keeps it per-target, so it never reaches CMake's try_compile/ABI probes.
 if(NOT DEFINED KICKOS_WERROR)
-  set(KICKOS_WERROR ${KICKOS_IN_TREE})
+  set(KICKOS_WERROR OFF)
+  if(KICKOS_IN_TREE AND PROJECT_IS_TOP_LEVEL)
+    set(KICKOS_WERROR ON)
+  endif()
 endif()
 if(KICKOS_WERROR)
   list(APPEND KICKOS_WARN_FLAGS -Werror)

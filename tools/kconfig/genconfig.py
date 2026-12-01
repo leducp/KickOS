@@ -97,8 +97,7 @@ def write_board_config(path, kconf):
         lines.append("#endif")
     lines.append("")
     lines.append("#endif /* KICKOS_BOARD_CONFIG_H */")
-    with open(path, "w") as handle:
-        handle.write("\n".join(lines) + "\n")
+    write_if_changed(path, "\n".join(lines) + "\n")
 
 
 def cmake_escape(value):
@@ -160,8 +159,7 @@ def write_cmake_fragment(path, kconf, sources, base, derived=()):
     for name in list(kconf.kconfig_filenames) + list(sources):
         inputs.append(cmake_escape(os.path.abspath(name)))
     lines.append('set(KICKOS_KCONFIG_SOURCES "' + ";".join(inputs) + '")')
-    with open(path, "w") as handle:
-        handle.write("\n".join(lines) + "\n")
+    write_if_changed(path, "\n".join(lines) + "\n")
 
 
 def amp_geometry(kconf, nodes):
