@@ -2934,6 +2934,22 @@ namespace kickos
                     << "a block handed to the task joined";
             }
 
+            // The create's later passes map the rest of the block before its entry runs.
+            TEST_F(SysPresync, a_caller_stack_in_a_handed_block_wider_than_one_pass_is_admitted)
+            {
+                uintptr_t const blk = reserve_only(LONG_PAGES * G);
+                ASSERT_NE(blk, 0u);
+                kos_task_params* const tp = task_params(MAIN_PARAMS, blk, LONG_PAGES * G, 0);
+                tp->stack = reinterpret_cast<void*>(blk + (ASPACE_MAP_PASS_PAGES + 1u) * G);
+                tp->stack_size = CALLER_STACK + 128u;
+                kos_task_t t = KOS_TASK_NONE;
+                ASSERT_EQ(create_staged(g_main, MAIN_PARAMS, MAIN_OUT, &t), 0);
+                Thread* const entry = entry_of(t);
+                ASSERT_NE(entry, nullptr);
+                EXPECT_NE(entry->state, ThreadState::INACTIVE);
+                EXPECT_EQ(create_mapped(blk), LONG_PAGES);
+            }
+
             // As the AMP share is in its init's space.
             TEST_F(SysPresync, a_caller_stack_no_pool_frame_backs_is_eperm_and_claims_nothing)
             {
