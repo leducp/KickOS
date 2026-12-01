@@ -148,9 +148,6 @@ namespace kickos
     // How many declarations every image holds together.
     size_t image_decl_count(void);
 
-    // Image `image`'s declarations, numbered from *first, *count of them; none past the table.
-    void image_decls_of(int image, size_t* first, size_t* count);
-
     // The image holding declaration i, image_count() past the last.
     size_t image_of_decl(size_t i);
 

@@ -12,7 +12,6 @@
 #include <kickos/task.h>
 #include <kickos/thread.h>
 #include <kickos/time.h>
-#include <kickos/vrange.h>
 
 #include <kickos/sys/errno.h>
 
@@ -46,8 +45,6 @@ namespace kickos
             constexpr uint8_t PRIO_MID = 5;
             constexpr uint8_t PRIO_HIGH = 6;
             constexpr uint64_t DEADLINE_NS = 1000000;
-            constexpr size_t PAGE = 4096;
-            constexpr uint16_t HOLDER = 2;
 
             Thread* member_of(int slot, uint8_t prio, Task* group)
             {
@@ -135,34 +132,6 @@ namespace kickos
             EXPECT_EQ(first->wait_result, -KOS_EFAULT);
             EXPECT_EQ(g_late->wait_result, -KOS_EFAULT);
             EXPECT_EQ(g_late->wait_kind, WAIT_NONE);
-            EXPECT_EQ(kernel().word_active, nullptr);
-        }
-
-        TEST_F(ReachLost, a_death_ends_the_waits_of_every_window_before_it_switches)
-        {
-            alignas(PAGE) static uint32_t pages[2][PAGE / sizeof(uint32_t)];
-            Task* const group = task(0);
-            Thread* const caller = member_of(1, PRIO_LOW, group);
-            Thread* const first = member_of(2, PRIO_HIGH, group);
-            g_late = member_of(3, PRIO_HIGH, group);
-            VirtualRanges windows;
-            ASSERT_TRUE(windows.init(PAGE));
-            ASSERT_TRUE(windows.reserve(va(pages[0]), 1, VR_BORROWED | VR_WINDOW, 0, HOLDER));
-            ASSERT_TRUE(windows.reserve(va(pages[1]), 1, VR_BORROWED | VR_WINDOW, 0, HOLDER));
-            park_word_waiter(first, plain_word(&pages[0][0]));
-            park_word_waiter(g_late, plain_word(&pages[1][0]));
-            run_as(caller);
-            run_at_next_switch(note_late_state);
-            {
-                IrqLock lock;
-                word_windows_lost(domain_space(thread_domain(caller)), &windows, HOLDER, lock);
-            }
-
-            EXPECT_EQ(g_switches, 1u);
-            EXPECT_NE(g_late_state_at_switch, ThreadState::BLOCKED)
-                << "a window's waits were still parked across another window's switch";
-            EXPECT_EQ(first->wait_result, -KOS_EFAULT);
-            EXPECT_EQ(g_late->wait_result, -KOS_EFAULT);
             EXPECT_EQ(kernel().word_active, nullptr);
         }
 

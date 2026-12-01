@@ -220,9 +220,12 @@ namespace
         // What boot leaves: a value no computation can produce, so the first rearm of an arm
         // always programs.
         kernel().timer_armed_ns[kickos_kernel_core()] = 0;
+#if KICKOS_SCHED_PERIODIC_TICK
+        kernel().tick_next_ns[kickos_kernel_core()] = 0;
+#endif
     }
 
-    void park(uint64_t deadline_ns)
+    [[maybe_unused]] void park(uint64_t deadline_ns)
     {
         g_sleeper.deadline_ns = deadline_ns;
         g_sleeper.on_timer = true;
@@ -231,6 +234,7 @@ namespace
     }
 }
 
+#if not KICKOS_SCHED_PERIODIC_TICK
 // A deadline inside the min-delta window is the one case where a rearm is tempted to
 // substitute now+min-delta for it as its dedup key. The comparator fires at the floor, and the
 // switches behind it must leave it counting.
@@ -565,3 +569,44 @@ TEST(KTime, landings_inside_the_window_do_not_postpone_a_sleeper)
     EXPECT_EQ(g_expired, &g_sleeper) << "the comparator fired and the sleeper did not expire";
     EXPECT_EQ(kernel().sleepq(kickos_kernel_core()), nullptr);
 }
+#else
+// The tick is a deadline like any other: a key read off the clock moves at every switch, so the
+// comparator restarts and the tick never fires while switches keep coming.
+TEST(KTime, a_switch_does_not_push_the_tick_out)
+{
+    reset();
+    g_now = 1000000;
+    uint64_t const tick = g_now + KICKOS_TICK_PERIOD_NS;
+    {
+        IrqLock lock;
+        ktime_rearm(sched::current(), lock);
+    }
+    ASSERT_EQ(g_arms, 1u);
+    EXPECT_EQ(kernel().timer_armed_ns[kickos_kernel_core()], tick);
+    for (uint32_t i = 0; i < 7; i++)
+    {
+        g_now += KICKOS_TICK_PERIOD_NS / 8;
+        {
+            IrqLock lock;
+            ktime_rearm(sched::current(), lock);
+        }
+    }
+    EXPECT_EQ(g_arms, 1u) << "a switch reprogrammed the tick";
+    EXPECT_EQ(kernel().timer_armed_ns[kickos_kernel_core()], tick);
+}
+
+// A late handler keeps the tick on its grid rather than restarting the period from its own clock.
+TEST(KTime, a_late_tick_advances_by_whole_periods)
+{
+    reset();
+    g_now = 1000000;
+    uint64_t const tick = g_now + KICKOS_TICK_PERIOD_NS;
+    {
+        IrqLock lock;
+        ktime_rearm(sched::current(), lock);
+    }
+    g_now = tick + 2 * KICKOS_TICK_PERIOD_NS + KICKOS_TICK_PERIOD_NS / 2;
+    ktime_on_timer();
+    EXPECT_EQ(kernel().timer_armed_ns[kickos_kernel_core()], tick + 3 * KICKOS_TICK_PERIOD_NS);
+}
+#endif

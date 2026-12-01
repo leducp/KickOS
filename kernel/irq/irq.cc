@@ -225,6 +225,8 @@ namespace kickos
             {
                 return;
             }
+            // Ahead of the raise, which publishes it to the take.
+            b->fired = true;
             (void)notify_raise(b->notify, 1u << b->badge);
         }
 
@@ -235,7 +237,7 @@ namespace kickos
         {
             int line = static_cast<int>(reinterpret_cast<intptr_t>(arg));
             irq_line_op_local(line, LineOp::MASK);
-            kernel().irq_spurious_count++;
+            kernel().irq_spurious_count[kickos_kernel_core()]++;
         }
 
         void set_default(int irq)
@@ -576,7 +578,10 @@ namespace kickos
     void irq_init()
     {
         IrqLock lock;
-        kernel().irq_spurious_count = 0;
+        for (uint32_t& count : kernel().irq_spurious_count)
+        {
+            count = 0;
+        }
 #if KICKOS_KERNEL_CORES > 1
         pub_reset();
 #endif
@@ -588,7 +593,12 @@ namespace kickos
 
     uint32_t irq_spurious_count()
     {
-        return kernel().irq_spurious_count;
+        uint32_t sum = 0;
+        for (uint32_t const count : kernel().irq_spurious_count)
+        {
+            sum += count;
+        }
+        return sum;
     }
 
     int irq_line_admit(int line)
@@ -723,6 +733,7 @@ namespace kickos
             // no window in which the line is armed and unowned.
             b->needs_rearm = true;
             b->armed_once = false;
+            b->fired = false;
             b->trigger = IRQ_EDGE;
             if ((flags & static_cast<unsigned int>(KOS_IRQ_LEVEL)) != 0)
             {
@@ -925,8 +936,9 @@ namespace kickos
     {
         for (IrqBinding* b = signaller_first(n); b != nullptr; b = signaller_next(b))
         {
-            if ((taken & (1u << b->badge)) != 0u)
+            if ((taken & (1u << b->badge)) != 0u and b->fired)
             {
+                b->fired = false;
                 b->needs_rearm = true;
             }
         }
