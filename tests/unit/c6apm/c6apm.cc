@@ -643,3 +643,55 @@ TEST(C6Apm, TheRegionControllersLieInTheChipFilesApms)
         EXPECT_LT(reg::func_ctrl(gate) + 3u - base, size);
     }
 }
+
+// A device window is admitted only where one row of the HP node opens all of it for reads and
+// writes: never by node 1's rows, by part of a row, or by a row that does not write.
+TEST(C6Apm, OnlyAnHpNodeRowOpensAWindow)
+{
+    EXPECT_TRUE(apm::opens(AMPPING, count_of(AMPPING), apm::HP_NODE, 0x60008000u, 0x1000u));
+    EXPECT_TRUE(apm::opens(AMPPING, count_of(AMPPING), apm::HP_NODE, 0x60008100u, 0x100u));
+    EXPECT_FALSE(apm::opens(AMPPING, count_of(AMPPING), apm::HP_NODE, 0x60009000u, 0x1000u));
+    EXPECT_FALSE(apm::opens(AMPPING, count_of(AMPPING), apm::HP_NODE, 0x60008800u, 0x1000u));
+    EXPECT_FALSE(apm::opens(AMPPING, count_of(AMPPING), apm::HP_NODE, 0x60001000u, 0x1000u));
+    EXPECT_FALSE(apm::opens(AMPPING, count_of(AMPPING), apm::HP_NODE, 0x60008000u, 0u));
+    EXPECT_FALSE(apm::opens(AMPPING, count_of(AMPPING), apm::HP_NODE, 0xFFFFFFFFFFFFFFF0ull, 0x20u))
+        << "a window that wraps";
+    kickos_gate_row const EMPTY[] = {{0ull, 0ull, 0, 0, 0, RW, 0}};
+    EXPECT_FALSE(apm::opens(EMPTY, count_of(EMPTY), apm::HP_NODE, 0x60001000u, 0x100u))
+        << "a row of no bytes opens nothing";
+    EXPECT_FALSE(apm::opens(NO_COMPOSITION, count_of(NO_COMPOSITION), apm::HP_NODE, 0x40878000u, 0x100u));
+    kickos_gate_row const READ_ONLY[] = {{0x60001000ull, 0x1000ull, 0, 0, 0, KICKOS_GATE_R, 0}};
+    EXPECT_FALSE(apm::opens(READ_ONLY, count_of(READ_ONLY), apm::HP_NODE, 0x60001000u, 0x1000u));
+}
+
+// A window over a bus master is refused whatever the rows open; past the masters, what node 0's
+// rows open is admitted, whatever the build enforces: its threads are REE0 in every build.
+TEST(C6Apm, ABusMastersWindowIsNeverAdmitted)
+{
+    struct Block
+    {
+        uint64_t base;
+        uint64_t size;
+    };
+    Block const masters[] = {{mmap::GDMA_BASE, mmap::GDMA_SIZE}, {mmap::TRACE_BASE, mmap::TRACE_SIZE}};
+    kickos_gate_row const rows[] = {{0x60001000ull, 0x1000ull, 0, 0, 0, RW, 0},
+                                    {mmap::GDMA_BASE, mmap::GDMA_SIZE, 0, 0, 0, RW, 0}};
+    EXPECT_FALSE(apm::admits(rows, count_of(rows), masters, apm::HP_NODE, mmap::GDMA_BASE, 0x100u));
+    EXPECT_FALSE(apm::admits(rows, count_of(rows), masters, apm::HP_NODE, mmap::GDMA_BASE + 0xF00u, 0x200u));
+    EXPECT_FALSE(apm::admits(rows, count_of(rows), masters, apm::HP_NODE, mmap::TRACE_BASE, 0x1000u));
+    EXPECT_TRUE(apm::admits(rows, count_of(rows), masters, apm::HP_NODE, 0x60001000u, 0x100u));
+    EXPECT_FALSE(apm::admits(rows, count_of(rows), masters, apm::HP_NODE, 0x60006000u, 0x1000u)) << "no row opens it";
+}
+
+// A master block ending at 4 GiB does not wrap to meet a window below it.
+TEST(C6Apm, AMasterBlockAtTheTopOfTheMapMeetsNothingBelowIt)
+{
+    struct Block
+    {
+        uint32_t base;
+        uint32_t size;
+    };
+    Block const masters[] = {{0xFFFFF000u, 0x1000u}};
+    EXPECT_FALSE(apm::meets_master(masters, 0x60001000u, 0x100u));
+    EXPECT_TRUE(apm::meets_master(masters, 0xFFFFFF00u, 0x100u));
+}

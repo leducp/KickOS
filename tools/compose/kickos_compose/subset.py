@@ -47,6 +47,7 @@ RULES = (
     "ownership.device", "ownership.line", "ownership.gate", "ownership.kernel", "ownership.console",
     "ownership.slot",
     "encoding.window", "encoding.budget", "encoding.page", "encoding.page-shared", "encoding.table",
+    "encoding.bus-master",
     "encoding.watches", "restart.ends", "restart.no-isolation",
     "enforcement.no-protection", "enforcement.no-privilege-split", "enforcement.device-not-isolated",
     "enforcement.coarse-gate", "enforcement.port-bank", "enforcement.bus-master", "enforcement.unneeded",

@@ -18,9 +18,9 @@ from kickos_compose.manifest import read_manifest
 from kickos_compose.subset import File, Report
 from kickos_compose.__main__ import REFUSED
 from test_arms import (
-    ARM64_AMP, ARM64_PAIR, C6_AMP, C6_PAIR, FAR_STDOUT, IMX_MANIFEST, IMX_SYSTEM, LOCAL, MANIFESTS, ON_REQUEST_SERVING,
+    ARM64_AMP, ARM64_PAIR, C6_AMP, C6_MANIFEST, C6_PAIR, FAR_STDOUT, IMX_MANIFEST, IMX_SYSTEM, LOCAL, MANIFESTS, ON_REQUEST_SERVING,
     PLATFORM, REGION_POOLS, RIGHT_BITS, RIGHTS_HEADER, RP_AMP, RP_PAIR, SLOT_BITS, SYSTEMS, TREE, VIRTIO, XMC_PROTECTION,
-    manifest_of, mutate, read, write,
+    amp_of, defaulted, manifest_of, mutate, read, write,
 )
 
 sys.path.insert(0, os.path.join(TREE, "tools", "manifest"))
@@ -655,6 +655,51 @@ class Partitioned(unittest.TestCase):
         self.assertIn((0, 0, 0x60001000, 0x1000, "rw", 0), rows)
         self.assertEqual([row for row in rows if row[1] == 0], [(0, 0, 0x60001000, 0x1000, "rw", 0)])
 
+    SELFTEST = os.path.join(TREE, "user", "apps", "common", "selftest")
+
+    def dynamic_rows(self, rows, admitted):
+        """Node 0's rows over the C6's peripherals that no task of `admitted` holds."""
+        held = [(g.base, g.end()) for made in admitted for task in made.tasks for g in task.grants]
+        return [row for row in rows if row[1] == 0 and 0x60000000 <= row[2] < 0x600D0000
+                and not any(base < row[2] + row[3] and row[2] < end for base, end in held)]
+
+    # The selftest's device arms (window_get, dev_window_exclusive, dev_window_out_buffer,
+    # periph_reg_write_unheld) take a window no task holds, which the APM must open to user mode.
+    def test_the_c6_selftest_opens_a_dynamic_window_for_its_device_arms(self):
+        shutil.copytree(os.path.join(TREE, "boards"), os.path.join(self.scratch, "boards"))
+        manifest = defaulted(C6_MANIFEST, "esp32c6-wroom")
+        path = self.nodes([read(os.path.join(self.SELFTEST, "systems", "esp32c6-wroom", "system.yaml"))],
+                          manifest)[0]
+        report, made = emit.admitted_of(path, self.manifest)
+        self.assertEqual([str(r) for r in report.refusals], [])
+        rows = [(r.gate, r.node, r.base, r.size, r.access, r.register)
+                for r in emit.single_gate(File(path, report), made)]
+        self.assertNotEqual(self.dynamic_rows(rows, [made]), [], rows)
+
+        amp = os.path.join(self.SELFTEST, "systems", "esp32c6-wroom", "amp2")
+        manifest = amp_of(manifest, 1, "[[0, 2], [1, 3], [1, 4], [0, 6], [1, 7]]", "0x4000", "cached",
+                          "[[0x40800000, 0x33000], [0x40833000, 0x45000]]", "[0x40878000, 0x8000]")
+        paths = self.nodes([read(os.path.join(amp, "node0.yaml")), read(os.path.join(amp, "echo1.yaml"))], manifest)
+        report, found = partition.admit_partition(paths, self.manifest, 0)
+        self.assertEqual([str(r) for r in report.refusals], [])
+        rows = [(r.gate, r.node, r.base, r.size, r.access, r.register) for r in found.rows]
+        self.assertNotEqual(self.dynamic_rows(rows, found.admitted), [], rows)
+
+    AMPPING = os.path.join(TREE, "user", "apps", "common", "ampping", "systems", "esp32c6-wroom", "amp2")
+
+    # The LP node admits by the partition's rows as the HP does, its own among them.
+    def test_every_node_of_the_c6_partition_links_the_gate(self):
+        manifest = amp_of(C6_MANIFEST, 1, "[[1, 3], [0, 6]]", "0x4000", "cached",
+                          "[[0x40800000, 0x3C000], [0x4083C000, 0x3C000]]", "[0x40878000, 0x8000]")
+        texts = [read(os.path.join(self.AMPPING, "node%d.yaml" % k)) for k in range(2)]
+        for node in range(2):
+            paths = self.nodes(texts, manifest.replace("    node: 0\n", "    node: %d\n" % node))
+            report, emitted = emit.emit_system(None, self.manifest, "table.c", paths)
+            self.assertEqual([str(r) for r in report.refusals], [])
+            self.assertIn("set(KICKOS_COMPOSE_GATE 1)\n", emitted[2])
+            self.assertIn("{ .base = 0x60008000ull, .size = 0x1000ull, .gate = 0, .reg = 0x0u, .node = 0,", emitted[3])
+            self.assertIn("{ .base = 0x60009000ull, .size = 0x1000ull, .gate = 0, .reg = 0x0u, .node = 1,", emitted[3])
+
     def test_the_c6_rows_give_node_1_the_slice_the_list_sizes(self):
         uneven = C6_AMP.replace("[[0x40800000, 0x3C000], [0x4083C000, 0x3C000]]",
                                 "[[0x40800000, 0x50000], [0x40850000, 0x28000]]")
@@ -671,9 +716,13 @@ class Partitioned(unittest.TestCase):
         write(self.manifest, ARM64_AMP)
         report, text = emit.emit_gate(self.manifest)
         self.assertIn("kickos_gate_row_count = 0;", text)
-        write(self.manifest, C6_AMP.replace("    node: 0\n", "    node: 1\n"))
+        write(self.manifest, ARM64_AMP.replace("    node: 0\n", "    node: 1\n"))
         report, text = emit.emit_gate(self.manifest)
         self.assertEqual((report.refusals, text), ([], None))
+        write(self.manifest, C6_AMP.replace("    node: 0\n", "    node: 1\n"))
+        report, text = emit.emit_gate(self.manifest)
+        self.assertEqual(report.refusals, [])
+        self.assertIn(".base = 0x4083C000ull, .size = 0x3C000ull, .gate = 0, .reg = 0x0u, .node = 1,", text)
         write(self.manifest, mutate(C6_AMP, [("  amp:\n    node: 0\n    nodes: 2\n    ports: [[0, 2], [1, 3]]\n"
                                               "    share: 0x4000\n    share_cache: cached\n"
                                               "    slices: [[0x40800000, 0x3C000], [0x4083C000, 0x3C000]]\n"

@@ -7,6 +7,7 @@ version: 1
 stdout: /svc/console
 ends: main
 heap: 0
+dynamic_devices: [/dev/uart1]
 
 tasks:
   - name: console

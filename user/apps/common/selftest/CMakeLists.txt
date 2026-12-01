@@ -53,6 +53,10 @@ if(NOT KICKOS_CHIP_TRANSLATES)
   if(DEFINED KICKOS_CHIP_BUS_MASTER0)
     list(GET KICKOS_CHIP_BUS_MASTER0 0 _selftest_bus_master_base)
     list(APPEND _selftest_defs KICKOS_SELFTEST_REGION_BUS_MASTER=${_selftest_bus_master_base})
+    # Its bus gate opens nothing to the bus masters, so the kernel refuses every one's window.
+    if(KICKOS_CHIP_SILENT_BUS_GATE)
+      list(APPEND _selftest_defs KICKOS_SELFTEST_BUS_MASTER_REFUSED=1)
+    endif()
   endif()
 endif()
 # The default stack size, below which the stack arms find a thread's guard.
@@ -135,7 +139,9 @@ endif()
 # The composition a board variant runs the suite as where it is not system.yaml, as
 # <board>/<variant>=<composition>. A console's composition takes main's `budgets` and `caps`
 # from it.
-set(_selftest_cases microbit/base=system_small.yaml)
+set(_selftest_cases microbit/base=system_small.yaml
+    esp32c6-wroom/base=systems/esp32c6-wroom/system.yaml
+    esp32c6-wroom/flat=systems/esp32c6-wroom/system.yaml)
 set(_selftest_case system.yaml)
 foreach(_row IN LISTS _selftest_cases)
   string(REPLACE "=" ";" _row "${_row}")

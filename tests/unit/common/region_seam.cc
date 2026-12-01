@@ -17,6 +17,15 @@ extern "C"
     struct arch_reserved_span arch_bus_master_apertures(void) { return g_region_seam.bus_masters; }
     int arch_bitband_present(void) { return g_region_seam.bitband; }
 
+    int arch_window_gate_open(uintptr_t base, size_t size)
+    {
+        if (g_region_seam.gate == nullptr)
+        {
+            return 1;
+        }
+        return g_region_seam.gate(base, size);
+    }
+
     bool arch_mpu_region_encodable(uintptr_t base, size_t size)
     {
         size_t const min = g_region_seam.min_region;

@@ -231,6 +231,7 @@ class Protection:
         self.privilege = True
         self.io_ports = None
         self.driven = True
+        self.silent_gate = False
 
 
 class Chip:
@@ -830,7 +831,9 @@ def check_protection(f, node, what, chip, view):
                 f.name(gate["kind"], "`bus_gate` kind", IDENTIFIER)
             for flag in ("per_thread", "traps"):
                 if flag in gate:
-                    f.boolean(gate[flag], "`bus_gate` %s" % flag)
+                    value = f.boolean(gate[flag], "`bus_gate` %s" % flag)
+                    if flag == "traps" and value is False:
+                        protection.silent_gate = True
     if unit is None:
         return None
     return unit == "mmu"

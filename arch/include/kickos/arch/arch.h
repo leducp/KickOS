@@ -795,6 +795,12 @@ int arch_port_reg_write(uint16_t port, uint8_t value);
 // both alias windows. The default returns zero; chips with aliases return one.
 int arch_bitband_present(void);
 
+// Whether the chip's bus gate lets this node reach all of [base, base + size) the way a device
+// window would: 0 refuses the window. A chip whose generated `chip_limits.h` states no silent bus
+// gate is served from arch_chip_tables.cc, which opens everything; a chip whose gate refuses
+// without a fault defines this, or its image fails to link.
+int arch_window_gate_open(uintptr_t base, size_t size);
+
 // Syscall trap. Run syscall_dispatch in privileged thread context on the
 // caller's continuation, with arch_in_isr() false. Blocking calls resume
 // inline after a context switch. Split 64-bit arguments into uintptr_t

@@ -175,6 +175,11 @@ def region_rule(view):
     return rules.pop()
 
 
+def silent_gate(view):
+    """Whether a core of this build sits behind a bus gate that refuses without a fault."""
+    return any(unit.silent_gate for unit in view.units())
+
+
 def limit_values(view):
     """[(macro, value, ref)] of chip_limits.h."""
     chip = view.chip
@@ -188,6 +193,7 @@ def limit_values(view):
     if chip.timebase_hz is not None:
         values.append(("KICKOS_CHIP_TIMEBASE_HZ", chip.timebase_hz, chip.refs.get("timebase_hz")))
     values.append(("KICKOS_CHIP_DCACHE", int(chip.data_cache), None))
+    values.append(("KICKOS_CHIP_SILENT_BUS_GATE", int(silent_gate(view)), None))
     rule = region_rule(view)
     if rule is not None:
         values.append(("KICKOS_CHIP_REGION_GRANULE", rule[0], None))
@@ -485,6 +491,10 @@ def emit_cmake(view):
     if view.chip.stack_limit:
         stack_limit = "ON"
     facts.append("set(KICKOS_CHIP_STACK_LIMIT %s)\n" % stack_limit)
+    silent = "OFF"
+    if silent_gate(view):
+        silent = "ON"
+    facts.append("set(KICKOS_CHIP_SILENT_BUS_GATE %s)\n" % silent)
     if view.chip.family is not None:
         facts.append("set(KICKOS_CHIP_FAMILY_DIR \"%s\")\nset(KICKOS_CHIP_FAMILY_SOURCES \"%s\")\n"
                      % (view.chip.family[0], ";".join(view.chip.family[1])))

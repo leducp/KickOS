@@ -303,6 +303,10 @@ namespace kickos
             return -KOS_EPERM; // reserved block / bit-band alias
         }
 #endif
+        if (arch_window_gate_open(base, size) == 0)
+        {
+            return -KOS_EPERM;
+        }
         return 0;
     }
 }

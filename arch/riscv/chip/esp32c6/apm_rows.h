@@ -44,6 +44,8 @@ namespace kickos::esp32c6::apm
     // By node index. Node 1, the LP CPU, must leave REE2: that mode is every DMA master's too.
     constexpr uint32_t NODE_MODES = 2u;
     constexpr uint32_t NODE_MODE[NODE_MODES] = {reg::apm::MODE_REE0, reg::apm::MODE_REE1};
+    constexpr uint8_t HP_NODE = 0u;
+    constexpr uint8_t LP_NODE = 1u;
 
     struct Region
     {
@@ -120,6 +122,56 @@ namespace kickos::esp32c6::apm
     inline Refusal image_of(kickos_gate_row const* rows, uint16_t count, Image& out)
     {
         return image_of(rows, count, NODE_MODE, NODE_MODES, out);
+    }
+
+    // Whether one row of `node` opens all of [base, base + size) for reads and writes. Touching rows
+    // are one only where node and access match (the composer coalesces them).
+    inline bool opens(kickos_gate_row const* rows, uint16_t count, uint8_t node, uint64_t base,
+                      uint64_t size)
+    {
+        uint64_t const last = base + size - 1u;
+        if (size == 0u or last < base)
+        {
+            return false;
+        }
+        constexpr uint8_t RW = KICKOS_GATE_R | KICKOS_GATE_W;
+        for (uint16_t i = 0; i < count; i++)
+        {
+            kickos_gate_row const& row = rows[i];
+            if (row.node == node and (row.access & RW) == RW and row.size != 0u and base >= row.base
+                and last <= row.base + row.size - 1u)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // Whether any of `masters` meets [base, base + size). No row opens anything to REE2, every bus
+    // master's mode.
+    template <typename Masters>
+    bool meets_master(Masters const& masters, uint64_t base, uint64_t size)
+    {
+        uint64_t const last = base + size - 1u;
+        for (auto const& m : masters)
+        {
+            uint64_t const m_base = m.base;
+            uint64_t const m_last = m_base + static_cast<uint64_t>(m.size) - 1u;
+            if (base <= m_last and m_base <= last)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // Whether node `node` admits a device window: its threads reach peripherals at its node's mode
+    // whatever the build enforces.
+    template <typename Masters>
+    bool admits(kickos_gate_row const* rows, uint16_t count, Masters const& masters, uint8_t node,
+                uint64_t base, uint64_t size)
+    {
+        return not meets_master(masters, base, size) and opens(rows, count, node, base, size);
     }
 
     // Every word the gate is programmed with, in order, as emit(at, value, mask), the mask the

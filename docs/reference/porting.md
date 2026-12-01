@@ -835,7 +835,7 @@ silicon-proven unless the row says otherwise:
 | `imxrt1062` | teensy41 | **M7** | PMSAv7 + fixed | **hardware** (enforcement selftest + soak). The only speculating core: needs the fixed-region wrap (`../design-teensy-mpu-hang.md`) |
 | `rx72m` | rx72m | RXv3 | RX MPU | **hardware** (selftest + SCI6 console; DPFPU switch; enforcement + a granted peripheral window). **No CI gate** -- see below |
 | `esp32` | esp32-wroom | Xtensa LX6 | -- | **hardware** (selftest + console, 240 MHz). No per-domain MPU and no privilege split |
-| `esp32c6` | esp32c6-wroom | RV32IMAC | PMP | **hardware** (selftest + buffered ring console; first real peripheral IRQ; enforcement + peripheral isolation). Peripheral access also needs the bus-side APM, whose rows `arch_init` derives at boot from the image's composition |
+| `esp32c6` | esp32c6-wroom | RV32IMAC | PMP | **hardware** (selftest + buffered ring console; first real peripheral IRQ; enforcement + peripheral isolation). Peripheral access also needs the bus-side APM, whose rows `arch_init` derives at boot from the image's composition; a device window no row opens and every bus master's window are refused |
 | `sam3x8e` | due | M3 | -- | port proven on silicon (2026-07-09); test unit retired (peripheral-I/O fault) |
 
 Build-only chips are verified by construction (register review + image
@@ -990,7 +990,8 @@ three `virt_*` machines keep the fallback. Every backend but `mk64f` refuses the
 base with `-KOS_EINVAL`: `arch_init` brought it up, and a holder must not gate a block the kernel
 is using. `mk64f` tables its console UART too, because the userspace console driver must open
 that UART's bridge slot before it can reach it. `esp32c6`'s bus-side APM rows are derived by
-`arch_init` from the image's composition, not opened per block.
+`arch_init` from the image's composition, not opened per block, and a device window they do not
+open, or over a bus master, is refused at admission.
 
 | Chip | Block | Clock or reset gate | Bus protect |
 |------|-------|---------------------|-------------|
@@ -2467,6 +2468,16 @@ abandoned (the system never returns to boot).
   **1** -- the fallback answers 0, which is fail-OPEN for the bit-band alias refusal (a device
   grant into a reserved block's `0x42000000`/`0x22000000` alias image would be admitted).
   M7 (no bit-band) and non-ARM archs keep 0.
+  Every chip answers `arch_window_gate_open`, asked on every device window of a spawn, and on an
+  image's declared spans where the build checks them (`KICKOS_IMAGE_CHECK_SPANS`): 0 refuses it
+  `-KOS_EPERM`. The generated chip tables answer it for a chip with no silent bus gate, opening
+  everything. A chip whose bus gate refuses an access without a fault states
+  `bus_gate: { traps: false }` in its chip file, which sets `KICKOS_CHIP_SILENT_BUS_GATE` to 1 in
+  its `chip_limits.h`; the generated tables then leave the seam to the chip, so a port that declares
+  its silent gate and forgets the seam fails to link, and one that does not declare it gets the
+  fallback that opens everything. Its answer refuses every window the gate would refuse in
+  silence, whatever the build enforces: on the ESP32-C6, one no row of this node opens, on the HP
+  and the LP node alike, and any window over a bus master.
   On F411 it is **build + enforcement-link validated; silicon proof pending** (the
   canonical PMSA per-thread MMIO proof is `design-spi-driver-stm32f411.md`); PMSA
   enforcement is proven on silicon on XMC4800. See `m2-readiness.md`.
