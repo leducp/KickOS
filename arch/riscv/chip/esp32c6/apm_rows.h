@@ -178,7 +178,7 @@ namespace kickos::esp32c6::apm
     // register's implemented bits. FILTER_EN is written whole: a region the rows do not name stays
     // disabled whatever enabled it before.
     template <typename Emit>
-    inline void each_word(Image const& image, Emit emit)
+    void each_word(Image const& image, Emit emit)
     {
         emit(reg::apm::HP_TEE_M0_MODE_CTRL, reg::apm::MODE_TEE, reg::apm::MODE_MASK);
         emit(reg::apm::LP_TEE_FORCE_ACC_HP, 0u, reg::apm::FORCE_ACC_MASK);
@@ -204,7 +204,7 @@ namespace kickos::esp32c6::apm
     // DATE is read before anything is written; every written word is read back once all are
     // written, so two controllers decoding one address are caught too.
     template <typename Write, typename Read>
-    inline uintptr_t program(Image const& image, Write write, Read read)
+    uintptr_t program(Image const& image, Write write, Read read)
     {
         if ((read(reg::apm::LP_APM0_DATE) & reg::apm::DATE_MASK) != reg::apm::DATE)
         {

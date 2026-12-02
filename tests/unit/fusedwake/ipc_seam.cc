@@ -33,9 +33,9 @@ extern "C" bool arch_mpu_loaded_writable(uintptr_t base, size_t)
 
 namespace kickos
 {
-    bool user_readable_ok(uintptr_t, size_t)
+    bool user_readable_ok(uintptr_t ptr, size_t)
     {
-        return true;
+        return testfix::g_ipc_seam_refuse_rw == 0 or ptr != testfix::g_ipc_seam_refuse_rw;
     }
 
     bool user_readable_and_writable_ok(uintptr_t ptr, size_t, size_t)

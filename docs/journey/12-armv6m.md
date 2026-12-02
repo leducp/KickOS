@@ -247,7 +247,7 @@ hardware frame the exception return will pop.
 (its armv6m section says what rebuilding `EXC_RETURN` from a literal does and does not protect)
 
 ### Stop 6: the syscall trap, and the fifth argument
-**Where:** `arch/arm/armv6m/switch.S`, `arch_syscall`, `SVC_Handler`
+**Where:** `user/src/arch/armv6m/syscall.S`, `arch_syscall`; `arch/arm/armv6m/switch.S`, `SVC_Handler`
 
 The trap is the reference's trap. The user stub executes `svc #0`; the hardware stacks the
 eight-word frame on the caller's process stack; `SVC_Handler` checks that stack has room

@@ -309,9 +309,9 @@ to cross, so the syscall is the dispatcher, called directly:
 
 ```cpp
 uintptr_t arch_syscall(uintptr_t nr,
-                       uintptr_t a0, uintptr_t a1, uintptr_t a2, uintptr_t a3)
+                       uintptr_t a0, uintptr_t a1, uintptr_t a2, uintptr_t a3, uintptr_t a4)
 {
-    return static_cast<uintptr_t>(syscall_dispatch(nr, a0, a1, a2, a3));
+    return static_cast<uintptr_t>(syscall_dispatch(nr, a0, a1, a2, a3, a4));
 }
 ```
 
@@ -340,7 +340,8 @@ reply into a saved register frame, and a plain call has none.
 
 ### Stop 9: the context switch, and the window spill
 **Where:** `arch/xtensa/lx6/arch_xtensa.cc`, `arch_switch`; `arch/xtensa/lx6/switch.S`,
-`xtensa_switch`, `SPILL_ALL_WINDOWS`; `arch/xtensa/chip/esp32/startup.S`, `_kickos_int_level1`,
+`kickos_lx6_switch`; `arch/xtensa/lx6/include/kickos/arch/lx6_flush_windows.inc`, `FLUSH_WINDOWS`;
+`arch/xtensa/chip/esp32/startup.S`, `_kickos_int_level1`,
 `_kickos_lx6_irq_restore`; `arch/xtensa/lx6/include/kickos/arch/context.h`,
 `KICKOS_RESUME_COOP`, `KICKOS_RESUME_IRQ`
 
@@ -360,14 +361,14 @@ void arch_switch(struct arch_context* from, struct arch_context* to)
         return;
     }
     g_arch_current[core] = to;
-    xtensa_switch(from, to);
+    kickos_lx6_switch(from, to);
     // ...
 }
 ```
 
-**From a thread** (a blocking call), `xtensa_switch` saves only three words: the stack pointer,
+**From a thread** (a blocking call), `kickos_lx6_switch` saves only three words: the stack pointer,
 PS, and `a0`, the return address, whose top two bits record the call size `retw` will need. Then
-it runs `SPILL_ALL_WINDOWS`. That macro rotates the window a full turn around the 64 registers
+it runs `FLUSH_WINDOWS`. That macro rotates the window a full turn around the 64 registers
 (`rotw 3`, three more times, then `rotw 4`: 16 steps of 4) and at each step touches `a12`. Every
 time `a12` falls in a register an older frame still owns, the CPU takes a window overflow and the
 handler writes that frame to its base save area on the outgoing thread's stack. After the turn, the
@@ -392,8 +393,8 @@ registers a multiply-accumulate uses. The cooperative switch saves none of the d
 relying on the calling convention: they are all caller-saved, so a thread that blocks in a
 function call has nothing live in them.
 
-**Try it:** `xtensa-esp32-elf-objdump -d hello`, find `<xtensa_switch>:`, and count the
-`and a12, a12, a12` / `rotw` pairs: five of each. Live: `break xtensa_switch`, `p/x $windowstart`
+**Try it:** `xtensa-esp32-elf-objdump -d hello`, find `<kickos_lx6_switch>:`, and count the
+`and a12, a12, a12` / `rotw` pairs: five of each. Live: `break kickos_lx6_switch`, `p/x $windowstart`
 before and after the spill; after it, exactly one bit should be set.
 <!-- unverified (the live half): no ESP32 emulator -->
 
@@ -452,7 +453,7 @@ instruction) ===` with `EXCCAUSE=0x0`, and the board stops.
 
 ## Exercises
 
-1. In `SPILL_ALL_WINDOWS` the rotations are 3, 3, 3, 3 and 4. Each `rotw` moves the window by
+1. In `FLUSH_WINDOWS` the rotations are 3, 3, 3, 3 and 4. Each `rotw` moves the window by
    that many groups of four registers. Check that the total is a full turn of 64 registers, and
    explain why the last step is 4 and not 3.
 2. `arch_timer_arm` starts with a margin of at least `CCOMPARE_MIN_CYCLES` (64). If the code between

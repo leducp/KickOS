@@ -321,7 +321,7 @@ extern "C"
     // wire survives.
     //
     // The `n < 0` break never fires on a lost sender: no kernel path wakes a receiver parked in
-    // kos_recv when the last SIGNAL holder goes, so this loop parks forever unless
+    // kos_reply_recv when the last SIGNAL holder goes, so this loop parks forever unless
     // KICKOS_SIMCON_EXIT_AFTER bounds it.
     void simconsole_driver(void* arg)
     {

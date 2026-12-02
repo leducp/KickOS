@@ -64,7 +64,8 @@ is stated in `arch/CMakeLists.txt` ("Seam fallbacks: the lone-TU rule") and deta
 
 ### The panic reporter runs on a stack of its own (`kickos_panic_stack_enter`)
 
-`kpanic` and `kpanic_at` do not print on the stack they were called from. They call
+`kpanic`, `kpanic_refuse_unlocked` and `kpanic_refuse_unlocked_hex` do not print on the stack
+they were called from. They call
 `kickos_panic_stack_enter(msg, file, line, top)` with `top` in this core's slice of the reporter
 array, and every backend implements that entry in ITS OWN `switch.S`. The body owes four things,
 in order: mask interrupts; move the stack pointer FROM THE FOURTH ARGUMENT REGISTER; leave
@@ -265,7 +266,10 @@ PC on the barrier at its vector. Such a fault is recorded against the running th
 `PendSV_Handler` has saved the thread's context it fires the claim
 (`kickos_thread_claim_deferred`), whose slay exit is the fault exit. An SVCall preempted this
 way never dispatches: its fastpath refuses on `PENDSVSET` and its slow path's trampoline takes
-the pended PendSV before `syscall_dispatch`.
+the pended PendSV before `syscall_dispatch`. The limit: no barrier sits before an exception
+return, so a kernel handler's own imprecise store fault that lands at a tail-chained handler's
+entry barrier passes the same test and is blamed on the interrupted user thread. KickOS does not
+guard against its own bugs there.
 
 **The handler MUST NOT PRINT.** Printing from a fault handler forces `kpanic_enter`, which
 masks interrupts and reclaims the console permanently (the contract above, and
@@ -906,7 +910,15 @@ Backends exist for `mk64f`, `xmc4800`, `rp2040`, `rp2350`, `esp32c6`, `rx72m`,
 the three `virt_*` machines keep the declining fallback (no central mux block --
 per-peripheral PSEL, emulated, or virtual). Per-backend caveats: `imxrt1062` keys
 `port`=GPIO-bank / `pin`=bit against the chip file's pin list (a hole returns `-KOS_EINVAL`)
-and leaves `SW_PAD_CTL` at its reset value; `imx8mp` reaches GPIO5's pads 22 to 29 alone (the
+and leaves `SW_PAD_CTL` at its reset value. Its `func` carries `MUX_MODE | SION` in `[4:0]`, a
+has-daisy bit `[16]`, a daisy-table index `[15:8]` and the `SELECT_INPUT` value `[23:20]`
+(`arch/arm/chip/imxrt1062/pinmux.h`); a daisy write is admitted only when that table's row
+ties the register to the pad and `MUX_MODE` being muxed and the value is that pad's, and is
+otherwise `-KOS_EINVAL` with no register written, so the console's RX daisy is reachable only
+through the console's own, kernel-owned pad; `xmc4800` and `stm32f411` refuse a port the part
+does not have with `-KOS_EINVAL` (`xmc4800`: P0 to P9, P14 and P15; `stm32f411`: GPIOA to GPIOE
+and GPIOH, ports 0 to 4 and 7), but not a pin a port does not bond out; `imx8mp` reaches GPIO5's
+pads 22 to 29 alone (the
 UART1 to UART4 pads), and its `func` carries the `SW_MUX_CTL` word, an optional `SW_PAD_CTL`
 value and an optional RXD input select, refusing any bit no register field takes; `mk64f`
 writes `func` as the raw `PORTx_PCRn` word, so a holder of `pinmux` can set its `LK` bit and
@@ -1055,9 +1067,10 @@ every board): it spawns an unprivileged worker holding no DEV window and require
 `-KOS_EPERM`, then self-grants a non-DEV region at the exact base and requires
 `-KOS_EPERM` again, pinning the `ARCH_MPU_DEV` filter. The **positive** arm has no
 in-env carrier at all: the host sim defines no `arch_periph_enable` (it keeps the declining
-fallback), and the ONE window its `arch_mpu_region_encodable` admits
-(`arch/sim/sim.cc`) is the fake register block the write seam below needs -- every other
-address, and every other shape of that one, still fails closed. That arm is silicon-only,
+fallback), and the windows its `arch_mpu_region_encodable` admits
+(`arch/sim/sim.cc`) are the fake register block's, which the write seam below needs and which
+`mprotect` closes to every thread not holding one -- every other
+address, and every other shape of those, still fails closed. That arm is silicon-only,
 and `c6blink` and `rxdrv` carry probes for it.
 
 ### Ending the system by a reset (`arch_reboot`)
@@ -1424,6 +1437,9 @@ installed is removed, or a table detached, which includes the removal inside a m
 break-before-make clears the old leaf before it writes the new one, so replacing a leaf is a
 removal that happens to be followed by a write. The peer set is sampled BEFORE the edits, being
 derived from the space's identity, exactly as `arch_aspace_destroy` samples it.
+x86_64 holds to the same rule through its CR3-reload rendezvous: a removed leaf or a detached
+table owes it, a map over pages nothing mapped owes none, since no core caches an entry whose
+present bit is clear (Intel SDM Vol 3, section 5.10.4.3).
 
 ### A line follows its claimer (`arch_irq_route`, `arch_irq_line_core`)
 
@@ -1537,7 +1553,10 @@ after these bullets.** The worst case each backend runs with interrupts masked:
 - armv7m maintains a range by line below the size of the data cache and once over every set and
   way from that size up, so one call runs at most as many operations as the cache has lines: 1,024
   on the i.MX RT1062's 32 KiB cache (256 sets of 4 ways of 32-byte lines), whatever the range. A
-  grant, a retype and a task's data each make one call.
+  grant, a retype and a task's data each make one call. A thread create makes up to one call
+  per window, one for its task's data and one for its stack in one masked span
+  (`thread_region_sync`), so up to `KICKOS_MAX_THREAD_WINDOWS` + 2 calls: about 6 x 1,024
+  operations on the RT1062.
 - armv8a and x86_64 sync a mapping's frames outside the kernel lock, in the system call that maps
   them (`presync_prepare`, `kernel/syscall/syscall.cc`), one granule at a time with interrupts
   masked and an interrupt window (`arch_irq_window`) after each: at most one granule's lines in a
@@ -1562,17 +1581,28 @@ after these bullets.** The worst case each backend runs with interrupts masked:
   A run the round does not take is freed the same way, a granule a window (`presync_release`). A
   call refused its authority or its out-word stages nothing, and nor does a spawn its arguments
   refuse: its plan and its locked pass share one admission (`spawn_admit`), and only the grant
-  list's entries, the priority ceiling and the pools are left to the locked pass.
+  list's entries and the pools are left to the locked pass.
 
 Not covered, each running in one masked span that scales with a size a task chose: a mapping's
 page-table edit, under the kernel lock, one entry per granule of the mapping; the free of a run
 staged by a thread that leaves inside its call, which its exit gives back whole under the lock
 (`presync_exit`); a space's release, which frees every frame its ranges and tables hold
-(`aspace_release`); and a privileged caller's work outside the lock, which opens no window
+(`aspace_release`); a receive's pick of the highest parked sender (`wq_pop_highest`), one scan
+linear in the threads parked on the endpoint's send queue; a receive that cannot take a call (no
+info word, or the receiver at its reply-capability bound), which refuses every caller queued
+ahead of the plain send it takes in two passes over that queue, linear in the threads parked
+there; and a privileged caller's work outside the lock, which opens no window
 between granules: its sync, clear, copy and release run at the caller's own interrupt state,
 one span the size of what it stages wherever that state is masked. A region chip's clear of a
 new arena block (`ram_block_clear`) is no masked span: it runs outside the kernel lock in the
 system call's trampoline, with interrupts open.
+
+Nor is a spawn's default stack cleared in passes, though its size is the build's
+(`KICKOS_USER_STACK_SIZE`): a spawn that names no `stack_base` gets a zeroed stack inside its one
+locked pass. A translating backend clears every frame of the stack and of its guard page and maps
+the stack in that pass (`ustack_alloc`), on every such spawn, a task's entry thread included; a
+region backend clears a block it recycles from an exited thread there, and takes a fresh block
+from `.bss` already zeroed.
 
 Nor is a new space's startup bounded, though it masks nothing: the first thread of a task that
 runs, one a spawn builds included, walks the image's constructors in `kickos_task_start` before
@@ -1687,7 +1717,9 @@ set once per core at bring-up and never lifted, and opts in by defining `KICKOS_
 its `context.h` and answering `arch_uaccess_guard()` with the form in force, which the banner prints
 on its `uaccess` line. The mechanism is the ISA's: rv64imac never sets `sstatus.SUM`; x86_64 sets
 CR4.SMEP and CR4.SMAP on every core, its floor refusing a processor without them (maintainer,
-2026-11-25); armv8a has two forms, chosen per core at run time from `ID_AA64MMFR1_EL1.PAN` so one image serves
+2026-11-25), and writes CR4 whole on every core (`cr4_owned`, `ring3_cpu_init`), an
+application processor whose CR4 reads back other than the boot core's stopping the system
+(`ap_main`); armv8a has two forms, chosen per core at run time from `ID_AA64MMFR1_EL1.PAN` so one image serves
 both.
 
 - **A flag the interrupted code controls must not reach ring 0.** x86_64's RFLAGS.AC lifts SMAP,
@@ -1819,6 +1851,9 @@ refused, never as a pass. The allowlist has NO base column -- there is only ever
 the containment hazard on the host. 64 KiB is the window because every host page size in
 practice (4, 16 and 64 KiB) divides it, so "`mprotect` describes this exactly" holds by
 construction rather than by the host happening to use 4 KiB pages.
+The block is closed at rest like the arena: a thread reaches only the windows it holds, with the
+rights its region carries, so an unprivileged store from a task holding none faults
+(`selftest`'s `pvreg_unheld`); kernel code and a privileged thread reach the whole block.
 
 Porting a chip means writing the table; the mechanism is already gated there, and six
 mutations each came out red on a distinct check: mask widened, silent trim, refuse-and-act,
@@ -2350,8 +2385,8 @@ is needed. **Feasibility: confirmed.**
 - Kernel syscall work runs on a stack **the calling thread alone owns**, and
   `KICKOS_KERNEL_STACKS` says which of its two. At 1 the trampoline relocates
   `sp` onto that thread's `ctx.kernel_sp` -- its slot in the
-  the thread slot count x `KICKOS_KERNEL_STACK_SIZE` array in kernel `.bss`
-  (`kernel/thread/thread.cc`, `KStackBlock`) -- and calls `syscall_dispatch`
+  thread slot count x `KICKOS_KERNEL_STACK_SIZE` array in kernel `.bss`
+  (`kernel/thread/thread.cc`, `kstack_block` over `kickos_kernel_pools.kstacks`) -- and calls `syscall_dispatch`
   there, below a continuation header laid at the block's top; the only bytes it
   spends on the thread's own stack are the eight the transfer pushes inside the
   hardware frame the exception return just popped
@@ -2500,7 +2535,10 @@ abandoned (the system never returns to boot).
   Cortex-M bit-band alias (any M3/M4)** must also define `arch_bitband_present()` to return
   **1** -- the fallback answers 0, which is fail-OPEN for the bit-band alias refusal (a device
   grant into a reserved block's `0x42000000`/`0x22000000` alias image would be admitted).
-  M7 (no bit-band) and non-ARM archs keep 0.
+  Silicon M7 (no bit-band) and non-ARM archs keep 0. The answer follows the machine, not the
+  core: QEMU's `mps2` machines model the alias on all three of their cores, the AN500's M7
+  included, so `mps2` answers 1 everywhere, and `an505`, which compiles the same chip file,
+  answers 0.
   Every chip answers `arch_window_gate_open`, asked on every device window of a spawn, and on an
   image's declared spans where the build checks them (`KICKOS_IMAGE_CHECK_SPANS`): 0 refuses it
   `-KOS_EPERM`. The generated chip tables answer it for a chip with no silent bus gate, opening
@@ -2692,6 +2730,9 @@ count reprices ALL of history: at 144 -> 24 MHz the multiplier is 6x larger and 
 forward by roughly `elapsed_since_boot * (ratio - 1)`. With the anchor, `reprice()` captures
 `base_ns` under the old rate before the hardware moves, so only the ticks counted inside the masked
 retune window are priced at the wrong rate, and `now` keeps that small error as a fixed skew.
+On `xmc4800` that window is the K2DIV staircase: each step waits 50 to 84 us at the clock it
+lands on (`clock_delay` in `arch/arm/chip/xmc4800/clock_bringup.h`, 3 to 5 cycles a spin), so
+a LOW <-> MAX retune (four steps) masks for about 0.2 to 0.35 ms, unmeasured on silicon.
 
 | Chip | Monotonic counter | Its clock domain | Immune to a retune? |
 |---|---|---|---|

@@ -139,7 +139,11 @@ and gates on CDC host-drain, so app/boot output is dropped; UART0 does not.
   per switch (=> 120 MHz PLL) and 160 cyc / 1333 ns IRQ-entry; fault-dump path verified
   (UsageFault UNDEFINSTR escalated to HardFault, on PSP). Connect-under-reset was needed only
   once, to displace unknown prior firmware -- a KickOS-flashed board reflashes with a **plain
-  connect** (KickOS leaves the SWD pins PTA0/PTA3 alone). Its distinguishing feature -- the
+  connect** (KickOS leaves the SWD pins PTA0/PTA3 alone). The image's Flash Configuration Field
+  clears `FOPT[NMI_DIS]` (`0x40D` = `0xFB`, `arch/arm/chip/mk64f/startup.S`), so the NMI is
+  blocked from reset: pressing **SW3** (PTA4, whose reset function is `NMI_b`) raises nothing,
+  and PTA4 is a task's to mux like any other pin. Holding SW3 across a reset still selects
+  EzPort, since `FOPT[EZPORT_DIS]` stays 1. Its distinguishing feature -- the
   **SYSMPU** -- is the M2 enforcement backend, and it signed off there. The diagnostic LED is
   the onboard RGB **red, PTB22, active-low** (`arch_diag_led_init`/`_set` in
   `arch/arm/chip/mk64f/chip_mk64f.cc`, the pin from the board file); `arch_pinmux_set` refuses

@@ -36,8 +36,7 @@ struct arch_context
 
     // The PSP guard's bounds, read as plain words at F_CTX_STACK_LO / F_CTX_STACK_HI in
     // switch.S. The offsets are UNCONDITIONAL: a telemetry-dependent pair would make the guard
-    // read trace_tid as a bound in one posture. An unseated pair reads [0, 0), which the upper
-    // bound refuses.
+    // read trace_tid as a bound in one posture.
     uint32_t stack_lo;
     uint32_t stack_hi;
 

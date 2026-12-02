@@ -257,6 +257,43 @@ TEST_F(FusedWake, a_reply_refusal_reports_no_notification_consumed)
     EXPECT_EQ(opts.notify, 0u);
 }
 
+// A server buffer the boundary check refuses still spends the reply cap and answers the caller.
+TEST_F(FusedWake, a_refused_server_buffer_spends_the_reply_cap_and_faults_the_caller)
+{
+    Fused f{};
+    ASSERT_NO_FATAL_FAILURE(stage(&f, PRIO_LOW, ON_ME, PRIO_LOW, ON_ME));
+
+    g_ipc_seam_refuse_rw = reinterpret_cast<uintptr_t>(f.server_buf);
+    int32_t const rc = serve(&f);
+    g_ipc_seam_refuse_rw = 0;
+
+    EXPECT_EQ(rc, -KOS_EFAULT);
+    EXPECT_EQ(f.answered->state, ThreadState::READY) << "the caller stayed parked on a spent cap";
+    EXPECT_EQ(f.answered->wait_result, -KOS_EFAULT);
+    EXPECT_EQ(f.sender->wait_kind, WAIT_EP_SEND) << "the receive half ran on a refused buffer";
+    EXPECT_EQ(endpoint_reply(f.reply_cap, reinterpret_cast<uintptr_t>(f.server_buf), 0u),
+              -KOS_EBADF)
+        << "the reply cap outlived the refusal";
+}
+
+TEST_F(FusedWake, a_reply_alone_from_a_refused_buffer_spends_the_cap_and_faults_the_caller)
+{
+    Fused f{};
+    ASSERT_NO_FATAL_FAILURE(stage(&f, PRIO_LOW, ON_ME, PRIO_LOW, ON_ME));
+
+    g_ipc_seam_refuse_rw = reinterpret_cast<uintptr_t>(f.server_buf);
+    int const rc =
+        endpoint_reply(f.reply_cap, reinterpret_cast<uintptr_t>(f.server_buf), sizeof(f.server_buf));
+    g_ipc_seam_refuse_rw = 0;
+
+    EXPECT_EQ(rc, -KOS_EFAULT);
+    EXPECT_EQ(f.answered->state, ThreadState::READY) << "the caller stayed parked on a spent cap";
+    EXPECT_EQ(f.answered->wait_result, -KOS_EFAULT);
+    EXPECT_EQ(endpoint_reply(f.reply_cap, reinterpret_cast<uintptr_t>(f.server_buf), 0u),
+              -KOS_EBADF)
+        << "the reply cap outlived the refusal";
+}
+
 // Unknown flags must still write back zero after opts validation succeeds.
 TEST_F(FusedWake, an_undefined_flag_bit_reports_no_notification_consumed)
 {

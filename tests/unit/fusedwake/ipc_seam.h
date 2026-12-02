@@ -11,7 +11,7 @@ namespace kickos::testfix
     // Address to reject during validation; zero rejects nothing. This lets
     // tests reject buf while accepting opts. Tests must clear it themselves;
     // KSeam reset does not clear this state.
-    extern uintptr_t g_ipc_seam_refuse_rw;    // user_readable_and_writable_ok
+    extern uintptr_t g_ipc_seam_refuse_rw;    // user_readable_ok, user_readable_and_writable_ok
     extern uintptr_t g_ipc_seam_refuse_write; // kaccess_to_user, by destination
     extern uintptr_t g_ipc_seam_refuse_read;  // kaccess_from_user, by source
     // Becomes g_ipc_seam_refuse_write at the next ep_copy: a word that turns unwritable mid-call.

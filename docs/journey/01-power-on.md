@@ -263,7 +263,8 @@ arch_init in section .text
 
 **Where:** `arch/arm/chip/mps2/chip_mps2.cc`, `arch_init`, `dualtimer_clock_init`;
 `arch/arm/armv7m/arch_armv7m.cc`, `kickos_armv7m_init`; f411: `arch/arm/chip/stm32f411/chip_stm32f411.cc`, `arch_init`,
-`clock_init`, `tim2_clock_init`, `usart2_init`
+`tim2_clock_init`, `console_usart_init`, `console_pins_init`;
+`arch/arm/chip/stm32f411/clock_bringup.h`, `clocktree::bring_up`
 
 `arch_init` is the chip's one bring-up function. The kernel calls it once, before `kmain`, and
 expects the hardware to be ready afterwards: the CPU at its final speed, the console able to
@@ -294,10 +295,11 @@ exception at `0x20` or below in urgency. SVCall and SysTick sit at `0xE0` and Pe
 the least urgent of all. So PendSV, the context switch, runs only after every other exception
 is done. That is what makes the switch safe to request from anywhere.
 
-**f411disco:** here `arch_init` does real work, in a fixed order. `clock_init` widens the
+**f411disco:** here `arch_init` does real work, in a fixed order. `clocktree::bring_up` widens the
 flash wait states, starts the external crystal (HSE), programs the PLL and switches the system
 clock to it; only then does `SystemCoreClock` change. `tim2_clock_init` starts the 32-bit TIM2
-counter that the clock reads. `usart2_init` programs the console UART, whose baud rate depends
+counter that the clock reads. `console_usart_init` gates the console's clocks, calls
+`console_pins_init` for the pins, and programs the console UART, whose baud rate depends
 on the final bus clock, which is why the clock comes first.
 
 **Try it:**
