@@ -212,7 +212,10 @@ becoming a silent no-op.
 ## Licensing & clean-room discipline (hard constraint)
 
 - **License: CeCILL-C** (French, GNU LGPL-compatible, file-level copyleft). `LICENSE` + SPDX
-  `SPDX-License-Identifier: CECILL-C` headers on every source file.
+  `SPDX-License-Identifier: CECILL-C` headers on every source file. The exception is
+  `conan/toolchain/patches/`, patches to third-party code under that code's licences: the GCC
+  and binutils patches GPL-3.0-or-later (one with the GCC Runtime Library Exception), the newlib
+  patches the notices of the newlib files they change.
 - **Inspired, never copy-pasted.** The inspirations carry licenses of their own. We study their
   designs/algorithms/APIs and write our own code -- no lifting source,
   comments, or file structure verbatim. Ideas from a specific project are attributed in a design
@@ -348,7 +351,7 @@ KickOS/
                                     #   descriptor chain, CPU baseline, program search, link rules
     cross_newlib.cmake              # checks the KickOS toolchain's newlib for the
                                     #   board's reentrancy ABI and newlib profile
-    kickos.cmake                    # board -> arch/chip resolution + image (.bin/.uf2/.hex) helpers
+    kickos.cmake                    # board -> arch/chip resolution + image (.bin/.hex) helpers
     cap_geometry.cmake              # the table's structural constants, emitted to C
     boot_arena.cmake                # the boot-arena footprint model
     build_stamp.cmake               # the build identity stamped into the image
@@ -751,8 +754,12 @@ the frame runs, handoff and reservations of a task's teardown run in locked pass
 `ASPACE_MAP_PASS_PAGES` (32) pages, with interrupts open between passes, so the interrupt latency
 such a call adds is one pass, not the run's size. Not covered: the teardown's last step,
 `arch_aspace_destroy`, which walks what is left -- the image's mapping, the stacks and the
-tables -- in one step under the lock, whose size the image and the declarations fix.
-A capability table's teardown closes `KCAP_TEARDOWN_CHUNK` (4) slots per pass the same way.
+tables -- in one step under the lock, whose size the image and the declarations fix; and its
+mirror on the create side, where `aspace_image_seed` maps the image's whole text, and its data
+(`data_map`), in one step of the create's locked pass, on every create and so on every restart.
+A capability table's teardown closes `KCAP_TEARDOWN_CHUNK` (4) slots per pass the same way. Not
+covered: a slot whose close kills an endpoint refuses every sender parked on it within that
+slot's pass, one step per sender.
 Model borrowed from
 **Zephyr `k_mem_domain`** / **ARINC 653** spatial partitions (temporal partitioning is *not*
 implied); ThreadX Modules and ChibiOS/SB are the loadable-code cousins.
@@ -983,8 +990,8 @@ the ring is armed, after a reclaim or a panic, on a ring with no TX interrupt or
 The record holds no PC and no read, write or fetch kind, and the refused access completes (0 read,
 write dropped) before the interrupt is taken, so the stop is imprecise: node 1 runs on for the
 interrupt's latency. A path's `EXCEPTION_ID` is the master's ID (TRM 16.5, p.565), numbered as in
-Table 18.4-5 (16.4, p.564; p.609), where the LP CPU is 1; witnessed on HP_APM M2 alone, the path an
-LP store to HP SRAM takes, and assumed on the others. The TRM gives a path one record and does not
+Table 18.4-5 (16.4, p.564; p.609), where the LP CPU is 1; witnessed on HP_APM M2, the path an
+LP store to HP SRAM takes, and on HP_APM M3, and assumed on the others. The TRM gives a path one record and does not
 say whether a refusal while it is latched overwrites it or is lost, so an LP CPU refusal behind
 another master's latched record may stop nothing. Witnessed on silicon, and stated nowhere in the
 TRM: the HP CPU's sleep request stops the LP CPU, `STATUS_CLR` de-asserts the path's interrupt, and
@@ -1196,7 +1203,8 @@ link-time decision, refusing the resource *grant* is a runtime one -- sharing a 
 code grants no instance of it, and a kernel-owned instance stays refused. The leaf's objects go
 into the chip archive for the kernel and into `kickos_class_<chip>` for a driver
 (`arch/CMakeLists.txt`), so one copy of a chip's register code serves the kernel console and the
-userspace driver alike. (Design:
+userspace driver alike. The package installs the leaf's `class/*.h` beside its other headers, so
+an out-of-tree driver links `KickOS::kickos_class_<chip>` and includes them by bare name. (Design:
 `../design-m4-driver-model.md` sec.3-4, 6.)
 
 **Consistency payoff:** identical driver code in the **sim** (IRQ = injected event) and on
@@ -1284,7 +1292,9 @@ feeds the slave app.
   `kos_libc_malloc_lock` and `kos_libc_file_lock` name each for a caller that must take one
   directly. The toolchain's newlib must be
   built with retargetable locking (KickOS toolchain 1.2 on): the TU refuses to compile against one
-  without it, and a link forces its object in ahead of libc's no-op defaults.
+  without it, and a link forces its object in ahead of libc's no-op defaults. `std::call_once`
+  is not one of these locks: its waiters park on the once's own word (`user/src/gthr_once.cc`)
+  and lend the thread running the function no priority.
 
 ---
 
@@ -1314,8 +1324,11 @@ feeds the slave app.
   group) and is propagated to every app via `kickos_core`.
 - **Dependency-inversion packaging (the DX goal).** KickOS installs/exports a CMake package
   (config + libs + startup object + board linker script + flags). Consumption modes: **in-tree**
-  (`add_subdirectory`) and **out-of-tree** (`find_package(KickOS)` / FetchContent / export
-  tarball, a la NuttX `make export`).
+  (`add_subdirectory(KickOS)` or `FetchContent_MakeAvailable`, which leave the caller's scope
+  holding the same `KICKOS_*` variables the package config sets, so the `kickos_*` functions and
+  `KickOS::` names work alike) and **out-of-tree** (`find_package(KickOS)` / export tarball, a la
+  NuttX `make export`). Warnings are errors only when KickOS is the top-level project
+  (`KICKOS_WERROR` overrides).
 - **Ergonomic bar: match NuttX's CMake export.** NuttX bakes the whole link recipe (flags,
   linker script, `_start` entry, `--start-group` of its libs) into the exported *toolchain*, so
   the app is a plain `add_executable`. KickOS offers the same feel two ways:
@@ -1339,12 +1352,15 @@ feeds the slave app.
   A flag or link mode the kernel needs is set where inheritance carries it to a library added
   later, the kernel's interface target `KickOS::kernel`, never on a list of libraries
   (maintainer, 2026-10-07).
-  Those two lines are the whole supported path **on MCU targets too**, not just the sim: the
+  Those two lines carry the whole link recipe **on MCU targets too**, not just the sim: the
   bare-metal link recipe, the chip linker script and -- via `INTERFACE_LINK_DEPENDS` -- a real
   build-system dependency on that script all ride the exported target, so an edited `.ld` relinks
-  instead of leaving a stale image to flash. Bare metal adds exactly one optional line,
-  `kickos_emit_image(<target>)`, because turning the ELF into `.bin`/`.hex`/`.uf2` is a `POST_BUILD`
-  action and no usage requirement can carry an action. x86_64 writes the same two lines: what
+  instead of leaving a stale image to flash. Every image but the sim's adds one line that is not
+  optional, `kickos_emit_image(<target>)`, or `kickos_image_link(<target>)` for a link nobody
+  emits: the kernel's link group opens on a flag only `tools/image-link.py` takes, and only that
+  call makes it the linker launcher, so a cross link without it fails. No usage requirement can
+  set a launcher, nor carry the `POST_BUILD` action that turns the ELF into `.bin` and `.hex`, and
+  into the esptool `.app.bin` on a chip whose ROM boots that format. x86_64 writes the same lines: what
   firmware loads is a PE32+ UEFI application, which the compiler driver cannot link, so the
   installed `cmake/toolchain-x86_64-uefi.cmake` sets the executable link rule to
   `tools/x86_64-link.sh` and the suffix to `.efi`. That tool takes the driver's `-Wl,` spelling,
@@ -1491,7 +1507,9 @@ feeds the slave app.
   handed a `kos_driver_instance` carrying each line as its number and its index among its
   device's lines, which the create claimed. `bring_up` spawns the descriptor's other threads into
   the task, delegating each its roles from the entry thread's layout, the threads past `BARRIER`
-  waiting on the readiness latch, then runs thread 0's body. `AUTHORITY` names what the entry
+  waiting on the readiness latch (read every millisecond instead where the block is
+  `BLOCK_CACHE uncached`, the kernel refusing a word wait in uncached memory), then runs thread
+  0's body. `AUTHORITY` names what the entry
   thread itself runs with; the threads it spawns hold none. The `KICKOS_BOARD` cache-var help is
   **derived from a glob** over `boards/*/board.cmake`, so it does not go stale against the fleet;
   a cross build never shows it, its toolchain file having made the cache entry first.
@@ -1528,7 +1546,10 @@ list and the run pool bound what it can keep. The per-task admission walks the a
 members' tables and bindings with interrupts masked, in time linear in their capability slots:
 each charged entry costs a `SlotPool::live_index`, and each IRQ binding's notification a
 `SlotPool::index_of`, which divides on the 64-bit targets, where `sizeof(Notification)` is 24,
-and not on the 32-bit ones, where it is 16. The contract below is code-synced to `kernel/include/kickos/cap.h`,
+and not on the 32-bit ones, where it is 16. An IRQ binding's attach to a notification (a
+`kos_watch` of an IRQ line, or a declared claim) and a console publish run that admission for
+every task instead, still masked, in time linear in the capability slots of every task's
+members. The contract below is code-synced to `kernel/include/kickos/cap.h`,
 `kernel/syscall/cap.cc`, `kernel/syscall/syscall.cc`.
 
 **Every budget is a ceiling, and a pool's budgets sum to at most the pool**, checked on the host

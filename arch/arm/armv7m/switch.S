@@ -2,7 +2,7 @@
  * Copyright (c) 2026 Philippe Leduc
  *
  * ARMv7-M context switch and syscall trap assembly: PendSV_Handler, SVC_Handler with
- * svc_trampoline, arch_start and arch_syscall, and the IPC fastpath seam. Dispatch runs in
+ * svc_trampoline, arch_start, and the IPC fastpath seam. Dispatch runs in
  * PRIVILEGED THREAD mode, so a blocking syscall is an ordinary synchronous PendSV switch
  * resumed inline (arch.h arch_syscall contract). WHICH STACK it runs on is
  * KICKOS_KERNEL_STACKS, and armv7m_trap_stack.h says which chips take which.

@@ -324,6 +324,36 @@ namespace kickos
                 << "a second reply answered the far caller again";
         }
 
+        // A reply from a buffer the boundary check refuses still answers the far caller, as a
+        // fault, and spends the reply capability.
+        TEST_F(AmpHold, a_far_reply_from_a_refused_buffer_answers_a_fault_and_spends_the_cap)
+        {
+            uint32_t ep = KCAP_INVALID;
+            Thread* const r = seat_receiver(1, PRIO_RECEIVER, &ep);
+            ASSERT_EQ(sched::current(), r);
+            wake_next_park(call_arrives);
+            kos_reply_recv_opts opts{};
+            ASSERT_EQ(receive(ep, &opts, 0), static_cast<int32_t>(CALL_LEN));
+            ASSERT_NE(opts.info.reply_cap, KOS_CAP_NONE);
+
+            uint32_t const answers = answer_ring().head.v[0].load();
+            uint8_t const answer[4] = {1u, 2u, 3u, 4u};
+            g_ipc_seam_refuse_rw = reinterpret_cast<uintptr_t>(answer);
+            int const rc = endpoint_reply(opts.info.reply_cap,
+                                          reinterpret_cast<uintptr_t>(answer), sizeof(answer));
+            g_ipc_seam_refuse_rw = 0;
+
+            EXPECT_EQ(rc, -KOS_EFAULT);
+            EXPECT_EQ(answer_ring().head.v[0].load(), answers + 1u)
+                << "the far caller was left waiting on a spent cap";
+            EXPECT_EQ(call_ring().tail.v[SERVED.index].load(), g_tail_before + 1u)
+                << "the refusal held the slot";
+            EXPECT_EQ(endpoint_reply(opts.info.reply_cap, reinterpret_cast<uintptr_t>(answer),
+                                     sizeof(answer)),
+                      -KOS_EBADF)
+                << "the reply capability outlived the refusal";
+        }
+
         // An info-less receive can be handed no capability, so the landing itself answers the
         // record, and only after the bytes landed.
         TEST_F(AmpHold, an_infoless_receiver_lands_the_datagram_and_answers_its_record)
@@ -2530,6 +2560,29 @@ namespace kickos
             doorbell();
             EXPECT_TRUE(still_waiting(second)) << "a doorbell that gave nothing back woke one";
             EXPECT_EQ(endpoint_far_send_waiting(PEER, OUTBOUND.index), 1u);
+        }
+
+        // A tail the peer moved out of range refuses the ring, and every waiter of its lane
+        // wakes at once, the other node's left waiting.
+        TEST_F(AmpHold, a_refused_ring_wakes_every_waiter_of_its_lane)
+        {
+            run_above_the_waiters();
+            fill_raw(outbound_ring(), OUTBOUND);
+            fill_raw(other_ring(), OTHER_LANE);
+            Thread* const low = far_waiter(1, PRIO_BELOW, PEER, OUTBOUND);
+            Thread* const high = far_waiter(2, PRIO_RECEIVER, PEER, OUTBOUND);
+            Thread* const other = far_waiter(3, PRIO_BELOW, OTHER, OTHER_LANE);
+            Thread* const last = far_waiter(4, PRIO_BELOW, PEER, OUTBOUND);
+
+            give_back(outbound_ring(), OUTBOUND, UINT32_MAX);
+            doorbell();
+
+            EXPECT_TRUE(slot_woken(low));
+            EXPECT_TRUE(slot_woken(high));
+            EXPECT_TRUE(slot_woken(last));
+            EXPECT_TRUE(still_waiting(other)) << "a refused ring woke another node's sender";
+            EXPECT_EQ(endpoint_far_send_waiting(PEER, OUTBOUND.index), 0u);
+            EXPECT_EQ(endpoint_far_send_waiting(OTHER, OTHER_LANE.index), 1u);
         }
 
         TEST_F(AmpHold, a_partial_wake_keeps_each_nodes_waiters_apart)

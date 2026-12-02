@@ -1091,7 +1091,7 @@ call sequence.
 [Reference: invariants, `amp-hold-landed-by-its-holder-or-given-back-at-exit`](../reference/invariants.md#scheduler--instance-state)
 
 ### Stop 17: a call that crosses kernels
-**Where:** `kernel/syscall/syscall_ipc.cc`, `endpoint_call`, `call_once` (the far arm), `far_send_or_park`, `endpoint_far_call_deliver`, `endpoint_far_send_hold`, `endpoint_far_reply_deliver`, `far_call_land`, `far_reply_land`; `arch/common/doorbell_protocol.cc`, `kickos_doorbell_service`; `kernel/amp/ampwindow.cc`, `kickos_amp_node_service`, `node_service`, `dispatch_call`
+**Where:** `kernel/syscall/syscall_ipc.cc`, `endpoint_call`, `call_once` (the far arm), `far_rendezvous`, `far_send_or_park`, `endpoint_far_call_deliver`, `endpoint_far_hold`, `endpoint_far_reply_deliver`, `far_call_land`, `far_reply_land`; `arch/common/doorbell_protocol.cc`, `kickos_doorbell_service`; `kernel/amp/ampwindow.cc`, `kickos_amp_node_service`, `node_service`, `dispatch_call`
 
 The `ampping` app on node 0 calls node 1 with plain `kos_call`, the call of
 [Call and reply](05-call-and-reply.md). Locality never reaches the API: the app does not know the
@@ -1099,35 +1099,38 @@ endpoint is far. In the kernel, `endpoint_call` runs `call_once`, which resolves
 usual and then branches:
 
 ```cpp
+#if KICKOS_AMP_NODE
             if (far)
             {
-                // ...
-                uint16_t const seq = static_cast<uint16_t>(c->call_seq + 1u);
-                amp::ReplyTag const tag = {kernel().threads.handle_for(idx),
-                                           amp::reply_seq(seq)};
-                int32_t const sent =
-                    far_send_or_park(c, e, buf, send_len, tag, badge, limit, ask, out_epoch, lock);
-                if (sent == PARKED)
-                {
-                    relay.settled();
-                    *out_far_slot = true;
-                    return PARKED;
-                }
-                if (sent < 0)
-                {
-                    return sent;
-                }
-                relay.settled();
-                c->call_seq = seq;
-                reply_wait_seat(c, buf, recv_cap);
-                // Cross-node calls do not donate priority to the peer scheduler.
-                *out_epoch = park_queueless(ask)(c, WAIT_EP_FAR_REPLY, e, lock);
-                ktime_limit_arm(c, limit, lock);
-                // No wake schedules this park; request a switch explicitly.
-                sched::reschedule(nullptr, lock);
+                return far_rendezvous(c, e, buf, send_len, recv_cap, false, badge, limit, ask,
+                                      out_epoch, out_far_slot, &relay, lock);
+            }
+#endif
+```
+
+`far_rendezvous` builds the reply tag and publishes, or parks for a lane slot:
+
+```cpp
+            uint16_t const seq = static_cast<uint16_t>(c->call_seq + 1u);
+            uint32_t route = amp::reply_seq(seq);
+            if (send)
+            {
+                route = route | amp::REPLY_SEND;
+                recv_cap = len;
+            }
+            amp::ReplyTag const tag = {kernel().threads.handle_for(idx), route};
+            int32_t const sent =
+                far_send_or_park(c, e, buf, len, tag, badge, limit, ask, out_epoch, held);
+            if (sent == PARKED)
+            {
+                relay->settled();
+                *out_far_slot = true;
                 return PARKED;
             }
 ```
+
+Once the message is published, it commits the sequence, seats the reply and parks for it with
+`WAIT_EP_FAR_REPLY`.
 
 The message goes onto the call ring with a **reply tag**: the caller's thread handle and a call
 sequence number, which is how the reply finds its way back. No capability crosses between
@@ -1148,7 +1151,7 @@ each bounded per sender so a peer cannot keep the core in the masked handler. A 
 endpoint. The handler copies no payload: it hands the receiver a *hold* on the slot, and the
 receiver copies its bytes out in its own syscall (`far_call_land`) with interrupts enabled. A far
 send that reaches a served endpoint while no receiver is parked on it is not lost:
-`endpoint_far_send_hold` keeps it in its slot, and the port's next receive takes the oldest one
+`endpoint_far_hold` keeps it in its slot, and the port's next receive takes the oldest one
 held. The
 reply goes back on the reply ring the same way, `endpoint_far_reply_deliver` wakes node 0's
 caller, and `far_reply_land` copies the reply into its buffer.

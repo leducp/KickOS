@@ -14,7 +14,7 @@ namespace kickos::x86_64
     // interrupted context into `frame` and `enter(to)` makes `to` current; the frame returned for
     // a new context is its own saved one.
     template <typename Ctx, typename Frame, typename EndSpan, typename Park, typename Enter>
-    inline Frame* isr_resume(Ctx*& booked, Ctx* current, Frame* frame, EndSpan end_span, Park park,
+    Frame* isr_resume(Ctx*& booked, Ctx* current, Frame* frame, EndSpan end_span, Park park,
                              Enter enter)
     {
         if (booked == nullptr)

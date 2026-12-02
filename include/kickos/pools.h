@@ -143,7 +143,7 @@ namespace kickos
 
     // The running instance's copy of the storage `base` names for instance 0.
     template <class T>
-    inline T* pool_local(T* base)
+    T* pool_local(T* base)
     {
 #if KICKOS_MAX_INSTANCES == 1
         return base;
@@ -180,7 +180,7 @@ namespace kickos
     };
 
     template <class T>
-    inline PoolSpan<T> pool_span(T* base, int count)
+    PoolSpan<T> pool_span(T* base, int count)
     {
         return PoolSpan<T>{pool_local(base), count};
     }

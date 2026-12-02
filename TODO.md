@@ -163,9 +163,11 @@ milestone does not close while any of them still composes a system.
             its hit (M10.8.5).
           - **c6blink rerun:** its holder's `periph_enable` answered -22 (M10.8.11).
           - **C6 APM backstop (M10.8.12):** an LP CPU record on a path other than HP_APM_M2 (an LP
-            store through HP_APM M0 or M3, LP_APM or LP_APM0) stopping node 1, the master ID being
-            read off TRM 16.5 there; and a path turned off by a master that keeps re-latching,
-            node 1's stop requested with it.
+            store through HP_APM M0 or M3, LP_APM or LP_APM0) stopping node 1; and a path turned
+            off by a master that keeps re-latching, node 1's stop requested with it. The LP CPU's
+            master ID (1) is witnessed on HP_APM_M2 and on HP_APM_M3 (run `m10812p4`, `KickOS: APM
+            HP_APM_M3 refused master 1 mode 2 at 0x600080f8`); it is still read off TRM 16.5 alone
+            on HP_APM_M0, LP_APM and LP_APM0.
           - **C6 LP syscall stack (M10.8.12):** the amp2 selftest's `amp_share_crossing` reading
             node 1's word as 0x53480001, its echo's sleep leaving the band below the sp it parked
             untouched; and a run with the LP arm of `.Ltrap_from_m_ctx` (switch.S) removed reading
@@ -277,7 +279,7 @@ milestone does not close while any of them still composes a system.
           Owed on silicon: in the final-tree list.
         - Left open, no trigger: on a region backend the owner-death hand-over (`mutex_owner_exit`)
           stores to the waiter's word with no re-check, `WordAccess` being the raw address there
-          and `word_reach_lost`/`word_windows_lost` existing only under translation. Nothing can
+          and `word_reach_lost` existing only under translation. Nothing can
           free that word under a parked waiter today (no RAM release, a parked waiter's stack
           stays, `word_ref` refuses a word outside its reach). It needs a re-proof only once a
           region backend can give memory back.
@@ -555,6 +557,19 @@ milestone does not close while any of them still composes a system.
       - Ruled 2026-11-19: `callrace`'s emulator arm is the fastpath race's proof; no silicon
         soak and no kernel test counter.
       - Owed on silicon, a picopi fleet pass: in the M10.8 exit record's final-tree list.
+      - Follow-ups after M10.8.13:
+        - Move the driver readiness latch out of the driver block, for every READY driver. Today
+          the descriptor locates it as an offset in the one block, and rt1062usb's block is
+          uncached, where the kernel refuses `kos_word_wait`, so its service thread polls the
+          latch every millisecond (`KOS_DRV_READY_POLL`) instead of parking. First settle whether
+          the region-board refusal is stricter than needed: on an MPU board the current thread's
+          NOCACHE region also governs the kernel's privileged access during the syscall, so there
+          may be no cacheable alias to guard against, and lifting it there would need no driver
+          change. If the refusal stands: generate a static latch per driver beside its launch
+          records, have the descriptor name it instead of `ready_offset`, zero it in `bring_up`
+          before any spawn, give the class `Shared` a pointer to it, make `ready_wait_for` return
+          any refusal other than EAGAIN or ETIMEDOUT as an error, and drop `KOS_DRV_READY_POLL`.
+          It touches `uart_service.h`'s `irq_loop`, so land it after the UART drain rework.
 
 - [ ] **A DEFERRED DELIVERY ON A REGION BACKEND RE-PROVES NOTHING (M10.6.12 audit review,
       2026-11-11).** A translating backend re-proves an out word or a parked receiver's buffer at
@@ -664,6 +679,19 @@ by ruling and sits in `roadmap.md`'s `Later`.
 
 ## After M10, from the rulings of 2026-11-26 (maintainer)
 
+- [ ] **FIRST AFTER M10 CLOSES: PER-SPACE PLACEMENT ON THE MMU BOARDS** (maintainer, 2026-12-01).
+      Replace the identity placement (a user address is the physical address plus one constant
+      for every space) with a placement chosen per space. The kernel picks a free range in each
+      space for what it maps (`kos_ram_alloc`, stacks, self-grants), a multi-page allocation no
+      longer needs contiguous physical frames, and address randomisation becomes possible.
+      - **What stays true:** a pointer into shared memory is valid only in the process that made
+        it. MCU boards (tasks) and MMU boards (processes) differ here, as the docs already state.
+      - **Closes by construction:** the identity-address denial recorded under "Found by the M10
+        audit" below, where a holder of a task's `CAP_ASPACE` maps a run at the identity address
+        of free pool frames.
+      - **Docs that go with it:** `design-m10-kernel-share.md`'s "same virtual address in each
+        task".
+
 - [ ] **Q35 COM2 TO COM4 INTERRUPTS THROUGH THE I/O APIC** (ruled out of M10, 2026-11-26). A granted
       COM port other than the console has no interrupt routed, so its driver polls it until the I/O
       APIC routes those lines.
@@ -686,6 +714,13 @@ by ruling and sits in `roadmap.md`'s `Later`.
       written task that faults and is restarted again and again imposes that masked window on
       every restart, a latency hit on every other task of the core. The fix is the same 32-page
       passes with interrupts open between.
+      - **The create side has the mirror step.** `aspace_image_seed` maps the whole image text and
+        `data_map` the whole image data in the create's one locked pass, paid again on every
+        restart. The 32-page passes cover both.
+      - **A creator's exit multiplies it.** `task_orphan_created_by`, called from `release_locked`
+        in `kernel/sched/sched.cc`, drops one hold per task the creator still holds, and each
+        ended task is freed with its own `arch_aspace_destroy` back to back in one lock hold. The
+        fix must also drop one hold per locked pass.
 - [ ] **POTENTIAL ADDITION: A ZERO-COPY SLOT POOL BETWEEN AMP NODES, FOR BULK DATA.** A user library,
       no kernel change. Each direction has one pool, owned by the sending node, which alone
       allocates from it. Several 1:1 lanes share the pool; each lane has a single-writer ready ring
@@ -1083,7 +1118,26 @@ aside for now.
       release archive, and the build finds the compiler through the Conan cache. That is heavy for
       someone who only wants to compile for one board. To settle: a plain archive a user unpacks
       and points `KICKOS_TOOLCHAIN` at, with Conan kept for building the toolchain from source and
-      in CI if it still earns its place there.
+      in CI if it still earns its place there. Whatever form replaces it verifies the downloaded
+      archive against a per-host sha256 pinned in the tree: today `tools/kickos-toolchain.sh`
+      restores the archive unchecked, and the `SHA256SUMS` inside it is never read.
+
+- [ ] **THE NEXT TOOLCHAIN RELEASE CARRIES THE LICENCE FILES AND ORIGIN HEADERS (M10 audit,
+      2026-11-30).** Any recipe or patch edit changes the sha256 pins and the recipe revision, so
+      every CI family rebuilds: these ride the release already queued above, not an edit of their
+      own.
+      - **Patch headers:** an origin and licence header on the three `gnurx-*.patch` files, and
+        the SPDX line `kickos-rx-multilib.patch` lacks.
+      - **Licence texts:** `package()` in `conan/toolchain/conanfile.py` copies no licence today,
+        and `README.md` says each package ships `licenses/COPYING.NEWLIB`. It copies COPYING3,
+        COPYING.RUNTIME, COPYING3.LIB, binutils COPYING*, COPYING.NEWLIB and COPYING.LIBGLOSS
+        into `licenses/`, and the `license` attribute names plain GPL-3.0-or-later for the
+        executables. Until then the binary archive has no `licenses/COPYING.NEWLIB`; the sources
+        archive holds the texts.
+      - **Optimisation flags:** the recipe builds newlib, libstdc++ and libgcc (nano included)
+        with `-Os` on riscv and `-O2` on every other family, with no stated reason. Measure an
+        `-Os` nano build on microbit, then make the families agree or write the reason in
+        `docs/design-m10-toolchain.md`.
 
 - [ ] **RULING (maintainer, 2026-11-08), FOR LATER: KICKOS'S OWN CODE TRAPS A DIVIDE BY ZERO ON
       RISC-V, AARCH64 AND RX.** The same day's ruling, "trap divide by zero whenever possible",
@@ -2678,7 +2732,7 @@ below where they were previously mislabeled.
   load the kernel spends too long masked. Ranked plan (see archived `M1_state.md` section 3.1):
   - [ ] **R1** -- thread a single `now` through switch_to->ktime_rearm->arch_timer_arm +
         arm_slice (kills the 3x arch_clock_now pileup per RR switch; on RX each is a
-        nested lock + two 64-bit divides). Cross-arch signature change.
+        counter read and a Q32 multiply). Cross-arch signature change.
   - [ ] **R6** -- xtensa: its cooperative switch runs INLINE under RSIL (masked), unlike
         the 4 other arches that defer the register save/restore to an unmasked handler.
         The one structural outlier; **high risk** (touches windowed-switch atomicity).
@@ -2734,6 +2788,13 @@ below where they were previously mislabeled.
   makes a spawn-time write land in the SPAWNER's frame, not to buy latency. What is left in the
   masked spawn window is the TLS copy and the cap loop, so the numbers this section asks for are
   still the ones to take before touching the lock.
+
+  **THE WINDOW ALSO CLEARS THE DEFAULT STACK, AND THAT IS ITS LARGEST TERM.** A spawn that takes
+  the default stack clears all `KICKOS_USER_STACK_SIZE` bytes inside the same masked bracket:
+  `kmemset` of a recycled block on a region build (`kernel/syscall/syscall_thread.cc`), and every
+  default-stack spawn's frames plus its guard frame on a translating build
+  (`frame_pool_alloc_user_run`). The size is a build constant. Moving the clear out of the bracket
+  is tied to the slain-spawner reclaim above, and on a translating build needs a staged stack run.
 
   THE OBSTACLE IS NOT THE LOCK, IT IS `ThreadPool::release`. It undoes a claim in exactly two
   cases: an `EXITED` slot, or `i == next - 1`, and its own comment records why that is safe --
@@ -3877,6 +3938,11 @@ Defects the ten-angle review of M10.6.10 found that the milestone did not introd
       `exit()`, `abort()` and an uncaught exception now reach it from any thread of a task. No
       interrupts-off figure exists for the largest pool on the slowest board: owed a bench
       measurement, not a code change.
+      - **Other walks bounded only by the thread slot count:** a partial `word_wake` (`n` pops,
+        each a full scan of the record's waiters), `sleepq_insert` and `sleepq_remove`
+        (`kernel/time/time.cc`, also on interrupt wakes) and `record_find`
+        (`kernel/sync/sync.cc`). One figure for each, on the largest pool and the slowest board,
+        is owed too. Optimise only if the figure says so.
 
 - [ ] **A TOOLCHAIN WITHOUT THE BOARD'S MULTILIB PASSES THE FULL NEWLIB CHECK.**
       `kickos_require_toolchain_newlib` (`cmake/cross_newlib.cmake`) finds the full profile's
@@ -4035,3 +4101,96 @@ states a guarantee, so the clause left it on 2026-10-21 and the defect is record
       - A `KICKOS_TELEMETRY` gate around code that is not record emission: no gate compares a
         telemetry-ON build's behaviour with a telemetry-OFF one, and every emulated tree runs
         telemetry OFF.
+
+## Found by the M10 audit, recorded at the M10.8.13 close (2026-11-30)
+
+Each is real and was left to a ruling, a measurement or a later piece of work.
+
+- [ ] **WHAT MAY A NODE COMPOSITION HOLD WHEN IT IS ADMITTED APART FROM ITS PARTITION?** On an own-image
+      AMP build, `check_partitioned` (`tools/compose/kickos_compose/composition.py`) refuses a
+      crossing and a partition region in such a composition, but device and line grants, bootloader
+      authority and a far stdout (`stdout: /amp/N`) all pass `partition.lone`, so `partition.device`
+      and the gate derivation never see them. RP2350 leaves a node-1-only device at its reset image,
+      gate-less qemu-arm64 admits a double grant, and C6 fails closed. A blanket refusal would stop
+      the in-tree builds (`rebootdemo` holds the bootloader authority and is composed alone on every
+      AMP node). The maintainer rules what such a composition may hold; the far stdout is a crossing
+      and can be refused beside the others.
+
+- [ ] **IRQ-LINE ATTACH NEEDS ONLY `CAP_SIGNAL`.** A holder of a badged `CAP_SIGNAL` copy plus an
+      unbound `CAP_IRQ` can put a line on another task's notification (`watch_irq` in
+      `kernel/notify/watch.cc`, which resolves the notification with `CAP_SIGNAL` alone). Above one
+      core the claim-core admission then refuses the bound waiter's waits with `-KOS_EPERM`, and on
+      any core a LEVEL line held asserted is re-armed by the waiter's own wait and wakes it at
+      interrupt rate. Decide whether the attach needs receive-side authority (`CAP_WAIT` or the
+      bind) or a claim-core check against the bound waiter.
+
+- [ ] **`std::thread` AND `std::async` WORKERS HOLD NO WINDOWS, CAPS OR AUTHORITY.** `user/src/gthr.cc`
+      spawns each worker with `kos_thread_create` and empty parameters beside the flags. On a region
+      backend a worker touching a `/shm` map or a granted endpoint faults the task or gets
+      `-KOS_EBADF`; on a translating backend the map works. Decide whether the gthread create
+      inherits the creator's shared windows and transferable caps, or state the limit in `sys.h`
+      and the Book.
+
+- [ ] **A HOLDER OF A TASK'S `CAP_ASPACE` CAN DENY ITS KERNEL PLACEMENTS** (maintainer, 2026-12-01).
+      It can map a run at the identity address of free pool frames, and the kernel's placements for
+      that task (`kos_ram_alloc`, spawn stacks) at that address are then refused until it unmaps.
+      Closed by construction by the per-space placement that opens "After M10" above, which
+      decouples kernel placement from identity addresses by searching a free range, as Linux's
+      `get_unmapped_area` does.
+
+- [ ] **THE KICKOS GTHREAD ONCE HAS NO OWNER.** In `user/src/gthr_once.cc` a runner killed, slain or
+      exiting inside `func` leaves the word RUNNING, and later callers wait forever with no trap.
+      Waiters also lend the runner no priority; the file's header says so. Both need an
+      owner-carrying once: the runner's lock id in the word, with the kernel detecting a dead owner,
+      which does not fit one 32-bit `__gthread_once_t` without widening it in
+      `kickos-gcc-threads.patch`. A toolchain release carries that patch change.
+
+- [ ] **A BLOCKING CONSOLE WRITE ON A FULL RING POLLS AT 10 KHZ.** `push_all` in
+      `user/src/console_ring.cc` sleeps `KOS_CONSOLE_FLUSH_SLEEP` (100 us) and rings the doorbell on
+      every retry, so a low-priority continuous printer costs about 10 kHz of service and IRQ-thread
+      wakes at driver priority. Add a room-freed word the IRQ thread wakes after it drops bytes, and
+      park `push_all` on it.
+
+- [ ] **`KOS_UART_DRAIN` HOLDS THE CONSOLE SERVICE THREAD FOR THE WHOLE FLUSH BOUND.**
+      `console_service.h` runs `Transport::flush` inline, so one drain (about 200 ms on USB CDC with
+      no reading host) parks every other client's send, and any write holder can repeat it. Defer
+      the drain reply: keep the reply capability, keep receiving, and answer when drained or the
+      bound passes. This is a redesign of the service loop.
+
+- [ ] **A TASK THAT HOSTS A DRIVER KEEPS THE DRIVER'S AUTHORITY FOR LIFE, UNDECLARED.** The host's
+      authority (`emit.py`, `hosted_authority`) is the hosted driver's descriptor authority plus
+      `memory` and `irq` where the driver has grants, a ring block or lines, whether or not the
+      composition declares them. Rule whether the host's entry narrows `KOS_CAP_AUTHORITY` to its
+      declared set after bring-up, or admission requires the host to declare those names.
+
+- [ ] **THE USB CDC CONSOLE'S IDENTITY HAS NO OVERRIDE.** `user/include/kickos/sys/usb_cdc.h` fixes
+      VID:PID 1209:0001, the pid.codes test pair. An integrator knob (Kconfig or composition) for
+      VID, PID and strings is owed before a product can ship on it, the test pair staying the
+      development default.
+
+- [ ] **`kos::thread::create` AND `create_caps` TAKE THE SAME DEFAULTED ARGUMENTS IN DIFFERENT ORDERS**
+      (`user/include/kickos/kos.h`). The stack pair, the authority and the cap destinations sit in
+      different places, and neither reaches `kos_thread_params.flags` or `cap_width`. Decide whether
+      the C++ layer takes a `kos_thread_params` or a builder instead of positional lists.
+
+- [ ] **TEENSY 4.1 IDLE SPINS.** `arch_idle_wait` is a nop, since WFI stops SysTick, the wakeup
+      source. Move the next-event timer to a GPT1 output compare and restore WFI, witnessed on
+      silicon. Power only.
+
+- [ ] **ARM64 TABLE DETACH AND SPACE DESTROY FLUSH EVERY CORE'S TLB.** `edits_done` and
+      `arch_aspace_destroy` (`arch/arm64/armv8a/aspace_armv8a.cc`) run `invalidate_all`, which is
+      `TLBI VMALLE1IS` above one core. Use `TLBI ASIDE1IS` for a nonzero ASID once arm64 silicon can
+      measure the gain. Timing only.
+
+- [ ] **ESP32-C6 HP: THE U-MODE TRAP CSRS ARE UNSWITCHED, A STORAGE CHANNEL BETWEEN TASKS.**
+      `uscratch`, `utvec`, `uepc`, `ucause`, `uie` and `uip` are U-writable and survive a switch
+      between PMP domains, and `mideleg` keeps its reset delegation; nothing in
+      `arch/riscv/rv32imac` writes any of them. Decide whether to zero `mideleg` at bring-up and
+      scrub these CSRs on a U-mode resume, or accept a covert channel between two colluding tasks.
+
+- [ ] **RX72M: NEWLIB'S STRING INSTRUCTIONS MAY READ PAST A GRANTED WINDOW.** Its string routines
+      (`strcmp`, `strcpy`, `memchr` and others) prefetch up to 3 bytes past the terminator, and
+      `arch/rx/chip/rx72m/cpu.cmake` leaves the string instructions on. A selftest arm with a string
+      ending on a granted window's last byte must show whether the MPU faults. If it does, build RX
+      user code and newlib with `-mno-allow-string-insns`, which needs the multilib
+      `kickos-rx-multilib.patch` removes put back.

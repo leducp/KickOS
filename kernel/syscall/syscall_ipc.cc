@@ -260,6 +260,25 @@ namespace kickos
             return first;
         }
 
+        // A refused ring takes no send, so every waiter of the lane is woken in one pass.
+        void far_slot_wake_all(uint32_t node, uint32_t lane, Held held)
+        {
+            Kernel& k = kernel();
+            for (int s = 0; s < k.threads.next; s++)
+            {
+                Thread* const t = &k.threads.slots()[s];
+                if (t->wait_kind != WAIT_EP_FAR_SEND or t->ipc.far_node != node
+                    or t->ipc.far_lane != lane)
+                {
+                    continue;
+                }
+                endpoint_far_send_leave(t);
+                t->clear_wait_edge();
+                t->wait_result = 0;
+                sched::wake(t, held);
+            }
+        }
+
         void far_slot_wake(uint32_t least, Held held)
         {
             FarSendWaits& w = kernel().far_send;
@@ -281,9 +300,10 @@ namespace kickos
                     }
                     if (room == amp::ROOM_REFUSED)
                     {
-                        n = w.waiting[to][lane];
+                        far_slot_wake_all(to, lane, held);
+                        continue;
                     }
-                    else if (n > room)
+                    if (n > room)
                     {
                         n = room;
                     }
@@ -1272,7 +1292,6 @@ namespace kickos
                 {
                     pi_raise(e->server, c->prio, lock);
                 }
-                // From here, so CALL_SLOW_PARK and CALL_SLOW_DONATE do not overlap.
                 // Keep this deadline when the caller moves from send_waiters to reply_waiters.
                 ktime_limit_arm(c, limit, lock);
                 sched::reschedule(nullptr, lock);
@@ -1337,9 +1356,10 @@ namespace kickos
     }
 
     // Reply with IrqLock held. Consumes the reply cap and adds wakes to dw.
-    // Returns 0 or -KOS_E* (EBADF, EFAULT, or ESRCH).
+    // Returns 0 or -KOS_E* (EBADF, EFAULT, or ESRCH). A server buffer the boundary check
+    // refused (`readable` false) is copied from nowhere: the caller is answered -KOS_EFAULT.
     int endpoint_reply_locked(Thread* c, uint32_t reply_cap, uintptr_t buf, size_t len,
-                              DeferredWake* dw)
+                              bool readable, DeferredWake* dw)
     {
         CapEntry* e = cap_lookup(c, reply_cap);
         if (e == nullptr or e->type != static_cast<uint8_t>(CapType::CAP_REPLY))
@@ -1363,7 +1383,7 @@ namespace kickos
                 return -KOS_ESRCH;
             }
             uint8_t stage[KOS_EP_MSG_MAX];
-            if (not kaccess_from_user(stage, user_space_of(c), buf, len))
+            if (not readable or not kaccess_from_user(stage, user_space_of(c), buf, len))
             {
                 amp::inbound_fault(record);
                 return -KOS_EFAULT;
@@ -1394,7 +1414,9 @@ namespace kickos
             return -KOS_ESRCH; // caller aborted or reused; the cap is consumed regardless
         }
         size_t const n = ipc_len_min(len, caller->call_rx_cap);
-        bool const ok = ep_copy(ipc_buf_space(caller), caller->ipc.buf, user_space_of(c), buf, n);
+        bool const ok =
+            readable
+            and ep_copy(ipc_buf_space(caller), caller->ipc.buf, user_space_of(c), buf, n);
         // The capability is consumed and the caller is off its queue; wake it on error.
         caller->wait_result = static_cast<intptr_t>(n);
         if (not ok)
@@ -1415,21 +1437,25 @@ namespace kickos
         return 0;
     }
 
+    namespace
+    {
+        int reply_alone(uint32_t reply_cap, uintptr_t buf, size_t len, bool readable)
+        {
+            Thread* c = sched::current();
+            IrqLock lock;
+            int rc;
+            {
+                DeferredWake dw(lock);
+                rc = endpoint_reply_locked(c, reply_cap, buf, len, readable, &dw);
+            }
+            return rc;
+        }
+    }
+
     int endpoint_reply(uint32_t reply_cap, uintptr_t buf, size_t len)
     {
         len = ipc_len_min(len, KOS_EP_MSG_MAX); // the caller's capacity clamps it anyway
-        if (not user_readable_ok(buf, len))
-        {
-            return -KOS_EFAULT;
-        }
-        Thread* c = sched::current();
-        IrqLock lock;
-        int rc;
-        {
-            DeferredWake dw(lock);
-            rc = endpoint_reply_locked(c, reply_cap, buf, len, &dw);
-        }
-        return rc;
+        return reply_alone(reply_cap, buf, len, user_readable_ok(buf, len));
     }
 
     // Reply and receive using one syscall, lock, and shared buffer. The reply
@@ -1486,6 +1512,12 @@ namespace kickos
         }
         if (not user_readable_and_writable_ok(buf, reply_len, recv_cap))
         {
+            // The reply half still consumes its cap and answers its caller.
+            if (reply_cap != KOS_CAP_NONE
+                and reply_alone(reply_cap, buf, reply_len, false) == -KOS_EBADF)
+            {
+                return -KOS_EBADF;
+            }
             return -KOS_EFAULT;
         }
         uintptr_t badge_out = opts + offsetof(kos_reply_recv_opts, info);
@@ -1521,7 +1553,8 @@ namespace kickos
                 DeferredWake dw(lock);
                 if (reply_cap != KOS_CAP_NONE)
                 {
-                    int const rrc = endpoint_reply_locked(c, reply_cap, buf, reply_len, &dw);
+                    int const rrc =
+                        endpoint_reply_locked(c, reply_cap, buf, reply_len, true, &dw);
                     if (rrc != 0 and rrc != -KOS_ESRCH)
                     {
                         rc = rrc;

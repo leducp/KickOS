@@ -719,7 +719,11 @@ printing it instead, opening that record on its first such line. `krecord_end` e
   `KICKOS_CONSOLE_TX_SIZE` bytes, which the board sets through `KICKOS_DIAG_LINE_MAX` and no task
   can grow. A held line walks the open area at most once per open record, plus three; a commit
   makes at most L + 6 passes over it, L the lines of that record; the reclaim's write walks it
-  once per open record and then transmits what is held, polled.
+  once per open record and then transmits what is held, polled. So the reclaim's masked span
+  includes wire time: the held bytes plus the reclaim line, at 10 bit times each, about 45 ms
+  for a full 512-byte ring (the default `KICKOS_DIAG_LINE_MAX` of 256) at 115200 baud. A board
+  that needs a shorter span lowers the line bound (`porting.md`, "A board's
+  `KICKOS_DIAG_LINE_MAX` bounds the console's masked work on a held record").
 - **A driver whose buffer refuses the copy is answered `-KOS_EFAULT`**, and the record is taken
   all the same, or every receive into that buffer would refuse it again.
 

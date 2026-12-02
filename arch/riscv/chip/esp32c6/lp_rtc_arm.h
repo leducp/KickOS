@@ -31,7 +31,7 @@ namespace kickos::esp32c6::lp_rtc
     // The 48-bit count, latched and read as two words. Masked throughout: the timer interrupt's
     // own read re-latches, and one landing between the words pairs two latches.
     template <typename Rtc>
-    inline uint64_t count(Rtc& rtc)
+    uint64_t count(Rtc& rtc)
     {
         auto const state = rtc.mask();
         rtc.latch();
@@ -44,7 +44,7 @@ namespace kickos::esp32c6::lp_rtc
     // The target armed: moved past the count by a doubling margin until now(), read after the
     // write(), is below it.
     template <typename Write, typename Now>
-    inline uint64_t arm(uint64_t target, Write write, Now now)
+    uint64_t arm(uint64_t target, Write write, Now now)
     {
         uint64_t margin = 1u;
         while (true)

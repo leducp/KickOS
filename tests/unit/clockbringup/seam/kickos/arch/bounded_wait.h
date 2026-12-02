@@ -14,7 +14,7 @@
 namespace kickos::arch
 {
     template <typename T>
-    inline bool wait_bits(T volatile& reg, T mask, T want)
+    bool wait_bits(T volatile& reg, T mask, T want)
     {
         return kickos::testfix::regfile::wait(&reg, mask, want, sizeof(T));
     }

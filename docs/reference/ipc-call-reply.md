@@ -102,10 +102,9 @@ the reply is safe. A client wanting split tx/rx copies locally.
 |---|---|
 | `>= 0` | reply byte count (post-truncation into `recv_cap`) |
 | `-KOS_EINVAL` | `send_len` exceeds `KOS_EP_MSG_MAX`, or the shared window refused a far call's publication for a reason other than its ring |
-| `-KOS_EFAULT` | `buf` not readable (`send_len`) or not writable (`recv_cap`) by the caller, or the rendezvous copy was refused (see **A copy the boundary check cannot promise** below), on either node for a far call |
+| `-KOS_EFAULT` | `buf` not readable (`send_len`) or not writable (`recv_cap`) by the caller, or the rendezvous copy was refused (see **A copy the boundary check cannot promise** below), on either node for a far call. Where the backend has the register form (armv6m, armv7m, rxv3, rv32imac), a call with `KOS_NEVER` and both lengths at most `KOS_CALL_REG_BYTES` (20) reads and writes `buf` in the stub, so a `buf` the caller cannot reach may fault the caller there instead |
 | `-KOS_EBADF` | bad endpoint cap |
 | `-KOS_EACCES` | missing `CAP_SIGNAL` |
-| `-KOS_EPERM` | no caller context |
 | `-KOS_ECONNREFUSED` | the endpoint is dead for good, whatever the deadline, and nothing was sent: none holds `CAP_WAIT` (`recv_holders == 0`) and none holds `KOS_CAP_HANDOUT` (`handout_holders == 0`), so no receiver can come (`endpoint_servable`). A far call's is the serving node's answer (the far-call section) |
 | `-KOS_EPIPE` | the server died holding the request, mid-transaction; for a far call, also a peer ring whose index this node cannot believe, or a reply slot a resynchronisation took back |
 | `-KOS_EMFILE` | the server cannot take a reply cap: its handle table has no free slot, or it already holds `KICKOS_CAP_REPLY_MAX` live ones (1, `cmake/cap_geometry.cmake`) |
@@ -240,7 +239,7 @@ not accept is LEFT STANDING** for a later wait, never consumed and dropped.
 **The endpoint has to be passed, and that is not redundant.** A `CAP_REPLY` names the CALLER
 and not the endpoint (see the death matrix: an endpoint destroyed under an outstanding reply
 changes nothing), so the receive half has no way to derive where to listen from the reply
-capability. `RECV_RESOLVE` is not elided by the fusion.
+capability.
 
 **THE REPLY HALF'S FAILURES ARE NOT SYMMETRIC, and this is the one place the fused form is not
 the concatenation of its two halves.**
@@ -251,10 +250,15 @@ the concatenation of its two halves.**
 | `-KOS_EFAULT` | does NOT run, but for a DIFFERENT reason: the code has to reach the server, and a receive on top of it would overwrite the code with its own. The cap is consumed either way |
 | `-KOS_ESRCH` | DOES run: the transaction the cap named is already over, which says nothing about this server's ability to receive and nothing a caller has to be told |
 
+A refused `opts` (misaligned, not accessible, an undefined flag, or an entry write to
+`opts->notify` refused) is answered before the reply half runs, and the cap stays live. A `buf`
+the server cannot read for `reply_len` or write for `recv_cap` is a reply-half `-KOS_EFAULT`: the
+cap is consumed and the caller is answered `-KOS_EFAULT`, as `kos_reply` does for a `buf` it
+cannot read.
+
 **A REPLY-HALF `-KOS_EFAULT` NAMES THE CLIENT AND NOT THE SERVER**, so it ends a transaction
-and not a service. `buf` was proved readable and writable in the server's own context before
-anything was copied, which leaves the caller's side of the reply copy as the only one that can
-still be gone. A loop that leaves on any negative result therefore lets one client take a
+and not a service. A loop over its own valid buffer is never refused `buf`, which leaves the
+caller's side of the reply copy as the only one that can still be gone. A loop that leaves on any negative result therefore lets one client take a
 shared service away from every other client, and that is what
 `<kickos/sys/serve.h>`'s `serve_transaction_failed` exists to refuse: `-KOS_EFAULT` drops the
 transaction and receives again, and every other code ends the loop. `-KOS_ETIMEDOUT` is
@@ -269,7 +273,8 @@ Receive-half returns, the whole set a receive can answer:
 | `-KOS_ENOTIFY` | no message; an accepted notification ended the wait and `opts->notify` carries its bits. NOT spelled EAGAIN: a code reading as "try again" invites a loop that never services the device |
 | `-KOS_EINVAL` | `opts` misaligned, or an undefined `flags` bit. NOT a length: both halves of `lens` clamp |
 | `-KOS_EFAULT` | `opts` or `buf` not accessible, or a copy was refused |
-| `-KOS_EBADF` / `-KOS_EACCES` / `-KOS_EPERM` | bad endpoint cap, missing `CAP_WAIT`, or no caller context |
+| `-KOS_EBADF` / `-KOS_EACCES` | bad endpoint cap, or missing `CAP_WAIT` |
+| `-KOS_EPERM` | above one kernel core, `opts->notify` accepts a line and the caller's core mask is not exactly the line's claim core (see **The notification** below); nothing has happened |
 | `-KOS_EAGAIN` | `KOS_POLL`, and nothing to receive |
 | `-KOS_ETIMEDOUT` | any other deadline, `opts->until`, passed |
 | `-KOS_ECANCELED` | the caller was cancelled before or during the park |
@@ -307,10 +312,9 @@ hands the woken thread to the receive half's own deferred-wake bookkeeping, so t
 reschedule is the park's. **The park's reschedule has to be TOLD which thread**, because the
 server goes BLOCKED and the switch that follows stores nothing and announces nothing: a caller
 placeable only on a peer core is owed an ask that no later pass re-derives.
-**The witness is a COUNT and not a time**: the bench's slowpath share is entirely the donating
-arm, so `CALL_SLOW_TOTAL`'s n falls toward zero once a server loop adopts this and
-`CALL_TOTAL`'s n rises by the same amount. On a backend where the eager wake
-was left in, neither moves.
+No bench stage counts it. `tests/unit/fusedwake` checks the hand-over on the host: the park's
+pass is fed the highest woken thread, and a woken thread placeable only on a peer core is
+announced there.
 
 ## The notification, and which waits admit one
 
@@ -770,7 +774,8 @@ Every release of a call slot that moves its lane's tail rings the node that publ
 service pass or answer however many slots it gives back, and that node's doorbell service wakes,
 for each lane whose tail moved, no more of that lane's waiters than the slots given back and still
 free, the highest priority first and in park order among equals (`endpoint_far_send_wake`); a
-doorbell that moved no waited lane's tail scans no thread. A woken sender that leaves without
+doorbell that moved no waited lane's tail scans no thread. A lane whose ring this node cannot
+believe wakes every one of its waiters in one pass over the threads. A woken sender that leaves without
 publishing, refused, cancelled or slain, hands its slot to the next waiter
 (`endpoint_far_send_relay`). No timer and no count bound the retry: a woken sender that finds the
 slot taken again waits for the next release. A cancel, a slay or a deadline unwinds the wait with

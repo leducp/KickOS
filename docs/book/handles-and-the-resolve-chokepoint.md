@@ -311,10 +311,11 @@ state, never the word "safe".
 
 ## The width choice, concretely
 
-The cap generation is **16 bits**, at parity with the object pool's `uint16_t` guard
-(`kernel/include/kickos/slotpool.h`), and it costs **zero extra bytes** -- it occupies the two
-bytes the handle, the type and the rights leave in the first eight of the `CapEntry`. Sixteen bits means one erroneous use in
-65536 aliases instead of failing; bar (2) holds by construction regardless of that number.
+The cap generation is **16 bits**, and it costs **zero extra bytes** -- it fills the two bytes
+the handle word has left beside the type and the rights. The object it names is guarded by the
+pool's own generation, 32 bits wide and kept in the entry beside the handle, which carries only
+its low 16. Sixteen bits of cap generation means one erroneous use in 65536 aliases instead of
+failing; bar (2) holds by construction regardless of that number.
 The field width and the storage width are deliberately equal, because the two sites that
 bump the counter do so *unmasked*: one bit narrower and the counter would overflow past what
 the codec can encode, and the slot would mint handles that could never resolve.

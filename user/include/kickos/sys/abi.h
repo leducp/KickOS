@@ -436,7 +436,9 @@ enum kos_syscall_nr
                                //   space's task. *va 0 maps at the run's own address.
     KOS_SYS_FRAME_UNMAP = 61,  // (frame cap, address-space cap, virtual address) -> 0, or
                                //    -KOS_EBADF for an invalid cap, -KOS_EINVAL for a nontranslating space,
-                               //    -KOS_EPERM for a range not mapped through KOS_SYS_FRAME_MAP.
+                               //    -KOS_EPERM for a range not mapped through KOS_SYS_FRAME_MAP,
+                               //    -KOS_EBUSY while its map is unfinished, -KOS_ENOMEM when the
+                               //    backend refuses the unmap.
                                //    Receivers using the unmapped range are woken with -KOS_EFAULT.
     KOS_SYS_THREAD_AFFINITY = 63, // (kos_thread_t, core mask or KOS_AFFINITY_QUERY) -> the mask the
                                //   thread now runs on (>= 0), or -KOS_EPERM (no allowed core or
@@ -543,7 +545,9 @@ enum kos_syscall_nr
                                 //   misaligned, argv past KICKOS_ARGV_MAX bytes or
                                 //   KICKOS_MAX_ARGC strings, a ready endpoint or a lines'
                                 //   notification missing from the caps, windows passed to a
-                                //   packaged driver's declaration, or the rest as a spawn),
+                                //   packaged driver's declaration, more windows than
+                                //   KICKOS_MAX_THREAD_WINDOWS (the caller's, or a declaration's
+                                //   device windows), or the rest as a spawn),
                                 //   EAGAIN (the last incarnation ended and not yet dead, a
                                 //   declared line still retiring from its last holder, an IRQ
                                 //   binding the last incarnation released still retiring; or as

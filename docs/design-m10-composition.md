@@ -179,12 +179,15 @@ both list.
 | --- | --- | --- | --- |
 | `version` | integer | yes | schema version |
 | `board` | string | no | the board, which names the chip; absent, the board of the kernel build the composition is admitted against, so one file fits every board whose files define what it names, and a name the build's board lacks is refused as it is under a named board; a board's default composition names it |
-| `cluster` | string | on a multi-architecture part, unless `board` is absent | the cluster this image runs on |
+| `cluster` | string | on a multi-architecture part, unless `board` is absent | the cluster this image runs on; admission against a manifest refuses one whose `arch` is not the kernel build's (`manifest.target`), a partition build checking only its own node's |
 | `stdout` | path, or `kernel` | yes | where every task's standard output goes |
 | `ends` | `never`, or a task's name | yes | what ends the system |
 | `accepts` | list of names | no | platform-wide limitations the composition runs with knowingly, and the grant-level ones its `dynamic_devices` need |
 | `heap` | integer | unless `board` is absent | the image's libc heap, in bytes, which the link carries and no kernel figure sets; `heap: 0` carves none |
 | `init` | mapping | no | the init's own: `priority`, which the init lowers itself to at boot, one above the kernel build's lowest when absent |
+| `budgets` | mapping | no | a figure per budget kind of the kernel build (`KICKOS_BUDGET_*`), the budget of each task that states none of that kind in place of the build's default, raised to what the task holds; `cap_slots` is refused here, a task's capability slots being `caps` |
+| `caps` | mapping | no | the capability tables of each task that states none: `width`, the slots each thread's table takes where its spawn asks none, and `slots`, the task's `cap_slots` budget, the sum of the widths of its live threads |
+| `reserve` | mapping | no | a figure per budget kind, added to the pool that kind sizes beside every task's budget and the init's |
 | `shared` | list | no | shared regions: `name` (a `/shm` path), a nonzero `size` and `cache`, and `partition: true` for a partition region, which lives in the partition's user share and every node naming it maps |
 | `tasks` | list | yes | in declaration order; ready tasks start in that order |
 | `dynamic_devices` | list of device paths | no | device windows no task holds at boot, any of which a task holding `memory` may grant a task it spawns at run time |
@@ -229,7 +232,9 @@ device slots it reaches, and a use of a service whose driver declares rights wri
 the service, which it must name, both minted into its badge; `maps`, shared region paths each `ro`
 or `rw`;
 `watches`, task names; `authority`, the kernel authorities it holds; `accepts`, the grant-level
-limitations it runs with; `restart: { max: N }`; and `start`, `init` (the default: the init starts
+limitations it runs with; `budgets`, its own figure per budget kind, refused below what the
+composition shows it holding; `caps`, its own `width` and `slots`, the slots refused below its
+threads at that width; `restart: { max: N }`; and `start`, `init` (the default: the init starts
 it) or `on_request`: a creator holding `AUTH_TASKS` starts it with `kos_task_create`, and it holds
 only what that creator passes, so it takes no `uses`, `maps`, `devices`, `lines`, `watches` or
 `restart` and is never `ends`. The one `driver` it may run takes the console and holds no window and
@@ -248,7 +253,8 @@ carries it.
 `authority` lists names for the bits of the kernel's authority word: `memory`, `pinmux`,
 `pstate`, `irq`, `system`, `console`, `tasks`, the task-creation authority M10.1 adds,
 `bus_master`, which a spawn's window over a bus master takes beside `memory`, and `bootloader`,
-which a shutdown into the chip's bootloader takes beside `system`. It
+which a shutdown into the chip's bootloader takes beside `system`, and `realtime`, which
+`kos_realtime_set` takes. It
 is empty unless declared, since authority is never a default; the init passes it as the spawn's
 authority word, which can only narrow what the init itself holds, so admission refuses a task
 declaring more than the init has. The boot init holds every authority, so against it a name has
@@ -286,9 +292,6 @@ task serving the console. Its endpoint is used by that task alone. A
 listed driver has no `restart` and is never watched or `ends`: it lives and dies with its task,
 and the end of any of its threads that waits on one of its roles, by any cause, fails the task with
 `KOS_EXIT_FAULT`.
-On a chip whose file states `one_task: true`, every packaged driver is listed this way, and a
-driver declared as a task of its own is refused. So are `watches` and `shared` there, since each
-needs a second task.
 
 `stdout` names the endpoint served by a packaged driver that takes the console, or `kernel`. The
 board's console device is granted to that task alone, and to none while `stdout` is `kernel`.
@@ -724,6 +727,8 @@ init spends exactly:
   the thread pointer is SP masked; the init's own thread is root's slot, the one thread
   of the init's budget;
 - the endpoint it serves, or a driver's catalogue endpoints, held for its users and by the init;
+  a task started on request is passed its endpoint by its creator, whose budget pays for it,
+  and the init holds nothing for it;
 - a notification when it watches, or a driver's catalogue notifications;
 - an IRQ binding per line, which the init claims and passes on at the spawn; a task taking a
   line, a packaged driver included, is pinned to its declared `core`, where its lines are

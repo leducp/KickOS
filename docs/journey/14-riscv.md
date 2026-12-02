@@ -332,7 +332,8 @@ it reads the same as `stack_lo`.
 **Why, and the contract:** [Book: Privilege is three axes, not one bit](../book/privilege-is-three-axes-not-one-bit.md)
 
 ### Stop 8: ecall and the trampoline
-**Where:** `arch/riscv/rv32imac/switch.S`, `arch_syscall`, `trap_entry` (its `.Lecall` part),
+**Where:** `user/src/arch/rv32imac/syscall.S`, `arch_syscall`; `arch/riscv/rv32imac/switch.S`,
+`trap_entry` (its `.Lecall` part),
 `svc_trampoline`
 
 The user stub is two instructions, `ecall` then `ret`: the arguments are already in `a0`-`a4`,
