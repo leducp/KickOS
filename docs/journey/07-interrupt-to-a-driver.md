@@ -529,7 +529,7 @@ instruction that let the interrupt in. The low byte of `xPSR`, `0x1c`, is 28.
 
 **Why, and the contract:** [Book: A masked interrupt is latched, not lost](../book/a-masked-interrupt-is-latched-not-lost.md)
 ("The window nobody opened on purpose"), [Reference: Invariants](../reference/invariants.md),
-`isr-mask-then-wake-wait-rearm` and `line-masking-owned-by-handler`.
+`isr-mask-then-wake-wait-rearm`.
 
 ### Stop 9: the raise wakes the driver
 **Where:** `kernel/notify/notify.cc`, `notify_raise` and `raise_take`; `kernel/sched/sched.cc`,

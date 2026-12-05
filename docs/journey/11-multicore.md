@@ -365,7 +365,7 @@ $3 = {0x80000001, 0x1, 0x1, 0x1}
 No core runs anything yet. Core 0's bitmap has bit 31 (root, at the top priority) and bit 0 (its
 idle thread); each peer holds only its idle thread.
 
-**Why, and the contract:** [Reference: invariants, `instance-scoped-state-no-arch-crossing` and `ready-bitmap-tracks-lists`](../reference/invariants.md#scheduler--instance-state)
+**Why, and the contract:** [Reference: invariants, `instance-scoped-state-no-arch-crossing`](../reference/invariants.md#scheduler--instance-state), [Reference: architecture, "Scheduler internals"](../reference/architecture.md#scheduler-internals)
 
 ### Stop 7: every core enters its own scheduler
 **Where:** `kernel/sync/corestart.cc`, `kickos_kernel_core_start`; `kernel/sched/sched.cc`, `sched::start`; `kernel/init/kmain.cc`, `peer_start_await`
@@ -490,7 +490,7 @@ it. Two cores are in the lock code at the same instant: CPU#1 is drawing its own
 large number counts every acquisition of the lock since reset.
 
 **Why, and the contract:** [Book: The separate question of kernel exclusion](../book/one-lock-many-ready-queues.md#the-separate-question-of-kernel-exclusion),
-[Reference: invariants, `caller-held-scheduler-exclusion`](../reference/invariants.md#scheduler--instance-state),
+[Reference: architecture, "Scheduler internals"](../reference/architecture.md#scheduler-internals),
 [Reference: architecture, Scheduler ("Exclusion")](../reference/architecture.md#scheduler-the-core-constraint)
 
 ### Stop 9: a wake chooses a core and hands the thread over
@@ -553,7 +553,7 @@ idle core 1. Run `finish` (back into `place`) and `p t->state`: `kickos::ThreadS
 `hand_to` of the run (no `ignore`) is root spawning `main` the same way, from `sched::add`.
 
 **Why, and the contract:** [Book: A ready queue for each core](../book/one-lock-many-ready-queues.md#a-ready-queue-for-each-core),
-[Reference: invariants, `no-pull`, `handed-is-named-once`, `ready-never-waits-while-a-core-below-idles`](../reference/invariants.md#scheduler--instance-state)
+[Reference: invariants, `ready-never-waits-while-a-core-below-idles`](../reference/invariants.md#scheduler--instance-state), [Reference: architecture, "Scheduler internals"](../reference/architecture.md#scheduler-internals)
 
 ### Stop 10: publish, then ring the doorbell
 **Where:** `kernel/sync/klock.cc`, `klock_leave`, `span_end`, `klock_resched_ask`; `kernel/include/kickos/instance.h`, `sched_flush`; `kernel/sched/sched.cc`, `sched_flush_owed`; `arch/arm64/common/arch_arm64_gicv2.cc`, `kickos_armv8a_gic_doorbell_send`
@@ -602,7 +602,7 @@ Thread 1 hit Breakpoint 2, kickos_armv8a_gic_doorbell_send (cores=2) at .../arch
 `cores=2` is binary `10`: core 1 only. The raise comes from `klock_leave`, after the lock is
 released: a raise sent while still holding the lock would wake a core only to make it wait.
 
-**Why, and the contract:** [Reference: invariants, `ring-published-at-span-end`, `sched-ring-cannot-fill`](../reference/invariants.md#scheduler--instance-state),
+**Why, and the contract:** [Reference: invariants, `sched-ring-cannot-fill`](../reference/invariants.md#scheduler--instance-state), [Reference: architecture, "Scheduler internals"](../reference/architecture.md#scheduler-internals),
 [Reference: porting, "The cross-core doorbell"](../reference/porting.md)
 
 ### Stop 11: the far side takes the doorbell
@@ -695,7 +695,7 @@ has head 1 and core 1 has drained to 0: one entry waits. The rendezvous cells ag
 arriving: `"main"`, state HANDED.
 
 **Why, and the contract:** [Reference: porting, "The cross-core doorbell"](../reference/porting.md),
-[Reference: invariants, `ring-published-at-span-end`, `reseat-carries-no-value`](../reference/invariants.md#scheduler--instance-state),
+[Reference: architecture, "Scheduler internals"](../reference/architecture.md#scheduler-internals),
 [design-multicore.md N4 (the doorbell serves both models)](../design-multicore.md)
 
 ### Stop 12: TLB maintenance across cores

@@ -45,7 +45,7 @@ tolerate. Four concrete conflicts:
    must byte-match the frame that `arch_context_init` fabricates for a brand-new
    thread, or the first switch-in restores garbage. A C compiler guarantees neither
    *which* registers it touches nor *where* on the stack it puts them. (Contract:
-   [`switch-frame-matches-init`](../reference/invariants.md).)
+   [`switch-preserves-thread-state`](../reference/invariants.md).)
 
 2. **Swapping the stack pointer mid-flight.** The switch changes SP from the
    outgoing thread's stack to the incoming thread's. In C, locals, spilled
@@ -59,7 +59,7 @@ tolerate. Four concrete conflicts:
    (`CONTROL`/`PSP` on ARM, `mstatus` on RISC-V, `PS`/windowed registers on Xtensa).
    The privilege a thread resumes at is itself part of the saved context -- a thread
    preempted mid-syscall must resume privileged. (Contract:
-   [`npriv-banked-on-switch`](../reference/invariants.md).)
+   [`switch-preserves-thread-state`](../reference/invariants.md).)
 
 4. **The exception-return is one atomic, hand-chosen instruction.** Returning to a
    thread is not a `return`; it is a specific instruction (`bx lr` with an
@@ -124,7 +124,7 @@ twenty-eight registers out and twenty-eight back.
 
 Both designs are the *same* design -- a lowest-priority software-interrupt swap
 (Contract: [`deferred-switch-lowest-band`](../reference/invariants.md),
-[`arch-switch-may-defer`](../reference/invariants.md)). What differs is only who
+[the deferred switch](../reference/porting.md#interrupt-bands-and-the-deferred-switch)). What differs is only who
 moves the caller-saved half: dedicated hardware, or the handler in software. The
 result is about a threefold difference in the number of words the *software* moves
 per switch, on otherwise comparable cores. It is not that one ISA "does the switch in
@@ -158,7 +158,7 @@ dispatch latency).*
    and reserve the full-frame trap save for genuine preemption. It is a real trade,
    not a free win: it buys speed by giving up the one-frame-fits-both simplicity --
    one restore path, one fabricated first-resume frame -- that
-   [`switch-frame-matches-init`](../reference/invariants.md) rests on. Whether the
+   [`switch-preserves-thread-state`](../reference/invariants.md) rests on. Whether the
    speed is worth the second frame format is a per-fleet judgement, not a default.
 
 2. **Reprogram only what changed.** When the switch also reloads a

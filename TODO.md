@@ -1309,7 +1309,7 @@ archived `M4.7.9_teardown_latency_meas.md`.
 
 - [ ] **STILL OWED by the fix above, and it is silicon: narrowing the guard puts MORE traffic
       through the preemptible window between a fault redirect and its stub**, so the fault-record
-      race gets more likely, not less. `fault-record-is-printed-only-by-its-owner` is the invariant
+      race gets more likely, not less. `contained-fault-keeps-the-console` is the invariant
       that carries the weight now, and no host gate can discharge it. Wants an enforcing board with
       a fault arm under teardown pressure.
 

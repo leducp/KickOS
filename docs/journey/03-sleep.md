@@ -522,7 +522,7 @@ until the timer fired.
 
 **Why, and the contract:** [Book: the time base](../book/the-time-base-a-monotonic-clock-you-can-trust.md)
 ("Tickless vs the periodic tick"), [Reference: invariants](../reference/invariants.md)
-(`rearm-before-switch`, `timer-min-delta-guard`, `timer-arm-dedup-needs-disarm`,
+(`rr-quantum-is-wall-clock`, `timer-min-delta-guard`,
 `timer-delta-clamp-before-convert`)
 
 ### Stop 8: the switch happens when the lock opens
@@ -574,7 +574,7 @@ kernel stacks, on `ping`'s kernel stack.
 
 **Why, and the contract:** [Book: the blocking substrate](../book/the-blocking-substrate-one-wait-wake-primitive.md)
 ("The hazard: a post-block read can be stale"), [Book: context switching](../book/context-switching-and-the-silicon-contract.md),
-[Reference: invariants](../reference/invariants.md) (`arch-switch-may-defer`)
+[Reference: porting, "Interrupt bands and the deferred switch"](../reference/porting.md#interrupt-bands-and-the-deferred-switch)
 
 ### Stop 9: idle
 **Where:** `kernel/init/kmain.cc`, `idle_entry`; `arch/seam_defaults.cmake`, the `arch_idle_wait`
@@ -628,7 +628,7 @@ remembers that it goes back to user mode afterwards. The sleep queue head is `pi
 is armed for exactly its deadline.
 
 **Why, and the contract:** [Book: the time base](../book/the-time-base-a-monotonic-clock-you-can-trust.md)
-(the emulator clock), [Reference: invariants](../reference/invariants.md) (`exit-parks-for-deferred-switch`
+(the emulator clock), [Reference: invariants](../reference/invariants.md) (`thread-exit-completes`
 for the other place that waits in `arch_idle_wait`)
 
 ### Stop 10: the timer fires
@@ -688,8 +688,7 @@ gdb shows the exception entry as `<signal handler called>`; below it is the code
 interrupted, idle's loop. `xPSR` ends in 0xf, exception 15.
 
 **Why, and the contract:** [Book: interrupts and traps](../book/interrupts-and-traps.md),
-[Reference: invariants](../reference/invariants.md) (`timer-arm-dedup-needs-disarm`,
-`timer-disarm-clears-pend`, `rr-quantum-is-wall-clock`)
+[Reference: invariants](../reference/invariants.md) (`timer-disarm-clears-pend`, `rr-quantum-is-wall-clock`)
 
 ### Stop 11: the wake
 **Where:** `kernel/thread/park.cc`, `thread_abort_park`, `thread_abort_park_no_resched`;
@@ -801,7 +800,7 @@ the return to `arch_syscall`. The next line `ping` runs prints `ping 1`.
 **Why, and the contract:** [Book: the syscall path](../book/the-syscall-path-trap-dispatch-return.md)
 ("Blocking syscalls are ordinary context switches"), [Book: the blocking substrate](../book/the-blocking-substrate-one-wait-wake-primitive.md)
 ("The fix: confirm the resume, then read outside the lock"),
-[Reference: invariants](../reference/invariants.md) (`syscall-restores-resting-priv`)
+[Reference: invariants](../reference/invariants.md) (`switch-preserves-thread-state`)
 
 ## On the silicon twin
 
@@ -830,5 +829,5 @@ F411's own `SystemCoreClock`.
    instead of `sleep_park`, and confirm with `break kickos::sched::yield`.
 3. In Stop 7 the switch to idle did not re-arm the timer. Predict what would happen to `ping` if
    `ktime_rearm` re-armed SysTick on every switch and the system were busy switching between two
-   threads every 100 ms. The comment above `arch_timer_arm` and the invariant
-   `timer-arm-dedup-needs-disarm` give the answer.
+   threads every 100 ms. The comment above `arch_timer_arm` and porting.md
+   "Clock and timer" give the answer.

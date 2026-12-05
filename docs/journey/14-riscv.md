@@ -305,7 +305,7 @@ restored: `delete`, `break *kickos_arch_mpu_commit if $mcause == 0x80000003`, `c
 `MPIE` = 1: the thread will enter it in user mode.
 
 **Why, and the contract:** [Book: Porting a new ISA, the single-frame deferred switch](../book/porting-a-new-isa-riscv.md),
-[Reference: invariants, `switch-frame-matches-init` and `trap-return-atomic`](../reference/invariants.md)
+[Reference: invariants, `switch-preserves-thread-state` and `trap-return-atomic`](../reference/invariants.md)
 
 ### Stop 7: into user mode
 **Where:** `arch/riscv/rv32imac/switch.S`, `.Lrestore` (inside `trap_entry`); `user/src/root_entry.cc`,
@@ -465,7 +465,7 @@ Entry 1, 12 ones: 32 KiB at `0x8005_0000`, the application's data. Entry 2, 10 o
 entry of Stop 2 is gone.
 
 **Why, and the contract:** [Book: Protection follows the CPU](../book/protection-follows-the-cpu-not-the-schedulers-intent.md),
-[Reference: invariants, `mpu-apply-on-every-switch-in` and `mpu-commit-writes-what-changed`](../reference/invariants.md)
+[Reference: invariants, `mpu-apply-on-every-switch-in`](../reference/invariants.md)
 
 ### Stop 11: a PMP fault
 **Where:** `arch/riscv/rv32imac/switch.S`, `trap_entry` (its `.Lfault` part);

@@ -3,7 +3,7 @@
 # Copyright (c) 2026 Philippe Leduc
 #
 # A commit programs only the descriptors whose words changed, against a RECORD of what the
-# hardware holds (`mpu-commit-writes-what-changed` in docs/reference/invariants.md). That is
+# hardware holds (docs/reference/porting.md, "MPU commit"). That is
 # sound only while every write to an MPU descriptor goes through the commit that keeps the
 # record, or clears it. The failure mode this gate exists for: a NEW site programs or
 # suspends a descriptor (a chip bring-up, a power-management resume, a fault path), the
@@ -41,7 +41,7 @@
 #   - a write through a pointer or a helper of another name (`*p = rasr`), which no backend
 #     spells today and which would need this gate taught the indirection.
 #   - WHERE in a file the clear sits. Claim 2 says a clear exists, not that it covers every
-#     path; the shape of each backend's invalidation is the invariant's to state and the host
+#     path; the shape of each backend's invalidation is porting.md's to state and the host
 #     gate tests/unit/mpuskip's to witness on PMSAv7.
 
 set -u

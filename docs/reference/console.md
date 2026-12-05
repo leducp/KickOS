@@ -545,7 +545,7 @@ names the section above or below that carries its mechanism.
 11. **A clock retune touches the console only while the kernel owns it.** `cpu_clock_set` reads
     the state under the same `IrqLock` it retunes under, waits for the transmitter to go idle
     (the ring keeping its bytes), and reprimes the ring's drain after the baud is rewritten
-    (`console_tx_reprime`); the whole retune sequence is `clock-retune-coherence-tail` in
+    (`console_tx_reprime`); the whole retune sequence is `clock-change-keeps-time` in
     `invariants.md`.
 
 ## Capability handover

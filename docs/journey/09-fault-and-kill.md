@@ -422,7 +422,7 @@ The PSP now names the built frame, 32 bytes below the kernel block's top (`0x200
 PC is the exit. `CONTROL` has nPRIV clear; bit 2 (FPCA) is set because the redirect itself used
 the FP registers to clear them.
 
-**Why, and the contract:** [Reference: invariants, `fault-kill-path-never-enters-panic` and `fault-record-is-printed-only-by-its-owner`](../reference/invariants.md),
+**Why, and the contract:** [Reference: invariants, `contained-fault-keeps-the-console`](../reference/invariants.md),
 [Reference: porting, "Fault-isolation contract"](../reference/porting.md#fault-isolation-contract-a-faulting-thread-takes-its-task-and-nothing-beyond)
 ("The two seams", "The handler MUST NOT PRINT")
 
@@ -674,7 +674,7 @@ The task has no member left, and its marks go from started and `ENDED` (136) to 
 `DEAD` and `ENDED` (140).
 
 **Why, and the contract:** [Book: The blocking substrate](../book/the-blocking-substrate-one-wait-wake-primitive.md)
-(the park and the wake), [Reference: invariants, `task-scoped-death-and-a-cancel-that-reaches-every-park`](../reference/invariants.md)
+(the park and the wake), [Reference: invariants, `a-cancel-reaches-every-park`](../reference/invariants.md)
 
 ### Stop 9: whoever watches is told
 **Where:** `kernel/notify/watch.cc`, `watch_call`, `watch_task`; `kernel/task/task.cc`,

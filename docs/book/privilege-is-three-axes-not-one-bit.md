@@ -18,7 +18,7 @@ Copyright (c) 2026 Philippe Leduc
 > [`../reference/architecture.md`](../reference/architecture.md) ("User/kernel
 > separation", "Memory domains", "Object model, capabilities & IPC"),
 > [`../reference/invariants.md`](../reference/invariants.md) (the
-> `privilege-escalation-gated` / `syscall-restores-resting-priv` family), and
+> `root-unprivileged-idle-alone-privileged` / `switch-preserves-thread-state` family), and
 > `kernel/include/kickos/cap.h`.
 
 ## The problem: one word, three powers
@@ -88,7 +88,7 @@ runs kernel code at the privileged level for the duration of the trap -- so its
 saved mode while it is blocked mid-syscall is *privileged*, and it must resume that
 way or the continuation faults. What it returns to when the syscall finishes is its
 **resting** mode, held separately and restored by the trap epilogue (invariant
-`syscall-restores-resting-priv`). Every thread therefore has a resting mode it owns
+`switch-preserves-thread-state`). Every thread therefore has a resting mode it owns
 and a transient mode the trap path lends it; Chapter 3.9,
 *[The syscall path](the-syscall-path-trap-dispatch-return.md)*, is where that lending
 happens. The host sim makes the distinction unusually visible: it has no CPU mode at
@@ -219,7 +219,7 @@ including creating more of them -- so narrowing such a capability is meaningless
 delegating it is unbounded escalation with extra steps. There is nothing to gain from
 making it nameable, and a great deal to lose. So the spawn cannot express it at all:
 `kos_thread_params` carries no privilege, and the kernel makes `idle` privileged and
-nothing else (invariant `privilege-escalation-gated`).
+nothing else (invariant `root-unprivileged-idle-alone-privileged`).
 
 ## What a privileged thread IS: a kthread
 
