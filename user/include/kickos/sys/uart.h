@@ -137,7 +137,8 @@ KOS_STATIC_ASSERT(sizeof(struct kos_uart_stats) == 36,
 // KOS_EP_MSG_MAX bytes, request and reply alike: the caller seats `carried` payload bytes at
 // buf + sizeof(struct kos_uart_req) first, and the reply payload is left at
 // buf + sizeof(struct kos_uart_rsp). `len` is sent as given, whatever `carried` is.
-// Returns the reply's status when negative, else its len.
+// Returns the reply's status when negative, -KOS_EIO for a reply shorter than its header, else
+// its len, which for READ and STATS counts no more than the payload the reply carries.
 static inline int kos_uart_call_in_place(kos_cap_t ep, uint8_t* buf, uint8_t op, uint8_t flags,
                                          uint16_t len, size_t carried)
 {
@@ -161,7 +162,7 @@ static inline int kos_uart_call_in_place(kos_cap_t ep, uint8_t* buf, uint8_t op,
     }
     if ((size_t)rc < sizeof(struct kos_uart_rsp))
     {
-        return -KOS_EINVAL;
+        return -KOS_EIO;
     }
     struct kos_uart_rsp rsp;
     uint8_t* dp = (uint8_t*)&rsp;
@@ -173,12 +174,18 @@ static inline int kos_uart_call_in_place(kos_cap_t ep, uint8_t* buf, uint8_t op,
     {
         return rsp.status;
     }
-    return (int)rsp.len;
+    size_t n = rsp.len;
+    size_t const carried_back = (size_t)rc - sizeof(struct kos_uart_rsp);
+    if ((op == KOS_UART_READ or op == KOS_UART_STATS) and n > carried_back)
+    {
+        n = carried_back;
+    }
+    return (int)n;
 }
 
 // The same call on a stack buffer: `payload` (len bytes, or none) is copied in, and up to
-// `out_max` bytes of the reply payload are copied to `out`. A payload over the message limit
-// answers -KOS_EINVAL before any call.
+// `out_max` bytes of the reply payload are copied to `out`, the count then returned being the
+// count copied. A payload over the message limit answers -KOS_EINVAL before any call.
 static inline int kos_uart_call(kos_cap_t ep, uint8_t op, uint8_t flags, uint16_t len,
                                 uint8_t const* payload, uint8_t* out, uint16_t out_max)
 {
@@ -212,6 +219,7 @@ static inline int kos_uart_call(kos_cap_t ep, uint8_t op, uint8_t flags, uint16_
         {
             out[i] = buf[sizeof(struct kos_uart_rsp) + i];
         }
+        return (int)m;
     }
     return n;
 }

@@ -17,6 +17,7 @@
 #include <stdint.h>
 #include <sys/stat.h>
 #include <sys/time.h>
+#include <sys/types.h>
 #include <time.h>
 
 // newlib states the POSIX clocks only where the toolchain configures them.
@@ -204,7 +205,7 @@ int _isatty(int fd)
     }
     return 1;
 }
-int _lseek(int fd, int, int)
+off_t _lseek(int fd, off_t, int)
 {
     if (not kickos::console_fd_open(fd))
     {
@@ -398,7 +399,7 @@ int read(int, char*, int) __attribute__((alias("_read")));
 int open(char const*, int, ...) __attribute__((alias("_open")));
 int close(int) __attribute__((alias("_close")));
 int isatty(int) __attribute__((alias("_isatty")));
-int lseek(int, int, int) __attribute__((alias("_lseek")));
+off_t lseek(int, off_t, int) __attribute__((alias("_lseek")));
 int fstat(int, struct stat*) __attribute__((alias("_fstat")));
 int getpid(void) __attribute__((alias("_getpid")));
 int kill(int, int) __attribute__((alias("_kill")));

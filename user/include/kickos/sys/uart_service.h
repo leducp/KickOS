@@ -224,12 +224,12 @@ void irq_loop(Uart& dev, Shared* sh)
     driver::trap();
 }
 
-// Per-byte cap on the first-light poll: a channel that never reports room costs a delay,
-// not the IRQ thread.
+// Cap on the first-light poll of one byte: a channel that never reports room costs one such
+// delay, not the IRQ thread.
 constexpr uint32_t KOS_UART_TX_SPIN_MAX = 1000000u;
 
 // Direct-to-device diagnostic, not stdio and not the ring, and legal only before the
-// first wait on the line's notification.
+// first wait on the line's notification. Ends at the first byte whose poll expires.
 void win_puts(struct kos_uart* dev, char const* s);
 
 // `prime` is NOT derivable from the trigger mode. Priming a source whose only raise is a

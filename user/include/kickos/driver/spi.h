@@ -102,7 +102,8 @@ extern "C"
     // -KOS_EINVAL, the rate its controller holds being another device's.
     //
     // A well-formed request this controller cannot express is -KOS_ENOTSUP rather than
-    // something quietly ignored, so cs_policy and mode are worth setting deliberately.
+    // something quietly ignored, so cs_policy and mode are worth setting deliberately. The
+    // proxy answers -KOS_EIO for a reply its service malformed, one carrying no rate included.
     //
     // THE HANDLE IS NOT REVALIDATED ON EVERY TRANSFER: it holds a pointer to its bus and the
     // folded controller words, so it must not outlive the bus and must not be copied to
@@ -159,8 +160,8 @@ extern "C"
     // Clock one transaction to `d`: apply its profile, assert its chip select, clock `len`
     // bytes full duplex across `nseg` segments, release the chip select. Returns `len`, or a
     // negative kos_errno. An engine that finds its controller no longer moving bytes answers
-    // -KOS_EIO, with the controller stopped and the chip select released; `buf` is then
-    // unspecified.
+    // -KOS_EIO, with the controller stopped and the chip select released, and the proxy
+    // answers -KOS_EIO for a reply its service malformed; `buf` is then unspecified.
     //
     // `buf` IS IN PLACE AND FULL DUPLEX: it holds the bytes to send on entry and the bytes
     // received on return, one byte per frame. A caller that wants its outgoing bytes back
@@ -190,12 +191,12 @@ extern "C"
     // this bus are dead once it returns and must not be transferred through.
     int32_t kos_spi_bus_close(struct kos_spi_bus* b);
 
-    // BLOCKING, WITH NO DEADLINE ANY ARGUMENT HERE CAN EXPRESS. A caller parked in kos_call
-    // has no timeout, so a proxy transfer against a service that stopped replying blocks that
-    // thread forever. What saves it is the endpoint dead for good, no receiver left and no
-    // holder able to seat one: the parked caller wakes with -KOS_ECONNREFUSED. An image that
-    // keeps a receive-bearing or handout-bearing cap alive outside the service thread defeats
-    // that.
+    // BLOCKING, WITH NO DEADLINE ANY ARGUMENT HERE CAN EXPRESS. kos_call takes one, but these
+    // calls name none, so the proxy calls with KOS_NEVER and a transfer against a service that
+    // stopped replying blocks that thread forever. What saves it is the endpoint dead for good,
+    // no receiver left and no holder able to seat one: the parked caller wakes with
+    // -KOS_ECONNREFUSED. An image that keeps a receive-bearing or handout-bearing cap alive
+    // outside the service thread defeats that.
 
 #ifdef __cplusplus
 }

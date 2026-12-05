@@ -39,6 +39,12 @@ kickos_add_unit_test(NAME drv_spi_serve
   INCLUDES "${PROJECT_SOURCE_DIR}/user/include" "${PROJECT_SOURCE_DIR}/system/include"
            "${PROJECT_BINARY_DIR}/generated/include")
 
+# The SPI proxy client over a forged service reply. HOST-ONLY: spi_client.cc defines kos_call.
+kickos_add_unit_test(NAME drv_spi_proxy
+  SOURCES spi_client.cc "${PROJECT_SOURCE_DIR}/user/lib/spi_proxy/spi_proxy.cc"
+  INCLUDES "${PROJECT_SOURCE_DIR}/user/include" "${PROJECT_SOURCE_DIR}/system/include"
+           "${PROJECT_BINARY_DIR}/generated/include")
+
 # KOS_UART_DRAIN on a buffered UART console answers the drain's result, and the IRQ loop counts
 # the wakes that found nothing: the service and IRQ loops of uart_service.h on two host threads
 # over a fake device. HOST-ONLY: uart_flush.cc defines public kos_* names.
@@ -47,6 +53,13 @@ kickos_add_unit_test(NAME drv_uart_flush
           "${PROJECT_SOURCE_DIR}/user/src/uart_service.cc"
           "${PROJECT_SOURCE_DIR}/user/src/uart_service_dev.cc"
           "${PROJECT_SOURCE_DIR}/user/src/console_ring.cc"
+  INCLUDES "${PROJECT_SOURCE_DIR}/user/include" "${PROJECT_SOURCE_DIR}/system/include"
+           "${PROJECT_BINARY_DIR}/generated/include")
+
+# The UART announce's polled write over a fake transmitter. HOST-ONLY: uart_announce.cc defines
+# public kos_* names.
+kickos_add_unit_test(NAME drv_uart_announce
+  SOURCES uart_announce.cc "${PROJECT_SOURCE_DIR}/user/src/uart_service_dev.cc"
   INCLUDES "${PROJECT_SOURCE_DIR}/user/include" "${PROJECT_SOURCE_DIR}/system/include"
            "${PROJECT_BINARY_DIR}/generated/include")
 
