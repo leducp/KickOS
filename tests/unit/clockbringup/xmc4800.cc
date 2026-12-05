@@ -96,4 +96,17 @@ namespace
             EXPECT_TRUE(kickos::xmc::reg::usic::baud_115200_for(hw.fperiph_hz, &b)) << c.what;
         }
     }
+
+    // The settle is 50 us at the clock each step lands on, a spin being 3 cycles at least.
+    TEST(ClockBringupXmc4800, each_k2div_step_settles_for_50_us_at_its_own_clock)
+    {
+        for (uint32_t k2div = 2u; k2div <= 12u; k2div++)
+        {
+            uint64_t const fcpu = 288000000u / k2div;
+            uint64_t const floor_ns = uint64_t{ct::settle_spins(static_cast<uint32_t>(fcpu))} * 3u
+                                      * 1000000000u / fcpu;
+            EXPECT_GE(floor_ns, 50000u) << "K2DIV " << k2div;
+            EXPECT_LE(floor_ns, 51000u) << "K2DIV " << k2div;
+        }
+    }
 }

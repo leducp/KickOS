@@ -16,6 +16,7 @@
 #include "regs/scu.h"
 #include "regs/usic.h"
 #include "clock_bringup.h"
+#include "pinmux.h"
 #include "usic.h"
 
 #include <kickos/arch/arch.h>
@@ -426,7 +427,7 @@ void arch_diag_led_set(int on)
 // 0x12 = push-pull alt-func-2, the console TX).
 int arch_pinmux_set(uint32_t port, uint32_t pin, uint32_t func)
 {
-    if (port > 15u or pin > 15u or func > rp::PC_FIELD_MASK)
+    if (not kickos::xmc::pinmux::port_present(port) or pin > 15u or func > rp::PC_FIELD_MASK)
     {
         return -KOS_EINVAL;
     }

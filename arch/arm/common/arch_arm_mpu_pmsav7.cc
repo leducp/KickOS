@@ -211,6 +211,12 @@ extern "C" void kickos_arm_mpu_fixed_init(void)
         reg32(MPU_RBAR) = fixed[i].base & ~0x1Fu;
         reg32(MPU_RASR) = fixed[i].rasr;
     }
+    // RASR resets UNKNOWN, and the enable below makes every slot live (ARMv7-M ARM B3.5).
+    for (size_t i = k; i < hw_regions; i++)
+    {
+        reg32(MPU_RNR) = static_cast<uint32_t>(i);
+        reg32(MPU_RASR) = 0;
+    }
     g_fixed_count = k;
     barrier_dsb();
     reg32(MPU_CTRL) = MPU_CTRL_ENABLE | MPU_CTRL_HFNMIENA | MPU_CTRL_PRIVDEFENA;
