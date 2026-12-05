@@ -1205,7 +1205,7 @@ hardware fact and not a policy one.** A spawned thread's body is app text, and t
 level-2 slot of a per-space table whose every leaf carries `PTE_U`
 (`arch/riscv/rv64imac/aspace_rv64imac.cc`); the RISC-V Privileged ISA forbids S-mode FETCHING from a
 `U=1` page irrespective of `sstatus.SUM`. Such a thread therefore faults on its first instruction.
-`privilege-escalation-gated` closes it a second time, the privileged population being unable to grow
+`root-unprivileged-idle-alone-privileged` closes it a second time, the privileged population being unable to grow
 after boot. The general case, a backend where a privileged thread CAN execute app-half code, is
 covered by no switch writing libc state (formerly a per-switch `aspace_seated_for` test). Recorded at
 `root-unprivileged-idle-alone-privileged` and witnessed by tests/unit/reentseat.

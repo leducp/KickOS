@@ -604,7 +604,7 @@ thread slot 0. `kernel_sp` is the top of root's own kernel stack, where its sysc
 ([02](02-first-syscall.md)).
 
 **Why, and the contract:** [Book: context switching and the silicon contract](../book/context-switching-and-the-silicon-contract.md),
-[Reference: `switch-frame-matches-init`](../reference/invariants.md#context-switch--fp-saverestore),
+[Reference: `switch-preserves-thread-state`](../reference/invariants.md#context-switch--fp-saverestore),
 [Reference: `root-unprivileged-idle-alone-privileged`](../reference/invariants.md#syscall-privilege--the-userkernel-boundary)
 
 ### Stop 9: root's memory regions are composed once, at creation
@@ -798,7 +798,7 @@ has run. `MPU_CTRL` (`0xE000ED94`) is 0: the MPU is still off. After the eleven 
 `PENDSVSET` (bit 28) and, in its low bits, the pending exception number `0xe` = 14, PendSV.
 
 **Why, and the contract:** [Reference: context switch (PendSV) and first-thread start](../reference/porting.md#context-switch-pendsv--first-thread-start),
-[Reference: `arch-switch-may-defer`](../reference/invariants.md#deferred-switch--blocking-model)
+[Reference: porting, "Interrupt bands and the deferred switch"](../reference/porting.md#interrupt-bands-and-the-deferred-switch)
 
 ### Stop 13: the first PendSV switches to root and turns the MPU on
 

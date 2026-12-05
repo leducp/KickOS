@@ -98,27 +98,28 @@ leaves on, which is what lets a single epilogue serve all three.
 
 Against `docs/reference/invariants.md`:
 
-- **`switch-frame-matches-init`** binds directly. Two shapes force the xtensa wording: init
+- **`switch-preserves-thread-state`** binds directly, through its port contract that the init frame
+  matches what the first switch-in restores (`reference/porting.md`, "Context switch and thread
+  state, per arch"). Two shapes force the xtensa wording: init
   always fabricates the PREEMPTIVE shape (a fresh thread enters through `mret`) and the
   context carries a `resume_kind` discriminator pinned by `static_assert` and hard-coded in
   the asm. `arch_ctx_redirect` must then overwrite `resume_kind` or the switcher takes the
   cooperative tail onto a trap frame -- a landmine this tree has already stepped on once and
   documented at `arch/xtensa/lx6/arch_xtensa.cc` 439.
-- **`arch-switch-may-defer`** is the expensive one, because the change is semantic and not
+- **the deferred switch** (`reference/porting.md`, "Interrupt bands and the deferred switch") is the expensive one, because the change is semantic and not
   layout. rv32 moves from "always deferred, in ISR and thread context alike" to immediate in
-  thread context, which crosses it into the class two other invariants describe as a live
-  hazard: **`wake-from-a-thread-that-will-not-run-again-must-not-switch`** ("ARM, RISC-V and
-  RX pend the switch ... and survive by luck, while the sim and Xtensa/LX6 take it
-  immediately") and **`cap-teardown-sweep-is-preemptible-and-must-resume`** ("on a backend
-  whose `arch_switch` is immediate ... it lands MID-chunk with the slot being closed still
-  live"). Both are argued safe by construction on the immediate backends and both are covered
-  by `tests/unit/schedwake/wake_dying.cc`, so this is survivable -- but it is precisely the
+  thread context, which crosses it into the ordering hazard two other invariants guard:
+  **`thread-exit-completes`**, whose waiter scan a switch taken from a wake would abandon, which
+  the deferring backends survive only because they pend the switch while the sim and Xtensa/LX6
+  take it at once, and **`cap-teardown-sweep-is-preemptible-and-must-resume`**, whose sweep an
+  immediate switch preempts mid-chunk with the slot being closed still live. Both are argued
+  safe by construction on the immediate backends and both are covered by `tests/unit/schedwake/wake_dying.cc`, so this is survivable -- but it is precisely the
   silent, port-dependent ordering class, bought for single-digit percent.
 - **`deferred-switch-lowest-band`** does NOT constrain the design: the cooperative path takes
   no exception, and the band keeps governing the surviving ISR-context msip path unchanged.
-- The **`fp-*`** family does not bind today, rv32imac here being soft-float, and that is the
-  debt rather than the relief: `fp-xtensa-caller-saved` is exactly the invariant a split
-  creates ("the cooperative path relies on the compiler spilling caller-saved FP regs"), and
+- The FP rules do not bind today, rv32imac here being soft-float, and that is the debt rather
+  than the relief: `switch-preserves-thread-state` is exactly the invariant a split creates (its
+  LX6 exception: a cooperative switch leaves the caller-saved FP registers to the compiler), and
   the first rv32 target with F or D would owe a new one of that shape before it could run.
 
 Two further costs outside the invariants file:
@@ -195,5 +196,4 @@ Numbers, not arguments. Any one of:
 
 The concept teaching stays at `docs/book/context-switching-and-the-silicon-contract.md` ("The
 cost of a switch, and where an ISA pays it"). The exact contracts live in
-`reference/invariants.md` (`switch-frame-matches-init`, `deferred-switch-lowest-band`,
-`arch-switch-may-defer`, the `fp-*` family) and `reference/porting.md` (the rv32imac section).
+`reference/invariants.md` (`switch-preserves-thread-state`, `deferred-switch-lowest-band`) and `reference/porting.md` (the rv32imac section).

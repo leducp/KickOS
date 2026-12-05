@@ -197,7 +197,7 @@ PMSAv7/v6-M (XMC4800, F411, i.MX RT1062, RP2040; the shared fallback TU
 `arch/arm/common/kickos_arch_mpu_commit_default.cc` over the descriptor writer in
 `arch/arm/common/arch_arm_mpu_pmsav7.cc`), RP2350 PMSAv8, C6/virt RISC-V PMP, RX72M MPU.
 Every backend but the PMP writes only the descriptors whose words changed, against a record
-of what the hardware holds (`reference/invariants.md`, `mpu-commit-writes-what-changed`).
+of what the hardware holds (`porting.md`, "MPU commit").
 (See `design-mpu-commit-deferred.md`.) The set of enforcement-capable chips is not a list to
 maintain by hand: the chips select `HAS_MPU` in `arch/Kconfig`, which is what makes the
 enforcing posture selectable at all, and a chip states its region unit in its chip file. The two

@@ -122,7 +122,7 @@ HardFault. It leaves the MPU itself disabled: the first context switch's commit 
 still 0; `SHCSR` has `MEMFAULTENA` (bit 16) set.
 
 **Why, and the contract:** [Reference: porting, the lone-TU rule and seam fallbacks](../reference/porting.md),
-[Reference: invariants, `mpu-commit-writes-what-changed`](../reference/invariants.md)
+[Reference: invariants, `mpu-apply-on-every-switch-in`](../reference/invariants.md)
 
 ### Stop 3: the switch and the trap do not move
 **Where:** `arch/arm/armv7m/switch.S`, `PendSV_Handler`, `SVC_Handler`, `svc_trampoline`;

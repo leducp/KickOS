@@ -242,7 +242,7 @@ A fresh thread: eight zeros for `r4`-`r11`, then `r0`-`r3` and `r12`, then `lr` 
 `kickos_user_thread_return`, `pc` = `ping`, `xPSR`. `psp` already points 32 bytes up, at the
 hardware frame the exception return will pop.
 
-**Why, and the contract:** [Reference: invariants, `switch-frame-matches-init`](../reference/invariants.md),
+**Why, and the contract:** [Reference: invariants, `switch-preserves-thread-state`](../reference/invariants.md),
 [Book: Whoever stacks the trap frame owns the bounds check](../book/whoever-stacks-the-trap-frame-owns-the-bounds-check.md)
 (its armv6m section says what rebuilding `EXC_RETURN` from a literal does and does not protect)
 
@@ -389,7 +389,7 @@ The core kept `nPRIV` at 0: `control` is `0x2`, only the stack-select bit set.
 
 **Why, and the contract:** [Book: Privilege is three axes, not one bit](../book/privilege-is-three-axes-not-one-bit.md),
 [Reference: porting, probing the ring](../reference/porting.md),
-[Reference: invariants, `npriv-banked-on-switch`](../reference/invariants.md)
+[Reference: invariants, `switch-preserves-thread-state`](../reference/invariants.md)
 
 ### Stop 9: the timer is shared, the clock is not
 **Where:** `arch/arm/common/arch_arm_common.cc`, `arch_timer_arm`, `SysTick_Handler`;
@@ -449,7 +449,7 @@ The whole commit is one return.
 <!-- unverified: the RP2040 PMSAv6 commit; QEMU has no RP2040 model, so only the micro:bit's empty commit runs here -->
 
 **Why, and the contract:** [Book: Protection follows the CPU](../book/protection-follows-the-cpu-not-the-schedulers-intent.md),
-[Reference: invariants, `mpu-apply-on-every-switch-in` and `mpu-commit-writes-what-changed`](../reference/invariants.md)
+[Reference: invariants, `mpu-apply-on-every-switch-in`](../reference/invariants.md)
 
 ### Stop 11: every fault is a HardFault
 **Where:** `arch/arm/armv6m/arch_armv6m.cc`, `HardFault_Handler`, `kickos_armv6m_fault_report`;

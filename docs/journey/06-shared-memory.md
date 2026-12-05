@@ -570,7 +570,7 @@ says the thread will run unprivileged.
 
 **Why, and the contract:** [Book: Protection follows the CPU](../book/protection-follows-the-cpu-not-the-schedulers-intent.md)
 ("The fix: commit protection in the switch epilogue"), [Reference: Invariants](../reference/invariants.md),
-`mpu-commit-writes-what-changed` and `pmsa-reprogram-keeps-the-fixed-rows`.
+`mpu-apply-on-every-switch-in` and `pmsa-reprogram-keeps-the-fixed-rows`.
 
 ### Stop 10: granting a block to yourself
 **Where:** `kernel/syscall/syscall.cc`, `syscall_body` (the `KOS_SYS_MEM_SELF_GRANT` case);

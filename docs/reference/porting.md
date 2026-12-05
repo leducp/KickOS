@@ -2598,7 +2598,7 @@ pins them is `user/apps/common/ringpriv`.
   (`arch/arm/armv7m/switch.S`), so a single `print` between the `msr` and the read-back
   ERASES a real promotion and turns the gate GREEN on a broken system. Measured while
   building the prober: `0x2` before, `0x3` after a landed write, and back to `0x2` after
-  one print. Capture first, print after -- this is the `npriv-banked-on-switch` invariant
+  one print. Capture first, print after -- this is the `switch-preserves-thread-state` invariant
   (`invariants.md`) seen from the userspace side.
 - **Unprivileged PPB access is a DIFFERENT mechanism, and it is MPU-independent.** B3.1.1
   makes the PPB (`0xE0000000`-`0xE0100000`, which contains the System Control Space)

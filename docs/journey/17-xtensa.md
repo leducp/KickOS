@@ -298,7 +298,7 @@ padding word the assembler places before it). Live: `break _thread_trampoline`
 and read `$a2` and `$a3` after `entry`: the entry function and its argument.
 <!-- unverified (the live half): no ESP32 emulator -->
 
-**Why, and the contract:** [Reference: invariants, `switch-frame-matches-init`](../reference/invariants.md)
+**Why, and the contract:** [Reference: invariants, `switch-preserves-thread-state`](../reference/invariants.md)
 
 ### Stop 8: the "syscall" is a function call
 **Where:** `arch/xtensa/lx6/arch_xtensa.cc`, `arch_syscall`, `arch_syscall64`;
@@ -399,7 +399,7 @@ before and after the spill; after it, exactly one bit should be set.
 <!-- unverified (the live half): no ESP32 emulator -->
 
 **Why, and the contract:** [Book: context switching](../book/context-switching-and-the-silicon-contract.md),
-[Reference: invariants, `arch-switch-may-defer`, `deferred-switch-lowest-band`, `fp-xtensa-caller-saved`](../reference/invariants.md)
+[Reference: invariants, `deferred-switch-lowest-band`, `switch-preserves-thread-state`](../reference/invariants.md)
 
 ### Stop 10: protection, or its absence
 **Where:** `platform/esp32/chip.yaml`, `protection`; `arch/xtensa/lx6/arch_xtensa.cc`,
