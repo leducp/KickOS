@@ -1000,12 +1000,11 @@ caller holds a live region whose `attr` carries `ARCH_MPU_DEV` and whose `base` 
 the requested base exactly -- containment does not count, so a window covering the
 block is not a licence to enable a different one
 (`kernel/syscall/syscall_mem.cc` (`caller_holds_mmio_block`), dispatch at
-`kernel/syscall/syscall.cc` (the `KOS_SYS_PERIPH_ENABLE` arm)). No
-capability bit grants this; **holding the window IS the credential**, which is why an
+`kernel/syscall/syscall.cc` (the `KOS_SYS_PERIPH_ENABLE` and `KOS_SYS_PERIPH_DISABLE` arms)).
+No capability bit grants this; **holding the window IS the credential**, which is why an
 unprivileged driver can enable its own block while root cannot enable one it does not
-hold. A **privileged** caller short-circuits the check and is always allowed, but the
-only privileged thread in a running image is `idle`, which calls no syscalls -- so every
-caller that can reach this seam, root included, goes through the possession check.
+hold. There is no privileged exception: enable and disable both run the possession check, which
+also refuses a call with no current thread.
 
 **The containment rule decides whether a base gets an entry at all.** A base is tabled
 only where the bus gate's granularity is *contained by* the block the window covers.
@@ -1564,10 +1563,9 @@ after these bullets.** The worst case each backend runs with interrupts masked:
   mapping has. The locked pass maintains nothing: it maps only frames this call synced and no
   other call has mapped since, and otherwise sends the call back to sync again. The calls that
   sync are a self-grant, a frame capability's map, a spawn's memory windows and its task data,
-  and an explicit task's data. The window opens only for an unprivileged caller, whose trap is
-  known to have interrupted code running with interrupts unmasked; a privileged caller's syscall
-  runs at its own interrupt state throughout. A caller told to stop is stopped between two rounds
-  (a cancel) or at a window (a slay), privileged or not.
+  and an explicit task's data. The window opens for every caller, a privileged one included. A
+  caller told to stop is stopped between two rounds (a cancel) or at a window (a slay),
+  privileged or not.
 - A copy into or out of a non-cacheable block makes up to three sweeps of what it copies
   (`chunk_copy`: the source before the copy, the destination before and after it), and a message
   is at most `KOS_EP_MSG_MAX` (256) bytes: at most 5 lines a sweep at 64-byte lines, 15
@@ -1591,9 +1589,7 @@ staged by a thread that leaves inside its call, which its exit gives back whole 
 linear in the threads parked on the endpoint's send queue; a receive that cannot take a call (no
 info word, or the receiver at its reply-capability bound), which refuses every caller queued
 ahead of the plain send it takes in two passes over that queue, linear in the threads parked
-there; and a privileged caller's work outside the lock, which opens no window
-between granules: its sync, clear, copy and release run at the caller's own interrupt state,
-one span the size of what it stages wherever that state is masked. A region chip's clear of a
+there. A region chip's clear of a
 new arena block (`ram_block_clear`) is no masked span: it runs outside the kernel lock in the
 system call's trampoline, with interrupts open.
 
@@ -1864,9 +1860,10 @@ CLOCKED, and any chip's actual mask column.
 
 **The gate is a STRICTER possession predicate** than `arch_periph_enable`'s.
 `caller_holds_mmio_reg(base, offset)` (`kernel/syscall/syscall_mem.cc`) first matches a
-live `ARCH_MPU_DEV | ARCH_MPU_R | ARCH_MPU_W` region whose base equals `base` EXACTLY,
-then requires that region to **CONTAIN** `[base + offset, +4)`. No authority bit;
-privileged callers short-circuit. The containment half is not a refinement, it is what
+live region carrying `ARCH_MPU_DEV` whose base equals `base` EXACTLY, the lookup
+`caller_holds_mmio_block` makes, then requires that region to **CONTAIN** `[base + offset, +4)`
+(the offset and four bytes within its size). No authority bit and no
+privileged exception. The containment half is not a refinement, it is what
 makes the possession check bound anything: matching the base alone lets a 32-byte window
 at a block's start reach every register the chip table names anywhere in that block
 (MEASURED before the fix -- a holder of 32 bytes at `0x40000000` passed the gate at
@@ -2019,6 +2016,184 @@ unprivileged store, and an ungranted SCU poke faulted (`CFSR=0x82`,
 `MMFAR=0x50004648`). Both refusals were taken on hardware too: off-allowlist `-22`
 (`-KOS_EINVAL`) and unheld window `-1` (`-KOS_EPERM`). So the seam is not a no-op and not
 a widening of the window.
+
+---
+
+## Port contracts behind the invariants
+
+`invariants.md` states what a port guarantees; this section states the mechanism each
+backend uses to keep it, where no other section of this guide already does.
+
+### What is N/A per arch
+
+On rv32imac the FP rules are N/A: soft-float, no FP register file. On rv64imac the FP rules
+are N/A too (`-march=rv64imac...`, `-mabi=lp64`), the TLS rules are N/A because
+`ARCH_RV64IMAC` selects no `ARCH_HAS_TLS` (`arch/Kconfig`), and the deferred-switch band rules
+are N/A because the port books a switch requested from ISR context onto the interrupt leg's
+own exit, `arch_switch` from thread context completing synchronously.
+
+### Context switch and thread state, per arch
+
+- The frame `arch_context_init` fabricates is byte-identical to the one its first switch-in
+  restores (on LX6 the level-1 interrupt frame, not the cooperative switch frame), and the `arch_context` offsets the asm hard-codes are pinned by `static_assert`
+  beside the arch's context, never restated as numbers elsewhere.
+- armv7m and armv6m bank `CONTROL.nPRIV` per switch in `ctx.npriv` for a context saved on its
+  own kernel block; at `KICKOS_KERNEL_STACKS` 1 a context saved anywhere else is saved at its
+  resting privilege (`ctx.resting_npriv`), at 0 every save banks the live nPRIV.
+  `arch_context_init` seeds both from the thread's resting privilege, and `svc_trampoline`
+  restores `ctx.resting_npriv` on return, never a hard-coded nPRIV=1. rx banks `PSW.PM` the
+  same way.
+- armv7m with an FPU saves the extended FP frame on `EXC_RETURN` bit 4: PendSV pushes
+  `{s16-s31}` before `{r4-r11}` and pops them after, so a thread with no live FP context
+  carries no FP frame.
+- rxv3 saves R1-R15, FPSW, both accumulators and, under `-mdfpu`, the DPFPU file;
+  `arch_context_init` seeds the DPFPU reset posture (DPSW=0x100, DECNT=1). Without `-mdfpu`
+  (`__RX_DFPU_INSNS__` undefined) the frame has no DPFPU slots, and `arch_context_init` and the
+  switcher agree on that shorter layout.
+- LX6 enables CP0 for every thread (`CPENABLE` is global), so the cooperative switch banks only
+  FCR and FSR and relies on the compiler spilling the caller-saved f-registers; the level-1
+  interrupt frame saves f0-f15, FCR, FSR, BR and the MAC16 ACCLO, ACCHI and M0-M3, and every
+  `retw` tail onto the switch frame reloads FCR and FSR.
+- No return into a thread takes privilege state from thread-writable memory: armv7m keeps
+  `EXC_RETURN` in `ctx.exc_return` and armv6m rebuilds it as a constant; at
+  `KICKOS_KERNEL_STACKS` 1 both build the trampoline's and the fault exit's frame on the
+  thread's kernel block, and armv6m clears a parked frame's IPSR and PC bit 0 (`SCRUB_FRAME`).
+  rv32imac builds every U-mode frame on the kernel block; rxv3 keeps PC and PSW in the context
+  and kills a thread that issues `brk` or an `int` other than the syscall's.
+- An unprivileged thread whose entry returns goes through `kickos_user_thread_return` (the exit
+  system call), never the kernel's `kickos_thread_return`, which faults unprivileged.
+
+### Kernel entry leaves FP state alone
+
+- x86_64: the kernel half (what `pe_image.ld` claims for the kernel's `.text`, and the probe
+  images) is built `-mgeneral-regs-only`; its only vector instructions are XSAVE64 and
+  XRSTOR64 on the switch paths and at a core's first thread, and XSETBV and XGETBV in the
+  enable. `tests/static/check_x86_64_no_vector.sh` holds it.
+- rxv3: the first-level ISRs are GCC `interrupt` functions, which save R1-R15 only, so no FPU
+  or accumulator instruction may run on the interrupt path before the switcher banks them. The
+  syscall fastpath banks FPSW, the accumulators and the DPFPU file before its C leaf runs and
+  puts them back when the leaf declines.
+
+### The syscall entry, per arch
+
+- At `KICKOS_KERNEL_STACKS` 1 the trampoline moves onto `ctx.kernel_sp` before calling
+  anything and dispatches below a continuation header at the block's top (on ARM the two
+  argument words, the caller-return and the resume user sp, and on armv7m a limit word and an
+  alignment word). At 0 (the sim, the no-MPU armv7m boards) dispatch stays on the caller's own
+  stack. On ARM the SVC handler redirects to `svc_trampoline` in both arms.
+- x86_64 makes `KICKOS_KERNEL_STACKS` mandatory: `SYSCALL` loads no stack pointer. The entry's
+  first three instructions (`swapgs`, a store of rsp and a load of the kernel stack, both
+  through the gs base) dereference no caller-chosen address, run with interrupts off
+  (`IA32_FMASK`), and NMI and machine check use interrupt-stack-table slots. The return is
+  `iretq`. `IA32_FMASK` clears RFLAGS.AC on `SYSCALL`, the interrupt entry resets RFLAGS
+  (`push $2; popfq`) before it calls C, and every frame the kernel builds for ring 0 carries
+  AC clear.
+
+### Trap return
+
+Each arch closes the window between staging the return state and consuming it: ARM's
+exception unstack is atomic and the trampoline returns by `bx lr`; RX pops PC and PSW in one
+`RTE`; xtensa sets `PS.EXCM` before writing `EPC1`; rv32imac restores `mstatus` (MIE=0) before
+`mepc` on the ecall-return path, the one path that reaches the restore with MIE=1, and rv64imac
+restores `sstatus` before `sepc` and returns by `sret`.
+
+### Interrupt bands and the deferred switch
+
+- A device line's priority is written into the IrqLock-maskable band before the line is
+  enabled, since an NVIC priority resets to 0, the highest, and an RX ICU priority of 0 is never
+  accepted: armv7m `PRIO_DEVICE` (0x30)
+  at or above `PRIO_LOCK_BASEPRI` (0x20), rx `IPL_DEVICE` (4) below `IPL_LOCK` (12), xtensa
+  levels 1-3.
+- armv7m follows the BASEPRI raise with DSB+ISB; RX `MVTIPL` and xtensa `RSIL` are
+  self-synchronizing.
+- The deferred switch sits at the lowest active priority and below the lock: armv7m
+  `PRIO_PENDSV` (0xF0), rx `IPL_PENDSW` (1), xtensa the level-1 exit.
+- `arch_switch` may return before the swap, so the scheduler never assumes the swap happened.
+  ARM, RX and rv32imac always defer: they pend an exception and hand the target through
+  `g_arch_next` / `g_arch_current`. In an ISR, xtensa stores the target in the core's
+  `g_arch_next` and sets `g_arch_switch_pending`, while x86_64, armv8a and rv64imac store it in
+  the core's `switch_to` cell and swap at the exception exit. In thread context those four
+  switch synchronously, handed `from` and `to`. On a deferring arch `exit_current` parks in
+  `arch_idle_wait` until the pended switch lands.
+- `arch_in_isr()` is true in ISR context and false in syscall dispatch and in the syscall trap
+  on every arch, since the IPC fastpath blocks there: RX bumps its `g_in_isr` counter only in
+  the device, timer and SWINT2 dispatchers, rv32imac does not bump on the trap path, and ARM
+  reads SVCall as thread context. Above one kernel core it is two reads, so every caller holds
+  IrqLock.
+
+### The parked LX6 secondary core
+
+`kickos_lx6_doorbell_park` raises `PS.INTLEVEL` above 0 before its `WAITI` and contains one:
+`WAITI` takes the level from its immediate, so an RSIL to 0 ahead of it, or no `WAITI`, wakes
+the core on anything or never sleeps. `tests/static/check_lx6_park_mask.sh` holds it.
+
+### IRQ dispatch from a doorbell
+
+A software-doorbell dispatcher (sim, rv32imac, rv64imac, rxv3, xtensa) only demuxes the
+physical source and calls `kickos_isr_irq(line)`; it adds no masking of its own, since the
+handler tier owns masking and a tier-2 binding has no re-arm path to undo it.
+
+### MPU commit
+
+- `arch_mpu_apply` stashes the set at the switch decision and `kickos_arch_mpu_commit` programs
+  it in the switch epilogue (`../design-mpu-commit-deferred.md`). The stash is one cell, so a
+  commit that is not a switch's (a self-grant) goes through `arch_mpu_apply_now`, which puts a
+  booked image back.
+- A commit writes only the descriptors whose words differ from a per-backend record of the
+  last write. The record holds words, not the image pointer, and every path that programs or
+  suspends a descriptor outside a commit clears it first (`kickos_arm_mpu_fixed_init`,
+  `kickos_arm_pmsav8_init`, the K64F and RXv3 one-shots); `tests/static/check_mpu_record.sh`
+  holds the class. The record is per core where the MPU is banked per core (ARM) and per chip
+  for the SYSMPU. The PMSAv7 diff is unrolled slot by slot. The rv32 PMP commit writes every
+  entry; rv64imac, armv8a, x86_64, the LX6 and the sim hold no record.
+- Each region backend refuses a part too narrow for a full per-thread set: PMSAv7 and PMSAv8
+  at boot, RXv3 at build.
+
+### Thread-local storage in kernel code and on the boot path
+
+- No privileged archive (`kickos_kernel`, `kickos_arch_<arch>`, `kickos_chip_<chip>`,
+  `kickos_lib`) contains a thread-local access: the thread pointer belongs to the unprivileged
+  thread. `tests/static/check_no_privileged_tls.sh` reads relocations and undefined TLS entry
+  points on every cross board.
+- From reset to its first switch-in a core's thread-pointer register names no TLS block, so
+  the boot path reads no `thread_local` and calls no reentrant libc (`Reset_Handler` calls no
+  libc; unwind tables are registered by each image's startup). On lx6 the read faults before
+  the console exists and the watchdog resets in a loop. `tests/static/check_boot_tp.py` walks
+  every linked image from its entries.
+- On a masking arch an exempt idle's thread pointer lands in a neighbour's block, so idle
+  there reaches no `thread_local` and no `__getreent`.
+
+### Linker-script bounds
+
+Every bound the kernel reads out of the image's layout (`__kickos_code_{start,end}`,
+`__kickos_appdata_{start,end}`, `_kickos_heap_{start,limit}`, `__kickos_app_{rom,sram}_{start,end}`,
+`__kickos_app_init_array_{start,end}`) is a strong reference through `KICKOS_LINK_BOUND`
+(`include/kickos/klink.h`): a window a target does not carve is stated empty
+(`arch/common/sections.ld.h`), so a script that forgets one fails to link. Hidden visibility on
+each declaration is a separate obligation: on PE32+ an undefined external reference stays
+GOT-indirect whatever `-fvisibility` says, and `tools/check-x86_64-no-got.sh` refuses a survivor.
+`tests/static/weak_allowlist.txt` holds the exceptions.
+
+### Clock and timer
+
+- Every ns/cycle conversion and the SysTick and baud programming follow the live
+  `SystemCoreClock` (or `kickos_rx_timer_hz`). A stateless cache, such as `arch_timer_arm`'s
+  `max_delta`, may re-derive itself lazily on a changed clock; the monotonic clock's anchor may
+  not: `arch/include/kickos/arch/clk_anchor.h` is written only at a rate edge (`init()` at
+  boot, `reprice()` inside `arch_cpu_clock_set`, under the retune's IrqLock, before the clock
+  hardware moves), and `arch_clock_now` is a pure read of it.
+- The kernel alone records what each core's comparator is armed for
+  (`Kernel::timer_armed_ns`, zero at boot); no backend keeps a second copy. `ktime_rearm` skips
+  a deadline the cell already names, so every path that leaves the comparator describing
+  something else (the expiry, a clock-rate change, any other disarm) goes through
+  `ktime_disarm`.
+- A disarm clears a request latched while the line was masked: ARM `ICSR.PENDSTCLR`, the RX IR
+  flag; rv64imac parks `stimecmp` at all-ones.
+- `arch_timer_arm` clamps the delta to the counter's range before the ns*freq multiply.
+- A software 32-to-64-bit counter extension (`arch/include/kickos/arch/wrap_extend.h`) needs a
+  counter whose overflow latch already reads set when the counter first reads its post-wrap
+  value, and its overflow interrupt to run within half a wrap period of the wrap
+  (`cycle64-wrap-extend-atomic`).
 
 ---
 
