@@ -11,6 +11,7 @@
 #include <kickos/sys.h>
 #include <kickos/sys/trap.h>
 
+#include <atomic>
 #include <stdint.h>
 
 #include "fs.h"
@@ -260,13 +261,15 @@ namespace
         verdict("first", (psw_now() & FS_PSW_PM) == 0);
     }
 
-    bool volatile g_preempt_stop = false;
+    // Not volatile bool: GCC -fsanitize=bool -fno-sanitize-recover hoists that load out of the
+    // spin loop.
+    std::atomic<bool> g_preempt_stop{false};
 
     void preempt_child(void*)
     {
         // No PSW read in the loop: a copy live in a register when the wake preempts is saved on
         // this stack, the forge rewrites it, and the verdict would read the forged copy.
-        while (not g_preempt_stop)
+        while (not g_preempt_stop.load(std::memory_order_relaxed))
         {
         }
         verdict("preempt", (psw_now() & FS_PSW_PM) == 0);
@@ -351,7 +354,7 @@ namespace
         }
         kos_sleep_for(kos_ms(2));
         forged_count("preempt", forge(stack, FS_FORGE_STACK, FS_PSW_FLAGS));
-        g_preempt_stop = true;
+        g_preempt_stop.store(true, std::memory_order_relaxed);
         (void)kos_thread_join(child, KOS_NEVER);
     }
 #endif

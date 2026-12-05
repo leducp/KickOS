@@ -13,12 +13,12 @@
 # context switch, and a dedup key re-derived from the clock restarts the one-shot from zero
 # before it reaches its compare, so a deadline inside the min-delta window starves. What it
 # programs, once it does, is never closer than the min delta to the clock it reads then.
-kickos_add_unit_test(NAME ktime_rearm
+kickos_add_unit_test(NAME ktime_rearm TEST_PREFIX exit.
   SOURCES ktime_rearm.cc "${PROJECT_SOURCE_DIR}/kernel/time/time.cc"
   INCLUDES $<TARGET_PROPERTY:kickos_kernel,INCLUDE_DIRECTORIES>
   DEFINITIONS $<TARGET_PROPERTY:kickos_kernel,COMPILE_DEFINITIONS>)
 # Again for an arch whose switcher exception lands a booked switch later.
-kickos_add_unit_test(NAME ktime_rearm_late
+kickos_add_unit_test(NAME ktime_rearm_late TEST_PREFIX late.
   SOURCES ktime_rearm.cc "${PROJECT_SOURCE_DIR}/kernel/time/time.cc"
   INCLUDES $<TARGET_PROPERTY:kickos_kernel,INCLUDE_DIRECTORIES>
   DEFINITIONS $<TARGET_PROPERTY:kickos_kernel,COMPILE_DEFINITIONS>

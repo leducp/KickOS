@@ -28,6 +28,8 @@
 #include <kickos/kos.h>
 #include <kickos/libc/fmt.h>
 
+#include <atomic>
+
 namespace
 {
     constexpr int MAX_PAIRS = 3;      // ping-pong pairs on a large pool (array sizing)
@@ -383,8 +385,9 @@ int main(int, char**)
         {
             ksnprintf(s, sizeof(s), "[soak] iter %ld STRESS FAIL (%d)\n# soak halted\n", iter, fails);
             kos::print(s);
-            volatile bool halt = true; // optimization barrier: the empty loop must not be elided
-            while (halt)
+            // Not volatile bool: GCC -fsanitize=bool -fno-sanitize-recover hoists that load.
+            std::atomic<bool> halt{true};
+            while (halt.load(std::memory_order_relaxed))
             {
             }
         }
