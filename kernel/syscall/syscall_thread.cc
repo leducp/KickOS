@@ -389,8 +389,20 @@ namespace kickos
             return p->prio;
         }
 
-        // The stack a spawn names, for a child joining `into`. Validated before the slot claim,
-        // or a bad stack leaks a slot.
+#if KICKOS_HAVE_ASPACE
+        // A handoff still pending is a create's wider than one pass, whose later passes map the
+        // rest before its entry runs.
+        bool stack_range_mapped(VirtualRange const* e)
+        {
+            if (e->state == VirtualState::Granted)
+            {
+                return true;
+            }
+            return vr_pending(e) and aspace_range_handed_off(e);
+        }
+#endif
+
+        // Validated before the slot claim, or a bad stack leaks a slot.
         int spawn_stack_admit(kos_thread_params const* p, Task const* into)
         {
             if (p->stack_base != nullptr)
@@ -405,9 +417,8 @@ namespace kickos
                     return -KOS_EINVAL;
                 }
 #if KICKOS_HAVE_ASPACE
-                // A range granted R|W in the space the child will run in, which is not the
-                // caller's for a create's entry thread. The image is excluded: a stack carved out
-                // of an app global would sit in its static data.
+                // In the child's space, not the caller's, for a create's entry. Not the image: a
+                // stack there would sit in an app global.
                 VirtualRanges const* const cr = domain_ranges(task_domain(into));
                 VirtualRange const* e = nullptr;
                 if (cr != nullptr)
@@ -415,7 +426,7 @@ namespace kickos
                     e = cr->find(base, p->stack_size);
                 }
                 if (cr != nullptr
-                    and (not vr_caller_nameable(e) or e->state != VirtualState::Granted
+                    and (not vr_caller_nameable(e) or not stack_range_mapped(e)
                          or (e->rights & (ARCH_MAP_R | ARCH_MAP_W))
                                 != (ARCH_MAP_R | ARCH_MAP_W)))
                 {

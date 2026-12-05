@@ -91,6 +91,11 @@ kickos_add_unit_test(NAME sys_grace_drive SOURCES grace_drive.cc
   DEFINITIONS SYS_IMAGE_BYTES=${_image_bytes}
   LIBRARIES kickos_kseam_sysdispatch_smp)
 kickos_sysdispatch_link(sys_grace_drive g_sys_image 0)
+# A kernel copy into or out of a space other than the running thread's own, outside the lock.
+kickos_add_unit_test(NAME sys_foreign_copy SOURCES foreign_copy.cc
+  DEFINITIONS SYS_IMAGE_BYTES=${_image_bytes}
+  LIBRARIES kickos_kseam_sysdispatch_smp)
+kickos_sysdispatch_link(sys_foreign_copy g_sys_image 0)
 
 kickos_add_kseam(kickos_kseam_sysdispatch_region
   EXTRA region_seam.cc stub_seam.cc ${_sys_region}

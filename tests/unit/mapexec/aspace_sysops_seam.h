@@ -67,6 +67,8 @@ namespace kickos
 
         // Frame-free count at the last whole-TLB invalidate, for reclamation-order checks.
         uint32_t frames_freed_at_sweep();
+        // Frame-free count at the last peer rendezvous.
+        uint32_t frames_freed_at_rendezvous();
     }
 }
 

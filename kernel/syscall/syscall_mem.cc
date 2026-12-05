@@ -564,6 +564,18 @@ namespace kickos
             }
             return left;
         }
+
+        // A core that never installed `space` is outside its edits' rendezvous: only the kernel
+        // lock keeps the frame of its alias from being freed.
+        void alias_admitted(UserOwner space)
+        {
+#if KICKOS_KERNEL_CORES > 1 and KICKOS_DEBUG
+            KICKOS_DEBUG_ASSERT(space == nullptr or arch_kernel_lock_held() != 0
+                                or space == user_space_of(sched::current()));
+#else
+            (void)space;
+#endif
+        }
 #elif KICKOS_ARCH_ARENA_DCACHE
         // Whether [a, a + n) meets a non-cacheable region of the owner's set, which the kernel
         // reaches through the cacheable background map whenever that set is not the one loaded.
@@ -618,6 +630,8 @@ namespace kickos
                          size_t n)
         {
 #if KICKOS_HAVE_ASPACE
+            alias_admitted(dspace);
+            alias_admitted(sspace);
             while (n != 0)
             {
                 size_t chunk = n;
@@ -761,6 +775,9 @@ namespace kickos
     // a granule boundary. Use memcpy to preserve effective-type rules (reent.h).
     bool kaccess_word_to_user(UserOwner dspace, uintptr_t udst, void const* kword)
     {
+#if KICKOS_HAVE_ASPACE
+        alias_admitted(dspace);
+#endif
         if ((udst & static_cast<uintptr_t>(sizeof(void*) - 1u)) != 0
             or not kstore_admitted(udst, sizeof(void*)))
         {
@@ -804,6 +821,7 @@ namespace kickos
 #if KICKOS_HAVE_ASPACE
     uint32_t* kaccess_word_get(WordRef const& w)
     {
+        alias_admitted(w.space);
         if ((w.va & (sizeof(uint32_t) - 1u)) != 0 or w.space == nullptr)
         {
             return nullptr;
@@ -821,6 +839,7 @@ namespace kickos
 
     void kaccess_word_put(WordRef const& w)
     {
+        alias_admitted(w.space);
         arch_aspace_release(w.space, w.va);
     }
 #endif

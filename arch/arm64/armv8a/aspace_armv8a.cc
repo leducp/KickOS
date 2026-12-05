@@ -247,16 +247,16 @@ namespace
     }
 #endif
 
-    // After removing executable mappings, each resident peer must execute an ISB
-    // to discard previously fetched instructions. TLBI alone does not do this
-    // (DDI 0487 M.b, B2.7.4.2). The doorbell handler supplies the peer ISB.
+    // A peer answers only where it unmasks, so no arch_aspace_acquire alias or table walk it
+    // started survives this. Its doorbell handler also runs the ISB a removed executable leaf
+    // owes, which TLBI does not (DDI 0487 M.b, B2.7.4.2).
 #if KICKOS_KERNEL_CORES > 1
-    void instruction_side_rendezvous(uint32_t peers)
+    void peer_rendezvous(uint32_t peers)
     {
         kickos_arm64_instruction_side_rendezvous(peers);
     }
 #else
-    void instruction_side_rendezvous(uint32_t)
+    void peer_rendezvous(uint32_t)
     {
     }
 #endif
@@ -269,7 +269,6 @@ namespace
         kickos_armv8a_dsb_ishst();
     }
 
-    // Invalidate all addresses after removing table entries.
     void invalidate_all()
     {
         kickos_armv8a_dsb_ishst();
@@ -357,7 +356,6 @@ namespace
         {
             return false;
         }
-        // Enforce W^X for userspace.
         if ((rights & ARCH_MAP_W) != 0 and (rights & ARCH_MAP_X) != 0)
         {
             return false;
@@ -383,12 +381,11 @@ namespace
         return true;
     }
 
-    // leaf_attrs sets PXN on every entry it builds, so UXN alone carries the execute permission
-    // (DDI 0487 M.b section D8.3, Table D8-52).
+    // Every removed leaf: its frame may go back to the pool once the edit returns.
 #if KICKOS_KERNEL_CORES > 1
     bool removal_owes(uint64_t desc)
     {
-        return (desc & DESC_VALID) != 0 and (desc & DESC_UXN) == 0;
+        return (desc & DESC_VALID) != 0;
     }
 #else
     bool removal_owes(uint64_t)
@@ -438,9 +435,9 @@ namespace
         {
             invalidate_all();
         }
-        if (e.owed)
+        if (e.owed or e.detached != 0)
         {
-            instruction_side_rendezvous(e.peers);
+            peer_rendezvous(e.peers);
         }
     }
 
@@ -660,7 +657,6 @@ struct arch_aspace* arch_aspace_create(void)
         kickos_frame_free(root);
         return nullptr;
     }
-    // The kernel mappings stay in TTBR1. The handle is the user root table.
     return reinterpret_cast<struct arch_aspace*>(table);
 }
 
@@ -683,9 +679,9 @@ void arch_aspace_destroy(struct arch_aspace* space)
     invalidate_all();
     // Release the ASID only after all resident cores have invalidated it.
     g_residency.close(key);
+    peer_rendezvous(peers);
     free_subtree(table, HEIGHT_ROOT, true);
     kickos_frame_free(phys_of(table));
-    instruction_side_rendezvous(peers);
 }
 
 size_t arch_aspace_table_pages(struct arch_aspace* space)
@@ -768,7 +764,6 @@ void arch_aspace_activate(struct arch_aspace* space)
         uint64_t const root = static_cast<uint64_t>(phys_of(root_of(space)));
         ttbr = root | (static_cast<uint64_t>(g_residency.identifier(root)) << ASID_SHIFT);
     }
-    // Mask interrupts across the root write and any required invalidation.
     arch_irq_state_t const s = arch_irq_save();
     write_ttbr0(ttbr);
     arch_irq_restore(s);
@@ -825,7 +820,7 @@ void* arch_aspace_acquire(struct arch_aspace* space, uintptr_t va,
     {
         return nullptr;
     }
-    // Protect the table walk from concurrent rollback and table reclamation.
+    // Masked, so a peer's edit gives back no table under this walk (peer_rendezvous).
     arch_irq_state_t const s = arch_irq_save();
     uint64_t const* const entry = leaf_entry(root_of(space), page);
     uint64_t desc = 0;
@@ -875,7 +870,7 @@ arch_phys_addr_t arch_aspace_frame_at(struct arch_aspace* space, uintptr_t va)
     {
         return 0;
     }
-    // Protect the table walk from concurrent rollback and table reclamation.
+    // Masked, so a peer's edit gives back no table under this walk (peer_rendezvous).
     arch_irq_state_t const s = arch_irq_save();
     uint64_t const* const entry = leaf_entry(root_of(space), page);
     arch_phys_addr_t out = 0;

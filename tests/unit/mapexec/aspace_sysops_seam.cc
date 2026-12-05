@@ -38,6 +38,7 @@ namespace
     uint64_t g_tcr = TCR_DEFAULT;
     uint64_t g_mmfr0 = MMFR0_DEFAULT;
     uint32_t g_freed_at_sweep = 0;
+    uint32_t g_freed_at_rendezvous = 0;
 
     // TTBR1's tables take the RAM window's first frames, which the pool never hands out; the
     // root is frame 0. The most the gates build: the root, one level-2 table for each of the five
@@ -94,6 +95,7 @@ extern "C"
 
     void kickos_arm64_instruction_side_rendezvous(uint32_t peers)
     {
+        g_freed_at_rendezvous = kickos::testfix::frames_freed();
         sysop_record(kickos::testfix::OP_RENDEZVOUS, peers);
     }
 
@@ -238,6 +240,7 @@ namespace kickos
             g_tcr = TCR_DEFAULT;
             g_mmfr0 = MMFR0_DEFAULT;
             g_freed_at_sweep = 0;
+            g_freed_at_rendezvous = 0;
             g_deferred = false;
             ttbr1_reset();
             bool mapped = ttbr1_map(0, 0, SYSOPS_FRAMES, 0);
@@ -303,6 +306,11 @@ namespace kickos
         uint32_t frames_freed_at_sweep()
         {
             return g_freed_at_sweep;
+        }
+
+        uint32_t frames_freed_at_rendezvous()
+        {
+            return g_freed_at_rendezvous;
         }
     }
 }
