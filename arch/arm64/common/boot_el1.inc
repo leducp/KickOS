@@ -48,10 +48,12 @@
     ldr     x0, =kickos_arm64_kernel_table
     msr     TTBR1_EL1, x0
 
-    /* The tables have to be visible to the walker before the walker exists. */
+    /* The tables have to be visible to the walker before the walker exists, and a prior
+       stage may have left lines for these addresses in the instruction cache. */
     dsb     sy
     isb
     tlbi    vmalle1
+    ic      iallu
     dsb     sy
     isb
 

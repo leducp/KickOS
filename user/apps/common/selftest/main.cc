@@ -11923,6 +11923,44 @@ namespace
         TAP_CHECK(peer_dead_status(t) == PEER_OK);
     }
 
+#if KICKOS_ARCH_SIM
+    void pvs_idle(void*)
+    {
+    }
+
+    // The fake register block answers only a holder of its window: a task holding none faults on
+    // a store to its first window and to the console's.
+    void t_pvreg_unheld()
+    {
+        TAP_ASK(.workers = 1, .tasks = 1);
+        uintptr_t base = 0;
+        for (uintptr_t b : PVS_BASES)
+        {
+            kos::thread::Handle w;
+            ArmHold hold;
+            TAP_HOLD(hold.thread(&w));
+            w = kos::thread::create(pvs_idle, nullptr, "pvsI", 10, KOS_POLICY_FIFO, 0ns, nullptr,
+                                    0, DeviceWindow(b, PVS_WIN).list(), 1, nullptr, 0,
+                                    KOS_AUTH_MEMORY);
+            if (w.valid())
+            {
+                TAP_CHECK(hold.joined());
+                base = b;
+                break;
+            }
+        }
+        TAP_CHECK(base != 0);
+        if (base == 0)
+        {
+            return;
+        }
+        PeerHex const first = peer_hex(base + PVS_REG);
+        TAP_CHECK(pa_run("poke", first.s) == KOS_EXIT_FAULT);
+        PeerHex const console = peer_hex(base + 2u * PVS_WIN + PVS_REG);
+        TAP_CHECK(pa_run("poke", console.s) == KOS_EXIT_FAULT);
+    }
+#endif
+
     // Two live instances of one program each hold their own statics: the first writes its
     // global and parks, the second writes its own, and the first reads back what it wrote.
     void t_image_statics_instances()
@@ -12439,6 +12477,9 @@ int main(int, char**)
     TAP_ADD("mem_self_grant", t_selfgrant, SG_ASK);
     TAP_ADD("program_api", t_program_api);
     TAP_ADD("image_statics", t_image_statics);
+#if KICKOS_ARCH_SIM
+    TAP_ADD("pvreg_unheld", t_pvreg_unheld);
+#endif
     TAP_ADD("image_preempts_creator", t_image_preempts_creator);
     TAP_ADD("image_statics_instances", t_image_statics_instances);
     TAP_ADD("image_restart_churn", t_image_restart_churn);

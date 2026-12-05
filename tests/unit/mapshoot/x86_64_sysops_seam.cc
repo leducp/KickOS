@@ -21,6 +21,7 @@ namespace
     constexpr uint64_t PTE_RW = 1ull << 1;
     constexpr uint64_t PTE_US = 1ull << 2;
     constexpr uint64_t PTE_PS = 1ull << 7;
+    constexpr uint64_t PTE_PAT_LARGE = 1ull << 12;
     constexpr unsigned SLOT_SHIFT = 39;
     constexpr unsigned GIB_SHIFT = 30;
     constexpr unsigned MIB2_SHIFT = 21;
@@ -303,6 +304,11 @@ namespace kickos
         void firmware_clear_leaf(uintptr_t page)
         {
             g_deeper[1][(page >> 12) & (PTES - 1u)] = 0;
+        }
+
+        void firmware_large_leaf_pat(uintptr_t addr)
+        {
+            g_deeper[0][(addr >> MIB2_SHIFT) & (PTES - 1u)] |= PTE_PAT_LARGE;
         }
 
         void firmware_identity_slot(uintptr_t addr)

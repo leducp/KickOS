@@ -48,7 +48,7 @@ if(KICKOS_BUILD_UNIT_TESTS)
       grantnocache
       heapbreak imagecheck imagecrt0 imx8mppinmux imx8mpwdog imxrtgate initwalk irqquiesce isrresume kstring
       k64fpinmux k64fsysmpu mapexec mapfence mapshoot mpuoverlap mpuskip mtimeconv pinmuxbound placeadmit presync ramalign ramowner regionsync
-      reschedowed rp2350gate rp2xxxbringup slotpool
+      reschedowed rp2350gate rp2xxxbringup simstack slotpool
       stdoutwrite taskbudget uartclass useratomic usersem vrange windowholder wrapextend)
     add_subdirectory(${_unit})
   endforeach()

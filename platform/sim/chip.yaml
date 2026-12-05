@@ -7,7 +7,7 @@ version: 1
 chip: sim
 manual: "KickOS host simulator, arch/sim/sim.cc"
 arch: sim
-# mprotect over the arena, at the generating host's page. Nothing but the host CPU reads the
+# mprotect over the arena and the fake register block, at the generating host's page. Nothing but the host CPU reads the
 # arena, so no cache stands between a task and another observer.
 protection: { unit: mprotect, covers_devices: true, memory_type: false }
 data_cache: false
