@@ -27,13 +27,17 @@ g_isr_vector:
 #endif
 
     .rept KICKOS_LAYOUT_LINE_DUALTIMER_IRQ
-    .word kickos_arm_default_irq
+    .word KICKOS_VECTOR(kickos_arm_default_irq)
     .endr
-    .word kickos_mps2_clock_isr      /* dual timer 1 (clock wrap) */
+    .word KICKOS_VECTOR(kickos_mps2_clock_isr) /* dual timer 1 (clock wrap) */
     .rept KICKOS_MAX_IRQ - KICKOS_LAYOUT_LINE_DUALTIMER_IRQ - 1
-    .word kickos_arm_default_irq
+    .word KICKOS_VECTOR(kickos_arm_default_irq)
     .endr
     .size g_isr_vector, . - g_isr_vector
+
+#if KICKOS_ENTRY_BARRIER
+    KICKOS_ENTRY_STUB kickos_mps2_clock_isr
+#endif
 
     .text
     .thumb_func

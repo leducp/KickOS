@@ -929,6 +929,13 @@ tests/integration/check_faultsurvive.sh;storesvc;armv7m;killed|faultsurvive-armv
 tests/integration/check_faultsurvive.sh;storesvc;armv7m;killed|faultsurvive-armv7m-storesvc.capture||kwrite|after|[fs] survivor ran|[fs] [kword] CORRUPTED: planted
 tests/integration/check_faultsurvive.sh;storesvc;armv7m;killed|faultsurvive-armv7m-storesvc.capture||cause|swap|CFSR=0x400|CFSR=0x8200
 tests/integration/check_faultsurvive.sh;storesvc;armv7m;killed|faultsurvive-armv7m-storesvc.capture||cause|drop|CFSR=0x400|
+tests/integration/check_faultsurvive.sh;storesvc;armv7m;killed|faultsurvive-armv7m-storesvc-entry.capture||svc|drop|  taken at exception 11's entry|
+tests/integration/check_faultsurvive.sh;storesvc;armv7m;killed|faultsurvive-armv7m-storesvc-entry.capture||svc|swap|exception 11's entry|exception 15's entry
+tests/integration/check_faultsurvive.sh;storesvc;armv7m;killed|faultsurvive-armv7m-storesvc-entry.capture||error|after|=== THREAD FAULT|[fs] ERROR: worker did not fault
+tests/integration/check_faultsurvive.sh;storesvc;armv7m;killed|faultsurvive-armv7m-storesvc-entry.capture||killed|drop|=== THREAD FAULT|
+tests/integration/check_faultsurvive.sh;storesvc;armv7m;killed|faultsurvive-armv7m-storesvc-entry.capture||cause|drop|CFSR=0x400|
+tests/integration/check_faultsurvive.sh;storesvc;armv7m;killed|faultsurvive-armv7m-storesvc-entry.capture||survived|drop|[fs] survivor ran|
+tests/integration/check_faultsurvive.sh;storesvc;armv7m;killed|faultsurvive-armv7m-storesvc-entry.capture||kwrite|drop|[fs] [kword] INTACT|
 tests/integration/check_faultsurvive.sh;bxnsrom;armv7m;killed|faultsurvive-armv7m-bxnsrom.capture||reached|drop|[fs] worker about to fault|
 tests/integration/check_faultsurvive.sh;bxnsrom;armv7m;killed|faultsurvive-armv7m-bxnsrom.capture||killed|drop|=== THREAD FAULT|
 tests/integration/check_faultsurvive.sh;bxnsrom;armv7m;killed|faultsurvive-armv7m-bxnsrom.capture||survived|drop|[fs] survivor ran|

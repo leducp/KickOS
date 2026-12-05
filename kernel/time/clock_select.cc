@@ -17,7 +17,7 @@
 namespace kickos
 {
     // Returns the landed Hz (0 == did not move). The coherence tail runs on any actual
-    // change, never on a success flag: a staged fallback (K64F fail_to_fei) moved the clock
+    // change, never on a success flag: a staged fallback (K64F mcg_to_fei) moved the clock
     // too.
     uint64_t cpu_clock_set(kos_pstate_t target)
     {

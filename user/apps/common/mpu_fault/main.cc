@@ -8,11 +8,14 @@
 // the thread is killed ("=== THREAD FAULT === thread 'domainA' killed").
 //
 // The worker takes region A as its own window, a block main is not granted, and reads its
-// base with kos_window_get.
+// base with kos_window_get. It runs below main and spins, with no system call, until main has
+// run, so the forbidden store follows a preemption in user code rather than a system call.
 
 #include <kickos/kos.h>
 #include <kickos/sys.h>
 #include <kickos/libc/fmt.h>
+
+#include <atomic>
 
 namespace
 {
@@ -27,6 +30,11 @@ namespace
         *cell = value;
     }
     void (*volatile g_poke)(volatile int*, int) = poke;
+
+    // Not volatile bool: GCC -Os -fsanitize=bool -fno-sanitize-recover hoists that load out of
+    // the spin loop.
+    std::atomic<bool> g_spinning{false};
+    std::atomic<bool> g_go{false};
 
     void domainA_worker(void*)
     {
@@ -48,6 +56,10 @@ namespace
             return;
         }
         kos::print("[domain] A: my region ok; writing domain B (expect fault)\n");
+        g_spinning = true;
+        while (not g_go)
+        {
+        }
         g_poke(reinterpret_cast<volatile int*>(base + REGION), 0x2222); // not granted -> fault
         // Reached only where the MPU is not enforced (privilege-only boards). The
         // wording steers clear of the "did not fault" phrase CTest negative-asserts.
@@ -79,8 +91,13 @@ int main(int, char**)
     win.base = reinterpret_cast<uintptr_t>(rA);
     win.size = REGION;
     win.kind = KOS_WINDOW_MEMORY;
-    auto w = kos::thread::create(domainA_worker, nullptr, "domainA", 10, KOS_POLICY_FIFO,
+    auto w = kos::thread::create(domainA_worker, nullptr, "domainA", 1, KOS_POLICY_FIFO,
                                  std::chrono::nanoseconds{0}, nullptr, 0, &win, 1);
+    while (not g_spinning)
+    {
+        kos::sleep_for(std::chrono::milliseconds{1});
+    }
+    g_go = true;
     (void)w.join();
     return 0;
 }

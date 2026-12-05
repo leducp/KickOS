@@ -376,7 +376,7 @@ uint64_t arch_cpu_clock_set(uint32_t target)
     else
     {
         // The wider dividers are safe at any lower core clock and stay.
-        clocktree::fail_to_fei();
+        clocktree::mcg_to_fei();
         landed = clocktree::FEI_HZ;
     }
 

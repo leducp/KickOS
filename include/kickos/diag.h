@@ -202,6 +202,7 @@ namespace kickos
 #define KDIAG_F_FAULT_ADDR    "  ADDR=%p\n"
 #define KDIAG_F_FAULT_ADDR_UNIT "  %s ISOLATION FAULT\n"
 #define KDIAG_F_FAULT_SVC_DROPPED "  SVCall dropped\n"
+#define KDIAG_F_FAULT_AT_ENTRY "  taken at exception %u's entry\n"
 // A contained wild-stack refusal (kernel/init/fault.cc): the arch's banner below, then the
 // thread and the stack pointer it chose; or, its record taken by a later fault, the name alone.
 #define KDIAG_F_FAULT_SP          "  thread '%s' %s=0x%llx\n"

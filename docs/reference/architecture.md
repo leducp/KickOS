@@ -622,7 +622,10 @@ are not, it ends the system. On the other arches the division returns a value an
 ## User/kernel separation
 
 - On Arm-M, user threads run unprivileged (`CONTROL.nPRIV=1`) on their **PSP**; **MSP** carries
-  boot and the exception handlers. A syscall runs privileged in thread mode on the caller's own
+  boot and the exception handlers. On ARMv7-M and v8-M Mainline every exception below the
+  faults' priority starts with `dsb`, so a thread's imprecise store fault lands at that entry at
+  the latest and kills the thread, deferred to the switch out, rather than the system
+  (`porting.md`, fault-isolation contract). A syscall runs privileged in thread mode on the caller's own
   per-thread kernel stack (`KICKOS_KERNEL_STACKS`), except on armv7m's `sam3x8e`, whose MPU no
   build drives, where it runs on the caller's PSP.
 - **Syscalls via `SVC`**: the number in r0 and the five arguments in r1-r3, r12 and r4; the

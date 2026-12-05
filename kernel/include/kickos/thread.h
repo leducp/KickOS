@@ -342,6 +342,10 @@ namespace kickos
         // Slain by kickos_fault_contain_wild_stack, so its slay exit announces it. Written once,
         // under IrqLock, while the thread runs nowhere.
         uint8_t wild_stack_contained : 1 = 0;
+        // Its fault was taken inside an exception entry it caused and recorded there, so its slay
+        // claim (thread_slay_claim_pending) is owed and its slay exit is the fault exit. Written
+        // once, under IrqLock, by the fault handler on its own core.
+        uint8_t fault_deferred : 1 = 0;
         WaitKind wait_kind = WAIT_NONE;
 #if KICKOS_AMP_NODE
         // The amp hold this thread must land or give back, biased by one so a fresh TCB holds
@@ -569,14 +573,15 @@ namespace kickos
         t->cap_reply_live = 0;
     }
 
-    // Whether `t`'s slay claim is still OUTSTANDING: it has been slain, and the claim, which is
-    // a switch INTO it (kernel/sched/sched.cc, switch_book), has not fired. `dying` is what
-    // declines, being set once the claim has rebuilt the victim's context. This must stay the
-    // one copy: the placement answer, the switch that owes the pass and the redirect that takes it
-    // have to agree, and a second spelling beside them is the copy that goes stale.
+    // Whether `t`'s slay claim is still OUTSTANDING: it has been slain, or its fault deferred,
+    // and the claim, which is a switch INTO it (kernel/sched/sched.cc, switch_book), has not
+    // fired. `dying` is what declines, being set once the claim has rebuilt the victim's
+    // context. This must stay the one copy: the placement answer, the switch that owes the pass
+    // and the redirect that takes it have to agree, and a second spelling beside them is the copy
+    // that goes stale.
     inline bool thread_slay_claim_pending(Thread const* t)
     {
-        return t->cancel_kind == CANCEL_SLAY and not t->dying;
+        return (t->cancel_kind == CANCEL_SLAY or t->fault_deferred != 0) and not t->dying;
     }
 
     // Null-safe: null for a null thread and for a task holding no domain.
