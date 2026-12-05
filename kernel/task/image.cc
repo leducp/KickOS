@@ -322,22 +322,6 @@ namespace kickos
         return *header_of(i);
     }
 
-    void image_decls_of(int image, size_t* first, size_t* count)
-    {
-        Records const& r = g_records.get();
-        *first = 0;
-        *count = 0;
-        for (size_t k = 0; k < r.count; k++)
-        {
-            if (static_cast<size_t>(image) == k)
-            {
-                *count = header_of(k)->decl_count;
-                return;
-            }
-            *first = *first + header_of(k)->decl_count;
-        }
-    }
-
     namespace
     {
         // The image holding declaration i, and i's place in it; r.count past the last.

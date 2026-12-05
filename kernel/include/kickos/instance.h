@@ -284,6 +284,10 @@ namespace kickos
         // a deadline is floored at now + MIN_DELTA), so the first rearm always programs
         // whatever a bring-up probe left in the hardware.
         uint64_t timer_armed_ns[KICKOS_KERNEL_CORES] = {};
+#if KICKOS_SCHED_PERIODIC_TICK
+        // Each core's next tick, absolute, moved only by the timer once it has passed; 0 is unset.
+        uint64_t tick_next_ns[KICKOS_KERNEL_CORES] = {};
+#endif
 
         // --- object pools, their storage the system's (<kickos/pools.h>) ---
         // The records of the user words threads wait on, one per thread slot since each waiter
@@ -387,7 +391,8 @@ namespace kickos
         // irq_ref_drop detaches before it frees.
         SlotPool<IrqBinding, PoolStore<IrqBinding, &KernelPools::irq_bindings, BudgetKind::IRQ_BINDINGS>>
             irq_bindings;
-        uint32_t irq_spurious_count = 0; // IRQs on a line with no driver (masked)
+        // IRQs on a line with no driver (masked), per core: the ISR that counts takes no lock.
+        uint32_t irq_spurious_count[KICKOS_KERNEL_CORES] = {};
 
         // --- notification objects (notify.cc) ---
         // The object a driver waits on, and the object an IRQ binding signals. Same shape as

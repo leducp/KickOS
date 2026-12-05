@@ -23,6 +23,12 @@ kickos_add_unit_test(NAME ktime_rearm_late
   INCLUDES $<TARGET_PROPERTY:kickos_kernel,INCLUDE_DIRECTORIES>
   DEFINITIONS $<TARGET_PROPERTY:kickos_kernel,COMPILE_DEFINITIONS>
   POSTURE KICKOS_ARCH_SWITCH_LANDS_LATER=1)
+# Again for the periodic tick, whose key must be as stable as a deadline's.
+kickos_add_unit_test(NAME ktime_rearm_tick
+  SOURCES ktime_rearm.cc "${PROJECT_SOURCE_DIR}/kernel/time/time.cc"
+  INCLUDES $<TARGET_PROPERTY:kickos_kernel,INCLUDE_DIRECTORIES>
+  DEFINITIONS $<TARGET_PROPERTY:kickos_kernel,COMPILE_DEFINITIONS>
+  POSTURE KICKOS_SCHED_PERIODIC_TICK=1)
 
 # The wall clock one partition keeps across its nodes, over the REAL kernel/time/realtime.cc: two
 # nodes as two instances of one program, and a node's set stopped inside its writes.

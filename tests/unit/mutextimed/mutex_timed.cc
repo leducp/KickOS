@@ -416,6 +416,31 @@ namespace kickos
             EXPECT_EQ(kernel().sleepq(kickos_kernel_core()), nullptr);
         }
 
+        // Kept, the boost queues the waiter it was lent for behind the holder's whole teardown.
+        TEST_F(MutexTimed, a_dying_holder_drops_its_boost_once_its_words_are_handed_over)
+        {
+            g_holder = seat_pool(SLOT_HOLDER, PRIO_HOLDER);
+            Thread* const waiter = seat_pool(SLOT_WAITER, PRIO_WAITER);
+            park_mutex_waiter(waiter, own_mutex(g_holder, &g_word));
+            {
+                IrqLock lock;
+                sched::set_prio(g_holder, thread_effective_prio(g_holder), lock);
+                sched::reschedule(nullptr, lock);
+            }
+            ASSERT_EQ(kernel().current(kickos_kernel_core()), g_holder);
+            ASSERT_EQ(g_holder->prio, PRIO_WAITER) << "fixture: the holder inherits the waiter";
+            {
+                IrqLock lock;
+                g_holder->dying = true;
+                mutex_owner_exit(g_holder, lock);
+            }
+            EXPECT_EQ(g_holder->prio, PRIO_HOLDER) << "the dying holder kept the boost";
+            EXPECT_EQ(kernel().current(kickos_kernel_core()), waiter)
+                << "the waiter handed the word waits out the holder's teardown";
+            EXPECT_EQ(waiter->wait_result, MUTEX_OWNER_DIED);
+            EXPECT_EQ(g_word, waiter->lock_id);
+        }
+
         TEST_F(MutexTimed, an_untimed_wait_never_reaches_the_timer)
         {
             Thread* const waiter = seat_waiter_over_holder();

@@ -1005,16 +1005,6 @@ namespace kickos
     {
     }
 
-    void image_decls_of(int image, size_t* first, size_t* count)
-    {
-        *first = 0;
-        *count = 0;
-        if (image == 0)
-        {
-            *count = testfix::g_decl_count;
-        }
-    }
-
     uintptr_t image_decl_start(size_t)
     {
         return testfix::g_decl_start;
