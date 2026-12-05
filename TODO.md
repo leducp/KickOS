@@ -11,6 +11,14 @@ commit that removed it.
 A commit hash in an older entry may name a commit a squash destroyed: read the entry for what it
 states, never for the hash (`STATE.md`, *A commit hash is never a record*).
 
+## Known limits
+
+Accepted behaviours and gaps a guarantee in `docs/reference/invariants.md` does not cover, one
+line each. Close one by fixing it or by moving it to the reference page that owns it.
+
+- Image data on a region board: the code region every task reads holds every image's code, rodata and `.data` template, so any task can read any other task's initialised data as linked; keep secrets in memory filled at run time or in a kernel object (`task-data-starts-from-its-image`).
+- armv6m: a fault inside HardFault locks the core up until reset, a hardware floor (`fault-frame-untrusted-until-proved`).
+
 ## M10 -- static composition, and an init provider that stays
 
 `roadmap.md`'s M10 section owns the shape and the ledger: one composition file, one host tool,
