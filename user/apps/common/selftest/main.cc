@@ -3904,7 +3904,7 @@ namespace
         kos_window const over[1] = {};
         TAP_CHECK(kos::thread::create(mmio_noop, nullptr, "winover", 10, KOS_POLICY_FIFO, 0ns,
                                       nullptr, 0, over, UINT16_MAX).error()
-                  == -KOS_ENOMEM);
+                  == -KOS_EINVAL);
         TAP_CHECK(kos::thread::create(mmio_noop, nullptr, "winnull", 10, KOS_POLICY_FIFO, 0ns,
                                       nullptr, 0, nullptr, 1).error()
                   == -KOS_EINVAL);

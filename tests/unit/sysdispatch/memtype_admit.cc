@@ -77,6 +77,19 @@ namespace kickos
                 EXPECT_EQ(spawn(main_, window_spawn(blk, G), MAIN_OUT, &child), -KOS_EBUSY);
             }
 
+            // The ABI's refusal order puts the priority, ceiling included, before the windows.
+            TEST_F(MemtypeAdmit, a_priority_above_the_ceiling_answers_before_the_window)
+            {
+                uintptr_t const blk = reserve(main_, G, 0);
+                ASSERT_NE(blk, 0u);
+                uintptr_t const p = window_spawn(blk, G);
+                task_->prio_ceiling = MAIN_PRIO;
+                params(p)->prio = MAIN_PRIO + 1;
+                kos_thread_t child = KOS_THREAD_NONE;
+                EXPECT_EQ(spawn(main_, p, MAIN_OUT, &child), -KOS_EPERM);
+                EXPECT_EQ(child, KOS_THREAD_NONE);
+            }
+
             TEST_F(MemtypeAdmit, a_device_window_is_admitted_where_the_backend_maps_device_memory)
             {
                 EXPECT_EQ(spawn_device(), 0);

@@ -871,8 +871,8 @@ site lx6 * kickos::domain_init@indirect           NONE reason: no indirect call 
 site lx6 * kickos::image_records_publish@indirect NONE reason: no indirect call in the emitted body
 site lx6 * ?kmain.cc:idle_build@indirect          NONE reason: no indirect call in the emitted body
 site lx6 * kickos::task_create_declared@indirect NONE reason: no indirect call in the emitted body
-# gcc labels task_create_locked's .constprop.0 clone "constprop", so the gate keys it by that leaf.
-site lx6 * syscall_thread.cc:constprop@indirect NONE reason: no indirect call in the emitted body, decoded from its entry and its branch targets
+# gcc labels task_create_locked's .constprop.0 clone "constprop", as it does driver_admit's, so the gate keys it by its mangled tail.
+site lx6 * syscall_thread.cc:_ZN6kickos12_GLOBAL__N_1L18task_create_lockedEmjjPNS0_7CreatedE$constprop$0@indirect NONE reason: no indirect call in the emitted body, decoded from its entry and its branch targets
 site lx6 * syscall_thread.cc:spawn_locked@indirect NONE reason: no indirect call in the emitted body
 site lx6 * kickos::watch_call@indirect NONE reason: no indirect call in the emitted body, each placeholder sits beside target_of's own edge
 

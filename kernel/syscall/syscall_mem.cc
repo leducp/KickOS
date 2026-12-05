@@ -481,74 +481,9 @@ namespace kickos
         return thread_writable_ok(sched::current(), ptr, len);
     }
 
-    // Require both read and write validation, including architecture fallbacks.
-    // A read-only reply destination must be rejected.
     bool user_readable_and_writable_ok(uintptr_t ptr, size_t read_len, size_t write_len)
     {
-        Thread* const c = sched::current();
-        bool read_seen = false;
-        bool write_seen = false;
-        if (c != nullptr)
-        {
-            read_seen = (read_len == 0);
-            write_seen = (write_len == 0);
-            // A wrapping extent asks the set nothing and is still offered to the arch hook.
-            bool read_asks = (not read_seen and ptr + read_len >= ptr);
-            bool write_asks = (not write_seen and ptr + write_len >= ptr);
-            if (write_asks and read_only_overlaps(c, ptr, ptr + write_len))
-            {
-                write_asks = false; // the set answers no write here, as user_range_ok says
-            }
-            for (arch_mpu_region const& r : c->mpu)
-            {
-                if (not read_asks and not write_asks)
-                {
-                    break;
-                }
-                uintptr_t const rend = r.base + r.size;
-                if (rend < r.base or ptr < r.base or not region_answers_pointers(r))
-                {
-                    continue;
-                }
-                if (read_asks and (r.attr & ARCH_MPU_R) == ARCH_MPU_R and ptr + read_len <= rend)
-                {
-                    read_seen = true;
-                    read_asks = false;
-                }
-                if (write_asks and (r.attr & ARCH_MPU_W) == ARCH_MPU_W
-                    and ptr + write_len <= rend)
-                {
-                    write_seen = true;
-                    write_asks = false;
-                }
-            }
-#if KICKOS_HAVE_ASPACE
-            if (read_asks or write_asks)
-            {
-                VirtualRanges const* const ranges = domain_ranges(thread_domain(c));
-                if (ranges != nullptr)
-                {
-                    if (read_asks and ranges->covers(ptr, read_len, map_rights_of(ARCH_MPU_R)))
-                    {
-                        read_seen = true;
-                    }
-                    if (write_asks and ranges->covers(ptr, write_len, map_rights_of(ARCH_MPU_W)))
-                    {
-                        write_seen = true;
-                    }
-                }
-            }
-#endif
-        }
-        if (not read_seen and not arch_user_text_readable(ptr, read_len))
-        {
-            return false;
-        }
-        if (not write_seen and not arch_user_data_writable(ptr, write_len))
-        {
-            return false;
-        }
-        return true;
+        return user_readable_ok(ptr, read_len) and user_writable_ok(ptr, write_len);
     }
 
     namespace

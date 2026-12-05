@@ -6,3 +6,10 @@
 # needs a spin in the chunk gap plus every churner made RR: a geometry no board ships.
 kickos_add_unit_test(NAME cap_sweep SOURCES nested_teardown.cc
   LIBRARIES kickos_kseam)
+
+# The drains that refuse many parked senders in one masked span, counted in queue searches.
+# Needs kickos_kseam_ipc_smp (tests/unit/fusedwake).
+kickos_add_unit_test(NAME refuse_drain SOURCES refuse_drain.cc
+  INCLUDES "${PROJECT_SOURCE_DIR}/kernel/syscall"
+  LIBRARIES kickos_kseam_ipc_smp)
+target_link_options(refuse_drain PRIVATE "LINKER:--wrap=_ZN6kickos14wq_pop_highestERNS_4ListE")

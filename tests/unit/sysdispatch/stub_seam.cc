@@ -102,6 +102,7 @@ namespace kickos
         uint32_t g_handovers_begun = 0;
         uint32_t g_handovers_done = 0;
         void (*g_handover_probe)(void) = nullptr;
+        void (*g_handover_begin_probe)(void) = nullptr;
         uint32_t g_kconsole_writes = 0;
         uint32_t g_console_drains = 0;
         uintptr_t g_context_entry = 0;
@@ -242,6 +243,12 @@ extern "C"
 
     void console_handover_begin(void)
     {
+        void (*const probe)(void) = kickos::testfix::g_handover_begin_probe;
+        kickos::testfix::g_handover_begin_probe = nullptr;
+        if (probe != nullptr)
+        {
+            probe();
+        }
         kickos::testfix::g_handovers_begun++;
     }
 
