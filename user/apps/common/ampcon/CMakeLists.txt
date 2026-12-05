@@ -32,11 +32,11 @@ set(_ampcon_peers "")
 foreach(_node RANGE 1 ${_ampcon_last})
   list(APPEND _ampcon_peers ampcon)
 endforeach()
-set(_ampcon_artefact "${CMAKE_BINARY_DIR}/kickos-partition-ampcon.elf")
+set(_ampcon_artefact "${PROJECT_BINARY_DIR}/kickos-partition-ampcon.elf")
 add_custom_command(OUTPUT "${_ampcon_artefact}"
   COMMAND "${PROJECT_SOURCE_DIR}/tools/amp/build-partition.sh"
           "${CMAKE_COMMAND}" "${CMAKE_GENERATOR}" "${PROJECT_SOURCE_DIR}"
-          "${CMAKE_BINARY_DIR}/amp-peers-con"
+          "${PROJECT_BINARY_DIR}/amp-peers-con"
           "${CMAKE_OBJCOPY}" "${CMAKE_LINKER}" "${CMAKE_READELF}" "${CMAKE_OBJDUMP}"
           "${CMAKE_TOOLCHAIN_FILE}" "${CMAKE_BUILD_TYPE}"
           "${_ampcon_artefact}" "${KICKOS_BOARD}" "${KICKOS_CONFIG_VARIANT}"

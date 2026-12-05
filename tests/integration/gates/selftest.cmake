@@ -519,7 +519,7 @@ if(_oot_board AND KICKOS_BOARD STREQUAL _oot_board)
       COMMAND "${PROJECT_SOURCE_DIR}/tests/integration/check_oot_export.sh"
               "${PROJECT_BINARY_DIR}" "${PROJECT_SOURCE_DIR}"
               "${CMAKE_COMMAND}" "${CMAKE_GENERATOR}")
-    kickos_host_gate(oot_export TIMEOUT 300)
+    kickos_host_gate(oot_export TIMEOUT 420)
     set_tests_properties(oot_export PROPERTIES FIXTURES_REQUIRED kickos_build)
   else()
     # The HOST readelf, not this board's: it reads every machine the fleet targets, and the

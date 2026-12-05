@@ -89,11 +89,11 @@ endforeach()
 # Each artefact path is recorded on ampping_n0: the gate fragment that boots it reads the
 # property rather than restating the path.
 if(KICKOS_AMP_NODE_ID EQUAL 0)
-  set(_amp_artefact "${CMAKE_BINARY_DIR}/kickos-partition.elf")
+  set(_amp_artefact "${PROJECT_BINARY_DIR}/kickos-partition.elf")
   add_custom_command(OUTPUT "${_amp_artefact}"
     COMMAND "${PROJECT_SOURCE_DIR}/tools/amp/build-partition.sh"
             "${CMAKE_COMMAND}" "${CMAKE_GENERATOR}" "${PROJECT_SOURCE_DIR}"
-            "${CMAKE_BINARY_DIR}/amp-peers"
+            "${PROJECT_BINARY_DIR}/amp-peers"
             "${CMAKE_OBJCOPY}" "${CMAKE_LINKER}" "${CMAKE_READELF}" "${CMAKE_OBJDUMP}"
             "${CMAKE_TOOLCHAIN_FILE}" "${CMAKE_BUILD_TYPE}"
             "${_amp_artefact}" "${KICKOS_BOARD}" "${KICKOS_CONFIG_VARIANT}"
@@ -115,7 +115,7 @@ if(KICKOS_AMP_NODE_ID EQUAL 0)
   endif()
 
   # The flashers take an image by its base name.
-  set(_amp_base "${CMAKE_BINARY_DIR}/kickos-partition")
+  set(_amp_base "${PROJECT_BINARY_DIR}/kickos-partition")
   add_custom_command(OUTPUT "${_amp_base}"
     COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${_amp_artefact}" "${_amp_base}"
     DEPENDS "${_amp_artefact}"
@@ -157,7 +157,7 @@ if(KICKOS_AMP_NODE_ID EQUAL 0)
   endfunction()
   if(DEFINED KICKOS_CHIP_ESPTOOL_IMAGE)
     _ampping_esp_image("${_amp_artefact}" "$<TARGET_FILE:ampping_n0>"
-                       "${CMAKE_BINARY_DIR}/amp-peers/nodes" esp_amp_partition_image)
+                       "${PROJECT_BINARY_DIR}/amp-peers/nodes" esp_amp_partition_image)
     add_dependencies(amp_partition esp_amp_partition_image)
   endif()
 
@@ -179,12 +179,12 @@ if(KICKOS_AMP_NODE_ID EQUAL 0)
       "so the selftest partition would run no arm that needs its peer")
   endif()
   if(_amp_st_node0)
-    file(WRITE "${CMAKE_BINARY_DIR}/kickos-partition-selftest.node0" "${_amp_st_node0}\n")
-    set(_amp_st_artefact "${CMAKE_BINARY_DIR}/kickos-partition-selftest.elf")
+    file(WRITE "${PROJECT_BINARY_DIR}/kickos-partition-selftest.node0" "${_amp_st_node0}\n")
+    set(_amp_st_artefact "${PROJECT_BINARY_DIR}/kickos-partition-selftest.elf")
     add_custom_command(OUTPUT "${_amp_st_artefact}"
       COMMAND "${PROJECT_SOURCE_DIR}/tools/amp/build-partition.sh"
               "${CMAKE_COMMAND}" "${CMAKE_GENERATOR}" "${PROJECT_SOURCE_DIR}"
-              "${CMAKE_BINARY_DIR}/amp-peers-st"
+              "${PROJECT_BINARY_DIR}/amp-peers-st"
               "${CMAKE_OBJCOPY}" "${CMAKE_LINKER}" "${CMAKE_READELF}" "${CMAKE_OBJDUMP}"
               "${CMAKE_TOOLCHAIN_FILE}" "${CMAKE_BUILD_TYPE}"
               "${_amp_st_artefact}" "${KICKOS_BOARD}" "${KICKOS_CONFIG_VARIANT}"
@@ -192,7 +192,7 @@ if(KICKOS_AMP_NODE_ID EQUAL 0)
       DEPENDS ${_amp_st_node0}
       COMMENT "assembling the AMP partition with ${_amp_st_node0} as node 0")
     add_custom_target(amp_partition_selftest DEPENDS "${_amp_st_artefact}")
-    set(_amp_st_base "${CMAKE_BINARY_DIR}/kickos-partition-selftest")
+    set(_amp_st_base "${PROJECT_BINARY_DIR}/kickos-partition-selftest")
     add_custom_command(OUTPUT "${_amp_st_base}"
       COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${_amp_st_artefact}" "${_amp_st_base}"
       DEPENDS "${_amp_st_artefact}"
@@ -201,7 +201,7 @@ if(KICKOS_AMP_NODE_ID EQUAL 0)
     add_dependencies(amp_partition_selftest amp_partition_selftest_base)
     if(DEFINED KICKOS_CHIP_ESPTOOL_IMAGE)
       _ampping_esp_image("${_amp_st_artefact}" "$<TARGET_FILE:${_amp_st_node0}>"
-                         "${CMAKE_BINARY_DIR}/amp-peers-st/nodes" esp_amp_partition_selftest_image)
+                         "${PROJECT_BINARY_DIR}/amp-peers-st/nodes" esp_amp_partition_selftest_image)
       add_dependencies(amp_partition_selftest esp_amp_partition_selftest_image)
     endif()
     set_target_properties(ampping_n0 PROPERTIES
