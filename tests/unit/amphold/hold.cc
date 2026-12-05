@@ -91,6 +91,7 @@ namespace kickos
                 }
                 amphold::window_cold();
                 amp::window_init();
+                amp::calls_open();
             }
 
             amp::Ring& call_ring()

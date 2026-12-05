@@ -63,7 +63,7 @@ RULES = (
     "manifest.bound", "manifest.console", "manifest.block-cache",
     "manifest.target", "manifest.receiver", "manifest.right",
     "partition.device", "partition.port", "partition.unserved", "partition.region", "partition.cached-incoherent",
-    "partition.gate-budget", "partition.lone", "partition.bootloader", "partition.stdout",
+    "partition.gate-budget", "partition.lone", "partition.line", "partition.bootloader", "partition.stdout",
     "partition.led",
 )
 

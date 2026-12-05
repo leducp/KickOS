@@ -86,6 +86,7 @@ namespace kickos
             {
                 g_node = n;
                 amp::window_init();
+                amp::calls_open();
             }
             g_node = 0;
             g_sends = 0;

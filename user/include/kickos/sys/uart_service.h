@@ -144,31 +144,30 @@ inline void dev_shutdown(Uart*)
 {
 }
 
-// Drain the device's transmit path: kos_uart_flush, as strong as its backend states. Declared
-// ahead of the template for the same reason as irq_pass.
-int32_t dev_flush(struct kos_uart* dev);
+// Whether the device's transmit path has drained: kos_uart_drained, as strong as its backend
+// states. Declared ahead of the template for the same reason as irq_pass.
+int32_t dev_drained(struct kos_uart* dev);
 
 // Pairs with the irq_pass arm above: such a backend's pass hands its bytes to the host
 // synchronously, so nothing is left in flight once the ring is empty.
 template <typename Uart>
-inline int32_t dev_flush(Uart*)
+inline int32_t dev_drained(Uart*)
 {
     return 0;
 }
 
-// The IRQ thread's half of the flush handshake, run after each pass. `*seen` is the last
-// request this thread attempted, so a device whose flush fails costs one attempt per
-// request rather than one per wake. Returns whether a request was attempted.
+// The IRQ thread's half of the flush handshake, run after each pass: one test of the device
+// per wake, never a wait on it, the service thread ringing again until the ack moves. Returns
+// whether a request was pending.
 template <typename Uart>
-bool flush_answer(Uart& dev, Shared* sh, uint32_t* seen)
+bool flush_answer(Uart& dev, Shared* sh)
 {
     uint32_t const req = sh->flush_req;
-    if (req == *seen or kos_byte_ring_used(&sh->tx) != 0u)
+    if (req == sh->flush_ack or kos_byte_ring_used(&sh->tx) != 0u)
     {
         return false;
     }
-    *seen = req;
-    if (dev_flush(&dev) == 0)
+    if (dev_drained(&dev) == 0)
     {
         sh->flush_ack = req;
     }
@@ -196,8 +195,6 @@ void irq_loop(Uart& dev, Shared* sh)
         driver::trap();
     }
     (void)driver::ready_publish(&sh->ready);
-    // Seeded from the ack: a request raised before this thread's first wait is still pending.
-    uint32_t flush_seen = sh->flush_ack;
     int waited = 0;
     while (true)
     {
@@ -216,7 +213,7 @@ void irq_loop(Uart& dev, Shared* sh)
         uint32_t const rx_before = rx_seen(&sh->stats);
         bool const tx_had_work = (kos_byte_ring_used(&sh->tx) != 0u);
         irq_pass(&dev, sh);
-        bool const flushed = flush_answer(dev, sh, &flush_seen);
+        bool const flushed = flush_answer(dev, sh);
         if (rx_seen(&sh->stats) == rx_before and not tx_had_work and not flushed)
         {
             // A doorbell with an empty ring, or a stray raise.
@@ -267,8 +264,8 @@ void irq_thread(Ctx* ctx, UartParams const& p)
 
 // ---------------------------------------------------------------------------------
 // The service thread's flush: the ring, then the device's transmit path through the IRQ
-// thread, each stage bounded by the console::flush budget. Returns 0 once both drained,
-// -KOS_EBUSY when either budget expired first, the IRQ thread being dead included.
+// thread, rung at every poll, each stage bounded by the console::flush budget. Returns 0 once
+// both drained, -KOS_EBUSY when either budget expired first, the IRQ thread being dead included.
 int32_t flush(Shared* sh);
 
 // The UART transport of <kickos/sys/console_service.h>. A UART drains whether or not anything

@@ -124,15 +124,24 @@ uint32_t kos_uart_write(struct kos_uart* u, unsigned char const* src, uint32_t n
 
 int32_t kos_uart_flush(struct kos_uart* u)
 {
-    // Drained means the last stop bit has left the pin: the FIFO is empty AND the transmitter's
-    // state machine is idle, since an empty FIFO still leaves one frame in the shifter.
     for (uint32_t i = 0; i < KICKOS_POLL_SPIN_MAX; i++)
     {
-        uint32_t const fsm = (r32(u->base + ru::OFF_TX_FSM) >> ru::ST_UTX_OUT_S) & ru::ST_UTX_OUT_MASK;
-        if (txfifo_cnt(u->base) == 0u and fsm == ru::ST_UTX_OUT_IDLE)
+        if (kos_uart_drained(u) == 0)
         {
             return 0;
         }
+    }
+    return -KOS_EBUSY;
+}
+
+int32_t kos_uart_drained(struct kos_uart* u)
+{
+    // Drained means the last stop bit has left the pin: the FIFO is empty AND the transmitter's
+    // state machine is idle, since an empty FIFO still leaves one frame in the shifter.
+    uint32_t const fsm = (r32(u->base + ru::OFF_TX_FSM) >> ru::ST_UTX_OUT_S) & ru::ST_UTX_OUT_MASK;
+    if (txfifo_cnt(u->base) == 0u and fsm == ru::ST_UTX_OUT_IDLE)
+    {
+        return 0;
     }
     return -KOS_EBUSY;
 }

@@ -158,20 +158,29 @@ uint32_t kos_uart_write(struct kos_uart* u, unsigned char const* src, uint32_t n
 
 int32_t kos_uart_flush(struct kos_uart* u)
 {
+    for (uint32_t i = 0; i < KICKOS_POLL_SPIN_MAX; i++)
+    {
+        if (kos_uart_drained(u) == 0)
+        {
+            return 0;
+        }
+    }
+    return -KOS_EBUSY;
+}
+
+int32_t kos_uart_drained(struct kos_uart* u)
+{
     // THE STRONG CONTRACT ON THIS PART: drained means the last stop bit has left the pin.
     // PSR.BUSY is set from the start-of-frame bit to the end of the last stop bit (RM
     // 18.3.3.16, p.18-65; field p.18-71), and PCR.TSTEN routes transmit status into it.
     //
     // BOTH BITS ARE REQUIRED: BUSY's window starts at the start bit, so a word already in
     // TBUF that has not begun shifting reads BUSY=0 while TCSR.TDV=1.
-    for (uint32_t i = 0; i < KICKOS_POLL_SPIN_MAX; i++)
+    uint32_t const tcsr = r32(u->base + ru::off::TCSR);
+    uint32_t const psr = r32(u->base + ru::off::PSR);
+    if ((tcsr & ru::TCSR_TDV) == 0u and (psr & ru::PSR_BUSY) == 0u)
     {
-        uint32_t const tcsr = r32(u->base + ru::off::TCSR);
-        uint32_t const psr = r32(u->base + ru::off::PSR);
-        if ((tcsr & ru::TCSR_TDV) == 0u and (psr & ru::PSR_BUSY) == 0u)
-        {
-            return 0;
-        }
+        return 0;
     }
     return -KOS_EBUSY;
 }

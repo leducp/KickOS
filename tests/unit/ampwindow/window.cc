@@ -1390,8 +1390,10 @@ namespace
             << "a node the partition does not hold answered the primary's core";
     }
 
-    // No raise announces a publication made before this node seated itself.
-    TEST_F(AmpWindow, a_publication_made_before_window_init_is_taken_by_it)
+    // No raise announces a publication made before this node seated itself, and no call is taken
+    // before its ports are bound: one published at boot waits in its lane, its caller parked as
+    // on a busy server, and is never refused for arriving early.
+    TEST_F(AmpWindow, a_call_published_before_the_ports_are_bound_waits_for_them)
     {
         uint8_t const payload[3] = {0x41u, 0x42u, 0x43u};
         ASSERT_EQ(amp::Sent::OK, send_as(NODE_B, NODE_A, PORT_A, payload, 3u));
@@ -1402,13 +1404,21 @@ namespace
         fix::g_node = NODE_A;
         amp::window_init();
         fix::g_node = 0;
+        service_as(NODE_A);
+
+        EXPECT_EQ(took, amp::counts(NODE_A).took) << "a call was taken before the ports were bound";
+        EXPECT_EQ(call.head.v[0].load(), call.tail.v[0].load() + 1u) << "the publication was read";
+        EXPECT_EQ(0u, answer.head.v[0].load()) << "a call was answered before the ports were bound";
+
+        BoundPort bound(NODE_A, PORT_A, 0u);
+        fix::g_hold_port = PORT_A;
+        fix::g_node = NODE_A;
+        amp::calls_open();
+        fix::g_node = 0;
 
         EXPECT_EQ(took + 1u, amp::counts(NODE_A).took);
-        EXPECT_EQ(call.head.v[0].load(), call.tail.v[0].load())
-            << "the publication is still unread";
-        ASSERT_EQ(1u, answer.head.v[0].load()) << "the call was never answered";
-        EXPECT_EQ(amp::REPLY_REFUSED, answer.slot[0].badge);
-        EXPECT_EQ(TAG_CARRIED.seq, answer.slot[0].tag.seq);
+        EXPECT_EQ(1u, fix::g_held_count) << "the opening drain did not reach the bound port";
+        EXPECT_EQ(0u, answer.head.v[0].load()) << "the held call was answered";
     }
 
     // --- A far head that moved BACKWARD -----------------------------------------------------
