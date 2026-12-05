@@ -54,10 +54,12 @@ namespace kickos
                 kickos_thread_fault_exit();
             }
 
+#if KICKOS_NUM_CORES == 1
             void slay_exit()
             {
                 kickos_thread_slay_exit(nullptr);
             }
+#endif
 
             bool printed(char const* fmt)
             {
@@ -85,7 +87,7 @@ namespace kickos
             TEST_F(FaultRecordPc, an_asynchronous_error_prints_its_pc_as_unverified)
             {
                 seat_victim();
-                kickos_fault_record_unverified_pc("ESR_EL1", 0xBE000000u, 0x1234u);
+                kickos_fault_record_unverified_pc("ESR_EL1", 0xBE000000u, 0x1234u, 0, 0);
                 run_noreturn(fault_exit);
                 EXPECT_TRUE(printed(KDIAG_F_FAULT_PC_UNVERIFIED));
                 EXPECT_FALSE(printed(KDIAG_F_FAULT_PC_STAT));
@@ -139,6 +141,8 @@ namespace kickos
                 EXPECT_FALSE(printed(KDIAG_F_FAULT_ADDR_UNIT));
             }
 
+#if KICKOS_NUM_CORES == 1
+            // Above one core a victim whose frame is live loses the core before its claim fires.
             TEST_F(FaultRecordPc, a_deferred_fault_is_claimed_and_dies_through_the_fault_exit)
             {
                 seat_victim();
@@ -164,6 +168,7 @@ namespace kickos
                 EXPECT_TRUE(printed(KDIAG_F_FAULT_AT_ENTRY));
                 EXPECT_FALSE(printed(KDIAG_F_THREAD_CONTAINED));
             }
+#endif
 
             TEST_F(FaultRecordPc, a_claim_waits_where_the_victim_is_not_current_or_owes_none)
             {
@@ -197,6 +202,52 @@ namespace kickos
                 run_noreturn(fault_exit);
                 EXPECT_FALSE(printed(KDIAG_F_FAULT_AT_ENTRY));
             }
+
+            // A record whose thread never printed it, left on its core: the slot's next occupant
+            // is another thread under a new generation.
+            TEST_F(FaultRecordPc, a_slot_s_next_occupant_is_not_handed_its_predecessor_s_record)
+            {
+                seat_victim();
+                kickos_fault_record("CFSR", 0x10000u, 0x1234u, 0, 0);
+                kernel().threads.gen_step(SLOT_VICTIM);
+                run_noreturn(fault_exit);
+                EXPECT_FALSE(printed(KDIAG_F_FAULT_PC_STAT)) << "the previous occupant's PC";
+                EXPECT_TRUE(printed(KDIAG_F_FAULT_PC_LOST));
+            }
+
+            TEST_F(FaultRecordPc, a_record_overwritten_before_its_stub_names_the_pc_lost)
+            {
+                seat_victim();
+                kickos_fault_record("CFSR", 0x10000u, 0x1234u, 0, 0);
+                Thread* const victim = kernel().current(kickos_kernel_core());
+                kernel().current(kickos_kernel_core()) = &kernel().threads.slots()[SLOT_PEER];
+                kickos_fault_record("CFSR", 0x10000u, 0x5678u, 0, 0);
+                kernel().current(kickos_kernel_core()) = victim;
+                run_noreturn(fault_exit);
+                EXPECT_FALSE(printed(KDIAG_F_FAULT_PC_STAT)) << "the peer's PC";
+                EXPECT_TRUE(printed(KDIAG_F_FAULT_PC_LOST));
+            }
+
+#if KICKOS_NUM_CORES > 1
+            // The stub's window is preemptible, so it can run on another core than the fault.
+            TEST_F(FaultRecordPc, a_stub_moved_to_another_core_prints_the_record_its_fault_left)
+            {
+                seat_victim();
+                Thread* const victim = kernel().current(kickos_kernel_core());
+                uint32_t const home = g_core;
+                uint32_t const other = (home + 1u) % KICKOS_NUM_CORES;
+                KernelCore const away = core_at(other);
+                Thread* const was = kernel().current(away);
+                g_core = other;
+                kernel().current(away) = victim;
+                kickos_fault_record("CFSR", 0x10000u, 0x1234u, 0, 0);
+                kernel().current(away) = was;
+                g_core = home;
+                run_noreturn(fault_exit);
+                EXPECT_TRUE(printed(KDIAG_F_FAULT_PC_STAT));
+                EXPECT_FALSE(printed(KDIAG_F_FAULT_PC_LOST));
+            }
+#endif
 
             TEST_F(FaultRecordPc, a_fault_with_a_frame_prints_its_pc)
             {

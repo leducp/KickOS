@@ -66,6 +66,7 @@ namespace kickos
     namespace testfix
     {
         bool g_in_isr = false;
+        uint32_t g_in_isr_unmasked = 0;
         uint64_t g_now_ns = 0;
         uint64_t g_seat_cost_ns = 0;
         uint32_t g_timer_writes = 0;
@@ -487,6 +488,7 @@ namespace kickos
             pools_reset();
             new (&g_fx) Fixture{};
             g_in_isr = false;
+            g_in_isr_unmasked = 0;
             g_word_fault = false;
             g_now_ns = 0;
 #ifdef KFIXTURE_REAL_TIME

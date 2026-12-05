@@ -61,6 +61,10 @@ extern "C"
 
     int arch_in_isr(void)
     {
+        if (kickos::testfix::irq_depth() == 0)
+        {
+            kickos::testfix::g_in_isr_unmasked++;
+        }
         if (kickos::testfix::g_in_isr)
         {
             return 1;

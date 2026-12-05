@@ -622,7 +622,7 @@ void arch_fault_redirect_to_exit(void* frame)
     __asm volatile("mrs %0, far_el1" : "=r"(far));
     if (((esr >> 26) & 0x3Fu) == KICKOS_ARMV8A_EC_SERROR)
     {
-        kickos_fault_record_unverified_pc("ESR_EL1", esr, static_cast<uintptr_t>(elr));
+        kickos_fault_record_unverified_pc("ESR_EL1", esr, static_cast<uintptr_t>(elr), 0, 0);
     }
     else
     {

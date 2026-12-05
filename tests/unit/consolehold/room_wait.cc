@@ -367,5 +367,6 @@ TEST_F(ConsoleRoom, a_record_goes_ahead_of_a_polled_line_which_goes_on_after_it)
         EXPECT_GT(at, 0u) << "the record did not land inside the line: " << wire;
         EXPECT_LT(at, line.size() - 1u) << "the record did not land inside the line: " << wire;
         EXPECT_EQ(wire.substr(0, at) + wire.substr(at + 5u), line) << wire;
+        EXPECT_EQ(g_in_isr_unmasked, 0u) << "above one core a migration reads another's depth";
     });
 }

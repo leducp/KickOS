@@ -293,6 +293,24 @@ namespace kickos
             watch_raise(t, TASK_MARK_ENDED);
         }
 
+#if not KICKOS_HAVE_ASPACE
+        // Every block the record pays for names no task from here on: an incarnation whose
+        // 16-bit generation wraps back onto a dead one's would name them again.
+        void ram_retire(Task const* t)
+        {
+            uint16_t const* const head = task_ram_head(t);
+            if (head == nullptr)
+            {
+                return;
+            }
+            RamBlock* const blocks = pool_local(kickos_kernel_pools.ram_owners);
+            for (uint16_t at = *head; at != 0; at = blocks[at - 1].next)
+            {
+                blocks[at - 1].owner = KOS_TASK_NONE;
+            }
+        }
+#endif
+
         // The slot and its domain go back, and the generation bump is what stops a handle
         // still naming this task from resolving onto its successor.
         void free_task(Task* t, Held held)
@@ -324,6 +342,9 @@ namespace kickos
             // reader already handles, rather than a Domain* the pool may have re-handed.
             t->domain = nullptr;
             t->creator_tag = ThreadPool::KILL_TAG_NONE;
+#if not KICKOS_HAVE_ASPACE
+            ram_retire(t);
+#endif
             t->gen++;
             free_put(t);
         }
