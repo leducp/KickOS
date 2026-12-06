@@ -247,6 +247,26 @@ that has not been ported keeps today's panic path with no edit at all.
   write-1-to-clear must also clear them here: unlike the panic path this fault is not the
   last, so a bit left set mislabels the NEXT thread's fault with this one's status.
 
+**A thread's fault taken over a handler's entry (armv7m).** A store's error can come back as an
+imprecise BusFault with no fixed place relative to the store (ARMv7-M ARM B1.5; every Cortex-M7
+store faults this way, TRM 5.3), so it can land after a later exception has started, where
+`EXC_RETURN` names handler mode and the rule above would panic. Every exception below the
+faults' priority therefore starts with `dsb`, which completes the thread's stores before the
+handler runs anything else: `SVC_Handler` and `PendSV_Handler` inline, and every other vector
+from SVCall on through `KICKOS_VECTOR(<handler>)` in the chip's `startup.S`, which names the
+`<handler>_dsb` stub `KICKOS_ENTRY_STUB <handler>` emits (`arch/arm/common/core_vectors.inc`). A
+new vector names its handler the same way, and `check_trap_redzone.sh` refuses a table entry
+from SVCall on that does not start with the barrier. The reporter then asks
+`armv7m_entry_fault_is_threads`: an IMPRECISERR and no other status, `CONTROL.nPRIV` set, the
+preempted handler's stacked `EXC_RETURN` naming Secure thread mode on the PSP, and its stacked
+PC on the barrier at its vector. Such a fault is recorded against the running thread
+(`taken at exception N's entry` in its record) and its kill is deferred
+(`kickos_fault_defer_kill`): the handler resumes and finishes, PendSV is pended, and once
+`PendSV_Handler` has saved the thread's context it fires the claim
+(`kickos_thread_claim_deferred`), whose slay exit is the fault exit. An SVCall preempted this
+way never dispatches: its fastpath refuses on `PENDSVSET` and its slow path's trampoline takes
+the pended PendSV before `syscall_dispatch`.
+
 **The handler MUST NOT PRINT.** Printing from a fault handler forces `kpanic_enter`, which
 masks interrupts and reclaims the console permanently (the contract above, and
 `invariants.md`, `panic-console-probe-independent`), and a system that is meant to survive
@@ -1383,23 +1403,27 @@ vector tells a reschedule from a rendezvous. A raise a core makes on itself unde
 stand until the unmask, and a poll that finds no request owed must leave the part's pending state
 alone, so a raise it cannot see is taken at the unmask. At one kernel core it is an empty macro.
 
-**A broadcast architecture's `arch_aspace_map`/`arch_aspace_unmap` do NOT go through this pair.**
-A64 invalidates and waits with two instructions and no far-side code at all, so the maintenance
-inside those two stays a local sequence; routing it through a doorbell would invent a deadlock
-that architecture cannot have. Where a port DOES need the far side to execute, its handler takes
-no kernel lock and the lock's own acquire loop services a pending doorbell, or an initiator
-holding the lock waits on a core spinning to take it. `tests/integration/check_smp_doorbell.sh`
-witnesses that coupling on a kernel built with `KICKOS_WITNESS_DOORBELL`, whose primary drives
-every peer into the acquire loop and raises at it; a production kernel runs no such check.
+**A broadcast architecture's TLB maintenance does NOT go through this pair.** A64 invalidates and
+waits with two instructions and no far-side code at all, so the translation maintenance inside
+`arch_aspace_map`/`arch_aspace_unmap` stays a local sequence. Where a port DOES need the far side
+to execute, its handler takes no kernel lock and the lock's own acquire loop services a pending
+doorbell, or an initiator holding the lock waits on a core spinning to take it.
+`tests/integration/check_smp_doorbell.sh` witnesses that coupling on a kernel built with
+`KICKOS_WITNESS_DOORBELL`, whose primary drives every peer into the acquire loop and raises at it;
+a production kernel runs no such check.
 
-**The INSTRUCTION half of that maintenance does go through the pair, and a MAP owes it too.** A
-peer may keep executing instructions it has already fetched until it takes a context
-synchronization event of its own, and no A64 operation causes one on another PE. So the barrier
-sits in the far side's service body, and it is owed wherever an EXECUTABLE mapping in a space a
-peer has installed is removed OR NARROWED -- which includes the removal inside a map:
-break-before-make clears the old leaf before it writes the new one, so replacing an executable
-leaf is a removal that happens to be followed by a write. The peer set is sampled BEFORE the
-edits, being derived from the space's identity, exactly as `arch_aspace_destroy` samples it.
+**Every removal goes through the pair all the same, and a MAP owes it too.** A TLB invalidate
+leaves two things on a peer. It may keep executing instructions it has already fetched until it
+takes a context synchronization event of its own, and no A64 operation causes one on another PE,
+so that barrier sits in the far side's service body. And inside a system call, which runs masked,
+it may hold `arch_aspace_acquire`'s alias of the removed leaf's frame, or be walking a table the
+edit detached, while that frame or table goes back to the pool once the edit returns. The far
+side answers only where it unmasks, so the wait is what keeps the kernel's own copy out of a frame
+its task no longer holds. The rendezvous is therefore owed wherever a leaf in a space a peer has
+installed is removed, or a table detached, which includes the removal inside a map:
+break-before-make clears the old leaf before it writes the new one, so replacing a leaf is a
+removal that happens to be followed by a write. The peer set is sampled BEFORE the edits, being
+derived from the space's identity, exactly as `arch_aspace_destroy` samples it.
 
 ### A line follows its claimer (`arch_irq_route`, `arch_irq_line_core`)
 
@@ -1600,6 +1624,16 @@ unless the backend counts references. `arch/riscv/rv64imac/aspace_rv64imac.cc` i
 windowed backend: `ACQUIRE_CAPACITY`, a per-core slot table, and the `static_assert` against this
 figure. `arch/arm64/armv8a/aspace_armv8a.cc` carries the assert in the shape an UNBOUNDED port
 fills in, its acquire being an addition and its release a no-op.
+
+**An alias holds until its holder next unmasks, and no longer.** Nothing pins the frame or the
+tables an acquire walked: above one kernel core, an edit of the space that removes a leaf or
+detaches a table returns only once every other core that has installed the space has answered the
+doorbell (armv8a and rv64imac the space's resident peers, x86_64 every online core), and a core
+answers only where it unmasks. So the frame of an alias taken under a mask, on a core that has
+installed the space, goes back to the pool only after the alias is released, and a caller holds
+one across no interrupt window. A kernel copy into or out of a space other than the current
+thread's own holds the kernel lock for the whole copy, which is what makes a resident-peer
+rendezvous sufficient.
 
 **The acquire takes the access it is for, and refuses two leaves.** The kernel passes
 `ARCH_ASPACE_READ` or `ARCH_ASPACE_WRITE`, and the acquire answers null for a page the leaf maps
@@ -2642,7 +2676,8 @@ relaxing early is the only unsafe half. Four chips set flash wait-states on this
 `EEFCn_FMR.FWS`), and `xmc4800`'s runtime retune is the only backend that walks BOTH directions:
 widen then staircase `K2DIV` down on a rise, staircase up then relax on a fall. `mk64f` applies
 the identical discipline to the divider it has instead -- `SIM_CLKDIV1` widened before the MCG
-walks `FEI -> FBE -> PBE -> PEE`, dropped after `PEE -> FEI`. Over-provisioning is always the
+walks `FEI -> FBE -> PBE -> PEE`, and kept across the descent `PEE -> PBE -> FBE -> FEI`, PBE
+being PEE's only permitted exit (K64 RM 25.4.1). Over-provisioning is always the
 safe side: `sam3x8e` sets `FWS = 4` unconditionally because it also covers the RC and
 crystal-less fallbacks. The voltage half has no in-tree implementation yet -- the RT1062's DCDC
 higher-OPP step is part of its deferred 600 MHz tree -- so a port that raises voltage owes the

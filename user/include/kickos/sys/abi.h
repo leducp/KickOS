@@ -539,7 +539,8 @@ enum kos_syscall_nr
                                 //   declared line or window held, the console handing over, or
                                 //   the block mapped elsewhere with another memory type), ENOMEM
                                 //   (every instance the caller may start is live, or a pool
-                                //   full), EINVAL (rsv0 not 0, argv past KICKOS_ARGV_MAX bytes or
+                                //   full), EINVAL (rsv0 not 0, the params or the vector
+                                //   misaligned, argv past KICKOS_ARGV_MAX bytes or
                                 //   KICKOS_MAX_ARGC strings, a ready endpoint or a lines'
                                 //   notification missing from the caps, windows passed to a
                                 //   packaged driver's declaration, or the rest as a spawn),
@@ -955,7 +956,7 @@ struct kos_thread_params
     // RR slice; 0 => none. Below 0 or above UINT32_MAX nanoseconds: -KOS_EINVAL.
     kos_duration_t quantum;
     // The windows this thread holds, each its own and none its task's (0 => none), read
-    // once at the spawn. More than KICKOS_MAX_THREAD_WINDOWS entries: -KOS_ENOMEM.
+    // once at the spawn. More than KICKOS_MAX_THREAD_WINDOWS entries: -KOS_EINVAL.
     // A region backend refuses (-KOS_EINVAL) a child whose data, windows and stack overlap in a
     // way its MPU cannot decide as the kernel does: any overlap on ARMv8-M.
     struct kos_window const* windows;

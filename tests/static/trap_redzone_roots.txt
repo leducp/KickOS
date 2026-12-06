@@ -376,6 +376,7 @@ root    armv7m MSP kickos_switch_landed level=pendsv
 root    armv7m MSP ?kickos_trace_switch_done level=pendsv
 root    armv7m MSP kickos_ipc_fastpath level=pendsv
 root    armv7m MSP kickos_arm_bad_psp level=pendsv
+root    armv7m MSP kickos_thread_claim_deferred level=pendsv
 root    armv7m MSP ?kickos_arm_no_kernel_stack level=pendsv
 root    armv7m MSP SysTick_Handler level=systick
 root    armv7m MSP kickos_arm_default_irq level=device
@@ -386,11 +387,18 @@ root    armv7m MSP ?kickos_mps2_clock_isr level=device
 root    armv7m MSP ?kickos_rp2350_doorbell_service level=device
 root    armv7m MSP kickos_armv7m_fault_report level=fault
 unsized armv7m arch_start 0 reason: switch.S, stores and a pend that write no stack, returning through LR
-table   armv7m g_isr_vector first=1 reason: word 0 is the initial MSP
+table   armv7m g_isr_vector first=1 entry=0x8f4ff3bf entry-from=11 reason: word 0 is the initial MSP; from SVCall on, every handler starts with DSB SY, which armv7m_entry_fault_is_threads requires
 vector  armv7m PendSV_Handler level=pendsv reason: switch.S, its calls are this level's roots
 vector  armv7m SVC_Handler level=pendsv reason: switch.S, its calls are this level's roots
 vector  armv7m HardFault_Handler level=fault reason: naked, calls kickos_armv7m_fault_report and returns through the EXC_RETURN it answers, or, with a stack limit, branches to kickos_armv7m_stkof, which leaves the main stack first
 vector  armv7m NMI_Handler NONE reason: a branch to itself, and no NMI source is enabled
+vector  armv7m SysTick_Handler_dsb level=systick reason: core_vectors.inc KICKOS_ENTRY_STUB, its barrier then a branch to SysTick_Handler
+vector  armv7m kickos_arm_default_irq_dsb level=device reason: core_vectors.inc KICKOS_ENTRY_STUB, its barrier then a branch to kickos_arm_default_irq
+vector  armv7m kickos_tim2_clock_isr_dsb level=device reason: core_vectors.inc KICKOS_ENTRY_STUB, its barrier then a branch to kickos_tim2_clock_isr
+vector  armv7m kickos_gpt1_clock_isr_dsb level=device reason: core_vectors.inc KICKOS_ENTRY_STUB, its barrier then a branch to kickos_gpt1_clock_isr
+vector  armv7m kickos_tc0_clock_isr_dsb level=device reason: core_vectors.inc KICKOS_ENTRY_STUB, its barrier then a branch to kickos_tc0_clock_isr
+vector  armv7m kickos_mps2_clock_isr_dsb level=device reason: core_vectors.inc KICKOS_ENTRY_STUB, its barrier then a branch to kickos_mps2_clock_isr
+vector  armv7m kickos_rp2350_doorbell_service_dsb level=device reason: core_vectors.inc KICKOS_ENTRY_STUB, its barrier then a branch to kickos_rp2350_doorbell_service
 
 # --- armv6m --------------------------------------------------------------------
 # THREE classes, the same split as armv7m: both guarded pushes in switch.S happen in HANDLER

@@ -44,9 +44,15 @@ namespace kickos
         // What console_owner_set_user runs once before it counts, a console driver's create
         // standing past its publish with the lock released; null for nothing.
         extern void (*g_handover_probe)(void);
-        // The one device aperture arch_window_apertures answers, which holds no console window.
+        // What console_handover_begin runs once, a console driver's create standing just past
+        // its publish with the lock still held; null for nothing.
+        extern void (*g_handover_begin_probe)(void);
+        // The device apertures arch_window_apertures answers, which hold no console window: one
+        // page, and one wider than a create maps in its first pass.
         constexpr uintptr_t STUB_DEVICE_BASE = 0x50000000u;
         constexpr size_t STUB_DEVICE_SIZE = 0x1000u;
+        constexpr uintptr_t STUB_WIDE_DEVICE_BASE = 0x60000000u;
+        constexpr size_t STUB_WIDE_DEVICE_SIZE = 0x40000u;
         // While set, arch_reserved_blocks answers that aperture as the kernel's own device.
         extern bool g_device_reserved;
     }

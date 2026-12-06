@@ -10,9 +10,11 @@
 # KICKOS_HAVE_ASPACE half of the merged walk is preprocessed away, and that half is what the
 # three translating arches run: a gate reading only this one witnesses an equivalence claim
 # over source text the compiler never saw.
+# With rv32imac's fixed code window, which no translating backend has.
 kickos_add_unit_test(NAME range_check
   SOURCES range_check.cc "${PROJECT_SOURCE_DIR}/kernel/syscall/syscall_mem.cc"
   INCLUDES "${PROJECT_SOURCE_DIR}/kernel/syscall" "${CMAKE_CURRENT_SOURCE_DIR}"
+  DEFINITIONS ARCH_MPU_CODE_WINDOW_FIXED=1
   LIBRARIES kickos_kseam)
 
 # THE SAME SOURCE AT THE TRANSLATING POSTURE. The range list the checks consult lives in the

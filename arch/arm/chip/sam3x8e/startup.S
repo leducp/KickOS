@@ -23,13 +23,17 @@ g_isr_vector:
     /* Peripheral interrupts 0..44 -> the generic IRQ-as-event entry, except the TC0 ch0
      * line, which carries the monotonic-clock wrap observer (chip_sam3x8e.cc). */
     .rept KICKOS_LAYOUT_LINE_TC0_IRQ
-    .word kickos_arm_default_irq
+    .word KICKOS_VECTOR(kickos_arm_default_irq)
     .endr
-    .word kickos_tc0_clock_isr       /* TC0 ch0 overflow (clock wrap) */
+    .word KICKOS_VECTOR(kickos_tc0_clock_isr) /* TC0 ch0 overflow (clock wrap) */
     .rept KICKOS_MAX_IRQ - KICKOS_LAYOUT_LINE_TC0_IRQ - 1
-    .word kickos_arm_default_irq
+    .word KICKOS_VECTOR(kickos_arm_default_irq)
     .endr
     .size g_isr_vector, . - g_isr_vector
+
+#if KICKOS_ENTRY_BARRIER
+    KICKOS_ENTRY_STUB kickos_tc0_clock_isr
+#endif
 
     .text
     .thumb_func

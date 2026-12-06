@@ -20,6 +20,7 @@
 #include <kickos/arch/armv7m_trap_stack.h>
 /* KICKOS_KERNEL_STACK_SIZE, which PendSV_Handler compares a PSP against. */
 #include <kickos/board_config.h>
+#include "../common/core_vectors.inc"
 
     .syntax unified
     .thumb
@@ -160,6 +161,7 @@
     .thumb_func
     .global PendSV_Handler
 PendSV_Handler:
+    dsb                             /* first, or the reporter judges the thread's fault ours */
     ldr     r3, =g_arch_current
     ldr     r2, [r3]                /* outgoing ctx* (0 => first start) */
 #if KICKOS_TELEMETRY
@@ -168,7 +170,7 @@ PendSV_Handler:
        can rewrite. r3 keeps MSP 8-byte aligned across the later bl. */
     push    {r2, r3}
 #endif
-    cbz     r2, 1f                  /* nothing to save on the first entry */
+    cbz     r2, 7f                  /* nothing to save on the first entry */
     mrs     r0, psp
 #if KICKOS_KERNEL_STACKS
     /* THE PSP IS EITHER STACK, and which one is not a thing to refuse. A thread preempted
@@ -231,6 +233,23 @@ PendSV_Handler:
     mrs     r0, psplim
     str     r0, [r2, #F_CTX_SPLIM]
 #endif
+    /* A fault deferred at an entry owes the outgoing thread's claim, which needs this save.
+       Masked from the booking through the seat, as below. */
+7:
+    ldr     r0, =g_arch_fault_owed
+    ldr     r1, [r0]
+    cbz     r1, 1f
+    movs    r1, #0
+    str     r1, [r0]
+    push    {r2, r3}
+    cpsid   i
+    mov     r0, r2
+    bl      kickos_thread_claim_deferred
+    cbz     r0, 6f
+    ldr     r1, =g_arch_next
+    str     r0, [r1]
+6:
+    pop     {r2, r3}
 1:
     /* g_arch_next and the MPU stash are ONE pair and PendSV must consume them as one: a device
        IRQ (above PRIO_PENDSV) preempting between the two reschedules and replaces BOTH, so
@@ -409,6 +428,7 @@ PendSV_Handler:
     .thumb_func
     .global SVC_Handler
 SVC_Handler:
+    dsb                             /* first, as at PendSV_Handler */
     mrs     r0, psp                 /* r0 -> user hardware frame */
     /* Guards BOTH exits from here, at the SVC figure, which is the larger of the two: the
        fastpath below pushes the callee block through this PSP and returns in handler mode,
@@ -735,6 +755,10 @@ kickos_armv7m_svc_drop:
     isb
     bx      lr                      /* -> arch_syscall's caller, r0:r1=result */
 #endif
+
+/* The C entries the chip tables name. */
+    KICKOS_ENTRY_STUB SysTick_Handler
+    KICKOS_ENTRY_STUB kickos_arm_default_irq
 
 /* ------------------------------------------------------------------------- */
 /* arch_start(boot, first): enter the first thread from boot (thread/MSP) by  */

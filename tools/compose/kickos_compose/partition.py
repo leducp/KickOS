@@ -81,6 +81,7 @@ def admit_partition(paths, manifest_path, node):
         return report, None
     partition = Partition(paths, admitted, manifest)
     check_devices(files, admitted)
+    check_lines(files, admitted)
     check_reset_owner(files, admitted, manifest)
     check_led(files, admitted)
     check_unserved(files, admitted, manifest)
@@ -121,6 +122,29 @@ def check_devices(files, admitted):
                                     % (grant.task.label(), grant.path, k, shared, held.task.label(), j,
                                        files[j].filename, line_of(held.node)))
                     break
+
+
+def chip_sources(made):
+    """[(the chip file's source number, Line)] of every line a node's tasks take: a cluster's
+    line number less its `line_offset`, so two clusters' numberings of one source compare equal."""
+    offset = made.chip.line_offsets.get(made.cluster, 0)
+    return [(line.line - offset, line) for task in made.tasks for line in task.lines]
+
+
+def check_lines(files, admitted):
+    """partition.line: an interrupt source two nodes take."""
+    for k, later in enumerate(admitted):
+        for j in range(k):
+            held = dict(chip_sources(admitted[j]))
+            for source, line in chip_sources(later):
+                if source not in held:
+                    continue
+                taken = held[source]
+                files[k].refuse(line.node, "partition.line",
+                                "`%s` of %s on node %d is the chip's interrupt source %d, which %s takes as `%s` "
+                                "on node %d (%s:%d)"
+                                % (line.path, line.task.label(), k, source, taken.task.label(), taken.path, j,
+                                   files[j].filename, line_of(taken.node)))
 
 
 def check_reset_owner(files, admitted, manifest):

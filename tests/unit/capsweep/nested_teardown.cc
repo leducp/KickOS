@@ -455,6 +455,48 @@ namespace kickos
             EXPECT_NE(sender->state, ThreadState::BLOCKED);
         }
 
+        namespace
+        {
+            Thread* g_publisher = nullptr;
+            Thread* g_seated = nullptr;
+            uint8_t g_stdout_type = 0xFFu;
+
+            void publish_the_first_console()
+            {
+                trace_add("publish");
+                Endpoint* const ep = endpoint();
+                int const handle = kernel().endpoints.handle_for(kernel().endpoints.index_of(ep));
+                EXPECT_TRUE(cap_console_publish(g_publisher, handle, kickos::IrqLock()))
+                    << "fixture: the console endpoint was published";
+                g_stdout_type = cap_slot(g_seated->caps, KOS_CAP_STDOUT)->type;
+            }
+        }
+
+        // The sweep has passed the standard output slot, so a seat landing there now is one no
+        // chunk ever releases.
+        TEST_F(CapSweep, the_first_publish_seats_no_thread_whose_sweep_has_started)
+        {
+            Thread* const outer = seat_pool(0, PRIO_SWEEPER);
+            outer->dying = true;
+            attach_caps(outer, SWEEP_WIDTH);
+            g_seated = outer;
+            g_publisher = spawn(1, PRIO_PEER);
+            attach_caps(g_publisher, KICKOS_CAP_FIRST_DYNAMIC + 1);
+            ASSERT_EQ(cap_slot(outer->caps, KOS_CAP_STDOUT)->type,
+                      static_cast<uint8_t>(CapType::CAP_EMPTY))
+                << "fixture: nothing was published before the sweep";
+
+            trace_reset();
+            run_in_chunk_gap(publish_the_first_console, GAP_AFTER_FIRST_CHUNK);
+
+            cap_teardown(outer);
+
+            EXPECT_STREQ(trace(), "gap1 gap2 publish gap3 gap4")
+                << "the publish runs after the chunk holding the standard output slot";
+            EXPECT_EQ(g_stdout_type, static_cast<uint8_t>(CapType::CAP_EMPTY))
+                << "the publish seated a thread whose sweep had passed its standard output";
+        }
+
         // --- an endpoint dead for good ----------------------------------------------------
 
         namespace

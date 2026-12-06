@@ -419,6 +419,7 @@ namespace kickos
         // per listed crossing from that. An install added above this line shifts every one of
         // them positionally, and the seating panics rather than boot past a shifted slot.
         amp_ports_seat(root_tcb);
+        amp::calls_open();
 #endif
 #if KICKOS_AMP_SHARE
         amp_share_seat(root_tcb);

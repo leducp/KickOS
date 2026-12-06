@@ -481,74 +481,9 @@ namespace kickos
         return thread_writable_ok(sched::current(), ptr, len);
     }
 
-    // Require both read and write validation, including architecture fallbacks.
-    // A read-only reply destination must be rejected.
     bool user_readable_and_writable_ok(uintptr_t ptr, size_t read_len, size_t write_len)
     {
-        Thread* const c = sched::current();
-        bool read_seen = false;
-        bool write_seen = false;
-        if (c != nullptr)
-        {
-            read_seen = (read_len == 0);
-            write_seen = (write_len == 0);
-            // A wrapping extent asks the set nothing and is still offered to the arch hook.
-            bool read_asks = (not read_seen and ptr + read_len >= ptr);
-            bool write_asks = (not write_seen and ptr + write_len >= ptr);
-            if (write_asks and read_only_overlaps(c, ptr, ptr + write_len))
-            {
-                write_asks = false; // the set answers no write here, as user_range_ok says
-            }
-            for (arch_mpu_region const& r : c->mpu)
-            {
-                if (not read_asks and not write_asks)
-                {
-                    break;
-                }
-                uintptr_t const rend = r.base + r.size;
-                if (rend < r.base or ptr < r.base or not region_answers_pointers(r))
-                {
-                    continue;
-                }
-                if (read_asks and (r.attr & ARCH_MPU_R) == ARCH_MPU_R and ptr + read_len <= rend)
-                {
-                    read_seen = true;
-                    read_asks = false;
-                }
-                if (write_asks and (r.attr & ARCH_MPU_W) == ARCH_MPU_W
-                    and ptr + write_len <= rend)
-                {
-                    write_seen = true;
-                    write_asks = false;
-                }
-            }
-#if KICKOS_HAVE_ASPACE
-            if (read_asks or write_asks)
-            {
-                VirtualRanges const* const ranges = domain_ranges(thread_domain(c));
-                if (ranges != nullptr)
-                {
-                    if (read_asks and ranges->covers(ptr, read_len, map_rights_of(ARCH_MPU_R)))
-                    {
-                        read_seen = true;
-                    }
-                    if (write_asks and ranges->covers(ptr, write_len, map_rights_of(ARCH_MPU_W)))
-                    {
-                        write_seen = true;
-                    }
-                }
-            }
-#endif
-        }
-        if (not read_seen and not arch_user_text_readable(ptr, read_len))
-        {
-            return false;
-        }
-        if (not write_seen and not arch_user_data_writable(ptr, write_len))
-        {
-            return false;
-        }
-        return true;
+        return user_readable_ok(ptr, read_len) and user_writable_ok(ptr, write_len);
     }
 
     namespace
@@ -563,6 +498,18 @@ namespace kickos
                 return room;
             }
             return left;
+        }
+
+        // A core that never installed `space` is outside its edits' rendezvous: only the kernel
+        // lock keeps the frame of its alias from being freed.
+        void alias_admitted(UserOwner space)
+        {
+#if KICKOS_KERNEL_CORES > 1 and KICKOS_DEBUG
+            KICKOS_DEBUG_ASSERT(space == nullptr or arch_kernel_lock_held() != 0
+                                or space == user_space_of(sched::current()));
+#else
+            (void)space;
+#endif
         }
 #elif KICKOS_ARCH_ARENA_DCACHE
         // Whether [a, a + n) meets a non-cacheable region of the owner's set, which the kernel
@@ -618,6 +565,8 @@ namespace kickos
                          size_t n)
         {
 #if KICKOS_HAVE_ASPACE
+            alias_admitted(dspace);
+            alias_admitted(sspace);
             while (n != 0)
             {
                 size_t chunk = n;
@@ -761,6 +710,9 @@ namespace kickos
     // a granule boundary. Use memcpy to preserve effective-type rules (reent.h).
     bool kaccess_word_to_user(UserOwner dspace, uintptr_t udst, void const* kword)
     {
+#if KICKOS_HAVE_ASPACE
+        alias_admitted(dspace);
+#endif
         if ((udst & static_cast<uintptr_t>(sizeof(void*) - 1u)) != 0
             or not kstore_admitted(udst, sizeof(void*)))
         {
@@ -804,6 +756,7 @@ namespace kickos
 #if KICKOS_HAVE_ASPACE
     uint32_t* kaccess_word_get(WordRef const& w)
     {
+        alias_admitted(w.space);
         if ((w.va & (sizeof(uint32_t) - 1u)) != 0 or w.space == nullptr)
         {
             return nullptr;
@@ -821,6 +774,7 @@ namespace kickos
 
     void kaccess_word_put(WordRef const& w)
     {
+        alias_admitted(w.space);
         arch_aspace_release(w.space, w.va);
     }
 #endif

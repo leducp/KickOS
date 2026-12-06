@@ -181,6 +181,10 @@ extern "C"
     // drains that first.
     int32_t kos_uart_flush(struct kos_uart* u);
 
+    // kos_uart_flush's test taken once: 0 where the transmit path has drained, -KOS_EBUSY with
+    // bytes still in flight. NEVER waits.
+    int32_t kos_uart_drained(struct kos_uart* u);
+
     // Quiesce the channel: transmit and receive off, every interrupt source this backend
     // armed disarmed. Returns 0, or a negative kos_errno. Idempotent.
     //

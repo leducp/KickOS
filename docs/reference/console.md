@@ -836,7 +836,9 @@ the last bulk IN packet on USB CDC, where a transfer ending on a full packet is 
 zero-length one. The wait is bounded inside the driver, so a device that never drains costs that bound and
 never the endpoint. In a two-thread driver only the IRQ thread may touch the device, so the
 service thread drains the ring, then asks the IRQ thread for the device's half through the shared
-block and waits for its answer under the same bound. That bound is `KOS_CONSOLE_FLUSH_MAX` (2000)
+block, ringing it again at each poll, and waits for its answer under the same bound. The IRQ
+thread tests the transmit path once per ring (`kos_uart_drained`) and never waits on the device.
+That bound is `KOS_CONSOLE_FLUSH_MAX` (2000)
 polls at least `KOS_CONSOLE_FLUSH_SLEEP` (100 us) apart for the ring, and as many again for the
 device's half (`<kickos/sys/console_ring.h>`).
 

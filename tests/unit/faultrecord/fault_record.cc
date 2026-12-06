@@ -2,7 +2,8 @@
 // Copyright (c) 2026 Philippe Leduc
 //
 // What kickos_thread_fault_exit prints for the record its fault left: a PC line when the frame
-// was trusted, `PC unknown` when it was not.
+// was trusted, `PC unknown` when it was not. A fault deferred at an exception entry owes the
+// thread's slay claim, which the switcher fires and whose exit is the fault exit.
 
 #include <kickos/arch/arch.h>
 #include <kickos/diag.h>
@@ -31,9 +32,12 @@ namespace kickos
             constexpr uint8_t PRIO_LOW = 4;
             constexpr uint8_t PRIO_HIGH = 6;
 
+            Thread* g_peer = nullptr;
+
             void seat_victim()
             {
                 Thread* const peer = seat_pool(SLOT_PEER, PRIO_LOW);
+                g_peer = peer;
                 Thread* const victim = seat_pool(SLOT_VICTIM, PRIO_HIGH);
                 {
                     IrqLock lock;
@@ -48,6 +52,11 @@ namespace kickos
             void fault_exit()
             {
                 kickos_thread_fault_exit();
+            }
+
+            void slay_exit()
+            {
+                kickos_thread_slay_exit(nullptr);
             }
 
             bool printed(char const* fmt)
@@ -128,6 +137,65 @@ namespace kickos
                 run_noreturn(fault_exit);
                 EXPECT_TRUE(printed(KDIAG_F_FAULT_ADDR));
                 EXPECT_FALSE(printed(KDIAG_F_FAULT_ADDR_UNIT));
+            }
+
+            TEST_F(FaultRecordPc, a_deferred_fault_is_claimed_and_dies_through_the_fault_exit)
+            {
+                seat_victim();
+                Thread* const victim = kernel().current(kickos_kernel_core());
+                kickos_fault_record("CFSR", 0x400u, 0x1234u, 0, 0);
+                kickos_fault_record_at_entry(11u);
+                ASSERT_TRUE(kickos_fault_defer_kill());
+                EXPECT_TRUE(thread_slay_claim_pending(victim));
+                EXPECT_EQ(victim->cancel_kind, CANCEL_NONE)
+                    << "no cancel, so the task's end latches the fault";
+                g_redirects = 0;
+                g_redirect_target = nullptr;
+                EXPECT_EQ(kickos_thread_claim_deferred(&victim->ctx), &victim->ctx)
+                    << "still the one to run, it is switched into itself";
+                EXPECT_EQ(g_redirect_target, victim);
+                EXPECT_EQ(reinterpret_cast<void*>(g_redirect_entry),
+                          reinterpret_cast<void*>(&kickos_thread_slay_exit));
+                EXPECT_FALSE(thread_slay_claim_pending(victim)) << "the claim has fired";
+                g_fault_fmts = 0;
+                run_noreturn(slay_exit);
+                EXPECT_TRUE(printed(KDIAG_F_THREAD_FAULT));
+                EXPECT_TRUE(printed(KDIAG_F_FAULT_PC_STAT));
+                EXPECT_TRUE(printed(KDIAG_F_FAULT_AT_ENTRY));
+                EXPECT_FALSE(printed(KDIAG_F_THREAD_CONTAINED));
+            }
+
+            TEST_F(FaultRecordPc, a_claim_waits_where_the_victim_is_not_current_or_owes_none)
+            {
+                seat_victim();
+                Thread* const victim = kernel().current(kickos_kernel_core());
+                Thread* const peer = g_peer;
+                g_redirects = 0;
+                EXPECT_EQ(kickos_thread_claim_deferred(&victim->ctx), nullptr) << "owes none";
+                ASSERT_TRUE(kickos_fault_defer_kill());
+                EXPECT_EQ(kickos_thread_claim_deferred(&peer->ctx), nullptr) << "not current";
+                EXPECT_EQ(kickos_thread_claim_deferred(nullptr), nullptr);
+                EXPECT_EQ(g_redirects, 0u);
+                EXPECT_TRUE(thread_slay_claim_pending(victim)) << "left to its next switch in";
+            }
+
+            TEST_F(FaultRecordPc, a_dying_thread_defers_no_fault)
+            {
+                seat_victim();
+                Thread* const victim = kernel().current(kickos_kernel_core());
+                victim->dying = true;
+                EXPECT_FALSE(kickos_fault_defer_kill());
+                EXPECT_EQ(victim->fault_deferred, 0u);
+                victim->dying = false;
+            }
+
+            TEST_F(FaultRecordPc, a_fresh_record_names_no_entry)
+            {
+                seat_victim();
+                kickos_fault_record_at_entry(15u);
+                kickos_fault_record("CFSR", 0x400u, 0x1234u, 0, 0);
+                run_noreturn(fault_exit);
+                EXPECT_FALSE(printed(KDIAG_F_FAULT_AT_ENTRY));
             }
 
             TEST_F(FaultRecordPc, a_fault_with_a_frame_prints_its_pc)

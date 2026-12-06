@@ -29,8 +29,8 @@ namespace
 {
     // Peer synchronization requires the multicore code paths.
     static_assert(KICKOS_KERNEL_CORES > 1,
-                  "map_exec must compile the multicore arm of removal_owes_rendezvous, "
-                  "peer_cores and instruction_side_rendezvous");
+                  "map_exec must compile the multicore arm of removal_owes, resident_peers "
+                  "and peer_rendezvous");
     static_assert(KICKOS_NUM_CORES > 1, "the peer set needs a core other than this one");
 
     constexpr uint32_t RUNNING_CORE = 0;
@@ -215,9 +215,10 @@ TEST_F(MapExec, TheDebtIsTakenOncePerMapAndNotOncePerInvalidate)
     EXPECT_EQ(ops_with(OP_RENDEZVOUS), 1u);
 }
 
-// Data replacements and new executable mappings.
+// Data replacements and new executable mappings. A peer may hold the kernel's alias of a
+// replaced data leaf's frame until it answers, so that removal owes the rendezvous too.
 
-TEST_F(MapExec, MapOverANonExecutableLeafRingsNothing)
+TEST_F(MapExec, MapOverADataLeafWaitsForThePeers)
 {
     seed(VA_DEEP, PA_A, RIGHTS_DATA);
 
@@ -225,7 +226,8 @@ TEST_F(MapExec, MapOverANonExecutableLeafRingsNothing)
               ARCH_ASPACE_OK);
 
     EXPECT_EQ(ops_with(OP_TLBI_PAGE_IS), 2u);
-    EXPECT_EQ(ops_with(OP_RENDEZVOUS), 0u);
+    ASSERT_EQ(ops_with(OP_RENDEZVOUS), 1u);
+    EXPECT_EQ(op_at(static_cast<size_t>(last_index_of(OP_RENDEZVOUS))).arg, PEER_MASK);
 }
 
 TEST_F(MapExec, MapIntoAnInvalidLeafRingsNothing)
@@ -254,25 +256,11 @@ TEST_F(MapExec, AnUncachedMapsLeafSelectsTheNonCacheableAttribute)
         << "the control: an ordinary map's leaf is write-back";
 }
 
-// Propagate executable removal across recursive calls.
+// Propagate the removal debt across recursive calls.
 
-TEST_F(MapExec, TheDebtSurvivesTheDEEPERRecursionOfTwo)
+TEST_F(MapExec, ADataRemapAcrossTwoTablesRingsOnce)
 {
-    // Only the second leaf requires instruction synchronization.
     seed(VA_CROSS_LOW, PA_A, RIGHTS_DATA);
-    seed(VA_CROSS_HIGH, PA_B, RIGHTS_EXEC);
-
-    ASSERT_EQ(arch_aspace_map(space, VA_CROSS_LOW, PA_C, 2, RIGHTS_DATA, ARCH_MAP_NORMAL),
-              ARCH_ASPACE_OK);
-
-    EXPECT_EQ(ops_with(OP_RENDEZVOUS), 1u);
-    EXPECT_EQ(ops_with(OP_TLBI_PAGE_IS), 4u);
-}
-
-TEST_F(MapExec, TheDebtSurvivesTheEARLIERRecursionOfTwo)
-{
-    // The second call must preserve the first leaf's synchronization requirement.
-    seed(VA_CROSS_LOW, PA_A, RIGHTS_EXEC);
     seed(VA_CROSS_HIGH, PA_B, RIGHTS_DATA);
 
     ASSERT_EQ(arch_aspace_map(space, VA_CROSS_LOW, PA_C, 2, RIGHTS_DATA, ARCH_MAP_NORMAL),
@@ -355,9 +343,8 @@ TEST_F(MapExec, TheRollbackOfAFailedMapRingsForTheExecutableLeafItRemoves)
     EXPECT_EQ(static_cast<size_t>(at), ops_count() - 1u);
 }
 
-TEST_F(MapExec, TheRollbackOfANonExecutableMapRingsNothing)
+TEST_F(MapExec, TheRollbackOfADataMapWaitsForThePeers)
 {
-    // Data-only rollback requires no instruction synchronization.
     seed(VA_CROSS_BELOW, PA_A, RIGHTS_DATA);
     set_frame_budget(0);
 
@@ -365,7 +352,23 @@ TEST_F(MapExec, TheRollbackOfANonExecutableMapRingsNothing)
               ARCH_ASPACE_ENOMEM);
 
     EXPECT_EQ(arch_aspace_frame_at(space, VA_CROSS_LOW), 0u);
-    EXPECT_EQ(ops_with(OP_RENDEZVOUS), 0u);
+    ASSERT_EQ(ops_with(OP_RENDEZVOUS), 1u);
+    EXPECT_EQ(op_at(static_cast<size_t>(last_index_of(OP_RENDEZVOUS))).arg, PEER_MASK);
+}
+
+TEST_F(MapExec, ARollbackThatGivesBackOnlyATableWaitsForThePeersFirst)
+{
+    // The level-2 table is linked, the level-3 one is refused: no leaf was ever installed.
+    set_frame_budget(1);
+    uint32_t const before = frames_freed();
+
+    ASSERT_EQ(arch_aspace_map(space, VA_DEEP, PA_A, 1, RIGHTS_DATA, ARCH_MAP_NORMAL),
+              ARCH_ASPACE_ENOMEM);
+
+    EXPECT_EQ(frames_freed() - before, 1u);
+    ASSERT_EQ(ops_with(OP_RENDEZVOUS), 1u) << "a peer's walk may still be in the table";
+    EXPECT_EQ(op_at(static_cast<size_t>(last_index_of(OP_RENDEZVOUS))).arg, PEER_MASK);
+    EXPECT_EQ(frames_freed_at_rendezvous(), before);
 }
 
 // Check executable/data classification through unmap.
@@ -379,13 +382,34 @@ TEST_F(MapExec, UnmapOfTheSameLeafRingsToo)
     EXPECT_EQ(ops_with(OP_RENDEZVOUS), 1u);
 }
 
-TEST_F(MapExec, UnmapOfANonExecutableLeafRingsNothing)
+TEST_F(MapExec, UnmapOfADataLeafWaitsForThePeersBeforeItsTablesGoBack)
 {
     seed(VA_DEEP, PA_A, RIGHTS_DATA);
+    uint32_t const before = frames_freed();
 
     ASSERT_EQ(arch_aspace_unmap(space, VA_DEEP, 1), ARCH_ASPACE_OK);
 
-    EXPECT_EQ(ops_with(OP_RENDEZVOUS), 0u);
+    ASSERT_EQ(ops_with(OP_RENDEZVOUS), 1u) << "a peer may still hold the frame's alias";
+    EXPECT_EQ(op_at(static_cast<size_t>(last_index_of(OP_RENDEZVOUS))).arg, PEER_MASK);
+    EXPECT_EQ(frames_freed() - before, 2u);
+    EXPECT_EQ(frames_freed_at_rendezvous(), before);
+}
+
+TEST_F(MapExec, UnmapInASpaceNoPeerRanRingsNoPeer)
+{
+    struct arch_aspace* const mine = arch_aspace_create();
+    ASSERT_NE(mine, nullptr);
+    arch_aspace_activate(mine);
+    ASSERT_EQ(arch_aspace_map(mine, VA_DEEP, PA_A, 1, RIGHTS_DATA, ARCH_MAP_NORMAL),
+              ARCH_ASPACE_OK);
+    ops_clear();
+
+    ASSERT_EQ(arch_aspace_unmap(mine, VA_DEEP, 1), ARCH_ASPACE_OK);
+
+    int const at = last_index_of(OP_RENDEZVOUS);
+    ASSERT_GE(at, 0);
+    EXPECT_EQ(op_at(static_cast<size_t>(at)).arg, 0u);
+    arch_aspace_destroy(mine);
 }
 
 TEST_F(MapExec, TheTablesAnUnmapEmptiesGoBackOnlyAfterTheBroadcastSweep)

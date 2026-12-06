@@ -60,12 +60,12 @@
  * arch_x86_64.cc asserts. */
 #define KICKOS_X86_64_TRAP_NEST 888
 
-/* The ring 3 syscall on the block. 2088 on qemu-x86_64, a task create seeding the new task's
+/* The ring 3 syscall on the block. 2104 on qemu-x86_64, a task create seeding the new task's
  * space; arch_x86_64.cc refuses more than 9 grants:
  *   syscall_dispatch[176] -> task_create_call[224] -> spawn_locked[448] -> thread_create[128]
  *   -> task_for[48] -> domain_for[96] -> claim_slot[48] -> aspace_image_seed[128]
  *   -> arch_aspace_map[144] -> map_into[112] x5 -> kickos_frame_alloc[32] -> ... */
-#define KICKOS_X86_64_TRAP_DEPTH_SYSK 2096
+#define KICKOS_X86_64_TRAP_DEPTH_SYSK 2112
 
 /* An interrupt nested below arch_irq_window, the one place a ring 3 syscall opens interrupts on
  * the block: the syscall entry's frame and a ring 0 interrupt's whole extent, FRAME + NEST, which
@@ -83,13 +83,13 @@
  * by IRQ's chain, which bounds the reporter those vectors actually take. */
 #define KICKOS_X86_64_TRAP_DEPTH_IST 704
 
-/* The fault and slay stubs on the block with an interrupt nested below: 1016 on qemu-x86_64
+/* The fault and slay stubs on the block with an interrupt nested below: 1032 on qemu-x86_64
  * under GCC 16.2, a dying task's teardown releasing its address space down the map editor's
  * walks. */
-#define KICKOS_X86_64_TRAP_DEPTH_EXITK 1024
+#define KICKOS_X86_64_TRAP_DEPTH_EXITK 1040
 
-/* The same stubs through the switch: 1016 on qemu-x86_64 under GCC 16.2, down EXITK's chain. */
-#define KICKOS_X86_64_TRAP_DEPTH_EXITKSW 1024
+/* The same stubs through the switch: 1032 on qemu-x86_64 under GCC 16.2, down EXITK's chain. */
+#define KICKOS_X86_64_TRAP_DEPTH_EXITKSW 1040
 
 /* idle_entry's own frame and arch_idle_wait's, above the interrupt idle waits for: 24 on both
  * presets. */

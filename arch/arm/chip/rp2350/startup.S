@@ -32,18 +32,22 @@ g_isr_vector:
        kernel irq_table slot. KICKOS_KERNEL_LINES (CMakeLists.txt) carries it to irq_claim
        under the same condition, which refuses a capability over the line. */
     .rept KICKOS_LAYOUT_LINE_SIO_IRQ_BELL
-    .word kickos_arm_default_irq
+    .word KICKOS_VECTOR(kickos_arm_default_irq)
     .endr
-    .word kickos_rp2350_doorbell_service
+    .word KICKOS_VECTOR(kickos_rp2350_doorbell_service)
     .rept KICKOS_MAX_IRQ - KICKOS_LAYOUT_LINE_SIO_IRQ_BELL - 1
-    .word kickos_arm_default_irq
+    .word KICKOS_VECTOR(kickos_arm_default_irq)
     .endr
 #else
     .rept KICKOS_MAX_IRQ
-    .word kickos_arm_default_irq
+    .word KICKOS_VECTOR(kickos_arm_default_irq)
     .endr
 #endif
     .size g_isr_vector, . - g_isr_vector
+
+#if KICKOS_ENTRY_BARRIER
+    KICKOS_ENTRY_STUB kickos_rp2350_doorbell_service
+#endif
 
     /* The datasheet 5.9.5.1 "Minimum Arm IMAGE_DEF": the 20-byte block the bootrom accepts for
      * an UNSIGNED image on a chip with CRIT1.SECURE_BOOT_ENABLE clear. image_type_flags 0x1021 =

@@ -124,6 +124,8 @@ namespace
         // that thread runs.
         struct arch_mpu_region const* applied = nullptr;
         size_t applied_n = 0;
+        // False only while the arena stands at `applied`.
+        bool arena_open = true;
 
         // --- emulated device IRQ hand-off (async-signal to ISR) ---
         Atomic<sig_atomic_t, Order::RELAXED> pending_irq = -1;
@@ -281,6 +283,7 @@ namespace
         if (sim().arena != nullptr)
         {
             mprotect(sim().arena, sim().arena_size, PROT_READ | PROT_WRITE);
+            sim().arena_open = true;
         }
     }
     // Fail closed: a hostile grant must never mprotect host memory or de-execute code.
@@ -358,6 +361,7 @@ namespace
             [](uintptr_t base, size_t size, int prot) {
                 mprotect(reinterpret_cast<void*>(base), size, prot);
             });
+        sim().arena_open = false;
     }
 
     // A context mid-syscall keeps whole-arena access across a blocking switch back into it.
@@ -378,7 +382,11 @@ namespace
     void isr_frame_leave(SimContext* interrupted)
     {
         sim().isr_depth = sim().isr_depth - 1;
-        if (sim().isr_depth == 0 and sim().current != interrupted)
+        if (sim().isr_depth != 0)
+        {
+            return;
+        }
+        if (sim().current != interrupted)
         {
 #if defined(KICKOS_TELEMETRY) && KICKOS_TELEMETRY
             // Several wakes in one ISR collapse to this one swap, so one SWITCH record.
@@ -388,6 +396,12 @@ namespace
 #if defined(KICKOS_TELEMETRY) && KICKOS_TELEMETRY
             trace_emit_switch_in();
 #endif
+        }
+        // A context preempted in user code resumes here, under whatever a switch-in during the
+        // ISR raised: lower on its own stack, the IRQ signals still blocked by the handler.
+        if (sim().arena_open and sim().current != nullptr and sim().current->raised == 0)
+        {
+            arena_lower_to_applied();
         }
     }
 
@@ -1126,9 +1140,9 @@ void arch_timer_disarm(void)
 // stack, arch_switch not having swapped yet. THIS MUST NOT LOWER TO THE INCOMING RESTING
 // POSTURE: that would PROT_NONE the outgoing thread's arena-resident stack and fault the
 // swap itself. It RECORDS the incoming set and RAISES the arena, and the incoming
-// thread's resting posture is applied on ITS OWN stack at its return-to-user boundary
-// (arena_lower_to_applied, or the trampoline for a fresh thread). The regions pointer is the
-// caller's TCB regions[], stable while the thread runs.
+// thread's resting posture is applied on ITS OWN stack at its return-to-user boundary: the
+// syscall return, the ISR return, or the trampoline for a fresh thread. The regions pointer is
+// the caller's TCB regions[], stable while the thread runs.
 void arch_mpu_apply(struct arch_mpu_region const* regions, size_t n,
                     struct arch_mpu_encoded const* image)
 {
@@ -1389,8 +1403,6 @@ bool arch_user_data_writable(uintptr_t ptr, size_t len)
 uint64_t arch_syscall64(uintptr_t nr,
                         uintptr_t a0, uintptr_t a1, uintptr_t a2, uintptr_t a3, uintptr_t a4)
 {
-    // Tracked per context in SimContext::raised: a switch-in reinstates the caller's resting
-    // posture while it still runs kernel code, and guard_apply_current re-raises.
     SimContext* self = nullptr;
     if (sim().arena != nullptr and sim().current != nullptr)
     {
@@ -1401,11 +1413,15 @@ uint64_t arch_syscall64(uintptr_t nr,
     uint64_t r = syscall_dispatch(nr, a0, a1, a2, a3, a4);
     if (self != nullptr)
     {
+        // Masked: a switch landing between the count and the lowering would resume this
+        // context in user code mid-way through a stale region walk.
+        arch_irq_state_t s = arch_irq_save();
         self->raised = self->raised - 1;
         if (self->raised == 0)
         {
             arena_lower_to_applied();
         }
+        arch_irq_restore(s);
     }
     return r;
 }

@@ -12,6 +12,7 @@
 
 #include <kickos/image.h>
 
+#include "stub_seam.h"
 #include "sys_fixture.h"
 #include "syscall_internal.h"
 
@@ -133,6 +134,68 @@ namespace kickos
                 ASSERT_NE(second, KOS_TASK_NONE);
                 EXPECT_EQ(task_decl_of(resolve(second)), 1);
                 EXPECT_EQ(pages_of(resolve(second)), need);
+            }
+
+            struct WideDriver
+            {
+                kos_task_decl decl[1];
+                kos_decl_grant grant[1];
+                char names[4];
+            };
+
+            WideDriver const WIDE_DRIVER = {
+                {
+                    {static_cast<uint32_t>(offsetof(WideDriver, names)),
+                     static_cast<uint32_t>(offsetof(WideDriver, grant)), 0u, KOS_AUTH_MEMORY, 1024u,
+                     1u, KOS_DECL_DRIVER | KOS_DECL_ON_REQUEST, MAIN_PRIO, MAIN_PRIO, 0u, 0u,
+                     KICKOS_SEAM_DECL_BUDGETS},
+                },
+                {
+                    {KOS_DECL_DEVICE, 0u, 0u, 0u, 0u, static_cast<uint32_t>(STUB_WIDE_DEVICE_SIZE),
+                     STUB_WIDE_DEVICE_BASE},
+                },
+                "drv",
+            };
+
+            // The pages of `t`'s space mapping the wide device window onto its own frames.
+            uint32_t wide_window_mapped(Task* t)
+            {
+                IrqLock lock;
+                Domain const* const d = task_domain(t);
+                VirtualRanges const* const ranges = domain_ranges(d);
+                struct arch_aspace* const space = domain_space(d);
+                uint32_t n = 0;
+                for (size_t i = 0; ranges != nullptr and i < VirtualRanges::capacity(); i++)
+                {
+                    VirtualRange const* const e = ranges->at(i);
+                    if (e == nullptr or e->pages != STUB_WIDE_DEVICE_SIZE / G)
+                    {
+                        continue;
+                    }
+                    for (uint32_t k = 0; k < e->pages; k++)
+                    {
+                        if (arch_aspace_frame_at(space, e->base + k * G)
+                            == STUB_WIDE_DEVICE_BASE + k * G)
+                        {
+                            n++;
+                        }
+                    }
+                }
+                return n;
+            }
+
+            // A packaged driver's declared windows reserve their tables as a caller's windows do,
+            // so a window past one mapping pass is not refused for want of them.
+            TEST_F(PageBudget, a_driver_s_declared_window_past_one_pass_is_mapped_whole)
+            {
+                ASSERT_GT(STUB_WIDE_DEVICE_SIZE / G, ASPACE_MAP_PASS_PAGES)
+                    << "fixture: one pass maps the whole window";
+                declare(WIDE_DRIVER.decl, 1);
+                kos_task_t h = KOS_TASK_NONE;
+                ASSERT_EQ(create_task(main_, 0, 0, 0, &h), 0);
+                Task* const t = resolve(h);
+                ASSERT_NE(t, nullptr);
+                EXPECT_EQ(wide_window_mapped(t), STUB_WIDE_DEVICE_SIZE / G);
             }
 
             // Declarations created straight from their records, a member of each reserving in its

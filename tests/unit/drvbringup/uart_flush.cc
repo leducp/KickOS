@@ -5,8 +5,8 @@
 // answers only once the ring AND the device's transmit path have drained, or its bound expired,
 // and the reply carries which. The service loop of <kickos/sys/console_service.h> and the IRQ
 // loop of <kickos/sys/uart_service.h> run here on two host threads over a fake device whose FIFO
-// empties only through kos_uart_flush, so a byte still in the FIFO when the reply goes is a drain
-// that did not wait. Also the IRQ loop's count of the wakes that found nothing.
+// empties only through a test of its transmit path, so a byte still in the FIFO when the reply goes
+// is a drain that did not wait. Also the IRQ loop's count of the wakes that found nothing.
 
 #include <kickos/sys/driver_service.h>
 #include <kickos/sys/uart_service.h>
@@ -44,8 +44,13 @@ namespace
     uint8_t g_fifo[FIFO_DEPTH];
     uint32_t g_fifo_used = 0u;
     std::string g_wire;
+    // Non-zero: the transmit path never drains, every test answering it.
     int32_t g_flush_rc = 0;
+    // The tests answered busy before the transmit path drains.
+    uint32_t g_busy_tests = 0u;
+    // Blocking flushes, a wait on the device, and single tests of its transmit path.
     std::atomic<uint32_t> g_dev_flushes{0u};
+    std::atomic<uint32_t> g_drained_tests{0u};
 
     std::atomic<uint32_t> g_sleeps{0u};
     std::atomic<bool> g_real_sleep{true};
@@ -54,6 +59,8 @@ namespace
     std::atomic<uint32_t> g_rx_errors{0u};
     struct kos_uart_stats* g_rx_stats = nullptr;
     std::atomic<uint32_t> g_waits{0u};
+    // Under g_lock: the current IRQ thread is blocked in its wait.
+    bool g_waiting = false;
 
     // The service thread's script: what each receive delivers, a plain send or a KOS_UART_DRAIN
     // call, and what the device held when the receive after the last message was reached.
@@ -77,12 +84,15 @@ namespace
         g_fifo_used = 0u;
         g_wire.clear();
         g_flush_rc = 0;
+        g_busy_tests = 0u;
         g_dev_flushes = 0u;
+        g_drained_tests = 0u;
         g_sleeps = 0u;
         g_real_sleep = true;
         g_rx_errors = 0u;
         g_rx_stats = nullptr;
         g_waits = 0u;
+        g_waiting = false;
         g_script_len = 0u;
         for (uint32_t& badge : g_script_badge)
         {
@@ -108,6 +118,23 @@ namespace
         t_generation = generation;
         struct kos_uart dev = {};
         uart::irq_loop(dev, sh);
+    }
+
+    // Until the IRQ thread is blocked in its wait with no raise pending: one still working when
+    // its arm ends would count its next wake into the next arm's block.
+    void wait_parked()
+    {
+        for (uint32_t i = 0; i < 20000u; i++)
+        {
+            {
+                std::lock_guard<std::mutex> lk(g_lock);
+                if (g_waiting and not g_pending)
+                {
+                    return;
+                }
+            }
+            std::this_thread::sleep_for(std::chrono::microseconds(100));
+        }
     }
 
     std::thread start_irq_thread(uart::Shared* sh)
@@ -184,7 +211,12 @@ extern "C"
     {
         g_waits.store(g_waits.load() + 1u);
         std::unique_lock<std::mutex> lk(g_lock);
+        g_waiting = true;
         g_raised.wait(lk, [] { return g_pending or t_generation != g_generation; });
+        if (t_generation == g_generation)
+        {
+            g_waiting = false;
+        }
         while (t_generation != g_generation)
         {
             // An earlier arm's thread: returning would let irq_loop exit the process.
@@ -226,17 +258,35 @@ extern "C"
         return took;
     }
 
-    int32_t kos_uart_flush(struct kos_uart*)
+    int32_t kos_uart_drained(struct kos_uart*)
     {
-        g_dev_flushes.store(g_dev_flushes.load() + 1u);
+        g_drained_tests.store(g_drained_tests.load() + 1u);
         std::lock_guard<std::mutex> lk(g_lock);
         if (g_flush_rc != 0)
         {
             return g_flush_rc;
         }
+        if (g_busy_tests != 0u)
+        {
+            g_busy_tests--;
+            return -KOS_EBUSY;
+        }
         g_wire.append(reinterpret_cast<char const*>(g_fifo), g_fifo_used);
         g_fifo_used = 0u;
         return 0;
+    }
+
+    int32_t kos_uart_flush(struct kos_uart* u)
+    {
+        g_dev_flushes.store(g_dev_flushes.load() + 1u);
+        while (true)
+        {
+            int32_t const rc = kos_uart_drained(u);
+            if (rc != -KOS_EBUSY or g_flush_rc != 0)
+            {
+                return rc;
+            }
+        }
     }
 
     int32_t kos_uart_close(struct kos_uart*)
@@ -270,6 +320,27 @@ namespace
         EXPECT_EQ(g_reply_status, 0);
         EXPECT_EQ(g_fifo_at_reply, 0u) << "the reply went with bytes still in the device's FIFO";
         EXPECT_EQ(g_wire_at_return.find("hello"), 0u) << "wire: " << g_wire_at_return;
+        retire_irq_thread();
+        irq.detach();
+    }
+
+    // The IRQ thread tests a busy transmitter once per wake and never waits on it: the service
+    // thread rings again at each poll until the test finds it drained.
+    TEST(UartFlush, a_busy_transmitter_is_tested_once_per_ring_and_never_waited_on)
+    {
+        arm_reset();
+        uart::shared_init(&g_sh);
+        g_busy_tests = 5u;
+        std::thread irq = start_irq_thread(&g_sh);
+        g_script[0] = "hello\n";
+        g_script[1] = DRAIN;
+        g_script_len = 2u;
+        EXPECT_EQ(kickos::console::console_serve_loop<uart::Transport>(&g_sh), -KOS_EBADF);
+        EXPECT_EQ(g_reply_status, 0);
+        EXPECT_EQ(g_fifo_at_reply, 0u);
+        EXPECT_EQ(g_dev_flushes, 0u) << "the IRQ thread waited on the device";
+        EXPECT_EQ(g_drained_tests, 6u);
+        wait_parked();
         retire_irq_thread();
         irq.detach();
     }
@@ -324,7 +395,7 @@ namespace
             std::this_thread::sleep_for(std::chrono::microseconds(100));
         }
         EXPECT_EQ(g_sh.flush_ack, 1u);
-        EXPECT_EQ(g_dev_flushes, 1u);
+        EXPECT_EQ(g_drained_tests, 1u);
         retire_irq_thread();
         irq.detach();
     }
@@ -338,7 +409,7 @@ namespace
         EXPECT_EQ(g_sleeps, kickos::console::KOS_CONSOLE_FLUSH_MAX);
     }
 
-    TEST(UartFlush, a_device_whose_flush_fails_is_reported_undrained_and_tried_once)
+    TEST(UartFlush, a_device_that_never_drains_is_reported_undrained_and_tested_once_per_wake)
     {
         arm_reset();
         uart::shared_init(&g_sh);
@@ -346,14 +417,11 @@ namespace
         g_real_sleep = false;
         std::thread irq = start_irq_thread(&g_sh);
         EXPECT_EQ(uart::flush(&g_sh), -KOS_EBUSY);
-        for (uint32_t i = 0; i < 2000u and g_dev_flushes == 0u; i++)
-        {
-            std::this_thread::sleep_for(std::chrono::microseconds(100));
-        }
-        (void)kos_notify(uart::KOS_UART_CAP_DOORBELL);
-        (void)kos_notify(uart::KOS_UART_CAP_DOORBELL);
-        std::this_thread::sleep_for(std::chrono::milliseconds(20));
-        EXPECT_EQ(g_dev_flushes, 1u) << "a failed request is retried on every wake";
+        wait_parked();
+        uint32_t const tests = g_drained_tests;
+        EXPECT_GE(tests, 1u);
+        EXPECT_LE(tests, kos_counter_load(&g_sh.stats.irq_wakes)) << "a wake tested the device twice";
+        EXPECT_EQ(g_dev_flushes, 0u) << "the IRQ thread waited on the device";
         EXPECT_NE(g_sh.flush_ack, g_sh.flush_req);
         retire_irq_thread();
         irq.detach();

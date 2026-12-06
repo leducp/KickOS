@@ -459,20 +459,32 @@ class Decl(object):
         self.root_levels[name] = []
 
     def _table(self, where, f, reason):
-        """A vector table the linked images carry, named by a sized symbol."""
-        shape = '%s: table wants <arch> [?]<symbol> [first=<n>] [prefix=<p>] reason: ...' % where
+        """A vector table the linked images carry, named by a sized symbol. With entry=, every
+        handler from slot entry-from on must start with that 32-bit code word, its first
+        halfword low."""
+        shape = ('%s: table wants <arch> [?]<symbol> [first=<n>] [prefix=<p>]'
+                 ' [entry=<0xhex> entry-from=<n>] reason: ...' % where)
         if reason is None or len(f) < 3:
             die(shape)
         first = 0
         prefix = ''
+        entry = None
+        entry_from = None
         for opt in f[3:]:
             if opt.startswith('first=') and opt[len('first='):].isdigit():
                 first = int(opt[len('first='):])
             elif opt.startswith('prefix=') and len(opt) > len('prefix='):
                 prefix = opt[len('prefix='):]
+            elif re.fullmatch(r'entry=0x[0-9a-fA-F]{1,8}', opt):
+                entry = int(opt[len('entry='):], 16)
+            elif opt.startswith('entry-from=') and opt[len('entry-from='):].isdigit():
+                entry_from = int(opt[len('entry-from='):])
             else:
                 die(shape)
-        self.tables.append((f[2].lstrip('?'), first, prefix, f[2].startswith('?')))
+        if (entry is None) != (entry_from is None):
+            die(shape)
+        self.tables.append((f[2].lstrip('?'), first, prefix, f[2].startswith('?'), entry,
+                            entry_from))
 
     def _vector(self, where, f, reason):
         """An assembly handler a table names: the level whose roots price it, or NONE. A symbol
@@ -1505,6 +1517,21 @@ def elf_read(path):
     return order, sections, symbols, code, word, mask
 
 
+def code_word(order, sections, symbols, data, at, labels):
+    """The two halfwords at `at`, the first low, read from the section of a symbol in `labels`
+    that `at` names, or None."""
+    for label in sorted(labels):
+        _value, _size, shndx = symbols.get(label, (0, 0, len(sections)))
+        if shndx >= len(sections):
+            continue
+        addr, size, off, typ, _link = sections[shndx]
+        if typ == 8 or not (addr <= at and at + 4 <= addr + size):
+            continue
+        lo, hi = struct.unpack_from(order + 'HH', data, off + at - addr)
+        return lo | (hi << 16)
+    return None
+
+
 def vector_refusals(decl, image, roots, priced_ctor):
     """[(key, refusal)] the image's vector tables and constructor array earn: a table entry naming
     a handler no root of the stack=main class is and no vector record prices, and a constructor
@@ -1513,7 +1540,7 @@ def vector_refusals(decl, image, roots, priced_ctor):
     order, sections, symbols, code, word, mask = elf_read(image)
     data = None
     out = []
-    for sym, first, prefix, optional in decl.tables:
+    for sym, first, prefix, optional, entry, entry_from in decl.tables:
         if sym not in symbols:
             if not optional:
                 out.append((sym, '%s links no vector table %s' % (image, sym)))
@@ -1535,6 +1562,18 @@ def vector_refusals(decl, image, roots, priced_ctor):
                 if n.startswith(prefix):
                     n = n[len(prefix):]
                 names.add(n)
+            if entry is not None and slot >= entry_from:
+                found = code_word(order, sections, symbols, data, handler & mask,
+                                  code.get(handler & mask, ()))
+                if found != entry:
+                    what = ', '.join(sorted(names)) or 'no symbol'
+                    shown = 'no code'
+                    if found is not None:
+                        shown = '0x%08x' % found
+                    out.append(((sym, slot, what, 'entry'),
+                                'ENTRY WITHOUT ITS BARRIER: %s slot %d of %s names 0x%x (%s), which'
+                                ' starts with %s and not 0x%08x'
+                                % (sym, slot, image, handler, what, shown, entry)))
             if names & roots or names & set(decl.vectors):
                 continue
             if any(n.startswith(v[:-1]) for n in names for v in decl.vectors if v.endswith('*')):

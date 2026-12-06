@@ -43,6 +43,8 @@ static_assert(KICKOS_PANIC_STACK_SIZE >= KICKOS_LX6_PANIC_FRAME + KICKOS_LX6_PAN
 
 static_assert(F_SIZE == KICKOS_LX6_TRAP_FRAME,
               "_kickos_int_level1 subtracts F_SIZE; the gate enforces KICKOS_LX6_TRAP_FRAME");
+static_assert(F_END <= F_SIZE - 16 and (F_SIZE % 16) == 0,
+              "the level-1 frame's slots reach the interruptee's base save area");
 
 static_assert(KICKOS_LX6_CORE_FRAME == 2 * KICKOS_LX6_TRAP_FRAME,
               "the APP_CPU's frame term is an interrupt's frame and a fault's below it");
@@ -633,7 +635,7 @@ void kickos_lx6_dispatch_l1(void)
 }
 
 // --- Unhandled synchronous exception (startup.S _kickos_lx6_fault shim) --------
-// LEVEL1INTERRUPT (cause 4) is demuxed to the ISR entry and never reaches the reporter.
+// Neither LEVEL1INTERRUPT (cause 4) nor ALLOCA (5) from a windowed frame reaches the reporter.
 void kickos_lx6_fault_report(uint32_t exccause, uint32_t excvaddr,
                              uint32_t epc1, uint32_t ps)
 {
@@ -651,6 +653,10 @@ void kickos_lx6_fault_report(uint32_t exccause, uint32_t excvaddr,
     else if (exccause == 3)
     {
         what = "load/store error";
+    }
+    else if (exccause == 5)
+    {
+        what = "alloca";
     }
     else if (exccause == 6)
     {

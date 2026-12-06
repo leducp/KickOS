@@ -14,6 +14,7 @@
 
 #include "regs.h"
 #include <kickos/arch/armv7m_fault_frame.h>
+#include "entry_fault.h"
 #include <kickos/arch/armv7m_trap_stack.h>
 #include <kickos/trace/record.h>
 
@@ -362,33 +363,41 @@ bool arch_fault_is_user_thread(void* frame)
     return kickos_arm_fault_exit_top() != 0;
 }
 
+// The address a fault's record names, and the unit that latched it where the core did not.
+static char const* armv7m_fault_addr(uint32_t cfsr, uintptr_t* addr, int* addr_valid)
+{
+    *addr = 0;
+    *addr_valid = 0;
+    // Taken whatever the core latched: a chip latch left set labels the NEXT thread's fault.
+    uintptr_t chip_addr = 0;
+    char const* const chip_unit = arch_fault_chip_addr(&chip_addr);
+    // MMFAR/BFAR hold a stale address unless the matching VALID bit is set.
+    if (cfsr & ARMV7M_CFSR_MMARVALID)
+    {
+        *addr = kickos::arm::reg32(SCB_MMFAR);
+        *addr_valid = 1;
+    }
+    else if (cfsr & ARMV7M_CFSR_BFARVALID)
+    {
+        *addr = kickos::arm::reg32(SCB_BFAR);
+        *addr_valid = 1;
+    }
+    else if (chip_unit != nullptr and armv7m_chip_addr_explains(cfsr))
+    {
+        *addr = chip_addr;
+        *addr_valid = 1;
+        return chip_unit;
+    }
+    return nullptr;
+}
+
 void arch_fault_redirect_to_exit(void* frame)
 {
     uint32_t const cfsr = kickos::arm::reg32(SCB_CFSR);
     uint32_t const hfsr = kickos::arm::reg32(SCB_HFSR);
     uintptr_t addr = 0;
     int addr_valid = 0;
-    // Taken whatever the core latched: a chip latch left set labels the NEXT thread's fault.
-    uintptr_t chip_addr = 0;
-    char const* const chip_unit = arch_fault_chip_addr(&chip_addr);
-    char const* addr_unit = nullptr;
-    // MMFAR/BFAR hold a stale address unless the matching VALID bit is set.
-    if (cfsr & ARMV7M_CFSR_MMARVALID)
-    {
-        addr = kickos::arm::reg32(SCB_MMFAR);
-        addr_valid = 1;
-    }
-    else if (cfsr & ARMV7M_CFSR_BFARVALID)
-    {
-        addr = kickos::arm::reg32(SCB_BFAR);
-        addr_valid = 1;
-    }
-    else if (chip_unit != nullptr and armv7m_chip_addr_explains(cfsr))
-    {
-        addr = chip_addr;
-        addr_valid = 1;
-        addr_unit = chip_unit;
-    }
+    char const* const addr_unit = armv7m_fault_addr(cfsr, &addr, &addr_valid);
     uint32_t* const f = static_cast<uint32_t*>(frame);
     if (frame == nullptr)
     {
@@ -492,6 +501,69 @@ void arch_fault_redirect_to_exit(void* frame)
     kickos_arm_fault_resume_privileged();
 }
 
+// Nonzero once a deferred fault owes the running thread's claim, which PendSV_Handler fires and
+// clears after it saves that thread's context.
+volatile uint32_t g_arch_fault_owed = 0;
+
+// A fault over an entry that ran only its barrier, from the unprivileged thread on the PSP, is
+// that thread's: recorded against it and its death deferred, so the entry it preempted finishes.
+// `frame` is the preempted handler's, on the MSP.
+static bool armv7m_defer_entry_fault(uint32_t const* frame)
+{
+    uint32_t const cfsr = kickos::arm::reg32(SCB_CFSR);
+    uint32_t const hfsr = kickos::arm::reg32(SCB_HFSR);
+    uint32_t control;
+    __asm volatile("mrs %0, control" : "=r"(control));
+    uint32_t const ipsr = frame[7] & 0x1FFu;
+    if (ipsr < ARMV7M_EXC_SVCALL or ipsr >= 16u + KICKOS_MAX_IRQ)
+    {
+        return false;
+    }
+    uint32_t const entry =
+        reinterpret_cast<uint32_t const*>(kickos::arm::reg32(SCB_VTOR))[ipsr];
+    if (entry == 0u)
+    {
+        return false;
+    }
+    uint16_t const* const code = reinterpret_cast<uint16_t const*>(entry & ~1u);
+    uint32_t const entry_code =
+        static_cast<uint32_t>(code[0]) | (static_cast<uint32_t>(code[1]) << 16);
+    if (not armv7m_entry_fault_is_threads(cfsr, hfsr, control, ipsr, frame[6], frame[5], entry,
+                                          entry_code))
+    {
+        return false;
+    }
+    // Ahead of the record, whose address read consumes a chip latch the panic dump would print.
+    if (not kickos_fault_defer_kill())
+    {
+        return false;
+    }
+    uintptr_t addr = 0;
+    int addr_valid = 0;
+    char const* const addr_unit = armv7m_fault_addr(cfsr, &addr, &addr_valid);
+    uint32_t psp;
+    __asm volatile("mrs %0, psp" : "=r"(psp));
+    uint32_t const* const thread_frame = reinterpret_cast<uint32_t const*>(psp);
+    if (armv7m_user_frame_trusted(thread_frame, cfsr))
+    {
+        kickos_fault_record("CFSR", cfsr, thread_frame[6], addr, addr_valid);
+    }
+    else
+    {
+        kickos_fault_record_no_pc("CFSR", cfsr, addr, addr_valid);
+    }
+    if (addr_unit != nullptr)
+    {
+        kickos_fault_record_addr_unit(addr_unit);
+    }
+    kickos_fault_record_at_entry(ipsr);
+    // Write-1-to-clear and sticky: a bit left set mislabels the NEXT thread's fault.
+    kickos::arm::reg32(SCB_CFSR) = cfsr;
+    g_arch_fault_owed = 1u;
+    kickos::arm::reg32(SCB_ICSR) = ICSR_PENDSVSET;
+    return true;
+}
+
 // `frame` points at the hardware-stacked exception frame {r0,r1,r2,r3,r12,lr,pc,xPSR};
 // `exc_return` is the EXC_RETURN in LR, whose bit 2 selects the pre-fault stack.
 // Returns only when the faulting thread was contained, with the EXC_RETURN its handler's
@@ -521,9 +593,16 @@ uint32_t kickos_armv7m_fault_report(uint32_t* frame, uint32_t exc_return)
             return KICKOS_ARM_FAULT_EXIT_EXC_RETURN;
         }
     }
-    else if (kickos_arm_exc_return_thread_psp(exc_return) and kickos_fault_kill_thread(frame))
+    else if (kickos_arm_exc_return_thread_psp(exc_return))
     {
-        return KICKOS_ARM_FAULT_EXIT_EXC_RETURN;
+        if (kickos_fault_kill_thread(frame))
+        {
+            return KICKOS_ARM_FAULT_EXIT_EXC_RETURN;
+        }
+    }
+    else if (frame_read and armv7m_defer_entry_fault(frame))
+    {
+        return exc_return;
     }
     kickos_fault_report_begin();
     kpanic_enter();

@@ -208,6 +208,7 @@ namespace kickos
                     program("app", reinterpret_cast<uintptr_t>(&decl_entry));
                     g_block = {};
                     g_handover_probe = nullptr;
+                    g_handover_begin_probe = nullptr;
                     g_saw_pending = false;
                     g_racer_rc = PROBE_UNRUN;
                 }
@@ -634,6 +635,39 @@ namespace kickos
             unfill_bindings();
             kos_task_t h = KOS_TASK_NONE;
             EXPECT_EQ(create("drv", &h), 0) << "the refused create spent the declaration's one start";
+        }
+
+        // On an inline-switch backend the publish can run another create, which rewrites the
+        // shared stages before this one claims its lines.
+        TEST_F(DriverCreate, a_console_driver_s_lines_bind_as_admitted_whatever_the_publish_lets_run)
+        {
+            root(AUTH_TASKS | AUTH_IRQ | AUTH_CONSOLE);
+            kos_cap_grant const note = g_block.caps[0];
+            console_endpoint(CAP_SIGNAL | CAP_TRANSFER | CAP_HANDOUT);
+            g_block.caps[1] = note;
+            g_block.p.cap_count = 2;
+            g_decls.decl[2].grants = grant_at(2);
+            g_decls.decl[2].grant_count = 1u;
+            g_decls.decl[2].notify = 2u;
+            g_handover_begin_probe = []() {
+                for (kos_cap_grant& g : kernel().grant_stage)
+                {
+                    g = {};
+                }
+            };
+            kos_task_t h = KOS_TASK_NONE;
+            ASSERT_EQ(create("con", &h), 0) << "the lines read the stage another create rewrote";
+            Thread* const e = entry_of(h);
+            ASSERT_NE(e, nullptr);
+            IrqLock lock;
+            CapEntry const* const line = cap_lookup(e, LINE_SLOT + 1u);
+            ASSERT_NE(line, nullptr);
+            ASSERT_EQ(static_cast<CapType>(line->type), CapType::CAP_IRQ);
+            IrqBinding const* const b = kernel().irq_bindings.resolve(static_cast<int>(line->obj));
+            ASSERT_NE(b, nullptr);
+            int err = 0;
+            EXPECT_EQ(b->notify, static_cast<Notification*>(
+                                     cap_resolve_e(sched::current(), note_, CapType::CAP_NOTIFY, 0, &err)));
         }
 
         TEST_F(DriverCreate, a_console_driver_s_device_is_held_before_its_entry_thread_starts)

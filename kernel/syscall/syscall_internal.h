@@ -66,8 +66,7 @@ namespace kickos
     WordReach thread_word_reach(Thread const* c, uintptr_t va);
 #endif
 
-    // The CONJUNCTION of the two above over one base: readable across `read_len` AND writable
-    // across `write_len`, in one walk. For a buffer the kernel reads and then writes back.
+    // Readable across `read_len` AND writable across `write_len`, from one base.
     bool user_readable_and_writable_ok(uintptr_t ptr, size_t read_len, size_t write_len);
 
     // --- MMIO possession (syscall_mem.cc) --------------------------------------

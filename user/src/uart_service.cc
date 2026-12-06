@@ -42,13 +42,13 @@ int32_t flush(Shared* sh)
     }
     uint32_t const req = sh->flush_req + 1u;
     sh->flush_req = req;
-    (void)kos_notify(KOS_UART_CAP_DOORBELL);
     for (uint32_t i = 0; i < console::KOS_CONSOLE_FLUSH_MAX; i++)
     {
         if (sh->flush_ack == req)
         {
             return 0;
         }
+        (void)kos_notify(KOS_UART_CAP_DOORBELL);
         kos::sleep_for(console::KOS_CONSOLE_FLUSH_SLEEP);
     }
     if (sh->flush_ack == req)

@@ -425,7 +425,7 @@ Each refusal names the rule it breaks, the rules of each class listed after it:
   states. `memory.uncached`, `memory.cached-incoherent`.
 - **Partition**: the node compositions admitted together by the partition build
   (`kickos_compose(<system> PARTITION <node0.yaml>...)`, `kickos_compose partition`,
-  `docs/design-m10-fleet.md` section 9): `partition.device`, `partition.port`,
+  `docs/design-m10-fleet.md` section 9): `partition.device`, `partition.line`, `partition.port`,
   `partition.unserved`, `partition.region`, `partition.cached-incoherent`,
   `partition.gate-budget`, `partition.lone` and `partition.bootloader`. Before it, a device two nodes of a partition grant, and a `cached` region shared across
   nodes the chip file does not declare coherent, unless accepted. One composition's admission

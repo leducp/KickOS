@@ -23,13 +23,17 @@ g_isr_vector:
     /* External interrupts 0..85 -> the generic IRQ-as-event entry, except the TIM2
      * line, which carries the monotonic-clock wrap observer (chip_stm32f411.cc). */
     .rept KICKOS_LAYOUT_LINE_TIM2_IRQ
-    .word kickos_arm_default_irq
+    .word KICKOS_VECTOR(kickos_arm_default_irq)
     .endr
-    .word kickos_tim2_clock_isr      /* TIM2 update (clock wrap) */
+    .word KICKOS_VECTOR(kickos_tim2_clock_isr) /* TIM2 update (clock wrap) */
     .rept KICKOS_MAX_IRQ - KICKOS_LAYOUT_LINE_TIM2_IRQ - 1
-    .word kickos_arm_default_irq
+    .word KICKOS_VECTOR(kickos_arm_default_irq)
     .endr
     .size g_isr_vector, . - g_isr_vector
+
+#if KICKOS_ENTRY_BARRIER
+    KICKOS_ENTRY_STUB kickos_tim2_clock_isr
+#endif
 
     .text
     .thumb_func

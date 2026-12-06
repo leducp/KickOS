@@ -2504,6 +2504,40 @@ namespace kickos
                 EXPECT_EQ(t, KOS_TASK_NONE);
             }
 
+            uintptr_t g_name = 0;
+            bool g_renamed = false;
+
+            // A sibling renaming the instance the create asked for while the create is past its
+            // plan.
+            void rename_hook(uint32_t)
+            {
+                if (running() != g_main or g_renamed)
+                {
+                    return;
+                }
+                g_renamed = true;
+                memcpy(host<char>(g_name), "peer1", 6);
+            }
+
+            TEST_F(SysPresync, a_create_reads_its_instance_name_once)
+            {
+                kos_task_params* const p = task_params(MAIN_PARAMS, 0, 0, 0);
+                g_name = uva(MAIN_PARAMS, 3800);
+                memcpy(host<char>(g_name), "peer0", 6);
+                p->instance = reinterpret_cast<char const*>(g_name);
+                sys_seam_reset();
+                g_renamed = false;
+                on_window(rename_hook);
+                kos_task_t t = KOS_TASK_NONE;
+                ASSERT_EQ(create_staged(g_main, MAIN_PARAMS, MAIN_OUT, &t), 0);
+                EXPECT_TRUE(g_renamed) << "fixture: no window opened inside the create";
+                IrqLock lock;
+                Task* const created = task_resolve(t);
+                ASSERT_NE(created, nullptr);
+                EXPECT_EQ(created, task_decl_record(0))
+                    << "the locked pass started the instance the name was rewritten to";
+            }
+
             // The create never waits: a dying instance answers the retry, and the stage the plan
             // took for it is given back with its stager mark.
             TEST_F(SysPresync, a_create_of_a_dying_instance_answers_retry_and_keeps_no_stage)
@@ -2566,9 +2600,25 @@ namespace kickos
                     w = stale;
                 }
                 kos_task_t t = KOS_TASK_NONE;
-                EXPECT_EQ(create_staged(g_main, MAIN_PARAMS, MAIN_OUT, &t), -KOS_ENOMEM);
+                EXPECT_EQ(create_staged(g_main, MAIN_PARAMS, MAIN_OUT, &t), -KOS_EINVAL);
                 EXPECT_EQ(t, KOS_TASK_NONE);
                 EXPECT_FALSE(record_of(g_main).active);
+            }
+
+            // A misaligned block is a malformed argument, as kos_thread_create answers it.
+            TEST_F(SysPresync, a_create_whose_params_or_vector_is_misaligned_is_invalid)
+            {
+                uintptr_t const grant = reserve_only(G);
+                ASSERT_NE(grant, 0u);
+                kos_task_params* const tp = task_params(MAIN_PARAMS, grant, G, 0);
+                sys_seam_reset();
+                EXPECT_EQ(err(call_as(g_main, KOS_SYS_TASK_CREATE, program_for(g_main),
+                                      uva(MAIN_PARAMS, TASK_PARAMS_AT) + 1u, uva(MAIN_OUT))),
+                          -KOS_EINVAL);
+                tp->argv = reinterpret_cast<char const* const*>(uva(MAIN_PARAMS, WINDOWS_AT) + 1u);
+                kos_task_t t = KOS_TASK_NONE;
+                EXPECT_EQ(create_staged(g_main, MAIN_PARAMS, MAIN_OUT, &t), -KOS_EINVAL);
+                EXPECT_EQ(t, KOS_TASK_NONE);
             }
 
             TEST_F(SysPresync, every_unprivileged_thread_enters_through_the_image_s_startup)
@@ -2932,6 +2982,22 @@ namespace kickos
                 kos_task_t t = KOS_TASK_NONE;
                 EXPECT_EQ(create_staged(g_main, MAIN_PARAMS, MAIN_OUT, &t), 0)
                     << "a block handed to the task joined";
+            }
+
+            // The create's later passes map the rest of the block before its entry runs.
+            TEST_F(SysPresync, a_caller_stack_in_a_handed_block_wider_than_one_pass_is_admitted)
+            {
+                uintptr_t const blk = reserve_only(LONG_PAGES * G);
+                ASSERT_NE(blk, 0u);
+                kos_task_params* const tp = task_params(MAIN_PARAMS, blk, LONG_PAGES * G, 0);
+                tp->stack = reinterpret_cast<void*>(blk + (ASPACE_MAP_PASS_PAGES + 1u) * G);
+                tp->stack_size = CALLER_STACK + 128u;
+                kos_task_t t = KOS_TASK_NONE;
+                ASSERT_EQ(create_staged(g_main, MAIN_PARAMS, MAIN_OUT, &t), 0);
+                Thread* const entry = entry_of(t);
+                ASSERT_NE(entry, nullptr);
+                EXPECT_NE(entry->state, ThreadState::INACTIVE);
+                EXPECT_EQ(create_mapped(blk), LONG_PAGES);
             }
 
             // As the AMP share is in its init's space.

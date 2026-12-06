@@ -165,9 +165,16 @@ _UserExceptionVector:
     wsr.excsave1 a0               /* free a0 (original a0 preserved in EXCSAVE1) */
     rsr.exccause a0
     beqi    a0, EXCCAUSE_LEVEL1INTERRUPT, 1f
+    beqi    a0, EXCCAUSE_ALLOCA, 2f
     j       _kickos_lx6_fault     /* unhandled synchronous exception -> tag + halt */
 1:  j       _kickos_int_level1
+2:  j       _kickos_lx6_alloca
 ```
+
+Cause 5 is the windowed ABI's own: a `movsp` (the instruction that moves the stack pointer for
+an `alloca` or a variable-length array) raises it when its caller's registers are not in the
+register file. `_kickos_lx6_alloca` reloads that caller's window through the matching underflow
+handler, whose `rfwu` returns to the `movsp`, which then succeeds.
 
 A name to beware of: `PS.UM` is *user vector mode*. It only chooses which vector an exception goes
 to (`UserExceptionVector` or `KernelExceptionVector`); it does not make code unprivileged. KickOS
@@ -175,8 +182,8 @@ runs the kernel and the threads with it set. While an exception is being handled
 it masks interrupts up to level 3 (the LX6's `EXCM_LEVEL`) and sends a nested exception to
 `KernelExceptionVector`, which halts.
 
-**Try it:** `xtensa-esp32-elf-objdump -d hello | grep -A4 '<_UserExceptionVector>:'` shows the
-four instructions above at `0x400a0340`.
+**Try it:** `xtensa-esp32-elf-objdump -d hello | grep -A7 '<_UserExceptionVector>:'` shows the
+seven instructions above at `0x400a0340`.
 
 **Why, and the contract:** [Reference: invariants, `irqlock-nesting-safe`, `device-irq-in-maskable-band`](../reference/invariants.md)
 
@@ -371,7 +378,8 @@ caller as the thread returns up its chain.
 
 **From an interrupt** (the timer wakes a higher-priority thread), the level-1 entry has already
 saved a full 256-byte frame on the interrupted thread's stack: `a0` to `a15`, the shift amount
-register, the three zero-overhead loop registers, and the FPU registers. It then spills that
+register, the three zero-overhead loop registers, the FPU registers, the boolean registers and
+the MAC16 accumulator and data registers. It then spills that
 thread's windows too, so its chain is on its stack. At the end of the interrupt, if a switch is
 pending, it records the frame as the thread's `sp`, marks it `KICKOS_RESUME_IRQ`, and resumes the
 incoming thread by its own kind: `retw` for a COOP thread, `rfe` through
@@ -379,8 +387,10 @@ incoming thread by its own kind: `retw` for a COOP thread, `rfe` through
 `rfe` path, so every combination works.
 
 The FPU follows the same split. The interrupt frame saves `f0` to `f15` and the FPU control and
-status registers. The cooperative switch saves none, relying on the calling convention: the FP
-registers are caller-saved, so a thread that blocks in a function call has nothing live in them.
+status registers, and with them the boolean registers a float compare writes and the MAC16
+registers a multiply-accumulate uses. The cooperative switch saves none of the data registers,
+relying on the calling convention: they are all caller-saved, so a thread that blocks in a
+function call has nothing live in them.
 
 **Try it:** `xtensa-esp32-elf-objdump -d hello`, find `<xtensa_switch>:`, and count the
 `and a12, a12, a12` / `rotw` pairs: five of each. Live: `break xtensa_switch`, `p/x $windowstart`

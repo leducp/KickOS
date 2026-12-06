@@ -55,6 +55,7 @@ TEST(FaultLine, every_fixed_record_fits_the_bound)
     expect_fits(width(KDIAG_F_FAULT_PC_UNVERIFIED, wild_ptr(), kStatus, ~0ull));
     expect_fits(width(KDIAG_F_FAULT_NO_PC_BARE));
     expect_fits(width(KDIAG_F_FAULT_SVC_DROPPED));
+    expect_fits(width(KDIAG_F_FAULT_AT_ENTRY, ~0u));
     expect_fits(width(KDIAG_F_FAULT_ADDR, wild_ptr()));
     expect_fits(width(KDIAG_F_FAULT_ADDR_UNIT, kStatus));
     expect_fits(width(KDIAG_F_FAULT_SP_LOST));

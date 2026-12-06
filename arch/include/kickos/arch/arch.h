@@ -1044,6 +1044,22 @@ void kickos_fault_record_addr_unit(char const* unit);
 // After either: the kill dropped an SVCall the thread left pending.
 void kickos_fault_record_svc_dropped(void);
 
+// After either: the fault was taken at the entry of `exception`, which the thread's own access
+// raised before that entry ran.
+void kickos_fault_record_at_entry(uint32_t exception);
+
+// In place of kickos_fault_kill_thread, for a fault taken inside an exception entry the running
+// thread caused, which must finish: owe the thread's slay claim, whose exit is the fault exit.
+// False for no thread, idle or a dying thread. Takes the kernel lock.
+bool kickos_fault_defer_kill(void);
+
+// Fire the claim kickos_fault_defer_kill owes `victim`, whose context the switcher has just
+// saved: the context to resume, `victim` rebuilt for its exit where it was still current, or
+// null where its claim is not owed or `current` is not `victim`, which leaves the claim to its
+// next switch in. Takes the kernel lock. Call with this core's IRQs masked and keep them masked
+// until the result is seated.
+struct arch_context* kickos_thread_claim_deferred(struct arch_context* victim);
+
 // Where arch_fault_redirect_to_exit points the faulting thread. Runs privileged, in thread
 // mode, on that thread's own stack.
 void kickos_thread_fault_exit(void) __attribute__((noreturn));

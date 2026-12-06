@@ -43,6 +43,7 @@ namespace
 {
     bool g_text_readable = false;
     bool g_data_writable = false;
+    bool g_code_window = false;
 }
 
 extern "C"
@@ -56,6 +57,13 @@ extern "C"
     {
         return g_data_writable;
     }
+
+#if defined(ARCH_MPU_CODE_WINDOW_FIXED)
+    bool arch_mpu_code_window_holds(uintptr_t, size_t)
+    {
+        return g_code_window;
+    }
+#endif
 }
 
 namespace kickos
@@ -87,6 +95,7 @@ namespace kickos
                     KSeam::SetUp();
                     g_text_readable = false;
                     g_data_writable = false;
+                    g_code_window = false;
                     caller_ = seat_pool(SLOT_CALLER, PRIO);
                     kernel().current(kickos_kernel_core()) = caller_;
 #if KICKOS_HAVE_ASPACE
@@ -295,6 +304,20 @@ namespace kickos
                 EXPECT_TRUE(separately(BASE, 64, 64));
                 EXPECT_TRUE(user_readable_and_writable_ok(BASE, 64, 64));
             }
+
+#if defined(ARCH_MPU_CODE_WINDOW_FIXED)
+            // rv32imac's code window is in no thread's region set, so a read from rodata is
+            // answered by the window alone.
+            TEST_F(RangeCheck, the_fixed_code_window_answers_the_read_half)
+            {
+                g_code_window = true;
+                EXPECT_TRUE(user_readable_and_writable_ok(BASE, 64, 0));
+                expect_agrees(BASE, 64, 0);
+                EXPECT_FALSE(user_readable_and_writable_ok(BASE, 64, 64))
+                    << "the code window answers no write";
+                expect_agrees(BASE, 64, 64);
+            }
+#endif
 
 #if KICKOS_HAVE_ASPACE
             // THE TRANSLATING HALF, which is the whole answerer where the region set holds

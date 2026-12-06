@@ -17,8 +17,8 @@
 
 #include <kickos/arch/core_stack.ld.h>
 
-/* The interrupt frame: the a-registers, the 16 f-registers with FCR/FSR, PC and PS. Must equal
- * F_SIZE in xtensa_frame.h, which the entry subtracts; arch_xtensa.cc asserts the pair. */
+/* The interrupt frame. Must equal F_SIZE in xtensa_frame.h, which the entry subtracts;
+ * arch_xtensa.cc asserts the pair. */
 #define KICKOS_LX6_TRAP_FRAME 256
 
 /* What kickos_lx6_dispatch_l1 descends below that frame: 608 on esp32-wroom-smp, the console's
