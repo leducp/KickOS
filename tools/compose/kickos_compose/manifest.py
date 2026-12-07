@@ -58,6 +58,7 @@ class Manifest:
     def __init__(self):
         self.board = None
         self.chip = None
+        self.arch = None
         self.cores = None
         self.kernel_cores = None
         self.isolated_cores = 0
@@ -300,7 +301,7 @@ def check_target(f, node, manifest):
         if field in values:
             names[field] = f.name(values[field], "`target` %s" % field, FILE_NAME)
     if "arch" in values:
-        f.name(values["arch"], "`target` arch", IDENTIFIER)
+        manifest.arch = f.name(values["arch"], "`target` arch", IDENTIFIER)
     counts = {}
     for field in ("cores", "kernel_cores"):
         if field in values:

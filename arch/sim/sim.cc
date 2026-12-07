@@ -15,6 +15,7 @@
 #include "chip_layout.h"
 #include "ram_arena.h"
 #include "irq.h"
+#include "sim_host_stack.h"
 #include "sim_mpu.h"
 
 #include <new>
@@ -48,6 +49,7 @@ static_assert(KICKOS_TRACE_ARCH == kickos::trace::ARCH_SIM,
 namespace kickos
 {
     void kprintf(char const* fmt, ...) __attribute__((format(printf, 1, 2)));
+    void kpanic(char const* msg) __attribute__((noreturn));
 #if KICKOS_MULTI_INSTANCE
     int kmain(int argc, char** argv);
 #endif
@@ -68,6 +70,7 @@ namespace
         void (*entry)(void*);
         void* arg;
         Atomic<int, Order::RELAXED> raised; // >0 while mid-syscall (read from signal-driven switch)
+        bool privileged;
 #if defined(KICKOS_TELEMETRY) && KICKOS_TELEMETRY
         uint16_t tid; // owning thread's trace id (arch_trace_stamp_id)
 #endif
@@ -118,6 +121,7 @@ namespace
         // SIM_PVREG_SPAN bytes outside the arena. Null: the host refused the fixed mapping, so no
         // DEV window is encodable and the privileged-write seam declines.
         unsigned char* pvreg = nullptr;
+        kickos::sim::HostStack* host_stacks = nullptr;
 
         // The running thread's resting region set, so the syscall raise lowers back
         // to exactly it. This is the caller's own TCB regions[], valid only while
@@ -280,6 +284,10 @@ namespace
     // block, so kernel code running on it must keep it mapped.
     void arena_raise_all()
     {
+        if (sim().pvreg != nullptr)
+        {
+            mprotect(sim().pvreg, SIM_PVREG_SPAN, PROT_READ | PROT_WRITE);
+        }
         if (sim().arena != nullptr)
         {
             mprotect(sim().arena, sim().arena_size, PROT_READ | PROT_WRITE);
@@ -300,6 +308,24 @@ namespace
             return false;
         }
         return (base - astart) % pg == 0 and size % pg == 0;
+    }
+    // One window of the fake register block exactly, never a sub-range nor two at once: the
+    // allowlist entry at SIM_PVREG_WINDOW is refused by containment only while no wider window
+    // is grantable.
+    bool pvreg_window(uintptr_t base, size_t size)
+    {
+        if (sim().pvreg == nullptr or sim().pagesize <= 0
+            or SIM_PVREG_WINDOW % static_cast<size_t>(sim().pagesize) != 0)
+        {
+            return false;
+        }
+        uintptr_t const pv = reinterpret_cast<uintptr_t>(sim().pvreg);
+        return (base == pv or base == pv + SIM_PVREG_WINDOW or base == pv + SIM_PVREG_CONSOLE)
+               and size == SIM_PVREG_WINDOW;
+    }
+    bool region_enforced(uintptr_t base, size_t size)
+    {
+        return arena_region_valid(base, size) or pvreg_window(base, size);
     }
     // Never transiently unmaps a granted region: the caller runs on its own arena-resident
     // stack, which would fault on the next push. PROT_NONE only the gaps, then set each region.
@@ -356,8 +382,18 @@ namespace
         {
             mprotect(reinterpret_cast<void*>(cursor), aend - cursor, PROT_NONE);
         }
+        // The block holds no stack, so it closes whole before the windows held reopen.
+        if (sim().pvreg != nullptr)
+        {
+            int prot = PROT_NONE;
+            if (sim().current != nullptr and sim().current->privileged)
+            {
+                prot = PROT_READ | PROT_WRITE;
+            }
+            mprotect(sim().pvreg, SIM_PVREG_SPAN, prot);
+        }
         kickos::sim::protect_in_slot_order(
-            sim().applied, sim().applied_n, arena_region_valid,
+            sim().applied, sim().applied_n, region_enforced,
             [](uintptr_t base, size_t size, int prot) {
                 mprotect(reinterpret_cast<void*>(base), size, prot);
             });
@@ -948,17 +984,23 @@ void arch_context_init(struct arch_context* ctx,
 {
     SimContext* c = sc(ctx);
     // An MCU-sized caller stack would overflow the host: a host stack is substituted below
-    // the floor and never freed. A substituted stack is no memory the thread may name to a
+    // the floor, one per context slot. A substituted stack is no memory the thread may name to a
     // system call, and a create's argv comes off the top of a declared 64 KiB one.
     constexpr size_t SIM_HOST_STACK_FLOOR = 32 * 1024;
     constexpr size_t SIM_HOST_MIN_STACK = 64 * 1024;
     if (stack_size < SIM_HOST_STACK_FLOOR)
     {
-        stack_base = malloc(SIM_HOST_MIN_STACK);
+        stack_base = kickos::sim::host_stack_for(&sim().host_stacks, c, SIM_HOST_MIN_STACK,
+                                                 [](size_t bytes) { return malloc(bytes); });
+        if (stack_base == nullptr)
+        {
+            kickos::kpanic("sim: the host refused a substitute thread stack");
+        }
         stack_size = SIM_HOST_MIN_STACK;
     }
     // Not memset: SimContext holds atomics.
     new (static_cast<void*>(c)) SimContext{};
+    c->privileged = privileged != 0;
     context_capture(&c->uc);
     // Not the creating thread's mask, which may be inside a critical section.
     sigemptyset(&c->uc.uc_sigmask);
@@ -977,8 +1019,6 @@ void arch_context_init(struct arch_context* ctx,
     c->uc.uc_link = nullptr;
     c->entry = entry;
     c->arg = arg;
-    // Privilege is the guard-page posture and the `raised` count, not stored here.
-    (void)privileged;
 
     uintptr_t p = reinterpret_cast<uintptr_t>(c);
     unsigned hi = static_cast<unsigned>(p >> 32);
@@ -1168,7 +1208,7 @@ uint32_t arch_mpu_encode(struct arch_mpu_region const* regions, size_t n,
     uint32_t seated = 0;
     for (size_t i = 0; i < n; i++)
     {
-        if (arena_region_valid(regions[i].base, regions[i].size))
+        if (region_enforced(regions[i].base, regions[i].size))
         {
             seated |= static_cast<uint32_t>(1) << i;
         }
@@ -1257,24 +1297,11 @@ size_t arch_mpu_min_region(void)
     return static_cast<size_t>(sim().pagesize);
 }
 
-// mprotect governs only the arena, so the one admitted window is the fake register block at
-// its published base; everything else fails closed.
+// mprotect governs only the arena and the fake register block, so the admitted windows are
+// that block's; everything else fails closed.
 bool arch_mpu_region_encodable(uintptr_t base, size_t size)
 {
-    if (sim().pvreg == nullptr or sim().pagesize <= 0)
-    {
-        return false;
-    }
-    // One window of the span, exactly, never a sub-range nor two at once: the allowlist entry
-    // at SIM_PVREG_WINDOW is refused by containment only while no wider window is grantable.
-    uintptr_t const pv = reinterpret_cast<uintptr_t>(sim().pvreg);
-    if ((base != pv and base != pv + SIM_PVREG_WINDOW and base != pv + SIM_PVREG_CONSOLE)
-        or size != SIM_PVREG_WINDOW)
-    {
-        return false;
-    }
-    // A host page coarser than the window leaves it undescribable by mprotect.
-    return SIM_PVREG_WINDOW % static_cast<size_t>(sim().pagesize) == 0;
+    return pvreg_window(base, size);
 }
 
 // The third window of the fake register block. Zero before arch_init maps one.

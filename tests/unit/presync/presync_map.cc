@@ -249,7 +249,7 @@ namespace
         kickos::presync_commit();
         EXPECT_FALSE(kickos::presync_end());
         va = VA_B;
-        EXPECT_DEATH((void)map_at(1, &va, ARCH_MAP_NORMAL), "");
+        EXPECT_DEATH((void)map_at(1, &va, ARCH_MAP_NORMAL), "KERNEL PANIC: assert: kept\n");
     }
 
     class FrameMap : public PresyncMap

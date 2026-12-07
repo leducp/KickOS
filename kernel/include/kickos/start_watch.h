@@ -22,12 +22,13 @@ namespace kickos
     struct Thread;   // kickos/thread.h
 
     // Arms a watch raising bit `bit` of notification `notify_obj` once declaration `decl` is
-    // clear (task_decl_clear), in `c`'s table: 0 and the capability handle in *out_cap, or
-    // -KOS_EOVERFLOW (the object's reference count, which a re-arm onto the object its watch
-    // holds already does not take) or -KOS_EMFILE (the table). Where `c` holds a watch on `decl`
-    // already, armed or raised, it is re-armed in place under a new handle, the old one stale,
-    // and a refusal leaves it as it was. O(the watches on `decl`). Caller holds IrqLock.
-    int start_watch_arm(Thread* c, size_t decl, int notify_obj, uint32_t bit, uint32_t* out_cap,
+    // clear (task_decl_clear), in `c`'s table: 0 and the capability handle written to `c`'s word
+    // at `out`, or -KOS_EOVERFLOW (the object's reference count, which a re-arm onto the object
+    // its watch holds already does not take), -KOS_EMFILE (the table) or -KOS_EFAULT (the word,
+    // written before anything is armed). Where `c` holds a watch on `decl` already, armed or
+    // raised, it is re-armed in place under a new handle, the old one stale, and a refusal leaves
+    // it as it was. O(the watches on `decl`). Caller holds IrqLock.
+    int start_watch_arm(Thread* c, size_t decl, int notify_obj, uint32_t bit, uintptr_t out,
                         Held held);
 
     // `e`, a CAP_WATCH being closed or swept, leaves its declaration's list. O(1) but for the

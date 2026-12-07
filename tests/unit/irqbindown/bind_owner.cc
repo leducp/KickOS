@@ -103,7 +103,7 @@ namespace
         EXPECT_EQ(notify_bind(b.server, b.note), 0);
         EXPECT_EQ(bound_thread(b.obj), b.server);
         EXPECT_EQ(irq_claim(b.server, LINE, 0, &b.claim), 0);
-        EXPECT_EQ(watch_call(b.server, watch_spec(KOS_WATCH_IRQ, KOS_IRQ_FIRED), b.claim, b.note, 0, nullptr), 0);
+        EXPECT_EQ(watch_call(b.server, watch_spec(KOS_WATCH_IRQ, KOS_IRQ_FIRED), b.claim, b.note, 0, 0), 0);
         return b;
     }
 }
@@ -225,6 +225,54 @@ TEST_F(IrqBindOwn, a_bind_is_refused_both_ways_round)
     EXPECT_EQ(notify_bind(b.server, second), -KOS_EBUSY);
     // Idempotent on the object it already holds, and it must not take a second reference.
     EXPECT_EQ(notify_bind(b.server, b.note), 0);
+}
+
+// A bind at the notification's reference ceiling binds nothing: the binding would hold the
+// object with no reference of its own.
+TEST_F(IrqBindOwn, a_bind_at_the_reference_ceiling_is_refused_and_binds_nothing)
+{
+    Thread* const t = seat_pool(0, PRIO_SERVER);
+    attach_caps(t, KICKOS_SEAM_CAP_WIDTH);
+    uint32_t note = KCAP_INVALID;
+    ASSERT_EQ(notify_create(t, &note), 0);
+    int const idx = kernel().notifies.live_index(obj_of(t, note));
+    ASSERT_GE(idx, 0);
+    uint8_t const held = kernel().notifies.refs()[idx];
+    kernel().notifies.refs()[idx] = UINT8_MAX;
+    EXPECT_EQ(notify_bind(t, note), -KOS_EOVERFLOW);
+    EXPECT_EQ(kernel().notifies.refs()[idx], UINT8_MAX);
+    EXPECT_EQ(bound_thread(obj_of(t, note)), nullptr);
+    EXPECT_EQ(t->notify_bound, KOS_NOTIFY_UNBOUND);
+    kernel().notifies.refs()[idx] = held;
+}
+
+// A line attached to a notification at its reference ceiling is not attached: the binding would
+// raise into an object it holds no reference on.
+TEST_F(IrqBindOwn, an_attach_at_the_reference_ceiling_is_refused_and_attaches_nothing)
+{
+    Thread* const t = seat_pool(0, PRIO_SERVER);
+    attach_caps(t, KICKOS_SEAM_CAP_WIDTH);
+    {
+        IrqLock lock;
+        sched::reschedule(nullptr, lock);
+    }
+    uint32_t note = KCAP_INVALID;
+    ASSERT_EQ(notify_create(t, &note), 0);
+    uint32_t claim = KCAP_INVALID;
+    ASSERT_EQ(irq_claim(t, LINE, 0, &claim), 0);
+    int const obj = obj_of(t, note);
+    int const idx = kernel().notifies.live_index(obj);
+    ASSERT_GE(idx, 0);
+    uint8_t const held = kernel().notifies.refs()[idx];
+    kernel().notifies.refs()[idx] = UINT8_MAX;
+    EXPECT_EQ(watch_call(t, watch_spec(KOS_WATCH_IRQ, KOS_IRQ_FIRED), claim, note, 0, 0),
+              -KOS_EOVERFLOW);
+    EXPECT_EQ(kernel().notifies.refs()[idx], UINT8_MAX);
+    IrqBinding const* const bnd = kernel().irq_bindings.resolve(obj_of(t, claim));
+    ASSERT_NE(bnd, nullptr);
+    EXPECT_EQ(bnd->notify, nullptr);
+    EXPECT_EQ(kernel().notifies.resolve(obj)->signallers, NOTIFY_SIGNALLER_NONE);
+    kernel().notifies.refs()[idx] = held;
 }
 
 // The release masks the line before it drops the route: the seam requires the line masked

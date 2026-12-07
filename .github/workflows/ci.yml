@@ -231,7 +231,7 @@ jobs:
       - run: ctest --preset sim -LE tree --no-tests=error --output-on-failure
       - name: the AMP share, RP2350 partition, RAM owner and alias host units, by name
         run: |
-          tests/ci/ctest_named.sh 'AmpShare\.|AmpShareWindow\.|AmpShareType\.|cached_AmpShareType\.|C6Apm\.|Rp2350Gate\.|OwnerInstances\.|AliasSync\.' \
+          tests/ci/ctest_named.sh 'AmpShare\.|AmpShareWindow\.|aspace_AmpShareType\.|cached_AmpShareType\.|region_AmpShareType\.|C6Apm\.|Rp2350Gate\.|OwnerInstances\.|AliasSync\.' \
             --preset sim --no-tests=error --output-on-failure
       # Build every unit test at the telemetry posture, so each one links there, and run only
       # the two additional telemetry checks and the console reclaim with RTT beside the chip

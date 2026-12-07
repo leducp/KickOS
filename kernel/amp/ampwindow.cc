@@ -1354,6 +1354,9 @@ namespace kickos
 
         void window_init(void)
         {
+            // Masked from the first store: this node's own doorbell handler reads every table
+            // below, and a half-copied lane row drops a call with no reply.
+            IrqLock lock;
             uint32_t const me = self();
             g_calls_held[me] = true;
 
@@ -1403,7 +1406,6 @@ namespace kickos
             // carries: seating then reading is a store then a load on both sides, and without a
             // full barrier on each the two may both read the older value.
             arch_ipi_fence();
-            IrqLock lock;
             node_service(lock);
         }
 

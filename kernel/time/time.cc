@@ -166,10 +166,15 @@ namespace kickos
             }
 #endif
 #if KICKOS_SCHED_PERIODIC_TICK
-            uint64_t const periodic = ktime_now() + KICKOS_TICK_PERIOD_NS;
-            if (periodic < next)
+            // A key read off the clock moves at every switch and the tick never fires.
+            uint64_t& tick = kernel().tick_next_ns[kickos_kernel_core()];
+            if (tick == 0)
             {
-                next = periodic;
+                tick = ktime_now() + KICKOS_TICK_PERIOD_NS;
+            }
+            if (tick < next)
+            {
+                next = tick;
             }
 #endif
             return next;
@@ -389,6 +394,13 @@ namespace kickos
         // recorded for it no longer describes the hardware.
         ktime_disarm(lock);
         uint64_t now = ktime_now();
+#if KICKOS_SCHED_PERIODIC_TICK
+        uint64_t& tick = kernel().tick_next_ns[kickos_kernel_core()];
+        if (tick != 0 and tick <= now)
+        {
+            tick += ((now - tick) / KICKOS_TICK_PERIOD_NS + 1u) * KICKOS_TICK_PERIOD_NS;
+        }
+#endif
 
         // MUST precede the wake loop: sched::wake reassigns kernel().current and tick_rr
         // reads it, so running it after drops any slice expiry landing on the same interrupt

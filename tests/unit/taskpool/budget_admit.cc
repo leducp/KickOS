@@ -149,6 +149,23 @@ namespace kickos
             EXPECT_EQ(usage(b, BudgetKind::RAM_BLOCKS), 0u);
             EXPECT_TRUE(admits(b, BudgetKind::RAM_BLOCKS, BLOCKS));
         }
+
+        TEST_F(BudgetAdmit, a_dead_incarnation_s_blocks_name_no_task)
+        {
+            Task* const tk = task(0);
+            record_block(tk, 1024u);
+            RamBlock const* const blocks = pool_local(kickos_kernel_pools.ram_owners);
+            uint16_t const at = *task_ram_head(tk);
+            ASSERT_NE(at, 0u);
+            ASSERT_EQ(blocks[at - 1].owner, task_handle(tk));
+            {
+                IrqLock lock;
+                task_drop_hold(tk, lock);
+            }
+            EXPECT_EQ(blocks[at - 1].owner, KOS_TASK_NONE)
+                << "a handle whose generation wraps back would name it again";
+            EXPECT_EQ(usage(tk, BudgetKind::RAM_BLOCKS), 1u);
+        }
 #endif
     }
 }

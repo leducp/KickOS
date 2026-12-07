@@ -44,7 +44,7 @@
  *     [+0 A0LO][+4 A0HI][+8 A0GU][+12 A1LO][+16 A1HI][+20 A1GU][+24 FPSW]
  *     [+28 R1 .. +84 R15]
  * The word ABOVE the frame ([+88]) is the address a returning entry() RTSes into
- * (kickos_thread_return, or kickos_user_thread_return for a user thread). The PC and PSW the
+ * (kickos_thread_return, or kickos_image_thread_return for a user thread). The PC and PSW the
  * frame resumes with are ctx.resume_pc and ctx.resume_psw.
  *
  * RX disp[Rn] addressing takes an UNSIGNED displacement only: every stack edit here

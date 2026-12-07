@@ -701,6 +701,19 @@ class Generated(unittest.TestCase):
                           "  spi0: { device: /dev/usic/ch0, pins: [PA1], chip_selects: [PA2] }\n")
         return board
 
+    def test_a_repeated_device_s_lines_are_its_instance_s(self):
+        self.write(self.path, SMALL.replace(
+            "uart: { window: [0x40001000, 0x100], ref:",
+            "uart: { window: [0x40001000, 0x100], count: 2, stride: 0x100, ref:").replace(
+            "timer: { window: [0x50010000, 0x1000], owner: kernel, lines: { tick: 7 } }",
+            "timer: { window: [0x50010000, 0x1000], count: 2, stride: 0x1000, owner: kernel, lines: { tick: 20 } }"))
+        board = os.path.join(self.platform, "tiny.yaml")
+        self.write(board, "version: 1\nboard: tiny\nchip: small\nconsole: { device: /dev/uart/1 }\n")
+        outputs = chip.generate(self.view(board))
+        self.assertIn("#define KICKOS_BOARD_CONSOLE_LINE_RX 6\n", outputs["board_pins.h"])
+        self.assertIn("#define KICKOS_BOARD_CONSOLE_LINE_TX 7 ", outputs["board_pins.h"])
+        self.assertIn("\nset(KICKOS_CHIP_KERNEL_LINES \"TIMER_TICK_0=20;TIMER_TICK_1=21\")\n", outputs["chip.cmake"])
+
     def test_each_window_states_its_size(self):
         rp2040 = chip.generate(self.view(os.path.join(PLATFORM, "rp2040", "chip.yaml"), "armv6m"))["chip_mmap.h"]
         self.assertIn("USBCTRL_SIZE = 0x20000u;", rp2040)

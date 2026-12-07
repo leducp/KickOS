@@ -925,6 +925,8 @@ K64F_MANIFEST = manifest_of("frdmk64f", "mk64f", "armv7m", XMC_PROTECTION.replac
 C6_MANIFEST = manifest_of("esp32c6-wroom", "esp32c6", "rv32imac", XMC_PROTECTION.replace("32", "8"), 1, C6_POOLS,
                           (1024, 8192, 512, 8192, "none"))
 IMX_MANIFEST = manifest_of("imx8mp-evk", "imx8mp", "armv8a", TRANSLATING, 1, ARM64_POOLS, (2816, 12288, 4096, 20480, "none"))
+# The M7 cluster's kernel build of the same board.
+IMX_M7_MANIFEST = manifest_of("imx8mp-evk", "imx8mp", "armv7m", XMC_PROTECTION, 1, REGION_POOLS, (960, 8192, 512, 8192, "none"))
 RV64_MANIFEST = manifest_of("qemu-riscv64", "virt_rv64", "rv64imac", TRANSLATING, 1, ARM64_POOLS, (2304, 12288, 4096, 20480, "none"))
 XMC_ENDPOINTS_2 = XMC_MANIFEST.replace("  endpoints: { default: 4,", "  endpoints: { default: 2,")
 XMC_ARENA = "    size: 0x40000\n    arena: true\n"
@@ -2165,6 +2167,12 @@ tasks:
 IMX_PAIR = (PING % ("imx8mp-evk", "cluster: a53\naccepts: [no_protection]\n", "cached", 8192),
             PONG % ("imx8mp-evk", "cluster: m7\naccepts: [no_protection]\n", "cached", 8192))
 IMX_ACCEPT = ("accepts: [no_protection]", "accepts: [no_protection, cached_incoherent]")
+# Two qemu-arm64 nodes on one coherent cluster over a cached share, node 0 holding a bus master.
+ARM64_CACHED_AMP = mutate(ARM64_AMP, [("    share_cache: uncached\n", "    share_cache: cached\n")])[0]
+ARM64_CACHED_PAIR = (PING % ("qemu-arm64", "", "cached", 8192), PONG % ("qemu-arm64", "", "cached", 8192))
+ARM64_MASTER = [("    maps: { /shm/book: rw }\n", "    maps: { /shm/book: rw }\n    devices: [/dev/virtio/31]\n"
+                 "    accepts: [bus_master, coarse_gate]\n")]
+ARM64_ACCEPT = ("shared:\n", "accepts: [cached_incoherent]\nshared:\n")
 FAR_STDOUT = {0: [("    uses: [/amp/3]\n", "    uses: [/amp/3]\n    serves: /amp/2\n")],
               1: [("stdout: kernel", "stdout: /amp/2")]}
 SPARE = ("    maps: { /shm/book: rw }\n", "    maps: { /shm/book: rw }\n  - name: spare\n    program: spare_main\n"
@@ -2438,6 +2446,9 @@ SCENARIOS = [
                                        ("ends: never\n", "ends: never\naccepts: [cached_incoherent]\n")],
                                       [("accepts: [cached", "enforcement.unneeded")], ARM64_UNCACHED, MANIFESTS["qemu-arm64.yaml"])),
     (None, on_imx([], [], IMX_MANIFEST)),
+    ("manifest.target", on_imx([], [("cluster: ", "manifest.target")], IMX_M7_MANIFEST)),
+    ("manifest.target", on_imx([("board: imx8mp-evk\ncluster: a53\n", "")], [("version: ", "manifest.target")],
+                               manifest=defaulted(IMX_M7_MANIFEST, "imx8mp-evk"))),
     ("enforcement.bus-master", on_imx([("[/dev/sai5, /dev/sai6]", "[/dev/sai5, /dev/sai6, /dev/sdma1]")],
                                       [("    devices: ", "enforcement.bus-master")], IMX_MANIFEST)),
     (None, on_imx([("[/dev/sai5, /dev/sai6]", "[/dev/sai5, /dev/sai6, /dev/sdma1]\n    accepts: [bus_master]")], [],
@@ -2645,6 +2656,12 @@ SCENARIOS = [
     (None, partitioned("imx", IMX_PAIR, {0: [IMX_ACCEPT], 1: [IMX_ACCEPT]}, [], IMX_AMP)),
     ("partition.cached-incoherent", partitioned("imx", IMX_PAIR, {0: [IMX_ACCEPT]},
                                                 [(1, "    cache: ", "partition.cached-incoherent")], IMX_AMP)),
+    (None, partitioned("arm64", ARM64_CACHED_PAIR, {}, [], ARM64_CACHED_AMP)),
+    (None, partitioned("arm64", ARM64_CACHED_PAIR, {0: ARM64_MASTER + [ARM64_ACCEPT], 1: [ARM64_ACCEPT]}, [],
+                       ARM64_CACHED_AMP)),
+    ("partition.cached-incoherent", partitioned("arm64", ARM64_CACHED_PAIR, {0: ARM64_MASTER + [ARM64_ACCEPT]},
+                                                [(1, "    cache: ", "partition.cached-incoherent")], ARM64_CACHED_AMP,
+                                                names="`/dev/virtio/31` on node 0")),
     (None, partitioned("c6", C6_PAIR, {}, [], C6_AMP)),
     # A node's own console UART, to its own console driver: the gate assigns it that node.
     (None, partitioned("rp", RP_PAIR, {0: RP_OWN_CONSOLE + FAR_STDOUT[0], 1: FAR_STDOUT[1]}, [], RP_CONSOLES)),

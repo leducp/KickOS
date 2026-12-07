@@ -47,8 +47,9 @@ namespace kickos
             *reinterpret_cast<ThreadState*>(&t->state) = ThreadState::BLOCKED;
         }
 
-        // What arch_in_isr answers.
+        // What arch_in_isr answers, and how many times it was asked with no bracket open.
         extern bool g_in_isr;
+        extern uint32_t g_in_isr_unmasked;
         extern uint64_t g_now_ns;
         // The monotonic deadline `ns` past the fixture's clock.
         inline uint64_t deadline_in(uint64_t ns)

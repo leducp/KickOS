@@ -211,6 +211,26 @@ class Genconfig(unittest.TestCase):
                           ("a$b", "a\\$b"), ("a\\b", "a\\\\b"), ("a@b", "a@b")):
             self.assertEqual(genconfig.cmake_escape(raw), want)
 
+    def test_rerun_keeps_unchanged_outputs(self):
+        run, out = gen(FIX)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        # The first rerun moves the fragment's base from the defconfig to the live .config.
+        run, _ = gen(FIX, out=out)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        outputs = [os.path.join(out, "include/kickos/board_config.h"),
+                   os.path.join(out, "kickos_config.cmake")]
+        for path in outputs:
+            os.utime(path, ns=(1, 1))
+        run, _ = gen(FIX, out=out)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        for path in outputs:
+            self.assertEqual(os.stat(path).st_mtime_ns, 1, "%s rewritten unchanged" % path)
+        run, _ = gen(FIX, "CONFIG_MEMORY_MODEL_FLAT=y", out=out)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        for path in outputs:
+            self.assertNotEqual(os.stat(path).st_mtime_ns, 1, "%s kept across a change" % path)
+        self.assertIn("#define KICKOS_HAVE_MPU 0", read(outputs[0]).splitlines())
+
     def test_stale_directory(self):
         gone = "CONFIG_KICKOS_GONE_SYMBOL=y"
         repair = "delete that .config to reload from"

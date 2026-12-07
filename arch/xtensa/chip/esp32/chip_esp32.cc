@@ -128,6 +128,26 @@ namespace
         return nullptr;
     }
 
+    // Pre-rev-3 silicon corrupts a DPORT read that races an APB read on the other core, so the
+    // two module gates are read once, before the APP_CPU runs, and only written after.
+    uint32_t g_perip_clk_en = 0;
+    uint32_t g_perip_rst_en = 0;
+
+    void perip_seed()
+    {
+        g_perip_clk_en = r32(reg::dport::PERIP_CLK_EN);
+        g_perip_rst_en = r32(reg::dport::PERIP_RST_EN);
+    }
+
+    // Callers serialise on the kernel lock, or run before the second core starts.
+    void perip_uart_enable(uint32_t perip)
+    {
+        g_perip_clk_en = g_perip_clk_en | perip | reg::dport::PERIP_UART_MEM;
+        g_perip_rst_en = g_perip_rst_en & ~perip;
+        r32(reg::dport::PERIP_CLK_EN) = g_perip_clk_en;
+        r32(reg::dport::PERIP_RST_EN) = g_perip_rst_en;
+    }
+
     constexpr uart_instance CONSOLE = uart_of(KICKOS_BOARD_CONSOLE_BASE);
     static_assert(CONSOLE.perip != 0u, "the board's console is not a UART of this chip");
     constexpr int CONSOLE_LINE = KICKOS_BOARD_CONSOLE_LINE_IRQ;
@@ -276,7 +296,8 @@ namespace
         }
     }
 
-    // _regi2c_impl_write(block, host_id, reg_add, data), a windowed-ABI ROM routine.
+    // _regi2c_impl_write(block, host_id, reg_add, data), a windowed-ABI ROM routine. Its
+    // address and the BBPLL writes below are ESP-IDF's, not the TRM's (regs/system.h).
     constexpr uintptr_t ROM_REGI2C_WRITE = 0x400041A4u;
 
     void bbpll_write(uint8_t reg_add, uint8_t data)
@@ -461,9 +482,7 @@ namespace
         {
             return;
         }
-        r32(reg::dport::PERIP_CLK_EN) =
-            r32(reg::dport::PERIP_CLK_EN) | CONSOLE.perip | reg::dport::PERIP_UART_MEM;
-        r32(reg::dport::PERIP_RST_EN) = r32(reg::dport::PERIP_RST_EN) & ~CONSOLE.perip;
+        perip_uart_enable(CONSOLE.perip);
         r32(con::CONF0) = reg::uart::CONF0_8N1 | reg::uart::CONF0_TXFIFO_RST | reg::uart::CONF0_RXFIFO_RST;
         r32(con::CONF0) = reg::uart::CONF0_8N1;
         r32(con::CLKDIV) = reg::uart::clkdiv(reg::system::APB_CLOCK_HZ, reg::uart::CONSOLE_BAUD);
@@ -684,8 +703,7 @@ int arch_periph_enable(uintptr_t base)
     {
         return -KOS_EINVAL;
     }
-    r32(reg::dport::PERIP_CLK_EN) = r32(reg::dport::PERIP_CLK_EN) | u->perip | reg::dport::PERIP_UART_MEM;
-    r32(reg::dport::PERIP_RST_EN) = r32(reg::dport::PERIP_RST_EN) & ~u->perip;
+    perip_uart_enable(u->perip);
     return 0;
 }
 
@@ -784,6 +802,7 @@ void arch_init(void)
 {
     wdt_disable();
     clock_init_240mhz();
+    perip_seed();
     // AFTER the PLL, its divider being off APB, and ahead of kickos_lx6_init's refusal.
     console_uart_init();
     timg_clock_init();   // AFTER the PLL: its rate is off APB

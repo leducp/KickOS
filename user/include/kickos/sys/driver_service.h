@@ -828,6 +828,10 @@ constexpr uint32_t KOS_DRV_HANDOVER_KEPT = KOS_CAP_SIGNAL | KOS_CAP_TRANSFER | K
 // The readiness wait's whole budget.
 constexpr std::chrono::seconds KOS_DRV_READY_WAIT{1};
 
+// The pause between two reads of a latch the kernel refuses to park on, one in a KOS_MEM_NOCACHE
+// block; a waiter that spins instead starves a publisher below its priority.
+constexpr std::chrono::milliseconds KOS_DRV_READY_POLL{1};
+
 // The latch at `off` inside `blk`, which MUST come from a class-substrate constant and never
 // from a descriptor literal.
 inline Latch* ready_latch(void* blk, uint16_t off)
@@ -858,8 +862,8 @@ inline int service_publish(Latch* latch)
 }
 
 // The waiter's side: an acquire load, and while it reads below `state` a park on the word until
-// the budget's deadline, read again after every return. True once it reads `state` or above,
-// false past the budget.
+// the budget's deadline, or a KOS_DRV_READY_POLL pause where the kernel refuses the park, read
+// again after every return. True once it reads `state` or above, false past the budget.
 inline bool ready_wait_for(Latch* latch, uint32_t state)
 {
     kos_monotonic_t const until = kos::after(KOS_DRV_READY_WAIT);
@@ -874,7 +878,11 @@ inline bool ready_wait_for(Latch* latch, uint32_t state)
         {
             return false;
         }
-        (void)kos_word_wait(reinterpret_cast<uint32_t*>(latch), seen, until);
+        int const rc = kos_word_wait(reinterpret_cast<uint32_t*>(latch), seen, until);
+        if (rc < 0 and rc != -KOS_EAGAIN and rc != -KOS_ETIMEDOUT)
+        {
+            kos::sleep_for(KOS_DRV_READY_POLL);
+        }
     }
 }
 

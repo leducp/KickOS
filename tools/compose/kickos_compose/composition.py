@@ -263,7 +263,7 @@ def admit_composition(path, text, platform, report, cache, manifest, partition=F
     chip = None
     if board is not None:
         chip = board.chip
-    cluster = check_cluster(f, top, root, chip, base)
+    cluster = check_cluster(f, top, root, chip, base, manifest)
     accepts = []
     if "accepts" in top:
         accepts = check_accepts(f, top["accepts"], "the composition's `accepts`", composition_scope(top))
@@ -507,7 +507,7 @@ def platform_board(f, node, name, platform):
     return found[0]
 
 
-def check_cluster(f, top, root, chip, base):
+def check_cluster(f, top, root, chip, base, manifest):
     """The cluster this image runs on, or None on a part that has no choice of one. A composition
     naming no board and no cluster runs on its build board default's."""
     if chip is None:
@@ -521,7 +521,7 @@ def check_cluster(f, top, root, chip, base):
                      "`%s` is not" % chip.name)
         return None
     if "cluster" not in top and base is not None and base.cluster in chip.clusters:
-        return base.cluster
+        return built_cluster(f, root, chip, base.cluster, manifest)
     if "cluster" not in top:
         f.refuse(root, "form.missing",
                  "the composition needs `cluster`, one of chip `%s`'s %s" % (chip.name, ", ".join(chip.clusters)))
@@ -532,7 +532,19 @@ def check_cluster(f, top, root, chip, base):
                  "`cluster: %s` names no cluster of chip `%s`, whose clusters are %s"
                  % (name, chip.name, ", ".join(chip.clusters)))
         return None
-    return name
+    if name is None:
+        return None
+    return built_cluster(f, top["cluster"], chip, name, manifest)
+
+
+def built_cluster(f, node, chip, name, manifest):
+    """`name`, or None once refused as a cluster of another arch than the kernel build's."""
+    if manifest is None or manifest.arch is None or chip.cluster_arch.get(name) == manifest.arch:
+        return name
+    f.refuse(node, "manifest.target",
+             "cluster `%s` of chip `%s` is `%s`, and the composition is admitted against a manifest of a `%s` "
+             "kernel build" % (name, chip.name, chip.cluster_arch.get(name), manifest.arch))
+    return None
 
 
 def unique(f, values, what):
@@ -1855,14 +1867,6 @@ def nocache_support(chip, unit, manifest):
     return NOCACHE_REFUSED
 
 
-def incoherent_part(chip):
-    """Whether some two nodes of a partition of this chip can map one memory incoherently."""
-    if not chip.data_cache:
-        return False
-    every = cluster_views(chip, None)
-    return len(every) != 1 or not chip.smp.get(every[0], False)
-
-
 def check_memory_type(f, tasks, dynamic, shared, chip, cluster, manifest, accepts, needed):
     master = None
     for grant in [grant for task in tasks for grant in task.grants] + dynamic.grants:
@@ -1886,7 +1890,8 @@ def check_memory_type(f, tasks, dynamic, shared, chip, cluster, manifest, accept
             f.refuse(region.cache_node, "partition.region",
                      "partition region `%s` is `%s`, and the partition's user share it lives in is `%s`, the one "
                      "memory type every mapping of it carries" % (region.path, region.cache, manifest.amp_share_cache))
-        if region.partition and region.cache == "cached" and incoherent_part(chip):
+        # The partition build decides: another node's cache or bus master may make it incoherent here.
+        if region.partition and region.cache == "cached" and chip.data_cache:
             needed.add("cached_incoherent")
         if region.cache == "uncached":
             for view, unit in unit_views(chip, cluster):

@@ -19,12 +19,21 @@ namespace
     alignas(KICKOS_UART_BLOCK_SIZE) uart::Shared g_sh;
     uint8_t g_msg[KOS_EP_MSG_MAX];
     uint32_t g_badge = KOS_RIGHT_WRITE | KOS_RIGHT_READ | KOS_RIGHT_CONTROL;
+
+    // A misbehaving service's reply: this header, `forged_len` bytes of message in all.
+    struct kos_uart_rsp g_forged;
+    int32_t g_forged_len = 0;
 }
 
 extern "C"
 {
     int32_t kos_call(kos_cap_t, void* buf, size_t send_len, size_t, kos_monotonic_t)
     {
+        if (g_forged_len != 0)
+        {
+            memcpy(buf, &g_forged, sizeof(g_forged));
+            return g_forged_len;
+        }
         return static_cast<int32_t>(
             kickos::console::serve_one<uart::Transport>(&g_sh, g_badge, static_cast<uint8_t*>(buf),
                                                         send_len));
@@ -51,6 +60,7 @@ namespace
     void fresh()
     {
         g_badge = KOS_RIGHT_WRITE | KOS_RIGHT_READ | KOS_RIGHT_CONTROL;
+        g_forged_len = 0;
         kos_seam_reset();
         uart::shared_init(&g_sh);
         memset(g_msg, 0, sizeof(g_msg));
@@ -67,6 +77,39 @@ namespace
         struct kos_uart_stats s;
         kickos::console::stats_unpack(&s, reply());
         EXPECT_EQ(kos_counter_load(&s.tx_bytes), 204u);
+    }
+
+    void forge(uint16_t len, int32_t message_len)
+    {
+        g_forged = {};
+        g_forged.len = len;
+        g_forged_len = message_len;
+    }
+
+    TEST(UartClient, a_reply_shorter_than_its_header_is_an_io_error)
+    {
+        fresh();
+        forge(0u, static_cast<int32_t>(sizeof(struct kos_uart_rsp) - 1u));
+        EXPECT_EQ(call(KOS_UART_READ, 0, 4, 0), -KOS_EIO);
+    }
+
+    TEST(UartClient, a_reply_counts_no_more_payload_than_it_carries)
+    {
+        fresh();
+        forge(200u, static_cast<int32_t>(sizeof(struct kos_uart_rsp) + 8u));
+        EXPECT_EQ(call(KOS_UART_READ, 0, 24, 0), 8);
+        EXPECT_EQ(call(KOS_UART_STATS, 0, 0, 0), 8);
+        uint8_t rx[24];
+        EXPECT_EQ(kos_uart_call(2, KOS_UART_READ, 0, sizeof(rx), nullptr, rx, sizeof(rx)), 8);
+        EXPECT_EQ(call(KOS_UART_WRITE, 0, 200, 0), 200) << "a write's len counts bytes accepted";
+    }
+
+    TEST(UartClient, the_count_returned_is_the_count_copied)
+    {
+        fresh();
+        forge(16u, static_cast<int32_t>(sizeof(struct kos_uart_rsp) + 16u));
+        uint8_t rx[4];
+        EXPECT_EQ(kos_uart_call(2, KOS_UART_READ, 0, 16, nullptr, rx, sizeof(rx)), 4);
     }
 
     TEST(UartServe, a_write_claiming_more_than_its_frame_carries_is_refused)

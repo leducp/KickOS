@@ -362,7 +362,7 @@ endif()
 add_compile_definitions(KICKOS_CONSOLE_CHIP=${_con_chip} KICKOS_CONSOLE_RTT=${_con_rtt} KICKOS_CONSOLE_CRLF=${_con_crlf})
 message(STATUS "KickOS: console=${KICKOS_CONSOLE} (chip=${_con_chip} rtt=${_con_rtt} crlf=${_con_crlf})")
 
-include("${CMAKE_SOURCE_DIR}/cmake/boot_arena.cmake")
+include("${PROJECT_SOURCE_DIR}/cmake/boot_arena.cmake")
 # What the link spells before a C name, which a toolchain whose ABI adds one declares.
 if(NOT DEFINED KICKOS_C_SYMBOL_PREFIX)
   set(KICKOS_C_SYMBOL_PREFIX "")
@@ -623,7 +623,7 @@ string(REPLACE ";" "," _kl_csv "${KICKOS_KERNEL_LINES}")
 add_compile_definitions("KICKOS_KERNEL_LINES=${_kl_csv}"
                         KICKOS_KERNEL_LINE_COUNT=${KICKOS_KERNEL_LINE_COUNT})
 
-include("${CMAKE_SOURCE_DIR}/cmake/amp_partition.cmake")
+include("${PROJECT_SOURCE_DIR}/cmake/amp_partition.cmake")
 
 add_compile_definitions(KICKOS_MIN_STACK_SIZE=${KICKOS_MIN_STACK_SIZE})
 message(STATUS "KickOS: caller-stack floor KICKOS_MIN_STACK_SIZE=${KICKOS_MIN_STACK_SIZE} (arch=${KICKOS_ARCH})")
@@ -1038,8 +1038,14 @@ if(TARGET kickos_core)
   # The in-tree include_directories at the top of this file does not reach an
   # add_subdirectory/FetchContent consumer's own targets; this does.
   target_include_directories(kickos_core INTERFACE
+    "$<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>"
     "$<BUILD_INTERFACE:${PROJECT_BINARY_DIR}/generated/include>"
     "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>")
+  foreach(_kos_dir IN ITEMS "${KICKOS_CHIP_INCLUDE_DIR}" "${KICKOS_BOARD_INCLUDE_DIR}")
+    if(_kos_dir)
+      target_include_directories(kickos_core INTERFACE "$<BUILD_INTERFACE:${_kos_dir}>")
+    endif()
+  endforeach()
 endif()
 
 # After every subdirectory, so the driver catalogue is whole.
@@ -1305,4 +1311,23 @@ if(NOT KICKOS_ARCH STREQUAL "sim")
   endif()
   kickos_write_if_changed("${_kos_baked}" "${_kos_desc}")
   install(FILES "${_kos_baked}" DESTINATION "${KICKOS_CMAKE_DIR}")
+endif()
+
+# An add_subdirectory/FetchContent consumer's scope gets what KickOSConfig.cmake gives a
+# find_package one: the kickos_* functions read these from their caller's scope.
+if(NOT PROJECT_IS_TOP_LEVEL)
+  get_directory_property(_kos_vars VARIABLES)
+  foreach(_kos_var IN LISTS _kos_vars)
+    if(_kos_var MATCHES "^KICKOS_" OR _kos_var MATCHES "^CMAKE_(C|CXX|ASM)_LINK_GROUP_USING_")
+      set(${_kos_var} "${${_kos_var}}" PARENT_SCOPE)
+    endif()
+  endforeach()
+  if(KICKOS_ARCH STREQUAL "sim")
+    kickos_image_host_launcher(_kos_host_launcher)
+    foreach(_kos_lang C CXX)
+      if(NOT DEFINED CMAKE_${_kos_lang}_LINKER_LAUNCHER)
+        set(CMAKE_${_kos_lang}_LINKER_LAUNCHER "${_kos_host_launcher}" PARENT_SCOPE)
+      endif()
+    endforeach()
+  endif()
 endif()

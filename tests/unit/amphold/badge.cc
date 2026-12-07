@@ -249,6 +249,31 @@ namespace kickos
             EXPECT_EQ(endpoint_badge(t, full, BADGE + 1u, &out), 0);
         }
 
+        // A mint at the endpoint's reference ceiling seats nothing: a capability with no
+        // reference of its own would outlive the endpoint.
+        TEST_F(IpcBadge, a_mint_at_the_reference_ceiling_is_refused_and_seats_nothing)
+        {
+            Thread* const t = seat_holder(1, PRIO_SENDER);
+            uint32_t full = KCAP_INVALID;
+            ASSERT_EQ(endpoint_create(&full), 0);
+            int idx = -1;
+            {
+                IrqLock lock;
+                idx = kernel().endpoints.live_index(cap_lookup(t, full)->obj);
+            }
+            ASSERT_GE(idx, 0);
+            uint8_t const held = kernel().endpoints.refs()[idx];
+            kernel().endpoints.refs()[idx] = UINT8_MAX;
+            uint16_t const free_head = t->cap_free_head;
+
+            uint32_t out = 0x1234u;
+            EXPECT_EQ(endpoint_badge(t, full, BADGE, &out), -KOS_EOVERFLOW);
+            EXPECT_EQ(out, KCAP_INVALID);
+            EXPECT_EQ(kernel().endpoints.refs()[idx], UINT8_MAX);
+            EXPECT_EQ(t->cap_free_head, free_head) << "a refused mint seated a capability";
+            kernel().endpoints.refs()[idx] = held;
+        }
+
         TEST_F(IpcBadge, a_send_to_a_parked_receiver_delivers_the_badge)
         {
             ASSERT_NO_FATAL_FAILURE(seat_pair(&g_pair));

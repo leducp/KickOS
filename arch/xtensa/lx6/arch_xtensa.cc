@@ -718,11 +718,21 @@ void arch_timer_arm(uint64_t deadline_ns)
     // Clamp to the 32-bit CCOMPARE range BEFORE converting, or a far-future deadline overflows
     // the ns*freq product. A clamped deadline fires early and the kernel re-arms the rest.
     uint64_t f = SystemCoreClock;
-    uint64_t max_delta_ns = ~0ull;
-    if (f != 0)
+    static uint64_t cached_f = 0;
+    static uint64_t cached_max_delta = ~0ull;
+    if (f != cached_f)
     {
-        max_delta_ns = (static_cast<uint64_t>(0xFFFFFFFFu) * 1_s) / f;
+        if (f != 0)
+        {
+            cached_max_delta = (static_cast<uint64_t>(0xFFFFFFFFu) * 1_s) / f;
+        }
+        else
+        {
+            cached_max_delta = ~0ull;
+        }
+        cached_f = f;
     }
+    uint64_t max_delta_ns = cached_max_delta;
     uint64_t cyc;
     if (delta_ns >= max_delta_ns)
     {

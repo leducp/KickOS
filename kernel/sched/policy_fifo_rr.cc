@@ -228,6 +228,11 @@ namespace kickos
     void policy_on_yield(Thread* t)
     {
         rq_rotate(t);
+        // As at an expiry: a deadline kept across a yield to a peer is spent by the next resume.
+        if (policy_pick_next() != t)
+        {
+            t->slice_deadline_ns = UINT64_MAX;
+        }
     }
 
     void policy_on_slice_expire(Thread* t)

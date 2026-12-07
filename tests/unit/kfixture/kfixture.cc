@@ -66,6 +66,7 @@ namespace kickos
     namespace testfix
     {
         bool g_in_isr = false;
+        uint32_t g_in_isr_unmasked = 0;
         uint64_t g_now_ns = 0;
         uint64_t g_seat_cost_ns = 0;
         uint32_t g_timer_writes = 0;
@@ -487,6 +488,7 @@ namespace kickos
             pools_reset();
             new (&g_fx) Fixture{};
             g_in_isr = false;
+            g_in_isr_unmasked = 0;
             g_word_fault = false;
             g_now_ns = 0;
 #ifdef KFIXTURE_REAL_TIME
@@ -1001,16 +1003,6 @@ namespace kickos
 
     void image_thread_return_select(size_t)
     {
-    }
-
-    void image_decls_of(int image, size_t* first, size_t* count)
-    {
-        *first = 0;
-        *count = 0;
-        if (image == 0)
-        {
-            *count = testfix::g_decl_count;
-        }
     }
 
     uintptr_t image_decl_start(size_t)

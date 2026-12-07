@@ -42,13 +42,13 @@ if(KICKOS_BUILD_UNIT_TESTS)
 
   # Independent targets; consumers of shared fixture libraries follow their providers.
   foreach(_unit IN ITEMS
-      amphold amprelay ampreset ampshare ampwindow atomiccas c6apm ccrbringup clockbringup consolebaud consoleline
+      amphold amprelay ampreset ampshare ampwindow atomiccas c6apm ccrbringup clkanchor clockbringup consolebaud consoleline
       consoleown consolering consoletxsmp ctxredirect dcacheplan
       deathspace doorbell drvbringup espuartroute fastrefuse faultline flashmmu frame fusedwake gthrtimed grantaperture grantlookup
       grantnocache
       heapbreak imagecheck imagecrt0 imx8mppinmux imx8mpwdog imxrtgate initwalk irqquiesce isrresume kstring
-      k64fpinmux k64fsysmpu mapexec mapfence mapshoot mpuoverlap mpuskip mtimeconv placeadmit presync ramalign ramowner regionsync
-      reschedowed rp2350gate rp2xxxbringup slotpool
+      k64fpinmux k64fsysmpu mapexec mapfence mapshoot mpuoverlap mpuskip mtimeconv pinmuxbound placeadmit presync ramalign ramowner regionsync
+      reschedowed rp2350gate rp2xxxbringup simstack slotpool
       stdoutwrite taskbudget uartclass useratomic usersem vrange windowholder wrapextend)
     add_subdirectory(${_unit})
   endforeach()

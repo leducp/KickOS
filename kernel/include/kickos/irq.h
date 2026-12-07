@@ -91,14 +91,18 @@ namespace kickos
         uint8_t next_signaller = NOTIFY_SIGNALLER_NONE;
         // Bit index in notify->pending, in [0, KCAP_BADGE_BITS).
         uint8_t badge = 0;
-        // Set when a wait consumes the event, under IrqLock. Never set in the ISR:
-        // that would allow ack to unmask a level interrupt before the device is serviced.
+        // Set when a wait consumes the event of a line its ISR masked, under IrqLock. Never set
+        // in the ISR: that would allow ack to unmask a level interrupt before the device is
+        // serviced.
         bool needs_rearm = false;
         uint8_t trigger = IRQ_EDGE;
         // False until the first arm. That arm discards a latch left from before the
         // line had an owner, whatever the trigger type; a LEVEL binding then keeps
         // discarding on every rearm.
         bool armed_once = false;
+        // Set by the ISR that masked the line, cleared by the take that owes its rearm: a take
+        // of a bit this line did not raise must not reopen it.
+        bool fired = false;
 #if KICKOS_KERNEL_CORES > 1
         // The core this line was claimed on, which is the core it is routed to, fixed for
         // the binding's life. Read by the bind and the wait's admission, which the arch seam

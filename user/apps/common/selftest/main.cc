@@ -470,6 +470,47 @@ namespace
         TAP_CHECK(log_eq("hrlHL"));
     }
 
+#if defined(__riscv)
+    // --- tp across a switch ----------------------------------------------------------
+    // A thread that parks with tp holding a word of its own choosing must not hand that word
+    // to the thread resumed in its place, whether or not KICKOS_TLS gives tp a meaning.
+    kos_sem_t g_tp_go = KOS_SEM_INIT(0);
+    volatile uintptr_t g_tp_planted = 0;
+    uintptr_t read_tp()
+    {
+        uintptr_t v;
+        __asm volatile("mv %0, tp" : "=r"(v));
+        return v;
+    }
+    void tp_scribbler(void*)
+    {
+        uintptr_t const own = read_tp();
+        uintptr_t const junk = ~own;
+        g_tp_planted = junk;
+        __asm volatile("mv tp, %0" ::"r"(junk));
+        (void)kos_sem_wait(&g_tp_go, KOS_NEVER);
+        __asm volatile("mv tp, %0" ::"r"(own));
+    }
+    void t_tp_switched_in()
+    {
+        TAP_ASK(.workers = 1);
+        g_tp_planted = 0;
+        kos::thread::Handle w;
+        ArmHold hold;
+        TAP_HOLD(hold.thread(&w));
+        TAP_CHECK(kos_sem_init(&g_tp_go, 0) == 0);
+        uintptr_t const before = read_tp();
+        // Above main on main's core: it plants and parks before the create returns.
+        w = irq_spawn(tp_scribbler, nullptr, "tpW", 20, nullptr, 0);
+        uintptr_t const after = read_tp();
+        TAP_CHECK(w.valid());
+        TAP_CHECK(g_tp_planted != 0u);
+        TAP_CHECK(after == before);
+        kos_sem_post(&g_tp_go);
+        TAP_CHECK(hold.joined());
+    }
+#endif
+
     void t_periph_clock_hz()
     {
         // A base no backend models returns 0 on EVERY target: the dispatch path and the
@@ -1160,6 +1201,10 @@ namespace
         ArmHold hold;
         TAP_HOLD(hold.cap(&irq) and hold.cap(&note) and hold.thread(&drv) and hold.thread(&devw));
         TAP_ASK_LINE(&irq, .workers = 2, .notifies = 1, .irq_line = IRQ_LINE);
+#if KICKOS_HAVE_ASPACE
+        // A worker's transient stack can share the block's leaf table, which its grant keeps.
+        TAP_CHECK(st_self_grant(g_mmio, IRQDRV_BLK, 0) == 0);
+#endif
         note = notify_for_line(irq);
         TAP_CHECK(note != KOS_CAP_NONE);
         kos_cap_grant const raise[] = {{irq, KOS_CAP_SIGNAL}};
@@ -3211,6 +3256,10 @@ namespace
         TAP_ASK(.workers = 2);
         g_dshared = static_cast<volatile int*>(st_ram<DOM_RAM, 0>());
         TAP_CHECK(g_dshared != nullptr);
+#if KICKOS_HAVE_ASPACE
+        // A worker's transient stack can share the block's leaf table, which its grant keeps.
+        TAP_CHECK(st_self_grant(const_cast<int*>(g_dshared), 256, 0) == 0);
+#endif
         kos::thread::Handle w;
         kos::thread::Handle r;
         ArmHold hold;
@@ -3304,6 +3353,10 @@ namespace
         TAP_CHECK(kos_endpoint_create(&ep) == 0);
         void* const theirs = st_ram<XG_RAM, 0>();
         TAP_CHECK(theirs != nullptr);
+#if KICKOS_HAVE_ASPACE
+        // A worker's transient stack can share the block's leaf table, which its grant keeps.
+        TAP_CHECK(st_self_grant(theirs, XG_STK, 0) == 0);
+#endif
         h = kos::thread::create_caps(xg_holder, theirs, "xgH", 10, nullptr, 0, KOS_POLICY_FIFO,
                                      0ns, KOS_AUTH_MEMORY);
         TAP_CHECK(h.valid());
@@ -7827,6 +7880,11 @@ namespace
     }
     void t_periph_enable_unheld()
     {
+#if KICKOS_HAVE_ASPACE
+        // From main, which is unprivileged here: a worker's transient stack can share the
+        // granted block's leaf table, which the grant keeps.
+        periph_enable_worker(nullptr);
+#else
         TAP_ASK(.workers = 1);
         kos::thread::Handle w;
         ArmHold hold;
@@ -7835,6 +7893,7 @@ namespace
                                      KOS_POLICY_FIFO, 0ns, /*authority=*/KOS_AUTH_MEMORY);
         TAP_CHECK(w.valid());
         TAP_CHECK(hold.joined());
+#endif
         int32_t const pe_unheld = g_pe_unheld;
         TAP_CHECK(pe_unheld == -KOS_EPERM);
         int const pe_ram_ran = g_pe_ram_ran;
@@ -11318,6 +11377,11 @@ namespace
     {
         // Unprivileged + AUTH_MEMORY, like t_selfgrant: a privileged caller is
         // answered "already reachable" before the geometry is ever examined.
+#if KICKOS_HAVE_ASPACE
+        // From main, which is unprivileged here: a worker's transient stack can share the
+        // granted block's leaf table, which the grant keeps.
+        sgnp_worker(nullptr);
+#else
         TAP_ASK(.workers = 1);
         kos::thread::Handle w;
         ArmHold hold;
@@ -11326,6 +11390,7 @@ namespace
                                 nullptr, 0, nullptr, 0, /*authority=*/KOS_AUTH_MEMORY);
         TAP_CHECK(w.valid());
         TAP_CHECK(hold.joined());
+#endif
         TAP_CHECK(g_sgnp_ran == 1);
         int32_t const sgnp_rc = g_sgnp_rc;
         TAP_CHECK(sgnp_rc == 0);
@@ -11923,6 +11988,44 @@ namespace
         TAP_CHECK(peer_dead_status(t) == PEER_OK);
     }
 
+#if KICKOS_ARCH_SIM
+    void pvs_idle(void*)
+    {
+    }
+
+    // The fake register block answers only a holder of its window: a task holding none faults on
+    // a store to its first window and to the console's.
+    void t_pvreg_unheld()
+    {
+        TAP_ASK(.workers = 1, .tasks = 1);
+        uintptr_t base = 0;
+        for (uintptr_t b : PVS_BASES)
+        {
+            kos::thread::Handle w;
+            ArmHold hold;
+            TAP_HOLD(hold.thread(&w));
+            w = kos::thread::create(pvs_idle, nullptr, "pvsI", 10, KOS_POLICY_FIFO, 0ns, nullptr,
+                                    0, DeviceWindow(b, PVS_WIN).list(), 1, nullptr, 0,
+                                    KOS_AUTH_MEMORY);
+            if (w.valid())
+            {
+                TAP_CHECK(hold.joined());
+                base = b;
+                break;
+            }
+        }
+        TAP_CHECK(base != 0);
+        if (base == 0)
+        {
+            return;
+        }
+        PeerHex const first = peer_hex(base + PVS_REG);
+        TAP_CHECK(pa_run("poke", first.s) == KOS_EXIT_FAULT);
+        PeerHex const console = peer_hex(base + 2u * PVS_WIN + PVS_REG);
+        TAP_CHECK(pa_run("poke", console.s) == KOS_EXIT_FAULT);
+    }
+#endif
+
     // Two live instances of one program each hold their own statics: the first writes its
     // global and parks, the second writes its own, and the first reads back what it wrote.
     void t_image_statics_instances()
@@ -12079,6 +12182,9 @@ int main(int, char**)
 #endif
     TAP_ADD("fifo_order", t_fifo);
     TAP_ADD("preempt_on_ready", t_preempt);
+#if defined(__riscv)
+    TAP_ADD_PINNED("tp_switched_in", t_tp_switched_in);
+#endif
     TAP_ADD("periph_clock_hz", t_periph_clock_hz);
     TAP_ADD("cap_dest", t_cap_dest);
     TAP_ADD("notify_wait_binding", t_notify_wait_binding);
@@ -12439,6 +12545,9 @@ int main(int, char**)
     TAP_ADD("mem_self_grant", t_selfgrant, SG_ASK);
     TAP_ADD("program_api", t_program_api);
     TAP_ADD("image_statics", t_image_statics);
+#if KICKOS_ARCH_SIM
+    TAP_ADD("pvreg_unheld", t_pvreg_unheld);
+#endif
     TAP_ADD("image_preempts_creator", t_image_preempts_creator);
     TAP_ADD("image_statics_instances", t_image_statics_instances);
     TAP_ADD("image_restart_churn", t_image_restart_churn);

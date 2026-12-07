@@ -19,7 +19,6 @@ struct arch_aspace;
 namespace kickos
 {
     class IrqLock;
-    class VirtualRanges;
 
     // Delivered as wait_result to a lock() caller woken by an owner that exited holding the
     // mutex: the lock is held, but the protected invariant may be inconsistent. Negative and
@@ -164,16 +163,13 @@ namespace kickos
     // -KOS_EINVAL for a plain word's record, or word_ref's refusal.
     int mutex_unlock(uintptr_t va);
     // `dying` is past Thread::dying and its unmaps: hand every record it holds to its top
-    // waiter with MUTEX_OWNER_DIED, leaving the dying thread's priority unrecomputed. A word it
-    // holds with no waiter keeps its id, which the next taker finds dead.
+    // waiter with MUTEX_OWNER_DIED, then recompute the dying thread's priority over what it
+    // still holds. A word it holds with no waiter keeps its id, which the next taker finds dead.
     void mutex_owner_exit(Thread* dying, Held held);
 #if KICKOS_HAVE_ASPACE
     // `space` no longer maps [base, base + bytes) for a writer: every waiter of that space
     // parked through an address in it ends with -KOS_EFAULT. Caller holds IrqLock.
     void word_reach_lost(struct arch_aspace* space, uintptr_t base, size_t bytes, Held held);
-    // The same, for every window `holder` (a thread slot index plus one) holds in `ranges`.
-    void word_windows_lost(struct arch_aspace* space, VirtualRanges const* ranges,
-                           uint16_t holder, Held held);
 #endif
     // The plain word pair (kickos/sys/abi.h, KOS_SYS_WORD_WAIT and KOS_SYS_WORD_WAKE), thread
     // context only, each taking its own IrqLock: word_wake drops it to retry a lost

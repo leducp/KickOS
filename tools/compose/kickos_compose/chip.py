@@ -14,7 +14,7 @@ from .descriptions import (
     APERTURE_UNITS, POW2_UNITS, check_board, check_chip, device_layout, device_symbols, line_macro, line_symbols, memory_layout,
     memory_symbol, reaches, unit_views,
 )
-from .subset import Report, read_utf8
+from .subset import Report, index_below, read_utf8
 
 FAMILIES = {
     "armv6m": "arm", "armv7m": "arm", "armv8a": "arm64", "rxv3": "rx", "rv32imac": "riscv",
@@ -154,9 +154,18 @@ def irq_symbols(view):
 
 
 def kernel_lines(view, when):
-    """["SYMBOL=line"] of the kernel's devices' lines that exist under `when`, None for always."""
-    return ["%s=%d" % (symbol, number) for device, symbol, number, _, condition in device_lines(view)
-            if device.owner == "kernel" and condition == when]
+    """["SYMBOL=line"] of the kernel's devices' lines that exist under `when`, None for always, each
+    instance k of a repeated device's as SYMBOL_k at its line plus k."""
+    lines = []
+    for device, symbol, number, _, condition in device_lines(view):
+        if device.owner != "kernel" or condition != when:
+            continue
+        if device.count is None:
+            lines.append("%s=%d" % (symbol, number))
+            continue
+        for k in range(device.count):
+            lines.append("%s_%d=%d" % (symbol, k, number + k))
+    return lines
 
 
 def region_rule(view):
@@ -645,8 +654,15 @@ def board_values(view):
             values.append(("KICKOS_BOARD_CONSOLE_BASE", window[0], board.console))
             values.append(("KICKOS_BOARD_CONSOLE_SIZE", window[1], None))
         if view.reaches(device):
+            first = view.offset
+            parts = board.console.split("/")
+            k = None
+            if device.count is not None and len(parts) == 4:
+                k = index_below(parts[3], device.count)
+            if k is not None:
+                first = first + k
             for line, number in device.sources.items():
-                values.append(("KICKOS_BOARD_CONSOLE_LINE_%s" % line.upper(), number + view.offset,
+                values.append(("KICKOS_BOARD_CONSOLE_LINE_%s" % line.upper(), number + first,
                                device.line_names[line].ref))
             if device.gate_register is not None:
                 values.append(("KICKOS_BOARD_CONSOLE_GATE_REGISTER", device.gate_register, None))

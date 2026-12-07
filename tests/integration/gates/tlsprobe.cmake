@@ -35,6 +35,6 @@ if(KICKOS_ARCH STREQUAL "rxv3")
   add_test(
     NAME    rx_tls_fit
     COMMAND "${PROJECT_SOURCE_DIR}/tests/static/rx_tls_fit.py"
-            "${CMAKE_NM}" "${CMAKE_OBJDUMP}" "${CMAKE_BINARY_DIR}/user/apps")
+            "${CMAKE_NM}" "${CMAKE_OBJDUMP}" "${PROJECT_BINARY_DIR}/user/apps")
   kickos_host_gate(rx_tls_fit TIMEOUT 60)
 endif()

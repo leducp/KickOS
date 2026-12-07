@@ -403,6 +403,13 @@ private:
         }
         uint8_t const addr = static_cast<uint8_t>(s.wIndex & 0xFFu);
         uint8_t const num = static_cast<uint8_t>(addr & 0x0Fu);
+        // The backends index their endpoint registers with the host's number unchecked.
+        if (addr != (0x80u | KOS_USB_CDC_EP_NOTIFY) and addr != KOS_USB_CDC_EP_DATA
+            and addr != (0x80u | KOS_USB_CDC_EP_DATA))
+        {
+            dev_.ep0_stall();
+            return;
+        }
         dev_.ep_stall(addr, on);
         if (num == KOS_USB_CDC_EP_DATA and not on)
         {

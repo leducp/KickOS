@@ -79,7 +79,7 @@ target_link_options(amp_share_word PRIVATE -Wl,--gc-sections)
 
 # The share's one memory type in each backend's real type rule. The rule's TU is linked with
 # --gc-sections: only the rule's own callees need a seam.
-kickos_add_unit_test(NAME amp_share_type_aspace
+kickos_add_unit_test(NAME amp_share_type_aspace TEST_PREFIX aspace_
   SOURCES share_type.cc
           "${PROJECT_SOURCE_DIR}/kernel/mem/aspace.cc"
           "${PROJECT_SOURCE_DIR}/kernel/mem/vrange.cc"
@@ -108,7 +108,7 @@ kickos_add_unit_test(NAME amp_share_type_aspace_cached TEST_PREFIX cached_
           KICKOS_AMP_SHARED_SIZE=0x20000
           KICKOS_AMP_USER_SHARE_ADDR=0x40210000
           KICKOS_AMP_USER_SHARE_SIZE=0x10000)
-kickos_add_unit_test(NAME amp_share_type_region
+kickos_add_unit_test(NAME amp_share_type_region TEST_PREFIX region_
   SOURCES share_type.cc
           "${PROJECT_SOURCE_DIR}/kernel/thread/thread.cc"
           "${PROJECT_SOURCE_DIR}/kernel/init/instance.cc"
