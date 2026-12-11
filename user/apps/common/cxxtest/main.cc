@@ -35,6 +35,7 @@
 #include <unistd.h>
 
 #include <exception>
+#include <new>
 #include <random>
 #include <stdexcept>
 #include <string>
@@ -177,6 +178,26 @@ namespace
     constexpr size_t ENTROPY_PROBE = 37;
 
     // A source's checks, kept out of test_entropy's frame for the boards that have none.
+    // A random_device in static storage: its engine state is most of a 4 KiB stack, and more
+    // than the smallest boards' heap spares.
+    alignas(std::random_device) unsigned char g_device_storage[sizeof(std::random_device)];
+
+    class DeviceSlot
+    {
+    public:
+        DeviceSlot()
+            : device_{new (g_device_storage) std::random_device}
+        {
+        }
+        ~DeviceSlot() { device_->~random_device(); }
+        DeviceSlot(DeviceSlot const&) = delete;
+        DeviceSlot& operator=(DeviceSlot const&) = delete;
+        std::random_device& get() { return *device_; }
+
+    private:
+        std::random_device* device_;
+    };
+
     __attribute__((noinline)) void test_entropy_source(unsigned char const* first)
     {
         unsigned char second[ENTROPY_PROBE] = {};
@@ -193,9 +214,9 @@ namespace
         bool drew = false;
         try
         {
-            std::random_device device;
-            (void)device();
-            (void)device();
+            DeviceSlot device;
+            (void)device.get()();
+            (void)device.get()();
             drew = true;
         }
         catch (std::exception const&)
@@ -220,8 +241,8 @@ namespace
         bool refused = false;
         try
         {
-            std::random_device device;
-            (void)device();
+            DeviceSlot device;
+            (void)device.get()();
         }
         catch (std::system_error const& e)
         {

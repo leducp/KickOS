@@ -18,6 +18,7 @@ line each. Close one by fixing it or by moving it to the reference page that own
 
 - Image data on a region board: the code region every task reads holds every image's code, rodata and `.data` template, so any task can read any other task's initialised data as linked; keep secrets in memory filled at run time or in a kernel object (`task-data-starts-from-its-image`).
 - armv6m: a fault inside HardFault locks the core up until reset, a hardware floor (`fault-frame-untrusted-until-proved`).
+- A core with no hardware stack limit: code that runs a thread's stack below its lower bound between two syscalls or switches, or an interrupt frame stacked there on an M-profile core, overwrites that thread's own thread-local and C-library state unrefused; size each stack for its deepest path (`tls-carve-sits-below-stack-lo`).
 
 ## M10 -- static composition, and an init provider that stays
 
