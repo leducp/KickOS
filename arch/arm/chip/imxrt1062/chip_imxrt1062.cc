@@ -140,7 +140,7 @@ namespace
     };
     static_assert(sizeof(flexspi_nor_config) == 0x200, "serial-NOR FCB must be 512 B");
 
-    // Fast Read Quad I/O (0xEB) at 60 MHz: command on one pad, then address, mode bits, dummy
+    // Fast Read Quad I/O (0xEB) at 133 MHz: command on one pad, then address, mode bits, dummy
     // cycles and data on four. It needs the W25Q64JV's non-volatile QE bit set, which nothing
     // here writes. LUT instruction = (opcode<<10)|(pads<<8)|operand, two per word (RM Table
     // 9-16). The LUT and serialClkFreq are specific to the board's NOR part.
@@ -162,7 +162,7 @@ namespace
             0,             // controllerMiscOption
             1,             // deviceType = Serial NOR
             4,             // sflashPadType = quad
-            3,             // serialClkFreq = 60 MHz
+            7,             // serialClkFreq = 133 MHz
             0,             // lutCustomSeqEnable
             {0, 0},
             KICKOS_LAYOUT_FLEXSPI_FLASH_SIZE, // sflashA1Size, the board file's flash
@@ -541,9 +541,12 @@ extern "C"
                       "the populated flash is one PMSAv7 region");
         static_assert(mr::is_region(KICKOS_LAYOUT_OCRAM2_BASE, KICKOS_LAYOUT_OCRAM2_SIZE),
                       "OCRAM2 is one PMSAv7 region");
-        static constexpr mr::Rows table = mr::rows(KICKOS_LAYOUT_FLEXSPI_FLASH_BASE,
-                                                   KICKOS_LAYOUT_FLEXSPI_FLASH_SIZE,
-                                                   KICKOS_LAYOUT_OCRAM2_BASE, KICKOS_LAYOUT_OCRAM2_SIZE);
+        static_assert(mr::is_region(KICKOS_LAYOUT_ITCM_BASE, KICKOS_LAYOUT_ITCM_SIZE)
+                          and KICKOS_LAYOUT_ITCM_SIZE >= 256u,
+                      "ITCM is one PMSAv7 region with subregions");
+        static constexpr mr::Rows table = mr::rows(
+            KICKOS_LAYOUT_FLEXSPI_FLASH_BASE, KICKOS_LAYOUT_FLEXSPI_FLASH_SIZE, KICKOS_LAYOUT_OCRAM2_BASE,
+            KICKOS_LAYOUT_OCRAM2_SIZE, KICKOS_LAYOUT_ITCM_BASE, KICKOS_LAYOUT_ITCM_SIZE);
         *out = table.row;
         return mr::COUNT;
     }
@@ -699,6 +702,7 @@ int arch_periph_disable(uintptr_t base)
 // The bootloader is HalfKay: the MKL02 companion owns the SWD port, catches the halt and
 // presents HalfKay itself. Not vendor-documented. Without an MKL02 the bkpt escalates to a
 // fault instead of rebooting.
+extern "C" void kickos_imxrt_loader_halt(void);
 int arch_reboot(uint32_t outcome)
 {
     if (outcome == KOS_SHUTDOWN_REBOOT)
@@ -711,8 +715,7 @@ int arch_reboot(uint32_t outcome)
     {
         return -KOS_ENOSYS;
     }
-    __asm volatile("cpsid i" ::: "memory"); // dispatch runs in thread mode with IRQs live
-    __asm volatile("bkpt #251");
+    kickos_imxrt_loader_halt(); // masks IRQs: dispatch runs in thread mode with them live
     kickos::arch::reboot_failed(kickos::diag::kRebootImxrt);
 }
 

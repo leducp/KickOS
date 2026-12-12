@@ -672,14 +672,14 @@ Field values (`arch/arm/chip/imxrt1062/chip_imxrt1062.cc`; RM chapter 9):
 | | `readSampleClkSrc` | **1** = loopback from the DQS pad |
 | | `deviceType` @ `0x044` | **1** = serial NOR |
 | | `sflashPadType` @ `0x045` | **4** = quad |
-| | `serialClkFreq` @ `0x046` | 3 = 60 MHz |
+| | `serialClkFreq` @ `0x046` | 7 = 133 MHz |
 | | read LUT seq 0 (1-4-4 `0xEB` + 24-bit address, 6 dummy cycles) | `lookupTable[0] = 0x0A1804EB`, `[1] = 0x26043206` |
 | IVT (RM 9.7.1, Table 9-37), 32 B | header | `0x412000D1` (tag `0xD1`, len `0x0020`, version `0x41`) |
 | | `entry` / `dcd` / `boot_data` / `self` / `csf` | `&_boot_entry` / 0 / `&Boot Data` / `0x6000_1000` / 0 |
 | Boot Data (RM 9.7.1.2, Table 9-38) | `start` / `length` / `plugin` | `0x6000_0000` / `__boot_image_length` / 0 |
 
 The LUT instruction encoding is `(opcode << 10) | (pads << 8) | operand` (RM 9.6.3.1). The read
-is Fast Read Quad I/O (`0xEB`) at 60 MHz: the command on one pad, then the address, the mode
+is Fast Read Quad I/O (`0xEB`) at 133 MHz: the command on one pad, then the address, the mode
 bits, the dummy cycles and the data on four. **It needs the W25Q64JV's non-volatile QE bit set,
 and nothing in KickOS writes it.**
 **DCD is NULL** deliberately: the ROM register
@@ -703,11 +703,14 @@ RM Table 9-7 and 14.7.9). With `OSR = 15`, `SBR` rounds 20 MHz / (115200 x 16) t
 whole number, 11, so the line runs at 113,636 baud, 1.36% slow, inside a receiver's tolerance.
 `arch_pinmux_set` refuses `GPIO1.IO02`/`IO03` so a pinmux request cannot steal the console pads.
 
-Why writable state lives in **OCRAM2** (`0x2020_0000`, 512 KiB) and not DTCM: ITCM and DTCM are
-carved out of the 512 KiB **FlexRAM**, whose split is set by `IOMUXC_GPR_GPR16`/`GPR17` from a
-fuse default at reset, whereas OCRAM2 is a dedicated bank present at reset with no GPR or fuse
-dependency (RM 3.2). For a port with no SWD bench that removes an entire class of "what partition
-did the ROM leave" risk.
+Writable state lives in **OCRAM2** (`0x2020_0000`, 512 KiB), a dedicated bank present at reset
+(RM 3.2). The kernel's code runs from **ITCM**: `_boot_entry` sets the 512 KiB **FlexRAM** split
+itself (`IOMUXC_GPR_GPR14`/`GPR16`/`GPR17`: 128 KiB ITCM, 128 KiB DTCM, 256 KiB OCRAM), whatever the
+fuses or the loader left, then copies the code there before the first call into it. Run in place,
+every line fill came from the serial flash at about 1.5 to 2 us, and which hot lines missed changed
+with the boot: the same image ran a syscall in 0.56 us on one boot and 3.9 us on the next. Task code
+still runs in place from flash, where each task's code window lies. The first 16 KiB of ITCM hold
+nothing, so a null call faults.
 
 ### `teensy41` -- what the M7 may speculate into
 
@@ -730,13 +733,14 @@ rev 3. NXP's ERR011573 sheet is not on file; what it adds is the observed stall 
   Table 3-1, p.36). The Teensy populates 8 MiB of FlexSPI flash and no SEMC memory.
 - **The fixed rows.** `kickos_arm_mpu_fixed` (`arch/arm/chip/imxrt1062/mpu_rows.h` holds its table) lays a
   4 GiB Device, execute-never, no-access row in slot 0, so no address is left to the default map,
-  privileged accesses included. Above it, three rows give privileged code back what the image
+  privileged accesses included. Above it, four rows give privileged code back what the image
   uses: OCRAM2 Normal write-back write-allocate read-write execute-never, as the default map typed
-  it; AIPS-1 to AIPS-5 Device read-write execute-never; and the populated flash Normal read-only
-  executable. ITCM, DTCM, FlexRAM OCRAM and the boot ROM hold nothing of the image and stay denied.
+  it; AIPS-1 to AIPS-5 Device read-write execute-never; the populated flash Normal read-only
+  executable; and the 128 KiB of ITCM read-only executable, its first eighth (subregion 0) left
+  denied. DTCM, FlexRAM OCRAM and the boot ROM hold nothing of the image and stay denied.
   `arch_init` programs the rows through `kickos_arm_mpu_fixed_init` before it enables either
-  cache. They own the low slots `[0, 4)`; the PMSAv7 reprogram writes only the slots above them
-  and never clears `MPU_CTRL` (invariant `pmsa-reprogram-keeps-the-fixed-rows`). Four fixed rows
+  cache. They own the low slots `[0, 5)`; the PMSAv7 reprogram writes only the slots above them
+  and never clears `MPU_CTRL` (invariant `pmsa-reprogram-keeps-the-fixed-rows`). Five fixed rows
   and the eight per-thread slots fit the RT1062's 16 descriptors (RM 2.2, p.31).
 - **HardFault and NMI.** A handler at a priority below 0 uses the default map unless
   `HFNMIENA` is set (ARM ARM B3.5.1, p.B3-632), and on the default map the core reads ahead as

@@ -40,7 +40,11 @@ namespace kickos::imxrt1062::mpu_rows
     constexpr uint32_t PERIPH_BASE = 0x40000000u;
     constexpr uint32_t PERIPH_SRD = 0xEEu << 8;
 
-    constexpr size_t COUNT = 4;
+    constexpr size_t COUNT = 5;
+
+    // ITCM's subregion 0, its first eighth, left to row 0 so a null call faults; the link
+    // script starts the kernel's code past it.
+    constexpr uint32_t ITCM_SRD = 0x01u << 8;
 
     struct Rows
     {
@@ -48,11 +52,13 @@ namespace kickos::imxrt1062::mpu_rows
     };
 
     // The background is row 0 so that every row above it wins over it (PMSAv7: highest region
-    // wins). The other three do not overlap.
-    constexpr Rows rows(uint32_t flash_base, uint32_t flash_size, uint32_t ram_base, uint32_t ram_size)
+    // wins). The other four do not overlap.
+    constexpr Rows rows(uint32_t flash_base, uint32_t flash_size, uint32_t ram_base, uint32_t ram_size,
+                        uint32_t itcm_base, uint32_t itcm_size)
     {
         uint32_t const flash_log2 = static_cast<uint32_t>(__builtin_ctz(flash_size));
         uint32_t const ram_log2 = static_cast<uint32_t>(__builtin_ctz(ram_size));
+        uint32_t const itcm_log2 = static_cast<uint32_t>(__builtin_ctz(itcm_size));
         return Rows{{
             {0u, DENY | size_field(32u)},
             {ram_base,
@@ -61,6 +67,9 @@ namespace kickos::imxrt1062::mpu_rows
                               | arm::MPU_RASR_MEM_DEVICE},
             {flash_base,
              arm::MPU_RASR_ENABLE | size_field(flash_log2) | arm::MPU_RASR_AP_PRO | arm::MPU_RASR_MEM_NORMAL},
+            {itcm_base,
+             arm::MPU_RASR_ENABLE | size_field(itcm_log2) | ITCM_SRD | arm::MPU_RASR_AP_PRO
+                 | arm::MPU_RASR_MEM_NORMAL},
         }};
     }
 }

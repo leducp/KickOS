@@ -22,10 +22,12 @@ namespace
     constexpr uint32_t FLASH_SIZE = 0x800000u;
     constexpr uint32_t OCRAM2_BASE = 0x20200000u;
     constexpr uint32_t OCRAM2_SIZE = 0x80000u;
+    constexpr uint32_t ITCM_BASE = 0x00000000u;
+    constexpr uint32_t ITCM_SIZE = 0x20000u;
     // IMXRT1060RM 28.1.
     constexpr uint32_t HW_REGIONS = 16u;
 
-    constexpr mr::Rows TABLE = mr::rows(FLASH_BASE, FLASH_SIZE, OCRAM2_BASE, OCRAM2_SIZE);
+    constexpr mr::Rows TABLE = mr::rows(FLASH_BASE, FLASH_SIZE, OCRAM2_BASE, OCRAM2_SIZE, ITCM_BASE, ITCM_SIZE);
 
     enum class Kind
     {
@@ -99,7 +101,8 @@ namespace
 TEST(ImxrtMpuRows, every_unbacked_address_is_denied_and_never_normal)
 {
     constexpr uint32_t holes[] = {
-        0x00000000u, // ITCM, which no image places anything in
+        0x00000000u, 0x00003FFCu, // ITCM's first eighth, so a null call faults
+        ITCM_BASE + ITCM_SIZE, // past the ITCM banks
         0x00200000u, // ROMCP
         0x00400000u, 0x08000000u, 0x0FFFFFFCu, 0x10000000u, 0x1FFFFFFCu,
         0x20000000u, // DTCM, which no image places anything in
@@ -137,6 +140,13 @@ TEST(ImxrtMpuRows, the_image_memory_keeps_its_privileged_access_and_type)
         EXPECT_EQ(hit.tex_c_b, WBWA) << std::hex << addr;
         EXPECT_EQ(hit.ap, AP_PRIV_RW) << std::hex << addr;
         EXPECT_TRUE(hit.xn) << std::hex << addr;
+    }
+    for (uint32_t addr : {ITCM_BASE + ITCM_SIZE / 8u, ITCM_BASE + ITCM_SIZE - 4u})
+    {
+        Hit const hit = resolve(addr);
+        EXPECT_EQ(hit.kind, Kind::normal) << std::hex << addr;
+        EXPECT_EQ(hit.ap, AP_PRIV_RO) << std::hex << addr;
+        EXPECT_FALSE(hit.xn) << std::hex << addr;
     }
     // AIPS-1, USB1 on AIPS-3, the last word of AIPS-4, then AIPS-5.
     for (uint32_t addr : {0x40000000u, 0x402E0000u, 0x403FFFFCu, 0x42000000u, 0x420FFFFCu})

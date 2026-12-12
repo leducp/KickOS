@@ -129,6 +129,12 @@ devices:
   bee: { window: [0x403EC000, 0x4000], owner: kernel, ref: "Table 3-5 AIPS-4 memory map, p.40" }
 
 memory:
+  # The FlexRAM banks _boot_entry gives the ITCM before it copies the kernel's code there.
+  itcm:
+    base: 0x00000000
+    size: 0x20000
+    link: { region: ITCM, access: rx }
+    ref: "Table 3-1 System memory map (CM7), p.36"
   # A bank of its own, apart from the FlexRAM partition, and available at reset.
   ocram2:
     base: 0x20200000

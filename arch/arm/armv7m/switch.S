@@ -713,10 +713,19 @@ svc_trampoline:
 #if KICKOS_ARMV7M_SPLIM
     ldr     r3, [sp, #16]           /* the caller's limit */
 #endif
+    b.w     kickos_armv7m_svc_return
+
+/* Its own section: once sp is back on the thread's stack a preemption resumes it at the caller's
+   privilege, so it must sit in memory every task's code window covers, which a chip running
+   kernel code elsewhere arranges. */
+    .pushsection .text.kickos_armv7m_svc_return, "ax", %progbits
+    .thumb_func
+kickos_armv7m_svc_return:
     /* The caller's RESTING privilege, so a privileged thread issuing a syscall keeps its
-       posture, read here because nothing after the stack move may need privilege: a
-       preemption there is saved demoted. g_arch_current is this thread again, PendSV having
-       restored it across any block. r0:r1 carry the result pair (AAPCS long long) out. */
+       posture, read here because nothing after the stack move may need privilege (a
+       preemption there is saved demoted) and not before the branch, whose veneer may clobber
+       ip. g_arch_current is this thread again, PendSV having restored it across any block.
+       r0:r1 carry the result pair (AAPCS long long) out. */
     ldr     r12, =g_arch_current
     ldr     r12, [r12]
     ldr     r12, [r12, #8]          /* ctx.resting_npriv */
@@ -734,6 +743,8 @@ kickos_armv7m_svc_drop:
     msr     control, r3
     isb
     bx      lr                      /* -> arch_syscall's caller, r0:r1=result */
+    .ltorg
+    .popsection
 #else
 /* THE UNCONVERTED DESIGN, for the armv7m chips with no MPU that keep their red zone
    (armv7m_trap_stack.h names them). syscall_dispatch runs on the calling thread's own PSP,

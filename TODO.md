@@ -2060,12 +2060,14 @@ fleet-wide, and it FAILS ON SILICON at a known point. Do not read it as landed.
       cost and IRQ-entry latency; neither ever prints. Not fallout from the MPU enable fix:
       `imxrt1062` is the one chip that calls `kickos_arm_mpu_fixed_init`, so it enforced
       before and after. So the D-cache figures above cover call/reply ONLY.
-- [ ] **A call/reply round-trip is about 12,700 cycles at 396 MHz and nothing explains it.**
-      It was about 24,000: 61,124 ns with the cache ON, flat from 16 B to 256 B, so it is
-      per-round-trip overhead rather than copy cost: two switches, each with a full MPU reprogram.
-      With the flash read in quad I/O (M10.6.11) an 8-byte round trip takes 32.2 us, against
-      64.7 us before it. `docs/reference/bench.md` records call/reply figures on other boards to
-      compare against.
+- [x] **A call/reply round-trip is about 12,700 cycles at 396 MHz and nothing explains it.**
+      CLOSED M10.8.15: the kernel ran in place from the serial flash, where a line fill costs
+      about 1.5 to 2 us, and which hot lines missed changed from boot to boot. With the kernel's
+      code in ITCM, every boot gives the same figures: an 8-byte round trip 15.4 us (about 6,100
+      cycles, in line with ESP32 and XMC4800), a switch 6.84 us, a syscall 0.58 us.
+- [ ] **Each task's code window on teensy41 is the whole 8 MiB of flash**, kernel `.rodata` and
+      the boot header included, so a task can read them and run what lies there unprivileged.
+      Kernel code has moved to ITCM; its read-only data has not. Found M10.8.15, not caused by it.
 
 ### The fleet-wide witness pass, and whatever it turns up
 
