@@ -78,7 +78,7 @@ milestone does not close while any of them still composes a system.
         the panic's kernel-block high-water line that only the stack-depth gate's scratch tree
         prints, joined them when the dedicated audit's kernel test code went (maintainer,
         2026-11-25), with the AMP boot-report mailbox removed outright; their silicon runs are in
-        the M10.8 exit record's final-tree list. The clock
+        "M11: the silicon M10 owes, one list per chip". The clock
         fallback is the first case: it stays on the reset clock and sets the console baud for
         it, both computations a host test holds, so its bench items in "M10.6.12: THE BENCH ITEMS
         M10.6.11 LEFT OPEN" go with the option.
@@ -115,400 +115,13 @@ milestone does not close while any of them still composes a system.
       **CLOSED (M10.8.10):** `docs/reference/porting.md`, "Context switch (PendSV)", states the
       cost.
 
-- [ ] **M10.8: THE EXIT RECORD.** Reconcile `roadmap.md`, `docs/reference/architecture.md`,
-      `docs/reference/invariants.md` and `STATE.md` against what shipped, and record what the green
-      runs do not say.
-      **IT OPENS WITH A CROSS-FAMILY AUDIT (maintainer, 2026-11-06).** GPT-6 Astra, through the
-      Codex plugin, audits ten areas from a prompt the maintainer keeps. A Claude agent verifies
-      each finding before it reaches the maintainer.
-      **DONE (M10.8.10):** the stale lines M10.6.9 to M10.8.9 left in the reference pages, the
-      journey, the Book and the design pages, the x86_64 trap-stack comment figures, `roadmap.md`'s
-      M10.6.10 and M10.8 rows, the ruled invariants of 2026-11-12, and the ticked boxes of merged
-      milestones swept out of this file. A stop of the journey or a chapter of the Book was checked
-      against the code, not only the lines listed. Still open in this entry:
-      - **OWED, silicon: what the final-tree runs of 2026-11-27 to 2026-11-29 left.** This is the one
-        list of the silicon M10.8 still owes; each item's cause is in its entry below and in the
-        M10.8.1 and M10.6.12 boxes. Witnessed and dropped from this list:
-        - **GlaDOS, full pass on the M10.8.10 tree:** every selftest clean, the C6 amp2 partition
-          included. Also: f411disco, rx72m and xmc4800-relax `faultsurvive_*`; `rxirq`; the console
-          captures and handovers (`f4uartirq`, `rxsci`, `xmcuartirq`, `lx6uart`, `c6uart`); `xmcssc`
-          releasing its module.
-        - **frdmk64f, full pass on the M10.8.11 tree,** every M10.8.6 `faultsurvive` and
-          `k64uartirq`, and the red LED's panic blink by eye.
-        - **picopi on the M10.8.11 tree:** `selftest` under the enforcing MPU, `faultsurvive_ovf`,
-          `_off` and `_wildsvc`, `panicgate1`, and the USB console capture and handover
-          (`selftest_rpusb`).
-        Still owed:
-        - **pizero2350:** a fleet pass (M10.8.6); the console capture and its driver's handover.
-          Every image ends in BOOTSEL by hand until the test compositions take the bootloader end
-          action.
-        - **pizero2350-amp2:** ampping, node 1's lines whole through node 0's relay (M10.8.9); the
-          console capture and handover; the selftest partition with `amp_far_call_held`,
-          `amp_far_send_held`, `amp_far_share` and `amp_far_server_gone` (M10.8.8, M10.8.10).
-        - **picopi:**
-          - a driver granted UART1 echoing bytes through a loopback wire (M10.8.11);
-          - the panic blink by eye on an official Pico: the bench's board is a clone with no LED on
-            GPIO25.
-        - **teensy41:** `faultsurvive_wildsvc` (M10.8.6); the console capture and handover; a
-          user-mode driver on a non-console LPUART, which opens its bridge slot.
-          - The AIPS slot of a granted LPUARTk is `(base - 0x4018_0000) / 16 KiB`, read off
-            IMXRT1060RM rev 3 Table 3-3 and section 32.2.1, not tabulated by the RM. If it is off
-            by one, the grant opens a neighbour to user mode.
-          - Four checks:
-            - (a) a user read of the enabled LPUARTk succeeds;
-            - (b) user reads of LPUARTk-1 and LPUARTk+1 still fault;
-            - (c) disabling it brings the fault back;
-            - (d) the same for slots 5 to 8 (LPUART5 to LPUART8), across the OPACR0/OPACR1
-              boundary.
-          - The teensy41 items of "M10.6.12: THE BENCH ITEMS M10.6.11 LEFT OPEN" too.
-        - **GlaDOS, what a plain pass cannot show:**
-          - **Witness trees:** the esp32-wroom-smp doorbell check (`KICKOS_WITNESS_DOORBELL`) and a
-            `c6txidle` capture from a `KICKOS_WITNESS_TXIDLE` flat tree (M10.6.12 FIRST).
-          - **Wired loopbacks:**
-            - esp32-wroom UART2 and esp32c6-wroom UART1 echoing on their own lines;
-            - xmc4800-relax: a driver granted U1C0 setting its FDR, BRG and CCR through
-              `kos_periph_reg_write` and echoing at its own baud.
-          - **C6 alias:** C6 `userbench` on `base` with sixteen aliases, its miss at least four times
-            its hit (M10.8.5).
-          - **c6blink rerun:** its holder's `periph_enable` answered -22 (M10.8.11).
-          - **C6 APM backstop (M10.8.12):** an LP CPU record on a path other than HP_APM_M2 (an LP
-            store through HP_APM M0 or M3, LP_APM or LP_APM0) stopping node 1; and a path turned
-            off by a master that keeps re-latching, node 1's stop requested with it. The LP CPU's
-            master ID (1) is witnessed on HP_APM_M2 and on HP_APM_M3 (run `m10812p4`, `KickOS: APM
-            HP_APM_M3 refused master 1 mode 2 at 0x600080f8`); it is still read off TRM 16.5 alone
-            on HP_APM_M0, LP_APM and LP_APM0.
-          - **C6 LP syscall stack (M10.8.12):** the amp2 selftest's `amp_share_crossing` reading
-            node 1's word as 0x53480001, its echo's sleep leaving the band below the sp it parked
-            untouched; and a run with the LP arm of `.Ltrap_from_m_ctx` (switch.S) removed reading
-            0x53440001.
-        - **blackpill:** the console capture and handover (`f4uartirq`).
-        - **An i.MX 8M Plus EVK:**
-          - **The SError witness:** a selftest driver's 16-bit store into its ENET window ending its
-            task, and the EL0 entry and return cost on silicon `userbench` (M10.8.2).
-          - **The UART bring-up, which QEMU does not model:** the kernel sets the clock root
-            (24M_REF_CLK, undivided), the baud (UFCR, UBIR, UBMR at 115200) and the pads'
-            SW_PAD_CTL.
-            - the console capture and handover, with the console pads muxed from the board file;
-            - a console capture from a board file naming a UART the loader did not bring up, and
-              the boot-span EL refusal printing on it;
-            - a driver granted UART2 muxing its pads with `kos_pinmux_set` and echoing bytes
-              through them at that baud;
-            - a UART4 driver routing RX with input select 8, a four-bit DAISY value.
-          - **The watchdogs (M10.8.11):**
-            - a boot with no firmware under it is still up past 16 s, the kernel disabling the
-              power-down counter of WDOG1 and WDOG3 and leaving WDOG2 untouched;
-            - under the vendor firmware, a task granted WDOG2 calls `kos_periph_enable` on it,
-              recording whether that faults the task.
-        - **By eye, the diagnostic LED (M10.8.10):**
-          - a terminal panic's blink on f411disco, blackpill, teensy41, xmc4800-relax, esp32-wroom
-            and esp32c6-wroom;
-          - on esp32c6-wroom, a panic with the RMT granted to a task that left it transmitting,
-            and a task granted the RMT enabling it with `kos_periph_enable` and driving the WS2812
-            through it;
-          - on esp32-wroom-smp, a panic with a task on the other core driving the LED pin;
-          - on due (parked), a panic with the LED pin left multi-driven by a task.
-      - The console UART is the board file's choice alone (ruled 2026-11-25, landed M10.8.10):
-        every MCU chip drives the UART its board names, and a console driver's composition names
-        `/dev/console`. A granted non-console UART comes with its interrupt (ruled 2026-11-25).
-        Owed on silicon: in the final-tree list above.
-      - Every guarantee states its limits beside it (maintainer, 2026-11-05). KickOS provides a
-        tool, with its pros and cons, and the integrator alone is responsible for safety, so each
-        guarantee in `docs/reference` (invariants.md included) is documented with its worst cases
-        and what it does not cover, in the same place: every bound's value, the longest wait, the
-        error each failure answers, and what is not protected (for example: a transfer in progress
-        is never interrupted; on the ESP32 the kernel is reachable from user code). A reader of a
-        guarantee must not need TODO.md or a board page to learn its limits.
-      - `porting.md`'s "Minimum hardware requirement" and SRAM model still rest on the retired
-        `f302nucleo` and `bluepill-c8`, the one-task model and the single app window; a rewrite
-        needs new measurements and a stated floor.
-      - M10.8.2, the kernel findings of the audit, each closed here:
-        - A dying member switched back in during its capability sweep was put back on its task's
-          root, which a sibling's last release could then free under that core (SMP x86_64,
-          rv64). Above one kernel core a thread past its exit's `task_release` now always runs on
-          the boot root; one core is unchanged. Arms: `tests/unit/deathspace`,
-          `LeaveSpace.a_dying_member_switched_back_in_after_its_release_runs_on_the_boot_root`,
-          `a_slain_member_switched_in_before_its_release_keeps_its_space`, and
-          `LeaveSpaceOneCore.a_dying_member_switched_back_in_keeps_its_space`.
-        - A task create whose window count passed the array had its plan walk the record past
-          `windows[]` and panic on a full span list. The plan now notes only a list it copied, up
-          to the count it copied, and the create answers `-KOS_ENOMEM`. Arm:
-          `SysPresync.a_create_whose_window_count_passes_the_array_answers_and_notes_nothing`.
-        - A driver create read its delegations' destinations from the caller twice, at admission
-          and at the spawn, so a sibling on another core could move one onto a declared line
-          slot between the reads and the line's install panicked. The create now reads them once
-          and spawns from that copy; a declared claim answers `-KOS_EINVAL` for a slot that is
-          taken or out of range, and `cap_install_at` says it panics on one. Arms:
-          `DriverCreate.the_destinations_admitted_are_the_ones_the_entry_thread_gets` and
-          `a_declared_claim_on_a_taken_or_absent_slot_is_refused`.
-        - A create read its delegation list from the caller at each use (the ready endpoint, the
-          lines' notification, the console publish, the spawn), so the capability its entry
-          thread received need not be the one admitted. Every create now copies the list and the
-          destinations once as it starts, and each of those reads that copy. Arm:
-          `DriverCreate.the_grants_admitted_are_the_ones_the_entry_thread_gets`.
-        - A thread's name reached fault and panic records with its control bytes, so a spawner
-          could print lines that read as kernel output. The name copy now applies the panic
-          message's rule, a control byte becoming `?`. Arm:
-          `SpawnBadge.a_spawned_thread_s_name_carries_no_control_byte`.
-        - `park_queueless` detached `current()` and not the thread it was handed, which differ
-          once a wake has booked a switch (no park site does that today). It now detaches its own
-          thread and panics if that is not `current()`. Arm:
-          `SchedWakeDeathTest.a_park_after_a_booked_switch_detaches_no_other_thread`.
-        - x86_64: the user range ended at the canonical boundary, so a user page could hold a RIP
-          whose `iretq` faults in ring 0 on the user GS base (no mapping is executable there
-          today). The page below the boundary is no longer user, and the windows' area is where
-          it was. Arm: `MapShoot.ThePageBelowTheCanonicalEdgeIsNotUser`.
-        - armv8a: `arch_aspace_acquire` answered a direct-map pointer for any memory leaf without
-          checking that TTBR1 maps its frame (unreachable today: the pool lies in the image's
-          DRAM). The boot core now records the memory spans TTBR1 maps at PA plus the direct-map
-          offset, in the region TCR_EL1.T1SZ sizes, and which of them are writable; acquire
-          answers null for a frame outside them, and a write acquire for a read-only one. The
-          record panics on a region its walk cannot start at level 1, on too many spans and on
-          none. Arms: `MapExec.AFrameTheKernelHalfDoesNotMapHasNoAcquire` and the `DirectMap`
-          suite.
-        - armv8a: an SError from EL0 panicked the system. The i.MX 8M Plus RM (Rev. 3) settles that
-          a store a granted driver makes can draw one: ENET "Non-32 bit accesses will terminate
-          with an error" (11.6.4, p. 3807), the UART's transfer error on a write to UTXD with the
-          transmitter disabled (17.2.9, p. 7353), and AIPSTZ's "terminated with an error response"
-          (4.7.8.2, p. 175); the A53 reports a write's error asynchronously (DDI 0500J 5.4.1). Every
-          EL0 entry now completes the thread's accesses and, with an SError pending, returns to
-          EL0 to take it there; an SError from EL0 takes the kill rule, under FEAT_RAS only when
-          its syndrome names a contained state (UEU, UEO, UER, CE), and its record prints the PC
-          as unverified. Every return to EL0 completes the accesses before it and, after the last
-          of them, panics on an SError pending there, so none the kernel raised reaches a thread.
-          FIQ from EL0 stays fatal. Arms: `SErrorRule` (the containment rule)
-          and `FaultRecordPc.an_asynchronous_error_prints_its_pc_as_unverified`; none for the
-          entry and return paths. QEMU reports a failed access as a synchronous external abort,
-          never an SError. Its `virtualization=on` hands over at EL2, where a hook could pend a
-          virtual SError through HCR_EL2.VSE and drive the EL0 slot and the return-path panic,
-          but this port refuses EL2 entry by name, and the entry check would still be out of
-          reach: a virtual SError pended while a thread runs at EL0 is taken there at once.
-          Residual, by construction: a write a bridge acknowledges early can still answer an
-          error after the drain, and it lands on whatever runs when it arrives: a panic if the
-          kernel, the death of another thread's task if that thread is at EL0.
-          Owed on silicon: in the final-tree list.
-        - Left open, no trigger: on a region backend the owner-death hand-over (`mutex_owner_exit`)
-          stores to the waiter's word with no re-check, `WordAccess` being the raw address there
-          and `word_reach_lost` existing only under translation. Nothing can
-          free that word under a parked waiter today (no RAM release, a parked waiter's stack
-          stays, `word_ref` refuses a word outside its reach). It needs a re-proof only once a
-          region backend can give memory back.
-      - M10.8.3, closed (services and composition):
-        - A10 F1: a line grant carried the chip file's source number, so an a53 composition bound
-          the wrong GIC ID; admission now adds the cluster's `line_offset` before the kernel-line
-          test, the range check and the emitted `.line`. Arm: `test_emit.py`, imx8mp sai5 emits
-          122 on a53 and 90 on m7.
-        - A10 F2: an instanced device's line was range-checked for instance 0 only; the chip check
-          now bounds its last instance. Arm: `test_arms.py` `chip.line-range`, virtio at 257.
-        - A10 F3: a `bank_line` on a clustered single-arch chip was admitted and then dropped;
-          `chip.bank-line` now refuses it. Arm: `test_arms.py`, the K64F split into two clusters.
-        - 2-F3: a K64F DSPI or RX72M RIIC device opened at `hz == 0` took the live divider,
-          another device's rate; both engines now refuse `hz == 0` with `-KOS_EINVAL`, before
-          they ask the clock. Arms: `drv_dspi_stall` (slot B transfers, then a device opened at 0
-          is refused) and `drv_riic_open`.
-        - 2-F4: an XMC SSC word whose event raced its wait's expiry left its notify bit banked,
-          so the next word's wait returned at once and read the receive buffer early; the engine
-          now drains that bit before it rearms the line. Arm: `drv_usic_stall`, the fake banks a
-          late word's bit and the race arm checks the second word.
-        - 4-F2 and 6-F3 (ruling D2): every region chip's `apertures:` spanned its whole peripheral
-          buses, so a privileged spawner could grant a window over a clock, reset, power, pad,
-          QSPI, syscfg or bus-control block no row reserved (RP2040 VREG and IO_QSPI, the C6's
-          LP_CLKRST, LPPERI, eFuse, HP_SYSREG and LP_ANA); each chip file's apertures are now its
-          user-peripheral spans, cited per span from its manual, and the an505's non-secure
-          dual-timer alias is reserved beside the secure one. Arm: `grant_aperture_<chip>` for
-          every region chip, the spawn's device-window admission over the chip's emitted tables,
-          including the answer the selftest expects for each code-map block.
-          RULED (maintainer, 2026-11-19): the judgement calls stand as drawn (FPGAIO, XBAR, the
-          C6 trace and RTC grantable; the K64F RTC, the RX ELC and QSPI, the imx8mp CAAM and
-          semaphores out), and every chip's watchdog is a grantable declared device inside a
-          span, "a user/integration concern, not a kernel concern". The one exception is RP2040,
-          whose watchdog block holds the TICK generator that clocks TIMER, the kernel's
-          timebase: a window over it is a window over the kernel's clock, so it stays kernel-owned.
-        - 2-F1: the console's framed SET_MODE and READ were served to the unbadged stdout seat
-          every task holds. RULED (maintainer, 2026-11-19): a general rights mechanism. A
-          driver declares the rights its protocol checks (`RIGHTS`), a use names the ones it
-          holds, and must (RULED, maintainer, 2026-11-19: "a declaration, no silently giving
-          everything"; a bare use and `rights: []` are refused), the init mints them into the
-          badge above the slot mask (`<kickos/sys/rights.h>`), and every service checks the
-          right each op needs; the kernel seats every stdout with `write` alone. Arms:
-          `drv_thread_trap` (UartServe), `drv_spi_serve`, `console_publish_through`, the
-          compose `driver.right`, `driver.rights-missing` and `manifest.right` arms and
-          `test_emit.py`, and
-          `simconabi`'s stdout-seat arm end to end.
-        - Next step, not built: shared slots with per-client rights (a read-only monitor beside
-          a writer on one device), which changes `ownership.slot`.
-        - Open, not fixed here: devices that reach memory by physical address carry no
-          `bus_master` row on sam3x8e (every PDC peripheral) and on the imx8mp M7 (uSDHC, ENET2,
-          SDMA, eDMA, ISI, LCDIF).
-      - M10.8.4 (the ESP32-C6 partition findings):
-        - 6-F1: the LP CPU reaches HP SRAM through HP_APM's path M2, not LP_APM0, which fronts
-          only LP SRAM's high-speed path (TRM v1.2 Figure 16.3-1, p.562). The amp2 gate witness
-          now has the LP node store to and load from a word of node 0's own memory; its judge
-          requires the load to read 0 and the word unchanged. Silicon at 4e9747176: the
-          esp32c6-wroom-amp2 ampping partition judged PASS by `check_c6_amp_capture.sh`
-          (`.session/logs/m1086amp-esp32c6-wroom-ampping_n0.log`), which `ampping-c6.capture` then
-          held.
-        - 6-F2: node 1's PMU row is the LP kernel's own words, PMU_LP_INT_ST to
-          PMU_HP_LP_CPU_COMM (0x600B0170, 0x18), not the page. Arms: `c6apm`, no REE1 row over a
-          PMU word outside them and every word the LP kernel uses covered; `test_emit.py`'s C6
-          rows.
-        - 6-F4: the gate writes every word it rests on, each gate's catch-all, FILTER_EN and
-          FUNC_CTRL, the HP CPU's mode and the LP CPU's HP SRAM bypass, reads each back under
-          the register's implemented bits once all are written, and refuses the boot naming a
-          word that does not hold; the LP CPU's mode is read back at release. LP_APM0 is the
-          third gate, rows none. Its base is ESP-IDF's (HP_APM + 0x800): TRM 16.6.3 (p.568) says
-          HP_APM + 0x1000, which Table 5.3-2 leaves reserved, so the boot first reads LP_APM0's
-          DATE (Reg 16.52) there and refuses naming the base on a mismatch. HP_APM's DATE resets to
-          the same value, so the DATE read alone does not tell LP_APM0 from an alias of HP_APM;
-          the read-back after every write does. Arms: `c6apm` over a register file
-          that keeps only each register's implemented bits. Silicon at 4e9747176: the full
-          esp32c6-wroom fleet (TAG m1086a, `.session/logs/m1086a*-esp32c6-wroom-*.log`) ran clean,
-          no partition-gate refusal line.
-        - 6-F6: CSRs 0x803 (R/W), 0x804 (RO) and 0x805 (R/W) sit in the RISC-V CSR map's
-          user-level custom range (Privileged ISA Table 3, 0x800-0x8FF), the TRM states no
-          privilege (1.14, p.85), and cpu_gpio_out0 to _out7 are out-sel 28 to 35 (Table
-          7.11-1, p.258); `arch_pinmux_set` refuses them `-KOS_EINVAL`. Silicon: c6blink red
-          with the refusal backed out, both out-sels accepted
-          (`.session/logs/m1086red-esp32c6-wroom-c6blink.log`), and green at 4e9747176, judged
-          PASS (`.session/logs/m1086blink-esp32c6-wroom-c6blink.log`), which `c6blink.capture`
-          now holds.
-        - 6-side: on the gate's command line QEMU 11.1.3 `virt` attaches no PCI function (`info
-          pci`: the host bridge alone); the PCIe PIO, ECAM and MMIO windows are no longer
-          apertures, nothing in-tree granting them. Arm: `grant_aperture_virt_rv32`.
-        - The ROM's `SHA-256 comparison failed`: esptool appends no digest to a
-          `--ram-only-header` image and the C6 ROM checks one anyway; every C6 image and the
-          amp2 partition now carry it with the header's flag set. Arms: `check_esp_segments.sh`
-          under `--app-bin`, and `--digest` on the partition image where it is built;
-          `test_esp_image.py`. Silicon at 4e9747176: the line is gone from every log of the
-          esp32c6-wroom fleet (TAG m1086a) and of the partition run.
-      - M10.8.5 (the ESP32-C6 `amp2` HP node's task images run from flash; maintainer rulings
-        2026-11-22: the kernel text stays in SRAM on every C6 posture, the partition merge learns
-        a generic load-apart span and leaves every node naming none as it was, slices
-        0x33000,0x45000, and a C6 userbench flash text row with the alias stride from the cache
-        geometry). Silicon on `esp32c6-wroom` (GlaDOS, 2026-11-22), run before the review fixes:
-        - PASS, the ampping partition (`kickos-partition.app.bin` of `esp32c6-wroom-amp2-n0`),
-          judged by `check_c6_amp_capture.sh`: the ROM loads node 0 at 0x40800000 and node 1 at
-          0x40833000, `vectors=0x40833901`, node 1's store to node 0's word at 0x408163b8 denied,
-          four rounds across (`.session/logs/m1088amp-esp32c6-wroom-ampping_n0.log`).
-        - PASS, the base fleet, the `base` selftest among it (`.session/logs/m1088a-*`).
-        - PASS, `userbench` on `base` with eight aliases: `flash text: hit 100 ns, miss 4099 ns
-          per call` (`.session/logs/m1088a-esp32c6-wroom-userbench.log`).
-        Still owed on silicon: in the final-tree list.
-      - M10.8.6 (the Cortex-M fault path, the wild-SP ruling):
-        **RULED (maintainer, 2026-11-18):** a wild or overflowed unprivileged SP on ARM stops only
-        its task ("should only stop its task, why the whole system?"), on every ARM-M path where
-        the fault handler runs; the armv6m lockup on a fault during HardFault entry is a hardware
-        limit.
-        **CLOSED here:**
-        - armv7m (v8-M Mainline included) and armv6m kill on register state where the frame test
-          refuses the frame: thread mode on the PSP, `CONTROL.nPRIV` at entry, no PC recorded, the
-          exit built whole at the kernel block's top; armv7m also drops the faults the stacking
-          abort left pending. `check_faultsurvive.sh` overflow, offstack and unread move from
-          `terminated` to `killed`, red on qemu-m3, qemu, qemu-m7 and qemu-m33 before the fix.
-          armv6m has no emulator with a privilege ring. On frdmk64f the record names the unit that
-          latched the overflow's address (`SYSMPU ISOLATION FAULT`), which tells its STKERR from a
-          bare BusFault. The limit is in
-          `fault-frame-untrusted-until-proved`. The handler drops a pending lazy FP save before its
-          C chain: `fpunread` (qemu, qemu-m7, qemu-m33) makes FP live first and goes red only with
-          both clears removed, nothing in the chain emitting FP.
-        - Every kill redirect, armv6m and armv7m, clears a pended SVCall, not only the STKOF one: a
-          SYSMPU write denial is a bus error the write buffer reports imprecisely, and BusFault
-          (priority 0) outranks SVCall (0xE0). QEMU takes the SVCall ahead of the derived fault, so
-          `faultpendsvc` (qemu-m3, qemu, qemu-m7, qemu-m33) pends it from the debugger where the
-          kill starts, red with the clear removed: the SVCall ran on the exit and its guard
-          contained the thread. `faultsurvive_wildsvc` pends it on every run. `faultsurvive_storesvc`
-          on frdmk64f does too, but where the denied store's bus error lands is the bus's
-          timing: one that lands before the `svc` fails as witnessing nothing, never as a pass. The
-          kill record names the SVCall it dropped, which every such arm requires and
-          `pspguard_svcstkof` shows on qemu-m33.
-        - An unprivileged `bxns` or `blxns` killed the thread on qemu-m33 but read a frame the core
-          never stacked there (the record named PC 0x0 and CFSR 0x0). A fault from Non-secure state
-          now kills on register state and records the SFSR, and bring-up closes Non-secure state
-          and reads every write back, refusing the boot on a mismatch: `CONTROL_NS.nPRIV`,
-          `AIRCR.SYSRESETREQS` with `BFHFNMINS` clear, `MPU_CTRL_NS` on with every region off where
-          memory is enforced, and on rp2350 no ACCESSCTRL port admitting NSP or NSU. Removing any
-          of the first three ends every qemu-m33 boot. The rp2350 bootrom leaves the SAU on with
-          0x4780..0x7fff of its ROM Non-secure, and the ROM below it is IDAU-exempt (datasheet
-          10.2), so there a `bxns` into ROM would have run Non-secure code privileged.
-          `faultsurvive_bxns` and `_blxns`, red on qemu-m33 before the fix (an505 has no
-          Non-secure address, its SAU being off). `faultsurvive_bxnsrom` branches to 0x100, the
-          only arm the Non-secure MPU itself decides, and the record names CFSR_NS where it is
-          set. All three passed on pizero2350, ten runs each (2026-11-25).
-        - The wild-stack containment on rxv3 and rv32imac printed its refusal on the kill path with
-          `arch_in_isr()` 0, so the console marked the thread the pended switch booked and could
-          strand the chip-writer count. The refusal is now a fault record the slain thread's exit
-          prints, and a thread whose record a later fault took still announces itself by name.
-          `console_drain`'s two containment arms, red before the fix.
-        - The ARM PSP guard printed its contained refusal from the handler, on the kill path. It
-          now records the leg, the site, the PSP, the bytes needed and the stack's bounds, and the
-          slain thread's slay exit prints them, on the generic record rxv3 and rv32imac use.
-          `check_pspguard.sh` reads the record's shape.
-        Owed on silicon: in the final-tree list.
-      - M10.8.7 (RX, the M10.8 audit's Area 8, verified 2026-11-18):
-        **RULED (maintainer, 2026-11-18), D3:** every RX72M INTB vector a line can claim gets an
-        entry of its own dispatching `kickos_isr_irq(n)`, not a refusal of the plain vectors.
-        **CLOSED here:**
-        - A claimed plain vector was armed but reached only the group demux, so it was never masked
-          or delivered and a level source starved the switcher. Every vector from 32 up that a line
-          can claim now has its own INTB entry; the group parents, BE0's included, are the
-          kernel's, and a level vector's IR is no longer written. Silicon-only (no RXv3 emulator):
-          `rxirq` claims IRQ15 on P07 and drives it from the pin's latch.
-        - The generic syscall trampoline returned R3 and R4 as the dispatch left them; it now
-          clears them. The selftest's `trap_scratch` on rxv3, silicon-only.
-        **OPEN, for the maintainer:** RX IRQ0..15 detection stays at the reset low-level setting:
-        IRQCRi lives in the kernel-owned ICU and no claim sets it, so no driver can choose edge
-        detection, and the claim flags are rearm policy only. A claim without `KOS_IRQ_LEVEL`
-        records `IRQ_EDGE` on what the pin detects as a level source.
-      - M10.8.8 (cross-node blocking IPC; maintainer rulings 2026-11-22: a far send finding no
-        parked receiver is held until its port's next receive, a blocking send or call to an
-        endpoint nobody serves answers ECONNREFUSED, and "AMP is not different, the user doesn't
-        care and should NOT care"):
-        **CLOSED here:**
-        - A far call that found no receiver parked was answered empty, a 0-byte success, and a
-          call to a port nobody serves read as success too. It is now held for its port's next
-          receive, as a far send is, and taken as a call; a port bound to nothing or with no
-          receiver, or one whose last receiver leaves while the call is held, answers the caller
-          `-KOS_ECONNREFUSED`, which a reply's badge word carries. Every other empty reply still
-          means "no answer". `amp_hold` and `amp_window` arms for the three cases, red with the
-          fix reverted; `amp_far_call_held` (qemu-arm64-amp2, amp3) stages a call while the echo
-          is off its receive, red on the base tree; `amp_far_call_refused` (qemu-arm64-amp) calls
-          a port of a node that runs no kernel. ampping and the selftest no longer retry a call
-          answered empty.
-        - A held far call outlived its caller and was still served. A caller that leaves now
-          withdraws it: its park unwind marks the slot it still holds and rings, and the serving
-          node gives the slot back unanswered. A call is never taken onto a slot whose record
-          still stands, so a served port is never refused for want of a record, and a deferred
-          refusal is published as one. `amp_hold` and `amp_window` arms, red with each reverted;
-          `amp_far_call_held` (qemu-arm64-amp2, amp3) gives a call up while the echo is off its
-          receive, and the echo's next receive does not see it.
-        **CLOSED by the rendezvous ruling (maintainer, 2026-11-25), M10.8.10:**
-        - A far send to a port nobody serves returned its byte count at publication. A far send is
-          now a rendezvous: its sender stays parked until a receiver takes it, or it is refused or
-          withdrawn; `KOS_POLL` answers it `-KOS_EAGAIN`.
-        - A dead server's far callers wait under their deadline while the endpoint can still be
-          served, as local ones do, and are refused once it cannot.
-        Owed on silicon: in the final-tree list.
-      - M10.8.10 (the rendezvous, maintainer rulings 2026-11-25: a blocked send or call is a
-        rendezvous refused only when its endpoint is dead for good, local and far; a far
-        `KOS_POLL` send answers `-KOS_EAGAIN`; senders parked on a replaced console move with
-        stdout; the kernel's echo port goes):
-        **CLOSED by the ruling of 2026-11-26 (maintainer):** the init narrows root's seated copy of
-        a crossing to `KOS_CAP_HANDOUT` once its server holds `CAP_WAIT`, and drops that too when no
-        restart is left, so a far port whose server is gone for good refuses its callers
-        `-KOS_ECONNREFUSED` (`amp_far_server_gone`).
-        **OPEN, for the maintainer:**
-        - A receiver at the head of `recv_waiters` that is dying, with a live receiver behind it,
-          leaves a send or call parked until that live one receives again: the pop takes the head
-          alone (also so before this change for calls).
-        Owed on silicon: in the final-tree list.
-      - M10.8.10, the diagnostic LED (maintainer rulings 2026-11-25, the dedicated audit's C1): it
-        works like the console. The user LED system call and the `blink` app are gone, and the
-        board files mark the LED `diagnostic: true` instead of `owner: kernel`, so its pin is a
-        GPIO a task may be granted and mux (teensy41's GPIO2 port with it). The kernel takes the
-        pin back only at the terminal panic, re-asserting its clock gate, mux and direction and
-        writing only that pin's bits, and blinks it. The esp32c6 RMT is grantable too: where the
-        board's LED is addressable the kernel resets the block and takes channel 0 at the panic,
-        and otherwise never touches it.
-        Owed on silicon, by eye: in the final-tree list.
+- [ ] **ON A REGION BACKEND, THE OWNER-DEATH HAND-OVER DOES NOT RE-CHECK THE WAITER'S WORD**
+      (left open by M10.8.2, no trigger). `mutex_owner_exit` stores to the waiter's word with no
+      re-check, `WordAccess` being the raw address there and `word_reach_lost` existing only under
+      translation. Nothing can free that word under a parked waiter today (no RAM release, a
+      parked waiter's stack stays, `word_ref` refuses a word outside its reach). It needs a
+      re-proof only once a region backend can give memory back.
+
 - [ ] **M10.8.1: THE CORTEX-M TRAP ENTRY (the M10.8 audit, verified 2026-11-18).**
       **RULED (maintainer, 2026-11-18)** on the audit's findings:
       - Area 2 F2 (a K64F client's slow DSPI rate polled at a lent priority) is DROPPED: a granted
@@ -565,7 +178,7 @@ milestone does not close while any of them still composes a system.
         them. The selftest's `trap_scratch`, which M10.8.7 extends to RX R3 and R4.
       - Ruled 2026-11-19: `callrace`'s emulator arm is the fastpath race's proof; no silicon
         soak and no kernel test counter.
-      - Owed on silicon, a picopi fleet pass: in the M10.8 exit record's final-tree list.
+      - Owed on silicon: in "M11: the silicon M10 owes, one list per chip".
       - Follow-ups after M10.8.13:
         - Move the driver readiness latch out of the driver block, for every READY driver. Today
           the descriptor locates it as an offset in the one block, and rt1062usb's block is
@@ -846,6 +459,81 @@ by ruling and sits in `roadmap.md`'s `Later`.
       `gettimeofday`, `time` and `clock_settime` are the host's, so a wall clock set through KickOS
       never reaches them, and `abort` ends the host process. A fix that interposes them must still
       pass `CLOCK_MONOTONIC` to the host, which the sim kernel itself reads.
+
+## M11: the silicon M10 owes, one list per chip (maintainer, 2026-12-14)
+
+M10 closed with these runs owed; each chip's M11 PR takes its own list. The bench items M10.6.11
+left open, in "M10.6.12: THE BENCH ITEMS M10.6.11 LEFT OPEN", go to the same PRs. Each item's
+cause is in its milestone's record: `git log -S'THE EXIT RECORD' -- TODO.md`.
+
+- [ ] **RP2350 (pizero2350):**
+      - a fleet pass (M10.8.6); the console capture and its driver's handover. Every image ends in
+        BOOTSEL by hand until the test compositions take the bootloader end action.
+      - pizero2350-amp2: ampping, node 1's lines whole through node 0's relay (M10.8.9); the
+        console capture and handover; the selftest partition with `amp_far_call_held`,
+        `amp_far_send_held`, `amp_far_share` and `amp_far_server_gone` (M10.8.8, M10.8.10).
+- [ ] **RP2040 (picopi):**
+      - a driver granted UART1 echoing bytes through a loopback wire (M10.8.11);
+      - the panic blink by eye on an official Pico: the bench's board is a clone with no LED on
+        GPIO25.
+- [ ] **i.MX RT1062 (teensy41):**
+      - `faultsurvive_wildsvc` (M10.8.6); the console capture and handover; the terminal panic's
+        LED blink by eye (M10.8.10).
+      - A user-mode driver on a non-console LPUART, which opens its bridge slot. The AIPS slot of a
+        granted LPUARTk is `(base - 0x4018_0000) / 16 KiB`, read off IMXRT1060RM rev 3 Table 3-3
+        and section 32.2.1, not tabulated by the RM. If it is off by one, the grant opens a
+        neighbour to user mode. Four checks:
+        - (a) a user read of the enabled LPUARTk succeeds;
+        - (b) user reads of LPUARTk-1 and LPUARTk+1 still fault;
+        - (c) disabling it brings the fault back;
+        - (d) the same for slots 5 to 8 (LPUART5 to LPUART8), across the OPACR0/OPACR1 boundary.
+- [ ] **ESP32 (esp32-wroom, esp32-wroom-smp):**
+      - the esp32-wroom-smp doorbell check from a `KICKOS_WITNESS_DOORBELL` tree (M10.6.12 FIRST);
+      - UART2 echoing on its own line through a loopback wire;
+      - by eye (M10.8.10): the terminal panic's blink, and on esp32-wroom-smp a panic with a task on
+        the other core driving the LED pin.
+- [ ] **ESP32-C6 (esp32c6-wroom):**
+      - a `c6txidle` capture from a `KICKOS_WITNESS_TXIDLE` flat tree (M10.6.12 FIRST);
+      - UART1 echoing on its own line through a loopback wire;
+      - `userbench` on `base` with sixteen aliases, its miss at least four times its hit (M10.8.5);
+      - the `c6blink` rerun: its holder's `periph_enable` answered -22 (M10.8.11);
+      - the APM backstop (M10.8.12): an LP CPU record on a path other than HP_APM_M2 (an LP store
+        through HP_APM M0 or M3, LP_APM or LP_APM0) stopping node 1; and a path turned off by a
+        master that keeps re-latching, node 1's stop requested with it. The LP CPU's master ID (1)
+        is witnessed on HP_APM_M2 and on HP_APM_M3 (run `m10812p4`, `KickOS: APM HP_APM_M3 refused
+        master 1 mode 2 at 0x600080f8`); it is still read off TRM 16.5 alone on HP_APM_M0, LP_APM
+        and LP_APM0;
+      - the LP syscall stack (M10.8.12): the amp2 selftest's `amp_share_crossing` reading node 1's
+        word as 0x53480001, its echo's sleep leaving the band below the sp it parked untouched; and
+        a run with the LP arm of `.Ltrap_from_m_ctx` (switch.S) removed reading 0x53440001;
+      - by eye (M10.8.10): the terminal panic's blink; a panic with the RMT granted to a task that
+        left it transmitting; and a task granted the RMT enabling it with `kos_periph_enable` and
+        driving the WS2812 through it.
+- [ ] **XMC4800 (xmc4800-relax):**
+      - a driver granted U1C0 setting its FDR, BRG and CCR through `kos_periph_reg_write` and
+        echoing at its own baud through a loopback wire;
+      - the terminal panic's LED blink by eye (M10.8.10).
+- [ ] **STM32F4 (blackpill, f411disco):**
+      - blackpill: the console capture and handover (`f4uartirq`);
+      - the terminal panic's LED blink by eye on both (M10.8.10).
+- [ ] **i.MX 8M Plus (EVK):**
+      - **The SError witness:** a selftest driver's 16-bit store into its ENET window ending its
+        task, and the EL0 entry and return cost on silicon `userbench` (M10.8.2).
+      - **The UART bring-up, which QEMU does not model:** the kernel sets the clock root
+        (24M_REF_CLK, undivided), the baud (UFCR, UBIR, UBMR at 115200) and the pads' SW_PAD_CTL.
+        - the console capture and handover, with the console pads muxed from the board file;
+        - a console capture from a board file naming a UART the loader did not bring up, and the
+          boot-span EL refusal printing on it;
+        - a driver granted UART2 muxing its pads with `kos_pinmux_set` and echoing bytes through
+          them at that baud;
+        - a UART4 driver routing RX with input select 8, a four-bit DAISY value.
+      - **The watchdogs (M10.8.11):**
+        - a boot with no firmware under it is still up past 16 s, the kernel disabling the
+          power-down counter of WDOG1 and WDOG3 and leaving WDOG2 untouched;
+        - under the vendor firmware, a task granted WDOG2 calls `kos_periph_enable` on it,
+          recording whether that faults the task.
+- [ ] **SAM3X (due, parked):** a panic with the LED pin left multi-driven by a task, by eye
+      (M10.8.10).
 
 ## M11, at its start: code that runs from RAM (maintainer, 2026-11-03)
 

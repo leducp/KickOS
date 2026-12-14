@@ -33,6 +33,8 @@ whenever it is ready, tagged as such in `TODO.md`.
   measurement and the M8.13 tail.
 - **M9 -- kernel concurrency.** One big kernel lock kept, with per-core ready queues and per-pair
   rings under it, CLH arbitration on x86_64 alone, and M9.8 and M9.9 riding the same milestone.
+- **M10 -- static composition, and an init provider that stays**, closed by M10.8.16 on
+  2026-12-14. The silicon it still owed moved to M11, where each chip's PR takes its own.
 
 The `###` sections that follow carry the detail for each of the above; those from M5.2.1 to M9
 still sit under `## Next`, beside the sequencing that ordered them. They stay because the
@@ -1862,6 +1864,11 @@ instance's threads held, and the init keeps its endpoint and ring block for the 
 | M10.8.9 | the AMP console as an ordinary cross-node service: each node's kernel has its own UART or none, other nodes' tasks print through a relay, the shared console claim is gone |
 | M10.8.10 | every blocked send and call is a rendezvous, every user-sized map and teardown runs in bounded passes with interrupts open between, frames come from a buddy allocator, every console comes from the board file, the diagnostic LED pin and RMT are grantable, the banner carries the tagged version, and the references are reconciled with what shipped |
 | M10.8.11 | the docs pass: every reference guarantee states its limits beside it, `architecture.md` matches the code, `porting.md` states the minimum hardware from the current fleet, and the build takes its version from `KICKOS_VERSION` where set |
+| M10.8.12 | ESP32-C6: the flash pins kept from user code, the LP core's timer, clock and syscall stack fixed, device windows granted at run time where the bus gate opens them, the gate's refusals reported on the HP core and the LP core stopped by one |
+| M10.8.13 | the fixes of the second M10 audit, area by area, then the docs, the port contracts and the invariants brought in line with them |
+| M10.8.14 | the cxxtest stack kept intact, the stack bound stated as it is checked, the host sweep reading CMake 4.4's summary |
+| M10.8.15 | Teensy 4.1: the kernel runs from ITCM, the flash is read at 133 MHz |
+| M10.8.16 | the close: M10's owed silicon moved to M11, one list per chip |
 
 **THE TOOLCHAIN IS KICKOS'S OWN, BUILT FROM PINNED SOURCES ON ANY HOST** (maintainer,
 2026-09-30). C and full C++ on every target, x86_64 included, from one toolchain version the tree
