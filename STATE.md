@@ -19,7 +19,9 @@ A milestone's own section leaves this file once the milestone after it merges, a
 
 ## Where we are
 
-**M10 HAS MERGED THROUGH M10.8.10; M10.8.11, THE DOCS PASS, IS THE LAST M10 STEP.** M9's answer is that the one big kernel lock stays, with per-core ready queues
+**M10 IS CLOSED (2026-12-14, M10.8.16); M11, THE DRIVER ERA, IS NEXT, ONE PR PER CHIP.** The
+silicon M10 still owed went to M11 by ruling, one list per chip in `TODO.md`, each taken by that
+chip's PR. M9's answer is that the one big kernel lock stays, with per-core ready queues
 and per-pair rings under it and CLH arbitration on x86_64 alone. M10 is static composition: a
 declared system, admitted on the host, and an init provider that stays resident. `roadmap.md`'s
 `### M10` section is the ledger and the only place its numbers are assigned; the sections at the
@@ -31,9 +33,10 @@ maintainer. Its fixes are M10.8.1 to M10.8.7, M10.8.5 moving the C6 HP node's ta
 once M10.8.4 left that node no room; M10.8.8 and M10.8.9 answer an AMP console tear found in those
 runs. The sub-milestones were renumbered by merge order on 2026-11-22. M10.8.10 fixes what the
 audit's runs found next and reconciles the references against what shipped; the docs were frozen
-during M10.x for it (maintainer). M11 is
-back to the driver era. The KickOS journey, its PL022 capstone and the docs site land as a
-maintainer PR outside the numbering; the lock-free yield is measure-first and carries no number.
+during M10.x for it (maintainer). M10.8.11 is the docs pass, M10.8.12 the ESP32-C6 LP core and its
+bus gate, M10.8.13 the second audit's fixes, and M10.8.14 and M10.8.15 what their runs found.
+The KickOS journey, its PL022 capstone and the docs site land as a maintainer PR outside the
+numbering; the lock-free yield is measure-first and carries no number.
 
 M7 is the multicore milestone and `docs/design-multicore.md` is its contract; every ruling and every
 freeze lives there, `roadmap.md` assigns the numbers, and `git log` carries the order things landed
