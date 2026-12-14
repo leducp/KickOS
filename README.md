@@ -11,7 +11,9 @@ userspace servers and communicate through IPC. Console handover is supported on 
 with a userspace console driver; the kernel retains startup and panic output.
 
 The kernel and hardware backends are written without vendor HALs, SDKs, CMSIS packs or
-third-party kernel code. Register definitions come from hardware manuals.
+third-party kernel code. Register definitions come from hardware manuals; where a manual
+is silent (the ESP32 BBPLL, and the ESP32 and ESP32-C6 flash caches), the facts are taken from
+the vendor's open-source headers and credited in the file that uses them.
 
 ## Features
 
@@ -238,7 +240,9 @@ Start with the [documentation index](docs/README.md).
 ## License
 
 CeCILL-C V1.0. See [LICENSE](LICENSE). Source files carry
-`SPDX-License-Identifier: CECILL-C` headers. The
+`SPDX-License-Identifier: CECILL-C` headers, except the toolchain patches in
+`conan/toolchain/patches/`, which are under the licences of the code they patch: GPL-3 for the
+GCC and binutils patches, newlib's notices for the newlib patches. The
 [architecture reference](docs/reference/architecture.md) describes the clean-room policy.
 
 A cross-built image also embeds newlib (BSD-family notices; each package ships

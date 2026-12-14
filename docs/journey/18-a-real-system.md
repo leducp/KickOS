@@ -198,7 +198,8 @@ That descriptor is the second table. The driver's build line declares its shape:
 ```cmake
 kickos_add_driver(k64dspi SOURCES k64dspi.cc spi_dspi.cc CLASS kickos_class_mk64f REGDIR arch/arm/chip/mk64f
                   WINDOWS regs BLOCK none BARRIER none
-                  POSTURE retain START k64dspi_spi_start CLIENT kickos_spi_proxy
+                  POSTURE retain START k64dspi_spi_start CLIENT kickos_spi_proxy SLOTS 4 AUTHORITY pinmux
+                  RIGHTS transfer config
                   THREAD service ENTRY bus_thread ARG window WINDOW regs CAPS ep:wait)
 ```
 
@@ -250,7 +251,8 @@ service](../reference/architecture.md#driver-packaging-class-versus-service)
 
 ### Stop 3: the init makes the endpoint, then creates the driver task
 **Where:** `system/init/compose/walk.cc`, `Walk::run`, `Walk::boot`, `Walk::scan`, `Walk::start`;
-`system/init/compose/driver_path.cc`, `driver_path::start`, `kickos_driver_task`;
+`system/init/compose/driver_path.cc`, `driver_path::start`;
+`system/init/compose/driver_task.cc`, `kickos_driver_task`;
 `kernel/syscall/syscall_thread.cc`, `task_create_call`; `system/driver/mk64f/k64dspi/k64dspi.cc`,
 `k64dspi_spi_start`; `user/src/driver_service.cc`, `bring_up`
 
@@ -418,10 +420,12 @@ enters `serve_loop` and never leaves it while the system runs:
     while (true)
     {
         opts.info.reply_cap = KOS_CAP_NONE;
+        // Never the previous client's: a receive that wrote no info grants no slot.
+        opts.info.badge = KOS_BADGE_NONE;
         long const n = kos_reply_recv(reply_cap, msg,
                                       kos_call_lens_pack(reply_len, sizeof(msg)), &opts);
         // ...
-        reply_len = serve_one(bus, slots, msg, static_cast<size_t>(n));
+        reply_len = serve_one(bus, slots, opts.info.badge, msg, static_cast<size_t>(n));
         reply_cap = opts.info.reply_cap;
     }
 ```
@@ -593,7 +597,9 @@ when a higher-priority client calls a lower-priority service.
 The driver wakes in `kos_reply_recv` with `n = 27` and the reply capability in
 `opts.info.reply_cap`, and calls `serve_one`. For an `XFER` request it checks the header
 (`proto`, `region_cap == -1`, `offset == 0`, the slot in range and opened by a CONFIG, `nseg`
-between 1 and 8), reads the segments, checks the lengths fit the message and the class ceiling,
+between 1 and 8), and that the request's badge grants that slot (`slot_granted`) and the right the
+request needs (`kos_badge_grants`): a request naming another client's slot, or asking for a right
+the client lacks, is answered `-KOS_EACCES` before any segment is read. It then reads the segments, checks the lengths fit the message and the class ceiling,
 then moves the payload down to just after where the 4-byte reply header will go, and runs the
 transfer on the slot's handle:
 
@@ -908,7 +914,7 @@ are not symmetric)](../reference/ipc-call-reply.md), [09](09-fault-and-kill.md)
 ### Stop 12: when the driver dies
 **Where:** `system/driver/mk64f/k64dspi/k64dspi.cc`, `bus_thread`; `user/src/driver_service.cc`,
 `trap`; `kernel/syscall/cap.cc`, `obj_close_protocol` (the `CAP_REPLY` arm), `endpoint_rights_dropped`,
-`refuse_senders`; `kernel/include/kickos/endpoint.h`, `endpoint_receiving`, `endpoint_takes_sends`;
+`refuse_senders`; `kernel/include/kickos/endpoint.h`, `endpoint_servable`;
 `system/init/compose/walk.cc`, `Walk::wake`, `Walk::death`, `Walk::drop`, `Walk::propagate`
 
 A driver thread that cannot go on does not return or `exit`: it calls `drv::trap`, which executes
@@ -974,7 +980,7 @@ $ arm-none-eabi-objdump -d -C --no-show-raw-insn $PROXY --start-address=0x1d94 -
     1dc2:	bl	25fe <kos_print>
     1dea:	bl	24f0 <kos_reply_recv>
     1df8:	bl	2210 <k64dspi_bus_close>
-    1e16:	bl	1c10 <kickos::spi::serve_one(kos_spi_bus*, kickos::spi::SlotTable&, unsigned char*, unsigned int)>
+    1e16:	bl	1c10 <kickos::spi::serve_one(kos_spi_bus*, kickos::spi::SlotTable&, unsigned int, unsigned char*, unsigned int)>
 ```
 
 (The address range is `bus_thread`'s: `nm -C $PROXY | grep bus_thread` gives its start. There is

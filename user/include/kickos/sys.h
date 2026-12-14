@@ -282,6 +282,9 @@ int32_t kos_send(kos_cap_t ep, void const* buf, size_t len, kos_monotonic_t unti
 // other deadline passed and NO reply was received). A request already taken by a server stays
 // taken: its eventual kos_reply gets -KOS_ESRCH and the reply cap is consumed there. Nothing is
 // retried and no bytes land in the buffer after a timeout returns.
+// On armv6m, armv7m, rxv3 and rv32imac, a call with KOS_NEVER and both lengths <=
+// KOS_CALL_REG_BYTES (20) uses the register form and touches `buf` in the stub: a buffer the
+// caller cannot read or write may fault it there instead of answering -KOS_EFAULT.
 int32_t kos_call(kos_cap_t ep, void* buf, size_t send_len, size_t recv_cap,
                  kos_monotonic_t until);
 // The same call, always through the buffer-carrying trap, never the register form: identical
@@ -459,7 +462,8 @@ int kos_task_create(kos_program_t prog, struct kos_task_params const* params,
 //     closes it once raised. That thread's death sweeps it unraised, not its task's: arm it on
 //     the thread that waits for it. A thread holds one watch per instance: arming again replaces
 //     it, raised or not, with the new notification and bit under a new handle, and the earlier
-//     handle then answers -KOS_EBADF; a refused re-arm leaves the earlier watch as it was. Each
+//     handle then answers -KOS_EBADF; a refused re-arm leaves the earlier watch as it was but still writes
+//     KOS_CAP_NONE to *out_watch: re-arm into a temporary to keep the earlier handle. Each
 //     other thread's watch is its own. -KOS_EALREADY where nothing is in the way, nothing armed:
 //     the next create reads the state, and a -KOS_EAGAIN it answers then is a budget's. A create
 //     that follows the event may still answer -KOS_EBUSY where another starter took the instance
@@ -804,7 +808,8 @@ int kos_frame_map(kos_cap_t frame, kos_cap_t space, uintptr_t* va, uint32_t flag
 // Unmap a range mapped with kos_frame_map, a bounded number of pages at a time from its top with
 // interrupts open between. A receive using that range fails with -KOS_EFAULT, as does its sender.
 // An unmapper killed part way leaves the mapping shorter, still at `va`, for a later unmap.
-// 0, or -KOS_EBADF / -KOS_EINVAL / -KOS_EPERM, or -KOS_EBUSY while its map is unfinished.
+// 0, or -KOS_EBADF / -KOS_EINVAL / -KOS_EPERM, or -KOS_EBUSY while its map is unfinished,
+// or -KOS_ENOMEM when the backend refuses the unmap.
 int kos_frame_unmap(kos_cap_t frame, kos_cap_t space, uintptr_t va);
 // One count, read when the call runs, into *out. Needs KOS_AUTH_MEMORY. KOS_MEM_TABLES_HELD counts,
 // machine-wide like KOS_MEM_FRAMES_FREE and in the same frames, every pool frame the kernel holds

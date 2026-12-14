@@ -51,7 +51,7 @@ namespace kickos::armv7m
 
     // Runs `op` on each line of a LINES plan, in address order.
     template <typename Op>
-    inline void dcache_each_line(DcachePlan const& plan, Op op)
+    void dcache_each_line(DcachePlan const& plan, Op op)
     {
         uintptr_t a = plan.first;
         for (size_t i = 0; i < plan.lines; i++)

@@ -208,8 +208,8 @@ rule.
 
 A concept-level seam leaves each port free to use its hardware's best mechanism,
 as long as the kernel above sees the same contract. The context switch shows this
-best. The contract, `arch-switch-may-defer` in
-[`../reference/invariants.md`](../reference/invariants.md), says the register swap
+best. The contract, in
+[`../reference/porting.md`](../reference/porting.md#interrupt-bands-and-the-deferred-switch), says the register swap
 may not have happened yet when `arch_switch` returns, and the kernel must not
 assume it has. Two strategies meet that contract:
 
@@ -303,6 +303,6 @@ syscall](../journey/02-first-syscall.md)) and shows what changes:
 - [`../reference/porting.md`](../reference/porting.md): the seam, member by member,
   the list of arch backends and chips, and each backend's own section.
 - [`../reference/invariants.md`](../reference/invariants.md): the rules every port
-  keeps, among them `arch-switch-may-defer`, `deferred-switch-lowest-band`,
-  `switch-frame-matches-init`, `trap-return-atomic` and
+  keeps, among them `deferred-switch-lowest-band`,
+  `switch-preserves-thread-state`, `trap-return-atomic` and
   `syscall-in-priv-thread-context`.

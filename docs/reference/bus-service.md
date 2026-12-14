@@ -361,8 +361,10 @@ reading `XMCSSC_LOCAL`. The mapping IS the
 The wire has exactly those two ops and the class exactly those four calls, so neither side can
 express something the other cannot. `kos_bus_req.device` is the slot, which is
 `kos_spi_device_config.slot`; a transfer naming a slot no `CONFIG` opened is refused. A client
-holds a `SIGNAL`-bearing cap on the service endpoint; any thread may call, root included, and a
-caller parked in a call has no timeout (`ipc-call-reply.md`).
+holds a `SIGNAL`-bearing cap on the service endpoint; any thread may call, root included. A call
+takes a deadline (`ipc-call-reply.md`), but the SPI class calls name none, so the proxy calls
+with `KOS_NEVER`: a transfer parks its caller until the service replies, dies holding the
+request (`-KOS_EPIPE`) or can no longer come (`-KOS_ECONNREFUSED`).
 
 `KOS_SPI_XFER_MAX` (212 B) is this protocol's inline budget stated in the class header, and BOTH
 the proxy and the local engines refuse a longer transfer. That is what keeps an API written

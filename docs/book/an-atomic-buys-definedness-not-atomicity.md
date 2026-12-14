@@ -272,7 +272,7 @@ to conclude the lock is redundant.
 The corollary is that a site that seems to need a read-modify-write is usually
 reporting a missing lock. Two writers with no lock have a bug that the atomic
 would narrow but not remove, because the interesting update almost never fits in
-one operation. `console-publish-prime-atomic` in
+one operation. `console-line-atomic` in
 [`../reference/invariants.md`](../reference/invariants.md) is the canonical case:
 publishing the ring's head and enabling the transmit interrupt must happen
 *together*, atomic against the ISR's own drain-and-disable, or a wakeup is lost.

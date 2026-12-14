@@ -28,7 +28,7 @@ namespace kickos::x86_64
     // One pass over `carry`, delivering each line it takes. The ring read the mask before a mask
     // this core may since have set, so each raise is latched again rather than delivered masked.
     template <typename Deliver>
-    inline void soft_irq_drain(uint32_t* carry, uint32_t* masked, uint32_t* latched, int lines,
+    void soft_irq_drain(uint32_t* carry, uint32_t* masked, uint32_t* latched, int lines,
                                Deliver deliver)
     {
         for (int line = 0; line < lines; line++)

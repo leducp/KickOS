@@ -323,7 +323,7 @@ void kickos_arch_mpu_commit(void)
     // an IMMEDIATE CSR number, so the entries are spelled out rather than indexed.
     //
     // EVERY ENTRY, EVERY COMMIT: skipping an entry costs more than writing it
-    // (docs/reference/invariants.md, mpu-commit-writes-what-changed).
+    // (docs/reference/porting.md, "MPU commit").
     __asm volatile("csrw pmpaddr0, %0" ::"r"(addr[0]) : "memory");
     __asm volatile("csrw pmpaddr1, %0" ::"r"(addr[1]) : "memory");
     __asm volatile("csrw pmpaddr2, %0" ::"r"(addr[2]) : "memory");

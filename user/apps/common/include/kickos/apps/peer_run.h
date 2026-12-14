@@ -188,7 +188,7 @@ namespace kickos::apps
     // Waits until `task` is dead and answers its status, or a negative kos_task_state error, or
     // -KOS_ETIMEDOUT once `bound` has passed.
     template <class Rep, class Period>
-    inline int wait_dead(kos_task_t task, int* status, std::chrono::duration<Rep, Period> bound)
+    int wait_dead(kos_task_t task, int* status, std::chrono::duration<Rep, Period> bound)
     {
         kos_monotonic_t const until = kos::after(bound);
         while (true)

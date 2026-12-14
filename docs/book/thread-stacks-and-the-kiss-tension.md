@@ -57,7 +57,7 @@ is subtly unsafe on its own: a higher-priority thread waiting on the exiting wor
 can preempt it *mid-exit* and start reusing the buffer while the outgoing context
 save is still writing to it. Correct stack reuse needs the kernel's "the exited
 thread is provably off-CPU" guarantee, which an app semaphore does not provide. See
-the invariant `exit-parks-for-deferred-switch`.)
+the invariant `thread-exit-completes`.)
 
 ## The over-engineering trap
 
@@ -82,7 +82,7 @@ remains is trivial:
   the arena high-water rises only when demand exceeds every previously-freed block.
 - **Reclaim:** push the block back -- but only at the moment the kernel *reclaims the
   thread slot*, which is the point where the scheduler already guarantees the exited
-  thread is off-CPU (`exit-parks-for-deferred-switch`). Harvesting there, not at
+  thread is off-CPU (`thread-exit-completes`). Harvesting there, not at
   exit, is what makes writing the list pointer into the dead stack safe.
 
 The result is what a caller intuitively expects:

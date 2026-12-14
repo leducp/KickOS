@@ -625,7 +625,7 @@ It reloads the return address and the user `PSP` from the header, and reads the 
 user stack, and only then drops privilege, because the header is kernel memory that
 unprivileged code may not read. It drops to the resting privilege, not to a hard-coded
 "unprivileged": a privileged thread that makes a syscall stays privileged
-(`syscall-restores-resting-priv`). Lowering privilege is a plain register write; raising it took a
+(`switch-preserves-thread-state`). Lowering privilege is a plain register write; raising it took a
 trap. Then `bx lr` returns to `.Lsys_back` in `arch_syscall`, whose `pop` gives the caller its
 `r4` back and returns into `kos_kconsole_write`.
 
@@ -655,7 +655,7 @@ on the console.
 
 **Why, and the contract:** [Book: the syscall path](../book/the-syscall-path-trap-dispatch-return.md)
 ("The way back: resting privilege, atomically"), [Reference: invariants](../reference/invariants.md)
-(`syscall-restores-resting-priv`, `trap-return-atomic`)
+(`switch-preserves-thread-state`, `trap-return-atomic`)
 
 ### Stop 12: when the syscall blocks instead
 **Where:** `arch/arm/armv7m/switch.S`, `PendSV_Handler`; `kernel/sync/sync.cc`, `wq_block`

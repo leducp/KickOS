@@ -223,7 +223,7 @@ the third load finds it. The listing is the init program's copy of `kickos_self_
 program root runs.
 
 **Why, and the contract:** [Reference: porting, "Thread pointer and kernel stacks"](../reference/porting.md),
-[Reference: invariants](../reference/invariants.md) (`task-scoped-death-and-a-cancel-that-reaches-every-park`)
+[Reference: invariants](../reference/invariants.md) (`a-cancel-reaches-every-park`)
 
 ### Stop 3: the user compare-and-swap: a free word costs no kernel entry
 **Where:** `user/src/mutex.cc`, `lock`, `kos_mutex_lock`, `kos_mutex_unlock`;
@@ -504,7 +504,7 @@ backtrace stops at `svc_trampoline` because the user frames are on the other sta
 stack, PSP).
 
 **Why, and the contract:** [Book: The syscall path](../book/the-syscall-path-trap-dispatch-return.md),
-[Reference: invariants](../reference/invariants.md) (`task-scoped-death-and-a-cancel-that-reaches-every-park`)
+[Reference: invariants](../reference/invariants.md) (`a-cancel-reaches-every-park`)
 
 ### Stop 6: the kernel keeps a record only while a thread waits
 **Where:** `kernel/include/kickos/word_record.h`, `struct WordRecord`; `kernel/include/kickos/instance.h`,
@@ -1486,7 +1486,7 @@ hand-over listed above runs only when a waiter is parked at the holder's death.
 
 **Why, and the contract:** [Book: Priority inheritance, "Owner-died"](../book/priority-inheritance-lending-urgency.md),
 [Reference: invariants](../reference/invariants.md) (`mutex-owner-death-reaches-the-next-taker`,
-`task-scoped-death-and-a-cancel-that-reaches-every-park`)
+`a-cancel-reaches-every-park`)
 
 ### Stop 15: the semaphore, the same substrate without an owner
 **Where:** `user/src/sem.cc`, `kos_sem_wait`, `kos_sem_post`; `kernel/sync/sync.cc`, `word_wait`,

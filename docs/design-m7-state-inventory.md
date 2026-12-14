@@ -50,10 +50,10 @@ which is what `design-m6-mmu.md` section 6 asks of every milestone that adds ker
 | `threads` (`ThreadPool`) | global | a TCB must be visible from any core |
 | `domains` | global | shared region sets referenced by threads on either core. `Domain::generation` rides with it, bumped on every claim so a capability naming a reclaimed slot is refused rather than answered by its next occupant, which is the ABA guard `ThreadPool` already uses |
 | `tasks` | global | a task group spans cores by definition |
-| `frame_runs`, `frame_run_refs` | global | object pool reached by capability handle from any core, same argument as `sems`/`endpoints`/`irq_bindings`; the refcount array is a shared read-modify-write serialised by the lock, exactly as `irq_spurious_count`. Storage is posture-gated (`KICKOS_HAVE_ASPACE`); only a translating board has a frame pool to name |
+| `frame_runs`, `frame_run_refs` | global | object pool reached by capability handle from any core, same argument as `sems`/`endpoints`/`irq_bindings`; the refcount array is a shared read-modify-write serialised by the lock. Storage is posture-gated (`KICKOS_HAVE_ASPACE`); only a translating board has a frame pool to name |
 | `irq_table` | global | see ruling 1 |
 | `irq_bindings`, `irq_refs` | global | cap-refcounted objects, same argument as the other pools |
-| `irq_spurious_count` | global | a diagnostic counter; it is a shared read-modify-write and the lock is what serialises it |
+| `irq_spurious_count` | per core | a diagnostic counter the default handler bumps from ISR context with no lock: one cell per kernel core, summed by `irq_spurious_count()` |
 
 Note `task_holds` sits where it does to occupy padding before `sleepq`, pinned by a
 `static_assert`. `sleepq` going per-core moves that adjacency, so **splitting the struct along
@@ -156,8 +156,8 @@ a mask on one core clobber a rearm's unmask on another and leave the line masked
 to unmask it. The rv64 backend states the exclusion these words actually have at their
 declaration; read it before making a second backend image-wide.
 
-`irq_spurious_count` stays global for the same reason and is simply a shared counter under the
-lock.
+`irq_spurious_count` is per core: the default handler that bumps it runs in ISR context and takes
+no lock, so one shared cell loses counts when two cores take an unbound or retiring line at once.
 
 ### Ruling 2 -- telemetry and RTT go PER-CORE, one up-channel each
 

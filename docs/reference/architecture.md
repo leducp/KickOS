@@ -197,7 +197,7 @@ PMSAv7/v6-M (XMC4800, F411, i.MX RT1062, RP2040; the shared fallback TU
 `arch/arm/common/kickos_arch_mpu_commit_default.cc` over the descriptor writer in
 `arch/arm/common/arch_arm_mpu_pmsav7.cc`), RP2350 PMSAv8, C6/virt RISC-V PMP, RX72M MPU.
 Every backend but the PMP writes only the descriptors whose words changed, against a record
-of what the hardware holds (`reference/invariants.md`, `mpu-commit-writes-what-changed`).
+of what the hardware holds (`porting.md`, "MPU commit").
 (See `design-mpu-commit-deferred.md`.) The set of enforcement-capable chips is not a list to
 maintain by hand: the chips select `HAS_MPU` in `arch/Kconfig`, which is what makes the
 enforcing posture selectable at all, and a chip states its region unit in its chip file. The two
@@ -212,7 +212,10 @@ becoming a silent no-op.
 ## Licensing & clean-room discipline (hard constraint)
 
 - **License: CeCILL-C** (French, GNU LGPL-compatible, file-level copyleft). `LICENSE` + SPDX
-  `SPDX-License-Identifier: CECILL-C` headers on every source file.
+  `SPDX-License-Identifier: CECILL-C` headers on every source file. The exception is
+  `conan/toolchain/patches/`, patches to third-party code under that code's licences: the GCC
+  and binutils patches GPL-3.0-or-later (one with the GCC Runtime Library Exception), the newlib
+  patches the notices of the newlib files they change.
 - **Inspired, never copy-pasted.** The inspirations carry licenses of their own. We study their
   designs/algorithms/APIs and write our own code -- no lifting source,
   comments, or file structure verbatim. Ideas from a specific project are attributed in a design
@@ -348,7 +351,7 @@ KickOS/
                                     #   descriptor chain, CPU baseline, program search, link rules
     cross_newlib.cmake              # checks the KickOS toolchain's newlib for the
                                     #   board's reentrancy ABI and newlib profile
-    kickos.cmake                    # board -> arch/chip resolution + image (.bin/.uf2/.hex) helpers
+    kickos.cmake                    # board -> arch/chip resolution + image (.bin/.hex) helpers
     cap_geometry.cmake              # the table's structural constants, emitted to C
     boot_arena.cmake                # the boot-arena footprint model
     build_stamp.cmake               # the build identity stamped into the image
@@ -601,8 +604,9 @@ supervisor. From inside, the group ends when its entry thread ends by any cause 
 entry leaves the status `KOS_EXIT_CANCELLED`), when a `KOS_THREAD_ESSENTIAL` thread ends (status
 `KOS_EXIT_FAULT`), when any member faults, or when a member exits with `KOS_EXIT_TASK`: the task
 reads ENDED and takes no new member. Either way the group ends as a process does: every
-other member is slain at once, a thread that never re-enters the kernel included, and runs no
-further instruction of its own. No member gets a cleanup window, so a device is left as its
+other member is slain at once, a thread that never re-enters the kernel included: a member
+that is not running runs no further instruction of its own, and one running on another core
+runs until that core's next scheduling pass takes it off. No member gets a cleanup window, so a device is left as its
 driver last touched it, and the next start of that driver programs it again. It is DEAD once every
 member's capability sweep is done.
 The gate there is CREATORSHIP rather than possession, and the address space stays on `Domain`.
@@ -616,6 +620,84 @@ creator is gone reads `KOS_TASK_ORPHANED` beside its state (`kos_task_state`).
 isolated it kills the dividing thread, and so ends its task as any member's fault does; where they
 are not, it ends the system. On the other arches the division returns a value and nothing faults.
 [porting.md](porting.md) lists each arch's outcome.
+
+**Root's thread slot.** A core's `idle` is the only TCB the thread pool does not seat, and it
+issues no syscall, so every thread that can reach `syscall_dispatch` occupies a `ThreadPool` slot. `kmain`
+claims root's slot through `ThreadPool::alloc` before any spawn can run, so root is slot 0 at
+generation 0. Three mechanisms rest on that and none has a fallback: a `CAP_REPLY` entry names
+its caller by pool handle (`cap_install_reply`); `kill_tag_of` derives a thread's kill-gate
+identity from its slot index and answers the shared `KILL_TAG_BOOT` for anything off-pool; and
+`ThreadPool::is_root` is the slot comparison `KOS_SYS_EXIT` reads to send root's exit to
+`kickos_terminate`. Root may die by a kernel-internal route (a fault, a group cancel), so what
+keeps its authority out of a stranger's hands is that `ThreadPool::alloc` never reclaims
+`ROOT_INDEX`: the slot is retired for the life of the system and its generation never moves
+after boot. Testing `spawner_tag == KILL_TAG_NONE` instead would be wrong, because the reclaim
+sweep clears an orphaned child's tag to that value. Every `idle` stays outside by construction:
+`idle_build` creates it with no capability run, so every `cap_lookup` from it fails `-KOS_EBADF`.
+
+### Scheduler internals
+
+Kernel-internal rules of the scheduler. The first three hold on every build; the rest hold above
+one kernel core, where each core keeps its own ready structure, and cover those structures, the
+ordered-pair rings and placement. `invariants.md` states what they guarantee
+(`ready-member-is-placeable`, `sched-ring-cannot-fill`,
+`ready-never-waits-while-a-core-below-idles`).
+
+- An entry that requires the exclusion (local interrupts masked and, in a shared kernel above
+  one core, the one BKL held) takes a `Held`. Only an `IrqLock` and the IPC fastpath, entered
+  under its trap's own mask, can make one; no kernel C code calls the fastpath.
+- The priority ready bitmap bit p must be set iff ready[p] is non-empty: every push sets the
+  bit, every remove that empties the list clears it. top_prio() trusts the bitmap (31-clz) to
+  pick the run list, and priority indexes both the ready[] array and a 1u<<prio shift, so a
+  stale bit or an out-of-range prio is an OOB read/UB.
+- A thread that has parked takes no scheduling pass from a wake it issues before its own
+  reschedule. `sched::resched_after_wake` declines the pass while `kernel().current` is BLOCKED,
+  and every park site ends its lock span with its own `sched::reschedule` (or `wq_block`), never
+  with a wake whose pass would be its switch: the call's reply park wakes the server through
+  `wake_no_resched` and hands it to its own reschedule. Between the park and that reschedule the
+  parker's span is atomic with respect to switches on every backend, the ones whose
+  `arch_switch` is immediate included.
+- Once a core has started, no other core removes a thread from its ready structure, links one
+  into it or re-seats one there (before it starts, the boot core links its idle, `sched::add_idle`): a thread its holder, waker or creator sends to a peer is HANDED and staged on the
+  ordered-pair ring toward that peer, which alone links it, and a change to a thread linked on
+  or headed to a peer reaches that peer as a RESEAT.
+- A RESEAT says only "re-read": the requested priority, mask and claim are written into the TCB
+  under the kernel lock, so any drain order converges on the last write. At most one per pool
+  slot is in flight: the requester stages one only after reading `reseat_owed` as 0 and setting
+  it, the applier retires the entry before it clears the byte, and the byte belongs to the slot,
+  kept across the zeroing for its next occupant. The applier re-seats a thread linked on it,
+  READY or RUNNING with `queue_core` its own. One linked on another core since the request is
+  forwarded there with the byte still set, because the byte kept every later request out of the
+  rings and the entry is the only one left to carry it. Any other it retires: a HANDED thread is
+  re-read by the link ahead of it, and a parked or dead one by whatever next readies it.
+- A ready list is keyed on `Thread::rq_prio`, the priority the core the thread is linked on
+  seated, and only that core writes it; `prio` may run ahead of it while a RESEAT is in flight,
+  and a placer reads `prio` for a thread on its way.
+- A HANDED thread is on no ready structure and is named by exactly one entry machine-wide, on
+  the ring toward its `queue_core`: a wake refuses anything but BLOCKED and a push takes only a
+  thread linked on the pusher's own structure, so no path hands a HANDED thread. The target
+  retires the entry before it writes the thread, and a target its mask no longer names hands it
+  on unlinked. Idle is outside the pool and never enters a ring.
+- `RING_DEPTH` is the least power of two holding two entries per pool slot, which bounds what
+  one ring can hold outstanding, staged entries included, so a producer never reads the
+  consumer's tail to publish and a wake is never refused on a full ring. A `KICKOS_DEBUG` build
+  asserts the bound at every stage.
+- An entry is staged under the kernel lock and published only by `sched_flush`, which then asks
+  every target that gained one: at the release that ends the producer's lock span, or, when that
+  span booked a switch, in `kickos_switch_unlock` once the outgoing frame is parked. A target
+  drains only in the dispatch that enters its scheduler, at most `SCHED_DRAIN_BUDGET` entries
+  owing itself the next dispatch for the rest, and at its start, never in an ordinary pass and
+  never in the doorbell service body. A placer reads a peer's level as its bitmap raised by the
+  priority of every thread already on its way there.
+- `SchedOut::level` is its core's level plus one, written by that core alone at its first seat
+  and at every bitmap edit that moves the bitmap's top, zero meaning not started, so a placer
+  reads a level no span with no pass has left stale. A placer reads a peer only through that
+  cell, the rings and the TCBs they name (`sched_effective_level`), never the peer's ready
+  structure, running thread or seated record; a drop ask is a sequence per ordered pair with one
+  writer each, answered by the holder's dispatch, which the ask's raise always reaches.
+- Kernel::seated_prio[c] is the priority c's last pass seated, written by c alone: raised when c
+  re-seats a raise of its running thread, locally or by applying a RESEAT, and never lowered
+  there, so the pass after a lowering sees the fall.
 
 ---
 
@@ -751,8 +833,12 @@ the frame runs, handoff and reservations of a task's teardown run in locked pass
 `ASPACE_MAP_PASS_PAGES` (32) pages, with interrupts open between passes, so the interrupt latency
 such a call adds is one pass, not the run's size. Not covered: the teardown's last step,
 `arch_aspace_destroy`, which walks what is left -- the image's mapping, the stacks and the
-tables -- in one step under the lock, whose size the image and the declarations fix.
-A capability table's teardown closes `KCAP_TEARDOWN_CHUNK` (4) slots per pass the same way.
+tables -- in one step under the lock, whose size the image and the declarations fix; and its
+mirror on the create side, where `aspace_image_seed` maps the image's whole text, and its data
+(`data_map`), in one step of the create's locked pass, on every create and so on every restart.
+A capability table's teardown closes `KCAP_TEARDOWN_CHUNK` (4) slots per pass the same way. Not
+covered: a slot whose close kills an endpoint refuses every sender parked on it within that
+slot's pass, one step per sender.
 Model borrowed from
 **Zephyr `k_mem_domain`** / **ARINC 653** spatial partitions (temporal partitioning is *not*
 implied); ThreadX Modules and ChibiOS/SB are the loadable-code cousins.
@@ -983,8 +1069,8 @@ the ring is armed, after a reclaim or a panic, on a ring with no TX interrupt or
 The record holds no PC and no read, write or fetch kind, and the refused access completes (0 read,
 write dropped) before the interrupt is taken, so the stop is imprecise: node 1 runs on for the
 interrupt's latency. A path's `EXCEPTION_ID` is the master's ID (TRM 16.5, p.565), numbered as in
-Table 18.4-5 (16.4, p.564; p.609), where the LP CPU is 1; witnessed on HP_APM M2 alone, the path an
-LP store to HP SRAM takes, and assumed on the others. The TRM gives a path one record and does not
+Table 18.4-5 (16.4, p.564; p.609), where the LP CPU is 1; witnessed on HP_APM M2, the path an
+LP store to HP SRAM takes, and on HP_APM M3, and assumed on the others. The TRM gives a path one record and does not
 say whether a refusal while it is latched overwrites it or is lost, so an LP CPU refusal behind
 another master's latched record may stop nothing. Witnessed on silicon, and stated nowhere in the
 TRM: the HP CPU's sleep request stops the LP CPU, `STATUS_CLR` de-asserts the path's interrupt, and
@@ -1196,7 +1282,8 @@ link-time decision, refusing the resource *grant* is a runtime one -- sharing a 
 code grants no instance of it, and a kernel-owned instance stays refused. The leaf's objects go
 into the chip archive for the kernel and into `kickos_class_<chip>` for a driver
 (`arch/CMakeLists.txt`), so one copy of a chip's register code serves the kernel console and the
-userspace driver alike. (Design:
+userspace driver alike. The package installs the leaf's `class/*.h` beside its other headers, so
+an out-of-tree driver links `KickOS::kickos_class_<chip>` and includes them by bare name. (Design:
 `../design-m4-driver-model.md` sec.3-4, 6.)
 
 **Consistency payoff:** identical driver code in the **sim** (IRQ = injected event) and on
@@ -1284,7 +1371,9 @@ feeds the slave app.
   `kos_libc_malloc_lock` and `kos_libc_file_lock` name each for a caller that must take one
   directly. The toolchain's newlib must be
   built with retargetable locking (KickOS toolchain 1.2 on): the TU refuses to compile against one
-  without it, and a link forces its object in ahead of libc's no-op defaults.
+  without it, and a link forces its object in ahead of libc's no-op defaults. `std::call_once`
+  is not one of these locks: its waiters park on the once's own word (`user/src/gthr_once.cc`)
+  and lend the thread running the function no priority.
 
 ---
 
@@ -1314,8 +1403,11 @@ feeds the slave app.
   group) and is propagated to every app via `kickos_core`.
 - **Dependency-inversion packaging (the DX goal).** KickOS installs/exports a CMake package
   (config + libs + startup object + board linker script + flags). Consumption modes: **in-tree**
-  (`add_subdirectory`) and **out-of-tree** (`find_package(KickOS)` / FetchContent / export
-  tarball, a la NuttX `make export`).
+  (`add_subdirectory(KickOS)` or `FetchContent_MakeAvailable`, which leave the caller's scope
+  holding the same `KICKOS_*` variables the package config sets, so the `kickos_*` functions and
+  `KickOS::` names work alike) and **out-of-tree** (`find_package(KickOS)` / export tarball, a la
+  NuttX `make export`). Warnings are errors only when KickOS is the top-level project
+  (`KICKOS_WERROR` overrides).
 - **Ergonomic bar: match NuttX's CMake export.** NuttX bakes the whole link recipe (flags,
   linker script, `_start` entry, `--start-group` of its libs) into the exported *toolchain*, so
   the app is a plain `add_executable`. KickOS offers the same feel two ways:
@@ -1339,12 +1431,15 @@ feeds the slave app.
   A flag or link mode the kernel needs is set where inheritance carries it to a library added
   later, the kernel's interface target `KickOS::kernel`, never on a list of libraries
   (maintainer, 2026-10-07).
-  Those two lines are the whole supported path **on MCU targets too**, not just the sim: the
+  Those two lines carry the whole link recipe **on MCU targets too**, not just the sim: the
   bare-metal link recipe, the chip linker script and -- via `INTERFACE_LINK_DEPENDS` -- a real
   build-system dependency on that script all ride the exported target, so an edited `.ld` relinks
-  instead of leaving a stale image to flash. Bare metal adds exactly one optional line,
-  `kickos_emit_image(<target>)`, because turning the ELF into `.bin`/`.hex`/`.uf2` is a `POST_BUILD`
-  action and no usage requirement can carry an action. x86_64 writes the same two lines: what
+  instead of leaving a stale image to flash. Every image but the sim's adds one line that is not
+  optional, `kickos_emit_image(<target>)`, or `kickos_image_link(<target>)` for a link nobody
+  emits: the kernel's link group opens on a flag only `tools/image-link.py` takes, and only that
+  call makes it the linker launcher, so a cross link without it fails. No usage requirement can
+  set a launcher, nor carry the `POST_BUILD` action that turns the ELF into `.bin` and `.hex`, and
+  into the esptool `.app.bin` on a chip whose ROM boots that format. x86_64 writes the same lines: what
   firmware loads is a PE32+ UEFI application, which the compiler driver cannot link, so the
   installed `cmake/toolchain-x86_64-uefi.cmake` sets the executable link rule to
   `tools/x86_64-link.sh` and the suffix to `.efi`. That tool takes the driver's `-Wl,` spelling,
@@ -1491,7 +1586,9 @@ feeds the slave app.
   handed a `kos_driver_instance` carrying each line as its number and its index among its
   device's lines, which the create claimed. `bring_up` spawns the descriptor's other threads into
   the task, delegating each its roles from the entry thread's layout, the threads past `BARRIER`
-  waiting on the readiness latch, then runs thread 0's body. `AUTHORITY` names what the entry
+  waiting on the readiness latch (read every millisecond instead where the block is
+  `BLOCK_CACHE uncached`, the kernel refusing a word wait in uncached memory), then runs thread
+  0's body. `AUTHORITY` names what the entry
   thread itself runs with; the threads it spawns hold none. The `KICKOS_BOARD` cache-var help is
   **derived from a glob** over `boards/*/board.cmake`, so it does not go stale against the fleet;
   a cross build never shows it, its toolchain file having made the cache entry first.
@@ -1528,8 +1625,36 @@ list and the run pool bound what it can keep. The per-task admission walks the a
 members' tables and bindings with interrupts masked, in time linear in their capability slots:
 each charged entry costs a `SlotPool::live_index`, and each IRQ binding's notification a
 `SlotPool::index_of`, which divides on the 64-bit targets, where `sizeof(Notification)` is 24,
-and not on the 32-bit ones, where it is 16. The contract below is code-synced to `kernel/include/kickos/cap.h`,
+and not on the 32-bit ones, where it is 16. An IRQ binding's attach to a notification (a
+`kos_watch` of an IRQ line, or a declared claim) and a console publish run that admission for
+every task instead, still masked, in time linear in the capability slots of every task's
+members. The contract below is code-synced to `kernel/include/kickos/cap.h`,
 `kernel/syscall/cap.cc`, `kernel/syscall/syscall.cc`.
+
+**Task budgets.** Every task has its own budget of each kind `KOS_BUDGET_KINDS` lists: threads,
+RAM bytes, RAM blocks, pages, endpoints, notifications, IRQ bindings, frame runs and capability
+slots. The budgets are fixed when the SYSTEM is built, by the composition on the host, one set
+per task: a task's figure is the one its declaration states, refused when it is below what the
+composition shows the task holding; else, for a driver's threads, exactly what the composition
+shows it holding; else the composition's `budgets`, else the kernel build's Kconfig default
+(`KICKOS_BUDGET_*`), either raised to at least what the composition shows the task holding;
+root's are the init's. Each kind that names a pool sizes
+that pool, at the same build, to the sum of every task's budget, the init's and the
+composition's `reserve`, so **a task within its budget always finds its slot, whatever the other
+tasks hold.** RAM bytes and pages name no pool: they bound the task and size nothing. A take
+past the budget is refused before any slot is claimed (-KOS_EAGAIN, or NULL from
+`kos_ram_alloc`). Nothing changes a budget or a pool size at run time. What a task uses is read
+off what it holds at the moment it asks, never counted beside it, so a close, an unbind or a
+death gives it back with nothing to refund. Capability slots are the exception to a close: they
+count a thread's reserved capability runs, which only the end of its death sweep gives back. One object counts once however many capabilities
+name it. A capability delegated into a task, or seated by the kernel, counts against the task
+that holds it, and a spawn's grant list is checked against the receiving task before it lands. A
+notification also counts while a thread is bound to it or a held IRQ binding raises into it,
+since either keeps its slot allocated, and attaching a binding is checked against every task
+holding the line. A client that keeps a capability on a dead endpoint keeps paying for that slot
+until it closes it. A dying thread counts until its capability sweep is done, so a sibling
+cannot take its share early. A frame run counts against the task that minted it for its whole
+life, wherever it is mapped and whoever holds it.
 
 **Every budget is a ceiling, and a pool's budgets sum to at most the pool**, checked on the host
 by the composer (maintainer, 2026-10-22; `tools/compose/kickos_compose/supply.py`).
@@ -1689,6 +1814,11 @@ that also holds a lock the named thread then takes closes a false cycle, so that
 `-KOS_EDEADLK`, which the libc locks turn into a trap; and a try of the word tells the forger
 whether the thread lives (`-KOS_EBUSY`) or not (`-KOS_EOWNERDEAD`).
 
+While a dying holder's window unmaps run, its words stay held at the inherited priority: a
+waiter waits for those passes, and the dying thread keeps its boost until the hand-over
+(`invariants.md`, `mutex-owner-death-reaches-the-next-taker`). That is accepted, the ownership
+of a shared word being shared.
+
 **Syscall-argument validation (the soundness floor).** Enforcement is only sound if the kernel
 never trusts a user pointer: copy-in user structs via a checked read, bound-check writable
 out-pointers and buffers against the caller's granted regions, and copy user strings into
@@ -1763,6 +1893,18 @@ structs or a tiny IDL.
   point: `mpu_fault` is a dedicated binary whose deliberate cross-domain store must NOT
   complete, because "the MPU is on" is not "the MPU protects" (Book ch.7.4), and
   `tests/integration/check_mpu_fault.sh` judges its capture.
+
+**A stub is a weaker environment than the real thing.** An arm that will one day face the real
+participant is NOT validated by passing against a stub, a fake, a loopback or a body. The weaker
+environment does less: it generates no traffic of its own, holds no state between calls, never
+blocks, and never becomes unavailable partway through. So an arm that would break against the
+real thing is SOUND against the stub and STAYS sound for exactly as long as the real thing does
+not exist, which makes its green run a statement about the environment rather than about the
+claim. Two ways this is paid: an arm whose environment is about to be replaced is re-run against
+the replacement before it is believed, and an arm held because its environment does not exist
+yet is a debt rather than a pass. This holds for every arm whose counterpart is stubbed, forged,
+looped back or simulated: a forged publication, a host seam standing in for a backend and a
+loopback console are the same shape as an AMP peer.
 
 Per-chip evidence, dates and the remaining non-gating tails are in `../m2-readiness.md`;
 which of this CI re-checks on each push -- and which stays a bench step -- is in

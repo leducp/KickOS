@@ -127,7 +127,7 @@ void irq_pass(struct kos_uart* dev, Shared* sh);
 
 // The arm for a backend that carries a service_irq() method in place of the class API.
 template <typename Uart>
-inline void irq_pass(Uart* dev, Shared*)
+void irq_pass(Uart* dev, Shared*)
 {
     dev->service_irq();
 }
@@ -140,7 +140,7 @@ void dev_shutdown(struct kos_uart* dev);
 // Pairs with the irq_pass arm above: such a backend has no close, so its device is left as
 // its own driver set it.
 template <typename Uart>
-inline void dev_shutdown(Uart*)
+void dev_shutdown(Uart*)
 {
 }
 
@@ -151,7 +151,7 @@ int32_t dev_drained(struct kos_uart* dev);
 // Pairs with the irq_pass arm above: such a backend's pass hands its bytes to the host
 // synchronously, so nothing is left in flight once the ring is empty.
 template <typename Uart>
-inline int32_t dev_drained(Uart*)
+int32_t dev_drained(Uart*)
 {
     return 0;
 }

@@ -33,7 +33,7 @@
  *          kickos_rv_ext_dispatch_dev[32] -> apm_service[208] -> kconsole_isr_record[32]
  *          -> cap_console_deliver[48] -> receiver_answer[32] -> wake_no_resched[16] -> ...
  *          432 on esp32c6-wroom-amp2-n1 (the AMP doorbell's node service).
- *   _SYS   736 on esp32c6-wroom-amp2-n0 and -n1, 720 on qemu-riscv, a task create staging
+ *   _SYS   752 on esp32c6-wroom-amp2-n0 and -n1, 720 on qemu-riscv, a task create staging
  *          its grants:
  *          syscall_dispatch[64] -> task_create_call[160] -> spawn_locked[272] -> ...
  *

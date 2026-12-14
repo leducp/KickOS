@@ -392,7 +392,9 @@ are in-kernel era figures and do not compare with `userbench` rows.
 - the banner carries the build label, and `-dirty` if the tree had uncommitted edits. A witness
   taken from a dirty tree that does not say so is unfalsifiable. THE LABEL IS A COMMIT HASH ONLY
   WHILE NO TAG IS REACHABLE: `cmake/build_stamp.cmake` stamps `git describe --dirty --always`,
-  which answers `<tag>` on a tree sitting on one and `<tag>-<n>-g<hash>` past it. A tagged tree
+  which answers `<tag>` on a tree sitting on one and `<tag>-<n>-g<hash>` past it, and `nogit`
+  where the source tree is not the top of its own checkout (a tarball, or vendored inside
+  another repository), as the version reads `unknown` there. A tagged tree
   is what a re-measurement of an archived campaign runs on, so the capture chain recognises all
   three shapes; where the console ate the word `commit` the label is recovered by holding the
   surviving bytes against the one the build stamped.

@@ -67,11 +67,16 @@ SENTINEL="$OUT/DONE"
 die() { echo "FAIL: $*" >&2; exit 1; }
 
 # ctest_tail <log>
-# Sets T_TOTAL and T_FAILED from ctest's "N% tests passed, F tests failed out of T" line, or
-# leaves T_TOTAL empty when there is no such line to read.
+# Sets T_TOTAL and T_FAILED from ctest's "N% tests passed, F tests failed out of T" line, or the
+# "100% tests passed out of T" CMake 4.4 prints when none failed, or leaves T_TOTAL empty when
+# there is no such line to read.
 ctest_tail() {
-    T_TOTAL="$(sed -n 's/.*tests* failed out of \([0-9][0-9]*\).*/\1/p' "$1" | tail -n1)"
-    T_FAILED="$(sed -n 's/.*, \([0-9][0-9]*\) tests* failed out of.*/\1/p' "$1" | tail -n1)"
+    _line="$(grep -E 'tests* (passed|failed) out of [0-9]+' "$1" | tail -n1)"
+    T_TOTAL="$(printf '%s\n' "$_line" | sed -n 's/.* out of \([0-9][0-9]*\).*/\1/p')"
+    T_FAILED="$(printf '%s\n' "$_line" | sed -n 's/.*, \([0-9][0-9]*\) tests* failed out of.*/\1/p')"
+    if [ -n "$T_TOTAL" ] && [ -z "$T_FAILED" ]; then
+        T_FAILED=0
+    fi
 }
 
 # The two numbers every verdict below rests on are proved on planted lines before any log is
@@ -93,6 +98,7 @@ control() { # <expected total> <expected failed> <planted ctest tail>
 control 96 0    "100% tests passed, 0 tests failed out of 96"
 control 96 3    "96% tests passed, 3 tests failed out of 96"
 control 96 1    "98% tests passed, 1 test failed out of 96"
+control 96 0    "100% tests passed out of 96"
 control none none "Total Tests: 96"
 
 command -v cmake >/dev/null 2>&1 || die "cmake not found"

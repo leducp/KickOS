@@ -170,7 +170,7 @@ and then `spawn_masked` as the callers. Two table entries, one endpoint, differe
 ### Stop 3: the server waits to receive
 
 **Where:** `user/apps/common/selftest/main.cc`, `echo_server`; `kernel/syscall/syscall_ipc.cc`,
-`endpoint_reply_recv`, `endpoint_recv_locked`; `kernel/sync/sync.cc`, `endpoint_receiver_waits`,
+`endpoint_reply_recv`, `endpoint_recv_locked`, `endpoint_work_waits`; `kernel/sync/sync.cc`,
 `wq_park`, `park_queueless`
 
 There is no plain receive syscall. A receive is `kos_reply_recv` with nothing to reply to:
@@ -233,7 +233,7 @@ to `$srv`. `p/x $srv->ipc` shows `buf = 0x20019fc8`, `len = 0x10` and
 
 **Where:** `user/src/syscall_stubs.cc`, `kos_call` and `kos_call_generic`; `kernel/syscall/syscall.cc`,
 the `KOS_SYS_CALL` arm; `kernel/syscall/syscall_ipc.cc`, `endpoint_call`, `call_once`;
-`kernel/include/kickos/endpoint.h`, `endpoint_takes_sends`, `endpoint_receiving`
+`kernel/include/kickos/endpoint.h`, `endpoint_servable`; `kernel/syscall/syscall_internal.h`, `endpoint_takes_to`
 
 While the server was parking, `main` was blocked waiting for a witness thread to end. Now it
 runs again and calls. A call with a deadline skips the register form, so `kos_call` hands it to
@@ -250,14 +250,14 @@ runs again and calls. A call with a deadline skips the register form, so `kos_ca
    carries the request out and the answer back.
 3. Under `IrqLock`, in `call_once`: exit now if this thread was cancelled, *before* touching
    any receiver; resolve the capability for `CAP_SIGNAL`; refuse an endpoint nobody serves with
-   `-KOS_ECONNREFUSED`, at once and whatever the deadline (`endpoint_takes_sends`); take
+   `-KOS_ECONNREFUSED`, at once and whatever the deadline (`endpoint_servable`); take
    nothing if the deadline allows no wait (`KOS_POLL` answers `-KOS_EAGAIN`, any other deadline
    already passed `-KOS_ETIMEDOUT`); then peek, without removing, the best parked receiver with
    `wq_peek_highest(e->recv_waiters)`.
 
-An endpoint is served while a capability carrying `CAP_WAIT` names it and a receiver has waited
-on it since the last such capability went (`endpoint_receiving`). Here the server waits on it,
-and `main` holds `CAP_WAIT` too.
+An endpoint is served while a capability carrying `CAP_WAIT` or `CAP_HANDOUT` names it, or it is
+the published console of a live task (`endpoint_servable`); no receiver need have waited yet.
+Here the server waits on it, and `main` holds `CAP_WAIT` too.
 
 From here the code splits in three: a receiver is parked (half A, Stops 5 to 9), none is
 parked yet (half B, Stop 10), or the endpoint lives in another kernel (an AMP build only; see
@@ -645,8 +645,8 @@ returns 5 and `"pong!"`.
 
 ### Stop 11: the register fastpath: the whole handoff inside the trap
 
-**Where:** `user/src/syscall_stubs.cc`, `kos_call`; `arch/arm/armv7m/switch.S`,
-`arch_syscall_reg`, `SVC_Handler`; `kernel/syscall/syscall_ipc_fast.cc`, `kickos_ipc_fastpath`;
+**Where:** `user/src/syscall_stubs.cc`, `kos_call`; `user/src/arch/armv7m/syscall.S`,
+`arch_syscall_reg`; `arch/arm/armv7m/switch.S`, `SVC_Handler`; `kernel/syscall/syscall_ipc_fast.cc`, `kickos_ipc_fastpath`;
 `kernel/sched/sched.cc`, `sched::switch_prepare`, `switch_book`;
 `arch/arm/common/arch_arm_common.cc`, `arch_ctx_set_syscall_result`
 

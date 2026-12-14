@@ -217,12 +217,12 @@ device) rather than a vendor's, and that a reader can follow in one file.
 `arch_init` in `arch/arm/chip/stm32f411/chip_stm32f411.cc` is the chip's one
 bring-up function, and its order is the clock-tree argument above made code:
 
-1. `clock_init`: flash wait states, the crystal, the PLL, the bus prescalers, then
+1. `clocktree::bring_up`: flash wait states, the crystal, the PLL, the bus prescalers, then
    the switch to 84 MHz. If the crystal never starts, it stays on the 16 MHz HSI and
    the console still works at a divisor computed from that clock.
 2. `tim2_clock_init`: the clock gate for TIM2, then the 32-bit counter the kernel
    reads as its time base, with its wrap interrupt on line 28.
-3. `usart2_init`: the clock gates for the console's GPIO ports and for USART2, the
+3. `console_usart_init`: the clock gates for the console's GPIO ports and for USART2, the
    pin mux from `board_pins.h`, then the baud divisor from the final APB1 clock.
 4. `kickos_armv7m_init`: the part every ARMv7-M chip shares, back in the ISA layer.
 

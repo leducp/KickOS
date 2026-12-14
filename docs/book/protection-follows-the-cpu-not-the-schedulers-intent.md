@@ -7,7 +7,7 @@
 > to switch. This chapter builds on [Chapter 3.5](context-switching-and-the-silicon-contract.md) (the deferred switch -- a switch that
 > is requested now but completes later) and [Chapter 7](memory-protection.md) (per-thread memory protection);
 > it is the timing rule that ties them together. It points into
-> `../reference/invariants.md` (`mpu-apply-on-every-switch-in`, `arch-switch-may-defer`,
+> `../reference/invariants.md` (`mpu-apply-on-every-switch-in`,
 > `deferred-switch-lowest-band`) for the exact per-arch contract -- this chapter
 > explains why the rule reads the way it does.
 
@@ -39,8 +39,8 @@ already named why. A switch requested from an interrupt -- or from a thread whil
 critical section is held -- must not take effect until the interrupt and the lock have
 finished. So the architectures provide a *deferred* switch: a lowest-priority
 "do it on the way out" trap (ARM's PendSV, RX's SWINT, a RISC-V software interrupt) that
-the switcher *pends* and lets fire later. (Contract: `arch-switch-may-defer` and
-`deferred-switch-lowest-band` in `../reference/invariants.md`.)
+the switcher *pends* and lets fire later. (Contract: `deferred-switch-lowest-band` in
+`../reference/invariants.md`.)
 
 This splits one conceptual event into two instants:
 
@@ -213,4 +213,4 @@ names the seam each backend writes its root from.
   region can and cannot gate).
 - The exact, binding contract -- when `arch_mpu_apply` runs, that the switch may defer,
   and the priority band the commit sits in: `../reference/invariants.md`
-  (`mpu-apply-on-every-switch-in`, `arch-switch-may-defer`, `deferred-switch-lowest-band`).
+  (`mpu-apply-on-every-switch-in`, `deferred-switch-lowest-band`).

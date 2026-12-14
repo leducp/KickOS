@@ -47,8 +47,9 @@ cores only; the RXv3 instructions and the double-precision FPU the RX72M has, an
 the `-misa` and `-dfpu` its GCC passes the assembler, which upstream's gas does not take. Each is
 ported onto GCC 16.2.0, binutils 2.47 and newlib 4.5.0 as one patch per component, which the
 recipe applies after unpacking, for this family alone. Two GNURX changes are left out by
-maintainer decision: the `-mrxpeephole` pass and a loop-exit relaxation. The patches are
-Renesas's GPL code, vendored in `conan/toolchain/patches/` beside the x86_64 one (5.5), which
+maintainer decision: the `-mrxpeephole` pass and a loop-exit relaxation. The GCC and binutils
+patches are Renesas's GPL code and the newlib one is under newlib's notices, as the files it
+edits are; they are vendored in `conan/toolchain/patches/` beside the x86_64 one (5.5), which
 `tests/lib/gate.sh` keeps out of the tree gates, and byte for byte the files the sources archive
 holds.
 

@@ -4,8 +4,8 @@
 
 > **Status: LANDED.** The code-synced sequence is in
 > [`reference/invariants.md`](reference/invariants.md) under
-> `clock-retune-coherence-tail`, `clock-anchor-sole-writer-at-rate-edge` and
-> `timer-arm-dedup-needs-disarm`.
+> `clock-change-keeps-time`, and the mechanism in
+> [`reference/porting.md`](reference/porting.md) under "Clock and timer".
 
 `kos_cpu_clock_hz()` reads the core rate. `KOS_SYS_CPU_CLOCK_SET` accepts a
 `kos_pstate_t`, requires `KOS_AUTH_PSTATE`, and returns the **landed** rate in Hz. A

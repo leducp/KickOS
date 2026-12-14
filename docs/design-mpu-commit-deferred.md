@@ -6,7 +6,7 @@
 > **Status: LANDED** -- the seam is fleet-wide and every enforcing backend uses it
 > (`arch_mpu_apply` stashes at the switch decision, `kickos_arch_mpu_commit` programs from the
 > switch epilogue after the physical swap). The contract is `reference/invariants.md`
-> (`mpu-apply-on-every-switch-in`, `arch-switch-may-defer`) and the teaching is Book ch.7.5.
+> (`mpu-apply-on-every-switch-in`, with the mechanism in `reference/porting.md`, "MPU commit") and the teaching is Book ch.7.5.
 
 Decision record for the seam that fixes an enforcement-soundness race between the eager
 `arch_mpu_apply()` and the deferred (pended) context switch every KickOS arch uses. Per-target

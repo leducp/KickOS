@@ -339,6 +339,7 @@ root    armv7m PANIC  kickos_panic_report
 exclude armv7m console_chip_writer_leave class=PANIC reason: a panic stores PANICKED before it prints, nothing leaves PANICKED, and a PANICKED writer is not counted, so no line of the panic leaves the bracket
 exclude armv7m ?console.cc:line_wake class=PANIC reason: the line state is written only by a KERNEL_OWNED or RECLAIMED line, and a panic stores PANICKED before it prints, so no line of the panic wakes a writer parked on that state
 unsized armv7m kickos_panic_stack_enter 0 reason: switch.S, a limit write and an SP move that write no stack; bl leaves the return address in LR and the body never spills it
+unsized armv7m kickos_imxrt_loader_halt 0 reason: imxrt1062/startup.S, a mask and a breakpoint that write no stack, returning through LR
 unsized armv7m kickos_rp_rom_call 24 reason: rp2xxx/rom_call.S, push {r4-r8,lr} under KICKOS_HAVE_STACK_LIMIT, which rp2350, the one armv7m chip that assembles it, sets; the bootrom routine it calls runs on kickos_rp_rom_stack, which no class measures
 unsized armv7m _ZN6kickos6rp2xxx9wait_maskEjm 0 reason: measured from the ELF, a same-address alias of rp2xxx clocktree::wait, so 0 is its own frame and the edge below it carries the real cost
 asmcall armv7m kickos_splim_plant reason: switch.S under KICKOS_SPLIM_PLANT_KBLOCK, a deliberate overflow of the kernel block that only check_splim_plant.sh's own scratch tree compiles (arch/CMakeLists.txt refuses it anywhere else), so no image this gate measures makes the call

@@ -117,7 +117,7 @@ uint32_t flush(struct kos_byte_ring* tx, Atomic<uint32_t, Order::RELAXED> const*
 //
 // The retry has to live on this side: a plain send has no reply, so the sender can neither
 // be told about a short accept nor retry it, and the stream would be spliced mid-token.
-// Staying out of kos_recv until the ring has taken everything also blocks the NEXT send on
+// Staying out of kos_reply_recv until the ring has taken everything also blocks the NEXT send on
 // the endpoint, which is the console path's only backpressure.
 uint32_t push_all(struct kos_byte_ring* tx, struct kos_uart_stats* stats,
                          uint8_t const* p, uint32_t n);

@@ -41,7 +41,7 @@ only assumption is that the tool is on `PATH` (no hardcoded install locations):
 | chip | backend(s), priority order | image / notes |
 |---|---|---|
 | `esp32c6` / `esp32` | `esptool` | `<app>.app.bin` @ `0x0` (C-series) / `0x1000` (esp32); port auto-detected |
-| `stm32f1/f3/f4` | `stlink` -> `jlink` | `<app>.bin` @ `0x08000000` (stlink) |
+| `stm32f411` | `stlink` -> `jlink` | `<app>.bin` @ `0x08000000` (stlink) |
 | `rp2040` / `rp2350` | `picotool` (hold BOOTSEL) | ELF |
 | `nrf51` | `pyocd` -> `jlink` | `<app>.hex` |
 | `sam3x8e` | `bossac` | `<app>.bin`; double-tap RESET for SAM-BA |
@@ -55,14 +55,14 @@ Each backend is a standalone script you can also run directly -- same
 `<board> [app]` interface, sharing `tools/flash-common.sh`:
 
 ```sh
-tools/flash-jlink.sh   bluepill-c8     # or flash-esptool.sh / flash-stlink.sh / ...
+tools/flash-jlink.sh   frdmk64f        # or flash-esptool.sh / flash-stlink.sh / ...
 ```
 
 Knobs (honored by the dispatcher and every backend):
 
 - `FLASH_TOOL=esptool|stlink|jlink|picotool|pyocd|bossac|rfp|teensy` -- **force a backend** when
-  a chip has several (e.g. use your own J-Link on a Blue Pill instead of an ST-Link:
-  `FLASH_TOOL=jlink tools/flash.sh bluepill-c8`).
+  a chip has several (e.g. use your own J-Link on an F411 instead of an ST-Link:
+  `FLASH_TOOL=jlink tools/flash.sh f411disco`).
 - `FLASH_PORT=/dev/ttyACMx` -- force the serial port (else first `ttyACM*`/`ttyUSB*`).
 - `DRY_RUN=1` -- print the command without running it.
 - `FLASH_BUILD=<dir>` -- override the build dir (default `build/<board>`).
@@ -91,7 +91,7 @@ tools/flash.sh esp32c6-wroom                # -> flash-esptool.sh: esptool --chi
 
 ## Per-board recipes
 
-### STM32 with an onboard ST-Link -- `f411disco`, `f302nucleo`
+### STM32 with an onboard ST-Link -- `f411disco`
 
 ```sh
 st-flash --connect-under-reset write \
@@ -101,7 +101,7 @@ st-flash --connect-under-reset write \
 core under halting debug with `DEMCR.VC_HARDERR` armed, so the FIRST HardFault
 halts the CPU at `HardFault_Handler`'s first instruction instead of running it:
 no LED, no fault dump, and a board that reads as locked up forever. It cost weeks
-of hunting a phantom `f302nucleo` firmware bug (measured 2026-08-13,
+of hunting a phantom firmware bug (measured 2026-08-13,
 `DFSR.VCATCH` set, `DHCSR.S_LOCKUP` clear -- `reference/boards.md`, *M4.5.6*).
 `tools/flash-stlink.sh` no longer emits the pair.
 
@@ -119,37 +119,10 @@ st-flash --connect-under-reset read /tmp/probe 0x08000000 4
 `--connect-under-reset` is needed to re-flash a *running* board: the idle thread
 sits in `WFI`, so SWD can't halt a live core (a plain `write` on a fresh/erased
 chip works without it). It needs NRST reaching the probe, which the onboard debuggers
-wire by construction but `bluepill-c8`'s 4-pin header does not carry. So
-`tools/flash-stlink.sh` defaults it **on** for `f411disco` and `f302nucleo` and off
-elsewhere; `STLINK_UNDER_RESET=1` forces it on, `=0` off.
-```sh
-FLASH_BUILD=$PWD/build/f302nucleo-st tools/flash.sh f302nucleo selftest
-```
-Nucleo consoles reach the ST-Link VCP (`ttyACM*`) with no
-wiring; the F411-DISCO does **not** route USART2 to its VCP -- use an external
+wire by construction but a bare 4-pin SWD header does not carry. So
+`tools/flash-stlink.sh` defaults it **on** for `f411disco` and off elsewhere; `STLINK_UNDER_RESET=1` forces it on, `=0` off.
+The F411-DISCO does **not** route USART2 to its VCP -- use an external
 3.3 V USB-UART adapter (TX->RX crossed, GND, no VCC).
-
-### `bluepill-c8` -- external ST-Link over SWD
-
-The Blue Pill has no onboard debugger. Wire an ST-Link (a standalone V2 dongle,
-or a Nucleo's ST-Link freed by pulling its **CN2** jumpers -- see below) to the
-4-pin SWD header -- which carries only `3V3 / SWDIO / SWCLK / GND`, no NRST:
-`SWDIO<->DIO`, `SWCLK<->CLK`, `GND<->GND` (power over USB or `3V3` -- one supply, shared
-GND). A **fresh** chip needs no reset line -- SWD can halt it, so a plain:
-```sh
-st-flash --reset write build/bluepill-c8/user/apps/common/hello/hello.bin 0x08000000
-```
-works (`--reset` here is a software SYSRESETREQ over SWD). Only *re-flashing a
-board already running KickOS* needs `--connect-under-reset` (the idle thread
-sleeps in `WFI`, so SWD can't halt the live core) -- and that needs a physical
-NRST wire. The Blue Pill's reset isn't on the SWD header: it's the **`R` pin** on
-the long side header (or the reset button pad). LED = **PC13, active-low**.
-
-**Using a Nucleo as the programmer:** pull **both CN2 (ST-LINK) jumpers** on the
-Nucleo to detach its onboard target, then drive the Blue Pill from the Nucleo's
-**CN4** SWD header -- `CN4.2=SWCLK`, `CN4.3=GND`, `CN4.4=SWDIO` (and `CN4.5=NRST`
--> the Blue Pill's `R` pin only if you need connect-under-reset later). Power the
-Blue Pill from its own USB; restore the CN2 jumpers when done.
 
 ### `blackpill` (WeAct STM32F411) -- USB-DFU (no ST-Link)
 
@@ -162,7 +135,7 @@ dfu-util -a 0 -s 0x08000000:leave -D build/blackpill/user/apps/common/hello/hell
 `:leave` runs the app after flashing. Or flash via SWD with an external ST-Link
 (`st-flash write ... 0x08000000`) if you'd rather. LED = **PC13** (active-low).
 Console = USART2 on **PA2 (TX)/PA3 (RX)**, 115200 -- wire a 3.3 V USB-UART there
-(same pins as the Nucleos; no VCP on this board). It runs a **25 MHz** HSE
+(same pins as the `f411disco`; no VCP on this board). It runs a **25 MHz** HSE
 crystal -- the backend derives PLLM from it, so it reaches the same 84 MHz.
 
 ### `picopi` (RP2040) -- BOOTSEL + picotool

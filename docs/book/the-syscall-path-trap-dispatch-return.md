@@ -377,7 +377,7 @@ The epilogue does two things, and both are contracts.
 **It restores the caller's resting privilege, not a hard-coded unprivileged.** The
 saved context carries the caller's resting mode -- a dedicated per-thread field on ARM,
 the stashed user `PSW` on RX, the saved `mstatus.MPP` on RISC-V -- and the trampoline
-writes it back (invariant `syscall-restores-resting-priv`). Hard-coding unprivileged would
+writes it back (invariant `switch-preserves-thread-state`). Hard-coding unprivileged would
 silently demote any privileged thread that ever made a syscall -- a latent bug that
 would surface far from its cause, in exactly the threads whose posture matters most.
 
