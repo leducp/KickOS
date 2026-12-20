@@ -22,7 +22,8 @@ enum kos_errno
     KOS_EPERM = 1,       // privilege or authority denied, or not the owner
     KOS_ENOENT = 2,      // no such name: a program or a declared instance
     KOS_ESRCH = 3,       // reply target gone: a one-shot reply cap's caller is stale (aborted/reused)
-    KOS_EIO = 5,         // device transfer failed, e.g. I2C NACK or a peripheral error
+    KOS_EIO = 5,         // input/output error: a device or its controller failed the transfer
+    KOS_ENXIO = 6,       // no such device or address: nothing answers there
     KOS_EBADF = 9,       // handle names nothing valid: bad index, empty, stale gen, wrong type
     KOS_EAGAIN = 11,     // retry may succeed: a KOS_POLL wait that would block, a budget at its
                          // ceiling; I2C arbitration loss can follow a partial transfer
