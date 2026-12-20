@@ -28,6 +28,7 @@ PROTECTION_FIELDS = ("enforced", "window_rule", "smallest_window", "thread_windo
 ABI_FIELDS = ("table", "cap_reserved", "cap_chunk", "cap_width_max", "symbol_prefix", "slot_bits", "rights")
 # What the C ABI puts before a C name in the link: none, or rx-elf's one underscore.
 SYMBOL_PREFIX = re.compile(r"_*")
+CONSOLE_PATH = re.compile(r"/dev/[a-z][a-z0-9_]*")
 THREAD_FIELDS = ("priority", "min_stack", "user_stack", "idle_stack", "root_stack", "stack_align", "stack_stride")
 INIT_FIELDS = ("status_record_size", "private_record_size", "free_regions")
 THREAD_ENTRY_FIELDS = ("name", "priority", "stack", "caps", "badged")
@@ -375,7 +376,12 @@ def check_amp(f, node, manifest):
                      "partition's %d node(s)" % (len(items), nodes))
         elif items is not None:
             consoles = [f.string(item, "`target` amp console") for item in items]
-            if None not in consoles:
+            shapeless = [console for console in consoles
+                         if console is not None and console != "none" and CONSOLE_PATH.fullmatch(console) is None]
+            if shapeless:
+                f.refuse(values["consoles"], "manifest.amp", "`target` amp console `%s` is neither `none` nor a "
+                         "device as `/dev/<name>`" % shapeless[0])
+            elif None not in consoles:
                 manifest.amp_consoles = consoles
     if "reset_owner" in values:
         owner = f.integer(values["reset_owner"], "`target` amp reset_owner", 8)

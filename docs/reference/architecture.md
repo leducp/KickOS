@@ -415,7 +415,8 @@ KickOS/
                                     #   rp2xxx/rpusb, rx72m/rxsci, sim/{simcon,simuart},
                                     #   stm32f411/f4uartirq, virt_rv64/ns16550irq,
                                     #   xmc4800/{xmcssc,xmcuartirq}; ns16550/ is the 16550
-                                    #   engine a chip's driver lib builds.
+                                    #   engine a chip's driver lib builds, pl011uart/ the
+                                    #   PL011 driver rp2xxx/ and virt_arm64/ build.
                                     #   Unprivileged, linked by an app.
   user/
     include/                        # userspace API (kos.h, sys.h, app.h) + driver/ client headers
@@ -1397,10 +1398,11 @@ feeds the slave app.
   capability-index convention (`cap_index.h`, renumberable downward only), the init seam
   (`init.h`); and the home of the
   class/service driver layer plus the composed init, both **populated**.
-  `system/driver/<chip>/<name>/` carries the driver libs -- `esp32/lx6uart`, `esp32c6/c6uart`,
+  `system/driver/<chip>/<name>/` carries the driver libs (`esp32/lx6uart`, `esp32c6/c6uart`,
   `imxrt1062/rt1062usb`, `mk64f/{k64dspi,k64uartirq}`, `rp2xxx/rpusb`, `rx72m/rxsci`,
   `sim/{simcon,simuart}`, `stm32f411/f4uartirq`, `virt_rv64/ns16550irq` (over the shared 16550
-  engine in `system/driver/ns16550/`), `xmc4800/{xmcssc,xmcuartirq}` -- and `system/init/compose/`
+  engine in `system/driver/ns16550/`), `xmc4800/{xmcssc,xmcuartirq}`, and `pl011uart`, which
+  `rp2xxx/` and `virt_arm64/` each build from `system/driver/pl011uart/`), and `system/init/compose/`
   carries the init, which walks the composition table.
   `kickos_system` carries no archive, so it links separately (never in a RESCAN
   group) and is propagated to every app via `kickos_core`.

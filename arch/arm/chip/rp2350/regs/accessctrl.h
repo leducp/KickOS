@@ -20,8 +20,7 @@ namespace kickos::rp2350::reg::accessctrl
     constexpr uint32_t FIRST_BUS_REG = 0x14u;
     constexpr uint32_t LAST_BUS_REG = 0xE8u;
 
-    // No node is assigned these, nor the board's console UART: platform/rp2350/chip.yaml's
-    // `never_assigned`.
+    // No node is assigned these.
     constexpr uint32_t NEVER_ASSIGNED[] = {
         0x14u, // ROM
         0x18u, // XIP_MAIN
@@ -41,6 +40,23 @@ namespace kickos::rp2350::reg::accessctrl
         0xE4u, // XIP_QMI
         0xE8u, // XIP_AUX
     };
+
+    constexpr uint32_t UART0 = 0xA0u;
+    constexpr uint32_t UART1 = 0xA4u;
+
+    // The register of UART `uart`, 0 for none (a negative index) and for one the part lacks.
+    constexpr uint32_t uart_reg(int32_t uart)
+    {
+        if (uart == 0)
+        {
+            return UART0;
+        }
+        if (uart == 1)
+        {
+            return UART1;
+        }
+        return 0u;
+    }
 
     // A write without it in bits 31:16 bus-faults (10.6, p.823).
     constexpr uint32_t PASSWORD = 0xACCEu << 16;

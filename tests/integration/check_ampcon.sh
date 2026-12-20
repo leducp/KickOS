@@ -8,7 +8,8 @@
 #   check_ampcon.sh <unused.elf> partition <cmake> <build-dir> <artefact>
 #
 # `local` boots ampcon on one kernel. `partition` boots the qemu-arm64 amp3 partition: node 1's
-# ampcon writes through node 0's relay onto serial 0, and node 2's on its own UART, serial 1. On
+# ampcon writes through node 0's relay onto serial 0, and node 2's through its console driver on
+# serial 1, the UART its kernel hands over. On
 # each console, ampcon's four writers each see every line whole and in their order, every
 # non-blocking write goes whole or is answered EAGAIN, a write of two chunks arrives whole, and a
 # writer killed in its write leaves the console usable.
@@ -110,4 +111,7 @@ assert_no_panic "panic while the nodes wrote"
 OUT1="$(serial1_out)"
 judge "$OUT" "node 1 through node 0's relay"
 judge "$OUT1" "node 2 on its own UART"
-echo "PASS: node 1 through node 0's relay and node 2 on its own UART kept the one-kernel contract"
+printf '%s\n' "$OUT1" | grep -qF '[pl011uart] device up' \
+    || fail "node 2's UART carries no up line of its console driver, so its kernel wrote the lines"
+echo "PASS: node 1 through node 0's relay and node 2 through its console driver on its own UART
+  kept the one-kernel contract"

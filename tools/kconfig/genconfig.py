@@ -335,6 +335,7 @@ def amp_partition(kconf):
         if refusal is not None:
             return None, refusal
         facts.append(("KICKOS_AMP_CONSOLE_UART", uarts[self_node]))
+        facts.append(("KICKOS_AMP_CONSOLE_UART_LIST", ",".join(str(uart) for uart in uarts)))
         facts.extend([("KICKOS_AMP_SELF_CORE", int(cores[self_node])),
                       ("KICKOS_AMP_SLICE_LIST", ",".join(str(size) for size in sizes)),
                       ("KICKOS_AMP_IMAGE_OFFSET", sum(sizes[:self_node])),

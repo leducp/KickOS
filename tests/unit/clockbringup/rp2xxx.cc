@@ -3,7 +3,8 @@
 //
 // The RP2xxx clock bring-up, built once per part against its own family_map.h and regs/, with
 // each of its waits timing out in turn. clk_sys must be the PLL the dividers program or the
-// fallback the part stays on, and the console's divisors the ones for the clock clk_peri runs.
+// fallback the part stays on, the console's divisors the ones for the clock clk_peri runs, and
+// clk_peri_hz its own rate or 0.
 
 #include "arch/arm/chip/rp2xxx/clock_bringup.h"
 #include "regs/uart.h"
@@ -53,6 +54,7 @@ namespace
                   reg::clocks::CLK_SYS_AUXSRC_PLL | reg::clocks::CLK_SYS_SRC_AUX);
         EXPECT_EQ(rf::value(reg::clocks::CLK_PERI_CTRL), reg::clocks::CLK_PERI_ENABLE_CLK_SYS);
         EXPECT_TRUE(ct::console_clk_on_pll());
+        EXPECT_EQ(ct::clk_peri_hz(), clk_sys);
         EXPECT_EQ(reg::uart::IBRD_PLL, kickos::rp2xxx::pl011_ibrd(clk_sys, BAUD));
         EXPECT_EQ(reg::uart::FBRD_PLL, kickos::rp2xxx::pl011_fbrd(clk_sys, BAUD));
     }
@@ -67,6 +69,7 @@ namespace
         EXPECT_FALSE(rf::touched(reg::clocks::CLK_SYS_CTRL)) << "clk_sys was switched";
         EXPECT_EQ(rf::value(reg::clocks::CLK_PERI_CTRL), reg::clocks::CLK_PERI_ENABLE_XOSC);
         EXPECT_FALSE(ct::console_clk_on_pll());
+        EXPECT_EQ(ct::clk_peri_hz(), XOSC_HZ);
         EXPECT_EQ(reg::uart::IBRD_115200, kickos::rp2xxx::pl011_ibrd(XOSC_HZ, BAUD));
         EXPECT_EQ(reg::uart::FBRD_115200, kickos::rp2xxx::pl011_fbrd(XOSC_HZ, BAUD));
     }
@@ -93,6 +96,30 @@ namespace
             EXPECT_FALSE(rf::touched(reg::clocks::CLK_SYS_CTRL)) << c.what;
             EXPECT_EQ(rf::value(reg::clocks::CLK_PERI_CTRL), reg::clocks::CLK_PERI_ENABLE_CLK_SYS)
                 << c.what;
+            EXPECT_EQ(ct::clk_peri_hz(), 0u) << c.what << ": the ring oscillator's rate is not known";
         }
+    }
+
+    TEST(ClockBringupRp2xxx, clk_peri_has_no_rate_while_stopped_killed_or_on_another_source)
+    {
+        power_on();
+        EXPECT_EQ(ct::clk_peri_hz(), 0u) << "ENABLE resets clear";
+        (void)ct::bring_up();
+        ASSERT_EQ(ct::clk_peri_hz(), reg::clocks::CLK_SYS_HZ);
+        constexpr uint32_t ENABLE = 1u << 11;
+        constexpr uint32_t KILL = 1u << 10;
+        constexpr uint32_t AUXSRC_PLL_USB = 0x2u << 5;
+        constexpr uint32_t AUXSRC_ROSC = 0x3u << 5;
+        rf::seed(reg::clocks::CLK_PERI_CTRL, reg::clocks::CLK_PERI_ENABLE_CLK_SYS | KILL);
+        EXPECT_EQ(ct::clk_peri_hz(), 0u) << "killed";
+        rf::seed(reg::clocks::CLK_PERI_CTRL, reg::clocks::CLK_PERI_ENABLE_CLK_SYS & ~ENABLE);
+        EXPECT_EQ(ct::clk_peri_hz(), 0u) << "stopped";
+        rf::seed(reg::clocks::CLK_PERI_CTRL, ENABLE | AUXSRC_ROSC);
+        EXPECT_EQ(ct::clk_peri_hz(), 0u) << "the ring oscillator";
+        rf::seed(reg::clocks::CLK_PERI_CTRL, ENABLE | AUXSRC_PLL_USB);
+        EXPECT_EQ(ct::clk_peri_hz(), 0u) << "PLL_USB, which this boot does not bring up for it";
+        // The RP2350's read-only ENABLED bit must not matter (Table 562).
+        rf::seed(reg::clocks::CLK_PERI_CTRL, reg::clocks::CLK_PERI_ENABLE_XOSC | (1u << 28));
+        EXPECT_EQ(ct::clk_peri_hz(), XOSC_HZ);
     }
 }

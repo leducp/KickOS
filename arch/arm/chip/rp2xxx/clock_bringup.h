@@ -4,6 +4,8 @@
 // The crystal, clk_ref and clk_sys on PLL_SYS, falling back to the ROSC without the crystal and to
 // the crystal without the PLL, for both parts. The part's family_map.h and regs/ come from the
 // chip's include path; the system timer's tick starts off clk_ref.
+//
+// Datasheets RP-008371-DS-1 (RP2040) and RP-008373-DS-2 (RP2350); section "a / b" is RP2040 first.
 
 #ifndef KICKOS_ARCH_ARM_CHIP_RP2XXX_CLOCK_BRINGUP_H
 #define KICKOS_ARCH_ARM_CHIP_RP2XXX_CLOCK_BRINGUP_H
@@ -106,6 +108,22 @@ namespace kickos::rp2xxx::clocktree
             (r32(reg::clocks::CLK_SYS_CTRL) & reg::clocks::CLK_SYS_AUXSRC_MASK) ==
             reg::clocks::CLK_SYS_AUXSRC_PLL;
         return on_aux and aux_is_pll;
+    }
+
+    // clk_peri in Hz, the UARTCLK of both UARTs (4.2 / 12.1). 0 if stopped or on the ROSC, whose
+    // rate varies with process, voltage and temperature (2.17.1 / 8.3.1).
+    static inline uint32_t clk_peri_hz()
+    {
+        uint32_t const source = r32(reg::clocks::CLK_PERI_CTRL) & reg::clocks::CLK_PERI_SOURCE_MASK;
+        if (source == reg::clocks::CLK_PERI_ENABLE_XOSC)
+        {
+            return reg::xosc::FREQ_HZ;
+        }
+        if (source == reg::clocks::CLK_PERI_ENABLE_CLK_SYS and console_clk_on_pll())
+        {
+            return reg::clocks::CLK_SYS_HZ;
+        }
+        return 0u;
     }
 }
 

@@ -66,6 +66,7 @@ namespace kickos::rp2040::mmap
     constexpr uintptr_t PLL_SYS_BASE = 0x40028000u;
     constexpr uintptr_t PLL_USB_BASE = 0x4002C000u;
     constexpr uintptr_t UART0_BASE = 0x40034000u;
+    constexpr uintptr_t UART1_BASE = 0x40038000u;
     constexpr uintptr_t WATCHDOG_BASE = 0x40058000u;
 }
 
@@ -77,6 +78,7 @@ namespace kickos::rp2350::mmap
     constexpr uintptr_t XOSC_BASE = 0x40048000u;
     constexpr uintptr_t PLL_SYS_BASE = 0x40050000u;
     constexpr uintptr_t PLL_USB_BASE = 0x40058000u;
+    constexpr uintptr_t UART0_BASE = 0x40070000u;
     constexpr uintptr_t UART1_BASE = 0x40078000u;
     constexpr uintptr_t TICKS_BASE = 0x40108000u;
 }

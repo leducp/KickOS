@@ -124,7 +124,9 @@ extern "C"
     // the frame into a live shifter corrupts that byte on the wire, and on several parts the
     // write is discarded instead, leaving a channel whose real rate nothing knows. The wait
     // precedes every channel-register write, so this refusal leaves the channel exactly as
-    // open found it and a caller may retry.
+    // open found it and a caller may retry. The exception is a transmitter that can never
+    // go idle as found (stopped over queued bytes, held by flow control or a break): a backend
+    // may undo that state before it waits, and a refusal then leaves the channel changed.
     //
     // -KOS_EINVAL is a cfg kos_uart_cfg_check rejects, and every backend runs that check
     // first. -KOS_ENOTSUP is the frame format this controller has no encoding for, a rate

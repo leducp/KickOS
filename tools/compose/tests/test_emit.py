@@ -20,8 +20,8 @@ from kickos_compose.__main__ import REFUSED
 from test_arms import (
     ARM64_AMP, ARM64_PAIR, C6_AMP, C6_MANIFEST, C6_PAIR, CONSOLE_DRIVER, FAR_STDOUT, IMX_MANIFEST, IMX_SYSTEM, LOCAL,
     MANIFESTS, ON_REQUEST, ON_REQUEST_SERVING, PLAIN_DRIVER, PLATFORM, REGION_POOLS, RIGHTS_HEADER, RIGHT_BITS, RP_AMP,
-    RP_PAIR, SINK_REQUEST, SLOT_BITS, SYSTEMS, TREE, VIRTIO, XMC_PROTECTION, amp_of, defaulted, manifest_of, mutate, read,
-    write,
+    RP_CONSOLES, RP_OWN_CONSOLE, RP_PAIR, SINK_REQUEST, SLOT_BITS, SYSTEMS, TREE, VIRTIO, XMC_PROTECTION, amp_of,
+    defaulted, manifest_of, mutate, read, write,
 )
 
 sys.path.insert(0, os.path.join(TREE, "tools", "manifest"))
@@ -723,6 +723,20 @@ class Partitioned(unittest.TestCase):
     def test_the_rp2350_rows_name_each_granted_register(self):
         hp = ("    uses: [/amp/3]\n", "    uses: [/amp/3]\n    devices: [/dev/uart0]\n")
         self.assertEqual(self.rows(RP_PAIR, RP_AMP, {0: [hp]}), [(0, 0, 0x40070000, 0x4000, "rw", 0xA0)])
+
+    def test_the_rp2350_rows_give_a_kernel_console_to_its_node(self):
+        console = (0, 0, 0x40078000, 0x4000, "rw", 0xA4)
+        self.assertEqual(self.rows(RP_PAIR, RP_CONSOLES, FAR_STDOUT), [console])
+        # Its driver holding it adds no second row.
+        own = {0: RP_OWN_CONSOLE + FAR_STDOUT[0], 1: FAR_STDOUT[1]}
+        self.assertEqual(self.rows(RP_PAIR, RP_CONSOLES, own), [console])
+        far = RP_CONSOLES.replace("[/dev/uart1, none]", "[none, /dev/uart1]")
+        self.assertEqual(self.rows(RP_PAIR, far, {0: [("stdout: kernel", "stdout: /amp/3")]}),
+                         [(0, 1, 0x40078000, 0x4000, "rw", 0xA4)])
+        write(self.manifest, RP_CONSOLES)
+        report, text = emit.emit_gate(self.manifest)
+        self.assertEqual(report.refusals, [])
+        self.assertIn(".reg = 0xA4u, .node = 0,", text)
 
     def test_only_node_0_and_a_chip_with_a_gate_emit_one(self):
         write(self.manifest, MANIFESTS["qemu-arm64.yaml"])

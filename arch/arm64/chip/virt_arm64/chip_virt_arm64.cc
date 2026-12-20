@@ -29,6 +29,7 @@
 #else
 #include "gicv2.h"
 #endif
+#include "regs/pl011.h"
 #include "smp_bringup.h"
 
 #include <stdint.h>
@@ -94,16 +95,63 @@ namespace
                       or UART_BASE == kickos::virt_arm64::mmap::UART1_BASE,
                   "the board's console is not a UART of this machine");
 #endif
-    constexpr uintptr_t UART_DR = UART_BASE + 0x00;
-    constexpr uintptr_t UART_FR = UART_BASE + 0x18;
-    constexpr uint32_t UART_FR_TXFF = 1u << 5;
-    constexpr uint32_t UART_FR_BUSY = 1u << 3;
+    namespace pl011 = kickos::pl011;
+    constexpr uintptr_t UART_DR = UART_BASE + pl011::DR;
+    constexpr uintptr_t UART_FR = UART_BASE + pl011::FR;
+    constexpr uint32_t UART_FR_TXFF = pl011::FR_TXFF;
+    constexpr uint32_t UART_FR_BUSY = pl011::FR_BUSY;
+
+    constexpr uintptr_t CONSOLE_WIN_BASE = UART_BASE;
+    constexpr size_t CONSOLE_WIN_SIZE = KICKOS_BOARD_CONSOLE_SIZE;
+
+    constexpr uintptr_t UART_IBRD = UART_BASE + pl011::IBRD;
+    constexpr uintptr_t UART_FBRD = UART_BASE + pl011::FBRD;
+    constexpr uintptr_t UART_LCR_H = UART_BASE + pl011::LCR_H;
+    constexpr uintptr_t UART_CR = UART_BASE + pl011::CR;
+    constexpr uintptr_t UART_IFLS = UART_BASE + pl011::IFLS;
+    constexpr uintptr_t UART_IMSC = UART_BASE + pl011::IMSC;
+    constexpr uintptr_t UART_ICR = UART_BASE + pl011::ICR;
+    constexpr uintptr_t UART_DMACR = UART_BASE + pl011::DMACR;
+    static_assert(UART_DMACR + 4u <= CONSOLE_WIN_BASE + CONSOLE_WIN_SIZE,
+                  "arch_console_reclaim writes outside the window it reports");
+
+    // IBRD * 64 + FBRD for 115200, rounded to nearest.
+    constexpr uint32_t UART_DIV64 = (pl011::CLOCK_HZ * 4u + 115200u / 2u) / 115200u;
 
     // A bound, not a timing: the flush and the writer sit on the panic and shutdown paths,
     // where a wedged UART must cost a dropped tail rather than a hang.
     constexpr uint32_t UART_POLL_BOUND = 100000;
 
 #if VIRT_ARM64_CONSOLE
+    // A register by its physical address, for the boot span, which runs with the MMU off.
+    [[gnu::always_inline]] inline volatile uint32_t* phys(uintptr_t a)
+    {
+        return reinterpret_cast<volatile uint32_t*>(a);
+    }
+
+    // UARTEN resets clear. QEMU's PL011 emits on the DR write whatever CR holds, so omitting
+    // this shows only in its guest-error log. Straight-line absolute stores, as
+    // arch_console_reclaim must be.
+    template <volatile uint32_t* (*R)(uintptr_t)>
+    [[gnu::always_inline]] inline void console_up()
+    {
+        *R(UART_IMSC) = 0;
+        *R(UART_CR) = 0;
+
+        // The divisor latches on the LCR_H write, which also clears BRK (UARTTXD held low).
+        *R(UART_IBRD) = UART_DIV64 >> 6;
+        *R(UART_FBRD) = UART_DIV64 & pl011::FBRD_MASK;
+        *R(UART_LCR_H) = pl011::LCR_H_WLEN_8; // 8N1, FIFOs off
+
+        *R(UART_DMACR) = 0;
+        *R(UART_IFLS) = pl011::IFLS_RESET;
+        *R(UART_ICR) = pl011::INT_ALL;
+
+        // Last, and absolute: a driver may leave CTSEN (stalls on an undriven CTS) or LBE (loops
+        // TX to RX) set, and UARTEN, TXE and RXE clear.
+        *R(UART_CR) = pl011::CR_RUN;
+    }
+
     int pl011_tx_slot_free(void) { return (*r32p(UART_FR) & UART_FR_TXFF) == 0; }
     void pl011_tx_push(uint8_t b) { *r32p(UART_DR) = static_cast<uint32_t>(b); }
     void pl011_tx_irq_enable(void) {}
@@ -117,8 +165,9 @@ namespace
     KICKOS_BOOT_TEXT void boot_console_write(char const* buf, size_t n)
     {
 #if VIRT_ARM64_CONSOLE
-        volatile uint32_t* fr = reinterpret_cast<volatile uint32_t*>(UART_FR);
-        volatile uint32_t* dr = reinterpret_cast<volatile uint32_t*>(UART_DR);
+        console_up<phys>();
+        volatile uint32_t* fr = phys(UART_FR);
+        volatile uint32_t* dr = phys(UART_DR);
         for (size_t i = 0; i < n; i++)
         {
             uint32_t spin = 0;
@@ -376,6 +425,10 @@ void arch_amp_release_peers(void)
 
 void arch_init(void)
 {
+#if VIRT_ARM64_CONSOLE
+    console_up<r32p>();
+#endif
+
     uint64_t const freq = kickos_armv8a_timebase_init();
     if (freq == 0)
     {
@@ -409,7 +462,6 @@ void arch_init(void)
     // PSTATE.I stays SET: interrupts first reach the core through the initial thread's SPSR.
 }
 
-// The PL011 comes out of QEMU's reset enabled: the polled path needs no bring-up.
 bool arch_console_write_sync(char const* buf, size_t n)
 {
 #if VIRT_ARM64_CONSOLE
@@ -428,6 +480,25 @@ console_tx_backend const* arch_console_tx_backend(int* irq_line)
     return &pl011_console_backend;
 #else
     return nullptr;
+#endif
+}
+
+void arch_console_reclaim_window(uintptr_t* base, size_t* size)
+{
+#if VIRT_ARM64_CONSOLE
+    *base = CONSOLE_WIN_BASE;
+    *size = CONSOLE_WIN_SIZE;
+#else
+    *base = 0;
+    *size = 0;
+#endif
+}
+
+// MUST be idempotent and re-entrant: straight-line ABSOLUTE stores, no read-modify-write.
+void arch_console_reclaim(void)
+{
+#if VIRT_ARM64_CONSOLE
+    console_up<r32p>();
 #endif
 }
 

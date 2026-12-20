@@ -156,6 +156,16 @@ kickos_add_unit_test(NAME drv_uart_sci
            "${PROJECT_BINARY_DIR}/generated/include")
 target_include_directories(drv_uart_sci BEFORE PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/seam")
 
+# The PL011 backend over a model of the part. seam/ is searched first: its MMIO accessors call
+# the model. HOST-ONLY: uart_pl011.cc defines the public kos_uart_* names.
+kickos_add_unit_test(NAME drv_uart_pl011
+  SOURCES uart_pl011.cc
+          "${PROJECT_SOURCE_DIR}/system/driver/pl011uart/uart_pl011.cc"
+  INCLUDES "${CMAKE_CURRENT_SOURCE_DIR}/pl011"
+           "${PROJECT_SOURCE_DIR}/user/include" "${PROJECT_SOURCE_DIR}/system/include"
+           "${PROJECT_BINARY_DIR}/generated/include")
+target_include_directories(drv_uart_pl011 BEFORE PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/seam")
+
 # The driver witness's serve loop over its own two fakes: a reply to a caller whose timed call
 # expired is not the driver's failure. HOST-ONLY: serve_reply.cc defines public kos_* names.
 kickos_add_unit_test(NAME drv_witness_serve

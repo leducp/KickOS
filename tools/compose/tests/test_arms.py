@@ -8,6 +8,7 @@ import os
 import shutil
 import sys
 import tempfile
+import types
 import unittest
 from unittest import mock
 
@@ -1381,6 +1382,9 @@ MANIFEST_ARMS = [
      False),
     ("manifest.amp", [("    node: 0\n", "    node: 2\n")], False),
     ("manifest.amp", [("    node: 0\n", "    node: 0\n    consoles: [/dev/uart0]\n")], False),
+    ("manifest.amp", [("    node: 0\n", "    node: 0\n    consoles: [uart0, none]\n")], False),
+    ("manifest.amp", [("    node: 0\n", "    node: 0\n    consoles: [/dev, none]\n")], False),
+    ("manifest.amp", [("    node: 0\n", "    node: 0\n    consoles: [/dev/uart0/0, none]\n")], False),
     ("manifest.amp", [("    node: 0\n", "    node: 0\n    reset_owner: 2\n")], False),
     ("manifest.amp", [("[[0, 2], [1, 3]]", "[[0, 2], [2, 3]]")], False),
     ("manifest.amp", [("    share_cache: uncached\n", "    share_cache: uncached\n    slices: [[0x20000000, 0x40000]]\n")],
@@ -2532,6 +2536,12 @@ SCENARIOS = [
                        {0: [("    uses: [/amp/3]\n", "    uses: [/amp/3]\n    serves: /amp/2\n    devices: [/dev/uart1]\n")],
                         1: FAR_STDOUT[1]}, [], ARM64_NONE1)),
     (None, partitioned("arm64", ARM64_PAIR, {0: OWN_CONSOLE}, [], ARM64_CONSOLES)),
+    # Node 1's console driver on the UART the partition gives its kernel.
+    (None, partitioned("arm64", ARM64_PAIR, {1: [(old, new.replace("uart0", "uart1")) for old, new in OWN_CONSOLE]}, [],
+                       ARM64_CONSOLES)),
+    (None, partitioned("arm64", ARM64_PAIR,
+                       {1: [(old, new.replace("[/dev/uart0]", "[/dev/console]").replace("/dev/uart0/", "/dev/console/"))
+                            for old, new in OWN_CONSOLE]}, [], ARM64_CONSOLES)),
     # `/dev/console` on a node whose console is `none` is no device.
     ("name.device-unknown", partitioned("arm64", ARM64_PAIR,
                                         {0: FAR_STDOUT[0],
@@ -2665,6 +2675,15 @@ SCENARIOS = [
     (None, partitioned("c6", C6_PAIR, {}, [], C6_AMP)),
     # A node's own console UART, to its own console driver: the gate assigns it that node.
     (None, partitioned("rp", RP_PAIR, {0: RP_OWN_CONSOLE + FAR_STDOUT[0], 1: FAR_STDOUT[1]}, [], RP_CONSOLES)),
+    # A node the partition did not give that UART is refused it.
+    ("ownership.console", partitioned("rp", RP_PAIR,
+                                      {0: RP_OWN_CONSOLE + FAR_STDOUT[0],
+                                       1: FAR_STDOUT[1] + [("    serves: /amp/3\n",
+                                                            "    serves: /amp/3\n    devices: [/dev/uart1]\n")]},
+                                      [(1, "    devices: ", "ownership.console")], RP_CONSOLES)),
+    ("ownership.console", partitioned("rp", RP_PAIR,
+                                      {1: [("    serves: /amp/3\n", "    serves: /amp/3\n    devices: [/dev/uart1]\n")]},
+                                      [(1, "    devices: ", "ownership.console")], RP_CONSOLES)),
     ("partition.gate-budget", partitioned("c6", C6_PAIR, {1: [("    serves: /amp/3\n",
                                                                 "    serves: /amp/3\n    devices: [/dev/lp_uart]\n")]},
                                           [(1, "    devices: ", "partition.gate-budget")], C6_AMP)),
@@ -2921,6 +2940,34 @@ class NeverAssigned(unittest.TestCase):
         listed = listed[:listed.index("};")]
         constants = [int(word[:-1], 16) for word in listed.replace(",", " ").split() if word.startswith("0x")]
         self.assertEqual(sorted(constants), sorted(chip.partition_gate.never_assigned))
+
+
+class KernelConsoleRegister(unittest.TestCase):
+    """derive_gate alone: admission refuses a console held by another node before the gate is derived."""
+
+    def derive(self, consoles, grants):
+        uart = types.SimpleNamespace(gate_register=0xA4, window=(0x40078000, 0x4000))
+        chip = types.SimpleNamespace(partition_gate=types.SimpleNamespace(kind="accessctrl", device="accessctrl"),
+                                     devices={"uart1": uart})
+        task = types.SimpleNamespace(label=lambda: "task `serve`")
+        held = [(node, types.SimpleNamespace(device=uart, path=path, task=task, base=0x40078000, size=0x4000))
+                for node, path in grants]
+        refused = []
+        rows = partition.derive_gate(chip, types.SimpleNamespace(amp_consoles=consoles), held, 2,
+                                     lambda node, grant, message: refused.append((node, message)))
+        return [(row.node, row.register) for row in rows], refused
+
+    def test_a_kernel_console_has_its_row_whether_or_not_a_task_holds_it(self):
+        self.assertEqual(self.derive(["/dev/uart1", "none"], []), ([(0, 0xA4)], []))
+        self.assertEqual(self.derive(["/dev/uart1", "none"], [(0, "/dev/uart1")]), ([(0, 0xA4)], []))
+        self.assertEqual(self.derive(["none", "none"], [(1, "/dev/uart1")]), ([(1, 0xA4)], []))
+
+    def test_a_grant_behind_another_nodes_kernel_console_register_is_refused(self):
+        rows, refused = self.derive(["/dev/uart1", "none"], [(1, "/dev/uart1")])
+        self.assertEqual(rows, [(0, 0xA4)])
+        self.assertEqual(refused, [(1, "task `serve` holds `/dev/uart1` on node 1, and register 0xA4 of partition gate "
+                                       "`accessctrl` already assigns its kernel's console to node 0, so one register "
+                                       "would be both nodes'")])
 
 
 class Rounding(unittest.TestCase):
