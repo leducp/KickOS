@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: CECILL-C
+# Copyright (c) 2026 Philippe Leduc
+#
+# The board's default composition with packaged driver `ns16550irq` serving the console.
+
+version: 1
+board: qemu-riscv64
+stdout: /svc/console
+ends: main
+heap: 16384
+
+tasks:
+  - name: ns16550irq
+    driver: ns16550irq
+    devices: [/dev/console]
+    lines: { irq: /dev/console/irq }
+    core: 0
+    serves: /svc/console
+    priority: 12
+
+  - name: main
+    program: main
+    stack: 8192
+    priority: 2
+    ceiling: 2
+    authority: [memory, system, tasks]

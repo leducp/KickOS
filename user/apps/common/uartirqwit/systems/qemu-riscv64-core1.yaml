@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: CECILL-C
+# Copyright (c) 2026 Philippe Leduc
+#
+# As qemu-riscv64.yaml with the driver on core 1: its line is enabled and taken in that hart's
+# PLIC context.
+
+version: 1
+board: qemu-riscv64
+stdout: /svc/console
+ends: main
+heap: 16384
+
+tasks:
+  - name: ns16550irq
+    driver: ns16550irq
+    devices: [/dev/console]
+    lines: { irq: /dev/console/irq }
+    core: 1
+    serves: /svc/console
+    priority: 12
+
+  - name: main
+    program: main
+    stack: 8192
+    priority: 2
+    ceiling: 2
+    uses: [{ path: /svc/console, rights: [write, read] }]
+    authority: [memory, system, tasks]

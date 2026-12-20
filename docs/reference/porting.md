@@ -1453,8 +1453,10 @@ masked until the first wait arms it, and the release masks it BEFORE it drops th
 mask reaches the core the old route names.
 
 **After a route, every raise of that line is taken on that core, an `arch_irq_inject` from any
-core included.** Where the raise is software, as on rv64imac and for the LX6's injected lines, an
-injection on another core is posted to the routed core and raised there through the doorbell.
+core included.** Where the raise is software, as for rv64imac's and the LX6's injected lines, an
+injection on another core is posted to the routed core and raised there through the doorbell. An
+rv64imac device line is a PLIC source, enabled in the routed hart's context alone and so claimed
+there.
 `KICKOS_IRQ_ROUTE_NONE` returns the line to its UNROUTED state, the one it had before any claim,
 so a later claim routes afresh and the kernel's own attach, which never routes, finds the line
 where the backend's default puts it: GICv2 core 0, GICv3 the core that unmasks it, the LX6 the
@@ -3101,13 +3103,17 @@ save-frame, deferred switch.
   the RISC-V analog of the host sim's `raise(SIGUSR1)`. The **PLIC has no
   software-generated interrupt** (unlike the Cortex-A GIC's SGIs; QEMU faithfully
   rejects a software pending-write), so a real device IRQ cannot be faked through
-  it. Masking is a software bitmask (the sim's `irq_masked` twin); a raise on a
-  masked line latches one-deep (redelivered at the next unmask). The bench's
+  it. Masking is a software bitmask (the sim's `irq_masked` twin), and on rv64imac a
+  device line is also gated at the chip's controller through `arch_rv_hw_mask` and
+  `arch_rv_hw_unmask`, on QEMU `virt` the PLIC enable bit of the calling hart's context;
+  a raise on a masked line latches one-deep (redelivered at the next unmask). The bench's
   IRQ-entry-latency sample and the IRQ self-tests (`irq_thread_ctx` /
   `irq_as_event` / `irq_mask_coalesce`) run on `virt` this way.
   SSIP needs S-mode (present on the QEMU virt CPU); the C6 is M/U-only, so its
-  inject routes to an interrupt-matrix "from-CPU" line at HW bring-up. A real
-  device-interrupt *receive* path (a PLIC over `meip`) is a driver-era concern.
+  inject routes to an interrupt-matrix "from-CPU" line at HW bring-up. On rv64imac a
+  device interrupt is received through the PLIC as the supervisor external interrupt
+  (`sie.SEIE`, `scause` 9), which a chip enables by answering nonzero from
+  `arch_rv_hw_init`.
 
 ### The QEMU verification target (`board`: `qemu-riscv`, chip `virt`)
 

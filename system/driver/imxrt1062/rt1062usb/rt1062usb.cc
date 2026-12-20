@@ -227,7 +227,7 @@ namespace
             uint32_t const bit = ep_bit(qi);
             if (not own_overlay(bit))
             {
-                return; // flush() counted it; the host retries a transfer this one drops
+                return; // flush() noted it; the host retries a transfer this one drops
             }
             reg::Dtd& t = blk->td[qi];
             t.next = reg::DTD_TERMINATE;
@@ -321,7 +321,6 @@ namespace
             // RM 42.5.6.6.5: the controller refuses a flush while a packet is in progress.
             // Two rounds did not clear it, so the caller must not touch the overlay.
             note_stall(STALL_UNSAFE);
-            kos_counter_increment(&stats_block()->stats.rx_overrun, 1u);
             return false;
         }
 
@@ -456,11 +455,6 @@ namespace
             {
                 // The wire ABI has no USB error counter, so it lands under framing.
                 kos_counter_increment(&stats_block()->stats.rx_framing, 1u);
-            }
-            if ((act & reg::USBSTS_SEI) != 0u)
-            {
-                // A bus-master read of the descriptor block got an error response.
-                kos_counter_increment(&stats_block()->stats.rx_overrun, 1u);
             }
 
             // SLI on entering suspend, PCI on reaching FS or HS again, a resume included

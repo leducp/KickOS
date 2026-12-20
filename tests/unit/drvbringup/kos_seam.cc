@@ -141,6 +141,23 @@ extern "C"
         return static_cast<int32_t>(len);
     }
 
+    int kos_window_get(uint32_t index, struct kos_window* out)
+    {
+        if (index != g_seam.window_place)
+        {
+            return -KOS_EINVAL;
+        }
+        if (g_seam.window_get_rc != 0)
+        {
+            return g_seam.window_get_rc;
+        }
+        *out = {};
+        out->base = g_seam.window_base;
+        out->size = g_seam.window_size;
+        out->kind = g_seam.window_kind;
+        return 0;
+    }
+
     void kos_sleep_for(kos_duration_t d)
     {
         if (d.ns > 0)

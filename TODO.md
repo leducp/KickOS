@@ -590,7 +590,7 @@ cause is in its milestone's record: `git log -S'THE EXIT RECORD' -- TODO.md`.
             line and arms `C3.ORIE` since M10.6.12, held by host tests only. No app reads RX on
             frdmk64f (`uartloop` is sim-only), so the witness needs a reader app that reads through
             `KOS_UART_READ` slower than the host sends, and a host sender in the bench tools. The
-            capture shows a host flood at 115200 raising `rx_overrun` in `KOS_UART_STATS`; a known
+            capture shows a host flood at 115200 raising `rx_dropped` in `KOS_UART_STATS`; a known
             line sent after the flood received with no TX between the flood and the read, which is
             the recovery without a doorbell; and the console printing on with `irq_spurious` flat.
 
@@ -867,6 +867,42 @@ silent skip, which is worse than the churn it removes. Two gates read the file
 evidence.
 
 Deliberately left for its own milestone.
+
+## The rv64 PLIC receive path and the 16550 driver
+
+- [ ] **OWED, SILICON: WHAT QEMU CANNOT SHOW OF THE PLIC AND THE 16550.**
+      - A completion sent for a source its context has disabled is ignored (PLIC 1.0.0, chapter
+        9), and one sent before the driver has quieted a level source forwards it once more. The
+        claim's completion is therefore owed until the driver's rearm: a level line's rearm
+        completes it in `arch_irq_clear_pending`, the source still masked and enabled for the
+        write alone, the approach of Linux's `drivers/irqchip/irq-sifive-plic.c` (ruled D3); an
+        edge line's completes it in `arch_irq_unmask`, the source enabled first.
+        `tests/unit/rv64plic` drives the chip's own line functions (`plic.h`) on a model; QEMU
+        completes whatever the enable bit says and latches nothing, so no run on it goes red on
+        either.
+      - `plic::init` sends each kernel line a completion, for a claim left open by whatever ran
+        before; QEMU's machine reset closes every claim, so no run on it shows one.
+      - The barrier ahead of a line's enable orders a driver's device write before the line
+        opens: `fence o,o` (`plic::gate`, `plic::complete`, the ESP32-C6's `arch_rv_hw_unmask`),
+        `dsb` (GICv2, GICv3), `extw` (LX6). An emulator executes in program order, so no run on
+        one goes red without them.
+      - On the 16550: a byte tagged PE, FE or BI dropped and counted, an overrun counted in
+        `rx_dropped`, the flush asleep on TEMT for a FIFO still shifting, the divisor read
+        through DLAB under a live transmitter, and a boot that programmed no divisor.
+- [ ] **OWED, SILICON: A CONSOLE CAPTURE PER REGION BOARD AFTER THE UART CLASS CHANGES.**
+      `window_base` asks for the instance's window by its place and traps where an enforced
+      board holds none; every engine's open leaves the base 0 on a refusal and its close zeroes
+      it; a hardware overrun counts in `rx_dropped`, `rx_overrun` being gone from the wire; the
+      RX72M SCI delivers the byte RDR kept at an overrun; the STM32F411 USART counts and drops
+      a parity error its transmit path meets, and clears PE only once RXNE is set.
+      Compiled for every board, run on qemu-riscv64 and in the host tests alone. Owed: rx72m,
+      f411disco, blackpill, frdmk64f, esp32-wroom, esp32c6-wroom, xmc4800-relax, and picopi,
+      pizero2350 and teensy41 for the counter fold in their USB consoles.
+- [ ] **THE PLIC CONTEXT IS DERIVED FROM THE CORE INDEX, WHICH HOLDS UNDER `-bios none` ALONE.**
+      `plic_context` in `chip_virt_rv64.cc` answers `2 x index + 1`: the index is mhartid only
+      while this port boots every hart itself, and the numbering is QEMU `virt`'s. The rv64
+      S-mode design takes it, as a hart to S-context table in the chip file; the PLIC's source
+      count, a constant beside that function today, joins it there.
 
 ## M7.7 -- AMP
 

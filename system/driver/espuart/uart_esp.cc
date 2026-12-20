@@ -61,14 +61,13 @@ extern "C"
 
 uint32_t kos_uart_read(struct kos_uart* u, unsigned char* dst, uint32_t n)
 {
-    // UART_FIFO_REG carries the data byte only, with no per-byte error tag: an error flag is
-    // counted, and the erroneous byte itself stays in the stream. These three latches are
-    // ungated, so the clear takes immediately.
+    // UART_FIFO_REG carries no per-byte error tag: an error is counted and its byte is delivered.
+    // These three latches are ungated, so the clear takes immediately.
     uint32_t const st = r32(u->base + ru::OFF_INT_ST);
     uint32_t err_clr = 0;
     if ((st & ru::RXFIFO_OVF_INT) != 0u)
     {
-        kos_counter_increment(&u->stats->rx_overrun, 1u);
+        kos_counter_increment(&u->stats->rx_dropped, 1u);
         err_clr |= ru::RXFIFO_OVF_INT;
     }
     if ((st & ru::FRM_ERR_INT) != 0u)
@@ -148,10 +147,15 @@ int32_t kos_uart_drained(struct kos_uart* u)
 
 int32_t kos_uart_close(struct kos_uart* u)
 {
+    if (u->base == 0u)
+    {
+        return 0;
+    }
     // Framing and enable belong to the ROM on the LX6 and to PCR on the C6, and a CONF0
     // rewrite truncates a frame still shifting.
     r32(u->base + ru::OFF_INT_ENA) = 0;
     r32(u->base + ru::OFF_INT_CLR) = 0xFFFFFFFFu;
+    u->base = 0u;
     return 0;
 }
 

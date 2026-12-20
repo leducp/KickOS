@@ -106,11 +106,11 @@
  * hart, so the probe further down MEASURES what it raises and holds a second readback against
  * that.
  *
- * mideleg: the two sources sie enables; bit 9 is asked for and not required.
+ * mideleg: the three sources sie enables.
  */
 #define MEDELEG_REQUIRED \
     ((1 << 2) + (1 << 3) + (1 << 8) + (1 << 12) + (1 << 13) + (1 << 15))
-#define MIDELEG_REQUIRED ((1 << 1) + (1 << 5))
+#define MIDELEG_REQUIRED ((1 << 1) + (1 << 5) + (1 << 9))
 
 /* Reads back exactly: a write that does not take leaves the PREVIOUS vector live. Clobbers t0
  * and t1.
@@ -818,7 +818,7 @@ _start:
 .Lbare_refused:
     .asciz  "\r\nKickOS: satp did not read back Bare: the grant probe's supervisor access would translate through a root nothing here wrote, and a page fault would be reported as the PMP entry denying it"
 .Lmideleg_short:
-    .asciz  "\r\nKickOS: mideleg dropped an interrupt this port depends on: bits 1 and 5 must reach S-mode or sip and sie hold both read-only zero, so the injected-IRQ doorbell never rings and the timer never fires"
+    .asciz  "\r\nKickOS: mideleg dropped an interrupt this port depends on: bits 1, 5 and 9 must reach S-mode or sip and sie hold them read-only zero, so the injected-IRQ doorbell never rings, the timer never fires and no device interrupt is delivered"
 .Lmtvec_refused:
     .asciz  "\r\nKickOS: an mtvec write did not stick: mtvec is WARL and may hold a read-only value, and the vector still live is one written for a different trap"
 .Lstce_refused:

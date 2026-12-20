@@ -97,6 +97,8 @@ struct Ctx
 {
     struct Shared sh;
     struct kos_uart_config ucfg;
+    uint32_t window_size;  // the instance's register window, 0 for none
+    uint32_t window_place; // its place in the IRQ thread's spawn list
 };
 
 static_assert(sizeof(Ctx) <= KOS_UART_BLOCK_SIZE,
@@ -174,10 +176,11 @@ bool flush_answer(Uart& dev, Shared* sh)
     return true;
 }
 
-// What the receive side has taken off the device: bytes, and error latches it cleared.
-inline uint32_t rx_seen(struct kos_uart_stats const* st)
+// A word that moves whenever the receive side took anything off the device, an error latch it
+// cleared included. NOT A COUNT: a byte the ring refused is in rx_bytes and in rx_dropped.
+inline uint32_t rx_progress(struct kos_uart_stats const* st)
 {
-    return kos_counter_load(&st->rx_bytes) + kos_counter_load(&st->rx_overrun)
+    return kos_counter_load(&st->rx_bytes) + kos_counter_load(&st->rx_dropped)
            + kos_counter_load(&st->rx_framing) + kos_counter_load(&st->rx_parity);
 }
 
@@ -210,11 +213,11 @@ void irq_loop(Uart& dev, Shared* sh)
         // "Found nothing" is judged from what THIS thread owns: tx_bytes moves under the
         // service thread, so its value says nothing about whether this wake found work. A
         // cleared receive error is work: a wake on an error line may move no byte.
-        uint32_t const rx_before = rx_seen(&sh->stats);
+        uint32_t const rx_before = rx_progress(&sh->stats);
         bool const tx_had_work = (kos_byte_ring_used(&sh->tx) != 0u);
         irq_pass(&dev, sh);
         bool const flushed = flush_answer(dev, sh);
-        if (rx_seen(&sh->stats) == rx_before and not tx_had_work and not flushed)
+        if (rx_progress(&sh->stats) == rx_before and not tx_had_work and not flushed)
         {
             // A doorbell with an empty ring, or a stray raise.
             kos_counter_increment(&sh->stats.irq_spurious, 1u);
@@ -241,11 +244,43 @@ struct UartParams
     bool prime;
 };
 
+// Where the calling thread reaches the instance's register window: the window at
+// `ctx->window_place` of its spawn list. A translating board seats it at an address of its own
+// choosing and in whole pages, so the place is its only identity there. Traps on a missing
+// window where the board enforces any, on one that is not a device window or is smaller than
+// the instance's, and on a region board on one whose base is not the instance's. An unenforced
+// board may record no window, and the instance's base is the device there.
+inline uintptr_t window_base(Ctx const* ctx, bool translating, bool enforced)
+{
+    struct kos_window window = {};
+    if (kos_window_get(ctx->window_place, &window) != 0)
+    {
+        if (enforced)
+        {
+            driver::trap();
+        }
+        return ctx->ucfg.base;
+    }
+    if (window.kind != KOS_WINDOW_DEVICE or window.size < ctx->window_size)
+    {
+        driver::trap();
+    }
+    if (not translating and window.base != ctx->ucfg.base)
+    {
+        driver::trap();
+    }
+    return window.base;
+}
+
 // NEVER exits on an open failure: the service thread would stay the endpoint's receiver and
 // keep accepting stdout into a ring nothing drains. The trap ends the whole task.
 template <typename Uart>
 void irq_thread(Ctx* ctx, UartParams const& p)
 {
+    if (ctx->ucfg.base != 0u)
+    {
+        ctx->ucfg.base = window_base(ctx, KICKOS_HAVE_ASPACE != 0, KICKOS_MEMORY_ENFORCED != 0);
+    }
     Uart dev;
     int32_t const opened = kos_uart_open(&dev, &ctx->ucfg);
     if (opened < 0)

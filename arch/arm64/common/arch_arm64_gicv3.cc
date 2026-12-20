@@ -563,6 +563,9 @@ void arch_irq_unmask(int line)
     {
         return;
     }
+    // Completes a driver's device write ahead of the enable: Device memory orders the accesses
+    // to one peripheral alone (DDI 0487 M.b B2.10.2.2, B2.4.1).
+    __asm volatile("dsb sy" ::: "memory");
     if (line < GIC_BANKED_INTIDS)
     {
         // Byte per INTID: a word index programs a different interrupt, and a 32-bit access is

@@ -845,6 +845,11 @@ void arch_irq_mask(int line);
 
 // Unmask a line and deliver any latched raise through kickos_isr_irq,
 // never by notifying the driver directly from unmask.
+// A device write the caller made before the call is ordered ahead of the store that enables
+// the line, by what the architecture needs for that: a barrier where stores to two peripherals
+// are not ordered by themselves (Arm DDI 0487 M.b B2.10.2.2 and B2.4.1; RISC-V Unprivileged
+// ISA 20260120 A.4.2), nothing where they are (Intel SDM volume 3A, 11.2.2). The time the
+// device then takes to drop its line is not covered: a level line can fire once more.
 void arch_irq_unmask(int line);
 
 // Discard a pending raise where hardware allows it; native PLIC lines may

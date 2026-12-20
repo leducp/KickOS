@@ -7,7 +7,8 @@
 // satp is written only by the map editor (aspace_rv64imac.cc).
 //
 // The interrupt controller is software: mask/unmask/clear_pending are a bitmask, and a raise
-// reaches the ISR path through sip.SSIP.
+// reaches the ISR path through sip.SSIP. A device line is the chip's: the arch_rv_hw_* hooks
+// below gate it at the chip's controller, and a supervisor external interrupt delivers it.
 
 #include <kickos/arch/arch.h>
 #include "ctx_redirect.h"
@@ -29,6 +30,24 @@ namespace kickos
 }
 extern "C" void kpanic_enter(void);
 extern "C" void kfault_terminate(void) __attribute__((noreturn));
+
+// Chip hooks, each fallback in its own TU (<symbol>_default.cc). Every one runs with this
+// hart's interrupts masked, and is handed every line: the chip tells its device lines.
+// rv32imac shares the names and calls arch_rv_hw_mask and arch_rv_hw_unmask alone.
+//
+// arch_rv_hw_init runs on each hart before sie is written. Nonzero says the chip delivers its
+// device lines by the supervisor external interrupt, and sie.SEIE is set on that answer alone.
+// A chip that answers nonzero owes:
+// - arch_rv_hw_take: the line the interrupt is for, claimed at the controller so that it is
+//   no longer asserted for that line, or 0 where nothing is left to claim.
+// - arch_rv_hw_mask and arch_rv_hw_unmask: the line gated at the controller for this hart.
+// - arch_rv_hw_unmask and arch_rv_hw_clear_pending: every store made before the call ordered
+//   ahead of the store that lets the line interrupt again (arch_irq_unmask in arch.h).
+extern "C" int arch_rv_hw_init(void);
+extern "C" void arch_rv_hw_mask(int line);
+extern "C" void arch_rv_hw_unmask(int line);
+extern "C" void arch_rv_hw_clear_pending(int line);
+extern "C" int arch_rv_hw_take(void);
 
 // 0 keeps only the one-line fault marker.
 #ifndef KICKOS_PANIC_DUMP
@@ -52,8 +71,10 @@ namespace
     // Interrupt causes, which are also the sie/sip bit positions.
     constexpr uint64_t INT_SUPERVISOR_SOFTWARE = 1;
     constexpr uint64_t INT_SUPERVISOR_TIMER = 5;
+    constexpr uint64_t INT_SUPERVISOR_EXTERNAL = 9;
     constexpr uint64_t SIE_SSIE = 1ull << INT_SUPERVISOR_SOFTWARE;
     constexpr uint64_t SIE_STIE = 1ull << INT_SUPERVISOR_TIMER;
+    constexpr uint64_t SIE_SEIE = 1ull << INT_SUPERVISOR_EXTERNAL;
     constexpr uint64_t SIP_SSIP = 1ull << INT_SUPERVISOR_SOFTWARE;
 
     constexpr int IRQ_LINES = 32;
@@ -64,7 +85,6 @@ namespace
         {
         case 1:  { return "unexpected supervisor software interrupt"; }
         case 5:  { return "unexpected supervisor timer interrupt";    }
-        case 9:  { return "unexpected supervisor external interrupt"; }
         case 13: { return "unexpected counter-overflow interrupt";    }
         default: { return "unexpected interrupt";                     }
         }
@@ -545,6 +565,7 @@ void arch_irq_mask(int line)
     arch_irq_state_t s = arch_irq_save();
     IrqRow& row = g_irq_row[arch_cpu_id()];
     row.unmasked = row.unmasked.load() & ~(1u << line);
+    arch_rv_hw_mask(line);
     arch_irq_restore(s);
 }
 
@@ -556,6 +577,7 @@ void arch_irq_unmask(int line)
     }
     uint32_t const bit = 1u << line;
     arch_irq_state_t s = arch_irq_save();
+    arch_rv_hw_unmask(line);
     IrqRow& row = g_irq_row[arch_cpu_id()];
     row.unmasked = row.unmasked.load() | bit;
     if ((row.pending.load() & bit) != 0u)
@@ -581,6 +603,7 @@ void arch_irq_clear_pending(int line)
     take_posts(me, row);
     row.pending = row.pending.load() & ~bit;
     row.raised = row.raised.load() & ~bit;
+    arch_rv_hw_clear_pending(line);
     if (row.raised.load() != 0u)
     {
         // The take may have raised other lines, and only the dispatch delivers them.
@@ -666,6 +689,7 @@ void arch_irq_mask(int line)
     }
     arch_irq_state_t s = arch_irq_save();
     (void)take_bit(&g_irq_unmasked, 1u << line);
+    arch_rv_hw_mask(line);
     arch_irq_restore(s);
 }
 
@@ -678,6 +702,7 @@ void arch_irq_unmask(int line)
     uint32_t const bit = 1u << line;
     arch_irq_state_t s = arch_irq_save();
     set_bit(&g_irq_unmasked, bit);
+    arch_rv_hw_unmask(line);
     // A raise latched while the line was masked is redelivered here: sip.SSIP is set with SIE
     // clear, so it fires at arch_irq_restore.
     //
@@ -702,6 +727,7 @@ void arch_irq_clear_pending(int line)
     }
     arch_irq_state_t s = arch_irq_save();
     (void)take_bit(&g_irq_pending, 1u << line);
+    arch_rv_hw_clear_pending(line);
     arch_irq_restore(s);
 }
 
@@ -793,6 +819,15 @@ void kickos_rv64_isr_dispatch(void* frame)
                 raised &= ~bit;
                 kickos_isr_irq(line);
             }
+        }
+        return;
+    }
+    if (code == INT_SUPERVISOR_EXTERNAL)
+    {
+        int const line = arch_rv_hw_take();
+        if (line > 0)
+        {
+            kickos_isr_irq(line);
         }
         return;
     }
@@ -1036,7 +1071,11 @@ void kickos_rv64_init(void)
 
     // After the probe, whose trap leg clears sstatus.SIE and never srets it back, so it must
     // run before any source can fire.
-    uint64_t const sie = SIE_STIE | SIE_SSIE;
+    uint64_t sie = SIE_STIE | SIE_SSIE;
+    if (arch_rv_hw_init() != 0)
+    {
+        sie |= SIE_SEIE;
+    }
     __asm volatile("csrw sie, %0" ::"r"(sie) : "memory");
 }
 

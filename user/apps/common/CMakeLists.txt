@@ -302,6 +302,11 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/usbcdcwit/systems/${KICKOS_BOARD}.yaml"
    AND NOT KICKOS_AMP_NODE)
   add_subdirectory(usbcdcwit)
 endif()
+# Its composition names the board's packaged IRQ UART console driver.
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/uartirqwit/systems/${KICKOS_BOARD}.yaml"
+   AND NOT KICKOS_AMP_NODE)
+  add_subdirectory(uartirqwit)
+endif()
 # Its composition names the board's packaged IRQ UART console driver; it #errors without
 # enforcement.
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/uartconsole/systems/${KICKOS_BOARD}.yaml"

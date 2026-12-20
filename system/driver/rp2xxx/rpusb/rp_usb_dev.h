@@ -149,7 +149,7 @@ namespace kickos::rpusb
             }
             if ((st & reg::SIE_STATUS_RX_OVERFLOW) != 0u)
             {
-                kos_counter_increment(&sh->stats.rx_overrun, 1u);
+                kos_counter_increment(&sh->stats.rx_dropped, 1u);
                 err_clr |= reg::SIE_STATUS_RX_OVERFLOW;
             }
             if ((st & reg::SIE_STATUS_DATA_SEQ_ERROR) != 0u)

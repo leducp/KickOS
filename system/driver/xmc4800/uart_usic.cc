@@ -76,6 +76,7 @@ extern "C"
 
 int32_t kos_uart_open(struct kos_uart* u, struct kos_uart_config const* cfg)
 {
+    u->base = 0u;
     int32_t const bad_cfg = kos_uart_cfg_check(cfg);
     if (bad_cfg != 0)
     {
@@ -114,16 +115,19 @@ int32_t kos_uart_open(struct kos_uart* u, struct kos_uart_config const* cfg)
     // read-back is the only evidence either way.
     if (kos_periph_reg_write(u->base, ru::off::CCR, CCR_WORD) != 0)
     {
+        u->base = 0u;
         return -KOS_EPERM;
     }
     if (r32(u->base + ru::off::CCR) != CCR_WORD)
     {
+        u->base = 0u;
         return -KOS_EPERM;
     }
     int32_t const rate = achieved_baud(u->base);
     if (rate < 0)
     {
         (void)kos_uart_close(u); // a refused open must not leave the channel enabled
+        u->base = 0u;
     }
     return rate;
 }
@@ -187,6 +191,10 @@ int32_t kos_uart_drained(struct kos_uart* u)
 
 int32_t kos_uart_close(struct kos_uart* u)
 {
+    if (u->base == 0u)
+    {
+        return 0;
+    }
     // TRUNCATES a frame still shifting (RM 18.3.3.8/18.3.3.9, p.18-63), which is why the
     // class contract puts flush before close.
     if (kos_periph_reg_write(u->base, ru::off::CCR, 0u) != 0)
@@ -197,6 +205,7 @@ int32_t kos_uart_close(struct kos_uart* u)
     {
         return -KOS_EPERM;
     }
+    u->base = 0u;
     return 0;
 }
 

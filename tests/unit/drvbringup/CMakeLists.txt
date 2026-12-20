@@ -31,6 +31,10 @@ kickos_add_unit_test(NAME drv_thread_trap
           "${PROJECT_SOURCE_DIR}/user/src/console_ring.cc"
   INCLUDES "${PROJECT_SOURCE_DIR}/user/include" "${PROJECT_SOURCE_DIR}/system/include"
            "${PROJECT_BINARY_DIR}/generated/include")
+# thread_trap.cc states the two facts uart::irq_thread reads off the build: a translating board
+# that enforces its windows.
+set_source_files_properties(thread_trap.cc PROPERTIES COMPILE_OPTIONS
+  "-UKICKOS_HAVE_ASPACE;-DKICKOS_HAVE_ASPACE=1;-UKICKOS_MEMORY_ENFORCED;-DKICKOS_MEMORY_ENFORCED=1")
 
 # The SPI service's device slots over a mock SPI class. HOST-ONLY: spi_serve.cc defines the
 # public kos_spi_* and kos_* names.
@@ -118,6 +122,40 @@ kickos_add_unit_test(NAME drv_uart_k64_close
            "${PROJECT_BINARY_DIR}/generated/include")
 target_include_directories(drv_uart_k64_close BEFORE PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/k64mmio")
 
+# The NS16550 backend's open, transfers and close over a model of the part, at the QEMU RV64
+# `virt` chip's register spacing and clock. seam/ is searched first: its MMIO accessors call the
+# model.
+# HOST-ONLY: uart_ns16550.cc defines the public kos_uart_* names.
+kickos_add_unit_test(NAME drv_uart_ns16550
+  SOURCES uart_ns16550.cc
+          "${PROJECT_SOURCE_DIR}/system/driver/ns16550/uart_ns16550.cc"
+  INCLUDES "${PROJECT_SOURCE_DIR}/arch/riscv/chip/virt_rv64"
+           "${PROJECT_SOURCE_DIR}/user/include" "${PROJECT_SOURCE_DIR}/system/include"
+           "${PROJECT_BINARY_DIR}/generated/include")
+target_include_directories(drv_uart_ns16550 BEFORE PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/seam")
+
+# The STM32F411 USART backend's opens, close and receive errors over a model of its status
+# register. seam/ is searched first: its MMIO accessors call the model.
+# HOST-ONLY: uart_stm32f4.cc defines public kos_* names.
+kickos_add_unit_test(NAME drv_uart_stm32f4
+  SOURCES uart_stm32f4.cc
+          "${PROJECT_SOURCE_DIR}/system/driver/stm32f411/uart_stm32f4.cc"
+  INCLUDES "${PROJECT_SOURCE_DIR}/arch/arm/chip/stm32f411"
+           "${PROJECT_SOURCE_DIR}/user/include" "${PROJECT_SOURCE_DIR}/system/include"
+           "${PROJECT_BINARY_DIR}/generated/include")
+target_include_directories(drv_uart_stm32f4 BEFORE PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/seam")
+
+# The RX72M SCI backend's opens, close and receive errors over a model of its status register.
+# seam/ is searched first: its MMIO accessors call the model.
+# HOST-ONLY: uart_sci.cc defines public kos_* names.
+kickos_add_unit_test(NAME drv_uart_sci
+  SOURCES uart_sci.cc
+          "${PROJECT_SOURCE_DIR}/system/driver/rx72m/uart_sci.cc"
+  INCLUDES "${PROJECT_SOURCE_DIR}/arch/rx/chip/rx72m"
+           "${PROJECT_SOURCE_DIR}/user/include" "${PROJECT_SOURCE_DIR}/system/include"
+           "${PROJECT_BINARY_DIR}/generated/include")
+target_include_directories(drv_uart_sci BEFORE PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/seam")
+
 # The driver witness's serve loop over its own two fakes: a reply to a caller whose timed call
 # expired is not the driver's failure. HOST-ONLY: serve_reply.cc defines public kos_* names.
 kickos_add_unit_test(NAME drv_witness_serve
@@ -129,11 +167,25 @@ kickos_add_unit_test(NAME drv_witness_serve
 # scrubs the build's core count from the directory it is declared in.
 add_subdirectory(cores)
 
-# The ESP UART family's flush over a host buffer for its window, once per chip. HOST-ONLY:
-# uart_esp.cc defines the public kos_uart_* names.
-foreach(_esp_chip "esp32c6;riscv" "esp32;xtensa")
+# The ESP UART family's flush over a host buffer for its window, and its open and close over a
+# word model of it (seam/ is searched first: its MMIO accessors call the model), once per chip.
+# HOST-ONLY: uart_esp.cc defines the public kos_uart_* names.
+foreach(_esp_chip "esp32c6;riscv;esp32c6/c6uart/uart_c6.cc;1"
+                  "esp32;xtensa;esp32/lx6uart/uart_lx6.cc;0")
   list(GET _esp_chip 0 _esp_name)
   list(GET _esp_chip 1 _esp_arch)
+  list(GET _esp_chip 2 _esp_open)
+  list(GET _esp_chip 3 _esp_c6)
+  kickos_add_unit_test(NAME drv_esp_uart_open_${_esp_name} TEST_PREFIX "${_esp_name}."
+    SOURCES esp_uart_open.cc "${PROJECT_SOURCE_DIR}/system/driver/espuart/uart_esp.cc"
+            "${PROJECT_SOURCE_DIR}/system/driver/${_esp_open}"
+    INCLUDES "${PROJECT_SOURCE_DIR}/arch/${_esp_arch}/chip/${_esp_name}"
+             "${PROJECT_SOURCE_DIR}/user/include" "${PROJECT_SOURCE_DIR}/system/include")
+  target_include_directories(drv_esp_uart_open_${_esp_name} BEFORE PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/seam")
+  target_compile_options(drv_esp_uart_open_${_esp_name} PRIVATE
+    -include "${CMAKE_CURRENT_SOURCE_DIR}/esp_mmap.h")
+  target_compile_definitions(drv_esp_uart_open_${_esp_name} PRIVATE KICKOS_TEST_ESP_C6=${_esp_c6})
   kickos_add_unit_test(NAME drv_esp_uart_flush_${_esp_name} TEST_PREFIX "${_esp_name}."
     SOURCES esp_uart_flush.cc "${PROJECT_SOURCE_DIR}/system/driver/espuart/uart_esp.cc"
     INCLUDES "${PROJECT_SOURCE_DIR}/arch/${_esp_arch}/chip/${_esp_name}"

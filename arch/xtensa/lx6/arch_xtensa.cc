@@ -831,6 +831,9 @@ void kickos_lx6_hw_unmask(int line)
     {
         return;
     }
+    // A driver's device store has completed at the processor's pins before the enable (Xtensa
+    // ISA Reference Manual, EXTW).
+    __asm volatile("extw" ::: "memory");
     phys_int_enable(1u << static_cast<unsigned>(ci));
 }
 

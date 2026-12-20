@@ -60,6 +60,7 @@ extern "C"
 
 int32_t kos_uart_open(struct kos_uart* u, struct kos_uart_config const* cfg)
 {
+    u->base = 0u;
     int32_t const bad_cfg = kos_uart_cfg_check(cfg);
     if (bad_cfg != 0)
     {
