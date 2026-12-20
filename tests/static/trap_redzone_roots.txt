@@ -550,7 +550,10 @@ root    armv8a CORE ?kickos_switch_unlock level=interrupt
 root    armv8a CORE kickos_armv8a_exception level=fault
 unsized armv8a kickos_armv8a_start 0 reason: switch.S, loads the first thread's sp and erets, writing nothing on the stack it leaves
 init    armv8a __init_array_start __init_array_end reason: Reset_Handler@1/1 is bound to armv8a_boot_publish where a secondary core exists and NONE elsewhere
-asmcall armv8a kickos_arm64_bad_el reason: boot_el1.inc, the refusal of an entry at the wrong exception level, before any stack or vector is seated; it never returns
+asmcall armv8a kickos_arm64_bad_el reason: a chip's startup.S, the refusal of an entry at an exception level it does not take, on the boot stack at the entry level before any vector is seated; it never returns
+level   armv8a EL2 trap reason: el2_drop.S, the one slot of the EL2 vector table that calls C, entered at the top of the core's own EL2 stack after its register save; every other slot spins on itself
+root    armv8a EL2 kickos_arm64_el2_trap level=trap
+asmcall armv8a kickos_arm64_el2_open reason: el2_drop.S under its 16-byte push on the core's EL2 stack, or a chip's EL3 handover on the boot stack, before any trap can use either; el2_drop.S holds it to the EL2 class's figure
 
 recurse armv8a aspace_armv8a.cc:free_subtree 3 reason: levels 1 to 3, the leaf level recursing no further
 recurse armv8a aspace_armv8a.cc:detach_empty 2 reason: levels 1 and 2, level 2 reading its leaf tables without a call

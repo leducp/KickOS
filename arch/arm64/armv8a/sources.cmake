@@ -32,6 +32,10 @@ list(REMOVE_ITEM _armv8a_defaults
   ${KICKOS_SEAM_DEFAULTS_DIR}/arch_irq_line_kernel_owned_default.cc
   ${KICKOS_SEAM_DEFAULTS_DIR}/arch_irq_route_default.cc)
 
+# el2.cc runs untranslated, where every access is Device-nGnRnE and faults unaligned.
+set_property(SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/arm64/common/el2.cc" APPEND PROPERTY COMPILE_OPTIONS
+  -mstrict-align -fno-jump-tables)
+
 set(KICKOS_ARCH_SOURCES
   arm64/armv8a/arch_armv8a.cc
   common/arch_mpu_none.cc
@@ -52,6 +56,8 @@ set(KICKOS_ARCH_SOURCES
   # The A53 seams that name no device: the architected generic timer and the semihosting
   # dead end.
   arm64/common/arch_arm64_a53.cc
+  arm64/common/el2_drop.S
+  arm64/common/el2.cc
   common/arch_ram_common.cc
   common/startup_ranges.cc
   ${_armv8a_defaults})

@@ -40,7 +40,10 @@ PROTECTION_FIELDS = (
     "unit", "covers_devices", "memory_type", "page", "granule", "device_gate", "bus_gate", "privilege", "io_ports",
     "driven",
 )
-CLUSTER_FIELDS = ("arch", "count", "smp", "protection", "line_offset")
+CLUSTER_FIELDS = ("arch", "count", "smp", "protection", "line_offset", "release")
+# What starts an armv8a core other than the first where no firmware answers PSCI: nothing, PSCI
+# alone starting one (`psci`), or a mechanism of the chip's own (`chip`).
+CORE_RELEASES = ("psci", "chip")
 DEVICE_FIELDS = (
     "window", "ports", "channels", "blocks", "count", "stride", "lines", "bus_master", "owner", "sysreg", "host",
     "privileged_registers", "cluster", "ref", "symbol", "gate_register", "module_gate",
@@ -64,8 +67,11 @@ ADDRESS_BITS = {
 TEXT = re.compile(r"[ -~]*")
 BOARD_FIELDS = (
     "version", "board", "chip", "console", "leds", "parts", "buses", "reserved_pins", "memory", "emulator",
-    "flash",
+    "flash", "boot",
 )
+# The conduit PSCI answers on for a kernel entered at EL1. include/kickos/psci_conduit.h names the
+# same three for the kernel.
+PSCI_CONDUITS = ("none", "hvc", "smc")
 EMULATOR_FIELDS = ("qemu", "machine", "gicv3_machine", "options", "ram_global")
 # One word of an emulator's command line, with nothing a shell or a CMake list would split or expand.
 WORD = re.compile(r"[A-Za-z0-9_.,=+:/-]+")
@@ -210,6 +216,8 @@ class Board:
         self.emulator = None
         # (size, ref) of the flash a ROM boots the image from, or None where the board states none.
         self.flash = None
+        # The `psci_el1` of `boot`, or None where the board states none.
+        self.boot = None
 
 
 class Bus:
@@ -280,6 +288,8 @@ class Chip:
         self.links = {}
         # {cluster or PART: whether its cores share one kernel's memory coherently}
         self.smp = {}
+        # {cluster or PART: its `release`}, for each armv8a view of several cores.
+        self.release = {}
         # The PartitionGate, or None.
         self.partition_gate = None
         # The esptool elf2image options of the image its ROM boots, or None where the ROM boots none.
@@ -858,12 +868,32 @@ def check_gate_ranges(f, node, what):
 
 
 def check_count_range(f, node, what):
+    """The most cores of a count range, or None once refused."""
     pair = f.pair(node, what, "lo", "hi", (16, 16))
     if pair is None:
-        return
+        return None
     lo, hi = pair
     if lo < 1 or hi < lo:
         f.refuse(node, "chip.core-count", "%s `[%d, %d]` is no range of cores" % (what, lo, hi))
+        return None
+    return hi
+
+
+def check_release(f, values, what, arch, most):
+    """The `release` of a view of `most` cores at most, or None. An armv8a view of several cores
+    states one, and no other view does."""
+    if "release" in values:
+        if arch is not None and arch != "armv8a":
+            f.refuse(values["release"], "form.inapplicable",
+                     "%s release states what starts an armv8a core, and its cores are %s" % (what, arch))
+            return None
+        return f.enum(values["release"], "%s release" % what, CORE_RELEASES)
+    if arch == "armv8a" and most is not None and most > 1:
+        f.refuse(values["count"], "form.missing",
+                 "%s has up to %d armv8a cores, so it needs `release`: what starts a core other than the first "
+                 "where no firmware answers PSCI, `chip` for a mechanism of the chip's own or `psci` for none"
+                 % (what, most))
+    return None
 
 
 def check_cores(f, top, root, chip):
@@ -874,11 +904,15 @@ def check_cores(f, top, root, chip):
         cores = f.mapping(top["cores"], "`cores`")
     per_cluster = bool(cores) and "count" not in cores and "smp" not in cores
     if cores is not None and not per_cluster:
-        values = f.select(cores, top["cores"], "`cores`", ("count", "smp"), ("count",))
+        values = f.select(cores, top["cores"], "`cores`", ("count", "smp", "release"), ("count",))
+        most = None
         if "count" in values:
-            check_count_range(f, values["count"], "`cores` count")
+            most = check_count_range(f, values["count"], "`cores` count")
         if "smp" in values:
             chip.smp[PART] = f.boolean(values["smp"], "`cores` smp") is True
+        release = check_release(f, values, "`cores`", chip.arch, most)
+        if release is not None:
+            chip.release[PART] = release
     if not per_cluster:
         if "arch" not in top:
             f.refuse(root, "form.missing", "the chip file needs `arch`, or one per cluster in `cores`")
@@ -921,12 +955,16 @@ def check_cores(f, top, root, chip):
             if "arch" not in values:
                 f.refuse(values["line_offset"], "form.inapplicable",
                          "%s has a `line_offset`, which only a cluster with its own `arch` has" % what)
+        most = None
         if "count" in values:
-            check_count_range(f, values["count"], "%s count" % what)
+            most = check_count_range(f, values["count"], "%s count" % what)
         if "smp" in values:
             smp = f.boolean(values["smp"], "%s smp" % what)
             if cluster is not None:
                 chip.smp[cluster] = smp is True
+        release = check_release(f, values, what, chip.cluster_arch.get(cluster, chip.arch), most)
+        if release is not None and cluster is not None:
+            chip.release[cluster] = release
         if "protection" in values:
             unit = check_protection(f, values["protection"], "%s protection" % what, chip, cluster)
             if unit is not None and cluster is not None:
@@ -1763,6 +1801,8 @@ def check_board(path, text, report, chips, boards):
         board.emulator = check_emulator(f, top["emulator"])
     if "flash" in top:
         board.flash = check_board_flash(f, top["flash"])
+    if "boot" in top:
+        board.boot = check_board_boot(f, top["boot"], chip)
     for pin, node, what in used:
         board.wired.setdefault(pin, what)
     if "reserved_pins" in top and reserved is not None:
@@ -1817,6 +1857,28 @@ def check_board_flash(f, node):
         f.refuse(values["size"], "board.flash-size", "`flash` size 0x%X is not a whole number of 64 KiB" % size)
         return None
     return (size, check_ref(f, values))
+
+
+def chip_arches(chip):
+    """The architectures of `chip`'s clusters, or of the chip where it has none."""
+    return (set(chip.cluster_arch.values()) | {chip.arch}) - {None}
+
+
+def check_boot(f, node):
+    """The `psci_el1` a `boot` states, or None once refused."""
+    values = f.fields(node, "`boot`", ("psci_el1",), ("psci_el1",))
+    if values is None or "psci_el1" not in values:
+        return None
+    return f.enum(values["psci_el1"], "`boot` psci_el1", PSCI_CONDUITS)
+
+
+def check_board_boot(f, node, chip):
+    """The `psci_el1` of a board's `boot`, or None once refused."""
+    if chip is not None and "armv8a" not in chip_arches(chip):
+        f.refuse(node, "form.inapplicable",
+                 "`boot` states the firmware under an armv8a kernel, and chip `%s` has no such core" % chip.name)
+        return None
+    return check_boot(f, node)
 
 
 def check_emulator(f, node):

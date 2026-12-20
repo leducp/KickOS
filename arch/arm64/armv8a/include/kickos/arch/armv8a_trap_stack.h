@@ -134,6 +134,13 @@
 #define KICKOS_ARMV8A_MAIN_DEPTH 5120
 #define KICKOS_ARMV8A_CORE_DEPTH 5120
 
+/* EL2, on a core's own KICKOS_ARMV8A_EL2_STACK block from its top (el2_drop.S). FRAME is the
+ * trap's save of every register C may change; its handler kickos_arm64_el2_trap pushes nothing.
+ * DEPTH holds what runs on the block first: the drop's 16-byte push and kickos_arm64_el2_open's
+ * 208 on every armv8a preset. */
+#define KICKOS_ARMV8A_EL2_FRAME 160
+#define KICKOS_ARMV8A_EL2_DEPTH 256
+
 /*
  * The trap classes tests/static/check_trap_redzone.sh measures against the figures above,
  * one line each; tests/static/trap_redzone_roots.txt says what each option means and roots
@@ -150,6 +157,7 @@
  * class PANIC   frame=KICKOS_ARMV8A_PANIC_FRAME depth=KICKOS_ARMV8A_PANIC_DEPTH stack=panic
  * class MAIN    frame=KICKOS_ARMV8A_TRAP_FRAME_NONE depth=KICKOS_ARMV8A_MAIN_DEPTH stack=main size=KICKOS_ARMV8A_CORE_STACK
  * class CORE    frame=KICKOS_ARMV8A_TRAP_FRAME depth=KICKOS_ARMV8A_CORE_DEPTH stack=main size=KICKOS_ARMV8A_CORE_STACK core=secondary
+ * class EL2     frame=KICKOS_ARMV8A_EL2_FRAME depth=KICKOS_ARMV8A_EL2_DEPTH stack=main size=KICKOS_ARMV8A_EL2_STACK
  */
 
 #endif

@@ -61,6 +61,13 @@ if(NOT KICKOS_CHIP_TRANSLATES)
 endif()
 # The default stack size, below which the stack arms find a thread's guard.
 list(APPEND _selftest_defs KICKOS_SELFTEST_USER_STACK_SIZE=${KICKOS_USER_STACK_SIZE})
+# el0_control_bits' PACGA probe needs a core with pointer authentication, which the board's own
+# is not: a preset that names a core in its place names one that has it.
+if("${KICKOS_QEMU_CPU}" STREQUAL "")
+  list(APPEND _selftest_defs KICKOS_SELFTEST_E0_PAUTH=0)
+else()
+  list(APPEND _selftest_defs KICKOS_SELFTEST_E0_PAUTH=1)
+endif()
 # A bus master no driver of the selftest's composition holds: virtio-mmio slots 0 to 7.
 if(KICKOS_CHIP STREQUAL "virt_arm64")
   list(APPEND _selftest_defs KICKOS_SELFTEST_BUS_MASTER_DEV=0x0A000000)

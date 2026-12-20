@@ -1049,8 +1049,8 @@ def init_budget_list(admitted):
 
 def render_fragment(admitted, table, source, gate=False):
     """The CMake fragment kickos_compose reads: the packaged drivers the composition names and the
-    libraries their clients link, the driver serving stdout or `kernel`, its heap, and the sizes of
-    the kernel's pools."""
+    libraries their clients link, the driver serving stdout or `kernel`, its heap, the conduit PSCI
+    answers on for an armv8a kernel entered at EL1, and the sizes of the kernel's pools."""
     drivers = []
     clients = []
     stdout = "kernel"
@@ -1078,6 +1078,7 @@ def render_fragment(admitted, table, source, gate=False):
         "set(KICKOS_COMPOSE_CLIENTS \"%s\")" % ";".join(clients),
         "set(KICKOS_COMPOSE_STDOUT \"%s\")" % stdout,
         "set(KICKOS_COMPOSE_STDOUT_PORT %d)" % stdout_port,
+        "set(KICKOS_COMPOSE_PSCI_EL1 \"%s\")" % (admitted.psci_el1 or ""),
         "set(KICKOS_COMPOSE_HEAP %d)" % admitted.heap,
         "set(KICKOS_COMPOSE_GATE %d)" % int(gate),
         "set(KICKOS_COMPOSE_USB_DEVICE_CONSOLE %d)" % int(table.usb_device_console),

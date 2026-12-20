@@ -72,3 +72,14 @@ foreach(_fault_div fault_div0 fault_ldiv0)
     SCRIPT "${PROJECT_SOURCE_DIR}/tests/integration/check_fault_dump.sh"
     ARGS "${_div_marker}" 132)
 endforeach()
+
+# fault_el2's DC ZVA traps to EL2 on the machine entered there, and the fault must reach the
+# kernel as any other. Never a skip: no other test runs the EL2 trap path.
+if(TARGET fault_el2)
+  kickos_emulator_judged(fault_el2)
+  kickos_qemu_machine("${KICKOS_BOARD}" _fault_el2_env _fault_el2_machine)
+  kickos_add_qemu_test(NAME ${_tag}_el2_trap TARGET fault_el2
+    SCRIPT "${PROJECT_SOURCE_DIR}/tests/integration/check_arm64_el2_trap.sh"
+    MACHINE "${_fault_el2_machine},virtualization=on")
+  set_property(TEST ${_tag}_el2_trap PROPERTY SKIP_RETURN_CODE)
+endif()

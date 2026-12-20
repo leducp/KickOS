@@ -3685,8 +3685,8 @@ namespace selftest
 #endif
 
 #if defined(__aarch64__)
-    // What SCTLR_EL1, MDSCR_EL1 and PMUSERENR_EL0 leave EL0, each probed in a task of its own:
-    // the ops that must trap end it with KOS_EXIT_FAULT, the ones that must not exit it with 0.
+    // What SCTLR_EL1, MDSCR_EL1 and PMUSERENR_EL0 leave EL0, and EL2 above them, each probed in a
+    // task of its own: the ops that must trap end it with KOS_EXIT_FAULT, the rest exit it with 0.
     void t_el0_control_bits()
     {
         TAP_ASK(.tasks = 1, .peer_workers = 1);
@@ -3701,6 +3701,10 @@ namespace selftest
             {"e0pmu", "mrs pmccntr_el0 (PMUSERENR_EL0.EN clear)", KOS_EXIT_FAULT},
             {"e0dcc", "mrs mdccsr_el0 (MDSCR_EL1.TDCC set)", KOS_EXIT_FAULT},
             {"e0cache", "__clear_cache and dc zva (SCTLR_EL1.UCT, UCI, DZE set)", 0},
+#if KICKOS_SELFTEST_E0_PAUTH
+            // On a core with pointer authentication: UNDEFINED on any other.
+            {"e0pacga", "pacga (no enable at EL1, HCR_EL2.API set above it)", 0},
+#endif
         };
         kos_task_t t = KOS_TASK_NONE;
         ArmHold hold;
@@ -3738,6 +3742,13 @@ namespace selftest
             uint64_t v = 0;
             __asm volatile("mrs %0, pmccntr_el0" : "=r"(v));
             (void)v;
+            return 0;
+        }
+
+        // pacga x0, x1, x2 by encoding: the board's -mcpu does not have it.
+        int el0_pacga()
+        {
+            __asm volatile(".inst 0x9ac23020" ::: "x0", "memory");
             return 0;
         }
 
@@ -3855,6 +3866,10 @@ namespace selftest
         if (arg == nullptr and peer_is(role, "e0cache"))
         {
             return e0_task(el0_cache, "e0cache");
+        }
+        if (arg == nullptr and peer_is(role, "e0pacga"))
+        {
+            return e0_task(el0_pacga, "e0pacga");
         }
 #endif
         if (arg != nullptr and peer_is(role, "shr"))

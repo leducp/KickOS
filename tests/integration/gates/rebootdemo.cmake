@@ -31,3 +31,11 @@ else()
   kickos_add_qemu_test(NAME ${_tag}_reboot_reset TARGET rebootdemo
     SCRIPT "${_reboot_script}" ARGS reset)
 endif()
+
+# The composition's `psci_el1: none` over the board's conduit: the machine that resets above
+# declines here.
+if(TARGET rebootdemo_no_psci)
+  kickos_emulator_judged(rebootdemo_no_psci)
+  kickos_add_qemu_test(NAME ${_tag}_reboot_no_psci TARGET rebootdemo_no_psci
+    SCRIPT "${_reboot_script}" ARGS declined)
+endif()

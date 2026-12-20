@@ -17,6 +17,12 @@
 # and never a de-typed declaration: a weak extern is the chip<->kernel contract for a window a
 # chip may not carve.
 #
+# NO ADDRESS OF THE TRANSLATED HALF BEFORE THE MMU (the same dump). A chip links .text.init and
+# .rodata.init where they load, and what a compiler places there runs untranslated, where any
+# other linked address names nothing yet: a relocation there that stores an address whole (a
+# table of pointers, a literal of the large code model) is refused unless it is against one of
+# the two sections. Assembly is not read: it subtracts the offset itself.
+#
 # NO NAME OF THE APP'S RUNTIME (nm). memcpy, memset, strlen and the formatter are called from
 # BOTH halves, and a global symbol has one value: kernel-side, and EL0's call is a high address
 # it cannot reach; app-side, and the kernel calls text that carries privileged-execute-never.
@@ -82,6 +88,7 @@ command -v "$NM" >/dev/null 2>&1 || fail "nm not found: $NM"
 scratch_dir
 
 GOT_ERE='_GOT'
+BOOT_ABS_ERE='_(ABS(64|32|16)|MOVW_[US]ABS_G[0-3](_NC|_S)?)$'
 WIDE_LIT="Symbol's Name"
 
 # The app runtime's names, closed and independent of the maps, so a name dropped from a map is
@@ -119,18 +126,23 @@ scan_rel() { # <relocation-output> <archive-label> <hits-append>
       is truncated to 17 characters and R_AARCH64_LD64_GOT_LO12_NC comes out as
       R_AARCH64_LD64_GO, which no longer holds the substring this gate matches. Pass -W, and
       keep LC_ALL=C so the header is not translated instead."
-    awk -v arch="$2" -v got="$GOT_ERE" '
+    awk -v arch="$2" -v got="$GOT_ERE" -v abs="$BOOT_ABS_ERE" '
     /^File: / {
         member = $2
         sub(/^.*\(/, "", member)
         sub(/\)$/, "", member)
         next
     }
+    /^Relocation section / {
+        boot = (member !~ /[.]S[.]o(bj)?$/ && $3 ~ /^.[.]rela[.](text|rodata)[.]init.$/)
+        next
+    }
     $1 ~ /^[0-9a-f]+$/ && $3 ~ /^R_/ {
         total++
-        if ($3 !~ got) { next }
         name = "?"
         if (NF >= 7) { name = $(NF - 2) }
+        if (boot && $3 ~ abs && name !~ /^[.](text|rodata)[.]init$/) { printf "BOOTABS %s(%s) %s %s\n", arch, member, $3, name }
+        if ($3 !~ got) { next }
         if (member == "") { printf "NOFILE %s %s %s\n", arch, $3, name }
         printf "GOT %s(%s) %s %s\n", arch, member, $3, name
     }
@@ -177,6 +189,14 @@ scan_refs() { # <symfile> <archive label> <hits-append>
     printf "    Offset             Info             Type               Symbol's Value  Symbol's Name + Addend\n"
     printf '0000000000000010  0000006e0000011b R_AARCH64_LD64_GOT_LO12_NC 0000000000000000 kickos_chip_window + 0\n'
     printf '0000000000000014  0000006e00000113 R_AARCH64_ADR_PREL_PG_HI21 0000000000000000 kos_got_table + 0\n'
+    printf '0000000000000018  0000006e00000101 R_AARCH64_ABS64        0000000000000000 kos_table + 0\n'
+    printf "\nRelocation section '.rela.rodata.init' at offset 0x200 contains 3 entries:\n"
+    printf '0000000000000010  0000006e00000101 R_AARCH64_ABS64        0000000000000000 kos_names + 0\n'
+    printf '0000000000000000  0000000500000101 R_AARCH64_ABS64        0000000000000000 .rodata.init + 8\n'
+    printf '0000000000000008  0000000500000115 R_AARCH64_ADD_ABS_LO12_NC 0000000000000000 .rodata.init + 0\n'
+    printf '\nFile: libkickos_kernel.a(startup.S.obj)\n\n'
+    printf "Relocation section '.rela.text.init' at offset 0x100 contains 1 entry:\n"
+    printf '0000000000000000  0000000500000101 R_AARCH64_ABS64        0000000000000000 _estack + 0\n'
 } > "$TMP/ctl.rel"
 cat > "$TMP/ctl.sym" <<'EOF'
 weird:path/libkickos_kernel.a:task.cc.obj:                 U memset
@@ -203,7 +223,8 @@ if [ "$ALLOC_ONLY" -eq 1 ]; then
 else
     scan_rel "$TMP/ctl.rel" libkickos_kernel.a "$TMP/ctl.hits"
     _want="GOT libkickos_kernel.a(aspace.cc.obj) R_AARCH64_LD64_GOT_LO12_NC kickos_chip_window
-RELS 2
+BOOTABS libkickos_kernel.a(aspace.cc.obj) R_AARCH64_ABS64 kos_names
+RELS 7
 RUNTIME libkickos_kernel.a(task.cc.obj) memset
 RUNTIME libkickos_kernel.a(sync.cc.obj) __aarch64_cas4_acq_rel
 RUNTIME libkickos_kernel.a(sync.cc.obj) __aarch64_swp4_acq_rel
@@ -216,7 +237,7 @@ scan_refs "$TMP/ctl.sym" libkickos_kernel.a "$TMP/ctl.hits"
 [ "$(cat "$TMP/ctl.hits")" = "$_want" ] || {
     sed 's/^/      /' "$TMP/ctl.hits" >&2
     fail "the readers answered the above for the planted dumps rather than one GOT reference
-      in aspace.cc.obj, one memset in task.cc.obj, one atomic helper per prefix in sync.cc.obj
+      and one address stored whole in .rodata.init in aspace.cc.obj, one memset in task.cc.obj, one atomic helper per prefix in sync.cc.obj
       and three allocation operators in pool.cc.obj, so a real reference would go unreported
       or be blamed on the wrong object"
 }
@@ -255,6 +276,12 @@ if grep -q '^GOT ' "$TMP/hits"; then
       belongs to the app's half, which kernel text may not reach. Add the object's source to
       the kickos_split_image_tu() call for the target that built this archive."
 fi
+if grep -q '^BOOTABS ' "$TMP/hits"; then
+    awk '/^BOOTABS /{ printf "        %s emits %s against %s\n", $2, $3, $4 }' "$TMP/hits" >&2
+    bad "compiled code that runs before the MMU is on holds the linked address of something
+      outside .text.init and .rodata.init, which names nothing there. Keep what it reads at
+      file scope in .rodata.init, and no table of pointers to anything else."
+fi
 if grep -q '^RUNTIME ' "$TMP/hits"; then
     awk '/^RUNTIME /{ printf "        %s names %s\n", $2, $3 }' "$TMP/hits" >&2
     bad "archive(s) holding kernel text name the APP's runtime. Kernel text runs from the
@@ -277,6 +304,7 @@ if [ "$ALLOC_ONLY" -eq 1 ]; then
   C++ allocation operator"
     exit 0
 fi
-echo "PASS: $# archive(s) holding kernel text, $rels relocation record(s) with no GOT reference,
+echo "PASS: $# archive(s) holding kernel text, $rels relocation record(s) with no GOT reference
+  and no address of the translated half in code that runs before the MMU,
   $refs undefined reference(s) with none to the app runtime, an atomic helper or a C++
   allocation operator"

@@ -757,8 +757,30 @@ tests, tools and apps, with no ratio (maintainer, 2026-10-09); no gate is writte
       - **A real Cortex-A53** (M10.6.12's EL0 control registers; QEMU resets these clear or does
         not enforce them, so no QEMU arm goes red without them):
         - [ ] The PMUSERENR_EL0 write: `el0_control_bits`' `e0pmu` is green without it.
-        - [ ] The imx8mp EL3 handover's MDCR_EL2 write, which keeps EL1's MDSCR_EL1 and
-              PMUSERENR_EL0 writes from trapping to EL2.
+        - [ ] The MDCR_EL2 write of the EL2 seat every core entered at EL2 or EL3 runs, which
+              keeps EL1's MDSCR_EL1 and PMUSERENR_EL0 writes from trapping to EL2.
+        - [ ] The rest of that seat that QEMU cannot show missing: the CNTHCTL_EL2 enables with
+              HCR_EL2.E2H clear (it resets them set; only a write of zero goes red), ICC_SRE_EL2
+              (it does not enforce it), HSTR_EL2, HACR_EL2, VTTBR_EL2, VPIDR_EL2 and VMPIDR_EL2,
+              the SCTLR_EL1 write (it resets the register to the same state, under either name),
+              and every control of a feature no model here has (HCRX_EL2 beyond what `max`
+              implements, the second fine-grained set, HAFGRTR_EL2).
+        - [ ] A core whose HCR_EL2.E2H is RES1. It runs what every core with FEAT_VHE runs, E2H
+              set, which cortex-a710 witnesses (`el2_entry`, `el2_selftest`, `el2_trap`);
+              no model here is a core that cannot clear the bit.
+        - [ ] The imx8mp EL3 block's SCR_EL3 write ahead of the EL2 seat: QEMU takes a write of
+              ICC_SRE_EL2 at EL3 with SCR_EL3.NS clear, where the GIC specification has it
+              UNDEFINED.
+        - [ ] The EL2 seat under a GICv2-driver kernel on a core that has the GIC
+              system-register interface (it leaves ICC_SRE_EL2.SRE as found and clears
+              ICC_SRE_EL1.SRE): QEMU's GICv2 `virt` reports no interface.
+        - [ ] The AMUSERENR_EL0 clear on a core with the activity monitors: no model here has
+              the unit. The write traps to EL3 where firmware left CPTR_EL3.TAM set.
+        - [ ] `-mstrict-align` on `el2.cc`: QEMU faults no unaligned access made untranslated,
+              so an image built without it boots on every emulated arm.
+        - [ ] A trap the kernel itself takes to EL2: `kickos_arm64_el2_trap` hands it back as an
+              undefined instruction and the kernel's fatal path ends the system. `el2_trap`
+              drives the path from EL0 alone.
         - [ ] SCTLR_EL1.SA and SA0: a misaligned SP at EL1 or EL0 faults.
       - **The clocks and the bench itself:**
         - [ ] A capture that crosses a 32-bit wrap of each clock M10.6.11 moved to the overflow
@@ -770,6 +792,19 @@ tests, tools and apps, with no ratio (maintainer, 2026-10-09); no gate is writte
               owner-death rows M10.6.11 added to `bench`. With it, the end-of-wait scan's bound,
               about S^2 steps under the kernel lock for S thread slots (found by the invariants
               audit, 2026-10-21).
+
+## Tests driven by a debugger (maintainer, 2026-12-22)
+
+A test that needs gdb to plant its condition is a smell: replace each with an image or an
+emulator log that shows the same thing.
+
+- [ ] `*_gdb_space` (`hello`, `check_gdb_space.sh`): it tests `tools/gdb/kickos.py` itself.
+- [ ] `*_gdb_main` (`tlsprobe`, `check_gdb_space.sh`): the same tool, on a program's own symbols.
+- [ ] `*_callrace` (`check_callrace.sh`).
+- [ ] `*_codewindow_past_*` (`check_codewindow.sh`).
+- [ ] `*_faultpendsvc` (`check_fault_pendsvc.sh`).
+- [ ] `*_privwindow*` (`check_privwindow.sh`).
+- [ ] The `pspguard` arms that take a gdb (`tests/integration/gates/pspguard.cmake`).
 
 ## Parked (maintainer, 2026-11-10)
 
@@ -1009,10 +1044,31 @@ What is left here is what the step deliberately did not close.
 - [ ] **NO BAUD RATE IS PROGRAMMED ON THE CONSOLE.** The divider runs off a clock this port
       configures nothing else in, and the model ignores it entirely. Real hardware needs it, and it
       arrives with the clock tree rather than on its own.
-- [ ] **THE EL1-ENTRY PATH AND THE EL2 REFUSAL HAVE NO VEHICLE.** The machine always hands over at
-      EL3, so the branch that accepts a firmware handover at EL1 is never taken and the EL2 refusal
-      beside it has never fired. Both are one branch each and were written rather than left out, an
-      unnamed handover being worse than a named refusal.
+- [ ] **THE EL1-ENTRY AND EL2-ENTRY PATHS HAVE NO VEHICLE.** The machine hands an ELF over at
+      EL3, so the branches that accept a firmware handover at EL1 and at EL2 are never taken on it.
+      The EL2 drop they share with qemu-arm64 is witnessed there (`el2_entry`), and the EL3 block
+      runs its register half on every boot; what is unwitnessed is this chip's own branch into it.
+      QEMU enters this machine at EL2 only for a Linux Image, which the port does not build yet.
+- [ ] **THE imx8mp EL3 BLOCK LEAVES `SCR_EL3`'S OWN TRAP CONTROLS AS ARMv8.0 HAS THEM.** It
+      writes NS, RW and the RES1 bits. A later core entered at EL3 has controls there whose zero
+      traps to EL3 (API, APK, ATA, FGTEn, HXEn, EnSCXT), where this image seats no vector. The
+      block is this chip's own and the part's only A-profile core is the A53, where every one of
+      those bits is RES0; an EL3 seat by ID field belongs to the first chip that enters there
+      on a later core.
+- [ ] **`MPAM2_EL2` AND `MPAMHCR_EL2` ARE LEFT AS RESET.** At EL2 an access to either traps to
+      EL3 while `MPAM3_EL3.TRAPLOWER` holds its reset value of 1, so the EL2 seat cannot write
+      them unasked. Their traps are of EL1's own MPAM registers, which the kernel does not read
+      and EL0 cannot name. Write them when the kernel first uses MPAM, with the firmware
+      requirement stated.
+- [ ] **A BUILD WITHOUT OPTIMISATION FAILS THREE RULES ON arm64.** `CMAKE_BUILD_TYPE=Debug`
+      boots on qemu-arm64 and imx8mp-evk, but `arm64_entry` finds no ISB where it looks after the
+      CNTP_CTL_EL0 disable in `arch_timer_disarm` and `kickos_armv8a_percore_init`, `no_alloc`
+      finds newlib's allocator in `hello`, and on qemu-arm64 `kernel_got` refuses the address of
+      the EL refusal's own writer, which the unoptimised chip TU stores whole though it is linked
+      where it loads. None was looked into.
+- [ ] **`ZCR_EL2` AND `SMCR_EL2` ARE LEFT AS RESET.** The EL2 seat stops trapping SVE and SME,
+      and the vector length EL2 allows EL1 is not written, which matters the day the kernel
+      enables either for a task.
 - [ ] **`ICC_SGI1R_EL1.RS` IS IMPLEMENTED AND UNEXERCISED.** Every part in scope has affinity 0
       below 16, so the range selector is always zero and the send emits one write per cluster. A core
       with affinity 0 at or above 16 on an interface whose `ICC_CTLR_EL1.RSS` is clear REFUSES at

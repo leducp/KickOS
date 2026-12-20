@@ -9,7 +9,7 @@
 import copy
 
 from .composition import (
-    Cache, admit_composition, amp_port, gate_unit, read_composition, region_size,
+    Cache, admit_composition, amp_port, gate_unit, psci_released, read_composition, region_size,
 )
 from .descriptions import cluster_views
 from .manifest import read_manifest
@@ -85,6 +85,7 @@ def admit_partition(paths, manifest_path, node):
     partition = Partition(paths, admitted, manifest)
     check_devices(files, admitted)
     check_lines(files, admitted)
+    check_peer_start(files, admitted)
     check_reset_owner(files, admitted, manifest)
     check_led(files, admitted)
     check_unserved(files, admitted, manifest)
@@ -95,6 +96,27 @@ def admit_partition(paths, manifest_path, node):
     if report.refusals:
         return report, None
     return report, partition
+
+
+def check_peer_start(files, admitted):
+    """manifest.psci: node 0 starts through PSCI each peer whose chip says so, which its firmware
+    must answer, on the one conduit every such node states."""
+    first = admitted[0]
+    if first.psci_el1 is None:
+        return
+    for k, node in enumerate(admitted):
+        if k == 0 or node.psci_el1 is None or not psci_released(node.chip, node.cluster):
+            continue
+        if first.psci_el1 == "none":
+            files[0].refuse(first.psci_node, "manifest.psci",
+                            "node 0's `psci_el1` is `none` (from %s), so nothing starts node %d, which chip `%s` "
+                            "starts through PSCI: state `boot: { psci_el1: smc }`, or `hvc`, where the firmware "
+                            "answers PSCI" % (first.psci_from, k, node.chip.name))
+        elif node.psci_el1 != first.psci_el1:
+            files[0].refuse(first.psci_node, "manifest.psci",
+                            "node 0's `psci_el1` is `%s` (from %s) and node %d's is `%s` (from %s), and one "
+                            "firmware answers both" % (first.psci_el1, first.psci_from, k, node.psci_el1,
+                                                       node.psci_from))
 
 
 def mem_grants(admitted):

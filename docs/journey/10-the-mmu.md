@@ -143,7 +143,8 @@ loaded as `_estack - x9`.
 
 Then it reads `CurrentEL`. Which level QEMU hands over at is a property of the QEMU command line:
 plain `-M virt` hands over at EL1, `virtualization=on` at EL2, `secure=on` at EL3. This port is an
-EL1 kernel and refuses the other two by name, through `kickos_arm64_bad_el`. The silicon twin
+EL1 kernel: entered at EL2 it drops to EL1 (`kickos_arm64_el2_drop`), and it refuses EL3 by name,
+through `kickos_arm64_bad_el`. The silicon twin
 `imx8mp` (`arch/arm64/chip/imx8mp/startup.S`) is where the chip layer differs: that part hands
 over at EL3, so its `_start` programs the EL3 and EL2 registers a lower level cannot reach and
 then `eret`s down to EL1. Both chips meet at `KICKOS_ARM64_BOOT_EL1`.
@@ -160,8 +161,8 @@ x9             0xffffff8000000000  -549755813888
 ```
 
 EL is 1, and bit 0 of `SCTLR_EL1` (the M bit, MMU enable) is clear. To see the refusal, run the
-image without gdb under `-M virt,virtualization=on`: it prints
-`KickOS: qemu-arm64 entered at EL2, and this port implements EL1 only` and exits.
+image without gdb under `-M virt,secure=on`: it prints
+`KickOS: qemu-arm64 entered at EL3, and this port takes over at EL2 or runs at EL1` and exits.
 
 **Why, and the contract:** [Book: Interrupts and traps](../book/interrupts-and-traps.md),
 [Reference: boards.md](../reference/boards.md) (the `qemu-arm64` entry)
@@ -366,7 +367,7 @@ arch_aspace_map (space=0xffffff8040322000, va=1077116928, pa=1077116928, pages=5
 ```
 
 The space handle `0xffffff8040322000` is the root frame `0x40322000` seen through the direct map.
-`rights=5` is `ARCH_MAP_R | ARCH_MAP_X` (app text at `0x40105000`), `rights=3` is
+`rights=5` is `ARCH_MAP_R | ARCH_MAP_X` (app text at `0x40107000`), `rights=3` is
 `ARCH_MAP_R | ARCH_MAP_W` (app data at `0x40200000`, in the frames at `0x40325000`, then the
 stack at `0x40338000`, above its guard page at `0x40337000`).
 
@@ -442,13 +443,13 @@ two translations for one address in the TLB.
 **Try it:** root runs the init's program, so load its symbols with
 `add-symbol-file build/qemu-arm64/user/apps/common/hello/hello.kimg/image0.elf`, then
 `break kickos_root_entry` (it is the first user instruction, Stop 8), `continue`, and use the
-helper: `uwalk 0x40105000`, `uwalk 0x40200000`, `uwalk 0x40338000`, `uwalk 0x40337000`,
+helper: `uwalk 0x40107000`, `uwalk 0x40200000`, `uwalk 0x40338000`, `uwalk 0x40337000`,
 `uwalk 0x09000000`. You should see:
 
 ```
 L1[1] = 0x0000000040323003
 L2[0] = 0x0000000040324003
-L3[261] = 0x0020000040105fc3
+L3[263] = 0x0020000040107fc3
 ...
 L3[0] = 0x0060000040325f43
 ...

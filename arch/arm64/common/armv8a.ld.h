@@ -44,9 +44,10 @@
  * PA plus this. A multiple of 2^39, so every alignment below is the same either side. */
 #define KICKOS_ARM64_VA_BASE    0xFFFFFF8000000000
 
-/* The identity-linked span: one page for the entry code, the EL refusal reporter and the
- * strings it reads, plus the four 4 KiB translation tables of boot_tables.inc. */
-#define KICKOS_ARM64_BOOT_SIZE  20K
+/* The identity-linked span: three pages for the entry code, the EL refusal reporter and EL2
+ * (its vector table alone is 2 KiB, 2 KiB aligned, and an unoptimised build fills the third),
+ * plus the four 4 KiB tables of boot_tables.inc. */
+#define KICKOS_ARM64_BOOT_SIZE  28K
 
 /* The one level-2 block mapped read-only and executable (boot_tables.inc). Everything fetched
  * fits below this boundary and everything stored to starts at it, on both sides of the split. */
@@ -322,6 +323,16 @@ SECTIONS
         __kickos_frame_pool_start = .;
         . += KICKOS_ARM64_FRAME_POOL_SIZE;
         __kickos_frame_pool_end = .;
+    } > RAM
+
+    /* Only untranslated EL2 touches these. Outside .bss, on pages of their own: cacheable .bss
+       zeroing or a neighbour's store would leave a dirty line whose eviction overwrites a live
+       EL2 frame. */
+    .el2_stacks (NOLOAD) : AT(ADDR(.el2_stacks) - KICKOS_ARM64_VA_BASE) ALIGN(4096)
+    {
+        __kickos_arm64_el2_stacks = .;
+        . += KICKOS_ARMV8A_EL2_STACK * KICKOS_NUM_CORES;
+        . = ALIGN(4096);
     } > RAM
 
     /* The kernel address of output address 0, so the frame allocator answers in the addresses

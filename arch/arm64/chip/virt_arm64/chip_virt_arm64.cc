@@ -29,6 +29,7 @@
 #else
 #include "gicv2.h"
 #endif
+#include "psci.h"
 #include "regs/pl011.h"
 #include "smp_bringup.h"
 
@@ -186,7 +187,8 @@ namespace
     // File scope: as locals the compiler may stage them on the stack through memcpy, and this
     // path runs before the C runtime. In the boot span because the reader runs there.
     KICKOS_BOOT_RODATA char const BAD_EL_HEAD[] = "KickOS: qemu-arm64 entered at EL";
-    KICKOS_BOOT_RODATA char const BAD_EL_TAIL[] = ", and this port implements EL1 only\n";
+    KICKOS_BOOT_RODATA char const BAD_EL_TAIL[] =
+        ", and this port takes over at EL2 or runs at EL1\n";
     char const BAD_CNTFRQ[] =
         "KickOS: qemu-arm64 CNTFRQ_EL0 does not divide a second exactly\n";
 
@@ -204,26 +206,7 @@ namespace
 
     // QEMU `virt` holds every core but the first inside its own PSCI implementation: a
     // secondary's first instruction is the one CPU_ON names, and a reset is SYSTEM_RESET.
-    //
-    // The conduit is a chip constant: QEMU's `/psci` node says "hvc" under `-M virt` and "smc"
-    // under `-M virt,virtualization=on`, and startup.S admits a handover at EL1 alone, the
-    // configuration whose method is "hvc".
-    //
-    // SMCCC: the function identifier in x0, the arguments in x1..x3, the result back in x0;
-    // x4..x17 are the callee's scratch.
-    long psci_hvc(uint32_t fn, uint64_t a1, uint64_t a2, uint64_t a3)
-    {
-        register uint64_t x0 __asm("x0") = fn;
-        register uint64_t x1 __asm("x1") = a1;
-        register uint64_t x2 __asm("x2") = a2;
-        register uint64_t x3 __asm("x3") = a3;
-        __asm volatile("hvc #0"
-                       : "+r"(x0), "+r"(x1), "+r"(x2), "+r"(x3)
-                       :
-                       : "x4", "x5", "x6", "x7", "x8", "x9", "x10", "x11", "x12", "x13",
-                         "x14", "x15", "x16", "x17", "memory");
-        return static_cast<long>(x0);
-    }
+    using kickos::arm64::psci_call;
 
     constexpr uint32_t PSCI_FN_SYSTEM_RESET = 0x84000009u;
 
@@ -290,7 +273,7 @@ namespace
             uintptr_t const entry = static_cast<uintptr_t>(KICKOS_AMP_PARTITION_BASE)
                                     + amp_node_offset(node);
             uint64_t const core = kickos_amp_node_core(node);
-            long const rc = psci_hvc(PSCI_FN64_CPU_ON, cluster | core, entry, 0);
+            long const rc = psci_call(PSCI_FN64_CPU_ON, cluster | core, entry, 0);
             if (rc != PSCI_SUCCESS)
             {
                 kpanic_enter();
@@ -333,7 +316,7 @@ namespace
         for (uint32_t index = 1; index < KICKOS_NUM_CORES; index++)
         {
             // context_id is zero: a secondary reads its identity out of MPIDR_EL1.
-            long const rc = psci_hvc(PSCI_FN64_CPU_ON, cluster | index, entry, 0);
+            long const rc = psci_call(PSCI_FN64_CPU_ON, cluster | index, entry, 0);
             if (rc != PSCI_SUCCESS)
             {
                 kpanic_enter();
@@ -408,7 +391,7 @@ int arch_reboot(uint32_t outcome)
     {
         return -KOS_ENOSYS;
     }
-    if (psci_hvc(PSCI_FN_SYSTEM_RESET, 0, 0, 0) < 0)
+    if (psci_call(PSCI_FN_SYSTEM_RESET, 0, 0, 0) < 0)
     {
         return -KOS_ENOSYS;
     }
@@ -527,9 +510,10 @@ KICKOS_BOOT_TEXT void kickos_arm64_bad_el(unsigned long el)
 // Anchors this archive member (arch/CMakeLists.txt, "Seam fallbacks"): startup.S branches
 // here, so the link extracts this object while scanning the chip archive, before the arch
 // archive that carries arch_console_flush_sync's fallback.
-void Reset_Handler(void)
+void Reset_Handler(unsigned long entry_el)
 {
     kickos::arm64::crt_ranges_init();
+    kickos_arm64_entry_el = static_cast<uint8_t>(entry_el);
     // Ahead of arch_init, which publishes this core's affinity into that region. A peer's
     // call is a no-op by node index.
     arch_amp_shared_zero();

@@ -77,7 +77,7 @@ the stops below explain:
 ## Part 1: SMP
 
 ### Stop 1: four cores at reset, three held by firmware
-**Where:** `arch/arm64/chip/virt_arm64/startup.S` (`_start`); `arch/arm64/chip/virt_arm64/chip_virt_arm64.cc`, `psci_hvc`
+**Where:** `arch/arm64/chip/virt_arm64/startup.S` (`_start`); `arch/arm64/chip/virt_arm64/chip_virt_arm64.cc`; `arch/arm64/common/psci.h`, `psci_call`
 
 On the reference walk, reset had one core to start. Here QEMU creates four, but only CPU#0 runs
 `_start`. The other three are held inside QEMU's own firmware, which implements PSCI (the Arm
@@ -150,7 +150,7 @@ each other core at `kickos_armv8a_secondary_entry`:
         {
             // context_id in x3, which PSCI hands the entry point in x0. Zero: a secondary
             // reads its identity out of MPIDR_EL1.
-            long const rc = psci_hvc(PSCI_FN64_CPU_ON, cluster | index, entry, 0);
+            long const rc = psci_call(PSCI_FN64_CPU_ON, cluster | index, entry, 0);
             if (rc != PSCI_SUCCESS)
             {
                 kpanic_enter();
@@ -160,7 +160,8 @@ each other core at `kickos_armv8a_secondary_entry`:
         }
 ```
 
-`psci_hvc` is a hypervisor call (`hvc #0`) with the function number in x0, the standard calling
+`psci_call` is a hypervisor call here (`hvc #0`, the conduit this machine answers on for a kernel
+it enters at EL1) with the function number in x0, the standard calling
 convention for firmware services. The `entry` address must be a *physical* address in the
 identity-mapped part of the image, because the new core fetches it with translation off; the
 function refuses a high-half entry before it asks.

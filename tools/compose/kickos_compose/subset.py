@@ -61,7 +61,7 @@ RULES = (
     "manifest.cores", "manifest.amp", "manifest.window", "manifest.priority", "manifest.barrier",
     "manifest.description-path", "manifest.description-unknown", "manifest.default-path", "manifest.default-unknown",
     "manifest.bound", "manifest.console", "manifest.block-cache",
-    "manifest.target", "manifest.receiver", "manifest.right",
+    "manifest.target", "manifest.receiver", "manifest.right", "manifest.psci",
     "partition.device", "partition.port", "partition.unserved", "partition.region", "partition.cached-incoherent",
     "partition.gate-budget", "partition.lone", "partition.line", "partition.bootloader", "partition.stdout",
     "partition.led",

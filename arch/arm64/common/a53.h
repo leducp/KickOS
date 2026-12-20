@@ -24,6 +24,9 @@ extern "C"
     // VA - PA for the kernel's half, defined by the chip linker script.
     extern unsigned char __kickos_arm64_va_base[];
 
+    // Entry level of the primary; Reset_Handler writes it after .bss is zeroed.
+    extern uint8_t kickos_arm64_entry_el;
+
     // Seats the tick conversion arch_clock_now and arch_timer_arm read, from CNTFRQ_EL0.
     // Returns the frequency, or 0 when it does not divide a second exactly and the conversion
     // would be lossy. CNTFRQ_EL0 is firmware-programmed, so 0 also covers a handover that left
