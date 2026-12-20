@@ -703,9 +703,9 @@ uint32_t kos_periph_clock_hz(uintptr_t base);
 int kos_periph_enable(uintptr_t base);
 
 // Undo kos_periph_enable's supervisor-protect drop for the block at `base`, under the same
-// possession gate; the clock stays. Where the bus gates the block, it is unreachable from user
-// mode afterwards, its holder included, until the next kos_periph_enable. The holder's death
-// does the same.
+// possession gate; the clock stays, except on a chip whose one gate is the block's own clock.
+// Where the bus gates the block, it is unreachable from user mode afterwards, its holder
+// included, until the next kos_periph_enable. The holder's death does the same.
 // Idempotent. Returns 0, -KOS_EPERM, -KOS_EINVAL or -KOS_ENOSYS as kos_periph_enable does.
 int kos_periph_disable(uintptr_t base);
 
