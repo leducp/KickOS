@@ -225,6 +225,14 @@ tests/integration/check_rxirq.sh|rxirq.capture||pass|order|[rxirq] cycle 5:|[rxi
 tests/integration/check_rxirq.sh|rxirq.capture||pass|drop|[rxirq] PASS|
 tests/integration/check_rxirq.sh|rxirq.capture||error|after|[rxirq] cycle 5:|[rxirq] FAIL
 tests/integration/check_rxirq.sh|rxirq.capture||panic|after|[rxirq] cycle 2:|KERNEL PANIC: planted
+tests/integration/check_i2cscan.sh|i2cscan-rx72m.capture||open|swap|open rc 0|open rc -11
+tests/integration/check_i2cscan.sh|i2cscan-rx72m.capture||open|swap|with 4 lines|with 0 lines
+tests/integration/check_i2cscan.sh|i2cscan-rx72m.capture||error|after|open rc 0|[i2cscan] ERROR: 0x50 rc -11
+tests/integration/check_i2cscan.sh|i2cscan-rx72m.capture||count|drop|0 devices|
+tests/integration/check_i2cscan.sh|i2cscan-rx72m.capture||pass|drop|[i2cscan] PASS|
+tests/integration/check_i2cscan.sh|i2cscan-rx72m.capture||pass|order|0 devices|[i2cscan] PASS
+tests/integration/check_i2cscan.sh|i2cscan-rx72m.capture||fault|after|[i2cscan] PASS|=== THREAD FAULT === thread 'main' killed, system continues
+tests/integration/check_i2cscan.sh|i2cscan-rx72m.capture||panic|after|open rc 0|KERNEL PANIC: planted
 tests/integration/check_c6blink.sh|c6blink.capture||holder|swap|holder rc -22 (want -22)|holder rc -1 (want -22)
 tests/integration/check_c6blink.sh|c6blink.capture||blink-start|drop|blinking GPIO10|
 tests/integration/check_c6blink.sh|c6blink.capture||blink|drop|PASS (pad tracked|

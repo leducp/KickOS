@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: CECILL-C
+# Copyright (c) 2026 Philippe Leduc
+#
+# RIIC1 is the device of the board's i2c0.
+
+version: 1
+stdout: kernel
+ends: main
+
+tasks:
+  - name: main
+    program: main
+    priority: 10
+    ceiling: 10
+    devices: [/dev/riic1]
+    lines: { irq0: /dev/riic1/rxi, irq1: /dev/riic1/txi, irq2: /dev/riic1/tei, irq3: /dev/riic1/eei }
+    authority: [pinmux]
