@@ -128,9 +128,38 @@ devices:
     lines:
       rxi: { number: 116, ref: "Table 15.5 Interrupt Vector Table (3/6), p.523" }
       txi: { number: 117, ref: "Table 15.5 Interrupt Vector Table (3/6), p.523" }
-  riic0: { window: [0x00088300, 0x20], symbol: RIIC0, ref: "Table 5.1 List of I/O Registers (Address Order), p.227" }
-  riic1: { window: [0x00088320, 0x20], symbol: RIIC1, ref: "Table 5.1 List of I/O Registers (Address Order), p.227" }
-  riic2: { window: [0x00088340, 0x20], symbol: RIIC2, ref: "Table 5.1 List of I/O Registers (Address Order), p.228" }
+  # Any RIIC channel, which a board may wire as an I2C bus. TEI and EEI are sources of the level
+  # group BL1: line 256 + 32 + the source's bit.
+  riic0:
+    window: [0x00088300, 0x20]
+    symbol: RIIC0
+    ref: "Table 5.1 List of I/O Registers (Address Order), p.227"
+    bus_pins: { i2c: [scl, sda] }
+    lines:
+      rxi: { number: 52, ref: "Table 15.5 Interrupt Vector Table (2/6), p.522" }
+      txi: { number: 53, ref: "Table 15.5 Interrupt Vector Table (2/6), p.522" }
+      tei: { number: 301, ref: "Table 15.7 Group Interrupt Requests (2/3), GRPBL1.IS13, p.531" }
+      eei: { number: 302, ref: "Table 15.7 Group Interrupt Requests (2/3), GRPBL1.IS14, p.531" }
+  riic1:
+    window: [0x00088320, 0x20]
+    symbol: RIIC1
+    ref: "Table 5.1 List of I/O Registers (Address Order), p.227"
+    bus_pins: { i2c: [scl, sda] }
+    lines:
+      rxi: { number: 50, ref: "Table 15.5 Interrupt Vector Table (2/6), p.522" }
+      txi: { number: 51, ref: "Table 15.5 Interrupt Vector Table (2/6), p.522" }
+      tei: { number: 316, ref: "Table 15.7 Group Interrupt Requests (2/3), GRPBL1.IS28, p.531" }
+      eei: { number: 317, ref: "Table 15.7 Group Interrupt Requests (2/3), GRPBL1.IS29, p.531" }
+  riic2:
+    window: [0x00088340, 0x20]
+    symbol: RIIC2
+    ref: "Table 5.1 List of I/O Registers (Address Order), p.228"
+    bus_pins: { i2c: [scl, sda] }
+    lines:
+      rxi: { number: 54, ref: "Table 15.5 Interrupt Vector Table (2/6), p.522" }
+      txi: { number: 55, ref: "Table 15.5 Interrupt Vector Table (2/6), p.522" }
+      tei: { number: 303, ref: "Table 15.7 Group Interrupt Requests (2/3), GRPBL1.IS15, p.531" }
+      eei: { number: 304, ref: "Table 15.7 Group Interrupt Requests (2/3), GRPBL1.IS16, p.531" }
   # One byte per port in each register row, PMR beside PDR and PODR, so a grant of the window
   # reaches every pin's general-I/O switch, the console's included. Each port's DSCR2 sits in
   # /dev/mpc.
@@ -225,10 +254,28 @@ memory:
     link: { region: FVECT, access: rx }
     ref: "2.6.1 Exception Vector Table, Figure 2.8, p.178"
 
+# The word arch_pinmux_set takes: PmnPFS in bits 7:0, the pin's PORTm.PMR bit in bit 8, and bit 9
+# arming the PmnPFS write. A routed function sets PMR and arms the write; the release word arms
+# the write of PSEL 0 with PMR 0, the pin a general input again. A pin on SCLn or SDAn is an
+# N-channel open drain by its function, so the class adds no bit.
+pad:
+  mask: 0x3FF
+  select_shift: 0
+  function: 0x300
+  class: { i2c: 0x000 }
+  release: 0x200
+  ref: "23.2.3 P1n Pin Function Control Register (P1nPFS), p.925; 23.4.1 Procedure for Specifying Input/Output Pin Function, p.977"
+
 # Pins are Pmn. A selector is the PSEL value, in decimal, that PmnPFS takes. A port register
 # is one byte per port in a row, so a pin's `gpio` bit is its bit along the row: port index
 # times 8 plus n, the index running 0 to 9, A to H, J to N, then Q, with no gaps (PB is 11).
 pins:
+  P12: { psel15: { function: riic0.scl, ref: "Table 23.5 Register Settings for Input/Output Pin Function, p.926" }, gpio: port.10 }
+  P13: { psel15: { function: riic0.sda, ref: "Table 23.5 Register Settings for Input/Output Pin Function, p.926" }, gpio: port.11 }
+  P16: { psel15: { function: riic2.scl, ref: "Table 23.5 Register Settings for Input/Output Pin Function, p.926" }, gpio: port.14 }
+  P17: { psel15: { function: riic2.sda, ref: "Table 23.5 Register Settings for Input/Output Pin Function, p.926" }, gpio: port.15 }
+  P20: { psel15: { function: riic1.sda, ref: "Table 23.8 Register Settings for Input/Output Pin Function, p.929" }, gpio: port.16 }
+  P21: { psel15: { function: riic1.scl, ref: "Table 23.8 Register Settings for Input/Output Pin Function, p.929" }, gpio: port.17 }
   P80: { gpio: port.64 }
   PB0: { psel11: sci6.rxd, gpio: port.88 }
   PB1: { psel11: sci6.txd, gpio: port.89 }
