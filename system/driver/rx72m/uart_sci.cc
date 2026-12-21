@@ -149,6 +149,7 @@ extern "C"
 
 int32_t kos_uart_open(struct kos_uart* u, struct kos_uart_config const* cfg)
 {
+    u->base = 0u;
     int32_t const bad_cfg = kos_uart_cfg_check(cfg);
     if (bad_cfg != 0)
     {
@@ -180,6 +181,7 @@ int32_t kos_uart_open(struct kos_uart* u, struct kos_uart_config const* cfg)
     if (not drained)
     {
         // Nothing in the channel has been written yet, so this leaves it as it was found.
+        u->base = 0u;
         return -KOS_EBUSY;
     }
     r8(u->base + rs::SCR_OFFSET) = 0u; // TE, RE, TIE, RIE off; CKE = 00 = on-chip BRG
@@ -201,11 +203,13 @@ int32_t kos_uart_open(struct kos_uart* u, struct kos_uart_config const* cfg)
         uint32_t const clk = kos_periph_clock_hz(u->base);
         if (clk == 0u)
         {
+            u->base = 0u;
             return -KOS_ENOSYS; // a divisor off a guessed clock garbles the wire
         }
         kickos::rx::reg::sci::BaudSetting bs;
         if (not rs::baud_select(clk, cfg->baud, &bs))
         {
+            u->base = 0u;
             return -KOS_ENOTSUP; // outside 0 <= BRR <= 255 for every legal divider
         }
         r8(u->base + rs::SMR_OFFSET) = static_cast<uint8_t>(frame | bs.cks);
@@ -242,7 +246,7 @@ uint32_t kos_uart_read(struct kos_uart* u, unsigned char* dst, uint32_t n)
         {
             if ((seen & rs::SSR_ORER) != 0u)
             {
-                kos_counter_increment(&u->stats->rx_overrun, 1u);
+                kos_counter_increment(&u->stats->rx_dropped, 1u);
             }
             if ((seen & rs::SSR_FER) != 0u)
             {
@@ -254,12 +258,20 @@ uint32_t kos_uart_read(struct kos_uart* u, unsigned char* dst, uint32_t n)
             }
             // Read RDR FIRST (Fig.42.21 step [6] p.2243) or the overrun is unrecoverable.
             // Through a named copy: `(void)r8(...)` would not perform the volatile access.
-            unsigned char const bad = r8(u->base + rs::RDR_OFFSET);
-            (void)bad;
+            unsigned char const held = r8(u->base + rs::RDR_OFFSET);
             // Write 0 to exactly the bits that read 1, and 1 into the TDRE and RDRF
             // positions (Notes 1 and 2, p.2171).
             r8(u->base + rs::SSR_OFFSET) =
                 static_cast<uint8_t>((ssr & ~seen) | rs::SSR_TDRE | rs::SSR_RDRF);
+            // AT AN OVERRUN THE ARRIVING FRAME IS THE ONE LOST, with any FER or PER it carries,
+            // and RDR keeps the byte received before it (sec.42.2.11 ORER; Table 42.33). RDRF
+            // says that byte was not read yet.
+            if ((seen & rs::SSR_ORER) != 0u and (ssr & rs::SSR_RDRF) != 0u)
+            {
+                dst[got] = held;
+                got++;
+                kos_counter_increment(&u->stats->rx_bytes, 1u);
+            }
             continue;
         }
         if ((ssr & rs::SSR_RDRF) == 0u)
@@ -326,10 +338,15 @@ int32_t kos_uart_drained(struct kos_uart* u)
 
 int32_t kos_uart_close(struct kos_uart* u)
 {
+    if (u->base == 0u)
+    {
+        return 0;
+    }
     // One store clears TE, RE, TIE and RIE, which is every source this backend arms. In
     // asynchronous mode TE and RE are writable under any condition (sec.42.2.10 p.2167
     // Note 3). This TRUNCATES a frame still shifting, hence flush before close.
     r8(u->base + rs::SCR_OFFSET) = 0u;
+    u->base = 0u;
     return 0;
 }
 

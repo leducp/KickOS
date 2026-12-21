@@ -26,7 +26,6 @@
 #include <kickos/sys/errno.h>  // KOS_ENOTSUP, KOS_ENOSYS, KOS_EBUSY
 
 #include <regs/usart.h>
-#include <usart_class.h> // usart_tx_ready
 
 #include <stdint.h>
 
@@ -123,6 +122,48 @@ namespace
         }
         return static_cast<int32_t>(rate);
     }
+
+    // PE latched for a byte DR does not hold yet: the flag is not to be cleared before RXNE
+    // (RM0383 sec.19.6.1, PE), and no other latch is waiting on the clear.
+    bool parity_early(uint32_t sr)
+    {
+        return (sr & (ru::SR_PE | ru::SR_RXNE | ru::SR_ORE)) == ru::SR_PE;
+    }
+
+    // Counts the receive errors `sr` shows and completes their clear sequence, the DR read.
+    // True with `*byte` the byte DR held where that byte is good.
+    bool rx_error_take(struct kos_uart* u, uint32_t sr, unsigned char* byte)
+    {
+        if ((sr & ru::SR_ORE) != 0u)
+        {
+            kos_counter_increment(&u->stats->rx_dropped, 1u);
+        }
+        if ((sr & ru::SR_FE) != 0u)
+        {
+            kos_counter_increment(&u->stats->rx_framing, 1u);
+        }
+        if ((sr & ru::SR_PE) != 0u)
+        {
+            kos_counter_increment(&u->stats->rx_parity, 1u);
+        }
+        // NF flags noise on a byte that framed correctly, so it is not folded into rx_framing;
+        // it is still cleared with the others.
+        uint32_t const late = r32(u->base + ru::DR_OFFSET);
+        // AN OVERRUN LOSES THE ARRIVING BYTE, NOT THE PENDING ONE: "the RDR register content is
+        // not lost" (RM0383 sec.19.3.3), so that read recovers a good byte.
+        //
+        // RXNE is what says whether there is a byte to recover: it reads 0 here when the last
+        // valid byte was taken between the SR and the DR access, and the read is then a dummy
+        // (RM0383 sec.19.3.3). PE, FE and NF each mean the receiver could not trust what it
+        // decoded, so those still drop.
+        if ((sr & (ru::SR_PE | ru::SR_FE | ru::SR_NF)) != 0u or (sr & ru::SR_RXNE) == 0u)
+        {
+            return false;
+        }
+        *byte = static_cast<unsigned char>(late & 0xFFu);
+        kos_counter_increment(&u->stats->rx_bytes, 1u);
+        return true;
+    }
 }
 
 extern "C"
@@ -130,6 +171,7 @@ extern "C"
 
 int32_t kos_uart_open(struct kos_uart* u, struct kos_uart_config const* cfg)
 {
+    u->base = 0u;
     int32_t const bad_cfg = kos_uart_cfg_check(cfg);
     if (bad_cfg != 0)
     {
@@ -159,6 +201,7 @@ int32_t kos_uart_open(struct kos_uart* u, struct kos_uart_config const* cfg)
     if (not drained)
     {
         // Nothing in the channel has been written yet, so this leaves it as it was found.
+        u->base = 0u;
         return -KOS_EBUSY;
     }
     r32(u->base + ru::CR1_OFFSET) = 0u; // UE=0: channel off, every source disarmed
@@ -174,11 +217,13 @@ int32_t kos_uart_open(struct kos_uart* u, struct kos_uart_config const* cfg)
         uint32_t const clk = kos_periph_clock_hz(u->base);
         if (clk == 0u)
         {
+            u->base = 0u;
             return -KOS_ENOSYS;
         }
         uint32_t const brr = (clk + cfg->baud / 2u) / cfg->baud; // round to nearest
         if (brr < ru::BRR_MIN or brr > ru::BRR_MASK)
         {
+            u->base = 0u;
             return -KOS_ENOTSUP; // outside the 12-bit mantissa + 4-bit fraction reach
         }
         r32(u->base + ru::BRR_OFFSET) = brr;
@@ -208,38 +253,15 @@ uint32_t kos_uart_read(struct kos_uart* u, unsigned char* dst, uint32_t n)
         uint32_t const sr = r32(u->base + ru::SR_OFFSET);
         if ((sr & ru::SR_RX_ERRORS) != 0u)
         {
-            if ((sr & ru::SR_ORE) != 0u)
+            if (parity_early(sr))
             {
-                kos_counter_increment(&u->stats->rx_overrun, 1u);
+                break;
             }
-            if ((sr & ru::SR_FE) != 0u)
+            unsigned char byte = 0;
+            if (rx_error_take(u, sr, &byte))
             {
-                kos_counter_increment(&u->stats->rx_framing, 1u);
-            }
-            if ((sr & ru::SR_PE) != 0u)
-            {
-                kos_counter_increment(&u->stats->rx_parity, 1u);
-            }
-            // NF flags noise on a byte that framed correctly, so it is not folded into
-            // rx_framing; it is still cleared with the others.
-            //
-            // Through a named copy, not a cast to void: discarding a volatile lvalue does
-            // not perform the access at all, and the ACCESS is the second half of the clear
-            // sequence.
-            uint32_t const late = r32(u->base + ru::DR_OFFSET);
-            // AN OVERRUN HERE LOSES THE ARRIVING BYTE, NOT THE PENDING ONE, so that read is
-            // a data recovery and not only a clear: "the RDR register content is not lost"
-            // (RM0383 sec.19.3.3). Dropping it would discard a good byte on every overrun.
-            //
-            // RXNE is what says whether there is a byte to recover: it reads 0 here when the
-            // last valid byte was taken between the SR and the DR access, and the read is
-            // then a dummy (RM0383 sec.19.3.3). PE, FE and NF each mean the receiver could
-            // not trust what it decoded, so those still drop.
-            if ((sr & (ru::SR_PE | ru::SR_FE | ru::SR_NF)) == 0u and (sr & ru::SR_RXNE) != 0u)
-            {
-                dst[got] = static_cast<unsigned char>(late & 0xFFu);
+                dst[got] = byte;
                 got++;
-                kos_counter_increment(&u->stats->rx_bytes, 1u);
             }
             continue;
         }
@@ -256,17 +278,23 @@ uint32_t kos_uart_read(struct kos_uart* u, unsigned char* dst, uint32_t n)
 
 uint32_t kos_uart_write(struct kos_uart* u, unsigned char const* src, uint32_t n)
 {
-    // PE ALONE among the receive latches is cleared by a read of SR followed by a read OR A
-    // WRITE of DR (RM0383 sec.19.6.1), which is exactly the pair below, so a parity error
-    // latched between two service passes is lost to stats.rx_parity. The counter is all that
-    // is lost: reception is unaffected, PEIE stays 0, and the service route opens 8N1, where
-    // PCE is 0 and PE cannot set at all. A consumer that opens WITH parity must fold the SR
-    // read into this loop instead of calling usart_tx_ready. ORE, FE and NF need a DR READ to
-    // clear, which a transmit is not, so they survive this loop.
     uint32_t i = 0;
     while (i < n)
     {
-        if (not kickos::stm32f411::driver::usart_tx_ready(u->base))
+        uint32_t const sr = r32(u->base + ru::SR_OFFSET);
+        if ((sr & ru::SR_PE) != 0u)
+        {
+            // THIS SR READ AND THE DR WRITE BELOW ARE A CLEAR SEQUENCE OF PE (RM0383
+            // sec.19.6.1), and of PE alone: the byte it tags would then be read as good.
+            if (parity_early(sr))
+            {
+                break;
+            }
+            unsigned char byte = 0;
+            (void)rx_error_take(u, sr, &byte); // never delivered: PE is set
+            continue;
+        }
+        if ((sr & ru::SR_TXE) == 0u)
         {
             break;
         }
@@ -305,8 +333,13 @@ int32_t kos_uart_drained(struct kos_uart* u)
 
 int32_t kos_uart_close(struct kos_uart* u)
 {
+    if (u->base == 0u)
+    {
+        return 0;
+    }
     // UE=0 takes TE, RE and every interrupt enable with it in one write.
     r32(u->base + ru::CR1_OFFSET) = 0u;
+    u->base = 0u;
     return 0;
 }
 

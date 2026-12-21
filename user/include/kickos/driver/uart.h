@@ -139,16 +139,30 @@ extern "C"
     //
     // Nothing may transfer before open returns non-negative. Several parts also make the
     // divisor unwritable while the transmitter is enabled.
+    //
+    // A refusal leaves u->base 0, whatever a close made on the way answered.
     int32_t kos_uart_open(struct kos_uart* u, struct kos_uart_config const* cfg);
 
-    // Take up to n bytes from the receiver and return how many arrived, 0 when nothing is
-    // pending. Also the place the chip's receive-error latches are read and cleared, which
-    // is why it must be called even by a consumer that discards the bytes: on several parts
-    // an uncleared framing or overrun flag inhibits all further reception.
+    // Take up to n bytes from the receiver and return how many were delivered. Also the place
+    // the chip's receive-error latches are read and cleared, which is why it must be called
+    // even by a consumer that discards the bytes: on several parts an uncleared framing or
+    // overrun flag inhibits all further reception.
     //
-    // Counts stats.rx_bytes (bytes taken off the wire) and stats.rx_overrun / rx_framing /
-    // rx_parity. rx_dropped belongs to the consumer that owns the ring, this class moving
-    // bytes without one.
+    // A BYTE RECEIVED WITH A FRAMING OR PARITY ERROR IS DROPPED: counted in stats.rx_framing or
+    // rx_parity, not delivered, not counted in rx_bytes, and the call returns no error for it.
+    // A controller that does not tag the byte the error belongs to delivers it and counts the
+    // error. The call examines at most n received words, dropped ones included, SO A RETURN OF
+    // 0 DOES NOT SAY THE RECEIVER IS EMPTY: n words all dropped return 0 with more behind them.
+    // Only a return below n with nothing dropped by the call does.
+    //
+    // A HARDWARE OVERRUN IS COUNTED IN stats.rx_dropped, once for each overrun flag seen, and
+    // the bytes read around it are delivered. The count is a lower bound: the flag says one
+    // byte at least was lost, not how many. The consumer that owns the ring counts the bytes
+    // its ring refused in the same counter.
+    //
+    // EVERY READ OF A REGISTER THAT CLEARS ERROR LATCHES COUNTS THEM, whichever call makes it.
+    //
+    // Counts stats.rx_bytes: the bytes delivered.
     uint32_t kos_uart_read(struct kos_uart* u, unsigned char* dst, uint32_t n);
 
     // Hand up to n bytes to the transmitter and return how many it took, 0 when the
@@ -186,7 +200,12 @@ extern "C"
     int32_t kos_uart_drained(struct kos_uart* u);
 
     // Quiesce the channel: transmit and receive off, every interrupt source this backend
-    // armed disarmed. Returns 0, or a negative kos_errno. Idempotent.
+    // armed disarmed. Returns 0, or a negative kos_errno. Idempotent: an object whose base is 0
+    // returns 0 and nothing is touched, and a close that returns 0 zeroes the base. A CLOSE
+    // THAT FAILS KEEPS THE BASE, so the caller can retry it.
+    //
+    // The base rules here and in kos_uart_open take a kos_uart that was zero-initialised: one
+    // never opened and never zeroed holds an indeterminate base, which a close stores through.
     //
     // RELEASES NOTHING: the MMIO grant and any ring block are still held after this returns. A
     // block the open enabled through kos_periph_enable is disabled again, which on a chip whose

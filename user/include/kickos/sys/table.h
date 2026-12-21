@@ -9,6 +9,7 @@
 #ifndef KICKOS_SYS_TABLE_H
 #define KICKOS_SYS_TABLE_H
 
+#include <iso646.h> // and / or / not are macros in C, not keywords
 #include <stddef.h>
 #include <stdint.h>
 
@@ -148,6 +149,21 @@ struct kos_table_grant
     uint16_t priv_count;
     uint32_t badge; // an endpoint use's badge, which the init mints its copy with, or KOS_BADGE_NONE
 };
+
+// The place the kernel seats grant `k` of a task's grants at in the window list it builds from
+// the task's declaration: one place for each window and port range, in table order.
+static inline uint16_t kos_table_grant_place(struct kos_table_grant const* grants, uint16_t k)
+{
+    uint16_t place = 0;
+    for (uint16_t i = 0; i < k; i++)
+    {
+        if (grants[i].kind == KOS_GRANT_WINDOW or grants[i].kind == KOS_GRANT_PORTS)
+        {
+            place++;
+        }
+    }
+    return place;
+}
 
 struct kos_table_ref
 {

@@ -61,7 +61,7 @@ uint32_t op_right(uint8_t op);
 // cannot read back as accepted. Nothing is stored on any refusal.
 int32_t mode_apply(Atomic<uint32_t, Order::RELAXED>* mode, uint32_t flags, uint32_t required);
 
-// Build the 36-byte KOS_UART_STATS payload out of the LIVE counters, field by field: the
+// Build the 32-byte KOS_UART_STATS payload out of the LIVE counters, field by field: the
 // other thread keeps writing them, so no two fields need belong to the same instant.
 //
 // `tx_lost` is added into tx_dropped, for a service that counts part of its TX loss in a

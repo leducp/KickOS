@@ -415,9 +415,13 @@ if(_selftest_la57 AND TEST ${_tag}_selftest)
     "${PROJECT_SOURCE_DIR}/tests/integration/check_x86_64_la57.sh")
 endif()
 
-if(_selftest_parts GREATER 1)
-  get_property(_selftest_images GLOBAL PROPERTY KICKOS_SELFTEST_IMAGES)
+# An image the suite's gate above already boots is not registered twice.
+get_property(_selftest_images GLOBAL PROPERTY KICKOS_SELFTEST_IMAGES)
+if(_selftest_images)
   foreach(_img IN LISTS _selftest_images)
+    if(TEST ${_tag}_${_img})
+      continue()
+    endif()
     get_target_property(_mb_arms ${_img} KICKOS_TAP_ARMS)
     _selftest_image_sets(${_img} "${_selftest_skips_list}" "${_selftest_partials_list}"
                          _mb_img_skips _mb_img_partials)

@@ -985,7 +985,9 @@ void arch_irq_unmask(int line)
         // preempt an IrqLock-held section. IPR is shared per the ICU source table, so the
         // index comes from vector_to_ipr and NOT the vector; IR/IER stay vector-indexed.
         // IR latches a request while IER=0, so re-enabling here fires a raise taken while
-        // masked.
+        // masked. No barrier ahead of the enable, here or in a group's: the CPU's next
+        // peripheral-bus access starts only once its write in progress on any peripheral bus
+        // has completed (RX72M hardware manual R01UH0804EJ0120, 16.2.5).
         r8(ICU_IPR_BASE + vector_to_ipr(line)) = static_cast<uint8_t>(IPL_DEVICE);
         icu_ier_set(line, true);
     }

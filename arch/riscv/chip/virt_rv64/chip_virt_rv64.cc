@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// QEMU `virt` for RV64: NS16550A UART at 0x1000_0000, the CLINT at 0x0200_0000 and the
-// SiFive test finisher at 0x0010_0000. Run with:
+// QEMU `virt` for RV64: NS16550A UART at 0x1000_0000, the CLINT at 0x0200_0000, the PLIC at
+// 0x0C00_0000 and the SiFive test finisher at 0x0010_0000. Run with:
 // qemu-system-riscv64 -M virt -bios none -nographic -kernel <elf>.
 //
 // THE MMIO ADDRESSES BELOW ARE VIRTUAL: KICKOS_RV64_VA_BASE plus the physical address, the
@@ -32,6 +32,8 @@
 #include <stdint.h>
 
 #include "boot_layout.ld.h"
+#include "plic.h"
+#include "regs/ns16550.h"
 
 extern "C"
 {
@@ -69,22 +71,50 @@ namespace
     // names.
     constexpr uintptr_t DEV_VA = KICKOS_RV64_VA_BASE;
 
-    // QEMU `virt` NS16550A. Byte registers: THR at +0, LSR at +5 with bit 5 = holding
-    // register empty and bit 6 = transmitter empty (holding register AND shift register).
+    namespace ns = kickos::ns16550;
+    static_assert(ns::REG_WIDTH == 1u, "every access below is a byte");
     constexpr uintptr_t UART0_PA = KICKOS_RV64_UART0_PA;
     static_assert(UART0_PA == kickos::virt_rv64::mmap::UART0_BASE,
                   "the board's console is not the UART of this machine");
     constexpr uintptr_t UART0_BASE = DEV_VA + UART0_PA;
-    constexpr uintptr_t UART_THR = UART0_BASE + 0;
-    constexpr uintptr_t UART_LSR = UART0_BASE + 5;
-    constexpr uint8_t UART_LSR_THRE = 1u << 5;
-    constexpr uint8_t UART_LSR_TEMT = 1u << 6;
+
+    constexpr uintptr_t uart_reg(uintptr_t reg)
+    {
+        return UART0_BASE + reg * ns::REG_SPACING;
+    }
+
+    constexpr uintptr_t UART_THR = uart_reg(ns::REG_THR);
+    constexpr uintptr_t UART_LSR = uart_reg(ns::REG_LSR);
+    constexpr uint8_t UART_LSR_THRE = ns::LSR_THRE;
+    constexpr uint8_t UART_LSR_TEMT = ns::LSR_TEMT;
     constexpr uint32_t UART_POLL_BOUND = KICKOS_RV64_UART_POLL_BOUND;
 
     int ns16550_tx_slot_free(void) { return (r8(UART_LSR) & UART_LSR_THRE) != 0; }
     void ns16550_tx_push(uint8_t b) { r8(UART_THR) = b; }
     void ns16550_tx_irq_enable(void) {}
     void ns16550_tx_irq_disable(void) {}
+
+    constexpr uint8_t UART_LCR_8N1 = ns::LCR_WLS_8;
+
+    constexpr uintptr_t CONSOLE_WIN_BASE = UART0_PA;
+    constexpr size_t CONSOLE_WIN_SIZE = KICKOS_LAYOUT_UART0_SIZE;
+
+    // The divisor the boot left, captured by Reset_Handler. Both zero = not captured.
+    uint8_t g_console_dll = 0;
+    uint8_t g_console_dlm = 0;
+
+    namespace plic = kickos::virt_rv64::plic;
+    constexpr uintptr_t PLIC_BASE = DEV_VA + KICKOS_LAYOUT_PLIC_BASE;
+    // `riscv,ndev` of the device tree QEMU publishes.
+    constexpr uint32_t PLIC_SOURCES = 95;
+
+    uint32_t g_plic_owed = 0;
+
+    // Only while the core index is mhartid and the machine gives hart N the S context 2N + 1.
+    uint32_t plic_context(void)
+    {
+        return 2u * arch_cpu_id() + 1u;
+    }
 
     console_tx_backend const ns16550_console_backend = {
         ns16550_tx_slot_free, ns16550_tx_push, ns16550_tx_irq_enable, ns16550_tx_irq_disable,
@@ -283,6 +313,57 @@ void arch_console_flush_sync(void)
     }
 }
 
+void arch_console_reclaim_window(uintptr_t* base, size_t* size)
+{
+    *base = CONSOLE_WIN_BASE;
+    *size = CONSOLE_WIN_SIZE;
+}
+
+// Panic-path reclaim: absolute stores only, no read-modify-write, safe to repeat from a nested
+// fault. Each store clears a state that stops the polled writer or garbles its bytes.
+// BEST EFFORT ABOVE ONE CORE: a THR write by a driver live on another hart lands in the divisor
+// while DLAB is set here.
+void arch_console_reclaim(void)
+{
+    r8(uart_reg(ns::REG_IER)) = 0;
+    r8(uart_reg(ns::REG_MCR)) = ns::MCR_DTR | ns::MCR_RTS; // loopback holds the pin at mark
+    r8(uart_reg(ns::REG_FCR)) = ns::FCR_ENABLE; // no reset: bytes already queued still leave
+    if (g_console_dll != 0 or g_console_dlm != 0)
+    {
+        r8(uart_reg(ns::REG_LCR)) = ns::LCR_DLAB | UART_LCR_8N1;
+        r8(uart_reg(ns::REG_DLL)) = g_console_dll;
+        r8(uart_reg(ns::REG_DLM)) = g_console_dlm;
+    }
+    // Clears DLAB (THR reads as the divisor) and break (the pin held at space).
+    r8(uart_reg(ns::REG_LCR)) = UART_LCR_8N1;
+}
+
+int arch_rv_hw_init(void)
+{
+    plic::init(PLIC_BASE, plic_context(), KICKOS_IRQ_FREE_BASE, PLIC_SOURCES);
+    return 1;
+}
+
+void arch_rv_hw_mask(int line)
+{
+    plic::line_mask(PLIC_BASE, plic_context(), KICKOS_IRQ_FREE_BASE, line);
+}
+
+void arch_rv_hw_unmask(int line)
+{
+    plic::line_unmask(PLIC_BASE, plic_context(), KICKOS_IRQ_FREE_BASE, &g_plic_owed, line);
+}
+
+void arch_rv_hw_clear_pending(int line)
+{
+    plic::line_clear_pending(PLIC_BASE, plic_context(), KICKOS_IRQ_FREE_BASE, &g_plic_owed, line);
+}
+
+int arch_rv_hw_take(void)
+{
+    return plic::line_take(PLIC_BASE, plic_context(), KICKOS_IRQ_FREE_BASE, &g_plic_owed);
+}
+
 void arch_shutdown(int status)
 {
     uint32_t word = FINISHER_PASS;
@@ -336,6 +417,12 @@ void Reset_Handler(void)
     {
         *b = 0;
     }
+    arch_console_flush_sync();
+    uint8_t const lcr = r8(uart_reg(ns::REG_LCR));
+    r8(uart_reg(ns::REG_LCR)) = lcr | ns::LCR_DLAB;
+    g_console_dll = r8(uart_reg(ns::REG_DLL));
+    g_console_dlm = r8(uart_reg(ns::REG_DLM));
+    r8(uart_reg(ns::REG_LCR)) = lcr;
     kickos_crt_tail();
 }
 

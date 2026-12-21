@@ -21,13 +21,17 @@ timebase: { hz: { value: 10000000, ref: "RISCV_ACLINT_DEFAULT_TIMEBASE_FREQ" } }
 family: none
 exits_on_fault: true
 
-interrupts: { count: 32 }
+# A device's line is its PLIC source number, so the lines an app may inject into start above
+# the sources QEMU wires.
+interrupts: { count: 32, free_from: 12 }
 
 devices:
-  # No device names a line: the kernel's interrupt controller is software and drives no PLIC,
-  # so no claim receives a device's interrupt. QEMU wires the UART to PLIC source 10 and the
-  # RTC to 11.
-  uart0: { window: [0x10000000, 0x1000], ref: "virt_memmap[VIRT_UART0]" } # ns16550a, the console
+  # QEMU wires the UART to PLIC source 10 and the RTC to 11. Only the UART names its line: the
+  # RTC's alarm has no driver.
+  uart0: # ns16550a, the console
+    window: [0x10000000, 0x1000]
+    lines: { irq: { number: 10, ref: "UART0_IRQ (include/hw/riscv/virt.h)" } }
+    ref: "virt_memmap[VIRT_UART0]"
   # A free-running nanosecond clock: a measurement that always moves.
   rtc: { window: [0x00101000, 0x1000], ref: "virt_memmap[VIRT_RTC]" } # goldfish RTC
 

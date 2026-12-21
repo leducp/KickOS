@@ -114,24 +114,26 @@ struct kos_uart_stats
     kos_counter_t tx_bytes;
     kos_counter_t rx_bytes;
     kos_counter_t tx_dropped;   // lost on driver death, or by a client that gave up retrying
-    kos_counter_t rx_dropped;   // RX ring full at IRQ time (a SOFTWARE overrun)
-    kos_counter_t rx_overrun;   // hardware overrun flag seen (ORER / OR / RXFIFO_OVF)
-    kos_counter_t rx_framing;   // FER / FE / FRM_ERR
-    kos_counter_t rx_parity;    // PER / PF / PARITY_ERR
+    // Bytes lost on receive: those the RX ring had no room for, plus one for each hardware
+    // overrun flag seen. A LOWER BOUND: the flag says one byte at least was lost, not how many,
+    // and a part with no such flag loses them uncounted.
+    kos_counter_t rx_dropped;
+    kos_counter_t rx_framing;   // framing errors seen (FER / FE / FRM_ERR)
+    kos_counter_t rx_parity;    // parity errors seen (PER / PF / PARITY_ERR)
     kos_counter_t irq_wakes;    // irq_wait returns, hardware raises AND doorbell notifies
     kos_counter_t irq_spurious; // of those, the ones that found nothing asserted
 };
 
 // 12 B of request framing leaves 244 B of inline payload under KOS_EP_MSG_MAX (256).
 //
-// kos_counter_t is pinned to the word it wraps: nine of them ARE the 36-byte wire image, and
+// kos_counter_t is pinned to the word it wraps: eight of them ARE the 32-byte wire image, and
 // stats_pack / stats_unpack copy the struct whole.
 KOS_STATIC_ASSERT(sizeof(kos_counter_t) == 4, "kos_counter_t must stay one uint32_t wide");
 KOS_STATIC_ASSERT(KOS_ALIGNOF(kos_counter_t) == 4, "kos_counter_t must stay 4-aligned");
 KOS_STATIC_ASSERT(sizeof(struct kos_uart_req) == 12, "kos_uart_req must stay 12 bytes (wire ABI)");
 KOS_STATIC_ASSERT(sizeof(struct kos_uart_rsp) == 8, "kos_uart_rsp must stay 8 bytes (wire ABI)");
-KOS_STATIC_ASSERT(sizeof(struct kos_uart_stats) == 36,
-                  "kos_uart_stats must stay 36 bytes (wire ABI)");
+KOS_STATIC_ASSERT(sizeof(struct kos_uart_stats) == 32,
+                  "kos_uart_stats must stay 32 bytes (wire ABI)");
 
 // One request and its reply over a UART service endpoint. `buf` is the whole message,
 // KOS_EP_MSG_MAX bytes, request and reply alike: the caller seats `carried` payload bytes at

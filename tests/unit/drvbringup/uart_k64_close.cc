@@ -3,11 +3,11 @@
 //
 // The K64F UART backend's close, open and receive errors (system/driver/mk64f/uart_k64.cc) over a
 // host buffer for its window. Close: the channel and its error interrupt are stopped before the
-// slot is re-protected, the base is cleared, and a second close touches neither the channel nor
-// the seam. Open: every refusal leaves the slot as it found it, shut, whether it comes before the
-// enable or after it, and an accepted open arms the overrun interrupt. Read: an overrun is
-// cleared, counted, and costs no byte the hardware kept. S1's receive flags clear only on a read
-// of S1 followed by a read of D (K64 RM 52.3.5).
+// slot is re-protected, the base is cleared, a second close touches neither the channel nor the
+// seam, and a close the platform denies keeps the base. Open: every refusal leaves the slot as it
+// found it, shut, whether it comes before the enable or after it, and an accepted open arms the
+// overrun interrupt. Read: an overrun is cleared, counted, and costs no byte the hardware kept.
+// S1's receive flags clear only on a read of S1 followed by a read of D (K64 RM 52.3.5).
 
 #include <kickos/driver/uart.h>
 #include <kickos/io/mmio.h>
@@ -42,6 +42,7 @@ namespace
     uint8_t g_s1_seen = 0;
 
     uint32_t g_enables = 0;
+    int g_disable_rc = 0;
     uint32_t g_clock_hz = 0;
     uint32_t g_disables = 0;
     uintptr_t g_disabled_base = 0;
@@ -67,6 +68,7 @@ namespace
             g_c2_at_disable = 0xFFu;
             g_c3_at_disable = 0xFFu;
             g_enables = 0;
+            g_disable_rc = 0;
             g_clock_hz = 60000000u;
             memset(&uart_, 0, sizeof(uart_));
             uart_.base = window();
@@ -113,7 +115,7 @@ extern "C"
         g_disabled_base = base;
         g_c2_at_disable = *reinterpret_cast<volatile uint8_t*>(base + C2);
         g_c3_at_disable = *reinterpret_cast<volatile uint8_t*>(base + C3);
-        return 0;
+        return g_disable_rc;
     }
 
     uint32_t kos_periph_clock_hz(uintptr_t)
@@ -130,6 +132,17 @@ TEST_F(UartK64Close, the_channel_stops_before_the_slot_shuts)
     EXPECT_EQ(g_c2_at_disable, 0u) << "transmit and receive were off when the slot shut";
     EXPECT_EQ(g_c3_at_disable & C3_ORIE, 0u) << "the overrun interrupt was off when the slot shut";
     EXPECT_EQ(uart_.base, 0u) << "the closed channel keeps no base";
+}
+
+TEST_F(UartK64Close, a_close_the_platform_denies_keeps_the_base_for_a_retry)
+{
+    g_disable_rc = -KOS_EPERM;
+    EXPECT_EQ(kos_uart_close(&uart_), -KOS_EPERM);
+    EXPECT_EQ(uart_.base, window()) << "base 0 turns the retry into a no-op, the slot left open";
+    g_disable_rc = 0;
+    EXPECT_EQ(kos_uart_close(&uart_), 0);
+    EXPECT_EQ(g_disables, 2u);
+    EXPECT_EQ(uart_.base, 0u);
 }
 
 TEST_F(UartK64Close, a_second_close_touches_nothing)
@@ -218,6 +231,26 @@ TEST_F(UartK64Open, an_accepted_open_keeps_its_slot_open)
         << "an overrun left with RDRF clear raises nothing but the error vector";
 }
 
+TEST_F(UartK64Open, an_open_the_cfg_check_refuses_leaves_base_0_and_the_slot_untouched)
+{
+    struct kos_uart_config cfg = {};
+    cfg.base = window();
+    cfg.stats = &stats_;
+    cfg.rsv = 1u;
+    ASSERT_NE(uart_.base, 0u);
+    EXPECT_EQ(kos_uart_open(&uart_, &cfg), -KOS_EINVAL);
+    EXPECT_EQ(uart_.base, 0u);
+    EXPECT_EQ(g_enables, 0u);
+}
+
+TEST_F(UartK64Open, a_refused_open_whose_close_the_platform_denies_still_leaves_base_0)
+{
+    g_window[S1] = S1_IDLE;
+    g_disable_rc = -KOS_EPERM;
+    EXPECT_EQ(open(0u), -KOS_ENOTSUP) << "the window holds no divisor";
+    EXPECT_EQ(uart_.base, 0u);
+}
+
 namespace
 {
     class UartK64Read : public UartK64Close
@@ -238,7 +271,7 @@ TEST_F(UartK64Read, an_overrun_with_the_buffer_empty_is_cleared_and_counted)
     g_window[S1] = S1_OR;
     unsigned char b = 0u;
     EXPECT_EQ(kos_uart_read(&uart_, &b, 1u), 0u);
-    EXPECT_EQ(kos_counter_load(&stats_.rx_overrun), 1u);
+    EXPECT_EQ(kos_counter_load(&stats_.rx_dropped), 1u);
     EXPECT_EQ(g_window[CFIFO], CFIFO_RXFLUSH) << "the empty D read misaligns the FIFO pointers";
     EXPECT_EQ(g_window[S1] & S1_OR, 0u) << "OR left set stops reception for good";
 }
@@ -250,7 +283,7 @@ TEST_F(UartK64Read, an_overrun_keeps_the_byte_already_received)
     unsigned char b = 0u;
     EXPECT_EQ(kos_uart_read(&uart_, &b, 1u), 1u) << "OR loses the overflowing word, not D";
     EXPECT_EQ(b, 'k');
-    EXPECT_EQ(kos_counter_load(&stats_.rx_overrun), 1u);
+    EXPECT_EQ(kos_counter_load(&stats_.rx_dropped), 1u);
     EXPECT_EQ(kos_counter_load(&stats_.rx_bytes), 1u);
     EXPECT_EQ(g_window[CFIFO], 0u) << "a read of a full D misaligns nothing";
     EXPECT_EQ(g_window[S1] & (S1_OR | S1_RDRF), 0u);

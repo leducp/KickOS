@@ -424,8 +424,8 @@ config CHIP_VIRT_ARM64
 # read-only zero, so the receive side runs through this chip's machine-mode trampoline
 # (startup.S); a supervisor store to a peer's msip word is permitted, so the send has no
 # machine-mode leg. Symmetric: identical harts. Targeting: the PLIC's enables are per hart
-# context. THIS PORT DRIVES NO PLIC LINE, so the claim is the machine's: its interrupt controller
-# is the software one in arch_rv64imac.cc, whose lines are per hart already.
+# context, and a device line is enabled in the context of the core it is routed to alone; the
+# injected lines are the software controller's in arch_rv64imac.cc, per hart already.
 config CHIP_VIRT_RV64
 	bool
 	select ARCH_RV64IMAC

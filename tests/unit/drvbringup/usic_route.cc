@@ -4,7 +4,9 @@
 // The XMC4800 USIC engines route their events onto the service request their config's line index
 // names: the SSC engine (system/driver/xmc4800/xmcssc/spi_usic.cc) its receive events, the UART
 // backend (system/driver/xmc4800/uart_usic.cc) its transmit-buffer event. Each opens a host buffer
-// as its window, prefilled with a sentinel, over the fakes below.
+// as its window, prefilled with a sentinel, over the fakes below. The UART backend's base rules
+// ride the same buffer: a refused open leaves base 0, a close zeroes it, and a close the
+// platform denies keeps it.
 
 #include <kickos/driver/spi.h>
 #include <kickos/driver/uart.h>
@@ -41,6 +43,18 @@ namespace
             w = SENTINEL;
         }
     }
+
+    // What the platform does with a privileged register write.
+    enum class RegWrite
+    {
+        STORED,
+        REFUSED,
+        DISCARDED,
+    };
+
+    RegWrite g_reg_write = RegWrite::STORED;
+    // Writes stored before g_reg_write applies.
+    uint32_t g_stored_first = 0;
 }
 
 extern "C"
@@ -72,6 +86,18 @@ extern "C"
 
     int kos_periph_reg_write(uintptr_t base, uintptr_t offset, uint32_t value)
     {
+        if (g_stored_first != 0u)
+        {
+            g_stored_first--;
+        }
+        else if (g_reg_write == RegWrite::REFUSED)
+        {
+            return -KOS_EPERM;
+        }
+        else if (g_reg_write == RegWrite::DISCARDED)
+        {
+            return 0;
+        }
         memcpy(reinterpret_cast<void*>(base + offset), &value, sizeof(value));
         return 0;
     }
@@ -151,4 +177,101 @@ TEST(UsicRoute, a_uart_line_index_past_the_module_s_service_requests_is_refused_
     EXPECT_EQ(uart_open_on(static_cast<uint16_t>(ru::INPR_SR_LAST + 1u)), -KOS_EINVAL);
     EXPECT_EQ(word(ru::off::INPR), SENTINEL);
     EXPECT_EQ(word(ru::off::CCR), SENTINEL);
+}
+
+namespace
+{
+    constexpr uintptr_t POISON = 0xDEAD0000u;
+
+    class UsicUartBase : public ::testing::Test
+    {
+      protected:
+        void SetUp() override
+        {
+            prefill();
+            g_window[ru::off::FDR / 4u] = ru::FDR_DM_FRACTIONAL | 0x100u;
+            g_window[ru::off::BRG / 4u] = 0u;
+            g_reg_write = RegWrite::STORED;
+            cfg_.base = reinterpret_cast<uintptr_t>(g_window);
+            cfg_.stats = &g_stats;
+            cfg_.data_bits = 8u;
+            cfg_.parity = KOS_UART_PARITY_NONE;
+            cfg_.stop_bits = 1u;
+            uart_.base = POISON;
+        }
+
+        void TearDown() override
+        {
+            g_reg_write = RegWrite::STORED;
+            g_stored_first = 0u;
+        }
+
+        struct kos_uart_config cfg_ = {};
+        struct kos_uart uart_ = {};
+    };
+}
+
+TEST_F(UsicUartBase, an_open_the_cfg_check_refuses_leaves_base_0)
+{
+    cfg_.rsv = 1u;
+    EXPECT_EQ(kos_uart_open(&uart_, &cfg_), -KOS_EINVAL);
+    EXPECT_EQ(uart_.base, 0u);
+}
+
+TEST_F(UsicUartBase, an_open_whose_channel_enable_the_platform_refuses_leaves_base_0)
+{
+    g_reg_write = RegWrite::REFUSED;
+    EXPECT_EQ(kos_uart_open(&uart_, &cfg_), -KOS_EPERM);
+    EXPECT_EQ(uart_.base, 0u);
+}
+
+TEST_F(UsicUartBase, an_open_whose_channel_enable_the_bus_discards_leaves_base_0)
+{
+    g_reg_write = RegWrite::DISCARDED;
+    EXPECT_EQ(kos_uart_open(&uart_, &cfg_), -KOS_EPERM);
+    EXPECT_EQ(uart_.base, 0u);
+}
+
+TEST_F(UsicUartBase, an_open_that_cannot_report_its_rate_closes_the_channel_and_leaves_base_0)
+{
+    g_window[ru::off::FDR / 4u] = 0u;
+    EXPECT_EQ(kos_uart_open(&uart_, &cfg_), -KOS_ENOTSUP);
+    EXPECT_EQ(uart_.base, 0u);
+    EXPECT_EQ(word(ru::off::CCR), 0u) << "a refused open left the channel enabled";
+}
+
+TEST_F(UsicUartBase, a_refused_open_whose_close_the_platform_denies_still_leaves_base_0)
+{
+    g_window[ru::off::FDR / 4u] = 0u;
+    g_stored_first = 1u;
+    g_reg_write = RegWrite::REFUSED;
+    EXPECT_EQ(kos_uart_open(&uart_, &cfg_), -KOS_ENOTSUP);
+    EXPECT_EQ(uart_.base, 0u);
+}
+
+TEST_F(UsicUartBase, a_close_zeroes_the_base_and_a_second_one_touches_nothing)
+{
+    ASSERT_GT(kos_uart_open(&uart_, &cfg_), 0);
+    EXPECT_EQ(kos_uart_close(&uart_), 0);
+    EXPECT_EQ(word(ru::off::CCR), 0u);
+    EXPECT_EQ(uart_.base, 0u);
+    g_window[ru::off::CCR / 4u] = SENTINEL;
+    EXPECT_EQ(kos_uart_close(&uart_), 0);
+    EXPECT_EQ(word(ru::off::CCR), SENTINEL) << "a store through base 0";
+}
+
+TEST_F(UsicUartBase, a_close_the_platform_denies_keeps_the_base_for_a_retry)
+{
+    ASSERT_GT(kos_uart_open(&uart_, &cfg_), 0);
+    uintptr_t const base = uart_.base;
+    g_reg_write = RegWrite::REFUSED;
+    EXPECT_EQ(kos_uart_close(&uart_), -KOS_EPERM);
+    EXPECT_EQ(uart_.base, base);
+    g_reg_write = RegWrite::DISCARDED;
+    EXPECT_EQ(kos_uart_close(&uart_), -KOS_EPERM);
+    EXPECT_EQ(uart_.base, base);
+    g_reg_write = RegWrite::STORED;
+    EXPECT_EQ(kos_uart_close(&uart_), 0);
+    EXPECT_EQ(uart_.base, 0u);
+    EXPECT_EQ(word(ru::off::CCR), 0u);
 }

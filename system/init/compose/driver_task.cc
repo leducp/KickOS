@@ -58,6 +58,7 @@ namespace
             {
                 in.mmio_base = static_cast<uintptr_t>(g.base);
                 in.mmio_window = g.size;
+                in.mmio_place = kos_table_grant_place(&tb.grants[t->first_grant], k);
                 window = true;
             }
             if (g.kind == KOS_GRANT_LINE)

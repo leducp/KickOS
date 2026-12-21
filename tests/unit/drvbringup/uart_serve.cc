@@ -195,4 +195,25 @@ namespace
         EXPECT_EQ(kos_counter_load(&s.rx_bytes), 4u);
         EXPECT_EQ(kos_counter_load(&s.irq_wakes), 2u);
     }
+    // The KOS_UART_STATS payload is eight 32-bit words in this order, whatever the struct is.
+    TEST(UartServe, each_counter_has_its_own_word_of_the_stats_wire_image)
+    {
+        fresh();
+        kos_counter_increment(&g_sh.stats.tx_bytes, 11u);
+        kos_counter_increment(&g_sh.stats.rx_bytes, 12u);
+        kos_counter_increment(&g_sh.stats.tx_dropped, 13u);
+        kos_counter_increment(&g_sh.stats.rx_dropped, 14u);
+        kos_counter_increment(&g_sh.stats.rx_framing, 15u);
+        kos_counter_increment(&g_sh.stats.rx_parity, 16u);
+        kos_counter_increment(&g_sh.stats.irq_wakes, 17u);
+        kos_counter_increment(&g_sh.stats.irq_spurious, 18u);
+        ASSERT_EQ(call(KOS_UART_STATS, 0, 0, 0), 32);
+        uint32_t word[8] = {};
+        memcpy(word, reply(), sizeof(word));
+        for (uint32_t i = 0; i < 8u; i++)
+        {
+            EXPECT_EQ(word[i], 11u + i) << "word " << i;
+        }
+    }
+
 }

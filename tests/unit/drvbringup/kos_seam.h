@@ -37,6 +37,13 @@ struct kos_seam_control
     bool publish_on_park;
     // What kos_word_wait answers without parking, as for a word in uncached memory; 0 = it parks.
     int park_refused;
+    // The one place of the spawn list that holds a window, what kos_window_get answers for it,
+    // and the window it hands out when that is 0.
+    uint32_t window_place;
+    int window_get_rc;
+    uintptr_t window_base;
+    uint32_t window_size;
+    uint8_t window_kind;
 };
 
 extern struct kos_seam_control g_seam;

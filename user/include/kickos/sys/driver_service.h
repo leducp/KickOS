@@ -42,6 +42,7 @@ struct kos_driver_instance
     char const* name;     // the task's name, which a descriptor thread naming none takes
     uintptr_t mmio_base;  // the window's base, 0 for none
     uint32_t mmio_window; // its bytes
+    uint32_t mmio_place;  // its place in the spawn list of the thread that drives it
     uint8_t priority;     // the task's priority, which each thread offsets
     void* block;          // the ring block the init reserved and self-granted at boot, or null
     uint32_t block_size;  // its bytes, 0 for none

@@ -118,6 +118,7 @@ extern "C"
 
 int32_t kos_uart_open(struct kos_uart* u, struct kos_uart_config const* cfg)
 {
+    u->base = 0u;
     int32_t const bad_cfg = kos_uart_cfg_check(cfg);
     if (bad_cfg != 0)
     {
@@ -148,10 +149,12 @@ int32_t kos_uart_open(struct kos_uart* u, struct kos_uart_config const* cfg)
     // be re-timed or re-framed on the wire.
     if (kos_uart_flush(u) != 0)
     {
+        u->base = 0u;
         return -KOS_EBUSY;
     }
     if (not sync_idle(u->base))
     {
+        u->base = 0u;
         return -KOS_EBUSY;
     }
 
@@ -160,6 +163,7 @@ int32_t kos_uart_open(struct kos_uart* u, struct kos_uart_config const* cfg)
         uint32_t const clk = kos_periph_clock_hz(u->base);
         if (clk == 0u)
         {
+            u->base = 0u;
             return -KOS_ENOSYS;
         }
         uint32_t const clkdiv16 =
@@ -168,6 +172,7 @@ int32_t kos_uart_open(struct kos_uart* u, struct kos_uart_config const* cfg)
         if (integral == 0u or integral > ru::CLKDIV_INT_MASK)
         {
             // 12 bits of integer divisor, and PCR's own divider is reserved to the kernel.
+            u->base = 0u;
             return -KOS_ENOTSUP;
         }
         r32(u->base + ru::OFF_CLKDIV_SYNC) =
@@ -185,6 +190,7 @@ int32_t kos_uart_open(struct kos_uart* u, struct kos_uart_config const* cfg)
 
     if (not sync_commit(u->base))
     {
+        u->base = 0u;
         return -KOS_EBUSY;
     }
 
@@ -193,6 +199,7 @@ int32_t kos_uart_open(struct kos_uart* u, struct kos_uart_config const* cfg)
     int32_t const rate = achieved_baud(u->base);
     if (rate < 0)
     {
+        u->base = 0u;
         return rate;
     }
 

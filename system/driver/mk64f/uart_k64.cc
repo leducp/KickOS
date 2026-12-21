@@ -133,6 +133,7 @@ extern "C"
 
 int32_t kos_uart_open(struct kos_uart* u, struct kos_uart_config const* cfg)
 {
+    u->base = 0u;
     int32_t const bad_cfg = kos_uart_cfg_check(cfg);
     if (bad_cfg != 0)
     {
@@ -240,6 +241,7 @@ int32_t kos_uart_open(struct kos_uart* u, struct kos_uart_config const* cfg)
     if (rate < 0)
     {
         (void)kos_uart_close(u); // a refused open must not leave the channel enabled
+        u->base = 0u;
     }
     return rate;
 }
@@ -258,7 +260,7 @@ uint32_t kos_uart_read(struct kos_uart* u, unsigned char* dst, uint32_t n)
         }
         if ((s1 & ru::S1_OR) != 0u)
         {
-            kos_counter_increment(&u->stats->rx_overrun, 1u);
+            kos_counter_increment(&u->stats->rx_dropped, 1u);
         }
         if ((s1 & ru::S1_FE) != 0u)
         {
@@ -345,8 +347,12 @@ int32_t kos_uart_close(struct kos_uart* u)
     r8(u->base + ru::C3_OFFSET) = 0u;
     // Last: the stores above need the slot open.
     int32_t const rc = kos_periph_disable(u->base);
+    if (rc != 0)
+    {
+        return rc;
+    }
     u->base = 0u;
-    return rc;
+    return 0;
 }
 
 }

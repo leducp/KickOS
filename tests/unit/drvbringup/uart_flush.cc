@@ -240,7 +240,7 @@ extern "C"
         if (g_rx_errors != 0u)
         {
             g_rx_errors.store(g_rx_errors.load() - 1u);
-            kos_counter_increment(&g_rx_stats->rx_overrun, 1u);
+            kos_counter_increment(&g_rx_stats->rx_dropped, 1u);
         }
         return 0u;
     }
@@ -448,7 +448,7 @@ namespace
         wait_for_waits(2u);
         (void)kos_notify(uart::KOS_UART_CAP_DOORBELL);
         wait_for_waits(3u);
-        EXPECT_EQ(kos_counter_load(&g_sh.stats.rx_overrun), 1u);
+        EXPECT_EQ(kos_counter_load(&g_sh.stats.rx_dropped), 1u);
         EXPECT_EQ(kos_counter_load(&g_sh.stats.irq_wakes), 2u);
         EXPECT_EQ(kos_counter_load(&g_sh.stats.irq_spurious), 1u)
             << "the wake that cleared an overrun was counted as finding nothing";

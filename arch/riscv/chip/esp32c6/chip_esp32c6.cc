@@ -565,6 +565,9 @@ void arch_rv_hw_unmask(int line)
         console_quiesce_once(); // a ROM-enabled source would storm the moment MIE is set
     }
     g_dev_unmasked = g_dev_unmasked | (1u << static_cast<unsigned>(line));
+    // Orders a driver's device store ahead of the stores that open the line: stores to two I/O
+    // regions are ordered by no rule of their own (RISC-V Unprivileged ISA 20260120, A.4.2).
+    __asm volatile("fence o,o" ::: "memory");
     r32(r->map_reg) = r->cpu_int;
     cpu_int_enable(r->cpu_int, r->prio);
 }

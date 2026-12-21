@@ -186,6 +186,19 @@ int arch_rv_has_mcounteren(void)
     return 1;
 }]])
 
+kickos_seam_default(arch_rv_hw_clear_pending [[
+void arch_rv_hw_clear_pending(int line)
+{
+    (void)line;
+}]])
+
+# 0: no device line is delivered by the supervisor external interrupt, which stays disabled.
+kickos_seam_default(arch_rv_hw_init [[
+int arch_rv_hw_init(void)
+{
+    return 0;
+}]])
+
 # A chip with a level-triggered device line defines its own, or a mask-until-ack storms.
 kickos_seam_default(arch_rv_hw_mask [[
 void arch_rv_hw_mask(int line)
@@ -198,6 +211,12 @@ kickos_seam_default(arch_rv_hw_unmask [[
 void arch_rv_hw_unmask(int line)
 {
     (void)line;
+}]])
+
+kickos_seam_default(arch_rv_hw_take [[
+int arch_rv_hw_take(void)
+{
+    return 0;
 }]])
 
 kickos_seam_default(kickos_rv_ext_dispatch_dev [[
