@@ -53,11 +53,11 @@ namespace kickos::apps::spi_slots
             kos::print(s);
         }
 
-        // Opens the bus over the task's /svc/spi0 endpoint, or answers false.
+        // Opens the bus over the task's /dev/spi0 endpoint, or answers false.
         bool bus_open()
         {
             struct kos_spi_bus_config bcfg = {};
-            bcfg.ep = kos_grant_endpoint("/svc/spi0");
+            bcfg.ep = kos_grant_endpoint("/dev/spi0");
             bcfg.irq = KOS_CAP_NONE;
             bcfg.notify = KOS_CAP_NONE;
             int32_t rc = -KOS_EBADF;

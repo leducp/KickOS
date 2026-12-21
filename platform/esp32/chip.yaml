@@ -32,14 +32,17 @@ devices:
   # KICKOS_IRQ_FREE_BASE.
   uart0:
     window: [0x3FF40000, 0x1000]
+    classes: { uart: [] }
     ref: "Table 3.3-6 Peripheral Address Mapping, p.72"
     lines: { irq: 30 }
   uart1:
     window: [0x3FF50000, 0x1000]
+    classes: { uart: [] }
     ref: "Table 3.3-6 Peripheral Address Mapping, p.72"
     lines: { irq: 28 }
   uart2:
     window: [0x3FF6E000, 0x1000]
+    classes: { uart: [] }
     ref: "Table 3.3-6 Peripheral Address Mapping, p.73"
     lines: { irq: 29 }
   # The window also holds every pad's GPIO matrix routing.

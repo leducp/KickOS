@@ -9,7 +9,7 @@ chip: sam3x8e
 
 # The Programming port's USB bridge.
 console:
-  device: /dev/uart
+  device: /raw/uart
   pins: { tx: PA9, rx: PA8 }
 
 leds:

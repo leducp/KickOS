@@ -12,6 +12,6 @@ tasks:
     program: main
     priority: 10
     ceiling: 10
-    devices: [/dev/riic1]
-    lines: { irq0: /dev/riic1/rxi, irq1: /dev/riic1/txi, irq2: /dev/riic1/tei, irq3: /dev/riic1/eei }
+    devices: [/raw/riic1]
+    lines: { irq0: /raw/riic1/rxi, irq1: /raw/riic1/txi, irq2: /raw/riic1/tei, irq3: /raw/riic1/eei }
     authority: [pinmux]

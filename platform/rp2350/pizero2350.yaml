@@ -11,7 +11,7 @@ chip: rp2350
 # UART1, since the Pi-Zero header does not bring out UART0's pins. The board has no
 # diagnostic LED.
 console:
-  device: /dev/uart1
+  device: /raw/uart1
   pins: { tx: GPIO4, rx: GPIO5 }
 
 # The board's QSPI flash, a W25Q128JVSI.

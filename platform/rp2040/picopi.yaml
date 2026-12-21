@@ -9,7 +9,7 @@ board: picopi
 chip: rp2040
 
 console:
-  device: /dev/uart0
+  device: /raw/uart0
   pins: { tx: GPIO0, rx: GPIO1 }
 
 leds:

@@ -10,7 +10,7 @@ chip: imxrt1062
 
 # Teensy "Serial1", pins 1 and 0.
 console:
-  device: /dev/lpuart6
+  device: /raw/lpuart6
   pins: { tx: GPIO_AD_B0_02, rx: GPIO_AD_B0_03 }
 
 leds:

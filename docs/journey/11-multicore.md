@@ -887,7 +887,7 @@ The rest of this part follows the own-image posture.
 images' loadable segments, so you can also load the two builds directly: node 0's ELF as the
 kernel, and node 1's flat `.bin` at its image base, 0x44000000. Node 1's ELF cannot be given to
 the loader as well, because both ELFs describe the shared region at the same address. Each node
-here drives a PL011 of its own (`CONFIG_KICKOS_AMP_CONSOLES="/dev/uart0,/dev/uart1"`), so the
+here drives a PL011 of its own (`CONFIG_KICKOS_AMP_CONSOLES="/raw/uart0,/raw/uart1"`), so the
 machine needs two serial ports: the first `-serial` is node 0's console, the second node 1's.
 
 ```

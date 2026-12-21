@@ -38,7 +38,7 @@ namespace
     };
 
     // Emitted for the ampping partition (user/apps/common/ampping/systems/esp32c6-wroom/amp2),
-    // node 0 granted /dev/timg0 and node 1 /dev/timg1: <build>/kickos_compose/ampping_system/gate.c.
+    // node 0 granted /raw/timg0 and node 1 /raw/timg1: <build>/kickos_compose/ampping_system/gate.c.
     kickos_gate_row const AMPPING[] = {
         {0x60008000ull, 0x1000ull, 0, 0, 0, RW, 0},
         {0x40878000ull, 0x8000ull, 0, 0, 1, RW, 0},
@@ -72,7 +72,7 @@ namespace
         uint32_t size;
     };
 
-    // What node 0's composition grants: ampping's /dev/timg0 (platform/esp32c6/chip.yaml).
+    // What node 0's composition grants: ampping's /raw/timg0 (platform/esp32c6/chip.yaml).
     Window const AMPPING_NODE0[] = {{0x60008000u, 0x1000u}};
 
     template <size_t N>

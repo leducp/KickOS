@@ -11,8 +11,8 @@ heap: 0
 tasks:
   - name: console
     driver: f4uartirq
-    devices: [/dev/console]
-    lines: { global: /dev/console/global }
+    devices: [/raw/console]
+    lines: { global: /raw/console/global }
     core: 0
     serves: /svc/console
     priority: 30

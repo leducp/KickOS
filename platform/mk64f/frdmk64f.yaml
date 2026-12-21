@@ -10,7 +10,7 @@ board: frdmk64f
 chip: mk64f
 
 console:
-  device: /dev/uart0
+  device: /raw/uart0
   pins: { tx: PTB17, rx: PTB16 } # the OpenSDA virtual COM port
 
 leds:
@@ -18,8 +18,8 @@ leds:
   red: { pin: PTB22, active: low, diagnostic: true }
 
 # The SPI bus as this board wires it for the KickCAT slave: DSPI0 with a GPIO chip select.
-buses:
-  spi0:
-    device: /dev/dspi0
+devices:
+  /dev/spi0:
+    device: /raw/dspi0
     pins: [PTD1, PTD2, PTD3]
     chip_selects: [PTC4]

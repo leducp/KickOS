@@ -82,10 +82,12 @@ devices:
   # the kernel routes every UART's.
   uart0:
     window: [0x60000000, 0x1000]
+    classes: { uart: [] }
     ref: "Table 5.3-2, p.175"
     lines: { irq: 16 }
   uart1:
     window: [0x60001000, 0x1000]
+    classes: { uart: [] }
     ref: "Table 5.3-2, p.175"
     lines: { irq: 17 }
 
@@ -145,7 +147,7 @@ devices:
   # The LP CPU's security mode, which the HP kernel sets before it wakes the LP node.
   lp_tee: { window: [0x600B3400, 0x400], owner: kernel, ref: "Table 5.3-2, p.176" }
   lp_apm: { window: [0x600B3800, 0x400], owner: kernel, ref: "Table 5.3-2, p.176" }
-  lp_uart: { window: [0x600B1400, 0x400], ref: "Table 5.3-2, p.176" }
+  lp_uart: { window: [0x600B1400, 0x400], classes: { uart: [] }, ref: "Table 5.3-2, p.176" }
 
 # Both cores reach both SRAMs. The LP node runs from its own slice of HP SRAM, so both
 # nodes' arenas are carved from it.

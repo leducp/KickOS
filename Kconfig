@@ -372,12 +372,12 @@ config KICKOS_AMP_PORTS
 	  is the port every reply travels on and which no node can therefore serve.
 
 config KICKOS_AMP_CONSOLES
-	string "The UART each node's kernel drives, one per node: /dev/uartN or none"
+	string "The UART each node's kernel drives, one per node: /raw/uartN or none"
 	depends on KICKOS_AMP_POSTURE_OWN_IMAGE
 	default ""
 	help
 	  ONE list for the whole partition, in node order, read identically by every
-	  node's image. An entry /dev/uartN gives that node's kernel the UART for its
+	  node's image. An entry /raw/uartN gives that node's kernel the UART for its
 	  console: its banner, fault records and panic go there, and its tasks write
 	  standard output there unless their composition names another node's
 	  service. An entry `none` gives the node's kernel no console at all; its

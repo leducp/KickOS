@@ -53,7 +53,7 @@ namespace
         dcfg.mode = 0u; // SPI mode 0, MSB first
         dcfg.word_bits = 8u;
         dcfg.cs_policy = cs_policy;
-        // A position among the board bus's chip selects, not a pin number: 0 is D9/PTC4.
+        // A position among the board device's chip selects, not a pin number: 0 is D9/PTC4.
         dcfg.cs_index = 0u;
         dcfg.rsv[0] = 0u;
         dcfg.rsv[1] = 0u;
@@ -312,11 +312,11 @@ int main(int, char**)
     bcfg.notify_bit = 0;
     bcfg.irq_index = 0u;
 #if KICKOS_SPI_LOCAL
-    kos_window_t const window = kos_grant_mmio("/dev/dspi0");
+    kos_window_t const window = kos_grant_mmio("/raw/dspi0");
     uintptr_t const win = reinterpret_cast<uintptr_t>(kos_window_addr(window));
     if (win == 0u or kos_window_size(window) < kickos::mk64f::mmap::DSPI0_SIZE)
     {
-        kos::print("[k64dspi] ERROR: no /dev/dspi0 window\n");
+        kos::print("[k64dspi] ERROR: no /raw/dspi0 window\n");
         exit(1);
     }
     int32_t const muxed = k64dspi_bus_mux(win);
@@ -330,10 +330,10 @@ int main(int, char**)
     bcfg.base = win;
     bcfg.ep = KOS_CAP_NONE;
 #else
-    kos_cap_t const ep = kos_grant_endpoint("/svc/spi0");
+    kos_cap_t const ep = kos_grant_endpoint("/dev/spi0");
     if (ep == KOS_CAP_NONE)
     {
-        kos::print("[k64dspi] ERROR: no /svc/spi0 endpoint\n");
+        kos::print("[k64dspi] ERROR: no /dev/spi0 endpoint\n");
         exit(1);
     }
     bcfg.base = 0u;

@@ -10,4 +10,4 @@ chip: q35
 emulator: { qemu: qemu-system-x86_64, machine: q35 }
 
 console:
-  device: /dev/com1
+  device: /raw/com1

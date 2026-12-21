@@ -585,12 +585,12 @@ lists, the conversion buffer, the signal table) allocated in its task's heap.
 5. `boards/<board>/configs/<variant>/defconfig` -- the board's configuration, one
    complete statement per variant. At least a `base`; configure REFUSES a board that
    ships none, and names the variants it does ship.
-6. `platform/<chip>/<board>.yaml` -- the board file: its console, LEDs, buses, parts, spent
+6. `platform/<chip>/<board>.yaml`, the board file: its console, LEDs, class devices, parts, spent
    pins and soldered memory (`docs/design-m10-composition.md`, *The board file*). The
    headers are generated from it and the chip file it names: `board_pins.h`, the pins the
-   kernel holds, and `board_buses.h`, each bus's base, its pins' ports, bits and the mux value
-   of the selector carrying the bus's device, and its chip selects' ports and bits, for a driver
-   to mux; configure REFUSES a board with none. A wiring fact it has no field for, as the F411
+   kernel holds, and `board_devices.h`, each class device's path, as `/dev/spi0`, its base, its
+   pins' ports, bits and the mux value of the selector carrying its raw device, and its chip
+   selects' ports and bits, for a driver to mux; configure REFUSES a board with none. A wiring fact it has no field for, as the F411
    pair's crystal, stays in `boards/<board>/include/kickos/board_wiring.h`.
 7. `boards/<board>/composition.yaml` -- the default composition `KickOS::system_default` is
    built from: the kernel console, one task `main` with `program: main`, `ends: main`,

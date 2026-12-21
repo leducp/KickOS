@@ -1832,7 +1832,7 @@ pointer is an info-leak oracle). Handles then resolve at that already-checked bo
 closes the confused-deputy path a whole-arena syscall raise would leave open.
 
 **Console device handover.** The kernel owns the buffered debug console at boot, on the UART the
-board file names (a composition reaches it as `/dev/console`). Because two
+board file names (a composition reaches it as `/raw/console`). Because two
 drivers cannot share one peripheral, an ownership axis `g_console_state`
 (KERNEL_OWNED / HANDING_OFF / USER_OWNED / RECLAIMED / PANICKED) gates `console_emit` ahead of its buffered-vs-sync
 decision: in USER_OWNED the kernel touches the device on no path (RTT still carries kernel

@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Philippe Leduc
 //
 // QEMU `virt` for AArch64 (Cortex-A53, EL1 bare metal): PL011 UART at 0x0900_0000 (or the
-// second at 0x0904_0000 on an own-image node given /dev/uart1), GICv2 or GICv3, and the
+// second at 0x0904_0000 on an own-image node given /raw/uart1), GICv2 or GICv3, and the
 // architected generic timer as the timebase. Run with `-cpu cortex-a53`.
 
 #include <kickos/arch/arch.h>
@@ -88,7 +88,7 @@ namespace
 #elif KICKOS_AMP_CONSOLE_UART == 1
     constexpr uintptr_t UART_BASE = kickos::virt_arm64::mmap::UART1_BASE;
 #else
-#error "KICKOS_AMP_CONSOLES names a UART qemu-arm64 does not have: it has /dev/uart0 and /dev/uart1"
+#error "KICKOS_AMP_CONSOLES names a UART qemu-arm64 does not have: it has /raw/uart0 and /raw/uart1"
 #endif
 #else
     constexpr uintptr_t UART_BASE = KICKOS_BOARD_CONSOLE_BASE;

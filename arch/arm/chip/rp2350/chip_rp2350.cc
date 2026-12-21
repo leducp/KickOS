@@ -35,12 +35,12 @@ namespace irq = kickos::rp2350::irq;
 #if defined(KICKOS_AMP_CONSOLE_UART)
 #if KICKOS_AMP_CONSOLE_UART == 0
 static_assert(KICKOS_BOARD_CONSOLE_BASE == kickos::rp2350::mmap::UART0_BASE,
-              "KICKOS_AMP_CONSOLES gives this node /dev/uart0, which is not the board's console");
+              "KICKOS_AMP_CONSOLES gives this node /raw/uart0, which is not the board's console");
 #elif KICKOS_AMP_CONSOLE_UART == 1
 static_assert(KICKOS_BOARD_CONSOLE_BASE == kickos::rp2350::mmap::UART1_BASE,
-              "KICKOS_AMP_CONSOLES gives this node /dev/uart1, which is not the board's console");
+              "KICKOS_AMP_CONSOLES gives this node /raw/uart1, which is not the board's console");
 #else
-#error "KICKOS_AMP_CONSOLES names a UART the RP2350 does not have: it has /dev/uart0 and /dev/uart1"
+#error "KICKOS_AMP_CONSOLES names a UART the RP2350 does not have: it has /raw/uart0 and /raw/uart1"
 #endif
 #endif
 

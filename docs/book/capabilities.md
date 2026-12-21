@@ -274,7 +274,7 @@ the app, stores into the USART2 data register.
 Now give the app a console driver, as
 `user/apps/common/selftest/consoles/f411disco/f4uartirq.yaml` does. Its
 composition says `stdout: /svc/console`, and its `console` task holds
-`devices: [/dev/usart2]` and the line-38 interrupt. When the init creates that
+`devices: [/raw/usart2]` and the line-38 interrupt. When the init creates that
 driver's task, the create publishes the driver's endpoint as the console (which
 needs `KOS_AUTH_CONSOLE`), and every later thread gets a send-only copy in
 slot 0. The same `printf` now succeeds on its first send: the right to write the

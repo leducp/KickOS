@@ -43,7 +43,7 @@ int main(int, char**)
     // Both capabilities were delegated by the init before this task ran; the names are the
     // paths the composition declares. A name this task was not given answers KOS_CAP_NONE.
     struct kos_spi_bus_config bcfg = {};
-    bcfg.ep = kos_grant_endpoint("/svc/spi0");
+    bcfg.ep = kos_grant_endpoint("/dev/spi0");
     bcfg.irq = KOS_CAP_NONE;
     bcfg.notify = KOS_CAP_NONE;
     kos_cap_t const served = kos_grant_endpoint("/svc/sensor");

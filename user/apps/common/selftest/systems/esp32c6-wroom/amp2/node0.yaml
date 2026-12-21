@@ -8,7 +8,7 @@ version: 1
 stdout: kernel
 ends: main
 heap: 0
-dynamic_devices: [/dev/uart1]
+dynamic_devices: [/raw/uart1]
 
 shared:
   - name: /shm/share

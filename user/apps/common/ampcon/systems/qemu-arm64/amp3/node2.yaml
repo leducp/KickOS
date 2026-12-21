@@ -12,8 +12,8 @@ heap: 16384
 tasks:
   - name: console
     driver: pl011uart
-    devices: [/dev/console]
-    lines: { irq: /dev/console/global }
+    devices: [/raw/console]
+    lines: { irq: /raw/console/global }
     serves: /svc/console
     priority: 12
 

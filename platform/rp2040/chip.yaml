@@ -28,10 +28,12 @@ devices:
   # aliases above them.
   uart0:
     window: [0x40034000, 0x4000]
+    classes: { uart: [] }
     ref: "2.2.2 Detail, p.25"
     lines: { irq: { number: 20, ref: "Table 80 Interrupts, p.60" } }
   uart1:
     window: [0x40038000, 0x4000]
+    classes: { uart: [] }
     ref: "2.2.2 Detail, p.25"
     lines: { irq: { number: 21, ref: "Table 80 Interrupts, p.60" } }
   # The DPRAM and, 64 KiB above it, the register block.

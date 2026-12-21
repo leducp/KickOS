@@ -666,7 +666,7 @@ tests/integration/check_trapnest.sh;576;292|trapnest.capture||band|swap|worker b
 tests/integration/check_trapnest.sh;576;292|trapnest.capture||band|swap|main band intact: 0 of 292|main band intact: 0 of 291
 tests/integration/check_trapnest.sh;576;292|trapnest.capture||panic|after|main ran after the worker|KERNEL PANIC: planted
 tests/integration/check_gpioblink.sh|gpioblink.capture||start|drop|driving port|
-tests/integration/check_gpioblink.sh|gpioblink.capture||error|after|driving port|[gpioblink] ERROR: pinmux rc -1, window /dev/port/5
+tests/integration/check_gpioblink.sh|gpioblink.capture||error|after|driving port|[gpioblink] ERROR: pinmux rc -1, window /raw/port/5
 tests/integration/check_gpioblink.sh|gpioblink.capture||cycle|swap|cycle 4 led=1 readback=1|cycle 4 led=1 readback=0
 tests/integration/check_gpioblink.sh|gpioblink.capture||cycle|drop|cycle 9 |
 tests/integration/check_gpioblink.sh|gpioblink.capture||verdict|swap|PASS (10 cycles, readback ok)|FAIL (readback did not track the drive)

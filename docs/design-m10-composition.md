@@ -42,21 +42,35 @@ A resource is named by a path, and the namespace says who defines it:
 
 | prefix | defined by | example |
 | --- | --- | --- |
-| `/dev/<device>` and `/dev/<device>/<channel>` | chip file | `/dev/usic0/ch1`, `/dev/rtc` |
-| `/dev/<device>/<line>` | chip file | `/dev/usic0/sr1` |
-| `/svc/<endpoint>` | composition, `serves` | `/svc/sensor` |
+| `/raw/<device>` and `/raw/<device>/<channel>` | chip file | `/raw/usic0/ch1`, `/raw/rtc` |
+| `/raw/<device>/<line>` | chip file | `/raw/usic0/sr1` |
+| `/raw/console` | the tool, for the device the kernel console drives on this board | |
+| `/dev/<class><number>` | board file, `devices` | `/dev/spi0`, `/dev/i2c0`, `/dev/uart1` |
+| any other path | composition, `serves` | `/svc/sensor`, `/dev/spi0`, `/yolo/my_spi` |
 | `/shm/<region>` | composition, `shared` | `/shm/history` |
 | `/amp/<port>` | the partition's port list (`KICKOS_AMP_PORTS`), a crossing between nodes | `/amp/3` |
 | `/init/events` | the init, for a task that `watches` | |
 | `/init/status` | the init, for a task that `watches`: the status of the tasks it watches, in `watches` order, read-only | |
 
-Instance k of a device repeated by `count` is `/dev/<device>/<k>`, and its line is
-`/dev/<device>/<k>/<line>`, the device's line plus k: `/dev/virtio/3/irq` is source 51.
+A raw register window is always under `/raw`, and a task's `devices` list names raw windows
+only. `/dev/<name>` is the class access: a board file's entry where the task runs the engine on
+its own grant, and the same path under `serves` where a driver task holds the device for others.
+Only the I2C class is opened by that name today, `kos_i2c_bus_open` taking the board entry's
+path. An SPI client still passes the bus an endpoint it looks up by the served path, or the
+window's base where it runs the engine itself, and a UART has no open by name. An endpoint's
+path is the composition's free choice, each segment of the form `[A-Za-z0-9_][A-Za-z0-9_.-]*`:
+nothing ties it to a board entry, a class or a raw device. Admission refuses the wiring errors, a
+use of a path no task serves and one path served twice, and keeps three prefixes for their
+meaning: `/init` is the init's, `/raw` is the chip's, so no endpoint is served or used under it,
+and a path under `/amp` is a crossing.
+
+Instance k of a device repeated by `count` is `/raw/<device>/<k>`, and its line is
+`/raw/<device>/<k>/<line>`, the device's line plus k: `/raw/virtio/3/irq` is source 51.
 
 A task looks a resource up by the name its entry gives it, and a resource its entry does not
 rename is called by its path. User code therefore writes paths. A packaged driver, whose source
 cannot know a board's paths, has its entry rename what it needs to the role names its exported
-metadata declares, as `lines: { irq: /dev/usic0/sr1 }`.
+metadata declares, as `lines: { irq: /raw/usic0/sr1 }`.
 
 ## The YAML subset, for all three files
 
@@ -117,7 +131,7 @@ whose entries carry none, without honouring it (`TODO.md`).
 
 A device entry has a `window` (`[base, size]`), or `ports` for port I/O, or `channels` each with
 its own window; `count` and `stride` for a device repeated at a fixed step, instance k being
-`/dev/<device>/<k>` at the base plus k times the stride and raising each line plus k; `lines`, a mapping from a line's name to the source number the kernel takes,
+`/raw/<device>/<k>` at the base plus k times the stride and raising each line plus k; `lines`, a mapping from a line's name to the source number the kernel takes,
 listed in the device's order so a line's index within its device is its position, and always a
 number (a line private to each core, as the GIC's below 32, is still one); `bus_master`
 when it writes memory by physical address; `owner: kernel` when the kernel holds it for life, in
@@ -126,7 +140,11 @@ and a device reached through system registers alone, as the generic timer is, sa
 `sysreg: true` instead; `host: true` for a device the host reaches for it, with no window, which
 only a part the host runs has, its unit being `mprotect`; `privileged_registers` for registers
 inside the window only privilege can write; `module_gate: true` when a register inside each
-channel's window reaches the whole module; and `cluster` on a multi-architecture part. Every limitation that makes a grant
+channel's window reaches the whole module; `classes`, on a device a board may wire, a mapping
+from each class the device can run (`i2c`, `spi`, `uart`) to the roles of its pins, in the
+order the class reads them, each the device's signal of that name or `{ role: signal }`, and an
+empty list for a class that states no role, a class with roles needing the chip's `pad`; and
+`cluster` on a multi-architecture part. Every limitation that makes a grant
 unenforceable has a name here, which a refusal quotes and a composition's `accepts` lists.
 
 Any device, channel, line, block or memory entry may carry `ref`, where in the manual its value
@@ -164,14 +182,14 @@ function is not.
 | `console` | mapping | yes | the kernel console's device and, where wired, its pins, each role the device's signal its pin carries (`tx`, or the USIC's `dout0`), or `semihosting: true` where the console is semihosting and so no device |
 | `leds` | mapping | no | each LED's pin, `kind` and owner, at most one being `owner: kernel`, the LED the kernel drives, whose `kind` is the chip file's `c` `led`; `kind: level`, the default, states the `active` level that lights it, and `kind: addressable`, an LED sent its state as data, states none |
 | `parts` | mapping | no | a soldered part: the bus it hangs on, its chip select, its pins |
-| `buses` | mapping | no | a bus as this board wires it: device, pins, chip selects |
+| `devices` | mapping | no | a class device as this board wires it, keyed by the path a class opens it as, `/dev/<class><number>`: its `device`, the `/raw` path it runs on, its `pins`, and an SPI device's `chip_selects`. The class is the name less its number; an unknown class and a class the raw device's `classes` does not list are refused. Several entries may name one raw device, one per use the board is wired for, and share its pins: the composition picks one |
 | `reserved_pins` | mapping | no | pins the board has spent, with the reason |
 | `emulator` | mapping | no | where QEMU runs the board: the `qemu` binary, its `machine`, the `gicv3_machine` a GICv3 build runs instead, the `options` the command line carries, each a word, and `ram_global`, a QOM global set to the RAM link region's length |
 | `boot` | mapping | no | on a board with an armv8a core, the firmware under the kernel: `psci_el1`, the conduit PSCI answers on for a kernel entered at EL1, `none`, `hvc` or `smc`. `none` is a board with no PSCI at any level; a kernel entered at EL2 otherwise calls through `smc` whatever the field states, and one entered at EL3 has none. A composition's own `boot` replaces it, and `smc` stands where neither states one |
 | `memory` | mapping | no | memory soldered on the board, external flash, PSRAM or DRAM: each a `size`, a `base` in its chip's map, `cluster` where one cluster alone reaches it, and the `link` region the image is placed in, as a chip file's memory entry states them; it may overlap no window of its chip, link a region its chip already links, or take a C name its chip's headers already carry, and it joins the chip's in the headers generated for the board |
 
 A board spends each pin once: a pin named twice across the console, the LEDs, the parts and the
-buses is refused, as one also among `reserved_pins` is, but for a bus line two parts on one bus
+devices is refused, as one also among `reserved_pins` is, but for a bus line two parts on one bus
 both list.
 
 ## The composition
@@ -227,7 +245,7 @@ priority the task's threads may take, at least its `priority` and within the ker
 a packaged driver's being derived instead; optionally `core`; `devices`, a list of
 device paths, each a register window or a port range, so one task can hold a DMA engine beside
 its peripheral; `lines`, a mapping from the names the task looks up to line paths; `serves`, an
-endpoint path or a crossing `/amp/<port>` the partition names this node's; `uses`, endpoint paths
+endpoint path of the composition's choice or a crossing `/amp/<port>` the partition names this node's; `uses`, endpoint paths
 or crossings, a use of a bus service written `{ path: <path>, slots: [<slot>...] }` with the
 device slots it reaches, and a use of a service whose driver declares rights written
 `{ path: <path>, rights: [<right>...] }` with the rights of `<kickos/sys/rights.h>` it holds over

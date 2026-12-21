@@ -9,7 +9,7 @@ version: 1
 stdout: /amp/6
 ends: main
 heap: 0
-dynamic_devices: [/dev/timg1]
+dynamic_devices: [/raw/timg1]
 
 shared:
   - name: /shm/share

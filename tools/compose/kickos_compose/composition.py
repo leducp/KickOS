@@ -2,6 +2,7 @@
 # Copyright (c) 2026 Philippe Leduc
 
 import os
+import re
 
 from ruamel.yaml.nodes import MappingNode, ScalarNode
 
@@ -594,25 +595,53 @@ def check_accepts(f, node, what, scope):
     return values
 
 
-def declared_path(f, node, what, space, crossing=False):
-    """The path `/<space>/<name>`, or with `crossing` an /amp/<port> path too, or None once refused."""
+def under(path, root):
+    return path == root or path.startswith(root + "/")
+
+
+def path_outside_init(f, node, what):
+    """A path outside /init, or None once refused."""
     path = f.path(node, what)
-    if path is None:
-        return None
-    if path == "/init" or path.startswith("/init/"):
+    if path is not None and under(path, "/init"):
         f.refuse(node, "name.reserved", "%s `%s` is under /init, which the init alone defines" % (what, path))
         return None
+    return path
+
+
+def shared_path(f, node, what):
+    """The path `/shm/<name>`, or None once refused."""
+    path = path_outside_init(f, node, what)
+    if path is None:
+        return None
     parts = path.split("/")
-    named = len(parts) == 3 and parts[1] == space and IDENTIFIER.fullmatch(parts[2])
-    if crossing and len(parts) == 3 and parts[1] == "amp":
-        named = amp_port(path) is not None
-    if not named:
-        also = ""
-        if crossing:
-            also = ", or a crossing /amp/<port>, its port a decimal below %d" % AMP_PORTS
+    if len(parts) != 3 or parts[1] != "shm" or not IDENTIFIER.fullmatch(parts[2]):
         f.refuse(node, "name.namespace",
-                 "%s `%s` is not a path /%s/<name>, its name of the form %s%s"
-                 % (what, path, space, IDENTIFIER.pattern, also))
+                 "%s `%s` is not a path /shm/<name>, its name of the form %s" % (what, path, IDENTIFIER.pattern))
+        return None
+    return path
+
+
+ENDPOINT_PATH = re.compile(r"(/[A-Za-z0-9_][A-Za-z0-9_.-]*)+")
+
+
+def endpoint_path(f, node, what):
+    """The path an endpoint is served or used as, or None once refused."""
+    path = path_outside_init(f, node, what)
+    if path is None:
+        return None
+    if under(path, "/raw"):
+        f.refuse(node, "name.reserved",
+                 "%s `%s` is under /raw, which names the chip's device windows: a window is granted in a task's "
+                 "`devices`, and an endpoint is a path a task serves" % (what, path))
+        return None
+    if ENDPOINT_PATH.fullmatch(path) is None:
+        f.refuse(node, "name.namespace",
+                 "%s `%s` is not a path of segments each of the form [A-Za-z0-9_][A-Za-z0-9_.-]*" % (what, path))
+        return None
+    if under(path, "/amp") and amp_port(path) is None:
+        f.refuse(node, "name.namespace",
+                 "%s `%s` is under /amp and no crossing /amp/<port>, its port a decimal below %d"
+                 % (what, path, AMP_PORTS))
         return None
     return path
 
@@ -638,7 +667,7 @@ def check_shared(f, top):
             continue
         name = None
         if "name" in values:
-            name = declared_path(f, values["name"], "%s name" % what, "shm")
+            name = shared_path(f, values["name"], "%s name" % what)
         if name is not None:
             what = "shared region `%s`" % name
         size = None
@@ -672,7 +701,7 @@ def check_shared(f, top):
 def check_task(f, item, index, chip, cluster, board_less, base_stack, host=None, console=None):
     """The Task `item` declares; where `board_less`, an entry task stating no `stack` takes
     `base_stack`. With `host`, `item` is an entry of that task's `drivers`. `console` is the device
-    path `/dev/console` stands for."""
+    path `/raw/console` stands for."""
     task = Task(index, item)
     task.hosted = host
     if host is not None:
@@ -765,7 +794,7 @@ def check_task(f, item, index, chip, cluster, board_less, base_stack, host=None,
                 line.name = name
                 task.lines.append(line)
     if "serves" in values:
-        path = declared_path(f, values["serves"], "%s served endpoint" % what, "svc", True)
+        path = endpoint_path(f, values["serves"], "%s served endpoint" % what)
         if path is not None and amp_port(path) is not None and "driver" in values:
             f.refuse(values["serves"], "partition.port",
                      "%s runs a packaged driver, whose descriptor creates the endpoint it serves, so it "
@@ -781,7 +810,7 @@ def check_task(f, item, index, chip, cluster, board_less, base_stack, host=None,
     if "maps" in values:
         maps = f.mapping(values["maps"], "%s maps" % what)
         for name, (key, value) in (maps or {}).items():
-            path = declared_path(f, key, "%s mapped region" % what, "shm")
+            path = shared_path(f, key, "%s mapped region" % what)
             mode = f.enum(value, "%s mapping of `%s`" % (what, name), ("ro", "rw"))
             if path is not None:
                 task.maps.append((path, key))
@@ -876,7 +905,7 @@ def check_use(f, node, task, what):
         if "rights" in use:
             rights_node = use["rights"]
             rights = read_rights(f, rights_node, "%s rights" % what)
-    path = declared_path(f, path_node, "%s used endpoint" % what, "svc", True)
+    path = endpoint_path(f, path_node, "%s used endpoint" % what)
     if path is None:
         return
     for named, kind in ((slots_node, "slots"), (rights_node, "rights")):
@@ -1021,16 +1050,16 @@ def from_cluster(cluster):
 
 
 def chip_device(chip, parts, lengths):
-    if len(parts) in lengths and parts[1] == "dev" and parts[0] == "":
+    if len(parts) in lengths and parts[1] == "raw" and parts[0] == "":
         return chip.devices.get(parts[2])
     return None
 
 
-CONSOLE_ALIAS = "/dev/console"
+CONSOLE_ALIAS = "/raw/console"
 
 
 def console_path(chip, path, console):
-    """`path` with a leading `/dev/console` replaced by the device path of the console the kernel
+    """`path` with a leading `/raw/console` replaced by the device path of the console the kernel
     drives here; a chip naming a device `console` keeps the path for that device."""
     if chip is None or "console" in chip.devices or console is None or console == "none":
         return path
@@ -1040,7 +1069,7 @@ def console_path(chip, path, console):
 
 
 def console_line_path(chip, path, console):
-    """`path` with a leading `/dev/console` replaced as console_path does, a channel's lines being
+    """`path` with a leading `/raw/console` replaced as console_path does, a channel's lines being
     its module's."""
     resolved = console_path(chip, path, console)
     if resolved == path:
@@ -1067,6 +1096,13 @@ def check_dynamic_devices(f, top, root, chip, cluster, console):
     return dynamic
 
 
+def raw_hint(path):
+    """What a refusal adds for a grant written as a /dev path."""
+    if under(path, "/dev"):
+        return ": a grant names a device window under /raw"
+    return ""
+
+
 def resolve_grant(f, chip, cluster, task, node, what, console=None):
     path = f.path(node, what)
     if path is None or chip is None:
@@ -1076,7 +1112,8 @@ def resolve_grant(f, chip, cluster, task, node, what, console=None):
     device = chip_device(chip, parts, (3, 4))
     if device is None or not reaches(device, cluster):
         f.refuse(node, "name.device-unknown",
-                 "%s `%s` is no device path of chip `%s`%s" % (what, path, chip.name, from_cluster(cluster)))
+                 "%s `%s` is no device path of chip `%s`%s%s"
+                 % (what, path, chip.name, from_cluster(cluster), raw_hint(path)))
         return None
     if device.owner == "kernel":
         kernel_owned(f, node, "%s `%s`" % (what, path), device)
@@ -1114,9 +1151,9 @@ def grantable(device):
     if device.channel_windows:
         return "grant one of its channels, %s" % ", ".join(sorted(device.channel_windows))
     if device.count is not None:
-        return "grant one of its instances, /dev/%s/0 to /dev/%s/%d" % (device.name, device.name, device.count - 1)
+        return "grant one of its instances, /raw/%s/0 to /raw/%s/%d" % (device.name, device.name, device.count - 1)
     if device.window is not None or device.ports is not None:
-        return "grant /dev/%s itself" % device.name
+        return "grant /raw/%s itself" % device.name
     return "it has none to grant"
 
 
@@ -1183,13 +1220,13 @@ def device_windows(chip, cluster):
         if not reaches(device, cluster):
             continue
         if device.window is not None and device.count is None:
-            windows.append((device, "/dev/%s" % device.name, device.window[0], device.window[1]))
+            windows.append((device, "/raw/%s" % device.name, device.window[0], device.window[1]))
         if device.window is not None and device.count is not None:
             for k in range(device.count):
-                windows.append((device, "/dev/%s/%d" % (device.name, k), device.window[0] + k * device.stride,
+                windows.append((device, "/raw/%s/%d" % (device.name, k), device.window[0] + k * device.stride,
                                 device.window[1]))
         for channel, (base, size) in device.channel_windows.items():
-            windows.append((device, "/dev/%s/%s" % (device.name, channel), base, size))
+            windows.append((device, "/raw/%s/%s" % (device.name, channel), base, size))
     return windows
 
 
@@ -1213,7 +1250,7 @@ def line_hint(device):
         return ""
     names = ", ".join(device.sources)
     if device.count is not None:
-        return "; device `%s` has lines %s, each instance's as /dev/%s/<k>/<line>" % (device.name, names, device.name)
+        return "; device `%s` has lines %s, each instance's as /raw/%s/<k>/<line>" % (device.name, names, device.name)
     return "; device `%s` has lines %s" % (device.name, names)
 
 
@@ -1299,7 +1336,7 @@ def check_order(f, top, tasks, named, served, shared, manifest):
     text = f.string(top["stdout"], "`stdout`")
     if text is None or text == "kernel":
         return text
-    path = declared_path(f, top["stdout"], "`stdout`", "svc", crossing=True)
+    path = endpoint_path(f, top["stdout"], "`stdout`")
     if path is None:
         return None
     port = amp_port(path)
@@ -1583,7 +1620,7 @@ def check_console_drivers(f, chip, cluster, board, tasks, manifest):
             if held.line not in numbers:
                 f.refuse(held.node, "ownership.console",
                          "%s runs console driver `%s` and holds line `%s`, which is no line of `%s`, the "
-                         "console device; `/dev/console/<line>` names one" % (task.label(), task.driver,
+                         "console device; `/raw/console/<line>` names one" % (task.label(), task.driver,
                                                                             held.path, console))
 
 
@@ -1674,7 +1711,7 @@ def gpio_path(function):
     """The device path of a `gpio` function's port, or None."""
     if function is None:
         return None
-    return "/dev/" + "/".join(function.split(".")[:-1])
+    return "/raw/" + "/".join(function.split(".")[:-1])
 
 
 def whole_pages(page, grant):

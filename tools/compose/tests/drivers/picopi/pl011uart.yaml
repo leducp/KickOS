@@ -13,8 +13,8 @@ accepts: [no_protection] # for the -flat build alone
 tasks:
   - name: pl011uart
     driver: pl011uart
-    devices: [/dev/console]
-    lines: { irq: /dev/console/irq }
+    devices: [/raw/console]
+    lines: { irq: /raw/console/irq }
     core: 0
     serves: /svc/console
     priority: 12

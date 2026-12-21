@@ -19,7 +19,7 @@ tasks:
 
   - name: testline
     driver: testline
-    lines: { routed: /dev/pcie/intc, held: /dev/gpio/global }
+    lines: { routed: /raw/pcie/intc, held: /raw/gpio/global }
     core: 0
     serves: /svc/testline
     priority: 12

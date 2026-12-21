@@ -11,7 +11,7 @@ chip: xmc4800
 
 # USIC0 channel 0 on the debug probe's virtual COM port.
 console:
-  device: /dev/usic0/ch0
+  device: /raw/usic0/ch0
   pins: { dout0: P1.5, dx0: P1.4 }
 
 leds:

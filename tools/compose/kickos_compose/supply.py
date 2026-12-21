@@ -178,7 +178,7 @@ def held_by(task):
 
 def kept_by_init(tasks, manifest):
     """What the init holds for life: its notification, the program its tasks are instances of, each AMP
-    port, every endpoint it creates for a /svc path a task it starts serves, a console driver's
+    port, every endpoint it creates for a path a task it starts serves, a console driver's
     included, each watcher's notification, and the INSTANCE watch each task it starts may wait on its
     last incarnation's death through, all of them at once."""
     kept = Held()

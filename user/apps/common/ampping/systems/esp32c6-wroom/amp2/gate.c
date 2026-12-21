@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Philippe Leduc
 //
 // The ESP32-C6 partition gate's witness (docs/design-m10-fleet.md, section 9.5): each node reads
-// the timer group version register through the /dev/timg it holds, and once every round is
+// the timer group version register through the /raw/timg it holds, and once every round is
 // answered node 0 calls once more, and the LP node, before it answers, stores to a word of node 0's
 // own memory, outside its slice and the partition window. The APM refuses that store and node 0's
 // kernel stops node 1, failing the call parked on it and the next; node 0 reports both calls, its
@@ -54,7 +54,7 @@ void ampping_gate_serve(struct ampbook_row* book)
 {
     struct ampbook_row* const row = &book[KOS_AMP_SELF_NODE];
     atomic_store_explicit(&row->gate_clock, (uint32_t)kos_cpu_clock_hz(), memory_order_release);
-    atomic_store_explicit(&row->gate_held, ampping_date("/dev/timg1"), memory_order_release);
+    atomic_store_explicit(&row->gate_held, ampping_date("/raw/timg1"), memory_order_release);
     int tries;
     for (tries = 0; tries < AMPPING_GATE_TRIES; tries++)
     {
@@ -70,7 +70,7 @@ void ampping_gate_serve(struct ampbook_row* book)
 
 void ampping_gate_report(struct ampbook_row* book)
 {
-    uint32_t const own = ampping_date("/dev/timg0");
+    uint32_t const own = ampping_date("/raw/timg0");
     struct ampbook_row* const lp = &book[AMPPING_GATE_NODE];
     // The serving node marks its row alive only once its read has returned.
     int tries;

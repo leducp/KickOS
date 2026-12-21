@@ -181,12 +181,12 @@ int main(int, char**)
 #if XMCSSC_LOCAL
     // The client owns the channel: the window and the USIC0 line its composition grants, and a
     // notification it binds the line to.
-    kos_window_t const window = kos_grant_mmio("/dev/usic0/ch1");
+    kos_window_t const window = kos_grant_mmio("/raw/usic0/ch1");
     kos_line_t const line = kos_grant_irq("irq");
     uintptr_t const win = reinterpret_cast<uintptr_t>(kos_window_addr(window));
     if (win == 0u or kos_window_size(window) < U0C1_WINDOW or line.cap == KOS_CAP_NONE)
     {
-        kos::print("[xmcssc] ERROR: no /dev/usic0/ch1 window or irq line\n");
+        kos::print("[xmcssc] ERROR: no /raw/usic0/ch1 window or irq line\n");
         exit(1);
     }
     kos_cap_t note = KOS_CAP_NONE;
@@ -213,10 +213,10 @@ int main(int, char**)
     bcfg.irq_index = line.index;
 #else
     // The client reaches the channel over the endpoint the packaged xmcssc serves.
-    kos_cap_t const ep = kos_grant_endpoint("/svc/spi0");
+    kos_cap_t const ep = kos_grant_endpoint("/dev/spi0");
     if (ep == KOS_CAP_NONE)
     {
-        kos::print("[xmcssc] ERROR: no /svc/spi0 endpoint\n");
+        kos::print("[xmcssc] ERROR: no /dev/spi0 endpoint\n");
         exit(1);
     }
     bcfg.base = 0u;

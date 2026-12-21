@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Philippe Leduc
 //
 // The lookups against xmc4800-relax.yaml as written: two packaged drivers, whose grants record
-// neither a slot nor a window place, a sensor that uses /svc/spi0 at slot 0 before serving
+// neither a slot nor a window place, a sensor that uses /dev/spi0 at slot 0 before serving
 // /svc/sensor at slot 1, and health watching spi0 then sensor through a 32-byte status block of
 // its own.
 
@@ -49,7 +49,7 @@ namespace
 
     TEST_F(Lookup, a_used_endpoint_ahead_of_the_served_one_takes_the_first_slot)
     {
-        EXPECT_EQ(seam::grant_endpoint(seam::task("sensor"), "/svc/spi0"), CAP0 + 0u);
+        EXPECT_EQ(seam::grant_endpoint(seam::task("sensor"), "/dev/spi0"), CAP0 + 0u);
         EXPECT_EQ(seam::grant_endpoint(seam::task("sensor"), "/svc/sensor"), CAP0 + 1u);
     }
 
@@ -62,7 +62,7 @@ namespace
         seam::windows[KOS_TABLE_NONE] = seam::window(0x40030000u, 0x200u, KOS_WINDOW_DEVICE, 0);
         EXPECT_EQ(seam::grant_endpoint(seam::task("console"), "/svc/console"), CAP0 + 2u)
             << "after the notification and the line thread 0 holds";
-        EXPECT_EQ(seam::grant_endpoint(seam::task("spi0"), "/svc/spi0"), CAP0 + 0u)
+        EXPECT_EQ(seam::grant_endpoint(seam::task("spi0"), "/dev/spi0"), CAP0 + 0u)
             << "where thread 0 holds it";
         for (char const* name : {"console", "spi0"})
         {

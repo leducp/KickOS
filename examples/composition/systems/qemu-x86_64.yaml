@@ -29,7 +29,7 @@ tasks:
     priority: 9
     ceiling: 9
     core: 1
-    devices: [/dev/cmos_rtc]
+    devices: [/raw/cmos_rtc]
     serves: /svc/sensor
     maps: { /shm/history: rw }
     restart: { max: 3 }

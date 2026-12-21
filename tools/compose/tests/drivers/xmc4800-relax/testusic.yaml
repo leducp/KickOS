@@ -13,7 +13,7 @@ accepts: [no_protection] # for the -flat build alone
 tasks:
   - name: testusic
     driver: testusic
-    devices: [/dev/console]
+    devices: [/raw/console]
     serves: /svc/console
     priority: 12
 

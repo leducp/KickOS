@@ -251,19 +251,19 @@ def amp_consoles(kconf, nodes):
     if len(entries) != nodes:
         return None, (what + ": it names " + str(len(entries)) + " console(s) for a partition of "
                       + str(nodes) + " node(s). No kernel of a partition owns a UART unless this list "
-                      "gives it one: state, per node and in node order, /dev/uartN or none.")
+                      "gives it one: state, per node and in node order, /raw/uartN or none.")
     uarts = []
     for node, entry in enumerate(entries):
         if entry == "none":
             uarts.append(-1)
             continue
-        match = re.fullmatch(r"/dev/uart([0-9]+)", entry)
+        match = re.fullmatch(r"/raw/uart([0-9]+)", entry)
         if match is None:
             return None, (what + ": entry '" + entry + "' of node " + str(node) + " is neither "
-                          "/dev/uartN nor none.")
+                          "/raw/uartN nor none.")
         uart = int(match.group(1))
         if uart in uarts:
-            return None, (what + ": /dev/uart" + str(uart) + " is named for two nodes, and no UART "
+            return None, (what + ": /raw/uart" + str(uart) + " is named for two nodes, and no UART "
                           "is shared between kernels. Give the second node a UART of its own, or "
                           "none and a composition whose stdout names another node's service.")
         uarts.append(uart)

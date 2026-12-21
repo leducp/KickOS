@@ -9,7 +9,7 @@ chip: esp32
 
 # UART0 through the board's CH340 bridge.
 console:
-  device: /dev/uart0
+  device: /raw/uart0
   pins: { tx: GPIO1, rx: GPIO3 }
 
 leds:

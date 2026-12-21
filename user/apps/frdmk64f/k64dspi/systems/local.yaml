@@ -13,6 +13,6 @@ tasks:
     program: main
     priority: 9
     ceiling: 9
-    devices: [/dev/dspi0]
+    devices: [/raw/dspi0]
     accepts: [coarse_gate, device_not_isolated]
     authority: [pinmux]

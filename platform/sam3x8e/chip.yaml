@@ -28,6 +28,7 @@ devices:
   # Masters, p.323), as every PDC peripheral's does.
   uart:
     window: [0x400E0800, 0x140]
+    classes: { uart: [] }
     bus_master: true
     ref: "Figure 7-1 SAM3X/A Product Mapping, p.31"
     lines: { irq: { number: 8, ref: "Table 9-1 Peripheral Identifiers, p.38" } }

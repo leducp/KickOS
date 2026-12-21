@@ -9,7 +9,7 @@ board: f411disco
 chip: stm32f411
 
 console:
-  device: /dev/usart2
+  device: /raw/usart2
   pins: { tx: PA2, rx: PA3 }
 
 leds:
@@ -19,6 +19,6 @@ leds:
 # same wiring.
 parts:
   gyro:
-    bus: /dev/spi1
+    bus: /raw/spi1
     chip_select: PE3
     pins: [PA5, PA6, PA7]

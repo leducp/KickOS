@@ -9,7 +9,7 @@ board: blackpill
 chip: stm32f411
 
 console:
-  device: /dev/usart2
+  device: /raw/usart2
   pins: { tx: PA2, rx: PA3 }
 
 leds:

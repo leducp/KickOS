@@ -63,17 +63,17 @@ tasks:
   # accepts `coarse_gate`: either can stop or signal the other's channel.
   - name: console
     driver: xmcuartirq
-    devices: [/dev/usic0/ch0]
-    lines: { irq: /dev/usic0/sr0 }
+    devices: [/raw/usic0/ch0]
+    lines: { irq: /raw/usic0/sr0 }
     serves: /svc/console
     priority: 12
     accepts: [coarse_gate]
 
   - name: spi0
     driver: xmcssc
-    devices: [/dev/usic0/ch1]
-    lines: { irq: /dev/usic0/sr1 }
-    serves: /svc/spi0
+    devices: [/raw/usic0/ch1]
+    lines: { irq: /raw/usic0/sr1 }
+    serves: /dev/spi0
     priority: 11
     restart: { max: 3 }
     accepts: [coarse_gate]
@@ -87,7 +87,7 @@ tasks:
     ceiling: 9
     # A bus client names the device slots it reaches, which no other client may name, and the
     # rights it holds over the bus.
-    uses: [{ path: /svc/spi0, slots: [0], rights: [transfer, config] }]
+    uses: [{ path: /dev/spi0, slots: [0], rights: [transfer, config] }]
     serves: /svc/sensor
     maps: { /shm/history: rw }
     restart: { max: 3 }

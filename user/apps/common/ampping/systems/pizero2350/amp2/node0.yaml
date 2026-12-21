@@ -20,7 +20,7 @@ tasks:
     priority: 5
     ceiling: 5
     authority: [system]
-    devices: [/dev/uart0]
+    devices: [/raw/uart0]
     uses: [/amp/3]
     maps: { /shm/ampbook: rw }
 

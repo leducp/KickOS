@@ -99,23 +99,24 @@ RV32_UNRESERVED = [("[0x02000000, 0x10000], owner: kernel, ", "[0x02000000, 0x10
                    ("apertures:\n",
                     "apertures:\n  - { window: [0x00100000, 0x1000] }\n  - { window: [0x02000000, 0x10000] }\n")]
 
-# The K64F's DSPI0 lent the roles of an I2C bus, and the pad word its pins' PCR would take.
+# The K64F's DSPI0 lent the roles of an I2C device, and the pad word its pins' PCR would take.
 K64F_PAD = ("\npins:\n", "\npad: { mask: 0x7FF, select_shift: 8, class: { i2c: 0x20 }, release: 0x000 }\npins:\n")
-K64F_ROLES = "  dspi0: { bus_pins: { i2c: %s }, window: [0x4002C000, 0x40],"
-K64F_I2C = [K64F_PAD, ("  dspi0: { window: [0x4002C000, 0x40],", K64F_ROLES % "{ scl: sck, sda: sout }")]
+K64F_CLASSES = "classes: { spi: [] }"
+K64F_ROLES = "classes: { spi: [], i2c: %s }"
+K64F_I2C = [K64F_PAD, (K64F_CLASSES, K64F_ROLES % "{ scl: sck, sda: sout }")]
 
 ARMS = [
     (None, "mk64f/chip.yaml", K64F_I2C, False),
     ("chip.pad-word", "mk64f/chip.yaml", K64F_I2C[1:], False),
     ("form.enum", "mk64f/chip.yaml",
-     [K64F_PAD, ("  dspi0: { window: [0x4002C000, 0x40],", K64F_ROLES % "{ scl: sck, sda: sout }, can: [tx, rx]")], False),
+     [K64F_PAD, (K64F_CLASSES, "classes: { spi: [], i2c: { scl: sck, sda: sout }, can: [tx, rx] }")], False),
     ("form.enum", "mk64f/chip.yaml", [("\npins:\n", "\npad: { mask: 0x7FF, class: { can: 0x20 }, release: 0 }\npins:\n")],
      False),
-    ("chip.bus-roles", "mk64f/chip.yaml",
-     [K64F_PAD, ("  dspi0: { window: [0x4002C000, 0x40],", K64F_ROLES % "{ sda: sout, scl: sck }")], False),
-    ("chip.bus-roles", "mk64f/chip.yaml", [K64F_PAD, ("  dspi0: { window: [0x4002C000, 0x40],", K64F_ROLES % "[scl]")], False),
-    ("chip.bus-roles", "mk64f/chip.yaml",
-     [K64F_PAD, ("  dspi0: { window: [0x4002C000, 0x40],", K64F_ROLES % "[scl, sda, alert]")], False),
+    ("chip.class-roles", "mk64f/chip.yaml", [K64F_PAD, (K64F_CLASSES, K64F_ROLES % "{ sda: sout, scl: sck }")], False),
+    ("chip.class-roles", "mk64f/chip.yaml", [K64F_PAD, (K64F_CLASSES, K64F_ROLES % "[scl]")], False),
+    ("chip.class-roles", "mk64f/chip.yaml", [K64F_PAD, (K64F_CLASSES, K64F_ROLES % "[scl, sda, alert]")], False),
+    ("chip.class-roles", "mk64f/chip.yaml", [(K64F_CLASSES, "classes: { spi: [sck] }")], False),
+    (None, "mk64f/chip.yaml", [(K64F_CLASSES, "classes: { spi: [], uart: [] }")], False),
     ("chip.pad-word", "mk64f/chip.yaml",
      [("\npins:\n", "\npad: { mask: 0x7FF, class: { i2c: 0x820 }, release: 0 }\npins:\n")], False),
     ("chip.pad-word", "mk64f/chip.yaml", [("\npins:\n", "\npad: { mask: 0x7FF, release: 0x800 }\npins:\n")], False),
@@ -146,7 +147,7 @@ ARMS = [
      [("cores: { count: [1, 12], smp: true }", "cores: { count: [1, 12], smp: true, threads: 2 }")], False),
     ("form.unknown-field", "stm32f411/f411disco.yaml", [("chip: stm32f411\n", "chip: stm32f411\nrevision: 2\n")], False),
     ("form.unknown-field", "xmc4800/xmc4800-relax.yaml",
-     [("  device: /dev/usic0/ch0\n", "  device: /dev/usic0/ch0\n  baud: 115200\n")], False),
+     [("  device: /raw/usic0/ch0\n", "  device: /raw/usic0/ch0\n  baud: 115200\n")], False),
     ("form.unknown-field", "mk64f/frdmk64f.yaml",
      [("blue: { pin: PTB21, active: low }", "blue: { pin: PTB21, active: low, colour: blue }")], False),
     ("form.unknown-field", "stm32f411/f411disco.yaml",
@@ -259,14 +260,14 @@ ARMS = [
     ("form.type", "stm32f411/chip.yaml", [("[0x40004400, 0x20]", "[usart, 0x20]")], False),
     ("form.type", "stm32f411/chip.yaml", [("[0x40004400, 0x20]", "['0x40004400', 0x20]")], False),
     ("form.type", "stm32f411/chip.yaml", [("chip: stm32f411", "chip: { name: stm32f411 }")], False),
-    ("form.type", "stm32f411/f411disco.yaml", [("  device: /dev/usart2\n", "  device:\n")], False),
+    ("form.type", "stm32f411/f411disco.yaml", [("  device: /raw/usart2\n", "  device:\n")], False),
     ("form.integer", "stm32f411/chip.yaml", [("[0x40004400, 0x20]", "[0x40004400, 0o40]")], False),
     ("form.integer", "stm32f411/chip.yaml", [("[0x40004400, 0x20]", "[0x40004400, 032]")], False),
     ("form.integer", "stm32f411/chip.yaml", [("[0x40004400, 0x20]", "[0x4000_4400, 0x20]")], False),
     ("form.integer", "stm32f411/chip.yaml", [("lines: { global: 35 }", "lines: { global: 3.8e1 }")], False),
     ("form.integer", "stm32f411/chip.yaml", [("lines: { global: 35 }", "lines: { global: -38 }")], False),
     ("form.integer", "stm32f411/chip.yaml", [("lines: { global: 35 }", "lines: { global: 0b100110 }")], False),
-    ("form.path", "stm32f411/f411disco.yaml", [("device: /dev/usart2", "device: dev/usart2")], False),
+    ("form.path", "stm32f411/f411disco.yaml", [("device: /raw/usart2", "device: dev/usart2")], False),
     ("form.name", "stm32f411/chip.yaml", [("arch: armv7m", "arch: ARMv7-M")], False),
     ("form.name", "stm32f411/chip.yaml", [("lines: { global: 35 }", "lines: { Global: 35 }")], False),
     ("form.name", "mk64f/chip.yaml", [("PTD3: { alt2: dspi0.sin,", "PTD3: { alt2: dspi0,")], False),
@@ -277,10 +278,10 @@ ARMS = [
     ("form.boolean", "stm32f411/f411disco.yaml", [("active: high, diagnostic: true", "active: high, diagnostic: yes")], False),
     ("form.missing", "stm32f411/chip.yaml", [("chip: stm32f411\n", "")], True),
     ("form.missing", "stm32f411/chip.yaml", [("version: 1\n", "")], True),
-    ("form.missing", "stm32f411/f411disco.yaml", [("  device: /dev/usart2\n", "")], True),
+    ("form.missing", "stm32f411/f411disco.yaml", [("  device: /raw/usart2\n", "")], True),
     ("form.missing", "virt_rv32/qemu-riscv.yaml", [("  semihosting: true\n", "  semihosting: false\n")], False),
     ("form.exclusive", "virt_rv32/qemu-riscv.yaml",
-     [("  semihosting: true\n", "  semihosting: true\n  device: /dev/clint\n")], False),
+     [("  semihosting: true\n", "  semihosting: true\n  device: /raw/clint\n")], False),
     ("form.inapplicable", "virt_rv32/qemu-riscv.yaml",
      [("  semihosting: true\n", "  semihosting: true\n  pins: { tx: PA2 }\n")], False),
     ("form.missing", "stm32f411/f411disco.yaml", [("ld4: { pin: PD12, active: high", "ld4: { active: high")], False),
@@ -292,10 +293,10 @@ ARMS = [
     ("form.exclusive", "q35/chip.yaml", [("com1: { ports:", "com1: { window: [0x1000, 8], ports:")], False),
     ("board.pin-reused", "rp2040/picopi.yaml", [("pin: GPIO25,", "pin: GPIO0,")], False),
     (None, "stm32f411/f411disco.yaml",
-     [("    pins: [PA5, PA6, PA7]\n", "    pins: [PA5, PA6, PA7]\n  baro:\n    bus: /dev/spi1\n    chip_select: PC13\n"
+     [("    pins: [PA5, PA6, PA7]\n", "    pins: [PA5, PA6, PA7]\n  baro:\n    bus: /raw/spi1\n    chip_select: PC13\n"
                                      "    pins: [PA5, PA6, PA7]\n")], False),
     ("board.pin-reused", "stm32f411/f411disco.yaml",
-     [("    pins: [PA5, PA6, PA7]\n", "    pins: [PA5, PA6, PA7]\n  baro:\n    bus: /dev/spi1\n    chip_select: PE3\n"
+     [("    pins: [PA5, PA6, PA7]\n", "    pins: [PA5, PA6, PA7]\n  baro:\n    bus: /raw/spi1\n    chip_select: PE3\n"
                                      "    pins: [PA5, PA6, PA7]\n")], False),
     ("board.pin-signal", "stm32f411/f411disco.yaml", [("pins: { tx: PA2, rx: PA3 }", "pins: { tx: PA3, rx: PA2 }")], False),
     ("board.memory-overlap", "rp2040/picopi.yaml", [("    base: 0x10000000\n", "    base: 0x20000000\n")], False),
@@ -405,7 +406,7 @@ ARMS = [
     (None, "mk64f/chip.yaml", [("[[0x40000000, 0x80000], [", "[[0x40000000, 0x6A020], [")], False),
     ("form.range", "stm32f411/chip.yaml", [("lines: { global: 35 }", "lines: { global: %s }" % BIG)], False),
     ("chip.device-unknown", "stm32f411/chip.yaml", [("PE3: { gpio: gpio.4.3 }", "PE3: { gpio: gpio.%s.3 }" % BIG)], False),
-    ("board.device-unknown", "virt_arm64/qemu-arm64.yaml", [("device: /dev/uart0", "device: /dev/virtio/%s" % BIG)], False),
+    ("board.device-unknown", "virt_arm64/qemu-arm64.yaml", [("device: /raw/uart0", "device: /raw/virtio/%s" % BIG)], False),
     ("chip.zero-size", "virt_rv64/chip.yaml", [("page: 0x1000,", "page: 0,")], False),
     ("chip.page-size", "virt_rv64/chip.yaml", [("page: 0x1000,", "page: 0x1800,")], False),
     ("chip.register-outside", "q35/chip.yaml", [("{ index: 0x0 }", "{ index: 0x2 }")], False),
@@ -425,20 +426,20 @@ ARMS = [
     (None, "stm32f411/chip.yaml", [("PE3: { gpio: gpio.4.3 }", "PE3: { gpio: gpioh.3 }")], False),
     ("board.name-mismatch", "stm32f411/f411disco.yaml", [("board: f411disco", "board: blackpill")], False),
     ("board.chip-unknown", "stm32f411/f411disco.yaml", [("chip: stm32f411", "chip: stm32f412")], False),
-    ("board.device-unknown", "stm32f411/f411disco.yaml", [("device: /dev/usart2", "device: /dev/usart3")], False),
-    ("board.device-unknown", "xmc4800/xmc4800-relax.yaml", [("device: /dev/usic0/ch0", "device: /dev/usic0")], False),
-    ("board.device-unknown", "xmc4800/xmc4800-relax.yaml", [("device: /dev/usic0/ch0", "device: /dev/usic0/sr0")], False),
-    ("board.device-unknown", "virt_arm64/qemu-arm64.yaml", [("device: /dev/uart0", "device: /dev/virtio/32")], False),
-    ("board.device-unknown", "stm32f411/f411disco.yaml", [("bus: /dev/spi1", "bus: /dev/spi2")], False),
-    ("board.device-unknown", "virt_arm64/qemu-arm64.yaml", [("device: /dev/uart0", "device: /dev/virtio/\u00b2")], False),
-    (None, "virt_arm64/qemu-arm64.yaml", [("device: /dev/uart0", "device: /dev/virtio/31")], False),
+    ("board.device-unknown", "stm32f411/f411disco.yaml", [("device: /raw/usart2", "device: /raw/usart3")], False),
+    ("board.device-unknown", "xmc4800/xmc4800-relax.yaml", [("device: /raw/usic0/ch0", "device: /raw/usic0")], False),
+    ("board.device-unknown", "xmc4800/xmc4800-relax.yaml", [("device: /raw/usic0/ch0", "device: /raw/usic0/sr0")], False),
+    ("board.device-unknown", "virt_arm64/qemu-arm64.yaml", [("device: /raw/uart0", "device: /raw/virtio/32")], False),
+    ("board.device-unknown", "stm32f411/f411disco.yaml", [("bus: /raw/spi1", "bus: /raw/spi2")], False),
+    ("board.device-unknown", "virt_arm64/qemu-arm64.yaml", [("device: /raw/uart0", "device: /raw/virtio/\u00b2")], False),
+    (None, "virt_arm64/qemu-arm64.yaml", [("device: /raw/uart0", "device: /raw/virtio/31")], False),
     ("board.pin-unknown", "stm32f411/f411disco.yaml", [("rx: PA3", "rx: PA4")], False),
     ("board.pin-unknown", "stm32f411/f411disco.yaml", [("pin: PD12", "pin: PD13")], False),
     ("board.pin-unknown", "stm32f411/f411disco.yaml", [("chip_select: PE3", "chip_select: PE4")], False),
     ("board.pin-unknown", "mk64f/frdmk64f.yaml", [("chip_selects: [PTC4]", "chip_selects: [PTC5]")], False),
     ("board.pin-unknown", "esp32c6/esp32c6-wroom.yaml", [("GPIO15: strapping", "GPIO14: strapping")], False),
     ("board.pin-unknown", "virt_arm64/qemu-arm64.yaml",
-     [("  device: /dev/uart0\n", "  device: /dev/uart0\n  pins: { tx: TX0 }\n")], False),
+     [("  device: /raw/uart0\n", "  device: /raw/uart0\n  pins: { tx: TX0 }\n")], False),
     ("board.pin-reused", "xmc4800/xmc4800-relax.yaml", [("pin: P5.8,", "pin: P1.4,")], False),
     ("board.pin-function", "stm32f411/f411disco.yaml", [("tx: PA2", "tx: PC13")], False),
     ("board.led-diagnostic", "xmc4800/xmc4800-relax.yaml",
@@ -453,7 +454,7 @@ ARMS = [
     ("form.inapplicable", "imx8mp/chip.yaml", [("uart4.tx, gpio:", "{ function: uart4.tx, input_bits: 4 }, gpio:")], False),
     (("board.pin-function", "board.pin-reused"), "mk64f/frdmk64f.yaml", [("[PTD1, PTD2, PTD3]", "[PTD1, PTD2, PTB16]")],
      False),
-    ("board.pin-function", "xmc4800/xmc4800-relax.yaml", [("device: /dev/usic0/ch0", "device: /dev/usic0/ch1")], True),
+    ("board.pin-function", "xmc4800/xmc4800-relax.yaml", [("device: /raw/usic0/ch0", "device: /raw/usic0/ch1")], True),
     ("board.pin-function", "stm32f411/f411disco.yaml", [("pins: [PA5, PA6, PA7]", "pins: [PA5, PA6, PC13]")], False),
     ("board.reserved-pin-used", "esp32c6/esp32c6-wroom.yaml", [("led2: { pin: GPIO8,", "led2: { pin: GPIO9,")], False),
     ("form.inapplicable", "esp32c6/esp32c6-wroom.yaml", [("kind: addressable,", "kind: addressable, active: high,")],
@@ -556,10 +557,10 @@ ON_REQUEST_SERVING = (ON_REQUEST[0], ON_REQUEST[1].replace("    start: on_reques
 
 # The XMC golden's SPI bus service listed under `drivers` of its one client, `sensor`.
 XMC_HOSTED = [
-    ("  - name: spi0\n    driver: xmcssc\n    devices: [/dev/usic0/ch1]\n    lines: { irq: /dev/usic0/sr1 }\n"
-     "    serves: /svc/spi0\n    priority: 11\n    restart: { max: 3 }\n    accepts: [coarse_gate]\n\n", ""),
-    ("    ceiling: 9\n", "    ceiling: 10\n    drivers:\n      - driver: xmcssc\n        devices: [/dev/usic0/ch1]\n"
-     "        lines: { irq: /dev/usic0/sr1 }\n        serves: /svc/spi0\n        priority: 10\n"
+    ("  - name: spi0\n    driver: xmcssc\n    devices: [/raw/usic0/ch1]\n    lines: { irq: /raw/usic0/sr1 }\n"
+     "    serves: /dev/spi0\n    priority: 11\n    restart: { max: 3 }\n    accepts: [coarse_gate]\n\n", ""),
+    ("    ceiling: 9\n", "    ceiling: 10\n    drivers:\n      - driver: xmcssc\n        devices: [/raw/usic0/ch1]\n"
+     "        lines: { irq: /raw/usic0/sr1 }\n        serves: /dev/spi0\n        priority: 10\n"
      "        accepts: [coarse_gate]\n"),
     ("    watches: [spi0, sensor]\n", "    watches: [sensor]\n"),
 ]
@@ -593,7 +594,7 @@ SECOND_SINK = ("    start: on_request\n", "    start: on_request\n\n  - name: si
 COMPOSITION_ARMS = [
     ("form.inapplicable", "xmc4800-relax.yaml",
      [("    driver: xmcssc\n", "    driver: xmcssc\n    drivers: [{ driver: xmcssc, serves: /svc/spi1 }]\n")], False),
-    ("order.hosted", "xmc4800-relax.yaml", XMC_HOSTED + [("    uses: [/svc/sensor]\n", "    uses: [/svc/sensor, /svc/spi0]\n")],
+    ("order.hosted", "xmc4800-relax.yaml", XMC_HOSTED + [("    uses: [/svc/sensor]\n", "    uses: [/svc/sensor, /dev/spi0]\n")],
      False),
     (None, "xmc4800-relax.yaml", XMC_HOSTED, False),
     ("form.unknown-field", "xmc4800-relax.yaml", [("ends: never\n", "ends: never\nlog: verbose\n")], False),
@@ -621,7 +622,7 @@ COMPOSITION_ARMS = [
     ("form.name", "qemu-x86_64.yaml", [("  - name: app\n", "  - name: App\n")], False),
     ("form.name", "qemu-arm64.yaml", [("ends: never", "ends: Never")], False),
     ("form.type", "qemu-arm64.yaml", [("uses: [/svc/sensor]", "uses: /svc/sensor")], False),
-    ("form.path", "qemu-arm64.yaml", [("devices: [/dev/rtc]", "devices: [dev/rtc]")], False),
+    ("form.path", "qemu-arm64.yaml", [("devices: [/raw/rtc]", "devices: [dev/rtc]")], False),
     ("form.path", "xmc4800-relax.yaml", [("stdout: /svc/console", "stdout: console")], False),
     ("form.duplicate-key", "qemu-arm64.yaml",
      [("maps: { /shm/history: ro }", "maps: { /shm/history: ro, /shm/history: rw }")], False),
@@ -643,7 +644,7 @@ COMPOSITION_ARMS = [
     (None, "qemu-arm64.yaml",
      [("    core: 2\n", "    core: 2\n    authority: [memory, pinmux, pstate, irq, system, console, tasks]\n")], False),
     ("form.enum", "qemu-arm64.yaml", [("ends: never\n", "ends: never\naccepts: [no_cache]\n")], False),
-    ("form.duplicate-entry", "qemu-arm64.yaml", [("devices: [/dev/rtc]", "devices: [/dev/rtc, /dev/rtc]")], False),
+    ("form.duplicate-entry", "qemu-arm64.yaml", [("devices: [/raw/rtc]", "devices: [/raw/rtc, /raw/rtc]")], False),
     ("form.duplicate-entry", "qemu-arm64.yaml", [("uses: [/svc/sensor]", "uses: [/svc/sensor, /svc/sensor]")], False),
     ("form.duplicate-entry", "qemu-arm64.yaml", [("watches: [sensor]", "watches: [sensor, sensor]")], False),
     ("form.duplicate-entry", "qemu-arm64.yaml", [("    core: 2\n", "    core: 2\n    authority: [memory, memory]\n")], False),
@@ -657,41 +658,56 @@ COMPOSITION_ARMS = [
      [("    core: 2\n", "    core: 2\n    accepts: [device_not_isolated, coarse_gate, bus_master]\n")], False),
     ("name.board-unknown", "qemu-arm64.yaml", [("board: qemu-arm64", "board: qemu-arm32")], False),
     ("name.board-unknown", "qemu-arm64.yaml", [("board: qemu-arm64", "board: chip")], False),
-    ("name.device-unknown", "qemu-arm64.yaml", [("devices: [/dev/rtc]", "devices: [/dev/virtio/03]")], False),
-    ("name.device-unknown", "qemu-arm64.yaml", [("devices: [/dev/rtc]", "devices: [/dev/virtio/%s]" % BIG)], False),
+    ("name.device-unknown", "qemu-arm64.yaml", [("devices: [/raw/rtc]", "devices: [/raw/virtio/03]")], False),
+    ("name.device-unknown", "qemu-arm64.yaml", [("devices: [/raw/rtc]", "devices: [/raw/virtio/%s]" % BIG)], False),
     ("name.line-unknown", "qemu-arm64.yaml",
-     [("devices: [/dev/rtc]", "devices: [/dev/rtc]\n    lines: { irq: /dev/virtio/%s/irq }" % BIG)], False),
+     [("devices: [/raw/rtc]", "devices: [/raw/rtc]\n    lines: { irq: /raw/virtio/%s/irq }" % BIG)], False),
     ("form.range", "qemu-x86_64.yaml", [("    priority: 8\n", "    priority: %s\n" % BIG)], False),
-    ("name.device-unknown", "qemu-arm64.yaml", [("devices: [/dev/rtc]", "devices: [/dev/rtc9]")], False),
-    ("name.device-unknown", "qemu-arm64.yaml", [("devices: [/dev/rtc]", "devices: [/sys/rtc]")], False),
-    ("name.device-unknown", "qemu-arm64.yaml", [("devices: [/dev/rtc]", "devices: [/dev/virtio]")], False),
-    ("name.device-unknown", "qemu-arm64.yaml", [("devices: [/dev/rtc]", "devices: [/dev/virtio/32]")], False),
-    ("name.device-unknown", "qemu-arm64.yaml", [("devices: [/dev/rtc]", "devices: [/dev/rtc/0]")], False),
-    ("name.device-unknown", "xmc4800-relax.yaml", [("devices: [/dev/usic0/ch1]", "devices: [/dev/usic0]")], False),
-    ("name.device-unknown", "xmc4800-relax.yaml", [("devices: [/dev/usic0/ch1]", "devices: [/dev/usic0/ch2]")], False),
-    ("name.device-unknown", "xmc4800-relax.yaml", [("devices: [/dev/usic0/ch1]", "devices: [/dev/usic0/sr1]")], False),
-    ("name.device-unknown", "qemu-x86_64.yaml", [("devices: [/dev/cmos_rtc]", "devices: [/dev/cmos_rtc/0]")], False),
+    ("name.device-unknown", "qemu-arm64.yaml", [("devices: [/raw/rtc]", "devices: [/raw/rtc9]")], False),
+    ("name.device-unknown", "qemu-arm64.yaml", [("devices: [/raw/rtc]", "devices: [/sys/rtc]")], False),
+    ("name.device-unknown", "qemu-arm64.yaml", [("devices: [/raw/rtc]", "devices: [/raw/virtio]")], False),
+    ("name.device-unknown", "qemu-arm64.yaml", [("devices: [/raw/rtc]", "devices: [/raw/virtio/32]")], False),
+    ("name.device-unknown", "qemu-arm64.yaml", [("devices: [/raw/rtc]", "devices: [/raw/rtc/0]")], False),
+    ("name.device-unknown", "xmc4800-relax.yaml", [("devices: [/raw/usic0/ch1]", "devices: [/raw/usic0]")], False),
+    ("name.device-unknown", "xmc4800-relax.yaml", [("devices: [/raw/usic0/ch1]", "devices: [/raw/usic0/ch2]")], False),
+    ("name.device-unknown", "xmc4800-relax.yaml", [("devices: [/raw/usic0/ch1]", "devices: [/raw/usic0/sr1]")], False),
+    ("name.device-unknown", "qemu-x86_64.yaml", [("devices: [/raw/cmos_rtc]", "devices: [/raw/cmos_rtc/0]")], False),
     (None, "qemu-arm64.yaml",
-     [("devices: [/dev/rtc]", "devices: [/dev/rtc, /dev/virtio/31, /dev/gpio]\n    accepts: [bus_master, coarse_gate]")],
+     [("devices: [/raw/rtc]", "devices: [/raw/rtc, /raw/virtio/31, /raw/gpio]\n    accepts: [bus_master, coarse_gate]")],
      False),
-    ("name.line-unknown", "xmc4800-relax.yaml", [("lines: { irq: /dev/usic0/sr1 }", "lines: { irq: /dev/usic0/sr9 }")], False),
-    ("name.line-unknown", "xmc4800-relax.yaml", [("lines: { irq: /dev/usic0/sr1 }", "lines: { irq: /dev/usic0/ch1 }")], False),
+    ("name.line-unknown", "xmc4800-relax.yaml", [("lines: { irq: /raw/usic0/sr1 }", "lines: { irq: /raw/usic0/sr9 }")], False),
+    ("name.line-unknown", "xmc4800-relax.yaml", [("lines: { irq: /raw/usic0/sr1 }", "lines: { irq: /raw/usic0/ch1 }")], False),
     ("name.line-unknown", "xmc4800-relax.yaml",
-     [("lines: { irq: /dev/usic0/sr1 }", "lines: { irq: /dev/usic0/ch1/sr1 }")], False),
+     [("lines: { irq: /raw/usic0/sr1 }", "lines: { irq: /raw/usic0/ch1/sr1 }")], False),
     ("name.line-unknown", "qemu-arm64.yaml",
-     [("devices: [/dev/rtc]", "devices: [/dev/rtc]\n    lines: { irq: /dev/virtio/irq }")], False),
+     [("devices: [/raw/rtc]", "devices: [/raw/rtc]\n    lines: { irq: /raw/virtio/irq }")], False),
     ("name.line-unknown", "qemu-arm64.yaml",
-     [("devices: [/dev/rtc]", "devices: [/dev/rtc]\n    lines: { irq: /dev/virtio/32/irq }")], False),
+     [("devices: [/raw/rtc]", "devices: [/raw/rtc]\n    lines: { irq: /raw/virtio/32/irq }")], False),
     ("name.line-unknown", "qemu-arm64.yaml",
-     [("devices: [/dev/rtc]", "devices: [/dev/rtc]\n    lines: { alarm: /dev/rtc/0/alarm }")], False),
+     [("devices: [/raw/rtc]", "devices: [/raw/rtc]\n    lines: { alarm: /raw/rtc/0/alarm }")], False),
     (None, "qemu-arm64.yaml",
-     [("devices: [/dev/rtc]", "devices: [/dev/rtc]\n    lines: { alarm: /dev/rtc/alarm, irq: /dev/virtio/31/irq }")],
+     [("devices: [/raw/rtc]", "devices: [/raw/rtc]\n    lines: { alarm: /raw/rtc/alarm, irq: /raw/virtio/31/irq }")],
      False),
-    ("name.namespace", "qemu-x86_64.yaml", [("    uses: [/svc/sensor]\n", "    uses: [/svc/sensor]\n    serves: /shm/app\n")],
+    ("name.namespace", "qemu-x86_64.yaml", [("    uses: [/svc/sensor]\n", "    uses: [/svc/sensor]\n    serves: /svc//app\n")],
      False),
-    ("name.namespace", "qemu-x86_64.yaml", [("uses: [/svc/sensor]", "uses: [/svc/Sensor]")], False),
+    ("name.namespace", "qemu-x86_64.yaml", [("uses: [/svc/sensor]", "uses: [/svc/sensor/]")], False),
+    ("name.namespace", "qemu-x86_64.yaml", [("    uses: [/svc/sensor]\n", "    uses: [/svc/sensor]\n    serves: /amp\n")], False),
+    (None, "qemu-x86_64.yaml", [("    uses: [/svc/sensor]\n", "    uses: [/svc/sensor]\n    serves: /shm/app\n")], False),
+    (None, "xmc4800-relax.yaml", [("    serves: /dev/spi0\n", "    serves: /yolo/my_spi\n"),
+                                  ("uses: [{ path: /dev/spi0,", "uses: [{ path: /yolo/my_spi,")], False),
+    ("name.reserved", "xmc4800-relax.yaml", [("    serves: /dev/spi0\n", "    serves: /raw/usic0/ch1\n"),
+                                             ("uses: [{ path: /dev/spi0,", "uses: [{ path: /raw/usic0/ch1,")], False),
+    (None, "xmc4800-relax.yaml", [("    serves: /dev/spi0\n", "    serves: /svc/My-spi.0\n"),
+                                  ("uses: [{ path: /dev/spi0,", "uses: [{ path: /svc/My-spi.0,")], False),
+    (None, "xmc4800-relax.yaml", [("    serves: /dev/spi0\n", "    serves: /rawhide/spi\n"),
+                                  ("uses: [{ path: /dev/spi0,", "uses: [{ path: /rawhide/spi,")], False),
+    ("order.undeclared", "xmc4800-relax.yaml", [("uses: [{ path: /dev/spi0,", "uses: [{ path: /yolo/my_spi,")], False),
+    ("name.reserved", "qemu-arm64.yaml", [("maps: { /shm/history: ro }", "maps: { /init/status: ro }")], False),
+    ("name.device-unknown", "qemu-arm64.yaml", [("devices: [/raw/rtc]", "devices: [/dev/rtc]")], False),
+    ("name.device-unknown", "xmc4800-relax.yaml", [("devices: [/raw/usic0/ch1]", "devices: [/dev/spi0]")], False),
     ("name.namespace", "qemu-arm64.yaml", [("maps: { /shm/history: ro }", "maps: { /svc/history: ro }")], False),
-    ("name.namespace", "xmc4800-relax.yaml", [("stdout: /svc/console", "stdout: /dev/usic0/ch0")], False),
+    ("name.namespace", "xmc4800-relax.yaml", [("stdout: /svc/console", "stdout: /amp/console")], False),
+    ("name.reserved", "xmc4800-relax.yaml", [("stdout: /svc/console", "stdout: /raw/usic0/ch0")], False),
     (("name.namespace", "order.undeclared"), "qemu-arm64.yaml",
      [("  - name: /shm/history\n", "  - name: /svc/history\n")], True),
     ("name.reserved", "qemu-x86_64.yaml", [("uses: [/svc/sensor]", "uses: [/svc/sensor, /init/events]")], False),
@@ -703,9 +719,9 @@ COMPOSITION_ARMS = [
      [("    cache: cached #", "    cache: cached\n  - name: /shm/history\n    size: 32\n    cache: uncached #")], False),
     ("order.undeclared", "qemu-x86_64.yaml", [("uses: [/svc/sensor]", "uses: [/svc/sensors]")], False),
     (("form.inapplicable", "order.forward"), "xmc4800-relax.yaml",
-     [("    serves: /svc/spi0\n", "    serves: /svc/spi0\n    uses: [/svc/sensor]\n")],
+     [("    serves: /dev/spi0\n", "    serves: /dev/spi0\n    uses: [/svc/sensor]\n")],
      False),
-    ("order.forward", "xmc4800-relax.yaml", [("uses: [{ path: /svc/spi0, slots: [0], rights: [transfer, config] }]", "uses: [{ path: /svc/spi0, slots: [0], rights: [transfer, config] }, /svc/sensor]")], False),
+    ("order.forward", "xmc4800-relax.yaml", [("uses: [{ path: /dev/spi0, slots: [0], rights: [transfer, config] }]", "uses: [{ path: /dev/spi0, slots: [0], rights: [transfer, config] }, /svc/sensor]")], False),
     ("order.undeclared", "qemu-x86_64.yaml", [("watches: [sensor]", "watches: [sensors]")], False),
     ("order.forward", "qemu-x86_64.yaml", [("    serves: /svc/sensor\n", "    serves: /svc/sensor\n    watches: [health]\n")],
      False),
@@ -730,45 +746,45 @@ COMPOSITION_ARMS = [
     (None, "qemu-x86_64.yaml", [WATCHED, ("watches: [sensor]", "watches: [%s]" % WATCHES_32)], False),
     ("order.undeclared", "xmc4800-relax.yaml", [("stdout: /svc/console", "stdout: /svc/uart")], False),
     ("ownership.device", "qemu-x86_64.yaml",
-     [("    uses: [/svc/sensor]\n", "    uses: [/svc/sensor]\n    devices: [/dev/cmos_rtc]\n")], False),
-    ("ownership.device", "qemu-arm64.yaml", [("    core: 2\n", "    core: 2\n    devices: [/dev/rtc]\n")], False),
-    (None, "qemu-arm64.yaml", [("    core: 2\n", "    core: 2\n    devices: [/dev/gpio]\n")], False),
-    (None, "qemu-x86_64.yaml", [("    uses: [/svc/sensor]\n", "    uses: [/svc/sensor]\n    devices: [/dev/com2]\n")], False),
-    ("ownership.line", "xmc4800-relax.yaml", [("lines: { irq: /dev/usic0/sr1 }", "lines: { irq: /dev/usic0/sr0 }")], False),
+     [("    uses: [/svc/sensor]\n", "    uses: [/svc/sensor]\n    devices: [/raw/cmos_rtc]\n")], False),
+    ("ownership.device", "qemu-arm64.yaml", [("    core: 2\n", "    core: 2\n    devices: [/raw/rtc]\n")], False),
+    (None, "qemu-arm64.yaml", [("    core: 2\n", "    core: 2\n    devices: [/raw/gpio]\n")], False),
+    (None, "qemu-x86_64.yaml", [("    uses: [/svc/sensor]\n", "    uses: [/svc/sensor]\n    devices: [/raw/com2]\n")], False),
+    ("ownership.line", "xmc4800-relax.yaml", [("lines: { irq: /raw/usic0/sr1 }", "lines: { irq: /raw/usic0/sr0 }")], False),
     ("ownership.line", "xmc4800-relax.yaml",
-     [("lines: { irq: /dev/usic0/sr1 }", "lines: { irq: /dev/usic0/sr1, rx: /dev/usic0/sr1 }")], False),
+     [("lines: { irq: /raw/usic0/sr1 }", "lines: { irq: /raw/usic0/sr1, rx: /raw/usic0/sr1 }")], False),
     (None, "xmc4800-relax.yaml",
-     [("lines: { irq: /dev/usic0/sr1 }", "lines: { irq: /dev/usic0/sr1, rx: /dev/usic0/sr2 }")], False),
+     [("lines: { irq: /raw/usic0/sr1 }", "lines: { irq: /raw/usic0/sr1, rx: /raw/usic0/sr2 }")], False),
     ("ownership.line", "qemu-arm64.yaml",
-     [("devices: [/dev/rtc]", "devices: [/dev/rtc]\n    lines: { a: /dev/virtio/3/irq }"),
-      ("    core: 2\n", "    core: 2\n    lines: { b: /dev/virtio/3/irq }\n")], False),
+     [("devices: [/raw/rtc]", "devices: [/raw/rtc]\n    lines: { a: /raw/virtio/3/irq }"),
+      ("    core: 2\n", "    core: 2\n    lines: { b: /raw/virtio/3/irq }\n")], False),
     (None, "qemu-arm64.yaml",
-     [("devices: [/dev/rtc]", "devices: [/dev/rtc]\n    lines: { a: /dev/virtio/3/irq }"),
-      ("    core: 2\n", "    core: 2\n    lines: { b: /dev/virtio/4/irq }\n")], False),
+     [("devices: [/raw/rtc]", "devices: [/raw/rtc]\n    lines: { a: /raw/virtio/3/irq }"),
+      ("    core: 2\n", "    core: 2\n    lines: { b: /raw/virtio/4/irq }\n")], False),
     ("ownership.gate", "qemu-arm64.yaml",
-     [("devices: [/dev/rtc]", "devices: [/dev/rtc, /dev/virtio/0]"), ("    core: 2\n", "    core: 2\n    devices: [/dev/virtio/1]\n")],
+     [("devices: [/raw/rtc]", "devices: [/raw/rtc, /raw/virtio/0]"), ("    core: 2\n", "    core: 2\n    devices: [/raw/virtio/1]\n")],
      False),
     (None, "qemu-arm64.yaml",
-     [("devices: [/dev/rtc]", "devices: [/dev/rtc, /dev/virtio/0]"), ("    core: 2\n", "    core: 2\n    devices: [/dev/virtio/8]\n")],
+     [("devices: [/raw/rtc]", "devices: [/raw/rtc, /raw/virtio/0]"), ("    core: 2\n", "    core: 2\n    devices: [/raw/virtio/8]\n")],
      False),
-    ("ownership.kernel", "xmc4800-relax.yaml", [("devices: [/dev/usic0/ch1]", "devices: [/dev/usic0/ch1, /dev/scu]")], False),
-    ("form.inapplicable", "xmc4800-relax.yaml", [("    serves: /svc/spi0\n", "    serves: /svc/spi0\n    watches: [console]\n")], False),
+    ("ownership.kernel", "xmc4800-relax.yaml", [("devices: [/raw/usic0/ch1]", "devices: [/raw/usic0/ch1, /raw/scu]")], False),
+    ("form.inapplicable", "xmc4800-relax.yaml", [("    serves: /dev/spi0\n", "    serves: /dev/spi0\n    watches: [console]\n")], False),
     # A task runs a program or a driver; `entry` names neither.
     ("form.unknown-field", "qemu-x86_64.yaml", [("    program: main\n", "    program: main\n    entry: kickos_main\n")], False),
-    ("ownership.kernel", "qemu-x86_64.yaml", [("devices: [/dev/cmos_rtc]", "devices: [/dev/cmos_rtc, /dev/pit]")], False),
-    ("ownership.console", "qemu-x86_64.yaml", [("devices: [/dev/cmos_rtc]", "devices: [/dev/cmos_rtc, /dev/com1]")], False),
-    ("ownership.kernel", "qemu-arm64.yaml", [("devices: [/dev/rtc]", "devices: [/dev/timer]")], False),
+    ("ownership.kernel", "qemu-x86_64.yaml", [("devices: [/raw/cmos_rtc]", "devices: [/raw/cmos_rtc, /raw/pit]")], False),
+    ("ownership.console", "qemu-x86_64.yaml", [("devices: [/raw/cmos_rtc]", "devices: [/raw/cmos_rtc, /raw/com1]")], False),
+    ("ownership.kernel", "qemu-arm64.yaml", [("devices: [/raw/rtc]", "devices: [/raw/timer]")], False),
     ("ownership.kernel", "qemu-arm64.yaml",
-     [("devices: [/dev/rtc]", "devices: [/dev/rtc]\n    lines: { tick: /dev/timer/el1_phys }")], False),
-    ("ownership.console", "qemu-arm64.yaml", [("devices: [/dev/rtc]", "devices: [/dev/rtc, /dev/uart0]")], False),
-    (None, "xmc4800-relax.yaml", [("devices: [/dev/usic0/ch0]", "devices: [/dev/usic0/ch0] # stdout's own")], False),
+     [("devices: [/raw/rtc]", "devices: [/raw/rtc]\n    lines: { tick: /raw/timer/el1_phys }")], False),
+    ("ownership.console", "qemu-arm64.yaml", [("devices: [/raw/rtc]", "devices: [/raw/rtc, /raw/uart0]")], False),
+    (None, "xmc4800-relax.yaml", [("devices: [/raw/usic0/ch0]", "devices: [/raw/usic0/ch0] # stdout's own")], False),
     (("ownership.console", "ownership.device"), "xmc4800-relax.yaml",
-     [("    uses: [/svc/sensor]\n", "    uses: [/svc/sensor]\n    devices: [/dev/usic0/ch0]\n")], False),
+     [("    uses: [/svc/sensor]\n", "    uses: [/svc/sensor]\n    devices: [/raw/usic0/ch0]\n")], False),
     (("ownership.console", "ownership.device"), "xmc4800-relax.yaml",
-     [("devices: [/dev/usic0/ch1]", "devices: [/dev/usic0/ch1, /dev/usic0/ch0]")], False),
+     [("devices: [/raw/usic0/ch1]", "devices: [/raw/usic0/ch1, /raw/usic0/ch0]")], False),
     ("ownership.console", "xmc4800-relax.yaml",
-     [("devices: [/dev/usic0/ch0]", "devices: []"),
-      ("    uses: [/svc/sensor]\n", "    uses: [/svc/sensor]\n    devices: [/dev/usic0/ch0]\n")], False),
+     [("devices: [/raw/usic0/ch0]", "devices: []"),
+      ("    uses: [/svc/sensor]\n", "    uses: [/svc/sensor]\n    devices: [/raw/usic0/ch0]\n")], False),
 ]
 
 
@@ -967,12 +983,12 @@ XMC_ENDPOINTS_2 = XMC_MANIFEST.replace("  endpoints: { default: 4,", "  endpoint
 XMC_ARENA = "    size: 0x40000\n    arena: true\n"
 UNENFORCED = [("  enforced: true\n", "  enforced: false\n")]
 NO_PROTECTION = ("ends: never\n", "ends: never\naccepts: [no_protection]\n")
-VIRTIO = "devices: [/dev/rtc, /dev/virtio/31]\n    accepts: [%s]"
-PORTS = ("    maps: { /shm/history: rw }\n", "    maps: { /shm/history: rw }\n    devices: [/dev/port/3, /dev/port/4, /dev/port/6]\n")
-SENSOR_ALARM = ("devices: [/dev/rtc]", "devices: [/dev/rtc]\n    lines: { alarm: /dev/rtc/alarm }")
+VIRTIO = "devices: [/raw/rtc, /raw/virtio/31]\n    accepts: [%s]"
+PORTS = ("    maps: { /shm/history: rw }\n", "    maps: { /shm/history: rw }\n    devices: [/raw/port/3, /raw/port/4, /raw/port/6]\n")
+SENSOR_ALARM = ("devices: [/raw/rtc]", "devices: [/raw/rtc]\n    lines: { alarm: /raw/rtc/alarm }")
 DRIVERS_UNNOTIFIED = [("    notifications: 1\n    block: none\n", "    notifications: 0\n    block: none\n"),
                       ("    notifications: 1\n    block: 1024\n", "    notifications: 0\n    block: 1024\n")]
-XMC_CONSOLE = "    devices: [/dev/usic0/ch0]\n    lines: { irq: /dev/usic0/sr0 }\n    serves: /svc/console\n    priority: 12\n"
+XMC_CONSOLE = "    devices: [/raw/usic0/ch0]\n    lines: { irq: /raw/usic0/sr0 }\n    serves: /svc/console\n    priority: 12\n"
 # Each USIC0 driver's `accepts: [coarse_gate]`, dropped.
 XMC_CONSOLE_ACCEPTS = (XMC_CONSOLE + "    accepts: [coarse_gate]\n", XMC_CONSOLE)
 XMC_SPI_ACCEPTS = ("    restart: { max: 3 }\n    accepts: [coarse_gate]\n", "    restart: { max: 3 }\n")
@@ -980,9 +996,9 @@ XMC_SPI_ACCEPTS = ("    restart: { max: 3 }\n    accepts: [coarse_gate]\n", "   
 XMC_KERNEL_CONSOLE = [("stdout: /svc/console", "stdout: kernel"),
                       ("  - name: console\n    driver: xmcuartirq\n" + XMC_CONSOLE + "    accepts: [coarse_gate]\n\n", "")]
 # The app holding both channels of USIC1, a module nothing else touches.
-XMC_APP_USIC1 = ("    uses: [/svc/sensor]\n", "    uses: [/svc/sensor]\n    devices: [/dev/usic1/ch0, /dev/usic1/ch1]\n")
-XMC_SPI = "    devices: [/dev/usic0/ch1]\n    lines: { irq: /dev/usic0/sr1 }\n    serves: /svc/spi0\n    priority: 11\n    restart: { max: 3 }\n"
-SENSOR_LINES = ("    maps: { /shm/history: rw }\n", "    maps: { /shm/history: rw }\n    lines: { a: /dev/usic0/sr2, b: /dev/usic0/sr3 }\n")
+XMC_APP_USIC1 = ("    uses: [/svc/sensor]\n", "    uses: [/svc/sensor]\n    devices: [/raw/usic1/ch0, /raw/usic1/ch1]\n")
+XMC_SPI = "    devices: [/raw/usic0/ch1]\n    lines: { irq: /raw/usic0/sr1 }\n    serves: /dev/spi0\n    priority: 11\n    restart: { max: 3 }\n"
+SENSOR_LINES = ("    maps: { /shm/history: rw }\n", "    maps: { /shm/history: rw }\n    lines: { a: /raw/usic0/sr2, b: /raw/usic0/sr3 }\n")
 
 # A packaged driver of one window role, and a task running it on q35 over `device`.
 PORT_DRIVER = [("drivers:\n", "drivers:\n  portdrv:\n    windows: [regs]\n    lines: []\n    triggers: []\n    entry: [ep]\n    threads:\n"
@@ -1015,19 +1031,19 @@ ADMISSION_ARMS = [
      [PLAIN_DRIVER, CONSOLE_DRIVER], False),
     ("scheduling.console-driver", "xmc4800-relax.yaml",
      [("  - name: console\n    driver: xmcuartirq\n" + XMC_CONSOLE + "    accepts: [coarse_gate]\n\n", ""),
-      ("    ceiling: 9\n", "    ceiling: 11\n    drivers:\n      - driver: xmcuartirq\n        devices: [/dev/usic0/ch0]\n"
-       "        lines: { irq: /dev/usic0/sr0 }\n        serves: /svc/console\n        priority: 10\n"
+      ("    ceiling: 9\n", "    ceiling: 11\n    drivers:\n      - driver: xmcuartirq\n        devices: [/raw/usic0/ch0]\n"
+       "        lines: { irq: /raw/usic0/sr0 }\n        serves: /svc/console\n        priority: 10\n"
        "        accepts: [coarse_gate]\n")], [], False),
     (None, "xmc4800-relax.yaml", XMC_HOSTED, [XMC_SSC_BLOCK], False),
-    # `/dev/console` names the board's console device, here USIC0's channel 0.
-    (None, "xmc4800-relax.yaml", [("devices: [/dev/usic0/ch0]", "devices: [/dev/console]")], [], False),
+    # `/raw/console` names the board's console device, here USIC0's channel 0.
+    (None, "xmc4800-relax.yaml", [("devices: [/raw/usic0/ch0]", "devices: [/raw/console]")], [], False),
     # The console driver serving `stdout` on another channel than the board's console.
     ("ownership.console", "xmc4800-relax.yaml",
-     [XMC_CONSOLE_ACCEPTS, ("devices: [/dev/usic0/ch0]", "devices: [/dev/usic1/ch0]")], [], False),
+     [XMC_CONSOLE_ACCEPTS, ("devices: [/raw/usic0/ch0]", "devices: [/raw/usic1/ch0]")], [], False),
     # A console driver serving no `stdout` holds the console device all the same.
     (("ownership.console", "scheduling.console-driver"), "xmc4800-relax.yaml",
-     [XMC_CONSOLE_ACCEPTS, ("stdout: /svc/console", "stdout: kernel"), ("/dev/usic0/ch0]", "/dev/usic1/ch0]"),
-      ("{ irq: /dev/usic0/sr0 }", "{ irq: /dev/usic1/sr0 }")], [], True),
+     [XMC_CONSOLE_ACCEPTS, ("stdout: /svc/console", "stdout: kernel"), ("/raw/usic0/ch0]", "/raw/usic1/ch0]"),
+      ("{ irq: /raw/usic0/sr0 }", "{ irq: /raw/usic1/sr0 }")], [], True),
     ("supply.hosted-block", "qemu-arm64.yaml", [ARM64_HOSTED, ARM64_CEILING, ARM64_HOSTED_CORE],
      [PLAIN_DRIVER, PLAIN_BLOCK], False),
     ("encoding.window", "xmc4800-relax.yaml", [], [("  smallest_window: 32\n", "  smallest_window: 0x400\n")], True),
@@ -1055,12 +1071,12 @@ ADMISSION_ARMS = [
     (None, "xmc4800-relax.yaml", [NO_PROTECTION], UNENFORCED + [("  free_regions: 5\n", "  free_regions: 3\n")], False),
     (None, "qemu-arm64.yaml", [], [("  free_regions: 5\n", "  free_regions: 0\n")], False),
     ("enforcement.port-bank", "xmc4800-relax.yaml",
-     [("    maps: { /shm/history: rw }\n", "    maps: { /shm/history: rw }\n    devices: [/dev/port/1]\n")], [], False),
+     [("    maps: { /shm/history: rw }\n", "    maps: { /shm/history: rw }\n    devices: [/raw/port/1]\n")], [], False),
     (None, "xmc4800-relax.yaml",
-     [("    maps: { /shm/history: rw }\n", "    maps: { /shm/history: rw }\n    devices: [/dev/port/1]\n    accepts: [coarse_gate]\n")],
+     [("    maps: { /shm/history: rw }\n", "    maps: { /shm/history: rw }\n    devices: [/raw/port/1]\n    accepts: [coarse_gate]\n")],
      [], False),
     ("enforcement.unneeded", "xmc4800-relax.yaml",
-     [("    maps: { /shm/history: rw }\n", "    maps: { /shm/history: rw }\n    devices: [/dev/port/3]\n    accepts: [coarse_gate]\n")],
+     [("    maps: { /shm/history: rw }\n", "    maps: { /shm/history: rw }\n    devices: [/raw/port/3]\n    accepts: [coarse_gate]\n")],
      [], False),
     ("enforcement.coarse-gate", "xmc4800-relax.yaml", [XMC_CONSOLE_ACCEPTS], [], False),
     (None, "xmc4800-relax.yaml", XMC_KERNEL_CONSOLE, [], False),
@@ -1069,7 +1085,7 @@ ADMISSION_ARMS = [
      [(XMC_APP_USIC1[0], XMC_APP_USIC1[1] + "    accepts: [coarse_gate]\n")], [], False),
     # spi0 unresolved: it counts as no holder, so the console needs no `coarse_gate`.
     (("name.device-unknown", "driver.window-role"), "xmc4800-relax.yaml",
-     [XMC_CONSOLE_ACCEPTS, ("devices: [/dev/usic0/ch1]", "devices: [/dev/usic0/ch1, /dev/usic9]")], [], False),
+     [XMC_CONSOLE_ACCEPTS, ("devices: [/raw/usic0/ch1]", "devices: [/raw/usic0/ch1, /raw/usic9]")], [], False),
     ("enforcement.coarse-gate", "xmc4800-relax.yaml", XMC_KERNEL_CONSOLE + [(XMC_SPI + "    accepts: [coarse_gate]\n", XMC_SPI)], [],
      False),
     ("enforcement.no-protection", "xmc4800-relax.yaml", [], UNENFORCED, True),
@@ -1077,43 +1093,43 @@ ADMISSION_ARMS = [
     (None, "xmc4800-relax.yaml", [("ends: never\n", "ends: never\naccepts: [no_protection]\n")], [], False),
     ("enforcement.unneeded", "qemu-arm64.yaml", [("ends: never\n", "ends: never\naccepts: [no_protection]\n")], [], False),
     ("enforcement.bus-master", "qemu-arm64.yaml",
-     [("devices: [/dev/rtc]", VIRTIO % "coarse_gate"), ("ends: never\n", "ends: never\naccepts: [cached_incoherent]\n")], [],
+     [("devices: [/raw/rtc]", VIRTIO % "coarse_gate"), ("ends: never\n", "ends: never\naccepts: [cached_incoherent]\n")], [],
      False),
     ("encoding.page-shared", "qemu-arm64.yaml",
-     [("devices: [/dev/rtc]", VIRTIO % "bus_master"), ("ends: never\n", "ends: never\naccepts: [cached_incoherent]\n")], [],
+     [("devices: [/raw/rtc]", VIRTIO % "bus_master"), ("ends: never\n", "ends: never\naccepts: [cached_incoherent]\n")], [],
      False),
-    ("memory.cached-incoherent", "qemu-arm64.yaml", [("devices: [/dev/rtc]", VIRTIO % "bus_master, coarse_gate")], [], True),
+    ("memory.cached-incoherent", "qemu-arm64.yaml", [("devices: [/raw/rtc]", VIRTIO % "bus_master, coarse_gate")], [], True),
     (None, "qemu-arm64.yaml",
-     [("devices: [/dev/rtc]", VIRTIO % "bus_master, coarse_gate"), ("ends: never\n", "ends: never\naccepts: [cached_incoherent]\n")],
+     [("devices: [/raw/rtc]", VIRTIO % "bus_master, coarse_gate"), ("ends: never\n", "ends: never\naccepts: [cached_incoherent]\n")],
      [], False),
     (None, "qemu-arm64.yaml",
-     [("devices: [/dev/rtc]", VIRTIO % "bus_master, coarse_gate"), ("cache: cached", "cache: uncached")], [], False),
-    ("enforcement.unneeded", "qemu-arm64.yaml", [("devices: [/dev/rtc]", "devices: [/dev/rtc]\n    accepts: [bus_master]")], [],
+     [("devices: [/raw/rtc]", VIRTIO % "bus_master, coarse_gate"), ("cache: cached", "cache: uncached")], [], False),
+    ("enforcement.unneeded", "qemu-arm64.yaml", [("devices: [/raw/rtc]", "devices: [/raw/rtc]\n    accepts: [bus_master]")], [],
      False),
     ("enforcement.unneeded", "qemu-arm64.yaml", [("ends: never\n", "ends: never\naccepts: [cached_incoherent]\n")], [], False),
     (None, "qemu-arm64.yaml", [("cache: cached", "cache: uncached")], [], False),
     ("enforcement.coarse-gate", "xmc4800-relax.yaml",
-     [("heap: 16384\n", "heap: 16384\ndynamic_devices: [/dev/usic1/ch0, /dev/usic1/ch1]\n")], [], False),
+     [("heap: 16384\n", "heap: 16384\ndynamic_devices: [/raw/usic1/ch0, /raw/usic1/ch1]\n")], [], False),
     (None, "xmc4800-relax.yaml",
-     [("heap: 16384\n", "heap: 16384\naccepts: [coarse_gate]\ndynamic_devices: [/dev/usic1/ch0, /dev/usic1/ch1]\n")], [],
+     [("heap: 16384\n", "heap: 16384\naccepts: [coarse_gate]\ndynamic_devices: [/raw/usic1/ch0, /raw/usic1/ch1]\n")], [],
      False),
     (None, "qemu-x86_64.yaml", [("cache: cached", "cache: uncached")], [], False),
     ("name.driver-unknown", "xmc4800-relax.yaml", [("    driver: xmcssc\n", "    driver: xmcspi\n")], [], False),
     ("driver.line-role", "xmc4800-relax.yaml",
-     [("lines: { irq: /dev/usic0/sr1 }", "lines: { irq: /dev/usic0/sr1, rx: /dev/usic0/sr2 }")], [], False),
-    ("driver.line-role", "xmc4800-relax.yaml", [("    lines: { irq: /dev/usic0/sr1 }\n", "")], [], True),
-    ("driver.line-name", "xmc4800-relax.yaml", [("lines: { irq: /dev/usic0/sr1 }", "lines: { sr2: /dev/usic0/sr1 }")],
+     [("lines: { irq: /raw/usic0/sr1 }", "lines: { irq: /raw/usic0/sr1, rx: /raw/usic0/sr2 }")], [], False),
+    ("driver.line-role", "xmc4800-relax.yaml", [("    lines: { irq: /raw/usic0/sr1 }\n", "")], [], True),
+    ("driver.line-name", "xmc4800-relax.yaml", [("lines: { irq: /raw/usic0/sr1 }", "lines: { sr2: /raw/usic0/sr1 }")],
      [("  xmcssc:\n    windows: [regs]\n    lines: [irq]\n", "  xmcssc:\n    windows: [regs]\n    lines: [sr2]\n")], False),
-    (None, "xmc4800-relax.yaml", [("lines: { irq: /dev/usic0/sr1 }", "lines: { sr1: /dev/usic0/sr1 }")],
+    (None, "xmc4800-relax.yaml", [("lines: { irq: /raw/usic0/sr1 }", "lines: { sr1: /raw/usic0/sr1 }")],
      [("  xmcssc:\n    windows: [regs]\n    lines: [irq]\n", "  xmcssc:\n    windows: [regs]\n    lines: [sr1]\n")], False),
     ("driver.window-role", "xmc4800-relax.yaml",
-     [("devices: [/dev/usic0/ch1]", "devices: [/dev/usic0/ch1, /dev/port/3]")], [], False),
-    ("driver.window-role", "xmc4800-relax.yaml", [("    devices: [/dev/usic0/ch1]\n", ""), XMC_CONSOLE_ACCEPTS, XMC_SPI_ACCEPTS],
+     [("devices: [/raw/usic0/ch1]", "devices: [/raw/usic0/ch1, /raw/port/3]")], [], False),
+    ("driver.window-role", "xmc4800-relax.yaml", [("    devices: [/raw/usic0/ch1]\n", ""), XMC_CONSOLE_ACCEPTS, XMC_SPI_ACCEPTS],
      [], True),
     ("driver.authority", "xmc4800-relax.yaml", [("    driver: xmcssc\n", "    driver: xmcssc\n    authority: [irq]\n")], [],
      False),
-    ("driver.port-window", "qemu-x86_64.yaml", [com2_driver("/dev/com2")], PORT_DRIVER, False),
-    (None, "qemu-x86_64.yaml", [com2_driver("/dev/hpet")], PORT_DRIVER, False),
+    ("driver.port-window", "qemu-x86_64.yaml", [com2_driver("/raw/com2")], PORT_DRIVER, False),
+    (None, "qemu-x86_64.yaml", [com2_driver("/raw/hpet")], PORT_DRIVER, False),
     ("restart.no-isolation", "xmc4800-relax.yaml", [], [("  fault_isolation: true\n", "  fault_isolation: false\n")],
      True),
     (None, "xmc4800-relax.yaml", [("    priority: 11\n    restart: { max: 3 }\n", "    priority: 11\n")],
@@ -1233,21 +1249,21 @@ ADMISSION_ARMS = [
     ("scheduling.line-core", "xmc4800-relax.yaml", [], [("  cores: 1\n  kernel_cores: 1\n", "  cores: 2\n  kernel_cores: 2\n")], True),
     (None, "xmc4800-relax.yaml", [("    priority: 12\n", "    priority: 12\n    core: 0\n"), ("    priority: 11\n", "    priority: 11\n    core: 1\n")],
      [("  cores: 1\n  kernel_cores: 1\n", "  cores: 2\n  kernel_cores: 2\n")], False),
-    ("scheduling.core", "xmc4800-relax.yaml", [("    uses: [{ path: /svc/spi0, slots: [0], rights: [transfer, config] }]\n", "    uses: [{ path: /svc/spi0, slots: [0], rights: [transfer, config] }]\n    core: 1\n")], [], False),
-    (None, "xmc4800-relax.yaml", [("    uses: [{ path: /svc/spi0, slots: [0], rights: [transfer, config] }]\n", "    uses: [{ path: /svc/spi0, slots: [0], rights: [transfer, config] }]\n    core: 0\n")], [], False),
+    ("scheduling.core", "xmc4800-relax.yaml", [("    uses: [{ path: /dev/spi0, slots: [0], rights: [transfer, config] }]\n", "    uses: [{ path: /dev/spi0, slots: [0], rights: [transfer, config] }]\n    core: 1\n")], [], False),
+    (None, "xmc4800-relax.yaml", [("    uses: [{ path: /dev/spi0, slots: [0], rights: [transfer, config] }]\n", "    uses: [{ path: /dev/spi0, slots: [0], rights: [transfer, config] }]\n    core: 0\n")], [], False),
     (None, "xmc4800-relax.yaml", [("    priority: 10\n    ceiling: 10\n", "    priority: 13\n    ceiling: 13\n")], [("    receiver: service\n", "    receiver: uartirq\n")],
      False),
     # A second client of the bus, on a slot of its own, and on the sensor's.
-    (None, "xmc4800-relax.yaml", [("    uses: [/svc/sensor]\n", "    uses: [/svc/sensor, { path: /svc/spi0, slots: [1], rights: [transfer] }]\n")], [], False),
-    ("ownership.slot", "xmc4800-relax.yaml", [("    uses: [/svc/sensor]\n", "    uses: [/svc/sensor, { path: /svc/spi0, slots: [0], rights: [transfer, config] }]\n")], [], False),
-    ("ownership.slot", "xmc4800-relax.yaml", [("    uses: [/svc/sensor]\n", "    uses: [/svc/sensor, { path: /svc/spi0, slots: [1, 0], rights: [transfer] }]\n")], [], False),
-    ("form.missing", "xmc4800-relax.yaml", [("    uses: [/svc/sensor]\n", "    uses: [/svc/sensor, { path: /svc/spi0, rights: [transfer] }]\n")], [], False),
-    ("form.missing", "xmc4800-relax.yaml", [("uses: [{ path: /svc/spi0, slots: [0], rights: [transfer, config] }]", "uses: [{ path: /svc/spi0 }]")], [], False),
+    (None, "xmc4800-relax.yaml", [("    uses: [/svc/sensor]\n", "    uses: [/svc/sensor, { path: /dev/spi0, slots: [1], rights: [transfer] }]\n")], [], False),
+    ("ownership.slot", "xmc4800-relax.yaml", [("    uses: [/svc/sensor]\n", "    uses: [/svc/sensor, { path: /dev/spi0, slots: [0], rights: [transfer, config] }]\n")], [], False),
+    ("ownership.slot", "xmc4800-relax.yaml", [("    uses: [/svc/sensor]\n", "    uses: [/svc/sensor, { path: /dev/spi0, slots: [1, 0], rights: [transfer] }]\n")], [], False),
+    ("form.missing", "xmc4800-relax.yaml", [("    uses: [/svc/sensor]\n", "    uses: [/svc/sensor, { path: /dev/spi0, rights: [transfer] }]\n")], [], False),
+    ("form.missing", "xmc4800-relax.yaml", [("uses: [{ path: /dev/spi0, slots: [0], rights: [transfer, config] }]", "uses: [{ path: /dev/spi0 }]")], [], False),
     ("driver.right", "xmc4800-relax.yaml",
-     [("uses: [{ path: /svc/spi0, slots: [0], rights: [transfer, config] }]", "uses: [{ path: /svc/spi0, slots: [0], rights: [read] }]")], [],
+     [("uses: [{ path: /dev/spi0, slots: [0], rights: [transfer, config] }]", "uses: [{ path: /dev/spi0, slots: [0], rights: [read] }]")], [],
      False),
     (None, "xmc4800-relax.yaml",
-     [("uses: [{ path: /svc/spi0, slots: [0], rights: [transfer, config] }]", "uses: [{ path: /svc/spi0, slots: [0], rights: [config] }]")], [],
+     [("uses: [{ path: /dev/spi0, slots: [0], rights: [transfer, config] }]", "uses: [{ path: /dev/spi0, slots: [0], rights: [config] }]")], [],
      False),
     ("driver.right", "xmc4800-relax.yaml",
      [("    uses: [/svc/sensor]\n", "    uses: [{ path: /svc/sensor, rights: [write] }]\n")], [], False),
@@ -1256,9 +1272,9 @@ ADMISSION_ARMS = [
     ("form.missing", "xmc4800-relax.yaml", [("    uses: [/svc/sensor]\n", "    uses: [{ path: /svc/sensor }]\n")], [],
      False),
     ("form.range", "xmc4800-relax.yaml",
-     [("uses: [{ path: /svc/spi0, slots: [0], rights: [transfer, config] }]", "uses: [{ path: /svc/spi0, slots: [0], rights: [] }]")], [], False),
+     [("uses: [{ path: /dev/spi0, slots: [0], rights: [transfer, config] }]", "uses: [{ path: /dev/spi0, slots: [0], rights: [] }]")], [], False),
     ("form.duplicate-entry", "xmc4800-relax.yaml",
-     [("uses: [{ path: /svc/spi0, slots: [0], rights: [transfer, config] }]", "uses: [{ path: /svc/spi0, slots: [0], rights: [config, config] }]")],
+     [("uses: [{ path: /dev/spi0, slots: [0], rights: [transfer, config] }]", "uses: [{ path: /dev/spi0, slots: [0], rights: [config, config] }]")],
      [], False),
     ("form.inapplicable", "xmc4800-relax.yaml", [("    uses: [/svc/sensor]\n", "    uses: [{ path: /svc/sensor, slots: [0] }]\n")], [], False),
     ("form.range", "xmc4800-relax.yaml", [("slots: [0], rights", "slots: [4], rights")], [], False),
@@ -1297,9 +1313,9 @@ ADMISSION_ARMS = [
     ("scheduling.core", "qemu-arm64.yaml", [], [("  kernel_cores: 4\n", "  kernel_cores: 2\n")], True),
     (None, "qemu-arm64.yaml", [], [("  kernel_cores: 4\n", "  kernel_cores: 3\n")], False),
     ("scheduling.line-core", "qemu-arm64.yaml",
-     [("    watches: [sensor]\n", "    watches: [sensor]\n    lines: { irq: /dev/gpio/global }\n")], [], False),
+     [("    watches: [sensor]\n", "    watches: [sensor]\n    lines: { irq: /raw/gpio/global }\n")], [], False),
     (None, "qemu-arm64.yaml",
-     [("    watches: [sensor]\n", "    watches: [sensor]\n    core: 3\n    lines: { irq: /dev/gpio/global }\n")], [], False),
+     [("    watches: [sensor]\n", "    watches: [sensor]\n    core: 3\n    lines: { irq: /raw/gpio/global }\n")], [], False),
 ]
 
 
@@ -1415,10 +1431,10 @@ MANIFEST_ARMS = [
     (None, [("  kernel_cores: 1\n  isolated_cores: 0x0\n", "  kernel_cores: 2\n  isolated_cores: 0x2\n"), (MANIFEST_AMP, "")],
      False),
     ("manifest.amp", [("    node: 0\n", "    node: 2\n")], False),
-    ("manifest.amp", [("    node: 0\n", "    node: 0\n    consoles: [/dev/uart0]\n")], False),
+    ("manifest.amp", [("    node: 0\n", "    node: 0\n    consoles: [/raw/uart0]\n")], False),
     ("manifest.amp", [("    node: 0\n", "    node: 0\n    consoles: [uart0, none]\n")], False),
-    ("manifest.amp", [("    node: 0\n", "    node: 0\n    consoles: [/dev, none]\n")], False),
-    ("manifest.amp", [("    node: 0\n", "    node: 0\n    consoles: [/dev/uart0/0, none]\n")], False),
+    ("manifest.amp", [("    node: 0\n", "    node: 0\n    consoles: [/raw, none]\n")], False),
+    ("manifest.amp", [("    node: 0\n", "    node: 0\n    consoles: [/raw/uart0/0, none]\n")], False),
     ("manifest.amp", [("    node: 0\n", "    node: 0\n    reset_owner: 2\n")], False),
     ("manifest.amp", [("[[0, 2], [1, 3]]", "[[0, 2], [2, 3]]")], False),
     ("manifest.amp", [("    share_cache: uncached\n", "    share_cache: uncached\n    slices: [[0x20000000, 0x40000]]\n")],
@@ -1612,7 +1628,7 @@ def board_alone_broken_chip(root):
 
 def console_on_instance(root):
     board = os.path.join(root, "stm32f411", "f411disco.yaml")
-    write(board, read(board).replace("device: /dev/usart2", "device: /dev/gpio/0"))
+    write(board, read(board).replace("device: /raw/usart2", "device: /raw/gpio/0"))
     line = line_starting(board, "  pins: ")
     return run([os.path.join(root, "stm32f411", "chip.yaml"), board]), [
         (board, line, "board.pin-function"), (board, line, "board.pin-function")]
@@ -1632,16 +1648,16 @@ def without_gpio(chip, edits, board, prefix, pin=None):
     return scenario
 
 
-K64F_SPI_ROW = "    device: /dev/dspi0\n    pins: [PTD1, PTD2, PTD3]\n    chip_selects: [PTC4]\n"
+K64F_SPI_ROW = "    device: /raw/dspi0\n    pins: [PTD1, PTD2, PTD3]\n    chip_selects: [PTC4]\n"
 
 
-def bus_row(row, expect, chip_edits=K64F_I2C, name="i2c0"):
+def board_device(row, expect, chip_edits=K64F_I2C, name="/dev/i2c0"):
     """`expect` lists each refusal as (line prefix, rule, text its message carries)."""
     def scenario(root):
         chip_path = os.path.join(root, "mk64f", "chip.yaml")
         board_path = os.path.join(root, "mk64f", "frdmk64f.yaml")
         write(chip_path, mutate(read(chip_path), chip_edits)[0])
-        write(board_path, mutate(read(board_path), [("  spi0:\n" + K64F_SPI_ROW, "  %s:\n%s" % (name, row))])[0])
+        write(board_path, mutate(read(board_path), [("  /dev/spi0:\n" + K64F_SPI_ROW, "  %s:\n%s" % (name, row))])[0])
         expected = [(board_path, line_starting(board_path, prefix), rule, names) for prefix, rule, names in expect]
         return run([chip_path, board_path]), expected
     return scenario
@@ -1691,7 +1707,7 @@ IMX_BOARD = """version: 1
 board: imx8mp-evk
 chip: imx8mp
 console:
-  device: /dev/uart1
+  device: /raw/uart1
 """
 
 IMX_SYSTEM = """version: 1
@@ -1706,8 +1722,8 @@ tasks:
     stack: 4096
     priority: 9
     ceiling: 9
-    devices: [/dev/sai5, /dev/sai6]
-    lines: { irq: /dev/sai5/shared }
+    devices: [/raw/sai5, /raw/sai6]
+    lines: { irq: /raw/sai5/shared }
 """
 
 K64F_SYSTEM = """version: 1
@@ -1721,14 +1737,14 @@ tasks:
     stack: 2048
     priority: 9
     ceiling: 9
-    devices: [/dev/dspi0]
+    devices: [/raw/dspi0]
     accepts: [device_not_isolated, coarse_gate]
   - name: leds
     program: leds_main
     stack: 1024
     priority: 8
     ceiling: 8
-    devices: [/dev/gpio/1] # leds
+    devices: [/raw/gpio/1] # leds
     accepts: [device_not_isolated, coarse_gate]
 """
 
@@ -1743,7 +1759,7 @@ tasks:
     stack: 1024
     priority: 9
     ceiling: 9
-    devices: [/dev/port]
+    devices: [/raw/port]
     accepts: [coarse_gate]
 """
 
@@ -1763,7 +1779,7 @@ tasks:
     stack: 1024
     priority: 9
     ceiling: 9
-    devices: [/dev/gpio]
+    devices: [/raw/gpio]
     maps: { /shm/state: rw }
 """
 
@@ -1782,7 +1798,7 @@ tasks:
     stack: 4096
     priority: 9
     ceiling: 9
-    devices: [/dev/rtc]
+    devices: [/raw/rtc]
     maps: { /shm/state: rw }
 """
 
@@ -1868,7 +1884,7 @@ def on_c6(edits, expect, chip_edits=(), names=None, manifest=C6_MANIFEST):
 F411_MANIFEST = manifest_of("f411disco", "stm32f411", "armv7m", XMC_PROTECTION, 1, REGION_POOLS,
                             (960, 4096, 512, 4096, "4096"))
 F411_DEFAULT = read(os.path.join(TREE, "boards", "f411disco", "composition.yaml"))
-F411_DMA = ("heap: 8192\n", "heap: 8192\ndynamic_devices: [/dev/dma1]\n")
+F411_DMA = ("heap: 8192\n", "heap: 8192\ndynamic_devices: [/raw/dma1]\n")
 F411_BUS_MASTER = ("accepts: [no_protection]", "accepts: [no_protection, bus_master]")
 
 
@@ -1898,7 +1914,7 @@ tasks:
       stack: 4096
       priority: 9
       ceiling: 9
-      devices: [/dev/rtc, /dev/gpio, /dev/virtio/31, /dev/virtio/23]
+      devices: [/raw/rtc, /raw/gpio, /raw/virtio/31, /raw/virtio/23]
       accepts: [bus_master, coarse_gate]
       budgets: { threads: 1 }
 """
@@ -1925,7 +1941,7 @@ tasks:
       stack: 4096
       priority: 8
       ceiling: 8
-      devices: [/dev/rtc, /dev/gpio, /dev/virtio/31, /dev/virtio/23]
+      devices: [/raw/rtc, /raw/gpio, /raw/virtio/31, /raw/virtio/23]
       accepts: [bus_master, coarse_gate]
       watches: [probe]
       maps: { /shm/state: rw }
@@ -1940,8 +1956,8 @@ heap: 0
 tasks:
     - name: spi
       driver: xmcssc
-      devices: [/dev/gpio]
-      lines: { irq: /dev/gpio/global }
+      devices: [/raw/gpio]
+      lines: { irq: /raw/gpio/global }
       serves: /svc/spi
       priority: 11
       core: 1
@@ -1992,12 +2008,12 @@ def on_xmc_board(edits, expect, board_edits):
                     platform_edits=(("xmc4800/xmc4800-relax.yaml", board_edits),), manifest=XMC_MANIFEST)
 
 
-# The board's console moved to USIC1's channel 0, and the console driver on `/dev/console`.
-XMC_CONSOLE_USIC1 = [("  device: /dev/usic0/ch0\n  pins: { dout0: P1.5, dx0: P1.4 }\n", "  device: /dev/usic1/ch0\n")]
-XMC_ALIASED = ("    devices: [/dev/usic0/ch0]\n    lines: { irq: /dev/usic0/sr0 }\n    serves: /svc/console",
-               "    devices: [/dev/console]\n    lines: { irq: /dev/usic0/sr0 }\n    serves: /svc/console")
+# The board's console moved to USIC1's channel 0, and the console driver on `/raw/console`.
+XMC_CONSOLE_USIC1 = [("  device: /raw/usic0/ch0\n  pins: { dout0: P1.5, dx0: P1.4 }\n", "  device: /raw/usic1/ch0\n")]
+XMC_ALIASED = ("    devices: [/raw/usic0/ch0]\n    lines: { irq: /raw/usic0/sr0 }\n    serves: /svc/console",
+               "    devices: [/raw/console]\n    lines: { irq: /raw/usic0/sr0 }\n    serves: /svc/console")
 # The board with no console device, its console on semihosting.
-XMC_NO_CONSOLE = [("console:\n  device: /dev/usic0/ch0\n  pins: { dout0: P1.5, dx0: P1.4 }\n",
+XMC_NO_CONSOLE = [("console:\n  device: /raw/usic0/ch0\n  pins: { dout0: P1.5, dx0: P1.4 }\n",
                    "console:\n  semihosting: true\n")]
 # USIC0's channels and USIC1's, each module's other channel left unheld.
 XMC_UNSHARED = [XMC_SPI_ACCEPTS, ("    serves: /svc/console\n    priority: 12\n    accepts: [coarse_gate]\n",
@@ -2030,7 +2046,7 @@ K64F_NO_UNIT = mutate(K64F_MANIFEST, NO_UNIT)[0]
 XMC_NO_UNIT = mutate(XMC_MANIFEST, NO_UNIT + [("window_rule: pow2", "window_rule: granule"),
                                               ("  stack_stride: 4096\n", "  stack_stride: none\n")])[0]
 K64F_UNGUARDED = [("ends: never\n", "ends: never\naccepts: [no_protection]\n"),
-                  ("[/dev/dspi0]\n    accepts: [device_not_isolated, coarse_gate]", "[/dev/dspi0]")]
+                  ("[/raw/dspi0]\n    accepts: [device_not_isolated, coarse_gate]", "[/raw/dspi0]")]
 XMC_ODD_REGION = [NO_PROTECTION, ("    size: 64\n", "    size: 0x41\n")]
 # A heap past the arena: the link places it, below the arena.
 HEAP = ("heap: 16384\n", "heap: 0x18000\n")
@@ -2126,7 +2142,7 @@ def table_limits(counts, fields, strings, names):
     return scenario
 
 
-U0C1 = "    devices: [/dev/usic0/ch1]\n"
+U0C1 = "    devices: [/raw/usic0/ch1]\n"
 
 
 def imx_sai5_line(number):
@@ -2158,10 +2174,10 @@ IMX_AMP = amp_of(manifest_of("imx8mp-evk", "imx8mp", "armv8a", XMC_PROTECTION.re
                              1, ARM64_POOLS, (2816, 12288, 4096, 20480, "none")),
                  1, "[[0, 2], [1, 3]]", "0x10000", "cached",
                  "[[0x40000000, 0x4000000], [0x44000000, 0x4000000]]", "[0x48000000, 0x20000]")
-RP_CONSOLES = mutate(RP_AMP, [("    nodes: 2\n", "    nodes: 2\n    consoles: [/dev/uart1, none]\n")])[0]
+RP_CONSOLES = mutate(RP_AMP, [("    nodes: 2\n", "    nodes: 2\n    consoles: [/raw/uart1, none]\n")])[0]
 RP_OWN_CONSOLE = [("stdout: kernel", "stdout: /svc/console"),
-                  ("tasks:\n", "tasks:\n  - name: con\n    driver: xmcuartirq\n    devices: [/dev/uart1]\n"
-                   "    lines: { irq: /dev/console/irq }\n    serves: /svc/console\n    priority: 12\n")]
+                  ("tasks:\n", "tasks:\n  - name: con\n    driver: xmcuartirq\n    devices: [/raw/uart1]\n"
+                   "    lines: { irq: /raw/console/irq }\n    serves: /svc/console\n    priority: 12\n")]
 
 PING = """version: 1
 board: %s
@@ -2233,7 +2249,7 @@ IMX_ACCEPT = ("accepts: [no_protection]", "accepts: [no_protection, cached_incoh
 # Two qemu-arm64 nodes on one coherent cluster over a cached share, node 0 holding a bus master.
 ARM64_CACHED_AMP = mutate(ARM64_AMP, [("    share_cache: uncached\n", "    share_cache: cached\n")])[0]
 ARM64_CACHED_PAIR = (PING % ("qemu-arm64", "", "cached", 8192), PONG % ("qemu-arm64", "", "cached", 8192))
-ARM64_MASTER = [("    maps: { /shm/book: rw }\n", "    maps: { /shm/book: rw }\n    devices: [/dev/virtio/31]\n"
+ARM64_MASTER = [("    maps: { /shm/book: rw }\n", "    maps: { /shm/book: rw }\n    devices: [/raw/virtio/31]\n"
                  "    accepts: [bus_master, coarse_gate]\n")]
 ARM64_ACCEPT = ("shared:\n", "accepts: [cached_incoherent]\nshared:\n")
 FAR_STDOUT = {0: [("    uses: [/amp/3]\n", "    uses: [/amp/3]\n    serves: /amp/2\n")],
@@ -2264,16 +2280,16 @@ ARM64_AMP3 = mutate(ARM64_AMP, [("    nodes: 2\n", "    nodes: 3\n"),
                                 ("[0x48000000, 0x400000]", "[0x4C000000, 0x400000]")])[0]
 # Node 0's console driver holding the node's console UART and serving its stdout.
 OWN_CONSOLE = [("stdout: kernel", "stdout: /svc/console"),
-               ("tasks:\n", "tasks:\n  - name: con\n    driver: xmcuartirq\n    devices: [/dev/uart0]\n"
-                "    lines: { irq: /dev/uart0/global }\n    serves: /svc/console\n    priority: 12\n")]
-ARM64_CONSOLES = mutate(ARM64_AMP, [("    nodes: 2\n", "    nodes: 2\n    consoles: [/dev/uart0, /dev/uart1]\n")])[0]
-ARM64_NONE1 = ARM64_CONSOLES.replace("[/dev/uart0, /dev/uart1]", "[/dev/uart0, none]")
-ARM64_NONE0 = ARM64_CONSOLES.replace("[/dev/uart0, /dev/uart1]", "[none, /dev/uart1]")
+               ("tasks:\n", "tasks:\n  - name: con\n    driver: xmcuartirq\n    devices: [/raw/uart0]\n"
+                "    lines: { irq: /raw/uart0/global }\n    serves: /svc/console\n    priority: 12\n")]
+ARM64_CONSOLES = mutate(ARM64_AMP, [("    nodes: 2\n", "    nodes: 2\n    consoles: [/raw/uart0, /raw/uart1]\n")])[0]
+ARM64_NONE1 = ARM64_CONSOLES.replace("[/raw/uart0, /raw/uart1]", "[/raw/uart0, none]")
+ARM64_NONE0 = ARM64_CONSOLES.replace("[/raw/uart0, /raw/uart1]", "[none, /raw/uart1]")
 # Node 0's standard output through node 1's `serve`, and node 1's through node 0's port 2.
 STDOUT_LOOP = {0: [("stdout: kernel", "stdout: /amp/3")] + FAR_STDOUT[0], 1: FAR_STDOUT[1]}
 # Node 2's standard output through node 1's `serve`, node 1's through node 0's port 2.
 STDOUT_CHAIN = {0: FAR_STDOUT[0], 1: FAR_STDOUT[1], 2: [("stdout: kernel", "stdout: /amp/3")]}
-ARM64_CHAIN = mutate(ARM64_AMP3, [("    nodes: 3\n", "    nodes: 3\n    consoles: [/dev/uart0, none, none]\n")])[0]
+ARM64_CHAIN = mutate(ARM64_AMP3, [("    nodes: 3\n", "    nodes: 3\n    consoles: [/raw/uart0, none, none]\n")])[0]
 ARM64_SHARED = mutate(ARM64_AMP, [("    share_cache: uncached\n", "    share_cache: uncached\n    image: shared\n")])[0]
 ARM64_AMP_OWNER1 = mutate(ARM64_AMP, [("    nodes: 2\n", "    nodes: 2\n    reset_owner: 1\n")])[0]
 BOOTLOADER = ("    maps: { /shm/book: rw }\n", "    maps: { /shm/book: rw }\n    authority: [system, bootloader]\n")
@@ -2327,30 +2343,45 @@ def three_nodes(written, manifest_path):
     return report.refusals
 
 
-I2C_ROW = "    device: /dev/dspi0\n    pins: [PTD1, PTD2]\n"
+I2C_ROW = "    device: /raw/dspi0\n    pins: [PTD1, PTD2]\n"
 
 SCENARIOS = [
-    (None, bus_row(I2C_ROW, [])),
-    (None, bus_row(K64F_SPI_ROW, [], name="spi0")),
-    ("board.bus-class", bus_row(I2C_ROW, [("  sensors:", "board.bus-class", "is named for no class")], name="sensors")),
-    ("board.bus-class", bus_row(I2C_ROW, [("  i2c:", "board.bus-class", "one of `i2c`, `spi`, then a number")],
-                                name="i2c")),
-    ("board.bus-class", bus_row(I2C_ROW, [("  can0:", "board.bus-class", "is named for no class")], name="can0")),
-    ("board.bus-class", bus_row(I2C_ROW, [("    device: ", "board.bus-class",
-                                           "is of class `i2c` on `/dev/dspi0`, which its chip lists as no bus")],
-                                chip_edits=[K64F_PAD])),
-    ("board.pin-signal", bus_row("    device: /dev/dspi0\n    pins: [PTD1]\n",
-                                 [("    pins: ", "board.pin-signal",
-                                   "list 1, and the class reads 2 in this order: `scl`, then `sda`")])),
-    ("board.pin-signal", bus_row("    device: /dev/dspi0\n    pins: [PTD2, PTD1]\n",
-                                 [("    pins: ", "board.pin-signal", "`PTD2` carries `dspi0.sout`, not `dspi0.sck`"),
-                                  ("    pins: ", "board.pin-signal", "`PTD1` carries `dspi0.sck`, not `dspi0.sout`")])),
-    ("form.missing", bus_row("    device: /dev/dspi0\n",
-                             [("    device: ", "form.missing", "needs `pins`: `scl`, then `sda`")])),
-    ("form.unknown-field", bus_row("    device: /dev/dspi0\n    protocol: i2c\n    pins: [PTD1, PTD2]\n",
-                                   [("    protocol: ", "form.unknown-field", "has no field `protocol`")])),
-    ("form.inapplicable", bus_row(I2C_ROW + "    chip_selects: [PTC4]\n",
-                                  [("    chip_selects: ", "form.inapplicable", "has no chip select")])),
+    (None, board_device(I2C_ROW, [])),
+    (None, board_device(K64F_SPI_ROW, [], name="/dev/spi0")),
+    (None, board_device(K64F_SPI_ROW + "  /dev/spi1:\n" + K64F_SPI_ROW, [], chip_edits=[], name="/dev/spi0")),
+    (None, board_device("    device: /raw/uart1\n", [], chip_edits=[], name="/dev/uart1")),
+    ("form.path", board_device(I2C_ROW, [("  i2c0:", "form.path", "is a path, which begins with `/`")], name="i2c0")),
+    ("board.device-class", board_device(I2C_ROW, [("  /dev/foo0:", "board.device-class", "is named for no class")],
+                                        name="/dev/foo0")),
+    ("board.device-class", board_device(I2C_ROW, [("  /svc/i2c0:", "board.device-class", "is named for no class")],
+                                        name="/svc/i2c0")),
+    ("board.device-class", board_device(I2C_ROW, [("    device: ", "board.device-class",
+                                                   "is of class `i2c` on `/raw/dspi0`, which its chip lists as `spi`")],
+                                        chip_edits=[K64F_PAD])),
+    ("board.device-class", board_device(K64F_SPI_ROW, [("    device: ", "board.device-class",
+                                                        "is of class `spi` on `/raw/dspi0`, which its chip lists as `uart`")],
+                                        chip_edits=[(K64F_CLASSES, "classes: { uart: [] }")], name="/dev/spi0")),
+    ("board.device-class", board_device("    device: /raw/lptmr0\n", [("    device: ", "board.device-class",
+                                                                      "on `/raw/lptmr0`, whose chip entry lists no class")],
+                                        chip_edits=[], name="/dev/uart1")),
+    ("board.pin-reused", board_device(K64F_SPI_ROW.replace("PTD2", "PTD1"),
+                                      [("    pins: ", "board.pin-reused", "is `PTD1`, which device `/dev/spi0` pin")],
+                                      chip_edits=[], name="/dev/spi0")),
+    ("form.inapplicable", board_device("    device: /raw/uart1\n    chip_selects: [PTC4]\n",
+                                       [("    chip_selects: ", "form.inapplicable", "is of class `uart`, which has no chip select")],
+                                       chip_edits=[], name="/dev/uart1")),
+    ("board.pin-signal", board_device("    device: /raw/dspi0\n    pins: [PTD1]\n",
+                                      [("    pins: ", "board.pin-signal",
+                                        "list 1, and the class reads 2 in this order: `scl`, then `sda`")])),
+    ("board.pin-signal", board_device("    device: /raw/dspi0\n    pins: [PTD2, PTD1]\n",
+                                      [("    pins: ", "board.pin-signal", "`PTD2` carries `dspi0.sout`, not `dspi0.sck`"),
+                                       ("    pins: ", "board.pin-signal", "`PTD1` carries `dspi0.sck`, not `dspi0.sout`")])),
+    ("form.missing", board_device("    device: /raw/dspi0\n",
+                                  [("    device: ", "form.missing", "needs `pins`: `scl`, then `sda`")])),
+    ("form.unknown-field", board_device("    device: /raw/dspi0\n    protocol: i2c\n    pins: [PTD1, PTD2]\n",
+                                        [("    protocol: ", "form.unknown-field", "has no field `protocol`")])),
+    ("form.inapplicable", board_device(I2C_ROW + "    chip_selects: [PTC4]\n",
+                                       [("    chip_selects: ", "form.inapplicable", "has no chip select")])),
     ("form.unreadable", unreadable_manifest),
     ("form.unknown-field", manifest_broken_board),
     ("manifest.description-unknown", manifest_missing_chip),
@@ -2387,77 +2418,79 @@ SCENARIOS = [
     ("name.cluster-unknown", on_imx([("cluster: a53", "cluster: m4")], [("cluster: ", "name.cluster-unknown")])),
     ("name.cluster-unknown", on_imx([("cluster: a53", "cluster: m4\nboot: { psci_el1: smc }")],
                                     [("cluster: ", "name.cluster-unknown")])),
-    ("name.device-unknown", on_imx([("[/dev/sai5, /dev/sai6]", "[/dev/sai5, /dev/sai6, /dev/mu1_b]")],
+    ("name.device-unknown", on_imx([("[/raw/sai5, /raw/sai6]", "[/raw/sai5, /raw/sai6, /raw/mu1_b]")],
                                    [("    devices: ", "name.device-unknown")])),
-    ("ownership.kernel", on_imx([("[/dev/sai5, /dev/sai6]", "[/dev/sai5, /dev/sai6, /dev/mu1_a]")],
+    ("ownership.kernel", on_imx([("[/raw/sai5, /raw/sai6]", "[/raw/sai5, /raw/sai6, /raw/mu1_a]")],
                                 [("    devices: ", "ownership.kernel")])),
     (None, on_rx([], [])),
-    (None, on_c6([("    devices: [/dev/gpio]", "    devices: [/dev/gpio, /dev/rmt]")], [])),
-    ("encoding.bus-master", on_c6([("    devices: [/dev/gpio]", "    devices: [/dev/gpio, /dev/gdma]\n    authority: [bus_master]")],
+    (None, on_c6([("    devices: [/raw/gpio]", "    devices: [/raw/gpio, /raw/rmt]")], [])),
+    ("encoding.bus-master", on_c6([("    devices: [/raw/gpio]", "    devices: [/raw/gpio, /raw/gdma]\n    authority: [bus_master]")],
                                        [("    devices: ", "encoding.bus-master")])),
-    (None, on_c6([("heap: 0\n", "heap: 0\ndynamic_devices: [/dev/uart1]\n")], [])),
-    ("ownership.device", on_c6([("heap: 0\n", "heap: 0\ndynamic_devices: [/dev/gpio]\n")], [("dynamic_devices: ", "ownership.device")])),
-    ("ownership.console", on_c6([("heap: 0\n", "heap: 0\ndynamic_devices: [/dev/uart0]\n")], [("dynamic_devices: ", "ownership.console")])),
-    ("encoding.bus-master", on_c6([("heap: 0\n", "heap: 0\ndynamic_devices: [/dev/gdma]\n")], [("dynamic_devices: ", "encoding.bus-master")])),
-    ("ownership.kernel", on_c6([("heap: 0\n", "heap: 0\ndynamic_devices: [/dev/lp_tee]\n")], [("dynamic_devices: ", "ownership.kernel")])),
-    ("name.device-unknown", on_c6([("heap: 0\n", "heap: 0\ndynamic_devices: [/dev/uart9]\n")], [("dynamic_devices: ", "name.device-unknown")])),
-    ("form.duplicate-entry", on_c6([("heap: 0\n", "heap: 0\ndynamic_devices: [/dev/uart1, /dev/uart1]\n")], [("dynamic_devices: ", "form.duplicate-entry")])),
-    ("enforcement.unneeded", on_c6([("heap: 0\n", "heap: 0\ndynamic_devices: [/dev/uart1]\n"),
+    (None, on_c6([("heap: 0\n", "heap: 0\ndynamic_devices: [/raw/uart1]\n")], [])),
+    ("ownership.device", on_c6([("heap: 0\n", "heap: 0\ndynamic_devices: [/raw/gpio]\n")], [("dynamic_devices: ", "ownership.device")])),
+    ("ownership.console", on_c6([("heap: 0\n", "heap: 0\ndynamic_devices: [/raw/uart0]\n")], [("dynamic_devices: ", "ownership.console")])),
+    ("encoding.bus-master", on_c6([("heap: 0\n", "heap: 0\ndynamic_devices: [/raw/gdma]\n")], [("dynamic_devices: ", "encoding.bus-master")])),
+    ("ownership.kernel", on_c6([("heap: 0\n", "heap: 0\ndynamic_devices: [/raw/lp_tee]\n")], [("dynamic_devices: ", "ownership.kernel")])),
+    ("name.device-unknown", on_c6([("heap: 0\n", "heap: 0\ndynamic_devices: [/raw/uart9]\n")], [("dynamic_devices: ", "name.device-unknown")])),
+    ("form.duplicate-entry", on_c6([("heap: 0\n", "heap: 0\ndynamic_devices: [/raw/uart1, /raw/uart1]\n")], [("dynamic_devices: ", "form.duplicate-entry")])),
+    ("enforcement.unneeded", on_c6([("heap: 0\n", "heap: 0\ndynamic_devices: [/raw/uart1]\n"),
                                     ("accepts: [no_protection, no_privilege_split]",
                                      "accepts: [no_protection, no_privilege_split, coarse_gate]")],
                                    [("accepts: ", "enforcement.unneeded")], names="subsumes")),
     (None, on_f411([], [])),
     ("enforcement.bus-master", on_f411([F411_DMA], [("dynamic_devices: ", "enforcement.bus-master")],
-                                       names="the composition's `dynamic_devices` holds `/dev/dma1`")),
+                                       names="the composition's `dynamic_devices` holds `/raw/dma1`")),
     (None, on_f411([F411_DMA, F411_BUS_MASTER], [])),
-    ("enforcement.unneeded", on_f411([("heap: 8192\n", "heap: 8192\ndynamic_devices: [/dev/usart1]\n"), F411_BUS_MASTER],
+    ("enforcement.unneeded", on_f411([("heap: 8192\n", "heap: 8192\ndynamic_devices: [/raw/usart1]\n"), F411_BUS_MASTER],
                                      [("accepts: ", "enforcement.unneeded")], names="`bus_master`, which nothing here needs")),
     ("form.scope", on_f411([F411_BUS_MASTER], [("accepts: ", "form.scope")])),
-    ("ownership.kernel", on_c6([("    devices: [/dev/gpio]", "    devices: [/dev/gpio, /dev/gpio_matrix]")],
+    ("ownership.kernel", on_c6([("    devices: [/raw/gpio]", "    devices: [/raw/gpio, /raw/gpio_matrix]")],
                                [("    devices: ", "ownership.kernel")])),
-    ("ownership.kernel", on_c6([("    devices: [/dev/gpio]", "    devices: [/dev/gpio, /dev/lp_tee]")],
+    ("ownership.kernel", on_c6([("    devices: [/raw/gpio]", "    devices: [/raw/gpio, /raw/lp_tee]")],
                                [("    devices: ", "ownership.kernel")])),
-    ("ownership.kernel", on_rx([("[/dev/port]", "[/dev/port, /dev/mpc]")], [("    devices: ", "ownership.kernel")])),
-    ("ownership.line", on_imx([("    lines: { irq: /dev/sai5/shared }\n",
-                                "    lines: { irq: /dev/sai5/shared }\n  - name: echo\n    program: echo_main\n"
-                                "    stack: 4096\n    priority: 8\n    ceiling: 8\n    lines: { irq: /dev/sai6/shared }\n")],
-                              [("    lines: { irq: /dev/sai6", "ownership.line")])),
+    ("ownership.kernel", on_rx([("[/raw/port]", "[/raw/port, /raw/mpc]")], [("    devices: ", "ownership.kernel")])),
+    ("ownership.line", on_imx([("    lines: { irq: /raw/sai5/shared }\n",
+                                "    lines: { irq: /raw/sai5/shared }\n  - name: echo\n    program: echo_main\n"
+                                "    stack: 4096\n    priority: 8\n    ceiling: 8\n    lines: { irq: /raw/sai6/shared }\n")],
+                              [("    lines: { irq: /raw/sai6", "ownership.line")])),
     (None, on_k64f([], [])),
-    (None, on_k64f([("[/dev/dspi0]", "[/dev/gpio/0]")], [])),
-    ("ownership.gate", on_k64f([("[/dev/gpio/1] # leds", "[/dev/scratch] # leds")],
-                               [("    devices: [/dev/scratch]", "ownership.gate")], K64F_SCRATCH)),
-    ("ownership.gate", on_k64f([("[/dev/dspi0]", "[/dev/gpio/0]")], [("    devices: [/dev/gpio/1]", "ownership.gate")],
+    (None, on_k64f([("[/raw/dspi0]", "[/raw/gpio/0]")], [])),
+    ("name.device-unknown", on_k64f([("[/raw/dspi0]", "[/dev/spi0]")], [("    devices: [/dev/spi0]", "name.device-unknown")],
+                                    names="is no device path of chip `mk64f`: a grant names a device window under /raw")),
+    ("ownership.gate", on_k64f([("[/raw/gpio/1] # leds", "[/raw/scratch] # leds")],
+                               [("    devices: [/raw/scratch]", "ownership.gate")], K64F_SCRATCH)),
+    ("ownership.gate", on_k64f([("[/raw/dspi0]", "[/raw/gpio/0]")], [("    devices: [/raw/gpio/1]", "ownership.gate")],
                                K64F_UNRANGED)),
-    ("ownership.gate", on_k64f([("[/dev/gpio/1] # leds", "[/dev/scratch] # leds")],
-                               [("    devices: [/dev/scratch]", "ownership.gate")], K64F_BESIDE_PIT, "`pit`")),
-    ("ownership.kernel", on_arm64([("devices: [/dev/rtc]", "devices: [/dev/rtc]\n    lines: { alarm: /dev/rtc/alarm }")],
+    ("ownership.gate", on_k64f([("[/raw/gpio/1] # leds", "[/raw/scratch] # leds")],
+                               [("    devices: [/raw/scratch]", "ownership.gate")], K64F_BESIDE_PIT, "`pit`")),
+    ("ownership.kernel", on_arm64([("devices: [/raw/rtc]", "devices: [/raw/rtc]\n    lines: { alarm: /raw/rtc/alarm }")],
                                   [("    lines: { alarm", "ownership.kernel")],
                                   [("lines: { alarm: 34 }", "lines: { alarm: 30 }")])),
     ("form.name", on_arm64([], [("virt_arm64/chip.yaml", "  Rtc: ", "form.name")],
                            [("  rtc: { window", "  Rtc: { window")])),
-    ("ownership.device", on_k64f([("[/dev/dspi0]", "[/dev/gpio/1]")],
-                                 [("    devices: [/dev/gpio/1] #", "ownership.device")])),
+    ("ownership.device", on_k64f([("[/raw/dspi0]", "[/raw/gpio/1]")],
+                                 [("    devices: [/raw/gpio/1] #", "ownership.device")])),
     (None, on_k64f([], [], manifest=K64F_MANIFEST)),
-    ("enforcement.unneeded", on_k64f([("[/dev/gpio/1] # leds", "[/dev/gpio/0] # leds"),
+    ("enforcement.unneeded", on_k64f([("[/raw/gpio/1] # leds", "[/raw/gpio/0] # leds"),
                                       (K64F_LEDS, "# leds\n    accepts: [coarse_gate, device_not_isolated]\n")],
                                      [("    accepts: [coarse_gate", "enforcement.unneeded")], manifest=K64F_MANIFEST)),
     ("enforcement.device-not-isolated",
      on_k64f([(K64F_LEDS, "# leds\n    accepts: [coarse_gate]\n")],
-             [("    devices: [/dev/gpio/1]", "enforcement.device-not-isolated")], manifest=K64F_MANIFEST)),
-    ("enforcement.port-bank", on_k64f([K64F_LEDS_ISOLATED], [("    devices: [/dev/gpio/1]", "enforcement.port-bank")],
+             [("    devices: [/raw/gpio/1]", "enforcement.device-not-isolated")], manifest=K64F_MANIFEST)),
+    ("enforcement.port-bank", on_k64f([K64F_LEDS_ISOLATED], [("    devices: [/raw/gpio/1]", "enforcement.port-bank")],
                                       manifest=K64F_MANIFEST, names="console pin `rx`")),
-    (None, on_k64f([("[/dev/gpio/1] # leds", "[/dev/gpio/4] # leds"), K64F_LEDS_ISOLATED], [], manifest=K64F_MANIFEST)),
+    (None, on_k64f([("[/raw/gpio/1] # leds", "[/raw/gpio/4] # leds"), K64F_LEDS_ISOLATED], [], manifest=K64F_MANIFEST)),
     ("enforcement.coarse-gate",
-     on_k64f([("[/dev/dspi0]\n    accepts: [device_not_isolated, coarse_gate]", "[/dev/dspi0]\n    accepts: [device_not_isolated]")],
-             [("    devices: [/dev/dspi0]", "enforcement.coarse-gate")], manifest=K64F_MANIFEST)),
-    ("encoding.window", on_k64f([], [("    devices: [/dev/dspi0]", "encoding.window")],
+     on_k64f([("[/raw/dspi0]\n    accepts: [device_not_isolated, coarse_gate]", "[/raw/dspi0]\n    accepts: [device_not_isolated]")],
+             [("    devices: [/raw/dspi0]", "enforcement.coarse-gate")], manifest=K64F_MANIFEST)),
+    ("encoding.window", on_k64f([], [("    devices: [/raw/dspi0]", "encoding.window")],
                                 [("[0x4002C000, 0x40]", "[0x4002C000, 0x44]")], manifest=K64F_MANIFEST)),
-    ("encoding.window", on_k64f([], [("    devices: [/dev/dspi0]", "encoding.window")],
+    ("encoding.window", on_k64f([], [("    devices: [/raw/dspi0]", "encoding.window")],
                                 [("[0x4002C000, 0x40]", "[0x4002C010, 0x40]")], manifest=K64F_MANIFEST)),
     (None, on_k64f([], [], [("[0x4002C000, 0x40]", "[0x4002C020, 0x40]")], manifest=K64F_MANIFEST)),
     (None, on_k64f([], [], [("[0x4002C000, 0x40]", "[0x4002C001, 0x41]")],
                    manifest=K64F_MANIFEST.replace("smallest_window: 32", "smallest_window: 1"))),
-    ("encoding.window", on_k64f([], [("    devices: [/dev/dspi0]", "encoding.window")], [("[0x4002C000, 0x40]", "[0x4002C000, 0x10]")],
+    ("encoding.window", on_k64f([], [("    devices: [/raw/dspi0]", "encoding.window")], [("[0x4002C000, 0x40]", "[0x4002C000, 0x10]")],
                                 manifest=K64F_MANIFEST.replace("granule", "pow2"))),
     (None, on_k64f([], [], [("[0x4002C000, 0x40]", "[0x4002C000, 0x20]")], manifest=K64F_MANIFEST.replace("granule", "pow2"))),
     ("memory.uncached", on_k64f([K64F_SHARED], [("    cache: uncached", "memory.uncached")], K64F_CACHED, manifest=K64F_MANIFEST)),
@@ -2466,23 +2499,23 @@ SCENARIOS = [
     (None, on_k64f([K64F_BLOCK_TASK], [], manifest=mutate(K64F_MANIFEST, [BLOCK_DRIVER])[0])),
     (None, on_k64f([K64F_SHARED], [], manifest=K64F_MANIFEST)),
     (None, on_k64f([K64F_SHARED, ("ends: never\n", "ends: never\naccepts: [no_protection]\n"),
-                    ("[/dev/dspi0]\n    accepts: [device_not_isolated, coarse_gate]", "[/dev/dspi0]"),
+                    ("[/raw/dspi0]\n    accepts: [device_not_isolated, coarse_gate]", "[/raw/dspi0]"),
                     (K64F_LEDS, "# leds\n")], [], K64F_CACHED, manifest=K64F_UNENFORCED)),
     (None, on_k64f([("ends: never\n", "ends: never\naccepts: [no_protection]\n"),
-                    ("[/dev/dspi0]\n    accepts: [device_not_isolated, coarse_gate]", "[/dev/dspi0]")],
+                    ("[/raw/dspi0]\n    accepts: [device_not_isolated, coarse_gate]", "[/raw/dspi0]")],
                    [], manifest=K64F_UNENFORCED)),
     ("enforcement.unneeded", on_k64f([("ends: never\n", "ends: never\naccepts: [no_protection]\n"),
-                                      ("[/dev/dspi0]\n    accepts: [device_not_isolated, coarse_gate]", "[/dev/dspi0]"),
+                                      ("[/raw/dspi0]\n    accepts: [device_not_isolated, coarse_gate]", "[/raw/dspi0]"),
                                       (K64F_LEDS, "# leds\n    accepts: [device_not_isolated, coarse_gate, bus_master]\n")],
                                      [("    accepts: [device_not", "enforcement.unneeded")],
                                      manifest=K64F_UNENFORCED, names="`bus_master`, which nothing here needs")),
-    ("name.device-unknown", on_k64f([("[/dev/gpio/1] # leds", "[/dev/gpio/5] # leds")],
-                                    [("    devices: [/dev/gpio/5]", "name.device-unknown")], manifest=K64F_MANIFEST)),
+    ("name.device-unknown", on_k64f([("[/raw/gpio/1] # leds", "[/raw/gpio/5] # leds")],
+                                    [("    devices: [/raw/gpio/5]", "name.device-unknown")], manifest=K64F_MANIFEST)),
     ("manifest.target", on_k64f([], [("board: ", "manifest.target")], manifest=XMC_MANIFEST)),
     (None, on_k64f([("board: frdmk64f\n", "")], [], manifest=K64F_MANIFEST)),
     (None, on_c6([("board: esp32c6-wroom\n", "")], [])),
-    ("name.device-unknown", on_k64f([("board: frdmk64f\n", ""), ("[/dev/gpio/1] # leds", "[/dev/usic0/ch1] # leds")],
-                                    [("    devices: [/dev/usic0", "name.device-unknown")], manifest=K64F_MANIFEST)),
+    ("name.device-unknown", on_k64f([("board: frdmk64f\n", ""), ("[/raw/gpio/1] # leds", "[/raw/usic0/ch1] # leds")],
+                                    [("    devices: [/raw/usic0", "name.device-unknown")], manifest=K64F_MANIFEST)),
     ("manifest.target", on_k64f([("board: frdmk64f\n", "")], [("version: ", "manifest.target")],
                                 manifest=mutate(K64F_MANIFEST, [("descriptions:\n  chip: platform/mk64f/chip.yaml\n"
                                                                  "  board: platform/mk64f/frdmk64f.yaml\n", "")])[0])),
@@ -2517,48 +2550,48 @@ SCENARIOS = [
     ("enforcement.unneeded", on_c6([C6_BANK], [("accepts: ", "enforcement.unneeded")], LP_PROTECTED,
                                    names="`no_privilege_split`")),
     ("enforcement.port-bank", on_c6([("accepts: [no_protection, no_privilege_split]\n", "")],
-                                    [("    devices: [/dev/gpio]", "enforcement.port-bank")], LP_PROTECTED)),
+                                    [("    devices: [/raw/gpio]", "enforcement.port-bank")], LP_PROTECTED)),
     ("enforcement.unneeded", on_c6([C6_BANK], [("    accepts: [coarse_gate]", "enforcement.unneeded")], names="subsumes")),
     (None, c6blink([], [])),
     ("enforcement.unneeded", c6blink([C6BLINK_COARSE], [("    accepts: [coarse_gate]", "enforcement.unneeded")],
                                      names="subsumes")),
     (None, on_rv64([], [])),
     ("memory.uncached", on_rv64([("cache: cached", "cache: uncached")], [("    cache: uncached", "memory.uncached")])),
-    ("encoding.page", on_arm64([("devices: [/dev/rtc]", "devices: [/dev/rtc, /dev/scratch]")],
-                               [("    devices: [/dev/rtc, /dev/scratch]", "encoding.page")], ARM64_SCRATCH, MANIFESTS["qemu-arm64.yaml"])),
-    (None, on_arm64([("devices: [/dev/rtc]", "devices: [/dev/rtc, /dev/scratch]")], [],
+    ("encoding.page", on_arm64([("devices: [/raw/rtc]", "devices: [/raw/rtc, /raw/scratch]")],
+                               [("    devices: [/raw/rtc, /raw/scratch]", "encoding.page")], ARM64_SCRATCH, MANIFESTS["qemu-arm64.yaml"])),
+    (None, on_arm64([("devices: [/raw/rtc]", "devices: [/raw/rtc, /raw/scratch]")], [],
                     [("  gpio: { window", "  scratch: { window: [0x09020000, 0x1000] }\n  gpio: { window")],
                     MANIFESTS["qemu-arm64.yaml"])),
-    (None, on_arm64([("devices: [/dev/rtc]", VIRTIO % "bus_master, coarse_gate")], [], ARM64_UNCACHED, MANIFESTS["qemu-arm64.yaml"])),
-    ("enforcement.unneeded", on_arm64([("devices: [/dev/rtc]", VIRTIO % "bus_master, coarse_gate"),
+    (None, on_arm64([("devices: [/raw/rtc]", VIRTIO % "bus_master, coarse_gate")], [], ARM64_UNCACHED, MANIFESTS["qemu-arm64.yaml"])),
+    ("enforcement.unneeded", on_arm64([("devices: [/raw/rtc]", VIRTIO % "bus_master, coarse_gate"),
                                        ("ends: never\n", "ends: never\naccepts: [cached_incoherent]\n")],
                                       [("accepts: [cached", "enforcement.unneeded")], ARM64_UNCACHED, MANIFESTS["qemu-arm64.yaml"])),
     (None, on_imx([], [], IMX_MANIFEST)),
     ("manifest.target", on_imx([], [("cluster: ", "manifest.target")], IMX_M7_MANIFEST)),
     ("manifest.target", on_imx([("board: imx8mp-evk\ncluster: a53\n", "")], [("version: ", "manifest.target")],
                                manifest=defaulted(IMX_M7_MANIFEST, "imx8mp-evk"))),
-    ("enforcement.bus-master", on_imx([("[/dev/sai5, /dev/sai6]", "[/dev/sai5, /dev/sai6, /dev/sdma1]")],
+    ("enforcement.bus-master", on_imx([("[/raw/sai5, /raw/sai6]", "[/raw/sai5, /raw/sai6, /raw/sdma1]")],
                                       [("    devices: ", "enforcement.bus-master")], IMX_MANIFEST)),
-    (None, on_imx([("[/dev/sai5, /dev/sai6]", "[/dev/sai5, /dev/sai6, /dev/sdma1]\n    accepts: [bus_master]")], [],
+    (None, on_imx([("[/raw/sai5, /raw/sai6]", "[/raw/sai5, /raw/sai6, /raw/sdma1]\n    accepts: [bus_master]")], [],
                   IMX_MANIFEST)),
     ("memory.cached-incoherent",
-     on_imx([("[/dev/sai5, /dev/sai6]", "[/dev/sai5, /dev/sai6, /dev/sdma1]\n    accepts: [bus_master]"),
+     on_imx([("[/raw/sai5, /raw/sai6]", "[/raw/sai5, /raw/sai6, /raw/sdma1]\n    accepts: [bus_master]"),
              ("ends: never\n", "ends: never\nshared:\n  - name: /shm/ring\n    size: 64\n    cache: cached\n")],
             [("    cache: cached", "memory.cached-incoherent")], IMX_MANIFEST)),
     ("memory.cached-incoherent",
-     on_imx([("ends: never\n", "ends: never\naccepts: [bus_master]\ndynamic_devices: [/dev/sdma1]\n"
+     on_imx([("ends: never\n", "ends: never\naccepts: [bus_master]\ndynamic_devices: [/raw/sdma1]\n"
               "shared:\n  - name: /shm/ring\n    size: 64\n    cache: cached\n")],
             [("    cache: cached", "memory.cached-incoherent")], IMX_MANIFEST)),
     # The console's line left on USIC0 when the console moves: refused; named through the alias, it follows.
     ("ownership.console", on_xmc_board([XMC_ALIASED] + XMC_UNSHARED,
-                                       [("    lines: { irq: /dev/usic0/sr0", "ownership.console")], XMC_CONSOLE_USIC1)),
-    (None, on_xmc_board([XMC_ALIASED, ("{ irq: /dev/usic0/sr0 }", "{ irq: /dev/console/sr0 }")] + XMC_UNSHARED, [],
+                                       [("    lines: { irq: /raw/usic0/sr0", "ownership.console")], XMC_CONSOLE_USIC1)),
+    (None, on_xmc_board([XMC_ALIASED, ("{ irq: /raw/usic0/sr0 }", "{ irq: /raw/console/sr0 }")] + XMC_UNSHARED, [],
                         XMC_CONSOLE_USIC1)),
-    # `/dev/console` on a board with no console is no device.
+    # `/raw/console` on a board with no console is no device.
     ("name.device-unknown", on_xmc_board(XMC_KERNEL_CONSOLE + [XMC_SPI_ACCEPTS, ("    uses: [/svc/sensor]\n",
-                                                                "    uses: [/svc/sensor]\n    devices: [/dev/console]\n")],
-                                         [("    devices: [/dev/console]", "name.device-unknown")], XMC_NO_CONSOLE)),
-    ("encoding.window", on_xmc([], [("    devices: [/dev/usic0/ch1]", "encoding.window")],
+                                                                "    uses: [/svc/sensor]\n    devices: [/raw/console]\n")],
+                                         [("    devices: [/raw/console]", "name.device-unknown")], XMC_NO_CONSOLE)),
+    ("encoding.window", on_xmc([], [("    devices: [/raw/usic0/ch1]", "encoding.window")],
                                [("ch1: { window: [0x40030200, 0x200] }", "ch1: { window: [0x40030280, 0x100] }")], XMC_MANIFEST)),
     (None, on_xmc([], [], [("ch1: { window: [0x40030200, 0x200] }", "ch1: { window: [0x40030280, 0x100] }")],
                   XMC_MANIFEST.replace("window_rule: pow2", "window_rule: granule"))),
@@ -2572,7 +2605,7 @@ SCENARIOS = [
                                                "line 1 of a device"])),
     (None, table_limits(16, 1, 0xFFFFFFFF, [])),
     ("supply.budget", on_xmc([("    uses: [/svc/sensor]\n",
-                               "    uses: [/svc/sensor, { path: /svc/spi0, slots: [1], rights: [transfer] },\n"
+                               "    uses: [/svc/sensor, { path: /dev/spi0, slots: [1], rights: [transfer] },\n"
                                "           { path: /svc/console, rights: [write] }]\n"
                                "    budgets: { endpoints: 2 }\n")],
                              [("    budgets: {", "supply.budget")], [], XMC_ENDPOINTS_2, names="holds 4 of them")),
@@ -2598,7 +2631,7 @@ SCENARIOS = [
                             [(XMC_ARENA, XMC_ARENA.replace("size: 0x40000", "size: 0xDFE0"))], XMC_ODD_STACKS)),
     (None, on_xmc([], [], [(XMC_ARENA, XMC_ARENA.replace("size: 0x40000", "size: 0xE000"))], XMC_ODD_STACKS)),
     (None, edited_platform_beside),
-    ("encoding.window", on_k64f(K64F_UNGUARDED, [("    devices: [/dev/dspi0]", "encoding.window")],
+    ("encoding.window", on_k64f(K64F_UNGUARDED, [("    devices: [/raw/dspi0]", "encoding.window")],
                                 [("[0x4002C000, 0x40]", "[0x4002C008, 0x40]")], manifest=K64F_NO_UNIT)),
     (None, on_k64f(K64F_UNGUARDED, [], [("[0x4002C000, 0x40]", "[0x4002C010, 0x40]")], manifest=K64F_NO_UNIT)),
     ("supply.arena", on_xmc(XMC_ODD_REGION, [("version: ", "supply.arena")],
@@ -2611,51 +2644,51 @@ SCENARIOS = [
     # A node's console UART is refused to every other node's tasks; on its own node the single-board
     # rule holds, so only the task serving `stdout` takes it.
     ("ownership.console", partitioned("arm64", ARM64_PAIR,
-                                      {0: [("    uses: [/amp/3]\n", "    uses: [/amp/3]\n    devices: [/dev/uart1]\n")]},
+                                      {0: [("    uses: [/amp/3]\n", "    uses: [/amp/3]\n    devices: [/raw/uart1]\n")]},
                                       [(0, "    devices: ", "ownership.console")], ARM64_CONSOLES)),
     ("ownership.console", partitioned("arm64", ARM64_PAIR,
-                                      {1: [("    serves: /amp/3\n", "    serves: /amp/3\n    devices: [/dev/uart0]\n")]},
+                                      {1: [("    serves: /amp/3\n", "    serves: /amp/3\n    devices: [/raw/uart0]\n")]},
                                       [(1, "    devices: ", "ownership.console")], ARM64_CONSOLES)),
     (None, partitioned("arm64", ARM64_PAIR,
-                       {0: [("    uses: [/amp/3]\n", "    uses: [/amp/3]\n    serves: /amp/2\n    devices: [/dev/uart1]\n")],
+                       {0: [("    uses: [/amp/3]\n", "    uses: [/amp/3]\n    serves: /amp/2\n    devices: [/raw/uart1]\n")],
                         1: FAR_STDOUT[1]}, [], ARM64_NONE1)),
     (None, partitioned("arm64", ARM64_PAIR, {0: OWN_CONSOLE}, [], ARM64_CONSOLES)),
     # Node 1's console driver on the UART the partition gives its kernel.
     (None, partitioned("arm64", ARM64_PAIR, {1: [(old, new.replace("uart0", "uart1")) for old, new in OWN_CONSOLE]}, [],
                        ARM64_CONSOLES)),
     (None, partitioned("arm64", ARM64_PAIR,
-                       {1: [(old, new.replace("[/dev/uart0]", "[/dev/console]").replace("/dev/uart0/", "/dev/console/"))
+                       {1: [(old, new.replace("[/raw/uart0]", "[/raw/console]").replace("/raw/uart0/", "/raw/console/"))
                             for old, new in OWN_CONSOLE]}, [], ARM64_CONSOLES)),
-    # `/dev/console` on a node whose console is `none` is no device.
+    # `/raw/console` on a node whose console is `none` is no device.
     ("name.device-unknown", partitioned("arm64", ARM64_PAIR,
                                         {0: FAR_STDOUT[0],
                                          1: FAR_STDOUT[1] + [("    serves: /amp/3\n",
-                                                              "    serves: /amp/3\n    devices: [/dev/console]\n")]},
+                                                              "    serves: /amp/3\n    devices: [/raw/console]\n")]},
                                         [(1, "    devices: ", "name.device-unknown")], ARM64_NONE1)),
     ("ownership.console", partitioned("arm64", ARM64_PAIR,
-                                      {0: [("    uses: [/amp/3]\n", "    uses: [/amp/3]\n    devices: [/dev/uart0]\n")]},
+                                      {0: [("    uses: [/amp/3]\n", "    uses: [/amp/3]\n    devices: [/raw/uart0]\n")]},
                                       [(0, "    devices: ", "ownership.console")], ARM64_CONSOLES)),
     ("partition.device", partitioned("arm64", ARM64_PAIR,
-                                     {0: [("    uses: [/amp/3]\n", "    uses: [/amp/3]\n    devices: [/dev/rtc]\n")],
-                                      1: [("    serves: /amp/3\n", "    serves: /amp/3\n    devices: [/dev/rtc]\n")]},
+                                     {0: [("    uses: [/amp/3]\n", "    uses: [/amp/3]\n    devices: [/raw/rtc]\n")],
+                                      1: [("    serves: /amp/3\n", "    serves: /amp/3\n    devices: [/raw/rtc]\n")]},
                                      [(1, "    devices: ", "partition.device")], ARM64_AMP)),
     # One interrupt source is one node's: a line names it whether or not its device is held, and
     # the i.MX clusters number source 90 as 122 and as 90.
     ("partition.line", partitioned("arm64", ARM64_PAIR,
                                    {0: [("    uses: [/amp/3]\n",
-                                         "    uses: [/amp/3]\n    devices: [/dev/rtc]\n"
-                                         "    lines: { irq: /dev/rtc/alarm }\n")],
-                                    1: [("    serves: /amp/3\n", "    serves: /amp/3\n    lines: { irq: /dev/rtc/alarm }\n")]},
+                                         "    uses: [/amp/3]\n    devices: [/raw/rtc]\n"
+                                         "    lines: { irq: /raw/rtc/alarm }\n")],
+                                    1: [("    serves: /amp/3\n", "    serves: /amp/3\n    lines: { irq: /raw/rtc/alarm }\n")]},
                                    [(1, "    lines: ", "partition.line")], ARM64_AMP)),
     (None, partitioned("arm64", ARM64_PAIR,
-                       {0: [("    uses: [/amp/3]\n", "    uses: [/amp/3]\n    lines: { irq: /dev/rtc/alarm }\n")],
-                        1: [("    serves: /amp/3\n", "    serves: /amp/3\n    lines: { irq: /dev/gpio/global }\n")]},
+                       {0: [("    uses: [/amp/3]\n", "    uses: [/amp/3]\n    lines: { irq: /raw/rtc/alarm }\n")],
+                        1: [("    serves: /amp/3\n", "    serves: /amp/3\n    lines: { irq: /raw/gpio/global }\n")]},
                        [], ARM64_AMP)),
     ("partition.line", partitioned("imx", IMX_PAIR,
                                    {0: [IMX_ACCEPT, ("    uses: [/amp/3]\n",
-                                                     "    uses: [/amp/3]\n    lines: { irq: /dev/sai5/shared }\n")],
+                                                     "    uses: [/amp/3]\n    lines: { irq: /raw/sai5/shared }\n")],
                                     1: [IMX_ACCEPT, ("    serves: /amp/3\n",
-                                                     "    serves: /amp/3\n    lines: { irq: /dev/sai6/shared }\n")]},
+                                                     "    serves: /amp/3\n    lines: { irq: /raw/sai6/shared }\n")]},
                                    [(1, "    lines: ", "partition.line")], IMX_AMP)),
     ("partition.port", partitioned("arm64", ARM64_PAIR, {0: [("uses: [/amp/3]", "uses: [/amp/9]")]},
                                    [(0, "    uses: ", "partition.port")], ARM64_AMP)),
@@ -2696,7 +2729,7 @@ SCENARIOS = [
     (None, partitioned("arm64", ARM64_PAIR, FAR_STDOUT, [], ARM64_NONE1)),
     (None, partitioned("arm64", ARM64_PAIR + ARM64_PAIR[:1], STDOUT_CHAIN, [], ARM64_CHAIN)),
     (None, partitioned("arm64", ARM64_PAIR, {0: OWN_CONSOLE + FAR_STDOUT[0], 1: FAR_STDOUT[1]}, [],
-                       ARM64_CONSOLES.replace("[/dev/uart0, /dev/uart1]", "[none, none]"))),
+                       ARM64_CONSOLES.replace("[/raw/uart0, /raw/uart1]", "[none, none]"))),
     ("partition.stdout", partitioned("arm64", ARM64_PAIR, {}, [(1, "stdout: ", "partition.stdout")], ARM64_NONE1)),
     ("partition.stdout", partitioned("arm64", ARM64_PAIR, FAR_STDOUT,
                                      [(0, "stdout: ", "partition.stdout"), (1, "stdout: ", "partition.stdout")],
@@ -2704,7 +2737,7 @@ SCENARIOS = [
     ("partition.stdout", partitioned("arm64", ARM64_PAIR + ARM64_PAIR[:1], STDOUT_CHAIN,
                                      [(0, "stdout: ", "partition.stdout"), (1, "stdout: ", "partition.stdout"),
                                       (2, "stdout: ", "partition.stdout")],
-                                     ARM64_CHAIN.replace("[/dev/uart0, none, none]", "[none, none, /dev/uart1]"))),
+                                     ARM64_CHAIN.replace("[/raw/uart0, none, none]", "[none, none, /raw/uart1]"))),
     ("partition.stdout", partitioned("arm64", ARM64_PAIR, STDOUT_LOOP,
                                      [(0, "stdout: ", "partition.stdout"), (1, "stdout: ", "partition.stdout")],
                                      ARM64_CONSOLES)),
@@ -2722,7 +2755,7 @@ SCENARIOS = [
                                                              (1, "    serves: ", "partition.port")],
                                    ARM64_AMP.replace("[[0, 2], [1, 3], [1, 4]]", "[[0, 3], [1, 3]]"))),
     ("partition.port", composed("xmc4800-relax.yaml", read(os.path.join(SYSTEMS, "xmc4800-relax.yaml")),
-                                [("    serves: /svc/spi0\n", "    serves: /amp/3\n"), ("    uses: [{ path: /svc/spi0, slots: [0], rights: [transfer, config] }]\n", "")],
+                                [("    serves: /dev/spi0\n", "    serves: /amp/3\n"), ("    uses: [{ path: /dev/spi0, slots: [0], rights: [transfer, config] }]\n", "")],
                                 [("    serves: /amp/3", "partition.port")])),
     ("partition.unserved", partitioned("arm64", ARM64_PAIR, {1: [("    serves: /amp/3\n", "")]},
                                        [(0, "    uses: ", "partition.unserved")], ARM64_AMP)),
@@ -2756,7 +2789,7 @@ SCENARIOS = [
                        ARM64_CACHED_AMP)),
     ("partition.cached-incoherent", partitioned("arm64", ARM64_CACHED_PAIR, {0: ARM64_MASTER + [ARM64_ACCEPT]},
                                                 [(1, "    cache: ", "partition.cached-incoherent")], ARM64_CACHED_AMP,
-                                                names="`/dev/virtio/31` on node 0")),
+                                                names="`/raw/virtio/31` on node 0")),
     # The chip starts its A53 cores itself, so two A53 nodes and two A53 cores stand on `none`.
     (None, partitioned("imx", IMX_PAIR, {1: [("cluster: m7", "cluster: a53")]}, [], IMX_AMP)),
     (None, composed("imx8mp-evk.yaml", IMX_SYSTEM, [], [],
@@ -2782,23 +2815,23 @@ SCENARIOS = [
     ("ownership.console", partitioned("rp", RP_PAIR,
                                       {0: RP_OWN_CONSOLE + FAR_STDOUT[0],
                                        1: FAR_STDOUT[1] + [("    serves: /amp/3\n",
-                                                            "    serves: /amp/3\n    devices: [/dev/uart1]\n")]},
+                                                            "    serves: /amp/3\n    devices: [/raw/uart1]\n")]},
                                       [(1, "    devices: ", "ownership.console")], RP_CONSOLES)),
     ("ownership.console", partitioned("rp", RP_PAIR,
-                                      {1: [("    serves: /amp/3\n", "    serves: /amp/3\n    devices: [/dev/uart1]\n")]},
+                                      {1: [("    serves: /amp/3\n", "    serves: /amp/3\n    devices: [/raw/uart1]\n")]},
                                       [(1, "    devices: ", "ownership.console")], RP_CONSOLES)),
     ("partition.gate-budget", partitioned("c6", C6_PAIR, {1: [("    serves: /amp/3\n",
-                                                                "    serves: /amp/3\n    devices: [/dev/lp_uart]\n")]},
+                                                                "    serves: /amp/3\n    devices: [/raw/lp_uart]\n")]},
                                           [(1, "    devices: ", "partition.gate-budget")], C6_AMP)),
-    (None, partitioned("c6", C6_PAIR, {1: [("    serves: /amp/3\n", "    serves: /amp/3\n    devices: [/dev/timg1]\n")]},
+    (None, partitioned("c6", C6_PAIR, {1: [("    serves: /amp/3\n", "    serves: /amp/3\n    devices: [/raw/timg1]\n")]},
                        [], C6_AMP)),
-    ("partition.led", partitioned("c6", C6_PAIR, {1: [("    serves: /amp/3\n", "    serves: /amp/3\n    devices: [/dev/rmt]\n")]},
+    ("partition.led", partitioned("c6", C6_PAIR, {1: [("    serves: /amp/3\n", "    serves: /amp/3\n    devices: [/raw/rmt]\n")]},
                                   [(1, "    devices: ", "partition.led")], C6_AMP, names="`rmt`")),
-    (None, partitioned("c6", C6_PAIR, {1: [("    serves: /amp/3\n", "    serves: /amp/3\n    devices: [/dev/gpio]\n")]},
+    (None, partitioned("c6", C6_PAIR, {1: [("    serves: /amp/3\n", "    serves: /amp/3\n    devices: [/raw/gpio]\n")]},
                        [], C6_AMP)),
-    (None, partitioned("c6", C6_PAIR, {0: [("    uses: [/amp/3]\n", "    uses: [/amp/3]\n    devices: [/dev/rmt, /dev/gpio]\n")]},
+    (None, partitioned("c6", C6_PAIR, {0: [("    uses: [/amp/3]\n", "    uses: [/amp/3]\n    devices: [/raw/rmt, /raw/gpio]\n")]},
                        [], C6_AMP)),
-    (None, partitioned("c6", C6_PAIR, {1: [("    serves: /amp/3\n", "    serves: /amp/3\n    devices: [/dev/rmt]\n")]},
+    (None, partitioned("c6", C6_PAIR, {1: [("    serves: /amp/3\n", "    serves: /amp/3\n    devices: [/raw/rmt]\n")]},
                        [], C6_AMP, [("esp32c6/esp32c6-wroom.yaml", [("kind: addressable,", "active: high,")])])),
     ("partition.gate-budget", partitioned("c6", C6_PAIR, {}, [(0, "version: ", "partition.gate-budget")], C6_AMP,
                                           [("esp32c6/chip.yaml", C6_HP_SMALL)])),
@@ -2819,25 +2852,25 @@ SCENARIOS = [
                                      paths=single_emit)),
     ("partition.gate-budget", partitioned("c6", C6_PAIR, {}, [(None, "", "partition.gate-budget")], C6_AMP,
                                           [("esp32c6/chip.yaml", C6_HP_SMALL)], paths=gate_emit)),
-    (None, partitioned("rp", RP_PAIR, {0: [("    uses: [/amp/3]\n", "    uses: [/amp/3]\n    devices: [/dev/uart0]\n")]},
+    (None, partitioned("rp", RP_PAIR, {0: [("    uses: [/amp/3]\n", "    uses: [/amp/3]\n    devices: [/raw/uart0]\n")]},
                        [], RP_AMP)),
     ("partition.gate-budget", partitioned("rp", RP_PAIR,
-                                          {0: [("    uses: [/amp/3]\n", "    uses: [/amp/3]\n    devices: [/dev/uart0]\n")]},
+                                          {0: [("    uses: [/amp/3]\n", "    uses: [/amp/3]\n    devices: [/raw/uart0]\n")]},
                                           [(0, "    devices: ", "partition.gate-budget")], RP_AMP,
                                           [("rp2350/chip.yaml", [("    gate_register: 0xA0\n", "")])])),
     ("manifest.amp", partitioned("arm64", ARM64_PAIR, {}, [(0, "version: ", "manifest.amp")], ARM64_AMP,
                                  paths=three_nodes)),
     ("partition.gate-budget", partitioned("c6", C6_PAIR, {1: [("    serves: /amp/3\n",
-                                                                "    serves: /amp/3\n    devices: [/dev/timg1]\n")]},
+                                                                "    serves: /amp/3\n    devices: [/raw/timg1]\n")]},
                                           [(1, "    devices: ", "partition.gate-budget")], C6_AMP,
                                           [("esp32c6/chip.yaml", C6_HP_NARROW)])),
     (None, partitioned("rp", RP_PAIR, {0: [("    maps: { /shm/book: rw }", "    maps: { /shm/book: ro }")]}, [], RP_AMP)),
     (None, composed("pizero2350.yaml", RP_WATCHER, [], [], manifest=RP_MANIFEST)),
-    (None, partitioned("rp", RP_PAIR, {0: [("    uses: [/amp/3]\n", "    uses: [/amp/3]\n    devices: [/dev/uart0/0, /dev/uart0/1]\n")]},
+    (None, partitioned("rp", RP_PAIR, {0: [("    uses: [/amp/3]\n", "    uses: [/amp/3]\n    devices: [/raw/uart0/0, /raw/uart0/1]\n")]},
                        [], RP_AMP, [("rp2350/chip.yaml", RP_UART_REPEAT)])),
     ("partition.gate-budget", partitioned("rp", RP_PAIR,
-                                          {0: [("    uses: [/amp/3]\n", "    uses: [/amp/3]\n    devices: [/dev/uart0/0]\n")],
-                                           1: [("    serves: /amp/3\n", "    serves: /amp/3\n    devices: [/dev/uart0/1]\n")]},
+                                          {0: [("    uses: [/amp/3]\n", "    uses: [/amp/3]\n    devices: [/raw/uart0/0]\n")],
+                                           1: [("    serves: /amp/3\n", "    serves: /amp/3\n    devices: [/raw/uart0/1]\n")]},
                                           [(1, "    devices: ", "partition.gate-budget")], RP_AMP,
                                           [("rp2350/chip.yaml", RP_UART_REPEAT)])),
     ("form.unknown-field", composed("xmc4800-relax.yaml", read(os.path.join(SYSTEMS, "xmc4800-relax.yaml")), [("heap: 16384\n", "heap: 16384\nhaep: 1\n")],
@@ -3061,14 +3094,14 @@ class KernelConsoleRegister(unittest.TestCase):
         return [(row.node, row.register) for row in rows], refused
 
     def test_a_kernel_console_has_its_row_whether_or_not_a_task_holds_it(self):
-        self.assertEqual(self.derive(["/dev/uart1", "none"], []), ([(0, 0xA4)], []))
-        self.assertEqual(self.derive(["/dev/uart1", "none"], [(0, "/dev/uart1")]), ([(0, 0xA4)], []))
-        self.assertEqual(self.derive(["none", "none"], [(1, "/dev/uart1")]), ([(1, 0xA4)], []))
+        self.assertEqual(self.derive(["/raw/uart1", "none"], []), ([(0, 0xA4)], []))
+        self.assertEqual(self.derive(["/raw/uart1", "none"], [(0, "/raw/uart1")]), ([(0, 0xA4)], []))
+        self.assertEqual(self.derive(["none", "none"], [(1, "/raw/uart1")]), ([(1, 0xA4)], []))
 
     def test_a_grant_behind_another_nodes_kernel_console_register_is_refused(self):
-        rows, refused = self.derive(["/dev/uart1", "none"], [(1, "/dev/uart1")])
+        rows, refused = self.derive(["/raw/uart1", "none"], [(1, "/raw/uart1")])
         self.assertEqual(rows, [(0, 0xA4)])
-        self.assertEqual(refused, [(1, "task `serve` holds `/dev/uart1` on node 1, and register 0xA4 of partition gate "
+        self.assertEqual(refused, [(1, "task `serve` holds `/raw/uart1` on node 1, and register 0xA4 of partition gate "
                                        "`accessctrl` already assigns its kernel's console to node 0, so one register "
                                        "would be both nodes'")])
 

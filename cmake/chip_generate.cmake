@@ -6,7 +6,7 @@
 #   runs `kickos_compose chip` at configure on its board file, for the cluster whose architecture
 #   is <arch>. It writes kickos/chip_mmap.h and kickos/chip_limits.h under
 #   ${PROJECT_BINARY_DIR}/generated/include, and irq.h, chip_layout.h, chip_tables.h,
-#   chip.cmake, board_pins.h and board_buses.h under
+#   chip.cmake, board_pins.h and board_devices.h under
 #   ${PROJECT_BINARY_DIR}/generated/chip, each only when its bytes change. The board file, the chip
 #   file beside it and the tool are configure dependencies. A refusal fails the configure with the
 #   tool's `<file>:<line>: <rule>: <message>` lines.
@@ -34,7 +34,7 @@ function(kickos_chip_generate source_dir board chip arch)
   set(_state "${PROJECT_BINARY_DIR}/kickos_compose/chip")
   set(_outputs "${_include}/kickos/chip_mmap.h" "${_include}/kickos/chip_limits.h" "${_chip}/irq.h"
                "${_chip}/chip_layout.h" "${_chip}/chip_tables.h" "${_chip}/chip.cmake" "${_chip}/board_pins.h"
-               "${_chip}/board_buses.h")
+               "${_chip}/board_devices.h")
   set(_recorded "")
   if(EXISTS "${_state}/inputs.sha256")
     file(READ "${_state}/inputs.sha256" _recorded)

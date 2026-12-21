@@ -1089,7 +1089,7 @@ namespace
         uint32_t const badge = 1u | KOS_RIGHT_TRANSFER | KOS_RIGHT_CONFIG;
         EXPECT_EQ(mints[0].args[1], badge) << "slot 0 is bit 0 of the mask, every right xmcssc checks above it";
 
-        fake::Cap const* const sensor = use_cap(*system_, "sensor", "/svc/spi0");
+        fake::Cap const* const sensor = use_cap(*system_, "sensor", "/dev/spi0");
         ASSERT_NE(sensor, nullptr);
         EXPECT_EQ(static_cast<int64_t>(sensor->object), fake::object_of(bus));
         EXPECT_EQ(sensor->rights, KOS_CAP_SIGNAL);

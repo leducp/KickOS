@@ -87,11 +87,11 @@ namespace
 
 int main(int, char**)
 {
-    kos_window_t const window = kos_grant_mmio("/dev/port");
+    kos_window_t const window = kos_grant_mmio("/raw/port");
     uintptr_t const win = reinterpret_cast<uintptr_t>(kos_window_addr(window));
     if (win == 0u or kos_window_size(window) < WINDOW_BYTES)
     {
-        kos::print("[rxdrv] ERROR: no /dev/port window\n");
+        kos::print("[rxdrv] ERROR: no /raw/port window\n");
         exit(1);
     }
 

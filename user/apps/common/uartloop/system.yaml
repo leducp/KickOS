@@ -10,7 +10,7 @@ ends: main
 tasks:
   - name: simuart
     driver: simuart
-    lines: { irq: /dev/uart/irq }
+    lines: { irq: /raw/uart/irq }
     core: 0
     serves: /svc/simuart
     priority: 12

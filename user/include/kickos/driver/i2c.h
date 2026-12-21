@@ -84,7 +84,7 @@ extern "C"
         uintptr_t base; // where a local engine reaches its window
         kos_cap_t ep;   // a proxy's cap on the bus service endpoint
         uint32_t notify_bit;
-        void const* board; // engine-private: the board bus row
+        void const* board; // engine-private: the board device row
     };
 
     struct kos_i2c_device_config
@@ -123,8 +123,8 @@ extern "C"
     // returns 0. `*b` is written on every return and is a closed handle on a failure.
     //
     // The bus is opened by its class name, "/dev/i2c0", never by address. A local engine finds
-    // the board bus of that name in <board_buses.h> and reaches its window through the grant of
-    // that row's device (kos_grant_mmio), which answers for the task's entry thread only.
+    // the board device of that name in <board_devices.h> and reaches its window through the
+    // grant of that row's device (kos_grant_mmio), which answers for the task's entry thread only.
     //
     // A local engine does its whole bring-up here, pins included. The caller holds the window
     // grant, the authority kos_pinmux_set asks for, the lines and their notification. The engine

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// The K64F bases spi_dspi.cc and the bus table name, forced ahead of every include of
+// The K64F bases spi_dspi.cc and the device table name, forced ahead of every include of
 // drv_dspi_stall's sources: a host build generates no MK64F chip header, and both bases are host
 // buffers here.
 

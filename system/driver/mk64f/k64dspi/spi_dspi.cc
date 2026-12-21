@@ -7,7 +7,7 @@
 //
 // CHIP SELECT IS A SOFTWARE GPIO, NOT hardware PCS: DSPI's CONT/PCS model has no zero-clock CS
 // deassert, so releasing hardware PCS0 clocked a trailing dummy byte that corrupted
-// length-sensitive LAN9252 mailbox writes. A device's cs_index names one of the board bus's
+// length-sensitive LAN9252 mailbox writes. A device's cs_index names one of the board device's
 // chip selects. The GPIO write path is ungated (K64 RM 3.10.1.1: a direct crossbar slave with
 // no PACR and no SYSMPU coverage), so the unprivileged owner sets a chip select's direction and
 // toggles PSOR/PCOR with no grant of its own.
@@ -24,7 +24,7 @@
 #include <kickos/sys.h>           // kos_periph_enable/disable, kos_periph_clock_hz, kos_pinmux_set
 #include <kickos/sys/errno.h>     // KOS_EPERM, KOS_EINVAL, KOS_ENOSYS, KOS_ENOTSUP, KOS_EIO
 
-#include <board_buses.h>
+#include <board_devices.h>
 #include <dspi_class.h> // shared DSPI RX-FIFO fill-level read
 
 #include <stdint.h>
@@ -44,13 +44,13 @@ namespace
     constexpr uint32_t PCR_MUX_SHIFT = 8u;
     constexpr uint32_t PCR_MUX_GPIO = 1u << PCR_MUX_SHIFT;
 
-    board::bus const* bus_over(uintptr_t base)
+    board::device const* device_over(uintptr_t base)
     {
-        for (uint32_t i = 0u; i < board::bus_count; i++)
+        for (uint32_t i = 0u; i < board::device_count; i++)
         {
-            if (board::buses[i].base == base)
+            if (board::devices[i].base == base)
             {
-                return &board::buses[i];
+                return &board::devices[i];
             }
         }
         return nullptr;
@@ -64,7 +64,7 @@ namespace
     // Preload PDOR high, THEN switch the pin to output, so it cannot glitch an assert.
     void chip_selects_idle(uintptr_t base)
     {
-        board::bus const* const bus = bus_over(base);
+        board::device const* const bus = device_over(base);
         if (bus == nullptr)
         {
             return;
@@ -210,7 +210,7 @@ namespace
 
 extern "C" int32_t k64dspi_bus_mux(uintptr_t base)
 {
-    board::bus const* const bus = bus_over(base);
+    board::device const* const bus = device_over(base);
     if (bus == nullptr)
     {
         return -KOS_EINVAL;
@@ -219,7 +219,7 @@ extern "C" int32_t k64dspi_bus_mux(uintptr_t base)
     // level.
     for (uint32_t k = 0u; k < bus->pin_count; k++)
     {
-        board::bus_pin const& pin = bus->pins[k];
+        board::device_pin const& pin = bus->pins[k];
         int const rc = kos_pinmux_set(pin.port, pin.bit, pin.select << PCR_MUX_SHIFT);
         if (rc != 0)
         {
@@ -315,7 +315,7 @@ int32_t kos_spi_device_open(struct kos_spi_device* d, struct kos_spi_bus* b,
     uint32_t cs = 0u;
     if (cfg->cs_policy == KOS_BUS_CS_GPIO)
     {
-        board::bus const* const bus = bus_over(b->base);
+        board::device const* const bus = device_over(b->base);
         if (bus == nullptr or cfg->cs_index >= bus->chip_select_count)
         {
             return -KOS_ENOTSUP; // a chip select the board file does not wire to this DSPI

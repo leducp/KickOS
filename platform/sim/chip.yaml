@@ -35,6 +35,7 @@ devices:
   # The loopback UART: host fd 1, every byte transmitted arriving back on receive.
   uart:
     host: true
+    classes: { uart: [] }
     lines: { irq: 29 }
 
 memory:

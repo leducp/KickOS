@@ -8,4 +8,4 @@ board: sim
 chip: sim
 
 console:
-  device: /dev/console
+  device: /raw/console
