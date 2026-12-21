@@ -2,9 +2,11 @@
 // Copyright (c) 2026 Philippe Leduc
 //
 // Witness of the two device interrupts behind an IRQ-driven UART console: the transmit-empty
-// one, which alone moves a burst past the driver's first pass, and the receive one, which alone
-// moves a byte the host sends. Each burst is ONE write and so one doorbell, and the witness then
-// sleeps: a write or a flush would ring the doorbell again and drain the ring by itself.
+// one, which alone moves a burst past the driver's first pass where the transmitter refuses a
+// byte, and the receive one, which alone moves a byte the host sends. Each burst is one write and
+// so one doorbell, and the witness then sleeps: a write or a flush would ring the doorbell again
+// and drain the ring by itself. The host then sends one byte alone, which no receive level
+// reaches. Last, the IRQ thread must not wake while nothing moves.
 
 #include <kickos/kos.h>
 #include <kickos/sys.h>
@@ -25,6 +27,7 @@ namespace
     constexpr uint32_t BURST = 240;
     constexpr uint32_t RX_WANT = 64;
     constexpr uint32_t RX_WAIT_MS = 5000;
+    constexpr uint32_t IDLE_MS = 100;
 
     void say(char const* s)
     {
@@ -42,6 +45,33 @@ namespace
         }
         kickos::console::stats_unpack(out, st);
         return true;
+    }
+
+    // Returns how many bytes came; `*err` is the call's refusal, if any.
+    uint32_t read_bytes(uint32_t want, uint32_t* sum, int* err)
+    {
+        uint32_t got = 0;
+        for (uint32_t waited = 0; got < want and waited < RX_WAIT_MS; waited++)
+        {
+            uint8_t rx[RX_WANT];
+            int const n = kos_uart_call(g_ep, KOS_UART_READ, 0, static_cast<uint16_t>(want - got),
+                                        nullptr, rx, sizeof(rx));
+            if (n < 0)
+            {
+                *err = n;
+                break;
+            }
+            for (int i = 0; i < n; i++)
+            {
+                *sum += rx[i];
+            }
+            got += static_cast<uint32_t>(n);
+            if (n == 0)
+            {
+                kos_sleep_for(kos_ms(1));
+            }
+        }
+        return got;
     }
 }
 
@@ -84,29 +114,9 @@ int main(int, char**)
     }
 
     say("[uartirqwit] rx ready\n");
-    uint32_t got = 0;
     uint32_t sum = 0;
     int rx_err = 0;
-    for (uint32_t waited = 0; got < RX_WANT and waited < RX_WAIT_MS; waited++)
-    {
-        uint8_t rx[RX_WANT];
-        int const n = kos_uart_call(g_ep, KOS_UART_READ, 0, static_cast<uint16_t>(RX_WANT - got),
-                                    nullptr, rx, sizeof(rx));
-        if (n < 0)
-        {
-            rx_err = n;
-            break;
-        }
-        for (int i = 0; i < n; i++)
-        {
-            sum += rx[i];
-        }
-        got += static_cast<uint32_t>(n);
-        if (n == 0)
-        {
-            kos_sleep_for(kos_ms(1));
-        }
-    }
+    uint32_t const got = read_bytes(RX_WANT, &sum, &rx_err);
     struct kos_uart_stats end = {};
     ok = stats(&end) and ok;
     ksnprintf(out, sizeof(out), "[uartirqwit] rx=%u sum=%u err=%d rx_bytes=%u rx_dropped=%u\n",
@@ -115,6 +125,28 @@ int main(int, char**)
               static_cast<unsigned>(kos_counter_load(&end.rx_dropped)));
     say(out);
     ok = ok and got == RX_WANT and rx_err == 0;
+
+    say("[uartirqwit] lone ready\n");
+    uint32_t lone = 0;
+    int lone_err = 0;
+    uint32_t const lone_got = read_bytes(1u, &lone, &lone_err);
+    ksnprintf(out, sizeof(out), "[uartirqwit] lone=%u byte=%u err=%d\n",
+              static_cast<unsigned>(lone_got), static_cast<unsigned>(lone), lone_err);
+    say(out);
+    ok = ok and lone_got == 1u and lone_err == 0;
+
+    // The line above has left the ring before the first count is taken.
+    kos_sleep_for(kos_ms(50));
+    struct kos_uart_stats idle_from = {};
+    struct kos_uart_stats idle_to = {};
+    ok = stats(&idle_from) and ok;
+    kos_sleep_for(kos_ms(IDLE_MS));
+    ok = stats(&idle_to) and ok;
+    uint32_t const idle_wakes =
+        kos_counter_load(&idle_to.irq_wakes) - kos_counter_load(&idle_from.irq_wakes);
+    ksnprintf(out, sizeof(out), "[uartirqwit] idle wakes=%u\n", static_cast<unsigned>(idle_wakes));
+    say(out);
+    ok = ok and idle_wakes == 0u;
 
     if (not ok)
     {

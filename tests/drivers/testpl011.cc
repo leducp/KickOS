@@ -3,7 +3,8 @@
 //
 // A packaged console driver over a PL011's window, polled, whose one thread serves WRITES plain
 // sends per instance and then exits, which ends its task. Each instance marks its start and its
-// end on the wire itself. A kos_call is answered -KOS_ENOSYS.
+// end on the wire itself, then stops the UART and writes one byte into it. A kos_call is answered
+// -KOS_ENOSYS.
 
 #include <kickos/driver/declared/testpl011.h>
 #include <kickos/sys/driver_service.h>
@@ -20,6 +21,9 @@ namespace
 
     constexpr uintptr_t UART_DR = 0x00u;
     constexpr uintptr_t UART_FR = 0x18u;
+    constexpr uintptr_t UART_CR = 0x30u;
+    constexpr uintptr_t UART_IMSC = 0x38u;
+    constexpr uint32_t UART_INT_TX = 1u << 5;
     constexpr uint32_t UART_FR_BUSY = 1u << 3;
     constexpr uint32_t UART_FR_TXFF = 1u << 5;
     constexpr uint32_t FLUSH_POLL_MAX = 1000000u;
@@ -136,6 +140,11 @@ namespace
             served++;
         }
         write_text(base, "testpl011: served its writes, exiting\n");
+        (void)drain(base);
+        // The kernel's reclaim must undo both. The byte into the stopped UART is the gate's control.
+        *reinterpret_cast<volatile uint32_t*>(base + UART_IMSC) = UART_INT_TX;
+        *reinterpret_cast<volatile uint32_t*>(base + UART_CR) = 0u;
+        put(base, '\n');
         kos_exit(0);
     }
 

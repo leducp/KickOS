@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: CECILL-C
+# Copyright (c) 2026 Philippe Leduc
+#
+# As qemu-arm64.yaml with the driver on core 1, where its line is routed.
+
+version: 1
+board: qemu-arm64
+stdout: /svc/console
+ends: main
+heap: 65536
+
+tasks:
+  - name: pl011uart
+    driver: pl011uart
+    devices: [/dev/console]
+    lines: { irq: /dev/console/global }
+    core: 1
+    serves: /svc/console
+    priority: 12
+
+  - name: main
+    program: main
+    stack: 20480
+    priority: 2
+    ceiling: 2
+    uses: [{ path: /svc/console, rights: [write, read] }]
+    authority: [memory, system, tasks]

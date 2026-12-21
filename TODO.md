@@ -904,6 +904,62 @@ Deliberately left for its own milestone.
       S-mode design takes it, as a hart to S-context table in the chip file; the PLIC's source
       count, a constant beside that function today, joins it there.
 
+## The PL011 console driver
+
+- [ ] **OWED, SILICON: THE SELFTEST UNDER `pl011uart` ON picopi AND ON pizero2350, AND A picopi
+      CAPTURE OF `uartconsole` UNDER IT, JUDGED BY `check_uartconsole.sh`.** Both boards and
+      their console cable were absent from the GlaDOS bench and from the development box on
+      2026-12-20 (`tools/bench/bench-present.sh picopi pizero2350`, asked of each), so the
+      driver has run on qemu-arm64 and in the host tests alone, and the `uartconsole` fixture is
+      hand-written. What QEMU's PL011 cannot show, and `tests/unit/drvbringup/uart_pl011.cc`
+      holds on a model of the part alone:
+      - The transmit interrupt. The emulated transmitter refuses no byte, so `uartirqwit` on
+        qemu-arm64 never arms TXIM and says so in its last line: the arm after a refused store,
+        the refill under it and the wake on the FIFO's descent through its level have no run,
+        and its idle arm cannot go red there on a transmit source left armed.
+      - The receive timeout. QEMU raises the receive interrupt at one byte whatever IFLS says, so
+        the byte sent alone arrives on it and not on RTIM, and the order of the latch clear and
+        the drain in `kos_uart_read` is not observable there.
+      - The divisor. QEMU ignores IBRD and FBRD, the open's and `arch_console_reclaim`'s alike
+        (`qemu_arm64_console_restart` witnesses that reclaim's restart of a stopped UART
+        through QEMU's guest-error log, and nothing else of it),
+        and BUSY never reads set there: the flush asleep on BUSY, the open's wait for the
+        transmitter it finds and its one character of wait after the stop have no run.
+      - A character tagged FE, PE or BE dropped and counted, and an overrun counted in
+        `rx_dropped` at its latch (RIS.OE), which stays armed so that an overrun no character
+        follows still wakes the driver.
+      - A reopen over a stale receive FIFO, and a transmitter found unable to empty its FIFO
+        (stopped over queued bytes, CTSEN with CTS high, BRK, no divisor) restarted alone and
+        waited out. WHAT AN LCR_H WRITE WITH FEN CLEAR DOES TO A QUEUED BYTE IS NOT SETTLED BY
+        THE MANUALS: DDI 0183G 3.3.8 calls it a flush, its 2.4.3 and the RP2040 datasheet's
+        4.2.3.2.5 keep the FIFOs in place behind 1-byte flags. The engine counts on neither;
+        the kernel's `arch_console_reclaim` on the RP parts states both. One capture of a byte
+        queued under a stopped transmitter and then that write settles it.
+      - Whether a break stops the transmit FIFO from emptying (3.3.7 guarantees nothing of the
+        FIFO after BRK): the engine clears BRK before it waits.
+      - The RP's UART that is not the console: its reset released through `kos_periph_enable`
+        by the open, and `kos_periph_clock_hz` answering clk_peri for it. No composition of the
+        tree opens it.
+      - The window check of the UART service on a region board with this driver.
+- [ ] **THE PL011 CLOCK IS A CHIP CONSTANT ON qemu-arm64.** A chip states it in its
+      `regs/pl011.h`. On qemu-arm64 the driver reaches its window at a seated address, which
+      `kos_periph_clock_hz` cannot name, so the machine's fixed 24 MHz is a constant there, as the
+      16550's is on qemu-riscv64, and the open makes no `kos_periph_enable` call. It moves to the
+      clock service, the device named by its place (device identity, M11.6).
+- [ ] **ON THE RP PARTS A CRYSTAL THAT NEVER STARTS LEAVES THE KERNEL CONSOLE AT NO KNOWN RATE.**
+      clk_peri then runs off the ring oscillator, `uart_frame_set` still programs the crystal's
+      divisors, and `kos_periph_clock_hz` answers 0 for both UARTs, so `pl011uart` refuses its
+      open (`-KOS_ENOSYS`) and the image keeps a kernel console that is garbled.
+- [ ] **THE UART CLASS NAMES NO STICK PARITY.** The PL011 frames a parity bit held at 1 or at 0
+      (LCR_H.SPS, DDI 0183G Table 3-11) and `enum kos_uart_parity` has even, odd and none, so no
+      open can ask the engine for it.
+- [ ] **OWED, SILICON: pizero2350 AS NODE 0 OF THE TWO-NODE PARTITION.** The ACCESSCTRL row that
+      gives UART1 to the node whose kernel drives it as its console has no run: node 0 booting
+      with that row and printing through the UART, and node 1 faulting on it. No composition of
+      the tree puts `pl011uart` on a node of that partition either. Node 0's refusal of a row
+      that gives away any node's kernel console, and of a table with no row for one, is held by
+      `tests/unit/rp2350gate` alone.
+
 ## M7.7 -- AMP
 
 S7 is landed: `qemu-arm64` ships an AMP posture as a preset, the instance index comes from the

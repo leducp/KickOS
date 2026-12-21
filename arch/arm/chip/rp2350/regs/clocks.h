@@ -53,6 +53,8 @@ namespace kickos::rp2350::reg::clocks
     // otherwise).
     constexpr uint32_t CLK_PERI_ENABLE_XOSC = (1u << 11) | (0x4u << 5);
     constexpr uint32_t CLK_PERI_ENABLE_CLK_SYS = (1u << 11) | (0x0u << 5);
+    // ENABLE, KILL and AUXSRC (Table 562).
+    constexpr uint32_t CLK_PERI_SOURCE_MASK = (1u << 11) | (1u << 10) | (0x7u << 5);
 
     // Aux mux only (DS 8.1.3.2): CLK_USB_SELECTED reads 1 whatever the state, so a start
     // cannot be polled. Poll ENABLED, not SELECTED, when stopping the generator.

@@ -422,7 +422,7 @@ whose child never exits (`initdemo`, `tele_pingpong`, `drvdeath`, `rootfault`) e
 | `selftest` | 2 | section 4.4 |
 | `sysdefault` | 1 | already |
 | `trapnest` | 2 | `irq` |
-| `uartconsole` | 2 | one composition per board: `stdout` names the packaged `k64uartirq` on the K64F, `xmcuartirq` on the XMC4800 |
+| `uartconsole` | 2 | one composition per board: `stdout` names the packaged `k64uartirq` on the K64F, `xmcuartirq` on the XMC4800, `pl011uart` on the Pico |
 | `uartloop` | 2 | the packaged `simuart` and a task using its endpoint |
 | `usbcdcwit` | 2 | `stdout` names the packaged `rpusb` or `rt1062usb`, on a build whose service list publishes over USB |
 
@@ -795,15 +795,17 @@ register gates (10.6.2.3, p.826); ROM and the boot path through which node 0 lau
 XIP_MAIN, XIP_CTRL, XIP_QMI and XIP_AUX, both images running from flash; SRAM0 to SRAM7, whose
 banks 0 to 3 and 4 to 7 are word-striped (2.2.3, p.31), so a bank is never one node's range, and
 SRAM8 and SRAM9, which are not striped and hold the cores' stacks; DMA, deferred;
-RESETS, CLOCKS, XOSC, PLL_SYS, PLL_USB, TICKS and WATCHDOG; TIMER0, which both kernels read; UART1,
-node 0's kernel console, which node 1's tasks can reach through the `amprelay` service; and
+RESETS, CLOCKS, XOSC, PLL_SYS, PLL_USB, TICKS and WATCHDOG; TIMER0, which both kernels read; and
 IO_BANK0 with PADS_BANK0, whose pins the consoles and the boot share. The chip file's `never_assigned` names each of their registers, and
 the tool refuses a device whose `gate_register` it names, or one two devices name
 (`chip.gate-register`); node 0 refuses the same before it writes any register, a row naming a
 register of that list or one an earlier row names. Each the chip file describes is
-`owner: kernel` but UART1, the board's console, which a kernel `stdout` keeps from any task
-(`ownership.console`); the rest are no device of it at all. A blocked access is a bus error and so
-a fault, unlike the APM's (10.6.2, p.824).
+`owner: kernel`; the rest are no device of it at all. **A console UART is assigned**: the UART
+a node's kernel drives as its console goes to that node alone, by a row the tool derives from the
+partition's `consoles` whether or not a task of that node also holds it, and a task of any other
+node that names it is refused (`ownership.console`); node 0 refuses a row giving any kernel's
+console to another node, and a table with no row for one. A blocked access is a bus error and so a
+fault, unlike the APM's (10.6.2, p.824).
 
 **The i.MX 8M Plus's RDC** has no consumer: no M7 image is built, so no partition of the part
 exists to program. The A53 `virt` machine states no gate and emits none.
@@ -843,7 +845,7 @@ the fleet reads it, and a judge per board app that prints.
 | `esp32c6-wroom` | probe, console, fleet | default system; selftest, kernel and `c6uart`; `c6blink`; from the flat build, `c6txidle`; the `amp2` partition with its gate witness |
 | `esp32-wroom` | probe, console, fleet | default system; selftest, kernel and `lx6uart`, one and two cores |
 | `f411disco` | probe, console, fleet | default system; selftest, kernel and `f4uartirq`; `f411spi` |
-| `picopi`, `pizero2350`, `teensy41` | console and capture, no probe row | default system, selftest, `usbcdcwit`; `pizero2350-amp2`'s `ampping` and gate witness |
+| `picopi`, `pizero2350`, `teensy41` | console and capture, no probe row | default system, selftest, `usbcdcwit`; `picopi`'s `uartconsole`; `pizero2350-amp2`'s `ampping` and gate witness |
 
 **No bench row**: `microbit` (QEMU runs it in CI instead), `due`, `bluepill-c8` and `blackpill`
 (their probe is shared and undecidable, and no console row exists), and `imx8mp-evk` (not

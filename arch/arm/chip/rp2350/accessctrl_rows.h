@@ -22,7 +22,7 @@ namespace kickos::rp2350::accessctrl
         NONE,
         NODE,     // a node that runs on no core
         REGISTER, // no bus access register
-        NEVER,    // a register no node is assigned
+        NEVER,    // a register no node is assigned, or the console of another node's kernel
         TWICE,    // a register an earlier row names
     };
 
@@ -37,10 +37,10 @@ namespace kickos::rp2350::accessctrl
         return (now & (gate::NSP | gate::NSU)) != 0u;
     }
 
-    // Every row is checked before any is written. `at` is the refused row. `console` is the
-    // register of the board's console UART, which no node is assigned either.
+    // Every row is checked before any is written. `at` is the refused row. `node_console` is each
+    // node's console UART register, 0 for none; no other node may be assigned it.
     inline Refusal refusal_of(kickos_gate_row const* rows, uint16_t count, uint32_t const* node_core,
-                              uint32_t node_count, uint32_t console, uint16_t& at)
+                              uint32_t const* node_console, uint32_t node_count, uint16_t& at)
     {
         at = 0;
         for (uint16_t i = 0; i < count; i++)
@@ -55,9 +55,12 @@ namespace kickos::rp2350::accessctrl
             {
                 return Refusal::REGISTER;
             }
-            if (row.reg == console)
+            for (uint32_t node = 0; node < node_count; node++)
             {
-                return Refusal::NEVER;
+                if (node_console[node] != 0u and row.reg == node_console[node] and row.node != node)
+                {
+                    return Refusal::NEVER;
+                }
             }
             for (uint32_t never : gate::NEVER_ASSIGNED)
             {
@@ -75,6 +78,33 @@ namespace kickos::rp2350::accessctrl
             }
         }
         return Refusal::NONE;
+    }
+
+    // The first console register no row assigns, 0 if none: an unnamed register keeps its reset
+    // image, which admits both cores (Table 911).
+    inline uint32_t console_left_open(kickos_gate_row const* rows, uint16_t count,
+                                      uint32_t const* node_console, uint32_t node_count)
+    {
+        for (uint32_t node = 0; node < node_count; node++)
+        {
+            if (node_console[node] == 0u)
+            {
+                continue;
+            }
+            bool assigned = false;
+            for (uint16_t i = 0; i < count; i++)
+            {
+                if (rows[i].reg == node_console[node])
+                {
+                    assigned = true;
+                }
+            }
+            if (not assigned)
+            {
+                return node_console[node];
+            }
+        }
+        return 0u;
     }
 
     // `was` is the register's value before the write, whose DMA bit is kept.

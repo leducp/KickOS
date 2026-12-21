@@ -433,6 +433,13 @@ def derive_gate(chip, manifest, grants, nodes, refuse):
         return []
     rows = []
     if gate.kind == "accessctrl":
+        # A node's kernel console is that node's alone, held by a task or not.
+        for k, path in enumerate(manifest.amp_consoles):
+            device = None
+            if path != "none" and k < nodes:
+                device = chip.devices.get(path[len("/dev/"):])
+            if device is not None and device.gate_register is not None and device.window is not None:
+                rows.append(Row(0, k, device.window[0], device.window[1], "rw", device.gate_register))
         for k, grant in grants:
             register = grant.device.gate_register
             if register is None:
@@ -442,10 +449,12 @@ def derive_gate(chip, manifest, grants, nodes, refuse):
                 continue
             owner = [row for row in rows if row.register == register]
             if owner and owner[0].node != k:
+                held = "its kernel's console"
+                if owner[0].grant is not None:
+                    held = "`%s`" % owner[0].grant.path
                 refuse(k, grant, "%s holds `%s` on node %d, and register 0x%X of partition gate `%s` already "
-                                 "assigns `%s` to node %d, so one register would be both nodes'"
-                       % (grant.task.label(), grant.path, k, register, gate.device, owner[0].grant.path,
-                          owner[0].node))
+                                 "assigns %s to node %d, so one register would be both nodes'"
+                       % (grant.task.label(), grant.path, k, register, gate.device, held, owner[0].node))
                 continue
             if not owner:
                 rows.append(Row(0, k, grant.base, grant.size, "rw", register, grant))

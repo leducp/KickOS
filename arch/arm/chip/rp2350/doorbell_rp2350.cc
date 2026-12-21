@@ -9,6 +9,7 @@
 #include <kickos/arch/doorbell_protocol.h>
 #include <kickos/io/mmio.h>
 
+#include "../rp2xxx/rp2xxx.h"
 #include "accessctrl_rows.h"
 #include "board_pins.h"
 #include "regs/accessctrl.h"
@@ -125,6 +126,28 @@ namespace
     constexpr uint32_t NODE_CORE[] = KICKOS_AMP_NODE_CORE_LIST;
     constexpr uint32_t NODE_CORE_COUNT = sizeof(NODE_CORE) / sizeof(NODE_CORE[0]);
 
+    // The UART each node's kernel drives as its console, -1 for none.
+    constexpr int32_t NODE_CONSOLE_UART[] = KICKOS_AMP_CONSOLE_UART_LIST;
+    static_assert(sizeof(NODE_CONSOLE_UART) / sizeof(NODE_CONSOLE_UART[0]) == NODE_CORE_COUNT,
+                  "KICKOS_AMP_CONSOLES and KICKOS_AMP_NODE_CORES disagree on the node count");
+
+    struct NodeConsoles
+    {
+        uint32_t reg[NODE_CORE_COUNT];
+    };
+
+    constexpr NodeConsoles node_consoles()
+    {
+        NodeConsoles consoles = {};
+        for (uint32_t node = 0; node < NODE_CORE_COUNT; node++)
+        {
+            consoles.reg[node] = gate::uart_reg(NODE_CONSOLE_UART[node]);
+        }
+        return consoles;
+    }
+
+    constexpr NodeConsoles NODE_CONSOLE = node_consoles();
+
     // ACCESSCTRL is reset by the bootrom on every boot path (Table 911, CFGRESET), so the image
     // is written on every boot. A peripheral no row names keeps its reset image, and LOCK is
     // never written: a lock bit holds until reset (Table 912).
@@ -132,8 +155,8 @@ namespace
     {
         uint16_t at = 0;
         accessctrl::Refusal const refusal =
-            accessctrl::refusal_of(kickos_gate_rows, kickos_gate_row_count, NODE_CORE, NODE_CORE_COUNT,
-                                   KICKOS_BOARD_CONSOLE_GATE_REGISTER, at);
+            accessctrl::refusal_of(kickos_gate_rows, kickos_gate_row_count, NODE_CORE, NODE_CONSOLE.reg,
+                                   NODE_CORE_COUNT, at);
         char const* why = nullptr;
         switch (refusal)
         {
@@ -153,7 +176,7 @@ namespace
             }
             case accessctrl::Refusal::NEVER:
             {
-                why = "is one no node is assigned";
+                why = "is one its row's node is not assigned";
                 break;
             }
             case accessctrl::Refusal::TWICE:
@@ -166,6 +189,14 @@ namespace
         {
             kickos::kprintf("KickOS: RP2350 ACCESSCTRL 0x%x %s\n", static_cast<unsigned>(kickos_gate_rows[at].reg),
                             why);
+            kfault_terminate();
+        }
+        uint32_t const unassigned = accessctrl::console_left_open(kickos_gate_rows, kickos_gate_row_count,
+                                                                  NODE_CONSOLE.reg, NODE_CORE_COUNT);
+        if (unassigned != 0u)
+        {
+            kickos::kprintf("KickOS: RP2350 ACCESSCTRL 0x%x is a kernel's console that no row assigns its node\n",
+                            static_cast<unsigned>(unassigned));
             kfault_terminate();
         }
         for (uint32_t i = 0; i < kickos_gate_row_count; i++)

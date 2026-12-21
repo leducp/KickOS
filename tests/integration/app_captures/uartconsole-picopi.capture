@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: CECILL-C
+# Copyright (c) 2026 Philippe Leduc
+
+  ==============================================
+   KickOS 0.5.1  -  microkernel RTOS
+  ==============================================
+   board   picopi
+   arch    armv6m
+   cpu     cortex-m0plus
+   mpu     enforce
+   sched   tickless
+   build   2026-11-30 12:00:00 +0100
+   app     Nov 30 2026 12:00:01 +0100
+   commit  65fa3473
+   heap    15 KiB available
+   kstack  1008 B x 9 = 9072 B
+
+[pl011uart] device up (IRQ TX/RX)
+[init] pre-publish ctor line
+[main] post-publish line via the userspace driver
+[worker] line 0 via the userspace console driver
+[worker] line 1 via the userspace console driver
+[worker] line 2 via the userspace console driver
+[worker] line 3 via the userspace console driver
+[worker] line 4 via the userspace console driver
+[worker] done

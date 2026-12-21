@@ -284,6 +284,15 @@ tests/integration/check_uartconsole.sh;[xmcuartirq] device up (IRQ TX)|uartconso
 tests/integration/check_uartconsole.sh;[xmcuartirq] device up (IRQ TX)|uartconsole-xmc4800-relax.capture||worker-line|drop|[worker] line 3|
 tests/integration/check_uartconsole.sh;[xmcuartirq] device up (IRQ TX)|uartconsole-xmc4800-relax.capture||worker-done|drop|[worker] done|
 tests/integration/check_uartconsole.sh;[xmcuartirq] device up (IRQ TX)|uartconsole-xmc4800-relax.capture||panic|after|[worker] done|KERNEL PANIC: planted
+tests/integration/check_uartconsole.sh;[pl011uart] device up (IRQ TX/RX)|uartconsole-picopi.capture||error|after|[worker] line 2|[uartconsole] ERROR: planted
+tests/integration/check_uartconsole.sh;[pl011uart] device up (IRQ TX/RX)|uartconsole-picopi.capture||ctor-line|drop|pre-publish ctor line|
+tests/integration/check_uartconsole.sh;[pl011uart] device up (IRQ TX/RX)|uartconsole-picopi.capture||driver-up|drop|[pl011uart] device up|
+tests/integration/check_uartconsole.sh;[pl011uart] device up (IRQ TX/RX)|uartconsole-picopi.capture||main-line|drop|post-publish line|
+tests/integration/check_uartconsole.sh;[pl011uart] device up (IRQ TX/RX)|uartconsole-picopi.capture||main-line|order|[pl011uart] device up|post-publish line
+tests/integration/check_uartconsole.sh;[pl011uart] device up (IRQ TX/RX)|uartconsole-picopi.capture||main-line|order|pre-publish ctor line|post-publish line
+tests/integration/check_uartconsole.sh;[pl011uart] device up (IRQ TX/RX)|uartconsole-picopi.capture||worker-line|drop|[worker] line 3|
+tests/integration/check_uartconsole.sh;[pl011uart] device up (IRQ TX/RX)|uartconsole-picopi.capture||worker-done|drop|[worker] done|
+tests/integration/check_uartconsole.sh;[pl011uart] device up (IRQ TX/RX)|uartconsole-picopi.capture||panic|after|[worker] done|KERNEL PANIC: planted
 tests/integration/check_conreclaim.sh|conreclaim.capture||driver-up|drop|[testusic] driver up|
 tests/integration/check_conreclaim.sh|conreclaim.capture||writer|drop|writing through the test console driver|
 tests/integration/check_conreclaim.sh|conreclaim.capture||writer|order|[testusic] driver up|[conreclaim] writing through

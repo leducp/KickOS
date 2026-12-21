@@ -2,8 +2,8 @@
 # Copyright (c) 2026 Philippe Leduc
 
 # ampcon on one kernel, or as the qemu-arm64 amp3 partition: node 0 relays node 1's standard
-# output onto its console, and node 2 drives a UART of its own. Every node's build admits the three
-# compositions together and links its own node's.
+# output onto its console, and node 2 has a console driver on a UART of its own. Every node's build
+# admits the three compositions together and links its own node's.
 add_executable(ampcon main.cc)
 if(NOT KICKOS_AMP_NODE)
   kickos_app_system(ampcon COMPOSITION system.yaml)

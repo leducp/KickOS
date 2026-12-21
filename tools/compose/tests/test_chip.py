@@ -796,7 +796,7 @@ class Generated(unittest.TestCase):
         self.assertIn("#define KICKOS_BOARD_CONSOLE_LINE_TXI 87 ", rx)
         pizero = pins("rp2350", "pizero2350")
         self.assertNotIn("KICKOS_BOARD_LED", pizero)
-        # The console UART's partition-gate register, which no node is assigned.
+        # The console UART's partition-gate register.
         self.assertIn("#define KICKOS_BOARD_CONSOLE_GATE_REGISTER 0xA4\n", pizero)
         # Every UART a board may name as its console, with the lines its console driver claims.
         self.assertIn("#define KICKOS_BOARD_CONSOLE_LINE_RXTX 31 ", pins("mk64f", "frdmk64f"))

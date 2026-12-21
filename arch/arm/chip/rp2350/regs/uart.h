@@ -6,6 +6,7 @@
 #ifndef KICKOS_ARCH_ARM_CHIP_RP2350_REGS_UART_H
 #define KICKOS_ARCH_ARM_CHIP_RP2350_REGS_UART_H
 
+#include "../../../../common/pl011_regs.h"
 #include "../../rp2xxx/pl011_baud.h"
 #include "clocks.h"
 #include "xosc.h"

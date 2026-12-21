@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// RP2040 CLOCKS register map (RP2040 datasheet, RP-008371-DS, 2.15). Glitchless
+// RP2040 CLOCKS register map (RP2040 datasheet RP-008371-DS-1, 2.15). Glitchless
 // muxes (clk_ref, clk_sys) expose a one-hot SELECTED readback that must be polled
 // after a SRC change; clk_peri is a plain aux mux with an enable bit.
 
@@ -45,6 +45,8 @@ namespace kickos::rp2040::reg::clocks
     // never locks); CLK_SYS=0x0 tracks clk_sys (125 MHz on PLL, ROSC in fallback).
     constexpr uint32_t CLK_PERI_ENABLE_XOSC = (1u << 11) | (0x4u << 5);
     constexpr uint32_t CLK_PERI_ENABLE_CLK_SYS = (1u << 11) | (0x0u << 5);
+    // ENABLE, KILL and AUXSRC (Table 226).
+    constexpr uint32_t CLK_PERI_SOURCE_MASK = (1u << 11) | (1u << 10) | (0x7u << 5);
 
     // Aux mux only (DS 2.15.3.2): CLK_USB_SELECTED reads 1 whatever the state, and there
     // is no ENABLED bit. Neither starting nor stopping the generator can be polled;

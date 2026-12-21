@@ -16,6 +16,11 @@
 # reaching no wire either; and on the system ending with the writer's status, 0, which says its
 # lines past the driver's end were refused, each with ECONNREFUSED.
 #
+# Each instance stops the UART and writes one byte into it, which QEMU's guest-error log names.
+# The log must hold those two bytes and no other: the kernel's reclaim restarts the UART. The
+# count is of the transmitter's line, which QEMU writes per byte; the UART's own line it writes
+# per byte or once per stop, by version, so that one is only bounded.
+#
 #   check_console_restart.sh <kickos-build> <kickos-source> <cmake> <composition>
 
 set -u
@@ -41,10 +46,35 @@ package_image "$KICKOS_BUILD" "$CMAKE" "$KICKOS_SRC/tests/integration/console_wi
     -DKICKOS_WITNESS_SYSTEM="$SYSTEM"
 
 echo "== running the console witness =="
+need_qemu
+if ! "$QEMU_BIN" -d help 2>&1 | grep -qE "^guest_errors[ ,]"; then
+    echo "SKIP: $QEMU_BIN reports no 'guest_errors' log item, so the reclaim has no observer"
+    exit 77
+fi
+GUEST="$TMP/guest.log"
+QEMU_EXTRA="${QEMU_EXTRA:-} -d guest_errors -D $GUEST"
 run_image "$IMAGE"
 assert_no_panic "a panic in the console witness"
 if has '^=== THREAD FAULT ==='; then
     fail "a thread faulted"
+fi
+
+STOPPED="$(grep -c -x -F -e 'PL011 data written to disabled TX UART' "$GUEST" 2>/dev/null)" || STOPPED=0
+require_number "$STOPPED" "the count of bytes written into a stopped transmitter"
+if [ "$STOPPED" -lt 2 ]; then
+    fail "QEMU logged $STOPPED byte(s) written into a stopped transmitter where each of the two
+  instances writes one after it stops the UART: the log's text has moved, and this count cannot
+  tell a reclaim that works from a log it cannot read"
+fi
+if [ "$STOPPED" -gt 2 ]; then
+    fail "QEMU logged $STOPPED bytes written into a stopped transmitter, two of them the instances'
+  own: the kernel's reclaim left the UART its driver stopped as it found it"
+fi
+UNSTARTED="$(grep -c -x -F -e 'PL011 data written to disabled UART' "$GUEST" 2>/dev/null)" || UNSTARTED=0
+require_number "$UNSTARTED" "the count of bytes written into a disabled UART"
+if [ "$UNSTARTED" -gt "$STOPPED" ]; then
+    fail "QEMU logged $UNSTARTED byte(s) written into a disabled UART and $STOPPED into a stopped
+  transmitter: the kernel wrote into a UART it never enabled"
 fi
 
 for _mark in "$SERVING" "$EXITING"; do

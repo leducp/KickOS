@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// Bring-up and console transport shared by the RP2040 and the RP2350 (datasheets RP-008371-DS
+// Bring-up and console transport shared by the RP2040 and the RP2350 (datasheets RP-008371-DS-1
 // and RP-008373-DS-2); a section number written "a / b" cites the RP2040 first.
 
 #include <kickos/arch/arch.h>
@@ -32,21 +32,22 @@
 extern "C" uint32_t SystemCoreClock;
 
 namespace reg = kickos::rp2xxx::reg;
+namespace pl011 = kickos::pl011;
 
 namespace
 {
     namespace con
     {
         constexpr uintptr_t BASE = KICKOS_BOARD_CONSOLE_BASE;
-        constexpr uintptr_t DR = BASE + reg::uart::DR_OFFSET;
-        constexpr uintptr_t FR = BASE + reg::uart::FR_OFFSET;
-        constexpr uintptr_t IBRD = BASE + reg::uart::IBRD_OFFSET;
-        constexpr uintptr_t FBRD = BASE + reg::uart::FBRD_OFFSET;
-        constexpr uintptr_t LCR_H = BASE + reg::uart::LCR_H_OFFSET;
-        constexpr uintptr_t CR = BASE + reg::uart::CR_OFFSET;
-        constexpr uintptr_t IFLS = BASE + reg::uart::IFLS_OFFSET;
-        constexpr uintptr_t IMSC = BASE + reg::uart::IMSC_OFFSET;
-        constexpr uintptr_t DMACR = BASE + reg::uart::DMACR_OFFSET;
+        constexpr uintptr_t DR = BASE + pl011::DR;
+        constexpr uintptr_t FR = BASE + pl011::FR;
+        constexpr uintptr_t IBRD = BASE + pl011::IBRD;
+        constexpr uintptr_t FBRD = BASE + pl011::FBRD;
+        constexpr uintptr_t LCR_H = BASE + pl011::LCR_H;
+        constexpr uintptr_t CR = BASE + pl011::CR;
+        constexpr uintptr_t IFLS = BASE + pl011::IFLS;
+        constexpr uintptr_t IMSC = BASE + pl011::IMSC;
+        constexpr uintptr_t DMACR = BASE + pl011::DMACR;
     }
 }
 
@@ -58,7 +59,7 @@ namespace
     // never a read-modify-write.
     int tx_slot_free(void)
     {
-        return (r32(con::FR) & reg::uart::FR_TXFF) == 0;
+        return (r32(con::FR) & pl011::FR_TXFF) == 0;
     }
     void tx_push(uint8_t b)
     {
@@ -66,11 +67,11 @@ namespace
     }
     void tx_irq_enable(void)
     {
-        r32(con::IMSC + kickos::rp2xxx::ATOMIC_SET) = reg::uart::IMSC_TXIM;
+        r32(con::IMSC + kickos::rp2xxx::ATOMIC_SET) = pl011::INT_TX;
     }
     void tx_irq_disable(void)
     {
-        r32(con::IMSC + kickos::rp2xxx::ATOMIC_CLR) = reg::uart::IMSC_TXIM;
+        r32(con::IMSC + kickos::rp2xxx::ATOMIC_CLR) = pl011::INT_TX;
     }
 }
 
@@ -199,7 +200,7 @@ namespace kickos::rp2xxx
         pin_function(KICKOS_BOARD_CONSOLE_RX_BIT, KICKOS_BOARD_CONSOLE_RX_SELECT | PIN_INPUT);
         uart_frame_set();
         r32(con::IMSC) = 0; // the ring arms TXIM
-        r32(con::CR) = reg::uart::CR_ENABLE;
+        r32(con::CR) = pl011::CR_RUN;
     }
 }
 
@@ -234,10 +235,10 @@ void arch_console_reclaim_window(uintptr_t* base, size_t* size)
 // Panic-path reclaim after a userspace driver may have garbled every writable register in the
 // window. Runs privileged with IRQs masked; MUST be idempotent and re-entrant: straight-line
 // ABSOLUTE stores, no read-modify-write.
-// Bytes a dead driver left queued in the TX FIFO are NOT dropped: clearing LCR_H.FEN only makes
-// the flags read as a 1-byte holding register (DS 4.2.3.2.5 / 12.1.3.2.5), so they still shift
-// out ahead of the dump. The pin mux and pads are outside the window (arch_pinmux_set refuses
-// the console pins); RESETS and CLOCKS are reserved blocks.
+// Bytes a dead driver left in the TX FIFO may still shift out ahead of the dump: with FEN clear
+// they stay behind a 1-byte holding register (DS 4.2.3.2.5 / 12.1.3.2.5), whatever DDI 0183G
+// 3.3.8 says. The pin mux and pads are outside the window (arch_pinmux_set refuses the console
+// pins); RESETS and CLOCKS are reserved blocks.
 void arch_console_reclaim(void)
 {
 #if KICKOS_RP2XXX_CONSOLE
@@ -253,12 +254,22 @@ void arch_console_reclaim(void)
     uart_frame_set();
 
     r32(con::DMACR) = 0; // a DMA channel still armed on TXDMAE interleaves its own bytes
-    r32(con::IFLS) = reg::uart::IFLS_RESET; // inert while FEN is off; not worth depending on that
+    r32(con::IFLS) = pl011::IFLS_RESET; // inert while FEN is off; not worth depending on that
 
     // LAST, and absolute: CTSEN gates every byte on a CTS this board does not wire, LBE feeds
     // UARTTXD back into UARTRXD, SIREN turns the pin into IrDA pulses.
-    r32(con::CR) = reg::uart::CR_ENABLE;
+    r32(con::CR) = pl011::CR_RUN;
 #endif
+}
+
+// Both UARTs take clk_peri as UARTCLK (DS 4.2 / 12.1).
+uint32_t arch_periph_clock_hz(uintptr_t base)
+{
+    if (base != reg::uart::UART0_BASE and base != reg::uart::UART1_BASE)
+    {
+        return 0u;
+    }
+    return kickos::rp2xxx::clocktree::clk_peri_hz();
 }
 
 // Blocks until the console UART is transmission-complete: FR.TXFF clear only means the holding
@@ -266,7 +277,7 @@ void arch_console_reclaim(void)
 void arch_console_flush_sync(void)
 {
 #if KICKOS_RP2XXX_CONSOLE
-    (void)kickos::arch::wait_clear(r32(con::FR), reg::uart::FR_BUSY);
+    (void)kickos::arch::wait_clear(r32(con::FR), pl011::FR_BUSY);
 #endif
 }
 

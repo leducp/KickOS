@@ -1139,6 +1139,7 @@ kernel console). A board with a console driver also builds one composition per d
 `main` under a ceiling of 30: `k64uartirq` on `frdmk64f`, `xmcuartirq` on
 `xmc4800-relax`, `f4uartirq` on `f411disco` and `blackpill`, `lx6uart` on
 `esp32-wroom`, `c6uart` on `esp32c6-wroom`, `rxsci` on `rx72m`, `ns16550irq` on `qemu-riscv64`,
+`pl011uart` on `qemu-arm64`, `picopi` and `pizero2350`,
 the USB device consoles `rpusb` on `picopi` and `pizero2350` and `rt1062usb` on `teensy41`, and
 `simcon` on the sim. Each
 driver composition's images are named `selftest_<driver>`, `selftest_<driver>_p2` and so on,

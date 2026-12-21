@@ -212,10 +212,17 @@ console_tx_backend const* arch_console_tx_backend(int* irq_line)
 // Must stay in this TU: arch_init anchors it here, and anywhere else the arch/common fallback
 // resolves the call first and the link still succeeds.
 //
-// The UART that is not the console. Its RESET_DONE asserts only while clk_peri runs (7.5).
+// A UART's RESET_DONE asserts only while clk_peri runs (7.5).
 int arch_periph_enable(uintptr_t base)
 {
-    uint32_t const bit = kickos::rp2xxx::grant_reset(UARTS, KICKOS_BOARD_CONSOLE_BASE, base);
+#if KICKOS_RP2XXX_CONSOLE
+    // The console UART this kernel started at boot.
+    if (base == KICKOS_BOARD_CONSOLE_BASE)
+    {
+        return 0;
+    }
+#endif
+    uint32_t const bit = kickos::rp2xxx::grant_reset(UARTS, 0u, base);
     if (bit == 0u)
     {
         return -KOS_EINVAL;

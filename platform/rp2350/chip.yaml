@@ -22,8 +22,7 @@ interrupts:
   free_from: 15
 
 # ACCESSCTRL: one register per peripheral at its offset from the gate's base (10.6.3, Table 911,
-# pp.827-829), each a device's `gate_register`. The console UART the board file names is assigned to
-# no node either.
+# pp.827-829), each a device's `gate_register`.
 partition_gate:
   kind: accessctrl
   device: accessctrl
