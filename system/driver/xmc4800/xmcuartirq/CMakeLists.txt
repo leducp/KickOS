@@ -17,6 +17,7 @@
 # EDGE, with no peripheral-side clear to pair with it: PSR.TBIF has no influence on interrupt
 # generation and does not need clearing (RM 18.2.2.3 p.18-17).
 kickos_add_driver(xmcuartirq SOURCES xmcuartirq.cc ../uart_usic.cc
+                          "${PROJECT_SOURCE_DIR}/system/driver/front/uart_front.cc"
                   CLASS kickos_class_xmc4800 REGDIR arch/arm/chip/xmc4800
                   WINDOWS regs LINES irq:edge
                   BLOCK ${KICKOS_UART_BLOCK_SIZE} INIT block_init BARRIER 1 READY uart::KOS_UART_READY_OFFSET

@@ -25,7 +25,7 @@ namespace
     // The caller's declaration index plus one, set by the task's start in its own image.
     uintptr_t s_decl = 0u;
 
-    kos_window_t const NO_WINDOW = {nullptr, 0u};
+    kos_window_t const NO_WINDOW = {nullptr, 0u, KOS_TABLE_NONE};
 
     struct Table
     {
@@ -113,7 +113,7 @@ namespace
         {
             return NO_WINDOW;
         }
-        return kos_window_t{reinterpret_cast<void*>(window.base), window.size};
+        return kos_window_t{reinterpret_cast<void*>(window.base), window.size, grant->window};
     }
 
     kos_window_t window_named(char const* name, uint8_t grant_kind, uint8_t window_kind)

@@ -17,12 +17,12 @@ judge_capture c6blink
 if has_e '^\[c6blink\] (ERROR|FAIL|.*DID NOT FAULT)'; then
     jfail error "c6blink reported a failure"
 fi
-jafter holder 1 '[c6blink] PASS periph_enable holder rc -22 (want -22)' "holder's periph_enable"
+jafter holder 1 '[c6blink] PASS periph_enable holder rc 0 (want 0)' "holder's periph_enable"
 jafter blink-start "$AT" '[c6blink] blinking GPIO10 via the 64 B pin bank' "blink start"
 jafter blink "$AT" '[c6blink] PASS (pad tracked the drive on every cycle)' "blink verdict"
 jafter cpu-gpio "$AT" '[c6blink] PASS pinmux cpu-gpio out-sel 28 rc -22 (want -22)' "cpu_gpio_out0 refused as a pad signal"
 jafter cpu-gpio "$AT" '[c6blink] PASS pinmux cpu-gpio out-sel 35 rc -22 (want -22)' "cpu_gpio_out7 refused as a pad signal"
-jafter non-holder "$AT" '[c6blink] PASS periph_enable non-holder rc -1 (want -1)' "non-holder's refusal"
+jafter non-holder "$AT" '[c6blink] PASS periph_enable non-holder rc -9 (want -9)' "non-holder's refusal"
 jafter announce "$AT" '[c6blink] poking UNGRANTED out-sel @ 0x6009157c (expect MPU FAULT)' "announce of the write"
 require_killed_at c6poke 0x6009157c
 echo "PASS: c6blink drove GPIO10 through its window and its windowless thread was killed for the out-sel write"

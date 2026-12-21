@@ -169,10 +169,11 @@ namespace
 
     // One PV-classified register through the seam, then read back: a discarded store is
     // silent at the bus, and the errno separates a refused call from a dropped one.
-    bool seam_write(char const* reg, uintptr_t win, uintptr_t off_reg, uint32_t val,
+    bool seam_write(char const* reg, kos_window_t window, uintptr_t off_reg, uint32_t val,
                     uint32_t care)
     {
-        int const rc = kos_periph_reg_write(win, off_reg, val);
+        uintptr_t const win = reinterpret_cast<uintptr_t>(kos_window_addr(window));
+        int const rc = kos_periph_reg_write(kos_window_index(window), off_reg, val);
         uint32_t const got = r32(win + off_reg);
         bool const ok = (rc == 0) and ((got & care) == (val & care));
         char const* verdict = "DISCARDED/REFUSED";
@@ -190,16 +191,17 @@ namespace
 
     // Bring-up, run by the thread that holds the window. Run 1 is fully configured under
     // CCR.MODE=0 (RM 18.4.3 ordering rule); PCR starts with FEM=1.
-    bool bring_up(uintptr_t win)
+    bool bring_up(kos_window_t window)
     {
+        uintptr_t const win = reinterpret_cast<uintptr_t>(kos_window_addr(window));
         r32(win + off::KSCFG) = KSCFG_MODEN | KSCFG_BPMODEN;
         // RM p.18-165: read KSCFG back before touching other USIC registers to flush the
         // control-block pipeline; keep the volatile read from being elided.
         uint32_t const kscfg_sync = r32(win + off::KSCFG);
         __asm volatile("" : : "r"(kscfg_sync) : "memory");
 
-        bool ok = seam_write("FDR", win, off::FDR, FDR_WORD, ~FDR_RESULT_MASK);
-        ok = seam_write("BRG", win, off::BRG, BRG_WORD, 0xFFFFFFFFu) and ok;
+        bool ok = seam_write("FDR", window, off::FDR, FDR_WORD, ~FDR_RESULT_MASK);
+        ok = seam_write("BRG", window, off::BRG, BRG_WORD, 0xFFFFFFFFu) and ok;
 
         // SSC master, 8-bit MSB-first, single-shot start-on-TDV, FLE=63 so software
         // SOF/EOF govern the frame end. All U,PV: direct stores.
@@ -216,7 +218,7 @@ namespace
         // Enable the channel. The bench polls PSR and reads MSLS internally, so no RX
         // interrupt enable, no INPR/NVIC route and no IOCR pin-mux are involved: the
         // measurement is pin-free.
-        ok = seam_write("CCR", win, off::CCR, CCR_MODE_SSC, 0xFFFFFFFFu) and ok;
+        ok = seam_write("CCR", window, off::CCR, CCR_MODE_SSC, 0xFFFFFFFFu) and ok;
         return ok;
     }
 
@@ -233,7 +235,7 @@ int main(int, char**)
     }
     volatile uint32_t* pcr = reinterpret_cast<volatile uint32_t*>(win + off::PCR);
 
-    if (not bring_up(win))
+    if (not bring_up(window))
     {
         kos::print("[xmccshold] ERROR: bring-up: a PV register did not take the seam write\n");
         exit(1);

@@ -331,6 +331,11 @@ void arch_timer_disarm(void);
 // the backend has no silicon core clock (the host sim, a QEMU virt guest).
 uint64_t arch_cpu_clock_hz(void);
 
+// The peripheral seams below take `base`. From a system call it is the recorded physical base
+// of a device window the calling thread holds, never a value the caller passed; the kernel
+// console passes its own block. A translating build admits a device window on whole granules,
+// so a block that does not start its granule cannot be named there.
+
 // Return the peripheral register block's clock in Hz, or zero if unknown.
 // Only the exact block base is guaranteed. Read-only: drivers must query
 // again after a rate change. The fallback returns zero.
@@ -338,25 +343,29 @@ uint32_t arch_periph_clock_hz(uintptr_t base);
 
 // Ungate and remove bus supervisor protection for an exact allowlisted block
 // base. Refuse gates that expose kernel-reserved registers. Idempotent.
-// Return 0, -KOS_EINVAL for an unknown base, -KOS_EIO for a block that never leaves reset, or
-// -KOS_ENOSYS without a backend.
+// Return 0, also for a block with nothing to gate; -KOS_EBUSY for a block the kernel holds;
+// -KOS_EIO for a block that never leaves reset; or -KOS_ENOTSUP for a block this chip cannot
+// gate, every block without a backend.
 int arch_periph_enable(uintptr_t base);
 
 // Restore the bus supervisor protection arch_periph_enable removed for the same exact base. It
 // re-gates only and quiesces nothing: the module and its clock stay as they are, and the next
 // open's idle writes recover a module left mid-transfer. A chip whose one gate is the module's
 // own stop takes that instead, and the module stops where it is. Idempotent. The kernel calls
-// it, masked, for every device window a dying thread drops, so a base it does not table is
-// -KOS_EINVAL and touches nothing.
-// Return 0, -KOS_EINVAL for an unknown base, or -KOS_ENOSYS without a backend.
+// it, masked, for every device window a dying thread drops, so a base it does not table
+// touches nothing.
+// Return 0, also for a block with nothing to undo and every block without a backend;
+// -KOS_EBUSY for a block the kernel holds; -KOS_EIO for a block that would not stop; or
+// -KOS_ENOTSUP for a block this chip cannot gate.
 int arch_periph_disable(uintptr_t base);
 
 // Write value to a privileged register at base + offset. Both must match
-// the chip allowlist exactly. Validate alignment, overflow and ownership.
+// the chip allowlist exactly. The caller has checked alignment and that the word is whole
+// inside the window at `base`.
 // The caller must ensure the block is clocked, powered and out of reset:
 // a fault during this kernel store terminates the system.
-// Return 0, -KOS_EINVAL for an unlisted register or disallowed value bits,
-// or -KOS_ENOSYS without a backend. Reject disallowed bits; do not mask them.
+// Return 0, -KOS_EPERM for an unlisted register or disallowed value bits,
+// or -KOS_ENOTSUP without a backend. Reject disallowed bits; do not mask them.
 int arch_periph_reg_write(uintptr_t base, uintptr_t offset, uint32_t value);
 
 // Set a pin's raw chip function code during initialization. Return 0,

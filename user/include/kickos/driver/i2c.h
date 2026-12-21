@@ -78,11 +78,14 @@ extern "C"
         uint32_t notify_bit;
     };
 
-    // A closed handle has `base` 0 and `ep` KOS_CAP_NONE; an open one never has both.
+    // A closed handle has `regs` 0 and `ep` KOS_CAP_NONE; an open one never has both. A handle
+    // is used by the thread that opened it (kos_window_index).
     struct kos_i2c_bus
     {
-        uintptr_t base; // where a local engine reaches its window
-        kos_cap_t ep;   // a proxy's cap on the bus service endpoint
+        uintptr_t regs;  // where a local engine's opening thread reaches its window
+        uint16_t window; // that window's place in the opening thread's spawn list,
+                         // KOS_TABLE_NONE in a proxy's handle and in a closed one
+        kos_cap_t ep;    // a proxy's cap on the bus service endpoint
         uint32_t notify_bit;
         void const* board; // engine-private: the board device row
     };
@@ -159,6 +162,15 @@ extern "C"
     // Every failure leaves the block disabled and the pins at their `release` word.
     int32_t kos_i2c_bus_open(struct kos_i2c_bus* b, char const* name,
                              struct kos_i2c_bus_config const* cfg);
+
+    // kos_i2c_bus_open for a thread handed its window by its spawn, as every packaged driver's
+    // is. `window` is the place of the controller's device window in the calling thread's
+    // spawn list, as kos_window_get takes it: -KOS_EBADF for a place that holds none, or one
+    // shorter than the engine's register block. `device` is that window's /raw path, which
+    // finds the board device: -KOS_EINVAL for a null one, -KOS_ENOENT for one no I2C bus of the
+    // board is wired over. Every other code is kos_i2c_bus_open's.
+    int32_t kos_i2c_bus_open_window(struct kos_i2c_bus* b, uint32_t window, char const* device,
+                                    struct kos_i2c_bus_config const* cfg);
 
     // The cfg checks every engine makes, malformed before unsupported. `engine` is the caller's
     // enum kos_i2c_engine bits. Returns 0, -KOS_EINVAL or -KOS_ENOTSUP. The front runs it before
@@ -287,7 +299,7 @@ extern "C"
         {
             return rc;
         }
-        if (d == 0 or d->bus == 0 or (d->bus->base == 0u and d->bus->ep == KOS_CAP_NONE))
+        if (d == 0 or d->bus == 0 or (d->bus->regs == 0u and d->bus->ep == KOS_CAP_NONE))
         {
             return -KOS_EINVAL;
         }

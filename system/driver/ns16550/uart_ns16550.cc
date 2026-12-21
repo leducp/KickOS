@@ -7,9 +7,10 @@
 // taken between its raise and its service would lose the wake.
 
 #include <kickos/driver/uart.h>
+#include <kickos/driver/window.h>
 
 #include <kickos/sys.h>       // kos_sleep_for
-#include <kickos/sys/errno.h> // KOS_ENOTSUP, KOS_EBUSY
+#include <kickos/sys/errno.h> // KOS_EBADF, KOS_ENOTSUP, KOS_EBUSY
 
 #include "uart_ns16550.h"
 
@@ -65,23 +66,23 @@ namespace
         return true;
     }
 
-    uint32_t read_divisor(uintptr_t base)
+    uint32_t read_divisor(uintptr_t regs)
     {
-        uint32_t const lcr = ns::rd(base, ns::REG_LCR);
-        ns::wr(base, ns::REG_LCR, lcr | ns::LCR_DLAB);
-        uint32_t const high = ns::rd(base, ns::REG_DLM);
-        uint32_t const divisor = (high << 8) | (ns::rd(base, ns::REG_DLL) & 0xFFu);
-        ns::wr(base, ns::REG_LCR, lcr);
+        uint32_t const lcr = ns::rd(regs, ns::REG_LCR);
+        ns::wr(regs, ns::REG_LCR, lcr | ns::LCR_DLAB);
+        uint32_t const high = ns::rd(regs, ns::REG_DLM);
+        uint32_t const divisor = (high << 8) | (ns::rd(regs, ns::REG_DLL) & 0xFFu);
+        ns::wr(regs, ns::REG_LCR, lcr);
         return divisor & DIVISOR_MAX;
     }
 
     // Leaves LCR as `frame`, DLAB clear.
-    void write_divisor_and_frame(uintptr_t base, uint32_t divisor, uint32_t frame)
+    void write_divisor_and_frame(uintptr_t regs, uint32_t divisor, uint32_t frame)
     {
-        ns::wr(base, ns::REG_LCR, frame | ns::LCR_DLAB);
-        ns::wr(base, ns::REG_DLL, divisor & 0xFFu);
-        ns::wr(base, ns::REG_DLM, divisor >> 8);
-        ns::wr(base, ns::REG_LCR, frame);
+        ns::wr(regs, ns::REG_LCR, frame | ns::LCR_DLAB);
+        ns::wr(regs, ns::REG_DLL, divisor & 0xFFu);
+        ns::wr(regs, ns::REG_DLM, divisor >> 8);
+        ns::wr(regs, ns::REG_LCR, frame);
     }
 
     int32_t rate_of(uint32_t clk, uint32_t divisor)
@@ -103,7 +104,7 @@ namespace
     // A break is one zero character tagged BI: dropped as a framing error.
     uint32_t line_status(struct kos_uart* u, bool* dropped)
     {
-        uint32_t const lsr = ns::rd(u->base, ns::REG_LSR);
+        uint32_t const lsr = ns::rd(u->regs, ns::REG_LSR);
         *dropped = false;
         if ((lsr & ns::LSR_OE) != 0u)
         {
@@ -123,7 +124,7 @@ namespace
         }
         if ((lsr & ns::LSR_DR) != 0u)
         {
-            (void)ns::rd(u->base, ns::REG_RBR);
+            (void)ns::rd(u->regs, ns::REG_RBR);
             *dropped = true;
         }
         return lsr;
@@ -131,35 +132,41 @@ namespace
 
     // One character at the divisor in place, rounded up. Reads it through DLAB, which only
     // moves the address decode (8.6.2): the transmitter shifts on.
-    kos_duration_t char_time(uintptr_t base)
+    kos_duration_t char_time(uintptr_t regs)
     {
-        uint64_t const clocks = CHAR_BITS_MAX * 16u * read_divisor(base);
+        uint64_t const clocks = CHAR_BITS_MAX * 16u * read_divisor(regs);
         uint64_t const nanoseconds = (clocks * NS_PER_SEC + ns::CLOCK_HZ - 1u) / ns::CLOCK_HZ;
         return kos_ns(static_cast<int64_t>(nanoseconds));
     }
 
-    void tx_int_set(uintptr_t base, bool on)
+    void tx_int_set(uintptr_t regs, bool on)
     {
-        uint32_t const ier = ns::rd(base, ns::REG_IER);
+        uint32_t const ier = ns::rd(regs, ns::REG_IER);
         if (on)
         {
-            ns::wr(base, ns::REG_IER, ier | ns::IER_ETBEI);
+            ns::wr(regs, ns::REG_IER, ier | ns::IER_ETBEI);
             return;
         }
-        ns::wr(base, ns::REG_IER, ier & ~ns::IER_ETBEI);
+        ns::wr(regs, ns::REG_IER, ier & ~ns::IER_ETBEI);
     }
 }
 
 extern "C"
 {
 
-int32_t kos_uart_open(struct kos_uart* u, struct kos_uart_config const* cfg)
+int32_t kos_uart_open_window(struct kos_uart* u, uint32_t window, char const*,
+                             struct kos_uart_config const* cfg)
 {
-    u->base = 0u;
+    u->regs = 0u;
     int32_t const bad_cfg = kos_uart_cfg_check(cfg);
     if (bad_cfg != 0)
     {
         return bad_cfg;
+    }
+    uintptr_t const regs = kos_device_window_regs(window);
+    if (regs == 0u)
+    {
+        return -KOS_EBADF;
     }
     uint32_t frame = 0;
     if (not encode_frame(cfg, &frame))
@@ -181,7 +188,7 @@ int32_t kos_uart_open(struct kos_uart* u, struct kos_uart_config const* cfg)
     }
     else
     {
-        divisor = read_divisor(cfg->base);
+        divisor = read_divisor(regs);
     }
     // Ahead of the wait: a stopped baud generator never drains its transmitter.
     int32_t const rate = rate_of(clk, divisor);
@@ -192,25 +199,26 @@ int32_t kos_uart_open(struct kos_uart* u, struct kos_uart_config const* cfg)
 
     // What the open reads off LSR belongs to whoever ran before: counted nowhere.
     struct kos_uart_stats before = {};
-    struct kos_uart found = {cfg->base, &before};
+    struct kos_uart found = {regs, static_cast<uint16_t>(window), &before};
     if (kos_uart_flush(&found) != 0)
     {
         return -KOS_EBUSY;
     }
 
     // No source is armed until the channel below is configured.
-    ns::wr(cfg->base, ns::REG_IER, 0);
-    write_divisor_and_frame(cfg->base, divisor, frame);
-    ns::wr(cfg->base, ns::REG_FCR, ns::FCR_ENABLE | ns::FCR_RX_RESET | ns::FCR_TX_RESET);
-    ns::wr(cfg->base, ns::REG_MCR, ns::MCR_DTR | ns::MCR_RTS);
+    ns::wr(regs, ns::REG_IER, 0);
+    write_divisor_and_frame(regs, divisor, frame);
+    ns::wr(regs, ns::REG_FCR, ns::FCR_ENABLE | ns::FCR_RX_RESET | ns::FCR_TX_RESET);
+    ns::wr(regs, ns::REG_MCR, ns::MCR_DTR | ns::MCR_RTS);
     // An overrun latched before the reset above, and a character framed across the divisor
     // change: its tag would leave on a bare read and the character be delivered as good.
     bool dropped = false;
     (void)line_status(&found, &dropped);
 
-    u->base = cfg->base;
+    u->regs = regs;
+    u->window = static_cast<uint16_t>(window);
     u->stats = cfg->stats;
-    ns::wr(u->base, ns::REG_IER, ns::IER_ERBFI | ns::IER_ELSI);
+    ns::wr(u->regs, ns::REG_IER, ns::IER_ERBFI | ns::IER_ELSI);
     return rate;
 }
 
@@ -229,7 +237,7 @@ uint32_t kos_uart_read(struct kos_uart* u, unsigned char* dst, uint32_t n)
         {
             break;
         }
-        dst[got] = static_cast<unsigned char>(ns::rd(u->base, ns::REG_RBR));
+        dst[got] = static_cast<unsigned char>(ns::rd(u->regs, ns::REG_RBR));
         got++;
     }
     kos_counter_increment(&u->stats->rx_bytes, got);
@@ -247,11 +255,11 @@ uint32_t kos_uart_write(struct kos_uart* u, unsigned char const* src, uint32_t n
     {
         while (i < n and i < ns::TX_FIFO_DEPTH)
         {
-            ns::wr(u->base, ns::REG_THR, src[i]);
+            ns::wr(u->regs, ns::REG_THR, src[i]);
             i++;
         }
     }
-    tx_int_set(u->base, i < n);
+    tx_int_set(u->regs, i < n);
     return i;
 }
 
@@ -272,7 +280,7 @@ int32_t kos_uart_flush(struct kos_uart* u)
     {
         return 0;
     }
-    kos_duration_t const step = char_time(u->base);
+    kos_duration_t const step = char_time(u->regs);
     // Each sleep lasts a character at least, so the FIFO and the shifter have emptied by the
     // last one unless the baud generator is stopped.
     for (uint32_t i = 0; i <= ns::TX_FIFO_DEPTH; i++)
@@ -289,12 +297,12 @@ int32_t kos_uart_flush(struct kos_uart* u)
 // A 16550 has no transmit or receive enable: this only silences its interrupts.
 int32_t kos_uart_close(struct kos_uart* u)
 {
-    if (u->base == 0u)
+    if (u->regs == 0u)
     {
         return 0;
     }
-    ns::wr(u->base, ns::REG_IER, 0);
-    u->base = 0;
+    ns::wr(u->regs, ns::REG_IER, 0);
+    u->regs = 0;
     return 0;
 }
 

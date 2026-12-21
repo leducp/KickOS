@@ -25,7 +25,7 @@ namespace
     {
         memset(g_window, 0, sizeof(g_window));
         struct kos_uart u = {};
-        u.base = reinterpret_cast<uintptr_t>(g_window);
+        u.regs = reinterpret_cast<uintptr_t>(g_window);
         return u;
     }
 

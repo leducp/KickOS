@@ -41,6 +41,8 @@
 
 #include "riic.h"
 
+#include <kickos/driver/board_lookup.h>
+#include <kickos/driver/window.h> // kos_device_block_regs
 #include <kickos/io/mmio.h> // r8
 #include <kickos/sys.h>
 #include <kickos/sys/errno.h>
@@ -56,12 +58,14 @@ namespace
 {
     namespace rr = kickos::rx::reg::riic;
     namespace board = kickos::rx::board;
+    using kickos::driver::board_text_starts;
 
     // kos_i2c_device.prog slots. The rate word packs CKS in bits 2:0, ICBRH in 12:8, ICBRL in
     // 20:16 and ICFER.FMPE in bit 24.
     constexpr unsigned PROG_RATE = 0u;
     constexpr uint32_t RATE_FMP = 1u << 24;
 
+    constexpr char CLASS_NAME[] = "/dev/i2c";
     constexpr char BLOCK[] = "/raw/riic";
     constexpr char FMP_CHANNEL[] = "/raw/riic0";
 
@@ -420,7 +424,7 @@ namespace
     // What a failed open and a close both leave: the pins at their release word, the channel in
     // its reset state and the block in module stop. The pins go first: sec.43.2.1 asks that
     // none be assigned to the RIIC while ICE is 0.
-    int32_t shut(uintptr_t win, board::device const* row)
+    int32_t shut(uintptr_t win, uint32_t window, board::device const* row)
     {
         int32_t result = 0;
         r8(win + rr::ICIER) = rr::ICIER_NONE;
@@ -434,7 +438,7 @@ namespace
         }
         r8(win + rr::ICCR1) = static_cast<uint8_t>(rr::ICCR1_IDLE | rr::ICCR1_IICRST);
         r8(win + rr::ICCR1) = rr::ICCR1_IDLE;
-        int32_t const gated = kos_periph_disable(win);
+        int32_t const gated = kos_periph_disable(window);
         if (result == 0)
         {
             result = gated;
@@ -877,9 +881,10 @@ namespace
     // The channel started on the recovery profile, its pins routed and the line recovery run.
     // sec.43.16.2: a TXI or RXI request the ICU still holds is dropped with ICE 0 and the
     // enables read back 0, before the channel starts.
-    int32_t bring_up(uintptr_t win, board::device const* row, struct kos_i2c_bus_config const* cfg)
+    int32_t bring_up(uintptr_t win, uint32_t window, board::device const* row,
+                     struct kos_i2c_bus_config const* cfg)
     {
-        uint32_t const pclkb = kos_periph_clock_hz(win);
+        uint32_t const pclkb = kos_periph_clock_hz(window);
         if (pclkb == 0u)
         {
             return -KOS_ENOTSUP;
@@ -934,43 +939,46 @@ namespace
         return 0;
     }
 
-    bool starts_with(char const* name, char const* prefix)
+    bool lines_handed(struct kos_i2c_bus_config const* cfg)
     {
-        while (*prefix != '\0')
+        if (cfg->notify == KOS_CAP_NONE)
         {
-            if (*name != *prefix)
+            return false;
+        }
+        for (unsigned i = 0u; i < LINE_COUNT; i++)
+        {
+            if (cfg->irq[i] == KOS_CAP_NONE)
             {
                 return false;
             }
-            name++;
-            prefix++;
         }
         return true;
     }
+
+    bool wired(board::device const* row)
+    {
+        return row != nullptr and row->pin_count == BUS_PINS
+               and board_text_starts(row->device, BLOCK);
+    }
 }
 
-int32_t bus_open(struct kos_i2c_bus* b, char const* name, struct kos_i2c_bus_config const* cfg)
+int32_t bus_open_window(struct kos_i2c_bus* b, uint32_t window, char const* device,
+                        struct kos_i2c_bus_config const* cfg)
 {
-    if (cfg->notify == KOS_CAP_NONE)
+    if (not lines_handed(cfg))
     {
         return -KOS_EINVAL;
     }
-    for (unsigned i = 0u; i < LINE_COUNT; i++)
-    {
-        if (cfg->irq[i] == KOS_CAP_NONE)
-        {
-            return -KOS_EINVAL;
-        }
-    }
-    board::device const* const row = board::device_named(name);
-    if (row == nullptr or row->pin_count != BUS_PINS or not starts_with(row->device, BLOCK))
+    board::device const* const row =
+        kickos::driver::board_device_over(board::devices, board::device_count, device);
+    if (not wired(row) or not board_text_starts(row->name, CLASS_NAME))
     {
         return -KOS_ENOENT;
     }
-    uintptr_t const win = reinterpret_cast<uintptr_t>(kos_window_addr(kos_grant_mmio(row->device)));
+    uintptr_t const win = kos_device_block_regs(window, rr::SPAN);
     if (win == 0u)
     {
-        return -KOS_EACCES;
+        return -KOS_EBADF;
     }
     if (kos_notify_bind(cfg->notify) != 0)
     {
@@ -979,19 +987,20 @@ int32_t bus_open(struct kos_i2c_bus* b, char const* name, struct kos_i2c_bus_con
 
     // Until this returns the channel is in module stop: every register reads its reset value
     // and every store is dropped (sec.43.16.1).
-    int32_t const enabled = kos_periph_enable(win);
+    int32_t const enabled = kos_periph_enable(window);
     if (enabled != 0)
     {
         return enabled;
     }
-    int32_t const failed = bring_up(win, row, cfg);
+    int32_t const failed = bring_up(win, window, row, cfg);
     if (failed != 0)
     {
-        (void)shut(win, row);
+        (void)shut(win, window, row);
         return failed;
     }
 
-    b->base = win;
+    b->regs = win;
+    b->window = static_cast<uint16_t>(window);
     b->notify_bit = cfg->notify_bit;
     b->board = row;
     return 0;
@@ -1000,13 +1009,13 @@ int32_t bus_open(struct kos_i2c_bus* b, char const* name, struct kos_i2c_bus_con
 int32_t device_open(struct kos_i2c_device* d, struct kos_i2c_bus* b,
                     struct kos_i2c_device_config const* cfg)
 {
-    uint32_t const pclkb = kos_periph_clock_hz(b->base);
+    uint32_t const pclkb = kos_periph_clock_hz(b->window);
     if (pclkb == 0u)
     {
         return -KOS_ENOTSUP;
     }
     uint32_t ceiling = CEILING_HZ;
-    if (starts_with(static_cast<board::device const*>(b->board)->device, FMP_CHANNEL))
+    if (board_text_starts(static_cast<board::device const*>(b->board)->device, FMP_CHANNEL))
     {
         ceiling = CEILING_FMP_HZ;
     }
@@ -1035,7 +1044,7 @@ int32_t device_open(struct kos_i2c_device* d, struct kos_i2c_bus* b,
 int32_t transfer(struct kos_i2c_device* d, struct kos_bus_seg const* seg, uint8_t nseg,
                  unsigned char* buf, uint32_t len, kos_monotonic_t until, uint32_t* xferred)
 {
-    uintptr_t const win = d->bus->base;
+    uintptr_t const win = d->bus->regs;
     Run run = {win, 1u << d->bus->notify_bit, until, 0u, 0u, 0u, true, false};
     int64_t const period_ns = period_max_ns(d->hz);
 
@@ -1118,6 +1127,6 @@ int32_t transfer(struct kos_i2c_device* d, struct kos_bus_seg const* seg, uint8_
 
 int32_t bus_close(struct kos_i2c_bus* b)
 {
-    return shut(b->base, static_cast<board::device const*>(b->board));
+    return shut(b->regs, b->window, static_cast<board::device const*>(b->board));
 }
 }

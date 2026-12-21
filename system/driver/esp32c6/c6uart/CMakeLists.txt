@@ -13,7 +13,9 @@
 #
 # LEVEL: the UART source stays asserted until the driver clears the latch. The UART is the window
 # the composition grants.
-kickos_add_driver(c6uart SOURCES c6uart.cc uart_c6.cc ../../espuart/uart_esp.cc REGDIR arch/riscv/chip/esp32c6
+kickos_add_driver(c6uart SOURCES c6uart.cc uart_c6.cc ../../espuart/uart_esp.cc
+                          "${PROJECT_SOURCE_DIR}/system/driver/front/uart_front.cc"
+                  REGDIR arch/riscv/chip/esp32c6
                   WINDOWS regs LINES irq:level
                   BLOCK ${KICKOS_UART_BLOCK_SIZE} INIT block_init BARRIER 1 READY uart::KOS_UART_READY_OFFSET
                   POSTURE handover CONSOLE START c6uart_console_start

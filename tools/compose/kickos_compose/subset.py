@@ -53,6 +53,7 @@ RULES = (
     "enforcement.coarse-gate", "enforcement.port-bank", "enforcement.bus-master", "enforcement.unneeded",
     "memory.uncached", "memory.cached-incoherent",
     "name.driver-unknown", "driver.line-role", "driver.line-name", "driver.window-role", "driver.port-window",
+    "driver.device",
     "driver.authority", "driver.right", "driver.rights-missing",
     "scheduling.priority", "scheduling.ceiling", "scheduling.core", "scheduling.line-core",
     "scheduling.stdout-order", "scheduling.console-driver", "scheduling.init-priority-range", "scheduling.hosted",

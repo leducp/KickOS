@@ -57,14 +57,9 @@ namespace kickos::apps::spi_slots
         bool bus_open()
         {
             struct kos_spi_bus_config bcfg = {};
-            bcfg.ep = kos_grant_endpoint("/dev/spi0");
             bcfg.irq = KOS_CAP_NONE;
             bcfg.notify = KOS_CAP_NONE;
-            int32_t rc = -KOS_EBADF;
-            if (bcfg.ep != KOS_CAP_NONE)
-            {
-                rc = kos_spi_bus_open(&bus_, &bcfg);
-            }
+            int32_t const rc = kos_spi_bus_open(&bus_, "/dev/spi0", &bcfg);
             report("bus open", rc == 0, rc);
             return rc == 0;
         }

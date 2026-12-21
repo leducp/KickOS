@@ -19,6 +19,8 @@
 
 #include <regs/pl011.h>
 
+#include "window_fake.h"
+
 #include <gtest/gtest.h>
 
 #include <stdint.h>
@@ -30,6 +32,8 @@
 namespace
 {
     constexpr uintptr_t BASE = 0x7F000000u; // where the thread reaches the window
+    constexpr uint32_t PLACE = 2u;          // the window's place in the thread's spawn list
+    constexpr uint32_t NO_PLACE = 0xFFFFFFFFu;
     constexpr uintptr_t DR = 0x00u;
     constexpr uintptr_t FR = 0x18u;
     constexpr uintptr_t IBRD = 0x24u;
@@ -109,7 +113,7 @@ namespace
         bool receiving = false;
         bool moved_under_reception = false;
         uint32_t sleeps = 0;
-        uintptr_t clock_asked_at = 0;
+        uint32_t clock_asked_at = NO_PLACE;
         std::vector<uint8_t> wire;
         std::deque<uint32_t> rx; // each a DR read: the byte and its DR_FE, DR_PE, DR_BE
         std::vector<Access> log;
@@ -243,7 +247,7 @@ namespace
     Part g_part;
     uint32_t g_clock_hz = 0;
     int32_t g_enable_rc = 0;
-    uintptr_t g_enabled_at = 0;
+    uint32_t g_enabled_at = NO_PLACE;
 
     void note(bool write, uintptr_t reg, uint32_t value)
     {
@@ -271,15 +275,15 @@ void kos_sleep_for(kos_duration_t d)
     }
 }
 
-uint32_t kickos::pl011::clock_hz(uintptr_t base)
+uint32_t kickos::pl011::clock_hz(uint32_t window)
 {
-    g_part.clock_asked_at = base;
+    g_part.clock_asked_at = window;
     return g_clock_hz;
 }
 
-int32_t kickos::pl011::enable(uintptr_t base)
+int32_t kickos::pl011::enable(uint32_t window)
 {
-    g_enabled_at = base;
+    g_enabled_at = window;
     if (g_enable_rc == 0)
     {
         g_part.in_reset = false;
@@ -428,18 +432,18 @@ namespace
       protected:
         void SetUp() override
         {
+            kickos::test::g_window = {PLACE, BASE, 0x1000u, KOS_WINDOW_DEVICE, nullptr};
             g_part = Part{};
             g_clock_hz = 24000000u;
             g_enable_rc = 0;
-            g_enabled_at = 0;
+            g_enabled_at = NO_PLACE;
         }
 
         int32_t open_logged(uint32_t baud)
         {
-            cfg_.base = BASE;
             cfg_.stats = &stats_;
             cfg_.baud = baud;
-            return kos_uart_open(&uart_, &cfg_);
+            return kos_uart_open_window(&uart_, PLACE, nullptr, &cfg_);
         }
 
         // An accepted open leaves the log empty for the case's own accesses.
@@ -456,8 +460,7 @@ namespace
 
         struct kos_uart_stats stats_ = {};
         struct kos_uart uart_ = {};
-        struct kos_uart_config cfg_ = {.base = 0u,
-                                       .stats = nullptr,
+        struct kos_uart_config cfg_ = {.stats = nullptr,
                                        .baud = 0u,
                                        .data_bits = 8u,
                                        .parity = KOS_UART_PARITY_NONE,
@@ -470,8 +473,8 @@ namespace
     TEST_F(Pl011, an_open_programs_the_nearest_divisor_and_reports_its_rate)
     {
         EXPECT_EQ(open(115200u), 115246) << "96000000 / 833, rounded down";
-        EXPECT_EQ(uart_.base, BASE);
-        EXPECT_EQ(g_part.clock_asked_at, BASE) << "the clock is asked where the thread reaches the part";
+        EXPECT_EQ(uart_.regs, BASE);
+        EXPECT_EQ(g_part.clock_asked_at, PLACE) << "the clock is asked of the place, never of an address";
         EXPECT_EQ(g_part.run_ibrd, 13u);
         EXPECT_EQ(g_part.run_fbrd, 1u);
         EXPECT_EQ(open(9600u), 9600);
@@ -541,10 +544,10 @@ namespace
 
     TEST_F(Pl011, a_frame_the_part_cannot_make_is_refused_and_nothing_is_written)
     {
-        uart_.base = BASE;
+        uart_.regs = BASE;
         cfg_.data_bits = 9u;
         EXPECT_EQ(open(115200u), -KOS_ENOTSUP);
-        EXPECT_EQ(uart_.base, 0u) << "a refusal binds nothing";
+        EXPECT_EQ(uart_.regs, 0u) << "a refusal binds nothing";
         cfg_.data_bits = 4u;
         EXPECT_EQ(open(115200u), -KOS_ENOTSUP);
         cfg_.data_bits = 8u;
@@ -558,9 +561,9 @@ namespace
 
     TEST_F(Pl011, a_rate_no_divisor_reaches_is_refused_and_nothing_is_written)
     {
-        uart_.base = BASE;
+        uart_.regs = BASE;
         EXPECT_EQ(open(3000000u), -KOS_ENOTSUP) << "IBRD would be 0";
-        EXPECT_EQ(uart_.base, 0u) << "a refusal binds nothing";
+        EXPECT_EQ(uart_.regs, 0u) << "a refusal binds nothing";
         EXPECT_EQ(open(22u), -KOS_ENOTSUP) << "IBRD would pass 65535";
         g_clock_hz = (1u << 30) + 16000u;
         EXPECT_EQ(open(1u), -KOS_ENOTSUP) << "2^32 + 64000 must not wrap into IBRD 1000";
@@ -569,19 +572,19 @@ namespace
 
     TEST_F(Pl011, a_clock_the_chip_cannot_report_is_refused)
     {
-        uart_.base = BASE;
+        uart_.regs = BASE;
         g_clock_hz = 0u;
-        EXPECT_EQ(open(115200u), -KOS_ENOSYS);
-        EXPECT_EQ(uart_.base, 0u) << "a refusal binds nothing";
+        EXPECT_EQ(open(115200u), -KOS_ENOTSUP);
+        EXPECT_EQ(uart_.regs, 0u) << "a refusal binds nothing";
         EXPECT_EQ(g_part.writes(), 0u);
     }
 
     TEST_F(Pl011, a_cfg_the_class_refuses_binds_nothing)
     {
-        uart_.base = BASE;
+        uart_.regs = BASE;
         cfg_.rsv = 1u;
         EXPECT_EQ(open(115200u), -KOS_EINVAL);
-        EXPECT_EQ(uart_.base, 0u);
+        EXPECT_EQ(uart_.regs, 0u);
         EXPECT_TRUE(g_part.log.empty());
     }
 
@@ -595,9 +598,9 @@ namespace
 
     TEST_F(Pl011, baud_0_over_a_divisor_the_part_does_not_run_is_refused)
     {
-        uart_.base = BASE;
+        uart_.regs = BASE;
         EXPECT_EQ(open(0u), -KOS_ENOTSUP) << "IBRD 0";
-        EXPECT_EQ(uart_.base, 0u) << "a refusal binds nothing";
+        EXPECT_EQ(uart_.regs, 0u) << "a refusal binds nothing";
         g_part.divisor(65535u, 1u);
         EXPECT_EQ(open(0u), -KOS_ENOTSUP) << "a fraction at IBRD 65535 aborts the character";
         g_part.divisor(65535u, 0u);
@@ -610,7 +613,7 @@ namespace
     {
         g_part.in_reset = true;
         EXPECT_GT(open(115200u), 0);
-        EXPECT_EQ(g_enabled_at, BASE) << "the block is named where the thread reaches it";
+        EXPECT_EQ(g_enabled_at, PLACE) << "the block is named by its place, never by an address";
         EXPECT_FALSE(g_part.in_reset);
         g_part = Part{};
         g_part.in_reset = true;
@@ -619,19 +622,33 @@ namespace
 
     TEST_F(Pl011, an_enable_the_kernel_refuses_refuses_the_open)
     {
-        uart_.base = BASE;
-        g_part.in_reset = true;
-        g_enable_rc = -KOS_EINVAL;
-        EXPECT_EQ(open(115200u), -KOS_EPERM);
-        EXPECT_EQ(uart_.base, 0u) << "a refusal binds nothing";
-        EXPECT_TRUE(g_part.log.empty());
+        int32_t const enable[][2] = {{-KOS_EBUSY, -KOS_EBUSY}, {-KOS_EIO, -KOS_EIO}, {-KOS_ENOTSUP, -KOS_ENOTSUP}};
+        for (auto const& pair : enable)
+        {
+            uart_.regs = BASE;
+            g_part.in_reset = true;
+            g_enable_rc = pair[0];
+            EXPECT_EQ(open(115200u), pair[1]) << "kos_periph_enable " << pair[0];
+            EXPECT_EQ(uart_.regs, 0u) << "a refusal binds nothing";
+            EXPECT_TRUE(g_part.log.empty());
+        }
     }
 
     TEST_F(Pl011, a_block_with_no_clock_is_not_enabled)
     {
         g_clock_hz = 0u;
-        EXPECT_EQ(open(115200u), -KOS_ENOSYS);
-        EXPECT_EQ(g_enabled_at, 0u);
+        EXPECT_EQ(open(115200u), -KOS_ENOTSUP);
+        EXPECT_EQ(g_enabled_at, NO_PLACE);
+    }
+
+    TEST_F(Pl011, a_place_with_no_device_window_is_refused_before_the_clock_and_the_enable)
+    {
+        cfg_.stats = &stats_;
+        EXPECT_EQ(kos_uart_open_window(&uart_, PLACE + 1u, nullptr, &cfg_), -KOS_EBADF);
+        EXPECT_EQ(uart_.regs, 0u);
+        EXPECT_EQ(g_part.clock_asked_at, NO_PLACE);
+        EXPECT_EQ(g_enabled_at, NO_PLACE);
+        EXPECT_TRUE(g_part.log.empty());
     }
 
     TEST_F(Pl011, an_open_waits_out_the_transmitter_it_finds)
@@ -658,7 +675,7 @@ namespace
 
     TEST_F(Pl011, a_transmitter_that_never_drains_refuses_the_open_and_writes_nothing)
     {
-        uart_.base = BASE;
+        uart_.regs = BASE;
         g_part.divisor(13u, 1u);
         g_part.cr = CR_RUNNING;
         g_part.shifting = true;
@@ -666,7 +683,7 @@ namespace
         EXPECT_EQ(open(9600u), -KOS_EBUSY);
         EXPECT_EQ(g_part.sleeps, DEPTH + 1u) << "bounded by the FIFO and the shifter";
         EXPECT_EQ(g_part.writes(), 0u);
-        EXPECT_EQ(uart_.base, 0u) << "a refusal binds nothing";
+        EXPECT_EQ(uart_.regs, 0u) << "a refusal binds nothing";
     }
 
     // A found transmitter that can never empty its FIFO as it stands. Each open must end with the
@@ -740,7 +757,7 @@ namespace
 
     TEST_F(Pl011, a_restarted_transmitter_that_still_never_drains_refuses_the_open)
     {
-        uart_.base = BASE;
+        uart_.regs = BASE;
         g_part.divisor(13u, 1u);
         g_part.cr = CR_RUNNING | CR_CTSEN;
         g_part.tx_held = 1u;
@@ -748,7 +765,7 @@ namespace
         g_part.jammed = true;
         EXPECT_EQ(open(9600u), -KOS_EBUSY);
         EXPECT_EQ(g_part.sleeps, DEPTH + 2u) << "one character for the stop, then the flush's bound";
-        EXPECT_EQ(uart_.base, 0u) << "a refusal binds nothing";
+        EXPECT_EQ(uart_.regs, 0u) << "a refusal binds nothing";
         EXPECT_EQ(g_part.run_ibrd, 13u) << "the divisor moved under a transmitter that never went idle";
     }
 
@@ -1185,7 +1202,7 @@ namespace
     {
         struct kos_uart never = {};
         EXPECT_EQ(kos_uart_close(&never), 0);
-        EXPECT_TRUE(g_part.log.empty()) << "a store through base 0";
+        EXPECT_TRUE(g_part.log.empty()) << "a store through regs 0";
     }
 
     TEST_F(Pl011, a_close_stops_the_channel_and_a_reopen_arms_it_again)
@@ -1195,12 +1212,12 @@ namespace
         EXPECT_EQ(kos_uart_close(&uart_), 0);
         EXPECT_EQ(g_part.imsc, 0u);
         EXPECT_EQ(g_part.cr, 0u);
-        EXPECT_EQ(uart_.base, 0u);
+        EXPECT_EQ(uart_.regs, 0u);
         uint32_t const writes = g_part.writes();
         EXPECT_EQ(kos_uart_close(&uart_), 0);
-        EXPECT_EQ(g_part.writes(), writes) << "a second close stores through base 0";
+        EXPECT_EQ(g_part.writes(), writes) << "a second close stores through regs 0";
         EXPECT_EQ(open(115200u), 115246);
-        EXPECT_EQ(uart_.base, BASE);
+        EXPECT_EQ(uart_.regs, BASE);
         EXPECT_EQ(g_part.imsc, INT_RX_ALL);
         EXPECT_EQ(g_part.cr, CR_RUNNING);
     }

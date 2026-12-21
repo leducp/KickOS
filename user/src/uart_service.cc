@@ -19,9 +19,8 @@ void shared_init(Shared* s)
 int ctx_init(Ctx* ctx, struct kos_driver_instance const* in, uint32_t fallback_baud)
 {
     shared_init(&ctx->sh);
-    ctx->ucfg.base = in->mmio_base;
-    ctx->window_size = in->mmio_window;
-    ctx->window_place = in->mmio_place;
+    ctx->window = in->window;
+    ctx->device = in->device;
     ctx->ucfg.stats = &ctx->sh.stats;
     ctx->ucfg.baud = fallback_baud;
     ctx->ucfg.data_bits = 8;

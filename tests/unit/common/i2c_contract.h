@@ -497,7 +497,7 @@ namespace kickos::test::i2c
         int64_t before = this->bench.now();
         EXPECT_EQ(this->bench.open(&this->bus), -KOS_EBUSY);
         EXPECT_EQ(this->wire().pulses, 9u);
-        EXPECT_EQ(this->bus.base, 0u) << "a failed open leaves a closed handle";
+        EXPECT_EQ(this->bus.regs, 0u) << "a failed open leaves a closed handle";
         EXPECT_EQ(this->bus.ep, KOS_CAP_NONE);
         EXPECT_LE(this->bench.now() - before, this->bench.open_wait_ns() + SAMPLE_NS);
 
@@ -518,7 +518,7 @@ namespace kickos::test::i2c
         int64_t const before = this->bench.now();
         EXPECT_EQ(kos_i2c_bus_close(&this->bus), 0);
         EXPECT_LE(this->bench.now() - before, this->bench.close_wait_ns() + SAMPLE_NS);
-        EXPECT_EQ(this->bus.base, 0u);
+        EXPECT_EQ(this->bus.regs, 0u);
         EXPECT_EQ(kos_i2c_bus_close(&this->bus), 0) << "close is idempotent";
         EXPECT_EQ(this->write(buf, 1u), -KOS_EINVAL) << "a handle of a closed bus is dead";
         ASSERT_EQ(this->bench.open(&this->bus), 0);

@@ -38,19 +38,20 @@ extern "C"
 {
 #endif
 
-    // The instance. Rule 4: the context is EXPLICIT, so a backend granted one channel is
-    // handed that base and cannot name the others.
+    // The instance. A CLOSED HANDLE has `regs` 0. A HANDLE IS USED BY THE THREAD THAT OPENED
+    // IT (kos_window_index).
     struct kos_uart
     {
-        uintptr_t base;               // the granted register window
+        uintptr_t regs;               // where the opening thread reaches the register window
+        uint16_t window;              // that window's place in the opening thread's spawn list
         struct kos_uart_stats* stats; // never null after open; see kos_uart_config
     };
 
     // What a channel is opened WITH. UART vocabulary only: a device class must not be able
-    // to read a service's priority, kind or thread name.
+    // to read a service's priority, kind or thread name. The channel's identity is an argument
+    // of the open, never a field here.
     struct kos_uart_config
     {
-        uintptr_t base;               // the granted register window
         struct kos_uart_stats* stats; // NOT optional; see kos_uart_open
         uint32_t baud;                // 0 = adopt the rate the channel is already running at
         uint8_t data_bits;
@@ -64,16 +65,12 @@ extern "C"
     // The cfg clauses every backend refuses IDENTICALLY, stated once in the contract's own
     // header so a backend cannot grow its own dialect of them. Returns 0, or -KOS_EINVAL.
     //
-    // EVERY kos_uart_open MUST CALL THIS FIRST, before it touches a register or binds the
-    // object. base is dereferenced as MMIO and stats is dereferenced on every read, so a
-    // backend that took either as absent would store through a null base and fault on its
-    // first byte. Checking them here once is what lets the transfer paths stay branch-free.
+    // EVERY kos_uart_open_window MUST CALL THIS FIRST, before it touches a register or binds
+    // the object. stats is dereferenced on every read, so a backend that took it as absent
+    // would fault on its first byte. Checking it here once is what lets the transfer paths
+    // stay branch-free.
     static inline int32_t kos_uart_cfg_check(struct kos_uart_config const* cfg)
     {
-        if (cfg->base == 0u)
-        {
-            return -KOS_EINVAL;
-        }
         if (cfg->stats == 0)
         {
             return -KOS_EINVAL;
@@ -91,7 +88,7 @@ extern "C"
     //
     // -KOS_ENOTSUP WHATEVER THE LOCAL REASON, write-protected divider included. -KOS_EPERM
     // is a register write the platform actually denied, and answering it here reads as a
-    // misconfigured grant, so a consumer retries a request no grant can satisfy.
+    // store more privilege could make, so a consumer retries a request nothing can satisfy.
     static inline int32_t kos_uart_cfg_check_fixed_rate(struct kos_uart_config const* cfg)
     {
         if (cfg->baud != 0u)
@@ -101,7 +98,11 @@ extern "C"
         return 0;
     }
 
-    // Bind the object to a channel, program baud and frame, and put the line live.
+    // Bind the object to the channel `name` names, program baud and frame, and put the line
+    // live. THE CHANNEL IS OPENED BY ITS CLASS NAME, "/dev/uart0", NEVER BY ADDRESS: the board
+    // device of that name gives the raw device, and the caller's grant of that device gives
+    // the window (kos_grant_mmio), which answers for the task's entry thread only.
+    //
     // Returns THE BAUD THE CHANNEL IS ACTUALLY RUNNING AT as a STRICTLY POSITIVE value, or a
     // negative kos_errno. 0 IS NEITHER: a divisor whose achieved rate truncates to zero is
     // refused rather than reported, or a consumer testing the return for failure reads a dead
@@ -128,12 +129,15 @@ extern "C"
     // go idle as found (stopped over queued bytes, held by flow control or a break): a backend
     // may undo that state before it waits, and a refusal then leaves the channel changed.
     //
-    // -KOS_EINVAL is a cfg kos_uart_cfg_check rejects, and every backend runs that check
-    // first. -KOS_ENOTSUP is the frame format this controller has no encoding for, a rate
-    // outside its divider's reach, or any rate request at all on a backend that cannot
-    // reprogram. -KOS_ENOSYS is a rate the chip could not report at runtime. -KOS_EBUSY is a
-    // transmit path that would not go idle inside the backend's own bound. -KOS_EPERM is a
-    // register the platform will not let this caller write.
+    // Errors, one meaning each; every backend runs kos_uart_cfg_check first:
+    //   -KOS_EINVAL   a cfg kos_uart_cfg_check rejects.
+    //   -KOS_ENOENT   a name no UART row of the board carries.
+    //   -KOS_EACCES   a row whose raw device the caller holds no grant of.
+    //   -KOS_EBADF    a place that holds no device window.
+    //   -KOS_EPERM    a register store the platform refused.
+    //   -KOS_EBUSY    a block the kernel holds, or a transmit path still busy at the bound.
+    //   -KOS_EIO      a block that never left reset.
+    //   -KOS_ENOTSUP  a frame, rate, clock or gate this platform cannot do.
     //
     // cfg->stats is validated ONCE here and never again: a consumer that wants no counters
     // supplies a private struct rather than a null pointer. The service route points it at
@@ -142,8 +146,16 @@ extern "C"
     // Nothing may transfer before open returns non-negative. Several parts also make the
     // divisor unwritable while the transmitter is enabled.
     //
-    // A refusal leaves u->base 0, whatever a close made on the way answered.
-    int32_t kos_uart_open(struct kos_uart* u, struct kos_uart_config const* cfg);
+    // A refusal leaves u->regs 0, whatever a close made on the way answered.
+    int32_t kos_uart_open(struct kos_uart* u, char const* name,
+                          struct kos_uart_config const* cfg);
+
+    // kos_uart_open for a thread handed its window by its spawn, as every packaged driver's
+    // is. `window` is the place of the channel's device window in the calling thread's spawn
+    // list, as kos_window_get takes it. `device` is that window's /raw path, which finds the
+    // board device for an engine that reads one; null for a device no board entry wires.
+    int32_t kos_uart_open_window(struct kos_uart* u, uint32_t window, char const* device,
+                                 struct kos_uart_config const* cfg);
 
     // Take up to n bytes from the receiver and return how many were delivered. Also the place
     // the chip's receive-error latches are read and cleared, which is why it must be called
@@ -202,14 +214,15 @@ extern "C"
     int32_t kos_uart_drained(struct kos_uart* u);
 
     // Quiesce the channel: transmit and receive off, every interrupt source this backend
-    // armed disarmed. Returns 0, or a negative kos_errno. Idempotent: an object whose base is 0
-    // returns 0 and nothing is touched, and a close that returns 0 zeroes the base. A CLOSE
-    // THAT FAILS KEEPS THE BASE, so the caller can retry it.
+    // armed disarmed. Returns 0, or a negative kos_errno. Idempotent: an object whose regs is 0
+    // returns 0 and nothing is touched, and a close that returns 0 zeroes regs. A CLOSE
+    // THAT FAILS KEEPS IT, so the caller can retry it.
     //
-    // The base rules here and in kos_uart_open take a kos_uart that was zero-initialised: one
-    // never opened and never zeroed holds an indeterminate base, which a close stores through.
+    // The regs rules here and in kos_uart_open take a kos_uart that was zero-initialised: one
+    // never opened and never zeroed holds an indeterminate address, which a close stores
+    // through.
     //
-    // RELEASES NOTHING: the MMIO grant and any ring block are still held after this returns. A
+    // RELEASES NOTHING: the device window and any ring block are still held after this returns. A
     // block the open enabled through kos_periph_enable is disabled again, which on a chip whose
     // bus gates it per privilege makes its registers fault until the next open. Flush FIRST,
     // because stopping the channel truncates a frame that is still shifting.

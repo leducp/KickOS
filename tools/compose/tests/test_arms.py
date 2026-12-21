@@ -992,6 +992,14 @@ XMC_CONSOLE = "    devices: [/raw/usic0/ch0]\n    lines: { irq: /raw/usic0/sr0 }
 # Each USIC0 driver's `accepts: [coarse_gate]`, dropped.
 XMC_CONSOLE_ACCEPTS = (XMC_CONSOLE + "    accepts: [coarse_gate]\n", XMC_CONSOLE)
 XMC_SPI_ACCEPTS = ("    restart: { max: 3 }\n    accepts: [coarse_gate]\n", "    restart: { max: 3 }\n")
+# The SPI driver over a channel of the other module, which leaves the console's module to it alone.
+XMC_SPI_ELSEWHERE = [XMC_CONSOLE_ACCEPTS, XMC_SPI_ACCEPTS, ("devices: [/raw/usic0/ch1]", "devices: [/raw/usic1/ch0]")]
+
+
+def XMC_SPI_DEVICE(path):
+    """The xmcssc catalogue entry stating the one raw device its window role drives."""
+    return ("    start: xmc_spi0_start\n", "    start: xmc_spi0_start\n    device: %s\n" % path)
+
 # The console left on the kernel: USIC0's channel 0 is then the kernel's.
 XMC_KERNEL_CONSOLE = [("stdout: /svc/console", "stdout: kernel"),
                       ("  - name: console\n    driver: xmcuartirq\n" + XMC_CONSOLE + "    accepts: [coarse_gate]\n\n", "")]
@@ -1128,6 +1136,9 @@ ADMISSION_ARMS = [
      [], True),
     ("driver.authority", "xmc4800-relax.yaml", [("    driver: xmcssc\n", "    driver: xmcssc\n    authority: [irq]\n")], [],
      False),
+    ("driver.device", "xmc4800-relax.yaml", XMC_SPI_ELSEWHERE, [XMC_SPI_DEVICE("/raw/usic0/ch1")], False),
+    (None, "xmc4800-relax.yaml", [], [XMC_SPI_DEVICE("/raw/usic0/ch1")], False),
+    (None, "xmc4800-relax.yaml", XMC_SPI_ELSEWHERE, [], False),
     ("driver.port-window", "qemu-x86_64.yaml", [com2_driver("/raw/com2")], PORT_DRIVER, False),
     (None, "qemu-x86_64.yaml", [com2_driver("/raw/hpet")], PORT_DRIVER, False),
     ("restart.no-isolation", "xmc4800-relax.yaml", [], [("  fault_isolation: true\n", "  fault_isolation: false\n")],
@@ -1404,6 +1415,8 @@ MANIFEST_ARMS = [
     ("form.name", [("    lines: [irq]\n    triggers: [edge]\n    entry: [notify, \"line:0\", ep, doorbell]\n    threads:\n      - { name: uartirq",
                     "    lines: [IRQ]\n    triggers: [edge]\n    entry: [notify, \"line:0\", ep, doorbell]\n    threads:\n      - { name: uartirq")], False),
     ("form.name", [("  xmcssc:\n", "  XmcSsc:\n")], False),
+    ("form.name", [XMC_SPI_DEVICE("/dev/spi0")], False),
+    ("form.name", [XMC_SPI_DEVICE("/raw/")], False),
     ("manifest.bound", [("    slots: 4\n", "    slots: %d\n" % (SLOT_BITS + 1))], False),
     (None, [("    slots: 4\n", "    slots: %d\n" % SLOT_BITS)], False),
     ("manifest.right", [("    rights: [transfer, config]\n", "    rights: [transfer, erase]\n")], False),

@@ -71,7 +71,7 @@ int main(int, char**)
     }
 
     // Ungates the clock and opens the slot: until then any access to it is a bus error.
-    int rc = kos_periph_enable(win);
+    int rc = kos_periph_enable(kos_window_index(window));
     if (rc != 0)
     {
         give_up("periph_enable(LPTMR0)", rc);

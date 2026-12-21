@@ -2326,6 +2326,7 @@ namespace selftest
         int32_t index;
         int32_t nmi;
         int32_t unheld;
+        int32_t past;
         int32_t rounds;
         int32_t moved; // this thread's own move to core 1, where there is one
     };
@@ -2337,10 +2338,12 @@ namespace selftest
     {
         kos_sem_t* const mine = static_cast<kos_sem_t*>(arg) + PW_SA;
         kos_sem_t* const theirs = static_cast<kos_sem_t*>(arg) + PW_SB;
-        PwSeen seen = {-99, -99, -99, 0, 0};
-        seen.index = kos_port_reg_write(PW_CMOS, 0, 0x0au);
-        seen.nmi = kos_port_reg_write(PW_CMOS, 0, 0x8au);
-        seen.unheld = kos_port_reg_write(PW_OTHER_COM, 0, 0);
+        PwSeen seen = {-99, -99, -99, -99, 0, 0};
+        // The CMOS pair is place 0 of this thread's list, and its only window.
+        seen.index = kos_port_reg_write(0, 0, 0x0au);
+        seen.nmi = kos_port_reg_write(0, 0, 0x8au);
+        seen.unheld = kos_port_reg_write(1, 0, 0);
+        seen.past = kos_port_reg_write(0, 2u, 0);
         for (int i = 0; i < PW_ROUNDS; i++)
         {
             kos_sem_wait(mine, KOS_NEVER);
@@ -2472,12 +2475,13 @@ namespace selftest
         // An absence after the death, not an order: nothing is left to send.
         TAP_CHECK(pw_recv(ep, &rounds, sizeof(rounds), after_us(20000)) == -KOS_ETIMEDOUT);
         kos_sem_post(sa);
-        PwSeen seen = {-99, -99, -99, -1, -1};
+        PwSeen seen = {-99, -99, -99, -99, -1, -1};
         TAP_CHECK(pw_recv(ep, &seen, sizeof(seen), after_us(STALL_TOLERANT_US))
                   == static_cast<int32_t>(sizeof(seen)));
         TAP_CHECK(peer_dead_status(tc) == 0);
         TAP_CHECK(rounds == PW_ROUNDS);
-        TAP_CHECK(seen.index == 0 and seen.nmi == -KOS_EINVAL and seen.unheld == -KOS_EPERM);
+        TAP_CHECK(seen.index == 0 and seen.nmi == -KOS_EINVAL and seen.unheld == -KOS_EBADF);
+        TAP_CHECK(seen.past == -KOS_EINVAL);
         int32_t moved_to = 0; // one kernel core: no move is made
 #if KICKOS_KERNEL_CORES > 1
         moved_to = 0x2;
@@ -2677,7 +2681,7 @@ namespace selftest
                   == -KOS_ETIMEDOUT);
         TAP_CHECK(task_end(&t) == 0);
         TAP_CHECK(first.rc == 0 and first.moved == 1u and first.value != 0);
-        TAP_CHECK(first.other == -KOS_EINVAL);
+        TAP_CHECK(first.other == -KOS_EBADF);
         TAP_CHECK(first.console == -KOS_EFAULT);
         // The next instance, in the other task, maps the device again.
         WaSeen again = {-99, -99, 0, 0, -99};

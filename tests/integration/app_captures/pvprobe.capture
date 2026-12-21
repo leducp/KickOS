@@ -34,8 +34,8 @@
 [pvprobe] seam FDR: rc=0 wrote=0x155 read=0x155 exact
 [pvprobe] seam BRG: rc=0 wrote=0x1550000 read=0x1550000 exact
 [pvprobe] seam CCR: rc=0 wrote=0xc001 read=0xc001 exact
-[pvprobe] mask refusal: CCR|TBIEN rc=-22 (want -22), pre=0xc001 post=0xc001 unchanged
-[pvprobe] refusals: off-allowlist rc=-22 (want -22), unheld-window rc=-1 (want -1)
+[pvprobe] mask refusal: CCR|TBIEN rc=-1 (want -1), pre=0xc001 post=0xc001 unchanged
+[pvprobe] refusals: off-allowlist rc=-1 (want -1), unheld-window rc=-9 (want -9)
 [pvprobe] poking UNGRANTED SCU @ 0x50004648 (expect MPU FAULT)
 
 === THREAD FAULT === thread 'pvprobe' killed, system continues

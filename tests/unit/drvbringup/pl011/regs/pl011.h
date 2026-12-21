@@ -12,8 +12,8 @@
 
 namespace kickos::pl011
 {
-    uint32_t clock_hz(uintptr_t base);
-    int32_t enable(uintptr_t base);
+    uint32_t clock_hz(uint32_t window);
+    int32_t enable(uint32_t window);
 }
 
 #endif

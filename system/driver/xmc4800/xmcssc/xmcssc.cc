@@ -4,13 +4,13 @@
 // XMC4800/USIC0-CH1 SSC (SPI) bus SERVICE (see <kickos/driver/xmcssc.h>). This file owns NO
 // register: the silicon is spi_usic.cc and the wire choreography is <kickos/sys/spi_service.h>.
 //
-// THE SERVICE'S CLASS INSTANCE IS PRIVATE TO THIS LIBRARY: its four class symbols are renamed
+// THE SERVICE'S CLASS INSTANCE IS PRIVATE TO THIS LIBRARY: its five class symbols are renamed
 // by the target's own compile definitions (CMakeLists.txt beside this file), because an image
 // hosting this service may also hold a consumer that reached the public names through the
-// proxy. A FIFTH call that forgets its rename is reported as a duplicate symbol ONLY where
+// proxy. A SIXTH call that forgets its rename is reported as a duplicate symbol ONLY where
 // another definer of that public name (the proxy, a mock) is in the same link:
-// spi_usic.cc.o is extracted here by its renamed four regardless, so the missed name enters
-// the link as a definition. Forgetting the rename on ALL FOUR is not reported at all; see the
+// spi_usic.cc.o is extracted here by its renamed five regardless, so the missed name enters
+// the link as a definition. Forgetting the rename on ALL FIVE is not reported at all; see the
 // shadowing warning in <kickos/driver/spi.h>.
 
 #include <kickos/kos.h>
@@ -22,36 +22,33 @@
 #include <kickos/driver/spi.h>
 #include <kickos/sys/driver_service.h>
 #include <kickos/sys/spi_service.h>
-
-#include <kickos/chip_mmap.h>
+#include <kickos/sys/table.h> // KOS_TABLE_NONE
 
 #include <stdint.h>
 
 namespace drv = kickos::driver;
 namespace spi = kickos::spi;
-namespace mmap = kickos::xmc::mmap;
 
 namespace
 {
-    // UNPRIVILEGED driver thread, on the U0C1 window the descriptor pins. USIC0's module clock and
-    // reset are released here, or by the kernel's console bring-up where the console is USIC0's.
+    // UNPRIVILEGED driver thread, on the U0C1 window the driver's DEVICE pins. USIC0's module clock
+    // and reset are released here, or by the kernel's console bring-up where the console is USIC0's.
     void bus_thread(void* arg)
     {
         // The line is already owned before the bus open arms RIEN/AIEN, which is the ordering
         // the first receive event needs.
+        auto const instance = static_cast<struct kos_driver_instance const*>(arg);
         struct kos_spi_bus_config cfg;
-        cfg.irq_index = drv::line_index_of(arg);
-        cfg.base = mmap::USIC0_CH1_BASE;
-        cfg.ep = KOS_CAP_NONE; // a local engine reaches no endpoint
+        cfg.irq_index = instance->lines[0].index;
         cfg.irq = spi::KOS_SPI_CAP_LINE;
         // The bring-up attached LINE 0 to this object on BIT 0 and handed the unbadged
         // capability here: this thread binds it and waits on that bit.
         cfg.notify = spi::KOS_SPI_CAP_NOTIFY;
         cfg.notify_bit = 0;
 
-        (void)kos_periph_enable(cfg.base);
+        (void)kos_periph_enable(instance->window);
         struct kos_spi_bus bus;
-        int32_t const opened = kos_spi_bus_open(&bus, &cfg);
+        int32_t const opened = kos_spi_bus_open_window(&bus, instance->window, instance->device, &cfg);
         if (opened < 0)
         {
             kos::print("[xmcssc] ERROR: channel bring-up refused (a PV register store was "
@@ -79,6 +76,11 @@ extern "C"
 {
     int xmc_spi0_start(struct kos_driver_instance* instance)
     {
+        if (instance->window == KOS_TABLE_NONE)
+        {
+            kos::print("[xmcssc] ERROR: the instance holds no register window\n");
+            return -KOS_EBADF;
+        }
         return drv::bring_up(k_desc, instance);
     }
 }

@@ -29,6 +29,7 @@ ABI_FIELDS = ("table", "cap_reserved", "cap_chunk", "cap_width_max", "symbol_pre
 # What the C ABI puts before a C name in the link: none, or rx-elf's one underscore.
 SYMBOL_PREFIX = re.compile(r"_*")
 CONSOLE_PATH = re.compile(r"/raw/[a-z][a-z0-9_]*")
+DEVICE_PATH = re.compile(r"/raw(/[a-z0-9][a-z0-9_]*)+")
 THREAD_FIELDS = ("priority", "min_stack", "user_stack", "idle_stack", "root_stack", "stack_align", "stack_stride")
 INIT_FIELDS = ("status_record_size", "private_record_size", "free_regions")
 THREAD_ENTRY_FIELDS = ("name", "priority", "stack", "caps", "badged")
@@ -130,6 +131,8 @@ class Manifest:
 class Driver:
     def __init__(self):
         self.windows = []
+        # The raw device its first window role drives and no other, or None for any.
+        self.device = None
         self.lines = []
         # Each line's trigger, "edge" or "level", in the order of `lines`.
         self.triggers = []
@@ -673,6 +676,8 @@ def check_driver(f, node, what, manifest):
         driver.usb_device = f.boolean(values["usb_device"], "%s usb_device" % what) is True
     if "start" in values:
         driver.start = f.name(values["start"], "%s start" % what, C_IDENTIFIER)
+    if "device" in values:
+        driver.device = f.name(values["device"], "%s device" % what, DEVICE_PATH)
     if "client" in values:
         driver.client = roles(f, values["client"], "%s client" % what, C_IDENTIFIER, "a library")
     if "slots" in values:

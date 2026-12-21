@@ -10,6 +10,7 @@
 # LEVEL: the PLIC source stays asserted until the driver has drained the receiver and disarmed
 # or fed the transmitter.
 kickos_add_driver(ns16550irq SOURCES ns16550irq.cc ../../ns16550/uart_ns16550.cc
+                          "${PROJECT_SOURCE_DIR}/system/driver/front/uart_front.cc"
                   REGDIR arch/riscv/chip/virt_rv64
                   WINDOWS regs LINES irq:level
                   BLOCK ${KICKOS_UART_BLOCK_SIZE} INIT block_init BARRIER 1

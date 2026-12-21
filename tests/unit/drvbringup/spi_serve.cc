@@ -24,10 +24,10 @@ namespace
 
 extern "C"
 {
-    int32_t kos_spi_bus_open(struct kos_spi_bus* b, struct kos_spi_bus_config const* cfg)
+    int32_t kos_spi_bus_open(struct kos_spi_bus* b, char const*, struct kos_spi_bus_config const* cfg)
     {
-        b->base = 1u;
-        b->ep = cfg->ep;
+        b->regs = 1u;
+        b->ep = KOS_CAP_NONE;
         b->irq = cfg->irq;
         return 0;
     }
@@ -64,7 +64,7 @@ extern "C"
 
     int32_t kos_spi_bus_close(struct kos_spi_bus* b)
     {
-        b->base = 0u;
+        b->regs = 0u;
         return 0;
     }
 
@@ -136,8 +136,8 @@ namespace
         void SetUp() override
         {
             memset(&g_bus, 0, sizeof(g_bus));
-            struct kos_spi_bus_config bcfg = {0u, KOS_CAP_NONE, KOS_CAP_NONE, KOS_CAP_NONE, 0u, 0u};
-            ASSERT_EQ(kos_spi_bus_open(&g_bus, &bcfg), 0);
+            struct kos_spi_bus_config bcfg = {KOS_CAP_NONE, KOS_CAP_NONE, 0u, 0u};
+            ASSERT_EQ(kos_spi_bus_open(&g_bus, "/dev/spi0", &bcfg), 0);
             g_slots = &slots;
             g_badge = ((1u << KOS_BUS_DEV_MAX) - 1u) | SPI_RIGHTS;
             g_opens = 0u;

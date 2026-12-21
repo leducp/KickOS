@@ -343,10 +343,14 @@ int arch_periph_enable(uintptr_t base)
         wdog_powerdown_off(base);
         return 0;
     }
-    uart_clock const u = uart_clock_of(base);
-    if (u.base == 0u or base == CONSOLE_BASE)
+    if (base == CONSOLE_BASE)
     {
-        return -KOS_EINVAL;
+        return -KOS_EBUSY;
+    }
+    uart_clock const u = uart_clock_of(base);
+    if (u.base == 0u)
+    {
+        return -KOS_ENOTSUP;
     }
     uart_clock_up(u);
     return 0;

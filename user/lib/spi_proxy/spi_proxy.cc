@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// The PROXY backend of the SPI class <kickos/driver/spi.h>: the same four functions, marshalled
+// The PROXY backend of the SPI class <kickos/driver/spi.h>: the same functions, marshalled
 // onto a bus service endpoint (<kickos/sys/bus.h>) instead of onto registers. ONE
 // implementation for every chip, holding no register knowledge at all.
 //
@@ -17,6 +17,7 @@
 #include <kickos/sys.h>       // kos_call, KOS_EP_MSG_MAX, KOS_E*
 #include <kickos/sys/bus.h>   // kos_bus_req/seg/rsp/cfg wire ABI
 #include <kickos/sys/bytes.h> // mem_copy / mem_zero
+#include <kickos/sys/table.h> // KOS_TABLE_NONE
 
 #include <stdint.h>
 #include <stddef.h>
@@ -69,18 +70,33 @@ namespace
 extern "C"
 {
 
-int32_t kos_spi_bus_open(struct kos_spi_bus* b, struct kos_spi_bus_config const* cfg)
+int32_t kos_spi_bus_open(struct kos_spi_bus* b, char const* name,
+                         struct kos_spi_bus_config const* cfg)
 {
-    if (cfg->ep == KOS_CAP_NONE)
+    if (b == nullptr or name == nullptr or cfg == nullptr)
     {
         return -KOS_EINVAL;
     }
-    // base and irq belong to the local engines: recorded so the POD still carries what it was
-    // opened with, and NEVER dereferenced here.
-    b->base = cfg->base;
-    b->ep = cfg->ep;
+    b->regs = 0u;
+    b->window = KOS_TABLE_NONE;
+    b->board = nullptr;
+    b->ep = KOS_CAP_NONE;
+    kos_cap_t const ep = kos_grant_endpoint(name);
+    if (ep == KOS_CAP_NONE)
+    {
+        return -KOS_ENOENT;
+    }
+    b->ep = ep;
+    // irq belongs to the local engines: recorded so the POD still carries what it was opened
+    // with, and NEVER used here.
     b->irq = cfg->irq;
     return 0;
+}
+
+int32_t kos_spi_bus_open_window(struct kos_spi_bus*, uint32_t, char const*,
+                                struct kos_spi_bus_config const*)
+{
+    return -KOS_ENOTSUP;
 }
 
 int32_t kos_spi_device_open(struct kos_spi_device* d, struct kos_spi_bus* b,
@@ -184,7 +200,7 @@ int32_t kos_spi_bus_close(struct kos_spi_bus* b)
 {
     // The endpoint cap belongs to the consumer that acquired it and is NOT closed here: the
     // service and its bus outlive every client. Only this handle goes dead.
-    b->base = 0u;
+    b->regs = 0u;
     b->ep = KOS_CAP_NONE;
     b->irq = KOS_CAP_NONE;
     return 0;

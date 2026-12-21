@@ -86,7 +86,7 @@ descriptions' rules refuse, and writes, for the built chip and cluster:
 | `chip_tables.h` | `constexpr` arrays of `arch_reserved_block` | reserved rows: every `owner: kernel` window and port range; window apertures: every other device window, on a translating chip; port apertures: every other port range | each chip's static arrays |
 | `chip.cmake` | CMake facts | `protection.unit`, each link region's origin and length | `mpu.cmake`, `aspace.cmake` and the microbit's scrape of its script's RAM length |
 | `board_pins.h` | pure `#define` | the board file's console and kernel LED (section 2.2) | the console and LED pins in each chip's C and the F411 pair's LED half of `board_wiring.h` |
-| `board_devices.h` | `constexpr` per class device: the path a class opens it as, its raw device and base, each pin's port, bit and the mux value of the selector carrying that device, each chip select's port and bit, and `device_named`, the row of a path | the board file's `devices` | the bus pin numbers a client or driver wrote by hand |
+| `board_devices.h` | `constexpr` per class device: the path a class opens it as, its raw device, each pin's port, bit and the mux value of the selector carrying that device, and each chip select's port and bit; `<kickos/driver/board_lookup.h>` finds the row of a path | the board file's `devices` | the bus pin numbers a client or driver wrote by hand |
 
 ```text
 <build>/generated/include/kickos/chip_mmap.h    on every include path, installed

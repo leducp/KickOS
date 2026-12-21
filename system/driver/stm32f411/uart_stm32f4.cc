@@ -4,7 +4,7 @@
 // STM32F411 USART backend of <kickos/driver/uart.h>. Register facts are clean-room from
 // RM0383 Rev 4 sec.19; no vendor HAL/CMSIS source.
 //
-// The instance base arrives in the cfg, so this one body serves any USART on the part.
+// The instance arrives as a window place, so this one body serves any USART on the part.
 //
 // Clock gating belongs to the kernel: RCC (RM0383 sec.6.3.11, 6.3.12) is an
 // arch_reserved_blocks entry no domain can be granted, and arch_init has already clocked the
@@ -19,11 +19,12 @@
 // needs the SR-then-DR pair (RM0383 sec.19.6.1).
 
 #include <kickos/driver/uart.h>
+#include <kickos/driver/window.h>
 
 #include <kickos/io/mmio.h>    // r32
 #include <kickos/poll_bound.h> // KICKOS_POLL_SPIN_MAX
 #include <kickos/sys.h>        // kos_periph_clock_hz
-#include <kickos/sys/errno.h>  // KOS_ENOTSUP, KOS_ENOSYS, KOS_EBUSY
+#include <kickos/sys/errno.h>  // KOS_EBADF, KOS_ENOTSUP, KOS_EBUSY
 
 #include <regs/usart.h>
 
@@ -33,20 +34,20 @@ namespace
 {
     namespace ru = kickos::stm32f411::reg::usart;
 
-    bool tx_idle(uintptr_t base)
+    bool tx_idle(uintptr_t regs)
     {
-        return (r32(base + ru::SR_OFFSET) & ru::SR_TC) != 0u;
+        return (r32(regs + ru::SR_OFFSET) & ru::SR_TC) != 0u;
     }
 
-    void txeie_set(uintptr_t base, bool on)
+    void txeie_set(uintptr_t regs, bool on)
     {
-        uint32_t const cr1 = r32(base + ru::CR1_OFFSET);
+        uint32_t const cr1 = r32(regs + ru::CR1_OFFSET);
         if (on)
         {
-            r32(base + ru::CR1_OFFSET) = cr1 | ru::CR1_TXEIE;
+            r32(regs + ru::CR1_OFFSET) = cr1 | ru::CR1_TXEIE;
             return;
         }
-        r32(base + ru::CR1_OFFSET) = cr1 & ~ru::CR1_TXEIE;
+        r32(regs + ru::CR1_OFFSET) = cr1 & ~ru::CR1_TXEIE;
     }
 
     // M=0 is an 8-bit frame TOTAL: an enabled parity bit REPLACES the eighth data bit
@@ -103,14 +104,14 @@ namespace
     // OVER8=0, so baud = fPCLK1 / BRR with BRR the whole 16-bit mantissa+fraction word
     // (RM0383 sec.19.3.4 Equation 1, sec.19.6.3). The divisor truncates, so this reports the
     // rate the channel is really running at rather than what was asked for.
-    int32_t achieved_baud(uintptr_t base)
+    int32_t achieved_baud(struct kos_uart const* u)
     {
-        uint32_t const clk = kos_periph_clock_hz(base);
+        uint32_t const clk = kos_periph_clock_hz(u->window);
         if (clk == 0u)
         {
-            return -KOS_ENOSYS;
+            return -KOS_ENOTSUP;
         }
-        uint32_t const brr = r32(base + ru::BRR_OFFSET) & ru::BRR_MASK;
+        uint32_t const brr = r32(u->regs + ru::BRR_OFFSET) & ru::BRR_MASK;
         if (brr < ru::BRR_MIN)
         {
             return -KOS_ENOTSUP; // USARTDIV below 1 is not a rate (RM0383 sec.19.3.4)
@@ -148,7 +149,7 @@ namespace
         }
         // NF flags noise on a byte that framed correctly, so it is not folded into rx_framing;
         // it is still cleared with the others.
-        uint32_t const late = r32(u->base + ru::DR_OFFSET);
+        uint32_t const late = r32(u->regs + ru::DR_OFFSET);
         // AN OVERRUN LOSES THE ARRIVING BYTE, NOT THE PENDING ONE: "the RDR register content is
         // not lost" (RM0383 sec.19.3.3), so that read recovers a good byte.
         //
@@ -169,13 +170,19 @@ namespace
 extern "C"
 {
 
-int32_t kos_uart_open(struct kos_uart* u, struct kos_uart_config const* cfg)
+int32_t kos_uart_open_window(struct kos_uart* u, uint32_t window, char const*,
+                             struct kos_uart_config const* cfg)
 {
-    u->base = 0u;
+    u->regs = 0u;
     int32_t const bad_cfg = kos_uart_cfg_check(cfg);
     if (bad_cfg != 0)
     {
         return bad_cfg;
+    }
+    uintptr_t const regs = kos_device_window_regs(window);
+    if (regs == 0u)
+    {
+        return -KOS_EBADF;
     }
     uint32_t frame_cr1 = 0u;
     uint32_t frame_cr2 = 0u;
@@ -184,7 +191,8 @@ int32_t kos_uart_open(struct kos_uart* u, struct kos_uart_config const* cfg)
         return -KOS_ENOTSUP;
     }
 
-    u->base = cfg->base;
+    u->regs = regs;
+    u->window = static_cast<uint16_t>(window);
     u->stats = cfg->stats;
 
     // A divisor or frame change with a byte still in the shifter corrupts it on the wire,
@@ -192,7 +200,7 @@ int32_t kos_uart_open(struct kos_uart* u, struct kos_uart_config const* cfg)
     bool drained = false;
     for (uint32_t i = 0; i < KICKOS_POLL_SPIN_MAX; i++)
     {
-        if (tx_idle(u->base))
+        if (tx_idle(u->regs))
         {
             drained = true;
             break;
@@ -201,41 +209,41 @@ int32_t kos_uart_open(struct kos_uart* u, struct kos_uart_config const* cfg)
     if (not drained)
     {
         // Nothing in the channel has been written yet, so this leaves it as it was found.
-        u->base = 0u;
+        u->regs = 0u;
         return -KOS_EBUSY;
     }
-    r32(u->base + ru::CR1_OFFSET) = 0u; // UE=0: channel off, every source disarmed
+    r32(u->regs + ru::CR1_OFFSET) = 0u; // UE=0: channel off, every source disarmed
 
     // A restarted driver inherits whatever the previous instance left. Each of these breaks
     // the wire silently rather than failing, so they are written rather than assumed.
-    r32(u->base + ru::CR3_OFFSET) = 0u;  // CTSE/IREN/HDSEL/SCEN/NACK/DMA all off
-    r32(u->base + ru::GTPR_OFFSET) = 0u; // guard time + smartcard/IrDA prescaler
-    r32(u->base + ru::CR2_OFFSET) = frame_cr2;
+    r32(u->regs + ru::CR3_OFFSET) = 0u;  // CTSE/IREN/HDSEL/SCEN/NACK/DMA all off
+    r32(u->regs + ru::GTPR_OFFSET) = 0u; // guard time + smartcard/IrDA prescaler
+    r32(u->regs + ru::CR2_OFFSET) = frame_cr2;
 
     if (cfg->baud != 0u)
     {
-        uint32_t const clk = kos_periph_clock_hz(u->base);
+        uint32_t const clk = kos_periph_clock_hz(u->window);
         if (clk == 0u)
         {
-            u->base = 0u;
-            return -KOS_ENOSYS;
+            u->regs = 0u;
+            return -KOS_ENOTSUP;
         }
         uint32_t const brr = (clk + cfg->baud / 2u) / cfg->baud; // round to nearest
         if (brr < ru::BRR_MIN or brr > ru::BRR_MASK)
         {
-            u->base = 0u;
+            u->regs = 0u;
             return -KOS_ENOTSUP; // outside the 12-bit mantissa + 4-bit fraction reach
         }
-        r32(u->base + ru::BRR_OFFSET) = brr;
+        r32(u->regs + ru::BRR_OFFSET) = brr;
     }
     // baud == 0 keeps the divisor the kernel console left.
 
     // RXNEIE arms ORE as well as RXNE (RM0383 sec.19.6.4), which is what makes an overrun a
     // wake this driver can clear rather than a silently dead receiver.
-    r32(u->base + ru::CR1_OFFSET) =
+    r32(u->regs + ru::CR1_OFFSET) =
         frame_cr1 | ru::CR1_UE | ru::CR1_TE | ru::CR1_RE | ru::CR1_RXNEIE;
 
-    int32_t const rate = achieved_baud(u->base);
+    int32_t const rate = achieved_baud(u);
     if (rate < 0)
     {
         (void)kos_uart_close(u); // a refused open must not leave the channel enabled
@@ -250,7 +258,7 @@ uint32_t kos_uart_read(struct kos_uart* u, unsigned char* dst, uint32_t n)
     {
         // SR is the FIRST HALF of every clear sequence on this part (RM0383 sec.19.6.1), so
         // it is re-read per iteration.
-        uint32_t const sr = r32(u->base + ru::SR_OFFSET);
+        uint32_t const sr = r32(u->regs + ru::SR_OFFSET);
         if ((sr & ru::SR_RX_ERRORS) != 0u)
         {
             if (parity_early(sr))
@@ -269,7 +277,7 @@ uint32_t kos_uart_read(struct kos_uart* u, unsigned char* dst, uint32_t n)
         {
             break;
         }
-        dst[got] = static_cast<unsigned char>(r32(u->base + ru::DR_OFFSET) & 0xFFu);
+        dst[got] = static_cast<unsigned char>(r32(u->regs + ru::DR_OFFSET) & 0xFFu);
         got++;
         kos_counter_increment(&u->stats->rx_bytes, 1u);
     }
@@ -281,7 +289,7 @@ uint32_t kos_uart_write(struct kos_uart* u, unsigned char const* src, uint32_t n
     uint32_t i = 0;
     while (i < n)
     {
-        uint32_t const sr = r32(u->base + ru::SR_OFFSET);
+        uint32_t const sr = r32(u->regs + ru::SR_OFFSET);
         if ((sr & ru::SR_PE) != 0u)
         {
             // THIS SR READ AND THE DR WRITE BELOW ARE A CLEAR SEQUENCE OF PE (RM0383
@@ -298,12 +306,12 @@ uint32_t kos_uart_write(struct kos_uart* u, unsigned char const* src, uint32_t n
         {
             break;
         }
-        r32(u->base + ru::DR_OFFSET) = src[i];
+        r32(u->regs + ru::DR_OFFSET) = src[i];
         i++;
     }
     // TXEIE is armed only when the device refused a byte: TXE resets SET on an idle
     // transmitter, so arming it with nothing left to send storms the vector.
-    txeie_set(u->base, i < n);
+    txeie_set(u->regs, i < n);
     return i;
 }
 
@@ -324,7 +332,7 @@ int32_t kos_uart_drained(struct kos_uart* u)
     // THE STRONG CONTRACT ON THIS PART: drained means the last stop bit has left the pin.
     // TXE alone is only DR handing off to the shift register; TC is set after the stop bit
     // with TXE already set (RM0383 sec.19.3.2).
-    if (tx_idle(u->base))
+    if (tx_idle(u->regs))
     {
         return 0;
     }
@@ -333,13 +341,13 @@ int32_t kos_uart_drained(struct kos_uart* u)
 
 int32_t kos_uart_close(struct kos_uart* u)
 {
-    if (u->base == 0u)
+    if (u->regs == 0u)
     {
         return 0;
     }
     // UE=0 takes TE, RE and every interrupt enable with it in one write.
-    r32(u->base + ru::CR1_OFFSET) = 0u;
-    u->base = 0u;
+    r32(u->regs + ru::CR1_OFFSET) = 0u;
+    u->regs = 0u;
     return 0;
 }
 

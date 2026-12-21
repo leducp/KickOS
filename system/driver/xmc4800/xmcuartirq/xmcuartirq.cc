@@ -27,7 +27,7 @@ namespace
 {
     constexpr uart::UartParams k_uart = {
         .announce = "[xmcuartirq] device up (IRQ TX)\n",
-        // EDGE and still primed: kos_uart_open has already set TBIEN, so the announce's
+        // EDGE and still primed: kos_uart_open_window has already set TBIEN, so the announce's
         // polled writes raise transmit-buffer events that the first irq_wait discards.
         .prime = true
     };

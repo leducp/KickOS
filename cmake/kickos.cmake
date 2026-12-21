@@ -520,13 +520,14 @@ endfunction()
 
 # ---------------------------------------------------------------------------
 # kickos_add_driver(<name> [SOURCES <src...>] [CLASS <leaf>] [REGDIR <dir>]
-#                   [TAG <word>] [BASE <expr>] [WINDOWS <role>...] [LINES <role>:edge|level...]
+#                   [TAG <word>] [DEVICE </raw path>] [WINDOWS <role>...]
+#                   [LINES <role>:edge|level...]
 #                   [BLOCK <bytes>|none] [BLOCK_CACHE cached|uncached] [INIT <function>]
 #                   [POSTURE handover|retain] [BARRIER <threads before the poll>|none] [READY <expr>]
 #                   [START <symbol>] [CONSOLE [USB_DEVICE]] [CLIENT <target>...] [SLOTS <count>]
 #                   [RIGHTS <right>...] [LOCAL]
 #                   [THREAD <role> [PRIORITY <offset>] ENTRY <function>
-#                           [ARG none|block|window|line0_index] [WINDOW <role>] [CAPS <grant>...]]...)
+#                           [ARG none|block|instance] [WINDOW <role>] [CAPS <grant>...]]...)
 #   The one shape of an unprivileged chip/device driver library: a freestanding STATIC lib
 #   that links kickos_user, sees system/include, optionally sees a chip register dir (REGDIR,
 #   definitions only), optionally links a chip class leaf (CLASS), and is EXPORTED so an
@@ -539,7 +540,8 @@ endfunction()
 #   order, named by its role but the role `service`, which takes its task's name. A grant is
 #   <ep|notify|line role>:<wait|signal>, or notify:signal:doorbell for the badged copy whose bit
 #   sits above the lines; the thread granted ep:wait receives on the endpoint. TAG prefixes the
-#   diagnostics, the name by default; BASE is the window base the bring-up insists on, 0 for none;
+#   diagnostics, the name by default; DEVICE is the /raw device its first window role drives,
+#   and the tool refuses another device bound to that role;
 #   READY is the latch's offset in the block, polled after BARRIER threads. BLOCK_CACHE uncached
 #   types the ring block KOS_MEM_NOCACHE. USB_DEVICE marks a console served over the board's USB
 #   device controller, whose clock tree chip init brings up in an image whose stdout it is. CLIENT
@@ -548,7 +550,7 @@ endfunction()
 #   composition hands each client as a slot mask (KICKOS_DRIVER_SLOTS in the generated header).
 #   RIGHTS names the rights of <kickos/sys/rights.h> the service checks on each client's badge,
 #   which the composition mints above the slot mask, the ones each use names.
-#   ENTRY, INIT, BASE and READY are C++ expressions: the driver's TU expands
+#   ENTRY, INIT and READY are C++ expressions: the driver's TU expands
 #   KICKOS_DRIVER_DESCRIPTOR from the generated <kickos/driver/declared/<name>.h> where they are in
 #   scope. The catalogue entry joins the KICKOS_DRIVER_CATALOGUE global property for the manifest.
 #   LOCAL declares a driver for the apps of this tree: it is neither installed nor in the manifest
@@ -569,6 +571,8 @@ function(kickos_add_driver name)
     target_include_directories(kickos_${name} PRIVATE
       "${PROJECT_SOURCE_DIR}/${DRV_REGDIR}")
     target_include_directories(kickos_${name} PRIVATE "${PROJECT_BINARY_DIR}/generated/chip")
+    # The namespace the chip's generated <board_devices.h> opens, which a class front reads.
+    target_compile_definitions(kickos_${name} PRIVATE KICKOS_CHIP_NAMESPACE=${KICKOS_CHIP_NAMESPACE})
   endif()
   if(DEFINED DRV_CLASS)
     target_link_libraries(kickos_${name} PRIVATE ${DRV_CLASS})

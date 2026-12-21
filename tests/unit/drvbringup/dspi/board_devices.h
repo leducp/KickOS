@@ -2,8 +2,7 @@
 // Copyright (c) 2026 Philippe Leduc
 //
 // frdmk64f's generated device table, in the shape the chip generator emits it: DSPI0 with one
-// GPIO chip select on PTC4. The base is the host buffer dspi_mmap.h names, so the table is not
-// constexpr here.
+// GPIO chip select on PTC4.
 
 #ifndef KICKOS_TESTS_UNIT_DRVBRINGUP_DSPI_BOARD_DEVICES_H
 #define KICKOS_TESTS_UNIT_DRVBRINGUP_DSPI_BOARD_DEVICES_H
@@ -31,7 +30,6 @@ namespace kickos::mk64f::board
     {
         char const* name;
         char const* device;
-        uintptr_t base;
         device_pin const* pins;
         uint32_t pin_count;
         gpio_pin const* chip_selects;
@@ -49,11 +47,12 @@ namespace kickos::mk64f::board
         {2u, 4u},
     };
 
-    inline device const device_rows[] = {
-        {"/dev/spi0", "/raw/dspi0", mmap::DSPI0_BASE, spi0_pins, 3u, spi0_chip_selects, 1u},
+    inline constexpr device device_rows[] = {
+        {"/dev/spi0", "/raw/dspi0", spi0_pins, 3u, spi0_chip_selects, 1u},
+        {"/dev/uart9", "/raw/dspi0", nullptr, 0u, nullptr, 0u},
     };
-    inline device const* const devices = device_rows;
-    inline constexpr uint32_t device_count = 1u;
+    inline constexpr device const* devices = device_rows;
+    inline constexpr uint32_t device_count = 2u;
 }
 
 #endif

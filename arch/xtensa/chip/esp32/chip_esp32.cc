@@ -698,10 +698,14 @@ uint32_t arch_periph_clock_hz(uintptr_t base)
 // TU: arch_init anchors it, and anywhere else the arch/common fallback answers first.
 int arch_periph_enable(uintptr_t base)
 {
-    uart_instance const* const u = uart_find(base);
-    if (u == nullptr or base == CONSOLE.base)
+    if (base == CONSOLE.base)
     {
-        return -KOS_EINVAL;
+        return -KOS_EBUSY;
+    }
+    uart_instance const* const u = uart_find(base);
+    if (u == nullptr)
+    {
+        return -KOS_ENOTSUP;
     }
     perip_uart_enable(u->perip);
     return 0;

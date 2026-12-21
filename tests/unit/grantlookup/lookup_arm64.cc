@@ -44,6 +44,7 @@ namespace
     {
         EXPECT_EQ(kos_window_addr(w), nullptr);
         EXPECT_EQ(kos_window_size(w), 0u);
+        EXPECT_EQ(kos_window_index(w), KOS_TABLE_NONE);
     }
 
     class Lookup : public ::testing::Test
@@ -86,6 +87,7 @@ namespace
         kos_window_t const rtc = seam::grant_mmio(seam::task("sensor"), "/raw/rtc");
         EXPECT_EQ(kos_window_addr(rtc), reinterpret_cast<void*>(RTC_MAPPED));
         EXPECT_EQ(kos_window_size(rtc), PAGE);
+        EXPECT_EQ(kos_window_index(rtc), 0u);
         EXPECT_EQ(seam::asked, std::vector<uint32_t>{0u});
     }
 
@@ -95,6 +97,7 @@ namespace
         kos_window_t const mine = seam::grant_mem(seam::task("sensor"), "/shm/history");
         EXPECT_EQ(kos_window_addr(mine), g_history);
         EXPECT_EQ(kos_window_size(mine), PAGE);
+        EXPECT_EQ(kos_window_index(mine), 1u);
         EXPECT_EQ(seam::asked, std::vector<uint32_t>{1u});
     }
 
@@ -104,6 +107,7 @@ namespace
         kos_window_t const log = seam::grant_mem(seam::task("sensor"), "/shm/log");
         EXPECT_EQ(kos_window_addr(log), g_log);
         EXPECT_EQ(kos_window_size(log), 2u * PAGE);
+        EXPECT_EQ(kos_window_index(log), 2u);
         EXPECT_EQ(kos_window_size(seam::grant_mem(seam::task("sensor"), "/shm/history")), PAGE);
         EXPECT_EQ(seam::asked, (std::vector<uint32_t>{2u, 1u}));
     }
@@ -114,6 +118,7 @@ namespace
         as_health(block);
         kos_window_t const theirs = seam::grant_mem(seam::task("health"), "/shm/history");
         EXPECT_EQ(kos_window_addr(theirs), g_history);
+        EXPECT_EQ(kos_window_index(theirs), 1u);
         EXPECT_EQ(seam::asked, std::vector<uint32_t>{1u});
     }
 

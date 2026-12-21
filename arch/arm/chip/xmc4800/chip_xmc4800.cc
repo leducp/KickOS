@@ -356,10 +356,19 @@ uint32_t arch_periph_clock_hz(uintptr_t base)
 // harmlessly. Must stay in this TU, for the reason arch_periph_reg_write gives.
 int arch_periph_enable(uintptr_t base)
 {
-    kickos::xmc::usic::Module const m = kickos::xmc::usic::module_of(base);
-    if (m.bit == 0u or base == KICKOS_BOARD_CONSOLE_BASE)
+    if (base == KICKOS_BOARD_CONSOLE_BASE)
     {
-        return -KOS_EINVAL;
+        return -KOS_EBUSY;
+    }
+    // Nothing to gate: gpioblink drives them with no enable.
+    if (base == mmap::PORT0_BASE or base == mmap::PORT14_BASE or base == mmap::PORT15_BASE)
+    {
+        return 0;
+    }
+    kickos::xmc::usic::Module const m = kickos::xmc::usic::module_of(base);
+    if (m.bit == 0u)
+    {
+        return -KOS_ENOTSUP;
     }
     kickos::xmc::usic::module_clock_enable(m.cgatclr, m.prclr, m.bit);
     return 0;
@@ -382,13 +391,13 @@ int arch_periph_reg_write(uintptr_t base, uintptr_t offset, uint32_t value)
         {
             if ((value & ~e.mask) != 0)
             {
-                return -KOS_EINVAL;
+                return -KOS_EPERM;
             }
             r32(base + offset) = value;
             return 0;
         }
     }
-    return -KOS_EINVAL;
+    return -KOS_EPERM;
 }
 
 bool arch_console_write_sync(char const* buf, size_t n)

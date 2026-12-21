@@ -1,0 +1,114 @@
+// SPDX-License-Identifier: CECILL-C
+// Copyright (c) 2026 Philippe Leduc
+//
+// A device window on a build that enforces no memory protection, over the REAL
+// kernel/syscall/syscall.cc and kernel/thread/thread.cc: the spawn records the window at its
+// place, kos_window_get answers it there, and a peripheral call names it by that place. A
+// packaged driver's open by window rests on this on every such board.
+
+#include <kickos/cap.h>
+#include <kickos/instance.h>
+#include <kickos/kernel.h>
+#include <kickos/sched.h>
+#include <kickos/task.h>
+#include <kickos/thread.h>
+
+#include <kickos/sys/abi.h>
+#include <kickos/sys/errno.h>
+
+#include "kseam_test.h"
+#include "region_seam.h"
+#include "stub_seam.h"
+#include "syscall_internal.h"
+
+#if KICKOS_MEMORY_ENFORCED
+#error "this gate's posture enforces no memory protection"
+#endif
+
+extern "C" uint64_t syscall_dispatch(uintptr_t nr, uintptr_t a0, uintptr_t a1, uintptr_t a2,
+                                     uintptr_t a3, uintptr_t a4);
+
+namespace
+{
+    constexpr uint8_t PRIO = 8;
+    constexpr uint16_t PLACE = 1;
+
+    void entry(void*) {}
+
+    struct Block
+    {
+        kos_thread_params p;
+        kos_window windows[2];
+        kos_window got;
+        uint32_t out;
+    };
+    Block g_block;
+}
+
+namespace kickos
+{
+    namespace testfix
+    {
+        namespace
+        {
+            class WindowFlat : public KSeam
+            {
+              protected:
+                void SetUp() override
+                {
+                    KSeam::SetUp();
+                    g_arena_used = 0;
+                    g_periph = {};
+                    g_block = {};
+                    Thread* const c = seat_pool(1, PRIO);
+                    join_task(c, task(0));
+                    attach_caps(c, KICKOS_SEAM_CAP_WIDTH);
+                    cap_seat_authority(c, KOS_AUTH_MEMORY);
+                    kernel().current(kickos_kernel_core()) = c;
+                    hold_block(c);
+                }
+
+                void hold_block(Thread* t)
+                {
+                    ASSERT_TRUE(t->mpu.add(reinterpret_cast<uintptr_t>(&g_block), sizeof(g_block),
+                                           ARCH_MPU_R | ARCH_MPU_W));
+                }
+
+                int call(uintptr_t nr, uintptr_t a0, uintptr_t a1 = 0)
+                {
+                    return static_cast<int>(syscall_dispatch(nr, a0, a1, 0, 0, 0));
+                }
+            };
+
+            TEST_F(WindowFlat, a_spawned_device_window_is_recorded_at_its_place)
+            {
+                g_block.windows[0] = {STUB_WIDE_DEVICE_BASE, 0x100u, KOS_WINDOW_DEVICE, 0u};
+                g_block.windows[PLACE] = {STUB_DEVICE_BASE, 0x100u, KOS_WINDOW_DEVICE, 0u};
+                g_block.p.entry = entry;
+                g_block.p.prio = PRIO;
+                g_block.p.windows = g_block.windows;
+                g_block.p.window_count = 2;
+                ASSERT_EQ(thread_create_call(&g_block.p,
+                                             reinterpret_cast<uintptr_t>(&g_block.out)),
+                          0);
+                Thread* const child = kernel().threads.resolve(g_block.out);
+                ASSERT_NE(child, nullptr);
+                kernel().current(kickos_kernel_core()) = child;
+                hold_block(child);
+
+                uintptr_t const got = reinterpret_cast<uintptr_t>(&g_block.got);
+                ASSERT_EQ(call(KOS_SYS_WINDOW_GET, PLACE, got), 0);
+                EXPECT_EQ(g_block.got.kind, KOS_WINDOW_DEVICE);
+                EXPECT_EQ(g_block.got.base, STUB_DEVICE_BASE);
+                EXPECT_EQ(g_block.got.size, 0x100u);
+
+                EXPECT_EQ(call(KOS_SYS_PERIPH_ENABLE, PLACE), 0);
+                EXPECT_EQ(g_periph.enables, 1u);
+                EXPECT_EQ(g_periph.base, STUB_DEVICE_BASE);
+                EXPECT_EQ(call(KOS_SYS_PERIPH_ENABLE, 0), 0);
+                EXPECT_EQ(g_periph.base, STUB_WIDE_DEVICE_BASE);
+                EXPECT_EQ(call(KOS_SYS_WINDOW_GET, 2, got), -KOS_EBADF);
+            }
+        }
+    }
+}

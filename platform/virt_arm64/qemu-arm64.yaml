@@ -20,5 +20,8 @@ emulator:
 console:
   device: /raw/uart0
 
+devices:
+  /dev/uart1: { device: /raw/uart1 }
+
 # `virt` answers PSCI itself, on HVC for a kernel it enters at EL1.
 boot: { psci_el1: hvc }

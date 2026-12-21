@@ -4,6 +4,7 @@
 // The bring-up of an unprivileged driver service. The contract for each function is stated at
 // its declaration in <kickos/sys/driver_service.h>.
 
+#include <kickos/sys/bytes.h>
 #include <kickos/sys/driver_service.h>
 
 #include <kickos/sys/emit.h>
@@ -47,19 +48,15 @@ void waiter(void* raw)
     l.entry(l.arg);
 }
 
-void* thread_arg(Thread const& t, struct kos_driver_instance const& in)
+void* thread_arg(Descriptor const& d, Thread const& t, struct kos_driver_instance const& in)
 {
+    if (t.arg == KOS_DRV_ARG_INSTANCE)
+    {
+        return d.kept;
+    }
     if (t.arg == KOS_DRV_ARG_BLOCK)
     {
         return in.block;
-    }
-    if (t.arg == KOS_DRV_ARG_WINDOW)
-    {
-        return reinterpret_cast<void*>(in.mmio_base);
-    }
-    if (t.arg == KOS_DRV_ARG_LINE0_INDEX)
-    {
-        return reinterpret_cast<void*>(line_index_arg(LineIndex{in.lines[0].index}));
     }
     return nullptr;
 }
@@ -113,10 +110,6 @@ kos::thread::Handle spawn(Thread const& t, bool first, Layout const& l, struct k
 // An instance that is not this descriptor's is refused before anything is made.
 int instance_admits(Descriptor const& d, struct kos_driver_instance const& in)
 {
-    if (d.expected_base != 0u and in.mmio_base != d.expected_base)
-    {
-        return fail(d.tag, "ERROR: the instance's window is not this driver's block\n");
-    }
     // A block self-granted under another memory type than the descriptor's has no grant to match.
     if (in.block_size != d.block_size or (d.block_size != 0u and in.block == nullptr)
         or in.block_flags != d.block_flags)
@@ -165,6 +158,14 @@ int bring_up(Descriptor const& d, struct kos_driver_instance* in)
         return fail(d.tag, "ERROR: block_init refused the instance\n");
     }
 
+    if (d.kept != nullptr)
+    {
+        // Not an assignment: the compiler would call memcpy, which no stack budget prices.
+        mem_copy(d.kept, in, sizeof(*in));
+        d.kept->hosted = nullptr;
+        d.kept->windows = nullptr;
+        d.kept->window_count = 0u;
+    }
     Layout const l = layout_of(d);
     uint8_t first = 1;
     if (in->hosted != nullptr)
@@ -175,7 +176,7 @@ int bring_up(Descriptor const& d, struct kos_driver_instance* in)
     {
         Thread const& t = d.threads[i];
         void (*entry)(void*) = t.entry;
-        void* arg = thread_arg(t, *in);
+        void* arg = thread_arg(d, t, *in);
         if (d.ready_offset != KOS_DRV_READY_NONE and i >= d.barrier_after)
         {
             d.launch[i] = Launch{t.entry, arg, ready_latch(in->block, d.ready_offset)};
@@ -221,7 +222,7 @@ int bring_up(Descriptor const& d, struct kos_driver_instance* in)
         (void)fail(d.tag, "ERROR: thread 0 could not take its priority\n");
         trap();
     }
-    t0.entry(thread_arg(t0, *in));
+    t0.entry(thread_arg(d, t0, *in));
     kos_exit(0);
 }
 

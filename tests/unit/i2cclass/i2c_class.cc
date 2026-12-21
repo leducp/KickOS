@@ -50,7 +50,7 @@ namespace
         // One register-address byte written, then two bytes read.
         Request()
         {
-            bus.base = 0x40000000u;
+            bus.regs = 0x40000000u;
             bus.ep = KOS_CAP_NONE;
             device.bus = &bus;
             seg[0].len = 1u;
@@ -217,7 +217,7 @@ TEST(I2cClass, transfer_refuses_a_malformed_request)
     EXPECT_EQ(no_bus.check(SOON), -KOS_EINVAL);
 
     Request closed;
-    closed.bus.base = 0u;
+    closed.bus.regs = 0u;
     EXPECT_EQ(closed.check(SOON), -KOS_EINVAL);
     closed.bus.ep = 5;
     EXPECT_EQ(closed.check(SOON), 0) << "a proxy's bus has an endpoint and no window";
@@ -229,7 +229,7 @@ TEST(I2cClass, transfer_answers_a_passed_deadline_last)
     EXPECT_EQ(r.check(NOW), -KOS_ETIMEDOUT);
     EXPECT_EQ(r.check(KOS_POLL), -KOS_ETIMEDOUT);
 
-    r.bus.base = 0u;
+    r.bus.regs = 0u;
     EXPECT_EQ(r.check(NOW), -KOS_EINVAL) << "a closed bus outranks the deadline";
 }
 

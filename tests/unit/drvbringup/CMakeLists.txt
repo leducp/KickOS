@@ -31,10 +31,6 @@ kickos_add_unit_test(NAME drv_thread_trap
           "${PROJECT_SOURCE_DIR}/user/src/console_ring.cc"
   INCLUDES "${PROJECT_SOURCE_DIR}/user/include" "${PROJECT_SOURCE_DIR}/system/include"
            "${PROJECT_BINARY_DIR}/generated/include")
-# thread_trap.cc states the two facts uart::irq_thread reads off the build: a translating board
-# that enforces its windows.
-set_source_files_properties(thread_trap.cc PROPERTIES COMPILE_OPTIONS
-  "-UKICKOS_HAVE_ASPACE;-DKICKOS_HAVE_ASPACE=1;-UKICKOS_MEMORY_ENFORCED;-DKICKOS_MEMORY_ENFORCED=1")
 
 # The SPI service's device slots over a mock SPI class. HOST-ONLY: spi_serve.cc defines the
 # public kos_spi_* and kos_* names.
@@ -68,15 +64,18 @@ kickos_add_unit_test(NAME drv_uart_announce
            "${PROJECT_BINARY_DIR}/generated/include")
 
 # The USIC SSC engine's and UART backend's routing of their events onto their line's index, over
-# a host buffer for a window. HOST-ONLY: usic_route.cc defines public kos_* names.
+# a host buffer for a window. usic/ holds the board_devices.h the SSC engine reads. HOST-ONLY:
+# usic_route.cc defines public kos_* names.
 kickos_add_unit_test(NAME drv_usic_route
   SOURCES usic_route.cc
           "${PROJECT_SOURCE_DIR}/system/driver/xmc4800/xmcssc/spi_usic.cc"
+          "${PROJECT_SOURCE_DIR}/system/driver/front/spi_front.cc"
           "${PROJECT_SOURCE_DIR}/system/driver/xmc4800/uart_usic.cc"
-  INCLUDES "${PROJECT_SOURCE_DIR}/arch/arm/chip/xmc4800" "${PROJECT_SOURCE_DIR}/arch/arm/chip/xmc4800/class"
+  INCLUDES "${CMAKE_CURRENT_SOURCE_DIR}/usic" "${PROJECT_SOURCE_DIR}/arch/arm/chip/xmc4800" "${PROJECT_SOURCE_DIR}/arch/arm/chip/xmc4800/class"
            "${PROJECT_SOURCE_DIR}/user/include" "${PROJECT_SOURCE_DIR}/system/include"
            "${PROJECT_BINARY_DIR}/generated/include")
 target_compile_options(drv_usic_route PRIVATE -include "${CMAKE_CURRENT_SOURCE_DIR}/usic_mmap.h")
+target_compile_definitions(drv_usic_route PRIVATE KICKOS_CHIP_NAMESPACE=kickos::xmc)
 
 # The USIC SSC engine's bound on a word whose receive event never comes, over a host buffer for its
 # window. usic_stall.cc answers kos_notify_wait, which is how a case times a word. HOST-ONLY:
@@ -84,10 +83,12 @@ target_compile_options(drv_usic_route PRIVATE -include "${CMAKE_CURRENT_SOURCE_D
 kickos_add_unit_test(NAME drv_usic_stall
   SOURCES usic_stall.cc
           "${PROJECT_SOURCE_DIR}/system/driver/xmc4800/xmcssc/spi_usic.cc"
-  INCLUDES "${PROJECT_SOURCE_DIR}/arch/arm/chip/xmc4800"
+          "${PROJECT_SOURCE_DIR}/system/driver/front/spi_front.cc"
+  INCLUDES "${CMAKE_CURRENT_SOURCE_DIR}/usic" "${PROJECT_SOURCE_DIR}/arch/arm/chip/xmc4800"
            "${PROJECT_SOURCE_DIR}/user/include" "${PROJECT_SOURCE_DIR}/system/include"
            "${PROJECT_BINARY_DIR}/generated/include")
 target_compile_options(drv_usic_stall PRIVATE -include "${CMAKE_CURRENT_SOURCE_DIR}/usic_mmap.h")
+target_compile_definitions(drv_usic_stall PRIVATE KICKOS_CHIP_NAMESPACE=kickos::xmc)
 
 # The RX72M RIICa engine behind the I2C class front, over a model of one channel driving the
 # shared wire of tests/unit/common. seam/ is searched first: its MMIO accessors call the model.
@@ -101,6 +102,7 @@ kickos_add_unit_test(NAME drv_riic_engine
            "${PROJECT_SOURCE_DIR}/user/include" "${PROJECT_SOURCE_DIR}/system/include"
            "${PROJECT_BINARY_DIR}/generated/include")
 target_include_directories(drv_riic_engine BEFORE PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/seam")
+target_compile_definitions(drv_riic_engine PRIVATE KICKOS_CHIP_NAMESPACE=kickos::rx)
 
 # The K64F DSPI engine's bound on a frame that never completes, its open and its close, over host
 # buffers for its window and ports. dspi_stall.cc answers dspi_rx_count, which is how a case
@@ -108,10 +110,12 @@ target_include_directories(drv_riic_engine BEFORE PRIVATE "${CMAKE_CURRENT_SOURC
 kickos_add_unit_test(NAME drv_dspi_stall
   SOURCES dspi_stall.cc
           "${PROJECT_SOURCE_DIR}/system/driver/mk64f/k64dspi/spi_dspi.cc"
+          "${PROJECT_SOURCE_DIR}/system/driver/front/spi_front.cc"
   INCLUDES "${CMAKE_CURRENT_SOURCE_DIR}/dspi" "${PROJECT_SOURCE_DIR}/arch/arm/chip/mk64f/class"
            "${PROJECT_SOURCE_DIR}/user/include" "${PROJECT_SOURCE_DIR}/system/include"
            "${PROJECT_BINARY_DIR}/generated/include")
 target_compile_options(drv_dspi_stall PRIVATE -include "${CMAKE_CURRENT_SOURCE_DIR}/dspi_mmap.h")
+target_compile_definitions(drv_dspi_stall PRIVATE KICKOS_CHIP_NAMESPACE=kickos::mk64f)
 
 # The K64F UART backend's close, opens and receive errors over a host buffer for its window, whose
 # S1 receive flags clear the way the part clears them (k64mmio/).
@@ -169,6 +173,32 @@ kickos_add_unit_test(NAME drv_uart_pl011
            "${PROJECT_SOURCE_DIR}/user/include" "${PROJECT_SOURCE_DIR}/system/include"
            "${PROJECT_BINARY_DIR}/generated/include")
 target_include_directories(drv_uart_pl011 BEFORE PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/seam")
+
+# The window a class engine reads for its place, over window_fake.h.
+kickos_add_unit_test(NAME drv_device_window
+  SOURCES device_window.cc
+  INCLUDES "${PROJECT_SOURCE_DIR}/user/include" "${PROJECT_SOURCE_DIR}/system/include"
+           "${PROJECT_BINARY_DIR}/generated/include")
+
+# The UART class's open by name over a board device table and a recording engine. uartfront/ holds
+# the board_devices.h the front reads. HOST-ONLY: uart_front.cc defines public kos_* names.
+kickos_add_unit_test(NAME drv_uart_front
+  SOURCES uart_front.cc
+          "${PROJECT_SOURCE_DIR}/system/driver/front/uart_front.cc"
+  INCLUDES "${CMAKE_CURRENT_SOURCE_DIR}/uartfront"
+           "${PROJECT_SOURCE_DIR}/user/include" "${PROJECT_SOURCE_DIR}/system/include"
+           "${PROJECT_BINARY_DIR}/generated/include")
+target_compile_definitions(drv_uart_front PRIVATE KICKOS_CHIP_NAMESPACE=kickos::testchip)
+
+# The staging of a hosted driver's windows over a table written by hand. HOST-ONLY:
+# hosted_stage.cc defines public kos_* names.
+kickos_add_unit_test(NAME drv_hosted_stage
+  SOURCES hosted_stage.cc
+          "${PROJECT_SOURCE_DIR}/system/init/compose/driver_task.cc"
+          "${PROJECT_SOURCE_DIR}/system/init/compose/driver_path_none.cc"
+  INCLUDES "${PROJECT_SOURCE_DIR}/system/init/compose"
+           "${PROJECT_SOURCE_DIR}/user/include" "${PROJECT_SOURCE_DIR}/system/include"
+           "${PROJECT_BINARY_DIR}/generated/include")
 
 # The driver witness's serve loop over its own two fakes: a reply to a caller whose timed call
 # expired is not the driver's failure. HOST-ONLY: serve_reply.cc defines public kos_* names.

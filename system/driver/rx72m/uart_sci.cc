@@ -23,11 +23,12 @@
 // SCR.TEIE stays 0 and RIE covers ERI: both are group LEVEL sources no driver claims.
 
 #include <kickos/driver/uart.h>
+#include <kickos/driver/window.h>
 
 #include <kickos/io/mmio.h>    // r8
 #include <kickos/poll_bound.h> // KICKOS_POLL_SPIN_MAX
 #include <kickos/sys.h>        // kos_periph_clock_hz
-#include <kickos/sys/errno.h>  // KOS_ENOTSUP, KOS_ENOSYS, KOS_EBUSY
+#include <kickos/sys/errno.h>  // KOS_EBADF, KOS_ENOTSUP, KOS_EBUSY
 
 #include <regs/sci.h> // the chip's shared SCI register map, not a local copy
 
@@ -37,21 +38,21 @@ namespace
 {
     namespace rs = kickos::rx::reg::sci;
 
-    bool tx_idle(uintptr_t base)
+    bool tx_idle(uintptr_t regs)
     {
         // TEND, not TDRE: TDRE says the holding register is free, TEND says the shift
         // register has finished and nothing is queued behind it (sec.42.2.11 p.2171).
-        return (r8(base + rs::SSR_OFFSET) & rs::SSR_TEND) != 0;
+        return (r8(regs + rs::SSR_OFFSET) & rs::SSR_TEND) != 0;
     }
 
-    void tie_set(uintptr_t base, bool on)
+    void tie_set(uintptr_t regs, bool on)
     {
-        uint8_t const scr = r8(base + rs::SCR_OFFSET);
+        uint8_t const scr = r8(regs + rs::SCR_OFFSET);
         if (on)
         {
             if ((scr & rs::SCR_TIE) == 0)
             {
-                r8(base + rs::SCR_OFFSET) = static_cast<uint8_t>(scr | rs::SCR_TIE);
+                r8(regs + rs::SCR_OFFSET) = static_cast<uint8_t>(scr | rs::SCR_TIE);
             }
             return;
         }
@@ -59,7 +60,7 @@ namespace
         {
             return;
         }
-        r8(base + rs::SCR_OFFSET) = static_cast<uint8_t>(scr & ~rs::SCR_TIE);
+        r8(regs + rs::SCR_OFFSET) = static_cast<uint8_t>(scr & ~rs::SCR_TIE);
         // MANDATORY read-back: an RX I/O write is posted (UM sec.5 p.210), and sec.42.14.8
         // p.2317 spells out this sequence for SCR.TIE. The caller returns into its notification wait,
         // which unmasks the line, so an unlanded TIE=0 rearms into a live source.
@@ -69,7 +70,7 @@ namespace
         // rather than bytes, where an unbounded spin costs the console.
         for (uint32_t i = 0; i < KICKOS_POLL_SPIN_MAX; i++)
         {
-            if ((r8(base + rs::SCR_OFFSET) & rs::SCR_TIE) == 0)
+            if ((r8(regs + rs::SCR_OFFSET) & rs::SCR_TIE) == 0)
             {
                 return;
             }
@@ -118,16 +119,16 @@ namespace
 
     // The rate the generator is CURRENTLY producing, from the divisor READ BACK out of
     // SMR/SEMR/BRR, or a negative kos_errno.
-    int32_t achieved_baud(uintptr_t base)
+    int32_t achieved_baud(struct kos_uart const* u)
     {
         // PCLKB is selected and divided in the kernel-reserved SYSTEM block, so this
         // window's holder cannot read the tree. A 0 is a tree the chip could not describe.
-        uint32_t const clk = kos_periph_clock_hz(base);
+        uint32_t const clk = kos_periph_clock_hz(u->window);
         if (clk == 0u)
         {
-            return -KOS_ENOSYS;
+            return -KOS_ENOTSUP;
         }
-        uint8_t const semr = r8(base + rs::SEMR_OFFSET);
+        uint8_t const semr = r8(u->regs + rs::SEMR_OFFSET);
         if ((semr & rs::SEMR_BRME) != 0u)
         {
             // MDDR is at +0x12, outside the 16-byte window this class is granted, so a
@@ -135,7 +136,7 @@ namespace
             return -KOS_ENOTSUP;
         }
         uint32_t const rate =
-            rs::baud_achieved(clk, r8(base + rs::SMR_OFFSET), semr, r8(base + rs::BRR_OFFSET));
+            rs::baud_achieved(clk, r8(u->regs + rs::SMR_OFFSET), semr, r8(u->regs + rs::BRR_OFFSET));
         if (rate == 0u)
         {
             return -KOS_ENOTSUP;
@@ -147,13 +148,19 @@ namespace
 extern "C"
 {
 
-int32_t kos_uart_open(struct kos_uart* u, struct kos_uart_config const* cfg)
+int32_t kos_uart_open_window(struct kos_uart* u, uint32_t window, char const*,
+                             struct kos_uart_config const* cfg)
 {
-    u->base = 0u;
+    u->regs = 0u;
     int32_t const bad_cfg = kos_uart_cfg_check(cfg);
     if (bad_cfg != 0)
     {
         return bad_cfg;
+    }
+    uintptr_t const regs = kos_device_window_regs(window);
+    if (regs == 0u)
+    {
+        return -KOS_EBADF;
     }
     uint8_t frame = 0u;
     if (not encode_frame(cfg, &frame))
@@ -161,7 +168,8 @@ int32_t kos_uart_open(struct kos_uart* u, struct kos_uart_config const* cfg)
         return -KOS_ENOTSUP;
     }
 
-    u->base = cfg->base;
+    u->regs = regs;
+    u->window = static_cast<uint16_t>(window);
     u->stats = cfg->stats;
 
     // The channel's module stop is released by arch_init, and the module-stop block is
@@ -172,7 +180,7 @@ int32_t kos_uart_open(struct kos_uart* u, struct kos_uart_config const* cfg)
     bool drained = false;
     for (uint32_t i = 0; i < KICKOS_POLL_SPIN_MAX; i++)
     {
-        if (tx_idle(u->base))
+        if (tx_idle(u->regs))
         {
             drained = true;
             break;
@@ -181,51 +189,51 @@ int32_t kos_uart_open(struct kos_uart* u, struct kos_uart_config const* cfg)
     if (not drained)
     {
         // Nothing in the channel has been written yet, so this leaves it as it was found.
-        u->base = 0u;
+        u->regs = 0u;
         return -KOS_EBUSY;
     }
-    r8(u->base + rs::SCR_OFFSET) = 0u; // TE, RE, TIE, RIE off; CKE = 00 = on-chip BRG
+    r8(u->regs + rs::SCR_OFFSET) = 0u; // TE, RE, TIE, RIE off; CKE = 00 = on-chip BRG
 
     // Forced, not assumed: a restarted driver inherits what the last instance left, and
     // SMIF, SINV and SDIR each destroy every frame silently. CHR1 lands at 1, which is what
     // makes the 7- and 8-bit encodings above reachable from SMR.CHR alone.
-    r8(u->base + rs::SCMR_OFFSET) = rs::SCMR_UART;
+    r8(u->regs + rs::SCMR_OFFSET) = rs::SCMR_UART;
 
     if (cfg->baud == 0u)
     {
         // SMR carries the frame AND CKS, so CKS is read back rather than rewritten from a
         // request that was not made.
-        uint8_t const cks = r8(u->base + rs::SMR_OFFSET) & rs::SMR_CKS_MASK;
-        r8(u->base + rs::SMR_OFFSET) = static_cast<uint8_t>(frame | cks);
+        uint8_t const cks = r8(u->regs + rs::SMR_OFFSET) & rs::SMR_CKS_MASK;
+        r8(u->regs + rs::SMR_OFFSET) = static_cast<uint8_t>(frame | cks);
     }
     else
     {
-        uint32_t const clk = kos_periph_clock_hz(u->base);
+        uint32_t const clk = kos_periph_clock_hz(u->window);
         if (clk == 0u)
         {
-            u->base = 0u;
-            return -KOS_ENOSYS; // a divisor off a guessed clock garbles the wire
+            u->regs = 0u;
+            return -KOS_ENOTSUP; // a divisor off a guessed clock garbles the wire
         }
         kickos::rx::reg::sci::BaudSetting bs;
         if (not rs::baud_select(clk, cfg->baud, &bs))
         {
-            u->base = 0u;
+            u->regs = 0u;
             return -KOS_ENOTSUP; // outside 0 <= BRR <= 255 for every legal divider
         }
-        r8(u->base + rs::SMR_OFFSET) = static_cast<uint8_t>(frame | bs.cks);
-        r8(u->base + rs::SEMR_OFFSET) = bs.semr; // BRME 0, so MDDR stays out of the rate
-        r8(u->base + rs::BRR_OFFSET) = bs.brr;
+        r8(u->regs + rs::SMR_OFFSET) = static_cast<uint8_t>(frame | bs.cks);
+        r8(u->regs + rs::SEMR_OFFSET) = bs.semr; // BRME 0, so MDDR stays out of the rate
+        r8(u->regs + rs::BRR_OFFSET) = bs.brr;
     }
 
     // RIE carries ERI as well as RXI (sec.42.2.10 p.2167). TIE arms in kos_uart_write, on a
     // pass the device refused a byte.
-    r8(u->base + rs::SCR_OFFSET) =
+    r8(u->regs + rs::SCR_OFFSET) =
         static_cast<uint8_t>(rs::SCR_RIE | rs::SCR_TE | rs::SCR_RE);
 
     // Read BACK, not returned from the computation: BRR is an integer divisor and the wire
     // carries the rounded rate. A refusal must take the channel down, or it leaves a live
     // transmitter nobody owns.
-    int32_t const rate = achieved_baud(u->base);
+    int32_t const rate = achieved_baud(u);
     if (rate < 0)
     {
         (void)kos_uart_close(u);
@@ -240,7 +248,7 @@ uint32_t kos_uart_read(struct kos_uart* u, unsigned char* dst, uint32_t n)
     // Exiting with RDRF asserted loses nothing: RXI is EDGE, so the next byte re-raises.
     for (uint32_t i = 0; i < n; i++)
     {
-        uint8_t const ssr = r8(u->base + rs::SSR_OFFSET);
+        uint8_t const ssr = r8(u->regs + rs::SSR_OFFSET);
         uint8_t const seen = static_cast<uint8_t>(ssr & rs::SSR_ERRORS);
         if (seen != 0u)
         {
@@ -258,10 +266,10 @@ uint32_t kos_uart_read(struct kos_uart* u, unsigned char* dst, uint32_t n)
             }
             // Read RDR FIRST (Fig.42.21 step [6] p.2243) or the overrun is unrecoverable.
             // Through a named copy: `(void)r8(...)` would not perform the volatile access.
-            unsigned char const held = r8(u->base + rs::RDR_OFFSET);
+            unsigned char const held = r8(u->regs + rs::RDR_OFFSET);
             // Write 0 to exactly the bits that read 1, and 1 into the TDRE and RDRF
             // positions (Notes 1 and 2, p.2171).
-            r8(u->base + rs::SSR_OFFSET) =
+            r8(u->regs + rs::SSR_OFFSET) =
                 static_cast<uint8_t>((ssr & ~seen) | rs::SSR_TDRE | rs::SSR_RDRF);
             // AT AN OVERRUN THE ARRIVING FRAME IS THE ONE LOST, with any FER or PER it carries,
             // and RDR keeps the byte received before it (sec.42.2.11 ORER; Table 42.33). RDRF
@@ -279,7 +287,7 @@ uint32_t kos_uart_read(struct kos_uart* u, unsigned char* dst, uint32_t n)
             break;
         }
         // Reading RDR is what clears RDRF, so the loop makes its own progress.
-        dst[got] = r8(u->base + rs::RDR_OFFSET);
+        dst[got] = r8(u->regs + rs::RDR_OFFSET);
         got++;
         kos_counter_increment(&u->stats->rx_bytes, 1u);
     }
@@ -294,12 +302,12 @@ uint32_t kos_uart_write(struct kos_uart* u, unsigned char const* src, uint32_t n
         // ARMED BEFORE TDRE IS OBSERVED, AND THAT ORDER IS THE WHOLE RACE. Reading TDRE
         // first leaves a window where the pending transfer completes with TIE still 0, and
         // the pass then arms a source with no transition left to raise it.
-        tie_set(u->base, true);
-        if ((r8(u->base + rs::SSR_OFFSET) & rs::SSR_TDRE) == 0u)
+        tie_set(u->regs, true);
+        if ((r8(u->regs + rs::SSR_OFFSET) & rs::SSR_TDRE) == 0u)
         {
             break; // TDR busy: the transfer in flight IS the next raise
         }
-        r8(u->base + rs::TDR_OFFSET) = src[i];
+        r8(u->regs + rs::TDR_OFFSET) = src[i];
         i++;
     }
     // THIS CALL OWNS TIE. Left armed when the device refused a byte; disarmed on a call it
@@ -308,7 +316,7 @@ uint32_t kos_uart_write(struct kos_uart* u, unsigned char const* src, uint32_t n
     // p.2308), so it is legal only with nothing left to send.
     if (i >= n)
     {
-        tie_set(u->base, false);
+        tie_set(u->regs, false);
     }
     return i;
 }
@@ -329,7 +337,7 @@ int32_t kos_uart_drained(struct kos_uart* u)
 {
     // THE STRONG CONTRACT ON THIS PART: drained means the last stop bit has left the pin.
     // TEND covers the shift register, not just TDR (sec.42.2.11 p.2171).
-    if (tx_idle(u->base))
+    if (tx_idle(u->regs))
     {
         return 0;
     }
@@ -338,15 +346,15 @@ int32_t kos_uart_drained(struct kos_uart* u)
 
 int32_t kos_uart_close(struct kos_uart* u)
 {
-    if (u->base == 0u)
+    if (u->regs == 0u)
     {
         return 0;
     }
     // One store clears TE, RE, TIE and RIE, which is every source this backend arms. In
     // asynchronous mode TE and RE are writable under any condition (sec.42.2.10 p.2167
     // Note 3). This TRUNCATES a frame still shifting, hence flush before close.
-    r8(u->base + rs::SCR_OFFSET) = 0u;
-    u->base = 0u;
+    r8(u->regs + rs::SCR_OFFSET) = 0u;
+    u->regs = 0u;
     return 0;
 }
 

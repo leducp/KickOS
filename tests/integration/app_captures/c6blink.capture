@@ -17,7 +17,7 @@ entry 0x40800000
    mpu     enforce
    sched   tickless
 
-[c6blink] PASS periph_enable holder rc -22 (want -22)
+[c6blink] PASS periph_enable holder rc 0 (want 0)
 [c6blink] GPIO_OUT readback 0x0
 [c6blink] blinking GPIO10 via the 64 B pin bank
 [c6blink] blink 1 pad=1/1 pad=0/0
@@ -33,7 +33,7 @@ entry 0x40800000
 [c6blink] PASS (pad tracked the drive on every cycle)
 [c6blink] PASS pinmux cpu-gpio out-sel 28 rc -22 (want -22)
 [c6blink] PASS pinmux cpu-gpio out-sel 35 rc -22 (want -22)
-[c6blink] PASS periph_enable non-holder rc -1 (want -1)
+[c6blink] PASS periph_enable non-holder rc -9 (want -9)
 [c6blink] poking UNGRANTED out-sel @ 0x6009157c (expect MPU FAULT)
 
 === THREAD FAULT === thread 'c6poke' killed, system continues

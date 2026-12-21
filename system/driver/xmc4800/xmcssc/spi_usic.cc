@@ -18,10 +18,12 @@
 // pages, "RM n.n.n" its printed section numbers.
 
 #include <kickos/driver/spi.h>
+#include <kickos/driver/window.h> // kos_device_window_regs
 
 #include <kickos/io/mmio.h> // r32
 #include <kickos/sys.h>     // kos_periph_reg_write, kos_periph_clock_hz, kos_notify_wait, ack
 #include <kickos/sys/errno.h>
+#include <kickos/sys/table.h> // KOS_TABLE_NONE
 
 #include <regs/usic.h>
 
@@ -84,11 +86,12 @@ namespace
     // Stops the shift clock and every receive source, drops a word not yet shifted, releases
     // whatever was received and puts the chip select idle. 0, or -KOS_EPERM where the seam
     // refused CCR.
-    int32_t stop_channel(uintptr_t win)
+    int32_t stop_channel(struct kos_spi_bus const* b)
     {
+        uintptr_t const win = b->regs;
         // CCR = 0 in ONE word: MODE[3:0] = 0 leaves the SSC protocol, and the same store clears
         // RIEN/AIEN. Absolute rather than read-modify-write because the seam stores whole words.
-        if (kos_periph_reg_write(win, ru::off::CCR, 0u) != 0)
+        if (kos_periph_reg_write(b->window, ru::off::CCR, 0u) != 0)
         {
             return -KOS_EPERM;
         }
@@ -110,13 +113,14 @@ namespace
 
     // A dropped store leaves the register at its previous value with NO fault, so the
     // read-back is the only evidence either way.
-    bool priv_write_verify(uintptr_t win, uintptr_t offset, uint32_t value, uint32_t care)
+    bool priv_write_verify(struct kos_spi_bus const* b, uintptr_t offset, uint32_t value,
+                           uint32_t care)
     {
-        if (kos_periph_reg_write(win, offset, value) != 0)
+        if (kos_periph_reg_write(b->window, offset, value) != 0)
         {
             return false;
         }
-        return (r32(win + offset) & care) == (value & care);
+        return (r32(b->regs + offset) & care) == (value & care);
     }
 
     // The SSC shift clock the baud generator is CURRENTLY producing, read back out of FDR +
@@ -130,12 +134,13 @@ namespace
     // formula, and the two divider readings must not be unified.
     // The form holds ONLY for DM = fractional with the three divider-chain selects at 0
     // (PPPEN among them, which is the other factor of two), so both are checked.
-    int32_t achieved_hz(uintptr_t win)
+    int32_t achieved_hz(struct kos_spi_bus const* b)
     {
-        uint32_t const fperiph = kos_periph_clock_hz(win);
+        uintptr_t const win = b->regs;
+        uint32_t const fperiph = kos_periph_clock_hz(b->window);
         if (fperiph == 0u)
         {
-            return -KOS_ENOSYS; // no branch-clock oracle for this block: the rate is unknowable
+            return -KOS_ENOTSUP; // no branch-clock oracle for this block: the rate is unknowable
         }
         uint32_t const fdr = r32(win + ru::off::FDR);
         if ((fdr & ru::FDR_DM_MASK) != ru::FDR_DM_FRACTIONAL)
@@ -161,12 +166,17 @@ namespace
 extern "C"
 {
 
-int32_t kos_spi_bus_open(struct kos_spi_bus* b, struct kos_spi_bus_config const* cfg)
+int32_t kos_spi_bus_open_window(struct kos_spi_bus* b, uint32_t window, char const*,
+                                struct kos_spi_bus_config const* cfg)
 {
-    if (cfg->base == 0u)
+    if (b == nullptr or cfg == nullptr)
     {
         return -KOS_EINVAL;
     }
+    b->regs = 0u;
+    b->window = KOS_TABLE_NONE;
+    b->board = nullptr;
+    b->ep = KOS_CAP_NONE;
     if (cfg->irq == KOS_CAP_NONE)
     {
         return -KOS_EINVAL; // the engine blocks on the per-word RX-complete line
@@ -179,18 +189,21 @@ int32_t kos_spi_bus_open(struct kos_spi_bus* b, struct kos_spi_bus_config const*
     {
         return -KOS_EINVAL;
     }
+    uintptr_t const win = kos_device_window_regs(window);
+    if (win == 0u)
+    {
+        return -KOS_EBADF;
+    }
     // Bind the object the line signals to the thread that opens and uses the bus.
     if (kos_notify_bind(cfg->notify) != 0)
     {
-        return -KOS_EPERM;
+        return -KOS_EINVAL;
     }
-    b->base = cfg->base;
-    b->ep = cfg->ep;
+    b->regs = win;
+    b->window = static_cast<uint16_t>(window);
     b->irq = cfg->irq;
     b->notify = cfg->notify;
     b->notify_bit = cfg->notify_bit;
-
-    uintptr_t const win = b->base;
 
     // The RM fixes the ORDER: KSCFG first (with MODEN=0 the channel is inaccessible except
     // through KSCFG), then every configuration register while CCR.MODE=0, then CCR last.
@@ -200,11 +213,11 @@ int32_t kos_spi_bus_open(struct kos_spi_bus* b, struct kos_spi_bus_config const*
     uint32_t const kscfg_sync = r32(win + ru::off::KSCFG);
     __asm volatile("" : : "r"(kscfg_sync) : "memory");
 
-    if (not priv_write_verify(win, ru::off::FDR, FDR_WORD, ~FDR_RESULT_MASK))
+    if (not priv_write_verify(b, ru::off::FDR, FDR_WORD, ~FDR_RESULT_MASK))
     {
         return -KOS_EPERM;
     }
-    if (not priv_write_verify(win, ru::off::BRG, BRG_WORD, 0xFFFFFFFFu))
+    if (not priv_write_verify(b, ru::off::BRG, BRG_WORD, 0xFFFFFFFFu))
     {
         return -KOS_EPERM;
     }
@@ -225,7 +238,7 @@ int32_t kos_spi_bus_open(struct kos_spi_bus* b, struct kos_spi_bus_config const*
     r32(win + ru::off::INPR) =
         (cfg->irq_index << ru::INPR_RINP_SHIFT) | (cfg->irq_index << ru::INPR_AINP_SHIFT);
 
-    if (not priv_write_verify(win, ru::off::CCR, CCR_WORD, 0xFFFFFFFFu))
+    if (not priv_write_verify(b, ru::off::CCR, CCR_WORD, 0xFFFFFFFFu))
     {
         return -KOS_EPERM;
     }
@@ -235,7 +248,7 @@ int32_t kos_spi_bus_open(struct kos_spi_bus* b, struct kos_spi_bus_config const*
 int32_t kos_spi_device_open(struct kos_spi_device* d, struct kos_spi_bus* b,
                             struct kos_spi_device_config const* cfg)
 {
-    if (b->base == 0u)
+    if (b->regs == 0u)
     {
         return -KOS_EINVAL; // no open bus behind this handle
     }
@@ -313,7 +326,7 @@ int32_t kos_spi_device_open(struct kos_spi_device* d, struct kos_spi_bus* b,
         sctr |= ru::SCTR_SDIR_MSB;
     }
 
-    int32_t const rate = achieved_hz(b->base);
+    int32_t const rate = achieved_hz(b);
     if (rate < 0)
     {
         return rate;
@@ -347,12 +360,12 @@ int32_t kos_spi_transfer(struct kos_spi_device* d, struct kos_bus_seg const* seg
         return bad;
     }
     struct kos_spi_bus* const b = d->bus;
-    if (b == nullptr or b->base == 0u or d->hz == 0u)
+    if (b == nullptr or b->regs == 0u or d->hz == 0u)
     {
         return -KOS_EINVAL;
     }
 
-    uintptr_t const win = b->base;
+    uintptr_t const win = b->regs;
     kos_cap_t const irq = b->irq;
     uint32_t const note_bit = 1u << b->notify_bit;
     bool const cs_hw = (d->cs_policy == KOS_BUS_CS_HW);
@@ -361,7 +374,7 @@ int32_t kos_spi_transfer(struct kos_spi_device* d, struct kos_bus_seg const* seg
     // A stalled transfer left the channel stopped.
     if (r32(win + ru::off::CCR) != CCR_WORD)
     {
-        if (not priv_write_verify(win, ru::off::CCR, CCR_WORD, 0xFFFFFFFFu))
+        if (not priv_write_verify(b, ru::off::CCR, CCR_WORD, 0xFFFFFFFFu))
         {
             return -KOS_EPERM;
         }
@@ -400,7 +413,7 @@ int32_t kos_spi_transfer(struct kos_spi_device* d, struct kos_bus_seg const* seg
         int const waited = kos_notify_wait(note_bit, kos_after(kos_monotonic_now(), bound), nullptr);
         if (waited != 0 and (r32(win + ru::off::PSR) & (ru::PSR_RIF | ru::PSR_AIF)) == 0u)
         {
-            int32_t const stopped = stop_channel(win);
+            int32_t const stopped = stop_channel(b);
             // A word landing between the expiry and the stop banked a bit the next transfer
             // would take for its own first word.
             (void)kos_notify_wait(note_bit, KOS_POLL, nullptr);
@@ -435,16 +448,17 @@ int32_t kos_spi_transfer(struct kos_spi_device* d, struct kos_bus_seg const* seg
 
 int32_t kos_spi_bus_close(struct kos_spi_bus* b)
 {
-    if (b->base == 0u)
+    if (b->regs == 0u)
     {
         return 0; // never opened, or already closed
     }
-    int32_t const stopped = stop_channel(b->base);
+    int32_t const stopped = stop_channel(b);
     if (stopped != 0)
     {
         return stopped;
     }
-    b->base = 0u;
+    b->regs = 0u;
+    b->window = KOS_TABLE_NONE;
     return 0;
 }
 

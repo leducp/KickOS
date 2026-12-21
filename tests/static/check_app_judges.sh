@@ -233,7 +233,7 @@ tests/integration/check_i2cscan.sh|i2cscan-rx72m.capture||pass|drop|[i2cscan] PA
 tests/integration/check_i2cscan.sh|i2cscan-rx72m.capture||pass|order|0 devices|[i2cscan] PASS
 tests/integration/check_i2cscan.sh|i2cscan-rx72m.capture||fault|after|[i2cscan] PASS|=== THREAD FAULT === thread 'main' killed, system continues
 tests/integration/check_i2cscan.sh|i2cscan-rx72m.capture||panic|after|open rc 0|KERNEL PANIC: planted
-tests/integration/check_c6blink.sh|c6blink.capture||holder|swap|holder rc -22 (want -22)|holder rc -1 (want -22)
+tests/integration/check_c6blink.sh|c6blink.capture||holder|swap|holder rc 0 (want 0)|holder rc -1 (want 0)
 tests/integration/check_c6blink.sh|c6blink.capture||blink-start|drop|blinking GPIO10|
 tests/integration/check_c6blink.sh|c6blink.capture||blink|drop|PASS (pad tracked|
 tests/integration/check_c6blink.sh|c6blink.capture||error|swap|[c6blink] blink 4 pad=1/1|[c6blink] FAIL blink 4 pad=1/0
@@ -275,8 +275,8 @@ tests/integration/check_pvprobe.sh|pvprobe.capture||sctr-landed|swap|post=0x7070
 tests/integration/check_pvprobe.sh|pvprobe.capture||seam-a|swap|wrote=0x155 read=0x155 exact|wrote=0x155 read=0x154 DIFF (reserved/read-only bits)
 tests/integration/check_pvprobe.sh|pvprobe.capture||mask|swap|post=0xc001 unchanged|post=0xc000 CHANGED (value was not refused whole)
 tests/integration/check_pvprobe.sh|pvprobe.capture||mask|drop|mask refusal:|
-tests/integration/check_pvprobe.sh|pvprobe.capture||refusals|swap|off-allowlist rc=-22|off-allowlist rc=0
-tests/integration/check_pvprobe.sh|pvprobe.capture||refusals|swap|unheld-window rc=-1|unheld-window rc=0
+tests/integration/check_pvprobe.sh|pvprobe.capture||refusals|swap|off-allowlist rc=-1 (|off-allowlist rc=0 (
+tests/integration/check_pvprobe.sh|pvprobe.capture||refusals|swap|unheld-window rc=-9|unheld-window rc=0
 tests/integration/check_pvprobe.sh|pvprobe.capture||refusals|order|mask refusal:|refusals: off-allowlist
 tests/integration/check_pvprobe.sh|pvprobe.capture||announce|drop|poking UNGRANTED|
 tests/integration/check_pvprobe.sh|pvprobe.capture||killed|drop|=== THREAD FAULT ===|

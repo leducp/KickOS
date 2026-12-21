@@ -20,10 +20,10 @@ fi
 _at="$(printf '%s\n' "$OUT" | awk '$0 == "[rxdrv] pinmux P80 -> general I/O rc 0" { print NR; exit }')"
 [ -n "$_at" ] || jfail mux "no successful mux of P80"
 jafter console-pin "$_at" '[rxdrv] pinmux PB1/TXD6 refused (-KOS_EBUSY): console pin is kernel-owned' "console pin refusal"
-jafter holder "$AT" '[rxdrv] PASS periph_enable holder rc -22 (want -22)' "holder's periph_enable"
+jafter holder "$AT" '[rxdrv] PASS periph_enable holder rc 0 (want 0)' "holder's periph_enable"
 jafter blink-start "$AT" '[rxdrv] blinking LED6 (P80) via the port window' "blink start"
 jafter blink "$AT" '[rxdrv] PASS (pad tracked the drive on every cycle)' "blink verdict"
-jafter non-holder "$AT" '[rxdrv] PASS periph_enable non-holder rc -1 (want -1)' "non-holder's refusal"
+jafter non-holder "$AT" '[rxdrv] PASS periph_enable non-holder rc -9 (want -9)' "non-holder's refusal"
 jafter announce "$AT" '[rxdrv] poking UNGRANTED MPC PB1PFS @ 0x0008C199 (expect MPU FAULT)' "announce of the write"
 require_killed_at rxpoke 0x0008C199
 echo "PASS: rxdrv drove LED6 through its window and its windowless thread was killed for the MPC write"

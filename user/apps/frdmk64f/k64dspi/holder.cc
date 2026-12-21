@@ -66,17 +66,15 @@ namespace
         return kos_spi_transfer(d, &seg, 1u, buf, len);
     }
 
-    int32_t open_bus(struct kos_spi_bus* b, uintptr_t win)
+    int32_t open_bus(struct kos_spi_bus* b)
     {
         struct kos_spi_bus_config cfg = {};
-        cfg.base = win;
-        cfg.ep = KOS_CAP_NONE;
         cfg.irq = KOS_CAP_NONE;
         cfg.notify = KOS_CAP_NONE;
-        return kos_spi_bus_open(b, &cfg);
+        return kos_spi_bus_open(b, "/dev/spi0", &cfg);
     }
 
-    // Holds no window: the base arrives as a value, and the open slot is what lets it in.
+    // Holds no window: the address arrives as a value, and the open slot is what lets it in.
     void halter(void* arg)
     {
         uintptr_t const win = reinterpret_cast<uintptr_t>(arg);
@@ -116,14 +114,14 @@ int main(int, char**)
     {
         give_up("no /raw/dspi0 window", -1);
     }
-    int32_t const muxed = k64dspi_bus_mux(win);
+    int32_t const muxed = k64dspi_bus_mux("/raw/dspi0");
     if (muxed != 0)
     {
         give_up("bus pins", muxed);
     }
 
     struct kos_spi_bus bus;
-    int32_t rc = open_bus(&bus, win);
+    int32_t rc = open_bus(&bus);
     if (rc != 0)
     {
         give_up("bus open", rc);
@@ -141,7 +139,7 @@ int main(int, char**)
         transfer(&fast, SHORT_LEN));
 
     struct kos_spi_device slowest;
-    uint32_t const f = kos_periph_clock_hz(win);
+    uint32_t const f = kos_periph_clock_hz(kos_window_index(window));
     rc = open_device(&slowest, &bus, 2u, f / SLOWEST_DIV);
     if (rc <= 0)
     {
@@ -162,7 +160,7 @@ int main(int, char**)
     (void)p.join(); // the probe's fault ends this task too
     kos::print("[k64dspi] the holder outlived its probe\n");
 #else
-    rc = open_bus(&bus, win);
+    rc = open_bus(&bus);
     if (rc != 0)
     {
         give_up("bus reopen", rc);

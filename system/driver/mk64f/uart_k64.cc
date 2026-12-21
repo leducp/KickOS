@@ -4,7 +4,7 @@
 // K64F UART backend of <kickos/driver/uart.h>. Register facts: K64 Sub-Family Reference
 // Manual (K64P144M120SF5RM).
 //
-// BYTE-mapped: a 32-bit access at base+4 spans S1/S2/C3/D and reading D pops the RX FIFO,
+// BYTE-mapped: a 32-bit access at offset 4 spans S1/S2/C3/D and reading D pops the RX FIFO,
 // so every access here is an 8-bit load/store.
 //
 // TDRE (S1 bit 7) resets SET and re-asserts while the TWFIFO.TXWATER condition holds
@@ -17,11 +17,12 @@
 // must wait on IRQ 32 as well.
 
 #include <kickos/driver/uart.h>
+#include <kickos/driver/window.h>
 
 #include <kickos/io/mmio.h>    // r8
 #include <kickos/poll_bound.h> // KICKOS_POLL_SPIN_MAX
 #include <kickos/sys.h>        // kos_periph_enable/disable, kos_periph_clock_hz
-#include <kickos/sys/errno.h>  // KOS_EPERM, KOS_ENOTSUP, KOS_EBUSY
+#include <kickos/sys/errno.h>  // KOS_EBADF, KOS_EPERM, KOS_ENOTSUP, KOS_EBUSY
 
 #include <regs/uart.h>
 #include <uart_class.h> // uart0_tx_ready
@@ -32,21 +33,21 @@ namespace
 {
     namespace ru = kickos::mk64f::reg::uart;
 
-    bool tx_idle(uintptr_t base)
+    bool tx_idle(uintptr_t regs)
     {
-        uint8_t const s1 = r8(base + ru::S1_OFFSET);
+        uint8_t const s1 = r8(regs + ru::S1_OFFSET);
         return (s1 & (ru::S1_TDRE | ru::S1_TC)) == (ru::S1_TDRE | ru::S1_TC);
     }
 
-    void tie_set(uintptr_t base, bool on)
+    void tie_set(uintptr_t regs, bool on)
     {
-        uint8_t const c2 = r8(base + ru::C2_OFFSET);
+        uint8_t const c2 = r8(regs + ru::C2_OFFSET);
         if (on)
         {
-            r8(base + ru::C2_OFFSET) = static_cast<uint8_t>(c2 | ru::C2_TIE);
+            r8(regs + ru::C2_OFFSET) = static_cast<uint8_t>(c2 | ru::C2_TIE);
             return;
         }
-        r8(base + ru::C2_OFFSET) = static_cast<uint8_t>(c2 & ~ru::C2_TIE);
+        r8(regs + ru::C2_OFFSET) = static_cast<uint8_t>(c2 & ~ru::C2_TIE);
     }
 
     // C1.M=0 is an 8-bit frame TOTAL: an enabled parity bit REPLACES the eighth data bit
@@ -103,17 +104,17 @@ namespace
     // baud = clk / (16 x (SBR + BRFA/32)) (RM 52.4.3), rearranged to clk*2 / (SBR*32 + BRFA)
     // to stay in 32-bit arithmetic. UART0/1 are CORE-clocked while UART2..5 are bus-clocked
     // (RM 5.7.10), so the rate must come from the per-block clock oracle.
-    int32_t achieved_baud(uintptr_t base)
+    int32_t achieved_baud(struct kos_uart const* u)
     {
-        uint32_t const clk = kos_periph_clock_hz(base);
+        uint32_t const clk = kos_periph_clock_hz(u->window);
         if (clk == 0u)
         {
-            return -KOS_ENOSYS;
+            return -KOS_ENOTSUP;
         }
-        uint32_t const sbr = (static_cast<uint32_t>(r8(base + ru::BDH_OFFSET) & ru::BDH_SBR_MASK)
+        uint32_t const sbr = (static_cast<uint32_t>(r8(u->regs + ru::BDH_OFFSET) & ru::BDH_SBR_MASK)
                               << 8)
-                             | r8(base + ru::BDL_OFFSET);
-        uint32_t const brfa = r8(base + ru::C4_OFFSET) & ru::C4_BRFA_MASK;
+                             | r8(u->regs + ru::BDL_OFFSET);
+        uint32_t const brfa = r8(u->regs + ru::C4_OFFSET) & ru::C4_BRFA_MASK;
         uint32_t const div32 = sbr * 32u + brfa;
         if (div32 == 0u)
         {
@@ -131,13 +132,19 @@ namespace
 extern "C"
 {
 
-int32_t kos_uart_open(struct kos_uart* u, struct kos_uart_config const* cfg)
+int32_t kos_uart_open_window(struct kos_uart* u, uint32_t window, char const*,
+                             struct kos_uart_config const* cfg)
 {
-    u->base = 0u;
+    u->regs = 0u;
     int32_t const bad_cfg = kos_uart_cfg_check(cfg);
     if (bad_cfg != 0)
     {
         return bad_cfg;
+    }
+    uintptr_t const regs = kos_device_window_regs(window);
+    if (regs == 0u)
+    {
+        return -KOS_EBADF;
     }
     uint8_t c1 = 0u;
     uint8_t sbns = 0u;
@@ -150,10 +157,10 @@ int32_t kos_uart_open(struct kos_uart* u, struct kos_uart_config const* cfg)
     uint32_t brfa = 0u;
     if (cfg->baud != 0u)
     {
-        uint32_t const clk = kos_periph_clock_hz(cfg->base);
+        uint32_t const clk = kos_periph_clock_hz(window);
         if (clk == 0u)
         {
-            return -KOS_ENOSYS;
+            return -KOS_ENOTSUP;
         }
         // Refused before the divide: 16 * baud wraps to 0 at every multiple of 2^28, and past
         // clk / 16 SBR is 0, which disables the generator (RM 52.3.1).
@@ -172,12 +179,14 @@ int32_t kos_uart_open(struct kos_uart* u, struct kos_uart_config const* cfg)
     // Every register access below is supervisor-only and faults until this returns: the AIPS
     // slot resets with Supervisor-Protect set (RM 3.3.8.4, PACRN reset 0x4444_4444; RM 20.2.3
     // for the SP field).
-    if (kos_periph_enable(cfg->base) != 0)
+    int32_t const enabled = kos_periph_enable(window);
+    if (enabled != 0)
     {
-        return -KOS_EPERM;
+        return enabled;
     }
 
-    u->base = cfg->base;
+    u->regs = regs;
+    u->window = static_cast<uint16_t>(window);
     u->stats = cfg->stats;
 
     // PFIFO is writable only while TE and RE are clear (RM 52.3.16), and a byte still in the
@@ -185,7 +194,7 @@ int32_t kos_uart_open(struct kos_uart* u, struct kos_uart_config const* cfg)
     bool drained = false;
     for (uint32_t i = 0; i < KICKOS_POLL_SPIN_MAX; i++)
     {
-        if (tx_idle(u->base))
+        if (tx_idle(u->regs))
         {
             drained = true;
             break;
@@ -195,53 +204,53 @@ int32_t kos_uart_open(struct kos_uart* u, struct kos_uart_config const* cfg)
     {
         // Nothing was written yet, so the channel is as found. The refusal stands whatever
         // the disable says.
-        (void)kos_periph_disable(u->base);
-        u->base = 0u;
+        (void)kos_periph_disable(u->window);
+        u->regs = 0u;
         return -KOS_EBUSY;
     }
-    r8(u->base + ru::C2_OFFSET) = 0u;
+    r8(u->regs + ru::C2_OFFSET) = 0u;
 
     // A restarted driver inherits what the previous instance left; each of these breaks the
     // wire silently rather than failing.
-    r8(u->base + ru::PFIFO_OFFSET) = 0u; // FIFOs off, buffers depth 1 (RM 52.3.16)
+    r8(u->regs + ru::PFIFO_OFFSET) = 0u; // FIFOs off, buffers depth 1 (RM 52.3.16)
     // RM 52.3.16 requires a flush immediately after any PFIFO change; it also re-aligns a
     // receive buffer left misaligned by a previous instance (RM 52.3.5 note).
-    r8(u->base + ru::CFIFO_OFFSET) =
+    r8(u->regs + ru::CFIFO_OFFSET) =
         static_cast<uint8_t>(ru::CFIFO_TXFLUSH | ru::CFIFO_RXFLUSH);
-    r8(u->base + ru::MODEM_OFFSET) = 0u; // TXCTSE: an absent CTS stalls every byte
+    r8(u->regs + ru::MODEM_OFFSET) = 0u; // TXCTSE: an absent CTS stalls every byte
     // TXINV clear: an inverted TX corrupts every frame.
-    r8(u->base + ru::C3_OFFSET) = ru::C3_ORIE;
-    r8(u->base + ru::S2_OFFSET) = 0u;    // LBKDE: prevents RDRF from ever setting
-    r8(u->base + ru::C5_OFFSET) = 0u;    // TDMAS/RDMAS: a DMA request in place of ours
-    r8(u->base + ru::IR_OFFSET) = 0u;    // IREN: infrared modulation on the TX pin
-    r8(u->base + ru::C7816_OFFSET) = 0u; // ISO-7816 framing
+    r8(u->regs + ru::C3_OFFSET) = ru::C3_ORIE;
+    r8(u->regs + ru::S2_OFFSET) = 0u;    // LBKDE: prevents RDRF from ever setting
+    r8(u->regs + ru::C5_OFFSET) = 0u;    // TDMAS/RDMAS: a DMA request in place of ours
+    r8(u->regs + ru::IR_OFFSET) = 0u;    // IREN: infrared modulation on the TX pin
+    r8(u->regs + ru::C7816_OFFSET) = 0u; // ISO-7816 framing
 
     if (cfg->baud == 0u)
     {
         // A BDH write is buffered and takes effect only when BDL is written (RM 52.3.1), so
         // the pair must be rewritten together even though only SBNS changes.
-        uint8_t const bdh = r8(u->base + ru::BDH_OFFSET);
-        uint8_t const bdl = r8(u->base + ru::BDL_OFFSET);
-        r8(u->base + ru::BDH_OFFSET) = static_cast<uint8_t>((bdh & ru::BDH_SBR_MASK) | sbns);
-        r8(u->base + ru::BDL_OFFSET) = bdl;
+        uint8_t const bdh = r8(u->regs + ru::BDH_OFFSET);
+        uint8_t const bdl = r8(u->regs + ru::BDL_OFFSET);
+        r8(u->regs + ru::BDH_OFFSET) = static_cast<uint8_t>((bdh & ru::BDH_SBR_MASK) | sbns);
+        r8(u->regs + ru::BDL_OFFSET) = bdl;
     }
     else
     {
-        r8(u->base + ru::BDH_OFFSET) =
+        r8(u->regs + ru::BDH_OFFSET) =
             static_cast<uint8_t>(((sbr >> 8) & ru::BDH_SBR_MASK) | sbns);
-        r8(u->base + ru::BDL_OFFSET) = static_cast<uint8_t>(sbr & 0xFFu);
-        r8(u->base + ru::C4_OFFSET) = static_cast<uint8_t>(brfa & ru::C4_BRFA_MASK);
+        r8(u->regs + ru::BDL_OFFSET) = static_cast<uint8_t>(sbr & 0xFFu);
+        r8(u->regs + ru::C4_OFFSET) = static_cast<uint8_t>(brfa & ru::C4_BRFA_MASK);
     }
 
-    r8(u->base + ru::C1_OFFSET) = c1;
-    r8(u->base + ru::C2_OFFSET) = static_cast<uint8_t>(ru::C2_TE | ru::C2_RE | ru::C2_RIE);
+    r8(u->regs + ru::C1_OFFSET) = c1;
+    r8(u->regs + ru::C2_OFFSET) = static_cast<uint8_t>(ru::C2_TE | ru::C2_RE | ru::C2_RIE);
 
     // The divisor registers truncate, so the achieved rate is read back, not the request.
-    int32_t const rate = achieved_baud(u->base);
+    int32_t const rate = achieved_baud(u);
     if (rate < 0)
     {
         (void)kos_uart_close(u); // a refused open must not leave the channel enabled
-        u->base = 0u;
+        u->regs = 0u;
     }
     return rate;
 }
@@ -253,7 +262,7 @@ uint32_t kos_uart_read(struct kos_uart* u, unsigned char* dst, uint32_t n)
     {
         // S1 is the FIRST HALF of every clear sequence on this part (RM 52.3.5, "read the
         // status register followed by a read or write to D"), so it is re-read per iteration.
-        uint8_t const s1 = r8(u->base + ru::S1_OFFSET);
+        uint8_t const s1 = r8(u->regs + ru::S1_OFFSET);
         if ((s1 & (ru::S1_RDRF | ru::S1_RX_ERRORS)) == 0u)
         {
             break;
@@ -274,13 +283,13 @@ uint32_t kos_uart_read(struct kos_uart* u, unsigned char* dst, uint32_t n)
         //
         // Into a named copy even when the byte is dropped: discarding a volatile lvalue does
         // not perform the access, and the ACCESS is the second half of the clear sequence.
-        unsigned char const b = r8(u->base + ru::D_OFFSET);
+        unsigned char const b = r8(u->regs + ru::D_OFFSET);
         if ((s1 & ru::S1_RDRF) == 0u)
         {
             // OR with the buffer empty: the read above "causes the FIFO pointers to become
             // misaligned. A receive FIFO flush reinitializes the pointers" (RM 52.3.5 note).
             // Without the flush the first overrun corrupts reception permanently.
-            r8(u->base + ru::CFIFO_OFFSET) = ru::CFIFO_RXFLUSH;
+            r8(u->regs + ru::CFIFO_OFFSET) = ru::CFIFO_RXFLUSH;
             continue;
         }
         if ((s1 & ru::S1_BYTE_ERRORS) != 0u)
@@ -299,16 +308,16 @@ uint32_t kos_uart_write(struct kos_uart* u, unsigned char const* src, uint32_t n
     uint32_t i = 0;
     while (i < n)
     {
-        if (not kickos::mk64f::driver::uart0_tx_ready(u->base))
+        if (not kickos::mk64f::driver::uart0_tx_ready(u->regs))
         {
             break;
         }
-        r8(u->base + ru::D_OFFSET) = src[i];
+        r8(u->regs + ru::D_OFFSET) = src[i];
         i++;
     }
     // TIE is armed only when the device refused a byte: arming it on an idle channel storms,
     // TDRE resetting SET.
-    tie_set(u->base, i < n);
+    tie_set(u->regs, i < n);
     return i;
 }
 
@@ -329,7 +338,7 @@ int32_t kos_uart_drained(struct kos_uart* u)
     // THE STRONG CONTRACT ON THIS PART: drained means the last stop bit has left the pin.
     // TDRE alone is only the data register handing off to the shifter; TC is set when the
     // transmitter is idle with nothing pending (RM 52.3.5).
-    if (tx_idle(u->base))
+    if (tx_idle(u->regs))
     {
         return 0;
     }
@@ -338,20 +347,20 @@ int32_t kos_uart_drained(struct kos_uart* u)
 
 int32_t kos_uart_close(struct kos_uart* u)
 {
-    if (u->base == 0u)
+    if (u->regs == 0u)
     {
         return 0; // never opened, or already closed
     }
     // TRUNCATES a frame still shifting. C2 is writable at any time (RM 52.3.4).
-    r8(u->base + ru::C2_OFFSET) = 0u;
-    r8(u->base + ru::C3_OFFSET) = 0u;
+    r8(u->regs + ru::C2_OFFSET) = 0u;
+    r8(u->regs + ru::C3_OFFSET) = 0u;
     // Last: the stores above need the slot open.
-    int32_t const rc = kos_periph_disable(u->base);
+    int32_t const rc = kos_periph_disable(u->window);
     if (rc != 0)
     {
         return rc;
     }
-    u->base = 0u;
+    u->regs = 0u;
     return 0;
 }
 

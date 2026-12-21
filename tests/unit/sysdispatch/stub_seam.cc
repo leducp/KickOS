@@ -109,6 +109,7 @@ namespace kickos
         uintptr_t g_second_arg = 0;
         uint64_t g_clock_now = 0;
         bool g_device_reserved = false;
+        PeriphSeen g_periph = {};
     }
 }
 
@@ -216,19 +217,27 @@ extern "C"
         return kickos::testfix::STUB_CPU_CLOCK_HZ;
     }
 
-    uint32_t arch_periph_clock_hz(uintptr_t)
+    uint32_t arch_periph_clock_hz(uintptr_t base)
     {
-        unreached("arch_periph_clock_hz");
+        kickos::testfix::g_periph.base = base;
+        kickos::testfix::g_periph.clocks++;
+        return kickos::testfix::STUB_PERIPH_CLOCK_HZ;
     }
 
-    int arch_periph_enable(uintptr_t)
+    int arch_periph_enable(uintptr_t base)
     {
-        unreached("arch_periph_enable");
+        kickos::testfix::g_periph.base = base;
+        kickos::testfix::g_periph.enables++;
+        return 0;
     }
 
-    int arch_periph_reg_write(uintptr_t, uintptr_t, uint32_t)
+    int arch_periph_reg_write(uintptr_t base, uintptr_t offset, uint32_t value)
     {
-        unreached("arch_periph_reg_write");
+        kickos::testfix::g_periph.base = base;
+        kickos::testfix::g_periph.offset = offset;
+        kickos::testfix::g_periph.value = value;
+        kickos::testfix::g_periph.writes++;
+        return 0;
     }
 
     int arch_pinmux_set(uint32_t, uint32_t, uint32_t)

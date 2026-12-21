@@ -1325,11 +1325,11 @@ int arch_periph_reg_write(uintptr_t base, uintptr_t offset, uint32_t value)
 {
     if (sim().pvreg == nullptr)
     {
-        return -KOS_ENOSYS;
+        return -KOS_ENOTSUP;
     }
     if (base != reinterpret_cast<uintptr_t>(sim().pvreg))
     {
-        return -KOS_EINVAL;
+        return -KOS_EPERM;
     }
     for (SimPrivWriteReg const& e : SIM_PRIV_WRITE_REGS)
     {
@@ -1337,13 +1337,13 @@ int arch_periph_reg_write(uintptr_t base, uintptr_t offset, uint32_t value)
         {
             if ((value & ~e.mask) != 0)
             {
-                return -KOS_EINVAL;
+                return -KOS_EPERM;
             }
             *reinterpret_cast<volatile uint32_t*>(base + offset) = value;
             return 0;
         }
     }
-    return -KOS_EINVAL;
+    return -KOS_EPERM;
 }
 
 int arch_mpu_region_pow2(void)

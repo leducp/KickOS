@@ -9,7 +9,7 @@ cmake_minimum_required(VERSION 3.24)
 include("${KICKOS_SOURCE_DIR}/cmake/driver_geometry.cmake")
 include("${KICKOS_SOURCE_DIR}/cmake/driver_metadata.cmake")
 
-set(_uart BASE 0x4000u WINDOWS no LINES n:level false:edge ignore:edge BLOCK 1024 INIT block_init BARRIER 1
+set(_uart DEVICE /raw/uart0 WINDOWS no LINES n:level false:edge ignore:edge BLOCK 1024 INIT block_init BARRIER 1
           READY 4u POSTURE handover CONSOLE START uart_console_start CLIENT uart_proxy uart_stats
           THREAD off PRIORITY 1 ENTRY irq_entry ARG block WINDOW no CAPS notify:wait n:wait false:wait ignore:wait
           THREAD service ENTRY console_thread ARG block CAPS ep:wait notify:signal:doorbell)
@@ -73,6 +73,8 @@ if(DEFINED CASE)
     kickos_driver_metadata(d _p _j _h ${_tail} WINDOWS regs THREAD irq ENTRY i ${_one} WINDOW regs)
   elseif(CASE STREQUAL "entry_token_twice")
     kickos_driver_metadata(d _p _j _h ${_tail} THREAD service ENTRY s CAPS ep:wait ep:signal)
+  elseif(CASE STREQUAL "device_no_window")
+    kickos_driver_metadata(d _p _j _h ${_tail} DEVICE /raw/uart0 ${_one})
   elseif(CASE STREQUAL "authority_unknown")
     kickos_driver_metadata(d _p _j _h ${_tail} AUTHORITY root ${_one})
   endif()
@@ -97,14 +99,14 @@ foreach(_check "windows;0;no" "lines;0;n" "lines;1;false" "lines;2;ignore" "thre
                "threads;1;badged;1" "threads;0;priority;1" "notifications;1" "start;uart_console_start"
                "client;0;uart_proxy" "client;1;uart_stats" "receiver;service" "block_cache;cached"
                "triggers;0;level" "triggers;1;edge" "triggers;2;edge" "entry;0;notify" "entry;1;line:0"
-               "entry;2;line:1" "entry;3;line:2" "entry;4;ep" "entry;5;doorbell")
+               "entry;2;line:1" "entry;3;line:2" "entry;4;ep" "entry;5;doorbell" "device;/raw/uart0")
   list(POP_BACK _check _want)
   string(JSON _got GET "${_json}" ${_check})
   if(NOT _got STREQUAL _want)
     message(FATAL_ERROR "FAIL: ${_check} is '${_got}', not the declared '${_want}'")
   endif()
 endforeach()
-foreach(_want ".tag = \"[uart] \"" ".expected_base = 0x4000u" ".block_size = 1024u" ".block_flags = 0u"
+foreach(_want ".tag = \"[uart] \"" ".block_size = 1024u" ".block_flags = 0u"
               ".ready_offset = 4u" ".barrier_after = 1" ".line_count = 3"
               ".lines = {{KOS_IRQ_LEVEL}, {KOS_IRQ_EDGE}, {KOS_IRQ_EDGE}}" ".entry = irq_entry"
               ".name = \"off\"" ".name = nullptr" ".window_grant = true" ".cap_count = 4"
@@ -141,7 +143,7 @@ kickos_driver_metadata(clientless _p _clientless_json _clientless_header ${_tail
                        THREAD entry ENTRY e THREAD service ENTRY s CAPS ep:wait)
 kickos_driver_clients_exist(clientless "${_clientless_json}")
 foreach(_want ".ready_offset = ::kickos::driver::KOS_DRV_READY_NONE" ".barrier_after = 2" ".lines = {}"
-              ".caps = {}" ".block_init = nullptr," ".launch = nullptr" ".expected_base = 0,")
+              ".caps = {}" ".block_init = nullptr," ".launch = nullptr")
   string(FIND "${_clientless_header}" "${_want}" _at)
   if(_at EQUAL -1)
     message(FATAL_ERROR "FAIL: the generated header lacks `${_want}`:\n${_clientless_header}")
@@ -180,6 +182,7 @@ foreach(_case_rule "bare_thread;THREAD given with no role" "metadata_alone;besid
                    "barrier_no_waiter;BARRIER 1 with 1 THREADs"
                    "entry_token_twice;is granted ep twice"
                    "authority_unknown;AUTHORITY 'root' is none of"
+                   "device_no_window;DEVICE names what its first window role drives"
                    "window_undeclared;holds window 'regs'" "line_no_trigger;LINES entry 'irq'"
                    "grant_no_rights;grant 'ep' is not" "grant_undeclared;is granted 'irq'"
                    "no_geometry;no KICKOS_DRIVER_ENDPOINTS" "client_alone;beside its THREADs"

@@ -424,10 +424,15 @@ uint32_t arch_periph_clock_hz(uintptr_t base)
 // never a range.
 int arch_periph_enable(uintptr_t base)
 {
+    // Nothing to gate: outside both bridges, and gpioblink drives it with no enable.
+    if (base == mmap::GPIOA_BASE)
+    {
+        return 0;
+    }
     PeriphGate g;
     if (not periph_gate_of(base, &g))
     {
-        return -KOS_EINVAL;
+        return -KOS_ENOTSUP;
     }
     // Clock FIRST: a PACR-open but ungated block BusFaults on the holder's first access.
     r32(g.scgc) |= g.scgc_bit;
@@ -439,10 +444,14 @@ int arch_periph_enable(uintptr_t base)
 // driver's death.
 int arch_periph_disable(uintptr_t base)
 {
+    if (base == mmap::GPIOA_BASE)
+    {
+        return 0;
+    }
     PeriphGate g;
     if (not periph_gate_of(base, &g))
     {
-        return -KOS_EINVAL;
+        return -KOS_ENOTSUP;
     }
     r32(reg::aips::pacr_of(g.slot, g.bridge)) |= reg::aips::pacr_sp_bit(g.slot);
     return 0;

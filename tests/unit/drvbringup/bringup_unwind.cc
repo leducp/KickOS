@@ -35,7 +35,7 @@ namespace
     static_assert(KOS_SPAWN_DELEGATED_CAP0 == 1 and KOS_CAP_WAIT == 1 and KOS_CAP_SIGNAL == 2,
                   "the expected traces name delegated indices and rights by value");
 
-    constexpr uintptr_t K_BASE = 0x4000c000u;
+    constexpr uint16_t K_PLACE = 0u;
     constexpr uint32_t K_BLOCK = 256u;
     constexpr uint16_t K_READY_OFF = 8u;
     constexpr uint8_t K_PRIO = 8u;
@@ -69,7 +69,6 @@ namespace
     // and a service thread past the barrier receiving and ringing its doorbell.
     constexpr drv::Descriptor k_uart = {
         .tag = "[drvuart] ",
-        .expected_base = K_BASE,
         .block_size = K_BLOCK,
         .block_flags = 0,
         .ready_offset = K_READY_OFF,
@@ -104,7 +103,6 @@ namespace
     // SIGNAL alone, with no barrier.
     constexpr drv::Descriptor k_three = {
         .tag = "[drvthree] ",
-        .expected_base = 0,
         .block_size = 0,
         .block_flags = 0,
         .ready_offset = drv::KOS_DRV_READY_NONE,
@@ -116,7 +114,7 @@ namespace
         .threads = {{.entry = t_body0,
                      .name = "irq",
                      .prio_delta = 1,
-                     .arg = drv::KOS_DRV_ARG_LINE0_INDEX,
+                     .arg = drv::KOS_DRV_ARG_NONE,
                      .window_grant = false,
                      .cap_count = 3,
                      .caps = {{drv::KOS_DRV_RES_NOTIFY, KOS_CAP_WAIT, 0},
@@ -144,7 +142,6 @@ namespace
     // One thread receiving, the sim console's shape.
     constexpr drv::Descriptor k_one = {
         .tag = "[drvone] ",
-        .expected_base = 0,
         .block_size = 0,
         .block_flags = 0,
         .ready_offset = drv::KOS_DRV_READY_NONE,
@@ -168,7 +165,6 @@ namespace
     // The bus shape: one thread holding the endpoint, then the notification and the line.
     constexpr drv::Descriptor k_bus = {
         .tag = "[drvbus] ",
-        .expected_base = K_BASE,
         .block_size = 0,
         .block_flags = 0,
         .ready_offset = drv::KOS_DRV_READY_NONE,
@@ -180,7 +176,7 @@ namespace
         .threads = {{.entry = t_body0,
                      .name = nullptr,
                      .prio_delta = 0,
-                     .arg = drv::KOS_DRV_ARG_LINE0_INDEX,
+                     .arg = drv::KOS_DRV_ARG_NONE,
                      .window_grant = true,
                      .cap_count = 3,
                      .caps = {{drv::KOS_DRV_RES_EP, KOS_CAP_WAIT, 0},
@@ -194,7 +190,6 @@ namespace
     // Thread 0 holding nothing, its receiver a worker: the driver witness's trapping driver.
     constexpr drv::Descriptor k_idle = {
         .tag = "[drvidle] ",
-        .expected_base = 0,
         .block_size = 0,
         .block_flags = 0,
         .ready_offset = drv::KOS_DRV_READY_NONE,
@@ -292,8 +287,12 @@ namespace
     {
         struct kos_driver_instance in = {};
         in.name = "drvfake";
-        in.mmio_base = d.expected_base;
-        in.mmio_window = 0x40u;
+        in.window = KOS_TABLE_NONE;
+        if (d.threads[0].window_grant)
+        {
+            in.window = K_PLACE;
+            in.device = "/raw/fake";
+        }
         in.priority = K_PRIO;
         if (d.block_size != 0u)
         {
@@ -444,8 +443,6 @@ namespace
     TEST_F(DrvBringUp, an_instance_that_is_not_this_driver_s_is_refused_before_anything_is_spawned)
     {
         Mismatch const arms[] = {
-            {"a foreign window", [](struct kos_driver_instance* in) { in->mmio_base = K_BASE + 0x1000u; },
-             "window is not this driver's block"},
             {"no ring block", [](struct kos_driver_instance* in) { in->block = nullptr; },
              "ring block is not this driver's"},
             {"a ring block of another type",

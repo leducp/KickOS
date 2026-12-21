@@ -55,6 +55,20 @@ namespace kickos
         constexpr size_t STUB_WIDE_DEVICE_SIZE = 0x40000u;
         // While set, arch_reserved_blocks answers that aperture as the kernel's own device.
         extern bool g_device_reserved;
+        // What arch_periph_enable, arch_periph_clock_hz and arch_periph_reg_write were last
+        // handed, and how many calls reached each. The enable and the write answer 0, the clock
+        // STUB_PERIPH_CLOCK_HZ.
+        struct PeriphSeen
+        {
+            uintptr_t base;
+            uintptr_t offset;
+            uint32_t value;
+            uint32_t enables;
+            uint32_t clocks;
+            uint32_t writes;
+        };
+        extern PeriphSeen g_periph;
+        constexpr uint32_t STUB_PERIPH_CLOCK_HZ = 48000000u;
     }
 }
 

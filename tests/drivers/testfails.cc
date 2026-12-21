@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// A packaged driver whose start fails before its first spawn: its descriptor names a register
-// block the task, which holds no window, was not given, so the bring-up refuses the instance.
+// A packaged driver whose start fails before its first spawn: it drives a register window, and
+// its task holds none.
 
 #include <kickos/driver/declared/testfails.h>
 #include <kickos/sys/driver_service.h>
+#include <kickos/sys/table.h>
 
 namespace drv = kickos::driver;
 
@@ -40,6 +41,10 @@ extern "C" int testfails_start(struct kos_driver_instance* instance)
     if (pinned)
     {
         (void)kos_thread_affinity(kos_thread_self(), 0u);
+    }
+    if (instance->window == KOS_TABLE_NONE)
+    {
+        return drv::fail(k_desc.tag, "ERROR: the instance holds no register window\n");
     }
     return drv::bring_up(k_desc, instance);
 }

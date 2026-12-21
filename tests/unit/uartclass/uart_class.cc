@@ -17,7 +17,6 @@ namespace
     struct kos_uart_config well_formed(struct kos_uart_stats* stats)
     {
         struct kos_uart_config cfg = {};
-        cfg.base = 0x40000000u;
         cfg.stats = stats;
         cfg.baud = 115200;
         cfg.data_bits = 8;
@@ -32,10 +31,6 @@ TEST(UartClass, open_refuses_a_malformed_config)
     struct kos_uart_stats stats = {};
     struct kos_uart_config const cfg = well_formed(&stats);
     EXPECT_EQ(kos_uart_cfg_check(&cfg), 0) << "a well-formed config passes";
-
-    struct kos_uart_config nobase = cfg;
-    nobase.base = 0u;
-    EXPECT_EQ(kos_uart_cfg_check(&nobase), -KOS_EINVAL) << "a zero base is refused";
 
     struct kos_uart_config nostats = cfg;
     nostats.stats = nullptr;

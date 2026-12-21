@@ -319,7 +319,9 @@ enum kos_syscall_nr
                                 //   already bound to a different object), EOVERFLOW (the
                                 //   object's reference count is at its ceiling)
     KOS_SYS_CPU_CLOCK_SET = 30,  // (kos_pstate_t as u32) -> landed core Hz (u64); 0 == cannot-change
-    KOS_SYS_PERIPH_CLOCK_HZ = 32, // (base) -> peripheral branch clock in Hz (u32), 0 if unknown (NO KOS_E*)
+    KOS_SYS_PERIPH_CLOCK_HZ = 32, // (window place) -> the branch clock in Hz (u32) of the device
+                                  //   window at that place of the caller's spawn list, 0 if
+                                  //   unknown or no device window there (NO KOS_E*)
     KOS_SYS_PINMUX_SET = 33,  // (port, pin, func) -> 0, -KOS_EPERM (no KOS_AUTH_PINMUX), -KOS_EINVAL (range), -KOS_EBUSY (kernel-owned pin), -KOS_ENOSYS (no backend)
     KOS_SYS_SHUTDOWN = 36,    // (status, enum kos_shutdown_outcome) -> does not return, or
                               //   -KOS_EPERM (no KOS_AUTH_SYSTEM, or KOS_AUTH_BOOTLOADER for that
@@ -337,10 +339,11 @@ enum kos_syscall_nr
                               //   KOS_AUTH_SYSTEM or no KOS_AUTH_BOOTLOADER, or a reset on an
                               //   AMP node that does not own it), -KOS_EINVAL (an unknown
                               //   outcome), -KOS_EALREADY (set once per boot, and set)
-    KOS_SYS_PERIPH_ENABLE = 39, // (base) -> 0, -KOS_EPERM (caller holds no window at that base),
-                                //   -KOS_EINVAL (no table entry), -KOS_EIO (the block never left
-                                //   reset), -KOS_ENOSYS (no backend).
-                                //   Gated on possession, not on an authority bit.
+    KOS_SYS_PERIPH_ENABLE = 39, // (window place) -> 0, -KOS_EBADF (no device window at that
+                                //   place of the caller's spawn list), -KOS_EBUSY (a block the
+                                //   kernel holds), -KOS_EIO (the block never left reset),
+                                //   -KOS_ENOTSUP (a block the chip cannot gate, or no backend).
+                                //   Gated on the window, not on an authority bit.
     KOS_SYS_CAP_NARROW = 40,   // (cap, mask) -> 0, -KOS_EBADF (the caller holds no authority
                                //   to give up, or the cap names nothing), -KOS_EPERM (a
                                //   reserved index). Intersects the
@@ -350,10 +353,13 @@ enum kos_syscall_nr
                                //   KOS_EXIT_PANIC otherwise. msg is copied into kernel
                                //   memory bounded + byte-checked; a message the kernel
                                //   cannot read is replaced, never dereferenced.
-    KOS_SYS_PERIPH_REG_WRITE = 42, // (base, offset, value) -> 0, -KOS_EPERM (caller holds no
-                               //   window at that base), -KOS_EINVAL (base+offset is not on
-                               //   this chip's allowlist), -KOS_ENOSYS (no backend). Gated on
-                               //   possession of the block at `base`, not on an authority bit.
+    KOS_SYS_PERIPH_REG_WRITE = 42, // (window place, offset, value) -> 0, -KOS_EBADF (no device
+                               //   window at that place of the caller's spawn list), -KOS_EINVAL
+                               //   (a misaligned offset, or a word not whole inside the
+                               //   window), -KOS_EPERM (a register off
+                               //   this chip's allowlist, or a value bit outside its mask),
+                               //   -KOS_ENOTSUP (no backend). Gated on the window, not on an
+                               //   authority bit.
     KOS_SYS_NOTIFY = 43,       // (notify_cap) -> 0, -KOS_EALREADY (this capability's badge bit
                                //    was already set and the raise had no effect), or
                                //    -KOS_EBADF/-KOS_EACCES (missing SIGNAL). Raises the bit
@@ -472,13 +478,13 @@ enum kos_syscall_nr
                                //   badged with `bit` and carrying the source's rights.
     KOS_SYS_WINDOW_GET = 74,   // (index, struct kos_window* out) -> 0 with *out the index-th
                                //   window of the caller's spawn list, its base where the caller
-                               //   reaches it, or -KOS_EINVAL (index past the list, or out),
-                               //   -KOS_EFAULT (out).
-    KOS_SYS_PORT_REG_WRITE = 75, // (base, offset, value) -> 0, or -KOS_EPERM (no port window of
-                               //   the caller's covers base + offset), -KOS_EINVAL (a port the
-                               //   chip does not keep for this write, a value outside its mask,
-                               //   or past port 0xffff / a byte), -KOS_ENOSYS (an arch with no
-                               //   ports).
+                               //   reaches it, or -KOS_EFAULT (out: null, misaligned or
+                               //   unwritable), -KOS_EBADF (no window at that index).
+    KOS_SYS_PORT_REG_WRITE = 75, // (window place, offset, value) -> 0, or -KOS_EBADF (no port
+                               //   window at that place of the caller's spawn list), -KOS_EINVAL
+                               //   (an offset past the window, a port the chip does not keep
+                               //   for this write, a value outside its mask or past a byte),
+                               //   -KOS_ENOSYS (an arch with no ports).
     KOS_SYS_TASK_STATE = 76,   // (kos_task_t, KOS_TASK_NONE for the caller's, int* status or
                                //   NULL) -> enum kos_task_state bits,
                                //   with *status the status the task ended with where ENDED is
@@ -489,8 +495,10 @@ enum kos_syscall_nr
                                //   KICKOS_PRIO_MIN to KICKOS_PRIO_MAX), -KOS_EPERM (above the
                                //   calling task's priority ceiling). The caller's OWN base
                                //   priority; an inherited boost above it stays.
-    KOS_SYS_PERIPH_DISABLE = 79, // (base) -> 0, -KOS_EPERM (caller holds no window at that base),
-                                //   -KOS_EINVAL (no table entry), -KOS_ENOSYS (no backend).
+    KOS_SYS_PERIPH_DISABLE = 79, // (window place) -> 0, -KOS_EBADF (no device window at that
+                                //   place of the caller's spawn list), -KOS_EBUSY (a block the
+                                //   kernel holds), -KOS_EIO (a block that would not stop),
+                                //   -KOS_ENOTSUP (a block the chip cannot gate).
                                 //   KOS_SYS_PERIPH_ENABLE's undo, gated the same way
     KOS_SYS_WITNESS_UACCESS = 80, // RESERVED for the uaccess witness (<kickos/sys/witness.h>):
                                 //   (op, uaddr, ns) -> the byte read, 0 after a write, or
@@ -904,8 +912,8 @@ enum kos_window_kind
     // holds no RAM (-KOS_EINVAL), with one holder: overlapping a window a live thread holds, or
     // another device entry of the same list, is -KOS_EBUSY. Needs KOS_AUTH_MEMORY, and
     // KOS_AUTH_BUS_MASTER as well over a device its chip file marks `bus_master` (-KOS_EPERM).
-    // Never a system call's buffer (-KOS_EFAULT). Takes no flag, and is what kos_periph_enable
-    // and kos_periph_reg_write accept.
+    // Never a system call's buffer (-KOS_EFAULT). Takes no flag, and its place in the list is
+    // what the kos_periph_* calls name.
     KOS_WINDOW_DEVICE = 0,
     // A block the spawner's task reserved with kos_ram_alloc, or any part on whole granules of
     // an AMP partition's user share where the spawner is in root's task (<kickos/amp.h>), at

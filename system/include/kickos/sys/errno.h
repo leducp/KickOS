@@ -28,7 +28,7 @@ enum kos_errno
     KOS_EAGAIN = 11,     // retry may succeed: a KOS_POLL wait that would block, a budget at its
                          // ceiling; I2C arbitration loss can follow a partial transfer
     KOS_ENOMEM = 12,     // allocation or MPU descriptor capacity exhausted
-    KOS_EACCES = 13,     // the capability lacks a right the operation needs
+    KOS_EACCES = 13,     // permission denied: no grant of the device, or a cap lacking a right
     KOS_EFAULT = 14,     // user buffer/pointer not owned by the caller (isolation reject)
     KOS_EBUSY = 16,      // resource held/in-use: a polled lock or join, a claim of an owned line
     KOS_EINVAL = 22,     // malformed argument: bad prio/stack/mask/count/irq line/alignment/size

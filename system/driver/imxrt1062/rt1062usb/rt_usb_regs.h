@@ -23,10 +23,8 @@
 
 namespace kickos::rtusb::reg
 {
-    // USB1 (OTG1). RM Table 3-1 gives the peripheral 402E_0000-402E_3FFF, of which the CORE
-    // is 512 B (RM 42.7 addresses every register as "base + off + 512d * i"; OTG2 starts at
-    // +0x200, USBNC at +0x800).
-    constexpr uintptr_t USB1_BASE = 0x402E0000u;
+    // Offsets into USB1 (OTG1), whose core is 512 B: RM 42.7 addresses every register as
+    // "base + off + 512d * i", OTG2 starting at +0x200.
 
     // Identification register (RM 42.7.1), read-only, reset E4A1_FA05.
     constexpr uintptr_t ID = 0x000u;
