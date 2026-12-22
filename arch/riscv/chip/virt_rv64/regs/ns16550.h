@@ -11,18 +11,14 @@
 
 namespace kickos::ns16550
 {
-    // Bytes between two registers, and bytes of one access to a register: 1 or 4.
-    constexpr uintptr_t REG_SPACING = 1u;
-    constexpr uint32_t REG_WIDTH = 1u;
-
     // The clock the divisor counts: `clock-frequency` of the `serial@10000000` node in the
     // device tree QEMU publishes.
     constexpr uint32_t CLOCK_HZ = 3686400u;
 
     constexpr uint32_t TX_FIFO_DEPTH = 16u; // 8.4.1
 
-    // Register numbers (Table 2). DLL and DLM take the places of RBR/THR and IER while LCR.DLAB
-    // is set.
+    // Register offsets, one byte each (Table 2). DLL and DLM take the places of RBR/THR and IER
+    // while LCR.DLAB is set.
     constexpr uintptr_t REG_RBR = 0;
     constexpr uintptr_t REG_THR = 0;
     constexpr uintptr_t REG_DLL = 0;

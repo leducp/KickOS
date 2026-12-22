@@ -3,10 +3,9 @@
 //
 // The K64F UART backend's close, open and receive errors (system/driver/mk64f/uart_k64.cc) over a
 // host buffer for its window. Close: the channel and its error interrupt are stopped before the
-// slot is re-protected, regs is cleared, a second close touches neither the channel nor the
-// seam, and a close the platform denies keeps regs. Open: every refusal leaves the slot as it
-// found it, shut, whether it comes before the enable or after it, and an accepted open arms the
-// overrun interrupt. The open reaches its registers where window_fake.h answers for its place,
+// slot is re-protected, and a close the platform denies keeps regs. Open: every refusal leaves the
+// slot as it found it, shut, whether it comes before the enable or after it, and an accepted open
+// arms the overrun interrupt. The open reaches its registers where window_fake.h answers for its place,
 // names the place to the peripheral calls, and refuses a place that holds no window. Read: an
 // overrun is cleared, counted, and costs no byte the hardware kept.
 // S1's receive flags clear only on a read of S1 followed by a read of D (K64 RM 52.3.5).
@@ -16,7 +15,11 @@
 #include <kickos/sys.h>
 #include <kickos/sys/errno.h>
 
+#include <regs/uart.h>
+
 #include "window_fake.h"
+
+#include <uart_contract.h>
 
 #include <gtest/gtest.h>
 
@@ -25,22 +28,12 @@
 
 namespace
 {
-    constexpr uintptr_t C2 = 0x03u;
-    constexpr uint8_t C2_RUNNING = 0x2Cu; // TE | RE | RIE
-    constexpr uintptr_t C3 = 0x06u;
-    constexpr uint8_t C3_ORIE = 0x08u;
-    constexpr uintptr_t D = 0x07u;
-    constexpr uintptr_t CFIFO = 0x11u;
-    constexpr uint8_t CFIFO_RXFLUSH = 0x40u;
+    namespace ru = kickos::mk64f::reg::uart;
+
+    constexpr uint8_t C2_RUNNING = ru::C2_TE | ru::C2_RE | ru::C2_RIE;
+    constexpr uint8_t S1_TX_IDLE = ru::S1_TDRE | ru::S1_TC;
 
     alignas(32) uint8_t g_window[0x20u];
-
-    constexpr uintptr_t S1 = 0x04u;
-    constexpr uint8_t S1_IDLE = 0xC0u; // TDRE | TC
-    constexpr uint8_t S1_RDRF = 0x20u;
-    constexpr uint8_t S1_OR = 0x08u;
-    constexpr uint8_t S1_FE = 0x02u;
-    constexpr uint8_t S1_RX_FLAGS = 0x2Fu; // RDRF | OR | NF | FE | PF
 
     // The S1 flags a read of D clears: those set at the last S1 read.
     uint8_t g_s1_seen = 0;
@@ -72,33 +65,59 @@ namespace
         return addr >= window() and addr < window() + sizeof(g_window);
     }
 
+    void part_reset()
+    {
+        memset(g_window, 0, sizeof(g_window));
+        g_s1_seen = 0;
+        g_window[ru::C2_OFFSET] = C2_RUNNING;
+        g_window[ru::C3_OFFSET] = ru::C3_ORIE;
+        g_disables = 0;
+        g_disabled_place = NO_PLACE;
+        g_enabled_place = NO_PLACE;
+        g_clock_place = NO_PLACE;
+        g_strays = 0;
+        g_accesses = 0;
+        g_c2_at_disable = 0xFFu;
+        g_c3_at_disable = 0xFFu;
+        g_enables = 0;
+        g_disable_rc = 0;
+        g_clock_hz = 60000000u;
+        kickos::test::g_window = {PLACE, window(), sizeof(g_window), KOS_WINDOW_DEVICE, nullptr};
+    }
+
     class UartK64Close : public ::testing::Test
     {
       protected:
         void SetUp() override
         {
-            memset(g_window, 0, sizeof(g_window));
-            g_s1_seen = 0;
-            g_window[C2] = C2_RUNNING;
-            g_window[C3] = C3_ORIE;
-            g_disables = 0;
-            g_disabled_place = NO_PLACE;
-            g_enabled_place = NO_PLACE;
-            g_clock_place = NO_PLACE;
-            g_strays = 0;
-            g_accesses = 0;
-            g_c2_at_disable = 0xFFu;
-            g_c3_at_disable = 0xFFu;
-            g_enables = 0;
-            g_disable_rc = 0;
-            g_clock_hz = 60000000u;
-            kickos::test::g_window = {PLACE, window(), sizeof(g_window), KOS_WINDOW_DEVICE, nullptr};
+            part_reset();
             memset(&uart_, 0, sizeof(uart_));
             uart_.regs = window();
             uart_.window = PLACE;
         }
 
         struct kos_uart uart_;
+    };
+
+    struct K64Bench
+    {
+        static constexpr uint32_t BAUD = 115200u;
+
+        void power_on()
+        {
+            part_reset();
+            g_window[ru::S1_OFFSET] = S1_TX_IDLE;
+        }
+
+        int32_t open(struct kos_uart* u, struct kos_uart_config const* cfg)
+        {
+            return kos_uart_open_window(u, PLACE, nullptr, cfg);
+        }
+
+        // No divisor to adopt: refused with the slot open and the channel enabled.
+        void refuse(struct kos_uart_config* cfg) { cfg->baud = 0u; }
+
+        uint32_t writes() { return g_accesses + g_disables; }
     };
 }
 
@@ -113,13 +132,13 @@ namespace kickos::testfix::mmio8
             return 0u;
         }
         uint8_t const v = *reinterpret_cast<volatile uint8_t*>(addr);
-        if (addr == window() + S1)
+        if (addr == window() + ru::S1_OFFSET)
         {
-            g_s1_seen = static_cast<uint8_t>(v & S1_RX_FLAGS);
+            g_s1_seen = static_cast<uint8_t>(v & (ru::S1_RDRF | ru::S1_RX_ERRORS));
         }
-        if (addr == window() + D)
+        if (addr == window() + ru::D_OFFSET)
         {
-            g_window[S1] = static_cast<uint8_t>(g_window[S1] & ~g_s1_seen);
+            g_window[ru::S1_OFFSET] = static_cast<uint8_t>(g_window[ru::S1_OFFSET] & ~g_s1_seen);
             g_s1_seen = 0;
         }
         return v;
@@ -150,8 +169,8 @@ extern "C"
     {
         g_disables++;
         g_disabled_place = place;
-        g_c2_at_disable = g_window[C2];
-        g_c3_at_disable = g_window[C3];
+        g_c2_at_disable = g_window[ru::C2_OFFSET];
+        g_c3_at_disable = g_window[ru::C3_OFFSET];
         return g_disable_rc;
     }
 
@@ -168,7 +187,8 @@ TEST_F(UartK64Close, the_channel_stops_before_the_slot_shuts)
     EXPECT_EQ(g_disables, 1u);
     EXPECT_EQ(g_disabled_place, PLACE) << "the disable names the place, never an address";
     EXPECT_EQ(g_c2_at_disable, 0u) << "transmit and receive were off when the slot shut";
-    EXPECT_EQ(g_c3_at_disable & C3_ORIE, 0u) << "the overrun interrupt was off when the slot shut";
+    EXPECT_EQ(g_c3_at_disable & ru::C3_ORIE, 0u)
+        << "the overrun interrupt was off when the slot shut";
     EXPECT_EQ(uart_.regs, 0u) << "the closed channel keeps no regs";
 }
 
@@ -181,15 +201,6 @@ TEST_F(UartK64Close, a_close_the_platform_denies_keeps_regs_for_a_retry)
     EXPECT_EQ(kos_uart_close(&uart_), 0);
     EXPECT_EQ(g_disables, 2u);
     EXPECT_EQ(uart_.regs, 0u);
-}
-
-TEST_F(UartK64Close, a_second_close_touches_nothing)
-{
-    ASSERT_EQ(kos_uart_close(&uart_), 0);
-    g_window[C2] = C2_RUNNING;
-    EXPECT_EQ(kos_uart_close(&uart_), 0);
-    EXPECT_EQ(g_disables, 1u) << "no second disable";
-    EXPECT_EQ(g_window[C2], C2_RUNNING) << "and no store into a slot that now faults";
 }
 
 namespace
@@ -218,7 +229,6 @@ namespace
         void expect_slot_shut()
         {
             EXPECT_EQ(g_disables, g_enables) << "a refused open left the slot open";
-            EXPECT_EQ(uart_.regs, 0u) << "a refused open keeps no regs";
         }
 
         static uint32_t clk_over_16_plus_one()
@@ -232,15 +242,15 @@ namespace
 
 TEST_F(UartK64Open, a_channel_that_never_drains_is_refused_with_its_slot_shut)
 {
-    g_window[S1] = 0u;
+    g_window[ru::S1_OFFSET] = 0u;
     EXPECT_EQ(open(115200u), -KOS_EBUSY);
     expect_slot_shut();
-    EXPECT_EQ(g_window[C2], C2_RUNNING) << "the channel is left as it was found";
+    EXPECT_EQ(g_window[ru::C2_OFFSET], C2_RUNNING) << "the channel is left as it was found";
 }
 
 TEST_F(UartK64Open, an_unknown_clock_is_refused_with_its_slot_shut)
 {
-    g_window[S1] = S1_IDLE;
+    g_window[ru::S1_OFFSET] = S1_TX_IDLE;
     g_clock_hz = 0u;
     EXPECT_EQ(open(115200u), -KOS_ENOTSUP);
     expect_slot_shut();
@@ -248,14 +258,14 @@ TEST_F(UartK64Open, an_unknown_clock_is_refused_with_its_slot_shut)
 
 TEST_F(UartK64Open, a_rate_the_divisor_cannot_reach_is_refused_with_its_slot_shut)
 {
-    g_window[S1] = S1_IDLE;
+    g_window[ru::S1_OFFSET] = S1_TX_IDLE;
     EXPECT_EQ(open(1u), -KOS_ENOTSUP) << "60 MHz / (16 x 1) is past SBR's 13 bits";
     expect_slot_shut();
 }
 
 TEST_F(UartK64Open, a_rate_whose_divisor_wraps_to_zero_is_refused_with_its_slot_shut)
 {
-    g_window[S1] = S1_IDLE;
+    g_window[ru::S1_OFFSET] = S1_TX_IDLE;
     EXPECT_EQ(open(0x10000000u), -KOS_ENOTSUP) << "16 x 2^28 is 0 in 32 bits";
     expect_slot_shut();
     EXPECT_EQ(open(clk_over_16_plus_one()), -KOS_ENOTSUP) << "past clk / 16 SBR is 0";
@@ -264,40 +274,20 @@ TEST_F(UartK64Open, a_rate_whose_divisor_wraps_to_zero_is_refused_with_its_slot_
 
 TEST_F(UartK64Open, an_accepted_open_keeps_its_slot_open)
 {
-    g_window[S1] = S1_IDLE;
+    g_window[ru::S1_OFFSET] = S1_TX_IDLE;
     EXPECT_GT(open(115200u), 0);
     EXPECT_EQ(g_enables, 1u);
     EXPECT_EQ(g_disables, 0u);
     EXPECT_EQ(uart_.regs, window());
-    EXPECT_NE(g_window[C3] & C3_ORIE, 0u)
+    EXPECT_NE(g_window[ru::C3_OFFSET] & ru::C3_ORIE, 0u)
         << "an overrun left with RDRF clear raises nothing but the error vector";
-}
-
-TEST_F(UartK64Open, an_open_the_cfg_check_refuses_leaves_regs_0_and_the_slot_untouched)
-{
-    struct kos_uart_config cfg = {};
-    cfg.stats = &stats_;
-    cfg.rsv = 1u;
-    ASSERT_NE(uart_.regs, 0u);
-    EXPECT_EQ(kos_uart_open_window(&uart_, PLACE, nullptr, &cfg), -KOS_EINVAL);
-    EXPECT_EQ(uart_.regs, 0u);
-    EXPECT_EQ(g_enables, 0u);
-}
-
-TEST_F(UartK64Open, a_refused_open_whose_close_the_platform_denies_still_leaves_regs_0)
-{
-    g_window[S1] = S1_IDLE;
-    g_disable_rc = -KOS_EPERM;
-    EXPECT_EQ(open(0u), -KOS_ENOTSUP) << "the window holds no divisor";
-    EXPECT_EQ(uart_.regs, 0u);
 }
 
 TEST_F(UartK64Open, the_peripheral_calls_take_the_place_and_an_empty_one_is_ebadf)
 {
-    g_window[S1] = S1_IDLE;
-    g_window[C2] = 0u;
+    g_window[ru::S1_OFFSET] = S1_TX_IDLE;
+    g_window[ru::C2_OFFSET] = 0u;
     EXPECT_EQ(open_at(EMPTY_PLACE, 115200u), -KOS_EBADF);
-    EXPECT_EQ(uart_.regs, 0u);
     EXPECT_EQ(g_enables, 0u) << "no block is enabled for a place that holds none";
     EXPECT_EQ(g_clock_place, NO_PLACE);
     EXPECT_EQ(g_accesses, 0u) << "a register access with no window to reach it through";
@@ -306,7 +296,7 @@ TEST_F(UartK64Open, the_peripheral_calls_take_the_place_and_an_empty_one_is_ebad
     EXPECT_EQ(uart_.regs, window());
     EXPECT_EQ(uart_.window, PLACE);
     EXPECT_EQ(g_strays, 0u) << "a register access outside the window the place holds";
-    EXPECT_EQ(g_window[C2], C2_RUNNING) << "the channel went live through that address";
+    EXPECT_EQ(g_window[ru::C2_OFFSET], C2_RUNNING) << "the channel went live through that address";
     EXPECT_EQ(g_enabled_place, PLACE);
     EXPECT_EQ(g_clock_place, PLACE);
 
@@ -334,34 +324,40 @@ namespace
 
 TEST_F(UartK64Read, an_overrun_with_the_buffer_empty_is_cleared_and_counted)
 {
-    g_window[S1] = S1_OR;
+    g_window[ru::S1_OFFSET] = ru::S1_OR;
     unsigned char b = 0u;
     EXPECT_EQ(kos_uart_read(&uart_, &b, 1u), 0u);
     EXPECT_EQ(kos_counter_load(&stats_.rx_dropped), 1u);
-    EXPECT_EQ(g_window[CFIFO], CFIFO_RXFLUSH) << "the empty D read misaligns the FIFO pointers";
-    EXPECT_EQ(g_window[S1] & S1_OR, 0u) << "OR left set stops reception for good";
+    EXPECT_EQ(g_window[ru::CFIFO_OFFSET], ru::CFIFO_RXFLUSH)
+        << "the empty D read misaligns the FIFO pointers";
+    EXPECT_EQ(g_window[ru::S1_OFFSET] & ru::S1_OR, 0u) << "OR left set stops reception for good";
 }
 
 TEST_F(UartK64Read, an_overrun_keeps_the_byte_already_received)
 {
-    g_window[S1] = static_cast<uint8_t>(S1_OR | S1_RDRF);
-    g_window[D] = 'k';
+    g_window[ru::S1_OFFSET] = static_cast<uint8_t>(ru::S1_OR | ru::S1_RDRF);
+    g_window[ru::D_OFFSET] = 'k';
     unsigned char b = 0u;
     EXPECT_EQ(kos_uart_read(&uart_, &b, 1u), 1u) << "OR loses the overflowing word, not D";
     EXPECT_EQ(b, 'k');
     EXPECT_EQ(kos_counter_load(&stats_.rx_dropped), 1u);
     EXPECT_EQ(kos_counter_load(&stats_.rx_bytes), 1u);
-    EXPECT_EQ(g_window[CFIFO], 0u) << "a read of a full D misaligns nothing";
-    EXPECT_EQ(g_window[S1] & (S1_OR | S1_RDRF), 0u);
+    EXPECT_EQ(g_window[ru::CFIFO_OFFSET], 0u) << "a read of a full D misaligns nothing";
+    EXPECT_EQ(g_window[ru::S1_OFFSET] & (ru::S1_OR | ru::S1_RDRF), 0u);
 }
 
 TEST_F(UartK64Read, a_framing_error_drops_its_byte)
 {
-    g_window[S1] = static_cast<uint8_t>(S1_FE | S1_RDRF);
-    g_window[D] = 'k';
+    g_window[ru::S1_OFFSET] = static_cast<uint8_t>(ru::S1_FE | ru::S1_RDRF);
+    g_window[ru::D_OFFSET] = 'k';
     unsigned char b = 0u;
     EXPECT_EQ(kos_uart_read(&uart_, &b, 1u), 0u);
     EXPECT_EQ(kos_counter_load(&stats_.rx_framing), 1u);
     EXPECT_EQ(kos_counter_load(&stats_.rx_bytes), 0u);
-    EXPECT_EQ(g_window[S1] & S1_FE, 0u) << "FE left set inhibits reception";
+    EXPECT_EQ(g_window[ru::S1_OFFSET] & ru::S1_FE, 0u) << "FE left set inhibits reception";
+}
+
+namespace kickos::test::uart
+{
+    INSTANTIATE_TYPED_TEST_SUITE_P(K64, UartContract, K64Bench);
 }

@@ -1007,15 +1007,11 @@ Deliberately left for its own milestone.
       - A character tagged FE, PE or BE dropped and counted, and an overrun counted in
         `rx_dropped` at its latch (RIS.OE), which stays armed so that an overrun no character
         follows still wakes the driver.
-      - A reopen over a stale receive FIFO, and a transmitter found unable to empty its FIFO
-        (stopped over queued bytes, CTSEN with CTS high, BRK, no divisor) restarted alone and
-        waited out. WHAT AN LCR_H WRITE WITH FEN CLEAR DOES TO A QUEUED BYTE IS NOT SETTLED BY
-        THE MANUALS: DDI 0183G 3.3.8 calls it a flush, its 2.4.3 and the RP2040 datasheet's
-        4.2.3.2.5 keep the FIFOs in place behind 1-byte flags. The engine counts on neither;
-        the kernel's `arch_console_reclaim` on the RP parts states both. One capture of a byte
-        queued under a stopped transmitter and then that write settles it.
-      - Whether a break stops the transmit FIFO from emptying (3.3.7 guarantees nothing of the
-        FIFO after BRK): the engine clears BRK before it waits.
+      - A reopen over a stale receive FIFO. WHAT AN LCR_H WRITE WITH FEN CLEAR DOES TO A QUEUED
+        BYTE IS NOT SETTLED BY THE MANUALS: DDI 0183G 3.3.8 calls it a flush, its 2.4.3 and the
+        RP2040 datasheet's 4.2.3.2.5 keep the FIFOs in place behind 1-byte flags. The engine
+        counts on neither; the kernel's `arch_console_reclaim` on the RP parts states both. One
+        capture of a byte queued under a stopped transmitter and then that write settles it.
       - The RP's UART that is not the console: its reset released through `kos_periph_enable`
         by the open, and `kos_periph_clock_hz` answering clk_peri for it. No composition of the
         tree opens it.
@@ -1027,6 +1023,17 @@ Deliberately left for its own milestone.
       clk_peri then runs off the ring oscillator, `uart_frame_set` still programs the crystal's
       divisors, and `kos_periph_clock_hz` answers 0 for both UARTs, so `pl011uart` refuses its
       open (`-KOS_ENOSYS`) and the image keeps a kernel console that is garbled.
+- [ ] **THE GIC ROUTING WRITE HAS NO HOST TEST.** `arch_irq_route` writes a shared line's
+      GICD_ITARGETSR byte (`arch_arm64_gicv2.cc`) or its GICD_IROUTER word
+      (`arch_arm64_gicv3.cc`), and `arch_irq_unmask` the same registers for a line no claim
+      routed. Both files reach the distributor through pointers of their own at the kernel's
+      device mapping, beside `dsb` and system-register code, so no host build takes them: a
+      test like `tests/unit/rv64plic` needs the register writes moved to a header over the
+      MMIO seam first. No test goes red on a routing value that names another core.
+- [ ] **THAT THE RV64 KERNEL NAMES THE RUNNING HART'S PLIC CONTEXT HAS NO HOST TEST.**
+      `tests/unit/rv64plic` holds `plic.h` to the context it is handed. The choice of that
+      context is `plic_context` in `chip_virt_rv64.cc`, 2N + 1 off `arch_cpu_id`, in a file no
+      host build takes: a mask or unmask made from another core than the line's is unseen.
 - [ ] **THE UART CLASS NAMES NO STICK PARITY.** The PL011 frames a parity bit held at 1 or at 0
       (LCR_H.SPS, DDI 0183G Table 3-11) and `enum kos_uart_parity` has even, odd and none, so no
       open can ask the engine for it.

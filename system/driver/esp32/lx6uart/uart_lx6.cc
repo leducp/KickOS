@@ -86,22 +86,22 @@ int32_t kos_uart_open_window(struct kos_uart* u, uint32_t window, char const*,
         return -KOS_ENOTSUP;
     }
 
-    u->regs = regs;
-    u->window = static_cast<uint16_t>(window);
-    u->stats = cfg->stats;
+    struct kos_uart found = {regs, static_cast<uint16_t>(window), cfg->stats};
 
-    r32(u->regs + ru::OFF_INT_ENA) = 0;
-    r32(u->regs + ru::OFF_INT_CLR) = 0xFFFFFFFFu;
-    r32(u->regs + ru::OFF_CONF1) =
+    r32(regs + ru::OFF_INT_ENA) = 0;
+    r32(regs + ru::OFF_INT_CLR) = 0xFFFFFFFFu;
+    r32(regs + ru::OFF_CONF1) =
         ((ru::TXFIFO_EMPTY_THRHD & ru::TXFIFO_EMPTY_THRHD_MASK) << ru::TXFIFO_EMPTY_THRHD_S)
         | ((ru::RXFIFO_FULL_THRHD & ru::RXFIFO_FULL_THRHD_MASK) << ru::RXFIFO_FULL_THRHD_S);
-    r32(u->regs + ru::OFF_INT_ENA) = kickos::espuart::RX_INT_MASK;
+    r32(regs + ru::OFF_INT_ENA) = kickos::espuart::RX_INT_MASK;
 
-    int32_t const rate = achieved_baud(u);
+    int32_t const rate = achieved_baud(&found);
     if (rate < 0)
     {
-        (void)kos_uart_close(u); // a refused open must not leave a source armed
+        (void)kos_uart_close(&found); // a refused open must not leave a source armed
+        return rate;
     }
+    *u = found;
     return rate;
 }
 

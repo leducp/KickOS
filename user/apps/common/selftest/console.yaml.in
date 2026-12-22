@@ -1,20 +1,17 @@
 # SPDX-License-Identifier: CECILL-C
 # Copyright (c) 2026 Philippe Leduc
 #
-# The suite with the packaged rpusb serving stdout over the board's own USB device.
+# The suite with the packaged @_console@ serving stdout: consoles.cmake states each board's.
 
 version: 1
 stdout: /svc/console
 ends: main
 heap: 0
-
+@_console_top@
 tasks:
   - name: console
-    driver: rpusb
-    devices: [/raw/usbctrl]
-    lines: { irq: /raw/usbctrl/irq }
-    core: 0
-    serves: /svc/console
+    driver: @_console@
+@_console_task@    serves: /svc/console
     priority: 30
 
   - name: main

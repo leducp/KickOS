@@ -15,6 +15,8 @@
 
 #include "window_fake.h"
 
+#include <uart_contract.h>
+
 #include <gtest/gtest.h>
 
 #include <stdint.h>
@@ -29,7 +31,6 @@ namespace
     // The place of the spawn list that holds the window.
     constexpr uint32_t PLACE = 2u;
     constexpr uint32_t PCLK1_HZ = 16000000u;
-    constexpr uintptr_t POISON = 0xDEAD0000u;
 
     struct Part
     {
@@ -179,53 +180,46 @@ namespace
         unsigned char dst_[4] = {};
     };
 
-    TEST_F(UartStm32f4, an_open_the_cfg_check_refuses_leaves_regs_0)
+    struct Stm32f4Bench
     {
-        uart_.regs = POISON;
-        cfg_.rsv = 1u;
-        EXPECT_EQ(open(115200u), -KOS_EINVAL);
-        EXPECT_EQ(uart_.regs, 0u);
-        EXPECT_EQ(g_part.writes, 0u);
-    }
+        static constexpr uint32_t BAUD = 115200u;
 
-    TEST_F(UartStm32f4, an_open_over_a_busy_transmitter_leaves_regs_0)
+        void power_on()
+        {
+            kickos::test::g_window = {PLACE, BASE, 0x100u, KOS_WINDOW_DEVICE, nullptr};
+            g_part = Part{};
+        }
+
+        int32_t open(struct kos_uart* u, struct kos_uart_config const* cfg)
+        {
+            return kos_uart_open_window(u, PLACE, nullptr, cfg);
+        }
+
+        // No divisor to adopt: refused with the channel already enabled.
+        void refuse(struct kos_uart_config* cfg) { cfg->baud = 0u; }
+
+        uint32_t writes() { return g_part.writes; }
+    };
+
+    TEST_F(UartStm32f4, an_open_over_a_busy_transmitter_is_refused_with_nothing_written)
     {
         g_part.sr &= ~ru::SR_TC;
         EXPECT_EQ(open(115200u), -KOS_EBUSY);
-        EXPECT_EQ(uart_.regs, 0u);
         EXPECT_EQ(g_part.writes, 0u);
     }
 
-    TEST_F(UartStm32f4, an_open_with_no_clock_to_divide_leaves_regs_0)
-    {
-        g_part.clock_hz = 0u;
-        EXPECT_EQ(open(115200u), -KOS_ENOTSUP);
-        EXPECT_EQ(uart_.regs, 0u);
-    }
-
-    TEST_F(UartStm32f4, an_open_at_a_rate_past_the_divider_leaves_regs_0)
+    TEST_F(UartStm32f4, an_open_with_no_clock_or_at_a_rate_past_the_divider_is_refused)
     {
         EXPECT_EQ(open(100u), -KOS_ENOTSUP) << "BRR is 16 bits";
-        EXPECT_EQ(uart_.regs, 0u);
+        g_part.clock_hz = 0u;
+        EXPECT_EQ(open(115200u), -KOS_ENOTSUP);
     }
 
-    TEST_F(UartStm32f4, an_open_that_finds_no_divisor_closes_the_channel_and_leaves_regs_0)
+    TEST_F(UartStm32f4, an_open_that_finds_no_divisor_closes_the_channel)
     {
         g_part.brr = 0u;
         EXPECT_EQ(open(0u), -KOS_ENOTSUP);
-        EXPECT_EQ(uart_.regs, 0u);
         EXPECT_EQ(g_part.cr1, 0u) << "a refused open left the channel enabled";
-    }
-
-    TEST_F(UartStm32f4, a_close_zeroes_regs_and_a_second_one_touches_nothing)
-    {
-        ASSERT_GT(open(115200u), 0);
-        EXPECT_EQ(kos_uart_close(&uart_), 0);
-        EXPECT_EQ(g_part.cr1, 0u);
-        EXPECT_EQ(uart_.regs, 0u);
-        uint32_t const writes = g_part.writes;
-        EXPECT_EQ(kos_uart_close(&uart_), 0);
-        EXPECT_EQ(g_part.writes, writes) << "a store through regs 0";
     }
 
     TEST_F(UartStm32f4, a_write_counts_and_drops_the_byte_whose_parity_error_its_status_read_meets)
@@ -302,7 +296,11 @@ namespace
         uint32_t const writes = g_part.writes;
         cfg_.stats = &stats_;
         EXPECT_EQ(kos_uart_open_window(&uart_, PLACE + 1u, nullptr, &cfg_), -KOS_EBADF);
-        EXPECT_EQ(uart_.regs, 0u);
         EXPECT_EQ(g_part.writes, writes);
     }
+}
+
+namespace kickos::test::uart
+{
+    INSTANTIATE_TYPED_TEST_SUITE_P(Stm32f4, UartContract, Stm32f4Bench);
 }

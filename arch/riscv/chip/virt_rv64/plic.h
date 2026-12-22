@@ -110,24 +110,6 @@ namespace kickos::virt_rv64::plic
         }
     }
 
-    // The claimed line, or 0, ITS COMPLETION LEFT TO THE CALLER: written here, a level source
-    // its driver has not yet quieted is forwarded again and interrupts once more for nothing.
-    inline uint32_t take(uintptr_t base, uint32_t context, uint32_t lines)
-    {
-        uint32_t const source = r32(base + CONTEXT + CONTEXT_STRIDE * context + CLAIM);
-        if (source == 0)
-        {
-            return 0;
-        }
-        if (source >= lines)
-        {
-            complete(base, context, source);
-            gate(base, context, source, false); // no line masks it
-            return 0;
-        }
-        return source;
-    }
-
     inline bool is_line(uint32_t lines, int line)
     {
         return line > 0 and static_cast<uint32_t>(line) < lines;
@@ -137,25 +119,14 @@ namespace kickos::virt_rv64::plic
     // bit is set by the hart that claims the line and taken by the one that rearms it.
     inline void owed_set(uint32_t* owed, uint32_t line)
     {
-        uint32_t const bit = 1u << line;
-#if defined(__riscv)
-        __asm volatile("amoor.w zero, %0, (%1)" ::"r"(bit), "r"(owed) : "memory");
-#else
-        *owed = *owed | bit;
-#endif
+        (void)__atomic_fetch_or(owed, 1u << line, __ATOMIC_RELAXED);
     }
 
     // Whether the completion of `line` was owed, the debt taken.
     inline bool owed_take(uint32_t* owed, uint32_t line)
     {
         uint32_t const bit = 1u << line;
-        uint32_t old = 0;
-#if defined(__riscv)
-        __asm volatile("amoand.w %0, %1, (%2)" : "=&r"(old) : "r"(~bit), "r"(owed) : "memory");
-#else
-        old = *owed;
-        *owed = old & ~bit;
-#endif
+        uint32_t const old = __atomic_fetch_and(owed, ~bit, __ATOMIC_RELAXED);
         return (old & bit) != 0u;
     }
 
@@ -201,11 +172,13 @@ namespace kickos::virt_rv64::plic
         }
     }
 
-    // The line a supervisor external interrupt is for, or 0. Its completion is owed until its
-    // driver's rearm: line_clear_pending or line_unmask, whichever comes first.
-    inline int line_take(uintptr_t base, uint32_t context, uint32_t lines, uint32_t* owed)
+    // The line a supervisor external interrupt is for, or 0. ITS COMPLETION IS LEFT TO ITS
+    // DRIVER'S REARM, line_clear_pending or line_unmask, whichever comes first: written here, a
+    // level source its driver has not yet quieted is forwarded again and interrupts once more
+    // for nothing.
+    inline int line_take(uintptr_t base, uint32_t context, uint32_t* owed)
     {
-        uint32_t const line = take(base, context, lines);
+        uint32_t const line = r32(base + CONTEXT + CONTEXT_STRIDE * context + CLAIM);
         if (line != 0u)
         {
             owed_set(owed, line);

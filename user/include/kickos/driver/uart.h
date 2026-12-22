@@ -125,9 +125,7 @@ extern "C"
     // the frame into a live shifter corrupts that byte on the wire, and on several parts the
     // write is discarded instead, leaving a channel whose real rate nothing knows. The wait
     // precedes every channel-register write, so this refusal leaves the channel exactly as
-    // open found it and a caller may retry. The exception is a transmitter that can never
-    // go idle as found (stopped over queued bytes, held by flow control or a break): a backend
-    // may undo that state before it waits, and a refusal then leaves the channel changed.
+    // open found it and a caller may retry.
     //
     // Errors, one meaning each; every backend runs kos_uart_cfg_check first:
     //   -KOS_EINVAL   a cfg kos_uart_cfg_check rejects.
@@ -212,6 +210,33 @@ extern "C"
     // kos_uart_flush's test taken once: 0 where the transmit path has drained, -KOS_EBUSY with
     // bytes still in flight. NEVER waits.
     int32_t kos_uart_drained(struct kos_uart* u);
+
+    // One character of the longest frame the class opens (start, 8 data, parity, 2 stop), rounded
+    // up, on a generator that takes `bit_clocks` periods of a `hz` clock for each bit.
+    static inline kos_duration_t kos_uart_char_time(uint64_t bit_clocks, uint64_t hz)
+    {
+        return kos_ns((int64_t)((12u * bit_clocks * 1000000000ull + hz - 1u) / hz));
+    }
+
+    // kos_uart_flush for a backend whose part raises nothing when its shifter empties: test, then
+    // sleep one `step` and test again, `sleeps` times at most.
+    static inline int32_t kos_uart_flush_timed(struct kos_uart* u, kos_duration_t step,
+                                               uint32_t sleeps)
+    {
+        if (kos_uart_drained(u) == 0)
+        {
+            return 0;
+        }
+        for (uint32_t i = 0; i < sleeps; i++)
+        {
+            kos_sleep_for(step);
+            if (kos_uart_drained(u) == 0)
+            {
+                return 0;
+            }
+        }
+        return -KOS_EBUSY;
+    }
 
     // Quiesce the channel: transmit and receive off, every interrupt source this backend
     // armed disarmed. Returns 0, or a negative kos_errno. Idempotent: an object whose regs is 0

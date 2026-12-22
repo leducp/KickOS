@@ -36,7 +36,6 @@ namespace kickos::pl011
     constexpr uint32_t FR_TXFF = 1u << 5;
 
     // Table 3-10.
-    constexpr uint32_t LCR_H_BRK = 1u << 0;
     constexpr uint32_t LCR_H_PEN = 1u << 1;
     constexpr uint32_t LCR_H_EPS = 1u << 2;
     constexpr uint32_t LCR_H_STP2 = 1u << 3;

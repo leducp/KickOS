@@ -3,7 +3,7 @@
 # Copyright (c) 2026 Philippe Leduc
 #
 # CI gate for the POST-PUBLISH console posture: run the selftest image whose composition names
-# the packaged simcon as `stdout` (user/apps/common/selftest/consoles/sim/simcon.yaml; a userspace
+# the packaged simcon as `stdout` (user/apps/common/selftest/console.yaml.in; a userspace
 # console driver owns the "wire", see system/driver/sim/simcon/simcon.cc) and require the TAP
 # stream to arrive over the DRIVER, clean. Every other sim and QEMU selftest gate runs under
 # `stdout: kernel`, where cap index 0 is unseated and the endpoint route is never touched, so a

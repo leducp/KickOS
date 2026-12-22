@@ -449,9 +449,9 @@ holding `memory`, `system`, `pinmux`, `irq`, `console` and `tasks`, the authorit
 through the app authority macro, with `ends: main` and a `heap` of 0: no arm allocates from the libc
 heap, and the 64 KiB parts carve none. Its entry, `selftest_main`, keeps its own row of the table,
 whose priority, ceiling, authority and delegations the arms read. A second composition per
-console driver a board has, `consoles/<board>/<driver>.yaml` with `stdout` naming that driver,
-replaces the service lists the bench fleet ran it under (4.5), its images named
-`selftest_<driver>`; `k64uartirq`, `xmcuartirq`, `f4uartirq`, `lx6uart`,
+console driver a board has, `console.yaml.in` filled from `consoles.cmake` with `stdout`
+naming that driver, replaces the service lists the bench fleet ran it under (4.5), its
+images named `selftest_<driver>`; `k64uartirq`, `xmcuartirq`, `f4uartirq`, `lx6uart`,
 `c6uart`, `rxsci`, the USB device consoles `rpusb` and `rt1062usb`, and `simcon`.
 
 **On an AMP node** the composition names the node's crossings. On an own-image node it is

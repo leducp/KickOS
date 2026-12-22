@@ -15,6 +15,8 @@
 
 #include "window_fake.h"
 
+#include <uart_contract.h>
+
 #include <gtest/gtest.h>
 
 #include <stdint.h>
@@ -29,7 +31,6 @@ namespace
     // The place of the spawn list that holds the window.
     constexpr uint32_t PLACE = 2u;
     constexpr uint32_t PCLKB_HZ = 60000000u;
-    constexpr uintptr_t POISON = 0xDEAD0000u;
     constexpr uint8_t SSR_IDLE = rs::SSR_TDRE | rs::SSR_TEND;
 
     struct Part
@@ -176,53 +177,50 @@ namespace
         unsigned char dst_[4] = {};
     };
 
-    TEST_F(UartSci, an_open_the_cfg_check_refuses_leaves_regs_0)
+    struct SciBench
     {
-        uart_.regs = POISON;
-        cfg_.rsv = 1u;
-        EXPECT_EQ(open(115200u), -KOS_EINVAL);
-        EXPECT_EQ(uart_.regs, 0u);
-        EXPECT_EQ(g_part.writes, 0u);
-    }
+        static constexpr uint32_t BAUD = 115200u;
 
-    TEST_F(UartSci, an_open_over_a_busy_transmitter_leaves_regs_0)
+        void power_on()
+        {
+            g_part = Part{};
+            kickos::test::g_window = {PLACE, BASE, 0x100u, KOS_WINDOW_DEVICE, nullptr};
+        }
+
+        int32_t open(struct kos_uart* u, struct kos_uart_config const* cfg)
+        {
+            return kos_uart_open_window(u, PLACE, nullptr, cfg);
+        }
+
+        // A modulated divisor in place: refused with the channel already enabled.
+        void refuse(struct kos_uart_config* cfg)
+        {
+            g_part.semr = rs::SEMR_BRME;
+            cfg->baud = 0u;
+        }
+
+        uint32_t writes() { return g_part.writes; }
+    };
+
+    TEST_F(UartSci, an_open_over_a_busy_transmitter_is_refused_with_nothing_written)
     {
         g_part.ssr = static_cast<uint8_t>(g_part.ssr & ~rs::SSR_TEND);
         EXPECT_EQ(open(115200u), -KOS_EBUSY);
-        EXPECT_EQ(uart_.regs, 0u);
         EXPECT_EQ(g_part.writes, 0u);
     }
 
-    TEST_F(UartSci, an_open_with_no_clock_to_divide_leaves_regs_0)
-    {
-        g_part.clock_hz = 0u;
-        EXPECT_EQ(open(115200u), -KOS_ENOTSUP);
-        EXPECT_EQ(uart_.regs, 0u);
-    }
-
-    TEST_F(UartSci, an_open_at_a_rate_past_the_divider_leaves_regs_0)
+    TEST_F(UartSci, an_open_with_no_clock_or_at_a_rate_past_the_divider_is_refused)
     {
         EXPECT_EQ(open(1u), -KOS_ENOTSUP);
-        EXPECT_EQ(uart_.regs, 0u);
+        g_part.clock_hz = 0u;
+        EXPECT_EQ(open(115200u), -KOS_ENOTSUP);
     }
 
-    TEST_F(UartSci, an_open_that_cannot_read_its_rate_closes_the_channel_and_leaves_regs_0)
+    TEST_F(UartSci, an_open_that_cannot_read_its_rate_closes_the_channel)
     {
         g_part.semr = rs::SEMR_BRME;
         EXPECT_EQ(open(0u), -KOS_ENOTSUP) << "the modulation register is outside the window";
-        EXPECT_EQ(uart_.regs, 0u);
         EXPECT_EQ(g_part.scr, 0u) << "a refused open left the channel enabled";
-    }
-
-    TEST_F(UartSci, a_close_zeroes_regs_and_a_second_one_touches_nothing)
-    {
-        ASSERT_GT(open(115200u), 0);
-        EXPECT_EQ(kos_uart_close(&uart_), 0);
-        EXPECT_EQ(g_part.scr, 0u);
-        EXPECT_EQ(uart_.regs, 0u);
-        uint32_t const writes = g_part.writes;
-        EXPECT_EQ(kos_uart_close(&uart_), 0);
-        EXPECT_EQ(g_part.writes, writes) << "a store through regs 0";
     }
 
     TEST_F(UartSci, an_overrun_is_counted_and_the_byte_rdr_kept_is_delivered)
@@ -276,7 +274,11 @@ namespace
         uint32_t const writes = g_part.writes;
         cfg_.stats = &stats_;
         EXPECT_EQ(kos_uart_open_window(&uart_, PLACE + 1u, nullptr, &cfg_), -KOS_EBADF);
-        EXPECT_EQ(uart_.regs, 0u);
         EXPECT_EQ(g_part.writes, writes);
     }
+}
+
+namespace kickos::test::uart
+{
+    INSTANTIATE_TYPED_TEST_SUITE_P(Sci, UartContract, SciBench);
 }

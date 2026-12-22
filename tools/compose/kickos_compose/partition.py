@@ -471,6 +471,7 @@ def derive_gate(chip, manifest, grants, nodes, refuse):
                 continue
             owner = [row for row in rows if row.register == register]
             if owner and owner[0].node != k:
+                # A kernel console's row has no grant: an instance of a repeated device shares its register.
                 held = "its kernel's console"
                 if owner[0].grant is not None:
                     held = "`%s`" % owner[0].grant.path

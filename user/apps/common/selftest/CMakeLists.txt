@@ -128,16 +128,33 @@ endif()
 list(APPEND _selftest_bound "${_selftest_prev}-${_selftest_regions}")
 
 # The suite runs under the kernel's console and under each console driver of this build's
-# catalogue that consoles/<board>/ composes, each as its own run of images. An AMP node runs it
-# under the kernel's console, as this node of a partition whose other nodes run ampecho, or as
+# catalogue that consoles.cmake gives this board, each as its own run of images. An AMP node runs
+# it under the kernel's console, as this node of a partition whose other nodes run ampecho, or as
 # the shared image's one composition.
 set(_selftest_consoles "")
-set(_selftest_console_files "")
 get_property(_selftest_catalogue GLOBAL PROPERTY KICKOS_DRIVER_CATALOGUE)
-if(NOT KICKOS_AMP_NODE)
-  file(GLOB _selftest_console_files RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}/consoles/${KICKOS_BOARD}"
-       CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/consoles/${KICKOS_BOARD}/*.yaml")
-endif()
+include("${CMAKE_CURRENT_SOURCE_DIR}/consoles.cmake")
+foreach(_row IN LISTS _selftest_console_rows)
+  string(REPLACE "|" ";" _row "${_row}")
+  list(POP_FRONT _row _console)
+  get_filename_component(_driver "${_console}" NAME)
+  if(KICKOS_AMP_NODE OR NOT _console STREQUAL "${KICKOS_BOARD}/${_driver}"
+     OR NOT _driver IN_LIST _selftest_catalogue)
+    continue()
+  endif()
+  list(APPEND _selftest_consoles ${_driver})
+  set(_console "${_driver}")
+  set(_console_task "")
+  set(_console_top "")
+  foreach(_key IN LISTS _row)
+    if(_key MATCHES "^\\^(.*)$")
+      string(APPEND _console_top "${CMAKE_MATCH_1}\n")
+    else()
+      string(APPEND _console_task "    ${_key}\n")
+    endif()
+  endforeach()
+  configure_file(console.yaml.in "${CMAKE_CURRENT_BINARY_DIR}/consoles/${_driver}.yaml" @ONLY)
+endforeach()
 set(_selftest_amp_dir "systems/${KICKOS_BOARD}/${KICKOS_CONFIG_VARIANT}")
 set(_selftest_partition "")
 if(KICKOS_AMP_NODE AND KICKOS_AMP_OWN_IMAGE)
@@ -162,12 +179,6 @@ foreach(_row IN LISTS _selftest_cases)
   list(GET _row 0 _variant)
   if(_variant STREQUAL "${KICKOS_BOARD}/${KICKOS_CONFIG_VARIANT}")
     list(GET _row 1 _selftest_case)
-  endif()
-endforeach()
-foreach(_file IN LISTS _selftest_console_files)
-  string(REGEX REPLACE "\\.yaml$" "" _driver "${_file}")
-  if(_driver IN_LIST _selftest_catalogue)
-    list(APPEND _selftest_consoles ${_driver})
   endif()
 endforeach()
 # reply_abandoned_cap creates two endpoints of main's own beside each one main holds: every
@@ -414,6 +425,7 @@ string(REGEX MATCHALL "[a-z0-9_]+ workers=[0-9]+" _selftest_workers_rows "${_sel
 # <source>, a composition whose peers are its last tasks, cut to its first <count> peers in
 # <dir>, into <out>: main's THREADS budget <main_threads>, peer<i>'s the i-th of the list
 # <peer_threads>, stserve's 1. <served> is 1 where the instance of stserve is declared beside them.
+# An absolute <source> is one this file rendered into its binary directory.
 # A <source> other than <case> takes main's one-line `budgets` and `caps` from <case>.
 function(_selftest_part_composition source case count served main_threads peer_threads dir out)
   get_filename_component(_src "${source}" ABSOLUTE BASE_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
@@ -472,7 +484,11 @@ function(_selftest_part_composition source case count served main_threads peer_t
   string(REPLACE "${_stated}" "budgets: { threads: 1 }" _text "${_text}")
   string(REPLACE "budgets: { ram_blocks: 48," "budgets: { threads: ${main_threads}, ram_blocks: 48,"
                  _text "${_text}")
-  file(RELATIVE_PATH _rel "${CMAKE_CURRENT_SOURCE_DIR}" "${_src}")
+  set(_base "${CMAKE_CURRENT_SOURCE_DIR}")
+  if(IS_ABSOLUTE "${source}")
+    set(_base "${CMAKE_CURRENT_BINARY_DIR}")
+  endif()
+  file(RELATIVE_PATH _rel "${_base}" "${_src}")
   set(_dst "${dir}/${_rel}")
   file(CONFIGURE OUTPUT "${_dst}" CONTENT "${_text}" @ONLY)
   set(${out} "${_dst}" PARENT_SCOPE)
@@ -652,8 +668,8 @@ foreach(_img IN LISTS _selftest_images)
                                ${_img_main_threads} "${_img_peer_threads}" "${_img_dir}" _c)
     kickos_app_system(${_img} COMPOSITION "${_c}" SYSTEM selftest${_img_sys}_system)
   else()
-    _selftest_part_composition(consoles/${KICKOS_BOARD}/${_img_console}.yaml ${_selftest_case}
-                               ${_img_need} ${_img_served} ${_img_main_threads}
+    _selftest_part_composition("${CMAKE_CURRENT_BINARY_DIR}/consoles/${_img_console}.yaml"
+                               ${_selftest_case} ${_img_need} ${_img_served} ${_img_main_threads}
                                "${_img_peer_threads}" "${_img_dir}" _c)
     kickos_app_system(${_img} COMPOSITION "${_c}" SYSTEM selftest_${_img_console}${_img_sys}_system)
     target_compile_definitions(${_img_compile} PRIVATE KICKOS_SELFTEST_CONSOLE_DRIVER=1)

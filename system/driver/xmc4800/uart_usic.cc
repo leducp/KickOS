@@ -109,34 +109,31 @@ int32_t kos_uart_open_window(struct kos_uart* u, uint32_t window, char const*,
         return -KOS_EINVAL;
     }
 
-    u->regs = regs;
-    u->window = static_cast<uint16_t>(window);
-    u->stats = cfg->stats;
+    struct kos_uart found = {regs, static_cast<uint16_t>(window), cfg->stats};
 
     // The transmit-buffer event to the service request the line index names.
-    uint32_t inpr = r32(u->regs + ru::off::INPR);
+    uint32_t inpr = r32(regs + ru::off::INPR);
     inpr &= ~ru::INPR_TBINP_MASK;
     inpr |= (static_cast<uint32_t>(cfg->line_index) << ru::INPR_TBINP_SHIFT) & ru::INPR_TBINP_MASK;
-    r32(u->regs + ru::off::INPR) = inpr;
+    r32(regs + ru::off::INPR) = inpr;
 
     // CCR is Write = PV: an unprivileged store is discarded by the bus with NO fault, so the
     // read-back is the only evidence either way.
-    if (kos_periph_reg_write(u->window, ru::off::CCR, CCR_WORD) != 0)
+    if (kos_periph_reg_write(window, ru::off::CCR, CCR_WORD) != 0)
     {
-        u->regs = 0u;
         return -KOS_EPERM;
     }
-    if (r32(u->regs + ru::off::CCR) != CCR_WORD)
+    if (r32(regs + ru::off::CCR) != CCR_WORD)
     {
-        u->regs = 0u;
         return -KOS_EPERM;
     }
-    int32_t const rate = achieved_baud(u);
+    int32_t const rate = achieved_baud(&found);
     if (rate < 0)
     {
-        (void)kos_uart_close(u); // a refused open must not leave the channel enabled
-        u->regs = 0u;
+        (void)kos_uart_close(&found); // a refused open must not leave the channel enabled
+        return rate;
     }
+    *u = found;
     return rate;
 }
 

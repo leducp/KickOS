@@ -10,10 +10,6 @@
 //
 // The open muxes no pin.
 //
-// The open may write before its wait: over a transmitter that cannot empty its FIFO as found, it
-// stops the channel and restarts the transmitter alone, so a refusal there leaves the channel
-// changed.
-//
 // kos_uart_flush polls FR.BUSY, sleeping between reads: the part raises no interrupt when the
 // shifter empties (2.8). Its bound is FIFO_DEPTH + 1 characters at the divisor in place.
 
@@ -38,11 +34,6 @@ namespace
 
     // 16 up to r1p4, 32 from r1p5 (1.2).
     constexpr uint32_t FIFO_DEPTH = 32u;
-
-    // Start, 8 data, parity, 2 stop.
-    constexpr uint64_t CHAR_BITS_MAX = 12u;
-
-    constexpr uint64_t NS_PER_SEC = 1000000000ull;
 
     void txim_set(uintptr_t regs, bool on)
     {
@@ -119,7 +110,7 @@ namespace
         return static_cast<int32_t>(rate);
     }
 
-    // One character at the divisor in place, rounded up; 0 with no valid divisor.
+    // One character at the divisor in place; 0 with no valid divisor.
     kos_duration_t char_time(struct kos_uart const* u)
     {
         uint32_t const clk = pl011::clock_hz(u->window);
@@ -128,39 +119,7 @@ namespace
         {
             return kos_ns(0);
         }
-        uint64_t const clocks_x4 = CHAR_BITS_MAX * div64;
-        uint64_t const nanoseconds = (clocks_x4 * NS_PER_SEC + 4ull * clk - 1u) / (4ull * clk);
-        return kos_ns(static_cast<int64_t>(nanoseconds));
-    }
-
-    // The FIFO empties only if enabled, CTS not gating (Table 3-12), no break (Table 3-10) and a
-    // divisor set.
-    bool transmitter_drains(uintptr_t regs, uint32_t cr, uint32_t lcr_h)
-    {
-        constexpr uint32_t GATES = pl011::CR_UARTEN | pl011::CR_TXE | pl011::CR_CTSEN;
-        return (cr & GATES) == (pl011::CR_UARTEN | pl011::CR_TXE) and (lcr_h & pl011::LCR_H_BRK) == 0u
-               and div_valid(divisor_in_place(regs));
-    }
-
-    // Uses `div64` only where no divisor is set. The shifter's character completes after the
-    // disable (Table 3-12); the LCR_H write latches the divisor (3.3.7).
-    void transmitter_restart(struct kos_uart const* u, uint32_t lcr_h, uint64_t div64)
-    {
-        uintptr_t const regs = u->regs;
-        r32(regs + pl011::IMSC) = 0u;
-        r32(regs + pl011::CR) = 0u;
-        kos_duration_t const ending = char_time(u);
-        if (ending.ns != 0)
-        {
-            kos_sleep_for(ending);
-        }
-        else
-        {
-            r32(regs + pl011::IBRD) = static_cast<uint32_t>(div64 >> 6);
-            r32(regs + pl011::FBRD) = static_cast<uint32_t>(div64 & pl011::FBRD_MASK);
-        }
-        r32(regs + pl011::LCR_H) = lcr_h & 0xFFu & ~pl011::LCR_H_BRK;
-        r32(regs + pl011::CR) = pl011::CR_UARTEN | pl011::CR_TXE;
+        return kos_uart_char_time(div64, 4ull * clk);
     }
 
     uint32_t fill(uintptr_t regs, unsigned char const* src, uint32_t from, uint32_t n)
@@ -227,21 +186,10 @@ int32_t kos_uart_open_window(struct kos_uart* u, uint32_t window, char const*,
         return rate;
     }
 
-    // BUSY stays set over a queued byte even with the transmitter stopped (Table 3-4). Do not
-    // rely on an LCR_H write to flush the FIFO: 3.3.8 says it does, 2.4.3 says it does not.
     struct kos_uart found = {regs, static_cast<uint16_t>(window), nullptr};
-    if (kos_uart_drained(&found) != 0)
+    if (kos_uart_flush(&found) != 0)
     {
-        uint32_t const cr = r32(regs + pl011::CR);
-        uint32_t const lcr_h = r32(regs + pl011::LCR_H);
-        if (not transmitter_drains(regs, cr, lcr_h))
-        {
-            transmitter_restart(&found, lcr_h, div64);
-        }
-        if (kos_uart_flush(&found) != 0)
-        {
-            return -KOS_EBUSY;
-        }
+        return -KOS_EBUSY;
     }
 
     r32(regs + pl011::IMSC) = 0u;
@@ -358,6 +306,7 @@ int32_t kos_uart_drained(struct kos_uart* u)
     return -KOS_EBUSY;
 }
 
+// Each sleep is one character, so FIFO_DEPTH + 1 sleeps empty the FIFO and the shifter.
 int32_t kos_uart_flush(struct kos_uart* u)
 {
     if (kos_uart_drained(u) == 0)
@@ -370,16 +319,7 @@ int32_t kos_uart_flush(struct kos_uart* u)
     {
         return -KOS_EBUSY;
     }
-    // Each sleep is one character, so FIFO_DEPTH + 1 sleeps empty the FIFO and the shifter.
-    for (uint32_t i = 0; i <= FIFO_DEPTH; i++)
-    {
-        kos_sleep_for(step);
-        if (kos_uart_drained(u) == 0)
-        {
-            return 0;
-        }
-    }
-    return -KOS_EBUSY;
+    return kos_uart_flush_timed(u, step, FIFO_DEPTH + 1u);
 }
 
 // The shifter's character completes after the disable; the FIFO behind it stays (Table 3-12).

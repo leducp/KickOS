@@ -141,7 +141,7 @@ namespace selftest
     constexpr bool SELFTEST_OWNS_RESET = true;
 #endif
 
-    // main's `authority` in system*.yaml, consoles/*.yaml and systems/: `bootloader` only on the
+    // main's `authority` in system*.yaml, console.yaml.in and systems/: `bootloader` only on the
     // node owning the chip's reset, the partition refusing it elsewhere. Never KOS_AUTH_PSTATE:
     // a retune would retime every deadline the timing arms assert.
     constexpr uint32_t selftest_authority(void)

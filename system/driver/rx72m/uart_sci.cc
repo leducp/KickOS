@@ -168,9 +168,7 @@ int32_t kos_uart_open_window(struct kos_uart* u, uint32_t window, char const*,
         return -KOS_ENOTSUP;
     }
 
-    u->regs = regs;
-    u->window = static_cast<uint16_t>(window);
-    u->stats = cfg->stats;
+    struct kos_uart found = {regs, static_cast<uint16_t>(window), cfg->stats};
 
     // The channel's module stop is released by arch_init, and the module-stop block is
     // kernel-reserved.
@@ -180,7 +178,7 @@ int32_t kos_uart_open_window(struct kos_uart* u, uint32_t window, char const*,
     bool drained = false;
     for (uint32_t i = 0; i < KICKOS_POLL_SPIN_MAX; i++)
     {
-        if (tx_idle(u->regs))
+        if (tx_idle(regs))
         {
             drained = true;
             break;
@@ -189,55 +187,54 @@ int32_t kos_uart_open_window(struct kos_uart* u, uint32_t window, char const*,
     if (not drained)
     {
         // Nothing in the channel has been written yet, so this leaves it as it was found.
-        u->regs = 0u;
         return -KOS_EBUSY;
     }
-    r8(u->regs + rs::SCR_OFFSET) = 0u; // TE, RE, TIE, RIE off; CKE = 00 = on-chip BRG
+    r8(regs + rs::SCR_OFFSET) = 0u; // TE, RE, TIE, RIE off; CKE = 00 = on-chip BRG
 
     // Forced, not assumed: a restarted driver inherits what the last instance left, and
     // SMIF, SINV and SDIR each destroy every frame silently. CHR1 lands at 1, which is what
     // makes the 7- and 8-bit encodings above reachable from SMR.CHR alone.
-    r8(u->regs + rs::SCMR_OFFSET) = rs::SCMR_UART;
+    r8(regs + rs::SCMR_OFFSET) = rs::SCMR_UART;
 
     if (cfg->baud == 0u)
     {
         // SMR carries the frame AND CKS, so CKS is read back rather than rewritten from a
         // request that was not made.
-        uint8_t const cks = r8(u->regs + rs::SMR_OFFSET) & rs::SMR_CKS_MASK;
-        r8(u->regs + rs::SMR_OFFSET) = static_cast<uint8_t>(frame | cks);
+        uint8_t const cks = r8(regs + rs::SMR_OFFSET) & rs::SMR_CKS_MASK;
+        r8(regs + rs::SMR_OFFSET) = static_cast<uint8_t>(frame | cks);
     }
     else
     {
-        uint32_t const clk = kos_periph_clock_hz(u->window);
+        uint32_t const clk = kos_periph_clock_hz(window);
         if (clk == 0u)
         {
-            u->regs = 0u;
             return -KOS_ENOTSUP; // a divisor off a guessed clock garbles the wire
         }
         kickos::rx::reg::sci::BaudSetting bs;
         if (not rs::baud_select(clk, cfg->baud, &bs))
         {
-            u->regs = 0u;
             return -KOS_ENOTSUP; // outside 0 <= BRR <= 255 for every legal divider
         }
-        r8(u->regs + rs::SMR_OFFSET) = static_cast<uint8_t>(frame | bs.cks);
-        r8(u->regs + rs::SEMR_OFFSET) = bs.semr; // BRME 0, so MDDR stays out of the rate
-        r8(u->regs + rs::BRR_OFFSET) = bs.brr;
+        r8(regs + rs::SMR_OFFSET) = static_cast<uint8_t>(frame | bs.cks);
+        r8(regs + rs::SEMR_OFFSET) = bs.semr; // BRME 0, so MDDR stays out of the rate
+        r8(regs + rs::BRR_OFFSET) = bs.brr;
     }
 
     // RIE carries ERI as well as RXI (sec.42.2.10 p.2167). TIE arms in kos_uart_write, on a
     // pass the device refused a byte.
-    r8(u->regs + rs::SCR_OFFSET) =
+    r8(regs + rs::SCR_OFFSET) =
         static_cast<uint8_t>(rs::SCR_RIE | rs::SCR_TE | rs::SCR_RE);
 
     // Read BACK, not returned from the computation: BRR is an integer divisor and the wire
     // carries the rounded rate. A refusal must take the channel down, or it leaves a live
     // transmitter nobody owns.
-    int32_t const rate = achieved_baud(u);
+    int32_t const rate = achieved_baud(&found);
     if (rate < 0)
     {
-        (void)kos_uart_close(u);
+        (void)kos_uart_close(&found);
+        return rate;
     }
+    *u = found;
     return rate;
 }
 

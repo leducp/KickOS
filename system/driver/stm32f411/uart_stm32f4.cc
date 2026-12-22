@@ -191,16 +191,14 @@ int32_t kos_uart_open_window(struct kos_uart* u, uint32_t window, char const*,
         return -KOS_ENOTSUP;
     }
 
-    u->regs = regs;
-    u->window = static_cast<uint16_t>(window);
-    u->stats = cfg->stats;
+    struct kos_uart found = {regs, static_cast<uint16_t>(window), cfg->stats};
 
     // A divisor or frame change with a byte still in the shifter corrupts it on the wire,
     // and TC is what says the shifter is idle (RM0383 sec.19.3.2).
     bool drained = false;
     for (uint32_t i = 0; i < KICKOS_POLL_SPIN_MAX; i++)
     {
-        if (tx_idle(u->regs))
+        if (tx_idle(regs))
         {
             drained = true;
             break;
@@ -209,45 +207,44 @@ int32_t kos_uart_open_window(struct kos_uart* u, uint32_t window, char const*,
     if (not drained)
     {
         // Nothing in the channel has been written yet, so this leaves it as it was found.
-        u->regs = 0u;
         return -KOS_EBUSY;
     }
-    r32(u->regs + ru::CR1_OFFSET) = 0u; // UE=0: channel off, every source disarmed
+    r32(regs + ru::CR1_OFFSET) = 0u; // UE=0: channel off, every source disarmed
 
     // A restarted driver inherits whatever the previous instance left. Each of these breaks
     // the wire silently rather than failing, so they are written rather than assumed.
-    r32(u->regs + ru::CR3_OFFSET) = 0u;  // CTSE/IREN/HDSEL/SCEN/NACK/DMA all off
-    r32(u->regs + ru::GTPR_OFFSET) = 0u; // guard time + smartcard/IrDA prescaler
-    r32(u->regs + ru::CR2_OFFSET) = frame_cr2;
+    r32(regs + ru::CR3_OFFSET) = 0u;  // CTSE/IREN/HDSEL/SCEN/NACK/DMA all off
+    r32(regs + ru::GTPR_OFFSET) = 0u; // guard time + smartcard/IrDA prescaler
+    r32(regs + ru::CR2_OFFSET) = frame_cr2;
 
     if (cfg->baud != 0u)
     {
-        uint32_t const clk = kos_periph_clock_hz(u->window);
+        uint32_t const clk = kos_periph_clock_hz(window);
         if (clk == 0u)
         {
-            u->regs = 0u;
             return -KOS_ENOTSUP;
         }
         uint32_t const brr = (clk + cfg->baud / 2u) / cfg->baud; // round to nearest
         if (brr < ru::BRR_MIN or brr > ru::BRR_MASK)
         {
-            u->regs = 0u;
             return -KOS_ENOTSUP; // outside the 12-bit mantissa + 4-bit fraction reach
         }
-        r32(u->regs + ru::BRR_OFFSET) = brr;
+        r32(regs + ru::BRR_OFFSET) = brr;
     }
     // baud == 0 keeps the divisor the kernel console left.
 
     // RXNEIE arms ORE as well as RXNE (RM0383 sec.19.6.4), which is what makes an overrun a
     // wake this driver can clear rather than a silently dead receiver.
-    r32(u->regs + ru::CR1_OFFSET) =
+    r32(regs + ru::CR1_OFFSET) =
         frame_cr1 | ru::CR1_UE | ru::CR1_TE | ru::CR1_RE | ru::CR1_RXNEIE;
 
-    int32_t const rate = achieved_baud(u);
+    int32_t const rate = achieved_baud(&found);
     if (rate < 0)
     {
-        (void)kos_uart_close(u); // a refused open must not leave the channel enabled
+        (void)kos_uart_close(&found); // a refused open must not leave the channel enabled
+        return rate;
     }
+    *u = found;
     return rate;
 }
 
