@@ -22,6 +22,7 @@
 //
 // SCR.TEIE stays 0 and RIE covers ERI: both are group LEVEL sources no driver claims.
 
+#include <kickos/driver/board_lookup.h> // board_text_starts, board_text_equal
 #include <kickos/driver/uart.h>
 #include <kickos/driver/window.h>
 
@@ -37,6 +38,17 @@
 namespace
 {
     namespace rs = kickos::rx::reg::sci;
+
+    // SEMR.ABCSE is reserved on SCI12 (sec.42.2.15 Note 2 p.2195). A channel no board entry
+    // names is not known to have the bit.
+    bool has_abcse(char const* device)
+    {
+        if (device == nullptr or not kickos::driver::board_text_starts(device, "/raw/sci"))
+        {
+            return false;
+        }
+        return not kickos::driver::board_text_equal(device, "/raw/sci12");
+    }
 
     bool tx_idle(uintptr_t regs)
     {
@@ -148,7 +160,7 @@ namespace
 extern "C"
 {
 
-int32_t kos_uart_open_window(struct kos_uart* u, uint32_t window, char const*,
+int32_t kos_uart_open_window(struct kos_uart* u, uint32_t window, char const* device,
                              struct kos_uart_config const* cfg)
 {
     u->regs = 0u;
@@ -166,6 +178,18 @@ int32_t kos_uart_open_window(struct kos_uart* u, uint32_t window, char const*,
     if (not encode_frame(cfg, &frame))
     {
         return -KOS_ENOTSUP;
+    }
+
+    // Settled before the first write: a rate refused leaves the channel as found.
+    rs::BaudSetting bs = {};
+    if (cfg->baud != 0u)
+    {
+        uint32_t const clk = kos_periph_clock_hz(window);
+        uint32_t err = 0;
+        if (not rs::baud_nearest(clk, cfg->baud, has_abcse(device), &bs, &err))
+        {
+            return -KOS_ENOTSUP; // no clock to divide, or a rate past every divider's reach
+        }
     }
 
     struct kos_uart found = {regs, static_cast<uint16_t>(window), cfg->stats};
@@ -205,16 +229,6 @@ int32_t kos_uart_open_window(struct kos_uart* u, uint32_t window, char const*,
     }
     else
     {
-        uint32_t const clk = kos_periph_clock_hz(window);
-        if (clk == 0u)
-        {
-            return -KOS_ENOTSUP; // a divisor off a guessed clock garbles the wire
-        }
-        kickos::rx::reg::sci::BaudSetting bs;
-        if (not rs::baud_select(clk, cfg->baud, &bs))
-        {
-            return -KOS_ENOTSUP; // outside 0 <= BRR <= 255 for every legal divider
-        }
         r8(regs + rs::SMR_OFFSET) = static_cast<uint8_t>(frame | bs.cks);
         r8(regs + rs::SEMR_OFFSET) = bs.semr; // BRME 0, so MDDR stays out of the rate
         r8(regs + rs::BRR_OFFSET) = bs.brr;
@@ -235,6 +249,8 @@ int32_t kos_uart_open_window(struct kos_uart* u, uint32_t window, char const*,
         return rate;
     }
     *u = found;
+    kos_uart_stats_measure(u->stats, KOS_UART_STAT_RX_BYTES | KOS_UART_STAT_RX_DROPPED
+                                         | KOS_UART_STAT_RX_FRAMING | KOS_UART_STAT_RX_PARITY);
     return rate;
 }
 

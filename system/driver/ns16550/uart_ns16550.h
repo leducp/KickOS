@@ -6,8 +6,8 @@
 // REGDIR a regs/ns16550.h that defines, in kickos::ns16550, the part's byte registers and bits,
 // CLOCK_HZ and TX_FIFO_DEPTH.
 //
-// Register facts: Texas Instruments PC16550D data sheet, SNLS378C (June 1995, revised May 2015),
-// sections 8.4.1 (FIFO interrupt mode), 8.5.1 (baud generator) and 8.6 (registers).
+// Register facts: Texas Instruments PC16550D data sheet, SNLS378C, sections 8.4.1 (FIFO interrupt
+// mode), 8.5.1 (baud generator) and 8.6 (registers).
 //
 // kos_uart_flush POLLS LSR.TEMT, ASLEEP BETWEEN TWO READS: the part interrupts on its transmit
 // FIFO going empty and on nothing when the shifter does (Table 5), and the class holds no line

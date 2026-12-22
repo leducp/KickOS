@@ -42,6 +42,7 @@ namespace kickos::pl011
     constexpr uint32_t LCR_H_FEN = 1u << 4;
     constexpr uint32_t LCR_H_WLEN_S = 5u;
     constexpr uint32_t LCR_H_WLEN_8 = 3u << LCR_H_WLEN_S;
+    constexpr uint32_t LCR_H_SPS = 1u << 7; // with PEN: the parity bit is the inverse of EPS
 
     // Table 3-12.
     constexpr uint32_t CR_UARTEN = 1u << 0;

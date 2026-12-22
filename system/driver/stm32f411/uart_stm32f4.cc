@@ -101,9 +101,29 @@ namespace
         return true;
     }
 
-    // OVER8=0, so baud = fPCLK1 / BRR with BRR the whole 16-bit mantissa+fraction word
-    // (RM0383 sec.19.3.4 Equation 1, sec.19.6.3). The divisor truncates, so this reports the
-    // rate the channel is really running at rather than what was asked for.
+    // The clocks one bit takes, from BRR and CR1.OVER8 as they stand (RM0383 sec.19.3.4
+    // Equation 1); 0 where they name no rate.
+    uint32_t bit_clocks(uintptr_t regs)
+    {
+        uint32_t const brr = r32(regs + ru::BRR_OFFSET) & ru::BRR_MASK;
+        if ((r32(regs + ru::CR1_OFFSET) & ru::CR1_OVER8) != 0u)
+        {
+            uint32_t const clocks = ru::over8_clocks(brr);
+            if (clocks < ru::OVER8_CLOCKS_MIN)
+            {
+                return 0u;
+            }
+            return clocks;
+        }
+        if (brr < ru::BRR_MIN)
+        {
+            return 0u;
+        }
+        return brr;
+    }
+
+    // The divisor truncates, so this reports the rate the channel is really running at rather
+    // than what was asked for.
     int32_t achieved_baud(struct kos_uart const* u)
     {
         uint32_t const clk = kos_periph_clock_hz(u->window);
@@ -111,12 +131,12 @@ namespace
         {
             return -KOS_ENOTSUP;
         }
-        uint32_t const brr = r32(u->regs + ru::BRR_OFFSET) & ru::BRR_MASK;
-        if (brr < ru::BRR_MIN)
+        uint32_t const clocks = bit_clocks(u->regs);
+        if (clocks == 0u)
         {
             return -KOS_ENOTSUP; // USARTDIV below 1 is not a rate (RM0383 sec.19.3.4)
         }
-        uint32_t const rate = clk / brr;
+        uint32_t const rate = clk / clocks;
         if (rate == 0u)
         {
             return -KOS_ENOTSUP; // the class contract admits no rate of 0
@@ -147,17 +167,19 @@ namespace
         {
             kos_counter_increment(&u->stats->rx_parity, 1u);
         }
-        // NF flags noise on a byte that framed correctly, so it is not folded into rx_framing;
-        // it is still cleared with the others.
+        if ((sr & ru::SR_NF) != 0u)
+        {
+            kos_counter_increment(&u->stats->rx_noise, 1u);
+        }
         uint32_t const late = r32(u->regs + ru::DR_OFFSET);
         // AN OVERRUN LOSES THE ARRIVING BYTE, NOT THE PENDING ONE: "the RDR register content is
         // not lost" (RM0383 sec.19.3.3), so that read recovers a good byte.
         //
         // RXNE is what says whether there is a byte to recover: it reads 0 here when the last
         // valid byte was taken between the SR and the DR access, and the read is then a dummy
-        // (RM0383 sec.19.3.3). PE, FE and NF each mean the receiver could not trust what it
-        // decoded, so those still drop.
-        if ((sr & (ru::SR_PE | ru::SR_FE | ru::SR_NF)) != 0u or (sr & ru::SR_RXNE) == 0u)
+        // (RM0383 sec.19.3.3). PE and FE drop the byte; NF alone is noise on a byte that framed,
+        // which is delivered.
+        if ((sr & (ru::SR_PE | ru::SR_FE)) != 0u or (sr & ru::SR_RXNE) == 0u)
         {
             return false;
         }
@@ -191,6 +213,34 @@ int32_t kos_uart_open_window(struct kos_uart* u, uint32_t window, char const*,
         return -KOS_ENOTSUP;
     }
 
+    // Settled before the first write: a rate refused leaves the channel as found.
+    uint32_t brr = 0u;
+    // A divisor adopted keeps the oversampling it was written for.
+    uint32_t over8 = r32(regs + ru::CR1_OFFSET) & ru::CR1_OVER8;
+    if (cfg->baud != 0u)
+    {
+        uint32_t const clk = kos_periph_clock_hz(window);
+        if (clk == 0u)
+        {
+            return -KOS_ENOTSUP;
+        }
+        // The nearest count of clocks per bit. 16 samples per bit wherever the rate allows, for
+        // the receiver's tolerance; 8 only above fPCLK / 16, up to fPCLK / 8 (RM0383 sec.19.3.3,
+        // sec.19.3.4).
+        uint64_t const nearest = (static_cast<uint64_t>(clk) + cfg->baud / 2u) / cfg->baud;
+        if (nearest < ru::OVER8_CLOCKS_MIN or nearest > ru::BRR_MASK)
+        {
+            return -KOS_ENOTSUP;
+        }
+        brr = static_cast<uint32_t>(nearest);
+        over8 = 0u;
+        if (nearest < ru::BRR_MIN)
+        {
+            brr = ru::brr_over8(static_cast<uint32_t>(nearest));
+            over8 = ru::CR1_OVER8;
+        }
+    }
+
     struct kos_uart found = {regs, static_cast<uint16_t>(window), cfg->stats};
 
     // A divisor or frame change with a byte still in the shifter corrupts it on the wire,
@@ -219,16 +269,6 @@ int32_t kos_uart_open_window(struct kos_uart* u, uint32_t window, char const*,
 
     if (cfg->baud != 0u)
     {
-        uint32_t const clk = kos_periph_clock_hz(window);
-        if (clk == 0u)
-        {
-            return -KOS_ENOTSUP;
-        }
-        uint32_t const brr = (clk + cfg->baud / 2u) / cfg->baud; // round to nearest
-        if (brr < ru::BRR_MIN or brr > ru::BRR_MASK)
-        {
-            return -KOS_ENOTSUP; // outside the 12-bit mantissa + 4-bit fraction reach
-        }
         r32(regs + ru::BRR_OFFSET) = brr;
     }
     // baud == 0 keeps the divisor the kernel console left.
@@ -236,7 +276,7 @@ int32_t kos_uart_open_window(struct kos_uart* u, uint32_t window, char const*,
     // RXNEIE arms ORE as well as RXNE (RM0383 sec.19.6.4), which is what makes an overrun a
     // wake this driver can clear rather than a silently dead receiver.
     r32(regs + ru::CR1_OFFSET) =
-        frame_cr1 | ru::CR1_UE | ru::CR1_TE | ru::CR1_RE | ru::CR1_RXNEIE;
+        frame_cr1 | over8 | ru::CR1_UE | ru::CR1_TE | ru::CR1_RE | ru::CR1_RXNEIE;
 
     int32_t const rate = achieved_baud(&found);
     if (rate < 0)
@@ -245,6 +285,9 @@ int32_t kos_uart_open_window(struct kos_uart* u, uint32_t window, char const*,
         return rate;
     }
     *u = found;
+    kos_uart_stats_measure(u->stats, KOS_UART_STAT_RX_BYTES | KOS_UART_STAT_RX_DROPPED
+                                         | KOS_UART_STAT_RX_FRAMING | KOS_UART_STAT_RX_PARITY
+                                         | KOS_UART_STAT_RX_NOISE);
     return rate;
 }
 

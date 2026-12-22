@@ -89,15 +89,6 @@ int32_t kos_uart_open_window(struct kos_uart* u, uint32_t window, char const*,
     {
         return -KOS_EBADF;
     }
-    // FDR and BRG are Write = PV (RM Table 18-20, p.18-155) and the seam's allowlist carries
-    // a CCR entry only for the console channel, so the kernel's divisor stands. -KOS_ENOTSUP and not the
-    // -KOS_EPERM the two CCR read-backs below use: no store is attempted here, so a consumer
-    // must not read this as a grant that could have been widened.
-    int32_t const fixed_rate = kos_uart_cfg_check_fixed_rate(cfg);
-    if (fixed_rate != 0)
-    {
-        return fixed_rate;
-    }
     if (cfg->data_bits != FRAME_DATA_BITS or cfg->parity != KOS_UART_PARITY_NONE or
         cfg->stop_bits != FRAME_STOP_BITS)
     {
@@ -110,6 +101,29 @@ int32_t kos_uart_open_window(struct kos_uart* u, uint32_t window, char const*,
     }
 
     struct kos_uart found = {regs, static_cast<uint16_t>(window), cfg->stats};
+
+    // FDR and BRG are Write = PV (RM Table 18-20, p.18-155) and the seam's allowlist carries a
+    // CCR entry only, so the kernel's setting is the one this channel has. A request rounds to
+    // it where it is nearer to its rate than to the rates one STEP of the fractional divider
+    // either side (RM eq.18.2), which are that rate x (STEP +- 1) / STEP.
+    int32_t const running = achieved_baud(&found);
+    if (running < 0)
+    {
+        return running;
+    }
+    if (cfg->baud != 0u)
+    {
+        uint64_t const step = r32(regs + ru::off::FDR) & ru::FDR_STEP_MASK;
+        uint64_t off = static_cast<uint64_t>(cfg->baud) - static_cast<uint32_t>(running);
+        if (cfg->baud < static_cast<uint32_t>(running))
+        {
+            off = static_cast<uint32_t>(running) - static_cast<uint64_t>(cfg->baud);
+        }
+        if (off * 2u * step > static_cast<uint32_t>(running))
+        {
+            return -KOS_ENOTSUP;
+        }
+    }
 
     // The transmit-buffer event to the service request the line index names.
     uint32_t inpr = r32(regs + ru::off::INPR);
@@ -127,14 +141,8 @@ int32_t kos_uart_open_window(struct kos_uart* u, uint32_t window, char const*,
     {
         return -KOS_EPERM;
     }
-    int32_t const rate = achieved_baud(&found);
-    if (rate < 0)
-    {
-        (void)kos_uart_close(&found); // a refused open must not leave the channel enabled
-        return rate;
-    }
     *u = found;
-    return rate;
+    return running;
 }
 
 uint32_t kos_uart_read(struct kos_uart*, unsigned char*, uint32_t)

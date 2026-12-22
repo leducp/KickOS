@@ -81,7 +81,7 @@ namespace
         EXPECT_EQ(ct::iclk_hz(), hw.iclk_hz);
         EXPECT_EQ(ct::pclkb_hz(), hw.pclkb_hz);
         sci::BaudSetting bs = {};
-        EXPECT_TRUE(sci::baud_select(ct::pclkb_hz(), 115200u, &bs));
+        EXPECT_TRUE(sci::baud_select(ct::pclkb_hz(), 115200u, true, &bs));
     }
 
     TEST(ClockBringupRx72m, an_oscillator_that_never_stabilises_lands_on_the_hoco)
@@ -104,8 +104,10 @@ namespace
             EXPECT_EQ(ct::iclk_hz(), hw.iclk_hz) << c.what;
             EXPECT_EQ(ct::pclkb_hz(), hw.pclkb_hz) << c.what;
             sci::BaudSetting bs = {};
-            ASSERT_TRUE(sci::baud_select(ct::pclkb_hz(), 115200u, &bs)) << c.what;
-            EXPECT_EQ(bs.brr, 10u) << c.what;
+            // As the kernel asks for its console, SCI6, a channel with ABCSE.
+            ASSERT_TRUE(sci::baud_select(ct::pclkb_hz(), 115200u, true, &bs)) << c.what;
+            EXPECT_EQ(bs.semr, sci::SEMR_ABCSE) << c.what;
+            EXPECT_EQ(bs.brr, 28u) << c.what;
         }
     }
 
@@ -117,7 +119,7 @@ namespace
         EXPECT_EQ(hw.pclkb_hz, 240000u);
         EXPECT_EQ(ct::pclkb_hz(), hw.pclkb_hz);
         sci::BaudSetting bs = {};
-        EXPECT_FALSE(sci::baud_select(ct::pclkb_hz(), 115200u, &bs));
+        EXPECT_FALSE(sci::baud_select(ct::pclkb_hz(), 115200u, true, &bs));
     }
 
     void stop_bit_stays_set(uintptr_t address)

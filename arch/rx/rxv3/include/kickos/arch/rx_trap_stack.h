@@ -211,11 +211,12 @@
  * there on and an exception, which RX accepts on the ISP, lands on a stack this array does not
  * share.
  *
- * 200 MEASURED on rx72m and rx72m-flat, under an enforced 320, and what the reporter
+ * 244 MEASURED on rx72m and rx72m-flat, under an enforced 320, and what the reporter
  * descends is the UART RECLAIM's baud arithmetic, from its refusal arm:
  *   kickos_panic_report[8] -> refusal_report[28] -> kfault_terminate[20]
  *   -> kickos_terminal_outcome_apply[4] -> arch_reboot[12] -> kpanic_enter_unlocked[4]
- *   -> arch_console_reclaim[12] -> rx::reg::sci::baud_select[80] -> __divdi3[32]
+ *   -> arch_console_reclaim[12] -> rx::reg::sci::baud_select[52]
+ *   -> rx::reg::sci::baud_score[72] -> __divdi3[32]
  * KICKOS_PANIC_STACK_SIZE (Kconfig) cuts the array and is what the gate compares this against;
  * arch_rxv3.cc static_asserts the two agree. */
 #define KICKOS_RX_PANIC_FRAME 0

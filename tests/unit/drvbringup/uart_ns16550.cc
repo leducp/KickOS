@@ -229,7 +229,10 @@ namespace
 
     struct Ns16550Bench
     {
+        static constexpr kickos::test::uart::Part PART = kickos::test::uart::Part::NS16550;
         static constexpr uint32_t BAUD = 115200u;
+        static constexpr kickos::test::uart::RateEdge EDGES[] = {
+            {153600u, 115200, 153601u}, {4u, 4, 3u}, {90000u, 76800, 0u}};
 
         void power_on() { part_reset(); }
 
@@ -277,6 +280,9 @@ namespace
     TEST_F(Ns16550, an_open_arms_receive_and_line_status_alone)
     {
         EXPECT_EQ(open(115200u), 115200);
+        EXPECT_EQ(count(stats_.measured), KOS_UART_STAT_RX_BYTES | KOS_UART_STAT_RX_DROPPED
+                                              | KOS_UART_STAT_RX_FRAMING | KOS_UART_STAT_RX_PARITY)
+            << "the part flags no noise";
         EXPECT_EQ(uart_.regs, BASE);
         EXPECT_EQ(g_part.ier, IER_ERBFI | IER_ELSI);
         EXPECT_EQ(g_part.fcr, (FCR_ENABLE | FCR_RX_RESET | FCR_TX_RESET));
@@ -286,7 +292,7 @@ namespace
         EXPECT_EQ(g_part.dlm, 0u);
     }
 
-    TEST_F(Ns16550, an_open_reports_the_rate_the_rounded_divisor_gives)
+    TEST_F(Ns16550, an_open_takes_the_nearest_divisor_and_reports_its_rate)
     {
         EXPECT_EQ(open(100000u), 115200) << "3686400 / (16 x 100000) rounds to 2";
         EXPECT_EQ(g_part.dll, 2u);
@@ -320,12 +326,13 @@ namespace
         EXPECT_EQ(g_part.ier, 0u);
     }
 
-    TEST_F(Ns16550, a_rate_no_divisor_reaches_is_refused)
+    TEST_F(Ns16550, a_rate_past_the_divisor_s_reach_is_refused_unwritten)
     {
-        EXPECT_EQ(open(1u), -KOS_ENOTSUP) << "230400 is past 16 bits";
-        EXPECT_EQ(open(1000000u), -KOS_ENOTSUP) << "the divisor rounds to 0";
+        EXPECT_EQ(open(1000000u), -KOS_ENOTSUP) << "the divisor would be 0";
         EXPECT_EQ(open(230400u), -KOS_ENOTSUP) << "a divisor of 1";
+        EXPECT_EQ(open(1u), -KOS_ENOTSUP) << "230400 is past 16 bits";
         EXPECT_EQ(g_part.dll, 2u);
+        EXPECT_EQ(g_part.writes, 0u);
     }
 
     TEST_F(Ns16550, a_frame_the_part_cannot_make_is_refused)
@@ -351,8 +358,15 @@ namespace
         cfg_.parity = KOS_UART_PARITY_ODD;
         EXPECT_GT(open(115200u), 0);
         EXPECT_EQ(g_part.lcr, 0x0Eu);
-        cfg_.data_bits = 5u;
+        cfg_.data_bits = 8u;
         cfg_.stop_bits = 1u;
+        cfg_.parity = KOS_UART_PARITY_MARK;
+        EXPECT_GT(open(115200u), 0);
+        EXPECT_EQ(g_part.lcr, 0x2Bu) << "stick parity, the parity bit 1";
+        cfg_.parity = KOS_UART_PARITY_SPACE;
+        EXPECT_GT(open(115200u), 0);
+        EXPECT_EQ(g_part.lcr, 0x3Bu) << "stick parity, the parity bit 0";
+        cfg_.data_bits = 5u;
         cfg_.parity = KOS_UART_PARITY_NONE;
         EXPECT_GT(open(115200u), 0);
         EXPECT_EQ(g_part.lcr, 0x00u);

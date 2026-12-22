@@ -808,7 +808,7 @@ driver acts on the op, and a missing one is refused `-KOS_EACCES`: `KOS_UART_REA
 `KOS_UART_SET_MODE` and `KOS_UART_CONFIGURE` need `control`, and `KOS_UART_WRITE`, `KOS_UART_STATS`
 and `KOS_UART_DRAIN` need `write`, as does a plain send, which a driver drops without it and counts
 nowhere a writer reads. `KOS_UART_STATS` answers every receive and IRQ counter as 0 to a caller
-without `read`, their timing being the console's input. Every task's stdout seat carries `write`
+without `read`, their timing being the console's input, and states none of them as measured. Every task's stdout seat carries `write`
 alone: the kernel seats it with
 `KOS_RIGHT_WRITE` and delivers its own held records under that badge. A task that reads the
 console or sets its mode holds a use of the console's path, `uses: [{ path: /svc/console, rights:
@@ -820,7 +820,7 @@ naming none.
 | --- | --- |
 | `KOS_UART_WRITE` | queues bytes; `rsp.len` is the count ACCEPTED, which may be short, and the client retries the remainder |
 | `KOS_UART_READ` | up to `req.len` bytes; `KOS_UART_F_BLOCK` is refused `-KOS_ENOSYS` rather than answered with 0 |
-| `KOS_UART_STATS` | the driver's `struct kos_uart_stats` counters |
+| `KOS_UART_STATS` | the driver's `struct kos_uart_stats` counters, and in `measured` one bit (`enum kos_uart_stat`) for each counter something on the channel counts: a counter whose bit is clear reads 0 and says nothing. `rx_dropped` is a lower bound: a ring's refusals always, a hardware overrun where the controller flags one |
 | `KOS_UART_SET_MODE` | the write policy below |
 | `KOS_UART_CONFIGURE` | refused `-KOS_ENOSYS` where the device belongs to another thread |
 | `KOS_UART_DRAIN` | `status` 0 once the TX ring and the device's transmit path have drained, `-KOS_EBUSY` where the driver's bound expired first |

@@ -16,11 +16,13 @@ void shared_init(Shared* s)
     console::shared_init<Transport>(s);
 }
 
-int ctx_init(Ctx* ctx, struct kos_driver_instance const* in, uint32_t fallback_baud)
+int ctx_init(Ctx* ctx, struct kos_driver_instance const* in, uint32_t fallback_baud,
+             char const* announce)
 {
     shared_init(&ctx->sh);
     ctx->window = in->window;
     ctx->device = in->device;
+    ctx->announce = announce;
     ctx->ucfg.stats = &ctx->sh.stats;
     ctx->ucfg.baud = fallback_baud;
     ctx->ucfg.data_bits = 8;
@@ -33,6 +35,21 @@ int ctx_init(Ctx* ctx, struct kos_driver_instance const* in, uint32_t fallback_b
         ctx->ucfg.line_index = in->lines[0].index;
     }
     return 0;
+}
+
+void announce(Shared* sh, char const* s)
+{
+    uint32_t n = 0;
+    while (s[n] != '\0')
+    {
+        n++;
+    }
+    if (n == 0u)
+    {
+        return;
+    }
+    (void)console::write_console(&sh->tx, &sh->stats, reinterpret_cast<uint8_t const*>(s), n,
+                                 KOS_UART_F_NONBLOCK);
 }
 
 int32_t flush(Shared* sh)
@@ -61,7 +78,9 @@ int32_t flush(Shared* sh)
 
 void console_thread(void* arg)
 {
-    (void)console::console_serve_loop<Transport>(&static_cast<Ctx*>(arg)->sh);
+    Ctx* const ctx = static_cast<Ctx*>(arg);
+    announce(&ctx->sh, ctx->announce);
+    (void)console::console_serve_loop<Transport>(&ctx->sh);
     // Not the entry thread: its exit would end it alone and leave the task alive.
     driver::trap();
 }

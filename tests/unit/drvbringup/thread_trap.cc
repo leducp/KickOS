@@ -17,6 +17,7 @@
 #include <gtest/gtest.h>
 
 #include <signal.h>
+#include <string.h>
 #include <unistd.h>
 
 namespace drv = kickos::driver;
@@ -32,8 +33,20 @@ namespace
     // Receives answered -KOS_EFAULT, a client-buffer fault, before g_recv_rc.
     uint32_t g_recv_faults = 0u;
     uint32_t g_receives = 0u;
+    uint32_t g_waits = 0u;
     // The open ends the process: 0 when it was handed g_open_place and g_open_device, 3 otherwise.
     volatile bool g_open_exits = false;
+    // What the engine's open states it measures.
+    constexpr uint32_t K_ENGINE_STATS = KOS_UART_STAT_RX_BYTES | KOS_UART_STAT_RX_NOISE;
+    // The bind ends the process: 0 where the IRQ thread reached it with g_bind_sees's stats
+    // stating the engine's counters and its own, 5 otherwise.
+    kickos::uart::Shared* volatile g_bind_sees = nullptr;
+    // What the bind is to find stated in g_bind_stats, where that is set: 0 or 5 the same way.
+    struct kos_uart_stats* volatile g_bind_stats = nullptr;
+    volatile uint32_t g_bind_stated = 0u;
+    // The receive ends the process: 0 where the service thread reached it with g_recv_sees's
+    // announce queued and its transmit counters stated, 5 otherwise.
+    kickos::uart::Ctx* volatile g_recv_sees = nullptr;
     volatile uint32_t g_open_place = 0u;
     char const* volatile g_open_device = nullptr;
 }
@@ -42,6 +55,32 @@ extern "C"
 {
     int kos_reply_recv(kos_cap_t, void*, uintptr_t, struct kos_reply_recv_opts*)
     {
+        if (g_recv_sees != nullptr)
+        {
+            kickos::uart::Ctx* const ctx = g_recv_sees;
+            uint32_t const tx = KOS_UART_STAT_TX_BYTES | KOS_UART_STAT_TX_DROPPED;
+            // The line as queued, less the carriage returns a board's console may cook in.
+            uint8_t queued[64] = {};
+            uint32_t const n = kos_byte_ring_peek(&ctx->sh.tx, queued, sizeof(queued));
+            char line[64] = {};
+            uint32_t kept = 0u;
+            for (uint32_t i = 0; i < n; i++)
+            {
+                if (queued[i] != '\r')
+                {
+                    line[kept] = static_cast<char>(queued[i]);
+                    kept++;
+                }
+            }
+            int status = 5;
+            if (strcmp(line, ctx->announce) == 0
+                and kos_counter_load(&ctx->sh.stats.tx_bytes) >= strlen(ctx->announce)
+                and kos_counter_load(&ctx->sh.stats.measured) == tx)
+            {
+                status = 0;
+            }
+            _exit(status);
+        }
         g_receives++;
         if (g_receives <= g_recv_faults)
         {
@@ -57,7 +96,7 @@ extern "C"
     }
 
     int32_t kos_uart_open_window(struct kos_uart*, uint32_t window, char const* device,
-                                 struct kos_uart_config const*)
+                                 struct kos_uart_config const* cfg)
     {
         if (g_open_exits)
         {
@@ -68,17 +107,47 @@ extern "C"
             }
             _exit(status);
         }
+        if (g_open_rc > 0)
+        {
+            kos_uart_stats_measure(cfg->stats, K_ENGINE_STATS);
+        }
         return g_open_rc;
     }
 
     int kos_notify_bind(kos_cap_t)
     {
+        if (g_bind_stats != nullptr)
+        {
+            int status = 5;
+            if (kos_counter_load(&g_bind_stats->measured) == g_bind_stated)
+            {
+                status = 0;
+            }
+            _exit(status);
+        }
+        if (g_bind_sees != nullptr)
+        {
+            uint32_t const want = K_ENGINE_STATS | KOS_UART_STAT_IRQ_WAKES
+                                  | KOS_UART_STAT_IRQ_SPURIOUS | KOS_UART_STAT_RX_DROPPED;
+            int status = 5;
+            if (kos_counter_load(&g_bind_sees->stats.measured) == want)
+            {
+                status = 0;
+            }
+            _exit(status);
+        }
         return g_bind_rc;
     }
 
-    // The notification gone: the IRQ thread's loop breaks.
+    // The notification gone: the IRQ thread's loop breaks. A second wait ends the process
+    // with 6: the first one's pass came back.
     int kos_notify_wait(uint32_t, kos_monotonic_t, uint32_t*)
     {
+        g_waits++;
+        if (g_waits > 1u)
+        {
+            _exit(6);
+        }
         return g_wait_rc;
     }
 }
@@ -97,10 +166,6 @@ namespace kickos::uart
     {
         return 0;
     }
-
-    void win_puts(struct kos_uart*, char const*)
-    {
-    }
 }
 
 namespace
@@ -110,9 +175,9 @@ namespace
     {
         int bring_up() { return 0; }
         void attach() {}
-        uint32_t take_events() { return 0u; }
+        uint32_t take_events() { return events; }
         uint32_t take_buff_status() { return 0u; }
-        void setup_read(struct kos_usb_setup*) {}
+        void setup_read(struct kos_usb_setup* s) { *s = {}; }
         void bus_reset_recover() {}
         void set_address(uint8_t) {}
         void ep_open_all() {}
@@ -124,34 +189,49 @@ namespace
         void ep_out_arm(uint8_t, uint8_t) {}
         uint32_t ep_out_read(uint8_t, uint8_t*, uint32_t) { return 0u; }
         void ep_stall(uint8_t, bool) {}
+
+        uint32_t events = 0u;
     };
 
     alignas(16) uart::Ctx g_ctx;
     alignas(16) usb::Shared g_usb;
 
-    void usb_irq_thread()
+    void usb_irq_thread(uint32_t events = 0u)
     {
         NullUsb dev;
+        dev.events = events;
         usb::Cdc<NullUsb> cdc(dev, &g_usb);
         usb::irq_loop(cdc, &g_usb);
     }
 
-    uart::UartParams const k_params = {.announce = "", .prime = false};
 
     TEST(DriverThread, a_receiver_whose_receive_fails_traps)
     {
+        uart::shared_init(&g_ctx.sh);
+        g_ctx.announce = "[uart] up\n";
         EXPECT_EXIT(uart::console_thread(&g_ctx), ::testing::KilledBySignal(SIGILL), "");
+    }
+
+    TEST(DriverThread, the_service_thread_queues_its_announce_and_states_its_counters_first)
+    {
+        uart::shared_init(&g_ctx.sh);
+        g_ctx.announce = "[uart] up\n";
+        g_recv_sees = &g_ctx;
+        EXPECT_EXIT(uart::console_thread(&g_ctx), ::testing::ExitedWithCode(0), "");
+        g_recv_sees = nullptr;
     }
 
     TEST(DriverThread, an_irq_thread_whose_device_refuses_its_open_traps)
     {
-        EXPECT_EXIT(uart::irq_thread<struct kos_uart>(&g_ctx, k_params), ::testing::KilledBySignal(SIGILL), "");
+        EXPECT_EXIT(uart::irq_thread<struct kos_uart>(&g_ctx), ::testing::KilledBySignal(SIGILL),
+                    "");
     }
 
     TEST(DriverThread, an_irq_thread_whose_wait_fails_traps)
     {
         g_open_rc = 0;
-        EXPECT_EXIT(uart::irq_thread<struct kos_uart>(&g_ctx, k_params), ::testing::KilledBySignal(SIGILL), "");
+        EXPECT_EXIT(uart::irq_thread<struct kos_uart>(&g_ctx), ::testing::KilledBySignal(SIGILL),
+                    "");
         g_open_rc = -KOS_EIO;
     }
 
@@ -159,7 +239,8 @@ namespace
     {
         g_open_rc = 0;
         g_bind_rc = -KOS_EBUSY;
-        EXPECT_EXIT(uart::irq_thread<struct kos_uart>(&g_ctx, k_params), ::testing::KilledBySignal(SIGILL), "");
+        EXPECT_EXIT(uart::irq_thread<struct kos_uart>(&g_ctx), ::testing::KilledBySignal(SIGILL),
+                    "");
         g_open_rc = -KOS_EIO;
         g_bind_rc = 0;
     }
@@ -183,6 +264,25 @@ namespace
     TEST(DriverThread, a_usb_irq_thread_whose_wait_fails_traps)
     {
         EXPECT_EXIT(usb_irq_thread(), ::testing::KilledBySignal(SIGILL), "");
+    }
+
+    TEST(DriverThread, a_usb_irq_thread_whose_controller_reports_it_cannot_go_on_traps)
+    {
+        g_wait_rc = 0;
+        EXPECT_EXIT(usb_irq_thread(usb::KOS_USB_EV_FATAL), ::testing::KilledBySignal(SIGILL), "");
+        EXPECT_EXIT(usb_irq_thread(), ::testing::ExitedWithCode(6), "")
+            << "a pass with no such event";
+        g_wait_rc = -KOS_EBADF;
+    }
+
+    TEST(DriverThread, a_usb_irq_thread_states_the_counters_it_keeps_before_it_waits)
+    {
+        g_usb.stats = {};
+        g_bind_stats = &g_usb.stats;
+        g_bind_stated = KOS_UART_STAT_RX_BYTES | KOS_UART_STAT_RX_DROPPED | KOS_UART_STAT_RX_FRAMING
+                        | KOS_UART_STAT_IRQ_WAKES | KOS_UART_STAT_IRQ_SPURIOUS;
+        EXPECT_EXIT(usb_irq_thread(), ::testing::ExitedWithCode(0), "");
+        g_bind_stats = nullptr;
     }
 
     TEST(DriverThread, a_usb_irq_thread_whose_bind_fails_traps)
@@ -216,7 +316,7 @@ namespace
 
         void irq_thread()
         {
-            uart::irq_thread<struct kos_uart>(&ctx_, k_params);
+            uart::irq_thread<struct kos_uart>(&ctx_);
         }
 
         uart::Ctx ctx_ = {};
@@ -252,6 +352,30 @@ namespace
         g_open_rc = -KOS_EIO;
     }
 
+    TEST_F(UartWindow, the_irq_thread_states_its_counters_beside_the_engine_s_before_it_waits)
+    {
+        g_open_exits = false;
+        g_open_rc = 115200;
+        uart::shared_init(&ctx_.sh);
+        ctx_.ucfg.stats = &ctx_.sh.stats;
+        g_bind_sees = &ctx_.sh;
+        EXPECT_EXIT(irq_thread(), ::testing::ExitedWithCode(0), "");
+        g_bind_sees = nullptr;
+        g_open_rc = -KOS_EIO;
+    }
+
+    TEST(UartAnnounce, a_line_longer_than_the_ring_s_room_is_cut_and_never_waited_for)
+    {
+        uart::Shared sh;
+        uart::shared_init(&sh);
+        // The ring holds one byte less than its size.
+        uint8_t fill[uart::KOS_UART_TX_SIZE - 4u] = {};
+        ASSERT_EQ(kos_byte_ring_push(&sh.tx, fill, sizeof(fill)), sizeof(fill));
+        uart::announce(&sh, "[uart] up\n");
+        EXPECT_EQ(kos_byte_ring_used(&sh.tx), uart::KOS_UART_TX_SIZE - 1u);
+        EXPECT_EQ(kos_counter_load(&sh.stats.tx_bytes), 3u);
+    }
+
     TEST(UartContext, the_instance_s_window_and_line_0_index_reach_the_class_config)
     {
         struct kos_driver_instance in = {};
@@ -260,13 +384,15 @@ namespace
         in.line_count = 1;
         in.lines[0] = {40u, 3u};
         uart::Ctx ctx;
-        EXPECT_EQ(uart::ctx_init(&ctx, &in, 0u), 0);
+        char const K_UP[] = "[uart] up\n";
+        EXPECT_EQ(uart::ctx_init(&ctx, &in, 0u, K_UP), 0);
+        EXPECT_EQ(ctx.announce, K_UP);
         EXPECT_EQ(ctx.window, 2u);
         EXPECT_EQ(ctx.device, K_DEVICE);
         EXPECT_EQ(ctx.ucfg.line_index, 3u);
 
         in.line_count = 0;
-        EXPECT_EQ(uart::ctx_init(&ctx, &in, 0u), 0);
+        EXPECT_EQ(uart::ctx_init(&ctx, &in, 0u, K_UP), 0);
         EXPECT_EQ(ctx.ucfg.line_index, 0u) << "an instance with no line routes onto index 0";
     }
 }

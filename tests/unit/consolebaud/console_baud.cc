@@ -170,31 +170,41 @@ TEST(ConsoleBaud, esp32_uart_clkdiv)
     }
 }
 
-// RX72M UM Table 42.11: B = PCLK / (D x (N + 1)), D set by SMR.CKS and SEMR.BGDM/ABCS.
+// RX72M UM Rev.1.20 Table 42.11: B = PCLK / (D x (N + 1)), D set by SMR.CKS and SEMR.BGDM, ABCS
+// and ABCSE. A channel without ABCSE has the rows of Table 42.12 alone.
 TEST(ConsoleBaud, rx72m_baud_select)
 {
     namespace s = kickos::rx::reg::sci;
     constexpr uint8_t BGDM = s::SEMR_BGDM;
     constexpr uint8_t BGDM_ABCS = s::SEMR_BGDM | s::SEMR_ABCS;
+    constexpr uint8_t ABCSE = s::SEMR_ABCSE;
     struct Case
     {
         uint32_t clk;
         uint32_t baud;
+        bool abcse;
         uint8_t cks;
         uint8_t semr;
         uint8_t brr;
         char const* what;
     };
     Case const cases[] = {
-        {60000000u, BAUD, 0u, BGDM_ABCS, 64u, "PCLKB on the PLL"},
-        {20000000u, BAUD, 0u, BGDM, 10u,
+        {60000000u, BAUD, true, 0u, BGDM_ABCS, 64u,
+         "PCLKB on the PLL: 115384 baud, nearer than the 114942 of ABCSE"},
+        {20000000u, BAUD, false, 0u, BGDM, 10u,
          "the 20 MHz HOCO, the fallback: 113636 baud, the ceiling N winning past a half"},
-        {15360000u, 9600u, 0u, BGDM, 99u, "an exact tie goes to 16 base clocks per bit"},
+        {20000000u, BAUD, true, 0u, ABCSE, 28u, "the same with ABCSE: 114942 baud"},
+        {16000000u, BAUD, true, 0u, ABCSE, 22u, "the 16 MHz HOCO: 115942 baud"},
+        {18000000u, BAUD, true, 0u, ABCSE, 25u, "the 18 MHz HOCO: 115384 baud"},
+        {15360000u, 9600u, true, 0u, BGDM, 99u, "an exact tie goes to 16 base clocks per bit"},
+        {60000000u, 1250000u, true, 0u, BGDM, 2u, "exact on both: 16 base clocks beat ABCSE's 6"},
+        {60000000u, 2500000u, true, 0u, BGDM_ABCS, 2u, "exact on both: 8 base clocks beat 6"},
+        {60000000u, 10000000u, true, 0u, ABCSE, 0u, "PCLK / 6, the top rate"},
     };
     for (Case const& c : cases)
     {
         s::BaudSetting bs = {};
-        ASSERT_TRUE(s::baud_select(c.clk, c.baud, &bs)) << c.what;
+        ASSERT_TRUE(s::baud_select(c.clk, c.baud, c.abcse, &bs)) << c.what;
         EXPECT_EQ(bs.cks, c.cks) << c.what;
         EXPECT_EQ(bs.semr, c.semr) << c.what;
         EXPECT_EQ(bs.brr, c.brr) << c.what;
@@ -204,19 +214,21 @@ TEST(ConsoleBaud, rx72m_baud_select)
     {
         uint32_t clk;
         uint32_t baud;
+        bool abcse;
         char const* what;
     };
     Refusal const refusals[] = {
-        {240000u, BAUD, "the 240 kHz LOCO, the HOCO never came up either"},
-        {16000000u, BAUD, "the 16 MHz HOCO: 117647 baud at best, 2.1% off"},
-        {18000000u, BAUD, "the 18 MHz HOCO: 112500 baud at best, 2.3% off"},
-        {60000000u, 4000000u, "nothing within the tolerance"},
-        {0u, BAUD, "no clock"},
-        {60000000u, 0u, "no baud"},
+        {240000u, BAUD, true, "the 240 kHz LOCO, the HOCO never came up either"},
+        {16000000u, BAUD, false, "the 16 MHz HOCO: 117647 baud at best, 2.1% off"},
+        {18000000u, BAUD, false, "the 18 MHz HOCO: 112500 baud at best, 2.3% off"},
+        {60000000u, 4000000u, true, "nothing within the tolerance"},
+        {60000000u, 10000000u, false, "PCLK / 8 is the top rate without ABCSE"},
+        {0u, BAUD, true, "no clock"},
+        {60000000u, 0u, true, "no baud"},
     };
     for (Refusal const& r : refusals)
     {
         s::BaudSetting bs = {};
-        EXPECT_FALSE(s::baud_select(r.clk, r.baud, &bs)) << r.what;
+        EXPECT_FALSE(s::baud_select(r.clk, r.baud, r.abcse, &bs)) << r.what;
     }
 }

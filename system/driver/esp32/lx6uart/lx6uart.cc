@@ -20,17 +20,8 @@
 namespace uart = kickos::uart;
 namespace mmap = kickos::esp32::mmap;
 
-namespace
-{
-    constexpr uart::UartParams k_uart = {
-        .announce = "[lx6uart] device up (IRQ TX/RX)\n",
-        .prime = true
-    };
-}
-
 // No kos_periph_enable and no DPORT clock ungate: the console UART is the one the kernel ran its
 // boot log through, so the block is already clocked out of reset.
 //
-// The baud 0 below keeps the divisor the kernel left, and the frame is Register 19.9's reset
-// framing, so the backend has nothing to reprogram.
-KICKOS_UART_CONSOLE_SERVICE(lx6uart, k_uart, /*fallback_baud=*/0u);
+// The baud 0 below keeps the divisor the kernel left.
+KICKOS_UART_CONSOLE_SERVICE(lx6uart, "[lx6uart] device up (IRQ TX/RX)\n", /*fallback_baud=*/0u);

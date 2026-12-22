@@ -39,16 +39,10 @@ TEST(UartClass, open_refuses_a_malformed_config)
     struct kos_uart_config dirty_rsv = cfg;
     dirty_rsv.rsv = 1u;
     EXPECT_EQ(kos_uart_cfg_check(&dirty_rsv), -KOS_EINVAL) << "a non-zero rsv is refused";
-}
 
-// The refusal value is THE CONTRACT'S, not a backend's.
-TEST(UartClass, open_refuses_a_rate_request_it_cannot_program)
-{
-    struct kos_uart_stats stats = {};
-    struct kos_uart_config cfg = well_formed(&stats);
-    EXPECT_EQ(kos_uart_cfg_check_fixed_rate(&cfg), -KOS_ENOTSUP) << "a rate request is refused";
-
-    // baud == 0 is the ONE request such a backend serves.
-    cfg.baud = 0;
-    EXPECT_EQ(kos_uart_cfg_check_fixed_rate(&cfg), 0) << "adopting the running rate is served";
+    struct kos_uart_config parity = well_formed(&stats);
+    parity.parity = KOS_UART_PARITY_SPACE;
+    EXPECT_EQ(kos_uart_cfg_check(&parity), 0) << "whether a controller frames it is its engine's";
+    parity.parity = KOS_UART_PARITY_SPACE + 1u;
+    EXPECT_EQ(kos_uart_cfg_check(&parity), -KOS_EINVAL) << "no parity has that number";
 }

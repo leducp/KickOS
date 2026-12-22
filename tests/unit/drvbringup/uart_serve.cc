@@ -183,19 +183,25 @@ namespace
         ASSERT_EQ(kos_byte_ring_push(&g_sh.rx, rx, 4), 4u);
         kos_counter_increment(&g_sh.stats.rx_bytes, 4u);
         kos_counter_increment(&g_sh.stats.irq_wakes, 2u);
+        uint32_t const measured = KOS_UART_STAT_TX_BYTES | KOS_UART_STAT_RX_BYTES
+                                  | KOS_UART_STAT_IRQ_WAKES;
+        kos_uart_stats_measure(&g_sh.stats, measured);
         struct kos_uart_stats s;
         g_badge = KOS_RIGHT_WRITE;
         ASSERT_EQ(call(KOS_UART_STATS, 0, 0, 0), static_cast<int>(sizeof(struct kos_uart_stats)));
         kickos::console::stats_unpack(&s, reply());
         EXPECT_EQ(kos_counter_load(&s.rx_bytes), 0u) << "a writer saw the console's input";
         EXPECT_EQ(kos_counter_load(&s.irq_wakes), 0u) << "a writer saw the console's input timing";
+        EXPECT_EQ(kos_counter_load(&s.measured), static_cast<uint32_t>(KOS_UART_STAT_TX_BYTES))
+            << "a counter answered as 0 is stated as measured";
         g_badge = KOS_RIGHT_WRITE | KOS_RIGHT_READ;
         ASSERT_EQ(call(KOS_UART_STATS, 0, 0, 0), static_cast<int>(sizeof(struct kos_uart_stats)));
         kickos::console::stats_unpack(&s, reply());
         EXPECT_EQ(kos_counter_load(&s.rx_bytes), 4u);
         EXPECT_EQ(kos_counter_load(&s.irq_wakes), 2u);
+        EXPECT_EQ(kos_counter_load(&s.measured), measured);
     }
-    // The KOS_UART_STATS payload is eight 32-bit words in this order, whatever the struct is.
+    // The KOS_UART_STATS payload is ten 32-bit words in this order, whatever the struct is.
     TEST(UartServe, each_counter_has_its_own_word_of_the_stats_wire_image)
     {
         fresh();
@@ -207,10 +213,12 @@ namespace
         kos_counter_increment(&g_sh.stats.rx_parity, 16u);
         kos_counter_increment(&g_sh.stats.irq_wakes, 17u);
         kos_counter_increment(&g_sh.stats.irq_spurious, 18u);
-        ASSERT_EQ(call(KOS_UART_STATS, 0, 0, 0), 32);
-        uint32_t word[8] = {};
+        kos_counter_increment(&g_sh.stats.rx_noise, 19u);
+        kos_uart_stats_measure(&g_sh.stats, 20u);
+        ASSERT_EQ(call(KOS_UART_STATS, 0, 0, 0), 40);
+        uint32_t word[10] = {};
         memcpy(word, reply(), sizeof(word));
-        for (uint32_t i = 0; i < 8u; i++)
+        for (uint32_t i = 0; i < 10u; i++)
         {
             EXPECT_EQ(word[i], 11u + i) << "word " << i;
         }

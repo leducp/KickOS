@@ -5,9 +5,11 @@
 // initialiser, the descriptor its declaration generates, its static_asserts, and the driver's
 // START.
 //
-// SPAWN ORDER IS LOAD-BEARING: the IRQ thread first leaves the TX ring provably empty when
-// kos_uart_open puts the channel live. That line's FIRST irq_wait DISCARDS any pend latched
-// before it, so a byte pushed earlier loses its event and stalls until the next doorbell.
+// SPAWN ORDER IS LOAD-BEARING: the IRQ thread opens the channel and publishes readiness before
+// the service thread, which starts on that latch, queues a byte. A byte queued and rung earlier
+// would still leave, the doorbell's raise being latched; a pass run earlier would not be safe:
+// the line's FIRST irq_wait DISCARDS any pend latched before it, so a transmit interrupt that
+// pass armed is lost on a line that does not raise it again.
 //
 // The service thread holds the endpoint (WAIT) then the line it rings (SIGNAL), in that
 // order, which is the layout <kickos/sys/uart_service.h> reads and desc_ok checks.
@@ -29,22 +31,21 @@
 // THE INVOCATION TAKES A TRAILING SEMICOLON. Without one, tests/static/check_syscall_return_codes.sh
 // reads the whole file as one unfinished statement and reports its tail unread.
 //
-// `params` names a UartParams the caller defines, whose `prime` is not derivable from the
-// line's trigger (<kickos/sys/uart_service.h> carries that rule). `fallback_baud` 0 asks to
-// keep the divisor the boot console left, not for 0 baud.
-#define KICKOS_UART_CONSOLE_SERVICE(svc_name, params, fallback_baud)                       \
+// `announce` is the line the service writes first. `fallback_baud` 0 asks to keep the divisor
+// the boot console left, not for 0 baud.
+#define KICKOS_UART_CONSOLE_SERVICE(svc_name, announce, fallback_baud)                     \
     namespace                                                                               \
     {                                                                                       \
         void irq_entry(void* arg)                                                           \
         {                                                                                   \
             ::kickos::uart::irq_thread<struct kos_uart>(                                    \
-                static_cast< ::kickos::uart::Ctx*>(arg), params);                           \
+                static_cast< ::kickos::uart::Ctx*>(arg));                                   \
         }                                                                                   \
                                                                                             \
         int block_init(void* blk, struct kos_driver_instance const* in)                     \
         {                                                                                   \
             return ::kickos::uart::ctx_init(static_cast< ::kickos::uart::Ctx*>(blk), in,    \
-                                            fallback_baud);                                 \
+                                            fallback_baud, announce);                       \
         }                                                                                   \
                                                                                             \
         constexpr ::kickos::driver::Descriptor k_desc = KICKOS_DRIVER_DESCRIPTOR;           \

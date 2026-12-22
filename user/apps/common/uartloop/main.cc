@@ -22,6 +22,7 @@ namespace
     int g_read = -99;
     int g_match = -99;
     int g_wakes = -99;
+    uint32_t g_measured = 0;
     // bytes accepted by the SUSTAINED arm, or a negative error
     int g_sustained = -99;
 
@@ -149,6 +150,7 @@ namespace
             struct kos_uart_stats s;
             kickos::console::stats_unpack(&s, st);
             g_wakes = static_cast<int>(kos_counter_load(&s.irq_wakes));
+            g_measured = kos_counter_load(&s.measured);
         }
     }
 }
@@ -178,6 +180,17 @@ int main(int, char**)
     if (n_wrote != n or n_read != n or matched != 1)
     {
         kos_print("[uartloop] FAIL (loopback)\n");
+        exit(1);
+    }
+    // What simuart and its service count: no framing, parity or noise on a loopback.
+    constexpr uint32_t MEASURED = KOS_UART_STAT_TX_BYTES | KOS_UART_STAT_RX_BYTES
+                                  | KOS_UART_STAT_TX_DROPPED | KOS_UART_STAT_RX_DROPPED
+                                  | KOS_UART_STAT_IRQ_WAKES | KOS_UART_STAT_IRQ_SPURIOUS;
+    if (g_measured != MEASURED)
+    {
+        ksnprintf(line, sizeof(line), "[uartloop] FAIL (measured=0x%x, not 0x%x)\n",
+                  static_cast<unsigned>(g_measured), static_cast<unsigned>(MEASURED));
+        kos_print(line);
         exit(1);
     }
     if (sustained != static_cast<int>(SUSTAIN_TOTAL))

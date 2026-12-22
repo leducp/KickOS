@@ -75,6 +75,7 @@ namespace
         uintptr_t mstpcr;
         uint32_t mstp_bit;
         bool pclka;
+        bool abcse; // SEMR.ABCSE is reserved on SCI12 (UM Rev.1.20 sec.42.2.15 Note 2)
     };
 
     struct sci_row
@@ -84,19 +85,19 @@ namespace
     };
 
     constexpr sci_row SCI_CHANNELS[] = {
-        {mmap::SCI0, {cgc::MSTPCRB, cgc::MSTPB_SCI0, false}},
-        {mmap::SCI1, {cgc::MSTPCRB, cgc::MSTPB_SCI1, false}},
-        {mmap::SCI2, {cgc::MSTPCRB, cgc::MSTPB_SCI2, false}},
-        {mmap::SCI3, {cgc::MSTPCRB, cgc::MSTPB_SCI3, false}},
-        {mmap::SCI4, {cgc::MSTPCRB, cgc::MSTPB_SCI4, false}},
-        {mmap::SCI5, {cgc::MSTPCRB, cgc::MSTPB_SCI5, false}},
-        {mmap::SCI6, {cgc::MSTPCRB, cgc::MSTPB_SCI6, false}},
-        {mmap::SCI7, {cgc::MSTPCRB, cgc::MSTPB_SCI7, true}},
-        {mmap::SCI8, {cgc::MSTPCRC, cgc::MSTPC_SCI8, true}},
-        {mmap::SCI9, {cgc::MSTPCRC, cgc::MSTPC_SCI9, true}},
-        {mmap::SCI10, {cgc::MSTPCRC, cgc::MSTPC_SCI10, true}},
-        {mmap::SCI11, {cgc::MSTPCRC, cgc::MSTPC_SCI11, true}},
-        {mmap::SCI12, {cgc::MSTPCRB, cgc::MSTPB_SCI12, false}},
+        {mmap::SCI0, {cgc::MSTPCRB, cgc::MSTPB_SCI0, false, true}},
+        {mmap::SCI1, {cgc::MSTPCRB, cgc::MSTPB_SCI1, false, true}},
+        {mmap::SCI2, {cgc::MSTPCRB, cgc::MSTPB_SCI2, false, true}},
+        {mmap::SCI3, {cgc::MSTPCRB, cgc::MSTPB_SCI3, false, true}},
+        {mmap::SCI4, {cgc::MSTPCRB, cgc::MSTPB_SCI4, false, true}},
+        {mmap::SCI5, {cgc::MSTPCRB, cgc::MSTPB_SCI5, false, true}},
+        {mmap::SCI6, {cgc::MSTPCRB, cgc::MSTPB_SCI6, false, true}},
+        {mmap::SCI7, {cgc::MSTPCRB, cgc::MSTPB_SCI7, true, true}},
+        {mmap::SCI8, {cgc::MSTPCRC, cgc::MSTPC_SCI8, true, true}},
+        {mmap::SCI9, {cgc::MSTPCRC, cgc::MSTPC_SCI9, true, true}},
+        {mmap::SCI10, {cgc::MSTPCRC, cgc::MSTPC_SCI10, true, true}},
+        {mmap::SCI11, {cgc::MSTPCRC, cgc::MSTPC_SCI11, true, true}},
+        {mmap::SCI12, {cgc::MSTPCRB, cgc::MSTPB_SCI12, false, false}},
     };
 
     constexpr sci_channel sci_channel_of(uintptr_t base)
@@ -108,7 +109,7 @@ namespace
                 return row.channel;
             }
         }
-        return {0, 0, false};
+        return {0, 0, false, false};
     }
 
     uint32_t pclk_hz(bool pclka)
@@ -233,7 +234,8 @@ namespace
         // tree pclkb_hz() cannot describe, or no divisor within tolerance (the LOCO), leaves the
         // reset divisor alone.
         sci::BaudSetting bs;
-        if (sci::baud_select(pclk_hz(CONSOLE_CHANNEL.pclka), CONSOLE_BAUD, &bs))
+        if (sci::baud_select(pclk_hz(CONSOLE_CHANNEL.pclka), CONSOLE_BAUD, CONSOLE_CHANNEL.abcse,
+                             &bs))
         {
             r8(con::SMR) = bs.cks; // async, 8 data bits, no parity, one stop bit
             r8(con::SEMR) = bs.semr;
@@ -600,7 +602,8 @@ void arch_console_reclaim(void)
     // Priced off the LIVE clock tree, NOT folded to a 60 MHz constant: a bring-up can land on
     // the HOCO or the LOCO.
     sci::BaudSetting bs;
-    if (not sci::baud_select(pclk_hz(CONSOLE_CHANNEL.pclka), CONSOLE_BAUD, &bs))
+    if (not sci::baud_select(pclk_hz(CONSOLE_CHANNEL.pclka), CONSOLE_BAUD, CONSOLE_CHANNEL.abcse,
+                             &bs))
     {
         // A clock tree baud_select cannot price gets the reset triple.
         bs.cks = 0;
@@ -608,7 +611,7 @@ void arch_console_reclaim(void)
         bs.brr = sci::BRR_RESET;
     }
     r8(con::SMR) = bs.cks;   // CM 0 async, CHR 0 for 8 bits with SCMR.CHR1, PE/PM/STOP/MP 0
-    r8(con::SEMR) = bs.semr; // NFEN, RXDESEL, ABCSE, ACS0 and BRME all 0
+    r8(con::SEMR) = bs.semr; // NFEN, RXDESEL, ACS0 and BRME all 0
     r8(con::BRR) = bs.brr;
 
     // TX only, TIE off, and LAST.

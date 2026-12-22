@@ -17,12 +17,5 @@
 
 namespace uart = kickos::uart;
 
-namespace
-{
-    constexpr uart::UartParams k_uart = {
-        .announce = "[ns16550irq] device up (IRQ TX/RX)\n",
-        .prime = true
-    };
-}
-
-KICKOS_UART_CONSOLE_SERVICE(ns16550irq, k_uart, /*fallback_baud=*/0u);
+KICKOS_UART_CONSOLE_SERVICE(ns16550irq, "[ns16550irq] device up (IRQ TX/RX)\n",
+                            /*fallback_baud=*/0u);

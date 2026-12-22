@@ -101,7 +101,16 @@ namespace
 
     struct K64Bench
     {
+        static constexpr kickos::test::uart::Part PART = kickos::test::uart::Part::K64;
         static constexpr uint32_t BAUD = 115200u;
+        static constexpr kickos::test::uart::RateEdge EDGES[] = {
+            {3809523u, 3750000, 3809524u}, {458u, 457, 457u}, {115200u, 115163, 0u}};
+
+        void receive_noisy(unsigned char byte)
+        {
+            g_window[ru::S1_OFFSET] = static_cast<uint8_t>(S1_TX_IDLE | ru::S1_NF | ru::S1_RDRF);
+            g_window[ru::D_OFFSET] = byte;
+        }
 
         void power_on()
         {
@@ -231,11 +240,6 @@ namespace
             EXPECT_EQ(g_disables, g_enables) << "a refused open left the slot open";
         }
 
-        static uint32_t clk_over_16_plus_one()
-        {
-            return g_clock_hz / 16u + 1u;
-        }
-
         struct kos_uart_stats stats_ = {};
     };
 }
@@ -256,20 +260,30 @@ TEST_F(UartK64Open, an_unknown_clock_is_refused_with_its_slot_shut)
     expect_slot_shut();
 }
 
-TEST_F(UartK64Open, a_rate_the_divisor_cannot_reach_is_refused_with_its_slot_shut)
+TEST_F(UartK64Open, a_rate_past_the_divisor_s_reach_is_refused_before_the_enable)
 {
     g_window[ru::S1_OFFSET] = S1_TX_IDLE;
-    EXPECT_EQ(open(1u), -KOS_ENOTSUP) << "60 MHz / (16 x 1) is past SBR's 13 bits";
-    expect_slot_shut();
+    EXPECT_EQ(open(3809524u), -KOS_ENOTSUP) << "past SBR 1";
+    EXPECT_EQ(open(457u), -KOS_ENOTSUP) << "past SBR 8191 and BRFA 31";
+    EXPECT_EQ(open(1u), -KOS_ENOTSUP);
+    EXPECT_EQ(open(0x10000000u), -KOS_ENOTSUP);
+    EXPECT_EQ(g_enables, 0u);
 }
 
-TEST_F(UartK64Open, a_rate_whose_divisor_wraps_to_zero_is_refused_with_its_slot_shut)
+TEST_F(UartK64Open, a_rate_at_an_end_of_the_divisor_programs_that_end)
 {
     g_window[ru::S1_OFFSET] = S1_TX_IDLE;
-    EXPECT_EQ(open(0x10000000u), -KOS_ENOTSUP) << "16 x 2^28 is 0 in 32 bits";
-    expect_slot_shut();
-    EXPECT_EQ(open(clk_over_16_plus_one()), -KOS_ENOTSUP) << "past clk / 16 SBR is 0";
-    expect_slot_shut();
+    EXPECT_EQ(open(3809523u), 3750000) << "60 MHz / 16, SBR 1";
+    EXPECT_EQ(g_window[ru::BDL_OFFSET], 1u);
+    EXPECT_EQ(g_window[ru::C4_OFFSET], 0u);
+    EXPECT_EQ(open(458u), 457) << "SBR 8187 and BRFA 25";
+    EXPECT_EQ(g_window[ru::BDH_OFFSET], 0x1Fu);
+    EXPECT_EQ(g_window[ru::BDL_OFFSET], 0xFBu);
+    EXPECT_EQ(g_window[ru::C4_OFFSET], 25u);
+    EXPECT_EQ(open(115200u), 115163) << "the nearest divisor, SBR 32 and BRFA 18";
+    EXPECT_EQ(kos_counter_load(&stats_.measured),
+              KOS_UART_STAT_RX_BYTES | KOS_UART_STAT_RX_DROPPED | KOS_UART_STAT_RX_FRAMING
+                  | KOS_UART_STAT_RX_PARITY | KOS_UART_STAT_RX_NOISE);
 }
 
 TEST_F(UartK64Open, an_accepted_open_keeps_its_slot_open)
@@ -344,6 +358,18 @@ TEST_F(UartK64Read, an_overrun_keeps_the_byte_already_received)
     EXPECT_EQ(kos_counter_load(&stats_.rx_bytes), 1u);
     EXPECT_EQ(g_window[ru::CFIFO_OFFSET], 0u) << "a read of a full D misaligns nothing";
     EXPECT_EQ(g_window[ru::S1_OFFSET] & (ru::S1_OR | ru::S1_RDRF), 0u);
+}
+
+TEST_F(UartK64Read, a_noisy_byte_is_delivered_and_counted)
+{
+    g_window[ru::S1_OFFSET] = static_cast<uint8_t>(ru::S1_NF | ru::S1_RDRF);
+    g_window[ru::D_OFFSET] = 'k';
+    unsigned char b = 0u;
+    EXPECT_EQ(kos_uart_read(&uart_, &b, 1u), 1u);
+    EXPECT_EQ(b, 'k');
+    EXPECT_EQ(kos_counter_load(&stats_.rx_noise), 1u);
+    EXPECT_EQ(kos_counter_load(&stats_.rx_bytes), 1u);
+    EXPECT_EQ(g_window[ru::S1_OFFSET] & ru::S1_NF, 0u);
 }
 
 TEST_F(UartK64Read, a_framing_error_drops_its_byte)

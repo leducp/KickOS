@@ -404,7 +404,10 @@ namespace
 
     struct Pl011Bench
     {
+        static constexpr kickos::test::uart::Part PART = kickos::test::uart::Part::PL011;
         static constexpr uint32_t BAUD = 115200u;
+        static constexpr kickos::test::uart::RateEdge EDGES[] = {
+            {1511811u, 1500000, 1511812u}, {23u, 23, 22u}, {115000u, 114970, 0u}};
 
         void power_on() { part_reset(); }
 
@@ -519,6 +522,7 @@ namespace
             {7u, 1u, KOS_UART_PARITY_NONE, 0x40u}, {8u, 1u, KOS_UART_PARITY_NONE, 0x60u},
             {8u, 2u, KOS_UART_PARITY_NONE, 0x68u}, {8u, 1u, KOS_UART_PARITY_ODD, 0x62u},
             {7u, 2u, KOS_UART_PARITY_EVEN, 0x4Eu}, {5u, 2u, KOS_UART_PARITY_EVEN, 0x0Eu},
+            {8u, 1u, KOS_UART_PARITY_MARK, 0xE2u}, {8u, 1u, KOS_UART_PARITY_SPACE, 0xE6u},
         };
         for (Row const& row : rows)
         {
@@ -542,16 +546,27 @@ namespace
         cfg_.data_bits = 8u;
         cfg_.stop_bits = 3u;
         EXPECT_EQ(open(115200u), -KOS_ENOTSUP);
-        cfg_.stop_bits = 1u;
-        cfg_.parity = 3u;
-        EXPECT_EQ(open(115200u), -KOS_ENOTSUP);
         EXPECT_EQ(g_part.writes(), 0u);
     }
 
-    TEST_F(Pl011, a_rate_no_divisor_reaches_is_refused_and_nothing_is_written)
+    TEST_F(Pl011, a_rate_at_an_end_of_the_divisor_programs_that_end)
+    {
+        EXPECT_EQ(open(1511811u), 1500000) << "the last request that rounds to IBRD 1";
+        EXPECT_EQ(g_part.run_ibrd, 1u);
+        EXPECT_EQ(g_part.run_fbrd, 0u);
+        EXPECT_EQ(open(23u), 23);
+        EXPECT_EQ(g_part.run_ibrd, 65217u);
+        EXPECT_EQ(kos_counter_load(&stats_.measured),
+                  KOS_UART_STAT_RX_BYTES | KOS_UART_STAT_RX_DROPPED | KOS_UART_STAT_RX_FRAMING
+                      | KOS_UART_STAT_RX_PARITY)
+            << "the part flags no noise";
+    }
+
+    TEST_F(Pl011, a_rate_past_the_divisor_s_reach_is_refused_before_the_enable)
     {
         EXPECT_EQ(open(3000000u), -KOS_ENOTSUP) << "IBRD would be 0";
         EXPECT_EQ(open(22u), -KOS_ENOTSUP) << "IBRD would pass 65535";
+        EXPECT_EQ(g_enabled_at, NO_PLACE) << "a block enabled for a rate it cannot run";
         g_clock_hz = (1u << 30) + 16000u;
         EXPECT_EQ(open(1u), -KOS_ENOTSUP) << "2^32 + 64000 must not wrap into IBRD 1000";
         EXPECT_EQ(g_part.writes(), 0u);

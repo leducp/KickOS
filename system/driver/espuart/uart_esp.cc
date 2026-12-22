@@ -56,6 +56,16 @@ namespace
     }
 }
 
+void kickos::espuart::rx_discard(uintptr_t regs)
+{
+    uint32_t const cnt = rxfifo_cnt(regs);
+    for (uint32_t i = 0; i < cnt; i++)
+    {
+        uint32_t const gone = r32(regs + ru::OFF_FIFO);
+        (void)gone;
+    }
+}
+
 extern "C"
 {
 
@@ -137,8 +147,19 @@ int32_t kos_uart_drained(struct kos_uart* u)
 {
     // Drained means the last stop bit has left the pin: the FIFO is empty AND the transmitter's
     // state machine is idle, since an empty FIFO still leaves one frame in the shifter.
-    uint32_t const fsm = (r32(u->regs + ru::OFF_TX_FSM) >> ru::ST_UTX_OUT_S) & ru::ST_UTX_OUT_MASK;
-    if (txfifo_cnt(u->regs) == 0u and fsm == ru::ST_UTX_OUT_IDLE)
+    //
+    // THE COUNT IS READ FIRST. A byte leaves the FIFO for the shifter between two reads, and the
+    // other order sees the state machine idle before it and the FIFO empty after it. On the ESP32
+    // both fields are in STATUS and one read serves.
+    uint32_t const status = r32(u->regs + ru::OFF_STATUS);
+    uint32_t fsm_word = status;
+    if (ru::OFF_TX_FSM != ru::OFF_STATUS)
+    {
+        fsm_word = r32(u->regs + ru::OFF_TX_FSM);
+    }
+    uint32_t const queued = (status >> ru::TXFIFO_CNT_S) & ru::TXFIFO_CNT_MASK;
+    uint32_t const fsm = (fsm_word >> ru::ST_UTX_OUT_S) & ru::ST_UTX_OUT_MASK;
+    if (queued == 0u and fsm == ru::ST_UTX_OUT_IDLE)
     {
         return 0;
     }
@@ -151,8 +172,8 @@ int32_t kos_uart_close(struct kos_uart* u)
     {
         return 0;
     }
-    // Framing and enable belong to the ROM on the LX6 and to PCR on the C6, and a CONF0
-    // rewrite truncates a frame still shifting.
+    // Enable belongs to the ROM on the LX6 and to PCR on the C6, and a CONF0 rewrite truncates
+    // a frame still shifting.
     r32(u->regs + ru::OFF_INT_ENA) = 0;
     r32(u->regs + ru::OFF_INT_CLR) = 0xFFFFFFFFu;
     u->regs = 0u;

@@ -56,13 +56,6 @@ kickos_add_unit_test(NAME drv_uart_flush
   INCLUDES "${PROJECT_SOURCE_DIR}/user/include" "${PROJECT_SOURCE_DIR}/system/include"
            "${PROJECT_BINARY_DIR}/generated/include")
 
-# The UART announce's polled write over a fake transmitter. HOST-ONLY: uart_announce.cc defines
-# public kos_* names.
-kickos_add_unit_test(NAME drv_uart_announce
-  SOURCES uart_announce.cc "${PROJECT_SOURCE_DIR}/user/src/uart_service_dev.cc"
-  INCLUDES "${PROJECT_SOURCE_DIR}/user/include" "${PROJECT_SOURCE_DIR}/system/include"
-           "${PROJECT_BINARY_DIR}/generated/include")
-
 # The USIC SSC engine's and UART backend's routing of their events onto their line's index, over
 # a host buffer for a window. usic/ holds the board_devices.h the SSC engine reads. HOST-ONLY:
 # usic_route.cc defines public kos_* names.

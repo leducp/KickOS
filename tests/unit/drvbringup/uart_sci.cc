@@ -154,7 +154,7 @@ namespace
         {
             cfg_.stats = &stats_;
             cfg_.baud = baud;
-            return kos_uart_open_window(&uart_, PLACE, nullptr, &cfg_);
+            return kos_uart_open_window(&uart_, PLACE, device_, &cfg_);
         }
 
         void receive(uint8_t byte, uint8_t flags)
@@ -175,11 +175,15 @@ namespace
                                        .rsv = 0u,
                                        .line_index = 0u};
         unsigned char dst_[4] = {};
+        char const* device_ = "/raw/sci6";
     };
 
     struct SciBench
     {
+        static constexpr kickos::test::uart::Part PART = kickos::test::uart::Part::SCI;
         static constexpr uint32_t BAUD = 115200u;
+        static constexpr kickos::test::uart::RateEdge EDGES[] = {
+            {15000000u, 7500000, 15000001u}, {115u, 115, 114u}, {1000000u, 937500, 0u}};
 
         void power_on()
         {
@@ -209,11 +213,64 @@ namespace
         EXPECT_EQ(g_part.writes, 0u);
     }
 
-    TEST_F(UartSci, an_open_with_no_clock_or_at_a_rate_past_the_divider_is_refused)
+    TEST_F(UartSci, a_rate_at_an_end_of_the_dividers_programs_that_end)
     {
-        EXPECT_EQ(open(1u), -KOS_ENOTSUP);
+        EXPECT_EQ(open(20000000u), 10000000) << "60 MHz / 6, the smallest divider";
+        EXPECT_EQ(g_part.brr, 0u);
+        EXPECT_EQ(g_part.semr, rs::SEMR_ABCSE);
+        EXPECT_EQ(open(115u), 115) << "60 MHz / (2048 x 254), in the largest divider";
+        EXPECT_EQ(g_part.brr, 253u);
+        EXPECT_EQ(count(stats_.measured),
+                  KOS_UART_STAT_RX_BYTES | KOS_UART_STAT_RX_DROPPED | KOS_UART_STAT_RX_FRAMING
+                      | KOS_UART_STAT_RX_PARITY)
+            << "the part flags no noise";
+    }
+
+    TEST_F(UartSci, a_rate_past_every_divider_s_reach_or_with_no_clock_is_refused_unwritten)
+    {
+        EXPECT_EQ(open(20000001u), -KOS_ENOTSUP) << "past the smallest divider";
+        EXPECT_EQ(open(114u), -KOS_ENOTSUP) << "past the largest";
         g_part.clock_hz = 0u;
         EXPECT_EQ(open(115200u), -KOS_ENOTSUP);
+        EXPECT_EQ(g_part.writes, 0u);
+    }
+
+    TEST_F(UartSci, six_base_clocks_per_bit_are_taken_where_they_are_the_nearest)
+    {
+        EXPECT_EQ(open(10000000u), 10000000);
+        EXPECT_EQ(g_part.semr, rs::SEMR_ABCSE);
+        EXPECT_EQ(g_part.smr & rs::SMR_CKS_MASK, 0u);
+        EXPECT_EQ(g_part.brr, 0u);
+        EXPECT_EQ(open(2000000u), 2000000) << "60 MHz / (6 x 5); 1875000 with 8 or 16";
+        EXPECT_EQ(g_part.semr, rs::SEMR_ABCSE);
+        EXPECT_EQ(g_part.brr, 4u);
+        EXPECT_EQ(open(1250000u), 1250000) << "60 MHz / (16 x 3) and / (6 x 8)";
+        EXPECT_EQ(g_part.semr, rs::SEMR_BGDM) << "a tie goes to 16 base clocks per bit";
+        EXPECT_EQ(g_part.brr, 2u);
+    }
+
+    TEST_F(UartSci, a_channel_without_six_base_clocks_per_bit_stops_at_eight)
+    {
+        // SCI12 reserves the bit, and a channel no board entry names is not known to have it.
+        for (char const* device : {"/raw/sci12", static_cast<char const*>(nullptr)})
+        {
+            device_ = device;
+            EXPECT_EQ(open(15000001u), -KOS_ENOTSUP) << "past 60 MHz / 8";
+            EXPECT_EQ(g_part.writes, 0u);
+            EXPECT_EQ(open(10000000u), 7500000);
+            EXPECT_EQ(g_part.semr, rs::SEMR_BGDM | rs::SEMR_ABCS);
+            g_part = Part{};
+        }
+        device_ = "/raw/sci1";
+        EXPECT_EQ(open(10000000u), 10000000) << "not a prefix match on sci12";
+    }
+
+    TEST_F(UartSci, an_adopted_divisor_of_six_base_clocks_per_bit_is_read_back)
+    {
+        g_part.semr = rs::SEMR_ABCSE | rs::SEMR_BGDM;
+        g_part.smr = 1u;
+        g_part.brr = 4u;
+        EXPECT_EQ(open(0u), 500000) << "60 MHz / (24 x 5)";
     }
 
     TEST_F(UartSci, an_open_that_cannot_read_its_rate_closes_the_channel)

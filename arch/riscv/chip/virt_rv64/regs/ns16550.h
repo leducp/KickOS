@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Philippe Leduc
 //
 // The 16550 as this chip seats it. Register and bit names: Texas Instruments PC16550D data sheet,
-// SNLS378C (June 1995, revised May 2015), section 8.6 (Tables 1 and 2, 8.6.2 to 8.6.7).
+// SNLS378C, section 8.6 (Tables 1 and 2, 8.6.2 to 8.6.7).
 
 #ifndef KICKOS_ARCH_RISCV_CHIP_VIRT_RV64_REGS_NS16550_H
 #define KICKOS_ARCH_RISCV_CHIP_VIRT_RV64_REGS_NS16550_H
@@ -42,6 +42,7 @@ namespace kickos::ns16550
     constexpr uint32_t LCR_STB = 1u << 2; // 2 stop bits, 1.5 at a 5-bit word
     constexpr uint32_t LCR_PEN = 1u << 3;
     constexpr uint32_t LCR_EPS = 1u << 4;
+    constexpr uint32_t LCR_STICK = 1u << 5; // with PEN: the parity bit is the inverse of EPS
     constexpr uint32_t LCR_DLAB = 1u << 7;
 
     constexpr uint32_t MCR_DTR = 1u << 0;

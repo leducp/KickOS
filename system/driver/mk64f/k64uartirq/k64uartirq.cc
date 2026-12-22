@@ -22,14 +22,7 @@
 namespace uart = kickos::uart;
 namespace mmap = kickos::mk64f::mmap;
 
-namespace
-{
-    constexpr uart::UartParams k_uart = {
-        .announce = "[k64uartirq] device up (IRQ TX/RX)\n",
-        .prime = true
-    };
-}
-
 // 115200, not the kernel's divisor: this driver reprograms the frame anyway, so the divisor is
 // written in the same pass.
-KICKOS_UART_CONSOLE_SERVICE(k64uartirq, k_uart, /*fallback_baud=*/115200u);
+KICKOS_UART_CONSOLE_SERVICE(k64uartirq, "[k64uartirq] device up (IRQ TX/RX)\n",
+                            /*fallback_baud=*/115200u);

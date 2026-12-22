@@ -35,6 +35,10 @@ namespace
     // 16 up to r1p4, 32 from r1p5 (1.2).
     constexpr uint32_t FIFO_DEPTH = 32u;
 
+    // The divisor in 64ths: IBRD 1 to 65535, the last with no fraction (3.3.6).
+    constexpr uint64_t DIV64_MIN = 1u << 6;
+    constexpr uint64_t DIV64_MAX = static_cast<uint64_t>(pl011::IBRD_MAX) << 6;
+
     void txim_set(uintptr_t regs, bool on)
     {
         uint32_t const imsc = r32(regs + pl011::IMSC);
@@ -68,6 +72,14 @@ namespace
         else if (cfg->parity == KOS_UART_PARITY_ODD)
         {
             lcr_h |= pl011::LCR_H_PEN;
+        }
+        else if (cfg->parity == KOS_UART_PARITY_MARK) // Table 3-11
+        {
+            lcr_h |= pl011::LCR_H_PEN | pl011::LCR_H_SPS;
+        }
+        else if (cfg->parity == KOS_UART_PARITY_SPACE)
+        {
+            lcr_h |= pl011::LCR_H_PEN | pl011::LCR_H_EPS | pl011::LCR_H_SPS;
         }
         else if (cfg->parity != KOS_UART_PARITY_NONE)
         {
@@ -162,23 +174,29 @@ int32_t kos_uart_open_window(struct kos_uart* u, uint32_t window, char const*,
     {
         return -KOS_ENOTSUP;
     }
+    // Settled before the enable: a rate refused leaves the block as found.
+    uint64_t div64 = 0u;
+    if (cfg->baud != 0u)
+    {
+        // The nearest divisor the part runs (3.3.6).
+        div64 = (static_cast<uint64_t>(clk) * 4u + cfg->baud / 2u) / cfg->baud;
+        if (div64 < DIV64_MIN or div64 > DIV64_MAX)
+        {
+            return -KOS_ENOTSUP;
+        }
+    }
     int32_t const enabled = pl011::enable(window);
     if (enabled != 0)
     {
         return enabled;
     }
-    uint64_t div64 = 0u;
-    if (cfg->baud != 0u)
-    {
-        div64 = (static_cast<uint64_t>(clk) * 4u + cfg->baud / 2u) / cfg->baud;
-    }
-    else
+    if (cfg->baud == 0u)
     {
         div64 = divisor_in_place(regs);
-    }
-    if (not div_valid(div64))
-    {
-        return -KOS_ENOTSUP;
+        if (not div_valid(div64))
+        {
+            return -KOS_ENOTSUP;
+        }
     }
     int32_t const rate = rate_of(clk, div64);
     if (rate < 0)
@@ -225,6 +243,8 @@ int32_t kos_uart_open_window(struct kos_uart* u, uint32_t window, char const*,
     u->regs = regs;
     u->window = static_cast<uint16_t>(window);
     u->stats = cfg->stats;
+    kos_uart_stats_measure(u->stats, KOS_UART_STAT_RX_BYTES | KOS_UART_STAT_RX_DROPPED
+                                         | KOS_UART_STAT_RX_FRAMING | KOS_UART_STAT_RX_PARITY);
     r32(regs + pl011::IMSC) = INT_RX_ARMED;
     return rate;
 }

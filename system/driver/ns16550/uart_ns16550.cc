@@ -53,6 +53,14 @@ namespace
         {
             lcr |= ns::LCR_PEN;
         }
+        else if (cfg->parity == KOS_UART_PARITY_MARK)
+        {
+            lcr |= ns::LCR_PEN | ns::LCR_STICK;
+        }
+        else if (cfg->parity == KOS_UART_PARITY_SPACE)
+        {
+            lcr |= ns::LCR_PEN | ns::LCR_EPS | ns::LCR_STICK;
+        }
         else if (cfg->parity != KOS_UART_PARITY_NONE)
         {
             return false;
@@ -173,7 +181,7 @@ int32_t kos_uart_open_window(struct kos_uart* u, uint32_t window, char const*,
     {
         uint64_t const per_bit = 16ull * cfg->baud;
         uint64_t const nearest = (clk + per_bit / 2u) / per_bit;
-        if (nearest > DIVISOR_MAX)
+        if (nearest < DIVISOR_MIN or nearest > DIVISOR_MAX)
         {
             return -KOS_ENOTSUP;
         }
@@ -211,6 +219,8 @@ int32_t kos_uart_open_window(struct kos_uart* u, uint32_t window, char const*,
     u->regs = regs;
     u->window = static_cast<uint16_t>(window);
     u->stats = cfg->stats;
+    kos_uart_stats_measure(u->stats, KOS_UART_STAT_RX_BYTES | KOS_UART_STAT_RX_DROPPED
+                                         | KOS_UART_STAT_RX_FRAMING | KOS_UART_STAT_RX_PARITY);
     ns::wr(u->regs, ns::REG_IER, ns::IER_ERBFI | ns::IER_ELSI);
     return rate;
 }

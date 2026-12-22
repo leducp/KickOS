@@ -69,7 +69,8 @@ namespace kickos::rx::reg::cgc
     // HCSTP resets to 1 under the OFS1 startup.S emits (HOCOEN = 1), and HOCOCR2 is writable
     // only while it is 1 (sec.9.2.12, 9.2.13).
     constexpr uint8_t HOCOCR_HCSTP = 1u << 0;
-    // 20 MHz is the one HCFRQ setting baud_select lands 115200 off within its tolerance.
+    // 20 MHz is the one HCFRQ setting baud_select lands 115200 off within its tolerance on a
+    // channel without SEMR.ABCSE.
     constexpr uint8_t HOCOCR2_HCFRQ_20MHZ = 0x02;
 
     // MODRV2[1:0]=00 selects the 20.1..24 MHz crystal drive range (sec.9.2.19);

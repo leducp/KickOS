@@ -7,11 +7,14 @@
 //
 //   struct Bench
 //   {
+//       static constexpr Part PART;         // its controller: what it must do is stated HERE
 //       static constexpr uint32_t BAUD;     // a rate its open accepts, 0 where it programs none
+//       static constexpr RateEdge EDGES[];  // requests on its model's clock: see RateEdge
 //       void power_on();                    // a channel its open accepts, its grants held
 //       int32_t open(struct kos_uart*, struct kos_uart_config const*); // on its window's place
 //       void refuse(struct kos_uart_config*); // the next open refuses, as late as the engine can
 //       uint32_t writes();                  // its register writes and platform calls so far
+//       void receive_noisy(unsigned char);  // where flags_noise(PART): a byte with that flag alone
 //   };
 
 #ifndef KICKOS_TESTS_UNIT_COMMON_UART_CONTRACT_H
@@ -26,6 +29,61 @@
 
 namespace kickos::test::uart
 {
+    enum class Part
+    {
+        PL011,
+        NS16550,
+        STM32F4,
+        K64,
+        SCI,
+        ESP32,
+        ESP32C6,
+        USIC
+    };
+
+    // Whether the controller's parity unit holds the parity bit at 1 or at 0: Arm DDI 0183G
+    // (r1p5) Table 3-11, SPS; TI PC16550D SNLS378C 8.6.2, bit 5. No other part's manual has
+    // one; the ESP32's CONF0 has a parity enable and an odd select alone (ESP32 TRM v5.8,
+    // Register 19.9).
+    constexpr bool sticks(Part part)
+    {
+        return part == Part::PL011 or part == Part::NS16550;
+    }
+
+    // Whether its receiver flags noise on a byte: RM0383 Rev 4 sec.19.6.1, NF; K64 Sub-Family
+    // Reference Manual (K64P144M120SF5RM, Rev. 5) 52.3.5, NF.
+    constexpr bool flags_noise(Part part)
+    {
+        return part == Part::STM32F4 or part == Part::K64;
+    }
+
+    // The receive counters its engine measures. The USIC engine receives nothing.
+    constexpr uint32_t measures(Part part)
+    {
+        if (part == Part::USIC)
+        {
+            return 0u;
+        }
+        uint32_t counters = KOS_UART_STAT_RX_BYTES | KOS_UART_STAT_RX_DROPPED
+                            | KOS_UART_STAT_RX_FRAMING | KOS_UART_STAT_RX_PARITY;
+        if (flags_noise(part))
+        {
+            counters |= KOS_UART_STAT_RX_NOISE;
+        }
+        return counters;
+    }
+
+    // A request and what it must give. At an end of the divider's range `taken` is the last
+    // request that still rounds to the end setting, `rate` what the channel then runs at and
+    // `refused` the next request past it. Inside the range `taken` is a request whose nearest
+    // setting is not the one below it, and `refused` is 0.
+    struct RateEdge
+    {
+        uint32_t taken;
+        int32_t rate;
+        uint32_t refused;
+    };
+
     template <typename Bench>
     class UartContract : public ::testing::Test
     {
@@ -78,9 +136,77 @@ namespace kickos::test::uart
         EXPECT_EQ(this->bench.writes(), writes) << "a store through an unbound object";
     }
 
+    TYPED_TEST_P(UartContract, stick_parity_is_framed_or_refused_with_nothing_written)
+    {
+        for (uint8_t parity : {KOS_UART_PARITY_MARK, KOS_UART_PARITY_SPACE})
+        {
+            this->bench.power_on();
+            this->cfg.parity = parity;
+            uint32_t const writes = this->bench.writes();
+            int32_t const opened = this->bench.open(&this->uart, &this->cfg);
+            if (sticks(TypeParam::PART))
+            {
+                EXPECT_GT(opened, 0);
+            }
+            else
+            {
+                EXPECT_EQ(opened, -KOS_ENOTSUP);
+                EXPECT_EQ(this->bench.writes(), writes);
+            }
+        }
+    }
+
+    TYPED_TEST_P(UartContract, a_rate_runs_at_the_nearest_setting_or_is_refused_unwritten)
+    {
+        for (RateEdge const& edge : TypeParam::EDGES)
+        {
+            this->bench.power_on();
+            this->cfg.baud = edge.taken;
+            EXPECT_EQ(this->bench.open(&this->uart, &this->cfg), edge.rate) << edge.taken;
+            if (edge.refused == 0u)
+            {
+                continue;
+            }
+            this->bench.power_on();
+            this->uart = {};
+            this->cfg.baud = edge.refused;
+            uint32_t const writes = this->bench.writes();
+            EXPECT_EQ(this->bench.open(&this->uart, &this->cfg), -KOS_ENOTSUP) << edge.refused;
+            EXPECT_EQ(this->bench.writes(), writes) << edge.refused;
+        }
+    }
+
+    TYPED_TEST_P(UartContract, an_open_states_the_receive_counters_its_controller_measures)
+    {
+        this->bench.refuse(&this->cfg);
+        ASSERT_LT(this->bench.open(&this->uart, &this->cfg), 0);
+        EXPECT_EQ(kos_counter_load(&this->stats.measured), 0u) << "stated by a refused open";
+        this->SetUp();
+        ASSERT_GT(this->bench.open(&this->uart, &this->cfg), 0);
+        EXPECT_EQ(kos_counter_load(&this->stats.measured), measures(TypeParam::PART));
+    }
+
+    TYPED_TEST_P(UartContract, a_noisy_byte_is_delivered_and_counted_where_the_receiver_flags_it)
+    {
+        if constexpr (flags_noise(TypeParam::PART))
+        {
+            ASSERT_GT(this->bench.open(&this->uart, &this->cfg), 0);
+            this->bench.receive_noisy(0x41u);
+            unsigned char got[2] = {};
+            EXPECT_EQ(kos_uart_read(&this->uart, got, sizeof(got)), 1u);
+            EXPECT_EQ(got[0], 0x41u);
+            EXPECT_EQ(kos_counter_load(&this->stats.rx_noise), 1u);
+            EXPECT_EQ(kos_counter_load(&this->stats.rx_bytes), 1u);
+        }
+    }
+
     REGISTER_TYPED_TEST_SUITE_P(UartContract, a_refused_open_leaves_the_object_unbound,
                                 a_malformed_request_is_refused_unbound_before_any_write,
-                                a_close_unbinds_the_object_and_a_second_one_writes_nothing);
+                                a_close_unbinds_the_object_and_a_second_one_writes_nothing,
+                                stick_parity_is_framed_or_refused_with_nothing_written,
+                                a_rate_runs_at_the_nearest_setting_or_is_refused_unwritten,
+                                an_open_states_the_receive_counters_its_controller_measures,
+                                a_noisy_byte_is_delivered_and_counted_where_the_receiver_flags_it);
 }
 
 #endif

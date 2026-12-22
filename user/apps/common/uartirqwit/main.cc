@@ -125,6 +125,17 @@ int main(int, char**)
               static_cast<unsigned>(kos_counter_load(&end.rx_dropped)));
     say(out);
     ok = ok and got == RX_WANT and rx_err == 0;
+    // The counters this witness judges.
+    constexpr uint32_t READ = KOS_UART_STAT_RX_BYTES | KOS_UART_STAT_RX_DROPPED
+                              | KOS_UART_STAT_IRQ_WAKES;
+    if ((kos_counter_load(&end.measured) & READ) != READ)
+    {
+        ksnprintf(out, sizeof(out), "[uartirqwit] FAIL: measured=0x%x lacks 0x%x\n",
+                  static_cast<unsigned>(kos_counter_load(&end.measured)),
+                  static_cast<unsigned>(READ));
+        say(out);
+        ok = false;
+    }
 
     say("[uartirqwit] lone ready\n");
     uint32_t lone = 0;

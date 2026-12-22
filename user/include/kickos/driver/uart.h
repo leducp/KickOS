@@ -75,25 +75,9 @@ extern "C"
         {
             return -KOS_EINVAL;
         }
-        if (cfg->rsv != 0u)
+        if (cfg->rsv != 0u or cfg->parity > KOS_UART_PARITY_SPACE)
         {
             return -KOS_EINVAL;
-        }
-        return 0;
-    }
-
-    // The rate clause a backend that CANNOT REPROGRAM ITS DIVISOR refuses. Returns 0, or
-    // -KOS_ENOTSUP. Call right after kos_uart_cfg_check, and ONLY from such a backend: one
-    // that can program a rate must not call it.
-    //
-    // -KOS_ENOTSUP WHATEVER THE LOCAL REASON, write-protected divider included. -KOS_EPERM
-    // is a register write the platform actually denied, and answering it here reads as a
-    // store more privilege could make, so a consumer retries a request nothing can satisfy.
-    static inline int32_t kos_uart_cfg_check_fixed_rate(struct kos_uart_config const* cfg)
-    {
-        if (cfg->baud != 0u)
-        {
-            return -KOS_ENOTSUP;
         }
         return 0;
     }
@@ -110,15 +94,18 @@ extern "C"
     //
     // THE RETURN IS NEVER AN ECHO OF cfg->baud. A backend that can neither program the
     // rate nor read it back REFUSES: a consumer that cannot tell "programmed" from
-    // "ignored" has no way to learn its bytes are leaving at the wrong rate. Divisor
-    // rounding means the achieved rate normally differs from the request by a fraction of a
-    // percent, and the value returned is the rounded-down truth rather than the request.
+    // "ignored" has no way to learn its bytes are leaving at the wrong rate.
+    //
+    // cfg->baud IS ANY RATE THE CHANNEL'S DIVIDER CAN REACH: the open programs the nearest
+    // setting the divider has and returns the rate that gives, rounded down. THE RETURN IS WHAT
+    // TELLS THE CALLER HOW CLOSE IT GOT, and whether that is close enough is the caller's to
+    // judge. -KOS_ENOTSUP only where the hardware cannot: a request that rounds to no setting
+    // of the divider, or past a maximum the part's manual states. A channel whose divider the
+    // backend cannot write has the one setting it runs at.
     //
     // cfg->baud == 0 asks for no rate change: the channel keeps whatever divisor it already
     // has and open reports that rate. It is not a licence to return an unknown rate; a
-    // backend that cannot read its divisor back still refuses. A backend that cannot
-    // reprogram its divisor at all serves cfg->baud == 0 and nothing else, refusing every
-    // other rate through kos_uart_cfg_check_fixed_rate.
+    // backend that cannot read its divisor back still refuses.
     //
     // A BACKEND THAT DOES REPROGRAM WAITS FOR ITS TRANSMIT PATH TO GO IDLE FIRST, and refuses
     // -KOS_EBUSY when its own bound expires with the path still busy. Writing the divisor or
@@ -128,18 +115,25 @@ extern "C"
     // open found it and a caller may retry.
     //
     // Errors, one meaning each; every backend runs kos_uart_cfg_check first:
-    //   -KOS_EINVAL   a cfg kos_uart_cfg_check rejects.
+    //   -KOS_EINVAL   a malformed cfg: what kos_uart_cfg_check rejects, or a line_index the
+    //                 backend's device has no line for.
     //   -KOS_ENOENT   a name no UART row of the board carries.
     //   -KOS_EACCES   a row whose raw device the caller holds no grant of.
     //   -KOS_EBADF    a place that holds no device window.
     //   -KOS_EPERM    a register store the platform refused.
     //   -KOS_EBUSY    a block the kernel holds, or a transmit path still busy at the bound.
-    //   -KOS_EIO      a block that never left reset.
-    //   -KOS_ENOTSUP  a frame, rate, clock or gate this platform cannot do.
+    //   -KOS_EIO      a block that does not answer: one that never left reset, or whose register
+    //                 update never completes.
+    //   -KOS_ENOTSUP  a frame, rate, clock or gate this platform cannot do: a parity its
+    //                 controller cannot express, stick parity (MARK, SPACE) included.
+    // A backend whose block the kernel gates (the K64's, the RP's PL011) answers what
+    // kos_periph_enable does: -KOS_EBADF, -KOS_EBUSY, -KOS_EIO or -KOS_ENOTSUP, as above.
     //
     // cfg->stats is validated ONCE here and never again: a consumer that wants no counters
     // supplies a private struct rather than a null pointer. The service route points it at
-    // the shared ring block, where the counters outlive the driver thread.
+    // the shared ring block, where the counters outlive the driver thread. AN ACCEPTED OPEN
+    // ADDS TO stats->measured THE RECEIVE COUNTERS ITS CONTROLLER CAN MEASURE
+    // (kos_uart_stats_measure); a refused one adds none.
     //
     // Nothing may transfer before open returns non-negative. Several parts also make the
     // divisor unwritable while the transmitter is enabled.
@@ -166,6 +160,9 @@ extern "C"
     // error. The call examines at most n received words, dropped ones included, SO A RETURN OF
     // 0 DOES NOT SAY THE RECEIVER IS EMPTY: n words all dropped return 0 with more behind them.
     // Only a return below n with nothing dropped by the call does.
+    //
+    // A BYTE THE RECEIVER FLAGGED AS NOISY IS COUNTED IN stats.rx_noise AND DELIVERED, unless a
+    // framing or parity error drops it: the flag warns about the line and condemns no byte.
     //
     // A HARDWARE OVERRUN IS COUNTED IN stats.rx_dropped, once for each overrun flag seen, and
     // the bytes read around it are delivered. The count is a lower bound: the flag says one
