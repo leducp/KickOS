@@ -37,6 +37,11 @@ PARTITION_REGION = ("    cache: cached # shared by tasks of this image only, on 
 PARTNERS = {"qemu-arm64-node.yaml": PONG % ("qemu-arm64", "", "uncached", 8192)}
 VARIANTS = [
     ("xmc4800-relax.yaml", "xmc4800-hosted.yaml", XMC_HOSTED, None),
+    # One task running xmcssc twice, on two channels.
+    ("xmc4800-relax.yaml", "xmc4800-twice.yaml", XMC_HOSTED + [
+        ("        accepts: [coarse_gate]\n", "        accepts: [coarse_gate]\n      - name: spi1\n        driver: xmcssc\n"
+         "        devices: [/raw/usic1/ch0]\n        lines: { irq: /raw/usic1/sr0 }\n        serves: /dev/spi1\n"
+         "        priority: 10\n")], None),
     ("qemu-x86_64.yaml", "qemu-x86_64-programs.yaml",
      [("program: main", "program: app-prog"), ("program: health", "program: main")], None),
     ("qemu-arm64.yaml", "qemu-arm64-variant.yaml", [
@@ -91,6 +96,16 @@ EXPECTED = {
         ("grant", {"kind": "endpoint_hosted"}, {"path": "/dev/spi0", "target": "4", "cap_slot": "cap0+2"}),
         ("grant", {"kind": "line", "path": "/raw/usic0/sr1"}, {"cap_slot": "cap0+2", "flags": "-"}),
         ("grant", {"kind": "line", "path": "/raw/usic0/sr0"}, {"cap_slot": "none"}),
+    ],
+    "xmc4800-twice.yaml": [
+        ("task", {"name": "xmcssc"}, {"entry": "xmc_spi0_start", "flags": "hosted", "host": "1"}),
+        ("task", {"name": "spi1"}, {"entry": "xmc_spi0_start", "flags": "hosted", "host": "1"}),
+        ("instance", {"name": "xmcssc"}, {"task": "4", "device": "/raw/usic0/ch1", "window": "0", "lines": "85:1",
+                                          "launch": "none"}),
+        ("instance", {"name": "spi1"}, {"task": "5", "device": "/raw/usic1/ch0", "window": "0", "lines": "90:0",
+                                        "launch": "none"}),
+        ("instance", {"name": "console"}, {"task": "0", "device": "/raw/usic0/ch0", "window": "0", "lines": "84:0",
+                                           "launch": "slots"}),
     ],
     "qemu-arm64.yaml": [
         ("task", {"name": "app"}, {"core_mask": "0x4"}),
@@ -163,8 +178,8 @@ def stub_source(table):
     out.extend(["static volatile int entry_sink;", ""])
     for n, (symbol, kind) in enumerate(table.externs):
         if kind == "driver":
-            out.append("int %s(struct kos_driver_instance* instance)" % symbol)
-            out.extend(["{", "    (void)instance;", "    return %d;" % (n + 1), "}", ""])
+            out.append("int %s(struct kos_driver_start const* start)" % symbol)
+            out.extend(["{", "    (void)start;", "    return %d;" % (n + 1), "}", ""])
         else:
             # A program's entry is main, the walker's own.
             out.extend(["int %s(int argc, char** argv);" % symbol, ""])

@@ -74,6 +74,8 @@ namespace
     // The read on which one received frame shows; 0 never.
     uint32_t g_rx_reads = 0;
     uint32_t g_rx_on_read = 0;
+    // The register block the last fill-level read named.
+    uintptr_t g_rx_regs = 0;
     uint32_t g_clock_hz = 60000000u;
 
     uintptr_t gpioc()
@@ -133,6 +135,7 @@ namespace
             memset(g_other_window, 0, sizeof(g_other_window));
             g_held = {PLACE, mmap_k64::DSPI0_BASE, sizeof(mmap_k64::g_dspi0_window),
                       KOS_WINDOW_DEVICE, DEVICE};
+            kickos::test::g_second = {};
             g_enables = 0;
             g_enabled_place = NO_PLACE;
             g_enable_rc = 0;
@@ -144,6 +147,7 @@ namespace
             g_psor_at_disable = 0;
             g_rx_reads = 0;
             g_rx_on_read = 0;
+            g_rx_regs = 0;
             g_clock_hz = 60000000u;
 
             struct kos_spi_bus_config const cfg = bus_config();
@@ -156,8 +160,9 @@ namespace
     };
 }
 
-uint32_t kickos::mk64f::driver::dspi_rx_count(uintptr_t)
+uint32_t kickos::mk64f::driver::dspi_rx_count(uintptr_t regs)
 {
+    g_rx_regs = regs;
     g_rx_reads++;
     if (g_rx_on_read != 0u and g_rx_reads == g_rx_on_read)
     {
@@ -334,6 +339,66 @@ TEST_F(DspiStall, the_peripheral_calls_take_the_place_and_an_empty_one_is_ebadf)
     EXPECT_EQ(g_clock_place, OTHER_PLACE);
     EXPECT_EQ(kos_spi_bus_close(&placed), 0);
     EXPECT_EQ(g_disabled_place, OTHER_PLACE);
+}
+
+// One task driving two buses in one loop, as a motor driver on one and an encoder on the other.
+TEST_F(DspiStall, two_buses_held_by_one_task_each_reach_only_their_own_registers)
+{
+    constexpr uintptr_t CTAR0 = 0x0Cu;
+    constexpr uintptr_t PUSHR = 0x34u;
+    constexpr uintptr_t POPR = 0x38u;
+    constexpr uint32_t SECOND_PLACE = 3u;
+    constexpr uint32_t SECOND_CS_BIT = 1u << 20; // PTB20
+    uintptr_t const first = mmap_k64::DSPI0_BASE;
+    uintptr_t const second = reinterpret_cast<uintptr_t>(g_other_window);
+    uintptr_t const gpiob = mmap_k64::GPIOA_BASE + mmap_k64::GPIO_STRIDE;
+    kickos::test::g_second = {SECOND_PLACE, second, sizeof(g_other_window), KOS_WINDOW_DEVICE,
+                              "/raw/dspi2"};
+
+    struct kos_spi_bus_config const cfg = bus_config();
+    struct kos_spi_bus encoder_bus;
+    ASSERT_EQ(kos_spi_bus_open(&encoder_bus, "/dev/spi2", &cfg), 0);
+    struct kos_spi_device encoder;
+    ASSERT_GT(open_device(&encoder, &encoder_bus, 250000u), 0);
+    EXPECT_EQ(bus_.regs, first) << "opening the second bus moved the first";
+    EXPECT_EQ(encoder_bus.regs, second);
+    ASSERT_NE(dev_.prog[0], encoder.prog[0]) << "the arm tells the two devices apart by their rate";
+
+    reg(first + POPR) = 0xA1u;
+    reg(second + POPR) = 0xB2u;
+    for (unsigned char round = 0u; round < 3u; round++)
+    {
+        unsigned char motor_byte = static_cast<unsigned char>(0x10u + round);
+        unsigned char encoder_byte = static_cast<unsigned char>(0x20u + round);
+
+        // The frame comes back on the second fill-level read, after its byte was pushed.
+        g_rx_reads = 0u;
+        g_rx_on_read = 2u;
+        reg(gpioc() + PSOR) = 0u;
+        ASSERT_EQ(transfer_or_die(&dev_, &motor_byte, 1u), 1);
+        EXPECT_EQ(g_rx_regs, first);
+        EXPECT_EQ(motor_byte, 0xA1u) << "the first bus read another's receive register";
+        EXPECT_EQ(reg(first + CTAR0), dev_.prog[0]);
+        EXPECT_EQ(reg(gpioc() + PSOR), CS_BIT);
+
+        g_rx_reads = 0u;
+        reg(gpiob + PSOR) = 0u;
+        ASSERT_EQ(transfer_or_die(&encoder, &encoder_byte, 1u), 1);
+        EXPECT_EQ(g_rx_regs, second);
+        EXPECT_EQ(encoder_byte, 0xB2u) << "the second bus read another's receive register";
+        EXPECT_EQ(reg(second + CTAR0), encoder.prog[0]);
+        EXPECT_EQ(reg(gpiob + PSOR), SECOND_CS_BIT);
+
+        EXPECT_EQ(reg(first + CTAR0), dev_.prog[0])
+            << "the second bus's transfer reached the first's registers";
+        EXPECT_EQ(reg(first + PUSHR), 0x10u + round);
+        EXPECT_EQ(reg(second + PUSHR), 0x20u + round);
+    }
+
+    EXPECT_EQ(kos_spi_bus_close(&encoder_bus), 0);
+    EXPECT_EQ(g_disabled_place, SECOND_PLACE);
+    EXPECT_EQ(bus_.regs, first) << "closing one bus closed the other";
+    EXPECT_EQ(reg(first + MCR), MCR_MSTR) << "and halted its module";
 }
 
 TEST_F(DspiStall, the_name_and_the_window_reach_the_same_row)

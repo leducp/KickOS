@@ -74,16 +74,48 @@ enum kos_table_region_flags
     KOS_TABLE_REGION_PARTITION = 1 << 7
 };
 
-struct kos_driver_instance;
+struct kos_driver_start;
 struct kos_table_task;
 
 // The entry the init passes each task, which its lookups take.
 typedef struct kos_table_task kos_self_t;
 
-// A task's entry, a program's main or a packaged driver's start, as `driver` says.
+// A line of a driver instance: its number at the interrupt controller, and its index among its
+// device's lines, which a device routing its events onto one of them is programmed with.
+struct kos_driver_line
+{
+    uint16_t number;
+    uint16_t index;
+};
+
+// What a driver thread past the barrier starts with, written by the bring-up.
+struct kos_driver_launch
+{
+    void (*entry)(void*);
+    void* arg;
+    void* latch;
+};
+
+// One instance of a packaged driver, emitted beside the table into the image that runs it.
+struct kos_driver_instance
+{
+    int (*start)(struct kos_driver_start const* start);
+    struct kos_table_task const* task; // its table record: priority, ceiling, core, authority
+    char const* name;   // the task's name, which a descriptor thread naming none takes
+    char const* device; // its window's /raw path, null for none
+    // A slot per thread of its driver past the barrier, in zeroed memory of the image; null for
+    // a driver with no barrier.
+    struct kos_driver_launch* launch;
+    uint16_t window;      // the place of its register window in the spawn list of the thread that
+                          // drives it, KOS_TABLE_NONE for none
+    struct kos_driver_line lines[2]; // its lines by role
+    uint8_t line_count;
+};
+
+// A task's entry, a program's main or a packaged driver's instance, as `driver` says.
 union kos_table_entry
 {
-    int (*driver)(struct kos_driver_instance* instance);
+    struct kos_driver_instance const* driver;
     int (*program)(int argc, char** argv);
     uint64_t width;
 };

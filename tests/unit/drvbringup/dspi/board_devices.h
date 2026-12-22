@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Philippe Leduc
 //
 // frdmk64f's generated device table, in the shape the chip generator emits it: DSPI0 with one
-// GPIO chip select on PTC4.
+// GPIO chip select on PTC4, and a second bus over DSPI2 with its chip select on PTB20.
 
 #ifndef KICKOS_TESTS_UNIT_DRVBRINGUP_DSPI_BOARD_DEVICES_H
 #define KICKOS_TESTS_UNIT_DRVBRINGUP_DSPI_BOARD_DEVICES_H
@@ -47,12 +47,17 @@ namespace kickos::mk64f::board
         {2u, 4u},
     };
 
+    inline constexpr gpio_pin spi2_chip_selects[] = {
+        {1u, 20u},
+    };
+
     inline constexpr device device_rows[] = {
         {"/dev/spi0", "/raw/dspi0", spi0_pins, 3u, spi0_chip_selects, 1u},
         {"/dev/uart9", "/raw/dspi0", nullptr, 0u, nullptr, 0u},
+        {"/dev/spi2", "/raw/dspi2", nullptr, 0u, spi2_chip_selects, 1u},
     };
     inline constexpr device const* devices = device_rows;
-    inline constexpr uint32_t device_count = 2u;
+    inline constexpr uint32_t device_count = 3u;
 }
 
 #endif

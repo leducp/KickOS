@@ -143,6 +143,8 @@ class Driver:
         # capabilities its spawn delegates, and the badged copies of the driver's notification
         # among them.
         self.threads = []
+        # The first thread that waits on the readiness latch, or None for a driver with none.
+        self.barrier = None
         self.caps = []
         self.badged = []
         # The index of the thread that receives on the endpoint.
@@ -724,6 +726,8 @@ def check_driver(f, node, what, manifest):
                  "%s serves the console over the board's USB device controller and takes no console" % what)
     if "barrier" in values:
         barrier = word_or_integer(f, values["barrier"], "%s barrier" % what, "none", 8)
+        if isinstance(barrier, int):
+            driver.barrier = barrier
         if isinstance(barrier, int) and block == "none":
             f.refuse(values["barrier"], "manifest.barrier",
                      "%s polls a readiness latch after %d thread(s), and the latch lives in the ring "

@@ -56,9 +56,9 @@
                       "the " #svc_name " cap positions do not match KOS_UART_CAP_*");       \
     }                                                                                       \
                                                                                             \
-    extern "C" int svc_name##_console_start(struct kos_driver_instance* instance)           \
+    extern "C" int svc_name##_console_start(struct kos_driver_start const* start)           \
     {                                                                                       \
-        return ::kickos::driver::bring_up(k_desc, instance);                                \
+        return ::kickos::driver::bring_up(k_desc, start);                                   \
     }
 
 #endif

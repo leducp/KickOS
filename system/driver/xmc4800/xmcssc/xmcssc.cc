@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// XMC4800/USIC0-CH1 SSC (SPI) bus SERVICE (see <kickos/driver/xmcssc.h>). This file owns NO
+// XMC4800 USIC SSC (SPI) bus SERVICE (see <kickos/driver/xmcssc.h>). This file owns NO
 // register: the silicon is spi_usic.cc and the wire choreography is <kickos/sys/spi_service.h>.
 //
 // THE SERVICE'S CLASS INSTANCE IS PRIVATE TO THIS LIBRARY: its five class symbols are renamed
@@ -22,7 +22,6 @@
 #include <kickos/driver/spi.h>
 #include <kickos/sys/driver_service.h>
 #include <kickos/sys/spi_service.h>
-#include <kickos/sys/table.h> // KOS_TABLE_NONE
 
 #include <stdint.h>
 
@@ -31,8 +30,8 @@ namespace spi = kickos::spi;
 
 namespace
 {
-    // UNPRIVILEGED driver thread, on the U0C1 window the driver's DEVICE pins. USIC0's module clock
-    // and reset are released here, or by the kernel's console bring-up where the console is USIC0's.
+    // UNPRIVILEGED driver thread, on the channel window its instance names. The module's clock and
+    // reset are released here, or by the kernel's console bring-up for the console's module.
     void bus_thread(void* arg)
     {
         // The line is already owned before the bus open arms RIEN/AIEN, which is the ordering
@@ -56,7 +55,7 @@ namespace
             drv::trap();
         }
 
-        kos::print("[xmcssc] SPI service up (USIC0-CH1 SSC, IRQ-paced, HW CS on SELO0)\n");
+        kos::print("[xmcssc] SPI service up (SSC, IRQ-paced, HW CS on SELO0)\n");
 
         (void)spi::serve_loop(&bus);
 
@@ -74,13 +73,8 @@ namespace
 
 extern "C"
 {
-    int xmc_spi0_start(struct kos_driver_instance* instance)
+    int xmc_spi0_start(struct kos_driver_start const* start)
     {
-        if (instance->window == KOS_TABLE_NONE)
-        {
-            kos::print("[xmcssc] ERROR: the instance holds no register window\n");
-            return -KOS_EBADF;
-        }
-        return drv::bring_up(k_desc, instance);
+        return drv::bring_up(k_desc, start);
     }
 }

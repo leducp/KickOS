@@ -7,13 +7,13 @@
 #ifndef KICKOS_TESTS_UNIT_INITWALK_DRIVERS_H
 #define KICKOS_TESTS_UNIT_INITWALK_DRIVERS_H
 
-struct kos_driver_instance;
+struct kos_driver_start;
 
 extern "C"
 {
-    int xmcuartirq_console_start(struct kos_driver_instance* instance);
-    int testdrv_start(struct kos_driver_instance* instance);
-    int xmc_spi0_start(struct kos_driver_instance* instance);
+    int xmcuartirq_console_start(struct kos_driver_start const* start);
+    int testdrv_start(struct kos_driver_start const* start);
+    int xmc_spi0_start(struct kos_driver_start const* start);
 }
 
 #endif

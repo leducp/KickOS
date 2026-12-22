@@ -5,10 +5,11 @@
 # with no window and no line, one of them settling before its first receive, testpl011, a console
 # driver over a PL011's window that only the console restart witness on QEMU `virt` composes,
 # testline, whose lines only the line witness on QEMU `virt` binds and whose raiser holds line 0
-# for SIGNAL alone, and testusic, a console driver over an XMC4800 USIC channel that scrambles it
-# on request, which only conreclaim composes. Built under KICKOS_TEST_DRIVERS alone, which only
-# a witness preset or an operator's configure sets: tests/integration/check_test_drivers_absent.sh
-# holds every other package to none.
+# for SIGNAL alone, testtwin, which one task of the twin witness there runs twice, and testusic,
+# a console driver over an XMC4800 USIC channel that scrambles it on request, which only
+# conreclaim composes. Built under KICKOS_TEST_DRIVERS alone, which only a witness preset or an
+# operator's configure sets: tests/integration/check_test_drivers_absent.sh holds every other
+# package to none.
 
 kickos_add_driver(testexits SOURCES testexits.cc BLOCK none BARRIER none POSTURE retain START testexits_start
                   THREAD service ENTRY service CAPS ep:wait)
@@ -36,6 +37,10 @@ if(KICKOS_CHIP STREQUAL "virt_arm64")
                            CAPS notify:wait routed:wait held:wait
                     THREAD service ENTRY service CAPS ep:wait
                     THREAD raiser ENTRY raiser CAPS routed:signal)
+
+  kickos_add_driver(testtwin SOURCES testtwin.cc LINES irq:edge
+                    BLOCK none BARRIER none POSTURE retain START testtwin_start
+                    THREAD service ENTRY service ARG instance CAPS ep:wait notify:wait irq:wait)
 endif()
 
 # The USIC backend uart_usic.cc is the one xmcuartirq compiles, so an image links one of the two.

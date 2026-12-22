@@ -17,15 +17,15 @@
 extern "C"
 {
 
-int xmc_spi0_start(struct kos_driver_instance* instance)
+int xmc_spi0_start(struct kos_driver_start const* start)
 {
-    (void)instance;
+    (void)start;
     return 0;
 }
 
-int xmcuartirq_console_start(struct kos_driver_instance* instance)
+int xmcuartirq_console_start(struct kos_driver_start const* start)
 {
-    (void)instance;
+    (void)start;
     return 0;
 }
 

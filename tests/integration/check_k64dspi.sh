@@ -38,7 +38,7 @@ if has_e '^\[k64dspi\] BYTE_TEST attempt [0-9]+: .*\(xfer ERR'; then
     jfail xfer "a BYTE_TEST transfer failed"
 fi
 jno_panic "a panic in k64dspi"
-_up='[k64dspi] SPI service up (DSPI0, polled FIFO, GPIO CS)'
+_up='[k64dspi] SPI service up (polled FIFO, GPIO CS)'
 if grep -q '^KICKOS_SPI_LOCAL_ENGINE:BOOL=ON' "$BUILD/CMakeCache.txt"; then
     if has_f "$_up"; then
         jfail posture "k64dspi's service came up in a build that links the local engine"

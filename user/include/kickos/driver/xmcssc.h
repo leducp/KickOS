@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// The XMC4800 USIC0-CH1 SSC (SPI) bus SERVICE, the XMC sibling of the K64F DSPI0 service
+// The XMC4800 USIC SSC (SPI) bus SERVICE, the XMC sibling of the K64F DSPI service
 // (<kickos/driver/k64dspi.h>). A client reaches it through the SPI class
 // <kickos/driver/spi.h> with kickos_spi_proxy linked as its backend. Device slots are tracked by
 // the caller's own request byte, so several devices behind ONE client are supported and
@@ -24,10 +24,10 @@ extern "C"
 {
 #endif
 
-    struct kos_driver_instance;
+    struct kos_driver_start;
 
     // The SPI bus driver's START. Returns 0, or a negative -KOS_E*.
-    int xmc_spi0_start(struct kos_driver_instance* instance);
+    int xmc_spi0_start(struct kos_driver_start const* start);
 
 #ifdef __cplusplus
 }

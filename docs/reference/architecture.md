@@ -1536,14 +1536,17 @@ feeds the slave app.
   `k` raising bit `k`. Every refusal it can know comes before the publish: a line still retiring
   from its last holder answers `-KOS_EAGAIN`, a line held `-KOS_EBUSY`. The entry thread runs
   `kickos_driver_task`, which hands the driver's `START` the `kos_driver_instance` its table
-  record and block make.
+  record names and its block. The composition tool emits that instance as constant data into the
+  image that runs it, with a zeroed launch slot for each of its threads past the barrier.
 - **A driver inside a task.** A driver listed under a task's `drivers` has a table record, flagged
   `KOS_TABLE_TASK_HOSTED` and naming its host, and no declaration. The init never starts it, but
   reserves its ring block and creates the host with that block as the task's shared block. The
   host's entry thread brings the driver up before the task's own entry: it takes the endpoint the
   init passed it, makes the notification and its doorbell, claims each line and binds it to its
-  bit, then calls the driver's `START`. The bring-up spawns every descriptor thread from that
-  layout, thread 0 with the driver's windows and authority. A driver with a readiness latch is
+  bit, then calls the driver's `START` with the driver's own instance, so a task may run one
+  driver several times, one at most with a ring block, the task having one shared block. The
+  bring-up spawns every descriptor thread from that layout, thread 0 with the driver's windows
+  and authority. A driver with a readiness latch is
   waited on until the latch reads service-ready, which its service thread publishes once the
   device half is up and just before its first receive. The host then sends the endpoint a
   zero-length probe, bounded past the readiness wait, and a receive is the only thing that

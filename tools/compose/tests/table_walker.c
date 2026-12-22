@@ -154,7 +154,7 @@ int main(void)
         uintptr_t entry = (uintptr_t)t->entry.program;
         if (t->driver != KOS_TABLE_NONE)
         {
-            entry = (uintptr_t)t->entry.driver;
+            entry = (uintptr_t)t->entry.driver->start;
         }
         printf("task %u name=%s entry=%s", n, text_at(strings, h->strings_size, t->name), symbol_at(entry));
         print_index("driver", t->driver);
@@ -186,6 +186,41 @@ int main(void)
         {
             ++faults;
         }
+    }
+
+    for (unsigned n = 0; n < h->task_count; ++n)
+    {
+        if (tasks[n].driver == KOS_TABLE_NONE)
+        {
+            continue;
+        }
+        struct kos_driver_instance const* in = tasks[n].entry.driver;
+        char const* device = "-";
+        if (in->device != NULL)
+        {
+            device = in->device;
+        }
+        printf("instance %u task=%u name=%s device=%s", n, (unsigned)(in->task - tasks), in->name, device);
+        print_index("window", in->window);
+        printf(" lines=");
+        if (in->line_count == 0)
+        {
+            printf("-");
+        }
+        for (unsigned k = 0; k < in->line_count; ++k)
+        {
+            if (k != 0)
+            {
+                printf(",");
+            }
+            printf("%u:%u", (unsigned)in->lines[k].number, (unsigned)in->lines[k].index);
+        }
+        char const* launch = "none";
+        if (in->launch != NULL)
+        {
+            launch = "slots";
+        }
+        printf(" launch=%s\n", launch);
     }
 
     for (unsigned n = 0; n < h->grant_count; ++n)

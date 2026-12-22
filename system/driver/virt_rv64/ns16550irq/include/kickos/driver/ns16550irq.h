@@ -15,11 +15,11 @@ extern "C"
 {
 #endif
 
-    struct kos_driver_instance;
+    struct kos_driver_start;
 
     // The driver's START. Returns 0, or -1 on any failure.
     // The task's priority must be at or above every stdout client's: a rendezvous donates none.
-    int ns16550irq_console_start(struct kos_driver_instance* instance);
+    int ns16550irq_console_start(struct kos_driver_start const* start);
 
 #ifdef __cplusplus
 }

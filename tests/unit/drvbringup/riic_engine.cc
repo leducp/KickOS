@@ -21,6 +21,7 @@
 #include <stdint.h>
 #include <string.h>
 
+#include <algorithm>
 #include <memory>
 #include <string>
 #include <vector>
@@ -74,6 +75,44 @@ namespace
 
     std::unique_ptr<Host> g_host;
 
+    // A second channel, RIIC0 behind `/dev/i2c2`, held once a case makes it: its window in
+    // kickos::test::g_second, its lines, its notification bit and its pins.
+    constexpr uint32_t SECOND_PLACE = 4u;
+    constexpr uintptr_t SECOND_BASE = 0x00088300u;
+    constexpr kos_cap_t SECOND_LINE_CAP = 60;
+    constexpr uint32_t SECOND_NOTE_BIT = 5u;
+    constexpr uint32_t SECOND_PORT = 1u;
+    constexpr uint32_t SECOND_SDA_PIN = 3u;
+    std::unique_ptr<Host> g_second_host;
+    kickos::test::WindowFake& g_second_held = kickos::test::g_second;
+    // The channel the driver last reached, whose clock it reads.
+    Host* g_reached = nullptr;
+
+    Host& host_at(uint32_t place)
+    {
+        if (g_second_host != nullptr and place == g_second_held.place)
+        {
+            return *g_second_host;
+        }
+        EXPECT_EQ(place, g_held.place);
+        return *g_host;
+    }
+
+    Host* host_of(uintptr_t addr)
+    {
+        if (g_second_host != nullptr and addr - g_second_held.base < WINDOW_SIZE)
+        {
+            g_reached = g_second_host.get();
+            return g_reached;
+        }
+        if (addr - g_held.base < WINDOW_SIZE)
+        {
+            g_reached = g_host.get();
+            return g_reached;
+        }
+        return nullptr;
+    }
+
     struct kos_i2c_bus_config lines()
     {
         struct kos_i2c_bus_config cfg = {};
@@ -93,6 +132,9 @@ namespace
         void power_on()
         {
             g_host = std::make_unique<Host>();
+            g_second_host.reset();
+            g_reached = g_host.get();
+            g_second_held = {};
             g_held = {PLACE, Model::BASE, WINDOW_SIZE, KOS_WINDOW_DEVICE, DEVICE};
         }
 
@@ -165,57 +207,63 @@ namespace
 uint32_t mmio_read(uintptr_t addr, uint32_t width)
 {
     EXPECT_EQ(width, 1u) << "the register file is byte-mapped";
-    if (addr - g_held.base >= WINDOW_SIZE)
+    Host* const host = host_of(addr);
+    if (host == nullptr)
     {
         ADD_FAILURE() << "a read outside the window kos_window_get answered";
         return 0u;
     }
-    return g_host->model.read(addr - g_held.base);
+    return host->model.read(addr & (WINDOW_SIZE - 1u));
 }
 
 void mmio_write(uintptr_t addr, uint32_t width, uint32_t value)
 {
     EXPECT_EQ(width, 1u) << "the register file is byte-mapped";
-    if (addr - g_held.base >= WINDOW_SIZE)
+    Host* const host = host_of(addr);
+    if (host == nullptr)
     {
         ADD_FAILURE() << "a store outside the window kos_window_get answered";
         return;
     }
-    g_host->model.write(addr - g_held.base, static_cast<uint8_t>(value));
+    host->model.write(addr & (WINDOW_SIZE - 1u), static_cast<uint8_t>(value));
 }
 
 extern "C"
 {
     int kos_periph_enable(uint32_t window)
     {
-        EXPECT_EQ(window, g_held.place);
-        g_host->enables++;
-        if (g_host->enable_rc == 0)
+        Host& host = host_at(window);
+        host.enables++;
+        if (host.enable_rc == 0)
         {
-            g_host->model.enabled = true;
+            host.model.enabled = true;
         }
-        return g_host->enable_rc;
+        return host.enable_rc;
     }
 
     int kos_periph_disable(uint32_t window)
     {
-        EXPECT_EQ(window, g_held.place);
-        g_host->disables++;
-        if (g_host->disable_rc == 0)
+        Host& host = host_at(window);
+        host.disables++;
+        if (host.disable_rc == 0)
         {
-            g_host->model.enabled = false;
+            host.model.enabled = false;
         }
-        return g_host->disable_rc;
+        return host.disable_rc;
     }
 
     uint32_t kos_periph_clock_hz(uint32_t window)
     {
-        EXPECT_EQ(window, g_held.place);
-        return g_host->clock_hz;
+        return host_at(window).clock_hz;
     }
 
     int kos_pinmux_set(uint32_t port, uint32_t pin, uint32_t func)
     {
+        if (g_second_host != nullptr and port == SECOND_PORT)
+        {
+            g_second_host->model.route(pin == SECOND_SDA_PIN, func == SELECT_WORD);
+            return 0;
+        }
         g_host->pinmux.push_back({port, pin, func, g_host->model.channel_enabled(), g_host->model.in_reset()});
         if (g_host->pinmux_rc == 0 and port == BUS_PORT)
         {
@@ -233,6 +281,12 @@ extern "C"
 
     int kos_notify_wait(uint32_t mask, kos_monotonic_t until, uint32_t* out_bits)
     {
+        if (g_second_host != nullptr and mask == 1u << SECOND_NOTE_BIT)
+        {
+            g_reached = g_second_host.get();
+            return g_second_host->model.notify_wait(mask, until.ns);
+        }
+        g_reached = g_host.get();
         EXPECT_EQ(mask, 1u << NOTE_BIT);
         EXPECT_EQ(out_bits, nullptr);
         if (until.ns != 0)
@@ -251,13 +305,18 @@ extern "C"
 
     int kos_irq_discard(kos_cap_t cap)
     {
+        if (g_second_host != nullptr and cap >= SECOND_LINE_CAP)
+        {
+            g_second_host->model.discard(static_cast<unsigned>(cap - SECOND_LINE_CAP));
+            return 0;
+        }
         g_host->model.discard(static_cast<unsigned>(cap - LINE_CAP));
         return g_host->discard_rc;
     }
 
     int64_t kickos_monotonic_now(void)
     {
-        return g_host->model.clock();
+        return g_reached->model.clock();
     }
 }
 
@@ -396,6 +455,67 @@ TEST_F(Riic, an_open_the_kernel_refuses_answers_the_kernel_s_code_and_shuts_the_
     g_host->clock_hz = 300000u;
     model().pclkb_hz = 300000u;
     EXPECT_EQ(kos_i2c_bus_open(&bus, BUS, &cfg), -KOS_ENOTSUP) << "a recovery past OPEN_WAIT_NS";
+}
+
+// One task on two buses in one loop. The two channels keep one time: each transfer starts from
+// the later of their clocks.
+TEST_F(Riic, two_buses_held_by_one_task_each_reach_only_their_own_registers)
+{
+    ASSERT_EQ(bench.open(&bus), 0);
+    add_device(0x50u);
+    ASSERT_GT(open_device(&device, 0x50u, 100000u), 0);
+
+    g_second_host = std::make_unique<Host>();
+    Model& second = g_second_host->model;
+    second.has_fmpe = true;
+    second.now = model().now;
+    g_second_held = {SECOND_PLACE, SECOND_BASE, WINDOW_SIZE, KOS_WINDOW_DEVICE, "/raw/riic0"};
+    i2c::Target far;
+    far.addr = 0x51u;
+    second.wire.targets.push_back(far);
+    struct kos_i2c_bus_config cfg = lines();
+    for (unsigned i = 0u; i < KOS_I2C_LINES_MAX; i++)
+    {
+        cfg.irq[i] = static_cast<kos_cap_t>(SECOND_LINE_CAP + i);
+    }
+    cfg.notify_bit = SECOND_NOTE_BIT;
+    struct kos_i2c_bus other = {};
+    ASSERT_EQ(kos_i2c_bus_open(&other, "/dev/i2c2", &cfg), 0);
+    EXPECT_EQ(bus.regs, Model::BASE) << "opening the second bus moved the first";
+    EXPECT_EQ(other.regs, SECOND_BASE);
+    struct kos_i2c_device_config dcfg = {};
+    dcfg.hz = 400000u;
+    dcfg.addr = 0x51u;
+    struct kos_i2c_device other_device = {};
+    ASSERT_GT(kos_i2c_device_open(&other_device, &other, &dcfg), 0);
+
+    for (unsigned char round = 0u; round < 3u; round++)
+    {
+        unsigned char near_byte = static_cast<unsigned char>(0x10u + round);
+        unsigned char far_byte = static_cast<unsigned char>(0x20u + round);
+        struct kos_bus_seg seg = {};
+        seg.len = 1u;
+        seg.flags = KOS_BUS_SEG_STOP;
+        int64_t const start = std::max(model().now, second.now);
+        model().now = start;
+        second.now = start;
+        ASSERT_EQ(kos_i2c_transfer(&device, &seg, 1u, &near_byte, 1u, kos_monotonic_t{start + 20000000}, &xferred), 1);
+        second.now = std::max(model().now, second.now);
+        ASSERT_EQ(kos_i2c_transfer(&other_device, &seg, 1u, &far_byte, 1u,
+                                   kos_monotonic_t{second.now + 20000000}, &xferred), 1);
+    }
+    EXPECT_EQ(model().wire.targets[0].received, (std::vector<uint8_t>{0x10u, 0x11u, 0x12u}));
+    EXPECT_EQ(second.wire.targets[0].received, (std::vector<uint8_t>{0x20u, 0x21u, 0x22u}));
+    EXPECT_GT(model().period_ns(), second.period_ns()) << "one channel runs at the other's rate";
+
+    EXPECT_EQ(kos_i2c_bus_close(&other), 0);
+    EXPECT_FALSE(second.channel_enabled());
+    EXPECT_TRUE(model().channel_enabled()) << "closing one bus stopped the other";
+    EXPECT_EQ(bus.regs, Model::BASE);
+    for (std::string const& what : second.violations)
+    {
+        ADD_FAILURE() << "the second controller forbids: " << what;
+    }
 }
 
 TEST_F(Riic, open_reaches_its_registers_where_the_window_record_says)

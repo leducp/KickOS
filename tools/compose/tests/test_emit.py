@@ -91,6 +91,15 @@ class Emitted(unittest.TestCase):
         self.assertEqual(source.count(".flags = KOS_TABLE_TASK_CONSOLE,"), 1)
         self.assertIn(".block = 1024,", source)
 
+    def test_a_driver_instance_has_a_launch_slot_for_each_thread_past_its_barrier(self):
+        refusals, table, path, manifest = self.table("xmc4800-relax.yaml")
+        source = emit.render(table, "xmc4800-relax.yaml")
+        # The console driver's service thread waits on readiness; the bus driver has no barrier.
+        self.assertIn("static struct kos_driver_launch kickos_driver_launch_0[1];", source)
+        self.assertNotIn("kickos_driver_launch_1", source)
+        self.assertIn("#if KOS_TABLE_ALL or KOS_TABLE_ONE == 1\nstatic struct kos_driver_instance const "
+                      "kickos_driver_1 = {", source)
+
     def test_a_driver_s_lines_are_emitted_in_the_order_of_its_line_roles(self):
         refusals, table, path, manifest = self.table(
             "xmc4800-relax.yaml", [("    lines: { irq: /raw/usic0/sr1 }\n", "    lines: { err: /raw/usic0/sr2, irq: /raw/usic0/sr1 }\n")],

@@ -34,7 +34,7 @@ namespace
     static_assert(drv::valid(k_desc), "the testtraps descriptor is not a driver shape");
 }
 
-extern "C" int testtraps_start(struct kos_driver_instance* instance)
+extern "C" int testtraps_start(struct kos_driver_start const* start)
 {
-    return drv::bring_up(k_desc, instance);
+    return drv::bring_up(k_desc, start);
 }

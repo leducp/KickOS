@@ -3,7 +3,7 @@
 //
 // A board device table for the RX72M in the shape the chip generator emits it: `/dev/i2c0` on
 // RIIC1, SCL on P21 and SDA on P20, a two-pin row of another class, a `/dev/i2c1` on a block
-// that is no RIIC and a `/dev/i2c2` on RIIC0.
+// that is no RIIC and a `/dev/i2c2` on RIIC0, SCL on P12 and SDA on P13.
 
 #ifndef KICKOS_TESTS_UNIT_DRVBRINGUP_RIIC_BOARD_DEVICES_H
 #define KICKOS_TESTS_UNIT_DRVBRINGUP_RIIC_BOARD_DEVICES_H
@@ -44,11 +44,16 @@ namespace kickos::rx::board
         {0u, 16u, 0x30Fu, 0x200u, INPUT_SELECT_NONE},
     };
 
+    inline constexpr device_pin i2c2_pins[] = {
+        {0u, 10u, 0x30Fu, 0x200u, INPUT_SELECT_NONE},
+        {0u, 11u, 0x30Fu, 0x200u, INPUT_SELECT_NONE},
+    };
+
     inline constexpr device device_rows[] = {
         {"/dev/i2c0", "/raw/riic1", i2c0_pins, 2u, nullptr, 0u},
         {"/dev/spi0", "/raw/riic2", i2c0_pins, 2u, nullptr, 0u},
         {"/dev/i2c1", "/raw/sci2", i2c0_pins, 2u, nullptr, 0u},
-        {"/dev/i2c2", "/raw/riic0", i2c0_pins, 2u, nullptr, 0u},
+        {"/dev/i2c2", "/raw/riic0", i2c2_pins, 2u, nullptr, 0u},
     };
     inline constexpr device const* devices = device_rows;
     inline constexpr uint32_t device_count = 4u;

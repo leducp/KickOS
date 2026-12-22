@@ -19,12 +19,12 @@ extern "C"
 {
 #endif
 
-    struct kos_driver_instance;
+    struct kos_driver_start;
 
     // The driver's START. The IRQ thread runs one priority above the task's, which must sit at
     // or above every stdout client's: a rendezvous has no priority inheritance. Returns 0, or
     // -1 on any failure.
-    int rxsci_console_start(struct kos_driver_instance* instance);
+    int rxsci_console_start(struct kos_driver_start const* start);
 
 #ifdef __cplusplus
 }

@@ -8,6 +8,9 @@
 // front, or a mock. An engine is C++ in the namespace of its hardware block and is reached
 // through the front alone.
 //
+// A task may hold several buses open at once, each through its own kos_i2c_bus: an engine keeps
+// no state outside that object and the devices opened on it.
+//
 // What this class does not promise, because some controller cannot honour it:
 //
 //   1. No late ACK decision: no hook inspects a received byte and then picks ACK or NACK.

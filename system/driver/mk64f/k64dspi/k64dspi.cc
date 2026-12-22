@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// K64F/DSPI0 SPI bus SERVICE (see <kickos/driver/k64dspi.h>). This file owns NO register: the
+// K64F DSPI SPI bus SERVICE (see <kickos/driver/k64dspi.h>). This file owns NO register: the
 // silicon is spi_dspi.cc and the wire choreography is <kickos/sys/spi_service.h>.
 //
 // THE SERVICE'S CLASS INSTANCE IS PRIVATE TO THIS LIBRARY: its five class symbols are renamed
@@ -45,11 +45,11 @@ namespace
         int32_t const opened = kos_spi_bus_open_window(&bus, instance->window, instance->device, &cfg);
         if (opened < 0)
         {
-            kos::print("[k64dspi] ERROR: bus bring-up refused, DSPI0 unreachable\n");
+            kos::print("[k64dspi] ERROR: bus bring-up refused, its DSPI unreachable\n");
             drv::trap();
         }
 
-        kos::print("[k64dspi] SPI service up (DSPI0, polled FIFO, GPIO CS)\n");
+        kos::print("[k64dspi] SPI service up (polled FIFO, GPIO CS)\n");
 
         (void)spi::serve_loop(&bus);
 
@@ -67,14 +67,14 @@ namespace
 
 extern "C"
 {
-    int k64dspi_spi_start(struct kos_driver_instance* instance)
+    int k64dspi_spi_start(struct kos_driver_start const* start)
     {
-        int32_t const muxed = k64dspi_bus_mux(instance->device);
+        int32_t const muxed = k64dspi_bus_mux(start->instance->device);
         if (muxed != 0)
         {
             kos::print("[k64dspi] ERROR: the board device over the DSPI window was not muxed\n");
             return muxed;
         }
-        return drv::bring_up(k_desc, instance);
+        return drv::bring_up(k_desc, start);
     }
 }

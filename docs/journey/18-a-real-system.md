@@ -278,20 +278,20 @@ the task from its declaration with `kos_task_create`, passing the endpoint with
 `KOS_CAP_WAIT | KOS_CAP_TRANSFER` (the init can hand out a right it does not hold because it kept
 `KOS_CAP_HANDOUT`), then arms its watch. The kernel seats the declared window `{0x4002C000, 0x40}`
 on the task's entry thread and starts it at priority 12 with the authority the driver's
-`kickos_add_driver` names, `pinmux` here. That thread runs `kickos_driver_task`, which fills a
-`kos_driver_instance` from its table entry (the window's place and `/raw` path, the priority) and calls
-the start function the table points at, `k64dspi_spi_start`:
+`kickos_add_driver` names, `pinmux` here. That thread runs `kickos_driver_task`, which takes the
+`kos_driver_instance` its table entry points at (the window's place and `/raw` path, its lines), adds
+the ring block, and calls the start function the instance names, `k64dspi_spi_start`:
 
 ```cpp
-    int k64dspi_spi_start(struct kos_driver_instance* instance)
+    int k64dspi_spi_start(struct kos_driver_start const* start)
     {
-        int32_t const muxed = k64dspi_bus_mux(instance->device);
+        int32_t const muxed = k64dspi_bus_mux(start->instance->device);
         if (muxed != 0)
         {
             kos::print("[k64dspi] ERROR: the board device over the DSPI window was not muxed\n");
             return muxed;
         }
-        return drv::bring_up(k_desc, instance);
+        return drv::bring_up(k_desc, start);
     }
 ```
 
@@ -314,11 +314,11 @@ $ arm-none-eabi-objdump -d -C --no-show-raw-insn $PROXY --disassemble=k64dspi_sp
 ```
 
 Expect a call to `k64dspi_service_bus_mux`, then a branch to
-`kickos::driver::bring_up(kickos::driver::Descriptor const&, kos_driver_instance*)`.
+`kickos::driver::bring_up(kickos::driver::Descriptor const&, kos_driver_start const*)`.
 <!-- unverified: needs a FRDM-K64F build -->
 
-On a board: `break k64dspi_spi_start`, `continue`, then `p *instance`. Expect `window = 0`,
-`device = "/raw/dspi0"` and `priority = 12`.
+On a board: `break k64dspi_spi_start`, `continue`, then `p *start->instance`. Expect `window = 0`
+and `device = "/raw/dspi0"`.
 <!-- unverified: needs a FRDM-K64F -->
 
 **Why, and the contract:** [Reference: bus-service, The bring-up](../reference/bus-service.md),
@@ -348,7 +348,7 @@ its start. Its first act is the bus bring-up, through the class:
         int32_t const opened = kos_spi_bus_open_window(&bus, instance->window, instance->device, &cfg);
         if (opened < 0)
         {
-            kos::print("[k64dspi] ERROR: bus bring-up refused, DSPI0 unreachable\n");
+            kos::print("[k64dspi] ERROR: bus bring-up refused, its DSPI unreachable\n");
             drv::trap();
         }
 ```
@@ -416,7 +416,7 @@ DSPI0 register map](../reference/bus-service.md)
 `task_note_receive`; `system/init/compose/walk.cc`, `Walk::wake`, `Walk::startable`,
 `Walk::serving`, `Walk::create`
 
-After printing `[k64dspi] SPI service up (DSPI0, polled FIFO, GPIO CS)`, the driver thread
+After printing `[k64dspi] SPI service up (polled FIFO, GPIO CS)`, the driver thread
 enters `serve_loop` and never leaves it while the system runs:
 
 ```cpp
