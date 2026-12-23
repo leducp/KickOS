@@ -278,6 +278,9 @@ tests/integration/check_pvprobe.sh|pvprobe.capture||mask|drop|mask refusal:|
 tests/integration/check_pvprobe.sh|pvprobe.capture||refusals|swap|off-allowlist rc=-1 (|off-allowlist rc=0 (
 tests/integration/check_pvprobe.sh|pvprobe.capture||refusals|swap|unheld-window rc=-9|unheld-window rc=0
 tests/integration/check_pvprobe.sh|pvprobe.capture||refusals|order|mask refusal:|refusals: off-allowlist
+tests/integration/check_pvprobe.sh|pvprobe.capture||in-reset|swap|U1C0 in reset: rc=-5|U1C0 in reset: rc=0
+tests/integration/check_pvprobe.sh|pvprobe.capture||in-reset|drop|U1C0 in reset:|
+tests/integration/check_pvprobe.sh|pvprobe.capture||enabled|swap|seam U1C0 FDR: rc=0 wrote=0x155 read=0x155 exact|seam U1C0 FDR: rc=0 wrote=0x155 read=0x0 DIFF (reserved/read-only bits)
 tests/integration/check_pvprobe.sh|pvprobe.capture||announce|drop|poking UNGRANTED|
 tests/integration/check_pvprobe.sh|pvprobe.capture||killed|drop|=== THREAD FAULT ===|
 tests/integration/check_pvprobe.sh|pvprobe.capture||kill-address|swap|ADDR=0x50004648|ADDR=0x50004640

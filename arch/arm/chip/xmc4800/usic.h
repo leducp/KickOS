@@ -27,15 +27,20 @@ namespace usic
     struct Module
     {
         uintptr_t ch0;
+        uintptr_t cgatstat;
         uintptr_t cgatclr;
+        uintptr_t prstat;
         uintptr_t prclr;
         uint32_t bit;
     };
 
     inline constexpr Module MODULES[] = {
-        {mmap::USIC0_CH0_BASE, reg::scu::CGATCLR0, reg::scu::PRCLR0, reg::scu::USIC0_GATE_BIT},
-        {mmap::USIC1_CH0_BASE, reg::scu::CGATCLR1, reg::scu::PRCLR1, reg::scu::USIC1_GATE_BIT},
-        {mmap::USIC2_CH0_BASE, reg::scu::CGATCLR1, reg::scu::PRCLR1, reg::scu::USIC2_GATE_BIT},
+        {mmap::USIC0_CH0_BASE, reg::scu::CGATSTAT0, reg::scu::CGATCLR0, reg::scu::PRSTAT0,
+         reg::scu::PRCLR0, reg::scu::USIC0_GATE_BIT},
+        {mmap::USIC1_CH0_BASE, reg::scu::CGATSTAT1, reg::scu::CGATCLR1, reg::scu::PRSTAT1,
+         reg::scu::PRCLR1, reg::scu::USIC1_GATE_BIT},
+        {mmap::USIC2_CH0_BASE, reg::scu::CGATSTAT1, reg::scu::CGATCLR1, reg::scu::PRSTAT1,
+         reg::scu::PRCLR1, reg::scu::USIC2_GATE_BIT},
     };
 
     inline constexpr uintptr_t CHANNEL_STRIDE = mmap::USIC0_CH1_BASE - mmap::USIC0_CH0_BASE;
@@ -50,7 +55,7 @@ namespace usic
                 return m;
             }
         }
-        return {0, 0, 0, 0};
+        return {0, 0, 0, 0, 0, 0};
     }
 
     // The point for a branch clock, or false where no point covers it. Keyed on fPERIPH
@@ -62,6 +67,10 @@ namespace usic
     // Ungate then de-reset the module via SCU. Ordering is mandatory (RM 11.6:
     // clock must be active before the individual peripheral reset is released).
     void module_clock_enable(uintptr_t cgatclr, uintptr_t prclr, uint32_t bit);
+
+    // Whether the module's clock runs and its reset is released. Otherwise a store to it is
+    // discarded and a read answers all ones, neither with a fault (measured).
+    bool module_running(Module const& m);
 
     // Enable the module kernel clock (KSCFG MODEN|BPMODEN) with the RM-recommended
     // read-back before any further USIC register access (RM p.18-165).

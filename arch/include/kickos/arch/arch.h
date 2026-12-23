@@ -362,10 +362,12 @@ int arch_periph_disable(uintptr_t base);
 // Write value to a privileged register at base + offset. Both must match
 // the chip allowlist exactly. The caller has checked alignment and that the word is whole
 // inside the window at `base`.
-// The caller must ensure the block is clocked, powered and out of reset:
-// a fault during this kernel store terminates the system.
-// Return 0, -KOS_EPERM for an unlisted register or disallowed value bits,
-// or -KOS_ENOTSUP without a backend. Reject disallowed bits; do not mask them.
+// A backend whose block can be clock gated or held in reset reads that state from the hardware
+// at the call and refuses the store: made anyway it is lost, or faults in the kernel and
+// terminates the system, by chip.
+// Return 0; -KOS_EPERM for an unlisted register or disallowed value bits; -KOS_EIO for a block
+// gated or in reset, which arch_periph_enable releases; or -KOS_ENOTSUP without a backend.
+// Reject disallowed bits; do not mask them.
 int arch_periph_reg_write(uintptr_t base, uintptr_t offset, uint32_t value);
 
 // Set a pin's raw chip function code during initialization. Return 0,

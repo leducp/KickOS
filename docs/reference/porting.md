@@ -1867,8 +1867,8 @@ Porting a chip means writing the table; the mechanism is already gated there, an
 mutations each came out red on a distinct check: mask widened, silent trim, refuse-and-act,
 containment dropped, alignment dropped, wrap dropped. What the host still cannot establish
 is three things, and each stays a per-chip MEASUREMENT: the bus PV classification (that an
-unprivileged store is silently DISCARDED -- `pvprobe` only), that a tabled block is
-CLOCKED, and any chip's actual mask column.
+unprivileged store is silently DISCARDED -- `pvprobe` only), what a chip does with a store to a
+block gated or in reset (`pvprobe` again), and any chip's actual mask column.
 
 **The gate is a STRICTER possession predicate** than `arch_periph_enable`'s.
 The `KOS_SYS_PERIPH_REG_WRITE` arm (`kernel/syscall/syscall.cc`) first finds the device
@@ -1917,22 +1917,30 @@ Silicon witness (`.session/m456-silicon/b2-pvprobe.log`, `xmc4800-relax` at comm
 `pre == post` is the load-bearing half: the off-mask bit was not trimmed away and stored
 without it, the whole word was refused.
 
-**A tabled block must also be CLOCKED.** The contract REQUIRES it -- quoted from
-`arch/include/kickos/arch/arch.h`: *"An entry's block MUST be CLOCKED whenever the syscall
-can reach it"* -- though no backend CHECKS it. A store into a clock-gated block faults
-INSIDE the privileged store, in the kernel's own frame, and that reaches
-`kfault_terminate`: whole-system death from one syscall, i.e. an unprivileged caller's
-one-syscall system-kill primitive. No entry in the tree reaches a gated block:
-`kickos_xmc_usic_init()` ungates USIC0 from `arch_init`, and an entry for U1C0 or U2C0 would
-need the same. A porter adding an entry for a block that can be gated must either ungate it at
-`arch_init` or have the backend check.
+**A tabled block must also be CLOCKED and out of reset, and the backend checks it.** A holder
+can call this seam before `kos_periph_enable`. A backend whose tabled block can be gated or held
+in reset reads that state from the hardware at the call, after the allowlist and the mask, and
+answers `-KOS_EIO` with nothing written. What the store would do otherwise is the chip's: where a
+gated block answers with a bus fault, the fault lands in the kernel's own frame and reaches
+`kfault_terminate`, whole-system death from one syscall; where the bus discards the store, the
+seam would answer 0 for a store that never happened. A chip whose tabled blocks have no gate has
+nothing to read.
+
+`xmc4800` is the second kind. Boot releases the console's module alone, and the others stay in
+reset until `arch_periph_enable` (RM V1.3 18.10). The manual does not say how a module in reset
+or gated answers the bus. Measured on `xmc4800-relax`: a store to a USIC1 register is discarded
+and a read answers `0xFFFFFFFF`, both with no fault and no bridge error flagged, with the reset
+held, the clock gated, or both. The backend reads the module's bit in `PRSTATn` and `CGATSTATn`
+(RM 11.10). `KSCFG.MODEN` is not read: it sits in the caller's own window, and a store made while
+it is 0 is discarded too (RM 18.9).
 
 **A caller reads the register back**, since the bus can discard a store silently, and its
 comparison masks the fields the hardware drives, such as XMC `FDR.RESULT[25:16]`.
 
 Returns 0, `-KOS_EBADF` (the place holds no device window) or `-KOS_EINVAL` (misaligned, or
 the register is not whole inside the window), both decided in the syscall layer,
-`-KOS_EPERM` (not on the allowlist, or a value bit outside the entry's mask), or `-KOS_ENOTSUP` (no backend on
+`-KOS_EPERM` (not on the allowlist, or a value bit outside the entry's mask), `-KOS_EIO` (the
+block is clock gated or held in reset), or `-KOS_ENOTSUP` (no backend on
 this chip). `-KOS_ENOTSUP`, not 0: a caller reaching for this seam has a
 register the bus refuses it, so a success answer would report a store that never
 happened. Every failure is a checked errno; nothing here faults.
@@ -1968,12 +1976,12 @@ outside `tests/static/weak_allowlist.txt`.
 
 | Chip | Block | Register | Per-entry value mask | Why it needs the seam |
 |------|-------|----------|----------------------|-----------------------|
-| `xmc4800` | USIC0 CH1 `0x40030200` | `FDR` `0x010` | `0x0000C3FF` (`STEP[9:0]`, `DM[15:14]`) | RM Table 18-20 marks it `Write = PV` with no `U`; the divider is the whole setting the driver needs |
-| `xmc4800` | USIC0 CH1 `0x40030200` | `BRG` `0x014` | `0xF3FF7FDB` (every writable field) | same table row; only read-only and reserved bits are withheld |
-| `xmc4800` | USIC0 CH1 `0x40030200` | `CCR` `0x040` | `0x0000C00F` (`MODE[3:0]`, `RIEN`, `AIEN`) | same table row; the mask is what keeps the channel's other interrupt enables out of the grant |
+| `xmc4800` | every USIC channel but the console's | `FDR` `0x010` | `0x0000C3FF` (`STEP[9:0]`, `DM[15:14]`) | RM Table 18-20 marks it `Write = PV` with no `U`; the divider is the whole setting the driver needs |
+| `xmc4800` | every USIC channel but the console's | `BRG` `0x014` | `0xF3FF7FDB` (every writable field) | same table row; only read-only and reserved bits are withheld |
+| `xmc4800` | every USIC channel but the console's | `CCR` `0x040` | `0x0000C00F` (`MODE[3:0]`, `RIEN`, `AIEN`) | same table row; the mask is what keeps the channel's other interrupt enables out of the grant |
 
 `xmc4800`'s U0C0 (`0x40030000`) has ONE entry and only one, its `CCR` at mask `0x0000E00F`
-(`MODE[3:0]`, `TBIEN`, `RIEN`, `AIEN`), which is the CH1 mask plus `TBIEN`
+(`MODE[3:0]`, `TBIEN`, `RIEN`, `AIEN`), which is the other channels' mask plus `TBIEN`
 (`chip_xmc4800.cc`, `CCR_CONSOLE_GRANT`, `static_assert`ed against that literal). The extra
 bit is what lets a userspace driver arm the console channel's transmit-buffer interrupt. Its
 baud and enable stay the kernel's (`usic_uart.cc`), so `FDR`, `BRG` and every other U0C0

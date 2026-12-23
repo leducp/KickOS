@@ -20,8 +20,10 @@ namespace kickos::xmc::reg::scu
     constexpr uint32_t TRAP_SVCOLCKT = 1u << 2;
     constexpr uint32_t TRAP_UVCOLCKT = 1u << 3;
 
-    // RCU sub-unit: peripheral reset clear.
+    // RCU sub-unit: peripheral reset status (1: asserted) and clear.
+    constexpr uintptr_t PRSTAT0 = mmap::SCU_RCU_BASE + 0x0C; // RM p.11-144
     constexpr uintptr_t PRCLR0 = mmap::SCU_RCU_BASE + 0x14;
+    constexpr uintptr_t PRSTAT1 = mmap::SCU_RCU_BASE + 0x18; // RM p.11-149
     constexpr uintptr_t PRCLR1 = mmap::SCU_RCU_BASE + 0x20; // RM p.11-151
 
     // CLK sub-unit.
@@ -31,7 +33,9 @@ namespace kickos::xmc::reg::scu
     constexpr uintptr_t PBCLKCR = mmap::SCU_CLK_BASE + 0x14;
     constexpr uintptr_t CCUCLKCR = mmap::SCU_CLK_BASE + 0x20;
     constexpr uintptr_t SLEEPCR = mmap::SCU_CLK_BASE + 0x30;
+    constexpr uintptr_t CGATSTAT0 = mmap::SCU_CLK_BASE + 0x40; // peripheral clock gating status, 1: gated (RM p.11-173)
     constexpr uintptr_t CGATCLR0 = mmap::SCU_CLK_BASE + 0x48; // peripheral clock gating clear
+    constexpr uintptr_t CGATSTAT1 = mmap::SCU_CLK_BASE + 0x4C; // RM p.11-178
     constexpr uintptr_t CGATCLR1 = mmap::SCU_CLK_BASE + 0x54; // RM p.11-181
 
     // OSC sub-unit (RM): MODE[5:4]=0 external crystal; OSCVAL[19:16].
@@ -83,8 +87,8 @@ namespace kickos::xmc::reg::scu
     constexpr uint32_t CLKSET_CCUCEN = 1u << 4;
     constexpr uint32_t CCUCLKCR_CCUDIV = 1u << 0;
 
-    // Peripheral gate/reset bits, each module's the same bit in its CGATCLRn and PRCLRn (RM
-    // pp.11-152 and 11-182 for USIC1 and USIC2).
+    // Peripheral gate/reset bits, each module's the same bit in its CGATSTATn, CGATCLRn, PRSTATn
+    // and PRCLRn (RM pp.11-150, 11-152, 11-179 and 11-182 for USIC1 and USIC2).
     constexpr uint32_t USIC0_GATE_BIT = 1u << 11; // CGATCLR0 and PRCLR0
     constexpr uint32_t USIC1_GATE_BIT = 1u << 7;  // CGATCLR1 and PRCLR1
     constexpr uint32_t USIC2_GATE_BIT = 1u << 8;  // CGATCLR1 and PRCLR1

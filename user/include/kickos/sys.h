@@ -723,10 +723,11 @@ int kos_periph_disable(uint32_t window);
 
 // Write a chip-allowlisted register at `offset` of the window with kernel privilege, for a
 // register whose unprivileged writes the bus ignores, such as XMC USIC FDR/BRG/CCR.
+// kos_periph_enable comes first: a block still gated or in reset is refused, and nothing written.
 // Returns 0, -KOS_EBADF (the place holds no device window), -KOS_EINVAL (a misaligned offset
 // whatever the place, or a register not whole inside the window), -KOS_EPERM (a register
-// outside the allowlist, or a value with a bit outside the entry's mask), or -KOS_ENOTSUP
-// without a backend.
+// outside the allowlist, or a value with a bit outside the entry's mask), -KOS_EIO (a block whose
+// clock is gated or that is held in reset), or -KOS_ENOTSUP without a backend.
 int kos_periph_reg_write(uint32_t window, uint32_t offset, uint32_t value);
 
 // Irreversibly intersect with mask: the caller's authority word where cap is the

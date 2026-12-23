@@ -39,6 +39,8 @@ namespace kickos::xmc::mmap
     constexpr uintptr_t FLASH0_CTRL_BASE = 0x58001000u;
     constexpr uintptr_t USIC0_CH0_BASE = 0x40030000u;
     constexpr uintptr_t USIC0_CH1_BASE = 0x40030200u;
+    constexpr uintptr_t USIC1_CH0_BASE = 0x48020000u;
+    constexpr uintptr_t USIC2_CH0_BASE = 0x48024000u;
 }
 
 namespace kickos::rx::mmap

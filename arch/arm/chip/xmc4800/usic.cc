@@ -18,6 +18,11 @@ namespace usic
         r32(prclr) = bit;
     }
 
+    bool module_running(Module const& m)
+    {
+        return ((r32(m.cgatstat) | r32(m.prstat)) & m.bit) == 0u;
+    }
+
     void kernel_clock_enable(uintptr_t base)
     {
         r32(base + off::KSCFG) = KSCFG_MODEN | KSCFG_BPMODEN;

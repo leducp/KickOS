@@ -241,10 +241,24 @@ namespace
         return true;
     }
 
+    constexpr bool every_priv_register_in_a_module()
+    {
+        for (uintptr_t const(&reg)[2] : kickos::chip::priv_registers)
+        {
+            if (kickos::xmc::usic::module_of(reg[0]).bit == 0u)
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
     // A privileged register the chip file adds needs its grant here.
     static_assert(every_priv_register_granted(), "a privileged register of the chip file has no grant");
     static_assert(PRIV_WRITE_REGS.count == PRIV_REGISTER_COUNT - 2u,
                   "the console channel keeps its CCR alone");
+    static_assert(every_priv_register_in_a_module(),
+                  "arch_periph_reg_write reads the gate of a USIC module alone");
 
     constexpr uint32_t led_omr(bool level)
     {
@@ -376,7 +390,8 @@ int arch_periph_enable(uintptr_t base)
 
 // The syscall layer has checked the caller holds the block at `base`; this decides whether that
 // exact register is on the allowlist AND the value stays inside the entry's mask, so a holder of
-// one channel window can never name the sibling channel's registers.
+// one channel window can never name the sibling channel's registers. USIC1 and USIC2 stay in reset
+// until arch_periph_enable (RM 18.10).
 //
 // This definition MUST stay in this TU because the member is ALWAYS ANCHORED (-u g_isr_vector
 // reaches it through startup.S): in a TU nothing else references, the declining fallback in
@@ -392,6 +407,10 @@ int arch_periph_reg_write(uintptr_t base, uintptr_t offset, uint32_t value)
             if ((value & ~e.mask) != 0)
             {
                 return -KOS_EPERM;
+            }
+            if (not kickos::xmc::usic::module_running(kickos::xmc::usic::module_of(base)))
+            {
+                return -KOS_EIO;
             }
             r32(base + offset) = value;
             return 0;

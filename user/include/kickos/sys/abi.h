@@ -358,6 +358,7 @@ enum kos_syscall_nr
                                //   (a misaligned offset, or a word not whole inside the
                                //   window), -KOS_EPERM (a register off
                                //   this chip's allowlist, or a value bit outside its mask),
+                               //   -KOS_EIO (a block clock gated or held in reset),
                                //   -KOS_ENOTSUP (no backend). Gated on the window, not on an
                                //   authority bit.
     KOS_SYS_NOTIFY = 43,       // (notify_cap) -> 0, -KOS_EALREADY (this capability's badge bit
