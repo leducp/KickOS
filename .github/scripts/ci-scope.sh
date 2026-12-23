@@ -28,12 +28,15 @@ family_of_isa() { # <isa>
     printf '%s' "$_f"
 }
 
-# The class of one changed path: docs, toolchain, full, or the family whose jobs it reaches.
+# The class of one changed path: docs, tree, toolchain, full, or the family whose jobs it reaches.
+# check_app_judges.sh is full, not tree: every preset runs it over its image listing.
 classify() { # <path>
     case "$1" in
         docs/*|*.md|mkdocs.yml|.github/workflows/docs.yml)
             echo docs; return ;;
-        conan/toolchain/*|conan/toolchains/*|tools/kickos-toolchain.sh|tools/kickos-toolchain-release.sh|tools/check-x86_64-*.sh)
+        .github/workflows/toolchain-release.yml|tests/static/check_ascii.sh|tests/static/check_dash_punct.sh|tests/static/check_doc_names.sh|tests/static/check_shell_special_names.sh|tests/static/check_spdx.sh)
+            echo tree; return ;;
+        conan/toolchain/*|conan/toolchains/*|.github/actions/kickos-toolchain/*|tools/kickos-toolchain.sh|tools/kickos-toolchain-release.sh|tools/check-x86_64-*.sh)
             echo toolchain; return ;;
         arch/*/*)
             _fam="${1#arch/}"
@@ -87,6 +90,7 @@ else
         printf '%-9s %s\n' "$c" "$p" >&2
         case "$c" in
             docs) ;;
+            tree) tree=true ;;
             full) full=true ;;
             toolchain)
                 tree=true
