@@ -531,7 +531,7 @@ function ends that way. The release is armed by the heap seat before the image's
 thread that ends without `kos_exit`, slain or killed by a fault, leaves its scratch (the dtoa
 lists, the conversion buffer, the signal table) allocated in its task's heap.
 
-### Adding a board/chip (the seven edit points)
+### Adding a board/chip (the eight edit points)
 
 1. `boards/<board>/board.cmake` -- the board descriptor: one file setting
    `KICKOS_ARCH` and `KICKOS_CHIP`, plus a CPU flag
@@ -599,6 +599,11 @@ lists, the conversion buffer, the signal table) allocated in its task's heap.
    built from: the kernel console, one task `main` with `program: main`, `ends: main`,
    priority 2 under `ceiling: 31` and the board's heap, fitting every preset of the board.
    Configure REFUSES a board with none.
+8. `boards/Kconfig` -- the board's `config BOARD_<BOARD>` stanza, which selects its chip, and its
+   line in the name default of `KICKOS_BOARD`. Without the two, configure answers `REFUSED
+   -DKICKOS_BOARD=<board>: not one of ...`. A new chip has the same pair in `arch/Kconfig`: a
+   `config CHIP_<CHIP>` stanza, which selects its architecture and what the part has, and its line
+   in the name default of `KICKOS_CHIP`.
 
 `boards/<board>/` is also where a `<chip>.ld` linker override lives for a shared chip,
 -- proven on the `stm32f411` pair (f411disco + blackpill), which share a chip and differ in
@@ -988,7 +993,7 @@ this seam. A new field is a per-chip encoding change, not an ABI one: that is th
 Owning a peripheral window is not enough to reach it: the block must be clocked, and
 the bus must stop classifying the access as supervisor-only. Both live in chip-global
 registers that no per-thread MPU grant can ever cover, so they are a seam of their own
--- `int arch_periph_enable(uintptr_t base)` (`arch/include/kickos/arch/arch.h:105`),
+-- `int arch_periph_enable(uintptr_t base)` (`arch/include/kickos/arch/arch.h`),
 reached from userspace as syscall `KOS_SYS_PERIPH_ENABLE` (39) via
 `kos_periph_enable(window)`. The caller names the block by `window`, the place of a device
 window in the list its thread was spawned with (the index `kos_window_get` takes), and the
@@ -2622,40 +2627,53 @@ The roadmap note: *validate this in M1 week one; if infeasible the fallback
 Dispatch runs in **privileged thread mode** via an exception-return trampoline.
 Two observations make it small:
 
-1. The hardware exception frame that `SVC` stacks **already carries the syscall
-   arguments** (`r0`=nr, `r1..r3`=a0..a2, `r12`=a3 -- the user stub loads a3 into
-   r12 before `svc`) and, in the stacked `LR`, the return address of
-   `arch_syscall`'s caller. So the SVC handler only has to rewrite the stacked
-   `PC`.
+1. The hardware exception frame that `SVC` stacks **already carries the number and the
+   first four arguments** (`r0`=nr, `r1..r3`=a0..a2, `r12`=a3, which the user stub loads
+   before `svc`) and, in the stacked `LR`, the address in the stub to return to. The fifth
+   argument, a4, rides `r4`, which the exception leaves live and the kernel copies. So the
+   return can be steered into a trampoline: with `KICKOS_KERNEL_STACKS` at 0 the SVC handler
+   rewrites the stacked `PC`, and at 1 it builds a fresh frame on the thread's kernel block
+   and returns through that, so no word that steers the privileged return comes from memory a
+   task-mate can write.
 2. **Lowering** privilege in thread mode needs no trap -- a plain `MSR CONTROL`
-   with `nPRIV=1` suffices. Only *raising* privilege needs the trap.
+   suffices. Only *raising* privilege needs the trap. The way out restores the caller's
+   resting privilege, so a privileged thread keeps its own.
 
 Flow:
 
 ```
-user (unprivileged, PSP)          arch_syscall:  ldr r12,[sp]  ; a3 -> stacked r12
+user (PSP)                        arch_syscall:  push {r4, lr}
+                                                 r12 := a3, r4 := a4, lr := .Lsys_back
                                                  svc #0
       |  hardware stacks {r0..r3,r12,lr,pc,xPSR} on PSP, enters handler mode
       v
-SVC_Handler (handler mode)        rewrite stacked PC := svc_trampoline
+SVC_Handler (handler mode)        on the thread's kernel block, top down: a header holding
+                                  a3, a4, lr and the PSP to resume on, then a frame whose
+                                  PC is svc_trampoline
+                                  PSP := that frame
                                   CONTROL.nPRIV = 0            ; trampoline privileged
                                   bx lr (EXC_RETURN thread/PSP)
-      |  hardware unstacks -> thread mode, r0..r3/r12 = args, LR = caller-return
+      |  hardware unstacks -> thread mode, r0..r3 = nr, a0..a2, sp = the header
       v
-svc_trampoline (PRIVILEGED THREAD mode, on the thread's own PSP stack)
-                                  push {r12,lr}               ; a3 at [sp], save caller-return
-                                  bl syscall_dispatch         ; <-- runs in thread mode
+svc_trampoline (PRIVILEGED THREAD mode, on the thread's kernel block)
+                                  bl syscall_dispatch         ; a3 at [sp], a4 at [sp+4]
                                   ... (may block: see below) ...
-                                  CONTROL.nPRIV = 1           ; drop to unprivileged
-                                  bx lr                       ; -> arch_syscall's caller, r0=result
+                                  lr and the resume PSP from the header
+                                  b.w kickos_armv7m_svc_return
+kickos_armv7m_svc_return          sp := the thread's own stack
+                                  CONTROL.nPRIV = the caller's resting privilege
+                                  bx lr                       ; -> .Lsys_back, r0:r1 = result
 ```
+
+With `KICKOS_KERNEL_STACKS` at 0 there is no block: the trampoline stores a3, a4 and `lr` on the
+thread's own stack, dispatches there, and restores the resting privilege itself.
 
 **Why blocking now works.** `syscall_dispatch` runs in *thread* mode, so
 `arch_in_isr()` reads false. A blocking call reaches `arch_switch`, which pends
 PendSV. When the kernel's `IrqLock` (BASEPRI) is released, **PendSV -- a real
 exception, higher priority than thread mode -- preempts the trampoline** and
 performs the switch. PendSV freezes the entire mid-dispatch continuation on
-*this thread's PSP stack* and resumes it inline when the thread is next
+*the stack this thread dispatches on* and resumes it inline when the thread is next
 scheduled. This is precisely the sim's synchronous-`swapcontext` semantics,
 achieved with the native exception mechanism. No deferred-completion restructure
 is needed. **Feasibility: confirmed.**
@@ -2666,14 +2684,13 @@ is needed. **Feasibility: confirmed.**
   `svc`, untouched by exception entry/return and by the SVC handler) pass through
   to the caller intact. `syscall_dispatch` preserves `r4-r11` per AAPCS.
 - Kernel syscall work runs on a stack **the calling thread alone owns**, and
-  `KICKOS_KERNEL_STACKS` says which of its two. At 1 the trampoline relocates
-  `sp` onto that thread's `ctx.kernel_sp` -- its slot in the
+  `KICKOS_KERNEL_STACKS` says which of its two. At 1 the SVC handler moves
+  `PSP` onto that thread's `ctx.kernel_sp` -- its slot in the
   thread slot count x `KICKOS_KERNEL_STACK_SIZE` array in kernel `.bss`
-  (`kernel/thread/thread.cc`, `kstack_block` over `kickos_kernel_pools.kstacks`) -- and calls `syscall_dispatch`
-  there, below a continuation header laid at the block's top; the only bytes it
-  spends on the thread's own stack are the eight the transfer pushes inside the
-  hardware frame the exception return just popped
-  (`arch/arm/armv7m/switch.S`, `svc_trampoline`). At 0 -- the sim, and the
+  (`kernel/thread/thread.cc`, `kstack_block` over `kickos_kernel_pools.kstacks`) -- and the trampoline calls
+  `syscall_dispatch` there, below a continuation header laid at the block's top; the
+  dispatch itself spends no byte of the thread's own stack
+  (`arch/arm/armv7m/switch.S`, `SVC_Handler` and `svc_trampoline`). At 0 -- the sim, and the
   no-MPU armv7m boards that keep a red zone instead -- dispatch stays on the
   caller's own thread stack and user stacks must be sized for kernel call
   depth. That was the M0 model on every backend; the separate per-thread kernel
@@ -3220,7 +3237,7 @@ save-frame, deferred switch.
   IRQ-entry-latency sample and the IRQ self-tests (`irq_thread_ctx` /
   `irq_as_event` / `irq_mask_coalesce`) run on `virt` this way.
   SSIP needs S-mode (present on the QEMU virt CPU); the C6 is M/U-only, so its
-  inject routes to an interrupt-matrix "from-CPU" line at HW bring-up. On rv64imac a
+  inject routes to an interrupt-matrix "from-CPU" line. On rv64imac a
   device interrupt is received through the PLIC as the supervisor external interrupt
   (`sie.SEIE`, `scause` 9), which a chip enables by answering nonzero from
   `arch_rv_hw_init`.
@@ -3253,8 +3270,8 @@ runs our image directly in **machine mode** (no OpenSBI). The `virt` chip
 (`SYS_EXIT_EXTENDED`) -- the mps2 model -- so it needs no UART; the image links to
 run from DRAM at `0x8000_0000`. `ctest --preset qemu-riscv` boots `hello` and
 asserts the ping-pong (reset -> scheduler(msip) -> ecall syscalls -> CLINT timer ->
-semaphore reschedule). The C6 board (`esp32c6-wroom`, chip `esp32c6`, build-only) is flash-to-validate:
-esptool image + real UART/watchdog/CLINT register values are the HW pass.
+semaphore reschedule). The C6 board (`esp32c6-wroom`, chip `esp32c6`) runs on hardware, its record in
+[boards.md](boards.md).
 
 ---
 

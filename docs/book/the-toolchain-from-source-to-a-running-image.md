@@ -461,6 +461,6 @@ each directory and says which Journey chapter visits it.
   [Journey 01, Power-on](../journey/01-power-on.md), which starts at the vector
   table the linker script placed.
 - The exact build contract: [Reference: build system](../reference/architecture.md#build-system),
-  [Reference: adding a board/chip](../reference/porting.md#adding-a-boardchip-the-seven-edit-points)
+  [Reference: adding a board/chip](../reference/porting.md#adding-a-boardchip-the-eight-edit-points)
   and [Reference: configuration from Kconfig](../reference/porting.md#configuration-from-kconfig).
 - Flashing a real board: the [flashing guide](../flashing.md).

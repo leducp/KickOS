@@ -54,9 +54,11 @@ A resource is named by a path, and the namespace says who defines it:
 A raw register window is always under `/raw`, and a task's `devices` list names raw windows
 only. `/dev/<name>` is the class access: a board file's entry where the task runs the engine on
 its own grant, and the same path under `serves` where a driver task holds the device for others.
-Only the I2C class is opened by that name today, `kos_i2c_bus_open` taking the board entry's
-path. An SPI client still passes the bus an endpoint it looks up by the served path, or the
-window's base where it runs the engine itself, and a UART has no open by name. An endpoint's
+The I2C, SPI and UART classes are each opened by that name: `kos_i2c_bus_open`, `kos_spi_bus_open`
+and `kos_uart_open` take the board entry's path, and the SPI one reaches a bus a driver task serves
+under the same path too. Only the task's entry thread opens by name. For a device the task drives
+itself, another thread passes the place of a window it was spawned with to the `_open_window` form;
+a served bus has no such form. An endpoint's
 path is the composition's free choice, each segment of the form `[A-Za-z0-9_][A-Za-z0-9_.-]*`:
 nothing ties it to a board entry, a class or a raw device. Admission refuses the wiring errors, a
 use of a path no task serves and one path served twice, and keeps three prefixes for their
