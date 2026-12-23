@@ -27,6 +27,21 @@ namespace kickos::mk64f::clocktree
         return kickos::arch::wait_bits<uint8_t>(r8(reg::mcg::S), mask, want);
     }
 
+    // The FLL acquires again after its reference changes, and no MCG_S bit reports its lock (RM
+    // 25.3.7, 25.4.1.2): 1 ms at most, at a DCO of 25 MHz at most (data sheet K64P144M120SF5,
+    // Rev. 6, Table 17). A spin is 3 cycles at least (Cortex-M4 TRM 3.3.1).
+    constexpr uint32_t FLL_ACQUIRE_SPINS = 25000000u / (1000u * 3u) + 1u;
+
+    static inline void fll_acquire_wait()
+    {
+        uint32_t n = FLL_ACQUIRE_SPINS;
+        while (n != 0u)
+        {
+            __asm volatile("" : "+r"(n));
+            n--;
+        }
+    }
+
     // Back to FEI from any mode the bring-up reaches; a failure left with CLKS armed would let a
     // late reference move the clock mid-run. PEE's only permitted exit is PBE (RM 25.4.1). The
     // landed rate is ASSUMED, not confirmed: the waits are best-effort.
@@ -43,6 +58,7 @@ namespace kickos::mk64f::clocktree
         r8(reg::mcg::C1) = reg::mcg::C1_IREFS_INT;
         mcg_wait(reg::mcg::S_IREFST, reg::mcg::S_IREFST);
         mcg_wait(reg::mcg::S_CLKST_MASK, 0);
+        fll_acquire_wait();
         return false;
     }
 

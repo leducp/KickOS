@@ -382,8 +382,8 @@ uint64_t arch_cpu_clock_set(uint32_t target)
 
     SystemCoreClock = landed;
 
-    // The staged MCG walk (masked, ~1 ms) is the only mispriced interval. A synchronous fault
-    // handler reading arch_clock_now between the stores is not guarded (panic path only).
+    // The staged MCG walk (masked, ~2 ms to FEI) is the only mispriced interval. A synchronous
+    // fault handler reading arch_clock_now between the stores is not guarded (panic path only).
     g_clk.reprice(t0, ns0, landed / BUS_DIV);
     return landed;
 }

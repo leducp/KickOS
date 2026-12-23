@@ -102,6 +102,21 @@ tests/integration/check_k64drv.sh|k64drv.capture||done|drop|[k64drv] done|
 tests/integration/check_k64drv.sh|k64drv.capture||fault|after|[k64drv] tick 10|=== THREAD FAULT === thread 'k64read' killed, system continues
 tests/integration/check_k64drv.sh|k64drv.capture||error|after|[k64drv] tick 3|[k64drv] ERROR: planted rc -1
 tests/integration/check_k64drv.sh|k64drv.capture||panic|after|[k64drv] done|KERNEL PANIC: planted
+tests/integration/check_clockretune.sh|clockretune-frdmk64f.capture||start|drop|START privileged retune harness|
+tests/integration/check_clockretune.sh|clockretune-frdmk64f.capture||line|swap|[clockretune] spin MAX:|[ck.u.spin MAX:
+tests/integration/check_clockretune.sh|clockretune-frdmk64f.capture||line|swap|both retunes|both ret.nes
+tests/integration/check_clockretune.sh|clockretune-frdmk64f.capture||line|drop|[clockretune] spin MAX:|
+tests/integration/check_clockretune.sh|clockretune-frdmk64f.capture||line|after|[clockretune] spin MAX:|planted
+tests/integration/check_clockretune.sh|clockretune-frdmk64f.capture||line|drop|clock retune test done|
+tests/integration/check_clockretune.sh|clockretune-frdmk64f.capture||monotonic|swap|MONOTONIC OK: no backward step, no phantom jump|MONOTONIC FAIL: backward step across retune
+tests/integration/check_clockretune.sh|clockretune-frdmk64f.capture||rate|swap|after set(LOW): cpu_clock_hz = 20971520|after set(LOW): cpu_clock_hz = 120000000
+tests/integration/check_clockretune.sh|clockretune-frdmk64f.capture||rate|swap|after set(MAX): cpu_clock_hz = 120000000|after set(MAX): cpu_clock_hz = 20971520
+tests/integration/check_clockretune.sh|clockretune-frdmk64f.capture||ratio|swap|x100 = 57|x100 = 37
+tests/integration/check_clockretune.sh|clockretune-frdmk64f.capture||ratio|swap|x100 = 57|x100 = 59
+tests/integration/check_clockretune.sh|clockretune-frdmk64f.capture||sleep|swap|LOW measured 200|LOW measured 199
+tests/integration/check_clockretune.sh|clockretune-frdmk64f.capture||sleep|swap|LOW measured 200|LOW measured 211
+tests/integration/check_clockretune.sh|clockretune-frdmk64f.capture||panic|after|clock retune test done|KERNEL PANIC: planted
+tests/integration/check_clockretune.sh|clockretune-frdmk64f.capture||fault|after|clock retune test done|=== THREAD FAULT === thread 'main' killed, system continues
 tests/integration/check_uartconsole.sh;[k64uartirq] device up (IRQ TX/RX)|uartconsole-frdmk64f.capture||ctor-line|drop|pre-publish ctor line|
 tests/integration/check_uartconsole.sh;[k64uartirq] device up (IRQ TX/RX)|uartconsole-frdmk64f.capture||driver-up|drop|[k64uartirq] device up|
 tests/integration/check_uartconsole.sh;[k64uartirq] device up (IRQ TX/RX)|uartconsole-frdmk64f.capture||main-line|drop|post-publish line|

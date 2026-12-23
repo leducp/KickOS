@@ -158,22 +158,20 @@ picotool load -x build/pizero2350/user/apps/common/hello/hello
 ```
 
 `-x` runs it after loading. `picotool` keys the file type off the extension, so hand it a path
-ending in `.elf`. Console is **UART1 on GP4 (TX) / GP5 (RX)**, 115200 -- a 3.3 V adapter, and note
-it is *not* UART0 (whose pins the Pi-Zero header does not bring out). No diagnostic LED, so the
+ending in `.elf`. Console is **UART1 on GP4 (TX, header pin 8) and GP5 (RX, header pin 10)**, 115200, a
+3.3 V adapter, and note it is *not* UART0 (whose pins the Pi-Zero header does not bring out). No diagnostic LED, so the
 console is the only channel. BOOTSEL always recovers the board, so a wrong clock or boot-block
 config cannot brick it.
 
-**One image per BOOTSEL state, and no SWD escape** -- unless the image hands itself back. Once an
-ordinary KickOS image runs the board is no longer a boot device, so the next `picotool load` needs a
-physical BOOT press. `flash-jlink.sh` carries an `RP2350_M33_0` row, but on this bench it does not
-help: the J-Link Pro (SN `000177003338`) reports `VTref=0.000V` / `ITarget=0mA` against this board,
-i.e. the probe is not wired to the Pi-Zero's SWD pads at all. **SWD remains unavailable here**, so
-BOOTSEL is the only channel; budget captures accordingly, or wire SWD first.
+**An image of this tree returns to BOOTSEL when it ends**, on a normal end, a panic or a fatal fault,
+so the next `picotool load` needs no press. An image that hangs, or one built outside the tree with
+its own ending, needs a physical BOOT press. There is no SWD on this bench: `flash-jlink.sh` carries
+an `RP2350_M33_0` row, but the J-Link Pro is not wired to the Pi-Zero's SWD pads.
 
-An app holding `bootloader` beside `system` in its composition's `authority` closes that loop
+An app holding `bootloader` beside `system` in its composition's `authority` does so
 twice: `kos_shutdown(status, KOS_SHUTDOWN_BOOTLOADER)` at the end of `main` hands the chip back when
 the run ends, and `kos_terminal_outcome(KOS_SHUTDOWN_BOOTLOADER)` at its start does the same when it
-panics or faults instead. The selftest and bench apps do both; any other image halts. A chip with
+panics or faults instead. An app outside this tree that does neither halts. A chip with
 no bootloader entry halts. The silicon witness is in `reference/boards.md`.
 
 ### `due` (SAM3X8E) -- bossac over the Programming port
