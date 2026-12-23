@@ -194,6 +194,22 @@ if(KICKOS_BUILD_TESTS AND NOT (KICKOS_ARCH STREQUAL "sim"))
   set_tests_properties(no_privileged_tls PROPERTIES TIMEOUT 60 LABELS host)
 endif()
 
+# el2.cc with one EL0 instruction left trapping to EL2, for the image that witnesses the trap
+# path on the machine entered there (user/apps/common/fault). Once per layout HCR_EL2.E2H
+# selects: the board's core has no FEAT_VHE and the later core runs with E2H set.
+if(KICKOS_BUILD_TESTS AND KICKOS_CHIP STREQUAL "virt_arm64"
+   AND KICKOS_CONFIG_VARIANT MATCHES "^(base|a710)$")
+  add_library(kickos_arm64_el2_witness OBJECT arm64/common/el2.cc)
+  kickos_apply_freestanding(kickos_arm64_el2_witness)
+  target_include_directories(kickos_arm64_el2_witness PRIVATE
+    $<TARGET_PROPERTY:kickos_arch_${KICKOS_ARCH},INCLUDE_DIRECTORIES>)
+  target_compile_options(kickos_arm64_el2_witness PRIVATE
+    $<TARGET_PROPERTY:kickos_arch_${KICKOS_ARCH},COMPILE_OPTIONS>)
+  target_compile_definitions(kickos_arm64_el2_witness PRIVATE
+    $<TARGET_PROPERTY:kickos_arch_${KICKOS_ARCH},COMPILE_DEFINITIONS>
+    KICKOS_ARM64_EL2_TRAP_WITNESS)
+endif()
+
 # No archive holding kernel text may emit a GOT reference, name the app's runtime or name a C++
 # allocation operator: a weak extern in a TU left off kickos_split_image_tu emits the first and
 # the link stays clean until something forces .got to be placed, and the kernel's own runtime goes

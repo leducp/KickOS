@@ -253,6 +253,22 @@ class Emitted(unittest.TestCase):
         source, asserts, fragment, gate = self.system("qemu-arm64.yaml")
         self.assertIn("\nchar const kickos_link_one_system_target = 1;\n", source)
 
+    def test_the_fragment_carries_the_board_s_psci_conduit_unless_the_composition_states_one(self):
+        self.assertIn("\nset(KICKOS_COMPOSE_PSCI_EL1 \"hvc\")\n", self.system("qemu-arm64.yaml")[2])
+        stated = self.system("qemu-arm64.yaml", [("version: 1\n", "version: 1\nboot: { psci_el1: smc }\n")])
+        self.assertIn("\nset(KICKOS_COMPOSE_PSCI_EL1 \"smc\")\n", stated[2])
+        self.assertIn("\nset(KICKOS_COMPOSE_PSCI_EL1 \"\")\n", self.system("xmc4800-relax.yaml")[2])
+
+    def test_a_board_stating_no_conduit_leaves_an_armv8a_kernel_on_smc(self):
+        board = os.path.join(self.root, "virt_arm64", "qemu-arm64.yaml")
+        stated = read(board)
+        write(board, mutate(stated, [("boot: { psci_el1: hvc }\n", "")])[0])
+        try:
+            fragment = self.system("qemu-arm64.yaml")[2]
+        finally:
+            write(board, stated)
+        self.assertIn("\nset(KICKOS_COMPOSE_PSCI_EL1 \"smc\")\n", fragment)
+
     def test_each_reserved_stack_pays_its_own_image_s_thread_local_carve(self):
         source, asserts, fragment, gate = self.system("qemu-arm64.yaml")
         stacks = [line for line in asserts.splitlines() if line.endswith("_tls_carve,")]

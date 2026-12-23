@@ -281,6 +281,18 @@ ARMS = [
     ("board.memory-overlap", "rp2040/picopi.yaml", [("    base: 0x10000000\n", "    base: 0x20000000\n")], False),
     ("board.flash-size", "esp32/esp32-wroom.yaml", [("flash: { size: 0x400000,", "flash: { size: 0x401000,")],
      False),
+    ("form.inapplicable", "stm32f411/f411disco.yaml", [("version: 1\n", "version: 1\nboot: { psci_el1: smc }\n")], False),
+    ("form.enum", "virt_arm64/qemu-arm64.yaml", [("psci_el1: hvc", "psci_el1: svc")], False),
+    ("form.missing", "virt_arm64/qemu-arm64.yaml", [("boot: { psci_el1: hvc }", "boot: {}")], False),
+    ("form.unknown-field", "virt_arm64/qemu-arm64.yaml", [("boot: { psci_el1: hvc }", "boot: { method: elf, psci_el1: hvc }")], False),
+    ("form.enum", "virt_arm64/chip.yaml", [("release: psci", "release: spin")], False),
+    ("form.enum", "imx8mp/chip.yaml", [("release: chip", "release: src")], False),
+    ("form.missing", "virt_arm64/chip.yaml", [(", release: psci }", " }")], False),
+    ("form.missing", "imx8mp/chip.yaml",
+     [("    count: [1, 4]\n    smp: true\n    # Where no firmware answers PSCI, the SRC's A53 reset and entry "
+       "registers (IMX8MPRM 6.5.5).\n    release: chip\n", "    count: [1, 4]\n    smp: true\n")], False),
+    ("form.inapplicable", "q35/chip.yaml", [("smp: true }", "smp: true, release: psci }")], False),
+    ("form.inapplicable", "imx8mp/chip.yaml", [("    count: [1, 1]\n", "    count: [1, 1]\n    release: chip\n")], False),
     ("board.link-duplicate", "rp2040/picopi.yaml",
      [("link: { region: FLASH, access: rx }", "link: { region: RAM, access: rx }")], False),
     ("board.symbol-collision", "rp2040/picopi.yaml", [("  xip_flash:\n", "  sram:\n")], False),
@@ -928,6 +940,8 @@ C6_MANIFEST = manifest_of("esp32c6-wroom", "esp32c6", "rv32imac", XMC_PROTECTION
 IMX_MANIFEST = manifest_of("imx8mp-evk", "imx8mp", "armv8a", TRANSLATING, 1, ARM64_POOLS, (2816, 12288, 4096, 20480, "none"))
 # The M7 cluster's kernel build of the same board.
 IMX_M7_MANIFEST = manifest_of("imx8mp-evk", "imx8mp", "armv7m", XMC_PROTECTION, 1, REGION_POOLS, (960, 8192, 512, 8192, "none"))
+# Two cores of which the kernel schedules one, so no rule of a shared kernel applies.
+IMX_MANIFEST_2 = mutate(IMX_MANIFEST, [("  cores: 1\n  kernel_cores: 1\n", "  cores: 2\n  kernel_cores: 1\n")])[0]
 RV64_MANIFEST = manifest_of("qemu-riscv64", "virt_rv64", "rv64imac", TRANSLATING, 1, ARM64_POOLS, (2304, 12288, 4096, 20480, "none"))
 XMC_ENDPOINTS_2 = XMC_MANIFEST.replace("  endpoints: { default: 4,", "  endpoints: { default: 2,")
 XMC_ARENA = "    size: 0x40000\n    arena: true\n"
@@ -1790,6 +1804,14 @@ def on_arm64(edits, expect, chip_edits, manifest=None):
                     platform_edits=(("virt_arm64/chip.yaml", chip_edits),), manifest=manifest)
 
 
+PSCI_NONE_BOARD = [("psci_el1: hvc", "psci_el1: none")]
+
+
+def on_arm64_board(edits, expect, board_edits):
+    return composed("qemu-arm64.yaml", read(os.path.join(SYSTEMS, "qemu-arm64.yaml")), edits, expect,
+                    platform_edits=(("virt_arm64/qemu-arm64.yaml", board_edits),), manifest=MANIFESTS["qemu-arm64.yaml"])
+
+
 # The C6 golden naming no board and leaving its heap, accepts and stack to the board's default.
 BOARD_LESS_C6 = [("board: esp32c6-wroom\n", ""), ("heap: 0\n", ""), ("accepts: [no_protection, no_privilege_split]\n", ""),
                  ("    stack: 1024\n", "")]
@@ -2095,6 +2117,8 @@ RP_MANIFEST = manifest_of("pizero2350", "rp2350", "armv7m", XMC_PROTECTION, 1, R
                           (960, 8192, 512, 8192, "none"))
 RP_AMP = amp_of(RP_MANIFEST, 1, "[[0, 2], [1, 3]]", "0x4000", "cached",
                 "[[0x20000000, 0x3C000], [0x2003C000, 0x3C000]]", "[0x20078000, 0x8000]")
+# Each node's kernel driving one core, as one image per node does.
+ARM64_AMP_ONE_CORE = mutate(ARM64_AMP, [("  cores: 4\n", "  cores: 1\n")])[0]
 IMX_AMP = amp_of(manifest_of("imx8mp-evk", "imx8mp", "armv8a", XMC_PROTECTION.replace("enforced: true", "enforced: false"),
                              1, ARM64_POOLS, (2816, 12288, 4096, 20480, "none")),
                  1, "[[0, 2], [1, 3]]", "0x10000", "cached",
@@ -2303,6 +2327,8 @@ SCENARIOS = [
     (None, on_imx([], [])),
     ("form.missing", on_imx([("cluster: a53\n", "")], [("version: ", "form.missing")])),
     ("name.cluster-unknown", on_imx([("cluster: a53", "cluster: m4")], [("cluster: ", "name.cluster-unknown")])),
+    ("name.cluster-unknown", on_imx([("cluster: a53", "cluster: m4\nboot: { psci_el1: smc }")],
+                                    [("cluster: ", "name.cluster-unknown")])),
     ("name.device-unknown", on_imx([("[/dev/sai5, /dev/sai6]", "[/dev/sai5, /dev/sai6, /dev/mu1_b]")],
                                    [("    devices: ", "name.device-unknown")])),
     ("ownership.kernel", on_imx([("[/dev/sai5, /dev/sai6]", "[/dev/sai5, /dev/sai6, /dev/mu1_a]")],
@@ -2663,6 +2689,7 @@ SCENARIOS = [
     ("partition.cached-incoherent", partitioned("imx", IMX_PAIR, {},
                                                 [(0, "    cache: ", "partition.cached-incoherent"),
                                                  (1, "    cache: ", "partition.cached-incoherent")], IMX_AMP)),
+    # The board states `psci_el1: none`, and node 1 is the M7, which PSCI does not start.
     (None, partitioned("imx", IMX_PAIR, {0: [IMX_ACCEPT], 1: [IMX_ACCEPT]}, [], IMX_AMP)),
     ("partition.cached-incoherent", partitioned("imx", IMX_PAIR, {0: [IMX_ACCEPT]},
                                                 [(1, "    cache: ", "partition.cached-incoherent")], IMX_AMP)),
@@ -2672,6 +2699,24 @@ SCENARIOS = [
     ("partition.cached-incoherent", partitioned("arm64", ARM64_CACHED_PAIR, {0: ARM64_MASTER + [ARM64_ACCEPT]},
                                                 [(1, "    cache: ", "partition.cached-incoherent")], ARM64_CACHED_AMP,
                                                 names="`/dev/virtio/31` on node 0")),
+    # The chip starts its A53 cores itself, so two A53 nodes and two A53 cores stand on `none`.
+    (None, partitioned("imx", IMX_PAIR, {1: [("cluster: m7", "cluster: a53")]}, [], IMX_AMP)),
+    (None, composed("imx8mp-evk.yaml", IMX_SYSTEM, [], [],
+                    ("imx8mp/imx8mp-evk.yaml", IMX_BOARD + "boot: { psci_el1: none }\n"), manifest=IMX_MANIFEST_2)),
+    # Where PSCI starts them, a kernel of several cores and node 0 of a partition need a conduit,
+    # and every node the one conduit.
+    ("manifest.psci", on_arm64([("version: 1\n", "version: 1\nboot: { psci_el1: none }\n")],
+                               [("boot: ", "manifest.psci")], (), MANIFESTS["qemu-arm64.yaml"])),
+    ("manifest.psci", on_arm64_board([], [("board: ", "manifest.psci")], PSCI_NONE_BOARD)),
+    (None, on_arm64_board([("version: 1\n", "version: 1\nboot: { psci_el1: smc }\n")], [], PSCI_NONE_BOARD)),
+    ("manifest.psci", partitioned("arm64", ARM64_PAIR, {0: [("version: 1\n", "version: 1\nboot: { psci_el1: none }\n")]},
+                                  [(0, "boot: ", "manifest.psci")], ARM64_AMP)),
+    ("manifest.psci", partitioned("arm64", ARM64_PAIR, {0: [("version: 1\n", "version: 1\nboot: { psci_el1: none }\n")]},
+                                  [(0, "boot: ", "manifest.psci")], ARM64_AMP_ONE_CORE)),
+    ("manifest.psci", partitioned("arm64", ARM64_PAIR, {1: [("version: 1\n", "version: 1\nboot: { psci_el1: smc }\n")]},
+                                  [(0, "board: ", "manifest.psci")], ARM64_AMP)),
+    ("form.inapplicable", partitioned("imx", IMX_PAIR, {0: [IMX_ACCEPT], 1: [IMX_ACCEPT, ("version: 1\n", "version: 1\nboot: { psci_el1: smc }\n")]},
+                                      [(1, "boot: ", "form.inapplicable")], IMX_AMP)),
     (None, partitioned("c6", C6_PAIR, {}, [], C6_AMP)),
     # A node's own console UART, to its own console driver: the gate assigns it that node.
     (None, partitioned("rp", RP_PAIR, {0: RP_OWN_CONSOLE + FAR_STDOUT[0], 1: FAR_STDOUT[1]}, [], RP_CONSOLES)),

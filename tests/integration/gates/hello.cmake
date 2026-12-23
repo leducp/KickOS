@@ -37,6 +37,17 @@ if(TARGET hello_c)
   kickos_add_qemu_test(TARGET hello_c SCRIPT "${_hello_qemu}")
 endif()
 
+# The same image on the machine that hands every core over at EL2; the kernel drops to EL1 on
+# each. Under one image per node this image boots one node alone: ampping.cmake carries the
+# partition claim.
+if(KICKOS_CHIP STREQUAL "virt_arm64" AND NOT KICKOS_AMP_OWN_IMAGE)
+  kickos_qemu_machine("${KICKOS_BOARD}" _hello_el2_env _hello_el2_machine _hello_el2_cpus)
+  kickos_add_qemu_test(NAME ${_tag}_el2_entry TARGET hello
+    SCRIPT "${PROJECT_SOURCE_DIR}/tests/integration/check_arm64_el2.sh"
+    MACHINE "${_hello_el2_machine},virtualization=on"
+    ARGS ${_hello_el2_cpus})
+endif()
+
 # tools/gdb/kickos.py against the emulator's gdb stub: a stop in the root task loads image 0's
 # program ELF, which is where its symbols are on a board whose images the kernel's link embeds.
 if(KICKOS_IMAGE_EMBED)

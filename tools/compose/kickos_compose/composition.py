@@ -5,7 +5,7 @@ import os
 
 from ruamel.yaml.nodes import MappingNode, ScalarNode
 
-from .descriptions import PART, check_board, cluster_views, reaches, unit_views
+from .descriptions import PART, check_board, check_boot, cluster_views, reaches, unit_views
 from .manifest import CORES, read_manifest
 from .region import ram_size
 from .supply import FarStdout, check_drivers, check_priorities, check_scheduling, check_supply
@@ -13,7 +13,7 @@ from .subset import FILE_NAME, IDENTIFIER, PROGRAM_NAME, File, Report, index_bel
 
 COMPOSITION_VERSIONS = (1,)
 COMPOSITION_FIELDS = ("version", "board", "cluster", "stdout", "ends", "accepts", "heap", "init", "budgets", "caps",
-                      "reserve", "shared", "tasks", "dynamic_devices")
+                      "reserve", "shared", "tasks", "dynamic_devices", "boot")
 INIT_FIELDS = ("priority",)
 TASK_FIELDS = (
     "name", "program", "driver", "stack", "priority", "ceiling", "core", "devices", "lines", "serves", "uses",
@@ -205,6 +205,11 @@ class Admitted:
         self.offsets = {}
         # The init's budgets and every pool's size (supply.Sizing).
         self.sizing = sizing
+        # The conduit PSCI answers on for its kernel entered at EL1, None off armv8a, the node
+        # stating it and where it comes from.
+        self.psci_el1 = None
+        self.psci_node = None
+        self.psci_from = None
 
 
 def admit(paths, platform, manifest_path=None):
@@ -264,6 +269,7 @@ def admit_composition(path, text, platform, report, cache, manifest, partition=F
     if board is not None:
         chip = board.chip
     cluster = check_cluster(f, top, root, chip, base, manifest)
+    psci = check_psci_el1(f, top, root, chip, cluster, board)
     accepts = []
     if "accepts" in top:
         accepts = check_accepts(f, top["accepts"], "the composition's `accepts`", composition_scope(top))
@@ -322,8 +328,11 @@ def admit_composition(path, text, platform, report, cache, manifest, partition=F
                               cap_defaults, reserve, stdout)
         check_ports(f, tasks, manifest)
         check_partitioned(f, tasks, shared, manifest, partition)
-        return Admitted(root, tasks, shared, stdout, top.get("ends"), heap, init_priority, chip, board, cluster,
-                        manifest, translating, accepts, sizing, dynamic)
+        admitted = Admitted(root, tasks, shared, stdout, top.get("ends"), heap, init_priority, chip, board, cluster,
+                            manifest, translating, accepts, sizing, dynamic)
+        admitted.psci_el1, admitted.psci_node, admitted.psci_from = psci
+        check_psci(f, admitted)
+        return admitted
     return None
 
 
@@ -1409,6 +1418,46 @@ def check_partitioned(f, tasks, shared, manifest, partition):
                          "%s names crossing `%s`, which the partition build delegates, and this composition is "
                          "admitted apart from its partition: admit every node's with `kickos_compose partition`, or "
                          "kickos_compose(... PARTITION ...) in CMake" % (task.label(), path))
+
+
+def check_psci_el1(f, top, root, chip, cluster, board):
+    """(the conduit PSCI answers on for this image's kernel entered at EL1, the node stating it, where
+    it comes from): the composition's `boot` over the board's, and `smc` where neither states one.
+    The conduit is None for an image of another architecture."""
+    arch = None
+    if chip is not None:
+        arch = chip.cluster_arch.get(cluster, chip.arch)
+    armv8a = arch == "armv8a"
+    stated = None
+    if "boot" in top:
+        if arch is not None and not armv8a:
+            f.refuse(top["boot"], "form.inapplicable",
+                     "`boot` states the firmware under an armv8a kernel, and this image runs on %s" % arch)
+        else:
+            stated = check_boot(f, top["boot"])
+    if not armv8a:
+        return None, root, None
+    if stated is not None:
+        return stated, top["boot"], "the composition"
+    if board is not None and board.boot is not None:
+        return board.boot, top.get("board", root), "the board file"
+    return "smc", top.get("board", root), "the default"
+
+
+def psci_released(chip, cluster):
+    """Whether PSCI alone starts the cores of this image's cluster other than the first."""
+    return chip.release.get(cluster or PART) == "psci"
+
+
+def check_psci(f, admitted):
+    """A kernel driving several cores PSCI alone starts has firmware answering PSCI."""
+    cores = admitted.manifest.cores
+    if (admitted.psci_el1 == "none" and cores is not None and cores > 1
+            and psci_released(admitted.chip, admitted.cluster)):
+        f.refuse(admitted.psci_node, "manifest.psci",
+                 "this image's `psci_el1` is `none` (from %s), so nothing starts a second core, and the build "
+                 "drives %d cores that chip `%s` starts through PSCI alone: state `boot: { psci_el1: smc }`, or `hvc`, "
+                 "where the firmware answers PSCI" % (admitted.psci_from, cores, admitted.chip.name))
 
 
 def check_restart(f, top, named):

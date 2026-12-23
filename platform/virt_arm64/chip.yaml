@@ -18,7 +18,8 @@ arch: armv8a
 # task's space puts it, so user code asks for the mapped address by name.
 protection: { unit: mmu, page: 0x1000, covers_devices: true, memory_type: true }
 
-cores: { count: [1, 4], smp: true }
+# QEMU holds every core but the first in its own PSCI, and nothing else starts one.
+cores: { count: [1, 4], smp: true, release: psci }
 
 family: none
 exits_on_fault: true

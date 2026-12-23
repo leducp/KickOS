@@ -77,7 +77,7 @@ metadata declares, as `lines: { irq: /dev/usic0/sr1 }`.
 | `manual` | string | yes | the document the values come from, with its version, which opens every header generated from the file |
 | `arch` | string | unless `cores` gives one per cluster | the kernel architecture |
 | `protection` | mapping | unless per cluster | see below |
-| `cores` | mapping | no | a core count range and `smp`; on a part whose cores are protected differently, one entry per cluster, each with its `protection`, and on a multi-architecture part also its `arch`, count range, `smp` and `line_offset`, the number its controller adds to a source number |
+| `cores` | mapping | no | a core count range, `smp` and, on an armv8a view of several cores and on no other, `release`, what starts a core other than the first where no firmware answers PSCI: `chip` for a mechanism of the chip's own, or `psci` for none, PSCI alone starting one; on a part whose cores are protected differently, one entry per cluster, each with its `protection`, and on a multi-architecture part also its `arch`, count range, `smp` and `line_offset`, the number its controller adds to a source number |
 | `clusters_coherent` | boolean | no | on a multi-architecture part, whether the clusters' caches are coherent with each other; absent is read as `false` |
 | `partition_gate` | mapping | no | a bus-enforced assignment of devices to nodes: its `kind` (`apm`, `accessctrl`, `rdc`), and either the `device` it is programmed through, a per-peripheral gate each device names its register in by `gate_register` with the registers no node is assigned `never_assigned` (each a name and its offset), or its `gates`, each a device of the chip with the `regions` it holds (its catch-all among them), the device `ranges` it fronts, the `memory` it fronts for every other node, and the ranges every other node's `kernel` holds through it, each a `window` and its `access` |
 | `data_cache` | boolean | no | whether a data cache sits over the part's RAM; absent is read as `true` |
@@ -167,6 +167,7 @@ function is not.
 | `buses` | mapping | no | a bus as this board wires it: device, pins, chip selects |
 | `reserved_pins` | mapping | no | pins the board has spent, with the reason |
 | `emulator` | mapping | no | where QEMU runs the board: the `qemu` binary, its `machine`, the `gicv3_machine` a GICv3 build runs instead, the `options` the command line carries, each a word, and `ram_global`, a QOM global set to the RAM link region's length |
+| `boot` | mapping | no | on a board with an armv8a core, the firmware under the kernel: `psci_el1`, the conduit PSCI answers on for a kernel entered at EL1, `none`, `hvc` or `smc`. `none` is a board with no PSCI at any level; a kernel entered at EL2 otherwise calls through `smc` whatever the field states, and one entered at EL3 has none. A composition's own `boot` replaces it, and `smc` stands where neither states one |
 | `memory` | mapping | no | memory soldered on the board, external flash, PSRAM or DRAM: each a `size`, a `base` in its chip's map, `cluster` where one cluster alone reaches it, and the `link` region the image is placed in, as a chip file's memory entry states them; it may overlap no window of its chip, link a region its chip already links, or take a C name its chip's headers already carry, and it joins the chip's in the headers generated for the board |
 
 A board spends each pin once: a pin named twice across the console, the LEDs, the parts and the
@@ -180,6 +181,7 @@ both list.
 | `version` | integer | yes | schema version |
 | `board` | string | no | the board, which names the chip; absent, the board of the kernel build the composition is admitted against, so one file fits every board whose files define what it names, and a name the build's board lacks is refused as it is under a named board; a board's default composition names it |
 | `cluster` | string | on a multi-architecture part, unless `board` is absent | the cluster this image runs on; admission against a manifest refuses one whose `arch` is not the kernel build's (`manifest.target`), a partition build checking only its own node's |
+| `boot` | mapping | no | on an armv8a image, the `psci_el1` of the firmware this system boots behind, in place of the board file's. Where the chip file says PSCI alone starts its cores (`release: psci`), a kernel driving several of them, or node 0 of a partition with a second such node, is refused at `none`, and the nodes of a partition state one conduit (`manifest.psci`) |
 | `stdout` | path, or `kernel` | yes | where every task's standard output goes |
 | `ends` | `never`, or a task's name | yes | what ends the system |
 | `accepts` | list of names | no | platform-wide limitations the composition runs with knowingly, and the grant-level ones its `dynamic_devices` need |

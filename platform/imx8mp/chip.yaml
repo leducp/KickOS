@@ -23,6 +23,8 @@ cores:
     arch: armv8a
     count: [1, 4]
     smp: true
+    # Where no firmware answers PSCI, the SRC's A53 reset and entry registers (IMX8MPRM 6.5.5).
+    release: chip
     protection: { unit: mmu, page: 0x1000, covers_devices: true, memory_type: true }
     # The RM numbers every interrupt source once, for both clusters. The GIC's shared IDs
     # start at 32, so source n is ID 32 + n here.

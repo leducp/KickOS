@@ -19,3 +19,17 @@ if(NOT KICKOS_FAULT_ISOLATION AND KICKOS_ARCH MATCHES "^(armv6m|lx6)$")
     kickos_emit_image(${_name})
   endforeach()
 endif()
+
+# `fault` over a kernel whose EL2 leaves one EL0 instruction trapping (arch/CMakeLists.txt), so
+# the fault reaches EL1 through the EL2 trap path.
+if(TARGET kickos_arm64_el2_witness)
+  add_executable(fault_el2 main.cc)
+  target_compile_definitions(fault_el2 PRIVATE KICKOS_FAULT_EL2_TRAP)
+  target_link_libraries(fault_el2 PRIVATE KickOS::kickos KickOS::system_default)
+  set_target_properties(fault_el2 PROPERTIES
+    KICKOS_IMAGE_KERNEL_OBJECTS "$<TARGET_OBJECTS:kickos_arm64_el2_witness>")
+  add_dependencies(fault_el2 kickos_arm64_el2_witness)
+  set_property(TARGET fault_el2 APPEND PROPERTY LINK_DEPENDS
+    "$<TARGET_OBJECTS:kickos_arm64_el2_witness>")
+  kickos_emit_image(fault_el2)
+endif()

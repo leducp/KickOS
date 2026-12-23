@@ -92,8 +92,8 @@ ships no companion, and decodes its tightly-coupled memory as unimplemented. **T
 the AMP work, it is the absence of any machine that could carry the case.**
 
 **WHAT THAT BOARD'S GREEN RUN DOES NOT WITNESS.** The EL3 handover is exercised on every run and is
-the one piece a run does witness. Nothing exercises the EL1-entry path, no vehicle here producing
-it, and the EL2 refusal beside it has never fired. The UART enable is correct for silicon and
+the one piece a run does witness. Nothing exercises the EL1- or EL2-entry branch, no vehicle here
+producing either. The UART enable is correct for silicon and
 unwitnessable: the model emits on the data-register write whatever the enables hold, so an image
 that never enabled the transmitter prints the same, and no baud rate is programmed at all. And the
 system counter's own enable is never written, the block being unmodelled here; **on silicon out of
@@ -1210,7 +1210,7 @@ Carried from M10.6.10, still true:
   line from the debugger at the mask; no silicon soak and no kernel counter. The armv7m `isb`
   after lowering PRIMASK is settled from the ARMv7-M ARM; no run shows it.
 - **THE ARMV8A SERROR RULE SHIPPED UNWITNESSED** (ruled 2026-11-19). QEMU reports a failed
-  access as a synchronous external abort, never an SError, and this port refuses EL2 entry, so no
+  access as a synchronous external abort, never an SError, and this port keeps no hook at EL2, so no
   arm drives the EL0 entry or the return-path panic. The imx8mp witness is owed.
 - **RX72M HAS NO EMULATOR.** The per-vector INTB dispatch (`rxirq` on P07) and the trap clearing
   R3 and R4 (`trap_scratch`) rest on rx72m captures alone. IRQ0..15 detection stays at the reset

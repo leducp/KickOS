@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: CECILL-C
+# Copyright (c) 2026 Philippe Leduc
+#
+# system.yaml on a board whose firmware answers no PSCI, whatever the board file states.
+
+version: 1
+stdout: kernel
+ends: main
+boot: { psci_el1: none }
+
+tasks:
+  - name: main
+    program: main
+    priority: 2
+    ceiling: 2
+    authority: [system, bootloader]

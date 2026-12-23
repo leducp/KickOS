@@ -18,3 +18,8 @@ console:
 # The span of the board's DDR the A53 image is linked into.
 memory:
   dram: { base: 0x40000000, size: 0x4000000, cluster: a53, ref: "IMX8MPRM 2.2 Cortex-A53 Memory Map" }
+
+# The EVK's boot chain keeps a secure monitor at EL3, which answers PSCI on SMC (DEN0028F 2.5.3).
+# QEMU's imx8mp-evk enters an ELF at EL3 with nothing under it: a kernel entered there calls no
+# PSCI, whatever this states.
+boot: { psci_el1: smc }

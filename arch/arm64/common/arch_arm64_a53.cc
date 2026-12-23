@@ -31,6 +31,9 @@ namespace
     constexpr uint64_t DFR0_PMUVER_MASK = 0xF;
     constexpr uint64_t PMUVER_NONE = 0x0;
     constexpr uint64_t PMUVER_IMPDEF = 0xF;
+    // ID_AA64PFR0_EL1.AMU, bits [47:44]: 0 no activity monitors (DDI 0487 M.b, D24.2.92).
+    constexpr uint32_t PFR0_AMU_SHIFT = 44;
+    constexpr uint64_t PFR0_AMU_MASK = 0xF;
 
     // Seated by kickos_armv8a_timebase_init at the top of every chip's arch_init.
     uint64_t g_ns_per_tick = 0;
@@ -53,6 +56,8 @@ namespace
 
 extern "C"
 {
+
+uint8_t kickos_arm64_entry_el = 0;
 
 uint64_t kickos_armv8a_timebase_init(void)
 {
@@ -88,6 +93,14 @@ void kickos_armv8a_percore_init(void)
     if (pmuver != PMUVER_NONE and pmuver != PMUVER_IMPDEF)
     {
         __asm volatile("msr pmuserenr_el0, xzr\n\tisb" ::: "memory");
+    }
+    // AMUSERENR_EL0.EN resets UNKNOWN; set, it hands EL0 the activity monitors (D24.6.15). Written
+    // by encoding (an ARMv8.4 register). Traps to EL3 where firmware left CPTR_EL3.TAM set.
+    uint64_t pfr0 = 0;
+    __asm volatile("mrs %0, id_aa64pfr0_el1" : "=r"(pfr0));
+    if (((pfr0 >> PFR0_AMU_SHIFT) & PFR0_AMU_MASK) != 0)
+    {
+        __asm volatile("msr S3_3_C13_C2_3, xzr\n\tisb" ::: "memory");
     }
 
 #if KICKOS_KERNEL_CORES > 1

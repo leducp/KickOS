@@ -4,7 +4,7 @@
 #
 # Boots the merged partition artefact and asserts that its kernels talk over the shared window.
 #
-# usage: check_amp_partition.sh <node0.elf> <cmake> <build-dir> <artefact> <nodes>
+# usage: [KOS_EL2_DROPS=<cores>] check_amp_partition.sh <node0.elf> <cmake> <build-dir> <artefact> <nodes>
 #        <node0.elf> is what kickos_add_qemu_test hands every script and is unused here: the
 #        artefact is the subject. <nodes> is KICKOS_AMP_NODES, the width the PARTITION states,
 #        and every count below is derived from it, so a literal 2 appears nowhere.
@@ -56,8 +56,19 @@ echo "== building the partition artefact =="
 
 scratch_dir
 serial1_capture
+# With KOS_EL2_DROPS=<n> the machine is one that enters every core at EL2: QEMU's exception log
+# must then show n returns from EL2 to EL1, one per core of the partition.
+if [ -n "${KOS_EL2_DROPS:-}" ]; then
+    QEMU_EXTRA="${QEMU_EXTRA:-} -d int -D $TMP/int.log"
+fi
 run_image "$ART"
 OUT1="$(serial1_out)"
+if [ -n "${KOS_EL2_DROPS:-}" ]; then
+    drops="$(grep -c '^Exception return from AArch64 EL2 to AArch64 EL1 ' "$TMP/int.log")"
+    [ "$drops" -eq "$KOS_EL2_DROPS" ] || fail "QEMU logged $drops return(s) from EL2 to EL1 on a
+    partition of $KOS_EL2_DROPS core(s): each is entered at EL2 and drops once"
+    echo "== entry: $drops core(s) entered at EL2 and dropped to EL1"
+fi
 
 peer=1
 while [ "$peer" -lt "$NODES" ]; do

@@ -385,6 +385,23 @@ if(_selftest_parts EQUAL 1)
     endif()
   endif()
 endif()
+# The same image entered at EL2 (hello.cmake's el2_entry is what says the machine enters there).
+# What EL2 is programmed to varies with the interrupt controller and the core alone, so one
+# posture of each carries it: GICv2, GICv3, and the later core.
+if(KICKOS_CHIP STREQUAL "virt_arm64" AND TEST ${_tag}_selftest
+   AND KICKOS_CONFIG_VARIANT MATCHES "^(base|gicv3|a710)$")
+  kickos_qemu_machine("${KICKOS_BOARD}" _selftest_el2_env _selftest_el2_machine)
+  kickos_add_qemu_test(NAME ${_tag}_el2_selftest TARGET selftest
+    SCRIPT "${PROJECT_SOURCE_DIR}/tests/integration/check_qemu_selftest.sh"
+    MACHINE "${_selftest_el2_machine},virtualization=on"
+    ARGS ${_selftest_arms})
+  set_property(TEST ${_tag}_el2_selftest APPEND PROPERTY ENVIRONMENT ${_selftest_env})
+  get_target_property(_left_out selftest KICKOS_SELFTEST_LEFT_OUT)
+  if(_left_out)
+    set_property(TEST ${_tag}_el2_selftest APPEND PROPERTY ENVIRONMENT
+      "SELFTEST_LEFT_OUT_FILE=${_left_out}")
+  endif()
+endif()
 get_target_property(_selftest_rebased selftest KICKOS_REBASED_IMAGE_FILE)
 if(_selftest_rebased AND TEST ${_tag}_selftest)
   kickos_qemu_machine("${KICKOS_BOARD}" _rb_env _rb_machine)

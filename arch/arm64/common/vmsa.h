@@ -67,7 +67,10 @@
                          TCR_SH1_INNER | TCR_TG1_4K | TCR_IPS_40BIT | TCR_AS_16BIT)
 
 /* SCTLR_EL1, written whole: no bit a stage before the kernel left survives. UMA stays clear, so
- * an EL0 access to DAIF traps. SCTLR_RES1 is the ARMv8.0 RES1 set (bits 29, 28, 23, 22, 20, 11).
+ * an EL0 access to DAIF traps. SCTLR_EL1_V80 is the fields RES1 where their feature is absent, set so
+ * EL1 behaves as on ARMv8.0 (DDI 0487 M.b D24.2.174): LSMAOE [29], nTLSMD [28], SPAN [23],
+ * EIS [22], TSCXT [20], EOS [11], SED [8], ITD [7]. SED and ITD only affect an AArch32 EL0, which
+ * this port never enters.
  */
 #define SCTLR_M         (1 << 0)
 #define SCTLR_C         (1 << 2)
@@ -79,8 +82,9 @@
 #define SCTLR_NTWI      (1 << 16)        /* EL0 WFI not trapped */
 #define SCTLR_NTWE      (1 << 18)        /* EL0 WFE not trapped */
 #define SCTLR_UCI       (1 << 26)        /* EL0 cache maintenance by VA */
-#define SCTLR_RES1      0x30d00800
-#define SCTLR_EL1_VALUE (SCTLR_RES1 | SCTLR_M | SCTLR_C | SCTLR_I | SCTLR_SA | SCTLR_SA0 | \
+#define SCTLR_EL1_V80   ((1 << 29) | (1 << 28) | (1 << 23) | (1 << 22) | (1 << 20) | (1 << 11) | \
+                         (1 << 8) | (1 << 7))
+#define SCTLR_EL1_VALUE (SCTLR_EL1_V80 | SCTLR_M | SCTLR_C | SCTLR_I | SCTLR_SA | SCTLR_SA0 | \
                          SCTLR_DZE | SCTLR_UCT | SCTLR_NTWI | SCTLR_NTWE | SCTLR_UCI)
 
 #endif

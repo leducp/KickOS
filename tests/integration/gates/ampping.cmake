@@ -71,6 +71,18 @@ if(_amp_emulated)
     ARGS "${CMAKE_COMMAND}" "${CMAKE_BINARY_DIR}" "${_amp_artefact}" "${KICKOS_AMP_NODES}"
     WORK 900)
 endif()
+# The same artefact on the machine that hands every core over at EL2: node 0 drops and starts
+# each peer through EL3's conduit, and a peer that does not drop never answers.
+if(_amp_emulated AND KICKOS_CHIP STREQUAL "virt_arm64")
+  kickos_add_qemu_test(NAME amp_partition_el2 TARGET ampping_n0
+    SCRIPT "${PROJECT_SOURCE_DIR}/tests/integration/check_amp_partition.sh"
+    MACHINE "${_amp_qemu_machine},virtualization=on"
+    ARGS "${CMAKE_COMMAND}" "${CMAKE_BINARY_DIR}" "${_amp_artefact}" "${KICKOS_AMP_NODES}"
+    WORK 900)
+  set_tests_properties(amp_partition_el2 PROPERTIES RUN_SERIAL TRUE)
+  set_property(TEST amp_partition_el2 APPEND PROPERTY ENVIRONMENT
+    "KOS_EL2_DROPS=${KICKOS_AMP_PARTITION_CORES}")
+endif()
 # RUN_SERIAL is CORRECTNESS here. Each of these gates begins by running `cmake --build` on an
 # artefact target, and two concurrent ninja invocations on one build directory race on the
 # intermediates they share, leaving kernel/libkickos_kernel.a truncated mid-archive. The tell

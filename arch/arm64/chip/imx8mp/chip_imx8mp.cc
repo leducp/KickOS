@@ -63,13 +63,6 @@ extern "C"
     void kpanic_enter(void);
 }
 
-// The EL refusal path is linked into the identity-mapped boot span (imx8mp.ld) and runs with
-// SCTLR_EL1.M clear: it names the UART by its physical base rather than through dev_va and may
-// not call out of the section, ld's veneer for an out-of-range branch still targeting the
-// callee's high address.
-#define KICKOS_BOOT_TEXT __attribute__((section(".text.init"), noinline, used))
-#define KICKOS_BOOT_RODATA __attribute__((section(".rodata.init"), used))
-
 namespace
 {
     using kickos::arm64::r32p;
@@ -143,12 +136,6 @@ namespace
     constexpr uint32_t ROOT_PRE_MASK = 0x7u;
     constexpr uint32_t ROOT_POST_MASK = 0x3Fu;
     constexpr uint32_t REF_24M_HZ = 24000000u;
-
-    // A register by its physical address, for the boot span, which runs with the MMU off.
-    [[gnu::always_inline]] inline volatile uint32_t* phys(uintptr_t a)
-    {
-        return reinterpret_cast<volatile uint32_t*>(a);
-    }
 
     // The rate of a UART's root, read live; 0 for a root off any source but 24M_REF_CLK, whose
     // PLLs this port does not model.
@@ -259,32 +246,6 @@ namespace
         uart_enable(R(UART_UCR1), R(UART_UCR2));
     }
 
-    // Each call brings the console up again, so it ends on an idle transmitter: a baud rewrite
-    // under a byte in flight would garble it.
-    KICKOS_BOOT_TEXT void boot_console_write(char const* buf, size_t n)
-    {
-        console_up<phys>();
-        for (size_t i = 0; i < n; i++)
-        {
-            uint32_t spin = 0;
-            while ((*phys(UART_UTS) & UTS_TXFULL) != 0 and spin < UART_POLL_BOUND)
-            {
-                spin++;
-            }
-            *phys(UART_UTXD) = static_cast<uint32_t>(static_cast<unsigned char>(buf[i]));
-        }
-        uint32_t spin = 0;
-        while ((*phys(UART_USR2) & USR2_TXDC) == 0 and spin < UART_POLL_BOUND)
-        {
-            spin++;
-        }
-    }
-
-    // File scope: as locals the compiler may stage them on the stack through memcpy, and this
-    // path runs before the C runtime. In the boot span because the reader runs there.
-    KICKOS_BOOT_RODATA char const BAD_EL_HEAD[] = "KickOS: imx8mp-evk entered at EL";
-    KICKOS_BOOT_RODATA char const BAD_EL_TAIL[] =
-        ", and this port takes over at EL3 or runs at EL1\n";
     char const BAD_CNTFRQ[] =
         "KickOS: imx8mp-evk CNTFRQ_EL0 does not divide a second exactly\n";
 
@@ -434,20 +395,13 @@ int arch_reboot(uint32_t outcome)
     kickos::arch::reboot_failed(kickos::diag::kResetNotTaken);
 }
 
-// Runs before .data and .bss, in the boot span: it reaches neither the console nor
-// kfault_terminate, which are kernel text.
-KICKOS_BOOT_TEXT void kickos_arm64_bad_el(unsigned long el)
-{
-    kickos::arm64::bad_el_exit(el, boot_console_write, BAD_EL_HEAD, sizeof(BAD_EL_HEAD) - 1,
-                               BAD_EL_TAIL, sizeof(BAD_EL_TAIL) - 1);
-}
-
 // Anchors this archive member (arch/CMakeLists.txt, "Seam fallbacks"): startup.S branches
 // here, so the link extracts this object while scanning the chip archive, before the arch
 // archive that carries arch_console_flush_sync's fallback.
-void Reset_Handler(void)
+void Reset_Handler(unsigned long entry_el)
 {
     kickos::arm64::crt_ranges_init();
+    kickos_arm64_entry_el = static_cast<uint8_t>(entry_el);
     kickos_crt_tail();
 }
 }

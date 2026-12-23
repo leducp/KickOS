@@ -202,16 +202,12 @@ and gates on CDC host-drain, so app/boot output is dropped; UART0 does not.
     implemented, and `-kernel` makes this image the first thing on the part. The kernel is an
     EL1 kernel and cannot be otherwise, EL3 having no `TTBR1` while the whole port rests on the
     kernel owning the high half. So the handover programs what a lower level cannot reach for
-    itself and then `eret`s: `CPTR_EL3` and `MDCR_EL3` cleared, `MDCR_EL2` with every trap field
-    clear and `HPMN` kept at `PMCR_EL0.N` (its trap fields reset UNKNOWN, and EL1 writes
-    `MDSCR_EL1` and `PMUSERENR_EL0`), `ICC_SRE_EL3` and `ICC_SRE_EL2` (both, because the part implements
-    EL2 whether or not anything executes there, and without the second the GICv3 backend's first
-    `ICC_*` write traps to an EL2 vector nothing has written), `HCR_EL2.RW`, `CPTR_EL2`,
-    `CNTHCTL_EL2`'s two enables (without which every `CNTPCT_EL0` read at EL1 traps the same
-    way, and that counter is the kernel's whole timebase), `CNTVOFF_EL2`, `SCTLR_EL1`,
-    `CNTFRQ_EL0`, and `SCR_EL3` with `NS` set. **`SP_EL1` is UNKNOWN across that `eret`** and is
-    re-seated past it rather than assumed to survive from `_start`. An EL1 handover is accepted
-    too, which is what a board booted through ATF and U-Boot arrives at; EL2 is refused by name.
+    itself and then `eret`s: `CPTR_EL3` and `MDCR_EL3` cleared, `ICC_SRE_EL3`, `CNTFRQ_EL0`,
+    `SCR_EL3` with `NS` set, and then the EL2 half a core entered at EL2 programs for itself
+    (`kickos_arm64_el2_open`, `arch/arm64/common/el2.cc`), which needs `NS` first: at EL3 a
+    write of `ICC_SRE_EL2` is UNDEFINED while EL2 is not enabled. **`SP_EL1` is UNKNOWN across
+    that `eret`** and is re-seated past it rather than assumed to survive from `_start`. An EL2 or
+    EL1 handover is accepted too, which is what a board booted through ATF and U-Boot arrives at.
   - **ITS CONSOLE IS AN i.MX UART AND NOT A PL011.** The board file names it, UART1 at
     `0x30860000` (RM rev 3 section 2.5), which is the one the machine backs with its first
     chardev; the other three are decoded and connected to nothing, so a console pointed at one of

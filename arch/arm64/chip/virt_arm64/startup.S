@@ -7,8 +7,8 @@
  * virt_rv32.
  *
  * The entry exception level is a property of the QEMU INVOCATION: `-M virt` hands over at
- * EL1, `virtualization=on` at EL2, `secure=on` at EL3. This port implements EL1 and refuses
- * the others by name.
+ * EL1, `virtualization=on` at EL2, `secure=on` at EL3. The kernel runs at EL1: an entry at EL2
+ * drops there, and EL3 is refused by name.
  *
  * THE MMU COMES UP BEFORE ANY C. While SCTLR_EL1.M is 0 every access is Device-nGnRnE, which
  * mandates natural alignment whatever SCTLR_EL1.A says, and AArch64 GCC stages array and
@@ -114,10 +114,24 @@ multiple of 2 MiB, and KICKOS_AMP_SHARED_SIZE wide enough to hold it above those
     .global _start
 _start:
     KICKOS_ARM64_BOOT_ENTRY
-    cmp     x0, #1
+    cmp     x20, #1
+    b.eq    .Lat_el1
+    cmp     x20, #2
     b.ne    .Lbad_el
 
+    KICKOS_ARM64_EL2_STACK_TOP
+    bl      kickos_arm64_el2_drop
+    KICKOS_ARM64_BOOT_SP            /* SP_EL1 is UNKNOWN across the eret */
+
+.Lat_el1:
     KICKOS_ARM64_BOOT_EL1
+
+    /* A direct b, PC-relative: a literal would be the high VA, and the MMU is still off. */
+.Lbad_el:
+    mov     x0, x20
+    b       kickos_arm64_bad_el     /* noreturn (chip_virt_arm64.cc) */
+
+    KICKOS_ARM64_BOOT_HIGH
 
 #include <boot_tables.inc>
 

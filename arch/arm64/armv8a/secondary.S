@@ -4,7 +4,7 @@
  * The AArch64 secondary-core entry. The chip layer owns the release itself (PSCI CPU_ON on
  * this family) and hands it kickos_armv8a_secondary_entry.
  *
- * A RELEASED CORE ARRIVES AT EL1 WITH THE MMU OFF AND NOTHING SEATED, so this entry runs
+ * A RELEASED CORE ARRIVES AT EL1 OR EL2 WITH THE MMU OFF AND NOTHING SEATED, so this entry runs
  * untranslated and links into .text.init, the identity-linked span where the chip's `_start`
  * also lives: VMA == LMA there, so the value of this symbol IS the address the release
  * mechanism takes. What the entry reads before translation is on is read at a PHYSICAL alias,
@@ -14,6 +14,7 @@
  */
 
 #include <kickos/board_config.h>
+#include <kickos/arch/core_stack.ld.h>
 
 #if KICKOS_NUM_CORES > 1
 
@@ -47,6 +48,28 @@ kickos_armv8a_secondary_entry:
 
     ldr     x9, =__kickos_arm64_va_base
 
+    mrs     x0, CurrentEL                   /* the level is bits [3:2] */
+    cmp     x0, #(1 << 2)
+    b.eq    .Lsecondary_el1
+    cmp     x0, #(2 << 2)
+    b.ne    .Lsecondary_stop
+
+    /* This core's EL2 stack: row x19 of the image's, physical address. */
+    ldr     x0, =__kickos_arm64_el2_stacks
+    sub     x0, x0, x9
+    add     x1, x19, #1
+    mov     x2, #KICKOS_ARMV8A_EL2_STACK
+    madd    x0, x1, x2, x0
+    bl      kickos_arm64_el2_drop
+
+.Lsecondary_el1:
+    /* Physical alias, for the window still fetched untranslated; reseated at the high address
+       past the branch below, as the chip's `_start` does. */
+    ldr     x0, =kickos_armv8a_vectors
+    sub     x0, x0, x9
+    msr     vbar_el1, x0
+    isb
+
     /* TPIDR_EL1 AHEAD OF THE MMU, holding the block's HIGH address: seated after translation
        came on there would be a window in which an exception reads it unseated and builds a
        privileged frame on whatever reset left in it. */
@@ -74,13 +97,6 @@ kickos_armv8a_secondary_entry:
     tlbi    vmalle1
     ic      iallu
     dsb     sy
-    isb
-
-    /* At its physical alias, for the window still being fetched untranslated. Reseated at its
-       high address past the branch below, as the chip's `_start` does for the primary. */
-    ldr     x0, =kickos_armv8a_vectors
-    sub     x0, x0, x9
-    msr     vbar_el1, x0
     isb
 
     msr     sctlr_el1, x7                   /* the primary's whole SCTLR_EL1 */
