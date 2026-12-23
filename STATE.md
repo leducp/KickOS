@@ -24,8 +24,8 @@ The order from here:
 4. One pull request per chip, one at a time.
 
 M11 has run on `rx72m`, `xmc4800-relax`, `esp32c6-wroom`, `esp32-wroom`, `f411disco`, `frdmk64f` and
-`pizero2350`, with no regression, and UART receive on the last two. Not run yet: I2C past the open,
-`pizero2350`'s two-node partition, `picopi` and `teensy41`.
+`pizero2350`, with no regression, and UART receive on the last two. Not run yet: I2C past the open, `picopi` and
+`teensy41`.
 
 A design or a review is checked against `docs/constitution.md`.
 

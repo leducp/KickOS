@@ -320,7 +320,7 @@ listed only for what no emulator and no host test shows.
 - [ ] **A rate at each end of the divisor's range**, on every UART engine that programs one.
 - [ ] **A capture crossing a 32-bit wrap of the clock** on f411disco, teensy41 and rx72m, whose wrap is
       now counted by the overflow interrupt; `sam3x8e` once a due works.
-- [ ] **A plain reboot on picopi (watchdog), pizero2350 (the ROM's reboot) and teensy41 (AIRCR).**
+- [ ] **A plain reboot on picopi (watchdog) and teensy41 (AIRCR).**
       `rebootdemo` lands in the boot device there and never reaches it.
 - [ ] **A failed CDC bring-up traps** (a planted failure): picopi, teensy41.
 - [ ] **The USB console across an unplug, a replug and a host suspend** (picopi, pizero2350, teensy41).
@@ -361,9 +361,12 @@ listed only for what no emulator and no host test shows.
 
 ### RP2350 (pizero2350)
 
-- [ ] pizero2350-amp2: node 0 booting and printing with the ACCESSCTRL row that gives UART1 to the node
-      whose kernel drives it, and node 1 faulting on that UART. No composition puts `pl011uart` on a
-      node of that partition yet.
+- [ ] pizero2350-amp2: node 1 faulting on the UART that ACCESSCTRL gives to node 0. No composition puts
+      `pl011uart` on a node of that partition yet.
+- [ ] **One boot in several hundred ran 4 to 5 times slower**, its baud rate and sleeps right, and never
+      again. Two things the boot does not report: the flash read mode the boot ROM settles on by trial,
+      and the fall back to 12 MHz where a PLL does not lock (`arch/arm/chip/rp2xxx`). Report both.
+- [ ] Stick parity on the PL011.
 - [ ] A `KICKOS_SPLIM_PLANT` capture that goes red with the stack limits restored after SP.
 - [ ] pizero2350-flat: the PMSAv8 regions rounded by the chip file's granule.
 
