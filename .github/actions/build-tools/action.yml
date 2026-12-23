@@ -60,6 +60,16 @@ runs:
         done
         # Attempted even when every update failed: the image ships package lists, and a
         # stale list that still resolves these versions installs fine.
+        #
+        # The download is retried apart from the install: apt resumes a partial file, and a
+        # timeout then never interrupts dpkg.
+        for attempt in 1 2 3; do
+          if sudo timeout 300 apt-get install -y --no-install-recommends --download-only $need; then
+            break
+          fi
+          echo "apt-get download timed out or failed, attempt $attempt"
+          sleep $((attempt * 5))
+        done
         sudo timeout 300 apt-get install -y --no-install-recommends $need
 
     # Its cache lives in each build tree, which a job discards.
