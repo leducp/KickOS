@@ -606,15 +606,14 @@ drops its `WAIT` cap (waker-cleared discipline, like every wait edge).
 ## A FAR call -- the receiver is in another kernel
 
 Present only where `KICKOS_AMP_NODE`, and reached through the SAME `kos_call` /
-`kos_send`: locality never reaches the API
-(`../design-multicore.md` N7). What decides it is the endpoint object, whose
+`kos_send`: locality never reaches the API. What decides it is the endpoint object, whose
 `far_node` (biased by one, so 0 is local) and `far_port` are the whole answer and
 have no flag beside them to disagree with. `endpoint_is_far` folds to a constant
 `false` below the AMP posture, so every arm below compiles out there.
 
 **Where a far endpoint comes from.** The PARTITION states it: `CONFIG_KICKOS_AMP_PORTS` names
 every crossing once for the whole partition, and the kernel seats this node's derived set into
-root before root's first instruction (`../design-multicore.md` N6g). An entry's position in that
+root before root's first instruction. An entry's position in that
 list is its capability handle, `KOS_CAP_FIRST_DYNAMIC + i`, and `<kickos/amp.h>` is how an app
 spells it: `kos_amp_port(node, port)` answers the handle, or `KOS_CAP_NONE` for a crossing the
 partition does not name. No syscall is involved and nothing is minted at run time.
@@ -631,7 +630,7 @@ arriving on that port reaches a thread parked in an ordinary receive. An entry n
 node is a FAR endpoint carrying `CAP_SIGNAL` and no `CAP_WAIT`, which is what refuses it at that
 receive's resolve with no branch of `endpoint_recv_locked` having to learn about locality. Each
 seated entry also carries `CAP_TRANSFER`, so root, the init, delegates it to the task a
-composition's crossing names (`docs/design-m10-fleet.md` section 9.2), narrowed to WAIT for its
+composition's crossing names (`../design-m10-composition.md`, *Names*), narrowed to WAIT for its
 server and SIGNAL for a user.
 
 **A pooled slot keeps its last occupant's fields**, so a far endpoint that is closed would
@@ -768,8 +767,7 @@ and the woken caller resolves its capability again), then publishes again, with 
 and no sequence committed while it waits. A deadline bounds that wait: one already passed
 answers before the lane is read, as a local call does, `KOS_POLL` `-KOS_EAGAIN` and any other
 `-KOS_ETIMEDOUT`, and one that passes during the wait `-KOS_ETIMEDOUT`. A far send waits the same
-way. With no deadline the wait lasts for as long as the lane stays full
-(`../design-multicore.md` N6e).
+way. With no deadline the wait lasts for as long as the lane stays full.
 Every release of a call slot that moves its lane's tail rings the node that published it, once per
 service pass or answer however many slots it gives back, and that node's doorbell service wakes,
 for each lane whose tail moved, no more of that lane's waiters than the slots given back and still
@@ -784,13 +782,12 @@ cannot believe) and `-KOS_EINVAL`.
 
 **Back-pressure also exists on the RECEIVING side, and it is not an errno and not a loss.**  A
 serving node admits a call only where the reply ring toward that sender has room for one more
-reply than it already owes that sender (`../design-multicore.md` N6f). A peer that has not
+reply than it already owes that sender. A peer that has not
 drained its replies therefore has its calls left UNREAD rather than taken and answered into a
 ring with no slot: nothing is published, the consumer's cursor does not move, and the call is
 taken by the service pass THE PEER'S OWN DRAIN RAISES. That raise is what makes the refusal a
 delay rather than a strand: a take that advances a reply ring's tail rings the node whose answers
-that slot belonged to, because a credit return is not a publication anybody rescans
-(`../design-multicore.md` N6f). The caller sees only the latency; the refusal is
+that slot belonged to, because a credit return is not a publication anybody rescans. The caller sees only the latency; the refusal is
 the serving node's own, the take's `amp::Verdict::RESERVE`, counted in
 `amp::Counts::reply_reserve` apart from the producer-side `send_refused` so that a take declined
 and a publication refused are never read as one number.
@@ -840,8 +837,7 @@ partition wider than two nodes an unrelated peer's traffic spends the budget too
 price of measuring in passes rather than in a time this path has no clock for.
 
 **AND THE PAYLOAD IS DELIBERATELY NOT RETAINED.** A staging buffer per record would make the kernel
-the keeper of an answer's staleness, which is the workload's property and nobody else's
-(`../design-multicore.md` N6e); an empty reply carries no such policy, saying "no answer", which is
+the keeper of an answer's staleness, which is the workload's property and nobody else's; an empty reply carries no such policy, saying "no answer", which is
 as true a tick later as it was at the refusal. And in the case that motivates the retry at all, a
 peer that regressed or restarted that tail, the caller the payload would be delivered to may no
 longer exist: the tag then resolves to nothing at the far end, or past a 65536 wrap to a stranger.
@@ -882,7 +878,7 @@ stopped believing, or a deferred answer whose bytes were lost, and a caller cann
 *Why the reason rides the badge word and not the tag.* `ReplyTag::seq` has a spare half, and it
 stays spare: writing it would make the SERVING node an author of the CALLING node's own route word,
 and the whole of why an unvalidated tag may cross is that the serving node spends neither field and
-hands both back exactly as they arrived (`../design-multicore.md` N6f). The badge word of a reply
+hands both back exactly as they arrived. The badge word of a reply
 was always the serving node's own writing, and the calling node spends it through one comparison: a
 malformed peer can forge a refusal there as it can forge an empty answer, which costs its own caller
 nothing more.
@@ -918,17 +914,17 @@ capability being about to find its token dead. A publication refused there defer
 
 **Donation does not cross.** There is no thread on the far side to raise and no seam by
 which this node's priority reaches a peer's scheduler, so D1 and D2 have no far arm and D3
-has nothing to recompute. This is stated and not solved (N6e), and it is deliberately NOT an
+has nothing to recompute. This is stated and not solved, and it is deliberately NOT an
 errno: refusing a far call because it cannot donate would be locality reaching the API,
-which is exactly what N7 forbids. The sharper half is that the two priority scales are
+which the first paragraph of this section rules out. The sharper half is that the two priority scales are
 unrelated number lines, so meeting a deadline across nodes is a system-integration act
 across two configurations and neither kernel can check the result.
 
 **The CALLING node holds no reply capability.** Its whole route is the tag, so there is no
 one-shot cap to consume and no `reply_waiters` membership on this side; what makes the delivery
 one-shot is `call_state`, the wake setting `CALL_NONE` so that clause 3 refuses every later reply
-carrying the same tag. **The SERVING node's receiver holds an ordinary `CAP_REPLY`.** What N6d
-forbids is naming a far kernel's own handle table, and nothing here does: the record lives in the
+carrying the same tag. **The SERVING node's receiver holds an ordinary `CAP_REPLY`.** What is
+forbidden is naming a far kernel's own handle table, and nothing here does: the record lives in the
 SERVING node's table (`amp::inbound_seat`), and the capability `cap_install_far_reply` seats into
 the receiver's own run carries a handle in the thread pool's RESERVED BAND
 (`ThreadPool::far_reply_handle`) rather than a thread handle. That band is how a far reply
@@ -939,7 +935,7 @@ keeps a band handle from resolving to a local thread -- the pool's `next` never 
 **The serving side (`endpoint_far_call_deliver`, `kernel/syscall/syscall_ipc.cc`).** The doorbell
 service takes one CALL and HOLDS its ring slot: that slot IS this node's record of the far caller
 until the reply is published, which is what bounds outstanding inbound calls from one peer at
-`KOS_AMP_RING_SLOTS` (`../design-multicore.md` N6f). **The reply slot is reserved UP FRONT**: the
+`KOS_AMP_RING_SLOTS`. **The reply slot is reserved UP FRONT**: the
 take is admitted only where the reply ring toward that sender has room for the answer, and the
 answer consumes that reserve whether the receiver SERVED the call or the take was refused past it
 -- an empty reply is a reply. So a caller waiting for a slot and `RESERVE` at the taker are the two
@@ -1101,6 +1097,11 @@ walks a shorter chain and never a torn one.
 - **No cross-call state hold.** A reply cap lives across exactly one transaction; there is
   no bus-claim/session that spans multiple calls (a coherent multi-phase transaction is
   expressed as one call with multiple segments -- see `bus-service.md`).
+- **The far call's checks stop a broken peer, not a hostile one.** Each node validates what it reads from
+  the shared window. On a part whose bus enforces no boundary between nodes, a compromised kernel can still
+  write the other node's memory directly.
+- **Two servers on two nodes that call each other can wait for ever.** Neither scheduler sees the cycle,
+  and priority does not cross. A deadline bounds it.
 - **Call-cycle (A<->B) and self-call** (a caller holding the only `WAIT` cap) park forever
   under an untimed `kos_call`: there is no cycle detection. A timeout bounds the park without
   detecting the cycle.

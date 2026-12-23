@@ -8,7 +8,7 @@
 #   tests/static/check_x86_64_no_vector.sh <objdump> <cc> <build-dir>
 #
 # Every thread runs with x87, SSE and AVX live and both switch paths save that state
-# (arch/x86/x86_64/switch.S, docs/design-m10-toolchain.md section 5). The applications are
+# (arch/x86/x86_64/switch.S). The applications are
 # compiled with vectors and the kernel half with -mgeneral-regs-only, and the kernel half must
 # never touch the state it saves for the threads. So a vector or x87 instruction there is
 # refused unless it is one of the port's own: XSAVE64 and XRSTOR64 in the two switch paths and

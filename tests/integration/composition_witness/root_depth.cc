@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// The init's stack depth (docs/design-m10-target.md, section 8), on a board whose thread pointer
+// The init's stack depth, on a board whose thread pointer
 // is the base of the running thread's stack, the thread-local block being carved off its low end.
 // Where SP is masked (M-profile ARM) the thread pointer is __aeabi_read_tp's: SP masked down to
 // the stride, which configure holds KICKOS_ROOT_STACK_SIZE to.

@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: CECILL-C
 # Copyright (c) 2026 Philippe Leduc
 #
-# Toolchain for the KickOS x86_64 target: the KickOS toolchain's x86_64-elf family
-# (docs/design-m10-toolchain.md). The image firmware loads is a PE32+ UEFI application, which
+# Toolchain for the KickOS x86_64 target: the KickOS toolchain's x86_64-elf family.
+# The image firmware loads is a PE32+ UEFI application, which
 # that family's GNU ld writes with its PE+ emulation (i386pep) from the ELF objects.
 
 set(CMAKE_SYSTEM_NAME      Generic)
@@ -48,7 +48,7 @@ endif()
 # -mno-red-zone: privileged x86_64 text takes interrupts on its own stack.
 #
 # The KickOS x86_64-elf GCC binds every symbol but a weak one locally under -fpie, declarations
-# included (docs/design-m10-toolchain.md section 5.5), so no reference reaches a global offset
+# included, so no reference reaches a global offset
 # table the PE32+ image cannot hold, and tools/check-x86_64-no-got.sh refuses a survivor before
 # every link.
 #

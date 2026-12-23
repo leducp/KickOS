@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// A system target's init (docs/design-m10-target.md, section 5): root runs it after the app's
+// A system target's init: root runs it after the app's
 // constructors, over the table the system target emits.
 
 #include "walk.h"

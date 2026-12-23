@@ -6,7 +6,7 @@
 # facts only, no code, and the chip file's generated irq.h and chip_mmap.h the rest. No class
 # leaf: nothing here is shared with the kernel side.
 #
-# TWO SOURCES, and the split is the driver-model ruling: uart_lx6.cc is the LX6 backend of
+# TWO SOURCES, class and service: uart_lx6.cc is the LX6 backend of
 # the raw UART class <kickos/driver/uart.h> and owns every register; lx6uart.cc is the
 # service composed on it. An image gets exactly one definition of that class, so a second
 # esp32 UART driver may not be linked beside this one.

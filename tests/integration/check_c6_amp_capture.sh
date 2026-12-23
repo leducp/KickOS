@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: CECILL-C
 # Copyright (c) 2026 Philippe Leduc
 #
-# Judges an esp32c6-wroom-amp2 capture of the ampping partition (docs/design-m10-fleet.md,
-# section 9): both nodes' images loaded by the ROM, the LP core's gate witness and the four rounds
+# Judges an esp32c6-wroom-amp2 capture of the ampping partition:
+# both nodes' images loaded by the ROM, the LP core's gate witness and the four rounds
 # across, read by check_c6_amp_capture.py.
 #
 #   KOS_CAPTURE=<log> check_c6_amp_capture.sh <board-build> <kickos-source> <cmake> <node 0 base>

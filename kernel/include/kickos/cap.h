@@ -192,7 +192,7 @@ namespace kickos
     };
     static_assert(sizeof(CapEntry) == KCAP_ENTRY_BYTES,
                   "CapEntry is the size cmake/cap_geometry.cmake prices the slab at");
-    static_assert(sizeof(CapEntry) == 16, "CapEntry must stay 16 bytes (frozen ABI, section 5)");
+    static_assert(sizeof(CapEntry) == 16, "CapEntry must stay 16 bytes");
     // The field layout alone gives alignof 4: the alignas is added, not implied. A free chunk's
     // pointer-width link overwrites `obj` and `obj_gen` of its first entry on a 64-bit target.
     static_assert(alignof(CapEntry) == 8, "CapEntry must be 8-aligned, not merely 8 bytes");

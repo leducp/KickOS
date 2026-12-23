@@ -41,9 +41,8 @@ candidates_for() {
     case "$1" in
         esp32*)                        echo "esptool" ;;
         stm32f411)                     echo "stlink jlink" ;;
-        # picotool ONLY: J-Link SWD of an RP2xxx is flaky (RP2040 gates the DAP once
-        # both cores WFI; boot2 is not re-run on an SWD reset). BOOTSEL always
-        # recovers the board.
+        # picotool ONLY: once KickOS runs on an RP2040, a J-Link cannot power up the debug port,
+        # and boot2 is not re-run on an SWD reset. BOOTSEL always recovers the board.
         rp2040|rp2350)                 echo "picotool" ;;
         nrf51)                         echo "pyocd jlink" ;;
         sam3x8e)                       echo "bossac" ;;

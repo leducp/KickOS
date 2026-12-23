@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// Packaged drivers under the init (docs/design-m10-target.md, section 2), each created from its
+// Packaged drivers under the init, each created from its
 // declaration over the scripted kernel, which models what the create applies: `golden_xmc`
 // (console, the xmcuartirq shape, and spi0, the xmcssc shape, then sensor using spi0, app using
 // sensor, and health watching spi0 and sensor), and `driver_restart` (drv, an entry thread and a

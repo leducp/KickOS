@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// The cost model is binding (docs/design-m10-target.md, section 3): for each golden composition,
+// The cost model is binding (docs/design-m10-composition.md, "What one task costs"): for each golden composition,
 // each board's default composition and each of the walk's own fixtures, the walk started with
 // every server becoming ready spends at its peak exactly what admission counts for the same table
 // and manifest, and spends no more through a restart and a failed start.

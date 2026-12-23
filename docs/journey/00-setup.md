@@ -295,7 +295,7 @@ and exception report. Visited at the end of 01 and in 07 and 08.
   toolchain provisioning script, flashing scripts for real boards, the telemetry decoder
   (`kicktrace.py`), benchmark and AMP helpers.
 - **`examples/`** - applications built outside the tree against an installed KickOS.
-- **`docs/`** - the Book, the Reference, design records, and this journey.
+- **`docs/`** - the Book, the Reference, working notes, and this journey.
 
 ## Where to next
 

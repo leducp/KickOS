@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: CECILL-C
 # Copyright (c) 2026 Philippe Leduc
 #
-# The partition build (docs/design-m10-fleet.md, section 9): every node's composition admitted
+# The partition build: every node's composition admitted
 # together against one kernel build's manifest, the node index set to each composition's own, the
 # partition's rules over all of them, the partition regions placed in the user share, and the gate
 # assignment derived from the grants.

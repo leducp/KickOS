@@ -2,9 +2,8 @@
 <!-- Copyright (c) 2026 Philippe Leduc -->
 # Static composition -- the three files, the table and the init
 
-> **Status: ACTIVE.** This specifies static composition against the golden example in
-> [`examples/composition/`](../examples/composition/). `roadmap.md` assigns the M10 work;
-> `TODO.md` tracks its remaining implementation items.
+> **Status: BUILT.** This specifies static composition against the golden example in
+> [`examples/composition/`](../examples/composition/). `TODO.md` holds what is open.
 
 ## The whole design in one paragraph
 
@@ -126,8 +125,8 @@ the region budget.
 fact of the hardware. With `data_cache` and whether the build enforces its unit it decides
 `uncached`: refused where a data cache sits over the memory and the entry carries no type,
 programmed where it carries one, and already met where no data cache reaches grantable memory or
-the build enforces nothing, although the rv64 kernel admits `KOS_MEM_NOCACHE` on QEMU `virt`,
-whose entries carry none, without honouring it (`TODO.md`).
+the build enforces nothing. The rv64 kernel refuses `KOS_MEM_NOCACHE` over RAM on QEMU `virt`,
+whose entries carry none.
 
 A device entry has a `window` (`[base, size]`), or `ports` for port I/O, or `channels` each with
 its own window; `count` and `stride` for a device repeated at a fixed step, instance k being
@@ -344,7 +343,7 @@ one is refused as unneeded where no build of the part enforces a grant, and admi
 build that enforces would demand it. A device that a pin's `gpio` function names holds that pin, so
 granting it to a task while the board spends one of its pins elsewhere (console, LEDs, parts,
 buses or reserved pins) needs `coarse_gate` on that task.
-Port I/O is not on the list: M10 adds a real grant for it rather than accepting its absence.
+Port I/O is not on the list: it has a real grant.
 
 A shared region's `cache` is `cached` or `uncached`, and it is required, since whether a
 region may sit in a data cache is a decision about who touches it and never a default. It
@@ -447,13 +446,11 @@ Each refusal names the rule it breaks, the rules of each class listed after it:
 - **Memory type**: a shared region's `cache` against who shares it, as the composition section
   states. `memory.uncached`, `memory.cached-incoherent`.
 - **Partition**: the node compositions admitted together by the partition build
-  (`kickos_compose(<system> PARTITION <node0.yaml>...)`, `kickos_compose partition`,
-  `docs/design-m10-fleet.md` section 9): `partition.device`, `partition.line`, `partition.port`,
+  (`kickos_compose(<system> PARTITION <node0.yaml>...)`, `kickos_compose partition`): `partition.device`, `partition.line`, `partition.port`,
   `partition.unserved`, `partition.region`, `partition.cached-incoherent`,
   `partition.gate-budget`, `partition.lone` and `partition.bootloader`. Before it, a device two nodes of a partition grant, and a `cached` region shared across
   nodes the chip file does not declare coherent, unless accepted. One composition's admission
-  cannot see either: they need the partition's node compositions admitted together, the partition
-  build `roadmap.md` places in M10.5.
+  cannot see either: the partition build admits the node compositions together.
 
 The descriptions' own rules are `chip.*` and `board.*`, a name that resolves to nothing or to two
 things is `name.*`, a packaged driver's roles and authority are `driver.*`, a port range among
@@ -624,8 +621,7 @@ removed. A run that refuses exits 3, so a caller tells a refusal from a tool tha
 so a build whose default no longer fits fails; `kickos_compose` runs it on the integrator's.
 Without a manifest it checks a composition against the descriptions alone and says that only their
 rules ran. Its `chip` subcommand writes the kernel's chip headers, tables and link values from a
-chip file at configure, and with `--compare` asserts a hand-written header against them
-([`design-m10-fleet.md`](design-m10-fleet.md), section 1.2).
+chip file at configure, and with `--compare` asserts a hand-written header against them.
 
 ## The Kconfig split
 
@@ -635,7 +631,7 @@ userspace:
 - **Moves to the composition or is deleted, being userspace.** the service-list selection knob and
   the pin-map selection knob are deleted: services are tasks and pins are the board file's.
   `KICKOS_USER_HEAP_SIZE`, the libc heap the image carves, becomes the composition's required
-  `heap`; the knob stays only for the images that link no system target, until M10.5 deletes it. The init-provider CMake cache entry is deleted: there is one init.
+  `heap`; no knob is left. The init-provider CMake cache entry is deleted: there is one init.
 - **Stays, being the kernel.** Cores and the multicore model; the whole AMP partition, ports
   included; the memory model and paging mode; every pool, budget, spawn-grant bound and
   capability supply; the kernel's own stacks, idle's and `KICKOS_MIN_STACK_SIZE`; the kernel
@@ -650,7 +646,7 @@ userspace:
   version is a fact on silicon and a machine option on QEMU `virt`, so it stays a knob there.
 - **Derived, unchanged.** The knobs without a prompt, computed from the others.
 
-Each board's own `Kconfig` is classified by the same rule when its board moves in M10.5.
+The same rule classifies each board's own `Kconfig`.
 
 ## Where a window sits
 
@@ -708,9 +704,6 @@ restarted server becomes ready again at its own first receive; callers get `-KOS
 gap.
 
 ## The init's walk
-
-[`design-m10-target.md`](design-m10-target.md) states each step against the kernel calls it
-makes.
 
 1. At boot, reserve the init's private block, each watcher's status block, the shared regions,
    the ring blocks and, where SP is not masked, the user tasks' stacks, which the kernel hands out
@@ -784,7 +777,7 @@ reservation, a self-grant taking the range its reservation holds, within `KICKOS
 
 A user task's `stack` is at least `KICKOS_MIN_STACK_SIZE` and a multiple of `KICKOS_STACK_ALIGN`;
 the thread-local block on top of that floor is a fact of the linked image, so the link-time
-`ASSERT`s M10.4 brings check it. Where the thread pointer is SP masked every stack is one
+`ASSERT`s the tool emits check it. Where the thread pointer is SP masked every stack is one
 stride-sized, stride-aligned block, so there a `stack` is a requested minimum: one above the
 stride is refused, and the init gives each thread a whole stride and never hands the
 composition's figure over as a caller stack. On a region board the idle and root stacks, then the

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: CECILL-C
 # Copyright (c) 2026 Philippe Leduc
 #
-# The self-test under five-level paging (docs/design-m10-kernel-share.md section 1.2). It counts
+# The self-test under five-level paging. It counts
 # only if the boot REPORTS that the kernel adopted a five-level root, where the program's base lies
 # in the top-level slot firmware's identity map takes; the stream then gets the same verdict as
 # under four levels, image_fixed_base among its arms.

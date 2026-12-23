@@ -3,7 +3,7 @@
 //
 // Node 0 of the ampping partition: it calls the first peer across the crossing its composition
 // uses, and reads every node's row of the partition region the partition build placed in the
-// user share. Locality never reaches the API (docs/design-multicore.md N7): this is kos_call.
+// user share. Locality never reaches the API: this is kos_call.
 
 #include <iso646.h> // and / or / not are macros in C, not keywords
 #include <stdio.h>
@@ -61,7 +61,7 @@ int main(void)
     uint32_t const peer = ampping_server(port);
 
     // NOTHING A GATE READS MAY BE PRINTED ABOVE THE SWEEP: every node queues its whole boot output
-    // before it marks its row, and two kernels share one console with no lock across them (N6h).
+    // before it marks its row, and two kernels share one console with no lock across them.
     uint32_t const own = ampping_first_port((uint32_t)KOS_AMP_SELF_NODE);
     ampping_gate_arm(book);
     atomic_store_explicit(&book[KOS_AMP_SELF_NODE].alive, own + 1u, memory_order_release);

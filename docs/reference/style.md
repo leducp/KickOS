@@ -5,8 +5,7 @@
 The rules a change must follow. **There is no formatter.** `.clang-format` was removed: the tree
 never converged on it (144 of 289 C++ files diverged), so it described no state the code held, and
 a config that disagrees with the code misleads a reader into "fixing" conforming files. Layout here
-is written by hand and reviewed by eye until a checker exists; `../design-style-enforcement.md`
-proposes one, and a shared tool would serve `../../../KickCAT` and `../../../kickmsg` too.
+is written by hand and reviewed by eye.
 
 Rules marked **gated** are checked by something in `tests/static/`. The rest are not: they hold
 because they are written here and read in review.

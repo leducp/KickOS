@@ -832,7 +832,7 @@ site armv6m picopi-flat console_tx.cc:drain_in_producer@2/2 chip_rp2xxx.cc:tx_pu
 site lx6 * kickos_isr_irq@1/1 irq.cc:irq_default_handler \
                               irq.cc:irq_event_isr \
                               console_tx.cc:console_tx_isr_trampoline
-# The console ring's TX backend, one static ConsoleTxBackend per chip (chip_esp32.cc:306).
+# The console ring's TX backend, one static console_tx_backend per chip (arch/common/esp_uart_console.h).
 site lx6 * console_tx_isr@1/3 kickos::espuart::console::tx_slot_free
 site lx6 * console_tx_isr@2/3 kickos::espuart::console::tx_push
 site lx6 * console_tx_isr@3/3 kickos::espuart::console::tx_irq_disable

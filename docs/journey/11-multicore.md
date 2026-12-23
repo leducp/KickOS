@@ -19,8 +19,7 @@ of its own, or none.
 The design is in the Book chapter [One kernel lock, many ready queues](../book/one-lock-many-ready-queues.md),
 which explains why KickOS keeps one big kernel lock (BKL) and still gives each core its own ready
 queue. The exact rules are in the Reference: [Scheduler](../reference/architecture.md#scheduler-the-core-constraint)
-and the [scheduler invariants](../reference/invariants.md#scheduler--instance-state). The full
-design record, with the reasons behind each choice, is [docs/design-multicore.md](../design-multicore.md).
+and the [scheduler invariants](../reference/invariants.md#scheduler--instance-state).
 This chapter assumes you have read [the first syscall](02-first-syscall.md),
 [sleep](03-sleep.md) and [the MMU](10-the-mmu.md), whose machine this is.
 
@@ -101,8 +100,7 @@ constructors, `arch_init`, `kmain`. What is new is a short list of things that m
 All four report `_start` only because they share a reset address; three are halted and will not
 fetch it.
 
-**Why, and the contract:** [Reference: porting, "Which core am I"](../reference/porting.md),
-[design-multicore.md N5 (bring-up)](../design-multicore.md)
+**Why, and the contract:** [Reference: porting, "Which core am I"](../reference/porting.md)
 
 ### Stop 2: what the boot core publishes before any release
 **Where:** `arch/arm64/armv8a/arch_armv8a.cc`, `armv8a_boot_publish`, `kickos_armv8a_boot_regs`, `kickos_armv8a_boot_sp`, `kickos_armv8a_percpu`
@@ -187,7 +185,7 @@ Thread 3 hit Breakpoint 1, kickos_armv8a_secondary_entry () at .../secondary.S
 Core 0 is in the arrival wait; `p/x $pc` on the secondary reads `0x400001a0`, a low physical
 address, while core 0's PC is in the `0xffffff80...` high half.
 
-**Why, and the contract:** [design-multicore.md N5](../design-multicore.md)
+**Why, and the contract:** [Reference: porting, "One kernel over several cores, or one kernel per core"](../reference/porting.md)
 
 ### Stop 4: a secondary's first instructions
 **Where:** `arch/arm64/armv8a/secondary.S`, `kickos_armv8a_secondary_entry`, `kickos_armv8a_secondary_high`; `arch/arm64/armv8a/arch_armv8a.cc`, `arch_cpu_id`
@@ -696,8 +694,7 @@ has head 1 and core 1 has drained to 0: one entry waits. The rendezvous cells ag
 arriving: `"main"`, state HANDED.
 
 **Why, and the contract:** [Reference: porting, "The cross-core doorbell"](../reference/porting.md),
-[Reference: architecture, "Scheduler internals"](../reference/architecture.md#scheduler-internals),
-[design-multicore.md N4 (the doorbell serves both models)](../design-multicore.md)
+[Reference: architecture, "Scheduler internals"](../reference/architecture.md#scheduler-internals)
 
 ### Stop 12: TLB maintenance across cores
 **Where:** `arch/common/aspace_walk.h`, `invalidate_page_if`; `arch/arm64/armv8a/aspace_armv8a.cc`, `invalidate_page`, `invalidate_all`, `edits_done`, `instruction_side_rendezvous`, `arch_aspace_destroy`; `arch/arm64/armv8a/klock_armv8a.cc`, `kickos_arm64_instruction_side_rendezvous`
@@ -834,7 +831,7 @@ waking it from the shared sleep queue. `p $k->sched_out[1].level.v_._M_i` reads 
 priority 0, plus one (a zero means "not started").
 
 **Why, and the contract:** [Book: The time base](../book/the-time-base-a-monotonic-clock-you-can-trust.md),
-[design-multicore.md section 8, "Idle needs no exemption"](../design-multicore.md)
+[Reference: architecture, "Scheduler internals"](../reference/architecture.md#scheduler-internals)
 
 ### Same stops, other machines
 
@@ -937,7 +934,7 @@ stop anywhere and look at a peer core:
 $1 = (kickos::Thread *) 0x0
 ```
 
-**Why, and the contract:** [design-multicore.md N6, N6b and N6h](../design-multicore.md)
+**Why, and the contract:** [Reference: porting, "One kernel over several cores, or one kernel per core"](../reference/porting.md)
 
 ### Stop 15: a partition boots
 **Where:** `kernel/init/kmain.cc` (the `KICKOS_AMP_NODE` block); `arch/include/kickos/arch/amp_shared.h`, `KICKOS_AMP_SHARED`, `arch_amp_shared_zero`; `kernel/amp/ampwindow.cc`, `window_init`; `arch/arm64/chip/virt_arm64/chip_virt_arm64.cc`, `arch_init`, `release_partition_peers`
@@ -991,7 +988,7 @@ Thread 2 hit Breakpoint 2.2, kickos::amp::window_init () at .../ampwindow.cc
 CPU#1 is running the second kernel's own `kmain`, at `0xffffff8044...` addresses, while node 0
 carries on with its own boot (here creating its first threads).
 
-**Why, and the contract:** [design-multicore.md N6g and N6h](../design-multicore.md)
+**Why, and the contract:** [Reference: porting, "One kernel over several cores, or one kernel per core"](../reference/porting.md)
 
 ### Stop 16: the shared window and its rings
 **Where:** `kernel/include/kickos/ampwindow.h`, `Window`, `Ring`, `Slot`, `Class`, `Lane`, `lane_of`; `kernel/amp/ampwindow.cc`, `g_window`, `send`, `send_on`, `ring_peer`, `take_call`, `take_reply`; `kernel/amp/ampmap.cc`, `ring`
@@ -1088,7 +1085,7 @@ $6 = (const kickos::amp::ReplyTag &) @0xffffff8044b26c68: {thread = 1, seq = 1}
 One entry published by node 0, not yet taken by node 1. The tag names node 0's caller and its
 call sequence.
 
-**Why, and the contract:** [design-multicore.md N6f](../design-multicore.md),
+**Why, and the contract:** [Reference: IPC, "A FAR call"](../reference/ipc-call-reply.md),
 [Reference: invariants, `amp-hold-landed-by-its-holder-or-given-back-at-exit`](../reference/invariants.md#scheduler--instance-state)
 
 ### Stop 17: a call that crosses kernels
@@ -1196,8 +1193,7 @@ into its buffer. Its `kos_call` returns and the console prints
 `ping 1 -> pong 2 from node 1 (4 byte(s))`: node 1 returned the round number plus one.
 
 **Why, and the contract:** [Book: Synchronous call and reply](../book/synchronous-call-and-reply.md),
-[Reference: IPC call and reply](../reference/ipc-call-reply.md),
-[design-multicore.md N6d, N6e and N7](../design-multicore.md)
+[Reference: IPC call and reply](../reference/ipc-call-reply.md)
 
 ### Stop 18: a console per node, or another node's
 **Where:** `boards/qemu-arm64/configs/amp3/defconfig`, `CONFIG_KICKOS_AMP_CONSOLES`; `system/service/amprelay/amprelay.c`; `kernel/syscall/cap.cc`, `cap_stdout_far_seat`

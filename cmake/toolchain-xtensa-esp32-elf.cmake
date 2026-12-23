@@ -4,7 +4,7 @@
 # Cross toolchain for the KickOS ESP32 (Xtensa LX6) target.
 #
 # The Xtensa core configuration is baked into the toolchain at build time: the KickOS toolchain's
-# xtensa-esp32-elf family (docs/design-m10-toolchain.md) is built with the ESP32 LX6 overlay, so
+# xtensa-esp32-elf family is built with the ESP32 LX6 overlay, so
 # there is no per-board -mcpu. We take its DEFAULT (windowed) ABI: its one set of libraries is
 # windowed, and call0 code linked against that libgcc mismatches at link and faults on HW.
 

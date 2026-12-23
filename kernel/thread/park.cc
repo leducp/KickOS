@@ -68,7 +68,7 @@ namespace kickos
             case WAIT_EP_FAR_REPLY:
             {
                 // Queue-less on no list at all, and no donation to revert: priority does not
-                // cross to a peer's scheduler (docs/design-multicore.md N6e).
+                // cross to a peer's scheduler.
                 t->call_state = CALL_NONE;
                 // For the same reason the local arm above bumps it: a reply still in flight
                 // names this call by call_seq, so a seq left standing resolves to this thread

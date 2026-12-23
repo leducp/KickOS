@@ -6,8 +6,8 @@
 // threads 1 to n-1 into the task with their cap roles, the ones past the barrier waiting on the
 // readiness latch, keep thread 0's own capabilities, and run thread 0's body. The kernel's create
 // has published the console, claimed the lines and seated the window; the init holds the block
-// and the endpoint, finishes a console handover and handles the task's end
-// (docs/design-m10-target.md, section 2). A driver listed under a task's `drivers` runs as threads
+// and the endpoint, finishes a console handover and handles the task's end.
+// A driver listed under a task's `drivers` runs as threads
 // of that task: its entry thread stages the same layout and the bring-up spawns thread 0 too.
 //
 // A class enters only as a thread-entry pointer and as the per-chip block_init. No chip

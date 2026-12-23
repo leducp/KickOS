@@ -190,7 +190,7 @@ config KICKOS_AMP_POSTURE_OWN_IMAGE
 	bool "AMP node, its image its own"
 	depends on KICKOS_CORES_ONE
 	help
-	  One image per node, which is the ordinary shape (docs/design-multicore.md N6b):
+	  One image per node, which is the ordinary shape:
 	  the peers may run another instruction set or another kernel configuration
 	  entirely. The image drives ONE core and reads no core register to learn which
 	  node it is, KICKOS_AMP_NODE_ID stating that.
@@ -204,8 +204,7 @@ config KICKOS_AMP_NODE
 	default 0
 	help
 	  The posture above as a number C reads. IT IS STATED AND NEVER DERIVED: an
-	  own-image node drives exactly one core, so a count implies nothing about it, and
-	  deriving it from the count is what N6c records as a defect.
+	  own-image node drives exactly one core, so a count implies nothing about it.
 
 config KICKOS_AMP_OWN_IMAGE
 	int

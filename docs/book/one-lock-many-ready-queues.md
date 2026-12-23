@@ -132,8 +132,8 @@ The extra placement and ring bookkeeping earns a clear single-writer rule
 for scheduler structures, including under the BKL. What it does not earn is
 a second exclusion protocol for IPC. Keeping the BKL avoids making cap
 reclamation and a parked thread's saved frame depend on a separate local
-path. The detailed [BKL decision](../design-m9.5-bkl-options.md) records the
-workload evidence and the alternatives. The combination keeps a single
+path. The Reference ([Scheduler](../reference/architecture.md#scheduler-the-core-constraint)) gives the
+measurements and the alternatives that were refused. The combination keeps a single
 lifetime rule while making scheduler ownership explicit.
 
 The M9 exit capture is recorded separately from the M9.5 lock experiment.

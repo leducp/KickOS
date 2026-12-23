@@ -3,7 +3,7 @@
 //
 // A plain C main linked against KickOS::kernel and KickOS::system_default: the default
 // composition runs it as the program of its `main` task, and its return ends the system
-// with its status (docs/design-m10-target.md, section 8, "The default system").
+// with its status.
 
 #include <stdio.h>
 

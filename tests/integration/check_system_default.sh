@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: CECILL-C
 # Copyright (c) 2026 Philippe Leduc
 #
-# The default system (docs/design-m10-target.md, section 8): an image linking KickOS::kernel and
+# The default system: an image linking KickOS::kernel and
 # KickOS::system_default runs its plain C main as the default composition's `main` task, and the
 # end of that task ends the system with the task's status, the init acting on it.
 #

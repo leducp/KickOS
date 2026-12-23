@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: CECILL-C
 # Copyright (c) 2026 Philippe Leduc
 #
-# Builds the KickOS toolchain release (docs/design-m10-toolchain.md section 1) and publishes it
+# Builds the KickOS toolchain release and publishes it
 # when a tag toolchain-<version>-<revision> is pushed. The tag must match the version and
 # PACKAGE_REVISION in conan/toolchain.
 # Each family and host gets one artifact with one file, kickos-toolchain-<family>-<os>-<arch>.tgz,

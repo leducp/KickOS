@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: CECILL-C
 # Copyright (c) 2026 Philippe Leduc
 #
-# Cross toolchain for the KickOS AArch64 targets: the KickOS toolchain's aarch64-none-elf family
-# (docs/design-m10-toolchain.md), newlib and libstdc++.
+# Cross toolchain for the KickOS AArch64 targets: the KickOS toolchain's aarch64-none-elf family,
+# newlib and libstdc++.
 #
 # The family value "arm64" is SEPARATE from "arm", which is M-profile only: no Thumb, no
 # -mfloat-abi (the AArch64 psABI has one FP ABI), a 64-bit pointer, and its own arch/arm64

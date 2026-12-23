@@ -186,7 +186,7 @@ the build directory.
 
 ### Toolchains
 
-Every board builds with KickOS's own toolchain (`docs/design-m10-toolchain.md`): GCC, binutils,
+Every board builds with KickOS's own toolchain (`conan/toolchain/`): GCC, binutils,
 newlib and libstdc++ from pinned sources, one compiler per target family, restored from its
 release or built once per machine. Provision it, then configure in a shell that has sourced it:
 

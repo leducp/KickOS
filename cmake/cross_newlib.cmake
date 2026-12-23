@@ -34,7 +34,7 @@ endfunction()
 
 # kickos_require_toolchain_newlib(<label> <cc> <flags>...)
 #
-# The newlib profiles the KickOS toolchain carries for these flags (docs/design-m10-toolchain.md):
+# The newlib profiles the KickOS toolchain carries for these flags:
 # full always, nano where the multilib's own directory holds libc_nano.a, which must come with
 # nano.specs and the profile's other archives. Each must reach its state through __getreent, and
 # nano must answer with its own header. Sets KICKOS_LIBC_PROFILES, the profiles found, and

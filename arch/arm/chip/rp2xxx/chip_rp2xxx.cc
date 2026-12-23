@@ -54,9 +54,10 @@ namespace
 #if KICKOS_RP2XXX_CONSOLE
 namespace
 {
-    // Relies on the FIFO being off (LCR_H_8N1). The idle->busy prime assumes TXIM fires whether
-    // level- or edge-triggered at rest (HW-unverified). IMSC goes through the SET/CLR aliases,
-    // never a read-modify-write.
+    // Relies on the FIFO being off (LCR_H_8N1). Unmasking TXIM on an idle transmitter may raise
+    // nothing, so the ring writes the first byte itself. That its completion raises TXIM is an
+    // analogy with other parts: no PL011 manual says it (console_tx.cc). IMSC goes through the
+    // SET/CLR aliases, never a read-modify-write.
     int tx_slot_free(void)
     {
         return (r32(con::FR) & pl011::FR_TXFF) == 0;

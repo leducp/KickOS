@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: CECILL-C
 # Copyright (c) 2026 Philippe Leduc
 
-# TWO TARGETS OVER ONE ENGINE, and the split is the driver-model ruling.
+# TWO TARGETS OVER ONE ENGINE, class and service.
 #
 # kickos_spi_xmcssc is the SSC backend of the SPI class <kickos/driver/spi.h>: the public
 # kos_spi_* symbols, for a consumer that owns a channel's window and clocks the bus inline. It is

@@ -8,7 +8,8 @@
 // instead of letting it reach a register that is mapped and clocked.
 //
 // The slot-to-OPACR-index geometry below is NOT tabulated in IMXRT1060RM; it is carried
-// over from the i.MX53 RM Table 14-7 and checked against the documented AIPS-3 boundaries.
+// over from the i.MX53 RM Table 14-7 and checked against the documented AIPS-3 boundaries. On
+// AIPS-2 it holds on silicon for LPUART4, 5, 7 and 8, across the OPACR0/OPACR1 boundary.
 
 #ifndef KICKOS_ARCH_ARM_CHIP_IMXRT1062_REGS_AIPSTZ_H
 #define KICKOS_ARCH_ARM_CHIP_IMXRT1062_REGS_AIPSTZ_H

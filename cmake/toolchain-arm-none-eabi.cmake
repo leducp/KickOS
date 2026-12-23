@@ -3,7 +3,7 @@
 #
 # Cross toolchain for the KickOS ARM Cortex-M targets (arm-none-eabi).
 #
-# The KickOS toolchain's arm-none-eabi family (docs/design-m10-toolchain.md): GCC's rmprofile
+# The KickOS toolchain's arm-none-eabi family: GCC's rmprofile
 # multilibs, each with a full and a nano newlib and libstdc++.
 
 set(CMAKE_SYSTEM_NAME      Generic)

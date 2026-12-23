@@ -768,7 +768,7 @@ the endpoint down, because the kernel holds its own
 **The handover ends only once the driver is proven to receive.** After the drop, the init waits on
 the driver task's watch until the task reads `KOS_TASK_READY`, a member having waited on the
 endpoint, or `KOS_TASK_DEAD`, and no client runs before the wait ends. The wait has no deadline
-(maintainer ruling 2026-11-25, dedicated audit C2): a slow bring-up is never cut short, and a
+(maintainer, 2026-11-25): a slow bring-up is never cut short, and a
 driver that neither serves nor ends holds every later start. The only bound on a bring-up is the
 driver's own: a thread past its readiness barrier traps once the latch's budget
 (`KOS_DRV_READY_WAIT`, 1 s) runs out, which ends the task. A task that ends before it is ready, whose end
@@ -830,8 +830,7 @@ and the device's transmit path have drained or its bound has expired, and the re
 says which. Every byte a sender's earlier sends delivered was taken before the request, so a
 status of 0 covers them. `kos_console_flush(until)` (`<kickos/sys.h>`) is that call on a
 thread's stdout, the whole call bounded by the deadline `until`, and answers the status, so a drain that
-failed or timed out is reported as a failure. The init ends the system after exactly that
-([design-m10-target.md](../design-m10-target.md), section 1.5). A zero-length plain send carries
+failed or timed out is reported as a failure. The init ends the system after exactly that. A zero-length plain send carries
 nothing: it is the readiness probe, and the driver takes it and receives again.
 Bytes stdio still buffers were never sent, so an app flushing its output calls
 `fflush(stdout)` first. Drained is as
@@ -863,7 +862,7 @@ One refusal is contract rather than omission:
   caller asking for back-pressure it cannot have is told so instead of being given a hang.
 
 **The USB CDC console's output flows once a host configures the device**
-(`user/include/kickos/sys/usb_cdc_service.h`; maintainer ruling 2026-11-25, dedicated audit C3).
+(`user/include/kickos/sys/usb_cdc_service.h`; maintainer, 2026-11-25).
 It waits for no DTR rise and no line coding: bytes that reach the host before its opener sets
 the terminal are read in the terminal's default mode, and an integrator who wants a host ready
 first delays its own output. Each configuration opens the stream with the banner's identity rows,

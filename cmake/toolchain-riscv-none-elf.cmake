@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: CECILL-C
 # Copyright (c) 2026 Philippe Leduc
 #
-# Cross toolchain for the KickOS RISC-V targets: the KickOS toolchain's riscv64-none-elf family
-# (docs/design-m10-toolchain.md), newlib and libstdc++, soft float.
+# Cross toolchain for the KickOS RISC-V targets: the KickOS toolchain's riscv64-none-elf family,
+# newlib and libstdc++, soft float.
 #
 # The one compiler carries the rv32 multilib beside its rv64 default, so every RISC-V board
 # resolves out of it: it is the MULTILIB that names the XLEN here, never the triple.

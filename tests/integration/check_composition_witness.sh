@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: CECILL-C
 # Copyright (c) 2026 Philippe Leduc
 #
-# The composition witnesses (docs/design-m10-target.md, section 8): a system of
+# The composition witnesses: a system of
 # tests/integration/composition_witness under <composition>, built against the build's installed
 # package as a consumer builds one, and run under QEMU.
 #

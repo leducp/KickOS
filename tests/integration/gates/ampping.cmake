@@ -9,7 +9,7 @@ if(NOT TARGET ampping_n0)
   return()
 endif()
 
-# N6b: deployment is a MERGE and not a second flash, owned by node 0, so the artefact targets
+# Deployment is a MERGE and not a second flash, owned by node 0, so the artefact targets
 # and the peer build directories these gates read exist in a node 0 build alone. Every node
 # builds every image, and the partition takes each peer's from a peer tree of its own.
 kickos_unbooted(ampserve "node 0's partition gates boot the copy a peer tree of their own builds")

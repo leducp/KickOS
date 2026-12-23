@@ -19,8 +19,8 @@ namespace kickos
     };
 
     // The only way the kernel layer may gate a line: performs the operation on the core the
-    // line is routed to, through the doorbell rendezvous when that is not this core
-    // (docs/design-multicore.md N3). tests/static/check_irq_line_op_sole.sh refuses a
+    // line is routed to, through the doorbell rendezvous when that is not this core.
+    // tests/static/check_irq_line_op_sole.sh refuses a
     // kernel-layer call to arch_irq_mask, arch_irq_unmask or arch_irq_clear_pending
     // anywhere else.
     void irq_line_op(int line, LineOp op, Held held);

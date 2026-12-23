@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: CECILL-C
 # Copyright (c) 2026 Philippe Leduc
 #
-# The console restart witness (docs/design-m10-target.md, section 8): the system of
+# The console restart witness: the system of
 # tests/integration/console_witness under <composition>, built against the build's installed
 # package, whose catalogue carries tests/drivers, and run under QEMU. testpl011 serves stdout over
 # the board's console PL011, five writes per instance, and is restarted once; a writer prints

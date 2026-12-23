@@ -3,7 +3,7 @@
 # Copyright (c) 2026 Philippe Leduc
 #
 # Combine one ELF per AMP node into ONE programmable artefact, so a partition is flashed once.
-# docs/design-multicore.md N6b: deployment is a MERGE and not a second flash.
+# Deployment is a MERGE and not a second flash.
 #
 # usage: merge-partition.sh <objcopy> <ld> <readelf> <objdump> <out.elf> <node0.elf>
 #                           [<node1.elf> ...]
@@ -14,7 +14,7 @@
 # PT_LOAD per node makes the artefact the sum of what the nodes hold. QEMU boots it with a
 # plain `-kernel`.
 #
-# Every address comes out of the images, never restated here (N6g): each node's load address is
+# Every address comes out of the images, never restated here: each node's load address is
 # the lowest p_paddr its own ELF carries, and the entry is node 0's own.
 #
 # A node whose ELF names __kickos_amp_load_apart_start and _end loads that span apart: the
@@ -147,7 +147,7 @@ entry_of() { # <elf>
     LC_ALL=C "$READELF" -h "$1" | sed -n 's/.*Entry point address: *//p'
 }
 
-# The output format comes out of the images, exactly as every address does (N6h): `objdump -f`
+# The output format comes out of the images, exactly as every address does: `objdump -f`
 # names the container format and the architecture, so a third architecture needs no edit here.
 fmt="$(LC_ALL=C "$OBJDUMP" -f "$1" | sed -n 's/.*file format \(.*\)$/\1/p' | head -1)"
 mach="$(LC_ALL=C "$OBJDUMP" -f "$1" | sed -n 's/^architecture: \([^,]*\).*/\1/p' | head -1)"

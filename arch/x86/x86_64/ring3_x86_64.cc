@@ -7,7 +7,7 @@
 // On this firmware every entry along the walk to the image, to its data and to conventional
 // memory carries the user bit CLEAR, and the permission ANDs down the walk. The kernel leaves
 // it that way: the firmware's map is the kernel half, supervisor-only, and a task reaches only
-// what its own space maps in the user half (docs/design-m10-kernel-share.md section 1).
+// what its own space maps in the user half.
 // The other direction is SMEP and SMAP, set on every core and never lifted: no kernel path
 // reads, writes or runs a user page. The floor refuses a boot core without them, and ap_main a
 // core whose CR4 differs from the boot core's.

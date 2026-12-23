@@ -163,7 +163,8 @@ int arch_reboot(uint32_t outcome)
     {
         return -KOS_ENOSYS;
     }
-    // GCC assumes the first bytes of the address space are unmapped; 0x0 is the bootrom.
+    // GCC assumes the first bytes of the address space are unmapped; 0x0 is the bootrom. Not
+    // --param=min-pagesize=0: GCC takes it on the compile line alone, so it blinds the whole file.
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Warray-bounds"
     if (r8(0x10u) != 'M' or r8(0x11u) != 'u' or r8(0x12u) != 0x01u)

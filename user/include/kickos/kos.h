@@ -671,7 +671,7 @@ namespace kos::thread
         return kos_thread_affinity(thread, KOS_AFFINITY_QUERY);
     }
 
-    // Delegate a fixed cap list to the child (B1 default: cap i -> child index KOS_SPAWN_DELEGATED_CAP0 + i, and a
+    // Delegate a fixed cap list to the child (default: cap i -> child index KOS_SPAWN_DELEGATED_CAP0 + i, and a
     // grant may name its own index instead).
     inline Handle create_caps(void (*entry)(void*), void* arg, char const* name, uint8_t prio,
                              kos_cap_grant const* caps, uint8_t cap_count,

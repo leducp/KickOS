@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// The line taker (docs/design-m10-target.md, section 8): a user task holding the PL031's window
+// The line taker: a user task holding the PL031's window
 // and its alarm line, both granted by name. It arms the match interrupt two seconds ahead, waits
 // on the line through a notification of its own, and prints the arrival. Its exit status ends the
 // system: 0 once the interrupt arrived with the match pending and the clock at the second it was

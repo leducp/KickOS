@@ -711,7 +711,7 @@ one taken for `sink`.
 
 **Why, and the contract:** [Book: The syscall path](../book/the-syscall-path-trap-dispatch-return.md)
 (validate, then use), [Reference: architecture, "Object model, capabilities & IPC"](../reference/architecture.md#object-model-capabilities--ipc)
-(the B1 wire contract and delegation), [Reference: invariants, "Syscall, privilege & the user/kernel boundary"](../reference/invariants.md#syscall-privilege--the-userkernel-boundary)
+(where a spawn grant lands, and delegation), [Reference: invariants, "Syscall, privilege & the user/kernel boundary"](../reference/invariants.md#syscall-privilege--the-userkernel-boundary)
 
 ### Stop 9: thread_create builds the TCB and a first frame
 **Where:** `kernel/thread/thread.cc`, `thread_create`, `tls_carve`;
@@ -854,7 +854,7 @@ then runs at once: it narrows its grant and parks in its first receive. Only aft
 `0x20002cc8`).
 
 **Why, and the contract:** [Reference: architecture, "Object model, capabilities & IPC"](../reference/architecture.md#object-model-capabilities--ipc)
-(the B1 wire contract and the reserved slots), [Reference: architecture, "Scheduler (the core constraint)"](../reference/architecture.md#scheduler-the-core-constraint)
+(where a spawn grant lands, and the reserved slots), [Reference: architecture, "Scheduler (the core constraint)"](../reference/architecture.md#scheduler-the-core-constraint)
 
 ### Stop 11: the child uses its grant through the resolve
 **Where:** `user/src/driver_service.cc`, `bring_up`; `kernel/syscall/syscall_ipc.cc`,

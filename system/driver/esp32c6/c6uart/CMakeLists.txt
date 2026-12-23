@@ -6,7 +6,7 @@
 # REGDIR carries regs/uart.h + irq.h + mmap.h, register facts only, no code. No class leaf:
 # nothing here is shared with the kernel side.
 #
-# TWO SOURCES, and the split is the driver-model ruling: uart_c6.cc is the C6 backend of the
+# TWO SOURCES, class and service: uart_c6.cc is the C6 backend of the
 # raw UART class <kickos/driver/uart.h> and owns every register; c6uart.cc is the service
 # composed on it. An image gets exactly one definition of that class, so a second esp32c6
 # UART driver may not be linked beside this one.

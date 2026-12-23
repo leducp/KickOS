@@ -159,7 +159,7 @@ enum kos_cdc_control_line
 // --------------------------------------------------------------------------------
 // The console's endpoint plan. These are ABI between the class layer, the controller
 // backend and (later) the panic writer, which cannot ask a dead driver where it put its
-// buffer (design section 5.4): neither the class layer nor the backend may choose them.
+// buffer: neither the class layer nor the backend may choose them.
 
 enum kos_usb_cdc_endpoints
 {
