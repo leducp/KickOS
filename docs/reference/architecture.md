@@ -64,6 +64,21 @@ grants each client exactly the endpoint caps its manifest allows), with **badged
 authenticate callers. This fits the static-allocation, deterministic-RTOS ethos far better than a
 runtime name server.
 
+**Three layers, and a system stops at the one it needs:**
+
+1. **The microkernel**: the mechanisms above, and nothing else.
+2. **The static composition**: the drivers, and the services a monolithic kernel would contain, as
+   tasks that a composition file names and the init creates at boot. What they hold is checked when
+   the system is built. An embedded system stops here and pays nothing for the next layer.
+3. **Dynamic tasks**: programs the build did not declare, loaded and created at run time by a
+   service of the second layer. They are mostly meant for application processors, which have an MMU.
+   An MPU part is not excluded: its RAM, flash and region count set the limit, not the kernel.
+
+Both kinds of task are to come from one mechanism. A static composition decides earlier, it does not
+work differently: the init creates its tasks from a table, with the calls a loader would use. Two
+things are missing. The kernel still reads the declarations of the composition's programs itself, and
+nothing loads a program yet.
+
 **MPU-first, but not MPU-only, and the MMU half is no longer aspirational.** Most of the fleet
 isolates on an MPU (PMSA, no address translation), and the **Domain / address-space seam is kept
 backend-agnostic** so that a **VMSA (page-table / MMU)** backend slots in behind the same
