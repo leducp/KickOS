@@ -22,6 +22,9 @@ extern "C"
 // the cross toolchains and 8 on the host. One static_assert per name in
 // user/src/syscall_stubs.cc holds them at 4, so a name added here needs one there.
 
+// A result word the caller cannot write may fault the caller, in the call's own store, instead of
+// answering the -KOS_EFAULT a list below names.
+
 // Debug console: unbuffered, straight at the kernel console, which is the users' until a console
 // is published. NOT stdout: ordinary output is libc stdio over a userspace console driver. The
 // write(2) shape: returns bytes written (a len-0 write is a legitimate 0), or with none completed
@@ -395,7 +398,7 @@ int kickos_mutex_lock_entry(kos_mutex_t* m, uint64_t limit, uint32_t kind);
 int kos_thread_set_priority(uint8_t priority);
 
 // The core grant of `task`, KOS_TASK_NONE for the caller's own, as its declaration gave it
-// (every core of this kernel where it declares none). The mask (non-negative), or -KOS_E*:
+// (its creator's grant where it declares none). The mask (non-negative), or -KOS_E*:
 // EBADF, EPERM (a task the caller did not create), ENOSYS (one-core kernel).
 int kos_task_cores(kos_task_t task);
 
@@ -790,6 +793,7 @@ void* kos_ram_alloc(size_t size);
 //          grant of it with another type is unfinished.
 //   EINVAL: zero size, wraparound, unknown flags, or bad MPU region alignment.
 //   ENOMEM: descriptor budget exhausted.
+//   EAGAIN: on MMU systems, the page tables the map needs pass the task's PAGES budget.
 int kos_mem_self_grant(void* base, size_t size, uint32_t flags);
 
 #if defined(KICKOS_HAVE_ASPACE) && KICKOS_HAVE_ASPACE
@@ -817,7 +821,8 @@ int kos_aspace_self(kos_cap_t* out_space);
 // does not resolve, a stale space capability, an unfilled run), ENOMEM (the space cannot take the
 // range there, the run's own address included), EBUSY (another mapping of the run carries
 // another memory type, or a map of it there with another type is unfinished), ENOTSUP (a memory
-// type this chip cannot honour over the run's frames). *va is written only on 0.
+// type this chip cannot honour over the run's frames), EAGAIN (the page tables the map needs pass
+// the PAGES budget of the space's task). *va is written only on 0.
 // The run is mapped a bounded number of pages at a time with interrupts open between, every
 // table it can need taken before the first, a bounded number at a time too, so only that taking
 // is refused, before anything is mapped. A map whose address cannot be written to *va is taken
