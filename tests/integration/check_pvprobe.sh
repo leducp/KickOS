@@ -4,8 +4,9 @@
 #
 # A silicon capture of pvprobe (user/apps/xmc4800-relax/pvprobe): the seam installing pattern B in
 # the three PV registers, the U,PV control landing a direct unprivileged store while each PV
-# register drops one, the seam installing pattern A, the seam's mask and possession refusals, then
-# the task killed for its read of the ungranted SCU register. The values are the app's constants.
+# register drops one, the seam installing pattern A, the seam's mask and possession refusals, its
+# refusal of a USIC1 channel still in reset and its store there once enabled, then the task killed
+# for its read of the ungranted SCU register. The values are the app's constants.
 #
 #   KOS_CAPTURE=<log> check_pvprobe.sh <board-build> <kickos-source> <cmake>
 
@@ -41,6 +42,10 @@ jafter mask "$AT" '[pvprobe] mask refusal: CCR|TBIEN rc=-1 (want -1), pre=0xc001
 jafter refusals "$AT" \
     '[pvprobe] refusals: off-allowlist rc=-1 (want -1), unheld-window rc=-9 (want -9)' \
     "the off-allowlist and unheld-window refusals"
+jafter in-reset "$AT" '[pvprobe] U1C0 in reset: rc=-5 (want -5), enable rc=0 (want 0)' \
+    "the refusal of a store to a USIC1 channel in reset"
+jafter enabled "$AT" '[pvprobe] seam U1C0 FDR: rc=0 wrote=0x155 read=0x155 exact' \
+    "the seam's store to that channel once enabled"
 jafter announce "$AT" '[pvprobe] poking UNGRANTED SCU @ 0x50004648 (expect MPU FAULT)' "announce of the read"
 require_killed_at pvprobe 0x50004648
-echo "PASS: pvprobe showed PV-only writes drop, the seam lands them, and was killed for the SCU read"
+echo "PASS: pvprobe showed PV-only writes drop, the seam lands them and refuses a block in reset, and was killed for the SCU read"

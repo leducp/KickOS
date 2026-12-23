@@ -17,6 +17,9 @@
 // The baseline value each direct store is compared against is itself installed through the
 // seam, so a "DROPPED" verdict cannot come from writing what was already there.
 //
+// A second window, on USIC1, which stays in reset until kos_periph_enable, asks the seam for a
+// store before that call and after it.
+//
 // Register addresses / bit fields are clean-room from the Reference Manual; no
 // XMCLib/DAVE/CMSIS vendor source.
 
@@ -80,6 +83,19 @@ namespace
         kos::print(s);
     }
 
+    // KSCFG is U,PV: with MODEN=0 the channel is inaccessible for read AND write except through
+    // KSCFG, so a dropped write measured before this would be a confound, not a result.
+    uint32_t kernel_clock_on(kos_window_t window)
+    {
+        uintptr_t const win = reinterpret_cast<uintptr_t>(kos_window_addr(window));
+        r32(win + off::KSCFG) = KSCFG_MODEN | KSCFG_BPMODEN;
+        // RM p.18-165: read KSCFG back before touching other USIC registers to flush the
+        // control-block pipeline; the barrier keeps the volatile read from being elided.
+        uint32_t const kscfg = r32(win + off::KSCFG);
+        __asm volatile("" : : "r"(kscfg) : "memory");
+        return kscfg;
+    }
+
     // Write through the privileged-write seam + read back: the reference for what a write
     // that DID land looks like, reserved and read-only bits included. The errno is reported
     // so a refusal (-KOS_EBADF no window at the place, -KOS_EPERM off the allowlist, -KOS_ENOSYS no
@@ -139,18 +155,16 @@ int main(int, char**)
         kos::print("[pvprobe] ERROR: no /raw/usic0/ch1 window\n");
         exit(1);
     }
+    kos_window_t const reset_window = kos_grant_mmio("/raw/usic1/ch0");
+    if (kos_window_addr(reset_window) == nullptr or kos_window_size(reset_window) < WINDOW_BYTES)
+    {
+        kos::print("[pvprobe] ERROR: no /raw/usic1/ch0 window\n");
+        exit(1);
+    }
 
     kos::print("[pvprobe] unprivileged probe up (granted U0C1 window 0x200)\n");
 
-    // KSCFG is U,PV: with MODEN=0 the channel is inaccessible for read AND write
-    // except through KSCFG, so a dropped write measured before this point would be a
-    // confound, not a result.
-    r32(win + off::KSCFG) = KSCFG_MODEN | KSCFG_BPMODEN;
-    // RM p.18-165: read KSCFG back before touching other USIC registers to flush the
-    // control-block pipeline; the barrier keeps the volatile read from being elided.
-    uint32_t const kscfg = r32(win + off::KSCFG);
-    __asm volatile("" : : "r"(kscfg) : "memory");
-    show("unpriv", "KSCFG", kscfg); // BPMODEN is a write-enable and reads back 0
+    show("unpriv", "KSCFG", kernel_clock_on(window)); // BPMODEN is a write-enable and reads back 0
 
     kos::print("[pvprobe] baseline through the seam: pattern B\n");
     seam_write("FDR", window, off::FDR, FDR_B);
@@ -196,14 +210,24 @@ int main(int, char**)
     // Off the allowlist: same held window, an offset the chip does not table. SCTR is
     // U,PV, so it is writable directly and the seam tables it nowhere.
     int const off_list = kos_periph_reg_write(kos_window_index(window), off::SCTR, SCTR_B);
-    // The place after the only window this thread holds: the possession gate must refuse before
+    // The place after the last window this thread holds: the possession gate must refuse before
     // the chip table is consulted.
-    int const unheld = kos_periph_reg_write(kos_window_index(window) + 1u, off::FDR, FDR_B);
+    int const unheld = kos_periph_reg_write(kos_window_index(reset_window) + 1u, off::FDR, FDR_B);
     char s2[120];
     ksnprintf(s2, sizeof(s2),
               "[pvprobe] refusals: off-allowlist rc=%d (want -%d), unheld-window rc=%d (want -%d)\n",
               off_list, KOS_EPERM, unheld, KOS_EBADF);
     kos::print(s2);
+
+    // The module discards this store with no fault, so the seam's answer alone tells.
+    int const in_reset = kos_periph_reg_write(kos_window_index(reset_window), off::FDR, FDR_A);
+    int const enabled = kos_periph_enable(kos_window_index(reset_window));
+    char s3[112];
+    ksnprintf(s3, sizeof(s3), "[pvprobe] U1C0 in reset: rc=%d (want -%d), enable rc=%d (want 0)\n",
+              in_reset, KOS_EIO, enabled);
+    kos::print(s3);
+    kernel_clock_on(reset_window);
+    seam_write("U1C0 FDR", reset_window, off::FDR, FDR_A);
 
     kos::print("[pvprobe] poking UNGRANTED SCU @ 0x50004648 (expect MPU FAULT)\n");
     uint32_t const leaked = r32(SCU_CGATCLR0);
