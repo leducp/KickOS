@@ -102,12 +102,30 @@ kos_trap() {
     trap 'kos_cleanup; exit 129' HUP
 }
 
-# Stop the recorded child within a bound. `wait` on a child that ignores SIGTERM never returns,
-# so a plain kill-then-wait leaves the advertised timeout unenforced, which is worse than no
-# timeout at all because every caller trusts it. SIGTERM first, so the emulator flushes what it
-# has written; SIGKILL once the grace runs out, and that one cannot be ignored, so the `wait`
-# below it terminates. By recorded pid: `pgrep -f` matches this script's own command line, so a
-# pattern kill takes the gate down with the emulator.
+# Whether process <pid> leads a process group, not this script's own.
+kos_leads_group() { # <pid>
+    read -r _lg_stat 2>/dev/null < /proc/self/stat
+    # The state, the parent and the group follow the command name, which may hold spaces.
+    # shellcheck disable=SC2086
+    set -- "$1" ${_lg_stat##*) }
+    [ "$1" != "$4" ] && kill -0 "-$1" 2>/dev/null
+}
+
+# Signal the group <pid> leads, else <pid> alone. Signal 0 asks whether anything is left of it.
+kos_signal_child() { # <signal> <pid>
+    if kos_leads_group "$2"; then
+        kill "-$1" "-$2" 2>/dev/null
+    else
+        kill "-$1" "$2" 2>/dev/null
+    fi
+}
+
+# Stop the recorded child, and the group it leads, within a bound. `wait` on a child that ignores
+# SIGTERM never returns, so a plain kill-then-wait leaves the advertised timeout unenforced, which
+# is worse than no timeout at all because every caller trusts it. SIGTERM first, so the emulator
+# flushes what it has written; SIGKILL once the grace runs out, and that one cannot be ignored, so
+# the `wait` below it terminates. By recorded pid: `pgrep -f` matches this script's own command
+# line, so a pattern kill takes the gate down with the emulator.
 KOS_STOP_TICKS=15
 
 kos_stop_child() {
@@ -115,18 +133,19 @@ kos_stop_child() {
         return
     fi
     _sc="$KOS_CHILD_PID"
-    KOS_CHILD_PID=""
-    kill "$_sc" 2>/dev/null
+    kos_signal_child TERM "$_sc"
     _sc_n=0
     while [ "$_sc_n" -lt "$KOS_STOP_TICKS" ]; do
-        if ! kill -0 "$_sc" 2>/dev/null; then
+        if ! kos_signal_child 0 "$_sc"; then
             break
         fi
         sleep 0.2
         _sc_n=$((_sc_n + 1))
     done
-    kill -9 "$_sc" 2>/dev/null
+    kos_signal_child KILL "$_sc"
     wait "$_sc" 2>/dev/null
+    # Last, so that a signal trapped during the grace stops the child again rather than leave it.
+    KOS_CHILD_PID=""
 }
 
 # TMP: a fresh directory, removed on exit, from the mktemp template <template> if given.
@@ -1128,13 +1147,23 @@ $KOS_BOOT_ARGS -gdb stdio -S" \
         "$@" > "$_gb_out" 2>&1 || true
 }
 
+# Started in the background, becomes <command> as the leader of a process group of its own, so its
+# pid is the group kos_stop_child signals: QEMU may name a wrapper that runs the emulator as its
+# child, and a signal to the wrapper alone leaves that child running. The group also holds a watch
+# that kills it once the shell that started it is gone, a SIGKILL of that shell running no trap.
+_in_group() { # <command>...
+    exec setsid sh -c '
+        (while kill -0 "$PPID"; do sleep 1; done; kill -KILL "-$$") >/dev/null 2>&1 &
+        exec "$@"' sh "$@"
+}
+
 # run_image's KOS_SILENCE_S arm: <command> runs with its output in a log, and is stopped once that
 # log has gained no line for KOS_SILENCE_S seconds, KOS_BOOT_BOUND_S before its first. Sets OUT
 # and RC. Counted in 5 Hz ticks, which only ever run long, so the stop never comes early.
 _run_until_silent() { # <command>...
     _rs_log="$(mktemp)" || fail "mktemp failed"
     KOS_TRASH_FILE="$_rs_log"
-    "$@" >"$_rs_log" 2>&1 &
+    _in_group "$@" >"$_rs_log" 2>&1 &
     _rs_pid=$!
     KOS_CHILD_PID="$_rs_pid"
     kos_trap
@@ -1159,9 +1188,9 @@ _run_until_silent() { # <command>...
         fi
     done
     if [ -z "$RC" ]; then
-        KOS_CHILD_PID=""
         wait "$_rs_pid"
         RC=$?
+        kos_stop_child
     fi
     OUT="$(cat "$_rs_log")"
     KOS_TRASH_FILE=""
@@ -1224,10 +1253,10 @@ poll_image() { # <elf> <ere>...
         _bound="$KOS_BOOT_BOUND_S"
         # QEMU_EXTRA and KOS_BOOT_ARGS are word lists (e.g. `-bios none`), so they must split.
         # shellcheck disable=SC2086
-        "$QEMU_BIN" -M "$QEMU_MACHINE" ${QEMU_EXTRA:-} \
+        _in_group "$QEMU_BIN" -M "$QEMU_MACHINE" ${QEMU_EXTRA:-} \
             -nographic ${KOS_BOOT_ARGS} >"$_log" 2>&1 &
     else
-        "$_elf" >"$_log" 2>&1 &
+        _in_group "$_elf" >"$_log" 2>&1 &
     fi
     _qpid=$!
     # Recorded and trapped before the poll runs: a caller's until-function, a signal or a
