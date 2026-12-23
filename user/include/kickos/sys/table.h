@@ -140,7 +140,7 @@ struct kos_table_grant
     uint32_t name;
     uint32_t path;
     uint16_t target; // the served endpoint's task, or the region
-    uint16_t window; // a window-kind grant's place in the spawn's window list, or KOS_TABLE_NONE
+    uint16_t window; // a window-kind grant's place in its holder's spawn list, or KOS_TABLE_NONE
     uint64_t base; // a window's PHYSICAL base, or a port range's first port
     uint32_t size; // bytes, or ports
     uint16_t line_index;
@@ -149,21 +149,6 @@ struct kos_table_grant
     uint16_t priv_count;
     uint32_t badge; // an endpoint use's badge, which the init mints its copy with, or KOS_BADGE_NONE
 };
-
-// The place the kernel seats grant `k` of a task's grants at in the window list it builds from
-// the task's declaration: one place for each window and port range, in table order.
-static inline uint16_t kos_table_grant_place(struct kos_table_grant const* grants, uint16_t k)
-{
-    uint16_t place = 0;
-    for (uint16_t i = 0; i < k; i++)
-    {
-        if (grants[i].kind == KOS_GRANT_WINDOW or grants[i].kind == KOS_GRANT_PORTS)
-        {
-            place++;
-        }
-    }
-    return place;
-}
 
 struct kos_table_ref
 {

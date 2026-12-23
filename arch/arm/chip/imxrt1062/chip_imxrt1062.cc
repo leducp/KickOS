@@ -683,7 +683,7 @@ int arch_periph_enable(uintptr_t base)
     {
         if (base == KICKOS_BOARD_CONSOLE_BASE)
         {
-            return -KOS_EINVAL;
+            return -KOS_EBUSY;
         }
         r32(uart.ccgr) |= uart.cg;
     }
@@ -694,7 +694,7 @@ int arch_periph_disable(uintptr_t base)
 {
     if (base == KICKOS_BOARD_CONSOLE_BASE)
     {
-        return -KOS_EINVAL;
+        return -KOS_EBUSY;
     }
     return kickos::imxrt1062::aipstz_gate::close(base, r32);
 }

@@ -140,10 +140,11 @@ namespace
     // FDR.RESULT[25:16] is driven by the fractional divider, so `care` excludes it.
     constexpr uint32_t FDR_RESULT_MASK = 0x03FF0000u;
 
-    bool seam_write(char const* reg, uintptr_t win, uintptr_t off_reg, uint32_t val,
+    bool seam_write(char const* reg, kos_window_t window, uintptr_t off_reg, uint32_t val,
                     uint32_t care)
     {
-        int const rc = kos_periph_reg_write(win, off_reg, val);
+        uintptr_t const win = reinterpret_cast<uintptr_t>(kos_window_addr(window));
+        int const rc = kos_periph_reg_write(kos_window_index(window), off_reg, val);
         uint32_t const got = r32(win + off_reg);
         bool const ok = (rc == 0) and ((got & care) == (val & care));
         char const* verdict = "DISCARDED/REFUSED";
@@ -159,9 +160,9 @@ namespace
         return ok;
     }
 
-    void storm(void* arg)
+    void storm(kos_window_t window)
     {
-        uintptr_t const win = reinterpret_cast<uintptr_t>(arg);
+        uintptr_t const win = reinterpret_cast<uintptr_t>(kos_window_addr(window));
 
         kos::print("[inprstorm] unpriv up (granted U0C1 window 0x200)\n");
 
@@ -176,7 +177,7 @@ namespace
                       PROFILE_NAME, static_cast<unsigned>(P_STEP),
                       static_cast<unsigned>(P_PDIV + 1u), static_cast<unsigned>(P_PCTQ + 1u),
                       static_cast<unsigned>(P_DCTQ + 1u),
-                      static_cast<unsigned>(kos_periph_clock_hz(win)));
+                      static_cast<unsigned>(kos_periph_clock_hz(kos_window_index(window))));
             kos::print(s);
         }
 
@@ -194,9 +195,9 @@ namespace
         r32(win + off::PSCR) = PSCR_CRIF | PSCR_CAIF;      // clear stale RX flags
         r32(win + off::INPR) = INPR_RINP_SR1 | INPR_AINP_SR1;
 
-        bool ok = seam_write("FDR", win, off::FDR, FDR_WORD, ~FDR_RESULT_MASK);
-        ok = seam_write("BRG", win, off::BRG, BRG_WORD, 0xFFFFFFFFu) and ok;
-        ok = seam_write("CCR", win, off::CCR, CCR_MODE_SSC | CCR_RIEN | CCR_AIEN,
+        bool ok = seam_write("FDR", window, off::FDR, FDR_WORD, ~FDR_RESULT_MASK);
+        ok = seam_write("BRG", window, off::BRG, BRG_WORD, 0xFFFFFFFFu) and ok;
+        ok = seam_write("CCR", window, off::CCR, CCR_MODE_SSC | CCR_RIEN | CCR_AIEN,
                         0xFFFFFFFFu) and ok;
         if (not ok)
         {
@@ -234,9 +235,9 @@ namespace
         // (RM 18.2.8.4). INPR still points at the benign SR1, so the drained words raise
         // no console interrupt.
         {
-            seam_write("FDR demo-slow", win, off::FDR, FDR_DM_FRACTIONAL | FDR_STEP_367,
+            seam_write("FDR demo-slow", window, off::FDR, FDR_DM_FRACTIONAL | FDR_STEP_367,
                        ~FDR_RESULT_MASK);
-            seam_write("BRG demo-slow", win, off::BRG,
+            seam_write("BRG demo-slow", window, off::BRG,
                        BRG_PDIV_13 | BRG_DCTQ_15 | BRG_PCTQ_0, 0xFFFFFFFFu);
             volatile uint32_t* fill = reinterpret_cast<volatile uint32_t*>(win + IN0);
             uint32_t guard = 0u;
@@ -256,8 +257,8 @@ namespace
             kos::print(s);
         }
         // Restore the profile's max-rate divider for the worst-case sustained storm.
-        seam_write("FDR", win, off::FDR, FDR_WORD, ~FDR_RESULT_MASK);
-        seam_write("BRG", win, off::BRG, BRG_WORD, 0xFFFFFFFFu);
+        seam_write("FDR", window, off::FDR, FDR_WORD, ~FDR_RESULT_MASK);
+        seam_write("BRG", window, off::BRG, BRG_WORD, 0xFFFFFFFFu);
 #endif
 
         // Root prints several heartbeats that DO drain first: the console is demonstrably
@@ -366,5 +367,5 @@ int main(int, char**)
         ksnprintf(e, sizeof(e), "[inprstorm] priority drop refused, errno %d", -rc);
         kos_panic(e);
     }
-    storm(reinterpret_cast<void*>(win));
+    storm(window);
 }

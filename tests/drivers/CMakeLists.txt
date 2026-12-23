@@ -20,7 +20,7 @@ kickos_add_driver(testtraps SOURCES testtraps.cc BLOCK none BARRIER none POSTURE
                   THREAD entry ENTRY entry
                   THREAD worker ENTRY worker CAPS ep:wait)
 
-kickos_add_driver(testfails SOURCES testfails.cc BASE 0x1000u BLOCK none BARRIER none POSTURE retain
+kickos_add_driver(testfails SOURCES testfails.cc BLOCK none BARRIER none POSTURE retain
                   START testfails_start
                   THREAD service ENTRY service CAPS ep:wait)
 
@@ -32,7 +32,7 @@ if(KICKOS_CHIP STREQUAL "virt_arm64")
 
   kickos_add_driver(testline SOURCES testline.cc LINES routed:edge held:edge
                     BLOCK none BARRIER none POSTURE retain START testline_start
-                    THREAD irq PRIORITY 1 ENTRY irq ARG line0_index
+                    THREAD irq PRIORITY 1 ENTRY irq ARG instance
                            CAPS notify:wait routed:wait held:wait
                     THREAD service ENTRY service CAPS ep:wait
                     THREAD raiser ENTRY raiser CAPS routed:signal)
@@ -43,5 +43,5 @@ if(KICKOS_CHIP STREQUAL "xmc4800")
   kickos_add_driver(testusic SOURCES testusic.cc "${PROJECT_SOURCE_DIR}/system/driver/xmc4800/uart_usic.cc"
                     CLASS kickos_class_xmc4800 REGDIR arch/arm/chip/xmc4800
                     WINDOWS regs BLOCK none BARRIER none POSTURE handover CONSOLE START testusic_start RIGHTS write
-                    THREAD service ENTRY service ARG window WINDOW regs CAPS ep:wait)
+                    THREAD service ENTRY service ARG instance WINDOW regs CAPS ep:wait)
 endif()

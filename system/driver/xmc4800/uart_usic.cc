@@ -9,11 +9,12 @@
 // pages, "RM n.n.n" its printed section numbers.
 
 #include <kickos/driver/uart.h>
+#include <kickos/driver/window.h>
 
 #include <kickos/io/mmio.h>    // r32
 #include <kickos/poll_bound.h> // KICKOS_POLL_SPIN_MAX
 #include <kickos/sys.h>        // kos_periph_reg_write, kos_periph_clock_hz
-#include <kickos/sys/errno.h>  // KOS_EPERM, KOS_ENOSYS, KOS_ENOTSUP, KOS_EBUSY
+#include <kickos/sys/errno.h>  // KOS_EBADF, KOS_EPERM, KOS_ENOTSUP, KOS_EBUSY
 
 #include <regs/usic.h>
 #include <usic_class.h> // usic_tx_ready
@@ -41,19 +42,19 @@ namespace
     //
     // Truncating, so the answer is the achieved rate rounded DOWN: the 72 MHz 115200 point is
     // 115199.5 baud on the wire and reports 115199.
-    int32_t achieved_baud(uintptr_t base)
+    int32_t achieved_baud(struct kos_uart const* u)
     {
-        uint32_t const fperiph = kos_periph_clock_hz(base);
+        uint32_t const fperiph = kos_periph_clock_hz(u->window);
         if (fperiph == 0u)
         {
-            return -KOS_ENOSYS;
+            return -KOS_ENOTSUP;
         }
-        uint32_t const fdr = r32(base + ru::off::FDR);
+        uint32_t const fdr = r32(u->regs + ru::off::FDR);
         if ((fdr & ru::FDR_DM_MASK) != ru::FDR_DM_FRACTIONAL)
         {
             return -KOS_ENOTSUP;
         }
-        uint32_t const brg = r32(base + ru::off::BRG);
+        uint32_t const brg = r32(u->regs + ru::off::BRG);
         if ((brg & ru::BRG_CHAIN_EQ186_MASK) != 0u)
         {
             return -KOS_ENOTSUP;
@@ -74,13 +75,19 @@ namespace
 extern "C"
 {
 
-int32_t kos_uart_open(struct kos_uart* u, struct kos_uart_config const* cfg)
+int32_t kos_uart_open_window(struct kos_uart* u, uint32_t window, char const*,
+                             struct kos_uart_config const* cfg)
 {
-    u->base = 0u;
+    u->regs = 0u;
     int32_t const bad_cfg = kos_uart_cfg_check(cfg);
     if (bad_cfg != 0)
     {
         return bad_cfg;
+    }
+    uintptr_t const regs = kos_device_window_regs(window);
+    if (regs == 0u)
+    {
+        return -KOS_EBADF;
     }
     // FDR and BRG are Write = PV (RM Table 18-20, p.18-155) and the seam's allowlist carries
     // a CCR entry only for the console channel, so the kernel's divisor stands. -KOS_ENOTSUP and not the
@@ -102,32 +109,33 @@ int32_t kos_uart_open(struct kos_uart* u, struct kos_uart_config const* cfg)
         return -KOS_EINVAL;
     }
 
-    u->base = cfg->base;
+    u->regs = regs;
+    u->window = static_cast<uint16_t>(window);
     u->stats = cfg->stats;
 
     // The transmit-buffer event to the service request the line index names.
-    uint32_t inpr = r32(u->base + ru::off::INPR);
+    uint32_t inpr = r32(u->regs + ru::off::INPR);
     inpr &= ~ru::INPR_TBINP_MASK;
     inpr |= (static_cast<uint32_t>(cfg->line_index) << ru::INPR_TBINP_SHIFT) & ru::INPR_TBINP_MASK;
-    r32(u->base + ru::off::INPR) = inpr;
+    r32(u->regs + ru::off::INPR) = inpr;
 
     // CCR is Write = PV: an unprivileged store is discarded by the bus with NO fault, so the
     // read-back is the only evidence either way.
-    if (kos_periph_reg_write(u->base, ru::off::CCR, CCR_WORD) != 0)
+    if (kos_periph_reg_write(u->window, ru::off::CCR, CCR_WORD) != 0)
     {
-        u->base = 0u;
+        u->regs = 0u;
         return -KOS_EPERM;
     }
-    if (r32(u->base + ru::off::CCR) != CCR_WORD)
+    if (r32(u->regs + ru::off::CCR) != CCR_WORD)
     {
-        u->base = 0u;
+        u->regs = 0u;
         return -KOS_EPERM;
     }
-    int32_t const rate = achieved_baud(u->base);
+    int32_t const rate = achieved_baud(u);
     if (rate < 0)
     {
         (void)kos_uart_close(u); // a refused open must not leave the channel enabled
-        u->base = 0u;
+        u->regs = 0u;
     }
     return rate;
 }
@@ -150,11 +158,11 @@ uint32_t kos_uart_write(struct kos_uart* u, unsigned char const* src, uint32_t n
     uint32_t i = 0;
     while (i < n)
     {
-        if (not kickos::xmc::driver::usic_tx_ready(u->base))
+        if (not kickos::xmc::driver::usic_tx_ready(u->regs))
         {
             break;
         }
-        r32(u->base + ru::off::TBUF0) = static_cast<uint32_t>(src[i]);
+        r32(u->regs + ru::off::TBUF0) = static_cast<uint32_t>(src[i]);
         i++;
     }
     return i;
@@ -180,8 +188,8 @@ int32_t kos_uart_drained(struct kos_uart* u)
     //
     // BOTH BITS ARE REQUIRED: BUSY's window starts at the start bit, so a word already in
     // TBUF that has not begun shifting reads BUSY=0 while TCSR.TDV=1.
-    uint32_t const tcsr = r32(u->base + ru::off::TCSR);
-    uint32_t const psr = r32(u->base + ru::off::PSR);
+    uint32_t const tcsr = r32(u->regs + ru::off::TCSR);
+    uint32_t const psr = r32(u->regs + ru::off::PSR);
     if ((tcsr & ru::TCSR_TDV) == 0u and (psr & ru::PSR_BUSY) == 0u)
     {
         return 0;
@@ -191,21 +199,21 @@ int32_t kos_uart_drained(struct kos_uart* u)
 
 int32_t kos_uart_close(struct kos_uart* u)
 {
-    if (u->base == 0u)
+    if (u->regs == 0u)
     {
         return 0;
     }
     // TRUNCATES a frame still shifting (RM 18.3.3.8/18.3.3.9, p.18-63), which is why the
     // class contract puts flush before close.
-    if (kos_periph_reg_write(u->base, ru::off::CCR, 0u) != 0)
+    if (kos_periph_reg_write(u->window, ru::off::CCR, 0u) != 0)
     {
         return -KOS_EPERM;
     }
-    if (r32(u->base + ru::off::CCR) != 0u)
+    if (r32(u->regs + ru::off::CCR) != 0u)
     {
         return -KOS_EPERM;
     }
-    u->base = 0u;
+    u->regs = 0u;
     return 0;
 }
 

@@ -59,9 +59,9 @@ VARIANTS = [
 EXPECTED = {
     "xmc4800-relax.yaml": [
         ("grant", {"path": "/raw/usic0/ch0"}, {"kind": "window", "base": "0x40030000", "size": "0x200",
-                                              "privs": "0+3", "window": "none"}),
+                                              "privs": "0+3", "window": "0"}),
         ("grant", {"path": "/raw/usic0/ch1"}, {"kind": "window", "base": "0x40030200", "size": "0x200",
-                                              "privs": "0+3"}),
+                                              "privs": "0+3", "window": "0"}),
         ("priv", {"#": "0"}, {"offset": "0x10", "width": "4"}),
         ("priv", {"#": "1"}, {"offset": "0x14", "width": "4"}),
         ("priv", {"#": "2"}, {"offset": "0x40", "width": "4"}),

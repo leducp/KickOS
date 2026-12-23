@@ -6,7 +6,9 @@
 // on which read a received frame arrives: never, and the transfer must end -KOS_EIO with the
 // module halted, its FIFOs flushed and the chip select released, and must not spin; or only past
 // KICKOS_POLL_SPIN_MAX reads at a slow divider pair, and the transfer must still complete. Close
-// must re-protect the block after its last register store, and a refused open leaves no base.
+// must re-protect the block after its last register store, and a refused open leaves no regs. The
+// engine reaches its window through the place window_fake.h answers for, and hands that place
+// to every peripheral call.
 //
 // What this cannot witness: the bound's margin over a real frame on silicon (frdmk64f's bench).
 
@@ -16,6 +18,8 @@
 #include <kickos/sys/errno.h>
 
 #include <dspi_class.h>
+
+#include "window_fake.h"
 
 #include <gtest/gtest.h>
 
@@ -47,10 +51,22 @@ namespace
     constexpr uint32_t SLOW_HZ = 1000u;
     constexpr int32_t SLOW_RATE = 915;
 
+    constexpr char BUS[] = "/dev/spi0";
+    constexpr char DEVICE[] = "/raw/dspi0";
+    constexpr uint32_t PLACE = 2u;
+    constexpr uint32_t NO_PLACE = 0xFFFFFFFFu;
+
+    // Where a case moves the window to.
+    alignas(64) uint32_t g_other_window[0x100u / 4u];
+
+    kickos::test::WindowFake& g_held = kickos::test::g_window;
+
     uint32_t g_enables = 0;
+    uint32_t g_enabled_place = NO_PLACE;
     int g_enable_rc = 0;
     uint32_t g_disables = 0;
-    uintptr_t g_disabled_base = 0;
+    uint32_t g_disabled_place = NO_PLACE;
+    uint32_t g_clock_place = NO_PLACE;
     int g_disable_rc = 0;
     uint32_t g_mcr_at_disable = 0;
     uint32_t g_psor_at_disable = 0;
@@ -92,8 +108,6 @@ namespace
     struct kos_spi_bus_config bus_config()
     {
         struct kos_spi_bus_config cfg = {};
-        cfg.base = mmap_k64::DSPI0_BASE;
-        cfg.ep = KOS_CAP_NONE;
         cfg.irq = KOS_CAP_NONE;
         cfg.notify = KOS_CAP_NONE;
         return cfg;
@@ -116,10 +130,15 @@ namespace
         {
             memset(mmap_k64::g_dspi0_window, 0, sizeof(mmap_k64::g_dspi0_window));
             memset(mmap_k64::g_gpio_ports, 0, sizeof(mmap_k64::g_gpio_ports));
+            memset(g_other_window, 0, sizeof(g_other_window));
+            g_held = {PLACE, mmap_k64::DSPI0_BASE, sizeof(mmap_k64::g_dspi0_window),
+                      KOS_WINDOW_DEVICE, DEVICE};
             g_enables = 0;
+            g_enabled_place = NO_PLACE;
             g_enable_rc = 0;
             g_disables = 0;
-            g_disabled_base = 0;
+            g_disabled_place = NO_PLACE;
+            g_clock_place = NO_PLACE;
             g_disable_rc = 0;
             g_mcr_at_disable = 0;
             g_psor_at_disable = 0;
@@ -128,7 +147,7 @@ namespace
             g_clock_hz = 60000000u;
 
             struct kos_spi_bus_config const cfg = bus_config();
-            ASSERT_EQ(kos_spi_bus_open(&bus_, &cfg), 0);
+            ASSERT_EQ(kos_spi_bus_open(&bus_, BUS, &cfg), 0);
             ASSERT_GT(open_device(&dev_, &bus_, 1000000u), 0);
         }
 
@@ -149,23 +168,25 @@ uint32_t kickos::mk64f::driver::dspi_rx_count(uintptr_t)
 
 extern "C"
 {
-    int kos_periph_enable(uintptr_t)
+    int kos_periph_enable(uint32_t window)
     {
         g_enables++;
+        g_enabled_place = window;
         return g_enable_rc;
     }
 
-    int kos_periph_disable(uintptr_t base)
+    int kos_periph_disable(uint32_t window)
     {
         g_disables++;
-        g_disabled_base = base;
-        g_mcr_at_disable = reg(base + MCR);
+        g_disabled_place = window;
+        g_mcr_at_disable = reg(g_held.base + MCR);
         g_psor_at_disable = reg(gpioc() + PSOR);
         return g_disable_rc;
     }
 
-    uint32_t kos_periph_clock_hz(uintptr_t)
+    uint32_t kos_periph_clock_hz(uint32_t window)
     {
+        g_clock_place = window;
         return g_clock_hz;
     }
 
@@ -221,7 +242,7 @@ TEST_F(DspiStall, close_disables_the_block_after_its_last_access)
     reg(gpioc() + PSOR) = 0u;
     EXPECT_EQ(kos_spi_bus_close(&bus_), 0);
     EXPECT_EQ(g_disables, 1u);
-    EXPECT_EQ(g_disabled_base, mmap_k64::DSPI0_BASE);
+    EXPECT_EQ(g_disabled_place, PLACE);
     EXPECT_EQ(g_mcr_at_disable, MCR_HALTED) << "the module was halted before the slot shut";
     EXPECT_EQ(g_psor_at_disable, CS_BIT) << "and the chip select released";
 
@@ -231,21 +252,21 @@ TEST_F(DspiStall, close_disables_the_block_after_its_last_access)
 
 TEST_F(DspiStall, close_answers_a_refused_disable)
 {
-    g_disable_rc = -KOS_EPERM;
-    EXPECT_EQ(kos_spi_bus_close(&bus_), -KOS_EPERM);
-    EXPECT_EQ(bus_.base, 0u) << "the bus is closed all the same";
+    g_disable_rc = -KOS_EBADF;
+    EXPECT_EQ(kos_spi_bus_close(&bus_), -KOS_EBADF);
+    EXPECT_EQ(bus_.regs, 0u) << "the bus is closed all the same";
 }
 
 TEST_F(DspiStall, a_refused_enable_leaves_no_open_bus)
 {
     struct kos_spi_bus refused;
-    refused.base = 0x1234u;
-    g_enable_rc = -KOS_EPERM;
+    refused.regs = 0x1234u;
+    g_enable_rc = -KOS_EBUSY;
     reg(gpioc() + PSOR) = 0u;
     struct kos_spi_bus_config const cfg = bus_config();
 
-    EXPECT_EQ(kos_spi_bus_open(&refused, &cfg), -KOS_EPERM);
-    EXPECT_EQ(refused.base, 0u) << "nothing may transfer through a bus whose enable was refused";
+    EXPECT_EQ(kos_spi_bus_open(&refused, BUS, &cfg), -KOS_EBUSY);
+    EXPECT_EQ(refused.regs, 0u) << "nothing may transfer through a bus whose enable was refused";
     EXPECT_EQ(reg(gpioc() + PSOR), CS_BIT) << "the chip selects idle all the same";
     EXPECT_EQ(kos_spi_bus_close(&refused), 0);
     EXPECT_EQ(g_disables, 0u) << "and closing it disables nothing";
@@ -266,4 +287,101 @@ TEST_F(DspiStall, a_device_opened_at_rate_zero_is_refused_before_the_clock_is_as
     g_clock_hz = 0u;
     struct kos_spi_device other;
     EXPECT_EQ(open_device(&other, &bus_, 0u), -KOS_EINVAL);
+}
+
+TEST_F(DspiStall, open_reaches_its_registers_where_the_window_record_says)
+{
+    g_held.base = reinterpret_cast<uintptr_t>(g_other_window);
+    memset(mmap_k64::g_dspi0_window, 0, sizeof(mmap_k64::g_dspi0_window));
+    struct kos_spi_bus moved;
+    struct kos_spi_bus_config const cfg = bus_config();
+
+    ASSERT_EQ(kos_spi_bus_open(&moved, BUS, &cfg), 0);
+    EXPECT_EQ(moved.regs, reinterpret_cast<uintptr_t>(g_other_window));
+    EXPECT_EQ(moved.window, PLACE);
+    EXPECT_EQ(g_other_window[MCR / 4u], MCR_MSTR);
+    EXPECT_EQ(mmap_k64::g_dspi0_window[MCR / 4u], 0u) << "a store outside the window kos_window_get answered";
+
+    EXPECT_EQ(kos_spi_bus_close(&moved), 0);
+    EXPECT_EQ(g_other_window[MCR / 4u], MCR_HALTED);
+    EXPECT_EQ(mmap_k64::g_dspi0_window[MCR / 4u], 0u);
+}
+
+TEST_F(DspiStall, the_peripheral_calls_take_the_place_and_an_empty_one_is_ebadf)
+{
+    constexpr uint32_t OTHER_PLACE = 5u;
+    struct kos_spi_bus_config const cfg = bus_config();
+    struct kos_spi_bus placed;
+    placed.regs = 0x1234u;
+    g_enables = 0u;
+    reg(gpioc() + PSOR) = 0u;
+
+    EXPECT_EQ(kos_spi_bus_open_window(&placed, OTHER_PLACE, DEVICE, &cfg), -KOS_EBADF);
+    EXPECT_EQ(placed.regs, 0u);
+    g_held.size = 0x38u;
+    EXPECT_EQ(kos_spi_bus_open_window(&placed, PLACE, DEVICE, &cfg), -KOS_EBADF)
+        << "a window one register short of the block";
+    EXPECT_EQ(g_enables, 0u) << "neither reached the block";
+    EXPECT_EQ(reg(gpioc() + PSOR), 0u) << "or a chip select";
+
+    g_held.size = 0x3Cu;
+    g_held.place = OTHER_PLACE;
+    ASSERT_EQ(kos_spi_bus_open_window(&placed, OTHER_PLACE, DEVICE, &cfg), 0);
+    EXPECT_EQ(placed.window, OTHER_PLACE);
+    EXPECT_EQ(g_enabled_place, OTHER_PLACE);
+    struct kos_spi_device d;
+    EXPECT_GT(open_device(&d, &placed, 1000000u), 0);
+    EXPECT_EQ(g_clock_place, OTHER_PLACE);
+    EXPECT_EQ(kos_spi_bus_close(&placed), 0);
+    EXPECT_EQ(g_disabled_place, OTHER_PLACE);
+}
+
+TEST_F(DspiStall, the_name_and_the_window_reach_the_same_row)
+{
+    struct kos_spi_bus_config const cfg = bus_config();
+    uint32_t const by_name = dev_.prog[1];
+
+    struct kos_spi_bus placed;
+    ASSERT_EQ(kos_spi_bus_open_window(&placed, PLACE, DEVICE, &cfg), 0);
+    struct kos_spi_device d;
+    ASSERT_GT(open_device(&d, &placed, 1000000u), 0);
+    EXPECT_EQ(d.prog[1], by_name) << "the chip select of the row";
+    EXPECT_EQ(placed.regs, bus_.regs);
+
+    reg(gpioc() + PSOR) = 0u;
+    ASSERT_EQ(kos_spi_bus_open_window(&placed, PLACE, nullptr, &cfg), 0) << "a device no board entry wires";
+    EXPECT_EQ(reg(gpioc() + PSOR), 0u) << "which has no chip select to idle";
+    EXPECT_EQ(open_device(&d, &placed, 1000000u), -KOS_ENOTSUP) << "and none to open a device on";
+    ASSERT_EQ(kos_spi_bus_open_window(&placed, PLACE, "/raw/dspi1", &cfg), 0);
+    EXPECT_EQ(open_device(&d, &placed, 1000000u), -KOS_ENOTSUP);
+}
+
+TEST_F(DspiStall, a_device_of_another_class_is_refused)
+{
+    struct kos_spi_bus_config const cfg = bus_config();
+    struct kos_spi_bus other;
+    other.regs = 0x1234u;
+    g_enables = 0u;
+    EXPECT_EQ(kos_spi_bus_open(&other, "/dev/uart9", &cfg), -KOS_ENOENT) << "a row over a held device";
+    EXPECT_EQ(other.regs, 0u);
+    EXPECT_EQ(g_enables, 0u) << "the block was enabled";
+}
+
+TEST_F(DspiStall, an_open_by_name_answers_for_the_name_and_for_the_grant)
+{
+    struct kos_spi_bus_config const cfg = bus_config();
+    struct kos_spi_bus other;
+    other.regs = 0x1234u;
+    g_enables = 0u;
+
+    EXPECT_EQ(kos_spi_bus_open(&other, "/dev/spi9", &cfg), -KOS_ENOENT);
+    EXPECT_EQ(other.regs, 0u);
+    g_held.granted = nullptr;
+    other.regs = 0x1234u;
+    EXPECT_EQ(kos_spi_bus_open(&other, BUS, &cfg), -KOS_EACCES) << "the device's grant is not held";
+    EXPECT_EQ(other.regs, 0u);
+    EXPECT_EQ(kos_spi_bus_open(&other, nullptr, &cfg), -KOS_EINVAL);
+    EXPECT_EQ(kos_spi_bus_open(&other, BUS, nullptr), -KOS_EINVAL);
+    EXPECT_EQ(kos_spi_bus_open(nullptr, BUS, &cfg), -KOS_EINVAL);
+    EXPECT_EQ(g_enables, 0u);
 }

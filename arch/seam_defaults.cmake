@@ -117,14 +117,15 @@ kickos_seam_default(arch_periph_enable [[
 int arch_periph_enable(uintptr_t base)
 {
     (void)base;
-    return -KOS_ENOSYS;
+    return -KOS_ENOTSUP;
 }]])
 
+# 0: nothing was ungated, so nothing is left to undo.
 kickos_seam_default(arch_periph_disable [[
 int arch_periph_disable(uintptr_t base)
 {
     (void)base;
-    return -KOS_ENOSYS;
+    return 0;
 }]])
 
 kickos_seam_default(arch_reboot [[

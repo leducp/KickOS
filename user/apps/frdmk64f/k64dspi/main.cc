@@ -19,7 +19,6 @@
 
 #include <kickos/driver/spi.h>
 #if KICKOS_SPI_LOCAL
-#include <kickos/chip_mmap.h>
 #include <kickos/driver/k64dspi.h>
 #endif
 
@@ -41,7 +40,7 @@ namespace
     int32_t open_device(struct kos_spi_bus_config const* bcfg, struct kos_spi_bus* bus,
                         struct kos_spi_device* dev, uint32_t hz, uint8_t cs_policy)
     {
-        int32_t const brc = kos_spi_bus_open(bus, bcfg);
+        int32_t const brc = kos_spi_bus_open(bus, "/dev/spi0", bcfg);
         if (brc < 0)
         {
             return brc;
@@ -312,14 +311,7 @@ int main(int, char**)
     bcfg.notify_bit = 0;
     bcfg.irq_index = 0u;
 #if KICKOS_SPI_LOCAL
-    kos_window_t const window = kos_grant_mmio("/raw/dspi0");
-    uintptr_t const win = reinterpret_cast<uintptr_t>(kos_window_addr(window));
-    if (win == 0u or kos_window_size(window) < kickos::mk64f::mmap::DSPI0_SIZE)
-    {
-        kos::print("[k64dspi] ERROR: no /raw/dspi0 window\n");
-        exit(1);
-    }
-    int32_t const muxed = k64dspi_bus_mux(win);
+    int32_t const muxed = k64dspi_bus_mux("/raw/dspi0");
     if (muxed != 0)
     {
         char e[64];
@@ -327,17 +319,6 @@ int main(int, char**)
         kos::print(e);
         exit(1);
     }
-    bcfg.base = win;
-    bcfg.ep = KOS_CAP_NONE;
-#else
-    kos_cap_t const ep = kos_grant_endpoint("/dev/spi0");
-    if (ep == KOS_CAP_NONE)
-    {
-        kos::print("[k64dspi] ERROR: no /dev/spi0 endpoint\n");
-        exit(1);
-    }
-    bcfg.base = 0u;
-    bcfg.ep = ep;
 #endif
     exit(run_client(&bcfg));
 }

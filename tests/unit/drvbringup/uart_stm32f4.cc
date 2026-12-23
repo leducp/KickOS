@@ -13,6 +13,8 @@
 
 #include <regs/usart.h>
 
+#include "window_fake.h"
+
 #include <gtest/gtest.h>
 
 #include <stdint.h>
@@ -24,6 +26,8 @@ namespace
     namespace ru = kickos::stm32f411::reg::usart;
 
     constexpr uintptr_t BASE = 0x40004400u;
+    // The place of the spawn list that holds the window.
+    constexpr uint32_t PLACE = 2u;
     constexpr uint32_t PCLK1_HZ = 16000000u;
     constexpr uintptr_t POISON = 0xDEAD0000u;
 
@@ -120,8 +124,9 @@ void mmio_write(uintptr_t addr, uint32_t width, uint32_t value)
 
 extern "C"
 {
-    uint32_t kos_periph_clock_hz(uintptr_t)
+    uint32_t kos_periph_clock_hz(uint32_t place)
     {
+        EXPECT_EQ(place, PLACE) << "the rate is asked of the place, never of an address";
         return g_part.clock_hz;
     }
 }
@@ -133,16 +138,16 @@ namespace
       protected:
         void SetUp() override
         {
+            kickos::test::g_window = {PLACE, BASE, 0x100u, KOS_WINDOW_DEVICE, nullptr};
             g_part = Part{};
             g_part.brr = PCLK1_HZ / 115200u;
         }
 
         int32_t open(uint32_t baud)
         {
-            cfg_.base = BASE;
             cfg_.stats = &stats_;
             cfg_.baud = baud;
-            return kos_uart_open(&uart_, &cfg_);
+            return kos_uart_open_window(&uart_, PLACE, nullptr, &cfg_);
         }
 
         // 8 data bits and even parity, with a byte in DR the receiver tagged.
@@ -163,8 +168,7 @@ namespace
 
         struct kos_uart_stats stats_ = {};
         struct kos_uart uart_ = {};
-        struct kos_uart_config cfg_ = {.base = 0u,
-                                       .stats = nullptr,
+        struct kos_uart_config cfg_ = {.stats = nullptr,
                                        .baud = 0u,
                                        .data_bits = 8u,
                                        .parity = KOS_UART_PARITY_NONE,
@@ -175,53 +179,53 @@ namespace
         unsigned char dst_[4] = {};
     };
 
-    TEST_F(UartStm32f4, an_open_the_cfg_check_refuses_leaves_base_0)
+    TEST_F(UartStm32f4, an_open_the_cfg_check_refuses_leaves_regs_0)
     {
-        uart_.base = POISON;
+        uart_.regs = POISON;
         cfg_.rsv = 1u;
         EXPECT_EQ(open(115200u), -KOS_EINVAL);
-        EXPECT_EQ(uart_.base, 0u);
+        EXPECT_EQ(uart_.regs, 0u);
         EXPECT_EQ(g_part.writes, 0u);
     }
 
-    TEST_F(UartStm32f4, an_open_over_a_busy_transmitter_leaves_base_0)
+    TEST_F(UartStm32f4, an_open_over_a_busy_transmitter_leaves_regs_0)
     {
         g_part.sr &= ~ru::SR_TC;
         EXPECT_EQ(open(115200u), -KOS_EBUSY);
-        EXPECT_EQ(uart_.base, 0u);
+        EXPECT_EQ(uart_.regs, 0u);
         EXPECT_EQ(g_part.writes, 0u);
     }
 
-    TEST_F(UartStm32f4, an_open_with_no_clock_to_divide_leaves_base_0)
+    TEST_F(UartStm32f4, an_open_with_no_clock_to_divide_leaves_regs_0)
     {
         g_part.clock_hz = 0u;
-        EXPECT_EQ(open(115200u), -KOS_ENOSYS);
-        EXPECT_EQ(uart_.base, 0u);
+        EXPECT_EQ(open(115200u), -KOS_ENOTSUP);
+        EXPECT_EQ(uart_.regs, 0u);
     }
 
-    TEST_F(UartStm32f4, an_open_at_a_rate_past_the_divider_leaves_base_0)
+    TEST_F(UartStm32f4, an_open_at_a_rate_past_the_divider_leaves_regs_0)
     {
         EXPECT_EQ(open(100u), -KOS_ENOTSUP) << "BRR is 16 bits";
-        EXPECT_EQ(uart_.base, 0u);
+        EXPECT_EQ(uart_.regs, 0u);
     }
 
-    TEST_F(UartStm32f4, an_open_that_finds_no_divisor_closes_the_channel_and_leaves_base_0)
+    TEST_F(UartStm32f4, an_open_that_finds_no_divisor_closes_the_channel_and_leaves_regs_0)
     {
         g_part.brr = 0u;
         EXPECT_EQ(open(0u), -KOS_ENOTSUP);
-        EXPECT_EQ(uart_.base, 0u);
+        EXPECT_EQ(uart_.regs, 0u);
         EXPECT_EQ(g_part.cr1, 0u) << "a refused open left the channel enabled";
     }
 
-    TEST_F(UartStm32f4, a_close_zeroes_the_base_and_a_second_one_touches_nothing)
+    TEST_F(UartStm32f4, a_close_zeroes_regs_and_a_second_one_touches_nothing)
     {
         ASSERT_GT(open(115200u), 0);
         EXPECT_EQ(kos_uart_close(&uart_), 0);
         EXPECT_EQ(g_part.cr1, 0u);
-        EXPECT_EQ(uart_.base, 0u);
+        EXPECT_EQ(uart_.regs, 0u);
         uint32_t const writes = g_part.writes;
         EXPECT_EQ(kos_uart_close(&uart_), 0);
-        EXPECT_EQ(g_part.writes, writes) << "a store through base 0";
+        EXPECT_EQ(g_part.writes, writes) << "a store through regs 0";
     }
 
     TEST_F(UartStm32f4, a_write_counts_and_drops_the_byte_whose_parity_error_its_status_read_meets)
@@ -291,5 +295,14 @@ namespace
         EXPECT_EQ(count(stats_.rx_framing), 1u);
         EXPECT_EQ(count(stats_.rx_parity), 1u);
         EXPECT_EQ(count(stats_.rx_bytes), 1u);
+    }
+
+    TEST_F(UartStm32f4, a_place_with_no_device_window_is_refused_before_any_register)
+    {
+        uint32_t const writes = g_part.writes;
+        cfg_.stats = &stats_;
+        EXPECT_EQ(kos_uart_open_window(&uart_, PLACE + 1u, nullptr, &cfg_), -KOS_EBADF);
+        EXPECT_EQ(uart_.regs, 0u);
+        EXPECT_EQ(g_part.writes, writes);
     }
 }

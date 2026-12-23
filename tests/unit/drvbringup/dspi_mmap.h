@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// The K64F bases spi_dspi.cc and the device table name, forced ahead of every include of
-// drv_dspi_stall's sources: a host build generates no MK64F chip header, and both bases are host
-// buffers here.
+// The K64F GPIO base spi_dspi.cc names and the buffer dspi_stall.cc hands it for DSPI0's window,
+// forced ahead of every include of drv_dspi_stall's sources: a host build generates no MK64F chip
+// header, and both bases are host buffers here.
 
 #ifndef KICKOS_TESTS_UNIT_DRVBRINGUP_DSPI_MMAP_H
 #define KICKOS_TESTS_UNIT_DRVBRINGUP_DSPI_MMAP_H

@@ -9,7 +9,6 @@
 #define KICKOS_TESTS_UNIT_DRVBRINGUP_RIIC_BOARD_DEVICES_H
 
 #include <stdint.h>
-#include <string.h>
 
 namespace kickos::rx::board
 {
@@ -32,7 +31,6 @@ namespace kickos::rx::board
     {
         char const* name;
         char const* device;
-        uintptr_t base;
         device_pin const* pins;
         uint32_t pin_count;
         gpio_pin const* chip_selects;
@@ -47,34 +45,13 @@ namespace kickos::rx::board
     };
 
     inline constexpr device device_rows[] = {
-        {"/dev/i2c0", "/raw/riic1", 0x00088320u, i2c0_pins, 2u, nullptr, 0u},
-        {"/dev/spi0", "/raw/riic2", 0x00088320u, i2c0_pins, 2u, nullptr, 0u},
-        {"/dev/i2c1", "/raw/sci2", 0x00088320u, i2c0_pins, 2u, nullptr, 0u},
-        {"/dev/i2c2", "/raw/riic0", 0x00088320u, i2c0_pins, 2u, nullptr, 0u},
+        {"/dev/i2c0", "/raw/riic1", i2c0_pins, 2u, nullptr, 0u},
+        {"/dev/spi0", "/raw/riic2", i2c0_pins, 2u, nullptr, 0u},
+        {"/dev/i2c1", "/raw/sci2", i2c0_pins, 2u, nullptr, 0u},
+        {"/dev/i2c2", "/raw/riic0", i2c0_pins, 2u, nullptr, 0u},
     };
     inline constexpr device const* devices = device_rows;
     inline constexpr uint32_t device_count = 4u;
-
-    inline device const* device_named(char const* path)
-    {
-        if (strcmp(path, "/dev/i2c0") == 0)
-        {
-            return &devices[0];
-        }
-        if (strcmp(path, "/dev/spi0") == 0)
-        {
-            return &devices[1];
-        }
-        if (strcmp(path, "/dev/i2c1") == 0)
-        {
-            return &devices[2];
-        }
-        if (strcmp(path, "/dev/i2c2") == 0)
-        {
-            return &devices[3];
-        }
-        return nullptr;
-    }
 }
 
 #endif

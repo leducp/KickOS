@@ -13,7 +13,9 @@
 #
 # LEVEL: CPU interrupt 13 is level-triggered (TRM Table 8.3-2) and the UART latch stays set until
 # the driver clears it. The UART is the window the composition grants.
-kickos_add_driver(lx6uart SOURCES lx6uart.cc uart_lx6.cc ../../espuart/uart_esp.cc REGDIR arch/xtensa/chip/esp32
+kickos_add_driver(lx6uart SOURCES lx6uart.cc uart_lx6.cc ../../espuart/uart_esp.cc
+                          "${PROJECT_SOURCE_DIR}/system/driver/front/uart_front.cc"
+                  REGDIR arch/xtensa/chip/esp32
                   WINDOWS regs LINES irq:level
                   BLOCK ${KICKOS_UART_BLOCK_SIZE} INIT block_init BARRIER 1 READY uart::KOS_UART_READY_OFFSET
                   POSTURE handover CONSOLE START lx6uart_console_start

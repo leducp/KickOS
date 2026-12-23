@@ -36,10 +36,10 @@ for _w in 'FDR: rc=0 wrote=0x155 read=0x155 exact' 'BRG: rc=0 wrote=0x1550000 re
           'CCR: rc=0 wrote=0xc001 read=0xc001 exact'; do
     jafter seam-a "$AT" "[pvprobe] seam $_w" "pattern A's seam write $_w"
 done
-jafter mask "$AT" '[pvprobe] mask refusal: CCR|TBIEN rc=-22 (want -22), pre=0xc001 post=0xc001 unchanged' \
+jafter mask "$AT" '[pvprobe] mask refusal: CCR|TBIEN rc=-1 (want -1), pre=0xc001 post=0xc001 unchanged' \
     "the mask refusal leaving CCR unchanged"
 jafter refusals "$AT" \
-    '[pvprobe] refusals: off-allowlist rc=-22 (want -22), unheld-window rc=-1 (want -1)' \
+    '[pvprobe] refusals: off-allowlist rc=-1 (want -1), unheld-window rc=-9 (want -9)' \
     "the off-allowlist and unheld-window refusals"
 jafter announce "$AT" '[pvprobe] poking UNGRANTED SCU @ 0x50004648 (expect MPU FAULT)' "announce of the read"
 require_killed_at pvprobe 0x50004648

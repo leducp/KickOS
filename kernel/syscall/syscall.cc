@@ -672,8 +672,9 @@ namespace
 
 #if UINTPTR_MAX > UINT32_MAX
     // The argument words each call's stub passes from a 32-bit type: bit n for argument n,
-    // zero-extended, bit n + 8 for an int argument, sign-extended. KOS_SYS_EXIT and
-    // KOS_SYS_CPU_CLOCK_SET are absent: neither has a refusal to answer with.
+    // zero-extended, bit n + 8 for an int argument, sign-extended. KOS_SYS_EXIT,
+    // KOS_SYS_CPU_CLOCK_SET and KOS_SYS_PERIPH_CLOCK_HZ are absent: none has a refusal to
+    // answer with.
     constexpr uint16_t W0 = 1u << 0;
     constexpr uint16_t W1 = 1u << 1;
     constexpr uint16_t W2 = 1u << 2;
@@ -700,8 +701,9 @@ namespace
         {KOS_SYS_PINMUX_SET, W0 | W1 | W2},
         {KOS_SYS_SHUTDOWN, I0 | W1},
         {KOS_SYS_TERMINAL_OUTCOME, W0},
+        {KOS_SYS_PERIPH_ENABLE, W0},
         {KOS_SYS_CAP_NARROW, W0 | W1},
-        {KOS_SYS_PERIPH_REG_WRITE, W2},
+        {KOS_SYS_PERIPH_REG_WRITE, W0 | W1 | W2},
         {KOS_SYS_NOTIFY, W0},
         {KOS_SYS_IRQ_DISCARD, W0},
         {KOS_SYS_CALL, W0 | W3 | W4},
@@ -716,7 +718,9 @@ namespace
         {KOS_SYS_TASK_CORES, W0},
         {KOS_SYS_REPLY_RECV, W0},
         {KOS_SYS_NOTIFY_BADGE, W0 | W1},
+        {KOS_SYS_PORT_REG_WRITE, W0 | W1 | W2},
         {KOS_SYS_TASK_STATE, W0},
+        {KOS_SYS_PERIPH_DISABLE, W0},
         {KOS_SYS_WORD_WAIT, W1 | W2 | W3},
         {KOS_SYS_WORD_WAKE, W1 | W2},
         {KOS_SYS_ENDPOINT_BADGE, W0 | W1},
@@ -1209,9 +1213,15 @@ uint64_t syscall_body(uintptr_t nr,
         }
         case KOS_SYS_PERIPH_CLOCK_HZ:
         {
-            // Reports the branch clock feeding the register block at a0. Ungated, and OUT
-            // of the -KOS_E* scheme: a u32 Hz whose 0 sentinel already means unknown.
-            return static_cast<uint64_t>(arch_periph_clock_hz(a0));
+            // OUT of the -KOS_E* scheme: a u32 Hz whose 0 sentinel already means unknown, a
+            // place with no device window included.
+            IrqLock lock;
+            arch_mpu_region const* const r = caller_device_window(a0);
+            if (r == nullptr)
+            {
+                return 0;
+            }
+            return static_cast<uint64_t>(arch_periph_clock_hz(r->base));
         }
         case KOS_SYS_PINMUX_SET:
         {
@@ -1344,48 +1354,45 @@ uint64_t syscall_body(uintptr_t nr,
         }
         case KOS_SYS_PERIPH_ENABLE:
         {
-            // Possession, not an authority bit: holding the window is the right to
-            // enable the device.
             IrqLock lock;
-            if (not caller_holds_mmio_block(a0))
+            arch_mpu_region const* const r = caller_device_window(a0);
+            if (r == nullptr)
             {
-                return static_cast<uint64_t>(-KOS_EPERM);
+                return static_cast<uint64_t>(-KOS_EBADF);
             }
-            return static_cast<uint64_t>(arch_periph_enable(a0));
+            return static_cast<uint64_t>(arch_periph_enable(r->base));
         }
         case KOS_SYS_PERIPH_DISABLE:
         {
             IrqLock lock;
-            if (not caller_holds_mmio_block(a0))
+            arch_mpu_region const* const r = caller_device_window(a0);
+            if (r == nullptr)
             {
-                return static_cast<uint64_t>(-KOS_EPERM);
+                return static_cast<uint64_t>(-KOS_EBADF);
             }
-            return static_cast<uint64_t>(arch_periph_disable(a0));
+            return static_cast<uint64_t>(arch_periph_disable(r->base));
         }
         case KOS_SYS_PERIPH_REG_WRITE:
         {
-            // Checked before possession: the store is one 32-bit word, so an unaligned or
-            // wrapping target is -KOS_EINVAL whatever the caller holds.
+            // A misaligned offset is -KOS_EINVAL whatever the place holds.
             if ((a1 & (sizeof(uint32_t) - 1u)) != 0)
             {
                 return static_cast<uint64_t>(-KOS_EINVAL);
             }
-            uintptr_t const top = ~static_cast<uintptr_t>(0);
-            if (a1 > top - a0 or (a0 + a1) > top - (sizeof(uint32_t) - 1u))
+            IrqLock lock;
+            arch_mpu_region const* const r = caller_device_window(a0);
+            if (r == nullptr)
+            {
+                return static_cast<uint64_t>(-KOS_EBADF);
+            }
+            // Compared against the size, never as offset + 4: the window size is the only
+            // operand that cannot wrap here.
+            if (a1 > r->size or r->size - a1 < sizeof(uint32_t))
             {
                 return static_cast<uint64_t>(-KOS_EINVAL);
             }
-            // Possession of the block at a0 AND of the word at a0+a1 inside it. The
-            // allowlist bounds which registers of a held block are writable, not the
-            // ADDRESS, so without the containment a 32-byte window would reach any register
-            // the table names anywhere in the block.
-            IrqLock lock;
-            if (not caller_holds_mmio_reg(a0, a1))
-            {
-                return static_cast<uint64_t>(-KOS_EPERM);
-            }
             return static_cast<uint64_t>(
-                arch_periph_reg_write(a0, a1, static_cast<uint32_t>(a2)));
+                arch_periph_reg_write(r->base, a1, static_cast<uint32_t>(a2)));
         }
         case KOS_SYS_CAP_NARROW:
         {

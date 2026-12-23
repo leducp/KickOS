@@ -954,21 +954,25 @@ the bus must stop classifying the access as supervisor-only. Both live in chip-g
 registers that no per-thread MPU grant can ever cover, so they are a seam of their own
 -- `int arch_periph_enable(uintptr_t base)` (`arch/include/kickos/arch/arch.h:105`),
 reached from userspace as syscall `KOS_SYS_PERIPH_ENABLE` (39) via
-`kos_periph_enable`. It ungates the clock and drops the bus-side supervisor-protect for
-the register block at `base`, and it is **idempotent**, so a driver calls it as its
-first act without knowing whether the board already did.
+`kos_periph_enable(window)`. The caller names the block by `window`, the place of a device
+window in the list its thread was spawned with (the index `kos_window_get` takes), and the
+kernel hands the seam the physical base recorded with that window, never a value the caller
+passed. It ungates the clock and drops the bus-side supervisor-protect for the register block
+at `base`, and it is **idempotent**, so a driver calls it as its first act without knowing
+whether the board already did.
 
 **The disable half closes the bus gate again.** `int arch_periph_disable(uintptr_t base)`,
-reached as `KOS_SYS_PERIPH_DISABLE` (79) via `kos_periph_disable` under the same possession
-gate, restores the supervisor-protect the enable dropped for the same exact base. It re-gates
+reached as `KOS_SYS_PERIPH_DISABLE` (79) via `kos_periph_disable(window)` under the same
+possession gate, restores the supervisor-protect the enable dropped for the same exact base. It re-gates
 and nothing more: it quiesces nothing, the module is left as it stands, mid-transfer included,
 and the next open's idle writes recover it. The clock stays on, since the kernel console takes
 its UART back after its driver's death. A backend needs one only where the enable opened a gate
 that is per privilege rather than per thread: `mk64f`'s `AIPS0` and `AIPS1` slots and
 `imxrt1062`'s AIPSTZ slots, which open to every unprivileged thread. Those two chips define it
-over the enable's own table, `imxrt1062` refusing the console's base. Every other chip keeps the
-`-KOS_ENOSYS` fallback, its core MPU gating each unprivileged access per thread already. It is
-idempotent and an untabled base touches nothing.
+over the enable's own table, `imxrt1062` refusing the console's base, and `rx72m` stops its RIIC
+channels again. Every other chip keeps the fallback, which answers 0 with nothing to undo, its
+core MPU gating each unprivileged access per thread already. It is idempotent and an untabled
+base touches nothing.
 
 On `imxrt1062` the bridge bit is not the gate. The M7's PMSAv7 MPU runs with `PRIVDEFENA` set
 (`arch/arm/common/arch_arm_mpu_pmsav7.cc`), and under it an unprivileged access that matches no
@@ -990,21 +994,24 @@ chip's, and the SPI and UART classes promise it nowhere else.
 `base` is the register-**BLOCK** base and must match a per-chip table **EXACTLY**; a
 backend never range-matches. Both the register and the bit are derived from `base`, so
 the ABI carries no register address and no bit number, and a caller cannot name a
-shared block's register or bit. The seam returns 0, `-KOS_EINVAL` (no entry for that
-base), `-KOS_EIO` (a block that never leaves reset) or `-KOS_ENOSYS`. The **declining fallback returns `-KOS_ENOSYS`**
+shared block's register or bit. The seam returns 0 (also for a block with nothing to gate),
+`-KOS_EBUSY` (a block the kernel holds), `-KOS_EIO` (a block that never leaves reset),
+or `-KOS_ENOTSUP` (a block the backend cannot gate). The **declining fallback returns `-KOS_ENOTSUP`**
 (`arch/seam_defaults.cmake`) rather than 0, so a driver whose block really is
 gated fails LOUD on a chip with no backend instead of reading registers that BusFault.
 
-**The gate is possession, not authority.** The syscall refuses `-KOS_EPERM` unless the
-caller holds a live region whose `attr` carries `ARCH_MPU_DEV` and whose `base` equals
-the requested base exactly -- containment does not count, so a window covering the
-block is not a licence to enable a different one
-(`kernel/syscall/syscall_mem.cc` (`caller_holds_mmio_block`), dispatch at
+**The gate is possession, not authority.** The syscall refuses `-KOS_EBADF` unless the
+place the caller names holds a region of its spawn list whose `attr` carries `ARCH_MPU_DEV`:
+a memory window at that place, an empty place and a place past the list all name nothing
+(`kernel/syscall/syscall_mem.cc` (`caller_device_window`), dispatch at
 `kernel/syscall/syscall.cc` (the `KOS_SYS_PERIPH_ENABLE` and `KOS_SYS_PERIPH_DISABLE` arms)).
-No capability bit grants this; **holding the window IS the credential**, which is why an
-unprivileged driver can enable its own block while root cannot enable one it does not
-hold. There is no privileged exception: enable and disable both run the possession check, which
-also refuses a call with no current thread.
+No call takes an address, so a block the caller does not hold cannot be named, and a window
+covering a block is not a way to name a different one. No capability bit grants this;
+**holding the window IS the credential**, which is why an unprivileged driver can enable its
+own block while root cannot enable one it does not hold. There is no privileged exception:
+enable and disable both run the place check, which also refuses a call with no current thread.
+`kos_periph_clock_hz(window)` runs the same check and answers 0 for a place that holds no
+device window.
 
 **The containment rule decides whether a base gets an entry at all.** A base is tabled
 only where the bus gate's granularity is *contained by* the block the window covers.
@@ -1017,10 +1024,12 @@ which `arch_reserved_blocks` protects by address. So the PIT gets no entry and
 `pit_clock_init` gates it at boot instead (`arch/arm/chip/mk64f/chip_mk64f.cc`).
 
 Backends exist for **nine** chips. `nrf51`, `sam3x8e`, `rp2040`, `mps2`, `an505`, `q35` and the
-three `virt_*` machines keep the fallback. Every backend but `mk64f` refuses the console UART's
-base with `-KOS_EINVAL`: `arch_init` brought it up, and a holder must not gate a block the kernel
-is using. `mk64f` tables its console UART too, because the userspace console driver must open
-that UART's bridge slot before it can reach it. `esp32c6`'s bus-side APM rows are derived by
+three `virt_*` machines keep the fallback. Every backend but `mk64f` and the RP2 pair refuses the
+console UART's base with `-KOS_EBUSY`: `arch_init` brought it up, and a holder must not gate a
+block the kernel is using. `mk64f` tables its console UART too, because the userspace console
+driver must open that UART's bridge slot before it can reach it, and the RP2 pair answers 0 for
+it, its reset already released for the console driver that takes it over. A block with nothing to
+gate answers 0: the GPIO of `mk64f` and `esp32c6`, the ports of `xmc4800` and `rx72m`. `esp32c6`'s bus-side APM rows are derived by
 `arch_init` from the image's composition, not opened per block, and a device window they do not
 open, or over a bus master, is refused at admission.
 
@@ -1050,7 +1059,7 @@ ungated before the protect is dropped. Every other row but `imxrt1062`'s is cloc
 privilege-classification register exists for those buses in this tree. `imxrt1062`'s USB1 row
 is protect-only, since `usb_clock_init` has already done USB1's clock half. That is a legitimate
 backend shape -- the seam does not promise both halves, only that whatever the chip has for that
-block is done. `rx72m` answers `-KOS_EPERM` when the module-stop bit reads back set, its `PRCR`
+block is done. `rx72m` answers `-KOS_EIO` when the module-stop bit reads back set, its `PRCR`
 bracket not having taken. `imx8mp` also writes the UART's own baud registers, and on a clock root
 that reads back off (QEMU's) it leaves the baud as it was.
 
@@ -1062,9 +1071,9 @@ the ESP32-C6, the chip routes the UART's source through the interrupt matrix whe
 first unmasked.
 
 A porter's in-env check is `periph_enable_unheld` (`selftest`, unguarded so it runs on
-every board): it spawns an unprivileged worker holding no DEV window and requires
-`-KOS_EPERM`, then self-grants a non-DEV region at the exact base and requires
-`-KOS_EPERM` again, pinning the `ARCH_MPU_DEV` filter. The **positive** arm has no
+every board): it spawns an unprivileged worker holding a memory window at place 0 and nothing at
+place 1, and requires `-KOS_EBADF` for both places, the first pinning the `ARCH_MPU_DEV`
+filter. The **positive** arm has no
 in-env carrier at all: the host sim defines no `arch_periph_enable` (it keeps the declining
 fallback), and the windows its `arch_mpu_region_encodable` admits
 (`arch/sim/sim.cc`) are the fake register block's, which the write seam below needs and which
@@ -1805,7 +1814,7 @@ mostly writable, but a few registers discard an unprivileged store **silently** 
 fault, read-back unchanged. `int arch_periph_reg_write(uintptr_t base, uintptr_t offset,
 uint32_t value)` (`arch/include/kickos/arch/arch.h`) performs that one store privileged,
 reached from userspace as syscall `KOS_SYS_PERIPH_REG_WRITE` (42) via
-`kos_periph_reg_write`.
+`kos_periph_reg_write(window, offset, value)`.
 
 **The `U` / `PV` notation this page uses is the XMC reference manual's, and it is ADDITIVE.**
 XMC4700/XMC4800 RM V1.3 front matter, Table 2: `U` = unprivileged mode permitted, `PV` =
@@ -1827,7 +1836,8 @@ never granted -- so the caller names only the BLOCK and the register plus bit ar
 it: naming them would be naming something the caller has no claim to. For
 `arch_periph_reg_write` (class 2) the register is INSIDE the caller's own window and it already
 reads that address freely, so withholding the name buys nothing while making the seam a
-per-register function on every chip; the caller therefore names `(base, offset)`. What replaces
+per-register function on every chip; the caller therefore names `(window, offset)`, its
+window by place and the register by its offset inside it. What replaces
 the derivation as the bound is the **per-chip allowlist of exact register addresses**, so the
 reachable command space is not "the block I hold" but "the specific registers this chip's porter
 enumerated inside the block I hold" -- strictly narrower than what a class-1 entry already
@@ -1861,11 +1871,12 @@ unprivileged store is silently DISCARDED -- `pvprobe` only), that a tabled block
 CLOCKED, and any chip's actual mask column.
 
 **The gate is a STRICTER possession predicate** than `arch_periph_enable`'s.
-`caller_holds_mmio_reg(base, offset)` (`kernel/syscall/syscall_mem.cc`) first matches a
-live region carrying `ARCH_MPU_DEV` whose base equals `base` EXACTLY, the lookup
-`caller_holds_mmio_block` makes, then requires that region to **CONTAIN** `[base + offset, +4)`
-(the offset and four bytes within its size). No authority bit and no
-privileged exception. The containment half is not a refinement, it is what
+The `KOS_SYS_PERIPH_REG_WRITE` arm (`kernel/syscall/syscall.cc`) first finds the device
+region at `place` of the caller's spawn list, the lookup `caller_device_window`
+(`kernel/syscall/syscall_mem.cc`) makes (`-KOS_EBADF` for none), then requires that region
+to **CONTAIN** the whole word at
+`offset` (`-KOS_EINVAL` otherwise), compared against the window size so nothing wraps. No
+authority bit and no privileged exception. The containment half is not a refinement, it is what
 makes the possession check bound anything: matching the base alone lets a 32-byte window
 at a block's start reach every register the chip table names anywhere in that block
 (MEASURED before the fix -- a holder of 32 bytes at `0x40000000` passed the gate at
@@ -1874,18 +1885,17 @@ XMC4800 that was a live confused deputy: a 32-byte window at `0x40030200` covers
 `FDR`/`BRG` but not `CCR` at `+0x040`, so a holder that could neither read nor write
 `CCR` could have the kernel write it privileged.
 
-**Malformed requests are refused ahead of possession.** The offset must be 4-ALIGNED and
-`base + offset` must not wrap; both answer `-KOS_EINVAL` whatever the caller holds,
-because they are malformed rather than unauthorised. `arch_periph_enable`'s helper and
-semantics are untouched by this -- it takes a block base and has no offset to bound.
+**A malformed request is refused ahead of possession.** The offset must be 4-ALIGNED, and a
+misaligned one answers `-KOS_EINVAL` whatever the place holds, because it is malformed rather
+than unauthorised. `arch_periph_enable` has no offset to bound.
 
 What is deliberately NOT true is that a holder gains the block: the chip carries an
-**ALLOWLIST of exact `(base, offset)` pairs** and refuses `-KOS_EINVAL` for anything
+**ALLOWLIST of exact `(base, offset)` pairs** and refuses `-KOS_EPERM` for anything
 else. A per-block entry would hand back exactly what the bus classification withholds,
 so the granularity is the register, never a range.
 
 **"One register" is not "only the authority the driver needs", so each entry ALSO carries a
-per-entry VALUE MASK.** `(value & ~mask) != 0` answers `-KOS_EINVAL` **before the store**
+per-entry VALUE MASK.** `(value & ~mask) != 0` answers `-KOS_EPERM` **before the store**
 (`arch/arm/chip/xmc4800/chip_xmc4800.cc`, `arch_periph_reg_write` against
 `PRIV_WRITE_REGS`): REFUSED WHOLE, never trimmed and never read-modify-written, because a
 silently dropped configuration bit is the failure class the read-back exists to catch. On
@@ -1920,9 +1930,10 @@ need the same. A porter adding an entry for a block that can be gated must eithe
 **A caller reads the register back**, since the bus can discard a store silently, and its
 comparison masks the fields the hardware drives, such as XMC `FDR.RESULT[25:16]`.
 
-Returns 0, `-KOS_EPERM` (the possession gate above, decided in the syscall layer),
-`-KOS_EINVAL` (misaligned, wrapping, or not on the allowlist), or `-KOS_ENOSYS` (no
-backend on this chip). `-KOS_ENOSYS`, not 0: a caller reaching for this seam has a
+Returns 0, `-KOS_EBADF` (the place holds no device window) or `-KOS_EINVAL` (misaligned, or
+the register is not whole inside the window), both decided in the syscall layer,
+`-KOS_EPERM` (not on the allowlist, or a value bit outside the entry's mask), or `-KOS_ENOTSUP` (no backend on
+this chip). `-KOS_ENOTSUP`, not 0: a caller reaching for this seam has a
 register the bus refuses it, so a success answer would report a store that never
 happened. Every failure is a checked errno; nothing here faults.
 
@@ -1971,21 +1982,22 @@ rule as the K64F PIT above.
 
 A porter's in-env check is `periph_reg_write_unheld` (`selftest`, unguarded), THREE arms:
 
-1. A caller holding no DEV window requires `-KOS_EPERM`.
+1. A caller holding no DEV window requires `-KOS_EBADF`.
 2. A holder of a real DEV window at a base the chip does not table requires a REFUSAL
-   that is neither `-KOS_EPERM` (the gate passed) nor 0 (nothing may accept an untabled
-   address) -- so on every board with no backend it pins the default's `-KOS_ENOSYS` at
-   runtime. It finds the window **by attempting the spawn over candidate bases**.
+   that is neither `-KOS_EBADF` (the gate passed) nor 0 (nothing may accept an untabled
+   address), so on every board with no backend it pins the default's `-KOS_ENOSYS` at
+   runtime. It finds the window **by attempting the spawn over candidate bases**. On a QEMU
+   `virt` chip the window is the RTC's, and there the arm also drives the block's enable and
+   disable; a block the discovery found is never gated.
 3. The OFFSET BOUND: the same holder asks for an offset that is 4-aligned and that the
    chip table COULD name, but that lies outside the window it holds, and requires
-   `-KOS_EPERM`. Arm 3 is the one the earlier shape could not express -- `PRW_OFFSET` was
-   `0x2`, deliberately unaligned and unnameable, so it never tested containment. It is now
-   `0x4` and the unnameability guarantee moved from the offset to the BASE.
+   `-KOS_EINVAL`. `PRW_OFFSET` is 4-aligned so that the arm reaches the bound, and the BASE
+   is what keeps the register unnameable.
 
 All three verdicts collapse into one `volatile unsigned char` bitmask, so the added arms
 cost no net static RAM.
 
-It reports PARTIAL where no FREE DEV window can be minted -- on the host sim, because the
+It reports PARTIAL where no FREE DEV window can be minted: on the host sim, because the
 one window the sim admits is the fake register block that `periph_reg_write_mask` holds.
 A PARTIAL is `tap::partial`, so the arm reports `ok N - <name> # PARTIAL <reason>` and the
 harness prints a `# partial: N` summary. The gate permits partials BY NAME, per board
@@ -1998,9 +2010,9 @@ run on `qemu`/`m3`/`m7`/`m33`/`riscv-mpu`/`microbit`; only `sim` degrades, and t
 
 That second case, `periph_reg_write_mask` (sim only), is what puts the allowlist match, the
 mask edge, refuse-not-trim and the containment refusal under a gate: it drives the SHARED
-`KOS_SYS_PERIPH_REG_WRITE` dispatch arm and the same `caller_holds_mmio_reg`, with only the
-table and the store target sim-side. Its containment arm requires `-KOS_EPERM` and not
-`-KOS_EINVAL`, which is what proves the refusal came from the kernel's span check rather
+`KOS_SYS_PERIPH_REG_WRITE` dispatch arm and the same `caller_device_window`, with only the
+table and the store target sim-side. Its containment arm requires `-KOS_EINVAL` and not
+`-KOS_EPERM`, which is what proves the refusal came from the kernel's span check rather
 than from the chip layer. It does NOT skip when it finds no window: a refusal there is a
 regression in the grant path or a drift between its base list and the sim's, so it FAILS.
 
@@ -2015,9 +2027,10 @@ window): the three seam writes read back `exact`, while the same thread's direct
 the same `FDR`/`BRG`/`CCR` reported `DROPPED (post == pre)`. Both controls came out right
 in the same capture -- `SCTR` (a `U,PV` register in the window) `LANDED` under a direct
 unprivileged store, and an ungranted SCU poke faulted (`CFSR=0x82`,
-`MMFAR=0x50004648`). Both refusals were taken on hardware too: off-allowlist `-22`
-(`-KOS_EINVAL`) and unheld window `-1` (`-KOS_EPERM`). So the seam is not a no-op and not
-a widening of the window.
+`MMFAR=0x50004648`). Both refusals were taken on hardware too: off-allowlist, which that
+capture printed as `-22`, and the unheld window, which it printed as `-1`. The tree answers
+`-1` (`-KOS_EPERM`) and `-9` (`-KOS_EBADF`) there, and the capture of both is owed (TODO.md). So the seam is not a
+no-op and not a widening of the window.
 
 ---
 

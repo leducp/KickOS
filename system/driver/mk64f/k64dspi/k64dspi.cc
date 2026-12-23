@@ -4,13 +4,13 @@
 // K64F/DSPI0 SPI bus SERVICE (see <kickos/driver/k64dspi.h>). This file owns NO register: the
 // silicon is spi_dspi.cc and the wire choreography is <kickos/sys/spi_service.h>.
 //
-// THE SERVICE'S CLASS INSTANCE IS PRIVATE TO THIS LIBRARY: its four class symbols are renamed
+// THE SERVICE'S CLASS INSTANCE IS PRIVATE TO THIS LIBRARY: its five class symbols are renamed
 // by the target's own compile definitions (CMakeLists.txt beside this file), because an image
 // hosting this service may also hold a consumer that reached the public names through the
-// proxy. A FIFTH call that forgets its rename is reported as a duplicate symbol ONLY where
+// proxy. A SIXTH call that forgets its rename is reported as a duplicate symbol ONLY where
 // another definer of that public name (the proxy, a mock) is in the same link:
-// spi_dspi.cc.o is extracted here by its renamed four regardless, so the missed name enters
-// the link as a definition. Forgetting the rename on ALL FOUR is not reported at all; see the
+// spi_dspi.cc.o is extracted here by its renamed five regardless, so the missed name enters
+// the link as a definition. Forgetting the rename on ALL FIVE is not reported at all; see the
 // shadowing warning in <kickos/driver/spi.h>.
 
 #include <kickos/kos.h>
@@ -30,20 +30,19 @@ namespace spi = kickos::spi;
 
 namespace
 {
-    // UNPRIVILEGED driver thread. The window base arrives as the arg VALUE, never
-    // dereferenced as memory.
+    // UNPRIVILEGED driver thread.
     void bus_thread(void* arg)
     {
+        auto const instance = static_cast<struct kos_driver_instance const*>(arg);
+
         struct kos_spi_bus_config cfg;
-        cfg.base = reinterpret_cast<uintptr_t>(arg);
-        cfg.ep = KOS_CAP_NONE;  // a local engine reaches no endpoint
         cfg.irq = KOS_CAP_NONE; // the DSPI pump polls its FIFOs
         cfg.notify = KOS_CAP_NONE; // and so blocks on nothing
         cfg.notify_bit = 0;
         cfg.irq_index = 0u;
 
         struct kos_spi_bus bus;
-        int32_t const opened = kos_spi_bus_open(&bus, &cfg);
+        int32_t const opened = kos_spi_bus_open_window(&bus, instance->window, instance->device, &cfg);
         if (opened < 0)
         {
             kos::print("[k64dspi] ERROR: bus bring-up refused, DSPI0 unreachable\n");
@@ -70,7 +69,7 @@ extern "C"
 {
     int k64dspi_spi_start(struct kos_driver_instance* instance)
     {
-        int32_t const muxed = k64dspi_bus_mux(instance->mmio_base);
+        int32_t const muxed = k64dspi_bus_mux(instance->device);
         if (muxed != 0)
         {
             kos::print("[k64dspi] ERROR: the board device over the DSPI window was not muxed\n");

@@ -146,8 +146,8 @@ namespace
         for (uintptr_t const base : others)
         {
             fill(OPACR_RESET);
-            EXPECT_EQ(gate::open(base, fake), -KOS_EINVAL) << std::hex << base;
-            EXPECT_EQ(gate::close(base, fake), -KOS_EINVAL) << std::hex << base;
+            EXPECT_EQ(gate::open(base, fake), -KOS_ENOTSUP) << std::hex << base;
+            EXPECT_EQ(gate::close(base, fake), -KOS_ENOTSUP) << std::hex << base;
             EXPECT_EQ(g_accesses, 0u) << "a refused base reached a register";
         }
     }

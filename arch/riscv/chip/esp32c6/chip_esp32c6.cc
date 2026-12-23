@@ -750,10 +750,19 @@ int arch_periph_enable(uintptr_t base)
         kickos::esp32c6::rmt_clock::enable();
         return 0;
     }
-    uart_instance const* const u = uart_find(base);
-    if (u == nullptr or base == CONSOLE.base)
+    // Nothing to gate: c6blink drives it with no enable.
+    if (base == mmap::GPIO_BASE)
     {
-        return -KOS_EINVAL;
+        return 0;
+    }
+    if (base == CONSOLE.base)
+    {
+        return -KOS_EBUSY;
+    }
+    uart_instance const* const u = uart_find(base);
+    if (u == nullptr)
+    {
+        return -KOS_ENOTSUP;
     }
     r32(u->conf) = reg::pcr::UART_CLK_EN;
     r32(u->sclk_conf) =

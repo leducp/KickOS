@@ -75,7 +75,7 @@ namespace
     {
         struct kos_spi_bus_config bcfg = *bcfg_in;
         struct kos_spi_bus bus;
-        int32_t const brc = kos_spi_bus_open(&bus, &bcfg);
+        int32_t const brc = kos_spi_bus_open(&bus, "/dev/spi0", &bcfg);
         report("bus open", brc == 0);
         if (brc != 0)
         {
@@ -206,21 +206,10 @@ int main(int, char**)
         kos::print(e);
         exit(1);
     }
-    bcfg.base = win;
-    bcfg.ep = KOS_CAP_NONE;
     bcfg.irq = line.cap;
     bcfg.notify = note;
     bcfg.irq_index = line.index;
 #else
-    // The client reaches the channel over the endpoint the packaged xmcssc serves.
-    kos_cap_t const ep = kos_grant_endpoint("/dev/spi0");
-    if (ep == KOS_CAP_NONE)
-    {
-        kos::print("[xmcssc] ERROR: no /dev/spi0 endpoint\n");
-        exit(1);
-    }
-    bcfg.base = 0u;
-    bcfg.ep = ep;
     bcfg.irq = KOS_CAP_NONE;
     bcfg.notify = KOS_CAP_NONE;
     bcfg.irq_index = 0u;

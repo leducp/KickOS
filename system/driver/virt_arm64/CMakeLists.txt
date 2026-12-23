@@ -4,6 +4,7 @@
 # The console UART driver. An image holds one raw UART class definition, so no second UART
 # driver may be linked beside it.
 kickos_add_driver(pl011uart SOURCES ../pl011uart/pl011uartirq.cc ../pl011uart/uart_pl011.cc
+                          "${PROJECT_SOURCE_DIR}/system/driver/front/uart_front.cc"
                   REGDIR arch/arm64/chip/virt_arm64
                   WINDOWS regs LINES irq:level
                   BLOCK ${KICKOS_UART_BLOCK_SIZE} INIT block_init BARRIER 1 READY uart::KOS_UART_READY_OFFSET

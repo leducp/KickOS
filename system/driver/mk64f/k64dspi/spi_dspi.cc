@@ -15,14 +15,17 @@
 // Register addresses / bit fields are clean-room from the K64 Sub-Family Reference Manual;
 // "RM ch.NN" are its printed chapters.
 
+#include <kickos/driver/board_lookup.h>
 #include <kickos/driver/k64dspi.h>
 #include <kickos/driver/spi.h>
+#include <kickos/driver/window.h> // kos_device_block_regs
 
 #include <kickos/chip_mmap.h>
 #include <kickos/io/mmio.h>       // r32
 #include <kickos/poll_bound.h>    // KICKOS_POLL_SPIN_MAX
 #include <kickos/sys.h>           // kos_periph_enable/disable, kos_periph_clock_hz, kos_pinmux_set
-#include <kickos/sys/errno.h>     // KOS_EPERM, KOS_EINVAL, KOS_ENOSYS, KOS_ENOTSUP, KOS_EIO
+#include <kickos/sys/errno.h>     // KOS_EPERM, KOS_EINVAL, KOS_ENOTSUP, KOS_EIO
+#include <kickos/sys/table.h> // KOS_TABLE_NONE
 
 #include <board_devices.h>
 #include <dspi_class.h> // shared DSPI RX-FIFO fill-level read
@@ -34,8 +37,8 @@ namespace
     namespace board = kickos::mk64f::board;
     namespace mmap = kickos::mk64f::mmap;
 
-    // The DSPI window grant is load-bearing even though GPIO needs none: possession of the
-    // window is the sole authorisation for the kos_periph_enable this driver calls.
+    // The DSPI window is load-bearing even though GPIO needs none: its place is what
+    // kos_periph_enable is called with.
     constexpr uintptr_t GPIO_PSOR = 0x04u; // set   -> CS high (idle)
     constexpr uintptr_t GPIO_PCOR = 0x08u; // clear -> CS low  (asserted)
     constexpr uintptr_t GPIO_PDDR = 0x14u; // 1 = output
@@ -44,16 +47,14 @@ namespace
     constexpr uint32_t PCR_MUX_SHIFT = 8u;
     constexpr uint32_t PCR_MUX_GPIO = 1u << PCR_MUX_SHIFT;
 
-    board::device const* device_over(uintptr_t base)
+    board::device const* row_over(char const* device)
     {
-        for (uint32_t i = 0u; i < board::device_count; i++)
-        {
-            if (board::devices[i].base == base)
-            {
-                return &board::devices[i];
-            }
-        }
-        return nullptr;
+        return kickos::driver::board_device_over(board::devices, board::device_count, device);
+    }
+
+    board::device const* row_of(struct kos_spi_bus const* b)
+    {
+        return static_cast<board::device const*>(b->board);
     }
 
     uintptr_t gpio_port(uint32_t port)
@@ -62,9 +63,8 @@ namespace
     }
 
     // Preload PDOR high, THEN switch the pin to output, so it cannot glitch an assert.
-    void chip_selects_idle(uintptr_t base)
+    void chip_selects_idle(board::device const* bus)
     {
-        board::device const* const bus = device_over(base);
         if (bus == nullptr)
         {
             return;
@@ -83,6 +83,7 @@ namespace
     constexpr uintptr_t SR_OFFSET = 0x2Cu;
     constexpr uintptr_t PUSHR_OFFSET = 0x34u;
     constexpr uintptr_t POPR_OFFSET = 0x38u;
+    constexpr uint32_t REGS_EXTENT = POPR_OFFSET + 4u; // the last register this engine reaches
 
     constexpr uint32_t MCR_MSTR = 1u << 31;
     constexpr uint32_t MCR_CLR_TXF = 1u << 11;
@@ -208,12 +209,16 @@ namespace
     }
 }
 
-extern "C" int32_t k64dspi_bus_mux(uintptr_t base)
+extern "C" int32_t k64dspi_bus_mux(char const* device)
 {
-    board::device const* const bus = device_over(base);
-    if (bus == nullptr)
+    if (device == nullptr)
     {
         return -KOS_EINVAL;
+    }
+    board::device const* const bus = row_over(device);
+    if (bus == nullptr)
+    {
+        return -KOS_ENOENT;
     }
     // Glitch-free ahead of the DSPI config only because CTAR0 resets to CPOL=0, the pins' idle
     // level.
@@ -241,40 +246,57 @@ extern "C" int32_t k64dspi_bus_mux(uintptr_t base)
 extern "C"
 {
 
-int32_t kos_spi_bus_open(struct kos_spi_bus* b, struct kos_spi_bus_config const* cfg)
+int32_t kos_spi_bus_open_window(struct kos_spi_bus* b, uint32_t window, char const* device,
+                                struct kos_spi_bus_config const* cfg)
 {
-    if (cfg->base == 0u)
+    if (b == nullptr or cfg == nullptr)
     {
         return -KOS_EINVAL;
     }
-    b->base = 0u;
-    b->ep = cfg->ep;
+    b->regs = 0u;
+    b->window = KOS_TABLE_NONE;
+    b->ep = KOS_CAP_NONE;
     b->irq = cfg->irq; // the pump polls; recorded so the POD carries what it was opened with
+    b->board = nullptr;
+
+    uintptr_t const regs = kos_device_block_regs(window, REGS_EXTENT);
+    if (regs == 0u)
+    {
+        return -KOS_EBADF;
+    }
+    board::device const* row = nullptr;
+    if (device != nullptr)
+    {
+        row = row_over(device);
+    }
 
     // BEFORE the periph_enable check: ordered after it, a refusal would leave each chip select
     // a floating input (PDDR resets to 0).
-    chip_selects_idle(cfg->base);
+    chip_selects_idle(row);
 
     // Until this returns, the window reads supervisor-only and the block is unclocked: it
     // ungates SPI0 and clears DSPI0's AIPS0 slot 44 SP bit (RM 20.2).
-    if (kos_periph_enable(cfg->base) != 0)
+    int32_t const enabled = kos_periph_enable(window);
+    if (enabled != 0)
     {
-        return -KOS_EPERM;
+        return enabled;
     }
-    b->base = cfg->base;
+    b->regs = regs;
+    b->window = static_cast<uint16_t>(window);
+    b->board = row;
 
     // MCR resets to 0x0000_4001 (MDIS=1, HALT=1): the first write clears MDIS, flushes both
     // FIFOs and sets master, the second releases HALT. CTAR0 keeps its reset value until a
     // transfer rewrites it from the named device's profile.
-    r32(b->base + MCR_OFFSET) = MCR_MSTR | MCR_CLR_TXF | MCR_CLR_RXF | MCR_HALT;
-    r32(b->base + MCR_OFFSET) = MCR_MSTR;
+    r32(b->regs + MCR_OFFSET) = MCR_MSTR | MCR_CLR_TXF | MCR_CLR_RXF | MCR_HALT;
+    r32(b->regs + MCR_OFFSET) = MCR_MSTR;
     return 0;
 }
 
 int32_t kos_spi_device_open(struct kos_spi_device* d, struct kos_spi_bus* b,
                             struct kos_spi_device_config const* cfg)
 {
-    if (b->base == 0u)
+    if (b->regs == 0u)
     {
         return -KOS_EINVAL; // no open bus behind this handle
     }
@@ -315,7 +337,7 @@ int32_t kos_spi_device_open(struct kos_spi_device* d, struct kos_spi_bus* b,
     uint32_t cs = 0u;
     if (cfg->cs_policy == KOS_BUS_CS_GPIO)
     {
-        board::device const* const bus = device_over(b->base);
+        board::device const* const bus = row_of(b);
         if (bus == nullptr or cfg->cs_index >= bus->chip_select_count)
         {
             return -KOS_ENOTSUP; // a chip select the board file does not wire to this DSPI
@@ -330,10 +352,10 @@ int32_t kos_spi_device_open(struct kos_spi_device* d, struct kos_spi_bus* b,
         // device's.
         return -KOS_EINVAL;
     }
-    uint32_t f = kos_periph_clock_hz(b->base);
+    uint32_t f = kos_periph_clock_hz(b->window);
     if (f == 0u)
     {
-        return -KOS_ENOSYS; // no branch-clock oracle for this block: the rate is unknowable
+        return -KOS_ENOTSUP; // no branch-clock oracle for this block: the rate is unknowable
     }
 
     uint32_t ctar = (static_cast<uint32_t>(bits - 1u) & 0xFu) << CTAR_FMSZ_SHIFT;
@@ -387,11 +409,11 @@ int32_t kos_spi_transfer(struct kos_spi_device* d, struct kos_bus_seg const* seg
         return bad;
     }
     struct kos_spi_bus* const b = d->bus;
-    if (b == nullptr or b->base == 0u)
+    if (b == nullptr or b->regs == 0u)
     {
         return -KOS_EINVAL;
     }
-    uintptr_t const win = b->base;
+    uintptr_t const win = b->regs;
 
     // CTAR0 is writable only while HALTed, and the same write flushes both FIFOs, which must
     // already be drained here (the pump below pops all it pushes). SCK idles at the PREVIOUS
@@ -456,15 +478,17 @@ int32_t kos_spi_transfer(struct kos_spi_device* d, struct kos_bus_seg const* seg
 
 int32_t kos_spi_bus_close(struct kos_spi_bus* b)
 {
-    if (b->base == 0u)
+    if (b->regs == 0u)
     {
         return 0; // never opened, or already closed
     }
-    halt_flushed(b->base);
-    chip_selects_idle(b->base);
+    halt_flushed(b->regs);
+    chip_selects_idle(row_of(b));
     // Last: every register access above needs the slot open.
-    int32_t const rc = kos_periph_disable(b->base);
-    b->base = 0u;
+    int32_t const rc = kos_periph_disable(b->window);
+    b->regs = 0u;
+    b->window = KOS_TABLE_NONE;
+    b->board = nullptr;
     return rc;
 }
 

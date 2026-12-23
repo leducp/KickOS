@@ -275,9 +275,9 @@ int kos_window_get(uint32_t index, struct kos_window* out)
                                          reinterpret_cast<uintptr_t>(out), 0, 0, 0));
 }
 
-int kos_port_reg_write(uint16_t base, uint16_t offset, uint8_t value)
+int kos_port_reg_write(uint32_t window, uint16_t offset, uint8_t value)
 {
-    return static_cast<int>(arch_syscall(KOS_SYS_PORT_REG_WRITE, base, offset, value, 0, 0));
+    return static_cast<int>(arch_syscall(KOS_SYS_PORT_REG_WRITE, window, offset, value, 0, 0));
 }
 
 int kos_task_slay(kos_task_t task)
@@ -546,25 +546,25 @@ uint64_t kos_cpu_clock_hz(void)
     return arch_syscall64(KOS_SYS_CPU_CLOCK_HZ, 0, 0, 0, 0, 0);
 }
 
-uint32_t kos_periph_clock_hz(uintptr_t base)
+uint32_t kos_periph_clock_hz(uint32_t window)
 {
     return static_cast<uint32_t>(
-        arch_syscall(KOS_SYS_PERIPH_CLOCK_HZ, base, 0, 0, 0, 0));
+        arch_syscall(KOS_SYS_PERIPH_CLOCK_HZ, window, 0, 0, 0, 0));
 }
 
-int kos_periph_enable(uintptr_t base)
+int kos_periph_enable(uint32_t window)
 {
-    return static_cast<int>(arch_syscall(KOS_SYS_PERIPH_ENABLE, base, 0, 0, 0, 0));
+    return static_cast<int>(arch_syscall(KOS_SYS_PERIPH_ENABLE, window, 0, 0, 0, 0));
 }
 
-int kos_periph_disable(uintptr_t base)
+int kos_periph_disable(uint32_t window)
 {
-    return static_cast<int>(arch_syscall(KOS_SYS_PERIPH_DISABLE, base, 0, 0, 0, 0));
+    return static_cast<int>(arch_syscall(KOS_SYS_PERIPH_DISABLE, window, 0, 0, 0, 0));
 }
 
-int kos_periph_reg_write(uintptr_t base, uintptr_t offset, uint32_t value)
+int kos_periph_reg_write(uint32_t window, uint32_t offset, uint32_t value)
 {
-    return static_cast<int>(arch_syscall(KOS_SYS_PERIPH_REG_WRITE, base, offset,
+    return static_cast<int>(arch_syscall(KOS_SYS_PERIPH_REG_WRITE, window, offset,
                                          static_cast<uintptr_t>(value), 0, 0));
 }
 

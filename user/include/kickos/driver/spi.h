@@ -6,8 +6,8 @@
 //
 // ONE DEFINITION OF THESE PUBLIC NAMES PER IMAGE, chosen per executable: a local engine, the
 // proxy that marshals onto a service endpoint, or a mock. A SERVICE driver
-// renames its four symbols at its CMake target (kos_spi_bus_open=k64dspi_bus_open ...) so its
-// own engine stays private. Skipping that rename on ALL FOUR is NOT reported at link time: an
+// renames its symbols at its CMake target (kos_spi_bus_open=k64dspi_bus_open ...) so its
+// own engine stays private. Skipping that rename on ALL OF THEM is NOT reported at link time: an
 // archive member is extracted only to satisfy a name nothing on the link line already defines,
 // so the engine is silently shadowed. tests/static/check_class_backend.sh is what catches it.
 
@@ -37,12 +37,9 @@ extern "C"
                            - KOS_SPI_SEG_MAX * (int)sizeof(struct kos_bus_seg)
     };
 
-    // A consumer fills the field it holds; the linked implementation reads its own and
-    // ignores the other. There is no discriminator.
+    // The bus's identity is an argument of the open, never a field here.
     struct kos_spi_bus_config
     {
-        uintptr_t base; // the granted register window; a local engine's authority
-        kos_cap_t ep;   // a SIGNAL-bearing cap on a bus service endpoint; the proxy's
         kos_cap_t irq;  // the pacing IRQ cap, KOS_CAP_NONE when the engine polls
         // The notification that line signals, and the bit it signals there. Both are
         // meaningless when `irq` is KOS_CAP_NONE: the engine then never blocks.
@@ -52,10 +49,15 @@ extern "C"
         uint32_t irq_index;
     };
 
+    // A CLOSED HANDLE has `regs` 0 and `ep` KOS_CAP_NONE, and an open one never has both. A
+    // HANDLE IS USED BY THE THREAD THAT OPENED IT (kos_window_index).
     struct kos_spi_bus
     {
-        uintptr_t base;
-        kos_cap_t ep;
+        uintptr_t regs;  // where a local engine's opening thread reaches its window
+        uint16_t window; // that window's place in the opening thread's spawn list,
+                         // KOS_TABLE_NONE in a proxy's handle and in a closed one
+        kos_cap_t ep;    // a proxy's cap on the bus service endpoint
+        void const* board; // IMPLEMENTATION-PRIVATE: the engine's board device row, or null
         kos_cap_t irq;
         kos_cap_t notify;
         uint32_t notify_bit;
@@ -85,14 +87,33 @@ extern "C"
         uint8_t rsv[3];
     };
 
-    // Bind the object to a controller and bring the bus up to the point where a device can
+    // Bind the object to the bus `name` names and bring it up to the point where a device can
     // be opened against it. Returns 0, or a negative kos_errno. Nothing may transfer before
     // it returns 0.
     //
-    // A LOCAL ENGINE DOES ITS WHOLE PERIPHERAL BRING-UP HERE, so the caller must already hold
-    // the window grant and, where the engine is interrupt-paced, the line cap. A bring-up
-    // store the platform silently discards is -KOS_EPERM here, not a dead bus later.
-    int32_t kos_spi_bus_open(struct kos_spi_bus* b, struct kos_spi_bus_config const* cfg);
+    // The bus is opened by name, "/dev/spi0", and the caller's source reads the same whether
+    // it owns the bus or is served. ONLY THE TASK'S ENTRY THREAD OPENS BY NAME. A local engine
+    // does its whole bring-up here, so the caller already holds the window grant and, where
+    // the engine is interrupt-paced, the line cap.
+    //
+    //   -KOS_EINVAL   a null argument, or a line or notification the engine needs and cfg lacks.
+    //   -KOS_ENOENT   a name no SPI row of the board carries, nor any endpoint grant.
+    //   -KOS_EACCES   a row whose raw device the caller holds no grant of.
+    //   -KOS_EPERM    a bring-up store the platform refused or discarded.
+    //   -KOS_EBUSY    a block the kernel holds.
+    //   -KOS_EIO      a block that never left reset.
+    //   -KOS_ENOTSUP  a block the chip cannot gate.
+    int32_t kos_spi_bus_open(struct kos_spi_bus* b, char const* name,
+                             struct kos_spi_bus_config const* cfg);
+
+    // kos_spi_bus_open for a thread handed its window by its spawn, as every packaged driver's
+    // is. `window` is the place of the controller's device window in the calling thread's
+    // spawn list, as kos_window_get takes it: -KOS_EBADF for a place that holds none, or one
+    // shorter than the engine's register block. `device` is that window's /raw path, which
+    // finds the board device for an engine that reads one; null for a device no board entry
+    // wires. The proxy answers -KOS_ENOTSUP.
+    int32_t kos_spi_bus_open_window(struct kos_spi_bus* b, uint32_t window, char const* device,
+                                    struct kos_spi_bus_config const* cfg);
 
     // Issue a device handle against an open bus. Returns THE BIT CLOCK THE DEVICE WILL
     // ACTUALLY BE CLOCKED AT, rounded DOWN, or a negative kos_errno. NEVER an echo of

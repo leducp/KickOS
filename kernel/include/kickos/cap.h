@@ -159,8 +159,8 @@ namespace kickos
     };
 
     // arch_periph_enable carries NO authority bit and must not be given one: it is gated on
-    // the caller holding a live ARCH_MPU_DEV region whose base matches the block exactly
-    // (caller_holds_mmio_block, syscall_mem.cc).
+    // the caller holding a device window at the place it names (caller_device_window,
+    // syscall_mem.cc).
 
     static constexpr uint32_t CAP_AUTH_ALL = KOS_AUTH_ALL;
 

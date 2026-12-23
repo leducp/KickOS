@@ -40,12 +40,11 @@ namespace
 
 int main(int, char**)
 {
-    // Both capabilities were delegated by the init before this task ran; the names are the
-    // paths the composition declares. A name this task was not given answers KOS_CAP_NONE.
     struct kos_spi_bus_config bcfg = {};
-    bcfg.ep = kos_grant_endpoint("/dev/spi0");
     bcfg.irq = KOS_CAP_NONE;
     bcfg.notify = KOS_CAP_NONE;
+    // Delegated by the init before this task ran; the name is the path the composition
+    // declares. A name this task was not given answers KOS_CAP_NONE.
     kos_cap_t const served = kos_grant_endpoint("/svc/sensor");
     // Declared shared memory, mapped by the init before this task ran, never by hand.
     kos_window_t const history_window = kos_grant_mem("/shm/history");
@@ -64,7 +63,7 @@ int main(int, char**)
     // Two levels: the bus, here the service's endpoint, then one device on it, with its own
     // chip select and profile. A failed open is a dead sensor: returning ends the task, and
     // the restart policy in the composition decides what happens next.
-    if (kos_spi_bus_open(&bus, &bcfg) != 0)
+    if (kos_spi_bus_open(&bus, "/dev/spi0", &bcfg) != 0)
     {
         return 0;
     }

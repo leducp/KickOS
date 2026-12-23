@@ -24,6 +24,8 @@ EVENTS = "/init/events"
 STATUS = "/init/status"
 CAPABILITY_KINDS = ("endpoint_serve", "endpoint_use", "notification", "line", "port", "endpoint_hosted")
 WINDOW_KINDS = ("window", "ports", "region", "status")
+# The window kinds a task's declaration carries, which the kernel seats for a packaged driver.
+DECL_WINDOW_KINDS = ("window", "ports")
 # A privileged register's width is the kernel call that writes it: a port register one byte
 # through kos_port_reg_write, a memory register a 32-bit word through kos_periph_reg_write.
 WIDTHS = {"port": 1, "mem": 4}
@@ -353,14 +355,15 @@ def build(admitted):
         entry.first_grant = len(table.grants)
         windows = []
 
-        # A packaged driver's Descriptor places what each of its threads receives, so its grants
-        # record neither a slot nor a window's place.
+        # A packaged driver's Descriptor places the capabilities each of its threads receives, so
+        # its grants record no slot. Its windows sit where the kernel seats them from the task's
+        # declaration, which lists its device windows and port ranges in table order.
         def grant(kind, name, path):
             made = GrantEntry(kind, pool.add(name), pool.add(path))
             if kind in CAPABILITY_KINDS and task.driver is None:
                 made.cap_slot = entry.cap_grant_count
                 entry.cap_grant_count = entry.cap_grant_count + 1
-            if kind in WINDOW_KINDS and task.driver is None:
+            if kind in WINDOW_KINDS and (task.driver is None or kind in DECL_WINDOW_KINDS):
                 made.window = len(windows)
                 windows.append(made)
             table.grants.append(made)

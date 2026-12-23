@@ -72,13 +72,20 @@ namespace
         kos::print(m);
     }
 
-    // Holds no window: the base arrives as a value, never dereferenced as memory.
+    struct PokeArg
+    {
+        uintptr_t win; // never dereferenced as memory by a thread that does not hold it
+        uint32_t place; // where the entry thread holds the window
+    };
+
+    // Holds no window.
     void poker(void* arg)
     {
-        uintptr_t const win = reinterpret_cast<uintptr_t>(arg);
-        // The refusal contract: the call never reaches the chip for a thread not holding the
-        // window.
-        verdict("periph_enable non-holder", kos_periph_enable(win), -KOS_EPERM);
+        PokeArg const* const poke = static_cast<PokeArg const*>(arg);
+        uintptr_t const win = poke->win;
+        // The refusal contract: the call never reaches the chip for a place that holds no device
+        // window in the calling thread.
+        verdict("periph_enable non-holder", kos_periph_enable(poke->place), -KOS_EBADF);
 
         char m[80];
         ksnprintf(m, sizeof(m), "[c6blink] poking UNGRANTED out-sel @ 0x%lx (expect MPU FAULT)\n",
@@ -113,8 +120,8 @@ int main(int, char**)
         exit(1);
     }
 
-    // The holder passes possession and reaches arch_periph_enable, which tables no GPIO bank.
-    verdict("periph_enable holder", kos_periph_enable(win), -KOS_EINVAL);
+    // The holder passes possession and reaches arch_periph_enable: nothing to gate on GPIO.
+    verdict("periph_enable holder", kos_periph_enable(kos_window_index(window)), 0);
 
     uint32_t const bit = 1u << BLINK_PIN;
     r32(win + ENABLE_W1TS_OFFSET) = bit;
@@ -162,7 +169,10 @@ int main(int, char**)
                 -KOS_EINVAL);
     }
 
-    auto const child = kos::thread::create(poker, reinterpret_cast<void*>(win), "c6poke", 10);
+    static PokeArg poke;
+    poke.win = win;
+    poke.place = kos_window_index(window);
+    auto const child = kos::thread::create(poker, &poke, "c6poke", 10);
     if (not child.valid())
     {
         char m[48];

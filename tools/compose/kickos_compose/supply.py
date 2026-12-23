@@ -47,6 +47,10 @@ def check_drivers(f, tasks, manifest):
             f.refuse(task.nodes.get("devices", task.node), "driver.window-role",
                      "%s grants %d device(s), and driver `%s` binds its devices in order to its window "
                      "roles, %s" % (what, task.device_count, task.driver, roles_prose(driver.windows)))
+        if driver.device is not None and task.grants and task.grants[0].path != driver.device:
+            f.refuse(task.grants[0].node, "driver.device",
+                     "%s binds `%s` to window role `%s` of driver `%s`, which drives `%s` and no other device"
+                     % (what, task.grants[0].path, driver.windows[0], task.driver, driver.device))
         for held in task.grants:
             if held.space == "port":
                 f.refuse(held.node, "driver.port-window",

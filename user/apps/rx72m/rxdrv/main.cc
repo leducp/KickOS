@@ -69,13 +69,19 @@ namespace
         kos::print(m);
     }
 
-    // Holds no window: the base arrives as a value, never dereferenced as memory.
+    struct PokeArg
+    {
+        uintptr_t win; // never dereferenced as memory by a thread that does not hold it
+        uint32_t place; // where the entry thread holds the window
+    };
+
+    // Holds no window.
     void poker(void* arg)
     {
-        uintptr_t const win = reinterpret_cast<uintptr_t>(arg);
-        // The refusal contract: the call never reaches the chip for a thread not holding the
-        // window.
-        verdict("periph_enable non-holder", kos_periph_enable(win), -KOS_EPERM);
+        PokeArg const* const poke = static_cast<PokeArg const*>(arg);
+        // The refusal contract: the call never reaches the chip for a place that holds no device
+        // window in the calling thread.
+        verdict("periph_enable non-holder", kos_periph_enable(poke->place), -KOS_EBADF);
 
         // A plain store, so the report names the escalating write: an RMW would fault on its read.
         kos::print("[rxdrv] poking UNGRANTED MPC PB1PFS @ 0x0008C199 (expect MPU FAULT)\n");
@@ -117,9 +123,8 @@ int main(int, char**)
         kos::print(m);
     }
 
-    // The holder reaches arch_periph_enable, which answers for RIIC0/1/2 only and refuses the port
-    // block.
-    verdict("periph_enable holder", kos_periph_enable(win), -KOS_EINVAL);
+    // The holder reaches arch_periph_enable, which has nothing to gate on the port block.
+    verdict("periph_enable holder", kos_periph_enable(kos_window_index(window)), 0);
 
     uintptr_t const pdr = win + PDR_OFFSET + PORT8;
     uintptr_t const podr = win + PODR_OFFSET + PORT8;
@@ -161,7 +166,10 @@ int main(int, char**)
         kos::print("[rxdrv] FAIL (pad did not track the drive)\n");
     }
 
-    auto const child = kos::thread::create(poker, reinterpret_cast<void*>(win), "rxpoke", 10);
+    static PokeArg poke;
+    poke.win = win;
+    poke.place = kos_window_index(window);
+    auto const child = kos::thread::create(poker, &poke, "rxpoke", 10);
     if (not child.valid())
     {
         ksnprintf(m, sizeof(m), "[rxdrv] ERROR: poker spawn rc %d\n", child.error());

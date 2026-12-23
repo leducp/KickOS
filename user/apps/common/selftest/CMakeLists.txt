@@ -43,6 +43,13 @@ if(_selftest_code_map)
   list(APPEND _selftest_defs "KICKOS_SELFTEST_CODE_MAP_BLOCKS=${_selftest_code_map}"
                              "KICKOS_SELFTEST_CODE_MAP_ANSWERS=${_selftest_code_map_answers}")
 endif()
+# The device the held half of periph_reg_write_unheld takes on a QEMU `virt` chip, where the
+# discovery mints no window: the RTC, which no task of the suite holds, as the generated
+# chip_layout.h places it.
+if(KICKOS_CHIP MATCHES "^virt_(arm64|rv64)$")
+  list(APPEND _selftest_defs KICKOS_SELFTEST_PERIPH_BASE=KICKOS_LAYOUT_RTC_BASE
+                             KICKOS_SELFTEST_PERIPH_SIZE=KICKOS_LAYOUT_RTC_SIZE)
+endif()
 # A region chip's first bus aperture, where the device window discoveries start, and its first
 # bus master.
 if(NOT KICKOS_CHIP_TRANSLATES)
@@ -537,7 +544,8 @@ foreach(_peer_program stpeer stserve)
   add_executable(${_peer_program} ${_selftest_srcs} "${_peer_left_out}")
   target_link_libraries(${_peer_program} PRIVATE kickos)
   target_include_directories(${_peer_program} PRIVATE "${PROJECT_SOURCE_DIR}/tests/tap"
-                             "${PROJECT_SOURCE_DIR}/user/apps/common/include")
+                             "${PROJECT_SOURCE_DIR}/user/apps/common/include"
+                             "${PROJECT_BINARY_DIR}/generated/chip")
   target_compile_definitions(${_peer_program} PRIVATE ${_selftest_defs} KICKOS_SELFTEST_PEER=1
     KICKOS_SELFTEST_PEERS=0 KICKOS_SELFTEST_SERVERS=0 KICKOS_SELFTEST_IRQ_BINDINGS=0
     KICKOS_SELFTEST_FIRST_REGION=1
@@ -683,7 +691,8 @@ foreach(_img IN LISTS _selftest_images)
     set_target_properties(${_img} PROPERTIES KICKOS_SELFTEST_CORE ${_img_compile})
   endif()
   target_include_directories(${_img_compile} PRIVATE "${PROJECT_SOURCE_DIR}/tests/tap"
-                             "${PROJECT_SOURCE_DIR}/user/apps/common/include")
+                             "${PROJECT_SOURCE_DIR}/user/apps/common/include"
+                             "${PROJECT_BINARY_DIR}/generated/chip")
   target_compile_definitions(${_img_compile} PRIVATE ${_selftest_defs}
     KICKOS_SELFTEST_FIRST_REGION=${_img_lo} KICKOS_SELFTEST_LAST_REGION=${_img_hi}
     KICKOS_SELFTEST_PEER=0 KICKOS_SELFTEST_PEERS=${_img_peers}

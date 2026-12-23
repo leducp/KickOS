@@ -41,7 +41,7 @@ void ampping_gate_report(struct ampbook_row* book)
         printf("ampping: gate: node %u holds no uart0\n", (unsigned)KOS_AMP_SELF_NODE);
         return;
     }
-    int const rc = kos_periph_enable(base);
+    int const rc = kos_periph_enable(kos_window_index(uart0));
     if (rc != 0)
     {
         printf("ampping: gate: node %u could not enable its uart0, rc %d\n", (unsigned)KOS_AMP_SELF_NODE, rc);

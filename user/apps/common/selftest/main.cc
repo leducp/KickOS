@@ -20,6 +20,10 @@
 #include <kickos/sys/emit.h> // kickos::kconsole_write_all, kickos::stdout_write
 #include <kickos/sys/user_cas.h>
 
+#if defined(KICKOS_SELFTEST_PERIPH_BASE)
+#include <chip_layout.h>
+#endif
+
 #if KICKOS_LIBC_REENT
 #include <errno.h>
 #include <fcntl.h>
@@ -513,11 +517,9 @@ namespace
 
     void t_periph_clock_hz()
     {
-        // A base no backend models returns 0 on EVERY target: the dispatch path and the
-        // fallback plumbing reach the arch seam.
-        uint32_t const bogus = kos_periph_clock_hz(0xDEAD0000u);
-        TAP_CHECK(bogus == 0u);
-        TAP_CHECK(bogus == kos_periph_clock_hz(0xDEAD0000u));
+        // A place past every spawn list holds no device window on EVERY target.
+        TAP_CHECK(kos_periph_clock_hz(0xDEADu) == 0u);
+        TAP_CHECK(kos_periph_clock_hz(KICKOS_MAX_THREAD_WINDOWS) == 0u);
     }
 
     // kos_cpu_clock_set is gated on AUTH_PSTATE: the gate returns the sentinel 0 ("cannot
@@ -3970,7 +3972,7 @@ namespace
         int const odd_rc[] = {-KOS_EINVAL, -KOS_EINVAL, -KOS_EINVAL};
 #else
         int const odd_rc[] = {-KOS_ENOTSUP, -KOS_EINVAL, -KOS_EINVAL};
-        TAP_CHECK(kos_port_reg_write(0x70u, 0, 0) == -KOS_ENOSYS);
+        TAP_CHECK(kos_port_reg_write(0, 0, 0) == -KOS_ENOSYS);
 #endif
         for (int i = 0; i < 3; i++)
         {
@@ -7844,129 +7846,137 @@ namespace
     }
 
     // --- Peripheral enable: possession is the whole gate ------------------------
-    // kos_periph_enable and kos_periph_disable are authorised by holding a live ARCH_MPU_DEV
-    // region whose base is EXACTLY the argument, and no authority bit gates them. The possession check runs before
-    // the chip backend, so both arms stop in kernel code and never reach silicon, and both
-    // run in an UNPRIVILEGED child, a privileged caller bypassing possession. Arm 1 holds no
-    // DEV region; arm 2 holds an R|W region whose base matches exactly and must STILL be
-    // refused, which pins the ARCH_MPU_DEV attribute filter.
-    constexpr uintptr_t PE_BASE = 0x40000000u; // peripheral space, never a code/data/stack base
+    // kos_periph_enable and kos_periph_disable name a device window by its place in the
+    // caller's spawn list, and no authority bit gates them. The place check runs before the
+    // chip backend, so both arms stop in kernel code and never reach silicon. The worker holds
+    // a memory window at place 0 and nothing at place 1: on a region board the memory window
+    // is a region seated at a place like a device's, which pins the ARCH_MPU_DEV filter.
     Atomic<int32_t, Order::RELAXED> g_pe_unheld{1}; // sentinel: the contract returns 0 or a negative code
     Atomic<int32_t, Order::RELAXED> g_pe_ram{1};
-    Atomic<int, Order::RELAXED> g_pe_ram_ran{0};
     constexpr uint8_t PD_UNHELD_OK = 1u << 0;
     constexpr uint8_t PD_RAM_OK = 1u << 1;
+    constexpr uint8_t PD_CLOCK_OK = 1u << 2;
     Atomic<uint8_t, Order::RELAXED> g_pd{0};
-    constexpr RamAsk PE_RAM = {1};
+    constexpr RamAsk PE_RAM = {ST_GRANULES(1)};
     void periph_enable_worker(void*)
     {
-        g_pe_unheld = kos_periph_enable(PE_BASE);
+        g_pe_unheld = kos_periph_enable(1);
         uint8_t pd = 0u;
-        if (kos_periph_disable(PE_BASE) == -KOS_EPERM)
+        if (kos_periph_disable(1) == -KOS_EBADF)
         {
             pd = static_cast<uint8_t>(pd | PD_UNHELD_OK);
         }
-        void* const p = st_ram<PE_RAM, 0>();
-        if (p != nullptr and st_self_grant(p, 1, 0) == 0)
+        g_pe_ram = kos_periph_enable(0);
+        if (kos_periph_disable(0) == -KOS_EBADF)
         {
-            g_pe_ram = kos_periph_enable(reinterpret_cast<uintptr_t>(p));
-            g_pe_ram_ran = 1;
-            if (kos_periph_disable(reinterpret_cast<uintptr_t>(p)) == -KOS_EPERM)
-            {
-                pd = static_cast<uint8_t>(pd | PD_RAM_OK);
-            }
+            pd = static_cast<uint8_t>(pd | PD_RAM_OK);
+        }
+        if (kos_periph_clock_hz(0) == 0u and kos_periph_clock_hz(1) == 0u)
+        {
+            pd = static_cast<uint8_t>(pd | PD_CLOCK_OK);
         }
         g_pd = pd;
     }
     void t_periph_enable_unheld()
     {
-#if KICKOS_HAVE_ASPACE
-        // From main, which is unprivileged here: a worker's transient stack can share the
-        // granted block's leaf table, which the grant keeps.
-        periph_enable_worker(nullptr);
-#else
         TAP_ASK(.workers = 1);
+        void* const blk = st_ram<PE_RAM, 0>();
+        TAP_CHECK(blk != nullptr);
         kos::thread::Handle w;
         ArmHold hold;
         TAP_HOLD(hold.thread(&w));
-        w = kos::thread::create_caps(periph_enable_worker, nullptr, "peW", 10, nullptr, 0,
-                                     KOS_POLICY_FIFO, 0ns, /*authority=*/KOS_AUTH_MEMORY);
+        kos_window const mem = {reinterpret_cast<uintptr_t>(blk),
+                                static_cast<uint32_t>(arena_granule()), KOS_WINDOW_MEMORY, 0};
+        w = kos::thread::create(periph_enable_worker, nullptr, "peW", 10, KOS_POLICY_FIFO, 0ns,
+                                nullptr, 0, &mem, 1);
         TAP_CHECK(w.valid());
         TAP_CHECK(hold.joined());
-#endif
         int32_t const pe_unheld = g_pe_unheld;
-        TAP_CHECK(pe_unheld == -KOS_EPERM);
-        int const pe_ram_ran = g_pe_ram_ran;
-        TAP_CHECK(pe_ram_ran == 1);
+        TAP_CHECK(pe_unheld == -KOS_EBADF);
         int32_t const pe_ram = g_pe_ram;
-        TAP_CHECK(pe_ram == -KOS_EPERM);
+        TAP_CHECK(pe_ram == -KOS_EBADF);
         uint8_t const pd = g_pd;
-        TAP_CHECK(pd == (PD_UNHELD_OK | PD_RAM_OK));
+        TAP_CHECK(pd == (PD_UNHELD_OK | PD_RAM_OK | PD_CLOCK_OK));
     }
 
     // --- Privileged register write: the same possession gate, plus the refusal ------
     // Arm 2 finds its DEV window by TRYING the spawn; a board that mints no window reports
-    // PARTIAL. Arm 3 runs from the UNHELD worker, alignment and wrap being checked before
-    // possession. Arm 4 reuses arm 2's window. PRW_OFFSET MUST be 4-aligned or arm 2 stops
-    // short of the chip layer, and the BASE keeps it unnameable: the discovery loop steps
-    // 0x1000 and the tree's only allowlist is XMC4800's.
-    constexpr uintptr_t PRW_OFFSET = 0x4u;
+    // PARTIAL. Where the build names a device (KICKOS_SELFTEST_PERIPH_BASE) the window is that
+    // device's, and the arm also drives its enable and disable: a block the discovery found is
+    // never gated. Arm 3 runs from the UNHELD worker, alignment being checked before the place.
+    // Arm 4 reuses arm 2's window, at place 0 of its holder. PRW_OFFSET MUST be 4-aligned or
+    // arm 2 stops short of the chip layer, and the BASE keeps it unnameable: the discovery loop
+    // steps 0x1000 and the tree's only allowlist is XMC4800's.
+    constexpr uint32_t PRW_OFFSET = 0x4u;
+#if defined(KICKOS_SELFTEST_PERIPH_BASE)
+    constexpr uint32_t PRW_WIN = KICKOS_SELFTEST_PERIPH_SIZE;
+#else
     // Pow2 >= the 32 B PMSA minimum; the discovery step is a multiple of it, so every
     // candidate base stays WIN-aligned (PMSA masks an unaligned base down).
     constexpr uint32_t PRW_WIN = 0x100u;
+#endif
     // One byte of .bss carries every arm's verdict, not a result word per arm: .bss comes out
     // of the arena on the smallest parts. Each worker stores only its own bits, and the bits
     // main reads after a join are that worker's alone.
-    constexpr uint8_t PRW_UNHELD_OK = 1u << 0;     // arm 1: unheld base refused
+    constexpr uint8_t PRW_UNHELD_OK = 1u << 0;     // arm 1: a place with no window refused
     constexpr uint8_t PRW_HELD_RAN = 1u << 1;      // arm 2: a window was minted
     constexpr uint8_t PRW_HELD_OK = 1u << 2;       // arm 2: declined by the chip layer
     constexpr uint8_t PRW_MISALIGNED_OK = 1u << 3; // arm 3: offset not 4-aligned
-    constexpr uint8_t PRW_WRAP_OK = 1u << 4;       // arm 3: base + offset wraps
+    constexpr uint8_t PRW_GATE_OK = 1u << 4;       // arm 2: enable and disable reach the seam
     constexpr uint8_t PRW_PAST_END_OK = 1u << 5;   // arm 4: first word beyond the window
-    constexpr uint8_t PRW_FAR_OK = 1u << 6;        // arm 4: 4 KiB beyond the window
+    constexpr uint8_t PRW_FAR_OK = 1u << 6;        // arm 4: the last aligned offset there is
+    constexpr uint8_t PRW_OTHER_OK = 1u << 7;      // arm 4: the place after the window's
     Atomic<uint8_t, Order::RELAXED> g_prw{0};
-    void periph_reg_write_held_worker(void* arg)
+    // Past the seam: every answer but the place's and the bound's.
+    bool prw_reached(int32_t rc)
     {
-        uintptr_t const win = reinterpret_cast<uintptr_t>(arg);
+        return rc != -KOS_EBADF and rc != -KOS_EINVAL;
+    }
+    void periph_reg_write_held_worker(void*)
+    {
         uint32_t seen = PRW_HELD_RAN;
-        int32_t const held = kos_periph_reg_write(win, PRW_OFFSET, 0);
-        if (held == -KOS_ENOSYS or held == -KOS_EINVAL)
+        int32_t const held = kos_periph_reg_write(0, PRW_OFFSET, 0);
+        if (held == -KOS_ENOTSUP or held == -KOS_EPERM)
         {
             seen |= PRW_HELD_OK;
         }
-        if (kos_periph_reg_write(win, PRW_WIN, 0) == -KOS_EPERM)
+        // The last whole word of the window reaches the chip layer, and the next does not.
+        if (prw_reached(kos_periph_reg_write(0, PRW_WIN - 4u, 0))
+            and kos_periph_reg_write(0, PRW_WIN, 0) == -KOS_EINVAL)
         {
             seen |= PRW_PAST_END_OK;
         }
-        if (kos_periph_reg_write(win, 0x1000u, 0) == -KOS_EPERM)
+        if (kos_periph_reg_write(0, 0xFFFFFFFCu, 0) == -KOS_EINVAL)
         {
             seen |= PRW_FAR_OK;
         }
+        if (kos_periph_reg_write(1, PRW_OFFSET, 0) == -KOS_EBADF)
+        {
+            seen |= PRW_OTHER_OK;
+        }
+#if defined(KICKOS_SELFTEST_PERIPH_BASE)
+        // Disable first: nothing has enabled the block. The place beside it reaches no seam.
+        if (prw_reached(kos_periph_disable(0)) and prw_reached(kos_periph_enable(0))
+            and prw_reached(kos_periph_disable(0)) and kos_periph_enable(1) == -KOS_EBADF
+            and kos_periph_disable(1) == -KOS_EBADF)
+        {
+            seen |= PRW_GATE_OK;
+        }
+#endif
         g_prw = static_cast<uint8_t>(seen);
     }
     void periph_reg_write_worker(void*)
     {
         uint32_t seen = 0;
-        if (kos_periph_reg_write(PE_BASE, PRW_OFFSET, 0) == -KOS_EPERM)
+        if (kos_periph_reg_write(0, PRW_OFFSET, 0) == -KOS_EBADF)
         {
             seen |= PRW_UNHELD_OK;
         }
-        // Both malformed-request refusals are checked from an UNHELD caller, which is
-        // what makes them discriminate: they run AHEAD of possession, so dropping either
-        // check falls through to the possession walk and answers -KOS_EPERM. From a
-        // holder the code is -KOS_EINVAL either way (an untabled offset earns the same
-        // code), so the arm would be vacuous there.
-        if (kos_periph_reg_write(PE_BASE, 0x2u, 0) == -KOS_EINVAL)
+        // Checked from a caller holding NO window, which is what makes it discriminate: it
+        // runs AHEAD of the place, so dropping the check answers -KOS_EBADF.
+        if (kos_periph_reg_write(0, 0x2u, 0) == -KOS_EINVAL)
         {
             seen |= PRW_MISALIGNED_OK;
-        }
-        // PE_BASE + ~0x3 wraps at every uintptr_t width (the offset exceeds
-        // UINTPTR_MAX - PE_BASE on 32-bit and 64-bit alike), so -KOS_EINVAL is exact
-        // here and not width-dependent. The offset is 4-aligned, so the check above
-        // cannot answer for this one.
-        if (kos_periph_reg_write(PE_BASE, ~static_cast<uintptr_t>(0x3u), 0) == -KOS_EINVAL)
-        {
-            seen |= PRW_WRAP_OK;
         }
         g_prw = static_cast<uint8_t>(seen);
     }
@@ -7990,12 +8000,18 @@ namespace
         // Arm 3: no DEV window needed, so these run on EVERY board including the ones
         // that mint none.
         TAP_CHECK((prw & PRW_MISALIGNED_OK) != 0);
-        TAP_CHECK((prw & PRW_WRAP_OK) != 0);
 
         // Arms 2 and 4 share one window.
+#if defined(KICKOS_SELFTEST_PERIPH_BASE)
+        holder = kos::thread::create(periph_reg_write_held_worker, nullptr, "prwH", 10,
+                                     KOS_POLICY_FIFO, 0ns, nullptr, 0,
+                                     DeviceWindow(KICKOS_SELFTEST_PERIPH_BASE, PRW_WIN).list(), 1,
+                                     nullptr, 0, KOS_AUTH_MEMORY);
+        TAP_CHECK(holder.valid());
+#else
         for (uintptr_t b = ST_DEV_BASE; b < ST_DEV_BASE + ST_DEV_SPAN; b += 0x1000u)
         {
-            holder = kos::thread::create(periph_reg_write_held_worker, reinterpret_cast<void*>(b),
+            holder = kos::thread::create(periph_reg_write_held_worker, nullptr,
                                          "prwH", 10, KOS_POLICY_FIFO, 0ns, nullptr, 0,
                                          DeviceWindow(b, PRW_WIN).list(), 1, nullptr, 0,
                                          KOS_AUTH_MEMORY);
@@ -8004,6 +8020,7 @@ namespace
                 break;
             }
         }
+#endif
         // A window the space cannot map also answers -KOS_ENOMEM: the same spawn without it
         // tells the two apart.
         if (holder.error() == -KOS_ENOMEM)
@@ -8027,26 +8044,30 @@ namespace
         uint8_t const prw_held = g_prw;
         TAP_CHECK((prw_held & PRW_HELD_RAN) != 0);
         TAP_CHECK((prw_held & PRW_HELD_OK) != 0);
-        // Arm 4. -KOS_ENOSYS on either of these would mean the offset reached the chip
+        // Arm 4. -KOS_ENOTSUP on either of these would mean the offset reached the chip
         // layer, so they discriminate on a board with a backend AND on one without.
         TAP_CHECK((prw_held & PRW_PAST_END_OK) != 0);
         TAP_CHECK((prw_held & PRW_FAR_OK) != 0);
+        TAP_CHECK((prw_held & PRW_OTHER_OK) != 0);
+#if defined(KICKOS_SELFTEST_PERIPH_BASE)
+        TAP_CHECK((prw_held & PRW_GATE_OK) != 0);
+#endif
     }
 
     // --- The allowlist and its value mask, reached on the host ---------------------
 #if KICKOS_ARCH_SIM
     // Sim models a privileged-write register block to test allowlist and mask
     // checks. It cannot model the bus privilege rule, so use read-back to check
-    // the helper's writes. Other than XMC4800, hardware targets return ENOSYS.
+    // the helper's writes. Other than XMC4800, hardware targets return ENOTSUP.
     // Keep candidate addresses, order, and PVS constants equal to sim.cc's
     // SIM_PVREG_BASES, SIM_PVREG_WINDOW, and allowlist.
     constexpr uintptr_t PVS_BASES[] = {
         0x40000000u, 0x100000000ull, 0x400000000ull, 0x10000000000ull, 0x100000000000ull,
     };
     constexpr uint32_t PVS_WIN = 0x10000u;       // the only DEV window shape the sim admits
-    constexpr uintptr_t PVS_REG = 0x010u;        // the masked entry, inside the window
-    constexpr uintptr_t PVS_UNLISTED = 0x014u;   // inside the window, not on the table
-    constexpr uintptr_t PVS_BEYOND = PVS_WIN;    // on the table, OUTSIDE the window
+    constexpr uint32_t PVS_REG = 0x010u;         // the masked entry, inside the window
+    constexpr uint32_t PVS_UNLISTED = 0x014u;    // inside the window, not on the table
+    constexpr uint32_t PVS_BEYOND = PVS_WIN;     // on the table, OUTSIDE the window
     constexpr uint32_t PVS_MASK = 0x0000C3FFu;   // the entry's whole grant
     constexpr uint32_t PVS_IN = 0x000080FFu;     // a strict subset of it
     // Bit 16 is outside the mask, and the in-mask bits differ from PVS_IN, so a silent
@@ -8056,10 +8077,10 @@ namespace
     constexpr unsigned PVS_STORE_OK = 1u << 1;      // in-mask value accepted
     constexpr unsigned PVS_STORE_LANDED = 1u << 2;  // and read back exact
     constexpr unsigned PVS_FULLMASK_OK = 1u << 3;   // the whole mask is inside the grant
-    constexpr unsigned PVS_OFF_REFUSED = 1u << 4;   // off-mask value -KOS_EINVAL
+    constexpr unsigned PVS_OFF_REFUSED = 1u << 4;   // off-mask value -KOS_EPERM
     constexpr unsigned PVS_OFF_NOTRIM = 1u << 5;    // and the register kept its value
     constexpr unsigned PVS_UNLISTED_OK = 1u << 6;   // untabled offset refused, no store
-    constexpr unsigned PVS_BEYOND_OK = 1u << 7;     // tabled but uncontained: -KOS_EPERM
+    constexpr unsigned PVS_BEYOND_OK = 1u << 7;     // tabled but uncontained: -KOS_EINVAL
     // Sim-only, so this byte costs no static RAM on a board with an arena floor.
     Atomic<unsigned char, Order::RELAXED> g_pvs{0};
     void pvs_worker(void* arg)
@@ -8070,7 +8091,7 @@ namespace
             reinterpret_cast<volatile uint32_t*>(PVS_BASE + PVS_REG);
         volatile uint32_t* const unlisted =
             reinterpret_cast<volatile uint32_t*>(PVS_BASE + PVS_UNLISTED);
-        if (kos_periph_reg_write(PVS_BASE, PVS_REG, PVS_IN) == 0)
+        if (kos_periph_reg_write(0, PVS_REG, PVS_IN) == 0)
         {
             seen |= PVS_STORE_OK;
         }
@@ -8080,12 +8101,12 @@ namespace
         }
         // The mask's own value must be admitted: this pins the refusal at the mask EDGE,
         // so a predicate that refuses more than (value & ~mask) cannot pass.
-        if (kos_periph_reg_write(PVS_BASE, PVS_REG, PVS_MASK) == 0 and *reg == PVS_MASK)
+        if (kos_periph_reg_write(0, PVS_REG, PVS_MASK) == 0 and *reg == PVS_MASK)
         {
             seen |= PVS_FULLMASK_OK;
         }
-        kos_periph_reg_write(PVS_BASE, PVS_REG, PVS_IN); // known word before the refusal
-        if (kos_periph_reg_write(PVS_BASE, PVS_REG, PVS_OFF) == -KOS_EINVAL)
+        kos_periph_reg_write(0, PVS_REG, PVS_IN); // known word before the refusal
+        if (kos_periph_reg_write(0, PVS_REG, PVS_OFF) == -KOS_EPERM)
         {
             seen |= PVS_OFF_REFUSED;
         }
@@ -8094,15 +8115,15 @@ namespace
             seen |= PVS_OFF_NOTRIM;
         }
         *unlisted = 0;
-        if (kos_periph_reg_write(PVS_BASE, PVS_UNLISTED, 0x1u) == -KOS_EINVAL
+        if (kos_periph_reg_write(0, PVS_UNLISTED, 0x1u) == -KOS_EPERM
             and *unlisted == 0)
         {
             seen |= PVS_UNLISTED_OK;
         }
         // Named by the table, one word past the held window: the kernel's containment
-        // check is the only thing that refuses it, and -KOS_EPERM (not -KOS_EINVAL)
+        // check is the only thing that refuses it, and -KOS_EINVAL (not -KOS_EPERM)
         // is what proves the refusal came from there and not from the chip layer.
-        if (kos_periph_reg_write(PVS_BASE, PVS_BEYOND, 0x1u) == -KOS_EPERM)
+        if (kos_periph_reg_write(0, PVS_BEYOND, 0x1u) == -KOS_EINVAL)
         {
             seen |= PVS_BEYOND_OK;
         }
@@ -8157,8 +8178,8 @@ namespace
     // --- Two device windows in one list, on the host ------------------------------------
     // The sim grants either half of its register span, so one list names both. A list naming
     // a half twice is refused though nothing holds it; the holder of both reaches the seam
-    // through each, the chip layer answering the second as the base it does not table; and
-    // while it lives the second half alone is refused.
+    // through each place, the chip layer answering the second as the base it does not table;
+    // and while it lives the second half alone is refused.
     constexpr unsigned WL_FIRST_OK = 1u << 0;
     constexpr unsigned WL_SECOND_OK = 1u << 1;
     constexpr unsigned WL_ADDR_OK = 1u << 2; // each window answers at its place, nothing past
@@ -8168,11 +8189,12 @@ namespace
     {
         uintptr_t const pv = reinterpret_cast<uintptr_t>(arg);
         unsigned seen = 0;
-        if (kos_periph_reg_write(pv, PVS_REG, PVS_IN) == 0)
+        if (kos_periph_reg_write(0, PVS_REG, PVS_IN) == 0)
         {
             seen |= WL_FIRST_OK;
         }
-        if (kos_periph_reg_write(pv + PVS_WIN, PVS_REG, PVS_IN) == -KOS_EINVAL)
+        if (kos_periph_reg_write(1, PVS_REG, PVS_IN) == -KOS_EPERM
+            and kos_periph_reg_write(2, PVS_REG, PVS_IN) == -KOS_EBADF)
         {
             seen |= WL_SECOND_OK;
         }
@@ -8181,7 +8203,7 @@ namespace
         kos_window none = {};
         if (kos_window_get(0, &first) == 0 and first.base == pv and first.size == PVS_WIN
             and kos_window_get(1, &second) == 0 and second.base == pv + PVS_WIN
-            and kos_window_get(2, &none) == -KOS_EINVAL)
+            and kos_window_get(2, &none) == -KOS_EBADF)
         {
             seen |= WL_ADDR_OK;
         }
@@ -9944,7 +9966,7 @@ namespace
     bool wg_answered(kos_window const* list, int n)
     {
         bool const moved = KICKOS_HAVE_ASPACE;
-        bool ok = g_wg.past == -KOS_EINVAL and g_wg.bad_out == -KOS_EINVAL;
+        bool ok = g_wg.past == -KOS_EBADF and g_wg.bad_out == -KOS_EFAULT;
         for (int i = 0; i < n; i++)
         {
             kos_window const& got = g_wg.got[i];

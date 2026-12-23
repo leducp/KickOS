@@ -71,7 +71,8 @@ namespace kickos::i2c::riic
         return static_cast<int64_t>(CLEANUP_PERIODS) * period_max_ns(hz);
     }
 
-    int32_t bus_open(struct kos_i2c_bus* b, char const* name, struct kos_i2c_bus_config const* cfg);
+    int32_t bus_open_window(struct kos_i2c_bus* b, uint32_t window, char const* device,
+                            struct kos_i2c_bus_config const* cfg);
     int32_t device_open(struct kos_i2c_device* d, struct kos_i2c_bus* b,
                         struct kos_i2c_device_config const* cfg);
     int32_t transfer(struct kos_i2c_device* d, struct kos_bus_seg const* seg, uint8_t nseg,

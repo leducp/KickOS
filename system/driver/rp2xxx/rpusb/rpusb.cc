@@ -11,6 +11,7 @@
 #include <kickos/sys.h>
 
 #include <kickos/driver/declared/rpusb.h>
+#include <kickos/driver/window.h>
 #include <kickos/sys/driver_service.h>
 #include <kickos/sys/usb_cdc_service.h>
 
@@ -27,11 +28,17 @@ namespace
 {
     void rpusb_irq_thread(void* arg)
     {
-        usb::Shared* sh = static_cast<usb::Shared*>(arg);
+        auto const instance = static_cast<struct kos_driver_instance const*>(arg);
+        usb::Shared* sh = static_cast<usb::Shared*>(instance->block);
         kickos::rpusb::RpUsb dev;
         dev.sh = sh;
-        dev.dpram = reg::DPRAM_BASE;
-        dev.regs = reg::REGS_BASE;
+        // One window: the DPRAM, and the register block above it.
+        dev.dpram = kos_device_window_regs(instance->window);
+        if (dev.dpram == 0u)
+        {
+            drv::trap();
+        }
+        dev.regs = dev.dpram + (reg::REGS_BASE - reg::DPRAM_BASE);
         usb::Cdc<kickos::rpusb::RpUsb> cdc(dev, sh);
         if (cdc.bring_up() != 0)
         {

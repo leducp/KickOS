@@ -32,9 +32,10 @@ namespace
     // Receives answered -KOS_EFAULT, a client-buffer fault, before g_recv_rc.
     uint32_t g_recv_faults = 0u;
     uint32_t g_receives = 0u;
-    // The open ends the process: 0 when it was handed g_open_base, 3 otherwise.
+    // The open ends the process: 0 when it was handed g_open_place and g_open_device, 3 otherwise.
     volatile bool g_open_exits = false;
-    volatile uintptr_t g_open_base = 0u;
+    volatile uint32_t g_open_place = 0u;
+    char const* volatile g_open_device = nullptr;
 }
 
 extern "C"
@@ -55,12 +56,13 @@ extern "C"
         return 0;
     }
 
-    int32_t kos_uart_open(struct kos_uart*, struct kos_uart_config const* cfg)
+    int32_t kos_uart_open_window(struct kos_uart*, uint32_t window, char const* device,
+                                 struct kos_uart_config const*)
     {
         if (g_open_exits)
         {
             int status = 3;
-            if (cfg->base == g_open_base)
+            if (window == g_open_place and device == g_open_device)
             {
                 status = 0;
             }
@@ -190,10 +192,8 @@ namespace
         g_bind_rc = 0;
     }
 
-    constexpr uintptr_t K_PHYS = 0x40000000u;
-    constexpr uintptr_t K_SEATED = 0x7f0000001000u;
-    constexpr uint32_t K_WINDOW = 0x400u;
-    constexpr uint32_t K_PLACE = 1u;
+    constexpr uint16_t K_PLACE = 1u;
+    constexpr char K_DEVICE[] = "/raw/uart0";
 
     class UartWindow : public ::testing::Test
     {
@@ -201,13 +201,10 @@ namespace
         void SetUp() override
         {
             kos_seam_reset();
-            g_seam.window_place = K_PLACE;
-            g_seam.window_base = K_PHYS;
-            g_seam.window_size = K_WINDOW;
-            g_seam.window_kind = KOS_WINDOW_DEVICE;
-            ctx_.ucfg.base = K_PHYS;
-            ctx_.window_size = K_WINDOW;
-            ctx_.window_place = K_PLACE;
+            ctx_.window = K_PLACE;
+            ctx_.device = K_DEVICE;
+            g_open_place = K_PLACE;
+            g_open_device = K_DEVICE;
             g_open_exits = true;
         }
 
@@ -217,7 +214,6 @@ namespace
             kos_seam_reset();
         }
 
-        // As this file is built: a translating board that enforces its windows.
         void irq_thread()
         {
             uart::irq_thread<struct kos_uart>(&ctx_, k_params);
@@ -226,105 +222,47 @@ namespace
         uart::Ctx ctx_ = {};
     };
 
-    TEST_F(UartWindow, a_translating_board_s_seat_is_the_base)
+    TEST_F(UartWindow, the_irq_thread_opens_its_device_by_the_instance_s_place_and_device)
     {
-        g_seam.window_base = K_SEATED;
-        g_seam.window_size = 0x1000u;
-        EXPECT_EQ(uart::window_base(&ctx_, true, true), K_SEATED) << "whole pages cover the window";
-    }
-
-    TEST_F(UartWindow, a_region_board_s_window_is_the_instance_s)
-    {
-        EXPECT_EQ(uart::window_base(&ctx_, false, true), K_PHYS);
-    }
-
-    TEST_F(UartWindow, a_region_board_s_window_elsewhere_traps)
-    {
-        g_seam.window_base = K_PHYS + 0x1000u;
-        EXPECT_EXIT(uart::window_base(&ctx_, false, true), ::testing::KilledBySignal(SIGILL), "");
-    }
-
-    TEST_F(UartWindow, a_window_that_is_not_a_device_s_traps)
-    {
-        g_seam.window_kind = KOS_WINDOW_MEMORY;
-        EXPECT_EXIT(uart::window_base(&ctx_, false, true), ::testing::KilledBySignal(SIGILL), "");
-        EXPECT_EXIT(uart::window_base(&ctx_, true, true), ::testing::KilledBySignal(SIGILL), "");
-        EXPECT_EXIT(uart::window_base(&ctx_, false, false), ::testing::KilledBySignal(SIGILL), "");
-    }
-
-    TEST_F(UartWindow, a_window_shorter_than_the_instance_s_traps)
-    {
-        g_seam.window_size = K_WINDOW - 1u;
-        EXPECT_EXIT(uart::window_base(&ctx_, false, true), ::testing::KilledBySignal(SIGILL), "");
-        EXPECT_EXIT(uart::window_base(&ctx_, true, true), ::testing::KilledBySignal(SIGILL), "");
-    }
-
-    TEST_F(UartWindow, the_window_asked_for_is_the_one_at_the_instance_s_place)
-    {
-        g_seam.window_base = K_SEATED;
-        ctx_.window_place = K_PLACE + 1u;
-        EXPECT_EXIT(uart::window_base(&ctx_, true, true), ::testing::KilledBySignal(SIGILL), "")
-            << "a device window at another place was taken for the instance's";
-    }
-
-    TEST_F(UartWindow, no_recorded_window_keeps_the_base_on_an_unenforced_board_alone)
-    {
-        g_seam.window_get_rc = -KOS_EINVAL;
-        EXPECT_EQ(uart::window_base(&ctx_, false, false), K_PHYS);
-        EXPECT_EXIT(uart::window_base(&ctx_, false, true), ::testing::KilledBySignal(SIGILL), "")
-            << "an enforced region board whose thread holds no window";
-        EXPECT_EXIT(uart::window_base(&ctx_, true, true), ::testing::KilledBySignal(SIGILL), "");
-    }
-
-    TEST_F(UartWindow, the_irq_thread_opens_its_device_where_the_window_is_seated)
-    {
-        g_seam.window_base = K_SEATED;
-        g_open_base = K_SEATED;
         EXPECT_EXIT(irq_thread(), ::testing::ExitedWithCode(0), "");
     }
 
-    TEST_F(UartWindow, the_irq_thread_traps_on_a_foreign_window_before_it_opens)
+    TEST_F(UartWindow, the_place_opened_is_the_instance_s_and_no_other)
     {
-        g_seam.window_kind = KOS_WINDOW_MEMORY;
-        g_open_base = K_PHYS;
+        g_open_place = K_PLACE + 1u;
+        EXPECT_EXIT(irq_thread(), ::testing::ExitedWithCode(3), "");
+        ctx_.window = K_PLACE + 1u;
+        EXPECT_EXIT(irq_thread(), ::testing::ExitedWithCode(0), "");
+    }
+
+    TEST_F(UartWindow, an_instance_with_no_window_opens_no_place)
+    {
+        ctx_.window = KOS_TABLE_NONE;
+        ctx_.device = nullptr;
+        g_open_place = KOS_TABLE_NONE;
+        g_open_device = nullptr;
+        EXPECT_EXIT(irq_thread(), ::testing::ExitedWithCode(0), "");
+    }
+
+    TEST_F(UartWindow, the_irq_thread_traps_when_the_open_refuses_its_place)
+    {
+        g_open_exits = false;
+        g_open_rc = -KOS_EBADF;
         EXPECT_EXIT(irq_thread(), ::testing::KilledBySignal(SIGILL), "");
-    }
-
-    TEST_F(UartWindow, an_instance_with_no_window_asks_for_none)
-    {
-        ctx_.ucfg.base = 0u;
-        g_seam.window_kind = KOS_WINDOW_MEMORY;
-        g_open_base = 0u;
-        EXPECT_EXIT(irq_thread(), ::testing::ExitedWithCode(0), "");
-    }
-
-    TEST(TablePlace, a_window_is_placed_after_the_windows_and_port_ranges_ahead_of_it)
-    {
-        struct kos_table_grant grants[6] = {};
-        grants[0].kind = KOS_GRANT_LINE;
-        grants[1].kind = KOS_GRANT_PORTS;
-        grants[2].kind = KOS_GRANT_ENDPOINT_USE;
-        grants[3].kind = KOS_GRANT_WINDOW;
-        grants[4].kind = KOS_GRANT_LINE;
-        grants[5].kind = KOS_GRANT_WINDOW;
-        EXPECT_EQ(kos_table_grant_place(grants, 1u), 0u);
-        EXPECT_EQ(kos_table_grant_place(grants, 3u), 1u) << "the port range ahead takes place 0";
-        EXPECT_EQ(kos_table_grant_place(grants, 5u), 2u);
+        g_open_rc = -KOS_EIO;
     }
 
     TEST(UartContext, the_instance_s_window_and_line_0_index_reach_the_class_config)
     {
         struct kos_driver_instance in = {};
-        in.mmio_base = 0x40000000u;
-        in.mmio_window = 0x400u;
-        in.mmio_place = 2u;
+        in.window = 2u;
+        in.device = K_DEVICE;
         in.line_count = 1;
         in.lines[0] = {40u, 3u};
         uart::Ctx ctx;
         EXPECT_EQ(uart::ctx_init(&ctx, &in, 0u), 0);
-        EXPECT_EQ(ctx.ucfg.base, 0x40000000u);
-        EXPECT_EQ(ctx.window_size, 0x400u);
-        EXPECT_EQ(ctx.window_place, 2u);
+        EXPECT_EQ(ctx.window, 2u);
+        EXPECT_EQ(ctx.device, K_DEVICE);
         EXPECT_EQ(ctx.ucfg.line_index, 3u);
 
         in.line_count = 0;

@@ -320,8 +320,8 @@ thread and attached each to the ONE notification the init made for the start (li
 copy at the places the entry thread's layout states. `bring_up` spawns every other thread into
 the task with its cap list, `caps[i]` landing at child cap index `KOS_SPAWN_DELEGATED_CAP0 + i`,
 then runs thread 0's body; a failing step traps the driver thread. A thread that routes its device's events onto one of the device's lines, as
-`xmcssc` programs a USIC channel's INPR, takes `KOS_DRV_ARG_LINE0_INDEX`: line 0's index among
-its device's lines, read back with `line_index_of`, which the engine is handed as
+`xmcssc` programs a USIC channel's INPR, takes `KOS_DRV_ARG_INSTANCE` and reads
+`lines[0].index`, line 0's index among its device's lines, which the engine is handed as
 `kos_spi_bus_config::irq_index`. A driver's badge space therefore starts at bit `line_count`, and leg L13 refuses
 a doorbell badge below it: a badge inside the lines' range would read as a device interrupt. A bus takes
 the `KOS_DRV_EP_RETAIN` posture: the init keeps SIGNAL, TRANSFER and HANDOUT on the endpoint, so

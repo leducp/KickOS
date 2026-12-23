@@ -228,32 +228,20 @@ namespace kickos
         return false;
     }
 
-    namespace
+    arch_mpu_region const* caller_device_window(uintptr_t place)
     {
-        // Require the exact base of a device window the thread holds, its device regions being
-        // the ownership record. A sub-block grant must not resolve to the enclosing block.
-        size_t mmio_block_of(Thread const* c, uintptr_t base)
+        Thread const* const c = sched::current();
+        if (c == nullptr or place >= KICKOS_MAX_THREAD_WINDOWS)
         {
-            for (arch_mpu_region const& r : c->mpu)
-            {
-                if ((r.attr & ARCH_MPU_DEV) != 0 and r.base == base)
-                {
-                    return r.size;
-                }
-            }
-            return 0;
+            return nullptr;
         }
-    }
-
-    // The sole authorisation for arch_periph_enable: the caller must own the whole block.
-    bool caller_holds_mmio_block(uintptr_t base)
-    {
-        Thread* c = sched::current();
-        if (c == nullptr)
+        uint8_t flags = 0;
+        arch_mpu_region const* const r = c->mpu.window(static_cast<uint32_t>(place), &flags);
+        if (r == nullptr or (r->attr & ARCH_MPU_DEV) == 0)
         {
-            return false;
+            return nullptr;
         }
-        return mmio_block_of(c, base) != 0;
+        return r;
     }
 
     namespace
@@ -329,11 +317,8 @@ namespace kickos
     {
         IrqLock lock;
         Thread* const c = sched::current();
-        if (c == nullptr or out == 0 or (out & (alignof(kos_window) - 1u)) != 0)
-        {
-            return -KOS_EINVAL;
-        }
-        if (not user_writable_ok(out, sizeof(kos_window)))
+        if (out == 0 or (out & (alignof(kos_window) - 1u)) != 0
+            or not user_writable_ok(out, sizeof(kos_window)))
         {
             return -KOS_EFAULT;
         }
@@ -341,9 +326,9 @@ namespace kickos
         kos_window w;
         kmemset(&w, 0, sizeof(w));
         uint32_t const at = static_cast<uint32_t>(index);
-        if (at != index or not thread_window_at(c, at, &w))
+        if (c == nullptr or at != index or not thread_window_at(c, at, &w))
         {
-            return -KOS_EINVAL;
+            return -KOS_EBADF;
         }
         if (not kaccess_to_user(user_space_of(c), out, &w, sizeof(w)))
         {
@@ -352,56 +337,36 @@ namespace kickos
         return 0;
     }
 
-    int port_reg_write_call(uintptr_t base, uintptr_t offset, uintptr_t value)
+    int port_reg_write_call(uintptr_t place, uintptr_t offset, uintptr_t value)
     {
 #if KICKOS_ARCH_HAS_PORTS
-        if (offset > 0xffffu or base > 0xffffu - offset or value > 0xffu)
+        if (value > 0xffu)
         {
             return -KOS_EINVAL;
         }
         IrqLock lock;
-        Thread* const c = sched::current();
-        uintptr_t const port = base + offset;
-        bool held = false;
+        Thread const* const c = sched::current();
         for (uint8_t r = 0; c != nullptr and r < c->ctx.port_count; r++)
         {
-            if (port >= c->ctx.ports[r].base and port <= c->ctx.ports[r].last)
+            if (((c->ctx.port_places >> (2u * r)) & 3u) != place)
             {
-                held = true;
+                continue;
             }
+            uintptr_t const first = c->ctx.ports[r].base;
+            if (offset > static_cast<uintptr_t>(c->ctx.ports[r].last) - first)
+            {
+                return -KOS_EINVAL;
+            }
+            return arch_port_reg_write(static_cast<uint16_t>(first + offset),
+                                       static_cast<uint8_t>(value));
         }
-        if (not held)
-        {
-            return -KOS_EPERM;
-        }
-        return arch_port_reg_write(static_cast<uint16_t>(port), static_cast<uint8_t>(value));
+        return -KOS_EBADF;
 #else
-        (void)base;
+        (void)place;
         (void)offset;
         (void)value;
         return -KOS_ENOSYS;
 #endif
-    }
-
-    bool caller_holds_mmio_reg(uintptr_t base, uintptr_t offset)
-    {
-        Thread* c = sched::current();
-        if (c == nullptr)
-        {
-            return false;
-        }
-        size_t const size = mmio_block_of(c, base);
-        if (size == 0)
-        {
-            return false;
-        }
-        // Compared against the size, never as base + offset + 4: the window size is the only
-        // operand that cannot wrap here.
-        if (offset > size)
-        {
-            return false;
-        }
-        return size - offset >= sizeof(uint32_t);
     }
 
     bool user_readable_ok(uintptr_t ptr, size_t len)

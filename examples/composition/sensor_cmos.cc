@@ -28,13 +28,13 @@ namespace
         return v;
     }
 
-    bool read_register(uintptr_t base, uint32_t reg, uint8_t* out)
+    bool read_register(kos_window_t ports, uint32_t reg, uint8_t* out)
     {
-        if (kos_port_reg_write(base, INDEX, reg) != 0)
+        if (kos_port_reg_write(kos_window_index(ports), INDEX, reg) != 0)
         {
             return false;
         }
-        *out = inb(static_cast<uint16_t>(base + DATA_OFFSET));
+        *out = inb(static_cast<uint16_t>(reinterpret_cast<uintptr_t>(kos_window_addr(ports)) + DATA_OFFSET));
         return true;
     }
 }
@@ -44,7 +44,6 @@ int main(int, char**)
     // A port lookup answers the same handle as a memory one; its address is the first port.
     kos_window_t const rtc_ports = kos_grant_ports("/raw/cmos_rtc");
     kos_window_t const history_window = kos_grant_mem("/shm/history");
-    uintptr_t const base = reinterpret_cast<uintptr_t>(kos_window_addr(rtc_ports));
     auto const hist = static_cast<history*>(kos_window_addr(history_window));
     kos_cap_t const served = kos_grant_endpoint("/svc/sensor");
     if (kos_window_size(rtc_ports) <= DATA_OFFSET or hist == nullptr
@@ -73,9 +72,9 @@ int main(int, char**)
         bool ok = true;
         for (int i = 0; i < 1000 and ok and (status & STATUS_A_UPDATING) != 0; i++)
         {
-            ok = read_register(base, REG_STATUS_A, &status);
+            ok = read_register(rtc_ports, REG_STATUS_A, &status);
         }
-        if (ok and (status & STATUS_A_UPDATING) == 0 and read_register(base, REG_SECONDS, &seconds))
+        if (ok and (status & STATUS_A_UPDATING) == 0 and read_register(rtc_ports, REG_SECONDS, &seconds))
         {
             s.value = seconds;
             history_append(hist, s.value);

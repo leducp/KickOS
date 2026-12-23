@@ -193,9 +193,9 @@ and gates on CDC host-drain, so app/boot output is dropped; UART0 does not.
   `qemu-system-aarch64 -M imx8mp-evk` (11.1.0) and nothing else. The board is `arch/arm64` /
   arch `armv8a` / chip `imx8mp`, translating exactly as `qemu-arm64` is, and a full run read
   48 of 48 on 2026-09-02. Its selftest
-  is 143 arms with ONE partial and ZERO skips, the partial being `periph_reg_write_unheld` for
-  the same reason it is one on `qemu-arm64`: the board mints no free DEV window, its map keeping
-  the device gigabyte EL1-only. What separates it from `qemu-arm64` is three structural facts
+  is 143 arms with ONE partial and ZERO skips, the partial being `periph_reg_write_unheld`: the
+  discovery mints no free DEV window on a translating chip, and the suite names it a device
+  on QEMU `virt` alone. What separates it from `qemu-arm64` is three structural facts
   rather than a different address map.
   - **IT HANDS OVER AT EL3 WITH NO FIRMWARE UNDER IT, so the chip's `startup.S` stands in for
     the BL31 an EVK would have run.** The machine sets no PSCI conduit and leaves EL3
@@ -319,12 +319,10 @@ and gates on CDC host-drain, so app/boot output is dropped; UART0 does not.
   On QEMU every ASID change also flushes the emulator's own TLB, so a trap-heavy wall-clock bench
   row on an A53 preset reads two to three times its old value. `imx8mp-evk` takes the software form
   too, unwitnessed on silicon.
-- **`qemu-arm64`'s selftest declares exactly one PARTIAL and zero skips**, over 134 arms
-  (re-derived 2026-08-29, the plan line reading `1..134`). The partial is
-  `periph_reg_write_unheld`: `virt_arm64` names no MMIO window a driver could be granted -- its
-  map keeps the device gigabyte EL1-only, and its `arch_mpu_region_encodable` answers false
-  because protection here is a page table rather than a descriptor list -- so that arm's
-  free-window half finds nothing to take. Its reserved set is the GIC's frames, the ones
+- **`qemu-arm64`'s selftest declares no PARTIAL and zero skips on one kernel core.** The
+  discovery of `periph_reg_write_unheld` finds no window here, a device window being whole
+  granules on a translating chip, so the build names that arm the RTC's window
+  (`platform/virt_arm64/chip.yaml`, `rtc`), and its held half runs. Its reserved set is the GIC's frames, the ones
   `platform/virt_arm64/chip.yaml` marks `owner: kernel`: the timebase and the translation controls
   are system registers, so no grant can name either. `EXPECT_SKIPS` is empty on this board, so any provisioning skip at all
   is a failure rather than a posture. A vacuity skip (`# SKIP VACUOUS`) is permitted here as it
@@ -1675,7 +1673,7 @@ plus the board pin map). Captured over the OpenSDA J-Link VCOM; both banners sta
 What makes this a stage-3 witness rather than a sixth repeat of stage 2: **root writes no MMIO on
 this board at all.** The other five got flipped by taking the peripheral work out of the image
 (console-only, or the empty service list); this one keeps both drivers and moves the work across a
-seam instead. The polled UART0 console driver and `k64dspi` each call `kos_periph_enable(win)` as their own first act, so
+seam instead. The polled UART0 console driver and `k64dspi` each call `kos_periph_enable` on the place of their window as their own first act, so
 the `SIM_SCGC*` clock ungate and the `AIPS0` PACR unprotect happen inside the unprivileged window
 holder rather than in root, and the four DSPI pins moved into the board pin map, which root applied
 through `kos_pinmux_set` before any service started. The frdmk64f service list therefore came off the
@@ -1742,8 +1740,8 @@ PMSAv7 boards there is no `MMFAR` to cross-check.
 **What had to close first: the clock gate and the bus protect were root's.** Both drivers' bring-up
 wrote `SIM_SCGC4`/`SIM_SCGC6` and the `AIPS0` PACR directly, and no window grant can ever cover those
 -- they are chip-global registers, and SYSMPU cannot gate peripherals at all. That seam is
-`arch_periph_enable`, keyed on the exact register-block base and gated on possession of a live DEV
-window at that base rather than on an authority bit; the contract and the per-chip table are in
+`arch_periph_enable`, keyed on the exact register-block base. The caller names the block by the
+place of a DEV window it holds, never by an address, and no authority bit is asked; the contract and the per-chip table are in
 `porting.md`. The **PIT is deliberately absent from that table**: `AIPS0` classifies per 4 KiB slot,
 so a granted channel-2 window would also expose the chained ch0+ch1 pair `arch_clock_now` runs on, so
 the PIT stays kernel-gated at boot instead.
@@ -1926,8 +1924,8 @@ and reads the other way: the console driver's up line IS on its wire, because it
 
 **Eight things are under test here, three from the first half and five from the second.** The first
 three: the privileged-write seam `KOS_SYS_PERIPH_REG_WRITE` /
-`arch_periph_reg_write`, possession-gated on a live DEV window based exactly at the block base, now
-also bounded so the region CONTAINS the target word, and narrowed further by an exact
+`arch_periph_reg_write`, which the caller reaches through the place of a DEV window it holds,
+bounded so the window CONTAINS the target word, and narrowed further by an exact
 `(base, offset)` allowlist per chip; on the XMC4800 that allowlist is U0C1 `FDR` `0x010`,
 `BRG` `0x014` and `CCR` `0x040`, the registers the XMC4800 reference manual marks `Write = PV`
 (RM V1.3 Table 18-20). Then the deletion of the root-privilege knob, of its banner suffix, and of
@@ -2612,10 +2610,12 @@ pad=1/1` reads the pad register back against the drive on all ten cycles, and th
 `PORT8.PMR` poke traps, so the MPU was live throughout.
 
 **The `periph_enable` split is the two-arm possession probe, and the two codes mean different
-things.** Root answers `-1` (`-KOS_EPERM`): it holds no window, so possession refuses it. The holder
+things.** Root answers `-9` (`-KOS_EBADF`): it holds no window, so the place it names is empty
+(this capture printed `-1`, the code of that time). The holder
 answered `-38` (`-KOS_ENOSYS`) in this capture: possession PASSED and the call reached a seam that
 had no RX backend then. RX72M now has one, which tables RIIC0 to RIIC2 and the SCI channels but
-the console, so the holder of the port block gets `-22` (`-KOS_EINVAL`), and `rxdrv` expects that.
+the console and has nothing to gate on the port block, so its holder gets 0, and `rxdrv` expects
+that.
 A single arm could not separate those, which is the point of running both.
 
 **`esp32c6-wroom` -- a real linker bug, and a recorded witness that had passed by LUCK.**
@@ -2680,8 +2680,8 @@ MPU FAULT: task 'c6blink' attempted write at 0x6009157c -- reported
 
 Same two-arm possession split as `rxdrv` (`-1` from root, `-38` from the holder), the pad tracked on
 all ten cycles through a 64-byte PMP window, and the ungranted out-select trapped. The C6 backend
-now tables the RMT and the UARTs but the console, so the holder of the GPIO bank gets `-22`
-(`-KOS_EINVAL`), and `c6blink` expects that. `selftest`
+now tables the RMT and the UARTs but the console and has nothing to gate on the GPIO bank, so its
+holder gets 0, and `c6blink` expects that. `selftest`
 post-fix: `1..67`, every case `ok`, `# skipped: 0`, `# all tests passed`, and
 
 ```

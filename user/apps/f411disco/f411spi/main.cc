@@ -94,7 +94,7 @@ int main(int, char**)
     }
 
     // Every register write below is discarded while SPI1 is clock-gated.
-    int rc = kos_periph_enable(win);
+    int rc = kos_periph_enable(kos_window_index(window));
     if (rc != 0)
     {
         give_up("periph_enable(SPI1)", rc);

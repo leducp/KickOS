@@ -16,16 +16,16 @@
 
 namespace kickos::pl011
 {
-    // 0 for a base that is no UART's, or while clk_peri runs off the ring oscillator.
-    inline uint32_t clock_hz(uintptr_t base)
+    // 0 for a place that holds no UART's window, or while clk_peri runs off the ring oscillator.
+    inline uint32_t clock_hz(uint32_t window)
     {
-        return kos_periph_clock_hz(base);
+        return kos_periph_clock_hz(window);
     }
 
     // A UART the boot did not start is held in reset, where its registers do not answer.
-    inline int32_t enable(uintptr_t base)
+    inline int32_t enable(uint32_t window)
     {
-        return kos_periph_enable(base);
+        return kos_periph_enable(window);
     }
 }
 

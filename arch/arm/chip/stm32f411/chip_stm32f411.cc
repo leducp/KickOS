@@ -440,13 +440,17 @@ int arch_periph_enable(uintptr_t base)
         r32(rcc::APB2ENR) |= rcc::APB2ENR_SPI1EN;
         return 0;
     }
-    if (is_usart(base) and base != CONSOLE_BASE)
+    if (base == CONSOLE_BASE)
+    {
+        return -KOS_EBUSY;
+    }
+    if (is_usart(base))
     {
         usart_clock const gate = usart_clock_of(base);
         r32(gate.enr) |= gate.enr_bit;
         return 0;
     }
-    return -KOS_EINVAL;
+    return -KOS_ENOTSUP;
 }
 
 int arch_bitband_present(void)

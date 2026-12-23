@@ -23,6 +23,7 @@ namespace
     {
         EXPECT_EQ(kos_window_addr(w), nullptr);
         EXPECT_EQ(kos_window_size(w), 0u);
+        EXPECT_EQ(kos_window_index(w), KOS_TABLE_NONE);
     }
 
     class Lookup : public ::testing::Test
@@ -42,6 +43,7 @@ namespace
         kos_window_t const cmos = seam::grant_ports(seam::task("sensor"), "/raw/cmos_rtc");
         EXPECT_EQ(reinterpret_cast<uintptr_t>(kos_window_addr(cmos)), CMOS_FIRST_PORT);
         EXPECT_EQ(kos_window_size(cmos), CMOS_PORTS);
+        EXPECT_EQ(kos_window_index(cmos), 1u);
         EXPECT_EQ(seam::asked, std::vector<uint32_t>{1u});
     }
 
@@ -50,7 +52,9 @@ namespace
         kos_self_t const* const sensor = seam::task("sensor");
         EXPECT_EQ(reinterpret_cast<uintptr_t>(kos_window_addr(seam::grant_mmio(sensor, "/raw/hpet"))), HPET_MAPPED);
         EXPECT_EQ(kos_window_addr(seam::grant_mem(sensor, "/shm/history")), g_history);
-        EXPECT_EQ(seam::asked, (std::vector<uint32_t>{0u, 2u}));
+        EXPECT_EQ(kos_window_index(seam::grant_mmio(sensor, "/raw/hpet")), 0u);
+        EXPECT_EQ(kos_window_index(seam::grant_mem(sensor, "/shm/history")), 2u);
+        EXPECT_EQ(seam::asked, (std::vector<uint32_t>{0u, 2u, 0u, 2u}));
     }
 
     TEST_F(Lookup, a_port_range_and_a_device_window_are_not_each_other)

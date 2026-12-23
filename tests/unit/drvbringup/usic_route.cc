@@ -4,8 +4,9 @@
 // The XMC4800 USIC engines route their events onto the service request their config's line index
 // names: the SSC engine (system/driver/xmc4800/xmcssc/spi_usic.cc) its receive events, the UART
 // backend (system/driver/xmc4800/uart_usic.cc) its transmit-buffer event. Each opens a host buffer
-// as its window, prefilled with a sentinel, over the fakes below. The UART backend's base rules
-// ride the same buffer: a refused open leaves base 0, a close zeroes it, and a close the
+// as its window, prefilled with a sentinel, over window_fake.h and the fakes below, which hand the
+// buffer out at one place and take that place in every peripheral call. The UART backend's regs
+// rules ride the same buffer: a refused open leaves regs 0, a close zeroes it, and a close the
 // platform denies keeps it.
 
 #include <kickos/driver/spi.h>
@@ -15,6 +16,8 @@
 #include <kickos/sys/uart.h>
 
 #include <regs/usic.h>
+
+#include "window_fake.h"
 #include <usic_class.h>
 
 #include <gtest/gtest.h>
@@ -31,6 +34,17 @@ namespace
 
     alignas(512) uint32_t g_window[0x200u / 4u];
 
+    constexpr char BUS[] = "/dev/spi0";
+    constexpr char DEVICE[] = "/raw/usic0/ch1";
+    constexpr uint32_t PLACE = 4u;
+    constexpr uint32_t NO_PLACE = 0xFFFFFFFFu;
+
+    kickos::test::WindowFake& g_held = kickos::test::g_window;
+
+    uint32_t g_reg_writes = 0;
+    uint32_t g_reg_write_place = NO_PLACE;
+    uint32_t g_clock_place = NO_PLACE;
+
     uint32_t word(uintptr_t offset)
     {
         return g_window[offset / 4u];
@@ -42,6 +56,8 @@ namespace
         {
             w = SENTINEL;
         }
+        g_held = {PLACE, reinterpret_cast<uintptr_t>(g_window), sizeof(g_window), KOS_WINDOW_DEVICE,
+                  DEVICE};
     }
 
     // What the platform does with a privileged register write.
@@ -79,13 +95,20 @@ extern "C"
         return 0;
     }
 
-    uint32_t kos_periph_clock_hz(uintptr_t)
+    uint32_t kos_periph_clock_hz(uint32_t window)
     {
+        g_clock_place = window;
         return PERIPH_HZ;
     }
 
-    int kos_periph_reg_write(uintptr_t base, uintptr_t offset, uint32_t value)
+    int kos_periph_reg_write(uint32_t window, uint32_t offset, uint32_t value)
     {
+        g_reg_writes++;
+        g_reg_write_place = window;
+        if (window != g_held.place)
+        {
+            return -KOS_EBADF;
+        }
         if (g_stored_first != 0u)
         {
             g_stored_first--;
@@ -98,7 +121,7 @@ extern "C"
         {
             return 0;
         }
-        memcpy(reinterpret_cast<void*>(base + offset), &value, sizeof(value));
+        memcpy(reinterpret_cast<unsigned char*>(g_window) + offset, &value, sizeof(value));
         return 0;
     }
 }
@@ -110,19 +133,41 @@ bool kickos::xmc::driver::usic_tx_ready(uintptr_t)
 
 namespace
 {
-    int32_t spi_open_on(uint32_t index)
+    struct kos_spi_bus_config spi_config(uint32_t index)
     {
-        prefill();
         struct kos_spi_bus_config cfg = {};
-        cfg.base = reinterpret_cast<uintptr_t>(g_window);
-        cfg.ep = KOS_CAP_NONE;
         cfg.irq = 3;
         cfg.notify = 4;
         cfg.notify_bit = 0u;
         cfg.irq_index = index;
-        struct kos_spi_bus bus = {};
-        return kos_spi_bus_open(&bus, &cfg);
+        return cfg;
     }
+
+    int32_t spi_open_on(uint32_t index)
+    {
+        prefill();
+        struct kos_spi_bus_config const cfg = spi_config(index);
+        struct kos_spi_bus bus = {};
+        return kos_spi_bus_open_window(&bus, PLACE, DEVICE, &cfg);
+    }
+
+    class UsicSpiPlace : public ::testing::Test
+    {
+      protected:
+        void SetUp() override
+        {
+            prefill();
+            g_reg_write = RegWrite::STORED;
+            g_stored_first = 0u;
+            g_reg_writes = 0u;
+            g_reg_write_place = NO_PLACE;
+            g_clock_place = NO_PLACE;
+            bus_.regs = 0x1234u;
+        }
+
+        struct kos_spi_bus_config const cfg_ = spi_config(1u);
+        struct kos_spi_bus bus_ = {};
+    };
 
     struct kos_uart_stats g_stats;
 
@@ -132,7 +177,6 @@ namespace
         g_window[ru::off::FDR / 4u] = ru::FDR_DM_FRACTIONAL | 0x100u;
         g_window[ru::off::BRG / 4u] = 0u;
         struct kos_uart_config cfg = {};
-        cfg.base = reinterpret_cast<uintptr_t>(g_window);
         cfg.stats = &g_stats;
         cfg.baud = 0u;
         cfg.data_bits = 8u;
@@ -140,7 +184,7 @@ namespace
         cfg.stop_bits = 1u;
         cfg.line_index = index;
         struct kos_uart dev = {};
-        return kos_uart_open(&dev, &cfg);
+        return kos_uart_open_window(&dev, PLACE, nullptr, &cfg);
     }
 }
 
@@ -179,11 +223,65 @@ TEST(UsicRoute, a_uart_line_index_past_the_module_s_service_requests_is_refused_
     EXPECT_EQ(word(ru::off::CCR), SENTINEL);
 }
 
+TEST_F(UsicSpiPlace, the_peripheral_calls_take_the_place_and_an_empty_one_is_ebadf)
+{
+    constexpr uint32_t OTHER_PLACE = 7u;
+    EXPECT_EQ(kos_spi_bus_open_window(&bus_, OTHER_PLACE, DEVICE, &cfg_), -KOS_EBADF);
+    EXPECT_EQ(bus_.regs, 0u);
+    EXPECT_EQ(word(ru::off::KSCFG), SENTINEL);
+    EXPECT_EQ(g_reg_writes, 0u);
+
+    g_held.place = OTHER_PLACE;
+    ASSERT_EQ(kos_spi_bus_open_window(&bus_, OTHER_PLACE, DEVICE, &cfg_), 0);
+    EXPECT_EQ(bus_.regs, reinterpret_cast<uintptr_t>(g_window));
+    EXPECT_EQ(bus_.window, OTHER_PLACE);
+    EXPECT_EQ(word(ru::off::KSCFG), ru::KSCFG_MODEN | ru::KSCFG_BPMODEN);
+    EXPECT_EQ(g_reg_writes, 3u) << "FDR, BRG and CCR";
+    EXPECT_EQ(g_reg_write_place, OTHER_PLACE);
+
+    struct kos_spi_device_config dcfg = {};
+    dcfg.cs_policy = KOS_BUS_CS_HW;
+    struct kos_spi_device d;
+    EXPECT_GT(kos_spi_device_open(&d, &bus_, &dcfg), 0);
+    EXPECT_EQ(g_clock_place, OTHER_PLACE);
+
+    g_reg_write_place = NO_PLACE;
+    EXPECT_EQ(kos_spi_bus_close(&bus_), 0);
+    EXPECT_EQ(g_reg_write_place, OTHER_PLACE) << "the CCR store of the close";
+    EXPECT_EQ(bus_.regs, 0u);
+}
+
+TEST_F(UsicSpiPlace, an_open_by_name_goes_through_the_grant_of_the_row_s_device)
+{
+    ASSERT_EQ(kos_spi_bus_open(&bus_, BUS, &cfg_), 0);
+    EXPECT_EQ(bus_.regs, reinterpret_cast<uintptr_t>(g_window));
+    EXPECT_EQ(bus_.window, PLACE);
+    EXPECT_EQ(word(ru::off::INPR), (1u << ru::INPR_RINP_SHIFT) | (1u << ru::INPR_AINP_SHIFT));
+    EXPECT_EQ(kos_spi_bus_close(&bus_), 0);
+
+    bus_.regs = 0x1234u;
+    EXPECT_EQ(kos_spi_bus_open(&bus_, "/dev/spi9", &cfg_), -KOS_ENOENT);
+    EXPECT_EQ(bus_.regs, 0u);
+    g_held.granted = "/raw/usic0/ch0";
+    EXPECT_EQ(kos_spi_bus_open(&bus_, BUS, &cfg_), -KOS_EACCES) << "the grant of another device";
+    EXPECT_EQ(bus_.regs, 0u);
+    EXPECT_EQ(kos_spi_bus_open(&bus_, nullptr, &cfg_), -KOS_EINVAL);
+}
+
+TEST_F(UsicSpiPlace, a_device_of_another_class_is_refused)
+{
+    bus_.regs = 0x1234u;
+    EXPECT_EQ(kos_spi_bus_open(&bus_, "/dev/uart1", &cfg_), -KOS_ENOENT) << "a row over a held device";
+    EXPECT_EQ(bus_.regs, 0u);
+    EXPECT_EQ(word(ru::off::KSCFG), SENTINEL) << "the channel was programmed";
+    EXPECT_EQ(g_reg_writes, 0u);
+}
+
 namespace
 {
     constexpr uintptr_t POISON = 0xDEAD0000u;
 
-    class UsicUartBase : public ::testing::Test
+    class UsicUartRegs : public ::testing::Test
     {
       protected:
         void SetUp() override
@@ -192,12 +290,11 @@ namespace
             g_window[ru::off::FDR / 4u] = ru::FDR_DM_FRACTIONAL | 0x100u;
             g_window[ru::off::BRG / 4u] = 0u;
             g_reg_write = RegWrite::STORED;
-            cfg_.base = reinterpret_cast<uintptr_t>(g_window);
             cfg_.stats = &g_stats;
             cfg_.data_bits = 8u;
             cfg_.parity = KOS_UART_PARITY_NONE;
             cfg_.stop_bits = 1u;
-            uart_.base = POISON;
+            uart_.regs = POISON;
         }
 
         void TearDown() override
@@ -211,67 +308,67 @@ namespace
     };
 }
 
-TEST_F(UsicUartBase, an_open_the_cfg_check_refuses_leaves_base_0)
+TEST_F(UsicUartRegs, an_open_the_cfg_check_refuses_leaves_regs_0)
 {
     cfg_.rsv = 1u;
-    EXPECT_EQ(kos_uart_open(&uart_, &cfg_), -KOS_EINVAL);
-    EXPECT_EQ(uart_.base, 0u);
+    EXPECT_EQ(kos_uart_open_window(&uart_, PLACE, nullptr, &cfg_), -KOS_EINVAL);
+    EXPECT_EQ(uart_.regs, 0u);
 }
 
-TEST_F(UsicUartBase, an_open_whose_channel_enable_the_platform_refuses_leaves_base_0)
+TEST_F(UsicUartRegs, an_open_whose_channel_enable_the_platform_refuses_leaves_regs_0)
 {
     g_reg_write = RegWrite::REFUSED;
-    EXPECT_EQ(kos_uart_open(&uart_, &cfg_), -KOS_EPERM);
-    EXPECT_EQ(uart_.base, 0u);
+    EXPECT_EQ(kos_uart_open_window(&uart_, PLACE, nullptr, &cfg_), -KOS_EPERM);
+    EXPECT_EQ(uart_.regs, 0u);
 }
 
-TEST_F(UsicUartBase, an_open_whose_channel_enable_the_bus_discards_leaves_base_0)
+TEST_F(UsicUartRegs, an_open_whose_channel_enable_the_bus_discards_leaves_regs_0)
 {
     g_reg_write = RegWrite::DISCARDED;
-    EXPECT_EQ(kos_uart_open(&uart_, &cfg_), -KOS_EPERM);
-    EXPECT_EQ(uart_.base, 0u);
+    EXPECT_EQ(kos_uart_open_window(&uart_, PLACE, nullptr, &cfg_), -KOS_EPERM);
+    EXPECT_EQ(uart_.regs, 0u);
 }
 
-TEST_F(UsicUartBase, an_open_that_cannot_report_its_rate_closes_the_channel_and_leaves_base_0)
+TEST_F(UsicUartRegs, an_open_that_cannot_report_its_rate_closes_the_channel_and_leaves_regs_0)
 {
     g_window[ru::off::FDR / 4u] = 0u;
-    EXPECT_EQ(kos_uart_open(&uart_, &cfg_), -KOS_ENOTSUP);
-    EXPECT_EQ(uart_.base, 0u);
+    EXPECT_EQ(kos_uart_open_window(&uart_, PLACE, nullptr, &cfg_), -KOS_ENOTSUP);
+    EXPECT_EQ(uart_.regs, 0u);
     EXPECT_EQ(word(ru::off::CCR), 0u) << "a refused open left the channel enabled";
 }
 
-TEST_F(UsicUartBase, a_refused_open_whose_close_the_platform_denies_still_leaves_base_0)
+TEST_F(UsicUartRegs, a_refused_open_whose_close_the_platform_denies_still_leaves_regs_0)
 {
     g_window[ru::off::FDR / 4u] = 0u;
     g_stored_first = 1u;
     g_reg_write = RegWrite::REFUSED;
-    EXPECT_EQ(kos_uart_open(&uart_, &cfg_), -KOS_ENOTSUP);
-    EXPECT_EQ(uart_.base, 0u);
+    EXPECT_EQ(kos_uart_open_window(&uart_, PLACE, nullptr, &cfg_), -KOS_ENOTSUP);
+    EXPECT_EQ(uart_.regs, 0u);
 }
 
-TEST_F(UsicUartBase, a_close_zeroes_the_base_and_a_second_one_touches_nothing)
+TEST_F(UsicUartRegs, a_close_zeroes_regs_and_a_second_one_touches_nothing)
 {
-    ASSERT_GT(kos_uart_open(&uart_, &cfg_), 0);
+    ASSERT_GT(kos_uart_open_window(&uart_, PLACE, nullptr, &cfg_), 0);
     EXPECT_EQ(kos_uart_close(&uart_), 0);
     EXPECT_EQ(word(ru::off::CCR), 0u);
-    EXPECT_EQ(uart_.base, 0u);
+    EXPECT_EQ(uart_.regs, 0u);
     g_window[ru::off::CCR / 4u] = SENTINEL;
     EXPECT_EQ(kos_uart_close(&uart_), 0);
-    EXPECT_EQ(word(ru::off::CCR), SENTINEL) << "a store through base 0";
+    EXPECT_EQ(word(ru::off::CCR), SENTINEL) << "a store through regs 0";
 }
 
-TEST_F(UsicUartBase, a_close_the_platform_denies_keeps_the_base_for_a_retry)
+TEST_F(UsicUartRegs, a_close_the_platform_denies_keeps_regs_for_a_retry)
 {
-    ASSERT_GT(kos_uart_open(&uart_, &cfg_), 0);
-    uintptr_t const base = uart_.base;
+    ASSERT_GT(kos_uart_open_window(&uart_, PLACE, nullptr, &cfg_), 0);
+    uintptr_t const regs = uart_.regs;
     g_reg_write = RegWrite::REFUSED;
     EXPECT_EQ(kos_uart_close(&uart_), -KOS_EPERM);
-    EXPECT_EQ(uart_.base, base);
+    EXPECT_EQ(uart_.regs, regs);
     g_reg_write = RegWrite::DISCARDED;
     EXPECT_EQ(kos_uart_close(&uart_), -KOS_EPERM);
-    EXPECT_EQ(uart_.base, base);
+    EXPECT_EQ(uart_.regs, regs);
     g_reg_write = RegWrite::STORED;
     EXPECT_EQ(kos_uart_close(&uart_), 0);
-    EXPECT_EQ(uart_.base, 0u);
+    EXPECT_EQ(uart_.regs, 0u);
     EXPECT_EQ(word(ru::off::CCR), 0u);
 }

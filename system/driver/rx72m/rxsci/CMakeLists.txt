@@ -14,7 +14,9 @@
 # Both lines EDGE: a raise taken while a line is masked latches and redelivers on the rearm.
 # TEI and ERI are LEVEL and are not claimed (see rxsci.h). One wait covers both lines and the
 # doorbell, so the window holder services RXI itself.
-kickos_add_driver(rxsci SOURCES rxsci.cc ../uart_sci.cc REGDIR arch/rx/chip/rx72m
+kickos_add_driver(rxsci SOURCES rxsci.cc ../uart_sci.cc
+                          "${PROJECT_SOURCE_DIR}/system/driver/front/uart_front.cc"
+                  REGDIR arch/rx/chip/rx72m
                   WINDOWS regs LINES txi:edge rxi:edge
                   BLOCK ${KICKOS_UART_BLOCK_SIZE} INIT block_init BARRIER 1 READY uart::KOS_UART_READY_OFFSET
                   POSTURE handover CONSOLE START rxsci_console_start

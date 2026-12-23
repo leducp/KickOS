@@ -17,7 +17,7 @@
 
 [rxdrv] pinmux P80 -> general I/O rc 0
 [rxdrv] pinmux PB1/TXD6 refused (-KOS_EBUSY): console pin is kernel-owned
-[rxdrv] PASS periph_enable holder rc -22 (want -22)
+[rxdrv] PASS periph_enable holder rc 0 (want 0)
 [rxdrv] PORT8 PODR readback 0x1
 [rxdrv] blinking LED6 (P80) via the port window
 [rxdrv] blink 1 pad=0/0 pad=1/1
@@ -31,7 +31,7 @@
 [rxdrv] blink 9 pad=0/0 pad=1/1
 [rxdrv] blink 10 pad=0/0 pad=1/1
 [rxdrv] PASS (pad tracked the drive on every cycle)
-[rxdrv] PASS periph_enable non-holder rc -1 (want -1)
+[rxdrv] PASS periph_enable non-holder rc -9 (want -9)
 [rxdrv] poking UNGRANTED MPC PB1PFS @ 0x0008C199 (expect MPU FAULT)
 
 === THREAD FAULT === thread 'rxpoke' killed, system continues

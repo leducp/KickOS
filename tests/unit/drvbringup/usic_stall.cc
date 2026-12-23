@@ -15,6 +15,8 @@
 
 #include <regs/usic.h>
 
+#include "window_fake.h"
+
 #include <gtest/gtest.h>
 
 #include <stdint.h>
@@ -42,6 +44,9 @@ namespace
     constexpr uint64_t SLOW_WORD_US = (520ull * 1000000ull * 2097152ull + PERIPH_HZ - 1u) / PERIPH_HZ;
 
     alignas(512) uint32_t g_window[0x200u / 4u];
+
+    // The one place of the calling thread's spawn list that holds a window.
+    constexpr uint32_t PLACE = 1u;
 
     uint32_t g_word_us = 0;
     uint32_t g_silent_from = NEVER;
@@ -76,14 +81,14 @@ namespace
             g_fmr_at_poll = 0;
             g_pscr_at_poll = 0;
 
+            kickos::test::g_window = {PLACE, reinterpret_cast<uintptr_t>(g_window), sizeof(g_window),
+                                      KOS_WINDOW_DEVICE, nullptr};
             struct kos_spi_bus_config cfg = {};
-            cfg.base = reinterpret_cast<uintptr_t>(g_window);
-            cfg.ep = KOS_CAP_NONE;
             cfg.irq = 3;
             cfg.notify = 4;
             cfg.notify_bit = 0u;
             cfg.irq_index = 1u;
-            ASSERT_EQ(kos_spi_bus_open(&bus_, &cfg), 0);
+            ASSERT_EQ(kos_spi_bus_open_window(&bus_, PLACE, nullptr, &cfg), 0);
             ASSERT_GT(open_device(&dev_), 0);
         }
 
@@ -169,14 +174,16 @@ extern "C"
         return 0;
     }
 
-    uint32_t kos_periph_clock_hz(uintptr_t)
+    uint32_t kos_periph_clock_hz(uint32_t window)
     {
+        EXPECT_EQ(window, PLACE);
         return PERIPH_HZ;
     }
 
-    int kos_periph_reg_write(uintptr_t base, uintptr_t offset, uint32_t value)
+    int kos_periph_reg_write(uint32_t window, uint32_t offset, uint32_t value)
     {
-        memcpy(reinterpret_cast<void*>(base + offset), &value, sizeof(value));
+        EXPECT_EQ(window, PLACE);
+        memcpy(reinterpret_cast<unsigned char*>(g_window) + offset, &value, sizeof(value));
         return 0;
     }
 }

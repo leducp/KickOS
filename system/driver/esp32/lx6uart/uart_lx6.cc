@@ -6,10 +6,11 @@
 // ch.19, via arch/xtensa/chip/esp32/regs/uart.h.
 
 #include <kickos/driver/uart.h>
+#include <kickos/driver/window.h>
 
 #include <kickos/io/mmio.h>   // r32
 #include <kickos/sys.h>       // kos_periph_clock_hz
-#include <kickos/sys/errno.h> // KOS_ENOTSUP, KOS_ENOSYS
+#include <kickos/sys/errno.h> // KOS_EBADF, KOS_ENOTSUP
 
 #include "../../espuart/uart_esp.h"
 
@@ -22,23 +23,23 @@ namespace
     // CLKDIV is a 20-bit integer plus a 4-bit 1/16 fraction and baud = fclk / (int + frac/16)
     // (TRM Register 19.6), computed as fclk * 16 / clkdiv16 to stay in integer arithmetic.
     // Truncating, so the answer is the achieved rate rounded DOWN.
-    int32_t achieved_baud(uintptr_t base)
+    int32_t achieved_baud(struct kos_uart const* u)
     {
         // CLKDIV counts the APB clock only while CONF0.TICK_REF_ALWAYS_ON selects it; with
         // that bit clear the same divisor is counted against REF_TICK.
-        if ((r32(base + ru::OFF_CONF0) & ru::CONF0_TICK_REF_ALWAYS_ON) == 0u)
+        if ((r32(u->regs + ru::OFF_CONF0) & ru::CONF0_TICK_REF_ALWAYS_ON) == 0u)
         {
             return -KOS_ENOTSUP;
         }
         // APB is a function of a clock-source select the bootloader can have changed (TRM
         // v5.8 Table 7.2-4 p.169), and RTC_CNTL is a reserved block this window's holder
         // cannot read, so the rate comes from the kernel at runtime.
-        uint32_t const clk = kos_periph_clock_hz(base);
+        uint32_t const clk = kos_periph_clock_hz(u->window);
         if (clk == 0u)
         {
-            return -KOS_ENOSYS;
+            return -KOS_ENOTSUP;
         }
-        uint32_t const clkdiv = r32(base + ru::OFF_CLKDIV);
+        uint32_t const clkdiv = r32(u->regs + ru::OFF_CLKDIV);
         uint64_t const clkdiv16 =
             (static_cast<uint64_t>(clkdiv & ru::CLKDIV_INT_MASK) << 4)
             | ((clkdiv >> ru::CLKDIV_FRAC_S) & 0xFu);
@@ -58,13 +59,19 @@ namespace
 extern "C"
 {
 
-int32_t kos_uart_open(struct kos_uart* u, struct kos_uart_config const* cfg)
+int32_t kos_uart_open_window(struct kos_uart* u, uint32_t window, char const*,
+                             struct kos_uart_config const* cfg)
 {
-    u->base = 0u;
+    u->regs = 0u;
     int32_t const bad_cfg = kos_uart_cfg_check(cfg);
     if (bad_cfg != 0)
     {
         return bad_cfg;
+    }
+    uintptr_t const regs = kos_device_window_regs(window);
+    if (regs == 0u)
+    {
+        return -KOS_EBADF;
     }
     // CLKDIV is writable, but the FIFO count reaches zero one frame before the byte leaves
     // the shifter, so a rewrite here re-times a byte still in flight.
@@ -79,17 +86,18 @@ int32_t kos_uart_open(struct kos_uart* u, struct kos_uart_config const* cfg)
         return -KOS_ENOTSUP;
     }
 
-    u->base = cfg->base;
+    u->regs = regs;
+    u->window = static_cast<uint16_t>(window);
     u->stats = cfg->stats;
 
-    r32(u->base + ru::OFF_INT_ENA) = 0;
-    r32(u->base + ru::OFF_INT_CLR) = 0xFFFFFFFFu;
-    r32(u->base + ru::OFF_CONF1) =
+    r32(u->regs + ru::OFF_INT_ENA) = 0;
+    r32(u->regs + ru::OFF_INT_CLR) = 0xFFFFFFFFu;
+    r32(u->regs + ru::OFF_CONF1) =
         ((ru::TXFIFO_EMPTY_THRHD & ru::TXFIFO_EMPTY_THRHD_MASK) << ru::TXFIFO_EMPTY_THRHD_S)
         | ((ru::RXFIFO_FULL_THRHD & ru::RXFIFO_FULL_THRHD_MASK) << ru::RXFIFO_FULL_THRHD_S);
-    r32(u->base + ru::OFF_INT_ENA) = kickos::espuart::RX_INT_MASK;
+    r32(u->regs + ru::OFF_INT_ENA) = kickos::espuart::RX_INT_MASK;
 
-    int32_t const rate = achieved_baud(u->base);
+    int32_t const rate = achieved_baud(u);
     if (rate < 0)
     {
         (void)kos_uart_close(u); // a refused open must not leave a source armed

@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Philippe Leduc
 //
 // The lookups against xmc4800-relax.yaml as written: two packaged drivers, whose grants record
-// neither a slot nor a window place, a sensor that uses /dev/spi0 at slot 0 before serving
+// no slot and whose window sits at place 0, a sensor that uses /dev/spi0 at slot 0 before serving
 // /svc/sensor at slot 1, and health watching spi0 then sensor through a 32-byte status block of
 // its own.
 
@@ -53,13 +53,10 @@ namespace
         EXPECT_EQ(seam::grant_endpoint(seam::task("sensor"), "/svc/sensor"), CAP0 + 1u);
     }
 
-    // The window a grant with no place would alias, KOS_TABLE_NONE taken as an index, answers
-    // here, so only a lookup that asks nothing refuses it. The endpoint a driver serves is at its
-    // entry thread's place of it.
-    TEST_F(Lookup, a_packaged_drivers_grants_answer_invalid_but_its_served_endpoint)
+    // A packaged driver's descriptor places its capabilities, so those grants name no slot. The
+    // endpoint it serves is at its entry thread's place of it.
+    TEST_F(Lookup, a_packaged_drivers_capability_grants_answer_invalid_but_its_served_endpoint)
     {
-        seam::windows.assign(KOS_TABLE_NONE + 1u, seam::window(0, 0, KOS_WINDOW_MEMORY, 0));
-        seam::windows[KOS_TABLE_NONE] = seam::window(0x40030000u, 0x200u, KOS_WINDOW_DEVICE, 0);
         EXPECT_EQ(seam::grant_endpoint(seam::task("console"), "/svc/console"), CAP0 + 2u)
             << "after the notification and the line thread 0 holds";
         EXPECT_EQ(seam::grant_endpoint(seam::task("spi0"), "/dev/spi0"), CAP0 + 0u)
@@ -72,11 +69,29 @@ namespace
             kos_line_t const irq = seam::grant_irq(driver, "irq");
             EXPECT_EQ(irq.cap, KOS_CAP_NONE);
             EXPECT_EQ(irq.index, KOS_TABLE_NONE);
-            kos_window_t const regs = seam::grant_mmio(driver, "regs");
-            EXPECT_EQ(kos_window_addr(regs), nullptr);
-            EXPECT_EQ(kos_window_size(regs), 0u);
         }
         EXPECT_TRUE(seam::asked.empty());
+    }
+
+    TEST_F(Lookup, a_packaged_drivers_window_answers_at_place_0)
+    {
+        constexpr uint32_t CHANNEL = 0x200u;
+        uintptr_t base = 0x40030000u;
+        for (char const* name : {"console", "spi0"})
+        {
+            seam::windows.assign(1u, seam::window(base, CHANNEL, KOS_WINDOW_DEVICE, 0));
+            kos_window_t const regs = seam::grant_mmio(seam::task(name), "regs");
+            EXPECT_EQ(kos_window_addr(regs), reinterpret_cast<void*>(base)) << name;
+            EXPECT_EQ(kos_window_size(regs), CHANNEL) << name;
+            EXPECT_EQ(kos_window_index(regs), 0u) << name;
+            base = base + CHANNEL;
+        }
+        EXPECT_EQ(seam::asked, (std::vector<uint32_t>{0u, 0u}));
+
+        seam::windows.assign(1u, seam::window(0x40030000u, CHANNEL, KOS_WINDOW_MEMORY, 0));
+        kos_window_t const other = seam::grant_mmio(seam::task("console"), "regs");
+        EXPECT_EQ(kos_window_addr(other), nullptr);
+        EXPECT_EQ(kos_window_index(other), KOS_TABLE_NONE);
     }
 
     TEST_F(Lookup, the_status_read_follows_the_watch_order)

@@ -496,7 +496,7 @@ cause is in its milestone's record: `git log -S'THE EXIT RECORD' -- TODO.md`.
       - a `c6txidle` capture from a `KICKOS_WITNESS_TXIDLE` flat tree (M10.6.12 FIRST);
       - UART1 echoing on its own line through a loopback wire;
       - `userbench` on `base` with sixteen aliases, its miss at least four times its hit (M10.8.5);
-      - the `c6blink` rerun: its holder's `periph_enable` answered -22 (M10.8.11);
+      - the `c6blink` rerun: its holder's `periph_enable` now answers 0 (M11.6);
       - the APM backstop (M10.8.12): an LP CPU record on a path other than HP_APM_M2 (an LP store
         through HP_APM M0 or M3, LP_APM or LP_APM0) stopping node 1; and a path turned off by a
         master that keeps re-latching, node 1's stop requested with it. The LP CPU's master ID (1)
@@ -959,14 +959,24 @@ Deliberately left for its own milestone.
         `rx_dropped`, the flush asleep on TEMT for a FIFO still shifting, the divisor read
         through DLAB under a live transmitter, and a boot that programmed no divisor.
 - [ ] **OWED, SILICON: A CONSOLE CAPTURE PER REGION BOARD AFTER THE UART CLASS CHANGES.**
-      `window_base` asks for the instance's window by its place and traps where an enforced
-      board holds none; every engine's open leaves the base 0 on a refusal and its close zeroes
-      it; a hardware overrun counts in `rx_dropped`, `rx_overrun` being gone from the wire; the
+      The IRQ thread opens its channel by the place of its window and traps where that place
+      holds no device window; every engine's open leaves `regs` 0 on a refusal and its close
+      zeroes it; a hardware overrun counts in `rx_dropped`, `rx_overrun` being gone from the wire; the
       RX72M SCI delivers the byte RDR kept at an overrun; the STM32F411 USART counts and drops
       a parity error its transmit path meets, and clears PE only once RXNE is set.
       Compiled for every board, run on qemu-riscv64 and in the host tests alone. Owed: rx72m,
       f411disco, blackpill, frdmk64f, esp32-wroom, esp32c6-wroom, xmc4800-relax, and picopi,
       pizero2350 and teensy41 for the counter fold in their USB consoles.
+- [ ] **OWED, SILICON: THE OPEN BY WINDOW PLACE HAS NO BOARD CAPTURE.** Every UART engine, both
+      USB consoles, the K64F DSPI service and the XMC SSC service open by the place of their
+      window. No board has booted a console or a served bus through it, a board with no memory
+      protection included: `tests/unit/sysdispatch/window_flat.cc` holds the kernel half there.
+- [ ] **OWED, BENCH: `rxdrv`, `c6blink` AND `pvprobe` CAPTURES.** Their fixtures in
+      `tests/integration/app_captures` were written by hand to the unheld answer `-9`
+      (`-KOS_EBADF`); no board printed them. `pvprobe`'s unheld arm also changed what it asks:
+      the place after its own window, where it asked for the sibling channel's base. The
+      holders' `periph_enable` in `rxdrv` and `c6blink` (now 0) and `pvprobe`'s two allowlist
+      refusals (now `-KOS_EPERM`) are hand-written too.
 - [ ] **THE PLIC CONTEXT IS DERIVED FROM THE CORE INDEX, WHICH HOLDS UNDER `-bios none` ALONE.**
       `plic_context` in `chip_virt_rv64.cc` answers `2 x index + 1`: the index is mhartid only
       while this port boots every hart itself, and the numbering is QEMU `virt`'s. The rv64
@@ -1009,12 +1019,10 @@ Deliberately left for its own milestone.
       - The RP's UART that is not the console: its reset released through `kos_periph_enable`
         by the open, and `kos_periph_clock_hz` answering clk_peri for it. No composition of the
         tree opens it.
-      - The window check of the UART service on a region board with this driver.
 - [ ] **THE PL011 CLOCK IS A CHIP CONSTANT ON qemu-arm64.** A chip states it in its
-      `regs/pl011.h`. On qemu-arm64 the driver reaches its window at a seated address, which
-      `kos_periph_clock_hz` cannot name, so the machine's fixed 24 MHz is a constant there, as the
-      16550's is on qemu-riscv64, and the open makes no `kos_periph_enable` call. It moves to the
-      clock service, the device named by its place (device identity, M11.6).
+      `regs/pl011.h`. On qemu-arm64 no chip backend answers `kos_periph_clock_hz`, so the
+      machine's fixed 24 MHz is a constant there, as the 16550's is on qemu-riscv64, and the open
+      makes no `kos_periph_enable` call. Both move to the clock service (device identity, M11.7).
 - [ ] **ON THE RP PARTS A CRYSTAL THAT NEVER STARTS LEAVES THE KERNEL CONSOLE AT NO KNOWN RATE.**
       clk_peri then runs off the ring oscillator, `uart_frame_set` still programs the crystal's
       divisors, and `kos_periph_clock_hz` answers 0 for both UARTs, so `pl011uart` refuses its
@@ -2445,13 +2453,6 @@ here because they are pre-existing isolation facts, not things that pass created
       CPU PLL there is nothing to refuse. Make the coupling a question asked of the chip, and notify
       affected services instead of vetoing. The console is not the only one: drivers size their
       divisors off `kos_periph_clock_hz` too.
-- [ ] **The possession gate has no test distinguishing exact-base from containment.**
-      `caller_holds_mmio_block` matches `r.base == base` exactly. Widening it to a containment test
-      would pass both mutations `periph_enable_unheld` was checked against, so that regression would
-      ship silently. Untestable in-env: the sim's `arch_mpu_region_encodable` is unconditionally
-      false, so no DEV region can exist there. The only route is a hosted unit test that fabricates a
-      `Thread` plus an `arch_mpu_region` array and calls the predicate directly. The harness now
-      exists (`tests/unit/kfixture`); the arm is still owed.
 
 ## Needs hardware (bench time, not code)
 

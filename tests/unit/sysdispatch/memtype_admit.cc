@@ -107,6 +107,77 @@ namespace kickos
                 EXPECT_EQ(spawn_device(), -KOS_EPERM);
             }
 
+            // The window is reached at an address the kernel chose, and the seams are handed
+            // the block's physical base, which is neither that address nor the place.
+            TEST_F(MemtypeAdmit, a_peripheral_call_hands_the_seam_the_physical_base)
+            {
+                kos_thread_t h = KOS_THREAD_NONE;
+                ASSERT_EQ(spawn_device(&h), 0);
+                Thread* const child = kernel().threads.resolve(h);
+                ASSERT_NE(child, nullptr);
+                ASSERT_EQ(err(call_as(child, KOS_SYS_WINDOW_GET, 0, uva(EDIT_OUT))), 0);
+                uintptr_t const win = host<kos_window>(uva(EDIT_OUT))->base;
+                ASSERT_NE(win, STUB_DEVICE_BASE) << "the fixture stopped translating the window";
+
+                g_periph = {};
+                uint32_t const disables = g_periph_disables;
+                EXPECT_EQ(err(call_as(child, KOS_SYS_PERIPH_DISABLE, 0)), 0);
+                ASSERT_EQ(g_periph_disables, disables + 1u);
+                EXPECT_EQ(g_periph_disabled[disables], STUB_DEVICE_BASE);
+
+                EXPECT_EQ(err(call_as(child, KOS_SYS_PERIPH_ENABLE, 0)), 0);
+                EXPECT_EQ(g_periph.enables, 1u);
+                EXPECT_EQ(g_periph.base, STUB_DEVICE_BASE);
+
+                g_periph.base = 0;
+                EXPECT_EQ(call_as(child, KOS_SYS_PERIPH_CLOCK_HZ, 0), STUB_PERIPH_CLOCK_HZ);
+                EXPECT_EQ(g_periph.base, STUB_DEVICE_BASE);
+
+                g_periph.base = 0;
+                EXPECT_EQ(err(call_as(child, KOS_SYS_PERIPH_REG_WRITE, 0,
+                                      STUB_DEVICE_SIZE - 4u, 0x5Au)), 0);
+                EXPECT_EQ(g_periph.base, STUB_DEVICE_BASE);
+                EXPECT_EQ(g_periph.offset, STUB_DEVICE_SIZE - 4u);
+                EXPECT_EQ(err(call_as(child, KOS_SYS_PERIPH_REG_WRITE, 0, STUB_DEVICE_SIZE)),
+                          -KOS_EINVAL);
+
+                // The address it reaches the window at names nothing, and neither does the base.
+                // An address past 32 bits is refused as a word wider than the place argument.
+                int unnamed = -KOS_EBADF;
+                if ((static_cast<uint64_t>(win) >> 32) != 0u)
+                {
+                    unnamed = -KOS_EINVAL;
+                }
+                EXPECT_EQ(err(call_as(child, KOS_SYS_PERIPH_ENABLE, win)), unnamed);
+                EXPECT_EQ(err(call_as(child, KOS_SYS_PERIPH_ENABLE, STUB_DEVICE_BASE)), -KOS_EBADF);
+                EXPECT_EQ(err(call_as(child, KOS_SYS_PERIPH_ENABLE, 1)), -KOS_EBADF);
+                EXPECT_EQ(err(call_as(main_, KOS_SYS_PERIPH_ENABLE, 0)), -KOS_EBADF)
+                    << "the spawner holds no window";
+                EXPECT_EQ(g_periph.enables, 1u);
+            }
+
+            TEST_F(MemtypeAdmit, a_window_get_tells_an_empty_place_from_a_bad_out_pointer)
+            {
+                kos_thread_t h = KOS_THREAD_NONE;
+                ASSERT_EQ(spawn_device(&h), 0);
+                Thread* const child = kernel().threads.resolve(h);
+                ASSERT_NE(child, nullptr);
+                EXPECT_EQ(err(call_as(child, KOS_SYS_WINDOW_GET, 0, uva(EDIT_OUT))), 0);
+                EXPECT_EQ(err(call_as(child, KOS_SYS_WINDOW_GET, 1, uva(EDIT_OUT))), -KOS_EBADF);
+                EXPECT_EQ(err(call_as(child, KOS_SYS_WINDOW_GET, KICKOS_MAX_THREAD_WINDOWS,
+                                      uva(EDIT_OUT))), -KOS_EBADF);
+                EXPECT_EQ(err(call_as(main_, KOS_SYS_WINDOW_GET, 0, uva(EDIT_OUT))), -KOS_EBADF);
+                // The pointer answers first, whatever the place.
+                EXPECT_EQ(err(call_as(child, KOS_SYS_WINDOW_GET, 0, 0)), -KOS_EFAULT);
+                EXPECT_EQ(err(call_as(child, KOS_SYS_WINDOW_GET, 1, 0)), -KOS_EFAULT);
+                EXPECT_EQ(err(call_as(child, KOS_SYS_WINDOW_GET, 0, uva(EDIT_OUT) + 1u)),
+                          -KOS_EFAULT);
+                EXPECT_EQ(err(call_as(child, KOS_SYS_WINDOW_GET, 1, uva(EDIT_OUT) + 1u)),
+                          -KOS_EFAULT);
+                EXPECT_EQ(err(call_as(child, KOS_SYS_WINDOW_GET, 0, STUB_DEVICE_BASE)),
+                          -KOS_EFAULT) << "an address no range of the caller covers";
+            }
+
             TEST_F(MemtypeAdmit, a_device_window_answers_no_kernel_access)
             {
                 kos_thread_t h = KOS_THREAD_NONE;

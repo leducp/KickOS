@@ -42,7 +42,7 @@ namespace
 
     void irq(void* arg)
     {
-        print_index(drv::line_index_of(arg));
+        print_index(static_cast<struct kos_driver_instance const*>(arg)->lines[0].index);
         uint32_t bits = 0;
         if (kos_notify_bind(NOTE) != 0 or kos_notify_wait(1u, kos::after(LINE_WAIT), &bits) != 0)
         {

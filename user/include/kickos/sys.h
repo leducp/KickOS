@@ -493,8 +493,8 @@ int kos_task_state(kos_task_t task, int* status);
 // flags as spawned. A memory window's size is its block's extent: rounded up to the region
 // unit on a region board and to whole pages on a translating one. Its base is where this thread
 // reaches it: the physical base on a region board, the address the kernel chose on a
-// translating one, the first port of a port window. Returns 0 with *out set, or -KOS_EINVAL for
-// an index past the list or a bad `out`, -KOS_EFAULT for an unwritable one.
+// translating one, the first port of a port window. Returns 0 with *out set, or -KOS_EFAULT for
+// a null, misaligned or unwritable `out`, -KOS_EBADF for an index that holds no window.
 int kos_window_get(uint32_t index, struct kos_window* out);
 
 // --- Lookups ------------------------------------------------------------------------------
@@ -503,14 +503,15 @@ int kos_window_get(uint32_t index, struct kos_window* out);
 // task's entry thread, the one the init spawned: a thread the task creates holds only what its
 // own spawn delegates, which the entry passes it. An absent grant, a grant of another kind, a
 // caller outside a declared task, or a window this thread does not hold with the grant's kind, size and flags
-// answers an invalid handle: KOS_CAP_NONE, a window of null address and size 0, a line of
-// KOS_CAP_NONE at KOS_TABLE_NONE.
+// answers an invalid handle: KOS_CAP_NONE, a window of null address and size 0 at KOS_TABLE_NONE,
+// a line of KOS_CAP_NONE at KOS_TABLE_NONE.
 
 typedef struct
 {
     void* addr;
     uint32_t size;
-} kos_window_t; // read through kos_window_addr and kos_window_size
+    uint16_t index; // its place in the calling thread's spawn list, KOS_TABLE_NONE for none
+} kos_window_t; // read through kos_window_addr, kos_window_size and kos_window_index
 
 typedef struct
 {
@@ -546,6 +547,13 @@ static inline uint32_t kos_window_size(kos_window_t window)
 {
     return window.size;
 }
+// Its place in the calling thread's spawn list, which kos_window_get and the peripheral calls
+// take. A place, like the address it answers for, is the calling thread's: it means another
+// window, or none, in another thread, so a class handle is used by the thread that opened it.
+static inline uint32_t kos_window_index(kos_window_t window)
+{
+    return window.index;
+}
 // The i-th task the caller's declaration watches, the one bit i of /init/events stands for, read from record i of
 // its own /init/status. 0, or -KOS_EINVAL (a null `out`, i past the last, or no status window
 // held), -KOS_EOWNERDEAD (the init died with the record half written), `out` then untouched. A
@@ -561,11 +569,13 @@ int kos_task_status(uint32_t i, struct kos_task_status* out);
 _Pragma("GCC diagnostic pop")
 #endif
 
-// Write `value` to I/O port base + offset through the kernel, for a port a port window of the
-// caller's covers but the chip keeps closed to it, such as the CMOS index, whose NMI-mask bit
-// the chip withholds. Returns 0, -KOS_EPERM (no window covers it), -KOS_EINVAL (a port the chip
-// does not keep, or a bit it withholds) or -KOS_ENOSYS (an arch with no ports).
-int kos_port_reg_write(uint16_t base, uint16_t offset, uint8_t value);
+// Write `value` through the kernel to the port at `offset` of a port window, for a port the
+// window covers but the chip keeps closed to its holder, such as the CMOS index, whose NMI-mask
+// bit the chip withholds. `window` is the place of the port window in the list the calling
+// thread was spawned with, as kos_window_get takes it. Returns 0, -KOS_EBADF (the place holds no
+// port window), -KOS_EINVAL (an offset past the window, a port the chip does not keep, or a bit
+// it withholds) or -KOS_ENOSYS (an arch with no ports).
+int kos_port_reg_write(uint32_t window, uint16_t offset, uint8_t value);
 
 // End a task YOU created, as a process is killed: every live member is stopped and runs no
 // further instruction of its own, a member that makes no system call included, without a cleanup
@@ -687,34 +697,37 @@ int kos_notify_wait(uint32_t mask, kos_monotonic_t until, uint32_t* out_bits);
 // On x86_64, the timestamp counter's rate.
 uint64_t kos_cpu_clock_hz(void);
 
-// The branch (peripheral) clock in Hz feeding the register block at `base`, which is the
-// peripheral register-BLOCK base (e.g. UART0 @ 0x4006A000). Returns 0 when the chip does not
-// know this block's clock, or on the host sim. The value is a snapshot: a later retune of
-// this branch is not signalled.
-uint32_t kos_periph_clock_hz(uintptr_t base);
+// The peripheral calls name a block by `window`, the place of a device window in the list the
+// calling thread was spawned with, as kos_window_get takes it, and act on the block that window
+// covers. None takes an address, and holding the window is the whole authorisation.
 
-// Ungate the clock and drop the bus-side supervisor-protect for the register block at
-// `base`, both derived by the kernel from `base`. Call it as the driver's first act:
-// where the bus gates the block, earlier reads BusFault or return stale values and
-// earlier writes are silently discarded. Authorised by possession, not a capability:
-// the caller must hold a live MMIO grant whose base is exactly `base`. Idempotent.
-// Returns 0, -KOS_EPERM (caller does not hold that window), -KOS_EINVAL (no entry for
-// that base, including bases the chip refuses), or -KOS_ENOSYS (no chip backend).
-int kos_periph_enable(uintptr_t base);
+// The branch (peripheral) clock in Hz feeding the block. Returns 0 when the chip does not know
+// this block's clock, when the place holds no device window, or on the host sim. The value is a
+// snapshot: a later retune of this branch is not signalled.
+uint32_t kos_periph_clock_hz(uint32_t window);
 
-// Undo kos_periph_enable's supervisor-protect drop for the block at `base`, under the same
-// possession gate; the clock stays, except on a chip whose one gate is the block's own clock.
-// Where the bus gates the block, it is unreachable from user mode afterwards, its holder
-// included, until the next kos_periph_enable. The holder's death does the same.
-// Idempotent. Returns 0, -KOS_EPERM, -KOS_EINVAL or -KOS_ENOSYS as kos_periph_enable does.
-int kos_periph_disable(uintptr_t base);
+// Ungate the block's clock and drop its bus-side supervisor-protect. Call it as the driver's
+// first act: where the bus gates the block, earlier reads BusFault or return stale values and
+// earlier writes are silently discarded. Idempotent.
+// Returns 0, also for a block with nothing to gate; -KOS_EBADF (the place holds no device
+// window); -KOS_EBUSY (a block the kernel holds); -KOS_EIO (a block that never left reset); or
+// -KOS_ENOTSUP (a block the chip cannot gate, every block on a chip with no backend).
+int kos_periph_enable(uint32_t window);
 
-// Write a chip-allowlisted register at base+offset with kernel privilege.
-// Requires a live MMIO grant whose base matches exactly. Needed for registers
-// whose unprivileged writes are ignored by the bus, such as XMC USIC FDR/BRG/CCR.
-// Returns 0, -KOS_EPERM without the grant, -KOS_EINVAL outside the allowlist,
-// or -KOS_ENOSYS without a backend.
-int kos_periph_reg_write(uintptr_t base, uintptr_t offset, uint32_t value);
+// Undo kos_periph_enable's supervisor-protect drop; the clock stays, except on a chip whose one
+// gate is the block's own clock. Where the bus gates the block, it is unreachable from user mode
+// afterwards, its holder included, until the next kos_periph_enable. The holder's death does the
+// same. Idempotent. Returns 0 (also with nothing to undo), -KOS_EBADF, -KOS_EBUSY, -KOS_EIO (a
+// block that would not stop) or -KOS_ENOTSUP, as kos_periph_enable does.
+int kos_periph_disable(uint32_t window);
+
+// Write a chip-allowlisted register at `offset` of the window with kernel privilege, for a
+// register whose unprivileged writes the bus ignores, such as XMC USIC FDR/BRG/CCR.
+// Returns 0, -KOS_EBADF (the place holds no device window), -KOS_EINVAL (a misaligned offset
+// whatever the place, or a register not whole inside the window), -KOS_EPERM (a register
+// outside the allowlist, or a value with a bit outside the entry's mask), or -KOS_ENOTSUP
+// without a backend.
+int kos_periph_reg_write(uint32_t window, uint32_t offset, uint32_t value);
 
 // Irreversibly intersect with mask: the caller's authority word where cap is the
 // KOS_CAP_AUTHORITY pseudo-handle, the rights of the capability cap names otherwise. Zero

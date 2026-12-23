@@ -20,7 +20,8 @@ from kickos_compose.__main__ import REFUSED
 from test_arms import (
     ARM64_AMP, ARM64_PAIR, C6_AMP, C6_MANIFEST, C6_PAIR, CONSOLE_DRIVER, FAR_STDOUT, IMX_MANIFEST, IMX_SYSTEM, LOCAL,
     MANIFESTS, ON_REQUEST, ON_REQUEST_SERVING, PLAIN_DRIVER, PLATFORM, REGION_POOLS, RIGHTS_HEADER, RIGHT_BITS, RP_AMP,
-    RP_CONSOLES, RP_OWN_CONSOLE, RP_PAIR, SINK_REQUEST, SLOT_BITS, SYSTEMS, TREE, VIRTIO, XMC_PROTECTION, amp_of,
+    RP_CONSOLES, RP_OWN_CONSOLE, RP_PAIR, SINK_REQUEST, SLOT_BITS, SYSTEMS, TREE, VIRTIO, XMC_HOSTED, XMC_PROTECTION,
+    XMC_SSC_BLOCK, amp_of,
     defaulted, manifest_of, mutate, read, write,
 )
 
@@ -320,6 +321,55 @@ class Emitted(unittest.TestCase):
             [("drivers:\n  xmcssc:", "default:\n  composition: %s\ndrivers:\n  xmcssc:" % default)])
         self.assertEqual([r.split(": ")[1] for r in refusals], ["form.missing"])
         self.assertIn("task `app` runs a `program`, so it needs `ceiling`", refusals[0])
+
+    # The kernel seats a driver's windows from its declaration and user code reads the table's
+    # places: the n-th window of the declaration is the grant placed at n, on every task.
+    def test_a_window_s_table_place_is_its_rank_in_the_task_s_declaration(self):
+        virtio = [("devices: [/raw/rtc]", VIRTIO % "bus_master, coarse_gate" + "\n    lines: { irq: /raw/virtio/3/irq }"),
+                  ("cache: cached", "cache: uncached"),
+                  ("    watches: [sensor]\n", "    watches: [sensor]\n    authority: [system, memory]\n")]
+        systems = [("xmc4800-relax.yaml", []), ("qemu-x86_64.yaml", []), ("qemu-arm64.yaml", virtio)]
+        placed = 0
+        for name, edits in systems:
+            refusals, table, path, manifest = self.table(name, edits)
+            self.assertEqual(refusals, [], name)
+            for task in table.tasks:
+                declared = [g for g in emit.decl_grants(table, task) if g.kind in ("window", "ports")]
+                held = table.grants[task.first_grant:task.first_grant + task.grant_count]
+                windows = [g for g in held if g.window is not None]
+                self.assertEqual(sorted(g.window for g in windows), list(range(len(windows))), task.name)
+                if task.driver is not None:
+                    self.assertEqual([g.window for g in declared], list(range(len(declared))), task.name)
+                    self.assertEqual(len(windows), len(declared), task.name)
+                    placed = placed + len(declared)
+                for g in declared:
+                    self.assertIsNotNone(g.window, "%s %s" % (task.name, g.path))
+        self.assertGreater(placed, 0, "no driver window was read")
+        refusals, table, path, manifest = self.table("xmc4800-relax.yaml", XMC_HOSTED)
+        self.assertEqual(refusals, [])
+        hosted = [t for t in table.tasks if t.host is not None]
+        self.assertEqual(len(hosted), 1)
+        self.assertEqual([g.window for g in self.grants_of(table, hosted[0].name) if g.kind == "window"], [0])
+
+    def test_a_driver_s_second_window_role_is_placed_after_its_first(self):
+        roles = ("  xmcssc:\n    windows: [regs]\n", "  xmcssc:\n    windows: [regs, aux]\n")
+        bound = ("    devices: [/raw/usic0/ch1]\n    lines: { irq: /raw/usic0/sr1 }\n    serves: /dev/spi0\n",
+                 "    devices: [/raw/usic0/ch1, /raw/wdt]\n    lines: { irq: /raw/usic0/sr1 }\n    serves: /dev/spi0\n")
+        for manifest_edits in ([roles], [roles, XMC_SSC_BLOCK]):
+            refusals, table, path, manifest = self.table("xmc4800-relax.yaml", [bound], manifest_edits)
+            self.assertEqual(refusals, [])
+            task = [t for t in table.tasks if t.name == "spi0"][0]
+            held = [g for g in self.grants_of(table, "spi0") if g.kind == "window"]
+            self.assertEqual([g.window for g in held], [0, 1])
+            declared = [g for g in emit.decl_grants(table, task) if g.kind in ("window", "ports")]
+            self.assertEqual([g.window for g in declared], [0, 1])
+            self.assertEqual([g.base for g in declared], [g.base for g in held])
+        hosted_bound = ("        devices: [/raw/usic0/ch1]\n", "        devices: [/raw/usic0/ch1, /raw/wdt]\n")
+        refusals, table, path, manifest = self.table("xmc4800-relax.yaml", XMC_HOSTED + [hosted_bound], [roles])
+        self.assertEqual(refusals, [])
+        hosted = [t for t in table.tasks if t.host is not None]
+        self.assertEqual(len(hosted), 1)
+        self.assertEqual([g.window for g in self.grants_of(table, hosted[0].name) if g.kind == "window"], [0, 1])
 
     def test_each_task_is_declared_in_table_order_with_its_static_grants(self):
         edits = [("devices: [/raw/rtc]",

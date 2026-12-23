@@ -230,9 +230,11 @@ endif()
 if(NOT KICKOS_ARCH STREQUAL "armv8a" AND KICKOS_KERNEL_LINE_COUNT EQUAL 0)
   list(APPEND KICKOS_EXPECT_PARTIALS irq_kernel_line_reserved)
 endif()
-# periph_reg_write_unheld on every backend whose peripheral model cannot witness the refusal.
-if(KICKOS_ARCH STREQUAL "sim" OR KICKOS_ARCH STREQUAL "armv8a"
-   OR KICKOS_ARCH STREQUAL "rv64imac" OR KICKOS_ARCH STREQUAL "x86_64")
+# periph_reg_write_unheld's held half where the build mints it no device window: the sim, and a
+# translating chip the suite names no device of. QEMU `virt` has its RTC.
+if((KICKOS_ARCH STREQUAL "sim" OR KICKOS_ARCH STREQUAL "armv8a"
+    OR KICKOS_ARCH STREQUAL "rv64imac" OR KICKOS_ARCH STREQUAL "x86_64")
+   AND NOT KICKOS_CHIP MATCHES "^virt_(arm64|rv64)$")
   list(APPEND KICKOS_EXPECT_PARTIALS periph_reg_write_unheld)
 endif()
 # vector_fault_contained's SIMD half, where the emulator flags an unmasked SIMD exception and

@@ -9,11 +9,12 @@
 // 27.5.1). CLKDIV_SYNC and CONF0_SYNC are both _SYNC; CONF1 is not.
 
 #include <kickos/driver/uart.h>
+#include <kickos/driver/window.h>
 
 #include <kickos/io/mmio.h>    // r32
 #include <kickos/poll_bound.h> // KICKOS_POLL_SPIN_MAX
 #include <kickos/sys.h>        // kos_periph_clock_hz
-#include <kickos/sys/errno.h>  // KOS_ENOTSUP, KOS_ENOSYS, KOS_EBUSY
+#include <kickos/sys/errno.h>  // KOS_EBADF, KOS_ENOTSUP, KOS_EBUSY
 
 #include "../../espuart/uart_esp.h"
 
@@ -30,11 +31,11 @@ namespace
 
     // Reading UART_REG_UPDATE back as 0 is what proves the LAST crossing finished (TRM
     // section 27.5.2.2), so it is waited for on both sides of a _SYNC burst.
-    bool sync_idle(uintptr_t base)
+    bool sync_idle(uintptr_t regs)
     {
         for (uint32_t i = 0; i < KICKOS_POLL_SPIN_MAX; i++)
         {
-            if ((r32(base + ru::OFF_REG_UPDATE) & ru::REG_UPDATE_BIT) == 0u)
+            if ((r32(regs + ru::OFF_REG_UPDATE) & ru::REG_UPDATE_BIT) == 0u)
             {
                 return true;
             }
@@ -42,10 +43,10 @@ namespace
         return false;
     }
 
-    bool sync_commit(uintptr_t base)
+    bool sync_commit(uintptr_t regs)
     {
-        r32(base + ru::OFF_REG_UPDATE) = ru::REG_UPDATE_BIT;
-        return sync_idle(base);
+        r32(regs + ru::OFF_REG_UPDATE) = ru::REG_UPDATE_BIT;
+        return sync_idle(regs);
     }
 
     // Parity here is an EXTRA bit rather than a replacement for the eighth data bit, so
@@ -88,16 +89,16 @@ namespace
     // CLKDIV_SYNC is a 12-bit integer plus a 4-bit 1/16 fraction and baud = fclk /
     // (int + frag/16) (TRM section 27.4.3.1), computed as fclk * 16 / clkdiv16 to stay in
     // integer arithmetic. Truncating, so the answer is the achieved rate rounded DOWN.
-    int32_t achieved_baud(uintptr_t base)
+    int32_t achieved_baud(struct kos_uart const* u)
     {
         // PCR selects and divides the UART's source clock and is a kernel-reserved block, so the
         // holder of this window cannot read the select itself.
-        uint32_t const clk = kos_periph_clock_hz(base);
+        uint32_t const clk = kos_periph_clock_hz(u->window);
         if (clk == 0u)
         {
-            return -KOS_ENOSYS;
+            return -KOS_ENOTSUP;
         }
-        uint32_t const d = r32(base + ru::OFF_CLKDIV_SYNC);
+        uint32_t const d = r32(u->regs + ru::OFF_CLKDIV_SYNC);
         uint32_t const clkdiv16 = ((d & ru::CLKDIV_INT_MASK) << 4)
                                   | ((d >> ru::CLKDIV_FRAG_S) & ru::CLKDIV_FRAG_MASK);
         if (clkdiv16 == 0u)
@@ -116,13 +117,19 @@ namespace
 extern "C"
 {
 
-int32_t kos_uart_open(struct kos_uart* u, struct kos_uart_config const* cfg)
+int32_t kos_uart_open_window(struct kos_uart* u, uint32_t window, char const*,
+                             struct kos_uart_config const* cfg)
 {
-    u->base = 0u;
+    u->regs = 0u;
     int32_t const bad_cfg = kos_uart_cfg_check(cfg);
     if (bad_cfg != 0)
     {
         return bad_cfg;
+    }
+    uintptr_t const regs = kos_device_window_regs(window);
+    if (regs == 0u)
+    {
+        return -KOS_EBADF;
     }
     uint32_t frame = 0;
     if (not encode_frame(cfg, &frame))
@@ -130,41 +137,42 @@ int32_t kos_uart_open(struct kos_uart* u, struct kos_uart_config const* cfg)
         return -KOS_ENOTSUP;
     }
 
-    u->base = cfg->base;
+    u->regs = regs;
+    u->window = static_cast<uint16_t>(window);
     u->stats = cfg->stats;
 
-    r32(u->base + ru::OFF_INT_ENA) = 0;
-    r32(u->base + ru::OFF_INT_CLR) = 0xFFFFFFFFu;
+    r32(u->regs + ru::OFF_INT_ENA) = 0;
+    r32(u->regs + ru::OFF_INT_CLR) = 0xFFFFFFFFu;
 
     // Read-modify-write: the rest of CONF1 carries the pad-inversion and flow-control bits
     // the ROM left.
-    uint32_t conf1 = r32(u->base + ru::OFF_CONF1);
+    uint32_t conf1 = r32(u->regs + ru::OFF_CONF1);
     conf1 &= ~(ru::RXFIFO_FULL_THRHD_MASK << ru::RXFIFO_FULL_THRHD_S);
     conf1 &= ~(ru::TXFIFO_EMPTY_THRHD_MASK << ru::TXFIFO_EMPTY_THRHD_S);
     conf1 |= (RX_FULL_THRHD & ru::RXFIFO_FULL_THRHD_MASK) << ru::RXFIFO_FULL_THRHD_S;
     conf1 |= (TX_EMPTY_THRHD & ru::TXFIFO_EMPTY_THRHD_MASK) << ru::TXFIFO_EMPTY_THRHD_S;
-    r32(u->base + ru::OFF_CONF1) = conf1;
+    r32(u->regs + ru::OFF_CONF1) = conf1;
 
     // The divisor and the frame move only on a drained transmitter: a byte still queued would
     // be re-timed or re-framed on the wire.
     if (kos_uart_flush(u) != 0)
     {
-        u->base = 0u;
+        u->regs = 0u;
         return -KOS_EBUSY;
     }
-    if (not sync_idle(u->base))
+    if (not sync_idle(u->regs))
     {
-        u->base = 0u;
+        u->regs = 0u;
         return -KOS_EBUSY;
     }
 
     if (cfg->baud != 0u)
     {
-        uint32_t const clk = kos_periph_clock_hz(u->base);
+        uint32_t const clk = kos_periph_clock_hz(u->window);
         if (clk == 0u)
         {
-            u->base = 0u;
-            return -KOS_ENOSYS;
+            u->regs = 0u;
+            return -KOS_ENOTSUP;
         }
         uint32_t const clkdiv16 =
             static_cast<uint32_t>((static_cast<uint64_t>(clk) << 4) / cfg->baud);
@@ -172,38 +180,38 @@ int32_t kos_uart_open(struct kos_uart* u, struct kos_uart_config const* cfg)
         if (integral == 0u or integral > ru::CLKDIV_INT_MASK)
         {
             // 12 bits of integer divisor, and PCR's own divider is reserved to the kernel.
-            u->base = 0u;
+            u->regs = 0u;
             return -KOS_ENOTSUP;
         }
-        r32(u->base + ru::OFF_CLKDIV_SYNC) =
+        r32(u->regs + ru::OFF_CLKDIV_SYNC) =
             integral | ((clkdiv16 & ru::CLKDIV_FRAG_MASK) << ru::CLKDIV_FRAG_S);
     }
 
     // Only the four framing fields: the rest of CONF0_SYNC carries UART_MEM_CLK_EN, which
     // resets SET and gates the FIFO RAM clock.
-    uint32_t conf0 = r32(u->base + ru::OFF_CONF0_SYNC);
+    uint32_t conf0 = r32(u->regs + ru::OFF_CONF0_SYNC);
     conf0 &= ~(ru::CONF0_PARITY | ru::CONF0_PARITY_EN
                | (ru::CONF0_BIT_NUM_MASK << ru::CONF0_BIT_NUM_S)
                | (ru::CONF0_STOP_BIT_NUM_MASK << ru::CONF0_STOP_BIT_NUM_S));
     conf0 |= frame;
-    r32(u->base + ru::OFF_CONF0_SYNC) = conf0;
+    r32(u->regs + ru::OFF_CONF0_SYNC) = conf0;
 
-    if (not sync_commit(u->base))
+    if (not sync_commit(u->regs))
     {
-        u->base = 0u;
+        u->regs = 0u;
         return -KOS_EBUSY;
     }
 
     // RX_INT_MASK is armed only BELOW this, so every refusal above returns with INT_ENA
     // still 0 and the channel quiet.
-    int32_t const rate = achieved_baud(u->base);
+    int32_t const rate = achieved_baud(u);
     if (rate < 0)
     {
-        u->base = 0u;
+        u->regs = 0u;
         return rate;
     }
 
-    r32(u->base + ru::OFF_INT_ENA) = kickos::espuart::RX_INT_MASK;
+    r32(u->regs + ru::OFF_INT_ENA) = kickos::espuart::RX_INT_MASK;
     return rate;
 }
 

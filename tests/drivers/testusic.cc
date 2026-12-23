@@ -60,21 +60,20 @@ namespace
     // FDR, BRG and CCR are write-PV-only on this part and discard an unprivileged store, so only
     // the U,PV-writable registers are wrecked. The clock gate goes LAST: once it lands, every
     // later store to the channel is dropped.
-    void scramble(uintptr_t base)
+    void scramble(uintptr_t regs)
     {
-        r32(base + ru::off::SCTR) = 0u;
-        r32(base + ru::off::TCSR) = 0u;
-        r32(base + ru::off::PCR) = 0u;
-        r32(base + ru::off::KSCFG) = ru::KSCFG_BPMODEN;
+        r32(regs + ru::off::SCTR) = 0u;
+        r32(regs + ru::off::TCSR) = 0u;
+        r32(regs + ru::off::PCR) = 0u;
+        r32(regs + ru::off::KSCFG) = ru::KSCFG_BPMODEN;
     }
 
     void service(void* arg)
     {
-        uintptr_t const base = reinterpret_cast<uintptr_t>(arg);
+        auto const instance = static_cast<struct kos_driver_instance const*>(arg);
 
         struct kos_uart_stats stats = {};
         struct kos_uart_config cfg = {};
-        cfg.base = base;
         cfg.stats = &stats;
         cfg.baud = 0; // keeps the kernel's divisor
         cfg.data_bits = 8;
@@ -83,7 +82,7 @@ namespace
         cfg.rsv = 0;
 
         struct kos_uart dev;
-        if (kos_uart_open(&dev, &cfg) < 0)
+        if (kos_uart_open_window(&dev, instance->window, instance->device, &cfg) < 0)
         {
             // Not stdio: this thread's stdout is the endpoint it serves, which has no receiver yet.
             kos::print("[testusic] ERROR: channel open refused\n");
@@ -130,7 +129,7 @@ namespace
                 {
                     put_text(&dev, "[testusic] scrambling the channel, its clock gated last\n");
                     (void)kos_uart_flush(&dev);
-                    scramble(base);
+                    scramble(dev.regs);
                     msg.rsp.status = 0;
                 }
                 else if (static_cast<size_t>(n) >= sizeof(struct kos_uart_req) and msg.bytes[0] == KOS_UART_DRAIN)

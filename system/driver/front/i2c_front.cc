@@ -2,12 +2,16 @@
 // Copyright (c) 2026 Philippe Leduc
 //
 // The front of the I2C class <kickos/driver/i2c.h>: its C names over the chip's one engine,
-// which <i2c_engine.h> of the chip's folder names kickos::i2c::engine.
+// which <i2c_engine.h> of the chip's folder names kickos::i2c::engine. The engine opens by
+// window alone.
 
 #include <kickos/driver/i2c.h>
 
 #include <kickos/sys.h>
 #include <kickos/sys/errno.h>
+#include <kickos/sys/table.h> // KOS_TABLE_NONE
+
+#include "class_name.h"
 
 #include <i2c_engine.h>
 
@@ -22,21 +26,8 @@ namespace
     void close_handle(struct kos_i2c_bus* b)
     {
         *b = {};
+        b->window = KOS_TABLE_NONE;
         b->ep = KOS_CAP_NONE;
-    }
-
-    bool starts_with(char const* name, char const* prefix)
-    {
-        while (*prefix != '\0')
-        {
-            if (*name != *prefix)
-            {
-                return false;
-            }
-            name++;
-            prefix++;
-        }
-        return true;
     }
 }
 
@@ -55,11 +46,34 @@ int32_t kos_i2c_bus_open(struct kos_i2c_bus* b, char const* name, struct kos_i2c
     {
         return bad;
     }
-    if (not starts_with(name, CLASS_PREFIX))
+    kickos::driver::front::Named bus;
+    int32_t const found = kickos::driver::front::resolve(CLASS_PREFIX, name, &bus);
+    if (found != 0)
     {
-        return -KOS_ENOENT;
+        return found;
     }
-    int32_t const rc = engine::bus_open(b, name, cfg);
+    int32_t const rc = engine::bus_open_window(b, bus.window, bus.device, cfg);
+    if (rc != 0)
+    {
+        close_handle(b);
+    }
+    return rc;
+}
+
+int32_t kos_i2c_bus_open_window(struct kos_i2c_bus* b, uint32_t window, char const* device,
+                                struct kos_i2c_bus_config const* cfg)
+{
+    if (b == nullptr)
+    {
+        return -KOS_EINVAL;
+    }
+    close_handle(b);
+    int32_t const bad = kos_i2c_bus_cfg_check(device, cfg);
+    if (bad != 0)
+    {
+        return bad;
+    }
+    int32_t const rc = engine::bus_open_window(b, window, device, cfg);
     if (rc != 0)
     {
         close_handle(b);
@@ -80,7 +94,7 @@ int32_t kos_i2c_device_open(struct kos_i2c_device* d, struct kos_i2c_bus* b,
     {
         return bad;
     }
-    if (b == nullptr or b->base == 0u)
+    if (b == nullptr or b->regs == 0u)
     {
         return -KOS_EINVAL;
     }
@@ -114,7 +128,7 @@ int32_t kos_i2c_bus_close(struct kos_i2c_bus* b)
     {
         return -KOS_EINVAL;
     }
-    if (b->base == 0u)
+    if (b->regs == 0u)
     {
         return 0;
     }

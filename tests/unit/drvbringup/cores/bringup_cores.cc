@@ -19,7 +19,7 @@ namespace drv = kickos::driver;
 
 namespace
 {
-    constexpr uintptr_t K_BASE = 0x4000c000u;
+    constexpr uint16_t K_PLACE = 2u;
 
     void t_irq(void*)
     {
@@ -32,7 +32,6 @@ namespace
     // One line, a line holder waiting on the notification and a receiver that holds neither.
     constexpr drv::Descriptor k_bus = {
         .tag = "[drvsmp] ",
-        .expected_base = K_BASE,
         .block_size = 0,
         .block_flags = 0,
         .ready_offset = drv::KOS_DRV_READY_NONE,
@@ -44,7 +43,7 @@ namespace
         .threads = {{.entry = t_irq,
                      .name = "smpirq",
                      .prio_delta = 1,
-                     .arg = drv::KOS_DRV_ARG_WINDOW,
+                     .arg = drv::KOS_DRV_ARG_NONE,
                      .window_grant = true,
                      .cap_count = 2,
                      .caps = {{drv::KOS_DRV_RES_NOTIFY, KOS_CAP_WAIT, 0},
@@ -78,8 +77,8 @@ namespace
         in.line_count = 1;
         in.lines[0] = {16u, 0u};
         in.name = "drvsmp";
-        in.mmio_base = K_BASE;
-        in.mmio_window = 0x40u;
+        in.window = K_PLACE;
+        in.device = "/raw/fake";
         in.priority = 8u;
         try
         {

@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Philippe Leduc
 //
 // The <kickos/driver/uart.h> bodies the ESP32 (Xtensa LX6) and the ESP32-C6 (RV32) UART
-// backends share: everything below kos_uart_open. The two parts are on DIFFERENT ISAs and
+// backends share: everything below kos_uart_open_window. The two parts are on DIFFERENT ISAs and
 // link no archive in common, so uart_esp.cc enters each DRIVER's own archive, named by that
 // driver's CMakeLists, and reads the configured chip's own <regs/uart.h>.
 //
@@ -12,7 +12,7 @@
 // TXFIFO_LIMIT, OFF_TX_FSM with ST_UTX_OUT_S / _MASK / _IDLE, and the RXFIFO_FULL / TXFIFO_EMPTY / PARITY_ERR / FRM_ERR / RXFIFO_OVF
 // interrupt bits.
 //
-// WHAT IS NOT SHARED, and must not become so: kos_uart_open. The LX6 keeps the framing and
+// WHAT IS NOT SHARED, and must not become so: kos_uart_open_window. The LX6 keeps the framing and
 // the divisor the ROM left and refuses any change; the C6 programs both, across a _SYNC
 // commit protocol the LX6 has no counterpart for.
 

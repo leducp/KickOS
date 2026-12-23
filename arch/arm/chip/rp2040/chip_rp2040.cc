@@ -114,7 +114,7 @@ int arch_periph_enable(uintptr_t base)
     uint32_t const bit = kickos::rp2xxx::grant_reset(UARTS, 0u, base);
     if (bit == 0u)
     {
-        return -KOS_EINVAL;
+        return -KOS_ENOTSUP;
     }
     r32(reg::resets::RESET + ATOMIC_CLR) = bit;
     if (not kickos::rp2xxx::wait_mask(reg::resets::RESET_DONE, bit))

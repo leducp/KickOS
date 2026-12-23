@@ -19,6 +19,7 @@ TREE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", ".."
 PLATFORM = os.path.join(TREE, "platform")
 COMPOSE = os.path.join(TREE, "tools", "compose")
 COMPILER = [shutil.which("g++") or "g++"]
+USER_INCLUDE = os.path.join(TREE, "user", "include")
 # The arch each described chip builds for, and on a multi-architecture part the one cluster it picks.
 ARCHES = {
     "xmc4800": "armv7m", "stm32f411": "armv7m", "mk64f": "armv7m", "esp32c6": "rv32imac", "virt_rv32": "rv32imac",
@@ -658,7 +659,7 @@ class Generated(unittest.TestCase):
         for line in ("{3u, 1u, 2u, 0u, INPUT_SELECT_NONE}, /* PTD1 alt2: dspi0.sck */",
                      "{3u, 3u, 2u, 0u, INPUT_SELECT_NONE}, /* PTD3 alt2: dspi0.sin */",
                      "spi0_chip_selects[] = {\n        {2u, 4u}, /* PTC4 */",
-                     '{"/dev/spi0", "/raw/dspi0", 0x4002C000u, spi0_pins, 3u, spi0_chip_selects, 1u},', "device_count = 1u;",
+                     '{"/dev/spi0", "/raw/dspi0", spi0_pins, 3u, spi0_chip_selects, 1u},', "device_count = 1u;",
                      "namespace kickos::mk64f::board", "and platform/mk64f/frdmk64f.yaml"):
             with self.subTest(line=line):
                 self.assertIn(line, board)
@@ -669,7 +670,7 @@ class Generated(unittest.TestCase):
     def test_a_device_over_a_channel_takes_the_channels_base(self):
         board = self.small_board("PA1: { alt2: usic.ch0.sclk, gpio: port.0.1 }")
         text = chip.generate(self.view(board))["board_devices.h"]
-        self.assertIn('{"/dev/spi0", "/raw/usic/ch0", 0x40020000u, spi0_pins, 1u, spi0_chip_selects, 1u},', text)
+        self.assertIn('{"/dev/spi0", "/raw/usic/ch0", spi0_pins, 1u, spi0_chip_selects, 1u},', text)
         self.assertIn("{0u, 1u, 2u, 0u, INPUT_SELECT_NONE}, /* PA1 alt2: usic.ch0.sclk */", text)
         self.assertIn("{0u, 2u}, /* PA2 */", text)
 
@@ -699,7 +700,7 @@ class Generated(unittest.TestCase):
         text = chip.generate(self.view(os.path.join(PLATFORM, "rx72m", "rx72m.yaml"), "rxv3"))["board_devices.h"]
         for line in ("{0u, 17u, 0x30Fu, 0x200u, INPUT_SELECT_NONE}, /* P21 psel15: riic1.scl */",
                      "{0u, 16u, 0x30Fu, 0x200u, INPUT_SELECT_NONE}, /* P20 psel15: riic1.sda */",
-                     '{"/dev/i2c0", "/raw/riic1", 0x88320u, i2c0_pins, 2u, nullptr, 0u},', "device_count = 1u;",
+                     '{"/dev/i2c0", "/raw/riic1", i2c0_pins, 2u, nullptr, 0u},', "device_count = 1u;",
                      "namespace kickos::rx::board"):
             with self.subTest(line=line):
                 self.assertIn(line, text)
@@ -717,8 +718,8 @@ class Generated(unittest.TestCase):
         text = chip.generate(self.view(self.i2c_board()))["board_devices.h"]
         for line in ("{0u, 1u, 0x1Au, 0x0u, INPUT_SELECT_NONE}, /* PA1 alt2: usic.ch1.sclkout */",
                      "{0u, 2u, 0x19u, 0x0u, 3u}, /* PA2 alt1: usic.ch1.dout0 */",
-                     '{"/dev/i2c0", "/raw/usic/ch1", 0x40020200u, i2c0_pins, 2u, nullptr, 0u},',
-                     "constexpr device const* device_named(char const* path)"):
+                     '{"/dev/i2c0", "/raw/usic/ch1", i2c0_pins, 2u, nullptr, 0u},',
+                     "inline constexpr uint32_t device_count = 1u;"):
             with self.subTest(line=line):
                 self.assertIn(line, text)
 
@@ -728,19 +729,28 @@ class Generated(unittest.TestCase):
                                                   "`pad` select_shift, outside its mask 0x11"):
             chip.generate(self.view(board))
 
-    def test_the_emitted_lookup_finds_a_device_by_its_whole_path(self):
+    def test_the_lookup_finds_an_emitted_device_by_its_whole_path(self):
         text = chip.generate(self.view(self.i2c_board()))["board_devices.h"]
         header = os.path.join(self.platform, "board_devices.h")
         self.write(header, text)
         source = os.path.join(self.platform, "lookup.cc")
-        self.write(source, '#include "board_devices.h"\nnamespace b = kickos::sm::board;\n'
-                           'static_assert(b::device_named("/dev/i2c0") == &b::devices[0]);\n'
-                           'static_assert(b::device_named("/dev/i2c0")->pins[1].input_select == 3u);\n'
-                           'static_assert(b::device_named("/dev/i2c0")->pins[0].input_select == b::INPUT_SELECT_NONE);\n'
-                           'static_assert(b::device_named("/dev/i2c") == nullptr);\n'
-                           'static_assert(b::device_named("/dev/i2c00") == nullptr);\n'
-                           'static_assert(b::device_named("i2c0") == nullptr);\n')
-        done = subprocess.run(COMPILER + ["-std=c++20", "-fsyntax-only", source], capture_output=True, text=True)
+        self.write(source, '#include "board_devices.h"\n#include <kickos/driver/board_lookup.h>\n'
+                           'namespace b = kickos::sm::board;\n'
+                           'constexpr b::device const* named(char const* path)\n{\n'
+                           '    return kickos::driver::board_device_named(b::devices, b::device_count, path);\n}\n'
+                           'constexpr b::device const* over(char const* raw)\n{\n'
+                           '    return kickos::driver::board_device_over(b::devices, b::device_count, raw);\n}\n'
+                           'static_assert(named("/dev/i2c0") == &b::devices[0]);\n'
+                           'static_assert(named("/dev/i2c0")->pins[1].input_select == 3u);\n'
+                           'static_assert(named("/dev/i2c0")->pins[0].input_select == b::INPUT_SELECT_NONE);\n'
+                           'static_assert(named("/dev/i2c") == nullptr);\n'
+                           'static_assert(named("/dev/i2c00") == nullptr);\n'
+                           'static_assert(named("i2c0") == nullptr);\n'
+                           'static_assert(over("/raw/usic/ch1") == &b::devices[0]);\n'
+                           'static_assert(over("/raw/usic/ch") == nullptr);\n'
+                           'static_assert(over("/dev/i2c0") == nullptr);\n')
+        done = subprocess.run(COMPILER + ["-std=c++20", "-fsyntax-only", "-I", USER_INCLUDE, source],
+                              capture_output=True, text=True)
         self.assertEqual(done.returncode, 0, done.stderr)
 
     def small_board(self, pin, second="PA2: { gpio: port.0.2 }"):

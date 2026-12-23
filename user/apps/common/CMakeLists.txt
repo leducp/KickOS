@@ -301,6 +301,11 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/i2cscan/systems/${KICKOS_BOARD}.yaml")
   add_subdirectory(i2cscan)
 endif()
 
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/uartname/systems/${KICKOS_BOARD}.yaml"
+   AND NOT KICKOS_AMP_NODE)
+  add_subdirectory(uartname)
+endif()
+
 # Its composition names the board's packaged USB CDC console driver.
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/usbcdcwit/systems/${KICKOS_BOARD}.yaml"
    AND NOT KICKOS_AMP_NODE)

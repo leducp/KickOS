@@ -27,9 +27,9 @@ namespace kickos::ns16550
     static_assert(REG_WIDTH == 1u or REG_WIDTH == 4u, "a register is read as a byte or as a word");
     static_assert(REG_SPACING % REG_WIDTH == 0u, "a register access must be aligned");
 
-    inline uint32_t rd(uintptr_t base, uintptr_t reg)
+    inline uint32_t rd(uintptr_t regs, uintptr_t reg)
     {
-        uintptr_t const addr = base + reg * REG_SPACING;
+        uintptr_t const addr = regs + reg * REG_SPACING;
         if constexpr (REG_WIDTH == 1u)
         {
             return r8(addr);
@@ -40,9 +40,9 @@ namespace kickos::ns16550
         }
     }
 
-    inline void wr(uintptr_t base, uintptr_t reg, uint32_t value)
+    inline void wr(uintptr_t regs, uintptr_t reg, uint32_t value)
     {
-        uintptr_t const addr = base + reg * REG_SPACING;
+        uintptr_t const addr = regs + reg * REG_SPACING;
         if constexpr (REG_WIDTH == 1u)
         {
             r8(addr) = static_cast<uint8_t>(value);

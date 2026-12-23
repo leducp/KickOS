@@ -133,9 +133,17 @@ kickos_add_unit_test(NAME sys_realtime SOURCES wall_clock.cc
 # A join of a thread that has already exited, by a sibling and by another task's thread.
 kickos_add_unit_test(NAME sys_thread_join SOURCES thread_join.cc
   LIBRARIES kickos_kseam_sysdispatch_region)
-# The peripheral disable's possession gate and the seam's answer, over the fixture's recorder.
-kickos_add_unit_test(NAME sys_periph_disable SOURCES periph_disable.cc
+# The peripheral calls' place gate, the register bound and what the seams are handed.
+kickos_add_unit_test(NAME sys_periph_place SOURCES periph_place.cc
   LIBRARIES kickos_kseam_sysdispatch_region)
+# A spawned device window where no memory protection is enforced.
+kickos_add_kseam(kickos_kseam_sysdispatch_flat
+  EXTRA region_seam.cc stub_seam.cc ${_sys_region}
+  INCLUDES "${_k}/syscall" "${CMAKE_CURRENT_SOURCE_DIR}"
+  POSTURE KICKOS_HAVE_MPU=0 KICKOS_MEMORY_ENFORCED=0)
+kickos_add_unit_test(NAME sys_window_flat SOURCES window_flat.cc
+  LIBRARIES kickos_kseam_sysdispatch_flat)
+target_link_options(sys_window_flat PRIVATE -Wl,--gc-sections)
 # The console write's wait flag, from the call's own argument.
 kickos_add_unit_test(NAME sys_kconsole_flags SOURCES kconsole_flags.cc
   LIBRARIES kickos_kseam_sysdispatch_region)
@@ -156,7 +164,7 @@ kickos_add_unit_test(NAME sys_witness_on SOURCES witness_gate.cc
 target_compile_definitions(sys_witness_on PRIVATE KICKOS_WITNESS_UACCESS=1)
 kickos_add_unit_test(NAME sys_witness_off SOURCES witness_gate.cc
   LIBRARIES kickos_kseam_sysdispatch_region)
-foreach(_gate IN ITEMS sys_ram_clear spawn_unwind sys_shutdown sys_led_terminate sys_realtime sys_thread_join sys_periph_disable sys_kconsole_flags sys_watch_decode sys_witness_on
+foreach(_gate IN ITEMS sys_ram_clear spawn_unwind sys_shutdown sys_led_terminate sys_realtime sys_thread_join sys_periph_place sys_kconsole_flags sys_watch_decode sys_witness_on
                        sys_witness_off sys_spawn_share)
   target_link_options(${_gate} PRIVATE -Wl,--gc-sections)
 endforeach()

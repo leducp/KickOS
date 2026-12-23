@@ -69,28 +69,21 @@ namespace kickos
     // Readable across `read_len` AND writable across `write_len`, from one base.
     bool user_readable_and_writable_ok(uintptr_t ptr, size_t read_len, size_t write_len);
 
-    // --- MMIO possession (syscall_mem.cc) --------------------------------------
-    // One of the current thread's DEV windows has base exactly `base`. The whole
-    // authorisation for arch_periph_enable; no authority bit gates it. Exact base, so a
-    // sub-block window cannot reach a whole-block table entry, and the answer comes from the
-    // possession record.
-    bool caller_holds_mmio_block(uintptr_t base);
-
-    // The write seam's stronger twin: the region matched by the exact base must also
-    // CONTAIN [base + offset, +4). Possession of a window is possession of that window
-    // only, so an offset the window does not cover is refused before the chip allowlist
-    // is consulted. `offset` must already be 4-aligned and non-wrapping (the dispatch
-    // arm answers -KOS_EINVAL for those).
-    bool caller_holds_mmio_reg(uintptr_t base, uintptr_t offset);
+    // --- Device windows by place (syscall_mem.cc) -------------------------------
+    // The device region at `place` of the current thread's spawn list, its base the block's
+    // physical one on every backend, or null. The whole authorisation of the peripheral calls;
+    // no authority bit gates them. Caller holds IrqLock.
+    arch_mpu_region const* caller_device_window(uintptr_t place);
 
     // KOS_SYS_WINDOW_GET: writes to `out` the index-th window of the caller's spawn list, its
-    // base where the caller reaches it. 0, or -KOS_EINVAL past the list, -KOS_EFAULT.
+    // base where the caller reaches it. 0, or -KOS_EFAULT (`out`), -KOS_EBADF (no window there).
     int window_get_call(uintptr_t index, uintptr_t out);
 
-    // KOS_SYS_PORT_REG_WRITE: one byte to port base + offset, which a port window of the
-    // caller's covers and the chip keeps for the kernel's write. 0, or -KOS_EPERM /
-    // -KOS_EINVAL, and -KOS_ENOSYS where the arch has no ports.
-    int port_reg_write_call(uintptr_t base, uintptr_t offset, uintptr_t value);
+    // KOS_SYS_PORT_REG_WRITE: one byte to the port at `offset` of the port window at `place`,
+    // which the chip keeps for the kernel's write. 0, or -KOS_EINVAL (a value past a byte, or
+    // an offset past the window), -KOS_EBADF (no port window there), else the seam's answer, and
+    // -KOS_ENOSYS where the arch has no ports.
+    int port_reg_write_call(uintptr_t place, uintptr_t offset, uintptr_t value);
 
 #if KICKOS_HAVE_ASPACE
     // --- Frame runs and address spaces (syscall_mem.cc) ------------------------

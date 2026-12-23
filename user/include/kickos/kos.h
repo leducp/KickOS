@@ -210,11 +210,11 @@ namespace kos
     {
         return kos_cpu_clock_hz();
     }
-    // Branch clock feeding the register block at `base` in Hz (0 if unknown / sim);
+    // Branch clock feeding the device window at place `window` in Hz (0 if unknown / sim);
     // read-only, see kos_periph_clock_hz.
-    inline uint32_t periph_clock_hz(uintptr_t base)
+    inline uint32_t periph_clock_hz(uint32_t window)
     {
-        return kos_periph_clock_hz(base);
+        return kos_periph_clock_hz(window);
     }
 #if __STDC_HOSTED__
     // Set the realtime clock (see kos_realtime_set).

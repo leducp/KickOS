@@ -40,9 +40,9 @@ struct kos_driver_line
 struct kos_driver_instance
 {
     char const* name;     // the task's name, which a descriptor thread naming none takes
-    uintptr_t mmio_base;  // the window's base, 0 for none
-    uint32_t mmio_window; // its bytes
-    uint32_t mmio_place;  // its place in the spawn list of the thread that drives it
+    uint16_t window;      // the place of the instance's register window in the spawn list of the
+                          // thread that drives it, KOS_TABLE_NONE for none
+    char const* device;   // that window's /raw path, null for none
     uint8_t priority;     // the task's priority, which each thread offsets
     void* block;          // the ring block the init reserved and self-granted at boot, or null
     uint32_t block_size;  // its bytes, 0 for none
@@ -97,12 +97,6 @@ struct Cap
     uint8_t badge;
 };
 
-// A line's index among its device's lines, as a spawn hands it on.
-struct LineIndex
-{
-    uint16_t value;
-};
-
 struct Line
 {
     uint8_t trigger; // KOS_IRQ_EDGE or KOS_IRQ_LEVEL
@@ -114,20 +108,8 @@ enum kos_drv_arg
 {
     KOS_DRV_ARG_NONE = 0,
     KOS_DRV_ARG_BLOCK = 1, // the granted ring block pointer
-    KOS_DRV_ARG_WINDOW = 2, // the window's base as a VALUE, never dereferenced as memory
-    KOS_DRV_ARG_LINE0_INDEX = 3 // line 0's index among its device's lines, read by line_index_of
+    KOS_DRV_ARG_INSTANCE = 2 // the instance START received, as Descriptor::kept holds it
 };
-
-constexpr uintptr_t line_index_arg(LineIndex index)
-{
-    return static_cast<uintptr_t>(index.value);
-}
-
-// What an ARG_LINE0_INDEX thread reads from its arg.
-inline uint16_t line_index_of(void const* arg)
-{
-    return static_cast<uint16_t>(reinterpret_cast<uintptr_t>(arg));
-}
 
 struct Thread
 {
@@ -173,7 +155,6 @@ struct Launch
 struct Descriptor
 {
     char const* tag;         // "[c6uart] ", prefixed to every diagnostic this bring-up prints
-    uintptr_t expected_base; // 0 = no guard; no granted window has base 0
     // 0 = no ring block, no arena allocation, no self-grant. The block is the task's shared
     // region and every thread of this driver sees all of it, whatever its arg: a task owns
     // exactly one Domain and a member may bring no grant of its own. Keep here only state the
@@ -196,6 +177,10 @@ struct Descriptor
     // sibling's stack is not; one per thread past the barrier. Null iff ready_offset is
     // KOS_DRV_READY_NONE.
     Launch* launch;
+    // Static storage for the instance a thread with KOS_DRV_ARG_INSTANCE reads: the bring-up
+    // copies START's instance there, without the staging of a hosted one (hosted, windows).
+    // ONE PER DRIVER IN A TASK, as `launch` is. Null iff no thread takes that arg.
+    struct kos_driver_instance* kept = nullptr;
 };
 
 // ---------------------------------------------------------------------------------
@@ -333,17 +318,12 @@ constexpr bool valid_l1(Descriptor const& d)
     return d.thread_count <= KOS_DRV_THREADS_MAX and d.line_count <= KOS_DRV_LINES_MAX;
 }
 
-// L2. A cap or an arg naming a line the descriptor does not claim, or a cap granting no right
-// at all.
+// L2. A cap naming a line the descriptor does not claim, or a cap granting no right at all.
 constexpr bool valid_l2(Descriptor const& d)
 {
     for (uint8_t i = 0; i < d.thread_count; i++)
     {
         if (d.threads[i].cap_count > KOS_DRV_CAPS_MAX)
-        {
-            return false;
-        }
-        if (d.threads[i].arg == KOS_DRV_ARG_LINE0_INDEX and d.line_count == 0u)
         {
             return false;
         }
@@ -369,9 +349,6 @@ constexpr bool valid_l2(Descriptor const& d)
 }
 
 // L3. A DEV window has exactly one holder, thread 0, the entry thread the kernel seats it on.
-//
-// Second arm: a spawn hands the window's base to an ARG_WINDOW thread whether or not that thread
-// was granted the window, so one without the grant faults on its first register touch.
 constexpr bool valid_l3(Descriptor const& d)
 {
     if (window_holder_count(d) > 1u)
@@ -385,14 +362,15 @@ constexpr bool valid_l3(Descriptor const& d)
             return false;
         }
     }
+    bool reads_instance = false;
     for (uint8_t i = 0; i < d.thread_count; i++)
     {
-        if (d.threads[i].arg == KOS_DRV_ARG_WINDOW and not d.threads[i].window_grant)
+        if (d.threads[i].arg == KOS_DRV_ARG_INSTANCE)
         {
-            return false;
+            reads_instance = true;
         }
     }
-    return true;
+    return reads_instance == (d.kept != nullptr);
 }
 
 // L4. A thread handed a block nobody allocated, a block nothing lays out, or a block granted

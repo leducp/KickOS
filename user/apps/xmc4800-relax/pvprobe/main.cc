@@ -82,11 +82,12 @@ namespace
 
     // Write through the privileged-write seam + read back: the reference for what a write
     // that DID land looks like, reserved and read-only bits included. The errno is reported
-    // so a refusal (-KOS_EPERM lost grant, -KOS_EINVAL off the allowlist, -KOS_ENOSYS no
+    // so a refusal (-KOS_EBADF no window at the place, -KOS_EPERM off the allowlist, -KOS_ENOSYS no
     // backend) is never read as a discarded store.
-    void seam_write(char const* reg, uintptr_t win, uintptr_t off_reg, uint32_t val)
+    void seam_write(char const* reg, kos_window_t window, uintptr_t off_reg, uint32_t val)
     {
-        int const rc = kos_periph_reg_write(win, off_reg, val);
+        uintptr_t const win = reinterpret_cast<uintptr_t>(kos_window_addr(window));
+        int const rc = kos_periph_reg_write(kos_window_index(window), off_reg, val);
         uint32_t const got = r32(win + off_reg);
         char const* v = "DIFF (reserved/read-only bits)";
         if (got == val)
@@ -152,9 +153,9 @@ int main(int, char**)
     show("unpriv", "KSCFG", kscfg); // BPMODEN is a write-enable and reads back 0
 
     kos::print("[pvprobe] baseline through the seam: pattern B\n");
-    seam_write("FDR", win, off::FDR, FDR_B);
-    seam_write("BRG", win, off::BRG, BRG_B);
-    seam_write("CCR", win, off::CCR, CCR_B);
+    seam_write("FDR", window, off::FDR, FDR_B);
+    seam_write("BRG", window, off::BRG, BRG_B);
+    seam_write("CCR", window, off::CCR, CCR_B);
     r32(win + off::SCTR) = SCTR_B; // U,PV: a direct store is the baseline here
 
     // Direct stores of pattern A. FDR/BRG/CCR must read back as B (dropped); the
@@ -167,9 +168,9 @@ int main(int, char**)
     // The same three registers, same thread, same window, through the seam: these
     // must now read back as A.
     kos::print("[pvprobe] pattern A through the seam (expect exact)\n");
-    seam_write("FDR", win, off::FDR, FDR_A);
-    seam_write("BRG", win, off::BRG, BRG_A);
-    seam_write("CCR", win, off::CCR, CCR_A);
+    seam_write("FDR", window, off::FDR, FDR_A);
+    seam_write("BRG", window, off::BRG, BRG_A);
+    seam_write("CCR", window, off::CCR, CCR_A);
 
     // Out of MASK on an allowlisted register: CCR is tabled and this thread holds the
     // window, but TBIEN(13) is outside CCR's granted MODE[3:0]|RIEN|AIEN. The seam
@@ -177,7 +178,8 @@ int main(int, char**)
     // afterwards. A partial store would leave MODE set and TBIEN clear, which reads
     // identically to a refusal without this read-back.
     uint32_t const ccr_pre = r32(win + off::CCR);
-    int const off_mask = kos_periph_reg_write(win, off::CCR, CCR_MODE_SSC | CCR_TBIEN);
+    int const off_mask =
+        kos_periph_reg_write(kos_window_index(window), off::CCR, CCR_MODE_SSC | CCR_TBIEN);
     uint32_t const ccr_post = r32(win + off::CCR);
     char const* mask_v = "CHANGED (value was not refused whole)";
     if (ccr_post == ccr_pre)
@@ -187,20 +189,20 @@ int main(int, char**)
     char s1[128];
     ksnprintf(s1, sizeof(s1),
               "[pvprobe] mask refusal: CCR|TBIEN rc=%d (want -%d), pre=0x%x post=0x%x %s\n",
-              off_mask, KOS_EINVAL, static_cast<unsigned>(ccr_pre),
+              off_mask, KOS_EPERM, static_cast<unsigned>(ccr_pre),
               static_cast<unsigned>(ccr_post), mask_v);
     kos::print(s1);
 
     // Off the allowlist: same held window, an offset the chip does not table. SCTR is
     // U,PV, so it is writable directly and the seam tables it nowhere.
-    int const off_list = kos_periph_reg_write(win, off::SCTR, SCTR_B);
-    // The sibling channel, whose window this thread does NOT hold: the possession
-    // gate must refuse before the chip table is consulted.
-    int const unheld = kos_periph_reg_write(U0C0_BASE, off::FDR, FDR_B);
+    int const off_list = kos_periph_reg_write(kos_window_index(window), off::SCTR, SCTR_B);
+    // The place after the only window this thread holds: the possession gate must refuse before
+    // the chip table is consulted.
+    int const unheld = kos_periph_reg_write(kos_window_index(window) + 1u, off::FDR, FDR_B);
     char s2[120];
     ksnprintf(s2, sizeof(s2),
               "[pvprobe] refusals: off-allowlist rc=%d (want -%d), unheld-window rc=%d (want -%d)\n",
-              off_list, KOS_EINVAL, unheld, KOS_EPERM);
+              off_list, KOS_EPERM, unheld, KOS_EBADF);
     kos::print(s2);
 
     kos::print("[pvprobe] poking UNGRANTED SCU @ 0x50004648 (expect MPU FAULT)\n");

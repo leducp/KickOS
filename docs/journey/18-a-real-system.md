@@ -37,9 +37,9 @@ The pieces, all in the tree:
   driver thread. It owns no register code of its own.
 - **The engine** (`system/driver/mk64f/k64dspi/spi_dspi.cc`): the DSPI register work, written
   once against the SPI class.
-- **The SPI class** (`user/include/kickos/driver/spi.h`): four functions, `kos_spi_bus_open`,
-  `kos_spi_device_open`, `kos_spi_transfer`, `kos_spi_bus_close`. Every SPI backend implements
-  exactly these.
+- **The SPI class** (`user/include/kickos/driver/spi.h`): five functions, `kos_spi_bus_open`
+  (by name), `kos_spi_bus_open_window` (by the place of a window), `kos_spi_device_open`,
+  `kos_spi_transfer`, `kos_spi_bus_close`. Every SPI backend implements exactly these.
 - **The proxy** (`user/lib/spi_proxy/spi_proxy.cc`): a backend of the same class that turns each
   call into a message to the service.
 - **The service loop** (`user/include/kickos/sys/spi_service.h`): `serve_loop` and `serve_one`, the
@@ -206,10 +206,10 @@ kickos_add_driver(k64dspi SOURCES k64dspi.cc spi_dspi.cc CLASS kickos_class_mk64
                   WINDOWS regs BLOCK none BARRIER none
                   POSTURE retain START k64dspi_spi_start CLIENT kickos_spi_proxy SLOTS 4 AUTHORITY pinmux
                   RIGHTS transfer config
-                  THREAD service ENTRY bus_thread ARG window WINDOW regs CAPS ep:wait)
+                  THREAD service ENTRY bus_thread ARG instance WINDOW regs CAPS ep:wait)
 ```
 
-One thread, `bus_thread`, which receives the window grant, gets the window's base address as its
+One thread, `bus_thread`, which receives the window grant, gets its driver instance as its
 argument, and holds one capability: the endpoint, with the right to wait on it. `kickos_add_driver`
 writes this as `KICKOS_DRIVER_DESCRIPTOR` into a generated header
 (`kickos/driver/declared/k64dspi.h`), and `k64dspi.cc` expands it into a `constexpr` descriptor
@@ -217,11 +217,11 @@ that two `static_assert`s check at compile time: `drv::valid` (the generic shape
 `spi::desc_ok` (the endpoint sits where `serve_loop` will wait on it).
 
 The third decision the build makes is **which code answers the SPI class**. Every backend of the
-class defines the same four public names, so exactly one may be linked into an image.
+class defines the same five public names, so exactly one may be linked into an image.
 `system/CMakeLists.txt` chooses with `kickos_select_class_backend`: the proxy by default, the
 chip's local engine when `KICKOS_SPI_LOCAL_ENGINE` is on. The application only names the class it
 calls (`kickos_link_class_backends(k64dspi spi)`). And the driver task carries its **own private
-copy** of the engine: its target renames the four class names (`kos_spi_bus_open=k64dspi_bus_open`
+copy** of the engine: its target renames the five class names (`kos_spi_bus_open=k64dspi_bus_open`
 and so on), so the service's engine and the client's proxy can sit in one image without a clash.
 
 **Try it:** read the grants in the emitted table, then the symbols in the image.
@@ -279,13 +279,13 @@ the task from its declaration with `kos_task_create`, passing the endpoint with
 `KOS_CAP_HANDOUT`), then arms its watch. The kernel seats the declared window `{0x4002C000, 0x40}`
 on the task's entry thread and starts it at priority 12 with the authority the driver's
 `kickos_add_driver` names, `pinmux` here. That thread runs `kickos_driver_task`, which fills a
-`kos_driver_instance` from its table entry (the window's base and size, the priority) and calls
+`kos_driver_instance` from its table entry (the window's place and `/raw` path, the priority) and calls
 the start function the table points at, `k64dspi_spi_start`:
 
 ```cpp
     int k64dspi_spi_start(struct kos_driver_instance* instance)
     {
-        int32_t const muxed = k64dspi_bus_mux(instance->mmio_base);
+        int32_t const muxed = k64dspi_bus_mux(instance->device);
         if (muxed != 0)
         {
             kos::print("[k64dspi] ERROR: the board device over the DSPI window was not muxed\n");
@@ -297,7 +297,7 @@ the start function the table points at, `k64dspi_spi_start`:
 
 Pin muxing chooses what a pin is for (GPIO, SPI clock, UART, ...). It goes through the
 `kos_pinmux_set` syscall, which the kernel allows only to a holder of the `pinmux` authority bit.
-`k64dspi_bus_mux` (renamed `k64dspi_service_bus_mux` in this target) looks the bus up by its base
+`k64dspi_bus_mux` (renamed `k64dspi_service_bus_mux` in this target) looks the bus up by its `/raw` path
 in the generated `board_devices.h`, sets the three bus pins to their SPI function (alternative 2)
 and the chip select to GPIO.
 
@@ -317,8 +317,8 @@ Expect a call to `k64dspi_service_bus_mux`, then a branch to
 `kickos::driver::bring_up(kickos::driver::Descriptor const&, kos_driver_instance*)`.
 <!-- unverified: needs a FRDM-K64F build -->
 
-On a board: `break k64dspi_spi_start`, `continue`, then `p *instance`. Expect `mmio_base =
-0x4002c000`, `mmio_window = 64` and `priority = 12`.
+On a board: `break k64dspi_spi_start`, `continue`, then `p *instance`. Expect `window = 0`,
+`device = "/raw/dspi0"` and `priority = 12`.
 <!-- unverified: needs a FRDM-K64F -->
 
 **Why, and the contract:** [Reference: bus-service, The bring-up](../reference/bus-service.md),
@@ -327,9 +327,10 @@ On a board: `break k64dspi_spi_start`, `continue`, then `p *instance`. Expect `m
 
 ### Stop 4: the driver thread brings DSPI0 up
 **Where:** `system/driver/mk64f/k64dspi/k64dspi.cc`, `bus_thread`;
-`system/driver/mk64f/k64dspi/spi_dspi.cc`, `kos_spi_bus_open` (linked as `k64dspi_bus_open`),
+`system/driver/mk64f/k64dspi/spi_dspi.cc`, `kos_spi_bus_open_window` (linked as
+`k64dspi_bus_open_window`),
 `chip_selects_idle`; `kernel/syscall/syscall.cc`, the `KOS_SYS_PERIPH_ENABLE` arm;
-`kernel/syscall/syscall_mem.cc`, `caller_holds_mmio_block`; `arch/arm/chip/mk64f/chip_mk64f.cc`,
+`kernel/syscall/syscall_mem.cc`, `caller_device_window`; `arch/arm/chip/mk64f/chip_mk64f.cc`,
 `arch_periph_enable`
 
 The driver thread is unprivileged, at priority 12, holding one window and one capability, past
@@ -338,13 +339,13 @@ its start. Its first act is the bus bring-up, through the class:
 ```cpp
     void bus_thread(void* arg)
     {
+        auto const instance = static_cast<struct kos_driver_instance const*>(arg);
+
         struct kos_spi_bus_config cfg;
-        cfg.base = reinterpret_cast<uintptr_t>(arg);
-        cfg.ep = KOS_CAP_NONE;  // a local engine reaches no endpoint
         cfg.irq = KOS_CAP_NONE; // the DSPI pump polls its FIFOs
         // ...
         struct kos_spi_bus bus;
-        int32_t const opened = kos_spi_bus_open(&bus, &cfg);
+        int32_t const opened = kos_spi_bus_open_window(&bus, instance->window, instance->device, &cfg);
         if (opened < 0)
         {
             kos::print("[k64dspi] ERROR: bus bring-up refused, DSPI0 unreachable\n");
@@ -364,8 +365,8 @@ does three things, in this order:
    device).
 2. **Clock and open the controller** (`kos_periph_enable`). Until this returns, DSPI0 is
    unclocked and its bridge slot is supervisor-only: an unprivileged load from `0x4002C000`
-   would bus-fault. The syscall's check is **possession**: `caller_holds_mmio_block` asks
-   whether the calling thread holds a window whose base is exactly this one. No authority bit is
+   would bus-fault. The syscall's check is **possession**: `caller_device_window` asks
+   whether the place the call names holds a device window in the calling thread's spawn list. No authority bit is
    involved. If it does, `arch_periph_enable` sets `reg::sim::SCGC6_SPI0` in the SIM's `SCGC6`
    clock-gate register, then clears the supervisor-protect bit of DSPI0's bridge slot
    (`reg::aips::pacr_of`, `reg::aips::pacr_sp_bit`, slot 44), clock first, so the
@@ -471,24 +472,16 @@ receive (nothing else in this system receives on a watched endpoint). Then `brea
 `user/src/grant_lookup.cc`, `kos_grant_endpoint`; `user/lib/spi_proxy/spi_proxy.cc`,
 `kos_spi_bus_open`, `kos_spi_device_open`, `seat_req`
 
-The client finds its capability by the name the composition used, among the grants of its own
-declaration, which `kos_self()` names:
+The client opens the bus by the name the composition used, and the proxy finds its capability
+among the grants of the client's own declaration, which `kos_self()` names:
 
 ```cpp
-    kos_cap_t const ep = kos_grant_endpoint("/dev/spi0");
-    if (ep == KOS_CAP_NONE)
-    {
-        kos::print("[k64dspi] ERROR: no /dev/spi0 endpoint\n");
-        exit(1);
-    }
-    bcfg.base = 0u;
-    bcfg.ep = ep;
+        int32_t const brc = kos_spi_bus_open(bus, "/dev/spi0", bcfg);
 ```
 
-`kos_grant_endpoint` walks this task's grants in the table, finds the one named `/dev/spi0`, and
-returns its `cap_slot`. No kernel call; the slot was decided at build time. The client fills the
-field it holds, `ep`, and leaves `base` empty: the opposite of the driver in Stop 4. The struct is
-the same; there is no flag saying which kind of user filled it.
+Inside, `kos_grant_endpoint` walks this task's grants in the table, finds the one named
+`/dev/spi0`, and returns its `cap_slot`. No kernel call; the slot was decided at build time. The
+client's source names no endpoint and no address: the same line opens a bus it owns.
 
 Then `open_device` makes two class calls. Both go to the proxy, because that is what the build
 linked as the class.
@@ -799,17 +792,12 @@ entry takes the other branch of the same source file:
 
 ```cpp
 #if KICKOS_SPI_LOCAL
-    kos_window_t const window = kos_grant_mmio("/raw/dspi0");
-    uintptr_t const win = reinterpret_cast<uintptr_t>(kos_window_addr(window));
+    int32_t const muxed = k64dspi_bus_mux("/raw/dspi0");
     // ...
-    int32_t const muxed = k64dspi_bus_mux(win);
-    // ...
-    bcfg.base = win;
-    bcfg.ep = KOS_CAP_NONE;
-#else
+#endif
 ```
 
-From there, `run_client` is the same code, calling the same four class names. They now land in
+From there, `run_client` is the same code, calling the same class names. They now land in
 the engine: `kos_spi_bus_open` runs Stop 4 in the client's own thread, `kos_spi_device_open`
 folds the profile into the client's own handle, `kos_spi_transfer` is the polled loop of Stop 8.
 No frame, no `kos_call`, no context switch, no copy of the payload through the kernel.

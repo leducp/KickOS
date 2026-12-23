@@ -431,7 +431,7 @@ def emit_devices(view):
              "        uint32_t select;\n        uint32_t release;\n        uint32_t input_select;\n    };\n\n"
              "    // name is the path a class opens the device as, device the grant that reaches its window.\n"
              "    // An I2C device lists SCL, then SDA.\n"
-             "    struct device\n    {\n        char const* name;\n        char const* device;\n        uintptr_t base;\n"
+             "    struct device\n    {\n        char const* name;\n        char const* device;\n"
              "        device_pin const* pins;\n        uint32_t pin_count;\n"
              "        gpio_pin const* chip_selects;\n        uint32_t chip_select_count;\n    };\n"]
     rows = []
@@ -464,25 +464,16 @@ def emit_devices(view):
         window = window_of(chip, entry.path)
         if window is None:
             raise Failure("device `%s` raw device `%s` has no window of its own" % (entry.name, entry.path))
-        rows.append('        {"%s", "%s", %s, %s, %du, %s, %du},\n'
-                    % (entry.name, entry.path, hex_u(window[0]), pins, len(entry.pins), selects,
-                       len(entry.chip_selects)))
+        rows.append('        {"%s", "%s", %s, %du, %s, %du},\n'
+                    % (entry.name, entry.path, pins, len(entry.pins), selects, len(entry.chip_selects)))
     if rows:
         lines.append("\n    inline constexpr device device_rows[] = {\n")
         lines.extend(rows)
         lines.append("    };\n    inline constexpr device const* devices = device_rows;\n")
     else:
         lines.append("\n    inline constexpr device const* devices = nullptr;\n")
-    lines.append("    inline constexpr uint32_t device_count = %du;\n\n" % len(rows))
-    lines.append("    // The device a class opens as `path`, or nullptr.\n"
-                 "    constexpr device const* device_named(char const* path)\n    {\n"
-                 "        for (uint32_t i = 0u; i < device_count; i++)\n        {\n"
-                 "            char const* a = devices[i].name;\n"
-                 "            char const* b = path;\n"
-                 "            while (*a != '\\0' and *a == *b)\n            {\n"
-                 "                a++;\n                b++;\n            }\n"
-                 "            if (*a == *b)\n            {\n                return &devices[i];\n            }\n"
-                 "        }\n        return nullptr;\n    }\n}\n\n#endif\n")
+    lines.append("    inline constexpr uint32_t device_count = %du;\n" % len(rows))
+    lines.append("}\n\n#endif\n")
     return "".join(lines)
 
 
@@ -518,7 +509,8 @@ def emit_cmake(view):
     if not units or any(unit.privilege is not False for unit in units):
         privilege = "ON"
     tables = table_rows(view)
-    facts = ["set(KICKOS_CHIP_PRIVILEGE %s)\n" % privilege]
+    facts = ["set(KICKOS_CHIP_NAMESPACE \"%s\")\n" % namespace(view.chip),
+             "set(KICKOS_CHIP_PRIVILEGE %s)\n" % privilege]
     # A spawn's device window outside every aperture answers -KOS_EINVAL before any reserved-block
     # test, so only a block inside one is refused -KOS_EPERM for its overlap.
     inside = [(base, size) for base, size, ref in tables["reserved_blocks"]

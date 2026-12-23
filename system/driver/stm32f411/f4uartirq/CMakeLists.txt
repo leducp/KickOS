@@ -18,6 +18,7 @@
 # status flag stays asserted until the driver clears it at the peripheral. ORE is the one that
 # matters: RXNEIE arms it, and a bare DR read does not clear it.
 kickos_add_driver(f4uartirq SOURCES f4uartirq.cc ../uart_stm32f4.cc
+                          "${PROJECT_SOURCE_DIR}/system/driver/front/uart_front.cc"
                   REGDIR arch/arm/chip/stm32f411 CLASS kickos_class_stm32f411
                   WINDOWS regs LINES global:level
                   BLOCK ${KICKOS_UART_BLOCK_SIZE} INIT block_init BARRIER 1 READY uart::KOS_UART_READY_OFFSET

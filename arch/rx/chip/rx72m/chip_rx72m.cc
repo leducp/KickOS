@@ -485,17 +485,26 @@ int arch_periph_enable(uintptr_t base)
     uintptr_t reg = 0;
     uint32_t bit = 0;
 
+    if (base == CONSOLE_BASE)
+    {
+        return -KOS_EBUSY;
+    }
+    // Nothing to gate: rxdrv drives it with no enable.
+    if (base == mmap::PORT)
+    {
+        return 0;
+    }
     if (riic_stop_bit(base, &reg, &bit))
     {
     }
-    else if (sci_channel_of(base).mstp_bit != 0u and base != CONSOLE_BASE)
+    else if (sci_channel_of(base).mstp_bit != 0u)
     {
         reg = sci_channel_of(base).mstpcr;
         bit = sci_channel_of(base).mstp_bit;
     }
     else
     {
-        return -KOS_EINVAL;
+        return -KOS_ENOTSUP;
     }
 
     if (not clocktree::module_start(reg, bit))
@@ -515,12 +524,21 @@ int arch_periph_disable(uintptr_t base)
     uintptr_t reg = 0;
     uint32_t bit = 0;
 
-    if (not riic_stop_bit(base, &reg, &bit))
+    if (base == CONSOLE_BASE)
     {
-        return -KOS_EINVAL;
+        return -KOS_EBUSY;
     }
-    clocktree::module_stop(reg, bit);
-    return 0;
+    if (riic_stop_bit(base, &reg, &bit))
+    {
+        clocktree::module_stop(reg, bit);
+        return 0;
+    }
+    // The SCI channels keep their clock, and the port has none.
+    if (sci_channel_of(base).mstp_bit != 0u or base == mmap::PORT)
+    {
+        return 0;
+    }
+    return -KOS_ENOTSUP;
 }
 
 bool arch_console_write_sync(char const* buf, size_t n)

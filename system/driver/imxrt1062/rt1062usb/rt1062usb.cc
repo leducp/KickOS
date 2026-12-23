@@ -20,6 +20,7 @@
 #include <kickos/sys.h>
 
 #include <kickos/driver/declared/rt1062usb.h>
+#include <kickos/driver/window.h>
 #include <kickos/io/mmio.h>
 #include <kickos/sys/atomic.h>
 #include <kickos/sys/bytes.h>
@@ -97,6 +98,7 @@ namespace
         Atomic<uint32_t, Order::RELAXED> stalls;
         // What the window answered to the ID read, valid from STAGE_RST_WRITE.
         Atomic<uint32_t, Order::RELAXED> probe_id;
+        uint32_t window; // the register window's place in the IRQ thread's spawn list
         usb::Shared sh;
     };
 
@@ -132,6 +134,7 @@ namespace
     {
         Block* blk;
         uintptr_t regs;
+        uint32_t window;
 
         usb::Shared* stats_block() { return &blk->sh; }
 
@@ -331,7 +334,7 @@ namespace
         {
             // Every access below is refused at the bridge until this returns: the AIPS slot
             // resets supervisor-protected and RM 32.8.2 terminates the access.
-            if (kos_periph_enable(regs) != 0)
+            if (kos_periph_enable(window) != 0)
             {
                 // The refusal reaches ROOT as a stalled ready latch, so the reason has to be
                 // in the block: nothing this thread prints has a receiver yet.
@@ -732,7 +735,8 @@ namespace
         blk->stage = STAGE_ENTERED;
         RtUsb dev;
         dev.blk = blk;
-        dev.regs = reg::USB1_BASE;
+        dev.window = blk->window;
+        dev.regs = kos_device_window_regs(blk->window);
         usb::Cdc<RtUsb> cdc(dev, &blk->sh);
         if (cdc.bring_up() != 0)
         {
@@ -751,7 +755,7 @@ namespace
     // The instance's block once block_init has laid it out.
     Block* g_blk = nullptr;
 
-    int block_init(void* raw, struct kos_driver_instance const*)
+    int block_init(void* raw, struct kos_driver_instance const* instance)
     {
         // A bus master pointed at a mis-aligned list corrupts memory rather than faulting,
         // so the allocator's alignment is checked rather than assumed.
@@ -761,6 +765,7 @@ namespace
         }
         Block* blk = static_cast<Block*>(raw);
         mem_zero(blk, offsetof(Block, sh)); // the descriptor half; shared_init owns the rest
+        blk->window = instance->window;
         usb::shared_init(&blk->sh);
         g_blk = blk;
         return 0;

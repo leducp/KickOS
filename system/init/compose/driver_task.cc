@@ -49,17 +49,15 @@ namespace
         in.block_size = t->block;
         in.block_flags = kickos::init::driver_path::block_flags(*t);
         in.console = (t->flags & KOS_TABLE_TASK_CONSOLE) != 0u;
-        bool window = false;
+        in.window = KOS_TABLE_NONE;
         uint16_t lines = 0;
         for (uint16_t k = 0; k < t->grant_count; k++)
         {
             kos_table_grant const& g = tb.grants[t->first_grant + k];
-            if (g.kind == KOS_GRANT_WINDOW and not window)
+            if (g.kind == KOS_GRANT_WINDOW and in.window == KOS_TABLE_NONE)
             {
-                in.mmio_base = static_cast<uintptr_t>(g.base);
-                in.mmio_window = g.size;
-                in.mmio_place = kos_table_grant_place(&tb.grants[t->first_grant], k);
-                window = true;
+                in.window = g.window;
+                in.device = &tb.strings[g.path];
             }
             if (g.kind == KOS_GRANT_LINE)
             {
@@ -194,14 +192,17 @@ namespace
         for (uint16_t k = 0; k < h.grant_count; k++)
         {
             kos_table_grant const& g = tb.grants[h.first_grant + k];
-            if (g.kind == KOS_GRANT_WINDOW and st->window_count < KICKOS_MAX_THREAD_WINDOWS)
+            if (g.kind == KOS_GRANT_WINDOW)
             {
-                kos_window& w = st->windows[st->window_count];
+                kos_window& w = st->windows[g.window];
                 w.base = static_cast<uintptr_t>(g.base);
                 w.size = g.size;
                 w.kind = KOS_WINDOW_DEVICE;
                 w.flags = g.flags;
-                st->window_count++;
+                if (st->window_count <= g.window)
+                {
+                    st->window_count = static_cast<uint8_t>(g.window + 1u);
+                }
                 continue;
             }
             if (g.kind != KOS_GRANT_LINE or g.cap_slot == KOS_TABLE_NONE)

@@ -18,7 +18,7 @@
     X(KOS_ENXIO,      "no such device or address")                                                \
     X(KOS_EBADF,      "handle names nothing valid")                                               \
     X(KOS_EAGAIN,     "a later try may succeed; check for partial effects")                       \
-    X(KOS_EACCES,     "the capability lacks a right the operation needs")                         \
+    X(KOS_EACCES,     "permission denied: no grant, or a capability lacks a right")               \
     X(KOS_ENOMEM,     "a pool, arena or descriptor budget could not allocate")                    \
     X(KOS_EFAULT,     "buffer not owned by the caller")                                           \
     X(KOS_EBUSY,      "resource held or in use")                                                  \

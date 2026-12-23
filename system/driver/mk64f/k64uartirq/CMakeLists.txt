@@ -10,6 +10,7 @@
 # clears it at the peripheral. err carries S1.OR, which can stay set with RDRF clear and then
 # raises nothing on rxtx (../uart_k64.cc).
 kickos_add_driver(k64uartirq SOURCES k64uartirq.cc ../uart_k64.cc
+                          "${PROJECT_SOURCE_DIR}/system/driver/front/uart_front.cc"
                   REGDIR arch/arm/chip/mk64f CLASS kickos_class_mk64f
                   WINDOWS regs LINES rxtx:level err:level
                   BLOCK ${KICKOS_UART_BLOCK_SIZE} INIT block_init BARRIER 1 READY uart::KOS_UART_READY_OFFSET

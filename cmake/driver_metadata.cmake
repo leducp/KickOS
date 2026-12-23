@@ -7,9 +7,9 @@
 # drives it under cmake -P.
 
 set(KICKOS_DRIVER_OPTIONS CONSOLE USB_DEVICE LOCAL)
-set(KICKOS_DRIVER_SINGLE CLASS REGDIR TAG BASE BLOCK BLOCK_CACHE INIT POSTURE BARRIER READY START SLOTS)
+set(KICKOS_DRIVER_SINGLE CLASS REGDIR TAG DEVICE BLOCK BLOCK_CACHE INIT POSTURE BARRIER READY START SLOTS)
 set(KICKOS_DRIVER_MULTI SOURCES WINDOWS LINES CLIENT THREAD AUTHORITY RIGHTS)
-set(KICKOS_DRIVER_METADATA TAG BASE WINDOWS LINES BLOCK BLOCK_CACHE INIT POSTURE BARRIER READY START CONSOLE
+set(KICKOS_DRIVER_METADATA TAG DEVICE WINDOWS LINES BLOCK BLOCK_CACHE INIT POSTURE BARRIER READY START CONSOLE
     USB_DEVICE CLIENT SLOTS AUTHORITY RIGHTS)
 # The badge layout a client's slot mask rides: installed beside this file, in the tree under user/.
 set(KICKOS_DRIVER_RIGHTS_HEADER "${CMAKE_CURRENT_LIST_DIR}/rights.h")
@@ -112,8 +112,15 @@ function(kickos_driver_metadata name out_packaged out_json out_header)
   if(NOT DEFINED M_TAG)
     set(M_TAG "${name}")
   endif()
-  if(NOT DEFINED M_BASE)
-    set(M_BASE 0)
+  # The one raw device the first window role drives, which the host tool holds a composition to.
+  set(_jdevice "")
+  if(DEFINED M_DEVICE)
+    if(NOT DEFINED M_WINDOWS)
+      message(FATAL_ERROR "kickos_add_driver(${name}): DEVICE names what its first window role drives, "
+        "and it declares no WINDOWS")
+    endif()
+    _kickos_json_quote("${M_DEVICE}" _qdevice)
+    set(_jdevice ", \"device\": ${_qdevice}")
   endif()
   # The device slots the service keys on each client's badge, a slot mask of
   # KOS_BADGE_SLOT_BITS (<kickos/sys/rights.h>).
@@ -161,6 +168,7 @@ function(kickos_driver_metadata name out_packaged out_json out_header)
   set(_drv "::kickos::driver::")
   set(_threads "")
   set(_thread_init "")
+  set(_reads_instance FALSE)
   set(_receivers "")
   set(_notify FALSE)
   # The entry thread's layout (<kickos/sys/driver_service.h>, layout_of): the first THREAD's
@@ -178,7 +186,7 @@ function(kickos_driver_metadata name out_packaged out_json out_header)
     cmake_parse_arguments(T "" "PRIORITY;ENTRY;ARG;WINDOW" "CAPS" ${_t})
     if(DEFINED T_UNPARSED_ARGUMENTS OR DEFINED T_KEYWORDS_MISSING_VALUES OR NOT DEFINED T_ENTRY)
       message(FATAL_ERROR "kickos_add_driver(${name}): THREAD ${_role} is not <role> [PRIORITY <offset>] "
-        "ENTRY <function> [ARG none|block|window|line0_index] [WINDOW <role>] [CAPS <grant>...]")
+        "ENTRY <function> [ARG none|block|instance] [WINDOW <role>] [CAPS <grant>...]")
     endif()
     if(NOT DEFINED T_PRIORITY)
       set(T_PRIORITY 0)
@@ -255,6 +263,9 @@ function(kickos_driver_metadata name out_packaged out_json out_header)
       set(_thread_name "\"${_role}\"")
     endif()
     string(TOUPPER "${T_ARG}" _arg)
+    if(T_ARG STREQUAL "instance")
+      set(_reads_instance TRUE)
+    endif()
     string(APPEND _thread_init "            {.entry = ${T_ENTRY}, \\
              .name = ${_thread_name}, \\
              .prio_delta = ${T_PRIORITY}, \\
@@ -389,7 +400,7 @@ function(kickos_driver_metadata name out_packaged out_json out_header)
 \"endpoints\": ${KICKOS_DRIVER_ENDPOINTS}, \"notifications\": ${_notifications}, \
 \"block\": ${_qblock}, \"block_cache\": ${_qblock_cache}, \"posture\": ${_qposture}, \"barrier\": ${_qbarrier}, \"console\": ${_console}, \
 \"usb_device\": ${_usb_device}, \"start\": ${_qstart}, \"receiver\": ${_qreceiver}, \"client\": ${_jclients}, \
-\"slots\": ${M_SLOTS}, \"authority\": ${_jauthority}, \"rights\": ${_jrights}}"
+\"slots\": ${M_SLOTS}, \"authority\": ${_jauthority}, \"rights\": ${_jrights}${_jdevice}}"
       PARENT_SCOPE)
 
   set(_block_macro "")
@@ -415,6 +426,15 @@ function(kickos_driver_metadata name out_packaged out_json out_header)
 
 ")
   endif()
+  set(_kept nullptr)
+  set(_kept_store "")
+  if(_reads_instance)
+    set(_kept "&kickos_driver_kept_${_cname}")
+    set(_kept_store "// The instance START received, which a thread whose arg is the instance reads.
+[[maybe_unused]] static struct kos_driver_instance kickos_driver_kept_${_cname};
+
+")
+  endif()
   set(${out_header}
 "// SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
@@ -430,10 +450,9 @@ function(kickos_driver_metadata name out_packaged out_json out_header)
 
 extern \"C\" int ${M_START}(struct kos_driver_instance* instance);
 
-${_block_macro}${_launch_store}#define KICKOS_DRIVER_DESCRIPTOR \\
+${_block_macro}${_launch_store}${_kept_store}#define KICKOS_DRIVER_DESCRIPTOR \\
     { \\
         .tag = \"[${M_TAG}] \", \\
-        .expected_base = ${M_BASE}, \\
         .block_size = ${_block}u, \\
         .block_flags = ${_block_flags}, \\
         .ready_offset = ${_ready}, \\
@@ -445,7 +464,8 @@ ${_block_macro}${_launch_store}#define KICKOS_DRIVER_DESCRIPTOR \\
         .threads = { \\
 ${_thread_init}        }, \\
         .block_init = ${_init}, \\
-        .launch = ${_launch} \\
+        .launch = ${_launch}, \\
+        .kept = ${_kept} \\
     }
 
 #endif

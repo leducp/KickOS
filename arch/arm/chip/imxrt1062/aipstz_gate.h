@@ -55,7 +55,7 @@ namespace kickos::imxrt1062::aipstz_gate
         uintptr_t const word = word_of(base);
         if (word == 0u)
         {
-            return -KOS_EINVAL;
+            return -KOS_ENOTSUP;
         }
         r(word) = r(word) & ~reg::aipstz::sp_bit_of(reg::aipstz::slot_of(base));
         return 0;
@@ -67,7 +67,7 @@ namespace kickos::imxrt1062::aipstz_gate
         uintptr_t const word = word_of(base);
         if (word == 0u)
         {
-            return -KOS_EINVAL;
+            return -KOS_ENOTSUP;
         }
         r(word) = r(word) | reg::aipstz::sp_bit_of(reg::aipstz::slot_of(base));
         return 0;

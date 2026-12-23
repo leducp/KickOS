@@ -32,27 +32,27 @@ namespace
     // 8 bits is the WHOLE count only while each FIFO keeps its default 128-byte block. On
     // the ESP32 the three high bits of an extended FIFO's count live in a second register
     // (TRM Register 19.8); the C6's count is 8 bits outright (TRM Register 27.21).
-    uint32_t txfifo_cnt(uintptr_t base)
+    uint32_t txfifo_cnt(uintptr_t regs)
     {
-        return (r32(base + ru::OFF_STATUS) >> ru::TXFIFO_CNT_S) & ru::TXFIFO_CNT_MASK;
+        return (r32(regs + ru::OFF_STATUS) >> ru::TXFIFO_CNT_S) & ru::TXFIFO_CNT_MASK;
     }
 
-    uint32_t rxfifo_cnt(uintptr_t base)
+    uint32_t rxfifo_cnt(uintptr_t regs)
     {
-        return (r32(base + ru::OFF_STATUS) >> ru::RXFIFO_CNT_S) & ru::RXFIFO_CNT_MASK;
+        return (r32(regs + ru::OFF_STATUS) >> ru::RXFIFO_CNT_S) & ru::RXFIFO_CNT_MASK;
     }
 
-    void tx_int_set(uintptr_t base, bool on)
+    void tx_int_set(uintptr_t regs, bool on)
     {
-        uint32_t const ena = r32(base + ru::OFF_INT_ENA);
+        uint32_t const ena = r32(regs + ru::OFF_INT_ENA);
         if (on)
         {
             // Enable only: the stale latch IS the re-raise for a burst that stopped on a
             // full FIFO.
-            r32(base + ru::OFF_INT_ENA) = ena | ru::TXFIFO_EMPTY_INT;
+            r32(regs + ru::OFF_INT_ENA) = ena | ru::TXFIFO_EMPTY_INT;
             return;
         }
-        r32(base + ru::OFF_INT_ENA) = ena & ~ru::TXFIFO_EMPTY_INT;
+        r32(regs + ru::OFF_INT_ENA) = ena & ~ru::TXFIFO_EMPTY_INT;
     }
 }
 
@@ -63,7 +63,7 @@ uint32_t kos_uart_read(struct kos_uart* u, unsigned char* dst, uint32_t n)
 {
     // UART_FIFO_REG carries no per-byte error tag: an error is counted and its byte is delivered.
     // These three latches are ungated, so the clear takes immediately.
-    uint32_t const st = r32(u->base + ru::OFF_INT_ST);
+    uint32_t const st = r32(u->regs + ru::OFF_INT_ST);
     uint32_t err_clr = 0;
     if ((st & ru::RXFIFO_OVF_INT) != 0u)
     {
@@ -82,23 +82,23 @@ uint32_t kos_uart_read(struct kos_uart* u, unsigned char* dst, uint32_t n)
     }
     if (err_clr != 0u)
     {
-        r32(u->base + ru::OFF_INT_CLR) = err_clr;
+        r32(u->regs + ru::OFF_INT_CLR) = err_clr;
     }
 
     // One bounded pass: a byte arriving mid-pass leaves the threshold condition true, so the
     // clear below is refused and the line re-posts.
-    uint32_t cnt = rxfifo_cnt(u->base);
+    uint32_t cnt = rxfifo_cnt(u->regs);
     if (cnt > n)
     {
         cnt = n;
     }
     for (uint32_t i = 0; i < cnt; i++)
     {
-        dst[i] = static_cast<unsigned char>(r32(u->base + ru::OFF_FIFO) & 0xFFu);
+        dst[i] = static_cast<unsigned char>(r32(u->regs + ru::OFF_FIFO) & 0xFFu);
     }
     kos_counter_increment(&u->stats->rx_bytes, cnt);
     // AFTER the drain: refused while the threshold still holds.
-    r32(u->base + ru::OFF_INT_CLR) = ru::RXFIFO_FULL_INT;
+    r32(u->regs + ru::OFF_INT_CLR) = ru::RXFIFO_FULL_INT;
     return cnt;
 }
 
@@ -107,17 +107,17 @@ uint32_t kos_uart_write(struct kos_uart* u, unsigned char const* src, uint32_t n
     uint32_t i = 0;
     while (i < n)
     {
-        if (txfifo_cnt(u->base) >= ru::TXFIFO_LIMIT)
+        if (txfifo_cnt(u->regs) >= ru::TXFIFO_LIMIT)
         {
             break;
         }
-        r32(u->base + ru::OFF_FIFO) = src[i];
+        r32(u->regs + ru::OFF_FIFO) = src[i];
         // The latch survives the FIFO passing the threshold, so it is dropped per push.
-        r32(u->base + ru::OFF_INT_CLR) = ru::TXFIFO_EMPTY_INT;
+        r32(u->regs + ru::OFF_INT_CLR) = ru::TXFIFO_EMPTY_INT;
         i++;
     }
     // The condition is level on occupancy, so arming with nothing left to send is a storm.
-    tx_int_set(u->base, i < n);
+    tx_int_set(u->regs, i < n);
     return i;
 }
 
@@ -137,8 +137,8 @@ int32_t kos_uart_drained(struct kos_uart* u)
 {
     // Drained means the last stop bit has left the pin: the FIFO is empty AND the transmitter's
     // state machine is idle, since an empty FIFO still leaves one frame in the shifter.
-    uint32_t const fsm = (r32(u->base + ru::OFF_TX_FSM) >> ru::ST_UTX_OUT_S) & ru::ST_UTX_OUT_MASK;
-    if (txfifo_cnt(u->base) == 0u and fsm == ru::ST_UTX_OUT_IDLE)
+    uint32_t const fsm = (r32(u->regs + ru::OFF_TX_FSM) >> ru::ST_UTX_OUT_S) & ru::ST_UTX_OUT_MASK;
+    if (txfifo_cnt(u->regs) == 0u and fsm == ru::ST_UTX_OUT_IDLE)
     {
         return 0;
     }
@@ -147,15 +147,15 @@ int32_t kos_uart_drained(struct kos_uart* u)
 
 int32_t kos_uart_close(struct kos_uart* u)
 {
-    if (u->base == 0u)
+    if (u->regs == 0u)
     {
         return 0;
     }
     // Framing and enable belong to the ROM on the LX6 and to PCR on the C6, and a CONF0
     // rewrite truncates a frame still shifting.
-    r32(u->base + ru::OFF_INT_ENA) = 0;
-    r32(u->base + ru::OFF_INT_CLR) = 0xFFFFFFFFu;
-    u->base = 0u;
+    r32(u->regs + ru::OFF_INT_ENA) = 0;
+    r32(u->regs + ru::OFF_INT_CLR) = 0xFFFFFFFFu;
+    u->regs = 0u;
     return 0;
 }
 
