@@ -14,9 +14,9 @@ accepts: [no_protection] # for the -flat build alone
 tasks:
   - name: rt1062usb
     driver: rt1062usb
-    devices: [/dev/usb1]
+    devices: [/raw/usb1]
     accepts: [bus_master]
-    lines: { irq: /dev/usb1/irq }
+    lines: { irq: /raw/usb1/irq }
     core: 0
     serves: /svc/console
     priority: 12

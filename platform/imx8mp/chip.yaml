@@ -69,18 +69,22 @@ devices:
   # Every UART, any of which a board may name as its console.
   uart1:
     window: [0x30860000, 0x1000]
+    classes: { uart: [] }
     ref: "Table 2-5 AIPS3 Memory Map, p.33"
     lines: { irq: { number: 26, ref: "Table 7-1 Arm Domain Interrupt Summary, p.948" } }
   uart2:
     window: [0x30890000, 0x1000]
+    classes: { uart: [] }
     ref: "Table 2-5 AIPS3 Memory Map, p.33"
     lines: { irq: { number: 27, ref: "Table 7-1 Arm Domain Interrupt Summary, p.948" } }
   uart3:
     window: [0x30880000, 0x1000]
+    classes: { uart: [] }
     ref: "Table 2-5 AIPS3 Memory Map, p.33"
     lines: { irq: { number: 28, ref: "Table 7-1 Arm Domain Interrupt Summary, p.948" } }
   uart4:
     window: [0x30A60000, 0x1000]
+    classes: { uart: [] }
     ref: "Table 2-5 AIPS3 Memory Map, p.33"
     lines: { irq: { number: 29, ref: "Table 7-1 Arm Domain Interrupt Summary, p.948" } }
 

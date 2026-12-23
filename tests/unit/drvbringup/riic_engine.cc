@@ -30,7 +30,7 @@ namespace
     using kickos::test::riic::Model;
 
     constexpr char BUS[] = "/dev/i2c0";
-    constexpr char DEVICE[] = "/dev/riic1";
+    constexpr char DEVICE[] = "/raw/riic1";
     constexpr kos_cap_t LINE_CAP = 40;
     constexpr kos_cap_t NOTE_CAP = 50;
     constexpr uint32_t NOTE_BIT = 3u;
@@ -333,9 +333,9 @@ TEST_F(Riic, open_refuses_what_it_was_not_handed)
     EXPECT_EQ(kos_i2c_bus_open(&bus, nullptr, &cfg), -KOS_EINVAL);
     EXPECT_EQ(bus.base, 0u) << "the handle is written on every return";
     EXPECT_EQ(kos_i2c_bus_open(&bus, BUS, nullptr), -KOS_EINVAL);
-    EXPECT_EQ(kos_i2c_bus_open(&bus, "/dev/i2c9", &cfg), -KOS_ENOENT) << "no board bus of that name";
+    EXPECT_EQ(kos_i2c_bus_open(&bus, "/dev/i2c9", &cfg), -KOS_ENOENT) << "no board device of that name";
     EXPECT_EQ(kos_i2c_bus_open(&bus, "/dev/spi0", &cfg), -KOS_ENOENT) << "a name of another class";
-    g_host->granted = "/dev/sci2";
+    g_host->granted = "/raw/sci2";
     EXPECT_EQ(kos_i2c_bus_open(&bus, "/dev/i2c1", &cfg), -KOS_ENOENT) << "a bus on a block that is no RIIC";
     g_host->granted = DEVICE;
 
@@ -451,7 +451,7 @@ TEST_F(Riic, the_channel_with_fmpe_serves_fast_mode_plus_and_the_others_round_do
     {
         SCOPED_TRACE(pclkb);
         bench.power_on();
-        g_host->granted = "/dev/riic0";
+        g_host->granted = "/raw/riic0";
         g_host->clock_hz = pclkb;
         model().pclkb_hz = pclkb;
         model().has_fmpe = true;

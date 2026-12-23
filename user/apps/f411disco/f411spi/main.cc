@@ -85,12 +85,12 @@ int main(int, char**)
     mux_pin("pinmux PA6/MISO", PORT_A, PIN_MISO, MUX_AF5);
     mux_pin("pinmux PA7/MOSI", PORT_A, PIN_MOSI, MUX_AF5);
 
-    kos_window_t const window = kos_grant_mmio("/dev/spi1");
+    kos_window_t const window = kos_grant_mmio("/raw/spi1");
     kos_line_t const line = kos_grant_irq("irq");
     uintptr_t const win = reinterpret_cast<uintptr_t>(kos_window_addr(window));
     if (win == 0u or kos_window_size(window) < WINDOW_BYTES or line.cap == KOS_CAP_NONE)
     {
-        give_up("no /dev/spi1 window or irq line", -KOS_EBADF);
+        give_up("no /raw/spi1 window or irq line", -KOS_EBADF);
     }
 
     // Every register write below is discarded while SPI1 is clock-gated.

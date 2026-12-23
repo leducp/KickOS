@@ -39,7 +39,7 @@ CONFIG_KICKOS_AMP_PORTS="0:2,1:3,1:4,2:5,0:6,1:7"
 
 # Node 0 and node 2 drive a PL011 each; node 1's kernel has no console, and its tasks write
 # through node 0's relay.
-CONFIG_KICKOS_AMP_CONSOLES="/dev/uart0,none,/dev/uart1"
+CONFIG_KICKOS_AMP_CONSOLES="/raw/uart0,none,/raw/uart1"
 
 # The partition's ports take endpoint slots for the life of the image, one per entry above: a
 # local entry claims the endpoint its port is bound to, a far one the endpoint that names the

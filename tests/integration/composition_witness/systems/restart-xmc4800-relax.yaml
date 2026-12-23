@@ -21,17 +21,17 @@ shared:
 tasks:
   - name: console
     driver: xmcuartirq
-    devices: [/dev/console]
-    lines: { irq: /dev/console/sr0 }
+    devices: [/raw/console]
+    lines: { irq: /raw/console/sr0 }
     serves: /svc/console
     priority: 12
     accepts: [coarse_gate]
 
   - name: spi0
     driver: xmcssc
-    devices: [/dev/usic0/ch1]
-    lines: { irq: /dev/usic0/sr1 }
-    serves: /svc/spi0
+    devices: [/raw/usic0/ch1]
+    lines: { irq: /raw/usic0/sr1 }
+    serves: /dev/spi0
     priority: 11
     restart: { max: 3 }
     accepts: [coarse_gate]

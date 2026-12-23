@@ -13,7 +13,7 @@ heap: 65536
 tasks:
   - name: console
     driver: testpl011
-    devices: [/dev/uart0]
+    devices: [/raw/uart0]
     serves: /svc/console
     priority: 12
     restart: { max: 1 }

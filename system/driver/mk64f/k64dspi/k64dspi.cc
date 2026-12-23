@@ -73,7 +73,7 @@ extern "C"
         int32_t const muxed = k64dspi_bus_mux(instance->mmio_base);
         if (muxed != 0)
         {
-            kos::print("[k64dspi] ERROR: the board bus over the DSPI window was not muxed\n");
+            kos::print("[k64dspi] ERROR: the board device over the DSPI window was not muxed\n");
             return muxed;
         }
         return drv::bring_up(k_desc, instance);

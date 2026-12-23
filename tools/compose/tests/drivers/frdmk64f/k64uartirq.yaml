@@ -13,9 +13,9 @@ accepts: [no_protection] # for the -flat build alone
 tasks:
   - name: k64uartirq
     driver: k64uartirq
-    devices: [/dev/console]
+    devices: [/raw/console]
     accepts: [coarse_gate, device_not_isolated]
-    lines: { rxtx: /dev/console/rxtx, err: /dev/console/err }
+    lines: { rxtx: /raw/console/rxtx, err: /raw/console/err }
     core: 0
     serves: /svc/console
     priority: 12

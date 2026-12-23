@@ -11,8 +11,8 @@ heap: 0
 tasks:
   - name: console
     driver: rpusb
-    devices: [/dev/usbctrl]
-    lines: { irq: /dev/usbctrl/irq }
+    devices: [/raw/usbctrl]
+    lines: { irq: /raw/usbctrl/irq }
     core: 0
     serves: /svc/console
     priority: 30

@@ -21,7 +21,7 @@
 #
 # The DSPI RX-FIFO fill-level read is shared register logic, so both targets link the
 # kickos_class_mk64f leaf rather than carrying a local copy. REGDIR puts the board's generated
-# board_buses.h on the engine's include path.
+# board_devices.h on the engine's include path.
 
 kickos_add_driver(spi_k64dspi SOURCES spi_dspi.cc CLASS kickos_class_mk64f REGDIR arch/arm/chip/mk64f)
 

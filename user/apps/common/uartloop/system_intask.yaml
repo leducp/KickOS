@@ -18,6 +18,6 @@ tasks:
     authority: [memory, system]
     drivers:
       - driver: simuart
-        lines: { irq: /dev/uart/irq }
+        lines: { irq: /raw/uart/irq }
         serves: /svc/simuart
         priority: 12

@@ -13,8 +13,8 @@ accepts: [no_protection] # for the -flat build alone
 tasks:
   - name: rpusb
     driver: rpusb
-    devices: [/dev/usbctrl]
-    lines: { irq: /dev/usbctrl/irq }
+    devices: [/raw/usbctrl]
+    lines: { irq: /raw/usbctrl/irq }
     core: 0
     serves: /svc/console
     priority: 12

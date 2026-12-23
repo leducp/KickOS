@@ -459,7 +459,7 @@ def derive_gate(chip, manifest, grants, nodes, refuse):
         for k, path in enumerate(manifest.amp_consoles):
             device = None
             if path != "none" and k < nodes:
-                device = chip.devices.get(path[len("/dev/"):])
+                device = chip.devices.get(path[len("/raw/"):])
             if device is not None and device.gate_register is not None and device.window is not None:
                 rows.append(Row(0, k, device.window[0], device.window[1], "rw", device.gate_register))
         for k, grant in grants:

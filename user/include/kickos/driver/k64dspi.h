@@ -28,7 +28,7 @@ extern "C"
 
     // Mux the pins the board file wires to the DSPI at `base`: its signals at the selector the
     // chip file names, its chip selects as GPIO. The caller holds pinmux authority. Returns 0,
-    // -KOS_EINVAL where no board bus is over `base`, or kos_pinmux_set's refusal.
+    // -KOS_EINVAL where no board device is over `base`, or kos_pinmux_set's refusal.
     int32_t k64dspi_bus_mux(uintptr_t base);
 
 #ifdef __cplusplus

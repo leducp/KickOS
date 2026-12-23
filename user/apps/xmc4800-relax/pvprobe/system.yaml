@@ -10,5 +10,5 @@ tasks:
     program: main
     priority: 10
     ceiling: 10
-    devices: [/dev/usic0/ch1]
+    devices: [/raw/usic0/ch1]
     accepts: [coarse_gate] # USIC0 is one gate, and the kernel's console is its channel 0

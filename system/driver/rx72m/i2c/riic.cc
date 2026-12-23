@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Philippe Leduc
 //
 // The RX72M RIICa engine of the I2C class <kickos/driver/i2c.h>: one channel's bring-up and an
-// interrupt-paced master. It serves any of the three channels, as the board bus names it.
+// interrupt-paced master. It serves any of the three channels, as the board device names it.
 //
 // Register facts are from the RX72M Group User's Manual: Hardware (R01UH0804EJ0120, Rev.1.20)
 // sec.43. The register file is byte-mapped, 8-bit access only.
@@ -45,7 +45,7 @@
 #include <kickos/sys.h>
 #include <kickos/sys/errno.h>
 
-#include <board_buses.h>
+#include <board_devices.h>
 #include <regs/riic.h>
 
 #include <stdint.h>
@@ -62,8 +62,8 @@ namespace
     constexpr unsigned PROG_RATE = 0u;
     constexpr uint32_t RATE_FMP = 1u << 24;
 
-    constexpr char BLOCK[] = "/dev/riic";
-    constexpr char FMP_CHANNEL[] = "/dev/riic0";
+    constexpr char BLOCK[] = "/raw/riic";
+    constexpr char FMP_CHANNEL[] = "/raw/riic0";
 
     constexpr uint32_t BUS_PINS = 2u;
     constexpr uint32_t PORT_PINS = 8u;
@@ -334,7 +334,7 @@ namespace
 
     // The board row numbers a pin by its bit along the port register row, the port index
     // times 8 plus the pin.
-    int32_t route(board::bus_pin const& pin, uint32_t word)
+    int32_t route(board::device_pin const& pin, uint32_t word)
     {
         return kos_pinmux_set(pin.bit / PORT_PINS, pin.bit % PORT_PINS, word);
     }
@@ -420,7 +420,7 @@ namespace
     // What a failed open and a close both leave: the pins at their release word, the channel in
     // its reset state and the block in module stop. The pins go first: sec.43.2.1 asks that
     // none be assigned to the RIIC while ICE is 0.
-    int32_t shut(uintptr_t win, board::bus const* row)
+    int32_t shut(uintptr_t win, board::device const* row)
     {
         int32_t result = 0;
         r8(win + rr::ICIER) = rr::ICIER_NONE;
@@ -877,7 +877,7 @@ namespace
     // The channel started on the recovery profile, its pins routed and the line recovery run.
     // sec.43.16.2: a TXI or RXI request the ICU still holds is dropped with ICE 0 and the
     // enables read back 0, before the channel starts.
-    int32_t bring_up(uintptr_t win, board::bus const* row, struct kos_i2c_bus_config const* cfg)
+    int32_t bring_up(uintptr_t win, board::device const* row, struct kos_i2c_bus_config const* cfg)
     {
         uint32_t const pclkb = kos_periph_clock_hz(win);
         if (pclkb == 0u)
@@ -962,7 +962,7 @@ int32_t bus_open(struct kos_i2c_bus* b, char const* name, struct kos_i2c_bus_con
             return -KOS_EINVAL;
         }
     }
-    board::bus const* const row = board::bus_named(name);
+    board::device const* const row = board::device_named(name);
     if (row == nullptr or row->pin_count != BUS_PINS or not starts_with(row->device, BLOCK))
     {
         return -KOS_ENOENT;
@@ -1006,7 +1006,7 @@ int32_t device_open(struct kos_i2c_device* d, struct kos_i2c_bus* b,
         return -KOS_ENOTSUP;
     }
     uint32_t ceiling = CEILING_HZ;
-    if (starts_with(static_cast<board::bus const*>(b->board)->device, FMP_CHANNEL))
+    if (starts_with(static_cast<board::device const*>(b->board)->device, FMP_CHANNEL))
     {
         ceiling = CEILING_FMP_HZ;
     }
@@ -1118,6 +1118,6 @@ int32_t transfer(struct kos_i2c_device* d, struct kos_bus_seg const* seg, uint8_
 
 int32_t bus_close(struct kos_i2c_bus* b)
 {
-    return shut(b->base, static_cast<board::bus const*>(b->board));
+    return shut(b->base, static_cast<board::device const*>(b->board));
 }
 }

@@ -11,12 +11,12 @@ chip: rx72m
 
 # SCI6 on the Renesas Motor Workbench serial header (board Table 5-4).
 console:
-  device: /dev/sci6
+  device: /raw/sci6
   pins: { txd: PB1, rxd: PB0 }
 
 # RIIC1: SCL1 on CN1 pin 10 (board Table 5-1) and SDA1 on CN4 pin 5 (board Table 5-6).
-buses:
-  i2c0: { device: /dev/riic1, pins: [P21, P20] }
+devices:
+  /dev/i2c0: { device: /raw/riic1, pins: [P21, P20] }
 
 leds:
   led6: { pin: P80, active: low } # the CPU Card's user LED (board Table 5-9)

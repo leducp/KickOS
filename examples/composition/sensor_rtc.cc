@@ -26,7 +26,7 @@ int main(int, char**)
     // A window lookup answers an opaque handle into this task's entry of the emitted table;
     // its address and size come from there, the size from the description and never from
     // this source.
-    kos_window_t const rtc_window = kos_grant_mmio("/dev/rtc");
+    kos_window_t const rtc_window = kos_grant_mmio("/raw/rtc");
     kos_window_t const history_window = kos_grant_mem("/shm/history");
     auto const rtc = static_cast<unsigned char volatile*>(kos_window_addr(rtc_window));
     auto const hist = static_cast<history*>(kos_window_addr(history_window));

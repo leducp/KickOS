@@ -62,12 +62,12 @@ namespace
 
 int main(int, char**)
 {
-    kos_window_t const window = kos_grant_mmio("/dev/lptmr0");
+    kos_window_t const window = kos_grant_mmio("/raw/lptmr0");
     kos_line_t const line = kos_grant_irq("irq");
     uintptr_t const win = reinterpret_cast<uintptr_t>(kos_window_addr(window));
     if (win == 0u or kos_window_size(window) < WINDOW_BYTES or line.cap == KOS_CAP_NONE)
     {
-        give_up("no /dev/lptmr0 window or irq line", -KOS_EBADF);
+        give_up("no /raw/lptmr0 window or irq line", -KOS_EBADF);
     }
 
     // Ungates the clock and opens the slot: until then any access to it is a bus error.

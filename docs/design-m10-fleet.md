@@ -86,7 +86,7 @@ descriptions' rules refuse, and writes, for the built chip and cluster:
 | `chip_tables.h` | `constexpr` arrays of `arch_reserved_block` | reserved rows: every `owner: kernel` window and port range; window apertures: every other device window, on a translating chip; port apertures: every other port range | each chip's static arrays |
 | `chip.cmake` | CMake facts | `protection.unit`, each link region's origin and length | `mpu.cmake`, `aspace.cmake` and the microbit's scrape of its script's RAM length |
 | `board_pins.h` | pure `#define` | the board file's console and kernel LED (section 2.2) | the console and LED pins in each chip's C and the F411 pair's LED half of `board_wiring.h` |
-| `board_buses.h` | `constexpr` per bus: its device base, each pin's port, bit and the mux value of the selector carrying that device, each chip select's port and bit | the board file's `buses` | the bus pin numbers a client or driver wrote by hand |
+| `board_devices.h` | `constexpr` per class device: the path a class opens it as, its raw device and base, each pin's port, bit and the mux value of the selector carrying that device, each chip select's port and bit, and `device_named`, the row of a path | the board file's `devices` | the bus pin numbers a client or driver wrote by hand |
 
 ```text
 <build>/generated/include/kickos/chip_mmap.h    on every include path, installed
@@ -96,7 +96,7 @@ descriptions' rules refuse, and writes, for the built chip and cluster:
 <build>/generated/chip/chip_tables.h
 <build>/generated/chip/chip.cmake               included by the root CMakeLists.txt
 <build>/generated/chip/board_pins.h             the chip archive's include path
-<build>/generated/chip/board_buses.h
+<build>/generated/chip/board_devices.h
 ```
 
 **The link values belong in the chip file** because the arena admission carves from and the RAM
@@ -436,11 +436,11 @@ whose child never exits (`initdemo`, `tele_pingpong`, `drvdeath`, `rootfault`) e
 | `esp32-wroom/lx6smp` | 3 | deleted: it starts the APP CPU by writing kernel-owned registers. Owed: esp32-wroom-smp silicon selftest (5.14), the shared kernel on both LX6 cores taking the compare-and-swap from both and reading each core's processor identity; `docs/reference/boards.md` names its capture |
 | `f411disco/f411spi` | 2 | the worked example of hand-rolled bring-up, rewritten as one: SPI1's window and line, `pinmux` for its pins; no claim by number, no task created by hand |
 | `frdmk64f/k64drv` | 2 | retargeted from PIT channel 2 to LPTMR0, since PIT's AIPS slot 55 also holds the channels the kernel's time base chains and is never opened: LPTMR0 sits alone in AIPS0 slot 64 at 0x4004_0000, raises line 58, and is clocked by SCGC5 bit 0 (K64 RM 4.5.2 Table 4-2, 3.2.2.3 Table 3-5, 12.2.12). Its window and line, `device_not_isolated`, `coarse_gate` for its slot; the chip file gains the device, and `arch_periph_enable` the base, gating its clock and clearing its slot's SP bit as it does for UART0 and DSPI0. The driver counts the 1 kHz LPO (PSR PCS=01, PBYP=1; RM 42.3.2) and a thread of its task holding no window reads the counter, which succeeds, the slot being the gate: the window, 32 bytes by the SYSMPU's granule, already holds every register LPTMR0 implements, and the slot answers any other address with a transfer error (RM 4.5) |
-| `frdmk64f/k64dspi` | 2 | two compositions, chosen by `KICKOS_SPI_LOCAL_ENGINE`: the packaged `k64dspi`, whose start muxes the pins the board file wires to DSPI0, and a client using its endpoint `/svc/spi0`; and a task holding DSPI0 and `pinmux` that links the local SPI engine and muxes those pins through `k64dspi_bus_mux` |
+| `frdmk64f/k64dspi` | 2 | two compositions, chosen by `KICKOS_SPI_LOCAL_ENGINE`: the packaged `k64dspi`, whose start muxes the pins the board file wires to DSPI0, and a client using its endpoint `/dev/spi0`; and a task holding DSPI0 and `pinmux` that links the local SPI engine and muxes those pins through `k64dspi_bus_mux` |
 | `rx72m/rxdrv` | 2 | the port window, `pinmux`; the ungranted poke is a child thread's fault. The chip file's port window holds `PMR`, so it takes `coarse_gate` beside the console's pins and the kernel's LED, and the poke writes the console pin's `PB1PFS` in the MPC, which the chip file gives the kernel, instead |
 | `xmc4800-relax/conreclaim` | 3 | retargeted: `testusic`, a test-owned console driver over USIC0 CH0 in `tests/drivers`, is named `stdout` and holds the console device alone, so no plain task may hold it. It serves plain sends polled, `KOS_UART_DRAIN` with the channel's flush, and a zero-length call by scrambling the channel it holds, its clock gated last, before it answers; `main` prints through it, asks for the scramble and panics, and the verdict reaches the wire only through the kernel reclaiming the published console. Built only where `KICKOS_TEST_DRIVERS` is on, which the board preset leaves off, so an operator configures it in (`EXTRA_CMAKE=-DKICKOS_TEST_DRIVERS=ON`); `tests/integration/check_conreclaim.sh` judges the capture |
 | `inprstorm`, `pvprobe`, `xmccshold` | 2 | USIC0 CH1; `inprstorm`'s entry holds the window and re-delegates it to a storm thread below itself, so it takes `memory` and runs on `ends: never`; `pvprobe` faults its own entry on the closing ungranted read, which ends the system, while `xmccshold` returns. Their compositions do not name `xmcssc`, so nothing else holds the window. The refusal of the old conflict is already armed: `tools/compose/tests/test_arms.py` grants each beside the golden system's `xmcssc` and reddens `ownership.device` |
-| `xmc4800-relax/xmcssc` | 2 | two images in every configure: `xmcssc`, the packaged `xmcssc` and a client using its endpoint `/svc/spi0`, and `xmcssc_local`, a task holding CH1 and its line that links the local SPI engine |
+| `xmc4800-relax/xmcssc` | 2 | two images in every configure: `xmcssc`, the packaged `xmcssc` and a client using its endpoint `/dev/spi0`, and `xmcssc_local`, a task holding CH1 and its line that links the local SPI engine |
 
 ### 4.4 The selftest as a task
 
@@ -542,11 +542,11 @@ line's index within its device.
 
 | driver | its number today | the composition binds |
 | --- | --- | --- |
-| `xmcuartirq` | 84, `USIC0_SR0` | a USIC0 line, `/dev/usic0/sr0` in the selftest's driver composition |
-| `xmcssc` | 85 | `/dev/usic0/sr1`, as the golden system does |
-| `f4uartirq` | 38, `USART2_IRQ` | `/dev/usart2/global` |
-| `k64uartirq` | 31, `UART0_RXTX_IRQ` | `/dev/uart0/rxtx` |
-| `c6uart` | 16, `UART0_TX_LINE` | `/dev/uart0/uart0` |
+| `xmcuartirq` | 84, `USIC0_SR0` | a USIC0 line, `/raw/usic0/sr0` in the selftest's driver composition |
+| `xmcssc` | 85 | `/raw/usic0/sr1`, as the golden system does |
+| `f4uartirq` | 38, `USART2_IRQ` | `/raw/usart2/global` |
+| `k64uartirq` | 31, `UART0_RXTX_IRQ` | `/raw/uart0/rxtx` |
+| `c6uart` | 16, `UART0_TX_LINE` | `/raw/uart0/uart0` |
 | `lx6uart` | 30, `CONSOLE_TX_LINE` | the console UART's line in the ESP32's chip file |
 | `rxsci` | 86 and 87 | the console SCI's receive and transmit lines in the RX72M's chip file |
 | `rpusb` | 5 on the RP2040, 14 on the RP2350 | the USB controller's line in each chip file |
@@ -713,14 +713,14 @@ partition build:
 
 | rule | refuses | arm |
 | --- | --- | --- |
-| `partition.device` | a device, or a gate around it, two nodes grant | two node compositions granting `/dev/rtc` on `qemu-arm64`, in the tool's tests |
-| `partition.line` | an interrupt source two nodes take, compared by the chip file's source number so each cluster's `line_offset` drops out, whether or not either node holds its device | `/dev/rtc/alarm` taken on both nodes of `qemu-arm64` beside two different lines admitted; the i.MX 8M Plus's `sai5` and `sai6` shared line taken one per cluster |
+| `partition.device` | a device, or a gate around it, two nodes grant | two node compositions granting `/raw/rtc` on `qemu-arm64`, in the tool's tests |
+| `partition.line` | an interrupt source two nodes take, compared by the chip file's source number so each cluster's `line_offset` drops out, whether or not either node holds its device | `/raw/rtc/alarm` taken on both nodes of `qemu-arm64` beside two different lines admitted; the i.MX 8M Plus's `sai5` and `sai6` shared line taken one per cluster |
 | `partition.port` | an `/amp` port the manifest does not list or lists for two nodes, port 1, a `serves` on a node not its server, a port two tasks of one node serve, a task that serves and uses one port, a packaged driver serving one | a mutated node composition each |
 | `partition.unserved` | an `/amp` port a node uses that no task of its server serves | the server's `serves` removed |
 | `partition.bootloader` | `bootloader` held on a node other than the partition's reset owner (`KICKOS_AMP_RESET_OWNER`, node 0 unless stated), whose kernel refuses every reset | the grant on node 1, then on node 0 with the manifest naming node 1 the owner, beside both accepted grants |
 | `partition.region` | a partition region two nodes declare with different sizes, one another node declares without `partition: true`, one whose `cache` is not the share's one type (so two nodes never differ in it), the regions past the user share, or one where the kernel build states no AMP shared window | a size changed on one node; `partition: true` dropped on node 1, on node 0, and on two nodes of three, and dropped on both nodes admitted; a `cache` changed on one; a size past the share on both; a node composition emitted alone against a build stating no window |
 | `partition.lone` | on an AMP build, a crossing or a partition region in a composition admitted apart from its partition, whose system target no other node's admission sees | a node composition emitted alone against node 0's manifest, once holding its region and once its crossing |
-| `partition.cached-incoherent` | a `cached` partition region shared by nodes that are not coherent, or over a data cache while a task of any node holds a bus master, unless every node that maps it accepts `cached_incoherent`; a node's own admission leaves the acceptance on such a region to this rule | the i.MX 8M Plus's clusters as a two-node fixture, refused, admitted with the acceptance on both, refused with it on one; two `qemu-arm64` nodes over a cached share admitted without a master, and with node 0 holding `/dev/virtio/31` admitted with the acceptance on both and refused with it on node 0 alone |
+| `partition.cached-incoherent` | a `cached` partition region shared by nodes that are not coherent, or over a data cache while a task of any node holds a bus master, unless every node that maps it accepts `cached_incoherent`; a node's own admission leaves the acceptance on such a region to this rule | the i.MX 8M Plus's clusters as a two-node fixture, refused, admitted with the acceptance on both, refused with it on one; two `qemu-arm64` nodes over a cached share admitted without a master, and with node 0 holding `/raw/virtio/31` admitted with the acceptance on both and refused with it on node 0 alone |
 | `partition.gate-budget` | a gate's derived assignment past the regions it holds, a device granted where a per-peripheral gate states no register for it or no region gate's `ranges` front it, and one register two nodes' grants would each be assigned | the C6's LP node granted the LP UART, which coalesces with none of the LP kernel's pages; the C6's HP_APM cut to two regions, refused by the partition, by a node composition holding no crossing and no region emitted alone, and by the assignment of no composition; the RP2350's UART0 with its register removed; the C6's HP_APM ranges narrowed past `timg1`, granted on node 1; two UART0 instances under one register, granted on two nodes |
 
 Nodes are coherent when they run on one cluster the chip file states `smp`, or where no data cache

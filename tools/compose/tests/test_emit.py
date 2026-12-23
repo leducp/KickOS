@@ -64,8 +64,8 @@ class Emitted(unittest.TestCase):
         self.assertEqual((console.stack, console.cap_grant_count, spi.cap_grant_count), (0, 3, 2))
         grants = self.grants_of(table, "spi0")
         self.assertEqual([(g.kind, g.name, g.path, g.cap_slot) for g in grants],
-                         [("window", "regs", "/dev/usic0/ch1", None), ("line", "irq", "/dev/usic0/sr1", None),
-                          ("endpoint_serve", "/svc/spi0", "/svc/spi0", 0), ("notification", "notify", "notify", 1)])
+                         [("window", "regs", "/raw/usic0/ch1", None), ("line", "irq", "/raw/usic0/sr1", None),
+                          ("endpoint_serve", "/dev/spi0", "/dev/spi0", 0), ("notification", "notify", "notify", 1)])
         self.assertEqual((grants[0].base, grants[0].size), (0x40030200, 0x200))
         self.assertEqual((grants[1].line, grants[1].line_index, grants[1].trigger, grants[1].decl_slot),
                          (85, 1, "edge", 2))
@@ -92,7 +92,7 @@ class Emitted(unittest.TestCase):
 
     def test_a_driver_s_lines_are_emitted_in_the_order_of_its_line_roles(self):
         refusals, table, path, manifest = self.table(
-            "xmc4800-relax.yaml", [("    lines: { irq: /dev/usic0/sr1 }\n", "    lines: { err: /dev/usic0/sr2, irq: /dev/usic0/sr1 }\n")],
+            "xmc4800-relax.yaml", [("    lines: { irq: /raw/usic0/sr1 }\n", "    lines: { err: /raw/usic0/sr2, irq: /raw/usic0/sr1 }\n")],
             [("    windows: [regs]\n    lines: [irq]\n    triggers: [edge]\n    entry: [ep, notify, \"line:0\"]\n"
               "    threads:\n      - { name: bus,",
               "    windows: [regs]\n    lines: [irq, err]\n    triggers: [edge, level]\n"
@@ -122,7 +122,7 @@ class Emitted(unittest.TestCase):
         self.assertEqual(table.privs, [(0x10, 4), (0x14, 4), (0x40, 4)])
         windows = [g for g in table.grants if g.kind == "window"]
         self.assertEqual([(g.path, g.priv_first, g.priv_count) for g in windows],
-                         [("/dev/usic0/ch0", 0, 3), ("/dev/usic0/ch1", 0, 3)])
+                         [("/raw/usic0/ch0", 0, 3), ("/raw/usic0/ch1", 0, 3)])
 
     def test_user_grants_number_their_capabilities_in_declaration_order(self):
         refusals, table, path, manifest = self.table("xmc4800-relax.yaml")
@@ -151,14 +151,14 @@ class Emitted(unittest.TestCase):
         self.assertEqual(table.tasks[0].core_mask, 1 << 1)
 
     def test_an_instance_window_and_line_count_from_their_device(self):
-        edits = [("devices: [/dev/rtc]",
-                  VIRTIO % "bus_master, coarse_gate" + "\n    lines: { irq: /dev/virtio/3/irq }"),
+        edits = [("devices: [/raw/rtc]",
+                  VIRTIO % "bus_master, coarse_gate" + "\n    lines: { irq: /raw/virtio/3/irq }"),
                  ("cache: cached", "cache: uncached"), ("ends: never", "ends: health"),
                  ("    watches: [sensor]\n", "    watches: [sensor]\n    authority: [system, memory]\n")]
         refusals, table, path, manifest = self.table("qemu-arm64.yaml", edits)
         self.assertEqual(refusals, [])
         sensor = self.grants_of(table, "sensor")
-        virtio = [g for g in sensor if g.path == "/dev/virtio/31"][0]
+        virtio = [g for g in sensor if g.path == "/raw/virtio/31"][0]
         self.assertEqual((virtio.base, virtio.size), (0x0A000000 + 31 * 0x200, 0x200))
         line = [g for g in sensor if g.kind == "line"][0]
         self.assertEqual((line.name, line.line, line.line_index, line.cap_slot), ("irq", 48 + 3, 0, 0))
@@ -177,7 +177,7 @@ class Emitted(unittest.TestCase):
         self.assertEqual(refusals, [])
         uses = [(g.path, g.badge) for task in ("sensor", "app") for g in self.grants_of(table, task)
                 if g.kind == "endpoint_use"]
-        self.assertEqual(uses, [("/svc/spi0", 1 | transfer | config), ("/svc/sensor", 0), ("/svc/console", read)])
+        self.assertEqual(uses, [("/dev/spi0", 1 | transfer | config), ("/svc/sensor", 0), ("/svc/console", read)])
         refusals, table, path, manifest = self.table(
             "xmc4800-relax.yaml", [("    uses: [/svc/sensor]\n",
                                     "    uses: [/svc/sensor, { path: /svc/console, rights: [write, read, control] }]\n")])
@@ -216,7 +216,7 @@ class Emitted(unittest.TestCase):
         self.assertIn("\n        .init_priority = 7,\n", source)
 
     def test_a_refused_composition_emits_nothing(self):
-        edits = [("devices: [/dev/rtc]", "devices: [/dev/rtc9]")]
+        edits = [("devices: [/raw/rtc]", "devices: [/raw/rtc9]")]
         refusals, table, path, manifest = self.table("qemu-arm64.yaml", edits)
         self.assertNotEqual(refusals, [])
         self.assertEqual(table, None)
@@ -322,8 +322,8 @@ class Emitted(unittest.TestCase):
         self.assertIn("task `app` runs a `program`, so it needs `ceiling`", refusals[0])
 
     def test_each_task_is_declared_in_table_order_with_its_static_grants(self):
-        edits = [("devices: [/dev/rtc]",
-                  VIRTIO % "bus_master, coarse_gate" + "\n    lines: { irq: /dev/virtio/3/irq }"),
+        edits = [("devices: [/raw/rtc]",
+                  VIRTIO % "bus_master, coarse_gate" + "\n    lines: { irq: /raw/virtio/3/irq }"),
                  ("cache: cached", "cache: uncached"),
                  ("    watches: [sensor]\n", "    watches: [sensor]\n    authority: [system, memory]\n")]
         refusals, table, path, manifest = self.table("qemu-arm64.yaml", edits)
@@ -515,13 +515,13 @@ class Emitted(unittest.TestCase):
         run = self.emit_cli(path, manifest, outputs)
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
         self.assertEqual([os.path.isfile(output) for output in outputs], [True, True, True])
-        refusals, table, path, manifest = self.table("qemu-arm64.yaml", [("devices: [/dev/rtc]", "devices: [/dev/rtc9]")])
+        refusals, table, path, manifest = self.table("qemu-arm64.yaml", [("devices: [/raw/rtc]", "devices: [/raw/rtc9]")])
         run = self.emit_cli(path, manifest, outputs)
         self.assertEqual(run.returncode, REFUSED)
         self.assertEqual([os.path.isfile(output) for output in outputs], [False, False, False])
 
     def test_only_a_refusal_exits_refused(self):
-        refusals, table, path, manifest = self.table("qemu-arm64.yaml", [("devices: [/dev/rtc]", "devices: [/dev/rtc9]")])
+        refusals, table, path, manifest = self.table("qemu-arm64.yaml", [("devices: [/raw/rtc]", "devices: [/raw/rtc9]")])
         outputs = [os.path.join(self.scratch, name) for name in ("system.c", "system.ld", "system.cmake")]
         self.assertEqual(self.emit_cli(path, manifest, outputs).returncode, REFUSED)
         missing = os.path.join(self.scratch, "no-manifest.yaml")
@@ -568,7 +568,7 @@ class Emitted(unittest.TestCase):
                                  re.search(r"^%s \d+$" % figure, alone.stdout, re.M).group(0), edit)
 
     def test_cost_of_a_refused_composition_prints_its_refusals(self):
-        run = self.cost("qemu-x86_64.yaml", [("devices: [/dev/cmos_rtc]", "devices: [/dev/cmos_rtc9]")])
+        run = self.cost("qemu-x86_64.yaml", [("devices: [/raw/cmos_rtc]", "devices: [/raw/cmos_rtc9]")])
         self.assertEqual(run.returncode, REFUSED)
         self.assertIn("1 refusal(s) in 1 composition(s) read", run.stdout)
 
@@ -669,8 +669,8 @@ class Partitioned(unittest.TestCase):
         self.assertEqual([region.offset for region in emit.build(admitted[1]).regions], [None])
 
     def test_the_c6_rows_give_each_node_its_grants_and_nothing_else(self):
-        hp = ("    uses: [/amp/3]\n", "    uses: [/amp/3]\n    devices: [/dev/timg0]\n")
-        lp = ("    serves: /amp/3\n", "    serves: /amp/3\n    devices: [/dev/timg1]\n")
+        hp = ("    uses: [/amp/3]\n", "    uses: [/amp/3]\n    devices: [/raw/timg0]\n")
+        lp = ("    serves: /amp/3\n", "    serves: /amp/3\n    devices: [/raw/timg1]\n")
         rows = self.rows(C6_PAIR, C6_AMP, {0: [hp], 1: [lp]})
         self.assertEqual(rows, [
             (0, 0, 0x60008000, 0x1000, "rw", 0),
@@ -681,7 +681,7 @@ class Partitioned(unittest.TestCase):
         ])
 
     def test_a_dynamic_device_opens_for_its_node_as_a_held_one_does(self):
-        dynamic = ("heap: 0\n", "heap: 0\ndynamic_devices: [/dev/uart1]\n")
+        dynamic = ("heap: 0\n", "heap: 0\ndynamic_devices: [/raw/uart1]\n")
         rows = self.rows(C6_PAIR, C6_AMP, {0: [dynamic]})
         self.assertIn((0, 0, 0x60001000, 0x1000, "rw", 0), rows)
         self.assertEqual([row for row in rows if row[1] == 0], [(0, 0, 0x60001000, 0x1000, "rw", 0)])
@@ -737,7 +737,7 @@ class Partitioned(unittest.TestCase):
         self.assertIn((0, 1, 0x40850000, 0x28000, "rwx", 0), self.rows(C6_PAIR, uneven))
 
     def test_the_rp2350_rows_name_each_granted_register(self):
-        hp = ("    uses: [/amp/3]\n", "    uses: [/amp/3]\n    devices: [/dev/uart0]\n")
+        hp = ("    uses: [/amp/3]\n", "    uses: [/amp/3]\n    devices: [/raw/uart0]\n")
         self.assertEqual(self.rows(RP_PAIR, RP_AMP, {0: [hp]}), [(0, 0, 0x40070000, 0x4000, "rw", 0xA0)])
 
     def test_the_rp2350_rows_give_a_kernel_console_to_its_node(self):
@@ -746,7 +746,7 @@ class Partitioned(unittest.TestCase):
         # Its driver holding it adds no second row.
         own = {0: RP_OWN_CONSOLE + FAR_STDOUT[0], 1: FAR_STDOUT[1]}
         self.assertEqual(self.rows(RP_PAIR, RP_CONSOLES, own), [console])
-        far = RP_CONSOLES.replace("[/dev/uart1, none]", "[none, /dev/uart1]")
+        far = RP_CONSOLES.replace("[/raw/uart1, none]", "[none, /raw/uart1]")
         self.assertEqual(self.rows(RP_PAIR, far, {0: [("stdout: kernel", "stdout: /amp/3")]}),
                          [(0, 1, 0x40078000, 0x4000, "rw", 0xA4)])
         write(self.manifest, RP_CONSOLES)

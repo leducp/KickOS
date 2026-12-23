@@ -340,11 +340,11 @@ int main(int, char**)
         kos::print(s);
     }
 
-    kos_window_t const window = kos_grant_mmio("/dev/usic0/ch1");
+    kos_window_t const window = kos_grant_mmio("/raw/usic0/ch1");
     uintptr_t const win = reinterpret_cast<uintptr_t>(kos_window_addr(window));
     if (win == 0u or kos_window_size(window) < U0C1_WINDOW)
     {
-        kos_panic("[inprstorm] no /dev/usic0/ch1 window");
+        kos_panic("[inprstorm] no /raw/usic0/ch1 window");
     }
 
     // The window stays with the entry, its only holder, which drops to priority 1

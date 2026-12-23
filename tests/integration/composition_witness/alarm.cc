@@ -28,12 +28,12 @@ namespace
 
 int main(int, char**)
 {
-    kos_window_t const rtc_window = kos_grant_mmio("/dev/rtc");
+    kos_window_t const rtc_window = kos_grant_mmio("/raw/rtc");
     kos_line_t const line = kos_grant_irq("alarm");
     auto const rtc = static_cast<uint32_t volatile*>(kos_window_addr(rtc_window));
     if (rtc == nullptr or kos_window_size(rtc_window) < WINDOW_BYTES or line.cap == KOS_CAP_NONE)
     {
-        printf("alarm: no /dev/rtc window or alarm line\n");
+        printf("alarm: no /raw/rtc window or alarm line\n");
         exit(1);
     }
 

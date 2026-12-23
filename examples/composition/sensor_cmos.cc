@@ -42,7 +42,7 @@ namespace
 int main(int, char**)
 {
     // A port lookup answers the same handle as a memory one; its address is the first port.
-    kos_window_t const rtc_ports = kos_grant_ports("/dev/cmos_rtc");
+    kos_window_t const rtc_ports = kos_grant_ports("/raw/cmos_rtc");
     kos_window_t const history_window = kos_grant_mem("/shm/history");
     uintptr_t const base = reinterpret_cast<uintptr_t>(kos_window_addr(rtc_ports));
     auto const hist = static_cast<history*>(kos_window_addr(history_window));

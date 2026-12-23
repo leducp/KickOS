@@ -10,13 +10,13 @@ ends: client
 tasks:
   - name: k64dspi
     driver: k64dspi
-    devices: [/dev/dspi0]
+    devices: [/raw/dspi0]
     accepts: [coarse_gate, device_not_isolated]
-    serves: /svc/spi0
+    serves: /dev/spi0
     priority: 12
 
   - name: client
     program: main
     priority: 9
     ceiling: 9
-    uses: [{ path: /svc/spi0, slots: [0], rights: [transfer, config] }]
+    uses: [{ path: /dev/spi0, slots: [0], rights: [transfer, config] }]

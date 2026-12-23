@@ -11,10 +11,10 @@ if(KICKOS_BOARD STREQUAL "frdmk64f")
   # PTB21, the blue LED, at MUX ALT1 = GPIO.
   target_compile_definitions(gpioblink PRIVATE KICKOS_GPIOBLINK_K64F=1
     KICKOS_GPIOBLINK_PORT=1 KICKOS_GPIOBLINK_PIN=21 KICKOS_GPIOBLINK_MUX=0x100
-    KICKOS_GPIOBLINK_DEVICE="/dev/gpio/1")
+    KICKOS_GPIOBLINK_DEVICE="/raw/gpio/1")
 elseif(KICKOS_BOARD STREQUAL "xmc4800-relax")
   # P5.8, LED2, at PC=0x10 = output push-pull general purpose.
   target_compile_definitions(gpioblink PRIVATE KICKOS_GPIOBLINK_XMC=1
     KICKOS_GPIOBLINK_PORT=5 KICKOS_GPIOBLINK_PIN=8 KICKOS_GPIOBLINK_MUX=0x10
-    KICKOS_GPIOBLINK_DEVICE="/dev/port/5")
+    KICKOS_GPIOBLINK_DEVICE="/raw/port/5")
 endif()

@@ -171,7 +171,7 @@ linking a vendor library.
 `arch/<family>/chip/<chip>/` (`arch/arm/chip/stm32f411/`) and data in
 `platform/<chip>/chip.yaml`. The board layer is data in
 `platform/<chip>/<board>.yaml` (the console device and its pins, the LED the kernel
-owns, buses and parts) and the build descriptor, configurations and default
+owns, class devices and parts) and the build descriptor, configurations and default
 composition in `boards/<board>/`. The kernel above all three calls one seam,
 `arch/include/kickos/arch/arch.h`, and a chip answers the part of it that is its own:
 `arch_init`, the console, the clock read, the pin mux, the diagnostic LED. Two chips
@@ -193,7 +193,7 @@ address restated in a C header, a linker script and an admission table eventuall
 would.
 
 **The chip code names no board pin.** The board file says the console is
-`/dev/usart2` on PA2 and PA3 and the LED is PD12; configure turns that into
+`/raw/usart2` on PA2 and PA3 and the LED is PD12; configure turns that into
 `board_pins.h`, and the chip code muxes those pins, `static_assert`s that the
 console is the UART it drives, and refuses those pins in `arch_pinmux_set`. So the
 F411 Discovery and the Black Pill share one chip backend and differ only in their

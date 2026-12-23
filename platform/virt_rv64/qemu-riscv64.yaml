@@ -12,4 +12,4 @@ chip: virt_rv64
 emulator: { qemu: qemu-system-riscv64, machine: virt, options: [-bios, none] }
 
 console:
-  device: /dev/uart0
+  device: /raw/uart0

@@ -224,11 +224,11 @@ namespace
 
 int main(int, char**)
 {
-    kos_window_t const window = kos_grant_mmio("/dev/usic0/ch1");
+    kos_window_t const window = kos_grant_mmio("/raw/usic0/ch1");
     uintptr_t const win = reinterpret_cast<uintptr_t>(kos_window_addr(window));
     if (win == 0u or kos_window_size(window) < WINDOW_BYTES)
     {
-        kos::print("[xmccshold] ERROR: no /dev/usic0/ch1 window\n");
+        kos::print("[xmccshold] ERROR: no /raw/usic0/ch1 window\n");
         exit(1);
     }
     volatile uint32_t* pcr = reinterpret_cast<volatile uint32_t*>(win + off::PCR);

@@ -131,11 +131,11 @@ namespace
 int main(int, char**)
 {
     kos::print("[pvprobe] XMC4800 U0C1 PV-write probe (RM V1.3 Table 18-20)\n");
-    kos_window_t const window = kos_grant_mmio("/dev/usic0/ch1");
+    kos_window_t const window = kos_grant_mmio("/raw/usic0/ch1");
     uintptr_t const win = reinterpret_cast<uintptr_t>(kos_window_addr(window));
     if (win == 0u or kos_window_size(window) < WINDOW_BYTES)
     {
-        kos::print("[pvprobe] ERROR: no /dev/usic0/ch1 window\n");
+        kos::print("[pvprobe] ERROR: no /raw/usic0/ch1 window\n");
         exit(1);
     }
 

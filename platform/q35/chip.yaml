@@ -38,10 +38,10 @@ devices:
   # The four 16550s at their fixed PC ports, any of which a board may name as its console. The
   # kernel writes its exit line to the console's port whoever holds it. Only COM1 is populated
   # unless QEMU is given more serial ports.
-  com1: { ports: [0x3F8, 8] }
-  com2: { ports: [0x2F8, 8] }
-  com3: { ports: [0x3E8, 8] }
-  com4: { ports: [0x2E8, 8] }
+  com1: { ports: [0x3F8, 8], classes: { uart: [] } }
+  com2: { ports: [0x2F8, 8], classes: { uart: [] } }
+  com3: { ports: [0x3E8, 8], classes: { uart: [] } }
+  com4: { ports: [0x2E8, 8], classes: { uart: [] } }
   hpet: { window: [0xFED00000, 0x1000] }
 
   # The reset value of IA32_APIC_BASE, which the kernel reads at boot. Under x2APIC the

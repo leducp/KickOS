@@ -10,7 +10,7 @@ ends: main
 tasks:
   - name: testusic
     driver: testusic
-    devices: [/dev/console]
+    devices: [/raw/console]
     serves: /svc/console
     priority: 12
 

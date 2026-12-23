@@ -161,7 +161,7 @@ is armed.
 ## An AMP node's console
 
 In an own-image AMP partition no kernel owns a UART by default. The integrator gives each node's
-kernel one in `CONFIG_KICKOS_AMP_CONSOLES`, one entry per node in node order, `/dev/uartN` or
+kernel one in `CONFIG_KICKOS_AMP_CONSOLES`, one entry per node in node order, `/raw/uartN` or
 `none`, and `genconfig.py` refuses a UART named for two nodes. A node's kernel output, its banner,
 fault records and panic included, goes to its own UART, or nowhere when its entry is `none`
 (`KICKOS_CONSOLE_CHIP` and `KICKOS_CONSOLE_RTT` are then 0 in that image, so no path of its
@@ -409,7 +409,7 @@ ring never names a register; the chip supplies only these pokes. Every chip supp
 `platform/<chip>/<board>.yaml` names it, or names semihosting where the board has no UART
 console. A chip drives the UART its board names, its base and lines coming from there and never
 from a constant in chip code. A console driver's
-composition names that UART `/dev/console` and its lines `/dev/console/<line>`, which the host
+composition names that UART `/raw/console` and its lines `/raw/console/<line>`, which the host
 tools resolve to the board's device (`console_path` in `tools/compose/kickos_compose/composition.py`).
 Three illustrative backends:
 

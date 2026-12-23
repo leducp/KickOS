@@ -13,8 +13,8 @@ accepts: [no_protection] # for the -flat build alone
 tasks:
   - name: rxsci
     driver: rxsci
-    devices: [/dev/console]
-    lines: { txi: /dev/console/txi, rxi: /dev/console/rxi }
+    devices: [/raw/console]
+    lines: { txi: /raw/console/txi, rxi: /raw/console/rxi }
     core: 0
     serves: /svc/console
     priority: 12

@@ -209,7 +209,7 @@ isolating mutually untrusting owners needs the device grant `TODO.md` plans for 
 slot's chip select comes from the board and composition rather than from the client.
 
 The composition hands out the masks. A use of a path whose server is a bus names its slots,
-`uses: [{ path: /svc/spi0, slots: [0], rights: [transfer, config] }]`; admission refuses a use of a
+`uses: [{ path: /dev/spi0, slots: [0], rights: [transfer, config] }]`; admission refuses a use of a
 bus that names none, a
 slot past the slots the driver declares (`kickos_add_driver(... SLOTS 4)`, `KICKOS_DRIVER_SLOTS`,
 which the service asserts equal to `KOS_BUS_DEV_MAX`, at most `KOS_BADGE_SLOT_BITS`), and a slot
@@ -227,7 +227,7 @@ badge*). A bus service checks them with `kickos::bus::request_rights` and `kos_b
 right after the slot: `KOS_BUS_OP_CONFIG` needs `config`; an SPI `KOS_BUS_OP_XFER` needs
 `transfer`; an I2C one needs `write` for any segment that writes and `read` for any that reads.
 The driver declares the rights it checks (`kickos_add_driver(... RIGHTS transfer config)`), a use
-names the ones it holds, `uses: [{ path: /svc/spi0, slots: [0], rights: [transfer] }]`, and must
+names the ones it holds, `uses: [{ path: /dev/spi0, slots: [0], rights: [transfer] }]`, and must
 name them: admission refuses a use naming none (`driver.rights-missing`), an empty list, and a
 right the driver does not declare (`driver.right`).
 
@@ -328,7 +328,7 @@ the `KOS_DRV_EP_RETAIN` posture: the init keeps SIGNAL, TRANSFER and HANDOUT on 
 it can delegate a narrowed copy per client, and never receives; a failing step traps the driver
 thread and never exits it. The per-class bring-up stays in the driver's start, ahead of
 `bring_up`: `k64dspi_spi_start` muxes the pins the board file wires to its DSPI there
-(`k64dspi_bus_mux`, reading the generated `board_buses.h`), with the `pinmux` authority its
+(`k64dspi_bus_mux`, reading the generated `board_devices.h`), with the `pinmux` authority its
 `kickos_add_driver` states for its entry thread.
 
 ## The client side is the CLASS, not a wrapper (`<kickos/driver/spi.h>`)
@@ -341,7 +341,7 @@ rescan group, because every backend of one class defines the same four symbols a
 would otherwise decide the engine. The default selection is `KickOS::kickos_spi_proxy`, whose
 four bodies marshal onto this protocol; `-DKICKOS_SPI_LOCAL_ENGINE=ON` selects the chip's local
 engine instead, and a client body is identical either way. An app built both ways carries two
-compositions: the proxy one runs the packaged service on `/svc/spi0`, the local one grants the
+compositions: the proxy one runs the packaged service on `/dev/spi0`, the local one grants the
 client the peripheral's window, and its line where the engine is interrupt-paced. `k64dspi` picks
 one on the same option, its source reading `KICKOS_SPI_LOCAL` (the K64F client also takes
 `pinmux` and calls `k64dspi_bus_mux` before `kos_spi_bus_open`); `xmcssc` emits both in every

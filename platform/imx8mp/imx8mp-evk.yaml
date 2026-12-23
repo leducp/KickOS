@@ -12,7 +12,7 @@ chip: imx8mp
 emulator: { qemu: qemu-system-aarch64, machine: imx8mp-evk, options: [-m, 512M] }
 
 console:
-  device: /dev/uart1
+  device: /raw/uart1
   pins: { tx: UART1_TXD, rx: UART1_RXD }
 
 # The span of the board's DDR the A53 image is linked into.

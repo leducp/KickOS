@@ -559,6 +559,8 @@ cause is in its milestone's record: `git log -S'THE EXIT RECORD' -- TODO.md`.
 - [ ] **The other engines** (K64, F411, ESP32, C6, RT1062 LPI2C, XMC USIC, RP DesignWare) move
       onto the class front at their chip PRs: a folder `system/driver/<chip>/i2c/`, a namespace
       per hardware block, `i2c_engine.h` naming it, and a composition for `i2cscan`.
+- [ ] **The USIC lists no `i2c` class.** A class with pin roles needs the chip's `pad`, which
+      `platform/xmc4800/chip.yaml` does not state; both join it with the engine at the XMC chip PR.
 - [ ] **M11.9: the front serves one engine per image.** A chip with two I2C block types (RIIC
       and SCI simple-I2C, I2C0 and LP_I2C, I2C and FMPI2C) needs the class dispatcher.
 - [ ] **M11.8: an I2C client holds the whole `pinmux` authority.** It narrows to the bus row's

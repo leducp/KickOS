@@ -110,11 +110,11 @@ namespace
 
 int main(int, char**)
 {
-    kos_window_t const window = kos_grant_mmio("/dev/dspi0");
+    kos_window_t const window = kos_grant_mmio("/raw/dspi0");
     uintptr_t const win = reinterpret_cast<uintptr_t>(kos_window_addr(window));
     if (win == 0u or kos_window_size(window) < mmap::DSPI0_SIZE)
     {
-        give_up("no /dev/dspi0 window", -1);
+        give_up("no /raw/dspi0 window", -1);
     }
     int32_t const muxed = k64dspi_bus_mux(win);
     if (muxed != 0)

@@ -18,7 +18,7 @@ emulator:
   options: [-cpu, cortex-a53, -nic, none]
 
 console:
-  device: /dev/uart0
+  device: /raw/uart0
 
 # `virt` answers PSCI itself, on HVC for a kernel it enters at EL1.
 boot: { psci_el1: hvc }

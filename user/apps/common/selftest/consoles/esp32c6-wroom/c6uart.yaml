@@ -7,13 +7,13 @@ version: 1
 stdout: /svc/console
 ends: main
 heap: 0
-dynamic_devices: [/dev/uart1]
+dynamic_devices: [/raw/uart1]
 
 tasks:
   - name: console
     driver: c6uart
-    devices: [/dev/console]
-    lines: { irq: /dev/console/irq }
+    devices: [/raw/console]
+    lines: { irq: /raw/console/irq }
     core: 0
     serves: /svc/console
     priority: 30

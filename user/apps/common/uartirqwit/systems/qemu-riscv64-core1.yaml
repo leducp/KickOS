@@ -13,8 +13,8 @@ heap: 16384
 tasks:
   - name: ns16550irq
     driver: ns16550irq
-    devices: [/dev/console]
-    lines: { irq: /dev/console/irq }
+    devices: [/raw/console]
+    lines: { irq: /raw/console/irq }
     core: 1
     serves: /svc/console
     priority: 12

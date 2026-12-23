@@ -85,7 +85,7 @@ gdb-multiarch $PROXY -ex 'target remote :2331' -ex load -ex 'monitor reset'   # 
 
 ### Stop 1: the composition names two tasks and what each may hold
 **Where:** `user/apps/frdmk64f/k64dspi/systems/proxy.yaml`; `platform/mk64f/frdmk64f.yaml`
-(`buses`); `platform/mk64f/chip.yaml` (`protection`, `devices`); `tools/compose/kickos_compose/composition.py`,
+(`devices`); `platform/mk64f/chip.yaml` (`protection`, `devices`); `tools/compose/kickos_compose/composition.py`,
 `admit_composition`, `check_enforcement`, `grant_limits`
 
 A **composition** is the file that says what a system is: which tasks run, at which priority,
@@ -96,16 +96,16 @@ of it (Stop 2). This one has two tasks:
 tasks:
   - name: k64dspi
     driver: k64dspi
-    devices: [/dev/dspi0]
+    devices: [/raw/dspi0]
     accepts: [coarse_gate, device_not_isolated]
-    serves: /svc/spi0
+    serves: /dev/spi0
     priority: 12
 
   - name: client
     program: main
     priority: 9
     ceiling: 9
-    uses: [{ path: /svc/spi0, slots: [0], rights: [transfer, config] }]
+    uses: [{ path: /dev/spi0, slots: [0], rights: [transfer, config] }]
 ```
 
 Read it line by line, because every grant in the rest of the chapter starts here.
@@ -113,12 +113,15 @@ Read it line by line, because every grant in the rest of the chapter starts here
 - `driver: k64dspi` says this task is a **packaged driver**: the init does not spawn a thread at
   an entry point, it calls the driver's own start function, which the driver's build declaration
   names (Stop 2).
-- `devices: [/dev/dspi0]` grants the driver the **register window** of DSPI0. The chip file gives
+- `devices: [/raw/dspi0]` grants the driver the **register window** of DSPI0. The chip file gives
   that device its address and size: `dspi0: { window: [0x4002C000, 0x40], ... }`. A window is a
-  range of device addresses a thread is allowed to reach.
-- `serves: /svc/spi0` makes the driver the receiver of an **endpoint** called `/svc/spi0`, and
-  `uses: [{ path: /svc/spi0, slots: [0], rights: [transfer, config] }]` gives the client the right
-  to call it. An endpoint is the kernel object a call and its reply meet on
+  range of device addresses a thread is allowed to reach, and a window's path is always under
+  `/raw`.
+- `serves: /dev/spi0` makes the driver the receiver of an **endpoint** called `/dev/spi0`, and
+  `uses: [{ path: /dev/spi0, slots: [0], rights: [transfer, config] }]` gives the client the right
+  to call it. The path is the composition's choice, and this one is the name the board file
+  gives the bus (below), so the client's source reads the same whether the bus is served to it
+  or its own. An endpoint is the kernel object a call and its reply meet on
   ([05](05-call-and-reply.md)). The client's copy of the endpoint carries a badge naming device
   slot 0 and the two rights it may exercise, and the service refuses it any other slot or op, so a
   second client on the bus would be given slots of its own.
@@ -131,12 +134,15 @@ Which pins the bus uses is not in the composition at all. It is in the board fil
 board's wiring decides it:
 
 ```yaml
-buses:
-  spi0:
-    device: /dev/dspi0
+devices:
+  /dev/spi0:
+    device: /raw/dspi0
     pins: [PTD1, PTD2, PTD3]
     chip_selects: [PTC4]
 ```
+
+The entry's name states its class, `spi`, which the chip file lists on `dspi0`. The tool refuses
+an entry whose device cannot run its class.
 
 `PTD1`, `PTD2` and `PTD3` are the clock, data-out and data-in pins; `PTC4` is the chip select, a
 plain GPIO pin the engine drives itself.
@@ -146,7 +152,7 @@ anything: it checks each grant against what the chip's protection hardware can e
 K64F the answer for a device is "nothing per thread". The chip file says why:
 `covers_devices: false`, because the memory protection unit (the SYSMPU) never sees the peripheral
 bus, and the only gate on a device is the peripheral bridge (AIPS), which opens a whole 4 KiB slot
-at once and for every unprivileged thread. A grant of `/dev/dspi0` on this chip is therefore a
+at once and for every unprivileged thread. A grant of `/raw/dspi0` on this chip is therefore a
 statement, not an enforcement, and admission refuses it unless the composition says, in writing,
 that it accepts both limits.
 
@@ -157,10 +163,10 @@ admission alone from `tools/compose`, with the Python the build made for the too
 $ cd tools/compose
 $ ../../build/frdmk64f/kickos_compose/venv/bin/python -m kickos_compose admit \
       /tmp/noaccepts.yaml --manifest ../../build/frdmk64f/export/manifest.yaml
-/tmp/noaccepts.yaml:13: enforcement.coarse-gate: task `k64dspi` holds `/dev/dspi0`, which the
+/tmp/noaccepts.yaml:13: enforcement.coarse-gate: task `k64dspi` holds `/raw/dspi0`, which the
   0x1000-byte aips_slot of chip `mk64f` opens with what sits beside it, so it needs `coarse_gate`
   in its `accepts`
-/tmp/noaccepts.yaml:13: enforcement.device-not-isolated: task `k64dspi` holds `/dev/dspi0`, a
+/tmp/noaccepts.yaml:13: enforcement.device-not-isolated: task `k64dspi` holds `/raw/dspi0`, a
   device window the unit of chip `mk64f` does not see, so it needs `device_not_isolated` in its
   `accepts`
 kickos_compose: 2 refusal(s) in 1 composition(s) read
@@ -282,7 +288,7 @@ the start function the table points at, `k64dspi_spi_start`:
         int32_t const muxed = k64dspi_bus_mux(instance->mmio_base);
         if (muxed != 0)
         {
-            kos::print("[k64dspi] ERROR: the board bus over the DSPI window was not muxed\n");
+            kos::print("[k64dspi] ERROR: the board device over the DSPI window was not muxed\n");
             return muxed;
         }
         return drv::bring_up(k_desc, instance);
@@ -292,7 +298,7 @@ the start function the table points at, `k64dspi_spi_start`:
 Pin muxing chooses what a pin is for (GPIO, SPI clock, UART, ...). It goes through the
 `kos_pinmux_set` syscall, which the kernel allows only to a holder of the `pinmux` authority bit.
 `k64dspi_bus_mux` (renamed `k64dspi_service_bus_mux` in this target) looks the bus up by its base
-in the generated `board_buses.h`, sets the three bus pins to their SPI function (alternative 2)
+in the generated `board_devices.h`, sets the three bus pins to their SPI function (alternative 2)
 and the chip select to GPIO.
 
 Then `bring_up` follows the descriptor. It checks it (`valid`) and checks the instance against it
@@ -469,17 +475,17 @@ The client finds its capability by the name the composition used, among the gran
 declaration, which `kos_self()` names:
 
 ```cpp
-    kos_cap_t const ep = kos_grant_endpoint("/svc/spi0");
+    kos_cap_t const ep = kos_grant_endpoint("/dev/spi0");
     if (ep == KOS_CAP_NONE)
     {
-        kos::print("[k64dspi] ERROR: no /svc/spi0 endpoint\n");
+        kos::print("[k64dspi] ERROR: no /dev/spi0 endpoint\n");
         exit(1);
     }
     bcfg.base = 0u;
     bcfg.ep = ep;
 ```
 
-`kos_grant_endpoint` walks this task's grants in the table, finds the one named `/svc/spi0`, and
+`kos_grant_endpoint` walks this task's grants in the table, finds the one named `/dev/spi0`, and
 returns its `cap_slot`. No kernel call; the slot was decided at build time. The client fills the
 field it holds, `ep`, and leaves `base` empty: the opposite of the driver in Stop 4. The struct is
 the same; there is no flag saying which kind of user filled it.
@@ -782,7 +788,7 @@ tasks:
     program: main
     priority: 9
     ceiling: 9
-    devices: [/dev/dspi0]
+    devices: [/raw/dspi0]
     accepts: [coarse_gate, device_not_isolated]
     authority: [pinmux]
 ```
@@ -793,7 +799,7 @@ entry takes the other branch of the same source file:
 
 ```cpp
 #if KICKOS_SPI_LOCAL
-    kos_window_t const window = kos_grant_mmio("/dev/dspi0");
+    kos_window_t const window = kos_grant_mmio("/raw/dspi0");
     uintptr_t const win = reinterpret_cast<uintptr_t>(kos_window_addr(window));
     // ...
     int32_t const muxed = k64dspi_bus_mux(win);
@@ -1028,9 +1034,9 @@ same client; a different engine and a different isolation ceiling.
    `priority: 12`, and run `kickos_compose admit` on it as in Stop 1. Predict whether admission
    accepts it (it does), then predict what `restart_max` the emitted table carries and what a
    client calling during the gap sees (Stop 12).
-2. **Two holders.** In a copy of `proxy.yaml`, give the client `devices: [/dev/dspi0]` too (with
+2. **Two holders.** In a copy of `proxy.yaml`, give the client `devices: [/raw/dspi0]` too (with
    the same `accepts`). Predict the admission's answer before running it. It refuses, with a
-   line ending in ``ownership.device: task `client` holds `/dev/dspi0`, which task `k64dspi`
+   line ending in ``ownership.device: task `client` holds `/raw/dspi0`, which task `k64dspi`
    holds on line 13``: a device window has one holder, whichever road its owner takes.
 3. **Count the copies.** For the 7-byte BYTE_TEST, count every copy of the payload bytes in the
    service build: in the proxy, in the kernel, in `serve_one`, back. Then count them in the local

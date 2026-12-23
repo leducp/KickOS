@@ -83,7 +83,7 @@ namespace
     TEST_F(Lookup, a_device_window_is_where_the_kernel_answers_it)
     {
         as_sensor();
-        kos_window_t const rtc = seam::grant_mmio(seam::task("sensor"), "/dev/rtc");
+        kos_window_t const rtc = seam::grant_mmio(seam::task("sensor"), "/raw/rtc");
         EXPECT_EQ(kos_window_addr(rtc), reinterpret_cast<void*>(RTC_MAPPED));
         EXPECT_EQ(kos_window_size(rtc), PAGE);
         EXPECT_EQ(seam::asked, std::vector<uint32_t>{0u});
@@ -122,7 +122,7 @@ namespace
         kos_line_t const alarm = seam::grant_irq(seam::task("sensor"), "alarm");
         EXPECT_EQ(alarm.cap, CAP0 + 0u);
         EXPECT_EQ(alarm.index, 0u);
-        kos_line_t const by_path = seam::grant_irq(seam::task("sensor"), "/dev/rtc/alarm");
+        kos_line_t const by_path = seam::grant_irq(seam::task("sensor"), "/raw/rtc/alarm");
         EXPECT_EQ(by_path.cap, KOS_CAP_NONE);
         EXPECT_EQ(by_path.index, KOS_TABLE_NONE);
     }
@@ -135,8 +135,8 @@ namespace
         EXPECT_EQ(seam::grant_endpoint(sensor, "alarm"), KOS_CAP_NONE);
         EXPECT_EQ(seam::grant_notify(sensor, "/svc/sensor"), KOS_CAP_NONE);
         expect_no_window(seam::grant_mmio(sensor, "/shm/history"));
-        expect_no_window(seam::grant_mem(sensor, "/dev/rtc"));
-        expect_no_window(seam::grant_ports(sensor, "/dev/rtc"));
+        expect_no_window(seam::grant_mem(sensor, "/raw/rtc"));
+        expect_no_window(seam::grant_ports(sensor, "/raw/rtc"));
         EXPECT_EQ(seam::grant_irq(sensor, "/svc/sensor").cap, KOS_CAP_NONE);
         EXPECT_EQ(seam::grant_irq(sensor, "/svc/sensor").index, KOS_TABLE_NONE);
 
@@ -155,7 +155,7 @@ namespace
         EXPECT_EQ(seam::grant_endpoint(app, ""), KOS_CAP_NONE);
         EXPECT_EQ(seam::grant_endpoint(app, nullptr), KOS_CAP_NONE);
         EXPECT_EQ(seam::grant_notify(app, "/init/events"), KOS_CAP_NONE);
-        expect_no_window(seam::grant_mmio(app, "/dev/rtc"));
+        expect_no_window(seam::grant_mmio(app, "/raw/rtc"));
         expect_no_window(seam::grant_mem(app, "/shm/history"));
         EXPECT_EQ(seam::grant_irq(app, "alarm").cap, KOS_CAP_NONE);
         EXPECT_TRUE(seam::asked.empty());
@@ -166,9 +166,9 @@ namespace
         as_sensor();
         EXPECT_EQ(seam::grant_endpoint(nullptr, "/svc/sensor"), KOS_CAP_NONE);
         EXPECT_EQ(seam::grant_notify(nullptr, "/init/events"), KOS_CAP_NONE);
-        expect_no_window(seam::grant_mmio(nullptr, "/dev/rtc"));
+        expect_no_window(seam::grant_mmio(nullptr, "/raw/rtc"));
         expect_no_window(seam::grant_mem(nullptr, "/shm/history"));
-        expect_no_window(seam::grant_ports(nullptr, "/dev/rtc"));
+        expect_no_window(seam::grant_ports(nullptr, "/raw/rtc"));
         kos_line_t const line = seam::grant_irq(nullptr, "alarm");
         EXPECT_EQ(line.cap, KOS_CAP_NONE);
         EXPECT_EQ(line.index, KOS_TABLE_NONE);
@@ -184,7 +184,7 @@ namespace
         expect_no_window(seam::grant_mem(seam::task("sensor"), "/shm/history"));
         seam::windows.clear();
         seam::stale = seam::window(RTC_MAPPED, PAGE, KOS_WINDOW_DEVICE, 0);
-        expect_no_window(seam::grant_mmio(seam::task("sensor"), "/dev/rtc"));
+        expect_no_window(seam::grant_mmio(seam::task("sensor"), "/raw/rtc"));
     }
 
     TEST_F(Lookup, a_window_of_another_kind_answers_invalid)
@@ -192,7 +192,7 @@ namespace
         as_sensor();
         seam::windows[0].kind = KOS_WINDOW_MEMORY;
         seam::windows[1].kind = KOS_WINDOW_DEVICE;
-        expect_no_window(seam::grant_mmio(seam::task("sensor"), "/dev/rtc"));
+        expect_no_window(seam::grant_mmio(seam::task("sensor"), "/raw/rtc"));
         expect_no_window(seam::grant_mem(seam::task("sensor"), "/shm/history"));
     }
 
@@ -202,7 +202,7 @@ namespace
         seam::windows[1].flags = KOS_WINDOW_RO;
         expect_no_window(seam::grant_mem(seam::task("sensor"), "/shm/history"));
         seam::windows[0].flags = KOS_WINDOW_UNCACHED;
-        expect_no_window(seam::grant_mmio(seam::task("sensor"), "/dev/rtc"));
+        expect_no_window(seam::grant_mmio(seam::task("sensor"), "/raw/rtc"));
 
         seam::StatusBlock block(PAGE);
         as_health(block);
@@ -219,7 +219,7 @@ namespace
         as_sensor();
         seam::windows[0].size = 2u * PAGE;
         seam::windows[1].size = PAGE / 2u;
-        expect_no_window(seam::grant_mmio(seam::task("sensor"), "/dev/rtc"));
+        expect_no_window(seam::grant_mmio(seam::task("sensor"), "/raw/rtc"));
         expect_no_window(seam::grant_mem(seam::task("sensor"), "/shm/history"));
     }
 

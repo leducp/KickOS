@@ -39,7 +39,7 @@ CONFIG_KICKOS_AMP_PORTS="0:2,1:3,1:4,0:6,1:7"
 
 # UART1, the header's, is node 0's; node 1's kernel has no console, and its tasks write
 # through node 0's relay.
-CONFIG_KICKOS_AMP_CONSOLES="/dev/uart1,none"
+CONFIG_KICKOS_AMP_CONSOLES="/raw/uart1,none"
 
 # Include boot-installed ports in root's endpoint budget.
 CONFIG_KICKOS_BUDGET_ENDPOINTS=9

@@ -17,6 +17,6 @@ tasks:
     stack: 4096
     priority: 10
     ceiling: 10
-    devices: [/dev/port/5]
+    devices: [/raw/port/5]
     accepts: [coarse_gate]
     authority: [pinmux]
