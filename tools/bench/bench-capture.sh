@@ -133,6 +133,15 @@ PORT="$CONSOLE_PORT"
 PATTERN="$CONSOLE_PATTERN"
 RIGKEY="$CONSOLE_RIGKEY"
 
+# Nothing else may hold the port: a second reader takes some of the bytes, and each of the two logs
+# still looks like a capture.
+refuse_held_port() {
+  if fuser "$PORT" 2>/dev/null; then
+    refuse "$PORT is held. Kill the PID fuser reports, never pkill on the port.
+  tools/bench/bench-present.sh holders names it from here."
+  fi
+}
+
 # Resolve $PATTERN to exactly one device. Split out because a self-USB console does not
 # exist until the image boots, so that route calls this after the flash.
 resolve_console() {
@@ -143,6 +152,7 @@ resolve_console() {
     [ -e "$PORT" ] || refuse "$BOARD's console $PORT is not on this bus: the probe serial it
   derives from names no attached probe. tools/bench/bench-present.sh $BOARD says which
   probes are here."
+    refuse_held_port
     return 0
   fi
   [ -n "$PATTERN" ] || refuse "$BOARD's console cable is not named: set $RIGKEY in $RIG_CONF
@@ -161,12 +171,7 @@ resolve_console() {
   fi
   PORT="${MATCHES[0]:-}"
   [ -n "$PORT" ] && [ -e "$PORT" ] || refuse "no console for $BOARD (looked for ${PATTERN:-$PORT})"
-  # Nothing else may hold the port. An orphaned reader from an earlier run writes at its own
-  # offset and the two logs interleave into something that still looks complete.
-  if fuser "$PORT" 2>/dev/null; then
-    refuse "$PORT is held. Kill the PID fuser reports, never pkill on the port.
-  tools/bench/bench-present.sh holders names it from here."
-  fi
+  refuse_held_port
 }
 
 # A reader for a console that DOES NOT EXIST YET, spinning on the path from before the
@@ -553,6 +558,8 @@ case $BOARD in
     fi
     sleep 12
     [ -e "$PORT" ] || refuse "$PORT vanished after the flash (the probe re-enumerated)"
+    # Again: a capture started during the flash was not reading yet at the first check.
+    refuse_held_port
     stty -F "$PORT" 115200 raw -echo -hupcl clocal min 1 time 0 || refuse "stty failed on $PORT"
     # Wrapped, like the FTDI readers: the JLinkExe reset makes the OpenSDA VCOM hang up, a bare
     # cat then takes that as EOF and ends the capture mid-run. One cat is alive at a time, so

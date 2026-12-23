@@ -7,6 +7,7 @@
 # under the wrapped reader, one failing at the f411disco cut under its bare reader, a failed
 # load under the wrapped reader, and blackpill's J-Link route, which drives its own part on the
 # serial it is given, cut to the reset's boot under the wrapped reader; and a J-Link reading VTref 0 V.
+# A console another process holds is refused, whether the rig names it or a probe serial derives it.
 # A capture that ran its window records, in <log>.bus, whether the device it selected for each of
 # the board's presence rows is on the bus after it: by the serial it was given, or by the port the
 # row's one device sat on before the flash; another unit of the same kind is not that device, and
@@ -37,7 +38,7 @@ done
 ln -s "$(cat "$TMP/pts")" "$TMP/tty"
 
 mkdir -p "$TMP/root/tools" "$TMP/root/boards" "$TMP/bin" "$TMP/late"
-cp -R boards/picopi boards/f411disco boards/blackpill boards/teensy41 "$TMP/root/boards/"
+cp -R boards/picopi boards/f411disco boards/blackpill boards/teensy41 boards/frdmk64f "$TMP/root/boards/"
 cp tools/flash-jlink.sh tools/flash-common.sh "$TMP/root/tools/"
 # STUB_REPLUG: a command run as the load, which moves devices on the planted bus.
 printf '#!/bin/sh\n[ -z "${STUB_REPLUG:-}" ] || eval "$STUB_REPLUG"\nexit 0\n' > "$TMP/root/tools/flash.sh"
@@ -46,8 +47,8 @@ printf '#!/bin/sh\n[ -z "${STUB_REPLUG:-}" ] || eval "$STUB_REPLUG"\necho "$STUB
 printf '#!/bin/sh\nexit 0\n' > "$TMP/bin/picotool"
 printf '#!/bin/sh\nexit 0\n' > "$TMP/bin/st-flash"
 printf '#!/bin/sh\nexit 0\n' > "$TMP/bin/teensy_loader_cli"
-printf '#!/bin/sh\necho "$*" >> "%s"\nif [ -n "${STUB_VTREF:-}" ]; then\n    echo "VTref=${STUB_VTREF}V"\n    exit 0\nfi\necho identified.\n' \
-    "$TMP/jlink.calls" > "$TMP/bin/JLinkExe"
+printf '#!/bin/sh\necho "$*" >> "%s"\nif [ -n "${STUB_VTREF:-}" ]; then\n    echo "VTref=${STUB_VTREF}V"\n    exit 0\nfi\nif [ -n "${STUB_HOLD:-}" ] && [ ! -e "%s" ]; then\n    sleep 600 < "$STUB_HOLD" > /dev/null 2>&1 &\n    echo $! > "%s"\nfi\necho identified.\n' \
+    "$TMP/jlink.calls" "$TMP/holder" "$TMP/holder" > "$TMP/bin/JLinkExe"
 chmod +x "$TMP/root/tools/flash.sh" "$TMP/root/tools/flash-picotool.sh" "$TMP/bin/picotool" \
     "$TMP/bin/st-flash" "$TMP/bin/JLinkExe" "$TMP/bin/teensy_loader_cli"
 printf 'RIG_CONSOLE_PICOPI=%s\nRIG_CONSOLE_F411DISCO=%s\nRIG_CONSOLE_BLACKPILL=%s\nRIG_CONSOLE_TEENSY41=%s\n' \
@@ -189,6 +190,29 @@ SN=
 calls=$(wc -l < "$TMP/jlink.calls" 2>/dev/null)
 [ "${calls:-0}" -eq 1 ] \
     || bad "a probe reading VTref 0 V is connected ${calls:-0} times, not once: $(cat "$TMP/jlink.calls" 2>/dev/null)"
+
+# The console held before the capture, then only from its flash on.
+SN=000621000000
+mkdir -p "$TMP/held" "$TMP/byid"
+cp tools/bench/*.sh tools/bench/*.py "$TMP/held/"
+sed "s|/dev/serial/by-id/usb-SEGGER|$TMP/byid/usb-SEGGER|" tools/bench/board-rows.sh > "$TMP/held/board-rows.sh"
+sed 's/^    sleep 12$/    :/' tools/bench/bench-capture.sh > "$TMP/held/bench-capture.sh"
+ln -s "$TMP/tty" "$TMP/byid/usb-SEGGER_J-Link_$SN-if00"
+sleep 600 < "$TMP/tty" &
+HOLDER=$!
+rm -f "$TMP/jlink.calls"
+refuses held-jlink frdmk64f "$TMP/held/bench-capture.sh" 'is held'
+[ ! -e "$TMP/jlink.calls" ] || bad "a capture whose J-Link console is held drives the probe before it refuses"
+SN=
+refuses held-rig picopi "$PWD/tools/bench/bench-capture.sh" 'is held'
+kill "$HOLDER"
+wait "$HOLDER" 2>/dev/null
+SN=000621000000
+refuses held-late frdmk64f "$TMP/held/bench-capture.sh" 'is held' \
+    "STUB_HOLD=$TMP/tty"
+[ -s "$TMP/holder" ] || bad "held-late: the load never took the console"
+kill "$(cat "$TMP/holder")" 2>/dev/null
+SN=
 
 # picopi's own USB CDC console, a node under the KickOS by-id glob that sends its identity rows
 # once first opened and logs every open. A pty keeps what an opener left unread where
