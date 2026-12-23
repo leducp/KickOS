@@ -70,8 +70,8 @@ namespace
         r8(uart + OFF_C3) = C3_TXINV;
         r8(uart + OFF_C2) = 0; // TX off last
         kos::print("[scramble] console UART garbled (TXCTSE/baud/TXINV, TX off); ending the system\n");
-        // A panic, never a fault: a thread's fault kills it alone and does not reclaim the
-        // console, so nothing would reach the wire. Inside the kernel's 64-byte panic buffer.
+        // A thread's fault, or its panic without KOS_AUTH_SYSTEM, ends its task alone and leaves
+        // the console with its driver. Inside the kernel's 64-byte panic buffer.
         kos_panic("[uartconsole] PASS: the dead channel came back");
     }
 #endif
@@ -82,7 +82,9 @@ int main(int, char**)
 #if UARTCONSOLE_SCRAMBLE_TEST
     // The driver's up line first, then the garble under it.
     kos_sleep_for(kos_ms(200));
-    auto const s = kos::thread::create(scrambler, nullptr, "scrambler", SCRAMBLER_PRIO);
+    auto const s = kos::thread::create_caps(scrambler, nullptr, "scrambler", SCRAMBLER_PRIO, nullptr,
+                                            0, KOS_POLICY_FIFO, std::chrono::nanoseconds{0},
+                                            KOS_AUTH_SYSTEM);
     if (not s.valid())
     {
         kos::print("[uartconsole] ERROR: scrambler spawn failed\n");
