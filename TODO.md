@@ -320,8 +320,6 @@ listed only for what no emulator and no host test shows.
 - [ ] **A rate at each end of the divisor's range**, on every UART engine that programs one.
 - [ ] **A capture crossing a 32-bit wrap of the clock** on f411disco, teensy41 and rx72m, whose wrap is
       now counted by the overflow interrupt; `sam3x8e` once a due works.
-- [ ] **`clockretune` from a `KICKOS_CLOCK_RETUNE_TEST` build** retunes the console and keeps printing:
-      xmc4800-relax.
 - [ ] **A plain reboot on picopi (watchdog), pizero2350 (the ROM's reboot) and teensy41 (AIRCR).**
       `rebootdemo` lands in the boot device there and never reaches it.
 - [ ] **A failed CDC bring-up traps** (a planted failure): picopi, teensy41.

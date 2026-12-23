@@ -2983,7 +2983,11 @@ forward by roughly `elapsed_since_boot * (ratio - 1)`. With the anchor, `reprice
 retune window are priced at the wrong rate, and `now` keeps that small error as a fixed skew.
 On `xmc4800` that window is the K2DIV staircase: each step waits 50 to 84 us at the clock it
 lands on (`clock_delay` in `arch/arm/chip/xmc4800/clock_bringup.h`, 3 to 5 cycles a spin), so
-a LOW <-> MAX retune (four steps) masks for about 0.2 to 0.35 ms, unmeasured on silicon.
+a LOW <-> MAX retune (four steps) masks for about 0.2 to 0.35 ms, unmeasured alone; with the
+console's drain, MAX to LOW reads 0.7 ms on the board.
+On `mk64f` MAX to LOW masks for 2.1 ms, drain included, of which 1.2 ms (`fll_acquire_wait` in
+`arch/arm/chip/mk64f/clock_bringup.h`) lets the FLL acquire its new reference: the DCO reads about 10
+percent fast for the first 0.25 ms, and a baud set over it garbles the console.
 
 | Chip | Monotonic counter | Its clock domain | Immune to a retune? |
 |---|---|---|---|

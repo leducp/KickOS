@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: CECILL-C
+# Copyright (c) 2026 Philippe Leduc
+#
+# Captured on frdmk64f.
+
+  ==============================================
+                  KickOS unknown
+  ==============================================
+   board   frdmk64f
+   arch    armv7m
+   cpu     cortex-m4
+   mpu     enforce
+   sched   tickless
+   build   2026-12-23 15:07:52 +0100
+   app     clockretune Dec 23 2026 15:05:22 +0100
+   commit  ebdee5345
+   heap    16 KiB available
+   kstack  1008 B x 5 = 5040 B
+
+[clockretune] START privileged retune harness
+[clockretune] boot: cpu_clock_hz = 120000000  now t0 = 36411100 ns
+[clockretune] spin MAX: 8000000 iters in 266894250 ns
+[clockretune] after set(LOW): cpu_clock_hz = 20971520
+[clockretune] now around retune: pre=303509183 r0=305604772 r1=305628804 r2=305664853 r3=305688695
+[clockretune] seam-crossing delta r0-pre = 2095589 ns
+[clockretune] MONOTONIC OK: no backward step, no phantom jump
+[clockretune] spin LOW: 8000000 iters in 1529292583 ns
+[clockretune] spin ratio LOW/MAX x100 = 572 (expect ~ 572 = hz_MAX/hz_LOW)
+[clockretune] sleep_for(200000000 ns) at LOW measured 200160503 ns
+[clockretune] after set(MAX): cpu_clock_hz = 120000000
+[clockretune] console still readable after both retunes (this line proves baud)
+[clockretune] clock retune test done

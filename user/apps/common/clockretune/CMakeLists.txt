@@ -1,12 +1,9 @@
 # SPDX-License-Identifier: CECILL-C
 # Copyright (c) 2026 Philippe Leduc
 
-# PRIVILEGED runtime clock-retune silicon harness (the clock-select coherence tail). It drives
-# a real privileged retune (mask/disarm/flush/re-anchor/baud/re-arm) that no emulator
-# exercises, so PASS is silicon-observable on the operator's console.
-# No CTest gate: it answers a HARDWARE question (does the privileged retune coherence tail
-# hold on real silicon: flash-WS/voltage ordering, monotonic now, baud re-derivation)
-# validated by the operator on the wire, not by the in-env sim.
+# The runtime clock retune from an app holding AUTH_PSTATE: the console, the monotonic clock and the
+# timer across MAX to LOW and back. Judged from a silicon capture, no emulator moving its CPU clock.
 add_executable(clockretune main.cc)
 kickos_app_system(clockretune COMPOSITION system.yaml)
 kickos_emit_image(clockretune)
+kickos_app_judge(clockretune tests/integration/check_clockretune.sh)
