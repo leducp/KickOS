@@ -382,6 +382,29 @@ def bus_selector(chip, bus, pin):
     return selectors[0], value
 
 
+def bus_pad_word(chip, bus, pin, selector):
+    """The word kos_pinmux_set takes to route `pin` onto a bus of a class with roles."""
+    value = selector_value(selector)
+    if value is None:
+        raise Failure("bus `%s` pin `%s` carries `%s` at `%s`, which names no mux value"
+                      % (bus.name, pin, bus.path, selector))
+    pad = chip.pad
+    select = value << pad.select_shift
+    if select & ~pad.mask:
+        raise Failure("bus `%s` pin `%s` selector `%s` is 0x%X at the chip's `pad` select_shift, outside its mask 0x%X"
+                      % (bus.name, pin, selector, select, pad.mask))
+    return select | pad.function | pad.bus_class.get(bus.bus_class, 0)
+
+
+def bus_input_select(chip, pin, selector):
+    select = None
+    if (pin, selector) in chip.pin_details:
+        select = chip.pin_details[(pin, selector)][0]
+    if select is None:
+        return "INPUT_SELECT_NONE"
+    return "%du" % select
+
+
 def bus_port_bit(chip, bus, pin):
     """(port, bit) of a bus pin, as kernel_pins numbers them."""
     if "gpio" not in chip.pins[pin]:
@@ -399,12 +422,15 @@ def emit_buses(view):
     lines = ["// %s\n// %s\n" % (banner, chip.manual),
              "\n#ifndef KICKOS_BOARD_BUSES_H\n#define KICKOS_BOARD_BUSES_H\n\n#include <stdint.h>\n\n",
              "namespace %s::board\n{\n" % namespace(chip),
-             "    // port is the port kos_pinmux_set names the pin by, select its selector's mux value, as\n"
-             "    // in board_pins.h.\n"
              "    struct gpio_pin\n    {\n        uint32_t port;\n        uint32_t bit;\n    };\n\n"
+             "    // select is the whole kos_pinmux_set word, pad bits included; release returns the pin to an\n"
+             "    // undriven input. input_select is NONE where the pin states none, since 0 is a selector.\n"
+             "    // A class with no roles carries the mux value alone in select, as in board_pins.h.\n"
+             "    inline constexpr uint32_t INPUT_SELECT_NONE = 0xFFFFFFFFu;\n\n"
              "    struct bus_pin\n    {\n        uint32_t port;\n        uint32_t bit;\n"
-             "        uint32_t select;\n    };\n\n"
-             "    struct bus\n    {\n        char const* name;\n        uintptr_t base;\n"
+             "        uint32_t select;\n        uint32_t release;\n        uint32_t input_select;\n    };\n\n"
+             "    // device is the grant that reaches the bus's window. An I2C bus lists SCL, then SDA.\n"
+             "    struct bus\n    {\n        char const* name;\n        char const* device;\n        uintptr_t base;\n"
              "        bus_pin const* pins;\n        uint32_t pin_count;\n"
              "        gpio_pin const* chip_selects;\n        uint32_t chip_select_count;\n    };\n"]
     rows = []
@@ -413,11 +439,17 @@ def emit_buses(view):
         if bus.pins:
             pins = "%s_pins" % bus.name
             lines.append("\n    inline constexpr bus_pin %s[] = {\n" % pins)
-            for pin in bus.pins:
+            for index, pin in enumerate(bus.pins):
                 port, bit = bus_port_bit(chip, bus, pin)
-                selector, value = bus_selector(chip, bus, pin)
+                if bus.bus_class is None:
+                    selector, value = bus_selector(chip, bus, pin)
+                    words = "%du, 0u, INPUT_SELECT_NONE" % value
+                else:
+                    selector = bus.selectors[index]
+                    words = "%s, %s, %s" % (hex_u(bus_pad_word(chip, bus, pin, selector)), hex_u(chip.pad.release),
+                                            bus_input_select(chip, pin, selector))
                 ref = "%s %s: %s" % (pin, selector, chip.pins[pin][selector])
-                lines.append("        {%du, %du, %du},%s\n" % (port, bit, value, comment(ref, "c")))
+                lines.append("        {%du, %du, %s},%s\n" % (port, bit, words, comment(ref, "c")))
             lines.append("    };\n")
         selects = "nullptr"
         if bus.chip_selects:
@@ -430,15 +462,28 @@ def emit_buses(view):
         window = window_of(chip, bus.path)
         if window is None:
             raise Failure("bus `%s` device `%s` has no window of its own" % (bus.name, bus.path))
-        rows.append('        {"%s", %s, %s, %du, %s, %du},\n'
-                    % (bus.name, hex_u(window[0]), pins, len(bus.pins), selects, len(bus.chip_selects)))
+        rows.append('        {"%s", "%s", %s, %s, %du, %s, %du},\n'
+                    % (bus.name, bus.path, hex_u(window[0]), pins, len(bus.pins), selects, len(bus.chip_selects)))
     if rows:
         lines.append("\n    inline constexpr bus bus_rows[] = {\n")
         lines.extend(rows)
         lines.append("    };\n    inline constexpr bus const* buses = bus_rows;\n")
     else:
         lines.append("\n    inline constexpr bus const* buses = nullptr;\n")
-    lines.append("    inline constexpr uint32_t bus_count = %du;\n}\n\n#endif\n" % len(rows))
+    lines.append("    inline constexpr uint32_t bus_count = %du;\n\n" % len(rows))
+    lines.append("    // The bus named by `path`, which is \"/dev/\" then the bus name, or nullptr.\n"
+                 "    constexpr bus const* bus_named(char const* path)\n    {\n"
+                 "        char const prefix[] = \"/dev/\";\n"
+                 "        for (uint32_t k = 0u; k < sizeof(prefix) - 1u; k++)\n        {\n"
+                 "            if (path[k] != prefix[k])\n            {\n                return nullptr;\n            }\n"
+                 "        }\n"
+                 "        for (uint32_t i = 0u; i < bus_count; i++)\n        {\n"
+                 "            char const* a = buses[i].name;\n"
+                 "            char const* b = path + sizeof(prefix) - 1u;\n"
+                 "            while (*a != '\\0' and *a == *b)\n            {\n"
+                 "                a++;\n                b++;\n            }\n"
+                 "            if (*a == *b)\n            {\n                return &buses[i];\n            }\n"
+                 "        }\n        return nullptr;\n    }\n}\n\n#endif\n")
     return "".join(lines)
 
 

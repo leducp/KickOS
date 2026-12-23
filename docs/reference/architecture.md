@@ -727,7 +727,7 @@ ordered-pair rings and placement. `invariants.md` states what they guarantee
   out-parameter. So every handle class spends all 32 bits and a live handle may have bit 31 set:
   `cap.h`'s `KCAP_INDEX_BITS` / `KCAP_GEN_BITS`, the "NO SIGN TEST" note on `free()` in
   `kernel/include/kickos/slotpool.h`, and `ThreadPool::INDEX_BITS`. The code set
-  mirrors POSIX magnitudes AND meanings -- `EPERM` `ENOENT` `ESRCH` `EIO` `EBADF` `EAGAIN` `ENOMEM` `EACCES`
+  mirrors POSIX magnitudes AND meanings -- `EPERM` `ENOENT` `ESRCH` `EIO` `ENXIO` `EBADF` `EAGAIN` `ENOMEM` `EACCES`
   `EFAULT` `EBUSY` `EINVAL` `EMFILE` `EPIPE` `EDEADLK` `ENOSYS` `EOVERFLOW` `ENOTSUP` `ETIMEDOUT`
   `ECONNREFUSED` `EALREADY`
   `ECANCELED`: `EAGAIN` means a later try may succeed, a `KOS_POLL` wait that would block among

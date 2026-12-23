@@ -534,6 +534,38 @@ cause is in its milestone's record: `git log -S'THE EXIT RECORD' -- TODO.md`.
           recording whether that faults the task.
 - [ ] **SAM3X (due, parked):** a panic with the LED pin left multi-driven by a task, by eye
       (M10.8.10).
+- [ ] **RX72M (rx72m):**
+      - `i2cscan` (M11.4), the RIICa engine's first run since it became interrupt-paced, on RIIC1
+        over RXI1, TXI1, TEI1 and EEI1: the scan of an empty bus, then of a device wired to CN1
+        pin 10 (SCL1) and CN4 pin 5 (SDA1) with pull-ups;
+      - on a scope: an address NACK ending in a STOP, a device stretching past `until` and the
+        STOP or reset that follows it, and open's nine pulses and its STOP driven through
+        ICCR1.SCLO and SDAO;
+      - on a scope: a read continued by a repeated START, which the manual draws from transmit
+        mode only (`ICCR2.RS` written under the WAIT low-hold), and a deadline passing in the
+        middle of a write, ended by a STOP after the two bytes the controller held;
+      - open with SDA held low by a device: `ICCR2.BBSY` after the pins are routed, and the
+        pulses that follow the second reset;
+      - `kos_i2c_bus_close` putting the channel back in module stop (`arch_periph_disable`), and
+        the open after it.
+
+## M11.4: the I2C class contract (2026-12-20)
+
+- [ ] **A stuck bus on a controller with no clock-pulse primitive (maintainer, 2026-11-30).** The
+      recovery becomes one shared helper on the unified GPIO class, bit-banging the bus's two
+      pins. Until it lands such an engine answers `-KOS_EBUSY` at open for a bus it sees held
+      (`user/include/kickos/driver/i2c.h`).
+- [ ] **No I2C proxy and no I2C bus service.**
+- [ ] **The other engines** (K64, F411, ESP32, C6, RT1062 LPI2C, XMC USIC, RP DesignWare) move
+      onto the class front at their chip PRs: a folder `system/driver/<chip>/i2c/`, a namespace
+      per hardware block, `i2c_engine.h` naming it, and a composition for `i2cscan`.
+- [ ] **M11.9: the front serves one engine per image.** A chip with two I2C block types (RIIC
+      and SCI simple-I2C, I2C0 and LP_I2C, I2C and FMPI2C) needs the class dispatcher.
+- [ ] **M11.8: an I2C client holds the whole `pinmux` authority.** It narrows to the bus row's
+      pins and words with the per-task pin sets.
+- [ ] **The RIIC pins' drive capacity.** UM Table 65.39 gives its RIIC timing with high-drive
+      output selected in the port's drive capacity control register, at every rate. The pad word
+      `kos_pinmux_set` takes carries no such bit, and the engine leaves the register at reset.
 
 ## M11, at its start: code that runs from RAM (maintainer, 2026-11-03)
 

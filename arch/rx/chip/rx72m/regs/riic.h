@@ -102,6 +102,10 @@ namespace kickos::rx::reg::riic
     constexpr uint8_t ICSR2_TEND = 1u << 6;
     constexpr uint8_t ICSR2_TDRE = 1u << 7;
 
+    // ICIER (sec.43.2.8). Each enable sits at its flag's ICSR2 bit, so a mask of ICSR2 flags is
+    // the ICIER word for those flags. TXI and RXI are edge-detected, TEI and EEI level (Table 43.6).
+    constexpr uint8_t ICIER_NONE = 0x00;
+
     // ICBRL / ICBRH (sec.43.2.13, sec.43.2.14): 5-bit counts, upper three bits read as 1.
     constexpr uint8_t ICBR_MASK = 0x1F;
     constexpr uint8_t ICBR_RESERVED = 0xE0;

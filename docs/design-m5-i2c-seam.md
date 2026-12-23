@@ -4,7 +4,7 @@
 
 > **Status: DESIGNED AND PAPER-CHECKED BEFORE ANY ENGINE WAS WRITTEN**, and the first engine has
 > since been written against it: `user/include/kickos/driver/i2c.h` is the class header and
-> `system/driver/rx72m/i2c_riic.cc` the RIICa backend. The hardware facts below are
+> `system/driver/rx72m/i2c/riic.cc` the RIICa backend. The hardware facts below are
 > read from the reference manuals and datasheets on this box and cited by section. The three target
 > controllers are `mk64f` (NXP I2C), `xmc4800` (I2C as a USIC protocol mode) and `rx72m` (RIICa):
 > two ISAs, three unrelated designs. Nine parts across nine vendors are judged against the seam,

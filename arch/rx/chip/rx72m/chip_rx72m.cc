@@ -447,6 +447,30 @@ uint32_t arch_periph_clock_hz(uintptr_t base)
     return 0;
 }
 
+// The module stop bit of a RIIC channel (UM sec.11.2.3, sec.11.2.4). False for any other base.
+static bool riic_stop_bit(uintptr_t base, uintptr_t* reg, uint32_t* bit)
+{
+    if (base == mmap::RIIC0)
+    {
+        *reg = cgc::MSTPCRB;
+        *bit = cgc::MSTPB_RIIC0;
+        return true;
+    }
+    if (base == mmap::RIIC1)
+    {
+        *reg = cgc::MSTPCRB;
+        *bit = cgc::MSTPB_RIIC1;
+        return true;
+    }
+    if (base == mmap::RIIC2)
+    {
+        *reg = cgc::MSTPCRC;
+        *bit = cgc::MSTPC_RIIC2;
+        return true;
+    }
+    return false;
+}
+
 // Ungate a block for the unprivileged thread that already holds its window (arch.h). A RIIC
 // channel comes out of reset in module stop: its registers read back reset values and drop
 // stores until MSTPCR says otherwise (UM sec.43.16.1), and MSTPCRB/MSTPCRC sit in the
@@ -461,20 +485,8 @@ int arch_periph_enable(uintptr_t base)
     uintptr_t reg = 0;
     uint32_t bit = 0;
 
-    if (base == mmap::RIIC0)
+    if (riic_stop_bit(base, &reg, &bit))
     {
-        reg = cgc::MSTPCRB;
-        bit = cgc::MSTPB_RIIC0;
-    }
-    else if (base == mmap::RIIC1)
-    {
-        reg = cgc::MSTPCRB;
-        bit = cgc::MSTPB_RIIC1;
-    }
-    else if (base == mmap::RIIC2)
-    {
-        reg = cgc::MSTPCRC;
-        bit = cgc::MSTPC_RIIC2;
     }
     else if (sci_channel_of(base).mstp_bit != 0u and base != CONSOLE_BASE)
     {
@@ -490,6 +502,24 @@ int arch_periph_enable(uintptr_t base)
     {
         return -KOS_EIO;
     }
+    return 0;
+}
+
+// Module stop is this chip's one gate on a block, and it stops the block as well: its registers
+// keep their values and take no access (UM sec.11.4). UM sec.11.7.3 asks that the block's
+// interrupt requests be disabled first, which a closing driver does and a dying one cannot.
+//
+// Same must-stay-in-this-TU rule as arch_periph_clock_hz above.
+int arch_periph_disable(uintptr_t base)
+{
+    uintptr_t reg = 0;
+    uint32_t bit = 0;
+
+    if (not riic_stop_bit(base, &reg, &bit))
+    {
+        return -KOS_EINVAL;
+    }
+    clocktree::module_stop(reg, bit);
     return 0;
 }
 

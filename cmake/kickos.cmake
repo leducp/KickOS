@@ -592,6 +592,26 @@ function(kickos_add_driver name)
   target_include_directories(kickos_${name} PRIVATE "${_declared_dir}")
 endfunction()
 
+# ---------------------------------------------------------------------------
+# kickos_add_class_engines(<class> SOURCES <src...> [REGDIR <dir>])
+#   Builds kickos_<class>: the class front (system/driver/front/<class>_front.cc) over the
+#   engines in the calling folder, and selects it as the image's backend of the class. The
+#   folder's <class>_engine.h names the engine the front calls.
+# ---------------------------------------------------------------------------
+function(kickos_add_class_engines class)
+  cmake_parse_arguments(ENG "" "REGDIR" "SOURCES" ${ARGN})
+  if(NOT ENG_SOURCES)
+    message(FATAL_ERROR "kickos_add_class_engines(${class}): no engine SOURCES")
+  endif()
+  set(_args SOURCES ${ENG_SOURCES} "${PROJECT_SOURCE_DIR}/system/driver/front/${class}_front.cc")
+  if(DEFINED ENG_REGDIR)
+    list(APPEND _args REGDIR "${ENG_REGDIR}")
+  endif()
+  kickos_add_driver(${class} ${_args})
+  target_include_directories(kickos_${class} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+  kickos_select_class_backend(${class} KickOS::kickos_${class})
+endfunction()
+
 # The processor every x86_64 emulation runs, the application gates and the boot witnesses
 # alike: qemu64, which is below the floor, plus the features the floor requires
 # (arch/x86/x86_64/floor_x86_64.cc). It reaches both runners as KICKOS_X86_64_CPU.

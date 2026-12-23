@@ -344,9 +344,10 @@ int arch_periph_enable(uintptr_t base);
 
 // Restore the bus supervisor protection arch_periph_enable removed for the same exact base. It
 // re-gates only and quiesces nothing: the module and its clock stay as they are, and the next
-// open's idle writes recover a module left mid-transfer. Idempotent. The kernel calls it, masked,
-// for every device window a dying thread drops, so a base it does not table is -KOS_EINVAL and
-// touches nothing.
+// open's idle writes recover a module left mid-transfer. A chip whose one gate is the module's
+// own stop takes that instead, and the module stops where it is. Idempotent. The kernel calls
+// it, masked, for every device window a dying thread drops, so a base it does not table is
+// -KOS_EINVAL and touches nothing.
 // Return 0, -KOS_EINVAL for an unknown base, or -KOS_ENOSYS without a backend.
 int arch_periph_disable(uintptr_t base);
 

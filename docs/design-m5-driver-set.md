@@ -2,6 +2,8 @@
 <!-- Copyright (c) 2026 Philippe Leduc -->
 # Design: what "complete the driver set" actually owes
 
+> **OBSOLETE (maintainer, 2026-12-20).** Kept as the survey it was; nothing in it is a plan.
+
 > **Status: SURVEYED FROM THE TREE, scope not yet approved.** The matrix below is derived from
 > `boards/*/board.cmake`, `system/driver/CMakeLists.txt`, the `arch/*/chip/*/chip_*.cc` strong
 > symbols and the `arch/common/*_default.cc` null seams, not from `roadmap.md`, `TODO.md` or
@@ -40,7 +42,7 @@ Counting by CHIP (16 of them, since `mps2` serves four boards and `stm32f411` tw
 | SPI as a registered service | **2**: `mk64f`, `xmc4800` | everywhere else |
 | GPIO | **4**: `mk64f`, `xmc4800`, `esp32c6`, `rx72m`, by THREE unrelated mechanisms | 12 chips |
 | reboot / bootloader handover | **3**: `rp2040`, `rp2350`, `imxrt1062` | 13 chips return `-KOS_ENOSYS` |
-| **I2C** | **0** as a registered service, and that is still true; the class header and the first engine have since landed (`user/include/kickos/driver/i2c.h`, `system/driver/rx72m/i2c_riic.cc`) | **16 of 16** |
+| **I2C** | **0** as a registered service, and that is still true; the class header and the first engine have since landed (`user/include/kickos/driver/i2c.h`, `system/driver/rx72m/i2c/riic.cc`) | **16 of 16** |
 
 Two rows deserve their own reading rather than a count.
 
@@ -88,8 +90,8 @@ What is genuinely missing is smaller than "a seam": an i2c class header beside `
 driver include directory, mirroring its four-symbol shape; a per-chip engine; the proxy that
 marshals onto a service endpoint; and a service driver. **That is porting work against a designed
 ABI**, not architecture. The first two have since landed against `design-m5-i2c-seam.md`
-(`user/include/kickos/driver/i2c.h` and the RIICa engine `system/driver/rx72m/i2c_riic.cc`,
-the `i2c_rxriic` driver); the proxy and the service driver are still owed, and no driver
+(`user/include/kickos/driver/i2c.h` and the RIICa engine `system/driver/rx72m/i2c/riic.cc`,
+the I2C class backend); the proxy and the service driver are still owed, and no driver
 registers the I2C service kind even though the kind is spelled in the service header.
 
 Several chips already driven here have an I2C-capable peripheral beside the block the tree already

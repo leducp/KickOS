@@ -193,6 +193,14 @@ namespace kickos::rx::clocktree
         return (r32(mstpcr) & bit) == 0u;
     }
 
+    // Set a module's stop bit inside its own PRCR bracket.
+    static inline void module_stop(uintptr_t mstpcr, uint32_t bit)
+    {
+        r16(cgc::PRCR) = cgc::PRCR_UNLOCK;
+        r32(mstpcr) |= bit;
+        r16(cgc::PRCR) = cgc::PRCR_LOCK;
+    }
+
     // The PLL, or the HOCO if the crystal or the PLL never reports stable. Runs inside the PRCR
     // unlock; the rate it landed on is read back from the tree.
     static inline void bring_up()

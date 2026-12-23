@@ -31,7 +31,7 @@ CHIP_FIELDS = (
     "version", "chip", "manual", "arch", "protection", "cores", "clusters_coherent",
     "partition_gate", "data_cache", "interrupts", "timebase", "c", "reserved",
     "devices", "memory", "pins", "esptool_image", "family", "exits_on_fault", "cpu",
-    "stack_limit", "apertures",
+    "stack_limit", "apertures", "pad",
 )
 FAMILY_FIELDS = ("dir", "sources")
 # A path below arch/, one name per level and no level above it.
@@ -46,7 +46,7 @@ CLUSTER_FIELDS = ("arch", "count", "smp", "protection", "line_offset", "release"
 CORE_RELEASES = ("psci", "chip")
 DEVICE_FIELDS = (
     "window", "ports", "channels", "blocks", "count", "stride", "lines", "bus_master", "owner", "sysreg", "host",
-    "privileged_registers", "cluster", "ref", "symbol", "gate_register", "module_gate",
+    "privileged_registers", "cluster", "ref", "symbol", "gate_register", "module_gate", "bus_pins",
 )
 MEMORY_FIELDS = ("size", "base", "at", "cluster", "arena", "bank_line", "link", "ref", "symbol")
 # What a line's `when` may state: `doorbell`, a line the kernel takes only where a doorbell rings,
@@ -79,6 +79,11 @@ BOARD_MEMORY_FIELDS = ("size", "base", "cluster", "link", "ref", "symbol")
 # A pin function stated as a mapping: the value its device's input-select register takes to pick
 # this pin, where the device has one.
 PIN_FUNCTION_FIELDS = ("function", "input_select", "input_bits", "ref")
+# A bus's class is its row name less its number. Each class lists its pin roles in the order
+# board_buses.h states them; a class with no roles lists its pins freely.
+BUS_CLASSES = {"i2c": ("scl", "sda"), "spi": ()}
+BUS_NAME = re.compile(r"([a-z][a-z0-9_]*?)[0-9]+")
+PAD_FIELDS = ("mask", "select_shift", "function", "class", "release", "ref")
 # A level LED lights at its `active` level; an addressable one is sent its state as data.
 LED_KINDS = ("level", "addressable")
 
@@ -133,6 +138,8 @@ class Device:
         # The offset of the register a per-peripheral partition gate assigns it by, or None.
         self.gate_register = None
         self.gate_register_node = None
+        # {class: {role: signal}} of the buses it can be, each role in its class's order.
+        self.bus_pins = {}
         # {channel or line: Named}
         self.channel_names = {}
         self.line_names = {}
@@ -227,6 +234,20 @@ class Bus:
         self.function_prefix = function_prefix
         self.pins = pins
         self.chip_selects = chip_selects
+        # The class whose roles its pins take, or None for a row of a class with none.
+        self.bus_class = None
+        # [selector] of each pin's role, beside `pins`, under such a class.
+        self.selectors = []
+
+
+class Pad:
+    def __init__(self):
+        self.mask = 0
+        self.select_shift = 0
+        self.function = 0
+        self.release = 0
+        # {class: bits}
+        self.bus_class = {}
 
 
 class Protection:
@@ -263,6 +284,8 @@ class Chip:
         self.pins = {}
         # {(pin, selector): (input_select, ref)} of each function stated as a mapping.
         self.pin_details = {}
+        # Pad, or None on a chip that states none.
+        self.pad = None
         self.manual = None
         self.arch = None
         # {cluster: arch} for a part whose clusters carry their own
@@ -388,6 +411,13 @@ def check_chip(path, text, report):
         chip.partition_gate = check_partition_gate(f, top["partition_gate"], chip, devices)
 
     check_memory(f, top, root, chip, translates, windows)
+    if "pad" in top:
+        chip.pad = check_pad(f, top["pad"])
+    for device in chip.devices.values():
+        if device.bus_pins and chip.pad is None:
+            f.refuse(device.node, "chip.pad-word",
+                     "device `%s` states `bus_pins`, and the chip states no `pad` to make its pins' words from"
+                     % device.name)
     if "pins" in top:
         check_chip_pins(f, top["pins"], chip, devices)
     check_overlaps(f, chip, windows)
@@ -1181,7 +1211,91 @@ def check_device(f, chip, key, value, windows):
     if "gate_register" in values:
         device.gate_register = f.integer(values["gate_register"], "%s gate_register" % what, 16)
         device.gate_register_node = values["gate_register"]
+    if "bus_pins" in values:
+        check_bus_roles(f, values["bus_pins"], device, what)
     return device
+
+
+def value_pairs(f, node, what):
+    pairs = f.mapping(node, what)
+    if pairs is None:
+        return ()
+    return pairs.items()
+
+
+def role_classes():
+    return [name for name, roles in BUS_CLASSES.items() if roles]
+
+
+def check_role_class(f, key, what):
+    bus_class = f.string(key, what)
+    if bus_class is not None and bus_class not in role_classes():
+        f.refuse(key, "form.enum", "%s `%s` is not one of %s" % (what, bus_class, ", ".join(role_classes())))
+        return None
+    return bus_class
+
+
+def check_bus_roles(f, node, device, what):
+    """`bus_pins` is, per class, a list of roles (each signal named as its role) or { role: signal }."""
+    for name, (key, value) in value_pairs(f, node, "%s bus_pins" % what):
+        bus_class = check_role_class(f, key, "%s bus_pins class" % what)
+        if bus_class is None:
+            continue
+        signals = {}
+        if isinstance(value, MappingNode):
+            for role, (rkey, rvalue) in value_pairs(f, value, "%s `%s` roles" % (what, bus_class)):
+                signals[role] = f.name(rvalue, "%s `%s` signal" % (what, role), IDENTIFIER)
+        else:
+            for item in f.sequence(value, "%s `%s` roles" % (what, bus_class)) or ():
+                role = f.name(item, "%s `%s` role" % (what, bus_class), IDENTIFIER)
+                if role is not None:
+                    signals[role] = role
+        if tuple(signals) != BUS_CLASSES[bus_class]:
+            f.refuse(value, "chip.bus-roles",
+                     "%s lists the `%s` roles %s, and the class reads %s in that order"
+                     % (what, bus_class, ", ".join("`%s`" % r for r in signals) or "of no pin",
+                        ", then ".join("`%s`" % r for r in BUS_CLASSES[bus_class])))
+        elif None not in signals.values():
+            device.bus_pins[bus_class] = signals
+
+
+def check_pad(f, node):
+    values = f.fields(node, "`pad`", PAD_FIELDS, ("mask", "release"))
+    if values is None or "mask" not in values or "release" not in values:
+        return None
+    pad = Pad()
+    words = []
+    for field in ("mask", "function", "release"):
+        if field in values:
+            word = f.integer(values[field], "`pad` %s" % field, 32)
+            if word is None:
+                return None
+            setattr(pad, field, word)
+            words.append((values[field], "`%s`" % field, word))
+    if "select_shift" in values:
+        pad.select_shift = f.integer(values["select_shift"], "`pad` select_shift", 5)
+        if pad.select_shift is None:
+            return None
+    classes = ()
+    if "class" in values:
+        classes = value_pairs(f, values["class"], "`pad` class")
+    for name, (key, value) in classes:
+        bus_class = check_role_class(f, key, "`pad` class")
+        word = f.integer(value, "`pad` class `%s`" % name, 32)
+        if bus_class is not None and word is not None:
+            pad.bus_class[bus_class] = word
+            words.append((value, "class `%s`" % bus_class, word))
+    check_ref(f, values)
+    for word_node, what, word in words:
+        check_pad_word(f, pad, word_node, "`pad` %s" % what, word)
+    return pad
+
+
+def check_pad_word(f, pad, node, what, word):
+    if word & ~pad.mask:
+        f.refuse(node, "chip.pad-word",
+                 "%s is 0x%X, which sets 0x%X outside the `mask` 0x%X of the word kos_pinmux_set takes"
+                 % (what, word, word & ~pad.mask, pad.mask))
 
 
 def check_blocks(f, node, device, what, shapes, spans):
@@ -1742,27 +1856,44 @@ def check_board(path, text, report, chips, boards):
         buses = f.mapping(top["buses"], "`buses`")
         if buses is not None:
             for bus_name, (key, value) in buses.items():
-                f.name(key, "bus", IDENTIFIER)
                 what = "bus `%s`" % bus_name
+                bus_class = None
+                if f.name(key, "bus", IDENTIFIER) is not None:
+                    bus_class = check_bus_name(f, key, bus_name, what)
                 values = f.fields(value, what, ("device", "pins", "chip_selects"), ("device",))
                 if values is None:
                     continue
                 device = None
                 if "device" in values:
                     device = resolve_device(f, chip, values["device"], "%s device" % what)
+                signals = None
+                if device is not None and bus_class is not None and BUS_CLASSES[bus_class]:
+                    signals = check_bus_class(f, chip, values["device"], what, device, bus_class)
                 first = len(used)
-                if "pins" in values:
+                selectors = []
+                if signals is not None and "pins" not in values:
+                    f.refuse(value, "form.missing",
+                             "%s needs `pins`: %s" % (what, ", then ".join("`%s`" % r for r in signals)))
+                elif signals is not None:
+                    selectors = check_bus_pins(f, chip, values["pins"], "%s pin" % what, device, signals, used)
+                elif "pins" in values:
                     check_pin_list(f, chip, values["pins"], "%s pin" % what, device, used)
                 pins = [pin for pin, node, pin_what in used[first:]]
                 first = len(used)
                 if "chip_selects" in values:
+                    if bus_class == "i2c":
+                        f.refuse(values["chip_selects"], "form.inapplicable",
+                                 "%s is of class `i2c`, which selects a device by address and has no chip select" % what)
                     items = f.sequence(values["chip_selects"], "%s chip selects" % what)
                     for item in items or ():
                         check_gpio_pin(f, chip, item, "%s chip select" % what, used)
                 chip_selects = [pin for pin, node, pin_what in used[first:]]
                 if device is not None:
-                    wired_buses.append(Bus(bus_name, f.path(values["device"], "%s device" % what), device,
-                                           pins, chip_selects))
+                    bus = Bus(bus_name, f.path(values["device"], "%s device" % what), device, pins, chip_selects)
+                    if signals is not None and None not in selectors and len(selectors) == len(signals):
+                        bus.bus_class = bus_class
+                        bus.selectors = selectors
+                    wired_buses.append(bus)
 
     reserved = None
     if "reserved_pins" in top:
@@ -2043,6 +2174,49 @@ def check_pin_list(f, chip, node, what, device, used):
         check_board_pin(f, chip, item, what, device, used)
 
 
+def check_bus_name(f, node, name, what):
+    match = BUS_NAME.fullmatch(name)
+    bus_class = None
+    if match is not None:
+        bus_class = match.group(1)
+    if bus_class not in BUS_CLASSES:
+        f.refuse(node, "board.bus-class",
+                 "%s is named for no class: a bus is named by its class, one of %s, then a number"
+                 % (what, ", ".join("`%s`" % c for c in BUS_CLASSES)))
+        return None
+    return bus_class
+
+
+def check_bus_class(f, chip, node, what, device, bus_class):
+    offered = chip.devices[device.split(".")[0]].bus_pins
+    if bus_class not in offered:
+        can = "which its chip lists as no bus"
+        if offered:
+            can = "which its chip lists as %s" % " or ".join("`%s`" % c for c in offered)
+        f.refuse(node, "board.bus-class",
+                 "%s is of class `%s` on `/dev/%s`, %s" % (what, bus_class, device.replace(".", "/"), can))
+        return None
+    if chip.pad is None:
+        return None
+    return offered[bus_class]
+
+
+def check_bus_pins(f, chip, node, what, device, signals, used):
+    """Each role's pin selector, in role order; None where refused."""
+    items = f.sequence(node, "%ss" % what) or ()
+    if len(items) != len(signals):
+        f.refuse(node, "board.pin-signal",
+                 "%ss list %d, and the class reads %d in this order: %s"
+                 % (what, len(items), len(signals), ", then ".join("`%s`" % r for r in signals)))
+    selectors = []
+    for index, item in enumerate(items):
+        signal = None
+        if len(items) == len(signals):
+            signal = list(signals.values())[index]
+        selectors.append(check_board_pin(f, chip, item, what, device, used, signal))
+    return selectors
+
+
 def chip_pin(f, chip, node, what, pin):
     """The pin's functions on its chip, or None when unknown or refused."""
     if chip is None or chip.pins is None:
@@ -2075,7 +2249,7 @@ def check_board_pin(f, chip, node, what, device, used, signal=None):
         if selector != "gpio" and function == "%s.%s" % (device, signal):
             return selector
     f.refuse(node, "board.pin-signal",
-             "%s `%s` carries %s, not `%s.%s`: a console pin's role names the signal it carries"
+             "%s `%s` carries %s, not `%s.%s`: its role names the signal it carries"
              % (what, pin, ", ".join("`%s`" % c for c in carried), device, signal))
     return None
 

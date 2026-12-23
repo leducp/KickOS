@@ -517,7 +517,7 @@ in M10.6.
 | the sim service list (formerly `kickos_services_sim`, with `simcon`) and its UART list (formerly `kickos_services_simuart`) | the compositions of `drvdeath`, `pubpanic`, `simconabi`, `faultsurvive_published`, the published selftest, and `uartloop` |
 
 The catalogue gains every driver a list carried that it lacks: `k64dspi`, `simcon`, `simuart`,
-`rpusb` and `rt1062usb`, each declared on `kickos_add_driver` with its roles, threads and `START`. The local SPI engines and `i2c_rxriic` stay libraries a task links.
+`rpusb` and `rt1062usb`, each declared on `kickos_add_driver` with its roles, threads and `START`. The local SPI engines and the I2C class backend stay libraries a task links.
 
 ### 4.6 Images under `tests/`
 

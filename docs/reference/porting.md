@@ -1031,7 +1031,7 @@ open, or over a bus master, is refused at admission.
 | `mk64f` | LPTMR0 `0x40040000` | `SIM_SCGC5` bit 0 | `AIPS0` slot 64, PACR `0x40000050` bit 30 |
 | `stm32f411` | SPI1 `0x40013000` | `RCC_APB2ENR` bit 12 | -- none exists for this bus |
 | `stm32f411` | USART1, USART2 and USART6, but the console | its `RCC_APB2ENR` or `RCC_APB1ENR` bit | -- none exists for this bus |
-| `rx72m` | RIIC0, RIIC1, RIIC2 | `MSTPCRB` bits 21 and 20, `MSTPCRC` bit 17, `-KOS_EIO` if it reads back set | -- none exists for this bus |
+| `rx72m` | RIIC0, RIIC1, RIIC2 | `MSTPCRB` bits 21 and 20, `MSTPCRC` bit 17, `-KOS_EIO` if it reads back set; `arch_periph_disable` sets the bit again, which stops the channel and its clock | none exists for this bus |
 | `rx72m` | each SCI channel but the console | its module-stop bit, `-KOS_EIO` if it reads back set | -- none exists for this bus |
 | `xmc4800` | each USIC channel but the console | its module's clock gate and reset, released | -- none exists for this bus |
 | `imxrt1062` | USB1 `0x402E0000` | already done by `usb_clock_init` | `AIPSTZ3` OPACR, the USB1 slot's SP bit |

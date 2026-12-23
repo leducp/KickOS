@@ -99,7 +99,27 @@ RV32_UNRESERVED = [("[0x02000000, 0x10000], owner: kernel, ", "[0x02000000, 0x10
                    ("apertures:\n",
                     "apertures:\n  - { window: [0x00100000, 0x1000] }\n  - { window: [0x02000000, 0x10000] }\n")]
 
+# The K64F's DSPI0 lent the roles of an I2C bus, and the pad word its pins' PCR would take.
+K64F_PAD = ("\npins:\n", "\npad: { mask: 0x7FF, select_shift: 8, class: { i2c: 0x20 }, release: 0x000 }\npins:\n")
+K64F_ROLES = "  dspi0: { bus_pins: { i2c: %s }, window: [0x4002C000, 0x40],"
+K64F_I2C = [K64F_PAD, ("  dspi0: { window: [0x4002C000, 0x40],", K64F_ROLES % "{ scl: sck, sda: sout }")]
+
 ARMS = [
+    (None, "mk64f/chip.yaml", K64F_I2C, False),
+    ("chip.pad-word", "mk64f/chip.yaml", K64F_I2C[1:], False),
+    ("form.enum", "mk64f/chip.yaml",
+     [K64F_PAD, ("  dspi0: { window: [0x4002C000, 0x40],", K64F_ROLES % "{ scl: sck, sda: sout }, can: [tx, rx]")], False),
+    ("form.enum", "mk64f/chip.yaml", [("\npins:\n", "\npad: { mask: 0x7FF, class: { can: 0x20 }, release: 0 }\npins:\n")],
+     False),
+    ("chip.bus-roles", "mk64f/chip.yaml",
+     [K64F_PAD, ("  dspi0: { window: [0x4002C000, 0x40],", K64F_ROLES % "{ sda: sout, scl: sck }")], False),
+    ("chip.bus-roles", "mk64f/chip.yaml", [K64F_PAD, ("  dspi0: { window: [0x4002C000, 0x40],", K64F_ROLES % "[scl]")], False),
+    ("chip.bus-roles", "mk64f/chip.yaml",
+     [K64F_PAD, ("  dspi0: { window: [0x4002C000, 0x40],", K64F_ROLES % "[scl, sda, alert]")], False),
+    ("chip.pad-word", "mk64f/chip.yaml",
+     [("\npins:\n", "\npad: { mask: 0x7FF, class: { i2c: 0x820 }, release: 0 }\npins:\n")], False),
+    ("chip.pad-word", "mk64f/chip.yaml", [("\npins:\n", "\npad: { mask: 0x7FF, release: 0x800 }\npins:\n")], False),
+    ("form.missing", "mk64f/chip.yaml", [("\npins:\n", "\npad: { mask: 0x7FF }\npins:\n")], False),
     ("chip.line-order", "xmc4800/chip.yaml", [("      sr1: 85\n      sr2: 86\n", "      sr2: 86\n      sr1: 85\n")], False),
     (None, "rx72m/chip.yaml", [("      rxi: { number: 86", "      rx0: { number: 86")], False),
     ("form.unknown-field", "stm32f411/chip.yaml", [("chip: stm32f411\n", "chip: stm32f411\nvendor: st\n")], False),
@@ -1612,6 +1632,21 @@ def without_gpio(chip, edits, board, prefix, pin=None):
     return scenario
 
 
+K64F_SPI_ROW = "    device: /dev/dspi0\n    pins: [PTD1, PTD2, PTD3]\n    chip_selects: [PTC4]\n"
+
+
+def bus_row(row, expect, chip_edits=K64F_I2C, name="i2c0"):
+    """`expect` lists each refusal as (line prefix, rule, text its message carries)."""
+    def scenario(root):
+        chip_path = os.path.join(root, "mk64f", "chip.yaml")
+        board_path = os.path.join(root, "mk64f", "frdmk64f.yaml")
+        write(chip_path, mutate(read(chip_path), chip_edits)[0])
+        write(board_path, mutate(read(board_path), [("  spi0:\n" + K64F_SPI_ROW, "  %s:\n%s" % (name, row))])[0])
+        expected = [(board_path, line_starting(board_path, prefix), rule, names) for prefix, rule, names in expect]
+        return run([chip_path, board_path]), expected
+    return scenario
+
+
 def systems_of(root):
     return os.path.join(os.path.dirname(root), "systems")
 
@@ -2292,7 +2327,30 @@ def three_nodes(written, manifest_path):
     return report.refusals
 
 
+I2C_ROW = "    device: /dev/dspi0\n    pins: [PTD1, PTD2]\n"
+
 SCENARIOS = [
+    (None, bus_row(I2C_ROW, [])),
+    (None, bus_row(K64F_SPI_ROW, [], name="spi0")),
+    ("board.bus-class", bus_row(I2C_ROW, [("  sensors:", "board.bus-class", "is named for no class")], name="sensors")),
+    ("board.bus-class", bus_row(I2C_ROW, [("  i2c:", "board.bus-class", "one of `i2c`, `spi`, then a number")],
+                                name="i2c")),
+    ("board.bus-class", bus_row(I2C_ROW, [("  can0:", "board.bus-class", "is named for no class")], name="can0")),
+    ("board.bus-class", bus_row(I2C_ROW, [("    device: ", "board.bus-class",
+                                           "is of class `i2c` on `/dev/dspi0`, which its chip lists as no bus")],
+                                chip_edits=[K64F_PAD])),
+    ("board.pin-signal", bus_row("    device: /dev/dspi0\n    pins: [PTD1]\n",
+                                 [("    pins: ", "board.pin-signal",
+                                   "list 1, and the class reads 2 in this order: `scl`, then `sda`")])),
+    ("board.pin-signal", bus_row("    device: /dev/dspi0\n    pins: [PTD2, PTD1]\n",
+                                 [("    pins: ", "board.pin-signal", "`PTD2` carries `dspi0.sout`, not `dspi0.sck`"),
+                                  ("    pins: ", "board.pin-signal", "`PTD1` carries `dspi0.sck`, not `dspi0.sout`")])),
+    ("form.missing", bus_row("    device: /dev/dspi0\n",
+                             [("    device: ", "form.missing", "needs `pins`: `scl`, then `sda`")])),
+    ("form.unknown-field", bus_row("    device: /dev/dspi0\n    protocol: i2c\n    pins: [PTD1, PTD2]\n",
+                                   [("    protocol: ", "form.unknown-field", "has no field `protocol`")])),
+    ("form.inapplicable", bus_row(I2C_ROW + "    chip_selects: [PTC4]\n",
+                                  [("    chip_selects: ", "form.inapplicable", "has no chip select")])),
     ("form.unreadable", unreadable_manifest),
     ("form.unknown-field", manifest_broken_board),
     ("manifest.description-unknown", manifest_missing_chip),

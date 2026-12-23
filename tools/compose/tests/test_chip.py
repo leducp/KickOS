@@ -655,9 +655,10 @@ class Generated(unittest.TestCase):
 
     def test_a_board_bus_names_its_pins_selectors_and_base(self):
         board = chip.generate(self.view(os.path.join(PLATFORM, "mk64f", "frdmk64f.yaml")))["board_buses.h"]
-        for line in ("{3u, 1u, 2u}, /* PTD1 alt2: dspi0.sck */", "{3u, 3u, 2u}, /* PTD3 alt2: dspi0.sin */",
+        for line in ("{3u, 1u, 2u, 0u, INPUT_SELECT_NONE}, /* PTD1 alt2: dspi0.sck */",
+                     "{3u, 3u, 2u, 0u, INPUT_SELECT_NONE}, /* PTD3 alt2: dspi0.sin */",
                      "spi0_chip_selects[] = {\n        {2u, 4u}, /* PTC4 */",
-                     '{"spi0", 0x4002C000u, spi0_pins, 3u, spi0_chip_selects, 1u},', "bus_count = 1u;",
+                     '{"spi0", "/dev/dspi0", 0x4002C000u, spi0_pins, 3u, spi0_chip_selects, 1u},', "bus_count = 1u;",
                      "namespace kickos::mk64f::board", "and platform/mk64f/frdmk64f.yaml"):
             with self.subTest(line=line):
                 self.assertIn(line, board)
@@ -668,8 +669,8 @@ class Generated(unittest.TestCase):
     def test_a_bus_over_a_channel_takes_the_channels_base(self):
         board = self.small_board("PA1: { alt2: usic.ch0.sclk, gpio: port.0.1 }")
         text = chip.generate(self.view(board))["board_buses.h"]
-        self.assertIn('{"spi0", 0x40020000u, spi0_pins, 1u, spi0_chip_selects, 1u},', text)
-        self.assertIn("{0u, 1u, 2u}, /* PA1 alt2: usic.ch0.sclk */", text)
+        self.assertIn('{"spi0", "/dev/usic/ch0", 0x40020000u, spi0_pins, 1u, spi0_chip_selects, 1u},', text)
+        self.assertIn("{0u, 1u, 2u, 0u, INPUT_SELECT_NONE}, /* PA1 alt2: usic.ch0.sclk */", text)
         self.assertIn("{0u, 2u}, /* PA2 */", text)
 
     def test_a_bus_pin_carrying_its_device_twice_is_refused(self):
@@ -693,6 +694,54 @@ class Generated(unittest.TestCase):
         board = self.small_board("PA1: { alt2: usic.ch0.sclk, gpio: uart.1 }", "PA2: { gpio: scu.2 }")
         with self.assertRaisesRegex(chip.Failure, "chip `small` numbers port devices `uart` and `scu` both 0"):
             chip.generate(self.view(board))
+
+    def test_the_rx72m_board_s_i2c_bus_carries_its_pfs_words(self):
+        text = chip.generate(self.view(os.path.join(PLATFORM, "rx72m", "rx72m.yaml"), "rxv3"))["board_buses.h"]
+        for line in ("{0u, 17u, 0x30Fu, 0x200u, INPUT_SELECT_NONE}, /* P21 psel15: riic1.scl */",
+                     "{0u, 16u, 0x30Fu, 0x200u, INPUT_SELECT_NONE}, /* P20 psel15: riic1.sda */",
+                     '{"i2c0", "/dev/riic1", 0x88320u, i2c0_pins, 2u, nullptr, 0u},', "bus_count = 1u;",
+                     "namespace kickos::rx::board"):
+            with self.subTest(line=line):
+                self.assertIn(line, text)
+
+    def i2c_board(self, pad="pad: { mask: 0x1F, function: 0x10, class: { i2c: 0x08 }, release: 0x00 }\n"):
+        self.write(self.path, SMALL.replace("usic: {", "usic: { bus_pins: { i2c: { scl: sclkout, sda: dout0 } },")
+                   + pad + "pins:\n  PA1: { alt2: usic.ch1.sclkout, gpio: port.0.1 }\n"
+                   "  PA2: { alt1: { function: usic.ch1.dout0, input_select: 3 }, gpio: port.0.2 }\n")
+        board = os.path.join(self.platform, "tiny.yaml")
+        self.write(board, "version: 1\nboard: tiny\nchip: small\nconsole: { device: /dev/uart }\nbuses:\n"
+                          "  i2c0: { device: /dev/usic/ch1, pins: [PA1, PA2] }\n")
+        return board
+
+    def test_a_bus_whose_class_states_roles_carries_each_pin_s_whole_word(self):
+        text = chip.generate(self.view(self.i2c_board()))["board_buses.h"]
+        for line in ("{0u, 1u, 0x1Au, 0x0u, INPUT_SELECT_NONE}, /* PA1 alt2: usic.ch1.sclkout */",
+                     "{0u, 2u, 0x19u, 0x0u, 3u}, /* PA2 alt1: usic.ch1.dout0 */",
+                     '{"i2c0", "/dev/usic/ch1", 0x40020200u, i2c0_pins, 2u, nullptr, 0u},',
+                     "constexpr bus const* bus_named(char const* path)"):
+            with self.subTest(line=line):
+                self.assertIn(line, text)
+
+    def test_a_selector_past_the_pad_mask_is_refused(self):
+        board = self.i2c_board(pad="pad: { mask: 0x11, function: 0x10, release: 0x00 }\n")
+        with self.assertRaisesRegex(chip.Failure, "bus `i2c0` pin `PA1` selector `alt2` is 0x2 at the chip's "
+                                                  "`pad` select_shift, outside its mask 0x11"):
+            chip.generate(self.view(board))
+
+    def test_the_emitted_bus_lookup_finds_a_bus_by_its_class_name(self):
+        text = chip.generate(self.view(self.i2c_board()))["board_buses.h"]
+        header = os.path.join(self.platform, "board_buses.h")
+        self.write(header, text)
+        source = os.path.join(self.platform, "lookup.cc")
+        self.write(source, '#include "board_buses.h"\nnamespace b = kickos::sm::board;\n'
+                           'static_assert(b::bus_named("/dev/i2c0") == &b::buses[0]);\n'
+                           'static_assert(b::bus_named("/dev/i2c0")->pins[1].input_select == 3u);\n'
+                           'static_assert(b::bus_named("/dev/i2c0")->pins[0].input_select == b::INPUT_SELECT_NONE);\n'
+                           'static_assert(b::bus_named("/dev/i2c") == nullptr);\n'
+                           'static_assert(b::bus_named("/dev/i2c00") == nullptr);\n'
+                           'static_assert(b::bus_named("i2c0") == nullptr);\n')
+        done = subprocess.run(COMPILER + ["-std=c++20", "-fsyntax-only", source], capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
 
     def small_board(self, pin, second="PA2: { gpio: port.0.2 }"):
         self.write(self.path, SMALL + "pins:\n  %s\n  %s\n" % (pin, second))

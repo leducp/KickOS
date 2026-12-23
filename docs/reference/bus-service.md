@@ -118,10 +118,10 @@ The canonical register access is a write-then-read: `nseg = 2`, segment 0
 `{ len = reg-addr bytes, flags = 0 }` (write), segment 1
 `{ len = n, flags = KOS_BUS_SEG_RD | KOS_BUS_SEG_STOP }` (read-then-STOP), with a repeated
 START between them (STOP absent on segment 0). A NACK aborts the transaction and surfaces
-as a negative `kos_bus_rsp.status` with `len` = bytes actually transferred before the NACK
-(partial). No CS concept exists on I2C. The one controller realised in tree is the RX72M's
-dedicated RIICa block (`system/driver/rx72m/i2c_riic.cc`), a local backend of the I2C class
-rather than a service. The many-modes blocks the SPI services use (XMC USIC IIC mode, RX SCI
+as a negative `kos_bus_rsp.status` with `len` = bytes actually transferred before the NACK,
+a lower bound that never over-counts. No CS concept exists on I2C. The one controller realised in tree is the RX72M's
+dedicated RIICa block (`system/driver/rx72m/i2c/riic.cc`), a local engine behind the I2C class
+front rather than a service. The many-modes blocks the SPI services use (XMC USIC IIC mode, RX SCI
 simple-I2C) can carry it too, and there mode-select resolves inside the class, not the wire.
 
 **An I2C service checks its client's rights as the contract below states** (*Device slots*):
@@ -142,7 +142,7 @@ costs the 4-byte reply header a second count it has no room for.
 
 **The count is PAYLOAD bytes.** A segment's address byte is not payload and is never
 included, and neither is the byte the NACK refused: the count is the position OF the NACK,
-so a NACK in the address phase is 0. A datasheet describing three acknowledged bytes before
+so a NACK in the address phase lands on a segment boundary. A datasheet describing three acknowledged bytes before
 the refusal (a device-select byte plus two address bytes) therefore corresponds to `len` = 2.
 The same count is what a local engine hands back through the `xferred` out-parameter of
 `kos_i2c_transfer`.
@@ -156,14 +156,11 @@ points the other way**, so this section is the authority for I2C: `kos_spi_seg_c
 a whole zero-length transfer (`len == 0`), and a service written from the SPI template will
 refuse the probe unless it reads this.
 
-> **A NACK is `-KOS_EIO`.** `system/include/kickos/sys/errno.h` defines `KOS_EIO` as the
-> device on the far side of a bus refusing or failing the transfer, which is exactly a NACK;
-> nothing about the request is malformed and no deadline passed, so neither `KOS_EINVAL` nor
-> `KOS_ETIMEDOUT` fits. The shipped RIICa engine already returns it on `ICSR2.NACKF`
-> (`system/driver/rx72m/i2c_riic.cc`), and a bus service serialising this contract puts the
-> same code in `kos_bus_rsp.status`.
+> **An address NACK is `-KOS_ENXIO` and a data NACK is `-KOS_EIO`.** `kos_i2c_transfer` in
+> `user/include/kickos/driver/i2c.h` lists every code. A bus service serialising this contract
+> puts the same code in `kos_bus_rsp.status`.
 >
-> **A controller that stops moving bytes is `-KOS_EIO` too**, for the same reason: the client
+> **An SPI controller that stops moving bytes is `-KOS_EIO`**: the client
 > named no deadline, so `KOS_ETIMEDOUT` would name one it never set. The K64F DSPI engine ends a
 > transfer once `KICKOS_POLL_SPIN_MAX` (1,000,000) polls plus one frame's bus clocks, its CTAR
 > delays included, have moved no byte, with the module halted, both FIFOs flushed and the chip
@@ -258,7 +255,7 @@ driver thread is UNPRIVILEGED:
   granted window once AIPS slot 44 is open, so all four are per-device. A device opened at
   `cfg.hz == 0` is refused `-KOS_EINVAL` before the clock is asked: `CTAR0` holds the last
   transferred slot's profile, so the live rate is another device's. The RX72M RIICa engine
-  refuses `cfg.hz == 0` the same way, for the same reason.
+  refuses `cfg.hz == 0` the same way, through `kos_i2c_device_cfg_check`.
 - **XMC4800 USIC0-CH1** -- word size, bit order and the CS framing are in `SCTR`/`PCR` and
   are per-device. Rate (`FDR`, `BRG`) and CPOL/CPHA (`BRG.SCLKCFG`) are NOT: those registers
   are write-privileged-only at the bus and an unprivileged store to them is silently
