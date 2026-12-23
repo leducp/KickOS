@@ -23,16 +23,6 @@
 namespace uart = kickos::uart;
 namespace mmap = kickos::xmc::mmap;
 
-namespace
-{
-    constexpr uart::UartParams k_uart = {
-        .announce = "[xmcuartirq] device up (IRQ TX)\n",
-        // EDGE and still primed: kos_uart_open_window has already set TBIEN, so the announce's
-        // polled writes raise transmit-buffer events that the first irq_wait discards.
-        .prime = true
-    };
-}
-
 // The baud 0 below keeps the divisor the kernel left, and the frame is what
 // kickos_xmc_usic_init programmed, so the backend has nothing to reprogram.
-KICKOS_UART_CONSOLE_SERVICE(xmcuartirq, k_uart, /*fallback_baud=*/0u);
+KICKOS_UART_CONSOLE_SERVICE(xmcuartirq, "[xmcuartirq] device up (IRQ TX)\n", /*fallback_baud=*/0u);

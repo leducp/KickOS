@@ -97,8 +97,9 @@ struct Ctx
 {
     struct Shared sh;
     struct kos_uart_config ucfg;
-    uint16_t window;    // the instance's register window: its place in the IRQ thread's spawn list
-    char const* device; // that window's /raw path, null for none
+    uint16_t window;      // the instance's register window, by place in the IRQ thread's list
+    char const* device;   // that window's /raw path, null for none
+    char const* announce; // the line the service thread writes first
 };
 
 static_assert(sizeof(Ctx) <= KOS_UART_BLOCK_SIZE,
@@ -112,7 +113,8 @@ constexpr uint16_t KOS_UART_READY_OFFSET =
 
 // Lay out the block and fill the class config from the instance at `fallback_baud`; 0 there
 // means "keep the divisor the boot console left", not "0 baud".
-int ctx_init(Ctx* ctx, struct kos_driver_instance const* in, uint32_t fallback_baud);
+int ctx_init(Ctx* ctx, struct kos_driver_instance const* in, uint32_t fallback_baud,
+             char const* announce);
 
 // ---------------------------------------------------------------------------------
 // Staging segment for one service pass, used first for RX and then for TX. Any size is
@@ -181,7 +183,8 @@ bool flush_answer(Uart& dev, Shared* sh)
 inline uint32_t rx_progress(struct kos_uart_stats const* st)
 {
     return kos_counter_load(&st->rx_bytes) + kos_counter_load(&st->rx_dropped)
-           + kos_counter_load(&st->rx_framing) + kos_counter_load(&st->rx_parity);
+           + kos_counter_load(&st->rx_framing) + kos_counter_load(&st->rx_parity)
+           + kos_counter_load(&st->rx_noise);
 }
 
 // ---------------------------------------------------------------------------------
@@ -191,6 +194,9 @@ void irq_loop(Uart& dev, Shared* sh)
 {
     // Bind before signaling readiness and waiting: a raise before the bind is LATCHED in the
     // object and delivered to whoever binds next, so nothing is lost either way.
+    // Counted by this thread: its wakes, and the bytes its pass finds no ring room for.
+    kos_uart_stats_measure(&sh->stats, KOS_UART_STAT_IRQ_WAKES | KOS_UART_STAT_IRQ_SPURIOUS
+                                           | KOS_UART_STAT_RX_DROPPED);
     int bound = kos_notify_bind(KOS_UART_CAP_NOTIFY);
     if (bound != 0)
     {
@@ -227,27 +233,10 @@ void irq_loop(Uart& dev, Shared* sh)
     driver::trap();
 }
 
-// Cap on the first-light poll of one byte: a channel that never reports room costs one such
-// delay, not the IRQ thread.
-constexpr uint32_t KOS_UART_TX_SPIN_MAX = 1000000u;
-
-// Direct-to-device diagnostic, not stdio and not the ring, and legal only before the
-// first wait on the line's notification. Ends at the first byte whose poll expires.
-void win_puts(struct kos_uart* dev, char const* s);
-
-// `prime` is NOT derivable from the trigger mode. Priming a source whose only raise is a
-// transfer taken with the source already armed waits on a transition that has already
-// happened; not priming a source that needs it loses the first wake.
-struct UartParams
-{
-    char const* announce;
-    bool prime;
-};
-
 // NEVER exits on an open failure: the service thread would stay the endpoint's receiver and
 // keep accepting stdout into a ring nothing drains. The trap ends the whole task.
 template <typename Uart>
-void irq_thread(Ctx* ctx, UartParams const& p)
+void irq_thread(Ctx* ctx)
 {
     Uart dev;
     int32_t const opened = kos_uart_open_window(&dev, ctx->window, ctx->device, &ctx->ucfg);
@@ -255,15 +244,13 @@ void irq_thread(Ctx* ctx, UartParams const& p)
     {
         driver::trap();
     }
-    // The marker must precede the first pass: only a pend latched before the FIRST wait on the
-    // line's notification is discarded.
-    win_puts(&dev, p.announce);
-    if (p.prime)
-    {
-        irq_pass(&dev, &ctx->sh);
-    }
     irq_loop(dev, &ctx->sh); // never returns
 }
+
+// The driver's first line, written by the service thread as a client's console write is: queued
+// in the TX ring, cut to its room, and the doorbell rung. That raise is what returns the IRQ
+// thread's first wait, so the line leaves at bring-up whatever raises the device's own line.
+void announce(Shared* sh, char const* s);
 
 // ---------------------------------------------------------------------------------
 // The service thread's flush: the ring, then the device's transmit path through the IRQ

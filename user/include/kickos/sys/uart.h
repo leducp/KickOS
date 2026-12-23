@@ -44,7 +44,9 @@ enum kos_uart_parity
 {
     KOS_UART_PARITY_NONE = 0,
     KOS_UART_PARITY_EVEN = 1,
-    KOS_UART_PARITY_ODD = 2
+    KOS_UART_PARITY_ODD = 2,
+    KOS_UART_PARITY_MARK = 3, // stick parity: the parity bit is always 1
+    KOS_UART_PARITY_SPACE = 4 // stick parity: the parity bit is always 0
 };
 
 enum kos_uart_flags
@@ -106,6 +108,20 @@ static inline __attribute__((always_inline)) uint32_t kos_counter_load(kos_count
     return __atomic_load_n(&c->v, __ATOMIC_RELAXED);
 }
 
+// One bit for each counter of kos_uart_stats, in the order of its fields.
+enum kos_uart_stat
+{
+    KOS_UART_STAT_TX_BYTES = 1 << 0,
+    KOS_UART_STAT_RX_BYTES = 1 << 1,
+    KOS_UART_STAT_TX_DROPPED = 1 << 2,
+    KOS_UART_STAT_RX_DROPPED = 1 << 3,
+    KOS_UART_STAT_RX_FRAMING = 1 << 4,
+    KOS_UART_STAT_RX_PARITY = 1 << 5,
+    KOS_UART_STAT_IRQ_WAKES = 1 << 6,
+    KOS_UART_STAT_IRQ_SPURIOUS = 1 << 7,
+    KOS_UART_STAT_RX_NOISE = 1 << 8
+};
+
 // Read by KOS_UART_STATS, and ALSO the driver's own live counters: they live in the shared
 // ring block, which is arena memory the bring-up allocated, so they OUTLIVE the driver
 // thread and a supervisor can read the final tally after a restart.
@@ -116,24 +132,38 @@ struct kos_uart_stats
     kos_counter_t tx_dropped;   // lost on driver death, or by a client that gave up retrying
     // Bytes lost on receive: those the RX ring had no room for, plus one for each hardware
     // overrun flag seen. A LOWER BOUND: the flag says one byte at least was lost, not how many,
-    // and a part with no such flag loses them uncounted.
+    // and a channel with no such flag counts its ring's refusals alone (a USB CDC console, whose
+    // bus holds the host back; the sim's).
     kos_counter_t rx_dropped;
     kos_counter_t rx_framing;   // framing errors seen (FER / FE / FRM_ERR)
     kos_counter_t rx_parity;    // parity errors seen (PER / PF / PARITY_ERR)
     kos_counter_t irq_wakes;    // irq_wait returns, hardware raises AND doorbell notifies
     kos_counter_t irq_spurious; // of those, the ones that found nothing asserted
+    kos_counter_t rx_noise;     // noise flags seen (NF); such a byte is delivered
+    // enum kos_uart_stat: the counters this channel can measure. A COUNTER WHOSE BIT IS CLEAR
+    // READS 0 AND SAYS NOTHING: its hardware has no such flag, or nothing here counts it.
+    kos_counter_t measured;
 };
+
+// Add `counters` (enum kos_uart_stat) to what a channel measures. Whoever counts states its own:
+// the engine at its open, a service where it counts. ONE WRITER AT A TIME, as for a counter.
+static inline __attribute__((always_inline)) void kos_uart_stats_measure(struct kos_uart_stats* st,
+                                                                         uint32_t counters)
+{
+    __atomic_store_n(&st->measured.v, __atomic_load_n(&st->measured.v, __ATOMIC_RELAXED) | counters,
+                     __ATOMIC_RELAXED);
+}
 
 // 12 B of request framing leaves 244 B of inline payload under KOS_EP_MSG_MAX (256).
 //
-// kos_counter_t is pinned to the word it wraps: eight of them ARE the 32-byte wire image, and
+// kos_counter_t is pinned to the word it wraps: ten of them ARE the 40-byte wire image, and
 // stats_pack / stats_unpack copy the struct whole.
 KOS_STATIC_ASSERT(sizeof(kos_counter_t) == 4, "kos_counter_t must stay one uint32_t wide");
 KOS_STATIC_ASSERT(KOS_ALIGNOF(kos_counter_t) == 4, "kos_counter_t must stay 4-aligned");
 KOS_STATIC_ASSERT(sizeof(struct kos_uart_req) == 12, "kos_uart_req must stay 12 bytes (wire ABI)");
 KOS_STATIC_ASSERT(sizeof(struct kos_uart_rsp) == 8, "kos_uart_rsp must stay 8 bytes (wire ABI)");
-KOS_STATIC_ASSERT(sizeof(struct kos_uart_stats) == 32,
-                  "kos_uart_stats must stay 32 bytes (wire ABI)");
+KOS_STATIC_ASSERT(sizeof(struct kos_uart_stats) == 40,
+                  "kos_uart_stats must stay 40 bytes (wire ABI)");
 
 // One request and its reply over a UART service endpoint. `buf` is the whole message,
 // KOS_EP_MSG_MAX bytes, request and reply alike: the caller seats `carried` payload bytes at

@@ -387,7 +387,7 @@ namespace
             // RM 42.5.6.1's recommended device set, minus SRI: a start-of-frame interrupt
             // would wake this thread every millisecond for nothing.
             r32(regs + reg::USBINTR) = reg::USBINTR_UE | reg::USBINTR_UEE | reg::USBINTR_PCE
-                                       | reg::USBINTR_URE | reg::USBINTR_SLE;
+                                       | reg::USBINTR_SEE | reg::USBINTR_URE | reg::USBINTR_SLE;
             // RS stays clear: RM 42.5.6.1 wants the endpoint-zero queue heads built before
             // the device attaches.
             set_stage(STAGE_ARMED);
@@ -453,6 +453,14 @@ namespace
                 // Clear exactly what was read: a source asserting in between must not be
                 // thrown away.
                 r32(regs + reg::USBSTS) = act;
+            }
+            if ((act & reg::USBSTS_SEI) != 0u)
+            {
+                // Unrecoverable: the manual asks for a reset of the core and a restart of the
+                // driver (IMXRT1060RM Rev. 3, 42.5.6.7.3, Table 42-77). Detached here, the
+                // controller masters no further read, and the reset is the next bring-up's.
+                cmd_clear(reg::USBCMD_RS);
+                return usb::KOS_USB_EV_FATAL;
             }
             if ((act & reg::USBSTS_UEI) != 0u)
             {

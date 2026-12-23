@@ -20,17 +20,9 @@
 namespace uart = kickos::uart;
 namespace mmap = kickos::esp32c6::mmap;
 
-namespace
-{
-    constexpr uart::UartParams k_uart = {
-        .announce = "[c6uart] device up (IRQ TX/RX)\n",
-        .prime = true
-    };
-}
-
 // No kos_periph_enable: the PMP grant carries the window, the console UART is the one the
 // kernel ran its boot log through, so its clock is on, and arch_init's HP_APM REE0 permit
 // already covers the block.
 //
 // The baud 0 below keeps the divisor the kernel left.
-KICKOS_UART_CONSOLE_SERVICE(c6uart, k_uart, /*fallback_baud=*/0u);
+KICKOS_UART_CONSOLE_SERVICE(c6uart, "[c6uart] device up (IRQ TX/RX)\n", /*fallback_baud=*/0u);

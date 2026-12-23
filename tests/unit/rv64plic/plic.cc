@@ -41,6 +41,9 @@ namespace
         bool waiting[SOURCES + 1u] = {};
         uint32_t writes = 0;
         uint32_t reads = 0;
+        // Sources claimed through each context, and completion writes each context received.
+        uint32_t claims[CONTEXTS] = {};
+        uint32_t completions[CONTEXTS] = {};
 
         // Claimed and not completed: the gateway forwards nothing.
         bool claimed(uint32_t source) const
@@ -104,6 +107,11 @@ namespace
             plic::init(BASE, CTX, LINES, SOURCES);
             g_plic.writes = 0;
             g_plic.reads = 0;
+            for (uint32_t context = 0; context < CONTEXTS; context++)
+            {
+                g_plic.claims[context] = 0;
+                g_plic.completions[context] = 0;
+            }
             g_owed = 0;
         }
     };
@@ -127,6 +135,10 @@ uint32_t mmio_read(uintptr_t addr, uint32_t width)
         // A claim is not held to the threshold (chapter 8).
         uint32_t const source = g_plic.best(context, 0u);
         g_plic.pending[source] = false;
+        if (source != 0u)
+        {
+            g_plic.claims[context]++;
+        }
         return source;
     }
     if (at >= plic::ENABLE)
@@ -158,6 +170,7 @@ void mmio_write(uintptr_t addr, uint32_t width, uint32_t value)
             return;
         }
         ASSERT_EQ(reg, plic::CLAIM);
+        g_plic.completions[context]++;
         if (value >= 1u and value <= SOURCES and g_plic.enabled(context, value))
         {
             g_plic.waiting[value] = false;
@@ -186,7 +199,7 @@ namespace
     // The interrupt as the kernel runs it: the take, then the generic ISR's mask.
     int interrupt()
     {
-        int const line = plic::line_take(BASE, CTX, LINES, &g_owed);
+        int const line = plic::line_take(BASE, CTX, &g_owed);
         if (line != 0)
         {
             plic::line_mask(BASE, CTX, LINES, line);
@@ -204,12 +217,138 @@ namespace
     constexpr int UART_LINE = static_cast<int>(UART);
     constexpr int OTHER_LINE = 3;
 
+    // Every context but `own` holds exactly what `before` held, and nothing was claimed or
+    // completed through it.
+    void expect_others_untouched(Model const& before, uint32_t own)
+    {
+        for (uint32_t context = 0; context < CONTEXTS; context++)
+        {
+            if (context == own)
+            {
+                continue;
+            }
+            for (uint32_t word = 0; word < WORDS; word++)
+            {
+                EXPECT_EQ(g_plic.enable[context][word], before.enable[context][word])
+                    << "context " << context << " word " << word;
+            }
+            EXPECT_EQ(g_plic.threshold[context], before.threshold[context])
+                << "context " << context;
+            EXPECT_EQ(g_plic.claims[context], before.claims[context]) << "context " << context;
+            EXPECT_EQ(g_plic.completions[context], before.completions[context])
+                << "context " << context;
+        }
+    }
+
+    // The other contexts enable every source but the line under test, at a threshold of their
+    // own.
+    void fill_others(uint32_t own, uint32_t line)
+    {
+        for (uint32_t context = 0; context < CONTEXTS; context++)
+        {
+            if (context == own)
+            {
+                continue;
+            }
+            for (uint32_t word = 0; word < WORDS; word++)
+            {
+                g_plic.enable[context][word] = 0xFFFFFFFFu;
+            }
+            g_plic.enable[context][line / 32u] &= ~(1u << (line % 32u));
+            g_plic.threshold[context] = 5u;
+        }
+    }
+
+    TEST_F(Plic, a_line_s_calls_reach_the_calling_hart_s_context_alone)
+    {
+        fill_others(CTX, UART);
+        Model const before = g_plic;
+
+        plic::line_unmask(BASE, CTX, LINES, &g_owed, UART_LINE);
+        expect_others_untouched(before, CTX);
+        g_plic.assert_line(UART, true);
+        ASSERT_EQ(plic::line_take(BASE, CTX, &g_owed), UART_LINE);
+        expect_others_untouched(before, CTX);
+        plic::line_mask(BASE, CTX, LINES, UART_LINE);
+        EXPECT_FALSE(g_plic.enabled(CTX, UART));
+        expect_others_untouched(before, CTX);
+        g_plic.assert_line(UART, false);
+        plic::line_clear_pending(BASE, CTX, LINES, &g_owed, UART_LINE);
+        expect_others_untouched(before, CTX);
+        plic::line_unmask(BASE, CTX, LINES, &g_owed, UART_LINE);
+        expect_others_untouched(before, CTX);
+
+        EXPECT_EQ(g_plic.claims[CTX], 1u);
+        EXPECT_EQ(g_plic.completions[CTX], 1u);
+        EXPECT_TRUE(g_plic.enabled(CTX, UART));
+        EXPECT_FALSE(g_plic.claimed(UART));
+    }
+
+    TEST_F(Plic, an_edge_rearm_completes_in_the_calling_hart_s_context_alone)
+    {
+        fill_others(CTX, UART);
+        plic::line_unmask(BASE, CTX, LINES, &g_owed, UART_LINE);
+        g_plic.assert_line(UART, true);
+        ASSERT_EQ(interrupt(), UART_LINE);
+        g_plic.assert_line(UART, false);
+        Model const before = g_plic;
+        plic::line_unmask(BASE, CTX, LINES, &g_owed, UART_LINE);
+        expect_others_untouched(before, CTX);
+        EXPECT_EQ(g_plic.completions[CTX], 1u);
+        EXPECT_FALSE(g_plic.claimed(UART));
+    }
+
+    TEST_F(Plic, a_line_enabled_in_one_context_interrupts_that_hart_alone)
+    {
+        plic::line_unmask(BASE, CTX, LINES, &g_owed, UART_LINE);
+        g_plic.assert_line(UART, true);
+        for (uint32_t context = 0; context < CONTEXTS; context++)
+        {
+            EXPECT_EQ(g_plic.eip(context), context == CTX) << "context " << context;
+        }
+        EXPECT_EQ(plic::line_take(BASE, PEER, &g_owed), 0) << "a peer has nothing to claim";
+        EXPECT_EQ(g_owed, 0u);
+        EXPECT_TRUE(g_plic.eip(CTX)) << "the request is still the routed hart's";
+        EXPECT_EQ(plic::line_take(BASE, CTX, &g_owed), UART_LINE);
+        EXPECT_EQ(g_plic.claims[CTX], 1u);
+    }
+
+    // `owed` is one word for every context: the hart that rearms a line pays the completion.
+    TEST_F(Plic, a_claim_rearmed_by_another_hart_completes_in_the_rearming_hart_s_context)
+    {
+        plic::line_unmask(BASE, CTX, LINES, &g_owed, UART_LINE);
+        g_plic.assert_line(UART, true);
+        ASSERT_EQ(interrupt(), UART_LINE);
+        g_plic.assert_line(UART, false);
+        ASSERT_TRUE(g_plic.claimed(UART));
+
+        plic::line_clear_pending(BASE, PEER, LINES, &g_owed, UART_LINE);
+        EXPECT_EQ(g_plic.completions[PEER], 1u);
+        EXPECT_FALSE(g_plic.claimed(UART)) << "the completion was ignored";
+        EXPECT_FALSE(g_plic.enabled(PEER, UART)) << "opened for the write alone";
+        EXPECT_EQ(g_owed, 0u);
+        plic::line_unmask(BASE, PEER, LINES, &g_owed, UART_LINE);
+        EXPECT_TRUE(g_plic.enabled(PEER, UART));
+        EXPECT_EQ(g_plic.completions[PEER], 1u);
+        for (uint32_t context = 0; context < CONTEXTS; context++)
+        {
+            if (context != PEER)
+            {
+                EXPECT_EQ(g_plic.completions[context], 0u) << "context " << context;
+                EXPECT_FALSE(g_plic.enabled(context, UART)) << "context " << context;
+            }
+        }
+        g_plic.assert_line(UART, true);
+        EXPECT_TRUE(g_plic.eip(PEER));
+        EXPECT_FALSE(g_plic.eip(CTX));
+    }
+
     TEST_F(Plic, a_take_completes_nothing)
     {
         plic::line_unmask(BASE, CTX, LINES, &g_owed, UART_LINE);
         g_plic.assert_line(UART, true);
         g_plic.writes = 0;
-        EXPECT_EQ(plic::line_take(BASE, CTX, LINES, &g_owed), UART_LINE);
+        EXPECT_EQ(plic::line_take(BASE, CTX, &g_owed), UART_LINE);
         EXPECT_EQ(g_plic.writes, 0u);
         EXPECT_TRUE(g_plic.claimed(UART));
         EXPECT_EQ(g_owed, 1u << UART);
@@ -254,7 +393,7 @@ namespace
     {
         plic::line_unmask(BASE, CTX, LINES, &g_owed, UART_LINE);
         g_plic.assert_line(UART, true);
-        ASSERT_EQ(plic::line_take(BASE, CTX, LINES, &g_owed), UART_LINE);
+        ASSERT_EQ(plic::line_take(BASE, CTX, &g_owed), UART_LINE);
         g_plic.assert_line(UART, false);
         rearm_level(UART_LINE);
         EXPECT_FALSE(g_plic.claimed(UART));
@@ -346,7 +485,7 @@ namespace
     {
         plic::gate(BASE, CTX, UART, true);
         g_plic.writes = 0;
-        EXPECT_EQ(plic::line_take(BASE, CTX, LINES, &g_owed), 0);
+        EXPECT_EQ(plic::line_take(BASE, CTX, &g_owed), 0);
         EXPECT_EQ(g_plic.writes, 0u);
         EXPECT_EQ(g_owed, 0u);
     }
@@ -375,7 +514,10 @@ namespace
         {
             g_plic.priority[s] = 7u;
         }
-        g_plic.threshold[CTX] = 7u;
+        for (uint32_t context = 0; context < CONTEXTS; context++)
+        {
+            g_plic.threshold[context] = 7u;
+        }
         g_plic.assert_line(STRAY, true);
         g_plic.assert_line(LINES, true);
         // A kernel line claimed and never completed.
@@ -385,14 +527,16 @@ namespace
         g_plic.assert_line(UART, false);
         ASSERT_TRUE(g_plic.claimed(UART));
 
+        Model const before = g_plic;
+
         plic::init(BASE, CTX, LINES, SOURCES);
 
         EXPECT_FALSE(g_plic.claimed(UART)) << "its gateway forwards nothing for good";
+        expect_others_untouched(before, CTX);
 
         for (uint32_t word = 0; word < WORDS; word++)
         {
             EXPECT_EQ(g_plic.enable[CTX][word], 0u) << "word " << word;
-            EXPECT_EQ(g_plic.enable[PEER][word], 0xFFFFFFFFu) << "a peer's context is its own";
         }
         for (uint32_t s = 1; s <= SOURCES; s++)
         {
@@ -405,22 +549,5 @@ namespace
         }
         EXPECT_EQ(g_plic.threshold[CTX], 0u);
         EXPECT_FALSE(g_plic.eip(CTX));
-    }
-
-    // A source no line carries, enabled behind the kernel's back.
-    TEST_F(Plic, a_stray_source_is_completed_and_then_gated_off)
-    {
-        for (uint32_t stray : {STRAY, LINES})
-        {
-            g_plic.priority[stray] = 1u;
-            plic::gate(BASE, CTX, stray, true);
-            g_plic.assert_line(stray, true);
-            ASSERT_TRUE(g_plic.eip(CTX));
-            EXPECT_EQ(plic::take(BASE, CTX, LINES), 0u);
-            EXPECT_FALSE(g_plic.enabled(CTX, stray));
-            EXPECT_FALSE(g_plic.eip(CTX)) << "left enabled, a level source re-enters for good";
-            g_plic.assert_line(stray, false);
-            EXPECT_FALSE(g_plic.claimed(stray)) << "gated before its completion";
-        }
     }
 }

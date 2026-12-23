@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Philippe Leduc
 //
 // K64F UART backend of <kickos/driver/uart.h>. Register facts: K64 Sub-Family Reference
-// Manual (K64P144M120SF5RM).
+// Manual (K64P144M120SF5RM, Rev. 5).
 //
 // BYTE-mapped: a 32-bit access at offset 4 spans S1/S2/C3/D and reading D pops the RX FIFO,
 // so every access here is an 8-bit load/store.
@@ -32,6 +32,9 @@
 namespace
 {
     namespace ru = kickos::mk64f::reg::uart;
+
+    constexpr uint64_t DIV32_MIN = 32u;
+    constexpr uint64_t DIV32_MAX = 8191u * 32u + 31u;
 
     bool tx_idle(uintptr_t regs)
     {
@@ -162,18 +165,15 @@ int32_t kos_uart_open_window(struct kos_uart* u, uint32_t window, char const*,
         {
             return -KOS_ENOTSUP;
         }
-        // Refused before the divide: 16 * baud wraps to 0 at every multiple of 2^28, and past
-        // clk / 16 SBR is 0, which disables the generator (RM 52.3.1).
-        if (cfg->baud > clk / 16u)
+        // The nearest divisor in 32nds, SBR * 32 + BRFA: SBR is 13 bits, and 0 disables the
+        // generator (RM 52.3.1).
+        uint64_t const div32 = (static_cast<uint64_t>(clk) * 2u + cfg->baud / 2u) / cfg->baud;
+        if (div32 < DIV32_MIN or div32 > DIV32_MAX)
         {
             return -KOS_ENOTSUP;
         }
-        sbr = clk / (16u * cfg->baud);
-        if (sbr > 8191u)
-        {
-            return -KOS_ENOTSUP; // 13 bits is the range
-        }
-        brfa = (clk * 2u) / cfg->baud - sbr * 32u;
+        sbr = static_cast<uint32_t>(div32 >> 5);
+        brfa = static_cast<uint32_t>(div32 & ru::C4_BRFA_MASK);
     }
 
     // Every register access below is supervisor-only and faults until this returns: the AIPS
@@ -185,16 +185,14 @@ int32_t kos_uart_open_window(struct kos_uart* u, uint32_t window, char const*,
         return enabled;
     }
 
-    u->regs = regs;
-    u->window = static_cast<uint16_t>(window);
-    u->stats = cfg->stats;
+    struct kos_uart found = {regs, static_cast<uint16_t>(window), cfg->stats};
 
     // PFIFO is writable only while TE and RE are clear (RM 52.3.16), and a byte still in the
     // shifter would be truncated on the wire.
     bool drained = false;
     for (uint32_t i = 0; i < KICKOS_POLL_SPIN_MAX; i++)
     {
-        if (tx_idle(u->regs))
+        if (tx_idle(regs))
         {
             drained = true;
             break;
@@ -204,54 +202,57 @@ int32_t kos_uart_open_window(struct kos_uart* u, uint32_t window, char const*,
     {
         // Nothing was written yet, so the channel is as found. The refusal stands whatever
         // the disable says.
-        (void)kos_periph_disable(u->window);
-        u->regs = 0u;
+        (void)kos_periph_disable(window);
         return -KOS_EBUSY;
     }
-    r8(u->regs + ru::C2_OFFSET) = 0u;
+    r8(regs + ru::C2_OFFSET) = 0u;
 
     // A restarted driver inherits what the previous instance left; each of these breaks the
     // wire silently rather than failing.
-    r8(u->regs + ru::PFIFO_OFFSET) = 0u; // FIFOs off, buffers depth 1 (RM 52.3.16)
+    r8(regs + ru::PFIFO_OFFSET) = 0u; // FIFOs off, buffers depth 1 (RM 52.3.16)
     // RM 52.3.16 requires a flush immediately after any PFIFO change; it also re-aligns a
     // receive buffer left misaligned by a previous instance (RM 52.3.5 note).
-    r8(u->regs + ru::CFIFO_OFFSET) =
+    r8(regs + ru::CFIFO_OFFSET) =
         static_cast<uint8_t>(ru::CFIFO_TXFLUSH | ru::CFIFO_RXFLUSH);
-    r8(u->regs + ru::MODEM_OFFSET) = 0u; // TXCTSE: an absent CTS stalls every byte
+    r8(regs + ru::MODEM_OFFSET) = 0u; // TXCTSE: an absent CTS stalls every byte
     // TXINV clear: an inverted TX corrupts every frame.
-    r8(u->regs + ru::C3_OFFSET) = ru::C3_ORIE;
-    r8(u->regs + ru::S2_OFFSET) = 0u;    // LBKDE: prevents RDRF from ever setting
-    r8(u->regs + ru::C5_OFFSET) = 0u;    // TDMAS/RDMAS: a DMA request in place of ours
-    r8(u->regs + ru::IR_OFFSET) = 0u;    // IREN: infrared modulation on the TX pin
-    r8(u->regs + ru::C7816_OFFSET) = 0u; // ISO-7816 framing
+    r8(regs + ru::C3_OFFSET) = ru::C3_ORIE;
+    r8(regs + ru::S2_OFFSET) = 0u;    // LBKDE: prevents RDRF from ever setting
+    r8(regs + ru::C5_OFFSET) = 0u;    // TDMAS/RDMAS: a DMA request in place of ours
+    r8(regs + ru::IR_OFFSET) = 0u;    // IREN: infrared modulation on the TX pin
+    r8(regs + ru::C7816_OFFSET) = 0u; // ISO-7816 framing
 
     if (cfg->baud == 0u)
     {
         // A BDH write is buffered and takes effect only when BDL is written (RM 52.3.1), so
         // the pair must be rewritten together even though only SBNS changes.
-        uint8_t const bdh = r8(u->regs + ru::BDH_OFFSET);
-        uint8_t const bdl = r8(u->regs + ru::BDL_OFFSET);
-        r8(u->regs + ru::BDH_OFFSET) = static_cast<uint8_t>((bdh & ru::BDH_SBR_MASK) | sbns);
-        r8(u->regs + ru::BDL_OFFSET) = bdl;
+        uint8_t const bdh = r8(regs + ru::BDH_OFFSET);
+        uint8_t const bdl = r8(regs + ru::BDL_OFFSET);
+        r8(regs + ru::BDH_OFFSET) = static_cast<uint8_t>((bdh & ru::BDH_SBR_MASK) | sbns);
+        r8(regs + ru::BDL_OFFSET) = bdl;
     }
     else
     {
-        r8(u->regs + ru::BDH_OFFSET) =
+        r8(regs + ru::BDH_OFFSET) =
             static_cast<uint8_t>(((sbr >> 8) & ru::BDH_SBR_MASK) | sbns);
-        r8(u->regs + ru::BDL_OFFSET) = static_cast<uint8_t>(sbr & 0xFFu);
-        r8(u->regs + ru::C4_OFFSET) = static_cast<uint8_t>(brfa & ru::C4_BRFA_MASK);
+        r8(regs + ru::BDL_OFFSET) = static_cast<uint8_t>(sbr & 0xFFu);
+        r8(regs + ru::C4_OFFSET) = static_cast<uint8_t>(brfa & ru::C4_BRFA_MASK);
     }
 
-    r8(u->regs + ru::C1_OFFSET) = c1;
-    r8(u->regs + ru::C2_OFFSET) = static_cast<uint8_t>(ru::C2_TE | ru::C2_RE | ru::C2_RIE);
+    r8(regs + ru::C1_OFFSET) = c1;
+    r8(regs + ru::C2_OFFSET) = static_cast<uint8_t>(ru::C2_TE | ru::C2_RE | ru::C2_RIE);
 
     // The divisor registers truncate, so the achieved rate is read back, not the request.
-    int32_t const rate = achieved_baud(u);
+    int32_t const rate = achieved_baud(&found);
     if (rate < 0)
     {
-        (void)kos_uart_close(u); // a refused open must not leave the channel enabled
-        u->regs = 0u;
+        (void)kos_uart_close(&found); // a refused open must not leave the channel enabled
+        return rate;
     }
+    *u = found;
+    kos_uart_stats_measure(u->stats, KOS_UART_STAT_RX_BYTES | KOS_UART_STAT_RX_DROPPED
+                                         | KOS_UART_STAT_RX_FRAMING | KOS_UART_STAT_RX_PARITY
+                                         | KOS_UART_STAT_RX_NOISE);
     return rate;
 }
 
@@ -279,8 +280,10 @@ uint32_t kos_uart_read(struct kos_uart* u, unsigned char* dst, uint32_t n)
         {
             kos_counter_increment(&u->stats->rx_parity, 1u);
         }
-        // NF is noise on a byte that framed correctly: counted nowhere, cleared with the rest.
-        //
+        if ((s1 & ru::S1_NF) != 0u)
+        {
+            kos_counter_increment(&u->stats->rx_noise, 1u);
+        }
         // Into a named copy even when the byte is dropped: discarding a volatile lvalue does
         // not perform the access, and the ACCESS is the second half of the clear sequence.
         unsigned char const b = r8(u->regs + ru::D_OFFSET);

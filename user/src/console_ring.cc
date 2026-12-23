@@ -52,15 +52,17 @@ int32_t mode_apply(Atomic<uint32_t, Order::RELAXED>* mode, uint32_t flags, uint3
 }
 
 // The struct IS the wire image: same order, same width, no padding, so unpack is one copy.
-constexpr uint32_t KOS_UART_STATS_WORDS = 8;
+constexpr uint32_t KOS_UART_STATS_WORDS = 10;
 static_assert(KOS_UART_STATS_WORDS * sizeof(uint32_t) == sizeof(struct kos_uart_stats),
               "kos_uart_stats gained or lost a field; pack and unpack must follow");
 
 void stats_pack(uint8_t* wire, struct kos_uart_stats const* live, uint32_t tx_lost, uint32_t badge)
 {
     uint32_t f[KOS_UART_STATS_WORDS] = {};
+    uint32_t const measured = kos_counter_load(&live->measured);
     f[0] = kos_counter_load(&live->tx_bytes);
     f[2] = kos_counter_load(&live->tx_dropped) + tx_lost;
+    f[9] = measured & (KOS_UART_STAT_TX_BYTES | KOS_UART_STAT_TX_DROPPED);
     if (kos_badge_grants(badge, KOS_RIGHT_READ))
     {
         f[1] = kos_counter_load(&live->rx_bytes);
@@ -69,6 +71,8 @@ void stats_pack(uint8_t* wire, struct kos_uart_stats const* live, uint32_t tx_lo
         f[5] = kos_counter_load(&live->rx_parity);
         f[6] = kos_counter_load(&live->irq_wakes);
         f[7] = kos_counter_load(&live->irq_spurious);
+        f[8] = kos_counter_load(&live->rx_noise);
+        f[9] = measured;
     }
     mem_copy(wire, f, sizeof(f));
 }

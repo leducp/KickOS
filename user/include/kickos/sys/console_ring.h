@@ -61,12 +61,13 @@ uint32_t op_right(uint8_t op);
 // cannot read back as accepted. Nothing is stored on any refusal.
 int32_t mode_apply(Atomic<uint32_t, Order::RELAXED>* mode, uint32_t flags, uint32_t required);
 
-// Build the 32-byte KOS_UART_STATS payload out of the LIVE counters, field by field: the
+// Build the KOS_UART_STATS payload out of the LIVE counters, field by field: the
 // other thread keeps writing them, so no two fields need belong to the same instant.
 //
 // `tx_lost` is added into tx_dropped, for a service that counts part of its TX loss in a
 // field of its own. A service that does not passes 0. Every receive and IRQ field reads 0 to a
-// caller whose `badge` lacks `read`: their timing is the console's input.
+// caller whose `badge` lacks `read`, and `measured` states none of them: their timing is the
+// console's input.
 void stats_pack(uint8_t* wire, struct kos_uart_stats const* live, uint32_t tx_lost, uint32_t badge);
 
 // The client side of the same reply.

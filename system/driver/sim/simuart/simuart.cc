@@ -124,12 +124,17 @@ namespace
         dev.sh = sh;
         (void)dev.configure(115200u, 8u, KOS_UART_PARITY_NONE, 1u);
         kos::print("[simuart] UART service up (loopback over fd 1, IRQ-paced by doorbell)\n");
+        kos_uart_stats_measure(&sh->stats, KOS_UART_STAT_RX_BYTES);
         uart::irq_loop(dev, sh); // parks in irq_wait; never returns
     }
 
     int block_init(void* blk, struct kos_driver_instance const*)
     {
-        uart::shared_init(&static_cast<uart::Ctx*>(blk)->sh);
+        uart::Ctx* const ctx = static_cast<uart::Ctx*>(blk);
+        uart::shared_init(&ctx->sh);
+        // Nothing, which rings no doorbell either: on a loopback line an up line would come back
+        // as a client's input.
+        ctx->announce = "";
         return 0;
     }
 

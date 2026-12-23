@@ -119,6 +119,9 @@ namespace
         struct kos_uart_stats s;
         kickos::console::stats_unpack(&s, buf + sizeof(struct kos_uart_rsp));
         TAP_CHECK(kos_counter_load(&s.tx_bytes) >= WIRE_LEN);
+        // The stdout seat holds `write` alone, and a writer is told of the transmit counters only.
+        TAP_CHECK(kos_counter_load(&s.measured)
+                  == (KOS_UART_STAT_TX_BYTES | KOS_UART_STAT_TX_DROPPED));
     }
 
     uint32_t tx_bytes()

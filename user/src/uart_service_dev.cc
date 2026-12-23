@@ -52,31 +52,4 @@ int32_t dev_drained(struct kos_uart* dev)
     return kos_uart_drained(dev);
 }
 
-namespace
-{
-    // False once the poll expired, the byte dropped.
-    bool put_polled(struct kos_uart* dev, uint8_t b)
-    {
-        for (uint32_t i = 0; i < KOS_UART_TX_SPIN_MAX; i++)
-        {
-            if (kos_uart_write(dev, &b, 1u) == 1u)
-            {
-                return true;
-            }
-        }
-        return false;
-    }
-}
-
-void win_puts(struct kos_uart* dev, char const* s)
-{
-    for (; *s != '\0'; s++)
-    {
-        if (not put_polled(dev, static_cast<uint8_t>(*s)))
-        {
-            return;
-        }
-    }
-}
-
 }

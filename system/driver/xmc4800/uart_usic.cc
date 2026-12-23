@@ -89,15 +89,6 @@ int32_t kos_uart_open_window(struct kos_uart* u, uint32_t window, char const*,
     {
         return -KOS_EBADF;
     }
-    // FDR and BRG are Write = PV (RM Table 18-20, p.18-155) and the seam's allowlist carries
-    // a CCR entry only for the console channel, so the kernel's divisor stands. -KOS_ENOTSUP and not the
-    // -KOS_EPERM the two CCR read-backs below use: no store is attempted here, so a consumer
-    // must not read this as a grant that could have been widened.
-    int32_t const fixed_rate = kos_uart_cfg_check_fixed_rate(cfg);
-    if (fixed_rate != 0)
-    {
-        return fixed_rate;
-    }
     if (cfg->data_bits != FRAME_DATA_BITS or cfg->parity != KOS_UART_PARITY_NONE or
         cfg->stop_bits != FRAME_STOP_BITS)
     {
@@ -109,35 +100,49 @@ int32_t kos_uart_open_window(struct kos_uart* u, uint32_t window, char const*,
         return -KOS_EINVAL;
     }
 
-    u->regs = regs;
-    u->window = static_cast<uint16_t>(window);
-    u->stats = cfg->stats;
+    struct kos_uart found = {regs, static_cast<uint16_t>(window), cfg->stats};
+
+    // FDR and BRG are Write = PV (RM Table 18-20, p.18-155) and the seam's allowlist carries a
+    // CCR entry only, so the kernel's setting is the one this channel has. A request rounds to
+    // it where it is nearer to its rate than to the rates one STEP of the fractional divider
+    // either side (RM eq.18.2), which are that rate x (STEP +- 1) / STEP.
+    int32_t const running = achieved_baud(&found);
+    if (running < 0)
+    {
+        return running;
+    }
+    if (cfg->baud != 0u)
+    {
+        uint64_t const step = r32(regs + ru::off::FDR) & ru::FDR_STEP_MASK;
+        uint64_t off = static_cast<uint64_t>(cfg->baud) - static_cast<uint32_t>(running);
+        if (cfg->baud < static_cast<uint32_t>(running))
+        {
+            off = static_cast<uint32_t>(running) - static_cast<uint64_t>(cfg->baud);
+        }
+        if (off * 2u * step > static_cast<uint32_t>(running))
+        {
+            return -KOS_ENOTSUP;
+        }
+    }
 
     // The transmit-buffer event to the service request the line index names.
-    uint32_t inpr = r32(u->regs + ru::off::INPR);
+    uint32_t inpr = r32(regs + ru::off::INPR);
     inpr &= ~ru::INPR_TBINP_MASK;
     inpr |= (static_cast<uint32_t>(cfg->line_index) << ru::INPR_TBINP_SHIFT) & ru::INPR_TBINP_MASK;
-    r32(u->regs + ru::off::INPR) = inpr;
+    r32(regs + ru::off::INPR) = inpr;
 
     // CCR is Write = PV: an unprivileged store is discarded by the bus with NO fault, so the
     // read-back is the only evidence either way.
-    if (kos_periph_reg_write(u->window, ru::off::CCR, CCR_WORD) != 0)
+    if (kos_periph_reg_write(window, ru::off::CCR, CCR_WORD) != 0)
     {
-        u->regs = 0u;
         return -KOS_EPERM;
     }
-    if (r32(u->regs + ru::off::CCR) != CCR_WORD)
+    if (r32(regs + ru::off::CCR) != CCR_WORD)
     {
-        u->regs = 0u;
         return -KOS_EPERM;
     }
-    int32_t const rate = achieved_baud(u);
-    if (rate < 0)
-    {
-        (void)kos_uart_close(u); // a refused open must not leave the channel enabled
-        u->regs = 0u;
-    }
-    return rate;
+    *u = found;
+    return running;
 }
 
 uint32_t kos_uart_read(struct kos_uart*, unsigned char*, uint32_t)

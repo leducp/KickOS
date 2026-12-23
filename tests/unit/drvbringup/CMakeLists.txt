@@ -56,13 +56,6 @@ kickos_add_unit_test(NAME drv_uart_flush
   INCLUDES "${PROJECT_SOURCE_DIR}/user/include" "${PROJECT_SOURCE_DIR}/system/include"
            "${PROJECT_BINARY_DIR}/generated/include")
 
-# The UART announce's polled write over a fake transmitter. HOST-ONLY: uart_announce.cc defines
-# public kos_* names.
-kickos_add_unit_test(NAME drv_uart_announce
-  SOURCES uart_announce.cc "${PROJECT_SOURCE_DIR}/user/src/uart_service_dev.cc"
-  INCLUDES "${PROJECT_SOURCE_DIR}/user/include" "${PROJECT_SOURCE_DIR}/system/include"
-           "${PROJECT_BINARY_DIR}/generated/include")
-
 # The USIC SSC engine's and UART backend's routing of their events onto their line's index, over
 # a host buffer for a window. usic/ holds the board_devices.h the SSC engine reads. HOST-ONLY:
 # usic_route.cc defines public kos_* names.
@@ -72,6 +65,7 @@ kickos_add_unit_test(NAME drv_usic_route
           "${PROJECT_SOURCE_DIR}/system/driver/front/spi_front.cc"
           "${PROJECT_SOURCE_DIR}/system/driver/xmc4800/uart_usic.cc"
   INCLUDES "${CMAKE_CURRENT_SOURCE_DIR}/usic" "${PROJECT_SOURCE_DIR}/arch/arm/chip/xmc4800" "${PROJECT_SOURCE_DIR}/arch/arm/chip/xmc4800/class"
+           "${PROJECT_SOURCE_DIR}/tests/unit/common"
            "${PROJECT_SOURCE_DIR}/user/include" "${PROJECT_SOURCE_DIR}/system/include"
            "${PROJECT_BINARY_DIR}/generated/include")
 target_compile_options(drv_usic_route PRIVATE -include "${CMAKE_CURRENT_SOURCE_DIR}/usic_mmap.h")
@@ -126,6 +120,7 @@ kickos_add_unit_test(NAME drv_uart_k64_close
           "${PROJECT_SOURCE_DIR}/arch/arm/chip/mk64f/class/uart_class.cc"
   INCLUDES "${PROJECT_SOURCE_DIR}/arch/arm/chip/mk64f"
            "${PROJECT_SOURCE_DIR}/arch/arm/chip/mk64f/class"
+           "${PROJECT_SOURCE_DIR}/tests/unit/common"
            "${PROJECT_SOURCE_DIR}/user/include" "${PROJECT_SOURCE_DIR}/system/include"
            "${PROJECT_BINARY_DIR}/generated/include")
 target_include_directories(drv_uart_k64_close BEFORE PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/k64mmio")
@@ -138,6 +133,7 @@ kickos_add_unit_test(NAME drv_uart_ns16550
   SOURCES uart_ns16550.cc
           "${PROJECT_SOURCE_DIR}/system/driver/ns16550/uart_ns16550.cc"
   INCLUDES "${PROJECT_SOURCE_DIR}/arch/riscv/chip/virt_rv64"
+           "${PROJECT_SOURCE_DIR}/tests/unit/common"
            "${PROJECT_SOURCE_DIR}/user/include" "${PROJECT_SOURCE_DIR}/system/include"
            "${PROJECT_BINARY_DIR}/generated/include")
 target_include_directories(drv_uart_ns16550 BEFORE PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/seam")
@@ -149,6 +145,7 @@ kickos_add_unit_test(NAME drv_uart_stm32f4
   SOURCES uart_stm32f4.cc
           "${PROJECT_SOURCE_DIR}/system/driver/stm32f411/uart_stm32f4.cc"
   INCLUDES "${PROJECT_SOURCE_DIR}/arch/arm/chip/stm32f411"
+           "${PROJECT_SOURCE_DIR}/tests/unit/common"
            "${PROJECT_SOURCE_DIR}/user/include" "${PROJECT_SOURCE_DIR}/system/include"
            "${PROJECT_BINARY_DIR}/generated/include")
 target_include_directories(drv_uart_stm32f4 BEFORE PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/seam")
@@ -160,6 +157,7 @@ kickos_add_unit_test(NAME drv_uart_sci
   SOURCES uart_sci.cc
           "${PROJECT_SOURCE_DIR}/system/driver/rx72m/uart_sci.cc"
   INCLUDES "${PROJECT_SOURCE_DIR}/arch/rx/chip/rx72m"
+           "${PROJECT_SOURCE_DIR}/tests/unit/common"
            "${PROJECT_SOURCE_DIR}/user/include" "${PROJECT_SOURCE_DIR}/system/include"
            "${PROJECT_BINARY_DIR}/generated/include")
 target_include_directories(drv_uart_sci BEFORE PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/seam")
@@ -170,6 +168,7 @@ kickos_add_unit_test(NAME drv_uart_pl011
   SOURCES uart_pl011.cc
           "${PROJECT_SOURCE_DIR}/system/driver/pl011uart/uart_pl011.cc"
   INCLUDES "${CMAKE_CURRENT_SOURCE_DIR}/pl011"
+           "${PROJECT_SOURCE_DIR}/tests/unit/common"
            "${PROJECT_SOURCE_DIR}/user/include" "${PROJECT_SOURCE_DIR}/system/include"
            "${PROJECT_BINARY_DIR}/generated/include")
 target_include_directories(drv_uart_pl011 BEFORE PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/seam")
@@ -224,6 +223,7 @@ foreach(_esp_chip "esp32c6;riscv;esp32c6/c6uart/uart_c6.cc;1"
     SOURCES esp_uart_open.cc "${PROJECT_SOURCE_DIR}/system/driver/espuart/uart_esp.cc"
             "${PROJECT_SOURCE_DIR}/system/driver/${_esp_open}"
     INCLUDES "${PROJECT_SOURCE_DIR}/arch/${_esp_arch}/chip/${_esp_name}"
+             "${PROJECT_SOURCE_DIR}/tests/unit/common"
              "${PROJECT_SOURCE_DIR}/user/include" "${PROJECT_SOURCE_DIR}/system/include")
   target_include_directories(drv_esp_uart_open_${_esp_name} BEFORE PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/seam")

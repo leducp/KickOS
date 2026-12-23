@@ -157,6 +157,8 @@ int32_t console_serve_loop(Shared* sh)
     // Send this reply when receiving the next request.
     kos_cap_t reply_cap = KOS_CAP_NONE;
     size_t reply_len = 0;
+    // Counted by this thread's writes.
+    kos_uart_stats_measure(&sh->stats, KOS_UART_STAT_TX_BYTES | KOS_UART_STAT_TX_DROPPED);
     (void)driver::service_publish(&sh->ready);
     while (true)
     {

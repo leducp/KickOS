@@ -11,6 +11,7 @@
 #include <kickos/sys/usb_cdc_service.h>
 
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include <string>
@@ -28,6 +29,12 @@ extern "C"
     void kos_sleep_for(kos_duration_t)
     {
     }
+}
+
+// A pass over a controller that cannot go on traps; no case here makes one.
+void kickos::driver::trap()
+{
+    abort();
 }
 
 namespace

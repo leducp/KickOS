@@ -488,11 +488,15 @@ cause is in its milestone's record: `git log -S'THE EXIT RECORD' -- TODO.md`.
         - (c) disabling it brings the fault back;
         - (d) the same for slots 5 to 8 (LPUART5 to LPUART8), across the OPACR0/OPACR1 boundary.
 - [ ] **ESP32 (esp32-wroom, esp32-wroom-smp):**
+      - on a scope: an 8N2 frame out of the UART engine, CONF0.STOP_BIT_NUM = 3 as the TRM v5.8
+        gives it (Register 19.9), and the engine's top rate, the manual stating none;
       - the esp32-wroom-smp doorbell check from a `KICKOS_WITNESS_DOORBELL` tree (M10.6.12 FIRST);
       - UART2 echoing on its own line through a loopback wire;
       - by eye (M10.8.10): the terminal panic's blink, and on esp32-wroom-smp a panic with a task on
         the other core driving the LED pin.
 - [ ] **ESP32-C6 (esp32c6-wroom):**
+      - the UART's rates under its 12-bit divisor (9600 at 80 MHz), which need PCR's own divider:
+        it goes with the clock service;
       - a `c6txidle` capture from a `KICKOS_WITNESS_TXIDLE` flat tree (M10.6.12 FIRST);
       - UART1 echoing on its own line through a loopback wire;
       - `userbench` on `base` with sixteen aliases, its miss at least four times its hit (M10.8.5);
@@ -510,6 +514,8 @@ cause is in its milestone's record: `git log -S'THE EXIT RECORD' -- TODO.md`.
         left it transmitting; and a task granted the RMT enabling it with `kos_periph_enable` and
         driving the WS2812 through it.
 - [ ] **XMC4800 (xmc4800-relax):**
+      - the USIC UART engine programming a rate and a frame and receiving: it runs the kernel's
+        divisor at 8N1, transmit only, and serves a request that rate meets;
       - a driver granted U1C0 setting its FDR, BRG and CCR through `kos_periph_reg_write` and
         echoing at its own baud through a loopback wire;
       - the terminal panic's LED blink by eye (M10.8.10).
@@ -535,6 +541,8 @@ cause is in its milestone's record: `git log -S'THE EXIT RECORD' -- TODO.md`.
 - [ ] **SAM3X (due, parked):** a panic with the LED pin left multi-driven by a task, by eye
       (M10.8.10).
 - [ ] **RX72M (rx72m):**
+      - the SCI engine's modulated divisor (SEMR.BRME and MDDR), which its 16-byte window does not
+        reach;
       - `i2cscan` (M11.4), the RIICa engine's first run since it became interrupt-paced, on RIIC1
         over RXI1, TXI1, TEI1 and EEI1: the scan of an empty bus, then of a device wired to CN1
         pin 10 (SCL1) and CN4 pin 5 (SDA1) with pull-ups;
@@ -983,6 +991,25 @@ Deliberately left for its own milestone.
       S-mode design takes it, as a hart to S-context table in the chip file; the PLIC's source
       count, a constant beside that function today, joins it there.
 
+## The UART class rules of M11
+
+- [ ] **OWED, SILICON: WHAT NO EMULATOR AND NO HOST MODEL RUNS OF THEM.**
+      - A byte flagged as noisy delivered and counted in `rx_noise` on f411disco, blackpill and
+        frdmk64f: it needs a line that is noisy and still frames.
+      - Stick parity on the PL011 of picopi and pizero2350 and a rate at an end of a divisor's
+        range on every engine that programs one: QEMU's PL011 and 16550 ignore both.
+      - The up line of each console driver at its bring-up with no client writing, on every
+        board: the host suite runs it over a fake transmitter, and every image here writes.
+      - `rt1062usb` on teensy41 trapping on USBSTS.SEI and coming back through its supervisor: the
+        host suite runs the class layer's trap alone, and nothing here makes the controller's
+        bus-master read fail.
+      - The rates each part gained: any rate and frame on esp32-wroom, a rate above pclk/16
+        (OVER8) on f411disco and blackpill, a six-clock bit (ABCSE) on rx72m, and the RX72M
+        kernel console on its HOCO fallback, which takes that bit too.
+- [ ] **THE PL011 DRIVER TAKES ITS BLOCK'S GATE AND NEVER GIVES IT BACK**, on a refused open and on
+      a close alike. It goes with the clock service, which takes the gates over: a console's block
+      must stay up for the kernel's reclaim, so the close cannot simply drop it.
+
 ## The PL011 console driver
 
 - [ ] **OWED, SILICON: THE SELFTEST UNDER `pl011uart` ON picopi AND ON pizero2350, AND A picopi
@@ -1007,15 +1034,11 @@ Deliberately left for its own milestone.
       - A character tagged FE, PE or BE dropped and counted, and an overrun counted in
         `rx_dropped` at its latch (RIS.OE), which stays armed so that an overrun no character
         follows still wakes the driver.
-      - A reopen over a stale receive FIFO, and a transmitter found unable to empty its FIFO
-        (stopped over queued bytes, CTSEN with CTS high, BRK, no divisor) restarted alone and
-        waited out. WHAT AN LCR_H WRITE WITH FEN CLEAR DOES TO A QUEUED BYTE IS NOT SETTLED BY
-        THE MANUALS: DDI 0183G 3.3.8 calls it a flush, its 2.4.3 and the RP2040 datasheet's
-        4.2.3.2.5 keep the FIFOs in place behind 1-byte flags. The engine counts on neither;
-        the kernel's `arch_console_reclaim` on the RP parts states both. One capture of a byte
-        queued under a stopped transmitter and then that write settles it.
-      - Whether a break stops the transmit FIFO from emptying (3.3.7 guarantees nothing of the
-        FIFO after BRK): the engine clears BRK before it waits.
+      - A reopen over a stale receive FIFO. WHAT AN LCR_H WRITE WITH FEN CLEAR DOES TO A QUEUED
+        BYTE IS NOT SETTLED BY THE MANUALS: DDI 0183G 3.3.8 calls it a flush, its 2.4.3 and the
+        RP2040 datasheet's 4.2.3.2.5 keep the FIFOs in place behind 1-byte flags. The engine
+        counts on neither; the kernel's `arch_console_reclaim` on the RP parts states both. One
+        capture of a byte queued under a stopped transmitter and then that write settles it.
       - The RP's UART that is not the console: its reset released through `kos_periph_enable`
         by the open, and `kos_periph_clock_hz` answering clk_peri for it. No composition of the
         tree opens it.
@@ -1027,9 +1050,17 @@ Deliberately left for its own milestone.
       clk_peri then runs off the ring oscillator, `uart_frame_set` still programs the crystal's
       divisors, and `kos_periph_clock_hz` answers 0 for both UARTs, so `pl011uart` refuses its
       open (`-KOS_ENOSYS`) and the image keeps a kernel console that is garbled.
-- [ ] **THE UART CLASS NAMES NO STICK PARITY.** The PL011 frames a parity bit held at 1 or at 0
-      (LCR_H.SPS, DDI 0183G Table 3-11) and `enum kos_uart_parity` has even, odd and none, so no
-      open can ask the engine for it.
+- [ ] **THE GIC ROUTING WRITE HAS NO HOST TEST.** `arch_irq_route` writes a shared line's
+      GICD_ITARGETSR byte (`arch_arm64_gicv2.cc`) or its GICD_IROUTER word
+      (`arch_arm64_gicv3.cc`), and `arch_irq_unmask` the same registers for a line no claim
+      routed. Both files reach the distributor through pointers of their own at the kernel's
+      device mapping, beside `dsb` and system-register code, so no host build takes them: a
+      test like `tests/unit/rv64plic` needs the register writes moved to a header over the
+      MMIO seam first. No test goes red on a routing value that names another core.
+- [ ] **THAT THE RV64 KERNEL NAMES THE RUNNING HART'S PLIC CONTEXT HAS NO HOST TEST.**
+      `tests/unit/rv64plic` holds `plic.h` to the context it is handed. The choice of that
+      context is `plic_context` in `chip_virt_rv64.cc`, 2N + 1 off `arch_cpu_id`, in a file no
+      host build takes: a mask or unmask made from another core than the line's is unseen.
 - [ ] **OWED, SILICON: pizero2350 AS NODE 0 OF THE TWO-NODE PARTITION.** The ACCESSCTRL row that
       gives UART1 to the node whose kernel drives it as its console has no run: node 0 booting
       with that row and printing through the UART, and node 1 faulting on it. No composition of

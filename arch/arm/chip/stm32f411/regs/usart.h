@@ -59,7 +59,7 @@ namespace kickos::stm32f411::reg::usart
     // (RM0383 sec.19.3.7 Table 85). 8 data bits plus parity is M = 1.
     constexpr uint32_t CR1_M = 1u << 12;
     constexpr uint32_t CR1_UE = 1u << 13;
-    constexpr uint32_t CR1_OVER8 = 1u << 15; // 0 = 16x oversampling, which BRR below assumes
+    constexpr uint32_t CR1_OVER8 = 1u << 15; // 0 = 16 samples per bit, 1 = 8
 
     // CR2 (RM0383 sec.19.6.5). STOP is bits 13:12 and 2 stop bits is 0b10, NOT 0b01: 01 is
     // the half stop bit of Smartcard mode, which frames every byte wrong at the right baud.
@@ -87,11 +87,28 @@ namespace kickos::stm32f411::reg::usart
     constexpr uint32_t CR3_CTSIE = 1u << 10;
     constexpr uint32_t CR3_ONEBIT = 1u << 11;
 
-    // OVER8=0: BRR = fPCLK1 / baud, with BRR[15:4]=mantissa, BRR[3:0]=fraction/16
-    // (RM0383 sec.19.3.4 and sec.19.6.3). Rounded to nearest at compute time.
+    // baud = fCK / (8 x (2 - OVER8) x USARTDIV) (RM0383 Rev 4 sec.19.3.4 Equation 1), with
+    // BRR[15:4] the mantissa of USARTDIV and BRR[3:0] its fraction (sec.19.6.3).
+    //
+    // OVER8=0: the fraction is 4 bits, so BRR as a whole is the clocks per bit.
     constexpr uint32_t BRR_MASK = 0xFFFFu;
     // USARTDIV below 1 turns the generator off, so BRR under 16 is not a rate.
     constexpr uint32_t BRR_MIN = 16u;
+
+    // OVER8=1: the fraction is 3 bits and BRR[3] is not considered and must be kept clear, so the
+    // clocks per bit are the mantissa and BRR[2:0]. USARTDIV 1 is 8 of them, fPCLK / 8.
+    constexpr uint32_t OVER8_CLOCKS_MIN = 8u;
+
+    constexpr uint32_t brr_over8(uint32_t clocks)
+    {
+        return ((clocks >> 3) << 4) | (clocks & 0x7u);
+    }
+
+    constexpr uint32_t over8_clocks(uint32_t brr)
+    {
+        return (((brr & BRR_MASK) >> 4) << 3) | (brr & 0x7u);
+    }
+
     constexpr uint32_t BAUD_115200 = 115200u;
 }
 

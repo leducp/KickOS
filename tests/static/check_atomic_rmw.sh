@@ -16,9 +16,9 @@
 #   tests/static/check_atomic_rmw.sh
 #
 #   corpus     tracked *.c, *.cc, *.cpp, *.h, *.hh, *.hpp, *.inc, *.h.in and *.S, except
-#              x86-only arch code and the host-only m941 lock probe, whose hardware atomics
-#              do not link into armv6m or rxv3, and the uatomic app, whose RMWs are the user
-#              atomics it witnesses. Source
+#              x86-only arch code, the RV64 virt chip's plic.h and the host-only m941 lock
+#              probe, whose hardware atomics do not link into armv6m or rxv3, and the uatomic
+#              app, whose RMWs are the user atomics it witnesses. Source
 #              only: a scan of the markdown tree would report the prose stating the rule.
 #
 #   comments   tests/lib/strip_comments.awk blanks `//`, `/* */` and every literal BEFORE
@@ -316,10 +316,10 @@ NEGK="$(awk '{ s += $1 } END { print s + 0 }' "$TMP/st/nw/kept")"
 
 # --- the corpus ---------------------------------------------------------------------------
 corpus_sources "$TMP/all"
-# x86-only lock and interrupt state require hardware RMWs and cannot reach the small MCUs
-# whose libatomic absence this gate enforces. uatomic is user code racing the RMWs the user
-# library provides.
-grep -vE '^(arch/x86/|user/apps/common/uatomic/main[.]cc$)' \
+# x86-only lock and interrupt state, and the claimed lines of the RV64 virt chip's plic.h, require
+# hardware RMWs and cannot reach the small MCUs whose libatomic absence this gate enforces. uatomic
+# is user code racing the RMWs the user library provides.
+grep -vE '^(arch/x86/|arch/riscv/chip/virt_rv64/plic[.]h$|user/apps/common/uatomic/main[.]cc$)' \
     "$TMP/all" > "$TMP/portable"
 N="$(wc -l < "$TMP/portable" | tr -d ' ')"
 

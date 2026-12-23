@@ -24,11 +24,6 @@ namespace
     constexpr uint32_t DIVISOR_MIN = 2u;
     constexpr uint32_t DIVISOR_MAX = 0xFFFFu;
 
-    // Start, 8 data, parity and 2 stop bits: the longest character the part frames.
-    constexpr uint64_t CHAR_BITS_MAX = 12u;
-
-    constexpr uint64_t NS_PER_SEC = 1000000000ull;
-
     constexpr uint32_t LSR_TAGS = ns::LSR_PE | ns::LSR_FE | ns::LSR_BI;
 
     bool encode_frame(struct kos_uart_config const* cfg, uint32_t* out_lcr)
@@ -57,6 +52,14 @@ namespace
         else if (cfg->parity == KOS_UART_PARITY_ODD)
         {
             lcr |= ns::LCR_PEN;
+        }
+        else if (cfg->parity == KOS_UART_PARITY_MARK)
+        {
+            lcr |= ns::LCR_PEN | ns::LCR_STICK;
+        }
+        else if (cfg->parity == KOS_UART_PARITY_SPACE)
+        {
+            lcr |= ns::LCR_PEN | ns::LCR_EPS | ns::LCR_STICK;
         }
         else if (cfg->parity != KOS_UART_PARITY_NONE)
         {
@@ -130,13 +133,11 @@ namespace
         return lsr;
     }
 
-    // One character at the divisor in place, rounded up. Reads it through DLAB, which only
-    // moves the address decode (8.6.2): the transmitter shifts on.
+    // One character at the divisor in place. Reads it through DLAB, which only moves the address
+    // decode (8.6.2): the transmitter shifts on.
     kos_duration_t char_time(uintptr_t regs)
     {
-        uint64_t const clocks = CHAR_BITS_MAX * 16u * read_divisor(regs);
-        uint64_t const nanoseconds = (clocks * NS_PER_SEC + ns::CLOCK_HZ - 1u) / ns::CLOCK_HZ;
-        return kos_ns(static_cast<int64_t>(nanoseconds));
+        return kos_uart_char_time(16ull * read_divisor(regs), ns::CLOCK_HZ);
     }
 
     void tx_int_set(uintptr_t regs, bool on)
@@ -180,7 +181,7 @@ int32_t kos_uart_open_window(struct kos_uart* u, uint32_t window, char const*,
     {
         uint64_t const per_bit = 16ull * cfg->baud;
         uint64_t const nearest = (clk + per_bit / 2u) / per_bit;
-        if (nearest > DIVISOR_MAX)
+        if (nearest < DIVISOR_MIN or nearest > DIVISOR_MAX)
         {
             return -KOS_ENOTSUP;
         }
@@ -218,6 +219,8 @@ int32_t kos_uart_open_window(struct kos_uart* u, uint32_t window, char const*,
     u->regs = regs;
     u->window = static_cast<uint16_t>(window);
     u->stats = cfg->stats;
+    kos_uart_stats_measure(u->stats, KOS_UART_STAT_RX_BYTES | KOS_UART_STAT_RX_DROPPED
+                                         | KOS_UART_STAT_RX_FRAMING | KOS_UART_STAT_RX_PARITY);
     ns::wr(u->regs, ns::REG_IER, ns::IER_ERBFI | ns::IER_ELSI);
     return rate;
 }
@@ -274,24 +277,11 @@ int32_t kos_uart_drained(struct kos_uart* u)
     return -KOS_EBUSY;
 }
 
+// Each sleep lasts a character at least, so the FIFO and the shifter have emptied by the last one
+// unless the baud generator is stopped.
 int32_t kos_uart_flush(struct kos_uart* u)
 {
-    if (kos_uart_drained(u) == 0)
-    {
-        return 0;
-    }
-    kos_duration_t const step = char_time(u->regs);
-    // Each sleep lasts a character at least, so the FIFO and the shifter have emptied by the
-    // last one unless the baud generator is stopped.
-    for (uint32_t i = 0; i <= ns::TX_FIFO_DEPTH; i++)
-    {
-        kos_sleep_for(step);
-        if (kos_uart_drained(u) == 0)
-        {
-            return 0;
-        }
-    }
-    return -KOS_EBUSY;
+    return kos_uart_flush_timed(u, char_time(u->regs), ns::TX_FIFO_DEPTH + 1u);
 }
 
 // A 16550 has no transmit or receive enable: this only silences its interrupts.

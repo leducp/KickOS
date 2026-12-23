@@ -12,7 +12,11 @@
 #include <kickos/sys.h>
 #include <kickos/sys/errno.h>
 
+#include <regs/ns16550.h>
+
 #include "window_fake.h"
+
+#include <uart_contract.h>
 
 #include <gtest/gtest.h>
 
@@ -26,30 +30,7 @@ namespace
     constexpr uintptr_t BASE = 0x10000000u;
     // The place of the spawn list that holds the window.
     constexpr uint32_t PLACE = 2u;
-    constexpr uintptr_t THR = 0;
-    constexpr uintptr_t IER = 1;
-    constexpr uintptr_t FCR = 2;
-    constexpr uintptr_t LCR = 3;
-    constexpr uintptr_t MCR = 4;
-    constexpr uintptr_t LSR = 5;
-
-    constexpr uint8_t IER_ERBFI = 0x01u;
-    constexpr uint8_t IER_ETBEI = 0x02u;
-    constexpr uint8_t IER_ELSI = 0x04u;
-    constexpr uint8_t FCR_ENABLE_AND_RESETS = 0x07u;
-    constexpr uint8_t LCR_8N1 = 0x03u;
-    constexpr uint8_t LCR_DLAB = 0x80u;
-    constexpr uint8_t MCR_DTR_RTS = 0x03u;
-    constexpr uint8_t LSR_DR = 0x01u;
-    constexpr uint8_t LSR_OE = 0x02u;
-    constexpr uint8_t LSR_PE = 0x04u;
-    constexpr uint8_t LSR_FE = 0x08u;
-    constexpr uint8_t LSR_BI = 0x10u;
-    constexpr uint8_t LSR_THRE = 0x20u;
-    constexpr uint8_t LSR_TEMT = 0x40u;
-
-    constexpr uint32_t FIFO = 16u;
-    constexpr uint64_t CLOCK_HZ = 3686400u;
+    using namespace kickos::ns16550;
 
     struct Rx
     {
@@ -118,11 +99,11 @@ uint32_t mmio_read(uintptr_t addr, uint32_t width)
     EXPECT_EQ(width, 1u) << "the chip states byte accesses";
     uintptr_t const reg = addr - BASE;
     bool const dlab = (g_part.lcr & LCR_DLAB) != 0u;
-    if (reg == THR and dlab)
+    if (reg == REG_THR and dlab)
     {
         return g_part.dll;
     }
-    if (reg == THR)
+    if (reg == REG_THR)
     {
         if (g_part.rx.empty())
         {
@@ -132,23 +113,23 @@ uint32_t mmio_read(uintptr_t addr, uint32_t width)
         g_part.rx.pop_front();
         return b;
     }
-    if (reg == IER and dlab)
+    if (reg == REG_IER and dlab)
     {
         return g_part.dlm;
     }
-    if (reg == IER)
+    if (reg == REG_IER)
     {
         return g_part.ier;
     }
-    if (reg == LCR)
+    if (reg == REG_LCR)
     {
         return g_part.lcr;
     }
-    if (reg == MCR)
+    if (reg == REG_MCR)
     {
         return g_part.mcr;
     }
-    if (reg == LSR)
+    if (reg == REG_LSR)
     {
         uint8_t lsr = 0;
         if (g_part.overrun)
@@ -182,25 +163,25 @@ void mmio_write(uintptr_t addr, uint32_t width, uint32_t value)
     uint8_t const v = static_cast<uint8_t>(value);
     bool const dlab = (g_part.lcr & LCR_DLAB) != 0u;
     g_part.writes++;
-    if (reg == THR and dlab)
+    if (reg == REG_THR and dlab)
     {
         g_part.dll = v;
     }
-    else if (reg == THR)
+    else if (reg == REG_THR)
     {
-        EXPECT_LT(g_part.tx_fifo, FIFO) << "a byte written into a full FIFO is lost";
+        EXPECT_LT(g_part.tx_fifo, TX_FIFO_DEPTH) << "a byte written into a full FIFO is lost";
         g_part.tx_fifo++;
         g_part.wire.push_back(v);
     }
-    else if (reg == IER and dlab)
+    else if (reg == REG_IER and dlab)
     {
         g_part.dlm = v;
     }
-    else if (reg == IER)
+    else if (reg == REG_IER)
     {
         g_part.ier = v;
     }
-    else if (reg == FCR)
+    else if (reg == REG_FCR)
     {
         if (g_part.overrun_at_fcr)
         {
@@ -222,11 +203,11 @@ void mmio_write(uintptr_t addr, uint32_t width, uint32_t value)
             g_part.tagged_after_fcr = 0u;
         }
     }
-    else if (reg == LCR)
+    else if (reg == REG_LCR)
     {
         g_part.lcr = v;
     }
-    else if (reg == MCR)
+    else if (reg == REG_MCR)
     {
         g_part.mcr = v;
     }
@@ -238,16 +219,42 @@ void mmio_write(uintptr_t addr, uint32_t width, uint32_t value)
 
 namespace
 {
+    void part_reset()
+    {
+        kickos::test::g_window = {PLACE, BASE, 0x100u, KOS_WINDOW_DEVICE, nullptr};
+        g_part = Part{};
+        g_part.dll = 2u; // 115200 from the chip's 3686400 Hz
+        g_part.lcr = LCR_WLS_8;
+    }
+
+    struct Ns16550Bench
+    {
+        static constexpr kickos::test::uart::Part PART = kickos::test::uart::Part::NS16550;
+        static constexpr uint32_t BAUD = 115200u;
+        static constexpr kickos::test::uart::RateEdge EDGES[] = {
+            {153600u, 115200, 153601u}, {4u, 4, 3u}, {90000u, 76800, 0u}};
+
+        void power_on() { part_reset(); }
+
+        int32_t open(struct kos_uart* u, struct kos_uart_config const* cfg)
+        {
+            return kos_uart_open_window(u, PLACE, nullptr, cfg);
+        }
+
+        // A queued byte over a stopped baud generator: the last thing an open waits on.
+        void refuse(struct kos_uart_config*)
+        {
+            g_part.dll = 0u;
+            g_part.tx_fifo = 1u;
+        }
+
+        uint32_t writes() { return g_part.writes; }
+    };
+
     class Ns16550 : public ::testing::Test
     {
       protected:
-        void SetUp() override
-        {
-            kickos::test::g_window = {PLACE, BASE, 0x100u, KOS_WINDOW_DEVICE, nullptr};
-            g_part = Part{};
-            g_part.dll = 2u; // 115200 from the chip's 3686400 Hz
-            g_part.lcr = LCR_8N1;
-        }
+        void SetUp() override { part_reset(); }
 
         int32_t open(uint32_t baud)
         {
@@ -273,16 +280,19 @@ namespace
     TEST_F(Ns16550, an_open_arms_receive_and_line_status_alone)
     {
         EXPECT_EQ(open(115200u), 115200);
+        EXPECT_EQ(count(stats_.measured), KOS_UART_STAT_RX_BYTES | KOS_UART_STAT_RX_DROPPED
+                                              | KOS_UART_STAT_RX_FRAMING | KOS_UART_STAT_RX_PARITY)
+            << "the part flags no noise";
         EXPECT_EQ(uart_.regs, BASE);
         EXPECT_EQ(g_part.ier, IER_ERBFI | IER_ELSI);
-        EXPECT_EQ(g_part.fcr, FCR_ENABLE_AND_RESETS);
-        EXPECT_EQ(g_part.mcr, MCR_DTR_RTS);
-        EXPECT_EQ(g_part.lcr, LCR_8N1) << "DLAB left set turns THR into the divisor";
+        EXPECT_EQ(g_part.fcr, (FCR_ENABLE | FCR_RX_RESET | FCR_TX_RESET));
+        EXPECT_EQ(g_part.mcr, (MCR_DTR | MCR_RTS));
+        EXPECT_EQ(g_part.lcr, LCR_WLS_8) << "DLAB left set turns THR into the divisor";
         EXPECT_EQ(g_part.dll, 2u);
         EXPECT_EQ(g_part.dlm, 0u);
     }
 
-    TEST_F(Ns16550, an_open_reports_the_rate_the_rounded_divisor_gives)
+    TEST_F(Ns16550, an_open_takes_the_nearest_divisor_and_reports_its_rate)
     {
         EXPECT_EQ(open(100000u), 115200) << "3686400 / (16 x 100000) rounds to 2";
         EXPECT_EQ(g_part.dll, 2u);
@@ -298,7 +308,7 @@ namespace
         g_part.dll = 24u;
         EXPECT_EQ(open(0u), 9600);
         EXPECT_EQ(g_part.dll, 24u);
-        EXPECT_EQ(g_part.lcr, LCR_8N1);
+        EXPECT_EQ(g_part.lcr, LCR_WLS_8);
     }
 
     TEST_F(Ns16550, baud_0_over_a_divisor_the_part_does_not_take_is_refused)
@@ -312,18 +322,17 @@ namespace
         g_part.tx_fifo = 1u;
         EXPECT_EQ(open(0u), -KOS_ENOTSUP) << "a stopped generator drains nothing: no retry helps";
         EXPECT_EQ(g_part.sleeps, 0u);
-        EXPECT_EQ(g_part.lcr, LCR_8N1);
+        EXPECT_EQ(g_part.lcr, LCR_WLS_8);
         EXPECT_EQ(g_part.ier, 0u);
-        EXPECT_EQ(uart_.regs, 0u) << "a refusal binds nothing";
     }
 
-    TEST_F(Ns16550, a_rate_no_divisor_reaches_is_refused)
+    TEST_F(Ns16550, a_rate_past_the_divisor_s_reach_is_refused_unwritten)
     {
-        EXPECT_EQ(open(1u), -KOS_ENOTSUP) << "230400 is past 16 bits";
-        EXPECT_EQ(open(1000000u), -KOS_ENOTSUP) << "the divisor rounds to 0";
+        EXPECT_EQ(open(1000000u), -KOS_ENOTSUP) << "the divisor would be 0";
         EXPECT_EQ(open(230400u), -KOS_ENOTSUP) << "a divisor of 1";
+        EXPECT_EQ(open(1u), -KOS_ENOTSUP) << "230400 is past 16 bits";
         EXPECT_EQ(g_part.dll, 2u);
-        EXPECT_EQ(uart_.regs, 0u) << "a refusal binds nothing";
+        EXPECT_EQ(g_part.writes, 0u);
     }
 
     TEST_F(Ns16550, a_frame_the_part_cannot_make_is_refused)
@@ -337,7 +346,6 @@ namespace
         cfg_.stop_bits = 2u;
         EXPECT_EQ(open(115200u), -KOS_ENOTSUP) << "the part frames 1.5 stop bits there";
         EXPECT_EQ(g_part.writes, 0u);
-        EXPECT_EQ(uart_.regs, 0u) << "a refusal binds nothing";
     }
 
     TEST_F(Ns16550, a_frame_is_encoded_into_lcr)
@@ -350,8 +358,15 @@ namespace
         cfg_.parity = KOS_UART_PARITY_ODD;
         EXPECT_GT(open(115200u), 0);
         EXPECT_EQ(g_part.lcr, 0x0Eu);
-        cfg_.data_bits = 5u;
+        cfg_.data_bits = 8u;
         cfg_.stop_bits = 1u;
+        cfg_.parity = KOS_UART_PARITY_MARK;
+        EXPECT_GT(open(115200u), 0);
+        EXPECT_EQ(g_part.lcr, 0x2Bu) << "stick parity, the parity bit 1";
+        cfg_.parity = KOS_UART_PARITY_SPACE;
+        EXPECT_GT(open(115200u), 0);
+        EXPECT_EQ(g_part.lcr, 0x3Bu) << "stick parity, the parity bit 0";
+        cfg_.data_bits = 5u;
         cfg_.parity = KOS_UART_PARITY_NONE;
         EXPECT_GT(open(115200u), 0);
         EXPECT_EQ(g_part.lcr, 0x00u);
@@ -359,42 +374,34 @@ namespace
 
     TEST_F(Ns16550, an_open_waits_out_the_transmitter_it_finds)
     {
-        g_part.tx_fifo = FIFO;
+        g_part.tx_fifo = TX_FIFO_DEPTH;
         g_part.tx_shifting = true;
         EXPECT_EQ(open(9600u), 9600);
-        EXPECT_EQ(g_part.sleeps, FIFO + 1u) << "a character for each FIFO place and the shifter";
+        EXPECT_EQ(g_part.sleeps, TX_FIFO_DEPTH + 1u)
+            << "a character for each FIFO place and the shifter";
         EXPECT_EQ(g_part.dll, 24u);
     }
 
-    TEST_F(Ns16550, a_transmitter_that_never_drains_refuses_the_open_and_binds_nothing)
+    TEST_F(Ns16550, a_transmitter_that_never_drains_refuses_the_open_and_writes_nothing)
     {
         g_part.dll = 0u; // the baud generator is stopped
         g_part.tx_fifo = 1u;
         g_part.ier = IER_ETBEI;
         g_part.overrun = true;
         EXPECT_EQ(open(9600u), -KOS_EBUSY);
-        EXPECT_EQ(g_part.sleeps, FIFO + 1u);
+        EXPECT_EQ(g_part.sleeps, TX_FIFO_DEPTH + 1u);
         EXPECT_EQ(g_part.ier, IER_ETBEI);
         EXPECT_EQ(g_part.fcr, 0u);
-        EXPECT_EQ(g_part.lcr, LCR_8N1);
+        EXPECT_EQ(g_part.lcr, LCR_WLS_8);
         EXPECT_EQ(g_part.dll, 0u);
-        EXPECT_EQ(uart_.regs, 0u) << "a refusal binds nothing";
         EXPECT_EQ(count(stats_.rx_dropped), 0u) << "what ran before is not this channel's";
-    }
-
-    TEST_F(Ns16550, a_close_of_an_object_never_opened_touches_nothing)
-    {
-        EXPECT_EQ(open(1u), -KOS_ENOTSUP);
-        uint32_t const writes = g_part.writes;
-        EXPECT_EQ(kos_uart_close(&uart_), 0);
-        EXPECT_EQ(g_part.writes, writes) << "a store through regs 0";
     }
 
     TEST_F(Ns16550, a_write_past_the_fifo_fills_it_and_arms_transmit_empty)
     {
         ASSERT_GT(open(115200u), 0);
-        EXPECT_EQ(kos_uart_write(&uart_, src_, 40u), FIFO);
-        EXPECT_EQ(g_part.wire.size(), FIFO);
+        EXPECT_EQ(kos_uart_write(&uart_, src_, 40u), TX_FIFO_DEPTH);
+        EXPECT_EQ(g_part.wire.size(), TX_FIFO_DEPTH);
         EXPECT_EQ(g_part.ier, IER_ERBFI | IER_ELSI | IER_ETBEI);
     }
 
@@ -404,14 +411,15 @@ namespace
         EXPECT_EQ(kos_uart_write(&uart_, src_, 10u), 10u);
         EXPECT_EQ(g_part.ier, IER_ERBFI | IER_ELSI);
         g_part.tx_fifo = 0u;
-        EXPECT_EQ(kos_uart_write(&uart_, src_, FIFO), FIFO) << "exactly the depth is whole too";
+        EXPECT_EQ(kos_uart_write(&uart_, src_, TX_FIFO_DEPTH), TX_FIFO_DEPTH)
+            << "exactly the depth is whole too";
         EXPECT_EQ(g_part.ier, IER_ERBFI | IER_ELSI);
     }
 
     TEST_F(Ns16550, an_empty_write_disarms_transmit_empty)
     {
         ASSERT_GT(open(115200u), 0);
-        ASSERT_EQ(kos_uart_write(&uart_, src_, 40u), FIFO);
+        ASSERT_EQ(kos_uart_write(&uart_, src_, 40u), TX_FIFO_DEPTH);
         g_part.tx_fifo = 0u;
         EXPECT_EQ(kos_uart_write(&uart_, src_, 0u), 0u);
         EXPECT_EQ(g_part.ier, IER_ERBFI | IER_ELSI)
@@ -569,27 +577,23 @@ namespace
     TEST_F(Ns16550, a_flush_is_bounded_by_the_fifo_and_the_shifter)
     {
         ASSERT_GT(open(115200u), 0);
-        g_part.tx_fifo = FIFO;
+        g_part.tx_fifo = TX_FIFO_DEPTH;
         g_part.tx_shifting = true;
         EXPECT_EQ(kos_uart_flush(&uart_), 0);
-        EXPECT_EQ(g_part.sleeps, FIFO + 1u);
+        EXPECT_EQ(g_part.sleeps, TX_FIFO_DEPTH + 1u);
         g_part.tx_fifo = 1u;
         g_part.dll = 0u; // the baud generator is stopped
         g_part.sleeps = 0u;
         EXPECT_EQ(kos_uart_flush(&uart_), -KOS_EBUSY);
-        EXPECT_EQ(g_part.sleeps, FIFO + 1u);
+        EXPECT_EQ(g_part.sleeps, TX_FIFO_DEPTH + 1u);
     }
 
     TEST_F(Ns16550, a_close_silences_the_part_and_a_reopen_arms_it_again)
     {
         ASSERT_GT(open(115200u), 0);
-        ASSERT_EQ(kos_uart_write(&uart_, src_, 40u), FIFO);
+        ASSERT_EQ(kos_uart_write(&uart_, src_, 40u), TX_FIFO_DEPTH);
         EXPECT_EQ(kos_uart_close(&uart_), 0);
         EXPECT_EQ(g_part.ier, 0u);
-        EXPECT_EQ(uart_.regs, 0u);
-        uint32_t const writes = g_part.writes;
-        EXPECT_EQ(kos_uart_close(&uart_), 0);
-        EXPECT_EQ(g_part.writes, writes) << "a second close stores through regs 0";
         EXPECT_EQ(open(115200u), 115200);
         EXPECT_EQ(g_part.ier, IER_ERBFI | IER_ELSI);
     }
@@ -599,7 +603,11 @@ namespace
         uint32_t const writes = g_part.writes;
         cfg_.stats = &stats_;
         EXPECT_EQ(kos_uart_open_window(&uart_, PLACE + 1u, nullptr, &cfg_), -KOS_EBADF);
-        EXPECT_EQ(uart_.regs, 0u);
         EXPECT_EQ(g_part.writes, writes);
     }
+}
+
+namespace kickos::test::uart
+{
+    INSTANTIATE_TYPED_TEST_SUITE_P(Ns16550, UartContract, Ns16550Bench);
 }

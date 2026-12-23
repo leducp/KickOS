@@ -72,19 +72,13 @@ namespace
     constexpr uintptr_t DEV_VA = KICKOS_RV64_VA_BASE;
 
     namespace ns = kickos::ns16550;
-    static_assert(ns::REG_WIDTH == 1u, "every access below is a byte");
     constexpr uintptr_t UART0_PA = KICKOS_RV64_UART0_PA;
     static_assert(UART0_PA == kickos::virt_rv64::mmap::UART0_BASE,
                   "the board's console is not the UART of this machine");
     constexpr uintptr_t UART0_BASE = DEV_VA + UART0_PA;
 
-    constexpr uintptr_t uart_reg(uintptr_t reg)
-    {
-        return UART0_BASE + reg * ns::REG_SPACING;
-    }
-
-    constexpr uintptr_t UART_THR = uart_reg(ns::REG_THR);
-    constexpr uintptr_t UART_LSR = uart_reg(ns::REG_LSR);
+    constexpr uintptr_t UART_THR = UART0_BASE + ns::REG_THR;
+    constexpr uintptr_t UART_LSR = UART0_BASE + ns::REG_LSR;
     constexpr uint8_t UART_LSR_THRE = ns::LSR_THRE;
     constexpr uint8_t UART_LSR_TEMT = ns::LSR_TEMT;
     constexpr uint32_t UART_POLL_BOUND = KICKOS_RV64_UART_POLL_BOUND;
@@ -325,17 +319,17 @@ void arch_console_reclaim_window(uintptr_t* base, size_t* size)
 // while DLAB is set here.
 void arch_console_reclaim(void)
 {
-    r8(uart_reg(ns::REG_IER)) = 0;
-    r8(uart_reg(ns::REG_MCR)) = ns::MCR_DTR | ns::MCR_RTS; // loopback holds the pin at mark
-    r8(uart_reg(ns::REG_FCR)) = ns::FCR_ENABLE; // no reset: bytes already queued still leave
+    r8(UART0_BASE + ns::REG_IER) = 0;
+    r8(UART0_BASE + ns::REG_MCR) = ns::MCR_DTR | ns::MCR_RTS; // loopback holds the pin at mark
+    r8(UART0_BASE + ns::REG_FCR) = ns::FCR_ENABLE; // no reset: bytes already queued still leave
     if (g_console_dll != 0 or g_console_dlm != 0)
     {
-        r8(uart_reg(ns::REG_LCR)) = ns::LCR_DLAB | UART_LCR_8N1;
-        r8(uart_reg(ns::REG_DLL)) = g_console_dll;
-        r8(uart_reg(ns::REG_DLM)) = g_console_dlm;
+        r8(UART0_BASE + ns::REG_LCR) = ns::LCR_DLAB | UART_LCR_8N1;
+        r8(UART0_BASE + ns::REG_DLL) = g_console_dll;
+        r8(UART0_BASE + ns::REG_DLM) = g_console_dlm;
     }
     // Clears DLAB (THR reads as the divisor) and break (the pin held at space).
-    r8(uart_reg(ns::REG_LCR)) = UART_LCR_8N1;
+    r8(UART0_BASE + ns::REG_LCR) = UART_LCR_8N1;
 }
 
 int arch_rv_hw_init(void)
@@ -361,7 +355,7 @@ void arch_rv_hw_clear_pending(int line)
 
 int arch_rv_hw_take(void)
 {
-    return plic::line_take(PLIC_BASE, plic_context(), KICKOS_IRQ_FREE_BASE, &g_plic_owed);
+    return plic::line_take(PLIC_BASE, plic_context(), &g_plic_owed);
 }
 
 void arch_shutdown(int status)
@@ -418,11 +412,11 @@ void Reset_Handler(void)
         *b = 0;
     }
     arch_console_flush_sync();
-    uint8_t const lcr = r8(uart_reg(ns::REG_LCR));
-    r8(uart_reg(ns::REG_LCR)) = lcr | ns::LCR_DLAB;
-    g_console_dll = r8(uart_reg(ns::REG_DLL));
-    g_console_dlm = r8(uart_reg(ns::REG_DLM));
-    r8(uart_reg(ns::REG_LCR)) = lcr;
+    uint8_t const lcr = r8(UART0_BASE + ns::REG_LCR);
+    r8(UART0_BASE + ns::REG_LCR) = lcr | ns::LCR_DLAB;
+    g_console_dll = r8(UART0_BASE + ns::REG_DLL);
+    g_console_dlm = r8(UART0_BASE + ns::REG_DLM);
+    r8(UART0_BASE + ns::REG_LCR) = lcr;
     kickos_crt_tail();
 }
 

@@ -271,11 +271,15 @@ panic before any driver exists, and the app shares the same door. The kernel
 checks that the buffer is the caller's to read and copies it in; the kernel, not
 the app, stores into the USART2 data register.
 
-Now give the app a console driver, as
-`user/apps/common/selftest/consoles/f411disco/f4uartirq.yaml` does. Its
-composition says `stdout: /svc/console`, and its `console` task holds
-`devices: [/raw/usart2]` and the line-38 interrupt. When the init creates that
-driver's task, the create publishes the driver's endpoint as the console (which
+Now give the app a console driver, as the selftest does on this board under
+`f4uartirq`. Its composition is a template,
+`user/apps/common/selftest/console.yaml.in`, which says `stdout: /svc/console`
+and names a `console` task; the `f411disco/f4uartirq` row of
+`user/apps/common/selftest/consoles.cmake` fills that task with
+`devices: [/raw/console]` and `lines: { global: /raw/console/global }`. On this
+board `/raw/console` is USART2 and that line is its interrupt, 38. When the init
+creates that driver's task, the create publishes the driver's endpoint as the
+console (which
 needs `KOS_AUTH_CONSOLE`), and every later thread gets a send-only copy in
 slot 0. The same `printf` now succeeds on its first send: the right to write the
 console is a capability the app possesses. The source does not change, and the

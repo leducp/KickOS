@@ -67,11 +67,15 @@ namespace kickos::esp32c6::reg::uart
     constexpr uint32_t TXFIFO_EMPTY_THRHD_S = 8u;
     constexpr uint32_t TXFIFO_EMPTY_THRHD_MASK = 0xFFu;
 
-    // CLKDIV_SYNC: integer part [11:0] (twelve bits, not the 20 of earlier Espressif parts),
-    // 1/16 fraction [23:20].
+    // CLKDIV_SYNC (TRM v1.2 Register 27.7): integer part [11:0] (twelve bits, not the 20 of
+    // earlier Espressif parts), 1/16 fraction [23:20] (section 27.4.3.1).
     constexpr uint32_t CLKDIV_INT_MASK = 0xFFFu;
     constexpr uint32_t CLKDIV_FRAG_S = 20u;
     constexpr uint32_t CLKDIV_FRAG_MASK = 0xFu;
+
+    // The top rate: "Programmable baud rate up to 5 MBaud" (ESP32-C6 TRM v1.2 Table 27.2-1 and
+    // section 27.4.3.1; ESP32-C6 datasheet v1.5 section 4.2.1.1).
+    constexpr uint32_t BAUD_MAX = 5000000u;
 
     // CONF0_SYNC framing. STOP_BIT_NUM 0 is "Invalid. No effect": a zeroed field is not one
     // stop bit.

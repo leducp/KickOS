@@ -10,7 +10,7 @@
 
 #include <kickos/io/mmio.h>   // r32
 #include <kickos/sys.h>       // kos_periph_clock_hz
-#include <kickos/sys/errno.h> // KOS_EBADF, KOS_ENOTSUP
+#include <kickos/sys/errno.h> // KOS_EBADF, KOS_ENOTSUP, KOS_EBUSY
 
 #include "../../espuart/uart_esp.h"
 
@@ -18,11 +18,12 @@
 
 namespace
 {
-    namespace ru = kickos::espuart::reg::uart;
+    namespace eu = kickos::espuart;
+    namespace ru = eu::reg::uart;
 
-    // CLKDIV is a 20-bit integer plus a 4-bit 1/16 fraction and baud = fclk / (int + frac/16)
-    // (TRM Register 19.6), computed as fclk * 16 / clkdiv16 to stay in integer arithmetic.
-    // Truncating, so the answer is the achieved rate rounded DOWN.
+    // CLKDIV is a 20-bit integer plus a 4-bit fraction (TRM Register 19.6), taken as sixteenths
+    // (see regs/uart.h): baud = fclk / (int + frac/16), computed as fclk * 16 / clkdiv16 to stay
+    // in integer arithmetic. Truncating, so the answer is the achieved rate rounded DOWN.
     int32_t achieved_baud(struct kos_uart const* u)
     {
         // CLKDIV counts the APB clock only while CONF0.TICK_REF_ALWAYS_ON selects it; with
@@ -39,10 +40,7 @@ namespace
         {
             return -KOS_ENOTSUP;
         }
-        uint32_t const clkdiv = r32(u->regs + ru::OFF_CLKDIV);
-        uint64_t const clkdiv16 =
-            (static_cast<uint64_t>(clkdiv & ru::CLKDIV_INT_MASK) << 4)
-            | ((clkdiv >> ru::CLKDIV_FRAC_S) & 0xFu);
+        uint32_t const clkdiv16 = eu::clkdiv16_of(r32(u->regs + ru::OFF_CLKDIV));
         if (clkdiv16 == 0u)
         {
             return -KOS_ENOTSUP; // a zero divisor stops the generator
@@ -73,35 +71,92 @@ int32_t kos_uart_open_window(struct kos_uart* u, uint32_t window, char const*,
     {
         return -KOS_EBADF;
     }
-    // CLKDIV is writable, but the FIFO count reaches zero one frame before the byte leaves
-    // the shifter, so a rewrite here re-times a byte still in flight.
-    int32_t const fixed_rate = kos_uart_cfg_check_fixed_rate(cfg);
-    if (fixed_rate != 0)
-    {
-        return fixed_rate;
-    }
-    // The frame stays the 8N1 left in CONF0.
-    if (cfg->data_bits != 8u or cfg->parity != KOS_UART_PARITY_NONE or cfg->stop_bits != 1u)
+    uint32_t frame = 0;
+    if (not eu::encode_frame(cfg, &frame))
     {
         return -KOS_ENOTSUP;
     }
 
-    u->regs = regs;
-    u->window = static_cast<uint16_t>(window);
-    u->stats = cfg->stats;
+    struct kos_uart found = {regs, static_cast<uint16_t>(window), cfg->stats};
 
-    r32(u->regs + ru::OFF_INT_ENA) = 0;
-    r32(u->regs + ru::OFF_INT_CLR) = 0xFFFFFFFFu;
-    r32(u->regs + ru::OFF_CONF1) =
+    // Settled before the first write: a rate refused leaves the channel as found.
+    uint32_t const conf0_found = r32(regs + ru::OFF_CONF0);
+    uint32_t conf0 = (conf0_found & ~eu::CONF0_FRAME_MASK) | frame;
+    uint32_t clkdiv16 = 0u;
+    bool divisor_moves = false;
+    if (cfg->baud != 0u)
+    {
+        uint32_t const clk = kos_periph_clock_hz(window);
+        if (clk == 0u)
+        {
+            return -KOS_ENOTSUP;
+        }
+        // The nearest of the 20-bit integer and 4-bit fraction (TRM Register 19.6).
+        clkdiv16 = eu::clkdiv16_nearest(clk, cfg->baud);
+        if (clkdiv16 == 0u)
+        {
+            return -KOS_ENOTSUP;
+        }
+        divisor_moves = eu::clkdiv16_of(r32(regs + ru::OFF_CLKDIV)) != clkdiv16;
+        // A programmed divisor was computed against APB, the one clock the kernel reports, so
+        // the open selects it; an adopted divisor keeps the select it was found with.
+        conf0 |= ru::CONF0_TICK_REF_ALWAYS_ON;
+    }
+    else
+    {
+        int32_t const adopted = achieved_baud(&found);
+        if (adopted < 0)
+        {
+            return adopted;
+        }
+    }
+
+    // AN OPEN THAT MOVES NEITHER THE DIVISOR NOR CONF0 WAITS FOR NOTHING AND WRITES NEITHER: a
+    // CONF0 store truncates a frame still shifting, and the kernel on another core may print
+    // between the wait and the store.
+    bool const moves = divisor_moves or conf0 != conf0_found;
+    if (moves)
+    {
+        // The divisor and the frame move only on a drained transmitter: a byte still queued or
+        // shifting would be re-timed or re-framed on the wire. Polled: the open has no source
+        // armed yet.
+        if (kos_uart_flush(&found) != 0)
+        {
+            return -KOS_EBUSY;
+        }
+    }
+
+    r32(regs + ru::OFF_INT_ENA) = 0;
+    r32(regs + ru::OFF_CONF1) =
         ((ru::TXFIFO_EMPTY_THRHD & ru::TXFIFO_EMPTY_THRHD_MASK) << ru::TXFIFO_EMPTY_THRHD_S)
         | ((ru::RXFIFO_FULL_THRHD & ru::RXFIFO_FULL_THRHD_MASK) << ru::RXFIFO_FULL_THRHD_S);
-    r32(u->regs + ru::OFF_INT_ENA) = kickos::espuart::RX_INT_MASK;
 
-    int32_t const rate = achieved_baud(u);
+    if (moves)
+    {
+        if (divisor_moves)
+        {
+            r32(regs + ru::OFF_CLKDIV) = eu::clkdiv16_word(clkdiv16);
+        }
+        // Only the framing fields and the clock select: the rest of CONF0 carries the inversion,
+        // flow-control and FIFO-reset bits.
+        r32(regs + ru::OFF_CONF0) = conf0;
+        // Bytes received under the rate or the frame that was are not this open's.
+        eu::rx_discard(regs);
+    }
+    // After the discard: the RXFIFO_FULL clear is refused while the FIFO holds the threshold
+    // (TRM Register 19.5), so the bytes an unmoved channel keeps raise at once.
+    r32(regs + ru::OFF_INT_CLR) = 0xFFFFFFFFu;
+
+    // RX_INT_MASK is armed only BELOW this, so a refusal returns with INT_ENA 0.
+    int32_t const rate = achieved_baud(&found);
     if (rate < 0)
     {
-        (void)kos_uart_close(u); // a refused open must not leave a source armed
+        return rate;
     }
+    *u = found;
+    kos_uart_stats_measure(u->stats, KOS_UART_STAT_RX_BYTES | KOS_UART_STAT_RX_DROPPED
+                                         | KOS_UART_STAT_RX_FRAMING | KOS_UART_STAT_RX_PARITY);
+    r32(regs + ru::OFF_INT_ENA) = eu::RX_INT_MASK;
     return rate;
 }
 

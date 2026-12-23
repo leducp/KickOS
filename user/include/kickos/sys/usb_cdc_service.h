@@ -89,7 +89,9 @@ enum kos_usb_event
     KOS_USB_EV_SETUP = 1u << 1,
     KOS_USB_EV_BUFFER = 1u << 2,
     KOS_USB_EV_SUSPEND = 1u << 3,
-    KOS_USB_EV_RESUME = 1u << 4
+    KOS_USB_EV_RESUME = 1u << 4,
+    // The controller cannot go on and needs the reset a bring-up gives it: the IRQ thread traps.
+    KOS_USB_EV_FATAL = 1u << 5
 };
 
 // One power-of-two naturally-aligned allocation: the RAM arm of grant_region_admissible
@@ -180,6 +182,10 @@ public:
     void service_irq()
     {
         uint32_t const ev = dev_.take_events();
+        if ((ev & KOS_USB_EV_FATAL) != 0u)
+        {
+            driver::trap();
+        }
         if ((ev & KOS_USB_EV_BUS_RESET) != 0u)
         {
             on_bus_reset();
@@ -713,6 +719,11 @@ private:
 template <typename UsbDev>
 void irq_loop(Cdc<UsbDev>& cdc, Shared* sh)
 {
+    // Counted by this thread. A USB error of either backend lands under framing; a packet has no
+    // parity and no noise flag.
+    kos_uart_stats_measure(&sh->stats, KOS_UART_STAT_RX_BYTES | KOS_UART_STAT_RX_DROPPED
+                                           | KOS_UART_STAT_RX_FRAMING | KOS_UART_STAT_IRQ_WAKES
+                                           | KOS_UART_STAT_IRQ_SPURIOUS);
     // Bind before signaling readiness and waiting: a raise before the bind is LATCHED in the
     // object and delivered to whoever binds next, so nothing is lost either way.
     if (kos_notify_bind(KOS_USB_CAP_NOTIFY) != 0)

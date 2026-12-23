@@ -22,19 +22,7 @@
 namespace uart = kickos::uart;
 namespace mmap = kickos::stm32f411::mmap;
 
-namespace
-{
-    constexpr uart::UartParams k_uart = {
-        .announce = "[f4uartirq] device up (IRQ TX/RX)\n",
-        // prime=false is safe here: a LEVEL rearm discards the latch and then unmasks into a
-        // line the peripheral still drives, so an RXNE that arrived during the announce
-        // raises again at the first irq_wait rather than being lost. The announce's own
-        // polled writes leave nothing armed on the TX side: kos_uart_write disarms TXEIE on
-        // every call the device accepted whole.
-        .prime = false
-    };
-}
-
 // 115200, not the kernel's divisor: this driver rewrites CR1/CR2/CR3 anyway, so BRR is written
 // in the same pass.
-KICKOS_UART_CONSOLE_SERVICE(f4uartirq, k_uart, /*fallback_baud=*/115200u);
+KICKOS_UART_CONSOLE_SERVICE(f4uartirq, "[f4uartirq] device up (IRQ TX/RX)\n",
+                            /*fallback_baud=*/115200u);

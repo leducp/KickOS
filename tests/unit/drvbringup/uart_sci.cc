@@ -15,6 +15,8 @@
 
 #include "window_fake.h"
 
+#include <uart_contract.h>
+
 #include <gtest/gtest.h>
 
 #include <stdint.h>
@@ -29,7 +31,6 @@ namespace
     // The place of the spawn list that holds the window.
     constexpr uint32_t PLACE = 2u;
     constexpr uint32_t PCLKB_HZ = 60000000u;
-    constexpr uintptr_t POISON = 0xDEAD0000u;
     constexpr uint8_t SSR_IDLE = rs::SSR_TDRE | rs::SSR_TEND;
 
     struct Part
@@ -153,7 +154,7 @@ namespace
         {
             cfg_.stats = &stats_;
             cfg_.baud = baud;
-            return kos_uart_open_window(&uart_, PLACE, nullptr, &cfg_);
+            return kos_uart_open_window(&uart_, PLACE, device_, &cfg_);
         }
 
         void receive(uint8_t byte, uint8_t flags)
@@ -174,55 +175,109 @@ namespace
                                        .rsv = 0u,
                                        .line_index = 0u};
         unsigned char dst_[4] = {};
+        char const* device_ = "/raw/sci6";
     };
 
-    TEST_F(UartSci, an_open_the_cfg_check_refuses_leaves_regs_0)
+    struct SciBench
     {
-        uart_.regs = POISON;
-        cfg_.rsv = 1u;
-        EXPECT_EQ(open(115200u), -KOS_EINVAL);
-        EXPECT_EQ(uart_.regs, 0u);
-        EXPECT_EQ(g_part.writes, 0u);
-    }
+        static constexpr kickos::test::uart::Part PART = kickos::test::uart::Part::SCI;
+        static constexpr uint32_t BAUD = 115200u;
+        static constexpr kickos::test::uart::RateEdge EDGES[] = {
+            {15000000u, 7500000, 15000001u}, {115u, 115, 114u}, {1000000u, 937500, 0u}};
 
-    TEST_F(UartSci, an_open_over_a_busy_transmitter_leaves_regs_0)
+        void power_on()
+        {
+            g_part = Part{};
+            kickos::test::g_window = {PLACE, BASE, 0x100u, KOS_WINDOW_DEVICE, nullptr};
+        }
+
+        int32_t open(struct kos_uart* u, struct kos_uart_config const* cfg)
+        {
+            return kos_uart_open_window(u, PLACE, nullptr, cfg);
+        }
+
+        // A modulated divisor in place: refused with the channel already enabled.
+        void refuse(struct kos_uart_config* cfg)
+        {
+            g_part.semr = rs::SEMR_BRME;
+            cfg->baud = 0u;
+        }
+
+        uint32_t writes() { return g_part.writes; }
+    };
+
+    TEST_F(UartSci, an_open_over_a_busy_transmitter_is_refused_with_nothing_written)
     {
         g_part.ssr = static_cast<uint8_t>(g_part.ssr & ~rs::SSR_TEND);
         EXPECT_EQ(open(115200u), -KOS_EBUSY);
-        EXPECT_EQ(uart_.regs, 0u);
         EXPECT_EQ(g_part.writes, 0u);
     }
 
-    TEST_F(UartSci, an_open_with_no_clock_to_divide_leaves_regs_0)
+    TEST_F(UartSci, a_rate_at_an_end_of_the_dividers_programs_that_end)
     {
+        EXPECT_EQ(open(20000000u), 10000000) << "60 MHz / 6, the smallest divider";
+        EXPECT_EQ(g_part.brr, 0u);
+        EXPECT_EQ(g_part.semr, rs::SEMR_ABCSE);
+        EXPECT_EQ(open(115u), 115) << "60 MHz / (2048 x 254), in the largest divider";
+        EXPECT_EQ(g_part.brr, 253u);
+        EXPECT_EQ(count(stats_.measured),
+                  KOS_UART_STAT_RX_BYTES | KOS_UART_STAT_RX_DROPPED | KOS_UART_STAT_RX_FRAMING
+                      | KOS_UART_STAT_RX_PARITY)
+            << "the part flags no noise";
+    }
+
+    TEST_F(UartSci, a_rate_past_every_divider_s_reach_or_with_no_clock_is_refused_unwritten)
+    {
+        EXPECT_EQ(open(20000001u), -KOS_ENOTSUP) << "past the smallest divider";
+        EXPECT_EQ(open(114u), -KOS_ENOTSUP) << "past the largest";
         g_part.clock_hz = 0u;
         EXPECT_EQ(open(115200u), -KOS_ENOTSUP);
-        EXPECT_EQ(uart_.regs, 0u);
+        EXPECT_EQ(g_part.writes, 0u);
     }
 
-    TEST_F(UartSci, an_open_at_a_rate_past_the_divider_leaves_regs_0)
+    TEST_F(UartSci, six_base_clocks_per_bit_are_taken_where_they_are_the_nearest)
     {
-        EXPECT_EQ(open(1u), -KOS_ENOTSUP);
-        EXPECT_EQ(uart_.regs, 0u);
+        EXPECT_EQ(open(10000000u), 10000000);
+        EXPECT_EQ(g_part.semr, rs::SEMR_ABCSE);
+        EXPECT_EQ(g_part.smr & rs::SMR_CKS_MASK, 0u);
+        EXPECT_EQ(g_part.brr, 0u);
+        EXPECT_EQ(open(2000000u), 2000000) << "60 MHz / (6 x 5); 1875000 with 8 or 16";
+        EXPECT_EQ(g_part.semr, rs::SEMR_ABCSE);
+        EXPECT_EQ(g_part.brr, 4u);
+        EXPECT_EQ(open(1250000u), 1250000) << "60 MHz / (16 x 3) and / (6 x 8)";
+        EXPECT_EQ(g_part.semr, rs::SEMR_BGDM) << "a tie goes to 16 base clocks per bit";
+        EXPECT_EQ(g_part.brr, 2u);
     }
 
-    TEST_F(UartSci, an_open_that_cannot_read_its_rate_closes_the_channel_and_leaves_regs_0)
+    TEST_F(UartSci, a_channel_without_six_base_clocks_per_bit_stops_at_eight)
+    {
+        // SCI12 reserves the bit, and a channel no board entry names is not known to have it.
+        for (char const* device : {"/raw/sci12", static_cast<char const*>(nullptr)})
+        {
+            device_ = device;
+            EXPECT_EQ(open(15000001u), -KOS_ENOTSUP) << "past 60 MHz / 8";
+            EXPECT_EQ(g_part.writes, 0u);
+            EXPECT_EQ(open(10000000u), 7500000);
+            EXPECT_EQ(g_part.semr, rs::SEMR_BGDM | rs::SEMR_ABCS);
+            g_part = Part{};
+        }
+        device_ = "/raw/sci1";
+        EXPECT_EQ(open(10000000u), 10000000) << "not a prefix match on sci12";
+    }
+
+    TEST_F(UartSci, an_adopted_divisor_of_six_base_clocks_per_bit_is_read_back)
+    {
+        g_part.semr = rs::SEMR_ABCSE | rs::SEMR_BGDM;
+        g_part.smr = 1u;
+        g_part.brr = 4u;
+        EXPECT_EQ(open(0u), 500000) << "60 MHz / (24 x 5)";
+    }
+
+    TEST_F(UartSci, an_open_that_cannot_read_its_rate_closes_the_channel)
     {
         g_part.semr = rs::SEMR_BRME;
         EXPECT_EQ(open(0u), -KOS_ENOTSUP) << "the modulation register is outside the window";
-        EXPECT_EQ(uart_.regs, 0u);
         EXPECT_EQ(g_part.scr, 0u) << "a refused open left the channel enabled";
-    }
-
-    TEST_F(UartSci, a_close_zeroes_regs_and_a_second_one_touches_nothing)
-    {
-        ASSERT_GT(open(115200u), 0);
-        EXPECT_EQ(kos_uart_close(&uart_), 0);
-        EXPECT_EQ(g_part.scr, 0u);
-        EXPECT_EQ(uart_.regs, 0u);
-        uint32_t const writes = g_part.writes;
-        EXPECT_EQ(kos_uart_close(&uart_), 0);
-        EXPECT_EQ(g_part.writes, writes) << "a store through regs 0";
     }
 
     TEST_F(UartSci, an_overrun_is_counted_and_the_byte_rdr_kept_is_delivered)
@@ -276,7 +331,11 @@ namespace
         uint32_t const writes = g_part.writes;
         cfg_.stats = &stats_;
         EXPECT_EQ(kos_uart_open_window(&uart_, PLACE + 1u, nullptr, &cfg_), -KOS_EBADF);
-        EXPECT_EQ(uart_.regs, 0u);
         EXPECT_EQ(g_part.writes, writes);
     }
+}
+
+namespace kickos::test::uart
+{
+    INSTANTIATE_TYPED_TEST_SUITE_P(Sci, UartContract, SciBench);
 }

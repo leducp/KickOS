@@ -19,17 +19,5 @@
 namespace uart = kickos::uart;
 namespace mmap = kickos::rx::mmap;
 
-namespace
-{
-    constexpr uart::UartParams k_uart = {
-        .announce = "[rxsci] device up (IRQ TX/RX)\n",
-        // NO prime: TXI's only raise is a transfer taken with the source already armed, so a
-        // pass that stopped with the ring loaded would wait on a transition that has already
-        // happened. The announce leaves nothing loaded, and the call that takes a byte
-        // disarms TIE.
-        .prime = false
-    };
-}
-
 // The baud 0 below keeps the divisor the kernel console left.
-KICKOS_UART_CONSOLE_SERVICE(rxsci, k_uart, /*fallback_baud=*/0u);
+KICKOS_UART_CONSOLE_SERVICE(rxsci, "[rxsci] device up (IRQ TX/RX)\n", /*fallback_baud=*/0u);

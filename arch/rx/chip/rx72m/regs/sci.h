@@ -102,6 +102,7 @@ namespace kickos::rx::reg::sci
     // B = PCLK / (D * (N + 1)) with no fractional step anywhere.
     //
     // The SCI clock is PCLKB for SCI0..SCI6 and SCI12 (UM sec.42 preamble p.2144).
+    // SCI12 has its own Table 42.12 with no ABCSE row.
 
     // D for a live (CKS, SEMR) pair.
     constexpr uint32_t baud_divider(uint8_t cks, uint8_t semr)
@@ -125,28 +126,69 @@ namespace kickos::rx::reg::sci
     struct BaudSetting
     {
         uint8_t cks;  // goes into SMR.CKS[1:0]
-        uint8_t semr; // the BGDM and ABCS bits alone
+        uint8_t semr; // the BGDM, ABCS and ABCSE bits alone
         uint8_t brr;
     };
 
     // Half a bit of slip by the last bit of a 10-bit frame is ~5% shared between the two
-    // ends of a link, so 2% is one end's share. Without this gate a 4 Mbaud request off
-    // 60 MHz is answered with a perfectly legal 7.5 Mbaud divisor.
-    constexpr uint32_t BAUD_TOLERANCE_PCT = 2u;
+    // ends of a link, so 2% is one end's share. baud_select holds the kernel's console to it;
+    // baud_nearest holds no caller to anything.
+    constexpr uint32_t BAUD_TOLERANCE_PER_MILLE = 20u;
 
-    // The best divisor for `baud` off `clk`, or false when no candidate lands inside the
-    // tolerance. Both N = floor(clk / (D * baud)) AND N + 1 are scored per
-    // (CKS, BGDM, ABCS) family, bounds-checked on their own, and the smallest absolute
-    // error wins. SCORING THE FLOOR ALONE IS WRONG BY CONSTRUCTION: the achieved rate is
-    // clk / (D * N), so the ceil candidate is strictly closer whenever the exact quotient's
-    // fraction exceeds one half.
+    // Scores BRR + 1 = floor(clk / (D * baud)) and the value above it for one (CKS, SEMR) row,
+    // and takes the one STRICTLY nearer than the best so far. A row whose quotient rounds
+    // outside 1..256 has no setting for `baud` and scores nothing.
+    constexpr void baud_score(uint32_t clk, uint32_t baud, uint8_t cks, uint8_t semr,
+                              BaudSetting* best, uint32_t* best_err, bool* found)
+    {
+        uint64_t const d = baud_divider(cks, semr);
+        uint64_t const per_n = d * static_cast<uint64_t>(baud);
+        uint64_t const floor_n = clk / per_n;
+        uint64_t const rounded = (2u * static_cast<uint64_t>(clk) + per_n) / (2u * per_n);
+        if (rounded == 0u or rounded > 256u)
+        {
+            return;
+        }
+        for (unsigned k = 0; k < 2u; k++)
+        {
+            uint64_t const n = floor_n + k;
+            if (n == 0u or n > 256u)
+            {
+                continue;
+            }
+            uint32_t const got = static_cast<uint32_t>(clk / (d * n));
+            uint32_t err = got - baud;
+            if (got < baud)
+            {
+                err = baud - got;
+            }
+            if (*found and err >= *best_err)
+            {
+                continue;
+            }
+            *found = true;
+            *best_err = err;
+            best->cks = cks;
+            best->semr = semr;
+            best->brr = static_cast<uint8_t>(n - 1u);
+        }
+    }
+
+    // The nearest divisor for `baud` off `clk`, and how far its rate is; false with no clock, no
+    // rate to divide for, or a rate no row has a setting for. `abcse` says the channel has SEMR.ABCSE: SCI0..SCI11 do, on SCI12
+    // the bit is reserved (sec.42.2.15 Note 2 p.2195). The smallest absolute error wins.
+    // SCORING THE FLOOR ALONE IS WRONG BY CONSTRUCTION: the achieved rate is clk / (D * N), so
+    // the value above the floor is strictly closer whenever the exact quotient's fraction
+    // exceeds one half.
     //
-    // Ties go to ABCS = 0, which is 16 base clocks per bit against 8 (sec.42.2.15 p.2197),
-    // for twice the receiver's sampling margin. The candidate ORDER and the strict
-    // comparison are what encode that, so neither is free to change.
+    // Ties go to the row with the most base clocks per bit, 16 then 8 then the 6 of ABCSE
+    // (sec.42.2.15 p.2197, sec.42.3.4 p.2227), for the receiver's sampling margin. The candidate
+    // ORDER and the strict comparison are what encode that, so neither is free to change: the
+    // ABCSE rows are scored after every other row.
     //
-    // ABCSE is never selected: its D = 6 << 2n sits between the D = 8 and D = 16 rows.
-    constexpr bool baud_select(uint32_t clk, uint32_t baud, BaudSetting* out)
+    // An ABCSE row is written with BGDM and ABCS 0, which Table 42.11 leaves free.
+    constexpr bool baud_nearest(uint32_t clk, uint32_t baud, bool abcse, BaudSetting* out,
+                                uint32_t* out_err)
     {
         if (clk == 0u or baud == 0u)
         {
@@ -159,39 +201,30 @@ namespace kickos::rx::reg::sci
         {
             for (unsigned i = 0; i < 3u; i++)
             {
-                uint64_t const d = baud_divider(cks, steps[i]);
-                uint64_t const floor_n = clk / (d * static_cast<uint64_t>(baud));
-                for (unsigned k = 0; k < 2u; k++)
-                {
-                    uint64_t const n = floor_n + k;
-                    if (n == 0u or n > 256u)
-                    {
-                        continue;
-                    }
-                    uint32_t const got = static_cast<uint32_t>(clk / (d * n));
-                    uint32_t err = got - baud;
-                    if (got < baud)
-                    {
-                        err = baud - got;
-                    }
-                    if (found and err >= best_err)
-                    {
-                        continue;
-                    }
-                    found = true;
-                    best_err = err;
-                    out->cks = cks;
-                    out->semr = steps[i];
-                    out->brr = static_cast<uint8_t>(n - 1u);
-                }
+                baud_score(clk, baud, cks, steps[i], out, &best_err, &found);
             }
         }
-        if (not found)
+        if (abcse)
+        {
+            for (uint8_t cks = 0; cks < 4u; cks++)
+            {
+                baud_score(clk, baud, cks, SEMR_ABCSE, out, &best_err, &found);
+            }
+        }
+        *out_err = best_err;
+        return found;
+    }
+
+    // baud_nearest, or false where its divisor lands outside the tolerance.
+    constexpr bool baud_select(uint32_t clk, uint32_t baud, bool abcse, BaudSetting* out)
+    {
+        uint32_t err = 0;
+        if (not baud_nearest(clk, baud, abcse, out, &err))
         {
             return false;
         }
-        return static_cast<uint64_t>(best_err) * 100u
-               <= static_cast<uint64_t>(baud) * BAUD_TOLERANCE_PCT;
+        return static_cast<uint64_t>(err) * 1000u
+               <= static_cast<uint64_t>(baud) * BAUD_TOLERANCE_PER_MILLE;
     }
 
     // The rate a channel is actually running at, from its own SMR, SEMR and BRR.

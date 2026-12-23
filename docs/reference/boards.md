@@ -1129,9 +1129,9 @@ image's text in flash*).
 
 The selftest is `main` of a composition (`user/apps/common/selftest/system.yaml`, stdout on the
 kernel console). A board with a console driver also builds one composition per driver,
-`user/apps/common/selftest/consoles/<board>/<driver>.yaml`, with the driver at priority 30 and
-`main` under a ceiling of 30: `k64uartirq` on `frdmk64f`, `xmcuartirq` on
-`xmc4800-relax`, `f4uartirq` on `f411disco` and `blackpill`, `lx6uart` on
+`user/apps/common/selftest/console.yaml.in` filled from its row of `consoles.cmake`, with
+the driver at priority 30 and `main` under a ceiling of 30: `k64uartirq` on `frdmk64f`,
+`xmcuartirq` on `xmc4800-relax`, `f4uartirq` on `f411disco` and `blackpill`, `lx6uart` on
 `esp32-wroom`, `c6uart` on `esp32c6-wroom`, `rxsci` on `rx72m`, `ns16550irq` on `qemu-riscv64`,
 `pl011uart` on `qemu-arm64`, `picopi` and `pizero2350`,
 the USB device consoles `rpusb` on `picopi` and `pizero2350` and `rt1062usb` on `teensy41`, and

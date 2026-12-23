@@ -18,6 +18,8 @@
 #include <regs/usic.h>
 
 #include "window_fake.h"
+
+#include <uart_contract.h>
 #include <usic_class.h>
 
 #include <gtest/gtest.h>
@@ -279,22 +281,43 @@ TEST_F(UsicSpiPlace, a_device_of_another_class_is_refused)
 
 namespace
 {
-    constexpr uintptr_t POISON = 0xDEAD0000u;
+    struct UsicBench
+    {
+        static constexpr kickos::test::uart::Part PART = kickos::test::uart::Part::USIC;
+        static constexpr uint32_t BAUD = 0u;
+        static constexpr kickos::test::uart::RateEdge EDGES[] = {
+            {18035156u, 18000000, 18035157u}};
+
+        void power_on()
+        {
+            prefill();
+            g_window[ru::off::FDR / 4u] = ru::FDR_DM_FRACTIONAL | 0x100u;
+            g_window[ru::off::BRG / 4u] = 0u;
+            g_reg_write = RegWrite::STORED;
+            g_stored_first = 0u;
+        }
+
+        int32_t open(struct kos_uart* u, struct kos_uart_config const* cfg)
+        {
+            return kos_uart_open_window(u, PLACE, nullptr, cfg);
+        }
+
+        // A channel enable the bus discards: the last thing an open learns.
+        void refuse(struct kos_uart_config*) { g_reg_write = RegWrite::DISCARDED; }
+
+        uint32_t writes() { return g_reg_writes; }
+    };
 
     class UsicUartRegs : public ::testing::Test
     {
       protected:
         void SetUp() override
         {
-            prefill();
-            g_window[ru::off::FDR / 4u] = ru::FDR_DM_FRACTIONAL | 0x100u;
-            g_window[ru::off::BRG / 4u] = 0u;
-            g_reg_write = RegWrite::STORED;
+            UsicBench().power_on();
             cfg_.stats = &g_stats;
             cfg_.data_bits = 8u;
             cfg_.parity = KOS_UART_PARITY_NONE;
             cfg_.stop_bits = 1u;
-            uart_.regs = POISON;
         }
 
         void TearDown() override
@@ -308,53 +331,37 @@ namespace
     };
 }
 
-TEST_F(UsicUartRegs, an_open_the_cfg_check_refuses_leaves_regs_0)
-{
-    cfg_.rsv = 1u;
-    EXPECT_EQ(kos_uart_open_window(&uart_, PLACE, nullptr, &cfg_), -KOS_EINVAL);
-    EXPECT_EQ(uart_.regs, 0u);
-}
-
-TEST_F(UsicUartRegs, an_open_whose_channel_enable_the_platform_refuses_leaves_regs_0)
+TEST_F(UsicUartRegs, an_open_whose_channel_enable_the_platform_refuses_or_the_bus_discards_is_eperm)
 {
     g_reg_write = RegWrite::REFUSED;
     EXPECT_EQ(kos_uart_open_window(&uart_, PLACE, nullptr, &cfg_), -KOS_EPERM);
-    EXPECT_EQ(uart_.regs, 0u);
-}
-
-TEST_F(UsicUartRegs, an_open_whose_channel_enable_the_bus_discards_leaves_regs_0)
-{
     g_reg_write = RegWrite::DISCARDED;
     EXPECT_EQ(kos_uart_open_window(&uart_, PLACE, nullptr, &cfg_), -KOS_EPERM);
-    EXPECT_EQ(uart_.regs, 0u);
 }
 
-TEST_F(UsicUartRegs, an_open_that_cannot_report_its_rate_closes_the_channel_and_leaves_regs_0)
+TEST_F(UsicUartRegs, a_request_that_rounds_to_the_running_setting_is_served_at_its_rate)
 {
-    g_window[ru::off::FDR / 4u] = 0u;
+    cfg_.baud = 18035156u;
+    EXPECT_EQ(kos_uart_open_window(&uart_, PLACE, nullptr, &cfg_), 18000000)
+        << "72 MHz x 256 / 1024, nearer than the 257 step's rate";
+    cfg_.baud = 17964844u;
+    EXPECT_EQ(kos_uart_open_window(&uart_, PLACE, nullptr, &cfg_), 18000000)
+        << "nearer than the 255 step's rate";
+    EXPECT_EQ(kos_counter_load(&g_stats.measured), 0u) << "a channel that receives nothing";
+}
+
+TEST_F(UsicUartRegs, a_request_that_rounds_to_another_setting_is_refused_before_a_store)
+{
+    cfg_.baud = 18035157u;
     EXPECT_EQ(kos_uart_open_window(&uart_, PLACE, nullptr, &cfg_), -KOS_ENOTSUP);
-    EXPECT_EQ(uart_.regs, 0u);
-    EXPECT_EQ(word(ru::off::CCR), 0u) << "a refused open left the channel enabled";
-}
-
-TEST_F(UsicUartRegs, a_refused_open_whose_close_the_platform_denies_still_leaves_regs_0)
-{
-    g_window[ru::off::FDR / 4u] = 0u;
-    g_stored_first = 1u;
-    g_reg_write = RegWrite::REFUSED;
+    cfg_.baud = 17964843u;
     EXPECT_EQ(kos_uart_open_window(&uart_, PLACE, nullptr, &cfg_), -KOS_ENOTSUP);
-    EXPECT_EQ(uart_.regs, 0u);
-}
-
-TEST_F(UsicUartRegs, a_close_zeroes_regs_and_a_second_one_touches_nothing)
-{
-    ASSERT_GT(kos_uart_open_window(&uart_, PLACE, nullptr, &cfg_), 0);
-    EXPECT_EQ(kos_uart_close(&uart_), 0);
-    EXPECT_EQ(word(ru::off::CCR), 0u);
-    EXPECT_EQ(uart_.regs, 0u);
-    g_window[ru::off::CCR / 4u] = SENTINEL;
-    EXPECT_EQ(kos_uart_close(&uart_), 0);
-    EXPECT_EQ(word(ru::off::CCR), SENTINEL) << "a store through regs 0";
+    cfg_.baud = 0u;
+    g_window[ru::off::FDR / 4u] = 0u;
+    EXPECT_EQ(kos_uart_open_window(&uart_, PLACE, nullptr, &cfg_), -KOS_ENOTSUP)
+        << "a rate it cannot read back";
+    EXPECT_EQ(word(ru::off::CCR), SENTINEL);
+    EXPECT_EQ(word(ru::off::INPR), SENTINEL);
 }
 
 TEST_F(UsicUartRegs, a_close_the_platform_denies_keeps_regs_for_a_retry)
@@ -371,4 +378,9 @@ TEST_F(UsicUartRegs, a_close_the_platform_denies_keeps_regs_for_a_retry)
     EXPECT_EQ(kos_uart_close(&uart_), 0);
     EXPECT_EQ(uart_.regs, 0u);
     EXPECT_EQ(word(ru::off::CCR), 0u);
+}
+
+namespace kickos::test::uart
+{
+    INSTANTIATE_TYPED_TEST_SUITE_P(Usic, UartContract, UsicBench);
 }

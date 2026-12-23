@@ -62,7 +62,7 @@ namespace kickos::rtusb::reg
     constexpr uint32_t USBSTS_UI = 1u << 0;  // a dTD with IOC retired, or a short packet
     constexpr uint32_t USBSTS_UEI = 1u << 1; // USB error
     constexpr uint32_t USBSTS_PCI = 1u << 2; // port change: the port reached FS or HS
-    constexpr uint32_t USBSTS_SEI = 1u << 4; // system error on a bus-master read
+    constexpr uint32_t USBSTS_SEI = 1u << 4; // system error: a bus-master read answered in error
     constexpr uint32_t USBSTS_URI = 1u << 6; // USB reset received
     constexpr uint32_t USBSTS_SRI = 1u << 7; // SOF received
     constexpr uint32_t USBSTS_SLI = 1u << 8; // DCSuspend
@@ -73,6 +73,7 @@ namespace kickos::rtusb::reg
     constexpr uint32_t USBINTR_UE = USBSTS_UI;
     constexpr uint32_t USBINTR_UEE = USBSTS_UEI;
     constexpr uint32_t USBINTR_PCE = USBSTS_PCI;
+    constexpr uint32_t USBINTR_SEE = USBSTS_SEI;
     constexpr uint32_t USBINTR_URE = USBSTS_URI;
     constexpr uint32_t USBINTR_SLE = USBSTS_SLI;
 

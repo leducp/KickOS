@@ -341,6 +341,7 @@ extern "C"
         // THREAD, so the survives-a-restart property <kickos/sys/uart.h> states does not hold.
         struct kos_uart_stats stats;
         mem_zero(&stats, sizeof(stats));
+        kos_uart_stats_measure(&stats, KOS_UART_STAT_TX_BYTES | KOS_UART_STAT_TX_DROPPED);
         // Frame-local and single-threaded; atomic to match simcon_serve_one's signature.
         kickos::Atomic<uint32_t, kickos::Order::RELAXED> mode{0};
 #if defined(KICKOS_SIMCON_EXIT_AFTER) && KICKOS_SIMCON_EXIT_AFTER > 0

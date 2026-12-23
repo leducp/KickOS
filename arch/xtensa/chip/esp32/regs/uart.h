@@ -69,8 +69,9 @@ namespace kickos::esp32::reg::uart
     constexpr uint32_t CONF0_STOP_BIT_NUM_MASK = 0x3u;
     constexpr uint32_t CONF0_RXFIFO_RST = 1u << 17; // R/W, NOT self-clearing
     constexpr uint32_t CONF0_TXFIFO_RST = 1u << 18; // R/W, NOT self-clearing
-    // Module clock select: 1 = APB_CLK, 0 = REF_TICK. CLKDIV below is computed against
-    // the 80 MHz APB, so clearing this re-times every byte.
+    // Module clock select: 1 = APB_CLK, 0 = REF_TICK (TRM section 19.3.2). CLKDIV divides
+    // whichever is selected, so a divisor computed against APB runs at another rate with this
+    // clear.
     constexpr uint32_t CONF0_TICK_REF_ALWAYS_ON = 1u << 27;
 
     // CONF1 thresholds (TRM Register 19.10), 7 bits each.
@@ -79,15 +80,20 @@ namespace kickos::esp32::reg::uart
     constexpr uint32_t RXFIFO_FULL_THRHD_S = 0; // [6:0]
     constexpr uint32_t RXFIFO_FULL_THRHD_MASK = 0x7Fu;
 
-    // CLKDIV fractional divider (TRM Register 19.6): integer [19:0], 1/16 fraction [23:20].
+    // CLKDIV fractional divider (TRM Register 19.6): UART_CLKDIV, "the integral part", in [19:0]
+    // and UART_CLKDIV_FRAG, "the decimal part", in [23:20]. THE TRM STATES NO WEIGHT FOR THE
+    // FRACTION and no lowest divisor: sixteenths are what ESP32-C6 TRM v1.2 section 27.4.3.1
+    // states for the same two fields.
     constexpr uint32_t CLKDIV_INT_MASK = 0xFFFFFu;
-    constexpr uint32_t CLKDIV_FRAC_S = 20;
+    constexpr uint32_t CLKDIV_FRAG_S = 20;
+    constexpr uint32_t CLKDIV_FRAG_MASK = 0xFu;
 
-    // baud = clk / (CLKDIV + FRAC/16), the sixteenths truncated.
+    // baud = clk / (CLKDIV + FRAG/16), the sixteenths truncated.
     constexpr uint32_t clkdiv(uint32_t clk, uint32_t baud)
     {
         uint32_t const clkdiv16 = (clk << 4) / baud;
-        return ((clkdiv16 & 0xFu) << CLKDIV_FRAC_S) | ((clkdiv16 >> 4) & CLKDIV_INT_MASK);
+        return ((clkdiv16 & CLKDIV_FRAG_MASK) << CLKDIV_FRAG_S)
+               | ((clkdiv16 >> 4) & CLKDIV_INT_MASK);
     }
 
     // Default FIFO block per controller, out of the 1024-byte RAM the three UARTs share

@@ -324,6 +324,25 @@ namespace
         irq.detach();
     }
 
+    // No client writes and the device raises nothing: the announce's own doorbell sends it.
+    TEST(UartFlush, the_announce_leaves_with_no_client_writing)
+    {
+        arm_reset();
+        uart::shared_init(&g_sh);
+        std::thread irq = start_irq_thread(&g_sh);
+        wait_parked();
+        uart::announce(&g_sh, "[uart] up\n");
+        wait_parked();
+        EXPECT_EQ(kos_byte_ring_used(&g_sh.tx), 0u);
+        {
+            std::lock_guard<std::mutex> lk(g_lock);
+            EXPECT_EQ(std::string(reinterpret_cast<char const*>(g_fifo), g_fifo_used),
+                      "[uart] up\n");
+        }
+        retire_irq_thread();
+        irq.detach();
+    }
+
     // The IRQ thread tests a busy transmitter once per wake and never waits on it: the service
     // thread rings again at each poll until the test finds it drained.
     TEST(UartFlush, a_busy_transmitter_is_tested_once_per_ring_and_never_waited_on)

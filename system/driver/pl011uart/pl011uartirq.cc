@@ -18,13 +18,6 @@
 
 namespace uart = kickos::uart;
 
-namespace
-{
-    constexpr uart::UartParams k_uart = {
-        .announce = "[pl011uart] device up (IRQ TX/RX)\n",
-        .prime = false
-    };
-}
-
 // Not 0: a board may boot with no divisor to adopt, as QEMU virt does.
-KICKOS_UART_CONSOLE_SERVICE(pl011uart, k_uart, /*fallback_baud=*/115200u);
+KICKOS_UART_CONSOLE_SERVICE(pl011uart, "[pl011uart] device up (IRQ TX/RX)\n",
+                            /*fallback_baud=*/115200u);

@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Philippe Leduc
 //
 // The 16550 as this chip seats it. Register and bit names: Texas Instruments PC16550D data sheet,
-// SNLS378C (June 1995, revised May 2015), section 8.6 (Tables 1 and 2, 8.6.2 to 8.6.7).
+// SNLS378C, section 8.6 (Tables 1 and 2, 8.6.2 to 8.6.7).
 
 #ifndef KICKOS_ARCH_RISCV_CHIP_VIRT_RV64_REGS_NS16550_H
 #define KICKOS_ARCH_RISCV_CHIP_VIRT_RV64_REGS_NS16550_H
@@ -11,18 +11,14 @@
 
 namespace kickos::ns16550
 {
-    // Bytes between two registers, and bytes of one access to a register: 1 or 4.
-    constexpr uintptr_t REG_SPACING = 1u;
-    constexpr uint32_t REG_WIDTH = 1u;
-
     // The clock the divisor counts: `clock-frequency` of the `serial@10000000` node in the
     // device tree QEMU publishes.
     constexpr uint32_t CLOCK_HZ = 3686400u;
 
     constexpr uint32_t TX_FIFO_DEPTH = 16u; // 8.4.1
 
-    // Register numbers (Table 2). DLL and DLM take the places of RBR/THR and IER while LCR.DLAB
-    // is set.
+    // Register offsets, one byte each (Table 2). DLL and DLM take the places of RBR/THR and IER
+    // while LCR.DLAB is set.
     constexpr uintptr_t REG_RBR = 0;
     constexpr uintptr_t REG_THR = 0;
     constexpr uintptr_t REG_DLL = 0;
@@ -46,6 +42,7 @@ namespace kickos::ns16550
     constexpr uint32_t LCR_STB = 1u << 2; // 2 stop bits, 1.5 at a 5-bit word
     constexpr uint32_t LCR_PEN = 1u << 3;
     constexpr uint32_t LCR_EPS = 1u << 4;
+    constexpr uint32_t LCR_STICK = 1u << 5; // with PEN: the parity bit is the inverse of EPS
     constexpr uint32_t LCR_DLAB = 1u << 7;
 
     constexpr uint32_t MCR_DTR = 1u << 0;

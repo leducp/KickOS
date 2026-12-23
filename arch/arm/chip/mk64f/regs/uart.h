@@ -61,8 +61,9 @@ namespace kickos::mk64f::reg::uart
     // reads. OR blocks RDRF while set, so a handler that ignores them wedges RX.
     constexpr uint8_t S1_RX_ERRORS = S1_OR | S1_NF | S1_FE | S1_PF;
     // The flags that condemn the byte in D. OR does not: the overflowing word is the one lost,
-    // and the data already in the buffer "is not affected" (RM 52.3.5).
-    constexpr uint8_t S1_BYTE_ERRORS = S1_NF | S1_FE | S1_PF;
+    // and the data already in the buffer "is not affected" (RM 52.3.5). Nor does NF: the byte
+    // framed and its parity held.
+    constexpr uint8_t S1_BYTE_ERRORS = S1_FE | S1_PF;
 
     // C3 (RM 52.3.7). ORIE routes S1.OR onto the error vector.
     constexpr uint8_t C3_ORIE = 1u << 3;
