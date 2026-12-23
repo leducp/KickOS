@@ -238,9 +238,8 @@ void arch_console_reclaim_window(uintptr_t* base, size_t* size)
 // Panic-path reclaim after a userspace driver may have garbled every writable register in the
 // window. Runs privileged with IRQs masked; MUST be idempotent and re-entrant: straight-line
 // ABSOLUTE stores, no read-modify-write.
-// Bytes a dead driver left in the TX FIFO may still shift out ahead of the dump: with FEN clear
-// they stay behind a 1-byte holding register (DS 4.2.3.2.5 / 12.1.3.2.5), whatever DDI 0183G
-// 3.3.8 says. The pin mux and pads are outside the window, and a task holds the console pins
+// Bytes a dead driver left in the TX FIFO are lost: clearing FEN empties it, as DDI 0183G 3.3.8
+// says and the RP2040 shows, whatever its DS 4.2.3.2.5 says. The pin mux and pads are outside the window, and a task holds the console pins
 // only where its composition names them; RESETS and CLOCKS are reserved blocks.
 void arch_console_reclaim(void)
 {

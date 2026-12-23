@@ -302,27 +302,27 @@ listed only for what no emulator and no host test shows.
 
 - [ ] `rootauth` wherever a capture of it exists, and `selftest` but on f411disco, frdmk64f and
       xmc4800-relax: their authority arms now claim an interrupt line where they muxed a pin (M11.8).
-- [ ] **UART receive has run on frdmk64f and pizero2350 alone**, since the bench tools send no byte.
-      Give them a host sender, then:
+- [ ] **UART receive has run on frdmk64f, pizero2350 and picopi alone**, since the bench tools send no
+      byte. Give them a host sender, then:
       - run `uartirqwit` on every other board with a UART driver; the cables of f411disco and rx72m carry
-        no wire to the board's receive pin. On each part it also shows the receive
-        interrupt or timeout, a byte with a framing, parity or break error dropped and counted, and an
+        no wire to the board's receive pin;
+      - on every part, show a byte with a framing, parity or break error dropped and counted, and an
         overrun counted in `rx_dropped`; a noisy byte counted in `rx_noise` on f411disco, blackpill and
         frdmk64f needs a line that is noisy and still frames;
-      - send a byte to the CDC console of picopi and pizero2350. teensy41 has taken a few, from a
-        terminal's echo.
+      - send a byte to the CDC console of pizero2350. teensy41 has taken a few, from a terminal's echo.
 - [ ] **By eye, the terminal panic's LED blink:** teensy41, esp32-wroom, esp32c6-wroom, xmc4800-relax,
       f411disco, blackpill, and picopi on an official Pico (the bench's clone has no LED on GPIO25).
 - [ ] **The console driver's bring-up line with no client writing** (`uartquiet`): every board with a
-      UART console driver but rx72m, xmc4800-relax, esp32c6-wroom, esp32-wroom, f411disco and frdmk64f.
-- [ ] **The USB consoles of picopi and teensy41 under the current driver class** (`usbcdcwit`,
-      `wallclock_usb`), each opening its device by window place.
+      UART console driver but rx72m, xmc4800-relax, esp32c6-wroom, esp32-wroom, f411disco, frdmk64f and
+      picopi.
+- [ ] **The USB console of teensy41 under the current driver class** (`usbcdcwit`,
+      `wallclock_usb`), opening its device by window place.
 - [ ] **A rate at each end of the divisor's range**, on every UART engine that programs one.
 - [ ] **A capture crossing a 32-bit wrap of the clock** on f411disco, teensy41 and rx72m, whose wrap is
       now counted by the overflow interrupt; `sam3x8e` once a due works.
-- [ ] **A plain reboot on picopi (watchdog) and teensy41 (AIRCR).**
+- [ ] **A plain reboot on teensy41 (AIRCR).**
       `rebootdemo` lands in the boot device there and never reaches it.
-- [ ] **A failed CDC bring-up traps** (a planted failure): picopi, teensy41.
+- [ ] **A failed CDC bring-up traps** (a planted failure): teensy41.
 - [ ] **The USB console across an unplug, a replug and a host suspend** (picopi, pizero2350, teensy41).
       Waits for a bench that powers the board from another supply. After a replug the stream resumes
       with the identity rows and loses at most one packet, counted in `tx_dropped`; after a suspend it
@@ -346,18 +346,9 @@ listed only for what no emulator and no host test shows.
 - [ ] A J-Link finds the debug port of a running KickOS and cannot power it up, so a reflash needs
       a power cycle into BOOTSEL. The cause is unknown; that both cores asleep gate the debug bus is a
       guess.
-- [ ] The selftest and `uartconsole` under `pl011uart`, judged by `tests/integration/check_uartconsole.sh`.
-      QEMU's PL011 never refuses a byte, ignores the divisor and never sets BUSY, so what is owed is
-      the transmit interrupt and its refill, the receive timeout, the flush asleep on BUSY, and stick
-      parity.
-- [ ] One capture of a byte queued under a stopped transmitter and then an LCR_H write with FEN clear.
-      The manuals disagree on whether it flushes the FIFO, and `arch_console_reclaim` states both.
+- [ ] Under `pl011uart`: the flush asleep on BUSY, and stick parity. QEMU's PL011 never sets BUSY.
 - [ ] A driver granted UART1 echoing bytes through a loopback wire: its reset released by
       `kos_periph_enable`, its clock from `kos_periph_clock_hz`.
-- [ ] `ucasrewind` from a `KICKOS_WITNESS_REWIND` build, judged by `tests/integration/check_rewind.sh`:
-      the first run of the PendSV rewind.
-- [ ] `pspguard_svcdepth`: the SVC frame built on the kernel block, which no emulator shows, none having
-      an armv6m privilege ring.
 
 ### RP2350 (pizero2350)
 
