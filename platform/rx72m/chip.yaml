@@ -176,7 +176,17 @@ devices:
   # One byte per port in each register row, PMR beside PDR and PODR, so a grant of the window
   # reaches every pin's general-I/O switch, the console's included. Each port's DSCR2 sits in
   # /raw/mpc.
-  port: { window: [0x0008C000, 0x100], symbol: PORT, ref: "Table 5.1 List of I/O Registers (Address Order), p.243" }
+  # A pin exists where its port has a PmnPFS register (23.2.2 to 23.2.25, pp.923-961).
+  port:
+    window: [0x0008C000, 0x100]
+    pins: 192
+    pin_names:
+      format: "P{port}{bit}"
+      ports: ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", A, B, C, D, E, F, G, H, J, K, L, M, N, Q]
+      bits: [0xAF, 0xFF, 0xFF, 0x1F, 0xFF, 0xF7, 0xDF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x27, 0xFF,
+             0xFF, 0x2F, 0xFF, 0xFF, 0xFF, 0x3F, 0xFF]
+    symbol: PORT
+    ref: "Table 5.1 List of I/O Registers (Address Order), p.243"
   # PWPR and every pin's PFS: a holder would route any pin, the console's included, past
   # arch_pinmux_set.
   mpc: { window: [0x0008C100, 0x100], owner: kernel, symbol: MPC, ref: "Table 5.1 List of I/O Registers (Address Order), p.246" }
@@ -283,12 +293,11 @@ pad:
 # is one byte per port in a row, so a pin's `gpio` bit is its bit along the row: port index
 # times 8 plus n, the index running 0 to 9, A to H, J to N, then Q, with no gaps (PB is 11).
 pins:
-  P12: { psel15: { function: riic0.scl, ref: "Table 23.5 Register Settings for Input/Output Pin Function, p.926" }, gpio: port.10 }
-  P13: { psel15: { function: riic0.sda, ref: "Table 23.5 Register Settings for Input/Output Pin Function, p.926" }, gpio: port.11 }
-  P16: { psel15: { function: riic2.scl, ref: "Table 23.5 Register Settings for Input/Output Pin Function, p.926" }, gpio: port.14 }
-  P17: { psel15: { function: riic2.sda, ref: "Table 23.5 Register Settings for Input/Output Pin Function, p.926" }, gpio: port.15 }
-  P20: { psel15: { function: riic1.sda, ref: "Table 23.8 Register Settings for Input/Output Pin Function, p.929" }, gpio: port.16 }
-  P21: { psel15: { function: riic1.scl, ref: "Table 23.8 Register Settings for Input/Output Pin Function, p.929" }, gpio: port.17 }
-  P80: { gpio: port.64 }
-  PB0: { psel11: sci6.rxd, gpio: port.88 }
-  PB1: { psel11: sci6.txd, gpio: port.89 }
+  P12: { psel15: { function: riic0.scl, ref: "Table 23.5 Register Settings for Input/Output Pin Function, p.926" } }
+  P13: { psel15: { function: riic0.sda, ref: "Table 23.5 Register Settings for Input/Output Pin Function, p.926" } }
+  P16: { psel15: { function: riic2.scl, ref: "Table 23.5 Register Settings for Input/Output Pin Function, p.926" } }
+  P17: { psel15: { function: riic2.sda, ref: "Table 23.5 Register Settings for Input/Output Pin Function, p.926" } }
+  P20: { psel15: { function: riic1.sda, ref: "Table 23.8 Register Settings for Input/Output Pin Function, p.929" } }
+  P21: { psel15: { function: riic1.scl, ref: "Table 23.8 Register Settings for Input/Output Pin Function, p.929" } }
+  PB0: { psel11: sci6.rxd }
+  PB1: { psel11: sci6.txd }

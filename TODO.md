@@ -367,6 +367,8 @@ listed only for what no emulator and no host test shows.
       again. Two things the boot does not report: the flash read mode the boot ROM settles on by trial,
       and the fall back to 12 MHz where a PLL does not lock (`arch/arm/chip/rp2xxx`). Report both.
 - [ ] Stick parity on the PL011.
+- [ ] A pin of the upper bank (GPIO32 to 47) muxed on the board, whose SD card and HDMI sit there: none
+      has been.
 - [ ] A `KICKOS_SPLIM_PLANT` capture that goes red with the stack limits restored after SP.
 - [ ] pizero2350-flat: the PMSAv8 regions rounded by the chip file's granule.
 
@@ -466,6 +468,8 @@ listed only for what no emulator and no host test shows.
       and the open after it.
 - [ ] The RIIC pins' drive capacity: the manual gives its timing with high-drive output (UM Table
       65.39), and the pad word `kos_pinmux_set` takes carries no such bit. Goes with M11.8.1.
+- [ ] P53 and P65 have no PmnPFS register, so the chip file does not name them and no task can hold
+      them.
 - [ ] `ucasrewind` from a `KICKOS_WITNESS_REWIND` build with the `mov.l r15, 8[r0]` write-back dropped,
       going red on the word (command in `docs/reference/bench.md`). The green run exists.
 - [ ] The system's end masking interrupts (`mvtipl #15`, `arch/rx/chip/rx72m/chip_rx72m.cc`): no capture
@@ -543,6 +547,8 @@ Owed to a real part:
 - [ ] The UART bring-up: clock root, baud and pads; the console handover with the pads from the board
       file; a console on a UART the loader did not bring up, the boot-span EL refusal printing on it;
       a driver granted UART2 muxing its pads and echoing; UART4's RX with input select 8.
+- [ ] `platform/imx8mp/chip.yaml` names the UART pads alone. Name every pad: its GPIO is ALT0 on some and
+      ALT5 on others, which one `gpio` list for the chip cannot say. Goes with this chip's driver work.
 - [ ] The watchdogs: a boot with no firmware still up past 16 s; under the vendor firmware, what
       `kos_periph_enable` on a granted WDOG2 does. The store is the kernel's own
       (`arch/arm64/chip/imx8mp/chip_imx8mp.cc`), so a refusal more likely ends the system than the task.

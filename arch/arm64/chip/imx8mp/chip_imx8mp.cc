@@ -107,13 +107,14 @@ namespace
 
     using kickos::imx8mp::pinmux::sw_mux;
     using kickos::imx8mp::pinmux::sw_pad;
-#define KICKOS_IMX8MP_MUXED_PAD(port, bit) and (port) == 5u and (bit) >= 22u and (bit) <= 29u
+#define KICKOS_IMX8MP_MUXED_PAD(id) \
+    and (id) >= 5u * KICKOS_CHIP_PORT_PINS + 22u and (id) <= 5u * KICKOS_CHIP_PORT_PINS + 29u
     static_assert(true KICKOS_CHIP_PINS(KICKOS_IMX8MP_MUXED_PAD), "sw_mux addresses GPIO5's pads 22 to 29 alone");
 #undef KICKOS_IMX8MP_MUXED_PAD
 
-    constexpr bool pad_listed(uint32_t port, uint32_t pin)
+    constexpr bool pad_listed(uint32_t pin)
     {
-#define KICKOS_CHIP_PIN(p, bit) or (port == (p) and pin == (bit))
+#define KICKOS_CHIP_PIN(id) or pin == (id)
         return false KICKOS_CHIP_PINS(KICKOS_CHIP_PIN);
 #undef KICKOS_CHIP_PIN
     }
@@ -359,10 +360,12 @@ int arch_periph_enable(uintptr_t base)
 
 // KOS_SYS_PINMUX_SET over the pads the chip file lists (pinmux.h holds the func encoding). Every
 // check runs before any register write.
-int arch_pinmux_set(uint32_t port, uint32_t pin, uint32_t func)
+int arch_pinmux_set(uint32_t id, uint32_t func)
 {
+    uint32_t const port = id / KICKOS_CHIP_PORT_PINS;
+    uint32_t const pin = id % KICKOS_CHIP_PORT_PINS;
     kickos::imx8mp::pinmux::Plan const p = kickos::imx8mp::pinmux::plan(
-        port, pin, func, pad_listed(port, pin), kickos::board_pin_kernel_owned(port, pin));
+        port, pin, func, pad_listed(id), kickos::board_pin_kernel_owned(id));
     if (p.rc != 0)
     {
         return p.rc;

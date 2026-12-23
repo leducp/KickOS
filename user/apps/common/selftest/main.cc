@@ -7650,8 +7650,8 @@ namespace
     // gate that lets the call through returns its own answer (-KOS_ENOSYS on a
     // declining-fallback target like the sim, -KOS_EINVAL where a chip owns the block).
     void auth_noop(void*) {}
+    constexpr kos_pin_t NO_PIN = 0xFFFFu;
     Atomic<int32_t, Order::RELAXED> g_auth_pinmux{-99};    // AUTH_PINMUX held    -> anything but -KOS_EPERM
-    Atomic<int32_t, Order::RELAXED> g_auth_badpin{-99};    // and an out-of-range pin is refused
     Atomic<int32_t, Order::RELAXED> g_auth_shutdown{-99};  // AUTH_SYSTEM absent  -> -KOS_EPERM
     Atomic<int32_t, Order::RELAXED> g_auth_regrant{-99};   // may not hand on a bit it does not hold
     Atomic<int32_t, Order::RELAXED> g_auth_toomany{-99};   // cap_count above the spawn-grant bound
@@ -7669,10 +7669,9 @@ namespace
     kos_cap_grant g_auth_two[2];   // ditto
     void auth_worker(void*) // UNPRIVILEGED, authority = AUTH_PINMUX; caps: note@0
     {
-        // The bit it HOLDS: past the gate, so pinmux answers for itself, refusing an
-        // out-of-range port and pin before any hardware write.
-        g_auth_pinmux = kos_pinmux_set(99u, 0u, 0x10u);
-        g_auth_badpin = kos_pinmux_set(0u, 99u, 0x10u);
+        // The bit it HOLDS: past the gate, so pinmux answers for itself, refusing a pin no chip
+        // has before any hardware write.
+        g_auth_pinmux = kos_pinmux_set(NO_PIN, 0x10u);
         // A bit it does NOT hold, at a different gate: proves the bits are independent
         // rather than one lump. Safe to call only BECAUSE the child lacks AUTH_SYSTEM: were
         // it granted, the run ends here with a clean status, which the harness sees as a
@@ -7723,7 +7722,7 @@ namespace
         g_auth_narrowobj = kos_cap_narrow(child_cap(0), KOS_CAP_SIGNAL);
         // Every bit of the word in the mask: narrowing by it gives nothing up.
         g_auth_narrowall = kos_cap_narrow(KOS_CAP_AUTHORITY, 0xFFFFFFFFu);
-        g_auth_kept = kos_pinmux_set(99u, 0u, 0x10u);
+        g_auth_kept = kos_pinmux_set(NO_PIN, 0x10u);
         // A NONZERO mask naming a bit this worker does not hold. The mask is not the new
         // word: narrowing intersects, so asking for AUTH_SYSTEM here must not grant it.
         // A verbatim-seat bug (word = mask) passes a mask-0 test and fails this one.
@@ -7732,7 +7731,7 @@ namespace
         // Needs no authority of its own, and cannot widen: mask 0 gives up everything.
         g_auth_narrow = kos_cap_narrow(KOS_CAP_AUTHORITY, 0);
         // The SAME gate that answered for itself at the top of this worker now refuses.
-        g_auth_dropped = kos_pinmux_set(99u, 0u, 0x10u);
+        g_auth_dropped = kos_pinmux_set(NO_PIN, 0x10u);
     }
     void t_authority_cap()
     {
@@ -7759,8 +7758,6 @@ namespace
         TAP_CHECK(hold.joined());
         int32_t const auth_pinmux = g_auth_pinmux;
         TAP_CHECK(auth_pinmux != -KOS_EPERM and auth_pinmux < 0);
-        int32_t const auth_badpin = g_auth_badpin;
-        TAP_CHECK(auth_badpin != -KOS_EPERM and auth_badpin < 0);
         int32_t const auth_shutdown = g_auth_shutdown;
         TAP_CHECK(auth_shutdown == -KOS_EPERM);
         int32_t const auth_regrant = g_auth_regrant;

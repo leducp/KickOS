@@ -10,9 +10,9 @@
 
 namespace kickos
 {
-    constexpr bool board_pin_kernel_owned(uint32_t port, uint32_t pin)
+    constexpr bool board_pin_kernel_owned(uint32_t pin)
     {
-#define KICKOS_KERNEL_PIN(p, bit) or (port == (p) and pin == (bit))
+#define KICKOS_KERNEL_PIN(id) or pin == (id)
         return false KICKOS_BOARD_KERNEL_PINS(KICKOS_KERNEL_PIN);
 #undef KICKOS_KERNEL_PIN
     }

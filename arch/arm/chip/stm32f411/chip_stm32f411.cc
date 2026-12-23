@@ -8,6 +8,7 @@
 // clock results. Peripheral clocks run in WFI, so the TXE drain continues while the core sleeps.
 
 #include "regs.h"
+#include <kickos/chip_limits.h>
 #include <kickos/chip_mmap.h>
 #include "irq.h"
 #include <chip_layout.h>
@@ -372,8 +373,10 @@ constexpr uint32_t PINMUX_OUT_HIGH = 1u << 8;
 //   [8]   PINMUX_OUT_HIGH, output-only
 // The port's AHB1ENR bit is gated first (an unclocked GPIO access faults). PUPDR/OSPEEDR stay at
 // reset.
-int arch_pinmux_set(uint32_t port, uint32_t pin, uint32_t func)
+int arch_pinmux_set(uint32_t id, uint32_t func)
 {
+    uint32_t const port = id / KICKOS_CHIP_PORT_PINS;
+    uint32_t const pin = id % KICKOS_CHIP_PORT_PINS;
     if (not kickos::stm32f411::pinmux::port_present(port) or pin > 15u)
     {
         return -KOS_EINVAL;
@@ -384,7 +387,7 @@ int arch_pinmux_set(uint32_t port, uint32_t pin, uint32_t func)
     {
         return -KOS_EINVAL;
     }
-    if (kickos::board_pin_kernel_owned(port, pin))
+    if (kickos::board_pin_kernel_owned(id))
     {
         return -KOS_EBUSY;
     }

@@ -11,6 +11,7 @@
 //
 // LED6 (P80, active-low, board UM r12uz0098ej0110 Table 5-9) is also the kernel's diagnostic LED.
 
+#include <kickos/chip_limits.h>
 #include <kickos/chip_mmap.h>
 #include <kickos/kos.h>
 #include <kickos/sys.h>
@@ -43,11 +44,9 @@ namespace
     constexpr uint32_t PINMUX_PFS_EN = 1u << 9;
     constexpr uint32_t PFS_PSEL_HIZ = 0x00u; // general I/O
 
-    // The console's TXD6 pin, which the kernel owns for life (port index 0x0B).
-    constexpr uint32_t PORTB = 0x0Bu;
-    constexpr uint32_t PB1 = 1u;
-    // PB1PFS (UM sec.23.2): PFS block at MPC + 0x40, one byte per pin, eight per port.
-    constexpr uintptr_t PB1PFS = kickos::rx::mmap::MPC + 0x40u + PORTB * 8u + PB1;
+    // PB1PFS (UM sec.23.2): PFS block at MPC + 0x40, one byte per pin, eight per port, which is
+    // how the chip file numbers a pin.
+    constexpr uintptr_t PB1PFS = kickos::rx::mmap::MPC + 0x40u + KICKOS_PIN_PB1;
 
     constexpr int DRIVER_BLINKS = 10;
     constexpr uint64_t HALF_PERIOD_NS = 250000000ull;
@@ -102,7 +101,7 @@ int main(int, char**)
     }
 
     // Both mux stages in one mediated call: PmnPFS PSEL=000000b and PORT8.PMR bit 0 clear.
-    int const mux = kos_pinmux_set(PORT8, P80, PINMUX_PFS_EN | PFS_PSEL_HIZ);
+    int const mux = kos_pinmux_set(KICKOS_PIN_P80, PINMUX_PFS_EN | PFS_PSEL_HIZ);
     char m[64];
     ksnprintf(m, sizeof(m), "[rxdrv] pinmux P80 -> general I/O rc %d\n", mux);
     kos::print(m);
@@ -112,7 +111,7 @@ int main(int, char**)
     }
     // If this refusal ever broke, this very write would dark the console, so a run stopping here
     // is itself the failure.
-    int const owned = kos_pinmux_set(PORTB, PB1, PINMUX_PFS_EN | PFS_PSEL_HIZ);
+    int const owned = kos_pinmux_set(KICKOS_PIN_PB1, PINMUX_PFS_EN | PFS_PSEL_HIZ);
     if (owned == -KOS_EBUSY)
     {
         kos::print("[rxdrv] pinmux PB1/TXD6 refused (-KOS_EBUSY): console pin is kernel-owned\n");

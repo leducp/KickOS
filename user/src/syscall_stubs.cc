@@ -299,12 +299,11 @@ int kos_cap_narrow(kos_cap_t cap, uint32_t mask)
                                          static_cast<uintptr_t>(mask), 0, 0, 0));
 }
 
-int kos_pinmux_set(uint32_t port, uint32_t pin, uint32_t func)
+int kos_pinmux_set(kos_pin_t pin, uint32_t word)
 {
     return static_cast<int>(arch_syscall(KOS_SYS_PINMUX_SET,
-                                         static_cast<uintptr_t>(port),
                                          static_cast<uintptr_t>(pin),
-                                         static_cast<uintptr_t>(func), 0, 0));
+                                         static_cast<uintptr_t>(word), 0, 0, 0));
 }
 
 int kos_handle_close(kos_cap_t cap)

@@ -739,11 +739,11 @@ int kos_periph_reg_write(uint32_t window, uint32_t offset, uint32_t value);
 // reserved index below KOS_CAP_FIRST_DYNAMIC, the kernel's seat.
 int kos_cap_narrow(kos_cap_t cap, uint32_t mask);
 
-// One-shot init-time pin-function config: point pin `pin` of port `port` at raw
-// chip function code `func` (the PC/PCR encoding, opaque here). Needs AUTH_PINMUX.
-// Returns 0, -KOS_EPERM (no authority), -KOS_EINVAL (out of range), -KOS_EBUSY
-// (kernel-owned pin, e.g. the console/diag-LED), or -KOS_ENOSYS (no chip backend).
-int kos_pinmux_set(uint32_t port, uint32_t pin, uint32_t func);
+// Writes `word`, the chip's own encoding of a pin's function and pad, to pin `pin`. Needs
+// AUTH_PINMUX.
+// Returns 0, -KOS_EPERM (no authority), -KOS_EINVAL (no such pin, or bits the chip does not
+// define), -KOS_EBUSY (a pin the kernel holds), or -KOS_ENOSYS (no chip backend).
+int kos_pinmux_set(kos_pin_t pin, uint32_t word);
 
 // Retune the core clock to a P-state. Returns the ACTUALLY-LANDED core Hz, which the caller
 // must compare against what the requested point implies. Needs KOS_AUTH_PSTATE. Returns 0

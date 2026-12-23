@@ -102,7 +102,7 @@ metadata declares, as `lines: { irq: /raw/usic0/sr1 }`.
 | `devices` | mapping | yes | one entry per device, keyed by its name |
 | `apertures` | list | on a part with a core whose unit protects memory without translating | the bus windows a device window lies in, each a `window` (`[base, size]`) and its `ref`; none overlaps a `memory` entry, and every window of a device the kernel does not hold lies inside one |
 | `memory` | mapping | on a part with a core that does not translate | ordinary memory windows -- on-chip RAM, flash, apertures -- each a `size` and either a `base` or, where clusters' maps differ, `at`, one base per cluster, or neither for the arena of a part the host runs, which the host places and the link has no region for, and `cluster` on an entry one cluster alone reaches; for the part, or each of its clusters, that does not translate, exactly one entry it reaches is marked `arena: true`, the RAM its user arena is carved from |
-| `pins` | mapping | no | each pin's functions |
+| `pins` | mapping | no | the functions of each pin that has one beside its GPIO |
 | `interrupts` | mapping | yes | `count`, the controller's line count; `soft_only_from`, the first line no hardware raises; `free_from`, the first line no device uses; `vectors`, the RX's INTB table size; each a number or `{ value: <number>, ref: <ref> }`. On a multi-architecture part the lines are source numbers, and the generator adds the built cluster's `line_offset` to each; every device's line is below `count` |
 | `timebase` | mapping | no | `hz`, the rate of the counter the kernel's clock and a user-mode read both count, a value or `{ value: <value>, ref: <ref> }`; generated as `KICKOS_CHIP_TIMEBASE_HZ` |
 | `reserved` | `none` | no | stated by a part whose protecting unit holds no window for the kernel, which the tool otherwise refuses: a protecting part marks the devices the kernel holds `owner: kernel` |
@@ -161,7 +161,16 @@ view.
 
 A pin entry maps each selector to the function it selects, as `<device>.<signal>`, and plain GPIO
 is the function whose selector is `gpio`, naming the device that holds the pin's port registers as
-`<device>.<k>.<bit>` for instance k of a repeated device and `<device>.<bit>` otherwise. Every pin
+`<device>.<k>.<bit>` for instance k of a repeated device and `<device>.<bit>` otherwise. That
+device states `pins`, the pins of one port, and `pin_names`, which names them all: every pin of the
+chip's largest package that `kos_pinmux_set` can mux, whatever a board's module or package brings out.
+So a composition may hold any of them, and `pins` lists only those with another function.
+`pin_names` is a mapping of `format`, as `"PT{port}{bit}"`; `ports`, each port's label; `bits`, a
+mask per port of the pins it has, all of them where absent; and `first`, the number of a port that
+stands alone. Where a port's names follow no format it is the list of them, in bit order. A pin's
+number, which `kos_pinmux_set` takes and
+`chip_limits.h` carries as `KICKOS_PIN_<name>`, is its port's number times `pins` plus its bit, the
+bit alone on a chip of one port. Every pin
 a board file names is a pin of its chip, and a console pin, an LED pin, a reserved pin or a chip
 select has a `gpio` function.
 A console pin's selector names the value its mux field takes, which reaches `board_pins.h`: the

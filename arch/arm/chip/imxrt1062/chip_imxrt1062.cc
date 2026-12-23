@@ -25,6 +25,7 @@
 #include "aipstz_gate.h"
 #include "pinmux.h"
 #include "mpu_rows.h"
+#include <kickos/chip_limits.h>
 #include <kickos/chip_mmap.h>
 #include "board_pins.h"
 #include "chip_layout.h"
@@ -355,21 +356,18 @@ namespace
         constexpr uintptr_t DATA = KICKOS_BOARD_CONSOLE_BASE + reg::lpuart::DATA_OFFSET;
     }
 
-    constexpr bool pad_listed(uint32_t port, uint32_t pin)
+    constexpr bool pad_listed(uint32_t pin)
     {
-#define KICKOS_CHIP_PIN(p, bit) or (port == (p) and pin == (bit))
+#define KICKOS_CHIP_PIN(id) or pin == (id)
         return false KICKOS_CHIP_PINS(KICKOS_CHIP_PIN);
 #undef KICKOS_CHIP_PIN
     }
-#define KICKOS_CHIP_PIN(p, bit) and ((p) == 1 or (p) == 2)
-    static_assert(true KICKOS_CHIP_PINS(KICKOS_CHIP_PIN), "sw_mux addresses the pads of GPIO banks 1 and 2 alone");
-#undef KICKOS_CHIP_PIN
     constexpr bool daisy_spares_console()
     {
         for (kickos::imxrt1062::pinmux::daisy_row const& row : kickos::imxrt1062::pinmux::DAISY)
         {
             if (row.select_input == CONSOLE.rx_select
-                and not kickos::board_pin_kernel_owned(row.port, row.pin))
+                and not kickos::board_pin_kernel_owned(row.port * KICKOS_CHIP_PORT_PINS + row.pin))
             {
                 return false;
             }
@@ -632,13 +630,15 @@ void arch_diag_led_set(int on)
 
 // KOS_SYS_PINMUX_SET, func encoded as pinmux::set states. SW_PAD_CTL stays at its reset default,
 // NOT safe for every pad.
-int arch_pinmux_set(uint32_t port, uint32_t pin, uint32_t func)
+int arch_pinmux_set(uint32_t id, uint32_t func)
 {
-    if (not pad_listed(port, pin))
+    uint32_t const port = id / KICKOS_CHIP_PORT_PINS;
+    uint32_t const pin = id % KICKOS_CHIP_PORT_PINS;
+    if (not pad_listed(id))
     {
         return -KOS_EINVAL;
     }
-    if (kickos::board_pin_kernel_owned(port, pin))
+    if (kickos::board_pin_kernel_owned(id))
     {
         return -KOS_EBUSY;
     }

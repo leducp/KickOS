@@ -698,7 +698,7 @@ namespace
         {KOS_SYS_IRQ_ACK, W0},
         {KOS_SYS_MUTEX_LOCK, W1 | W2},
         {KOS_SYS_NOTIFY_BIND, W0},
-        {KOS_SYS_PINMUX_SET, W0 | W1 | W2},
+        {KOS_SYS_PINMUX_SET, W0 | W1},
         {KOS_SYS_SHUTDOWN, I0 | W1},
         {KOS_SYS_TERMINAL_OUTCOME, W0},
         {KOS_SYS_PERIPH_ENABLE, W0},
@@ -1234,7 +1234,7 @@ uint64_t syscall_body(uintptr_t nr,
             {
                 return static_cast<uint64_t>(-KOS_EPERM);
             }
-            return static_cast<uint64_t>(arch_pinmux_set(a0, a1, a2));
+            return static_cast<uint64_t>(arch_pinmux_set(a0, a1));
         }
         case KOS_SYS_RAM_ALLOC:
         {

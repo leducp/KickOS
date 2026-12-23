@@ -7,6 +7,7 @@
 // a stable UART baud.
 
 #include "regs.h"
+#include <kickos/chip_limits.h>
 #include <kickos/chip_mmap.h>
 #include "board_pins.h"
 #include "chip_tables.h"
@@ -453,13 +454,15 @@ void arch_diag_led_set(int on)
 
 // KOS_SYS_PINMUX_SET. func is the raw 5-bit PC code (0x10 = output push-pull general-purpose;
 // 0x12 = push-pull alt-func-2, the console TX).
-int arch_pinmux_set(uint32_t port, uint32_t pin, uint32_t func)
+int arch_pinmux_set(uint32_t id, uint32_t func)
 {
+    uint32_t const port = id / KICKOS_CHIP_PORT_PINS;
+    uint32_t const pin = id % KICKOS_CHIP_PORT_PINS;
     if (not kickos::xmc::pinmux::port_present(port) or pin > 15u or func > rp::PC_FIELD_MASK)
     {
         return -KOS_EINVAL;
     }
-    if (kickos::board_pin_kernel_owned(port, pin))
+    if (kickos::board_pin_kernel_owned(id))
     {
         return -KOS_EBUSY;
     }

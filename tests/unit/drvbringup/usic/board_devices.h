@@ -11,16 +11,9 @@
 
 namespace kickos::xmc::board
 {
-    struct gpio_pin
-    {
-        uint32_t port;
-        uint32_t bit;
-    };
-
     struct device_pin
     {
-        uint32_t port;
-        uint32_t bit;
+        uint32_t pin;
         uint32_t select;
         uint32_t release;
         uint32_t input_select;
@@ -32,7 +25,7 @@ namespace kickos::xmc::board
         char const* device;
         device_pin const* pins;
         uint32_t pin_count;
-        gpio_pin const* chip_selects;
+        uint32_t const* chip_selects;
         uint32_t chip_select_count;
     };
 

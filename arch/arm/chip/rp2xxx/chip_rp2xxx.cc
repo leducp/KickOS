@@ -7,6 +7,7 @@
 #include <kickos/arch/arch.h>
 #include <kickos/arch/bounded_wait.h>
 #include <kickos/arch/console_poll.h>
+#include <kickos/chip_limits.h>
 #include <kickos/console_tx.h>
 #include <kickos/sys/abi.h>
 
@@ -132,9 +133,16 @@ namespace kickos::rp2xxx
         unreset(reg::resets::USBCTRL);
     }
 
-    // One store clears the pad's release bits and output disable, ahead of its input enable.
+    // One store clears the pad's release bits and output disable, ahead of its input enable. The
+    // SIO output is settled first, so the pin never drives what an earlier holder left there.
     void pin_function(uint32_t pin, uint32_t func)
     {
+        uintptr_t oe = reg::sio::gpio_oe_clr(pin);
+        if ((func & PIN_SIO_OUT) != 0u)
+        {
+            oe = reg::sio::gpio_oe_set(pin);
+        }
+        r32(oe) = 1u << (pin % 32u);
         r32(reg::io_bank0::gpio_ctrl(pin)) = func & PIN_FUNCSEL_MASK;
         uint32_t const clr = pad_clear(func, part::PAD_RELEASE, reg::pads::OD);
         if (clr != 0u)
@@ -144,10 +152,6 @@ namespace kickos::rp2xxx
         if ((func & PIN_INPUT) != 0u)
         {
             r32(reg::pads::gpio(pin) + ATOMIC_SET) = reg::pads::IE;
-        }
-        if ((func & PIN_SIO_OUT) != 0u)
-        {
-            r32(reg::sio::GPIO_OE_SET) = 1u << pin;
         }
     }
 }
@@ -304,13 +308,13 @@ uint64_t arch_clock_now(void)
 
 // One-shot pin-function config (KOS_SYS_PINMUX_SET), `func` packed as bringup_values.h states.
 // A peripheral input needs PIN_INPUT: the RP2350's input enable resets 0.
-int arch_pinmux_set(uint32_t port, uint32_t pin, uint32_t func)
+int arch_pinmux_set(uint32_t pin, uint32_t func)
 {
-    if (port != 0u or pin > 29u)
+    if (pin >= KICKOS_CHIP_PIN_COUNT)
     {
         return -KOS_EINVAL;
     }
-    if (kickos::board_pin_kernel_owned(port, pin))
+    if (kickos::board_pin_kernel_owned(pin))
     {
         return -KOS_EBUSY;
     }

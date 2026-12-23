@@ -12,6 +12,7 @@
 // CMake from KICKOS_CHIP). Register offsets are mirrored as local constexprs from the
 // canonical per-chip regs/ headers (cited below).
 
+#include <kickos/chip_limits.h>
 #include <kickos/kos.h>
 #include <kickos/sys.h>
 
@@ -111,7 +112,7 @@ int main(int, char**)
            static_cast<unsigned>(PORT), static_cast<unsigned>(PIN));
     fflush(stdout);
 
-    int const mux_rc = kos_pinmux_set(PORT, PIN, MUX);
+    int const mux_rc = kos_pinmux_set(KICKOS_GPIOBLINK_ID, MUX);
     uintptr_t const win =
         reinterpret_cast<uintptr_t>(kos_window_addr(kos_grant_mmio(KICKOS_GPIOBLINK_DEVICE)));
     if (mux_rc != 0 or win == 0u)

@@ -897,10 +897,12 @@ toolchain file with a fresh cache, inheriting the environment but never a `-D` c
 ### Pin-function config (`arch_pinmux_set`)
 
 One-shot init-time pin muxing is an arch/chip-seam entry
-(`arch/include/kickos/arch/arch.h`): `int arch_pinmux_set(uint32_t port, uint32_t
-pin, uint32_t func)`, reached from userspace as syscall `KOS_SYS_PINMUX_SET` (33),
-gated on `AUTH_PINMUX`. `func` is a **chip-opaque** function code (the PORT/PCR/IOCR
-encoding), so the ABI `{port, pin, func}` stays vendor-neutral while each backend
+(`arch/include/kickos/arch/arch.h`): `int arch_pinmux_set(uint32_t pin, uint32_t word)`,
+reached from userspace as syscall `KOS_SYS_PINMUX_SET` (33), gated on `AUTH_PINMUX`. `pin` is
+the number the chip file gives the pin, `KICKOS_PIN_<name>` in `<kickos/chip_limits.h>`: its
+port's number times the `pins` its port device states, plus its bit, and the bit alone on a chip
+of one port. Only the backend decodes it. `word` is a **chip-opaque** function code (the
+PORT/PCR/IOCR encoding), so the ABI `{pin, word}` stays vendor-neutral while each backend
 owns its own encoding. Returns 0, `-KOS_EINVAL` (out of range), or `-KOS_EBUSY` (a
 kernel-owned pin: a console pin or a reserved pin, from `board_pins.h`). The **declining fallback**
 (`arch/common/arch_pinmux_set_default.cc`) **returns `-KOS_ENOSYS`**, so
@@ -910,8 +912,8 @@ mis-muxing.
 Backends exist for `mk64f`, `xmc4800`, `rp2040`, `rp2350`, `esp32c6`, `rx72m`,
 `stm32f411`, `sam3x8e`, `imxrt1062`, `imx8mp` and `esp32`. `nrf51`, `mps2`, `an505`, `q35` and
 the three `virt_*` machines keep the declining fallback (no central mux block --
-per-peripheral PSEL, emulated, or virtual). Per-backend caveats: `imxrt1062` keys
-`port`=GPIO-bank / `pin`=bit against the chip file's pin list (a hole returns `-KOS_EINVAL`)
+per-peripheral PSEL, emulated, or virtual). Per-backend caveats: `imxrt1062` muxes
+the pads of the chip file's pin list alone (a hole returns `-KOS_EINVAL`)
 and leaves `SW_PAD_CTL` at its reset value. Its `func` carries `MUX_MODE | SION` in `[4:0]`, a
 has-daisy bit `[16]`, a daisy-table index `[15:8]` and the `SELECT_INPUT` value `[23:20]`
 (`arch/arm/chip/imxrt1062/pinmux.h`); a daisy write is admitted only when that table's row
@@ -933,7 +935,7 @@ the pad only); `rx72m` likewise packs both RX stages -- the MPC `PmnPFS` byte
 (`PSEL[5:0]` | `ISEL` | `ASEL`) in `[7:0]`, the `PORTm.PMR` bit value in `[8]`, an arm
 bit for the `PFS` write in `[9]` -- and does the MPC `PWPR` unlock plus the mandated
 "clear `PMR`, write `PSEL`, restore `PMR`" order itself, since a `PFS` write outside
-that bracket is silently dropped. `port` there is the DENSE register index 0..0x17
+that bracket is silently dropped. A pin's port there is the DENSE register index 0..0x17
 (PORT0..PORTQ; `PORTG` is 0x10), and package pin holes are not modelled -- a pin absent
 from the package is accepted and writes a reserved bit. A task muxes its own pins under the
 `pinmux` authority; the board file states the wiring. The authority is chip-wide: its holder may

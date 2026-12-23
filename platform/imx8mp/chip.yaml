@@ -88,11 +88,11 @@ devices:
     ref: "Table 2-5 AIPS3 Memory Map, p.33"
     lines: { irq: { number: 29, ref: "Table 7-1 Arm Domain Interrupt Summary, p.948" } }
 
-  gpio1: { window: [0x30200000, 0x10000], ref: "Table 2-3 AIPS1 Memory Map, p.31" }
-  gpio2: { window: [0x30210000, 0x10000], ref: "Table 2-3 AIPS1 Memory Map, p.31" }
-  gpio3: { window: [0x30220000, 0x10000], ref: "Table 2-3 AIPS1 Memory Map, p.31" }
-  gpio4: { window: [0x30230000, 0x10000], ref: "Table 2-3 AIPS1 Memory Map, p.31" }
-  gpio5: { window: [0x30240000, 0x10000], ref: "Table 2-3 AIPS1 Memory Map, p.31" }
+  gpio1: { window: [0x30200000, 0x10000], pins: 32, ref: "Table 2-3 AIPS1 Memory Map, p.31" }
+  gpio2: { window: [0x30210000, 0x10000], pins: 32, ref: "Table 2-3 AIPS1 Memory Map, p.31" }
+  gpio3: { window: [0x30220000, 0x10000], pins: 32, ref: "Table 2-3 AIPS1 Memory Map, p.31" }
+  gpio4: { window: [0x30230000, 0x10000], pins: 32, ref: "Table 2-3 AIPS1 Memory Map, p.31" }
+  gpio5: { window: [0x30240000, 0x10000], pins: 32, ref: "Table 2-3 AIPS1 Memory Map, p.31" }
 
   # SAI5 and SAI6 raise the SAME source, 90: their eight interrupts are ORed onto one line.
   # Whoever holds the line hears both devices, so one holder takes the line and both.

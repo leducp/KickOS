@@ -14,6 +14,7 @@
 #include <kickos/io/mmio.h>
 #include <kickos/sys/abi.h>
 
+#include <kickos/chip_limits.h>
 #include <kickos/chip_mmap.h>
 #include "board_pins.h"
 #include "irq.h"
@@ -247,8 +248,10 @@ void arch_diag_led_set(int on)
 }
 
 // Validate BEFORE gating a clock: a gate-then-fail path would leak an enabled clock.
-int arch_pinmux_set(uint32_t port, uint32_t pin, uint32_t func)
+int arch_pinmux_set(uint32_t id, uint32_t func)
 {
+    uint32_t const port = id / KICKOS_CHIP_PORT_PINS;
+    uint32_t const pin = id % KICKOS_CHIP_PORT_PINS;
     if (port > PINMUX_PORT_MAX or pin > 31u)
     {
         return -KOS_EINVAL;
@@ -258,7 +261,7 @@ int arch_pinmux_set(uint32_t port, uint32_t pin, uint32_t func)
     {
         return -KOS_EINVAL;
     }
-    if (kickos::board_pin_kernel_owned(port, pin))
+    if (kickos::board_pin_kernel_owned(id))
     {
         return -KOS_EBUSY;
     }

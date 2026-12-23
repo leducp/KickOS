@@ -28,6 +28,7 @@
 #include <kickos/sys/table.h> // KOS_TABLE_NONE
 
 #include <board_devices.h>
+#include <kickos/chip_limits.h>
 #include <dspi_class.h> // shared DSPI RX-FIFO fill-level read
 
 #include <stdint.h>
@@ -57,9 +58,14 @@ namespace
         return static_cast<board::device const*>(b->board);
     }
 
-    uintptr_t gpio_port(uint32_t port)
+    uintptr_t gpio_port(uint32_t pin)
     {
-        return mmap::GPIOA_BASE + port * mmap::GPIO_STRIDE;
+        return mmap::GPIOA_BASE + (pin / KICKOS_CHIP_PORT_PINS) * mmap::GPIO_STRIDE;
+    }
+
+    constexpr uint32_t gpio_bit(uint32_t pin)
+    {
+        return 1u << (pin % KICKOS_CHIP_PORT_PINS);
     }
 
     // Preload PDOR high, THEN switch the pin to output, so it cannot glitch an assert.
@@ -71,9 +77,9 @@ namespace
         }
         for (uint32_t k = 0u; k < bus->chip_select_count; k++)
         {
-            board::gpio_pin const& pin = bus->chip_selects[k];
-            r32(gpio_port(pin.port) + GPIO_PSOR) = 1u << pin.bit;
-            r32(gpio_port(pin.port) + GPIO_PDDR) |= 1u << pin.bit;
+            uint32_t const pin = bus->chip_selects[k];
+            r32(gpio_port(pin) + GPIO_PSOR) = gpio_bit(pin);
+            r32(gpio_port(pin) + GPIO_PDDR) |= gpio_bit(pin);
         }
     }
 
@@ -123,11 +129,9 @@ namespace
     // wider FMSZ would leave the top bits of every frame unsourced.
     constexpr uint8_t FRAME_WORD_BITS = 8u;
 
-    // kos_spi_device.prog slots. PROG_CS packs a GPIO chip select's port above its pin.
+    // kos_spi_device.prog slots. PROG_CS is a GPIO chip select's pin.
     constexpr unsigned PROG_CTAR = 0u;
     constexpr unsigned PROG_CS = 1u;
-    constexpr uint32_t PROG_CS_PORT_SHIFT = 5u;
-    constexpr uint32_t PROG_CS_BIT_MASK = 0x1Fu;
 
     uint32_t delay_bus_clocks(uint32_t ctar, unsigned prescale_shift, unsigned scale_shift)
     {
@@ -205,7 +209,7 @@ namespace
             return;
         }
         uint32_t const cs = d->prog[PROG_CS];
-        r32(gpio_port(cs >> PROG_CS_PORT_SHIFT) + reg) = 1u << (cs & PROG_CS_BIT_MASK);
+        r32(gpio_port(cs) + reg) = gpio_bit(cs);
     }
 }
 
@@ -225,7 +229,7 @@ extern "C" int32_t k64dspi_bus_mux(char const* device)
     for (uint32_t k = 0u; k < bus->pin_count; k++)
     {
         board::device_pin const& pin = bus->pins[k];
-        int const rc = kos_pinmux_set(pin.port, pin.bit, pin.select << PCR_MUX_SHIFT);
+        int const rc = kos_pinmux_set(pin.pin, pin.select << PCR_MUX_SHIFT);
         if (rc != 0)
         {
             return rc;
@@ -233,8 +237,7 @@ extern "C" int32_t k64dspi_bus_mux(char const* device)
     }
     for (uint32_t k = 0u; k < bus->chip_select_count; k++)
     {
-        board::gpio_pin const& pin = bus->chip_selects[k];
-        int const rc = kos_pinmux_set(pin.port, pin.bit, PCR_MUX_GPIO);
+        int const rc = kos_pinmux_set(bus->chip_selects[k], PCR_MUX_GPIO);
         if (rc != 0)
         {
             return rc;
@@ -342,8 +345,7 @@ int32_t kos_spi_device_open(struct kos_spi_device* d, struct kos_spi_bus* b,
         {
             return -KOS_ENOTSUP; // a chip select the board file does not wire to this DSPI
         }
-        board::gpio_pin const& pin = bus->chip_selects[cfg->cs_index];
-        cs = (pin.port << PROG_CS_PORT_SHIFT) | pin.bit;
+        cs = bus->chip_selects[cfg->cs_index];
     }
 
     if (cfg->hz == 0u)

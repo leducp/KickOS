@@ -55,8 +55,22 @@ devices:
     lines: { global: { number: 28, symbol: TIM2_IRQ, ref: "Table 37 Vector table, p.204" } }
   rcc: { window: [0x40023800, 0x400], owner: kernel, ref: "Table 1, p.38" }
   # Every GPIO port. A pin is muxed through kos_pinmux_set, never through a granted window.
-  gpio: { window: [0x40020000, 0x400], count: 5, stride: 0x400, owner: kernel, symbol: GPIOA_BASE, ref: "Table 1, p.38" }
-  gpioh: { window: [0x40021C00, 0x400], owner: kernel, ref: "Table 1, p.38" } # F and G are not on this part
+  gpio:
+    window: [0x40020000, 0x400]
+    count: 5
+    stride: 0x400
+    pins: 16
+    pin_names: { format: "P{port}{bit}", ports: [A, B, C, D, E] }
+    owner: kernel
+    symbol: GPIOA_BASE
+    ref: "Table 1, p.38"
+  # F and G are not on this part, and H has two pins.
+  gpioh:
+    window: [0x40021C00, 0x400]
+    pins: 16
+    pin_names: { format: "PH{bit}", first: 7, bits: [0x3] }
+    owner: kernel
+    ref: "Table 1, p.38"
   # The flash interface: the wait states the kernel sets with the clock.
   flash: { window: [0x40023C00, 0x400], owner: kernel, ref: "Table 1, p.38" }
 
@@ -67,11 +81,8 @@ memory:
 # Pins are PORT PIN. A selector other than `gpio` is the alternate-function number the pin's AFR
 # selects.
 pins:
-  PA2: { af7: usart2.tx, gpio: gpio.0.2 }
-  PA3: { af7: usart2.rx, gpio: gpio.0.3 }
-  PA5: { af5: spi1.sck, gpio: gpio.0.5 }
-  PA6: { af5: spi1.miso, gpio: gpio.0.6 }
-  PA7: { af5: spi1.mosi, gpio: gpio.0.7 }
-  PC13: { gpio: gpio.2.13 }
-  PD12: { gpio: gpio.3.12 }
-  PE3: { gpio: gpio.4.3 }
+  PA2: { af7: usart2.tx }
+  PA3: { af7: usart2.rx }
+  PA5: { af5: spi1.sck }
+  PA6: { af5: spi1.miso }
+  PA7: { af5: spi1.mosi }

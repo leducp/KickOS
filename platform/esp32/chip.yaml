@@ -45,8 +45,13 @@ devices:
     classes: { uart: [] }
     ref: "Table 3.3-6 Peripheral Address Mapping, p.73"
     lines: { irq: 29 }
-  # The window also holds every pad's GPIO matrix routing.
-  gpio: { window: [0x3FF44000, 0x1000], ref: "Table 3.3-6 Peripheral Address Mapping, p.72" }
+  # The window also holds every pad's GPIO matrix routing. The pins are those with an IO_MUX
+  # register. The ESP32-PICO-V3 parts alone bring GPIO20 out (6.12, p.137, note 1).
+  gpio:
+    window: [0x3FF44000, 0x1000]
+    pins: 40
+    pin_names: { format: "GPIO{bit}", bits: [0xFF0EFFFFFF], ref: "Register 6.34 IO_MUX_x_REG, p.149" }
+    ref: "Table 3.3-6 Peripheral Address Mapping, p.72"
 
   dport: { window: [0x3FF00000, 0x1000], owner: kernel, ref: "Table 3.3-6 Peripheral Address Mapping, p.72" }
   rtc_cntl: { window: [0x3FF48000, 0x1000], owner: kernel, ref: "Table 3.3-6 Peripheral Address Mapping, p.72" }
@@ -95,12 +100,5 @@ memory:
 # every pad's GPIO function: a UART signal listed under it reaches the pad through the GPIO
 # matrix (Table 6.9-1, pp.124-131), so any UART may use the pad.
 pins:
-  GPIO1: { f0: uart0.tx, gpio: gpio.1 }
-  GPIO2: { gpio: gpio.2 }
-  GPIO3: { f0: uart0.rx, gpio: gpio.3 }
-  GPIO6: { gpio: gpio.6 }
-  GPIO7: { gpio: gpio.7 }
-  GPIO8: { gpio: gpio.8 }
-  GPIO9: { gpio: gpio.9 }
-  GPIO10: { gpio: gpio.10 }
-  GPIO11: { gpio: gpio.11 }
+  GPIO1: { f0: uart0.tx }
+  GPIO3: { f0: uart0.rx }

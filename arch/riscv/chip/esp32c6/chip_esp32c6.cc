@@ -659,9 +659,9 @@ void arch_diag_led_set(int on)
 // Covers BOTH stages a pad passes: the IO_MUX pad function and the GPIO matrix out-sel. The
 // matrix stage must be covered or the kernel-owned refusal is bypassable by aiming a
 // peripheral signal at a kernel pin. func packs both (reg::gpio::PINMUX_*).
-int arch_pinmux_set(uint32_t port, uint32_t pin, uint32_t func)
+int arch_pinmux_set(uint32_t pin, uint32_t func)
 {
-    if (port != 0u or pin > 30u)
+    if (pin > 30u)
     {
         return -KOS_EINVAL;
     }
@@ -678,7 +678,7 @@ int arch_pinmux_set(uint32_t port, uint32_t pin, uint32_t func)
     {
         return -KOS_EINVAL;
     }
-    if (kickos::board_pin_kernel_owned(port, pin))
+    if (kickos::board_pin_kernel_owned(pin))
     {
         return -KOS_EBUSY;
     }

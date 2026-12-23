@@ -11,6 +11,7 @@
 //
 // P07 is not connected on the CPU card (board UM r12uz0098ej0110 Table 6-1, pin E5).
 
+#include <kickos/chip_limits.h>
 #include <kickos/kos.h>
 #include <kickos/sys.h>
 #include <kickos/sys/errno.h>
@@ -70,7 +71,7 @@ int main(int, char**)
     // High before the direction and before ISEL, so no request stands when the line is armed.
     r8(podr) = static_cast<uint8_t>(r8(podr) | PIN);
     r8(pdr) = static_cast<uint8_t>(r8(pdr) | PIN);
-    int const mux = kos_pinmux_set(PORT0, P07, PINMUX_PFS_EN | PFS_ISEL);
+    int const mux = kos_pinmux_set(KICKOS_PIN_P07, PINMUX_PFS_EN | PFS_ISEL);
     ksnprintf(m, sizeof(m), "[rxirq] pinmux P07 -> IRQ15 input rc %d (want 0)\n", mux);
     say(m);
     if (mux != 0)

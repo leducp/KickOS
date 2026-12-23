@@ -7,7 +7,7 @@
 import os
 import re
 
-from ruamel.yaml.nodes import MappingNode
+from ruamel.yaml.nodes import MappingNode, SequenceNode
 
 from .subset import (
     ACCESS, C_IDENTIFIER, FILE_NAME, FUNCTION, GPIO_FUNCTION, IDENTIFIER, LINE_ENUM, NAMESPACE, PIN, REGION,
@@ -46,8 +46,10 @@ CLUSTER_FIELDS = ("arch", "count", "smp", "protection", "line_offset", "release"
 CORE_RELEASES = ("psci", "chip")
 DEVICE_FIELDS = (
     "window", "ports", "channels", "blocks", "count", "stride", "lines", "bus_master", "owner", "sysreg", "host",
-    "privileged_registers", "cluster", "ref", "symbol", "gate_register", "module_gate", "classes",
+    "privileged_registers", "cluster", "ref", "symbol", "gate_register", "module_gate", "classes", "pins",
+    "pin_names",
 )
+PIN_NAMES_FIELDS = ("format", "ports", "first", "bits", "ref")
 MEMORY_FIELDS = ("size", "base", "at", "cluster", "arena", "bank_line", "link", "ref", "symbol")
 # What a line's `when` may state: `doorbell`, a line the kernel takes only where a doorbell rings,
 # above one core or on a node of a partition.
@@ -120,6 +122,12 @@ class Device:
         self.channel_windows = {}
         self.count = None
         self.stride = None
+        # The pins of one port, on a device whose bits are pins.
+        self.pins = None
+        # ([(pin, its `gpio` function)], node) where it names its pins, else None; and the number of
+        # its first port where it states one.
+        self.pin_names = None
+        self.first_port = None
         self.lines = {}
         self.sources = {}
         self.owner = None
@@ -422,6 +430,8 @@ def check_chip(path, text, report):
                      "pins' words from" % device.name)
     if "pins" in top:
         check_chip_pins(f, top["pins"], chip, devices)
+    if chip.pins is not None:
+        name_port_pins(f, chip)
     check_overlaps(f, chip, windows)
     check_apertures(f, top, root, chip, windows)
     check_gate_edges(f, chip, windows)
@@ -1136,6 +1146,10 @@ def check_device(f, chip, key, value, windows):
         else:
             device.count = check_size(f, values["count"], "%s count" % what, 16)
             device.stride = check_size(f, values["stride"], "%s stride" % what, 32)
+    if "pins" in values:
+        device.pins = check_size(f, values["pins"], "%s pins" % what, 16)
+    if "pin_names" in values:
+        check_pin_names(f, values["pin_names"], device, what)
     if device.window is not None and len(shapes) == 1:
         base, size = device.window
         if device.count is not None and device.stride is not None:
@@ -1561,6 +1575,87 @@ def carving_prose(carving):
     return "since clusters %s do not translate" % names
 
 
+def check_pin_names(f, node, device, what):
+    """`pin_names`: a list, each name its place's bit, or a `format` for ports named alike."""
+    if isinstance(node, SequenceNode):
+        names = [f.name(item, "%s pin name" % what, PIN) for item in node.value]
+        if device.pins is None or device.count is not None or len(names) > device.pins:
+            f.refuse(node, "form.range", "%s names %d pins one by one, which needs one port of as many `pins`"
+                     % (what, len(names)))
+        elif None not in names:
+            device.pin_names = ([(name, "%s.%d" % (device.name, bit)) for bit, name in enumerate(names)], node)
+        return
+    names = f.fields(node, "%s pin_names" % what, PIN_NAMES_FIELDS, ("format",))
+    if names is None or "format" not in names:
+        return
+    form = f.string(names["format"], "%s pin_names format" % what)
+    ports = [""] * (device.count or 1)
+    if "ports" in names:
+        ports = [f.string(item, "%s pin_names port" % what)
+                 for item in f.sequence(names["ports"], "%s pin_names ports" % what) or ()]
+    bits = None
+    if "bits" in names:
+        bits = [f.integer(item, "%s pin_names bits" % what, 64)
+                for item in f.sequence(names["bits"], "%s pin_names bits" % what) or ()]
+    if "first" in names:
+        device.first_port = f.integer(names["first"], "%s pin_names first" % what, 8)
+        if device.count is not None:
+            f.refuse(names["first"], "form.inapplicable",
+                     "%s repeats, so its first port is 0, and `first` states another" % what)
+    check_ref(f, names)
+    if form is None or None in ports or None in (bits or ()):
+        return
+    if device.pins is None:
+        f.refuse(node, "form.missing", "%s states `pin_names` and needs `pins`, the pins of one port" % what)
+    elif bits is not None and len(bits) != len(ports):
+        f.refuse(names["bits"], "form.range", "%s states the pins of %d ports and names %d" % (what, len(bits), len(ports)))
+    elif device.count is not None and len(ports) != device.count:
+        f.refuse(node, "form.range", "%s names %d ports and has %d" % (what, len(ports), device.count))
+    elif not ports or (device.count is None and device.pins % len(ports) != 0):
+        f.refuse(node, "form.range", "%s shares its %d pins among %d ports, unevenly" % (what, device.pins, len(ports)))
+    else:
+        device.pin_names = (format_pins(f, node, device, form, ports, bits), node)
+
+
+def format_pins(f, node, device, form, ports, bits):
+    """[(pin, its `gpio` function)] of the ports named by `form`."""
+    pins = []
+    width = device.pins
+    if device.count is None:
+        width = device.pins // len(ports)
+    for index, label in enumerate(ports):
+        for bit in range(width):
+            if bits is not None and not (bits[index] >> bit) & 1:
+                continue
+            gpio = "%s.%d" % (device.name, index * width + bit)
+            if device.count is not None:
+                gpio = "%s.%d.%d" % (device.name, index, bit)
+            try:
+                pin = form.format(port=label, bit=bit)
+            except (AttributeError, IndexError, KeyError, ValueError):
+                pin = ""
+            if PIN.fullmatch(pin) is None:
+                f.refuse(node, "form.text", "device `%s` pin_names format `%s` makes no pin name of port `%s` and "
+                         "bit %d" % (device.name, form, label, bit))
+                return []
+            pins.append((pin, gpio))
+    return pins
+
+
+def name_port_pins(f, chip):
+    """Gives every pin a port device names its `gpio` function, beside the functions the chip file
+    lists for it."""
+    for device in chip.devices.values():
+        if device.pin_names is None:
+            continue
+        pins, node = device.pin_names
+        for pin, gpio in pins:
+            stated = chip.pins.setdefault(pin, {}).setdefault("gpio", gpio)
+            if stated != gpio:
+                f.refuse(node, "form.duplicate-entry", "device `%s` names pin `%s` its `%s`, and the chip file "
+                         "gives that name to `%s`" % (device.name, pin, gpio, stated))
+
+
 def check_chip_pins(f, node, chip, devices):
     pins = f.mapping(node, "`pins`")
     if pins is None:
@@ -1627,18 +1722,27 @@ def check_gpio_port(f, chip, node, pin_name, function):
     if device is None:
         return False
     if device.count is not None:
-        if len(parts) == 3 and index_below(parts[1], device.count) is not None:
-            return True
+        if len(parts) != 3 or index_below(parts[1], device.count) is None:
+            f.refuse(node, "chip.device-unknown",
+                     "pin `%s` function `%s` names no instance of device `%s`, which has %d, as "
+                     "`%s.<instance>.<bit>`" % (pin_name, function, device.name, device.count, device.name))
+            return False
+    elif len(parts) != 2:
         f.refuse(node, "chip.device-unknown",
-                 "pin `%s` function `%s` names no instance of device `%s`, which has %d, as "
-                 "`%s.<instance>.<bit>`" % (pin_name, function, device.name, device.count, device.name))
+                 "pin `%s` function `%s` names an instance of device `%s`, which has none, so it is "
+                 "`%s.<bit>`" % (pin_name, function, device.name, device.name))
         return False
-    if len(parts) == 2:
-        return True
-    f.refuse(node, "chip.device-unknown",
-             "pin `%s` function `%s` names an instance of device `%s`, which has none, so it is "
-             "`%s.<bit>`" % (pin_name, function, device.name, device.name))
-    return False
+    if device.pins is None:
+        f.refuse(node, "form.missing",
+                 "pin `%s` function `%s` names a bit of device `%s`, which needs `pins`, the pins of one port"
+                 % (pin_name, function, device.name))
+        return False
+    if int(parts[-1]) >= device.pins:
+        f.refuse(node, "form.range",
+                 "pin `%s` function `%s` is past the %d pins of a port of device `%s`"
+                 % (pin_name, function, device.pins, device.name))
+        return False
+    return True
 
 
 def check_overlaps(f, chip, windows):

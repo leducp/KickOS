@@ -18,6 +18,7 @@
 #include "clock_bringup.h"
 #include "pinmux.h"
 #include "regs.h"
+#include <kickos/chip_limits.h>
 #include <kickos/chip_mmap.h>
 #include "board_pins.h"
 #include "uart_class.h"
@@ -697,15 +698,17 @@ void arch_diag_led_set(int on)
 }
 
 // func is the raw PCR value. The PORT clock is gated FIRST: an unclocked PCR access faults.
-int arch_pinmux_set(uint32_t port, uint32_t pin, uint32_t func)
+int arch_pinmux_set(uint32_t id, uint32_t func)
 {
+    uint32_t const port = id / KICKOS_CHIP_PORT_PINS;
+    uint32_t const pin = id % KICKOS_CHIP_PORT_PINS;
     int const refused = kickos::mk64f::pinmux::refusal(port, pin, func, KICKOS_BOARD_LED_PORT,
                                                        KICKOS_BOARD_LED_BIT);
     if (refused != 0)
     {
         return refused;
     }
-    if (kickos::board_pin_kernel_owned(port, pin))
+    if (kickos::board_pin_kernel_owned(id))
     {
         return -KOS_EBUSY;
     }

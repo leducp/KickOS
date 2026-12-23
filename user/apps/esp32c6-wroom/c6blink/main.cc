@@ -11,6 +11,7 @@
 // kos_pinmux_set owns, in the same block but outside the window: PMP kills the child and the task
 // ends.
 
+#include <kickos/chip_limits.h>
 #include <kickos/kos.h>
 #include <kickos/sys.h>
 #include <kickos/sys/errno.h>
@@ -109,7 +110,7 @@ int main(int, char**)
 
     // Both mux stages in one mediated call: the IO_MUX pad on the matrix with a driver, and the
     // matrix out-sel at 128 so GPIO_OUT and GPIO_ENABLE drive the pad.
-    int const mux = kos_pinmux_set(0, BLINK_PIN,
+    int const mux = kos_pinmux_set(KICKOS_PIN_GPIO10,
                                    IO_MUX_MCU_SEL_GPIO | IO_MUX_FUN_DRV_2 | IO_MUX_FUN_IE |
                                        PINMUX_MATRIX_EN | (OUT_SEL_SIMPLE << PINMUX_OUT_SEL_S));
     if (mux != 0)
@@ -164,7 +165,7 @@ int main(int, char**)
         char what[40];
         ksnprintf(what, sizeof(what), "pinmux cpu-gpio out-sel %lu", static_cast<unsigned long>(sel));
         verdict(what,
-                kos_pinmux_set(0, BLINK_PIN,
+                kos_pinmux_set(KICKOS_PIN_GPIO10,
                                IO_MUX_MCU_SEL_GPIO | IO_MUX_FUN_DRV_2 | PINMUX_MATRIX_EN | (sel << PINMUX_OUT_SEL_S)),
                 -KOS_EINVAL);
     }

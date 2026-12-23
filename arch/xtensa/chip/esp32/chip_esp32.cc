@@ -644,9 +644,9 @@ void arch_diag_led_set(int on)
 // routing. func is the raw IO_MUX_GPIOn word (MCU_SEL | drive | FUN_IE), written verbatim.
 // IO_MUX_OFF is scrambled in silicon (never pin*4); a 0 offset is a nonexistent or unbonded
 // GPIO.
-int arch_pinmux_set(uint32_t port, uint32_t pin, uint32_t func)
+int arch_pinmux_set(uint32_t pin, uint32_t func)
 {
-    if (port != 0u or pin > 39u)
+    if (pin > 39u)
     {
         return -KOS_EINVAL;
     }
@@ -655,7 +655,7 @@ int arch_pinmux_set(uint32_t port, uint32_t pin, uint32_t func)
     {
         return -KOS_EINVAL; // nonexistent (20/24/28..31) or unbonded on WROOM (37/38)
     }
-    if (kickos::board_pin_kernel_owned(port, pin))
+    if (kickos::board_pin_kernel_owned(pin))
     {
         return -KOS_EBUSY;
     }

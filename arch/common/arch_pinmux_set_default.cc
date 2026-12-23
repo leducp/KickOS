@@ -12,10 +12,9 @@
 
 #include <stdint.h>
 
-extern "C" int arch_pinmux_set(uint32_t port, uint32_t pin, uint32_t func)
+extern "C" int arch_pinmux_set(uint32_t pin, uint32_t word)
 {
-    (void)port;
     (void)pin;
-    (void)func;
+    (void)word;
     return -KOS_ENOSYS;
 }

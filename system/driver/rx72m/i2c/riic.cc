@@ -70,7 +70,6 @@ namespace
     constexpr char FMP_CHANNEL[] = "/raw/riic0";
 
     constexpr uint32_t BUS_PINS = 2u;
-    constexpr uint32_t PORT_PINS = 8u;
 
     // NALE and SALE are 0: with MALE down too, as the line recovery needs, no arbitration-lost
     // source is live. NACKE suspends a transfer on a NACK.
@@ -336,13 +335,6 @@ namespace
         }
     }
 
-    // The board row numbers a pin by its bit along the port register row, the port index
-    // times 8 plus the pin.
-    int32_t route(board::device_pin const& pin, uint32_t word)
-    {
-        return kos_pinmux_set(pin.bit / PORT_PINS, pin.bit % PORT_PINS, word);
-    }
-
     // sec.43.11.2: one extra SCL per write, the bit clears itself.
     void clock_pulse(uintptr_t win, int64_t period_ns)
     {
@@ -430,7 +422,7 @@ namespace
         r8(win + rr::ICIER) = rr::ICIER_NONE;
         for (uint32_t i = 0u; i < BUS_PINS; i++)
         {
-            int32_t const rc = route(row->pins[i], row->pins[i].release);
+            int32_t const rc = kos_pinmux_set(row->pins[i].pin, row->pins[i].release);
             if (rc != 0 and result == 0)
             {
                 result = rc;
@@ -917,7 +909,7 @@ namespace
         program(win, rate);
         for (uint32_t i = 0u; i < BUS_PINS; i++)
         {
-            rc = route(row->pins[i], row->pins[i].select);
+            rc = kos_pinmux_set(row->pins[i].pin, row->pins[i].select);
             if (rc != 0)
             {
                 return rc;

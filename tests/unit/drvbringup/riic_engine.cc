@@ -40,14 +40,13 @@ namespace
     constexpr kos_cap_t NOTE_CAP = 50;
     constexpr uint32_t NOTE_BIT = 3u;
     constexpr uint32_t SELECT_WORD = 0x30Fu;
-    constexpr uint32_t BUS_PORT = 2u;
-    constexpr uint32_t SDA_PIN = 0u;
+    constexpr uint32_t SCL_PIN = 17u;
+    constexpr uint32_t SDA_PIN = 16u;
 
     kickos::test::WindowFake& g_held = kickos::test::g_window;
 
     struct Pinmux
     {
-        uint32_t port;
         uint32_t pin;
         uint32_t word;
         bool channel_enabled;
@@ -81,8 +80,8 @@ namespace
     constexpr uintptr_t SECOND_BASE = 0x00088300u;
     constexpr kos_cap_t SECOND_LINE_CAP = 60;
     constexpr uint32_t SECOND_NOTE_BIT = 5u;
-    constexpr uint32_t SECOND_PORT = 1u;
-    constexpr uint32_t SECOND_SDA_PIN = 3u;
+    constexpr uint32_t SECOND_SCL_PIN = 10u;
+    constexpr uint32_t SECOND_SDA_PIN = 11u;
     std::unique_ptr<Host> g_second_host;
     kickos::test::WindowFake& g_second_held = kickos::test::g_second;
     // The channel the driver last reached, whose clock it reads.
@@ -257,15 +256,15 @@ extern "C"
         return host_at(window).clock_hz;
     }
 
-    int kos_pinmux_set(uint32_t port, uint32_t pin, uint32_t func)
+    int kos_pinmux_set(kos_pin_t pin, uint32_t func)
     {
-        if (g_second_host != nullptr and port == SECOND_PORT)
+        if (g_second_host != nullptr and (pin == SECOND_SCL_PIN or pin == SECOND_SDA_PIN))
         {
             g_second_host->model.route(pin == SECOND_SDA_PIN, func == SELECT_WORD);
             return 0;
         }
-        g_host->pinmux.push_back({port, pin, func, g_host->model.channel_enabled(), g_host->model.in_reset()});
-        if (g_host->pinmux_rc == 0 and port == BUS_PORT)
+        g_host->pinmux.push_back({pin, func, g_host->model.channel_enabled(), g_host->model.in_reset()});
+        if (g_host->pinmux_rc == 0 and (pin == SCL_PIN or pin == SDA_PIN))
         {
             g_host->model.route(pin == SDA_PIN, func == SELECT_WORD);
         }
@@ -331,11 +330,9 @@ TEST_F(Riic, open_routes_the_row_s_pins_once_the_channel_runs)
     ASSERT_EQ(g_host->pinmux.size(), 2u);
     Pinmux const scl = g_host->pinmux[0];
     Pinmux const sda = g_host->pinmux[1];
-    EXPECT_EQ(scl.port, 2u);
-    EXPECT_EQ(scl.pin, 1u);
+    EXPECT_EQ(scl.pin, SCL_PIN);
     EXPECT_EQ(scl.word, 0x30Fu);
-    EXPECT_EQ(sda.port, 2u);
-    EXPECT_EQ(sda.pin, 0u);
+    EXPECT_EQ(sda.pin, SDA_PIN);
     EXPECT_EQ(sda.word, 0x30Fu);
     EXPECT_TRUE(scl.channel_enabled and sda.channel_enabled) << "sec.43.2.1: no pin on the RIIC while ICE is 0";
     EXPECT_FALSE(scl.in_reset or sda.in_reset);
@@ -359,7 +356,7 @@ TEST_F(Riic, close_releases_the_pins_then_stops_the_channel_and_gates_the_block)
     ASSERT_EQ(g_host->pinmux.size(), 2u);
     EXPECT_EQ(g_host->pinmux[0].word, 0x200u);
     EXPECT_EQ(g_host->pinmux[1].word, 0x200u);
-    EXPECT_EQ(g_host->pinmux[0].pin, 1u);
+    EXPECT_EQ(g_host->pinmux[0].pin, SCL_PIN);
     EXPECT_TRUE(g_host->pinmux[0].channel_enabled and g_host->pinmux[1].channel_enabled)
         << "the pins leave the RIIC before ICE goes to 0";
     EXPECT_FALSE(model().channel_enabled());
@@ -569,7 +566,7 @@ TEST_F(Riic, the_name_and_the_window_reach_the_same_row)
     EXPECT_EQ(bus.board, by_name);
     EXPECT_EQ(bus.regs, Model::BASE);
     ASSERT_EQ(g_host->pinmux.size(), 2u);
-    EXPECT_EQ(g_host->pinmux[0].pin, 1u);
+    EXPECT_EQ(g_host->pinmux[0].pin, SCL_PIN);
     EXPECT_EQ(g_host->pinmux[0].word, SELECT_WORD);
 }
 

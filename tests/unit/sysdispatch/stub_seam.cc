@@ -240,7 +240,7 @@ extern "C"
         return 0;
     }
 
-    int arch_pinmux_set(uint32_t, uint32_t, uint32_t)
+    int arch_pinmux_set(uint32_t, uint32_t)
     {
         unreached("arch_pinmux_set");
     }

@@ -17,10 +17,8 @@
 
 namespace
 {
-    // Out-of-range on every chip's {port,pin} encoding, so a real backend rejects it
-    // before touching a mux register.
-    constexpr uint32_t BAD_PORT = 0xFFFFu;
-    constexpr uint32_t BAD_PIN = 0xFFFFu;
+    // No pin of any chip, so a real backend rejects it before touching a mux register.
+    constexpr kos_pin_t BAD_PIN = 0xFFFFu;
 
     kickos::apps::ArmCount harness("rootauth");
 }
@@ -29,7 +27,7 @@ int main(int, char**)
 {
     // -KOS_EPERM here means the declaration did not reach the spawn. Any other rc is the
     // backend answering past the authority gate.
-    int rc = kos_pinmux_set(BAD_PORT, BAD_PIN, 0);
+    int rc = kos_pinmux_set(BAD_PIN, 0);
     harness.note_rc("pinmux_set (declared bit)", rc);
     harness.check(rc != -KOS_EPERM, "declared KOS_AUTH_PINMUX reached the spawn");
 
@@ -43,7 +41,7 @@ int main(int, char**)
     harness.check(rc == 0, "main narrowed its own cap further");
 
     // Separates a narrow that took effect from one that returned 0 and changed nothing.
-    rc = kos_pinmux_set(BAD_PORT, BAD_PIN, 0);
+    rc = kos_pinmux_set(BAD_PIN, 0);
     harness.note_rc("pinmux_set after dropping it", rc);
     harness.check(rc == -KOS_EPERM, "the just-dropped KOS_AUTH_PINMUX is now refused");
 

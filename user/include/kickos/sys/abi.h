@@ -322,7 +322,7 @@ enum kos_syscall_nr
     KOS_SYS_PERIPH_CLOCK_HZ = 32, // (window place) -> the branch clock in Hz (u32) of the device
                                   //   window at that place of the caller's spawn list, 0 if
                                   //   unknown or no device window there (NO KOS_E*)
-    KOS_SYS_PINMUX_SET = 33,  // (port, pin, func) -> 0, -KOS_EPERM (no KOS_AUTH_PINMUX), -KOS_EINVAL (range), -KOS_EBUSY (kernel-owned pin), -KOS_ENOSYS (no backend)
+    KOS_SYS_PINMUX_SET = 33,  // (kos_pin_t, word) -> 0, -KOS_EPERM (no KOS_AUTH_PINMUX), -KOS_EINVAL (range), -KOS_EBUSY (kernel-owned pin), -KOS_ENOSYS (no backend)
     KOS_SYS_SHUTDOWN = 36,    // (status, enum kos_shutdown_outcome) -> does not return, or
                               //   -KOS_EPERM (no KOS_AUTH_SYSTEM, or KOS_AUTH_BOOTLOADER for that
                               //   outcome, or a reset asked on an AMP node that does not own it),
@@ -824,6 +824,10 @@ enum kos_pstate_e
 // underlying type is not ISO C11. A caller wanting -Wswitch exhaustiveness back switches on
 // `(enum kos_pstate_e)x`.
 typedef uint32_t kos_pstate_t;
+
+// A pin of the chip, by the number its chip file gives it: KICKOS_PIN_<name> in
+// <kickos/chip_limits.h>.
+typedef uint32_t kos_pin_t;
 
 // Shared payload bound: send REJECTS a len above this; recv clamps its capacity to it.
 #define KOS_EP_MSG_MAX 256

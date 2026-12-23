@@ -622,9 +622,11 @@ void arch_console_reclaim(void)
 // alone would leave the kernel-owned refusal bypassable: PSEL can re-point a pin already at
 // PMR=1 (the console pins are) at a different module without PMR ever being written. func
 // packs both stages (reg::mpc::PINMUX_*).
-int arch_pinmux_set(uint32_t p, uint32_t pin, uint32_t func)
+int arch_pinmux_set(uint32_t id, uint32_t func)
 {
-    if (p > port::PORT_INDEX_MAX or pin > port::PIN_MAX)
+    uint32_t const p = port::port_of(id);
+    uint32_t const pin = port::pin_of(id);
+    if (p > port::PORT_INDEX_MAX)
     {
         return -KOS_EINVAL;
     }
@@ -632,7 +634,7 @@ int arch_pinmux_set(uint32_t p, uint32_t pin, uint32_t func)
     {
         return -KOS_EINVAL;
     }
-    if (kickos::board_pin_kernel_owned(0u, port::row_bit(p, pin)))
+    if (kickos::board_pin_kernel_owned(id))
     {
         return -KOS_EBUSY;
     }

@@ -207,6 +207,13 @@ def limit_values(view):
     if rule is not None:
         values.append(("KICKOS_CHIP_REGION_GRANULE", rule[0], None))
         values.append(("KICKOS_CHIP_REGION_POW2", rule[1], None))
+    numbered = pin_ids(chip)
+    if numbered and port_number(chip, numbered[0][0]) is not None:
+        values.append(("KICKOS_CHIP_PORT_PINS", port_pins(chip), None))
+    if numbered:
+        values.append(("KICKOS_CHIP_PIN_COUNT", pin_count(chip), None))
+    for pin, number in numbered:
+        values.append(("KICKOS_PIN_%s" % pin.replace(".", "_"), number, None))
     return values
 
 
@@ -405,11 +412,10 @@ def device_input_select(chip, pin, selector):
     return "%du" % select
 
 
-def device_port_bit(chip, entry, pin):
-    """(port, bit) of a device pin, as kernel_pins numbers them."""
+def device_pin_id(chip, entry, pin):
     if "gpio" not in chip.pins[pin]:
         raise Failure("device `%s` pin `%s` has no `gpio` function to name its port" % (entry.name, pin))
-    return pinmux_port_bit(chip, pin)
+    return pin_id(chip, pin)
 
 
 def emit_devices(view):
@@ -422,18 +428,18 @@ def emit_devices(view):
     lines = ["// %s\n// %s\n" % (banner, chip.manual),
              "\n#ifndef KICKOS_BOARD_DEVICES_H\n#define KICKOS_BOARD_DEVICES_H\n\n#include <stdint.h>\n\n",
              "namespace %s::board\n{\n" % namespace(chip),
-             "    struct gpio_pin\n    {\n        uint32_t port;\n        uint32_t bit;\n    };\n\n"
+             "    // pin is the number kos_pinmux_set names it by.\n"
              "    // select is the whole kos_pinmux_set word, pad bits included; release returns the pin to an\n"
              "    // undriven input. input_select is NONE where the pin states none, since 0 is a selector.\n"
              "    // A class with no roles carries the mux value alone in select, as in board_pins.h.\n"
              "    inline constexpr uint32_t INPUT_SELECT_NONE = 0xFFFFFFFFu;\n\n"
-             "    struct device_pin\n    {\n        uint32_t port;\n        uint32_t bit;\n"
+             "    struct device_pin\n    {\n        uint32_t pin;\n"
              "        uint32_t select;\n        uint32_t release;\n        uint32_t input_select;\n    };\n\n"
              "    // name is the path a class opens the device as, device the grant that reaches its window.\n"
              "    // An I2C device lists SCL, then SDA.\n"
              "    struct device\n    {\n        char const* name;\n        char const* device;\n"
              "        device_pin const* pins;\n        uint32_t pin_count;\n"
-             "        gpio_pin const* chip_selects;\n        uint32_t chip_select_count;\n    };\n"]
+             "        uint32_t const* chip_selects;\n        uint32_t chip_select_count;\n    };\n"]
     rows = []
     for entry in entries:
         stem = entry.name[len("/dev/"):]
@@ -442,7 +448,7 @@ def emit_devices(view):
             pins = "%s_pins" % stem
             lines.append("\n    inline constexpr device_pin %s[] = {\n" % pins)
             for index, pin in enumerate(entry.pins):
-                port, bit = device_port_bit(chip, entry, pin)
+                number = device_pin_id(chip, entry, pin)
                 if entry.role_class is None:
                     selector, value = device_selector(chip, entry, pin)
                     words = "%du, 0u, INPUT_SELECT_NONE" % value
@@ -451,15 +457,14 @@ def emit_devices(view):
                     words = "%s, %s, %s" % (hex_u(device_pad_word(chip, entry, pin, selector)),
                                             hex_u(chip.pad.release), device_input_select(chip, pin, selector))
                 ref = "%s %s: %s" % (pin, selector, chip.pins[pin][selector])
-                lines.append("        {%du, %du, %s},%s\n" % (port, bit, words, comment(ref, "c")))
+                lines.append("        {%du, %s},%s\n" % (number, words, comment(ref, "c")))
             lines.append("    };\n")
         selects = "nullptr"
         if entry.chip_selects:
             selects = "%s_chip_selects" % stem
-            lines.append("    inline constexpr gpio_pin %s[] = {\n" % selects)
+            lines.append("    inline constexpr uint32_t %s[] = {\n" % selects)
             for pin in entry.chip_selects:
-                port, bit = device_port_bit(chip, entry, pin)
-                lines.append("        {%du, %du},%s\n" % (port, bit, comment(pin, "c")))
+                lines.append("        %du,%s\n" % (device_pin_id(chip, entry, pin), comment(pin, "c")))
             lines.append("    };\n")
         window = window_of(chip, entry.path)
         if window is None:
@@ -616,14 +621,24 @@ def port_bit(chip, pin):
     return chip.devices[parts[0]], index, int(parts[-1])
 
 
-def raw_port_number(chip, pin):
-    device, index, bit = port_bit(chip, pin)
-    if index is not None:
-        return index
+def first_port(device):
+    """The number of a port device's first port: 0 where the device repeats, the one it states, the
+    one its name ends in, else None on a chip of one port."""
+    if device.count is not None:
+        return 0
+    if device.first_port is not None:
+        return device.first_port
     number = NAME_NUMBER.fullmatch(device.name)
     if number is not None:
         return int(number.group(1))
     return None
+
+
+def raw_port_number(chip, pin):
+    device, index, bit = port_bit(chip, pin)
+    if index is not None:
+        return index
+    return first_port(device)
 
 
 def port_number(chip, pin):
@@ -644,19 +659,51 @@ def port_number(chip, pin):
     return raw_port_number(chip, pin)
 
 
-def pinmux_port_bit(chip, pin):
-    """(port, bit) by which arch_pinmux_set names a pin, the port 0 on a chip of one port."""
+def port_pins(chip):
+    """The pins of one port, which the chip's port devices state alike, or None with no pin."""
+    counts = {}
+    for pin, functions in chip.pins.items():
+        if "gpio" in functions:
+            device = port_bit(chip, pin)[0]
+            counts.setdefault(device.pins, device.name)
+    if len(counts) > 1:
+        raise Failure("chip `%s` port devices %s state different `pins`, and a pin's number is its port's "
+                      "times the pins of one port, plus its bit"
+                      % (chip.name, " and ".join("`%s`" % name for name in counts.values())))
+    for count in counts:
+        return count
+    return None
+
+
+def pin_id(chip, pin):
+    """The number kos_pinmux_set names a pin by: its port's number times the pins of one port, plus
+    its bit, and the bit alone on a chip of one port."""
     number = port_number(chip, pin)
+    bit = port_bit(chip, pin)[2]
     if number is None:
-        number = 0
-    return number, port_bit(chip, pin)[2]
+        return bit
+    return number * port_pins(chip) + bit
+
+
+def pin_count(chip):
+    """One past the highest number a pin of the chip's port devices takes."""
+    ports = 1
+    for device in chip.devices.values():
+        if device.pins is not None:
+            ports = max(ports, (first_port(device) or 0) + (device.count or 1))
+    return ports * port_pins(chip)
+
+
+def pin_ids(chip):
+    """[(pin, its number)] of the chip file's pins with a `gpio` function, in its order."""
+    return [(pin, pin_id(chip, pin)) for pin, functions in chip.pins.items() if "gpio" in functions]
 
 
 def kernel_pins(board):
-    """[(port, bit)] of the pins the kernel holds: the console's and the reserved."""
+    """The number of each pin the kernel holds: the console's and the reserved."""
     pins = [pin for role, pin, selector in board.console_pins]
     pins.extend(board.reserved)
-    return [pinmux_port_bit(board.chip, pin) for pin in pins]
+    return [pin_id(board.chip, pin) for pin in pins]
 
 
 def pin_values(chip, stem, pin):
@@ -735,11 +782,10 @@ def emit_board(view):
             shown = "0x%X" % value
         lines.append("#define %s %s%s\n" % (macro, shown, comment(ref, "c")))
     if view.board is not None:
-        pins = "".join(" PIN(%d, %d)" % pin for pin in kernel_pins(view.board))
-        lines.append("#define KICKOS_BOARD_KERNEL_PINS(PIN)%s /* PIN(port, bit) */\n" % pins)
-        pins = "".join(" PIN(%d, %d)" % pinmux_port_bit(view.chip, pin)
-                       for pin, functions in view.chip.pins.items() if "gpio" in functions)
-        lines.append("#define KICKOS_CHIP_PINS(PIN)%s /* PIN(port, bit) */\n" % pins)
+        pins = "".join(" PIN(%d)" % pin for pin in kernel_pins(view.board))
+        lines.append("#define KICKOS_BOARD_KERNEL_PINS(PIN)%s\n" % pins)
+        pins = "".join(" PIN(%d)" % number for pin, number in pin_ids(view.chip))
+        lines.append("#define KICKOS_CHIP_PINS(PIN)%s\n" % pins)
     lines.append("\n#endif\n")
     return "".join(lines)
 
