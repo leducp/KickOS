@@ -23,36 +23,17 @@
 #include <kickos/sys/cap_index.h> // KOS_CAP_STDOUT
 #include <kickos/sys/driver_geometry.h> // KICKOS_DRIVER_ENDPOINTS (generated)
 #include <kickos/sys/errno.h>
+#include <kickos/sys/table.h> // kos_driver_instance
 
 #include <stdint.h>
 #include <stdlib.h>
 
-// A line of an instance: its number at the interrupt controller, and its index among its
-// device's lines, which a device routing its events onto one of them is programmed with.
-struct kos_driver_line
+// START's argument: an instance, and what only the entry thread bringing it up holds. Valid
+// until START returns; the instance outlives it.
+struct kos_driver_start
 {
-    uint16_t number;
-    uint16_t index;
-};
-
-// A packaged driver's instance, filled from its table entry and its ring block by the entry thread
-// of its task or of the task it runs in: START's only argument.
-struct kos_driver_instance
-{
-    char const* name;     // the task's name, which a descriptor thread naming none takes
-    uint16_t window;      // the place of the instance's register window in the spawn list of the
-                          // thread that drives it, KOS_TABLE_NONE for none
-    char const* device;   // that window's /raw path, null for none
-    uint8_t priority;     // the task's priority, which each thread offsets
-    void* block;          // the ring block the init reserved and self-granted at boot, or null
-    uint32_t block_size;  // its bytes, 0 for none
-    uint32_t block_flags; // its self-grant's kos_mem_flags, KOS_MEM_NOCACHE for an uncached one
-    uint32_t core_mask;   // the declared core's bit, 0 for none
-    uint8_t ceiling;      // the task's priority ceiling the table carries
-    struct kos_driver_line lines[2]; // the table's lines by role, KOS_DRV_LINES_MAX of them
-    uint8_t line_count;
-    bool console;         // the table names it the console driver
-    uint32_t authority;   // the KOS_AUTH_* bits its descriptor states
+    struct kos_driver_instance const* instance;
+    void* block; // the ring block the init reserved and self-granted at boot, or null
     // Inside another task: the capability at each place of the entry thread's layout, from
     // KOS_SPAWN_DELEGATED_CAP0, and thread 0's windows. Null in a driver task.
     kos_cap_t const* hosted;
@@ -108,7 +89,7 @@ enum kos_drv_arg
 {
     KOS_DRV_ARG_NONE = 0,
     KOS_DRV_ARG_BLOCK = 1, // the granted ring block pointer
-    KOS_DRV_ARG_INSTANCE = 2 // the instance START received, as Descriptor::kept holds it
+    KOS_DRV_ARG_INSTANCE = 2 // the instance START received, a kos_driver_instance const*
 };
 
 struct Thread
@@ -143,15 +124,6 @@ using Latch = Atomic<uint32_t, Order::ACQUIRE | Order::RELEASE>;
 constexpr uint32_t KOS_DRV_READY_DEVICE = 1u;
 constexpr uint32_t KOS_DRV_READY_SERVICE = 2u;
 
-// What a thread past the barrier starts with: the body it runs once the latch is set, and its
-// arg.
-struct Launch
-{
-    void (*entry)(void*);
-    void* arg;
-    Latch* latch;
-};
-
 struct Descriptor
 {
     char const* tag;         // "[c6uart] ", prefixed to every diagnostic this bring-up prints
@@ -173,14 +145,6 @@ struct Descriptor
     struct Thread threads[KOS_DRV_THREADS_MAX];
     // Lays out the block and fills the class config from the instance. Null iff block_size == 0.
     int (*block_init)(void* blk, struct kos_driver_instance const* in);
-    // KOS_DRV_THREADS_MAX records in static storage, which every thread of the task reads and a
-    // sibling's stack is not; one per thread past the barrier. Null iff ready_offset is
-    // KOS_DRV_READY_NONE.
-    Launch* launch;
-    // Static storage for the instance a thread with KOS_DRV_ARG_INSTANCE reads: the bring-up
-    // copies START's instance there, without the staging of a hosted one (hosted, windows).
-    // ONE PER DRIVER IN A TASK, as `launch` is. Null iff no thread takes that arg.
-    struct kos_driver_instance* kept = nullptr;
 };
 
 // ---------------------------------------------------------------------------------
@@ -362,15 +326,7 @@ constexpr bool valid_l3(Descriptor const& d)
             return false;
         }
     }
-    bool reads_instance = false;
-    for (uint8_t i = 0; i < d.thread_count; i++)
-    {
-        if (d.threads[i].arg == KOS_DRV_ARG_INSTANCE)
-        {
-            reads_instance = true;
-        }
-    }
-    return reads_instance == (d.kept != nullptr);
+    return true;
 }
 
 // L4. A thread handed a block nobody allocated, a block nothing lays out, or a block granted
@@ -463,10 +419,6 @@ constexpr bool valid_l7(Descriptor const& d)
 // clients sending to it. The ep_holder arm is the SOLE rejecter of a receiver that does not wait.
 constexpr bool valid_l8(Descriptor const& d)
 {
-    if ((d.ready_offset == KOS_DRV_READY_NONE) != (d.launch == nullptr))
-    {
-        return false;
-    }
     if (d.ready_offset == KOS_DRV_READY_NONE)
     {
         return true;
@@ -885,12 +837,12 @@ static_assert(KICKOS_DRIVER_ENDPOINTS == 1 and KICKOS_DRIVER_NOTIFICATIONS == 1,
 // its body and traps past the budget. Thread 0 then keeps its own capabilities, narrowed to its
 // rights, closes the rest, raises itself to its descriptor priority and runs its body.
 //
-// With in->hosted, threads 0 to n-1 are all spawned, from in->hosted, thread 0 with the windows
-// and the authority, each essential() thread KOS_THREAD_ESSENTIAL, so that its end by any cause
-// fails the task it runs in, and it returns 0 once the latch reads KOS_DRV_READY_SERVICE, or at once for a
-// driver with no latch; a failed step past the first spawn still traps, ending the task the
-// driver runs in. The caller then probes the endpoint before anything calls it.
-int bring_up(Descriptor const& d, struct kos_driver_instance* in);
+// With start->hosted, threads 0 to n-1 are all spawned, from start->hosted, thread 0 with the
+// windows and the authority, each essential() thread KOS_THREAD_ESSENTIAL, so that its end by any
+// cause fails the task it runs in, and it returns 0 once the latch reads KOS_DRV_READY_SERVICE,
+// or at once for a driver with no latch; a failed step past the first spawn still traps, ending
+// the task the driver runs in. The caller then probes the endpoint before anything calls it.
+int bring_up(Descriptor const& d, struct kos_driver_start const* start);
 
 }
 

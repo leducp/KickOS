@@ -55,8 +55,7 @@ namespace
                      .window_grant = false,
                      .cap_count = 1,
                      .caps = {{drv::KOS_DRV_RES_EP, KOS_CAP_WAIT, 0}}}},
-        .block_init = nullptr,
-        .launch = nullptr
+        .block_init = nullptr
     };
     static_assert(drv::valid(k_bus), "the multi-core gate descriptor is not a driver shape");
 
@@ -72,17 +71,21 @@ namespace
     TEST_F(DrvCores, every_thread_runs_on_the_declared_core_and_nothing_pins)
     {
         struct kos_driver_instance in = {};
-        in.core_mask = 1u << 3;
-        in.ceiling = 9u;
+        kos_table_task task = {};
+        task.core_mask = 1u << 3;
+        task.ceiling = 9u;
+        task.priority = 8u;
+        in.task = &task;
         in.line_count = 1;
         in.lines[0] = {16u, 0u};
         in.name = "drvsmp";
         in.window = K_PLACE;
         in.device = "/raw/fake";
-        in.priority = 8u;
         try
         {
-            (void)drv::bring_up(k_bus, &in);
+            struct kos_driver_start start = {};
+            start.instance = &in;
+            (void)drv::bring_up(k_bus, &start);
             ADD_FAILURE() << "bring_up returned past its spawns";
         }
         catch (kos_seam_exit const& e)

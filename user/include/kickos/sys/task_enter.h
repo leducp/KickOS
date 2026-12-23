@@ -31,8 +31,8 @@ extern "C" [[noreturn]] void kickos_program_entry(void* args) __attribute__((vis
 extern "C" [[noreturn]] void kickos_program_run(kos_table_task const* t, kos_task_args* args)
     __attribute__((visibility("hidden")));
 
-// A packaged driver task's entry thread: its START with the instance its table record `t` and its
-// shared `block` make, a return from it ending the task. Defined by the walk's driver path.
+// A packaged driver task's entry thread: its START with the instance its table record `t` names
+// and its shared `block`, a return from it ending the task. Defined by the walk's driver path.
 extern "C" [[noreturn]] void kickos_driver_task(kos_table_task const* t, uintptr_t block);
 
 // Brings up each driver whose table record names the declaration of `args` its host, as threads of

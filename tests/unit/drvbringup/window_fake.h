@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// The one window of the calling thread's spawn list, as kos_window_get and kos_grant_mmio answer
-// for it. It defines both names, so one source of a test program includes it.
+// The windows of the calling thread's spawn list, one or two, as kos_window_get and kos_grant_mmio
+// answer for them. It defines both names, so one source of a test program includes it.
 
 #ifndef KICKOS_TESTS_UNIT_DRVBRINGUP_WINDOW_FAKE_H
 #define KICKOS_TESTS_UNIT_DRVBRINGUP_WINDOW_FAKE_H
@@ -11,6 +11,8 @@
 #include <kickos/sys/abi.h>
 #include <kickos/sys/errno.h>
 #include <kickos/sys/table.h>
+
+#include <initializer_list>
 
 #include <stdint.h>
 #include <string.h>
@@ -28,29 +30,46 @@ namespace kickos::test
     };
 
     inline WindowFake g_window;
+    // A second window, held once a test gives it a size.
+    inline WindowFake g_second;
+
+    inline WindowFake const* window_at(uint32_t place)
+    {
+        if (place == g_window.place)
+        {
+            return &g_window;
+        }
+        if (g_second.size != 0u and place == g_second.place)
+        {
+            return &g_second;
+        }
+        return nullptr;
+    }
 }
 
 extern "C"
 {
     int kos_window_get(uint32_t index, struct kos_window* out)
     {
-        kickos::test::WindowFake const& w = kickos::test::g_window;
-        if (index != w.place)
+        kickos::test::WindowFake const* const w = kickos::test::window_at(index);
+        if (w == nullptr)
         {
             return -KOS_EBADF;
         }
-        *out = {w.base, w.size, w.kind, 0u};
+        *out = {w->base, w->size, w->kind, 0u};
         return 0;
     }
 
     kos_window_t kos_grant_mmio(char const* name)
     {
-        kickos::test::WindowFake const& w = kickos::test::g_window;
-        if (w.granted == nullptr or strcmp(name, w.granted) != 0)
+        for (kickos::test::WindowFake const* w : {&kickos::test::g_window, &kickos::test::g_second})
         {
-            return {nullptr, 0u, KOS_TABLE_NONE};
+            if (w->size != 0u and w->granted != nullptr and strcmp(name, w->granted) == 0)
+            {
+                return {reinterpret_cast<void*>(w->base), w->size, static_cast<uint16_t>(w->place)};
+            }
         }
-        return {reinterpret_cast<void*>(w.base), w.size, static_cast<uint16_t>(w.place)};
+        return {nullptr, 0u, KOS_TABLE_NONE};
     }
 }
 

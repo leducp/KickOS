@@ -4,8 +4,7 @@
 // A packaged driver's bring-up in its own task, from the task's entry: the driver a declaration
 // names, and the drivers a task hosts. Linked into every task's image, never the init's.
 
-#include "driver_path.h"
-
+#include <kickos/board_config.h>
 #include <kickos/sys/driver_service.h>
 #include <kickos/sys/emit.h> // kconsole_write_all
 #include <kickos/sys/image.h>
@@ -35,48 +34,6 @@ namespace
         auto const privs = reinterpret_cast<kos_table_priv const*>(refs + header->ref_count);
         auto const regions = reinterpret_cast<kos_table_region const*>(privs + header->priv_count);
         return Table{tasks, grants, reinterpret_cast<char const*>(regions + header->region_count)};
-    }
-
-    kos_driver_instance instance_of(Table const& tb, kos_table_task const* t, uintptr_t block)
-    {
-        kos_driver_instance in = {};
-        in.name = &tb.strings[t->name];
-        in.priority = t->priority;
-        in.ceiling = t->ceiling;
-        in.core_mask = t->core_mask;
-        in.authority = t->authority;
-        in.block = reinterpret_cast<void*>(block);
-        in.block_size = t->block;
-        in.block_flags = kickos::init::driver_path::block_flags(*t);
-        in.console = (t->flags & KOS_TABLE_TASK_CONSOLE) != 0u;
-        in.window = KOS_TABLE_NONE;
-        uint16_t lines = 0;
-        for (uint16_t k = 0; k < t->grant_count; k++)
-        {
-            kos_table_grant const& g = tb.grants[t->first_grant + k];
-            if (g.kind == KOS_GRANT_WINDOW and in.window == KOS_TABLE_NONE)
-            {
-                in.window = g.window;
-                in.device = &tb.strings[g.path];
-            }
-            if (g.kind == KOS_GRANT_LINE)
-            {
-                // In the order of the driver's line roles; a count past the descriptor's is
-                // refused by the bring-up.
-                if (lines < kickos::driver::KOS_DRV_LINES_MAX)
-                {
-                    in.lines[lines].number = g.line;
-                    in.lines[lines].index = g.line_index;
-                }
-                lines++;
-            }
-        }
-        in.line_count = static_cast<uint8_t>(lines);
-        if (lines > 0xFFu)
-        {
-            in.line_count = 0xFFu;
-        }
-        return in;
     }
 
     // What a hosted driver's staging made, closed once its threads hold their own copies.
@@ -240,8 +197,10 @@ namespace
 
 extern "C" void kickos_driver_task(kos_table_task const* t, uintptr_t block)
 {
-    kos_driver_instance in = instance_of(table(), t, block);
-    (void)t->entry.driver(&in);
+    kos_driver_start start = {};
+    start.instance = t->entry.driver;
+    start.block = reinterpret_cast<void*>(block);
+    (void)start.instance->start(&start);
     kos_exit(1);
 }
 
@@ -267,17 +226,17 @@ extern "C" void kickos_driver_hosted(kos_task_args const* args)
         int rc = stage(tb, host, h, i, &st);
         if (rc == 0)
         {
+            kos_driver_start start = {};
+            start.instance = h.entry.driver;
             // The host's shared block is the ring block of the one driver it runs that has one.
-            uintptr_t ring = 0u;
             if (h.block != 0u)
             {
-                ring = args->block;
+                start.block = reinterpret_cast<void*>(args->block);
             }
-            kos_driver_instance in = instance_of(tb, &h, ring);
-            in.hosted = st.at;
-            in.windows = st.windows;
-            in.window_count = st.window_count;
-            rc = h.entry.driver(&in);
+            start.hosted = st.at;
+            start.windows = st.windows;
+            start.window_count = st.window_count;
+            rc = start.instance->start(&start);
         }
         if (rc == 0 and probe(st.ep) < 0)
         {

@@ -18,6 +18,7 @@
 #include "rp_usb_dev.h"
 #include "rp_usb_regs.h"
 
+#include <stddef.h>
 #include <stdint.h>
 
 namespace drv = kickos::driver;
@@ -26,14 +27,25 @@ namespace usb = kickos::usb;
 
 namespace
 {
+    // The ring block: the class's share first, where its latch offset and its service thread
+    // expect it.
+    struct Block
+    {
+        usb::Shared sh;
+        uint16_t window;
+    };
+
+    static_assert(offsetof(Block, sh) == 0u and sizeof(Block) <= usb::KOS_USB_BLOCK_SIZE,
+                  "the rpusb block is the class's share and the window's place, in one grant");
+
     void rpusb_irq_thread(void* arg)
     {
-        auto const instance = static_cast<struct kos_driver_instance const*>(arg);
-        usb::Shared* sh = static_cast<usb::Shared*>(instance->block);
+        Block* const blk = static_cast<Block*>(arg);
+        usb::Shared* sh = &blk->sh;
         kickos::rpusb::RpUsb dev;
         dev.sh = sh;
         // One window: the DPRAM, and the register block above it.
-        dev.dpram = kos_device_window_regs(instance->window);
+        dev.dpram = kos_device_window_regs(blk->window);
         if (dev.dpram == 0u)
         {
             drv::trap();
@@ -53,10 +65,11 @@ namespace
         usb::console_serve_loop(static_cast<usb::Shared*>(arg));
     }
 
-    int block_init(void* blk, struct kos_driver_instance const*)
+    int block_init(void* raw, struct kos_driver_instance const* instance)
     {
-        // A bare Shared: the CDC class carries no device config.
-        usb::shared_init(static_cast<usb::Shared*>(blk));
+        Block* const blk = static_cast<Block*>(raw);
+        blk->window = instance->window;
+        usb::shared_init(&blk->sh);
         return 0;
     }
 
@@ -69,9 +82,9 @@ namespace
 extern "C"
 {
 
-int rpusb_console_start(struct kos_driver_instance* instance)
+int rpusb_console_start(struct kos_driver_start const* start)
 {
-    return drv::bring_up(k_desc, instance);
+    return drv::bring_up(k_desc, start);
 }
 
 }

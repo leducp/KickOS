@@ -114,9 +114,7 @@ foreach(_want ".tag = \"[uart] \"" ".block_size = 1024u" ".block_flags = 0u"
               "{::kickos::driver::KOS_DRV_RES_NOTIFY, KOS_CAP_SIGNAL, ::kickos::driver::doorbell_badge(3)}"
               ".arg = ::kickos::driver::KOS_DRV_ARG_BLOCK" ".ep_posture = ::kickos::driver::KOS_DRV_EP_HANDOVER"
               ".block_init = block_init" "#define KICKOS_DRIVER_BLOCK_SIZE 1024u"
-              ".launch = kickos_driver_launch_uart"
-              "static ::kickos::driver::Launch kickos_driver_launch_uart[::kickos::driver::KOS_DRV_THREADS_MAX];"
-              "extern \"C\" int uart_console_start(struct kos_driver_instance* instance);")
+              "extern \"C\" int uart_console_start(struct kos_driver_start const* start);")
   string(FIND "${_header}" "${_want}" _at)
   if(_at EQUAL -1)
     message(FATAL_ERROR "FAIL: the generated header lacks `${_want}`:\n${_header}")
@@ -143,7 +141,7 @@ kickos_driver_metadata(clientless _p _clientless_json _clientless_header ${_tail
                        THREAD entry ENTRY e THREAD service ENTRY s CAPS ep:wait)
 kickos_driver_clients_exist(clientless "${_clientless_json}")
 foreach(_want ".ready_offset = ::kickos::driver::KOS_DRV_READY_NONE" ".barrier_after = 2" ".lines = {}"
-              ".caps = {}" ".block_init = nullptr," ".launch = nullptr")
+              ".caps = {}" ".block_init = nullptr \\")
   string(FIND "${_clientless_header}" "${_want}" _at)
   if(_at EQUAL -1)
     message(FATAL_ERROR "FAIL: the generated header lacks `${_want}`:\n${_clientless_header}")

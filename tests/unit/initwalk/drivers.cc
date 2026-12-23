@@ -5,17 +5,17 @@
 
 extern "C"
 {
-    int xmcuartirq_console_start(struct kos_driver_instance*)
+    int xmcuartirq_console_start(struct kos_driver_start const*)
     {
         return -1;
     }
 
-    int testdrv_start(struct kos_driver_instance*)
+    int testdrv_start(struct kos_driver_start const*)
     {
         return -1;
     }
 
-    int xmc_spi0_start(struct kos_driver_instance*)
+    int xmc_spi0_start(struct kos_driver_start const*)
     {
         return -1;
     }

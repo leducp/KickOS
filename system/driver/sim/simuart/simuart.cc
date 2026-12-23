@@ -147,9 +147,9 @@ namespace
 extern "C"
 {
 
-int simuart_start(struct kos_driver_instance* instance)
+int simuart_start(struct kos_driver_start const* start)
 {
-    return drv::bring_up(k_desc, instance);
+    return drv::bring_up(k_desc, start);
 }
 
 }

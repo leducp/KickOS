@@ -4,7 +4,6 @@
 // The bring-up of an unprivileged driver service. The contract for each function is stated at
 // its declaration in <kickos/sys/driver_service.h>.
 
-#include <kickos/sys/bytes.h>
 #include <kickos/sys/driver_service.h>
 
 #include <kickos/sys/emit.h>
@@ -40,23 +39,23 @@ namespace
 {
 void waiter(void* raw)
 {
-    Launch const l = *static_cast<Launch const*>(raw);
-    if (not ready_wait(l.latch))
+    kos_driver_launch const l = *static_cast<kos_driver_launch const*>(raw);
+    if (not ready_wait(static_cast<Latch*>(l.latch)))
     {
         trap();
     }
     l.entry(l.arg);
 }
 
-void* thread_arg(Descriptor const& d, Thread const& t, struct kos_driver_instance const& in)
+void* thread_arg(Thread const& t, struct kos_driver_start const& st)
 {
     if (t.arg == KOS_DRV_ARG_INSTANCE)
     {
-        return d.kept;
+        return const_cast<struct kos_driver_instance*>(st.instance);
     }
     if (t.arg == KOS_DRV_ARG_BLOCK)
     {
-        return in.block;
+        return st.block;
     }
     return nullptr;
 }
@@ -64,17 +63,18 @@ void* thread_arg(Descriptor const& d, Thread const& t, struct kos_driver_instanc
 // Thread `t` into the caller's task, each of its roles delegated from the entry thread's place
 // of it. Thread 0 of a hosted instance takes its windows and its authority, and each of its
 // threads that waits on a role is essential to the task it runs in.
-kos::thread::Handle spawn(Thread const& t, bool first, Layout const& l, struct kos_driver_instance const& in,
-                          void (*entry)(void*), void* arg)
+kos::thread::Handle spawn(Thread const& t, bool first, Layout const& l,
+                          struct kos_driver_start const& st, void (*entry)(void*), void* arg)
 {
+    struct kos_driver_instance const& in = *st.instance;
     kos_cap_grant grants[KOS_DRV_CAPS_MAX] = {};
     for (uint8_t i = 0; i < t.cap_count; i++)
     {
         uint8_t const at = l.at[token_of(t.caps[i])];
         grants[i].source_cap = static_cast<kos_cap_t>(KOS_SPAWN_DELEGATED_CAP0 + at);
-        if (in.hosted != nullptr)
+        if (st.hosted != nullptr)
         {
-            grants[i].source_cap = in.hosted[at];
+            grants[i].source_cap = st.hosted[at];
         }
         grants[i].rights_mask = t.caps[i].rights;
     }
@@ -87,18 +87,18 @@ kos::thread::Handle spawn(Thread const& t, bool first, Layout const& l, struct k
     p.entry = entry;
     p.arg = arg;
     p.name = name;
-    p.prio = static_cast<uint8_t>(in.priority + t.prio_delta);
+    p.prio = static_cast<uint8_t>(in.task->priority + t.prio_delta);
     p.policy = KOS_POLICY_FIFO;
     p.caps = grants;
     p.cap_count = t.cap_count;
-    p.core_mask = in.core_mask;
+    p.core_mask = in.task->core_mask;
     if (first)
     {
-        p.windows = in.windows;
-        p.window_count = in.window_count;
-        p.authority = in.authority;
+        p.windows = st.windows;
+        p.window_count = st.window_count;
+        p.authority = in.task->authority;
     }
-    if (in.hosted != nullptr and essential(t))
+    if (st.hosted != nullptr and essential(t))
     {
         p.flags = KOS_THREAD_ESSENTIAL;
     }
@@ -106,29 +106,9 @@ kos::thread::Handle spawn(Thread const& t, bool first, Layout const& l, struct k
     int const rc = kos_thread_create(&p, &h);
     return kos::thread::Handle(h, rc);
 }
-
-// An instance that is not this descriptor's is refused before anything is made.
-int instance_admits(Descriptor const& d, struct kos_driver_instance const& in)
-{
-    // A block self-granted under another memory type than the descriptor's has no grant to match.
-    if (in.block_size != d.block_size or (d.block_size != 0u and in.block == nullptr)
-        or in.block_flags != d.block_flags)
-    {
-        return fail(d.tag, "ERROR: the instance's ring block is not this driver's\n");
-    }
-    if (in.console != (d.ep_posture == KOS_DRV_EP_HANDOVER))
-    {
-        return fail(d.tag, "ERROR: the table and the descriptor disagree on the console\n");
-    }
-    if (in.line_count != d.line_count)
-    {
-        return fail(d.tag, "ERROR: the table's lines are not as many as this driver's roles\n");
-    }
-    return 0;
-}
 }
 
-int bring_up(Descriptor const& d, struct kos_driver_instance* in)
+int bring_up(Descriptor const& d, struct kos_driver_start const* start)
 {
     // valid() bounds every index below, so it runs first. d.tag is L10's own subject: a
     // descriptor that failed only L10 reaches fail() with a null tag.
@@ -148,27 +128,14 @@ int bring_up(Descriptor const& d, struct kos_driver_instance* in)
             return fail(d.tag, "ERROR: a thread in the descriptor has no entry\n");
         }
     }
-    int const refused = instance_admits(d, *in);
-    if (refused != 0)
-    {
-        return refused;
-    }
-    if (d.block_size != 0u and d.block_init(in->block, in) != 0)
+    if (d.block_size != 0u and d.block_init(start->block, start->instance) != 0)
     {
         return fail(d.tag, "ERROR: block_init refused the instance\n");
     }
 
-    if (d.kept != nullptr)
-    {
-        // Not an assignment: the compiler would call memcpy, which no stack budget prices.
-        mem_copy(d.kept, in, sizeof(*in));
-        d.kept->hosted = nullptr;
-        d.kept->windows = nullptr;
-        d.kept->window_count = 0u;
-    }
     Layout const l = layout_of(d);
     uint8_t first = 1;
-    if (in->hosted != nullptr)
+    if (start->hosted != nullptr)
     {
         first = 0;
     }
@@ -176,14 +143,17 @@ int bring_up(Descriptor const& d, struct kos_driver_instance* in)
     {
         Thread const& t = d.threads[i];
         void (*entry)(void*) = t.entry;
-        void* arg = thread_arg(d, t, *in);
+        void* arg = thread_arg(t, *start);
         if (d.ready_offset != KOS_DRV_READY_NONE and i >= d.barrier_after)
         {
-            d.launch[i] = Launch{t.entry, arg, ready_latch(in->block, d.ready_offset)};
+            kos_driver_launch* const slot = &start->instance->launch[i - d.barrier_after];
+            slot->entry = t.entry;
+            slot->arg = arg;
+            slot->latch = ready_latch(start->block, d.ready_offset);
             entry = waiter;
-            arg = &d.launch[i];
+            arg = slot;
         }
-        if (spawn(t, i == 0u, l, *in, entry, arg).valid())
+        if (spawn(t, i == 0u, l, *start, entry, arg).valid())
         {
             continue;
         }
@@ -194,10 +164,11 @@ int bring_up(Descriptor const& d, struct kos_driver_instance* in)
         }
         trap();
     }
-    if (in->hosted != nullptr)
+    if (start->hosted != nullptr)
     {
         if (d.ready_offset != KOS_DRV_READY_NONE
-            and not ready_wait_for(ready_latch(in->block, d.ready_offset), KOS_DRV_READY_SERVICE))
+            and not ready_wait_for(ready_latch(start->block, d.ready_offset),
+                                   KOS_DRV_READY_SERVICE))
         {
             (void)fail(d.tag, "ERROR: the driver's service never reached its first receive\n");
             trap();
@@ -217,12 +188,13 @@ int bring_up(Descriptor const& d, struct kos_driver_instance* in)
         (void)kos_handle_close(static_cast<kos_cap_t>(KOS_SPAWN_DELEGATED_CAP0 + j));
     }
     if (t0.prio_delta != 0
-        and kos_thread_set_priority(static_cast<uint8_t>(in->priority + t0.prio_delta)) != 0)
+        and kos_thread_set_priority(
+                static_cast<uint8_t>(start->instance->task->priority + t0.prio_delta)) != 0)
     {
         (void)fail(d.tag, "ERROR: thread 0 could not take its priority\n");
         trap();
     }
-    t0.entry(thread_arg(d, t0, *in));
+    t0.entry(thread_arg(t0, *start));
     kos_exit(0);
 }
 

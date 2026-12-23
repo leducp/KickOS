@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// The K64F/DSPI0 SPI bus SERVICE. A client reaches it through the SPI class
+// The K64F DSPI SPI bus SERVICE. A client reaches it through the SPI class
 // <kickos/driver/spi.h> with kickos_spi_proxy linked as its backend. Device slots are tracked
 // by the caller's own request byte, so several devices behind ONE client are supported and
 // several mutually-untrusting clients are not.
@@ -20,11 +20,11 @@ extern "C"
 {
 #endif
 
-    struct kos_driver_instance;
+    struct kos_driver_start;
 
     // The SPI bus driver's START: the bus pins muxed, then the bring-up. Returns 0, or a
     // negative -KOS_E*.
-    int k64dspi_spi_start(struct kos_driver_instance* instance);
+    int k64dspi_spi_start(struct kos_driver_start const* start);
 
     // Mux the pins the board file wires to the DSPI `device` names, a /raw path: its signals at
     // the selector the chip file names, its chip selects as GPIO. The caller holds pinmux

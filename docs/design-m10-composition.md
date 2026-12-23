@@ -488,7 +488,7 @@ header    magic u32, version u16, flags u16 (ends: never / on a task),
           grant[], ref[], priv[], region[], then the strings
 
 task      name u32, block u32 (a packaged driver's ring block in bytes, or 0),
-          entry (a pointer: user code, or a packaged driver's start),
+          entry (a pointer: user code, or a packaged driver's instance),
           driver u16 (catalogue index, or none), ceiling u8 (the grant's priority ceiling: the
           task's `ceiling`, or a packaged driver's priority plus its highest thread offset),
           stack u32, priority u8, restart_max u8,

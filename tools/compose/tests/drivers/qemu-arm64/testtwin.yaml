@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: CECILL-C
+# Copyright (c) 2026 Philippe Leduc
+#
+# The board's default composition with packaged driver `testtwin` running twice as threads of main.
+
+version: 1
+board: qemu-arm64
+stdout: kernel
+ends: main
+heap: 65536
+
+tasks:
+  - name: main
+    program: main
+    stack: 20480
+    priority: 2
+    ceiling: 2
+    core: 0
+    authority: [memory, system, tasks]
+    uses: [/svc/first, /svc/second]
+    drivers:
+      - { name: first, driver: testtwin, lines: { irq: /raw/pcie/intb }, serves: /svc/first, priority: 1 }
+      - { name: second, driver: testtwin, lines: { irq: /raw/pcie/intc }, serves: /svc/second, priority: 1 }

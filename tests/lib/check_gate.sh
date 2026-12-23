@@ -216,7 +216,7 @@ fi
 SYSTEM="$TMP/system.yaml"
 printf 'tasks:\n  - name: console\n    driver: xmcuartirq\n  - name: spi0\n    driver: xmcssc\n  - name: app\n    program: main\n' > "$SYSTEM"
 UART_UP='[xmcuartirq] device up (IRQ TX)'
-SSC_UP='[xmcssc] SPI service up (USIC0-CH1 SSC, IRQ-paced, HW CS on SELO0)'
+SSC_UP='[xmcssc] SPI service up (SSC, IRQ-paced, HW CS on SELO0)'
 # Whether `require_drivers_up <system> <before>` passes over <capture>, in a subshell.
 up() { # <capture> <before> [<system>]
     (

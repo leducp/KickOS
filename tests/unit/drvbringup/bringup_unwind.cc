@@ -63,7 +63,7 @@ namespace
         return g_block_init_rc;
     }
 
-    drv::Launch g_launch[drv::KOS_DRV_THREADS_MAX];
+    struct kos_driver_launch g_launch[1];
 
     // The buffered UART's shape: an IRQ thread holding the window, the notification and the line,
     // and a service thread past the barrier receiving and ringing its doorbell.
@@ -93,8 +93,7 @@ namespace
                      .cap_count = 2,
                      .caps = {{drv::KOS_DRV_RES_EP, KOS_CAP_WAIT, 0},
                               {drv::KOS_DRV_RES_NOTIFY, KOS_CAP_SIGNAL, drv::doorbell_badge(1)}}}},
-        .block_init = block_init,
-        .launch = g_launch
+        .block_init = block_init
     };
     static_assert(drv::valid(k_uart) and drv::ring_doorbell_shape_ok(k_uart, K_READY_OFF, K_BLOCK),
                   "the UART-shaped gate descriptor is not a driver shape");
@@ -134,8 +133,7 @@ namespace
                      .window_grant = false,
                      .cap_count = 1,
                      .caps = {{drv::KOS_DRV_RES_LINE0, KOS_CAP_SIGNAL, 0}}}},
-        .block_init = nullptr,
-        .launch = nullptr
+        .block_init = nullptr
     };
     static_assert(drv::valid(k_three), "the three-thread gate descriptor is not a driver shape");
 
@@ -157,8 +155,7 @@ namespace
                      .window_grant = false,
                      .cap_count = 1,
                      .caps = {{drv::KOS_DRV_RES_EP, KOS_CAP_WAIT, 0}}}},
-        .block_init = nullptr,
-        .launch = nullptr
+        .block_init = nullptr
     };
     static_assert(drv::valid(k_one), "the one-thread gate descriptor is not a driver shape");
 
@@ -182,8 +179,7 @@ namespace
                      .caps = {{drv::KOS_DRV_RES_EP, KOS_CAP_WAIT, 0},
                               {drv::KOS_DRV_RES_NOTIFY, KOS_CAP_WAIT, 0},
                               {drv::KOS_DRV_RES_LINE0, KOS_CAP_WAIT, 0}}}},
-        .block_init = nullptr,
-        .launch = nullptr
+        .block_init = nullptr
     };
     static_assert(drv::valid(k_bus), "the bus gate descriptor is not a driver shape");
 
@@ -212,8 +208,7 @@ namespace
                      .window_grant = false,
                      .cap_count = 1,
                      .caps = {{drv::KOS_DRV_RES_EP, KOS_CAP_WAIT, 0}}}},
-        .block_init = nullptr,
-        .launch = nullptr
+        .block_init = nullptr
     };
     static_assert(drv::valid(k_idle), "the idle-entry gate descriptor is not a driver shape");
 
@@ -260,12 +255,6 @@ namespace
     }
     static_assert(not drv::valid(barrier_at(k_uart, 2)), "L8 must refuse a barrier past the last thread");
     static_assert(not drv::valid(barrier_at(k_uart, 0)), "L8 must refuse a barrier before thread 0");
-    constexpr drv::Descriptor unlaunched(drv::Descriptor d)
-    {
-        d.launch = nullptr;
-        return d;
-    }
-    static_assert(not drv::valid(unlaunched(k_uart)), "L8 must refuse a barrier with no launch records");
 
     // L14: thread 0 naming a token twice, and a doorbell the init does not mint.
     constexpr drv::Descriptor twice(drv::Descriptor d)
@@ -283,9 +272,18 @@ namespace
 
     alignas(256) unsigned char g_block[K_BLOCK];
 
-    struct kos_driver_instance instance_of(drv::Descriptor const& d)
+    // An instance, and what its entry thread adds to it at START.
+    struct Fake : kos_driver_instance
     {
-        struct kos_driver_instance in = {};
+        kos_table_task of;
+        void* block;
+        kos_cap_t const* hosted;
+    };
+
+    Fake instance_of(drv::Descriptor const& d)
+    {
+        Fake in = {};
+        in.launch = g_launch;
         in.name = "drvfake";
         in.window = KOS_TABLE_NONE;
         if (d.threads[0].window_grant)
@@ -293,27 +291,29 @@ namespace
             in.window = K_PLACE;
             in.device = "/raw/fake";
         }
-        in.priority = K_PRIO;
+        in.of.priority = K_PRIO;
         if (d.block_size != 0u)
         {
             in.block = g_block;
         }
-        in.block_size = d.block_size;
-        in.block_flags = d.block_flags;
-        in.ceiling = K_PRIO + 1u;
+        in.of.ceiling = K_PRIO + 1u;
         in.line_count = d.line_count;
         in.lines[0] = {40u, 2u};
         in.lines[1] = {41u, 3u};
-        in.console = d.ep_posture == drv::KOS_DRV_EP_HANDOVER;
         return in;
     }
 
     // bring_up to the end of thread 0's body, which exits the entry thread: 1000 plus its code.
-    int run(drv::Descriptor const& d, struct kos_driver_instance* in)
+    int run(drv::Descriptor const& d, Fake* in)
     {
+        struct kos_driver_start start = {};
+        in->task = &in->of;
+        start.instance = in;
+        start.block = in->block;
+        start.hosted = in->hosted;
         try
         {
-            return drv::bring_up(d, in);
+            return drv::bring_up(d, &start);
         }
         catch (kos_seam_exit const& e)
         {
@@ -333,18 +333,18 @@ namespace
 
     TEST_F(DrvBringUp, the_uart_shape_spawns_its_service_behind_the_barrier_then_runs_thread_0)
     {
-        struct kos_driver_instance in = instance_of(k_uart);
+        Fake in = instance_of(k_uart);
         EXPECT_EQ(run(k_uart, &in), 1000);
         EXPECT_STREQ(kos_seam_trace(), "spawn50/p8 g3/1 g4/2 narrow1/1 narrow2/1 close3 close4 prio9 body0 exit0");
-        EXPECT_EQ(kos_seam_spawn_arg(0), static_cast<void*>(&g_launch[1]))
+        EXPECT_EQ(kos_seam_spawn_arg(0), static_cast<void*>(&g_launch[0]))
             << "the service past the barrier starts in the readiness wait, not in its body";
-        EXPECT_EQ(g_launch[1].arg, static_cast<void*>(g_block));
-        EXPECT_EQ(g_launch[1].latch, drv::ready_latch(g_block, K_READY_OFF));
+        EXPECT_EQ(g_launch[0].arg, static_cast<void*>(g_block));
+        EXPECT_EQ(g_launch[0].latch, static_cast<void*>(drv::ready_latch(g_block, K_READY_OFF)));
     }
 
     TEST_F(DrvBringUp, the_line_shape_hands_the_raiser_a_signal_copy_of_line_0)
     {
-        struct kos_driver_instance in = instance_of(k_three);
+        Fake in = instance_of(k_three);
         EXPECT_EQ(run(k_three, &in), 1000);
         EXPECT_STREQ(kos_seam_trace(),
                      "spawn50/p8 g4/1 spawn51/p8 g2/2 narrow1/1 narrow2/1 narrow3/1 close4 prio9 body0 exit0");
@@ -353,22 +353,22 @@ namespace
 
     TEST_F(DrvBringUp, a_one_thread_driver_keeps_its_endpoint_and_spawns_nothing)
     {
-        struct kos_driver_instance in = instance_of(k_one);
+        Fake in = instance_of(k_one);
         EXPECT_EQ(run(k_one, &in), 1000);
         EXPECT_STREQ(kos_seam_trace(), "narrow1/1 body0 exit0");
     }
 
     TEST_F(DrvBringUp, an_entry_holding_nothing_hands_its_endpoint_on_and_closes_it)
     {
-        struct kos_driver_instance in = instance_of(k_idle);
+        Fake in = instance_of(k_idle);
         EXPECT_EQ(run(k_idle, &in), 1000);
         EXPECT_STREQ(kos_seam_trace(), "spawn50/p8 g1/1 close1 body0 exit0");
     }
 
     TEST_F(DrvBringUp, every_thread_is_placed_on_the_declared_core)
     {
-        struct kos_driver_instance in = instance_of(k_three);
-        in.core_mask = 1u << 3;
+        Fake in = instance_of(k_three);
+        in.of.core_mask = 1u << 3;
         EXPECT_EQ(run(k_three, &in), 1000);
         EXPECT_STREQ(kos_seam_trace(),
                      "spawn50/p8 core8 g4/1 spawn51/p8 core8 g2/2 narrow1/1 narrow2/1 narrow3/1 close4 prio9 body0 "
@@ -377,7 +377,7 @@ namespace
 
     TEST_F(DrvBringUp, a_hosted_instance_spawns_each_thread_that_waits_essential)
     {
-        struct kos_driver_instance in = instance_of(k_three);
+        Fake in = instance_of(k_three);
         kos_cap_t const hosted[] = {20, 21, 22, 23};
         in.hosted = hosted;
         EXPECT_EQ(run(k_three, &in), 0);
@@ -385,9 +385,44 @@ namespace
                      "spawn50/p9 essential g20/1 g21/1 g22/1 spawn51/p8 essential g23/1 spawn52/p8 g21/2");
     }
 
+    // The bus shape with a thread that reads its instance, as a bus driver with no ring block does.
+    constexpr drv::Descriptor instance_reader(drv::Descriptor d)
+    {
+        d.threads[0].arg = drv::KOS_DRV_ARG_INSTANCE;
+        return d;
+    }
+    constexpr drv::Descriptor k_reader = instance_reader(k_bus);
+    static_assert(drv::valid(k_reader), "the instance-reading gate descriptor is not a driver shape");
+
+    TEST_F(DrvBringUp, two_instances_of_one_driver_in_one_task_each_reach_their_own_record)
+    {
+        kos_cap_t const hosted[] = {20, 21, 22};
+        Fake in[2];
+        for (uint32_t k = 0; k < 2u; k++)
+        {
+            in[k] = instance_of(k_reader);
+            in[k].window = static_cast<uint16_t>(k);
+            in[k].lines[0] = {static_cast<uint16_t>(40u + k), static_cast<uint16_t>(2u + k)};
+            in[k].hosted = hosted;
+        }
+        in[0].device = "/raw/first";
+        in[1].device = "/raw/second";
+        ASSERT_EQ(run(k_reader, &in[0]), 0);
+        ASSERT_EQ(run(k_reader, &in[1]), 0);
+        for (uint32_t k = 0; k < 2u; k++)
+        {
+            auto const seen = static_cast<struct kos_driver_instance const*>(kos_seam_spawn_arg(k));
+            ASSERT_NE(seen, nullptr);
+            EXPECT_EQ(seen->window, k) << "instance " << k << "'s thread reads another's window";
+            EXPECT_STREQ(seen->device, in[k].device);
+            EXPECT_EQ(seen->lines[0].number, 40u + k);
+            EXPECT_EQ(seen->lines[0].index, 2u + k);
+        }
+    }
+
     TEST_F(DrvBringUp, a_driver_task_spawns_no_thread_essential)
     {
-        struct kos_driver_instance in = instance_of(k_three);
+        Fake in = instance_of(k_three);
         EXPECT_EQ(run(k_three, &in), 1000);
         EXPECT_EQ(std::string(kos_seam_trace()).find("essential"), std::string::npos) << kos_seam_trace();
     }
@@ -396,7 +431,7 @@ namespace
     {
         g_seam.run_on_spawn = true;
         g_seam.publish_on_park = true;
-        struct kos_driver_instance in = instance_of(k_uart);
+        Fake in = instance_of(k_uart);
         EXPECT_EQ(run(k_uart, &in), 1000);
         EXPECT_STREQ(kos_seam_trace(),
                      "spawn50/p8 g3/1 g4/2 park1000000000 body1 narrow1/1 narrow2/1 close3 close4 prio9 body0 exit0");
@@ -405,68 +440,38 @@ namespace
     TEST_F(DrvBringUp, a_waiter_whose_latch_is_never_published_ends_the_task_past_its_budget)
     {
         g_seam.run_on_spawn = true;
-        struct kos_driver_instance in = instance_of(k_uart);
+        Fake in = instance_of(k_uart);
         EXPECT_EXIT(run(k_uart, &in), ::testing::KilledBySignal(SIGILL), "");
     }
 
     TEST_F(DrvBringUp, a_failed_spawn_ends_the_task_with_its_earlier_threads)
     {
         g_seam.spawn_fail_at = 2;
-        struct kos_driver_instance in = instance_of(k_three);
+        Fake in = instance_of(k_three);
         EXPECT_EXIT(run(k_three, &in), ::testing::KilledBySignal(SIGILL), "");
     }
 
     TEST_F(DrvBringUp, thread_0_refused_its_priority_ends_the_task)
     {
         g_seam.set_priority_rc = -KOS_EPERM;
-        struct kos_driver_instance in = instance_of(k_one);
+        Fake in = instance_of(k_one);
         EXPECT_EQ(run(k_one, &in), 1000) << "a thread 0 at its task's priority asks for none";
-        struct kos_driver_instance three = instance_of(k_three);
+        Fake three = instance_of(k_three);
         EXPECT_EXIT(run(k_three, &three), ::testing::KilledBySignal(SIGILL), "");
     }
 
     TEST_F(DrvBringUp, a_malformed_descriptor_is_refused_before_anything_is_spawned)
     {
-        struct kos_driver_instance in = instance_of(k_uart);
+        Fake in = instance_of(k_uart);
         EXPECT_EQ(run(window_on(k_uart, 1), &in), -1);
         EXPECT_STREQ(kos_seam_trace(), "print print");
         EXPECT_TRUE(says(kos_seam_msg(), "not a well-formed driver shape"));
     }
 
-    struct Mismatch
-    {
-        char const* what;
-        void (*apply)(struct kos_driver_instance*);
-        char const* says;
-    };
-
-    TEST_F(DrvBringUp, an_instance_that_is_not_this_driver_s_is_refused_before_anything_is_spawned)
-    {
-        Mismatch const arms[] = {
-            {"no ring block", [](struct kos_driver_instance* in) { in->block = nullptr; },
-             "ring block is not this driver's"},
-            {"a ring block of another type",
-             [](struct kos_driver_instance* in) { in->block_flags = KOS_MEM_NOCACHE; },
-             "ring block is not this driver's"},
-            {"the console disowned", [](struct kos_driver_instance* in) { in->console = false; },
-             "disagree on the console"},
-            {"a line short", [](struct kos_driver_instance* in) { in->line_count = 0; }, "lines are not as many"},
-        };
-        for (Mismatch const& a : arms)
-        {
-            kos_seam_reset();
-            struct kos_driver_instance in = instance_of(k_uart);
-            a.apply(&in);
-            EXPECT_EQ(run(k_uart, &in), -1) << a.what;
-            EXPECT_STREQ(kos_seam_trace(), "print print") << a.what;
-            EXPECT_TRUE(says(kos_seam_msg(), a.says)) << a.what;
-        }
-    }
-
     TEST_F(DrvBringUp, a_block_its_init_refuses_is_refused_before_anything_is_spawned)
     {
         g_block_init_rc = -1;
-        struct kos_driver_instance in = instance_of(k_uart);
+        Fake in = instance_of(k_uart);
         EXPECT_EQ(run(k_uart, &in), -1);
         EXPECT_STREQ(kos_seam_trace(), "print print");
         EXPECT_TRUE(says(kos_seam_msg(), "block_init refused"));

@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// The XMC4800 USIC0-CH1 SSC backend of the SPI class <kickos/driver/spi.h>: the whole channel
-// bring-up plus the IRQ-paced transaction engine, for a thread that ALREADY HOLDS the U0C1
-// register window and a USIC0 service-request line cap.
+// The XMC4800 USIC SSC backend of the SPI class <kickos/driver/spi.h>: the whole channel
+// bring-up plus the IRQ-paced transaction engine, for a thread that ALREADY HOLDS a channel's
+// register window and a service-request line cap of its module.
 //
 // THE DATA PATH IS INTERNAL LOOP-BACK (DX0 = own transmitter, input "G", RM 18.2.3.5), so
 // rx == tx on-chip and SELO0 is armed but never routed to a pin. A board that wires this

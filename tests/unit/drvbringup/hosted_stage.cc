@@ -2,8 +2,8 @@
 // Copyright (c) 2026 Philippe Leduc
 //
 // The staging of a hosted driver over the REAL system/init/compose/driver_task.cc and a table
-// written by hand: each window is seated at the place its grant states, and the instance names
-// the first window grant's place. The kos_* names below answer the staging.
+// written by hand: each window is seated at the place its grant states, and START is handed the
+// instance the table record names. The kos_* names below answer the staging.
 
 #include <kickos/board_config.h>
 #include <kickos/sys.h>
@@ -42,8 +42,7 @@ namespace
     struct Seen
     {
         uint32_t starts;
-        uint16_t window;
-        char const* device;
+        struct kos_driver_instance const* instance;
         uint8_t window_count;
         kos_window windows[KICKOS_MAX_THREAD_WINDOWS];
     };
@@ -54,11 +53,10 @@ namespace
         int code;
     };
 
-    int start(struct kos_driver_instance* in)
+    int start(struct kos_driver_start const* in)
     {
         g_seen.starts++;
-        g_seen.window = in->window;
-        g_seen.device = in->device;
+        g_seen.instance = in->instance;
         g_seen.window_count = in->window_count;
         for (uint8_t i = 0; i < in->window_count; i++)
         {
@@ -80,6 +78,8 @@ namespace
         return g;
     }
 
+    struct kos_driver_instance g_instance;
+
     class HostedStage : public ::testing::Test
     {
       protected:
@@ -92,7 +92,9 @@ namespace
             g_image.task[0].name = NAME_HOST;
             g_image.task[0].host = KOS_TABLE_NONE;
             g_image.task[1].name = NAME_DRV;
-            g_image.task[1].entry.driver = start;
+            g_instance = {};
+            g_instance.start = start;
+            g_image.task[1].entry.driver = &g_instance;
             g_image.task[1].flags = KOS_TABLE_TASK_HOSTED;
             g_image.task[1].host = 0;
             g_image.task[1].first_grant = 0;
@@ -115,8 +117,7 @@ namespace
     {
         run();
         ASSERT_EQ(g_seen.starts, 1u);
-        EXPECT_EQ(g_seen.window, 1u) << "the instance names the first window role's place";
-        EXPECT_STREQ(g_seen.device, "/raw/a");
+        EXPECT_EQ(g_seen.instance, &g_instance);
         ASSERT_EQ(g_seen.window_count, 2u);
         EXPECT_EQ(g_seen.windows[1].base, FIRST_BASE);
         EXPECT_EQ(g_seen.windows[0].base, SECOND_BASE);

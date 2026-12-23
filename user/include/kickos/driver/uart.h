@@ -10,6 +10,9 @@
 // FIVE CALLS: open, read, write, flush, close. Interrupt arming, status-flag clearing,
 // FIFO recovery and error-latch handling are MECHANISM and stay inside these five.
 //
+// A task may hold several channels open at once, each through its own kos_uart: a backend keeps
+// no state outside that object.
+//
 // EXACTLY ONE DEFINITION PER IMAGE, and the build selects it: a per-chip local backend, or a
 // proxy marshalling onto a service endpoint. An image carrying a SECOND definition does not
 // report a duplicate symbol; it keeps the real backend's archive member out of the link and

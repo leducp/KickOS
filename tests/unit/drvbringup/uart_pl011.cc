@@ -211,17 +211,39 @@ namespace
     };
 
     Part g_part;
+    // A second block one window above, held once a case gives kickos::test::g_second a size.
+    constexpr uintptr_t SECOND_BASE = BASE + 0x1000u;
+    constexpr uint32_t SECOND_PLACE = 3u;
+    Part g_second_part;
+
+    Part& part_at(uintptr_t addr)
+    {
+        if (addr >= SECOND_BASE)
+        {
+            return g_second_part;
+        }
+        return g_part;
+    }
+
+    uintptr_t reg_at(uintptr_t addr)
+    {
+        if (addr >= SECOND_BASE)
+        {
+            return addr - SECOND_BASE;
+        }
+        return addr - BASE;
+    }
     uint32_t g_clock_hz = 0;
     int32_t g_enable_rc = 0;
     uint32_t g_enabled_at = NO_PLACE;
 
-    void note(bool write, uintptr_t reg, uint32_t value)
+    void note(Part& part, bool write, uintptr_t reg, uint32_t value)
     {
         Access const a = {write, reg, value};
-        g_part.log.push_back(a);
-        if (g_part.after)
+        part.log.push_back(a);
+        if (part.after)
         {
-            g_part.after(a);
+            part.after(a);
         }
     }
 }
@@ -238,6 +260,7 @@ void kos_sleep_for(kos_duration_t d)
     for (int64_t left = d.ns; left >= one; left -= one)
     {
         g_part.character_passes();
+        g_second_part.character_passes();
     }
 }
 
@@ -259,136 +282,138 @@ int32_t kickos::pl011::enable(uint32_t window)
 
 uint32_t mmio_read(uintptr_t addr, uint32_t width)
 {
+    Part& part = part_at(addr);
     EXPECT_EQ(width, 4u);
-    EXPECT_FALSE(g_part.in_reset) << "a register read of a block held in reset";
-    uintptr_t const reg = addr - BASE;
+    EXPECT_FALSE(part.in_reset) << "a register read of a block held in reset";
+    uintptr_t const reg = reg_at(addr);
     uint32_t value = 0;
     if (reg == DR)
     {
-        if (not g_part.rx.empty())
+        if (not part.rx.empty())
         {
-            value = g_part.rx.front();
-            g_part.rx.pop_front();
+            value = part.rx.front();
+            part.rx.pop_front();
         }
-        if (g_part.rx.size() < RX_LEVEL)
+        if (part.rx.size() < RX_LEVEL)
         {
-            g_part.ris &= ~INT_RX;
+            part.ris &= ~INT_RX;
         }
-        if (g_part.rx.empty())
+        if (part.rx.empty())
         {
-            g_part.ris &= ~INT_RT;
+            part.ris &= ~INT_RT;
         }
     }
     else if (reg == FR)
     {
-        if (g_part.tx_held > 0u or g_part.shifting)
+        if (part.tx_held > 0u or part.shifting)
         {
             value |= FR_BUSY;
         }
-        if (g_part.tx_held == DEPTH)
+        if (part.tx_held == DEPTH)
         {
             value |= FR_TXFF;
         }
-        if (g_part.rx.empty())
+        if (part.rx.empty())
         {
             value |= FR_RXFE;
         }
     }
     else if (reg == IBRD)
     {
-        value = g_part.ibrd;
+        value = part.ibrd;
     }
     else if (reg == FBRD)
     {
-        value = g_part.fbrd;
+        value = part.fbrd;
     }
     else if (reg == LCR_H)
     {
-        value = g_part.lcr_h;
+        value = part.lcr_h;
     }
     else if (reg == CR)
     {
-        value = g_part.cr;
+        value = part.cr;
     }
     else if (reg == IMSC)
     {
-        value = g_part.imsc;
+        value = part.imsc;
     }
     else if (reg == RIS)
     {
-        value = g_part.ris;
+        value = part.ris;
     }
     else
     {
         ADD_FAILURE() << "a read of register " << reg;
     }
-    note(false, reg, value);
+    note(part, false, reg, value);
     return value;
 }
 
 void mmio_write(uintptr_t addr, uint32_t width, uint32_t value)
 {
+    Part& part = part_at(addr);
     EXPECT_EQ(width, 4u);
-    EXPECT_FALSE(g_part.in_reset) << "a register write of a block held in reset";
-    uintptr_t const reg = addr - BASE;
+    EXPECT_FALSE(part.in_reset) << "a register write of a block held in reset";
+    uintptr_t const reg = reg_at(addr);
     if (reg == DR)
     {
-        EXPECT_LT(g_part.tx_held, DEPTH) << "a byte written into a full FIFO is lost";
-        g_part.tx_held++;
-        g_part.wire.push_back(static_cast<uint8_t>(value));
-        if (g_part.tx_held > TX_LEVEL)
+        EXPECT_LT(part.tx_held, DEPTH) << "a byte written into a full FIFO is lost";
+        part.tx_held++;
+        part.wire.push_back(static_cast<uint8_t>(value));
+        if (part.tx_held > TX_LEVEL)
         {
-            g_part.ris &= ~INT_TX;
+            part.ris &= ~INT_TX;
         }
     }
     else if (reg == IBRD)
     {
-        g_part.ibrd = value;
+        part.ibrd = value;
     }
     else if (reg == FBRD)
     {
-        g_part.fbrd = value;
+        part.fbrd = value;
     }
     else if (reg == LCR_H)
     {
-        EXPECT_EQ(g_part.cr & 1u, 0u) << "LCR_H written with the UART enabled";
-        if (g_part.receiving)
+        EXPECT_EQ(part.cr & 1u, 0u) << "LCR_H written with the UART enabled";
+        if (part.receiving)
         {
-            g_part.moved_under_reception = true;
+            part.moved_under_reception = true;
         }
-        if (g_part.shifting)
+        if (part.shifting)
         {
-            g_part.moved_under_transmission = true;
+            part.moved_under_transmission = true;
         }
-        g_part.lcr_h = value;
-        g_part.run_ibrd = g_part.ibrd;
-        g_part.run_fbrd = g_part.fbrd;
+        part.lcr_h = value;
+        part.run_ibrd = part.ibrd;
+        part.run_fbrd = part.fbrd;
     }
     else if (reg == CR)
     {
-        g_part.cr = value;
+        part.cr = value;
     }
     else if (reg == IFLS)
     {
-        g_part.ifls = value;
+        part.ifls = value;
     }
     else if (reg == IMSC)
     {
-        g_part.imsc = value;
+        part.imsc = value;
     }
     else if (reg == ICR)
     {
-        g_part.ris &= ~value;
+        part.ris &= ~value;
     }
     else if (reg == DMACR)
     {
-        g_part.dmacr = value;
+        part.dmacr = value;
     }
     else
     {
         ADD_FAILURE() << "a write of register " << reg;
     }
-    note(true, reg, value);
+    note(part, true, reg, value);
 }
 
 namespace
@@ -396,7 +421,9 @@ namespace
     void part_reset()
     {
         kickos::test::g_window = {PLACE, BASE, 0x1000u, KOS_WINDOW_DEVICE, nullptr};
+        kickos::test::g_second = {};
         g_part = Part{};
+        g_second_part = Part{};
         g_clock_hz = 24000000u;
         g_enable_rc = 0;
         g_enabled_at = NO_PLACE;
@@ -1114,5 +1141,46 @@ namespace
 
 namespace kickos::test::uart
 {
+    // One task on two UARTs in one loop, as a GPS on one and a modem on the other.
+    TEST_F(Pl011, two_uarts_held_by_one_task_each_reach_only_their_own_registers)
+    {
+        kickos::test::g_second = {SECOND_PLACE, SECOND_BASE, 0x1000u, KOS_WINDOW_DEVICE, nullptr};
+        struct kos_uart_stats modem_stats = {};
+        struct kos_uart modem = {};
+        struct kos_uart_config modem_cfg = cfg_;
+        modem_cfg.stats = &modem_stats;
+        modem_cfg.baud = 9600u;
+        ASSERT_GT(open(115200u), 0);
+        uint32_t const gps_divisor = g_part.run_ibrd;
+        ASSERT_GT(kos_uart_open_window(&modem, SECOND_PLACE, nullptr, &modem_cfg), 0);
+        EXPECT_EQ(uart_.regs, BASE) << "opening the second UART moved the first";
+        EXPECT_EQ(modem.regs, SECOND_BASE);
+        EXPECT_EQ(g_part.run_ibrd, gps_divisor) << "the second open reprogrammed the first's rate";
+        ASSERT_NE(g_second_part.run_ibrd, gps_divisor);
+
+        for (unsigned char round = 0u; round < 3u; round++)
+        {
+            unsigned char const to_gps = static_cast<unsigned char>('a' + round);
+            unsigned char const to_modem = static_cast<unsigned char>('A' + round);
+            EXPECT_EQ(kos_uart_write(&uart_, &to_gps, 1u), 1u);
+            EXPECT_EQ(kos_uart_write(&modem, &to_modem, 1u), 1u);
+            g_part.receive(static_cast<uint32_t>('0' + round));
+            g_second_part.receive(static_cast<uint32_t>('5' + round));
+            unsigned char got = 0u;
+            ASSERT_EQ(kos_uart_read(&modem, &got, 1u), 1u);
+            EXPECT_EQ(got, '5' + round) << "the second UART read the first's receive FIFO";
+            ASSERT_EQ(kos_uart_read(&uart_, &got, 1u), 1u);
+            EXPECT_EQ(got, '0' + round);
+        }
+        EXPECT_EQ(g_part.wire, (std::vector<uint8_t>{'a', 'b', 'c'}));
+        EXPECT_EQ(g_second_part.wire, (std::vector<uint8_t>{'A', 'B', 'C'}));
+        EXPECT_EQ(kos_counter_load(&stats_.rx_bytes), 3u);
+        EXPECT_EQ(kos_counter_load(&modem_stats.rx_bytes), 3u);
+
+        EXPECT_EQ(kos_uart_close(&modem), 0);
+        EXPECT_EQ(uart_.regs, BASE) << "closing one UART closed the other";
+        EXPECT_NE(g_part.cr & CR_UARTEN, 0u) << "and stopped its controller";
+    }
+
     INSTANTIATE_TYPED_TEST_SUITE_P(Pl011, UartContract, Pl011Bench);
 }

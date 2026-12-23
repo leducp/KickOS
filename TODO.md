@@ -467,15 +467,23 @@ left open, in "M10.6.12: THE BENCH ITEMS M10.6.11 LEFT OPEN", go to the same PRs
 cause is in its milestone's record: `git log -S'THE EXIT RECORD' -- TODO.md`.
 
 - [ ] **RP2350 (pizero2350):**
+      - `usbcdcwit` and `wallclock_usb`: the USB driver finds its window place in its ring block
+        (M11.6.2);
       - a fleet pass (M10.8.6); the console capture and its driver's handover. Every image ends in
         BOOTSEL by hand until the test compositions take the bootloader end action.
       - pizero2350-amp2: ampping, node 1's lines whole through node 0's relay (M10.8.9); the
         console capture and handover; the selftest partition with `amp_far_call_held`,
         `amp_far_send_held`, `amp_far_share` and `amp_far_server_gone` (M10.8.8, M10.8.10).
 - [ ] **RP2040 (picopi):**
+      - `usbcdcwit` and `wallclock_usb`: the USB driver finds its window place in its ring block
+        (M11.6.2);
       - a driver granted UART1 echoing bytes through a loopback wire (M10.8.11);
       - the panic blink by eye on an official Pico: the bench's board is a clone with no LED on
         GPIO25.
+- [ ] **K64F (frdmk64f):**
+      - DSPI1 and DSPI2 enter the chip file, with their clock gates and bridge slots, so a task
+        can hold several DSPI buses on the board; the engine and `k64dspi` already drive whichever
+        DSPI their window is (M11.6.2).
 - [ ] **i.MX RT1062 (teensy41):**
       - `faultsurvive_wildsvc` (M10.8.6); the console capture and handover; the terminal panic's
         LED blink by eye (M10.8.10).
@@ -571,6 +579,11 @@ cause is in its milestone's record: `git log -S'THE EXIT RECORD' -- TODO.md`.
       `platform/xmc4800/chip.yaml` does not state; both join it with the engine at the XMC chip PR.
 - [ ] **M11.9: the front serves one engine per image.** A chip with two I2C block types (RIIC
       and SCI simple-I2C, I2C0 and LP_I2C, I2C and FMPI2C) needs the class dispatcher.
+- [ ] **M11.9: a UART is served only as the console.** Every UART driver takes the console, and
+      a composition refuses one that `stdout` does not name (`scheduling.console-driver`), one
+      listed under a task's `drivers`, and a second driver with a ring block in one task
+      (`supply.hosted-block`; none on a translating build). A UART must be servable without
+      being the console, several per composition, and a task must hold more than one ring block.
 - [ ] **M11.8: an I2C client holds the whole `pinmux` authority.** It narrows to the bus row's
       pins and words with the per-task pin sets.
 - [ ] **The RIIC pins' drive capacity.** UM Table 65.39 gives its RIIC timing with high-drive

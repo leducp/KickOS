@@ -4,6 +4,9 @@
 // The SPI driver class: the contract every SPI backend implements. It must keep compiling as
 // C, because the same code links from the kernel and from unprivileged userspace unchanged.
 //
+// A task may hold several buses open at once, each through its own kos_spi_bus: a backend keeps
+// no state outside that object and the devices opened on it.
+//
 // ONE DEFINITION OF THESE PUBLIC NAMES PER IMAGE, chosen per executable: a local engine, the
 // proxy that marshals onto a service endpoint, or a mock. A SERVICE driver
 // renames its symbols at its CMake target (kos_spi_bus_open=k64dspi_bus_open ...) so its

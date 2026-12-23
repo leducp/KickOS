@@ -168,7 +168,6 @@ function(kickos_driver_metadata name out_packaged out_json out_header)
   set(_drv "::kickos::driver::")
   set(_threads "")
   set(_thread_init "")
-  set(_reads_instance FALSE)
   set(_receivers "")
   set(_notify FALSE)
   # The entry thread's layout (<kickos/sys/driver_service.h>, layout_of): the first THREAD's
@@ -263,9 +262,6 @@ function(kickos_driver_metadata name out_packaged out_json out_header)
       set(_thread_name "\"${_role}\"")
     endif()
     string(TOUPPER "${T_ARG}" _arg)
-    if(T_ARG STREQUAL "instance")
-      set(_reads_instance TRUE)
-    endif()
     string(APPEND _thread_init "            {.entry = ${T_ENTRY}, \\
              .name = ${_thread_name}, \\
              .prio_delta = ${T_PRIORITY}, \\
@@ -416,25 +412,6 @@ function(kickos_driver_metadata name out_packaged out_json out_header)
   endif()
   list(JOIN _line_init ", " _line_init)
   string(TOUPPER "${name}" _guard)
-  string(MAKE_C_IDENTIFIER "${name}" _cname)
-  set(_launch nullptr)
-  set(_launch_store "")
-  if(_barrier_count)
-    set(_launch "kickos_driver_launch_${_cname}")
-    set(_launch_store "// What each thread past the barrier starts with, which every thread of the task reads.
-[[maybe_unused]] static ${_drv}Launch ${_launch}[${_drv}KOS_DRV_THREADS_MAX];
-
-")
-  endif()
-  set(_kept nullptr)
-  set(_kept_store "")
-  if(_reads_instance)
-    set(_kept "&kickos_driver_kept_${_cname}")
-    set(_kept_store "// The instance START received, which a thread whose arg is the instance reads.
-[[maybe_unused]] static struct kos_driver_instance kickos_driver_kept_${_cname};
-
-")
-  endif()
   set(${out_header}
 "// SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
@@ -448,9 +425,9 @@ function(kickos_driver_metadata name out_packaged out_json out_header)
 
 #include <kickos/sys/driver_service.h>
 
-extern \"C\" int ${M_START}(struct kos_driver_instance* instance);
+extern \"C\" int ${M_START}(struct kos_driver_start const* start);
 
-${_block_macro}${_launch_store}${_kept_store}#define KICKOS_DRIVER_DESCRIPTOR \\
+${_block_macro}#define KICKOS_DRIVER_DESCRIPTOR \\
     { \\
         .tag = \"[${M_TAG}] \", \\
         .block_size = ${_block}u, \\
@@ -463,9 +440,7 @@ ${_block_macro}${_launch_store}${_kept_store}#define KICKOS_DRIVER_DESCRIPTOR \\
         .lines = {${_line_init}}, \\
         .threads = { \\
 ${_thread_init}        }, \\
-        .block_init = ${_init}, \\
-        .launch = ${_launch}, \\
-        .kept = ${_kept} \\
+        .block_init = ${_init} \\
     }
 
 #endif

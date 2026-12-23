@@ -311,7 +311,7 @@ reference services; a new bus driver writes an engine against `<kickos/driver/sp
 
 ## The bring-up (`<kickos/sys/driver_service.h>`)
 
-A bus service's whole bring-up is `kickos::driver::bring_up(desc, instance)` over a
+A bus service's whole bring-up is `kickos::driver::bring_up(desc, start)` over a
 `constexpr Descriptor` authored in the driver's own TU, which is also the only TU that sees the
 chip's register directory, run by the service task's entry thread, the descriptor's thread 0.
 The task's create has already claimed its IRQ lines (the ones its composition binds) into that
@@ -442,5 +442,5 @@ neutrality matrix) for how the same contract lands on DSPI / USIC / PL022 / C6.
 
 - The call/reply transport + its error codes: `ipc-call-reply.md`.
 - The per-instance bring-up config (base/window/prio/cs as DATA, distinct from the
-  per-device `kos_bus_cfg`): `architecture.md` (the init's compositions) and `kos_driver_instance` in `user/include/kickos/sys/driver_service.h`.
+  per-device `kos_bus_cfg`): `architecture.md` (the init's compositions) and `kos_driver_instance` in `user/include/kickos/sys/table.h`.
 - The GPIO-CS direct-MMIO reasoning: `../book/the-fast-path-is-the-capability-gpio-direct-mmio.md`.

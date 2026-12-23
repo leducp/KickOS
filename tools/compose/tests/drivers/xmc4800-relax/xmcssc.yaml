@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: CECILL-C
 # Copyright (c) 2026 Philippe Leduc
 #
-# The board's default composition with packaged driver `xmcssc` serving a service.
+# The board's default composition with packaged driver `xmcssc` serving a service from a task of
+# its own, and twice more as threads of main, on a channel of USIC1 and one of USIC2.
 
 version: 1
 board: xmc4800-relax
@@ -17,6 +18,9 @@ tasks:
     priority: 2
     ceiling: 2
     authority: [memory, system, tasks]
+    drivers:
+      - { name: spi1, driver: xmcssc, devices: [/raw/usic1/ch0], lines: { irq: /raw/usic1/sr0 }, serves: /svc/spi1, priority: 1 }
+      - { name: spi2, driver: xmcssc, devices: [/raw/usic2/ch0], lines: { irq: /raw/usic2/sr0 }, serves: /svc/spi2, priority: 1 }
 
   - name: xmcssc
     driver: xmcssc

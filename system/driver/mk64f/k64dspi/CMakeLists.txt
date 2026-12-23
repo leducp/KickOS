@@ -4,7 +4,7 @@
 # TWO TARGETS OVER ONE ENGINE, and the split is the driver-model ruling.
 #
 # kickos_spi_k64dspi is the DSPI backend of the SPI class <kickos/driver/spi.h>: the public
-# kos_spi_* symbols, for a consumer that owns the DSPI0 window and clocks the bus inline. It is
+# kos_spi_* symbols, for a consumer that owns a DSPI window and clocks the bus inline. It is
 # one of the two answers system/CMakeLists.txt selects between for this image
 # (kickos_select_class_backend). Deliberately NOT a link dependency of the service below, so it
 # never enters the shared kickos link group: the selected backend must precede that group on

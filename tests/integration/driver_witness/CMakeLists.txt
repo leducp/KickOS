@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: CECILL-C
 # Copyright (c) 2026 Philippe Leduc
 #
-# The driver witnesses' system (tests/integration/check_driver_restart.sh and
-# check_driver_line.sh), from the composition KICKOS_WITNESS_SYSTEM against an installed KickOS
+# The driver witnesses' system (tests/integration/check_driver_restart.sh, check_driver_line.sh
+# and check_driver_twin.sh), from the composition KICKOS_WITNESS_SYSTEM against an installed KickOS
 # package whose catalogue carries tests/drivers. KICKOS_WITNESS_ROOT_DEPTH adds
 # composition_witness/root_depth.cc and root_depth_app.cc.
 
@@ -20,7 +20,7 @@ endif()
 # The program the image runs as its main; the others are programs of their own, whichever the
 # composition names.
 set(KICKOS_WITNESS_MAIN "" CACHE STRING "The witness program that is the image's main")
-set(_programs exits_client traps_client fails_client intask line_client watcher)
+set(_programs exits_client traps_client fails_client intask line_client twins watcher)
 if(NOT KICKOS_WITNESS_MAIN IN_LIST _programs)
   message(FATAL_ERROR "KICKOS_WITNESS_MAIN is '${KICKOS_WITNESS_MAIN}', not one of ${_programs}")
 endif()

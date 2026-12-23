@@ -415,16 +415,16 @@ extern "C"
     // so the service's wait expires and its trap ends the task, whose end notes the console dead
     // and whose wedged thread's exit releases the window. The reclaim then writes the trap's
     // record, held for the driver.
-    static int simconsole_start_wedge(struct kos_driver_instance* in)
+    static int simconsole_start_wedge(struct kos_driver_start const* start)
     {
         char const wedge[]
             = "[simcon] wedge: post-publish kernel write (must NOT reach the wire)\n";
         (void)kos_kconsole_write(wedge, sizeof(wedge) - 1u, 0u); // its absence is the measurement
-        if (not window_thread_up(simconsole_wedge_thread, in->ceiling, "simconirq"))
+        if (not window_thread_up(simconsole_wedge_thread, start->instance->task->ceiling, "simconirq"))
         {
             return -1;
         }
-        return drv::bring_up(k_desc, in);
+        return drv::bring_up(k_desc, start);
     }
 #endif
 
@@ -432,24 +432,24 @@ extern "C"
     // The windowed posture: an entry that holds nothing, a window thread that outlives the
     // receiver's death holding the console registers, and the receiver. The entry's release
     // ends the task with the window still held.
-    static int simconsole_start_windowed(struct kos_driver_instance* in)
+    static int simconsole_start_windowed(struct kos_driver_start const* start)
     {
         if (not window_thread_up(simconsole_window_thread, KICKOS_PRIO_MIN, "simconwin"))
         {
             return -1;
         }
-        return drv::bring_up(k_desc, in);
+        return drv::bring_up(k_desc, start);
     }
 #endif
 
-    int simcon_console_start(struct kos_driver_instance* instance)
+    int simcon_console_start(struct kos_driver_start const* start)
     {
 #ifdef SIMCON_START_WEDGE
-        return simconsole_start_wedge(instance);
+        return simconsole_start_wedge(start);
 #elif defined(SIMCON_START_WINDOWED)
-        return simconsole_start_windowed(instance);
+        return simconsole_start_windowed(start);
 #else
-        return drv::bring_up(k_desc, instance);
+        return drv::bring_up(k_desc, start);
 #endif
     }
 }

@@ -878,30 +878,30 @@ site lx6 * kickos::watch_call@indirect NONE reason: no indirect call in the emit
 
 # --- The task entry of a driver an app creates (user/apps/common/sinkdrv) ----------------------
 # A `?` before a caller binds its site where a graph links it and nothing where it does not.
-site armv7m * ?kickos_driver_task@1/1 ?appsink_start reason: the driver's start, which t->entry.driver names in the table the composition emits
+site armv7m * ?kickos_driver_task@1/1 ?appsink_start reason: the start of the instance t->entry.driver names, which the composition emits beside its table
 site armv7m * ?kickos::driver::bring_up@1/2 NONE reason: appsink declares no ring block, so block_init is never called
 site armv7m * ?kickos::driver::bring_up@2/2 ?appsink.cc:service reason: the descriptor's thread 0 entry
-site armv6m * ?kickos_driver_task@1/1 ?appsink_start reason: the driver's start, which t->entry.driver names in the table the composition emits
+site armv6m * ?kickos_driver_task@1/1 ?appsink_start reason: the start of the instance t->entry.driver names, which the composition emits beside its table
 site armv6m * ?kickos::driver::bring_up@1/2 NONE reason: appsink declares no ring block, so block_init is never called
 site armv6m * ?kickos::driver::bring_up@2/2 ?appsink.cc:service reason: the descriptor's thread 0 entry
-site rv32imac * ?kickos_driver_task@1/1 ?appsink_start reason: the driver's start, which t->entry.driver names in the table the composition emits
+site rv32imac * ?kickos_driver_task@1/1 ?appsink_start reason: the start of the instance t->entry.driver names, which the composition emits beside its table
 site rv32imac * ?kickos::driver::bring_up@1/2 NONE reason: appsink declares no ring block, so block_init is never called
 site rv32imac * ?kickos::driver::bring_up@2/2 ?appsink.cc:service reason: the descriptor's thread 0 entry
-site rxv3 * ?kickos_driver_task@1/1 ?appsink_start reason: the driver's start, which t->entry.driver names in the table the composition emits
+site rxv3 * ?kickos_driver_task@1/1 ?appsink_start reason: the start of the instance t->entry.driver names, which the composition emits beside its table
 site rxv3 * ?kickos::driver::bring_up@1/2 NONE reason: appsink declares no ring block, so block_init is never called
 site rxv3 * ?kickos::driver::bring_up@2/2 ?appsink.cc:service reason: the descriptor's thread 0 entry
-site lx6 * ?kickos_driver_task@1/1 ?appsink_start reason: the driver's start, which t->entry.driver names in the table the composition emits
+site lx6 * ?kickos_driver_task@1/1 ?appsink_start reason: the start of the instance t->entry.driver names, which the composition emits beside its table
 site lx6 * ?kickos::driver::bring_up@1/2 NONE reason: appsink declares no ring block, so block_init is never called
 site lx6 * ?kickos::driver::bring_up@2/2 ?appsink.cc:service reason: the descriptor's thread 0 entry
 site lx6 * ?kickos::driver::bring_up@indirect NONE reason: no indirect call in the emitted body
-site lx6 * ?driver_task.cc:instance_of@indirect NONE reason: no indirect call in the emitted body
-site rv64imac * ?kickos_driver_task@1/1 ?appsink_start reason: the driver's start, which t->entry.driver names in the table the composition emits
+site lx6 * ?kickos_driver_task@indirect ?appsink_start reason: the same call, which gcc emits here with no location
+site rv64imac * ?kickos_driver_task@1/1 ?appsink_start reason: the start of the instance t->entry.driver names, which the composition emits beside its table
 site rv64imac * ?kickos::driver::bring_up@1/2 NONE reason: appsink declares no ring block, so block_init is never called
 site rv64imac * ?kickos::driver::bring_up@2/2 ?appsink.cc:service reason: the descriptor's thread 0 entry
-site armv8a * ?kickos_driver_task@1/1 ?appsink_start reason: the driver's start, which t->entry.driver names in the table the composition emits
+site armv8a * ?kickos_driver_task@1/1 ?appsink_start reason: the start of the instance t->entry.driver names, which the composition emits beside its table
 site armv8a * ?kickos::driver::bring_up@1/2 NONE reason: appsink declares no ring block, so block_init is never called
 site armv8a * ?kickos::driver::bring_up@2/2 ?appsink.cc:service reason: the descriptor's thread 0 entry
-site x86_64 * ?kickos_driver_task@1/1 ?appsink_start reason: the driver's start, which t->entry.driver names in the table the composition emits
+site x86_64 * ?kickos_driver_task@1/1 ?appsink_start reason: the start of the instance t->entry.driver names, which the composition emits beside its table
 site x86_64 * ?kickos::driver::bring_up@1/2 NONE reason: appsink declares no ring block, so block_init is never called
 site x86_64 * ?kickos::driver::bring_up@2/2 ?appsink.cc:service reason: the descriptor's thread 0 entry
 
