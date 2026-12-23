@@ -15,4 +15,3 @@ tasks:
     ceiling: 9
     devices: [/raw/dspi0]
     accepts: [coarse_gate, device_not_isolated]
-    authority: [pinmux]

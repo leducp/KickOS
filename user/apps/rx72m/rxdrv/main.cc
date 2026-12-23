@@ -112,9 +112,9 @@ int main(int, char**)
     // If this refusal ever broke, this very write would dark the console, so a run stopping here
     // is itself the failure.
     int const owned = kos_pinmux_set(KICKOS_PIN_PB1, PINMUX_PFS_EN | PFS_PSEL_HIZ);
-    if (owned == -KOS_EBUSY)
+    if (owned == -KOS_EACCES)
     {
-        kos::print("[rxdrv] pinmux PB1/TXD6 refused (-KOS_EBUSY): console pin is kernel-owned\n");
+        kos::print("[rxdrv] pinmux PB1/TXD6 refused (-KOS_EACCES): the task does not hold the console pin\n");
     }
     else
     {

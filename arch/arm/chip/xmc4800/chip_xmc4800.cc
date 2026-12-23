@@ -17,12 +17,10 @@
 #include "regs/scu.h"
 #include "regs/usic.h"
 #include "clock_bringup.h"
-#include "pinmux.h"
 #include "usic.h"
 
 #include <kickos/arch/arch.h>
 #include <kickos/arch/bounded_wait.h>
-#include "pin_guard.h"
 #include <kickos/arch/clk_anchor.h>
 #include <kickos/console_tx.h>
 #include <kickos/io/mmio.h>
@@ -458,13 +456,9 @@ int arch_pinmux_set(uint32_t id, uint32_t func)
 {
     uint32_t const port = id / KICKOS_CHIP_PORT_PINS;
     uint32_t const pin = id % KICKOS_CHIP_PORT_PINS;
-    if (not kickos::xmc::pinmux::port_present(port) or pin > 15u or func > rp::PC_FIELD_MASK)
+    if (func > rp::PC_FIELD_MASK)
     {
         return -KOS_EINVAL;
-    }
-    if (kickos::board_pin_kernel_owned(id))
-    {
-        return -KOS_EBUSY;
     }
     uintptr_t const iocr = rp::base(port) + rp::iocr_off(pin);
     uint32_t const shift = rp::pc_shift(pin);

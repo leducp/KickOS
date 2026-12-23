@@ -84,6 +84,7 @@ def admit_partition(paths, manifest_path, node):
         return report, None
     partition = Partition(paths, admitted, manifest)
     check_devices(files, admitted)
+    check_pins(files, admitted)
     check_lines(files, admitted)
     check_peer_start(files, admitted)
     check_reset_owner(files, admitted, manifest)
@@ -147,6 +148,22 @@ def check_devices(files, admitted):
                                     % (grant.task.label(), grant.path, k, shared, held.task.label(), j,
                                        files[j].filename, line_of(held.node)))
                     break
+
+
+def check_pins(files, admitted):
+    """partition.pin: a pin tasks of two nodes hold, or a task of one node and the kernel of another."""
+    held = {}
+    for k, made in enumerate(admitted):
+        for pin in made.kernel_pins:
+            held.setdefault(pin, (k, "its kernel", made.root))
+    for k, made in enumerate(admitted):
+        for task in made.tasks:
+            for pin, node in task.pins.items():
+                j, other, at = held.setdefault(pin, (k, task.label(), node))
+                if j != k:
+                    files[k].refuse(node, "partition.pin",
+                                    "%s holds pin `%s` on node %d, and %s holds it on node %d (%s:%d)"
+                                    % (task.label(), pin, k, other, j, files[j].filename, line_of(at)))
 
 
 def chip_sources(made):

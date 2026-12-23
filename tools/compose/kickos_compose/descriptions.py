@@ -68,8 +68,8 @@ ADDRESS_BITS = {
 # Printable ASCII, and nothing that ends a C comment or continues a C++ one.
 TEXT = re.compile(r"[ -~]*")
 BOARD_FIELDS = (
-    "version", "board", "chip", "console", "leds", "parts", "devices", "reserved_pins", "memory", "emulator",
-    "flash", "boot",
+    "version", "board", "chip", "console", "leds", "parts", "devices", "reserved_pins", "system_pins", "memory",
+    "emulator", "flash", "boot",
 )
 # The conduit PSCI answers on for a kernel entered at EL1. include/kickos/psci_conduit.h names the
 # same three for the kernel.
@@ -219,8 +219,8 @@ class Board:
         # (pin, active, kind) of the LED the kernel blinks at its terminal panic, or None; active is
         # None when addressable. Its pin stays a GPIO a task may hold.
         self.diag_led = None
-        # [pin] the board reserves, in the board file's order.
-        self.reserved = []
+        # {pin: why the running system needs it}, which no task takes.
+        self.system = {}
         # [Memory] soldered on the board, in the board file's order.
         self.memory = []
         # {pin: what the board spends it on}
@@ -1961,7 +1961,8 @@ def check_board(path, text, report, chips, boards):
                         bus_lines[id(node)] = bus
 
     wired_devices = []
-    # Two names of one device are its uses, one at a time: they may share its pins.
+    # A device row spends no pin: the task that holds its device does. So a row may name a pin
+    # another row, the console, an LED or a part names, and only one of their holders runs.
     device_pins = {}
     if "devices" in top:
         entries = f.mapping(top["devices"], "`devices`")
@@ -2010,20 +2011,23 @@ def check_board(path, text, report, chips, boards):
                         entry.selectors = selectors
                     wired_devices.append(entry)
 
-    reserved = None
-    if "reserved_pins" in top:
-        reserved = f.mapping(top["reserved_pins"], "`reserved_pins`")
-        if reserved is not None:
-            for pin_name, (key, value) in reserved.items():
-                pin = f.name(key, "reserved pin", PIN)
-                f.string(value, "the reason pin `%s` is reserved" % pin_name)
-                if pin is not None and chip_pin(f, chip, key, "reserved pin", pin) is not None:
-                    has_gpio(f, chip, key, "reserved pin", pin)
-            for pin, node, what in used:
-                if pin in reserved:
-                    f.refuse(node, "board.reserved-pin-used",
-                             "%s is `%s`, which the board reserves on line %d"
-                             % (what, pin, line_of(reserved[pin][0])))
+    reserved = {}
+    system = {}
+    for field, kept in (("reserved_pins", reserved), ("system_pins", system)):
+        entries = None
+        if field in top:
+            entries = f.mapping(top[field], "`%s`" % field)
+        for pin_name, (key, value) in (entries or {}).items():
+            pin = f.name(key, "reserved pin", PIN)
+            reason = f.string(value, "the reason pin `%s` is reserved" % pin_name)
+            if pin is not None and chip_pin(f, chip, key, "reserved pin", pin) is not None:
+                has_gpio(f, chip, key, "reserved pin", pin)
+            kept[pin_name] = (key, reason)
+    for pin, node, what in used:
+        for kept in (reserved, system):
+            if pin in kept:
+                f.refuse(node, "board.reserved-pin-used",
+                         "%s is `%s`, which the board reserves on line %d" % (what, pin, line_of(kept[pin][0])))
     seen = {}
     for pin, node, what in used:
         shared = bus_lines.get(id(node))
@@ -2032,7 +2036,7 @@ def check_board(path, text, report, chips, boards):
         mine = device_pins.get(id(node))
         if pin in seen and mine is not None:
             other = device_pins.get(id(seen[pin][0]))
-            if other is not None and mine[0] == other[0] and mine[1] != other[1]:
+            if other is None or mine[1] != other[1]:
                 continue
         if pin in seen:
             f.refuse(node, "board.pin-reused",
@@ -2056,11 +2060,10 @@ def check_board(path, text, report, chips, boards):
         board.boot = check_board_boot(f, top["boot"], chip)
     for pin, node, what in used:
         board.wired.setdefault(pin, what)
-    if "reserved_pins" in top and reserved is not None:
-        for pin_name, (key, value) in reserved.items():
+    for kept in (reserved, system):
+        for pin_name, (key, reason) in kept.items():
             board.wired.setdefault(pin_name, "reserved pin")
-            if chip is not None and chip.pins is not None and pin_name in chip.pins:
-                board.reserved.append(pin_name)
+    board.system = {pin: reason for pin, (key, reason) in system.items()}
     return board
 
 

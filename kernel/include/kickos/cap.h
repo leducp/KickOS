@@ -147,7 +147,7 @@ namespace kickos
     enum CapAuthority : uint32_t
     {
         AUTH_MEMORY = KOS_AUTH_MEMORY,
-        AUTH_PINMUX = KOS_AUTH_PINMUX,
+        AUTH_PINS = KOS_AUTH_PINS,
         AUTH_PSTATE = KOS_AUTH_PSTATE,
         AUTH_IRQ = KOS_AUTH_IRQ,
         AUTH_SYSTEM = KOS_AUTH_SYSTEM,

@@ -35,11 +35,9 @@ provides two halves:
 
   **What the blink does not take back.** It rewrites the pin's configuration, not its bank. A
   task, or another AMP node, holding the pin's GPIO bank on a core the blink did not stop can
-  drive the pin during the blink. On `mk64f`, `arch_pinmux_set` writes the raw `PORTx_PCRn`
-  word, whose `LK` bit locks the pin's configuration until reset. A task may lock a pin it
-  holds, but a lock on the diagnostic LED's pin, the one pin the kernel takes back, is refused
-  `-KOS_EINVAL`. The console pins are refused outright, and the console reclaim re-inits only
-  the UART's registers.
+  drive the pin during the blink. The console reclaim re-inits only the UART's registers: where a
+  task holds the console's pins, which its composition must name, and routed them elsewhere, the
+  reclaim leaves the pads so and the panic text does not reach the wire.
 
 `arch/<family>/common/` is not a third layer. It holds what several backends of ONE ISA family
 share and would otherwise copy (`arch/arm64/common/`: the GIC backends, the architected-timer and
@@ -573,14 +571,16 @@ lists, the conversion buffer, the signal table) allocated in its task's heap.
    into the build tree. **The chip code names no
    board pin.** Configure also writes `board_pins.h` from the board file: the console device's
    base and lines, each console pin's port, bit and mux value, the diagnostic LED's port, bit and
-   active level or addressable kind, and the reserved pins. The console UART is the board file's choice alone (maintainer, 2026-11-25): the chip
+   active level or addressable kind, and every pin's number. The console UART is the board file's choice alone (maintainer, 2026-11-25): the chip
    code drives whichever UART of the chip `board_pins.h` names, deriving its clock, reset and
    line from it, refuses a console that is no UART of the chip, muxes the console pins and
-   drives the LED from those values, and refuses the console pins and the reserved ones in `arch_pinmux_set`. Every other UART of the
+   drives the LED from those values. Every other UART of the
    chip is grantable. A driver holding one brings it up through `arch_periph_enable`, so the chip
    tables each UART whose clock or reset gate sits in a kernel-owned block, and its chip file
    states each UART's interrupt line (see *Peripheral enable* below). A mux value per pin that the selector does not
-   carry, such as the i.MX RT's daisy input, goes in the chip file's pin function. Configure REFUSES a
+   carry, such as the i.MX RT's daisy input, goes in the chip file's pin function. The chip file
+   names every pin the part has (`pin_names` on each port device): see *Pin-function
+   config* below for what the chip's `arch_pinmux_set` is then left to do. Configure REFUSES a
    chip with no chip file. CMake derives every path from the chip
    name, puts it on the include path, and installs it, so **no root-CMake edit is
    needed**.
@@ -589,10 +589,10 @@ lists, the conversion buffer, the signal table) allocated in its task's heap.
    ships none, and names the variants it does ship.
 6. `platform/<chip>/<board>.yaml`, the board file: its console, LEDs, class devices, parts, spent
    pins and soldered memory (`docs/design-m10-composition.md`, *The board file*). The
-   headers are generated from it and the chip file it names: `board_pins.h`, the pins the
-   kernel holds, and `board_devices.h`, each class device's path, as `/dev/spi0`, its base, its
-   pins' ports, bits and the mux value of the selector carrying its raw device, and its chip
-   selects' ports and bits, for a driver to mux; configure REFUSES a board with none. A wiring fact it has no field for, as the F411
+   headers are generated from it and the chip file it names: `board_pins.h`, and
+   `board_devices.h`, each class device's path, as `/dev/spi0`, its base, its
+   pins' numbers and the mux value of the selector carrying its raw device, and its chip
+   selects' numbers, for a driver to mux; configure REFUSES a board with none. A wiring fact it has no field for, as the F411
    pair's crystal, stays in `boards/<board>/include/kickos/board_wiring.h`.
 7. `boards/<board>/composition.yaml` -- the default composition `KickOS::system_default` is
    built from: the kernel console, one task `main` with `program: main`, `ends: main`,
@@ -898,53 +898,64 @@ toolchain file with a fresh cache, inheriting the environment but never a `-D` c
 
 One-shot init-time pin muxing is an arch/chip-seam entry
 (`arch/include/kickos/arch/arch.h`): `int arch_pinmux_set(uint32_t pin, uint32_t word)`,
-reached from userspace as syscall `KOS_SYS_PINMUX_SET` (33), gated on `AUTH_PINMUX`. `pin` is
-the number the chip file gives the pin, `KICKOS_PIN_<name>` in `<kickos/chip_limits.h>`: its
-port's number times the `pins` its port device states, plus its bit, and the bit alone on a chip
-of one port. Only the backend decodes it. `word` is a **chip-opaque** function code (the
-PORT/PCR/IOCR encoding), so the ABI `{pin, word}` stays vendor-neutral while each backend
-owns its own encoding. Returns 0, `-KOS_EINVAL` (out of range), or `-KOS_EBUSY` (a
-kernel-owned pin: a console pin or a reserved pin, from `board_pins.h`). The **declining fallback**
+reached from userspace as syscall `KOS_SYS_PINMUX_SET` (33). `pin` is the number the chip file
+gives the pin, `KICKOS_PIN_<name>` in `<kickos/chip_limits.h>`: its port's number times the `pins`
+its port device states, plus its bit, and the bit alone on a chip of one port. Only the backend
+decodes it. `word` is a **chip-opaque** function code (the PORT/PCR/IOCR encoding), so the ABI
+`{pin, word}` stays vendor-neutral while each backend owns its own encoding. A call is judged in
+this order, and the backend runs last:
+
+1. the number: `-KOS_ENOSYS` on a chip whose file names no pin, `-KOS_EINVAL` for one no pin has;
+2. the holder: `-KOS_EACCES` for a pin the caller's task does not hold;
+3. the word: `-KOS_EINVAL` from the backend for any bit the chip does not define. It returns
+   nothing else but 0, and refuses before its first write.
+
+The **declining fallback**
 (`arch/common/arch_pinmux_set_default.cc`) **returns `-KOS_ENOSYS`**, so
 a task that muxes pins on a chip with no backend fails LOUD rather than silently
 mis-muxing.
 
 Backends exist for `mk64f`, `xmc4800`, `rp2040`, `rp2350`, `esp32c6`, `rx72m`,
-`stm32f411`, `sam3x8e`, `imxrt1062`, `imx8mp` and `esp32`. `nrf51`, `mps2`, `an505`, `q35` and
-the three `virt_*` machines keep the declining fallback (no central mux block --
-per-peripheral PSEL, emulated, or virtual). Per-backend caveats: `imxrt1062` muxes
-the pads of the chip file's pin list alone (a hole returns `-KOS_EINVAL`)
-and leaves `SW_PAD_CTL` at its reset value. Its `func` carries `MUX_MODE | SION` in `[4:0]`, a
+`stm32f411`, `sam3x8e`, `imxrt1062`, `imx8mp`, `esp32` and `virt_arm64`, whose PL061 has no
+function to select and takes word 0 alone. `nrf51`, `mps2`, `an505`, `q35` and
+the two RISC-V `virt_*` machines keep the declining fallback (no central mux block --
+per-peripheral PSEL, emulated, or virtual). Per-backend caveats: `imxrt1062`
+leaves `SW_PAD_CTL` at its reset value. Its `func` carries `MUX_MODE | SION` in `[4:0]`, a
 has-daisy bit `[16]`, a daisy-table index `[15:8]` and the `SELECT_INPUT` value `[23:20]`
 (`arch/arm/chip/imxrt1062/pinmux.h`); a daisy write is admitted only when that table's row
 ties the register to the pad and `MUX_MODE` being muxed and the value is that pad's, and is
-otherwise `-KOS_EINVAL` with no register written, so the console's RX daisy is reachable only
-through the console's own, kernel-owned pad; `xmc4800` and `stm32f411` refuse a port the part
-does not have with `-KOS_EINVAL` (`xmc4800`: P0 to P9, P14 and P15; `stm32f411`: GPIOA to GPIOE
-and GPIOH, ports 0 to 4 and 7), but not a pin a port does not bond out; `imx8mp` reaches GPIO5's
-pads 22 to 29 alone (the
+otherwise `-KOS_EINVAL` with no register written, so an LPUART's RX daisy is reachable only
+by a task holding that LPUART; the chip file names the pins of ports 1 to 4, the three of port 5 being
+another block's; `imx8mp` names GPIO5's pads 22 to 29 alone (the
 UART1 to UART4 pads), and its `func` carries the `SW_MUX_CTL` word, an optional `SW_PAD_CTL`
 value and an optional RXD input select, refusing any bit no register field takes; `mk64f`
-writes `func` as the raw `PORTx_PCRn` word, so a holder of `pinmux` can set its `LK` bit and
-lock that pin's configuration until reset, except on the diagnostic LED's pin, where a value
-with `LK` set is `-KOS_EINVAL`; `esp32c6` packs
-BOTH of that family's mux stages into `func` -- the IO_MUX pad word in bits `[15:0]`,
-the GPIO-matrix out-sel signal index in `[31:24]` behind an arm bit `[23]` -- so the
-kernel-owned-pin refusal covers the matrix and not just the pad (`esp32` still muxes
+writes `func` as the raw `PORTx_PCRn` word and refuses its `LK` bit, whose lock would outlive the
+pin's holder, and its `IRQC` field, which raises the port's interrupt or a DMA request; `esp32c6`
+packs BOTH of that family's mux stages into `func` -- the IO_MUX pad word in bits `[15:0]`,
+the GPIO-matrix out-sel signal index in `[31:24]` behind an arm bit `[23]` (`esp32` muxes
 the pad only); `rx72m` likewise packs both RX stages -- the MPC `PmnPFS` byte
 (`PSEL[5:0]` | `ISEL` | `ASEL`) in `[7:0]`, the `PORTm.PMR` bit value in `[8]`, an arm
 bit for the `PFS` write in `[9]` -- and does the MPC `PWPR` unlock plus the mandated
 "clear `PMR`, write `PSEL`, restore `PMR`" order itself, since a `PFS` write outside
-that bracket is silently dropped. A pin's port there is the DENSE register index 0..0x17
-(PORT0..PORTQ; `PORTG` is 0x10), and package pin holes are not modelled -- a pin absent
-from the package is accepted and writes a reserved bit. A task muxes its own pins under the
-`pinmux` authority; the board file states the wiring. The authority is chip-wide: its holder may
-mux any pin the board does not keep for the kernel, the diagnostic LED's pin and another task's
-pins included.
+that bracket is silently dropped. A pin's port there is the DENSE register
+index 0..0x17 (PORT0..PORTQ; `PORTG` is 0x10); `rp2350` states the RP2350B's 48 pins, of which the
+RP2350A bonds out 30, and both RP parts write the SIO output enable on every call, set or cleared.
+
+A task muxes the pins it holds and no
+other. The compose tool derives them: the pins and chip selects of every board device over a raw
+device the task, or a driver it hosts, holds, and the pins its `pins:` names, the diagnostic
+LED's among them. Two tasks holding one pin are refused, and so is a console pin while the
+kernel drives the console, or a pin under the board file's `system_pins`. The init gives a task
+its pins when it creates it, under `KOS_AUTH_PINS`, which no composition grants; any other creator
+lends pins it holds itself, until either task ends: a pin then goes back to where the ending
+task had it from, its own lender or none. Either way a pin keeps the state it was left in: the next
+holder programs it. On an
+AMP chip each node's kernel knows the pins of its own tasks alone, and the partition build
+refuses a pin held on two nodes.
 
 `stm32f411` encodes MODER verbatim in `[1:0]`, the AF number in `[7:4]`, and an
-output-preset-high arm in `[8]` (`PINMUX_OUT_HIGH`, chip-local at
-`arch/arm/chip/stm32f411/chip_stm32f411.cc`): the preset writes `BSRR` **before**
+output-preset-high arm in `[8]` (`OUT_HIGH`, chip-local at
+`arch/arm/chip/stm32f411/pinmux.h`): the preset writes `BSRR` **before**
 `MODER`, so a pin never drives the `ODR` reset level for even one cycle on its way to
 its idle level -- which is what an active-low chip select needs. The bit is refused
 `-KOS_EINVAL` on any non-output mode. `OSPEEDR` and `PUPDR` stay unreachable through
@@ -1069,7 +1080,7 @@ that reads back off (QEMU's) it leaves the baud as it was.
 
 **A granted UART comes up with its clock, its pads and its interrupt** (ruled 2026-11-25), and
 each has its own source. The clock is this seam's, through the rows above. The pads are the
-driver's, muxed with `kos_pinmux_set` under the `pinmux` authority. The interrupt is the chip
+driver's, muxed with `kos_pinmux_set` once the composition gives its task the pins. The interrupt is the chip
 file's line for that UART, which the task names in its composition's `lines:`. On the ESP32 and
 the ESP32-C6, the chip routes the UART's source through the interrupt matrix when its line is
 first unmasked.

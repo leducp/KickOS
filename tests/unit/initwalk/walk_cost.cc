@@ -42,11 +42,7 @@ namespace
         {
             if ((tasks[i].driver != KOS_TABLE_NONE) == driver and tasks[i].restart_max != 0u)
             {
-                auto const grants = reinterpret_cast<kos_table_grant const*>(tasks + header->task_count);
-                auto const refs = reinterpret_cast<kos_table_ref const*>(grants + header->grant_count);
-                auto const privs = reinterpret_cast<kos_table_priv const*>(refs + header->ref_count);
-                auto const regions = reinterpret_cast<kos_table_region const*>(privs + header->priv_count);
-                return reinterpret_cast<char const*>(regions + header->region_count) + tasks[i].name;
+                return kos_table_strings(header) + tasks[i].name;
             }
         }
         return nullptr;

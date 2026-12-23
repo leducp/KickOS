@@ -17,7 +17,7 @@ if(NOT EXISTS "${KICKOS_DRIVER_RIGHTS_HEADER}")
   set(KICKOS_DRIVER_RIGHTS_HEADER "${CMAKE_CURRENT_LIST_DIR}/../user/include/kickos/sys/rights.h")
 endif()
 # The authority a driver's entry thread may run START with (<kickos/sys/cap_rights.h>).
-set(KICKOS_DRIVER_AUTHORITIES memory pinmux pstate irq system console tasks bus_master bootloader)
+set(KICKOS_DRIVER_AUTHORITIES memory pstate irq system console tasks bus_master bootloader)
 
 # Writes `content` to `path` unless it already holds it, so nothing that depends on the file is
 # rebuilt for an identical configure. No @-reference or ${} in `content` is expanded again.

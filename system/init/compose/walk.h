@@ -82,6 +82,8 @@ namespace kickos::init
         kos_table_task const& task(uint16_t i) const;
         // Task `i`'s name, from the table's strings.
         char const* name(uint16_t i) const;
+        // What every create of task `i` starts from: its name and its pins.
+        kos_task_params params(uint16_t i) const;
         // The table's task count.
         uint16_t task_count() const;
         // Task `i`'s k-th grant.
@@ -170,6 +172,7 @@ namespace kickos::init
         kos_table_grant const* grants_;
         kos_table_ref const* refs_;
         kos_table_region const* regions_;
+        uint16_t const* pins_;
         char const* strings_;
         Build build_;
         uint16_t ends_;

@@ -25,6 +25,7 @@
 #include "../common/seam_pools.h"
 #include "../common/watch_lists.h"
 #include "region_seam.h"
+#include "stub_seam.h"
 #include "syscall_internal.h"
 
 extern "C" uint64_t syscall_dispatch(uintptr_t nr, uintptr_t a0, uintptr_t a1, uintptr_t a2,
@@ -327,8 +328,25 @@ namespace
         char strings[64];
         uint32_t lock_word;
         kos_task_t out;
+        uint16_t pins[2];
     };
     Block g_block;
+
+    // The number below KICKOS_CHIP_PIN_COUNT that names no pin.
+    constexpr uint16_t NO_PIN = 6u;
+
+    // The next create gives pins `first` and `second`, or `first` alone.
+    void give(uint16_t first, int second = -1)
+    {
+        g_block.pins[0] = first;
+        g_block.pins[1] = static_cast<uint16_t>(second);
+        g_block.p.pins = g_block.pins;
+        g_block.p.pin_count = 1u;
+        if (second >= 0)
+        {
+            g_block.p.pin_count = 2u;
+        }
+    }
 
     char const* text(char const* s, size_t at)
     {
@@ -583,15 +601,197 @@ namespace kickos
                 << "the strings are the kernel's copy on the child's stack";
         }
 
-        TEST_F(ProgramCreate, a_reserved_byte_not_zero_is_refused)
+        TEST_F(ProgramCreate, a_task_holds_the_pins_its_create_gives_and_no_other)
+        {
+            creator(AUTH_TASKS | AUTH_PINS);
+            give(1u, 5u);
+            kos_task_t h = KOS_TASK_NONE;
+            ASSERT_EQ(create("peer0", &h), 0);
+            {
+                IrqLock lock;
+                Task const* const t = task_resolve(h);
+                EXPECT_EQ(task_pin_check(t, 1u), 0);
+                EXPECT_EQ(task_pin_check(t, 5u), 0);
+                EXPECT_EQ(task_pin_check(t, 2u), -KOS_EACCES);
+                EXPECT_EQ(task_pin_check(t, NO_PIN), -KOS_EINVAL);
+                EXPECT_EQ(task_pin_check(t, KICKOS_CHIP_PIN_COUNT), -KOS_EINVAL);
+            }
+            g_pinmux_sets = 0u;
+            EXPECT_EQ(static_cast<int>(syscall_dispatch(KOS_SYS_PINMUX_SET, 1u, 0u, 0u, 0u, 0u)),
+                      -KOS_EACCES)
+                << "the creator muxed a pin it gave away";
+            EXPECT_EQ(g_pinmux_sets, 0u);
+        }
+
+        TEST_F(ProgramCreate, a_pin_goes_to_one_live_task_and_to_the_next_once_that_one_is_dead)
+        {
+            creator(AUTH_TASKS | AUTH_PINS | AUTH_IRQ);
+            give(1u);
+            kos_task_t first = KOS_TASK_NONE;
+            ASSERT_EQ(create("peer0", &first), 0);
+            uint32_t const holds = kernel().task_holds;
+            give(2u, 1u);
+            kos_task_t second = KOS_TASK_NONE;
+            EXPECT_EQ(create("peer1", &second), -KOS_EBUSY);
+            EXPECT_EQ(kernel().task_holds, holds) << "a refused create spent a task";
+            end(first);
+            EXPECT_EQ(create("peer1", &second), 0) << "the refused create kept pin 2, or the dead task pin 1";
+        }
+
+        // The pin's holder, as the kernel answers each of the three.
+        std::vector<int> holders(uint32_t pin, std::initializer_list<Task const*> tasks)
+        {
+            IrqLock lock;
+            std::vector<int> out;
+            for (Task const* t : tasks)
+            {
+                out.push_back(task_pin_check(t, pin));
+            }
+            return out;
+        }
+        constexpr int HELD = 0;
+        constexpr int NOT = -KOS_EACCES;
+
+        TEST_F(ProgramCreate, a_creator_lends_a_pin_it_holds_and_has_it_back_at_each_end_of_the_task)
         {
             creator(AUTH_TASKS);
-            uint32_t const holds = kernel().task_holds;
-            g_block.p.rsv0 = 1u;
+            Task* const own = sched::current()->task;
+            give(1u);
             kos_task_t h = KOS_TASK_NONE;
+            EXPECT_EQ(create("peer0", &h), -KOS_EACCES) << "a pin the creator does not hold";
+            {
+                IrqLock lock;
+                ASSERT_EQ(task_pin_claim(own, 1u, nullptr), 0);
+            }
+            for (int start = 0; start < 2; start++)
+            {
+                ASSERT_EQ(create("peer0", &h), 0) << "start " << start;
+                EXPECT_EQ(holders(1u, {own, task_resolve(h)}), (std::vector<int>{NOT, HELD}));
+                end(h);
+                EXPECT_EQ(holders(1u, {own}), (std::vector<int>{HELD}))
+                    << "start " << start << ", whose create also freed the last one's slot";
+            }
+        }
+
+        TEST_F(ProgramCreate, a_refused_create_gives_its_lender_back_every_pin_it_had_lent)
+        {
+            creator(AUTH_TASKS);
+            Task* const own = sched::current()->task;
+            {
+                IrqLock lock;
+                ASSERT_EQ(task_pin_claim(own, 1u, nullptr), 0);
+            }
+            give(1u, 2u);
+            kos_task_t h = KOS_TASK_NONE;
+            EXPECT_EQ(create("peer0", &h), -KOS_EACCES) << "pin 2 is not the creator's";
+            EXPECT_EQ(holders(1u, {own}), (std::vector<int>{HELD}));
+            EXPECT_EQ(holders(2u, {own}), (std::vector<int>{NOT}));
+        }
+
+        TEST_F(ProgramCreate, a_pin_lent_on_goes_back_one_lender_at_a_time)
+        {
+            creator(AUTH_TASKS | AUTH_IRQ);
+            Task* const own = sched::current()->task;
+            kos_task_t hb = KOS_TASK_NONE;
+            kos_task_t hc = KOS_TASK_NONE;
+            ASSERT_EQ(create("peer0", &hb), 0);
+            ASSERT_EQ(create("peer1", &hc), 0);
+            Task* const b = task_resolve(hb);
+            Task* const c = task_resolve(hc);
+            {
+                IrqLock lock;
+                ASSERT_EQ(task_pin_claim(own, 1u, nullptr), 0);
+                ASSERT_EQ(task_pin_claim(b, 1u, own), 0);
+                ASSERT_EQ(task_pin_claim(c, 1u, b), 0);
+            }
+            end(hc);
+            EXPECT_EQ(holders(1u, {own, b}), (std::vector<int>{NOT, HELD}));
+            end(hb);
+            EXPECT_EQ(holders(1u, {own}), (std::vector<int>{HELD}));
+        }
+
+        TEST_F(ProgramCreate, a_pin_lent_on_goes_back_past_the_middle_task_that_ends_first)
+        {
+            creator(AUTH_TASKS | AUTH_IRQ);
+            Task* const own = sched::current()->task;
+            kos_task_t hb = KOS_TASK_NONE;
+            kos_task_t hc = KOS_TASK_NONE;
+            ASSERT_EQ(create("peer0", &hb), 0);
+            ASSERT_EQ(create("peer1", &hc), 0);
+            Task* const b = task_resolve(hb);
+            Task* const c = task_resolve(hc);
+            {
+                IrqLock lock;
+                ASSERT_EQ(task_pin_claim(own, 1u, nullptr), 0);
+                ASSERT_EQ(task_pin_claim(own, 5u, nullptr), 0);
+                ASSERT_EQ(task_pin_claim(b, 1u, own), 0);
+                ASSERT_EQ(task_pin_claim(c, 1u, b), 0);
+            }
+            end(hb);
+            EXPECT_EQ(holders(1u, {own, c}), (std::vector<int>{HELD, NOT}));
+            EXPECT_EQ(holders(5u, {own}), (std::vector<int>{HELD})) << "a pin its holder never lent moved";
+            // The middle task's slot seats a task again, with a pin of its own.
+            ASSERT_EQ(create("peer0", &hb), 0);
+            {
+                IrqLock lock;
+                ASSERT_EQ(task_pin_claim(task_resolve(hb), 2u, nullptr), 0);
+            }
+            end(hc);
+            EXPECT_EQ(holders(1u, {own}), (std::vector<int>{HELD}));
+            EXPECT_EQ(holders(2u, {task_resolve(hb)}), (std::vector<int>{HELD}))
+                << "a borrower's end took a pin of the task in its dead lender's slot";
+        }
+
+        TEST_F(ProgramCreate, a_lender_that_ended_first_is_created_again_with_the_pins_it_had_lent)
+        {
+            creator(AUTH_TASKS | AUTH_PINS | AUTH_IRQ);
+            kos_task_t hb = KOS_TASK_NONE;
+            kos_task_t hc = KOS_TASK_NONE;
+            ASSERT_EQ(create("peer1", &hc), 0);
+            give(1u);
+            ASSERT_EQ(create("peer0", &hb), 0);
+            {
+                IrqLock lock;
+                ASSERT_EQ(task_pin_claim(task_resolve(hc), 1u, task_resolve(hb)), 0);
+            }
+            end(hb);
+            EXPECT_EQ(create("peer0", &hb), 0) << "a pin the dead lender had lent is not free";
+            EXPECT_EQ(holders(1u, {task_resolve(hc), task_resolve(hb)}), (std::vector<int>{NOT, HELD}));
+            end(hc);
+            EXPECT_EQ(holders(1u, {task_resolve(hb)}), (std::vector<int>{HELD}))
+                << "the old borrower's end took the pin";
+        }
+
+        TEST_F(ProgramCreate, a_borrower_is_refused_the_pin_once_its_lender_ended)
+        {
+            creator(AUTH_TASKS);
+            kos_task_t h = KOS_TASK_NONE;
+            ASSERT_EQ(create("peer0", &h), 0);
+            {
+                IrqLock lock;
+                ASSERT_EQ(task_pin_claim(task_resolve(h), 1u, nullptr), 0);
+                ASSERT_EQ(task_pin_claim(sched::current()->task, 1u, task_resolve(h)), 0);
+            }
+            auto mux = [] {
+                g_pinmux_sets = 0u;
+                return static_cast<int>(syscall_dispatch(KOS_SYS_PINMUX_SET, 1u, 0u, 0u, 0u, 0u));
+            };
+            EXPECT_EQ(mux(), 0);
+            EXPECT_EQ(g_pinmux_sets, 1u);
+            end(h);
+            EXPECT_EQ(mux(), -KOS_EACCES);
+            EXPECT_EQ(g_pinmux_sets, 0u) << "the pad was written";
+        }
+
+        TEST_F(ProgramCreate, free_pins_are_given_under_their_authority_and_only_where_the_chip_has_them)
+        {
+            creator(AUTH_TASKS | AUTH_PINS);
+            kos_task_t h = KOS_TASK_NONE;
+            give(KICKOS_CHIP_PIN_COUNT);
             EXPECT_EQ(create("peer0", &h), -KOS_EINVAL);
-            EXPECT_EQ(kernel().task_holds, holds) << "a refused create spent a task";
-            g_block.p.rsv0 = 0u;
+            give(NO_PIN);
+            EXPECT_EQ(create("peer0", &h), -KOS_EINVAL) << "a number below the count that no pin has";
+            give(1u);
             EXPECT_EQ(create("peer0", &h), 0);
         }
 

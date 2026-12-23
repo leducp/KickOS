@@ -21,7 +21,6 @@ namespace kickos::rx::reg::port
 
     // Port index runs 0..9, A..H, J..N, Q as a DENSE 0..0x17 (PORTG is 0x10, PORTQ is
     // 0x17): the letters skip I, O and P, the addresses do not (UM sec.22.3 lists).
-    constexpr uint32_t PORT_INDEX_MAX = 0x17;
 
     constexpr uintptr_t pmr(uint32_t p) { return PMR_BASE + p; }
 

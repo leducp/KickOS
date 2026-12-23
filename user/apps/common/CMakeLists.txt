@@ -99,6 +99,10 @@ add_subdirectory(panicgate)
 if(NOT KICKOS_ARCH STREQUAL "sim")
   kickos_shape_app(restartwit core)
 endif()
+# A task's pins, on the emulated board whose chip file lists some.
+if(KICKOS_BOARD STREQUAL "qemu-arm64" AND NOT KICKOS_AMP_NODE)
+  kickos_shape_app(pinown core)
+endif()
 
 # --- A C library on the target -----------------------------------------------------------
 if(KICKOS_HAVE_LIBC)

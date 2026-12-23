@@ -16,7 +16,7 @@
    kstack  1008 B x 9 = 9072 B
 
 [rxdrv] pinmux P80 -> general I/O rc 0
-[rxdrv] pinmux PB1/TXD6 refused (-KOS_EBUSY): console pin is kernel-owned
+[rxdrv] pinmux PB1/TXD6 refused (-KOS_EACCES): the task does not hold the console pin
 [rxdrv] PASS periph_enable holder rc 0 (want 0)
 [rxdrv] PORT8 PODR readback 0x1
 [rxdrv] blinking LED6 (P80) via the port window

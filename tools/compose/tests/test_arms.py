@@ -470,10 +470,11 @@ ARMS = [
     ("form.range", "imx8mp/chip.yaml", [("uart4.rx, input_bits: 4,", "uart4.rx, input_bits: 3,")], False),
     ("form.range", "imx8mp/chip.yaml", [("uart4.rx, input_bits: 4,", "uart4.rx, input_bits: 0,")], False),
     ("form.inapplicable", "imx8mp/chip.yaml", [("uart4.tx, gpio:", "{ function: uart4.tx, input_bits: 4 }, gpio:")], False),
-    (("board.pin-function", "board.pin-reused"), "mk64f/frdmk64f.yaml", [("[PTD1, PTD2, PTD3]", "[PTD1, PTD2, PTB16]")],
+    ("board.pin-function", "mk64f/frdmk64f.yaml", [("[PTD1, PTD2, PTD3]", "[PTD1, PTD2, PTB16]")],
      False),
     ("board.pin-function", "xmc4800/xmc4800-relax.yaml", [("device: /raw/usic0/ch0", "device: /raw/usic0/ch1")], True),
     ("board.pin-function", "stm32f411/f411disco.yaml", [("pins: [PA5, PA6, PA7]", "pins: [PA5, PA6, PC13]")], False),
+    ("board.reserved-pin-used", "esp32c6/esp32c6-wroom.yaml", [("led2: { pin: GPIO8,", "led2: { pin: GPIO24,")], False),
     ("board.reserved-pin-used", "esp32c6/esp32c6-wroom.yaml", [("led2: { pin: GPIO8,", "led2: { pin: GPIO9,")], False),
     ("form.inapplicable", "esp32c6/esp32c6-wroom.yaml", [("kind: addressable,", "kind: addressable, active: high,")],
      False),
@@ -660,7 +661,7 @@ COMPOSITION_ARMS = [
     ("form.enum", "qemu-arm64.yaml", [("maps: { /shm/history: ro }", "maps: { /shm/history: rx }")], False),
     ("form.enum", "qemu-arm64.yaml", [("    core: 2\n", "    core: 2\n    authority: [root]\n")], False),
     (None, "qemu-arm64.yaml",
-     [("    core: 2\n", "    core: 2\n    authority: [memory, pinmux, pstate, irq, system, console, tasks]\n")], False),
+     [("    core: 2\n", "    core: 2\n    authority: [memory, pstate, irq, system, console, tasks]\n")], False),
     ("form.enum", "qemu-arm64.yaml", [("ends: never\n", "ends: never\naccepts: [no_cache]\n")], False),
     ("form.duplicate-entry", "qemu-arm64.yaml", [("devices: [/raw/rtc]", "devices: [/raw/rtc, /raw/rtc]")], False),
     ("form.duplicate-entry", "qemu-arm64.yaml", [("uses: [/svc/sensor]", "uses: [/svc/sensor, /svc/sensor]")], False),
@@ -809,7 +810,7 @@ COMPOSITION_ARMS = [
 # A manifest as tools/manifest/genmanifest.py writes it, beside a copy of platform/.
 MANIFEST = """version: 1
 abi:
-  table: 6
+  table: 7
   cap_reserved: 1
   cap_chunk: 8
   cap_width_max: 248
@@ -1351,7 +1352,7 @@ ADMISSION_ARMS = [
 # Minimal pairs on MANIFEST.
 MANIFEST_ARMS = [
     ("form.unknown-field", [("version: 1\n", "version: 1\nkernel: 0.5.1\n")], False),
-    ("form.unknown-field", [("  table: 6\n", "  table: 6\n  lookups: 1\n")], False),
+    ("form.unknown-field", [("  table: 7\n", "  table: 7\n  lookups: 1\n")], False),
     ("form.unknown-field", [("  arch: armv7m\n", "  arch: armv7m\n  fpu: true\n")], False),
     ("form.unknown-field", [("    nodes: 2\n", "    nodes: 2\n    peers: [1]\n")], False),
     ("form.unknown-field", [("  enforced: true\n", "  enforced: true\n  unit: pmsav7\n")], False),
@@ -1406,7 +1407,7 @@ MANIFEST_ARMS = [
     ("form.enum", [("window_rule: pow2", "window_rule: napot")], False),
     ("form.enum", [("posture: retain", "posture: publish")], False),
     ("form.version", [("version: 1\n", "version: 2\n")], False),
-    ("form.version", [("  table: 6\n", "  table: 5\n")], False),
+    ("form.version", [("  table: 7\n", "  table: 6\n")], False),
     ("manifest.block-cache", [("    block: none\n    block_cache: cached\n", "    block: none\n    block_cache: uncached\n")],
      False),
     (None, [("    block: 1024\n    block_cache: cached\n", "    block: 1024\n    block_cache: uncached\n")], False),
@@ -1426,7 +1427,7 @@ MANIFEST_ARMS = [
     ("form.integer", [("    endpoints: 1\n    notifications: 1\n    block: 1024\n",
                        "    endpoints: 1\n    notifications: 1\n    block: 1_024\n")], False),
     ("form.integer", [("{ name: uartirq, priority: 1,", "{ name: uartirq, priority: -1,")], False),
-    ("form.range", [("  table: 6\n", "  table: 0x10000\n")], False),
+    ("form.range", [("  table: 7\n", "  table: 0x10000\n")], False),
     ("form.range", [("  thread_windows: 4\n", "  thread_windows: 256\n")], False),
     ("form.range", [("  isolated_cores: 0x0\n", "  isolated_cores: 0x100000000\n")], False),
     ("form.name", [("  board: xmc4800-relax\n", "  board: XMC4800\n")], False),
@@ -1924,13 +1925,37 @@ F411_DMA = ("heap: 8192\n", "heap: 8192\ndynamic_devices: [/raw/dma1]\n")
 F411_BUS_MASTER = ("accepts: [no_protection]", "accepts: [no_protection, bus_master]")
 
 
+K64F_DSPI1 = ("  dspi0: {", "  dspi1: { window: [0x4002D000, 0x40], classes: { spi: [] } }\n  dspi0: {")
+TWO_SPI = """version: 1
+board: frdmk64f
+stdout: kernel
+ends: never
+heap: 0
+tasks:
+  - name: first
+    program: first_main
+    stack: 4096
+    priority: 9
+    ceiling: 9
+    devices: [/raw/dspi0]
+    accepts: [coarse_gate, device_not_isolated]
+  - name: second
+    program: second_main
+    stack: 4096
+    priority: 9
+    ceiling: 9
+    devices: [/raw/dspi1]
+    accepts: [coarse_gate, device_not_isolated]
+"""
+
+
 def on_f411(edits, expect, names=None):
     """The F411 Discovery board's default composition."""
     return composed("f411disco.yaml", F411_DEFAULT, edits, expect, names=names, manifest=F411_MANIFEST)
 
 
 C6BLINK = read(os.path.join(TREE, "user", "apps", "esp32c6-wroom", "c6blink", "system.yaml"))
-C6BLINK_COARSE = ("    authority: [pinmux]\n", "    authority: [pinmux]\n    accepts: [coarse_gate]\n")
+C6BLINK_COARSE = ("    pins: [GPIO10]\n", "    pins: [GPIO10]\n    accepts: [coarse_gate]\n")
 
 
 def c6blink(edits, expect, names=None):
@@ -2385,6 +2410,9 @@ SCENARIOS = [
     (None, board_device(I2C_ROW, [])),
     (None, board_device(K64F_SPI_ROW, [], name="/dev/spi0")),
     (None, board_device(K64F_SPI_ROW + "  /dev/spi1:\n" + K64F_SPI_ROW, [], chip_edits=[], name="/dev/spi0")),
+    # A device row spends no pin, so rows on two devices may name one chip select.
+    (None, board_device(K64F_SPI_ROW + "  /dev/spi1:\n    device: /raw/dspi1\n    chip_selects: [PTC4]\n", [],
+                        chip_edits=[K64F_DSPI1], name="/dev/spi0")),
     (None, board_device("    device: /raw/uart1\n", [], chip_edits=[], name="/dev/uart1")),
     ("form.path", board_device(I2C_ROW, [("  i2c0:", "form.path", "is a path, which begins with `/`")], name="i2c0")),
     ("board.device-class", board_device(I2C_ROW, [("  /dev/foo0:", "board.device-class", "is named for no class")],
@@ -2588,6 +2616,33 @@ SCENARIOS = [
                                     [("    devices: [/raw/gpio]", "enforcement.port-bank")], LP_PROTECTED)),
     ("enforcement.unneeded", on_c6([C6_BANK], [("    accepts: [coarse_gate]", "enforcement.unneeded")], names="subsumes")),
     (None, c6blink([], [])),
+    ("ownership.pin", c6blink([("    pins: [GPIO10]\n", "    pins: [GPIO10, GPIO16]\n")],
+                              [("    pins: ", "ownership.pin")], names="the kernel's console drives")),
+    ("ownership.pin", c6blink([("    pins: [GPIO10]\n", "    pins: [GPIO24]\n")],
+                              [("    pins: ", "ownership.pin")], names="the board keeps for the system (flash)")),
+    # A pin the board merely reserves is the composition's to take by name.
+    (None, c6blink([("    pins: [GPIO10]\n", "    pins: [GPIO10, GPIO9]\n")], [])),
+    ("ownership.pin", c6blink([("    pins: [GPIO10]\n", "    pins: [GPIO10]\n  - name: second\n    program: second_main\n"
+                                "    priority: 9\n    ceiling: 9\n    pins:  [GPIO10]\n")],
+                              [("    pins:  ", "ownership.pin")], names="which task `c6blink` holds on line")),
+    ("board.pin-unknown", c6blink([("    pins: [GPIO10]\n", "    pins: [GPIO31]\n")], [("    pins: ", "board.pin-unknown")])),
+    ("form.duplicate-entry", c6blink([("    pins: [GPIO10]\n", "    pins: [GPIO10, GPIO10]\n")],
+                                     [("    pins: ", "form.duplicate-entry")])),
+    ("form.enum", c6blink([("    pins: [GPIO10]\n", "    pins: [GPIO10]\n    authority: [pinmux]\n")],
+                          [("    authority: ", "form.enum")])),
+    # A task that holds the console device may name the console's pins.
+    (None, on_xmc([("    lines: { irq: /raw/usic0/sr0 }\n", "    lines: { irq: /raw/usic0/sr0 }\n    pins: [P1.5]\n")],
+                  [], [], XMC_MANIFEST)),
+    ("ownership.pin", on_xmc([("    lines: { irq: /raw/usic0/sr0 }\n", "    lines: { irq: /raw/usic0/sr0 }\n    pins: [P1.5]\n"),
+                              ("    watches: [spi0, sensor]\n", "    watches: [spi0, sensor]\n    pins:  [P1.5]\n")],
+                             [("    pins:  ", "ownership.pin")], [], XMC_MANIFEST, names="which task `console` holds")),
+    # Two board devices on two raw devices may name one chip select; two tasks holding them may not.
+    ("ownership.pin", composed("frdmk64f.yaml", TWO_SPI, [], [("    devices: [/raw/dspi1]", "ownership.pin")],
+                               platform_edits=(("mk64f/chip.yaml", [K64F_DSPI1]),
+                                               ("mk64f/frdmk64f.yaml", [("    chip_selects: [PTC4]\n", "    chip_selects: [PTC4]\n"
+                                                                         "  /dev/spi1:\n    device: /raw/dspi1\n"
+                                                                         "    chip_selects: [PTC4]\n")])),
+                               manifest=K64F_MANIFEST, names="pin `PTC4` of board device `/dev/spi1`, which task `first`")),
     ("enforcement.unneeded", c6blink([C6BLINK_COARSE], [("    accepts: [coarse_gate]", "enforcement.unneeded")],
                                      names="subsumes")),
     (None, on_rv64([], [])),
@@ -2862,6 +2917,16 @@ SCENARIOS = [
                        [], C6_AMP)),
     ("partition.led", partitioned("c6", C6_PAIR, {1: [("    serves: /amp/3\n", "    serves: /amp/3\n    devices: [/raw/rmt]\n")]},
                                   [(1, "    devices: ", "partition.led")], C6_AMP, names="`rmt`")),
+    ("partition.pin", partitioned("c6", C6_PAIR, {0: [("    uses: [/amp/3]\n", "    uses: [/amp/3]\n    pins: [GPIO10]\n")],
+                                                  1: [("    serves: /amp/3\n", "    serves: /amp/3\n    pins: [GPIO10]\n")]},
+                                  [(1, "    pins: ", "partition.pin")], C6_AMP, names="holds it on node 0")),
+    ("partition.pin", partitioned("rp", RP_PAIR, {0: FAR_STDOUT[0], 1: FAR_STDOUT[1] + [
+                                      ("    serves: /amp/3\n", "    serves: /amp/3\n    pins: [GPIO4]\n")]},
+                                  [(1, "    pins: ", "partition.pin")], RP_CONSOLES,
+                                  names="its kernel holds it on node 0")),
+    (None, partitioned("c6", C6_PAIR, {0: [("    uses: [/amp/3]\n", "    uses: [/amp/3]\n    pins: [GPIO10]\n")],
+                                       1: [("    serves: /amp/3\n", "    serves: /amp/3\n    pins: [GPIO9]\n")]},
+                       [], C6_AMP)),
     (None, partitioned("c6", C6_PAIR, {1: [("    serves: /amp/3\n", "    serves: /amp/3\n    devices: [/raw/gpio]\n")]},
                        [], C6_AMP)),
     (None, partitioned("c6", C6_PAIR, {0: [("    uses: [/amp/3]\n", "    uses: [/amp/3]\n    devices: [/raw/rmt, /raw/gpio]\n")]},

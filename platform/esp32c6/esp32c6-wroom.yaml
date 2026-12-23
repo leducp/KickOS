@@ -16,12 +16,15 @@ leds:
   # LED2, a WS2812B on GPIO8, which is a strapping pin too.
   led2: { pin: GPIO8, kind: addressable, diagnostic: true }
 
-# Pins the board has already spent, which no composition may mux.
+# Pins the board has already spent, which a task takes only by naming them.
 reserved_pins:
   GPIO9: strapping
   GPIO15: strapping
   GPIO12: usb_jtag
   GPIO13: usb_jtag
+
+# The pins of the flash the image runs from, which no task takes.
+system_pins:
   GPIO24: flash
   GPIO25: flash
   GPIO26: flash

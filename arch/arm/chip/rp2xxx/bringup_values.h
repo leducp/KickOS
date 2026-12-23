@@ -43,6 +43,7 @@ namespace kickos::rp2xxx
     constexpr uint32_t PIN_INPUT = 1u << 8;
     constexpr uint32_t PIN_DRIVE = 1u << 9;
     constexpr uint32_t PIN_SIO_OUT = 1u << 16;
+    constexpr uint32_t PIN_FIELDS = PIN_FUNCSEL_MASK | PIN_INPUT | PIN_DRIVE | PIN_SIO_OUT;
     static_assert(((PIN_INPUT | PIN_DRIVE | PIN_SIO_OUT) & PIN_FUNCSEL_MASK) == 0u
                       and (PIN_INPUT & PIN_DRIVE) == 0u
                       and ((PIN_INPUT | PIN_DRIVE) & PIN_SIO_OUT) == 0u,

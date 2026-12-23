@@ -99,7 +99,9 @@ kickos_sysdispatch_link(sys_foreign_copy g_sys_image 0)
 
 kickos_add_kseam(kickos_kseam_sysdispatch_region
   EXTRA region_seam.cc stub_seam.cc ${_sys_region}
-  INCLUDES "${_k}/syscall" "${CMAKE_CURRENT_SOURCE_DIR}")
+  INCLUDES "${_k}/syscall" "${CMAKE_CURRENT_SOURCE_DIR}"
+  # Eight pins, 6 being none.
+  POSTURE KICKOS_CHIP_PIN_COUNT=8 "KICKOS_PIN_PRESENT=0xBF,")
 kickos_add_unit_test(NAME sys_ram_clear SOURCES ram_clear.cc
   LIBRARIES kickos_kseam_sysdispatch_region)
 kickos_add_unit_test(NAME spawn_unwind SOURCES spawn_unwind.cc task_stop.cc spawn_badge.cc spawn_stdout.cc program_create.cc

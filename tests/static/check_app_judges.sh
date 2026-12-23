@@ -215,7 +215,7 @@ tests/integration/check_k64dspi.sh|k64dspi-lan9252-unwired.capture||verdict|afte
 tests/integration/check_k64dspi.sh;@lan9252|k64dspi-lan9252.capture||verdict|after|BYTE_TEST attempt 1:|[k64dspi] BYTE_TEST attempt 2: 0x0 (xfer OK)
 tests/integration/check_k64dspi.sh;@lan9252|k64dspi-lan9252.capture||verdict|swap|attempt 1: 0x87654321 (xfer OK)|attempt 1: 0x0 (xfer OK)
 tests/integration/check_rxdrv.sh|rxdrv.capture||mux|swap|general I/O rc 0|general I/O rc -16
-tests/integration/check_rxdrv.sh|rxdrv.capture||console-pin|drop|refused (-KOS_EBUSY)|
+tests/integration/check_rxdrv.sh|rxdrv.capture||console-pin|drop|refused (-KOS_EACCES)|
 tests/integration/check_rxdrv.sh|rxdrv.capture||holder|drop|PASS periph_enable holder|
 tests/integration/check_rxdrv.sh|rxdrv.capture||error|swap|PASS periph_enable holder|FAIL periph_enable holder
 tests/integration/check_rxdrv.sh|rxdrv.capture||blink-start|drop|blinking LED6|

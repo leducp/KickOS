@@ -2,7 +2,7 @@
 # Copyright (c) 2026 Philippe Leduc
 #
 # The blinker as the task's entry, holding GPIOB, whose PTB22 the kernel's diagnostic LED
-# spends, and `pinmux` to mux its own pin.
+# spends, and PTB21, the pin it blinks.
 
 version: 1
 board: frdmk64f
@@ -19,4 +19,4 @@ tasks:
     ceiling: 10
     devices: [/raw/gpio/1]
     accepts: [coarse_gate, device_not_isolated]
-    authority: [pinmux]
+    pins: [PTB21]

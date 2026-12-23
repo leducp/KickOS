@@ -6,7 +6,6 @@
 #include <kickos/arch/arch.h>
 #include <kickos/arch/bounded_wait.h>
 #include <kickos/arch/console_poll.h>
-#include "pin_guard.h"
 #include <kickos/arch/clk_anchor.h>
 #include <kickos/console_tx.h>
 #include <kickos/io/mmio.h>
@@ -702,15 +701,10 @@ int arch_pinmux_set(uint32_t id, uint32_t func)
 {
     uint32_t const port = id / KICKOS_CHIP_PORT_PINS;
     uint32_t const pin = id % KICKOS_CHIP_PORT_PINS;
-    int const refused = kickos::mk64f::pinmux::refusal(port, pin, func, KICKOS_BOARD_LED_PORT,
-                                                       KICKOS_BOARD_LED_BIT);
+    int const refused = kickos::mk64f::pinmux::refusal(func);
     if (refused != 0)
     {
         return refused;
-    }
-    if (kickos::board_pin_kernel_owned(id))
-    {
-        return -KOS_EBUSY;
     }
     r32(reg::sim::SCGC5) |= (1u << (reg::sim::SCGC5_PORT_SHIFT + port));
     // The gate needs an intervening bus transaction before the PCR store or that store is

@@ -2,9 +2,10 @@
 // Copyright (c) 2026 Philippe Leduc
 //
 // The layout of the table a composition is emitted as (docs/design-m10-composition.md, "The
-// emitted table"): a header, then task[], grant[], ref[], priv[] and region[] in that order with
-// no gap between them, then the string pool. A string is an offset into the pool, and an index
-// or a count is 16 bits, KOS_TABLE_NONE standing for none.
+// emitted table"): a header, then task[], grant[], ref[], priv[], region[] and pin[] in that
+// order with no gap between them, then the string pool. A string is an offset into the pool, an
+// index or a count is 16 bits, KOS_TABLE_NONE standing for none, and a pin is its kos_pin_t in 16
+// bits.
 
 #ifndef KICKOS_SYS_TABLE_H
 #define KICKOS_SYS_TABLE_H
@@ -134,7 +135,7 @@ struct kos_table_header
     uint32_t strings_size;
     uint8_t init_priority; // the priority the init lowers itself to, its first act
     uint8_t rsv0;
-    uint16_t rsv1;
+    uint16_t pin_count;
     uint32_t rsv2;
 };
 
@@ -162,6 +163,9 @@ struct kos_table_task
     uint16_t host; // a hosted driver's host task, or KOS_TABLE_NONE
     // The program a program task runs, a string, or KOS_TABLE_NO_STRING for the executable's.
     uint32_t program;
+    uint16_t first_pin; // pin[]: the pins the init gives it, its hosted drivers' among them
+    uint16_t pin_count;
+    uint32_t rsv0;
 };
 
 struct kos_table_grant
@@ -204,6 +208,21 @@ struct kos_table_region
     uint8_t rsv0[3];
 };
 
+// The table's pin[] array and, after it, its string pool.
+static inline uint16_t const* kos_table_pins(struct kos_table_header const* h)
+{
+    return (uint16_t const*)((char const*)(h + 1) + h->task_count * sizeof(struct kos_table_task)
+                             + h->grant_count * sizeof(struct kos_table_grant)
+                             + h->ref_count * sizeof(struct kos_table_ref)
+                             + h->priv_count * sizeof(struct kos_table_priv)
+                             + h->region_count * sizeof(struct kos_table_region));
+}
+
+static inline char const* kos_table_strings(struct kos_table_header const* h)
+{
+    return (char const*)(kos_table_pins(h) + h->pin_count);
+}
+
 // The emitted table, defined by the composition's system target.
 extern struct kos_table_header const* const kickos_table;
 
@@ -234,10 +253,11 @@ KOS_STATIC_ASSERT(offsetof(struct kos_table_header, strings_size) == 20,
 KOS_STATIC_ASSERT(offsetof(struct kos_table_header, init_priority) == 24,
                   "header.init_priority (table layout)");
 KOS_STATIC_ASSERT(offsetof(struct kos_table_header, rsv0) == 25, "header.rsv0 (table layout)");
-KOS_STATIC_ASSERT(offsetof(struct kos_table_header, rsv1) == 26, "header.rsv1 (table layout)");
+KOS_STATIC_ASSERT(offsetof(struct kos_table_header, pin_count) == 26,
+                  "header.pin_count (table layout)");
 KOS_STATIC_ASSERT(offsetof(struct kos_table_header, rsv2) == 28, "header.rsv2 (table layout)");
 
-KOS_STATIC_ASSERT(sizeof(struct kos_table_task) == 56, "a task is 56 bytes (table layout)");
+KOS_STATIC_ASSERT(sizeof(struct kos_table_task) == 64, "a task is 64 bytes (table layout)");
 KOS_STATIC_ASSERT(offsetof(struct kos_table_task, name) == 0, "task.name (table layout)");
 KOS_STATIC_ASSERT(offsetof(struct kos_table_task, block) == 4, "task.block (table layout)");
 KOS_STATIC_ASSERT(offsetof(struct kos_table_task, entry) == 8, "task.entry (table layout)");
@@ -269,6 +289,10 @@ KOS_STATIC_ASSERT(offsetof(struct kos_table_task, watch_count) == 48,
                   "task.watch_count (table layout)");
 KOS_STATIC_ASSERT(offsetof(struct kos_table_task, host) == 50, "task.host (table layout)");
 KOS_STATIC_ASSERT(offsetof(struct kos_table_task, program) == 52, "task.program (table layout)");
+KOS_STATIC_ASSERT(offsetof(struct kos_table_task, first_pin) == 56,
+                  "task.first_pin (table layout)");
+KOS_STATIC_ASSERT(offsetof(struct kos_table_task, pin_count) == 58,
+                  "task.pin_count (table layout)");
 
 KOS_STATIC_ASSERT(sizeof(struct kos_table_grant) == 40, "a grant is 40 bytes (table layout)");
 KOS_STATIC_ASSERT(offsetof(struct kos_table_grant, kind) == 0, "grant.kind (table layout)");

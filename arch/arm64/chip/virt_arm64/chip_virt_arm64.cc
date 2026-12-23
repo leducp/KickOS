@@ -382,6 +382,17 @@ struct kickos_gicv2_map const kickos_gicv2 = {
 };
 #endif
 
+// A PL061 line has no function but GPIO, which word 0 names.
+int arch_pinmux_set(uint32_t pin, uint32_t word)
+{
+    (void)pin;
+    if (word != 0u)
+    {
+        return -KOS_EINVAL;
+    }
+    return 0;
+}
+
 // SYSTEM_RESET does not return (PSCI, DEN0022 5.10); a return carrying an error code
 // (NOT_SUPPORTED where the firmware lacks the call) reset nothing. A firmware that returns
 // anything else may still land the reset late.

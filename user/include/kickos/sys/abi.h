@@ -322,7 +322,10 @@ enum kos_syscall_nr
     KOS_SYS_PERIPH_CLOCK_HZ = 32, // (window place) -> the branch clock in Hz (u32) of the device
                                   //   window at that place of the caller's spawn list, 0 if
                                   //   unknown or no device window there (NO KOS_E*)
-    KOS_SYS_PINMUX_SET = 33,  // (kos_pin_t, word) -> 0, -KOS_EPERM (no KOS_AUTH_PINMUX), -KOS_EINVAL (range), -KOS_EBUSY (kernel-owned pin), -KOS_ENOSYS (no backend)
+    KOS_SYS_PINMUX_SET = 33,  // (kos_pin_t, word) -> 0, or the first of: -KOS_ENOSYS (a chip that
+                              //   numbers no pin), -KOS_EINVAL (no such pin), -KOS_EACCES (a pin
+                              //   the caller's task does not hold), -KOS_EINVAL (a word the chip
+                              //   does not define)
     KOS_SYS_SHUTDOWN = 36,    // (status, enum kos_shutdown_outcome) -> does not return, or
                               //   -KOS_EPERM (no KOS_AUTH_SYSTEM, or KOS_AUTH_BOOTLOADER for that
                               //   outcome, or a reset asked on an AMP node that does not own it),
@@ -547,11 +550,12 @@ enum kos_syscall_nr
                                 //   KOS_AUTH_IRQ or console without KOS_AUTH_CONSOLE, a line the
                                 //   kernel owns, or the block, stack and windows as
                                 //   KOS_SYS_THREAD_CREATE), EBUSY (the named instance is live, a
-                                //   declared line or window held, the console handing over, or
-                                //   the block mapped elsewhere with another memory type), ENOMEM
+                                //   declared line or window held, a pin the init gives held, the
+                                //   console handing over, or the block mapped elsewhere with
+                                //   another memory type), ENOMEM
                                 //   (every instance the caller may start is live, or a pool
-                                //   full), EINVAL (rsv0 not 0, the params or the vector
-                                //   misaligned, argv past KICKOS_ARGV_MAX bytes or
+                                //   full), EINVAL (a pin the chip has not, the params, the pins
+                                //   or the vector misaligned, argv past KICKOS_ARGV_MAX bytes or
                                 //   KICKOS_MAX_ARGC strings, a ready endpoint or a lines'
                                 //   notification missing from the caps, windows passed to a
                                 //   packaged driver's declaration, more windows than
@@ -560,7 +564,9 @@ enum kos_syscall_nr
                                 //   EAGAIN (the last incarnation ended and not yet dead, a
                                 //   declared line still retiring from its last holder, an IRQ
                                 //   binding the last incarnation released still retiring; or as
-                                //   KOS_SYS_THREAD_CREATE), EACCES, EOVERFLOW, ENOTSUP and EMFILE
+                                //   KOS_SYS_THREAD_CREATE), EACCES (a pin the creator's task does
+                                //   not hold, or as KOS_SYS_THREAD_CREATE), ENOSYS (pins on a chip
+                                //   that numbers none), EOVERFLOW, ENOTSUP and EMFILE
                                 //   as KOS_SYS_THREAD_CREATE. Never waits: a KOS_WATCH_INSTANCE
                                 //   watch reports when the instance can start again. A packaged
                                 //   driver's declaration publishes its console through the
@@ -1062,12 +1068,16 @@ struct kos_task_params
     uint16_t const* cap_dest;
     // KOS_WINDOW_* windows of the entry thread, admitted as kos_thread_params' are.
     struct kos_window const* windows;
+    // The pins the task holds until it, or a task that lent them, is dead, each a kos_pin_t the
+    // creator's task holds and lends. A creator holding KOS_AUTH_PINS, the init, gives free pins
+    // instead.
+    uint16_t const* pins;
     // The entry thread's stack, as kos_thread_params' stack_base, or NULL for the kernel's.
     void* stack;
     uint32_t stack_size;
     uint16_t window_count;
     uint8_t cap_count;
-    uint8_t rsv0; // 0, else -KOS_EINVAL
+    uint8_t pin_count;
 };
 
 // What the entry thread's argument points at, on its own stack: argv[argc] is NULL and the

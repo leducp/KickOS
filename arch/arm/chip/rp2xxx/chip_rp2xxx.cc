@@ -7,7 +7,6 @@
 #include <kickos/arch/arch.h>
 #include <kickos/arch/bounded_wait.h>
 #include <kickos/arch/console_poll.h>
-#include <kickos/chip_limits.h>
 #include <kickos/console_tx.h>
 #include <kickos/sys/abi.h>
 
@@ -17,7 +16,6 @@
 #include "bringup_values.h"
 #include "clock_bringup.h"
 #include "family_map.h"
-#include "pin_guard.h"
 #include "regs/clocks.h"
 #include "regs/io_bank0.h"
 #include "regs/pads.h"
@@ -242,8 +240,8 @@ void arch_console_reclaim_window(uintptr_t* base, size_t* size)
 // ABSOLUTE stores, no read-modify-write.
 // Bytes a dead driver left in the TX FIFO may still shift out ahead of the dump: with FEN clear
 // they stay behind a 1-byte holding register (DS 4.2.3.2.5 / 12.1.3.2.5), whatever DDI 0183G
-// 3.3.8 says. The pin mux and pads are outside the window (arch_pinmux_set refuses the console
-// pins); RESETS and CLOCKS are reserved blocks.
+// 3.3.8 says. The pin mux and pads are outside the window, and a task holds the console pins
+// only where its composition names them; RESETS and CLOCKS are reserved blocks.
 void arch_console_reclaim(void)
 {
 #if KICKOS_RP2XXX_CONSOLE
@@ -310,13 +308,9 @@ uint64_t arch_clock_now(void)
 // A peripheral input needs PIN_INPUT: the RP2350's input enable resets 0.
 int arch_pinmux_set(uint32_t pin, uint32_t func)
 {
-    if (pin >= KICKOS_CHIP_PIN_COUNT)
+    if ((func & ~kickos::rp2xxx::PIN_FIELDS) != 0u)
     {
         return -KOS_EINVAL;
-    }
-    if (kickos::board_pin_kernel_owned(pin))
-    {
-        return -KOS_EBUSY;
     }
     kickos::rp2xxx::pin_function(pin, func);
     return 0;

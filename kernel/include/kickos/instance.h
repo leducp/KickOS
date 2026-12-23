@@ -16,6 +16,7 @@
 #include <stddef.h>
 
 #include <kickos/arch/arch.h>
+#include <kickos/chip_limits.h>
 #include <kickos/config.h>
 #include <kickos/domain.h>
 #include <kickos/frame_pool.h>
@@ -333,6 +334,10 @@ namespace kickos
         // starts: its admission and its spawn read these, under the same rule as window_stage.
         kos_cap_grant grant_stage[KICKOS_MAX_SPAWN_GRANTS] = {};
         uint16_t dest_stage[KICKOS_MAX_SPAWN_GRANTS] = {};
+#ifdef KICKOS_CHIP_PIN_COUNT
+        // Each pin's holder, by kos_pin_t: its task's pool slot plus one, 0 for none.
+        uint8_t pin_owner[KICKOS_CHIP_PIN_COUNT] = {};
+#endif
 #if not KICKOS_PRESYNC
         // A create's parameter copies, under the same rule as window_stage. The presync record
         // holds them where there is one.

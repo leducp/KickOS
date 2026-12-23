@@ -146,7 +146,7 @@ namespace selftest
     // a retune would retime every deadline the timing arms assert.
     constexpr uint32_t selftest_authority(void)
     {
-        uint32_t authority = KOS_AUTH_MEMORY | KOS_AUTH_SYSTEM | KOS_AUTH_PINMUX | KOS_AUTH_IRQ
+        uint32_t authority = KOS_AUTH_MEMORY | KOS_AUTH_SYSTEM | KOS_AUTH_IRQ
                              | KOS_AUTH_CONSOLE | KOS_AUTH_TASKS | KOS_AUTH_BUS_MASTER;
         if (SELFTEST_OWNS_RESET)
         {

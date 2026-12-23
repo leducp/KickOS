@@ -133,7 +133,7 @@ extern "C"
     // grant of that row's device (kos_grant_mmio), which answers for the task's entry thread only.
     //
     // A local engine does its whole bring-up here, pins included. The caller holds the window
-    // grant, the authority kos_pinmux_set asks for, the lines and their notification. The engine
+    // grant, and with it the row's pins, the lines and their notification. The engine
     // routes the row's pins itself: pins[0] is SCL, pins[1] is SDA, and each `select` is the
     // whole word kos_pinmux_set takes. A caller never routes a bus pin.
     //
@@ -155,9 +155,9 @@ extern "C"
     //   -KOS_EINVAL   what kos_i2c_bus_cfg_check refuses, a null `b`, or a line or notification
     //                 the engine needs and was not handed or cannot bind.
     //   -KOS_ENOENT   no I2C bus of the board carries that name on a block this engine drives.
-    //   -KOS_EACCES   the thread lacks the grant of the bus's device.
-    //   -KOS_EBUSY    the kernel holds one of the bus's pins, or a line is still held after
-    //                 the recovery.
+    //   -KOS_EACCES   the thread lacks the grant of the bus's device, or its task one of the
+    //                 bus's pins.
+    //   -KOS_EBUSY    a line is still held after the recovery.
     //   -KOS_EIO      the controller did not take its bring-up.
     //   -KOS_ENOTSUP  the platform gives the controller no clock this engine can run it at.
     //   Any other refusal of kos_periph_enable or kos_pinmux_set comes back as the kernel

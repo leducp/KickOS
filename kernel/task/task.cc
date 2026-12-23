@@ -311,11 +311,77 @@ namespace kickos
         }
 #endif
 
+#ifdef KICKOS_CHIP_PIN_COUNT
+        constexpr uint32_t PINS = KICKOS_CHIP_PIN_COUNT;
+
+        bool pin_exists(uint32_t pin)
+        {
+            static constexpr uint32_t PRESENT[] = {KICKOS_PIN_PRESENT};
+            return pin < PINS and ((PRESENT[pin / 32u] >> (pin % 32u)) & 1u) != 0u;
+        }
+
+        // Pin `pin`'s holder: a task's pool slot plus one, 0 for none.
+        uint8_t& pin_owner(uint32_t pin)
+        {
+            return kernel().pin_owner[pin];
+        }
+
+        uint8_t& pin_lender(Task* t)
+        {
+            return t->pin_lender;
+        }
+#else
+        constexpr uint32_t PINS = 0;
+
+        bool pin_exists(uint32_t)
+        {
+            return false;
+        }
+
+        uint8_t& pin_owner(uint32_t)
+        {
+            static uint8_t none = 0;
+            return none;
+        }
+
+        uint8_t& pin_lender(Task*)
+        {
+            return pin_owner(0);
+        }
+#endif
+
+        // Every pin `t` holds or lent, however far it was lent on, goes back to the task that lent it
+        // to `t`, or is free. The pads keep their state. A pin's holder and each lender above it live:
+        // the end of any of them moves the pin here. O(the chip's pins * the task pool), and O(1) for
+        // a task given none or released already.
+        void pins_release(Task* t)
+        {
+            if (PINS == 0 or pin_lender(t) == 0)
+            {
+                return;
+            }
+            uint8_t const ending = static_cast<uint8_t>(slot_of(t) + 1);
+            for (uint32_t pin = 0; pin < PINS; pin++)
+            {
+                uint8_t owner = pin_owner(pin);
+                while (owner != 0 and owner != ending)
+                {
+                    owner = static_cast<uint8_t>(pin_lender(&kernel().tasks()[owner - 1]) - 1);
+                }
+                if (owner == ending)
+                {
+                    pin_owner(pin) = static_cast<uint8_t>(pin_lender(t) - 1);
+                }
+            }
+            pin_lender(t) = 0;
+        }
+
         // The slot and its domain go back, and the generation bump is what stops a handle
         // still naming this task from resolving onto its successor.
         void free_task(Task* t, Held held)
         {
             console_leave(t, held);
+            pins_release(t);
             // A member still sweeping keeps the slot from being seated again, and the watch for
             // the DEAD task_report_death raises at the last sweep, its lend with it.
             if (t->sweeping == 0)
@@ -354,6 +420,51 @@ namespace kickos
                   "Task::refcount and Task::sweeping must fit every TCB live at once, and a pool "
                   "slot's kill tag would alias another, or idle's boot tag, once truncated into "
                   "Task::creator_tag");
+
+    int task_pin_claim(Task* t, uint32_t pin, Task const* from)
+    {
+        if (PINS == 0)
+        {
+            return -KOS_ENOSYS;
+        }
+        if (not pin_exists(pin))
+        {
+            return -KOS_EINVAL;
+        }
+        uint8_t wanted = 0;
+        if (from != nullptr)
+        {
+            wanted = static_cast<uint8_t>(slot_of(from) + 1);
+        }
+        if (pin_owner(pin) != wanted)
+        {
+            if (from != nullptr)
+            {
+                return -KOS_EACCES;
+            }
+            return -KOS_EBUSY;
+        }
+        pin_owner(pin) = static_cast<uint8_t>(slot_of(t) + 1);
+        pin_lender(t) = static_cast<uint8_t>(wanted + 1);
+        return 0;
+    }
+
+    int task_pin_check(Task const* t, uint32_t pin)
+    {
+        if (PINS == 0)
+        {
+            return -KOS_ENOSYS;
+        }
+        if (not pin_exists(pin))
+        {
+            return -KOS_EINVAL;
+        }
+        if (pin_owner(pin) != static_cast<uint8_t>(slot_of(t) + 1))
+        {
+            return -KOS_EACCES;
+        }
+        return 0;
+    }
 
     void task_init(void)
     {
@@ -801,6 +912,12 @@ namespace kickos
                 domain_retire_space(t->domain);
             }
 #endif
+            // Before the watch, whose holder may start the task again with the same pins. A slot
+            // freed during the teardown has released them.
+            if (not freed)
+            {
+                pins_release(t);
+            }
             uint8_t const fresh =
                 static_cast<uint8_t>(TASK_MARK_DEAD | (~t->marks & TASK_MARK_ENDED));
             t->marks = static_cast<uint8_t>((t->marks & ~TASK_MARK_READY) | TASK_MARK_DEAD

@@ -19,7 +19,7 @@ if has_e '^\[rxdrv\] (ERROR|FAIL|.*DID NOT FAULT)'; then
 fi
 _at="$(printf '%s\n' "$OUT" | awk '$0 == "[rxdrv] pinmux P80 -> general I/O rc 0" { print NR; exit }')"
 [ -n "$_at" ] || jfail mux "no successful mux of P80"
-jafter console-pin "$_at" '[rxdrv] pinmux PB1/TXD6 refused (-KOS_EBUSY): console pin is kernel-owned' "console pin refusal"
+jafter console-pin "$_at" '[rxdrv] pinmux PB1/TXD6 refused (-KOS_EACCES): the task does not hold the console pin' "console pin refusal"
 jafter holder "$AT" '[rxdrv] PASS periph_enable holder rc 0 (want 0)' "holder's periph_enable"
 jafter blink-start "$AT" '[rxdrv] blinking LED6 (P80) via the port window' "blink start"
 jafter blink "$AT" '[rxdrv] PASS (pad tracked the drive on every cycle)' "blink verdict"

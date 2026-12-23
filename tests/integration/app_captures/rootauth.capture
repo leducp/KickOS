@@ -10,11 +10,11 @@
    mpu     enforce
    sched   tickless
 
-[rootauth]   pinmux_set (declared bit) rc=-22
-[rootauth] ok - declared KOS_AUTH_PINMUX reached the spawn
+[rootauth]   irq_claim (declared bit) rc=-22
+[rootauth] ok - declared KOS_AUTH_IRQ reached the spawn
 [rootauth] ok - declared KOS_AUTH_MEMORY reached kos_ram_alloc
 [rootauth]   cap_narrow to KOS_AUTH_SYSTEM rc=0
 [rootauth] ok - main narrowed its own cap further
-[rootauth]   pinmux_set after dropping it rc=-1
-[rootauth] ok - the just-dropped KOS_AUTH_PINMUX is now refused
+[rootauth]   irq_claim after dropping it rc=-1
+[rootauth] ok - the just-dropped KOS_AUTH_IRQ is now refused
 [rootauth] PASS (4 arms)

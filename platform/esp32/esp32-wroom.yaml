@@ -15,7 +15,8 @@ console:
 leds:
   d2: { pin: GPIO2, active: high, diagnostic: true } # the DevKit v1 / NodeMCU-32S blue LED
 
-reserved_pins:
+# The pins of the flash the image runs from, which no task takes.
+system_pins:
   GPIO6: flash
   GPIO7: flash
   GPIO8: flash

@@ -27,7 +27,6 @@
 #include <kickos/arch/arch.h>
 #include <kickos/arch/bounded_wait.h>
 #include <kickos/arch/console_poll.h>
-#include "pin_guard.h"
 #include <kickos/arch/clk_anchor.h>
 #include <kickos/arch/wrap_extend.h>
 #include <kickos/board_config.h>
@@ -316,7 +315,8 @@ void arch_console_reclaim_window(uintptr_t* base, size_t* size)
 //
 // Beyond what console_usart_init sets (BRR, CR1), it clears the registers a driver can set to cause
 // SILENT LOSS. The clock gate and the pin mux sit outside the window: RCC is an
-// arch_reserved_blocks entry and arch_pinmux_set refuses the console pins.
+// arch_reserved_blocks entry, and a task holds the console pins only where its composition names
+// them.
 void arch_console_reclaim(void)
 {
     // FIRST, and the order is load-bearing: CR2's CPOL, CPHA and LBCL must not be written while
@@ -364,62 +364,23 @@ void arch_diag_led_set(int on)
     }
 }
 
-// Presets an output pin high; -KOS_EINVAL unless the MODER field is output.
-constexpr uint32_t PINMUX_OUT_HIGH = 1u << 8;
-
-// KOS_SYS_PINMUX_SET. func layout:
-//   [1:0] MODER field written verbatim (00=in, 01=out, 10=AF, 11=analog)
-//   [7:4] AF number (AFRL for pin<8, AFRH for pin>=8)
-//   [8]   PINMUX_OUT_HIGH, output-only
-// The port's AHB1ENR bit is gated first (an unclocked GPIO access faults). PUPDR/OSPEEDR stay at
-// reset.
+// KOS_SYS_PINMUX_SET, func encoded as pinmux.h states. The port's AHB1ENR bit is gated first: an
+// unclocked GPIO access faults.
 int arch_pinmux_set(uint32_t id, uint32_t func)
 {
     uint32_t const port = id / KICKOS_CHIP_PORT_PINS;
-    uint32_t const pin = id % KICKOS_CHIP_PORT_PINS;
-    if (not kickos::stm32f411::pinmux::port_present(port) or pin > 15u)
+    int const refused = kickos::stm32f411::pinmux::refusal(func);
+    if (refused != 0)
     {
-        return -KOS_EINVAL;
-    }
-    uint32_t const mode = func & 0x3u;
-    bool const preset_high = (func & PINMUX_OUT_HIGH) != 0u;
-    if (preset_high and mode != gpio::MODER_OUTPUT)
-    {
-        return -KOS_EINVAL;
-    }
-    if (kickos::board_pin_kernel_owned(id))
-    {
-        return -KOS_EBUSY;
+        return refused;
     }
     r32(rcc::AHB1ENR) |= (1u << port);
     // The gate needs an intervening bus transaction before the BSRR store, or the store is
     // dropped and the pin takes the ODR reset level (low) when MODER switches.
     uint32_t const gate = r32(rcc::AHB1ENR);
     __asm volatile("" ::"r"(gate) : "memory");
-    uintptr_t const base = mmap::GPIOA_BASE + port * mmap::GPIO_STRIDE;
-    // Level BEFORE MODER: a BSRR set on a still-input pin is inert and the MODER switch
-    // then drives high directly. Reversed, the pin asserts the ODR reset level (low) first.
-    if (preset_high)
-    {
-        r32(base + gpio::BSRR) = 1u << pin; // atomic set, no ODR readback
-    }
-    uint32_t moder = r32(base + gpio::MODER);
-    moder &= ~(0x3u << (pin * 2u));
-    moder |= mode << (pin * 2u);
-    r32(base + gpio::MODER) = moder;
-
-    uint32_t const af = (func >> 4u) & 0xFu;
-    uintptr_t afr = base + gpio::AFRL;
-    uint32_t shift = pin * 4u;
-    if (pin >= 8u)
-    {
-        afr = base + gpio::AFRH;
-        shift = (pin - 8u) * 4u;
-    }
-    uint32_t v = r32(afr);
-    v &= ~(0xFu << shift);
-    v |= af << shift;
-    r32(afr) = v;
+    kickos::stm32f411::pinmux::write(mmap::GPIOA_BASE + port * mmap::GPIO_STRIDE,
+                                     id % KICKOS_CHIP_PORT_PINS, func, r32);
     return 0;
 }
 

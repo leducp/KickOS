@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// A pad's mux and daisy written for a PINMUX holder, over a register file that records every
+// A pad's mux and daisy written for its pin's holder, over a register file that records every
 // address touched. The addresses are worked out here, not taken from the header: GPIO_AD_B0_00's
 // SW_MUX_CTL_PAD is IOMUXC + 0x0BC, GPIO_AD_B0_03's + 0x0C8, LPUART6_RX_SELECT_INPUT + 0x550, whose
 // value 1 selects GPIO_AD_B0_03 in ALT2 (RM 11.6.336), and each port's edge pads as RM 11.6 lists

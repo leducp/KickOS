@@ -109,6 +109,11 @@ namespace kickos
                 EXPECT_EQ(g_periph.base, STUB_WIDE_DEVICE_BASE);
                 EXPECT_EQ(call(KOS_SYS_WINDOW_GET, 2, got), -KOS_EBADF);
             }
+
+            TEST_F(WindowFlat, a_chip_that_numbers_no_pin_muxes_none)
+            {
+                EXPECT_EQ(call(KOS_SYS_PINMUX_SET, 0, 0), -KOS_ENOSYS);
+            }
         }
     }
 }

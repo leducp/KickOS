@@ -24,7 +24,6 @@
 #include <kickos/diag.h>
 #include "clint_rv32.h"
 #include "crt_tail.h"
-#include "pin_guard.h"
 #include <amp_partition.ld.h>
 #include <kickos/arch/amp_shared.h>
 #include <kickos/arch/rv_trap_ids.h>
@@ -661,10 +660,6 @@ void arch_diag_led_set(int on)
 // peripheral signal at a kernel pin. func packs both (reg::gpio::PINMUX_*).
 int arch_pinmux_set(uint32_t pin, uint32_t func)
 {
-    if (pin > 30u)
-    {
-        return -KOS_EINVAL;
-    }
     if ((func & reg::gpio::PINMUX_RESERVED) != 0u)
     {
         return -KOS_EINVAL;
@@ -677,10 +672,6 @@ int arch_pinmux_set(uint32_t pin, uint32_t func)
     if (out_sel >= reg::gpio::CPU_GPIO_OUT_FIRST_IDX and out_sel <= reg::gpio::CPU_GPIO_OUT_LAST_IDX)
     {
         return -KOS_EINVAL;
-    }
-    if (kickos::board_pin_kernel_owned(pin))
-    {
-        return -KOS_EBUSY;
     }
     // Signal first, pad last: the pad must not be driven by whatever signal the ROM
     // left selected, even for the few cycles between the two writes.

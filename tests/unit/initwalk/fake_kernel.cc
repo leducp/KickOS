@@ -327,10 +327,7 @@ namespace fake
 
         char const* table_strings()
         {
-            auto const refs = reinterpret_cast<kos_table_ref const*>(table_grants() + g_config.table->grant_count);
-            auto const privs = reinterpret_cast<kos_table_priv const*>(refs + g_config.table->ref_count);
-            auto const regions = reinterpret_cast<kos_table_region const*>(privs + g_config.table->priv_count);
-            return reinterpret_cast<char const*>(regions + g_config.table->region_count);
+            return kos_table_strings(g_config.table);
         }
 
         // Declaration `name`'s index, or -1.
@@ -1456,8 +1453,14 @@ int kos_program_find(char const* name, kos_program_t* out_prog)
 // and its entry thread spawned into it at the declared priority with the declared authority.
 int kos_task_create(kos_program_t prog, struct kos_task_params const* params, kos_task_t* out_task)
 {
+    uintptr_t pin = 0;
+    if (params->pin_count != 0u)
+    {
+        pin = params->pins[0];
+    }
     size_t const call = record("kos_task_create", {reinterpret_cast<uintptr_t>(params->block), params->size, prog,
-                                                   params->cap_count, params->window_count, params->flags});
+                                                   params->cap_count, params->window_count, params->flags,
+                                                   params->pin_count, pin});
     if (params->instance != nullptr)
     {
         g_calls[call].text = params->instance;
@@ -1479,10 +1482,7 @@ int kos_task_create(kos_program_t prog, struct kos_task_params const* params, ko
     }
     auto const tasks = reinterpret_cast<kos_table_task const*>(g_config.table + 1);
     auto const grants = reinterpret_cast<kos_table_grant const*>(tasks + g_config.table->task_count);
-    auto const refs = reinterpret_cast<kos_table_ref const*>(grants + g_config.table->grant_count);
-    auto const privs = reinterpret_cast<kos_table_priv const*>(refs + g_config.table->ref_count);
-    auto const regions = reinterpret_cast<kos_table_region const*>(privs + g_config.table->priv_count);
-    auto const strings = reinterpret_cast<char const*>(regions + g_config.table->region_count);
+    auto const strings = kos_table_strings(g_config.table);
     uint16_t decl = 0;
     while (decl < g_config.table->task_count and std::string{&strings[tasks[decl].name]} != params->instance)
     {

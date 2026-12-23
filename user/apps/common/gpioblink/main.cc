@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Philippe Leduc
 //
 // GPIO direct-MMIO demo: userspace owns GPIO. The composition grants the task the LED port's
-// block as a window and `pinmux`; the task's entry muxes its own pin and toggles it by
+// block as a window and the LED's pin; the task's entry muxes its own pin and toggles it by
 // writing that window DIRECTLY, with no syscall per edge. A syscall-per-toggle cannot serve a
 // hot pin, so the model is direct MMIO with a per-chip isolation ceiling on the granted
 // window.

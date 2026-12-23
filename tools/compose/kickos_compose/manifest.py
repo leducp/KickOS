@@ -15,7 +15,7 @@ from .subset import C_IDENTIFIER, FILE_NAME, IDENTIFIER, File, Report, line_of, 
 
 MANIFEST_VERSIONS = (1,)
 # The authority bits a driver's entry may run with, by name (<kickos/sys/cap_rights.h>).
-DRIVER_AUTHORITIES = ("memory", "pinmux", "pstate", "irq", "system", "console", "tasks", "bus_master",
+DRIVER_AUTHORITIES = ("memory", "pstate", "irq", "system", "console", "tasks", "bus_master",
                       "bootloader", "realtime")
 MANIFEST_FIELDS = ("version", "abi", "target", "protection", "pools", "budgets", "ceilings", "threads", "init",
                    "descriptions", "default", "drivers")
@@ -37,7 +37,7 @@ CORES = 32
 # The bits of an endpoint badge, which carries a bus client's slot mask.
 BADGE_BITS = 32
 # The layouts of the emitted table emit.py writes.
-TABLE_LAYOUTS = (6,)
+TABLE_LAYOUTS = (7,)
 
 
 class BudgetKind:

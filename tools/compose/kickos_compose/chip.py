@@ -259,6 +259,12 @@ def emit_limits(view):
     lines = [opening(view, "c"), "\n#ifndef KICKOS_CHIP_LIMITS_H\n#define KICKOS_CHIP_LIMITS_H\n\n"]
     for macro, value, ref in limit_values(view):
         lines.append("#define %s %d%s\n" % (macro, value, comment(ref, "c")))
+    numbers = {number for pin, number in pin_ids(view.chip)}
+    if numbers:
+        words = [sum(1 << bit for bit in range(32) if base + bit in numbers)
+                 for base in range(0, pin_count(view.chip), 32)]
+        lines.append("/* Bit n of word k: the chip has a pin 32k + n. */\n#define KICKOS_PIN_PRESENT%s\n"
+                     % "".join(" 0x%08X," % word for word in words))
     lines.append("\n#endif\n")
     return "".join(lines)
 
@@ -699,13 +705,6 @@ def pin_ids(chip):
     return [(pin, pin_id(chip, pin)) for pin, functions in chip.pins.items() if "gpio" in functions]
 
 
-def kernel_pins(board):
-    """The number of each pin the kernel holds: the console's and the reserved."""
-    pins = [pin for role, pin, selector in board.console_pins]
-    pins.extend(board.reserved)
-    return [pin_id(board.chip, pin) for pin in pins]
-
-
 def pin_values(chip, stem, pin):
     """[(macro, value, ref)] of the port a pin's `gpio` function names: its number, where the chip
     has more than one, the instance's base and the pin's bit."""
@@ -782,8 +781,6 @@ def emit_board(view):
             shown = "0x%X" % value
         lines.append("#define %s %s%s\n" % (macro, shown, comment(ref, "c")))
     if view.board is not None:
-        pins = "".join(" PIN(%d)" % pin for pin in kernel_pins(view.board))
-        lines.append("#define KICKOS_BOARD_KERNEL_PINS(PIN)%s\n" % pins)
         pins = "".join(" PIN(%d)" % number for pin, number in pin_ids(view.chip))
         lines.append("#define KICKOS_CHIP_PINS(PIN)%s\n" % pins)
     lines.append("\n#endif\n")

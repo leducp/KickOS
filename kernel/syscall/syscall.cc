@@ -379,7 +379,6 @@ namespace kickos
 
 namespace
 {
-
     // KOS_SYS_MEM_SELF_GRANT's checks, which every pass asks again. Under IrqLock.
     int self_grant_args(Thread* c, uintptr_t base, size_t size, uintptr_t flags, uint32_t* attr)
     {
@@ -1229,10 +1228,11 @@ uint64_t syscall_body(uintptr_t nr,
             // chip-global PWPR unlock bracket, XMC IOCR, SAM ABSR), so without IrqLock a
             // preempting second caller silently drops the loser's write. No backend waits.
             IrqLock lock;
-            Thread* c = sched::current();
-            if (not cap_check_authority(c, AUTH_PINMUX))
+            Task const* const t = sched::current()->task;
+            int const rc = task_pin_check(t, static_cast<uint32_t>(a0));
+            if (rc != 0)
             {
-                return static_cast<uint64_t>(-KOS_EPERM);
+                return static_cast<uint64_t>(rc);
             }
             return static_cast<uint64_t>(arch_pinmux_set(a0, a1));
         }

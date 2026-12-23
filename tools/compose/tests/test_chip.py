@@ -729,12 +729,16 @@ class Generated(unittest.TestCase):
         self.assertIn("#define KICKOS_PIN_P05 5\n", rx)
         self.assertIn("#define KICKOS_PIN_PQ7 191\n", rx)
         self.assertNotIn("KICKOS_PIN_P04 ", rx)
+        # Bit 4 of port 0 is no pin, so its number names none.
+        self.assertIn("#define KICKOS_PIN_PRESENT 0x1FFFFFAF, ", rx)
         self.assertIn("#define KICKOS_PIN_GPIO47 47\n", limits("rp2350"))
+        self.assertIn("#define KICKOS_PIN_PRESENT 0xFFFFFFFF, 0x0000FFFF,\n", limits("rp2350"))
         esp = limits("esp32")
         self.assertIn("#define KICKOS_PIN_GPIO20 20\n", esp)
         self.assertNotIn("KICKOS_PIN_GPIO24 ", esp)
         rt = limits("imxrt1062")
-        # Port 1 starts at GPIO_AD_B0_00, and port 3 in the middle of the SD pads.
+        # Port 0 is none, port 1 starts at GPIO_AD_B0_00, and port 3 in the middle of the SD pads.
+        self.assertIn("#define KICKOS_PIN_PRESENT 0x00000000, 0xFFFFFFFF, 0xFFFFFFFF, 0x0FFFFFFF, 0xFFFFFFFF,\n", rt)
         self.assertIn("#define KICKOS_PIN_GPIO_AD_B1_00 48\n", rt)
         self.assertIn("#define KICKOS_PIN_GPIO_SD_B0_00 108\n", rt)
         self.assertIn("#define KICKOS_PIN_GPIO_EMC_31 159\n", rt)
@@ -925,15 +929,6 @@ class Generated(unittest.TestCase):
         # The console's line under the name every UART of the part gives it.
         self.assertIn("#define KICKOS_BOARD_CONSOLE_LINE_IRQ 30\n", esp32)
         self.assertIn("#define KICKOS_BOARD_CONSOLE_LINE_IRQ 16\n", c6)
-        # The console pins and every reserved pin, each by its number; the diagnostic LED's pin is a
-        # task's to mux.
-        self.assertIn("#define KICKOS_BOARD_KERNEL_PINS(PIN) PIN(2) PIN(3)\n", disco)
-        self.assertIn("#define KICKOS_BOARD_KERNEL_PINS(PIN) PIN(1) PIN(3) PIN(6) PIN(7) PIN(8) PIN(9) PIN(10) "
-                      "PIN(11)\n", esp32)
-        self.assertIn("#define KICKOS_BOARD_KERNEL_PINS(PIN) PIN(34) PIN(35)\n", teensy)
-        self.assertIn("#define KICKOS_BOARD_KERNEL_PINS(PIN) PIN(16) PIN(17) PIN(9) PIN(15) PIN(12) PIN(13) "
-                      "PIN(24) PIN(25) PIN(26) PIN(27) PIN(28) PIN(29) PIN(30)\n", c6)
-        self.assertIn("#define KICKOS_BOARD_KERNEL_PINS(PIN) PIN(89) PIN(88)\n", pins("rx72m", "rx72m", "rxv3"))
         # Every pin of the chip, the board's or not.
         self.assertIn(" PIN(32) ", teensy)
         self.assertIn(" PIN(159)", teensy)

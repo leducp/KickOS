@@ -1005,8 +1005,7 @@ namespace
                 EXPECT_EQ(c.rights, KOS_CAP_SIGNAL);
                 // The server's own endpoint, the one its watch reports readiness on.
                 uint16_t const server = g.target;
-                char const* const server_name = reinterpret_cast<char const*>(
-                    v.regions + v.header->region_count) + v.tasks[server].name;
+                char const* const server_name = kos_table_strings(v.header) + v.tasks[server].name;
                 EXPECT_EQ(static_cast<int64_t>(c.object), fake::instance(server_name)->ready_object);
                 int64_t badge = -1;
                 if (g.badge != KOS_BADGE_NONE)
@@ -1063,7 +1062,7 @@ namespace
     {
         TableView const v = view(system);
         kos_table_task const& t = v.tasks[harness::index_of(system, task)];
-        char const* const strings = reinterpret_cast<char const*>(v.regions + v.header->region_count);
+        char const* const strings = kos_table_strings(v.header);
         for (uint16_t k = 0; k < t.grant_count; k++)
         {
             kos_table_grant const& g = v.grants[t.first_grant + k];

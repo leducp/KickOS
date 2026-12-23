@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: CECILL-C
 # Copyright (c) 2026 Philippe Leduc
 
-# GPIO direct-MMIO demo on the board's user LED, its port's window and `pinmux` granted by its
+# GPIO direct-MMIO demo on the board's user LED, its port's window and its pin granted by its
 # composition. The parent builds it on the two boards whose GPIO layout main.cc carries.
 add_executable(gpioblink main.cc)
 kickos_app_system(gpioblink COMPOSITION systems/${KICKOS_BOARD}.yaml)

@@ -81,8 +81,8 @@ the kernel only looks in the caller's own table. The rights are few:
 (`system/include/kickos/sys/cap_rights.h`).
 
 **The authority word, for acts that name no object.** Each thread carries a set
-of bits in its control block: `KOS_AUTH_MEMORY` (reserve RAM), `KOS_AUTH_PINMUX`
-(choose a pin's function), `KOS_AUTH_PSTATE` (set the CPU clock),
+of bits in its control block: `KOS_AUTH_MEMORY` (reserve RAM), `KOS_AUTH_PINS`
+(give a new task its pins), `KOS_AUTH_PSTATE` (set the CPU clock),
 `KOS_AUTH_IRQ` (claim an interrupt line), `KOS_AUTH_SYSTEM` (shut down, or
 reboot), `KOS_AUTH_CONSOLE` (hand the console to a driver), `KOS_AUTH_TASKS`
 (create a task), and `KOS_AUTH_BUS_MASTER` (a window over a device that masters

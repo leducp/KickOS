@@ -601,6 +601,11 @@ The reclaim writes, polled, the records held for the driver and then the kernel'
 death, `kernel: console driver task ended, console reclaimed`, a kernel message no user writer
 is involved in. A panic's reclaim writes no such line.
 
+**The reclaim takes back the UART's registers, not its pads.** While the kernel drives the console
+no task holds the console's pins. A composition that gives the console to a task may name those
+pins in that task's `pins:`, and where it routed them elsewhere, or left another pad setting, the
+kernel's lines after the reclaim do not reach the wire.
+
 **The console's registers stay inside the task the console is published for.** A publish is
 refused `-KOS_EBUSY` while a thread outside the task it names holds a device window over
 `arch_console_reclaim_window()`, and from the publish to the reclaim a spawn giving such a window

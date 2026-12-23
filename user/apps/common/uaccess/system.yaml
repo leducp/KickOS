@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: CECILL-C
 # Copyright (c) 2026 Philippe Leduc
 #
-# Main holds every authority, as root does: KOS_SYS_WITNESS_UACCESS refuses any other caller.
+# Main holds every authority a composition states: KOS_SYS_WITNESS_UACCESS refuses any other
+# caller.
 
 version: 1
 stdout: kernel
@@ -12,4 +13,4 @@ tasks:
     program: main
     priority: 2
     ceiling: 2
-    authority: [memory, pinmux, pstate, irq, system, console, tasks, bus_master, bootloader, realtime]
+    authority: [memory, pstate, irq, system, console, tasks, bus_master, bootloader, realtime]

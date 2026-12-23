@@ -68,7 +68,8 @@ namespace kickos::init
         , refs_{reinterpret_cast<kos_table_ref const*>(grants_ + table->grant_count)}
         , regions_{reinterpret_cast<kos_table_region const*>(
               reinterpret_cast<kos_table_priv const*>(refs_ + table->ref_count) + table->priv_count)}
-        , strings_{reinterpret_cast<char const*>(regions_ + table->region_count)}
+        , pins_{kos_table_pins(table)}
+        , strings_{kos_table_strings(table)}
         , build_{build}
         , ends_{KOS_TABLE_NONE}
         , notify_{KOS_CAP_NONE}
@@ -91,6 +92,15 @@ namespace kickos::init
     char const* Walk::name(uint16_t i) const
     {
         return &strings_[tasks_[i].name];
+    }
+
+    kos_task_params Walk::params(uint16_t i) const
+    {
+        kos_task_params p = {};
+        p.instance = name(i);
+        p.pins = pins_ + tasks_[i].first_pin;
+        p.pin_count = static_cast<uint8_t>(tasks_[i].pin_count);
+        return p;
     }
 
     uint16_t Walk::task_count() const
@@ -687,8 +697,7 @@ namespace kickos::init
             }
         }
 
-        kos_task_params p = {};
-        p.instance = name(s.task);
+        kos_task_params p = params(s.task);
         p.cap_count = static_cast<uint8_t>(t.cap_grant_count);
         if (window_count != 0u)
         {

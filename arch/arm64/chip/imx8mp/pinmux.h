@@ -82,18 +82,11 @@ namespace kickos::imx8mp::pinmux
         uint32_t daisy_value;
     };
 
-    // `listed` and `kernel_owned` answer for the pad (port, bit): the chip file lists it, and the
-    // board's kernel holds it, the console's pads among them.
-    constexpr Plan plan(uint32_t port, uint32_t bit, uint32_t func, bool listed, bool kernel_owned)
+    constexpr Plan plan(uint32_t port, uint32_t bit, uint32_t func)
     {
         Plan p = {-KOS_EINVAL, 0, 0, 0, 0, 0, 0};
-        if (port != PORT or bit < FIRST_BIT or bit > LAST_BIT or not listed)
+        if (port != PORT or bit < FIRST_BIT or bit > LAST_BIT)
         {
-            return p;
-        }
-        if (kernel_owned)
-        {
-            p.rc = -KOS_EBUSY;
             return p;
         }
         if ((func & ~FUNC_FIELDS) != 0u)

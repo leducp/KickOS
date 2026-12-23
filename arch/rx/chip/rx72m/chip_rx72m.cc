@@ -20,7 +20,6 @@
 #include <kickos/diag.h>
 #include <kickos/arch/console_poll.h>
 #include "crt_tail.h"
-#include "pin_guard.h"
 #include <kickos/console_tx.h>
 #include <kickos/io/mmio.h>
 #include <kickos/sys/abi.h>
@@ -626,17 +625,9 @@ int arch_pinmux_set(uint32_t id, uint32_t func)
 {
     uint32_t const p = port::port_of(id);
     uint32_t const pin = port::pin_of(id);
-    if (p > port::PORT_INDEX_MAX)
-    {
-        return -KOS_EINVAL;
-    }
     if ((func & mpc::PINMUX_RESERVED) != 0u)
     {
         return -KOS_EINVAL;
-    }
-    if (kickos::board_pin_kernel_owned(id))
-    {
-        return -KOS_EBUSY;
     }
     uintptr_t const pmr = port::pmr(p);
     uint8_t const bit = static_cast<uint8_t>(1u << pin);

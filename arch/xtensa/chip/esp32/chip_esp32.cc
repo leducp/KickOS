@@ -9,7 +9,6 @@
 #include <arch_reboot_tail.h>
 #include <kickos/diag.h>
 #include "crt_tail.h"
-#include "pin_guard.h"
 #include <kickos/arch/doorbell_protocol.h>
 #include <kickos/arch/lx6_doorbell.h>
 #include <kickos/arch/clk_q32.h>
@@ -567,8 +566,8 @@ void arch_console_reclaim_window(uintptr_t* base, size_t* size)
 // driver has owned the whole console UART window. Straight-line ABSOLUTE stores only: no reads
 // of driver-mutable state, no loops, no baud derived from a clock the fault may have
 // left wrong, and running it twice lands on the same registers.
-// The pads are not restored because they cannot be lost: arch_pinmux_set refuses the console
-// pins.
+// The pads are not restored: a task holds the console pins only where its composition names
+// them.
 void arch_console_reclaim(void)
 {
     // Silence first. A stale enabled source would storm the level-1 handler through the
@@ -640,26 +639,20 @@ void arch_diag_led_set(int on)
     }
 }
 
+#define KICKOS_CHIP_PIN(id) \
+    and (id) < sizeof(reg::gpio::IO_MUX_OFF) / sizeof(reg::gpio::IO_MUX_OFF[0]) and reg::gpio::IO_MUX_OFF[id] != 0u
+static_assert(true KICKOS_CHIP_PINS(KICKOS_CHIP_PIN), "a pin of the chip file has no IO_MUX register");
+#undef KICKOS_CHIP_PIN
+
 // One-shot pin-function config (KOS_SYS_PINMUX_SET), the IO_MUX layer only: no GPIO-matrix
 // routing. func is the raw IO_MUX_GPIOn word (MCU_SEL | drive | FUN_IE), written verbatim.
-// IO_MUX_OFF is scrambled in silicon (never pin*4); a 0 offset is a nonexistent or unbonded
-// GPIO.
 int arch_pinmux_set(uint32_t pin, uint32_t func)
 {
-    if (pin > 39u)
+    if ((func & ~reg::gpio::IO_MUX_FIELDS) != 0u)
     {
         return -KOS_EINVAL;
     }
-    uint32_t const off = reg::gpio::IO_MUX_OFF[pin];
-    if (off == 0u)
-    {
-        return -KOS_EINVAL; // nonexistent (20/24/28..31) or unbonded on WROOM (37/38)
-    }
-    if (kickos::board_pin_kernel_owned(pin))
-    {
-        return -KOS_EBUSY;
-    }
-    r32(mmap::IO_MUX_BASE + off) = func;
+    r32(mmap::IO_MUX_BASE + reg::gpio::IO_MUX_OFF[pin]) = func;
     return 0;
 }
 

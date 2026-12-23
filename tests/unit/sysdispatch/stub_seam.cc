@@ -110,6 +110,7 @@ namespace kickos
         uint64_t g_clock_now = 0;
         bool g_device_reserved = false;
         PeriphSeen g_periph = {};
+        uint32_t g_pinmux_sets = 0;
     }
 }
 
@@ -242,7 +243,8 @@ extern "C"
 
     int arch_pinmux_set(uint32_t, uint32_t)
     {
-        unreached("arch_pinmux_set");
+        kickos::testfix::g_pinmux_sets++;
+        return 0;
     }
 
     int console_handover_refused(void)

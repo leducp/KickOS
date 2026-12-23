@@ -45,7 +45,7 @@ RULES = (
     "name.line-unknown", "name.namespace", "name.reserved", "name.duplicate",
     "order.undeclared", "order.forward", "order.hosted",
     "ownership.device", "ownership.line", "ownership.gate", "ownership.kernel", "ownership.console",
-    "ownership.slot",
+    "ownership.slot", "ownership.pin",
     "encoding.window", "encoding.budget", "encoding.page", "encoding.page-shared", "encoding.table",
     "encoding.bus-master",
     "encoding.watches", "restart.ends", "restart.no-isolation",
@@ -65,7 +65,7 @@ RULES = (
     "manifest.target", "manifest.receiver", "manifest.right", "manifest.psci",
     "partition.device", "partition.port", "partition.unserved", "partition.region", "partition.cached-incoherent",
     "partition.gate-budget", "partition.lone", "partition.line", "partition.bootloader", "partition.stdout",
-    "partition.led",
+    "partition.led", "partition.pin",
 )
 
 HEX = re.compile(r"0x[0-9A-Fa-f]+")

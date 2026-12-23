@@ -68,6 +68,8 @@ namespace kickos
             uint32_t writes;
         };
         extern PeriphSeen g_periph;
+        // The calls that reached arch_pinmux_set, which answers 0.
+        extern uint32_t g_pinmux_sets;
         constexpr uint32_t STUB_PERIPH_CLOCK_HZ = 48000000u;
     }
 }

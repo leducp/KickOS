@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: CECILL-C
 # Copyright (c) 2026 Philippe Leduc
 #
-# Main declares pinmux in place of tasks: the authority rootauth's arms read is the one this
+# Main declares irq in place of tasks: the authority rootauth's arms read is the one this
 # file states.
 
 version: 1
@@ -13,4 +13,4 @@ tasks:
     program: main
     priority: 2
     ceiling: 2
-    authority: [memory, system, pinmux]
+    authority: [memory, system, irq]

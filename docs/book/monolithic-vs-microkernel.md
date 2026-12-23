@@ -294,8 +294,8 @@ priority is a scheduler action that no user program can perform, so the kernel t
 part only when a thread waits (Chapter 2.3, *[Priority
 inheritance](priority-inheritance-lending-urgency.md)*). A semaphore follows the same
 test: a wait that finds a unit and a post that finds no waiter stay in user memory.
-Apart from a few chip-wide settings that a thread with the right authority may ask for,
-such as pin muxing, the only hardware the kernel drives itself is the system timer, the
+Apart from a few chip-wide settings that a thread may ask for, such as the clock rate or
+the function of a pin its task holds, the only hardware the kernel drives itself is the system timer, the
 interrupt controller, the protection unit, and a debug console.
 
 Everything else lives in userspace. A device driver is an unprivileged task, granted
@@ -363,9 +363,9 @@ tests.
 
 It also leaves out several seL4 mechanisms that a small static RTOS does not need.
 [Chapter 8.0](authority-from-possession-or-from-identity.md) says which, and why. A few rights cover the whole chip instead of
-one object, such as pin muxing (choosing which peripheral drives a pin) or claiming
+one object, such as changing the clock rate or claiming
 an interrupt line. They are granted as **authority bits**, one bit per right. A thread with the
-pin-muxing bit may change any pin.
+interrupt bit may claim any free line.
 
 ## Summary
 
