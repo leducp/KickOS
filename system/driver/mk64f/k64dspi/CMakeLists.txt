@@ -29,10 +29,10 @@ kickos_add_driver(spi_k64dspi SOURCES spi_dspi.cc ${_spi_front} CLASS kickos_cla
 
 # No DEVICE: spi_dspi.cc drives whichever of DSPI0/1/2 its window is. No line: the pump polls its FIFOs.
 # The window grant is inert on coarse-AIPS for the peripheral itself, but it is what authorises the
-# driver's kos_periph_enable. START muxes the bus's pins, which takes the pinmux authority.
+# driver's kos_periph_enable. START muxes the bus's pins, which the task holds with DSPI's window.
 kickos_add_driver(k64dspi SOURCES k64dspi.cc spi_dspi.cc ${_spi_front} CLASS kickos_class_mk64f REGDIR arch/arm/chip/mk64f
                   WINDOWS regs BLOCK none BARRIER none
-                  POSTURE retain START k64dspi_spi_start CLIENT kickos_spi_proxy SLOTS 4 AUTHORITY pinmux
+                  POSTURE retain START k64dspi_spi_start CLIENT kickos_spi_proxy SLOTS 4
                   RIGHTS transfer config
                   THREAD service ENTRY bus_thread ARG instance WINDOW regs CAPS ep:wait)
 target_compile_definitions(kickos_k64dspi PRIVATE

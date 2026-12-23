@@ -5,6 +5,7 @@
 // window and line its composition grants. It muxes its own pins, clocks SPI1 through
 // kos_periph_enable, echoes four words, then reads GPIOB, which nothing grants, and must fault.
 
+#include <kickos/chip_limits.h>
 #include <kickos/kos.h>
 #include <kickos/sys.h>
 #include <kickos/libc/fmt.h>
@@ -19,17 +20,6 @@
 
 namespace
 {
-    // kos_pinmux_set port index on stm32f411: (port base - GPIOA_BASE) / 0x400.
-    constexpr uint32_t PORT_A = 0u;
-    constexpr uint32_t PORT_E = 4u;
-    constexpr uint32_t PIN_SCK = 5u;
-    constexpr uint32_t PIN_MISO = 6u;
-    constexpr uint32_t PIN_MOSI = 7u;
-
-    // The on-board gyro's chip select (UM1842). Its SDO drives PA6, so it must be held
-    // deselected or it fights the jumper.
-    constexpr uint32_t PIN_GYRO_CS = 3u;
-
     // stm32f411 func encoding: bits[1:0] MODER, bits[7:4] the AF number, bit 8 presets an output
     // high.
     constexpr uint32_t MUX_OUTPUT = 0x01u;
@@ -64,9 +54,9 @@ namespace
         exit(1);
     }
 
-    void mux_pin(char const* what, uint32_t port, uint32_t pin, uint32_t func)
+    void mux_pin(char const* what, kos_pin_t pin, uint32_t func)
     {
-        int const rc = kos_pinmux_set(port, pin, func);
+        int const rc = kos_pinmux_set(pin, func);
         if (rc != 0)
         {
             give_up(what, rc);
@@ -76,14 +66,15 @@ namespace
 
 int main(int, char**)
 {
-    // Deselect the gyro before any SCK activity: one call gates GPIOE's clock, presets PE3 high,
-    // then switches it to output, so it never drives low.
-    mux_pin("pinmux PE3", PORT_E, PIN_GYRO_CS, MUX_OUTPUT | MUX_OUT_HIGH);
+    // PE3 is the on-board gyro's chip select (UM1842), and its SDO drives PA6: deselect it before
+    // any SCK activity. One call gates GPIOE's clock, presets PE3 high, then switches it to
+    // output, so it never drives low.
+    mux_pin("pinmux PE3", KICKOS_PIN_PE3, MUX_OUTPUT | MUX_OUT_HIGH);
     // Glitch-free ahead of CR1 only because CPOL=0 is CR1's reset value; a CPOL=1 variant must
     // write CR1 first.
-    mux_pin("pinmux PA5/SCK", PORT_A, PIN_SCK, MUX_AF5);
-    mux_pin("pinmux PA6/MISO", PORT_A, PIN_MISO, MUX_AF5);
-    mux_pin("pinmux PA7/MOSI", PORT_A, PIN_MOSI, MUX_AF5);
+    mux_pin("pinmux PA5/SCK", KICKOS_PIN_PA5, MUX_AF5);
+    mux_pin("pinmux PA6/MISO", KICKOS_PIN_PA6, MUX_AF5);
+    mux_pin("pinmux PA7/MOSI", KICKOS_PIN_PA7, MUX_AF5);
 
     kos_window_t const window = kos_grant_mmio("/raw/spi1");
     kos_line_t const line = kos_grant_irq("irq");

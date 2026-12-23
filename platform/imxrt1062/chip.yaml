@@ -122,10 +122,32 @@ devices:
   # through kos_pinmux_set, never through a granted window.
   iomuxc: { window: [0x401F8000, 0x4000], owner: kernel, ref: "Table 3-3 AIPS-2 memory map, p.38" }
   iomuxc_gpr: { window: [0x400AC000, 0x4000], owner: kernel, ref: "Table 3-2 AIPS-1 memory map, p.37" }
-  # The GPIO_B0 and GPIO_B1 pads' port, which a task may hold.
-  gpio2: { window: [0x401BC000, 0x4000], ref: "Table 3-3 AIPS-2 memory map, p.38" }
-  # The GPIO_AD_B0 and GPIO_AD_B1 pads' port, which a task may hold.
-  gpio1: { window: [0x401B8000, 0x4000], ref: "Table 3-3 AIPS-2 memory map, p.38" }
+  # The pads' ports, which a task may hold. GPIO5's three pads belong to IOMUXC_SNVS, which
+  # kos_pinmux_set does not write.
+  gpio1:
+    window: [0x401B8000, 0x4000]
+    pins: 32
+    pin_names: { format: "GPIO_AD_{port}_{bit:02}", ports: [B0, B1], ref: "Table 10-1 Muxing Options, pp.300-303" }
+    ref: "Table 3-3 AIPS-2 memory map, p.38"
+  gpio2:
+    window: [0x401BC000, 0x4000]
+    pins: 32
+    pin_names: { format: "GPIO_{port}_{bit:02}", ports: [B0, B1], ref: "Table 10-1 Muxing Options, pp.300-303" }
+    ref: "Table 3-3 AIPS-2 memory map, p.38"
+  gpio3:
+    window: [0x401C0000, 0x4000]
+    pins: 32
+    pin_names: [GPIO_SD_B1_00, GPIO_SD_B1_01, GPIO_SD_B1_02, GPIO_SD_B1_03, GPIO_SD_B1_04, GPIO_SD_B1_05,
+                GPIO_SD_B1_06, GPIO_SD_B1_07, GPIO_SD_B1_08, GPIO_SD_B1_09, GPIO_SD_B1_10, GPIO_SD_B1_11,
+                GPIO_SD_B0_00, GPIO_SD_B0_01, GPIO_SD_B0_02, GPIO_SD_B0_03, GPIO_SD_B0_04, GPIO_SD_B0_05,
+                GPIO_EMC_32, GPIO_EMC_33, GPIO_EMC_34, GPIO_EMC_35, GPIO_EMC_36, GPIO_EMC_37, GPIO_EMC_38,
+                GPIO_EMC_39, GPIO_EMC_40, GPIO_EMC_41]
+    ref: "Table 3-3 AIPS-2 memory map, p.38"
+  gpio4:
+    window: [0x401C4000, 0x4000]
+    pins: 32
+    pin_names: { format: "GPIO_EMC_{bit:02}", ref: "Table 10-1 Muxing Options, pp.300-303" }
+    ref: "Table 3-3 AIPS-2 memory map, p.38"
   # The bridges' own configuration: which masters are trusted and each slot's protection.
   aipstz1: { window: [0x4007C000, 0x4000], owner: kernel, ref: "Table 3-2 AIPS-1 memory map, p.37" }
   aipstz2: { window: [0x4017C000, 0x4000], owner: kernel, ref: "Table 3-3 AIPS-2 memory map, p.38" }
@@ -151,20 +173,18 @@ memory:
     link: { region: RAM, access: rwx }
     ref: "Table 3-1 System memory map (CM7), p.36"
 
+# The word kos_pinmux_set takes carries MUX_MODE in bits 3:0, four bits where the pad has an
+# ALT8 or ALT9 and three on the others, and ALT5 is the pad's GPIO.
+pinmux:
+  shift: 0
+  mask: 0xF
+  gpio: [5]
+  ref: "11.6.91 SW_MUX_CTL_PAD_GPIO_B1_00 SW MUX Control Register, p.520"
+
 # Pins are the RM's pad names. A selector other than `gpio` is the ALT mode the pad's
 # SW_MUX_CTL_PAD selects, and `input_select` the DAISY value that hands the pad the function's
-# input. A GPIO_B0 pad's `gpio` is GPIO2 while GPR27 leaves the pad to it. kos_pinmux_set muxes
-# the pads listed here and refuses every other.
+# input. A pad's GPIO is port 1 to 4's while GPR26 to 29 leave the pad to it.
 pins:
-  GPIO_AD_B0_00: { gpio: gpio1.0 }
-  GPIO_AD_B0_01: { gpio: gpio1.1 }
-  GPIO_AD_B0_02: { alt2: lpuart6.tx, gpio: gpio1.2 }
+  GPIO_AD_B0_02: { alt2: lpuart6.tx }
   GPIO_AD_B0_03:
     alt2: { function: lpuart6.rx, input_select: 1, ref: "11.6.336 LPUART6_RX_SELECT_INPUT, p.855" }
-    gpio: gpio1.3
-  GPIO_AD_B0_04: { gpio: gpio1.4 }
-  GPIO_AD_B0_05: { gpio: gpio1.5 }
-  GPIO_B0_00: { gpio: gpio2.0 }
-  GPIO_B0_01: { gpio: gpio2.1 }
-  GPIO_B0_02: { gpio: gpio2.2 }
-  GPIO_B0_03: { gpio: gpio2.3 }

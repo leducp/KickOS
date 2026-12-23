@@ -1,16 +1,24 @@
 # SPDX-License-Identifier: CECILL-C
 # Copyright (c) 2026 Philippe Leduc
+#
+# Captured on xmc4800-relax.
 
   ==============================================
-   KickOS 0.5.1  -  microkernel RTOS
+                  KickOS unknown
   ==============================================
    board   xmc4800-relax
    arch    armv7m
-   cpu     xmc4800
+   cpu     cortex-m4
    mpu     enforce
    sched   tickless
+   build   2026-12-23 17:10:47 +0100
+   app     gpioblink Dec 23 2026 17:02:51 +0100
+   commit  4f4a43603
+   heap    29 KiB available
+   kstack  1008 B x 5 = 5040 B
 
 [gpioblink] driving port 5 pin 8 via a direct MMIO grant
+[gpioblink] a function the pin has not is refused
 [gpioblink] cycle 0 led=1 readback=1 / led=0 readback=0
 [gpioblink] cycle 1 led=1 readback=1 / led=0 readback=0
 [gpioblink] cycle 2 led=1 readback=1 / led=0 readback=0

@@ -6,7 +6,6 @@
 #include <kickos/arch/arch.h>
 #include <kickos/arch/console_poll.h>
 #include "crt_tail.h"
-#include "pin_guard.h"
 #include <kickos/config/limits.h>
 #include <kickos/arch/clk_anchor.h>
 #include <kickos/arch/wrap_extend.h>
@@ -14,6 +13,7 @@
 #include <kickos/io/mmio.h>
 #include <kickos/sys/abi.h>
 
+#include <kickos/chip_limits.h>
 #include <kickos/chip_mmap.h>
 #include "board_pins.h"
 #include "irq.h"
@@ -70,7 +70,6 @@ namespace
     constexpr uintptr_t PIO_MDDR_OFF = 0x54;
     constexpr uintptr_t PIO_ABSR_OFF = 0x70;
     constexpr uint32_t PMC_PID_PIO_SHIFT = 11u;
-    constexpr uint32_t PINMUX_PORT_MAX = 3u; // PIOA..PIOD
     constexpr uint32_t PINMUX_FUNC_GPIO_OUT = 0x00u;
     constexpr uint32_t PINMUX_FUNC_GPIO_IN = 0x01u;
     constexpr uint32_t PINMUX_FUNC_PERIPH_A = 0x10u;
@@ -247,20 +246,14 @@ void arch_diag_led_set(int on)
 }
 
 // Validate BEFORE gating a clock: a gate-then-fail path would leak an enabled clock.
-int arch_pinmux_set(uint32_t port, uint32_t pin, uint32_t func)
+int arch_pinmux_set(uint32_t id, uint32_t func)
 {
-    if (port > PINMUX_PORT_MAX or pin > 31u)
-    {
-        return -KOS_EINVAL;
-    }
+    uint32_t const port = id / KICKOS_CHIP_PORT_PINS;
+    uint32_t const pin = id % KICKOS_CHIP_PORT_PINS;
     if (func != PINMUX_FUNC_GPIO_OUT and func != PINMUX_FUNC_GPIO_IN and
         func != PINMUX_FUNC_PERIPH_A and func != PINMUX_FUNC_PERIPH_B)
     {
         return -KOS_EINVAL;
-    }
-    if (kickos::board_pin_kernel_owned(port, pin))
-    {
-        return -KOS_EBUSY;
     }
     r32(PMC_PCER0) = 1u << (PMC_PID_PIO_SHIFT + port); // write-1-to-set
     uintptr_t const base = mmap::PIOA_BASE + port * mmap::PIO_STRIDE;

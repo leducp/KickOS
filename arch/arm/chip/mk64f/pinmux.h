@@ -15,18 +15,12 @@
 
 namespace kickos::mk64f::pinmux
 {
-    constexpr uint32_t PORT_COUNT = 5u;
-    constexpr uint32_t PIN_COUNT = 32u;
-
-    // A lock holds the PCR until the next reset, and the terminal panic re-muxes the LED pin.
-    constexpr int refusal(uint32_t port, uint32_t pin, uint32_t func, uint32_t led_port,
-                          uint32_t led_pin)
+    // The word is the function the kernel judged and the pad bits, nothing else. A lock would
+    // outlive its holder and drop the next one's writes, the panic's on the LED pin among them;
+    // IRQC would raise the port's interrupt or a DMA request whatever the function.
+    constexpr int refusal(uint32_t func)
     {
-        if (port >= PORT_COUNT or pin >= PIN_COUNT)
-        {
-            return -KOS_EINVAL;
-        }
-        if ((func & reg::port::PCR_LK) != 0u and port == led_port and pin == led_pin)
+        if ((func & ~reg::port::PCR_FUNCTION_AND_PAD) != 0u)
         {
             return -KOS_EINVAL;
         }

@@ -142,11 +142,11 @@ and gates on CDC host-drain, so app/boot output is dropped; UART0 does not.
   EzPort, since `FOPT[EZPORT_DIS]` stays 1. Its distinguishing feature -- the
   **SYSMPU** -- is the M2 enforcement backend, and it signed off there. The diagnostic LED is
   the onboard RGB **red, PTB22, active-low** (`arch_diag_led_init`/`_set` in
-  `arch/arm/chip/mk64f/chip_mk64f.cc`, the pin from the board file); `arch_pinmux_set` refuses
-  the console pins PTB16/PTB17, and PTB22 is a task's to mux. A mux is the raw PCR word, and a
-  task may set its lock bit on a pin it holds, except on PTB22, the pin the panic blink takes
-  back, where a lock is refused `-KOS_EINVAL` (see *The diagnostic LED works like the console*
-  below).
+  `arch/arm/chip/mk64f/chip_mk64f.cc`, the pin from the board file); no task is given the
+  console pins PTB16/PTB17 while the kernel drives the console, and PTB22 is a task's to hold.
+  A mux is the raw PCR word, whose lock bit is refused `-KOS_EINVAL` on every pin: a lock would
+  outlive its holder, and on PTB22 the panic blink's takeback (see *The diagnostic LED works like
+  the console* below).
 - **`teensy41`** -- the fleet's only **Cortex-M7**, and the M7 is the one core here that
   speculates. Under enforcement a dropped (non-pow2) whole-arena grant leaves a privileged
   thread on the PRIVDEFENA background, which types the whole 1 GiB FlexSPI/SEMC aperture as
@@ -512,13 +512,14 @@ are the clean-room derivation the source carries.
 
 **A board's console pins and its diagnostic LED are its board file's**, `platform/<chip>/<board>.yaml`:
 the `console` device and pins, and the one LED marked `diagnostic: true`. The chip code reads them
-from the `board_pins.h` configure writes; it muxes the console pins and refuses them in
-`arch_pinmux_set`, and takes the LED's pin only at the terminal panic, so moving the console or
-the LED is an edit to the board file alone. The
+from the `board_pins.h` configure writes; it muxes the console pins and takes the LED's pin only
+at the terminal panic, so moving the console or the LED is an edit to the board file alone. The
+compose tool gives the console pins to no task while the kernel drives the console. The
 status matrix's LED and console columns repeat them for the reader. The F411 pair's crystal is
-the one wiring fact still hand-written, in `boards/<board>/include/kickos/board_wiring.h`. The pin
-guard also refuses the board file's `reserved_pins`, the ESP32 module's flash pins (GPIO6 to
-GPIO11) and the ESP32-C6 module's (GPIO24 to GPIO30) among them.
+the one wiring fact still hand-written, in `boards/<board>/include/kickos/board_wiring.h`. A pin
+under the board file's `reserved_pins` goes only to a task that names it, and one under
+`system_pins` to none: the ESP32 module's flash pins (GPIO6 to GPIO11), the ESP32-C6 module's
+(GPIO24 to GPIO30) and the Teensy 4.1's (GPIO_SD_B1_05 to 11).
 
 **A device window lies inside one of the chip file's `apertures:` spans**,
 `platform/<chip>/chip.yaml`. Each span is a run of user peripherals, cited from the manual in its
@@ -710,7 +711,7 @@ ring with a synchronous fallback for the panic path -- the same seam as `mk64f`.
 the boot ROM's clock tree in place, and its UART clock root is 20 MHz (`pll3_80m` divided by 4,
 RM Table 9-7 and 14.7.9). With `OSR = 15`, `SBR` rounds 20 MHz / (115200 x 16) to the nearest
 whole number, 11, so the line runs at 113,636 baud, 1.36% slow, inside a receiver's tolerance.
-`arch_pinmux_set` refuses `GPIO1.IO02`/`IO03` so a pinmux request cannot steal the console pads.
+No task is given `GPIO1.IO02`/`IO03` while the kernel drives the console, so a pinmux request cannot steal the console pads.
 
 **The bridge slot of an LPUART is `(base - 0x4018_0000) / 16 KiB`.** The reference manual does not tabulate
 it. On silicon it holds for LPUART4, 5, 7 and 8, across the OPACR0/OPACR1 boundary: the holder of one reads
@@ -1456,7 +1457,7 @@ MPU FAULT: task 'c6blink' attempted write at 0x6009157c -- reported
 Identical in both postures, which is the point: the app is posture-independent, so its enforcement
 signal is attributable to PMP and not to the root posture.
 
-**On a composition** `c6blink` is one task holding the pin bank and `pinmux`
+**On a composition** `c6blink` is one task holding the pin bank and GPIO10
 (`user/apps/esp32c6-wroom/c6blink/system.yaml`), and the out-sel write moved to a child thread
 holding no window, which is first refused `kos_periph_enable` and is then the one killed, ending
 the system. The bank also holds the console's and the reserved pins, and the task still accepts no
@@ -1563,12 +1564,12 @@ peripheral-vs-GPIO per pin and is therefore an escalation surface, so it is now 
 The backend covers **both** RX mux stages in one call -- the MPC `PmnPFS` function select and
 `PORTm.PMR` -- because `PSEL` can re-point a pin already at `PMR=1`, which the console pins are,
 without `PMR` ever being written; mediating `PMR` alone would have left the refusal bypassable.
-`PB1/TXD6` and `PB0/RXD6` are refused `-KOS_EBUSY`, and `rxdrv` asks for exactly that refusal on the
-wire:
+`PB1/TXD6` and `PB0/RXD6` are no task's while the kernel drives the console, so they are refused
+`-KOS_EACCES`, and `rxdrv` asks for exactly that refusal on the wire:
 
 ```
 [rxdrv] pinmux P80 -> general I/O rc 0
-[rxdrv] pinmux PB1/TXD6 refused (-KOS_EBUSY): console pin is kernel-owned
+[rxdrv] pinmux PB1/TXD6 refused (-KOS_EACCES): the task does not hold the console pin
 ```
 
 That second call requests `PSEL=000000b` with `PMR=0` on the console's TX pin -- the write that would
@@ -1667,7 +1668,7 @@ control ran on the same tip and board, completed the write and printed
 `cross-domain write completed: root is NOT confined` at the same `0x2000a000`.
 
 **`f411spi` stays unwitnessed on this board.** It is one composed task holding SPI1's window and
-its line and `pinmux` (`user/apps/f411disco/f411spi/system.yaml`): its entry muxes `PE3` and
+its line and its four pins (`user/apps/f411disco/f411spi/system.yaml`): its entry muxes `PE3` and
 `PA5`/`PA6`/`PA7` through `kos_pinmux_set`, calls `kos_periph_enable` on its window, configures SPI1
 inside it and runs the loopback on the line, then reads ungranted `GPIOB` and is killed for it,
 which ends the system (the seam's contract is
@@ -1818,18 +1819,18 @@ no privileged caller exists` on both, plus `mutex_deadlock # SKIP pool too small
 **Read the selftest rows for what they actually prove, which is not the narrow.** `selftest` declares
 five of the six bits (the per-app declaration, everything but `AUTH_PSTATE`), because the suite drives
 the authority gates from root. So on these two runs root gave up **`AUTH_PSTATE` and nothing else**:
-`AUTH_PINMUX` and `AUTH_CONSOLE` were kept, and the TAP route line shows the console path surviving
+the pin mux authority of that time and `AUTH_CONSOLE` were kept, and the TAP route line shows the console path surviving
 bring-up, not surviving a narrow. What the rows do witness is that the re-cut, the delegation refusal
 and `kos_cap_narrow` are all correct on two MPU families -- `ok 46 - authority_cap` carries the
 narrow arms, where a worker drops its only authority and the gate that had just answered for it
 returns `-KOS_EPERM` -- plus the fact that a real per-app mask takes effect at all, since root
-demonstrably still held `AUTH_PINMUX` (it hands that bit to `auth_worker`, which `thread_create_call`
+demonstrably still held the pin mux authority (it hands that bit to `auth_worker`, which `thread_create_call`
 refuses for a caller that lacks it) and `AUTH_CONSOLE` (`console_publish_priv` asserts `-KOS_EBADF`,
 which becomes `-KOS_EPERM` without the bit).
 
 **`uartconsole` on the XMC is the run where root does give the bits up**, and the only capture here
 that witnesses the narrow end to end: it declares no mask, so it takes the default
-`AUTH_MEMORY | AUTH_SYSTEM`, and root loses `AUTH_PINMUX` and `AUTH_CONSOLE` after using both.
+`AUTH_MEMORY | AUTH_SYSTEM`, and root loses the pin mux authority and `AUTH_CONSOLE` after using both.
 `[init] pre-publish ctor line` on the kernel console, then the console driver's up line, then
 `[root] post-publish line via the userspace driver` and five worker lines -- root printing through
 the driver it just handed off, with the console and pinmux authorities already gone.

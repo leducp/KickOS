@@ -21,15 +21,13 @@ namespace kickos::rx::reg::port
 
     // Port index runs 0..9, A..H, J..N, Q as a DENSE 0..0x17 (PORTG is 0x10, PORTQ is
     // 0x17): the letters skip I, O and P, the addresses do not (UM sec.22.3 lists).
-    constexpr uint32_t PORT_INDEX_MAX = 0x17;
-    constexpr uint32_t PIN_MAX = 7;
 
     constexpr uintptr_t pmr(uint32_t p) { return PMR_BASE + p; }
 
     // The row-bit numbering the chip file's `gpio` functions use.
     constexpr uint32_t port_of(uint32_t row_bit) { return row_bit / 8u; }
     constexpr uint8_t mask_of(uint32_t row_bit) { return static_cast<uint8_t>(1u << (row_bit % 8u)); }
-    constexpr uint32_t row_bit(uint32_t p, uint32_t pin) { return p * 8u + pin; }
+    constexpr uint32_t pin_of(uint32_t row_bit) { return row_bit % 8u; }
 }
 
 #endif

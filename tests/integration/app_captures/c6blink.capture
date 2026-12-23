@@ -1,21 +1,28 @@
 # SPDX-License-Identifier: CECILL-C
 # Copyright (c) 2026 Philippe Leduc
+#
+# Captured on esp32c6-wroom from its reset on, the cut lines of the boot before it left out.
 ESP-ROM:esp32c6-20220919
 Build:Sep 19 2022
 rst:0x1 (POWERON),boot:0xc (SPI_FAST_FLASH_BOOT)
 SPIWP:0xee
 mode:DIO, clock div:2
-load:0x40800000,len:0x12324
+load:0x40800000,len:0x13988
 entry 0x40800000
 
   ==============================================
-   KickOS 0.5.1  -  microkernel RTOS
+                  KickOS unknown
   ==============================================
    board   esp32c6-wroom
    arch    rv32imac
    cpu     rv32imac_zicsr_zifencei
    mpu     enforce
    sched   tickless
+   build   2026-12-23 17:16:28 +0100
+   app     c6blink Dec 23 2026 17:07:40 +0100
+   commit  4f4a43603
+   heap    30 KiB available
+   kstack  1184 B x 5 = 5920 B
 
 [c6blink] PASS periph_enable holder rc 0 (want 0)
 [c6blink] GPIO_OUT readback 0x0
@@ -31,11 +38,13 @@ entry 0x40800000
 [c6blink] blink 9 pad=1/1 pad=0/0
 [c6blink] blink 10 pad=1/1 pad=0/0
 [c6blink] PASS (pad tracked the drive on every cycle)
-[c6blink] PASS pinmux cpu-gpio out-sel 28 rc -22 (want -22)
-[c6blink] PASS pinmux cpu-gpio out-sel 35 rc -22 (want -22)
+[c6blink] PASS pinmux out-sel 28 rc -22 (want -22)
+[c6blink] PASS pinmux out-sel 35 rc -22 (want -22)
+[c6blink] PASS pinmux out-sel 9 rc -13 (want -13)
+[c6blink] PASS pinmux no out-sel rc -22 (want -22)
 [c6blink] PASS periph_enable non-holder rc -9 (want -9)
 [c6blink] poking UNGRANTED out-sel @ 0x6009157c (expect MPU FAULT)
 
 === THREAD FAULT === thread 'c6poke' killed, system continues
-  PC=0x4200281c mcause=0x7
+  PC=0x4200287c mcause=0x7
   ADDR=0x6009157c

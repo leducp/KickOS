@@ -16,7 +16,6 @@
 #include "bringup_values.h"
 #include "clock_bringup.h"
 #include "family_map.h"
-#include "pin_guard.h"
 #include "regs/clocks.h"
 #include "regs/io_bank0.h"
 #include "regs/pads.h"
@@ -132,9 +131,16 @@ namespace kickos::rp2xxx
         unreset(reg::resets::USBCTRL);
     }
 
-    // One store clears the pad's release bits and output disable, ahead of its input enable.
+    // One store clears the pad's release bits and output disable, ahead of its input enable. The
+    // SIO output is settled first, so the pin never drives what an earlier holder left there.
     void pin_function(uint32_t pin, uint32_t func)
     {
+        uintptr_t oe = reg::sio::gpio_oe_clr(pin);
+        if ((func & PIN_SIO_OUT) != 0u)
+        {
+            oe = reg::sio::gpio_oe_set(pin);
+        }
+        r32(oe) = 1u << (pin % 32u);
         r32(reg::io_bank0::gpio_ctrl(pin)) = func & PIN_FUNCSEL_MASK;
         uint32_t const clr = pad_clear(func, part::PAD_RELEASE, reg::pads::OD);
         if (clr != 0u)
@@ -144,10 +150,6 @@ namespace kickos::rp2xxx
         if ((func & PIN_INPUT) != 0u)
         {
             r32(reg::pads::gpio(pin) + ATOMIC_SET) = reg::pads::IE;
-        }
-        if ((func & PIN_SIO_OUT) != 0u)
-        {
-            r32(reg::sio::GPIO_OE_SET) = 1u << pin;
         }
     }
 }
@@ -236,10 +238,9 @@ void arch_console_reclaim_window(uintptr_t* base, size_t* size)
 // Panic-path reclaim after a userspace driver may have garbled every writable register in the
 // window. Runs privileged with IRQs masked; MUST be idempotent and re-entrant: straight-line
 // ABSOLUTE stores, no read-modify-write.
-// Bytes a dead driver left in the TX FIFO may still shift out ahead of the dump: with FEN clear
-// they stay behind a 1-byte holding register (DS 4.2.3.2.5 / 12.1.3.2.5), whatever DDI 0183G
-// 3.3.8 says. The pin mux and pads are outside the window (arch_pinmux_set refuses the console
-// pins); RESETS and CLOCKS are reserved blocks.
+// Bytes a dead driver left in the TX FIFO are lost: clearing FEN empties it, as DDI 0183G 3.3.8
+// says and the RP2040 shows, whatever its DS 4.2.3.2.5 says. The pin mux and pads are outside the window, and a task holds the console pins
+// only where its composition names them; RESETS and CLOCKS are reserved blocks.
 void arch_console_reclaim(void)
 {
 #if KICKOS_RP2XXX_CONSOLE
@@ -304,15 +305,11 @@ uint64_t arch_clock_now(void)
 
 // One-shot pin-function config (KOS_SYS_PINMUX_SET), `func` packed as bringup_values.h states.
 // A peripheral input needs PIN_INPUT: the RP2350's input enable resets 0.
-int arch_pinmux_set(uint32_t port, uint32_t pin, uint32_t func)
+int arch_pinmux_set(uint32_t pin, uint32_t func)
 {
-    if (port != 0u or pin > 29u)
+    if ((func & ~kickos::rp2xxx::PIN_FIELDS) != 0u)
     {
         return -KOS_EINVAL;
-    }
-    if (kickos::board_pin_kernel_owned(port, pin))
-    {
-        return -KOS_EBUSY;
     }
     kickos::rp2xxx::pin_function(pin, func);
     return 0;

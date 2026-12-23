@@ -132,7 +132,7 @@ ARMS = [
     ("form.unknown-field", "xmc4800/chip.yaml",
      [("ch0: { window: [0x40030000, 0x200] }", "ch0: { window: [0x40030000, 0x200], fifo: 64 }")], False),
     ("form.inapplicable", "xmc4800/chip.yaml",
-     [("  port14: { window: [0x48028E00, 0x100],", "  port14: { module_gate: true, window: [0x48028E00, 0x100],")], False),
+     [("  port14:\n", "  port14:\n    module_gate: true\n")], False),
     ("form.unknown-field", "imx8mp/chip.yaml", [("    smp: true\n", "    smp: true\n    big: true\n")], False),
     ("form.unknown-field", "mk64f/chip.yaml", [("    per_thread: false\n", "    per_thread: false\n    slots: 2\n")], False),
     ("form.unknown-field", "esp32c6/chip.yaml", [("traps: false }", "traps: false, latch: true }")], False),
@@ -270,9 +270,9 @@ ARMS = [
     ("form.path", "stm32f411/f411disco.yaml", [("device: /raw/usart2", "device: dev/usart2")], False),
     ("form.name", "stm32f411/chip.yaml", [("arch: armv7m", "arch: ARMv7-M")], False),
     ("form.name", "stm32f411/chip.yaml", [("lines: { global: 35 }", "lines: { Global: 35 }")], False),
-    ("form.name", "mk64f/chip.yaml", [("PTD3: { alt2: dspi0.sin,", "PTD3: { alt2: dspi0,")], False),
-    ("form.name", "stm32f411/chip.yaml", [("PD12: { gpio: gpio.3.12 }", "PD12: { gpio: gpio.d.12 }")], False),
-    ("form.name", "stm32f411/chip.yaml", [("PD12: { gpio: gpio.3.12 }", "PD12: { gpio: gpio }")], False),
+    ("form.name", "mk64f/chip.yaml", [("PTD3: { alt2: dspi0.sin }", "PTD3: { alt2: dspi0 }")], False),
+    ("form.name", "stm32f411/chip.yaml", [("\npins:\n", "\npins:\n  PD12: { gpio: gpio.d.12 }\n")], False),
+    ("form.name", "stm32f411/chip.yaml", [("\npins:\n", "\npins:\n  PD12: { gpio: gpio }\n")], False),
     ("form.enum", "stm32f411/chip.yaml", [("unit: pmsav7", "unit: pmsav9")], False),
     ("form.enum", "stm32f411/f411disco.yaml", [("active: high", "active: on")], False),
     ("form.boolean", "stm32f411/f411disco.yaml", [("active: high, diagnostic: true", "active: high, diagnostic: yes")], False),
@@ -405,7 +405,7 @@ ARMS = [
     ("chip.gate-straddle", "mk64f/chip.yaml", [("[[0x40000000, 0x80000], [", "[[0x40000000, 0x6A010], [")], True),
     (None, "mk64f/chip.yaml", [("[[0x40000000, 0x80000], [", "[[0x40000000, 0x6A020], [")], False),
     ("form.range", "stm32f411/chip.yaml", [("lines: { global: 35 }", "lines: { global: %s }" % BIG)], False),
-    ("chip.device-unknown", "stm32f411/chip.yaml", [("PE3: { gpio: gpio.4.3 }", "PE3: { gpio: gpio.%s.3 }" % BIG)], False),
+    ("chip.device-unknown", "stm32f411/chip.yaml", [("\npins:\n", "\npins:\n  PE3: { gpio: gpio.%s.3 }\n" % BIG)], False),
     ("board.device-unknown", "virt_arm64/qemu-arm64.yaml", [("device: /raw/uart0", "device: /raw/virtio/%s" % BIG)], False),
     ("chip.zero-size", "virt_rv64/chip.yaml", [("page: 0x1000,", "page: 0,")], False),
     ("chip.page-size", "virt_rv64/chip.yaml", [("page: 0x1000,", "page: 0x1800,")], False),
@@ -418,12 +418,31 @@ ARMS = [
     ("chip.zero-size", "virt_arm64/chip.yaml", [("    count: 32\n", "    count: 0\n")], False),
     ("chip.device-unknown", "mk64f/chip.yaml", [("dspi0.sin", "dspi1.sin")], False),
     ("chip.device-unknown", "imx8mp/chip.yaml", [("device: rdc }", "device: rdc2 }")], False),
-    ("chip.device-unknown", "mk64f/chip.yaml", [("PTC4: { gpio: gpio.2.4 }", "PTC4: { gpio: gpioc.4 }")], False),
-    ("chip.device-unknown", "xmc4800/chip.yaml", [("P5.8: { gpio: port.5.8 }", "P5.8: { gpio: gpio.5.8 }")], False),
-    ("chip.device-unknown", "stm32f411/chip.yaml", [("PE3: { gpio: gpio.4.3 }", "PE3: { gpio: gpio.5.3 }")], False),
-    ("chip.device-unknown", "stm32f411/chip.yaml", [("PE3: { gpio: gpio.4.3 }", "PE3: { gpio: gpio.3 }")], False),
-    ("chip.device-unknown", "esp32c6/chip.yaml", [("GPIO8: { gpio: gpio.8 }", "GPIO8: { gpio: gpio.0.8 }")], False),
-    (None, "stm32f411/chip.yaml", [("PE3: { gpio: gpio.4.3 }", "PE3: { gpio: gpioh.3 }")], False),
+    ("chip.device-unknown", "mk64f/chip.yaml", [("\npins:\n", "\npins:\n  PTC4: { gpio: gpioc.4 }\n")], False),
+    ("chip.device-unknown", "xmc4800/chip.yaml", [("\npins:\n", "\npins:\n  P5.8: { gpio: gpio.5.8 }\n")], False),
+    ("chip.device-unknown", "stm32f411/chip.yaml", [("\npins:\n", "\npins:\n  PE3: { gpio: gpio.5.3 }\n")], False),
+    ("chip.device-unknown", "stm32f411/chip.yaml", [("\npins:\n", "\npins:\n  PE3: { gpio: gpio.3 }\n")], False),
+    ("chip.device-unknown", "esp32c6/chip.yaml", [("\npins:\n", "\npins:\n  GPIO8: { gpio: gpio.0.8 }\n")], False),
+    ("form.duplicate-entry", "stm32f411/chip.yaml", [("\npins:\n", "\npins:\n  PE3: { gpio: gpioh.3 }\n")], True),
+    ("form.missing", "stm32f411/chip.yaml", [("\npins:\n", "\npins:\n  PE3: { gpio: usart2.3 }\n")], False),
+    ("form.range", "stm32f411/chip.yaml", [("\npins:\n", "\npins:\n  PE3: { gpio: gpio.4.16 }\n")], False),
+    # The names a port device gives its pins.
+    ("form.missing", "esp32c6/chip.yaml", [("0x40], pins: 31, pin_names", "0x40], pin_names")], False),
+    ("form.range", "stm32f411/chip.yaml", [("ports: [A, B, C, D, E] }", "ports: [A, B, C, D] }")], False),
+    ("form.range", "stm32f411/chip.yaml", [("ports: [A, B, C, D, E] }", "ports: [A, B, C, D, E], bits: [0xFFFF] }")],
+     False),
+    ("form.range", "imxrt1062/chip.yaml", [("format: \"GPIO_AD_{port}_{bit:02}\", ports: [B0, B1]",
+                                            "format: \"GPIO_AD_{port}_{bit:02}\", ports: [B0, B1, B2]")], False),
+    ("form.range", "imxrt1062/chip.yaml", [("    window: [0x401C0000, 0x4000]\n    pins: 32\n",
+                                            "    window: [0x401C0000, 0x4000]\n    pins: 27\n")], False),
+    ("form.range", "imxrt1062/chip.yaml", [("format: \"GPIO_AD_{port}_{bit:02}\", ports: [B0, B1]",
+                                            "format: \"GPIO_AD_{port}_{bit:02}\", ports: []")], False),
+    ("form.inapplicable", "stm32f411/chip.yaml", [("ports: [A, B, C, D, E] }", "ports: [A, B, C, D, E], first: 1 }")],
+     False),
+    ("form.text", "stm32f411/chip.yaml", [("format: \"PH{bit}\"", "format: \"PH{pin}\"")], False),
+    ("form.text", "stm32f411/chip.yaml", [("format: \"PH{bit}\"", "format: \"PH-{bit}\"")], False),
+    ("form.duplicate-entry", "stm32f411/chip.yaml", [("format: \"PH{bit}\"", "format: \"PE{bit}\"")], False),
+    ("chip.device-unknown", "esp32c6/chip.yaml", [("uart1.tx: 9", "uart2.tx: 9")], False),
     ("board.name-mismatch", "stm32f411/f411disco.yaml", [("board: f411disco", "board: blackpill")], False),
     ("board.chip-unknown", "stm32f411/f411disco.yaml", [("chip: stm32f411", "chip: stm32f412")], False),
     ("board.device-unknown", "stm32f411/f411disco.yaml", [("device: /raw/usart2", "device: /raw/usart3")], False),
@@ -433,29 +452,30 @@ ARMS = [
     ("board.device-unknown", "stm32f411/f411disco.yaml", [("bus: /raw/spi1", "bus: /raw/spi2")], False),
     ("board.device-unknown", "virt_arm64/qemu-arm64.yaml", [("device: /raw/uart0", "device: /raw/virtio/\u00b2")], False),
     (None, "virt_arm64/qemu-arm64.yaml", [("device: /raw/uart0", "device: /raw/virtio/31")], False),
-    ("board.pin-unknown", "stm32f411/f411disco.yaml", [("rx: PA3", "rx: PA4")], False),
-    ("board.pin-unknown", "stm32f411/f411disco.yaml", [("pin: PD12", "pin: PD13")], False),
-    ("board.pin-unknown", "stm32f411/f411disco.yaml", [("chip_select: PE3", "chip_select: PE4")], False),
-    ("board.pin-unknown", "mk64f/frdmk64f.yaml", [("chip_selects: [PTC4]", "chip_selects: [PTC5]")], False),
-    ("board.pin-unknown", "esp32c6/esp32c6-wroom.yaml", [("GPIO15: strapping", "GPIO14: strapping")], False),
+    ("board.pin-unknown", "stm32f411/f411disco.yaml", [("rx: PA3", "rx: PA16")], False),
+    ("board.pin-unknown", "stm32f411/f411disco.yaml", [("pin: PD12", "pin: PD16")], False),
+    ("board.pin-unknown", "stm32f411/f411disco.yaml", [("chip_select: PE3", "chip_select: PE16")], False),
+    ("board.pin-unknown", "mk64f/frdmk64f.yaml", [("chip_selects: [PTC4]", "chip_selects: [PTC32]")], False),
+    ("board.pin-unknown", "esp32c6/esp32c6-wroom.yaml", [("GPIO15: strapping", "GPIO31: strapping")], False),
     ("board.pin-unknown", "virt_arm64/qemu-arm64.yaml",
      [("  device: /raw/uart0\n", "  device: /raw/uart0\n  pins: { tx: TX0 }\n")], False),
     ("board.pin-reused", "xmc4800/xmc4800-relax.yaml", [("pin: P5.8,", "pin: P1.4,")], False),
     ("board.pin-function", "stm32f411/f411disco.yaml", [("tx: PA2", "tx: PC13")], False),
     ("board.led-diagnostic", "xmc4800/xmc4800-relax.yaml",
      [("led2: { pin: P5.8, active: high }", "led2: { pin: P5.8, active: high, diagnostic: true }")], False),
-    ("form.inapplicable", "esp32/chip.yaml", [("  GPIO2: { gpio: gpio.2 }", "  GPIO2: { gpio: { function: gpio.2 } }")], False),
-    ("form.missing", "rp2040/chip.yaml", [("GPIO0: { f2: uart0.tx,", "GPIO0: { f2: { input_select: 1 },")], False),
-    (None, "rp2040/chip.yaml", [("GPIO0: { f2: uart0.tx,", "GPIO0: { f2: { function: uart0.tx, input_select: 1, ref: \"p.1\" },")],
+    ("form.inapplicable", "esp32/chip.yaml", [("\npins:\n", "\npins:\n  GPIO2: { gpio: { function: gpio.2 } }\n")], False),
+    ("form.missing", "rp2040/chip.yaml", [("GPIO0: { f2: uart0.tx }", "GPIO0: { f2: { input_select: 1 } }")], False),
+    (None, "rp2040/chip.yaml", [("GPIO0: { f2: uart0.tx }", "GPIO0: { f2: { function: uart0.tx, input_select: 1, ref: \"p.1\" } }")],
      False),
     # An input select wider than the DAISY field its chip file declares.
     ("form.range", "imx8mp/chip.yaml", [("uart4.rx, input_bits: 4,", "uart4.rx, input_bits: 3,")], False),
     ("form.range", "imx8mp/chip.yaml", [("uart4.rx, input_bits: 4,", "uart4.rx, input_bits: 0,")], False),
     ("form.inapplicable", "imx8mp/chip.yaml", [("uart4.tx, gpio:", "{ function: uart4.tx, input_bits: 4 }, gpio:")], False),
-    (("board.pin-function", "board.pin-reused"), "mk64f/frdmk64f.yaml", [("[PTD1, PTD2, PTD3]", "[PTD1, PTD2, PTB16]")],
+    ("board.pin-function", "mk64f/frdmk64f.yaml", [("[PTD1, PTD2, PTD3]", "[PTD1, PTD2, PTB16]")],
      False),
     ("board.pin-function", "xmc4800/xmc4800-relax.yaml", [("device: /raw/usic0/ch0", "device: /raw/usic0/ch1")], True),
     ("board.pin-function", "stm32f411/f411disco.yaml", [("pins: [PA5, PA6, PA7]", "pins: [PA5, PA6, PC13]")], False),
+    ("board.reserved-pin-used", "esp32c6/esp32c6-wroom.yaml", [("led2: { pin: GPIO8,", "led2: { pin: GPIO24,")], False),
     ("board.reserved-pin-used", "esp32c6/esp32c6-wroom.yaml", [("led2: { pin: GPIO8,", "led2: { pin: GPIO9,")], False),
     ("form.inapplicable", "esp32c6/esp32c6-wroom.yaml", [("kind: addressable,", "kind: addressable, active: high,")],
      False),
@@ -507,10 +527,10 @@ ARMS = [
                                           "interrupts: { }")], False),
     ("form.missing", "stm32f411/chip.yaml", [("count: { value: 86,", "count: {")], False),
     ("chip.link-duplicate", "xmc4800/chip.yaml",
-     [("\n# Pins are", "  psram: { base: 0x1FFE8000, size: 0x18000, link: { region: RAM, access: rwx } }\n\n# Pins are")],
+     [("\n# The word kos_pinmux_set takes is a PCx", "  psram: { base: 0x1FFE8000, size: 0x18000, link: { region: RAM, access: rwx } }\n\n# The word kos_pinmux_set takes is a PCx")],
      False),
     (None, "xmc4800/chip.yaml",
-     [("\n# Pins are", "  psram: { base: 0x1FFE8000, size: 0x18000, link: { region: RAM2, access: rw } }\n\n# Pins are")],
+     [("\n# The word kos_pinmux_set takes is a PCx", "  psram: { base: 0x1FFE8000, size: 0x18000, link: { region: RAM2, access: rw } }\n\n# The word kos_pinmux_set takes is a PCx")],
      False),
     ("form.name", "xmc4800/chip.yaml", [("link: { region: RAM, access: rwx }", "link: { region: RAM, access: wr }")], False),
     ("form.name", "xmc4800/chip.yaml", [("link: { region: RAM, access: rwx }", "link: { region: ram, access: rw }")], False),
@@ -642,7 +662,7 @@ COMPOSITION_ARMS = [
     ("form.enum", "qemu-arm64.yaml", [("maps: { /shm/history: ro }", "maps: { /shm/history: rx }")], False),
     ("form.enum", "qemu-arm64.yaml", [("    core: 2\n", "    core: 2\n    authority: [root]\n")], False),
     (None, "qemu-arm64.yaml",
-     [("    core: 2\n", "    core: 2\n    authority: [memory, pinmux, pstate, irq, system, console, tasks]\n")], False),
+     [("    core: 2\n", "    core: 2\n    authority: [memory, pstate, irq, system, console, tasks]\n")], False),
     ("form.enum", "qemu-arm64.yaml", [("ends: never\n", "ends: never\naccepts: [no_cache]\n")], False),
     ("form.duplicate-entry", "qemu-arm64.yaml", [("devices: [/raw/rtc]", "devices: [/raw/rtc, /raw/rtc]")], False),
     ("form.duplicate-entry", "qemu-arm64.yaml", [("uses: [/svc/sensor]", "uses: [/svc/sensor, /svc/sensor]")], False),
@@ -791,7 +811,7 @@ COMPOSITION_ARMS = [
 # A manifest as tools/manifest/genmanifest.py writes it, beside a copy of platform/.
 MANIFEST = """version: 1
 abi:
-  table: 6
+  table: 7
   cap_reserved: 1
   cap_chunk: 8
   cap_width_max: 248
@@ -1333,7 +1353,7 @@ ADMISSION_ARMS = [
 # Minimal pairs on MANIFEST.
 MANIFEST_ARMS = [
     ("form.unknown-field", [("version: 1\n", "version: 1\nkernel: 0.5.1\n")], False),
-    ("form.unknown-field", [("  table: 6\n", "  table: 6\n  lookups: 1\n")], False),
+    ("form.unknown-field", [("  table: 7\n", "  table: 7\n  lookups: 1\n")], False),
     ("form.unknown-field", [("  arch: armv7m\n", "  arch: armv7m\n  fpu: true\n")], False),
     ("form.unknown-field", [("    nodes: 2\n", "    nodes: 2\n    peers: [1]\n")], False),
     ("form.unknown-field", [("  enforced: true\n", "  enforced: true\n  unit: pmsav7\n")], False),
@@ -1388,7 +1408,7 @@ MANIFEST_ARMS = [
     ("form.enum", [("window_rule: pow2", "window_rule: napot")], False),
     ("form.enum", [("posture: retain", "posture: publish")], False),
     ("form.version", [("version: 1\n", "version: 2\n")], False),
-    ("form.version", [("  table: 6\n", "  table: 5\n")], False),
+    ("form.version", [("  table: 7\n", "  table: 6\n")], False),
     ("manifest.block-cache", [("    block: none\n    block_cache: cached\n", "    block: none\n    block_cache: uncached\n")],
      False),
     (None, [("    block: 1024\n    block_cache: cached\n", "    block: 1024\n    block_cache: uncached\n")], False),
@@ -1408,7 +1428,7 @@ MANIFEST_ARMS = [
     ("form.integer", [("    endpoints: 1\n    notifications: 1\n    block: 1024\n",
                        "    endpoints: 1\n    notifications: 1\n    block: 1_024\n")], False),
     ("form.integer", [("{ name: uartirq, priority: 1,", "{ name: uartirq, priority: -1,")], False),
-    ("form.range", [("  table: 6\n", "  table: 0x10000\n")], False),
+    ("form.range", [("  table: 7\n", "  table: 0x10000\n")], False),
     ("form.range", [("  thread_windows: 4\n", "  thread_windows: 256\n")], False),
     ("form.range", [("  isolated_cores: 0x0\n", "  isolated_cores: 0x100000000\n")], False),
     ("form.name", [("  board: xmc4800-relax\n", "  board: XMC4800\n")], False),
@@ -1645,6 +1665,11 @@ def console_on_instance(root):
     line = line_starting(board, "  pins: ")
     return run([os.path.join(root, "stm32f411", "chip.yaml"), board]), [
         (board, line, "board.pin-function"), (board, line, "board.pin-function")]
+
+
+def f411_ports(a="0xFFFF", d="0xFFFF", e="0xFFFF"):
+    """The F411's ports with the pins `a`, `d` and `e` leave to A, D and E."""
+    return ("ports: [A, B, C, D, E] }", "ports: [A, B, C, D, E], bits: [%s, 0xFFFF, 0xFFFF, %s, %s] }" % (a, d, e))
 
 
 def without_gpio(chip, edits, board, prefix, pin=None):
@@ -1901,13 +1926,37 @@ F411_DMA = ("heap: 8192\n", "heap: 8192\ndynamic_devices: [/raw/dma1]\n")
 F411_BUS_MASTER = ("accepts: [no_protection]", "accepts: [no_protection, bus_master]")
 
 
+K64F_DSPI1 = ("  dspi0: {", "  dspi1: { window: [0x4002D000, 0x40], classes: { spi: [] } }\n  dspi0: {")
+TWO_SPI = """version: 1
+board: frdmk64f
+stdout: kernel
+ends: never
+heap: 0
+tasks:
+  - name: first
+    program: first_main
+    stack: 4096
+    priority: 9
+    ceiling: 9
+    devices: [/raw/dspi0]
+    accepts: [coarse_gate, device_not_isolated]
+  - name: second
+    program: second_main
+    stack: 4096
+    priority: 9
+    ceiling: 9
+    devices: [/raw/dspi1]
+    accepts: [coarse_gate, device_not_isolated]
+"""
+
+
 def on_f411(edits, expect, names=None):
     """The F411 Discovery board's default composition."""
     return composed("f411disco.yaml", F411_DEFAULT, edits, expect, names=names, manifest=F411_MANIFEST)
 
 
 C6BLINK = read(os.path.join(TREE, "user", "apps", "esp32c6-wroom", "c6blink", "system.yaml"))
-C6BLINK_COARSE = ("    authority: [pinmux]\n", "    authority: [pinmux]\n    accepts: [coarse_gate]\n")
+C6BLINK_COARSE = ("    pins: [GPIO10]\n", "    pins: [GPIO10]\n    accepts: [coarse_gate]\n")
 
 
 def c6blink(edits, expect, names=None):
@@ -2362,6 +2411,9 @@ SCENARIOS = [
     (None, board_device(I2C_ROW, [])),
     (None, board_device(K64F_SPI_ROW, [], name="/dev/spi0")),
     (None, board_device(K64F_SPI_ROW + "  /dev/spi1:\n" + K64F_SPI_ROW, [], chip_edits=[], name="/dev/spi0")),
+    # A device row spends no pin, so rows on two devices may name one chip select.
+    (None, board_device(K64F_SPI_ROW + "  /dev/spi1:\n    device: /raw/dspi1\n    chip_selects: [PTC4]\n", [],
+                        chip_edits=[K64F_DSPI1], name="/dev/spi0")),
     (None, board_device("    device: /raw/uart1\n", [], chip_edits=[], name="/dev/uart1")),
     ("form.path", board_device(I2C_ROW, [("  i2c0:", "form.path", "is a path, which begins with `/`")], name="i2c0")),
     ("board.device-class", board_device(I2C_ROW, [("  /dev/foo0:", "board.device-class", "is named for no class")],
@@ -2410,16 +2462,15 @@ SCENARIOS = [
     ("board.name-collision", board_collision),
     ("form.unknown-field", board_alone_broken_chip),
     ("board.pin-function", console_on_instance),
-    ("board.pin-not-gpio", without_gpio("stm32f411/chip.yaml", [("PD12: { gpio: gpio.3.12 }", "PD12: {}")],
+    ("board.pin-not-gpio", without_gpio("stm32f411/chip.yaml", [f411_ports(d="0xEFFF"), ("\npins:\n", "\npins:\n  PD12: {}\n")],
                                         "stm32f411/f411disco.yaml", "  ld4: ")),
-    ("board.pin-not-gpio", without_gpio("stm32f411/chip.yaml", [("PE3: { gpio: gpio.4.3 }", "PE3: {}")],
+    ("board.pin-not-gpio", without_gpio("stm32f411/chip.yaml", [f411_ports(e="0xFFF7"), ("\npins:\n", "\npins:\n  PE3: {}\n")],
                                         "stm32f411/f411disco.yaml", "    chip_select: ")),
-    ("board.pin-not-gpio", without_gpio("mk64f/chip.yaml", [("PTC4: { gpio: gpio.2.4 }", "PTC4: {}")],
+    ("board.pin-not-gpio", without_gpio("mk64f/chip.yaml", [("0x000FFFFF, 0x0000FFFF,", "0x000FFFEF, 0x0000FFFF,"), ("\npins:\n", "\npins:\n  PTC4: {}\n")],
                                         "mk64f/frdmk64f.yaml", "    chip_selects: ")),
-    ("board.pin-not-gpio", without_gpio("stm32f411/chip.yaml", [("PA2: { af7: usart2.tx, gpio: gpio.0.2 }",
-                                                                 "PA2: { af7: usart2.tx }")],
+    ("board.pin-not-gpio", without_gpio("stm32f411/chip.yaml", [f411_ports(a="0xFFFB")],
                                         "stm32f411/f411disco.yaml", "  pins: { tx", "PA2")),
-    ("board.pin-not-gpio", without_gpio("esp32/chip.yaml", [("GPIO6: { gpio: gpio.6 }", "GPIO6: {}")],
+    ("board.pin-not-gpio", without_gpio("esp32/chip.yaml", [("[0xFF0EFFFFFF]", "[0xFF0EFFFFBF]"), ("\npins:\n", "\npins:\n  GPIO6: {}\n")],
                                         "esp32/esp32-wroom.yaml", "  GPIO6: ", "GPIO6")),
     ("form.layout", absent_composition),
     ("form.unreadable", unreadable_composition),
@@ -2566,6 +2617,33 @@ SCENARIOS = [
                                     [("    devices: [/raw/gpio]", "enforcement.port-bank")], LP_PROTECTED)),
     ("enforcement.unneeded", on_c6([C6_BANK], [("    accepts: [coarse_gate]", "enforcement.unneeded")], names="subsumes")),
     (None, c6blink([], [])),
+    ("ownership.pin", c6blink([("    pins: [GPIO10]\n", "    pins: [GPIO10, GPIO16]\n")],
+                              [("    pins: ", "ownership.pin")], names="the kernel's console drives")),
+    ("ownership.pin", c6blink([("    pins: [GPIO10]\n", "    pins: [GPIO24]\n")],
+                              [("    pins: ", "ownership.pin")], names="the board keeps for the system (flash)")),
+    # A pin the board merely reserves is the composition's to take by name.
+    (None, c6blink([("    pins: [GPIO10]\n", "    pins: [GPIO10, GPIO9]\n")], [])),
+    ("ownership.pin", c6blink([("    pins: [GPIO10]\n", "    pins: [GPIO10]\n  - name: second\n    program: second_main\n"
+                                "    priority: 9\n    ceiling: 9\n    pins:  [GPIO10]\n")],
+                              [("    pins:  ", "ownership.pin")], names="which task `c6blink` holds on line")),
+    ("board.pin-unknown", c6blink([("    pins: [GPIO10]\n", "    pins: [GPIO31]\n")], [("    pins: ", "board.pin-unknown")])),
+    ("form.duplicate-entry", c6blink([("    pins: [GPIO10]\n", "    pins: [GPIO10, GPIO10]\n")],
+                                     [("    pins: ", "form.duplicate-entry")])),
+    ("form.enum", c6blink([("    pins: [GPIO10]\n", "    pins: [GPIO10]\n    authority: [pinmux]\n")],
+                          [("    authority: ", "form.enum")])),
+    # A task that holds the console device may name the console's pins.
+    (None, on_xmc([("    lines: { irq: /raw/usic0/sr0 }\n", "    lines: { irq: /raw/usic0/sr0 }\n    pins: [P1.5]\n")],
+                  [], [], XMC_MANIFEST)),
+    ("ownership.pin", on_xmc([("    lines: { irq: /raw/usic0/sr0 }\n", "    lines: { irq: /raw/usic0/sr0 }\n    pins: [P1.5]\n"),
+                              ("    watches: [spi0, sensor]\n", "    watches: [spi0, sensor]\n    pins:  [P1.5]\n")],
+                             [("    pins:  ", "ownership.pin")], [], XMC_MANIFEST, names="which task `console` holds")),
+    # Two board devices on two raw devices may name one chip select; two tasks holding them may not.
+    ("ownership.pin", composed("frdmk64f.yaml", TWO_SPI, [], [("    devices: [/raw/dspi1]", "ownership.pin")],
+                               platform_edits=(("mk64f/chip.yaml", [K64F_DSPI1]),
+                                               ("mk64f/frdmk64f.yaml", [("    chip_selects: [PTC4]\n", "    chip_selects: [PTC4]\n"
+                                                                         "  /dev/spi1:\n    device: /raw/dspi1\n"
+                                                                         "    chip_selects: [PTC4]\n")])),
+                               manifest=K64F_MANIFEST, names="pin `PTC4` of board device `/dev/spi1`, which task `first`")),
     ("enforcement.unneeded", c6blink([C6BLINK_COARSE], [("    accepts: [coarse_gate]", "enforcement.unneeded")],
                                      names="subsumes")),
     (None, on_rv64([], [])),
@@ -2840,6 +2918,16 @@ SCENARIOS = [
                        [], C6_AMP)),
     ("partition.led", partitioned("c6", C6_PAIR, {1: [("    serves: /amp/3\n", "    serves: /amp/3\n    devices: [/raw/rmt]\n")]},
                                   [(1, "    devices: ", "partition.led")], C6_AMP, names="`rmt`")),
+    ("partition.pin", partitioned("c6", C6_PAIR, {0: [("    uses: [/amp/3]\n", "    uses: [/amp/3]\n    pins: [GPIO10]\n")],
+                                                  1: [("    serves: /amp/3\n", "    serves: /amp/3\n    pins: [GPIO10]\n")]},
+                                  [(1, "    pins: ", "partition.pin")], C6_AMP, names="holds it on node 0")),
+    ("partition.pin", partitioned("rp", RP_PAIR, {0: FAR_STDOUT[0], 1: FAR_STDOUT[1] + [
+                                      ("    serves: /amp/3\n", "    serves: /amp/3\n    pins: [GPIO4]\n")]},
+                                  [(1, "    pins: ", "partition.pin")], RP_CONSOLES,
+                                  names="its kernel holds it on node 0")),
+    (None, partitioned("c6", C6_PAIR, {0: [("    uses: [/amp/3]\n", "    uses: [/amp/3]\n    pins: [GPIO10]\n")],
+                                       1: [("    serves: /amp/3\n", "    serves: /amp/3\n    pins: [GPIO9]\n")]},
+                       [], C6_AMP)),
     (None, partitioned("c6", C6_PAIR, {1: [("    serves: /amp/3\n", "    serves: /amp/3\n    devices: [/raw/gpio]\n")]},
                        [], C6_AMP)),
     (None, partitioned("c6", C6_PAIR, {0: [("    uses: [/amp/3]\n", "    uses: [/amp/3]\n    devices: [/raw/rmt, /raw/gpio]\n")]},

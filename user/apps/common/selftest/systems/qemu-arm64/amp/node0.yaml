@@ -14,7 +14,7 @@ tasks:
     program: main
     priority: 2
     ceiling: 31
-    authority: [memory, system, pinmux, irq, console, tasks, bus_master, bootloader]
+    authority: [memory, system, irq, console, tasks, bus_master, bootloader]
     serves: /amp/2
     uses: [/amp/3]
     # Every arena block of every arm is reserved at start, and a block is never freed.

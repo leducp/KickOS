@@ -20,7 +20,6 @@
 #include <kickos/diag.h>
 #include <kickos/arch/console_poll.h>
 #include "crt_tail.h"
-#include "pin_guard.h"
 #include <kickos/console_tx.h>
 #include <kickos/io/mmio.h>
 #include <kickos/sys/abi.h>
@@ -618,23 +617,17 @@ void arch_console_reclaim(void)
     r8(con::SCR) = sci::SCR_TE;
 }
 
-// Covers BOTH mux stages an RX pin passes, MPC PmnPFS.PSEL and PORTm.PMR. Mediating PMR
-// alone would leave the kernel-owned refusal bypassable: PSEL can re-point a pin already at
-// PMR=1 (the console pins are) at a different module without PMR ever being written. func
-// packs both stages (reg::mpc::PINMUX_*).
-int arch_pinmux_set(uint32_t p, uint32_t pin, uint32_t func)
+// Covers BOTH mux stages an RX pin passes, MPC PmnPFS.PSEL and PORTm.PMR, which func packs
+// (reg::mpc::PINMUX_*). A word setting PMR writes its PSEL too: the function the kernel admitted
+// is the word's, never the one PmnPFS already holds.
+int arch_pinmux_set(uint32_t id, uint32_t func)
 {
-    if (p > port::PORT_INDEX_MAX or pin > port::PIN_MAX)
+    uint32_t const p = port::port_of(id);
+    uint32_t const pin = port::pin_of(id);
+    if ((func & mpc::PINMUX_RESERVED) != 0u
+        or (func & (mpc::PINMUX_PMR | mpc::PINMUX_PFS_EN)) == mpc::PINMUX_PMR)
     {
         return -KOS_EINVAL;
-    }
-    if ((func & mpc::PINMUX_RESERVED) != 0u)
-    {
-        return -KOS_EINVAL;
-    }
-    if (kickos::board_pin_kernel_owned(0u, port::row_bit(p, pin)))
-    {
-        return -KOS_EBUSY;
     }
     uintptr_t const pmr = port::pmr(p);
     uint8_t const bit = static_cast<uint8_t>(1u << pin);

@@ -10,15 +10,17 @@ import sys
 import tempfile
 import types
 import unittest
+from unittest import mock
 
-from kickos_compose import descriptions, emit, manifest_fields, partition, region, supply
+from kickos_compose import composition, descriptions, emit, manifest_fields, partition, region, supply
 from kickos_compose.composition import Cache, admit_composition
 from kickos_compose.manifest import read_manifest
 
 from kickos_compose.subset import File, Report
 from kickos_compose.__main__ import REFUSED
 from test_arms import (
-    ARM64_AMP, ARM64_PAIR, C6_AMP, C6_MANIFEST, C6_PAIR, CONSOLE_DRIVER, FAR_STDOUT, IMX_MANIFEST, IMX_SYSTEM, LOCAL,
+    ARM64_AMP, ARM64_PAIR, C6_AMP, C6_MANIFEST, C6_PAIR, CONSOLE_DRIVER, FAR_STDOUT, IMX_MANIFEST, IMX_SYSTEM,
+    K64F_MANIFEST, LOCAL,
     MANIFESTS, ON_REQUEST, ON_REQUEST_SERVING, PLAIN_DRIVER, PLATFORM, REGION_POOLS, RIGHTS_HEADER, RIGHT_BITS, RP_AMP,
     RP_CONSOLES, RP_OWN_CONSOLE, RP_PAIR, SINK_REQUEST, SLOT_BITS, SYSTEMS, TREE, VIRTIO, XMC_HOSTED, XMC_PROTECTION,
     XMC_SSC_BLOCK, amp_of,
@@ -55,6 +57,35 @@ class Emitted(unittest.TestCase):
     def grants_of(self, table, task):
         entry = [t for t in table.tasks if t.name == task][0]
         return table.grants[entry.first_grant:entry.first_grant + entry.grant_count]
+
+    def test_a_task_s_pins_are_those_of_its_device_s_board_rows_and_those_it_names(self):
+        local = read(os.path.join(TREE, "user", "apps", "frdmk64f", "k64dspi", "systems", "local.yaml"))
+        path = os.path.join(self.systems, "pins.yaml")
+        write(path, mutate(local, [("stdout: kernel\n", "board: frdmk64f\nstdout: kernel\nheap: 0\n"),
+                                   ("    program: main\n", "    program: main\n    stack: 4096\n"),
+                                   ("    devices: [/raw/dspi0]\n",
+                                    "    devices: [/raw/dspi0]\n    pins: [PTB21, PTD1]\n")])[0])
+        manifest = os.path.join(self.scratch, "manifest.yaml")
+        write(manifest, K64F_MANIFEST)
+        report, table = emit.table_of(path, manifest)
+        self.assertEqual([str(r) for r in report.refusals], [])
+        # PTB21 and PTD1 by name, then /dev/spi0's PTD2, PTD3 and its chip select PTC4.
+        self.assertEqual(table.pins, [53, 97, 98, 99, 68])
+        self.assertEqual((table.tasks[0].first_pin, table.tasks[0].pin_count), (0, 5))
+        self.assertIn("    .pin = { 53, 97, 98, 99, 68 },\n", emit.render(table, path))
+        with mock.patch.object(emit, "PIN_LIMIT", 4):
+            report, table = emit.table_of(path, manifest)
+        self.assertIn("gives one task 5 pins, past the 4 it carries", " ".join(str(r) for r in report.refusals))
+
+    def test_a_hosted_driver_s_pins_are_its_host_s(self):
+        host = composition.Task(0, None)
+        driver = composition.Task(1, None)
+        driver.hosted = host
+        driver.grants = [types.SimpleNamespace(path="/raw/dspi0", node=None)]
+        row = types.SimpleNamespace(name="/dev/spi0", path="/raw/dspi0", pins=["PTD1"], chip_selects=["PTC4"])
+        board = types.SimpleNamespace(console="/raw/uart0", console_pins=[], system={}, devices=[row])
+        composition.check_pins(None, [host, driver], board, "/raw/uart0")
+        self.assertEqual((list(host.pins), driver.pins), (["PTD1", "PTC4"], {}))
 
     def test_drivers_start_from_the_catalogue_at_their_entry_layout(self):
         refusals, table, path, manifest = self.table("xmc4800-relax.yaml")
@@ -234,7 +265,7 @@ class Emitted(unittest.TestCase):
         self.assertEqual(text, None)
 
     def test_a_table_layout_the_tool_does_not_emit_is_refused(self):
-        edits = [("  table: 6\n", "  table: 5\n")]
+        edits = [("  table: 7\n", "  table: 6\n")]
         refusals, table, path, manifest = self.table("qemu-arm64.yaml", manifest_edits=edits)
         self.assertEqual(table, None)
         self.assertEqual([r.split(": ")[1] for r in refusals], ["form.version"])

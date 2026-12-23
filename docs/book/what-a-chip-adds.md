@@ -194,8 +194,9 @@ would.
 
 **The chip code names no board pin.** The board file says the console is
 `/raw/usart2` on PA2 and PA3 and the LED is PD12; configure turns that into
-`board_pins.h`, and the chip code muxes those pins, `static_assert`s that the
-console is the UART it drives, and refuses those pins in `arch_pinmux_set`. So the
+`board_pins.h`, and the chip code muxes those pins and `static_assert`s that the
+console is the UART it drives. The console's pins are the kernel's while it drives the
+console; the LED's is any task's to hold, and the kernel takes it back at a panic. So the
 F411 Discovery and the Black Pill share one chip backend and differ only in their
 board layers: the board file, and the one wiring fact it has no field for, the
 crystal frequency, in `boards/<board>/include/kickos/board_wiring.h`

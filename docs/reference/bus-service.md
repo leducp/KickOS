@@ -334,8 +334,8 @@ the `KOS_DRV_EP_RETAIN` posture: the init keeps SIGNAL, TRANSFER and HANDOUT on 
 it can delegate a narrowed copy per client, and never receives; a failing step traps the driver
 thread and never exits it. The per-class bring-up stays in the driver's start, ahead of
 `bring_up`: `k64dspi_spi_start` muxes the pins the board file wires to its DSPI there
-(`k64dspi_bus_mux`, reading the generated `board_devices.h`), with the `pinmux` authority its
-`kickos_add_driver` states for its entry thread.
+(`k64dspi_bus_mux`, reading the generated `board_devices.h`): the task holds those pins because
+it holds the DSPI they are wired to.
 
 ## The client side is the CLASS, not a wrapper (`<kickos/driver/spi.h>`)
 
@@ -350,7 +350,7 @@ engine instead, and a client body is identical either way. An app built both way
 compositions: the proxy one runs the packaged service on `/dev/spi0`, the local one grants the
 client the peripheral's window, and its line where the engine is interrupt-paced. `k64dspi` picks
 one on the same option, its source reading `KICKOS_SPI_LOCAL` (the K64F client also takes
-`pinmux` and calls `k64dspi_bus_mux` before `kos_spi_bus_open`); `xmcssc` emits both in every
+the bus pins with DSPI's window and calls `k64dspi_bus_mux` before `kos_spi_bus_open`); `xmcssc` emits both in every
 configure, `xmcssc` on the proxy and `xmcssc_local` linking the local engine itself, its source
 reading `XMCSSC_LOCAL`. The mapping IS the
 1:1 rule:

@@ -370,10 +370,11 @@ int arch_periph_disable(uintptr_t base);
 // Reject disallowed bits; do not mask them.
 int arch_periph_reg_write(uintptr_t base, uintptr_t offset, uint32_t value);
 
-// Set a pin's raw chip function code during initialization. Return 0,
-// -KOS_EINVAL for invalid arguments, -KOS_EBUSY for a kernel-owned pin,
-// or -KOS_ENOSYS without a backend.
-int arch_pinmux_set(uint32_t port, uint32_t pin, uint32_t func);
+// Write `word`, the chip's encoding of a function and pad, to pin `pin`, its number in the chip
+// file. The kernel has judged the number, the pin's holder and the word's function before the
+// call. A backend refuses before its first write.
+// Return 0, -KOS_EINVAL for bits the chip does not define, or -KOS_ENOSYS without a backend.
+int arch_pinmux_set(uint32_t pin, uint32_t word);
 
 // Retune to target (a kos_pstate_t) and return the actual core frequency.
 // A safe fallback also returns its nonzero frequency; callers must run the

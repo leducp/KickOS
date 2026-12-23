@@ -94,7 +94,7 @@ devices:
   # The pin bank is one register block: its set/clear and direction registers are
   # whole-port, so whoever holds it drives the latch of every pin in the port. The unit of
   # isolation is the bank, not the pin, and two tasks cannot each hold one pin of it.
-  gpio: { window: [0x60091000, 0x40], ref: "Table 5.3-2, p.176" }
+  gpio: { window: [0x60091000, 0x40], pins: 31, pin_names: { format: "GPIO{bit}" }, ref: "Table 5.3-2, p.176" }
   # The rest of the GPIO Matrix: pin configuration and the input and output function selects
   # that route any peripheral onto any pin, the console's included. Set through kos_pinmux_set.
   gpio_matrix: { window: [0x60091040, 0xFC0], owner: kernel, ref: "7.15.1 GPIO Matrix Register Summary, pp.265-266" }
@@ -162,22 +162,33 @@ memory:
     ref: "Table 5.3-1, p.171, and 5.3.3.1 External Memory Address Mapping, p.172"
   lp_sram: { base: 0x50000000, size: 0x4000, ref: "Table 5.3-1, p.171" }
 
+# The low half of the word kos_pinmux_set takes is IO_MUX_GPIOn_REG, whose MCU_SEL is the
+# function: 1 is the GPIO matrix, which drives the pad by the signal bits 31:24 name where bit 23
+# is set, 128 being the GPIO's own output.
+pinmux:
+  shift: 12
+  mask: 0x7
+  gpio: [1]
+  ref: "Register 7.20 IO_MUX_GPIOn_REG, p.282"
+  matrix:
+    shift: 24
+    mask: 0xFF
+    when: { mask: 0x800000, value: 0x800000 }
+    gpio: [128]
+    signals:
+      uart0.tx: 6
+      uart0.rts: 7
+      uart0.dtr: 8
+      uart1.tx: 9
+      uart1.rts: 10
+      uart1.dtr: 11
+      rmt.out0: 71
+      rmt.out1: 72
+    ref: "Table 7.11-1 Peripheral Signals via GPIO Matrix, pp.257-260"
+
 # Pins are GPIOn. A selector other than `gpio` is the IO MUX function its MCU_SEL selects. f1 is
 # every pad's GPIO function: a UART signal listed under it reaches the pad through the GPIO
 # matrix (Table 7.11-1, p.257), so any UART may use the pad.
 pins:
-  GPIO8: { gpio: gpio.8 }
-  GPIO9: { gpio: gpio.9 }
-  GPIO12: { gpio: gpio.12 }
-  GPIO13: { gpio: gpio.13 }
-  GPIO15: { gpio: gpio.15 }
-  GPIO16: { f0: uart0.tx, gpio: gpio.16 }
-  GPIO17: { f0: uart0.rx, gpio: gpio.17 }
-  # The SPI flash pads: SPICS0, SPIQ, SPIWP, VDD_SPI, SPIHD, SPICLK, SPID (Table 7.12-1, p.262).
-  GPIO24: { gpio: gpio.24 }
-  GPIO25: { gpio: gpio.25 }
-  GPIO26: { gpio: gpio.26 }
-  GPIO27: { gpio: gpio.27 }
-  GPIO28: { gpio: gpio.28 }
-  GPIO29: { gpio: gpio.29 }
-  GPIO30: { gpio: gpio.30 }
+  GPIO16: { f0: uart0.tx }
+  GPIO17: { f0: uart0.rx }

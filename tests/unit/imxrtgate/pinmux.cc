@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// A pad's mux and daisy written for a PINMUX holder, over a register file that records every
+// A pad's mux and daisy written for its pin's holder, over a register file that records every
 // address touched. The addresses are worked out here, not taken from the header: GPIO_AD_B0_00's
 // SW_MUX_CTL_PAD is IOMUXC + 0x0BC, GPIO_AD_B0_03's + 0x0C8, LPUART6_RX_SELECT_INPUT + 0x550, whose
-// value 1 selects GPIO_AD_B0_03 in ALT2 (RM 11.6.336).
+// value 1 selects GPIO_AD_B0_03 in ALT2 (RM 11.6.336), and each port's edge pads as RM 11.6 lists
+// them.
 
 #include "arch/arm/chip/imxrt1062/pinmux.h"
 
@@ -84,4 +85,35 @@ TEST_F(ImxrtPinmux, a_mux_without_daisy_leaves_every_select_input_alone)
     EXPECT_EQ(pm::set(1u, 0u, ALT5, fake), 0);
     EXPECT_EQ(g_file.size(), 1u);
     EXPECT_EQ(g_file[MUX_AD_B0_00], ALT5);
+}
+
+TEST_F(ImxrtPinmux, each_port_s_pins_reach_their_own_pads)
+{
+    struct Pad
+    {
+        uint32_t port;
+        uint32_t pin;
+        uintptr_t mux;
+    };
+    // GPIO_AD_B1_15, GPIO_B1_15, GPIO_SD_B1_11, GPIO_SD_B0_00, GPIO_SD_B0_05, GPIO_EMC_32,
+    // GPIO_EMC_41, GPIO_EMC_00 and GPIO_EMC_31.
+    constexpr Pad PADS[] = {
+        {1u, 31u, 0x401F8138u}, {2u, 31u, 0x401F81B8u}, {3u, 11u, 0x401F8200u},
+        {3u, 12u, 0x401F81BCu}, {3u, 17u, 0x401F81D0u}, {3u, 18u, 0x401F8094u},
+        {3u, 27u, 0x401F80B8u}, {4u, 0u, 0x401F8014u},  {4u, 31u, 0x401F8090u},
+    };
+    for (Pad const& p : PADS)
+    {
+        g_file.clear();
+        EXPECT_EQ(pm::set(p.port, p.pin, ALT5, fake), 0);
+        EXPECT_EQ(g_file.size(), 1u);
+        EXPECT_EQ(g_file.count(p.mux), 1u) << "port " << p.port << " pin " << p.pin;
+    }
+}
+
+TEST_F(ImxrtPinmux, a_bit_the_word_does_not_define_is_refused)
+{
+    EXPECT_EQ(pm::set(1u, 0u, ALT5 | (1u << 5), fake), -KOS_EINVAL);
+    EXPECT_EQ(pm::set(1u, 0u, ALT5 | (1u << 24), fake), -KOS_EINVAL);
+    EXPECT_TRUE(g_file.empty());
 }

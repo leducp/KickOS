@@ -2,7 +2,7 @@
 # Copyright (c) 2026 Philippe Leduc
 #
 # The blinker as the task's entry, holding P5's port block, whose P5.9 the kernel's diagnostic
-# LED spends, and `pinmux` to mux its own pin.
+# LED spends, and P5.8, the pin it blinks.
 
 version: 1
 board: xmc4800-relax
@@ -19,4 +19,4 @@ tasks:
     ceiling: 10
     devices: [/raw/port/5]
     accepts: [coarse_gate]
-    authority: [pinmux]
+    pins: [P5.8]

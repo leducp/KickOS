@@ -54,6 +54,12 @@ devices:
     window: [0x400E0E00, 0x200]
     count: 4
     stride: 0x200
+    pins: 32
+    pin_names:
+      format: "P{port}{bit}"
+      ports: [A, B, C, D]
+      bits: [0x3FFFFFFF, 0xFFFFFFFF, 0x7FFFFFFF, 0x7FF]
+      ref: "Table 4-3 144-lead LQFP SAM3X4/8E Pinout, p.18"
     owner: kernel
     symbol: PIOA_BASE
     ref: "Figure 7-1 SAM3X/A Product Mapping, p.31"
@@ -72,9 +78,18 @@ memory:
     link: { region: RAM, access: rwx }
     ref: "7.2.1 Internal SRAM, p.32"
 
+# The word kos_pinmux_set takes: bit 4 hands the pin to a peripheral, which bit 0 selects, A or B.
+# A peripheral's input follows the pin whatever drives it (31.5.3, p.622), so the kernel's check of
+# a function guards what a pin drives, never what a peripheral reads.
+pinmux:
+  shift: 0
+  mask: 0x1
+  when: { mask: 0x10, value: 0x10 }
+  gpio: []
+  ref: "31.5.3 Peripheral A or B Selection, p.622"
+
 # Pins are PxN. A selector other than `gpio` is the peripheral, A or B, the pin's PIO_ABSR
 # selects.
 pins:
-  PA8: { a: uart.rx, gpio: pio.0.8 }
-  PA9: { a: uart.tx, gpio: pio.0.9 }
-  PB27: { gpio: pio.1.27 }
+  PA8: { a: uart.rx }
+  PA9: { a: uart.tx }

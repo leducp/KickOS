@@ -27,6 +27,7 @@ namespace kickos::imx8mp::pinmux
     constexpr uint32_t LAST_BIT = 29u;
 
     constexpr uint32_t MUX_MASK = 0x17u;
+    constexpr uint32_t MUX_MODE_MASK = 0x7u;
     constexpr uint32_t PAD_WRITE = 1u << 5;
     constexpr uint32_t PAD_SHIFT = 6u;
     constexpr uint32_t PAD_MASK = 0x1F6u;
@@ -82,18 +83,11 @@ namespace kickos::imx8mp::pinmux
         uint32_t daisy_value;
     };
 
-    // `listed` and `kernel_owned` answer for the pad (port, bit): the chip file lists it, and the
-    // board's kernel holds it, the console's pads among them.
-    constexpr Plan plan(uint32_t port, uint32_t bit, uint32_t func, bool listed, bool kernel_owned)
+    constexpr Plan plan(uint32_t port, uint32_t bit, uint32_t func)
     {
         Plan p = {-KOS_EINVAL, 0, 0, 0, 0, 0, 0};
-        if (port != PORT or bit < FIRST_BIT or bit > LAST_BIT or not listed)
+        if (port != PORT or bit < FIRST_BIT or bit > LAST_BIT)
         {
-            return p;
-        }
-        if (kernel_owned)
-        {
-            p.rc = -KOS_EBUSY;
             return p;
         }
         if ((func & ~FUNC_FIELDS) != 0u)
@@ -105,8 +99,11 @@ namespace kickos::imx8mp::pinmux
         {
             return p;
         }
+        // The input select is the UART's, whose function on these pads is ALT0: the kernel
+        // admitted a word of that mode for a task holding the UART.
         if ((func & DAISY_WRITE) != 0u
-            and (rxd_select(bit) == 0u or ((func >> DAISY_SHIFT) & DAISY_MASK) >> rxd_select_bits(bit) != 0u))
+            and ((func & MUX_MODE_MASK) != 0u or rxd_select(bit) == 0u
+                 or ((func >> DAISY_SHIFT) & DAISY_MASK) >> rxd_select_bits(bit) != 0u))
         {
             return p;
         }

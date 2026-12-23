@@ -93,6 +93,8 @@ namespace kickos
                           0);
                 Thread* const child = kernel().threads.resolve(g_block.out);
                 ASSERT_NE(child, nullptr);
+                EXPECT_TRUE(dev_window_held_by(STUB_DEVICE_BASE, 1u, child->task))
+                    << "a pin's function would be refused the driver here";
                 kernel().current(kickos_kernel_core()) = child;
                 hold_block(child);
 
@@ -108,6 +110,11 @@ namespace kickos
                 EXPECT_EQ(call(KOS_SYS_PERIPH_ENABLE, 0), 0);
                 EXPECT_EQ(g_periph.base, STUB_WIDE_DEVICE_BASE);
                 EXPECT_EQ(call(KOS_SYS_WINDOW_GET, 2, got), -KOS_EBADF);
+            }
+
+            TEST_F(WindowFlat, a_chip_that_numbers_no_pin_muxes_none)
+            {
+                EXPECT_EQ(call(KOS_SYS_PINMUX_SET, 0, 0), -KOS_ENOSYS);
             }
         }
     }

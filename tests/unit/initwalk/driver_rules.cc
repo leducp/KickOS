@@ -282,6 +282,24 @@ namespace
         EXPECT_FALSE(fake::handout(static_cast<size_t>(ep)));
     }
 
+    TEST_F(Driver, each_create_of_a_task_carries_its_pins_a_packaged_driver_s_too)
+    {
+        use("driver_restart");
+        fake::script({step::ready_all(), step::ready_all(), step::end("drv", KOS_EXIT_FAULT), step::die("drv"),
+                      step::ready_all(), step::nothing()});
+        ASSERT_EQ(run().kind, Outcome::Kind::IDLE);
+        // P5.8 is pin 88 and P5.9 pin 89 of the XMC4800.
+        std::vector<std::vector<uintptr_t>> pins;
+        for (fake::Call const& c : fake::calls_of("kos_task_create"))
+        {
+            if (c.text == "drv" or c.text == "client")
+            {
+                pins.push_back({c.args.at(6), c.args.at(7)});
+            }
+        }
+        EXPECT_EQ(pins, (std::vector<std::vector<uintptr_t>>{{1u, 88u}, {1u, 89u}, {1u, 88u}}));
+    }
+
     TEST_F(Driver, a_restart_waits_for_a_member_still_sweeping)
     {
         use("driver_restart");

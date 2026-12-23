@@ -102,8 +102,8 @@ the cost is concrete: a fault in a sensor driver must not stop the control loop.
   a capability, an entry in its own capability table with a type and rights, and
   names it by a handle, the number a thread uses to name a capability-table entry.
   There are no global ids to guess. A few powers name no single object, such as
-  muxing a pin; those are **authority bits**, one per kind of power, each covering
-  every object of that kind: `KOS_AUTH_PINMUX` lets its holder mux any pin.
+  claiming an interrupt line; those are **authority bits**, one per kind of power, each
+  covering every object of that kind: `KOS_AUTH_IRQ` lets its holder claim any free line.
 - **Isolation is as strong as the hardware permits, and a gap is stated, never
   hidden.** A part with a fine-grained protection unit gets fine-grained isolation;
   a part with none, such as the STM32F103 or the ESP32's Xtensa core, still runs the

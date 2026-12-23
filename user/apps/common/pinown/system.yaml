@@ -1,0 +1,35 @@
+# SPDX-License-Identifier: CECILL-C
+# Copyright (c) 2026 Philippe Leduc
+#
+# The holder is started twice with its pin; main holds another, lends it to the borrower and ends
+# the system.
+
+version: 1
+stdout: kernel
+ends: main
+heap: 0
+
+tasks:
+  - name: main
+    program: main
+    priority: 2
+    ceiling: 9
+    pins: [GPIO1]
+    serves: /svc/turn
+    authority: [tasks]
+
+  - name: holder
+    program: pinown_holder
+    priority: 3
+    ceiling: 9
+    pins: [GPIO0]
+    uses: [/svc/turn]
+    restart: { max: 1 }
+    budgets: { threads: 1 }
+
+  - name: borrower
+    program: pinown_holder
+    priority: 3
+    ceiling: 9
+    start: on_request
+    budgets: { threads: 1 }

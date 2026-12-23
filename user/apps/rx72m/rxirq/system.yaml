@@ -12,4 +12,5 @@ tasks:
     ceiling: 10
     devices: [/raw/port]
     accepts: [coarse_gate]
-    authority: [pinmux, irq]
+    pins: [P07]
+    authority: [irq]

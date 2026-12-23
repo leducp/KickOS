@@ -30,7 +30,7 @@ struct bit_name
 };
 
 static struct bit_name const authority_names[] = {
-    {KOS_AUTH_MEMORY, "memory"}, {KOS_AUTH_PINMUX, "pinmux"}, {KOS_AUTH_PSTATE, "pstate"},
+    {KOS_AUTH_MEMORY, "memory"}, {KOS_AUTH_PSTATE, "pstate"},
     {KOS_AUTH_IRQ, "irq"},       {KOS_AUTH_SYSTEM, "system"}, {KOS_AUTH_CONSOLE, "console"},
     {KOS_AUTH_TASKS, "tasks"},   {KOS_AUTH_BUS_MASTER, "bus_master"},
     {KOS_AUTH_BOOTLOADER, "bootloader"}, {KOS_AUTH_REALTIME, "realtime"}, {0, NULL}};
@@ -126,7 +126,13 @@ int main(void)
     at += h->priv_count * sizeof(struct kos_table_priv);
     struct kos_table_region const* regions = (struct kos_table_region const*)at;
     at += h->region_count * sizeof(struct kos_table_region);
+    uint16_t const* pins = (uint16_t const*)at;
+    at += h->pin_count * sizeof(uint16_t);
     char const* strings = (char const*)at;
+    if (pins != kos_table_pins(h) or strings != kos_table_strings(h))
+    {
+        ++faults;
+    }
 
     printf("header magic=");
     if (h->magic == KOS_TABLE_MAGIC)
@@ -140,10 +146,10 @@ int main(void)
     printf(" version=%u", (unsigned)h->version);
     print_bits("flags", h->flags, header_flag_names);
     print_index("ends_task", h->ends_task);
-    printf(" tasks=%u grants=%u refs=%u privs=%u regions=%u strings=%" PRIu32 " init_priority=%u\n",
+    printf(" tasks=%u grants=%u refs=%u privs=%u regions=%u pins=%u strings=%" PRIu32 " init_priority=%u\n",
            (unsigned)h->task_count, (unsigned)h->grant_count, (unsigned)h->ref_count, (unsigned)h->priv_count,
-           (unsigned)h->region_count, h->strings_size, (unsigned)h->init_priority);
-    if (h->rsv0 != 0 or h->rsv1 != 0 or h->rsv2 != 0)
+           (unsigned)h->region_count, (unsigned)h->pin_count, h->strings_size, (unsigned)h->init_priority);
+    if (h->rsv0 != 0 or h->rsv2 != 0)
     {
         ++faults;
     }
@@ -167,6 +173,7 @@ int main(void)
                (unsigned)t->grant_count, (unsigned)t->cap_grant_count, (unsigned)t->first_use,
                (unsigned)t->use_count, (unsigned)t->first_watch, (unsigned)t->watch_count);
         print_index("host", t->host);
+        printf(" pins=%u+%u", (unsigned)t->first_pin, (unsigned)t->pin_count);
         if (t->program == KOS_TABLE_NO_STRING)
         {
             printf(" program=-");
@@ -295,6 +302,11 @@ int main(void)
         {
             ++faults;
         }
+    }
+
+    for (unsigned n = 0; n < h->pin_count; ++n)
+    {
+        printf("pin %u id=%u\n", n, (unsigned)pins[n]);
     }
 
     uint32_t offset = 0;

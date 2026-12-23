@@ -29,7 +29,7 @@ enum kos_cap_rights
 enum kos_cap_authority
 {
     KOS_AUTH_MEMORY = 1 << 0,  // kos_ram_alloc, a spawn's device window, kos_mem_self_grant
-    KOS_AUTH_PINMUX = 1 << 1,  // kos_pinmux_set
+    KOS_AUTH_PINS = 1 << 1,    // a kos_task_create giving free pins: the init alone holds it
     KOS_AUTH_PSTATE = 1 << 2,  // kos_cpu_clock_set
     KOS_AUTH_IRQ = 1 << 3,     // kos_irq_claim
     KOS_AUTH_SYSTEM = 1 << 4,  // kos_shutdown, and a kos_panic that ends the system
@@ -43,7 +43,7 @@ enum kos_cap_authority
 // The only place the full set is written. It must name every authority bit:
 // cap_seat_authority masks a seated word to it.
 #define KOS_AUTH_ALL                                                                           \
-    (KOS_AUTH_MEMORY | KOS_AUTH_PINMUX | KOS_AUTH_PSTATE | KOS_AUTH_IRQ | KOS_AUTH_SYSTEM     \
+    (KOS_AUTH_MEMORY | KOS_AUTH_PINS | KOS_AUTH_PSTATE | KOS_AUTH_IRQ | KOS_AUTH_SYSTEM       \
      | KOS_AUTH_CONSOLE | KOS_AUTH_TASKS | KOS_AUTH_BUS_MASTER | KOS_AUTH_BOOTLOADER           \
      | KOS_AUTH_REALTIME)
 

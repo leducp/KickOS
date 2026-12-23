@@ -12,7 +12,7 @@
 // register, so a granted window is live the moment it is granted.
 //
 // THE PIN MUX LIVES IN GPIO, OUTSIDE THIS WINDOW: the console channel's pins are the board
-// file's, and arch_pinmux_set holds both as kernel-owned.
+// file's, and this driver's task holds them only where its composition names them.
 //
 // ORE (SR bit 3) is the trap on this part: a bare DR read clears RXNE but NOT ORE, and with
 // RXNEIE armed a stuck ORE holds the single USART vector asserted forever. Every error latch

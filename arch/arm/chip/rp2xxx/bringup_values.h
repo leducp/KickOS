@@ -37,11 +37,13 @@ namespace kickos::rp2xxx
     }
 
     // KOS_SYS_PINMUX_SET's func word: [4:0] the IO_BANK0 funcsel, PIN_INPUT sets the pad's input
-    // enable, PIN_DRIVE clears its output disable, PIN_SIO_OUT enables the SIO output.
+    // enable, PIN_DRIVE clears its output disable, PIN_SIO_OUT enables the SIO output and its
+    // absence disables it.
     constexpr uint32_t PIN_FUNCSEL_MASK = 0x1fu;
     constexpr uint32_t PIN_INPUT = 1u << 8;
     constexpr uint32_t PIN_DRIVE = 1u << 9;
     constexpr uint32_t PIN_SIO_OUT = 1u << 16;
+    constexpr uint32_t PIN_FIELDS = PIN_FUNCSEL_MASK | PIN_INPUT | PIN_DRIVE | PIN_SIO_OUT;
     static_assert(((PIN_INPUT | PIN_DRIVE | PIN_SIO_OUT) & PIN_FUNCSEL_MASK) == 0u
                       and (PIN_INPUT & PIN_DRIVE) == 0u
                       and ((PIN_INPUT | PIN_DRIVE) & PIN_SIO_OUT) == 0u,

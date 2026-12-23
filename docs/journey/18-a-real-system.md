@@ -204,7 +204,7 @@ That descriptor is the second table. The driver's build line declares its shape:
 ```cmake
 kickos_add_driver(k64dspi SOURCES k64dspi.cc spi_dspi.cc CLASS kickos_class_mk64f REGDIR arch/arm/chip/mk64f
                   WINDOWS regs BLOCK none BARRIER none
-                  POSTURE retain START k64dspi_spi_start CLIENT kickos_spi_proxy SLOTS 4 AUTHORITY pinmux
+                  POSTURE retain START k64dspi_spi_start CLIENT kickos_spi_proxy SLOTS 4
                   RIGHTS transfer config
                   THREAD service ENTRY bus_thread ARG instance WINDOW regs CAPS ep:wait)
 ```
@@ -276,9 +276,9 @@ driver thread will be the endpoint's only receiver. That matters again in Stop 1
 Because its table entry names a driver, `Walk::start` calls `driver_path::start`, which creates
 the task from its declaration with `kos_task_create`, passing the endpoint with
 `KOS_CAP_WAIT | KOS_CAP_TRANSFER` (the init can hand out a right it does not hold because it kept
-`KOS_CAP_HANDOUT`), then arms its watch. The kernel seats the declared window `{0x4002C000, 0x40}`
-on the task's entry thread and starts it at priority 12 with the authority the driver's
-`kickos_add_driver` names, `pinmux` here. That thread runs `kickos_driver_task`, which takes the
+`KOS_CAP_HANDOUT`), and the task's pins, then arms its watch. The kernel seats the declared window
+`{0x4002C000, 0x40}` on the task's entry thread, records the task as the holder of each pin and
+starts the thread at priority 12. That thread runs `kickos_driver_task`, which takes the
 `kos_driver_instance` its table entry points at (the window's place and `/raw` path, its lines), adds
 the ring block, and calls the start function the instance names, `k64dspi_spi_start`:
 
@@ -296,7 +296,8 @@ the ring block, and calls the start function the instance names, `k64dspi_spi_st
 ```
 
 Pin muxing chooses what a pin is for (GPIO, SPI clock, UART, ...). It goes through the
-`kos_pinmux_set` syscall, which the kernel allows only to a holder of the `pinmux` authority bit.
+`kos_pinmux_set` syscall, which the kernel allows only on a pin the caller's task holds. The task
+holds these because the composition gives it `/raw/dspi0` and the board file wires them to it.
 `k64dspi_bus_mux` (renamed `k64dspi_service_bus_mux` in this target) looks the bus up by its `/raw` path
 in the generated `board_devices.h`, sets the three bus pins to their SPI function (alternative 2)
 and the chip select to GPIO.
@@ -783,11 +784,10 @@ tasks:
     ceiling: 9
     devices: [/raw/dspi0]
     accepts: [coarse_gate, device_not_isolated]
-    authority: [pinmux]
 ```
 
 One task. No driver, no endpoint. The client holds the window itself, takes the same two
-`accepts`, and gets the `pinmux` authority bit, because nobody else will mux the pins for it. Its
+`accepts`, and holds the bus pins with it, because nobody else will mux them for it. Its
 entry takes the other branch of the same source file:
 
 ```cpp
@@ -810,8 +810,8 @@ What moved, and what that says about the trade:
   instance, that difference is the point of the local build.
 - **Authority.** In the service build the client's whole power is one `SIGNAL` capability on one
   endpoint. In the local build it holds the window (and so may call `kos_periph_enable`), and it
-  holds `pinmux`, which the kernel checks only as a bit: `kos_pinmux_set` will re-mux any pin on
-  the chip the kernel does not own. That is a much larger grant than "talk to the SPI bus".
+  holds the bus's four pins, which `kos_pinmux_set` will re-mux for it. That is a larger grant
+  than "talk to the SPI bus".
 - **Faults.** In the service build the transaction runs on the driver's stack, between the
   driver's own two chip-select stores. In the local build it runs in the client, with the
   client's buffer (Stop 11).
@@ -848,7 +848,7 @@ $ arm-none-eabi-size $PROXY $LOCAL
 No `k64dspi_transfer`, no `bus_thread`, no `serve_one`: the public `kos_spi_transfer` is now the
 engine itself (it starts with the segment check, then stores `0x80000C01` to `MCR`). In the
 emitted table (`build/frdmk64f-local/kickos_compose/k64dspi_system/table.c`), the one task has
-`.authority = KOS_AUTH_PINMUX`, and its window grant has `.window = 0`, a place in the client's
+`.pin_count = 4`, and its window grant has `.window = 0`, a place in the client's
 own spawn list, where the driver's grant had `KOS_TABLE_NONE`.
 
 **Why, and the contract:** [Reference: bus-service, The client side is the

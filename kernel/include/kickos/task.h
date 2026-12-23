@@ -102,6 +102,12 @@ namespace kickos
         TaskThreads sweeping = 0;
         // The image whose code and data its threads run (<kickos/image.h>).
         uint8_t image = 0;
+#ifdef KICKOS_CHIP_PIN_COUNT
+        // Where this task's pins go at its end: 0 while it was given none, 1 for no task, else the
+        // task that lent them, by pool slot plus two. Read only while a pin came through this task:
+        // the lender's end takes them all and leaves this as it is.
+        uint8_t pin_lender = 0;
+#endif
 #if KICKOS_KERNEL_CORES > 1
         uint32_t core_set = 0;
 #endif
@@ -134,6 +140,9 @@ namespace kickos
                      + sizeof(Task::watch_notify)
                      + sizeof(Task::watch_ep) + sizeof(Task::exit_status);
         raw = raw + sizeof(Task::image) + sizeof(Task::reent_seat);
+#ifdef KICKOS_CHIP_PIN_COUNT
+        raw = raw + sizeof(Task::pin_lender);
+#endif
 #if KICKOS_KERNEL_CORES > 1
         raw = raw + sizeof(Task::core_set);
 #endif
@@ -406,6 +415,18 @@ namespace kickos
     // Whether `t` has ended and every member is dying: no thread can reach its space again.
     // Null-safe: false. Caller holds IrqLock.
     bool task_sheds(Task const* t);
+
+    // Gives `t` pin `pin` until its death is reported or its slot freed. With a null `from` the
+    // pin must be free, and is free again after. Otherwise `from` must hold it and lends it, until
+    // either ends: at `t`'s end it is `from`'s again, and at `from`'s end it leaves `t`, or the task
+    // `t` lent it on to, for where `from` had it. Every pin of one `t` comes the same way.
+    // 0, -KOS_ENOSYS on a chip that numbers no pin, -KOS_EINVAL for a number no pin has,
+    // -KOS_EBUSY for a pin held where it must be free, or -KOS_EACCES for one `from` does not
+    // hold. Caller holds IrqLock. O(1).
+    int task_pin_claim(Task* t, uint32_t pin, Task const* from);
+    // 0 where `t` holds pin `pin`, -KOS_ENOSYS on a chip that numbers no pin, -KOS_EINVAL for a
+    // number no pin has, else -KOS_EACCES. Caller holds IrqLock. O(1).
+    int task_pin_check(Task const* t, uint32_t pin);
 
     // Live members. Null-safe (0).
     TaskThreads task_member_count(Task const* t);

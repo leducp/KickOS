@@ -6,7 +6,6 @@
 #include <kickos/arch/arch.h>
 #include <kickos/arch/bounded_wait.h>
 #include <kickos/arch/console_poll.h>
-#include "pin_guard.h"
 #include <kickos/arch/clk_anchor.h>
 #include <kickos/console_tx.h>
 #include <kickos/io/mmio.h>
@@ -18,6 +17,7 @@
 #include "clock_bringup.h"
 #include "pinmux.h"
 #include "regs.h"
+#include <kickos/chip_limits.h>
 #include <kickos/chip_mmap.h>
 #include "board_pins.h"
 #include "uart_class.h"
@@ -697,17 +697,14 @@ void arch_diag_led_set(int on)
 }
 
 // func is the raw PCR value. The PORT clock is gated FIRST: an unclocked PCR access faults.
-int arch_pinmux_set(uint32_t port, uint32_t pin, uint32_t func)
+int arch_pinmux_set(uint32_t id, uint32_t func)
 {
-    int const refused = kickos::mk64f::pinmux::refusal(port, pin, func, KICKOS_BOARD_LED_PORT,
-                                                       KICKOS_BOARD_LED_BIT);
+    uint32_t const port = id / KICKOS_CHIP_PORT_PINS;
+    uint32_t const pin = id % KICKOS_CHIP_PORT_PINS;
+    int const refused = kickos::mk64f::pinmux::refusal(func);
     if (refused != 0)
     {
         return refused;
-    }
-    if (kickos::board_pin_kernel_owned(port, pin))
-    {
-        return -KOS_EBUSY;
     }
     r32(reg::sim::SCGC5) |= (1u << (reg::sim::SCGC5_PORT_SHIFT + port));
     // The gate needs an intervening bus transaction before the PCR store or that store is

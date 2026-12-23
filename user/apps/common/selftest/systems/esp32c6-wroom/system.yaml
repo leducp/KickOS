@@ -15,7 +15,7 @@ tasks:
     program: main
     priority: 2
     ceiling: 31
-    authority: [memory, system, pinmux, irq, console, tasks, bus_master, bootloader]
+    authority: [memory, system, irq, console, tasks, bus_master, bootloader]
     # Every arena block of every arm is reserved at start, and a block is never freed.
     budgets: { ram_blocks: 48, endpoints: 3, notifications: 7, irq_bindings: 7 }
     caps: { width: 16 }

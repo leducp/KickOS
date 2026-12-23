@@ -93,7 +93,18 @@ devices:
     ref: "Table 4-2 Peripheral bridge 0 slot assignments, p.177"
     lines: { irq: { number: 58, ref: "Table 3-5 Interrupt vector assignments, p.75" } }
   # A crossbar slave behind no AIPS slot: every unprivileged thread reaches it ungranted.
-  gpio: { window: [0x400FF000, 0x40], count: 5, stride: 0x40, symbol: GPIOA_BASE, ref: "GPIO memory map, p.1799" } # A to E
+  gpio:
+    window: [0x400FF000, 0x40]
+    count: 5
+    stride: 0x40
+    pins: 32
+    pin_names:
+      format: "PT{port}{bit}"
+      ports: [A, B, C, D, E]
+      bits: [0x3F0FFFFF, 0x00FF3FFF, 0x000FFFFF, 0x0000FFFF, 0x1F001FFF]
+      ref: "10.3.1 K64 Signal Multiplexing and Pin Assignments, p.244"
+    symbol: GPIOA_BASE
+    ref: "GPIO memory map, p.1799"
 
   # The crossbar masters but the core (3.3.6.1 Crossbar Switch Master Assignments, p.86). The DMA
   # controller and its transfer control descriptors are two slots.
@@ -131,13 +142,14 @@ memory:
   flash: { base: 0x00000000, size: 0x100000, link: { region: FLASH, access: rx }, ref: "3.5.1.2 Flash Memory Sizes, p.103" }
   sram: { base: 0x1FFF0000, size: 0x40000, arena: true, bank_line: 0x20000000, link: { region: RAM, access: rwx }, ref: "3.5.3.1 SRAM sizes, p.107" }
 
+# The word kos_pinmux_set takes is a PCR: MUX selects the pin's function, 0 disconnecting it and
+# 1 its GPIO.
+pinmux: { shift: 8, mask: 0x7, gpio: [0, 1], ref: "11.5.1 Pin Control Register n (PORTx_PCRn), p.288" }
+
 # Pins are PTxN. A selector other than `gpio` is the ALT number the pin's PCR selects.
 pins:
-  PTB16: { alt3: uart0.rx, gpio: gpio.1.16 }
-  PTB17: { alt3: uart0.tx, gpio: gpio.1.17 }
-  PTB21: { gpio: gpio.1.21 }
-  PTB22: { gpio: gpio.1.22 }
-  PTC4: { gpio: gpio.2.4 }
-  PTD1: { alt2: dspi0.sck, gpio: gpio.3.1 }
-  PTD2: { alt2: dspi0.sout, gpio: gpio.3.2 }
-  PTD3: { alt2: dspi0.sin, gpio: gpio.3.3 }
+  PTB16: { alt3: uart0.rx }
+  PTB17: { alt3: uart0.tx }
+  PTD1: { alt2: dspi0.sck }
+  PTD2: { alt2: dspi0.sout }
+  PTD3: { alt2: dspi0.sin }

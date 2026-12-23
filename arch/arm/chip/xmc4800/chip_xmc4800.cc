@@ -7,6 +7,7 @@
 // a stable UART baud.
 
 #include "regs.h"
+#include <kickos/chip_limits.h>
 #include <kickos/chip_mmap.h>
 #include "board_pins.h"
 #include "chip_tables.h"
@@ -16,12 +17,10 @@
 #include "regs/scu.h"
 #include "regs/usic.h"
 #include "clock_bringup.h"
-#include "pinmux.h"
 #include "usic.h"
 
 #include <kickos/arch/arch.h>
 #include <kickos/arch/bounded_wait.h>
-#include "pin_guard.h"
 #include <kickos/arch/clk_anchor.h>
 #include <kickos/console_tx.h>
 #include <kickos/io/mmio.h>
@@ -453,15 +452,13 @@ void arch_diag_led_set(int on)
 
 // KOS_SYS_PINMUX_SET. func is the raw 5-bit PC code (0x10 = output push-pull general-purpose;
 // 0x12 = push-pull alt-func-2, the console TX).
-int arch_pinmux_set(uint32_t port, uint32_t pin, uint32_t func)
+int arch_pinmux_set(uint32_t id, uint32_t func)
 {
-    if (not kickos::xmc::pinmux::port_present(port) or pin > 15u or func > rp::PC_FIELD_MASK)
+    uint32_t const port = id / KICKOS_CHIP_PORT_PINS;
+    uint32_t const pin = id % KICKOS_CHIP_PORT_PINS;
+    if (func > rp::PC_FIELD_MASK)
     {
         return -KOS_EINVAL;
-    }
-    if (kickos::board_pin_kernel_owned(port, pin))
-    {
-        return -KOS_EBUSY;
     }
     uintptr_t const iocr = rp::base(port) + rp::iocr_off(pin);
     uint32_t const shift = rp::pc_shift(pin);

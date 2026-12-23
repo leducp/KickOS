@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Philippe Leduc
 //
 // GPIO direct-MMIO demo: userspace owns GPIO. The composition grants the task the LED port's
-// block as a window and `pinmux`; the task's entry muxes its own pin and toggles it by
+// block as a window and the LED's pin; the task's entry muxes its own pin and toggles it by
 // writing that window DIRECTLY, with no syscall per edge. A syscall-per-toggle cannot serve a
 // hot pin, so the model is direct MMIO with a per-chip isolation ceiling on the granted
 // window.
@@ -12,8 +12,10 @@
 // CMake from KICKOS_CHIP). Register offsets are mirrored as local constexprs from the
 // canonical per-chip regs/ headers (cited below).
 
+#include <kickos/chip_limits.h>
 #include <kickos/kos.h>
 #include <kickos/sys.h>
+#include <kickos/sys/errno.h>
 
 #include <stdint.h>
 #include <stdio.h>
@@ -111,7 +113,7 @@ int main(int, char**)
            static_cast<unsigned>(PORT), static_cast<unsigned>(PIN));
     fflush(stdout);
 
-    int const mux_rc = kos_pinmux_set(PORT, PIN, MUX);
+    int const mux_rc = kos_pinmux_set(KICKOS_GPIOBLINK_ID, MUX);
     uintptr_t const win =
         reinterpret_cast<uintptr_t>(kos_window_addr(kos_grant_mmio(KICKOS_GPIOBLINK_DEVICE)));
     if (mux_rc != 0 or win == 0u)
@@ -121,6 +123,16 @@ int main(int, char**)
         fflush(stdout);
         exit(1);
     }
+    int const foreign_rc = kos_pinmux_set(KICKOS_GPIOBLINK_ID, KICKOS_GPIOBLINK_FOREIGN);
+    if (foreign_rc == -KOS_EINVAL)
+    {
+        printf("[gpioblink] a function the pin has not is refused\n");
+    }
+    else
+    {
+        printf("[gpioblink] ERROR: a function the pin has not answered rc %d\n", foreign_rc);
+    }
+    fflush(stdout);
     uint32_t const bit = 1u << PIN;
 
     gpio_setup_out(win);

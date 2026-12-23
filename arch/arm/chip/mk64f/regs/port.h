@@ -18,6 +18,8 @@ namespace kickos::mk64f::reg::port
     constexpr uint32_t PCR_MUX_MASK = 7u;
     constexpr uint32_t PCR_MUX_GPIO = 1u << 8; // MUX=001 = GPIO (ALT1)
     constexpr uint32_t PCR_LK = 1u << 15;      // locks PCR[15:0] until the next reset
+    // MUX and the pad bits PS, PE, SRE, PFE, ODE and DSE (RM 11.5.1).
+    constexpr uint32_t PCR_FUNCTION_AND_PAD = 0x777u;
 }
 
 #endif

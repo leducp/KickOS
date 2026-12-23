@@ -16,6 +16,17 @@ console:
 leds:
   led: { pin: GPIO_B0_03, active: high, diagnostic: true } # Teensy pin 13
 
+# The pads of the flash the image runs from (IMXRT1060RM Table 9-1, p.194), the read strobe's
+# loopback among them, which no task takes.
+system_pins:
+  GPIO_SD_B1_05: flash
+  GPIO_SD_B1_06: flash
+  GPIO_SD_B1_07: flash
+  GPIO_SD_B1_08: flash
+  GPIO_SD_B1_09: flash
+  GPIO_SD_B1_10: flash
+  GPIO_SD_B1_11: flash
+
 # The Teensy 4.1's FlexSPI flash, a W25Q64.
 memory:
   flexspi_flash:

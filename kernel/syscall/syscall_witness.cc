@@ -63,8 +63,8 @@ namespace kickos
 
     int64_t witness_uaccess(uintptr_t op, uintptr_t uaddr, uintptr_t ns)
     {
-        // The whole authority word, which outside this witness's own composition only root holds.
-        if (not cap_check_authority(sched::current(), CAP_AUTH_ALL))
+        // Every authority a composition states, which outside this witness's own only root holds.
+        if (not cap_check_authority(sched::current(), CAP_AUTH_ALL & ~AUTH_PINS))
         {
             return -KOS_EPERM;
         }

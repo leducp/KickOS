@@ -102,7 +102,8 @@ metadata declares, as `lines: { irq: /raw/usic0/sr1 }`.
 | `devices` | mapping | yes | one entry per device, keyed by its name |
 | `apertures` | list | on a part with a core whose unit protects memory without translating | the bus windows a device window lies in, each a `window` (`[base, size]`) and its `ref`; none overlaps a `memory` entry, and every window of a device the kernel does not hold lies inside one |
 | `memory` | mapping | on a part with a core that does not translate | ordinary memory windows -- on-chip RAM, flash, apertures -- each a `size` and either a `base` or, where clusters' maps differ, `at`, one base per cluster, or neither for the arena of a part the host runs, which the host places and the link has no region for, and `cluster` on an entry one cluster alone reaches; for the part, or each of its clusters, that does not translate, exactly one entry it reaches is marked `arena: true`, the RAM its user arena is carved from |
-| `pins` | mapping | no | each pin's functions |
+| `pins` | mapping | no | the functions of each pin that has one beside its GPIO |
+| `pinmux` | mapping | no | where the word `kos_pinmux_set` takes carries a pin's function: the selector's `shift` and `mask`, `when`, the `mask` and `value` under which the selector routes the pin at all, `gpio`, the selectors that route it to no device, which a function of `pins` names only where they hand the pin to a matrix that carries the device's signal, `gpio_matrix: true` where registers other than the word's set that matrix, `matrix` where the word carries a second selector, the output signal of a matrix that reaches every pin, with the same fields and `signals`, each `<device>.<signal>` and its number, and a `ref`. Required where a pin has a function beside its GPIO. The kernel judges each selector: a function of a device the caller's task does not hold is refused, and so is one neither `pins` nor `signals` states |
 | `interrupts` | mapping | yes | `count`, the controller's line count; `soft_only_from`, the first line no hardware raises; `free_from`, the first line no device uses; `vectors`, the RX's INTB table size; each a number or `{ value: <number>, ref: <ref> }`. On a multi-architecture part the lines are source numbers, and the generator adds the built cluster's `line_offset` to each; every device's line is below `count` |
 | `timebase` | mapping | no | `hz`, the rate of the counter the kernel's clock and a user-mode read both count, a value or `{ value: <value>, ref: <ref> }`; generated as `KICKOS_CHIP_TIMEBASE_HZ` |
 | `reserved` | `none` | no | stated by a part whose protecting unit holds no window for the kernel, which the tool otherwise refuses: a protecting part marks the devices the kernel holds `owner: kernel` |
@@ -161,7 +162,16 @@ view.
 
 A pin entry maps each selector to the function it selects, as `<device>.<signal>`, and plain GPIO
 is the function whose selector is `gpio`, naming the device that holds the pin's port registers as
-`<device>.<k>.<bit>` for instance k of a repeated device and `<device>.<bit>` otherwise. Every pin
+`<device>.<k>.<bit>` for instance k of a repeated device and `<device>.<bit>` otherwise. That
+device states `pins`, the pins of one port, and `pin_names`, which names them all: every pin of the
+chip's largest package that `kos_pinmux_set` can mux, whatever a board's module or package brings out.
+So a composition may hold any of them, and `pins` lists only those with another function.
+`pin_names` is a mapping of `format`, as `"PT{port}{bit}"`; `ports`, each port's label; `bits`, a
+mask per port of the pins it has, all of them where absent; and `first`, the number of a port that
+stands alone. Where a port's names follow no format it is the list of them, in bit order. A pin's
+number, which `kos_pinmux_set` takes and
+`chip_limits.h` carries as `KICKOS_PIN_<name>`, is its port's number times `pins` plus its bit, the
+bit alone on a chip of one port. Every pin
 a board file names is a pin of its chip, and a console pin, an LED pin, a reserved pin or a chip
 select has a `gpio` function.
 A console pin's selector names the value its mux field takes, which reaches `board_pins.h`: the
@@ -182,14 +192,16 @@ function is not.
 | `leds` | mapping | no | each LED's pin, `kind` and owner, at most one being `owner: kernel`, the LED the kernel drives, whose `kind` is the chip file's `c` `led`; `kind: level`, the default, states the `active` level that lights it, and `kind: addressable`, an LED sent its state as data, states none |
 | `parts` | mapping | no | a soldered part: the bus it hangs on, its chip select, its pins |
 | `devices` | mapping | no | a class device as this board wires it, keyed by the path a class opens it as, `/dev/<class><number>`: its `device`, the `/raw` path it runs on, its `pins`, and an SPI device's `chip_selects`. The class is the name less its number; an unknown class and a class the raw device's `classes` does not list are refused. Several entries may name one raw device, one per use the board is wired for, and share its pins: the composition picks one |
-| `reserved_pins` | mapping | no | pins the board has spent, with the reason |
+| `reserved_pins` | mapping | no | pins the board has spent, with the reason: a task holds one only by naming it |
+| `system_pins` | mapping | no | pins the running system needs, with the reason, as the flash an image executes from: no task holds one |
 | `emulator` | mapping | no | where QEMU runs the board: the `qemu` binary, its `machine`, the `gicv3_machine` a GICv3 build runs instead, the `options` the command line carries, each a word, and `ram_global`, a QOM global set to the RAM link region's length |
 | `boot` | mapping | no | on a board with an armv8a core, the firmware under the kernel: `psci_el1`, the conduit PSCI answers on for a kernel entered at EL1, `none`, `hvc` or `smc`. `none` is a board with no PSCI at any level; a kernel entered at EL2 otherwise calls through `smc` whatever the field states, and one entered at EL3 has none. A composition's own `boot` replaces it, and `smc` stands where neither states one |
 | `memory` | mapping | no | memory soldered on the board, external flash, PSRAM or DRAM: each a `size`, a `base` in its chip's map, `cluster` where one cluster alone reaches it, and the `link` region the image is placed in, as a chip file's memory entry states them; it may overlap no window of its chip, link a region its chip already links, or take a C name its chip's headers already carry, and it joins the chip's in the headers generated for the board |
 
-A board spends each pin once: a pin named twice across the console, the LEDs, the parts and the
-devices is refused, as one also among `reserved_pins` is, but for a bus line two parts on one bus
-both list.
+A board spends each pin once: a pin named twice across the console, the LEDs and the parts is
+refused, as one also among `reserved_pins` or `system_pins` is, but for a bus line two parts on
+one bus both list. A `devices` entry spends none: the task holding its raw device holds its pins,
+so two entries may name one pin.
 
 ## The composition
 
@@ -250,7 +262,8 @@ device slots it reaches, and a use of a service whose driver declares rights wri
 `{ path: <path>, rights: [<right>...] }` with the rights of `<kickos/sys/rights.h>` it holds over
 the service, which it must name, both minted into its badge; `maps`, shared region paths each `ro`
 or `rw`;
-`watches`, task names; `authority`, the kernel authorities it holds; `accepts`, the grant-level
+`watches`, task names; `pins`, chip-file pins it holds beside those of the board devices over its
+raw devices, one task to a pin, the diagnostic LED's among them; `authority`, the kernel authorities it holds; `accepts`, the grant-level
 limitations it runs with; `budgets`, its own figure per budget kind, refused below what the
 composition shows it holding; `caps`, its own `width` and `slots`, the slots refused below its
 threads at that width; `restart: { max: N }`; and `start`, `init` (the default: the init starts
@@ -261,7 +274,13 @@ no line, and `serves` the endpoint its creator passes it: the kernel console ser
 create publishes the declared console through that capability, `stdout` stays `kernel`, and no
 other task takes the console beside it. A `program` may `serves` too: the create takes the
 endpoint from the creator's capabilities, and a `KOS_WATCH_TASK` watch reports the task's first
-receive on it. A task with neither `restart` nor
+receive on it. A creator also passes it pins, lending it those the creator itself holds
+(`kos_task_params.pins`): this is how a driver started at run time gets its pins, from a task whose
+`pins:` or devices name them. The lender cannot use a pin while it is lent. The loan ends when either
+task does: at the borrower's end the pin is its lender's again, and at the lender's end it leaves the
+borrower, however far it was lent on, for where the lender had it, so a restart of the lender has its
+pins again. `kos_pinmux_set` then answers the borrower `-KOS_EACCES`, and the pad keeps its state. A
+task with neither `restart` nor
 `start: on_request` starts once: `kos_task_create` answers `-KOS_EPERM` for a second start, on
 every board. Where `.data` loads where it runs (RV32, the ESP32), only a task that may start again
 keeps a copy of its image's `.data`. A task name, a line name, a role name and a
@@ -269,7 +288,7 @@ driver name are lowercase identifiers, `[a-z][a-z0-9_]*`; `core` is below 32, th
 `core_mask` being 32 bits, and every other integer is bounded by the width of the table field that
 carries it.
 
-`authority` lists names for the bits of the kernel's authority word: `memory`, `pinmux`,
+`authority` lists names for the bits of the kernel's authority word: `memory`,
 `pstate`, `irq`, `system`, `console`, `tasks`, the task-creation authority M10.1 adds,
 `bus_master`, which a spawn's window over a bus master takes beside `memory`, and `bootloader`,
 which a shutdown into the chip's bootloader takes beside `system`, and `realtime`, which
@@ -398,7 +417,7 @@ Each refusal names the rule it breaks, the rules of each class listed after it:
   in a grant; the board's console device granted to a task `stdout` does not name; a device slot
   of a bus two of its clients name. Within a chip file, no window or port range overlaps another.
   `ownership.device`, `ownership.line`, `ownership.gate`, `ownership.kernel`, `ownership.console`,
-  `ownership.slot`, `chip.overlap`.
+  `ownership.slot`, `ownership.pin`, `chip.overlap`.
 - **Encoding**: a table holding more than the 65,535 entries of a kind a 16-bit index reaches,
   or a value that reads as none where none may stand; a window the unit cannot encode and more
   windows for a task than `KICKOS_MAX_THREAD_WINDOWS`, its region budget, a watcher's
@@ -446,7 +465,7 @@ Each refusal names the rule it breaks, the rules of each class listed after it:
 - **Memory type**: a shared region's `cache` against who shares it, as the composition section
   states. `memory.uncached`, `memory.cached-incoherent`.
 - **Partition**: the node compositions admitted together by the partition build
-  (`kickos_compose(<system> PARTITION <node0.yaml>...)`, `kickos_compose partition`): `partition.device`, `partition.line`, `partition.port`,
+  (`kickos_compose(<system> PARTITION <node0.yaml>...)`, `kickos_compose partition`): `partition.device`, `partition.line`, `partition.pin`, `partition.port`,
   `partition.unserved`, `partition.region`, `partition.cached-incoherent`,
   `partition.gate-budget`, `partition.lone` and `partition.bootloader`. Before it, a device two nodes of a partition grant, and a `cached` region shared across
   nodes the chip file does not declare coherent, unless accepted. One composition's admission
@@ -481,8 +500,9 @@ by name, and a `core_mask` of 0 leaves the task unpinned.
 header    magic u32, version u16, flags u16 (ends: never / on a task),
           ends_task u16, task_count u16, grant_count u16, ref_count u16, priv_count u16,
           region_count u16, strings_size u32, init_priority u8 (the init's `priority`),
-          rsv0 u8, rsv1 u16, rsv2 u32, all zero; the arrays follow in this order: task[],
-          grant[], ref[], priv[], region[], then the strings
+          rsv0 u8, pin_count u16, rsv2 u32 (both rsv zero); the arrays follow in this order:
+          task[], grant[], ref[], priv[], region[], pin[] (each a pin's number, u16), then the
+          strings
 
 task      name u32, block u32 (a packaged driver's ring block in bytes, or 0),
           entry (a pointer: user code, or a packaged driver's instance),
@@ -499,7 +519,8 @@ task      name u32, block u32 (a packaged driver's ring block in bytes, or 0),
           first_watch u16, watch_count u16  -> ref[]: the tasks it watches
           host u16 (a hosted driver's task, or none),
           program u32 (a program task's program, a string the init finds it by, or
-          0xFFFFFFFF for the executable's own)
+          0xFFFFFFFF for the executable's own),
+          first_pin u16, pin_count u16      -> pin[]: the pins the init gives it
 
 grant     kind u8 (endpoint_serve, endpoint_use, notification, window, ports, region, line,
           status, port, endpoint_hosted: the endpoint of hosted driver `target`, passed to its

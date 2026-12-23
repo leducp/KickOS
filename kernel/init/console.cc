@@ -473,8 +473,7 @@ static bool console_window_own(kickos::Thread const* t)
 {
     ConsoleWindow const w = console_window();
     kickos::IrqLock lock;
-    return w.size != 0 and not kickos::dev_window_free(w.base, w.size)
-           and not kickos::dev_window_held_outside(w.base, w.size, t->task);
+    return w.size != 0 and kickos::dev_window_held_by(w.base, w.size, t->task);
 }
 
 // A stale zero here makes the handover's drain give the UART to a userspace driver

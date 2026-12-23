@@ -134,8 +134,7 @@ namespace kickos::init::driver_path
         kos_task_t handle = KOS_TASK_NONE;
         if (rc == 0)
         {
-            kos_task_params p = {};
-            p.instance = walk.name(task);
+            kos_task_params p = walk.params(task);
             p.block = r.block;
             p.size = t.block;
             p.flags = block_flags(t);

@@ -14,4 +14,3 @@ tasks:
     ceiling: 10
     devices: [/raw/riic1]
     lines: { irq0: /raw/riic1/rxi, irq1: /raw/riic1/txi, irq2: /raw/riic1/tei, irq3: /raw/riic1/eei }
-    authority: [pinmux]

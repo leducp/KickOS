@@ -87,11 +87,7 @@ namespace harness
     {
         kos_table_header const* const header = *system.table;
         auto const tasks = reinterpret_cast<kos_table_task const*>(header + 1);
-        auto const grants = reinterpret_cast<kos_table_grant const*>(tasks + header->task_count);
-        auto const refs = reinterpret_cast<kos_table_ref const*>(grants + header->grant_count);
-        auto const privs = reinterpret_cast<kos_table_priv const*>(refs + header->ref_count);
-        auto const regions = reinterpret_cast<kos_table_region const*>(privs + header->priv_count);
-        auto const strings = reinterpret_cast<char const*>(regions + header->region_count);
+        auto const strings = kos_table_strings(header);
         for (uint16_t i = 0; i < header->task_count; i++)
         {
             if (strcmp(&strings[tasks[i].name], name) == 0)
@@ -110,7 +106,8 @@ namespace harness
         size_t const size = sizeof(kos_table_header) + header->task_count * sizeof(kos_table_task)
                             + header->grant_count * sizeof(kos_table_grant) + header->ref_count * sizeof(kos_table_ref)
                             + header->priv_count * sizeof(kos_table_priv)
-                            + header->region_count * sizeof(kos_table_region) + header->strings_size;
+                            + header->region_count * sizeof(kos_table_region) + header->pin_count * sizeof(uint16_t)
+                            + header->strings_size;
         bytes_.resize((size + sizeof(uint64_t) - 1u) / sizeof(uint64_t));
         memcpy(bytes_.data(), header, size);
         header_ = reinterpret_cast<kos_table_header const*>(bytes_.data());

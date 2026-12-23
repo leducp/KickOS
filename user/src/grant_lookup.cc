@@ -46,7 +46,7 @@ namespace
         t.ref = reinterpret_cast<kos_table_ref const*>(t.grant + header->grant_count);
         auto const priv = reinterpret_cast<kos_table_priv const*>(t.ref + header->ref_count);
         t.region = reinterpret_cast<kos_table_region const*>(priv + header->priv_count);
-        t.strings = reinterpret_cast<char const*>(t.region + header->region_count);
+        t.strings = kos_table_strings(header);
         return t;
     }
 

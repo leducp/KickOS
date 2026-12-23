@@ -1908,9 +1908,42 @@ namespace kickos
             {
                 return -KOS_EFAULT;
             }
-            if (out->rsv0 != 0)
+            return 0;
+        }
+
+        // Gives the task a create built its pins: free ones from a creator holding AUTH_PINS, else
+        // the creator's own, lent. 0, -KOS_EFAULT, or task_pin_claim's refusal. A refused create
+        // frees the task, and its pins go back.
+        int pins_give(Thread* c, kos_task_params const& tp, Task* t)
+        {
+            if (tp.pin_count == 0)
+            {
+                return 0;
+            }
+            Task const* from = c->task;
+            if (cap_check_authority(c, AUTH_PINS))
+            {
+                from = nullptr;
+            }
+            uintptr_t const pu = reinterpret_cast<uintptr_t>(tp.pins);
+            if ((pu & (alignof(uint16_t) - 1)) != 0)
             {
                 return -KOS_EINVAL;
+            }
+            for (uint8_t i = 0; i < tp.pin_count; i++)
+            {
+                uint16_t pin = 0;
+                uintptr_t const at = pu + i * sizeof(pin);
+                if (not user_readable_ok(at, sizeof(pin))
+                    or not kaccess_from_user(&pin, user_space_of(c), at, sizeof(pin)))
+                {
+                    return -KOS_EFAULT;
+                }
+                int const rc = task_pin_claim(t, pin, from);
+                if (rc != 0)
+                {
+                    return rc;
+                }
             }
             return 0;
         }
@@ -2569,6 +2602,12 @@ namespace kickos
             rc = task_build(c, tp.block, tp.size, attr, static_cast<size_t>(sel), lock, &t);
             if (rc != 0)
             {
+                return rc;
+            }
+            rc = pins_give(c, tp, t);
+            if (rc != 0)
+            {
+                task_drop_hold(t, lock);
                 return rc;
             }
             Thread* held = nullptr;

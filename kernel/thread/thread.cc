@@ -106,34 +106,48 @@ namespace kickos
 #endif
 #endif
 
-    // One holder per device window, matched on RANGES and not on region slots, so equal,
-    // containing and straddling requests all refuse while an adjacent window stays
-    // admissible. A holder counts from its spawn, a deferred start included, until its exit
-    // drops its device regions, before the teardown can wake a supervisor into a respawn. Check
-    // and commit both sit inside thread_create_call's function-scope IrqLock. A null `outside`
-    // asks about every holder: a thread whose task is gone has already dropped its device
-    // regions.
-    bool dev_window_held_outside(uintptr_t base, size_t size, Task const* outside)
+    namespace
     {
-        uintptr_t const last = base + size - 1u;
-        Kernel& k = kernel();
-        for (int i = 0; i < k.threads.next; i++)
+        // Whether a live thread of task `task`, or with `by` false of any other, holds a device
+        // window over [base, base + size), matched on RANGES and not on region slots, so equal,
+        // containing and straddling requests all refuse while an adjacent window stays
+        // admissible. A holder counts from its spawn, a deferred start included, until its exit
+        // drops its device regions, before the teardown can wake a supervisor into a respawn. Check
+        // and commit both sit inside thread_create_call's function-scope IrqLock. A null `task`
+        // with `by` false asks about every holder: a thread whose task is gone has already dropped
+        // its device regions.
+        bool dev_window_held(uintptr_t base, size_t size, Task const* task, bool by)
         {
-            Thread const& t = k.threads.slots()[i];
-            if (t.state == ThreadState::EXITED or t.task == outside)
+            uintptr_t const last = base + size - 1u;
+            Kernel& k = kernel();
+            for (int i = 0; i < k.threads.next; i++)
             {
-                continue;
-            }
-            for (arch_mpu_region const& r : t.mpu)
-            {
-                if ((r.attr & ARCH_MPU_DEV) != 0
-                    and grant_ranges_overlap(base, last, r.base, r.base + r.size - 1u))
+                Thread const& t = k.threads.slots()[i];
+                if (t.state == ThreadState::EXITED or (t.task == task) != by)
                 {
-                    return true;
+                    continue;
+                }
+                for (arch_mpu_region const& r : t.mpu)
+                {
+                    if ((r.attr & ARCH_MPU_DEV) != 0
+                        and grant_ranges_overlap(base, last, r.base, r.base + r.size - 1u))
+                    {
+                        return true;
+                    }
                 }
             }
+            return false;
         }
-        return false;
+    }
+
+    bool dev_window_held_outside(uintptr_t base, size_t size, Task const* t)
+    {
+        return dev_window_held(base, size, t, false);
+    }
+
+    bool dev_window_held_by(uintptr_t base, size_t size, Task const* t)
+    {
+        return dev_window_held(base, size, t, true);
     }
 
     bool dev_window_free(uintptr_t base, size_t size)

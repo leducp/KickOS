@@ -421,6 +421,8 @@ int kos_program_find(char const* name, kos_program_t* out_prog);
 // answers -KOS_EPERM. A create ends the dead incarnation's creator hold, whose handle then answers
 // -KOS_EBADF. A declaration with neither `restart` nor `start: on_request` starts once: a create
 // of it after its first incarnation started answers -KOS_EPERM.
+// params->pins are pins the creator's task holds and lends the new one, which has them until it,
+// or a task that lent them, is dead: -KOS_EACCES for one the creator's task does not hold.
 // Never waits: an instance whose last incarnation has ended and is not yet dead, its members
 // still running to their deaths or sweeping, a declared line still retiring from its last holder,
 // or an IRQ binding the last incarnation released still retiring, answers -KOS_EAGAIN, and a
@@ -739,11 +741,17 @@ int kos_periph_reg_write(uint32_t window, uint32_t offset, uint32_t value);
 // reserved index below KOS_CAP_FIRST_DYNAMIC, the kernel's seat.
 int kos_cap_narrow(kos_cap_t cap, uint32_t mask);
 
-// One-shot init-time pin-function config: point pin `pin` of port `port` at raw
-// chip function code `func` (the PC/PCR encoding, opaque here). Needs AUTH_PINMUX.
-// Returns 0, -KOS_EPERM (no authority), -KOS_EINVAL (out of range), -KOS_EBUSY
-// (kernel-owned pin, e.g. the console/diag-LED), or -KOS_ENOSYS (no chip backend).
-int kos_pinmux_set(uint32_t port, uint32_t pin, uint32_t func);
+// Writes `word`, the chip's own encoding of a pin's function and pad, to pin `pin`, which the
+// caller's task holds: its composition gave it, by a board device over a raw device the task
+// holds or by name, or its creator lent it.
+// Returns 0, or the first refusal in this order:
+//   -KOS_ENOSYS  a chip that numbers no pin.
+//   -KOS_EINVAL  no such pin.
+//   -KOS_EACCES  a pin the task does not hold, one lent to it by a task since dead included.
+//   -KOS_EINVAL  a function the chip file does not state for the pin, or -KOS_EACCES for one of a
+//                device no thread of the task holds the window of.
+//   -KOS_EINVAL  bits the chip does not define.
+int kos_pinmux_set(kos_pin_t pin, uint32_t word);
 
 // Retune the core clock to a P-state. Returns the ACTUALLY-LANDED core Hz, which the caller
 // must compare against what the requested point implies. Needs KOS_AUTH_PSTATE. Returns 0

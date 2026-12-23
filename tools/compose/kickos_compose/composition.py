@@ -6,11 +6,13 @@ import re
 
 from ruamel.yaml.nodes import MappingNode, ScalarNode
 
-from .descriptions import PART, check_board, check_boot, cluster_views, reaches, unit_views
+from .descriptions import (
+    PART, check_board, check_boot, chip_pin, cluster_views, has_gpio, reaches, unit_views,
+)
 from .manifest import CORES, read_manifest
 from .region import ram_size
 from .supply import FarStdout, check_drivers, check_priorities, check_scheduling, check_supply
-from .subset import FILE_NAME, IDENTIFIER, PROGRAM_NAME, File, Report, index_below, line_of, read_utf8
+from .subset import FILE_NAME, IDENTIFIER, PIN, PROGRAM_NAME, File, Report, index_below, line_of, read_utf8
 
 COMPOSITION_VERSIONS = (1,)
 COMPOSITION_FIELDS = ("version", "board", "cluster", "stdout", "ends", "accepts", "heap", "init", "budgets", "caps",
@@ -18,7 +20,7 @@ COMPOSITION_FIELDS = ("version", "board", "cluster", "stdout", "ends", "accepts"
 INIT_FIELDS = ("priority",)
 TASK_FIELDS = (
     "name", "program", "driver", "stack", "priority", "ceiling", "core", "devices", "lines", "serves", "uses",
-    "maps", "watches", "authority", "accepts", "restart", "start", "drivers", "budgets", "caps",
+    "maps", "watches", "authority", "accepts", "restart", "start", "drivers", "budgets", "caps", "pins",
 )
 # A declaration's capability tables: the width each thread takes where its spawn asks none, and the
 # sum of the widths of its live threads, its CAP_SLOTS budget.
@@ -30,8 +32,7 @@ HOSTED_FIELDS = ("name", "driver", "priority", "devices", "lines", "serves", "ac
 USE_FIELDS = ("path", "slots", "rights")
 SHARED_FIELDS = ("name", "size", "cache", "partition")
 SHARED_REQUIRED = ("name", "size", "cache")
-AUTHORITIES = ("memory", "pinmux", "pstate", "irq", "system", "console", "tasks", "bus_master",
-               "bootloader", "realtime")
+AUTHORITIES = ("memory", "pstate", "irq", "system", "console", "tasks", "bus_master", "bootloader", "realtime")
 NOT_NEEDED = {
     "no_protection": ("a build that enforces nothing or a unit `none`, and every unit here translates, "
                       "which no build turns off"),
@@ -104,6 +105,10 @@ class Task:
         self.maps = []
         self.grants = []
         self.lines = []
+        # The pins it names, as (pin, node), and every pin it holds once admitted, its drivers' too,
+        # each with the node that gives it.
+        self.named_pins = []
+        self.pins = {}
         self.accepts = []
         self.unresolved = False
         self.entry = False
@@ -206,6 +211,8 @@ class Admitted:
         self.offsets = {}
         # The init's budgets and every pool's size (supply.Sizing).
         self.sizing = sizing
+        # {pin: why} of the pins this node's kernel holds.
+        self.kernel_pins = {}
         # The conduit PSCI answers on for its kernel entered at EL1, None off armv8a, the node
         # stating it and where it comes from.
         self.psci_el1 = None
@@ -310,6 +317,7 @@ def admit_composition(path, text, platform, report, cache, manifest, partition=F
     check_restart(f, top, named)
     if chip is not None:
         check_ownership(f, tasks, dynamic, chip, cluster, board, stdout, manifest)
+        kernel_pins = check_pins(f, tasks, board, console_device(board, manifest))
     if chip is not None and manifest is not None:
         check_window_rule(f, top.get("board", root), chip, cluster, manifest)
         check_encoding(f, tasks, dynamic, chip, cluster, manifest)
@@ -332,6 +340,7 @@ def admit_composition(path, text, platform, report, cache, manifest, partition=F
         admitted = Admitted(root, tasks, shared, stdout, top.get("ends"), heap, init_priority, chip, board, cluster,
                             manifest, translating, accepts, sizing, dynamic)
         admitted.psci_el1, admitted.psci_node, admitted.psci_from = psci
+        admitted.kernel_pins = kernel_pins
         check_psci(f, admitted)
         return admitted
     return None
@@ -826,6 +835,14 @@ def check_task(f, item, index, chip, cluster, board_less, base_stack, host=None,
             f.refuse(values["watches"], "encoding.watches",
                      "%s watches %d tasks, and the i-th it watches raises bit i of its %d-bit notification"
                      % (what, len(items), WATCH_BITS))
+    if "pins" in values:
+        for node in f.sequence(values["pins"], "%s pins" % what) or ():
+            pin = f.name(node, "%s pin" % what, PIN)
+            if pin is None or chip_pin(f, chip, node, "%s pin" % what, pin) is None:
+                continue
+            if has_gpio(f, chip, node, "%s pin" % what, pin):
+                task.named_pins.append((pin, node))
+        unique(f, task.named_pins, "%s pins" % what)
     if "authority" in values:
         items = f.sequence(values["authority"], "%s authority" % what)
         held = []
@@ -857,7 +874,7 @@ def check_task(f, item, index, chip, cluster, board_less, base_stack, host=None,
     if task.on_request:
         # A task started on request serves the endpoint its creator passes it: a driver's
         # declaration publishes it as the console, and a program's reports its first receive.
-        for field in ("driver", "serves", "uses", "maps", "devices", "lines", "watches", "restart"):
+        for field in ("driver", "serves", "uses", "maps", "devices", "lines", "watches", "restart", "pins"):
             if field == "driver" or (field == "serves" and (program or "driver" in values)):
                 continue
             if field in values:
@@ -1587,6 +1604,37 @@ def check_ownership(f, tasks, dynamic, chip, cluster, board, stdout, manifest):
             holder = "it belongs to %s, which serves `stdout`" % stdout.label()
         f.refuse(grant.node, "ownership.console",
                  "%s holds `%s`, %s console device, and %s" % (grant.task.label(), grant.path, whose, holder))
+
+
+def check_pins(f, tasks, board, console):
+    """Gives each task its pins: those of every board device over a raw device it or a driver it
+    hosts holds, and those it names. A pin has one holder, the kernel being one: `console` is the
+    device it drives here. Returns the pins the kernel holds, each with why."""
+    kernel = {}
+    if console == board.console and not any(grant.path == console for task in tasks for grant in task.grants):
+        for role, pin, selector in board.console_pins:
+            kernel[pin] = "the kernel's console drives"
+    for pin, reason in board.system.items():
+        kernel[pin] = "the board keeps for the system (%s)" % reason
+    held = {}
+    for task in tasks:
+        holder = task.hosted or task
+        found = [(pin, node, "") for pin, node in task.named_pins]
+        for grant in task.grants:
+            for row in board.devices:
+                if row.path == grant.path:
+                    found.extend((pin, grant.node, " of board device `%s`" % row.name)
+                                 for pin in row.pins + row.chip_selects)
+        for pin, node, row in found:
+            if pin in kernel:
+                f.refuse(node, "ownership.pin",
+                         "%s holds pin `%s`%s, which %s" % (holder.label(), pin, row, kernel[pin]))
+            elif held.setdefault(pin, (holder, node))[0] is not holder:
+                f.refuse(node, "ownership.pin", "%s holds pin `%s`%s, which %s holds on line %d"
+                         % (holder.label(), pin, row, held[pin][0].label(), line_of(held[pin][1])))
+            else:
+                holder.pins.setdefault(pin, node)
+    return kernel
 
 
 def console_device(board, manifest):

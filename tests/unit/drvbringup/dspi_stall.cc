@@ -195,7 +195,7 @@ extern "C"
         return g_clock_hz;
     }
 
-    int kos_pinmux_set(uint32_t, uint32_t, uint32_t)
+    int kos_pinmux_set(kos_pin_t, uint32_t)
     {
         return 0;
     }

@@ -7,6 +7,7 @@
 
 import os
 
+from .chip import pin_id
 from .composition import AUTHORITIES, Cache, admit_composition, amp_port, read_composition, region_size
 from .descriptions import check_chip, host_runs
 from .manifest import read_manifest
@@ -20,6 +21,8 @@ COUNT_LIMIT = 0xFFFF
 # The largest value a 16-bit field that can hold KOS_TABLE_NONE (0xFFFF) carries.
 FIELD_LIMIT = 0xFFFE
 STRINGS_LIMIT = 0xFFFFFFFF
+# The most pins one kos_task_create gives.
+PIN_LIMIT = 0xFF
 EVENTS = "/init/events"
 STATUS = "/init/status"
 CAPABILITY_KINDS = ("endpoint_serve", "endpoint_use", "notification", "line", "port", "endpoint_hosted")
@@ -81,6 +84,8 @@ class TaskEntry:
         self.use_count = 0
         self.first_watch = 0
         self.watch_count = 0
+        self.first_pin = 0
+        self.pin_count = 0
         # Each charged kind's budget, by kind, in the kernel build's kind order.
         self.budgets = {}
         # The capability-table width its threads take where their spawn asks none.
@@ -130,6 +135,7 @@ class Table:
         self.refs = []
         self.privs = []
         self.regions = []
+        self.pins = []
         self.strings = Pool()
         # Each entry symbol once, as (symbol, "program" or "driver"), in first-use order.
         self.externs = []
@@ -356,6 +362,9 @@ def build(admitted):
             entry.host = task.hosted.index
         if task.core is not None:
             entry.core_mask = 1 << task.core
+        entry.first_pin = len(table.pins)
+        entry.pin_count = len(task.pins)
+        table.pins.extend(pin_id(admitted.chip, pin) for pin in task.pins)
         entry.first_grant = len(table.grants)
         windows = []
 
@@ -526,6 +535,8 @@ def check_table(f, root, table):
         ("holds %d refs", len(table.refs), COUNT_LIMIT),
         ("holds %d privileged registers", len(table.privs), COUNT_LIMIT),
         ("holds %d regions", len(table.regions), COUNT_LIMIT),
+        ("holds %d pins", len(table.pins), COUNT_LIMIT),
+        ("gives one task %d pins", max([task.pin_count for task in table.tasks] + [0]), PIN_LIMIT),
         ("holds %d bytes of strings", table.strings.size, STRINGS_LIMIT),
         ("names catalogue driver %d", max(drivers + [0]), FIELD_LIMIT),
         ("names line %d of a device", max(lines + [0]), FIELD_LIMIT),
@@ -677,6 +688,7 @@ def render(table, source, composition=None, output="table.c"):
         ("ref", "struct kos_table_ref", len(table.refs)),
         ("priv", "struct kos_table_priv", len(table.privs)),
         ("region", "struct kos_table_region", len(table.regions)),
+        ("pin", "uint16_t", len(table.pins)),
         ("strings", "char", pool.size),
     ]
     present = [array for array in arrays if array[2] > 0]
@@ -714,6 +726,7 @@ def render(table, source, composition=None, output="table.c"):
     out.append("        .ref_count = %d," % len(table.refs))
     out.append("        .priv_count = %d," % len(table.privs))
     out.append("        .region_count = %d," % len(table.regions))
+    out.append("        .pin_count = %d," % len(table.pins))
     out.append("        .strings_size = %d," % pool.size)
     out.append("        .init_priority = %d," % table.init_priority)
     out.append("    },")
@@ -763,6 +776,8 @@ def render(table, source, composition=None, output="table.c"):
             out.append("            .first_watch = %d," % task.first_watch)
             out.append("            .watch_count = %d," % task.watch_count)
             out.append("            .host = %s," % none_or(task.host))
+            out.append("            .first_pin = %d," % task.first_pin)
+            out.append("            .pin_count = %d," % task.pin_count)
             out.append("        },")
         out.append("    },")
     if table.grants:
@@ -811,6 +826,8 @@ def render(table, source, composition=None, output="table.c"):
             out.append("        [%d] = { .name = %d, .size = 0x%Xu, .offset = 0x%Xu, .flags = %s },"
                        % (n, pool.offsets[region.name], region.size, offset, bits(flags, REGION_FLAGS)))
         out.append("    },")
+    if table.pins:
+        out.append("    .pin = { %s }," % ", ".join("%d" % pin for pin in table.pins))
     if pool.texts:
         # The literal's own terminator is the last string's, so the array holds the pool exactly.
         out.append("    .strings =")
@@ -1168,9 +1185,10 @@ def dump(table):
     if table.ends_task is not None:
         flags.append("ends_task")
     out = ["header magic=ok version=%d flags=%s ends_task=%s tasks=%d grants=%d refs=%d privs=%d regions=%d "
-           "strings=%d init_priority=%d"
+           "pins=%d strings=%d init_priority=%d"
            % (table.version, names_or_dash(flags), none_text(table.ends_task), len(table.tasks), len(table.grants),
-              len(table.refs), len(table.privs), len(table.regions), pool.size, table.init_priority)]
+              len(table.refs), len(table.privs), len(table.regions), len(table.pins), pool.size,
+              table.init_priority)]
     for n, task in enumerate(table.tasks):
         names = []
         if task.console:
@@ -1188,11 +1206,12 @@ def dump(table):
         if task.program is not None and task.program != "main":
             program = task.program
         out.append("task %d name=%s entry=%s driver=%s stack=%d block=%d priority=%d ceiling=%d restart_max=%d flags=%s "
-                   "core_mask=0x%X authority=%s grants=%d+%d cap_grants=%d uses=%d+%d watches=%d+%d host=%s program=%s"
+                   "core_mask=0x%X authority=%s grants=%d+%d cap_grants=%d uses=%d+%d watches=%d+%d host=%s "
+                   "pins=%d+%d program=%s"
                    % (n, task.name, task.entry, none_text(task.driver), task.stack, task.block, task.priority,
                       task.ceiling, task.restart_max, flags, task.core_mask, names_or_dash(task.authority), task.first_grant, task.grant_count,
                       task.cap_grant_count, task.first_use, task.use_count, task.first_watch, task.watch_count,
-                      none_text(task.host), program))
+                      none_text(task.host), task.first_pin, task.pin_count, program))
     for n, task in enumerate(table.tasks):
         if task.driver is None:
             continue
@@ -1227,6 +1246,8 @@ def dump(table):
             offset = region.offset
         out.append("region %d name=%s size=0x%X offset=0x%X flags=%s"
                    % (n, region.name, region.size, offset, names_or_dash(names)))
+    for n, pin in enumerate(table.pins):
+        out.append("pin %d id=%d" % (n, pin))
     for text in pool.texts:
         out.append("string %d %s" % (pool.offsets[text], text))
     return "\n".join(out) + "\n"

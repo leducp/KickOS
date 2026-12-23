@@ -149,7 +149,7 @@ of gates in the syscall surface, each guarding an act with fleet-wide consequenc
 | Authority | Guards |
 |---|---|
 | `AUTH_MEMORY` | carving RAM from the shared arena; granting an MMIO window at spawn; self-granting a carved range into the caller's own region set |
-| `AUTH_PINMUX` | configuring a pin's function in the shared mux block |
+| `AUTH_PINS` | giving a new task its pins, which the init alone does |
 | `AUTH_PSTATE` | retuning the core clock, which retimes every thread's deadlines |
 | `AUTH_IRQ` | binding an interrupt line's dispatch, and arming a controller line |
 | `AUTH_SYSTEM` | ending the system: shutdown and reboot |
@@ -418,8 +418,8 @@ Confining a bring-up thread's *memory* is worth something, but it is not the pri
 The prize is that **an authority can be dropped.**
 
 An authority carried in a boolean is a property of the thread for the thread's whole
-life. A bring-up body muxes the board's pins once, during setup, and then has no
-legitimate need for `AUTH_PINMUX` ever again -- but with a flag it keeps it, through
+life. A bring-up body claims its interrupt lines once, during setup, and then has no
+legitimate need for `AUTH_IRQ` ever again -- but with a flag it keeps it, through
 the entire run of the application, including every path through application code that
 has since gone wrong. There is no operation that takes it away, because there is
 nothing to take away: the bit *is* the thread's identity.

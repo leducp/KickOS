@@ -67,7 +67,8 @@ namespace kickos
             TEST_F(SysWitness, the_whole_word_passes_the_gate_and_an_unknown_op_is_einval)
             {
                 uint8_t volatile word = SEEN;
-                cap_seat_authority(caller_, CAP_AUTH_ALL);
+                // AUTH_PINS is the init's alone, so a composed task's whole word is short of it.
+                cap_seat_authority(caller_, CAP_AUTH_ALL & ~AUTH_PINS);
                 EXPECT_EQ(static_cast<int64_t>(syscall_dispatch(KOS_SYS_WITNESS_UACCESS, 99,
                                                                 reinterpret_cast<uintptr_t>(&word),
                                                                 0, 0, 0)),

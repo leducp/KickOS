@@ -14,35 +14,57 @@
 
 namespace kickos::imxrt1062::reg::iomuxc
 {
-    // SW_MUX_CTL_PAD registers, one word per pad: GPIO_AD_B0_00 (GPIO1.IO00) at 0x0BC and
-    // GPIO_B0_00 (GPIO2.IO00) at 0x13C.
-    constexpr uintptr_t SW_MUX_AD_B0_00 = mmap::IOMUXC_BASE + 0xBCu;
-    constexpr uintptr_t SW_MUX_B0_00 = mmap::IOMUXC_BASE + 0x13Cu;
+    // The pad GPIO port `bank`'s pin `bit` leaves by, counted from GPIO_EMC_00: 42 EMC pads, then
+    // the 32 of AD_B0 and AD_B1, the 32 of B0 and B1, the 6 of SD_B0 and the 12 of SD_B1. Port 3
+    // takes SD_B1, SD_B0 and the last 10 of EMC, in that order (Table 10-1, pp.300-303).
+    constexpr uint32_t pad_index(uint32_t bank, uint32_t bit)
+    {
+        switch (bank)
+        {
+            case 1u:
+            {
+                return 42u + bit;
+            }
+            case 2u:
+            {
+                return 74u + bit;
+            }
+            case 3u:
+            {
+                if (bit < 12u)
+                {
+                    return 112u + bit;
+                }
+                if (bit < 18u)
+                {
+                    return 106u + (bit - 12u);
+                }
+                return 32u + (bit - 18u);
+            }
+            default:
+            {
+                return bit;
+            }
+        }
+    }
 
-    // The SW_MUX_CTL_PAD of GPIO bank 1's or 2's pad `bit`: bank 1 is GPIO_AD_B0_00 onwards and
-    // bank 2 GPIO_B0_00 onwards, each B1 block following its B0 block without a gap.
+    // SW_MUX_CTL_PAD and SW_PAD_CTL_PAD, one word per pad from GPIO_EMC_00 at 0x014 and 0x204 (RM
+    // 11.6.1, 11.6.125).
     constexpr uintptr_t sw_mux(uint32_t bank, uint32_t bit)
     {
-        if (bank == 1u)
-        {
-            return SW_MUX_AD_B0_00 + bit * 4u;
-        }
-        return SW_MUX_B0_00 + bit * 4u;
+        return mmap::IOMUXC_BASE + 0x014u + pad_index(bank, bit) * 4u;
     }
-
-    // SW_PAD_CTL_PAD registers, laid out as the mux ones: GPIO_AD_B0_00 at 0x2AC and GPIO_B0_00 at
-    // 0x32C (RM 11.6.167, 11.6.199).
-    constexpr uintptr_t SW_PAD_AD_B0_00 = mmap::IOMUXC_BASE + 0x2ACu;
-    constexpr uintptr_t SW_PAD_B0_00 = mmap::IOMUXC_BASE + 0x32Cu;
-
     constexpr uintptr_t sw_pad(uint32_t bank, uint32_t bit)
     {
-        if (bank == 1u)
-        {
-            return SW_PAD_AD_B0_00 + bit * 4u;
-        }
-        return SW_PAD_B0_00 + bit * 4u;
+        return mmap::IOMUXC_BASE + 0x204u + pad_index(bank, bit) * 4u;
     }
+    // GPIO_AD_B0_00, GPIO_B0_00, GPIO_SD_B0_00, GPIO_SD_B1_00 and GPIO_EMC_41 (RM 11.6.43, 11.6.75,
+    // 11.6.107, 11.6.113, 11.6.42).
+    static_assert(sw_mux(1u, 0u) == mmap::IOMUXC_BASE + 0x0BCu and sw_mux(2u, 0u) == mmap::IOMUXC_BASE + 0x13Cu
+                      and sw_mux(3u, 12u) == mmap::IOMUXC_BASE + 0x1BCu
+                      and sw_mux(3u, 0u) == mmap::IOMUXC_BASE + 0x1D4u
+                      and sw_mux(3u, 27u) == mmap::IOMUXC_BASE + 0x0B8u,
+                  "a port's pin reaches another pin's pad");
 
     // The pads' reset value: push-pull, drive R0/6, keeper enabled (RM 11.6.199).
     constexpr uint32_t PAD_CTL_RESET = 0x10B0u;
@@ -62,11 +84,10 @@ namespace kickos::imxrt1062::reg::iomuxc
     constexpr uintptr_t GPR27 = mmap::IOMUXC_GPR_BASE + 0x6Cu;
 
     // SW_MUX_CTL_PAD field encoding.
-    constexpr uint32_t MUX_MODE_MASK = 0x7u;  // MUX_MODE[3:0] (only 0..7 defined per pad)
-    constexpr uint32_t SION_BIT = 1u << 4;    // software-input-on
+    constexpr uint32_t SION_BIT = 1u << 4;     // software-input-on
     constexpr uint32_t MUX_FIELD_MASK = 0x1Fu; // MUX_MODE | SION, the bits arch_pinmux_set writes
 
-    constexpr uint32_t MUX_ALT5 = 5u; // ALT5 = GPIO, on every pad of banks 1 and 2
+    constexpr uint32_t MUX_ALT5 = 5u; // ALT5 = GPIO, on every pad of this block
 }
 
 #endif

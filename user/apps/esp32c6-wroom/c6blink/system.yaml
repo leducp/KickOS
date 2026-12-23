@@ -14,4 +14,4 @@ tasks:
     priority: 10
     ceiling: 10
     devices: [/raw/gpio]
-    authority: [pinmux]
+    pins: [GPIO10]

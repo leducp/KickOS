@@ -135,6 +135,7 @@ tasks:
     driver: testdrv
     serves: /svc/test
     priority: 11
+    pins: [P5.8]
     restart: { max: 1 }
 
   - name: client
@@ -142,6 +143,7 @@ tasks:
     stack: 2048
     priority: 8
     ceiling: 8
+    pins: [P5.9]
     uses: [/svc/test]
 
   - name: watcher

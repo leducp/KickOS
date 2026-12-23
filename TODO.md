@@ -235,8 +235,6 @@ line each. Close one by fixing it or by moving it to the reference page that own
 - [ ] **A stuck I2C bus on a controller with no clock-pulse primitive.** One shared helper on the GPIO
       class (M11.8.2) bit-bangs the bus's two pins. Until then such an engine answers `-KOS_EBUSY` at
       open (`user/include/kickos/driver/i2c.h`).
-- [ ] **M11.8: an I2C client holds the whole `pinmux` authority.** It narrows to the bus row's pins and
-      words with the per-task pin sets.
 - [ ] **What the clock service (M11.7) takes over:**
       - **A clock retune is refused while a driver owns the console** (`cpu_clock_set` in
         `kernel/time/clock_select.cc`), because the kernel cannot recompute a driver's baud. Other
@@ -302,27 +300,29 @@ listed only for what no emulator and no host test shows.
 
 ### Several boards
 
-- [ ] **UART receive has run on frdmk64f and pizero2350 alone**, since the bench tools send no byte.
-      Give them a host sender, then:
+- [ ] `rootauth` wherever a capture of it exists, and `selftest` but on f411disco, frdmk64f and
+      xmc4800-relax: their authority arms now claim an interrupt line where they muxed a pin (M11.8).
+- [ ] **UART receive has run on frdmk64f, pizero2350 and picopi alone**, since the bench tools send no
+      byte. Give them a host sender, then:
       - run `uartirqwit` on every other board with a UART driver; the cables of f411disco and rx72m carry
-        no wire to the board's receive pin. On each part it also shows the receive
-        interrupt or timeout, a byte with a framing, parity or break error dropped and counted, and an
+        no wire to the board's receive pin;
+      - on every part, show a byte with a framing, parity or break error dropped and counted, and an
         overrun counted in `rx_dropped`; a noisy byte counted in `rx_noise` on f411disco, blackpill and
         frdmk64f needs a line that is noisy and still frames;
-      - send a byte to the CDC console of picopi and pizero2350. teensy41 has taken a few, from a
-        terminal's echo.
+      - send a byte to the CDC console of pizero2350. teensy41 has taken a few, from a terminal's echo.
 - [ ] **By eye, the terminal panic's LED blink:** teensy41, esp32-wroom, esp32c6-wroom, xmc4800-relax,
       f411disco, blackpill, and picopi on an official Pico (the bench's clone has no LED on GPIO25).
 - [ ] **The console driver's bring-up line with no client writing** (`uartquiet`): every board with a
-      UART console driver but rx72m, xmc4800-relax, esp32c6-wroom, esp32-wroom, f411disco and frdmk64f.
-- [ ] **The USB consoles of picopi and teensy41 under the current driver class** (`usbcdcwit`,
-      `wallclock_usb`), each opening its device by window place.
+      UART console driver but rx72m, xmc4800-relax, esp32c6-wroom, esp32-wroom, f411disco, frdmk64f and
+      picopi.
+- [ ] **The USB console of teensy41 under the current driver class** (`usbcdcwit`,
+      `wallclock_usb`), opening its device by window place.
 - [ ] **A rate at each end of the divisor's range**, on every UART engine that programs one.
 - [ ] **A capture crossing a 32-bit wrap of the clock** on f411disco, teensy41 and rx72m, whose wrap is
       now counted by the overflow interrupt; `sam3x8e` once a due works.
-- [ ] **A plain reboot on picopi (watchdog) and teensy41 (AIRCR).**
+- [ ] **A plain reboot on teensy41 (AIRCR).**
       `rebootdemo` lands in the boot device there and never reaches it.
-- [ ] **A failed CDC bring-up traps** (a planted failure): picopi, teensy41.
+- [ ] **A failed CDC bring-up traps** (a planted failure): teensy41.
 - [ ] **The USB console across an unplug, a replug and a host suspend** (picopi, pizero2350, teensy41).
       Waits for a bench that powers the board from another supply. After a replug the stream resumes
       with the identity rows and loses at most one packet, counted in `tx_dropped`; after a suspend it
@@ -346,18 +346,9 @@ listed only for what no emulator and no host test shows.
 - [ ] A J-Link finds the debug port of a running KickOS and cannot power it up, so a reflash needs
       a power cycle into BOOTSEL. The cause is unknown; that both cores asleep gate the debug bus is a
       guess.
-- [ ] The selftest and `uartconsole` under `pl011uart`, judged by `tests/integration/check_uartconsole.sh`.
-      QEMU's PL011 never refuses a byte, ignores the divisor and never sets BUSY, so what is owed is
-      the transmit interrupt and its refill, the receive timeout, the flush asleep on BUSY, and stick
-      parity.
-- [ ] One capture of a byte queued under a stopped transmitter and then an LCR_H write with FEN clear.
-      The manuals disagree on whether it flushes the FIFO, and `arch_console_reclaim` states both.
+- [ ] Under `pl011uart`: the flush asleep on BUSY, and stick parity. QEMU's PL011 never sets BUSY.
 - [ ] A driver granted UART1 echoing bytes through a loopback wire: its reset released by
       `kos_periph_enable`, its clock from `kos_periph_clock_hz`.
-- [ ] `ucasrewind` from a `KICKOS_WITNESS_REWIND` build, judged by `tests/integration/check_rewind.sh`:
-      the first run of the PendSV rewind.
-- [ ] `pspguard_svcdepth`: the SVC frame built on the kernel block, which no emulator shows, none having
-      an armv6m privilege ring.
 
 ### RP2350 (pizero2350)
 
@@ -367,6 +358,8 @@ listed only for what no emulator and no host test shows.
       again. Two things the boot does not report: the flash read mode the boot ROM settles on by trial,
       and the fall back to 12 MHz where a PLL does not lock (`arch/arm/chip/rp2xxx`). Report both.
 - [ ] Stick parity on the PL011.
+- [ ] A pin of the upper bank (GPIO32 to 47) muxed on the board, whose SD card and HDMI sit there: none
+      has been.
 - [ ] A `KICKOS_SPLIM_PLANT` capture that goes red with the stack limits restored after SP.
 - [ ] pizero2350-flat: the PMSAv8 regions rounded by the chip file's granule.
 
@@ -459,6 +452,8 @@ listed only for what no emulator and no host test shows.
 - [ ] A six-clock bit (ABCSE), and the kernel console on its HOCO fallback, which takes that bit too.
 - [ ] `i2cscan` on RIIC1: an empty bus, then a device on CN1 pin 10 (SCL1) and CN4 pin 5 (SDA1). It
       needs pull-ups on P20 and P21, and answers `-KOS_EBUSY` at open without them.
+- [ ] A pin's `ISEL` bit is not judged: a holder sets it on its own pin whatever line its task holds,
+      so two pins of one `IRQn` can both feed it. Goes with the pin watch (M11.8.3).
 - [ ] On a scope: an address NACK ending in a STOP, a device stretching past `until` and the STOP or
       reset after it, open's nine pulses, a read continued by a repeated START (`ICCR2.RS` written under
       the WAIT low-hold), and a deadline passing in the middle of a write.
@@ -466,6 +461,8 @@ listed only for what no emulator and no host test shows.
       and the open after it.
 - [ ] The RIIC pins' drive capacity: the manual gives its timing with high-drive output (UM Table
       65.39), and the pad word `kos_pinmux_set` takes carries no such bit. Goes with M11.8.1.
+- [ ] P53 and P65 have no PmnPFS register, so the chip file does not name them and no task can hold
+      them.
 - [ ] `ucasrewind` from a `KICKOS_WITNESS_REWIND` build with the `mov.l r15, 8[r0]` write-back dropped,
       going red on the word (command in `docs/reference/bench.md`). The green run exists.
 - [ ] The system's end masking interrupts (`mvtipl #15`, `arch/rx/chip/rx72m/chip_rx72m.cc`): no capture
@@ -543,6 +540,8 @@ Owed to a real part:
 - [ ] The UART bring-up: clock root, baud and pads; the console handover with the pads from the board
       file; a console on a UART the loader did not bring up, the boot-span EL refusal printing on it;
       a driver granted UART2 muxing its pads and echoing; UART4's RX with input select 8.
+- [ ] `platform/imx8mp/chip.yaml` names the UART pads alone. Name every pad: its GPIO is ALT0 on some and
+      ALT5 on others, which one `gpio` list for the chip cannot say. Goes with this chip's driver work.
 - [ ] The watchdogs: a boot with no firmware still up past 16 s; under the vendor firmware, what
       `kos_periph_enable` on a granted WDOG2 does. The store is the kernel's own
       (`arch/arm64/chip/imx8mp/chip_imx8mp.cc`), so a refusal more likely ends the system than the task.
@@ -682,7 +681,7 @@ Owed to a real part:
       `wq_confirm_resume` returns, a stack reused only once its thread is off its core, the first byte
       the RX72M console must write itself, no read-back wait on the RX CMTW start bit, the MPU before
       the cache on the RT1062, the TOR entry in place of an all-ones NAPOT on the ESP32-C6, and the
-      GPIO-matrix half of that chip's kernel-pin check. Each wants a test where a host can hold it.
+      GPIO-matrix half of that chip's pin mux refusals. Each wants a test where a host can hold it.
 - [ ] **The SMP trace ring has never met a real stall.** `KICKOS_SMP_TRACE` and
       `tools/smptrace_decode.py` tell three causes of a thread that never runs again, shown only on
       runs that pass. Use them first on the next lost wake; if the verdict does not separate the causes,

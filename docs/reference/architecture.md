@@ -142,11 +142,13 @@ because "we are seL4-like" otherwise reads as a promise that these are coming.
   requirement is per *thread*: a bring-up body
   muxing thirty pins needs thirty live slots in its own table, so the cost scales with
   **concurrency** and not with the pin count -- which is what makes it unanswerable at any table
-  size. So authority is granted per *class*, the bits `AUTH_MEMORY`, `AUTH_PINMUX`,
+  size. So authority is granted per *class*, the bits `AUTH_MEMORY`, `AUTH_PINS`,
   `AUTH_PSTATE`, `AUTH_IRQ`, `AUTH_SYSTEM`, `AUTH_CONSOLE`, `AUTH_TASKS`, `AUTH_BUS_MASTER`,
-  `AUTH_BOOTLOADER` and `AUTH_REALTIME`, rather than per instance. The
-  consequence is honest and worth stating: a holder of `AUTH_PINMUX` may mux **any** pin but one
-  its board file keeps for the kernel, which is refused `-KOS_EBUSY`.
+  `AUTH_BOOTLOADER` and `AUTH_REALTIME`, rather than per instance. A pin has an owner all the
+  same, outside every capability table: the kernel keeps one byte per pin naming the task that
+  holds it, `kos_pinmux_set` answers `-KOS_EACCES` for any other pin, and `AUTH_PINS` is the
+  init's alone, to give a task its pins when it creates it. Any other creator lends pins its own
+  task holds, until either task ends.
 
 The common thread is that a run is statically reserved for every possible thread -- the TCB holds
 only a pointer to its slot's chunk *directory* row, and the entries live in one slab carved at
@@ -1129,7 +1131,8 @@ than the block: the holder drives and reads its bank but cannot ROUTE a peripher
 pad. The rest of the block, `0x6009_1040` to its end, is the kernel-owned `gpio_matrix` device, so
 no window reaches the routing either. Re-muxing is out of reach on the other stage too -- IO MUX
 (`0x6009_0000`) and PCR (`0x6009_6000`) are never granted, and the pad plus out-sel are reached
-only through the mediated `arch_pinmux_set` seam, which refuses a kernel-owned pin on BOTH stages.
+only through the mediated `kos_pinmux_set` call, which writes BOTH stages of a pin its caller's
+task holds and of no other, and routes no signal of a device that task does not hold.
 LP_TEE (`0x600B_3400`), which holds the LP CPU's security mode, is kernel-owned as well.
 
 The caveat is what the window's own registers are: `W1TS`/`W1TC` and `ENABLE`/`ENABLE_W1TS` are

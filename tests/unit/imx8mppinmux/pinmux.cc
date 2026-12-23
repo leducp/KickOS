@@ -22,7 +22,7 @@ namespace
 
     pm::Plan grant(uint32_t bit, uint32_t func)
     {
-        return pm::plan(5u, bit, func, true, false);
+        return pm::plan(5u, bit, func);
     }
 }
 
@@ -50,16 +50,10 @@ TEST(Imx8mpPinmux, AMuxAloneWritesNothingElse)
     EXPECT_EQ(p.daisy, 0u);
 }
 
-TEST(Imx8mpPinmux, TheKernelsPadsAreBusy)
-{
-    EXPECT_EQ(pm::plan(5u, 22u, ALT0, true, true).rc, -KOS_EBUSY);
-}
-
 TEST(Imx8mpPinmux, AnUnlistedPadIsRefused)
 {
-    EXPECT_EQ(pm::plan(5u, 30u, ALT0, true, false).rc, -KOS_EINVAL);
-    EXPECT_EQ(pm::plan(4u, 24u, ALT0, true, false).rc, -KOS_EINVAL);
-    EXPECT_EQ(pm::plan(5u, 24u, ALT0, false, false).rc, -KOS_EINVAL);
+    EXPECT_EQ(pm::plan(5u, 30u, ALT0).rc, -KOS_EINVAL);
+    EXPECT_EQ(pm::plan(4u, 24u, ALT0).rc, -KOS_EINVAL);
 }
 
 TEST(Imx8mpPinmux, ABitNoFieldTakesIsRefused)
@@ -83,4 +77,10 @@ TEST(Imx8mpPinmux, Uart4sInputSelectIsFourBitsWide)
 TEST(Imx8mpPinmux, ATxdPadHasNoInputSelect)
 {
     EXPECT_EQ(grant(UART2_TXD, pm::DAISY_WRITE | (6u << pm::DAISY_SHIFT)).rc, -KOS_EINVAL);
+}
+
+TEST(Imx8mpPinmux, AnInputSelectGoesWithTheUartsOwnModeAlone)
+{
+    constexpr uint32_t ALT5 = 5u;
+    EXPECT_EQ(grant(UART2_RXD, ALT5 | pm::DAISY_WRITE | (6u << pm::DAISY_SHIFT)).rc, -KOS_EINVAL);
 }

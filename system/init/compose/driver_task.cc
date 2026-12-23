@@ -30,10 +30,7 @@ namespace
         auto const header = kickos_table;
         auto const tasks = reinterpret_cast<kos_table_task const*>(header + 1);
         auto const grants = reinterpret_cast<kos_table_grant const*>(tasks + header->task_count);
-        auto const refs = reinterpret_cast<kos_table_ref const*>(grants + header->grant_count);
-        auto const privs = reinterpret_cast<kos_table_priv const*>(refs + header->ref_count);
-        auto const regions = reinterpret_cast<kos_table_region const*>(privs + header->priv_count);
-        return Table{tasks, grants, reinterpret_cast<char const*>(regions + header->region_count)};
+        return Table{tasks, grants, kos_table_strings(header)};
     }
 
     // What a hosted driver's staging made, closed once its threads hold their own copies.
