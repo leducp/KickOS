@@ -19,6 +19,10 @@ Read by section: where the milestone stands, what is next in locked order, the b
 open blockers. **The only file that changes every milestone**, which is what lets the rest of the
 docs be read once. It carries no history, no rationale and no task list; it links out instead.
 
+### `constitution.md` -- how we decide
+One page: the rules a design, a review and a disagreement are checked against, each with the question to
+ask and one real case. What KickOS is stays in `reference/architecture.md`.
+
 ### `book/` -- The KickOS Book (how & why + teaching)
 The durable narrative: what KickOS is, why it is built this way, and a teach-how-a-microkernel-
 works text (prereq: minimal C/C++ + compile/link/flash; Tanenbaum as the further-reading spine).
