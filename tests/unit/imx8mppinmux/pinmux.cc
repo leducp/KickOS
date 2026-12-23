@@ -78,3 +78,9 @@ TEST(Imx8mpPinmux, ATxdPadHasNoInputSelect)
 {
     EXPECT_EQ(grant(UART2_TXD, pm::DAISY_WRITE | (6u << pm::DAISY_SHIFT)).rc, -KOS_EINVAL);
 }
+
+TEST(Imx8mpPinmux, AnInputSelectGoesWithTheUartsOwnModeAlone)
+{
+    constexpr uint32_t ALT5 = 5u;
+    EXPECT_EQ(grant(UART2_RXD, ALT5 | pm::DAISY_WRITE | (6u << pm::DAISY_SHIFT)).rc, -KOS_EINVAL);
+}

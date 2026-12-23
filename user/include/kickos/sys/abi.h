@@ -324,8 +324,9 @@ enum kos_syscall_nr
                                   //   unknown or no device window there (NO KOS_E*)
     KOS_SYS_PINMUX_SET = 33,  // (kos_pin_t, word) -> 0, or the first of: -KOS_ENOSYS (a chip that
                               //   numbers no pin), -KOS_EINVAL (no such pin), -KOS_EACCES (a pin
-                              //   the caller's task does not hold), -KOS_EINVAL (a word the chip
-                              //   does not define)
+                              //   the caller's task does not hold), -KOS_EINVAL (a function the
+                              //   pin has not) or -KOS_EACCES (one of a device the task does not
+                              //   hold), -KOS_EINVAL (a word the chip does not define)
     KOS_SYS_SHUTDOWN = 36,    // (status, enum kos_shutdown_outcome) -> does not return, or
                               //   -KOS_EPERM (no KOS_AUTH_SYSTEM, or KOS_AUTH_BOOTLOADER for that
                               //   outcome, or a reset asked on an AMP node that does not own it),

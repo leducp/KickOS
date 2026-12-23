@@ -150,6 +150,17 @@ memory:
     link: { region: RAM, access: rwx }
     ref: "Table 7-2 Memory Map, p.7-4"
 
+# The word kos_pinmux_set takes is a PCx code: bit 4 makes the pin an output, whose bits 2:0
+# select its driver, 0 the port's own. An input's source is picked at the peripheral, whose input
+# follows the pin whatever drives it: the kernel's check of a function guards what a pin drives,
+# never what a peripheral reads.
+pinmux:
+  shift: 0
+  mask: 0x7
+  when: { mask: 0x10, value: 0x10 }
+  gpio: [0]
+  ref: "Table 26-5 Standard PCx Coding, p.26-17"
+
 # Pins are PORT.PIN. A function is what the pin's IOCR selects; `in:` names an input path, and
 # its `input_select` is the DXnCR.DSEL value that picks the pin, DXnA being 0.
 pins:

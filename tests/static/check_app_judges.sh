@@ -216,6 +216,8 @@ tests/integration/check_k64dspi.sh;@lan9252|k64dspi-lan9252.capture||verdict|aft
 tests/integration/check_k64dspi.sh;@lan9252|k64dspi-lan9252.capture||verdict|swap|attempt 1: 0x87654321 (xfer OK)|attempt 1: 0x0 (xfer OK)
 tests/integration/check_rxdrv.sh|rxdrv.capture||mux|swap|general I/O rc 0|general I/O rc -16
 tests/integration/check_rxdrv.sh|rxdrv.capture||console-pin|drop|refused (-KOS_EACCES)|
+tests/integration/check_rxdrv.sh|rxdrv.capture||no-select|drop|PMR without PSEL|
+tests/integration/check_rxdrv.sh|rxdrv.capture||analog|drop|pinmux P80 ASEL|
 tests/integration/check_rxdrv.sh|rxdrv.capture||holder|drop|PASS periph_enable holder|
 tests/integration/check_rxdrv.sh|rxdrv.capture||error|swap|PASS periph_enable holder|FAIL periph_enable holder
 tests/integration/check_rxdrv.sh|rxdrv.capture||blink-start|drop|blinking LED6|
@@ -253,9 +255,11 @@ tests/integration/check_c6blink.sh|c6blink.capture||blink-start|drop|blinking GP
 tests/integration/check_c6blink.sh|c6blink.capture||blink|drop|PASS (pad tracked|
 tests/integration/check_c6blink.sh|c6blink.capture||error|swap|[c6blink] blink 4 pad=1/1|[c6blink] FAIL blink 4 pad=1/0
 tests/integration/check_c6blink.sh|c6blink.capture||cpu-gpio|drop|out-sel 28 rc|
-tests/integration/check_c6blink.sh|c6blink.capture||error|swap|PASS pinmux cpu-gpio out-sel 35 rc -22|FAIL pinmux cpu-gpio out-sel 35 rc 0
+tests/integration/check_c6blink.sh|c6blink.capture||error|swap|PASS pinmux out-sel 35 rc -22|FAIL pinmux out-sel 35 rc 0
+tests/integration/check_c6blink.sh|c6blink.capture||foreign-signal|drop|out-sel 9 rc|
+tests/integration/check_c6blink.sh|c6blink.capture||no-signal|drop|no out-sel rc|
 tests/integration/check_c6blink.sh|c6blink.capture||non-holder|drop|periph_enable non-holder|
-tests/integration/check_c6blink.sh|c6blink.capture||non-holder|order|out-sel 35 rc|periph_enable non-holder
+tests/integration/check_c6blink.sh|c6blink.capture||non-holder|order|no out-sel rc|periph_enable non-holder
 tests/integration/check_c6blink.sh|c6blink.capture||cpu-gpio|order|PASS (pad tracked|out-sel 28 rc
 tests/integration/check_c6blink.sh|c6blink.capture||announce|drop|poking UNGRANTED|
 tests/integration/check_c6blink.sh|c6blink.capture||killed|swap|thread 'c6poke'|thread 'c6blink'
@@ -685,6 +689,8 @@ tests/integration/check_trapnest.sh;576;292|trapnest.capture||band|swap|main ban
 tests/integration/check_trapnest.sh;576;292|trapnest.capture||panic|after|main ran after the worker|KERNEL PANIC: planted
 tests/integration/check_gpioblink.sh|gpioblink.capture||start|drop|driving port|
 tests/integration/check_gpioblink.sh|gpioblink.capture||error|after|driving port|[gpioblink] ERROR: pinmux rc -1, window /raw/port/5
+tests/integration/check_gpioblink.sh|gpioblink.capture||function|drop|is refused|
+tests/integration/check_gpioblink.sh|gpioblink.capture||error|swap|a function the pin has not is refused|ERROR: a function the pin has not answered rc 0
 tests/integration/check_gpioblink.sh|gpioblink.capture||cycle|swap|cycle 4 led=1 readback=1|cycle 4 led=1 readback=0
 tests/integration/check_gpioblink.sh|gpioblink.capture||cycle|drop|cycle 9 |
 tests/integration/check_gpioblink.sh|gpioblink.capture||verdict|swap|PASS (10 cycles, readback ok)|FAIL (readback did not track the drive)

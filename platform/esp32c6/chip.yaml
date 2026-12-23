@@ -162,6 +162,30 @@ memory:
     ref: "Table 5.3-1, p.171, and 5.3.3.1 External Memory Address Mapping, p.172"
   lp_sram: { base: 0x50000000, size: 0x4000, ref: "Table 5.3-1, p.171" }
 
+# The low half of the word kos_pinmux_set takes is IO_MUX_GPIOn_REG, whose MCU_SEL is the
+# function: 1 is the GPIO matrix, which drives the pad by the signal bits 31:24 name where bit 23
+# is set, 128 being the GPIO's own output.
+pinmux:
+  shift: 12
+  mask: 0x7
+  gpio: [1]
+  ref: "Register 7.20 IO_MUX_GPIOn_REG, p.282"
+  matrix:
+    shift: 24
+    mask: 0xFF
+    when: { mask: 0x800000, value: 0x800000 }
+    gpio: [128]
+    signals:
+      uart0.tx: 6
+      uart0.rts: 7
+      uart0.dtr: 8
+      uart1.tx: 9
+      uart1.rts: 10
+      uart1.dtr: 11
+      rmt.out0: 71
+      rmt.out1: 72
+    ref: "Table 7.11-1 Peripheral Signals via GPIO Matrix, pp.257-260"
+
 # Pins are GPIOn. A selector other than `gpio` is the IO MUX function its MCU_SEL selects. f1 is
 # every pad's GPIO function: a UART signal listed under it reaches the pad through the GPIO
 # matrix (Table 7.11-1, p.257), so any UART may use the pad.

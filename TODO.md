@@ -235,8 +235,6 @@ line each. Close one by fixing it or by moving it to the reference page that own
 - [ ] **A stuck I2C bus on a controller with no clock-pulse primitive.** One shared helper on the GPIO
       class (M11.8.2) bit-bangs the bus's two pins. Until then such an engine answers `-KOS_EBUSY` at
       open (`user/include/kickos/driver/i2c.h`).
-- [ ] **M11.8: an I2C client holds the whole `pinmux` authority.** It narrows to the bus row's pins and
-      words with the per-task pin sets.
 - [ ] **What the clock service (M11.7) takes over:**
       - **A clock retune is refused while a driver owns the console** (`cpu_clock_set` in
         `kernel/time/clock_select.cc`), because the kernel cannot recompute a driver's baud. Other
@@ -302,6 +300,8 @@ listed only for what no emulator and no host test shows.
 
 ### Several boards
 
+- [ ] `rootauth` wherever a capture of it exists, and `selftest` but on f411disco, frdmk64f and
+      xmc4800-relax: their authority arms now claim an interrupt line where they muxed a pin (M11.8).
 - [ ] **UART receive has run on frdmk64f and pizero2350 alone**, since the bench tools send no byte.
       Give them a host sender, then:
       - run `uartirqwit` on every other board with a UART driver; the cables of f411disco and rx72m carry
@@ -461,6 +461,8 @@ listed only for what no emulator and no host test shows.
 - [ ] A six-clock bit (ABCSE), and the kernel console on its HOCO fallback, which takes that bit too.
 - [ ] `i2cscan` on RIIC1: an empty bus, then a device on CN1 pin 10 (SCL1) and CN4 pin 5 (SDA1). It
       needs pull-ups on P20 and P21, and answers `-KOS_EBUSY` at open without them.
+- [ ] A pin's `ISEL` bit is not judged: a holder sets it on its own pin whatever line its task holds,
+      so two pins of one `IRQn` can both feed it. Goes with the pin watch (M11.8.3).
 - [ ] On a scope: an address NACK ending in a STOP, a device stretching past `until` and the STOP or
       reset after it, open's nine pulses, a read continued by a repeated START (`ICCR2.RS` written under
       the WAIT low-hold), and a deadline passing in the middle of a write.
@@ -688,7 +690,7 @@ Owed to a real part:
       `wq_confirm_resume` returns, a stack reused only once its thread is off its core, the first byte
       the RX72M console must write itself, no read-back wait on the RX CMTW start bit, the MPU before
       the cache on the RT1062, the TOR entry in place of an all-ones NAPOT on the ESP32-C6, and the
-      GPIO-matrix half of that chip's kernel-pin check. Each wants a test where a host can hold it.
+      GPIO-matrix half of that chip's pin mux refusals. Each wants a test where a host can hold it.
 - [ ] **The SMP trace ring has never met a real stall.** `KICKOS_SMP_TRACE` and
       `tools/smptrace_decode.py` tell three causes of a thread that never runs again, shown only on
       runs that pass. Use them first on the next lost wake; if the verdict does not separate the causes,

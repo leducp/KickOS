@@ -617,15 +617,15 @@ void arch_console_reclaim(void)
     r8(con::SCR) = sci::SCR_TE;
 }
 
-// Covers BOTH mux stages an RX pin passes, MPC PmnPFS.PSEL and PORTm.PMR. Mediating PMR
-// alone would leave the kernel-owned refusal bypassable: PSEL can re-point a pin already at
-// PMR=1 (the console pins are) at a different module without PMR ever being written. func
-// packs both stages (reg::mpc::PINMUX_*).
+// Covers BOTH mux stages an RX pin passes, MPC PmnPFS.PSEL and PORTm.PMR, which func packs
+// (reg::mpc::PINMUX_*). A word setting PMR writes its PSEL too: the function the kernel admitted
+// is the word's, never the one PmnPFS already holds.
 int arch_pinmux_set(uint32_t id, uint32_t func)
 {
     uint32_t const p = port::port_of(id);
     uint32_t const pin = port::pin_of(id);
-    if ((func & mpc::PINMUX_RESERVED) != 0u)
+    if ((func & mpc::PINMUX_RESERVED) != 0u
+        or (func & (mpc::PINMUX_PMR | mpc::PINMUX_PFS_EN)) == mpc::PINMUX_PMR)
     {
         return -KOS_EINVAL;
     }

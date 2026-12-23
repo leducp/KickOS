@@ -297,7 +297,7 @@ Every peripheral class behind one contract, on every chip that has it.
 | M11.6.1 | The UART class rules: rate, noise, counters, parity | landed |
 | M11.6.2 | One task runs one driver several times | landed |
 | M11.7 | The clock and reset service in userspace | planned |
-| M11.8 | Pins owned by a task | planned |
+| M11.8 | Pins owned by a task | landed |
 | M11.8.1 | Pad settings in the board file, and the UART pin roles | planned |
 | M11.8.2 | One GPIO class for every chip | planned |
 | M11.8.3 | A task waits on a pin's edge or level | planned |

@@ -748,6 +748,8 @@ int kos_cap_narrow(kos_cap_t cap, uint32_t mask);
 //   -KOS_ENOSYS  a chip that numbers no pin.
 //   -KOS_EINVAL  no such pin.
 //   -KOS_EACCES  a pin the task does not hold, one lent to it by a task since dead included.
+//   -KOS_EINVAL  a function the chip file does not state for the pin, or -KOS_EACCES for one of a
+//                device no thread of the task holds the window of.
 //   -KOS_EINVAL  bits the chip does not define.
 int kos_pinmux_set(kos_pin_t pin, uint32_t word);
 

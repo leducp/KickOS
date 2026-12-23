@@ -15,6 +15,7 @@
 #include <kickos/chip_limits.h>
 #include <kickos/kos.h>
 #include <kickos/sys.h>
+#include <kickos/sys/errno.h>
 
 #include <stdint.h>
 #include <stdio.h>
@@ -122,6 +123,16 @@ int main(int, char**)
         fflush(stdout);
         exit(1);
     }
+    int const foreign_rc = kos_pinmux_set(KICKOS_GPIOBLINK_ID, KICKOS_GPIOBLINK_FOREIGN);
+    if (foreign_rc == -KOS_EINVAL)
+    {
+        printf("[gpioblink] a function the pin has not is refused\n");
+    }
+    else
+    {
+        printf("[gpioblink] ERROR: a function the pin has not answered rc %d\n", foreign_rc);
+    }
+    fflush(stdout);
     uint32_t const bit = 1u << PIN;
 
     gpio_setup_out(win);

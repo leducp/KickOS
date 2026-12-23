@@ -579,7 +579,8 @@ lists, the conversion buffer, the signal table) allocated in its task's heap.
    tables each UART whose clock or reset gate sits in a kernel-owned block, and its chip file
    states each UART's interrupt line (see *Peripheral enable* below). A mux value per pin that the selector does not
    carry, such as the i.MX RT's daisy input, goes in the chip file's pin function. The chip file
-   names every pin the part has (`pin_names` on each port device): see *Pin-function
+   names every pin the part has (`pin_names` on each port device) and states where a pin word
+   carries its function (`pinmux`), which the kernel judges a task's word by: see *Pin-function
    config* below for what the chip's `arch_pinmux_set` is then left to do. Configure REFUSES a
    chip with no chip file. CMake derives every path from the chip
    name, puts it on the include path, and installs it, so **no root-CMake edit is
@@ -907,7 +908,9 @@ this order, and the backend runs last:
 
 1. the number: `-KOS_ENOSYS` on a chip whose file names no pin, `-KOS_EINVAL` for one no pin has;
 2. the holder: `-KOS_EACCES` for a pin the caller's task does not hold;
-3. the word: `-KOS_EINVAL` from the backend for any bit the chip does not define. It returns
+3. the function: `-KOS_EINVAL` for one the chip file does not state for the pin, `-KOS_EACCES` for
+   one of a device the caller's task does not hold;
+4. the word: `-KOS_EINVAL` from the backend for any bit the chip does not define. It returns
    nothing else but 0, and refuses before its first write.
 
 The **declining fallback**
@@ -932,12 +935,14 @@ value and an optional RXD input select, refusing any bit no register field takes
 writes `func` as the raw `PORTx_PCRn` word and refuses its `LK` bit, whose lock would outlive the
 pin's holder, and its `IRQC` field, which raises the port's interrupt or a DMA request; `esp32c6`
 packs BOTH of that family's mux stages into `func` -- the IO_MUX pad word in bits `[15:0]`,
-the GPIO-matrix out-sel signal index in `[31:24]` behind an arm bit `[23]` (`esp32` muxes
+the GPIO-matrix out-sel signal index in `[31:24]` behind an arm bit `[23]` -- and refuses a pad put
+on the matrix without its signal, which would take the one an earlier holder left (`esp32` muxes
 the pad only); `rx72m` likewise packs both RX stages -- the MPC `PmnPFS` byte
-(`PSEL[5:0]` | `ISEL` | `ASEL`) in `[7:0]`, the `PORTm.PMR` bit value in `[8]`, an arm
+(`PSEL[5:0]` | `ISEL`) in `[6:0]`, the `PORTm.PMR` bit value in `[8]`, an arm
 bit for the `PFS` write in `[9]` -- and does the MPC `PWPR` unlock plus the mandated
 "clear `PMR`, write `PSEL`, restore `PMR`" order itself, since a `PFS` write outside
-that bracket is silently dropped. A pin's port there is the DENSE register
+that bracket is silently dropped. It refuses `PMR` without the `PFS` write, and `ASEL`, no
+function of the chip file being the ADC's or the DAC's. A pin's port there is the DENSE register
 index 0..0x17 (PORT0..PORTQ; `PORTG` is 0x10); `rp2350` states the RP2350B's 48 pins, of which the
 RP2350A bonds out 30, and both RP parts write the SIO output enable on every call, set or cleared.
 
@@ -949,9 +954,25 @@ kernel drives the console, or a pin under the board file's `system_pins`. The in
 its pins when it creates it, under `KOS_AUTH_PINS`, which no composition grants; any other creator
 lends pins it holds itself, until either task ends: a pin then goes back to where the ending
 task had it from, its own lender or none. Either way a pin keeps the state it was left in: the next
-holder programs it. On an
+holder programs it.
+Giving the pins back is one pass over the chip's pins with interrupts masked, at the end of a task
+that was given any, with one step more for each lender above a held pin: 17 us on `f411disco` (128
+numbers) and 21 us on `xmc4800-relax` (256). Each pin given adds 2 to 4 us to a create there, which is
+masked too. On an
 AMP chip each node's kernel knows the pins of its own tasks alone, and the partition build
 refuses a pin held on two nodes.
+
+Holding a pin does not open every function of it. The kernel reads the word's function as the chip
+file's `pinmux` states it: each selector's `shift` and `mask`, the bits under which it routes the
+pin at all, and its values that are the GPIO or no function. A device's function passes when a
+thread of the caller's task holds the device's window. A function the chip file leaves out is
+refused until it is written there. Pull, drive, open drain and input-path bits are never judged.
+Two limits remain, each of the part:
+
+- On `sam3x8e` and `xmc4800` a peripheral's input follows its pin whatever the pin's function is,
+  so the check guards what a pin drives, never what a peripheral reads.
+- On `rx72m` the `ISEL` bit makes a pin an `IRQn` input beside its function, and two pins may feed
+  one `IRQn`. The kernel does not judge it, so a task may raise a line another task holds.
 
 `stm32f411` encodes MODER verbatim in `[1:0]`, the AF number in `[7:4]`, and an
 output-preset-high arm in `[8]` (`OUT_HIGH`, chip-local at
@@ -2356,17 +2377,17 @@ The kernel, per board, at the board's base preset (`hello`'s link; the kernel is
 
 | Board | Arch | SRAM | kernel text | kernel static | of which pools | boot stack |
 | --- | --- | --- | --- | --- | --- | --- |
-| `microbit` | armv6m | 32 KiB | 57,224 | 10,000 | 7,936 | 2,048 |
-| `picopi` | armv6m | 264 KiB | 65,004 | 12,172 | 8,480 | 8,192 |
-| `f411disco`, `blackpill` | armv7m | 128 KiB | 64,020 | 12,844 | 9,680 | 8,192 |
-| `frdmk64f` | armv7m | 256 KiB | 64,592 | 13,124 | 9,872 | 8,192 |
-| `teensy41` | armv7m | 512 KiB | 66,772 | 13,412 | 9,680 | 8,192 |
-| `xmc4800-relax` | armv7m | 256 KiB | 65,432 | 18,308 | 9,712 | 8,192 |
-| `pizero2350` | armv7m (M33) | 512 KiB | 65,096 | 14,372 | 9,712 | 8,192 |
-| `due` | armv7m (M3) | 96 KiB | 55,364 | 6,792 | 4,312 | 8,192 |
-| `rx72m` | rxv3 | 512 KiB | 69,140 | 15,600 | 9,856 | 8,192 |
-| `esp32c6-wroom` | rv32imac | 512 KiB | 76,952 | 14,032 | 10,416 | 4,096 |
-| `esp32-wroom` | lx6 | 320 KiB | 57,092 | 7,128 | 4,288 | 8,192 |
+| `microbit` | armv6m | 32 KiB | 57,912 | 10,000 | 7,936 | 2,048 |
+| `picopi` | armv6m | 264 KiB | 66,336 | 12,144 | 8,480 | 8,192 |
+| `f411disco`, `blackpill` | armv7m | 128 KiB | 65,764 | 12,912 | 9,680 | 8,192 |
+| `frdmk64f` | armv7m | 256 KiB | 66,976 | 13,232 | 9,872 | 8,192 |
+| `teensy41` | armv7m | 512 KiB | 76,308 | 13,520 | 9,680 | 8,192 |
+| `xmc4800-relax` | armv7m | 256 KiB | 67,280 | 18,512 | 9,712 | 8,192 |
+| `pizero2350` | armv7m (M33) | 512 KiB | 66,896 | 14,384 | 9,712 | 8,192 |
+| `due` | armv7m (M3) | 96 KiB | 57,152 | 6,928 | 4,312 | 8,192 |
+| `rx72m` | rxv3 | 512 KiB | 70,548 | 15,760 | 9,856 | 8,192 |
+| `esp32c6-wroom` | rv32imac | 512 KiB | 80,248 | 14,248 | 10,416 | 4,096 |
+| `esp32-wroom` | lx6 | 320 KiB | 54,480 | 7,208 | 4,288 | 8,192 |
 | `qemu-arm64` | armv8a | 64 MiB | 161,472 | 57,760 | 47,904 | 65,536 |
 | `qemu-x86_64` | x86_64 | -- | 131,746 | 261,880 | 52,352 | -- |
 
@@ -2400,7 +2421,7 @@ reserve.
 
 What the two tables support:
 
-- **Program memory.** The kernel is 54 to 68 KiB on the 32-bit MCU arches, 75 KiB on the
+- **Program memory.** The kernel is 53 to 75 KiB on the 32-bit MCU arches, 78 KiB on the
   ESP32-C6. `hello`, the kernel with the init and one small task, is 70 to 92 KiB. So 64 KiB
   cannot hold a system, and 128 KiB leaves 36 to 58 KiB for the application. The smallest flash in
   the fleet is `microbit`'s 256 KiB, so the 128 KiB figure is derived, not witnessed.

@@ -132,6 +132,13 @@ devices:
   # No line: its ID is PPI 30, and a line here is a source number the GIC adds 32 to.
   timer: { owner: kernel, cluster: a53, sysreg: true }
 
+# The word kos_pinmux_set takes carries MUX_MODE in bits 2:0, and ALT5 is the pad's GPIO.
+pinmux:
+  shift: 0
+  mask: 0x7
+  gpio: [5]
+  ref: "8.2.4.132 SW_MUX_CTL_PAD_UART1_RXD SW MUX Control Register, p.1538"
+
 # Pins are the RM's pad names. A selector other than `gpio` is the ALT mode the pad's
 # SW_MUX_CTL_PAD selects; an input_select is the value of that UART's RXD daisy register, whose
 # DAISY field is input_bits wide.

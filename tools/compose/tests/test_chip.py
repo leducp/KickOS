@@ -52,6 +52,8 @@ memory:
   sram: { base: 0x20000000, size: 0x20000, arena: true, link: { region: RAM, access: rwx } }
 """
 
+SMALL_PINMUX = "pinmux: { shift: 0, mask: 0x7, gpio: [0] }\n"
+
 SMALL_APERTURES = """apertures:
   - { window: [0x40000000, 0x20000000], ref: "p.2" }
 """
@@ -84,6 +86,13 @@ HAND_LIMITS = """#define KICKOS_MAX_IRQ 40
 #define KICKOS_CHIP_REGION_GRANULE 32
 #define KICKOS_CHIP_REGION_POW2 1
 """
+
+
+def routed(mux, word):
+    """The selector `word` routes its pin by, as the kernel reads it, or None."""
+    if word & mux.when[0] != mux.when[1]:
+        return None
+    return (word >> mux.shift) & mux.mask
 
 
 class Generated(unittest.TestCase):
@@ -715,6 +724,33 @@ class Generated(unittest.TestCase):
         nrf = chip.generate(self.view(os.path.join(PLATFORM, "nrf51", "chip.yaml"), "armv6m"))["chip_limits.h"]
         self.assertNotIn("KICKOS_CHIP_PIN_COUNT", nrf)
 
+    def test_a_pin_s_functions_carry_their_selector_and_their_device_s_window(self):
+        mux = "pinmux: { shift: 4, mask: 0x7, when: { mask: 0x3, value: 0x2 }, gpio: [0, 5], ref: \"p.9\" }\n"
+        board = self.small_board("PA1: { alt2: usic.ch0.sclk, alt3: uart.tx, in: uart.rx, gpio: port.0.1 }")
+        with open(self.path, encoding="ascii") as stream:
+            text = stream.read()
+        self.write(self.path, text.replace(SMALL_PINMUX, mux))
+        limits = chip.generate(self.view(board))["chip_limits.h"]
+        self.assertIn("#define KICKOS_PINMUX_SELECTORS \\\n    {0x3, 0x2, 4, 0x7}, /* p.9 */\n", limits)
+        # A channel's function names the channel's window, and `in` names no selector value.
+        self.assertIn("#define KICKOS_PIN_FUNCTIONS \\\n    {KICKOS_PIN_ANY, 0, 0, 0x0}, /* GPIO */ \\\n"
+                      "    {KICKOS_PIN_ANY, 0, 5, 0x0}, /* GPIO */ \\\n"
+                      "    {1, 0, 2, 0x40020000}, /* PA1 alt2: usic.ch0.sclk */ \\\n"
+                      "    {1, 0, 3, 0x40001000}, /* PA1 alt3: uart.tx */\n", limits)
+        self.write(self.path, text.replace(SMALL_PINMUX, mux.replace("mask: 0x7,", "mask: 0x1,")))
+        with self.assertRaisesRegex(chip.Failure, "GPIO is the selector 5, past the `pinmux` mask 0x1"):
+            chip.generate(self.view(board))
+        # The kernel would pass alt3 as the GPIO, unless that is a matrix the function goes through.
+        both = mux.replace("gpio: [0, 5]", "gpio: [0, 3]")
+        self.write(self.path, text.replace(SMALL_PINMUX, both))
+        with self.assertRaisesRegex(chip.Failure, "PA1 alt3: uart.tx is the selector 3, one of the `pinmux` GPIO's"):
+            chip.generate(self.view(board))
+        self.write(self.path, text.replace(SMALL_PINMUX, both.replace("gpio: [0, 3]", "gpio: [0, 3], gpio_matrix: true")))
+        self.assertIn("    {1, 0, 3, 0x40001000}, /* PA1 alt3: uart.tx */", chip.generate(self.view(board))["chip_limits.h"])
+        self.write(self.path, text.replace(SMALL_PINMUX, ""))
+        with self.assertRaisesRegex(chip.Failure, "gives pin `PA1` the function `alt2` and states no `pinmux`"):
+            chip.generate(self.view(board))
+
     def test_a_port_device_names_every_pin_it_has(self):
         def limits(name):
             return chip.generate(self.view(os.path.join(PLATFORM, name, "chip.yaml"), ARCHES[name]))["chip_limits.h"]
@@ -743,6 +779,55 @@ class Generated(unittest.TestCase):
         self.assertIn("#define KICKOS_PIN_GPIO_SD_B0_00 108\n", rt)
         self.assertIn("#define KICKOS_PIN_GPIO_EMC_31 159\n", rt)
 
+    def test_each_board_device_s_word_reads_as_a_function_of_its_device(self):
+        boards = sorted(os.path.join(PLATFORM, name, board) for name in os.listdir(PLATFORM)
+                        for board in os.listdir(os.path.join(PLATFORM, name)) if board != "chip.yaml")
+        # Where the driver of a class with no pad word puts the selector: k64dspi, in the PCR's MUX.
+        shifts = {"mk64f": 8}
+        rows = 0
+        for path in boards:
+            name = os.path.basename(os.path.dirname(path))
+            view = self.view(path, ARCHES[name])
+            part = view.chip
+            functions = {}
+            if part.pinmux is not None:
+                functions = {(number, value): base for number, place, value, base, what in chip.pin_functions(part)
+                             if place == 0}
+            for entry in view.board.devices:
+                for index, pin in enumerate(entry.pins):
+                    if entry.role_class is not None:
+                        word = chip.device_pad_word(part, entry, pin, entry.selectors[index])
+                    else:
+                        word = chip.device_selector(part, entry, pin)[1] << shifts[name]
+                    key = (chip.pin_id(part, pin), routed(part.pinmux, word))
+                    with self.subTest(board=os.path.basename(path), device=entry.name, pin=pin):
+                        self.assertEqual(functions.get(key), chip.window_of(part, entry.path)[0])
+                    rows += 1
+        self.assertGreater(rows, 4)
+        rx = self.view(os.path.join(PLATFORM, "rx72m", "chip.yaml"), "rxv3").chip
+        # A PSEL written with PMR clear is judged, and one PmnPFS does not take is not.
+        self.assertEqual(routed(rx.pinmux, 0x200 | 15), 15)
+        self.assertIsNone(routed(rx.pinmux, 15))
+        # A GPIO_B0 pad's ALT9 is no ALT1, nor its undefined 13 the GPIO.
+        rt = self.view(os.path.join(PLATFORM, "imxrt1062", "chip.yaml")).chip
+        self.assertEqual((routed(rt.pinmux, 9), routed(rt.pinmux, 13)), (9, 13))
+
+    def test_a_function_of_a_repeated_device_names_its_instance_s_window(self):
+        with open(self.path, encoding="ascii") as stream:
+            text = stream.read()
+        self.write(self.path, text.replace("  uart: {", "  twin: { window: [0x40030000, 0x20], count: 2, stride: 0x100 }\n"
+                                                        "  uart: {"))
+        part = self.view(self.path).chip
+        self.assertEqual(chip.function_window(part, "twin.1.tx"), 0x40030100)
+        self.assertEqual(chip.function_window(part, "twin.0.tx"), 0x40030000)
+
+    def test_a_matrix_signal_reaches_every_pin(self):
+        c6 = chip.generate(self.view(os.path.join(PLATFORM, "esp32c6", "chip.yaml"), "rv32imac"))["chip_limits.h"]
+        self.assertIn(", 12, 0x7}, /* Register 7.20", c6)
+        self.assertIn("    {0x800000, 0x800000, 24, 0xFF}, /* Table 7.11-1", c6)
+        self.assertIn("    {KICKOS_PIN_ANY, 1, 128, 0x0}, /* GPIO */ ", c6)
+        self.assertIn("    {KICKOS_PIN_ANY, 1, 9, 0x60001000}, /* uart1.tx */ ", c6)
+
     def test_port_devices_of_different_widths_are_refused(self):
         board = self.small_board("PA1: { alt2: usic.ch0.sclk, gpio: port.0.1 }", "PA2: { gpio: gap.1.2 }")
         with open(self.path, encoding="ascii") as stream:
@@ -762,7 +847,7 @@ class Generated(unittest.TestCase):
 
     def i2c_board(self, pad="pad: { mask: 0x1F, function: 0x10, class: { i2c: 0x08 }, release: 0x00 }\n"):
         self.write(self.path, SMALL.replace("usic: {", "usic: { classes: { i2c: { scl: sclkout, sda: dout0 } },")
-                   + pad + "pins:\n  PA1: { alt2: usic.ch1.sclkout, gpio: port.0.1 }\n"
+                   + pad + SMALL_PINMUX + "pins:\n  PA1: { alt2: usic.ch1.sclkout, gpio: port.0.1 }\n"
                    "  PA2: { alt1: { function: usic.ch1.dout0, input_select: 3 }, gpio: port.0.2 }\n")
         board = os.path.join(self.platform, "tiny.yaml")
         self.write(board, "version: 1\nboard: tiny\nchip: small\nconsole: { device: /raw/uart }\ndevices:\n"
@@ -809,7 +894,8 @@ class Generated(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stderr)
 
     def small_board(self, pin, second="PA2: { gpio: port.0.2 }"):
-        self.write(self.path, SMALL.replace("usic: {", "usic: { classes: { spi: [] },") + "pins:\n  %s\n  %s\n" % (pin, second))
+        self.write(self.path, SMALL.replace("usic: {", "usic: { classes: { spi: [] },") + SMALL_PINMUX
+                   + "pins:\n  %s\n  %s\n" % (pin, second))
         board = os.path.join(self.platform, "tiny.yaml")
         self.write(board, "version: 1\nboard: tiny\nchip: small\nconsole: { device: /raw/uart }\ndevices:\n"
                           "  /dev/spi0: { device: /raw/usic/ch0, pins: [PA1], chip_selects: [PA2] }\n")

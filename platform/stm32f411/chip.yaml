@@ -78,6 +78,15 @@ memory:
   main_flash: { base: 0x08000000, size: 0x80000, link: { region: FLASH, access: rx }, ref: "Table 4, p.44" }
   sram: { base: 0x20000000, size: 0x20000, arena: true, link: { region: RAM, access: rwx }, ref: "2.3.1, p.40" }
 
+# The word kos_pinmux_set takes: MODER in bits 1:0, which routes a function only at 2, and the
+# AF number in bits 7:4.
+pinmux:
+  shift: 4
+  mask: 0xF
+  when: { mask: 0x3, value: 0x2 }
+  gpio: []
+  ref: "8.4.1 GPIO port mode register (GPIOx_MODER), p.158; 8.4.9 GPIO alternate function low register (GPIOx_AFRL), p.162"
+
 # Pins are PORT PIN. A selector other than `gpio` is the alternate-function number the pin's AFR
 # selects.
 pins:

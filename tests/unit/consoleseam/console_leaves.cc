@@ -49,4 +49,5 @@ extern "C"
 namespace kickos
 {
     bool dev_window_held_outside(uintptr_t, size_t, Task const*) { return false; }
+    bool dev_window_held_by(uintptr_t base, size_t size, Task const*) { return not dev_window_free(base, size); }
 }

@@ -3,7 +3,8 @@
 # Copyright (c) 2026 Philippe Leduc
 #
 # A silicon capture of gpioblink (user/apps/common/gpioblink): the task muxed its LED pin and
-# took its port window, and the pad read back every one of its ten drives, high then low.
+# took its port window, was refused a function the pin has not, and the pad read back
+# every one of its ten drives, high then low.
 #
 #   KOS_CAPTURE=<log> check_gpioblink.sh <board-build> <kickos-source> <cmake>
 
@@ -20,6 +21,9 @@ if ! has '^\[gpioblink\] driving port '; then
 fi
 if has '^\[gpioblink\] ERROR'; then
     jfail error "gpioblink could not mux its pin or take its window"
+fi
+if ! has '^\[gpioblink\] a function the pin has not is refused'; then
+    jfail function "the pin's holder was not refused a function the pin has not"
 fi
 _cycles="$(printf '%s\n' "$OUT" | grep -c '^\[gpioblink\] cycle [0-9]* led=1 readback=1 / led=0 readback=0')"
 if [ "$_cycles" -ne 10 ]; then

@@ -9,7 +9,7 @@
 // writes the console pin's function select in the MPC, which nothing grants: the fault kills the
 // child and ends the task.
 //
-// LED6 (P80, active-low, board UM r12uz0098ej0110 Table 5-9) is also the kernel's diagnostic LED.
+// LED6 is P80, active-low (board UM r12uz0098ej0110 Table 5-9).
 
 #include <kickos/chip_limits.h>
 #include <kickos/chip_mmap.h>
@@ -39,10 +39,12 @@ namespace
     constexpr uint32_t P80 = 0u;
     constexpr uint8_t LED6 = 1u << P80;
 
-    // arch_pinmux_set `func` word, mirrored from arch/rx/chip/rx72m/regs/mpc.h: [7:0] the PmnPFS
-    // byte, [8] the PORTm.PMR bit value, [9] arm the PFS write.
+    // arch_pinmux_set `func` word, mirrored from arch/rx/chip/rx72m/regs/mpc.h: [6:0] the PmnPFS
+    // byte but its ASEL bit, [8] the PORTm.PMR bit value, [9] arm the PFS write.
+    constexpr uint32_t PINMUX_PMR = 1u << 8;
     constexpr uint32_t PINMUX_PFS_EN = 1u << 9;
     constexpr uint32_t PFS_PSEL_HIZ = 0x00u; // general I/O
+    constexpr uint32_t PFS_ASEL = 0x80u;     // the ADC's or the DAC's pin
 
     // PB1PFS (UM sec.23.2): PFS block at MPC + 0x40, one byte per pin, eight per port, which is
     // how the chip file numbers a pin.
@@ -121,6 +123,18 @@ int main(int, char**)
         ksnprintf(m, sizeof(m), "[rxdrv] ERROR: PB1/TXD6 not refused, rc %d\n", owned);
         kos::print(m);
     }
+    // PMR alone would hand the pin to the function an earlier holder left in PmnPFS.
+    int const no_select = kos_pinmux_set(KICKOS_PIN_P80, PINMUX_PMR);
+    if (no_select == -KOS_EINVAL)
+    {
+        kos::print("[rxdrv] pinmux P80 PMR without PSEL refused (-KOS_EINVAL)\n");
+    }
+    else
+    {
+        ksnprintf(m, sizeof(m), "[rxdrv] ERROR: PMR without PSEL answered rc %d\n", no_select);
+        kos::print(m);
+    }
+    verdict("pinmux P80 ASEL", kos_pinmux_set(KICKOS_PIN_P80, PINMUX_PFS_EN | PFS_ASEL), -KOS_EINVAL);
 
     // The holder reaches arch_periph_enable, which has nothing to gate on the port block.
     verdict("periph_enable holder", kos_periph_enable(kos_window_index(window)), 0);

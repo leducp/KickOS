@@ -103,6 +103,9 @@ namespace kickos
     // True iff a thread that is not a member of `t` holds a DEV region overlapping
     // [base, base+size).
     bool dev_window_held_outside(uintptr_t base, size_t size, Task const* t);
+    // Whether a live thread of task `t` holds a device window over [base, base + size). Caller
+    // holds IrqLock.
+    bool dev_window_held_by(uintptr_t base, size_t size, Task const* t);
 
     // Whether no held task domain and no thread but `except` holds a data region over
     // [base, base+size) whose memory type differs from `attr`'s: one block cacheable for one

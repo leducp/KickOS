@@ -70,6 +70,8 @@ TEST_F(WindowHolder, a_holder_inside_the_task_asked_about_is_not_outside_it)
     EXPECT_FALSE(kickos::dev_window_free(WINDOW, SIZE));
     EXPECT_FALSE(kickos::dev_window_held_outside(WINDOW, SIZE, task(1)));
     EXPECT_TRUE(kickos::dev_window_held_outside(WINDOW, SIZE, task(2)));
+    EXPECT_TRUE(kickos::dev_window_held_by(WINDOW, SIZE, task(1)));
+    EXPECT_FALSE(kickos::dev_window_held_by(WINDOW, SIZE, task(2)));
 }
 
 TEST_F(WindowHolder, one_holder_outside_among_members_is_outside)
@@ -86,4 +88,5 @@ TEST_F(WindowHolder, an_exited_thread_and_an_adjacent_window_hold_nothing)
     holder(1, task(2), WINDOW + SIZE, ThreadState::READY);
     EXPECT_TRUE(kickos::dev_window_free(WINDOW, SIZE));
     EXPECT_FALSE(kickos::dev_window_held_outside(WINDOW, SIZE, task(1)));
+    EXPECT_FALSE(kickos::dev_window_held_by(WINDOW, SIZE, task(2)));
 }

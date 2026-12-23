@@ -1,22 +1,26 @@
 # SPDX-License-Identifier: CECILL-C
 # Copyright (c) 2026 Philippe Leduc
+#
+# Captured on rx72m; the NUL byte its reset left ahead of the banner is cut.
 
   ==============================================
-   KickOS 0.5.1  -  microkernel RTOS
+                  KickOS unknown
   ==============================================
    board   rx72m
    arch    rxv3
    cpu     rxv3
    mpu     enforce
    sched   tickless
-   build   2026-10-04 12:00:00 +0200
-   app     Oct  4 2026 12:00:01 +0200
-   commit  65fa3473
-   heap    15 KiB available
-   kstack  1008 B x 9 = 9072 B
+   build   2026-12-23 17:12:45 +0100
+   app     rxdrv Dec 23 2026 17:05:01 +0100
+   commit  4f4a43603
+   heap    16 KiB available
+   kstack  1056 B x 5 = 5280 B
 
 [rxdrv] pinmux P80 -> general I/O rc 0
 [rxdrv] pinmux PB1/TXD6 refused (-KOS_EACCES): the task does not hold the console pin
+[rxdrv] pinmux P80 PMR without PSEL refused (-KOS_EINVAL)
+[rxdrv] PASS pinmux P80 ASEL rc -22 (want -22)
 [rxdrv] PASS periph_enable holder rc 0 (want 0)
 [rxdrv] PORT8 PODR readback 0x1
 [rxdrv] blinking LED6 (P80) via the port window
@@ -35,5 +39,5 @@
 [rxdrv] poking UNGRANTED MPC PB1PFS @ 0x0008C199 (expect MPU FAULT)
 
 === THREAD FAULT === thread 'rxpoke' killed, system continues
-  PC=0xffe01234
+  PC=0xffc1361b MPESTS=0x6
   ADDR=0x8c199

@@ -31,7 +31,7 @@ CHIP_FIELDS = (
     "version", "chip", "manual", "arch", "protection", "cores", "clusters_coherent",
     "partition_gate", "data_cache", "interrupts", "timebase", "c", "reserved",
     "devices", "memory", "pins", "esptool_image", "family", "exits_on_fault", "cpu",
-    "stack_limit", "apertures", "pad",
+    "stack_limit", "apertures", "pad", "pinmux",
 )
 FAMILY_FIELDS = ("dir", "sources")
 # A path below arch/, one name per level and no level above it.
@@ -86,6 +86,8 @@ PIN_FUNCTION_FIELDS = ("function", "input_select", "input_bits", "ref")
 DEVICE_CLASSES = {"i2c": ("scl", "sda"), "spi": (), "uart": ()}
 DEVICE_NAME = re.compile(r"/dev/([a-z][a-z0-9_]*?)[0-9]+")
 PAD_FIELDS = ("mask", "select_shift", "function", "class", "release", "ref")
+PINMUX_FIELDS = ("shift", "mask", "when", "gpio", "gpio_matrix", "matrix", "ref")
+MATRIX_FIELDS = ("shift", "mask", "when", "gpio", "signals", "ref")
 # A level LED lights at its `active` level; an addressable one is sent its state as data.
 LED_KINDS = ("level", "addressable")
 
@@ -260,6 +262,26 @@ class Pad:
         self.classes = {}
 
 
+class PinMux:
+    """Where the word kos_pinmux_set takes carries a pin's function."""
+
+    def __init__(self):
+        # The selector field, as a selector's value reads once shifted down.
+        self.shift = 0
+        self.mask = 0
+        # (mask, value): the selector routes the pin only in a word reading so under the mask.
+        self.when = (0, 0)
+        # The selectors that route the pin to no device.
+        self.gpio = []
+        # Whether those hand the pin to a matrix a register other than the word's selects through.
+        self.gpio_matrix = False
+        # A second selector the word carries, the output signal of a matrix that reaches every pin,
+        # as a PinMux whose `signals` are {function: selector}, or None.
+        self.matrix = None
+        self.signals = {}
+        self.ref = None
+
+
 class Protection:
     def __init__(self, unit):
         self.unit = unit
@@ -296,6 +318,8 @@ class Chip:
         self.pin_details = {}
         # Pad, or None on a chip that states none.
         self.pad = None
+        # PinMux, or None on a chip whose pins have no function to select.
+        self.pinmux = None
         self.manual = None
         self.arch = None
         # {cluster: arch} for a part whose clusters carry their own
@@ -423,6 +447,8 @@ def check_chip(path, text, report):
     check_memory(f, top, root, chip, translates, windows)
     if "pad" in top:
         chip.pad = check_pad(f, top["pad"])
+    if "pinmux" in top:
+        chip.pinmux = check_pinmux(f, chip, top["pinmux"], "`pinmux`", PINMUX_FIELDS)
     for device in chip.devices.values():
         if any(device.classes.values()) and chip.pad is None:
             f.refuse(device.node, "chip.pad-word",
@@ -1308,6 +1334,34 @@ def check_pad(f, node):
     for word_node, what, word in words:
         check_pad_word(f, pad, word_node, "`pad` %s" % what, word)
     return pad
+
+
+def check_pinmux(f, chip, node, what, allowed):
+    values = f.fields(node, what, allowed, ("shift", "mask", "gpio"))
+    if values is None or "shift" not in values or "mask" not in values or "gpio" not in values:
+        return None
+    mux = PinMux()
+    mux.shift = f.integer(values["shift"], "%s shift" % what, 5)
+    mux.mask = f.integer(values["mask"], "%s mask" % what, 8)
+    mux.gpio = [f.integer(item, "%s gpio" % what, 8) for item in f.sequence(values["gpio"], "%s gpio" % what) or ()]
+    if "when" in values:
+        when = f.fields(values["when"], "%s when" % what, ("mask", "value"), ("mask", "value")) or {}
+        mux.when = tuple(f.integer(when[field], "%s when %s" % (what, field), 32) for field in ("mask", "value")
+                         if field in when)
+    if "gpio_matrix" in values:
+        mux.gpio_matrix = f.boolean(values["gpio_matrix"], "%s gpio_matrix" % what) is True
+    if "matrix" in values:
+        mux.matrix = check_pinmux(f, chip, values["matrix"], "`pinmux` matrix", MATRIX_FIELDS)
+    if "signals" in values:
+        for function, (key, value) in (f.mapping(values["signals"], "%s signals" % what) or {}).items():
+            f.name(key, "%s signal" % what, FUNCTION)
+            if function.split(".")[0] not in chip.devices:
+                f.refuse(key, "chip.device-unknown", "%s signal `%s` names no device of this chip" % (what, function))
+            mux.signals[function] = f.integer(value, "%s signal `%s`" % (what, function), 8)
+    mux.ref = check_ref(f, values)
+    if None in (mux.shift, mux.mask, *mux.signals.values(), *mux.gpio, *mux.when) or len(mux.when) != 2:
+        return None
+    return mux
 
 
 def check_pad_word(f, pad, node, what, word):

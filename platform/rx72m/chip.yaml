@@ -289,6 +289,17 @@ pad:
   release: 0x200
   ref: "23.2.3 P1n Pin Function Control Register (P1nPFS), p.925; 23.4.1 Procedure for Specifying Input/Output Pin Function, p.977"
 
+# The word's PSEL is judged whenever the word writes PmnPFS, bit 9, whatever its PMR bit: PMR sits
+# in the grantable port window, so a PSEL written with PMR clear would be routed from there. PSEL
+# 0 is no function. ISEL, bit 6, makes the pin an IRQn input whatever the task holds: two pins of
+# one IRQn can both feed it until a pin interrupt has its own call.
+pinmux:
+  shift: 0
+  mask: 0x3F
+  when: { mask: 0x200, value: 0x200 }
+  gpio: [0]
+  ref: "22.3.4 Port Mode Register (PMR), p.882; 23.2.2 P0n Pin Function Control Register (P0nPFS), p.923"
+
 # Pins are Pmn. A selector is the PSEL value, in decimal, that PmnPFS takes. A port register
 # is one byte per port in a row, so a pin's `gpio` bit is its bit along the row: port index
 # times 8 plus n, the index running 0 to 9, A to H, J to N, then Q, with no gaps (PB is 11).

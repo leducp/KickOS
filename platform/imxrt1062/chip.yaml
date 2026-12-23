@@ -173,6 +173,14 @@ memory:
     link: { region: RAM, access: rwx }
     ref: "Table 3-1 System memory map (CM7), p.36"
 
+# The word kos_pinmux_set takes carries MUX_MODE in bits 3:0, four bits where the pad has an
+# ALT8 or ALT9 and three on the others, and ALT5 is the pad's GPIO.
+pinmux:
+  shift: 0
+  mask: 0xF
+  gpio: [5]
+  ref: "11.6.91 SW_MUX_CTL_PAD_GPIO_B1_00 SW MUX Control Register, p.520"
+
 # Pins are the RM's pad names. A selector other than `gpio` is the ALT mode the pad's
 # SW_MUX_CTL_PAD selects, and `input_select` the DAISY value that hands the pad the function's
 # input. A pad's GPIO is port 1 to 4's while GPR26 to 29 leave the pad to it.

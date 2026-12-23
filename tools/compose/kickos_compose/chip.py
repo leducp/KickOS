@@ -208,6 +208,12 @@ def limit_values(view):
         values.append(("KICKOS_CHIP_REGION_GRANULE", rule[0], None))
         values.append(("KICKOS_CHIP_REGION_POW2", rule[1], None))
     numbered = pin_ids(chip)
+    if chip.pinmux is None:
+        for pin, number in numbered:
+            for selector in chip.pins[pin]:
+                if selector != "gpio" and selector_value(selector) is not None:
+                    raise Failure("chip `%s` gives pin `%s` the function `%s` and states no `pinmux`, which "
+                                  "tells the kernel where a word carries it" % (chip.name, pin, selector))
     if numbered and port_number(chip, numbered[0][0]) is not None:
         values.append(("KICKOS_CHIP_PORT_PINS", port_pins(chip), None))
     if numbered:
@@ -255,6 +261,53 @@ def emit_irq(view):
     return "".join(lines)
 
 
+def function_window(chip, function):
+    """The base of the window of the device a pin's function names, or None where it has none."""
+    parts = function.split(".")
+    device = chip.devices[parts[0]]
+    if len(parts) > 2 and parts[1] in device.channel_windows:
+        return device.channel_windows[parts[1]][0]
+    if device.window is None:
+        return None
+    if len(parts) > 2 and device.count is not None and parts[1].isdigit():
+        return instance_base(device, int(parts[1]))
+    return device.window[0]
+
+
+def pinmux_selectors(chip):
+    """The PinMux of each selector a kos_pinmux_set word carries, in the order the kernel judges."""
+    selectors = []
+    mux = chip.pinmux
+    while mux is not None:
+        selectors.append(mux)
+        mux = mux.matrix
+    return selectors
+
+
+def pin_functions(chip):
+    """[(pin number or None for any, place in pinmux_selectors, selector value, window base or 0 for
+    the GPIO, what)] of each function a word may name, less one whose device has no window."""
+    rows = []
+    selectors = pinmux_selectors(chip)
+    for place, mux in enumerate(selectors):
+        rows.extend((None, place, value, 0, "GPIO") for value in mux.gpio)
+        rows.extend((None, place, value, function_window(chip, function), function)
+                    for function, value in mux.signals.items())
+    for pin, number in pin_ids(chip):
+        for selector, function in chip.pins[pin].items():
+            value = selector_value(selector)
+            if selector != "gpio" and value is not None:
+                rows.append((number, 0, value, function_window(chip, function), "%s %s: %s" % (pin, selector, function)))
+    for number, place, value, base, what in rows:
+        mux = selectors[place]
+        if value > mux.mask:
+            raise Failure("%s is the selector %d, past the `pinmux` mask 0x%X" % (what, value, mux.mask))
+        # The kernel admits a GPIO selector on any pin first, whatever device a later row names.
+        if what != "GPIO" and value in mux.gpio and mux.matrix is None and not mux.gpio_matrix:
+            raise Failure("%s is the selector %d, one of the `pinmux` GPIO's" % (what, value))
+    return [row for row in rows if row[3] is not None]
+
+
 def emit_limits(view):
     lines = [opening(view, "c"), "\n#ifndef KICKOS_CHIP_LIMITS_H\n#define KICKOS_CHIP_LIMITS_H\n\n"]
     for macro, value, ref in limit_values(view):
@@ -265,6 +318,18 @@ def emit_limits(view):
                  for base in range(0, pin_count(view.chip), 32)]
         lines.append("/* Bit n of word k: the chip has a pin 32k + n. */\n#define KICKOS_PIN_PRESENT%s\n"
                      % "".join(" 0x%08X," % word for word in words))
+    if view.chip.pinmux is not None and numbers:
+        lines.append("/* {the bits that say the selector routes the pin, their value, shift, mask}, */\n"
+                     "#define KICKOS_PINMUX_SELECTORS")
+        for mux in pinmux_selectors(view.chip):
+            lines.append(" \\\n    {0x%X, 0x%X, %d, 0x%X},%s" % (mux.when + (mux.shift, mux.mask, comment(mux.ref, "c"))))
+        lines.append("\n/* {pin, selector, its value, device window or 0}, */\n#define KICKOS_PIN_ANY 0xFFFF\n"
+                     "#define KICKOS_PIN_FUNCTIONS")
+        for number, place, value, base, what in pin_functions(view.chip):
+            if number is None:
+                number = "KICKOS_PIN_ANY"
+            lines.append(" \\\n    {%s, %d, %d, 0x%X},%s" % (number, place, value, base, comment(what, "c")))
+        lines.append("\n")
     lines.append("\n#endif\n")
     return "".join(lines)
 

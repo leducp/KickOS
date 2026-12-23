@@ -379,6 +379,68 @@ namespace kickos
 
 namespace
 {
+#ifdef KICKOS_PINMUX_SELECTORS
+    struct PinSelector
+    {
+        uint32_t routed_mask;
+        uint32_t routed_value;
+        uint8_t shift;
+        uint8_t mask;
+    };
+    struct PinFunction
+    {
+        uint16_t pin; // or KICKOS_PIN_ANY
+        uint8_t selector; // in PIN_SELECTORS
+        uint8_t value;
+        uintptr_t device; // 0 for the GPIO
+    };
+    constexpr PinSelector PIN_SELECTORS[] = {KICKOS_PINMUX_SELECTORS};
+    constexpr PinFunction PIN_FUNCTIONS[] = {KICKOS_PIN_FUNCTIONS};
+
+    // pin_function_admit's answer for value `value` of selector `selector` alone. Under IrqLock.
+    int pin_selector_admit(Task const* t, uint32_t pin, uint8_t selector, uint32_t value)
+    {
+        for (PinFunction const& f : PIN_FUNCTIONS)
+        {
+            if (f.selector != selector or f.value != value or (f.pin != pin and f.pin != KICKOS_PIN_ANY))
+            {
+                continue;
+            }
+            if (f.device == 0u or dev_window_held_by(f.device, 1u, t))
+            {
+                return 0;
+            }
+            return -KOS_EACCES;
+        }
+        return -KOS_EINVAL;
+    }
+#endif
+
+    // 0 where `word` leaves pin `pin` a GPIO or routes it to a device task `t` holds, -KOS_EINVAL
+    // for a function the chip file lists none of on that pin, -KOS_EACCES for one of a device `t`
+    // does not hold. Every selector the chip file's `pinmux` finds in the word is judged. Under
+    // IrqLock.
+    int pin_function_admit(Task const* t, uint32_t pin, uint32_t word)
+    {
+        int rc = 0;
+#ifdef KICKOS_PINMUX_SELECTORS
+        uint8_t selector = 0;
+        for (PinSelector const& s : PIN_SELECTORS)
+        {
+            if (rc == 0 and (word & s.routed_mask) == s.routed_value)
+            {
+                rc = pin_selector_admit(t, pin, selector, (word >> s.shift) & s.mask);
+            }
+            selector++;
+        }
+#else
+        (void)t;
+        (void)pin;
+        (void)word;
+#endif
+        return rc;
+    }
+
     // KOS_SYS_MEM_SELF_GRANT's checks, which every pass asks again. Under IrqLock.
     int self_grant_args(Thread* c, uintptr_t base, size_t size, uintptr_t flags, uint32_t* attr)
     {
@@ -1229,7 +1291,11 @@ uint64_t syscall_body(uintptr_t nr,
             // preempting second caller silently drops the loser's write. No backend waits.
             IrqLock lock;
             Task const* const t = sched::current()->task;
-            int const rc = task_pin_check(t, static_cast<uint32_t>(a0));
+            int rc = task_pin_check(t, static_cast<uint32_t>(a0));
+            if (rc == 0)
+            {
+                rc = pin_function_admit(t, static_cast<uint32_t>(a0), static_cast<uint32_t>(a1));
+            }
             if (rc != 0)
             {
                 return static_cast<uint64_t>(rc);

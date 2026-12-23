@@ -655,27 +655,22 @@ void arch_diag_led_set(int on)
 }
 #endif
 
-// Covers BOTH stages a pad passes: the IO_MUX pad function and the GPIO matrix out-sel. The
-// matrix stage must be covered or the kernel-owned refusal is bypassable by aiming a
-// peripheral signal at a kernel pin. func packs both (reg::gpio::PINMUX_*).
+// Covers BOTH stages a pad passes: the IO_MUX pad function and the GPIO matrix out-sel, which
+// func packs (reg::gpio::PINMUX_*). A pad put on the matrix names its signal, or it would take
+// the one an earlier holder left there.
 int arch_pinmux_set(uint32_t pin, uint32_t func)
 {
-    if ((func & reg::gpio::PINMUX_RESERVED) != 0u)
-    {
-        return -KOS_EINVAL;
-    }
     uint32_t const out_sel = (func >> reg::gpio::PINMUX_OUT_SEL_S) & reg::gpio::PINMUX_OUT_SEL_MASK;
-    if (out_sel > reg::gpio::PINMUX_OUT_SEL_MAX)
-    {
-        return -KOS_EINVAL;
-    }
-    if (out_sel >= reg::gpio::CPU_GPIO_OUT_FIRST_IDX and out_sel <= reg::gpio::CPU_GPIO_OUT_LAST_IDX)
+    bool const names_signal = (func & reg::gpio::PINMUX_MATRIX_EN) != 0u;
+    bool const on_matrix = (func & reg::io_mux::MCU_SEL_MASK) == reg::io_mux::MCU_SEL_GPIO;
+    if ((func & reg::gpio::PINMUX_RESERVED) != 0u or names_signal != on_matrix
+        or (not names_signal and out_sel != 0u))
     {
         return -KOS_EINVAL;
     }
     // Signal first, pad last: the pad must not be driven by whatever signal the ROM
     // left selected, even for the few cycles between the two writes.
-    if ((func & reg::gpio::PINMUX_MATRIX_EN) != 0u)
+    if (names_signal)
     {
         r32(reg::gpio::func_out_sel_cfg(pin)) = out_sel;
     }

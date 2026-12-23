@@ -110,3 +110,10 @@ TEST_F(ImxrtPinmux, each_port_s_pins_reach_their_own_pads)
         EXPECT_EQ(g_file.count(p.mux), 1u) << "port " << p.port << " pin " << p.pin;
     }
 }
+
+TEST_F(ImxrtPinmux, a_bit_the_word_does_not_define_is_refused)
+{
+    EXPECT_EQ(pm::set(1u, 0u, ALT5 | (1u << 5), fake), -KOS_EINVAL);
+    EXPECT_EQ(pm::set(1u, 0u, ALT5 | (1u << 24), fake), -KOS_EINVAL);
+    EXPECT_TRUE(g_file.empty());
+}

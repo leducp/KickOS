@@ -78,6 +78,16 @@ memory:
     link: { region: RAM, access: rwx }
     ref: "7.2.1 Internal SRAM, p.32"
 
+# The word kos_pinmux_set takes: bit 4 hands the pin to a peripheral, which bit 0 selects, A or B.
+# A peripheral's input follows the pin whatever drives it (31.5.3, p.622), so the kernel's check of
+# a function guards what a pin drives, never what a peripheral reads.
+pinmux:
+  shift: 0
+  mask: 0x1
+  when: { mask: 0x10, value: 0x10 }
+  gpio: []
+  ref: "31.5.3 Peripheral A or B Selection, p.622"
+
 # Pins are PxN. A selector other than `gpio` is the peripheral, A or B, the pin's PIO_ABSR
 # selects.
 pins:

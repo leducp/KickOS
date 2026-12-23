@@ -623,6 +623,46 @@ namespace kickos
             EXPECT_EQ(g_pinmux_sets, 0u);
         }
 
+        TEST_F(ProgramCreate, a_held_pin_takes_its_gpio_and_the_functions_of_devices_its_task_holds)
+        {
+            constexpr uint32_t ROUTED = 1u;
+            constexpr uint32_t SELECT = 4u;
+            constexpr uint32_t MATRIX = 0x80u;
+            constexpr uint32_t SIGNAL = 8u;
+            creator(AUTH_TASKS);
+            Thread* const c = sched::current();
+            {
+                IrqLock lock;
+                ASSERT_EQ(task_pin_claim(c->task, 1u, nullptr), 0);
+            }
+            auto mux = [](uint32_t word) {
+                g_pinmux_sets = 0u;
+                return static_cast<int>(syscall_dispatch(KOS_SYS_PINMUX_SET, 1u, word, 0u, 0u, 0u));
+            };
+            EXPECT_EQ(mux(ROUTED | (0u << SELECT)), 0) << "the GPIO selector";
+            EXPECT_EQ(g_pinmux_sets, 1u);
+            EXPECT_EQ(mux(2u << SELECT), 0) << "a selector the word does not route";
+            EXPECT_EQ(mux(ROUTED | (2u << SELECT)), -KOS_EACCES) << "the function of a device no task holds";
+            EXPECT_EQ(g_pinmux_sets, 0u);
+            EXPECT_EQ(mux(ROUTED | (3u << SELECT)), -KOS_EINVAL) << "a function the pin has not";
+            EXPECT_EQ(mux(MATRIX | (0u << SIGNAL)), 0) << "the GPIO's own signal";
+            EXPECT_EQ(mux(MATRIX | (3u << SIGNAL)), -KOS_EACCES) << "a signal of a device no task holds";
+            EXPECT_EQ(mux(ROUTED | (0u << SELECT) | MATRIX | (3u << SIGNAL)), -KOS_EACCES)
+                << "a GPIO function beside a signal of a device no task holds";
+            EXPECT_EQ(mux(MATRIX | (4u << SIGNAL)), -KOS_EINVAL) << "a signal the chip file does not name";
+            kos_task_t h = KOS_TASK_NONE;
+            ASSERT_EQ(create("peer0", &h), 0);
+            arch_mpu_region const window = {STUB_DEVICE_BASE, STUB_DEVICE_SIZE, ARCH_MPU_R | ARCH_MPU_W | ARCH_MPU_DEV};
+            ASSERT_TRUE(entry_of(h)->mpu.add(window.base, window.size, window.attr));
+            EXPECT_EQ(mux(ROUTED | (2u << SELECT)), -KOS_EACCES) << "the function of a device another task holds";
+            end(h);
+            ASSERT_TRUE(c->mpu.add(window.base, window.size, window.attr));
+            EXPECT_EQ(mux(ROUTED | (2u << SELECT)), 0) << "the same function once its task holds the device";
+            EXPECT_EQ(g_pinmux_sets, 1u);
+            EXPECT_EQ(mux(MATRIX | (3u << SIGNAL)), 0) << "and its signal";
+            EXPECT_EQ(mux(ROUTED | (3u << SELECT)), -KOS_EINVAL);
+        }
+
         TEST_F(ProgramCreate, a_pin_goes_to_one_live_task_and_to_the_next_once_that_one_is_dead)
         {
             creator(AUTH_TASKS | AUTH_PINS | AUTH_IRQ);

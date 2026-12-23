@@ -57,11 +57,7 @@ namespace seam
     uint32_t index_of(char const* name)
     {
         auto const tasks = reinterpret_cast<kos_table_task const*>(kickos_table + 1);
-        auto const grants = reinterpret_cast<kos_table_grant const*>(tasks + kickos_table->task_count);
-        auto const refs = reinterpret_cast<kos_table_ref const*>(grants + kickos_table->grant_count);
-        auto const privs = reinterpret_cast<kos_table_priv const*>(refs + kickos_table->ref_count);
-        auto const regions = reinterpret_cast<kos_table_region const*>(privs + kickos_table->priv_count);
-        auto const strings = reinterpret_cast<char const*>(regions + kickos_table->region_count);
+        auto const strings = kos_table_strings(kickos_table);
         for (uint32_t i = 0; i < kickos_table->task_count; i++)
         {
             if (strcmp(&strings[tasks[i].name], name) == 0)
@@ -306,12 +302,7 @@ void kickos_program_entry(void* args)
         {"health", enter},
         {"sensor", enter},
     };
-    auto const tasks = reinterpret_cast<kos_table_task const*>(kickos_table + 1);
-    auto const grants = reinterpret_cast<kos_table_grant const*>(tasks + kickos_table->task_count);
-    auto const refs = reinterpret_cast<kos_table_ref const*>(grants + kickos_table->grant_count);
-    auto const privs = reinterpret_cast<kos_table_priv const*>(refs + kickos_table->ref_count);
-    auto const regions = reinterpret_cast<kos_table_region const*>(privs + kickos_table->priv_count);
-    auto const strings = reinterpret_cast<char const*>(regions + kickos_table->region_count);
+    auto const strings = kos_table_strings(kickos_table);
     char const* name = nullptr;
     if (t->program != KOS_TABLE_NO_STRING)
     {

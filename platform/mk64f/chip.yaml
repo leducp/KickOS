@@ -142,6 +142,10 @@ memory:
   flash: { base: 0x00000000, size: 0x100000, link: { region: FLASH, access: rx }, ref: "3.5.1.2 Flash Memory Sizes, p.103" }
   sram: { base: 0x1FFF0000, size: 0x40000, arena: true, bank_line: 0x20000000, link: { region: RAM, access: rwx }, ref: "3.5.3.1 SRAM sizes, p.107" }
 
+# The word kos_pinmux_set takes is a PCR: MUX selects the pin's function, 0 disconnecting it and
+# 1 its GPIO.
+pinmux: { shift: 8, mask: 0x7, gpio: [0, 1], ref: "11.5.1 Pin Control Register n (PORTx_PCRn), p.288" }
+
 # Pins are PTxN. A selector other than `gpio` is the ALT number the pin's PCR selects.
 pins:
   PTB16: { alt3: uart0.rx }

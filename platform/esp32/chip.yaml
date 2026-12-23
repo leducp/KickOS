@@ -96,6 +96,10 @@ memory:
     link: { region: DRAM1, access: rw }
     ref: "Table 3.3-2 Embedded Memory Address Mapping, p.68, and 3.3.2.4 Internal SRAM 1, p.69"
 
+# The word kos_pinmux_set takes is IO_MUX_x_REG, whose MCU_SEL is the function: 2 is the GPIO,
+# whose output signal the `gpio` window's matrix registers select.
+pinmux: { shift: 12, mask: 0x7, gpio: [2], gpio_matrix: true, ref: "Register 6.34 IO_MUX_x_REG, p.149" }
+
 # Pins are GPIOn. A selector other than `gpio` is the IO MUX function its MCU_SEL selects. f2 is
 # every pad's GPIO function: a UART signal listed under it reaches the pad through the GPIO
 # matrix (Table 6.9-1, pp.124-131), so any UART may use the pad.

@@ -1132,7 +1132,7 @@ pad. The rest of the block, `0x6009_1040` to its end, is the kernel-owned `gpio_
 no window reaches the routing either. Re-muxing is out of reach on the other stage too -- IO MUX
 (`0x6009_0000`) and PCR (`0x6009_6000`) are never granted, and the pad plus out-sel are reached
 only through the mediated `kos_pinmux_set` call, which writes BOTH stages of a pin its caller's
-task holds and of no other.
+task holds and of no other, and routes no signal of a device that task does not hold.
 LP_TEE (`0x600B_3400`), which holds the LP CPU's security mode, is kernel-owned as well.
 
 The caveat is what the window's own registers are: `W1TS`/`W1TC` and `ENABLE`/`ENABLE_W1TS` are

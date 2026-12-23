@@ -93,6 +93,8 @@ namespace kickos
                           0);
                 Thread* const child = kernel().threads.resolve(g_block.out);
                 ASSERT_NE(child, nullptr);
+                EXPECT_TRUE(dev_window_held_by(STUB_DEVICE_BASE, 1u, child->task))
+                    << "a pin's function would be refused the driver here";
                 kernel().current(kickos_kernel_core()) = child;
                 hold_block(child);
 

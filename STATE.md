@@ -12,12 +12,12 @@ A line leaves this file when it stops being true, and git keeps it:
 
 ## Where we are
 
-**M11, the driver era, is open. M11.1 to M11.6.2 landed.** M10 is closed, and the silicon runs it still
+**M11, the driver era, is open. M11.1 to M11.6.2 and M11.8 landed.** M10 is closed, and the silicon runs it still
 owed are in `TODO.md`, one list per chip.
 
 The order from here:
 
-1. M11.8, then its steps M11.8.1 to M11.8.3.
+1. M11.8.1 to M11.8.3, the steps after M11.8.
 2. M11.9.
 3. M11.7 (the clock service) and M11.10 (MMU placement), once the maintainer has answered the decision
    lists of their designs.

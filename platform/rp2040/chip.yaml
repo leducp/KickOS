@@ -76,6 +76,9 @@ memory:
     link: { region: RAM, access: rwx }
     ref: "2.2.2 Detail, p.24"
 
+# The word kos_pinmux_set takes carries FUNCSEL in bits 4:0: 5 is SIO, the GPIO, and 31 none.
+pinmux: { shift: 0, mask: 0x1F, gpio: [5, 31], ref: "2.19.2 Function Select, p.237" }
+
 # Pins are GPIOn. A selector other than `gpio` is the function its CTRL.FUNCSEL selects.
 pins:
   GPIO0: { f2: uart0.tx }

@@ -5,9 +5,9 @@
 // peripheral passes PMP first, then the bus-side APM (TRM 16.1), and only PMP traps: an APM denial
 // reads 0 or drops the write and raises a separate interrupt (TRM 16.5). The task's entry muxes
 // GPIO10 through kos_pinmux_set, probes kos_periph_enable as the window's holder, drives and reads
-// back the pad through the 64-byte pin bank its composition grants, is refused the CPU's
-// dedicated-GPIO outputs as a pad's signal, then a child thread holding no
-// window probes the same call and writes GPIO10's matrix out-sel, the escalation surface
+// back the pad through the 64-byte pin bank its composition grants, is refused as a pad's signal
+// the CPU's dedicated-GPIO outputs and UART1's, which it does not hold, then a child thread holding
+// no window probes the same call and writes GPIO10's matrix out-sel, the escalation surface
 // kos_pinmux_set owns, in the same block but outside the window: PMP kills the child and the task
 // ends.
 
@@ -42,6 +42,7 @@ namespace
     // CPU's dedicated-GPIO CSRs.
     constexpr uint32_t OUT_SEL_CPU_GPIO_FIRST = 28u;
     constexpr uint32_t OUT_SEL_CPU_GPIO_LAST = 35u;
+    constexpr uint32_t OUT_SEL_U1TXD = 9u;
 
     // GPIO10 is a non-strapping header pin (strapping 8/9/15, USB-JTAG 12/13, console 16/17).
     constexpr int BLINK_PIN = 10;
@@ -160,15 +161,24 @@ int main(int, char**)
         kos::print("[c6blink] FAIL (pad did not track the drive)\n");
     }
 
-    for (uint32_t const sel : {OUT_SEL_CPU_GPIO_FIRST, OUT_SEL_CPU_GPIO_LAST})
+    for (uint32_t const sel : {OUT_SEL_CPU_GPIO_FIRST, OUT_SEL_CPU_GPIO_LAST, OUT_SEL_U1TXD})
     {
+        int want = -KOS_EINVAL;
+        if (sel == OUT_SEL_U1TXD)
+        {
+            want = -KOS_EACCES;
+        }
         char what[40];
-        ksnprintf(what, sizeof(what), "pinmux cpu-gpio out-sel %lu", static_cast<unsigned long>(sel));
+        ksnprintf(what, sizeof(what), "pinmux out-sel %lu", static_cast<unsigned long>(sel));
         verdict(what,
                 kos_pinmux_set(KICKOS_PIN_GPIO10,
                                IO_MUX_MCU_SEL_GPIO | IO_MUX_FUN_DRV_2 | PINMUX_MATRIX_EN | (sel << PINMUX_OUT_SEL_S)),
-                -KOS_EINVAL);
+                want);
     }
+
+    // The pad on the matrix with no signal named would take the one an earlier holder left.
+    verdict("pinmux no out-sel", kos_pinmux_set(KICKOS_PIN_GPIO10, IO_MUX_MCU_SEL_GPIO | IO_MUX_FUN_DRV_2),
+            -KOS_EINVAL);
 
     static PokeArg poke;
     poke.win = win;

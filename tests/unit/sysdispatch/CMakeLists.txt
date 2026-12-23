@@ -100,8 +100,12 @@ kickos_sysdispatch_link(sys_foreign_copy g_sys_image 0)
 kickos_add_kseam(kickos_kseam_sysdispatch_region
   EXTRA region_seam.cc stub_seam.cc ${_sys_region}
   INCLUDES "${_k}/syscall" "${CMAKE_CURRENT_SOURCE_DIR}"
-  # Eight pins, 6 being none.
-  POSTURE KICKOS_CHIP_PIN_COUNT=8 "KICKOS_PIN_PRESENT=0xBF,")
+  # Eight pins, 6 being none, and a word of two selectors, both 0 for the GPIO: bits 6:4 where bit
+  # 0 is set, 2 routing pin 1 to the stub's device; bits 11:8 where bit 7 is set, 3 routing any
+  # pin to it.
+  POSTURE KICKOS_CHIP_PIN_COUNT=8 "KICKOS_PIN_PRESENT=0xBF," KICKOS_PIN_ANY=0xFFFF
+          "KICKOS_PINMUX_SELECTORS={1,1,4,7},{0x80,0x80,8,15},"
+          "KICKOS_PIN_FUNCTIONS={0xFFFF,0,0,0},{0xFFFF,1,0,0},{0xFFFF,1,3,0x50000000},{1,0,2,0x50000000},")
 kickos_add_unit_test(NAME sys_ram_clear SOURCES ram_clear.cc
   LIBRARIES kickos_kseam_sysdispatch_region)
 kickos_add_unit_test(NAME spawn_unwind SOURCES spawn_unwind.cc task_stop.cc spawn_badge.cc spawn_stdout.cc program_create.cc
