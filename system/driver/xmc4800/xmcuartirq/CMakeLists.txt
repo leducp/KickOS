@@ -8,7 +8,7 @@
 # definitions only, no code. The transmit-ready read is shared USIC register logic, so it
 # links the kickos_class_xmc4800 leaf.
 #
-# TWO SOURCES, and the split is the driver-model ruling: ../uart_usic.cc is the USIC backend
+# TWO SOURCES, class and service: ../uart_usic.cc is the USIC backend
 # of the raw UART class <kickos/driver/uart.h> and owns every register; xmcuartirq.cc is the
 # service composed on it. It sits at chip level beside the other drivers over that USIC
 # backend. An image gets exactly one definition of that class, so a second xmc4800 UART

@@ -957,7 +957,7 @@ def ld_text(text):
 
 
 def render_asserts(admitted, composition):
-    """The link-time asserts of docs/design-m10-target.md, section 6, an implicit script over the
+    """The link-time asserts, an implicit script over the
     chip script's symbols, each spelled as the build's C ABI spells it, citing the composition by
     its path."""
     name = ld_text(composition)

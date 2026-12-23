@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// The restart witness's sensor (docs/design-m10-target.md, section 8), beside its app and
+// The restart witness's sensor, beside its app and
 // health checker. Each instance first asks for a thread above its declared priority and, above
 // one core, for one on a core it was not declared on, and says how each was answered. It then serves five readings and returns, which ends the instance. Its readings count
 // on from the last one /shm/history holds, so every reading of the run is distinct, and an

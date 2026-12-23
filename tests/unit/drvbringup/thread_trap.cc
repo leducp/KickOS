@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// A failing UART or USB driver thread traps, which ends its task whichever thread failed
-// (docs/design-m10-target.md, section 2). The thread bodies of the UART and USB CDC services run
+// A failing UART or USB driver thread traps, which ends its task whichever thread failed.
+// The thread bodies of the UART and USB CDC services run
 // here over the recording seam; the trap reaches the host as SIGILL.
 
 #include <kickos/sys/driver_service.h>

@@ -80,8 +80,7 @@ namespace kickos
         }
         // AHEAD OF THE RECEIVER PEEK, as the locality test sits ahead of the no-receiver test
         // in endpoint_send and endpoint_call: a far endpoint holds no local receiver ever. A
-        // fall-through and never an errno, so endpoint_call produces the answer
-        // (docs/design-multicore.md N7).
+        // fall-through and never an errno, so endpoint_call produces the answer.
         if (endpoint_is_far(e))
         {
             return nullptr;

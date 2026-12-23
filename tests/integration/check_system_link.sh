@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: CECILL-C
 # Copyright (c) 2026 Philippe Leduc
 #
-# The refusals of a system target (docs/design-m10-target.md, sections 5 and 6), each an image
+# The refusals of a system target, each an image
 # built out of tree against the build's installed package (tests/lib/system_link), which must
 # fail naming its rule:
 #

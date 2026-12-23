@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// The ESP32-C6 partition gate's witness (docs/design-m10-fleet.md, section 9.5): each node reads
+// The ESP32-C6 partition gate's witness: each node reads
 // the timer group version register through the /raw/timg it holds, and once every round is
 // answered node 0 calls once more, and the LP node, before it answers, stores to a word of node 0's
 // own memory, outside its slice and the partition window. The APM refuses that store and node 0's

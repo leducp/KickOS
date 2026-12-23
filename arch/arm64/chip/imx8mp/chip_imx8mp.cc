@@ -335,7 +335,8 @@ uint32_t arch_periph_clock_hz(uintptr_t base)
 }
 
 // A UART that is not the console, which arch_init brought up: its root, gate and baud. A WDOG:
-// its power-down counter off, which on WDOG2 under secure firmware may fault the holder.
+// its power-down counter off. On WDOG2 secure firmware may refuse the store, which is the kernel's
+// own, so that fault would end the system and not the holder.
 int arch_periph_enable(uintptr_t base)
 {
     if (kickos::imx8mp::wdog::is_wdog(base))

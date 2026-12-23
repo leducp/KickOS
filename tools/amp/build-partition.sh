@@ -3,7 +3,7 @@
 # Copyright (c) 2026 Philippe Leduc
 #
 # Build every PEER node of an AMP partition and merge the whole partition into one artefact,
-# so a user flashes once (docs/design-multicore.md N6b).
+# so a user flashes once.
 #
 # usage: build-partition.sh <cmake> <generator> <src> <work> <objcopy> <ld> <readelf> <objdump>
 #                           <toolchain> <build-type> <out.elf> <board> <variant> <node0.elf>
@@ -18,7 +18,7 @@
 #
 # Each peer is configured from the SAME source and the SAME variant, differing only in
 # KICKOS_AMP_NODE_ID: the geometry and the port list are stated once in the shared defconfig,
-# and every node derives its own share, link base and capabilities from its index (N6c, N6g).
+# and every node derives its own share, link base and capabilities from its index.
 # Each node's script holds its image to that derivation (arch/common/amp_partition.ld.h), the
 # fingerprint below refuses a peer configured from anything else, and the window's layout
 # below refuses a peer whose shared objects sit elsewhere.

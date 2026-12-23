@@ -90,7 +90,7 @@ int main(int, char**)
     print_hz("after set(LOW)", hz_low);
 
     // 2. IMMEDIATELY re-read now() several times. Assert monotonic (no backward step)
-    //    and no phantom forward jump (a jump == the B1/B2 hazard surviving on silicon:
+    //    and no phantom forward jump (a jump == elapsed time repriced at the new rate:
     //    the seam-crossing delta would be seconds-to-minutes, not the tens-of-us to
     //    ~1 ms masked transition).
     uint64_t const r0 = kos_monotonic_now().ns;

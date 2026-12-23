@@ -16,7 +16,7 @@
 #   - content, not just counts: the loopback must return every byte in order, so a mask or
 #     wrap bug surfaces as a mismatch rather than a plausible length.
 #
-# Three things stay xmc4800's, per design section 9.2: a hardware TX-empty interrupt driving
+# Three things stay xmc4800's: a hardware TX-empty interrupt driving
 # the drain, asynchronous RX from a real line, and a TX-empty source that raises only on a
 # transition (a host write cannot fail to raise).
 #

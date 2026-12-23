@@ -185,7 +185,7 @@
 
 - **`mpu-apply-on-every-switch-in`** -- On a build that enforces with an MPU (`KICKOS_HAVE_MPU`; a board's flat variant does not), a thread always runs under its own region set: at its first start and at every switch-in the whole set replaces the previous one, and a self-grant is live before the call returns. An unprivileged thread reaches only its explicit set (its code, its data, its domain regions, its stack). A region the backend cannot describe is never applied. A part with too few MPU regions for a full per-thread set is refused at boot or build, never silently truncated. A chip that resolves to enforcing without declaring a region unit fails to configure.
   - *applies:* context switch, MPU, user/kernel boundary; kernel + sim + the MCU MPU backends
-  - *source:* kernel/sched/sched.cc (switch_book, start); kernel/include/kickos/mpuset.h (MpuSet::apply); arch/common/arch_mpu_stash.cc; each backend's kickos_arch_mpu_commit and arch_mpu_apply_now; tests/static/check_mpu_record.sh; porting.md "MPU commit"; ../design-mpu-commit-deferred.md (was: mpu-commit-writes-what-changed)
+  - *source:* kernel/sched/sched.cc (switch_book, start); kernel/include/kickos/mpuset.h (MpuSet::apply); arch/common/arch_mpu_stash.cc; each backend's kickos_arch_mpu_commit and arch_mpu_apply_now; tests/static/check_mpu_record.sh; porting.md "MPU commit" (was: mpu-commit-writes-what-changed)
 
 - **`pmsa-reprogram-keeps-the-fixed-rows`** -- A chip's fixed MPU regions hold at every instant on PMSAv7, during a per-thread reprogram and inside HardFault and NMI included. A PMSAv8 chip cannot declare fixed regions (refused at boot), because its commit runs with the MPU off.
   - *applies:* MPU, context switch, fault/NMI paths; the ARM PMSA backends (armv7m, armv6m, PMSAv8), imxrt1062 above all
@@ -379,7 +379,7 @@
 
 - **`amp-hold-landed-by-its-holder-or-given-back-at-exit`** (`KICKOS_AMP_NODE`) -- A far message's payload is copied only by the thread that receives it, inside its own system call with interrupts open; a hold its thread never lands is given back when the thread exits, so no far slot is lost or handed to a stranger, and a landing made stale by a resynchronisation discloses nothing.
   - *applies:* AMP far IPC; every AMP node
-  - *source:* kernel/syscall/syscall_ipc.cc (far_call_land, far_reply_land); kernel/syscall/cap.cc (cap_teardown); kernel/amp/ampwindow.cc; tests/unit/amphold/hold.cc; tests/unit/ampwindow/window.cc; ../design-multicore.md
+  - *source:* kernel/syscall/syscall_ipc.cc (far_call_land, far_reply_land); kernel/syscall/cap.cc (cap_teardown); kernel/amp/ampwindow.cc; tests/unit/amphold/hold.cc; tests/unit/ampwindow/window.cc; ipc-call-reply.md "A FAR call"
 
 - **`join-accepts-the-unreclaimed-exit`** -- A join of a thread that has already exited returns 0 at once, for as long as its slot has not been reused; a cancel of such a thread answers -KOS_EBADF. A thread handle goes stale only when its slot is reused.
   - *applies:* thread join and cancel; kernel (all arches)

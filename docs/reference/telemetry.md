@@ -32,8 +32,7 @@ while the switch path is still bare (privilege+SVC only), and defends a baseline
 before M2 stacks the MPU on top. That baseline is defended on **XMC4800
 (`xmc4800-relax`, armv7m / DWT, cycle-accurate)** -- see section 1 for why not
 RP2040. Per-board capture is `tools/telemetry-record.sh` (JLinkRTTLogger, channel
-1); the pre-MPU baselines are an M2-readiness item (`docs/m2-readiness.md`
-section 3).
+1).
 
 ## Prior art (NuttX, FreeRTOS -- grounded in the local trees, credited not ranked)
 
@@ -428,7 +427,7 @@ uncorrected the baseline-vs-MPU comparison survives (absolute baselines use
   `KICKOS_TELEMETRY` + `KICKOS_HAVE_TRACE_CLOCK`; CI gates 1-4; `kicktrace.py`
   (CSV / summary / Chrome-trace / follow / asserts) +
   `tools/telemetry-record.sh`.
-- **Manual HW step (open, tracked in `docs/m2-readiness.md`):** capture and
+- **Manual HW step (open):** capture and
   archive the per-board baselines -- XMC4800 (cycle-accurate, the M2 gate) +
   the coarse operational boards.
 - **2b (open):** per-event-class enable flags; SystemView-compatible emission;

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: CECILL-C
 # Copyright (c) 2026 Philippe Leduc
 #
-# Provision the KickOS toolchain (docs/design-m10-toolchain.md): build or restore every family
+# Provision the KickOS toolchain: build or restore every family
 # for this host, then write the folder KICKOS_TOOLCHAIN names.
 #
 #   tools/kickos-toolchain.sh <output-folder> [family,family,...]

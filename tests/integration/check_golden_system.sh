@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: CECILL-C
 # Copyright (c) 2026 Philippe Leduc
 #
-# A golden system run (docs/design-m10-target.md, section 8): install the build's package in a
+# A golden system run: install the build's package in a
 # scratch prefix, configure examples/composition against it with the package's toolchain file,
 # build sensor_system and run it until the app has printed three distinct readings. Once the run
 # has ended the whole capture is checked for no failure line and no panic or fault banner.

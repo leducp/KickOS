@@ -2,7 +2,7 @@
 # Copyright (c) 2026 Philippe Leduc
 #
 # The program addresses x86_64 kernel code may name, each with what the site does with the
-# address (tests/static/check_x86_64_app_split.py, docs/design-m10-kernel-share.md section 1.2).
+# address (tests/static/check_x86_64_app_split.py).
 # Each is a user address every space maps the program at, which the kernel cannot dereference:
 # it reaches those bytes only through its own view of the frames firmware loaded them in
 # (aspace_image_alias).

@@ -827,7 +827,7 @@ namespace
         (void)kos_thread_affinity(self, 0);
     }
 
-    // --- the scheduler's workloads (docs/design-m9.4-rings.md, section G) ----------------
+    // --- the scheduler's workloads -------------------------------------------------------
     // Every thread a workload spawns is joined before the next starts, and all of them outrank
     // main.
     constexpr uint32_t W_ROUNDS = 5000;

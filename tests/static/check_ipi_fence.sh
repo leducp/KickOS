@@ -5,9 +5,9 @@
 # arch_ipi_fence's barrier, read out of the LINKED IMAGE. Nothing follows the plain calls from
 # amp::window_init and from the raise path, and QEMU's TCG models no store buffer, so a barrier
 # deleted, weakened to one half of an acquire/release pair, or optimised away leaves every arm
-# in the tree green (docs/design-multicore.md section 7).
+# in the tree green.
 #
-# The barrier owed is a FULL one (N6f): the publication and the seat read are a store then a
+# The barrier owed is a FULL one: the publication and the seat read are a store then a
 # load, and so are the peer's seating and its drain. Release and acquire order the OPPOSITE
 # direction and leave store-then-load free, which is the one a store buffer reorders. With one
 # side unbarriered both may read the older value, and the message stands with no notice and no
@@ -139,7 +139,7 @@ case "$verdict" in
         fail "$SYM carries NO barrier instruction in $elf ($verdict).
   The store-then-load pairing a node's bring-up rests on is unordered without it, and no run in
   this tree can tell: QEMU models no store buffer, so every arm resting on the pairing stays
-  green. See docs/design-multicore.md N6f." ;;
+  green. See arch_ipi_fence in arch/include/kickos/arch/arch.h." ;;
 esac
 
 got="$(echo "$verdict" | cut -d' ' -f2)"

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// The RP2350 partition's ACCESSCTRL witness (docs/design-m10-fleet.md, section 9.5): node 0 holds
+// The RP2350 partition's ACCESSCTRL witness: node 0 holds
 // UART0, which node 0's core alone may reach, and reads it.
 
 #include <iso646.h> // and / or / not are macros in C, not keywords

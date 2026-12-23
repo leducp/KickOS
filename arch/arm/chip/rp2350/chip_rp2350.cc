@@ -101,7 +101,8 @@ namespace
     // (rom_table_lookup_val) is the halfword at 0x16, already carrying the Thumb bit. 0x18 is a
     // different entry, and the byte at 0x13 is a ROM build number the datasheet forbids using to
     // locate functions. GCC assumes the first bytes of the address space are unmapped; 0x0 is the
-    // bootrom.
+    // bootrom. Not --param=min-pagesize=0: GCC takes it on the compile line alone, so it blinds
+    // the whole file.
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Warray-bounds"
     bool rom_lookup(rom_lookup_fn* out)

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// K64F UART0 class-driver leaf (driver-model rule 6): freestanding and stateless, a free function
+// K64F UART0 class-driver leaf: freestanding and stateless, a free function
 // taking the module base. Built into kickos_class_mk64f on a bare include path (repo include/ and
 // this chip's register dir only), so the same object links into the kernel or an unprivileged
 // userspace driver. The register map (S1, RM 52.3.5) is the chip's regs/uart.h.

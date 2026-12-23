@@ -31,6 +31,9 @@ carry a rule, they are quoted with their date.
 - **No budget for our own bugs** (maintainer, 2026-11-10). Never size or harden code for a failure only a kernel bug can
   reach, such as a fault inside the fault reporter. That is the test suite's job, and a margin
   for it never ends (a third fault, an Nth).
+- After a mutation test, `touch` every restored source before the confirming build: otherwise the build
+  keeps the mutant.
+- A test of the order of two events needs a rendezvous, not two sleeps.
 - **Stress runs pin and hog the same cores, in parallel groups** (maintainer, 2026-11-10).
 
 ## Static gates
@@ -42,6 +45,8 @@ carry a rule, they are quoted with their date.
   - The corpus is `git ls-files`, so an untracked file is not read: `git add` before gating.
   - An empty corpus, or a failed `git ls-files`, stops the gate with `FAIL:` rather than letting it
     pass.
+- **No gate counts violations against a baseline.** A count falls when text is reworded and not fixed, and a
+  baseline declares the present tree correct. A rule gates at zero or it does not gate.
 - **A gate's replacement is proven once and keeps no test of its own** (maintainer, 2026-10-07).
   The commit that deletes a gate plants that gate's defect, shows the build refusing it with the
   error text, and reverts.

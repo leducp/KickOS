@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// The gate assignment a partition's node 0 programs (docs/design-m10-fleet.md, section 9.5),
+// The gate assignment a partition's node 0 programs,
 // derived from every node's composition and emitted beside the table of each system target that
 // carries one. A row gives one node one region of a region gate, or one peripheral of a
 // per-peripheral gate.

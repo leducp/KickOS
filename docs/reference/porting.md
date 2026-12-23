@@ -465,6 +465,9 @@ question each symbol answers and who answers it.
   selects it; one that writes both paths does not, and then the red zone is what its
   unconverted boards depend on. armv7m is the one arch carrying both.
 
+**A kernel stack belongs to a thread, not to a core.** One stack per core would change how a call blocks,
+unwinds and frees its stack across the scheduler. It was compared and refused.
+
 **The kernel-block depth witness reads a block on the run, and only on QEMU.** A kernel built
 with `KICKOS_WITNESS_KSTACK` prints the block's high-water line at a panic. Configure refuses that
 option unless `tests/integration/check_stackdepth.sh` sets it in its own scratch tree, so no
@@ -567,11 +570,10 @@ lists, the conversion buffer, the signal table) allocated in its task's heap.
    and the chip's constants and peripheral base addresses in its chip file
    `platform/<chip>/chip.yaml`, from which configure writes `kickos/chip_limits.h`,
    `kickos/chip_mmap.h`, `irq.h`, `chip_layout.h`, `chip_tables.h` and `chip.cmake`
-   into the build tree (`docs/design-m10-fleet.md` section 1.2). **The chip code names no
+   into the build tree. **The chip code names no
    board pin.** Configure also writes `board_pins.h` from the board file: the console device's
    base and lines, each console pin's port, bit and mux value, the diagnostic LED's port, bit and
-   active level or addressable kind, and the reserved pins (`docs/design-m10-fleet.md` section
-   2.2). The console UART is the board file's choice alone (maintainer, 2026-11-25): the chip
+   active level or addressable kind, and the reserved pins. The console UART is the board file's choice alone (maintainer, 2026-11-25): the chip
    code drives whichever UART of the chip `board_pins.h` names, deriving its clock, reset and
    line from it, refuses a console that is no UART of the chip, muxes the console pins and
    drives the LED from those values, and refuses the console pins and the reserved ones in `arch_pinmux_set`. Every other UART of the
@@ -856,7 +858,7 @@ silicon-proven unless the row says otherwise:
 | `rp2040` | picopi | M0+ | PMSAv6-M | **hardware** (selftest over UART0/GP0; v6-M cross-domain fault silicon-proven 2026-07-19) |
 | `rp2350` | pizero2350 | M33 | **PMSAv8** | **hardware** (enforcement selftest + `mpu_fault` MemManage denial + bench/soak). Reuses the `armv7m` backend verbatim; only the MPU descriptor shape differs |
 | `mk64f` | frdmk64f | M4F | SYSMPU | **hardware** (revalidated 2026-07-15: full selftest + buffered console ring; **unprivileged root on the FULL service list**, 2026-07-29). SYSMPU enforces SRAM/domains but is bus-slave-side, so it cannot gate peripherals; the `AIPS0` PACR half of that is `arch_periph_enable`'s, below |
-| `imxrt1062` | teensy41 | **M7** | PMSAv7 + fixed | **hardware** (enforcement selftest + soak). The only speculating core: needs the fixed-region wrap (`../design-teensy-mpu-hang.md`) |
+| `imxrt1062` | teensy41 | **M7** | PMSAv7 + fixed | **hardware** (enforcement selftest + soak). The only speculating core: needs the fixed-region wrap (`boards.md`, *what the M7 may speculate into*) |
 | `rx72m` | rx72m | RXv3 | RX MPU | **hardware** (selftest + SCI6 console; DPFPU switch; enforcement + a granted peripheral window). **No CI gate** -- see below |
 | `esp32` | esp32-wroom | Xtensa LX6 | -- | **hardware** (selftest + console, 240 MHz). No per-domain MPU and no privilege split |
 | `esp32c6` | esp32c6-wroom | RV32IMAC | PMP | **hardware** (selftest + buffered ring console; first real peripheral IRQ; enforcement + peripheral isolation). Peripheral access also needs the bus-side APM, whose rows `arch_init` derives at boot from the image's composition; a device window no row opens and every bus master's window are refused, and the APM's violation interrupt stops the LP node |
@@ -882,7 +884,7 @@ Per-ISA detail: `boards.md` ("CI coverage & cross toolchains").
 
 ### Cross toolchains (before you configure anything)
 
-Every cross build takes its compiler from the KickOS toolchain (`docs/design-m10-toolchain.md`),
+Every cross build takes its compiler from the KickOS toolchain (`boards.md`, *The KickOS toolchain*),
 which `tools/kickos-toolchain.sh <dir>` provisions and `. <dir>/kickos-toolchain.sh` names in
 `KICKOS_TOOLCHAIN`, the one variable the toolchain files read. A toolchain file calls
 `kickos_toolchain_package(<triple>)` (`cmake/toolchain-common.cmake`), which finds every
@@ -1051,7 +1053,7 @@ open, or over a bus master, is refused at admission.
 | `esp32c6` | RMT `0x60006000` | its `PCR` bus clock out of reset, and its function clock from XTAL | -- |
 | `esp32` | UART0, UART1 and UART2, but the console | its `DPORT` `PERIP_CLK_EN` bit set and `PERIP_RST_EN` bit cleared | -- |
 | `imx8mp` | UART1 to UART4, but the console | its clock root and `CCGR`, then its baud at 115200 | -- |
-| `imx8mp` | WDOG1, WDOG2 and WDOG3 | its `WMCR.PDE` cleared, which on WDOG2 under secure firmware may fault the holder | -- |
+| `imx8mp` | WDOG1, WDOG2 and WDOG3 | its `WMCR.PDE` cleared by the kernel's own store, whose refusal by secure firmware on WDOG2 would more likely end the system than the holder | -- |
 
 The `mk64f` PACR register and bit are **computed** from `base` (`slot_of` / `pacr_of` /
 `pacr_sp_bit`, `arch/arm/chip/mk64f/regs/aips.h`) rather than tabled, and the clock is
@@ -1401,6 +1403,37 @@ enable left in `MDSCR_EL1` would reach EL1, and the PMU and the debug comms chan
 shared by every task. On the i.MX 8M Plus the EL3 handover also writes `MDCR_EL2` before it drops
 to EL1, since its trap fields reset UNKNOWN (`arch/arm64/chip/imx8mp/startup.S`).
 
+### One kernel over several cores, or one kernel per core
+
+One kernel image over several cores needs six properties. An arch states the first three in
+`arch/Kconfig` and a chip the last three, and a shared kernel on a part that lacks one is refused at
+configure.
+
+1. Coherent memory for kernel state, with no software maintenance: by hardware, or because no cache covers
+   that memory.
+2. An exclusion primitive between cores.
+3. A cheap identity per core.
+4. An interrupt from one core to another.
+5. Cores a thread can run on alike.
+6. A controller that can send a line to one core.
+
+An MMU is not on the list, and neither is the way a secondary core is started. The kernel could run
+without the sixth, and is declined there: when every core takes every line, a line granted to one core is
+only a line the others mask, and the lock needs a second one for interrupts.
+
+| part | verdict | why |
+|---|---|---|
+| Cortex-A53, RV64, x86_64 | shared kernel | all six |
+| ESP32 (LX6) | shared kernel | all six, with kernel state in internal SRAM: the caches cover external memory only. `ATOMCTL` must select the bus transaction or the lock excludes nobody, so the boot writes it and reads it back |
+| RP2040, RP2350 | one kernel per core | no sixth: both cores receive the same lines (RP2040 datasheet 2.4.1.3). Other systems do run one kernel over both cores |
+| ESP32-C6 | one kernel per core | its two cores differ |
+| i.MX 8M Plus, A53 and M7 | one kernel per cluster | different instruction sets |
+
+One kernel per core needs none of the six. Such a node runs an image of its own, built as that node, so
+what belongs to the partition (how many nodes, which core carries one, where the shared window lies) must
+never be read out of what belongs to the image (its core count, its base). The mistake is right on node 0
+and wrong on every other, and only two live kernels show it.
+
 ### The cross-core doorbell (`arch_ipi_send`, `arch_ipi_wait`, `arch_ipi_answered`, `arch_ipi_raise`)
 
 **A port does nothing here today either, and for the same reason:** at
@@ -1423,6 +1456,15 @@ publishes what the raise means as a cell before it raises (`klock_resched_ask`),
 vector tells a reschedule from a rendezvous. A raise a core makes on itself under its own mask must
 stand until the unmask, and a poll that finds no request owed must leave the part's pending state
 alone, so a raise it cannot see is taken at the unmask. At one kernel core it is an empty macro.
+
+**Three obligations that no test names when they are missed:**
+
+- The kernel lock is released inside the switch, by `kickos_switch_unlock`. A backend whose switch does not
+  call it takes the lock into its idle wait, every other core spins, and the image hangs without a word.
+- A poll that clears a cause several sources share must serve every one of them. A raise it absorbed has no
+  second notice, and a device's driver then sleeps for good.
+- A raise against a masked target must stay pending until the unmask. A part that drops it cannot implement
+  the doorbell.
 
 **A broadcast architecture's TLB maintenance does NOT go through this pair.** A64 invalidates and
 waits with two instructions and no far-side code at all, so the translation maintenance inside
@@ -1527,8 +1569,7 @@ the LINK until then: a no-op default would report maintenance it never did, whic
 worse than a link error. armv8a cleans the boot-register block for cores that read it with their
 caches off. A translating port defines it because the kernel's own view of a frame a task maps
 non-cacheable is a cacheable alias (the acquire pair below). x86_64 issues `CLFLUSH` over the
-range for both operations, stepping by the 64-byte line the floor requires (section 9 of
-`docs/design-m10-kernel-share.md`), then `MFENCE`, which loads do not pass. `kos_ram_alloc` on
+range for both operations, stepping by the 64-byte line the floor requires, then `MFENCE`, which loads do not pass. `kos_ram_alloc` on
 a region board cleans AND invalidates each block it has zeroed, through `arch_dcache_invalidate`,
 where the arch defines `KICKOS_ARCH_ARENA_DCACHE` in its `context.h`: a mapping of the block
 that bypasses the cache then reads the zeroes, and no line of the block is left in the cache to be
@@ -1784,8 +1825,7 @@ is an addition, and it fails silently where it is not.** Subtracting two acquire
 dividing by the granule is a stable identity on an offset-map backend; on one windowing a handful
 of slots the same small number comes back for every frame in the system, so code comparing frame
 identity reports "the same frame" for frames that differ and SUCCEEDS. That is the shape to reach
-for whenever a caller wants to know WHICH frame rather than to read one
-(`../design-m6-mmu.md` F8).
+for whenever a caller wants to know WHICH frame rather than to read one.
 
 ### A space's startup (`arch_context_second_arg`)
 
@@ -2037,7 +2077,7 @@ in the same capture -- `SCTR` (a `U,PV` register in the window) `LANDED` under a
 unprivileged store, and an ungranted SCU poke faulted (`CFSR=0x82`,
 `MMFAR=0x50004648`). Both refusals were taken on hardware too: off-allowlist, which that
 capture printed as `-22`, and the unheld window, which it printed as `-1`. The tree answers
-`-1` (`-KOS_EPERM`) and `-9` (`-KOS_EBADF`) there, and the capture of both is owed (TODO.md). So the seam is not a
+`-1` (`-KOS_EPERM`) and `-9` (`-KOS_EBADF`) there. So the seam is not a
 no-op and not a widening of the window.
 
 ---
@@ -2083,6 +2123,11 @@ own exit, `arch_switch` from thread context completing synchronously.
   thread's kernel block, and armv6m clears a parked frame's IPSR and PC bit 0 (`SCRUB_FRAME`).
   rv32imac builds every U-mode frame on the kernel block; rxv3 keeps PC and PSW in the context
   and kills a thread that issues `brk` or an `int` other than the syscall's.
+- x86_64 saves the outgoing x87, SSE and AVX state and restores the incoming one at every switch,
+  whether or not the thread used it. Saving on first use was refused: above one core the owner's
+  registers must reach memory before it runs elsewhere, which is the same cost, and registers left loaded
+  can be read by speculation (CVE-2018-3665). `CR4.FSGSBASE` stays clear: `WRFSBASE` would save about 22
+  of 640 cycles and let ring 3 write both bases.
 - An unprivileged thread whose entry returns goes through `kickos_user_thread_return` (the exit
   system call), never the kernel's `kickos_thread_return`, which faults unprivileged.
 
@@ -2159,9 +2204,13 @@ handler tier owns masking and a tier-2 binding has no re-arm path to undo it.
 ### MPU commit
 
 - `arch_mpu_apply` stashes the set at the switch decision and `kickos_arch_mpu_commit` programs
-  it in the switch epilogue (`../design-mpu-commit-deferred.md`). The stash is one cell, so a
+  it in the switch epilogue: until the registers
+  are swapped the outgoing thread still runs, and under the incoming set it would fault on its own stack. The stash is one cell, so a
   commit that is not a switch's (a self-grant) goes through `arch_mpu_apply_now`, which puts a
   booked image back.
+- The commit is called only where a switch lands, never on the return a timer or a system call shares.
+- It runs with interrupts off, or an interrupt meets half a set. Arm's commit raises PRIMASK itself; on RX and
+  rv32imac the switch path is masked already. A port never enables interrupts inside the trap for it.
 - A commit writes only the descriptors whose words differ from a per-backend record of the
   last write. The record holds words, not the image pointer, and every path that programs or
   suspends a descriptor outside a commit clears it first (`kickos_arm_mpu_fixed_init`,
@@ -2247,7 +2296,9 @@ to 39,124 B, and so do `userbench`, `chaincheck_full`, `libcmix`, `libcrace` and
 by 98,528 B and 202,512 B. `userbench` there fails the user-RAM arena check instead: at `-O0` each
 of its task images pulls in newlib's allocator and locale data (about 1.4 KiB of `.data`), which
 `-Os` leaves out, so the static footprint grows and the arena no longer backs a default stack for
-every thread slot. `MinSizeRel` carries `-g`, so `-Os` costs no symbols.
+every thread slot. `MinSizeRel` carries `-g`, so `-Os` costs no symbols. `-O1` and `-O2` were measured on a
+64 KiB part and refused: `-O2` gives back 2.7 to 4.3 KB of what `-Os` saves, and `-O1` costs about as much.
+No measurement says what `-Os` costs in speed.
 
 ### What a system is made of
 
@@ -2717,8 +2768,7 @@ abandoned (the system never returns to boot).
   enforcement at M2. `arch_mpu_apply` only **stashes** the incoming region set and is a PLAIN,
   non-overridable definition shared by every ARM backend; `kickos_arch_mpu_commit` (fallback TU
   `arch/arm/common/kickos_arch_mpu_commit_default.cc`) / `kickos_arm_mpu_program` **program the
-  hardware** from the PendSV switch epilogue, after the physical swap (the deferred-commit seam,
-  `design-mpu-commit-deferred.md`). A chip with a non-PMSAv7 MPU defines the commit, never
+  hardware** from the PendSV switch epilogue, after the physical swap (the deferred-commit seam). A chip with a non-PMSAv7 MPU defines the commit, never
   `arch_mpu_apply` (K64F SYSMPU, RP2350 PMSAv8). `arch_mpu_apply_now` is the entry for the one
   commit that is NOT a switch's, `kos_mem_self_grant`: it programs the set at once and leaves
   the stash to the switch that booked it (`invariants.md`, `mpu-apply-on-every-switch-in`).
@@ -2747,9 +2797,8 @@ abandoned (the system never returns to boot).
   fallback that opens everything. Its answer refuses every window the gate would refuse in
   silence, whatever the build enforces: on the ESP32-C6, one no row of this node opens, on the HP
   and the LP node alike, and any window over a bus master.
-  On F411 it is **build + enforcement-link validated; silicon proof pending** (the
-  canonical PMSA per-thread MMIO proof is `design-spi-driver-stm32f411.md`); PMSA
-  enforcement is proven on silicon on XMC4800. See `m2-readiness.md`.
+  A granted peripheral window that works beside an ungranted one that faults is proven on silicon on the
+  XMC4800. The F411's own app for it, `f411spi`, has not run (`boards.md`).
 
 ---
 
@@ -2917,6 +2966,10 @@ safe side: `sam3x8e` sets `FWS = 4` unconditionally because it also covers the R
 crystal-less fallbacks. The voltage half has no in-tree implementation yet -- the RT1062's DCDC
 higher-OPP step is part of its deferred 600 MHz tree -- so a port that raises voltage owes the
 same ordering with nothing to copy from.
+
+**A retune is a one-core operation.** The lock `cpu_clock_set` (`kernel/time/clock_select.cc`) holds quiets the
+timer of the calling core alone. A kernel over several cores needs a barrier across them and a timer re-arm on
+each before one of its chips may define `arch_cpu_clock_set`.
 
 **Whether the monotonic clock survives a retune is a per-chip fact, and the console is a SECOND,
 independent fact.** `arch_clock_now` is only immune where its counter sits in a clock domain the
@@ -3101,10 +3154,8 @@ save-frame, deferred switch.
   unprivileged thread can't fetch its first instruction. Per-task PMP enforcement
   landed at **M2**: `arch_mpu_apply` stashes the incoming set on switch-in and
   `kickos_arch_mpu_commit` programs the data and stack PMP entries (0..7, NAPOT) from the `.Lswitch` epilogue after the
-  physical swap (the deferred-commit seam) (+ `arch_mpu_region_encodable` for the grant check). The user code window is not in a thread's set: `kickos_rv32_init` writes it once as a TOR pair (entry 8 OFF at the first image's code, entry 9 TOR, R and X, at the end of the last image's), turns off every entry the kernel does not program (1 to 7 until the first commit, and 10 to 15), reads them all back, and refuses the boot when the code window did not take or an entry did not clear: a core with fewer entries ignores the writes, and an entry a boot stage locked refuses them until reset. `arch_mpu_code_window_holds` lets the kernel's pointer checks accept a range inside it. **Enforced on qemu-riscv**; the
-  ESP32-C6 image specifics (all-SRAM image, gp-relative small-data, code-from-RAM,
-  and a separate APM/PMS bus permission unit) are still **blocked**, see
-  `m2-readiness.md`. No F/D extension -> soft-float, so the switch banks no FP.
+  physical swap (the deferred-commit seam) (+ `arch_mpu_region_encodable` for the grant check). The user code window is not in a thread's set: `kickos_rv32_init` writes it once as a TOR pair (entry 8 OFF at the first image's code, entry 9 TOR, R and X, at the end of the last image's), turns off every entry the kernel does not program (1 to 7 until the first commit, and 10 to 15), reads them all back, and refuses the boot when the code window did not take or an entry did not clear: a core with fewer entries ignores the writes, and an entry a boot stage locked refuses them until reset. `arch_mpu_code_window_holds` lets the kernel's pointer checks accept a range inside it. **Enforced on qemu-riscv
+  and on the ESP32-C6**, whose peripherals also need its APM opened (`architecture.md`). No F/D extension -> soft-float, so the switch banks no FP.
 - **`gp` anchor for full-C++ under MPU** -- RISC-V small-data addresses globals as
   `gp + imm` from one `__global_pointer$`. For a full-C++ app under per-domain
   enforcement the anchor MUST sit **inside the app's granted data region**: the
@@ -3135,6 +3186,24 @@ save-frame, deferred switch.
   device interrupt is received through the PLIC as the supervisor external interrupt
   (`sie.SEIE`, `scause` 9), which a chip enables by answering nonzero from
   `arch_rv_hw_init`.
+
+### One frame for every RISC-V switch
+
+A thread that blocks and a thread that is preempted are saved alike, 30 words each way, and every rv32
+switch is a trap. A second, shorter frame for a thread that blocks was measured and refused. On the
+ESP32-C6 the most it could save is 167 cycles a switch: 2.7 percent of an 8-byte call and reply (6130
+cycles), 5.6 percent of a handoff between two threads (2984 cycles). The expected saving was about two thirds
+of that. The price is two frame layouts at each of the four places that resume a thread. rv32 is not the
+slow one either: the save, the restore and the protection commit take 219 cycles there and 327 on the
+STM32F411. That Arm figure is a floor: neither the hardware's own stacking nor the MPU descriptor write is
+in it.
+
+The Zcmp push and pop instructions fit only that shorter frame. The RP2350's RISC-V cores have them, the
+ESP32-C6 does not.
+
+What would reopen it: a real workload where the switch is a tenth of the handoff or more, an rv32 target with F
+or D registers, a round trip that takes more than one such switch, or a corrected Arm measurement below
+219 cycles.
 
 ### The QEMU verification target (`board`: `qemu-riscv`, chip `virt`)
 

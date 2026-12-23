@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: CECILL-C
 # Copyright (c) 2026 Philippe Leduc
 #
-# Assemble the files of the KickOS toolchain's GitHub release (docs/design-m10-toolchain.md
-# section 1), which the toolchain-release workflow publishes under the tag
+# Assemble the files of the KickOS toolchain's GitHub release,
+# which the toolchain-release workflow publishes under the tag
 # toolchain-<version>-<revision> of conan/toolchain/conanfile.py:
 #
 #   tools/kickos-toolchain-release.sh <output-folder> [family,family,...]

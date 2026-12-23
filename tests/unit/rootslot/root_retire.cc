@@ -131,8 +131,7 @@ namespace kickos
                 << "and the thread the next spawn took is not";
         }
 
-        // The consequence section 1.3 of the design turns from a corruption into a standing:
-        // the sweep never runs for root's tag, so root's children keep it, and nobody else can
+        // The sweep never runs for root's tag, so root's children keep it, and nobody else can
         // ever answer it.
         TEST_F(RootRetire, roots_children_keep_their_spawner_tag)
         {

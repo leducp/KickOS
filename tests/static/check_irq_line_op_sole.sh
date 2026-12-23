@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: CECILL-C
 # Copyright (c) 2026 Philippe Leduc
 #
-# No file in the kernel layer may use a sole seam outside the one file allowed it (freeze N3):
+# No file in the kernel layer may use a sole seam outside the one file allowed it:
 #
 #   arch_irq_mask, arch_irq_unmask, arch_irq_clear_pending   kernel/irq/irq_route.cc
 #   arch_irq_inject                                          kernel/include/kickos/irq_route.h

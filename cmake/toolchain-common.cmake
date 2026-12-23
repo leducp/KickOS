@@ -79,8 +79,8 @@ endmacro()
 
 # kickos_toolchain_package(<triple>)
 #
-# The family's compiler and binutils, from the KickOS toolchain folder KICKOS_TOOLCHAIN names
-# (docs/design-m10-toolchain.md), which tools/kickos-toolchain.sh provisions: its index gives
+# The family's compiler and binutils, from the KickOS toolchain folder KICKOS_TOOLCHAIN names,
+# which tools/kickos-toolchain.sh provisions: its index gives
 # each family's bin directory, and every program is found there alone, as _kos_tc_bin in the
 # caller. The environment seeds the cache entry, and the entry is re-exported to the
 # environment for CMake's compiler-ABI probe, which re-reads the toolchain file in a SEPARATE

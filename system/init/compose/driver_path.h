@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// A packaged driver's share of the walk (docs/design-m10-target.md, section 2): its ring block,
+// A packaged driver's share of the walk: its ring block,
 // its create, and the console it may hold.
 
 #ifndef KICKOS_SYSTEM_INIT_COMPOSE_DRIVER_PATH_H

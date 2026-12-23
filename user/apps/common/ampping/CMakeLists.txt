@@ -10,8 +10,8 @@
 if(KICKOS_AMP_NODES LESS 2)
   message(FATAL_ERROR
     "KickOS: KICKOS_AMP_NODES is ${KICKOS_AMP_NODES}, so this own-image partition names no "
-    "peer at all. There is nothing to merge into an artefact and no crossing to exercise; "
-    "docs/design-multicore.md N6c makes a partition of two the smallest useful one. State "
+    "peer at all. There is nothing to merge into an artefact and no crossing to exercise: a "
+    "partition of two is the smallest useful one. State "
     "KICKOS_AMP_NODES=2 or more in boards/<board>/configs/<variant>/defconfig.")
 endif()
 
@@ -81,7 +81,7 @@ foreach(_amp_peer RANGE 1 ${_amp_last_peer})
   list(APPEND _amp_peer_echoes ampecho)
 endforeach()
 
-# N6b: deployment is a MERGE and not a second flash, owned by node 0, so this target exists
+# Deployment is a MERGE and not a second flash, owned by node 0, so this target exists
 # only in a node 0 build and one step produces the whole partition:
 #
 #   cmake --build build/qemu-arm64-amp2-n0 --target amp_partition

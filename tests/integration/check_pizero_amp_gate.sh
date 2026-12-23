@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: CECILL-C
 # Copyright (c) 2026 Philippe Leduc
 #
-# Judges a pizero2350-amp2 capture of the ampping partition and its ACCESSCTRL witness
-# (docs/design-m10-fleet.md, section 9.5): node 0's readback of UART0's register, node 0's read
+# Judges a pizero2350-amp2 capture of the ampping partition and its ACCESSCTRL witness:
+# node 0's readback of UART0's register, node 0's read
 # of its own UART0, and the four rounds across.
 #
 #   KOS_CAPTURE=<log> check_pizero_amp_gate.sh <board-build> <kickos-source> <cmake>

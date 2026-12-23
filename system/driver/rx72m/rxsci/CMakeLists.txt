@@ -5,7 +5,7 @@
 # unprivileged two-thread driver; see rxsci.h). REGDIR carries the chip's clean-room mmap.h + regs/sci.h, register facts
 # only, so they are not duplicated per driver.
 #
-# TWO SOURCES, and the split is the driver-model ruling: ../uart_sci.cc is the RX72M
+# TWO SOURCES, class and service: ../uart_sci.cc is the RX72M
 # backend of the raw UART class <kickos/driver/uart.h> and owns every register;
 # rxsci.cc is the service composed on it. It sits at chip level so a second RX72M SCI
 # driver would compile the SAME backend, and an image gets exactly one definition of

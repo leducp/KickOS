@@ -256,8 +256,7 @@ if(KICKOS_BUILD_TESTS)
   # The link rules over every application image this tree links: the embedded program is the
   # program's own bytes at its own offsets, one DIR64 record per absolute kernel word and none
   # in the program, a kernel reference to a program address only where the allowlist says what
-  # the site does with it, and no script symbol re-based by a dropped section
-  # (docs/design-m10-kernel-share.md 1.2).
+  # the site does with it, and no script symbol re-based by a dropped section.
   add_test(NAME x86_64_app_split
     COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/tests/static/check_x86_64_app_split.py"
             --readelf "${CMAKE_READELF}" --objdump "${CMAKE_OBJDUMP}" --nm "${CMAKE_NM}"

@@ -357,7 +357,7 @@ namespace kickos
         Ring& ring_for(Class cls, uint32_t to, uint32_t from);
 
         // Bind a port of THIS node to one of its own endpoints, so a call arriving on it
-        // reaches a thread. Static per N8: no capability authorises the crossing. A port bound
+        // reaches a thread. Static: no capability authorises the crossing. A port bound
         // to nothing is not an error: the window layer refuses every call arriving on it.
         void port_bind(uint32_t port, uint16_t endpoint);
 
@@ -443,8 +443,8 @@ namespace kickos
         // A held call's record: the origin node and the reply token, stored verbatim and never
         // spent here. One per slot of every ordered pair, so the table is a build constant.
         //
-        // `gen` counts the deaths of this slot's record. The record IS the ring slot
-        // (docs/design-multicore.md N6f), and the resynchronisation in depth_ok is the one path
+        // `gen` counts the deaths of this slot's record. The record IS the ring slot,
+        // and the resynchronisation in depth_ok is the one path
         // that frees one whose capability is still live; the generation bump is the only thing
         // that invalidates it there. The table slot is keyed by ring position, so without the
         // count that holder's token would name the slot's NEXT tenant and would answer a
@@ -509,8 +509,7 @@ namespace kickos
         // what outlives the refusal is the obligation alone: the record is left pending with
         // its call slot held, and node_service publishes an empty answer for it once that ring
         // is believable again. The payload is NOT retained: that would make the kernel the
-        // keeper of an answer's staleness, which is the workload's property
-        // (docs/design-multicore.md N6e).
+        // keeper of an answer's staleness, which is the workload's property.
         //
         // The obligation is itself bounded, at DEFER_PASSES: nothing this node owns can make a
         // peer read a ring it has stopped reading.

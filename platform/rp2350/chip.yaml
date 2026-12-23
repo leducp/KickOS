@@ -26,7 +26,8 @@ interrupts:
 partition_gate:
   kind: accessctrl
   device: accessctrl
-  # No node is ever assigned these (docs/design-m10-fleet.md, section 9.5).
+  # No node is ever assigned these: both kernels need them, SRAM banks 0 to 7 are striped across both
+  # nodes, SRAM8 and SRAM9 hold the cores' stacks, and no composition grants the DMA controller.
   never_assigned:
     rom: 0x14
     xip_main: 0x18

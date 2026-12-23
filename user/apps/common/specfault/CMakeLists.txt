@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: CECILL-C
 # Copyright (c) 2026 Philippe Leduc
 
-# F1 guard for the i.MX RT1062 M7 speculative-access fix (ERR011573): a deliberate read
+# Guard for the i.MX RT1062 M7 speculative-access fix (ERR011573): a deliberate read
 # of the unbacked, wrapped FlexSPI window. On the fixed Teensy it produces a clean
-# MemManage dump; a regression to a readable wrap (fable finding F1) would hang the core.
+# MemManage dump; a regression to a readable wrap would hang the core.
 # Elsewhere the address is one nothing grants the thread.
 add_executable(specfault main.cc)
 target_link_libraries(specfault PRIVATE KickOS::kickos KickOS::system_default)

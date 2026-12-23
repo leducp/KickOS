@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// The init's walk against the scripted kernel, rule by rule (docs/design-m10-target.md, sections
-// 1 and 8). The systems are emitted by the tool: the goldens, the board defaults, `alarm` (the
+// The init's walk against the scripted kernel, rule by rule.
+// The systems are emitted by the tool: the goldens, the board defaults, `alarm` (the
 // arm64 golden whose sensor takes the RTC's alarm line on core 1), `init_priority` (the arm64
 // golden stating `init: { priority: 7 }`), and `chain` and `chain_ends` (sensor and slow serve,
 // mid uses sensor and serves, late uses both servers, top uses mid, and watcher watches sensor,

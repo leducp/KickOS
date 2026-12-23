@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: CECILL-C
 # Copyright (c) 2026 Philippe Leduc
-"""The x86_64 image's link rules (docs/design-m10-kernel-share.md section 1.2).
+"""The x86_64 image's link rules.
 
 An application image is the kernel's PE32+ link holding programs linked on their own at the fixed
 user base (<image>.kimg/image<n>.elf, tools/image-link.py). Firmware loads the PE image anywhere and
@@ -20,8 +20,7 @@ linked at. So over every application image the tree links this refuses:
     section-relative target must be one, one to one, a relocation against an ABSOLUTE symbol
     producing none because its value is the same at every base. An unpatched ld -m i386pep emits
     no record for a word naming a WEAK definition, which only a load away from the preferred
-    base shows, and the KickOS toolchain's binutils patch is what gives it one
-    (docs/design-m10-toolchain.md section 5.5);
+    base shows, and the KickOS toolchain's binutils patch is what gives it one;
   - an absolute relocation narrower than 64 bits, which no record can move, and a relocation type
     this checker does not know;
   - a kernel reference to a program address that is not an absolute word, or that

@@ -15,9 +15,8 @@ into the Reference for detail; the Reference links back for context and cites th
 ## Where things live
 
 ### `../STATE.md` -- current state (start here)
-Read by section: where the milestone stands, what is next in locked order, the board matrix, the
-open blockers. **The only file that changes every milestone**, which is what lets the rest of the
-docs be read once. It carries no history, no rationale and no task list; it links out instead.
+Where the milestone stands, what comes next in order, what a green run does not show, and the traps.
+It carries no history and no task list; it links out instead.
 
 ### `constitution.md` -- how we decide
 One page: the rules a design, a review and a disagreement are checked against, each with the question to
@@ -38,35 +37,28 @@ Covers `architecture.md` (kernel design + arch/chip seam), `invariants.md`, `por
 service wire contract carried over it).
 
 ### State & roadmap -- where we are / what's next
-**The re-grounding path is four files, in this order.** Stop as soon as you have what you came
+**The re-grounding path is three files, in this order.** Stop as soon as you have what you came
 for; nothing below is a prerequisite for reading the Reference.
 
-1. **`../STATE.md`** -- current state (above). Usually enough on its own.
-2. **`../TODO.md`** -- the detailed, actionable task items, and every open blocker in full.
-3. **`m2-readiness.md`** -- the **enforcement ledger**: the board/console readiness matrix, the
-   per-chip MPU fan-out, and the per-chip silicon evidence. Read it for "which chip is proven, by
-   what evidence".
-4. **`../roadmap.md`** -- the milestone-level plan: goals per milestone, no granular items.
-   Milestones are keyed to **theme, not sequence**: M2 = MPU/memory-protection enforcement;
-   M3 = capabilities + user clock; M4 and M5 = the driver era; M5.2.1 = trusted execution context
-   and TLS; M6 = the MMU (unicore A53); M7 = multicore, SMP and AMP; M8 = IPC/IRQ optimisation;
-   M9 = kernel concurrency, what the big kernel lock actually costs; M10 = static composition
-   and a resident init; M11 = back to the driver era; M12 = KickCAT as the reality
-   check. The ABI-freeze milestone is the last one and carries NO number, deliberately -- the
-   roadmap says why. Resequenced 2026-08-21: the MMU now precedes multicore, and optimisation
-   follows it. Resequenced again 2026-09-08: static composition takes M10, which moved the
-   driver era and KickCAT down one each. Work with no MPU/caps/driver/multicore dependency is
-   "anytime coherence".
+1. **`../STATE.md`**: current state (above). Usually enough on its own.
+2. **`../TODO.md`**: the open work only: the questions that wait for a ruling, then the work by
+   subject, and what each board still needs.
+3. **`../roadmap.md`**: what each milestone is, and the only place a milestone number is assigned.
 
-Per-board wiring and validation status is `reference/boards.md`, not any of the above.
+Per-board wiring, and which chip is proven by what evidence, is `reference/boards.md`, not any of
+the above.
 
-### `design-*.md` -- design records and spikes
-Per-topic design documents in this directory, each carrying a status line in its header.
-Most use one of four markers: **LANDED** (shipped; kept as the why), **ACTIVE** (work in
-flight), **SUPERSEDED** (a later document or decision replaced it), **EXPLORATORY** (a spike;
-no commitment). The newest records state their status in prose instead.
-`design/README.md` indexes them all by status. A LANDED record is history plus
-rationale, not a contract: for the current contract go to `reference/`.
+### `design-*.md` -- working notes
+A note designs work that `../roadmap.md` still plans. It is deleted when the work lands: how things are
+goes to `reference/`, and a lasting lesson to the Book. A reference page keeps one line for an idea
+refused for a reason that would stop someone from proposing it again.
+
+- **`design-driver-era-scope.md`**: clock selection and the clock service, GPIO, DMA.
+- **`design-m5-i2c-seam.md`**: the K64F and XMC4800 I2C engines, and the devices that test the class.
+- **`design-m5-kickcat-reality-check.md`**: KickCAT over the driver APIs (M12).
+- **`design-mmu-era-exploration.md`**: the i.MX 8M Plus as two nodes, A53 and M7.
+- **`design-m10-composition.md`**: not a plan but a contract. It holds the chip, board and composition files, the
+  admission rules, the emitted table and the init. No reference page holds it yet.
 
 ### How-to / ops
 - **`flashing.md`** -- flash-tool backends + the non-J-Link paths. (Per-target wiring is

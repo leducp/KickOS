@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: CECILL-C
 # Copyright (c) 2026 Philippe Leduc
 #
-# The driver restart witness (docs/design-m10-target.md, section 8): the system of
+# The driver restart witness: the system of
 # tests/integration/driver_witness under <composition>, built against the build's installed
 # package, whose catalogue carries tests/drivers, and run under QEMU. Three packaged drivers, each
 # restarted once through its descriptor:

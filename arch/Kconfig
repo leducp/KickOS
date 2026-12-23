@@ -84,7 +84,7 @@ config ARCH_HAS_IPC_FASTPATH
 	  arch_ctx_set_syscall_result writes the saved frame, so the exception return lands in
 	  the server. The leaf holds no lock object, only the local interrupt mask the trap
 	  took, which is exclusion on one core and nothing on another, so one kernel across
-	  cores is not offered beside it (docs/design-multicore.md section 4 gap 1).
+	  cores is not offered beside it.
 
 config KICKOS_ARCH_HAS_IPC_FASTPATH
 	int
@@ -436,7 +436,7 @@ config CHIP_VIRT_RV64
 
 # The QEMU `q35` machine (ICH9). Translating: the firmware's identity map is the kernel half,
 # supervisor-only, and a task reaches its frames and the app window one user slot above their
-# physical address (docs/design-m10-kernel-share.md section 1).
+# physical address.
 config CHIP_Q35
 	bool
 	select ARCH_X86_64

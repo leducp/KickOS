@@ -43,7 +43,7 @@ fi
 if [ "$((SELF))" -ne "$((WANT_NODE))" ]; then
     echo "amp-pin: $BUILD is built as node $SELF and this step needs node $WANT_NODE."
     echo "         A partition whose peer is a second node ZERO links, boots, and passes every"
-    echo "         arm that runs on node 0 (docs/design-multicore.md N6c)."
+    echo "         arm that runs on node 0 (docs/reference/porting.md, 'One kernel over several cores')."
     exit 1
 fi
 

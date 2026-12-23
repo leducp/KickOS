@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: CECILL-C
 # Copyright (c) 2026 Philippe Leduc
 
-# Admission gate for the S7 non-cacheable memory type and the RAM region admission, over the
+# Admission gate for the non-cacheable memory type and the RAM region admission, over the
 # real kernel/grant/grant.cc, kernel/domain/domain.cc and kernel/thread/thread.cc. The include
 # path and definitions come from the kernel target VERBATIM: each must compile exactly as the
 # shipping build compiles it. That build sets KICKOS_HAVE_MPU=1; the enforcement-off posture is a

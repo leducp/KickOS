@@ -59,11 +59,7 @@ Teensy exposes no SWD header, the MKL02 holds the K64F bootloader, the nRF51 has
 a baud constant is formula-derived rather than measured. Those are properties of the part, not
 of our progress, and they do not drift.
 
-Deeper evidence behind any row: [`../m2-readiness.md`](../m2-readiness.md) is the enforcement
-ledger (which chip is proven to enforce, and by what evidence), and each `../design-*.md`
-record carries its own status header (see [`../design/README.md`](../design/README.md) for the
-marker taxonomy). `../../TODO.md` is the live task list. Where those and this file disagree, the
-code wins, then this file.
+`../../TODO.md` is the live task list. Where it and this file disagree, the code wins, then this file.
 
 ## Status matrix
 
@@ -89,7 +85,7 @@ code wins, then this file.
 | `blackpill` | STM32F411 / M4F | PC13 (active-low) | USART2, PA2/PA3, 115200 (ext adapter) | USB-DFU / SWD | [x] full selftest + bench (2nd F411; 25 MHz HSE); MPU backend is the shared `stm32f411` one, silicon-witnessed on `f411disco` 2026-07-29 (not re-run on this board) |
 | `picopi` | RP2040 / M0+ | GP25 | UART0, GP0/GP1, 115200 | `picotool` (BOOTSEL) | [x] LED + UART0 + full selftest with `sched_exit` (2026-07-09, 125 MHz PLL); PMSAv6 cross-domain denial silicon-proven 2026-07-19 (M0+ has no MemManage -- it escalates to HardFault) -- the fleet's only armv6m enforcement proof; U-mode `cxxtest` still awaits a bench re-flash |
 | `frdmk64f` | MK64FN1M0 / M4F | PTB22 (RGB red, active-low) | UART0, PTB16/PTB17, 115200 -> OpenSDA VCOM | J-Link (OpenSDA) | [x] HW 2026-07-15 (full selftest over the buffered console ring, 120 MHz); SYSMPU enforcement + `mpu_fault` trap silicon-proven at M2. **Sixth board to witness an UNPRIVILEGED root, the only one on SYSMPU, and the only one witnessed on its FULL service list** (2026-07-29; re-taken 2026-07-30) -- see *Unprivileged root* below |
-| `teensy41` | i.MX RT1062 / M7 @396 MHz | pin 13 (GPIO2.IO03) | LPUART6 ("Serial1", pins 0/1), 115200 | `teensy_loader_cli` (HalfKay, `.hex`) | [x] full selftest + soak under PMSAv7 enforcement, after the M7 anti-speculation fix (ERR011573; `../design-teensy-mpu-hang.md`) |
+| `teensy41` | i.MX RT1062 / M7 @396 MHz | pin 13 (GPIO2.IO03) | LPUART6 ("Serial1", pins 0/1), 115200 | `teensy_loader_cli` (HalfKay, `.hex`) | [x] full selftest + soak under PMSAv7 enforcement, after the M7 anti-speculation fix (ERR011573; *what the M7 may speculate into*, below) |
 | `pizero2350` | RP2350 / M33 @150 MHz (armv7m backend) | -- (none on the Pi-Zero header) | UART1, GP4/GP5, 115200 | `picotool` (BOOTSEL) | [x] full selftest under PMSAv8 enforcement + `mpu_fault` cross-domain MemManage denial + bench/soak. **Third board with an UNPRIVILEGED root, and the first on PMSAv8** (2026-07-28) -- see *Unprivileged root* below. Also the first silicon witness for the bootloader outcome (BOOTSEL handover), from thread mode and from a fault handler -- see *Terminal dead-ends and BOOTSEL handover* below |
 
 **"Full selftest" rather than N/N.** The TAP suite emits its own plan line (`1..N`) and a closing
@@ -158,7 +154,7 @@ and gates on CDC host-drain, so app/boot output is dropped; UART0 does not.
   responds and stalled forever with **no fault** (NXP ERR011573). Fixed by a chip fixed-MPU
   table that wraps the unbacked apertures as Device + XN + no-access, programmed *before* the
   I-cache is enabled. Runs `SystemCoreClock` at the ROM-default **396 MHz** -- the 600 MHz
-  CCM/PLL tree is a follow-up, not a regression. Full story: `../design-teensy-mpu-hang.md`.
+  CCM/PLL tree is a follow-up, not a regression.
   **The hardware floor:** the default memory map types the whole `0x6000_0000`-`0x9FFF_FFFF`
   FlexSPI/SEMC range Normal, and only an MPU row can type its unbacked part Device, so the
   enforcing build programs its fixed rows before the caches are on, and a build that enforces
@@ -362,8 +358,11 @@ and gates on CDC host-drain, so app/boot output is dropped; UART0 does not.
 - **`qemu-x86_64` is EMULATED ONLY, and nothing on this bench can change that either.** There is
   no x86 target board here, so every x86_64 claim in this file is emulator-grade: the port is witnessed
   by `qemu-system-x86_64 -M q35` under **TCG** with OVMF (EDK II) firmware and by nothing else.
-  The one run under KVM, this host's processor through `-accel kvm -cpu host`, is the switch-row
-  timing of `../design-m10-toolchain.md` section 5.3, a measurement and no gate. Five properties
+  The one run under KVM, this host's processor (AMD Ryzen AI 9 HX PRO 370) through
+  `-accel kvm -cpu host`, timed the switch, and no gate reads it. The whole switch took about 642 core
+  cycles, 566 of them for the vector state and the FS base (XRSTOR 358, XSAVE 143, the FS base write 93,
+  each alone). The accepted limit is 700 cycles at p50, in core cycles and not TSC ticks: the TSC runs at
+  a fixed rate while the core's clock moves. Five properties
   separate it from the rest of the fleet, and each one costs coverage somewhere:
   - **The image is not an ELF.** The KickOS toolchain's `x86_64-elf` ld links the ELF objects into
     a PE32+ UEFI application with its `i386pep` emulation
@@ -374,7 +373,11 @@ and gates on CDC host-drain, so app/boot output is dropped; UART0 does not.
   - **Its C library finds each thread through the FS base, and no other way.** It links newlib and,
     for a full-C++ app, libstdc++, as every cross board does, through two KickOS patches to its
     toolchain, one to GCC and one to binutils, without which a PE32+ image cannot hold the
-    libraries' references (`../design-m10-toolchain.md` section 5.5). Each thread's
+    libraries' references (`../../conan/toolchain/patches/`, each stating its reason). Two other ways
+    around the global offset table were refused. GCC's configure decides copy relocations before its
+    probe, so no option supplies them, and a GCC patched for them still loads a function's address and
+    a weak symbol from the table. Hidden visibility forced into the libraries' build does not hold
+    either: `<new>`, `<typeinfo>` and `<cxxabi.h>` reopen default visibility. Each thread's
     `struct _reent` pointer is the word 16 bytes below its FS base, so `thread_local` is refused
     here until it is decided, and `tlsprobe` does not build.
   - **It needs an x86-64-v3 processor.** Everything is compiled for that level
@@ -530,7 +533,8 @@ chooses: a task granted WDOG1 can reset the whole i.MX 8M Plus. Each i.MX 8M Plu
 power-down counter that asserts `WDOG_B` 16 s after any reset. The kernel disables it on WDOG1 and
 WDOG3 at boot and never touches WDOG2, the TrustZone watchdog. A granted WDOG's counter is
 disabled when its holder calls `kos_periph_enable` on it, and the holder programs `WCR` as before.
-Under secure firmware, that enable of WDOG2 may fault the holder.
+Secure firmware may refuse that enable of WDOG2. The store is the kernel's own, so the refusal would more
+likely end the system than the holder; no run shows it.
 
 ### `pizero2350` (RP2350) -- the boot block and the recomputed bases
 
@@ -565,7 +569,8 @@ Placement is PINNED rather than merely asserted: `rp2350.ld` puts `.text` at `OR
 `KICKOS_KERNEL_KEEP(.image_def)` lands the block immediately after it, well inside the 4 KiB
 window. Two `ASSERT`s enforce both
 (`ADDR(.text) == ORIGIN(FLASH)` and `g_image_def < ORIGIN(FLASH) + 0x1000`), and
-`Reset_Handler` writes `SCB->VTOR = 0x1000_0000` explicitly so a warm reboot or a debugger entry
+`Reset_Handler` writes `SCB->VTOR` from `g_isr_vector`, never from a constant, since a peer node links at
+another base, so a warm reboot or a debugger entry
 that skipped the bootrom still lands right. Nothing references the block, so it survives only
 because it rides into the link inside `startup.o` (already force-pulled by the arm-family
 `-Wl,-u,g_isr_vector`) and the `KEEP` inside `KICKOS_KERNEL_KEEP` protects it from
@@ -630,6 +635,16 @@ never fire. `KICKOS_MAX_IRQ 52` sizes the `startup.S` vector `.rept` and the ker
 one fact. The console line is **`UART1_IRQ = 34`** (only `TXIM` armed; the drain ISR is its sole
 source), because the console is UART1 on GP4/GP5 -- UART0's pins are not brought out on the
 Pi-Zero header.
+
+**SRAM8 and SRAM9 are left out of every RAM region, and they are not spare memory.** These two 4 KiB banks
+(`0x2008_0000`, `0x2008_1000`) are not striped, and each has its own bus port, so a core that keeps its
+stack or hot data in one is never stalled by the other core (datasheet 2.2.3, 4.2). Nothing uses them yet.
+
+**The SIO FIFO depth is stated twice and differently:** four entries in 3.1.5, eight words in the `FIFO_ST`
+description of 3.1.11. The core launch does not depend on it. Measure it before relying on either.
+
+**No UF2 is written.** The datasheet gives the family ids (5.5.3) and not the block layout. `picotool` loads
+the ELF.
 
 **XIP cache-as-SRAM pinning is refused under the own-image AMP posture** (`CONFIG_KICKOS_AMP_OWN_IMAGE=1`).
 The XIP cache is one logically single 16 KiB structure (datasheet 4.4, p.340); its two 8 KiB banks
@@ -697,6 +712,10 @@ RM Table 9-7 and 14.7.9). With `OSR = 15`, `SBR` rounds 20 MHz / (115200 x 16) t
 whole number, 11, so the line runs at 113,636 baud, 1.36% slow, inside a receiver's tolerance.
 `arch_pinmux_set` refuses `GPIO1.IO02`/`IO03` so a pinmux request cannot steal the console pads.
 
+**The bridge slot of an LPUART is `(base - 0x4018_0000) / 16 KiB`.** The reference manual does not tabulate
+it. On silicon it holds for LPUART4, 5, 7 and 8, across the OPACR0/OPACR1 boundary: the holder of one reads
+its block, its read of any of the other three faults, and disabling the block brings the fault back.
+
 Writable state lives in **OCRAM2** (`0x2020_0000`, 512 KiB), a dedicated bank present at reset
 (RM 3.2). The kernel's code runs from **ITCM**: `_boot_entry` sets the 512 KiB **FlexRAM** split
 itself (`IOMUXC_GPR_GPR14`/`GPR16`/`GPR17`: 128 KiB ITCM, 128 KiB DTCM, 256 KiB OCRAM), whatever the
@@ -709,8 +728,8 @@ nothing, so a null call faults.
 ### `teensy41` -- what the M7 may speculate into
 
 Checked against the Cortex-M7 TRM (DDI 0489F), the ARMv7-M ARM (DDI 0403E.e) and IMXRT1060RM
-rev 3. NXP's ERR011573 sheet is not on file; what it adds is the observed stall in
-`../design-teensy-mpu-hang.md`.
+rev 3. NXP's ERR011573 sheet is not on file. What was observed is a stall with no fault: with the external
+bands left Normal, a thread running near the end of the populated flash stopped on its first instruction.
 
 - **The rule.** The M7 may fetch ahead from any Normal executable address, read ahead from any
   Normal readable one and fill a cache line from any Cacheable one. It never fetches ahead from
@@ -928,8 +947,7 @@ the board".
   marks no kernel-owned window and does not say `reserved: none`, and a chip without one has no
   fallback TU on purpose, so an enforcing port that forgets its reserved set fails to link. What is still NOT covered in CI is
   **chip-specific** trapping: SYSMPU (K64F), the M7 anti-speculation wrap (i.MX RT1062) and
-  PMSAv6 (M0+) have no QEMU model, and stay silicon-proven (see the matrix above and
-  `../m2-readiness.md`).
+  PMSAv6 (M0+) have no QEMU model, and stay silicon-proven (see the matrix above).
 - **`rv64imac` costs no toolchain of its own, and it takes three run gates rather than one.** The
   `riscv-toolchain` composite action supplies the compiler both RISC-V ports use, and the SAME
   `riscv32-none-elf` multilib builds RV64 with `-march=rv64imac_zicsr -mabi=lp64`
@@ -1018,12 +1036,14 @@ toolchain file with a fresh cache, inheriting the environment but never a `-D` c
 
 ### The KickOS toolchain
 
-Every board builds with KickOS's own toolchain (`../design-m10-toolchain.md`): GCC 16.2.0,
+Every board builds with KickOS's own toolchain (`../../conan/toolchain/`): GCC 16.2.0,
 binutils 2.47 and newlib 4.5.0 built together from pinned sources, with libstdc++ compiled against
 that newlib, one compiler per family: `arm-none-eabi` (full and nano), `aarch64-none-elf`,
 `riscv64-none-elf` (rv32 and rv64), `x86_64-elf`, whose binutils also writes PE32+,
 `xtensa-esp32-elf` from Espressif's GCC and binutils with the ESP32 core fixed, and `rx-elf`,
 the pinned set plus Renesas's changes ported onto it, carried as patches in this repository.
+newlib stays at 4.5.0 because 4.6.0's `struct _reent` is 192 bytes larger, once per thread. Renesas's
+`-mrxpeephole` pass and its loop-exit relaxation were left out of the port.
 Provision it once per machine, then configure in a shell that has sourced it:
 
 ```sh
@@ -1650,7 +1670,7 @@ control ran on the same tip and board, completed the write and printed
 its line and `pinmux` (`user/apps/f411disco/f411spi/system.yaml`): its entry muxes `PE3` and
 `PA5`/`PA6`/`PA7` through `kos_pinmux_set`, calls `kos_periph_enable` on its window, configures SPI1
 inside it and runs the loopback on the line, then reads ungranted `GPIOB` and is killed for it,
-which ends the system (`design-spi-driver-stm32f411.md`; the seam's contract is
+which ends the system (the seam's contract is
 archived `M4_unprivileged_root_record.md` stage 3). What is open is bench time, not code: the app has
 not run on silicon since that rework, and its loopback arm additionally needs the PA7->PA6 jumper
 fitted. `tests/integration/check_f411spi.sh` judges the capture, the echo only where the rig declares
@@ -2818,7 +2838,7 @@ taking no separate reset gives ONE boot, 300 bytes, and a complete `[fs] survivo
 fault`. The proof that this is the capture protocol and not the image: a write-only capture of the
 **PRE-fix** image reproduces that clean result byte for byte. `f302nucleo` therefore has a
 gate-verified fault-isolation witness (TAG `m484p2`), and **its post-fault console is NOT an
-unreliable instrument** -- a claim this file and `STATE.md` both used to carry. Expecting two plan
+unreliable instrument**, a claim this file used to carry. Expecting two plan
 lines here, and slicing from the last one, is the older story.
 
 **The write's own boot is not a start either, and the capture no longer reads it (measured
@@ -2996,7 +3016,7 @@ truncates identically, and one with 200 posts at bring-up plus three per write c
 The truncation is a byte-exact prefix short by one TX ring, lost at SHUTDOWN because `rxsci` alone
 did not implement root's
 zero-length flush request. The separate real defect was `service_irq` observing `TDRE` before arming
-`TIE`, a RULE T1 violation that intermittently left the drain a ring behind. `TODO.md` carries both.
+`TIE`, the wrong order, which intermittently left the drain a ring behind.
 The board also carries the probe rule this bench keeps re-learning: a TDR marker inside a TDR bug
 generates false negatives, so the discriminating probe here is the LED path
 (`m461-rx-led.log`) or the `KOS_UART_STATS` counters, never a UART marker.
@@ -3107,7 +3127,7 @@ other board's, but the LX6 has no MPU, so there is no boundary to enforce and th
 C6 work, which is what the run is for (the two Espressif ports share nothing but the flasher).
 
 **`microbit` witnesses no arm on silicon, for two independent reasons.** There is **no physical
-unit** -- it is a QEMU armv6m vehicle, not a bench board (`../m2-readiness.md`) -- and the
+unit** -- it is a QEMU armv6m vehicle, not a bench board -- and the
 nRF51822's Cortex-M0 implements no privilege axis anyway, so the kernel's `unprivileged` marking is
 discarded by the hardware and such a thread runs privileged (see the caveat under *Per-board
 caveats*). Even a unit would therefore witness the authority arm and nothing about the ring. The

@@ -3,9 +3,8 @@
 
 # kickos_compose(<system> <composition.yaml> [EXPORT_NAME <name>] [DEFAULT <target>] [LOCAL_DRIVERS])
 # kickos_compose(<system> PARTITION <node0.yaml> <node1.yaml>... [EXPORT_NAME <name>])
-#   Turns a composition into a system target (docs/design-m10-target.md, section 5), or with
-#   PARTITION the composition of this build's node, admitted with every node's (docs/
-#   design-m10-fleet.md, section 9.1). At configure
+#   Turns a composition into a system target or, with
+#   PARTITION, the composition of this build's node, admitted with every node's. At configure
 #   it runs the host tool against KICKOS_MANIFEST, the package's manifest or the build's, and a
 #   refusal fails the configure with the tool's `<file>:<line>: <rule>: <message>` lines. The
 #   tool runs again only when the composition, the manifest, a description or default composition

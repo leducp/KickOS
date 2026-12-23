@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: CECILL-C
 # Copyright (c) 2026 Philippe Leduc
 #
-# The self-test linked at a base firmware cannot honour (docs/design-m10-kernel-share.md
-# section 1.2). It counts as the relocated case only if the boot REPORTS that firmware moved
+# The self-test linked at a base firmware cannot honour.
+# It counts as the relocated case only if the boot REPORTS that firmware moved
 # it, which moves the kernel's view of the program it embeds; the stream then gets the same
 # verdict as the image at its preferred base.
 

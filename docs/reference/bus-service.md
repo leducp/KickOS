@@ -168,6 +168,12 @@ refuse the probe unless it reads this.
 > each word's receive event at most one worst-case frame at the device's achieved rate plus
 > 10 ms; past that it stops the channel, puts the chip select idle and answers `-KOS_EIO`.
 
+**What a bus service does not carry.** One request is one transaction to one address. A device that needs
+several transactions with nothing between them (a secure element's session), or one transaction to several
+addresses (a PMBus group command), is driven through the class by the task that owns the controller. A
+client of a device that remembers a register pointer or a command between transactions writes it again on
+every access.
+
 ## Chip-select policy (SPI, driver-internal)
 
 CS is chosen per DEVICE in `kos_bus_cfg.cs_policy` and `cs_index`, which the slot's owner sends in
@@ -435,8 +441,7 @@ wires to its bus (one, `PTC4`, on `frdmk64f`) and `xmcssc` drives one fixed `SEL
 the two
 engines accept DISJOINT subsets of it (`KOS_BUS_CS_HW` on the XMC, `KOS_BUS_CS_GPIO` on the
 K64F, each refusing the other with `-KOS_ENOTSUP`), so a consumer moving between them changes
-that one field. Recorded rather than papered over: see `../design-driver-era-scope.md` (the
-neutrality matrix) for how the same contract lands on DSPI / USIC / PL022 / C6.
+that one field.
 
 ## Cross-references
 

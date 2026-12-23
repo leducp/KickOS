@@ -6,7 +6,7 @@
  * runtime, so every image carries its own.
  */
 
-/* No privileged thread runs app code where the board translates (docs/design-m6-mmu.md), so it
+/* No privileged thread runs app code where the board translates, so it
  * carries no privileged branch.
  */
     .section .text.kickos_arch_syscall, "ax", @progbits

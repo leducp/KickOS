@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// The init's walk over the emitted table (docs/design-m10-target.md, section 1): what it holds
+// The init's walk over the emitted table (docs/design-m10-composition.md, "The init's walk"): what it holds
 // from boot, the start of each task once the servers it uses are ready, each death and readiness
 // the kernel reports, and the end of the system.
 

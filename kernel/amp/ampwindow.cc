@@ -57,7 +57,7 @@ namespace kickos
             //
             // Per class: node_service runs the depth clause whatever the call ring holds, so a
             // row shared with the reply ring would be cleared on every service pass and that
-            // ring's bound never reached (docs/design-multicore.md N6f).
+            // ring's bound never reached.
             uint32_t g_depth_strikes[static_cast<unsigned>(Class::CLASS_MAX)][NODE_MAX][NODE_MAX]
                                     [LANE_MAX];
 
@@ -981,7 +981,7 @@ namespace kickos
         {
             // THE ANSWERS A REFUSED PUBLICATION DEFERRED. What is retained is the obligation and
             // never the payload: an empty PORT_REPLY says "no answer", as true now as at the
-            // refusal (docs/design-multicore.md N6e), and a deferred refusal is still one.
+            // refusal, and a deferred refusal is still one.
             //
             // A refusal here is not counted again: the answer's bytes were counted lost once.
             //
