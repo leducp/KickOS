@@ -1,5 +1,8 @@
 # SPDX-License-Identifier: CECILL-C
 # Copyright (c) 2026 Philippe Leduc
+#
+# fails and the clients of exits and traps run below the watcher, so the watcher reads each death
+# before the next one of the same task.
 
 version: 1
 board: qemu-riscv
@@ -23,7 +26,7 @@ tasks:
   - name: fails
     driver: testfails
     serves: /svc/fails
-    priority: 10
+    priority: 8
     restart: { max: 1 }
 
   - name: exits_client
