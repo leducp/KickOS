@@ -388,15 +388,12 @@ live stream via `--follow` (stdin/fifo, e.g. `JLinkRTTLogger -RTTChannel 1`;
    (EXC_RETURN save, MSP alignment, `-mgeneral-regs-only`); without it that asm
    is validated only by the manual XMC step.
 5. **Trace-metadata drift guard** (`tests/unit/telemetry/gen_idmap.cc` + `check_idmap.py`,
-   ctest `telemetry_idmap`) -- a THREE-way check whose authority is
-   `user/include/kickos/sys/abi.h`: `check_idmap.py` parses `enum kos_syscall_nr` and
-   requires every enumerator to appear, at the same number, in both the `gen_idmap.cc`
-   list and `kicktrace.py`'s `SYSCALL_NAME` (none missing, none stale), with the label
-   being the enumerator suffix lowercased. Comparing only the two mirrors against each
-   other was vacuous -- both stopped at 35 while the ABI reached 37, and the gate stayed
-   green while traces printed `nr36`/`nr37`. `ARCH_NAME` stays a two-way check against
-   the `ArchId` enum, which only `gen_idmap` can reach. So a new syscall or arch id the
-   decoder was never taught trips CI instead of silently mislabelling a trace.
+   ctest `telemetry_idmap`) -- `check_idmap.py` parses `enum kos_syscall_nr` in
+   `user/include/kickos/sys/abi.h` and requires `kicktrace.py`'s `SYSCALL_NAME` to hold every
+   enumerator at the same number (none missing, none stale), with the label being the enumerator
+   suffix lowercased. `ARCH_NAME` is checked against the `ArchId` enum, which `gen_idmap` prints.
+   So a new syscall or arch id the decoder was never taught trips CI instead of silently
+   mislabelling a trace.
    Complements the in-source `static_assert` in
    `include/kickos/trace/record.h`, which pins every `ArchId` value so a reorder trips
    the *build* (`KICKOS_TRACE_ARCH` in `arch/Kconfig` must match the enum). **Durable fix (TODO):**

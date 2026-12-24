@@ -28,37 +28,14 @@ namespace
     constexpr uint8_t PRIO_FIRST = 5;
     constexpr uint8_t PRIO_SECOND = 4;
 
-    Thread* add_idle_on(int slot, uint32_t core)
-    {
-        Thread* const t = &g_fx.t[slot];
-        t->base_prio = KICKOS_PRIO_IDLE;
-        t->prio = KICKOS_PRIO_IDLE;
-        t->id = static_cast<uint16_t>(slot + 1);
-        sched::add_idle(t, testfix::core_at(core));
-        return t;
-    }
-
     void settle()
     {
-        uint32_t const was = g_core;
         for (uint32_t core = 0; core < KICKOS_KERNEL_CORES; core++)
         {
-            g_core = core;
-            (void)klock_resched_take();
+            drain(core);
         }
-        g_core = was;
     }
 
-    void wake_as(uint32_t core, Thread* t)
-    {
-        uint32_t const was = g_core;
-        g_core = core;
-        {
-            IrqLock lock;
-            sched::wake(t, lock);
-        }
-        g_core = was;
-    }
 }
 
 class SchedRing3 : public kickos::testfix::KSeam
@@ -71,8 +48,8 @@ TEST_F(SchedRing3, two_placements_from_two_cores_toward_one_idle_core_do_not_pil
     Thread* const runner_b = seat_pool(2, PRIO_RUNNER);
     runner_a->affinity = 1u << CORE_A;
     runner_b->affinity = 1u << CORE_B;
-    Thread* const idle_b = add_idle_on(0, CORE_B);
-    Thread* const idle_c = add_idle_on(1, CORE_IDLE);
+    Thread* const idle_b = seat_idle_on(0, CORE_B);
+    Thread* const idle_c = seat_idle_on(1, CORE_IDLE);
     {
         IrqLock lock;
         sched::reschedule(nullptr, lock);
@@ -106,61 +83,14 @@ namespace
     constexpr uint8_t PRIO_HOG = 7;
     constexpr uint8_t PRIO_BOOST = 8;
 
-    void set_prio_as(uint32_t core, Thread* t, uint8_t p)
-    {
-        uint32_t const was = g_core;
-        g_core = core;
-        {
-            IrqLock lock;
-            sched::set_prio(t, p, lock);
-        }
-        g_core = was;
-    }
-
-    void set_affinity_as(uint32_t core, Thread* t, uint32_t mask)
-    {
-        uint32_t const was = g_core;
-        g_core = core;
-        sched::set_affinity(t, mask);
-        g_core = was;
-    }
-
-    void slay_as(uint32_t core, Thread* t)
-    {
-        uint32_t const was = g_core;
-        g_core = core;
-        {
-            IrqLock lock;
-            thread_cancel_kind(t, CANCEL_SLAY, lock);
-        }
-        g_core = was;
-    }
-
-    bool linked_on(Thread const* t, uint32_t core)
-    {
-        for (ListNode const* n = kernel().ready[core][t->prio].head; n != nullptr; n = n->next)
-        {
-            if (n == &t->link)
-            {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    uint32_t in_flight(uint32_t from, uint32_t to)
-    {
-        return kernel().sched_out[from].staged[to] - kernel().sched_in[to].tail[from].load();
-    }
-
     // A runner on A, a pinned hog running on each of B and C, and the thread READY on B behind
     // B's hog with every core in its mask.
     Thread* ready_on_b()
     {
         Thread* const runner = seat_pool(1, PRIO_RUNNER);
         runner->affinity = 1u << CORE_A;
-        Thread* const idle_b = add_idle_on(0, CORE_B);
-        Thread* const idle_c = add_idle_on(1, CORE_C);
+        Thread* const idle_b = seat_idle_on(0, CORE_B);
+        Thread* const idle_c = seat_idle_on(1, CORE_C);
         {
             IrqLock lock;
             sched::reschedule(nullptr, lock);
@@ -281,8 +211,8 @@ namespace
         constexpr uint8_t PRIO_WAITER = PRIO_RUNNER;
         Thread* const runner = seat_pool(1, PRIO_HOG);
         runner->affinity = 1u << CORE_A;
-        Thread* const idle_b = add_idle_on(0, CORE_B);
-        Thread* const idle_c = add_idle_on(1, CORE_C);
+        Thread* const idle_b = seat_idle_on(0, CORE_B);
+        Thread* const idle_c = seat_idle_on(1, CORE_C);
         {
             IrqLock lock;
             sched::reschedule(nullptr, lock);

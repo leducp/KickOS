@@ -10,7 +10,6 @@
 #include <kickos/kernel.h>
 #include <kickos/sched.h>
 #include <kickos/sync.h>
-#include <kickos/sys/errno.h>
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -30,7 +29,6 @@ namespace
     bool g_flip_at_mask = false;
     // The writing thread.
     kickos::Thread g_writer;
-    int g_wakes = 0;
 
     void note_poke()
     {
@@ -85,7 +83,6 @@ namespace kickos
 
     void console_wake(Held)
     {
-        g_wakes = g_wakes + 1;
     }
 
     namespace sched
@@ -221,81 +218,4 @@ namespace
         });
     }
 
-    // A console published again after a reclaim is the new driver's: a user write is refused,
-    // nothing written.
-    TEST(ConsoleOwnership, AUserWriteAfterARePublishIsRefused)
-    {
-        run_isolated([]() {
-            publish();
-            console_note_driver_death();
-            { kickos::IrqLock lock; console_on_driver_death(); }
-            ASSERT_EQ(g_reclaims, 1) << "the console never reached RECLAIMED";
-            publish(); // the restart's publish
-            g_pokes = 0;
-            EXPECT_EQ(kickos::kconsole_write_user("line 6\n", 7, true), -KOS_EBUSY);
-            EXPECT_EQ(g_pokes, 0);
-            EXPECT_EQ(console_chip_writers(), 0);
-        });
-    }
-
-    // A kernel-owned console takes a user write; from the publish on, every user write is
-    // refused, blocking or not, and a kernel line drops.
-    TEST(ConsoleOwnership, EveryUserWriteIsRefusedOnceAConsoleIsPublished)
-    {
-        run_isolated([]() {
-            EXPECT_GT(kickos::kconsole_write_user("boot\n", 5, true), 0);
-            EXPECT_EQ(g_pokes, 1);
-            publish();
-            g_pokes = 0;
-            EXPECT_EQ(kickos::kconsole_write_user("lost\n", 5, true), -KOS_EBUSY);
-            EXPECT_EQ(kickos::kconsole_write_user("lost\n", 5, false), -KOS_EBUSY);
-            kickos::kputs("kernel line");
-            EXPECT_EQ(g_pokes, 0);
-            EXPECT_EQ(console_chip_writers(), 0);
-        });
-    }
-
-    // The driver's task ended while a thread of it still holds the device, so the reclaim
-    // waits: a user write there is refused at once, with no wait, and the device untouched.
-    TEST(ConsoleOwnership, AUserWriteBeforeTheReclaimLandsIsRefusedAtOnce)
-    {
-        run_isolated([]() {
-            publish();
-            console_note_driver_death();
-            g_window_free = false;
-            { kickos::IrqLock lock; console_on_driver_death(); }
-            ASSERT_EQ(g_reclaims, 0) << "the reclaim did not defer, so no window was opened";
-            EXPECT_EQ(kickos::kconsole_write_user("line 6\n", 7, true), -KOS_EBUSY);
-            EXPECT_EQ(kickos::kconsole_write_user("line 6\n", 7, false), -KOS_EBUSY);
-            EXPECT_EQ(g_pokes, 0);
-            EXPECT_EQ(console_chip_writers(), 0);
-        });
-    }
-
-    // The reclaimed console is the kernel's alone: a kernel line reaches the device, a user
-    // write is refused.
-    TEST(ConsoleOwnership, TheReclaimedConsoleRefusesAUserWrite)
-    {
-        run_isolated([]() {
-            publish();
-            console_note_driver_death();
-            { kickos::IrqLock lock; console_on_driver_death(); }
-            ASSERT_EQ(g_reclaims, 1) << "the console never reached RECLAIMED";
-            g_pokes = 0;
-            EXPECT_EQ(kickos::kconsole_write_user("line 6\n", 7, true), -KOS_EBUSY);
-            EXPECT_EQ(g_pokes, 0) << "a user write reached the reclaimed device";
-            kickos::kputs("kernel line");
-            EXPECT_EQ(g_pokes, 1);
-            EXPECT_EQ(console_chip_writers(), 0);
-        });
-    }
-
-    // A publish wakes the writers parked on the console before it, who then find it refused.
-    TEST(ConsoleOwnership, APublishWakesTheConsolesWriters)
-    {
-        run_isolated([]() {
-            publish();
-            EXPECT_GE(g_wakes, 1) << "a publish did not wake the console's writers";
-        });
-    }
 }

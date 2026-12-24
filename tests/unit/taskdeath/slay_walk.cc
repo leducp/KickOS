@@ -273,15 +273,6 @@ namespace kickos
                 g_peer_owed_at_switch = g_on_peer->reseat_owed;
             }
 
-            Thread* seat_peer_idle()
-            {
-                Thread* const t = &g_fx.t[0];
-                t->base_prio = KICKOS_PRIO_IDLE;
-                t->prio = KICKOS_PRIO_IDLE;
-                t->id = 1;
-                sched::add_idle(t, CORE_PEER);
-                return t;
-            }
         }
 
         // A member running on a peer core is asked off it before a RUNNING walker can be
@@ -293,7 +284,7 @@ namespace kickos
             e.sender->affinity = 1u;
             Thread* const running = seat_pool(2, PRIO_MEMBER);
             join_task(running, e.group);
-            (void)seat_peer_idle();
+            (void)seat_idle_on(0, CORE_PEER);
             seat_running_on(running, CORE_PEER);
             seat_running_on(e.entry, 0);
             drain(0);

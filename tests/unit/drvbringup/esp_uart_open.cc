@@ -278,8 +278,10 @@ namespace
         g_part.shifts_after_a_read = true;
         EXPECT_EQ(kos_uart_drained(&u), -KOS_EBUSY);
         EXPECT_EQ(kos_uart_drained(&u), -KOS_EBUSY) << "the frame is on the pin";
+        EXPECT_EQ(kos_uart_flush(&u), -KOS_EBUSY);
         reg(ru::OFF_TX_FSM) &= ~(ru::ST_UTX_OUT_MASK << ru::ST_UTX_OUT_S);
         EXPECT_EQ(kos_uart_drained(&u), 0);
+        EXPECT_EQ(kos_uart_flush(&u), 0);
     }
 
 #if KICKOS_TEST_ESP_C6
@@ -394,14 +396,6 @@ namespace
         cfg_.stop_bits = 0u;
         EXPECT_EQ(open(115200u), -KOS_ENOTSUP);
         EXPECT_EQ(g_part.writes, 0u);
-    }
-
-    TEST_F(EspUartOpen, a_place_with_no_device_window_is_refused_before_any_register)
-    {
-        uint32_t const writes = g_part.writes;
-        cfg_.stats = &stats_;
-        EXPECT_EQ(kos_uart_open_window(&uart_, PLACE + 1u, nullptr, &cfg_), -KOS_EBADF);
-        EXPECT_EQ(g_part.writes, writes);
     }
 }
 

@@ -57,7 +57,7 @@ if(KICKOS_BUILD_UNIT_TESTS)
   # macros and avoid conflicts with preset definitions.
   add_subdirectory(kfixture)
   foreach(_unit IN ITEMS
-      cancelkind capbadge capsweep consolepub faultrecord faultstacktop irqbindown libclock lockid parkresult priodonor rangecheck rootslot
+      cancelkind capbadge capsweep consolepub faultrecord faultstacktop irqbindown libclock lockid parkresult priodonor rangecheck
       rrlanding rrslice schedwake slayhook taskdeath taskpool v6mframe wildstack windowclose wordref)
     add_subdirectory(${_unit})
   endforeach()

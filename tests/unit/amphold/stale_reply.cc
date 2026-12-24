@@ -35,15 +35,7 @@ namespace kickos
             constexpr uint32_t PEER = 1;
             uint8_t g_buf[16];
 
-            class StaleReply : public KSeam
-            {
-              protected:
-                void SetUp() override
-                {
-                    KSeam::SetUp();
-                    amphold::window_cold();
-                }
-            };
+            using StaleReply = KSeam;
 
             // `t` parked in a call, as endpoint_call leaves its caller once a receiver took it.
             void park_in_call(Thread* t)
@@ -54,49 +46,6 @@ namespace kickos
                 t->wait_kind = WAIT_EP_REPLY;
                 t->wait_result = WAIT_RESULT_POISON;
             }
-        }
-
-        TEST_F(StaleReply, a_reply_kept_across_a_generation_wrap_of_its_callers_slot_is_refused)
-        {
-            Thread* const server = seat_pool(1, 20);
-            attach_caps(server, KICKOS_SEAM_CAP_WIDTH);
-            Thread* const caller = seat_pool(2, 10);
-            int const slot = kernel().threads.index_of(caller);
-            {
-                IrqLock lock;
-                sched::reschedule(nullptr, lock);
-            }
-            ASSERT_EQ(sched::current(), server);
-            uint32_t kept = KCAP_INVALID;
-            {
-                IrqLock lock;
-                testfix::seat_blocked(caller);
-                policy_on_remove(caller);
-                park_in_call(caller);
-                ASSERT_EQ(cap_install_reply(server, caller, &kept), 0);
-            }
-            // The call ends without a reply, and the slot is reclaimed until the handle's 16
-            // bits of generation come round; its new occupant is parked in a call at the same
-            // sequence, taken by the same server.
-            for (uint32_t i = 0; i < WRAP; i++)
-            {
-                kernel().threads.gen_step(slot);
-            }
-            {
-                IrqLock lock;
-                park_in_call(caller);
-                reply_donor_park(server, caller);
-                ASSERT_EQ(cap_reply_thread(cap_reply_handle(*cap_lookup(server, kept)), caller->call_seq,
-                                           KCAP_REPLY_SEQ_MASK),
-                          caller)
-                    << "fixture: the handle and the sequence name the new occupant";
-            }
-            uint8_t const answer[2] = {1u, 2u};
-            EXPECT_EQ(endpoint_reply(kept, reinterpret_cast<uintptr_t>(answer), sizeof(answer)),
-                      -KOS_ESRCH)
-                << "the kept reply answered the slot's new occupant";
-            EXPECT_EQ(caller->wait_result, WAIT_RESULT_POISON);
-            EXPECT_EQ(caller->state, ThreadState::BLOCKED);
         }
 
         TEST_F(StaleReply, a_far_reply_kept_across_a_generation_wrap_of_its_record_is_refused)

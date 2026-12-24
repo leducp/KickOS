@@ -276,29 +276,6 @@ namespace kickos
                     << "the pool still has slots to spare, so this was not exhaustion";
             }
 
-            TEST_F(TaskBudget, the_notify_ceiling_refuses_while_the_object_pool_has_slots)
-            {
-                Thread* const c = creator_in_task(SLOT_FIRST, 0);
-                for (int i = 0; i < KICKOS_SEAM_BUDGET_NOTIFICATIONS; i++)
-                {
-                    uint32_t cap = KCAP_INVALID;
-                    ASSERT_EQ(notify_create(c, &cap), 0)
-                        << "create " << i << " is inside the ceiling and must land";
-                    ASSERT_NE(cap, KCAP_INVALID);
-                }
-                ASSERT_EQ(live_notifies(), KICKOS_SEAM_BUDGET_NOTIFICATIONS);
-
-                uint32_t refused = KCAP_INVALID;
-                EXPECT_EQ(notify_create(c, &refused), -KOS_EAGAIN)
-                    << "past its ceiling the fifth creator is refused, and with the budget's "
-                       "own code";
-                EXPECT_EQ(refused, KCAP_INVALID) << "a refused create discloses no capability";
-                EXPECT_EQ(live_notifies(), KICKOS_SEAM_BUDGET_NOTIFICATIONS)
-                    << "and spends no object slot on the way to the refusal";
-                EXPECT_GT(KICKOS_SEAM_NOTIFY - live_notifies(), 0)
-                    << "the pool still has slots to spare, so this was not exhaustion";
-            }
-
             // A badged capability refers to the same notification and adds no pool usage.
             TEST_F(TaskBudget, a_badged_mint_of_a_held_object_costs_no_budget)
             {

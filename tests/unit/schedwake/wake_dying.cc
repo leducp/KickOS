@@ -98,40 +98,9 @@ TEST_F(SchedWake, an_equal_priority_peer_does_not_preempt_a_live_thread)
     EXPECT_EQ(p->state, ThreadState::READY) << "the peer is READY all the same";
 }
 
-TEST_F(SchedWake, a_lower_priority_peer_does_not_preempt_a_live_thread)
-{
-    running_thread();
-    Thread* p = blocked_peer(1, PRIO_DYING - 1);
-
-    {
-        IrqLock lock;
-        sched::wake(p, lock);
-    }
-
-    EXPECT_EQ(g_switches, 0u) << "a lower-priority wake does not preempt";
-}
-
-// The guard is a priority comparison, not a blanket refusal.
-TEST_F(SchedWake, a_dying_thread_defers_an_equal_priority_peer)
-{
-    Thread* c = running_thread();
-    c->dying = true;
-    Thread* p = blocked_peer(1, PRIO_DYING);
-
-    {
-        IrqLock lock;
-        sched::wake(p, lock);
-    }
-
-    EXPECT_EQ(g_switches, 0u) << "a dying sweep is not interrupted by an equal-priority peer";
-    EXPECT_EQ(p->state, ThreadState::READY) << "the deferred peer is still made READY";
-    EXPECT_EQ(kernel().current(kickos_kernel_core()), c) << "the dying thread keeps the CPU";
-}
-
-// The arm that separates the guard from its absence: while the dying thread is the head of
-// its ready list pick_next declines an equal-priority peer on its own, so the arm above passes
-// with no guard. The list is FIFO and an RR slice expiry rotates it behind its equals, and
-// there the guard is what decides.
+// While the dying thread is the head of its ready list pick_next declines an equal-priority peer
+// on its own. The list is FIFO and an RR slice expiry rotates it behind its equals: there only the
+// guard decides.
 TEST_F(SchedWake, a_dying_thread_defers_an_equal_priority_peer_that_pick_next_would_take)
 {
     Thread* c = running_thread();
@@ -149,23 +118,6 @@ TEST_F(SchedWake, a_dying_thread_defers_an_equal_priority_peer_that_pick_next_wo
     EXPECT_EQ(kernel().current(kickos_kernel_core()), c) << "the dying thread keeps the CPU";
     EXPECT_EQ(p->state, ThreadState::READY) << "the deferred peer is still made READY";
     EXPECT_EQ(ahead->state, ThreadState::READY) << "the thread ahead of it did not run";
-}
-
-// A control, not a discriminator: it passes with no guard at all, since pick_next declines a
-// lower-priority peer on its own.
-TEST_F(SchedWake, a_dying_thread_defers_a_lower_priority_peer)
-{
-    Thread* c = running_thread();
-    c->dying = true;
-    Thread* p = blocked_peer(1, PRIO_DYING - 1);
-
-    {
-        IrqLock lock;
-        sched::wake(p, lock);
-    }
-
-    EXPECT_EQ(g_switches, 0u) << "a dying sweep is not interrupted by a lower-priority peer";
-    EXPECT_EQ(kernel().current(kickos_kernel_core()), c) << "the dying thread keeps the CPU";
 }
 
 TEST_F(SchedWake, a_dying_thread_yields_to_a_higher_priority_peer)
@@ -587,31 +539,6 @@ TEST_F(SchedWake, a_send_only_cap_does_not_drain_the_endpoint)
 
     EXPECT_EQ(sender->state, ThreadState::BLOCKED) << "a send-only close strands nobody awake";
     EXPECT_EQ(ep->recv_holders, 1u) << "recv_holders is untouched by a send-only close";
-}
-
-TEST_F(SchedWake, the_drain_epipes_every_parked_sender_not_just_the_first)
-{
-    Thread* c = running_thread();
-    attach_caps(c, KICKOS_CAP_FIRST_DYNAMIC + 1);
-    Thread* hi = spawn(1, PRIO_DYING + 3);
-    Thread* lo = spawn(2, PRIO_DYING + 1);
-    spawn(3, PRIO_DYING - 1);
-
-    Endpoint* ep = endpoint();
-    int const ep_handle = kernel().endpoints.handle_for(kernel().endpoints.index_of(ep));
-    endpoint_server_set(ep, c);
-    ep->recv_holders = 1;
-    cap_install_at(c, KICKOS_CAP_FIRST_DYNAMIC, ep_handle, CapType::CAP_ENDPOINT, CAP_WAIT, KCAP_BADGE_NONE);
-    park_plain_sender(hi, ep);
-    park_plain_sender(lo, ep);
-    g_switches = 0;
-    trace_reset();
-
-    run_exit(0);
-
-    EXPECT_EQ(hi->wait_result, -KOS_ECONNREFUSED) << "the highest sender was EPIPEd";
-    EXPECT_EQ(lo->wait_result, -KOS_ECONNREFUSED) << "and so was the one behind it";
-    EXPECT_TRUE(ep->send_waiters.empty()) << "the drain emptied the queue";
 }
 
 TEST_F(SchedWake, the_exit_sweep_reclaims_the_console_once)

@@ -2244,15 +2244,5 @@ namespace kickos
             EXPECT_EQ(pending(low, base_low), 1u << 2) << "the fresh arm did not raise";
         }
 
-        // The transitional calls and fields are gone: the numbers answer as unknown calls, and the
-        // spawn parameters name no task and no data block.
-        TEST_F(ProgramCreate, the_calls_of_the_transitional_task_model_are_unknown_syscalls)
-        {
-            creator(AUTH_TASKS);
-            for (uintptr_t const nr : {29u, 51u, 64u})
-            {
-                EXPECT_EQ(static_cast<int32_t>(syscall_dispatch(nr, 0, 0, 0, 0, 0)), -KOS_EINVAL) << nr;
-            }
-        }
     }
 }

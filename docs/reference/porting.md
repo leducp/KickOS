@@ -2424,7 +2424,7 @@ What the two tables support:
   SRAM where a board links it whole. `microbit` splits it into six images
   (`_selftest_firsts`, `user/apps/common/selftest/CMakeLists.txt`) whose arena each holds its
   arms: each image is 90 to 114 KiB and uses 26 to 30 KiB of SRAM, and the six together run all
-  133 arms that board registers with no expected skip. So with a split, the suite fits the run
+  129 arms that board registers with no expected skip. So with a split, the suite fits the run
   floor.
 - **Enforcement.** A region unit costs SRAM of its own: the reserve gap, power-of-two windows and
   stacks, and the region descriptors in kernel static. The smallest enforcing part in the fleet is
@@ -2517,7 +2517,7 @@ pools and budgets its tasks spend, and each refusal names the knob that would ha
 task pool answers `-KOS_ENOMEM`, the same code as a missing stack block, so a spawn failure is not
 evidence of which limit bound. Check the arena first.
 
-`f411disco` links the suite as one image: 149 arms, none expected to skip.
+`f411disco` links the suite as one image: 145 arms, none expected to skip.
 
 ### The heap is a per-board profile, not a requirement
 

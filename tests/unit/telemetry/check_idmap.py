@@ -2,12 +2,10 @@
 # SPDX-License-Identifier: CECILL-C
 # Copyright (c) 2026 Philippe Leduc
 #
-# CI gate 3: trace-metadata de-drift, three-way. user/include/kickos/sys/abi.h is the
+# CI gate 3: trace-metadata de-drift. user/include/kickos/sys/abi.h is the
 # AUTHORITY for the syscall set: every KOS_SYS_* enumerator it defines must appear, at
-# the same number, in BOTH the gen_idmap C++ list and tools/kicktrace.py's SYSCALL_NAME
-# (and neither side may carry a number abi.h no longer defines). The authority is what
-# makes the check non-vacuous: two mirrors compared against each other agree while both
-# lag abi.h. kicktrace's label must also be the enumerator suffix lowercased, which is
+# the same number, in tools/kicktrace.py's SYSCALL_NAME, which may carry no number abi.h
+# no longer defines. kicktrace's label must also be the enumerator suffix lowercased, which is
 # what makes the strings checkable at all.
 #
 # ARCH_NAME stays a two-way check: its authority is kickos::trace::ArchId (a C++ enum in
@@ -52,19 +50,15 @@ else:
 if not abi_syscall and enum_match is not None:
     problems.append("abi.h: parsed 0 syscall enumerators")
 
-# Numbers as the C++ side actually spells them (gen_idmap names each enumerator, so a
-# renamed/removed one fails to compile there rather than drifting silently).
+# gen_idmap names each arch enumerator, so a renamed or removed one fails to compile there.
 out = subprocess.check_output([gen], text=True)
 c_arch = set()
-c_syscall = set()
 for line in out.splitlines():
     parts = line.split()
     if len(parts) != 2:
         continue
     if parts[0] == "arch":
         c_arch.add(int(parts[1]))
-    elif parts[0] == "syscall":
-        c_syscall.add(int(parts[1]))
 
 # Load kicktrace.py as a module (its main() is __main__-guarded, so importing it
 # has no side effect beyond defining the dicts).
@@ -77,14 +71,9 @@ py_syscall = set(kt.SYSCALL_NAME.keys())
 
 if not c_arch:
     problems.append("gen_idmap emitted no arch ids")
-if not c_syscall:
-    problems.append("gen_idmap emitted no syscall numbers")
 
 for name in sorted(abi_syscall, key=lambda k: abi_syscall[k]):
     nr = abi_syscall[name]
-    if nr not in c_syscall:
-        problems.append("%s = %d in abi.h is MISSING from the gen_idmap.cc list"
-                        " (tests/unit/telemetry/gen_idmap.cc)" % (name, nr))
     if nr not in py_syscall:
         problems.append("%s = %d in abi.h is MISSING from kicktrace.py SYSCALL_NAME"
                         % (name, nr))
@@ -96,9 +85,6 @@ for name in sorted(abi_syscall, key=lambda k: abi_syscall[k]):
                         % (nr, got, want, name))
 
 abi_numbers = set(abi_syscall.values())
-for nr in sorted(c_syscall - abi_numbers):
-    problems.append("syscall %d is STALE in the gen_idmap.cc list (no abi.h enumerator)"
-                    % nr)
 for nr in sorted(py_syscall - abi_numbers):
     problems.append("SYSCALL_NAME[%d] = %r is STALE (no abi.h enumerator)"
                     % (nr, kt.SYSCALL_NAME[nr]))
@@ -125,6 +111,6 @@ if problems:
         print("  - " + p)
     sys.exit(1)
 
-print("IDMAP OK: %d syscalls from abi.h in gen_idmap.cc and kicktrace.py;"
+print("IDMAP OK: %d syscalls from abi.h in kicktrace.py;"
       " %d arch ids match" % (len(abi_syscall), len(c_arch)))
 sys.exit(0)

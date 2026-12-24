@@ -14,7 +14,10 @@
 #include "kfixture.h"
 
 #include <kickos/instance.h>
+#include <kickos/irqlock.h>
+#include <kickos/kernel.h>
 #include <kickos/klock.h>
+#include <kickos/sched.h>
 #include <kickos/thread.h>
 
 namespace kickos
@@ -159,6 +162,90 @@ namespace kickos
             g_core = core;
             kickos_kernel_core_resched_if_owed();
             g_core = was;
+        }
+
+        // An idle for `core`, in fixture storage, where no pool scan finds it: pick_next falls back
+        // on idle[core] unconditionally, and the fixture seats the boot core's alone.
+        inline Thread* seat_idle_on(int slot, uint32_t core)
+        {
+            Thread* const t = &g_fx.t[slot];
+            t->base_prio = KICKOS_PRIO_IDLE;
+            t->prio = KICKOS_PRIO_IDLE;
+            t->id = static_cast<uint16_t>(slot + 1);
+            sched::add_idle(t, core_at(core));
+            return t;
+        }
+
+        // The calls below run as `core`, which holds for the whole lock span: klock keeps a row
+        // per core, and a release as another core leaves the depth of one that never took it.
+        inline void pass_as(uint32_t core)
+        {
+            uint32_t const was = g_core;
+            g_core = core;
+            {
+                IrqLock lock;
+                sched::reschedule(nullptr, lock);
+            }
+            g_core = was;
+        }
+
+        inline void wake_as(uint32_t core, Thread* t)
+        {
+            uint32_t const was = g_core;
+            g_core = core;
+            {
+                IrqLock lock;
+                sched::wake(t, lock);
+            }
+            g_core = was;
+        }
+
+        inline void set_prio_as(uint32_t core, Thread* t, uint8_t p)
+        {
+            uint32_t const was = g_core;
+            g_core = core;
+            {
+                IrqLock lock;
+                sched::set_prio(t, p, lock);
+            }
+            g_core = was;
+        }
+
+        inline void set_affinity_as(uint32_t core, Thread* t, uint32_t mask)
+        {
+            uint32_t const was = g_core;
+            g_core = core;
+            sched::set_affinity(t, mask);
+            g_core = was;
+        }
+
+        inline void slay_as(uint32_t core, Thread* t)
+        {
+            uint32_t const was = g_core;
+            g_core = core;
+            {
+                IrqLock lock;
+                thread_cancel_kind(t, CANCEL_SLAY, lock);
+            }
+            g_core = was;
+        }
+
+        inline bool linked_on(Thread const* t, uint32_t core)
+        {
+            for (ListNode const* n = kernel().ready[core][t->prio].head; n != nullptr; n = n->next)
+            {
+                if (n == &t->link)
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        // Entries written toward `to` and not yet drained, the unpublished ones included.
+        inline uint32_t in_flight(uint32_t from, uint32_t to)
+        {
+            return kernel().sched_out[from].staged[to] - kernel().sched_in[to].tail[from].load();
         }
     }
 }

@@ -95,18 +95,6 @@ namespace kickos
                 Thread* peer_idle;
             };
 
-            // CORE_PEER needs an idle of its own: pick_next's fallback is idle[core]
-            // unconditionally, and the fixture seats one for the boot core alone.
-            Thread* seat_peer_idle()
-            {
-                Thread* const t = &g_fx.t[SLOT_PEER_IDLE];
-                t->base_prio = KICKOS_PRIO_IDLE;
-                t->prio = KICKOS_PRIO_IDLE;
-                t->id = static_cast<uint16_t>(SLOT_PEER_IDLE + 1);
-                sched::add_idle(t, CORE_PEER);
-                return t;
-            }
-
             // The victim RUNNING on the peer, seated by hand for the reason no core may pull a
             // thread off another's CPU: only that core's own pass moves it.
             Placed place()
@@ -116,7 +104,7 @@ namespace kickos
                 p.victim = seat_pool(SLOT_VICTIM, PRIO_VICTIM);
                 p.victim->stack_base = STACK_BASE;
                 p.victim->stack_size = STACK_SIZE;
-                p.peer_idle = seat_peer_idle();
+                p.peer_idle = seat_idle_on(SLOT_PEER_IDLE, CORE_PEER);
                 {
                     IrqLock lock;
                     sched::reschedule(nullptr, lock);
@@ -126,33 +114,6 @@ namespace kickos
 
                 settle();
                 return p;
-            }
-
-            // As the peer core, for one scheduler pass. The seat travels with the identity:
-            // every keyed read in the compiled sources resolves through g_core.
-            void pass_as_peer()
-            {
-                uint32_t const was = g_core;
-                g_core = CORE_PEER;
-                {
-                    IrqLock lock;
-                    sched::reschedule(nullptr, lock);
-                }
-                g_core = was;
-            }
-
-            // A slay asked by the peer, so the identity has to hold for the whole lock span:
-            // klock keeps a per-core row, and an acquire as one core with the release as
-            // another leaves the depth of a core that never took it.
-            void slay_as_peer(Thread* t)
-            {
-                uint32_t const was = g_core;
-                g_core = CORE_PEER;
-                {
-                    IrqLock lock;
-                    thread_cancel_kind(t, CANCEL_SLAY, lock);
-                }
-                g_core = was;
             }
 
             // seat_pool seats every core's bit, so without this a core that has displaced its
@@ -232,37 +193,6 @@ namespace kickos
                 << "the slayer's own core took a raise for a victim it cannot reach";
         }
 
-        // The displacement, which is what a core owes its own running victim. Reddens on a tree
-        // whose available_to answers sched_placeable_on here: pick_next returns the victim,
-        // reschedule finds next == current, and the victim keeps the core.
-        TEST_F(SlayPeer, the_victims_own_pass_takes_the_core_off_it_and_owes_itself_another)
-        {
-            Placed p = place();
-            {
-                IrqLock lock;
-                thread_cancel_kind(p.victim, CANCEL_SLAY, lock);
-            }
-            drain(CORE_PEER);
-
-            pass_as_peer();
-
-            EXPECT_EQ(kernel().current(CORE_PEER), p.peer_idle)
-                << "the core re-picked its own slain thread: the claim is a switch INTO the "
-                   "victim, so a core that never switches away never claims it";
-            EXPECT_EQ(p.victim->state, ThreadState::READY)
-                << "fixture: the switch stored the state a claim reads";
-            EXPECT_EQ(g_redirects, 0u)
-                << "the claim fired on the pass that displaced the victim, where the outgoing "
-                   "thread's live registers are still saved over prev->ctx";
-            EXPECT_NE(owed_at(CORE_PEER), 0)
-                << "the victim is READY and unclaimed and its core owes itself nothing: the "
-                   "claim then waits on a tick, a syscall or another thread, none of which is "
-                   "bounded";
-            EXPECT_GT(g_ipi_self_raises, 0u)
-                << "the cell was published with no raise behind it, so the pass it names is "
-                   "taken only when something else enters the scheduler";
-        }
-
         TEST_F(SlayPeer, the_pass_the_core_owed_itself_claims_the_victim)
         {
             Placed p = place();
@@ -270,10 +200,10 @@ namespace kickos
                 IrqLock lock;
                 thread_cancel_kind(p.victim, CANCEL_SLAY, lock);
             }
-            pass_as_peer();
+            pass_as(CORE_PEER);
             ASSERT_EQ(p.victim->state, ThreadState::READY) << "fixture: the victim lost the core";
 
-            pass_as_peer();
+            pass_as(CORE_PEER);
 
             EXPECT_EQ(kernel().current(CORE_PEER), p.victim)
                 << "the second pass did not pick the victim, so nothing runs its teardown";
@@ -303,7 +233,7 @@ namespace kickos
             EXPECT_EQ(g_ipi_sends, 0u) << "a kill poked a peer that has nothing to do about it";
             EXPECT_EQ(owed_at(CORE_PEER), 0) << "a kill published a reschedule against a peer";
 
-            pass_as_peer();
+            pass_as(CORE_PEER);
 
             EXPECT_EQ(kernel().current(CORE_PEER), p.victim)
                 << "a cooperative cancel took the core off its target, which is what a slay is "
@@ -320,7 +250,7 @@ namespace kickos
             p.victim->cancel_kind = CANCEL_SLAY;
             p.victim->dying = true;
 
-            pass_as_peer();
+            pass_as(CORE_PEER);
 
             EXPECT_EQ(kernel().current(CORE_PEER), p.victim)
                 << "a thread partway through its own capability sweep lost the core";
@@ -359,7 +289,7 @@ namespace kickos
         {
             Placed p = place();
 
-            pass_as_peer();
+            pass_as(CORE_PEER);
 
             EXPECT_EQ(kernel().current(CORE_PEER), p.victim)
                 << "a core dropped a thread it was legitimately running, so every pass on every "
@@ -378,7 +308,7 @@ namespace kickos
                 IrqLock lock;
                 thread_cancel_kind(p.victim, CANCEL_SLAY, lock);
             }
-            slay_as_peer(p.slayer);
+            slay_as(CORE_PEER, p.slayer);
 
             ASSERT_EQ(p.victim->cancel_kind, CANCEL_SLAY) << "fixture: the escalation stood";
             ASSERT_EQ(p.slayer->cancel_kind, CANCEL_SLAY) << "fixture: the escalation stood";
@@ -414,11 +344,11 @@ namespace kickos
                 IrqLock lock;
                 thread_cancel_kind(p.victim, CANCEL_SLAY, lock);
             }
-            slay_as_peer(p.slayer);
+            slay_as(CORE_PEER, p.slayer);
             drain(CORE_ME);
             drain(CORE_PEER);
 
-            pass_as_peer();
+            pass_as(CORE_PEER);
             {
                 IrqLock lock;
                 sched::reschedule(nullptr, lock);
@@ -440,7 +370,7 @@ namespace kickos
             drain(CORE_ME);
             drain(CORE_PEER);
 
-            pass_as_peer();
+            pass_as(CORE_PEER);
 
             EXPECT_EQ(kernel().current(CORE_PEER), p.victim)
                 << "the pass the peer owed itself did not claim the victim";
@@ -473,7 +403,7 @@ namespace kickos
         {
             Placed p = place();
             Thread* const hog = seat_hog();
-            pass_as_peer();
+            pass_as(CORE_PEER);
             ASSERT_EQ(kernel().current(CORE_PEER), hog)
                 << "fixture: the higher priority thread holds the peer's core";
             ASSERT_EQ(p.victim->state, ThreadState::READY)
@@ -492,7 +422,7 @@ namespace kickos
                                                 "victim nothing but an ordinary pick";
             EXPECT_EQ(owed_at(CORE_ME), 0) << "a cell stands against the slayer's own core";
 
-            pass_as_peer();
+            pass_as(CORE_PEER);
 
             EXPECT_EQ(kernel().current(CORE_PEER), hog)
                 << "the claim displaced a higher priority thread: it is an ordinary switch "
@@ -558,7 +488,7 @@ namespace kickos
                 thread_cancel_kind(p.victim, CANCEL_SLAY, lock);
             }
             drain(CORE_PEER);
-            pass_as_peer();
+            pass_as(CORE_PEER);
             ASSERT_EQ(kernel().current(CORE_PEER), p.peer_idle)
                 << "fixture: the victim's frame is parked and the peer runs idle";
             settle();
@@ -622,7 +552,7 @@ namespace kickos
             drain(CORE_PEER);
             ASSERT_EQ(g_ipi_self_raises, 0u) << "fixture: no core has raised its own doorbell";
 
-            pass_as_peer();
+            pass_as(CORE_PEER);
 
             EXPECT_EQ(kernel().current(CORE_PEER), hog)
                 << "fixture: the pass had a reason of its own to switch, which is the higher "

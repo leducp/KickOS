@@ -330,7 +330,7 @@ namespace kickos
 
             {
                 IrqLock lock;
-                task_orphan_created_by(FIXTURE_TASK_TAG, lock);
+                task_drop_hold(group, lock);
             }
 
             EXPECT_EQ(member->cancel_kind, CANCEL_NONE);

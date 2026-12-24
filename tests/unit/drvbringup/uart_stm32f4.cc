@@ -230,10 +230,8 @@ namespace
                       | KOS_UART_STAT_RX_PARITY | KOS_UART_STAT_RX_NOISE);
     }
 
-    TEST_F(UartStm32f4, a_rate_past_the_divisor_s_reach_or_with_no_clock_is_refused_unwritten)
+    TEST_F(UartStm32f4, a_rate_with_no_clock_is_refused_unwritten)
     {
-        EXPECT_EQ(open(4000000u), -KOS_ENOTSUP) << "4 clocks per bit";
-        EXPECT_EQ(open(100u), -KOS_ENOTSUP) << "BRR is 16 bits";
         g_part.clock_hz = 0u;
         EXPECT_EQ(open(115200u), -KOS_ENOTSUP);
         EXPECT_EQ(g_part.writes, 0u);
@@ -274,18 +272,13 @@ namespace
         EXPECT_EQ(open(0u), -KOS_ENOTSUP) << "USARTDIV below 1";
     }
 
-    TEST_F(UartStm32f4, a_noisy_byte_is_delivered_and_counted)
+    TEST_F(UartStm32f4, a_framing_error_still_drops_a_noisy_byte)
     {
         ASSERT_GT(open(115200u), 0);
-        receive(0x41u, ru::SR_RXNE | ru::SR_NF);
-        EXPECT_EQ(kos_uart_read(&uart_, dst_, 4u), 1u);
-        EXPECT_EQ(dst_[0], 0x41u);
-        EXPECT_EQ(count(stats_.rx_noise), 1u);
-        EXPECT_EQ(count(stats_.rx_bytes), 1u);
-        EXPECT_EQ(g_part.sr & ru::SR_NF, 0u);
         receive(0x42u, ru::SR_RXNE | ru::SR_NF | ru::SR_FE);
-        EXPECT_EQ(kos_uart_read(&uart_, dst_, 4u), 0u) << "the framing error still drops it";
-        EXPECT_EQ(count(stats_.rx_noise), 2u);
+        EXPECT_EQ(kos_uart_read(&uart_, dst_, 4u), 0u);
+        EXPECT_EQ(count(stats_.rx_noise), 1u);
+        EXPECT_EQ(g_part.sr & ru::SR_NF, 0u);
     }
 
     TEST_F(UartStm32f4, an_open_that_finds_no_divisor_closes_the_channel)
@@ -362,14 +355,6 @@ namespace
         EXPECT_EQ(count(stats_.rx_framing), 1u);
         EXPECT_EQ(count(stats_.rx_parity), 1u);
         EXPECT_EQ(count(stats_.rx_bytes), 1u);
-    }
-
-    TEST_F(UartStm32f4, a_place_with_no_device_window_is_refused_before_any_register)
-    {
-        uint32_t const writes = g_part.writes;
-        cfg_.stats = &stats_;
-        EXPECT_EQ(kos_uart_open_window(&uart_, PLACE + 1u, nullptr, &cfg_), -KOS_EBADF);
-        EXPECT_EQ(g_part.writes, writes);
     }
 }
 

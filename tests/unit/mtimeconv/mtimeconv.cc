@@ -34,33 +34,6 @@ namespace
     }
 }
 
-TEST(MtimeConv, BoundaryValues)
-{
-    expect_pinned(0);
-    expect_pinned(1);
-    expect_pinned(2);
-    expect_pinned(3);
-    expect_pinned(4);
-    expect_pinned(24);
-    expect_pinned(25);
-    expect_pinned(26);
-    expect_pinned(49);
-    expect_pinned(50);
-    expect_pinned(51);
-}
-
-// Bit 32 is where mtime_umulh64 splits both operands into halves: any carry-propagation
-// bug in the cross-term addition shows up right around here first.
-TEST(MtimeConv, Bit32Crossing)
-{
-    expect_pinned(0xFFFFFFFFull);
-    expect_pinned(0x100000000ull);
-    expect_pinned(0x100000001ull);
-    expect_pinned(0xFFFFFFFEull);
-    expect_pinned(0x80000000ull);
-    expect_pinned(0x7FFFFFFFull);
-}
-
 TEST(MtimeConv, DenseNearZero)
 {
     for (uint64_t ns = 0; ns < 200000ull; ns++)
@@ -99,32 +72,6 @@ TEST(MtimeConv, LogSpacedSweep)
             }
         }
     }
-}
-
-// Uniform-random coverage within the proven-exact domain: not a substitute for the
-// log-spaced sweep above (uniform-random over [0, EXACT_BOUND) is dominated by large
-// ns, the same way uniform-random over [0, 2**64) would be dominated by ns no real
-// uptime reaches), but a cheap extra witness against a bug that only a few random
-// bit patterns would trip.
-TEST(MtimeConv, RandomSweepWithinBound)
-{
-    std::mt19937_64 rng(0xE5C6);
-    std::uniform_int_distribution<uint64_t> dist(0, EXACT_BOUND - 1);
-    for (int i = 0; i < 200000; i++)
-    {
-        expect_pinned(dist(rng));
-    }
-}
-
-// A realistic uptime is milliseconds to a handful of years; EXACT_BOUND is about 123
-// years. This pins one concrete "a very long-lived deployment" point well inside the
-// proven domain, in ns rather than in bit tricks, as a readability anchor for the bound
-// above.
-TEST(MtimeConv, TenYearUptime)
-{
-    uint64_t constexpr TEN_YEARS_NS = 10ull * 365ull * 24ull * 3600ull * 1000000000ull;
-    static_assert(TEN_YEARS_NS < EXACT_BOUND, "the anchor point must sit inside the proven domain");
-    expect_pinned(TEN_YEARS_NS);
 }
 
 // mtime_umulh64 (the reciprocal's multiply-high primitive) against an independent

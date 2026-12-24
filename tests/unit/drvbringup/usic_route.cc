@@ -37,7 +37,6 @@ namespace
 
     alignas(512) uint32_t g_window[0x200u / 4u];
 
-    constexpr char BUS[] = "/dev/spi0";
     constexpr char DEVICE[] = "/raw/usic0/ch1";
     constexpr uint32_t PLACE = 4u;
     constexpr uint32_t NO_PLACE = 0xFFFFFFFFu;
@@ -314,32 +313,6 @@ TEST_F(UsicSpiPlace, a_window_shorter_than_the_registers_the_engine_reaches_is_e
     EXPECT_EQ(kos_spi_bus_open_window(&bus_, PLACE, DEVICE, &cfg_), -KOS_EBADF);
     EXPECT_EQ(word(ru::off::KSCFG), SENTINEL);
     expect_closed();
-}
-
-TEST_F(UsicSpiPlace, an_open_by_name_goes_through_the_grant_of_the_row_s_device)
-{
-    ASSERT_EQ(kos_spi_bus_open(&bus_, BUS, &cfg_), 0);
-    EXPECT_EQ(bus_.regs, reinterpret_cast<uintptr_t>(g_window));
-    EXPECT_EQ(bus_.window, PLACE);
-    EXPECT_EQ(word(ru::off::INPR), (1u << ru::INPR_RINP_SHIFT) | (1u << ru::INPR_AINP_SHIFT));
-    EXPECT_EQ(kos_spi_bus_close(&bus_), 0);
-
-    bus_.regs = 0x1234u;
-    EXPECT_EQ(kos_spi_bus_open(&bus_, "/dev/spi9", &cfg_), -KOS_ENOENT);
-    EXPECT_EQ(bus_.regs, 0u);
-    g_held.granted = "/raw/usic0/ch0";
-    EXPECT_EQ(kos_spi_bus_open(&bus_, BUS, &cfg_), -KOS_EACCES) << "the grant of another device";
-    EXPECT_EQ(bus_.regs, 0u);
-    EXPECT_EQ(kos_spi_bus_open(&bus_, nullptr, &cfg_), -KOS_EINVAL);
-}
-
-TEST_F(UsicSpiPlace, a_device_of_another_class_is_refused)
-{
-    bus_.regs = 0x1234u;
-    EXPECT_EQ(kos_spi_bus_open(&bus_, "/dev/uart1", &cfg_), -KOS_ENOENT) << "a row over a held device";
-    EXPECT_EQ(bus_.regs, 0u);
-    EXPECT_EQ(word(ru::off::KSCFG), SENTINEL) << "the channel was programmed";
-    EXPECT_EQ(g_reg_writes, 0u);
 }
 
 namespace

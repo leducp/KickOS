@@ -15,6 +15,9 @@
 //                         where the space already maps `va`
 //   MAP_CONTRACT_LARGER_LEAF  a valid leaf descriptor for that entry, over a 2 MiB output the
 //                         editor may read as memory
+//   MAP_CONTRACT_TAGGED   where the backend tags each space with an identifier. The binary also
+//                         defines last_identifier(), the one the last root write carried, or
+//                         NO_WRITE where there was none
 
 #ifndef KICKOS_TESTS_UNIT_COMMON_MAP_CONTRACT_H
 #define KICKOS_TESTS_UNIT_COMMON_MAP_CONTRACT_H
@@ -561,6 +564,46 @@ TEST_F(MAP_CONTRACT_FIXTURE, TheBootSpaceIsNeverEdited)
     EXPECT_EQ(census.taken(), 0u);
     EXPECT_EQ(kickos::testfix::ops_count(), 0u);
 }
+
+#ifdef MAP_CONTRACT_TAGGED
+TEST_F(MAP_CONTRACT_FIXTURE, TwoLiveSpacesKeepTheirOwnIdentifiersAcrossSwitches)
+{
+    struct arch_aspace* const elsewhere = arch_aspace_create();
+    ASSERT_NE(elsewhere, nullptr);
+    arch_aspace_activate(space);
+    uint32_t const first = last_identifier();
+    arch_aspace_activate(elsewhere);
+    uint32_t const second = last_identifier();
+    arch_aspace_activate(space);
+
+    ASSERT_NE(first, NO_WRITE);
+    ASSERT_NE(second, NO_WRITE);
+    EXPECT_NE(first, 0u);
+    EXPECT_NE(second, 0u);
+    EXPECT_NE(first, second);
+    EXPECT_EQ(last_identifier(), first);
+    arch_aspace_destroy(elsewhere);
+}
+
+TEST_F(MAP_CONTRACT_FIXTURE, ADestroyedSpacesIdentifierIsHandedOutAgain)
+{
+    struct arch_aspace* const first_space = arch_aspace_create();
+    ASSERT_NE(first_space, nullptr);
+    arch_aspace_activate(first_space);
+    uint32_t const freed = last_identifier();
+    ASSERT_NE(freed, NO_WRITE);
+    ASSERT_NE(freed, 0u);
+    // Destroy must invalidate before releasing the ID.
+    arch_aspace_destroy(first_space);
+
+    struct arch_aspace* const second_space = arch_aspace_create();
+    ASSERT_NE(second_space, nullptr);
+    arch_aspace_activate(second_space);
+
+    EXPECT_EQ(last_identifier(), freed);
+    arch_aspace_destroy(second_space);
+}
+#endif
 
 struct MapRefusal
 {

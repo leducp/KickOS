@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Philippe Leduc
 //
 // A board device table for the XMC4800 in the shape the chip generator emits it: `/dev/spi0` on
-// USIC0 channel 1, which lists no pin, and a `/dev/uart1` of another class over the same channel.
+// USIC0 channel 1, which lists no pin.
 
 #ifndef KICKOS_TESTS_UNIT_DRVBRINGUP_USIC_BOARD_DEVICES_H
 #define KICKOS_TESTS_UNIT_DRVBRINGUP_USIC_BOARD_DEVICES_H
@@ -33,10 +33,9 @@ namespace kickos::xmc::board
 
     inline constexpr device device_rows[] = {
         {"/dev/spi0", "/raw/usic0/ch1", nullptr, 0u, nullptr, 0u},
-        {"/dev/uart1", "/raw/usic0/ch1", nullptr, 0u, nullptr, 0u},
     };
     inline constexpr device const* devices = device_rows;
-    inline constexpr uint32_t device_count = 2u;
+    inline constexpr uint32_t device_count = 1u;
 }
 
 #endif

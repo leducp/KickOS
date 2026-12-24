@@ -137,7 +137,7 @@ qemu-system-arm -M mps2-an386 -nographic -semihosting \
 ```
 
 ```
-1..149
+1..145
 # tap route: kernel debug console (stdout not published)
 ...
 ok 1 - svc_roundtrip

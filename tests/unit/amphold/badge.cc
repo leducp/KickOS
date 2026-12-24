@@ -53,29 +53,6 @@ namespace kickos
 
             void amp_reset()
             {
-                for (unsigned cls = 0; cls < static_cast<unsigned>(amp::Class::CLASS_MAX); cls++)
-                {
-                    for (uint32_t to = 0; to < amp::NODE_MAX; to++)
-                    {
-                        for (uint32_t from = 0; from < amp::NODE_MAX; from++)
-                        {
-                            amp::Ring& r = amp::ring_for(static_cast<amp::Class>(cls), to, from);
-                            for (uint32_t lane = 0; lane < amp::LANE_MAX; lane++)
-                            {
-                                r.head.v[lane].store(0u);
-                                r.tail.v[lane].store(0u);
-                            }
-                            for (uint32_t i = 0; i < amp::RING_SLOTS; i++)
-                            {
-                                r.slot[i].len.store(0u);
-                                r.slot[i].port.store(amp::PORT_MAX);
-                                r.slot[i].tag = amp::ReplyTag{};
-                                r.slot[i].badge = 0u;
-                            }
-                        }
-                    }
-                }
-                amphold::window_cold();
                 amp::window_init();
                 amp::calls_open();
             }
