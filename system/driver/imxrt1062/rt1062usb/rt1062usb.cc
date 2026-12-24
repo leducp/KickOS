@@ -116,10 +116,13 @@ namespace
     // alignas pads sizeof(Block) UP to 4096, so the CONTENT end is what has to be checked.
     static_assert(offsetof(Block, sh) + sizeof(usb::Shared) <= BLOCK_SIZE,
                   "the descriptor block plus the rings must fit one 4 KiB grant");
-    // block_init zeroes [0, offsetof(sh)) and shared_init owns the rest, so a breadcrumb
-    // moved after sh would start as arena garbage.
-    static_assert(offsetof(Block, probe_id) < offsetof(Block, sh),
-                  "the breadcrumbs must precede sh to be zeroed by block_init");
+    // block_init zeroes [stage, sh), bring_up what precedes it and shared_init owns the rest, so a
+    // breadcrumb moved out of that range would start as arena garbage or be lost.
+    static_assert(offsetof(Block, stage) < offsetof(Block, stalls)
+                      and offsetof(Block, stage) < offsetof(Block, probe_id)
+                      and offsetof(Block, stalls) < offsetof(Block, sh)
+                      and offsetof(Block, probe_id) < offsetof(Block, sh),
+                  "the breadcrumbs must lie from stage to sh to be zeroed by block_init");
     static_assert(BLOCK_SIZE <= 4096u,
                   "a naturally aligned block this size cannot span a 4 KiB page boundary");
     static_assert(KOS_USB_CDC_BULK_MAX_PACKET <= MAX_XFER
@@ -361,6 +364,7 @@ namespace
             {
                 note_stall(STALL_RESET);
             }
+            mem_zero(blk, offsetof(Block, stage)); // see block_init
 
             // Device mode, little endian, setup lockout OFF so the SUTW tripwire is the
             // extraction protocol (RM 42.5.6.4.2.1). USBMODE resets to 0x5000, so two bits
@@ -772,7 +776,11 @@ namespace
             return -1;
         }
         Block* blk = static_cast<Block*>(raw);
-        mem_zero(blk, offsetof(Block, sh)); // the descriptor half; shared_init owns the rest
+        // From the breadcrumbs on: the controller of a driver that died may still run on the queue
+        // heads and descriptors before them, and no software may write those of a live transfer
+        // (RM 42.5.5.1.2). bring_up zeroes them once it has reset the controller.
+        mem_zero(static_cast<unsigned char*>(raw) + offsetof(Block, stage),
+                 offsetof(Block, sh) - offsetof(Block, stage));
         blk->window = instance->window;
         usb::shared_init(&blk->sh);
         g_blk = blk;

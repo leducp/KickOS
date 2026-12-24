@@ -381,6 +381,8 @@ listed only for what no emulator and no host test shows.
 - [ ] Each task's code window is the whole 8 MiB of flash, kernel constants and boot header included.
 - [ ] `rt1062usb` trapping on USBSTS.SEI and coming back through its supervisor. Nothing here makes the
       controller's bus-master read fail.
+- [ ] `rt1062usb` with the descriptors of a driver that died left alone until the controller's reset
+      (`block_init`): an enumeration from power-on, then the driver killed in a loop while the host sends.
 - [ ] LPUART6's RX daisy routing its input to the console's RX pin. Needs a reader, so it goes with the
       LPUART engine.
 

@@ -176,6 +176,27 @@ kickos_add_unit_test(NAME drv_uart_pl011
            "${PROJECT_BINARY_DIR}/generated/include")
 target_include_directories(drv_uart_pl011 BEFORE PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/seam")
 
+# The RT1062 USB console's block over a restart: its queue heads wait for the controller's reset.
+# The driver's declaration is rendered here, no host build configuring its chip. seam/ is searched
+# first: its MMIO accessors call the model. HOST-ONLY: rtusb_block.cc defines public kos_* names.
+set(_rtusb_dir "${PROJECT_SOURCE_DIR}/system/driver/imxrt1062/rt1062usb")
+set(_rtusb_declared "${CMAKE_CURRENT_BINARY_DIR}/rtusb/kickos/driver/declared/rt1062usb.h")
+add_custom_command(OUTPUT "${_rtusb_declared}"
+  COMMAND "${CMAKE_COMMAND}" "-DROOT=${PROJECT_SOURCE_DIR}" "-DDECLARATION=${_rtusb_dir}/CMakeLists.txt"
+          "-DOUT=${_rtusb_declared}" -P "${CMAKE_CURRENT_SOURCE_DIR}/declared_header.cmake"
+  DEPENDS "${_rtusb_dir}/CMakeLists.txt" declared_header.cmake
+          "${PROJECT_SOURCE_DIR}/cmake/driver_metadata.cmake" "${PROJECT_SOURCE_DIR}/cmake/driver_geometry.cmake"
+  VERBATIM)
+kickos_add_unit_test(NAME drv_rtusb_block
+  SOURCES rtusb_block.cc kos_seam.cc "${_rtusb_declared}"
+          "${PROJECT_SOURCE_DIR}/user/src/driver_service.cc"
+          "${PROJECT_SOURCE_DIR}/user/src/usb_cdc_service.cc"
+          "${PROJECT_SOURCE_DIR}/user/src/console_ring.cc"
+  INCLUDES "${CMAKE_CURRENT_BINARY_DIR}/rtusb" "${_rtusb_dir}"
+           "${PROJECT_SOURCE_DIR}/user/include" "${PROJECT_SOURCE_DIR}/system/include"
+           "${PROJECT_BINARY_DIR}/generated/include")
+target_include_directories(drv_rtusb_block BEFORE PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/seam")
+
 # The window a class engine reads for its place, over window_fake.h.
 kickos_add_unit_test(NAME drv_device_window
   SOURCES device_window.cc
@@ -246,10 +267,11 @@ kickos_add_unit_test(NAME drv_usb_zlp
   INCLUDES "${PROJECT_SOURCE_DIR}/user/include" "${PROJECT_SOURCE_DIR}/system/include"
            "${PROJECT_BINARY_DIR}/generated/include")
 
-# The RP USB backend's suspend and resume report over a model of its controller. seam/ is searched
-# first: its MMIO accessors call the model, so a case can act between two register accesses.
+# The RP USB backend's suspend and resume report, and its bulk OUT endpoint under the class layer,
+# over a model of its controller. seam/ is searched first: its MMIO accessors call the model, so a
+# case can act between two register accesses. HOST-ONLY: rpusb_events.cc defines public kos_* names.
 kickos_add_unit_test(NAME drv_rpusb_events
-  SOURCES rpusb_events.cc
+  SOURCES rpusb_events.cc "${PROJECT_SOURCE_DIR}/user/src/console_ring.cc"
   INCLUDES "${PROJECT_SOURCE_DIR}/system/driver/rp2xxx/rpusb"
            "${PROJECT_SOURCE_DIR}/user/include" "${PROJECT_SOURCE_DIR}/system/include"
            "${PROJECT_BINARY_DIR}/generated/include")

@@ -207,10 +207,15 @@ namespace kickos::rpusb
 
         uint32_t take_buff_status()
         {
-            uint32_t const bits = r32(regs + reg::BUFF_STATUS);
+            uint32_t bits = r32(regs + reg::BUFF_STATUS);
             // Clear EXACTLY what was observed: a buffer completing between the read and
             // the write would otherwise have its notification thrown away.
             r32(regs + reg::BUFF_STATUS) = bits;
+            // A bulk OUT buffer re-armed since its completion holds no packet.
+            if ((r32(dpram + reg::dp_buf_ctrl_out(KOS_USB_CDC_EP_DATA)) & reg::BUF_FULL) == 0u)
+            {
+                bits &= ~(1u << (2u * KOS_USB_CDC_EP_DATA + 1u));
+            }
             return bits;
         }
 
