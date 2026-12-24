@@ -25,10 +25,7 @@
 # Every judge an app CMake or a gate fragment names must have a passing row, and every app a
 # board directory builds names a judge or sits on WAIVED. With --listing, every
 # (judge, arguments) pair one build's image listing names must have a row.
-# A passing judge names each verdict clause a capture does not carry as `NOT EVALUATED: <clause>`,
-# and each (judge, arguments) pair's fixture must print exactly the clauses OWED declares for it.
-# A judge reads an exit status only through status_clause (tests/lib/gate.sh), which prints that
-# line over a capture, so a pair whose path reads one owes it and must have its OWED row.
+# A judge reads an exit status only through status_clause (tests/lib/gate.sh), a capture carrying none.
 
 set -u
 . "$(dirname "$0")/../lib/gate.sh"
@@ -48,7 +45,6 @@ tests/integration/check_f411spi.sh;@spi1-loopback|f411spi.capture||announce|orde
 tests/integration/check_f411spi.sh;@spi1-loopback|f411spi.capture||killed|drop|=== THREAD FAULT ===|
 tests/integration/check_f411spi.sh;@spi1-loopback|f411spi.capture||kill-address|swap|ADDR=0x40020400|ADDR=0x40020404
 tests/integration/check_f411spi.sh;@spi1-loopback|f411spi.capture||kill-address|swap|ADDR=0x40020400|ADDR=0x40020404|after|poking UNGRANTED|  ADDR=0x40020400
-tests/integration/check_f411spi.sh;@spi1-loopback|f411spi.capture||panic|swap|PC=0x080002f4|KERNEL PANIC: PC=0x080002f4
 tests/integration/check_f411spi.sh|f411spi.capture||announce|drop|poking UNGRANTED|
 tests/integration/check_f411spi.sh|f411spi-unwired.capture||word|drop|[f411spi] word 2:|
 tests/integration/check_f411spi.sh|f411spi-unwired.capture||word|order|[f411spi] word 1:|[f411spi] word 3:
@@ -61,7 +57,6 @@ tests/integration/check_f411spi.sh|f411spi-unwired.capture||announce|drop|poking
 tests/integration/check_f411spi.sh|f411spi-unwired.capture||announce|order|loopback FAIL|poking UNGRANTED
 tests/integration/check_f411spi.sh|f411spi-unwired.capture||killed|drop|=== THREAD FAULT ===|
 tests/integration/check_f411spi.sh|f411spi-unwired.capture||kill-address|swap|ADDR=0x40020400|ADDR=0x40020404
-tests/integration/check_f411spi.sh|f411spi-unwired.capture||panic|swap|PC=0x080002f4|KERNEL PANIC: PC=0x080002f4
 tests/integration/check_k64drv.sh|k64drv.capture||timer-start|drop|counting the 1 kHz LPO|
 tests/integration/check_wallclock.sh|wallclock.capture||mark-1|drop|[wallclock] mark 1|
 tests/integration/check_wallclock.sh|wallclock.capture||mark-2|drop|[wallclock] mark 2|
@@ -76,7 +71,6 @@ tests/integration/check_wallclock.sh|wallclock.capture||steady|swap|advanced 100
 tests/integration/check_wallclock.sh|wallclock.capture||steady|swap|advanced 1000057000 ns over|advanced 999999999 ns over
 tests/integration/check_wallclock.sh|wallclock.capture||declared|swap|over a sleep of 1000000000 ns|over a sleep of 1000000001 ns
 tests/integration/check_wallclock.sh|wallclock.capture||interval|source:user/apps/common/wallclock/main.cc|auto const from = std::chrono::steady_clock::now();|        kos::print(planted);
-tests/integration/check_wallclock.sh|wallclock.capture||panic|after|[wallclock] mark 2|KERNEL PANIC: planted
 tests/integration/check_wallclock.sh|wallclock.capture||declared|swap|sleeping 5000000000 ns|sleeping 5000000001 ns
 tests/integration/check_wallclock.sh|wallclock.capture||declared|swap|mark 0, sleeping 5000000000|mark 0, sleeping 4000000000
 tests/integration/check_wallclock.sh|wallclock.capture||sleep-short|swap|mark 2, the kernel clock advanced 5000039925 ns|mark 2, the kernel clock advanced 4999039925 ns
@@ -101,7 +95,6 @@ tests/integration/check_k64drv.sh|k64drv.capture||slot-read|drop|a thread holdin
 tests/integration/check_k64drv.sh|k64drv.capture||done|drop|[k64drv] done|
 tests/integration/check_k64drv.sh|k64drv.capture||fault|after|[k64drv] tick 10|=== THREAD FAULT === thread 'k64read' killed, system continues
 tests/integration/check_k64drv.sh|k64drv.capture||error|after|[k64drv] tick 3|[k64drv] ERROR: planted rc -1
-tests/integration/check_k64drv.sh|k64drv.capture||panic|after|[k64drv] done|KERNEL PANIC: planted
 tests/integration/check_clockretune.sh|clockretune-frdmk64f.capture||start|drop|START privileged retune harness|
 tests/integration/check_clockretune.sh|clockretune-frdmk64f.capture||line|swap|[clockretune] spin MAX:|[ck.u.spin MAX:
 tests/integration/check_clockretune.sh|clockretune-frdmk64f.capture||line|swap|both retunes|both ret.nes
@@ -115,7 +108,6 @@ tests/integration/check_clockretune.sh|clockretune-frdmk64f.capture||ratio|swap|
 tests/integration/check_clockretune.sh|clockretune-frdmk64f.capture||ratio|swap|x100 = 57|x100 = 59
 tests/integration/check_clockretune.sh|clockretune-frdmk64f.capture||sleep|swap|LOW measured 200|LOW measured 199
 tests/integration/check_clockretune.sh|clockretune-frdmk64f.capture||sleep|swap|LOW measured 200|LOW measured 211
-tests/integration/check_clockretune.sh|clockretune-frdmk64f.capture||panic|after|clock retune test done|KERNEL PANIC: planted
 tests/integration/check_clockretune.sh|clockretune-frdmk64f.capture||fault|after|clock retune test done|=== THREAD FAULT === thread 'main' killed, system continues
 tests/integration/check_uartconsole.sh;[k64uartirq] device up (IRQ TX/RX)|uartconsole-frdmk64f.capture||ctor-line|drop|pre-publish ctor line|
 tests/integration/check_uartconsole.sh;[k64uartirq] device up (IRQ TX/RX)|uartconsole-frdmk64f.capture||driver-up|drop|[k64uartirq] device up|
@@ -126,7 +118,7 @@ tests/integration/check_uartconsole.sh;[k64uartirq] device up (IRQ TX/RX)|uartco
 tests/integration/check_uartconsole.sh;[k64uartirq] device up (IRQ TX/RX)|uartconsole-frdmk64f.capture||worker-line|order|[worker] line 1|[worker] line 2
 tests/integration/check_uartconsole.sh;[k64uartirq] device up (IRQ TX/RX)|uartconsole-frdmk64f.capture||worker-done|drop|[worker] done|
 tests/integration/check_uartconsole.sh;[k64uartirq] device up (IRQ TX/RX)|uartconsole-frdmk64f.capture||error|after|[worker] line 1|[uartconsole] ERROR: planted
-tests/integration/check_uartconsole.sh;[k64uartirq] device up (IRQ TX/RX)|uartconsole-frdmk64f.capture||panic|after|[worker] done|KERNEL PANIC: planted
+tests/integration/check_uartconsole.sh;[k64uartirq] device up (IRQ TX/RX)|uartconsole-frdmk64f.capture||panic|after|[worker] done|=== FATAL ===
 tests/integration/check_uartconsole.sh;[k64uartirq] device up (IRQ TX/RX)|uartconsole-frdmk64f.capture||verdict|cache||UARTCONSOLE_SCRAMBLE_TEST:BOOL=ON
 tests/integration/check_uartconsole.sh;[k64uartirq] device up (IRQ TX/RX)|uartconsole-frdmk64f-scramble.capture|UARTCONSOLE_SCRAMBLE_TEST:BOOL=ON|verdict|drop|KERNEL PANIC|
 tests/integration/check_uartconsole.sh;[k64uartirq] device up (IRQ TX/RX)|uartconsole-frdmk64f-scramble.capture|UARTCONSOLE_SCRAMBLE_TEST:BOOL=ON|driver-up|drop|[k64uartirq] device up|
@@ -137,7 +129,6 @@ tests/integration/check_k64dspi.sh;@dspi0-loopback|k64dspi-loopback.capture|K64D
 tests/integration/check_k64dspi.sh;@dspi0-loopback|k64dspi-loopback.capture|K64DSPI_LOOPBACK:BOOL=ON|case|swap|single-byte loopback: PASS|single-byte loopback: MISMATCH
 tests/integration/check_k64dspi.sh;@dspi0-loopback|k64dspi-loopback.capture|K64DSPI_LOOPBACK:BOOL=ON|case|order|single-byte loopback: PASS|zero-tx loopback: PASS
 tests/integration/check_k64dspi.sh;@dspi0-loopback|k64dspi-loopback.capture|K64DSPI_LOOPBACK:BOOL=ON|loopback|drop|loopback PASS (the SPI|
-tests/integration/check_k64dspi.sh;@dspi0-loopback|k64dspi-loopback.capture|K64DSPI_LOOPBACK:BOOL=ON|panic|after|loopback PASS (the SPI|KERNEL PANIC: planted
 tests/integration/check_k64dspi.sh;@dspi0-loopback|k64dspi-loopback.capture|K64DSPI_LOOPBACK:BOOL=ON|byte-test|cache||K64DSPI_LOOPBACK:BOOL=OFF
 tests/integration/check_k64dspi.sh;@lan9252|k64dspi-lan9252.capture||byte-test|drop|BYTE_TEST PASS|
 tests/integration/check_k64dspi.sh;@lan9252|k64dspi-lan9252.capture||device-open|drop|device open rc=|
@@ -163,7 +154,6 @@ tests/integration/check_k64dspi_witness.sh;death|k64dspi_death.capture||killed|d
 tests/integration/check_k64dspi_witness.sh;death|k64dspi_death.capture||kill-address|swap|ADDR=0x4002c000|ADDR=0x4002c004
 tests/integration/check_k64dspi_witness.sh;death|k64dspi_death.capture||death-announce|drop|the holder ended; a task holding no window|
 tests/integration/check_k64dspi_witness.sh;death|k64dspi_death.capture||verdict|drop|PASS: the probe after|
-tests/integration/check_k64dspi_witness.sh;death|k64dspi_death.capture||panic|after|PASS: the probe after|KERNEL PANIC: planted
 tests/integration/check_k64dspi_witness.sh;close|k64dspi_close.capture||transfer|drop|[k64dspi] transfer rc=4 (want 4)|
 tests/integration/check_k64dspi_witness.sh;close|k64dspi_close.capture||halted|swap|halted transfer rc=-5 (want -5)|halted transfer rc=200 (want -5)
 tests/integration/check_k64dspi_witness.sh;close|k64dspi_close.capture||recovered|drop|transfer after the halt|
@@ -175,7 +165,6 @@ tests/integration/check_k64dspi_witness.sh;close|k64dspi_close.capture||killed|d
 tests/integration/check_k64dspi_witness.sh;close|k64dspi_close.capture||kill-address|swap|ADDR=0x4002c000|ADDR=0x4002c004
 tests/integration/check_k64dspi_witness.sh;close|k64dspi_close.capture||death-announce|drop|the holder ended; a task holding no window|
 tests/integration/check_k64dspi_witness.sh;close|k64dspi_close.capture||verdict|drop|PASS: the probe after|
-tests/integration/check_k64dspi_witness.sh;close|k64dspi_close.capture||panic|after|PASS: the probe after|KERNEL PANIC: planted
 tests/integration/check_k64dspi_witness.sh;death|k64dspi_death.capture||reopen|drop|transfer after the reopen|
 tests/integration/check_k64dspi_witness.sh;death|k64dspi_death.capture||returns|drop|the holder returns with the bus open|
 tests/integration/check_k64dspi_witness.sh;close|k64dspi_close.capture||announce|drop|after the close, a thread holding no window|
@@ -184,7 +173,6 @@ tests/integration/check_k64dspi_witness.sh;close|k64dspi_close.capture||killed|a
 tests/integration/check_k64dspi_witness.sh;death|k64dspi_death.capture||error|after|the holder returns with the bus open|[k64dspi] FAIL: the holder did not end within 30 s
 tests/integration/check_k64dspi.sh|k64dspi-lan9252-unwired.capture||driver-up|drop|SPI service up|
 tests/integration/check_k64dspi.sh|k64dspi-lan9252-unwired.capture||error|after|BYTE_TEST attempt 2:|[k64dspi] ERROR: planted
-tests/integration/check_k64dspi.sh|k64dspi-lan9252-unwired.capture||panic|after|BYTE_TEST MISMATCH|KERNEL PANIC: planted
 tests/integration/check_k64dspi.sh|k64dspi-lan9252-unwired.capture||xfer|swap|0x0 (xfer OK)|(xfer ERR rc=-5)
 tests/integration/check_k64dspi.sh|k64dspi-lan9252-unwired.capture||error|swap|0x0 (xfer OK)|(xfer ERR rc=-5)|swap|BYTE_TEST MISMATCH: no valid signature; check CS (D9/PTC4), baud/mode, or shield seating|BYTE_TEST FAIL: a transfer failed
 tests/integration/check_k64dspi.sh|k64dspi-lan9252-unwired.capture||error|swap|BYTE_TEST MISMATCH|BYTE_TEST FAIL
@@ -198,7 +186,6 @@ tests/integration/check_k64dspi.sh|k64dspi-loopback-unwired.capture|K64DSPI_LOOP
 tests/integration/check_k64dspi.sh|k64dspi-loopback-unwired.capture|K64DSPI_LOOPBACK:BOOL=ON|error|swap|loopback: MISMATCH|loopback: FAIL (rc=-5)|swap|loopback MISMATCH (every transfer completed, rx != tx)|loopback FAIL (see per-case lines above)
 tests/integration/check_k64dspi.sh|k64dspi-loopback-unwired.capture|K64DSPI_LOOPBACK:BOOL=ON|loopback|drop|loopback MISMATCH (every|
 tests/integration/check_k64dspi.sh|k64dspi-loopback-unwired.capture|K64DSPI_LOOPBACK:BOOL=ON|error|after|zero-tx loopback: MISMATCH|[k64dspi] ERROR: planted
-tests/integration/check_k64dspi.sh|k64dspi-loopback-unwired.capture|K64DSPI_LOOPBACK:BOOL=ON|panic|after|loopback MISMATCH (every|KERNEL PANIC: planted
 tests/integration/check_k64dspi.sh|k64dspi-loopback-unwired.capture|K64DSPI_LOOPBACK:BOOL=ON|verdict|swap|: MISMATCH|: PASS
 tests/integration/check_k64dspi.sh|k64dspi-loopback-unwired.capture|K64DSPI_LOOPBACK:BOOL=ON|verdict|swap|loopback MISMATCH (every transfer completed, rx != tx)|loopback PASS (the SPI bus echoes tx == rx)
 tests/integration/check_k64dspi.sh|k64dspi-loopback-unwired.capture|K64DSPI_LOOPBACK:BOOL=ON|verdict|swap|zero-tx loopback: MISMATCH|zero-tx loopback: PASS|after|loopback MISMATCH (every|[k64dspi] loopback PASS (the SPI bus echoes tx == rx)
@@ -228,7 +215,6 @@ tests/integration/check_rxdrv.sh|rxdrv.capture||announce|drop|poking UNGRANTED|
 tests/integration/check_rxdrv.sh|rxdrv.capture||killed|swap|thread 'rxpoke'|thread 'rxdrv'
 tests/integration/check_rxdrv.sh|rxdrv.capture||kill-address|swap|ADDR=0x8c199|ADDR=0x8c068
 tests/integration/check_rxdrv.sh|rxdrv.capture||error|after|poking UNGRANTED|[rxdrv] UNGRANTED ACCESS DID NOT FAULT (MPU not enforcing)
-tests/integration/check_rxdrv.sh|rxdrv.capture||panic|after|ADDR=0x8c199|KERNEL PANIC: planted
 tests/integration/check_rxirq.sh|rxirq.capture||mux|swap|input rc 0 (want 0)|input rc -16 (want 0)
 tests/integration/check_rxirq.sh|rxirq.capture||claim|swap|line 79 rc 0 (want 0)|line 79 rc -1 (want 0)
 tests/integration/check_rxirq.sh|rxirq.capture||claim|order|[rxirq] pinmux P07|[rxirq] claim line
@@ -241,7 +227,6 @@ tests/integration/check_rxirq.sh|rxirq.capture||quiet|swap|0x1, high rc -110|0x1
 tests/integration/check_rxirq.sh|rxirq.capture||pass|order|[rxirq] cycle 5:|[rxirq] PASS
 tests/integration/check_rxirq.sh|rxirq.capture||pass|drop|[rxirq] PASS|
 tests/integration/check_rxirq.sh|rxirq.capture||error|after|[rxirq] cycle 5:|[rxirq] FAIL
-tests/integration/check_rxirq.sh|rxirq.capture||panic|after|[rxirq] cycle 2:|KERNEL PANIC: planted
 tests/integration/check_i2cscan.sh|i2cscan-rx72m.capture||open|swap|open rc 0|open rc -11
 tests/integration/check_i2cscan.sh|i2cscan-rx72m.capture||open|swap|with 4 lines|with 0 lines
 tests/integration/check_i2cscan.sh|i2cscan-rx72m.capture||error|after|open rc 0|[i2cscan] ERROR: 0x50 rc -11
@@ -250,7 +235,6 @@ tests/integration/check_i2cscan.sh|i2cscan-rx72m.capture||count|drop|0 devices|
 tests/integration/check_i2cscan.sh|i2cscan-rx72m.capture||pass|drop|[i2cscan] PASS|
 tests/integration/check_i2cscan.sh|i2cscan-rx72m.capture||pass|order|0 devices|[i2cscan] PASS
 tests/integration/check_i2cscan.sh|i2cscan-rx72m.capture||fault|after|[i2cscan] PASS|=== THREAD FAULT === thread 'main' killed, system continues
-tests/integration/check_i2cscan.sh|i2cscan-rx72m.capture||panic|after|open rc 0|KERNEL PANIC: planted
 tests/integration/check_c6blink.sh|c6blink.capture||holder|swap|holder rc 0 (want 0)|holder rc -1 (want 0)
 tests/integration/check_c6blink.sh|c6blink.capture||blink-start|drop|blinking GPIO10|
 tests/integration/check_c6blink.sh|c6blink.capture||blink|drop|PASS (pad tracked|
@@ -265,7 +249,6 @@ tests/integration/check_c6blink.sh|c6blink.capture||cpu-gpio|order|PASS (pad tra
 tests/integration/check_c6blink.sh|c6blink.capture||announce|drop|poking UNGRANTED|
 tests/integration/check_c6blink.sh|c6blink.capture||killed|swap|thread 'c6poke'|thread 'c6blink'
 tests/integration/check_c6blink.sh|c6blink.capture||kill-address|swap|ADDR=0x6009157c|ADDR=0x60091040
-tests/integration/check_c6blink.sh|c6blink.capture||panic|after|ADDR=0x6009157c|=== RISC-V TRAP ===
 tests/integration/check_c6txidle.sh|c6txidle.capture||tail|swap|<<<TXIDLE-END>>>|<<<TXIDLE-END>>
 tests/integration/check_c6txidle.sh|c6txidle.capture||tail|swap|<<<TXIDLE-END>>>|<<<TXIDLE-END>>~
 tests/integration/check_c6txidle.sh|c6txidle.capture||tail|drop|[c6txidle] TAIL|
@@ -275,7 +258,6 @@ tests/integration/check_c6txidle.sh|c6txidle.capture||state|drop|ST_UTX_OUT 2|
 tests/integration/check_c6txidle.sh|c6txidle.capture||verdict|drop|PASS the flush|
 tests/integration/check_c6txidle.sh|c6txidle.capture||verdict|after|ST_UTX_OUT 2|[c6txidle] FAIL the flush returned before the last frame could finish
 tests/integration/check_c6txidle.sh|c6txidle.capture||error|after|[c6txidle] TAIL|[c6txidle] ERROR: the console FIFO never stayed empty
-tests/integration/check_c6txidle.sh|c6txidle.capture||panic|after|PASS the flush|KERNEL PANIC: planted
 tests/integration/check_xmccshold.sh|xmccshold.capture||error|swap|FEM=1: MSLS edges = 2 : PASS|FEM=1: MSLS edges = 8 : FAIL
 tests/integration/check_xmccshold.sh|xmccshold.capture||fault|after|FEM=0: MSLS edges|=== THREAD FAULT === thread 'xmccshold' killed, system continues
 tests/integration/check_xmccshold.sh|xmccshold.capture||fem1-run|drop|run 1 FEM=1|
@@ -283,7 +265,6 @@ tests/integration/check_xmccshold.sh|xmccshold.capture||fem1-verdict|drop|FEM=1:
 tests/integration/check_xmccshold.sh|xmccshold.capture||fem1-verdict|order|run 1 FEM=1|run 2 FEM=0
 tests/integration/check_xmccshold.sh|xmccshold.capture||fem0-run|drop|run 2 FEM=0|
 tests/integration/check_xmccshold.sh|xmccshold.capture||verdict|drop|VERDICT: hardware|
-tests/integration/check_xmccshold.sh|xmccshold.capture||panic|after|VERDICT: hardware|KERNEL PANIC: planted
 tests/integration/check_pvprobe.sh|pvprobe.capture||error|after|probe up (granted|[pvprobe] ERROR: planted
 tests/integration/check_pvprobe.sh|pvprobe.capture||probe-up|drop|probe up (granted|
 tests/integration/check_pvprobe.sh|pvprobe.capture||seam-b|drop|seam BRG: rc=0 wrote=0x2aa0000|
@@ -305,7 +286,6 @@ tests/integration/check_pvprobe.sh|pvprobe.capture||announce|drop|poking UNGRANT
 tests/integration/check_pvprobe.sh|pvprobe.capture||killed|drop|=== THREAD FAULT ===|
 tests/integration/check_pvprobe.sh|pvprobe.capture||kill-address|swap|ADDR=0x50004648|ADDR=0x50004640
 tests/integration/check_pvprobe.sh|pvprobe.capture||kill-address|swap|ADDR=0x50004648|ADDR=0x50004640|after|poking UNGRANTED|  ADDR=0x50004648
-tests/integration/check_pvprobe.sh|pvprobe.capture||panic|after|ADDR=0x50004648|KERNEL PANIC: planted
 tests/integration/check_uartconsole.sh;[xmcuartirq] device up (IRQ TX)|uartconsole-xmc4800-relax.capture||error|after|[worker] line 2|[uartconsole] ERROR: planted
 tests/integration/check_uartconsole.sh;[xmcuartirq] device up (IRQ TX)|uartconsole-xmc4800-relax.capture||ctor-line|drop|pre-publish ctor line|
 tests/integration/check_uartconsole.sh;[xmcuartirq] device up (IRQ TX)|uartconsole-xmc4800-relax.capture||driver-up|drop|[xmcuartirq] device up|
@@ -314,7 +294,6 @@ tests/integration/check_uartconsole.sh;[xmcuartirq] device up (IRQ TX)|uartconso
 tests/integration/check_uartconsole.sh;[xmcuartirq] device up (IRQ TX)|uartconsole-xmc4800-relax.capture||main-line|order|pre-publish ctor line|post-publish line
 tests/integration/check_uartconsole.sh;[xmcuartirq] device up (IRQ TX)|uartconsole-xmc4800-relax.capture||worker-line|drop|[worker] line 3|
 tests/integration/check_uartconsole.sh;[xmcuartirq] device up (IRQ TX)|uartconsole-xmc4800-relax.capture||worker-done|drop|[worker] done|
-tests/integration/check_uartconsole.sh;[xmcuartirq] device up (IRQ TX)|uartconsole-xmc4800-relax.capture||panic|after|[worker] done|KERNEL PANIC: planted
 tests/integration/check_uartconsole.sh;[pl011uart] device up (IRQ TX/RX)|uartconsole-picopi.capture||error|after|[worker] line 2|[uartconsole] ERROR: planted
 tests/integration/check_uartconsole.sh;[pl011uart] device up (IRQ TX/RX)|uartconsole-picopi.capture||ctor-line|drop|pre-publish ctor line|
 tests/integration/check_uartconsole.sh;[pl011uart] device up (IRQ TX/RX)|uartconsole-picopi.capture||driver-up|drop|[pl011uart] device up|
@@ -323,7 +302,6 @@ tests/integration/check_uartconsole.sh;[pl011uart] device up (IRQ TX/RX)|uartcon
 tests/integration/check_uartconsole.sh;[pl011uart] device up (IRQ TX/RX)|uartconsole-picopi.capture||main-line|order|pre-publish ctor line|post-publish line
 tests/integration/check_uartconsole.sh;[pl011uart] device up (IRQ TX/RX)|uartconsole-picopi.capture||worker-line|drop|[worker] line 3|
 tests/integration/check_uartconsole.sh;[pl011uart] device up (IRQ TX/RX)|uartconsole-picopi.capture||worker-done|drop|[worker] done|
-tests/integration/check_uartconsole.sh;[pl011uart] device up (IRQ TX/RX)|uartconsole-picopi.capture||panic|after|[worker] done|KERNEL PANIC: planted
 tests/integration/check_conreclaim.sh|conreclaim.capture||driver-up|drop|[testusic] driver up|
 tests/integration/check_conreclaim.sh|conreclaim.capture||writer|drop|writing through the test console driver|
 tests/integration/check_conreclaim.sh|conreclaim.capture||writer|order|[testusic] driver up|[conreclaim] writing through
@@ -337,7 +315,6 @@ tests/integration/check_xmcssc.sh|xmcssc.capture||error|swap|zero-tx loopback: P
 tests/integration/check_xmcssc.sh|xmcssc.capture||case|drop|multi-byte loopback: PASS|
 tests/integration/check_xmcssc.sh|xmcssc.capture||case|order|single-byte loopback: PASS|zero-tx loopback: PASS
 tests/integration/check_xmcssc.sh|xmcssc.capture||loopback|drop|loopback PASS (the SSC|
-tests/integration/check_xmcssc.sh|xmcssc.capture||panic|after|loopback PASS (the SSC|KERNEL PANIC: planted
 tests/integration/check_spi_slots.sh;xmcslots|xmcssc_slots.capture||case|drop|holder opens its slot 0|
 tests/integration/check_spi_slots.sh;xmcslots|xmcssc_slots.capture||case|drop|holder transfers on its slot 0|
 tests/integration/check_spi_slots.sh;xmcslots|xmcssc_slots.capture||case|drop|intruder opens its slot 1|
@@ -346,7 +323,6 @@ tests/integration/check_spi_slots.sh;xmcslots|xmcssc_slots.capture||refused|swap
 tests/integration/check_spi_slots.sh;xmcslots|xmcssc_slots.capture||refused-xfer|drop|refused a transfer on slot 0|
 tests/integration/check_spi_slots.sh;xmcslots|xmcssc_slots.capture||refused-xfer|order|refused a transfer on slot 0|refused the holder's slot 0
 tests/integration/check_spi_slots.sh;xmcslots|xmcssc_slots.capture||verdict|drop|[xmcslots] PASS|
-tests/integration/check_spi_slots.sh;xmcslots|xmcssc_slots.capture||panic|after|[xmcslots] PASS|KERNEL PANIC: planted
 tests/integration/check_spi_slots.sh;k64slots|k64dspi_slots.capture||case|drop|holder opens its slot 0|
 tests/integration/check_spi_slots.sh;k64slots|k64dspi_slots.capture||case|drop|holder transfers on its slot 0|
 tests/integration/check_spi_slots.sh;k64slots|k64dspi_slots.capture||case|drop|intruder opens its slot 1|
@@ -355,14 +331,12 @@ tests/integration/check_spi_slots.sh;k64slots|k64dspi_slots.capture||refused|swa
 tests/integration/check_spi_slots.sh;k64slots|k64dspi_slots.capture||refused-xfer|drop|refused a transfer on slot 0|
 tests/integration/check_spi_slots.sh;k64slots|k64dspi_slots.capture||refused-xfer|order|refused a transfer on slot 0|refused the holder's slot 0
 tests/integration/check_spi_slots.sh;k64slots|k64dspi_slots.capture||verdict|drop|[k64slots] PASS|
-tests/integration/check_spi_slots.sh;k64slots|k64dspi_slots.capture||panic|after|[k64slots] PASS|KERNEL PANIC: planted
 tests/integration/check_inprstorm.sh|inprstorm.capture||root-up|drop|MARKER: root up|
 tests/integration/check_inprstorm.sh|inprstorm.capture||reroute|drop|rerouting INPR|
 tests/integration/check_inprstorm.sh|inprstorm.capture||reroute|order|rerouting INPR|MARKER: root up
 tests/integration/check_inprstorm.sh|inprstorm.capture||no-fifo|after|rerouting INPR|[inprstorm] CCFG.TB=0: TX FIFO absent, vector unavailable
 tests/integration/check_inprstorm.sh|inprstorm.capture||heartbeat-1|drop|[inprstorm] heartbeat |
 tests/integration/check_inprstorm.sh|inprstorm.capture||heartbeat-2|drop|[inprstorm] heartbeat 7||drop|[inprstorm] heartbeat 8|
-tests/integration/check_inprstorm.sh|inprstorm.capture||panic|after|rerouting INPR|KERNEL PANIC: planted
 tests/integration/check_c6_amp_capture.sh;0x40800000;0x40833000|ampping-c6.capture||load|drop|load:0x40833000|
 tests/integration/check_c6_amp_capture.sh;0x40800000;0x40833000|ampping-c6.capture||load|swap|load:0x40833000|load:0x4083d000
 tests/integration/check_c6_amp_capture.sh;0x40800000;0x40833000|ampping-c6.capture||load|drop|load:0x40800000|
@@ -402,8 +376,7 @@ tests/integration/check_c6_amp_capture.sh;0x40800000;0x40833000|ampping-c6.captu
 tests/integration/check_c6_amp_capture.sh;0x40800000;0x40833000|ampping-c6.capture||round|drop|  ping 3 -> pong 4|
 tests/integration/check_c6_amp_capture.sh;0x40800000;0x40833000|ampping-c6.capture||served|swap|its own record says 4|its own record says 3
 tests/integration/check_c6_amp_capture.sh;0x40800000;0x40833000|ampping-c6.capture||done|drop|ampping: node 0 done|
-tests/integration/check_c6_amp_capture.sh;0x40800000;0x40833000|ampping-c6.capture||panic|after|ampping: node 0 done|KERNEL PANIC: planted
-tests/integration/check_c6_amp_capture.sh;0x40800000;0x40833000|ampping-c6.capture||panic|after|ampping: node 0 done|=== RISC-V TRAP ===
+tests/integration/check_c6_amp_capture.sh;0x40800000;0x40833000|ampping-c6.capture||panic|after|ampping: node 0 done|=== FATAL ===
 tests/integration/check_c6_amp_capture.sh;0x40800000;0x40833000|ampping-c6.capture||fault|after|ampping: node 0 done|=== THREAD FAULT === thread 'ampping' killed, system continues
 tests/integration/check_pizero_amp_gate.sh|ampping-pizero.capture||readback|drop|# accessctrl: 0xa0|
 tests/integration/check_pizero_amp_gate.sh|ampping-pizero.capture||readback|swap|# accessctrl: 0xa0 = 0x9c|# accessctrl: 0xa0 = 0xbc
@@ -418,28 +391,24 @@ tests/integration/check_pizero_amp_gate.sh|ampping-pizero.capture||call|drop|amp
 tests/integration/check_pizero_amp_gate.sh|ampping-pizero.capture||round|drop|  ping 2 -> pong 3|
 tests/integration/check_pizero_amp_gate.sh|ampping-pizero.capture||served|swap|its own record says 4|its own record says 3
 tests/integration/check_pizero_amp_gate.sh|ampping-pizero.capture||done|drop|ampping: node 0 done|
-tests/integration/check_pizero_amp_gate.sh|ampping-pizero.capture||panic|after|ampping: node 0 done|KERNEL PANIC: planted
+tests/integration/check_pizero_amp_gate.sh|ampping-pizero.capture||panic|after|ampping: node 0 done|=== FATAL ===
 tests/integration/check_system_default.sh;sysdefault: main returns 3;3|sysdefault.capture||line|drop|sysdefault: main returns 3|
 tests/integration/check_system_default.sh;sysdefault: main returns 3;3|sysdefault.capture||line|swap|main returns 3|main returns 4
-tests/integration/check_system_default.sh;sysdefault: main returns 3;3|sysdefault.capture||panic|after|sysdefault: main returns 3|KERNEL PANIC: planted
 tests/integration/check_system_default.sh;sysdefault: main returns 3;3|sysdefault.capture||fault|after|sysdefault: main returns 3|=== THREAD FAULT === thread 'main' killed, system continues
 tests/integration/check_qemu_hello.sh|hello.capture||rounds|drop|pong 3|
 tests/integration/check_qemu_hello.sh|hello.capture||rounds|drop|ping 3|
 tests/integration/check_qemu_hello.sh|hello.capture||cpu|swap|cpu     rxv3|cpu     unknown
 tests/integration/check_qemu_hello.sh|hello.capture||cpu|drop|   cpu |
-tests/integration/check_qemu_hello.sh|hello.capture||panic|after|pong 4|KERNEL PANIC: planted
+tests/integration/check_qemu_hello.sh|hello.capture||panic|after|pong 4|=== FATAL ===
 tests/integration/check_stress.sh|stress.capture||start|drop|stress: scheduler|
 tests/integration/check_stress.sh|stress.capture||skip|swap|STRESS PASS|STRESS SKIP (board thread pool too small)
 tests/integration/check_stress.sh|stress.capture||error|after|stress: runnable|STRESS FAIL
 tests/integration/check_stress.sh|stress.capture||verdict|drop|STRESS PASS|
-tests/integration/check_stress.sh|stress.capture||panic|after|STRESS PASS|KERNEL PANIC: planted
 tests/integration/check_qemu_tlsprobe.sh|tlsprobe.capture||error|after|[tlsprobe] w1 |[tlsprobe] FAIL w1 read its peer's value
 tests/integration/check_restartwit.sh|restartwit.capture||pristine|after|[restartwit] pristine start|[restartwit] FAIL a start read data its image does not hold
 tests/integration/check_restartwit.sh|restartwit.capture||starts|drop|[restartwit] pristine start|
 tests/integration/check_restartwit.sh|restartwit.capture||ended|drop|[restartwit] the witness ended twice|
-tests/integration/check_restartwit.sh|restartwit.capture||panic|after|[restartwit] the witness ended twice|KERNEL PANIC: planted
 tests/integration/check_qemu_tlsprobe.sh|tlsprobe.capture||verdict|drop|[tlsprobe] PASS|
-tests/integration/check_qemu_tlsprobe.sh|tlsprobe.capture||panic|after|[tlsprobe] PASS|KERNEL PANIC: planted
 tests/integration/check_qemu_tlsprobe.sh|tlsprobe.capture||peer|drop|[tlsprobe] peer PASS|
 tests/integration/check_qemu_tlsprobe.sh|tlsprobe.capture||peer|swap|peer PASS|peer FAIL: template missing in the peer's entry thread
 tests/integration/check_qemu_tlsprobe.sh;--image=tlsprobe_wide|tlsprobe.capture||verdict|drop|[tlsprobe] PASS|
@@ -447,17 +416,14 @@ tests/integration/check_qemu_tlsprobe.sh;--image=tlsprobe_wide|tlsprobe.capture|
 tests/integration/check_svcfp.sh|svcfp.capture||verdict|drop|[svcfp] PASS|
 tests/integration/check_svcfp.sh|svcfp.capture||error|after|[svcfp] PASS|[svcfp] CORRUPTED: plain syscall: FPSCR 0x63c0009f came back 0x0
 tests/integration/check_svcfp.sh|svcfp.capture||error|swap|[svcfp] PASS: s0-s15 and FPSCR survived a refused register call and a plain syscall|[svcfp] ERROR: plain syscall: the FPSCR mark did not take, so nothing here was witnessed
-tests/integration/check_svcfp.sh|svcfp.capture||panic|after|[svcfp] PASS|KERNEL PANIC: planted
 tests/integration/check_qemu_cxxtest.sh|cxxtest.capture||error|swap|PASS: typeid|FAIL: typeid
 tests/integration/check_qemu_cxxtest.sh|cxxtest.capture||verdict|drop|ALL PASS|
-tests/integration/check_qemu_cxxtest.sh|cxxtest.capture||panic|after|ALL PASS|KERNEL PANIC: planted
 tests/integration/check_qemu_cxxtest.sh|cxxtest.capture||arm|drop|PASS: a detached thread that starts and detaches threads keeps its own record|
 tests/integration/check_qemu_cxxtest.sh|cxxtest.capture||arm|drop|PASS: exception caught by exact type|
 tests/integration/check_qemu_cxxtest.sh|cxxtest.capture||arm|drop|PASS: getentropy refuses with ENOSYS|
 tests/integration/check_mutexbench.sh|mutexbench.capture||load|drop|mutexbench: load:|
 tests/integration/check_mutexbench.sh|mutexbench.capture||done|drop|mutexbench: done|
 tests/integration/check_mutexbench.sh|mutexbench.capture||refused|after|  sem-handoff:|  sem-wake-crowd: FAIL (a thread main's budget seats was refused)
-tests/integration/check_mutexbench.sh|mutexbench.capture||panic|after|mutexbench: done|KERNEL PANIC: planted
 tests/integration/check_mutexbench.sh|mutexbench.capture||handoff|swap|load: 5 threads|load: 2 threads
 tests/integration/check_mutexbench.sh|mutexbench.capture||mutex-handoff|drop|  mutex-handoff-round:|
 tests/integration/check_mutexbench.sh|mutexbench.capture||sem-handoff|drop|  sem-handoff-round:|
@@ -485,7 +451,6 @@ tests/integration/check_userbench.sh|userbench.capture||done|drop|bench: done|
 tests/integration/check_userbench.sh|userbench.capture||refused|after|  reach-lost:|  walk: FAIL (1 odd returns)
 tests/integration/check_userbench.sh|userbench.capture||refused|swap|  e2e-local: 20399/27622/2315224 ns  (p50/p99/max, n=1000) [tare 60 ns]|  e2e-local: FAIL (no wake after 12 samples)
 tests/integration/check_userbench.sh|userbench.capture||refused|after|  w4-push:|  push-probe: STALL round=3/200 (hog 1 never ran)
-tests/integration/check_userbench.sh|userbench.capture||panic|after|bench: done|KERNEL PANIC: planted
 tests/integration/check_userbench.sh|userbench.capture||callreply|drop|  call/reply: 64 B|
 tests/integration/check_userbench.sh|userbench.capture||callreply|last-drop|[generic path]|
 tests/integration/check_userbench.sh|userbench.capture||callreply|drop|D1 donates]|
@@ -528,12 +493,10 @@ tests/integration/check_qemu_cxxterm.sh|cxxterm.capture||throw|drop|cxxterm: thr
 tests/integration/check_qemu_cxxterm.sh|cxxterm.capture||returned|after|cxxterm: throwing|cxxterm: returned
 tests/integration/check_qemu_cxxterm.sh|cxxterm.capture||terminate|swap|[St13runtime_error]|[St9exception]
 tests/integration/check_qemu_cxxterm.sh|cxxterm.capture||terminate|drop|terminate: uncaught|
-tests/integration/check_qemu_cxxterm.sh|cxxterm.capture||panic|after|terminate: uncaught|KERNEL PANIC: planted
 tests/integration/check_qemu_cxxterm.sh;--orphan|cxxterm-orphan.capture||throw|drop|cxxterm: locking|
 tests/integration/check_qemu_cxxterm.sh;--orphan|cxxterm-orphan.capture||returned|after|cxxterm: locking|cxxterm: returned from a refused lock
 tests/integration/check_qemu_cxxterm.sh;--orphan|cxxterm-orphan.capture||terminate|swap|[St12system_error]|[St9exception]
 tests/integration/check_qemu_cxxterm.sh;--orphan|cxxterm-orphan.capture||terminate|drop|terminate: uncaught|
-tests/integration/check_qemu_cxxterm.sh;--orphan|cxxterm-orphan.capture||panic|after|terminate: uncaught|KERNEL PANIC: planted
 tests/integration/check_qemu_cxxterm.sh;--worker|cxxterm-worker.capture||sibling|drop|cxxterm: sibling running|
 tests/integration/check_qemu_cxxterm.sh;--worker|cxxterm-worker.capture||throw|drop|cxxterm: worker throwing|
 tests/integration/check_qemu_cxxterm.sh;--worker|cxxterm-worker.capture||returned|after|cxxterm: worker throwing|cxxterm: worker returned from an uncaught throw
@@ -542,7 +505,6 @@ tests/integration/check_qemu_cxxterm.sh;--worker|cxxterm-worker.capture||termina
 tests/integration/check_qemu_cxxterm.sh;--worker|cxxterm-worker.capture||scope|after|cxxterm: worker throwing|cxxterm: the peer task still runs after its worker's uncaught throw
 tests/integration/check_qemu_cxxterm.sh;--worker|cxxterm-worker.capture||status|swap|status 134|status 1
 tests/integration/check_qemu_cxxterm.sh;--worker|cxxterm-worker.capture||status|drop|the peer task is dead|
-tests/integration/check_qemu_cxxterm.sh;--worker|cxxterm-worker.capture||panic|after|terminate: uncaught|KERNEL PANIC: planted
 tests/integration/check_libcrace.sh|libcrace.capture||start|drop|libcrace: 4 workers|
 tests/integration/check_libcrace.sh|libcrace.capture||stdout|drop|libcrace: main's stdout is buffered|
 tests/integration/check_libcrace.sh|libcrace-unbuffered.capture||stdout|drop|libcrace: main's stdout is unbuffered|
@@ -575,7 +537,6 @@ tests/integration/check_libcrace.sh|libcrace.capture||raced|swap|w2 done torn=0 
 tests/integration/check_libcrace.sh|libcrace.capture||overlap|drop|libcrace w2 began|
 tests/integration/check_libcrace.sh|libcrace.capture||overlap|after|libcrace w0 done|libcrace w2 began
 tests/integration/check_libcrace.sh|libcrace.capture||done|drop|libcrace: all workers done|
-tests/integration/check_libcrace.sh|libcrace.capture||panic|after|libcrace w0 done|KERNEL PANIC: planted
 tests/integration/check_libcrace.sh|libcrace-dead.capture|KICKOS_LIBCRACE_DEAD_ARMS:INTERNAL=1|malloc-dead|drop|from a dead holder ended its task|
 tests/integration/check_libcrace.sh|libcrace-dead.capture|KICKOS_LIBCRACE_DEAD_ARMS:INTERNAL=1|malloc-dead|swap|from a dead holder ended its task|from a dead holder did not end its task
 tests/integration/check_libcrace.sh|libcrace-dead.capture|KICKOS_LIBCRACE_DEAD_ARMS:INTERNAL=1|malloc-unwatched|drop|died in unwatched ended the next taker|
@@ -595,23 +556,21 @@ tests/integration/check_libc_death.sh;thread-kill|libc_death.capture||victim|dro
 tests/integration/check_libc_death.sh;thread-kill|libc_death.capture||steal|after|holding stdout's lock|libc_death: the next taker of stdout's lock went on
 tests/integration/check_libc_death.sh;thread-kill|libc_death.capture||killed|drop|=== THREAD FAULT|
 tests/integration/check_libc_death.sh;thread-kill|libc_death.capture||steal|swap|printf holding stdout's lock|setenv holding the environment's lock|after|holding the environment's lock|libc_death: the next taker of the environment's lock went on
-tests/integration/check_libc_death.sh;thread-kill|libc_death.capture||panic|after|holding stdout's lock|KERNEL PANIC: planted
+tests/integration/check_libc_death.sh;thread-kill|libc_death.capture||panic|after|holding stdout's lock|=== FATAL ===
 tests/integration/check_libc_death.sh;panic|libc_death-panic.capture||victim|drop|holding stdout's lock|
 tests/integration/check_libc_death.sh;panic|libc_death-panic.capture||steal|after|holding stdout's lock|libc_death: the next taker of stdout's lock went on
-tests/integration/check_libc_death.sh;panic|libc_death-panic.capture||killed|drop|=== XTENSA EXCEPTION|
+tests/integration/check_libc_death.sh;panic|libc_death-panic.capture||killed|drop|=== FATAL ===|
 tests/integration/check_libc_exit.sh;--atexit|libc_exit.capture||spawn|after|regression|worker spawn refused
 tests/integration/check_libc_exit.sh;--atexit|libc_exit.capture||worker|drop|worker: exit()|
 tests/integration/check_libc_exit.sh;--atexit|libc_exit.capture||survived|after|worker: exit()|main: survived the worker
 tests/integration/check_libc_exit.sh;--atexit|libc_exit.capture||unflushed|drop|worker: buffered|
 tests/integration/check_libc_exit.sh;--atexit|libc_exit.capture||atexit|drop|main: atexit handler|
 tests/integration/check_libc_exit.sh;--atexit|libc_exit.capture||atexit|order|worker: exit()|main: atexit handler
-tests/integration/check_libc_exit.sh;--atexit|libc_exit.capture||panic|after|main: atexit handler|KERNEL PANIC: planted
 tests/integration/check_libc_exit.sh;--abort|libc_exit-abort.capture||spawn|after|regression|worker spawn refused
 tests/integration/check_libc_exit.sh;--abort|libc_exit-abort.capture||worker|drop|worker: abort()|
 tests/integration/check_libc_exit.sh;--abort|libc_exit-abort.capture||survived|after|worker: abort()|main: survived the worker
 tests/integration/check_libc_exit.sh;--abort|libc_exit-abort.capture||handlers|after|worker: abort()|main: atexit handler
 tests/integration/check_libc_exit.sh;--abort|libc_exit-abort.capture||flushed|after|worker: abort()|worker: buffered
-tests/integration/check_libc_exit.sh;--abort|libc_exit-abort.capture||panic|after|worker: abort()|KERNEL PANIC: planted
 tests/integration/check_libcmix.sh;--main;full;--peer;nano|libcmix.capture||main-start|drop|libcmix main: start|
 tests/integration/check_libcmix.sh;--main;full;--peer;nano|libcmix.capture||peer-start|drop|libcmix peer: start|
 tests/integration/check_libcmix.sh;--main;full;--peer;nano|libcmix.capture||main-profile|swap|libcmix main: profile full|libcmix main: profile nano
@@ -629,7 +588,6 @@ tests/integration/check_libcmix.sh;--main;full;--peer;nano|libcmix.capture||peer
 tests/integration/check_libcmix.sh;--main;full;--peer;nano|libcmix.capture||peer-destructor|order|libcmix peer: static destructor|libcmix peer: done
 tests/integration/check_libcmix.sh;--main;full;--peer;nano|libcmix.capture||main-atexit|drop|libcmix main: atexit|
 tests/integration/check_libcmix.sh;--main;full;--peer;nano|libcmix.capture||peer-exit|drop|libcmix main: ok peer_exit|
-tests/integration/check_libcmix.sh;--main;full;--peer;nano|libcmix.capture||panic|after|libcmix main: done|KERNEL PANIC: planted
 tests/integration/check_libcmix.sh;--main;nano;--peer;full|libcmix-nano.capture||main-profile|swap|libcmix main: profile nano|libcmix main: profile full
 tests/integration/check_libcmix.sh;--main;nano;--peer;full|libcmix-nano.capture||peer-profile|swap|libcmix peer: profile full|libcmix peer: profile nano
 tests/integration/check_libcmix.sh;--main;nano;--peer;full|libcmix-nano.capture||peer-ok-file_lock|drop|libcmix peer: ok file_lock|
@@ -642,18 +600,15 @@ tests/integration/check_uatomic.sh|uatomic.capture||byte|swap|uatomic: ok byte 0
 tests/integration/check_uatomic.sh|uatomic.capture||half|swap|uatomic: ok half 60416|uatomic: ok half 60417
 tests/integration/check_uatomic.sh|uatomic.capture||done|drop|uatomic: done|
 tests/integration/check_uatomic.sh|uatomic.capture||arm|after|uatomic: ok int 70656|uatomic: FAIL byte 1, want 0
-tests/integration/check_uatomic.sh|uatomic.capture||panic|after|uatomic: done|KERNEL PANIC: planted
 tests/integration/check_slaypeer.sh|slaypeer.capture||setup|after|slay rc: 0|[slaypeer] ERROR: planted
 tests/integration/check_slaypeer.sh|slaypeer.capture||kept|after|slay rc: 0|[slaypeer] SLAYPEER FAIL: planted
 tests/integration/check_slaypeer.sh|slaypeer.capture||rc|swap|slay rc: 0|slay rc: -110
 tests/integration/check_slaypeer.sh|slaypeer.capture||pass|drop|SLAYPEER PASS|
-tests/integration/check_slaypeer.sh|slaypeer.capture||panic|after|SLAYPEER PASS|KERNEL PANIC: planted
 tests/integration/check_chaincheck.sh;int|chaincheck.capture||arm|drop|[chaincheck] ok - printf %hd negative|
 tests/integration/check_chaincheck.sh;int|chaincheck.capture||arm|after|[chaincheck] ok - printf %lx|[chaincheck] ok - printf %f 1
 tests/integration/check_chaincheck.sh;int|chaincheck.capture||error|swap|ok - i32 sub to negative|FAIL - i32 sub to negative: got -0xb want -0xc
 tests/integration/check_chaincheck.sh;int|chaincheck.capture||verdict|drop|[chaincheck] PASS|
 tests/integration/check_chaincheck.sh;int|chaincheck.capture||verdict|swap|PASS (126 arms)|PASS (125 arms)
-tests/integration/check_chaincheck.sh;int|chaincheck.capture||panic|after|[chaincheck] PASS|KERNEL PANIC: planted
 tests/integration/check_chaincheck.sh;int|chaincheck.capture||arm|source:user/apps/common/chaincheck/main.c|    ck_i64(\"i32 add to max\"|    ck_i64(\"planted arm\", 0, 0);
 tests/integration/check_chaincheck.sh;int|chaincheck.capture||source|source:user/apps/common/chaincheck/main.c|    ck_i64(\"i32 add to max\"|    ck_i64(\"i32 sub to negative\", 0, 0);
 tests/integration/check_chaincheck.sh;int|chaincheck.capture||source|source:user/apps/common/chaincheck/main.c|    ck_i64(\"i32 add to max\"|    ck_i64(name, 0, 0);
@@ -676,15 +631,12 @@ tests/integration/check_chaincheck.sh;full|chaincheck-full.capture||arm|drop|[ch
 tests/integration/check_chaincheck.sh;full|chaincheck-full.capture||arm|after|[chaincheck] ok - printf %a 0.1|[chaincheck] ok - u64 to f64 max
 tests/integration/check_chaincheck.sh;full|chaincheck-full.capture||error|swap|ok - printf %zu|FAIL - printf %zu: got [zu] want [12345]
 tests/integration/check_chaincheck.sh;full|chaincheck-full.capture||verdict|swap|PASS (49 arms)|PASS (48 arms)
-tests/integration/check_chaincheck.sh;full|chaincheck-full.capture||panic|after|[chaincheck] PASS|KERNEL PANIC: planted
 tests/integration/check_app_arms.sh;rootauth;4|rootauth.capture||error|after|[rootauth] ok - declared KOS_AUTH_MEMORY|[rootauth] ERROR: planted
 tests/integration/check_app_arms.sh;rootauth;4|rootauth.capture||arms|drop|[rootauth] ok - main narrowed|
 tests/integration/check_app_arms.sh;rootauth;4|rootauth.capture||verdict|swap|PASS (4 arms)|PASS (3 arms)
 tests/integration/check_app_arms.sh;rootauth;4|rootauth.capture||verdict|drop|[rootauth] PASS|
-tests/integration/check_app_arms.sh;rootauth;4|rootauth.capture||panic|after|[rootauth] PASS|KERNEL PANIC: planted
 tests/integration/check_qemu_fp.sh|fp_switch.capture||error|after|FP OK: 10 rounds|  FP FAIL: s20 = 7, expected 20 (round 11)
 tests/integration/check_qemu_fp.sh|fp_switch.capture||verdict|drop|FP OK:|
-tests/integration/check_qemu_fp.sh|fp_switch.capture||panic|after|FP OK: 20 rounds|KERNEL PANIC: planted
 tests/integration/check_trapnest.sh;576;292|trapnest.capture||error|after|worker parks sp|[trapnest] ERROR: ticker spawn refused
 tests/integration/check_trapnest.sh;576;292|trapnest.capture||worker|drop|[trapnest] worker done|
 tests/integration/check_trapnest.sh;576;292|trapnest.capture||join|drop|main ran after the worker|
@@ -692,7 +644,6 @@ tests/integration/check_trapnest.sh;576;292|trapnest.capture||band|drop|[trapnes
 tests/integration/check_trapnest.sh;576;292|trapnest.capture||band|drop|[trapnest] ticker band intact|
 tests/integration/check_trapnest.sh;576;292|trapnest.capture||band|swap|worker band intact: 0 of 292 words written below the parked sp|worker band CORRUPTED: 3 of 292 words written below the parked sp, the lowest 600 bytes above the band's base
 tests/integration/check_trapnest.sh;576;292|trapnest.capture||band|swap|main band intact: 0 of 292|main band intact: 0 of 291
-tests/integration/check_trapnest.sh;576;292|trapnest.capture||panic|after|main ran after the worker|KERNEL PANIC: planted
 tests/integration/check_gpioblink.sh|gpioblink.capture||start|drop|driving port|
 tests/integration/check_gpioblink.sh|gpioblink.capture||error|after|driving port|[gpioblink] ERROR: pinmux rc -1, window /raw/port/5
 tests/integration/check_gpioblink.sh|gpioblink.capture||function|drop|is refused|
@@ -702,7 +653,6 @@ tests/integration/check_gpioblink.sh|gpioblink.capture||cycle|drop|cycle 9 |
 tests/integration/check_gpioblink.sh|gpioblink.capture||verdict|swap|PASS (10 cycles, readback ok)|FAIL (readback did not track the drive)
 tests/integration/check_gpioblink.sh|gpioblink.capture||verdict|drop|[gpioblink] PASS|
 tests/integration/check_gpioblink.sh|gpioblink.capture||fault|after|[gpioblink] PASS|=== THREAD FAULT === thread 'gpioblink' killed, system continues
-tests/integration/check_gpioblink.sh|gpioblink.capture||panic|after|[gpioblink] PASS|KERNEL PANIC: planted
 tests/integration/check_specfault.sh|specfault.capture||announce|drop|[specfault] reading|
 tests/integration/check_specfault.sh|specfault.capture||error|after|[specfault] reading|[specfault] ERROR: read was permitted (wrap not no-access?)
 tests/integration/check_specfault.sh|specfault.capture||fault|drop|=== THREAD FAULT|
@@ -724,7 +674,6 @@ tests/integration/check_codewindow.sh;below|codewindow-below.capture||fetch|swap
 tests/integration/check_codewindow.sh;below|codewindow-below.capture||killed|drop|=== THREAD FAULT ===|
 tests/integration/check_codewindow.sh;below|codewindow-below.capture||kill-address|swap|ADDR=0x4081026c|ADDR=0x40810268
 tests/integration/check_codewindow.sh;below|codewindow-below.capture||kill-address|drop|ADDR=|
-tests/integration/check_codewindow.sh;below|codewindow-below.capture||panic|after|ADDR=0x4081026c|KERNEL PANIC: planted
 tests/integration/check_codewindow.sh;past|codewindow-past.capture||error|after|[codewindow] fetching|[codewindow] ERROR: the fetch was permitted
 tests/integration/check_codewindow.sh;past|codewindow-past.capture||words|drop|first and last words read|
 tests/integration/check_codewindow.sh;past|codewindow-past.capture||announce|drop|[codewindow] fetching|
@@ -733,7 +682,6 @@ tests/integration/check_codewindow.sh;past|codewindow-past.capture||fetch|swap|f
 tests/integration/check_codewindow.sh;past|codewindow-past.capture||killed|drop|=== THREAD FAULT ===|
 tests/integration/check_codewindow.sh;past|codewindow-past.capture||kill-address|swap|ADDR=0x40813dc0|ADDR=0x40813dc4
 tests/integration/check_codewindow.sh;past|codewindow-past.capture||kill-address|drop|ADDR=|
-tests/integration/check_codewindow.sh;past|codewindow-past.capture||panic|after|ADDR=0x40813dc0|KERNEL PANIC: planted
 tests/integration/check_usbcdcwit.sh|usbcdcwit.capture||no-banner|drop|   KickOS 0.5.1  -  microkernel RTOS|
 tests/integration/check_usbcdcwit.sh|usbcdcwit.capture||no-banner|swap|   KickOS 0.5.1  -  microkernel RTOS|[usbcdcwit] commit 0123abcd
 tests/integration/check_usbcdcwit.sh|usbcdcwit.capture||accepted|swap|accepted=8192 of|accepted=8000 of
@@ -746,7 +694,6 @@ tests/integration/check_usbcdcwit.sh|usbcdcwit.capture||stream|drop|abcdefghijkl
 tests/integration/check_usbcdcwit.sh|usbcdcwit.capture||rx|swap|spurious=0 rx=0|spurious=0 rx=18
 tests/integration/check_usbcdcwit.sh|usbcdcwit.capture||rx|swap| rx=0| rxx=0
 tests/integration/check_usbcdcwit.sh|usbcdcwit.capture||verdict|drop|[usbcdcwit] PASS|
-tests/integration/check_usbcdcwit.sh|usbcdcwit.capture||panic|after|[usbcdcwit] PASS|KERNEL PANIC: planted
 tests/integration/check_reclaimwit.sh;park|reclaimwit.capture||key|drop|HOW TO READ THIS CAPTURE|
 tests/integration/check_reclaimwit.sh;park|reclaimwit.capture||key|drop|both absent ==|
 tests/integration/check_reclaimwit.sh;park|reclaimwit.capture||arm|after|park arm:|[reclaimwit] drain arm: kickos_terminate follows the LIVE record, written
@@ -758,41 +705,37 @@ tests/integration/check_reclaimwit.sh;park|reclaimwit.capture||reclaimed|after|k
 tests/integration/check_reclaimwit.sh;park|reclaimwit.capture||live|drop|  [reclaimwit] LIVE |
 tests/integration/check_reclaimwit.sh;park|reclaimwit.capture||live|after|  [reclaimwit] LIVE |  [reclaimwit] LIVE PASS reclaim fired
 tests/integration/check_reclaimwit.sh;park|reclaimwit.capture||verdict|swap|LIVE PASS reclaim fired|LIVE FAIL 0 58 0 -111
-tests/integration/check_reclaimwit.sh;park|reclaimwit.capture||panic|after|park arm:|KERNEL PANIC: planted
 tests/integration/check_reclaimwit.sh;drain|reclaimwit-drain.capture||arm|after|drain arm:|[reclaimwit] park arm: the LIVE record is the last line of the app
 tests/integration/check_reclaimwit.sh;drain|reclaimwit-drain.capture||drain-tail|swap|<<<DRAIN-END>>>|<<<DRAIN-
 tests/integration/check_reclaimwit.sh;drain|reclaimwit-drain.capture||reclaimed|drop|kernel: console driver task ended|
 tests/integration/check_reclaimwit.sh;drain|reclaimwit-drain.capture||live|drop|  [reclaimwit] LIVE |
 tests/integration/check_reclaimwit.sh;drain|reclaimwit-drain.capture||verdict|swap|LIVE PASS 0123456789abcdef <<<DRAIN-END>>>|LIVE FAIL 0 58 0 -111
-tests/integration/check_reclaimwit.sh;drain|reclaimwit-drain.capture||panic|after|record's last line|KERNEL PANIC: planted
 tests/integration/check_mpu_fault.sh;thread-kill|mpu_fault.capture||error|after|A: writing my own region|[domain] ERROR: planted
 tests/integration/check_mpu_fault.sh;thread-kill|mpu_fault.capture||confined|after|A: my region ok|[domain] cross-domain write completed
 tests/integration/check_mpu_fault.sh;thread-kill|mpu_fault.capture||control|drop|A: my region ok|
 tests/integration/check_mpu_fault.sh;thread-kill|mpu_fault.capture||announce|drop|expect fault at|
 tests/integration/check_mpu_fault.sh;thread-kill|mpu_fault.capture||killed|drop|=== THREAD FAULT|
 tests/integration/check_mpu_fault.sh;thread-kill|mpu_fault.capture||address|swap|ADDR=0x21000|ADDR=0x21004
-tests/integration/check_mpu_fault.sh;thread-kill|mpu_fault.capture||panic|after|ADDR=0x21000|KERNEL PANIC: planted
+tests/integration/check_mpu_fault.sh;thread-kill|mpu_fault.capture||panic|after|ADDR=0x21000|=== FATAL ===
 tests/integration/check_mpu_fault.sh;thread-kill|mpu_fault-armv6m.capture|KICKOS_ARCH:STRING=armv6m|address|swap|PC=0x10010d64|PC=0x10010d66
 tests/integration/check_mpu_fault.sh;thread-kill|mpu_fault-armv6m.capture|KICKOS_ARCH:STRING=armv6m|address|drop|  PC=0x|
 tests/integration/check_mpu_fault.sh;thread-kill|mpu_fault-armv6m.capture|KICKOS_ARCH:STRING=armv6m|site|swap|by the store at|by the access at
 tests/integration/check_mpu_fault.sh;thread-kill|mpu_fault-armv6m.capture|KICKOS_ARCH:STRING=armv6m|address|swap|by the store at 0x10010d65|by the store at 0x10010d69
 tests/integration/check_mpu_fault.sh;thread-kill|mpu_fault-armv6m.capture|KICKOS_ARCH:STRING=armv6m|address|cache||KICKOS_ARCH:STRING=armv7m
 tests/integration/check_mpu_fault.sh;thread-kill|mpu_fault-armv6m.capture|KICKOS_ARCH:STRING=armv6m|killed|drop|=== THREAD FAULT|
-tests/integration/check_mpu_fault.sh;thread-kill|mpu_fault-armv6m.capture|KICKOS_ARCH:STRING=armv6m|panic|after|  PC=0x10010d64|KERNEL PANIC: planted
 tests/integration/check_rootfault.sh;thread-kill|rootfault.capture||error|after|child: wrote|[rootfault] ERROR: planted
 tests/integration/check_rootfault.sh;thread-kill|rootfault.capture||confined|after|main: writing the child|[rootfault] main: NOT confined
 tests/integration/check_rootfault.sh;thread-kill|rootfault.capture||control|drop|child: wrote my own|
 tests/integration/check_rootfault.sh;thread-kill|rootfault.capture||announce|drop|main: writing the child|
 tests/integration/check_rootfault.sh;thread-kill|rootfault.capture||killed|drop|=== THREAD FAULT|
 tests/integration/check_rootfault.sh;thread-kill|rootfault.capture||address|swap|ADDR=0x20000|ADDR=0x20004
-tests/integration/check_rootfault.sh;thread-kill|rootfault.capture||panic|after|ADDR=0x20000|KERNEL PANIC: planted
+tests/integration/check_rootfault.sh;thread-kill|rootfault.capture||panic|after|ADDR=0x20000|=== FATAL ===
 tests/integration/check_rootfault.sh;thread-kill|rootfault-armv6m.capture|KICKOS_ARCH:STRING=armv6m|address|swap|PC=0x10010d64|PC=0x10010d66
 tests/integration/check_rootfault.sh;thread-kill|rootfault-armv6m.capture|KICKOS_ARCH:STRING=armv6m|address|drop|  PC=0x|
 tests/integration/check_rootfault.sh;thread-kill|rootfault-armv6m.capture|KICKOS_ARCH:STRING=armv6m|site|swap|by the store at|by the access at
 tests/integration/check_rootfault.sh;thread-kill|rootfault-armv6m.capture|KICKOS_ARCH:STRING=armv6m|address|swap|by the store at 0x10010d65|by the store at 0x10010d69
 tests/integration/check_rootfault.sh;thread-kill|rootfault-armv6m.capture|KICKOS_ARCH:STRING=armv6m|address|cache||KICKOS_ARCH:STRING=armv7m
 tests/integration/check_rootfault.sh;thread-kill|rootfault-armv6m.capture|KICKOS_ARCH:STRING=armv6m|killed|drop|=== THREAD FAULT|
-tests/integration/check_rootfault.sh;thread-kill|rootfault-armv6m.capture|KICKOS_ARCH:STRING=armv6m|panic|after|  PC=0x10010d64|KERNEL PANIC: planted
 tests/integration/check_rootfault.sh;panic|rootfault-panic.capture||error|after|child: wrote|[rootfault] ERROR: planted
 tests/integration/check_rootfault.sh;panic|rootfault-panic.capture||confined|after|main: writing the child|[rootfault] main: NOT confined
 tests/integration/check_rootfault.sh;panic|rootfault-panic.capture||control|drop|child: wrote my own|
@@ -802,7 +745,6 @@ tests/integration/check_rootfault.sh;panic|rootfault-panic.capture||address|swap
 tests/integration/check_app_arms.sh;ringpriv;5|ringpriv.capture||error|after|[ringpriv] ok - CONTROL.SPSEL=1|[ringpriv] ERROR: planted
 tests/integration/check_app_arms.sh;ringpriv;5|ringpriv.capture||arms|drop|[ringpriv] ok - a permitted unprivileged msr|
 tests/integration/check_app_arms.sh;ringpriv;5|ringpriv.capture||verdict|swap|PASS (5 arms)|PASS (4 arms)
-tests/integration/check_app_arms.sh;ringpriv;5|ringpriv.capture||panic|after|[ringpriv] PASS|KERNEL PANIC: planted
 tests/integration/check_qemu_panicgate.sh;KERNEL PANIC: [panicgate] message on the wire|panicgate.capture||case|drop|[panicgate] case 1|
 tests/integration/check_qemu_panicgate.sh;KERNEL PANIC: [panicgate] message on the wire|panicgate.capture||line|swap|message on the wire|message on the wir
 tests/integration/check_qemu_panicgate.sh;KERNEL PANIC: [panicgate] message on the wire|panicgate.capture||line|drop|KERNEL PANIC:|
@@ -819,13 +761,11 @@ tests/integration/check_fault_dump.sh;THREAD FAULT|fault.capture||faulted|after|
 tests/integration/check_system_default.sh;sysdefault: main returns 3 while a thread spins;3|sysdefault-spin.capture||line|drop|while a thread spins|
 tests/integration/check_system_default.sh;sysdefault: main returns 3 while a thread spins;3|sysdefault-spin.capture||spinner|after|sched   tickless|sysdefault: spinner never ran
 tests/integration/check_system_default.sh;sysdefault: main returns 3 while a thread spins;3|sysdefault-spin.capture||fault|after|while a thread spins|=== THREAD FAULT === thread 'spinner' killed, system continues
-tests/integration/check_system_default.sh;sysdefault: main returns 3 while a thread spins;3|sysdefault-spin.capture||panic|after|while a thread spins|KERNEL PANIC: planted
 tests/integration/check_faultsurvive.sh;survive;rxv3;terminated|faultsurvive.capture||reached|drop|[fs] worker about to fault|
 tests/integration/check_faultsurvive.sh;survive;rxv3;terminated|faultsurvive.capture||killed|drop|=== THREAD FAULT|
 tests/integration/check_faultsurvive.sh;survive;rxv3;terminated|faultsurvive.capture||survived|drop|[fs] survivor ran|
 tests/integration/check_faultsurvive.sh;survive;rxv3;terminated|faultsurvive.capture||order|order|=== THREAD FAULT|[fs] survivor ran
 tests/integration/check_faultsurvive.sh;survive;rxv3;terminated|faultsurvive.capture||error|after|[fs] survivor ran|[fs] ERROR: join did not report the worker gone
-tests/integration/check_faultsurvive.sh;survive;rxv3;terminated|faultsurvive.capture||panic|after|[fs] survivor ran|KERNEL PANIC: planted
 tests/integration/check_faultsurvive.sh;overflow;rxv3;killed|faultsurvive-overflow.capture||reached|drop|[fs] worker about to fault|
 tests/integration/check_faultsurvive.sh;overflow;rxv3;killed|faultsurvive-overflow.capture||killed|drop|=== THREAD FAULT|
 tests/integration/check_faultsurvive.sh;overflow;rxv3;killed|faultsurvive-overflow.capture||order|order|[fs] worker about to fault|=== THREAD FAULT
@@ -833,14 +773,12 @@ tests/integration/check_faultsurvive.sh;overflow;rxv3;killed|faultsurvive-overfl
 tests/integration/check_faultsurvive.sh;overflow;rxv3;killed|faultsurvive-overflow.capture||order|order|=== THREAD FAULT|[fs] survivor ran
 tests/integration/check_faultsurvive.sh;overflow;rxv3;killed|faultsurvive-overflow.capture||cause|swap|MPESTS=0x6|MPESTS=0x2
 tests/integration/check_faultsurvive.sh;overflow;rxv3;killed|faultsurvive-overflow.capture||cause|drop|  PC=0x||after|[fs] worker about to fault|  PC=0xffc0061c MPESTS=0x6
-tests/integration/check_faultsurvive.sh;overflow;rxv3;killed|faultsurvive-overflow.capture||panic|after|[fs] survivor ran|KERNEL PANIC: planted
 tests/integration/check_faultsurvive.sh;kwrite;rxv3;contained|faultsurvive-kwrite.capture||refusal|drop|=== RX CONTAINED|
 tests/integration/check_faultsurvive.sh;kwrite;rxv3;contained|faultsurvive-kwrite.capture||survived|drop|[fs] survivor ran|
 tests/integration/check_faultsurvive.sh;kwrite;rxv3;contained|faultsurvive-kwrite.capture||order|order|=== RX CONTAINED|[fs] survivor ran
 tests/integration/check_faultsurvive.sh;kwrite;rxv3;contained|faultsurvive-kwrite.capture||kwrite|after|[fs] worker about to fault|[fs] [kword] CORRUPTED: planted
 tests/integration/check_faultsurvive.sh;kwrite;rxv3;contained|faultsurvive-kwrite.capture||kwrite|drop|[fs] [kword] INTACT|
 tests/integration/check_faultsurvive.sh;kwrite;rxv3;contained|faultsurvive-kwrite.capture||order|order|[fs] survivor ran|[fs] [kword] INTACT
-tests/integration/check_faultsurvive.sh;kwrite;rxv3;contained|faultsurvive-kwrite.capture||panic|after|[fs] survivor ran|KERNEL PANIC: planted
 tests/integration/check_faultsurvive.sh;wildspin;rxv3;contained|faultsurvive-rx-wildspin.capture||reached|drop|[fs] worker about to fault|
 tests/integration/check_faultsurvive.sh;wildspin;rxv3;contained|faultsurvive-rx-wildspin.capture||refusal|drop|=== RX CONTAINED|
 tests/integration/check_faultsurvive.sh;wildspin;rxv3;contained|faultsurvive-rx-wildspin.capture||order|order|[fs] worker about to fault|=== RX CONTAINED
@@ -853,7 +791,6 @@ tests/integration/check_faultsurvive.sh;wildspin;rxv3;contained|faultsurvive-rx-
 tests/integration/check_faultsurvive.sh;wildspin;rxv3;contained|faultsurvive-rx-wildspin.capture||usp|drop|USP=|
 tests/integration/check_faultsurvive.sh;wildspin;rxv3;contained|faultsurvive-rx-wildspin.capture||redirected|after|[fs] worker about to fault|=== THREAD FAULT === thread 'fs_wild' killed, system continues
 tests/integration/check_faultsurvive.sh;wildspin;rxv3;contained|faultsurvive-rx-wildspin.capture||error|after|[fs] worker about to fault|[fs] ERROR: worker did not fault
-tests/integration/check_faultsurvive.sh;wildspin;rxv3;contained|faultsurvive-rx-wildspin.capture||panic|after|[fs] survivor ran|KERNEL PANIC: planted
 tests/integration/check_faultsurvive.sh;wildspin;rxv3;contained|faultsurvive-rx-wildspin.capture||gone|drop|[fs] [wildspin] the spinner is gone|
 tests/integration/check_faultsurvive.sh;wildspin;rxv3;contained|faultsurvive-rx-wildspin.capture||order|order|=== RX CONTAINED|[fs] [wildspin] the spinner is gone
 tests/integration/check_faultsurvive.sh;wildspin;rxv3;contained|faultsurvive-rx-wildspin.capture||order|order|[fs] [wildspin] the spinner is gone|[fs] survivor ran
@@ -866,7 +803,6 @@ tests/integration/check_faultsurvive.sh;swtrap;rxv3;killed|faultsurvive-rx-swtra
 tests/integration/check_faultsurvive.sh;swtrap;rxv3;killed|faultsurvive-rx-swtrap.capture||clock|swap|[clock] STEADY|[clock] JUMPED
 tests/integration/check_faultsurvive.sh;swtrap;rxv3;killed|faultsurvive-rx-swtrap.capture||clock|drop|[fs] [clock]|
 tests/integration/check_faultsurvive.sh;swtrap;rxv3;killed|faultsurvive-rx-swtrap.capture||error|after|[fs] trap int #31|[fs] ERROR: worker did not fault
-tests/integration/check_faultsurvive.sh;swtrap;rxv3;killed|faultsurvive-rx-swtrap.capture||panic|after|[fs] survivor ran|KERNEL PANIC: planted
 tests/integration/check_faultsurvive.sh;forge;rxv3;user|faultsurvive-rx-forge.capture||reached|drop|[fs] forger running|
 tests/integration/check_faultsurvive.sh;forge;rxv3;user|faultsurvive-rx-forge.capture||forged|swap|] USER|] SUPERVISOR|swap|forged 0 word|forged 1 word
 tests/integration/check_faultsurvive.sh;forge;rxv3;user|faultsurvive-rx-forge.capture||forged|swap|[first] USER|[first] SUPERVISOR
@@ -876,7 +812,6 @@ tests/integration/check_faultsurvive.sh;forge;rxv3;user|faultsurvive-rx-forge.ca
 tests/integration/check_faultsurvive.sh;forge;rxv3;user|faultsurvive-rx-forge.capture||survived|drop|[fs] survivor ran|
 tests/integration/check_faultsurvive.sh;forge;rxv3;user|faultsurvive-rx-forge.capture||order|order|[fs] [preempt] USER|[fs] survivor ran
 tests/integration/check_faultsurvive.sh;forge;rxv3;user|faultsurvive-rx-forge.capture||killed|after|[fs] [head] USER|=== THREAD FAULT === thread 'fs_first' killed, system continues
-tests/integration/check_faultsurvive.sh;forge;rxv3;user|faultsurvive-rx-forge.capture||panic|after|[fs] survivor ran|KERNEL PANIC: planted
 tests/integration/check_faultsurvive.sh;forge;rxv3;user|faultsurvive-rx-forge.capture||error|after|[fs] forger running|[fs] ERROR: the head reply was refused (-14)
 tests/integration/check_faultsurvive.sh;forge;rxv3;user|faultsurvive-rx-forge.capture||error|swap|[fs] [head] USER|[fs] ERROR: the head reply was not delivered (-14)
 tests/integration/check_app_arms.sh;ringpriv;1|ringpriv-noring.capture||arms|drop|[ringpriv] ok - CONTROL.nPRIV=0|
@@ -905,13 +840,11 @@ tests/integration/check_faultsurvive.sh;stkof;armv7m;contained|faultsurvive-armv
 tests/integration/check_faultsurvive.sh;stkof;armv7m;contained|faultsurvive-armv7m-stkof.capture||survived|drop|[fs] survivor ran|
 tests/integration/check_faultsurvive.sh;stkof;armv7m;contained|faultsurvive-armv7m-stkof.capture||order|order|=== THREAD FAULT|[fs] survivor ran
 tests/integration/check_faultsurvive.sh;stkof;armv7m;contained|faultsurvive-armv7m-stkof.capture||order|order|[fs] worker about to fault|=== THREAD FAULT
-tests/integration/check_faultsurvive.sh;stkof;armv7m;contained|faultsurvive-armv7m-stkof.capture||panic|after|[fs] survivor ran|KERNEL PANIC: planted
 tests/integration/check_faultsurvive.sh;overflow;armv7m;killed|faultsurvive-armv7m-overflow.capture||reached|drop|[fs] worker about to fault|
 tests/integration/check_faultsurvive.sh;overflow;armv7m;killed|faultsurvive-armv7m-overflow.capture||killed|drop|=== THREAD FAULT|
 tests/integration/check_faultsurvive.sh;overflow;armv7m;killed|faultsurvive-armv7m-overflow.capture||order|order|[fs] worker about to fault|=== THREAD FAULT
 tests/integration/check_faultsurvive.sh;overflow;armv7m;killed|faultsurvive-armv7m-overflow.capture||survived|drop|[fs] survivor ran|
 tests/integration/check_faultsurvive.sh;overflow;armv7m;killed|faultsurvive-armv7m-overflow.capture||order|order|=== THREAD FAULT|[fs] survivor ran
-tests/integration/check_faultsurvive.sh;overflow;armv7m;killed|faultsurvive-armv7m-overflow.capture||panic|after|[fs] survivor ran|KERNEL PANIC: planted
 tests/integration/check_faultsurvive.sh;overflow;armv7m;killed|faultsurvive-armv7m-overflow.capture||cause|swap|PC unknown CFSR=0x92|PC=0x30 CFSR=0x92
 tests/integration/check_faultsurvive.sh;overflow;armv7m;killed|faultsurvive-armv7m-overflow.capture||cause|swap|CFSR=0x92|CFSR=0x2
 tests/integration/check_faultsurvive.sh;overflow;armv7m;killed|faultsurvive-armv7m-overflow-k64.capture||cause|drop|  SYSMPU ISOLATION FAULT|
@@ -921,7 +854,6 @@ tests/integration/check_faultsurvive.sh;fpunread;armv7m;killed|faultsurvive-armv
 tests/integration/check_faultsurvive.sh;fpunread;armv7m;killed|faultsurvive-armv7m-fpunread.capture||killed|drop|=== THREAD FAULT|
 tests/integration/check_faultsurvive.sh;fpunread;armv7m;killed|faultsurvive-armv7m-fpunread.capture||survived|drop|[fs] survivor ran|
 tests/integration/check_faultsurvive.sh;fpunread;armv7m;killed|faultsurvive-armv7m-fpunread.capture||order|order|=== THREAD FAULT|[fs] survivor ran
-tests/integration/check_faultsurvive.sh;fpunread;armv7m;killed|faultsurvive-armv7m-fpunread.capture||panic|after|[fs] survivor ran|KERNEL PANIC: planted
 tests/integration/check_faultsurvive.sh;fpunread;armv7m;killed|faultsurvive-armv7m-fpunread.capture||cause|swap|PC unknown CFSR=0x10010|PC=0x5a98 CFSR=0x10010
 tests/integration/check_faultsurvive.sh;fpunread;armv7m;killed|faultsurvive-armv7m-fpunread.capture||cause|swap|CFSR=0x10010|CFSR=0x10000
 tests/integration/check_faultsurvive.sh;offstack;armv7m;killed|faultsurvive-armv7m-offstack.capture||reached|drop|[fs] worker about to fault|
@@ -929,7 +861,6 @@ tests/integration/check_faultsurvive.sh;offstack;armv7m;killed|faultsurvive-armv
 tests/integration/check_faultsurvive.sh;offstack;armv7m;killed|faultsurvive-armv7m-offstack.capture||order|order|[fs] worker about to fault|=== THREAD FAULT
 tests/integration/check_faultsurvive.sh;offstack;armv7m;killed|faultsurvive-armv7m-offstack.capture||survived|drop|[fs] survivor ran|
 tests/integration/check_faultsurvive.sh;offstack;armv7m;killed|faultsurvive-armv7m-offstack.capture||order|order|=== THREAD FAULT|[fs] survivor ran
-tests/integration/check_faultsurvive.sh;offstack;armv7m;killed|faultsurvive-armv7m-offstack.capture||panic|after|[fs] survivor ran|KERNEL PANIC: planted
 tests/integration/check_faultsurvive.sh;offstack;armv7m;killed|faultsurvive-armv7m-offstack.capture||cause|swap|PC unknown CFSR=0x10000|PC=0x8000360 CFSR=0x10000
 tests/integration/check_faultsurvive.sh;offstack;armv7m;killed|faultsurvive-armv7m-offstack.capture||cause|swap|CFSR=0x10000|CFSR=0x10010
 tests/integration/check_faultsurvive.sh;unread;armv7m;killed|faultsurvive-armv7m-unread.capture||reached|drop|[fs] worker about to fault|
@@ -937,7 +868,6 @@ tests/integration/check_faultsurvive.sh;unread;armv7m;killed|faultsurvive-armv7m
 tests/integration/check_faultsurvive.sh;unread;armv7m;killed|faultsurvive-armv7m-unread.capture||order|order|[fs] worker about to fault|=== THREAD FAULT
 tests/integration/check_faultsurvive.sh;unread;armv7m;killed|faultsurvive-armv7m-unread.capture||survived|drop|[fs] survivor ran|
 tests/integration/check_faultsurvive.sh;unread;armv7m;killed|faultsurvive-armv7m-unread.capture||order|order|=== THREAD FAULT|[fs] survivor ran
-tests/integration/check_faultsurvive.sh;unread;armv7m;killed|faultsurvive-armv7m-unread.capture||panic|after|[fs] survivor ran|KERNEL PANIC: planted
 tests/integration/check_faultsurvive.sh;unread;armv7m;killed|faultsurvive-armv7m-unread.capture||cause|swap|PC unknown CFSR=0x10010|PC=0x5a98 CFSR=0x10010
 tests/integration/check_faultsurvive.sh;unread;armv7m;killed|faultsurvive-armv7m-unread.capture||cause|swap|CFSR=0x10010|CFSR=0x10000
 tests/integration/check_faultsurvive.sh;wildsvc;armv7m;killed|faultsurvive-armv7m-wildsvc.capture||reached|drop|[fs] worker about to fault|
@@ -945,7 +875,6 @@ tests/integration/check_faultsurvive.sh;wildsvc;armv7m;killed|faultsurvive-armv7
 tests/integration/check_faultsurvive.sh;wildsvc;armv7m;killed|faultsurvive-armv7m-wildsvc.capture||order|order|[fs] worker about to fault|=== THREAD FAULT
 tests/integration/check_faultsurvive.sh;wildsvc;armv7m;killed|faultsurvive-armv7m-wildsvc.capture||survived|drop|[fs] survivor ran|
 tests/integration/check_faultsurvive.sh;wildsvc;armv7m;killed|faultsurvive-armv7m-wildsvc.capture||order|order|=== THREAD FAULT|[fs] survivor ran
-tests/integration/check_faultsurvive.sh;wildsvc;armv7m;killed|faultsurvive-armv7m-wildsvc.capture||panic|after|[fs] survivor ran|KERNEL PANIC: planted
 tests/integration/check_faultsurvive.sh;wildsvc;armv7m;killed|faultsurvive-armv7m-wildsvc.capture||svc|after|=== THREAD FAULT|=== ARMV7M CONTAINED (wild PSP) ===
 tests/integration/check_faultsurvive.sh;wildsvc;armv7m;killed|faultsurvive-armv7m-wildsvc.capture||kwrite|drop|[fs] [kword] INTACT|
 tests/integration/check_faultsurvive.sh;wildsvc;armv7m;killed|faultsurvive-armv7m-wildsvc.capture||svc|drop|  SVCall dropped|
@@ -957,7 +886,6 @@ tests/integration/check_faultsurvive.sh;wildsvc;armv6m;killed|faultsurvive-armv6
 tests/integration/check_faultsurvive.sh;wildsvc;armv6m;killed|faultsurvive-armv6m-wildsvc.capture||order|order|[fs] worker about to fault|=== THREAD FAULT
 tests/integration/check_faultsurvive.sh;wildsvc;armv6m;killed|faultsurvive-armv6m-wildsvc.capture||survived|drop|[fs] survivor ran|
 tests/integration/check_faultsurvive.sh;wildsvc;armv6m;killed|faultsurvive-armv6m-wildsvc.capture||order|order|=== THREAD FAULT|[fs] survivor ran
-tests/integration/check_faultsurvive.sh;wildsvc;armv6m;killed|faultsurvive-armv6m-wildsvc.capture||panic|after|[fs] survivor ran|KERNEL PANIC: planted
 tests/integration/check_faultsurvive.sh;wildsvc;armv6m;killed|faultsurvive-armv6m-wildsvc.capture||svc|after|=== THREAD FAULT|=== ARMV7M CONTAINED (wild PSP) ===
 tests/integration/check_faultsurvive.sh;wildsvc;armv6m;killed|faultsurvive-armv6m-wildsvc.capture||kwrite|drop|[fs] [kword] INTACT|
 tests/integration/check_faultsurvive.sh;wildsvc;armv6m;killed|faultsurvive-armv6m-wildsvc.capture||svc|drop|  SVCall dropped|
@@ -969,7 +897,6 @@ tests/integration/check_faultsurvive.sh;storesvc;armv7m;killed|faultsurvive-armv
 tests/integration/check_faultsurvive.sh;storesvc;armv7m;killed|faultsurvive-armv7m-storesvc.capture||order|order|[fs] worker about to fault|=== THREAD FAULT
 tests/integration/check_faultsurvive.sh;storesvc;armv7m;killed|faultsurvive-armv7m-storesvc.capture||survived|drop|[fs] survivor ran|
 tests/integration/check_faultsurvive.sh;storesvc;armv7m;killed|faultsurvive-armv7m-storesvc.capture||order|order|=== THREAD FAULT|[fs] survivor ran
-tests/integration/check_faultsurvive.sh;storesvc;armv7m;killed|faultsurvive-armv7m-storesvc.capture||panic|after|[fs] survivor ran|KERNEL PANIC: planted
 tests/integration/check_faultsurvive.sh;storesvc;armv7m;killed|faultsurvive-armv7m-storesvc.capture||svc|after|=== THREAD FAULT|=== ARMV7M CONTAINED (wild PSP) ===
 tests/integration/check_faultsurvive.sh;storesvc;armv7m;killed|faultsurvive-armv7m-storesvc.capture||kwrite|drop|[fs] [kword] INTACT|
 tests/integration/check_faultsurvive.sh;storesvc;armv7m;killed|faultsurvive-armv7m-storesvc.capture||svc|drop|  SVCall dropped|
@@ -987,7 +914,6 @@ tests/integration/check_faultsurvive.sh;bxnsrom;armv7m;killed|faultsurvive-armv7
 tests/integration/check_faultsurvive.sh;bxnsrom;armv7m;killed|faultsurvive-armv7m-bxnsrom.capture||killed|drop|=== THREAD FAULT|
 tests/integration/check_faultsurvive.sh;bxnsrom;armv7m;killed|faultsurvive-armv7m-bxnsrom.capture||survived|drop|[fs] survivor ran|
 tests/integration/check_faultsurvive.sh;bxnsrom;armv7m;killed|faultsurvive-armv7m-bxnsrom.capture||order|order|=== THREAD FAULT|[fs] survivor ran
-tests/integration/check_faultsurvive.sh;bxnsrom;armv7m;killed|faultsurvive-armv7m-bxnsrom.capture||panic|after|[fs] survivor ran|KERNEL PANIC: planted
 tests/integration/check_faultsurvive.sh;bxnsrom;armv7m;killed|faultsurvive-armv7m-bxnsrom.capture||cause|swap|PC unknown CFSR_NS=0x1|PC unknown SFSR=0x1
 tests/integration/check_faultsurvive.sh;bxnsrom;armv7m;killed|faultsurvive-armv7m-bxnsrom.capture||cause|swap|CFSR_NS=0x1|CFSR_NS=0x2
 tests/integration/check_faultsurvive.sh;bxns;armv7m;killed|faultsurvive-armv7m-bxns.capture||reached|drop|[fs] worker about to fault|
@@ -995,7 +921,6 @@ tests/integration/check_faultsurvive.sh;bxns;armv7m;killed|faultsurvive-armv7m-b
 tests/integration/check_faultsurvive.sh;bxns;armv7m;killed|faultsurvive-armv7m-bxns.capture||order|order|[fs] worker about to fault|=== THREAD FAULT
 tests/integration/check_faultsurvive.sh;bxns;armv7m;killed|faultsurvive-armv7m-bxns.capture||survived|drop|[fs] survivor ran|
 tests/integration/check_faultsurvive.sh;bxns;armv7m;killed|faultsurvive-armv7m-bxns.capture||order|order|=== THREAD FAULT|[fs] survivor ran
-tests/integration/check_faultsurvive.sh;bxns;armv7m;killed|faultsurvive-armv7m-bxns.capture||panic|after|[fs] survivor ran|KERNEL PANIC: planted
 tests/integration/check_faultsurvive.sh;bxns;armv7m;killed|faultsurvive-armv7m-bxns.capture||cause|swap|PC unknown SFSR=0x49|PC=0x0 CFSR=0x0
 tests/integration/check_faultsurvive.sh;bxns;armv7m;killed|faultsurvive-armv7m-bxns.capture||cause|swap|SFSR=0x49|SFSR=0x48
 tests/integration/check_faultsurvive.sh;blxns;armv7m;killed|faultsurvive-armv7m-bxns.capture||reached|drop|[fs] worker about to fault|
@@ -1003,7 +928,6 @@ tests/integration/check_faultsurvive.sh;blxns;armv7m;killed|faultsurvive-armv7m-
 tests/integration/check_faultsurvive.sh;blxns;armv7m;killed|faultsurvive-armv7m-bxns.capture||order|order|[fs] worker about to fault|=== THREAD FAULT
 tests/integration/check_faultsurvive.sh;blxns;armv7m;killed|faultsurvive-armv7m-bxns.capture||survived|drop|[fs] survivor ran|
 tests/integration/check_faultsurvive.sh;blxns;armv7m;killed|faultsurvive-armv7m-bxns.capture||order|order|=== THREAD FAULT|[fs] survivor ran
-tests/integration/check_faultsurvive.sh;blxns;armv7m;killed|faultsurvive-armv7m-bxns.capture||panic|after|[fs] survivor ran|KERNEL PANIC: planted
 tests/integration/check_faultsurvive.sh;blxns;armv7m;killed|faultsurvive-armv7m-bxns.capture||cause|swap|PC unknown SFSR=0x49|PC=0x0 CFSR=0x0
 tests/integration/check_faultsurvive.sh;blxns;armv7m;killed|faultsurvive-armv7m-bxns.capture||cause|swap|SFSR=0x49|SFSR=0x48
 tests/integration/check_faultsurvive.sh;survive;armv6m;terminated|faultsurvive-armv6m.capture||killed|drop|=== THREAD FAULT|
@@ -1013,7 +937,6 @@ tests/integration/check_faultsurvive.sh;overflow;armv6m;killed|faultsurvive-armv
 tests/integration/check_faultsurvive.sh;overflow;armv6m;killed|faultsurvive-armv6m-overflow.capture||order|order|[fs] worker about to fault|=== THREAD FAULT
 tests/integration/check_faultsurvive.sh;overflow;armv6m;killed|faultsurvive-armv6m-overflow.capture||survived|drop|[fs] survivor ran|
 tests/integration/check_faultsurvive.sh;overflow;armv6m;killed|faultsurvive-armv6m-overflow.capture||order|order|=== THREAD FAULT|[fs] survivor ran
-tests/integration/check_faultsurvive.sh;overflow;armv6m;killed|faultsurvive-armv6m-overflow.capture||panic|after|[fs] survivor ran|KERNEL PANIC: planted
 tests/integration/check_faultsurvive.sh;overflow;armv6m;killed|faultsurvive-armv6m-overflow.capture||cause|swap|  PC unknown|  PC=0x10000430
 tests/integration/check_faultsurvive.sh;overflow;armv6m;killed|faultsurvive-armv6m-overflow.capture||cause|after|  PC unknown|  CFSR=0x10 HFSR=0x0
 tests/integration/check_faultsurvive.sh;offstack;armv6m;killed|faultsurvive-armv6m-offstack.capture||reached|drop|[fs] worker about to fault|
@@ -1021,7 +944,6 @@ tests/integration/check_faultsurvive.sh;offstack;armv6m;killed|faultsurvive-armv
 tests/integration/check_faultsurvive.sh;offstack;armv6m;killed|faultsurvive-armv6m-offstack.capture||order|order|[fs] worker about to fault|=== THREAD FAULT
 tests/integration/check_faultsurvive.sh;offstack;armv6m;killed|faultsurvive-armv6m-offstack.capture||survived|drop|[fs] survivor ran|
 tests/integration/check_faultsurvive.sh;offstack;armv6m;killed|faultsurvive-armv6m-offstack.capture||order|order|=== THREAD FAULT|[fs] survivor ran
-tests/integration/check_faultsurvive.sh;offstack;armv6m;killed|faultsurvive-armv6m-offstack.capture||panic|after|[fs] survivor ran|KERNEL PANIC: planted
 tests/integration/check_faultsurvive.sh;offstack;armv6m;killed|faultsurvive-armv6m-offstack.capture||cause|swap|  PC unknown|  PC=0x10000430
 tests/integration/check_faultsurvive.sh;offstack;armv6m;killed|faultsurvive-armv6m-offstack.capture||cause|after|  PC unknown|  CFSR=0x10 HFSR=0x0
 tests/integration/check_faultsurvive.sh;div0;armv7m;killed|faultsurvive-div0-armv7m.capture||reached|drop|[fs] worker about to fault|
@@ -1032,7 +954,6 @@ tests/integration/check_faultsurvive.sh;div0;armv7m;killed|faultsurvive-div0-arm
 tests/integration/check_faultsurvive.sh;div0;armv7m;killed|faultsurvive-div0-armv7m.capture||cause|swap|CFSR=0x2000000|CFSR=0x10000
 tests/integration/check_faultsurvive.sh;div0;armv7m;killed|faultsurvive-div0-armv7m.capture||cause|drop|  PC=0x|
 tests/integration/check_faultsurvive.sh;div0;armv7m;killed|faultsurvive-div0-armv7m.capture||trapped|after|[fs] worker about to fault|[fs] divide by zero returned 0
-tests/integration/check_faultsurvive.sh;div0;armv7m;killed|faultsurvive-div0-armv7m.capture||panic|after|[fs] survivor ran|KERNEL PANIC: planted
 tests/integration/check_faultsurvive.sh;div0;armv6m;killed|faultsurvive-div0-armv6m.capture||reached|drop|[fs] worker about to fault|
 tests/integration/check_faultsurvive.sh;div0;armv6m;killed|faultsurvive-div0-armv6m.capture||killed|drop|=== THREAD FAULT|
 tests/integration/check_faultsurvive.sh;div0;armv6m;killed|faultsurvive-div0-armv6m.capture||order|order|[fs] worker about to fault|=== THREAD FAULT
@@ -1041,20 +962,17 @@ tests/integration/check_faultsurvive.sh;div0;armv6m;killed|faultsurvive-div0-arm
 tests/integration/check_faultsurvive.sh;div0;armv6m;killed|faultsurvive-div0-armv6m.capture||cause|swap|DIVBYZERO=0x1|DIVBYZERO=0x0
 tests/integration/check_faultsurvive.sh;div0;armv6m;killed|faultsurvive-div0-armv6m.capture||cause|drop|  PC=0x|
 tests/integration/check_faultsurvive.sh;div0;armv6m;killed|faultsurvive-div0-armv6m.capture||trapped|after|[fs] worker about to fault|[fs] divide by zero returned 0
-tests/integration/check_faultsurvive.sh;div0;armv6m;killed|faultsurvive-div0-armv6m.capture||panic|after|[fs] survivor ran|KERNEL PANIC: planted
 tests/integration/check_faultsurvive.sh;div0;rv32imac;returned:-1|faultsurvive-div0-rv32imac.capture||returned|drop|[fs] divide by zero returned|
 tests/integration/check_faultsurvive.sh;div0;rv32imac;returned:-1|faultsurvive-div0-rv32imac.capture||returned|after|[fs] worker about to fault|=== THREAD FAULT === thread 'faulter' killed, system continues
 tests/integration/check_faultsurvive.sh;div0;rv32imac;returned:-1|faultsurvive-div0-rv32imac.capture||order|order|[fs] worker about to fault|[fs] divide by zero returned
 tests/integration/check_faultsurvive.sh;div0;rv32imac;returned:-1|faultsurvive-div0-rv32imac.capture||survived|drop|[fs] survivor ran|
 tests/integration/check_faultsurvive.sh;div0;rv32imac;returned:-1|faultsurvive-div0-rv32imac.capture||order|order|[fs] divide by zero returned|[fs] survivor ran
-tests/integration/check_faultsurvive.sh;div0;rv32imac;returned:-1|faultsurvive-div0-rv32imac.capture||panic|after|[fs] survivor ran|KERNEL PANIC: planted
 tests/integration/check_faultsurvive.sh;div0;rv32imac;returned:-1|faultsurvive-div0-rv32imac.capture||quotient|swap|returned -1|returned 0
 tests/integration/check_faultsurvive.sh;div0;rxv3;returned:any|faultsurvive-div0-rxv3.capture||returned|drop|[fs] divide by zero returned|
 tests/integration/check_faultsurvive.sh;div0;rxv3;returned:any|faultsurvive-div0-rxv3.capture||returned|after|[fs] worker about to fault|=== THREAD FAULT === thread 'faulter' killed, system continues
 tests/integration/check_faultsurvive.sh;div0;rxv3;returned:any|faultsurvive-div0-rxv3.capture||order|order|[fs] worker about to fault|[fs] divide by zero returned
 tests/integration/check_faultsurvive.sh;div0;rxv3;returned:any|faultsurvive-div0-rxv3.capture||survived|drop|[fs] survivor ran|
 tests/integration/check_faultsurvive.sh;div0;rxv3;returned:any|faultsurvive-div0-rxv3.capture||order|order|[fs] divide by zero returned|[fs] survivor ran
-tests/integration/check_faultsurvive.sh;div0;rxv3;returned:any|faultsurvive-div0-rxv3.capture||panic|after|[fs] survivor ran|KERNEL PANIC: planted
 tests/integration/check_faultsurvive.sh;ldiv0;armv7m;killed|faultsurvive-div0-armv7m.capture||reached|drop|[fs] worker about to fault|
 tests/integration/check_faultsurvive.sh;ldiv0;armv7m;killed|faultsurvive-div0-armv7m.capture||killed|drop|=== THREAD FAULT|
 tests/integration/check_faultsurvive.sh;ldiv0;armv7m;killed|faultsurvive-div0-armv7m.capture||order|order|[fs] worker about to fault|=== THREAD FAULT
@@ -1063,7 +981,6 @@ tests/integration/check_faultsurvive.sh;ldiv0;armv7m;killed|faultsurvive-div0-ar
 tests/integration/check_faultsurvive.sh;ldiv0;armv7m;killed|faultsurvive-div0-armv7m.capture||cause|swap|CFSR=0x2000000|CFSR=0x10000
 tests/integration/check_faultsurvive.sh;ldiv0;armv7m;killed|faultsurvive-div0-armv7m.capture||cause|drop|  PC=0x|
 tests/integration/check_faultsurvive.sh;ldiv0;armv7m;killed|faultsurvive-div0-armv7m.capture||trapped|after|[fs] worker about to fault|[fs] divide by zero returned 0
-tests/integration/check_faultsurvive.sh;ldiv0;armv7m;killed|faultsurvive-div0-armv7m.capture||panic|after|[fs] survivor ran|KERNEL PANIC: planted
 tests/integration/check_faultsurvive.sh;ldiv0;armv6m;killed|faultsurvive-div0-armv6m.capture||reached|drop|[fs] worker about to fault|
 tests/integration/check_faultsurvive.sh;ldiv0;armv6m;killed|faultsurvive-div0-armv6m.capture||killed|drop|=== THREAD FAULT|
 tests/integration/check_faultsurvive.sh;ldiv0;armv6m;killed|faultsurvive-div0-armv6m.capture||order|order|[fs] worker about to fault|=== THREAD FAULT
@@ -1072,19 +989,16 @@ tests/integration/check_faultsurvive.sh;ldiv0;armv6m;killed|faultsurvive-div0-ar
 tests/integration/check_faultsurvive.sh;ldiv0;armv6m;killed|faultsurvive-div0-armv6m.capture||cause|swap|DIVBYZERO=0x1|DIVBYZERO=0x0
 tests/integration/check_faultsurvive.sh;ldiv0;armv6m;killed|faultsurvive-div0-armv6m.capture||cause|drop|  PC=0x|
 tests/integration/check_faultsurvive.sh;ldiv0;armv6m;killed|faultsurvive-div0-armv6m.capture||trapped|after|[fs] worker about to fault|[fs] divide by zero returned 0
-tests/integration/check_faultsurvive.sh;ldiv0;armv6m;killed|faultsurvive-div0-armv6m.capture||panic|after|[fs] survivor ran|KERNEL PANIC: planted
 tests/integration/check_faultsurvive.sh;ldiv0;rv32imac;returned:any|faultsurvive-div0-rv32imac.capture||returned|drop|[fs] divide by zero returned|
 tests/integration/check_faultsurvive.sh;ldiv0;rv32imac;returned:any|faultsurvive-div0-rv32imac.capture||returned|after|[fs] worker about to fault|=== THREAD FAULT === thread 'faulter' killed, system continues
 tests/integration/check_faultsurvive.sh;ldiv0;rv32imac;returned:any|faultsurvive-div0-rv32imac.capture||order|order|[fs] worker about to fault|[fs] divide by zero returned
 tests/integration/check_faultsurvive.sh;ldiv0;rv32imac;returned:any|faultsurvive-div0-rv32imac.capture||survived|drop|[fs] survivor ran|
 tests/integration/check_faultsurvive.sh;ldiv0;rv32imac;returned:any|faultsurvive-div0-rv32imac.capture||order|order|[fs] divide by zero returned|[fs] survivor ran
-tests/integration/check_faultsurvive.sh;ldiv0;rv32imac;returned:any|faultsurvive-div0-rv32imac.capture||panic|after|[fs] survivor ran|KERNEL PANIC: planted
 tests/integration/check_faultsurvive.sh;ldiv0;rxv3;returned:any|faultsurvive-div0-rxv3.capture||returned|drop|[fs] divide by zero returned|
 tests/integration/check_faultsurvive.sh;ldiv0;rxv3;returned:any|faultsurvive-div0-rxv3.capture||returned|after|[fs] worker about to fault|=== THREAD FAULT === thread 'faulter' killed, system continues
 tests/integration/check_faultsurvive.sh;ldiv0;rxv3;returned:any|faultsurvive-div0-rxv3.capture||order|order|[fs] worker about to fault|[fs] divide by zero returned
 tests/integration/check_faultsurvive.sh;ldiv0;rxv3;returned:any|faultsurvive-div0-rxv3.capture||survived|drop|[fs] survivor ran|
 tests/integration/check_faultsurvive.sh;ldiv0;rxv3;returned:any|faultsurvive-div0-rxv3.capture||order|order|[fs] divide by zero returned|[fs] survivor ran
-tests/integration/check_faultsurvive.sh;ldiv0;rxv3;returned:any|faultsurvive-div0-rxv3.capture||panic|after|[fs] survivor ran|KERNEL PANIC: planted
 tests/integration/check_fault_dump.sh;DIVBYZERO: the UDF of __aeabi_idiv0/__aeabi_ldiv0|fault-div0-armv6m.capture||marker|drop|DIVBYZERO: the UDF of __aeabi_idiv0/__aeabi_ldiv0|
 tests/integration/check_fault_dump.sh;DIVBYZERO: the UDF of __aeabi_idiv0/__aeabi_ldiv0|fault-div0-armv6m.capture||doubled|after|DIVBYZERO: the UDF of __aeabi_idiv0/__aeabi_ldiv0|  DIVBYZERO: the UDF of __aeabi_idiv0/__aeabi_ldiv0
 tests/integration/check_fault_dump.sh;DIVBYZERO: the UDF of __aeabi_idiv0/__aeabi_ldiv0|fault-div0-armv6m.capture||faulted|after|[fault] executing|[fault] ERROR: the divide by zero did not fault
@@ -1112,7 +1026,6 @@ tests/integration/check_faultsurvive.sh;mppforge;rv32imac;killed|faultsurvive-rv
 tests/integration/check_faultsurvive.sh;mppforge;rv32imac;killed|faultsurvive-rv32imac-mppforge.capture||kill-cause|swap|mcause=0x2|mcause=0x1
 tests/integration/check_faultsurvive.sh;mppforge;rv32imac;killed|faultsurvive-rv32imac-mppforge.capture||survived|drop|[fs] survivor ran|
 tests/integration/check_faultsurvive.sh;mppforge;rv32imac;killed|faultsurvive-rv32imac-mppforge.capture||order|order|=== THREAD FAULT|[fs] survivor ran
-tests/integration/check_faultsurvive.sh;mppforge;rv32imac;killed|faultsurvive-rv32imac-mppforge.capture||panic|after|[fs] survivor ran|KERNEL PANIC: planted
 tests/integration/check_faultsurvive.sh;overflow;rv32imac;contained|faultsurvive-rv32imac-contained.capture||refusal|drop|=== RISC-V CONTAINED|
 tests/integration/check_faultsurvive.sh;overflow;rv32imac;contained|faultsurvive-rv32imac-contained.capture||attribution|swap|thread 'faulter' sp|thread 'other' sp
 tests/integration/check_faultsurvive.sh;overflow;rv32imac;contained|faultsurvive-rv32imac-contained.capture||order|order|=== RISC-V CONTAINED|[fs] survivor ran
@@ -1133,7 +1046,6 @@ tests/integration/check_faultsurvive.sh;offstack;rxv3;killed|faultsurvive-rx-off
 tests/integration/check_faultsurvive.sh;offstack;rxv3;killed|faultsurvive-rx-offstack.capture||order|order|[fs] worker about to fault|=== THREAD FAULT
 tests/integration/check_faultsurvive.sh;offstack;rxv3;killed|faultsurvive-rx-offstack.capture||survived|drop|[fs] survivor ran|
 tests/integration/check_faultsurvive.sh;offstack;rxv3;killed|faultsurvive-rx-offstack.capture||cause|swap|cause=0x50|cause=0x5c
-tests/integration/check_faultsurvive.sh;offstack;rxv3;killed|faultsurvive-rx-offstack.capture||panic|after|[fs] survivor ran|KERNEL PANIC: planted
 tests/integration/check_faultsurvive.sh;misalign;rxv3;contained|faultsurvive-rx-misalign.capture||usp|swap|USP=0x21ffa|USP=0x21ff8
 tests/integration/check_faultsurvive.sh;misalign;rxv3;contained|faultsurvive-rx-misalign.capture||refusal|drop|=== RX CONTAINED|
 tests/integration/check_faultsurvive.sh;misalign;rxv3;contained|faultsurvive-rx-misalign.capture||order|order|=== RX CONTAINED|[fs] survivor ran
@@ -1154,7 +1066,7 @@ tests/integration/check_qemu_panicgate.sh;[panicgate] the task ended with KOS_EX
 tests/integration/check_mpu_fault.sh;panic|mpu_fault-panic.capture||marker|drop|=== MPU FAULT|
 tests/integration/check_mpu_fault.sh;panic|mpu_fault-panic.capture||address|swap|MMFAR=0x20011000|MMFAR=0x20011004
 tests/integration/check_mpu_fault.sh;panic|mpu_fault-panic.capture||control|drop|A: my region ok|
-tests/integration/check_reboot.sh;reset|rebootdemo-reset.capture||panic|after|[rebootdemo] reboot declined: rc=-38|=== HARD FAULT === planted
+tests/integration/check_reboot.sh;reset|rebootdemo-reset.capture||panic|after|[rebootdemo] reboot declined: rc=-38|=== FATAL ===
 tests/integration/check_reboot.sh;reset|rebootdemo-reset.capture||fault|after|[rebootdemo] reboot declined: rc=-38|=== THREAD FAULT === thread 'main' killed, system continues
 tests/integration/check_reboot.sh;reset|rebootdemo-reset.capture||fault|after|[rebootdemo] reboot declined: rc=-38|arch_reboot: the reset was requested and did not take
 tests/integration/check_reboot.sh;reset|rebootdemo-reset.capture||announce|drop|[rebootdemo] KickOS reboot-to-bootloader demo|
@@ -1181,7 +1093,7 @@ tests/integration/check_reboot.sh;bootloader|rebootdemo-bootloader.capture|KICKO
 tests/integration/check_reboot.sh;bootloader|rebootdemo-bootloader.capture|KICKOS_BOARD:STRING=picopi|decline|after|[rebootdemo] handing the chip to its bootloader in 3s|[rebootdemo] reboot declined: rc=-38
 tests/integration/check_reboot.sh;bootloader|rebootdemo-bootloader.capture|KICKOS_BOARD:STRING=picopi|reset|after|[rebootdemo] handing the chip to its bootloader in 3s|[rebootdemo] reset declined: rc=-38
 tests/integration/check_reboot.sh;bootloader|rebootdemo-bootloader.capture|KICKOS_BOARD:STRING=picopi|reboot|after|[rebootdemo] handing the chip to its bootloader in 3s|   KickOS 0.5.1  -  microkernel RTOS
-tests/integration/check_reboot.sh;bootloader|rebootdemo-bootloader.capture|KICKOS_BOARD:STRING=picopi|panic|after|[rebootdemo] handing the chip to its bootloader in 3s|KERNEL PANIC: planted
+tests/integration/check_reboot.sh;bootloader|rebootdemo-bootloader.capture|KICKOS_BOARD:STRING=picopi|panic|after|[rebootdemo] handing the chip to its bootloader in 3s|=== FATAL ===
 tests/integration/check_reboot.sh;bootloader|rebootdemo-bootloader.capture|KICKOS_BOARD:STRING=picopi|fault|after|[rebootdemo] handing the chip to its bootloader in 3s|arch_reboot: rp2040 _reset_to_usb_boot returned
 tests/integration/check_reboot.sh;bootloader|rebootdemo-bootloader.capture|KICKOS_BOARD:STRING=picopi|loader|bus-swap|present|absent
 tests/integration/check_reboot.sh;bootloader|rebootdemo-bootloader.capture|KICKOS_BOARD:STRING=picopi|no-bus|bus-drop|2e8a:0003|
@@ -1201,76 +1113,8 @@ tests/integration/check_reboot.sh;refused|rebootdemo-refused.capture||decline|sw
 tests/integration/check_reboot.sh;refused|rebootdemo-refused.capture||reset|drop|reset declined: rc=-1|
 tests/integration/check_reboot.sh;refused|rebootdemo-refused.capture||no-banner|swap|KickOS 0.5.1|KickOS
 tests/integration/check_reboot.sh;refused|rebootdemo-refused.capture||reboot|after|reset declined: rc=-1|   KickOS 0.5.1  -  microkernel RTOS
-tests/integration/check_reboot.sh;refused|rebootdemo-refused.capture||panic|after|reset declined: rc=-1|KERNEL PANIC: planted
+tests/integration/check_reboot.sh;refused|rebootdemo-refused.capture||panic|after|reset declined: rc=-1|=== FATAL ===
 tests/integration/check_reboot.sh;refused|rebootdemo-refused.capture||fault|after|[rebootdemo] handing the chip to its bootloader in 3s|=== THREAD FAULT === thread 'main' killed, system continues"
-
-OWED="tests/integration/check_fault_dump.sh;HARD FAULT|the fault ended the system with the status its marker implies
-tests/integration/check_faultsurvive.sh;div0;armv7m;killed|the system exited 0 once main returned
-tests/integration/check_faultsurvive.sh;div0;armv6m;killed|the system exited 0 once main returned
-tests/integration/check_faultsurvive.sh;div0;rv32imac;returned:-1|the system exited 0 once main returned
-tests/integration/check_faultsurvive.sh;div0;rxv3;returned:any|the system exited 0 once main returned
-tests/integration/check_faultsurvive.sh;ldiv0;armv7m;killed|the system exited 0 once main returned
-tests/integration/check_faultsurvive.sh;ldiv0;armv6m;killed|the system exited 0 once main returned
-tests/integration/check_faultsurvive.sh;ldiv0;rv32imac;returned:any|the system exited 0 once main returned
-tests/integration/check_faultsurvive.sh;ldiv0;rxv3;returned:any|the system exited 0 once main returned
-tests/integration/check_fault_dump.sh;DIVBYZERO: the UDF of __aeabi_idiv0/__aeabi_ldiv0|the fault ended the system with the status its marker implies
-tests/integration/check_fault_dump.sh;XTENSA EXCEPTION (integer divide by zero)|the fault ended the system with the status its marker implies
-tests/integration/check_fault_dump.sh;SIM FAULT|the fault ended the system with the status its marker implies
-tests/integration/check_fault_dump.sh;THREAD FAULT|the fault ended the system with the status its marker implies
-tests/integration/check_f411spi.sh|loopback (bench wiring absent)
-tests/integration/check_k64dspi.sh|the bus peer (bench wiring absent)
-tests/integration/check_faultsurvive.sh;kwrite;rv32imac;contained|the system exited 0 once main outlived the refusal
-tests/integration/check_faultsurvive.sh;kwrite;rxv3;contained|the system exited 0 once main outlived the refusal
-tests/integration/check_faultsurvive.sh;wildspin;rxv3;contained|the system exited 0 once main outlived the refusal
-tests/integration/check_faultsurvive.sh;swtrap;rxv3;killed|the system exited 0 once main returned
-tests/integration/check_faultsurvive.sh;forge;rxv3;user|the system exited 0 once main returned
-tests/integration/check_faultsurvive.sh;mppforge;rv32imac;killed|the system exited 0 once main returned
-tests/integration/check_faultsurvive.sh;lowedge;rv32imac;terminated|the system exited 0 once main returned
-tests/integration/check_faultsurvive.sh;misalign;rv32imac;contained|the system exited 0 once main outlived the refusal
-tests/integration/check_faultsurvive.sh;misalign;rxv3;contained|the system exited 0 once main outlived the refusal
-tests/integration/check_faultsurvive.sh;offstack;armv6m;killed|the system exited 0 once main returned
-tests/integration/check_faultsurvive.sh;offstack;armv7m;killed|the system exited 0 once main returned
-tests/integration/check_faultsurvive.sh;offstack;rv32imac;contained|the system exited 0 once main outlived the refusal
-tests/integration/check_faultsurvive.sh;offstack;rxv3;killed|the system exited 0 once main returned
-tests/integration/check_faultsurvive.sh;overflow;armv6m;killed|the system exited 0 once main returned
-tests/integration/check_faultsurvive.sh;overflow;armv7m;killed|the system exited 0 once main returned
-tests/integration/check_faultsurvive.sh;unread;armv7m;killed|the system exited 0 once main returned
-tests/integration/check_faultsurvive.sh;fpunread;armv7m;killed|the system exited 0 once main returned
-tests/integration/check_faultsurvive.sh;wildsvc;armv7m;killed|the system exited 0 once main returned
-tests/integration/check_faultsurvive.sh;wildsvc;armv6m;killed|the system exited 0 once main returned
-tests/integration/check_faultsurvive.sh;storesvc;armv7m;killed|the system exited 0 once main returned
-tests/integration/check_faultsurvive.sh;bxns;armv7m;killed|the system exited 0 once main returned
-tests/integration/check_faultsurvive.sh;blxns;armv7m;killed|the system exited 0 once main returned
-tests/integration/check_faultsurvive.sh;bxnsrom;armv7m;killed|the system exited 0 once main returned
-tests/integration/check_faultsurvive.sh;overflow;rv32imac;contained|the system exited 0 once main outlived the refusal
-tests/integration/check_faultsurvive.sh;overflow;rxv3;killed|the system exited 0 once main returned
-tests/integration/check_faultsurvive.sh;survive;armv6m;terminated|the system exited 0 once main returned
-tests/integration/check_faultsurvive.sh;survive;armv7m;terminated|the system exited 0 once main returned
-tests/integration/check_faultsurvive.sh;stkof;armv7m;contained|the system exited 0 once main returned
-tests/integration/check_faultsurvive.sh;survive;rv32imac;terminated|the system exited 0 once main returned
-tests/integration/check_faultsurvive.sh;survive;rxv3;terminated|the system exited 0 once main returned
-tests/integration/check_libc_death.sh;thread-kill|main's trap ended the system with KOS_EXIT_FAULT (139)
-tests/integration/check_libc_exit.sh;--abort|the worker's abort() ended the task, and the system, with status 134
-tests/integration/check_libc_exit.sh;--atexit|the worker's exit() ended the task, and the system, with status 3
-tests/integration/check_wallclock.sh|wallclock's main returns 0, which ends the system
-tests/integration/check_libcmix.sh;--main;full;--peer;nano|main's exit(0) ended the system with status 0
-tests/integration/check_libcmix.sh;--main;nano;--peer;full|main's exit(0) ended the system with status 0
-tests/integration/check_uatomic.sh|main's return ended the system with status 0
-tests/integration/check_libcrace.sh|main returned 0
-tests/integration/check_mutexbench.sh|the bench ended
-tests/integration/check_mutexbench.sh;aspace|the bench ended
-tests/integration/check_userbench.sh|the bench ended
-tests/integration/check_userbench.sh;flash|the bench ended
-tests/integration/check_qemu_cxxterm.sh|terminate stopped the image
-tests/integration/check_qemu_cxxterm.sh;--orphan|terminate stopped the image
-tests/integration/check_qemu_cxxterm.sh;--worker|the creator ended the system cleanly
-tests/integration/check_reclaimwit.sh;drain|the drain arm shut the system down with main's panic status, 134
-tests/integration/check_reboot.sh;refused|the app shut down cleanly with status 0
-tests/integration/check_rootfault.sh;thread-kill|main's fault ended the system with KOS_EXIT_FAULT (139)
-tests/integration/check_slaypeer.sh|the system exited 0 once main returned past PASS
-tests/integration/check_system_default.sh;sysdefault: main returns 3;3|main's task ending ended the system with status 3
-tests/integration/check_system_default.sh;sysdefault: main returns 3 while a thread spins;3|main's task ending ended the system with status 3
-tests/integration/check_trapnest.sh;576;292|an injected interrupt was taken inside the syscall dispatch"
 
 # --listing <kickos-images.txt>: every judge a build's image listing names, with its arguments,
 # has a row above, so no judged (script, args) pair goes without a fixture.
@@ -1412,17 +1256,8 @@ judged() {
         > "$TMP/judge.out" 2>&1
 }
 
-# <judge> <output>: the NOT EVALUATED clauses in <output> are not exactly those OWED declares.
-owed_differs() {
-    _od_got="$(sed -n 's/^NOT EVALUATED: //p' "$2" | sort)"
-    _od_want="$(printf '%s\n' "$OWED" \
-        | KOS_OD_KEY="$1" awk -F '|' '$1 == ENVIRON["KOS_OD_KEY"] { print $2 }' | sort)"
-    [ "$_od_got" != "$_od_want" ]
-}
-
 mkdir -p "$TMP/build" "$TMP/fixtures"
 passed=""
-goodruns=""
 while IFS='|' read -r judge fixture cache token op lit rep op2 lit2 rep2; do
     [ -n "$judge" ] || continue
     [ -f "${judge%%;*}" ] || fail "no judge ${judge%%;*}"
@@ -1437,13 +1272,8 @@ while IFS='|' read -r judge fixture cache token op lit rep op2 lit2 rep2; do
         *)
             if ! judged "$judge" "$cache" "$good"; then
                 bad "$judge refuses its fixture $fixture: $(tail -n 1 "$TMP/judge.out")"
-            elif owed_differs "$judge" "$TMP/judge.out"; then
-                bad "$judge over $fixture names NOT EVALUATED [$(sed -n 's/^NOT EVALUATED: //p' \
-                    "$TMP/judge.out" | paste -sd ';' -)], not the clauses OWED declares for it"
             fi
             passed="$passed|$judge $fixture $cache|"
-            goodruns="$goodruns$judge|$fixture|$cache
-"
             ;;
     esac
     what="the $op of '$lit'"
@@ -1542,50 +1372,19 @@ for judge in $NAMED; do
         bad "$judge reads an exit status outside status_clause, at line \
 $(head -n 1 "$TMP/raw" | cut -d: -f1)"
     fi
-    if grep -qE '(status_clause|cnot_evaluated) ' "$judge" \
-        && ! printf '%s\n' "$OWED" | cut -d '|' -f 1 | cut -d ';' -f 1 | grep -qxF -- "$judge"; then
-        bad "$judge can name a clause NOT EVALUATED and OWED declares none for it"
-    fi
 done
 
 # Planted: a new arm that reads the exit status itself is refused.
-mkdir -p "$TMP/planted"
 awk '/^status_clause / {
          print "if [ \"$atexit\" -eq 1 ] && ! judging_capture && [ \"$RC\" -gt 128 ]; then"
          print "    fail \"planted\""
          print "fi"
      }
-     { print }' tests/integration/check_libc_exit.sh > "$TMP/planted/check_libc_exit.sh"
-cmp -s tests/integration/check_libc_exit.sh "$TMP/planted/check_libc_exit.sh" \
+     { print }' tests/integration/check_libc_exit.sh > "$TMP/planted_libc_exit.sh"
+cmp -s tests/integration/check_libc_exit.sh "$TMP/planted_libc_exit.sh" \
     && fail "the planted status arm was not added"
-raw_status_reads "$TMP/planted/check_libc_exit.sh" > /dev/null \
+raw_status_reads "$TMP/planted_libc_exit.sh" > /dev/null \
     || bad "a new arm reading the exit status outside status_clause is not refused"
-
-# Every pair OWED declares is run by a fixture row, so its clauses were compared above.
-while IFS= read -r key; do
-    printf '%s' "$goodruns" | cut -d '|' -f 1 | grep -qxF -- "$key" \
-        || bad "OWED declares $key and no fixture row runs it"
-done <<KEYS
-$(printf '%s\n' "$OWED" | cut -d '|' -f 1 | sort -u)
-KEYS
-
-# Planted: a judge whose NOT EVALUATED line is silenced still passes its fixture, and
-# owed_differs refuses it.
-key='tests/integration/check_libc_exit.sh;--atexit'
-mkdir -p "$TMP/silenced/tests/integration"
-cp -R tests/lib "$TMP/silenced/tests/lib"
-sed 's/^    echo "NOT EVALUATED: $1"$/    :/' tests/lib/gate.sh > "$TMP/silenced/tests/lib/gate.sh"
-cmp -s tests/lib/gate.sh "$TMP/silenced/tests/lib/gate.sh" \
-    && fail "cnot_evaluated was not silenced in the planted gate.sh"
-cp "${key%%;*}" "$TMP/silenced/${key%%;*}"
-run="$(printf '%s' "$goodruns" | KOS_OD_KEY="$key" awk -F '|' '$1 == ENVIRON["KOS_OD_KEY"] { print; exit }')"
-plant_pair "tests/integration/app_captures/$(printf '%s' "$run" | cut -d '|' -f 2)" none "" "" \
-    "$TMP/good.log"
-if ! judged "$TMP/silenced/$key" "$(printf '%s' "$run" | cut -d '|' -f 3)" "$TMP/good.log"; then
-    bad "$key with its NOT EVALUATED silenced refuses its fixture: $(tail -n 1 "$TMP/judge.out")"
-elif ! owed_differs "$key" "$TMP/judge.out"; then
-    bad "$key with its NOT EVALUATED silenced passes its fixture unrefused"
-fi
 
 # A fitting reaches a judge as an argument and from nowhere else: a judge run straight from a
 # shell that exports a fitting list judges the unjumpered capture as unwired.

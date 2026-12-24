@@ -12,7 +12,6 @@ set -u
 . "$(dirname "$0")/../lib/gate.sh"
 
 judge_capture gpioblink
-jno_panic "a panic on gpioblink's path"
 if has '^=== THREAD FAULT ==='; then
     jfail fault "a thread faulted"
 fi

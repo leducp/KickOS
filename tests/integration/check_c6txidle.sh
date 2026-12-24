@@ -20,7 +20,6 @@ fi
 if has '^\[c6txidle\] FAIL'; then
     jfail verdict "$(printf '%s\n' "$OUT" | grep -m1 '^\[c6txidle\] FAIL')"
 fi
-jno_panic "a panic in c6txidle"
 jafter tail 1 '[c6txidle] TAIL 0123456789abcdef0123456789abcdef <<<TXIDLE-END>>>' \
     "TAIL line ending in its whole sentinel"
 jafter timing "$AT" '[c6txidle] frame ' "flush timing record" part

@@ -660,6 +660,7 @@ namespace
 #else
         (void)ucontext;
 #endif
+        kpanic_enter();
         ::kickos::kprintf("\n[sim] SIGSEGV si_code=%d si_addr=%p pc=%p\n", si->si_code,
                           reinterpret_cast<void*>(addr), reinterpret_cast<void*>(pc));
         // Read and write are not portably distinguishable here; reported as a write.

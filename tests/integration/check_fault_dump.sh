@@ -10,30 +10,6 @@
 # doubled by a re-pushed ring (the drain-reentrancy regression), and on an isolating backend
 # a redirect that fired twice. Native run for the sim; QEMU (semihosting) when QEMU_MACHINE
 # is set; with KOS_CAPTURE a silicon capture, which carries no exit status.
-#
-# The "did not fault" clause is an absence and weak on its own, which above one core is all a
-# grep can be. It is corroborated: a run that did not fault carries no marker and does not exit
-# with the status the marker implies, and both of those are asserted positively below. The EXIT
-# STATUS is the half no shuffle can reach, the emulator reporting it rather than the wire.
-#
-# ABOVE ONE CORE THE MARKER CAN ARRIVE SPLIT: the console keeps a line whole only within one
-# write, so a line sent in several writes can take another core's line between its pieces. The
-# byte-exact match is tried first and a split is tolerated only where the image
-# reported more than one core, through require_on_wire, which reports every split it allows with
-# its span. The count ABOVE ONE stays byte-exact: an interleave hides a marker and can never
-# manufacture a second one. This gate reads no field off the wire, so nothing here is a VALUE a
-# bounded in-order match would have to guess at.
-#
-# Which marker/status PAIR is right is a property of the backend, so the caller passes it in.
-# `fault` runs its illegal instruction from main, the default composition's task, which is
-# unprivileged in every posture, so a backend that opted into fault isolation kills the
-# thread ("THREAD FAULT", KOS_EXIT_FAULT, which ends main's task and the system through the
-# init) where the others panic ("USAGE FAULT" / "HARD FAULT" / "SIM FAULT" / "RISC-V TRAP",
-# 132 from kfault_terminate).
-#
-# Coverage: the sim is the one wired target that ARMS a console ring, so it is the armed-ring
-# path this gate witnesses; the other wired targets are polled semihosting. The ring-arming
-# silicon boards are validated by the manual HW flash pass.
 
 set -u
 . "$(dirname "$0")/../lib/gate.sh"
@@ -45,7 +21,7 @@ _usage="usage: check_fault_dump.sh <fault.elf> <dump-marker> <expect-status>
 if judging_capture; then
     shift 3
     marker="${1:?$_usage}"
-    judge_capture fault
+    judge_capture fault may-panic
 else
     elf="${1:?$_usage}"
     marker="${2:?$_usage}"
@@ -60,10 +36,9 @@ if has "did not fault"; then
 fi
 require_single_marker "$marker" "dump lost (enqueued into an undrained ring?)" \
     "dump doubled (ring re-pushed?)"
-# Ordered only where both lines arrived whole: a split line has no line number of its own.
 _said="$(printf '%s\n' "$OUT" | grep -nF -- "$ANNOUNCE" | head -n1 | cut -d: -f1)"
 _dump="$(printf '%s\n' "$OUT" | grep -nF -- "$marker" | head -n1 | cut -d: -f1)"
-if [ -n "$_said" ] && [ -n "$_dump" ] && [ "$_dump" -le "$_said" ]; then
+if [ "$_dump" -le "$_said" ]; then
     cfail order "the dump at line $_dump precedes the app's announcement at line $_said, so it is
   not this instruction's"
 fi

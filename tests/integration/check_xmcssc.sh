@@ -17,7 +17,6 @@ judge_capture xmcssc
 if has_e '^\[xmcssc\] ERROR|: FAIL'; then
     jfail error "xmcssc reported a failure"
 fi
-jno_panic "a panic in xmcssc"
 jafter bus-open 1 '[xmcssc] bus open: PASS' "bus open"
 for _case in 'device open' 'single-byte loopback' 'multi-byte loopback' 'zero-tx loopback' \
              'two-segment transaction (one CS bracket)' 'oversized transfer refused'; do

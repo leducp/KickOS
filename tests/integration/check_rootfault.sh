@@ -42,7 +42,7 @@ case "$outcome" in
         ;;
 esac
 if judging_capture; then
-    judge_capture rootfault
+    judge_capture rootfault may-panic
 else
     run_image "$elf"
 fi

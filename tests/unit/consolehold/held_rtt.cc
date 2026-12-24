@@ -115,6 +115,6 @@ TEST(ConsoleHeldRtt, AnUnlockedRefusalReachesRtt)
         g_rtt.clear();
         kpanic_enter_unlocked();
         kpanic_write_unlocked("refused\n", 8);
-        EXPECT_EQ(g_rtt, "refused\n") << "an RTT console printed no refusal";
+        EXPECT_EQ(g_rtt, KDIAG_FATAL "refused\n") << "an RTT console printed no refusal";
     });
 }

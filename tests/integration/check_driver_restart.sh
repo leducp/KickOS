@@ -18,9 +18,6 @@
 #
 #   check_driver_restart.sh <kickos-build> <kickos-source> <cmake> <composition> [depth]
 #
-# Above one core user lines can reach the wire shuffled, so a positive is matched whole first and
-# then through wire_has across two adjacent lines (after, tests/lib/gate.sh).
-#
 # With KOS_POLL_REPLAY=<log>, <log> is judged as the console the poll stopped at, and the witness
 # exits 3 where the poll would not stop (poll_image, tests/lib/gate.sh).
 
@@ -40,7 +37,6 @@ fi
 [ -f "$SYSTEM" ] || fail "no composition at $SYSTEM"
 
 BOARD_CFG="$KICKOS_BUILD/generated/include/kickos/board_config.h"
-CORES="$(knob KICKOS_KERNEL_CORES)"
 
 scratch_dir
 

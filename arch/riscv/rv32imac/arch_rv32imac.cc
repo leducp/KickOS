@@ -609,8 +609,6 @@ void arch_fault_redirect_to_exit(void* frame)
 // the thread whose sp was refused even when a booked switch has already published another.
 struct arch_context* kickos_rv_contain_wild_sp(uint32_t sp)
 {
-    // tests/lib/panic.ere matches "=== RISC-V TRAP", so spelling this one that way would
-    // make assert_no_panic blind to the difference.
     return kickos_fault_contain_wild_stack(g_arch_current, KDIAG_F_RV_CONTAINED, "sp", sp);
 }
 

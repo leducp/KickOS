@@ -175,8 +175,7 @@ elif [ "$outcome" = terminated ]; then
     fi
 else
     # A contained refusal is the slain thread's record, printed by its own exit: the banner,
-    # the thread and its PSP, then the leg, the site and the byte count. CONTAINED is spelled so
-    # it does NOT match tests/lib/panic.ere.
+    # the thread and its PSP, then the leg, the site and the byte count.
     if ! has "=== $banner CONTAINED (wild PSP) ==="; then
         fail "no $banner contained refusal reached the wire: the PSP was accepted, or the refusal ended the system"
     fi

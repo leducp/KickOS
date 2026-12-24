@@ -42,14 +42,14 @@ fi
 case "$outcome" in
     panic)
         if judging_capture; then
-            judge_capture mpu_fault
+            judge_capture mpu_fault may-panic
         else
             run_image "$elf"
         fi
         ;;
     thread-kill)
         if judging_capture; then
-            judge_capture mpu_fault
+            judge_capture mpu_fault may-panic
         else
             poll_image "$elf" "\[domain\] A: my region ok" "$(thread_fault_re domainA)" "ADDR=0x"
         fi

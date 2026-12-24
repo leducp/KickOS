@@ -9,6 +9,7 @@
 #include <kickos/arch/aspace.h>
 #include <kickos/arch/aspace_residency.h>
 #include <kickos/chip_com1.h>
+#include <kickos/diag.h>
 #include <kickos/extent.h>
 
 #include <stddef.h>
@@ -200,6 +201,7 @@ namespace
 
     [[noreturn]] void refuse(char const* what)
     {
+        com1_puts(KDIAG_FATAL);
         com1_puts("\nx86_64 aspace: ");
         com1_puts(what);
         com1_puts("\n");

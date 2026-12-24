@@ -28,34 +28,14 @@ line each. Close one by fixing it or by moving it to the reference page that own
 Accepted removals. Each entry is one pull request. Before a cut lands, a planted bug must still turn
 another test red, or the entry says what is lost.
 
-- [ ] **Static checks.**
-      - Deleted, since the link, a host test or a run catches what they refuse, or nobody does it:
-        `check_class_backend.sh`, `check_atomic_rmw.sh` (`style.md` and `invariants.md` name it), `check_tlbi_shareability.sh`,
-        `check_lx6_park_mask.sh`, `check_esp_tx_latch_ack.sh`, `check_doorbell_generic.sh`,
-        `check_panic_stack_seat.sh`, `check_park_death_point.sh`, `check_amp_no_xip_pin.sh`,
-        `check_awk_portable.sh`, `check_shell_special_names.sh`, `check_host_gate_boots.sh`, and the `c6_hp`
-        image rule.
-      - Deleted with a loss: `check_syscall_return_codes.sh`. A new error code with no line in `abi.h` is then
-        found in review only.
-      - `check_rv64_irq_fence.sh`, `check_doorbell_isb.sh` and `check_ipi_fence.sh` become one short rule of
-        `check_image_rules.sh`: this function holds this barrier. The rule covers every fence they read today,
-        x86_64's included, which must stand ahead of the send. Lost elsewhere: a fence written on the wrong
-        side of its store. That order belongs in a host test.
-      - One line that every fatal report prints replaces `check_panic_banners.sh`. The raw serial report of
-        x86_64 needs the line too.
-      - A host test of the order in which a core serves its requests replaces
-        `check_route_service_order.sh`. `check_kernel_core_index.sh` goes once a one-core kernel indexes slot 0.
-      - Smaller: the console rows of `trap_redzone_indirect.txt`, the floors of the console reach check, the
-        list of what each judge prints, the "no panic" clause of each judge moved to the shared code, the
-        tolerance for a split console line, the list of source suffixes in `tests/lib/gate.sh`.
-      - After one more step: `check_seam_defaults.sh` once a chip archive is linked whole (its own self-test
-        can go now), `check_death_stack_seating.sh` once `slaypeer` runs on rx72m, `check_x86_64_entry_cld.sh`
-        once an arm sets the direction flag across a tick, `check_amp_slot_snapshot.sh` once a type makes a
-        second read visible. `check_x86_64_no_vector.sh` shrinks to an image rule.
-      - Deleted, a board run being the proof: `check_boot_tp.py`, `rx_tls_fit.py` and `check_app_stack.sh`, which
-        watches one test driver only. `check_mpu_record.sh` stays: nothing else sees what it refuses.
-- [ ] **Sample captures.** The three `libcrace` captures go down to a few rounds, their header line to match,
-      and each says that it was cut.
+- [ ] **Static checks.** What each one waits for:
+      - `check_death_stack_seating.sh`: `slaypeer` run on rx72m.
+      - `check_x86_64_entry_cld.sh`: an arm that sets the direction flag across a tick.
+      - `check_amp_slot_snapshot.sh`: a type that makes a second read visible.
+      - The lx6 dispatch serving the reschedule another core asked for (`arch/xtensa/lx6/arch_xtensa.cc`),
+        which nothing checks: an arm of the two-core selftest that is red without that call.
+      - The order of each fence and the store it follows, which the `barrier` image rule does not read: a host
+        test with the fence as a seam, as `tests/unit/mapfence` does.
 - [ ] **Unit tests and selftest.** Nothing is lost.
       - Whole files that another suite already covers: `tests/unit/rootslot` (`invariants.md` names it),
         `tests/unit/ampshare/share_stack.cc`, `tests/unit/drvbringup/cores`, its `k64mmio` and

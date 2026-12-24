@@ -19,7 +19,6 @@ fi
 if has_f '=== THREAD FAULT ==='; then
     jfail fault "a thread was killed, the windowless reader's slot read included"
 fi
-jno_panic "a panic in k64drv"
 jafter timer-start 1 '[k64drv] LPTMR0 counting the 1 kHz LPO, compare every 250 ms' "timer start"
 _from="$AT"
 _n=1

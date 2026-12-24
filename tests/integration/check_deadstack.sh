@@ -45,10 +45,6 @@ page="$(printf '%s\n' "$OUT" \
     | tail -n 1)"
 if [ -z "$page" ]; then
     printf '%s\n' "$OUT"
-    if [ "$(wire_cores)" -gt 1 ] && wire_has "[deadstack] the reader on core"; then
-        fail "the reader's line reached the wire across $WIRE_SPAN bytes with a peer's line broken
-  into it, so the page it names is UNREADABLE rather than unannounced"
-    fi
     fail "the reader never held the page, so its fault would prove nothing"
 fi
 

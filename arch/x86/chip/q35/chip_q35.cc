@@ -81,6 +81,14 @@ namespace
     // on, so the kernel's bump carve and the frame pool never own the same byte.
     bool g_ram_sealed = false;
 
+    // A boot this chip cannot carry, raw: the kernel's console may not be up.
+    [[noreturn]] void refuse(char const* line)
+    {
+        com1_puts(KDIAG_FATAL);
+        com1_puts(line);
+        arch_shutdown(KICKOS_FATAL_STATUS);
+    }
+
 #if KICKOS_KERNEL_CORES > 1
     constexpr size_t ap_stack_bytes = KICKOS_X86_64_AP_STACK;
     alignas(16) uint8_t g_ap_stack[KICKOS_KERNEL_CORES - 1][ap_stack_bytes];
@@ -97,21 +105,19 @@ namespace
         uint32_t const me = boot_apic_id();
         if (me == 0 or me >= KICKOS_KERNEL_CORES)
         {
-            arch_shutdown(KICKOS_FATAL_STATUS);
+            refuse("KickOS: q35 AP has another APIC ID than its start asked\n");
         }
         uint64_t xcr0 = 0;
         uint32_t xsave_size = 0;
         if (not kickos_x86_64_fp_enable(&xcr0, &xsave_size))
         {
-            com1_puts("KickOS: q35 AP vector state is not the boot core's\n");
-            arch_shutdown(KICKOS_FATAL_STATUS);
+            refuse("KickOS: q35 AP vector state is not the boot core's\n");
         }
         desc_init_secondary();
         ring3_cpu_init();
         if (not ring3_cr4_matches_boot())
         {
-            com1_puts("KickOS: q35 AP CR4 is not the boot core's\n");
-            arch_shutdown(KICKOS_FATAL_STATUS);
+            refuse("KickOS: q35 AP CR4 is not the boot core's\n");
         }
         apic_init_secondary();
         __atomic_fetch_or(&g_online_mask, 1u << me, __ATOMIC_RELEASE);
@@ -214,8 +220,7 @@ void arch_init(void)
     // and every arm above that reports ok against an empty one.
     if (g_ram_size == 0)
     {
-        com1_puts("\nx86_64 q35: the handover published no usable conventional memory\n");
-        arch_shutdown(KICKOS_FATAL_STATUS);
+        refuse("\nx86_64 q35: the handover published no usable conventional memory\n");
     }
     // BEFORE the interrupt table goes live and before anything sets the interrupt flag: a
     // controller left as firmware had it delivers into vectors this port has just claimed.
@@ -224,8 +229,7 @@ void arch_init(void)
     // The per-core blocks are indexed by APIC ID, and the APs are started at 1 to N-1.
     if (boot_apic_id() != 0)
     {
-        com1_puts("\nx86_64 q35: the boot core's APIC ID is not 0\n");
-        arch_shutdown(KICKOS_FATAL_STATUS);
+        refuse("\nx86_64 q35: the boot core's APIC ID is not 0\n");
     }
 #endif
     desc_init();
@@ -237,14 +241,12 @@ void arch_init(void)
     // The reserved rows name the chip file's LAPIC page, so a relocated xAPIC would be grantable.
     if (apic_mmio_base() != 0 and apic_mmio_base() != mmap::LAPIC_BASE)
     {
-        com1_puts("\nx86_64 q35: the local APIC is not at the chip file's LAPIC_BASE\n");
-        arch_shutdown(KICKOS_FATAL_STATUS);
+        refuse("\nx86_64 q35: the local APIC is not at the chip file's LAPIC_BASE\n");
     }
 #if KICKOS_KERNEL_CORES > 1
     if (not apic_is_x2())
     {
-        com1_puts("KickOS: q35 SMP requires x2APIC\n");
-        arch_shutdown(KICKOS_FATAL_STATUS);
+        refuse("KickOS: q35 SMP requires x2APIC\n");
     }
     for (uint32_t core = 1; core < KICKOS_KERNEL_CORES; ++core)
     {
@@ -252,8 +254,7 @@ void arch_init(void)
                               + ap_stack_bytes;
         if (kickos_x86_64_ap_prepare(ap_main, top) == 0)
         {
-            com1_puts("KickOS: q35 AP trampoline prepare failed\n");
-            arch_shutdown(KICKOS_FATAL_STATUS);
+            refuse("KickOS: q35 AP trampoline prepare failed\n");
         }
         kickos_x86_64_ap_start(core);
         uint64_t const deadline = tsc_now() + apic_tsc_hz() * 5u;
@@ -261,8 +262,7 @@ void arch_init(void)
         {
             if (tsc_now() > deadline)
             {
-                com1_puts("KickOS: q35 AP did not arrive\n");
-                arch_shutdown(KICKOS_FATAL_STATUS);
+                refuse("KickOS: q35 AP did not arrive\n");
             }
             __asm__ volatile("pause" ::: "memory");
         }
@@ -337,9 +337,6 @@ void arch_frame_pool_bounds(uintptr_t* base, uintptr_t* top)
 // --- Termination ------------------------------------------------------------
 // tests/lib/gate.sh READS THE CONSOLE LINE below: `isa-debug-exit` reports (status << 1) | 1
 // into an 8-bit process exit code, so a status of 128 or more loses its top bit.
-//
-// Keep it clear of the `=== ... ===` shape: tests/static/check_panic_banners.sh reads every
-// literal of that shape as a fault reporter's dump marker and holds it to tests/lib/panic.ere.
 void arch_shutdown(int status)
 {
     __asm__ volatile("cli" ::: "memory");

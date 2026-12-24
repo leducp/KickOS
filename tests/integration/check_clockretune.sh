@@ -18,7 +18,6 @@ judge_capture clockretune
 if has_f '=== THREAD FAULT ==='; then
     jfail fault "a thread was killed"
 fi
-jno_panic "a panic in clockretune"
 if has_e '^\[clockretune\] MONOTONIC FAIL'; then
     jfail monotonic "the clock stepped backward or jumped across the retune"
 fi

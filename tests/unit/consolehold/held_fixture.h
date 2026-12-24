@@ -11,6 +11,7 @@
 #include <string>
 
 #include <kickos/console_tx.h>
+#include <kickos/diag.h>
 #include <kickos/irqlock.h>
 #include <kickos/kernel.h>
 #include <kickos/sync.h>

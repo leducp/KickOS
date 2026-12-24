@@ -20,4 +20,6 @@
 [k64uartirq] device up (IRQ TX/RX)
 [init] pre-publish ctor line
 
+=== FATAL ===
+
 KERNEL PANIC: [uartconsole] PASS: the dead channel came back

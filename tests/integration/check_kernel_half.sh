@@ -26,16 +26,6 @@
 # the level of the 2 MiB block descriptor carrying the permission (DDI 0487 M.b, ESR_EL1).
 # Spelled out here rather than derived, so this gate asserts the encoding instead of
 # restating whatever the source happens to produce.
-#
-# ABOVE ONE CORE A LINE CAN ARRIVE SPLIT: the console keeps a line whole only within one write,
-# so a line sent in several writes can take another core's line between its pieces. The MARKER
-# is a presence, so it is matched byte-exact first and a split is tolerated second, through
-# require_on_wire, which reports the span it allowed.
-#
-# THE THREE READS THAT CARRY A VALUE STAY BYTE-EXACT, and that is not a gap: a bounded in-order
-# match answers whether a literal reached the wire and never which value it carried, so one
-# foreign digit inside a record would satisfy the named word with a longer address. All three
-# tell a split apart from an absence instead, because the two send a reader to different places.
 
 set -u
 . "$(dirname "$0")/../lib/gate.sh"
@@ -60,11 +50,6 @@ fi
 addr="$(printf '%s\n' "$OUT" | sed -n 's/.*\[kernelhalf\] reading 0x\([0-9a-f]*\).*/\1/p' | tail -n 1)"
 if [ -z "$addr" ]; then
     printf '%s\n' "$OUT"
-    if [ "$(wire_cores)" -gt 1 ] && wire_has "[kernelhalf] reading 0x"; then
-        fail "the image's reading line reached the wire across $WIRE_SPAN bytes with a peer's
-  line broken into it, so the word it names is UNREADABLE rather than unnamed. The address a
-  shuffled line was going to name cannot be recovered from it"
-    fi
     fail "the image named no address to read"
 fi
 

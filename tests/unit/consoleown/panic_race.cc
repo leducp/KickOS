@@ -9,6 +9,7 @@
 #include <string>
 
 #include <kickos/console_tx.h>
+#include <kickos/diag.h>
 #include <kickos/kernel.h>
 
 #include "console_seam.h"
@@ -45,7 +46,7 @@ TEST(ConsolePanicRace, ALineInsertedAfterThePanicsFlushGoesOutPolledAndWhole)
         consoleseam::run_in_gap(consoleseam::gap_count() + kGapBase + 1u, panic_and_print);
         kickos::kputs("late line\n");
         ASSERT_TRUE(consoleseam::seat_fired()) << "the panic never fired: no race was run";
-        EXPECT_EQ(consoleseam::wire(), "queued\nPANIC\nlate line\n")
+        EXPECT_EQ(consoleseam::wire(), "queued\n" KDIAG_FATAL "PANIC\nlate line\n")
             << "a line inserted after the panic's flush stayed in a ring nothing drains";
     });
 }
@@ -61,9 +62,10 @@ TEST(ConsolePanicRace, APanicsLinesAreNotCounted)
     run_isolated([]() {
         consoleseam::reset(kRing);
         kpanic_enter();
-        consoleseam::run_in_sync_write(1u, []() { g_counted_in_panic = console_chip_writers(); });
+        uint32_t const next_byte = static_cast<uint32_t>(consoleseam::wire().size()) + 1u;
+        consoleseam::run_in_sync_write(next_byte, []() { g_counted_in_panic = console_chip_writers(); });
         kickos::kputs("PANIC\n");
-        EXPECT_EQ(consoleseam::wire(), "PANIC\n");
+        EXPECT_EQ(consoleseam::wire(), KDIAG_FATAL "PANIC\n");
         EXPECT_EQ(g_counted_in_panic, 0) << "a panic's line was counted as a chip writer";
     });
 }

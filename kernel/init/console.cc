@@ -1151,7 +1151,6 @@ extern "C" void kickos_panic_report(char const* msg, char const* file, unsigned 
     }
     kpanic_enter();
 #if KICKOS_PANIC_STACK_SIZE > 0
-    // tests/lib/panic.ere matches this line verbatim.
     uintptr_t const sp = reinterpret_cast<uintptr_t>(__builtin_stack_address());
     uintptr_t const top = kickos::panic_stack_top();
     if (sp < top - KICKOS_PANIC_STACK_SIZE or sp > top)
@@ -1222,6 +1221,7 @@ extern "C" void kpanic_enter(void)
     kickos::fence_release();
 #endif
     g_console_state = ConsoleState::PANICKED;
+    kickos::kputs(KDIAG_FATAL);
 }
 
 extern "C" void kickos_fault_report_begin(void)
@@ -1258,6 +1258,7 @@ extern "C" void kpanic_enter_unlocked(void)
         arch_console_flush_sync();
         arch_console_reclaim();
     }
+    kpanic_write_unlocked(KDIAG_FATAL, sizeof(KDIAG_FATAL) - 1);
 }
 
 extern "C" void kpanic_write_unlocked(char const* buf, size_t n)

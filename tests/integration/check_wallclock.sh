@@ -50,7 +50,7 @@ else
 fi
 status_clause "wallclock's main returns 0, which ends the system" 0
 
-jno_panic "a panic in wallclock"
+assert_no_panic "a panic in wallclock"
 jafter mark-1 1 '[wallclock] mark 1, the kernel clock advanced ' "second mark" part
 M1="$(printf '%s\n' "$OUT" | sed -n "${AT}p")"
 jafter mark-2 "$AT" '[wallclock] mark 2, the kernel clock advanced ' "third mark" part

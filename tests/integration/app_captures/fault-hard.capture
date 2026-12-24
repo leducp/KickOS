@@ -12,6 +12,8 @@
 
 [fault] executing an illegal instruction (expect a fault dump)
 
+=== FATAL ===
+
 === HARD FAULT ===
   PC=0x00018aa0 LR=0x00018a91 xPSR=0x61000000 (PSP)
   R0=0x0 R1=0x0 R2=0x0 R3=0x0 R12=0x0

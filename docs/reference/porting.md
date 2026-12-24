@@ -149,6 +149,11 @@ the current set is whatever
 `grep -rn "^void arch_console_reclaim(void)" arch/` reports, minus the declaration in
 `arch/include/kickos/arch/arch.h`.
 
+`kpanic_enter()` prints `=== FATAL ===`, the one line by which a test script knows that the system
+died (`tests/lib/panic.ere`). A reporter that runs with no kernel, as x86_64's raw one can, prints
+`KDIAG_FATAL` itself. A boot refused before the kernel's code runs prints its own message without
+the line: the startup assembly of `virt_rv64` and `virt_arm64`, and x86_64's processor check.
+
 A terminal fault report calls `kickos_fault_report_begin()` before it prints. A fault inside the
 report re-enters the handler, and the guard sends that second arrival on the same core to
 `kfault_terminate` instead of a second report. **On ARMv6-M the guard cannot act:** the core has

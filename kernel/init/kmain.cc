@@ -234,6 +234,7 @@ namespace kickos
                 }
                 if (ktime_now() > deadline)
                 {
+                    kpanic_enter();
                     kprintf("%s%u%s", PEER_STUCK, static_cast<unsigned>(missing), PEER_NL);
                     kfault_terminate();
                 }

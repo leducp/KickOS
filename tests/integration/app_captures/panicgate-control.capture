@@ -12,4 +12,6 @@
 
 [panicgate] case 5: control bytes in the message
 
+=== FATAL ===
+
 KERNEL PANIC: [panicgate] ctl???? end

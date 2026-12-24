@@ -28,16 +28,6 @@
 #             Supervisor Cause Register).
 #   x86_64    vector 0xe with error code 6: P clear (not present), W/R set (a write), U/S set
 #             (ring 3) (SDM Vol. 3A, Page-Fault Error Code).
-#
-# ABOVE ONE CORE A LINE CAN ARRIVE SPLIT: the console keeps a line whole only within one write,
-# so a line sent in several writes can take another core's line between its pieces. The MARKER
-# is a presence, so it is matched byte-exact first and a split is tolerated second, through
-# require_on_wire, which reports the span it allowed.
-#
-# THE PROBE COUNT AND THE FIELD READS STAY BYTE-EXACT, and that is not a gap: a bounded
-# in-order match answers whether a literal reached the wire and never how many times nor which
-# value it carried, so it can neither count the probes nor separate the page last named from a
-# longer address. Each refusal says which of the two readings applies where it can tell.
 
 set -u
 . "$(dirname "$0")/../lib/gate.sh"
@@ -59,14 +49,8 @@ probes="$(printf '%s\n' "$OUT" | sed -n 's/.*\[stackguard\] touching 0x\([0-9a-f
 count="$(printf '%s\n' "$probes" | grep -c '[0-9a-f]')"
 if [ "$count" -lt 2 ]; then
     printf '%s\n' "$OUT"
-    _split=""
-    if [ "$(wire_cores)" -gt 1 ]; then
-        _split=", or a probe line a peer's status line broke into, which leaves how many pages
-  were written UNREADABLE rather than short: this read is a COUNT, and a bounded in-order match
-  answers whether a literal reached the wire and never how many times"
-    fi
     fail "only $count page(s) probed, so the first probe faulted and no page of the stack was
-  ever written$_split"
+  ever written"
 fi
 last="$(printf '%s\n' "$probes" | tail -n 1)"
 

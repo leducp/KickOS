@@ -17,7 +17,6 @@ judge_capture rxirq
 if has_e '^\[rxirq\] (ERROR|FAIL)'; then
     jfail error "rxirq reported a failure"
 fi
-jno_panic "something panicked"
 jafter mux 1 '[rxirq] pinmux P07 -> IRQ15 input rc 0 (want 0)' "successful mux of P07"
 jafter claim "$AT" '[rxirq] claim line 79 rc 0 (want 0)' "claim of IRQ15's vector"
 _n=1

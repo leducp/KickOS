@@ -12,4 +12,6 @@
 
 [fault] executing an illegal instruction (expect a fault dump)
 
+=== FATAL ===
+
 === SIM FAULT (illegal instruction) at 0xaaaacd2a0366 ===

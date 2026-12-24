@@ -103,7 +103,7 @@ if(NOT _fs_preset_key STREQUAL "sim")
   return()
 endif()
 
-kickos_tree_scripts(doc_names extern_c_linkage ascii spdx include_guards ternary panic_banners
+kickos_tree_scripts(doc_names extern_c_linkage ascii spdx include_guards ternary
                     death_stack_seating mpu_record geometry_emitted amp_slot_snapshot
                     ci_named_lists poll_stop_lines irq_line_op_sole)
 # dash_punct, the heaviest corpus scan, has taken 117 s on a contended box.

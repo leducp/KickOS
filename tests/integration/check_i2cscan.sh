@@ -12,7 +12,6 @@ set -u
 . "$(dirname "$0")/../lib/gate.sh"
 
 judge_capture i2cscan
-jno_panic "a panic on i2cscan's path"
 if has '^=== THREAD FAULT ==='; then
     jfail fault "a thread faulted"
 fi

@@ -4,6 +4,7 @@
 #include <kickos/arch/arch.h>
 #include <kickos/arch/x2probe.h>
 #include <kickos/chip_com1.h>
+#include <kickos/diag.h>
 
 #include <stddef.h>
 #include <stdint.h>
@@ -45,6 +46,7 @@ void kickos_fault_record(char const* status_name, uint64_t status,
 
 void kickos_x86_64_fault_report_open(void)
 {
+    kickos::q35::com1_puts(KDIAG_FATAL);
 }
 
 [[noreturn]] void kickos_x86_64_fault_report_close(void)

@@ -187,6 +187,7 @@ namespace
         }
         if (why != nullptr)
         {
+            kpanic_enter();
             kickos::kprintf("KickOS: RP2350 ACCESSCTRL 0x%x %s\n", static_cast<unsigned>(kickos_gate_rows[at].reg),
                             why);
             kfault_terminate();
@@ -195,6 +196,7 @@ namespace
                                                                   NODE_CONSOLE.reg, NODE_CORE_COUNT);
         if (unassigned != 0u)
         {
+            kpanic_enter();
             kickos::kprintf("KickOS: RP2350 ACCESSCTRL 0x%x is a kernel's console that no row assigns its node\n",
                             static_cast<unsigned>(unassigned));
             kfault_terminate();

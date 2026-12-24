@@ -19,7 +19,6 @@ fi
 if has_f '=== THREAD FAULT ==='; then
     jfail fault "a thread of xmccshold was killed"
 fi
-jno_panic "a panic in xmccshold"
 jafter fem1-run 1 '[xmccshold] run 1 FEM=1: driving 4-word software-paced frame' "FEM=1 run"
 jafter fem1-verdict "$AT" '[xmccshold] FEM=1: MSLS edges = 2 : PASS' "FEM=1 verdict"
 jafter fem0-run "$AT" '[xmccshold] run 2 FEM=0: driving 4-word software-paced frame' "FEM=0 run"
