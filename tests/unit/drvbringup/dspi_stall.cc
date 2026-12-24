@@ -450,3 +450,47 @@ TEST_F(DspiStall, an_open_by_name_answers_for_the_name_and_for_the_grant)
     EXPECT_EQ(kos_spi_bus_open(nullptr, BUS, &cfg), -KOS_EINVAL);
     EXPECT_EQ(g_enables, 0u);
 }
+
+// K64 Sub-Family RM Rev. 4: SCK is fP / PBR x (1 + DBR) / BR (50.4.3.1), and an odd prescaler with
+// DBR set is the only uneven clock (Table 50-2).
+TEST_F(DspiStall, a_rate_only_the_double_baud_bit_reaches_sets_it)
+{
+    constexpr uint32_t DBR = 1u << 31;
+    struct
+    {
+        uint32_t hz;
+        int32_t rate;
+        uint32_t pbr;
+        uint32_t br;
+    } const rows[] = {
+        {60000000u, 30000000, 0u, 0u}, {30000000u, 30000000, 0u, 0u}, {20000000u, 20000000, 1u, 0u},
+        {12000000u, 12000000, 2u, 0u}, {9000000u, 8571428, 3u, 0u},   {7000000u, 6666666, 1u, 2u},
+    };
+    for (auto const& row : rows)
+    {
+        struct kos_spi_device d;
+        ASSERT_EQ(open_device(&d, &bus_, row.hz), row.rate) << row.hz;
+        EXPECT_EQ(d.hz, static_cast<uint32_t>(row.rate));
+        EXPECT_EQ(d.prog[0] & (DBR | 0x3000Fu), DBR | (row.pbr << 16) | row.br) << row.hz;
+    }
+
+    struct kos_spi_device d;
+    ASSERT_EQ(open_device(&d, &bus_, 20000000u), 20000000);
+    unsigned char buf[1] = {0x5Au};
+    struct kos_bus_seg const seg = {1u, 0u, 0u};
+    (void)kos_spi_transfer(&d, &seg, 1u, buf, 1u);
+    EXPECT_EQ(reg(bus_.regs + 0x0Cu), d.prog[0]) << "CTAR0 of the transfer";
+}
+
+TEST_F(DspiStall, a_rate_a_single_baud_reaches_keeps_the_even_clock)
+{
+    constexpr uint32_t DBR = 1u << 31;
+    for (uint32_t const hz : {15000000u, 10000000u, 7500000u, 6000000u, 5000000u, 1000000u, 300u})
+    {
+        struct kos_spi_device d;
+        ASSERT_GT(open_device(&d, &bus_, hz), 0) << hz;
+        EXPECT_EQ(d.prog[0] & DBR, 0u) << hz;
+    }
+    struct kos_spi_device d;
+    EXPECT_EQ(open_device(&d, &bus_, 200u), -KOS_ENOTSUP) << "below the slowest pair";
+}

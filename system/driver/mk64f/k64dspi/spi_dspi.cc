@@ -97,7 +97,7 @@ namespace
     constexpr uint32_t MCR_HALT = 1u << 0;
 
     // CTAR0 (RM 50.3.2). DBR b31 doubles the rate; FMSZ[30:27] = word_bits - 1; CPOL b26 /
-    // CPHA b25 / LSBFE b24; the baud is PBR[17:16] * BR[3:0] off the bus clock.
+    // CPHA b25 / LSBFE b24; the bus clock is divided by PBR[17:16] * BR[3:0].
     constexpr uint32_t CTAR_DBR = 1u << 31;
     constexpr uint32_t CTAR_CPOL = 1u << 26;
     constexpr uint32_t CTAR_CPHA = 1u << 25;
@@ -177,28 +177,31 @@ namespace
         return (f_periph * mult) / (pbr * br);
     }
 
-    // The CTAR baud fields for the FASTEST PBR*BR pair not exceeding `hz`. A `hz` below the
-    // slowest pair keeps that pair, so the caller sees a rate ABOVE its request and must
-    // refuse it.
+    // The CTAR baud fields for the FASTEST rate not exceeding `hz`. A `hz` below the slowest
+    // pair keeps that pair, so the caller sees a rate ABOVE its request and must refuse it.
+    // Every single rate is tried before a doubled one, which must beat it: DBR skews the duty
+    // cycle at an odd prescaler (RM Table 50-2).
     uint32_t derive_baud_fields(uint32_t f_periph, uint32_t hz)
     {
         uint32_t best_rate = 0u;
-        uint32_t best_pbr = 3u; // slowest pair (/7, /32768) if nothing fits
-        uint32_t best_br = 15u;
-        for (uint32_t p = 0u; p < 4u; p++)
+        uint32_t best = (3u << CTAR_PBR_SHIFT) | 15u; // slowest pair, /7 and /32768
+        for (uint32_t dbr = 0u; dbr < 2u; dbr++)
         {
-            for (uint32_t b = 0u; b < 16u; b++)
+            for (uint32_t p = 0u; p < 4u; p++)
             {
-                uint32_t const rate = f_periph / (PBR_DIV[p] * BR_DIV[b]);
-                if (rate <= hz and rate > best_rate)
+                for (uint32_t b = 0u; b < 16u; b++)
                 {
-                    best_rate = rate;
-                    best_pbr = p;
-                    best_br = b;
+                    uint32_t const fields = (dbr * CTAR_DBR) | (p << CTAR_PBR_SHIFT) | b;
+                    uint32_t const rate = ctar_rate(f_periph, fields);
+                    if (rate <= hz and rate > best_rate)
+                    {
+                        best_rate = rate;
+                        best = fields;
+                    }
                 }
             }
         }
-        return ((best_pbr & 0x3u) << CTAR_PBR_SHIFT) | (best_br & 0xFu);
+        return best;
     }
 
     // PSOR/PCOR are write-only atomic set/clear: no RMW, so no race with the port's other bits.

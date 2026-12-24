@@ -548,6 +548,13 @@ listed only for what no emulator and no host test shows.
 
 - [ ] DSPI1 and DSPI2 enter `platform/mk64f/chip.yaml` with their clock gates and bridge slots. The
       engine already drives whichever DSPI its window is.
+- [ ] No board has run the SPI rates only the double baud rate bit reaches: a `K64DSPI_LOOPBACK` build of
+      `k64dspi` whose client asks for 30, 20 and 12 MHz instead of 1, each opened at the rate asked and echoing
+      every byte. A logic analyser on SCK then shows which half is short at 20 MHz in each of the four modes,
+      which the reference manual leaves open.
+- [ ] The K64 data sheet (K64P144M120SF5) gives the highest DSPI clock as a master and the input setup time.
+      Read both against the 17 ns half of 30 and 20 MHz, and state them in
+      `user/include/kickos/driver/k64dspi.h`.
 - [ ] Its presets carry one console transport. `CONFIG_CONSOLE_BOTH`, as on `xmc4800-relax`, would keep
       RTT when a driver takes the UART.
 - [ ] The UART overrun recovery (`C3.ORIE`, `system/driver/mk64f/uart_k64.cc`): after a host flood at 115200
