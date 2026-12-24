@@ -38,8 +38,8 @@ Each line is a gap that is still open and that `TODO.md` does not hold.
 holds it.
 
 - **rv64, the store-to-load fence between unmasking and raising a line.** QEMU orders memory more
-  strongly than the ISA allows, so an image without the fence passes every test. `rv64_irq_fence`
-  checks the instructions instead.
+  strongly than the ISA allows, so an image without the fence passes every test. The `barrier`
+  image rule checks that it is there, not that it stands on the right side of its store.
 - **rv64, the TLB invalidate after an unmap.** Removing the per-page one left every test green: QEMU's
   TLB is not the one the ISA describes.
 - **rv64, the machine-mode boot steps.** On QEMU, writing `satp` Bare, clearing `mstatus.MPV`, fencing

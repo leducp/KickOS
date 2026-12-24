@@ -9,8 +9,7 @@
 // reached from here tells a sender that a target serviced a raise. Every cell has exactly one
 // writer: a request word is written by the asking core, an answer word by the answering core.
 //
-// arch_ipi_fence keeps its barrier in its own body, which tests/static/check_ipi_fence.sh reads,
-// and stays out of service_fence.
+// arch_ipi_fence stays out of service_fence.
 
 #include <kickos/arch/doorbell_protocol.h>
 
@@ -116,8 +115,7 @@ namespace kickos::doorbell
 
 #if KICKOS_KERNEL_CORES > 1
     // Declared after Service, whose other steps cannot name it, and in this namespace, which the
-    // global service body reaches only qualified. tests/static/check_route_service_order.sh reads
-    // that drain calls it and nothing else does.
+    // global service body reaches only qualified.
     extern "C" void kickos_irq_route_service(void);
 #endif
 

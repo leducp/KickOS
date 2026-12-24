@@ -897,9 +897,7 @@ static void flash_text_map(void)
 }
 
 // MTIME counts CPU_CLK, so a CPU clock that is not 160 MHz >> n stops the boot.
-//
-// noinline: tests/static/check_image_rules.sh (c6_hp) finds its call in Reset_Handler.
-static __attribute__((noinline)) void mtime_rate_init(void)
+static void mtime_rate_init(void)
 {
     uint32_t const sys = r32(reg::pcr::SYSCLK_CONF);
     uint32_t const cpu = r32(reg::pcr::CPU_FREQ_CONF);

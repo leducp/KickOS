@@ -252,8 +252,6 @@ void kickos_doorbell_raise(uint32_t cores)
 
 // A FULL barrier, and neither half of an acquire/release pair: the pairing it serves is a store
 // then a load on both sides, which is the one direction release and acquire leave free.
-// Reached through a plain call that no callgraph gate follows, so its body is asserted out of
-// the linked image (tests/static/check_ipi_fence.sh).
 void arch_ipi_fence(void)
 {
     __asm volatile("dmb" ::: "memory");

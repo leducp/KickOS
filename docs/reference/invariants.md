@@ -23,7 +23,7 @@
 
 - **`kernel-entry-leaves-thread-fp-state`** -- A trap, interrupt or system call never changes the interrupted thread's FP, vector or accumulator state. On x86_64 only a switch saves and restores it; on rxv3 the syscall fastpath also banks it and puts it back when it does not switch.
   - *applies:* kernel entry, FP save/restore; x86_64 (x87, SSE, AVX), rxv3 (FPSW, accumulators, DPFPU file)
-  - *source:* arch/x86/x86_64/switch.S and arch_x86_64.cc (kickos_x86_64_isr); cmake/x86_64_boot.cmake (KICKOS_X86_64_KERNEL_FLAGS); tests/static/check_x86_64_no_vector.sh; arch/rx/rxv3/arch_rxv3.cc (the first-level ISRs); porting.md "Kernel entry leaves FP state alone" (was: x86-64-kernel-no-vector-state, rx-kernel-irq-no-fp-state)
+  - *source:* arch/x86/x86_64/switch.S and arch_x86_64.cc (kickos_x86_64_isr); cmake/x86_64_boot.cmake (KICKOS_X86_64_KERNEL_FLAGS); tests/static/check_image_rules.sh (x86_64_kernel_vec); arch/rx/rxv3/arch_rxv3.cc (the first-level ISRs); porting.md "Kernel entry leaves FP state alone" (was: x86-64-kernel-no-vector-state, rx-kernel-irq-no-fp-state)
 
 ## Critical section & interrupt-priority bands
 

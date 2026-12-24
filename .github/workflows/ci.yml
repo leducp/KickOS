@@ -687,7 +687,7 @@ jobs:
           . ./.github/scripts/amp-pin.sh build/qemu-arm64-amp 0 shared 4
           cmake --build --preset qemu-arm64-amp
           ctest --preset qemu-arm64-amp -E "_gdb_(main|space)$" -LE tree --no-tests=error --output-on-failure
-          out=$(tests/ci/ctest_named.sh 'ipi_fence|qemu_arm64_selftest|qemu_arm64_system_link_none|qemu_arm64_system_link_two|qemu_arm64_system_link_program|qemu_arm64_system_link_refused|qemu_arm64_system_link_notool|qemu_arm64_system_link_nocc|qemu_arm64_system_link_rerun|qemu_arm64_system_link_noheap|qemu_arm64_system_link_capture|qemu_arm64_system_link_stack' \
+          out=$(tests/ci/ctest_named.sh 'image_barrier_hello|qemu_arm64_selftest|qemu_arm64_system_link_none|qemu_arm64_system_link_two|qemu_arm64_system_link_program|qemu_arm64_system_link_refused|qemu_arm64_system_link_notool|qemu_arm64_system_link_nocc|qemu_arm64_system_link_rerun|qemu_arm64_system_link_noheap|qemu_arm64_system_link_capture|qemu_arm64_system_link_stack' \
             --preset qemu-arm64-amp --no-tests=error --output-on-failure 2>&1) || { printf '%s\n' "$out"; exit 1; }
           printf '%s\n' "$out"
           case "$out" in
@@ -700,7 +700,7 @@ jobs:
           cmake --build --preset qemu-arm64-amp2-n0
           # These tests build the peer and merged partition, then run both kernels.
           ctest --preset qemu-arm64-amp2-n0 -E "_gdb_(main|space)$" -LE tree --no-tests=error --output-on-failure
-          out=$(tests/ci/ctest_named.sh '^amp_partition$|^amp_peer_arms$|amp_peer_arms_controls|ipi_fence|qemu_arm64_system_link_none|qemu_arm64_system_link_two|qemu_arm64_system_link_program|qemu_arm64_system_link_refused|qemu_arm64_system_link_notool|qemu_arm64_system_link_nocc|qemu_arm64_system_link_rerun|qemu_arm64_system_link_noheap|qemu_arm64_system_link_capture|qemu_arm64_system_link_stack' \
+          out=$(tests/ci/ctest_named.sh '^amp_partition$|^amp_peer_arms$|amp_peer_arms_controls|image_barrier_hello|qemu_arm64_system_link_none|qemu_arm64_system_link_two|qemu_arm64_system_link_program|qemu_arm64_system_link_refused|qemu_arm64_system_link_notool|qemu_arm64_system_link_nocc|qemu_arm64_system_link_rerun|qemu_arm64_system_link_noheap|qemu_arm64_system_link_capture|qemu_arm64_system_link_stack' \
             --preset qemu-arm64-amp2-n0 --no-tests=error --output-on-failure 2>&1) || { printf '%s\n' "$out"; exit 1; }
           printf '%s\n' "$out"
           case "$out" in
@@ -985,7 +985,7 @@ jobs:
             *Skipped*) echo "a test SKIPPED, which ctest reports as success"; exit 1 ;;
           esac
           # Require the architecture-specific boot checks and the debugger's view of the images.
-          tests/ci/ctest_named.sh 'x86_64_no_vector|x86_64_entry_cld|x86_64_weak_undef_selftest|^qemu_x86_64_gdb_space$' \
+          tests/ci/ctest_named.sh 'image_x86_64_kernel_vec_hello|x86_64_entry_cld|x86_64_weak_undef_selftest|^qemu_x86_64_gdb_space$' \
             --preset qemu-x86_64 --no-tests=error --output-on-failure
           # Require the default system's tests.
           out=$(tests/ci/ctest_named.sh '^qemu_x86_64_sysdefault$|qemu_x86_64_sysdefault_spin|qemu_x86_64_sysdefault_no_eh_runtime|qemu_x86_64_sysdefault_no_driver_path|^qemu_x86_64_cxxterm$|qemu_x86_64_cxxterm_eh_control|qemu_x86_64_system_link_none|qemu_x86_64_system_link_two|qemu_x86_64_system_link_program|qemu_x86_64_system_link_refused|qemu_x86_64_system_link_notool|qemu_x86_64_system_link_nocc|qemu_x86_64_system_link_rerun|qemu_x86_64_system_link_noheap|qemu_x86_64_system_link_capture' \

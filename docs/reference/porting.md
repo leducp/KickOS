@@ -2178,7 +2178,8 @@ own exit, `arch_switch` from thread context completing synchronously.
 - x86_64: the kernel half (what `pe_image.ld` claims for the kernel's `.text`, and the probe
   images) is built `-mgeneral-regs-only`; its only vector instructions are XSAVE64 and
   XRSTOR64 on the switch paths and at a core's first thread, and XSETBV and XGETBV in the
-  enable. `tests/static/check_x86_64_no_vector.sh` holds it.
+  enable. The `x86_64_kernel_vec` rule of `tests/static/check_image_rules.sh` holds it for every
+  application image; no check reads the probe images, whose only guard is that flag.
 - rxv3: the first-level ISRs are GCC `interrupt` functions, which save R1-R15 only, so no FPU
   or accumulator instruction may run on the interrupt path before the switcher banks them. The
   syscall fastpath banks FPSW, the accumulators and the DPFPU file before its C leaf runs and
@@ -2235,7 +2236,8 @@ restores `sstatus` before `sepc` and returns by `sret`.
 
 `kickos_lx6_doorbell_park` raises `PS.INTLEVEL` above 0 before its `WAITI` and contains one:
 `WAITI` takes the level from its immediate, so an RSIL to 0 ahead of it, or no `WAITI`, wakes
-the core on anything or never sleeps. `tests/static/check_lx6_park_mask.sh` holds it.
+the core on anything or never sleeps. The park is the shared one of
+`arch/include/kickos/arch/doorbell_protocol.h`, which `tests/unit/doorbell` runs.
 
 ### IRQ dispatch from a doorbell
 

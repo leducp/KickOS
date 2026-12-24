@@ -647,7 +647,7 @@ _start:
 
 /* The machine-mode trap vector: reports mcause and mepc, apart from the cross-hart doorbell. */
     .balign 4
-    .global kickos_rv64_mtrap       /* tests/static/check_rv64_irq_fence.sh reads this body */
+    .global kickos_rv64_mtrap       /* tests/static/check_image_rules.sh reads this body */
 kickos_rv64_mtrap:
 .Lmtrap:
 #if KICKOS_NUM_CORES > 1

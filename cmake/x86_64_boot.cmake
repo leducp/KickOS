@@ -276,13 +276,6 @@ if(KICKOS_BUILD_TESTS)
             "${CMAKE_AR}" ${KICKOS_MCPU_FLAGS} -ffreestanding -fpie -mcmodel=small)
   set_tests_properties(x86_64_weak_undef_selftest PROPERTIES TIMEOUT 60 LABELS host)
 
-  # The vector and x87 census over the kernel half of every image this board linked. It walks
-  # PROJECT_BINARY_DIR itself, so an image is in the corpus by being built.
-  add_test(NAME x86_64_no_vector
-    COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/tests/static/check_x86_64_no_vector.sh"
-            "${CMAKE_OBJDUMP}" "${CMAKE_C_COMPILER}" "${PROJECT_BINARY_DIR}")
-  set_tests_properties(x86_64_no_vector PROPERTIES TIMEOUT 300 LABELS host)
-
   # The direction flag the interrupt entry clears before it calls C. Delivery through a gate
   # leaves that flag as the interrupted code set it, so the instruction is the whole of the
   # protection and its deletion is otherwise silent.

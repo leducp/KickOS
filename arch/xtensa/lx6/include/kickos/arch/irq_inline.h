@@ -2,9 +2,6 @@
 // Copyright (c) 2026 Philippe Leduc
 //
 // The Xtensa LX6 critical section, inline so IrqLock carries no call.
-//
-// check_lx6_park_mask.sh reads the secondary park out of the linked image and accepts either an
-// inlined RSIL to a nonzero level or a call here; inlining this body moves it to the first arm.
 
 #ifndef KICKOS_ARCH_IRQ_INLINE_H
 #define KICKOS_ARCH_IRQ_INLINE_H

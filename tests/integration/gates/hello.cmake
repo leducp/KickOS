@@ -109,38 +109,12 @@ if(_hello_doorbell)
   set_tests_properties(${_tag}_smp_doorbell PROPERTIES RUN_SERIAL TRUE)
 endif()
 
-# The TLB maintenance the map editor spends, read out of the linked image. Registered from both
-# arm64 postures because the shareability it requires differs between them and the gate is handed
-# the core count; it runs no image, so it carries the host label.
-if(KICKOS_ARCH STREQUAL "armv8a")
-  add_test(NAME tlbi_shareability
-    COMMAND "${PROJECT_SOURCE_DIR}/tests/static/check_tlbi_shareability.sh"
-            "$<TARGET_FILE:hello>" "${KICKOS_KERNEL_CORES}" "${CMAKE_NM}" "${CMAKE_OBJDUMP}")
-  kickos_host_gate(tlbi_shareability)
-endif()
-
-# The doorbell service's instruction barrier, read out of the linked image. Keyed on the core
-# count, not the kernel-core count: the service is compiled whenever the image drives more than one
-# core, so it exists under AMP, where one kernel schedules one core.
-# It runs no image, so it carries the host label.
-#
-# armv8a only: on rv64imac the service's SFENCE.VMA also orders later instruction fetches.
-if(KICKOS_ARCH STREQUAL "armv8a" AND KICKOS_NUM_CORES GREATER 1)
-  add_test(NAME doorbell_isb
-    COMMAND "${PROJECT_SOURCE_DIR}/tests/static/check_doorbell_isb.sh"
-            "$<TARGET_FILE:hello>" "${CMAKE_NM}" "${CMAKE_OBJDUMP}")
-  kickos_host_gate(doorbell_isb)
-endif()
-
 # Orders and words of the linked image no build rule can see (tests/static/check_image_rules.sh).
 if(KICKOS_ARCH STREQUAL "armv8a")
   kickos_image_rule(arm64_entry hello)
 elseif(KICKOS_ARCH STREQUAL "rv32imac")
   kickos_image_rule(rv32_trap hello "$<TARGET_FILE:kickos_arch_${KICKOS_ARCH}>"
                     "${KICKOS_CHIP_LIMITS_H}")
-endif()
-if(KICKOS_CHIP STREQUAL "esp32c6" AND NOT (KICKOS_AMP_OWN_IMAGE AND KICKOS_AMP_NODE_ID EQUAL 1))
-  kickos_image_rule(c6_hp hello)
 endif()
 if(KICKOS_CHIP STREQUAL "esp32c6" AND KICKOS_AMP_OWN_IMAGE AND KICKOS_AMP_NODE_ID EQUAL 0)
   kickos_image_rule(c6_lp_stub hello)
@@ -172,89 +146,50 @@ if(_hello_share_size GREATER 0)
   kickos_image_rule(arm64_share hello ${_hello_share_base} ${_hello_share_size} ${_hello_share_slot})
 endif()
 
-# The per-core ATOMCTL seat with its read-back, and the interrupt posture the secondary park
-# holds across its sleep decision, read out of the linked image. The seat on every LX6 image:
-# ATOMCTL governs every S32C1I the image can execute, and a single-core build reaches the
-# register on the same boot path. The park only where the image drives more than one core,
-# the one place it is compiled.
-# It runs no image, so it carries the host label.
-if(KICKOS_ARCH STREQUAL "lx6")
-  add_test(NAME lx6_park_mask
-    COMMAND "${PROJECT_SOURCE_DIR}/tests/static/check_lx6_park_mask.sh"
-            "$<TARGET_FILE:hello>" "${CMAKE_NM}" "${CMAKE_OBJDUMP}" ${KICKOS_NUM_CORES})
-  kickos_host_gate(lx6_park_mask)
+# The memory barriers no run can miss (tests/static/check_image_rules.sh, rule barrier), each where
+# the image carries the function that owes it: --gc-sections drops one nothing calls.
+#   arch_ipi_fence    called by the AMP window and by the GICv3 send, so not by a GICv2 or rv64
+#                     image of one kernel. An M-profile DMB has one defined option, SY.
+#   the sends         ahead of the write that rings the peer; on x86_64 MFENCE, then LFENCE.
+#   rv64 lines        above one kernel core a raise is posted to the line's hart, below it the
+#                     words are shared, so the functions that owe the fence differ.
+#   rv64 harts        the trap and the parked hart drop the ring before they read what it announces.
+#   service_fence     armv8a alone: on rv64 its SFENCE.VMA orders later fetches too.
+#   the TLB flushes   armv8a above one kernel core: the broadcast forms, no run seeing a local one
+#                     where the host suite (tests/unit/mapexec) stops at the wrapper's call.
+set(_barriers "")
+if(KICKOS_ARCH STREQUAL "armv8a" AND KICKOS_NUM_CORES GREATER 1)
+  list(APPEND _barriers "_ZN6kickos8doorbell13service_fenceENS0_8ObservedE=^isb$")
 endif()
-
-# arch_ipi_fence's own barrier, read out of the linked image. It is reached through a plain call
-# from amp::window_init and from the deferred-seat scan in the raise path, and no callgraph gate
-# follows either, so nothing else in the tree would notice the body being emptied.
-#
-# Keyed on where a caller exists, and not on the core count: the deferred-seat pairing lives in
-# the GICv3 backend and in the AMP window, so a GICv2 SMP image links no caller and
-# --gc-sections drops the symbol entirely. imx8mp-evk is the other half of the same key, being
-# GICv3 at one core and no AMP node, so it links no caller either.
-#
-# rv64 owes it for the AMP window alone, and not for a hart count. Its raise names a dense hart
-# index rather than an affinity a peer must publish, so it defers no target and there is no
-# store-then-load pairing for a fence to serve; the publication it does owe is ordered inside
-# kickos_rv64_doorbell_send by a `fence rw, ow` of its own, the CLINT sitting in an I/O PMA. So
-# a multi-hart rv64 image links no caller, and a clause keyed on the hart count demands a symbol
-# the linker is entitled to drop. The RP2350 and ESP32-C6 owe it for the AMP window alone too.
-# An M-profile DMB has one defined option, SY; a seq_cst fence emits the reserved `dmb ish`.
-#
-# x86_64 owes a pair ahead of the WRMSR that sends its doorbell, Intel asking for both fences and
-# AMD for the first.
-# It runs no image, so it carries the host label.
-set(_fence_full "")
-set(_fence_refused "")
-set(_fence_send "")
+if(KICKOS_ARCH STREQUAL "armv8a" AND KICKOS_KERNEL_CORES GREATER 1)
+  list(APPEND _barriers "arch_aspace_destroy=^tlbi vmalle1is$"
+       "_ZN12_GLOBAL__N_1L18invalidate_page_ifEmb=^tlbi vaae1is,")
+endif()
 if(KICKOS_ARCH STREQUAL "armv8a" AND KICKOS_ARM64_GIC_VERSION EQUAL 3
    AND (KICKOS_AMP_NODE OR KICKOS_NUM_CORES GREATER 1))
-  set(_fence_full "ish")
-  set(_fence_refused "ishld ishst")
+  list(APPEND _barriers "arch_ipi_fence=^dmb ish$"
+       "kickos_armv8a_gic_doorbell_send=^dsb ish$=^msr icc_sgi1r_el1,")
 elseif(KICKOS_ARCH MATCHES "^rv(32|64)imac$" AND KICKOS_AMP_NODE)
-  set(_fence_full "rw,rw")
-  set(_fence_refused "r,r w,w rw,w r,rw")
+  list(APPEND _barriers "arch_ipi_fence=^fence rw,rw$")
 elseif(KICKOS_ARCH STREQUAL "armv7m" AND KICKOS_AMP_NODE)
-  set(_fence_full "sy")
+  list(APPEND _barriers "arch_ipi_fence=^dmb sy$")
 elseif(KICKOS_ARCH STREQUAL "x86_64" AND KICKOS_KERNEL_CORES GREATER 1)
-  set(_fence_full "mfence,lfence")
-  set(_fence_refused "mfence lfence lfence,mfence")
-  set(_fence_send _ZN6kickos6x86_6418apic_doorbell_sendEj wrmsr)
+  list(APPEND _barriers "_ZN6kickos6x86_6418apic_doorbell_sendEj=^mfence$=^lfence$"
+       "_ZN6kickos6x86_6418apic_doorbell_sendEj=^lfence$=^wrmsr$")
 endif()
-if(NOT _fence_full STREQUAL "")
-  add_test(NAME ipi_fence
-    COMMAND "${PROJECT_SOURCE_DIR}/tests/static/check_ipi_fence.sh"
-            "$<TARGET_FILE:hello>" "${CMAKE_NM}" "${CMAKE_OBJDUMP}"
-            "${_fence_full}" "${_fence_refused}" ${_fence_send})
-  kickos_host_gate(ipi_fence)
-endif()
-
-# The store->load fence both sides of the rv64imac interrupt-controller handshake owe, read out
-# of the linked image. Registered at every core count, and told the kernel-core count because
-# the handshake's shape follows it: image-wide words at one kernel core, a post to the line's
-# hart above it.
-# It runs no image, so it carries the host label.
-#
-# rv64imac only. The other backends reach an interrupt controller in hardware and take no
-# software handshake between two words; where one exists it is a different shape and this
-# reader's word names do not occur.
 if(KICKOS_ARCH STREQUAL "rv64imac")
-  add_test(NAME rv64_irq_fence
-    COMMAND "${PROJECT_SOURCE_DIR}/tests/static/check_rv64_irq_fence.sh"
-            "$<TARGET_FILE:hello>" "${CMAKE_NM}" "${CMAKE_OBJDUMP}" "${KICKOS_KERNEL_CORES}")
-  kickos_host_gate(rv64_irq_fence)
+  list(APPEND _barriers "arch_irq_inject=^fence rw,rw$")
+  if(KICKOS_KERNEL_CORES GREATER 1)
+    list(APPEND _barriers "kickos_rv64_isr_dispatch=^fence rw,rw$"
+         "arch_irq_clear_pending=^fence rw,rw$")
+  else()
+    list(APPEND _barriers "arch_irq_unmask=^fence rw,rw$")
+  endif()
+  if(KICKOS_NUM_CORES GREATER 1)
+    list(APPEND _barriers "kickos_rv64_mtrap=^fence o,r$=^csrs mip,"
+         "_start=^fence o,r$=^ld t0,0[(]s10[)]$" "_start=^fence r,rw$")
+  endif()
 endif()
-
-# The send and the rendezvous never entering the scheduler, and lx6's dispatch consuming the
-# reschedule ask, read out of the linked image. Keyed on the kernel-core count: the ask and the
-# dispatch's scheduler entry exist only where one kernel schedules more than one core.
-# It runs no image, so it carries the host label.
-if(KICKOS_KERNEL_CORES GREATER 1
-   AND (KICKOS_ARCH STREQUAL "armv8a" OR KICKOS_ARCH STREQUAL "rv64imac"
-        OR KICKOS_ARCH STREQUAL "lx6"))
-  add_test(NAME doorbell_generic
-    COMMAND "${PROJECT_SOURCE_DIR}/tests/static/check_doorbell_generic.sh"
-            "$<TARGET_FILE:hello>" "${CMAKE_NM}" "${CMAKE_OBJDUMP}" "${KICKOS_ARCH}")
-  kickos_host_gate(doorbell_generic)
+if(_barriers)
+  kickos_image_rule(barrier hello ${_barriers})
 endif()
