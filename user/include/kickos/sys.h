@@ -285,6 +285,9 @@ int32_t kos_send(kos_cap_t ep, void const* buf, size_t len, kos_monotonic_t unti
 // other deadline passed and NO reply was received). A request already taken by a server stays
 // taken: its eventual kos_reply gets -KOS_ESRCH and the reply cap is consumed there. Nothing is
 // retried and no bytes land in the buffer after a timeout returns.
+// The reply is in `buf` once the call returns, and is promised there no earlier, whatever kos_reply
+// answered the server. Until then `buf` is the call's: another thread that reads it may still see
+// the request, and what it stores there may be lost.
 // On armv6m, armv7m, rxv3 and rv32imac, a call with KOS_NEVER and both lengths <=
 // KOS_CALL_REG_BYTES (20) uses the register form and touches `buf` in the stub: a buffer the
 // caller cannot read or write may fault it there instead of answering -KOS_EFAULT.
@@ -299,6 +302,8 @@ int32_t kos_call_generic(kos_cap_t ep, void* buf, size_t send_len, size_t recv_c
 // Complete the call named by `reply_cap` (from kos_recv_info.reply_cap): copy `len` reply
 // bytes to the parked caller and wake it. The cap is ONE-SHOT, consumed here; a server loop
 // must reply or kos_handle_close it on EVERY path, else the caller parks forever.
+// 0 does not say the bytes are in the caller's buffer: they are once its kos_call returns, and may
+// never be where the caller is killed before that.
 // -> 0, or a negative -KOS_E*: EBADF (bad / non-reply cap), EFAULT (bad reply buffer),
 // ESRCH (the caller is already gone, aborted or its slot reused; cap consumed anyway).
 int kos_reply(kos_cap_t reply_cap, void const* buf, size_t len);
