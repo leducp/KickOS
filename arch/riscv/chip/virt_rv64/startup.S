@@ -102,14 +102,15 @@
  * these and not against the values written.
  *
  * medeleg: every exception a U-mode thread can raise with instructions it may execute: 8 is the
- * syscall ABI, 12/13/15 page faults, 2 the illegal instruction, 3 EBREAK. 4 and 6 depend on the
- * hart, so the probe further down MEASURES what it raises and holds a second readback against
- * that.
+ * syscall ABI, 12/13/15 page faults, 2 the illegal instruction, 3 EBREAK, 5 and 7 a load or a
+ * store its device refuses. 1 is left out: no user mapping outside RAM is executable. 4 and 6
+ * depend on the hart, so the probe further down MEASURES what it raises and holds a second
+ * readback against that.
  *
  * mideleg: the three sources sie enables.
  */
 #define MEDELEG_REQUIRED \
-    ((1 << 2) + (1 << 3) + (1 << 8) + (1 << 12) + (1 << 13) + (1 << 15))
+    ((1 << 2) + (1 << 3) + (1 << 5) + (1 << 7) + (1 << 8) + (1 << 12) + (1 << 13) + (1 << 15))
 #define MIDELEG_REQUIRED ((1 << 1) + (1 << 5) + (1 << 9))
 
 /* Reads back exactly: a write that does not take leaves the PREVIOUS vector live. Clobbers t0
@@ -822,7 +823,7 @@ kickos_rv64_mtrap:
 .Lmedeleg_refused:
     .asciz  "\r\nKickOS: medeleg bit 9 read back set: this hart delegates ECALL-from-S and this port requires it undelegated"
 .Lmedeleg_short:
-    .asciz  "\r\nKickOS: medeleg dropped an exception this port depends on: bits 2, 3, 8, 12, 13 and 15 must reach S-mode or an illegal instruction, an EBREAK, a user syscall and a page fault all terminate in machine mode instead of killing the thread"
+    .asciz  "\r\nKickOS: medeleg dropped an exception this port depends on: bits 2, 3, 5, 7, 8, 12, 13 and 15 must reach S-mode or an illegal instruction, an EBREAK, an access fault, a user syscall and a page fault all terminate in machine mode instead of killing the thread"
 .Lmedeleg_misaligned:
     .asciz  "\r\nKickOS: this hart raises an exception for a misaligned access and medeleg does not delegate it: an unprivileged misaligned load or store terminates in machine mode instead of killing the thread"
 .Lpmp_uncharted:
