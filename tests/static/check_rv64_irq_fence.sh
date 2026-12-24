@@ -48,6 +48,10 @@
 # a `fence rw,w` directly ahead of the store, because its base register is formed ahead of a
 # loop whose head drops every binding.
 #
+# The ring itself is a device word, cleared by the machine-mode trap (kickos_rv64_mtrap) before the
+# supervisor handler loads what it announces. That clear is ordered by a fence from device output
+# to loads alone: `fence rw,rw` names memory and orders nothing after it.
+#
 # usage: check_rv64_irq_fence.sh <elf> <nm> <objdump> <kernel-cores>
 
 set -eu
@@ -656,6 +660,25 @@ ctl_refuses "$TMP/plant_mv" planted_mv g_irq_unmasked g_irq_pending \
     "an address the symbol table names no word at, which is UNKNOWN and not a pass"
 FENCE_SYMTAB=""
 
+# The trap's side above one kernel core: the body's first word store, which clears the ring, must
+# be followed by a fence from device output to loads before anything else reaches memory.
+judge_clear() { # <listing> <symbol>
+    body_records "$1" "$2"
+    _clear="$(awk -F"$TAB" '
+        $3 == "sw" && at == "" { at = $1; next }
+        at != "" && ($2 == "MEM" || $2 ~ /^FENCE/) {
+            if ($4 ~ /^[iorw]*o[iorw]*,[iorw]*r/) { print at "\t" $1 }
+            exit
+        }' "$TMP/rec")"
+    if [ -z "$_clear" ]; then
+        sed -n '2,$p' "$TMP/rec" >&2
+        fail "in '$2' the store that clears the ring is not followed by a fence from device output
+  to loads. The clear may then land after the load of the request, on top of a peer's next ring,
+  and that peer waits for an answer this core does not know it owes"
+    fi
+    echo "   $2: $_total instruction(s), the ring cleared and fenced at #$(echo "$_clear" | tr "$TAB" ' ')"
+}
+
 # --- the planted listings above one kernel core --------------------------------
 # planted_take reaches its acked word through an index added to the annotated base, which is
 # how the real body addresses a row.
@@ -745,6 +768,27 @@ hart_refuses judge_release "$TMP/hart_wrongword" planted_take g_acked \
 hart_refuses judge_read "$TMP/hart_unbound" planted_post g_acked \
     "an acked read this reader cannot resolve, which is UNKNOWN and not a pass"
 
+cat > "$TMP/clear_ok" <<'EOF'
+0000000000002080 <planted_trap>:
+    2080:	csrrw	t0,mscratch,t0
+    2084:	sd	t1,8(t0)
+    2088:	ld	t1,0(t0)
+    208c:	sw	zero,0(t1)
+    2090:	fence	o,r
+    2094:	ld	t1,8(t0)
+    2098:	mret
+EOF
+sed '/fence/d' "$TMP/clear_ok" > "$TMP/clear_nofence"
+sed 's/fence[[:space:]]*o,r/fence	rw,rw/' "$TMP/clear_ok" > "$TMP/clear_memory"
+sed 's/fence[[:space:]]*o,r/fence	o,o/' "$TMP/clear_ok" > "$TMP/clear_output"
+hart_accepts judge_clear "$TMP/clear_ok" planted_trap - 'cleared and fenced at #4 5' \
+    "the ring's clear followed by its fence"
+hart_refuses judge_clear "$TMP/clear_nofence" planted_trap - "the trap's fence deleted outright"
+hart_refuses judge_clear "$TMP/clear_memory" planted_trap - \
+    "a fence that orders memory alone, which leaves the device store free"
+hart_refuses judge_clear "$TMP/clear_output" planted_trap - \
+    "a fence that orders device output alone, which leaves the load of the request free"
+
 # --- the symbol table, and the bodies in it -----------------------------------
 tool_out "$TMP/nm" "[0-9a-fA-F]" "$nm" -S --defined-only "$elf"
 require_nonempty "$TMP/nm" "$nm printed no symbol at all for $elf, so the corpus is UNKNOWN
@@ -787,11 +831,12 @@ if [ "$cores" -gt 1 ]; then
     judge_release "$TMP/dis" kickos_rv64_isr_dispatch g_acked
     judge_release "$TMP/dis" arch_irq_clear_pending g_acked
     judge_read "$TMP/dis" arch_irq_inject g_acked
+    judge_clear "$TMP/dis" kickos_rv64_mtrap
 else
     judge "$TMP/dis" arch_irq_unmask g_irq_unmasked g_irq_pending
     judge "$TMP/dis" arch_irq_inject g_irq_pending -
 fi
 
 echo "PASS: both sides of the rv64imac IRQ handshake fence their publish before they read the
-  peer's word"
+  peer's word, and above one core the trap fences the ring's clear before it returns"
 exit 0

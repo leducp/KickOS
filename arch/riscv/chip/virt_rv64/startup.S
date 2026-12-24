@@ -102,14 +102,15 @@
  * these and not against the values written.
  *
  * medeleg: every exception a U-mode thread can raise with instructions it may execute: 8 is the
- * syscall ABI, 12/13/15 page faults, 2 the illegal instruction, 3 EBREAK. 4 and 6 depend on the
- * hart, so the probe further down MEASURES what it raises and holds a second readback against
- * that.
+ * syscall ABI, 12/13/15 page faults, 2 the illegal instruction, 3 EBREAK, 5 and 7 a load or a
+ * store its device refuses. 1 is left out: no user mapping outside RAM is executable. 4 and 6
+ * depend on the hart, so the probe further down MEASURES what it raises and holds a second
+ * readback against that.
  *
  * mideleg: the three sources sie enables.
  */
 #define MEDELEG_REQUIRED \
-    ((1 << 2) + (1 << 3) + (1 << 8) + (1 << 12) + (1 << 13) + (1 << 15))
+    ((1 << 2) + (1 << 3) + (1 << 5) + (1 << 7) + (1 << 8) + (1 << 12) + (1 << 13) + (1 << 15))
 #define MIDELEG_REQUIRED ((1 << 1) + (1 << 5) + (1 << 9))
 
 /* Reads back exactly: a write that does not take leaves the PREVIOUS vector live. Clobbers t0
@@ -223,13 +224,19 @@ _start:
 .Lhart_park:
     wfi
     /* Drop the edge before reading the state: msip is level-sensitive, so a word left set
-       would carry into supervisor mode as a doorbell no peer asked for. */
+       would carry into supervisor mode as a doorbell no peer asked for. The fence keeps the
+       load after the store: a load that went first could read zero, and the late store then
+       erase the ring that follows the release. */
     slli    t0, s11, 2
     li      t1, KICKOS_RV64_CLINT_PA
     add     t0, t0, t1
     sw      zero, 0(t0)
+    fence   o, r
     ld      t0, 0(s10)
     beqz    t0, .Lhart_park
+    /* Acquire: the branch orders this hart's later stores after the load, never its loads
+       (Unprivileged ISA 20260120, RVWMO rule 11). Pairs with release_secondaries. */
+    fence   r, rw
 
 .Lhart_prologue:
 #endif
@@ -640,6 +647,8 @@ _start:
 
 /* The machine-mode trap vector: reports mcause and mepc, apart from the cross-hart doorbell. */
     .balign 4
+    .global kickos_rv64_mtrap       /* tests/static/check_rv64_irq_fence.sh reads this body */
+kickos_rv64_mtrap:
 .Lmtrap:
 #if KICKOS_NUM_CORES > 1
     /* THE CROSS-HART DOORBELL'S MACHINE-MODE LEG. A peer's CLINT msip write raises a MACHINE
@@ -653,7 +662,12 @@ _start:
        path left.
 
        CLEARING MSIP MUST PRECEDE THE mret: msip is level-sensitive, so a word left set
-       re-enters here forever. */
+       re-enters here forever.
+
+       THE FENCE orders that clear before every load of a request this hart makes from here on.
+       Neither the CSR write nor the mret does (Unprivileged ISA 20260120, 6.1.1 and A.4.2): a
+       load that went first could miss a peer's new request, and the late clear then erase the
+       ring that announces it. */
     csrrw   t0, mscratch, t0        /* t0 = &save area; mscratch = t0's original */
     sd      t1, 8(t0)
     csrr    t1, mcause
@@ -663,6 +677,7 @@ _start:
     bnez    t1, .Lmtrap_hard
     ld      t1, 0(t0)               /* this hart's CLINT msip word, precomputed at bring-up */
     sw      zero, 0(t1)
+    fence   o, r
     li      t1, 2                   /* mip.SSIP */
     csrs    mip, t1
     ld      t1, 8(t0)
@@ -808,7 +823,7 @@ _start:
 .Lmedeleg_refused:
     .asciz  "\r\nKickOS: medeleg bit 9 read back set: this hart delegates ECALL-from-S and this port requires it undelegated"
 .Lmedeleg_short:
-    .asciz  "\r\nKickOS: medeleg dropped an exception this port depends on: bits 2, 3, 8, 12, 13 and 15 must reach S-mode or an illegal instruction, an EBREAK, a user syscall and a page fault all terminate in machine mode instead of killing the thread"
+    .asciz  "\r\nKickOS: medeleg dropped an exception this port depends on: bits 2, 3, 5, 7, 8, 12, 13 and 15 must reach S-mode or an illegal instruction, an EBREAK, an access fault, a user syscall and a page fault all terminate in machine mode instead of killing the thread"
 .Lmedeleg_misaligned:
     .asciz  "\r\nKickOS: this hart raises an exception for a misaligned access and medeleg does not delegate it: an unprivileged misaligned load or store terminates in machine mode instead of killing the thread"
 .Lpmp_uncharted:

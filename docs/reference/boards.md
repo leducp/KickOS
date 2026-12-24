@@ -615,8 +615,9 @@ count until it runs -- kept on `clk_ref` so the monotonic clock is PLL-independe
 150 MHz as `12 MHz / REFDIV=1 x FBDIV=125 = 1500 MHz VCO / POSTDIV1=5 / POSTDIV2=2`, poll
 `CS.LOCK`; `clk_sys <- PLL` with `SystemCoreClock = 150e6` in the same step; `clk_peri <- clk_sys`
 and recompute the UART divisors. Fallbacks: no XOSC, and no PLL lock, both leave `clk_sys` on the
-ROSC where the bootrom parked it, the second with `clk_peri` on the crystal. The board always
-reaches a console.
+ROSC where the bootrom parked it, the second with `clk_peri` on the crystal. An entry without a
+chip reset finds `clk_sys` on PLL_SYS and moves it to `clk_ref` before that PLL's reset, so there
+a missing lock leaves it on `clk_ref`. The board always reaches a console.
 
 **`clk_ref` is NOT the crystal frequency, and this cost a 4x-wrong wall clock.** `CLK_REF_DIV`
 divides the selected source before the `clk_ref` net that feeds TICKS (datasheet 8.1). The

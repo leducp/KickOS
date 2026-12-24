@@ -169,7 +169,8 @@ including the ones `*_init` never writes because it relies on their reset defaul
 exactly the set a buggy or hostile driver reaches, and therefore the true silent-loss source.
 On `mk64f` those are `MODEM.TXCTSE` (a bounded polled writer waits forever on an absent CTS
 and drops every byte), `C3.TXINV`, `C5` (the peripheral DMA request enables), `S2`, `IR`,
-`C7816` and the FIFO pair; on `xmc4800` it is `KSCFG.MODEN` (a gated channel clock). Write the
+`C7816` and the FIFO pair; on `xmc4800` it is `KSCFG.MODEN` (a gated channel clock); on `esp32` they
+are `FLOW_CONF.FORCE_XOFF` and the FIFO sizes in `MEM_CONF`. Write the
 body as straight-line ABSOLUTE stores with no read-modify-write: the reclaim is re-entrant from
 a nested fault, absolute writes are safe to repeat and an RMW on a garbled value is not
 (`arch/arm/chip/mk64f/chip_mk64f.cc`, `arch/arm/chip/xmc4800/usic_uart.cc`). A body MAY trust
