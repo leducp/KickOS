@@ -60,6 +60,7 @@ namespace kickos
             k.sched_ring(me, to)[s & k.sched_ring_mask()] = entry;
             k.sched_out[me].staged[to] = s + 1u;
             k.sched_out[me].raise = k.sched_out[me].raise | (1u << to);
+            k.count_level(to, k.threads.slots()[entry & ~SCHED_ENTRY_RESEAT].prio);
         }
 
         __attribute__((noinline)) void hand_to(Thread* t, uint32_t home)
@@ -100,9 +101,15 @@ namespace kickos
         void ring_reseat(Thread* t, uint32_t me)
         {
             Kernel& k = kernel();
-            bool const owed = t->state == ThreadState::READY or t->state == ThreadState::RUNNING
-                              or (t->state == ThreadState::HANDED and t->queue_core != me);
-            if (not owed)
+            bool const linked =
+                t->state == ThreadState::READY or t->state == ThreadState::RUNNING;
+            if (not linked and t->state != ThreadState::HANDED)
+            {
+                return;
+            }
+            // Here also for a thread whose entry is in flight already.
+            k.count_level(t->queue_core, t->prio);
+            if (not linked and t->queue_core == me)
             {
                 return;
             }
@@ -158,14 +165,15 @@ namespace kickos
             (void)place(t, me, held);
         }
 
-        // `me` now runs below what it ran, so a peer may hold a thread `me` would take: every
-        // started peer whose level exceeds this core's is asked, and re-reads this core's level
-        // over its own structure before it moves anything.
+        // `me` now runs below what it ran or was counted at, so a peer may hold a thread `me` would
+        // take: every started peer whose level exceeds this core's is asked, and re-reads this
+        // core's level over its own structure before it moves anything.
         void drop_scan(uint32_t me, Held held)
         {
             Kernel& k = kernel();
             SchedOut& out = k.sched_out[me];
             int const mine = sched_effective_level(me, held);
+            k.counted_prio[me] = static_cast<uint8_t>(mine);
             for (uint32_t h = 0; h < KICKOS_KERNEL_CORES; h++)
             {
                 if (h == me or k.sched_out[h].level.load() == 0
@@ -227,7 +235,10 @@ namespace kickos
         inline void seat_level(Thread const* next, uint32_t me, Held held)
         {
             Kernel& k = kernel();
-            if (next->rq_prio < k.seated_prio[me])
+            uint8_t const counted = k.counted_prio[me];
+            // What is still on its way here keeps this core as high as it was counted.
+            if (next->rq_prio < k.seated_prio[me]
+                or (next->rq_prio < counted and sched_effective_level(me, held) < counted))
             {
                 drop_scan(me, held);
             }
