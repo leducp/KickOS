@@ -107,7 +107,7 @@ namespace
 // A context synchronization event on this PE: until a PE takes one, instructions it already
 // fetched may be re-executed with no bound (DDI 0487 M.b B2.7.4.2), and no operation makes one
 // PE synchronize another. Spelled explicitly because the poll runs the service from inside a
-// spin, which enters no exception. tests/static/check_doorbell_isb.sh reads it out of the image.
+// spin, which enters no exception.
 kickos::doorbell::Fenced kickos::doorbell::service_fence(Observed)
 {
     __asm volatile("isb" ::: "memory");
@@ -136,8 +136,7 @@ void arch_ipi_raise(uint32_t cores)
 #endif
 
 // A full barrier: the pairing it serves is a store then a load on both sides, the one
-// direction release and acquire leave free. Its body is asserted out of the linked image
-// (tests/static/check_ipi_fence.sh).
+// direction release and acquire leave free.
 void arch_ipi_fence(void)
 {
     __asm volatile("dmb ish" ::: "memory");

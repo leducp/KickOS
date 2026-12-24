@@ -13,5 +13,7 @@
 libc_death: start
 libc_death: the victim died inside printf holding stdout's lock
 
+=== FATAL ===
+
 === XTENSA EXCEPTION (illegal instruction) ===
   EXCCAUSE=0 PC=0x400d1234

@@ -17,14 +17,9 @@
 #   kos_stop_child      an emulator that dies on SIGTERM or ignores it, started directly or by a
 #                       wrapper, does not outlive a poll, a silence bound, or a SIGTERM or
 #                       SIGKILL of the shell polling it;
-#   after               finds a line whole, carried within one with `part`, or split by a
-#                       foreign line, and refuses a literal ending in a digit, which a foreign
-#                       line ending in that digit completes, and one read off the end of a line
-#                       and the next line whole;
-#   log_holds           holds a split line, so a poll waiting on it ends, and not one read off
-#                       two others, which would stop the poll early;
-#   require_root_depth  reads the last figure, refuses it unreadable, and passes over an earlier
-#                       one a split left unreadable;
+#   after               finds a line whole or, with `part`, carried within one;
+#   log_holds           holds every literal it is given or fails, so a poll waiting on them ends;
+#   require_root_depth  reads the last figure and refuses it unreadable;
 #   require_drivers_up  takes each packaged driver's up line, as its source prints it, before a
 #                       given line, and refuses a driver whose source prints none;
 #   image_raw_set       names the object each image's own link wrote, beside the image object
@@ -195,8 +190,6 @@ done
 shell_killed wrapped-deaf TERM TERM
 
 # --- after and log_holds --------------------------------------------------------------------
-CORES=4
-
 # Whether `after <from> <literal>` finds a line in <capture>, in a subshell, since a miss exits.
 found() { # <capture> <from> <literal> [part]
     (
@@ -209,46 +202,23 @@ CAPTURE="exits: served 1 by /svc/exits
 exits: served 2 by /svc/exits
 traps: served 3 by /svc/traps
 === THREAD FAULT === thread 'worker' killed, system continues
-exits: served 3 by watch: traps deaths 1 left 0 alive
-/svc/exits"
+exits: served 3 by /svc/exits"
 found "$CAPTURE" 1 'exits: served 2 by /svc/exits' || bad "after misses a whole line"
 found "$CAPTURE" 1 "=== THREAD FAULT === thread 'worker' killed" part \
     || bad "after misses a literal a line carries, given part"
-if (CORES=1; found "$CAPTURE" 1 "=== THREAD FAULT === thread 'worker' killed"); then
-    bad "on one core after takes a line carrying the literal for the literal whole, without part"
+if found "$CAPTURE" 1 "=== THREAD FAULT === thread 'worker' killed"; then
+    bad "after takes a line carrying the literal for the literal whole, without part"
 fi
-found "$CAPTURE" 3 'exits: served 3 by /svc/exits' || bad "after misses a line split by a foreign one"
-if found "exits: served 2 by /svc/exits
-traps: served 3 by /svc/traps" 1 'exits: served 3 by /svc/exits'; then
-    bad "after takes exits' second answer and traps' third for exits' third"
+if found "$CAPTURE" 3 'exits: served 2 by /svc/exits'; then
+    bad "after takes a line ahead of the one it starts at"
 fi
-if found "exits: served 2
-traps: served 3" 1 'exits: served 3'; then
-    bad "after accepts a literal ending in a digit, which a foreign line completes across a split"
-fi
-STITCH="exits: served 5 by /svc/exits
-traps: refused"
-if found "$STITCH" 1 'exits: refused'; then
-    bad "after reads exits' refusal off its last answer and traps' refusal"
-fi
-found "exits: refuse
-d" 1 'exits: refused' || bad "after misses a line whose second half is one byte"
-if found "exits: re
-futraps: xsed" 1 'exits: refused'; then
-    bad "after takes a line whose tail a third writer's bytes interrupt"
-fi
-found "exits: rtraps: xef
-used" 1 'exits: refused' || bad "after misses a line broken by foreign bytes ahead of its split"
 
 LOG="$TMP/console.log"
-printf 'exits: refused\ntraps: rewatch: fails deaths 2 left 0 gone\nfused\n' > "$LOG"
-log_holds "$LOG" 'exits: refused' 'traps: refused' || bad "log_holds misses a line split by a foreign one"
-if log_holds "$LOG" 'exits: refused' 'fails: refused'; then
+printf '%s\r\n' "$CAPTURE" > "$LOG"
+log_holds "$LOG" 'exits: served 1 by /svc/exits' 'traps: served 3 by /svc/traps' \
+    || bad "log_holds misses a line the log carries"
+if log_holds "$LOG" 'exits: served 1 by /svc/exits' 'fails: refused'; then
     bad "log_holds holds a line the log does not carry"
-fi
-printf '%s\n' "$STITCH" > "$LOG"
-if log_holds "$LOG" 'exits: refused'; then
-    bad "log_holds reads exits' refusal off its last answer and traps' refusal"
 fi
 
 # --- require_root_depth ---------------------------------------------------------------------
@@ -270,16 +240,9 @@ $DEEPER")" in
     *) bad "require_root_depth does not read the last figure" ;;
 esac
 if depth "$DEEPER
-root: stack high water 3000 of 8192, 1200 frexits: served 2 by /svc/exits
-ee above the thread-local block" >/dev/null; then
-    bad "require_root_depth reads an earlier figure when the last reached the wire unreadable"
+root: stack high water 3000 of 8192, 1200 fr" >/dev/null; then
+    bad "require_root_depth reads an earlier figure when the last is cut short"
 fi
-case "$(depth "root: stack high water 1000 of 8192, 1700 frwatch: x
-ee above the thread-local block
-$DEEPER")" in
-    *"reached 3000 of root's 8192 bytes"*) ;;
-    *) bad "require_root_depth refuses a run whose earlier figure a split left unreadable" ;;
-esac
 if depth "root: stack high water 7900 of 8192, 100 free above the thread-local block" >/dev/null; then
     bad "require_root_depth passes a figure under KICKOS_MIN_STACK_SIZE"
 fi

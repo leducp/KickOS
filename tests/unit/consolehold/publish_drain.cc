@@ -14,6 +14,7 @@
 #include <string>
 
 #include <kickos/console_tx.h>
+#include <kickos/diag.h>
 #include <kickos/irqlock.h>
 #include <kickos/kernel.h>
 #include <kickos/sched.h>
@@ -174,7 +175,8 @@ TEST_F(ConsoleDrain, a_panic_during_the_drain_still_wakes_the_publisher)
         publish();
         EXPECT_EQ(g_parks, 1);
         kputs("after\n");
-        EXPECT_EQ(deviceseam::g_wire, "line\nafter\n") << "the publish handed a panicked console over";
+        EXPECT_EQ(deviceseam::g_wire, KDIAG_FATAL "line\nafter\n")
+            << "the publish handed a panicked console over";
     });
 }
 

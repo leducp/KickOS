@@ -176,7 +176,8 @@ for t in $toks; do
     esac
     if [ "$kind" = "W" ]; then
         case "$v" in
-            --start-group|--end-group|-\(|-\)|--wrap=*) rargs="$rargs$v$nl" ;;
+            --start-group|--end-group|-\(|-\)|--whole-archive|--no-whole-archive|--wrap=*)
+                rargs="$rargs$v$nl" ;;
             --wrap) rargs="$rargs$v$nl"; pending="r" ;;
             -u|--undefined|--require-defined) rargs="$rargs$v$nl"; pargs="$pargs$v$nl"; pending="b" ;;
             -u?*|--undefined=*|--require-defined=*) rargs="$rargs$v$nl"; pargs="$pargs$v$nl" ;;

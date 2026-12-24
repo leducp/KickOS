@@ -366,7 +366,7 @@ uint32_t arch_periph_clock_hz(uintptr_t base)
 
 // Releases the module gate and reset of a USIC channel the caller holds, the console's refused.
 // A sibling of the console shares its module, already released at boot, and the release repeats
-// harmlessly. Must stay in this TU, for the reason arch_periph_reg_write gives.
+// harmlessly.
 int arch_periph_enable(uintptr_t base)
 {
     if (base == KICKOS_BOARD_CONSOLE_BASE)
@@ -391,11 +391,6 @@ int arch_periph_enable(uintptr_t base)
 // exact register is on the allowlist AND the value stays inside the entry's mask, so a holder of
 // one channel window can never name the sibling channel's registers. USIC1 and USIC2 stay in reset
 // until arch_periph_enable (RM 18.10).
-//
-// This definition MUST stay in this TU because the member is ALWAYS ANCHORED (-u g_isr_vector
-// reaches it through startup.S): in a TU nothing else references, the declining fallback in
-// arch/common would answer the reference with NO link error and a silent decline at runtime. The
-// seam_defaults gate (leg 2) catches that.
 int arch_periph_reg_write(uintptr_t base, uintptr_t offset, uint32_t value)
 {
     for (size_t i = 0; i < PRIV_WRITE_REGS.count; i++)

@@ -16,7 +16,7 @@ USAGE="usage: KOS_CAPTURE=<log> check_uartconsole.sh <board-build> <kickos-sourc
 BUILD="${1:?$USAGE}"
 UP="${4:?$USAGE}"
 [ -f "$BUILD/CMakeCache.txt" ] || jfail no-cache "no $BUILD/CMakeCache.txt to read the build's mode from"
-judge_capture uartconsole
+judge_capture uartconsole may-panic
 
 if has_e '^\[uartconsole\] ERROR'; then
     jfail error "uartconsole reported an error"
@@ -33,7 +33,7 @@ if grep -q '^UARTCONSOLE_SCRAMBLE_TEST:BOOL=ON' "$BUILD/CMakeCache.txt"; then
     echo "PASS: uartconsole's panic reached the wire out of the published console"
     exit 0
 fi
-jno_panic "a panic in uartconsole"
+assert_no_panic "a panic in uartconsole"
 jafter main-line "$_from" '[main] post-publish line via the userspace driver' "main's line through the driver"
 for _i in 0 1 2 3 4; do
     jafter worker-line "$AT" "[worker] line $_i via the userspace console driver" "worker line $_i"

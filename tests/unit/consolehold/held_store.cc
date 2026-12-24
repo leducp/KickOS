@@ -15,6 +15,7 @@ namespace
 {
     constexpr uint32_t kRing = 512u;
     constexpr char kBanner[] = "\nKERNEL PANIC: banner\n";
+    constexpr char kPanicWire[] = KDIAG_FATAL "\nKERNEL PANIC: banner\n";
 
     // kickos_held_step runs g_step_fn once, at the g_step_at-th step since the arm began.
     uint32_t g_steps = 0;
@@ -314,7 +315,7 @@ TEST(ConsoleHeldStore, APanicAtEveryStepOfACommitWritesTheBannerFirstAndWhole)
             {
                 _exit(3);
             }
-            EXPECT_EQ(consoleseam::wire(), kBanner) << "a panic at step " << g_step_at;
+            EXPECT_EQ(consoleseam::wire(), kPanicWire) << "a panic at step " << g_step_at;
             fflush(nullptr);
             if (::testing::Test::HasFailure())
             {

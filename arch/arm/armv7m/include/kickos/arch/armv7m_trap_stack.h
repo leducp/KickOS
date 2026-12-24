@@ -252,7 +252,7 @@
  * does not count and the thread's own stack still pays: 104 where an __ARM_FP build can enter
  * with an FP frame, and the plain 32 elsewhere. So a thread needs this plus
  * KICKOS_ARMV7M_TRAP_NEED_SVC below its deepest sp, which also covers the preemption and the
- * PendSV push, both smaller. tests/static/app_stack_roots.txt prices app threads on it. */
+ * PendSV push, both smaller. */
 #if defined(__ARM_FP)
 #define KICKOS_ARMV7M_TRAP_ENTRY_FRAME 104
 #else

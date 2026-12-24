@@ -36,7 +36,7 @@ case "$outcome" in
         ;;
 esac
 if judging_capture; then
-    judge_capture libc_death
+    judge_capture libc_death may-panic
 else
     run_image "$elf" > /dev/null
 fi
@@ -67,8 +67,8 @@ if [ "$outcome" = "thread-kill" ]; then
     assert_no_panic "the take of a dead holder's lock panicked the system"
     # KOS_EXIT_FAULT, restated rather than computed from the header the runtime reports.
     status_clause "main's trap ended the system with KOS_EXIT_FAULT (139)" 139
-elif ! has_e "$KOS_FAULT_RE"; then
-    cfail killed "no fault banner at the take (hang / truncated run?)"
+elif ! has_e "$KOS_PANIC_RE" || has "KERNEL PANIC:"; then
+    cfail killed "no fault report at the take (hang / truncated run?)"
 fi
 
 echo "PASS: a thread killed inside libc left its lock to a dead holder, and its next taker" \

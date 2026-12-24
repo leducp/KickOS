@@ -14,7 +14,6 @@
 # claim, where a grep for "FP FAIL:" on a four-core wire can only be wrong towards a pass.
 #
 # The FAIL grep is kept for a corruption that RECOVERED, which the OK line alone cannot see.
-# That one is weak by nature: a shuffle hides the line it reads.
 
 set -u
 . "$(dirname "$0")/../lib/gate.sh"

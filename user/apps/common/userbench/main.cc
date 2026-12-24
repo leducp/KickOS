@@ -23,8 +23,7 @@
 
 #if defined(__x86_64__) && !KICKOS_ARCH_SIM
 #define BENCH_VEC_DIRTY 1
-// Writes all sixteen YMM registers whole, in assembly of its own: the compiler is not told, and
-// tests/static/check_x86_64_no_vector.sh admits it by name.
+// Writes all sixteen YMM registers whole, in assembly of its own: the compiler is not told.
 extern "C" __attribute__((visibility("hidden"))) void bench_vec_dirty(void);
 __asm__(".pushsection .text, \"ax\", @progbits\n"
         "    .balign 16\n"

@@ -12,4 +12,6 @@
 
 [panicgate] case 1: readable message
 
+=== FATAL ===
+
 KERNEL PANIC: [panicgate] message on the wire

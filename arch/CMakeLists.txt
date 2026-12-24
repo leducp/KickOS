@@ -13,24 +13,13 @@ endif()
 # a backend that defines the seam, and the two collide. The one-definition fallbacks are rows
 # of seam_defaults.cmake, generated into the build tree.
 #
-# How a seam resolves:
-#   Within one archive, the first member in member order (the source order of add_library())
-#   that defines the symbol is extracted. A later member defining it too is extracted only if
-#   some other undefined symbol needs it, and the link then fails with multiple definition.
-#   Across archives the group is scanned left to right on every pass: a definition in a later
-#   archive is dropped when nothing else anchors its member, and is a multiple-definition
-#   error when something does. The order is kickos_kernel, kickos_chip_<chip>,
-#   kickos_arch_<arch> (_kickos_group in the root CMakeLists.txt).
-# So a fallback never shares an archive with a backend for the same seam: an arch's
-# sources.cmake drops the members its own backend defines. And an arch-neutral fallback for a
-# seam the kernel declares never sits in kickos_kernel, which the group scans first.
-#
-# A backend's definition must live in a member the link always pulls for another reason
-# (chip_<chip>.cc via -u g_isr_vector -> startup.S -> Reset_Handler; usic_uart.cc via
-# arch_console_tx_backend). In a TU nothing else references, the fallback resolves the
-# reference first and the board silently declines at runtime.
-# tests/static/check_seam_defaults.sh enforces the one-symbol rule, the archive separation and
-# the anchoring.
+# How a seam resolves: the link scans kickos_kernel, then kickos_chip_<chip>, then
+# kickos_arch_<arch> (_kickos_group in the root CMakeLists.txt). The chip archive is linked whole,
+# so a chip's definition always replaces the fallback. A second definition of the same symbol fails
+# the link only where its own file is linked too: every chip file is, an arch file only where
+# something needs it. Within the arch archive the first member defining the symbol is extracted, so
+# the fallbacks are listed last.
+# kickos_kernel never holds a fallback for a seam it declares, being scanned first.
 include(${CMAKE_CURRENT_SOURCE_DIR}/seam_defaults.cmake)
 set(KICKOS_SEAM_DEFAULTS_COMMON
   ${KICKOS_SEAM_DEFAULTS_DIR}/arch_console_flush_sync_default.cc
@@ -114,7 +103,10 @@ list(APPEND KICKOS_ARCH_SOURCES common/arch_chip_tables.cc)
 if(DEFINED KICKOS_CHIP_REGION_GRANULE)
   list(APPEND KICKOS_ARCH_SOURCES common/arch_mpu_region_rule.cc)
 endif()
-add_library(kickos_arch_${KICKOS_ARCH} STATIC ${KICKOS_ARCH_SOURCES})
+set(_kos_arch_fallbacks ${KICKOS_ARCH_SOURCES})
+list(FILTER _kos_arch_fallbacks INCLUDE REGEX "_default[.]cc$")
+list(FILTER KICKOS_ARCH_SOURCES EXCLUDE REGEX "_default[.]cc$")
+add_library(kickos_arch_${KICKOS_ARCH} STATIC ${KICKOS_ARCH_SOURCES} ${_kos_arch_fallbacks})
 # Test-only: the stack-limit plant check_splim_plant.sh configures a tree of its own with.
 set(KICKOS_SPLIM_PLANT "" CACHE STRING "test-only: msp or kblock, a privileged stack overflow")
 option(KICKOS_SPLIM_PLANT_UNLIMITED "test-only: the plant with the live stack's limit lifted" OFF)
@@ -230,6 +222,14 @@ if(KICKOS_CHIP AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/${KICKOS_ARCH_FAMILY}/chi
   file(GLOB _chip_src CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/${KICKOS_ARCH_FAMILY}/chip/${KICKOS_CHIP}/*.cc"
     "${CMAKE_CURRENT_SOURCE_DIR}/${KICKOS_ARCH_FAMILY}/chip/${KICKOS_CHIP}/*.S")
+
+  # First in the archive, which the link takes in member order: a script that places .text.init
+  # first puts the entry at the image's base.
+  set(_chip_entry "${CMAKE_CURRENT_SOURCE_DIR}/${KICKOS_ARCH_FAMILY}/chip/${KICKOS_CHIP}/startup.S")
+  if(_chip_entry IN_LIST _chip_src)
+    list(REMOVE_ITEM _chip_src "${_chip_entry}")
+    list(PREPEND _chip_src "${_chip_entry}")
+  endif()
 
   # class/ is compiled once, on its own bare include path, as the leaf's objects below.
   list(FILTER _chip_src EXCLUDE REGEX "/class/")

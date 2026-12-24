@@ -239,8 +239,8 @@ So the proof is the same test suite, not a test written for the new board.
   the place that keeps proving it.
 - **The static gates** under `tests/static/` read the tree and the linked images on
   every board. Some of them guard the porting rules themselves. For example,
-  `check_seam_defaults.sh` refuses a seam definition placed where its fallback would
-  silently win, and `check_chip_kconfig.sh` holds the chip file's protection unit and
+  `check_image_rules.sh` refuses an image whose kernel lacks a memory barrier that no
+  emulator would miss, and `check_chip_kconfig.sh` holds the chip file's protection unit and
   the Kconfig `select` to the same answer.
 - **The silicon gates.** A real chip is proven on a real board: the selftest, the
   denial, and the board's own apps, captured from its console and judged by script.

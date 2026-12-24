@@ -5,10 +5,6 @@
 // the archive of THIS profile puts this directory on the include path, so the one spelling
 // in arch_arm_common.cc resolves to the v7-M file in the other archive. This directory holds
 // nothing else, which is what keeps the sibling regs.h off that path.
-//
-// Each banner is spelled WHOLE. tests/static/check_panic_banners.sh derives what
-// tests/lib/panic.ere must match from the string literals themselves and reads no
-// concatenation, so composing one from an arch noun would take it out of that gate's sight.
 
 #ifndef KICKOS_ARCH_ARM_ARMV6M_ISA_ARM_ISA_H
 #define KICKOS_ARCH_ARM_ARMV6M_ISA_ARM_ISA_H

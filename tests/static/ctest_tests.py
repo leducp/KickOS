@@ -14,12 +14,7 @@
 #
 # or `@none|<name>` for such a test with no command.
 #
-# With --host-boots <file>, for tests/static/check_host_gate_boots.sh, the name of each test
-# labelled host that is not disabled and whose command or ENVIRONMENT sets QEMU_MACHINE or names
-# a qemu-system program, one per line.
-#
 #   ctest_tests.py --json <file> --out <file> [--images <file> [--suffix <s>]]
-#                  [--host-boots <file>]
 #
 # NO FIELD IS EVER EMPTY. The caller reads these lines with IFS set to a tab, and a tab is
 # IFS whitespace, so `read` collapses two adjacent tabs into one separator and shifts every
@@ -39,7 +34,6 @@ import os
 import re
 import sys
 
-BOOT_RE = re.compile(r"(^|/)qemu-system-|^QEMU_MACHINE=")
 ENV_ASSIGN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 
 
@@ -65,7 +59,6 @@ def main():
     p.add_argument("--out", required=True)
     p.add_argument("--images")
     p.add_argument("--suffix", default="")
-    p.add_argument("--host-boots")
     args = p.parse_args()
 
     with open(args.json, encoding="utf-8") as f:
@@ -73,24 +66,19 @@ def main():
     if not tests:
         sys.exit(f"ctest_tests.py: {args.json} declares zero tests")
 
-    table, images, host_boots = [], [], []
+    table, images = [], []
     for test in tests:
         name = test["name"]
-        labels, disabled, boots = ",", False, False
+        labels, disabled = ",", False
         for prop in test.get("properties", []):
             if prop["name"] == "LABELS":
                 labels += "".join(f"{label}," for label in prop["value"])
-            elif prop["name"] == "ENVIRONMENT":
-                boots = boots or any(BOOT_RE.search(e) for e in prop["value"])
             elif prop["name"] == "DISABLED":
                 disabled = disabled or bool(prop["value"])
         command = test.get("command", [])
-        boots = boots or any(BOOT_RE.search(a) for a in command)
         host = ",host," in labels
 
         table.append(f"{name}\t{labels}\t{int(disabled)}\t{program(command)}\n")
-        if boots and not disabled and host:
-            host_boots.append(f"{name}\n")
         if args.images and not disabled and not host:
             if not command:
                 images.append(f"@none|{name}\n")
@@ -106,9 +94,6 @@ def main():
     if args.images:
         with open(args.images, "w", encoding="utf-8") as f:
             f.writelines(images)
-    if args.host_boots:
-        with open(args.host_boots, "w", encoding="utf-8") as f:
-            f.writelines(host_boots)
 
 
 main()

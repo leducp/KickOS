@@ -23,7 +23,7 @@
 
 - **`kernel-entry-leaves-thread-fp-state`** -- A trap, interrupt or system call never changes the interrupted thread's FP, vector or accumulator state. On x86_64 only a switch saves and restores it; on rxv3 the syscall fastpath also banks it and puts it back when it does not switch.
   - *applies:* kernel entry, FP save/restore; x86_64 (x87, SSE, AVX), rxv3 (FPSW, accumulators, DPFPU file)
-  - *source:* arch/x86/x86_64/switch.S and arch_x86_64.cc (kickos_x86_64_isr); cmake/x86_64_boot.cmake (KICKOS_X86_64_KERNEL_FLAGS); tests/static/check_x86_64_no_vector.sh; arch/rx/rxv3/arch_rxv3.cc (the first-level ISRs); porting.md "Kernel entry leaves FP state alone" (was: x86-64-kernel-no-vector-state, rx-kernel-irq-no-fp-state)
+  - *source:* arch/x86/x86_64/switch.S and arch_x86_64.cc (kickos_x86_64_isr); cmake/x86_64_boot.cmake (KICKOS_X86_64_KERNEL_FLAGS); tests/static/check_image_rules.sh (x86_64_kernel_vec); arch/rx/rxv3/arch_rxv3.cc (the first-level ISRs); porting.md "Kernel entry leaves FP state alone" (was: x86-64-kernel-no-vector-state, rx-kernel-irq-no-fp-state)
 
 ## Critical section & interrupt-priority bands
 
@@ -77,7 +77,7 @@
 
 - **`user-atomics-ride-the-user-cas`** -- In user code, a compiler read-modify-write of 1, 2 or 4 bytes is atomic against every thread of the same kernel instance on every arch, never blocks, and orders at least as its memory-order argument asks. An 8-byte one fails to link on armv6m and rxv3. It is not atomic against a thread of another AMP instance.
   - *applies:* the compiler's atomics in user code, libstdc++'s reference counts; armv6m and rxv3 (every other arch: the compare-and-swap instruction)
-  - *source:* user/src/user_atomic.cc; conan/toolchain/conanfile.py (`_check_lock_policy`); tests/static/check_atomic_rmw.sh; tests/unit/useratomic; tests/integration/check_uatomic.sh
+  - *source:* user/src/user_atomic.cc; conan/toolchain/conanfile.py (`_check_lock_policy`); tests/unit/useratomic; tests/integration/check_uatomic.sh
 
 - **`mutex-word-is-keyed-on-its-memory`** -- A user word the kernel waits on is identified by the physical memory it lives in, so one frame mapped at two addresses, in one space or two, is one word, and a static in a space's private data is a separate word per space.
   - *applies:* the keyed wait's word, the user/kernel boundary; every backend
@@ -153,7 +153,7 @@
 
 - **`syscall-return-abi`** -- A system call that fails returns a negated -KOS_E* code whose magnitude and meaning mirror POSIX; success is non-negative. The exceptions are `kos_ram_alloc` (NULL on failure) and the clock calls `kos_cpu_clock_hz`, `kos_cpu_clock_set` and `kos_periph_clock_hz` (a rate in Hz, 0 meaning unknown or not done). -KOS_ETIMEDOUT means nothing happened for the caller (except a far send). -KOS_ENOMEM, -KOS_EAGAIN, -KOS_EOVERFLOW and -KOS_EMFILE are distinct exhaustions and never collapsed. -KOS_EOWNERDEAD returns with the mutex held.
   - *applies:* user/kernel boundary, syscall ABI; kernel (all arches) + userspace wrappers
-  - *source:* system/include/kickos/sys/errno.h; user/include/kickos/sys/abi.h; kernel/syscall/syscall.cc (every dispatch return site, args_fit); tests/static/check_syscall_return_codes.sh; ipc-call-reply.md
+  - *source:* system/include/kickos/sys/errno.h; user/include/kickos/sys/abi.h; kernel/syscall/syscall.cc (every dispatch return site, args_fit); ipc-call-reply.md
 
 - **`handle-not-pointer-across-boundary`** -- No kernel pointer crosses the user/kernel boundary: kernel objects are named by handles, and a stale handle fails to resolve rather than naming a recycled object.
   - *applies:* user/kernel boundary; kernel (all arches)
@@ -229,7 +229,7 @@
 
 - **`privileged-write-seam-possession-and-allowlist`** -- The peripheral calls (enable, disable, clock rate, register write) name a block by the place of a device window in the calling thread's spawn list, and act only on the block that window covers. The port write names a port window by its place the same way, and acts only on a port inside it. No call takes an address, so a block the caller does not hold cannot be named; a place that holds no such window answers -KOS_EBADF. The clock rate call has no error code: it answers 0 for a place that holds no device window, as it does for a block with no clock. A register write also needs the whole register inside the window (-KOS_EINVAL outside it) and the (block, offset) pair on the chip's exact allowlist, and a value with any bit outside the entry's mask is refused whole (-KOS_EPERM), never trimmed. Without a chip backend, enable and register write answer -KOS_ENOTSUP and the port write -KOS_ENOSYS, never a false success.
   - *applies:* MMIO isolation, syscall, user/kernel boundary; kernel + per-chip backends (every build)
-  - *source:* arch/include/kickos/arch/arch.h (arch_periph_enable, arch_periph_disable, arch_periph_clock_hz, arch_periph_reg_write, arch_port_reg_write); kernel/syscall/syscall.cc (the KOS_SYS_PERIPH_* arms); kernel/syscall/syscall_mem.cc (caller_device_window, port_reg_write_call); arch/common/arch_periph_reg_write_default.cc; arch/arm/chip/xmc4800/chip_xmc4800.cc (the allowlist); tests/static/check_seam_defaults.sh; tests/unit/sysdispatch (sys_periph_place, sys_memtype_admit, sys_window_flat); selftest (periph_enable_unheld, periph_reg_write_unheld, port_window); user/apps/xmc4800-relax/pvprobe; porting.md "Privileged register write"
+  - *source:* arch/include/kickos/arch/arch.h (arch_periph_enable, arch_periph_disable, arch_periph_clock_hz, arch_periph_reg_write, arch_port_reg_write); kernel/syscall/syscall.cc (the KOS_SYS_PERIPH_* arms); kernel/syscall/syscall_mem.cc (caller_device_window, port_reg_write_call); arch/common/arch_periph_reg_write_default.cc; arch/arm/chip/xmc4800/chip_xmc4800.cc (the allowlist); tests/unit/sysdispatch (sys_periph_place, sys_memtype_admit, sys_window_flat); selftest (periph_enable_unheld, periph_reg_write_unheld, port_window); user/apps/xmc4800-relax/pvprobe; porting.md "Privileged register write"
 
 - **`tls-carve-sits-below-stack-lo`** -- A thread's thread-local storage and C-library state sit below its stack's lower bound: every syscall and context switch refuses a stack pointer under that bound, and a core with a hardware stack limit refuses one at every stack pointer write. Their size comes from the link, not a knob, and every stack floor (the spawn minimum, the user and root stack sizes, the idle floor) includes it, refused at link or spawn otherwise. Only an idle on an arch that derives the thread pointer from SP takes no carve, and it reaches no `thread_local`.
   - *applies:* thread creation, TLS, stack bounds; armv7m, armv6m, armv8a, rv32imac, rxv3, lx6 (sim cannot: `ARCH_SIM` does not select `ARCH_HAS_TLS`)

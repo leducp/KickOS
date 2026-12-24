@@ -8,6 +8,11 @@
 #   site <arch> <scope> <caller>@<n>/<count> <callee>...
 #   site <arch> <scope> <caller>@<n>/<count> NONE
 #   site <arch> <scope> <caller>@indirect <callee>...
+#   slot <caller>@<n>/<count> <suffix>
+#   backend <arch> <scope> <prefix>
+#
+# A backend record stands for one site record per slot record above it, the callee being the
+# backend's prefix and the slot's suffix, or NONE for all of them where the prefix is NONE.
 #
 # Number sites by GCC basename, line, and column within each caller. count
 # is the caller's total indirect sites. If it changes, inspect all sites again;
@@ -32,301 +37,86 @@
 # A backend with no TX interrupt (irq_line -1) still arms a ring and is drained in the
 # producer's own context, so its irq_enable/irq_disable slots bind to empty bodies. NONE is
 # for a board that binds no backend at all.
-site rv32imac qemu-riscv console_tx.cc:wait_slot@1/1  semihost_console.cc:semihost_tx_slot_free
-site rv32imac qemu-riscv console_tx_flush_sync@2/2 semihost_console.cc:semihost_tx_push
-site rv32imac qemu-riscv console_tx_isr@1/3           semihost_console.cc:semihost_tx_slot_free
-site rv32imac qemu-riscv console_tx_isr@2/3           semihost_console.cc:semihost_tx_push
-site rv32imac qemu-riscv console_tx_isr@3/3           semihost_console.cc:semihost_tx_irq_disable
-site rv32imac qemu-riscv console_tx_flush_sync@1/2    semihost_console.cc:semihost_tx_irq_disable
-site rv32imac qemu-riscv console_tx_deinit@1/1        semihost_console.cc:semihost_tx_irq_disable
-site rv32imac qemu-riscv console_tx.cc:insert_locked@1/3 semihost_console.cc:semihost_tx_irq_enable
-site rv32imac qemu-riscv console_tx.cc:insert_locked@2/3 semihost_console.cc:semihost_tx_slot_free
-site rv32imac qemu-riscv console_tx.cc:insert_locked@3/3 semihost_console.cc:semihost_tx_push
-site rv32imac qemu-riscv console_tx.cc:drain_in_producer@1/2 semihost_console.cc:semihost_tx_slot_free
-site rv32imac qemu-riscv console_tx.cc:drain_in_producer@2/2 semihost_console.cc:semihost_tx_push
+#
+# Every preset of an arch whose boards differ is bound by name: a '*' record would bind a board
+# that has a backend to another board's. A node KICKOS_AMP_CONSOLES gives no console compiles no
+# TX backend.
+slot console_tx.cc:wait_slot@1/1 slot_free
+slot console_tx_flush_sync@2/2 push
+slot console_tx_isr@1/3 slot_free
+slot console_tx_isr@2/3 push
+slot console_tx_isr@3/3 irq_disable
+slot console_tx_flush_sync@1/2 irq_disable
+slot console_tx_deinit@1/1 irq_disable
+slot console_tx.cc:insert_locked@1/3 irq_enable
+slot console_tx.cc:insert_locked@2/3 slot_free
+slot console_tx.cc:insert_locked@3/3 push
+slot console_tx.cc:drain_in_producer@1/2 slot_free
+slot console_tx.cc:drain_in_producer@2/2 push
 
+backend armv7m blackpill chip_stm32f411.cc:f4_tx_
+backend armv7m blackpill-flat chip_stm32f411.cc:f4_tx_
+backend armv7m due chip_sam3x8e.cc:sam_tx_
+backend armv7m f411disco chip_stm32f411.cc:f4_tx_
+backend armv7m f411disco-flat chip_stm32f411.cc:f4_tx_
+backend armv7m frdmk64f chip_mk64f.cc:k64_tx_
+backend armv7m frdmk64f-flat chip_mk64f.cc:k64_tx_
+backend armv7m pizero2350 chip_rp2xxx.cc:tx_
+backend armv7m pizero2350-amp2-n0 chip_rp2xxx.cc:tx_
+backend armv7m pizero2350-amp2-n1 NONE
+backend armv7m pizero2350-flat chip_rp2xxx.cc:tx_
+backend armv7m qemu semihost_console.cc:semihost_tx_
+backend armv7m qemu-flat semihost_console.cc:semihost_tx_
+backend armv7m qemu-m3 semihost_console.cc:semihost_tx_
+backend armv7m qemu-m3-flat semihost_console.cc:semihost_tx_
+backend armv7m qemu-m33 semihost_console.cc:semihost_tx_
+backend armv7m qemu-m33-flat semihost_console.cc:semihost_tx_
+backend armv7m qemu-m7 semihost_console.cc:semihost_tx_
+backend armv7m qemu-m7-flat semihost_console.cc:semihost_tx_
+backend armv7m qemu-telem semihost_console.cc:semihost_tx_
+backend armv7m qemu-tick semihost_console.cc:semihost_tx_
+backend armv7m teensy41 chip_imxrt1062.cc:con_tx_
+backend armv7m teensy41-flat chip_imxrt1062.cc:con_tx_
+backend armv7m xmc4800-relax usic_uart.cc:xmc_tx_
+backend armv7m xmc4800-relax-flat usic_uart.cc:xmc_tx_
 
-site rv32imac esp32c6-wroom-amp2-n0 console_tx.cc:wait_slot@1/1  kickos::espuart::console::tx_slot_free
-site rv32imac esp32c6-wroom-amp2-n0 console_tx_flush_sync@2/2 kickos::espuart::console::tx_push
-site rv32imac esp32c6-wroom-amp2-n0 console_tx_isr@1/3           kickos::espuart::console::tx_slot_free
-site rv32imac esp32c6-wroom-amp2-n0 console_tx_isr@2/3           kickos::espuart::console::tx_push
-site rv32imac esp32c6-wroom-amp2-n0 console_tx_isr@3/3           kickos::espuart::console::tx_irq_disable
-site rv32imac esp32c6-wroom-amp2-n0 console_tx_flush_sync@1/2    kickos::espuart::console::tx_irq_disable
-site rv32imac esp32c6-wroom-amp2-n0 console_tx_deinit@1/1        kickos::espuart::console::tx_irq_disable
-site rv32imac esp32c6-wroom-amp2-n0 console_tx.cc:insert_locked@1/3 kickos::espuart::console::tx_irq_enable
-site rv32imac esp32c6-wroom-amp2-n0 console_tx.cc:insert_locked@2/3 kickos::espuart::console::tx_slot_free
-site rv32imac esp32c6-wroom-amp2-n0 console_tx.cc:insert_locked@3/3 kickos::espuart::console::tx_push
-site rv32imac esp32c6-wroom-amp2-n0 console_tx.cc:drain_in_producer@1/2 kickos::espuart::console::tx_slot_free
-site rv32imac esp32c6-wroom-amp2-n0 console_tx.cc:drain_in_producer@2/2 kickos::espuart::console::tx_push
+backend armv6m microbit semihost_console.cc:semihost_tx_
+backend armv6m picopi chip_rp2xxx.cc:tx_
+backend armv6m picopi-flat chip_rp2xxx.cc:tx_
 
-site rv32imac esp32c6-wroom-amp2-n1 console_tx.cc:wait_slot@1/1 NONE
-site rv32imac esp32c6-wroom-amp2-n1 console_tx_flush_sync@2/2 NONE
-site rv32imac esp32c6-wroom-amp2-n1 console_tx_isr@1/3 NONE
-site rv32imac esp32c6-wroom-amp2-n1 console_tx_isr@2/3 NONE
-site rv32imac esp32c6-wroom-amp2-n1 console_tx_isr@3/3 NONE
-site rv32imac esp32c6-wroom-amp2-n1 console_tx_flush_sync@1/2 NONE
-site rv32imac esp32c6-wroom-amp2-n1 console_tx_deinit@1/1 NONE
-site rv32imac esp32c6-wroom-amp2-n1 console_tx.cc:insert_locked@1/3 NONE
-site rv32imac esp32c6-wroom-amp2-n1 console_tx.cc:insert_locked@2/3 NONE
-site rv32imac esp32c6-wroom-amp2-n1 console_tx.cc:insert_locked@3/3 NONE
-site rv32imac esp32c6-wroom-amp2-n1 console_tx.cc:drain_in_producer@1/2 NONE
-site rv32imac esp32c6-wroom-amp2-n1 console_tx.cc:drain_in_producer@2/2 NONE
+backend rv32imac esp32c6-wroom kickos::espuart::console::tx_
+backend rv32imac esp32c6-wroom-amp2-n0 kickos::espuart::console::tx_
+backend rv32imac esp32c6-wroom-amp2-n1 NONE
+backend rv32imac esp32c6-wroom-flat kickos::espuart::console::tx_
+backend rv32imac qemu-riscv semihost_console.cc:semihost_tx_
+backend rv32imac qemu-riscv-flat semihost_console.cc:semihost_tx_
 
+backend rxv3 rx72m chip_rx72m.cc:rx_tx_
+backend rxv3 rx72m-flat chip_rx72m.cc:rx_tx_
 
+backend lx6 * kickos::espuart::console::tx_
 
-# The three translating arches. Each preset carries its own chip's backend, so a board added
-# on any of them needs a scope of its own here.
+backend armv8a imx8mp-evk chip_imx8mp.cc:imx_tx_
+backend armv8a qemu-arm64 chip_virt_arm64.cc:pl011_tx_
+backend armv8a qemu-arm64-a710 chip_virt_arm64.cc:pl011_tx_
+backend armv8a qemu-arm64-amp chip_virt_arm64.cc:pl011_tx_
+backend armv8a qemu-arm64-amp2-n0 chip_virt_arm64.cc:pl011_tx_
+backend armv8a qemu-arm64-amp2-n1 chip_virt_arm64.cc:pl011_tx_
+backend armv8a qemu-arm64-amp3-n0 chip_virt_arm64.cc:pl011_tx_
+backend armv8a qemu-arm64-amp3-n1 NONE
+backend armv8a qemu-arm64-amp3-n2 chip_virt_arm64.cc:pl011_tx_
+backend armv8a qemu-arm64-gicv3 chip_virt_arm64.cc:pl011_tx_
+backend armv8a qemu-arm64-smp chip_virt_arm64.cc:pl011_tx_
+backend armv8a qemu-arm64-smp12 chip_virt_arm64.cc:pl011_tx_
+backend armv8a qemu-arm64-smp2 chip_virt_arm64.cc:pl011_tx_
+backend armv8a qemu-arm64-smpiso chip_virt_arm64.cc:pl011_tx_
 
-site armv8a qemu-arm64 console_tx.cc:wait_slot@1/1  chip_virt_arm64.cc:pl011_tx_slot_free
-site armv8a qemu-arm64 console_tx_flush_sync@2/2 chip_virt_arm64.cc:pl011_tx_push
-site armv8a qemu-arm64 console_tx_isr@1/3           chip_virt_arm64.cc:pl011_tx_slot_free
-site armv8a qemu-arm64 console_tx_isr@2/3           chip_virt_arm64.cc:pl011_tx_push
-site armv8a qemu-arm64 console_tx_isr@3/3           chip_virt_arm64.cc:pl011_tx_irq_disable
-site armv8a qemu-arm64 console_tx_flush_sync@1/2    chip_virt_arm64.cc:pl011_tx_irq_disable
-site armv8a qemu-arm64 console_tx_deinit@1/1        chip_virt_arm64.cc:pl011_tx_irq_disable
-site armv8a qemu-arm64 console_tx.cc:insert_locked@1/3 chip_virt_arm64.cc:pl011_tx_irq_enable
-site armv8a qemu-arm64 console_tx.cc:insert_locked@2/3 chip_virt_arm64.cc:pl011_tx_slot_free
-site armv8a qemu-arm64 console_tx.cc:insert_locked@3/3 chip_virt_arm64.cc:pl011_tx_push
-site armv8a qemu-arm64 console_tx.cc:drain_in_producer@1/2 chip_virt_arm64.cc:pl011_tx_slot_free
-site armv8a qemu-arm64 console_tx.cc:drain_in_producer@2/2 chip_virt_arm64.cc:pl011_tx_push
+backend rv64imac qemu-riscv64 chip_virt_rv64.cc:ns16550_tx_
+backend rv64imac qemu-riscv64-smp chip_virt_rv64.cc:ns16550_tx_
+backend rv64imac qemu-riscv64-smp2 chip_virt_rv64.cc:ns16550_tx_
+backend rv64imac qemu-riscv64-sv48 chip_virt_rv64.cc:ns16550_tx_
 
-
-site armv8a qemu-arm64-smp console_tx.cc:wait_slot@1/1  chip_virt_arm64.cc:pl011_tx_slot_free
-site armv8a qemu-arm64-smp console_tx_flush_sync@2/2 chip_virt_arm64.cc:pl011_tx_push
-site armv8a qemu-arm64-smp console_tx_isr@1/3           chip_virt_arm64.cc:pl011_tx_slot_free
-site armv8a qemu-arm64-smp console_tx_isr@2/3           chip_virt_arm64.cc:pl011_tx_push
-site armv8a qemu-arm64-smp console_tx_isr@3/3           chip_virt_arm64.cc:pl011_tx_irq_disable
-site armv8a qemu-arm64-smp console_tx_flush_sync@1/2    chip_virt_arm64.cc:pl011_tx_irq_disable
-site armv8a qemu-arm64-smp console_tx_deinit@1/1        chip_virt_arm64.cc:pl011_tx_irq_disable
-site armv8a qemu-arm64-smp console_tx.cc:insert_locked@1/3   chip_virt_arm64.cc:pl011_tx_irq_enable
-site armv8a qemu-arm64-smp console_tx.cc:insert_locked@2/3   chip_virt_arm64.cc:pl011_tx_slot_free
-site armv8a qemu-arm64-smp console_tx.cc:insert_locked@3/3   chip_virt_arm64.cc:pl011_tx_push
-site armv8a qemu-arm64-smp console_tx.cc:drain_in_producer@1/2 chip_virt_arm64.cc:pl011_tx_slot_free
-site armv8a qemu-arm64-smp console_tx.cc:drain_in_producer@2/2 chip_virt_arm64.cc:pl011_tx_push
-
-site armv8a qemu-arm64-smp2 console_tx.cc:wait_slot@1/1  chip_virt_arm64.cc:pl011_tx_slot_free
-site armv8a qemu-arm64-smp2 console_tx_flush_sync@2/2 chip_virt_arm64.cc:pl011_tx_push
-site armv8a qemu-arm64-smp2 console_tx_isr@1/3           chip_virt_arm64.cc:pl011_tx_slot_free
-site armv8a qemu-arm64-smp2 console_tx_isr@2/3           chip_virt_arm64.cc:pl011_tx_push
-site armv8a qemu-arm64-smp2 console_tx_isr@3/3           chip_virt_arm64.cc:pl011_tx_irq_disable
-site armv8a qemu-arm64-smp2 console_tx_flush_sync@1/2    chip_virt_arm64.cc:pl011_tx_irq_disable
-site armv8a qemu-arm64-smp2 console_tx_deinit@1/1        chip_virt_arm64.cc:pl011_tx_irq_disable
-site armv8a qemu-arm64-smp2 console_tx.cc:insert_locked@1/3   chip_virt_arm64.cc:pl011_tx_irq_enable
-site armv8a qemu-arm64-smp2 console_tx.cc:insert_locked@2/3   chip_virt_arm64.cc:pl011_tx_slot_free
-site armv8a qemu-arm64-smp2 console_tx.cc:insert_locked@3/3   chip_virt_arm64.cc:pl011_tx_push
-site armv8a qemu-arm64-smp2 console_tx.cc:drain_in_producer@1/2 chip_virt_arm64.cc:pl011_tx_slot_free
-site armv8a qemu-arm64-smp2 console_tx.cc:drain_in_producer@2/2 chip_virt_arm64.cc:pl011_tx_push
-
-site armv8a qemu-arm64-smp12 console_tx.cc:wait_slot@1/1  chip_virt_arm64.cc:pl011_tx_slot_free
-site armv8a qemu-arm64-smp12 console_tx_flush_sync@2/2 chip_virt_arm64.cc:pl011_tx_push
-site armv8a qemu-arm64-smp12 console_tx_isr@1/3           chip_virt_arm64.cc:pl011_tx_slot_free
-site armv8a qemu-arm64-smp12 console_tx_isr@2/3           chip_virt_arm64.cc:pl011_tx_push
-site armv8a qemu-arm64-smp12 console_tx_isr@3/3           chip_virt_arm64.cc:pl011_tx_irq_disable
-site armv8a qemu-arm64-smp12 console_tx_flush_sync@1/2    chip_virt_arm64.cc:pl011_tx_irq_disable
-site armv8a qemu-arm64-smp12 console_tx_deinit@1/1        chip_virt_arm64.cc:pl011_tx_irq_disable
-site armv8a qemu-arm64-smp12 console_tx.cc:insert_locked@1/3   chip_virt_arm64.cc:pl011_tx_irq_enable
-site armv8a qemu-arm64-smp12 console_tx.cc:insert_locked@2/3   chip_virt_arm64.cc:pl011_tx_slot_free
-site armv8a qemu-arm64-smp12 console_tx.cc:insert_locked@3/3   chip_virt_arm64.cc:pl011_tx_push
-site armv8a qemu-arm64-smp12 console_tx.cc:drain_in_producer@1/2 chip_virt_arm64.cc:pl011_tx_slot_free
-site armv8a qemu-arm64-smp12 console_tx.cc:drain_in_producer@2/2 chip_virt_arm64.cc:pl011_tx_push
-
-site armv8a qemu-arm64-smpiso console_tx.cc:wait_slot@1/1  chip_virt_arm64.cc:pl011_tx_slot_free
-site armv8a qemu-arm64-smpiso console_tx_flush_sync@2/2 chip_virt_arm64.cc:pl011_tx_push
-site armv8a qemu-arm64-smpiso console_tx_isr@1/3           chip_virt_arm64.cc:pl011_tx_slot_free
-site armv8a qemu-arm64-smpiso console_tx_isr@2/3           chip_virt_arm64.cc:pl011_tx_push
-site armv8a qemu-arm64-smpiso console_tx_isr@3/3           chip_virt_arm64.cc:pl011_tx_irq_disable
-site armv8a qemu-arm64-smpiso console_tx_flush_sync@1/2    chip_virt_arm64.cc:pl011_tx_irq_disable
-site armv8a qemu-arm64-smpiso console_tx_deinit@1/1        chip_virt_arm64.cc:pl011_tx_irq_disable
-site armv8a qemu-arm64-smpiso console_tx.cc:insert_locked@1/3   chip_virt_arm64.cc:pl011_tx_irq_enable
-site armv8a qemu-arm64-smpiso console_tx.cc:insert_locked@2/3   chip_virt_arm64.cc:pl011_tx_slot_free
-site armv8a qemu-arm64-smpiso console_tx.cc:insert_locked@3/3   chip_virt_arm64.cc:pl011_tx_push
-site armv8a qemu-arm64-smpiso console_tx.cc:drain_in_producer@1/2 chip_virt_arm64.cc:pl011_tx_slot_free
-site armv8a qemu-arm64-smpiso console_tx.cc:drain_in_producer@2/2 chip_virt_arm64.cc:pl011_tx_push
-
-site armv8a qemu-arm64-a710 console_tx.cc:wait_slot@1/1  chip_virt_arm64.cc:pl011_tx_slot_free
-site armv8a qemu-arm64-a710 console_tx_flush_sync@2/2 chip_virt_arm64.cc:pl011_tx_push
-site armv8a qemu-arm64-a710 console_tx_isr@1/3           chip_virt_arm64.cc:pl011_tx_slot_free
-site armv8a qemu-arm64-a710 console_tx_isr@2/3           chip_virt_arm64.cc:pl011_tx_push
-site armv8a qemu-arm64-a710 console_tx_isr@3/3           chip_virt_arm64.cc:pl011_tx_irq_disable
-site armv8a qemu-arm64-a710 console_tx_flush_sync@1/2    chip_virt_arm64.cc:pl011_tx_irq_disable
-site armv8a qemu-arm64-a710 console_tx_deinit@1/1        chip_virt_arm64.cc:pl011_tx_irq_disable
-site armv8a qemu-arm64-a710 console_tx.cc:insert_locked@1/3   chip_virt_arm64.cc:pl011_tx_irq_enable
-site armv8a qemu-arm64-a710 console_tx.cc:insert_locked@2/3   chip_virt_arm64.cc:pl011_tx_slot_free
-site armv8a qemu-arm64-a710 console_tx.cc:insert_locked@3/3   chip_virt_arm64.cc:pl011_tx_push
-site armv8a qemu-arm64-a710 console_tx.cc:drain_in_producer@1/2 chip_virt_arm64.cc:pl011_tx_slot_free
-site armv8a qemu-arm64-a710 console_tx.cc:drain_in_producer@2/2 chip_virt_arm64.cc:pl011_tx_push
-
-site armv8a qemu-arm64-gicv3 console_tx.cc:wait_slot@1/1  chip_virt_arm64.cc:pl011_tx_slot_free
-site armv8a qemu-arm64-gicv3 console_tx_flush_sync@2/2 chip_virt_arm64.cc:pl011_tx_push
-site armv8a qemu-arm64-gicv3 console_tx_isr@1/3           chip_virt_arm64.cc:pl011_tx_slot_free
-site armv8a qemu-arm64-gicv3 console_tx_isr@2/3           chip_virt_arm64.cc:pl011_tx_push
-site armv8a qemu-arm64-gicv3 console_tx_isr@3/3           chip_virt_arm64.cc:pl011_tx_irq_disable
-site armv8a qemu-arm64-gicv3 console_tx_flush_sync@1/2    chip_virt_arm64.cc:pl011_tx_irq_disable
-site armv8a qemu-arm64-gicv3 console_tx_deinit@1/1        chip_virt_arm64.cc:pl011_tx_irq_disable
-site armv8a qemu-arm64-gicv3 console_tx.cc:insert_locked@1/3   chip_virt_arm64.cc:pl011_tx_irq_enable
-site armv8a qemu-arm64-gicv3 console_tx.cc:insert_locked@2/3   chip_virt_arm64.cc:pl011_tx_slot_free
-site armv8a qemu-arm64-gicv3 console_tx.cc:insert_locked@3/3   chip_virt_arm64.cc:pl011_tx_push
-site armv8a qemu-arm64-gicv3 console_tx.cc:drain_in_producer@1/2 chip_virt_arm64.cc:pl011_tx_slot_free
-site armv8a qemu-arm64-gicv3 console_tx.cc:drain_in_producer@2/2 chip_virt_arm64.cc:pl011_tx_push
-
-site armv8a qemu-arm64-amp console_tx.cc:wait_slot@1/1  chip_virt_arm64.cc:pl011_tx_slot_free
-site armv8a qemu-arm64-amp console_tx_flush_sync@2/2 chip_virt_arm64.cc:pl011_tx_push
-site armv8a qemu-arm64-amp console_tx_isr@1/3           chip_virt_arm64.cc:pl011_tx_slot_free
-site armv8a qemu-arm64-amp console_tx_isr@2/3           chip_virt_arm64.cc:pl011_tx_push
-site armv8a qemu-arm64-amp console_tx_isr@3/3           chip_virt_arm64.cc:pl011_tx_irq_disable
-site armv8a qemu-arm64-amp console_tx_flush_sync@1/2    chip_virt_arm64.cc:pl011_tx_irq_disable
-site armv8a qemu-arm64-amp console_tx_deinit@1/1        chip_virt_arm64.cc:pl011_tx_irq_disable
-site armv8a qemu-arm64-amp console_tx.cc:insert_locked@1/3   chip_virt_arm64.cc:pl011_tx_irq_enable
-site armv8a qemu-arm64-amp console_tx.cc:insert_locked@2/3   chip_virt_arm64.cc:pl011_tx_slot_free
-site armv8a qemu-arm64-amp console_tx.cc:insert_locked@3/3   chip_virt_arm64.cc:pl011_tx_push
-site armv8a qemu-arm64-amp console_tx.cc:drain_in_producer@1/2 chip_virt_arm64.cc:pl011_tx_slot_free
-site armv8a qemu-arm64-amp console_tx.cc:drain_in_producer@2/2 chip_virt_arm64.cc:pl011_tx_push
-
-site armv8a qemu-arm64-amp2-n0 console_tx.cc:wait_slot@1/1 chip_virt_arm64.cc:pl011_tx_slot_free
-site armv8a qemu-arm64-amp2-n0 console_tx_flush_sync@2/2 chip_virt_arm64.cc:pl011_tx_push
-site armv8a qemu-arm64-amp2-n0 console_tx_isr@1/3 chip_virt_arm64.cc:pl011_tx_slot_free
-site armv8a qemu-arm64-amp2-n0 console_tx_isr@2/3 chip_virt_arm64.cc:pl011_tx_push
-site armv8a qemu-arm64-amp2-n0 console_tx_isr@3/3 chip_virt_arm64.cc:pl011_tx_irq_disable
-site armv8a qemu-arm64-amp2-n0 console_tx_flush_sync@1/2 chip_virt_arm64.cc:pl011_tx_irq_disable
-site armv8a qemu-arm64-amp2-n0 console_tx_deinit@1/1 chip_virt_arm64.cc:pl011_tx_irq_disable
-site armv8a qemu-arm64-amp2-n0 console_tx.cc:insert_locked@1/3 chip_virt_arm64.cc:pl011_tx_irq_enable
-site armv8a qemu-arm64-amp2-n0 console_tx.cc:insert_locked@2/3 chip_virt_arm64.cc:pl011_tx_slot_free
-site armv8a qemu-arm64-amp2-n0 console_tx.cc:insert_locked@3/3 chip_virt_arm64.cc:pl011_tx_push
-site armv8a qemu-arm64-amp2-n0 console_tx.cc:drain_in_producer@1/2 chip_virt_arm64.cc:pl011_tx_slot_free
-site armv8a qemu-arm64-amp2-n0 console_tx.cc:drain_in_producer@2/2 chip_virt_arm64.cc:pl011_tx_push
-
-site armv8a qemu-arm64-amp2-n1 console_tx.cc:wait_slot@1/1 chip_virt_arm64.cc:pl011_tx_slot_free
-site armv8a qemu-arm64-amp2-n1 console_tx_flush_sync@2/2 chip_virt_arm64.cc:pl011_tx_push
-site armv8a qemu-arm64-amp2-n1 console_tx_isr@1/3 chip_virt_arm64.cc:pl011_tx_slot_free
-site armv8a qemu-arm64-amp2-n1 console_tx_isr@2/3 chip_virt_arm64.cc:pl011_tx_push
-site armv8a qemu-arm64-amp2-n1 console_tx_isr@3/3 chip_virt_arm64.cc:pl011_tx_irq_disable
-site armv8a qemu-arm64-amp2-n1 console_tx_flush_sync@1/2 chip_virt_arm64.cc:pl011_tx_irq_disable
-site armv8a qemu-arm64-amp2-n1 console_tx_deinit@1/1 chip_virt_arm64.cc:pl011_tx_irq_disable
-site armv8a qemu-arm64-amp2-n1 console_tx.cc:insert_locked@1/3 chip_virt_arm64.cc:pl011_tx_irq_enable
-site armv8a qemu-arm64-amp2-n1 console_tx.cc:insert_locked@2/3 chip_virt_arm64.cc:pl011_tx_slot_free
-site armv8a qemu-arm64-amp2-n1 console_tx.cc:insert_locked@3/3 chip_virt_arm64.cc:pl011_tx_push
-site armv8a qemu-arm64-amp2-n1 console_tx.cc:drain_in_producer@1/2 chip_virt_arm64.cc:pl011_tx_slot_free
-site armv8a qemu-arm64-amp2-n1 console_tx.cc:drain_in_producer@2/2 chip_virt_arm64.cc:pl011_tx_push
-
-site armv8a qemu-arm64-amp3-n0 console_tx.cc:wait_slot@1/1 chip_virt_arm64.cc:pl011_tx_slot_free
-site armv8a qemu-arm64-amp3-n0 console_tx_flush_sync@2/2 chip_virt_arm64.cc:pl011_tx_push
-site armv8a qemu-arm64-amp3-n0 console_tx_isr@1/3 chip_virt_arm64.cc:pl011_tx_slot_free
-site armv8a qemu-arm64-amp3-n0 console_tx_isr@2/3 chip_virt_arm64.cc:pl011_tx_push
-site armv8a qemu-arm64-amp3-n0 console_tx_isr@3/3 chip_virt_arm64.cc:pl011_tx_irq_disable
-site armv8a qemu-arm64-amp3-n0 console_tx_flush_sync@1/2 chip_virt_arm64.cc:pl011_tx_irq_disable
-site armv8a qemu-arm64-amp3-n0 console_tx_deinit@1/1 chip_virt_arm64.cc:pl011_tx_irq_disable
-site armv8a qemu-arm64-amp3-n0 console_tx.cc:insert_locked@1/3 chip_virt_arm64.cc:pl011_tx_irq_enable
-site armv8a qemu-arm64-amp3-n0 console_tx.cc:insert_locked@2/3 chip_virt_arm64.cc:pl011_tx_slot_free
-site armv8a qemu-arm64-amp3-n0 console_tx.cc:insert_locked@3/3 chip_virt_arm64.cc:pl011_tx_push
-site armv8a qemu-arm64-amp3-n0 console_tx.cc:drain_in_producer@1/2 chip_virt_arm64.cc:pl011_tx_slot_free
-site armv8a qemu-arm64-amp3-n0 console_tx.cc:drain_in_producer@2/2 chip_virt_arm64.cc:pl011_tx_push
-
-site armv8a qemu-arm64-amp3-n1 console_tx.cc:wait_slot@1/1 NONE
-site armv8a qemu-arm64-amp3-n1 console_tx_flush_sync@2/2 NONE
-site armv8a qemu-arm64-amp3-n1 console_tx_isr@1/3 NONE
-site armv8a qemu-arm64-amp3-n1 console_tx_isr@2/3 NONE
-site armv8a qemu-arm64-amp3-n1 console_tx_isr@3/3 NONE
-site armv8a qemu-arm64-amp3-n1 console_tx_flush_sync@1/2 NONE
-site armv8a qemu-arm64-amp3-n1 console_tx_deinit@1/1 NONE
-site armv8a qemu-arm64-amp3-n1 console_tx.cc:insert_locked@1/3 NONE
-site armv8a qemu-arm64-amp3-n1 console_tx.cc:insert_locked@2/3 NONE
-site armv8a qemu-arm64-amp3-n1 console_tx.cc:insert_locked@3/3 NONE
-site armv8a qemu-arm64-amp3-n1 console_tx.cc:drain_in_producer@1/2 NONE
-site armv8a qemu-arm64-amp3-n1 console_tx.cc:drain_in_producer@2/2 NONE
-
-site armv8a qemu-arm64-amp3-n2 console_tx.cc:wait_slot@1/1 chip_virt_arm64.cc:pl011_tx_slot_free
-site armv8a qemu-arm64-amp3-n2 console_tx_flush_sync@2/2 chip_virt_arm64.cc:pl011_tx_push
-site armv8a qemu-arm64-amp3-n2 console_tx_isr@1/3 chip_virt_arm64.cc:pl011_tx_slot_free
-site armv8a qemu-arm64-amp3-n2 console_tx_isr@2/3 chip_virt_arm64.cc:pl011_tx_push
-site armv8a qemu-arm64-amp3-n2 console_tx_isr@3/3 chip_virt_arm64.cc:pl011_tx_irq_disable
-site armv8a qemu-arm64-amp3-n2 console_tx_flush_sync@1/2 chip_virt_arm64.cc:pl011_tx_irq_disable
-site armv8a qemu-arm64-amp3-n2 console_tx_deinit@1/1 chip_virt_arm64.cc:pl011_tx_irq_disable
-site armv8a qemu-arm64-amp3-n2 console_tx.cc:insert_locked@1/3 chip_virt_arm64.cc:pl011_tx_irq_enable
-site armv8a qemu-arm64-amp3-n2 console_tx.cc:insert_locked@2/3 chip_virt_arm64.cc:pl011_tx_slot_free
-site armv8a qemu-arm64-amp3-n2 console_tx.cc:insert_locked@3/3 chip_virt_arm64.cc:pl011_tx_push
-site armv8a qemu-arm64-amp3-n2 console_tx.cc:drain_in_producer@1/2 chip_virt_arm64.cc:pl011_tx_slot_free
-site armv8a qemu-arm64-amp3-n2 console_tx.cc:drain_in_producer@2/2 chip_virt_arm64.cc:pl011_tx_push
-
-site armv8a imx8mp-evk console_tx.cc:wait_slot@1/1  chip_imx8mp.cc:imx_tx_slot_free
-site armv8a imx8mp-evk console_tx_flush_sync@2/2 chip_imx8mp.cc:imx_tx_push
-site armv8a imx8mp-evk console_tx_isr@1/3           chip_imx8mp.cc:imx_tx_slot_free
-site armv8a imx8mp-evk console_tx_isr@2/3           chip_imx8mp.cc:imx_tx_push
-site armv8a imx8mp-evk console_tx_isr@3/3           chip_imx8mp.cc:imx_tx_irq_disable
-site armv8a imx8mp-evk console_tx_flush_sync@1/2    chip_imx8mp.cc:imx_tx_irq_disable
-site armv8a imx8mp-evk console_tx_deinit@1/1        chip_imx8mp.cc:imx_tx_irq_disable
-site armv8a imx8mp-evk console_tx.cc:insert_locked@1/3   chip_imx8mp.cc:imx_tx_irq_enable
-site armv8a imx8mp-evk console_tx.cc:insert_locked@2/3   chip_imx8mp.cc:imx_tx_slot_free
-site armv8a imx8mp-evk console_tx.cc:insert_locked@3/3   chip_imx8mp.cc:imx_tx_push
-site armv8a imx8mp-evk console_tx.cc:drain_in_producer@1/2 chip_imx8mp.cc:imx_tx_slot_free
-site armv8a imx8mp-evk console_tx.cc:drain_in_producer@2/2 chip_imx8mp.cc:imx_tx_push
-
-site rv64imac qemu-riscv64 console_tx.cc:wait_slot@1/1  chip_virt_rv64.cc:ns16550_tx_slot_free
-site rv64imac qemu-riscv64 console_tx_flush_sync@2/2 chip_virt_rv64.cc:ns16550_tx_push
-site rv64imac qemu-riscv64 console_tx_isr@1/3           chip_virt_rv64.cc:ns16550_tx_slot_free
-site rv64imac qemu-riscv64 console_tx_isr@2/3           chip_virt_rv64.cc:ns16550_tx_push
-site rv64imac qemu-riscv64 console_tx_isr@3/3           chip_virt_rv64.cc:ns16550_tx_irq_disable
-site rv64imac qemu-riscv64 console_tx_flush_sync@1/2    chip_virt_rv64.cc:ns16550_tx_irq_disable
-site rv64imac qemu-riscv64 console_tx_deinit@1/1        chip_virt_rv64.cc:ns16550_tx_irq_disable
-site rv64imac qemu-riscv64 console_tx.cc:insert_locked@1/3 chip_virt_rv64.cc:ns16550_tx_irq_enable
-site rv64imac qemu-riscv64 console_tx.cc:insert_locked@2/3 chip_virt_rv64.cc:ns16550_tx_slot_free
-site rv64imac qemu-riscv64 console_tx.cc:insert_locked@3/3 chip_virt_rv64.cc:ns16550_tx_push
-site rv64imac qemu-riscv64 console_tx.cc:drain_in_producer@1/2 chip_virt_rv64.cc:ns16550_tx_slot_free
-site rv64imac qemu-riscv64 console_tx.cc:drain_in_producer@2/2 chip_virt_rv64.cc:ns16550_tx_push
-
-
-site rv64imac qemu-riscv64-sv48 console_tx.cc:wait_slot@1/1  chip_virt_rv64.cc:ns16550_tx_slot_free
-site rv64imac qemu-riscv64-sv48 console_tx_flush_sync@2/2 chip_virt_rv64.cc:ns16550_tx_push
-site rv64imac qemu-riscv64-sv48 console_tx_isr@1/3           chip_virt_rv64.cc:ns16550_tx_slot_free
-site rv64imac qemu-riscv64-sv48 console_tx_isr@2/3           chip_virt_rv64.cc:ns16550_tx_push
-site rv64imac qemu-riscv64-sv48 console_tx_isr@3/3           chip_virt_rv64.cc:ns16550_tx_irq_disable
-site rv64imac qemu-riscv64-sv48 console_tx_flush_sync@1/2    chip_virt_rv64.cc:ns16550_tx_irq_disable
-site rv64imac qemu-riscv64-sv48 console_tx_deinit@1/1        chip_virt_rv64.cc:ns16550_tx_irq_disable
-site rv64imac qemu-riscv64-sv48 console_tx.cc:insert_locked@1/3 chip_virt_rv64.cc:ns16550_tx_irq_enable
-site rv64imac qemu-riscv64-sv48 console_tx.cc:insert_locked@2/3 chip_virt_rv64.cc:ns16550_tx_slot_free
-site rv64imac qemu-riscv64-sv48 console_tx.cc:insert_locked@3/3 chip_virt_rv64.cc:ns16550_tx_push
-site rv64imac qemu-riscv64-sv48 console_tx.cc:drain_in_producer@1/2 chip_virt_rv64.cc:ns16550_tx_slot_free
-site rv64imac qemu-riscv64-sv48 console_tx.cc:drain_in_producer@2/2 chip_virt_rv64.cc:ns16550_tx_push
-
-site rv64imac qemu-riscv64-smp console_tx.cc:wait_slot@1/1  chip_virt_rv64.cc:ns16550_tx_slot_free
-site rv64imac qemu-riscv64-smp console_tx_flush_sync@2/2 chip_virt_rv64.cc:ns16550_tx_push
-site rv64imac qemu-riscv64-smp console_tx_isr@1/3           chip_virt_rv64.cc:ns16550_tx_slot_free
-site rv64imac qemu-riscv64-smp console_tx_isr@2/3           chip_virt_rv64.cc:ns16550_tx_push
-site rv64imac qemu-riscv64-smp console_tx_isr@3/3           chip_virt_rv64.cc:ns16550_tx_irq_disable
-site rv64imac qemu-riscv64-smp console_tx_flush_sync@1/2    chip_virt_rv64.cc:ns16550_tx_irq_disable
-site rv64imac qemu-riscv64-smp console_tx_deinit@1/1        chip_virt_rv64.cc:ns16550_tx_irq_disable
-site rv64imac qemu-riscv64-smp console_tx.cc:insert_locked@1/3   chip_virt_rv64.cc:ns16550_tx_irq_enable
-site rv64imac qemu-riscv64-smp console_tx.cc:insert_locked@2/3   chip_virt_rv64.cc:ns16550_tx_slot_free
-site rv64imac qemu-riscv64-smp console_tx.cc:insert_locked@3/3   chip_virt_rv64.cc:ns16550_tx_push
-site rv64imac qemu-riscv64-smp console_tx.cc:drain_in_producer@1/2 chip_virt_rv64.cc:ns16550_tx_slot_free
-site rv64imac qemu-riscv64-smp console_tx.cc:drain_in_producer@2/2 chip_virt_rv64.cc:ns16550_tx_push
-
-site rv64imac qemu-riscv64-smp2 console_tx.cc:wait_slot@1/1  chip_virt_rv64.cc:ns16550_tx_slot_free
-site rv64imac qemu-riscv64-smp2 console_tx_flush_sync@2/2 chip_virt_rv64.cc:ns16550_tx_push
-site rv64imac qemu-riscv64-smp2 console_tx_isr@1/3           chip_virt_rv64.cc:ns16550_tx_slot_free
-site rv64imac qemu-riscv64-smp2 console_tx_isr@2/3           chip_virt_rv64.cc:ns16550_tx_push
-site rv64imac qemu-riscv64-smp2 console_tx_isr@3/3           chip_virt_rv64.cc:ns16550_tx_irq_disable
-site rv64imac qemu-riscv64-smp2 console_tx_flush_sync@1/2    chip_virt_rv64.cc:ns16550_tx_irq_disable
-site rv64imac qemu-riscv64-smp2 console_tx_deinit@1/1        chip_virt_rv64.cc:ns16550_tx_irq_disable
-site rv64imac qemu-riscv64-smp2 console_tx.cc:insert_locked@1/3   chip_virt_rv64.cc:ns16550_tx_irq_enable
-site rv64imac qemu-riscv64-smp2 console_tx.cc:insert_locked@2/3   chip_virt_rv64.cc:ns16550_tx_slot_free
-site rv64imac qemu-riscv64-smp2 console_tx.cc:insert_locked@3/3   chip_virt_rv64.cc:ns16550_tx_push
-site rv64imac qemu-riscv64-smp2 console_tx.cc:drain_in_producer@1/2 chip_virt_rv64.cc:ns16550_tx_slot_free
-site rv64imac qemu-riscv64-smp2 console_tx.cc:drain_in_producer@2/2 chip_virt_rv64.cc:ns16550_tx_push
-
-# Every x86_64 preset uses the q35 COM1 backend, including SMP variants.
-site x86_64 * console_tx.cc:wait_slot@1/1  console_q35.cc:q35_tx_slot_free
-site x86_64 * console_tx_flush_sync@2/2 console_q35.cc:q35_tx_push
-site x86_64 * console_tx_isr@1/3           console_q35.cc:q35_tx_slot_free
-site x86_64 * console_tx_isr@2/3           console_q35.cc:q35_tx_push
-site x86_64 * console_tx_isr@3/3           console_q35.cc:q35_tx_irq_disable
-site x86_64 * console_tx_flush_sync@1/2    console_q35.cc:q35_tx_irq_disable
-site x86_64 * console_tx_deinit@1/1        console_q35.cc:q35_tx_irq_disable
-site x86_64 * console_tx.cc:insert_locked@1/3 console_q35.cc:q35_tx_irq_enable
-site x86_64 * console_tx.cc:insert_locked@2/3 console_q35.cc:q35_tx_slot_free
-site x86_64 * console_tx.cc:insert_locked@3/3 console_q35.cc:q35_tx_push
-site x86_64 * console_tx.cc:drain_in_producer@1/2 console_q35.cc:q35_tx_slot_free
-site x86_64 * console_tx.cc:drain_in_producer@2/2 console_q35.cc:q35_tx_push
-
+backend x86_64 * console_q35.cc:q35_tx_
 
 # POINTER B: Kernel::irq_table[irq].handler.
 # irq_init fills every entry with irq_default_handler. Userspace cannot install
@@ -363,347 +153,6 @@ site armv7m * kickos_isr_irq@1/1 irq.cc:irq_default_handler \
                                  irq.cc:irq_event_isr \
                                  console_tx.cc:console_tx_isr_trampoline
 
-# --- armv7m: ConsoleTxRing::backend, per board ----------------------------------
-# The console backend is per BOARD, so every armv7m preset is bound: a '*' record would bind a
-# board that HAS a backend to nothing. The four MPS2 boards bind the semihosting slots.
-#
-# All twelve sites are declared whatever the posture: a flat variant reaches four of them where
-# an enforcing one reaches nine.
-
-site armv7m qemu console_tx.cc:wait_slot@1/1  semihost_console.cc:semihost_tx_slot_free
-site armv7m qemu console_tx_flush_sync@2/2 semihost_console.cc:semihost_tx_push
-site armv7m qemu console_tx_isr@1/3           semihost_console.cc:semihost_tx_slot_free
-site armv7m qemu console_tx_isr@2/3           semihost_console.cc:semihost_tx_push
-site armv7m qemu console_tx_isr@3/3           semihost_console.cc:semihost_tx_irq_disable
-site armv7m qemu console_tx_flush_sync@1/2    semihost_console.cc:semihost_tx_irq_disable
-site armv7m qemu console_tx_deinit@1/1        semihost_console.cc:semihost_tx_irq_disable
-site armv7m qemu console_tx.cc:insert_locked@1/3 semihost_console.cc:semihost_tx_irq_enable
-site armv7m qemu console_tx.cc:insert_locked@2/3 semihost_console.cc:semihost_tx_slot_free
-site armv7m qemu console_tx.cc:insert_locked@3/3 semihost_console.cc:semihost_tx_push
-site armv7m qemu console_tx.cc:drain_in_producer@1/2 semihost_console.cc:semihost_tx_slot_free
-site armv7m qemu console_tx.cc:drain_in_producer@2/2 semihost_console.cc:semihost_tx_push
-site armv7m qemu-tick console_tx.cc:wait_slot@1/1  semihost_console.cc:semihost_tx_slot_free
-site armv7m qemu-tick console_tx_flush_sync@2/2 semihost_console.cc:semihost_tx_push
-site armv7m qemu-tick console_tx_isr@1/3           semihost_console.cc:semihost_tx_slot_free
-site armv7m qemu-tick console_tx_isr@2/3           semihost_console.cc:semihost_tx_push
-site armv7m qemu-tick console_tx_isr@3/3           semihost_console.cc:semihost_tx_irq_disable
-site armv7m qemu-tick console_tx_flush_sync@1/2    semihost_console.cc:semihost_tx_irq_disable
-site armv7m qemu-tick console_tx_deinit@1/1        semihost_console.cc:semihost_tx_irq_disable
-site armv7m qemu-tick console_tx.cc:insert_locked@1/3 semihost_console.cc:semihost_tx_irq_enable
-site armv7m qemu-tick console_tx.cc:insert_locked@2/3 semihost_console.cc:semihost_tx_slot_free
-site armv7m qemu-tick console_tx.cc:insert_locked@3/3 semihost_console.cc:semihost_tx_push
-site armv7m qemu-tick console_tx.cc:drain_in_producer@1/2 semihost_console.cc:semihost_tx_slot_free
-site armv7m qemu-tick console_tx.cc:drain_in_producer@2/2 semihost_console.cc:semihost_tx_push
-
-site armv7m qemu-flat console_tx.cc:wait_slot@1/1  semihost_console.cc:semihost_tx_slot_free
-site armv7m qemu-flat console_tx_flush_sync@2/2 semihost_console.cc:semihost_tx_push
-site armv7m qemu-flat console_tx_isr@1/3           semihost_console.cc:semihost_tx_slot_free
-site armv7m qemu-flat console_tx_isr@2/3           semihost_console.cc:semihost_tx_push
-site armv7m qemu-flat console_tx_isr@3/3           semihost_console.cc:semihost_tx_irq_disable
-site armv7m qemu-flat console_tx_flush_sync@1/2    semihost_console.cc:semihost_tx_irq_disable
-site armv7m qemu-flat console_tx_deinit@1/1        semihost_console.cc:semihost_tx_irq_disable
-site armv7m qemu-flat console_tx.cc:insert_locked@1/3 semihost_console.cc:semihost_tx_irq_enable
-site armv7m qemu-flat console_tx.cc:insert_locked@2/3 semihost_console.cc:semihost_tx_slot_free
-site armv7m qemu-flat console_tx.cc:insert_locked@3/3 semihost_console.cc:semihost_tx_push
-site armv7m qemu-flat console_tx.cc:drain_in_producer@1/2 semihost_console.cc:semihost_tx_slot_free
-site armv7m qemu-flat console_tx.cc:drain_in_producer@2/2 semihost_console.cc:semihost_tx_push
-
-site armv7m qemu-telem console_tx.cc:wait_slot@1/1  semihost_console.cc:semihost_tx_slot_free
-site armv7m qemu-telem console_tx_flush_sync@2/2 semihost_console.cc:semihost_tx_push
-site armv7m qemu-telem console_tx_isr@1/3           semihost_console.cc:semihost_tx_slot_free
-site armv7m qemu-telem console_tx_isr@2/3           semihost_console.cc:semihost_tx_push
-site armv7m qemu-telem console_tx_isr@3/3           semihost_console.cc:semihost_tx_irq_disable
-site armv7m qemu-telem console_tx_flush_sync@1/2    semihost_console.cc:semihost_tx_irq_disable
-site armv7m qemu-telem console_tx_deinit@1/1        semihost_console.cc:semihost_tx_irq_disable
-site armv7m qemu-telem console_tx.cc:insert_locked@1/3 semihost_console.cc:semihost_tx_irq_enable
-site armv7m qemu-telem console_tx.cc:insert_locked@2/3 semihost_console.cc:semihost_tx_slot_free
-site armv7m qemu-telem console_tx.cc:insert_locked@3/3 semihost_console.cc:semihost_tx_push
-site armv7m qemu-telem console_tx.cc:drain_in_producer@1/2 semihost_console.cc:semihost_tx_slot_free
-site armv7m qemu-telem console_tx.cc:drain_in_producer@2/2 semihost_console.cc:semihost_tx_push
-
-site armv7m qemu-m3 console_tx.cc:wait_slot@1/1  semihost_console.cc:semihost_tx_slot_free
-site armv7m qemu-m3 console_tx_flush_sync@2/2 semihost_console.cc:semihost_tx_push
-site armv7m qemu-m3 console_tx_isr@1/3           semihost_console.cc:semihost_tx_slot_free
-site armv7m qemu-m3 console_tx_isr@2/3           semihost_console.cc:semihost_tx_push
-site armv7m qemu-m3 console_tx_isr@3/3           semihost_console.cc:semihost_tx_irq_disable
-site armv7m qemu-m3 console_tx_flush_sync@1/2    semihost_console.cc:semihost_tx_irq_disable
-site armv7m qemu-m3 console_tx_deinit@1/1        semihost_console.cc:semihost_tx_irq_disable
-site armv7m qemu-m3 console_tx.cc:insert_locked@1/3 semihost_console.cc:semihost_tx_irq_enable
-site armv7m qemu-m3 console_tx.cc:insert_locked@2/3 semihost_console.cc:semihost_tx_slot_free
-site armv7m qemu-m3 console_tx.cc:insert_locked@3/3 semihost_console.cc:semihost_tx_push
-site armv7m qemu-m3 console_tx.cc:drain_in_producer@1/2 semihost_console.cc:semihost_tx_slot_free
-site armv7m qemu-m3 console_tx.cc:drain_in_producer@2/2 semihost_console.cc:semihost_tx_push
-
-site armv7m qemu-m3-flat console_tx.cc:wait_slot@1/1  semihost_console.cc:semihost_tx_slot_free
-site armv7m qemu-m3-flat console_tx_flush_sync@2/2 semihost_console.cc:semihost_tx_push
-site armv7m qemu-m3-flat console_tx_isr@1/3           semihost_console.cc:semihost_tx_slot_free
-site armv7m qemu-m3-flat console_tx_isr@2/3           semihost_console.cc:semihost_tx_push
-site armv7m qemu-m3-flat console_tx_isr@3/3           semihost_console.cc:semihost_tx_irq_disable
-site armv7m qemu-m3-flat console_tx_flush_sync@1/2    semihost_console.cc:semihost_tx_irq_disable
-site armv7m qemu-m3-flat console_tx_deinit@1/1        semihost_console.cc:semihost_tx_irq_disable
-site armv7m qemu-m3-flat console_tx.cc:insert_locked@1/3 semihost_console.cc:semihost_tx_irq_enable
-site armv7m qemu-m3-flat console_tx.cc:insert_locked@2/3 semihost_console.cc:semihost_tx_slot_free
-site armv7m qemu-m3-flat console_tx.cc:insert_locked@3/3 semihost_console.cc:semihost_tx_push
-site armv7m qemu-m3-flat console_tx.cc:drain_in_producer@1/2 semihost_console.cc:semihost_tx_slot_free
-site armv7m qemu-m3-flat console_tx.cc:drain_in_producer@2/2 semihost_console.cc:semihost_tx_push
-
-site armv7m qemu-m7 console_tx.cc:wait_slot@1/1  semihost_console.cc:semihost_tx_slot_free
-site armv7m qemu-m7 console_tx_flush_sync@2/2 semihost_console.cc:semihost_tx_push
-site armv7m qemu-m7 console_tx_isr@1/3           semihost_console.cc:semihost_tx_slot_free
-site armv7m qemu-m7 console_tx_isr@2/3           semihost_console.cc:semihost_tx_push
-site armv7m qemu-m7 console_tx_isr@3/3           semihost_console.cc:semihost_tx_irq_disable
-site armv7m qemu-m7 console_tx_flush_sync@1/2    semihost_console.cc:semihost_tx_irq_disable
-site armv7m qemu-m7 console_tx_deinit@1/1        semihost_console.cc:semihost_tx_irq_disable
-site armv7m qemu-m7 console_tx.cc:insert_locked@1/3 semihost_console.cc:semihost_tx_irq_enable
-site armv7m qemu-m7 console_tx.cc:insert_locked@2/3 semihost_console.cc:semihost_tx_slot_free
-site armv7m qemu-m7 console_tx.cc:insert_locked@3/3 semihost_console.cc:semihost_tx_push
-site armv7m qemu-m7 console_tx.cc:drain_in_producer@1/2 semihost_console.cc:semihost_tx_slot_free
-site armv7m qemu-m7 console_tx.cc:drain_in_producer@2/2 semihost_console.cc:semihost_tx_push
-
-site armv7m qemu-m7-flat console_tx.cc:wait_slot@1/1  semihost_console.cc:semihost_tx_slot_free
-site armv7m qemu-m7-flat console_tx_flush_sync@2/2 semihost_console.cc:semihost_tx_push
-site armv7m qemu-m7-flat console_tx_isr@1/3           semihost_console.cc:semihost_tx_slot_free
-site armv7m qemu-m7-flat console_tx_isr@2/3           semihost_console.cc:semihost_tx_push
-site armv7m qemu-m7-flat console_tx_isr@3/3           semihost_console.cc:semihost_tx_irq_disable
-site armv7m qemu-m7-flat console_tx_flush_sync@1/2    semihost_console.cc:semihost_tx_irq_disable
-site armv7m qemu-m7-flat console_tx_deinit@1/1        semihost_console.cc:semihost_tx_irq_disable
-site armv7m qemu-m7-flat console_tx.cc:insert_locked@1/3 semihost_console.cc:semihost_tx_irq_enable
-site armv7m qemu-m7-flat console_tx.cc:insert_locked@2/3 semihost_console.cc:semihost_tx_slot_free
-site armv7m qemu-m7-flat console_tx.cc:insert_locked@3/3 semihost_console.cc:semihost_tx_push
-site armv7m qemu-m7-flat console_tx.cc:drain_in_producer@1/2 semihost_console.cc:semihost_tx_slot_free
-site armv7m qemu-m7-flat console_tx.cc:drain_in_producer@2/2 semihost_console.cc:semihost_tx_push
-
-site armv7m qemu-m33 console_tx.cc:wait_slot@1/1  semihost_console.cc:semihost_tx_slot_free
-site armv7m qemu-m33 console_tx_flush_sync@2/2 semihost_console.cc:semihost_tx_push
-site armv7m qemu-m33 console_tx_isr@1/3           semihost_console.cc:semihost_tx_slot_free
-site armv7m qemu-m33 console_tx_isr@2/3           semihost_console.cc:semihost_tx_push
-site armv7m qemu-m33 console_tx_isr@3/3           semihost_console.cc:semihost_tx_irq_disable
-site armv7m qemu-m33 console_tx_flush_sync@1/2    semihost_console.cc:semihost_tx_irq_disable
-site armv7m qemu-m33 console_tx_deinit@1/1        semihost_console.cc:semihost_tx_irq_disable
-site armv7m qemu-m33 console_tx.cc:insert_locked@1/3 semihost_console.cc:semihost_tx_irq_enable
-site armv7m qemu-m33 console_tx.cc:insert_locked@2/3 semihost_console.cc:semihost_tx_slot_free
-site armv7m qemu-m33 console_tx.cc:insert_locked@3/3 semihost_console.cc:semihost_tx_push
-site armv7m qemu-m33 console_tx.cc:drain_in_producer@1/2 semihost_console.cc:semihost_tx_slot_free
-site armv7m qemu-m33 console_tx.cc:drain_in_producer@2/2 semihost_console.cc:semihost_tx_push
-
-site armv7m qemu-m33-flat console_tx.cc:wait_slot@1/1  semihost_console.cc:semihost_tx_slot_free
-site armv7m qemu-m33-flat console_tx_flush_sync@2/2 semihost_console.cc:semihost_tx_push
-site armv7m qemu-m33-flat console_tx_isr@1/3           semihost_console.cc:semihost_tx_slot_free
-site armv7m qemu-m33-flat console_tx_isr@2/3           semihost_console.cc:semihost_tx_push
-site armv7m qemu-m33-flat console_tx_isr@3/3           semihost_console.cc:semihost_tx_irq_disable
-site armv7m qemu-m33-flat console_tx_flush_sync@1/2    semihost_console.cc:semihost_tx_irq_disable
-site armv7m qemu-m33-flat console_tx_deinit@1/1        semihost_console.cc:semihost_tx_irq_disable
-site armv7m qemu-m33-flat console_tx.cc:insert_locked@1/3 semihost_console.cc:semihost_tx_irq_enable
-site armv7m qemu-m33-flat console_tx.cc:insert_locked@2/3 semihost_console.cc:semihost_tx_slot_free
-site armv7m qemu-m33-flat console_tx.cc:insert_locked@3/3 semihost_console.cc:semihost_tx_push
-site armv7m qemu-m33-flat console_tx.cc:drain_in_producer@1/2 semihost_console.cc:semihost_tx_slot_free
-site armv7m qemu-m33-flat console_tx.cc:drain_in_producer@2/2 semihost_console.cc:semihost_tx_push
-
-site armv7m frdmk64f console_tx.cc:wait_slot@1/1  chip_mk64f.cc:k64_tx_slot_free
-site armv7m frdmk64f console_tx_flush_sync@2/2 chip_mk64f.cc:k64_tx_push
-site armv7m frdmk64f console_tx_isr@1/3           chip_mk64f.cc:k64_tx_slot_free
-site armv7m frdmk64f console_tx_isr@2/3           chip_mk64f.cc:k64_tx_push
-site armv7m frdmk64f console_tx_isr@3/3           chip_mk64f.cc:k64_tx_irq_disable
-site armv7m frdmk64f console_tx_flush_sync@1/2    chip_mk64f.cc:k64_tx_irq_disable
-site armv7m frdmk64f console_tx_deinit@1/1        chip_mk64f.cc:k64_tx_irq_disable
-site armv7m frdmk64f console_tx.cc:insert_locked@1/3 chip_mk64f.cc:k64_tx_irq_enable
-site armv7m frdmk64f console_tx.cc:insert_locked@2/3 chip_mk64f.cc:k64_tx_slot_free
-site armv7m frdmk64f console_tx.cc:insert_locked@3/3 chip_mk64f.cc:k64_tx_push
-site armv7m frdmk64f console_tx.cc:drain_in_producer@1/2 chip_mk64f.cc:k64_tx_slot_free
-site armv7m frdmk64f console_tx.cc:drain_in_producer@2/2 chip_mk64f.cc:k64_tx_push
-
-site armv7m frdmk64f-flat console_tx.cc:wait_slot@1/1  chip_mk64f.cc:k64_tx_slot_free
-site armv7m frdmk64f-flat console_tx_flush_sync@2/2 chip_mk64f.cc:k64_tx_push
-site armv7m frdmk64f-flat console_tx_isr@1/3           chip_mk64f.cc:k64_tx_slot_free
-site armv7m frdmk64f-flat console_tx_isr@2/3           chip_mk64f.cc:k64_tx_push
-site armv7m frdmk64f-flat console_tx_isr@3/3           chip_mk64f.cc:k64_tx_irq_disable
-site armv7m frdmk64f-flat console_tx_flush_sync@1/2    chip_mk64f.cc:k64_tx_irq_disable
-site armv7m frdmk64f-flat console_tx_deinit@1/1        chip_mk64f.cc:k64_tx_irq_disable
-site armv7m frdmk64f-flat console_tx.cc:insert_locked@1/3 chip_mk64f.cc:k64_tx_irq_enable
-site armv7m frdmk64f-flat console_tx.cc:insert_locked@2/3 chip_mk64f.cc:k64_tx_slot_free
-site armv7m frdmk64f-flat console_tx.cc:insert_locked@3/3 chip_mk64f.cc:k64_tx_push
-site armv7m frdmk64f-flat console_tx.cc:drain_in_producer@1/2 chip_mk64f.cc:k64_tx_slot_free
-site armv7m frdmk64f-flat console_tx.cc:drain_in_producer@2/2 chip_mk64f.cc:k64_tx_push
-
-
-site armv7m teensy41 console_tx.cc:wait_slot@1/1  chip_imxrt1062.cc:con_tx_slot_free
-site armv7m teensy41 console_tx_flush_sync@2/2 chip_imxrt1062.cc:con_tx_push
-site armv7m teensy41 console_tx_isr@1/3           chip_imxrt1062.cc:con_tx_slot_free
-site armv7m teensy41 console_tx_isr@2/3           chip_imxrt1062.cc:con_tx_push
-site armv7m teensy41 console_tx_isr@3/3           chip_imxrt1062.cc:con_tx_irq_disable
-site armv7m teensy41 console_tx_flush_sync@1/2    chip_imxrt1062.cc:con_tx_irq_disable
-site armv7m teensy41 console_tx_deinit@1/1        chip_imxrt1062.cc:con_tx_irq_disable
-site armv7m teensy41 console_tx.cc:insert_locked@1/3 chip_imxrt1062.cc:con_tx_irq_enable
-site armv7m teensy41 console_tx.cc:insert_locked@2/3 chip_imxrt1062.cc:con_tx_slot_free
-site armv7m teensy41 console_tx.cc:insert_locked@3/3 chip_imxrt1062.cc:con_tx_push
-site armv7m teensy41 console_tx.cc:drain_in_producer@1/2 chip_imxrt1062.cc:con_tx_slot_free
-site armv7m teensy41 console_tx.cc:drain_in_producer@2/2 chip_imxrt1062.cc:con_tx_push
-
-site armv7m teensy41-flat console_tx.cc:wait_slot@1/1  chip_imxrt1062.cc:con_tx_slot_free
-site armv7m teensy41-flat console_tx_flush_sync@2/2 chip_imxrt1062.cc:con_tx_push
-site armv7m teensy41-flat console_tx_isr@1/3           chip_imxrt1062.cc:con_tx_slot_free
-site armv7m teensy41-flat console_tx_isr@2/3           chip_imxrt1062.cc:con_tx_push
-site armv7m teensy41-flat console_tx_isr@3/3           chip_imxrt1062.cc:con_tx_irq_disable
-site armv7m teensy41-flat console_tx_flush_sync@1/2    chip_imxrt1062.cc:con_tx_irq_disable
-site armv7m teensy41-flat console_tx_deinit@1/1        chip_imxrt1062.cc:con_tx_irq_disable
-site armv7m teensy41-flat console_tx.cc:insert_locked@1/3 chip_imxrt1062.cc:con_tx_irq_enable
-site armv7m teensy41-flat console_tx.cc:insert_locked@2/3 chip_imxrt1062.cc:con_tx_slot_free
-site armv7m teensy41-flat console_tx.cc:insert_locked@3/3 chip_imxrt1062.cc:con_tx_push
-site armv7m teensy41-flat console_tx.cc:drain_in_producer@1/2 chip_imxrt1062.cc:con_tx_slot_free
-site armv7m teensy41-flat console_tx.cc:drain_in_producer@2/2 chip_imxrt1062.cc:con_tx_push
-
-
-site armv7m xmc4800-relax console_tx.cc:wait_slot@1/1  usic_uart.cc:xmc_tx_slot_free
-site armv7m xmc4800-relax console_tx_flush_sync@2/2 usic_uart.cc:xmc_tx_push
-site armv7m xmc4800-relax console_tx_isr@1/3           usic_uart.cc:xmc_tx_slot_free
-site armv7m xmc4800-relax console_tx_isr@2/3           usic_uart.cc:xmc_tx_push
-site armv7m xmc4800-relax console_tx_isr@3/3           usic_uart.cc:xmc_tx_irq_disable
-site armv7m xmc4800-relax console_tx_flush_sync@1/2    usic_uart.cc:xmc_tx_irq_disable
-site armv7m xmc4800-relax console_tx_deinit@1/1        usic_uart.cc:xmc_tx_irq_disable
-site armv7m xmc4800-relax console_tx.cc:insert_locked@1/3 usic_uart.cc:xmc_tx_irq_enable
-site armv7m xmc4800-relax console_tx.cc:insert_locked@2/3 usic_uart.cc:xmc_tx_slot_free
-site armv7m xmc4800-relax console_tx.cc:insert_locked@3/3 usic_uart.cc:xmc_tx_push
-site armv7m xmc4800-relax console_tx.cc:drain_in_producer@1/2 usic_uart.cc:xmc_tx_slot_free
-site armv7m xmc4800-relax console_tx.cc:drain_in_producer@2/2 usic_uart.cc:xmc_tx_push
-
-site armv7m xmc4800-relax-flat console_tx.cc:wait_slot@1/1  usic_uart.cc:xmc_tx_slot_free
-site armv7m xmc4800-relax-flat console_tx_flush_sync@2/2 usic_uart.cc:xmc_tx_push
-site armv7m xmc4800-relax-flat console_tx_isr@1/3           usic_uart.cc:xmc_tx_slot_free
-site armv7m xmc4800-relax-flat console_tx_isr@2/3           usic_uart.cc:xmc_tx_push
-site armv7m xmc4800-relax-flat console_tx_isr@3/3           usic_uart.cc:xmc_tx_irq_disable
-site armv7m xmc4800-relax-flat console_tx_flush_sync@1/2    usic_uart.cc:xmc_tx_irq_disable
-site armv7m xmc4800-relax-flat console_tx_deinit@1/1        usic_uart.cc:xmc_tx_irq_disable
-site armv7m xmc4800-relax-flat console_tx.cc:insert_locked@1/3 usic_uart.cc:xmc_tx_irq_enable
-site armv7m xmc4800-relax-flat console_tx.cc:insert_locked@2/3 usic_uart.cc:xmc_tx_slot_free
-site armv7m xmc4800-relax-flat console_tx.cc:insert_locked@3/3 usic_uart.cc:xmc_tx_push
-site armv7m xmc4800-relax-flat console_tx.cc:drain_in_producer@1/2 usic_uart.cc:xmc_tx_slot_free
-site armv7m xmc4800-relax-flat console_tx.cc:drain_in_producer@2/2 usic_uart.cc:xmc_tx_push
-
-
-
-site armv7m f411disco console_tx.cc:wait_slot@1/1  chip_stm32f411.cc:f4_tx_slot_free
-site armv7m f411disco console_tx_flush_sync@2/2 chip_stm32f411.cc:f4_tx_push
-site armv7m f411disco console_tx_isr@1/3           chip_stm32f411.cc:f4_tx_slot_free
-site armv7m f411disco console_tx_isr@2/3           chip_stm32f411.cc:f4_tx_push
-site armv7m f411disco console_tx_isr@3/3           chip_stm32f411.cc:f4_tx_irq_disable
-site armv7m f411disco console_tx_flush_sync@1/2    chip_stm32f411.cc:f4_tx_irq_disable
-site armv7m f411disco console_tx_deinit@1/1        chip_stm32f411.cc:f4_tx_irq_disable
-site armv7m f411disco console_tx.cc:insert_locked@1/3 chip_stm32f411.cc:f4_tx_irq_enable
-site armv7m f411disco console_tx.cc:insert_locked@2/3 chip_stm32f411.cc:f4_tx_slot_free
-site armv7m f411disco console_tx.cc:insert_locked@3/3 chip_stm32f411.cc:f4_tx_push
-site armv7m f411disco console_tx.cc:drain_in_producer@1/2 chip_stm32f411.cc:f4_tx_slot_free
-site armv7m f411disco console_tx.cc:drain_in_producer@2/2 chip_stm32f411.cc:f4_tx_push
-
-site armv7m f411disco-flat console_tx.cc:wait_slot@1/1  chip_stm32f411.cc:f4_tx_slot_free
-site armv7m f411disco-flat console_tx_flush_sync@2/2 chip_stm32f411.cc:f4_tx_push
-site armv7m f411disco-flat console_tx_isr@1/3           chip_stm32f411.cc:f4_tx_slot_free
-site armv7m f411disco-flat console_tx_isr@2/3           chip_stm32f411.cc:f4_tx_push
-site armv7m f411disco-flat console_tx_isr@3/3           chip_stm32f411.cc:f4_tx_irq_disable
-site armv7m f411disco-flat console_tx_flush_sync@1/2    chip_stm32f411.cc:f4_tx_irq_disable
-site armv7m f411disco-flat console_tx_deinit@1/1        chip_stm32f411.cc:f4_tx_irq_disable
-site armv7m f411disco-flat console_tx.cc:insert_locked@1/3 chip_stm32f411.cc:f4_tx_irq_enable
-site armv7m f411disco-flat console_tx.cc:insert_locked@2/3 chip_stm32f411.cc:f4_tx_slot_free
-site armv7m f411disco-flat console_tx.cc:insert_locked@3/3 chip_stm32f411.cc:f4_tx_push
-site armv7m f411disco-flat console_tx.cc:drain_in_producer@1/2 chip_stm32f411.cc:f4_tx_slot_free
-site armv7m f411disco-flat console_tx.cc:drain_in_producer@2/2 chip_stm32f411.cc:f4_tx_push
-
-
-
-site armv7m blackpill console_tx.cc:wait_slot@1/1  chip_stm32f411.cc:f4_tx_slot_free
-site armv7m blackpill console_tx_flush_sync@2/2 chip_stm32f411.cc:f4_tx_push
-site armv7m blackpill console_tx_isr@1/3           chip_stm32f411.cc:f4_tx_slot_free
-site armv7m blackpill console_tx_isr@2/3           chip_stm32f411.cc:f4_tx_push
-site armv7m blackpill console_tx_isr@3/3           chip_stm32f411.cc:f4_tx_irq_disable
-site armv7m blackpill console_tx_flush_sync@1/2    chip_stm32f411.cc:f4_tx_irq_disable
-site armv7m blackpill console_tx_deinit@1/1        chip_stm32f411.cc:f4_tx_irq_disable
-site armv7m blackpill console_tx.cc:insert_locked@1/3 chip_stm32f411.cc:f4_tx_irq_enable
-site armv7m blackpill console_tx.cc:insert_locked@2/3 chip_stm32f411.cc:f4_tx_slot_free
-site armv7m blackpill console_tx.cc:insert_locked@3/3 chip_stm32f411.cc:f4_tx_push
-site armv7m blackpill console_tx.cc:drain_in_producer@1/2 chip_stm32f411.cc:f4_tx_slot_free
-site armv7m blackpill console_tx.cc:drain_in_producer@2/2 chip_stm32f411.cc:f4_tx_push
-
-site armv7m blackpill-flat console_tx.cc:wait_slot@1/1  chip_stm32f411.cc:f4_tx_slot_free
-site armv7m blackpill-flat console_tx_flush_sync@2/2 chip_stm32f411.cc:f4_tx_push
-site armv7m blackpill-flat console_tx_isr@1/3           chip_stm32f411.cc:f4_tx_slot_free
-site armv7m blackpill-flat console_tx_isr@2/3           chip_stm32f411.cc:f4_tx_push
-site armv7m blackpill-flat console_tx_isr@3/3           chip_stm32f411.cc:f4_tx_irq_disable
-site armv7m blackpill-flat console_tx_flush_sync@1/2    chip_stm32f411.cc:f4_tx_irq_disable
-site armv7m blackpill-flat console_tx_deinit@1/1        chip_stm32f411.cc:f4_tx_irq_disable
-site armv7m blackpill-flat console_tx.cc:insert_locked@1/3 chip_stm32f411.cc:f4_tx_irq_enable
-site armv7m blackpill-flat console_tx.cc:insert_locked@2/3 chip_stm32f411.cc:f4_tx_slot_free
-site armv7m blackpill-flat console_tx.cc:insert_locked@3/3 chip_stm32f411.cc:f4_tx_push
-site armv7m blackpill-flat console_tx.cc:drain_in_producer@1/2 chip_stm32f411.cc:f4_tx_slot_free
-site armv7m blackpill-flat console_tx.cc:drain_in_producer@2/2 chip_stm32f411.cc:f4_tx_push
-
-
-site armv7m due console_tx.cc:wait_slot@1/1  chip_sam3x8e.cc:sam_tx_slot_free
-site armv7m due console_tx_flush_sync@2/2 chip_sam3x8e.cc:sam_tx_push
-site armv7m due console_tx_isr@1/3           chip_sam3x8e.cc:sam_tx_slot_free
-site armv7m due console_tx_isr@2/3           chip_sam3x8e.cc:sam_tx_push
-site armv7m due console_tx_isr@3/3           chip_sam3x8e.cc:sam_tx_irq_disable
-site armv7m due console_tx_flush_sync@1/2    chip_sam3x8e.cc:sam_tx_irq_disable
-site armv7m due console_tx_deinit@1/1        chip_sam3x8e.cc:sam_tx_irq_disable
-site armv7m due console_tx.cc:insert_locked@1/3 chip_sam3x8e.cc:sam_tx_irq_enable
-site armv7m due console_tx.cc:insert_locked@2/3 chip_sam3x8e.cc:sam_tx_slot_free
-site armv7m due console_tx.cc:insert_locked@3/3 chip_sam3x8e.cc:sam_tx_push
-site armv7m due console_tx.cc:drain_in_producer@1/2 chip_sam3x8e.cc:sam_tx_slot_free
-site armv7m due console_tx.cc:drain_in_producer@2/2 chip_sam3x8e.cc:sam_tx_push
-
-
-site armv7m pizero2350 console_tx.cc:wait_slot@1/1  chip_rp2xxx.cc:tx_slot_free
-site armv7m pizero2350 console_tx_flush_sync@2/2 chip_rp2xxx.cc:tx_push
-site armv7m pizero2350 console_tx_isr@1/3           chip_rp2xxx.cc:tx_slot_free
-site armv7m pizero2350 console_tx_isr@2/3           chip_rp2xxx.cc:tx_push
-site armv7m pizero2350 console_tx_isr@3/3           chip_rp2xxx.cc:tx_irq_disable
-site armv7m pizero2350 console_tx_flush_sync@1/2    chip_rp2xxx.cc:tx_irq_disable
-site armv7m pizero2350 console_tx_deinit@1/1        chip_rp2xxx.cc:tx_irq_disable
-site armv7m pizero2350 console_tx.cc:insert_locked@1/3 chip_rp2xxx.cc:tx_irq_enable
-site armv7m pizero2350 console_tx.cc:insert_locked@2/3 chip_rp2xxx.cc:tx_slot_free
-site armv7m pizero2350 console_tx.cc:insert_locked@3/3 chip_rp2xxx.cc:tx_push
-site armv7m pizero2350 console_tx.cc:drain_in_producer@1/2 chip_rp2xxx.cc:tx_slot_free
-site armv7m pizero2350 console_tx.cc:drain_in_producer@2/2 chip_rp2xxx.cc:tx_push
-
-site armv7m pizero2350-amp2-n0 console_tx.cc:wait_slot@1/1 chip_rp2xxx.cc:tx_slot_free
-site armv7m pizero2350-amp2-n0 console_tx_flush_sync@2/2 chip_rp2xxx.cc:tx_push
-site armv7m pizero2350-amp2-n0 console_tx_isr@1/3 chip_rp2xxx.cc:tx_slot_free
-site armv7m pizero2350-amp2-n0 console_tx_isr@2/3 chip_rp2xxx.cc:tx_push
-site armv7m pizero2350-amp2-n0 console_tx_isr@3/3 chip_rp2xxx.cc:tx_irq_disable
-site armv7m pizero2350-amp2-n0 console_tx_flush_sync@1/2 chip_rp2xxx.cc:tx_irq_disable
-site armv7m pizero2350-amp2-n0 console_tx_deinit@1/1 chip_rp2xxx.cc:tx_irq_disable
-site armv7m pizero2350-amp2-n0 console_tx.cc:insert_locked@1/3 chip_rp2xxx.cc:tx_irq_enable
-site armv7m pizero2350-amp2-n0 console_tx.cc:insert_locked@2/3 chip_rp2xxx.cc:tx_slot_free
-site armv7m pizero2350-amp2-n0 console_tx.cc:insert_locked@3/3 chip_rp2xxx.cc:tx_push
-site armv7m pizero2350-amp2-n0 console_tx.cc:drain_in_producer@1/2 chip_rp2xxx.cc:tx_slot_free
-site armv7m pizero2350-amp2-n0 console_tx.cc:drain_in_producer@2/2 chip_rp2xxx.cc:tx_push
-
-# KICKOS_AMP_CONSOLES gives this node none, so it compiles no TX backend.
-site armv7m pizero2350-amp2-n1 console_tx.cc:wait_slot@1/1  NONE
-site armv7m pizero2350-amp2-n1 console_tx_flush_sync@2/2 NONE
-site armv7m pizero2350-amp2-n1 console_tx_isr@1/3           NONE
-site armv7m pizero2350-amp2-n1 console_tx_isr@2/3           NONE
-site armv7m pizero2350-amp2-n1 console_tx_isr@3/3           NONE
-site armv7m pizero2350-amp2-n1 console_tx_flush_sync@1/2    NONE
-site armv7m pizero2350-amp2-n1 console_tx_deinit@1/1        NONE
-site armv7m pizero2350-amp2-n1 console_tx.cc:insert_locked@1/3 NONE
-site armv7m pizero2350-amp2-n1 console_tx.cc:insert_locked@2/3 NONE
-site armv7m pizero2350-amp2-n1 console_tx.cc:insert_locked@3/3 NONE
-site armv7m pizero2350-amp2-n1 console_tx.cc:drain_in_producer@1/2 NONE
-site armv7m pizero2350-amp2-n1 console_tx.cc:drain_in_producer@2/2 NONE
-
-site armv7m pizero2350-flat console_tx.cc:wait_slot@1/1  chip_rp2xxx.cc:tx_slot_free
-site armv7m pizero2350-flat console_tx_flush_sync@2/2 chip_rp2xxx.cc:tx_push
-site armv7m pizero2350-flat console_tx_isr@1/3           chip_rp2xxx.cc:tx_slot_free
-site armv7m pizero2350-flat console_tx_isr@2/3           chip_rp2xxx.cc:tx_push
-site armv7m pizero2350-flat console_tx_isr@3/3           chip_rp2xxx.cc:tx_irq_disable
-site armv7m pizero2350-flat console_tx_flush_sync@1/2    chip_rp2xxx.cc:tx_irq_disable
-site armv7m pizero2350-flat console_tx_deinit@1/1        chip_rp2xxx.cc:tx_irq_disable
-site armv7m pizero2350-flat console_tx.cc:insert_locked@1/3 chip_rp2xxx.cc:tx_irq_enable
-site armv7m pizero2350-flat console_tx.cc:insert_locked@2/3 chip_rp2xxx.cc:tx_slot_free
-site armv7m pizero2350-flat console_tx.cc:insert_locked@3/3 chip_rp2xxx.cc:tx_push
-site armv7m pizero2350-flat console_tx.cc:drain_in_producer@1/2 chip_rp2xxx.cc:tx_slot_free
-site armv7m pizero2350-flat console_tx.cc:drain_in_producer@2/2 chip_rp2xxx.cc:tx_push
-
-
 # --- armv6m: the IRQ table ------------------------------------------------------
 # armv6m pends PendSV and returns, so notify_raise -> sched::wake -> ... -> arch_switch does not
 # re-enter the scheduler on this stack.
@@ -711,228 +160,10 @@ site armv6m * kickos_isr_irq@1/1 irq.cc:irq_default_handler \
                                  irq.cc:irq_event_isr \
                                  console_tx.cc:console_tx_isr_trampoline
 
-# --- armv6m: ConsoleTxRing::backend, per board ----------------------------------
-# nrf51 binds the semihosting slots. rp2040 has a real PL011 backend, so picopi binds each
-# site to the slot that call reaches.
-
-site armv6m microbit console_tx.cc:wait_slot@1/1  semihost_console.cc:semihost_tx_slot_free
-site armv6m microbit console_tx_flush_sync@2/2 semihost_console.cc:semihost_tx_push
-site armv6m microbit console_tx_isr@1/3           semihost_console.cc:semihost_tx_slot_free
-site armv6m microbit console_tx_isr@2/3           semihost_console.cc:semihost_tx_push
-site armv6m microbit console_tx_isr@3/3           semihost_console.cc:semihost_tx_irq_disable
-site armv6m microbit console_tx_flush_sync@1/2    semihost_console.cc:semihost_tx_irq_disable
-site armv6m microbit console_tx_deinit@1/1        semihost_console.cc:semihost_tx_irq_disable
-site armv6m microbit console_tx.cc:insert_locked@1/3 semihost_console.cc:semihost_tx_irq_enable
-site armv6m microbit console_tx.cc:insert_locked@2/3 semihost_console.cc:semihost_tx_slot_free
-site armv6m microbit console_tx.cc:insert_locked@3/3 semihost_console.cc:semihost_tx_push
-site armv6m microbit console_tx.cc:drain_in_producer@1/2 semihost_console.cc:semihost_tx_slot_free
-site armv6m microbit console_tx.cc:drain_in_producer@2/2 semihost_console.cc:semihost_tx_push
-
-
-
-# The console backend is per BOARD, so every rv32imac preset is bound: qemu-riscv binds the
-# semihosting slots whatever the variant, and all four esp32c6-wroom presets bind the C6 slots.
-
-site rv32imac qemu-riscv-flat console_tx.cc:wait_slot@1/1  semihost_console.cc:semihost_tx_slot_free
-site rv32imac qemu-riscv-flat console_tx_flush_sync@2/2 semihost_console.cc:semihost_tx_push
-site rv32imac qemu-riscv-flat console_tx_isr@1/3           semihost_console.cc:semihost_tx_slot_free
-site rv32imac qemu-riscv-flat console_tx_isr@2/3           semihost_console.cc:semihost_tx_push
-site rv32imac qemu-riscv-flat console_tx_isr@3/3           semihost_console.cc:semihost_tx_irq_disable
-site rv32imac qemu-riscv-flat console_tx_flush_sync@1/2    semihost_console.cc:semihost_tx_irq_disable
-site rv32imac qemu-riscv-flat console_tx_deinit@1/1        semihost_console.cc:semihost_tx_irq_disable
-site rv32imac qemu-riscv-flat console_tx.cc:insert_locked@1/3 semihost_console.cc:semihost_tx_irq_enable
-site rv32imac qemu-riscv-flat console_tx.cc:insert_locked@2/3 semihost_console.cc:semihost_tx_slot_free
-site rv32imac qemu-riscv-flat console_tx.cc:insert_locked@3/3 semihost_console.cc:semihost_tx_push
-site rv32imac qemu-riscv-flat console_tx.cc:drain_in_producer@1/2 semihost_console.cc:semihost_tx_slot_free
-site rv32imac qemu-riscv-flat console_tx.cc:drain_in_producer@2/2 semihost_console.cc:semihost_tx_push
-
-
-site rv32imac esp32c6-wroom console_tx.cc:wait_slot@1/1  kickos::espuart::console::tx_slot_free
-site rv32imac esp32c6-wroom console_tx_flush_sync@2/2 kickos::espuart::console::tx_push
-site rv32imac esp32c6-wroom console_tx_isr@1/3           kickos::espuart::console::tx_slot_free
-site rv32imac esp32c6-wroom console_tx_isr@2/3           kickos::espuart::console::tx_push
-site rv32imac esp32c6-wroom console_tx_isr@3/3           kickos::espuart::console::tx_irq_disable
-site rv32imac esp32c6-wroom console_tx_flush_sync@1/2    kickos::espuart::console::tx_irq_disable
-site rv32imac esp32c6-wroom console_tx_deinit@1/1        kickos::espuart::console::tx_irq_disable
-site rv32imac esp32c6-wroom console_tx.cc:insert_locked@1/3 kickos::espuart::console::tx_irq_enable
-site rv32imac esp32c6-wroom console_tx.cc:insert_locked@2/3 kickos::espuart::console::tx_slot_free
-site rv32imac esp32c6-wroom console_tx.cc:insert_locked@3/3 kickos::espuart::console::tx_push
-site rv32imac esp32c6-wroom console_tx.cc:drain_in_producer@1/2 kickos::espuart::console::tx_slot_free
-site rv32imac esp32c6-wroom console_tx.cc:drain_in_producer@2/2 kickos::espuart::console::tx_push
-
-site rv32imac esp32c6-wroom-flat console_tx.cc:wait_slot@1/1  kickos::espuart::console::tx_slot_free
-site rv32imac esp32c6-wroom-flat console_tx_flush_sync@2/2 kickos::espuart::console::tx_push
-site rv32imac esp32c6-wroom-flat console_tx_isr@1/3           kickos::espuart::console::tx_slot_free
-site rv32imac esp32c6-wroom-flat console_tx_isr@2/3           kickos::espuart::console::tx_push
-site rv32imac esp32c6-wroom-flat console_tx_isr@3/3           kickos::espuart::console::tx_irq_disable
-site rv32imac esp32c6-wroom-flat console_tx_flush_sync@1/2    kickos::espuart::console::tx_irq_disable
-site rv32imac esp32c6-wroom-flat console_tx_deinit@1/1        kickos::espuart::console::tx_irq_disable
-site rv32imac esp32c6-wroom-flat console_tx.cc:insert_locked@1/3 kickos::espuart::console::tx_irq_enable
-site rv32imac esp32c6-wroom-flat console_tx.cc:insert_locked@2/3 kickos::espuart::console::tx_slot_free
-site rv32imac esp32c6-wroom-flat console_tx.cc:insert_locked@3/3 kickos::espuart::console::tx_push
-site rv32imac esp32c6-wroom-flat console_tx.cc:drain_in_producer@1/2 kickos::espuart::console::tx_slot_free
-site rv32imac esp32c6-wroom-flat console_tx.cc:drain_in_producer@2/2 kickos::espuart::console::tx_push
-
-
-# The other two rx72m presets, same board and so the same SCI backend.
-
-site rxv3 rx72m console_tx.cc:wait_slot@1/1  chip_rx72m.cc:rx_tx_slot_free
-site rxv3 rx72m console_tx_flush_sync@2/2 chip_rx72m.cc:rx_tx_push
-site rxv3 rx72m console_tx_isr@1/3           chip_rx72m.cc:rx_tx_slot_free
-site rxv3 rx72m console_tx_isr@2/3           chip_rx72m.cc:rx_tx_push
-site rxv3 rx72m console_tx_isr@3/3           chip_rx72m.cc:rx_tx_irq_disable
-site rxv3 rx72m console_tx_flush_sync@1/2    chip_rx72m.cc:rx_tx_irq_disable
-site rxv3 rx72m console_tx_deinit@1/1        chip_rx72m.cc:rx_tx_irq_disable
-site rxv3 rx72m console_tx.cc:insert_locked@1/3 chip_rx72m.cc:rx_tx_irq_enable
-site rxv3 rx72m console_tx.cc:insert_locked@2/3 chip_rx72m.cc:rx_tx_slot_free
-site rxv3 rx72m console_tx.cc:insert_locked@3/3 chip_rx72m.cc:rx_tx_push
-site rxv3 rx72m console_tx.cc:drain_in_producer@1/2 chip_rx72m.cc:rx_tx_slot_free
-site rxv3 rx72m console_tx.cc:drain_in_producer@2/2 chip_rx72m.cc:rx_tx_push
-
-site rxv3 rx72m-flat console_tx.cc:wait_slot@1/1  chip_rx72m.cc:rx_tx_slot_free
-site rxv3 rx72m-flat console_tx_flush_sync@2/2 chip_rx72m.cc:rx_tx_push
-site rxv3 rx72m-flat console_tx_isr@1/3           chip_rx72m.cc:rx_tx_slot_free
-site rxv3 rx72m-flat console_tx_isr@2/3           chip_rx72m.cc:rx_tx_push
-site rxv3 rx72m-flat console_tx_isr@3/3           chip_rx72m.cc:rx_tx_irq_disable
-site rxv3 rx72m-flat console_tx_flush_sync@1/2    chip_rx72m.cc:rx_tx_irq_disable
-site rxv3 rx72m-flat console_tx_deinit@1/1        chip_rx72m.cc:rx_tx_irq_disable
-site rxv3 rx72m-flat console_tx.cc:insert_locked@1/3 chip_rx72m.cc:rx_tx_irq_enable
-site rxv3 rx72m-flat console_tx.cc:insert_locked@2/3 chip_rx72m.cc:rx_tx_slot_free
-site rxv3 rx72m-flat console_tx.cc:insert_locked@3/3 chip_rx72m.cc:rx_tx_push
-site rxv3 rx72m-flat console_tx.cc:drain_in_producer@1/2 chip_rx72m.cc:rx_tx_slot_free
-site rxv3 rx72m-flat console_tx.cc:drain_in_producer@2/2 chip_rx72m.cc:rx_tx_push
-
-site armv6m picopi console_tx.cc:wait_slot@1/1  chip_rp2xxx.cc:tx_slot_free
-site armv6m picopi console_tx_flush_sync@2/2 chip_rp2xxx.cc:tx_push
-site armv6m picopi console_tx_isr@1/3           chip_rp2xxx.cc:tx_slot_free
-site armv6m picopi console_tx_isr@2/3           chip_rp2xxx.cc:tx_push
-site armv6m picopi console_tx_isr@3/3           chip_rp2xxx.cc:tx_irq_disable
-site armv6m picopi console_tx_flush_sync@1/2    chip_rp2xxx.cc:tx_irq_disable
-site armv6m picopi console_tx_deinit@1/1        chip_rp2xxx.cc:tx_irq_disable
-site armv6m picopi console_tx.cc:insert_locked@1/3 chip_rp2xxx.cc:tx_irq_enable
-site armv6m picopi console_tx.cc:insert_locked@2/3 chip_rp2xxx.cc:tx_slot_free
-site armv6m picopi console_tx.cc:insert_locked@3/3 chip_rp2xxx.cc:tx_push
-site armv6m picopi console_tx.cc:drain_in_producer@1/2 chip_rp2xxx.cc:tx_slot_free
-site armv6m picopi console_tx.cc:drain_in_producer@2/2 chip_rp2xxx.cc:tx_push
-
-site armv6m picopi-flat console_tx.cc:wait_slot@1/1  chip_rp2xxx.cc:tx_slot_free
-site armv6m picopi-flat console_tx_flush_sync@2/2 chip_rp2xxx.cc:tx_push
-site armv6m picopi-flat console_tx_isr@1/3           chip_rp2xxx.cc:tx_slot_free
-site armv6m picopi-flat console_tx_isr@2/3           chip_rp2xxx.cc:tx_push
-site armv6m picopi-flat console_tx_isr@3/3           chip_rp2xxx.cc:tx_irq_disable
-site armv6m picopi-flat console_tx_flush_sync@1/2    chip_rp2xxx.cc:tx_irq_disable
-site armv6m picopi-flat console_tx_deinit@1/1        chip_rp2xxx.cc:tx_irq_disable
-site armv6m picopi-flat console_tx.cc:insert_locked@1/3 chip_rp2xxx.cc:tx_irq_enable
-site armv6m picopi-flat console_tx.cc:insert_locked@2/3 chip_rp2xxx.cc:tx_slot_free
-site armv6m picopi-flat console_tx.cc:insert_locked@3/3 chip_rp2xxx.cc:tx_push
-site armv6m picopi-flat console_tx.cc:drain_in_producer@1/2 chip_rp2xxx.cc:tx_slot_free
-site armv6m picopi-flat console_tx.cc:drain_in_producer@2/2 chip_rp2xxx.cc:tx_push
-
 # xtensa: the IRQ table, as on the other arches.
 site lx6 * kickos_isr_irq@1/1 irq.cc:irq_default_handler \
                               irq.cc:irq_event_isr \
                               console_tx.cc:console_tx_isr_trampoline
-# The console ring's TX backend, one static console_tx_backend per chip (arch/common/esp_uart_console.h).
-site lx6 * console_tx_isr@1/3 kickos::espuart::console::tx_slot_free
-site lx6 * console_tx_isr@2/3 kickos::espuart::console::tx_push
-site lx6 * console_tx_isr@3/3 kickos::espuart::console::tx_irq_disable
-# The same backend through the SYNCHRONOUS drain and the panic flush. Reached from the trap
-# root only above one kernel core, yet declared for every preset: a record is refused when its
-# CALLER is absent from the graph, and these three compile at any core count.
-site lx6 * console_tx.cc:wait_slot@1/1  kickos::espuart::console::tx_slot_free
-site lx6 * console_tx_flush_sync@2/2 kickos::espuart::console::tx_push
-site lx6 * console_tx_flush_sync@1/2    kickos::espuart::console::tx_irq_disable
-# The line insert and the producer drain.
-site lx6 * console_tx.cc:insert_locked@1/3 kickos::espuart::console::tx_irq_enable
-site lx6 * console_tx.cc:insert_locked@2/3 kickos::espuart::console::tx_slot_free
-site lx6 * console_tx.cc:insert_locked@3/3 kickos::espuart::console::tx_push
-site lx6 * console_tx.cc:drain_in_producer@1/2 kickos::espuart::console::tx_slot_free
-site lx6 * console_tx.cc:drain_in_producer@2/2 kickos::espuart::console::tx_push
-
-# --- lx6: the syscall paths an app thread descends ---------------------------------
-# A KickOS syscall is a plain call on this arch, so tests/static/app_stack.py walks an app
-# thread down the kernel's own call paths. The ConsoleTxRing::backend site it meets is the
-# pointer above.
-site lx6 * console_tx_deinit@1/1                 kickos::espuart::console::tx_irq_disable
-# Unlocated edges with no indirect call behind them, read off the reclaimwit image each
-# esp32-wroom preset links: no callx or jx up to each body's last retw. On the two-core presets
-# the callx12 objdump shows past domain_for's last retw.n decodes the padding and the l32r pool
-# of arch_domain_static_regions, which follows it.
-# cap_console_publish calls cap_obj_generation and obj_ref_drop through their ipa clones
-# (.part.0, .isra.0), which gcc's callgraph reports as unlocated indirect calls.
-site lx6 * kickos::cap_console_publish@indirect kickos::cap_obj_generation cap.cc:obj_ref_drop
-site lx6 * kickos::domain_for@indirect           NONE reason: no indirect call in the emitted body
-site lx6 * kickos::endpoint_slot_claim@indirect  NONE reason: no indirect call in the emitted body
-site lx6 * kickos::task_for@indirect              NONE reason: no indirect call in the emitted body
-site lx6 * kickos::kmain@indirect                 NONE reason: no indirect call in the emitted body
-site lx6 * kickos::task_init@indirect             NONE reason: no indirect call in the emitted body
-site lx6 * kickos::domain_init@indirect           NONE reason: no indirect call in the emitted body
-site lx6 * kickos::image_records_publish@indirect NONE reason: no indirect call in the emitted body
-site lx6 * ?kmain.cc:idle_build@indirect          NONE reason: no indirect call in the emitted body
-site lx6 * kickos::task_create_declared@indirect NONE reason: no indirect call in the emitted body
-# gcc labels task_create_locked's .constprop.0 clone "constprop", as it does driver_admit's, so the gate keys it by its mangled tail.
-site lx6 * syscall_thread.cc:_ZN6kickos12_GLOBAL__N_1L18task_create_lockedEmjjPNS0_7CreatedE$constprop$0@indirect NONE reason: no indirect call in the emitted body, decoded from its entry and its branch targets
-site lx6 * syscall_thread.cc:spawn_locked@indirect NONE reason: no indirect call in the emitted body
-site lx6 * kickos::watch_call@indirect NONE reason: no indirect call in the emitted body, each placeholder sits beside target_of's own edge
-
-# --- The task entry of a driver an app creates (user/apps/common/sinkdrv) ----------------------
-# A `?` before a caller binds its site where a graph links it and nothing where it does not.
-site armv7m * ?kickos_driver_task@1/1 ?appsink_start reason: the start of the instance t->entry.driver names, which the composition emits beside its table
-site armv7m * ?kickos::driver::bring_up@1/2 NONE reason: appsink declares no ring block, so block_init is never called
-site armv7m * ?kickos::driver::bring_up@2/2 ?appsink.cc:service reason: the descriptor's thread 0 entry
-site armv6m * ?kickos_driver_task@1/1 ?appsink_start reason: the start of the instance t->entry.driver names, which the composition emits beside its table
-site armv6m * ?kickos::driver::bring_up@1/2 NONE reason: appsink declares no ring block, so block_init is never called
-site armv6m * ?kickos::driver::bring_up@2/2 ?appsink.cc:service reason: the descriptor's thread 0 entry
-site rv32imac * ?kickos_driver_task@1/1 ?appsink_start reason: the start of the instance t->entry.driver names, which the composition emits beside its table
-site rv32imac * ?kickos::driver::bring_up@1/2 NONE reason: appsink declares no ring block, so block_init is never called
-site rv32imac * ?kickos::driver::bring_up@2/2 ?appsink.cc:service reason: the descriptor's thread 0 entry
-site rxv3 * ?kickos_driver_task@1/1 ?appsink_start reason: the start of the instance t->entry.driver names, which the composition emits beside its table
-site rxv3 * ?kickos::driver::bring_up@1/2 NONE reason: appsink declares no ring block, so block_init is never called
-site rxv3 * ?kickos::driver::bring_up@2/2 ?appsink.cc:service reason: the descriptor's thread 0 entry
-site lx6 * ?kickos_driver_task@1/1 ?appsink_start reason: the start of the instance t->entry.driver names, which the composition emits beside its table
-site lx6 * ?kickos::driver::bring_up@1/2 NONE reason: appsink declares no ring block, so block_init is never called
-site lx6 * ?kickos::driver::bring_up@2/2 ?appsink.cc:service reason: the descriptor's thread 0 entry
-site lx6 * ?kickos::driver::bring_up@indirect NONE reason: no indirect call in the emitted body
-site lx6 * ?kickos_driver_task@indirect ?appsink_start reason: the same call, which gcc emits here with no location
-site rv64imac * ?kickos_driver_task@1/1 ?appsink_start reason: the start of the instance t->entry.driver names, which the composition emits beside its table
-site rv64imac * ?kickos::driver::bring_up@1/2 NONE reason: appsink declares no ring block, so block_init is never called
-site rv64imac * ?kickos::driver::bring_up@2/2 ?appsink.cc:service reason: the descriptor's thread 0 entry
-site armv8a * ?kickos_driver_task@1/1 ?appsink_start reason: the start of the instance t->entry.driver names, which the composition emits beside its table
-site armv8a * ?kickos::driver::bring_up@1/2 NONE reason: appsink declares no ring block, so block_init is never called
-site armv8a * ?kickos::driver::bring_up@2/2 ?appsink.cc:service reason: the descriptor's thread 0 entry
-site x86_64 * ?kickos_driver_task@1/1 ?appsink_start reason: the start of the instance t->entry.driver names, which the composition emits beside its table
-site x86_64 * ?kickos::driver::bring_up@1/2 NONE reason: appsink declares no ring block, so block_init is never called
-site x86_64 * ?kickos::driver::bring_up@2/2 ?appsink.cc:service reason: the descriptor's thread 0 entry
-
-# --- A key's destructor at a thread's end (user/src/gthr.cc) ----------------------------------
-site armv7m * ?gthr.cc:run_destructors@1/1 NONE reason: a key and its destructor are the C++ runtime's, whose code is the toolchain's and in no graph here
-site armv6m * ?gthr.cc:run_destructors@1/1 NONE reason: a key and its destructor are the C++ runtime's, whose code is the toolchain's and in no graph here
-site rv32imac * ?gthr.cc:run_destructors@1/1 NONE reason: a key and its destructor are the C++ runtime's, whose code is the toolchain's and in no graph here
-site rxv3 * ?gthr.cc:run_destructors@1/1 NONE reason: a key and its destructor are the C++ runtime's, whose code is the toolchain's and in no graph here
-site lx6 * ?gthr.cc:run_destructors@1/1 NONE reason: a key and its destructor are the C++ runtime's, whose code is the toolchain's and in no graph here
-site rv64imac * ?gthr.cc:run_destructors@1/1 NONE reason: a key and its destructor are the C++ runtime's, whose code is the toolchain's and in no graph here
-site armv8a * ?gthr.cc:run_destructors@1/1 NONE reason: a key and its destructor are the C++ runtime's, whose code is the toolchain's and in no graph here
-site x86_64 * ?gthr.cc:run_destructors@1/1 NONE reason: a key and its destructor are the C++ runtime's, whose code is the toolchain's and in no graph here
-
-# --- A thread_local destructor at a thread's end (user/src/thread_atexit.cc) ---------------------
-site armv7m * ?thread_atexit.cc:run_list@1/1 NONE reason: only a thread that used a thread_local with a destructor has one to run, and no thread declared here uses one
-site armv6m * ?thread_atexit.cc:run_list@1/1 NONE reason: only a thread that used a thread_local with a destructor has one to run, and no thread declared here uses one
-site rv32imac * ?thread_atexit.cc:run_list@1/1 NONE reason: only a thread that used a thread_local with a destructor has one to run, and no thread declared here uses one
-site rxv3 * ?thread_atexit.cc:run_list@1/1 NONE reason: only a thread that used a thread_local with a destructor has one to run, and no thread declared here uses one
-site lx6 * ?thread_atexit.cc:run_list@1/1 NONE reason: only a thread that used a thread_local with a destructor has one to run, and no thread declared here uses one
-site rv64imac * ?thread_atexit.cc:run_list@1/1 NONE reason: only a thread that used a thread_local with a destructor has one to run, and no thread declared here uses one
-site armv8a * ?thread_atexit.cc:run_list@1/1 NONE reason: only a thread that used a thread_local with a destructor has one to run, and no thread declared here uses one
-site x86_64 * ?thread_atexit.cc:run_list@1/1 NONE reason: only a thread that used a thread_local with a destructor has one to run, and no thread declared here uses one
-
-# --- The release of a dead thread's libc scratch at its exit (user/src/newlib_reent.cc) -------
-site armv7m * ?kickos_reent_release@1/1 newlib_reent.cc:release_scratch reason: the one pointer the heap seat sets
-site armv6m * ?kickos_reent_release@1/1 newlib_reent.cc:release_scratch reason: the one pointer the heap seat sets
-site rv32imac * ?kickos_reent_release@1/1 newlib_reent.cc:release_scratch reason: the one pointer the heap seat sets
-site rxv3 * ?kickos_reent_release@1/1 newlib_reent.cc:release_scratch reason: the one pointer the heap seat sets
-site lx6 * ?kickos_reent_release@1/1 newlib_reent.cc:release_scratch reason: the one pointer the heap seat sets
-site rv64imac * ?kickos_reent_release@1/1 newlib_reent.cc:release_scratch reason: the one pointer the heap seat sets
-site armv8a * ?kickos_reent_release@1/1 newlib_reent.cc:release_scratch reason: the one pointer the heap seat sets
-site x86_64 * ?kickos_reent_release@1/1 newlib_reent.cc:release_scratch reason: the one pointer the heap seat sets
 
 # --- Boot, on the main stack (the stack=main classes) ------------------------------------------
 # The reset handler's walk of .init_array, which cortexm.ld.h and rx72m.ld fill from the kernel
@@ -942,6 +173,17 @@ site armv6m * ?Reset_Handler@1/1 NONE reason: the walk calls nothing, the MSP cl
 site rxv3 * ?rx_reset_handler@1/1 NONE reason: the walk calls nothing, the ISP class's init record refusing a non-empty array
 site lx6 * ?Reset_Handler@1/1 NONE reason: the walk calls nothing, the MAIN class's init record refusing any constructor no walk reaches
 site lx6 * ?chip_esp32.cc:bbpll_write@1/1 NONE reason: _regi2c_impl_write, ROM code with no .ci, run on the boot stack below Reset_Handler's frames alone
+# lx6: unlocated edges with no indirect call behind them, read off the image each esp32-wroom preset
+# links: no callx or jx up to each body's last retw. On the two-core presets the callx12 objdump
+# shows past domain_for's last retw.n decodes the padding and the l32r pool of
+# arch_domain_static_regions, which follows it.
+site lx6 * kickos::domain_for@indirect            NONE reason: no indirect call in the emitted body
+site lx6 * kickos::task_for@indirect              NONE reason: no indirect call in the emitted body
+site lx6 * kickos::kmain@indirect                 NONE reason: no indirect call in the emitted body
+site lx6 * kickos::task_init@indirect             NONE reason: no indirect call in the emitted body
+site lx6 * kickos::domain_init@indirect           NONE reason: no indirect call in the emitted body
+site lx6 * kickos::image_records_publish@indirect NONE reason: no indirect call in the emitted body
+site lx6 * ?kmain.cc:idle_build@indirect          NONE reason: no indirect call in the emitted body
 site rv32imac * ?Reset_Handler@1/1 NONE reason: the walk calls nothing, the MAIN class's init record refusing any constructor no walk reaches
 site rv64imac * ?Reset_Handler@1/1 NONE reason: the walk calls nothing, the MAIN class's init record refusing any constructor no walk reaches
 # selftest_la57, the one image linking the five-level witness, is built only by the presets with

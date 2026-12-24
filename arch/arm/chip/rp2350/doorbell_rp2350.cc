@@ -187,6 +187,7 @@ namespace
         }
         if (why != nullptr)
         {
+            kpanic_enter();
             kickos::kprintf("KickOS: RP2350 ACCESSCTRL 0x%x %s\n", static_cast<unsigned>(kickos_gate_rows[at].reg),
                             why);
             kfault_terminate();
@@ -195,6 +196,7 @@ namespace
                                                                   NODE_CONSOLE.reg, NODE_CORE_COUNT);
         if (unassigned != 0u)
         {
+            kpanic_enter();
             kickos::kprintf("KickOS: RP2350 ACCESSCTRL 0x%x is a kernel's console that no row assigns its node\n",
                             static_cast<unsigned>(unassigned));
             kfault_terminate();
@@ -252,8 +254,6 @@ void kickos_doorbell_raise(uint32_t cores)
 
 // A FULL barrier, and neither half of an acquire/release pair: the pairing it serves is a store
 // then a load on both sides, which is the one direction release and acquire leave free.
-// Reached through a plain call that no callgraph gate follows, so its body is asserted out of
-// the linked image (tests/static/check_ipi_fence.sh).
 void arch_ipi_fence(void)
 {
     __asm volatile("dmb" ::: "memory");

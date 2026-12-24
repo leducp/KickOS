@@ -209,7 +209,7 @@ TEST(ConsoleHeld, APanicInsideARecordIsTheLastWriter)
         kickos::kputs("\nKERNEL PANIC: banner\n");
         kickos::krecord_end();
         EXPECT_EQ(consoleseam::wire(),
-                  "\n=== THREAD FAULT === thread 't1' killed\n\nKERNEL PANIC: banner\n");
+                  "\n=== THREAD FAULT === thread 't1' killed\n" KDIAG_FATAL "\nKERNEL PANIC: banner\n");
         EXPECT_EQ(consoleseam::g_reclaims, 1u) << "the record's end reprogrammed the device again";
     });
 }
@@ -227,7 +227,7 @@ TEST(ConsoleHeld, ARecordEndingInsideAnotherCoresPanicReclaimsNothing)
         kickos::kputs("\nKERNEL PANIC: banner\n");
         EXPECT_EQ(consoleseam::g_reclaims, 1u) << "the record's end reprogrammed the device again";
         EXPECT_EQ(consoleseam::wire(),
-                  "\n=== THREAD FAULT === thread 't1' killed\n\nKERNEL PANIC: banner\n");
+                  "\n=== THREAD FAULT === thread 't1' killed\n" KDIAG_FATAL "\nKERNEL PANIC: banner\n");
     });
 }
 

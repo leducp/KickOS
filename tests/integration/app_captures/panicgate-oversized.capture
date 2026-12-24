@@ -12,4 +12,6 @@
 
 [panicgate] case 4: oversized message
 
+=== FATAL ===
+
 KERNEL PANIC: [panicgate] abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUV...

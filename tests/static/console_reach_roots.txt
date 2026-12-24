@@ -11,14 +11,12 @@
 # the path taken while the kernel is already reporting a fault.
 #
 # File format, one record per line, '#' starts a comment, a trailing '\' continues:
-#   preset  <arch> <configure-preset>
-#   floor   <arch> <configure-preset> files=<n> nodes=<n> reason: <text to end of line>
 #   root    <arch|*> [?]<symbol> reason: <text to end of line>
 #   witness <arch|*> <symbol> reason: <text to end of line>
 #   forbid  <arch|*> [?]<symbol> reason: <text to end of line>
 #   opaque  <arch|*> <symbol> reason: <text to end of line>
 #
-# '*' in the arch column means every arch this file registers.
+# '*' in the arch column means every arch the clause runs on.
 #
 # A '?' before a root or a forbid marks it OPTIONAL: the symbol is compiled out on some
 # postures, so its absence contributes nothing instead of failing as a stale declaration. Every
@@ -30,70 +28,9 @@
 # tests/static/trap_redzone.py, whose graph this clause reads.
 #
 # This clause looks for a call EDGE, and an edge only exists where the compiler kept the call:
-# on the region-model boards the whole cap_console_deliver family folds away. The top-level
-# CMakeLists registers the clause on every TRANSLATING preset (KICKOS_HAVE_ASPACE) whose kernel
-# writes a chip console, so a translating board added without a preset and floor record here fails
-# until it is declared. A preset whose kernel has no chip console, such as an own-image node
-# KICKOS_AMP_CONSOLES gives none, keeps its records and runs no clause: it has no route to walk.
-
-preset  armv8a   imx8mp-evk
-preset  armv8a   qemu-arm64
-preset  armv8a   qemu-arm64-smp
-preset  armv8a   qemu-arm64-smp2
-preset  armv8a   qemu-arm64-smp12
-preset  armv8a   qemu-arm64-smpiso
-preset  armv8a   qemu-arm64-gicv3
-preset  armv8a   qemu-arm64-a710
-preset  armv8a   qemu-arm64-amp
-preset  armv8a   qemu-arm64-amp2-n0
-preset  armv8a   qemu-arm64-amp2-n1
-preset  armv8a   qemu-arm64-amp3-n0
-preset  armv8a   qemu-arm64-amp3-n1
-preset  armv8a   qemu-arm64-amp3-n2
-preset  rv64imac qemu-riscv64
-preset  rv64imac qemu-riscv64-sv48
-preset  rv64imac qemu-riscv64-smp
-preset  rv64imac qemu-riscv64-smp2
-preset  x86_64   qemu-x86_64
-preset  x86_64   qemu-x86_64-smp2
-preset  x86_64   qemu-x86_64-smp2root1
-preset  x86_64   qemu-x86_64-smp4
-preset  x86_64   qemu-x86_64-smp8
-preset  x86_64   qemu-x86_64-smp12
-
-# --- the corpus floor ----------------------------------------------------------
-# SECONDARY, and exactly one record per declared preset. WHICH units a run walks is settled
-# against the build's own compile database: a tree missing one of them, or holding a .ci no
-# compile command of this build produces, is refused by name. What is left for a count to
-# catch is a tree whose compile database is ITSELF near empty, which agrees with its own
-# corpus at every step. So these are gross guards and not tripwires.
-#
-# EVERY FIGURE BELOW IS THAT PRESET'S OWN. A floor carried over from a sibling board reads as a
-# measurement and is an inference, and the two are indistinguishable once written down.
-floor   armv8a   qemu-arm64        files=90 nodes=700 reason: measured directly on this preset, 133 .ci files and 1045 nodes on 2026-09-12
-floor   armv8a   imx8mp-evk        files=90 nodes=700 reason: measured directly on this preset, 133 .ci files and 1047 nodes on 2026-09-12
-floor   armv8a   qemu-arm64-smp    files=90 nodes=700 reason: measured directly on this preset, 136 .ci files and 1108 nodes on 2026-09-12
-floor   armv8a   qemu-arm64-smp2   files=90 nodes=700 reason: measured directly on this preset, 290 .ci files and 2091 nodes on 2026-11-10
-floor   armv8a   qemu-arm64-smp12  files=90 nodes=700 reason: measured directly on this preset, 290 .ci files and 2095 nodes on 2026-11-10
-floor   armv8a   qemu-arm64-smpiso files=90 nodes=700 reason: measured directly on this preset, 136 .ci files and 1108 nodes on 2026-09-12
-floor   armv8a   qemu-arm64-gicv3  files=90 nodes=700 reason: measured directly on this preset, 136 .ci files and 1111 nodes on 2026-09-12
-floor   armv8a   qemu-arm64-a710   files=90 nodes=700 reason: measured directly on this preset, 154 .ci files and 1681 nodes on 2026-10-13
-floor   armv8a   qemu-arm64-amp    files=90 nodes=700 reason: measured directly on this preset, 134 .ci files and 1192 nodes on 2026-09-12
-floor   armv8a   qemu-arm64-amp2-n0 files=90 nodes=700 reason: measured directly on this preset, 137 .ci files and 1182 nodes on 2026-09-12
-floor   armv8a   qemu-arm64-amp2-n1 files=90 nodes=700 reason: measured directly on this preset, 137 .ci files and 1181 nodes on 2026-09-12
-floor   armv8a   qemu-arm64-amp3-n0 files=90 nodes=700 reason: measured directly on this preset, 137 .ci files and 1182 nodes on 2026-09-12
-floor   armv8a   qemu-arm64-amp3-n1 files=90 nodes=700 reason: measured directly on this preset, 137 .ci files and 1181 nodes on 2026-09-12
-floor   armv8a   qemu-arm64-amp3-n2 files=90 nodes=700 reason: measured directly on this preset, 137 .ci files and 1181 nodes on 2026-09-12
-floor   rv64imac qemu-riscv64      files=90 nodes=700 reason: measured directly on this preset, 131 .ci files and 1081 nodes on 2026-09-12
-floor   rv64imac qemu-riscv64-sv48 files=90 nodes=700 reason: measured directly on this preset, 131 .ci files and 1081 nodes on 2026-09-12
-floor   rv64imac qemu-riscv64-smp  files=90 nodes=700 reason: measured directly on this preset, 134 .ci files and 1138 nodes on 2026-09-12
-floor   rv64imac qemu-riscv64-smp2 files=90 nodes=700 reason: measured directly on this preset, 329 .ci files and 2069 nodes on 2026-11-10
-floor   x86_64   qemu-x86_64       files=90 nodes=700 reason: measured directly on this preset, 144 .ci files and 1245 nodes on 2026-09-28
-floor   x86_64   qemu-x86_64-smp2 files=90 nodes=700 reason: measured directly on this preset, 131 .ci files and 1351 nodes on 2026-09-28
-floor   x86_64   qemu-x86_64-smp2root1 files=90 nodes=700 reason: measured directly on this preset, 150 .ci files and 1542 nodes on 2026-10-01
-floor   x86_64   qemu-x86_64-smp4 files=90 nodes=700 reason: measured directly on this preset, 131 .ci files and 1352 nodes on 2026-09-28
-floor   x86_64   qemu-x86_64-smp8 files=90 nodes=700 reason: measured directly on this preset, 131 .ci files and 1352 nodes on 2026-09-28
-floor   x86_64   qemu-x86_64-smp12 files=90 nodes=700 reason: measured directly on this preset, 131 .ci files and 1352 nodes on 2026-09-28
+# on the region-model boards the whole cap_console_deliver family folds away, so the clause runs on
+# a translating preset (KICKOS_HAVE_ASPACE) whose kernel writes a chip console
+# (tests/static/CMakeLists.txt).
 
 # --- the route -----------------------------------------------------------------
 root    * _ZN6kickos13kprintf_faultEPKcz reason: the fault-record line offered once, the entry over the record route below

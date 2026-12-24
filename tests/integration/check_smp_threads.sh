@@ -75,15 +75,13 @@ iso_arg="${6:-0}"
 
 require_number "$want" "the expected core count"
 require_literal "$live" "the liveness pattern"
-# ABOVE ONE CORE THE APP'S OWN FIRST LINE CAN ARRIVE SPLIT, so the liveness pattern is needed as
-# a LITERAL too: a bounded subsequence match is defined over one, and the poll keeps the ERE. An
-# optional leading `^` is the anchor; anything else an ERE gives meaning to is refused rather
-# than matched as text.
+# The poll takes the liveness pattern as an ERE and the verdict as a literal. An optional leading
+# `^` is the anchor; anything else an ERE gives meaning to is refused rather than matched as text.
 live_literal="${live#^}"
 require_literal "$live_literal" "the liveness literal"
 if printf '%s' "$live_literal" | grep -q '[][\\.*+?(){}|$^]'; then
     fail "the liveness pattern [$live] carries an ERE metacharacter past its leading anchor, so
-  it cannot double as the literal a split is tolerated against"
+  it cannot double as a literal"
 fi
 if [ "$want" -le 1 ]; then
     fail "expected core count is $want. At one core there is one vCPU index to find and the
@@ -493,16 +491,6 @@ fi
 runnable="$(printf '%s\n' "$OUT" \
     | sed -n "s/^${RUNNABLE}\([0-9][0-9]*\).*$/\1/p" | tail -n 1)"
 if [ -z "$runnable" ]; then
-    # THE ONE READ IN THIS GATE A SPLIT CANNOT BE TOLERATED FOR, because the assertion needs the
-    # VALUE. A bounded subsequence match answers whether a literal reached the wire and never
-    # which number it carried, `stress: runnable 1` being a subsequence of `stress: runnable 12`,
-    # so a recovered count would be a guess. The two cases are told apart and both refuse.
-    if [ "$(wire_cores)" -gt 1 ] && wire_has "$RUNNABLE"; then
-        fail "the image's '${RUNNABLE}<n>' line reached the wire across $WIRE_SPAN bytes with a
-  kernel status line broken into it, so the realized soak size is UNREADABLE rather than absent.
-  This gate rests on the app holding more runnable threads than the machine has cores, and that
-  count cannot be recovered from a shuffled line"
-    fi
     fail "the image printed no '${RUNNABLE}<n>' line, so the realized soak size is UNKNOWN
   rather than sufficient. This gate rests on the app holding more runnable threads than the
   machine has cores, and nothing here can check that without the app saying so"
@@ -618,9 +606,6 @@ if [ "$POLL_UNTIL_OK" -ne 1 ]; then
 fi
 
 # --- The image's own line, as a cross-check and never as the verdict ----------
-# A REPEAT IS STILL A REPEAT, and only the ABSENCE is a reading a split can explain: this line
-# lands while peers already run threads, which is exactly when the unlocked console has no
-# per-line atomicity, so a byte-exact count of it fails on a wire doing what it is allowed to do.
 count_literal "$SCHED_HEAD$want$SCHED_TAIL"
 if [ "$KOS_COUNT" -gt 1 ]; then
     printf '%s\n' "$OUT" | grep -F -e "$SCHED_HEAD"

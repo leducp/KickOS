@@ -14,7 +14,6 @@ set -u
 
 judge_capture usbcdcwit
 
-jno_panic "a panic on usbcdcwit's path"
 if has '^\[usbcdcwit\] FAIL'; then
     jfail verdict "usbcdcwit reported FAIL"
 fi

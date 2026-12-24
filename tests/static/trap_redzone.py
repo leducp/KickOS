@@ -612,10 +612,26 @@ def in_scope(scope, preset, kernel_cores):
     return False
 
 
+def expanded(path):
+    """The records, each `backend <arch> <preset> <prefix>` as one site per `slot <site> <suffix>`."""
+    slots = []
+    for n, f, _reason in records(path):
+        if f[0] == 'slot' and len(f) == 3:
+            slots.append((f[1], f[2]))
+        elif f[0] == 'backend' and len(f) == 4 and slots:
+            for site, suffix in slots:
+                callee = f[3]
+                if callee != 'NONE':
+                    callee += suffix
+                yield n, ['site', f[1], f[2], site, callee]
+        else:
+            yield n, f
+
+
 def read_bindings(path, arch, preset, kernel_cores):
     """site key as written -> ([(callee spec, optional)], where), [] for an explicit NONE."""
     out = collections.OrderedDict()
-    for n, f, _reason in records(path):
+    for n, f in expanded(path):
         where = '%s:%d' % (path, n)
         # Before the scope filter, so a record for an arch this run does not build is still
         # shape-checked.
@@ -1034,9 +1050,8 @@ class Graph(object):
     def dropped_tus(self, defined):
         """The seam fallbacks the link cannot have extracted.
 
-        A fallback lives alone in a <name>_default.cc unit (arch/CMakeLists.txt, enforced by
-        tests/static/check_seam_defaults.sh), so one whose every global is defined elsewhere
-        is not in the image. Only that naming: two rival non-fallback definitions say nothing
+        A fallback lives alone in a <name>_default.cc unit (arch/CMakeLists.txt), so one whose
+        every global is defined elsewhere is not in the image. Only that naming: two rival non-fallback definitions say nothing
         about which one won, so they stay in and are refused if the walk reaches them.
         """
         skip = set()
@@ -1933,7 +1948,7 @@ def print_classes(path):
 def check_file(path):
     """Shape-check every record in the bindings file, reading no graph."""
     n_records = 0
-    for n, f, _reason in records(path):
+    for n, f in expanded(path):
         check_site_shape('%s:%d' % (path, n), f)
         n_records += 1
     if n_records == 0:

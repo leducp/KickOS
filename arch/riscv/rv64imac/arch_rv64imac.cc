@@ -151,8 +151,9 @@ namespace
     PostRow g_acked[KICKOS_NUM_CORES] = {};
 
     // Store->load, the one order RVWMO does not preserve. FENCE.TSO is not a substitute: it
-    // omits exactly that edge.
-    void fence_store_load(void)
+    // omits exactly that edge. Inlined, as post_to and take_posts are: check_image_rules.sh
+    // (barrier) reads it out of the functions that owe it.
+    __attribute__((always_inline)) inline void fence_store_load(void)
     {
         __asm volatile("fence rw, rw" ::: "memory");
     }
@@ -190,7 +191,7 @@ namespace
     // raise publishes. Without a fence on both sides both reads may be stale at once: this finds
     // the line still owed and coalesces, the owner's handler reads the caller's state from
     // before the raise, and the driver sleeps for good.
-    void post_to(uint32_t hart, uint32_t me, uint32_t bit)
+    __attribute__((always_inline)) inline void post_to(uint32_t hart, uint32_t me, uint32_t bit)
     {
         uint32_t const posted = g_posted[me].to[hart].load();
         fence_store_load();
@@ -204,8 +205,6 @@ namespace
 
     // Moves every raise a peer has posted for this hart into its own row, as raised or, for a
     // line masked here, as pending. Caller's interrupts masked.
-    //
-    // Inlined: check_rv64_irq_fence.sh reads the acked release out of every body that takes.
     __attribute__((always_inline)) inline void take_posts(uint32_t me, IrqRow& row)
     {
         uint32_t taken = 0u;
@@ -281,8 +280,9 @@ namespace
     }
 
     // Store->load, the one order RVWMO does not preserve. FENCE.TSO is not a substitute: it
-    // omits exactly that edge.
-    void fence_store_load(void)
+    // omits exactly that edge. Inlined: check_image_rules.sh (barrier) reads it out of the functions
+    // that owe it.
+    __attribute__((always_inline)) inline void fence_store_load(void)
     {
         __asm volatile("fence rw, rw" ::: "memory");
     }

@@ -158,8 +158,7 @@ void arch_ipi_raise(uint32_t cores)
 #endif
 
 // A FULL barrier: the pairing it serves is a store then a load on both sides, the one direction
-// release and acquire leave free. Reached through a plain call no callgraph gate follows, so
-// its body is asserted out of the linked image (tests/static/check_ipi_fence.sh).
+// release and acquire leave free.
 void arch_ipi_fence(void)
 {
     __asm volatile("fence rw, rw" ::: "memory");

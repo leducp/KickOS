@@ -186,9 +186,6 @@ after_about() {
 
 # The banner the backend's own trap entry prints when it refuses an sp. Carried per arch and
 # not matched loosely, so a refusal that came out of another backend's reporter fails here.
-# THE NOUN CARRIES THE OUTCOME, and matching it is what keeps the two apart on the wire: a
-# contained refusal spells CONTAINED precisely so it does NOT match tests/lib/panic.ere, which
-# every "=== <ARCH> EXCEPTION" and "=== RISC-V TRAP" does.
 wild_refusal_re() { # <arch>
     case "$1" in
         rv32imac) printf '%s' "=== RISC-V CONTAINED \\(wild stack\\)" ;;
@@ -582,9 +579,7 @@ case "$arm" in
             cfail kwrite "$arm: the kernel stored through the U-mode SP into main's word"
         fi
         if [ "$outcome" = contained ]; then
-            # A contained refusal spells its banner CONTAINED, which check_panic_banners keeps
-            # OUT of tests/lib/panic.ere. Without this a terminal panic AFTER the survivor line
-            # satisfied every clause below.
+            # Without this a terminal panic AFTER the survivor line satisfied every clause below.
             assert_no_panic "$arm: something panicked on a run that was supposed to contain"
             refused="$(line_of "$(wild_refusal_re "$arch")")"
             if [ -z "$refused" ]; then

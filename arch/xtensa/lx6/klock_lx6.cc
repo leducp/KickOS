@@ -49,7 +49,7 @@ namespace
 #endif
         }
         // WAITI takes PS.INTLEVEL from its immediate: the unmask and the sleep in one
-        // instruction. Inline, as tests/static/check_lx6_park_mask.sh reads it in the park.
+        // instruction.
         static __attribute__((always_inline)) void sleep(void)
         {
             __asm volatile("waiti 0" ::: "memory");

@@ -325,8 +325,6 @@ void kickos_arm_bad_psp(uint32_t psp, uint32_t need, uint32_t lo, uint32_t hi)
     // NO BLOCK TO REBUILD ON without the blocks: arch_ctx_redirect would fabricate the
     // privileged exit frame on the thread's OWN USER STACK, the write the guard refuses.
     kpanic_enter();
-    // THE NOUN IS THE DISCRIMINATOR. tests/lib/panic.ere matches "=== <ARCH> EXCEPTION", so a
-    // contained refusal spelled that way is indistinguishable from one that ended the system.
 #if KICKOS_PANIC_DUMP
     ::kickos::kprintf(KICKOS_ARM_BANNER_WILD_PSP_WHY, why);
     ::kickos::kprintf("  in %s PSP=0x%x need=%u stack=[0x%x,0x%x)\n", site,

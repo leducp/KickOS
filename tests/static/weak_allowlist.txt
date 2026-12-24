@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: CECILL-C
 # Copyright (c) 2026 Philippe Leduc
 #
-# Every symbol KickOS is allowed to leave WEAK. tests/static/check_seam_defaults.sh (leg 4)
-# fails the build on any other weak symbol, in any archive or in the image. No entry below may
-# be a backend seam: those are resolved by archive-member extraction (arch/CMakeLists.txt).
+# Every symbol KickOS is allowed to leave WEAK. tests/static/check_image_rules.sh, rule weak, refuses
+# any other, in any archive or in the image. No entry below may be a backend seam: those are resolved
+# by archive-member extraction (arch/CMakeLists.txt).
 #
 # One symbol per line; the RX psABI prefixes C identifiers with an underscore, so a
 # KickOS-owned entry is listed in both spellings.

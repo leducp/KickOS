@@ -40,9 +40,7 @@ namespace kickos
 #if KICKOS_KERNEL_CORES > 1
     // Drains this core's asks. Called from the doorbell SERVICE BODY and nowhere else, AFTER it
     // has snapshotted the request sequences and BEFORE it stores the answers: a drain merely
-    // ahead of the answer stores answers work it never did. The service's step types order it
-    // (arch/common/doorbell_protocol.cc), and tests/static/check_route_service_order.sh reads
-    // that the drain step is its caller.
+    // ahead of the answer stores answers work it never did.
     // extern "C" because the arch layer is its only caller and carries no kernel include path.
     extern "C" void kickos_irq_route_service(void);
 #endif

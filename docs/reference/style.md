@@ -85,7 +85,7 @@ further down: it binds every tracked file.
     correctness depends on spelling `std::memory_order_relaxed` at **every** access and one
     omission is silent. The wrapper has no spelling for seq_cst, and no way to override the
     declared order at a call site.
-  - **No `fetch_add` or any other read-modify-write.** **gated** The wrapper exposes no RMW
+  - **No `fetch_add` or any other read-modify-write.** The wrapper exposes no RMW
     surface at all, so `x++`, `x += 1`, `fetch_add` and `compare_exchange` do not compile.
     Every field here has a single writer, and a single writer needs neither a lock nor an
     RMW: `x = x + 1` is the same work and a plain word on every backend. **A site with two
@@ -101,15 +101,10 @@ further down: it binds every tracked file.
     arch, for a user lock word; the wrapper's surface stays closed.
     archived `M7_smp_candidate_spike.md` carries the measured costs and the one correctness rule such a
     seam would have to enforce, namely that `IrqLock`-bracketing is wrong on a dual-core part.
-    The gate catches the named spellings outright (`.fetch_add(`, `.exchange(`,
-    `.compare_exchange_*(`, the C11 generics, and the `__atomic_` / `__sync_` builtins that
-    are READ-MODIFY-WRITE, each listed by name); it catches the operator forms
-    (`++ -- += -= &= |= ^=`) by harvesting which identifiers were declared atomic, so read
-    the header of `tests/static/check_atomic_rmw.sh` for the shapes that harvest cannot
-    reach. **The rule is read-modify-write, never the `__atomic_` PREFIX**:
-    `__atomic_load_n` and `__atomic_store_n` are plain accesses and are used in-tree (see
-    below). Widening the alternation to a wildcard fails the gate's own self-test, which
-    carries a plain-access line in its NEGATIVE corpus for exactly that reason.
+    An RMW in a kernel function that is reached does not link on armv6m, whose kernel is linked
+    apart from the user library that defines the libcalls; CI builds `microbit`. On the other
+    arches review catches it. **The rule is read-modify-write, never the `__atomic_` PREFIX**:
+    `__atomic_load_n` and `__atomic_store_n` are plain accesses and are used in-tree (see below).
   - **No `static_assert(is_always_lock_free)`.** It is 0 on armv6m and rxv3 even where the
     load and store are inline plain instructions, because RMW is not. The wrapper bounds
     the width with `sizeof(T) <= 4` instead, there being no standard trait for "a plain

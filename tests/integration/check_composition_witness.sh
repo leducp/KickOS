@@ -38,9 +38,7 @@
 # tests/lib/gate.sh). With WITNESS_LINK_ONLY=1, on a board no emulator runs, the restart witness
 # stops once it has linked.
 #
-# Above one core user lines can reach the wire shuffled, so a positive is matched whole first
-# and then through wire_has across two adjacent lines (after, tests/lib/gate.sh). Every absence
-# checked below is also a positive above that its defect breaks: a panic or a fault stops the run
+# Every absence checked below is also a positive above that its defect breaks: a panic or a fault stops the run
 # short of the last `sensor: not served`; a widened thread admitted is a refusal line missing; a
 # reading lost, frozen or died holding is a reading of 1 to 15 missing or out of order, or `last
 # reading` not the fifth of its instance; a missing history window is no reading at all.

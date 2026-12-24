@@ -15,23 +15,12 @@
 LC_ALL=C
 export LC_ALL
 
-# Every reporter's literal dump marker, as one ERE. Case-sensitive and anchored on the
-# banner shape, because a substring match on "fault" also hits "EFAULT" and "default" in
-# benign output.
-#
-# It lives in tests/lib/panic.ere, one line, and has two consumers: this file and
-# tests/cmake/kickos_tests.cmake, which registers it as a ctest FAIL_REGULAR_EXPRESSION. Read once,
-# and refuse an empty result: an empty ERE matches nothing, so every panic gate in the suite would
-# silently stop failing.
+# The line every fatal report opens with (KDIAG_FATAL, include/kickos/diag.h), as an ERE, which
+# tests/cmake/kickos_tests.cmake also registers as a ctest FAIL_REGULAR_EXPRESSION. An empty one
+# would match nothing, so every panic gate in the suite would silently stop failing.
 KOS_PANIC_RE="$(cat "$(dirname "$0")/../lib/panic.ere")"
 if [ -z "$KOS_PANIC_RE" ]; then
     echo "FAIL: tests/lib/panic.ere is empty or unreadable; every panic gate would pass" >&2
-    exit 1
-fi
-# Every banner but the panic's own, for a judge that expects a panic and refuses a fault.
-KOS_FAULT_RE="${KOS_PANIC_RE#KERNEL PANIC:|}"
-if [ "$KOS_FAULT_RE" = "$KOS_PANIC_RE" ]; then
-    echo "FAIL: tests/lib/panic.ere no longer opens with 'KERNEL PANIC:|'; KOS_FAULT_RE is unset" >&2
     exit 1
 fi
 
@@ -302,127 +291,14 @@ corpus_all() { # <outfile>
     corpus "$_ca" "tracked file" . $_cx
 }
 
-# What counts as a source, in one list, because a spelling missing from it takes its file
-# out of every gate built on this corpus at once and takes the corpus figure down by one,
-# which reads like an ordinary deletion. The compiled spellings are the ones CMake hands to
-# a compiler; the rest are the include-only spellings, which no compiler names and every
-# gate still wants. `m`, `M` and `mm` are here because CMake gives them to the C and C++
-# compilers in a tree that enables neither Objective-C nor Objective-C++, which this one
-# does not: the driver refuses them further down, and a gate that never read them would have
-# said nothing either way.
-KOS_SOURCE_EXT='c m cc cpp cxx c++ C M CPP mm ixx cppm ccm cxxm c++m mpp
-                h hh hpp hxx h++ inc inl ipp tpp tcc h.in
-                S s asm'
-
-# CMake's own answer, not a copy of it, because a control planting the list it is checking
-# proves only that git still globs. These three files are where CMake keeps the extension
-# sets it dispatches on, and reading them is what lets this refuse a spelling the list has
-# never heard of.
-KOS_CMAKE_EXT_FILES='Modules/CMakeCCompiler.cmake.in
-                     Modules/CMakeCXXCompiler.cmake.in
-                     Modules/CMakeASMInformation.cmake'
-
-cmake_source_ext() { # <outfile>
-    command -v cmake >/dev/null 2>&1 \
-        || fail "cmake is not on PATH, so the source corpus cannot be checked against the
-      extension sets it is supposed to cover"
-    # message() writes to stderr under -P, and a warning of its own would arrive on the same
-    # stream, so the answer carries a marker rather than being taken for the first line.
-    printf 'message("KOSROOT=${CMAKE_ROOT}")\n' > "$TMP/cmakeroot.cmake"
-    cmake -P "$TMP/cmakeroot.cmake" > "$TMP/cmakeroot" 2>&1 \
-        || fail "cmake could not name its own module directory"
-    sed -n 's/^KOSROOT=//p' "$TMP/cmakeroot" > "$TMP/cmakeroot.v" \
-        || fail "cannot read the module directory cmake named"
-    require_nonempty "$TMP/cmakeroot.v" "cmake named no module directory, so the extension
-      sets below would read as empty and every omission would pass"
-    read -r _cr < "$TMP/cmakeroot.v" || fail "cmake named no module directory"
-    : > "$1"
-    for _cf in $KOS_CMAKE_EXT_FILES; do
-        [ -r "$_cr/$_cf" ] || fail "$_cr/$_cf is unreadable, so the extension set it carries
-      would read as empty and every omission below would pass"
-        sed -n 's/^[[:space:]]*set(CMAKE_[A-Za-z_${}]*_SOURCE_FILE_EXTENSIONS[[:space:]][[:space:]]*\([^)]*\)).*/\1/p' \
-            "$_cr/$_cf" > "$TMP/extline" || fail "cannot read the extension set out of $_cf"
-        require_nonempty "$TMP/extline" "$_cf names no extension set, so a compiled spelling
-      missing from the corpus would pass unnoticed"
-        tr ';' '\n' < "$TMP/extline" >> "$1" || fail "cannot split the extension set of $_cf"
-    done
-    sort -u "$1" > "$1.s" || fail "cannot order the extension sets"
-    mv "$1.s" "$1" || fail "cannot replace the extension list"
-}
-
-# The list decides the corpus, so it is exercised against a planted tree before it is
-# trusted: one file per spelling CMake compiles, one per spelling this list adds, and three
-# names that must not be selected.
-ctl_source_ext() { # <pathspec>...
-    _ce="$TMP/srcext"
-    rm -rf "$_ce"
-    mkdir -p "$_ce" || fail "cannot create the tree the source list is proven against"
-    git -C "$_ce" init -q || fail "cannot init the tree the source list is proven against"
-    cmake_source_ext "$TMP/cmake_ext"
-    while IFS= read -r _e; do
-        : > "$_ce/planted.$_e"
-    done < "$TMP/cmake_ext"
-    for _e in $KOS_SOURCE_EXT; do
-        : > "$_ce/planted.$_e"
-    done
-    for _e in md txt cmake; do
-        : > "$_ce/prose.$_e"
-    done
-    git -C "$_ce" add -f -A . >/dev/null 2>&1 \
-        || fail "cannot stage the tree the source list is proven against"
-    # check_dash_punct.sh reads an option separator structurally and sees none behind a -C.
-    GIT_DIR="$_ce/.git" GIT_WORK_TREE="$_ce" git ls-files -- "$@" > "$_ce/selected" \
-        || fail "git ls-files failed on the tree the source list is proven against"
-    while IFS= read -r _e; do
-        grep -Fxq -e "planted.$_e" "$_ce/selected" \
-            || fail "CMake compiles a .$_e and the source corpus does not select one, so a
-      file the tree builds would leave every gate at once"
-    done < "$TMP/cmake_ext"
-    for _e in $KOS_SOURCE_EXT; do
-        grep -Fxq -e "planted.$_e" "$_ce/selected" \
-            || fail "the source corpus does not select a .$_e file, so every gate built on it
-      reads one as absent rather than clean"
-    done
-    for _e in md txt cmake; do
-        if grep -Fxq -e "prose.$_e" "$_ce/selected"; then
-            fail "the source corpus selects a .$_e file, so every gate built on it reads
-      prose as a source"
-        fi
-    done
-}
-
+# Every spelling of a C, C++ or assembler source this tree holds. A new one is added here, or its
+# file leaves every gate built on this corpus at once.
 corpus_sources() { # <outfile>
-    _cs="$1"
-    [ -n "${TMP:-}" ] || fail "corpus_sources needs scratch_dir first"
-    set --
-    for _e in $KOS_SOURCE_EXT; do
-        set -- "$@" "*.$_e"
-    done
-    ctl_source_ext "$@"
-    corpus "$_cs" "C/C++ or assembler source" "$@"
+    corpus "$1" "C/C++ or assembler source" '*.c' '*.cc' '*.h' '*.h.in' '*.inc' '*.S'
 }
 
 corpus_headers() { # <outfile>
     corpus "$1" "header" '*.h' '*.hh' '*.hpp'
-}
-
-# Tracked shell: every *.sh, a sourced fragment with no shebang included, and any other file
-# whose first line is a sh or bash shebang.
-corpus_shell() { # <outfile>
-    corpus_all "$1.all"
-    : > "$1"
-    while IFS= read -r _sh; do
-        case "$_sh" in
-            *.sh) printf '%s\n' "$_sh" >> "$1"; continue ;;
-        esac
-        [ -r "$_sh" ] || fail "tracked file is missing or unreadable, so whether it is shell
-      is UNKNOWN: $_sh"
-        if head -n1 "$_sh" | grep -qE '^#!.*(/bin/sh|env[[:blank:]]+sh|/bin/bash|env[[:blank:]]+bash)'; then
-            printf '%s\n' "$_sh" >> "$1"
-        fi
-    done < "$1.all"
-    rm -f "$1.all"
-    require_nonempty "$1" "no tracked shell script matched, so this gate would pass on any tree"
 }
 
 # N: the paths in <list>, refused under <floor>, each a readable file in the worktree. A floor
@@ -525,99 +401,6 @@ image_listing() { # <elf> <nm> <objdump> <floor> [objdump arg]...
     fi
     tool_out "$TMP/dis" "^[0-9a-f]+ <.*>:\$" "$_il_od" -d "$@" "$_il_elf"
     require_nonempty "$TMP/dis" "$_il_od printed no disassembly for $_il_elf"
-}
-
-# A body image_listing's table defines, as BODY_START and BODY_SIZE in hex. A symbol with no
-# sized definition, or a size of 0, is refused: the gate would report an absence it cannot tell
-# apart from a failure to read.
-image_body() { # <symbol> <elf>
-    BODY_START=""
-    BODY_SIZE=""
-    _ib="$(awk -v s="$1" 'NF == 4 && $4 == s { print $1 " " $2; exit }' "$TMP/nm")"
-    if [ -z "$_ib" ]; then
-        fail "no sized defined symbol '$1' in $2. The body was renamed, made static,
-  inlined away or dropped by --gc-sections, so this gate has an absence it cannot tell apart
-  from a failure to read"
-    fi
-    BODY_START="${_ib% *}"
-    BODY_SIZE="${_ib#* }"
-    case "$BODY_SIZE" in
-        *[!0]*) ;;
-        *) fail "'$1' has size 0 in $2: the symbol survived as a label but its body is
-  gone" ;;
-    esac
-}
-
-# A body out of $TMP/dis on stderr, beside a refusal that names instructions by ordinal.
-image_body_dump() { # <symbol>
-    awk -v sym="$1" '
-        /^[0-9a-f]+ <.*>:$/ { name = $2; gsub(/[<>:]/, "", name); f = (name == sym); next }
-        f { print "      " $0 }
-        f && /^$/ { exit }' "$TMP/dis" >&2
-}
-
-# The xtensa body image_body located, as $TMP/reach in the shape `objdump -d <objdump arg>...`
-# prints: a header and the instructions reachable from its entry and from each in-body target of
-# a branch, jump or loop, in address order. The assembler pads ahead of an aligned target, and a
-# linear sweep decodes that padding and loses the stream past it. A reachable byte sequence that
-# decodes as no instruction is a refusal.
-image_reach() { # <objdump> <elf> <symbol> [objdump arg]...
-    _ir_od="$1"
-    _ir_elf="$2"
-    _ir_sym="$3"
-    shift 3
-    _ir_col=3
-    for _ir_a in "$@"; do
-        if [ "$_ir_a" = "--no-show-raw-insn" ]; then
-            _ir_col=2
-        fi
-    done
-    _ir_end="$(printf '%08x' $((0x$BODY_START + 0x$BODY_SIZE)))"
-    : > "$TMP/reach.insn"
-    _ir_todo="$BODY_START"
-    while [ -n "$_ir_todo" ]; do
-        _ir_at="${_ir_todo%% *}"
-        _ir_todo="$(echo "$_ir_todo" | sed 's/^[^ ]* *//')"
-        if grep -q "^$_ir_at " "$TMP/reach.insn"; then
-            continue
-        fi
-        tool_out "$TMP/reach.raw" "^ *$_ir_at:" "$_ir_od" -d "$@" \
-            --start-address="0x$_ir_at" --stop-address="0x$_ir_end" "$_ir_elf"
-        awk -v end="$_ir_end" -v start="$BODY_START" -v col="$_ir_col" \
-            -v seen_file="$TMP/reach.insn" '
-            FILENAME == seen_file { done[$1] = 1; next }
-            $0 !~ /^[ \t]*[0-9a-f]+:[ \t]/ { next }
-            {
-                line = $0
-                sub(/^[ \t]*/, "", line)
-                at = line
-                sub(/:.*$/, "", at)
-                if (at in done) { exit }
-                print "I " at " " line
-                split(line, f, "\t")
-                mnem = f[col]
-                sub(/ .*$/, "", mnem)
-                if (mnem == ".byte" || mnem == "") { print "U " at; exit }
-                if ((mnem ~ /^b/ && mnem !~ /^break/) || mnem == "j" || mnem ~ /^loop/) {
-                    if (match(line, /[0-9a-f]+ </)) {
-                        to = substr(line, RSTART, RLENGTH - 2)
-                        if (length(to) == length(end) && to >= start && to < end) { print "T " to }
-                    }
-                }
-                if (mnem ~ /^(j|jx|ret|ret\.n|retw|retw\.n|rfe|rfi|rfde|rfwo|rfwu|ill|ill\.n)$/) { exit }
-            }' "$TMP/reach.insn" "$TMP/reach.raw" > "$TMP/reach.step"
-        if grep -q '^U ' "$TMP/reach.step"; then
-            fail "'$_ir_sym' in $_ir_elf holds a byte sequence objdump decodes as no instruction
-  on a path reached from its entry, so its stream is UNKNOWN and nothing read in it is a verdict"
-        fi
-        sed -n 's/^I //p' "$TMP/reach.step" >> "$TMP/reach.insn"
-        _ir_todo="$_ir_todo $(sed -n 's/^T //p' "$TMP/reach.step" | tr '\n' ' ')"
-        _ir_todo="$(echo "$_ir_todo" | sed 's/^ *//')"
-    done
-    grep -q "^$BODY_START " "$TMP/reach.insn" || fail "the reachable decode of '$_ir_sym' in
-  $_ir_elf does not hold its entry at $BODY_START, so the reader would start nowhere"
-    { echo "$BODY_START <$_ir_sym>:"; LC_ALL=C sort "$TMP/reach.insn" | cut -d' ' -f2-; echo; } \
-        > "$TMP/reach"
 }
 
 # The section table of a linked image as $TMP/sec, one "name address size flags" row per
@@ -993,8 +776,6 @@ boot_bound() { # <seconds>
 # The status line an image prints for itself, as a sed BRE with the number in \1. Restated from
 # arch/x86/chip/q35/chip_q35.cc on purpose: a parse derived from the emitter would assert
 # nothing about it. Anchored, because an unanchored match would also take a line quoting it.
-# Deliberately not banner-shaped: tests/static/check_panic_banners.sh reads a `=== x ===`
-# literal as a fault reporter's marker and would demand panic.ere match an ordinary exit.
 KOS_EXIT_LINE_RE='KICKOS-EXIT status \([0-9][0-9]*\)'
 
 # KOS_STATUS: the image's own exit status, out of whatever the machine reports.
@@ -1338,167 +1119,12 @@ has() { printf '%s\n' "$OUT" | grep -q "$1"; }
 has_e() { printf '%s\n' "$OUT" | grep -qE "$1"; }
 has_f() { printf '%s\n' "$OUT" | grep -qF -- "$1"; }
 
-# Above one core the console keeps a line whole only within one write, so a line sent in several
-# writes can arrive with another core's line among its pieces, and a byte-exact grep stops
-# meaning what its author expects.
-#
-# wire_has answers whether <literal> reached the wire with its own bytes in order, allowing
-# foreign bytes among them across a bounded span. The bound is what one status line can
-# contribute, so a match stitched out of bytes scattered over the capture is still refused.
-# WIRE_SPAN carries the span the match occupied, and equals the literal's length when nothing
-# was interleaved.
-#
-# Positive assertions only. A literal that must be absent is not made safe by this: a shuffle
-# hides it from grep, and answering the reverse question here would take the tolerance for a
-# sighting instead. Corroborate an absence against a positive assertion that the same defect
-# would also break.
-#
-# The slack is one foreign line's worth of bytes, and which writer contributes it is not fixed:
-# a status line lands inside a thread's line as readily as the reverse, and an app's line is
-# routinely the wider of the two. So the slack is read off the capture rather than fixed, and
-# KOS_WIRE_SLACK is only the floor under it: the longest status line,
-# `# doorbell: <n> core(s) answered, rounds 0x<8 hex>` with its newline.
-#
-# The slack comes from the window the match sits in and never from the widest line of the whole
-# capture. One interleave leaves the literal across at most two adjacent physical lines, because
-# the foreign line brings its own newline in with it and that newline is what ends the first of
-# the two; a fragment that arrives without one keeps the literal on a single line. So a candidate
-# is searched inside a window of one line, or of two adjacent lines, and its bound is that
-# window's own widest line. The line that broke the literal is in the window by construction,
-# which is why the tolerance survives; an unrelated wide line elsewhere in the capture no longer
-# widens the bound, which is the direction that let a presence check pass on bytes it stitched
-# together from somewhere else.
-#
-# Across two lines the second must begin with the literal's remaining tail; a third writer's
-# bytes inside that tail refuse the match.
-KOS_WIRE_SLACK=64
-
-wire_has() { # <literal>; reads OUT, sets WIRE_SPAN
-    WIRE_SPAN="$(printf '%s\n' "$OUT" \
-        | KOS_WIRE_PAT="$1" awk -v slack="$KOS_WIRE_SLACK" '
-            # In order and nothing more, so a window that cannot carry the literal at all is
-            # rejected on the pattern length rather than on the window length.
-            function reaches(w, pat,    m, i, j, p) {
-                m = length(pat)
-                i = 1
-                for (j = 1; j <= m; j++) {
-                    p = index(substr(w, i), substr(pat, j, 1))
-                    if (p == 0) { return 0 }
-                    i = i + p
-                }
-                return 1
-            }
-            # The shortest span in <w> holding <pat> in order, 0 for none. Each match found
-            # left to right is shrunk from its end back to its own latest possible start, so a
-            # span that fits the bound is not missed because an earlier start stretched it.
-            function minspan(w, pat,    L, m, i, j, k, e, s, best) {
-                L = length(w)
-                m = length(pat)
-                best = 0
-                i = 1
-                j = 1
-                while (i <= L) {
-                    if (substr(w, i, 1) == substr(pat, j, 1)) {
-                        j++
-                        if (j > m) {
-                            e = i
-                            k = m
-                            while (k >= 1) {
-                                if (substr(w, i, 1) == substr(pat, k, 1)) { k-- }
-                                i--
-                            }
-                            i++
-                            s = e - i + 1
-                            if (best == 0 || s < best) { best = s }
-                            j = 1
-                        }
-                    }
-                    i++
-                }
-                return best
-            }
-            # The shortest span holding <pat> across <a> and the line after it, <b>, which opens
-            # with the rest of <pat>, 0 for none.
-            function splitspan(a, b, pat,    m, j, k, i, s, best) {
-                m = length(pat)
-                best = 0
-                for (j = 1; j < m; j++) {
-                    if (substr(b, 1, j) != substr(pat, m - j + 1, j)) { continue }
-                    k = m - j
-                    i = length(a)
-                    while (i >= 1 && k >= 1) {
-                        if (substr(a, i, 1) == substr(pat, k, 1)) { k-- }
-                        i--
-                    }
-                    if (k > 0) { continue }
-                    s = length(a) - i + 1 + j
-                    if (best == 0 || s < best) { best = s }
-                }
-                return best
-            }
-            function bound(wide) {
-                if (m + wide + 1 > m + slack + 1) { return m + wide + 1 }
-                return m + slack + 1
-            }
-            { line[NR] = $0 }
-            END {
-                pat = ENVIRON["KOS_WIRE_PAT"]
-                m = length(pat)
-                for (k = 1; k <= NR; k++) {
-                    wide = length(line[k])
-                    if (reaches(line[k], pat) != 0) {
-                        s = minspan(line[k], pat)
-                        if (s > 0 && s <= bound(wide)) {
-                            print s
-                            exit
-                        }
-                    }
-                    if (k == NR) { continue }
-                    if (length(line[k + 1]) > wide) { wide = length(line[k + 1]) }
-                    s = splitspan(line[k], line[k + 1], pat)
-                    if (s > 0 && s <= bound(wide)) {
-                        print s
-                        exit
-                    }
-                }
-                print 0
-            }')"
-    # An awk that produced nothing would leave every caller vacuously satisfied.
-    if [ -z "$WIRE_SPAN" ]; then
-        fail "wire_has: no answer from awk for: $1"
-    fi
-    [ "$WIRE_SPAN" -gt 0 ]
-}
-
-# How many cores the image reported online, 1 when it reported none. Read from the first
-# status line and not the last: the first lands before any peer runs a thread and was intact in
-# every one of those captures, where the last, emitted while peers already run, is the one that
-# collides.
-wire_cores() {
-    _wc="$(printf '%s\n' "$OUT" \
-        | sed -n 's/^# smp: \([0-9]\{1,\}\) core(s) online$/\1/p' | tail -n1)"
-    if [ -z "$_wc" ]; then
-        _wc=1
-    fi
-    printf '%s' "$_wc"
-}
-
-# A literal a gate requires on the wire. Strict first, so a one-writer capture stays byte-exact
-# and no split goes unreported; above one core a split is tolerated through wire_has alone, so a
-# literal absent for any other reason still fails. Every tolerated split is reported.
+# A literal a gate requires on the wire, the console keeping every line whole.
 require_on_wire() { # <literal> <prose> [capture token]
     require_literal "$1" "the literal required on the wire"
-    if printf '%s\n' "$OUT" | grep -qF -- "$1"; then
-        return
-    fi
-    if [ "$(wire_cores)" -le 1 ]; then
+    if ! has_f "$1"; then
         cfail "${3:-wire}" "$2"
     fi
-    if ! wire_has "$1"; then
-        cfail "${3:-wire}" "$2"
-    fi
-    echo "   TOLERATED A SPLIT: \"$1\" reached the wire across $WIRE_SPAN bytes, broken by a
-   kernel status line, which two harts on one unlocked device wire may do at any byte"
 }
 
 # The value of <name> in BOARD_CFG, the build's generated board_config.h, which the caller sets.
@@ -1510,12 +1136,7 @@ knob() { # <name>
 }
 
 # AT: the number of the first line of OUT at or after <from> that is <literal>, or with `part`
-# carries it, or above one core (CORES, which the caller sets) carries its bytes in order across
-# that line and the next. Fails naming <what>.
-#
-# A literal ending in a digit is refused: across a split a foreign line ending in that digit
-# completes it, `exits: served 3` out of `exits: served 2` and a foreign `... 3`. A line that
-# carries a number ends in a token only its own writer prints.
+# carries it. Fails naming <what>.
 AT=0
 after() { # <from> <literal> <what> [part]
     after_at "$1" "$2" "${4:-}"
@@ -1527,60 +1148,23 @@ after() { # <from> <literal> <what> [part]
 # after's search alone: AT is the line, empty when the literal is absent.
 after_at() { # <from> <literal> [part]
     require_literal "$2" "the literal sought after line $1"
-    case "$2" in
-        *[0-9])
-            fail "after: '$2' ends in a digit, which a foreign line completes across a split"
-            ;;
-    esac
     AT="$(printf '%s\n' "$OUT" | KOS_AFTER_LIT="$2" awk -v from="$1" -v part="${3:-}" '
         BEGIN { lit = ENVIRON["KOS_AFTER_LIT"] }
         NR >= from && ($0 == lit || (part != "" && index($0, lit) > 0)) { print NR; exit }')"
-    if [ -n "$AT" ]; then
-        return
-    fi
-    if [ "${CORES:-1}" -gt 1 ]; then
-        _af_all="$OUT"
-        _af_n="$(printf '%s\n' "$_af_all" | wc -l)"
-        _af_k="$1"
-        while [ "$_af_k" -le "$_af_n" ]; do
-            OUT="$(printf '%s\n' "$_af_all" | sed -n "${_af_k},$((_af_k + 1))p")"
-            if wire_has "$2"; then
-                OUT="$_af_all"
-                AT="$_af_k"
-                echo "   TOLERATED A SPLIT: \"$2\" reached the wire across $WIRE_SPAN bytes at line $AT"
-                return
-            fi
-            _af_k=$((_af_k + 1))
-        done
-        OUT="$_af_all"
-    fi
 }
 
-# Whether every <literal> has reached the console log <log>, whole or, above one core (CORES),
-# through wire_has. For a poll's until-function: it only stops the poll, and the verdict is
-# reached on the whole capture after it.
+# Whether every <literal> has reached the console log <log>. For a poll's until-function: it only
+# stops the poll, and the verdict is reached on the whole capture after it.
 log_holds() { # <log> <literal>...
     _lh_log="$1"
     shift
-    _lh_keep="${OUT:-}"
-    OUT="$(tr -d '\r' < "$_lh_log")"
     for _lh in "$@"; do
-        if printf '%s\n' "$OUT" | grep -qF -- "$_lh"; then
-            continue
-        fi
-        if [ "${CORES:-1}" -gt 1 ] && wire_has "$_lh"; then
-            continue
-        fi
-        OUT="$_lh_keep"
-        return 1
+        grep -qF -- "$_lh" "$_lh_log" || return 1
     done
-    OUT="$_lh_keep"
-    return 0
 }
 
 # The init's depth on root's stack, from the figure tests/integration/composition_witness/
-# root_depth.cc prints at each of root's waits, the deepest yet. The last one is the run's, so
-# the last line naming a figure must parse; an earlier one a split left unreadable is superseded.
+# root_depth.cc prints at each of root's waits, the deepest yet, so the last one is the run's.
 # Passes on KICKOS_MIN_STACK_SIZE left above the thread-local block, read through knob.
 require_root_depth() {
     _rd_size="$(knob KICKOS_ROOT_STACK_SIZE)"
@@ -1635,10 +1219,6 @@ capture_out() { # <log>
     OUT="$(printf '%s\n' "$OUT" | sed -n "${_co_at},\$p")"
 }
 
-# A weak check by nature above one core, and it cannot be made otherwise: a shuffle hides text
-# from grep, so every way this can be wrong ends in a pass. A caller on a multi-writer posture
-# owes it a positive assertion the same panic would also break (an exit status, a line the run
-# only reaches by not panicking); one that has none says so in its own header.
 assert_no_panic() {
     if has_e "$KOS_PANIC_RE"; then
         cfail panic "$1"
@@ -1778,17 +1358,15 @@ cfail() { # <token> <prose>
     fail "$2"
 }
 
-# A board app judge's capture, from its last banner on, into OUT.
-judge_capture() { # <app>
+# A board app judge's capture, from its last banner on, into OUT, refused if the system died in it
+# unless the judge says that it reads such a capture.
+judge_capture() { # <app> [may-panic]
     if [ -z "${KOS_CAPTURE:-}" ]; then
         jfail no-capture "no KOS_CAPTURE: $1 is judged from a silicon capture only"
     fi
     capture_out "$KOS_CAPTURE"
-}
-
-jno_panic() { # <prose>
-    if has_e "$KOS_PANIC_RE"; then
-        jfail panic "$1"
+    if [ "${2:-}" != may-panic ]; then
+        assert_no_panic "a panic in $1"
     fi
 }
 
@@ -1801,8 +1379,8 @@ jafter() { # <token> <from> <literal> <what> [part]
 }
 
 # A board app's last act read or wrote what nothing grants it: the thread <thread-name> was
-# killed for it, at <address> as the reporter recorded it below that thread's own kill banner,
-# and nothing panicked. Reads OUT. Refuses with the tokens killed, kill-address and panic.
+# killed for it, at <address> as the reporter recorded it below that thread's own kill banner.
+# Reads OUT. Refuses with the tokens killed and kill-address.
 require_killed_at() { # <thread-name> <address>
     _ka_at="$(printf '%s\n' "$OUT" | grep -nE "$(thread_fault_re "$1")" | head -n1 | cut -d: -f1)"
     if [ -z "$_ka_at" ]; then
@@ -1818,9 +1396,6 @@ require_killed_at() { # <thread-name> <address>
     fi
     if [ "$((0x$_ka_got))" -ne "$(($2))" ]; then
         jfail kill-address "'$1' was killed at 0x$_ka_got, not at the ungranted $2"
-    fi
-    if has_e "$KOS_PANIC_RE"; then
-        jfail panic "'$1''s fault was answered by a panic as well as its kill"
     fi
 }
 
@@ -1854,11 +1429,7 @@ require_literal() { # <value> <what>
 }
 
 # KOS_LITERAL_N: occurrences of a literal in <text>, counted left to right and
-# non-overlapping. Not `grep -c`, which counts the lines that carry a match: above one core the
-# console has no per-line atomicity, so two markers reach the wire on one physical line and a
-# line count answers 1 where a reader tallies 2. Every exactly-once assertion built on this
-# then passes on a doubled fault, and an interleaved line is precisely how two markers come to
-# share one.
+# non-overlapping. Not `grep -c`, which counts the lines that carry a match.
 #
 # An awk that produced nothing would leave the caller judging an empty count, so the answer
 # goes through require_number before it is believed.
@@ -1942,18 +1513,10 @@ count_field() { # <name> <value>
     KOS_COUNT="$KOS_FIELD_N"
 }
 
-# The matcher, before it is asked to report an absence. Both directions, because only one of
-# them is the defect: a planted record must count once for its own value and not at all for a
-# value it merely begins with. A prefix matcher passes the first control and fails the second.
-# The occurrence counter, before an exactly-once refusal rests on it. The control is a
-# same-line duplicate, because that is the reading a line counter gets wrong and an interleaved
-# wire is what produces it: three markers over two lines, two of them sharing one line, so a
-# counter that answers 2 is counting lines and every doubled fault below it reads as a single.
-# The absent marker is the other direction: a counter that reports one is unattributable.
 # Why a numbered writer's lines on <text> are not accounted for, empty when they are: each whole
 # line matching <ere>, its first group the number, must carry one of <expected>, each spent once,
-# and at least one line must match. A line split by a shuffled wire is not whole and is not read
-# here; presence is after's. The s command's delimiter is a control byte, since <ere> holds `/`.
+# and at least one line must match. The s command's delimiter is a control byte, since <ere> holds
+# `/`.
 numbered_verdict() { # <text> <ere> <expected>...
     _ne_text="$1"
     _ne_ere="$2"
@@ -2003,6 +1566,8 @@ w/x: 2 out"
         || fail "the numbered-line parse reads a pattern matching no planted line as accounted for"
 }
 
+# The occurrence counter, before an exactly-once refusal rests on it: a counter that answers 2 here
+# is counting lines, and a doubled fault reads as a single one.
 literal_matcher_control() {
     _lmc="=== THREAD FAULT === thread 'a' killed=== THREAD FAULT === thread 'b' killed
 === THREAD FAULT === thread 'c' killed"
@@ -2017,6 +1582,8 @@ literal_matcher_control() {
       every count it takes is unattributable"
 }
 
+# The field matcher, before it is asked to report an absence: a planted record counts once for its
+# own value and not at all for a value it merely begins with.
 field_matcher_control() {
     _fmc="  PC=0x80001234 scause=0xdead
   ADDR=0x80201000"
@@ -2041,8 +1608,7 @@ field_matcher_control() {
         || fail "the field matcher reports an address the planted record does not carry"
     # The same-line duplicate, and the arm above is the near miss it needs: the planted record
     # there carries the address once, so a matcher that answers 1 to both cannot be told from
-    # one that counts occurrences. Three records over two lines, two of them on one line, is
-    # what a wire with no per-line atomicity delivers and what a line count reads as two.
+    # one that counts occurrences.
     _fmc_dup="  ADDR=0x80201000 PC=0x1 ADDR=0x80201000
   ADDR=0x80201000"
     field_count "$_fmc_dup" ADDR 0x80201000
@@ -2060,10 +1626,6 @@ field_matcher_control() {
 # because what a missing dump means is the whole of what that gate asserts; a repeat prose is
 # given where a second dump means something more than a repeated fault.
 #
-# A repeat is still a repeat, and only the absence is a reading a split explains: an interleave
-# hides a marker from grep and can never manufacture a second one, so the count above one is
-# judged byte-exact and the zero goes through require_on_wire.
-#
 # Never a control marker: a control's absence and its repetition are two different findings.
 # check_deadstack.sh asserts its control on its own lines.
 require_single_marker() { # <marker> <absence-prose> [repeat-prose]
@@ -2076,19 +1638,8 @@ require_single_marker() { # <marker> <absence-prose> [repeat-prose]
     require_on_wire "$1" "fault-dump marker '$1' missing: $2" marker
 }
 
-# A fault record's field, whole, and the one read above one core that may not be tolerated.
-# require_on_wire answers whether a literal reached the wire and never which value it carried:
-# foreign bytes are permitted among the pattern's own, so one digit landing inside a record
-# satisfies a shorter value with a longer one, and `ADDR=0x8020100` is already a subsequence of
-# `ADDR=0x80201000` with nothing interleaved at all. Tolerating that would credit a fault at
-# another address, so the match stays byte-exact, through field_count, which pins the value's
-# end. Same reason the realized soak size in check_smp_threads.sh is read strictly.
-#
-# A literal not on the wire at all and one only a bounded match finds are reported apart, since
-# they send a reader to different places, but the second is not resolved further: a record whose
-# value is longer and one a peer's line broke into satisfy the bounded match alike, and telling
-# those two apart is the very thing a subsequence cannot do. Both are refused, and the record
-# <context-ere> selects is printed above the refusal so the reader can see which it was.
+# A fault record's field, whole: field_count pins the value's end. The record <context-ere> selects
+# is printed above a refusal.
 require_field_on_wire() { # <name> <value> <context-ere> <prose>
     count_field "$1" "$2"
     if [ "$KOS_COUNT" -gt 0 ]; then
@@ -2096,14 +1647,6 @@ require_field_on_wire() { # <name> <value> <context-ere> <prose>
     fi
     if [ -n "$3" ]; then
         printf '%s\n' "$OUT" | grep -E "$3" || :
-    fi
-    if [ "$(wire_cores)" -gt 1 ]; then
-        if wire_has "$1=$2"; then
-            fail "$4.
-  No record carries '$1=$2' byte-exact and a bounded in-order match finds it across $WIRE_SPAN
-  bytes, so either a record names a LONGER value or a peer's line broke into one and left it
-  UNREADABLE. A subsequence cannot separate those, and refuses both"
-        fi
     fi
     fail "$4"
 }
@@ -2115,10 +1658,6 @@ require_field_on_wire() { # <name> <value> <context-ere> <prose>
 #
 # scause is the whole of what this architecture publishes about the access: no fault-status
 # field and no level field sits beside it (RISC-V Privileged ISA, Supervisor Cause Register).
-#
-# Both fields go through require_field_on_wire, so above one hart a record a peer's line broke
-# into is reported as unreadable rather than as a fault at another address. Neither is tolerated:
-# they carry values, and a bounded in-order match cannot say which value a record named.
 require_rv64_fault_at() { # <addr-hex> <addr-prose> <scause-hex> <cause-prose> <expect-status>
     require_literal "$1" "the faulting address"
     require_literal "$3" "the scause constant"

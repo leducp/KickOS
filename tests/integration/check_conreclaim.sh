@@ -12,7 +12,7 @@
 set -u
 . "$(dirname "$0")/../lib/gate.sh"
 
-judge_capture conreclaim
+judge_capture conreclaim may-panic
 
 if has_e '^\[(conreclaim|testusic)\] ERROR'; then
     jfail error "conreclaim or testusic reported an error"

@@ -162,14 +162,14 @@ namespace kickos
 
 // Enter the panic / fault dead-end. Call FIRST, before any dump is printed. In order: mask
 // IRQs on this core (never restored), force the console onto the synchronous polled writer,
-// drain the ring so the dump prints in order. Idempotent.
+// drain the ring so the dump prints in order, then print KDIAG_FATAL. Idempotent.
 extern "C" void kpanic_enter(void);
 
 // For a core that may be inside the kernel lock's acquisition or holding it bare: no lock taken.
 extern "C" void kpanic_refuse_unlocked(char const* line) __attribute__((noreturn));
 extern "C" void kpanic_refuse_unlocked_hex(char const* head, unsigned value)
     __attribute__((noreturn));
-extern "C" void kpanic_enter_unlocked(void);
+extern "C" void kpanic_enter_unlocked(void); // prints KDIAG_FATAL, as kpanic_enter does
 extern "C" void kpanic_write_unlocked(char const* buf, size_t n);
 
 // Terminal for the panic / fault dead-end, shared by kpanic and the arch fault handlers. The

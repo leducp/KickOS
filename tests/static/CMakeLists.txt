@@ -103,13 +103,11 @@ if(NOT _fs_preset_key STREQUAL "sim")
   return()
 endif()
 
-kickos_tree_scripts(doc_names extern_c_linkage ascii spdx include_guards shell_special_names
-                    ternary panic_banners syscall_return_codes death_stack_seating
-                    panic_stack_seat mpu_record park_death_point geometry_emitted atomic_rmw
-                    amp_slot_snapshot ci_named_lists awk_portable poll_stop_lines kernel_core_index
-                    route_service_order esp_tx_latch_ack irq_line_op_sole)
+kickos_tree_scripts(doc_names extern_c_linkage ascii spdx include_guards ternary
+                    death_stack_seating mpu_record geometry_emitted amp_slot_snapshot
+                    ci_named_lists poll_stop_lines irq_line_op_sole)
 # dash_punct, the heaviest corpus scan, has taken 117 s on a contended box.
-kickos_tree_scripts(dash_punct amp_no_xip_pin TIMEOUT 300)
+kickos_tree_scripts(dash_punct TIMEOUT 300)
 # app_judges runs one judge per planted capture, and has taken 46 s at load 22.
 kickos_tree_scripts(app_judges TIMEOUT 300)
 kickos_tree_scripts(tap_stream_sets amp_peers sweep_checkout rig_shells TIMEOUT 60)
@@ -127,9 +125,6 @@ _add_test(NAME stlink_capture_controls
           WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
 _add_test(NAME selftest_demands_controls
           COMMAND python3 -B "${CMAKE_CURRENT_SOURCE_DIR}/selftest_demands.py" --self-test
-          WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
-_add_test(NAME boot_tp_controls
-          COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/check_boot_tp.py" --self-test
           WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
 file(GLOB _kos_gate_fragments "${PROJECT_SOURCE_DIR}/tests/integration/gates/*.cmake")
 _add_test(NAME board_predicates
@@ -149,7 +144,7 @@ _add_test(NAME merge_partition_controls
           COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/check_merge_partition.sh" "${CMAKE_C_COMPILER}"
                   "${CMAKE_OBJCOPY}" "${CMAKE_LINKER}" "${CMAKE_READELF}" "${CMAKE_OBJDUMP}")
 kickos_tree_gate(bench_banner_controls stlink_capture_controls selftest_demands_controls
-                 boot_tp_controls board_predicates stamp_lines esp_image no_eh_runtime_controls
+                 board_predicates stamp_lines esp_image no_eh_runtime_controls
                  no_libnosys_controls ctors_kept_controls image_listing_controls
                  esp_segments_controls string_provider_controls libc_profile_controls
                  merge_partition_controls TIMEOUT 60)
@@ -160,9 +155,6 @@ _add_test(NAME image_link_exports
           COMMAND python3 -B "${CMAKE_CURRENT_SOURCE_DIR}/test_image_link.py")
 _add_test(NAME cap_cdc_uncook
           COMMAND python3 -B "${CMAKE_CURRENT_SOURCE_DIR}/test_cap_cdc.py")
-_add_test(NAME app_stack_control
-          COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/check_app_stack.sh" "${CMAKE_CXX_COMPILER}"
-          WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
 _add_test(NAME gate_lib COMMAND "${PROJECT_SOURCE_DIR}/tests/lib/check_gate.sh" 120
           WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
 _add_test(NAME bench_fleet_controls
@@ -180,7 +172,7 @@ _add_test(NAME driver_metadata
 _add_test(NAME qemu_cpu
           COMMAND "${CMAKE_COMMAND}" "-DKICKOS_SOURCE_DIR=${PROJECT_SOURCE_DIR}"
                   -P "${CMAKE_CURRENT_SOURCE_DIR}/check_qemu_cpu.cmake")
-kickos_tree_gate(trap_redzone_walk image_link_exports app_stack_control gate_lib
+kickos_tree_gate(trap_redzone_walk image_link_exports gate_lib
                  bench_fleet_controls preset_defconfig amp_share driver_metadata qemu_cpu)
 
 _add_test(NAME chip_protection

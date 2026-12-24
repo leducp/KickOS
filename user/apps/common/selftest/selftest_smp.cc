@@ -12,8 +12,7 @@
 #include <stdlib.h>
 
 #if KICKOS_KERNEL_CORES > 1 && defined(__x86_64__)
-// XCR0, in assembly of its own: tests/static/check_x86_64_no_vector.sh admits the vector-state
-// instructions of the selftest by the name of the function carrying them.
+// XCR0, in assembly of its own.
 extern "C" KICKOS_SELFTEST_LOCAL uint64_t selftest_vec_xcr0(void);
 __asm__(".pushsection .text, \"ax\", @progbits\n"
         "    .balign 16\n"

@@ -3,11 +3,8 @@
 //
 // The diagnostic catalogue: every kernel and arch message.
 //
-// The FAULT BANNERS tests/lib/panic.ere matches are raw kprintf literals at their emit sites. Do
-// not restate that set here: tests/static/check_panic_banners.sh derives it from the emit sites
-// and is the only place it is written down. Three entries below bear on it: KDIAG_F_MPU_FAULT's
-// fixed prefix IS matched, and KDIAG_F_THREAD_FAULT and KDIAG_F_TASK_PANIC deliberately are not,
-// gates asserting them present while asserting no panic occurred.
+// The fault banners are raw kprintf literals at their emit sites. KDIAG_FATAL is what a gate reads
+// to know that the system ended: a record of a thread or a task that died alone never carries it.
 
 #ifndef KICKOS_DIAG_H
 #define KICKOS_DIAG_H
@@ -216,6 +213,10 @@ namespace kickos
 // path and bound. Not a fault banner: the system runs on.
 #define KDIAG_F_TASK_PANIC     "\n=== TASK PANIC === thread '%s' ended its task\n"
 #define KDIAG_F_TASK_PANIC_MSG "  %s\n"
+
+// The first line of a fatal report, and of nothing else: tests/lib/panic.ere is this line.
+// porting.md names the boot refusals that come too early to print it.
+#define KDIAG_FATAL "\n=== FATAL ===\n"
 
 // MPU fault report (kernel/init/console.cc).
 #define KDIAG_F_MPU_FAULT "\nMPU FAULT: thread '%s' attempted %s at %p, reported\n"

@@ -25,7 +25,6 @@ judge_capture "$TAG"
 if has_e "^\[$TAG\] .*FAIL"; then
     jfail error "the witness reported a failure"
 fi
-jno_panic "a panic in the slot witness"
 for _case in 'holder opens its slot 0' 'holder transfers on its slot 0' 'intruder opens its slot 1'; do
     jafter case 1 "[$TAG] $_case: PASS (rc=" "case $_case" part
 done

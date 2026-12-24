@@ -44,20 +44,15 @@ share and would otherwise copy (`arch/arm64/common/`: the GIC backends, the arch
 semihosting seams, the VMSA constants its startup assembly reads), and those translation units go
 into the ARCH archive answering the same `arch.h`. Two things differ from a chip directory. It is
 NOT globbed, so a file added there needs an explicit entry in the arch source list
-(`arch/CMakeLists.txt`). And the chip archive precedes the arch archive in the link group, so a
-seam whose fallback sits in the arch archive must keep its backend definition chip-side. Moved
-here the backend would share an archive with its own fallback, and which one the image takes is
-then the source order of that `add_library()` call: the fallback listed first replaces the
-backend and the board SILENTLY DECLINES, the backend listed first leaves the fallback
-unextracted. `tests/static/check_seam_defaults.sh` refuses the pair either way, and reads the group's
-scan order off the link map first, so the order this paragraph rests on is checked before the
-answers that depend on it.
+(`arch/CMakeLists.txt`). And a backend that answers a seam here shares an archive with that seam's
+fallback, where the first member that defines the symbol is the one the link takes:
+`arch/CMakeLists.txt` lists the fallbacks last.
 
 No KickOS seam is a weak symbol. An optional seam's fallback body lives ALONE in a
 translation unit named `<symbol>_default.cc` that defines EXACTLY ONE global symbol (a
 one-definition body is a row of `arch/seam_defaults.cmake`, written to that file at configure
-time), and a backend's own definition must sit in an always-anchored archive member -- the rule
-is stated in `arch/CMakeLists.txt` ("Seam fallbacks: the lone-TU rule") and detailed under
+time). A chip's own definition may sit in any member of its archive, which the link takes whole.
+The rule is stated in `arch/CMakeLists.txt` ("Seam fallbacks: the lone-TU rule") and detailed under
 *Privileged register write* below.
 
 ### The panic reporter runs on a stack of its own (`kickos_panic_stack_enter`)
@@ -96,11 +91,8 @@ cannot see whether a body moved the stack pointer at all: a shim that branches w
 passes every figure while the reporter runs on the caller's stack.
 The move is read back on the run instead: the reporter prints `PANIC STACK NOT SEATED` when its
 frame is off its core's panic stack, and the qemu `panicgate` cases refuse that line on armv7m,
-armv6m, rv32imac, rv64imac, armv8a and x86_64. The mask no run reads, `kpanic_enter` masking
-again before the reporter can tell, so `tests/static/check_panic_stack_seat.sh` reads the body
-for it on every backend, naming the ISA's mask, and on rxv3 and lx6, which run no arm at all,
-also the one instruction that writes the stack pointer FROM THE FOURTH ARGUMENT REGISTER. It is
-text, so it cannot show either instruction is REACHED.
+armv6m, rv32imac, rv64imac, armv8a and x86_64. On rxv3 and lx6 a capture of `panicgate` shows it.
+No run reads the mask: `kpanic_enter` masks again before the reporter can tell.
 
 `KICKOS_PANIC_STACK_SIZE` is a Kconfig default per arch: the next multiple of 64 strictly above
 the gate's PANIC class reading. A new arch owes that reading before its figure means anything,
@@ -156,6 +148,11 @@ reclaim failure otherwise). Every chip in the tree has one except `an505`, `imx8
 the current set is whatever
 `grep -rn "^void arch_console_reclaim(void)" arch/` reports, minus the declaration in
 `arch/include/kickos/arch/arch.h`.
+
+`kpanic_enter()` prints `=== FATAL ===`, the one line by which a test script knows that the system
+died (`tests/lib/panic.ere`). A reporter that runs with no kernel, as x86_64's raw one can, prints
+`KDIAG_FATAL` itself. A boot refused before the kernel's code runs prints its own message without
+the line: the startup assembly of `virt_rv64` and `virt_arm64`, and x86_64's processor check.
 
 A terminal fault report calls `kickos_fault_report_begin()` before it prints. A fault inside the
 report re-enters the handler, and the guard sends that second arrival on the same core to
@@ -1232,8 +1229,7 @@ program order gives that and the routines carry no barrier, so nothing outside t
 master or another instance's core, is promised an order there. The user one is `kickos_user_cas` (`kickos/sys/user_cas.h`), a hand-written routine in
 `user/src/arch/<arch>/user_cas.S` (`user_cas.cc` on the sim) linked into `libkickos_user.a`; every
 uncontended `kos_mutex_lock` and `kos_mutex_unlock` is one call of it (`user/src/mutex.cc`), the C
-library's locks included, so the routine sits on a declared thread's stack and owes its frame a
-row in `tests/static/app_stack_roots.txt`. The kernel one is `arch_cas_u32` in the arch's
+library's locks included. The kernel one is `arch_cas_u32` in the arch's
 `kickos/arch/atomic_cas.h`.
 
 **The kernel's is inline, never a builtin.** A `__atomic` or `__sync` builtin compiles to a call
@@ -2034,27 +2030,13 @@ into every `kickos_arch_*` library. The rule is stated canonically in `arch/CMak
 and MSVC `.lib` share, not a language guarantee. A second symbol in that TU would drag the
 member in unconditionally and collide on every chip with a backend.
 
-**The load-bearing invariant is on the BACKEND side: a chip's definition must live in an
-always-ANCHORED archive member** -- one the link pulls for some other reason
-(`chip_<chip>.cc`, force-loaded via `-u g_isr_vector` -> `startup.S` -> `Reset_Handler`;
-`arch/arm/chip/xmc4800/usic_uart.cc`, pulled for `arch_console_tx_backend`). Scan order
-(`kickos_arch_*` after `kickos_chip_*` in the rescan group) is only a BACKSTOP, not a
-resolution guarantee: `arch/CMakeLists.txt` states the mechanism, and reversing the group
-FAILS THE LINK with a multiple-definition error wherever both a fallback and its backend
-are anchored, as `qemu-m33` and `qemu-arm64` showed.
-**A chip that puts its definition in a dedicated TU nothing else references gets NEITHER
-protection -- the fallback resolves the reference first and the board SILENTLY DECLINES at
-runtime.** Proved by mutation: the group reversed plus `arch_idle_wait` moved into an
-unreferenced TU linked with ZERO diagnostics, `objdump` showing the fallback's `wfi`
-instead of the chip's `nop`.
-
-`tests/static/check_seam_defaults.sh` (ctest `seam_defaults`, run on EVERY board) gates it in four
-legs, all four mutation-proved: the one-symbol rule, plus no fallback in `kickos_kernel`; for
-a seam a backend defines, the fallback member ABSENT from the link map with the backend's
-member present -- the anchoring leg; for a seam no backend defines, the fallback member
-present in the map's inclusion list for that exact symbol, and a board that resolves no seam
-from a fallback at all fails too, so the gate cannot go vacuous; and zero weak symbols
-outside `tests/static/weak_allowlist.txt`.
+**A chip's definition always wins.** The link scans `kickos_kernel`, then the chip archive, then
+the arch one, and takes every member of the chip archive, so a definition no other file
+references is in the image as well. A second definition of the same symbol fails the link only
+where its own file is linked too: two in the chip archive always do, and one in the arch archive
+is silently left out where nothing else needs its file.
+The `weak` rule of `tests/static/check_image_rules.sh` refuses a weak symbol that is not on
+`tests/static/weak_allowlist.txt`, in any of these archives and in the image.
 
 | Chip | Block | Register | Per-entry value mask | Why it needs the seam |
 |------|-------|----------|----------------------|-----------------------|
@@ -2178,7 +2160,8 @@ own exit, `arch_switch` from thread context completing synchronously.
 - x86_64: the kernel half (what `pe_image.ld` claims for the kernel's `.text`, and the probe
   images) is built `-mgeneral-regs-only`; its only vector instructions are XSAVE64 and
   XRSTOR64 on the switch paths and at a core's first thread, and XSETBV and XGETBV in the
-  enable. `tests/static/check_x86_64_no_vector.sh` holds it.
+  enable. The `x86_64_kernel_vec` rule of `tests/static/check_image_rules.sh` holds it for every
+  application image; no check reads the probe images, whose only guard is that flag.
 - rxv3: the first-level ISRs are GCC `interrupt` functions, which save R1-R15 only, so no FPU
   or accumulator instruction may run on the interrupt path before the switcher banks them. The
   syscall fastpath banks FPSW, the accumulators and the DPFPU file before its C leaf runs and
@@ -2235,7 +2218,8 @@ restores `sstatus` before `sepc` and returns by `sret`.
 
 `kickos_lx6_doorbell_park` raises `PS.INTLEVEL` above 0 before its `WAITI` and contains one:
 `WAITI` takes the level from its immediate, so an RSIL to 0 ahead of it, or no `WAITI`, wakes
-the core on anything or never sleeps. `tests/static/check_lx6_park_mask.sh` holds it.
+the core on anything or never sleeps. The park is the shared one of
+`arch/include/kickos/arch/doorbell_protocol.h`, which `tests/unit/doorbell` runs.
 
 ### IRQ dispatch from a doorbell
 
@@ -2272,8 +2256,8 @@ handler tier owns masking and a tier-2 binding has no re-arm path to undo it.
 - From reset to its first switch-in a core's thread-pointer register names no TLS block, so
   the boot path reads no `thread_local` and calls no reentrant libc (`Reset_Handler` calls no
   libc; unwind tables are registered by each image's startup). On lx6 the read faults before
-  the console exists and the watchdog resets in a loop. `tests/static/check_boot_tp.py` walks
-  every linked image from its entries.
+  the console exists and the watchdog resets in a loop. Only a boot on the board shows it: under
+  an emulator the read finds memory and passes.
 - On a masking arch an exempt idle's thread pointer lands in a neighbour's block, so idle
   there reaches no `thread_local` and no `__getreent`.
 
@@ -2592,11 +2576,9 @@ Given a new part's program memory and SRAM, in order:
 9. **If your `<chip>.ld` writes an `AT` clause, decide whether the LOADER honours LMA** before
    writing it, and pin the decision with an `ASSERT` either way (*An `AT` clause in `<chip>.ld` is
    only valid if the LOADER honours LMA*, above).
-10. **Put every seam your chip defines in `chip_<chip>.cc`**, or in another member the link always
-    pulls, and never in a dedicated TU nothing else references. A seam's fallback is a one-symbol
-    archive member, not a weak symbol, so an unanchored definition is never extracted and the board
-    silently declines at run time. Gated by ctest `seam_defaults`; see *Privileged register write*
-    above.
+10. **Define each seam your chip answers in any file of the chip's directory.** The link takes the
+    chip's archive whole, so the definition replaces the fallback wherever it sits; see *Privileged
+    register write* above.
 
 ---
 

@@ -428,11 +428,6 @@ void kickos_rx_dev_dispatch(void)
 // The SYSTEM block this reads is kernel-reserved (arch_reserved_blocks), so the holder of
 // an SCI window has no way to read the select itself. A block this chip does not model
 // returns 0, which the contract makes the caller refuse on rather than guess.
-//
-// This definition MUST stay in this TU. arch_init lives here and the kernel references
-// it, so the member is always anchored; an RX link relies on that anchor alone, so a
-// dedicated TU nothing else references would let the arch/common fallback answer 0 and
-// still link cleanly.
 uint32_t arch_periph_clock_hz(uintptr_t base)
 {
     sci_channel const sci = sci_channel_of(base);

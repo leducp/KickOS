@@ -12,6 +12,8 @@
 
 [fault] executing a divide by zero (expect a fault dump)
 
+=== FATAL ===
+
 === XTENSA EXCEPTION (integer divide by zero) ===
   EXCCAUSE=0x6 EXCVADDR=0x0
   EPC1=0x400d2f1c PS=0x60020

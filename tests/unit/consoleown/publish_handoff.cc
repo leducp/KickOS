@@ -14,6 +14,7 @@
 
 #include <kickos/arch/arch.h>
 #include <kickos/console_tx.h>
+#include <kickos/diag.h>
 #include <kickos/irqlock.h>
 #include <kickos/kernel.h>
 
@@ -249,7 +250,7 @@ TEST(ConsolePublishHandoff, APanicDuringTheDrainKeepsTheConsole)
         ASSERT_TRUE(consoleseam::seat_fired());
         publish_tail();
         kickos::kputs("after the panic\n");
-        EXPECT_EQ(consoleseam::wire(), in + "after the panic\n")
+        EXPECT_EQ(consoleseam::wire(), in + KDIAG_FATAL "after the panic\n")
             << "the publish handed a reclaimed console to the driver";
     });
 }

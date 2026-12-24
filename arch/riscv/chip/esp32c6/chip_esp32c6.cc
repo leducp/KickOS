@@ -727,8 +727,7 @@ uint32_t arch_periph_clock_hz(uintptr_t base)
 }
 
 // KOS_SYS_PERIPH_ENABLE, keyed on the exact block base: the gates in kernel-owned PCR. A UART
-// other than the console gets its bus and XTAL function clocks. Must stay in this TU: arch_init
-// anchors it, and anywhere else the arch/common fallback answers first.
+// other than the console gets its bus and XTAL function clocks.
 int arch_periph_enable(uintptr_t base)
 {
     if (base == mmap::RMT_BASE)
@@ -897,9 +896,7 @@ static void flash_text_map(void)
 }
 
 // MTIME counts CPU_CLK, so a CPU clock that is not 160 MHz >> n stops the boot.
-//
-// noinline: tests/static/check_image_rules.sh (c6_hp) finds its call in Reset_Handler.
-static __attribute__((noinline)) void mtime_rate_init(void)
+static void mtime_rate_init(void)
 {
     uint32_t const sys = r32(reg::pcr::SYSCLK_CONF);
     uint32_t const cpu = r32(reg::pcr::CPU_FREQ_CONF);

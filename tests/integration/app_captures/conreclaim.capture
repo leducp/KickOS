@@ -19,4 +19,6 @@
 [conreclaim] writing through the test console driver
 [testusic] scrambling the channel, its clock gated last
 
+=== FATAL ===
+
 KERNEL PANIC: [conreclaim] PASS: the dead channel came back

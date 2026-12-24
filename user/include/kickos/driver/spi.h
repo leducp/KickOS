@@ -10,9 +10,7 @@
 // ONE DEFINITION OF THESE PUBLIC NAMES PER IMAGE, chosen per executable: a local engine, the
 // proxy that marshals onto a service endpoint, or a mock. A SERVICE driver
 // renames its symbols at its CMake target (kos_spi_bus_open=k64dspi_bus_open ...) so its
-// own engine stays private. Skipping that rename on ALL OF THEM is NOT reported at link time: an
-// archive member is extracted only to satisfy a name nothing on the link line already defines,
-// so the engine is silently shadowed. tests/static/check_class_backend.sh is what catches it.
+// own engine stays private.
 
 #ifndef KICKOS_DRIVER_SPI_H
 #define KICKOS_DRIVER_SPI_H

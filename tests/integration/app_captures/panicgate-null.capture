@@ -12,4 +12,6 @@
 
 [panicgate] case 2: null message
 
+=== FATAL ===
+
 KERNEL PANIC: user panic (no readable message)

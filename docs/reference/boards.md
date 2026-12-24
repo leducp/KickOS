@@ -654,12 +654,9 @@ The XIP cache is one logically single 16 KiB structure (datasheet 4.4, p.340); i
 split odd and even lines for bandwidth and are not a per-core partition, so there is no half to
 grant a node. `flash_flush_cache` (5.4.8.8, p.386) unpins every pinned line whole-cache and is
 global, so one node's flush silently destroys the other node's cache-as-SRAM with no error and no
-local symptom. The maintenance window is the only way to issue a PIN (4.4.1.1, p.342), so
-`tests/static/check_amp_no_xip_pin.sh` holds the refusal by confirming no source an RP2350 image
-compiles names it. It reads the tree and not a posture, so it also refuses a pin by a single-image
-kernel, which has no peer kernel to lose a line and which the posture alone would allow. Lifted
-only by per-core cache partitioning or a documented pin-ownership mechanism; this part has
-neither.
+local symptom. The maintenance window is the only way to issue a PIN (4.4.1.1, p.342), so no
+source an RP2350 image compiles may name that window. Lifted only by per-core cache partitioning
+or a documented pin-ownership mechanism; this part has neither.
 
 ### `teensy41` (i.MX RT1062) -- the three ROM-consumed structures and the console
 

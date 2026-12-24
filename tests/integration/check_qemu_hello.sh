@@ -8,11 +8,8 @@
 #   check_qemu_hello.sh <hello.elf>
 #   KOS_CAPTURE=<log> check_qemu_hello.sh <board-build> <kickos-source> <cmake>
 #
-# THE PLACEHOLDER CLAUSE AND assert_no_panic ARE WEAK ON A MULTI-WRITER POSTURE and neither can
-# be made positive here: the banner's core name is per board and this gate reaches boards it
-# carries no name for, so "not the placeholder" is all it can say, and a panic in a third thread
-# leaves the ping-pong rounds standing. Both are sound on the one-core boards, which is most of
-# what registers this gate; on qemu-arm64 above one core a shuffle can silence either.
+# The placeholder clause can only say "not the placeholder": the banner's core name is per board and
+# this gate reaches boards it carries no name for.
 
 set -u
 . "$(dirname "$0")/../lib/gate.sh"

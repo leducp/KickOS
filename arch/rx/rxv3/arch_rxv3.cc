@@ -554,9 +554,6 @@ void arch_fault_redirect_to_exit(void* frame)
 // containment fails.
 struct arch_context* kickos_rx_bad_usp(uint32_t usp)
 {
-    // THE NOUN IS THE DISCRIMINATOR. tests/lib/panic.ere matches "=== <ARCH> EXCEPTION", so a
-    // contained refusal spelled that way is indistinguishable from one that ended the system
-    // and assert_no_panic stops meaning anything on exactly the arms that now survive.
     struct arch_context* const next = kickos_fault_contain_wild_stack(
         g_arch_current, KDIAG_F_RX_CONTAINED, "USP", usp);
     if (next != nullptr)

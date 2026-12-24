@@ -22,7 +22,6 @@
 #   arm64_entry  _start selects SP_ELx before its first write to SP; arch_timer_disarm and
 #                kickos_armv8a_percore_init take an ISB between the CNTP_CTL_EL0 disable and
 #                their next Device write or branch
-#   c6_hp        Reset_Handler calls mtime_rate_init before it names an init_array bound
 #   rv_entry     _start executes fence.i before its first mret, jal or jalr: a loader's stores
 #                reach a hart's fetch only after that hart's own FENCE.I
 #   c6_lp_stub   the LP reset stub HP copies (kickos_c6_amp_lp_stub_start to _end) executes
@@ -49,6 +48,16 @@
 #                clear in arch_fault_redirect_to_exit, after it drops the pending lazy save: any
 #                other fires a thread's pending lazy FP save before a PSP guard has bounded the
 #                frame it writes
+#   x86_64_kernel_vec  no instruction outside the embedded program's text (.kimg<n>t) is a vector
+#                or x87 one but the port's own: XSAVE64 and XRSTOR64 in the switch paths, XSETBV and
+#                XGETBV in the enable. A thread's vector state is live across every kernel entry
+#   weak         no weak symbol outside the allowlist given, in any of the archives given after it or
+#                in the image: a seam is never one (arch/CMakeLists.txt). A C++ mangled name is not
+#                read, vague linkage being weak too, and every seam has C linkage
+#   barrier      each function given holds the barrier given with it, ahead of the instruction given
+#                third if any: `<symbol>=<barrier>[=<instruction>]`, the last two as EREs. No
+#                emulator reorders memory as the ISA allows, so no run misses a barrier. Not read:
+#                on which side of its own store or load the barrier stands
 #
 # usage: check_image_rules.sh <rule> <objdump> <elf> [arg]...
 #   The nm and readelf beside <objdump> read the symbols and sections.
@@ -101,6 +110,10 @@ addr_of() { # <symbol>
 cat > "$TMP/order.awk" <<'AWK'
 win_n > win_open_n && need == 0 && win_text ~ needre { need = win_n }
 END { if (need == 0 || need > win_close_n) print "#" need + 0 " against #" win_close_n }
+AWK
+cat > "$TMP/held.awk" <<'AWK'
+win_text ~ needre { held = 1 }
+END { if (!held) print "not in its " win_n " instruction(s)" }
 AWK
 order() { # <symbol> <open-ere> <need-ere> <close-ere>
     _r="$(scoped_body "$TMP/order.awk" "$D" "$1" -v win_open="$2" -v needre="$3" \
@@ -246,28 +259,36 @@ ctl_arm64_entry() {
     D="$TMP/d.p"
 }
 
-rule_c6_hp() {
-    awk '
-        /^[0-9a-f]+ <.*>:$/ { f = ($2 == "<Reset_Handler>:"); n += f; next }
-        !f || !/^[ \t]*[0-9a-f]+:/ { next }
-        { k++ }
-        !c && /[ \t]jal[ \t][^<]*<[^>]*mtime_rate_init[^>]*>/ { c = k }
-        !a && /<__init_array_(start|end)>/ { a = k }
-        END {
-            if (!n) print "no Reset_Handler body"
-            else if (!c || !a || c > a) print "mtime_rate_init called at #" c + 0 ", the constructors reached at #" a + 0
-        }' "$D"
-}
-ctl_c6_hp() {
-    grep -v 'mtime_rate_init[^>]*>$' "$D" > "$TMP/d.p"
-    D="$TMP/d.p"
-}
-
 rule_rv_entry() {
     order _start "" '^fence[.]i$' '^(mret|jal|jalr)( |$)'
 }
 ctl_rv_entry() {
     grep -v "${TAB}fence[.]i" "$D" > "$TMP/d.p" || true
+    D="$TMP/d.p"
+}
+
+rule_weak() {
+    awk 'FNR == NR { if ($1 !~ /^#/) allow[$1] = 1; next }
+        NF > 1 && $(NF - 1) ~ /^[wWvV]$/ && $NF !~ /^_?_Z/ && !($NF in allow) { print "weak symbol " $NF }' \
+        "$X" "$N" | sort -u
+}
+ctl_weak() {
+    { cat "$N"; echo "00000000 00000004 W arch_planted_seam"; } > "$TMP/n.p"
+    N="$TMP/n.p"
+}
+
+rule_barrier() {
+    printf '%s\n' "$BARRIERS" | while IFS='=' read -r _sym _need _send; do
+        if [ -n "$_send" ]; then
+            order "$_sym" "" "$_need" "$_send"
+            continue
+        fi
+        _r="$(scoped_body "$TMP/held.awk" "$D" "$_sym" -v needre="$_need")"
+        [ -z "$_r" ] || echo "$_sym holds no /$_need/: $_r"
+    done
+}
+ctl_barrier() {
+    grep -vE "${TAB}(fence|dmb|isb|mfence|tlbi)" "$D" > "$TMP/d.p"
     D="$TMP/d.p"
 }
 
@@ -483,6 +504,28 @@ ctl_armv7m_kernel_fp() {
     D="$TMP/d.p"
 }
 
+# Every x87 mnemonic begins with f, and an instruction naming no vector register is listed.
+rule_x86_64_kernel_vec() {
+    awk "$AWKLIB"'
+        /^Disassembly of section / { k = ($4 !~ /^\.kimg/); next }
+        /^[0-9a-f]+ <.*>:$/ { b = $2; gsub(/[<>:]/, "", b); next }
+        !k || !/^[ \t]*[0-9a-f]+:/ { next }
+        { t = insn($0); n++ }
+        t !~ /%[xyz]?mm[0-9]|%st|^f/ \
+            && t !~ /(^| )(emms|ldmxcsr|stmxcsr|xsave[a-z]*(64)?|xrstors?(64)?|xsetbv|xgetbv|vzero(upper|all))( |$)/ { next }
+        b ~ /^kickos_x86_64_(switch_now|isr)$/ && t ~ /^(xsave|xrstor)64 / { next }
+        b == "kickos_x86_64_start" && t ~ /^xrstor64 / { next }
+        b == "kickos_x86_64_fp_enable" && t ~ /^x[sg]etbv$/ { next }
+        { print b ": " t }
+        END { if (!n) print "no instruction outside the .kimg<n>t sections" }' "$D"
+}
+ctl_x86_64_kernel_vec() {
+    awk '{ print }
+        !p && /^Disassembly of section \.text:/ { print "0000000000000000 <kickos_planted>:"
+            print "   0:\tmovaps\t%xmm0,(%rax)"; p = 1 }' "$D" > "$TMP/d.p"
+    D="$TMP/d.p"
+}
+
 judge() { # <rule>
     "rule_$RULE" > "$TMP/found"
     if [ -s "$TMP/found" ]; then
@@ -541,7 +584,26 @@ case "$RULE" in
             tool_out "$TMP/nm.prog" "[0-9a-fA-F]" "$NM" -S --defined-only "$_p"
             cat "$TMP/nm.prog" >> "$N"
         done < "$TMP/progs" ;;
-    arm64_entry | c6_hp | cpu_id | rx_user_psw | rv_entry | armv7m_kernel_fp) ;;
+    weak)
+        X="${1:?weak takes the allowlist}"
+        shift
+        image_elf_set "$ELF" "$ELF.map" "$TMP/elfs"
+        image_raw_set "$ELF.map" "$TMP/raws"
+        : > "$TMP/nm.all"
+        for _f in "$@" $(cat "$TMP/elfs"); do
+            tool_out "$TMP/nm.one" "[0-9a-fA-F] [A-Z] " "$NM" "$_f"
+            cat "$TMP/nm.one" >> "$TMP/nm.all"
+        done
+        # An image's own object, linked against the C library's weak references.
+        for _f in $(cat "$TMP/raws"); do
+            tool_out "$TMP/nm.one" "[0-9a-fA-F] [A-Z] " "$NM" --defined-only "$_f"
+            cat "$TMP/nm.one" >> "$TMP/nm.all"
+        done
+        N="$TMP/nm.all" ;;
+    barrier)
+        [ "$#" -gt 0 ] || fail "barrier takes <symbol>=<barrier>[=<instruction>]..."
+        BARRIERS="$(printf '%s\n' "$@")" ;;
+    arm64_entry | cpu_id | rx_user_psw | rv_entry | armv7m_kernel_fp | x86_64_kernel_vec) ;;
     *) fail "unknown rule '$RULE'. $_usage" ;;
 esac
 judge

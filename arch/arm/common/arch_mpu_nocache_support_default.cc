@@ -5,8 +5,7 @@
 // backend definition keeps this archive member unextracted.
 //
 // PMSA carries a memory type in every region descriptor (PMSAv7 RASR TEX/S/C/B, PMSAv8 RLAR
-// AttrIndx). A chip whose descriptor names none, or that has a D-cache, answers in its own
-// always-anchored TU.
+// AttrIndx). A chip whose descriptor names none, or that has a D-cache, answers for itself.
 
 #include <kickos/arch/arch.h>
 
