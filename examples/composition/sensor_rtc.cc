@@ -10,8 +10,8 @@
 // grant named, and on an MPU board it is the physical address itself. So this source never
 // writes a physical address down, and the same call is right on both classes.
 
+#include <kickos/kos.h>
 #include <kickos/sys.h>
-#include <kickos/sys/serve.h>
 
 #include "sample.h"
 
@@ -46,7 +46,7 @@ int main(int, char**)
         kos_reply_recv_opts_init(&opts, served, 0u, KOS_NEVER);
         int32_t const n = kos_reply_recv(reply, &s, kos_call_lens_pack(sizeof(s), 0u), &opts);
         reply = KOS_CAP_NONE;
-        if (kickos::serve_transaction_failed(n))
+        if (kos::serve_transaction_failed(n))
         {
             continue;
         }

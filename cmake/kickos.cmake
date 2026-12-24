@@ -6,7 +6,7 @@
 #
 # The application owns the final link: the link recipe lives on the exported KickOS::kernel and
 # system targets, never in these helpers. An app is three lines,
-# examples/oot-mcu-app being the reference shape.
+# examples/oot-app being the reference shape.
 
 # ---------------------------------------------------------------------------
 # Board -> {arch, chip} resolution.

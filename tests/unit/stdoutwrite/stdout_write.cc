@@ -234,7 +234,7 @@ namespace
         reset_rendezvous(receives);
         if (setjmp(g_parked_for_good) == 0)
         {
-            kickos::emit("line\n");
+            kos_print("line\n");
         }
         EXPECT_EQ(g_endpoint, "line\n");
         EXPECT_EQ(g_sends, static_cast<int>(ZEROS) + 2);
@@ -252,7 +252,7 @@ namespace
         bool parked = false;
         if (setjmp(g_parked_for_good) == 0)
         {
-            kickos::emit("line\n");
+            kos_print("line\n");
         }
         else
         {
@@ -280,7 +280,7 @@ namespace
     TEST(StdoutWrite, ARefusedConnectionClosesNothing)
     {
         reset({-KOS_ECONNREFUSED}, {});
-        kickos::emit("line\n");
+        kos_print("line\n");
         EXPECT_EQ(g_closes, 0);
     }
 
@@ -289,7 +289,7 @@ namespace
     TEST(StdoutWrite, AKernelConsoleTakingNothingIsNotOfferedTheLineAgain)
     {
         reset({-KOS_EBADF}, {-KOS_EAGAIN});
-        kickos::emit("line\n");
+        kos_print("line\n");
         EXPECT_EQ(g_kconsole_writes, 1);
         EXPECT_TRUE(g_kconsole_script.empty());
     }

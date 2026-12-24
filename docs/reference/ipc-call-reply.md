@@ -269,7 +269,7 @@ cannot read.
 and not a service. A loop over its own valid buffer is never refused `buf`, which leaves the
 caller's side of the reply copy as the only one that can still be gone. A loop that leaves on any negative result therefore lets one client take a
 shared service away from every other client, and that is what
-`<kickos/sys/serve.h>`'s `serve_transaction_failed` exists to refuse: `-KOS_EFAULT` drops the
+`<kickos/kos.h>`'s `kos::serve_transaction_failed` exists to refuse: `-KOS_EFAULT` drops the
 transaction and receives again, and every other code ends the loop. `-KOS_ETIMEDOUT` is
 deliberately not on that list, a deadline being the server's own policy rather than anything a
 client did.
@@ -411,7 +411,7 @@ The resulting server loop:
         }
         if (n < 0)
         {
-            if (serve_transaction_failed(n)) // <kickos/sys/serve.h>
+            if (kos::serve_transaction_failed(n)) // <kickos/kos.h>
             {
                 reply_cap = KOS_CAP_NONE;
                 continue;

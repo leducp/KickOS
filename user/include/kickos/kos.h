@@ -189,6 +189,13 @@ namespace kos
         return static_cast<kos_cap_t>(KOS_SPAWN_DELEGATED_CAP0 + i);
     }
 
+    // Whether a kos_reply_recv loop that got `rc` receives again: its buffers being its own,
+    // -KOS_EFAULT is the client's reply buffer. Any other refusal is the loop's own.
+    inline bool serve_transaction_failed(int32_t rc)
+    {
+        return rc == -KOS_EFAULT;
+    }
+
     // kos_print: the whole line to stdout, as libc's write(1) sends it.
     inline void print(char const* s)
     {
@@ -438,6 +445,68 @@ namespace kos
         kos_mutex_t word_ = KOS_MUTEX_INIT;
     };
 
+    // An owned capability handle and the code its mint returned: move-only, closed by the
+    // destructor. A moved-from object names nothing and answers -KOS_EBADF from error().
+    class OwnedCap
+    {
+    public:
+        OwnedCap(OwnedCap&& o)
+            : h_(o.h_), err_(o.err_)
+        {
+            o.h_ = KOS_CAP_NONE;
+            o.err_ = -KOS_EBADF;
+        }
+        OwnedCap& operator=(OwnedCap&& o)
+        {
+            if (this != &o)
+            {
+                close();
+                h_ = o.h_;
+                err_ = o.err_;
+                o.h_ = KOS_CAP_NONE;
+                o.err_ = -KOS_EBADF;
+            }
+            return *this;
+        }
+        OwnedCap(OwnedCap const&) = delete;
+        OwnedCap& operator=(OwnedCap const&) = delete;
+        ~OwnedCap()
+        {
+            close();
+        }
+        kos_cap_t handle() const
+        {
+            return h_;
+        }
+        bool valid() const
+        {
+            return h_ != KOS_CAP_NONE;
+        }
+        // The code the mint returned; 0 for an adopted cap.
+        int error() const
+        {
+            return err_;
+        }
+
+    protected:
+        OwnedCap(kos_cap_t h, int err)
+            : h_(h), err_(err)
+        {
+        }
+
+    private:
+        void close()
+        {
+            if (h_ != KOS_CAP_NONE)
+            {
+                kos_handle_close(h_);
+                h_ = KOS_CAP_NONE;
+            }
+        }
+        kos_cap_t h_;
+        int err_;
+    };
+
     // The capability wrappers below carry both the handle and the code the create returned.
     // `valid()` is the ONLY correct success test: there is no negative handle to compare
     // against, and a live handle may look negative if cast to int.
@@ -448,7 +517,7 @@ namespace kos
     // then irq.watch(n); n.bind(); kos::notify_wait(mask, ...); ...; irq.ack();
     // OWNING and move-only: the destructor closes the cap, which drops the binding's
     // last reference and hands the line back if this was the only holder.
-    class Irq
+    class Irq : public OwnedCap
     {
     public:
         static Irq claim(int line, unsigned int flags = KOS_IRQ_EDGE)
@@ -462,76 +531,30 @@ namespace kos
         {
             return Irq(irq_cap, 0);
         }
-        Irq(Irq&& o)
-            : h_(o.h_), err_(o.err_)
-        {
-            o.h_ = KOS_CAP_NONE;
-        }
-        Irq& operator=(Irq&& o)
-        {
-            if (this != &o)
-            {
-                close();
-                h_ = o.h_;
-                err_ = o.err_;
-                o.h_ = KOS_CAP_NONE;
-            }
-            return *this;
-        }
-        Irq(Irq const&) = delete;
-        Irq& operator=(Irq const&) = delete;
-        ~Irq()
-        {
-            close();
-        }
         // Attach this line to a notification, as one signaller among others. The ISR raises
         // that capability's badge bit there.
         int watch(kos_cap_t notify_cap)
         {
-            return kos_watch(KOS_WATCH_IRQ, KOS_IRQ_FIRED, h_, notify_cap, 0, nullptr);
+            return kos_watch(KOS_WATCH_IRQ, KOS_IRQ_FIRED, handle(), notify_cap, 0, nullptr);
         }
         int ack()
         {
-            return kos_irq_ack(h_);
+            return kos_irq_ack(handle());
         }
         int discard()
         {
-            return kos_irq_discard(h_);
+            return kos_irq_discard(handle());
         }
         // Raise the line as its device firing would; needs KOS_CAP_SIGNAL (see kos_irq_raise).
         int raise()
         {
-            return kos_irq_raise(h_);
+            return kos_irq_raise(handle());
         }
-        kos_cap_t handle() const
-        {
-            return h_;
-        }
-        bool valid() const
-        {
-            return h_ != KOS_CAP_NONE;
-        }
-        // The code kos_irq_claim returned; 0 for an adopted cap.
-        int error() const
-        {
-            return err_;
-        }
-
     private:
         Irq(kos_cap_t h, int err)
-            : h_(h), err_(err)
+            : OwnedCap(h, err)
         {
         }
-        void close()
-        {
-            if (h_ != KOS_CAP_NONE)
-            {
-                kos_handle_close(h_);
-                h_ = KOS_CAP_NONE;
-            }
-        }
-        kos_cap_t h_;
-        int err_;
     };
 
     // A notification object. Two ways in, as with Irq:
@@ -540,7 +563,7 @@ namespace kos
     // OWNING and move-only: the destructor closes the capability, which drops one reference.
     // A BINDING is not a capability and is not closed here; it ends at kos_notify_unbind or
     // at the thread's death.
-    class Notification
+    class Notification : public OwnedCap
     {
     public:
         static Notification create()
@@ -553,28 +576,6 @@ namespace kos
         {
             return Notification(notify_cap, 0);
         }
-        Notification(Notification&& o)
-            : h_(o.h_), err_(o.err_)
-        {
-            o.h_ = KOS_CAP_NONE;
-        }
-        Notification& operator=(Notification&& o)
-        {
-            if (this != &o)
-            {
-                close();
-                h_ = o.h_;
-                err_ = o.err_;
-                o.h_ = KOS_CAP_NONE;
-            }
-            return *this;
-        }
-        Notification(Notification const&) = delete;
-        Notification& operator=(Notification const&) = delete;
-        ~Notification()
-        {
-            close();
-        }
         // Mint a badged second name for the same object. This capability must be unbadged.
         static Notification badge(kos_cap_t source_cap, uint32_t bit)
         {
@@ -584,45 +585,21 @@ namespace kos
         }
         int signal()
         {
-            return kos_notify(h_);
+            return kos_notify(handle());
         }
         int bind()
         {
-            return kos_notify_bind(h_);
+            return kos_notify_bind(handle());
         }
         int unbind()
         {
-            return kos_notify_unbind(h_);
+            return kos_notify_unbind(handle());
         }
-        kos_cap_t handle() const
-        {
-            return h_;
-        }
-        bool valid() const
-        {
-            return h_ != KOS_CAP_NONE;
-        }
-        // The code kos_notify_create returned; 0 for an adopted cap.
-        int error() const
-        {
-            return err_;
-        }
-
     private:
         Notification(kos_cap_t h, int err)
-            : h_(h), err_(err)
+            : OwnedCap(h, err)
         {
         }
-        void close()
-        {
-            if (h_ != KOS_CAP_NONE)
-            {
-                kos_handle_close(h_);
-                h_ = KOS_CAP_NONE;
-            }
-        }
-        kos_cap_t h_;
-        int err_;
     };
 
     // Wait on the notification the caller is bound to, which names no object (see
@@ -800,68 +777,6 @@ namespace kos
 #if defined(KICKOS_HAVE_ASPACE) && KICKOS_HAVE_ASPACE
 namespace kos
 {
-    // An owned capability handle and the code its mint returned: move-only, closed by the
-    // destructor. A moved-from object names nothing and answers -KOS_EBADF from error().
-    class OwnedCap
-    {
-    public:
-        OwnedCap(OwnedCap&& o)
-            : h_(o.h_), err_(o.err_)
-        {
-            o.h_ = KOS_CAP_NONE;
-            o.err_ = -KOS_EBADF;
-        }
-        OwnedCap& operator=(OwnedCap&& o)
-        {
-            if (this != &o)
-            {
-                close();
-                h_ = o.h_;
-                err_ = o.err_;
-                o.h_ = KOS_CAP_NONE;
-                o.err_ = -KOS_EBADF;
-            }
-            return *this;
-        }
-        OwnedCap(OwnedCap const&) = delete;
-        OwnedCap& operator=(OwnedCap const&) = delete;
-        ~OwnedCap()
-        {
-            close();
-        }
-        kos_cap_t handle() const
-        {
-            return h_;
-        }
-        bool valid() const
-        {
-            return h_ != KOS_CAP_NONE;
-        }
-        // The code the mint returned; 0 for an adopted cap.
-        int error() const
-        {
-            return err_;
-        }
-
-    protected:
-        OwnedCap(kos_cap_t h, int err)
-            : h_(h), err_(err)
-        {
-        }
-
-    private:
-        void close()
-        {
-            if (h_ != KOS_CAP_NONE)
-            {
-                kos_handle_close(h_);
-                h_ = KOS_CAP_NONE;
-            }
-        }
-        kos_cap_t h_;
-        int err_;
-    };
-
     // An address-space capability. Two ways in, as with Irq:
     //   auto space = kos::Space::self();          // the calling task's own
     //   auto space = kos::Space::adopt(cap_index); // a cap delegated at spawn

@@ -12,7 +12,6 @@
 #include <kickos/sys/atomic.h>
 #include <kickos/sys/cap_index.h>
 #include <kickos/sys/irq_free.h>
-#include <kickos/sys/serve.h>
 #include <kickos/sys/table.h>
 #include <kickos/sys/errno.h>
 #include <kickos/libc/string.h>

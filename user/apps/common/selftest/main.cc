@@ -6161,7 +6161,7 @@ namespace
             if (n < 0)
             {
                 // Exercise the same error classifier as production service loops.
-                if (kickos::serve_transaction_failed(n))
+                if (kos::serve_transaction_failed(n))
                 {
                     dropped++;
                     continue;

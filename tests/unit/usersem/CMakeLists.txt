@@ -18,7 +18,8 @@ kickos_add_unit_test(NAME kos_chrono
   KERNEL)
 
 # kos::Mutex and kos::Semaphore under the standard locks, over the real user/src/mutex.cc and
-# sem.cc, with a scripted kernel behind their contended entries.
+# sem.cc, with a scripted kernel behind their contended entries, and the moves of kos::Irq and
+# kos::Notification.
 kickos_add_unit_test(NAME kos_locks
   SOURCES kos_locks.cc "${PROJECT_SOURCE_DIR}/user/src/mutex.cc"
           "${PROJECT_SOURCE_DIR}/user/src/mutex_take.cc"

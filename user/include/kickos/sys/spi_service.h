@@ -18,7 +18,6 @@
 #include <kickos/sys/bus_rights.h>
 #include <kickos/sys/bytes.h> // mem_copy
 #include <kickos/sys/driver_service.h>
-#include <kickos/sys/serve.h>
 
 #include <stdint.h>
 #include <stddef.h>
@@ -247,7 +246,7 @@ inline int32_t serve_loop(struct kos_spi_bus* bus)
         if (n < 0)
         {
             // Continue after a client-buffer fault.
-            if (serve_transaction_failed(static_cast<int32_t>(n)))
+            if (kos::serve_transaction_failed(static_cast<int32_t>(n)))
             {
                 continue;
             }

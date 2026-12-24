@@ -23,7 +23,6 @@
 #include <kickos/sys/driver_service.h> // service_publish
 #include <kickos/sys/errno.h>
 #include <kickos/sys/rights.h>
-#include <kickos/sys/serve.h>
 #include <kickos/sys/uart.h>
 
 #include <stddef.h>
@@ -173,7 +172,7 @@ int32_t console_serve_loop(Shared* sh)
         if (n < 0)
         {
             // Continue after a client-buffer fault. The syscall has consumed the reply cap.
-            if (serve_transaction_failed(n))
+            if (kos::serve_transaction_failed(n))
             {
                 continue;
             }

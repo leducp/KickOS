@@ -978,11 +978,8 @@ if(TARGET kickos_kernel)
   if(TARGET kickos_string)
     target_link_libraries(kickos INTERFACE "$<TARGET_OBJECTS:${_kickos_string_name}>")
   endif()
-  if(NOT KICKOS_ARCH STREQUAL "sim")
-    target_link_options(kickos INTERFACE
-      "LINKER:-u,${KICKOS_C_SYMBOL_PREFIX}__retarget_lock_acquire_recursive"
-      "LINKER:--wrap=sysconf" "LINKER:--wrap=exit")
-  endif()
+  kickos_export_name(kickos_user _kos_name)
+  target_link_options(kickos INTERFACE "$<TARGET_PROPERTY:${_kos_name},INTERFACE_LINK_OPTIONS>")
   _kickos_profile_groups(_kickos_user_group
     "$<LINK_GROUP:RESCAN,$<TARGET_FILE:@USER@>,$<TARGET_FILE:${_kickos_lib_name}>${_kickos_user_libc}>")
   target_link_libraries(kickos INTERFACE ${_kickos_user_group})

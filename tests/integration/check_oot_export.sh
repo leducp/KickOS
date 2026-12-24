@@ -26,7 +26,7 @@ APP_LINE='[oot] hello from an out-of-tree KickOS app'
 APP_STATUS=42
 
 # The provisioning THIS build resolved, read from the header it generated, and handed to the
-# child configure so the example can static_assert the installed headers state the same. A
+# child configure, where oot_provisioning.cc asserts the installed headers state the same. A
 # deleted board_config.h install rule otherwise leaves config/system.h's fleet defaults
 # standing and the app compiles against a geometry the libraries do not have.
 BOARD_CFG="$KICKOS_BUILD/generated/include/kickos/board_config.h"
@@ -36,8 +36,6 @@ knob() {
 }
 EXPECT_BUDGET_THREADS="$(knob KICKOS_BUDGET_THREADS)"
 EXPECT_USER_STACK_SIZE="$(knob KICKOS_USER_STACK_SIZE)"
-# An empty value passes as a -D nothing defines, and the example's #ifdef then skips the
-# assertion in silence.
 [ -n "$EXPECT_BUDGET_THREADS" ] || fail "$BOARD_CFG states no KICKOS_BUDGET_THREADS"
 [ -n "$EXPECT_USER_STACK_SIZE" ] || fail "$BOARD_CFG states no KICKOS_USER_STACK_SIZE"
 
@@ -54,6 +52,7 @@ package_names "$KICKOS_BUILD" "$KICKOS_SRC" "$CMAKE" "$TMP/prefix" "$TMP/names"
 echo "== configuring out-of-tree app via find_package(KickOS) =="
 "$CMAKE" -S "$KICKOS_SRC/examples/oot-app" -B "$TMP/build" -G "$GEN" \
   -DCMAKE_PREFIX_PATH="$TMP/prefix" -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
+  -DCMAKE_PROJECT_INCLUDE="$KICKOS_SRC/tests/integration/oot_provisioning.cmake" \
   -DKICKOS_EXPECT_BUDGET_THREADS="$EXPECT_BUDGET_THREADS" \
   -DKICKOS_EXPECT_USER_STACK_SIZE="$EXPECT_USER_STACK_SIZE" >/dev/null \
   || fail "out-of-tree configure (find_package) failed"
@@ -158,7 +157,10 @@ project(kickos_subdir_app LANGUAGES C CXX)
 set(KICKOS_BUILD_APPS OFF CACHE BOOL "")
 set(KICKOS_BUILD_TESTS OFF CACHE BOOL "")
 add_subdirectory("$KICKOS_SRC" kickos)
-add_executable(subdir_app "$KICKOS_SRC/examples/oot-app/main.cc")
+add_executable(subdir_app "$KICKOS_SRC/examples/oot-app/main.cc"
+               "$KICKOS_SRC/tests/integration/oot_provisioning.cc")
+target_compile_definitions(subdir_app PRIVATE KICKOS_EXPECT_BUDGET_THREADS=$EXPECT_BUDGET_THREADS
+                           KICKOS_EXPECT_USER_STACK_SIZE=$EXPECT_USER_STACK_SIZE)
 target_link_libraries(subdir_app PRIVATE KickOS::kickos KickOS::system_default)
 EOF
 cache_of() {

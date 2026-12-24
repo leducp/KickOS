@@ -843,7 +843,7 @@ CLASS](../reference/bus-service.md), [Book: The fast path is the
 capability](../book/the-fast-path-is-the-capability-gpio-direct-mmio.md)
 
 ### Stop 11: when the client fails
-**Where:** `user/include/kickos/sys/spi_service.h`, `serve_loop`; `user/include/kickos/sys/serve.h`,
+**Where:** `user/include/kickos/sys/spi_service.h`, `serve_loop`; `user/include/kickos/kos.h`,
 `serve_transaction_failed`; `kernel/thread/park.cc`, `thread_abort_park`; `kernel/syscall/cap.cc`,
 `cap_reply_thread`, `endpoint_rights_dropped`; `system/init/compose/walk.cc`, `Walk::wake`, `Walk::end`
 

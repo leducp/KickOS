@@ -42,9 +42,6 @@ another test red, or the entry says what is lost.
         `docs/journey/04-mutex.md` and one of its exercises are a debugger session on it. It goes when
         they have another example.
 - [ ] **Drivers, init and user library.**
-      - `kos::Irq` and `kos::Notification` derive from `kos::OwnedCap`; one print function; the header
-        `sys/serve.h`, the libc link options stated twice and the unused Conan option go; one out-of-tree example in
-        place of two.
       - The meaning of each system call is written in `sys.h` alone; `abi.h` keeps the numbers and the packing.
 - [ ] **Compose tool and CI.**
       - The tool: the `priv[]` array nobody reads, `chip --compare`, the `gate` and `--node` options, `emit()`,
