@@ -48,7 +48,6 @@ trap 'rm -rf "$WORK"' EXIT
 # would report this ELF as carrying no loadable segment. Zero-padded to one width the fields
 # order under LC_ALL=C exactly as the numbers do, a size is nonzero iff its digits are not all
 # zero, and the linker script takes the hex back verbatim.
-# tests/static/check_awk_portable.sh is what keeps an extension from returning here.
 #
 # With <lo> and <hi>, the 16-digit forms symbol_span prints, only the segments loading inside that
 # span count where <in> is 1, and only those outside it where <in> is 0.

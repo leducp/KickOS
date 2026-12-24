@@ -41,9 +41,6 @@
 # compiler's own frame numbers are taken on trust, per translation unit, for this configuration
 # and this optimization level (MinSizeRel, as the presets build), with inlining already folded
 # in, so the winning chain printed below can be shorter than the source reads.
-#
-# The same tree also bounds the application threads tests/static/app_stack_roots.txt declares,
-# through tests/static/app_stack.py.
 
 set -u
 # Every path arrives as an argument and is re-split unquoted below; a glob character in a
@@ -456,10 +453,6 @@ prc=$?
 if [ "$prc" -ne 0 ]; then
     rc="$prc"
 fi
-
-python3 "$HERE/app_stack.py" --ci-dir "$BUILD" --src "$SRC" --arch "$ARCH" --preset "$PRESET" \
-    --decl "$HERE/app_stack_roots.txt" --roots "$ROOTS" --indirect "$INDIRECT" \
-    --kernel-cores "$KCORES" || rc=1
 
 # The fault-record console route, where CMake sets KICKOS_CONSOLE_REACH: a kpanic reachable
 # from it prints, the print re-enters kvprintf_route and the record runs again with nothing

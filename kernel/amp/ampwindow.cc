@@ -214,8 +214,7 @@ namespace kickos
                 r.gen++;
             }
 
-            // One writer per row, so a load and a store rather than an increment
-            // (tests/static/check_atomic_rmw.sh).
+            // One writer per row, so a load and a store rather than an increment.
             void count_up(Atomic<uint32_t, Order::RELAXED>& c)
             {
                 c.store(c.load() + 1u);

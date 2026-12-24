@@ -584,7 +584,7 @@ namespace kickos
         // RELAXED ATOMICS BECAUSE THEY ARE READ ACROSS NODES: a syscall on node 0 sweeps every
         // node's row while a peer is inside its own doorbell handler writing its own. One
         // writer per row, so the load/store pair below carries no lost update, and there is no
-        // read-modify-write above the seam (tests/static/check_atomic_rmw.sh).
+        // read-modify-write above the seam.
         //
         // THIS STRUCT'S WIDTH IS SHARED-REGION BUDGET. It is placed as g_counts[NODE_MAX]
         // (kernel/amp/ampwindow.cc) inside KICKOS_AMP_SHARED_SIZE, and a chip script's ASSERT

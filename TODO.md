@@ -873,9 +873,6 @@ Owed to a real part:
       only a host case (`tests/unit/consoleown/panic_race.cc`) holds it. The headers of
       `tests/integration/check_fault_dump.sh` and `user/apps/common/fault/main.cc` claim that the sim
       shows it, and must not.
-- [ ] **No packaged driver's stack is bounded by the app-stack gate.** `tests/static/app_stack_roots.txt`
-      holds one test driver, `rwsink`. Do the same for every packaged driver, against the stack its
-      composition or descriptor states, or delete the check (*Questions*).
 - [ ] **`appdata_no_kernel` cannot compare high-half addresses.** Its awk carries them as doubles
       (`h2n`), which lose the low bits, so the MMU images have no window check for their kernel-placed
       section.

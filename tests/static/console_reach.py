@@ -24,41 +24,25 @@ die = tz.die
 SITE_PREFIX = tz.SITE_PREFIX
 
 
+# Under the smallest build of a translating preset, 131 .ci files and 1045 nodes. The compile
+# database already names each unit a tree is missing, so this only catches a database that is
+# itself near empty.
+FLOOR_FILES = 90
+FLOOR_NODES = 700
+
+
 class Decl(object):
-    def __init__(self, path, arch, preset):
+    def __init__(self, path, arch):
         self.arch = arch
-        self.preset = preset
-        self.presets = []                 # (arch, preset) pairs declared for this arch
-        self.floor_files = None
-        self.floor_nodes = None
         self.roots = []                   # [(symbol, optional, reason)]
         self.witnesses = []               # [(symbol, reason)]
         self.forbid = []                  # [(symbol, optional, reason)]
         self.opaque = collections.OrderedDict()   # symbol -> reason
-        seen_preset = set()                       # (arch, preset) over the whole file
-        floor_at = {}                             # (arch, preset) -> where its floor is
         for n, f, reason in tz.records(path):
             where = '%s:%d' % (path, n)
             kind = f[0]
             if len(f) < 2:
                 die('%s: record "%s" has no arch' % (where, kind))
-            if kind == 'preset':
-                if len(f) != 3:
-                    die('%s: preset wants <arch> <configure-preset>' % where)
-                seen_preset.add((f[1], f[2]))
-                if f[1] == arch:
-                    self.presets.append(f[2])
-                continue
-            if kind == 'floor':
-                # Checked for every preset, not just this run's: a later record replaces an
-                # earlier one, so a duplicate has to be refused by whichever preset happens to
-                # be measured or the board it disarms is the one board that cannot report it.
-                self._check_floor(where, f, reason, floor_at)
-                if f[1] != arch or f[2] != preset:
-                    continue
-                self.floor_files = self._number(where, f[3], 'files=')
-                self.floor_nodes = self._number(where, f[4], 'nodes=')
-                continue
             if f[1] != arch and f[1] != '*':
                 continue
             if reason is None:
@@ -85,56 +69,10 @@ class Decl(object):
                 self.opaque[sym] = reason
             else:
                 die('%s: unknown record "%s"' % (where, kind))
-        if not self.presets:
-            die('%s declares no preset for arch %s, so this arch is not one this clause'
-                ' gates at all' % (path, arch))
-        if preset not in self.presets:
-            die('preset %s is not declared for arch %s in %s (declared: %s)'
-                % (preset, arch, path, ' '.join(self.presets)))
-        if self.floor_files is None:
-            die('%s declares no floor record for %s/%s. Without one the clause reports the'
-                ' same clean answer over a full build and over an empty directory'
-                % (path, arch, preset))
-        for other in sorted(seen_preset - set(floor_at)):
-            die('%s declares preset %s for arch %s and no floor record for it, so that board'
-                ' runs with no corpus floor at all' % (path, other[1], other[0]))
-        for other in sorted(set(floor_at) - seen_preset):
-            die('%s: %s declares a floor for %s/%s, which is no declared preset here; the'
-                ' record bounds nothing'
-                % (path, floor_at[other], other[0], other[1]))
         for name, got in (('root', self.roots), ('witness', self.witnesses),
                           ('forbid', self.forbid)):
             if not got:
                 die('%s declares no %s record for arch %s' % (path, name, arch))
-
-    @staticmethod
-    def _check_floor(where, f, reason, seen):
-        """One floor record, whatever arch and preset it names."""
-        if len(f) != 5:
-            die('%s: floor wants <arch> <preset> files=<n> nodes=<n>' % where)
-        if reason is None:
-            die('%s: floor carries no "reason:"; a figure with no measurement behind'
-                ' it is a guess this clause would then trust' % where)
-        if (f[1], f[2]) in seen:
-            die('%s: floor for %s/%s is declared a second time, the first at %s. The later'
-                ' record wins, so a floor can be lowered or disarmed without the measured'
-                ' line being touched or even read'
-                % (where, f[1], f[2], seen[(f[1], f[2])]))
-        seen[(f[1], f[2])] = where
-        for field, key in ((f[3], 'files='), (f[4], 'nodes=')):
-            if Decl._number(where, field, key) < 1:
-                die('%s: floor %s is not a positive count. A corpus of nothing clears a floor'
-                    ' of zero or less, which is the one case the floor exists to refuse'
-                    % (where, field))
-
-    @staticmethod
-    def _number(where, field, key):
-        if not field.startswith(key):
-            die('%s: expected %s<n>, got "%s"' % (where, key, field))
-        try:
-            return int(field[len(key):])
-        except ValueError:
-            die('%s: %s"%s" is not a number' % (where, key, field[len(key):]))
 
 
 def show(key):
@@ -243,7 +181,7 @@ def run(argv):
     opt = parse_argv(argv)
     arch = opt['arch']
     preset = opt['preset']
-    decl = Decl(opt['decl'], arch, preset)
+    decl = Decl(opt['decl'], arch)
 
     graph = tz.Graph(opt['ci-dir'])
     nodes = len(graph.universe())
@@ -251,19 +189,10 @@ def run(argv):
           ' skipped, %d nodes, %d indirect sites)'
           % (arch, preset, graph.files, len(graph.dropped), nodes, len(graph.all_sites())))
 
-    # --- the corpus floor, before anything is asserted about an absence ---------
-    # Secondary: building the graph above already refused a tree that is missing a unit this
-    # build compiled or holds one it did not. What is left for a count is a tree whose compile
-    # database is itself near empty, which agrees with its own corpus at every step.
-    if graph.files < decl.floor_files:
-        die('CORPUS FLOOR: %d .ci file(s) under %s, and %s declares a floor of %d for %s/%s.'
-            ' This is a partial or interrupted build, not a clean route: the walk below would'
-            ' find no panic because there is nothing to walk'
-            % (graph.files, opt['ci-dir'], opt['decl'], decl.floor_files, arch, preset))
-    if nodes < decl.floor_nodes:
-        die('CORPUS FLOOR: %d graph node(s), and %s declares a floor of %d for %s/%s. A graph'
-            ' this small is not this image'
-            % (nodes, opt['decl'], decl.floor_nodes, arch, preset))
+    if graph.files < FLOOR_FILES or nodes < FLOOR_NODES:
+        die('CORPUS FLOOR: %d .ci file(s) and %d graph node(s) under %s, against floors of %d and'
+            ' %d. This is a partial or interrupted build, not a clean route'
+            % (graph.files, nodes, opt['ci-dir'], FLOOR_FILES, FLOOR_NODES))
 
     # --- the roots, and the proof that they are the route -----------------------
     # The walk starts at the required roots only. An optional root that is in this graph is

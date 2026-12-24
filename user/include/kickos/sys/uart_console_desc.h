@@ -28,9 +28,6 @@
 // THREADs name irq_entry and uart::console_thread, INIT block_init, and START
 // svc_name_console_start.
 //
-// THE INVOCATION TAKES A TRAILING SEMICOLON. Without one, tests/static/check_syscall_return_codes.sh
-// reads the whole file as one unfinished statement and reports its tail unread.
-//
 // `announce` is the line the service writes first. `fallback_baud` 0 asks to keep the divisor
 // the boot console left, not for 0 baud.
 #define KICKOS_UART_CONSOLE_SERVICE(svc_name, announce, fallback_baud)                     \

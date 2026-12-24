@@ -17,9 +17,8 @@
 # all", and a dropped line makes those identical.
 #
 # The third field is the name a per-preset gate is REGISTERED under, cmake/preset_key.cmake's
-# from the resolved facts, reading the same defconfig CMakeLists resolves the posture from;
-# that is what a `preset` record in console_reach_roots.txt is matched against, and it is not
-# the preset name.
+# from the resolved facts, reading the same defconfig CMakeLists resolves the posture from. It is
+# not the preset name.
 
 cmake_minimum_required(VERSION 3.24)
 

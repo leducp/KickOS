@@ -30,8 +30,6 @@ namespace
     bool g_outside = false;
 
     std::atomic<int> g_lock_owner{-1};
-    // A std::mutex and not an atomic flag: an atomic read-modify-write is a libatomic call
-    // on two of the fleet's backends and this corpus refuses one (tests/static/atomic_rmw).
     std::mutex g_lock_word;
     std::atomic<bool> g_contended{false};
 

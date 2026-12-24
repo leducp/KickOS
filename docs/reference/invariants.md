@@ -77,7 +77,7 @@
 
 - **`user-atomics-ride-the-user-cas`** -- In user code, a compiler read-modify-write of 1, 2 or 4 bytes is atomic against every thread of the same kernel instance on every arch, never blocks, and orders at least as its memory-order argument asks. An 8-byte one fails to link on armv6m and rxv3. It is not atomic against a thread of another AMP instance.
   - *applies:* the compiler's atomics in user code, libstdc++'s reference counts; armv6m and rxv3 (every other arch: the compare-and-swap instruction)
-  - *source:* user/src/user_atomic.cc; conan/toolchain/conanfile.py (`_check_lock_policy`); tests/static/check_atomic_rmw.sh; tests/unit/useratomic; tests/integration/check_uatomic.sh
+  - *source:* user/src/user_atomic.cc; conan/toolchain/conanfile.py (`_check_lock_policy`); tests/unit/useratomic; tests/integration/check_uatomic.sh
 
 - **`mutex-word-is-keyed-on-its-memory`** -- A user word the kernel waits on is identified by the physical memory it lives in, so one frame mapped at two addresses, in one space or two, is one word, and a static in a space's private data is a separate word per space.
   - *applies:* the keyed wait's word, the user/kernel boundary; every backend
@@ -153,7 +153,7 @@
 
 - **`syscall-return-abi`** -- A system call that fails returns a negated -KOS_E* code whose magnitude and meaning mirror POSIX; success is non-negative. The exceptions are `kos_ram_alloc` (NULL on failure) and the clock calls `kos_cpu_clock_hz`, `kos_cpu_clock_set` and `kos_periph_clock_hz` (a rate in Hz, 0 meaning unknown or not done). -KOS_ETIMEDOUT means nothing happened for the caller (except a far send). -KOS_ENOMEM, -KOS_EAGAIN, -KOS_EOVERFLOW and -KOS_EMFILE are distinct exhaustions and never collapsed. -KOS_EOWNERDEAD returns with the mutex held.
   - *applies:* user/kernel boundary, syscall ABI; kernel (all arches) + userspace wrappers
-  - *source:* system/include/kickos/sys/errno.h; user/include/kickos/sys/abi.h; kernel/syscall/syscall.cc (every dispatch return site, args_fit); tests/static/check_syscall_return_codes.sh; ipc-call-reply.md
+  - *source:* system/include/kickos/sys/errno.h; user/include/kickos/sys/abi.h; kernel/syscall/syscall.cc (every dispatch return site, args_fit); ipc-call-reply.md
 
 - **`handle-not-pointer-across-boundary`** -- No kernel pointer crosses the user/kernel boundary: kernel objects are named by handles, and a stale handle fails to resolve rather than naming a recycled object.
   - *applies:* user/kernel boundary; kernel (all arches)

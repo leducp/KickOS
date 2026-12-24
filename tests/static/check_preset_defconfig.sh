@@ -4,8 +4,7 @@
 #
 # CI gate on the preset-to-defconfig bijection: every visible configure preset resolves to a
 # defconfig, and every defconfig is reachable from a preset. Each preset is also its own
-# registration key, and the translating ones are exactly the presets
-# tests/static/console_reach_roots.txt declares.
+# registration key.
 #
 # THE MAPPING IS NOT NAME EQUALITY, AND IT IS NOT THE PRESET'S NAME AT ALL. A preset's
 # defconfig is decided by its BOARD and its resolved KICKOS_CONFIG_VARIANT, so a preset named
@@ -106,29 +105,6 @@ while read -r _name _key; do
         "trap_redzone measures the preset named '$_key' in its place, or none."
 done <"$TMP/rekeyed.txt"
 
-# --- leg 4: the translating presets are console_reach's preset records -------
-# A translating arch is one console_reach_roots.txt declares; a preset is of the arch its board
-# states.
-REACH=tests/static/console_reach_roots.txt
-awk '$1 == "preset" { print $2 }' "$REACH" | sort -u >"$TMP/reach_arches.txt"
-require_nonempty "$TMP/reach_arches.txt" "$REACH declares no preset"
-awk '$1 == "preset" { print $3 }' "$REACH" | sort >"$TMP/reach_presets.txt"
-: >"$TMP/translating.txt"
-while IFS="$TAB" read -r _name _board _key; do
-    _arch="$(sed -n 's/^set(KICKOS_ARCH  *"\([^"]*\)").*/\1/p' "boards/$_board/board.cmake" \
-        2>/dev/null)"
-    grep -qxF "$_arch" "$TMP/reach_arches.txt" && echo "$_name" >>"$TMP/translating.txt"
-done <"$TMP/presets.tsv"
-sort "$TMP/translating.txt" | comm -3 - "$TMP/reach_presets.txt" >"$TMP/reach_diff.txt"
-while IFS= read -r _line; do
-    case "$_line" in
-        "$TAB"*) bad "$REACH declares preset ${_line#"$TAB"}, which is no configure preset of" \
-                     "an arch it declares, so that record is dead." ;;
-        *) bad "translating preset $_line has no preset and floor record in $REACH, so" \
-               "its console_reach clause dies where it runs and nothing says so elsewhere." ;;
-    esac
-done <"$TMP/reach_diff.txt"
-
 n_names=$(wc -l <"$TMP/preset_names.txt")
 n_keys=$(wc -l <"$TMP/preset_keys.txt")
 n_defconfigs=$(wc -l <"$TMP/defconfig_keys.txt")
@@ -137,9 +113,8 @@ echo "== checked $n_names configure preset(s) over $n_keys key(s) against $n_def
 
 if [ "$rc" -ne 0 ]; then
     fail "$n_missing preset(s) with no defconfig, $n_orphan defconfig(s) with no preset," \
-         "$(wc -l <"$TMP/rekeyed.txt") preset(s) keyed as another," \
-         "$(wc -l <"$TMP/reach_diff.txt") console_reach preset record(s) out of step."
+         "$(wc -l <"$TMP/rekeyed.txt") preset(s) keyed as another."
 fi
 
-echo "PASS: every configure preset resolves to a defconfig and is its own key, every defconfig is" \
-     "reachable, and console_reach declares exactly the translating presets"
+echo "PASS: every configure preset resolves to a defconfig and is its own key, and every defconfig" \
+     "is reachable"

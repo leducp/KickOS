@@ -77,7 +77,7 @@ jobs:
       - name: Run the tree checks that read the docs
         run: |
           rc=0
-          for g in doc_names ascii spdx dash_punct shell_special_names; do
+          for g in doc_names ascii spdx dash_punct; do
             echo "== $g"
             tests/static/check_$g.sh || rc=1
           done

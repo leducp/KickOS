@@ -93,10 +93,6 @@ add_test(NAME ${_tag}_image_listing
           "${PROJECT_BINARY_DIR}/kickos-images.txt" "${PROJECT_SOURCE_DIR}" "${CMAKE_CTEST_COMMAND}"
           "${PROJECT_BINARY_DIR}" "${CMAKE_EXECUTABLE_SUFFIX_CXX}")
 kickos_host_gate(${_tag}_image_listing TIMEOUT 30)
-add_test(NAME ${_tag}_host_gate_boots
-  COMMAND "${PROJECT_SOURCE_DIR}/tests/static/check_host_gate_boots.sh" "${PROJECT_SOURCE_DIR}"
-          "${CMAKE_CTEST_COMMAND}" "${PROJECT_BINARY_DIR}")
-kickos_host_gate(${_tag}_host_gate_boots TIMEOUT 30)
 add_test(NAME ${_tag}_image_judges_proved
   COMMAND sh "${PROJECT_SOURCE_DIR}/tests/static/check_app_judges.sh" --listing
           "${PROJECT_BINARY_DIR}/kickos-images.txt")

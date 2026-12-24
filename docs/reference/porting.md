@@ -91,11 +91,8 @@ cannot see whether a body moved the stack pointer at all: a shim that branches w
 passes every figure while the reporter runs on the caller's stack.
 The move is read back on the run instead: the reporter prints `PANIC STACK NOT SEATED` when its
 frame is off its core's panic stack, and the qemu `panicgate` cases refuse that line on armv7m,
-armv6m, rv32imac, rv64imac, armv8a and x86_64. The mask no run reads, `kpanic_enter` masking
-again before the reporter can tell, so `tests/static/check_panic_stack_seat.sh` reads the body
-for it on every backend, naming the ISA's mask, and on rxv3 and lx6, which run no arm at all,
-also the one instruction that writes the stack pointer FROM THE FOURTH ARGUMENT REGISTER. It is
-text, so it cannot show either instruction is REACHED.
+armv6m, rv32imac, rv64imac, armv8a and x86_64. On rxv3 and lx6 a capture of `panicgate` shows it.
+No run reads the mask: `kpanic_enter` masks again before the reporter can tell.
 
 `KICKOS_PANIC_STACK_SIZE` is a Kconfig default per arch: the next multiple of 64 strictly above
 the gate's PANIC class reading. A new arch owes that reading before its figure means anything,
@@ -1227,8 +1224,7 @@ program order gives that and the routines carry no barrier, so nothing outside t
 master or another instance's core, is promised an order there. The user one is `kickos_user_cas` (`kickos/sys/user_cas.h`), a hand-written routine in
 `user/src/arch/<arch>/user_cas.S` (`user_cas.cc` on the sim) linked into `libkickos_user.a`; every
 uncontended `kos_mutex_lock` and `kos_mutex_unlock` is one call of it (`user/src/mutex.cc`), the C
-library's locks included, so the routine sits on a declared thread's stack and owes its frame a
-row in `tests/static/app_stack_roots.txt`. The kernel one is `arch_cas_u32` in the arch's
+library's locks included. The kernel one is `arch_cas_u32` in the arch's
 `kickos/arch/atomic_cas.h`.
 
 **The kernel's is inline, never a builtin.** A `__atomic` or `__sync` builtin compiles to a call
@@ -2255,8 +2251,8 @@ handler tier owns masking and a tier-2 binding has no re-arm path to undo it.
 - From reset to its first switch-in a core's thread-pointer register names no TLS block, so
   the boot path reads no `thread_local` and calls no reentrant libc (`Reset_Handler` calls no
   libc; unwind tables are registered by each image's startup). On lx6 the read faults before
-  the console exists and the watchdog resets in a loop. `tests/static/check_boot_tp.py` walks
-  every linked image from its entries.
+  the console exists and the watchdog resets in a loop. Only a boot on the board shows it: under
+  an emulator the read finds memory and passes.
 - On a masking arch an exempt idle's thread pointer lands in a neighbour's block, so idle
   there reaches no `thread_local` and no `__getreent`.
 
