@@ -785,3 +785,197 @@ TEST_F(Placement, no_pass_reads_a_peers_ready_structure)
     EXPECT_EQ(above_poisoned, above) << "a placement read the peer's bitmap";
     EXPECT_EQ(below_poisoned, below) << "a placement read the peer's running thread";
 }
+
+// A placer counts a thread on its way to a core, or raised there by a peer, at its priority. Where
+// that priority goes before the core seats it, the core falls for whoever declined it meanwhile,
+// and no pass of its own has seen it higher.
+namespace
+{
+    constexpr uint8_t PRIO_ABOVE = 13;   // this core's runner
+    constexpr uint8_t PRIO_WAITER = 12;  // declined by both cores
+    constexpr uint8_t PRIO_BELOW = 10;   // what the peer runs
+    constexpr uint8_t PRIO_COUNTED = 15; // what the peer is counted at
+
+    struct Counted
+    {
+        Thread* runner; // RUNNING on CORE_ME, pinned
+        Thread* low;    // RUNNING on CORE_PEER at PRIO_BELOW, pinned
+        Thread* extra;  // parked, pinned to CORE_PEER
+        Thread* waiter; // parked, for either core
+    };
+
+    Counted counted(uint8_t extra_prio)
+    {
+        Counted c{};
+        c.runner = seat_pool(SLOT_RUNNER, PRIO_ABOVE);
+        c.runner->affinity = 1u << CORE_ME;
+        (void)add_peer_idle();
+        {
+            IrqLock lock;
+            sched::reschedule(nullptr, lock);
+        }
+        c.low = seat_pool(SLOT_HOG, PRIO_BELOW);
+        c.low->affinity = 1u << CORE_PEER;
+        seat_running_on(c.low, CORE_PEER);
+        c.extra = parked(SLOT_U, extra_prio, c.runner);
+        c.extra->affinity = 1u << CORE_PEER;
+        c.waiter = parked(SLOT_T, PRIO_WAITER, c.runner);
+        pass_as(CORE_PEER);
+        settle();
+        return c;
+    }
+
+    void set_prio_as(uint32_t core, Thread* t, uint8_t p)
+    {
+        uint32_t const was = g_core;
+        g_core = core;
+        {
+            IrqLock lock;
+            sched::set_prio(t, p, lock);
+        }
+        g_core = was;
+    }
+
+    uint32_t asks_of_this_core()
+    {
+        return kernel().sched_out[CORE_PEER].drop_asked[CORE_ME].load();
+    }
+
+    void wake_declined(Counted const& c)
+    {
+        wake_as(CORE_ME, c.waiter);
+        ASSERT_EQ(c.waiter->queue_core, CORE_ME) << "fixture: both cores declined the waiter";
+        ASSERT_EQ(kernel().current(CORE_ME), c.runner) << "fixture: this core runs its runner";
+    }
+
+    // The peer's dispatch, then this core's, then the peer's: the ask, the push, the switch.
+    void expect_waiter_taken(Counted const& c, uint32_t asked)
+    {
+        dispatch_as(CORE_PEER);
+        EXPECT_EQ(asks_of_this_core(), asked + 1u) << "the peer fell and did not ask once";
+        dispatch_as(CORE_ME);
+        dispatch_as(CORE_PEER);
+        EXPECT_EQ(kernel().current(CORE_PEER), c.waiter)
+            << "a ready thread waits behind a higher one while the peer runs below it";
+    }
+}
+
+TEST_F(Placement, a_boost_the_peer_ends_before_applying_it_is_a_fall)
+{
+    Counted const c = counted(PRIO_LOW);
+    set_prio_as(CORE_ME, c.low, PRIO_COUNTED);
+    ASSERT_NO_FATAL_FAILURE(wake_declined(c));
+    uint32_t const asked = asks_of_this_core();
+    set_prio_as(CORE_PEER, c.low, PRIO_BELOW);
+    expect_waiter_taken(c, asked);
+}
+
+// The boost rides a request already on its way, which was staged for a lower priority.
+TEST_F(Placement, a_boost_carried_by_a_request_already_on_its_way_and_undone_is_a_fall)
+{
+    Counted const c = counted(PRIO_LOW);
+    set_prio_as(CORE_ME, c.low, PRIO_BELOW - 1u);
+    ASSERT_EQ(c.low->reseat_owed, 1u) << "fixture: a request is on its way";
+    uint32_t const staged = kernel().sched_out[CORE_ME].staged[CORE_PEER];
+    set_prio_as(CORE_ME, c.low, PRIO_COUNTED);
+    ASSERT_EQ(kernel().sched_out[CORE_ME].staged[CORE_PEER], staged)
+        << "fixture: the boost sent no request of its own";
+    ASSERT_NO_FATAL_FAILURE(wake_declined(c));
+    uint32_t const asked = asks_of_this_core();
+    set_prio_as(CORE_PEER, c.low, PRIO_BELOW);
+    expect_waiter_taken(c, asked);
+}
+
+TEST_F(Placement, a_boost_ended_from_this_core_before_the_peer_applies_it_is_a_fall)
+{
+    Counted const c = counted(PRIO_LOW);
+    set_prio_as(CORE_ME, c.low, PRIO_COUNTED);
+    ASSERT_NO_FATAL_FAILURE(wake_declined(c));
+    uint32_t const asked = asks_of_this_core();
+    set_prio_as(CORE_ME, c.low, PRIO_BELOW);
+    expect_waiter_taken(c, asked);
+}
+
+TEST_F(Placement, a_thread_parking_ahead_of_its_boost_is_a_fall_though_an_equal_follows_it)
+{
+    Counted const c = counted(PRIO_BELOW);
+    wake_as(CORE_ME, c.extra);
+    dispatch_as(CORE_PEER);
+    ASSERT_EQ(kernel().current(CORE_PEER), c.low) << "fixture: an equal waits on the peer";
+    settle();
+    set_prio_as(CORE_ME, c.low, PRIO_COUNTED);
+    ASSERT_NO_FATAL_FAILURE(wake_declined(c));
+    uint32_t const asked = asks_of_this_core();
+    uint32_t const was = g_core;
+    g_core = CORE_PEER;
+    {
+        IrqLock lock;
+        park_join(c.low, c.runner);
+    }
+    wake_next_park(leave_parked);
+    g_core = was;
+    expect_waiter_taken(c, asked);
+}
+
+TEST_F(Placement, a_thread_lowered_on_its_way_to_the_peer_is_a_fall)
+{
+    Counted const c = counted(PRIO_COUNTED);
+    wake_as(CORE_ME, c.extra);
+    ASSERT_EQ(c.extra->state, ThreadState::HANDED) << "fixture: the thread is on its way";
+    ASSERT_NO_FATAL_FAILURE(wake_declined(c));
+    uint32_t const asked = asks_of_this_core();
+    set_prio_as(CORE_ME, c.extra, PRIO_LOW);
+    expect_waiter_taken(c, asked);
+}
+
+TEST_F(Placement, a_thread_masked_off_the_peer_on_its_way_there_is_a_fall)
+{
+    Counted const c = counted(PRIO_COUNTED);
+    wake_as(CORE_ME, c.extra);
+    ASSERT_EQ(c.extra->state, ThreadState::HANDED) << "fixture: the thread is on its way";
+    ASSERT_NO_FATAL_FAILURE(wake_declined(c));
+    uint32_t const asked = asks_of_this_core();
+    sched::set_affinity(c.extra, 1u << CORE_ME);
+    expect_waiter_taken(c, asked);
+}
+
+TEST_F(Placement, a_ready_thread_raised_and_lowered_between_two_passes_is_a_fall)
+{
+    Counted const c = counted(PRIO_LOW);
+    wake_as(CORE_ME, c.extra);
+    dispatch_as(CORE_PEER);
+    settle();
+    set_prio_as(CORE_PEER, c.extra, PRIO_COUNTED);
+    ASSERT_NO_FATAL_FAILURE(wake_declined(c));
+    uint32_t const asked = asks_of_this_core();
+    set_prio_as(CORE_PEER, c.extra, PRIO_LOW);
+    expect_waiter_taken(c, asked);
+}
+
+// The usual course: the boost is applied, then ends. One fall, one ask, and none while it lasts.
+TEST_F(Placement, a_boost_applied_and_ended_asks_once)
+{
+    Counted const c = counted(PRIO_LOW);
+    uint32_t const asked = asks_of_this_core();
+    set_prio_as(CORE_ME, c.low, PRIO_COUNTED);
+    dispatch_as(CORE_PEER);
+    ASSERT_NO_FATAL_FAILURE(wake_declined(c));
+    pass_as(CORE_PEER);
+    EXPECT_EQ(asks_of_this_core(), asked) << "a core that fell nowhere asked for a waiter";
+    set_prio_as(CORE_PEER, c.low, PRIO_BELOW);
+    pass_as(CORE_PEER);
+    EXPECT_EQ(asks_of_this_core(), asked + 1u);
+    pass_as(CORE_PEER);
+    dispatch_as(CORE_PEER);
+    EXPECT_EQ(asks_of_this_core(), asked + 1u) << "one fall was asked for twice";
+}
+
+// A pass ahead of the dispatch that applies the boost has not fallen: the boost still counts.
+TEST_F(Placement, a_pass_while_a_boost_is_on_its_way_asks_nobody)
+{
+    Counted const c = counted(PRIO_LOW);
+    uint32_t const asked = asks_of_this_core();
+    set_prio_as(CORE_ME, c.low, PRIO_COUNTED);
+    pass_as(CORE_PEER);
+    EXPECT_EQ(asks_of_this_core(), asked) << "a core on its way up asked for a waiter";
+}

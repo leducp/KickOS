@@ -251,6 +251,17 @@ namespace kickos
         // seated_prio[c]: the priority core c's last pass seated, left high across a lowering so
         // that pass sees the drop. Written and read by c alone.
         uint8_t seated_prio[KICKOS_KERNEL_CORES] = {};
+        // counted_prio[c]: the highest level a placer may have declined core c at since c last
+        // looked for a waiting thread, though no pass of c seats it: a thread on its way to c,
+        // raised there by a peer, or gone from c's top between two passes. Any core raises it.
+        uint8_t counted_prio[KICKOS_KERNEL_CORES] = {};
+        void count_level(uint32_t core, uint32_t prio)
+        {
+            if (prio > counted_prio[core])
+            {
+                counted_prio[core] = static_cast<uint8_t>(prio);
+            }
+        }
         // on_cpu[c]: the thread whose registers core c holds; current runs ahead of it between a
         // booked switch and its exit. Written and read by c alone.
         Thread* on_cpu[KICKOS_KERNEL_CORES] = {};

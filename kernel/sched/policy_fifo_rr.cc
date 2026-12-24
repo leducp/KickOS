@@ -93,6 +93,7 @@ namespace kickos
                 if ((bm >> key) == 0)
                 {
                     publish_top(c, bm);
+                    kernel().count_level(c, key);
                 }
 #else
                 kernel().ready_bitmap[c] &= ~(1u << rq_key(t));

@@ -271,3 +271,63 @@ TEST_F(SchedRing3, a_request_for_a_thread_still_handed_to_a_third_core_is_read_a
     EXPECT_EQ(t->rq_prio, PRIO_BOOST) << "the link did not read the field the request wrote";
     EXPECT_EQ(kernel().current(CORE_C), t) << "the boosted thread does not run over C's hog";
 }
+
+namespace
+{
+    // C holds `waiter`, both A and B having declined it: B because of a boost A sent it, which B
+    // then ends before its dispatch applies it. Dispatches B, whose hog runs below `waiter`.
+    Thread* declined_for_a_boost_undone(uint32_t mask)
+    {
+        constexpr uint8_t PRIO_WAITER = PRIO_RUNNER;
+        Thread* const runner = seat_pool(1, PRIO_HOG);
+        runner->affinity = 1u << CORE_A;
+        Thread* const idle_b = add_idle_on(0, CORE_B);
+        Thread* const idle_c = add_idle_on(1, CORE_C);
+        {
+            IrqLock lock;
+            sched::reschedule(nullptr, lock);
+        }
+        seat_running_on(idle_b, CORE_B);
+        seat_running_on(idle_c, CORE_C);
+        Thread* const low = seat_pool(2, PRIO_UNDER);
+        seat_running_on(low, CORE_B);
+        low->affinity = 1u << CORE_B;
+        Thread* const hog = seat_pool(3, PRIO_HOG);
+        seat_running_on(hog, CORE_C);
+        hog->affinity = 1u << CORE_C;
+        Thread* const waiter = seat_pool(4, PRIO_WAITER);
+        park_join(waiter, runner);
+        waiter->affinity = mask;
+        settle();
+        set_prio_as(CORE_A, low, PRIO_BOOST);
+        wake_as(CORE_C, waiter);
+        EXPECT_EQ(waiter->queue_core, CORE_C) << "fixture: every core declined the waiter";
+        set_prio_as(CORE_B, low, PRIO_UNDER);
+        dispatch_as(CORE_B);
+        return waiter;
+    }
+}
+
+TEST_F(SchedRing3, a_boost_undone_before_it_is_applied_takes_the_waiter_a_third_core_holds)
+{
+    Thread* const waiter = declined_for_a_boost_undone((1u << CORE_B) | (1u << CORE_C));
+
+    dispatch_as(CORE_C);
+    dispatch_as(CORE_B);
+
+    EXPECT_EQ(kernel().current(CORE_B), waiter)
+        << "the waiter stays behind C's hog while B runs below it";
+}
+
+TEST_F(SchedRing3, a_boost_undone_before_it_is_applied_moves_no_waiter_masked_off_that_core)
+{
+    Thread* const waiter = declined_for_a_boost_undone((1u << CORE_A) | (1u << CORE_C));
+
+    dispatch_as(CORE_A);
+    dispatch_as(CORE_C);
+    settle();
+    dispatch_as(CORE_B);
+
+    EXPECT_EQ(waiter->queue_core, CORE_C) << "a waiter that may run on neither free core moved";
+    EXPECT_EQ(waiter->state, ThreadState::READY);
+}

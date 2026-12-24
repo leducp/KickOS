@@ -759,6 +759,11 @@ ordered-pair rings and placement. `invariants.md` states what they guarantee
 - Kernel::seated_prio[c] is the priority c's last pass seated, written by c alone: raised when c
   re-seats a raise of its running thread, locally or by applying a RESEAT, and never lowered
   there, so the pass after a lowering sees the fall.
+- `Kernel::counted_prio[c]` is the highest level a placer may have declined c at since c last
+  asked its peers for a waiting thread. A thread on its way to c, or raised on c by a peer, counts
+  before c seats it, and it can be lowered, parked or masked off first; a thread ready on c can
+  also leave c's top between two passes, raised and lowered by c itself. c's next pass then asks,
+  as after any other fall. Every core raises it, under the kernel lock, and c alone lowers it.
 
 ---
 
