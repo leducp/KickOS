@@ -38,8 +38,9 @@ another test red, or the entry says what is lost.
         test with the fence as a seam, as `tests/unit/mapfence` does.
 - [ ] **Unit tests and selftest.** Nothing is lost.
       - The refusals of `imagecheck` become a table, best done as M11.8.5 moves it.
-      - Selftest arms: `task_dead_after_every_sweep`, `slain_dead_after_every_sweep`, `task_slay_walk`,
-        `instance_watch_lends_priority`, `slay_watch_lends_priority` and `mutex_chain_boost`.
+      - The selftest arm `mutex_chain_boost`: `MutexTimed` covers it, but Stop 12 of
+        `docs/journey/04-mutex.md` and one of its exercises are a debugger session on it. It goes when
+        they have another example.
 - [ ] **Drivers, init and user library.**
       - The UART engines share their open checks and their flush in a private header, and one CMake function
         makes a console driver's wrapper. Lost: a thread name per driver. Then `uartirqwit` on frdmk64f and
