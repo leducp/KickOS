@@ -677,6 +677,12 @@ namespace kickos
             {
                 return -KOS_EAGAIN; // this task holds its budget of bindings already
             }
+            // Promised to a binding that still waits for it, whatever the line is bound to now.
+            IrqBinding const* const waits = kernel().irq_unseated;
+            if (waits != nullptr and waits->line == line)
+            {
+                return -KOS_EBUSY;
+            }
             if (freed)
             {
                 return 0;
@@ -697,9 +703,10 @@ namespace kickos
         }
 
         // The admitted claim, its capability installed in `holder` at `slot`, or at the head
-        // free slot for a negative one, and the line routed to `core`.
+        // free slot for a negative one, and the line routed to `core`. With `freed`, the line
+        // is left for irq_declared_seat.
         int claim_commit(Thread* holder, int line, unsigned int flags, uint32_t core, int slot,
-                         uint32_t* out_cap, IrqBinding** out)
+                         bool freed, uint32_t* out_cap, IrqBinding** out)
         {
             Kernel& k = kernel();
 #if KICKOS_KERNEL_CORES > 1
@@ -730,8 +737,9 @@ namespace kickos
             b->badge = 0;
             b->line = line;
             // The first wait over the line's bit arms it: a claim leaves it masked, so there is
-            // no window in which the line is armed and unowned.
-            b->needs_rearm = true;
+            // no window in which the line is armed and unowned. A binding without its line has
+            // nothing to arm: a wait over its bit must not reach the line's present owner.
+            b->needs_rearm = not freed;
             b->armed_once = false;
             b->fired = false;
             b->trigger = IRQ_EDGE;
@@ -739,6 +747,9 @@ namespace kickos
             {
                 b->trigger = IRQ_LEVEL;
             }
+#if KICKOS_KERNEL_CORES > 1
+            b->claim_core = static_cast<uint8_t>(core);
+#endif
             k.irq_bindings.refs()[i] = 1; // the holder's cap is the first reference
             int const obj = k.irq_bindings.handle_for(i);
             // Install BEFORE attaching: a failure path must never leave a line bound to a slot
@@ -767,21 +778,26 @@ namespace kickos
 #endif
                 return rc;
             }
+            *out_cap = cap;
+            *out = b;
+            if (freed)
+            {
+                k.irq_unseated = b;
+#if KICKOS_KERNEL_CORES > 1
+                pub_unreserve(pub);
+#endif
+                return 0;
+            }
             // After the last exit that can fail: a refused claim must not leave the line routed
             // to a core that owns nothing. The line is masked until the first wait arms it, so
             // the route is programmed while nothing can be delivered against it.
             arch_irq_route(line, core);
-#if KICKOS_KERNEL_CORES > 1
-            b->claim_core = static_cast<uint8_t>(core);
-#endif
             // The ISR is handed the binding's ADDRESS, stable for the slot's life.
 #if KICKOS_KERNEL_CORES > 1
             pub_commit(pub, line, irq_event_isr, b);
 #else
             line_bind(line, irq_event_isr, b);
 #endif
-            *out_cap = cap;
-            *out = b;
             return 0;
         }
 
@@ -812,7 +828,7 @@ namespace kickos
             return rc;
         }
         IrqBinding* b = nullptr;
-        return claim_commit(c, line, flags, kickos_kernel_core(), -1, out_cap, &b);
+        return claim_commit(c, line, flags, kickos_kernel_core(), -1, false, out_cap, &b);
     }
 
     int irq_declared_admit(int line, unsigned int flags, Task const* t, bool freed)
@@ -826,22 +842,48 @@ namespace kickos
     }
 
     int irq_declared_claim(Thread* holder, int line, unsigned int flags, uint32_t core,
-                           uint16_t slot, Notification* n, int notify_obj, uint8_t bit)
+                           uint16_t slot, Notification* n, int notify_obj, uint8_t bit, bool freed)
     {
-        int const rc = claim_admit(line, holder->task, false);
+        int const rc = claim_admit(line, holder->task, freed);
         if (rc != 0)
         {
             return rc;
         }
         uint32_t cap = KCAP_INVALID;
         IrqBinding* b = nullptr;
-        int const made = claim_commit(holder, line, flags, core, slot, &cap, &b);
+        int const made = claim_commit(holder, line, flags, core, slot, freed, &cap, &b);
         if (made != 0)
         {
             return made;
         }
         // A refused bind leaves the claimed line with the holder, whose end releases it.
         return bind_chain(b, n, notify_obj, bit);
+    }
+
+    bool irq_declared_seat()
+    {
+        IrqLock lock;
+        IrqBinding* const b = kernel().irq_unseated;
+        if (b == nullptr)
+        {
+            return true;
+        }
+#if KICKOS_KERNEL_CORES > 1
+        pub_drain();
+        if (irq_line_retiring(b->line))
+        {
+            return false;
+        }
+        arch_irq_route(b->line, b->claim_core);
+#else
+        arch_irq_route(b->line, kickos_kernel_core());
+#endif
+        // A free line leaves a record free for it (IRQ_PUB_SLOTS).
+        bool const bound = line_bind(b->line, irq_event_isr, b);
+        KICKOS_ASSERT(bound);
+        b->needs_rearm = true;
+        kernel().irq_unseated = nullptr;
+        return true;
     }
 
     namespace
@@ -1106,6 +1148,14 @@ namespace kickos
         // line that is going away, but a dispatch on another core may already hold this
         // binding's object pointer and must find the object still there.
         irq_unchain_signaller(idx);
+        if (k.irq_unseated == k.irq_bindings.slot(idx))
+        {
+            // No line ever named it: there is none to mask, and no dispatch can hold it.
+            k.irq_unseated = nullptr;
+            irq_detach_notify(idx);
+            k.irq_bindings.free(obj_handle);
+            return;
+        }
         // Read before the release, which may return the slot to the pool.
         int const line = k.irq_bindings.slot(idx)->line;
 #if KICKOS_KERNEL_CORES > 1

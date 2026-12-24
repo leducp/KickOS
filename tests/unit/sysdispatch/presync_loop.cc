@@ -755,6 +755,96 @@ namespace kickos
                 }
             }
 
+            uintptr_t g_block = 0;
+
+            // slay_hook once the victim's grant over g_block holds its first pages.
+            void slay_granting_hook(uint32_t at)
+            {
+                if (running() == g_victim
+                    and domain_ranges(thread_domain(g_victim))->at_base(g_block)->pending_pages != 0)
+                {
+                    slay_hook(at);
+                }
+            }
+
+            // The lender's reservation outlives the borrower that held its pages uncached.
+            TEST_F(SysPresync, an_uncached_grant_its_borrower_s_death_cuts_leaves_the_lender_s_cacheable_a_sync)
+            {
+                g_block = reserve_only(LONG_PAGES * G);
+                ASSERT_NE(g_block, 0u);
+                kos_task_t const h = new_task(g_main, g_block, LONG_PAGES * G, 0);
+                ASSERT_NE(h, KOS_TASK_NONE);
+                g_victim = entry_of(h);
+                ASSERT_NE(g_victim, nullptr);
+                {
+                    IrqLock lock;
+                    cap_seat_authority(g_victim, AUTH_MEMORY);
+                }
+                sys_seam_reset();
+                on_window(slay_granting_hook);
+                if (setjmp(g_slain) == 0)
+                {
+                    (void)call_as(g_victim, KOS_SYS_MEM_SELF_GRANT, g_block, LONG_PAGES * G,
+                                  KOS_MEM_NOCACHE);
+                    FAIL() << "the grant opened no window";
+                }
+                on_window(nullptr);
+                running() = g_victim;
+                run_exit(KOS_EXIT_CANCELLED);
+                running() = g_main;
+                ASSERT_EQ(call_as(g_main, KOS_SYS_TASK_SLAY, h), 0u) << "the creator's hold";
+                sys_seam_reset();
+                EXPECT_EQ(call_as(g_main, KOS_SYS_MEM_SELF_GRANT, g_block, LONG_PAGES * G, 0), 0u);
+                EXPECT_EQ(g_syncs, LONG_PAGES) << "the pages the borrower held uncached went unrecorded";
+            }
+
+            // slay_hook once a window of the victim's space holds its first pages.
+            void slay_windowing_hook(uint32_t at)
+            {
+                VirtualRanges const* const r = domain_ranges(thread_domain(g_victim));
+                for (size_t i = 0; running() == g_victim and i < VirtualRanges::capacity(); i++)
+                {
+                    VirtualRange const* const e = r->at(i);
+                    if (vr_pending(e) and (e->flags & VR_WINDOW) != 0)
+                    {
+                        slay_hook(at);
+                    }
+                }
+            }
+
+            // The child never ran, but its siblings share the space its window was being mapped in.
+            TEST_F(SysPresync, an_uncached_window_its_spawner_s_death_cuts_leaves_the_next_cacheable_a_sync)
+            {
+                uintptr_t const blk = reserve_only(LONG_PAGES * G);
+                ASSERT_NE(blk, 0u);
+                g_victim = spawn_member();
+                ASSERT_NE(g_victim, nullptr);
+                sys_seam_reset();
+                on_window(slay_windowing_hook);
+                if (setjmp(g_slain) == 0)
+                {
+                    (void)call_as(g_victim, KOS_SYS_THREAD_CREATE,
+                                  spawn_params(EDIT_PARAMS, blk, LONG_PAGES * G, KOS_WINDOW_UNCACHED),
+                                  uva(EDIT_OUT));
+                    FAIL() << "the spawn opened no window";
+                }
+                on_window(nullptr);
+                running() = g_victim;
+                run_exit(KOS_EXIT_CANCELLED);
+                for (Thread& th : kernel().threads.all())
+                {
+                    if (th.cancel_kind == CANCEL_SLAY and th.state == ThreadState::READY)
+                    {
+                        running() = &th;
+                        run_exit(KOS_EXIT_CANCELLED);
+                    }
+                }
+                running() = g_main;
+                sys_seam_reset();
+                ASSERT_EQ(call_as(g_main, KOS_SYS_MEM_SELF_GRANT, blk, LONG_PAGES * G, 0), 0u);
+                EXPECT_EQ(g_syncs, LONG_PAGES) << "the window's uncached pages went unrecorded";
+            }
+
             // The pages `d`'s space maps over LONG_PAGES granules from `va`; none once it has no
             // space.
             uint32_t space_mapped(Domain const* d, uintptr_t va)
@@ -859,11 +949,21 @@ namespace kickos
                 }
             }
 
-            // A member of main's task slain at its frame map's `at`-th window, the run's
-            // capability and `into`'s space (main's where null) delegated to it; its exit run
-            // where `die`.
+            // slay_hook at the first window past the victim's first mapped pages.
+            void slay_mapped_hook(uint32_t at)
+            {
+                if (running() == g_victim and record_of(g_victim).map_into != nullptr)
+                {
+                    slay_hook(at);
+                }
+            }
+
+            // A member of main's task slain at its frame map's `at`-th window, or where `hook`
+            // says, the run's capability and `into`'s space (main's where null) delegated to it;
+            // its exit run where `die`.
             Thread* slay_mid_frame_map(SysPresync* fx, RunCaps const& run, Domain* into = nullptr,
-                                       uint32_t at = 1, bool die = true)
+                                       uint32_t at = 1, bool die = true, uintptr_t flags = 0,
+                                       void (*hook)(uint32_t) = slay_nth_hook)
             {
                 RunCaps own = fx->share_to(g_victim, run);
                 if (into != nullptr)
@@ -877,11 +977,11 @@ namespace kickos
                 sys_seam_reset();
                 g_slay_at = at;
                 g_victim_windows = 0;
-                on_window(slay_nth_hook);
+                on_window(hook);
                 if (setjmp(g_slain) == 0)
                 {
                     (void)call_as(g_victim, KOS_SYS_FRAME_MAP, own.fcap, own.acap,
-                                  va_word(RUN_VA, EDIT_OUT), 0);
+                                  va_word(RUN_VA, EDIT_OUT), flags);
                     return nullptr;
                 }
                 on_window(nullptr);
@@ -1109,6 +1209,79 @@ namespace kickos
                                       va_word(RUN_VA), 0)),
                           0);
                 EXPECT_EQ(g_syncs, LONG_PAGES) << "the cacheable map after it";
+            }
+
+            // The target's death takes the pages back, and the mapper's unwind finds nothing.
+            TEST_F(SysPresync, an_uncached_frame_map_its_target_s_death_cuts_leaves_the_next_cacheable_a_sync)
+            {
+                g_victim = spawn_member();
+                ASSERT_NE(g_victim, nullptr);
+                running() = g_main;
+                kos_task_t const h = new_task(g_main, 0, 0, 0);
+                ASSERT_NE(h, KOS_TASK_NONE);
+                Thread* const entry = entry_of(h);
+                ASSERT_NE(entry, nullptr);
+                Domain* const d = thread_domain(entry);
+                RunCaps const run = mint(LONG_PAGES);
+                ASSERT_NE(run.obj, FRAME_RUN_NONE);
+                running() = g_main;
+                ASSERT_NE(slay_mid_frame_map(this, run, d, 0, false, KOS_MEM_NOCACHE, slay_mapped_hook),
+                          nullptr)
+                    << "the map opened no window";
+                EXPECT_NE(space_mapped(d, RUN_VA), 0u) << "fixture: cut before its first pages";
+                running() = entry;
+                run_exit(0);
+                running() = g_victim;
+                run_exit(KOS_EXIT_CANCELLED);
+                running() = g_main;
+                EXPECT_TRUE(frame_run_sync_owed(run.obj)) << "uncached pages went unrecorded";
+                sys_seam_reset();
+                EXPECT_EQ(err(call_as(g_main, KOS_SYS_FRAME_MAP, run.fcap, run.acap,
+                                      va_word(RUN_VA), 0)),
+                          0);
+                EXPECT_EQ(g_syncs, LONG_PAGES) << "the cacheable map after it";
+            }
+
+            constexpr uintptr_t MOVED_VA = RUN_VA + 64u * LONG_PAGES * G;
+            uintptr_t g_moved_word = 0;
+            bool g_moved = false;
+
+            // The main call's record dropped once its map holds pages, which sends the call round
+            // again, a sibling having written another address over the call's word.
+            void move_the_word_hook(uint32_t)
+            {
+                if (running() != g_main or g_moved
+                    or space_mapped(thread_domain(g_main), RUN_VA) == 0)
+                {
+                    return;
+                }
+                drop(record_of(g_main));
+                *host<uintptr_t>(g_moved_word) = MOVED_VA;
+                g_moved = true;
+            }
+
+            TEST_F(SysPresync, a_frame_map_sent_round_again_finishes_at_the_address_it_began_at)
+            {
+                RunCaps const run = mint(LONG_PAGES);
+                ASSERT_NE(run.obj, FRAME_RUN_NONE);
+                uint8_t const refs = run_refs(run.obj);
+                running() = g_main;
+                Domain* const d = thread_domain(g_main);
+                sys_seam_reset();
+                g_moved = false;
+                g_moved_word = va_word(RUN_VA);
+                on_window(move_the_word_hook);
+                int32_t const rc = err(call_as(g_main, KOS_SYS_FRAME_MAP, run.fcap, run.acap,
+                                               g_moved_word, KOS_MEM_NOCACHE));
+                on_window(nullptr);
+                ASSERT_TRUE(g_moved) << "fixture: the call was not sent round";
+                EXPECT_EQ(rc, 0);
+                EXPECT_EQ(*host<uintptr_t>(g_moved_word), RUN_VA) << "the call answers another address";
+                EXPECT_EQ(space_mapped(d, RUN_VA), LONG_PAGES);
+                EXPECT_EQ(domain_ranges(d)->at_base(MOVED_VA), nullptr);
+                EXPECT_EQ(err(call_as(g_main, KOS_SYS_FRAME_UNMAP, run.fcap, run.acap, RUN_VA)), 0)
+                    << "the map the call began stays pending";
+                EXPECT_EQ(run_refs(run.obj), refs) << "a map of the call kept its reference";
             }
 
             RunCaps g_finisher_run;

@@ -367,6 +367,8 @@ namespace kickos
         Thread* const c = sched::current();
         if (c != nullptr and c->cancel_kind != CANCEL_NONE and not c->dying)
         {
+            // A console driver's create reaches this with the console half handed over.
+            kconsole_slain();
             sched::exit_current(KOS_EXIT_CANCELLED, sched::EXIT_RETURN);
         }
         if (c != nullptr)
@@ -675,21 +677,25 @@ namespace
                                                  uintptr_t flags)
     {
         Thread* const c = sched::current();
-        if (not cap_check_authority(c, AUTH_MEMORY))
+        // A round the dispatch sends again resumes the map the last one left in flight, where it
+        // began: the caller's word may name another address by now.
+        uintptr_t va = presync_record()->map_at;
+        if (presync_record()->map_into == nullptr)
         {
-            return -KOS_EPERM;
+            if (not cap_check_authority(c, AUTH_MEMORY))
+            {
+                return -KOS_EPERM;
+            }
+            int const orc = cap_out_check(out, sizeof(uintptr_t));
+            if (orc != 0)
+            {
+                return orc;
+            }
+            if (not kaccess_from_user(&va, user_space_of(c), out, sizeof(va)))
+            {
+                return -KOS_EFAULT;
+            }
         }
-        int const orc = cap_out_check(out, sizeof(uintptr_t));
-        if (orc != 0)
-        {
-            return orc;
-        }
-        uintptr_t va = 0;
-        if (not kaccess_from_user(&va, user_space_of(c), out, sizeof(va)))
-        {
-            return -KOS_EFAULT;
-        }
-        // A round the dispatch sends again resumes the map this one left in flight.
         int rc = PASS_MORE;
         while (rc == PASS_MORE)
         {

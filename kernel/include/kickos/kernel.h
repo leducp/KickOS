@@ -60,8 +60,8 @@ namespace kickos
     // unarmed, full or with no TX interrupt. It never waits on the device: at most its first byte
     // goes to a free TX slot, to start the drain.
     int kconsole_isr_record(char const* buf, size_t n);
-    // A thread slain inside its record, its kernel console write or its publish's drain never
-    // reaches their ends: its open record is dropped, its chip-writer bracket left, and its
+    // A thread ended inside its record, its kernel console write or its hand-off never reaches
+    // their ends: its open record is dropped, its line and its chip-writer bracket left, and its
     // hand-off abandoned, the console then the kernel's, polled.
     void kconsole_slain(void);
     // The wild-stack refusal kickos_fault_contain_wild_stack made of `t`, as its record; nothing

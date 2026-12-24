@@ -166,14 +166,21 @@ namespace kickos
 
     // A declaration's line, for a create: irq_claim's refusals for a claim by a member of `t`,
     // with no pin asked and, with `freed`, the line taken as unbound, the console's own handler
-    // it is bound to being detached by the create's publish. Caller holds IrqLock.
+    // it is bound to being detached by the create's publish: -KOS_EBUSY only while another
+    // binding waits for that line. Caller holds IrqLock.
     int irq_declared_admit(int line, unsigned int flags, Task const* t, bool freed);
 
     // Claims `line` into `holder`'s table at `slot`, routed to `core`, and binds it to
     // notification `n`, object `notify_obj`, raising `bit`: 0, or the claim's or the bind's
-    // refusal, a refused bind leaving the line claimed in `holder`. Caller holds IrqLock.
+    // refusal, a refused bind leaving the line claimed in `holder`. With `freed`, as admitted:
+    // everything but the line itself, which irq_declared_seat gives. Caller holds IrqLock.
     int irq_declared_claim(Thread* holder, int line, unsigned int flags, uint32_t core,
-                           uint16_t slot, Notification* n, int notify_obj, uint8_t bit);
+                           uint16_t slot, Notification* n, int notify_obj, uint8_t bit, bool freed);
+
+    // Gives the binding claimed with `freed`, if any still stands, its line, which the publish
+    // detached. Cannot refuse: false only while a dispatch of another core may still hold the
+    // console's handler, for a caller to ask again. Takes IrqLock itself.
+    bool irq_declared_seat();
 
     // The IRQ watch's halves (kernel/notify/watch.cc). Caller holds IrqLock.
     // The binding `irq_cap` names, with CAP_WAIT; else null with *err KOS_EBADF or KOS_EACCES.

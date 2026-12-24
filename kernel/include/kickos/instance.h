@@ -396,6 +396,9 @@ namespace kickos
         // irq_ref_drop detaches before it frees.
         SlotPool<IrqBinding, PoolStore<IrqBinding, &KernelPools::irq_bindings, BudgetKind::IRQ_BINDINGS>>
             irq_bindings;
+        // The binding claimed for the kernel console's own line and not yet given it
+        // (irq_declared_seat), or null. One at most: its line is refused to every other claim.
+        IrqBinding* irq_unseated = nullptr;
         // IRQs on a line with no driver (masked), per core: the ISR that counts takes no lock.
         uint32_t irq_spurious_count[KICKOS_KERNEL_CORES] = {};
 

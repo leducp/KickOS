@@ -19,6 +19,10 @@
 #include "stub_seam.h"
 #include "syscall_internal.h"
 
+#ifndef KSEAM_REAL_CONSOLE
+#define KSEAM_REAL_CONSOLE 0
+#endif
+
 namespace
 {
     [[noreturn]] void unreached(char const* what)
@@ -75,6 +79,7 @@ namespace kickos
         unreached("ktime_sleep");
     }
 
+#if not KSEAM_REAL_CONSOLE
     int kconsole_write_user(char const*, size_t n, bool wait)
     {
         testfix::g_kconsole_waits = wait;
@@ -86,6 +91,7 @@ namespace kickos
     {
         return false;
     }
+#endif
 }
 
 namespace kickos
@@ -103,6 +109,7 @@ namespace kickos
         uint32_t g_handovers_done = 0;
         void (*g_handover_probe)(void) = nullptr;
         void (*g_handover_begin_probe)(void) = nullptr;
+        int g_console_line = -1;
         uint32_t g_kconsole_writes = 0;
         uint32_t g_console_drains = 0;
         uintptr_t g_context_entry = 0;
@@ -116,10 +123,12 @@ namespace kickos
 
 extern "C"
 {
+#if not KSEAM_REAL_CONSOLE
     void console_tx_flush_sync(void)
     {
         kickos::testfix::g_console_drains++;
     }
+#endif
 
     void arch_console_flush_sync(void)
     {
@@ -247,6 +256,7 @@ extern "C"
         return 0;
     }
 
+#if not KSEAM_REAL_CONSOLE
     int console_handover_refused(void)
     {
         return 0;
@@ -276,8 +286,9 @@ extern "C"
 
     int console_tx_line(void)
     {
-        return -1;
+        return kickos::testfix::g_console_line;
     }
+#endif
 }
 
 #if KICKOS_HAVE_ASPACE

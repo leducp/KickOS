@@ -1587,8 +1587,11 @@ feeds the slave app.
   thread runs only once the kernel's own console writers have drained. Each declared line is
   claimed into the entry thread's table at the index its grant names, at its trigger, routed to
   the declared core and bound to the notification the declaration names in `params.caps`, line
-  `k` raising bit `k`. Every refusal it can know comes before the publish: a line still retiring
-  from its last holder answers `-KOS_EAGAIN`, a line held `-KOS_EBUSY`. The entry thread runs
+  `k` raising bit `k`. Every line is claimed before the publish, so a refused claim leaves the
+  kernel its console: a line still retiring from its last holder answers `-KOS_EAGAIN`, a line held
+  `-KOS_EBUSY`. The kernel console's own line is promised to the driver there, refused to every
+  other claim from then on, and given to it once the drain is over and no other core can still be
+  in the kernel's handler for it. The entry thread runs
   `kickos_driver_task`, which hands the driver's `START` the `kos_driver_instance` its table
   record names and its block. The composition tool emits that instance as constant data into the
   image that runs it, with a zeroed launch slot for each of its threads past the barrier.

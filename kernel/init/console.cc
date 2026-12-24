@@ -956,6 +956,11 @@ namespace kickos
             line().writer = nullptr;
             line_wake(lock);
         }
+        if (line().record == t)
+        {
+            line().record = nullptr;
+            line_wake(lock);
+        }
 #endif
         // A publisher slain in its drain never hands the console over: it stays the kernel's,
         // polled, until the next publish, and what the hand-off held goes out now.

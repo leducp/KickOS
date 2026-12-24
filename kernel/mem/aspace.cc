@@ -1562,10 +1562,14 @@ namespace kickos
             return -KOS_ENOMEM;
         }
         int const mrc = map_pass(payer, space, ranges, e, aspace_frame_of(b), rights, type, pass);
+        // An uncached grant from its first pages on: a block's borrower may die before the last.
+        if (mrc == 0 and (pass->done or not cacheable(type)))
+        {
+            owner_mapped(owner, type);
+        }
         if (mrc == 0 and pass->done)
         {
             edited(aspace_frame_of(b), pages);
-            owner_mapped(owner, type);
         }
         return mrc;
     }
@@ -1693,10 +1697,14 @@ namespace kickos
         }
         pass->mapped = true;
         *at = va;
+        // An uncached map from its first pages on, whatever ends it short.
+        if (pass->done or not cacheable(type))
+        {
+            frame_run_set_sync_owed(run_obj, not cacheable(type));
+        }
         if (pass->done)
         {
             edited(base, pages);
-            frame_run_set_sync_owed(run_obj, not cacheable(type));
         }
         return 0;
     }
@@ -1717,12 +1725,6 @@ namespace kickos
             return;
         }
         int const slot = static_cast<int>(e->run) - 1;
-        // Only the first pass still finds the map's own type: later ones carry VR_UNWIND_MEMTYPE.
-        if (e->pending != static_cast<uint8_t>(VR_UNWIND_MEMTYPE + 1u)
-            and not cacheable(static_cast<enum arch_map_memtype>(e->pending - 1u)))
-        {
-            frame_run_set_sync_owed(kernel().frame_runs.handle_for(slot), true);
-        }
         uint32_t const mapped = e->pending_pages;
         uint32_t const n = static_cast<uint32_t>(pass_pages(mapped));
         size_t const g = arch_aspace_granule();
@@ -1853,6 +1855,10 @@ namespace kickos
         }
         if (n < pages)
         {
+            if (not cacheable(type))
+            {
+                owner_mapped(owner, type);
+            }
             bool const noted = ranges->set_pending(va, memtype, static_cast<uint32_t>(n))
                                and ranges->set_rights(va, rights);
             KICKOS_ASSERT(noted);

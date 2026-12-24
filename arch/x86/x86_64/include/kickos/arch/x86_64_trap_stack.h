@@ -62,9 +62,10 @@
 
 /* The ring 3 syscall on the block. 2104 on qemu-x86_64, a task create seeding the new task's
  * space; arch_x86_64.cc refuses more than 9 grants:
- *   syscall_dispatch[176] -> task_create_call[224] -> spawn_locked[448] -> thread_create[128]
- *   -> task_for[48] -> domain_for[96] -> claim_slot[48] -> aspace_image_seed[128]
- *   -> arch_aspace_map[144] -> map_into[112] x5 -> kickos_frame_alloc[32] -> ... */
+ *   syscall_dispatch[128] -> task_create_call[64] -> task_create_locked[224]
+ *   -> spawn_locked[464] -> thread_create[128] -> task_for[48] -> domain_for[96]
+ *   -> claim_slot[48] -> aspace_image_seed[128] -> arch_aspace_map[144] -> map_into[112] x5
+ *   -> kickos_frame_alloc[32] -> ... */
 #define KICKOS_X86_64_TRAP_DEPTH_SYSK 2112
 
 /* An interrupt nested below arch_irq_window, the one place a ring 3 syscall opens interrupts on
@@ -115,10 +116,11 @@
 #define KICKOS_X86_64_TRAP_WINDOW 1128
 #undef KICKOS_X86_64_TRAP_DEPTH_SYSK
 #define KICKOS_X86_64_TRAP_DEPTH_SYSK 2432
-/* SYSK measures 2320 on qemu-x86_64-smp12, a task create seeding the new task's space, whose
+/* SYSK measures 2288 on qemu-x86_64-smp12, a task create seeding the new task's space, whose
  * frame allocation waits on the kernel lock and serves the doorbell:
- *   syscall_dispatch[192] -> task_create_call[224] -> spawn_locked[464] -> ...
- *   -> kickos_frame_alloc[48] -> klock_enter[48] -> ... -> x86_64::apic_write[8] */
+ *   syscall_dispatch[128] -> task_create_call[64] -> task_create_locked[240]
+ *   -> spawn_locked[464] -> ... -> kickos_frame_alloc[32] -> klock_enter[32] -> ...
+ *   -> x86_64::apic_write[8] */
 #undef KICKOS_X86_64_TRAP_DEPTH_IST
 #define KICKOS_X86_64_TRAP_DEPTH_IST 768
 #undef KICKOS_X86_64_TRAP_DEPTH_EXITK
