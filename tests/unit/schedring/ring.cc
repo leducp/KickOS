@@ -42,45 +42,13 @@ namespace
         }
     }
 
-    void pass_as(uint32_t core)
-    {
-        uint32_t const was = g_core;
-        g_core = core;
-        {
-            IrqLock lock;
-            sched::reschedule(nullptr, lock);
-        }
-        g_core = was;
-    }
-
-    void wake_as(uint32_t core, Thread* t)
-    {
-        uint32_t const was = g_core;
-        g_core = core;
-        {
-            IrqLock lock;
-            sched::wake(t, lock);
-        }
-        g_core = was;
-    }
-
-    Thread* add_peer_idle()
-    {
-        Thread* const t = &g_fx.t[SLOT_PEER_IDLE];
-        t->base_prio = KICKOS_PRIO_IDLE;
-        t->prio = KICKOS_PRIO_IDLE;
-        t->id = static_cast<uint16_t>(SLOT_PEER_IDLE + 1);
-        sched::add_idle(t, CORE_PEER);
-        return t;
-    }
-
     // A runner pinned to this core and, when `peer_started`, the peer started on its idle. Pinned:
     // it lives outside the pool, and no ring can name it.
     Thread* runner_and_peer(bool peer_started)
     {
         Thread* const runner = spawn(SLOT_RUNNER, PRIO_RUNNER);
         runner->affinity = 1u << CORE_ME;
-        Thread* const peer_idle = add_peer_idle();
+        Thread* const peer_idle = seat_idle_on(SLOT_PEER_IDLE, CORE_PEER);
         {
             IrqLock lock;
             sched::reschedule(nullptr, lock);
@@ -103,18 +71,6 @@ namespace
         return t;
     }
 
-    bool linked_on(Thread const* t, uint32_t core)
-    {
-        for (ListNode const* n = kernel().ready[core][t->prio].head; n != nullptr; n = n->next)
-        {
-            if (n == &t->link)
-            {
-                return true;
-            }
-        }
-        return false;
-    }
-
     bool linked_anywhere(Thread const* t)
     {
         for (uint32_t core = 0; core < KICKOS_KERNEL_CORES; core++)
@@ -127,11 +83,6 @@ namespace
         return false;
     }
 
-    // Entries written toward `to` and not yet drained, the unpublished ones included.
-    uint32_t in_flight(uint32_t from, uint32_t to)
-    {
-        return kernel().sched_out[from].staged[to] - kernel().sched_in[to].tail[from].load();
-    }
 }
 
 class SchedRing : public kickos::testfix::KSeam
@@ -343,36 +294,6 @@ namespace
     // Re-seats: list removals of a thread that stays READY or RUNNING. The wrap counts every
     // call in the binary, so an arm reading it resets it first.
     uint32_t g_reseats = 0;
-
-    void set_prio_as(uint32_t core, Thread* t, uint8_t p)
-    {
-        uint32_t const was = g_core;
-        g_core = core;
-        {
-            IrqLock lock;
-            sched::set_prio(t, p, lock);
-        }
-        g_core = was;
-    }
-
-    void set_affinity_as(uint32_t core, Thread* t, uint32_t mask)
-    {
-        uint32_t const was = g_core;
-        g_core = core;
-        sched::set_affinity(t, mask);
-        g_core = was;
-    }
-
-    void slay_as(uint32_t core, Thread* t)
-    {
-        uint32_t const was = g_core;
-        g_core = core;
-        {
-            IrqLock lock;
-            thread_cancel_kind(t, CANCEL_SLAY, lock);
-        }
-        g_core = was;
-    }
 
     // Request #1 is made toward the peer, the peer moves the thread here before its dispatch
     // reads it, and this core links it at `first`: #1 is still unretired on the ring toward the

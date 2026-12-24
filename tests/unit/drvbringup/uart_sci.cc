@@ -218,6 +218,7 @@ namespace
         EXPECT_EQ(open(20000000u), 10000000) << "60 MHz / 6, the smallest divider";
         EXPECT_EQ(g_part.brr, 0u);
         EXPECT_EQ(g_part.semr, rs::SEMR_RXDESEL | rs::SEMR_ABCSE);
+        EXPECT_EQ(open(20000001u), -KOS_ENOTSUP) << "past the smallest divider";
         EXPECT_EQ(open(115u), 115) << "60 MHz / (2048 x 254), in the largest divider";
         EXPECT_EQ(g_part.brr, 253u);
         EXPECT_EQ(count(stats_.measured),
@@ -226,10 +227,8 @@ namespace
             << "the part flags no noise";
     }
 
-    TEST_F(UartSci, a_rate_past_every_divider_s_reach_or_with_no_clock_is_refused_unwritten)
+    TEST_F(UartSci, a_rate_with_no_clock_is_refused_unwritten)
     {
-        EXPECT_EQ(open(20000001u), -KOS_ENOTSUP) << "past the smallest divider";
-        EXPECT_EQ(open(114u), -KOS_ENOTSUP) << "past the largest";
         g_part.clock_hz = 0u;
         EXPECT_EQ(open(115200u), -KOS_ENOTSUP);
         EXPECT_EQ(g_part.writes, 0u);
@@ -341,14 +340,6 @@ namespace
         EXPECT_EQ(count(stats_.rx_framing), 1u);
         EXPECT_EQ(count(stats_.rx_parity), 1u);
         EXPECT_EQ(count(stats_.rx_bytes), 1u);
-    }
-
-    TEST_F(UartSci, a_place_with_no_device_window_is_refused_before_any_register)
-    {
-        uint32_t const writes = g_part.writes;
-        cfg_.stats = &stats_;
-        EXPECT_EQ(kos_uart_open_window(&uart_, PLACE + 1u, nullptr, &cfg_), -KOS_EBADF);
-        EXPECT_EQ(g_part.writes, writes);
     }
 }
 

@@ -84,38 +84,58 @@ namespace kickos
                     (void)syscall_dispatch(KOS_SYS_PANIC, 0, 0, 0, 0, 0);
                 }
 
-                // A refusal reaches neither the console drain nor the chip.
-                void expect_untouched()
-                {
-                    EXPECT_EQ(g_console_drains, 0u);
-                    EXPECT_EQ(g_reboot_outcome, REBOOT_NONE);
-                }
-
                 Thread* caller_ = nullptr;
             };
 
-            TEST_F(SysShutdown, an_unknown_outcome_is_refused_einval)
+            static_assert(sizeof(uintptr_t) > sizeof(uint32_t), "the host word is the wider");
+            constexpr uintptr_t PAST_32_BITS = static_cast<uintptr_t>(1) << 32;
+            constexpr uint32_t NO_SYSTEM = CAP_AUTH_ALL & ~AUTH_SYSTEM;
+            constexpr uint32_t NO_BOOTLOADER = CAP_AUTH_ALL & ~AUTH_BOOTLOADER;
+            constexpr uintptr_t UNKNOWN = KOS_SHUTDOWN_BOOTLOADER + 1;
+
+            struct Refusal
             {
-                EXPECT_EQ(shutdown(CAP_AUTH_ALL, KOS_SHUTDOWN_BOOTLOADER + 1), -KOS_EINVAL);
-                expect_untouched();
+                char const* name;
+                uint32_t authority;
+                uintptr_t outcome;
+                uintptr_t status;
+                int32_t answer;
+            };
+
+            class SysShutdownRefused : public SysShutdown,
+                                       public ::testing::WithParamInterface<Refusal>
+            {
+            };
+
+            TEST_P(SysShutdownRefused, a_refusal_reaches_neither_the_console_drain_nor_the_chip)
+            {
+                Refusal const& r = GetParam();
+                EXPECT_EQ(shutdown(r.authority, r.outcome, r.status), r.answer);
+                EXPECT_EQ(g_console_drains, 0u);
+                EXPECT_EQ(g_reboot_outcome, REBOOT_NONE);
             }
 
-            TEST_F(SysShutdown, an_outcome_word_past_32_bits_is_refused_not_narrowed)
-            {
-                static_assert(sizeof(uintptr_t) > sizeof(uint32_t), "the host word is the wider");
-                uintptr_t const wide = (static_cast<uintptr_t>(1) << 32) | KOS_SHUTDOWN_HALT;
-                EXPECT_EQ(shutdown(CAP_AUTH_ALL, wide), -KOS_EINVAL);
-                expect_untouched();
-            }
-
-            TEST_F(SysShutdown, a_status_word_other_than_an_ints_extension_is_refused)
-            {
-                uintptr_t const wide = (static_cast<uintptr_t>(1) << 32) | STATUS;
-                EXPECT_EQ(shutdown(CAP_AUTH_ALL, KOS_SHUTDOWN_REBOOT, wide), -KOS_EINVAL);
-                uintptr_t const unextended = static_cast<uint32_t>(-STATUS);
-                EXPECT_EQ(shutdown(CAP_AUTH_ALL, KOS_SHUTDOWN_REBOOT, unextended), -KOS_EINVAL);
-                expect_untouched();
-            }
+            // Authority answers first: no outcome is examined for a caller that may not end the
+            // system.
+            INSTANTIATE_TEST_SUITE_P(
+                Shutdown, SysShutdownRefused,
+                ::testing::Values(
+                    Refusal{"unknown_outcome", CAP_AUTH_ALL, UNKNOWN, STATUS, -KOS_EINVAL},
+                    Refusal{"outcome_past_32_bits", CAP_AUTH_ALL, PAST_32_BITS | KOS_SHUTDOWN_HALT,
+                            STATUS, -KOS_EINVAL},
+                    Refusal{"status_past_32_bits", CAP_AUTH_ALL, KOS_SHUTDOWN_REBOOT,
+                            PAST_32_BITS | STATUS, -KOS_EINVAL},
+                    Refusal{"status_not_sign_extended", CAP_AUTH_ALL, KOS_SHUTDOWN_REBOOT,
+                            static_cast<uint32_t>(-STATUS), -KOS_EINVAL},
+                    Refusal{"unknown_outcome_without_authority", 0u, UNKNOWN, STATUS, -KOS_EPERM},
+                    Refusal{"halt_without_system", NO_SYSTEM, KOS_SHUTDOWN_HALT, STATUS, -KOS_EPERM},
+                    Refusal{"reboot_without_system", NO_SYSTEM, KOS_SHUTDOWN_REBOOT, STATUS,
+                            -KOS_EPERM},
+                    Refusal{"bootloader_without_bootloader", NO_BOOTLOADER, KOS_SHUTDOWN_BOOTLOADER,
+                            STATUS, -KOS_EPERM},
+                    Refusal{"bootloader_without_system", AUTH_BOOTLOADER, KOS_SHUTDOWN_BOOTLOADER,
+                            STATUS, -KOS_EPERM}),
+                [](::testing::TestParamInfo<Refusal> const& p) { return std::string{p.param.name}; });
 
             TEST_F(SysShutdown, a_negative_status_halts_with_it)
             {
@@ -125,20 +145,6 @@ namespace kickos
                         shutdown(AUTH_SYSTEM, KOS_SHUTDOWN_HALT, static_cast<uintptr_t>(-STATUS));
                     },
                     ::testing::ExitedWithCode(1), "kickos_terminate\\(-7\\) ended the arm");
-            }
-
-            // Authority answers first: no outcome is examined for a caller that may not end the
-            // system.
-            TEST_F(SysShutdown, an_unknown_outcome_without_system_is_refused_eperm)
-            {
-                EXPECT_EQ(shutdown(0u, KOS_SHUTDOWN_BOOTLOADER + 1), -KOS_EPERM);
-                expect_untouched();
-            }
-
-            TEST_F(SysShutdown, halt_is_refused_eperm_without_system)
-            {
-                EXPECT_EQ(shutdown(CAP_AUTH_ALL & ~AUTH_SYSTEM, KOS_SHUTDOWN_HALT), -KOS_EPERM);
-                expect_untouched();
             }
 
             // kickos_terminate is the fixture's, which reports its status and exits 1.
@@ -176,16 +182,10 @@ namespace kickos
 
             TEST_F(SysShutdown, a_task_exit_of_roots_task_is_refused_as_roots_exit_without_system)
             {
-                seat_roots_worker(caller_, CAP_AUTH_ALL & ~AUTH_SYSTEM);
+                seat_roots_worker(caller_, NO_SYSTEM);
                 KICKOS_EXPECT_PANIC(
                     (void)syscall_dispatch(KOS_SYS_EXIT, 3, KOS_EXIT_TASK, 0, 0, 0),
                     diag::kRootExitRefused);
-            }
-
-            TEST_F(SysShutdown, reboot_is_refused_eperm_without_system)
-            {
-                EXPECT_EQ(shutdown(CAP_AUTH_ALL & ~AUTH_SYSTEM, KOS_SHUTDOWN_REBOOT), -KOS_EPERM);
-                expect_untouched();
             }
 
             TEST_F(SysShutdown, reboot_is_admitted_with_system)
@@ -193,19 +193,6 @@ namespace kickos
                 EXPECT_EQ(shutdown(AUTH_SYSTEM, KOS_SHUTDOWN_REBOOT), -KOS_ENOSYS);
                 EXPECT_EQ(g_reboot_outcome, static_cast<uint32_t>(KOS_SHUTDOWN_REBOOT));
                 EXPECT_EQ(g_console_drains, 1u);
-            }
-
-            TEST_F(SysShutdown, bootloader_is_refused_eperm_without_bootloader)
-            {
-                EXPECT_EQ(shutdown(CAP_AUTH_ALL & ~AUTH_BOOTLOADER, KOS_SHUTDOWN_BOOTLOADER),
-                          -KOS_EPERM);
-                expect_untouched();
-            }
-
-            TEST_F(SysShutdown, bootloader_is_refused_eperm_without_system)
-            {
-                EXPECT_EQ(shutdown(AUTH_BOOTLOADER, KOS_SHUTDOWN_BOOTLOADER), -KOS_EPERM);
-                expect_untouched();
             }
 
             TEST_F(SysShutdown, bootloader_is_admitted_with_both)
@@ -225,8 +212,7 @@ namespace kickos
 
             TEST_F(SysShutdown, a_terminal_outcome_without_either_authority_is_refused_eperm)
             {
-                EXPECT_EQ(terminal(CAP_AUTH_ALL & ~AUTH_BOOTLOADER, KOS_SHUTDOWN_BOOTLOADER),
-                          -KOS_EPERM);
+                EXPECT_EQ(terminal(NO_BOOTLOADER, KOS_SHUTDOWN_BOOTLOADER), -KOS_EPERM);
                 EXPECT_EQ(terminal(AUTH_BOOTLOADER, KOS_SHUTDOWN_BOOTLOADER), -KOS_EPERM);
             }
 

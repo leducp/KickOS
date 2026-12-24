@@ -104,6 +104,9 @@ namespace kickos::test::uart
         }
     };
 
+    // A place no bench holds a window at.
+    constexpr uint32_t EMPTY_PLACE = 9u;
+
     TYPED_TEST_SUITE_P(UartContract);
 
     TYPED_TEST_P(UartContract, a_refused_open_leaves_the_object_unbound)
@@ -121,6 +124,15 @@ namespace kickos::test::uart
         this->cfg.rsv = 1u;
         uint32_t const writes = this->bench.writes();
         EXPECT_EQ(this->bench.open(&this->uart, &this->cfg), -KOS_EINVAL);
+        EXPECT_EQ(this->uart.regs, 0u);
+        EXPECT_EQ(this->bench.writes(), writes);
+    }
+
+    TYPED_TEST_P(UartContract, a_place_with_no_device_window_is_refused_unbound_before_any_write)
+    {
+        this->uart.regs = 0xDEAD0000u;
+        uint32_t const writes = this->bench.writes();
+        EXPECT_EQ(kos_uart_open_window(&this->uart, EMPTY_PLACE, nullptr, &this->cfg), -KOS_EBADF);
         EXPECT_EQ(this->uart.regs, 0u);
         EXPECT_EQ(this->bench.writes(), writes);
     }
@@ -202,6 +214,7 @@ namespace kickos::test::uart
 
     REGISTER_TYPED_TEST_SUITE_P(UartContract, a_refused_open_leaves_the_object_unbound,
                                 a_malformed_request_is_refused_unbound_before_any_write,
+                                a_place_with_no_device_window_is_refused_unbound_before_any_write,
                                 a_close_unbinds_the_object_and_a_second_one_writes_nothing,
                                 stick_parity_is_framed_or_refused_with_nothing_written,
                                 a_rate_runs_at_the_nearest_setting_or_is_refused_unwritten,

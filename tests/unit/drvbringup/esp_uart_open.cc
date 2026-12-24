@@ -397,14 +397,6 @@ namespace
         EXPECT_EQ(open(115200u), -KOS_ENOTSUP);
         EXPECT_EQ(g_part.writes, 0u);
     }
-
-    TEST_F(EspUartOpen, a_place_with_no_device_window_is_refused_before_any_register)
-    {
-        uint32_t const writes = g_part.writes;
-        cfg_.stats = &stats_;
-        EXPECT_EQ(kos_uart_open_window(&uart_, PLACE + 1u, nullptr, &cfg_), -KOS_EBADF);
-        EXPECT_EQ(g_part.writes, writes);
-    }
 }
 
 namespace kickos::test::uart

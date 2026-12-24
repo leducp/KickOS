@@ -37,9 +37,7 @@ another test red, or the entry says what is lost.
       - The order of each fence and the store it follows, which the `barrier` image rule does not read: a host
         test with the fence as a seam, as `tests/unit/mapfence` does.
 - [ ] **Unit tests and selftest.** Nothing is lost.
-      - Cases written in full become tables: the refusals of a shutdown and of the init's walk, and those of
-        `imagecheck`, best done as M11.8.5 moves it. The scheduler suites share their helpers.
-      - The UART contract gains a case for an empty window place, then each engine drops its own.
+      - The refusals of `imagecheck` become a table, best done as M11.8.5 moves it.
       - Selftest arms: `task_dead_after_every_sweep`, `slain_dead_after_every_sweep`, `task_slay_walk`,
         `instance_watch_lends_priority`, `slay_watch_lends_priority` and `mutex_chain_boost`.
 - [ ] **Drivers, init and user library.**

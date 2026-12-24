@@ -64,42 +64,6 @@ namespace
         drain(CORE_PEER);
     }
 
-    // pick_next's fallback is idle[core] unconditionally, and the fixture seats one for the
-    // boot core alone. Added only: the peer has not started until something seats its current.
-    Thread* add_peer_idle()
-    {
-        Thread* const t = &g_fx.t[SLOT_PEER_IDLE];
-        t->base_prio = KICKOS_PRIO_IDLE;
-        t->prio = KICKOS_PRIO_IDLE;
-        t->id = static_cast<uint16_t>(SLOT_PEER_IDLE + 1);
-        sched::add_idle(t, CORE_PEER);
-        return t;
-    }
-
-    // As one core, for one scheduler pass. The seat travels with the identity: every keyed read
-    // in the compiled sources resolves through g_core.
-    void pass_as(uint32_t core)
-    {
-        uint32_t const was = g_core;
-        g_core = core;
-        {
-            IrqLock lock;
-            sched::reschedule(nullptr, lock);
-        }
-        g_core = was;
-    }
-
-    void wake_as(uint32_t core, Thread* t)
-    {
-        uint32_t const was = g_core;
-        g_core = core;
-        {
-            IrqLock lock;
-            sched::wake(t, lock);
-        }
-        g_core = was;
-    }
-
     // The fixture refuses a park with no waker armed; a thread parked here stays parked.
     void leave_parked(Thread*)
     {
@@ -116,7 +80,7 @@ namespace
     {
         Duo d{};
         d.runner = seat_pool(SLOT_RUNNER, PRIO_RUNNER);
-        d.peer_idle = add_peer_idle();
+        d.peer_idle = seat_idle_on(SLOT_PEER_IDLE, CORE_PEER);
         {
             IrqLock lock;
             sched::reschedule(nullptr, lock);
@@ -148,7 +112,7 @@ namespace
     {
         Kept h{};
         h.runner = seat_pool(SLOT_RUNNER, PRIO_RUNNER);
-        (void)add_peer_idle();
+        (void)seat_idle_on(SLOT_PEER_IDLE, CORE_PEER);
         {
             IrqLock lock;
             sched::reschedule(nullptr, lock);
@@ -248,7 +212,7 @@ TEST_F(Placement, a_wake_from_an_exiting_thread_is_placed_by_the_pass_it_cannot_
     Thread* const exiting = seat_pool(SLOT_RUNNER, PRIO_EXITING);
     Thread* const spinner = seat_pool(SLOT_HOG, PRIO_SPINNER);
     Thread* const joiner = seat_pool(SLOT_T, PRIO_JOINER);
-    Thread* const peer_idle = add_peer_idle();
+    Thread* const peer_idle = seat_idle_on(SLOT_PEER_IDLE, CORE_PEER);
     {
         IrqLock lock;
         sched::reschedule(nullptr, lock);
@@ -280,7 +244,7 @@ TEST_F(Placement, threads_readied_ahead_of_one_pass_are_placed_by_the_pass_that_
 {
     constexpr uint8_t PRIO_SPAWNER = 2;
     Thread* const spawner = seat_pool(SLOT_RUNNER, PRIO_SPAWNER);
-    Thread* const peer_idle = add_peer_idle();
+    Thread* const peer_idle = seat_idle_on(SLOT_PEER_IDLE, CORE_PEER);
     {
         IrqLock lock;
         sched::reschedule(nullptr, lock);
@@ -460,7 +424,7 @@ TEST_F(Placement, lowering_a_peers_running_thread_asks_that_peer_for_the_pass_th
 TEST_F(Placement, a_core_is_placed_on_only_once_started_and_asks_for_what_waits_when_it_starts)
 {
     Thread* const runner = seat_pool(SLOT_RUNNER, PRIO_RUNNER);
-    (void)add_peer_idle();
+    (void)seat_idle_on(SLOT_PEER_IDLE, CORE_PEER);
     {
         IrqLock lock;
         sched::reschedule(nullptr, lock);
@@ -560,7 +524,7 @@ TEST_F(Placement, a_decline_pass_does_not_revisit_a_thread_it_already_passed)
 {
     constexpr uint8_t PRIO_SPAWNER = 2;
     Thread* const spawner = seat_pool(SLOT_RUNNER, PRIO_SPAWNER);
-    Thread* const peer_idle = add_peer_idle();
+    Thread* const peer_idle = seat_idle_on(SLOT_PEER_IDLE, CORE_PEER);
     {
         IrqLock lock;
         sched::reschedule(nullptr, lock);
@@ -703,7 +667,7 @@ TEST_F(Placement, a_started_cores_level_follows_the_top_of_its_bitmap_through_ev
 TEST_F(Placement, a_core_publishes_its_level_at_its_start_and_not_before)
 {
     Thread* const runner = seat_pool(SLOT_RUNNER, PRIO_RUNNER);
-    (void)add_peer_idle();
+    (void)seat_idle_on(SLOT_PEER_IDLE, CORE_PEER);
     {
         IrqLock lock;
         sched::reschedule(nullptr, lock);
@@ -809,7 +773,7 @@ namespace
         Counted c{};
         c.runner = seat_pool(SLOT_RUNNER, PRIO_ABOVE);
         c.runner->affinity = 1u << CORE_ME;
-        (void)add_peer_idle();
+        (void)seat_idle_on(SLOT_PEER_IDLE, CORE_PEER);
         {
             IrqLock lock;
             sched::reschedule(nullptr, lock);
@@ -823,17 +787,6 @@ namespace
         pass_as(CORE_PEER);
         settle();
         return c;
-    }
-
-    void set_prio_as(uint32_t core, Thread* t, uint8_t p)
-    {
-        uint32_t const was = g_core;
-        g_core = core;
-        {
-            IrqLock lock;
-            sched::set_prio(t, p, lock);
-        }
-        g_core = was;
     }
 
     uint32_t asks_of_this_core()

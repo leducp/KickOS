@@ -452,7 +452,15 @@ namespace
             g_part.jammed = true;
         }
 
-        uint32_t writes() { return g_part.writes(); }
+        uint32_t writes()
+        {
+            uint32_t n = g_part.writes();
+            if (g_enabled_at != NO_PLACE)
+            {
+                n++;
+            }
+            return n;
+        }
     };
 
     class Pl011 : public ::testing::Test
@@ -653,15 +661,6 @@ namespace
         g_clock_hz = 0u;
         EXPECT_EQ(open(115200u), -KOS_ENOTSUP);
         EXPECT_EQ(g_enabled_at, NO_PLACE);
-    }
-
-    TEST_F(Pl011, a_place_with_no_device_window_is_refused_before_the_clock_and_the_enable)
-    {
-        cfg_.stats = &stats_;
-        EXPECT_EQ(kos_uart_open_window(&uart_, PLACE + 1u, nullptr, &cfg_), -KOS_EBADF);
-        EXPECT_EQ(g_part.clock_asked_at, NO_PLACE);
-        EXPECT_EQ(g_enabled_at, NO_PLACE);
-        EXPECT_TRUE(g_part.log.empty());
     }
 
     TEST_F(Pl011, an_open_waits_out_the_transmitter_it_finds)
