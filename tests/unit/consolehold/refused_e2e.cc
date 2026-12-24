@@ -83,6 +83,7 @@ TEST_F(ConsoleRefused, a_user_write_to_a_live_published_console_is_refused)
         ASSERT_NO_FATAL_FAILURE(stage_published());
         EXPECT_EQ(write_user("line\n"), -KOS_EBUSY);
         EXPECT_FALSE(g_writer_parked) << "the writer waited on a console it may not write";
+        EXPECT_EQ(console_chip_writers(), 0) << "a refusal left a writer counted";
         EXPECT_EQ(deviceseam::g_wire, "");
     });
 }

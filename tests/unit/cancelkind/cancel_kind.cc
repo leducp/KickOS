@@ -134,20 +134,6 @@ namespace kickos
 
         // --- what a kill writes -------------------------------------------------------
 
-        TEST_F(CancelWiring, a_kill_writes_kill_exactly)
-        {
-            Thread* const victim = seat_pool(SLOT_VICTIM, PRIO_LOW);
-            EXPECT_EQ(victim->cancel_kind, CANCEL_NONE) << "a fresh TCB is un-cancelled";
-
-            {
-                IrqLock lock;
-                thread_cancel(victim, lock);
-            }
-
-            EXPECT_EQ(victim->cancel_kind, CANCEL_KILL)
-                << "a kill is a KILL, and asserting merely non-zero here would accept a slay";
-        }
-
         // One-way and idempotent: a second request must not escalate the kind, because the
         // difference between the kinds is whether the target keeps its cleanup window.
         TEST_F(CancelWiring, a_second_kill_does_not_escalate_the_kind)
@@ -236,26 +222,6 @@ namespace kickos
             EXPECT_EQ(victim->cancel_kind, CANCEL_SLAY) << "a fault slays its group";
             EXPECT_EQ(slots_holding(CANCEL_SLAY), 1) << "and nobody outside it";
             EXPECT_EQ(slots_holding(CANCEL_KILL), 1) << "the direct kill landed as a kill";
-        }
-
-        // A SLAY IS AIMED AT ONE THREAD, so the byte it writes must not spread from the
-        // victim's own exit. kos_task_slay is the verb for the group and writes the byte over
-        // every member itself; a member's exit doing it too would leave a parent unable to
-        // stop one worker without dying with it.
-        TEST_F(CancelWiring, a_slain_members_exit_spares_its_peers)
-        {
-            Task* const group = task(0);
-            Thread* const c = seat_pool(SLOT_KILLER, PRIO_HIGH);
-            Thread* const peer = seat_pool(SLOT_PEER, PRIO_LOW);
-            join_task(c, group);
-            join_task(peer, group);
-            kernel().current(kickos_kernel_core()) = c;
-            c->cancel_kind = CANCEL_SLAY;
-
-            run_exit(0);
-
-            EXPECT_EQ(peer->cancel_kind, CANCEL_NONE)
-                << "the victim's kind reaches the victim and stops there";
         }
 
         // --- what a reader does with the kind ------------------------------------------

@@ -61,7 +61,6 @@ kickos_add_unit_test(NAME drv_uart_flush
 kickos_add_unit_test(NAME drv_usic_route
   SOURCES usic_route.cc
           "${PROJECT_SOURCE_DIR}/system/driver/xmc4800/xmcssc/spi_usic.cc"
-          "${PROJECT_SOURCE_DIR}/system/driver/front/spi_front.cc"
           "${PROJECT_SOURCE_DIR}/system/driver/xmc4800/uart_usic.cc"
   INCLUDES "${CMAKE_CURRENT_SOURCE_DIR}/usic" "${PROJECT_SOURCE_DIR}/arch/arm/chip/xmc4800" "${PROJECT_SOURCE_DIR}/arch/arm/chip/xmc4800/class"
            "${PROJECT_SOURCE_DIR}/tests/unit/common"
@@ -77,7 +76,6 @@ target_compile_definitions(drv_usic_route PRIVATE KICKOS_CHIP_NAMESPACE=kickos::
 kickos_add_unit_test(NAME drv_usic_stall
   SOURCES usic_stall.cc
           "${PROJECT_SOURCE_DIR}/system/driver/xmc4800/xmcssc/spi_usic.cc"
-          "${PROJECT_SOURCE_DIR}/system/driver/front/spi_front.cc"
   INCLUDES "${CMAKE_CURRENT_SOURCE_DIR}/usic" "${PROJECT_SOURCE_DIR}/arch/arm/chip/xmc4800"
            "${PROJECT_SOURCE_DIR}/user/include" "${PROJECT_SOURCE_DIR}/system/include"
            "${PROJECT_BINARY_DIR}/generated/include")
@@ -114,7 +112,7 @@ target_compile_definitions(drv_dspi_stall PRIVATE KICKOS_CHIP_NAMESPACE=kickos::
                            KICKOS_CHIP_PORT_PINS=32)
 
 # The K64F UART backend's close, opens and receive errors over a host buffer for its window, whose
-# S1 receive flags clear the way the part clears them (k64mmio/).
+# S1 receive flags clear the way the part clears them (seam/).
 # HOST-ONLY: uart_k64_close.cc defines public kos_* names.
 kickos_add_unit_test(NAME drv_uart_k64_close
   SOURCES uart_k64_close.cc
@@ -125,7 +123,7 @@ kickos_add_unit_test(NAME drv_uart_k64_close
            "${PROJECT_SOURCE_DIR}/tests/unit/common"
            "${PROJECT_SOURCE_DIR}/user/include" "${PROJECT_SOURCE_DIR}/system/include"
            "${PROJECT_BINARY_DIR}/generated/include")
-target_include_directories(drv_uart_k64_close BEFORE PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/k64mmio")
+target_include_directories(drv_uart_k64_close BEFORE PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/seam")
 
 # The NS16550 backend's open, transfers and close over a model of the part, at the QEMU RV64
 # `virt` chip's register spacing and clock. seam/ is searched first: its MMIO accessors call the
@@ -227,12 +225,8 @@ kickos_add_unit_test(NAME drv_witness_serve
   INCLUDES "${PROJECT_SOURCE_DIR}/user/include" "${PROJECT_SOURCE_DIR}/system/include"
            "${PROJECT_BINARY_DIR}/generated/include")
 
-# The same bring-up built for more than one kernel core, in a directory of its own: its posture
-# scrubs the build's core count from the directory it is declared in.
-add_subdirectory(cores)
-
-# The ESP UART family's flush over a host buffer for its window, and its open and close over a
-# word model of it (seam/ is searched first: its MMIO accessors call the model), once per chip.
+# The ESP UART family's open, flush and close over a word model of its window (seam/ is searched
+# first: its MMIO accessors call the model), once per chip.
 # HOST-ONLY: uart_esp.cc defines the public kos_uart_* names.
 foreach(_esp_chip "esp32c6;riscv;esp32c6/c6uart/uart_c6.cc;1"
                   "esp32;xtensa;esp32/lx6uart/uart_lx6.cc;0")
@@ -251,12 +245,6 @@ foreach(_esp_chip "esp32c6;riscv;esp32c6/c6uart/uart_c6.cc;1"
   target_compile_options(drv_esp_uart_open_${_esp_name} PRIVATE
     -include "${CMAKE_CURRENT_SOURCE_DIR}/esp_mmap.h")
   target_compile_definitions(drv_esp_uart_open_${_esp_name} PRIVATE KICKOS_TEST_ESP_C6=${_esp_c6})
-  kickos_add_unit_test(NAME drv_esp_uart_flush_${_esp_name} TEST_PREFIX "${_esp_name}."
-    SOURCES esp_uart_flush.cc "${PROJECT_SOURCE_DIR}/system/driver/espuart/uart_esp.cc"
-    INCLUDES "${PROJECT_SOURCE_DIR}/arch/${_esp_arch}/chip/${_esp_name}"
-             "${PROJECT_SOURCE_DIR}/user/include" "${PROJECT_SOURCE_DIR}/system/include")
-  target_compile_options(drv_esp_uart_flush_${_esp_name} PRIVATE
-    -include "${CMAKE_CURRENT_SOURCE_DIR}/esp_mmap.h")
 endforeach()
 
 # The USB CDC class layer's bulk IN pump, held while the bus is suspended, and the service's flush

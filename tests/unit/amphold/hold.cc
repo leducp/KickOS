@@ -62,34 +62,9 @@ namespace kickos
             constexpr uint32_t RECV_CAP = 16;
             constexpr amp::ReplyTag PEER_TAG = {0x0A0B0C0Du, 0x00001234u};
 
-            // Both rings of every pair empty, then this node's rows seated the way boot does.
+            // This node's rows seated the way boot does.
             void amp_reset()
             {
-                for (unsigned cls = 0; cls < static_cast<unsigned>(amp::Class::CLASS_MAX); cls++)
-                {
-                    for (uint32_t to = 0; to < amp::NODE_MAX; to++)
-                    {
-                        for (uint32_t from = 0; from < amp::NODE_MAX; from++)
-                        {
-                            amp::Ring& r = amp::ring_for(static_cast<amp::Class>(cls), to, from);
-                            for (uint32_t lane = 0; lane < amp::LANE_MAX; lane++)
-                            {
-                                r.head.v[lane].store(0u);
-                                r.tail.v[lane].store(0u);
-                            }
-                            for (uint32_t i = 0; i < amp::RING_SLOTS; i++)
-                            {
-                                r.slot[i].len.store(0u);
-                                r.slot[i].port.store(amp::PORT_MAX);
-                                r.slot[i].tag = amp::ReplyTag{};
-                                r.slot[i].badge = 0u;
-                                r.slot[i].withdrawn.store(0u);
-                                memset(r.slot[i].payload, 0, sizeof(r.slot[i].payload));
-                            }
-                        }
-                    }
-                }
-                amphold::window_cold();
                 amp::window_init();
                 amp::calls_open();
             }
@@ -731,26 +706,6 @@ namespace kickos
             doorbell();
             EXPECT_EQ(call_ring().tail.v[SERVED.index].load(), tail_before + 3u)
                 << "a port with no receiver left kept the send's slot";
-        }
-
-        // A send that arrives before its port's server first receives waits for that receive.
-        TEST_F(AmpHold, a_far_send_ahead_of_its_servers_first_receive_waits_for_it)
-        {
-            uint32_t ep = KCAP_INVALID;
-            seat_receiver(1, PRIO_RECEIVER, &ep);
-            peer_sends(CALL_FILL);
-            uint32_t const tail_before = call_ring().tail.v[SERVED.index].load();
-            doorbell();
-            EXPECT_EQ(call_ring().tail.v[SERVED.index].load(), tail_before)
-                << "the early send was dropped";
-
-            g_receiver_parked = false;
-            wake_next_park(refuse_the_park);
-            kos_reply_recv_opts opts{};
-            ASSERT_EQ(receive(ep, &opts, KOS_RECV_NO_INFO), static_cast<int32_t>(CALL_LEN));
-            EXPECT_FALSE(g_receiver_parked);
-            EXPECT_TRUE(rbuf_holds_the_call(g_rbuf));
-            EXPECT_EQ(call_ring().tail.v[SERVED.index].load(), tail_before + 1u);
         }
 
         namespace

@@ -1,11 +1,8 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// Emit architecture and syscall IDs for comparison with abi.h and kicktrace.py.
-// Named enumerators catch removals at compile time; check_idmap.py also
-// parses abi.h to detect IDs missing from this list.
+// Emit the architecture IDs for comparison with kicktrace.py.
 
-#include <kickos/sys/abi.h>
 #include <kickos/trace/record.h>
 
 #include <cstdio>
@@ -20,53 +17,6 @@ int main()
     for (ArchId a : archs)
     {
         printf("arch %d\n", static_cast<int>(a));
-    }
-
-    kos_syscall_nr const calls[] = {
-        KOS_SYS_KCONSOLE_WRITE, KOS_SYS_YIELD, KOS_SYS_SLEEP, KOS_SYS_THREAD_CREATE, KOS_SYS_EXIT,
-        KOS_SYS_IRQ_RAISE, KOS_SYS_AMP_COUNT, KOS_SYS_NOTIFY_CREATE, KOS_SYS_MONOTONIC_NOW,
-        KOS_SYS_RAM_ALLOC, KOS_SYS_IRQ_CLAIM, KOS_SYS_NOTIFY_WAIT, KOS_SYS_IRQ_ACK,
-        KOS_SYS_HANDLE_CLOSE,
-        KOS_SYS_CPU_CLOCK_HZ,
-        KOS_SYS_MUTEX_LOCK, KOS_SYS_MUTEX_UNLOCK,
-        KOS_SYS_ENDPOINT_CREATE, KOS_SYS_SEND,
-        KOS_SYS_CPU_CLOCK_SET, KOS_SYS_PERIPH_CLOCK_HZ,
-        KOS_SYS_PINMUX_SET, KOS_SYS_SHUTDOWN,
-        KOS_SYS_MEM_SELF_GRANT, KOS_SYS_TERMINAL_OUTCOME, KOS_SYS_PERIPH_ENABLE,
-        KOS_SYS_CAP_NARROW, KOS_SYS_PANIC, KOS_SYS_PERIPH_REG_WRITE,
-        KOS_SYS_NOTIFY, KOS_SYS_IRQ_DISCARD,
-        KOS_SYS_CALL, KOS_SYS_THREAD_JOIN,
-        KOS_SYS_THREAD_CANCEL, KOS_SYS_TASK_SLAY,
-        KOS_SYS_CALL_REG, KOS_SYS_MEM_COUNT, KOS_SYS_ASPACE_SELF,
-        KOS_SYS_FRAME_CREATE,
-    KOS_SYS_REPLY_RECV,
-    KOS_SYS_NOTIFY_BADGE,
-    KOS_SYS_NOTIFY_BIND,
-    KOS_SYS_NOTIFY_UNBIND,
-    KOS_SYS_FRAME_MAP,
-    KOS_SYS_FRAME_UNMAP,
-    KOS_SYS_THREAD_AFFINITY,
-    KOS_SYS_CORE_CURRENT,
-    KOS_SYS_TASK_CORES,
-    KOS_SYS_WINDOW_GET,
-    KOS_SYS_PORT_REG_WRITE,
-    KOS_SYS_TASK_STATE,
-    KOS_SYS_THREAD_SET_PRIORITY,
-    KOS_SYS_PERIPH_DISABLE,
-    KOS_SYS_WITNESS_UACCESS,
-    KOS_SYS_WITNESS_REWINDS,
-    KOS_SYS_WORD_WAIT,
-    KOS_SYS_WORD_WAKE,
-    KOS_SYS_ENDPOINT_BADGE,
-    KOS_SYS_TASK_CREATE,
-    KOS_SYS_PROGRAM_FIND,
-    KOS_SYS_REALTIME_NOW,
-    KOS_SYS_REALTIME_SET,
-    KOS_SYS_WATCH,
-    };
-    for (kos_syscall_nr s : calls)
-    {
-        printf("syscall %d\n", static_cast<int>(s));
     }
     return 0;
 }

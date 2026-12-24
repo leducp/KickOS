@@ -145,7 +145,7 @@
 
 - **`every-syscall-caller-holds-a-pool-slot`** -- Root's thread slot is retired for the life of the system, so no later thread can ever be taken for root or inherit its authority.
   - *applies:* syscall, thread pool, kill gate; kernel (all arches), every board
-  - *source:* kernel/init/kmain.cc (root's ThreadPool::alloc and the ROOT_INDEX assert); kernel/include/kickos/thread.h (ThreadPool::is_root); kernel/syscall/syscall.cc (KOS_SYS_EXIT); tests/unit/rootslot; architecture.md "Root's thread slot"
+  - *source:* kernel/init/kmain.cc (root's ThreadPool::alloc and the ROOT_INDEX assert); kernel/include/kickos/thread.h (ThreadPool::is_root); kernel/syscall/syscall.cc (KOS_SYS_EXIT); tests/unit/taskpool; architecture.md "Root's thread slot"
 
 - **`user-args-validated-at-boundary`** -- Every user-supplied argument is checked at the system call boundary: a bad scalar, a buffer outside what the caller may reach (on a flat build, outside the chip's linker-defined memories), or one that stops being reachable mid-copy answers a negative -KOS_E* code (-KOS_EFAULT for a buffer), never a kernel panic or an out-of-bounds kernel access. One `KOS_SYS_KCONSOLE_WRITE` call takes at most 4096 bytes, and one that already sent bytes answers their count; the stdout writer calls again for the rest. A party whose buffer a refused copy partly wrote is always told it failed, never handed 0.
   - *applies:* user/kernel boundary; kernel (all arches)
@@ -397,7 +397,7 @@
 
 - **`init-return-is-shutdown`** -- Returning from the init, or root's own exit (`exit()`, `abort()`, a failed assert in main), shuts the whole system down with that status, children still alive, after the console is drained. It needs `AUTH_SYSTEM`: a root that dropped the bit panics loudly instead of running on. A persistent init must never return.
   - *applies:* init, shutdown; every image
-  - *source:* user/src/root_entry.cc; kernel/init/console.cc (kickos_terminate); kernel/syscall/syscall.cc (the KOS_SYS_SHUTDOWN and KOS_SYS_EXIT arms); user/src/newlib_stubs.cc (_exit); tests/unit/rootslot
+  - *source:* user/src/root_entry.cc; kernel/init/console.cc (kickos_terminate); kernel/syscall/syscall.cc (the KOS_SYS_SHUTDOWN and KOS_SYS_EXIT arms); user/src/newlib_stubs.cc (_exit); tests/unit/sysdispatch/shutdown.cc
 
 - **`ctors-run-before-their-image-entry`** -- An image's global constructors run once per start (on a translating board, once per space), in thread context with the kernel live so they may make system calls, before the entry of whichever of its threads runs first; a constructor must not assume the init's bring-up came before it, nor that it did not.
   - *applies:* image startup, C++ runtime; every image

@@ -37,14 +37,6 @@ another test red, or the entry says what is lost.
       - The order of each fence and the store it follows, which the `barrier` image rule does not read: a host
         test with the fence as a seam, as `tests/unit/mapfence` does.
 - [ ] **Unit tests and selftest.** Nothing is lost.
-      - Whole files that another suite already covers: `tests/unit/rootslot` (`invariants.md` names it),
-        `tests/unit/ampshare/share_stack.cc`, `tests/unit/drvbringup/cores`, its `k64mmio` and
-        `esp_uart_flush.cc`, and the AMP cold resets that only a run of all cases in one process needs. The
-        ring loop of `amp_seam.cc` stays.
-      - Cases written twice: the console refusals of `consoleown`, the system call list of `gen_idmap.cc`, four
-        cases of `mtimeconv`, the address-space identifiers of `mapexec` and `mapfence`, and single cases in
-        `taskbudget`, `cancelkind`, `sysdispatch`, `schedwake`, `slayhook`, `slaypeer`, `amphold`, `taskdeath`
-        and `drvbringup`.
       - Cases written in full become tables: the refusals of a shutdown and of the init's walk, and those of
         `imagecheck`, best done as M11.8.5 moves it. The scheduler suites share their helpers.
       - The UART contract gains a case for an empty window place, then each engine drops its own.

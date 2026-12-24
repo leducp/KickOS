@@ -15,22 +15,16 @@ kickos_add_unit_test(NAME amp_share_admission
           KICKOS_AMP_USER_SHARE_ADDR=0x2007C000
           KICKOS_AMP_USER_SHARE_SIZE=0x4000)
 
-# A caller-named thread stack over the share on a region board, over the REAL
-# kernel/thread/thread.cc and the grant and ownership rules it asks.
-kickos_add_unit_test(NAME amp_share_stack
-  SOURCES share_stack.cc "${PROJECT_SOURCE_DIR}/tests/unit/common/kpanic_seam.cc"
-          "${PROJECT_SOURCE_DIR}/kernel/thread/thread.cc"
-          "${PROJECT_SOURCE_DIR}/kernel/grant/grant.cc"
-          "${PROJECT_SOURCE_DIR}/kernel/mem/ramown.cc"
-          "${PROJECT_SOURCE_DIR}/kernel/init/instance.cc"
-          "${PROJECT_SOURCE_DIR}/tests/unit/common/region_seam.cc"
-          "${PROJECT_SOURCE_DIR}/tests/unit/common/pools_seam.cc"
-  INCLUDES "${PROJECT_SOURCE_DIR}/tests/unit/common"
-  POSTURE KICKOS_AMP_OWN_IMAGE=1
-          KICKOS_AMP_USER_SHARE_ADDR=0x2007C000
-          KICKOS_AMP_USER_SHARE_SIZE=0x4000)
-target_compile_options(amp_share_stack PRIVATE -ffunction-sections -fdata-sections)
-target_link_options(amp_share_stack PRIVATE -Wl,--gc-sections)
+# The posture of a translating node whose partition states a user share.
+set(_translating_share
+  KICKOS_AMP_OWN_IMAGE=1
+  KICKOS_AMP_NODES=2
+  KICKOS_AMP_NODE_ID=0
+  KICKOS_AMP_PARTITION_BASE=0x40000000
+  KICKOS_AMP_SLICES_SIZE=0x200000
+  KICKOS_AMP_SHARED_SIZE=0x20000
+  KICKOS_AMP_USER_SHARE_ADDR=0x40210000
+  KICKOS_AMP_USER_SHARE_SIZE=0x10000)
 
 # The translating board's admission of a window over the share its holder reserves, over the REAL
 # kernel/amp/ampshare.cc, kernel/grant/grant.cc and kernel/mem/vrange.cc. The share's holder is
@@ -42,14 +36,7 @@ kickos_add_unit_test(NAME amp_share_window
           "${PROJECT_SOURCE_DIR}/kernel/mem/vrange.cc"
           "${PROJECT_SOURCE_DIR}/kernel/init/instance.cc"
   POSTURE KICKOS_HAVE_ASPACE=1 KICKOS_ARCH_IRQ_WINDOW=1
-          KICKOS_AMP_OWN_IMAGE=1
-          KICKOS_AMP_NODES=2
-          KICKOS_AMP_NODE_ID=0
-          KICKOS_AMP_PARTITION_BASE=0x40000000
-          KICKOS_AMP_SLICES_SIZE=0x200000
-          KICKOS_AMP_SHARED_SIZE=0x20000
-          KICKOS_AMP_USER_SHARE_ADDR=0x40210000
-          KICKOS_AMP_USER_SHARE_SIZE=0x10000)
+          ${_translating_share})
 target_compile_options(amp_share_window PRIVATE -ffunction-sections -fdata-sections)
 target_link_options(amp_share_window PRIVATE -Wl,--gc-sections)
 
@@ -65,14 +52,7 @@ kickos_add_unit_test(NAME amp_share_word
           "${PROJECT_SOURCE_DIR}/kernel/init/instance.cc"
   INCLUDES "${PROJECT_SOURCE_DIR}/kernel/syscall"
   POSTURE KICKOS_HAVE_ASPACE=1
-          KICKOS_AMP_OWN_IMAGE=1
-          KICKOS_AMP_NODES=2
-          KICKOS_AMP_NODE_ID=0
-          KICKOS_AMP_PARTITION_BASE=0x40000000
-          KICKOS_AMP_SLICES_SIZE=0x200000
-          KICKOS_AMP_SHARED_SIZE=0x20000
-          KICKOS_AMP_USER_SHARE_ADDR=0x40210000
-          KICKOS_AMP_USER_SHARE_SIZE=0x10000
+          ${_translating_share}
           KICKOS_ARCH_ALIAS_DCACHE=1 KICKOS_ARCH_IRQ_WINDOW=1)
 target_compile_options(amp_share_word PRIVATE -ffunction-sections -fdata-sections)
 target_link_options(amp_share_word PRIVATE -Wl,--gc-sections)
@@ -85,14 +65,7 @@ kickos_add_unit_test(NAME amp_share_type_aspace TEST_PREFIX aspace_
           "${PROJECT_SOURCE_DIR}/kernel/mem/vrange.cc"
           "${PROJECT_SOURCE_DIR}/kernel/init/instance.cc"
   POSTURE KICKOS_HAVE_ASPACE=1 KICKOS_ARCH_IRQ_WINDOW=1
-          KICKOS_AMP_OWN_IMAGE=1
-          KICKOS_AMP_NODES=2
-          KICKOS_AMP_NODE_ID=0
-          KICKOS_AMP_PARTITION_BASE=0x40000000
-          KICKOS_AMP_SLICES_SIZE=0x200000
-          KICKOS_AMP_SHARED_SIZE=0x20000
-          KICKOS_AMP_USER_SHARE_ADDR=0x40210000
-          KICKOS_AMP_USER_SHARE_SIZE=0x10000
+          ${_translating_share}
           KICKOS_AMP_USER_SHARE_UNCACHED=1)
 kickos_add_unit_test(NAME amp_share_type_aspace_cached TEST_PREFIX cached_
   SOURCES share_type.cc
@@ -100,14 +73,7 @@ kickos_add_unit_test(NAME amp_share_type_aspace_cached TEST_PREFIX cached_
           "${PROJECT_SOURCE_DIR}/kernel/mem/vrange.cc"
           "${PROJECT_SOURCE_DIR}/kernel/init/instance.cc"
   POSTURE KICKOS_HAVE_ASPACE=1 KICKOS_ARCH_IRQ_WINDOW=1
-          KICKOS_AMP_OWN_IMAGE=1
-          KICKOS_AMP_NODES=2
-          KICKOS_AMP_NODE_ID=0
-          KICKOS_AMP_PARTITION_BASE=0x40000000
-          KICKOS_AMP_SLICES_SIZE=0x200000
-          KICKOS_AMP_SHARED_SIZE=0x20000
-          KICKOS_AMP_USER_SHARE_ADDR=0x40210000
-          KICKOS_AMP_USER_SHARE_SIZE=0x10000)
+          ${_translating_share})
 kickos_add_unit_test(NAME amp_share_type_region TEST_PREFIX region_
   SOURCES share_type.cc
           "${PROJECT_SOURCE_DIR}/kernel/thread/thread.cc"

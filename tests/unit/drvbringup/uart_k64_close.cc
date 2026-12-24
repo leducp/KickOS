@@ -130,39 +130,36 @@ namespace
     };
 }
 
-namespace kickos::testfix::mmio8
+uint32_t mmio_read(uintptr_t addr, uint32_t)
 {
-    uint8_t read(uintptr_t addr)
+    g_accesses++;
+    if (not in_window(addr))
     {
-        g_accesses++;
-        if (not in_window(addr))
-        {
-            g_strays++;
-            return 0u;
-        }
-        uint8_t const v = *reinterpret_cast<volatile uint8_t*>(addr);
-        if (addr == window() + ru::S1_OFFSET)
-        {
-            g_s1_seen = static_cast<uint8_t>(v & (ru::S1_RDRF | ru::S1_RX_ERRORS));
-        }
-        if (addr == window() + ru::D_OFFSET)
-        {
-            g_window[ru::S1_OFFSET] = static_cast<uint8_t>(g_window[ru::S1_OFFSET] & ~g_s1_seen);
-            g_s1_seen = 0;
-        }
-        return v;
+        g_strays++;
+        return 0u;
     }
+    uint8_t const v = *reinterpret_cast<volatile uint8_t*>(addr);
+    if (addr == window() + ru::S1_OFFSET)
+    {
+        g_s1_seen = static_cast<uint8_t>(v & (ru::S1_RDRF | ru::S1_RX_ERRORS));
+    }
+    if (addr == window() + ru::D_OFFSET)
+    {
+        g_window[ru::S1_OFFSET] = static_cast<uint8_t>(g_window[ru::S1_OFFSET] & ~g_s1_seen);
+        g_s1_seen = 0;
+    }
+    return v;
+}
 
-    void write(uintptr_t addr, uint8_t value)
+void mmio_write(uintptr_t addr, uint32_t, uint32_t value)
+{
+    g_accesses++;
+    if (not in_window(addr))
     {
-        g_accesses++;
-        if (not in_window(addr))
-        {
-            g_strays++;
-            return;
-        }
-        *reinterpret_cast<volatile uint8_t*>(addr) = value;
+        g_strays++;
+        return;
     }
+    *reinterpret_cast<volatile uint8_t*>(addr) = static_cast<uint8_t>(value);
 }
 
 extern "C"

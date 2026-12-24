@@ -184,6 +184,7 @@ namespace
 #define MAP_CONTRACT_PA_BITS 40u
 // A level-2 block over physical 0, inside the seam's window.
 #define MAP_CONTRACT_LARGER_LEAF static_cast<uint64_t>(BLOCK | AF)
+#define MAP_CONTRACT_TAGGED
 #include "map_contract.h"
 
 // Executable replacements.
@@ -317,19 +318,6 @@ TEST_F(MapExec, ThePeerSetIsSampledBeforeTheEdits)
     ASSERT_GE(at, 0);
     EXPECT_EQ(op_at(static_cast<size_t>(at)).arg, 0u);
     arch_aspace_destroy(mine);
-}
-
-TEST_F(MapExec, ThePeerJoiningIsWhatTheSamplingPointIsReadAgainst)
-{
-    // Also test a peer already resident when sampling occurs.
-    seed(VA_DEEP, PA_A, RIGHTS_EXEC);
-
-    ASSERT_EQ(arch_aspace_map(space, VA_DEEP, PA_B, 1, RIGHTS_DATA, ARCH_MAP_NORMAL),
-              ARCH_ASPACE_OK);
-
-    int const at = last_index_of(OP_RENDEZVOUS);
-    ASSERT_GE(at, 0);
-    EXPECT_EQ(op_at(static_cast<size_t>(at)).arg, PEER_MASK);
 }
 
 // Rollback of executable mappings.
@@ -518,50 +506,6 @@ TEST_F(MapExec, ActivateCarriesTheSpacesIdentifierBesideItsRoot)
     // Check both root address and ASID fields.
     EXPECT_EQ(last_base(),
               root_pa(elsewhere) | (static_cast<uint64_t>(last_identifier()) << 48));
-}
-
-TEST_F(MapExec, TwoLiveSpacesAreGivenDifferentIdentifiers)
-{
-    arch_aspace_activate(space);
-    uint32_t const first = last_identifier();
-    arch_aspace_activate(elsewhere);
-    uint32_t const second = last_identifier();
-
-    ASSERT_NE(first, NO_WRITE);
-    ASSERT_NE(second, NO_WRITE);
-    EXPECT_NE(first, 0u);
-    EXPECT_NE(second, 0u);
-    EXPECT_NE(first, second);
-}
-
-TEST_F(MapExec, TheIdentifierBelongsToTheSpaceAndNotToTheSwitch)
-{
-    arch_aspace_activate(space);
-    uint32_t const first = last_identifier();
-    arch_aspace_activate(elsewhere);
-    arch_aspace_activate(space);
-
-    ASSERT_NE(first, NO_WRITE);
-    EXPECT_EQ(last_identifier(), first);
-}
-
-TEST_F(MapExec, ADestroyedSpacesIdentifierIsHandedOutAgain)
-{
-    struct arch_aspace* const first_space = arch_aspace_create();
-    ASSERT_NE(first_space, nullptr);
-    arch_aspace_activate(first_space);
-    uint32_t const freed = last_identifier();
-    ASSERT_NE(freed, NO_WRITE);
-    ASSERT_NE(freed, 0u);
-    // Destroy must invalidate before releasing the ID.
-    arch_aspace_destroy(first_space);
-
-    struct arch_aspace* const second_space = arch_aspace_create();
-    ASSERT_NE(second_space, nullptr);
-    arch_aspace_activate(second_space);
-
-    EXPECT_EQ(last_identifier(), freed);
-    arch_aspace_destroy(second_space);
 }
 
 TEST_F(MapExec, LeavingARootThatCarriesAnIdentifierSweepsNothing)

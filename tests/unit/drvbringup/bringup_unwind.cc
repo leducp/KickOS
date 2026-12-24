@@ -440,13 +440,6 @@ namespace
         }
     }
 
-    TEST_F(DrvBringUp, a_driver_task_spawns_no_thread_essential)
-    {
-        Fake in = instance_of(k_three);
-        EXPECT_EQ(run(k_three, &in), 1000);
-        EXPECT_EQ(std::string(kos_seam_trace()).find("essential"), std::string::npos) << kos_seam_trace();
-    }
-
     TEST_F(DrvBringUp, a_waiter_parked_before_the_producer_runs_once_it_is_published_and_woken)
     {
         g_seam.run_on_spawn = true;

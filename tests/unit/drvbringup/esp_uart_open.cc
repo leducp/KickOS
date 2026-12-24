@@ -278,8 +278,10 @@ namespace
         g_part.shifts_after_a_read = true;
         EXPECT_EQ(kos_uart_drained(&u), -KOS_EBUSY);
         EXPECT_EQ(kos_uart_drained(&u), -KOS_EBUSY) << "the frame is on the pin";
+        EXPECT_EQ(kos_uart_flush(&u), -KOS_EBUSY);
         reg(ru::OFF_TX_FSM) &= ~(ru::ST_UTX_OUT_MASK << ru::ST_UTX_OUT_S);
         EXPECT_EQ(kos_uart_drained(&u), 0);
+        EXPECT_EQ(kos_uart_flush(&u), 0);
     }
 
 #if KICKOS_TEST_ESP_C6

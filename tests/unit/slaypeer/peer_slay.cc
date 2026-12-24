@@ -232,37 +232,6 @@ namespace kickos
                 << "the slayer's own core took a raise for a victim it cannot reach";
         }
 
-        // The displacement, which is what a core owes its own running victim. Reddens on a tree
-        // whose available_to answers sched_placeable_on here: pick_next returns the victim,
-        // reschedule finds next == current, and the victim keeps the core.
-        TEST_F(SlayPeer, the_victims_own_pass_takes_the_core_off_it_and_owes_itself_another)
-        {
-            Placed p = place();
-            {
-                IrqLock lock;
-                thread_cancel_kind(p.victim, CANCEL_SLAY, lock);
-            }
-            drain(CORE_PEER);
-
-            pass_as_peer();
-
-            EXPECT_EQ(kernel().current(CORE_PEER), p.peer_idle)
-                << "the core re-picked its own slain thread: the claim is a switch INTO the "
-                   "victim, so a core that never switches away never claims it";
-            EXPECT_EQ(p.victim->state, ThreadState::READY)
-                << "fixture: the switch stored the state a claim reads";
-            EXPECT_EQ(g_redirects, 0u)
-                << "the claim fired on the pass that displaced the victim, where the outgoing "
-                   "thread's live registers are still saved over prev->ctx";
-            EXPECT_NE(owed_at(CORE_PEER), 0)
-                << "the victim is READY and unclaimed and its core owes itself nothing: the "
-                   "claim then waits on a tick, a syscall or another thread, none of which is "
-                   "bounded";
-            EXPECT_GT(g_ipi_self_raises, 0u)
-                << "the cell was published with no raise behind it, so the pass it names is "
-                   "taken only when something else enters the scheduler";
-        }
-
         TEST_F(SlayPeer, the_pass_the_core_owed_itself_claims_the_victim)
         {
             Placed p = place();

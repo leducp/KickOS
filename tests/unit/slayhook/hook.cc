@@ -76,22 +76,6 @@ namespace kickos
 
         // --- the rebuild, and who it names ---------------------------------------------
 
-        TEST_F(SlayHook, a_slain_thread_is_rebuilt_when_it_is_switched_in)
-        {
-            running_thread();
-            Thread* const v = victim_at(PRIO_HIGH);
-            v->cancel_kind = CANCEL_SLAY;
-
-            {
-                IrqLock lock;
-                sched::reschedule(nullptr, lock);
-            }
-
-            EXPECT_EQ(kernel().current(kickos_kernel_core()), v) << "fixture: the higher-priority victim was picked";
-            EXPECT_EQ(g_redirects, 1u) << "its resume was claimed";
-            EXPECT_EQ(g_redirect_target, v) << "and the context named is the victim's own";
-        }
-
         // The placement rule, as an ORDER rather than a count. A counter oracle cannot fail
         // on a reordering, and a rebuild after arch_switch is exactly a reordering.
         TEST_F(SlayHook, the_rebuild_precedes_the_switch)
@@ -110,50 +94,6 @@ namespace kickos
             EXPECT_STREQ(trace(), expect)
                 << "on every backend that pends, a rebuild placed after arch_switch is "
                    "overwritten by the switcher's own save and restore";
-        }
-
-        // The converse: the OUTGOING thread is the slain one here, and nothing may be
-        // rebuilt.
-        TEST_F(SlayHook, a_slain_outgoing_thread_is_not_rebuilt)
-        {
-            Thread* const r = running_thread();
-            r->stack_base = STACK_BASE;
-            r->stack_size = STACK_SIZE;
-            r->cancel_kind = CANCEL_SLAY;
-            Thread* const v = victim_at(PRIO_HIGH);
-
-            {
-                IrqLock lock;
-                sched::reschedule(nullptr, lock);
-            }
-
-            EXPECT_EQ(kernel().current(kickos_kernel_core()), v) << "fixture: the switch happened";
-            EXPECT_EQ(g_redirects, 0u)
-                << "the hook reads the INCOMING thread only; a rebuild of the outgoing "
-                   "context is what the switcher's save destroys";
-        }
-
-        // --- what the rebuild is given -------------------------------------------------
-
-        TEST_F(SlayHook, the_rebuild_targets_the_slay_stub_at_the_top_of_the_victims_stack)
-        {
-            running_thread();
-            Thread* const v = victim_at(PRIO_HIGH);
-            v->cancel_kind = CANCEL_SLAY;
-
-            {
-                IrqLock lock;
-                sched::reschedule(nullptr, lock);
-            }
-
-            EXPECT_EQ(reinterpret_cast<void*>(g_redirect_entry),
-                      reinterpret_cast<void*>(&kickos_thread_slay_exit))
-                << "the victim runs its OWN teardown through the same exit_current every "
-                   "other death uses; no stranger runs its cap_teardown";
-            EXPECT_EQ(g_redirect_stack_top,
-                      reinterpret_cast<uintptr_t>(STACK_BASE) + STACK_SIZE)
-                << "at the TOP of its own stack, not at the depth it had reached: the stub "
-                   "needs headroom for exit_current and the whole capability sweep";
         }
 
         // --- which kinds it claims -----------------------------------------------------

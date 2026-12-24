@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// The base each ESP <regs/uart.h> names, forced ahead of drv_esp_uart_flush's sources: a host
+// The base each ESP <regs/uart.h> names, forced ahead of drv_esp_uart_open's sources: a host
 // build generates no ESP chip header. The family body is handed a host buffer instead.
 
 #ifndef KICKOS_TESTS_UNIT_DRVBRINGUP_ESP_MMAP_H
