@@ -2,5 +2,5 @@
 # Copyright (c) 2026 Philippe Leduc
 
 add_executable(tele_pingpong main.cc)
-target_link_libraries(tele_pingpong PRIVATE KickOS::kickos KickOS::system_default)
+kickos_app_system(tele_pingpong COMPOSITION system.yaml)
 kickos_emit_image(tele_pingpong)

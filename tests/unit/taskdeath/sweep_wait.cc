@@ -62,6 +62,7 @@ namespace kickos
                 uint8_t sweeping;
                 bool waiter_parked;
                 uint32_t pending;
+                int decl_state;
                 Task* restart;
                 bool straggler;
                 Thread* heavy;
@@ -98,16 +99,21 @@ namespace kickos
                 g_mid.heavy_prio = g_mid.heavy->prio;
             }
 
-            // What a creator's death does at any time, or a slay at the death: the hold goes, and the
-            // creator creates again.
-            void light_exits_and_the_creator_restarts()
+            // Declaration of the record task(0) seats.
+            constexpr size_t DECL_OF_SLOT_0 = KICKOS_SEAM_TASKS - 1;
+
+            // What a creator's death does at any time, or a slay at the death: the hold goes. Then
+            // the two claims on the slot: a create of its declaration, and the next task that takes
+            // any free slot.
+            void light_exits_and_both_claims_are_made()
             {
                 g_mid.sweep_open = cap_teardown_active();
                 run_exit_in_gap(g_mid.light, 0);
                 IrqLock lock;
                 task_drop_hold(g_mid.group, lock);
+                g_mid.decl_state = task_decl_state(DECL_OF_SLOT_0);
                 int err = 0;
-                g_mid.restart = kickos::testfix::task_held(FIXTURE_TASK_TAG, &err, lock);
+                g_mid.restart = task_for(0, &err);
                 g_mid.straggler = false;
                 Kernel& k = kernel();
                 for (int s = 0; g_mid.restart != nullptr and s < k.threads.next; s++)
@@ -293,7 +299,7 @@ namespace kickos
             Thread* heavy = nullptr;
             Thread* light = nullptr;
             Task* const group = slain_pair(&heavy, &light);
-            run_in_chunk_gap(light_exits_and_the_creator_restarts, GAP_MID_SWEEP);
+            run_in_chunk_gap(light_exits_and_both_claims_are_made, GAP_MID_SWEEP);
 
             run_exit(0);
 
@@ -301,9 +307,15 @@ namespace kickos
             ASSERT_NE(g_mid.restart, nullptr) << "a spare slot took the restart";
             EXPECT_NE(g_mid.restart, group) << "not the slot the heavy member swept under";
             EXPECT_FALSE(g_mid.straggler) << "so no thread of the old instance counts in it";
+            EXPECT_NE(g_mid.decl_state, 0)
+                << "a create of the declaration was let into the swept slot";
             Task const& slot = kernel().tasks()[0];
             EXPECT_EQ(slot.sweeping, 0u) << "and the slot is free once the sweep is done";
             EXPECT_EQ(slot.refcount, 0u);
+            EXPECT_EQ(task_decl_state(DECL_OF_SLOT_0), 0) << "for its declaration";
+            int err = 0;
+            IrqLock lock;
+            EXPECT_EQ(task_for(0, &err), group) << "and for the next task";
         }
 
         // A task that has not ended keeps running when its creator lets go.
