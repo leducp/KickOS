@@ -262,7 +262,7 @@ namespace kickos
                 {
                     policy_on_remove(t);
                     t->rq_prio = t->prio;
-                    policy_on_ready(t);
+                    policy_on_ready(t, t->rq_prio < old);
                 }
                 if (t->state == ThreadState::RUNNING)
                 {
@@ -892,11 +892,20 @@ namespace kickos
                 ring_reseat(t, me);
                 return;
             }
+            // A peer's change this core has yet to apply leaves `prio` and the key apart. One undone
+            // before that moves nothing, or `t` loses its place among its equals: the request still
+            // on its way finds nothing to re-seat, and places a READY `t`.
             uint8_t const old = t->rq_prio;
+            if (p == old)
+            {
+                t->prio = p;
+                return;
+            }
+            bool const lowered = p < t->prio;
             policy_on_remove(t);
             t->prio = p;
             t->rq_prio = p;
-            policy_on_ready(t);
+            policy_on_ready(t, lowered);
             if (t->state == ThreadState::READY)
             {
                 // A caller mid-walk cannot take a pass, so this core owes itself one.
@@ -915,9 +924,10 @@ namespace kickos
 #else
             if (t->state == ThreadState::READY or t->state == ThreadState::RUNNING)
             {
+                bool const lowered = p < t->prio;
                 policy_on_remove(t);
                 t->prio = p;
-                policy_on_ready(t);
+                policy_on_ready(t, lowered);
                 return;
             }
             // A BLOCKED thread is on no ready list, and neither queue it can be on is

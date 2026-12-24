@@ -135,7 +135,8 @@ namespace kickos
     // `from` is the RING the reply arrived on, which the validation tests the caller's own
     // far node against. True hands the caller `hold`, the reply's slot, which it lands and
     // releases in its own call or send; nothing is copied here. `word` is the reply's badge: a
-    // REPLY_REFUSED answers -KOS_ECONNREFUSED and a REPLY_FAULTED -KOS_EFAULT.
+    // REPLY_REFUSED answers -KOS_ECONNREFUSED, a REPLY_FAULTED -KOS_EFAULT, a REPLY_NO_ROOM
+    // -KOS_EMFILE and a REPLY_NO_CALLS -KOS_ENOTSUP.
     bool endpoint_far_reply_deliver(uint32_t from, amp::ReplyTag const& tag, uint32_t hold,
                                     uint32_t len, uint32_t word, Held held);
 

@@ -545,3 +545,98 @@ TEST_F(FusedWake, a_parked_receive_whose_write_back_is_refused_leaves_the_bit_pe
         << "the refused write-back took the bit the receive woke for";
     EXPECT_EQ(opts.notify, 0u) << "the accepted mask reads as consumed bits";
 }
+
+namespace
+{
+    constexpr uint8_t PRIO_WORKER = 4;
+    constexpr uint8_t PRIO_RECEIVER = 5;
+    constexpr uint8_t PRIO_CALLER = 9;
+    constexpr uint8_t PRIO_SENDER = 11;
+
+    Thread* seat_on_me(int slot, uint8_t prio)
+    {
+        Thread* const t = seat_pool(slot, prio);
+        t->affinity = ON_ME;
+        return t;
+    }
+
+    // `t` parked on `ep`'s senders with a four-byte message, as a call or a plain send.
+    void queue_on(Thread* t, Endpoint* ep, CallState as)
+    {
+        static uint8_t message[4] = {1, 2, 3, 4};
+        park_plain_sender(t, ep);
+        t->ipc.buf = reinterpret_cast<uintptr_t>(message);
+        t->ipc.len = sizeof(message);
+        t->call_rx_cap = sizeof(message);
+        t->call_state = as;
+    }
+
+    // `receiver` running, its first receive on `ep` taking what is queued there.
+    void first_receive(Thread* receiver, Endpoint* ep, kos_reply_recv_opts* opts)
+    {
+        attach_caps(receiver, KICKOS_SEAM_CAP_WIDTH);
+        uint32_t cap = KCAP_INVALID;
+        {
+            IrqLock lock;
+            ASSERT_EQ(cap_install(receiver,
+                                  kernel().endpoints.handle_for(kernel().endpoints.index_of(ep)),
+                                  CapType::CAP_ENDPOINT, CAP_WAIT, &cap),
+                      0);
+            sched::reschedule(nullptr, lock);
+        }
+        ASSERT_EQ(sched::current(), receiver);
+        uint8_t buf[4] = {};
+        kos_reply_recv_opts_init(opts, cap, 0, KOS_NEVER);
+        ASSERT_EQ(endpoint_reply_recv(KOS_CAP_NONE, reinterpret_cast<uintptr_t>(buf),
+                                      kos_call_lens_pack(0, sizeof(buf)),
+                                      reinterpret_cast<uintptr_t>(opts)),
+                  static_cast<int32_t>(sizeof(buf)));
+    }
+}
+
+// The server before this receiver is parked on a mutex: what the queued caller lent it, and
+// through it the mutex's holder, ends when another thread takes the call.
+TEST_F(FusedWake, a_call_taken_by_another_receiver_ends_what_it_lent_the_server_before)
+{
+    Endpoint* const ep = endpoint();
+    Thread* const holder = seat_on_me(0, PRIO_WORKER);
+    Thread* const before = seat_on_me(1, PRIO_RECEIVER);
+    Thread* const caller = seat_on_me(2, PRIO_CALLER);
+    Thread* const receiver = seat_on_me(3, PRIO_SERVER);
+    uint32_t word = 0;
+    park_mutex_waiter(before, own_mutex(holder, &word));
+    queue_on(caller, ep, CALL_SEND_WAIT);
+    {
+        IrqLock lock;
+        endpoint_server_set(ep, before);
+        pi_settle(before, lock);
+    }
+    ASSERT_EQ(before->prio, PRIO_CALLER) << "fixture: the caller lends to the server";
+    ASSERT_EQ(holder->prio, PRIO_CALLER) << "fixture: and through it to the holder";
+
+    kos_reply_recv_opts opts{};
+    ASSERT_NO_FATAL_FAILURE(first_receive(receiver, ep, &opts));
+
+    ASSERT_NE(opts.info.reply_cap, KOS_CAP_NONE) << "fixture: the call was taken";
+    EXPECT_EQ(before->prio, PRIO_RECEIVER) << "a thread that owes nothing keeps the caller's priority";
+    EXPECT_EQ(holder->prio, PRIO_RECEIVER) << "and so does the holder of the mutex it waits on";
+}
+
+// Callers queued before the server's first receive lend to it from that receive on, also where it
+// takes a more urgent plain send first.
+TEST_F(FusedWake, a_caller_queued_before_the_first_receive_lends_to_the_server_that_makes_it)
+{
+    Endpoint* const ep = endpoint();
+    Thread* const server = seat_on_me(0, PRIO_RECEIVER);
+    Thread* const caller = seat_on_me(1, PRIO_CALLER);
+    Thread* const sender = seat_on_me(2, PRIO_SENDER);
+    queue_on(caller, ep, CALL_SEND_WAIT);
+    queue_on(sender, ep, CALL_NONE);
+
+    kos_reply_recv_opts opts{};
+    ASSERT_NO_FATAL_FAILURE(first_receive(server, ep, &opts));
+
+    ASSERT_EQ(opts.info.reply_cap, KOS_CAP_NONE) << "fixture: the plain send was taken first";
+    ASSERT_EQ(caller->wait_kind, WAIT_EP_SEND) << "fixture: the caller still waits";
+    EXPECT_EQ(server->prio, PRIO_CALLER) << "the waiting caller lends its server nothing";
+}

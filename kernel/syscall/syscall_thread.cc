@@ -1095,13 +1095,13 @@ namespace kickos
         {
             return -KOS_EINVAL;
         }
-        if (not task_admit(tk, BudgetKind::CAP_SLOTS, kcap_width_for(width)))
-        {
-            return -KOS_EAGAIN;
-        }
         if (kcap_chunks_for(width) > cap_dir_length())
         {
             return -KOS_EINVAL;
+        }
+        if (not task_admit(tk, BudgetKind::CAP_SLOTS, kcap_width_for(width)))
+        {
+            return -KOS_EAGAIN;
         }
         int const i = k.threads.alloc(tk);
         if (i == SLOT_OVER_BUDGET)
@@ -1826,6 +1826,7 @@ namespace kickos
             sched::set_prio(c, now, lock);
             if (now < was)
             {
+                policy_on_yield(c);
                 sched::reschedule(nullptr, lock);
             }
         }

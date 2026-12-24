@@ -525,9 +525,11 @@ priority bitmap, and a thread on exactly one, named by `Thread::queue_core`; a c
 its own. Highest = find-first-set, written **once and arch-neutrally** as `31 - __builtin_clz(bm)`
 in `top_prio()` (`kernel/sched/policy_fifo_rr.cc`). There is no per-arch variant: on ARMv7-M the
 builtin is a `CLZ` instruction, and on ARMv6-M, which has none, the compiler lowers it to a
-libgcc helper. Above one core, a READY thread never waits behind equal or higher priority while a
-started core in its mask runs strictly below it (a same-core handoff is had by pinning): the pass
-that declines it moves it there, and a core whose level falls asks the holder to push it
+libgcc helper. A thread is linked behind its equals, except a FIFO thread whose inherited priority
+ends: it goes ahead of them, so a boost costs it no turn. Above one core, a READY thread never
+waits behind equal or higher priority while a started core in its mask runs strictly below it (a
+same-core handoff is had by pinning): the pass that declines it moves it there, and a core whose
+level falls asks the holder to push it
 (*Placement above one core*, below). No core writes a peer's structure: a thread bound for a
 peer is HANDED onto the ring from this core to that one, published where this core's lock span
 ends, and linked by the peer's own dispatch (*Scheduler internals*, below).

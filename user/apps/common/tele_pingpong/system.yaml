@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: CECILL-C
+# Copyright (c) 2026 Philippe Leduc
+#
+# main below its seven threads, so its sleep ends the run once they are all blocked.
+
+version: 1
+stdout: kernel
+ends: main
+
+tasks:
+  - name: main
+    program: main
+    priority: 2
+    ceiling: 14
+    authority: [memory, system]
+    budgets: { threads: 8 }

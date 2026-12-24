@@ -222,7 +222,7 @@ namespace kickos
             Atomic<uint32_t, Order::RELAXED> port; // far: bounded against this node's own mint
             ReplyTag tag; // far: handed back to the taker, spent by nothing in this file
             // far: on a call, the badge of the sender's capability, delivered to the receiver as
-            // it stands; on a reply, KOS_BADGE_NONE for an answer, REPLY_REFUSED or REPLY_FAULTED.
+            // it stands; on a reply, KOS_BADGE_NONE for an answer, or a REPLY_* word.
             Atomic<uint32_t, Order::RELAXED> badge;
             // far: set by the producer on a call slot still outstanding whose caller left, and
             // cleared by its publication. RELAXED: the doorbell request raised after the set,
@@ -232,7 +232,7 @@ namespace kickos
         };
 
         // A reply's badge where the call's port has no receiver: its caller is answered
-        // -KOS_ECONNREFUSED. Any other word reads as an answer.
+        // -KOS_ECONNREFUSED. A word no REPLY_* constant names reads as an answer.
         constexpr uint32_t REPLY_REFUSED = 1u;
         static_assert(REPLY_REFUSED != KOS_BADGE_NONE, "a refusal is not an answer");
         // A reply's badge where the answer's bytes could not be read, or the request's could not
@@ -241,6 +241,10 @@ namespace kickos
         constexpr uint32_t REPLY_FAULTED = 2u;
         static_assert(REPLY_FAULTED != KOS_BADGE_NONE and REPLY_FAULTED != REPLY_REFUSED,
                       "a fault is neither an answer nor a refusal");
+        // A reply's badge where the receiver the call met holds its bound of reply capabilities, or
+        // took no metadata: the caller is answered -KOS_EMFILE, or -KOS_ENOTSUP, as a local one is.
+        constexpr uint32_t REPLY_NO_ROOM = 3u;
+        constexpr uint32_t REPLY_NO_CALLS = 4u;
 
         // A CALL ring is split into LANES, one per port the partition names its receiving node,
         // each owning an equal power-of-two run of the ring's slots with a head and a tail of its
@@ -474,7 +478,7 @@ namespace kickos
             // Service passes this obligation has been carried over, against DEFER_PASSES.
             // Meaningless unless pending, and record_defer is the one writer that arms it.
             uint8_t defers;
-            // The deferred answer's badge word: KOS_BADGE_NONE, REPLY_REFUSED or REPLY_FAULTED.
+            // The deferred answer's badge word: KOS_BADGE_NONE or a REPLY_* word.
             // Meaningless unless pending.
             uint8_t word;
         };
@@ -515,9 +519,10 @@ namespace kickos
         // peer read a ring it has stopped reading.
         void inbound_reply(uint32_t token, void const* payload, uint32_t len);
 
-        void inbound_refuse(uint32_t token);
+        // Answer the record `token` names `word`: REPLY_REFUSED, REPLY_NO_ROOM or REPLY_NO_CALLS.
+        void inbound_refuse(uint32_t token, uint32_t word);
 
-        // Answer the record `token` names REPLY_FAULTED, as inbound_refuse answers REPLY_REFUSED.
+        // Answer the record `token` names REPLY_FAULTED.
         void inbound_fault(uint32_t token);
 
         // Free the record `token` names and release its call slot, answering nobody: its caller

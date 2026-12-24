@@ -422,6 +422,70 @@ TEST_F(SchedRing, a_boost_of_a_thread_ready_on_a_peer_is_seated_by_that_peers_di
     EXPECT_EQ(kernel().current(CORE_PEER), o.t) << "the boosted thread does not run over the hog";
 }
 
+TEST_F(SchedRing, a_boost_ending_on_a_peer_leaves_the_thread_ahead_of_its_equals)
+{
+    OnPeer o = ready_on_peer(PRIO_UNDER);
+    Thread* const equal = parked(4, PRIO_UNDER, o.runner, 1u << CORE_PEER);
+    wake_as(CORE_ME, equal);
+    dispatch_as(CORE_PEER);
+    settle();
+    ListNode const* const* const head = &kernel().ready[CORE_PEER][PRIO_UNDER].head;
+    ASSERT_EQ(*head, &o.t->link) << "fixture: the thread waits first";
+    ASSERT_TRUE(linked_on(equal, CORE_PEER)) << "fixture: its equal waits behind it";
+    set_prio_as(CORE_ME, o.t, PRIO_BOOST);
+    dispatch_as(CORE_PEER);
+    ASSERT_EQ(kernel().current(CORE_PEER), o.t) << "fixture: the boosted thread runs";
+
+    set_prio_as(CORE_ME, o.t, PRIO_UNDER);
+    dispatch_as(CORE_PEER);
+
+    ASSERT_EQ(o.t->rq_prio, PRIO_UNDER) << "the peer's dispatch did not apply the lowering";
+    EXPECT_EQ(*head, &o.t->link) << "the thread lost its turn to an equal";
+}
+
+// The peer ends the boost itself, ahead of the dispatch that would have applied it.
+TEST_F(SchedRing, a_boost_ended_before_the_peers_dispatch_leaves_the_thread_its_place)
+{
+    OnPeer o = ready_on_peer(PRIO_UNDER);
+    Thread* const equal = parked(4, PRIO_UNDER, o.runner, 1u << CORE_PEER);
+    wake_as(CORE_ME, equal);
+    dispatch_as(CORE_PEER);
+    settle();
+    ListNode const* const* const head = &kernel().ready[CORE_PEER][PRIO_UNDER].head;
+    ASSERT_EQ(*head, &o.t->link) << "fixture: the thread waits first";
+    set_prio_as(CORE_ME, o.t, PRIO_BOOST);
+    ASSERT_EQ(o.t->rq_prio, PRIO_UNDER) << "fixture: the peer has not applied the boost";
+
+    set_prio_as(CORE_PEER, o.t, PRIO_UNDER);
+
+    EXPECT_EQ(o.t->prio, PRIO_UNDER) << "the boost did not end";
+    EXPECT_EQ(*head, &o.t->link) << "the thread lost its turn to an equal";
+
+    dispatch_as(CORE_PEER);
+
+    EXPECT_EQ(o.t->reseat_owed, 0u) << "the request left in flight was never retired";
+    EXPECT_EQ(*head, &o.t->link) << "the request left in flight moved the thread";
+    EXPECT_EQ(equal->link.prev, &o.t->link) << "its equal does not wait behind it";
+}
+
+TEST_F(SchedRing, a_boost_falling_part_way_before_the_peers_dispatch_leaves_the_thread_ahead)
+{
+    constexpr uint8_t PRIO_PART = PRIO_UNDER + 1u;
+    OnPeer o = ready_on_peer(PRIO_UNDER);
+    Thread* const equal = parked(4, PRIO_PART, o.runner, 1u << CORE_PEER);
+    wake_as(CORE_ME, equal);
+    dispatch_as(CORE_PEER);
+    settle();
+    ListNode const* const* const head = &kernel().ready[CORE_PEER][PRIO_PART].head;
+    ASSERT_EQ(*head, &equal->link) << "fixture: a thread waits at the level the boost falls to";
+    set_prio_as(CORE_ME, o.t, PRIO_BOOST);
+
+    set_prio_as(CORE_PEER, o.t, PRIO_PART);
+
+    ASSERT_EQ(o.t->rq_prio, PRIO_PART) << "the thread was not linked at its new level";
+    EXPECT_EQ(*head, &o.t->link) << "a thread coming down went behind the equals it finds";
+}
+
 TEST_F(SchedRing, a_reseat_of_a_handed_thread_is_read_at_its_link)
 {
     Thread* const runner = runner_and_peer(true);

@@ -585,6 +585,12 @@ _kickos_rx_syscall_trap:
     mov.l   r1, [r14]          /* g_arch_current = incoming */
     mov.l   #_g_arch_next, r14
     mov.l   r1, [r14]
+#if KICKOS_TELEMETRY
+    /* On the ISP, as at the pendsw swap; R15 still names the outgoing context. */
+    mov.l   4[r1], r2          /* to_tid */
+    mov.l   4[r15], r1         /* from_tid */
+    bsr.a   _kickos_trace_switch_done
+#endif
     bra.a   _kickos_rx_restore
 /* The leaf declined, or there was no block to run it on. Nothing was committed: unwind to the
    register file and the USP the trap arrived with, so the generic path below runs on that

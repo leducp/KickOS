@@ -786,10 +786,12 @@ namespace kickos
 
         namespace
         {
-            bool record_free(Task const& r)
+            // Declaration `decl`'s record, by the kernel's own rule, and held by no creator.
+            bool record_free(int decl)
             {
-                return r.refcount == 0 and r.creator_tag == ThreadPool::KILL_TAG_NONE
-                       and r.sweeping == 0;
+                return kernel().tasks()[KICKOS_SEAM_TASKS - 1 - decl].creator_tag
+                           == ThreadPool::KILL_TAG_NONE
+                       and task_decl_in_the_way(static_cast<size_t>(decl), sched::current()) == 0;
             }
         }
 
@@ -798,7 +800,7 @@ namespace kickos
             *err = 0;
             for (int decl = 0; decl < KICKOS_SEAM_TASKS; decl++)
             {
-                if (record_free(kernel().tasks()[KICKOS_SEAM_TASKS - 1 - decl]))
+                if (record_free(decl))
                 {
                     return task_create_declared(static_cast<size_t>(decl), 0, tag, nullptr, 0,
                                                 0u, nullptr, err, held);
@@ -815,13 +817,13 @@ namespace kickos
                 printf("FIXTURE FAIL: task slot %d out of range\n", slot);
                 exit(1);
             }
-            if (not record_free(kernel().tasks()[slot]))
+            int err = 0;
+            IrqLock lock;
+            if (not record_free(KICKOS_SEAM_TASKS - 1 - slot))
             {
                 printf("FIXTURE FAIL: task slot %d is taken\n", slot);
                 exit(1);
             }
-            int err = 0;
-            IrqLock lock;
             Task* const tk = task_create_declared(static_cast<size_t>(KICKOS_SEAM_TASKS - 1 - slot),
                                                   0, FIXTURE_TASK_TAG, nullptr, 0, 0u, nullptr,
                                                   &err, lock);

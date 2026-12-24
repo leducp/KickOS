@@ -208,3 +208,34 @@ TEST_F(RrSlice, a_rotation_starts_the_incoming_slice_after_seating_it)
     ASSERT_EQ(g_now_ns, expiry + g_seat_cost_ns) << "the seating charged no time";
     EXPECT_EQ(b->slice_deadline_ns, g_now_ns + QUANTUM_NS);
 }
+
+// Its slice is armed again when it runs out under a lent priority, so a thread put back ahead of
+// its peer when the lend ends would take one whole quantum after another.
+TEST_F(RrSlice, a_slice_that_ran_out_under_a_lent_priority_still_gives_its_turn_to_a_peer)
+{
+    Thread* const a = rr(0);
+    g_now_ns = 1000000u;
+    {
+        IrqLock lock;
+        sched::reschedule(nullptr, lock);
+    }
+    ASSERT_EQ(kernel().current(kickos_kernel_core()), a);
+    Thread* const b = rr(1);
+    {
+        IrqLock lock;
+        sched::set_prio(a, PRIO_PAIR + 1, lock);
+    }
+    g_now_ns = a->slice_deadline_ns;
+    {
+        IrqLock lock;
+        sched::tick_rr(g_now_ns, lock);
+    }
+    ASSERT_EQ(kernel().current(kickos_kernel_core()), a);
+    ASSERT_EQ(a->slice_deadline_ns, g_now_ns + QUANTUM_NS) << "fixture: the slice was not armed again";
+    {
+        IrqLock lock;
+        sched::set_prio(a, PRIO_PAIR, lock);
+        sched::reschedule(nullptr, lock);
+    }
+    EXPECT_EQ(kernel().current(kickos_kernel_core()), b);
+}

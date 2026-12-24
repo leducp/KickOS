@@ -102,7 +102,9 @@ namespace kickos
     // The FIFO + round-robin policy (kernel/sched/policy_fifo_rr.cc) owns which thread runs next
     // and the ready structure; the core touches ready state only through these.
     Thread* policy_pick_next();
-    void policy_on_ready(Thread* t);
+    // Links `t` behind its equals, or with `lowered`, for a thread whose priority fell while it
+    // was linked, ahead of them where it is FIFO.
+    void policy_on_ready(Thread* t, bool lowered = false);
     void policy_on_remove(Thread* t);
     void policy_on_yield(Thread* t);
     void policy_on_slice_expire(Thread* t);
@@ -232,9 +234,11 @@ namespace kickos
         // threads through policy hooks before changing prio, which indexes their lists.
         // BLOCKED threads need no reorder because wait queues scan priorities at pop.
         // Does not reschedule the calling core or apply the task priority ceiling; inherited
-        // priority is kernel-controlled. Above one core a READY thread linked here is placed
-        // again, and a thread linked on a peer, or handed toward one, is re-seated by that
-        // peer's dispatch.
+        // priority is kernel-controlled. A lowering puts a FIFO thread ahead of the threads ready
+        // at its new priority, as an inherited priority ending must not cost it its turn; a
+        // lowering the thread asked for is owed a policy_on_yield after. Above one core a READY
+        // thread linked here is placed again, and a thread linked on a peer, or handed toward one,
+        // is re-seated by that peer's dispatch.
         void set_prio(Thread* t, uint8_t p, Held held);
 
         // What this death is, which is the one thing exit_current cannot derive: a fault
