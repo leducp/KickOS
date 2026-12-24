@@ -2,42 +2,38 @@
 // Copyright (c) 2026 Philippe Leduc
 //
 // The host sim's console driver: the posture the silicon boards ship, where a userspace driver
-// owns the console, the kernel chip path drops and the kernel console refuses a user write.
+// owns the console, the kernel chip path drops and the kernel console refuses a user write. It is
+// the buffered UART service of the boards over a device that is host fd 1, transmit alone.
 //
-// The driver thread write(2)s to host fd 1, which reaches the console WITHOUT going through
-// kconsole_write, so bytes appear if and only if they travelled the endpoint -> driver route.
-// Sim-only by construction (host libc).
-
+// fd 1 reaches the console WITHOUT going through kconsole_write, so bytes appear if and only if
+// they travelled the endpoint -> driver route. Sim-only by construction (host libc).
 
 #include <kickos/config/priorities.h> // KICKOS_PRIO_MIN
 #include <kickos/driver/declared/simcon.h>
 #include <kickos/kos.h>
 #include <kickos/sys.h>
-#include <kickos/sys/bytes.h> // mem_copy, mem_zero
-#include <kickos/sys/console_ring.h>
+#include <kickos/sys/atomic.h>
 #include <kickos/sys/driver_service.h>
 #include <kickos/sys/errno.h>
-#include <kickos/sys/uart.h>
-
-#include <kickos/sys/atomic.h>
+#include <kickos/sys/uart_service.h>
 
 #include <stdint.h>
 
-// The host write(2), getenv(3) and setenv(3), declared rather than included: this TU is built
-// freestanding (kickos_apply_freestanding) and must not pull host headers. fd 1 is "the wire".
-// write's long/unsigned long are the libc ABI, and are the only ones in this file.
+// The host write(2), errno, getenv(3) and setenv(3), declared rather than included: this TU is
+// built freestanding (kickos_apply_freestanding) and must not pull host headers. fd 1 is "the
+// wire". write's long/unsigned long are the libc ABI, and are the only ones in this file.
 extern "C" long write(int, void const*, unsigned long);
+extern "C" int* __errno_location(void);
 extern "C" char* getenv(char const*);
 extern "C" int setenv(char const*, char const*, int);
 
-extern "C" void simconsole_driver(void*);
-
 namespace drv = kickos::driver;
+namespace uart = kickos::uart;
 
 namespace
 {
 
-    void wire_puts(char const* s)
+    [[maybe_unused]] void wire_puts(char const* s)
     {
         unsigned long n = 0;
         while (s[n] != '\0')
@@ -60,27 +56,6 @@ namespace
 #elif defined(KICKOS_SIMCON_WINDOW_THREAD) && KICKOS_SIMCON_WINDOW_THREAD
 #define SIMCON_START_WINDOWED 1
 #endif
-
-#if defined(SIMCON_START_WEDGE) || defined(SIMCON_START_WINDOWED)
-    // The ring block of the two variants: the readiness latch their receiver waits on, which the
-    // windowed entry sets and the wedge never does.
-    constexpr uint16_t SIMCON_READY_OFFSET = 0u;
-
-    int block_init(void* blk, struct kos_driver_instance const*)
-    {
-        drv::ready_latch(blk, SIMCON_READY_OFFSET)->store(0u);
-        return 0;
-    }
-#endif
-
-#if defined(SIMCON_START_WEDGE) || defined(SIMCON_START_WINDOWED)
-    void simconsole_entry_thread(void*);
-#endif
-
-    constexpr drv::Descriptor k_desc = KICKOS_DRIVER_DESCRIPTOR;
-
-    static_assert(drv::valid(k_desc),
-                  "the simcon descriptor is not a well-formed driver shape");
 
     // The window thread, invalid where this build has none. Defined unconditionally.
     kos::thread::Handle g_win_thread;
@@ -169,11 +144,18 @@ namespace
 #endif
 
 #ifdef SIMCON_START_WINDOWED
-    // The task's entry, holding nothing: it lets the receiver in, and its exit on release ends the
-    // task.
-    void simconsole_entry_thread(void* blk)
+    kickos::Atomic<kos_thread_t, kickos::Order::RELAXED> g_service{KOS_THREAD_NONE};
+
+    void simconsole_service(void* ctx)
     {
-        (void)drv::ready_publish(drv::ready_latch(blk, SIMCON_READY_OFFSET));
+        g_service = kos_thread_self();
+        uart::console_thread(ctx);
+    }
+
+    // Ends the receiver alone, then the task once released.
+    [[maybe_unused]] void end_of_bounded_serve()
+    {
+        (void)kos_thread_cancel(g_service, KOS_CANCEL_SLAY);
         while (getenv(WIN_RELEASE) == nullptr)
         {
             kos::sleep_for(WIN_READY_STEP);
@@ -197,15 +179,6 @@ namespace
 #endif
 
 #ifdef SIMCON_START_WEDGE
-    // The task's entry, holding nothing: the service's readiness timeout ends the task.
-    void simconsole_entry_thread(void*)
-    {
-        while (true)
-        {
-            kos::sleep_for(WIN_READY_STEP);
-        }
-    }
-
     // An IRQ thread that takes the register window and never sets the readiness latch the
     // service waits on. It parks IN kos_notify_wait, the one wedge shape a kill can cancel, so
     // the window is actually released; a thread wedged before its first wait is marked and
@@ -222,178 +195,108 @@ namespace
         kos_exit(0);
     }
 #endif
-}
 
-namespace
-{
-    // Returns kos_reply's result: a reply can fail on a dead cap, and a caller that has
-    // gone is the one thing this arm cannot see from its own state.
-    int simcon_reply_status(kos_cap_t reply_cap, int32_t status, uint16_t len)
+#if defined(KICKOS_SIMCON_EXIT_AFTER) && KICKOS_SIMCON_EXIT_AFTER > 0 \
+    && !defined(SIMCON_START_WINDOWED)
+    // The IRQ thread is the task's entry, so its exit ends the task.
+    void end_of_bounded_serve()
     {
-        struct kos_uart_rsp rsp;
-        rsp.status = status;
-        rsp.len = len;
-        rsp.rsv = 0;
-        return kos_reply(reply_cap, &rsp, sizeof(rsp));
+        kos_exit(0);
+    }
+#endif
+
+    constexpr int HOST_EINTR = 4;
+
+    // Host fd 1 as the device, which the doorbell alone wakes and which receives nothing. Bytes the
+    // host refuses to write are lost and counted nowhere: the writer was told they were taken.
+    struct SinkUart
+    {
+        uart::Shared* sh;
+        uint32_t lines = 0;
+
+        void service_irq()
+        {
+            unsigned char seg[uart::KOS_UART_IRQ_SEG];
+            while (true)
+            {
+                uint32_t const n = kos_byte_ring_pop(&sh->tx, seg, sizeof(seg));
+                if (n == 0u)
+                {
+                    return;
+                }
+                // fd 1 is a pipe under a harness, where a short write is constructible.
+                uint32_t done = 0;
+                while (done < n)
+                {
+                    long const put = write(1, seg + done, n - done);
+                    // A scheduling signal (no SA_RESTART) can interrupt the write.
+                    if (put < 0 and *__errno_location() == HOST_EINTR)
+                    {
+                        continue;
+                    }
+                    if (put <= 0)
+                    {
+                        break;
+                    }
+                    done += static_cast<uint32_t>(put);
+                }
+                served(seg, n);
+            }
+        }
+
+        // The driver's own first line comes ahead of the served ones.
+        void served([[maybe_unused]] unsigned char const* seg, [[maybe_unused]] uint32_t n)
+        {
+#if defined(KICKOS_SIMCON_EXIT_AFTER) && KICKOS_SIMCON_EXIT_AFTER > 0
+            for (uint32_t i = 0; i < n; i++)
+            {
+                if (seg[i] != '\n')
+                {
+                    continue;
+                }
+                lines++;
+                if (lines > KICKOS_SIMCON_EXIT_AFTER)
+                {
+                    wire_puts("[simcon] driver exiting (bounded serve)\n");
+                    end_of_bounded_serve();
+                }
+            }
+#endif
+        }
+    };
+
+    void simconsole_irq(void* arg)
+    {
+        uart::Shared* const sh = &static_cast<uart::Ctx*>(arg)->sh;
+        kos::print("[simcon] kernel console diagnostic (refused post-publish)\n");
+#if defined(KICKOS_SIMCON_DIE_AT_BRINGUP) && KICKOS_SIMCON_DIE_AT_BRINGUP
+        // A driver whose bring-up fails on a real chip: its task ends before it is ready.
+        wire_puts("[simcon] driver dying during bring-up\n");
+        kos_exit(1);
+#endif
+#ifdef SIMCON_START_WEDGE
+        // The service's readiness timeout ends the task.
+        while (true)
+        {
+            kos::sleep_for(WIN_READY_STEP);
+        }
+#endif
+        SinkUart dev{.sh = sh};
+        uart::irq_loop(dev, sh); // never returns
     }
 
-    // The framed arm of the console endpoint, answered out of this thread's own state:
-    // there is no ring and no device here. Every op must ANSWER, refusal included: a
-    // kos_call left unanswered parks the caller forever.
-    int simcon_serve_one(struct kos_uart_stats* stats,
-                         kickos::Atomic<uint32_t, kickos::Order::RELAXED>* mode, uint32_t badge,
-                         uint8_t const* msg, size_t n, kos_cap_t reply_cap)
+    int block_init(void* blk, struct kos_driver_instance const* in)
     {
-        if (n < sizeof(struct kos_uart_req))
-        {
-            return simcon_reply_status(reply_cap, -KOS_EINVAL, 0);
-        }
-        struct kos_uart_req req;
-        mem_copy(&req, msg, sizeof(req));
-        if (not kos_badge_grants(badge, kickos::console::op_right(req.op)))
-        {
-            return simcon_reply_status(reply_cap, -KOS_EACCES, 0);
-        }
-        uint8_t const* payload = msg + sizeof(req);
-        size_t const payload_len = n - sizeof(req);
-
-        switch (req.op)
-        {
-            case KOS_UART_WRITE:
-            {
-                if (req.len > payload_len)
-                {
-                    return simcon_reply_status(reply_cap, -KOS_EINVAL, 0);
-                }
-                // The ACTUAL count: fd 1 is a pipe under a harness, where a short write is
-                // constructible, and req.len would report bytes that never reached the wire.
-                long const put = write(1, payload, req.len);
-                if (put < 0)
-                {
-                    return simcon_reply_status(reply_cap, -KOS_EPIPE, 0);
-                }
-                kos_counter_increment(&stats->tx_bytes, static_cast<uint32_t>(put));
-                return simcon_reply_status(reply_cap, 0, static_cast<uint16_t>(put));
-            }
-            case KOS_UART_READ:
-            {
-                // No RX arm at all: a 0-byte reply would read as "nothing yet".
-                return simcon_reply_status(reply_cap, -KOS_ENOSYS, 0);
-            }
-            case KOS_UART_STATS:
-            {
-                uint8_t out[sizeof(struct kos_uart_rsp) + sizeof(struct kos_uart_stats)];
-                struct kos_uart_rsp rsp;
-                rsp.status = 0;
-                rsp.len = static_cast<uint16_t>(sizeof(struct kos_uart_stats));
-                rsp.rsv = 0;
-                mem_copy(out, &rsp, sizeof(rsp));
-                kickos::console::stats_pack(out + sizeof(rsp), stats, 0u, badge);
-                return kos_reply(reply_cap, out, sizeof(out));
-            }
-            case KOS_UART_SET_MODE:
-            {
-                // Nothing required: a host fd write always completes.
-                return simcon_reply_status(
-                    reply_cap, kickos::console::mode_apply(mode, req.flags, 0u), 0);
-            }
-            case KOS_UART_CONFIGURE:
-            {
-                return simcon_reply_status(reply_cap, -KOS_ENOSYS, 0);
-            }
-            case KOS_UART_DRAIN:
-            {
-                // Each write(2) above completed before its reply, so nothing is left to drain.
-                return simcon_reply_status(reply_cap, 0, 0);
-            }
-            default:
-            {
-                return simcon_reply_status(reply_cap, -KOS_EINVAL, 0);
-            }
-        }
+        return uart::ctx_init(static_cast<uart::Ctx*>(blk), in, 0u, "[simcon] driver up (host fd 1)\n");
     }
+
+    constexpr drv::Descriptor k_desc = KICKOS_DRIVER_DESCRIPTOR;
+
+    static_assert(drv::valid(k_desc), "the simcon descriptor is not a well-formed driver shape");
 }
 
 extern "C"
 {
-    // Unprivileged console driver: drain the published endpoint to the "wire". Its stdout is the
-    // kernel console, which refuses its line once published; the banner written straight to the
-    // wire survives.
-    //
-    // The `n < 0` break never fires on a lost sender: no kernel path wakes a receiver parked in
-    // kos_reply_recv when the last SIGNAL holder goes, so this loop parks forever unless
-    // KICKOS_SIMCON_EXIT_AFTER bounds it.
-    void simconsole_driver(void* arg)
-    {
-        (void)arg; // records the posture; the thread takes no arg
-        kos::print("[simcon] kernel console diagnostic (refused post-publish)\n");
-        wire_puts("[simcon] driver up (host fd 1)\n");
-
-#if defined(KICKOS_SIMCON_DIE_AT_BRINGUP) && KICKOS_SIMCON_DIE_AT_BRINGUP
-        // A driver whose bring-up fails on a real chip: die BEFORE ever receiving, so its task
-        // ends before it is ready.
-        wire_puts("[simcon] driver dying during bring-up\n");
-        kos_exit(1);
-#endif
-        int const ep = KOS_SPAWN_DELEGATED_CAP0; // delegated {E | WAIT} recv cap
-        uint8_t buf[KOS_EP_MSG_MAX];
-        // In this thread's frame: no shared block, no second thread. They DIE WITH THE
-        // THREAD, so the survives-a-restart property <kickos/sys/uart.h> states does not hold.
-        struct kos_uart_stats stats;
-        mem_zero(&stats, sizeof(stats));
-        kos_uart_stats_measure(&stats, KOS_UART_STAT_TX_BYTES | KOS_UART_STAT_TX_DROPPED);
-        // Frame-local and single-threaded; atomic to match simcon_serve_one's signature.
-        kickos::Atomic<uint32_t, kickos::Order::RELAXED> mode{0};
-#if defined(KICKOS_SIMCON_EXIT_AFTER) && KICKOS_SIMCON_EXIT_AFTER > 0
-        unsigned served = 0;
-#endif
-        struct kos_reply_recv_opts opts;
-        kos_reply_recv_opts_init(&opts, ep, 0, KOS_NEVER);
-        while (true)
-        {
-            opts.info.reply_cap = KOS_CAP_NONE;
-            opts.info.badge = KOS_BADGE_NONE;
-            int32_t const n =
-                kos_reply_recv(KOS_CAP_NONE, buf, kos_call_lens_pack(0, sizeof(buf)), &opts);
-            if (n < 0)
-            {
-                break;
-            }
-            if (opts.info.reply_cap != KOS_CAP_NONE)
-            {
-                // A failed reply leaves a caller parked on one, so it is said rather than
-                // swallowed; the loop continues, one dead caller not being the console's end.
-                if (simcon_serve_one(&stats, &mode, opts.info.badge, buf, static_cast<size_t>(n),
-                                     opts.info.reply_cap) < 0)
-                {
-                    wire_puts("[simcon] reply failed\n");
-                }
-            }
-            else if (kos_badge_grants(opts.info.badge, KOS_RIGHT_WRITE))
-            {
-                // Zero length means FLUSH, and nothing is buffered to drain. A plain send
-                // has no reply, so a short write can only be counted, not reported.
-                long const put = write(1, buf, static_cast<unsigned long>(n)); // libc ABI
-                long took = put;
-                if (took < 0)
-                {
-                    took = 0;
-                }
-                kos_counter_increment(&stats.tx_bytes, static_cast<uint32_t>(took));
-                kos_counter_increment(&stats.tx_dropped, static_cast<uint32_t>(n - took));
-            }
-#if defined(KICKOS_SIMCON_EXIT_AFTER) && KICKOS_SIMCON_EXIT_AFTER > 0
-            served++;
-            if (served >= KICKOS_SIMCON_EXIT_AFTER)
-            {
-                wire_puts("[simcon] driver exiting (bounded serve)\n");
-                break;
-            }
-#endif
-        }
-        kos_exit(0);
-    }
-
     // KOS_THREAD_NONE before the bring-up runs, after it failed, and in every build without
     // the window thread.
     kos_thread_t kickos_simcon_window_thread(void)
@@ -429,9 +332,9 @@ extern "C"
 #endif
 
 #ifdef SIMCON_START_WINDOWED
-    // The windowed posture: an entry that holds nothing, a window thread that outlives the
-    // receiver's death holding the console registers, and the receiver. The entry's release
-    // ends the task with the window still held.
+    // The windowed posture: a window thread that outlives the receiver's death holding the console
+    // registers, beside the driver's two. The entry's release ends the task with the window still
+    // held.
     static int simconsole_start_windowed(struct kos_driver_start const* start)
     {
         if (not window_thread_up(simconsole_window_thread, KICKOS_PRIO_MIN, "simconwin"))

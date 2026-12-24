@@ -42,18 +42,13 @@ another test red, or the entry says what is lost.
         `docs/journey/04-mutex.md` and one of its exercises are a debugger session on it. It goes when
         they have another example.
 - [ ] **Drivers, init and user library.**
-      - The UART engines share their open checks and their flush in a private header, and one CMake function
-        makes a console driver's wrapper. Lost: a thread name per driver. Then `uartirqwit` on frdmk64f and
-        f411disco.
       - The init no longer checks the table our own tool wrote. It keeps the check of an AMP crossing, which
         reads the running kernel.
       - A driver's descriptor is checked when it is built, not again at run time.
-      - The K64F SPI engine muxes its pins at open: the mux, the chip selects idle, then the clock.
       - `kos::Irq` and `kos::Notification` derive from `kos::OwnedCap`; one print function; the header
         `sys/serve.h`, the libc link options stated twice and the unused Conan option go; one out-of-tree example in
         place of two.
       - The meaning of each system call is written in `sys.h` alone; `abi.h` keeps the numbers and the packing.
-      - `simcon` runs on the dispatcher the boards use. Its answer to a read changes.
 - [ ] **Compose tool and CI.**
       - The tool: the `priv[]` array nobody reads, `chip --compare`, the `gate` and `--node` options, `emit()`,
         the names stated twice, the fields nobody reads, the manifest checks that only our own build could
@@ -473,6 +468,7 @@ listed only for what no emulator and no host test shows.
 
 ### RP2040 (picopi)
 
+- [ ] `uartirqwit` on picopi and pizero2350, whose UART engine shares its open checks with the others.
 - [ ] On picopi and pizero2350, an entry without a chip reset, which finds the core on PLL_SYS: a throwaway
       image prints a line, then from a privileged thread puts the core back as a reset leaves it and jumps to
       vector 1: PRIMASK set, SysTick off, every NVIC line disabled and its pending bit cleared, MPU_CTRL 0, on
@@ -517,6 +513,8 @@ listed only for what no emulator and no host test shows.
 
 ### K64F (frdmk64f)
 
+- [ ] `uartirqwit`, and `k64dspi`, `k64dspi_close` and `k64dspi_death`, on the board: the UART engine shares its
+      open checks and its flush with the others, and the SPI engine muxes its pins at its open.
 - [ ] DSPI1 and DSPI2 enter `platform/mk64f/chip.yaml` with their clock gates and bridge slots. The
       engine already drives whichever DSPI its window is.
 - [ ] No board has run the SPI rates only the double baud rate bit reaches: a `K64DSPI_LOOPBACK` build of
@@ -609,6 +607,7 @@ listed only for what no emulator and no host test shows.
 - [ ] *(small)* **Debug in sleep:** set `DBGMCU`'s `DBG_SLEEP` and `DBG_STOP` in a debug build, so a
       probe reaches an STM32 that idles in WFI.
 - [ ] `f411spi`'s loopback, with PA7 wired to PA6.
+- [ ] `uartirqwit` on f411disco, whose UART engine shares its open checks and its flush with the others.
 - [ ] A start by `st-flash write` sometimes halts the chip, so the capture starts the image by a read under
       reset. 34 clean starts in a row are owed to show that it helps.
 - [ ] A rate above pclk/16 (OVER8), and a parity error the transmit path meets.

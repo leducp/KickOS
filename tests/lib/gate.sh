@@ -1182,14 +1182,22 @@ free above the thread-local block, under KICKOS_MIN_STACK_SIZE $_rd_margin"
 }
 
 # Each packaged driver the composition <system> names has printed its up line, whole, before line
-# <before> of OUT: the `[<driver>] ... up (...)` line its source prints. A driver whose source
-# prints none is refused rather than passed over.
+# <before> of OUT: the `[<driver>] ... up (...)` line its source prints, or the one
+# kickos_add_uart_console writes from its UP. A driver that states none is refused rather than
+# passed over.
 require_drivers_up() { # <system> <before>
     [ -f "$1" ] || fail "no composition at $1"
     for _du in $(sed -n 's/^ *driver: *\([a-z0-9_]*\).*$/\1/p' "$1"); do
         _du_line="$(sed -n "s/^.*\"\(\[$_du\] [^\"]* up ([^\"]*\)\\\\n\".*\$/\1/p" \
             "$(dirname "$0")"/../../system/driver/*/"$_du"/*.cc 2>/dev/null | head -n 1)"
-        [ -n "$_du_line" ] || fail "packaged driver $_du prints no up line in its source"
+        if [ -z "$_du_line" ]; then
+            _du_up="$(find "$(dirname "$0")/../../system/driver" -name CMakeLists.txt -exec awk -v name="$_du" '
+                index($0, "kickos_add_uart_console(" name " ") == 1 { on = 1 }
+                on && match($0, /UP "[^"]*"/) { print substr($0, RSTART + 4, RLENGTH - 5); on = 0 }' {} + \
+                | head -n 1)"
+            [ -n "$_du_up" ] || fail "packaged driver $_du states no up line in its source"
+            _du_line="[$_du] device up ($_du_up)"
+        fi
         after 1 "$_du_line" "up line of $_du"
         [ "$AT" -lt "$2" ] || fail "$_du's up line, at line $AT, follows line $2"
     done

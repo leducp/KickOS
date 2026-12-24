@@ -13,7 +13,8 @@
 // transmit path of -KOS_EBUSY.
 
 #include <kickos/driver/uart.h>
-#include <kickos/driver/window.h>
+
+#include "../../front/uart_engine.h"
 
 #include <kickos/io/mmio.h>    // r32
 #include <kickos/poll_bound.h> // KICKOS_POLL_SPIN_MAX
@@ -86,24 +87,18 @@ extern "C"
 int32_t kos_uart_open_window(struct kos_uart* u, uint32_t window, char const*,
                              struct kos_uart_config const* cfg)
 {
-    u->regs = 0u;
-    int32_t const bad_cfg = kos_uart_cfg_check(cfg);
-    if (bad_cfg != 0)
+    struct kos_uart found;
+    int32_t const bad = kickos::driver::front::uart_open_begin(u, window, cfg, &found);
+    if (bad != 0)
     {
-        return bad_cfg;
+        return bad;
     }
-    uintptr_t const regs = kos_device_window_regs(window);
-    if (regs == 0u)
-    {
-        return -KOS_EBADF;
-    }
+    uintptr_t const regs = found.regs;
     uint32_t frame = 0;
     if (not eu::encode_frame(cfg, &frame))
     {
         return -KOS_ENOTSUP;
     }
-
-    struct kos_uart found = {regs, static_cast<uint16_t>(window), cfg->stats};
 
     // Settled before the first write: a rate refused leaves the channel as found.
     uint32_t const clkdiv_found = r32(regs + ru::OFF_CLKDIV_SYNC);

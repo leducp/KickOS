@@ -285,28 +285,13 @@ the ring block, and calls the start function the instance names, `k64dspi_spi_st
 ```cpp
     int k64dspi_spi_start(struct kos_driver_start const* start)
     {
-        int32_t const muxed = k64dspi_bus_mux(start->instance->device);
-        if (muxed != 0)
-        {
-            kos::print("[k64dspi] ERROR: the board device over the DSPI window was not muxed\n");
-            return muxed;
-        }
         return drv::bring_up(k_desc, start);
     }
 ```
 
-Pin muxing chooses what a pin is for (GPIO, SPI clock, UART, ...). It goes through the
-`kos_pinmux_set` syscall, which the kernel allows only on a pin the caller's task holds. The task
-holds these because the composition gives it `/raw/dspi0` and the board file wires them to it.
-`k64dspi_bus_mux` (renamed `k64dspi_service_bus_mux` in this target) looks the bus up by its `/raw` path
-in the generated `board_devices.h`, sets the three bus pins to their SPI function (alternative 2)
-and the chip select to GPIO.
-
-Then `bring_up` follows the descriptor. It checks it (`valid`) and checks the instance against it
-(`instance_admits`). The descriptor has one thread, so there is nothing to spawn: the entry
-thread narrows its endpoint capability to `KOS_CAP_WAIT` and runs the thread's body itself, with
-the window base as its argument. A descriptor with more threads would see each spawned into the
-task first, along the path [08](08-spawn-and-caps.md) walks from Stop 8 on.
+`bring_up` checks the descriptor (`valid`), then follows it. It has one thread, so there is nothing to spawn: the entry thread narrows its endpoint capability to `KOS_CAP_WAIT`
+and runs the thread's body itself, with the window base as its argument. A descriptor with more
+threads would see each spawned into the task first, along the path [08](08-spawn-and-caps.md) walks from Stop 8 on.
 
 **Try it:** the start shim's calls, in the image.
 
@@ -314,7 +299,7 @@ task first, along the path [08](08-spawn-and-caps.md) walks from Stop 8 on.
 $ arm-none-eabi-objdump -d -C --no-show-raw-insn $PROXY --disassemble=k64dspi_spi_start | grep -E 'bl|b\.w'
 ```
 
-Expect a call to `k64dspi_service_bus_mux`, then a branch to
+Expect one branch, to
 `kickos::driver::bring_up(kickos::driver::Descriptor const&, kos_driver_start const*)`.
 <!-- unverified: needs a FRDM-K64F build -->
 
@@ -330,7 +315,7 @@ and `device = "/raw/dspi0"`.
 **Where:** `system/driver/mk64f/k64dspi/k64dspi.cc`, `bus_thread`;
 `system/driver/mk64f/k64dspi/spi_dspi.cc`, `kos_spi_bus_open_window` (linked as
 `k64dspi_bus_open_window`),
-`chip_selects_idle`; `kernel/syscall/syscall.cc`, the `KOS_SYS_PERIPH_ENABLE` arm;
+`pins_mux`, `chip_selects_idle`; `kernel/syscall/syscall.cc`, the `KOS_SYS_PERIPH_ENABLE` arm;
 `kernel/syscall/syscall_mem.cc`, `caller_device_window`; `arch/arm/chip/mk64f/chip_mk64f.cc`,
 `arch_periph_enable`
 
@@ -349,22 +334,30 @@ its start. Its first act is the bus bring-up, through the class:
         int32_t const opened = kos_spi_bus_open_window(&bus, instance->window, instance->device, &cfg);
         if (opened < 0)
         {
-            kos::print("[k64dspi] ERROR: bus bring-up refused, its DSPI unreachable\n");
+            char line[64];
+            ksnprintf(line, sizeof(line), "[k64dspi] ERROR: bus open rc %d\n", static_cast<int>(opened));
+            kos::print(line);
             drv::trap();
         }
 ```
 
 The thread is a *local* user of the class: it holds the window, so it fills `base` and leaves
 `ep` empty. The `kos_spi_bus_open` it calls is the engine's, under its private name. The engine
-does three things, in this order:
+does four things, in this order:
 
-1. **Chip selects to idle** (`chip_selects_idle`). For each chip select the board wires to this
+1. **Route the pins** (`pins_mux`). Pin muxing chooses what a pin is for (GPIO, SPI clock, UART,
+   ...). It goes through the `kos_pinmux_set` syscall, which the kernel allows only on a pin the
+   caller's task holds. The task holds these because the composition gives it `/raw/dspi0` and the
+   board file wires them to it. The engine looks the bus up by its `/raw` path in the generated
+   `board_devices.h`, sets the three bus pins to their SPI function (alternative 2) and the chip
+   select to GPIO.
+2. **Chip selects to idle** (`chip_selects_idle`). For each chip select the board wires to this
    bus, it writes the pin's GPIO `PSOR` (set) register, then makes the pin an output in `PDDR`.
    High first, output second, so the pin never drives low for an instant. These are direct
    stores from an unprivileged thread with no grant at all: on the K64F the GPIO block sits
    behind no bridge slot, so every thread reaches it (the chip file says so beside the `gpio`
    device).
-2. **Clock and open the controller** (`kos_periph_enable`). Until this returns, DSPI0 is
+3. **Clock and open the controller** (`kos_periph_enable`). Until this returns, DSPI0 is
    unclocked and its bridge slot is supervisor-only: an unprivileged load from `0x4002C000`
    would bus-fault. The syscall's check is **possession**: `caller_device_window` asks
    whether the place the call names holds a device window in the calling thread's spawn list. No authority bit is
@@ -372,7 +365,7 @@ does three things, in this order:
    clock-gate register, then clears the supervisor-protect bit of DSPI0's bridge slot
    (`reg::aips::pacr_of`, `reg::aips::pacr_sp_bit`, slot 44), clock first, so the
    slot is never open on an unclocked block.
-3. **Enable the controller** (two `MCR` stores). It resets disabled and halted; the first store
+4. **Enable the controller** (two `MCR` stores). It resets disabled and halted; the first store
    makes it a master and flushes both FIFOs, the second releases the halt.
 
 On this chip the window grant has no effect on the bus itself (the SYSMPU never sees it), but it
@@ -384,24 +377,27 @@ is open, it is open for every unprivileged thread on the chip, which is exactly 
 **Try it:** the bring-up's calls, in the image.
 
 ```
-$ arm-none-eabi-objdump -d -C --no-show-raw-insn $PROXY --disassemble=k64dspi_bus_open | grep -E 'bl|str'
-    1ee8:	str	r3, [r4, #0]
-    1eec:	str	r3, [r4, #4]
-    1ef0:	str	r3, [r4, #8]
-    1ef2:	bl	1e54 <(anonymous namespace)::chip_selects_idle(unsigned int)>
-    1ef6:	bl	25ac <kos_periph_enable>
-    1f00:	str	r3, [r4, #0]
-    1f02:	str	r2, [r3, #0]
-    1f08:	str	r2, [r3, #0]
+$ arm-none-eabi-objdump -d -C --no-show-raw-insn $PROXY --disassemble=k64dspi_bus_open_window | grep -E 'bl\b|str\b'
+   13d3a:	str	r1, [r0, #8]
+   13d40:	str	r2, [r0, #0]
+   13d46:	bl	13452 <kos_window_get>
+   13d92:	bl	1347e <kos_pinmux_set>
+   13dae:	bl	1347e <kos_pinmux_set>
+   13db8:	bl	13c90 <(anonymous namespace)::chip_selects_idle(kickos::mk64f::board::device const*)>
+   13dc0:	bl	13592 <kos_periph_enable>
+   13dca:	str	r6, [r5, #0]
+   13dce:	str	r4, [r5, #12]
+   13dd0:	str	r3, [r6, #0]
+   13dd6:	str	r3, [r6, #0]
 $ arm-none-eabi-objdump -d --no-show-raw-insn $PROXY --disassemble=kos_periph_enable | grep -E 'movs|bl'
-    25ae:	movs	r3, #0
-    25b6:	movs	r0, #39	@ 0x27
-    25b8:	bl	44b6 <arch_syscall>
+   13594:	movs	r3, #0
+   1359e:	movs	r0, #39	@ 0x27
+   135a0:	bl	13688 <arch_syscall>
 ```
 
-The first three stores into `r4` fill the `kos_spi_bus` struct (its base stays 0 until the clock
-is on); the fourth, after the call returns, records the base; the two stores through `r3` at the
-end are the two `MCR` writes; `39` is `KOS_SYS_PERIPH_ENABLE`.
+The stores through `r0` close the `kos_spi_bus` struct (its base stays 0 until the clock is on);
+the one of `r6` through `r5`, after `kos_periph_enable` returns, records the base; the two stores
+through `r6` at the end are the two `MCR` writes; `39` is `KOS_SYS_PERIPH_ENABLE`.
 
 On a board: `break '(anonymous namespace)::bus_thread'`, `continue`, `p/x $r0`. Expect
 `0x4002c000`: the window base, passed as a value. Then `break arch_periph_enable`, `continue`,
@@ -505,7 +501,7 @@ slot, nothing more.
 **Try it:** what the client's entry calls, in each image.
 
 ```
-$ arm-none-eabi-objdump -d -C --no-show-raw-insn $PROXY --disassemble=main | grep -E '\bbl\b' | head -4
+$ arm-none-eabi-objdump -d -C --no-show-raw-insn $PROXY --disassemble=main | grep -E '\bbl\b' | head -3
      426:	bl	3028 <kos_grant_endpoint>
      430:	bl	25fe <kos_print>
      440:	bl	19e6 <kos_spi_bus_open>
@@ -655,7 +651,7 @@ Seven bytes at 10 MHz are 56 bit times, 5.6 microseconds of clocking, and the dr
 
 Notice what is *not* here. The chip select is two plain stores, not two syscalls. A syscall per
 edge would cost more than the 7-byte transfer itself; the GPIO block is reachable without a grant
-on this chip, and the bus pins were muxed once, at start. This is the case the Book chapter on the
+on this chip, and the bus pins were muxed once, at the open. This is the case the Book chapter on the
 fast path argues: configure once through the checked path, toggle directly. On a chip that drives
 the chip select from the controller's own pin (the XMC4800's `SELO0`), there is no GPIO store at
 all.
@@ -768,9 +764,9 @@ discipline](../reference/bus-service.md), [Reference: ipc-call-reply](../referen
 
 ### Stop 10: the same client, built to own the controller itself
 **Where:** `user/apps/frdmk64f/k64dspi/systems/local.yaml`; `user/apps/frdmk64f/k64dspi/CMakeLists.txt`;
-`user/apps/frdmk64f/k64dspi/main.cc`, `main` (the `KICKOS_SPI_LOCAL` branch);
+`user/apps/frdmk64f/k64dspi/main.cc`, `run_client`;
 `system/CMakeLists.txt` (`KICKOS_SPI_LOCAL_ENGINE`); `system/driver/mk64f/k64dspi/spi_dspi.cc`,
-`k64dspi_bus_mux`
+`pins_mux`
 
 With `-DKICKOS_SPI_LOCAL_ENGINE=ON`, two things change at once. `system/CMakeLists.txt` selects
 `kickos_spi_k64dspi`, the engine under its public names, as the SPI class for the image. And the
@@ -787,17 +783,9 @@ tasks:
 ```
 
 One task. No driver, no endpoint. The client holds the window itself, takes the same two
-`accepts`, and holds the bus pins with it, because nobody else will mux them for it. Its
-entry takes the other branch of the same source file:
+`accepts`, and holds the bus pins with it, because the engine's open now muxes them in this task.
 
-```cpp
-#if KICKOS_SPI_LOCAL
-    int32_t const muxed = k64dspi_bus_mux("/raw/dspi0");
-    // ...
-#endif
-```
-
-From there, `run_client` is the same code, calling the same class names. They now land in
+The source does not change: `run_client` calls the same class names. They now land in
 the engine: `kos_spi_bus_open` runs Stop 4 in the client's own thread, `kos_spi_device_open`
 folds the profile into the client's own handle, `kos_spi_transfer` is the polled loop of Stop 8.
 No frame, no `kos_call`, no context switch, no copy of the payload through the kernel.
@@ -829,14 +817,12 @@ consumer chooses the coupling" seen from the code.
 
 ```
 $ arm-none-eabi-nm $LOCAL | grep -E ' T (kos_spi|k64dspi)_'
-000018c4 T k64dspi_bus_mux
 00000410 T main
 00001908 T kos_spi_bus_open
 00001948 T kos_spi_device_open
 00001ac4 T kos_spi_transfer
-$ arm-none-eabi-objdump -d -C --no-show-raw-insn $LOCAL --disassemble=main | grep -E '\bbl\b' | head -4
+$ arm-none-eabi-objdump -d -C --no-show-raw-insn $LOCAL --disassemble=main | grep -E '\bbl\b' | head -3
      42a:	bl	20e0 <kos_grant_mmio>
-     43c:	bl	18c4 <k64dspi_bus_mux>
      44e:	bl	1908 <kos_spi_bus_open>
      468:	bl	1948 <kos_spi_device_open>
 $ arm-none-eabi-size $PROXY $LOCAL
@@ -946,8 +932,8 @@ prints `[k64dspi] BYTE_TEST attempt N: (xfer ERR rc=-32)`, then
 With `restart: { max: 2 }` on the driver task, `Walk::death` puts it back in the `WAITING`
 phase instead, the init keeps the endpoint, and the next `Walk::scan` calls `k64dspi_spi_start`
 again with the same endpoint. Between the death and the new driver's first receive, callers wait
-on the endpoint under their own deadlines, and the new driver takes them in turn. The new start muxes the pins again and the new driver thread reopens the
-controller; the old thread's window went back to the kernel when it died. What does not survive
+on the endpoint under their own deadlines, and the new driver takes them in turn. The new driver
+thread reopens the controller, which muxes the pins again; the old thread's window went back to the kernel when it died. What does not survive
 is the service's state: the new thread's `SlotTable` is empty, so the client's next transfer on
 its old device handle is answered `-KOS_EINVAL` (no device handle for this slot) until it opens
 the device again. A restart keeps the endpoint, not what the service knew.

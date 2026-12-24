@@ -99,7 +99,7 @@ extern "C"
     //
     //   -KOS_EINVAL   a null argument, or a line or notification the engine needs and cfg lacks.
     //   -KOS_ENOENT   a name no SPI row of the board carries, nor any endpoint grant.
-    //   -KOS_EACCES   a row whose raw device the caller holds no grant of.
+    //   -KOS_EACCES   a row whose raw device the caller holds no grant of, or one of its pins.
     //   -KOS_EPERM    a bring-up store the platform refused or discarded.
     //   -KOS_EBUSY    a block the kernel holds.
     //   -KOS_EIO      a block that never left reset.
@@ -111,7 +111,8 @@ extern "C"
     // is. `window` is the place of the controller's device window in the calling thread's
     // spawn list, as kos_window_get takes it: -KOS_EBADF for a place that holds none, or one
     // shorter than the engine's register block. `device` is that window's /raw path, which
-    // finds the board device for an engine that reads one; null for a device no board entry
+    // finds the board device for an engine that reads one, which muxes the pins it wires and
+    // answers -KOS_ENOENT for a path no board device is over; null for a device no board entry
     // wires. The proxy answers -KOS_ENOTSUP.
     int32_t kos_spi_bus_open_window(struct kos_spi_bus* b, uint32_t window, char const* device,
                                     struct kos_spi_bus_config const* cfg);

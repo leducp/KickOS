@@ -3,8 +3,8 @@
 
 # K64F/DSPI0 consumer of the SPI class, built BOTH WAYS from one source: the client body is
 # identical over the proxy and over the local engine, and only who hands the client which
-# capability differs. KICKOS_SPI_LOCAL_ENGINE selects both the backend and the composition, and
-# KICKOS_SPI_LOCAL is what the source reads. Judged from a silicon capture.
+# capability differs. KICKOS_SPI_LOCAL_ENGINE selects both the backend and the composition. Judged
+# from a silicon capture.
 add_executable(k64dspi main.cc)
 kickos_link_class_backends(k64dspi spi)
 if(KICKOS_SPI_LOCAL_ENGINE)

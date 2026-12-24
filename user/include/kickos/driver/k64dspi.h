@@ -29,8 +29,6 @@
 #ifndef KICKOS_DRIVER_K64DSPI_H
 #define KICKOS_DRIVER_K64DSPI_H
 
-#include <stdint.h>
-
 #ifdef __cplusplus
 extern "C"
 {
@@ -38,15 +36,8 @@ extern "C"
 
     struct kos_driver_start;
 
-    // The SPI bus driver's START: the bus pins muxed, then the bring-up. Returns 0, or a
-    // negative -KOS_E*.
+    // The SPI bus driver's START. Returns 0, or -1 on any failure.
     int k64dspi_spi_start(struct kos_driver_start const* start);
-
-    // Mux the pins the board file wires to the DSPI `device` names, a /raw path: its signals at
-    // the selector the chip file names, its chip selects as GPIO. The caller's task holds
-    // `device`, and so those pins. Returns 0, -KOS_EINVAL for a null `device`, -KOS_ENOENT for
-    // one no board device is over, or kos_pinmux_set's refusal.
-    int32_t k64dspi_bus_mux(char const* device);
 
 #ifdef __cplusplus
 }

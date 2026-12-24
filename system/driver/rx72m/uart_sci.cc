@@ -24,7 +24,8 @@
 
 #include <kickos/driver/board_lookup.h> // board_text_starts, board_text_equal
 #include <kickos/driver/uart.h>
-#include <kickos/driver/window.h>
+
+#include "../front/uart_engine.h"
 
 #include <kickos/io/mmio.h>    // r8
 #include <kickos/poll_bound.h> // KICKOS_POLL_SPIN_MAX
@@ -163,17 +164,13 @@ extern "C"
 int32_t kos_uart_open_window(struct kos_uart* u, uint32_t window, char const* device,
                              struct kos_uart_config const* cfg)
 {
-    u->regs = 0u;
-    int32_t const bad_cfg = kos_uart_cfg_check(cfg);
-    if (bad_cfg != 0)
+    struct kos_uart found;
+    int32_t const bad = kickos::driver::front::uart_open_begin(u, window, cfg, &found);
+    if (bad != 0)
     {
-        return bad_cfg;
+        return bad;
     }
-    uintptr_t const regs = kos_device_window_regs(window);
-    if (regs == 0u)
-    {
-        return -KOS_EBADF;
-    }
+    uintptr_t const regs = found.regs;
     uint8_t frame = 0u;
     if (not encode_frame(cfg, &frame))
     {
@@ -194,23 +191,12 @@ int32_t kos_uart_open_window(struct kos_uart* u, uint32_t window, char const* de
         }
     }
 
-    struct kos_uart found = {regs, static_cast<uint16_t>(window), cfg->stats};
-
     // The channel's module stop is released by arch_init, and the module-stop block is
     // kernel-reserved.
 
     // Wait out the byte in flight: a divisor or frame change with a frame still shifting
     // corrupts it on the wire, and the kernel banner is normally still draining here.
-    bool drained = false;
-    for (uint32_t i = 0; i < KICKOS_POLL_SPIN_MAX; i++)
-    {
-        if (tx_idle(regs))
-        {
-            drained = true;
-            break;
-        }
-    }
-    if (not drained)
+    if (kickos::driver::front::uart_flush_spin(&found) != 0)
     {
         // Nothing in the channel has been written yet, so this leaves it as it was found.
         return -KOS_EBUSY;
@@ -344,14 +330,7 @@ uint32_t kos_uart_write(struct kos_uart* u, unsigned char const* src, uint32_t n
 
 int32_t kos_uart_flush(struct kos_uart* u)
 {
-    for (uint32_t i = 0; i < KICKOS_POLL_SPIN_MAX; i++)
-    {
-        if (kos_uart_drained(u) == 0)
-        {
-            return 0;
-        }
-    }
-    return -KOS_EBUSY;
+    return kickos::driver::front::uart_flush_spin(u);
 }
 
 int32_t kos_uart_drained(struct kos_uart* u)

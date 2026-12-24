@@ -760,9 +760,7 @@ if(TARGET kickos_kernel)
     KICKOS_THREAD_KEYS=${KICKOS_THREAD_KEYS}
     KICKOS_LINKER_WEAK_UNDEF=${KICKOS_LINKER_WEAK_UNDEF}
     ${KICKOS_APP_BOOL_DEFS}
-    ${_kickos_tls_defs}
-    # Always define SPI backend flags because app builds use -Wundef.
-    KICKOS_SPI_LOCAL=$<BOOL:${KICKOS_SPI_LOCAL_ENGINE}>)
+    ${_kickos_tls_defs})
   target_compile_options(kickos_core INTERFACE -include kickos/app.h)
   # Force-include the seam header so an app-TU-defined kickos_init_entry gets C linkage.
   # SHELL: keeps this second -include from being de-duplicated against the app.h one above.

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// The console endpoint's FRAMED arm, against the packaged one-thread simcon driver.
+// The console endpoint's FRAMED arm, against the packaged simcon driver.
 //
 // Every arm below is the same assertion: the call RETURNS. A console endpoint carries two
 // protocols, and a driver that does not tell a kos_call from a plain send leaves the caller
@@ -57,7 +57,6 @@ namespace
         TAP_CHECK(uart_status(CH_EP, buf, KOS_UART_SET_MODE, KOS_UART_F_NONBLOCK, 0, 0, &got) == 0);
     }
 
-    // A host fd write always completes, so a request to block is satisfiable.
     void t_set_mode_blocking()
     {
         uint8_t buf[KOS_EP_MSG_MAX];
@@ -71,10 +70,12 @@ namespace
                   == -KOS_EINVAL);
     }
 
-    // The refusal has to be explicit: a 0-byte reply would read as "nothing yet".
-    void t_read_refused()
+    // The sim's wire carries no input: a read answers "nothing yet", and one asking to wait for a
+    // byte is refused.
+    void t_read_empty()
     {
-        TAP_CHECK(kos_uart_call(CH_EP, KOS_UART_READ, 0, 4, nullptr, nullptr, 0)
+        TAP_CHECK(kos_uart_call(CH_EP, KOS_UART_READ, 0, 4, nullptr, nullptr, 0) == 0);
+        TAP_CHECK(kos_uart_call(CH_EP, KOS_UART_READ, KOS_UART_F_BLOCK, 4, nullptr, nullptr, 0)
                   == -KOS_ENOSYS);
     }
 
@@ -162,7 +163,7 @@ int main(int, char**)
     tap::add("set_mode_nonblock", t_set_mode_nonblock);
     tap::add("set_mode_blocking", t_set_mode_blocking);
     tap::add("set_mode_bad_bit", t_set_mode_bad_bit);
-    tap::add("read_refused", t_read_refused);
+    tap::add("read_empty", t_read_empty);
     tap::add("configure_refused", t_configure_refused);
     tap::add("bogus_op_refused", t_bogus_op_refused);
     tap::add("short_frame_refused", t_short_frame_refused);

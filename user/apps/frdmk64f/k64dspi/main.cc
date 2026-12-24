@@ -3,9 +3,8 @@
 //
 // K64F/DSPI0 silicon validation through the SPI class <kickos/driver/spi.h>, run by the task's
 // entry over the grants its composition hands it. Built BOTH WAYS from this one source: with
-// KICKOS_SPI_LOCAL (KICKOS_SPI_LOCAL_ENGINE=ON) the client owns the DSPI0 window, muxes the bus
-// pins the board file wires and links the local engine, otherwise the same calls marshal onto
-// the packaged k64dspi service endpoint.
+// KICKOS_SPI_LOCAL_ENGINE=ON the client owns the DSPI0 window and links the local engine,
+// otherwise the same calls marshal onto the packaged k64dspi service endpoint.
 //
 // Two build modes over the same bus:
 //   DEFAULT: LAN9252 BYTE_TEST probe, EasyCAT shield on the Arduino header.
@@ -18,9 +17,6 @@
 #include <kickos/libc/fmt.h>
 
 #include <kickos/driver/spi.h>
-#if KICKOS_SPI_LOCAL
-#include <kickos/driver/k64dspi.h>
-#endif
 
 #include <stddef.h>
 #include <stdint.h>
@@ -310,15 +306,5 @@ int main(int, char**)
     bcfg.notify = KOS_CAP_NONE;
     bcfg.notify_bit = 0;
     bcfg.irq_index = 0u;
-#if KICKOS_SPI_LOCAL
-    int32_t const muxed = k64dspi_bus_mux("/raw/dspi0");
-    if (muxed != 0)
-    {
-        char e[64];
-        ksnprintf(e, sizeof(e), "[k64dspi] ERROR: bus pins rc %d\n", static_cast<int>(muxed));
-        kos::print(e);
-        exit(1);
-    }
-#endif
     exit(run_client(&bcfg));
 }

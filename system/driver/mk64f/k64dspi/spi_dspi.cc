@@ -2,8 +2,8 @@
 // Copyright (c) 2026 Philippe Leduc
 //
 // The K64F DSPI backend of the SPI class <kickos/driver/spi.h>: the block bring-up plus the
-// polled full-duplex FIFO engine, for a thread that ALREADY HOLDS the DSPI register window, and
-// k64dspi_bus_mux, which muxes the pins the board file wires to that DSPI.
+// polled full-duplex FIFO engine, for a thread that ALREADY HOLDS the DSPI register window and
+// whose task holds the pins the board file wires to that DSPI, which the open muxes.
 //
 // CHIP SELECT IS A SOFTWARE GPIO, NOT hardware PCS: DSPI's CONT/PCS model has no zero-clock CS
 // deassert, so releasing hardware PCS0 clocked a trailing dummy byte that corrupted
@@ -16,7 +16,6 @@
 // "RM ch.NN" are its printed chapters.
 
 #include <kickos/driver/board_lookup.h>
-#include <kickos/driver/k64dspi.h>
 #include <kickos/driver/spi.h>
 #include <kickos/driver/window.h> // kos_device_block_regs
 
@@ -24,7 +23,7 @@
 #include <kickos/io/mmio.h>       // r32
 #include <kickos/poll_bound.h>    // KICKOS_POLL_SPIN_MAX
 #include <kickos/sys.h>           // kos_periph_enable/disable, kos_periph_clock_hz, kos_pinmux_set
-#include <kickos/sys/errno.h>     // KOS_EPERM, KOS_EINVAL, KOS_ENOTSUP, KOS_EIO
+#include <kickos/sys/errno.h>     // KOS_EINVAL, KOS_ENOENT, KOS_ENOTSUP, KOS_EIO
 #include <kickos/sys/table.h> // KOS_TABLE_NONE
 
 #include <board_devices.h>
@@ -68,13 +67,33 @@ namespace
         return 1u << (pin % KICKOS_CHIP_PORT_PINS);
     }
 
+    // Glitch-free ahead of the DSPI config only because CTAR0 resets to CPOL=0, the pins' idle
+    // level.
+    int32_t pins_mux(board::device const* bus)
+    {
+        for (uint32_t k = 0u; k < bus->pin_count; k++)
+        {
+            board::device_pin const& pin = bus->pins[k];
+            int const rc = kos_pinmux_set(pin.pin, pin.select << PCR_MUX_SHIFT);
+            if (rc != 0)
+            {
+                return rc;
+            }
+        }
+        for (uint32_t k = 0u; k < bus->chip_select_count; k++)
+        {
+            int const rc = kos_pinmux_set(bus->chip_selects[k], PCR_MUX_GPIO);
+            if (rc != 0)
+            {
+                return rc;
+            }
+        }
+        return 0;
+    }
+
     // Preload PDOR high, THEN switch the pin to output, so it cannot glitch an assert.
     void chip_selects_idle(board::device const* bus)
     {
-        if (bus == nullptr)
-        {
-            return;
-        }
         for (uint32_t k = 0u; k < bus->chip_select_count; k++)
         {
             uint32_t const pin = bus->chip_selects[k];
@@ -216,39 +235,6 @@ namespace
     }
 }
 
-extern "C" int32_t k64dspi_bus_mux(char const* device)
-{
-    if (device == nullptr)
-    {
-        return -KOS_EINVAL;
-    }
-    board::device const* const bus = row_over(device);
-    if (bus == nullptr)
-    {
-        return -KOS_ENOENT;
-    }
-    // Glitch-free ahead of the DSPI config only because CTAR0 resets to CPOL=0, the pins' idle
-    // level.
-    for (uint32_t k = 0u; k < bus->pin_count; k++)
-    {
-        board::device_pin const& pin = bus->pins[k];
-        int const rc = kos_pinmux_set(pin.pin, pin.select << PCR_MUX_SHIFT);
-        if (rc != 0)
-        {
-            return rc;
-        }
-    }
-    for (uint32_t k = 0u; k < bus->chip_select_count; k++)
-    {
-        int const rc = kos_pinmux_set(bus->chip_selects[k], PCR_MUX_GPIO);
-        if (rc != 0)
-        {
-            return rc;
-        }
-    }
-    return 0;
-}
-
 extern "C"
 {
 
@@ -274,11 +260,19 @@ int32_t kos_spi_bus_open_window(struct kos_spi_bus* b, uint32_t window, char con
     if (device != nullptr)
     {
         row = row_over(device);
+        if (row == nullptr)
+        {
+            return -KOS_ENOENT;
+        }
+        int32_t const muxed = pins_mux(row);
+        if (muxed != 0)
+        {
+            return muxed;
+        }
+        // BEFORE the periph_enable check: ordered after it, a refusal would leave each chip select
+        // a floating input (PDDR resets to 0).
+        chip_selects_idle(row);
     }
-
-    // BEFORE the periph_enable check: ordered after it, a refusal would leave each chip select
-    // a floating input (PDDR resets to 0).
-    chip_selects_idle(row);
 
     // Until this returns, the window reads supervisor-only and the block is unclocked: it
     // ungates SPI0 and clears DSPI0's AIPS0 slot 44 SP bit (RM 20.2).

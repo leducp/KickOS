@@ -826,7 +826,7 @@ naming none.
 | op | answer |
 | --- | --- |
 | `KOS_UART_WRITE` | queues bytes; `rsp.len` is the count ACCEPTED, which may be short, and the client retries the remainder |
-| `KOS_UART_READ` | up to `req.len` bytes; `KOS_UART_F_BLOCK` is refused `-KOS_ENOSYS` rather than answered with 0 |
+| `KOS_UART_READ` | up to `req.len` bytes, always 0 from a driver with no receive path, as `xmcuartirq` and the sim's `simcon`; `KOS_UART_F_BLOCK` is refused `-KOS_ENOSYS` rather than answered with 0 |
 | `KOS_UART_STATS` | the driver's `struct kos_uart_stats` counters, and in `measured` one bit (`enum kos_uart_stat`) for each counter something on the channel counts: a counter whose bit is clear reads 0 and says nothing. `rx_dropped` is a lower bound: a ring's refusals always, a hardware overrun where the controller flags one |
 | `KOS_UART_SET_MODE` | the write policy below |
 | `KOS_UART_CONFIGURE` | refused `-KOS_ENOSYS` where the device belongs to another thread |
@@ -844,7 +844,8 @@ Bytes stdio still buffers were never sent, so an app flushing its output calls
 strong as the device allows: the last stop bit on every UART, and the host's acknowledgement of
 the last bulk IN packet on USB CDC, where a transfer ending on a full packet is closed by a
 zero-length one. The wait is bounded inside the driver, so a device that never drains costs that bound and
-never the endpoint. In a two-thread driver only the IRQ thread may touch the device, so the
+never the endpoint. The sim's `simcon` writes to the host's standard output, and the bytes the host refuses are lost
+and counted nowhere, their writer having been told they were taken. In a two-thread driver only the IRQ thread may touch the device, so the
 service thread drains the ring, then asks the IRQ thread for the device's half through the shared
 block, ringing it again at each poll, and waits for its answer under the same bound. The IRQ
 thread tests the transmit path once per ring (`kos_uart_drained`) and never waits on the device.

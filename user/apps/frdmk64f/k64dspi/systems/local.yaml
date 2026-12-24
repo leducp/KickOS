@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: CECILL-C
 # Copyright (c) 2026 Philippe Leduc
 #
-# One task holding DSPI0's window, muxing the bus pins the board file wires and linking the local
-# DSPI engine, clocking the bus inline with no service and no IPC.
+# One task holding DSPI0's window and linking the local DSPI engine, clocking the bus inline with
+# no service and no IPC.
 
 version: 1
 stdout: kernel

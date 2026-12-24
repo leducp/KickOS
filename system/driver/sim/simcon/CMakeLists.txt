@@ -1,31 +1,28 @@
 # SPDX-License-Identifier: CECILL-C
 # Copyright (c) 2026 Philippe Leduc
 
-# kickos_simcon: the host sim's console driver, one thread writing what its endpoint receives to
-# host fd 1.
+# kickos_simcon: the host sim's console driver, the buffered UART service writing what it is sent to
+# host fd 1. It claims no line: the doorbell alone wakes its transmit thread.
 #
-# The knobs of tests/integration/check_sim_drvdeath.sh. Under the window and the wedge ones the
-# task's entry holds nothing and the receiver is a second thread; its START spawns a window
-# thread on the register window the host mapped at boot, which a declaration cannot name.
-if(KICKOS_SIMCON_IRQ_WEDGE)
-  kickos_add_driver(simcon BLOCK 64 INIT block_init BARRIER 1 READY SIMCON_READY_OFFSET
-                    POSTURE handover CONSOLE START simcon_console_start AUTHORITY memory
-                    RIGHTS write read control
-                    THREAD entry ENTRY simconsole_entry_thread ARG block
-                    THREAD service ENTRY simconsole_driver CAPS ep:wait)
-elseif(KICKOS_SIMCON_WINDOW_THREAD)
-  kickos_add_driver(simcon BLOCK 64 INIT block_init BARRIER 1 READY SIMCON_READY_OFFSET
-                    POSTURE handover CONSOLE START simcon_console_start AUTHORITY memory
-                    RIGHTS write read control
-                    THREAD entry ENTRY simconsole_entry_thread ARG block
-                    THREAD service ENTRY simconsole_driver CAPS ep:wait)
-else()
-  kickos_add_driver(simcon BLOCK none BARRIER none POSTURE handover CONSOLE START simcon_console_start
-                    RIGHTS write read control
-                    THREAD service ENTRY simconsole_driver CAPS ep:wait)
+# The knobs of tests/integration/check_sim_drvdeath.sh. The window and the wedge ones START a
+# window thread on the register window the host mapped at boot, which a declaration cannot name and
+# which takes the memory authority.
+set(_service uart::console_thread)
+set(_authority "")
+if(KICKOS_SIMCON_IRQ_WEDGE OR KICKOS_SIMCON_WINDOW_THREAD)
+  set(_authority AUTHORITY memory)
 endif()
+if(KICKOS_SIMCON_WINDOW_THREAD AND NOT KICKOS_SIMCON_IRQ_WEDGE)
+  set(_service simconsole_service)
+endif()
+kickos_add_driver(simcon BLOCK ${KICKOS_UART_BLOCK_SIZE} INIT block_init
+                  BARRIER 1 READY uart::KOS_UART_READY_OFFSET
+                  POSTURE handover CONSOLE START simcon_console_start ${_authority}
+                  RIGHTS write read control
+                  THREAD uartirq PRIORITY 1 ENTRY simconsole_irq ARG block CAPS notify:wait
+                  THREAD service ENTRY ${_service} ARG block CAPS ep:wait notify:signal:doorbell)
 
-# The driver exits after N served messages, 0 serving forever.
+# The driver ends after it wrote N served lines, 0 serving forever.
 if(KICKOS_SIMCON_EXIT_AFTER)
   target_compile_definitions(kickos_simcon PRIVATE KICKOS_SIMCON_EXIT_AFTER=${KICKOS_SIMCON_EXIT_AFTER})
 endif()

@@ -26,6 +26,7 @@
 #include <chrono>
 #include <future>
 #include <thread>
+#include <vector>
 
 #include <stdint.h>
 #include <stdio.h>
@@ -39,6 +40,7 @@ namespace
     constexpr uintptr_t MCR = 0x00u;
     constexpr uintptr_t PSOR = 0x04u;
     constexpr uintptr_t PCOR = 0x08u;
+    constexpr uintptr_t PDDR = 0x14u;
     constexpr uint32_t CS_BIT = 1u << 4; // PTC4
 
     constexpr uint32_t MCR_MSTR = 1u << 31;
@@ -55,6 +57,7 @@ namespace
     constexpr char DEVICE[] = "/raw/dspi0";
     constexpr uint32_t PLACE = 2u;
     constexpr uint32_t NO_PLACE = 0xFFFFFFFFu;
+    constexpr kos_pin_t NO_PIN = 0xFFFFu;
 
     // Where a case moves the window to.
     alignas(64) uint32_t g_other_window[0x100u / 4u];
@@ -77,6 +80,18 @@ namespace
     // The register block the last fill-level read named.
     uintptr_t g_rx_regs = 0;
     uint32_t g_clock_hz = 60000000u;
+
+    // A pin muxed, and what the chip selects' port and the block had been given by then.
+    struct Muxed
+    {
+        kos_pin_t pin;
+        uint32_t word;
+        uint32_t outputs;
+        uint32_t enables;
+    };
+    std::vector<Muxed> g_muxed;
+    kos_pin_t g_refused_pin = NO_PIN;
+    uint32_t g_outputs_at_enable = 0;
 
     uintptr_t gpioc()
     {
@@ -149,6 +164,9 @@ namespace
             g_rx_on_read = 0;
             g_rx_regs = 0;
             g_clock_hz = 60000000u;
+            g_muxed.clear();
+            g_refused_pin = NO_PIN;
+            g_outputs_at_enable = 0;
 
             struct kos_spi_bus_config const cfg = bus_config();
             ASSERT_EQ(kos_spi_bus_open(&bus_, BUS, &cfg), 0);
@@ -177,6 +195,7 @@ extern "C"
     {
         g_enables++;
         g_enabled_place = window;
+        g_outputs_at_enable = reg(gpioc() + PDDR);
         return g_enable_rc;
     }
 
@@ -195,8 +214,13 @@ extern "C"
         return g_clock_hz;
     }
 
-    int kos_pinmux_set(kos_pin_t, uint32_t)
+    int kos_pinmux_set(kos_pin_t pin, uint32_t word)
     {
+        g_muxed.push_back({pin, word, reg(gpioc() + PDDR), g_enables});
+        if (pin == g_refused_pin)
+        {
+            return -KOS_EACCES;
+        }
         return 0;
     }
 }
@@ -275,6 +299,44 @@ TEST_F(DspiStall, a_refused_enable_leaves_no_open_bus)
     EXPECT_EQ(reg(gpioc() + PSOR), CS_BIT) << "the chip selects idle all the same";
     EXPECT_EQ(kos_spi_bus_close(&refused), 0);
     EXPECT_EQ(g_disables, 0u) << "and closing it disables nothing";
+}
+
+// PTD1, PTD2 and PTD3 at alternative 2, PTC4 as GPIO, in MUX[10:8] (RM 11.5.1).
+TEST_F(DspiStall, the_open_muxes_the_board_pins_then_idles_the_chip_selects_then_clocks_the_block)
+{
+    struct Pin
+    {
+        kos_pin_t pin;
+        uint32_t word;
+    };
+    constexpr Pin EXPECTED[] = {{97u, 0x200u}, {98u, 0x200u}, {99u, 0x200u}, {68u, 0x100u}};
+    ASSERT_EQ(g_muxed.size(), 4u);
+    for (uint32_t i = 0; i < 4u; i++)
+    {
+        SCOPED_TRACE(i);
+        EXPECT_EQ(g_muxed[i].pin, EXPECTED[i].pin);
+        EXPECT_EQ(g_muxed[i].word, EXPECTED[i].word);
+        EXPECT_EQ(g_muxed[i].outputs, 0u) << "ahead of the chip selects";
+        EXPECT_EQ(g_muxed[i].enables, 0u) << "ahead of the clock";
+    }
+    EXPECT_EQ(g_outputs_at_enable, CS_BIT) << "the chip select drives high before the clock";
+    EXPECT_EQ(g_enables, 1u);
+}
+
+TEST_F(DspiStall, an_open_whose_pin_is_refused_drives_nothing_and_enables_nothing)
+{
+    reg(gpioc() + PSOR) = 0u;
+    reg(gpioc() + PDDR) = 0u;
+    g_refused_pin = 68u;
+    struct kos_spi_bus refused;
+    refused.regs = 0x1234u;
+    struct kos_spi_bus_config const cfg = bus_config();
+
+    EXPECT_EQ(kos_spi_bus_open(&refused, BUS, &cfg), -KOS_EACCES);
+    EXPECT_EQ(refused.regs, 0u);
+    EXPECT_EQ(reg(gpioc() + PSOR), 0u);
+    EXPECT_EQ(reg(gpioc() + PDDR), 0u);
+    EXPECT_EQ(g_enables, 1u) << "the fixture's own open alone";
 }
 
 TEST_F(DspiStall, a_device_opened_at_rate_zero_is_refused_after_another_slot_transferred)
@@ -414,11 +476,14 @@ TEST_F(DspiStall, the_name_and_the_window_reach_the_same_row)
     EXPECT_EQ(placed.regs, bus_.regs);
 
     reg(gpioc() + PSOR) = 0u;
+    g_muxed.clear();
     ASSERT_EQ(kos_spi_bus_open_window(&placed, PLACE, nullptr, &cfg), 0) << "a device no board entry wires";
+    EXPECT_TRUE(g_muxed.empty());
     EXPECT_EQ(reg(gpioc() + PSOR), 0u) << "which has no chip select to idle";
     EXPECT_EQ(open_device(&d, &placed, 1000000u), -KOS_ENOTSUP) << "and none to open a device on";
-    ASSERT_EQ(kos_spi_bus_open_window(&placed, PLACE, "/raw/dspi1", &cfg), 0);
-    EXPECT_EQ(open_device(&d, &placed, 1000000u), -KOS_ENOTSUP);
+    EXPECT_EQ(kos_spi_bus_open_window(&placed, PLACE, "/raw/dspi1", &cfg), -KOS_ENOENT)
+        << "a path no board device is over";
+    EXPECT_EQ(placed.regs, 0u);
 }
 
 TEST_F(DspiStall, a_device_of_another_class_is_refused)
