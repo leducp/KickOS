@@ -7,7 +7,7 @@ kickos_emit_image(cxxterm)
 
 # What the C++ library throws for a refused lock, in a program compiled without exceptions.
 add_executable(cxxterm_orphan orphan.cc)
-target_link_libraries(cxxterm_orphan PRIVATE KickOS::kickos KickOS::system_default)
+kickos_app_system(cxxterm_orphan COMPOSITION orphan.yaml)
 set_source_files_properties(orphan.cc PROPERTIES COMPILE_OPTIONS "-fno-exceptions")
 kickos_emit_image(cxxterm_orphan)
 
