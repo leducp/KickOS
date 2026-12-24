@@ -516,10 +516,10 @@ namespace kickos
     // Carve the slab and thread the free list. Call once, before any thread exists.
     void cap_slab_init();
 
-    // Forget the published stdout target and the far one, so no cap_install_defaults seat and no
-    // note-site comparison can match a handle from a previous life. It drops the NAME and not the
-    // kernel's reference on that endpoint, so it is sound ONLY as part of resetting the endpoint
-    // pool.
+    // Seat "no stdout target" and "no far one": at boot, in each instance, and with a reset of
+    // the endpoint pool, so no cap_install_defaults seat and no note-site comparison can match a
+    // handle from a previous life. It drops the NAME and not the kernel's reference on that
+    // endpoint, so it is sound ONLY with that pool empty.
     void cap_console_reset();
 
     // The one resolve chokepoint: validate a per-thread cap handle and return the named

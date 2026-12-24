@@ -118,8 +118,9 @@ namespace kickos
         // Console stdout target: the GLOBAL gen-encoded endpoint handle a userspace
         // console driver serves. The kernel holds ONE ref on it (moved on re-publish);
         // cap_install_defaults seats a send-only copy at index 0 of every child. The kernel
-        // ref closes the publish-to-first-spawn zero-ref window.
-        constinit InstanceLocal<int> g_stdout_target = {KCAP_STDOUT_NONE};
+        // ref closes the publish-to-first-spawn zero-ref window. cap_console_reset seats this
+        // one and g_stdout_far at boot: an initialiser here would reach instance 0 alone.
+        constinit InstanceLocal<int> g_stdout_target = {};
 
         int& stdout_target()
         {
@@ -127,7 +128,7 @@ namespace kickos
         }
 
         // The far endpoint every spawn seats as its standard output where no console is published.
-        constinit InstanceLocal<int> g_stdout_far = {KCAP_STDOUT_NONE};
+        constinit InstanceLocal<int> g_stdout_far = {};
 
         // The endpoint a spawn into `t` seats as its standard output, or KCAP_STDOUT_NONE.
         int stdout_seat_for(Task const* t)

@@ -31,6 +31,14 @@ namespace
 
 int main(int, char**)
 {
+    // The first endpoint of each kernel, before the first print: a kernel that took it for its
+    // console would block every print below, for nobody receives on it.
+    kos_cap_t endpoint = 0;
+    if (kos_endpoint_create(&endpoint) != 0)
+    {
+        kos::print("endpoint create refused\n");
+        return 0;
+    }
     kos::print("KickOS sched-exit regression\n");
     kos::thread::create(worker, nullptr, "worker", 10);
     kos::sleep_for(std::chrono::milliseconds{300}); // main blocks here -> worker runs + exits
