@@ -49,7 +49,7 @@ typedef uint32_t kos_thread_t;
 // handle: bits 30..0 name its holder by the holder's lock id (an opaque value only the kernel
 // decodes), 0 meaning free, and KOS_WORD_WAITERS says a thread is or was parked on it. Naturally
 // aligned, in memory every sharer can write; a holder that died leaves its id, and the next taker
-// answers -KOS_EOWNERDEAD.
+// answers -KOS_EOWNERDEAD. One given back as a dead holder's names no thread, and answers it again.
 typedef struct kos_mutex
 {
     uint32_t word;
@@ -301,7 +301,9 @@ enum kos_syscall_nr
                                 //   -KOS_EOWNERDEAD held, its holder having died;
                                 //   -KOS_EBUSY (KOS_POLL found it held) / -KOS_ETIMEDOUT (any
                                 //   other deadline ran out, or a passed one found it held) /
-                                //   -KOS_EDEADLK / -KOS_ECANCELED / -KOS_EINVAL (misaligned, not
+                                //   -KOS_EDEADLK (the caller holds it, or its wait would close a
+                                //   cycle of waits without a limit) / -KOS_ECANCELED /
+                                //   -KOS_EINVAL (misaligned, not
                                 //   normal memory, the AMP share, a word disagreeing with the
                                 //   waiters the kernel holds, a word threads wait on with
                                 //   KOS_SYS_WORD_WAIT, or a kind other than MONOTONIC or
@@ -309,8 +311,10 @@ enum kos_syscall_nr
                                 //   -KOS_EFAULT (a word the caller cannot write, or one whose
                                 //   page went away while it waited) NOT held. A passed deadline
                                 //   is a try. kos_mutex_lock enters only on contention
-    KOS_SYS_MUTEX_UNLOCK = 25,  // (kos_mutex_t*) -> 0, -KOS_EPERM (caller not the holder),
-                                //   -KOS_EINVAL / -KOS_EFAULT (as the lock). Never the death
+    KOS_SYS_MUTEX_UNLOCK = 25,  // (kos_mutex_t*, dead) -> 0, -KOS_EPERM (caller not the holder),
+                                //   -KOS_EINVAL / -KOS_EFAULT (as the lock). `dead` is 0, or 1 to
+                                //   give back unrepaired what a dead holder left: the next taker,
+                                //   a waiter first, answers -KOS_EOWNERDEAD too. Never the death
                                 //   point of a kill: the release completes, and the kill lands
                                 //   at the next entry
     KOS_SYS_ENDPOINT_CREATE = 26, // (kos_cap_t* out) -> 0, or -KOS_E* (ENOMEM endpoint pool,

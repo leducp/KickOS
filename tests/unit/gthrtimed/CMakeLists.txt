@@ -6,6 +6,7 @@
 # on the test's own sources it would shadow the host's threads model under gtest.
 kickos_add_unit_test(NAME gthr_timed
   SOURCES gthr_timed.cc "${PROJECT_SOURCE_DIR}/user/src/gthr.cc"
+          "${PROJECT_SOURCE_DIR}/user/src/mutex_take.cc"
           "${PROJECT_SOURCE_DIR}/user/src/arch/sim/user_cas.cc"
   INCLUDES "${PROJECT_SOURCE_DIR}/user/include" "${PROJECT_SOURCE_DIR}/system/include"
            "${PROJECT_BINARY_DIR}/generated/include"

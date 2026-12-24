@@ -160,12 +160,14 @@ int kos_word_wake(uint32_t* word, uint32_t n, uint32_t units);
 //   -KOS_EOWNERDEAD acquired and the lock IS HELD, but the previous holder died holding it and
 //                   the state may be torn: repair the invariant, then unlock as normal. The
 //                   first take after the death answers it, a waiter's or a later lock's or try's,
-//                   and only that one
+//                   and only that one, unless it gives the mutex back unrepaired
+//                   (kickos_mutex_unlock_dead), as a std::mutex or kos::Mutex lock does
 //   -KOS_EBUSY      KOS_POLL found it held, NOT acquired
 //   -KOS_ETIMEDOUT  the time ran out, or a try under any other passed deadline found it held,
 //                   NOT acquired
 //   -KOS_ECANCELED  the waiter was cancelled, NOT acquired
-//   -KOS_EDEADLK    a lock the caller holds, or one whose wait would close a cycle, NOT acquired
+//   -KOS_EDEADLK    a lock the caller holds, or one whose wait would close a cycle of waits none of
+//                   which has a deadline, NOT acquired. A wait with one ends the cycle it is in
 //   -KOS_EINVAL     a misaligned word, one not in normal cacheable memory or in the AMP
 //                   partition's share, or a word whose bits disagree with the kernel's record
 //                   of its waiters, NOT acquired
@@ -393,6 +395,13 @@ uint32_t kickos_self_lock_id(void);
 // lock freed meanwhile with no entry at all.
 // `limit` and `kind` as KOS_SYS_MUTEX_LOCK takes them (abi.h).
 int kickos_mutex_lock_entry(kos_mutex_t* m, uint64_t limit, uint32_t kind);
+// The take behind std::mutex and kos::Mutex, toward `ns` on the clock `kind` names: kos_mutex_lock
+// but for two codes. -KOS_EOWNERDEAD is a mutex NOT held, given back for the next taker to be told
+// as well, and a thread killed while it waits ends at the kernel's entry instead of returning.
+int kickos_mutex_take(kos_mutex_t* m, int64_t ns, uint32_t kind);
+// Give back unrepaired a mutex taken with -KOS_EOWNERDEAD: the next taker, a waiter first, is told
+// as the caller was. Answers as kos_mutex_unlock.
+int kickos_mutex_unlock_dead(kos_mutex_t* m);
 // Set the CALLING thread's base priority. Lowering is always allowed; raising is allowed up to
 // the calling task's declared priority ceiling. A thread boosted by priority
 // inheritance keeps the boost: the call moves the base it falls back to once the boost ends. A

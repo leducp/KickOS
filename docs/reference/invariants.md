@@ -171,7 +171,7 @@
   - *applies:* user/kernel boundary, capability naming; kernel (all arches)
   - *source:* system/include/kickos/sys/cap_index.h; kernel/include/kickos/cap.h (cap_run_free_build); kernel/syscall/cap.cc (cap_install, cap_install_at, cap_install_defaults)
 
-- **`mutex-owner-death-reaches-the-next-taker`** -- When a mutex holder dies holding it, exactly one taker is told, by -KOS_EOWNERDEAD with the mutex held: the top waiter if any waited, else the next thread to take, try or wait. The dying thread's borrowed priority boost ends once its words are handed over, and the hand-over costs time linear in the thread slot count. The death stays reported until a later occupant of the dead holder's slot reaches the same truncated generation.
+- **`mutex-owner-death-reaches-the-next-taker`** -- When a mutex holder dies holding it, exactly one taker is told, by -KOS_EOWNERDEAD with the mutex held: the top waiter if any waited, else the next thread to take, try or wait. A taker that gives the mutex back unrepaired passes that on to the next, in the same order, for as long as it takes. The dying thread's borrowed priority boost ends once its words are handed over, and the hand-over costs time linear in the thread slot count. The death stays reported until a later occupant of the dead holder's slot reaches the same truncated generation.
   - *applies:* the mutex word's contended path, thread exit; every arch
   - *source:* kernel/sync/sync.cc (mutex_owner_exit, owner_resolve, lock_attempt); kernel/sched/sched.cc (leave_locked); kernel/include/kickos/lock_id.h; tests/unit/mutextimed; tests/unit/sysdispatch/word_ref.cc; selftest (mutex_owner_died, mutex_owner_died_nowaiter); user/apps/common/libcrace; architecture.md "What the mutex word reports, and to whom"
 

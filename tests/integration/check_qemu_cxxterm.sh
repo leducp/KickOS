@@ -5,12 +5,15 @@
 # An exception nothing catches: the terminate handler names the exception's type and what(),
 # then stops the image. A capture carries no exit status, so only the emulator sees the stop.
 #
-#   check_qemu_cxxterm.sh <cxxterm.elf> [--worker]
-#   KOS_CAPTURE=<log> check_qemu_cxxterm.sh <board-build> <kickos-source> <cmake> [--worker]
+#   check_qemu_cxxterm.sh <cxxterm.elf> [--worker|--orphan]
+#   KOS_CAPTURE=<log> check_qemu_cxxterm.sh <board-build> <kickos-source> <cmake> [--worker|--orphan]
 #
 # --worker, on cxxterm_worker: the throw is in a worker of a task main created, beside a sibling
 # that keeps running. The terminate handler's abort() ends that whole task, so main reads it dead,
 # its sibling stopped, with status 134 (128 + SIGABRT), and main's clean exit ends the system.
+#
+# --orphan, on cxxterm_orphan, a program compiled without exceptions: its lock of a mutex whose
+# holder was slain throws std::system_error from the C++ library.
 
 set -u
 . "$(dirname "$0")/../lib/gate.sh"
@@ -20,7 +23,7 @@ if judging_capture; then
     shift 3
     judge_capture cxxterm
 else
-    elf="${1:?usage: check_qemu_cxxterm.sh <cxxterm.elf> [--worker]}"
+    elf="${1:?usage: check_qemu_cxxterm.sh <cxxterm.elf> [--worker|--orphan]}"
     shift
     need_qemu_machine
     run_image "$elf"
@@ -45,6 +48,17 @@ if [ "$worker" -eq 1 ]; then
         || cfail status "the creator did not read the peer task dead with status 134"
     status_clause "the creator ended the system cleanly" 0
     echo "PASS: a worker's uncaught exception ended its whole task with status 134"
+    exit 0
+fi
+if [ "${1:-}" = "--orphan" ]; then
+    has "^cxxterm: locking a dead holder's mutex" || cfail throw "the image never reached its lock"
+    if has "^cxxterm: returned"; then
+        cfail returned "a refused lock returned to its caller"
+    fi
+    printf '%s\n' "$OUT" | grep -qE "^terminate: uncaught exception \[St12system_error\]: ." \
+        || cfail terminate "terminate did not report the std::system_error"
+    status_clause "terminate stopped the image" ended
+    echo "PASS: a refused lock ended a program compiled without exceptions"
     exit 0
 fi
 has "^cxxterm: throwing" || cfail throw "the image never reached its throw"

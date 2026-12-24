@@ -65,7 +65,7 @@ extern "C" uintptr_t arch_syscall(uintptr_t nr, uintptr_t a0, uintptr_t a1, uint
         }
         case KOS_SYS_MUTEX_UNLOCK:
         {
-            int const rc = mutex_unlock(a0);
+            int const rc = mutex_unlock(a0, a1 != 0);
             if (g_signal_at_unlock and a0 == reinterpret_cast<uintptr_t>(&g_mutex.word))
             {
                 g_signal_at_unlock = false;

@@ -386,7 +386,7 @@ namespace
             verdict = "ALL PASS\n";
         }
         kos::print(verdict);
-        (void)g_done.post();
+        g_done.post();
     }
 }
 
@@ -410,7 +410,7 @@ int main(int, char**)
         kos::print("SOME FAILED\n"); // spawn failure: fail loud, do not fall back to privileged
         return 1;
     }
-    (void)g_done.wait();
+    g_done.wait();
 
     if (g_fails == 0)
     {

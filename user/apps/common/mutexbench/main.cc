@@ -77,7 +77,7 @@ namespace
     // The crowd stands beside main's entry, the settle witness and the poster.
     constexpr uint32_t CROWD = spare_threads();
 
-    kos::Mutex g_bench_m;
+    kos_mutex_t g_bench_m = KOS_MUTEX_INIT;
     Handoff g_ho = {KOS_MUTEX_INIT, KOS_SEM_INIT(0), KOS_SEM_INIT(0), 0, 0, HANDOFFS, 0};
     // A region board denies a thread its spawner's stack.
     Handoff g_sho = {KOS_MUTEX_INIT, KOS_SEM_INIT(0), KOS_SEM_INIT(0), 0, 0, HANDOFFS, 0};
@@ -139,13 +139,13 @@ namespace
 
     void uncontended(uint32_t reps)
     {
-        (void)g_bench_m.lock();
-        (void)g_bench_m.unlock();
+        (void)kos_mutex_lock(&g_bench_m, KOS_NEVER);
+        (void)kos_mutex_unlock(&g_bench_m);
         uint64_t t0 = kos_monotonic_now().ns;
         for (uint32_t i = 0; i < reps; i++)
         {
-            (void)g_bench_m.lock();
-            (void)g_bench_m.unlock();
+            (void)kos_mutex_lock(&g_bench_m, KOS_NEVER);
+            (void)kos_mutex_unlock(&g_bench_m);
         }
         g_row_ns[ROW_MUTEX] = kos_monotonic_now().ns - t0;
 

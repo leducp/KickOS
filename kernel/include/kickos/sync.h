@@ -153,15 +153,18 @@ namespace kickos
     // -KOS_EOWNERDEAD when locked from a dead holder, where the lock is held and this is not a
     // failed acquire; -KOS_EBUSY at once for KOS_POLL when held elsewhere, and -KOS_ETIMEDOUT
     // past any other deadline, a try lending no priority; -KOS_ECANCELED when cancelled waiting;
-    // -KOS_EDEADLK for a word the caller holds or a wait that would close a cycle, refused
-    // without parking or a boost; -KOS_EINVAL or -KOS_EFAULT for a word the caller may not name
-    // (word_ref); -KOS_EINVAL for a word that disagrees with the record of its waiters, or whose
-    // record is a plain word's; -KOS_EFAULT for a wait whose word left the caller's reach.
+    // -KOS_EDEADLK for a word the caller holds or a wait that would close a cycle no wait of
+    // which has a limit, refused without parking or a boost; -KOS_EINVAL or -KOS_EFAULT for a
+    // word the caller may not name (word_ref); -KOS_EINVAL for a word that disagrees with the
+    // record of its waiters, or whose record is a plain word's; -KOS_EFAULT for a wait whose word
+    // left the caller's reach.
     int mutex_lock(uintptr_t va, uint64_t limit, uint32_t kind = KOS_LIMIT_MONOTONIC);
     // Hands the word to the highest waiter, then recomputes the ex-holder's effective priority
     // over what it still holds. Returns 0, -KOS_EPERM if the caller is not the holder,
-    // -KOS_EINVAL for a plain word's record, or word_ref's refusal.
-    int mutex_unlock(uintptr_t va);
+    // -KOS_EINVAL for a plain word's record, or word_ref's refusal. `dead` gives back what a dead
+    // holder left unrepaired: the highest waiter, or with none the next taker, is told of the
+    // death as this caller was.
+    int mutex_unlock(uintptr_t va, bool dead = false);
     // `dying` is past Thread::dying and its unmaps: hand every record it holds to its top
     // waiter with MUTEX_OWNER_DIED, then recompute the dying thread's priority over what it
     // still holds. A word it holds with no waiter keeps its id, which the next taker finds dead.

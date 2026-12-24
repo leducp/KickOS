@@ -315,7 +315,7 @@ namespace
         g_fast.server_provoked = provoke(1); // EINVAL
         unsigned char buf[KOS_CALL_REG_BYTES];
         struct kos_recv_info info = {0, KOS_CAP_NONE};
-        (void)g_fast_ready.post();
+        g_fast_ready.post();
         struct kos_reply_recv_opts opts;
         kos_reply_recv_opts_init(&opts, FAST_EP, 0, KOS_NEVER);
         g_fast.recv_rc = kos_reply_recv(KOS_CAP_NONE, buf, kos_call_lens_pack(0, sizeof(buf)), &opts);
@@ -328,7 +328,7 @@ namespace
             g_fast.reply_rc = kos_reply(info.reply_cap, buf, 4);
         }
         g_fast.server_done = 1;
-        (void)g_fast_done.post();
+        g_fast_done.post();
     }
 
     void fast_client(void*)
@@ -339,7 +339,7 @@ namespace
         g_fast.call_rc = kos_call(FAST_EP, buf, 4, 4, KOS_NEVER);
         g_fast.client_after = errno;
         g_fast.client_done = 1;
-        (void)g_fast_done.post();
+        g_fast_done.post();
     }
 
     void arm_fastpath()
@@ -365,7 +365,7 @@ namespace
         }
         // Returns only once the server has posted, and the server posts from a priority main
         // cannot preempt, so by the time main runs again the server is parked in its recv.
-        (void)g_fast_ready.wait();
+        g_fast_ready.wait();
 
         kos::thread::Handle const cl =
             kos::thread::create_caps(fast_client, nullptr, "fpC", 10, ccaps, 1);
@@ -374,8 +374,8 @@ namespace
             fault("[errnoprobe] C CLIENT SPAWN FAILED\n");
             return;
         }
-        (void)g_fast_done.wait();
-        (void)g_fast_done.wait();
+        g_fast_done.wait();
+        g_fast_done.wait();
 
         char const* verdict = "ok";
         if (g_fast.server_done.load() == 0 or g_fast.client_done.load() == 0)
@@ -483,7 +483,7 @@ namespace
         }
         g_pre.hi_provoked = provoke(1); // EINVAL, written while the low thread is mid-spin
         g_pre.hi_published = 1;
-        (void)g_pre_done.post();
+        g_pre_done.post();
     }
 
     void preempt_low(void*)
@@ -505,7 +505,7 @@ namespace
         // the CPU away in between did so without being asked.
         g_pre.lo_after = errno;
         g_pre.lo_done = 1;
-        (void)g_pre_done.post();
+        g_pre_done.post();
     }
 
     void arm_preemption()
@@ -519,8 +519,8 @@ namespace
         }
         // Neither spawn preempted main, so the high thread runs first and is parked in its
         // sleep before the low one starts spinning.
-        (void)g_pre_done.wait();
-        (void)g_pre_done.wait();
+        g_pre_done.wait();
+        g_pre_done.wait();
 
         char const* verdict = "ok";
         if (g_pre.lo_done.load() == 0)

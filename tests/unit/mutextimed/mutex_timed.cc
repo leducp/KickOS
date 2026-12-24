@@ -12,6 +12,7 @@
 #include <kickos/instance.h>
 #include <kickos/irqlock.h>
 #include <kickos/kernel.h>
+#include <kickos/lock_id.h>
 #include <kickos/sched.h>
 #include <kickos/sync.h>
 #include <kickos/thread.h>
@@ -461,6 +462,56 @@ namespace kickos
             EXPECT_EQ(g_word, heir->lock_id | KOS_WORD_WAITERS);
         }
 
+        // Given back unrepaired, the word names no thread: the next taker is told again, and one
+        // that repairs and unlocks ends that.
+        TEST_F(MutexTimed, a_word_given_back_dead_tells_every_taker_until_one_unlocks_it)
+        {
+            Thread* const taker = seat_waiter_over_holder();
+            uint32_t word = LOCK_ID_DEAD + 1u; // slot 0's id at a generation it does not have
+            ASSERT_EQ(mutex_lock(va(&word), 0), -KOS_EOWNERDEAD);
+            for (int i = 0; i < 2; i++)
+            {
+                EXPECT_EQ(word, taker->lock_id);
+                EXPECT_EQ(mutex_unlock(va(&word), true), 0);
+                EXPECT_EQ(word, LOCK_ID_DEAD);
+                EXPECT_EQ(mutex_unlock(va(&word)), -KOS_EPERM) << "a dead word has no holder";
+                EXPECT_EQ(mutex_lock(va(&word), KOS_LIMIT_NONE), -KOS_EOWNERDEAD);
+            }
+            EXPECT_EQ(mutex_unlock(va(&word)), 0);
+            EXPECT_EQ(mutex_lock(va(&word), 0), 0) << "the repaired mutex still reports the death";
+        }
+
+        // Each waiter is told in its turn, and nothing it was lent stays.
+        TEST_F(MutexTimed, a_word_given_back_dead_tells_its_waiters_in_turn)
+        {
+            Thread* const first = seat_pool(SLOT_HOLDER, PRIO_HOLDER);
+            Thread* const second = seat_pool(SLOT_WAITER, PRIO_WAITER);
+            Thread* const third = seat_pool(SLOT_TAIL, PRIO_PARTIAL);
+            WordRecord* const m = own_mutex(first, &g_word);
+            park_mutex_waiter(second, m);
+            park_mutex_waiter(third, m);
+            {
+                IrqLock lock;
+                sched::set_prio(first, thread_effective_prio(first), lock);
+                sched::reschedule(nullptr, lock);
+            }
+            ASSERT_EQ(kernel().current(kickos_kernel_core()), first);
+
+            EXPECT_EQ(mutex_unlock(va(&g_word), true), 0);
+            EXPECT_EQ(first->prio, PRIO_HOLDER);
+            EXPECT_EQ(second->wait_result, MUTEX_OWNER_DIED);
+            EXPECT_EQ(g_word, second->lock_id | KOS_WORD_WAITERS);
+            ASSERT_EQ(kernel().current(kickos_kernel_core()), second);
+
+            EXPECT_EQ(mutex_unlock(va(&g_word), true), 0);
+            EXPECT_EQ(third->wait_result, MUTEX_OWNER_DIED);
+            EXPECT_EQ(g_word, third->lock_id);
+            EXPECT_EQ(kernel().word_active, nullptr) << "the emptied record was kept";
+            kernel().current(kickos_kernel_core()) = third;
+            EXPECT_EQ(mutex_unlock(va(&g_word), true), 0);
+            EXPECT_EQ(g_word, LOCK_ID_DEAD);
+        }
+
         // Two contended words: giving one up keeps what the other's waiter lends.
         TEST_F(MutexTimed, an_unlock_keeps_the_boost_another_held_word_gives)
         {
@@ -629,17 +680,97 @@ namespace kickos
         }
 
         // The holder waits on a word the waiter holds, so the waiter's lock closes a cycle.
-        TEST_F(MutexTimed, a_timed_wait_that_closes_a_cycle_is_refused_before_it_parks)
+        TEST_F(MutexTimed, a_wait_that_closes_a_cycle_with_no_limit_in_it_is_refused_before_it_parks)
         {
             Thread* const waiter = seat_waiter_over_holder();
             uint32_t mine_word = 0;
             WordRecord* const mine = own_mutex(waiter, &mine_word);
             park_mutex_waiter(g_holder, mine);
 
-            EXPECT_EQ(mutex_lock(va(&g_word), deadline_in(WAIT_NS)), -KOS_EDEADLK);
+            EXPECT_EQ(mutex_lock(va(&g_word), KOS_LIMIT_NONE), -KOS_EDEADLK);
             EXPECT_EQ(g_holder->prio, PRIO_HOLDER);
             EXPECT_EQ(g_switches, 0u);
             EXPECT_EQ(kernel().sleepq(kickos_kernel_core()), nullptr);
+        }
+
+        TEST_F(MutexTimed, a_timed_wait_that_closes_a_cycle_ends_at_its_deadline)
+        {
+            Thread* const waiter = seat_waiter_over_holder();
+            uint32_t mine_word = 0;
+            WordRecord* const mine = own_mutex(waiter, &mine_word);
+            park_mutex_waiter(g_holder, mine);
+            wake_next_park(expire);
+            uint64_t const until = deadline_in(WAIT_NS);
+
+            EXPECT_EQ(mutex_lock(va(&g_word), until), -KOS_ETIMEDOUT);
+            EXPECT_GE(g_now_ns, until);
+            EXPECT_EQ(g_holder_prio_parked, PRIO_WAITER);
+            EXPECT_EQ(g_holder->prio, PRIO_HOLDER) << "the expired waiter's boost outlived it";
+            EXPECT_EQ(waiter->prio, PRIO_WAITER);
+            EXPECT_EQ(mine->owner, waiter) << "the other wait of the cycle ended with it";
+        }
+
+        Thread* g_cycle_donor = nullptr;
+        uint8_t g_cycle_prio_lent = 0;
+        uint8_t g_cycle_prio_after = 0;
+
+        // A donor above both threads of the cycle leaves first. The holder's wait then runs out,
+        // and it lets the waiter's word go.
+        void the_holder_gives_up_and_unlocks(Thread* waiter)
+        {
+            g_cycle_prio_lent = g_holder->prio;
+            {
+                IrqLock lock;
+                thread_cancel(g_cycle_donor, lock);
+                sched::set_prio(g_cycle_donor, PRIO_FAR, lock); // out of the way of the two
+            }
+            deadline_fires();
+            g_cycle_prio_after = g_holder->prio;
+            EXPECT_EQ(g_holder->wait_result, -KOS_ETIMEDOUT);
+            EXPECT_EQ(waiter->wait_kind, WAIT_MUTEX);
+            EXPECT_EQ(waiter->prio, PRIO_WAITER) << "the cycle kept the priority its donor lent";
+            EXPECT_EQ(kernel().current(kickos_kernel_core()), g_holder);
+            (void)mutex_unlock(va(&g_word));
+        }
+
+        TEST_F(MutexTimed, a_lock_in_a_cycle_goes_through_once_the_timed_wait_in_it_ends)
+        {
+            constexpr uint8_t PRIO_DONOR = PRIO_WAITER + 1;
+            Thread* const waiter = seat_waiter_over_holder();
+            uint32_t mine_word = 0;
+            WordRecord* const mine = own_mutex(waiter, &mine_word);
+            park_mutex_waiter(g_holder, mine);
+            donor_waits_on(mine, PRIO_DONOR);
+            g_cycle_donor = thread_of(mine->waiters.tail);
+            {
+                IrqLock lock;
+                ktime_limit_arm(g_holder, WaitLimit(deadline_in(WAIT_NS)), lock);
+            }
+            wake_next_park(the_holder_gives_up_and_unlocks);
+
+            EXPECT_EQ(mutex_lock(va(&g_word), KOS_LIMIT_NONE), 0);
+            EXPECT_EQ(g_cycle_prio_lent, PRIO_DONOR) << "the cycle's threads were not lent it";
+            EXPECT_EQ(g_cycle_prio_after, PRIO_WAITER) << "the holder runs at its waiter's";
+            EXPECT_EQ(g_holder->prio, PRIO_HOLDER);
+            EXPECT_EQ(g_word, waiter->lock_id);
+        }
+
+        // A lock whose chain leads into a cycle it is not part of waits for that cycle's end.
+        TEST_F(MutexTimed, a_lock_behind_a_cycle_it_is_not_in_parks)
+        {
+            (void)seat_waiter_over_holder();
+            holder_waits_on_the_tail();
+            WordRecord* const first = own_mutex(g_holder, &g_word);
+            park_mutex_waiter(g_tail, first);
+            {
+                IrqLock lock;
+                ktime_limit_arm(g_tail, WaitLimit(deadline_in(8 * WAIT_NS)), lock);
+            }
+            wake_next_park(cancel);
+
+            EXPECT_EQ(mutex_lock(va(&g_word), KOS_LIMIT_NONE), -KOS_ECANCELED);
+            EXPECT_EQ(g_holder_prio_parked, PRIO_WAITER);
+            EXPECT_EQ(g_tail_prio_parked, PRIO_WAITER);
         }
 
         // The boost runs to the end of a chain through every thread slot the fixture leaves, and
@@ -692,8 +823,7 @@ namespace kickos
             }
         }
 
-        // The walk is bounded by the threads, which an acyclic chain visits once each, so a cycle
-        // through every thread slot is still found.
+        // The walk has no length of its own, so a cycle through every thread slot is found.
         TEST_F(MutexTimed, a_cycle_through_every_thread_slot_is_refused)
         {
             Thread* const waiter = seat_waiter_over_holder();
@@ -705,7 +835,7 @@ namespace kickos
             park_mutex_waiter(links[CHAIN - 1], mine);
             wake_next_park(expire);
 
-            EXPECT_EQ(mutex_lock(va(&words[0]), deadline_in(WAIT_NS)), -KOS_EDEADLK);
+            EXPECT_EQ(mutex_lock(va(&words[0]), KOS_LIMIT_NONE), -KOS_EDEADLK);
             EXPECT_EQ(g_switches, 0u) << "the waiter parked on a cycle through itself";
             EXPECT_EQ(links[0]->prio, PRIO_FAR) << "a refused lock lent its priority";
             for (int i = 0; i < CHAIN; i++)

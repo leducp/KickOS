@@ -367,8 +367,9 @@ namespace kickos
             }
         }
 
-        // Stops at the first thread already at or above `p`, what it waits on having it too. The
-        // depth bound only stops the walk on a foreign cycle.
+        // Stops at the first thread already at or above `p`, what it waits on having it too, which
+        // ends one turn of a cycle: the threads of a cycle, all parked, share one priority, the
+        // highest lent to any of them, until the wait with a limit in it ends.
         void pi_raise_chain(Thread* o, uint8_t p, Held held)
         {
             for (int depth = 0; o != nullptr and depth <= kernel().threads.count(); depth++)
@@ -668,28 +669,19 @@ namespace kickos
                     *rc = -KOS_ETIMEDOUT;
                     return Attempt::ANSWERED;
                 }
-                // Pass 1: cycle detection, READ ONLY, so a refusal writes no boost. The depth
-                // bound only stops the walk on a PRE-EXISTING foreign cycle, and counts threads:
-                // an acyclic chain visits each thread once.
+                // Pass 1: deadlock detection, READ ONLY, so a refusal writes no boost. A wait with a
+                // limit ends the cycle it is in, so it may close one, and the walk stops at one:
+                // every cycle left holds such a wait, which is what bounds the walk.
+                if (limit.none())
                 {
-                    Thread* o = t;
-                    int depth = 0;
-                    while (o != nullptr)
+                    Thread const* o = t;
+                    while (o->wait_mutex() != nullptr and not o->on_timer)
                     {
+                        o = o->wait_mutex()->owner;
                         if (o == c)
                         {
                             *rc = -KOS_EDEADLK;
                             return Attempt::ANSWERED;
-                        }
-                        if (o->wait_mutex() == nullptr)
-                        {
-                            break; // runnable or parked on something else: the chain ends
-                        }
-                        o = o->wait_mutex()->owner;
-                        depth++;
-                        if (depth > kernel().threads.count())
-                        {
-                            break;
                         }
                     }
                 }
@@ -708,14 +700,14 @@ namespace kickos
             // WAIT_MUTEX is what puts c on the chain walk below for the next blocker. A waker
             // transfers the record and writes wait_result.
             *epoch = wq_park(ask)(m->waiters, WAIT_MUTEX, m, lock);
-            // Pass 2, the chain now known acyclic, with c on the waiters its recomputes read.
+            // Pass 2, with c on the waiters its recomputes read.
             pi_raise(t, c->prio, lock);
             ktime_limit_arm(c, limit, lock);
             sched::reschedule(nullptr, lock);
             return Attempt::PARKED;
         }
 
-        Attempt unlock_attempt(IrqLock& lock, Thread* c, uintptr_t va, int* rc)
+        Attempt unlock_attempt(IrqLock& lock, Thread* c, uintptr_t va, bool dead, int* rc)
         {
             WordRef w;
             WordRecord* m = nullptr;
@@ -743,7 +735,12 @@ namespace kickos
                     // Fails only when a user write raced: no kernel path writes the word under
                     // the lock, and no take succeeds on a word that is not zero.
                     uint32_t expected = v;
-                    if (not word.cas(&expected, 0u))
+                    uint32_t left = 0;
+                    if (dead)
+                    {
+                        left = LOCK_ID_DEAD;
+                    }
+                    if (not word.cas(&expected, left))
                     {
                         return Attempt::RETRY;
                     }
@@ -767,7 +764,12 @@ namespace kickos
             }
             held_remove(c, m);
             Thread* const woken = wq_pop_highest(m->waiters);
-            transfer_to(m, woken, 0);
+            intptr_t told = 0;
+            if (dead)
+            {
+                told = MUTEX_OWNER_DIED;
+            }
+            transfer_to(m, woken, told);
             if (m->waiters.empty())
             {
                 held_remove(woken, m);
@@ -1010,7 +1012,7 @@ namespace kickos
         return static_cast<int>(c->wait_result);
     }
 
-    int mutex_unlock(uintptr_t va)
+    int mutex_unlock(uintptr_t va, bool dead)
     {
         Thread* const c = sched::current();
         while (true)
@@ -1019,7 +1021,7 @@ namespace kickos
             Attempt got = Attempt::RETRY;
             {
                 IrqLock lock;
-                got = unlock_attempt(lock, c, va, &rc);
+                got = unlock_attempt(lock, c, va, dead, &rc);
             }
             if (got == Attempt::ANSWERED)
             {

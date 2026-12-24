@@ -96,9 +96,16 @@ thread is or was parked on the word, so its release must enter the kernel.
 The two calls take the word's address: `kos_mutex_lock(m, until)` and `kos_mutex_unlock(m)`.
 `until` is a deadline on the monotonic clock (`kos_monotonic_t`). `KOS_NEVER` waits forever, and
 `KOS_POLL` is a try. `kos_mutex_lock_realtime` takes a deadline on the realtime clock instead. The
-C++ class `kos::Mutex` holds a
-`kos_mutex_t`, has a `constexpr` constructor, and cannot be copied: a copy would be another word,
-and so another mutex. Its `lock()`, `try_lock()` and `unlock()` forward to the C calls.
+C++ class `kos::Mutex` holds a `kos_mutex_t`, has a `constexpr` constructor, and cannot be copied:
+a copy would be another word, and so another mutex. Its `lock()`, `try_lock()`, `try_lock_for()`,
+`try_lock_until()` and `unlock()` have the shape the C++ standard asks of a mutex, so
+`std::lock_guard`, `std::unique_lock`, `std::scoped_lock` and `std::lock` work on it. None of them
+returns a code. A try answers true or false. A lock that is refused does not hold the mutex and
+throws the `std::system_error` that `std::mutex` throws, such as `resource_deadlock_would_occur`. An
+unlock by a thread that does not hold the mutex throws `operation_not_permitted`. When the holder
+died with the mutex, the error is `owner_dead`, and every later lock gets it too, until a thread
+takes the mutex with the C call, `kos_mutex_lock(m.native(), until)`, repairs what it guards and
+unlocks it.
 
 The full list of codes the lock can return is in `user/include/kickos/sys.h`. Read it there. One
 code needs a warning even at this distance: `-KOS_EOWNERDEAD` is negative and yet means **you hold
@@ -448,12 +455,17 @@ short:
         }
         case KOS_SYS_MUTEX_UNLOCK:
         {
-            return static_cast<uint64_t>(mutex_unlock(a0));
+            if (a1 > 1u)
+            {
+                return static_cast<uint64_t>(-KOS_EINVAL);
+            }
+            return static_cast<uint64_t>(mutex_unlock(a0, a1 != 0));
         }
 ```
 
 `a0` is the word's address and nothing more: there is no handle to resolve and no right to check.
-`a1` and `a2` are the two halves of the limit word, and `a3` its kind, which must name the
+For the unlock, `a1` is 1 when the C++ library gives back a dead holder's mutex unrepaired.
+For the lock, `a1` and `a2` are the two halves of the limit word, and `a3` its kind, which must name the
 monotonic or the realtime clock.
 The kernel treats the address, and what the word holds, as hostile input (Stop 7). Neither arm
 opens the kernel's critical section, the `IrqLock`. `mutex_lock` may park, and the parked thread
@@ -824,8 +836,9 @@ returns `-130`, `-KOS_EOWNERDEAD`, and the word now holds `main`'s id, 2.
 When a live thread holds the word, the caller must wait, and it lends its priority down the chain
 of holders (Stops 11 and 12). The walk follows `wait_mutex()`: for a thread parked on a mutex it
 returns that record, and for every other kind of wait it returns null, which ends the walk. It runs
-twice. Pass 1 only reads, before anything is written: if the chain leads back to the caller,
-locking would deadlock, and the call returns `-KOS_EDEADLK` having written nothing. Then the
+twice. Pass 1 only reads, before anything is written: if the chain leads back to the caller and no
+wait on it has a deadline, the caller's included, locking would deadlock, and the call returns
+`-KOS_EDEADLK` having written nothing. Then the
 caller parks on the record's queue (`wq_park`), and only then does pass 2 (`pi_raise`) do the
 boosting, so the recomputes it triggers already count the caller as a waiter. Then the deadline is
 armed and the scheduler switches away. In `libcrace` all workers share priority 10, so pass 2
@@ -876,7 +889,7 @@ The lock's own tail, after the park:
 
 ```cpp
             *epoch = wq_park(ask)(m->waiters, WAIT_MUTEX, m, lock);
-            // Pass 2, the chain now known acyclic, with c on the waiters its recomputes read.
+            // Pass 2, with c on the waiters its recomputes read.
             pi_raise(t, c->prio, lock);
             ktime_limit_arm(c, limit, lock);
             sched::reschedule(nullptr, lock);
@@ -953,7 +966,8 @@ name, `racer`, so compare thread addresses, not names.
 
 `unlock_attempt` starts as the lock does: the `WordAccess` and its load, `record_find`. With no record, the
 waiters bit is left over from a waiter that left (Stop 14): if the word names the caller, one
-compare-and-swap sets it to 0, and otherwise the answer is `-KOS_EPERM`. With a record, the caller
+compare-and-swap sets it to 0 (or to the mark of a dead holder, when the mutex is given back
+unrepaired), and otherwise the answer is `-KOS_EPERM`. With a record, the caller
 must be its owner, and the unlock does not free the word for the waiters to race for. It gives the
 word directly to one of them:
 
@@ -970,7 +984,12 @@ word directly to one of them:
             }
             held_remove(c, m);
             Thread* const woken = wq_pop_highest(m->waiters);
-            transfer_to(m, woken, 0);
+            intptr_t told = 0;
+            if (dead)
+            {
+                told = MUTEX_OWNER_DIED;
+            }
+            transfer_to(m, woken, told);
             if (m->waiters.empty())
             {
                 held_remove(woken, m);
@@ -1198,11 +1217,12 @@ holder is already at the caller's priority or above. That early stop is safe: ev
 along was boosted at least that high when its own waiter blocked. A thread parked on a
 **semaphore**'s word (`WAIT_WORD`) answers null too, so inheritance stops there: a semaphore has
 no owner to boost.
-Pass 1 follows the same edges first, read-only. If they lead back to the caller, the lock would
-deadlock. It is refused before pass 2 has boosted anyone, so a refused lock leaves no boost behind.
-A depth bound of the thread slot count backs both walks up. An honest chain visits each thread
-once, and a cycle that does not pass through the caller, which honest use never builds, is cut
-there instead of walked forever.
+Pass 1 follows the same edges first, read-only, and only for a caller with no deadline. If they lead
+back to the caller, the lock would deadlock. It is refused before pass 2 has boosted anyone, so a
+refused lock leaves no boost behind. A wait with a deadline ends any cycle it is in by giving up, so
+pass 1 stops at the first one it meets and the caller parks. Every cycle the kernel holds therefore
+has such a wait in it, and no walk of pass 1 goes round one. In pass 2 the early stop does that work:
+after one turn every thread of the cycle is at the caller's priority.
 
 **Try it:** on `selftest`, stop only at a boost of a thread that is itself waiting on a mutex:
 

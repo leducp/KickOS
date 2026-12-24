@@ -424,6 +424,13 @@ What the steps M11.8.4 to M11.9.3 of `roadmap.md` still have to settle.
 
 ## C library and C++ runtime
 
+- [ ] **libgcc ignores a refused mutex lock.** Its unwinder keeps the list of exception frames under one in
+      every family but 32-bit Arm. A thread slain inside a throw leaves that mutex dead, and each later throw
+      then reads the list without it. libgcc's build of `gthr-kickos.h` needs a lock that ends the task
+      there (`conan/toolchain/patches/kickos-gcc-threads.patch`), carried by a toolchain release.
+- [ ] **The exception runtime reserves 17 KB of heap** (17,408 bytes on 32-bit Arm) at the start of every
+      program that links it, for throws once the heap is full. libstdc++ takes a smaller reserve at
+      configure time (`--with-libstdcxx-eh-pool-obj-count`), carried by a toolchain release.
 - [ ] **Signal dispositions are per thread.** newlib keeps the signal table in each thread's
       `struct _reent`, so `signal()` sets the caller's alone, where POSIX makes it per process.
 - [ ] **`getentropy` has no source on any board but x86_64**, so `arc4random` raises SIGKILL at its

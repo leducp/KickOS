@@ -61,4 +61,10 @@ int kos_mutex_unlock(kos_mutex_t* m)
     return static_cast<int>(arch_syscall(KOS_SYS_MUTEX_UNLOCK,
                                          reinterpret_cast<uintptr_t>(&m->word), 0, 0, 0, 0));
 }
+
+int kickos_mutex_unlock_dead(kos_mutex_t* m)
+{
+    return static_cast<int>(arch_syscall(KOS_SYS_MUTEX_UNLOCK,
+                                         reinterpret_cast<uintptr_t>(&m->word), 1, 0, 0, 0));
+}
 }

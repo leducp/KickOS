@@ -40,6 +40,13 @@ PASS: a timed condition wait ends at its deadline
 PASS: a timed lock of a held mutex ends at its deadline
 PASS: a recursive timed lock waits until every level is released
 PASS: a recursive wait held two deep gives both levels back
+PASS: a timed guard owns a kos::Mutex exactly when it took it
+PASS: two threads lock two kos::Mutex in opposite orders
+PASS: a kos::Mutex lock goes through once the timed lock facing it gives up
+PASS: a std::timed_mutex lock goes through once the timed lock facing it gives up
+PASS: a kos::Mutex whose holder was slain refuses each lock until one thread repairs it
+PASS: a std::mutex whose holder was slain refuses each lock until one thread repairs it
+PASS: a thread killed while it waits for a kos::Mutex runs no guarded section
 PASS: a std::thread runs at its creator's priority
 PASS: a thread inheriting its priority ignores the one it names
 PASS: each thread rethrows its own caught exception while another holds one

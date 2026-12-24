@@ -259,16 +259,17 @@ else:
 if the deadline is a poll:         return -KOS_EBUSY      // a try lends nothing, parks nothing
 if the deadline has passed:        return -KOS_ETIMEDOUT
 
-// PASS 1, detect a cycle and write nothing:
-o = t
-while o != nullptr:
-    if o == c:  return -KOS_EDEADLK   // the chain loops back to us: it would deadlock
-    o = the holder of the mutex o waits on, or nullptr
+// PASS 1, detect a deadlock and write nothing:
+if c waits with no deadline:
+    o = t
+    while o waits on a mutex, with no deadline:
+        o = the holder of that mutex
+        if o == c:  return -KOS_EDEADLK   // the chain loops back to us: nothing would end it
 
 set the waiters bit in the word
 take a record keyed on the word's memory, owned by t, on t's held list
 
-// PASS 2, boost, now that the chain is known to have no cycle:
+// PASS 2, boost, now that the wait is known to end:
 o = t
 while o != nullptr:
     if o->prio >= c->prio:  break     // the chain is already at or above our urgency
@@ -309,16 +310,23 @@ which it is still parked but already looks as if it waits on nothing. A walk tha
 window stops short and loses a boost.
 
 Why two passes and not one: a single walk might boost the first few holders in a chain and
-*then* find a cycle. Those boosts would stay applied for a lock that will never be granted,
+*then* find a deadlock. Those boosts would stay applied for a lock that will never be granted,
 which breaks I2, since the boosts are justified only if the caller really parks. Pass 1 only
-reads and proves the chain has no cycle, and pass 2 boosts. Both run in the same critical
+reads and proves that the wait can end, and pass 2 boosts. Both run in the same critical
 section (I4), so nothing changes between them.
+
+**A cycle is not always a deadlock.** Thread A holds one mutex and waits for a second with a
+deadline, to back off if it cannot have both. Thread B holds the second and asks for the first.
+Refusing B would punish a correct program: A gives up, unlocks, and B goes on. So a wait with a
+deadline may close a cycle, and pass 1 stops at the first one it meets. Only a cycle in which
+nobody has a deadline is refused.
 
 Three subtleties are worth keeping in mind:
 
-- **The walk ends.** Each hop is a thread parked on one record, so a chain longer than the
-  number of threads must visit some thread twice. That is a cycle, which pass 1 catches. A
-  depth bound backs this up, and it cannot be reached legitimately.
+- **The walks end.** Every cycle holds a wait with a deadline, since pass 1 refused the others, and
+  pass 1 stops there. Pass 2 may go once round a cycle: every thread in it is then at the
+  caller's priority, which is where it stops. The threads of a cycle are all parked, so they share
+  the highest priority lent to any of them until the wait with the deadline ends.
 - **The early stop at an equal or higher priority is sound.** Inheritance only ever raises a
   holder toward a waiter's priority. Once a holder in the chain is already at or above the
   caller's priority, every holder past it was raised to at least that level when its own
@@ -446,6 +454,13 @@ else if (rc < 0)
     return rc;   // really not held
 }
 ```
+
+A C++ lock cannot say "held, but". `std::mutex::lock` returns with the mutex or throws without it.
+So it does not keep what a dead holder left: it gives the mutex back unrepaired and throws
+`std::errc::owner_dead`. The word then names an id no thread ever has, and that mark does not wear
+off: the next waiter, and each later lock, is told the same. One thread that knows the data, often
+the one that ended the holder, takes the mutex with `kos_mutex_lock`, repairs, and unlocks. From
+then on every lock goes through. A dead mark lends nothing, since nobody holds the mutex.
 
 The alternative would be a positive success value of its own, which is exactly the kind of
 private value the blocking substrate refuses to have

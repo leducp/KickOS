@@ -16,3 +16,14 @@ kickos_add_unit_test(NAME kos_chrono
   INCLUDES "${PROJECT_SOURCE_DIR}/user/include" "${PROJECT_SOURCE_DIR}/system/include"
            "${PROJECT_BINARY_DIR}/generated/include"
   KERNEL)
+
+# kos::Mutex and kos::Semaphore under the standard locks, over the real user/src/mutex.cc and
+# sem.cc, with a scripted kernel behind their contended entries.
+kickos_add_unit_test(NAME kos_locks
+  SOURCES kos_locks.cc "${PROJECT_SOURCE_DIR}/user/src/mutex.cc"
+          "${PROJECT_SOURCE_DIR}/user/src/mutex_take.cc"
+          "${PROJECT_SOURCE_DIR}/user/src/sem.cc"
+          "${PROJECT_SOURCE_DIR}/user/src/arch/sim/user_cas.cc"
+  INCLUDES "${PROJECT_SOURCE_DIR}/user/include" "${PROJECT_SOURCE_DIR}/system/include"
+           "${PROJECT_BINARY_DIR}/generated/include"
+  KERNEL)

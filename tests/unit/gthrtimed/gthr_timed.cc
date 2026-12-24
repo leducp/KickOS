@@ -8,6 +8,9 @@
 
 #include <gtest/gtest.h>
 
+#include <errno.h>
+#include <signal.h>
+
 #include <cstdlib>
 #include <deque>
 #include <limits>
@@ -39,6 +42,7 @@ namespace
     timespec g_now = {};
     uint64_t g_mono_ns = 0;
     uint32_t g_calls = 0;
+    uint32_t g_given_back = 0;
     uint32_t g_clock_reads = 0;
     // The last kernel wait's deadline and the clock it is read against.
     uint32_t g_handed_kind = KOS_LIMIT_MONOTONIC;
@@ -115,6 +119,9 @@ namespace
 // model would clash with.
 extern "C"
 {
+    int __kickos_gthr_mutex_lock(Mutex* m);
+    int __kickos_gthr_recursive_mutex_lock(RecursiveMutex* m);
+    int __kickos_gthr_cond_wait(Cond* c, Mutex* m);
     int __kickos_gthr_mutex_trylock(Mutex* m);
     int __kickos_gthr_mutex_timedlock(Mutex* m, timespec const* abs);
     int __kickos_gthr_mutex_clocklock(Mutex* m, clockid_t clock, timespec const* abs);
@@ -172,6 +179,12 @@ extern "C" int kos_mutex_lock_realtime(kos_mutex_t*, kos_realtime_t until)
 
 extern "C" int kos_mutex_unlock(kos_mutex_t*)
 {
+    return 0;
+}
+
+extern "C" int kickos_mutex_unlock_dead(kos_mutex_t*)
+{
+    g_given_back++;
     return 0;
 }
 
@@ -523,6 +536,46 @@ TEST(GthrTimedLock, a_wait_a_kill_cancels_asks_again_at_the_kernel_entry)
     EXPECT_EQ(g_handed_kind, static_cast<uint32_t>(KOS_LIMIT_REALTIME))
         << "the second ask left the realtime clock";
     EXPECT_EQ(g_handed_ns, 101000000000);
+}
+
+// Every take of a dead holder's mutex answers the error std::mutex::lock throws, or a try false
+// for, and gives the mutex back for the next one to be told.
+TEST(GthrDeadHolder, every_take_is_told_and_holds_nothing)
+{
+    reset();
+    g_given_back = 0;
+    for (int i = 0; i < 6; i++)
+    {
+        g_script.push_back({-KOS_EOWNERDEAD, false, 0});
+    }
+    Mutex m = {};
+    RecursiveMutex r = {};
+    timespec const abs = {101, 0};
+
+    EXPECT_EQ(__kickos_gthr_mutex_lock(&m), EOWNERDEAD);
+    EXPECT_EQ(__kickos_gthr_mutex_trylock(&m), EOWNERDEAD);
+    EXPECT_EQ(__kickos_gthr_mutex_timedlock(&m, &abs), EOWNERDEAD);
+    EXPECT_EQ(__kickos_gthr_recursive_mutex_lock(&r), EOWNERDEAD);
+    EXPECT_EQ(__kickos_gthr_recursive_mutex_trylock(&r), EOWNERDEAD);
+    EXPECT_EQ(__kickos_gthr_recursive_mutex_timedlock(&r, &abs), EOWNERDEAD);
+    EXPECT_EQ(g_given_back, 6u);
+    EXPECT_EQ(r.depth, 0u);
+}
+
+// std::condition_variable::wait ignores an answer and owes the caller the mutex, or terminate().
+TEST(GthrDeadHolderDeathTest, a_condition_wait_that_cannot_give_the_mutex_back_terminates)
+{
+    Cond cv = {};
+    Mutex m = {};
+    timespec const abs = {101, 0};
+    for (int const rc : {-KOS_EOWNERDEAD, -KOS_EDEADLK})
+    {
+        reset();
+        g_script.push_back({rc, false, 0});
+        EXPECT_EXIT((void)__kickos_gthr_cond_wait(&cv, &m), ::testing::KilledBySignal(SIGABRT), "");
+        EXPECT_EXIT((void)__kickos_gthr_cond_timedwait(&cv, &m, &abs),
+                    ::testing::KilledBySignal(SIGABRT), "");
+    }
 }
 
 TEST(GthrTryLock, a_held_mutex_answers_ebusy)
