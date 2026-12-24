@@ -528,7 +528,8 @@ Owed to a real part:
 
 - [ ] The boot, with the DRAM blocks derived from the layout; the walker giving back the tables an unmap
       empties; the selftest's granule seat; the GICv3 refusal through the console gate; the alias-sync
-      data-integrity arm; `rebootdemo` through WDOG1.
+      data-integrity arm, also after an uncached frame map whose task ended halfway through it;
+      `rebootdemo` through WDOG1.
 - [ ] This chip's own entry at EL1 and at EL2, which QEMU takes only for a Linux Image the port does not
       build yet.
 - [ ] Releasing the secondary cores is unwritten: no model can start one. The register sequence is in
