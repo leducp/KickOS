@@ -14,9 +14,6 @@ Each one waits for a ruling before any work.
 
 - [ ] **Should `AUTH_IRQ` name its lines?** Its holder claims any line that no driver holds and the
       kernel does not drive. A composed task gets its lines as capabilities and does not need it.
-- [ ] **What may a node composition hold when it is admitted apart from its partition?** Its device and
-      line grants and the bootloader authority are not checked against the other nodes. Refusing them
-      all would stop `rebootdemo`, which is composed alone on every AMP node.
 - [ ] **Does attaching an IRQ line to a notification need more than `CAP_SIGNAL`?** `watch_irq`
       (`kernel/notify/watch.cc`) lets a holder of a signal copy put its own line on another task's
       notification: the waiter's waits then answer `-KOS_EPERM` above one core, or it wakes at
@@ -374,6 +371,13 @@ listed only for what no emulator and no host test shows.
       has been.
 - [ ] A `KICKOS_SPLIM_PLANT` capture that goes red with the stack limits restored after SP.
 - [ ] pizero2350-flat: the PMSAv8 regions rounded by the chip file's granule.
+- [ ] **A task cannot be granted the watchdog, which `platform/rp2350/chip.yaml` keeps `owner: kernel`.** Its
+      ACCESSCTRL register resets to privileged access only. Granting it needs the boot to set that register's
+      `SU` bit, `owner: kernel` dropped, and a run where a task that holds it reads one of its registers. The
+      TRNG and SHA256 registers reset the same way and need the same before a chip file describes them.
+- [ ] A task granted `/raw/dma` cannot use it: the block starts in reset, and `kos_periph_enable` releases the
+      UARTs alone (`arch_periph_enable`, the RP2040's too). Release it there, then a run where the holder reads
+      one of its registers.
 
 ### K64F (frdmk64f)
 

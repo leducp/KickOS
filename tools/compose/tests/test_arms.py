@@ -575,6 +575,13 @@ ON_REQUEST = ("    maps: { /shm/history: ro }\n",
 # The same task serving the endpoint its creator passes it.
 ON_REQUEST_SERVING = (ON_REQUEST[0], ON_REQUEST[1].replace("    start: on_request\n", "    serves: /svc/spare\n    start: on_request\n"))
 
+
+def spare_named_by(field):
+    """A task after `spare` whose `field` names it."""
+    return ("    start: on_request\n", "    start: on_request\n\n  - name: late\n    program: late_main\n    stack: 4096\n"
+            "    priority: 2\n    ceiling: 2\n    %s\n" % field)
+
+
 # The XMC golden's SPI bus service listed under `drivers` of its one client, `sensor`.
 XMC_HOSTED = [
     ("  - name: spi0\n    driver: xmcssc\n    devices: [/raw/usic0/ch1]\n    lines: { irq: /raw/usic0/sr1 }\n"
@@ -755,6 +762,9 @@ COMPOSITION_ARMS = [
      [(ON_REQUEST_SERVING[0], ON_REQUEST_SERVING[1].replace("    start: on_request\n", "    start: on_request\n    uses: [/svc/sensor]\n"))],
      True),
     ("form.inapplicable", "qemu-arm64.yaml", [ON_REQUEST, ("ends: never", "ends: spare")], True),
+    # The init never starts `spare`, so a client of it would wait for ever and a watcher hear nothing.
+    ("form.inapplicable", "qemu-arm64.yaml", [ON_REQUEST_SERVING, spare_named_by("uses: [/svc/spare]")], False),
+    ("form.inapplicable", "qemu-arm64.yaml", [ON_REQUEST, spare_named_by("watches: [spare]")], False),
     ("form.inapplicable", "qemu-arm64.yaml", [("    core: 2\n    uses:", "    core: 2\n    start: on_request\n    uses:")],
      True),
     ("form.enum", "qemu-arm64.yaml", [("    core: 2\n    uses:", "    core: 2\n    start: later\n    uses:")], False),
@@ -1003,7 +1013,6 @@ XMC_ENDPOINTS_2 = XMC_MANIFEST.replace("  endpoints: { default: 4,", "  endpoint
 XMC_ARENA = "    size: 0x40000\n    arena: true\n"
 UNENFORCED = [("  enforced: true\n", "  enforced: false\n")]
 NO_PROTECTION = ("ends: never\n", "ends: never\naccepts: [no_protection]\n")
-VIRTIO = "devices: [/raw/rtc, /raw/virtio/31]\n    accepts: [%s]"
 PORTS = ("    maps: { /shm/history: rw }\n", "    maps: { /shm/history: rw }\n    devices: [/raw/port/3, /raw/port/4, /raw/port/6]\n")
 SENSOR_ALARM = ("devices: [/raw/rtc]", "devices: [/raw/rtc]\n    lines: { alarm: /raw/rtc/alarm }")
 DRIVERS_UNNOTIFIED = [("    notifications: 1\n    block: none\n", "    notifications: 0\n    block: none\n"),
@@ -1120,18 +1129,10 @@ ADMISSION_ARMS = [
     (None, "xmc4800-relax.yaml", [NO_PROTECTION], UNENFORCED, False),
     (None, "xmc4800-relax.yaml", [("ends: never\n", "ends: never\naccepts: [no_protection]\n")], [], False),
     ("enforcement.unneeded", "qemu-arm64.yaml", [("ends: never\n", "ends: never\naccepts: [no_protection]\n")], [], False),
-    ("enforcement.bus-master", "qemu-arm64.yaml",
-     [("devices: [/raw/rtc]", VIRTIO % "coarse_gate"), ("ends: never\n", "ends: never\naccepts: [cached_incoherent]\n")], [],
-     False),
-    ("encoding.page-shared", "qemu-arm64.yaml",
-     [("devices: [/raw/rtc]", VIRTIO % "bus_master"), ("ends: never\n", "ends: never\naccepts: [cached_incoherent]\n")], [],
-     False),
-    ("memory.cached-incoherent", "qemu-arm64.yaml", [("devices: [/raw/rtc]", VIRTIO % "bus_master, coarse_gate")], [], True),
-    (None, "qemu-arm64.yaml",
-     [("devices: [/raw/rtc]", VIRTIO % "bus_master, coarse_gate"), ("ends: never\n", "ends: never\naccepts: [cached_incoherent]\n")],
-     [], False),
-    (None, "qemu-arm64.yaml",
-     [("devices: [/raw/rtc]", VIRTIO % "bus_master, coarse_gate"), ("cache: cached", "cache: uncached")], [], False),
+    ("encoding.page", "qemu-arm64.yaml", [("devices: [/raw/rtc]", "devices: [/raw/rtc, /raw/virtio/31]\n    accepts: [bus_master]"),
+                                          ("cache: cached", "cache: uncached")], [], False),
+    ("encoding.page", "qemu-arm64.yaml",
+     [("ends: never\n", "ends: never\naccepts: [bus_master, cached_incoherent]\ndynamic_devices: [/raw/virtio/31]\n")], [], False),
     ("enforcement.unneeded", "qemu-arm64.yaml", [("devices: [/raw/rtc]", "devices: [/raw/rtc]\n    accepts: [bus_master]")], [],
      False),
     ("enforcement.unneeded", "qemu-arm64.yaml", [("ends: never\n", "ends: never\naccepts: [cached_incoherent]\n")], [], False),
@@ -1976,8 +1977,8 @@ tasks:
       stack: 4096
       priority: 9
       ceiling: 9
-      devices: [/raw/rtc, /raw/gpio, /raw/virtio/31, /raw/virtio/23]
-      accepts: [bus_master, coarse_gate]
+      devices: [/raw/rtc, /raw/gpio, /raw/uart1, /raw/dma]
+      accepts: [bus_master]
       budgets: { threads: 1 }
 """
 
@@ -2003,8 +2004,8 @@ tasks:
       stack: 4096
       priority: 8
       ceiling: 8
-      devices: [/raw/rtc, /raw/gpio, /raw/virtio/31, /raw/virtio/23]
-      accepts: [bus_master, coarse_gate]
+      devices: [/raw/rtc, /raw/gpio, /raw/uart1, /raw/dma]
+      accepts: [bus_master]
       watches: [probe]
       maps: { /shm/state: rw }
       budgets: { threads: 1 }
@@ -2038,7 +2039,8 @@ def on_arm64_watcher(ranges, expect):
     manifest = mutate(MANIFESTS["qemu-arm64.yaml"],
                       [("  KICKOS_ASPACE_RANGES: 64\n", "  KICKOS_ASPACE_RANGES: %d\n" % ranges),
                        ("  thread_windows: 4\n", "  thread_windows: 6\n")])[0]
-    return composed("qemu-arm64.yaml", ARM64_WATCHER, [], expect, manifest=manifest)
+    return composed("qemu-arm64.yaml", ARM64_WATCHER, [], expect, platform_edits=(("virt_arm64/chip.yaml", ARM64_DMA),),
+                    manifest=manifest)
 
 
 def on_arm64_driver(ranges, expect):
@@ -2053,7 +2055,8 @@ def on_arm64_alone(ranges, expect, threads=1):
     two, its stack, its two blocks and the task's stack."""
     manifest = MANIFESTS["qemu-arm64.yaml"].replace("  KICKOS_ASPACE_RANGES: 64\n", "  KICKOS_ASPACE_RANGES: %d\n" % ranges)
     text = ARM64_ALONE.replace("budgets: { threads: 1 }", "budgets: { threads: %d }" % threads)
-    return composed("qemu-arm64.yaml", text, [], expect, manifest=manifest)
+    return composed("qemu-arm64.yaml", text, [], expect, platform_edits=(("virt_arm64/chip.yaml", ARM64_DMA),),
+                    manifest=manifest)
 
 
 def on_rv64(edits, expect):
@@ -2099,6 +2102,10 @@ K64F_SHARED = ("stdout: kernel\n", "stdout: kernel\nshared:\n  - name: /shm/stat
 K64F_CACHED = [("\ndata_cache: false\n", "\n")]
 ARM64_SCRATCH = [("  gpio: { window", "  scratch: { window: [0x09020000, 0x100] }\n  gpio: { window")]
 ARM64_UNCACHED = [("cores: { count", "data_cache: false\ncores: { count")]
+# A bus master whose window is one whole page, which QEMU's machine has none of.
+ARM64_DMA = [("  gpio: { window", "  dma: { window: [0x09020000, 0x1000], bus_master: true }\n  gpio: { window")]
+ARM64_HOLDS_DMA = ("devices: [/raw/rtc]", "devices: [/raw/rtc, /raw/dma]\n    accepts: [bus_master]")
+CACHED_ACCEPT = ("ends: never\n", "ends: never\naccepts: [cached_incoherent]\n")
 C6_BANK = ("    maps: { /shm/state: rw }\n", "    maps: { /shm/state: rw }\n    accepts: [coarse_gate]\n")
 K64F_UNENFORCED = mutate(K64F_MANIFEST, UNENFORCED)[0]
 XMC_UNENFORCED = mutate(XMC_MANIFEST, UNENFORCED)[0]
@@ -2311,8 +2318,9 @@ IMX_ACCEPT = ("accepts: [no_protection]", "accepts: [no_protection, cached_incoh
 # Two qemu-arm64 nodes on one coherent cluster over a cached share, node 0 holding a bus master.
 ARM64_CACHED_AMP = mutate(ARM64_AMP, [("    share_cache: uncached\n", "    share_cache: cached\n")])[0]
 ARM64_CACHED_PAIR = (PING % ("qemu-arm64", "", "cached", 8192), PONG % ("qemu-arm64", "", "cached", 8192))
-ARM64_MASTER = [("    maps: { /shm/book: rw }\n", "    maps: { /shm/book: rw }\n    devices: [/raw/virtio/31]\n"
-                 "    accepts: [bus_master, coarse_gate]\n")]
+ARM64_MASTER = [("    maps: { /shm/book: rw }\n", "    maps: { /shm/book: rw }\n    devices: [/raw/dma]\n"
+                 "    accepts: [bus_master]\n")]
+ARM64_DMA_CHIP = [("virt_arm64/chip.yaml", ARM64_DMA)]
 ARM64_ACCEPT = ("shared:\n", "accepts: [cached_incoherent]\nshared:\n")
 FAR_STDOUT = {0: [("    uses: [/amp/3]\n", "    uses: [/amp/3]\n    serves: /amp/2\n")],
               1: [("stdout: kernel", "stdout: /amp/2")]}
@@ -2653,10 +2661,16 @@ SCENARIOS = [
     (None, on_arm64([("devices: [/raw/rtc]", "devices: [/raw/rtc, /raw/scratch]")], [],
                     [("  gpio: { window", "  scratch: { window: [0x09020000, 0x1000] }\n  gpio: { window")],
                     MANIFESTS["qemu-arm64.yaml"])),
-    (None, on_arm64([("devices: [/raw/rtc]", VIRTIO % "bus_master, coarse_gate")], [], ARM64_UNCACHED, MANIFESTS["qemu-arm64.yaml"])),
-    ("enforcement.unneeded", on_arm64([("devices: [/raw/rtc]", VIRTIO % "bus_master, coarse_gate"),
-                                       ("ends: never\n", "ends: never\naccepts: [cached_incoherent]\n")],
-                                      [("accepts: [cached", "enforcement.unneeded")], ARM64_UNCACHED, MANIFESTS["qemu-arm64.yaml"])),
+    ("enforcement.bus-master", on_arm64([("devices: [/raw/rtc]", "devices: [/raw/rtc, /raw/dma]"), CACHED_ACCEPT],
+                                        [("    devices: [/raw/rtc, /raw/dma]", "enforcement.bus-master")], ARM64_DMA,
+                                        MANIFESTS["qemu-arm64.yaml"])),
+    ("memory.cached-incoherent", on_arm64([ARM64_HOLDS_DMA], [("    cache: ", "memory.cached-incoherent")], ARM64_DMA,
+                                          MANIFESTS["qemu-arm64.yaml"])),
+    (None, on_arm64([ARM64_HOLDS_DMA, CACHED_ACCEPT], [], ARM64_DMA, MANIFESTS["qemu-arm64.yaml"])),
+    (None, on_arm64([ARM64_HOLDS_DMA, ("cache: cached", "cache: uncached")], [], ARM64_DMA, MANIFESTS["qemu-arm64.yaml"])),
+    (None, on_arm64([ARM64_HOLDS_DMA], [], ARM64_DMA + ARM64_UNCACHED, MANIFESTS["qemu-arm64.yaml"])),
+    ("enforcement.unneeded", on_arm64([ARM64_HOLDS_DMA, CACHED_ACCEPT], [("accepts: [cached", "enforcement.unneeded")],
+                                      ARM64_DMA + ARM64_UNCACHED, MANIFESTS["qemu-arm64.yaml"])),
     (None, on_imx([], [], IMX_MANIFEST)),
     ("manifest.target", on_imx([], [("cluster: ", "manifest.target")], IMX_M7_MANIFEST)),
     ("manifest.target", on_imx([("board: imx8mp-evk\ncluster: a53\n", "")], [("version: ", "manifest.target")],
@@ -2877,10 +2891,10 @@ SCENARIOS = [
                                                 [(1, "    cache: ", "partition.cached-incoherent")], IMX_AMP)),
     (None, partitioned("arm64", ARM64_CACHED_PAIR, {}, [], ARM64_CACHED_AMP)),
     (None, partitioned("arm64", ARM64_CACHED_PAIR, {0: ARM64_MASTER + [ARM64_ACCEPT], 1: [ARM64_ACCEPT]}, [],
-                       ARM64_CACHED_AMP)),
+                       ARM64_CACHED_AMP, ARM64_DMA_CHIP)),
     ("partition.cached-incoherent", partitioned("arm64", ARM64_CACHED_PAIR, {0: ARM64_MASTER + [ARM64_ACCEPT]},
                                                 [(1, "    cache: ", "partition.cached-incoherent")], ARM64_CACHED_AMP,
-                                                names="`/raw/virtio/31` on node 0")),
+                                                ARM64_DMA_CHIP, names="`/raw/dma` on node 0")),
     # The chip starts its A53 cores itself, so two A53 nodes and two A53 cores stand on `none`.
     (None, partitioned("imx", IMX_PAIR, {1: [("cluster: m7", "cluster: a53")]}, [], IMX_AMP)),
     (None, composed("imx8mp-evk.yaml", IMX_SYSTEM, [], [],
@@ -2967,6 +2981,9 @@ SCENARIOS = [
                                           [("esp32c6/chip.yaml", C6_HP_NARROW)])),
     (None, partitioned("rp", RP_PAIR, {0: [("    maps: { /shm/book: rw }", "    maps: { /shm/book: ro }")]}, [], RP_AMP)),
     (None, composed("pizero2350.yaml", RP_WATCHER, [], [], manifest=RP_MANIFEST)),
+    ("ownership.kernel", composed("pizero2350.yaml", RP_WATCHER, [("    watches: [witness]\n", "    devices: [/raw/watchdog]\n")],
+                                  [("    devices: ", "ownership.kernel")], manifest=RP_MANIFEST,
+                                  names="device `watchdog`, which the kernel holds for life")),
     (None, partitioned("rp", RP_PAIR, {0: [("    uses: [/amp/3]\n", "    uses: [/amp/3]\n    devices: [/raw/uart0/0, /raw/uart0/1]\n")]},
                        [], RP_AMP, [("rp2350/chip.yaml", RP_UART_REPEAT)])),
     ("partition.gate-budget", partitioned("rp", RP_PAIR,

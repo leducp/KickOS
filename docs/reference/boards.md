@@ -526,9 +526,10 @@ under the board file's `reserved_pins` goes only to a task that names it, and on
 `ref:`. A clock, reset, power, pad or bus-control block outside every span is never grantable
 (see [architecture.md](architecture.md)). Inside a span, a row marked `owner: kernel` stays the
 kernel's. RP2040's watchdog block is one: its TICK generator clocks TIMER, the kernel's
-timebase, so a window over it would be a window over the kernel's clock. Every other declared
-watchdog is a device a task may be granted, the i.MX 8M Plus WDOG1 included: the A53 kernel
-still resets through its software reset, by its own mapping of the device space, which no grant
+timebase, so a window over it would be a window over the kernel's clock. RP2350's is another: its
+ACCESSCTRL register lets only privileged code reach it, so a task's first access would fault. Every
+other declared watchdog is a device a task may be granted, the i.MX 8M Plus WDOG1 included: the A53
+kernel still resets through its software reset, by its own mapping of the device space, which no grant
 changes (maintainer, 2026-11-25). A task granted a watchdog can reset the part whenever it
 chooses: a task granted WDOG1 can reset the whole i.MX 8M Plus. Each i.MX 8M Plus WDOG also has a
 power-down counter that asserts `WDOG_B` 16 s after any reset. The kernel disables it on WDOG1 and

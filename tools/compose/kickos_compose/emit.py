@@ -203,6 +203,11 @@ def emits_gate(manifest, chip):
 def single_gate(f, admitted):
     """The gate rows of one composition, the node its manifest states holding its grants."""
     manifest = admitted.manifest
+    gate = admitted.chip.partition_gate
+    # The ESP32-C6's `apm` stands between user mode and every device, so its kernel programs it on a
+    # build of one node too. Another gate only keeps a node from another's devices.
+    if manifest.amp_nodes is None and gate is not None and gate.kind != "apm":
+        return []
     own = manifest.amp_node or 0
     grants = [(own, grant) for task in admitted.tasks for grant in task.grants if grant.space == "mem"]
     grants = grants + [(own, grant) for grant in admitted.dynamic.grants if grant.space == "mem"]

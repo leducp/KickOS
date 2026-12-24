@@ -17,7 +17,7 @@ import tempfile
 import unittest
 
 from kickos_compose import emit, partition
-from test_arms import (ARM64_AMP, ARM64_UNPINNED, MANIFESTS, PLATFORM, PONG, RIGHT_BITS, SYSTEMS, TREE, VIRTIO,
+from test_arms import (ARM64_AMP, ARM64_UNPINNED, MANIFESTS, PLATFORM, PONG, RIGHT_BITS, SYSTEMS, TREE,
                        XMC_HOSTED, mutate, read, write)
 
 # The xmc golden's sensor: slot 0 and every right xmcssc checks.
@@ -45,7 +45,7 @@ VARIANTS = [
     ("qemu-x86_64.yaml", "qemu-x86_64-programs.yaml",
      [("program: main", "program: app-prog"), ("program: health", "program: main")], None),
     ("qemu-arm64.yaml", "qemu-arm64-variant.yaml", [
-        ("devices: [/raw/rtc]", VIRTIO % "bus_master, coarse_gate" + "\n    lines: { irq: /raw/virtio/3/irq }"),
+        ("devices: [/raw/rtc]", "devices: [/raw/rtc, /raw/gpio]\n    lines: { irq: /raw/virtio/3/irq }"),
         ("cache: cached", "cache: uncached"),
         ("ends: never", "ends: health"),
         ("heap: 65536\n", "heap: 65536\ninit: { priority: 5 }\n"),
@@ -130,7 +130,7 @@ EXPECTED = {
     ],
     "qemu-arm64-variant.yaml": [
         ("task", {"name": "health"}, {"authority": "memory,system"}),
-        ("grant", {"path": "/raw/virtio/31"}, {"base": "0xA003E00", "size": "0x200", "window": "1"}),
+        ("grant", {"path": "/raw/gpio"}, {"base": "0x9030000", "size": "0x1000", "window": "1"}),
         ("grant", {"kind": "line"}, {"window": "none", "cap_slot": "cap0+0"}),
         ("grant", {"kind": "line"}, {"path": "/raw/virtio/3/irq", "line": "51", "line_index": "0"}),
         ("header", {}, {"flags": "ends_task", "ends_task": "2", "init_priority": "5"}),

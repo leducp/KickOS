@@ -7,8 +7,7 @@
 # the task's space maps it at, and tasks are placed on cores.
 #
 # Admission refuses what it refuses for xmc4800-relax.yaml, and on this board also:
-#   * a device window that is not whole pages, unless its page holds another device's window
-#     and the task accepts `coarse_gate`;
+#   * a device window that is not whole pages;
 #   * a `core` the kernel build lacks, and a task taking a line without one `core`.
 
 version: 1
