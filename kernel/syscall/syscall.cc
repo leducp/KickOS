@@ -367,6 +367,8 @@ namespace kickos
         Thread* const c = sched::current();
         if (c != nullptr and c->cancel_kind != CANCEL_NONE and not c->dying)
         {
+            // A console driver's create reaches this with the console half handed over.
+            kconsole_slain();
             sched::exit_current(KOS_EXIT_CANCELLED, sched::EXIT_RETURN);
         }
         if (c != nullptr)

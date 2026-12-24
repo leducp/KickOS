@@ -2415,11 +2415,17 @@ namespace kickos
             return 0;
         }
 
-        // Claims declaration `d`'s lines into `entry`, bound as driver_admit resolved them. Caller
-        // holds IrqLock.
+        // Claims declaration `d`'s lines into `entry`, bound as driver_admit resolved them, the
+        // kernel console's own one short of its line (irq_declared_seat). Caller holds IrqLock,
+        // ahead of the publish.
         __attribute__((noinline)) int driver_lines(Thread* entry, kos_task_decl const& d,
                                                    LinesNote const& note)
         {
+            int freed = -1;
+            if ((d.flags & KOS_DECL_CONSOLE) != 0)
+            {
+                freed = console_tx_line();
+            }
             kos_decl_grant const* const g = image_decl_grants(&d);
             uint8_t line = 0;
             for (uint16_t k = 0; k < d.grant_count; k++)
@@ -2429,7 +2435,8 @@ namespace kickos
                     continue;
                 }
                 int const rc = irq_declared_claim(entry, g[k].line, g[k].trigger, note.core,
-                                                  g[k].slot, note.n, note.obj, line);
+                                                  g[k].slot, note.n, note.obj, line,
+                                                  g[k].line == freed);
                 if (rc != 0)
                 {
                     return rc;
@@ -2587,8 +2594,6 @@ namespace kickos
             p.stack_base = tp.stack;
             p.stack_size = tp.stack_size;
             p.authority = d.authority;
-            // Resolved before the publish, which can switch this creator out and let another
-            // create rewrite the shared stages.
             LinesNote note;
             if (driver)
             {
@@ -2622,6 +2627,16 @@ namespace kickos
             {
                 task_ready_seat(t, ready);
             }
+            // Ahead of the publish: a refusal has to leave a working console behind.
+            if (driver)
+            {
+                rc = driver_lines(held, d, note);
+                if (rc != 0)
+                {
+                    task_drop_hold(t, lock);
+                    return rc;
+                }
+            }
             bool const console = driver and (d.flags & KOS_DECL_CONSOLE) != 0;
             if (console)
             {
@@ -2632,16 +2647,6 @@ namespace kickos
                     return rc;
                 }
                 out->published = true;
-            }
-            if (driver)
-            {
-                // Past the publish, which frees the console's own line from the kernel's handler.
-                rc = driver_lines(held, d, note);
-                if (rc != 0)
-                {
-                    task_drop_hold(t, lock);
-                    return rc;
-                }
             }
             out->entry = kernel().threads.handle_for(kernel().threads.index_of(held));
             if (pending)
@@ -2718,6 +2723,12 @@ namespace kickos
             // this creator's priority. A create that failed past the publish has ended its task,
             // whose death set_user acts on.
             console_publish_drain();
+            while (not irq_declared_seat())
+            {
+#if KICKOS_ARCH_IRQ_WINDOW
+                arch_irq_window();
+#endif
+            }
             console_owner_set_user(); // strictly after the drain
             if (rc == 0)
             {

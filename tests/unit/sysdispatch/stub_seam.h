@@ -47,6 +47,8 @@ namespace kickos
         // What console_handover_begin runs once, a console driver's create standing just past
         // its publish with the lock still held; null for nothing.
         extern void (*g_handover_begin_probe)(void);
+        // The kernel console's own transmit line, or -1 for none.
+        extern int g_console_line;
         // The device apertures arch_window_apertures answers, which hold no console window: one
         // page, and one wider than a create maps in its first pass.
         constexpr uintptr_t STUB_DEVICE_BASE = 0x50000000u;

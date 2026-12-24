@@ -137,6 +137,21 @@ namespace kickos
                 return false;
             }
 
+            // The kernel console's transmit line, its handler, and what the publish does to it.
+            constexpr int CONSOLE_LINE = LINE + 2;
+            uint32_t g_console_raises = 0;
+            int g_thief_rc = PROBE_UNRUN;
+
+            void console_isr(void*)
+            {
+                g_console_raises++;
+            }
+
+            void detach_the_console_line()
+            {
+                irq_detach(CONSOLE_LINE);
+            }
+
             // The creator spawns a thread on the device its console driver declares.
             void spawn_on_the_device()
             {
@@ -209,6 +224,7 @@ namespace kickos
                     g_block = {};
                     g_handover_probe = nullptr;
                     g_handover_begin_probe = nullptr;
+                    g_console_line = -1;
                     g_saw_pending = false;
                     g_racer_rc = PROBE_UNRUN;
                 }
@@ -278,6 +294,18 @@ namespace kickos
                               nullptr);
                     ASSERT_TRUE(obj_ref_inc(CapType::CAP_ENDPOINT, handle, rights));
                     g_block.caps[0] = {at, rights};
+                }
+
+                // con served through its first delegated capability, its line bound to the second.
+                void console_with_a_line()
+                {
+                    kos_cap_grant const note = g_block.caps[0];
+                    console_endpoint(CAP_SIGNAL | CAP_TRANSFER | CAP_HANDOUT);
+                    g_block.caps[1] = note;
+                    g_block.p.cap_count = 2;
+                    g_decls.decl[2].grants = grant_at(2);
+                    g_decls.decl[2].grant_count = 1u;
+                    g_decls.decl[2].notify = 2u;
                 }
 
                 // The console endpoint, its slot taken and freed until the top bit of its
@@ -519,9 +547,11 @@ namespace kickos
             uint16_t const taken = static_cast<uint16_t>(note_);
             uint16_t const absent = static_cast<uint16_t>(thread_cap_capacity(c));
             int const bindings = bindings_held();
-            EXPECT_EQ(irq_declared_claim(c, LINE, KOS_IRQ_EDGE, kickos_kernel_core(), taken, n, obj, 0),
+            EXPECT_EQ(irq_declared_claim(c, LINE, KOS_IRQ_EDGE, kickos_kernel_core(), taken, n, obj, 0,
+                                         false),
                       -KOS_EINVAL);
-            EXPECT_EQ(irq_declared_claim(c, LINE, KOS_IRQ_EDGE, kickos_kernel_core(), absent, n, obj, 0),
+            EXPECT_EQ(irq_declared_claim(c, LINE, KOS_IRQ_EDGE, kickos_kernel_core(), absent, n, obj, 0,
+                                         false),
                       -KOS_EINVAL);
             EXPECT_EQ(static_cast<CapType>(cap_lookup(c, note_)->type), CapType::CAP_NOTIFY);
             EXPECT_EQ(bindings_held(), bindings) << "a refused claim kept its binding";
@@ -585,35 +615,103 @@ namespace kickos
                 << "the task's ready endpoint was not seated";
         }
 
-        // The console is published before the lines are claimed: a refused claim past the publish
-        // ends the task, and the console with it, and leaves the kernel's own console behind.
-        TEST_F(DriverCreate, a_line_claim_refused_past_the_console_publish_ends_the_task_and_its_console)
+        // A refused claim comes before the publish and the kernel's console stays as it was, for the
+        // console's own line, which the publish frees, as for any other.
+        TEST_F(DriverCreate, a_refused_line_claim_leaves_the_kernel_s_console_alone)
         {
             root(AUTH_TASKS | AUTH_IRQ | AUTH_CONSOLE);
-            kos_cap_grant const note = g_block.caps[0];
-            console_endpoint(CAP_SIGNAL | CAP_TRANSFER | CAP_HANDOUT);
-            g_block.caps[1] = note;
-            g_block.p.cap_count = 2;
-            g_decls.decl[2].grants = grant_at(2);
-            g_decls.decl[2].grant_count = 1u;
-            g_decls.decl[2].notify = 2u;
+            console_with_a_line();
+            ASSERT_TRUE(irq_attach(CONSOLE_LINE, console_isr, nullptr));
             uint32_t const begun = g_handovers_begun;
             uint32_t const done = g_handovers_done;
-            fill_bindings(0);
-
-            refused("con", -KOS_ENOMEM, "a line claim past the publish");
-
-            EXPECT_EQ(g_handovers_begun, begun + 1u) << "the refusal came before the publish";
-            EXPECT_EQ(g_handovers_done, done + 1u) << "the console was not handed back";
-            Endpoint* const ep = cap_console_endpoint();
-            ASSERT_NE(ep, nullptr);
-            Thread* const e = slain_entry();
-            ASSERT_NE(e, nullptr) << "the refused task's entry thread is not slain";
-            unfill_bindings();
-            end(e);
-            EXPECT_EQ(ep->console, EP_CONSOLE_ENDED) << "the console outlives its refused task";
+            for (int const own : {-1, CONSOLE_LINE})
+            {
+                g_console_line = own;
+                if (own < 0)
+                {
+                    g_decls.grant[2].line = LINE;
+                }
+                else
+                {
+                    g_decls.grant[2].line = CONSOLE_LINE;
+                }
+                fill_bindings(0);
+                refused("con", -KOS_ENOMEM, "a line claim with the binding pool full");
+                unfill_bindings();
+                EXPECT_EQ(g_handovers_begun, begun) << "the console was handed over";
+                EXPECT_EQ(g_handovers_done, done);
+                EXPECT_EQ(cap_console_endpoint(), nullptr) << "the console was published";
+                Thread* const e = slain_entry();
+                ASSERT_NE(e, nullptr) << "the refused task's entry thread is not slain";
+                end(e);
+            }
+            g_handover_begin_probe = detach_the_console_line;
             kos_task_t h = KOS_TASK_NONE;
             EXPECT_EQ(create("con", &h), 0) << "the declaration starts again once its task is dead";
+        }
+
+        // The console's own line is claimed ahead of the publish without touching it: a later
+        // line's refusal ends the task, and the kernel's handler still has the line.
+        TEST_F(DriverCreate, a_refusal_past_the_console_s_own_claim_leaves_the_line_to_the_kernel)
+        {
+            root(AUTH_TASKS | AUTH_IRQ | AUTH_CONSOLE);
+            console_with_a_line();
+            g_console_line = CONSOLE_LINE;
+            ASSERT_TRUE(irq_attach(CONSOLE_LINE, console_isr, nullptr));
+            g_decls.decl[2].grants = grant_at(2);
+            g_decls.decl[2].grant_count = 2u;
+            g_decls.grant[3].slot = LINE_SLOT + 2u;
+            fill_bindings(1);
+
+            refused("con", -KOS_ENOMEM, "the second line's claim");
+
+            Thread* const e = slain_entry();
+            ASSERT_NE(e, nullptr);
+            uint32_t other = KCAP_INVALID;
+            end(e);
+            unfill_bindings();
+            g_console_raises = 0;
+            kickos_isr_irq(CONSOLE_LINE);
+            EXPECT_EQ(g_console_raises, 1u) << "the refused create took the kernel's console line";
+            EXPECT_EQ(irq_claim(sched::current(), CONSOLE_LINE, 0, &other), -KOS_EBUSY);
+            detach_the_console_line();
+            EXPECT_EQ(irq_claim(sched::current(), CONSOLE_LINE, 0, &other), 0)
+                << "the dead claim still holds the freed line";
+        }
+
+        // Between the publish and the driver's start the line is bound to nothing, and it is the
+        // driver's all the same.
+        TEST_F(DriverCreate, the_console_s_own_line_goes_from_the_kernel_to_the_driver_and_no_other)
+        {
+            root(AUTH_TASKS | AUTH_IRQ | AUTH_CONSOLE);
+            console_with_a_line();
+            g_console_line = CONSOLE_LINE;
+            ASSERT_TRUE(irq_attach(CONSOLE_LINE, console_isr, nullptr));
+            g_console_raises = 0;
+            g_thief_rc = PROBE_UNRUN;
+            g_handover_begin_probe = []() {
+                detach_the_console_line();
+                uint32_t stolen = KCAP_INVALID;
+                g_thief_rc = irq_claim(sched::current(), CONSOLE_LINE, 0, &stolen);
+            };
+            kos_task_t h = KOS_TASK_NONE;
+            ASSERT_EQ(create("con", &h), 0);
+            EXPECT_EQ(g_thief_rc, -KOS_EBUSY) << "another claim took the line mid-handover";
+            Thread* const e = entry_of(h);
+            ASSERT_NE(e, nullptr);
+            {
+                IrqLock lock;
+                CapEntry const* const line = cap_lookup(e, LINE_SLOT + 1u);
+                ASSERT_NE(line, nullptr);
+                IrqBinding const* const b =
+                    kernel().irq_bindings.resolve(static_cast<int>(line->obj));
+                ASSERT_NE(b, nullptr);
+                EXPECT_EQ(b->line, CONSOLE_LINE);
+                EXPECT_TRUE(b->needs_rearm) << "the driver's first wait would leave its line masked";
+                kickos_isr_irq(CONSOLE_LINE);
+                EXPECT_TRUE(b->fired) << "the line does not raise the driver's notification";
+            }
+            EXPECT_EQ(g_console_raises, 0u);
         }
 
         // A refusal past the first line claim gives that line back with the task's end, and spends
@@ -643,13 +741,7 @@ namespace kickos
         TEST_F(DriverCreate, a_console_driver_s_lines_bind_as_admitted_whatever_the_publish_lets_run)
         {
             root(AUTH_TASKS | AUTH_IRQ | AUTH_CONSOLE);
-            kos_cap_grant const note = g_block.caps[0];
-            console_endpoint(CAP_SIGNAL | CAP_TRANSFER | CAP_HANDOUT);
-            g_block.caps[1] = note;
-            g_block.p.cap_count = 2;
-            g_decls.decl[2].grants = grant_at(2);
-            g_decls.decl[2].grant_count = 1u;
-            g_decls.decl[2].notify = 2u;
+            console_with_a_line();
             g_handover_begin_probe = []() {
                 for (kos_cap_grant& g : kernel().grant_stage)
                 {

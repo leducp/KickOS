@@ -561,7 +561,8 @@ touches the device under it: the publisher parks on the console (`console_publis
 last counted writer's leave wakes it, so a writer below its priority runs to that leave. Those
 writers never block, so a kill standing against the publisher does not end the wait, and a
 writer slain inside the bracket leaves it with its exit (`kconsole_slain`). A publisher slain
-in the drain never hands the console over: its exit stores `RECLAIMED`, so the console is the
+in the drain, or killed or slain between two passes of its create before it, never hands the
+console over: its exit stores `RECLAIMED`, so the console is the
 kernel's, polled, until the next publish, and the records held since the hand-off began are
 written then. The panic path
 funnels through `kpanic_enter`, which flips the UART to `PANICKED` and polled-prints; a panic
@@ -741,7 +742,8 @@ them (`system/init/compose/driver_path.cc`); `user/apps/common/initdemo` open-co
 sequence with the console publish call instead, being the handover demo rather than a driver.
 
 **Publish and driver start are ONE atomic act.** A console driver's create refuses, before it
-publishes, everything it can know: the endpoint, the window, the lines. A publish leaves
+publishes, everything it can know: the endpoint, the window, and the lines, which it claims first,
+the kernel console's own among them (`architecture.md`, "A packaged driver's create"). A publish leaves
 `g_stdout_target` naming an endpoint with no receiver while the task it was published for lives,
 and every task started afterwards then parks on its first `printf` until a receiver comes. The
 kernel cannot tell "published" from "published and served", so the publisher starts no
