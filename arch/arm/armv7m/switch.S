@@ -154,7 +154,7 @@
     FRAME_UNDER_HI \bad
     .endm
 
-    .text
+    .section .text.hot.kickos_switch, "ax", %progbits
 
 /* PendSV_Handler runs at the lowest priority, so a switch requested from an ISR happens on
    the way back to thread level. */

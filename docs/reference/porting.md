@@ -565,8 +565,10 @@ lists, the conversion buffer, the signal table) allocated in its task's heap.
    family's `common/image.ld`, and configure refuses a chip with neither. A section only the kernel may supply (the vector table,
    a boot block, `.init`, `.fini`) is kept through `KICKOS_KERNEL_KEEP(<name>)`
    (`arch/common/sections.ld.h`), never a bare `KEEP(*(<name>))`: it selects the kernel's
-   inputs alone, so an image's section of the same name is an orphan and the link refuses it,
-   and the chip's constants and peripheral base addresses in its chip file
+   inputs alone, so an image's section of the same name is an orphan and the link refuses it.
+   A chip that runs the kernel from flash behind a cache puts `KICKOS_KERNEL_HOT_TEXT`
+   (`arch/common/sections.ld.h`) ahead of the kernel's `.text`, as `cortexm.ld.h` does.
+   The chip's constants and peripheral base addresses go in its chip file
    `platform/<chip>/chip.yaml`, from which configure writes `kickos/chip_limits.h`,
    `kickos/chip_mmap.h`, `irq.h`, `chip_layout.h`, `chip_tables.h` and `chip.cmake`
    into the build tree. **The chip code names no
@@ -3247,8 +3249,8 @@ save-frame, deferred switch.
 
 A thread that blocks and a thread that is preempted are saved alike, 30 words each way, and every rv32
 switch is a trap. A second, shorter frame for a thread that blocks was measured and refused. On the
-ESP32-C6 the most it could save is 167 cycles a switch: 2.7 percent of an 8-byte call and reply (6130
-cycles), 5.6 percent of a handoff between two threads (2984 cycles). The expected saving was about two thirds
+ESP32-C6 the most it could save is 167 cycles a switch: 3.9 percent of an 8-byte call and reply (4326
+cycles), 6.9 percent of a handoff between two threads (2420 cycles). The expected saving was about two thirds
 of that. The price is two frame layouts at each of the four places that resume a thread. rv32 is not the
 slow one either: the save, the restore and the protection commit take 219 cycles there and 327 on the
 STM32F411. That Arm figure is a floor: neither the hardware's own stacking nor the MPU descriptor write is

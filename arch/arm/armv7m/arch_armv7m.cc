@@ -283,6 +283,7 @@ void arch_ctx_redirect(struct arch_context* ctx, void (*entry)(void* arg),
 }
 
 // --- Critical section: raise BASEPRI to the kernel lock threshold -----------
+[[gnu::hot]]
 arch_irq_state_t arch_irq_save(void)
 {
     uint32_t prev;

@@ -90,6 +90,7 @@ namespace kickos
     }
 
 #if not KICKOS_REENT_PER_THREAD
+    [[gnu::hot]]
     void reent_seat(Thread const* t)
     {
         Task const* const tk = t->task;

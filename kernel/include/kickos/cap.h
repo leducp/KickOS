@@ -176,8 +176,9 @@ namespace kickos
         // (kcap_free_link below).
         int32_t obj;
         // The whole generation of the object `obj` names, at the install; a pool handle
-        // carries its low 16 bits. Read through cap_obj_live or cap_obj. A CAP_WATCH, whose
-        // reference pins its object, holds its two list links here instead, armed or raised.
+        // carries its low 16 bits. Read through cap_resolve_e, cap_obj_live or cap_obj. A
+        // CAP_WATCH, whose reference pins its object, holds its two list links here instead,
+        // armed or raised.
         uint32_t obj_gen;
         uint8_t type : KCAP_TYPE_BITS;
         // CAP_REPLY's call sequence, low half. cap_install_at zeroes both halves, so no entry
@@ -277,6 +278,7 @@ namespace kickos
                   "the widest table is whole chunks within the width ceiling");
 
     // The entry a thread-relative index names. `index` must already be bound-tested.
+    [[gnu::hot]]
     inline CapEntry* cap_slot(CapEntry* const* dir, uint32_t index)
     {
         return dir[index >> KCAP_CHUNK_SHIFT] + (index & (KCAP_CHUNK_SLOTS - 1u));
@@ -516,10 +518,10 @@ namespace kickos
     // Carve the slab and thread the free list. Call once, before any thread exists.
     void cap_slab_init();
 
-    // Forget the published stdout target and the far one, so no cap_install_defaults seat and no
-    // note-site comparison can match a handle from a previous life. It drops the NAME and not the
-    // kernel's reference on that endpoint, so it is sound ONLY as part of resetting the endpoint
-    // pool.
+    // Seat "no stdout target" and "no far one": at boot, in each instance, and with a reset of
+    // the endpoint pool, so no cap_install_defaults seat and no note-site comparison can match a
+    // handle from a previous life. It drops the NAME and not the kernel's reference on that
+    // endpoint, so it is sound ONLY with that pool empty.
     void cap_console_reset();
 
     // The one resolve chokepoint: validate a per-thread cap handle and return the named
@@ -569,7 +571,8 @@ namespace kickos
 
     // Install at a specified empty index without changing the refcount, and return the entry.
     // Delegated cap i uses child index KICKOS_CAP_FIRST_DYNAMIC + i. Panics in every build on an
-    // index cap_slot_vacant refuses, so a caller handed the index tests it first.
+    // index cap_slot_vacant refuses, so a caller handed the index tests it first. `obj_handle` must
+    // name a live object now: no lookup asks its pool again.
     //
     // `badge` is NOT defaulted, and that is the whole of it: a released entry keeps the badge
     // its last occupant left, so every install site has to say what this one carries.

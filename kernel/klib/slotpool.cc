@@ -49,6 +49,7 @@ namespace kickos
     }
 
     // O(1).
+    [[gnu::hot]]
     int slot_live_index(SlotPoolState const& st, SlotArrays const* a, int handle)
     {
         uint32_t const u = static_cast<uint32_t>(handle);

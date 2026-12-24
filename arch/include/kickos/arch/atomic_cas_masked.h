@@ -12,6 +12,7 @@
 // interrupts masked. Atomic against a user thread only because a user compare-and-swap
 // switched out between its load and its store fails that store, and only while no interrupt
 // handler writes the word.
+[[gnu::hot]]
 inline bool arch_cas_u32(uint32_t* word, uint32_t* expected, uint32_t desired)
 {
     uint32_t volatile* const w = word;

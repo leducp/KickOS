@@ -154,6 +154,7 @@ uint32_t arch_mpu_encode(struct arch_mpu_region const* regions, size_t n,
 // re-enable: PendSV is lowest priority, so a device IRQ could otherwise preempt a
 // half-programmed MPU, the caller's BASEPRI IrqLock having lapsed by then. Every descriptor
 // here is a per-thread grant, which is what makes the MPU_CTRL zeroing below sound.
+[[gnu::hot]]
 void kickos_arch_mpu_commit(void)
 {
     struct arch_mpu_encoded const* const img = kickos_arm_mpu_pending();

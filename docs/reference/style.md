@@ -52,6 +52,13 @@ further down: it binds every tracked file.
   plus the file path. **gated**
 - **Fixed-width C99 types**: `uint8_t`, `int32_t`, `size_t`. Avoid `long`, `short` and bare
   `unsigned` except where a foreign ABI dictates them, and say so at the declaration when it does.
+- **`[[gnu::hot]]` marks a kernel function that runs on every call, reply, wait, wake, thread
+  switch or interrupt delivery**, on its own line above the definition, or after `extern "C"`. The linker lays those
+  functions side by side, so they do not evict one another from a small flash cache. It changes no
+  instruction at `-Os`, and a function left unmarked costs time and nothing else. An assembly file
+  does the same with a `.text.hot.<name>` section. The marked functions together must fit an 8 KB
+  flash cache: keep it off error paths, set-up code, and a large function of which one call runs a
+  small part, as `syscall_dispatch`.
 - **A header holds what must be a header**: templates, `constexpr`, and declarations. A
   non-template function body goes in a `.cc` -- `user/src/` for the user substrate -- so the
   tree carries one definition rather than a copy per including TU for the linker to fold.

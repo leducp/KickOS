@@ -64,6 +64,7 @@ SECTIONS
 
     .text : ALIGN(4)
     {
+        KICKOS_KERNEL_HOT_TEXT
         KICKOS_KERNEL_SECTIONS(.text .text.*)
         KICKOS_CODE_DEBRIS_SECTIONS
         KICKOS_KERNEL_SECTIONS(P P_*)          /* RX-native code (libc/libgcc) */

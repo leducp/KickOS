@@ -103,11 +103,13 @@ namespace kickos
     // A separate entry, not a branch: check_trap_redzone.sh walks the callgraph, and a runtime
     // `if (arch_in_isr())` is invisible to it. Merging the two entries puts arch_ipi_wait's
     // panic tail on the interrupt path and overruns its red zone.
+    [[gnu::hot]]
     void irq_line_op_local(int line, LineOp op)
     {
         line_op_here(line, op);
     }
 
+    [[gnu::hot]]
     void irq_line_op(int line, LineOp op, Held)
     {
 #if KICKOS_KERNEL_CORES > 1

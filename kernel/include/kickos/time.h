@@ -79,6 +79,7 @@ namespace kickos
     bool ktime_limit_word_passed(uint64_t word, uint32_t kind);
     void ktime_limit_word_arm(Thread* t, uint64_t word, uint32_t kind, Held held);
     // Whether `limit` allows no wait at all: a deadline its clock has read.
+    [[gnu::hot]]
     inline bool ktime_limit_passed(WaitLimit const& limit)
     {
         if (limit.none())
@@ -91,6 +92,7 @@ namespace kickos
     // OTHER queue can be unwound when it passes; no limit arms nothing. A realtime one is kept on
     // the monotonic timeline, marked, and moved by every set of the realtime clock while it is
     // queued. `t` is the calling core's current thread, parking in the caller's span.
+    [[gnu::hot]]
     inline void ktime_limit_arm(Thread* t, WaitLimit const& limit, Held held)
     {
         if (limit.none())

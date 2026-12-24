@@ -553,6 +553,7 @@ namespace kickos
         // Above one core a pass places what it made READY and did not take: the woken thread
         // and the ones it declined here, the displaced one in switch_book. A parked or exiting
         // thread is placed by whatever readies it next.
+        [[gnu::hot]]
         void pick_and_seat(Thread* woken, Held held)
         {
             KernelCore const me = kickos_kernel_core();
@@ -782,6 +783,7 @@ namespace kickos
             arch_start(&kernel().boot(me), &first->ctx);
         }
 
+        [[gnu::hot]]
         void reschedule(Thread* woken, Held held)
         {
             KICKOS_ASSERT_EXCLUSION_HELD();
@@ -789,6 +791,7 @@ namespace kickos
         }
 
 #if KICKOS_ARCH_HAS_IPC_FASTPATH
+        [[gnu::hot]]
         struct arch_context* switch_prepare(Thread* next, Held held)
         {
             KICKOS_ASSERT_EXCLUSION_HELD();
@@ -804,6 +807,7 @@ namespace kickos
             reschedule(nullptr, lock);
         }
 
+        [[gnu::hot]]
         void detach_current(Thread* c, Held)
         {
             KICKOS_ASSERT_EXCLUSION_HELD();
@@ -818,6 +822,7 @@ namespace kickos
             policy_on_remove(c);
         }
 
+        [[gnu::hot]]
         bool wake_no_resched(Thread* t, Held held)
         {
             KICKOS_ASSERT_EXCLUSION_HELD();
@@ -850,6 +855,7 @@ namespace kickos
             return true;
         }
 
+        [[gnu::hot]]
         void resched_after_wake(Thread* t, Held held)
         {
             KICKOS_ASSERT_EXCLUSION_HELD();
@@ -878,6 +884,7 @@ namespace kickos
         }
 #endif
 
+        [[gnu::hot]]
         void wake(Thread* t, Held held)
         {
             KICKOS_ASSERT_EXCLUSION_HELD();
@@ -887,6 +894,7 @@ namespace kickos
             }
         }
 
+        [[gnu::hot]]
         void set_prio(Thread* t, uint8_t p, [[maybe_unused]] Held held)
         {
             KICKOS_ASSERT_EXCLUSION_HELD();
@@ -1222,6 +1230,7 @@ namespace kickos
             }
         }
 
+        [[gnu::hot]]
         Thread* current()
         {
 #if defined(KICKOS_ARCH_CURRENT_ONE_READ)
@@ -1254,6 +1263,7 @@ namespace kickos
             return false;
         }
 #endif
+        [[gnu::hot]]
         uint64_t next_timed_event(Thread const* t)
         {
             return policy_next_timed_event(t);

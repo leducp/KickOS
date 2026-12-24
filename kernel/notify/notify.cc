@@ -39,6 +39,7 @@ namespace kickos
                 cap_resolve_e(c, cap_handle, CapType::CAP_NOTIFY, need, err));
         }
 
+        [[gnu::hot]]
         Notification* bound_object_of(Thread* c)
         {
             if (c == nullptr or c->notify_bound == KOS_NOTIFY_UNBOUND)
@@ -151,6 +152,7 @@ namespace kickos
     {
         // Latch `bit` and detach the waiter it wakes, answering that waiter, or nullptr when
         // the bit stays pending. The caller wakes the waiter itself.
+        [[gnu::hot]]
         Thread* raise_take(Notification* n, uint32_t bit, bool* changed)
         {
             *changed = (n->pending & bit) == 0u;
@@ -182,6 +184,7 @@ namespace kickos
         }
     }
 
+    [[gnu::hot]]
     bool notify_raise(Notification* n, uint32_t bit)
     {
         IrqLock lock;
@@ -330,6 +333,7 @@ namespace kickos
         k.notifies.free(obj_handle);
     }
 
+    [[gnu::hot]]
     uint32_t notify_pending_of(Thread* c)
     {
         Notification const* const n = bound_object_of(c);
@@ -407,6 +411,7 @@ namespace kickos
     }
 #endif
 
+    [[gnu::hot]]
     uint32_t notify_wait_enter(Thread* c, uint32_t mask, Held held)
     {
         Notification* const n = bound_object_of(c);
@@ -421,6 +426,7 @@ namespace kickos
         return mask;
     }
 
+    [[gnu::hot]]
     bool notify_lend_woken(Thread* t)
     {
         Notification* const n = bound_object_of(t);
@@ -439,6 +445,7 @@ namespace kickos
         }
     }
 
+    [[gnu::hot]]
     int notify_wait_leave(Thread* c, uint32_t opened, uintptr_t out, Held)
     {
         Notification* const n = bound_object_of(c);
@@ -450,6 +457,7 @@ namespace kickos
         return deliver_pending(c, n, opened, out);
     }
 
+    [[gnu::hot]]
     int64_t notify_wait(Thread* c, uint32_t mask, uint64_t deadline)
     {
         WaitLimit const limit(deadline);

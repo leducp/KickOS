@@ -184,6 +184,7 @@ namespace kickos
 #endif
     }
 
+    [[gnu::hot]]
     Thread* policy_pick_next()
     {
 #if KICKOS_KERNEL_CORES > 1
@@ -215,6 +216,7 @@ namespace kickos
 #endif
     }
 
+    [[gnu::hot]]
     void policy_on_ready(Thread* t, bool lowered)
     {
         // Not an RR thread: its slice is armed again when it runs out under a lent priority, so
@@ -222,6 +224,7 @@ namespace kickos
         rq_push(t, lowered and (t->policy != Policy::RR or t->quantum_ns == 0));
     }
 
+    [[gnu::hot]]
     void policy_on_remove(Thread* t)
     {
         rq_remove(t);
@@ -275,6 +278,7 @@ namespace kickos
         arm_slice(t);
     }
 
+    [[gnu::hot]]
     bool policy_on_switch_in_booked(Thread* t)
     {
         if (t->policy != Policy::RR or t->quantum_ns == 0)
@@ -290,6 +294,7 @@ namespace kickos
         return ktime_floored(ktime_now(), d) == d;
     }
 
+    [[gnu::hot]]
     uint64_t policy_next_timed_event(Thread const* t)
     {
         if (t == nullptr or t->policy != Policy::RR or t->quantum_ns == 0)

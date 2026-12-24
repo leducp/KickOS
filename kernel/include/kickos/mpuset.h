@@ -309,6 +309,7 @@ namespace kickos
             encode();
         }
 
+        [[gnu::hot]]
         void apply() const
         {
 #if KICKOS_HAVE_MPU

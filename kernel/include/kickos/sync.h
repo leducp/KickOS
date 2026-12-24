@@ -37,6 +37,7 @@ namespace kickos
     class ParkToken
     {
     public:
+        [[gnu::hot]]
         [[nodiscard]] bool cancelled() const
         {
             return c_->cancel_kind != CANCEL_NONE and not c_->dying;

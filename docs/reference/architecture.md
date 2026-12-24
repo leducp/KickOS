@@ -1745,7 +1745,7 @@ by the composer (maintainer, 2026-10-22; `tools/compose/kickos_compose/supply.py
   whole chunks. Do not recompute the `.bss` cost: the composer's widths and the slab size it emits
   are the authority (`tools/compose/kickos_compose/supply.py`). A `CapEntry` is
   16 bytes and **fully spent**: the global object handle and the whole 32-bit generation of the
-  pool slot it names, checked on every lookup (`cap_obj`), `CapType`, the rights bits, the
+  pool slot it names, checked on every lookup (`cap_resolve_e`), `CapType`, the rights bits, the
   cap-gen, a `CAP_REPLY`'s 8-bit call sequence packed into the spare bits beside the type and the
   rights (`KCAP_REPLY_SEQ_LO_BITS` / `KCAP_REPLY_SEQ_HI_BITS`, seated by `cap_reply_seq_seat`), and
   the 32-bit badge of an endpoint or a notification capability (`cap_badge_seat`).

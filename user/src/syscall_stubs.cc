@@ -108,18 +108,9 @@ int32_t kos_call(kos_cap_t ep, void* buf, size_t send_len, size_t recv_cap,
     if (kos_limit_word(until.ns) == KOS_LIMIT_NONE and send_len <= (size_t)KOS_CALL_REG_BYTES
         and recv_cap <= (size_t)KOS_CALL_REG_BYTES)
     {
+        // The kernel reads send_len bytes of the payload, so the words past them stay unset.
         uint32_t io[KOS_CALL_REG_WORDS + 3];
-        unsigned char* const payload = reinterpret_cast<unsigned char*>(&io[3]);
-        unsigned char const* const src = static_cast<unsigned char const*>(buf);
-        for (size_t i = 0; i < (size_t)KOS_CALL_REG_BYTES; i++)
-        {
-            unsigned char b = 0;
-            if (i < send_len)
-            {
-                b = src[i];
-            }
-            payload[i] = b; // a byte loop: `buf` carries no alignment guarantee
-        }
+        memcpy(&io[3], buf, send_len);
         io[0] = static_cast<uint32_t>(KOS_SYS_CALL_REG);
         io[1] = static_cast<uint32_t>(ep);
         io[2] = static_cast<uint32_t>(kos_call_lens_pack(send_len, recv_cap));
@@ -128,12 +119,7 @@ int32_t kos_call(kos_cap_t ep, void* buf, size_t send_len, size_t recv_cap,
         {
             if (rc > 0)
             {
-                unsigned char const* const reply = reinterpret_cast<unsigned char const*>(&io[1]);
-                unsigned char* const dst = static_cast<unsigned char*>(buf);
-                for (int32_t i = 0; i < rc; i++)
-                {
-                    dst[i] = reply[i];
-                }
+                memcpy(buf, &io[1], static_cast<size_t>(rc));
             }
             return rc;
         }

@@ -319,6 +319,7 @@ namespace kickos
         // Must precede the cap_slab_attach below: this rebuilds the free-chunk list from
         // scratch, so running it afterwards would hand root's run back to the free list.
         cap_slab_init();
+        cap_console_reset();
 
         idle_build(&kernel().idle_tcb, idle_stack);
         // Idle is created first, so it MUST be trace id 0: the telemetry decoder keys CPU%

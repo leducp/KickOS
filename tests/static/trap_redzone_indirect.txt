@@ -862,7 +862,6 @@ site lx6 * console_tx_deinit@1/1                 kickos::espuart::console::tx_ir
 # (.part.0, .isra.0), which gcc's callgraph reports as unlocated indirect calls.
 site lx6 * kickos::cap_console_publish@indirect kickos::cap_obj_generation cap.cc:obj_ref_drop
 site lx6 * kickos::domain_for@indirect           NONE reason: no indirect call in the emitted body
-site lx6 * kickos::endpoint_reply_recv@indirect  NONE reason: no indirect call in the emitted body
 site lx6 * kickos::endpoint_slot_claim@indirect  NONE reason: no indirect call in the emitted body
 site lx6 * kickos::task_for@indirect              NONE reason: no indirect call in the emitted body
 site lx6 * kickos::kmain@indirect                 NONE reason: no indirect call in the emitted body

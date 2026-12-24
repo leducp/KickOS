@@ -253,7 +253,7 @@ seats, so no handle a live slot can mint carries it (`kernel/include/kickos/slot
 The handle carries 16 bits of a slot generation the pool counts in 32, and the capability entry
 keeps the whole 32 beside the handle and compares them on every lookup, so the entry, which is
 what a task actually spends, is refused for 2^32 reuses of the slot where the bare handle is for
-65536 (`cap_obj`, `kernel/syscall/cap.cc`). Escape probability, one in 2^32 per erroneous use
+65536 (`cap_resolve_e`, `kernel/syscall/cap.cc`). Escape probability, one in 2^32 per erroneous use
 of a capability.
 
 **The thread generation carried inside a reply capability** is the interesting one. A reply

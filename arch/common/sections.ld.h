@@ -427,6 +427,13 @@
     KEEP(*KICKOS_LD_CHIP_LIB:*(__VA_ARGS__))                                  \
     KEEP(*libkickos_lib.a:*(__VA_ARGS__))
 #endif
+
+/* The kernel functions marked [[gnu::hot]], side by side: spread over the kernel's text, they
+ * evict one another from a small flash cache. Named ahead of `.text.*`, which also matches them:
+ * a script without this line still places them, wherever their objects fall.
+ */
+#define KICKOS_KERNEL_HOT_TEXT KICKOS_KERNEL_SECTIONS(.text.hot.*)
+
 #ifndef KICKOS_APP_IMAGE_N
 #define KICKOS_APP_IMAGE_N 0
 #define KICKOS_APP_SECTIONS KICKOS_IMAGE0_SECTIONS

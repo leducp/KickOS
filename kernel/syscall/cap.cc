@@ -118,8 +118,9 @@ namespace kickos
         // Console stdout target: the GLOBAL gen-encoded endpoint handle a userspace
         // console driver serves. The kernel holds ONE ref on it (moved on re-publish);
         // cap_install_defaults seats a send-only copy at index 0 of every child. The kernel
-        // ref closes the publish-to-first-spawn zero-ref window.
-        constinit InstanceLocal<int> g_stdout_target = {KCAP_STDOUT_NONE};
+        // ref closes the publish-to-first-spawn zero-ref window. cap_console_reset seats this
+        // one and g_stdout_far at boot: an initialiser here would reach instance 0 alone.
+        constinit InstanceLocal<int> g_stdout_target = {};
 
         int& stdout_target()
         {
@@ -127,7 +128,7 @@ namespace kickos
         }
 
         // The far endpoint every spawn seats as its standard output where no console is published.
-        constinit InstanceLocal<int> g_stdout_far = {KCAP_STDOUT_NONE};
+        constinit InstanceLocal<int> g_stdout_far = {};
 
         // The endpoint a spawn into `t` seats as its standard output, or KCAP_STDOUT_NONE.
         int stdout_seat_for(Task const* t)
@@ -1129,6 +1130,7 @@ namespace kickos
         return true;
     }
 
+    [[gnu::hot]]
     CapEntry* cap_lookup(Thread* c, uint32_t cap_handle)
     {
         if (c == nullptr)
@@ -1189,6 +1191,7 @@ namespace kickos
         }
     }
 
+    [[gnu::hot]]
     uint32_t cap_obj_generation(CapType type, int obj_handle)
     {
         uint32_t const k = static_cast<uint32_t>(type);
@@ -1266,6 +1269,7 @@ namespace kickos
         return e.obj;
     }
 
+    [[gnu::hot]]
     void* cap_resolve_e(Thread* c, uint32_t cap_handle, CapType want, uint8_t need, int* err)
     {
         KICKOS_ASSERT_EXCLUSION_HELD();
@@ -1284,25 +1288,20 @@ namespace kickos
             *err = KOS_EACCES; // named a valid cap but it lacks a required right
             return nullptr;
         }
-        // WRAP: the stored global handle re-checks the object-gen in its own pool, and the
-        // entry's whole generation refuses a slot reused since the install. A stale object
-        // (freed under a still-live cap) stays EBADF (set above).
-        if (cap_obj(*e) != e->obj)
-        {
-            return nullptr;
-        }
+        // The generation the install recorded refuses a slot freed or reused since. A stale
+        // object (freed under a still-live cap) stays EBADF (set above).
         void* p = nullptr;
         if (want == CapType::CAP_ENDPOINT)
         {
-            p = kernel().endpoints.resolve(e->obj);
+            p = kernel().endpoints.resolve_at(e->obj, e->obj_gen);
         }
         else if (want == CapType::CAP_IRQ)
         {
-            p = kernel().irq_bindings.resolve(e->obj);
+            p = kernel().irq_bindings.resolve_at(e->obj, e->obj_gen);
         }
         else if (want == CapType::CAP_NOTIFY)
         {
-            p = kernel().notifies.resolve(e->obj);
+            p = kernel().notifies.resolve_at(e->obj, e->obj_gen);
         }
         else if (want == CapType::CAP_PROGRAM)
         {
@@ -1312,7 +1311,7 @@ namespace kickos
         else if (want == CapType::CAP_FRAME)
         {
             // A run still being minted names no frame yet.
-            FrameRun* const f = kernel().frame_runs.resolve(e->obj);
+            FrameRun* const f = kernel().frame_runs.resolve_at(e->obj, e->obj_gen);
             if (f != nullptr and f->pages != 0)
             {
                 p = f;
@@ -1320,7 +1319,11 @@ namespace kickos
         }
         else if (want == CapType::CAP_ASPACE)
         {
-            p = domain_resolve(e->obj);
+            Domain* const d = domain_resolve(e->obj);
+            if (d != nullptr and d->generation == e->obj_gen)
+            {
+                p = d;
+            }
         }
 #endif
         if (p != nullptr)
@@ -1454,6 +1457,7 @@ namespace kickos
         *out_width = 0;
     }
 
+    [[gnu::hot]]
     bool cap_slot_vacant(Thread const* c, int index)
     {
         if (index < KOS_CAP_FIRST_DYNAMIC or index >= static_cast<int>(thread_cap_capacity(c)))
@@ -1464,6 +1468,7 @@ namespace kickos
                == static_cast<uint8_t>(CapType::CAP_EMPTY);
     }
 
+    [[gnu::hot]]
     CapEntry* cap_install_at(Thread* c, int index, int obj_handle, CapType type, uint8_t rights,
                              uint32_t badge)
     {
@@ -1504,6 +1509,7 @@ namespace kickos
         return 0;
     }
 
+    [[gnu::hot]]
     int cap_install_reply(Thread* c, Thread* caller, uint32_t* out_cap)
     {
         *out_cap = KCAP_INVALID;
@@ -1533,6 +1539,7 @@ namespace kickos
         return 0;
     }
 
+    [[gnu::hot]]
     void cap_slot_vacate(Thread* c, uint32_t index, CapEntry* e)
     {
         if (e->type == static_cast<uint8_t>(CapType::CAP_REPLY))
@@ -1625,6 +1632,7 @@ namespace kickos
         return c->cap_reply_live;
     }
 
+    [[gnu::hot]]
     bool cap_can_take_reply(Thread* c)
     {
         if (c->cap_free_head == KCAP_FREE_NONE)
@@ -1632,6 +1640,27 @@ namespace kickos
             return false;
         }
         return cap_reply_live(c) < KICKOS_CAP_REPLY_MAX;
+    }
+
+    namespace
+    {
+        // `t` while it still waits for the reply to the call `seq` counts, else nullptr.
+        [[gnu::hot]]
+        Thread* reply_awaiting(Thread* t, uint32_t seq, uint32_t seq_mask)
+        {
+            if (t->state != ThreadState::BLOCKED or t->call_state != CALL_REPLY_WAIT)
+            {
+                return nullptr; // not parked in a call anymore (replied / aborted)
+            }
+            // The WIDTH IS THE ARM'S, so the narrow local entry and the whole-field far tag run
+            // this one clause: an arm comparing more bits than its storage carries would refuse
+            // every live call.
+            if (((static_cast<uint32_t>(t->call_seq) ^ seq) & seq_mask) != 0u)
+            {
+                return nullptr; // a newer call rolled the seq (late-reply ABA guard)
+            }
+            return t;
+        }
     }
 
     Thread* cap_reply_thread(uint32_t handle, uint32_t seq, uint32_t seq_mask)
@@ -1650,30 +1679,22 @@ namespace kickos
         {
             return nullptr; // slot reclaimed under the cap: stale
         }
-        Thread* t = &tp.slots()[index];
-        if (t->state != ThreadState::BLOCKED or t->call_state != CALL_REPLY_WAIT)
-        {
-            return nullptr; // not parked in a call anymore (replied / aborted)
-        }
-        // The WIDTH IS THE ARM'S, so the narrow local entry and the whole-field far tag run
-        // this one clause: an arm comparing more bits than its storage carries would refuse
-        // every live call.
-        if (((static_cast<uint32_t>(t->call_seq) ^ seq) & seq_mask) != 0u)
-        {
-            return nullptr; // a newer call rolled the seq (late-reply ABA guard)
-        }
-        return t;
+        return reply_awaiting(&tp.slots()[index], seq, seq_mask);
     }
 
+    [[gnu::hot]]
     Thread* cap_reply_caller(CapEntry const& e)
     {
         // The thread slot's whole generation: the handle and the 8-bit sequence both come
         // round on a slot reused often enough.
-        if (cap_obj(e) != e.obj)
+        uint32_t const index = handle_index(cap_reply_handle(e));
+        ThreadPool& tp = kernel().threads;
+        if (index >= static_cast<uint32_t>(tp.next)
+            or tp.wide_gen(static_cast<int>(index)) != e.obj_gen)
         {
             return nullptr;
         }
-        return cap_reply_thread(cap_reply_handle(e), cap_reply_seq(e), KCAP_REPLY_SEQ_MASK);
+        return reply_awaiting(&tp.slots()[index], cap_reply_seq(e), KCAP_REPLY_SEQ_MASK);
     }
 
     int handle_close(Thread* c, uint32_t cap_handle, Held held)

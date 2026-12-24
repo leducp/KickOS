@@ -128,10 +128,26 @@ namespace kickos
 
         // Validate + resolve a handle to its slot, or nullptr if out-of-range, freed,
         // or stale (generation mismatch).
+        [[gnu::hot]]
         T* resolve(int handle)
         {
             int const index = live_index(handle);
             if (index < 0)
+            {
+                return nullptr;
+            }
+            return &Store::slots()[index];
+        }
+
+        // The slot a handle names while its whole generation is still `gen`, or nullptr. free()
+        // moves the generation, so this refuses a freed or reused slot without asking the free
+        // list. `gen` must have been read while the handle resolved: a slot never claimed has a
+        // generation too, and is not refused.
+        [[gnu::hot]]
+        T* resolve_at(int handle, uint32_t gen)
+        {
+            uint32_t const index = handle_index(static_cast<uint32_t>(handle));
+            if (index >= static_cast<uint32_t>(Store::count()) or generations()[index] != gen)
             {
                 return nullptr;
             }

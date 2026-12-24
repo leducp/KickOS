@@ -862,6 +862,8 @@ namespace
 // dies at its next entry or its claim, never holding a lock it was giving back. Nor is a word
 // wake: a word has no owner a death walk could repair, so a unit its waker was handing over would
 // be lost with the waiter left parked.
+// Not [[gnu::hot]]: a trap runs one arm of it, and the whole body would push the marked
+// functions past the 8 KB flash caches they are laid out for.
 extern "C" uint64_t syscall_dispatch(uintptr_t nr,
                                      uintptr_t a0, uintptr_t a1,
                                      uintptr_t a2, uintptr_t a3, uintptr_t a4)
