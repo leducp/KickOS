@@ -69,6 +69,27 @@ TEST(ConsolePolledLine, AnInterruptsLineInsideATasksLineIsDropped)
     });
 }
 
+// The line is its writer's until it ends, and a slain writer never ends it.
+TEST(ConsolePolledLine, AThreadSlainInsideItsLineLeavesTheConsoleToTheNext)
+{
+    run_isolated([]() {
+        consoleseam::reset(kRing);
+        console_tx_disarm();
+        consoleseam::run_in_gap(consoleseam::gap_count() + 8u, []() {
+            std::string const cut = consoleseam::wire();
+            ASSERT_FALSE(cut.empty()) << "premise: the writer was not inside its line";
+            ASSERT_LT(cut.size(), kLine.size()) << "premise: the writer was not inside its line";
+            kickos::kconsole_slain();
+            consoleseam::g_current = thread(2);
+            kickos::kputs("next\n");
+            EXPECT_EQ(consoleseam::wire(), cut + "next\n") << "the slain writer kept the console";
+            consoleseam::g_current = thread(1);
+        });
+        write_user_line();
+        ASSERT_TRUE(consoleseam::seat_fired()) << "premise: nothing ran inside the line";
+    });
+}
+
 namespace
 {
     std::string const kRecord = "KickOS: APM HP_APM_M1 refused master 16 mode 0 at 0x40810000\n";

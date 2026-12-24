@@ -30,6 +30,15 @@ namespace kickos::testfix::regfile
 
         std::vector<Plant> g_timeouts;
         void (*g_hook)(uintptr_t) = nullptr;
+        struct Watch
+        {
+            uintptr_t select;
+            uint32_t mask;
+            uint32_t want;
+            uintptr_t reg;
+            uint32_t seen;
+        };
+        Watch g_watch = {};
         uint32_t g_waits = 0;
         uint32_t g_timed_out = 0;
 
@@ -52,6 +61,7 @@ namespace kickos::testfix::regfile
         g_words.clear();
         g_timeouts.clear();
         g_hook = nullptr;
+        g_watch = {};
         g_waits = 0;
         g_timed_out = 0;
     }
@@ -92,6 +102,16 @@ namespace kickos::testfix::regfile
         g_hook = hook;
     }
 
+    void watch_switch(uintptr_t select, uint32_t mask, uint32_t want, uintptr_t reg)
+    {
+        g_watch = {select, mask, want, reg, 0u};
+    }
+
+    uint32_t at_switch()
+    {
+        return g_watch.seen;
+    }
+
     uint32_t waits()
     {
         return g_waits;
@@ -107,6 +127,12 @@ namespace kickos::testfix::regfile
         if (g_hook != nullptr)
         {
             g_hook(address);
+        }
+        // The store that switched came before this access. A mask of 0 never matches again.
+        if ((value(g_watch.select) & g_watch.mask) == g_watch.want)
+        {
+            g_watch.seen = value(g_watch.reg);
+            g_watch.mask = 0u;
         }
         Word& w = g_words[address];
         w.touched = true;

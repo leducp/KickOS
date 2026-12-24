@@ -72,7 +72,10 @@ namespace
     TEST(ClockBringupStm32f411, every_wait_answered_lands_on_the_pll)
     {
         rf::reset();
+        // CFGR.SW selects the PLL: 84 MHz needs two wait states (RM0383 Table 5).
+        rf::watch_switch(rcc::CFGR, 0x3u, 0x2u, kickos::stm32f411::reg::flash::ACR);
         ct::Landed const l = ct::bring_up(PLLCFGR);
+        EXPECT_GE(rf::at_switch() & 0xFu, 2u) << "the core runs faster than its flash answers";
         Hardware const hw = from_cfgr(rf::value(rcc::CFGR));
         EXPECT_EQ(l.sysclk_hz, ct::SYSCLK_PLL_HZ);
         EXPECT_EQ(l.pclk1_hz, ct::PCLK1_PLL_HZ);

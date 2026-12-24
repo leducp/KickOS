@@ -256,6 +256,17 @@ TEST_F(MapExec, AnUncachedMapsLeafSelectsTheNonCacheableAttribute)
         << "the control: an ordinary map's leaf is write-back";
 }
 
+// A global entry matches whatever space is loaded: the next task would read this one's page at the
+// same address.
+TEST_F(MapExec, AUserLeafBelongsToItsOwnSpaceAlone)
+{
+    constexpr uint64_t NOT_GLOBAL = 1ull << 11;
+    seed(VA_DEEP, PA_A, RIGHTS_DATA);
+    seed(VA_OTHER, PA_B, RIGHTS_EXEC);
+    EXPECT_NE(leaf_of(space, VA_DEEP) & NOT_GLOBAL, 0u);
+    EXPECT_NE(leaf_of(space, VA_OTHER) & NOT_GLOBAL, 0u);
+}
+
 // Propagate the removal debt across recursive calls.
 
 TEST_F(MapExec, ADataRemapAcrossTwoTablesRingsOnce)

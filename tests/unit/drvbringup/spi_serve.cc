@@ -90,7 +90,8 @@ namespace
         return sizeof(req);
     }
 
-    int32_t xfer(uint8_t dev, size_t len, unsigned char* rx)
+    // One segment of `len` bytes, the message ending `missing` bytes before its last.
+    int32_t xfer(uint8_t dev, size_t len, unsigned char* rx, size_t missing = 0)
     {
         unsigned char buf[32];
         size_t framing = frame(buf, KOS_BUS_OP_XFER, dev, 1);
@@ -100,7 +101,7 @@ namespace
         framing += sizeof(seg);
         memset(buf + framing, 0, len);
 
-        int32_t const rc = kos_call(2, buf, framing + len, sizeof(buf), KOS_NEVER);
+        int32_t const rc = kos_call(2, buf, framing + len - missing, sizeof(buf), KOS_NEVER);
         struct kos_bus_rsp rsp;
         memcpy(&rsp, buf, sizeof(rsp));
         if (rsp.status < 0)
@@ -176,6 +177,16 @@ namespace
         EXPECT_EQ(xfer(KOS_BUS_DEV_MAX, sizeof(sink), sink), -KOS_EINVAL);
         EXPECT_EQ(g_opens, 0u) << "a slot past the table reached the backend";
         EXPECT_EQ(g_transfers, 0u) << "a slot past the table reached the backend";
+    }
+
+    // Served, it would clock out what the service's buffer still held of another client.
+    TEST_F(SpiServe, a_segment_longer_than_its_message_is_refused_before_the_backend)
+    {
+        ASSERT_EQ(config(0, 8), 0);
+        unsigned char sink[4] = {};
+        EXPECT_EQ(xfer(0, sizeof(sink), sink, 1u), -KOS_EINVAL);
+        EXPECT_EQ(g_transfers, 0u) << "a segment past its message reached the backend";
+        EXPECT_EQ(xfer(0, sizeof(sink), sink), 4) << "the control: the whole message is served";
     }
 
     // TWO CLIENTS OF ONE BUS: B's badge grants slot 1, A's slot 0. B naming A's slot is refused on

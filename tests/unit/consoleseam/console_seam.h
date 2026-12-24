@@ -113,6 +113,9 @@ namespace consoleseam
     // Run once by the next arch_console_flush_sync, the first step of a reclaim: what another
     // core does while this one reclaims.
     extern void (*g_flush_hook)(void);
+    // Run once by the next console_room_wait, which then answers that room came; with none it
+    // answers -KOS_ECANCELED.
+    extern void (*g_room_hook)(void);
 }
 
 #endif

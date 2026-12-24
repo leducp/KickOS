@@ -568,6 +568,21 @@ namespace kickos
             EXPECT_NE(cap_console_endpoint(), nullptr);
         }
 
+        // Another console driver being installed, or the UART's registers in another task's hands.
+        TEST_F(DriverCreate, a_console_that_cannot_change_hands_now_is_refused)
+        {
+            root(AUTH_TASKS | AUTH_CONSOLE);
+            console_endpoint(CAP_SIGNAL | CAP_TRANSFER | CAP_HANDOUT);
+            uint32_t const begun = g_handovers_begun;
+            g_handover_refused = 1;
+            refused("con", -KOS_EBUSY, "a second console driver during a handover");
+            g_handover_refused = 0;
+            g_console_window_held = true;
+            refused("con", -KOS_EBUSY, "a console whose registers another task holds");
+            EXPECT_EQ(g_handovers_begun, begun) << "a handover began";
+            EXPECT_EQ(cap_console_endpoint(), nullptr) << "a console was published";
+        }
+
         // A handle whose generation has its top bit set reads as a negative int.
         TEST_F(DriverCreate, a_ready_endpoint_with_a_negative_handle_is_seated)
         {

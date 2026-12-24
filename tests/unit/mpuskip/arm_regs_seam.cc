@@ -91,6 +91,8 @@ namespace kickos
                     return reinterpret_cast<volatile uint32_t&>(g_sink);
                 }
                 g_mpu.desc[slot].touches++;
+                g_mpu.in_force = false;
+                g_mpu.dsb_since_write = false;
                 if (addr == MPU_RBAR)
                 {
                     return reinterpret_cast<volatile uint32_t&>(g_mpu.desc[slot].rbar);
@@ -109,11 +111,16 @@ namespace kickos
         void barrier_dsb(void)
         {
             kickos::testfix::g_mpu.dsb++;
+            kickos::testfix::g_mpu.dsb_since_write = true;
         }
 
         void barrier_isb(void)
         {
             kickos::testfix::g_mpu.isb++;
+            if (kickos::testfix::g_mpu.dsb_since_write)
+            {
+                kickos::testfix::g_mpu.in_force = true;
+            }
         }
 
         // Only the fixed-region overflow arm reaches this, and it spins there on silicon.

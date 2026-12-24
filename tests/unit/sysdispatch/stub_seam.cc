@@ -111,6 +111,7 @@ namespace kickos
         bool g_device_reserved = false;
         PeriphSeen g_periph = {};
         uint32_t g_pinmux_sets = 0;
+        int g_handover_refused = 0;
     }
 }
 
@@ -249,7 +250,7 @@ extern "C"
 
     int console_handover_refused(void)
     {
-        return 0;
+        return kickos::testfix::g_handover_refused;
     }
 
     void console_handover_begin(void)

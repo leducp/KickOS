@@ -120,6 +120,7 @@ namespace consoleseam
     uint32_t g_reclaims = 0;
     uint32_t g_wakes = 0;
     void (*g_flush_hook)(void) = nullptr;
+    void (*g_room_hook)(void) = nullptr;
 
     std::string const& wire()
     {
@@ -322,7 +323,17 @@ namespace kickos
     }
 
     // No ring to wait on: the write ends.
-    int console_room_wait(uint32_t, uint64_t) { return -KOS_ECANCELED; }
+    int console_room_wait(uint32_t, uint64_t)
+    {
+        void (*const hook)(void) = consoleseam::g_room_hook;
+        consoleseam::g_room_hook = nullptr;
+        if (hook == nullptr)
+        {
+            return -KOS_ECANCELED;
+        }
+        hook();
+        return 0;
+    }
 
     void console_wake(Held)
     {

@@ -60,7 +60,10 @@ namespace
     TEST(ClockBringupXmc4800, every_wait_answered_lands_on_the_pll)
     {
         power_on();
+        // PLLCON1.K2DIV steps onto 144 MHz, which needs four wait states.
+        rf::watch_switch(scu::PLLCON1, 0x7Fu << 16, 1u << 16, kickos::xmc::reg::flash::FCON);
         uint32_t const fcpu = ct::bring_up();
+        EXPECT_GE(rf::at_switch() & 0xFu, 4u) << "the core runs faster than its flash answers";
         Hardware const hw = hardware();
         EXPECT_EQ(fcpu, ct::FCPU_PLL_HZ);
         EXPECT_EQ(hw.fcpu_hz, fcpu);

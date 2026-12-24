@@ -110,6 +110,27 @@ namespace kickos
             EXPECT_EQ(kernel().word_active, nullptr);
         }
 
+        // Only the range is gone: a wait on the word just before it or just past it stands.
+        TEST_F(ReachLost, a_wait_beside_the_range_stands)
+        {
+            Task* const group = task(0);
+            Thread* const caller = member_of(1, PRIO_LOW, group);
+            uint32_t words[3] = {0, 0, 0};
+            Thread* waiters[3] = {};
+            for (int i = 0; i < 3; i++)
+            {
+                waiters[i] = member_of(2 + i, PRIO_MID, group);
+                park_word_waiter(waiters[i], plain_word(&words[i]));
+            }
+            run_as(caller);
+
+            reach_lost(caller, &words[1]);
+
+            EXPECT_EQ(waiters[0]->wait_kind, WAIT_WORD);
+            EXPECT_EQ(waiters[1]->wait_result, -KOS_EFAULT);
+            EXPECT_EQ(waiters[2]->wait_kind, WAIT_WORD);
+        }
+
         TEST_F(ReachLost, a_timeout_at_the_scans_switch_finds_the_wait_already_ended)
         {
             Task* const group = task(0);

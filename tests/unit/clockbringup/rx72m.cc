@@ -74,12 +74,15 @@ namespace
     TEST(ClockBringupRx72m, every_oscillator_stable_lands_on_the_pll)
     {
         power_on(OVF_ALL);
+        // SCKCR3.CKSEL selects the PLL: past 120 MHz the flash needs one wait state (UM sec.9.8).
+        rf::watch_switch(cgc::SCKCR3, 0x7u << 8, 0x4u << 8, cgc::MEMWAIT);
         ct::bring_up();
         Hardware const hw = hardware();
         EXPECT_EQ(hw.iclk_hz, 240000000u);
         EXPECT_EQ(hw.pclkb_hz, 60000000u);
         EXPECT_EQ(ct::iclk_hz(), hw.iclk_hz);
         EXPECT_EQ(ct::pclkb_hz(), hw.pclkb_hz);
+        EXPECT_GE(rf::at_switch() & 0x1u, 1u) << "the core runs faster than its flash answers";
         sci::BaudSetting bs = {};
         EXPECT_TRUE(sci::baud_select(ct::pclkb_hz(), 115200u, true, &bs));
     }

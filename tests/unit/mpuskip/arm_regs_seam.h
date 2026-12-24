@@ -44,6 +44,10 @@ namespace kickos
             unsigned dmb;
             unsigned dsb;
             unsigned isb;
+            // Every descriptor write so far was followed by a DSB and then an ISB: until then the
+            // instructions after a commit can still run under the old descriptors.
+            bool in_force;
+            bool dsb_since_write;
             // An address the seam does not know. Non-zero fails the case rather than
             // letting a silently-dropped write read as a skip.
             unsigned unknown_reads;
