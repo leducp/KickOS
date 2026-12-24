@@ -14,6 +14,9 @@
 #   KOS_SILENCE_S       run_image lets a run that keeps printing outlive the bound and keeps its
 #                       exit status, stops one gone quiet at 124 with its lines in OUT, and
 #                       refuses a ctest TIMEOUT;
+#   kos_stop_child      an emulator that dies on SIGTERM or ignores it, started directly or by a
+#                       wrapper, does not outlive a poll, a silence bound, or a SIGTERM or
+#                       SIGKILL of the shell polling it;
 #   after               finds a line whole, carried within one with `part`, or split by a
 #                       foreign line, and refuses a literal ending in a digit, which a foreign
 #                       line ending in that digit completes, and one read off the end of a line
@@ -121,6 +124,75 @@ ran="$(silent_run "$TMP/quiet" 2)"
 if silent_run "$TMP/slow" 2 60 >/dev/null; then
     bad "run_image admits a silence bound under a ctest TIMEOUT"
 fi
+
+# --- kos_stop_child -------------------------------------------------------------------------
+# <emulator> <SIGTERM's trap action>: an emulator that is one process, or a wrapper running it.
+plant_direct() {
+    printf '#!/bin/sh\n%s\necho $$ > "%s"\necho "planted: up"\nexec sleep 60\n' "$2" "$TMP/inner" > "$1"
+    chmod +x "$1"
+}
+plant_wrapped() {
+    printf '#!/bin/sh\n(%s\nexec sleep 60) &\necho $! > "%s"\necho "planted: up"\nwait\n' \
+        "$2" "$TMP/inner" > "$1"
+    chmod +x "$1"
+}
+plant_direct "$TMP/direct" ":"
+plant_direct "$TMP/direct-deaf" "trap '' TERM"
+plant_wrapped "$TMP/wrapped" ":"
+plant_wrapped "$TMP/wrapped-deaf" "trap '' TERM"
+# Whether the planted emulator is gone within 3 s, ending it if not.
+inner_gone() {
+    _ig=0
+    while kill -0 "$(cat "$TMP/inner")" 2>/dev/null; do
+        _ig=$((_ig + 1))
+        if [ "$_ig" -ge 30 ]; then
+            kill -9 "$(cat "$TMP/inner")"
+            return 1
+        fi
+        sleep 0.1
+    done
+}
+poll_planted() { # <emulator> <ere>
+    QEMU="$TMP/$1"
+    QEMU_MACHINE=planted
+    unset KOS_CTEST_TIMEOUT_S
+    poll_image "$TMP/image" "$2" >/dev/null
+}
+# <emulator> <signal>...: the signals sent, a second apart, to a shell in the middle of a poll.
+shell_killed() {
+    _emu="$1"
+    shift
+    rm -f "$TMP/inner"
+    (poll_planted "$_emu" "planted: never") 2>/dev/null &
+    _shell=$!
+    _n=0
+    until [ -s "$TMP/inner" ]; do
+        _n=$((_n + 1))
+        [ "$_n" -lt 100 ] || fail "the planted emulator '$_emu' did not start"
+        sleep 0.1
+    done
+    _gap=0
+    for _sig in "$@"; do
+        sleep "$_gap"
+        kill -s "$_sig" "$_shell"
+        _gap=1
+    done
+    wait "$_shell" 2>/dev/null
+    inner_gone || bad "the emulator '$_emu' outlives the shell polling it, ended by: $*"
+}
+for _emu in direct direct-deaf wrapped wrapped-deaf; do
+    rm -f "$TMP/inner"
+    (poll_planted "$_emu" "planted: up") 2>/dev/null
+    [ -s "$TMP/inner" ] || fail "the planted emulator '$_emu' did not start"
+    inner_gone || bad "the emulator '$_emu' outlives the poll that started it"
+    rm -f "$TMP/inner"
+    silent_run "$TMP/$_emu" 1 >/dev/null
+    [ -s "$TMP/inner" ] || fail "the planted emulator '$_emu' did not start"
+    inner_gone || bad "the emulator '$_emu' outlives the silence bound that stopped it"
+    shell_killed "$_emu" TERM
+    shell_killed "$_emu" KILL
+done
+shell_killed wrapped-deaf TERM TERM
 
 # --- after and log_holds --------------------------------------------------------------------
 CORES=4
@@ -266,5 +338,6 @@ fi
 
 [ "$rc" -eq 0 ] || exit 1
 echo "PASS: boot_bound charges every boot to its TIMEOUT, a subshell leaves its parent's scratch
-  directory, a silence bound stops only a quiet run, and after, log_holds, require_root_depth,
-  require_drivers_up and image_raw_set read the planted inputs as the witnesses need"
+  directory, a silence bound stops only a quiet run, no emulator outlives its test, and after,
+  log_holds, require_root_depth, require_drivers_up and image_raw_set read the planted inputs as
+  the witnesses need"

@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: CECILL-C
 # Copyright (c) 2026 Philippe Leduc
 #
-# fails and watcher share core 1, where testfails' START takes the init's thread before it fails.
-# The clients of exits and traps share it below the watcher, which reads each death in time.
+# fails and the clients of exits and traps share the watcher's core, below its priority, so the
+# watcher reads each death before the next one of the same task.
 
 version: 1
 board: qemu-arm64
@@ -26,7 +26,7 @@ tasks:
   - name: fails
     driver: testfails
     serves: /svc/fails
-    priority: 10
+    priority: 8
     core: 1
     restart: { max: 1 }
 

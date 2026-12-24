@@ -628,6 +628,9 @@ Owed to a real part:
 
 ## Tests and gates
 
+- [ ] **A run bounded by `timeout` alone can leave its emulator behind** (`run_image` without
+      `KOS_SILENCE_S`, `tests/lib/gate.sh`): one that ignores SIGTERM, or one that a wrapper runs as
+      its child. The polled runs stop the whole process group; give this path the same stop.
 - [ ] **No test drives a debugger or reads an emulator's log** (`docs/constitution.md`, article 9).
       Replace each with an image or a host test: `*_callrace` (`check_callrace.sh`), `*_codewindow_past_*` (`check_codewindow.sh`),
       `*_faultpendsvc` (`check_fault_pendsvc.sh`), `*_privwindow*` (`check_privwindow.sh`), and the
