@@ -5512,12 +5512,11 @@ namespace
     // Synchronize on a separate endpoint to avoid receiving a loop call as a token.
     char const SR_GOOD[] = "OK!!";
     char const SR_BAD[] = "BAD!";
-    // The abandoned call left call_seq at A and the timeout unwind rolled it to A+1, so the
-    // caller's k-th further call runs at A+1+k and the packed low byte (A) comes round again
-    // at k == 255. The loops below are sized so the LAST call is exactly that one: anything
-    // shorter and the sequence test refuses the cap before this arm's guard is consulted.
-    constexpr int SR_SEQ_PERIOD = 1 << 8; // KCAP_REPLY_SEQ_BITS
-    constexpr int SR_ALIAS_CALL = SR_SEQ_PERIOD - 1;
+    // The abandoned call left call_seq at A, so the caller's k-th further call runs at A+k and
+    // the packed low byte (A) comes round again at k == 256. The loops below are sized so the
+    // LAST call is exactly that one: anything shorter and the sequence test refuses the cap
+    // before this arm's guard is consulted.
+    constexpr int SR_ALIAS_CALL = 1 << 8; // KCAP_REPLY_SEQ_BITS
     // Main's mark before its first receive, and what the caller read of it before calling.
     Atomic<int, Order::RELAXED> g_sr_main_receiving{0};
     Atomic<int, Order::RELAXED> g_sr_caller_saw{-1};
@@ -5551,7 +5550,7 @@ namespace
             int32_t const rc = kos_call(child_cap(0), buf, 4, sizeof(buf), KOS_NEVER);
             if (rc != 4 or memcmp(buf, SR_GOOD, 4) != 0)
             {
-                ok = false; // one log entry for the whole loop: 255 of these say nothing
+                ok = false; // one log entry for the whole loop
             }
         }
         char c = 'X';

@@ -178,8 +178,8 @@ receive's validation, so it receives nothing and never parks. The cap is consume
 
 `ESRCH` is REACHABLE by every route that ends a caller's reply wait before the reply: a
 `kos_call` deadline, and a kill or slay of the parked caller (`thread_abort_park`, its
-`WAIT_EP_REPLY` arm). The caller is unwound out of `CALL_REPLY_WAIT` and left `CALL_NONE`, its
-`call_seq` moved on, while the server keeps the reply cap it was minted; the server's eventual
+`WAIT_EP_REPLY` arm). The caller is unwound out of `CALL_REPLY_WAIT` and left `CALL_NONE`,
+while the server keeps the reply cap it was minted; the server's eventual
 `kos_reply` then resolves the cap, finds no caller in `CALL_REPLY_WAIT`, consumes the cap and
 answers `-KOS_ESRCH`. The full
 stale-resolve in `cap_reply_caller` is what makes that safe: it rejects on four independent
@@ -739,12 +739,8 @@ own park, which has none, parks only a local caller, so clause 5 refuses any far
 **The park.** `WAIT_EP_FAR_REPLY`, `wait_obj` the far `Endpoint`, queue-less on no list at
 all, `ipc.far_node`, `ipc.far_lane` and `ipc.far_at` naming the slot its call took.
 `thread_abort_park` unwinds it with no donor list to unlink and no server to deflate, withdraws
-the call (the serving-side step 2 below),
-and it MUST bump `call_seq` for the same reason the local `WAIT_EP_REPLY` arm does: a reply
-still in flight names the call by its sequence alone, so a sequence left standing resolves to
-this thread again once the caller's `call_seq` has come round -- after exactly 65536 further
-calls on this arm, which carries the field whole, and after exactly 256 on the local
-`CAP_REPLY`, whose spare bitfields carry 8 bits of it.
+the call (the serving-side step 2 below). `call_seq` stays: `CALL_NONE` refuses a reply still in
+flight until the caller's next call, whose own number refuses it from then on.
 
 **A call ring is split into one lane per port of its receiving node, and each port fills its own
 lane alone.** The ports are those the partition names the receiving node (`amp::call_ports`); each

@@ -1948,7 +1948,6 @@ namespace kickos
             g_caller = seat_caller(1, PRIO_RECEIVER, &far);
             g_ack_len = 3u;
             wake_next_park(ack_arrives);
-
             EXPECT_EQ(send_far(far, KOS_LIMIT_NONE), 3);
             g_ack_len = CALL_LEN + 1u;
             wake_next_park(ack_arrives);
@@ -2008,8 +2007,7 @@ namespace kickos
 
             EXPECT_EQ(rc, -KOS_ETIMEDOUT);
             EXPECT_TRUE(published_withdrawn(0u)) << "the abandoned send was not withdrawn";
-            EXPECT_EQ(g_caller->call_seq, static_cast<uint16_t>(seq + 2u))
-                << "the abandoned send's sequence still names this thread";
+            EXPECT_EQ(g_caller->call_seq, static_cast<uint16_t>(seq + 1u));
             EXPECT_EQ(g_hold_at_service, 0u) << "the late answer reached the sender";
             EXPECT_EQ(g_reply_tail_at_service, g_reply_tail_before + 1u)
                 << "the late answer's slot was never released";

@@ -876,8 +876,7 @@ call, or stop calling.
   class ceiling before it copies.
 - **The client dies mid-call.** Its parked thread is unwound by `thread_abort_park`, which leaves
   the driver holding the reply capability (reaching into the driver's table to take it back would
-  cross the boundary between the two tasks) and bumps the dead call's sequence number. The
-  driver's next `kos_reply_recv` resolves the capability in `cap_reply_thread`, finds no caller
+  cross the boundary between the two tasks). The driver's next `kos_reply_recv` resolves the capability in `cap_reply_thread`, finds no caller
   parked on that call, answers the reply half `-KOS_ESRCH`, and, for that code, still runs the
   receive half. The service just takes the next request.
 - **The client's capability closes.** It is a `SIGNAL` capability, so closing it does not touch
