@@ -1331,6 +1331,10 @@ def check_order(f, top, tasks, named, served, shared, manifest):
                 f.refuse(node, "order.forward",
                          "%s uses `%s`, which %s serves on line %d, not above it"
                          % (task.label(), path, server.label(), line_of(server.serves[1])))
+            elif server.on_request:
+                f.refuse(node, "form.inapplicable",
+                         "%s uses `%s`, and %s, which serves it, starts on request: the init never starts it, "
+                         "so %s would wait for it for ever" % (task.label(), path, server.label(), task.label()))
         for name, node in task.watches:
             watched = named.get(name)
             if watched is None:
@@ -1339,6 +1343,10 @@ def check_order(f, top, tasks, named, served, shared, manifest):
                 f.refuse(node, "order.forward",
                          "%s watches %s, declared on line %d, not above it"
                          % (task.label(), watched.label(), line_of(watched.node)))
+            elif watched.on_request:
+                f.refuse(node, "form.inapplicable",
+                         "%s watches %s, which starts on request: the init never starts it, so it would never "
+                         "report its end" % (task.label(), watched.label()))
         for path, node in task.maps:
             if path not in shared:
                 f.refuse(node, "order.undeclared", "%s maps `%s`, which `shared` does not declare" % (task.label(), path))
@@ -1449,7 +1457,8 @@ def port_ranges(servers):
 
 def check_partitioned(f, tasks, shared, manifest, partition):
     """A partition region where the kernel build states no shared window, and on an AMP build a
-    crossing or a partition region in a composition admitted apart from its partition."""
+    crossing or a partition region in a composition admitted apart from its partition, which gets a
+    note of what only the partition build checks."""
     for region in shared.values():
         if region.partition and manifest.amp_window is None:
             f.refuse(region.node, "partition.region",
@@ -1472,6 +1481,9 @@ def check_partitioned(f, tasks, shared, manifest, partition):
                          "%s names crossing `%s`, which the partition build delegates, and this composition is "
                          "admitted apart from its partition: admit every node's with `kickos_compose partition`, or "
                          "kickos_compose(... PARTITION ...) in CMake" % (task.label(), path))
+    f.note("node %s of %d is admitted apart from its partition: its devices, interrupt lines, pins, `bootloader` "
+           "authority, `boot` and far `stdout` were not checked against the other nodes"
+           % (manifest.amp_node, manifest.amp_nodes))
 
 
 def check_psci_el1(f, top, root, chip, cluster, board):

@@ -409,7 +409,8 @@ Each refusal names the rule it breaks, the rules of each class listed after it:
   does not know. `form.*`.
 - **Order**: a `uses` or `watches` naming something not declared above it, so references point
   backward and no dependency graph is solved; an `ends` naming no task; a use of a driver listed
-  under another task's `drivers`. `order.undeclared`, `order.forward`, `order.hosted`.
+  under another task's `drivers`. `order.undeclared`, `order.forward`, `order.hosted`. A `uses` or
+  `watches` naming a task started on request, which the init never starts. `form.inapplicable`.
 - **Restart**: `restart` on the task `ends` names, whose one exit ends the system, and on a
   packaged driver of a kernel build without fault isolation, the manifest's `protection` stating
   which, where a failing driver thread's trap ends the system. `restart.ends`,
@@ -469,7 +470,9 @@ Each refusal names the rule it breaks, the rules of each class listed after it:
   `partition.unserved`, `partition.region`, `partition.cached-incoherent`,
   `partition.gate-budget`, `partition.lone` and `partition.bootloader`. Before it, a device two nodes of a partition grant, and a `cached` region shared across
   nodes the chip file does not declare coherent, unless accepted. One composition's admission
-  cannot see either: the partition build admits the node compositions together.
+  cannot see either: the partition build admits the node compositions together. A node composition
+  admitted alone passes unless it names a crossing or a partition region, and the tool prints what
+  it did not check against the other nodes.
 
 The descriptions' own rules are `chip.*` and `board.*`, a name that resolves to nothing or to two
 things is `name.*`, a packaged driver's roles and authority are `driver.*`, a port range among

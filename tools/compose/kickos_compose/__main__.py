@@ -39,6 +39,11 @@ REFUSED = 3
 UNSERVED = 4
 
 
+def print_notes(report):
+    for note in report.notes:
+        print("kickos_compose: %s" % note)
+
+
 def finish(report, count, what, scope=""):
     refusals = sorted(report.refusals, key=lambda r: (r.path, r.line, r.rule))
     for refusal in refusals:
@@ -46,6 +51,7 @@ def finish(report, count, what, scope=""):
     if refusals:
         print("kickos_compose: %d refusal(s) in %d %s(s) read%s" % (len(refusals), count, what, scope))
         return REFUSED
+    print_notes(report)
     print("kickos_compose: %d %s(s) read, none refused%s" % (count, what, scope))
     return 0
 
@@ -174,6 +180,7 @@ def main(argv):
             return 1
         if texts is None:
             return finish(report, 1, "composition")
+        print_notes(report)
         for output, text in zip(outputs, texts):
             if output is None or text is None:
                 continue

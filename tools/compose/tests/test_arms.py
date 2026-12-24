@@ -575,6 +575,13 @@ ON_REQUEST = ("    maps: { /shm/history: ro }\n",
 # The same task serving the endpoint its creator passes it.
 ON_REQUEST_SERVING = (ON_REQUEST[0], ON_REQUEST[1].replace("    start: on_request\n", "    serves: /svc/spare\n    start: on_request\n"))
 
+
+def spare_named_by(field):
+    """A task after `spare` whose `field` names it."""
+    return ("    start: on_request\n", "    start: on_request\n\n  - name: late\n    program: late_main\n    stack: 4096\n"
+            "    priority: 2\n    ceiling: 2\n    %s\n" % field)
+
+
 # The XMC golden's SPI bus service listed under `drivers` of its one client, `sensor`.
 XMC_HOSTED = [
     ("  - name: spi0\n    driver: xmcssc\n    devices: [/raw/usic0/ch1]\n    lines: { irq: /raw/usic0/sr1 }\n"
@@ -755,6 +762,9 @@ COMPOSITION_ARMS = [
      [(ON_REQUEST_SERVING[0], ON_REQUEST_SERVING[1].replace("    start: on_request\n", "    start: on_request\n    uses: [/svc/sensor]\n"))],
      True),
     ("form.inapplicable", "qemu-arm64.yaml", [ON_REQUEST, ("ends: never", "ends: spare")], True),
+    # The init never starts `spare`, so a client of it would wait for ever and a watcher hear nothing.
+    ("form.inapplicable", "qemu-arm64.yaml", [ON_REQUEST_SERVING, spare_named_by("uses: [/svc/spare]")], False),
+    ("form.inapplicable", "qemu-arm64.yaml", [ON_REQUEST, spare_named_by("watches: [spare]")], False),
     ("form.inapplicable", "qemu-arm64.yaml", [("    core: 2\n    uses:", "    core: 2\n    start: on_request\n    uses:")],
      True),
     ("form.enum", "qemu-arm64.yaml", [("    core: 2\n    uses:", "    core: 2\n    start: later\n    uses:")], False),

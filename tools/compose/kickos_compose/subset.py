@@ -129,6 +129,7 @@ class Refusal:
 class Report:
     def __init__(self):
         self.refusals = []
+        self.notes = []
 
     def refuse(self, path, line, rule, message):
         if rule not in RULES:
@@ -172,6 +173,10 @@ class File:
         if not isinstance(node_or_line, int):
             line = line_of(node_or_line)
         self.report.refuse(self.filename, line, rule, message)
+
+    def note(self, message):
+        """What a run that refuses nothing still tells the user."""
+        self.report.notes.append("%s: %s" % (self.filename, message))
 
     def load(self, text):
         """The root node of the one document, or None once refused."""

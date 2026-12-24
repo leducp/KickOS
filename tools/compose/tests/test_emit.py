@@ -854,6 +854,24 @@ class Partitioned(unittest.TestCase):
             self.assertEqual([str(r) for r in report.refusals], [])
             self.assertIn("kickos_gate_row_count = 0;", texts[3])
 
+    def test_a_node_admitted_alone_prints_what_went_unchecked(self):
+        env = dict(os.environ)
+        env["PYTHONPATH"] = os.path.join(TREE, "tools", "compose")
+
+        def said(path, *command):
+            run = subprocess.run([sys.executable, "-m", "kickos_compose", *command, path, "--manifest", self.manifest],
+                                 env=env, capture_output=True, text=True)
+            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+            return run.stdout
+
+        output = os.path.join(self.scratch, "alone.c")
+        unchecked = "%s: node 0 of 2 is admitted apart from its partition"
+        alone = self.nodes([RP_WATCHER], RP_AMP)[0]
+        for command in (["admit"], ["emit", "-o", output]):
+            self.assertIn(unchecked % alone, said(alone, *command))
+        write(self.manifest, RP_MANIFEST)
+        self.assertEqual(said(alone, "emit", "-o", output), "")
+
     def test_only_node_0_and_a_chip_with_a_gate_emit_one(self):
         write(self.manifest, MANIFESTS["qemu-arm64.yaml"])
         report, text = emit.emit_gate(self.manifest)

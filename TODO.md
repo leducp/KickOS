@@ -14,9 +14,6 @@ Each one waits for a ruling before any work.
 
 - [ ] **Should `AUTH_IRQ` name its lines?** Its holder claims any line that no driver holds and the
       kernel does not drive. A composed task gets its lines as capabilities and does not need it.
-- [ ] **What may a node composition hold when it is admitted apart from its partition?** Its device and
-      line grants and the bootloader authority are not checked against the other nodes. Refusing them
-      all would stop `rebootdemo`, which is composed alone on every AMP node.
 - [ ] **Does attaching an IRQ line to a notification need more than `CAP_SIGNAL`?** `watch_irq`
       (`kernel/notify/watch.cc`) lets a holder of a signal copy put its own line on another task's
       notification: the waiter's waits then answer `-KOS_EPERM` above one core, or it wakes at
