@@ -21,8 +21,8 @@ from kickos_compose.__main__ import REFUSED
 from test_arms import (
     ARM64_AMP, ARM64_PAIR, C6_AMP, C6_MANIFEST, C6_PAIR, CONSOLE_DRIVER, FAR_STDOUT, IMX_MANIFEST, IMX_SYSTEM,
     K64F_MANIFEST, LOCAL,
-    MANIFESTS, ON_REQUEST, ON_REQUEST_SERVING, PLAIN_DRIVER, PLATFORM, REGION_POOLS, RIGHTS_HEADER, RIGHT_BITS, RP_AMP,
-    RP_CONSOLES, RP_OWN_CONSOLE, RP_PAIR, SINK_REQUEST, SLOT_BITS, SYSTEMS, TREE, VIRTIO, XMC_HOSTED, XMC_PROTECTION,
+    MANIFESTS, ON_REQUEST, ON_REQUEST_SERVING, PLAIN_DRIVER, PLATFORM, PORTS, REGION_POOLS, RIGHTS_HEADER, RIGHT_BITS, RP_AMP,
+    RP_CONSOLES, RP_MANIFEST, RP_OWN_CONSOLE, RP_PAIR, RP_WATCHER, SINK_REQUEST, SLOT_BITS, SYSTEMS, TREE, XMC_HOSTED, XMC_PROTECTION,
     XMC_SSC_BLOCK, amp_of,
     defaulted, manifest_of, mutate, read, write,
 )
@@ -193,14 +193,12 @@ class Emitted(unittest.TestCase):
 
     def test_an_instance_window_and_line_count_from_their_device(self):
         edits = [("devices: [/raw/rtc]",
-                  VIRTIO % "bus_master, coarse_gate" + "\n    lines: { irq: /raw/virtio/3/irq }"),
+                  "devices: [/raw/rtc, /raw/gpio]\n    lines: { irq: /raw/virtio/3/irq }"),
                  ("cache: cached", "cache: uncached"), ("ends: never", "ends: health"),
                  ("    watches: [sensor]\n", "    watches: [sensor]\n    authority: [system, memory]\n")]
         refusals, table, path, manifest = self.table("qemu-arm64.yaml", edits)
         self.assertEqual(refusals, [])
         sensor = self.grants_of(table, "sensor")
-        virtio = [g for g in sensor if g.path == "/raw/virtio/31"][0]
-        self.assertEqual((virtio.base, virtio.size), (0x0A000000 + 31 * 0x200, 0x200))
         line = [g for g in sensor if g.kind == "line"][0]
         self.assertEqual((line.name, line.line, line.line_index, line.cap_slot), ("irq", 48 + 3, 0, 0))
         self.assertEqual([g.kind for g in sensor if g.cap_slot == 1], ["endpoint_serve"])
@@ -208,6 +206,10 @@ class Emitted(unittest.TestCase):
         region = [g for g in sensor if g.kind == "region"][0]
         self.assertEqual(region.flags, ["uncached"])
         self.assertEqual((table.ends_task, table.tasks[2].authority), (2, ["memory", "system"]))
+        refusals, table, path, manifest = self.table("xmc4800-relax.yaml", [PORTS])
+        self.assertEqual(refusals, [])
+        port = [g for g in self.grants_of(table, "sensor") if g.path == "/raw/port/6"][0]
+        self.assertEqual((port.base, port.size), (0x48028000 + 6 * 0x100, 0x100))
 
     def test_a_use_s_badge_carries_its_slots_and_its_rights(self):
         transfer, config, write, read, control = (1 << RIGHT_BITS[name]
@@ -365,10 +367,10 @@ class Emitted(unittest.TestCase):
     # The kernel seats a driver's windows from its declaration and user code reads the table's
     # places: the n-th window of the declaration is the grant placed at n, on every task.
     def test_a_window_s_table_place_is_its_rank_in_the_task_s_declaration(self):
-        virtio = [("devices: [/raw/rtc]", VIRTIO % "bus_master, coarse_gate" + "\n    lines: { irq: /raw/virtio/3/irq }"),
+        lined = [("devices: [/raw/rtc]", "devices: [/raw/rtc, /raw/gpio]\n    lines: { irq: /raw/virtio/3/irq }"),
                   ("cache: cached", "cache: uncached"),
                   ("    watches: [sensor]\n", "    watches: [sensor]\n    authority: [system, memory]\n")]
-        systems = [("xmc4800-relax.yaml", []), ("qemu-x86_64.yaml", []), ("qemu-arm64.yaml", virtio)]
+        systems = [("xmc4800-relax.yaml", []), ("qemu-x86_64.yaml", []), ("qemu-arm64.yaml", lined)]
         placed = 0
         for name, edits in systems:
             refusals, table, path, manifest = self.table(name, edits)
@@ -413,7 +415,7 @@ class Emitted(unittest.TestCase):
 
     def test_each_task_is_declared_in_table_order_with_its_static_grants(self):
         edits = [("devices: [/raw/rtc]",
-                  VIRTIO % "bus_master, coarse_gate" + "\n    lines: { irq: /raw/virtio/3/irq }"),
+                  "devices: [/raw/rtc, /raw/gpio]\n    lines: { irq: /raw/virtio/3/irq }"),
                  ("cache: cached", "cache: uncached"),
                  ("    watches: [sensor]\n", "    watches: [sensor]\n    authority: [system, memory]\n")]
         refusals, table, path, manifest = self.table("qemu-arm64.yaml", edits)
@@ -423,7 +425,7 @@ class Emitted(unittest.TestCase):
         sensor = [n for n, t in enumerate(table.tasks) if t.name == "sensor"][0]
         held = emit.decl_grants(table, table.tasks[sensor])
         self.assertEqual(sorted(g.kind for g in held), ["line", "window", "window"])
-        self.assertIn("{ .kind = KOS_DECL_DEVICE, .size = 0x200u, .base = 0x%Xu }" % (0x0A000000 + 31 * 0x200), decls)
+        self.assertIn("{ .kind = KOS_DECL_DEVICE, .size = 0x1000u, .base = 0x9030000u }", decls)
         self.assertIn("{ .kind = KOS_DECL_LINE, .line = %d, .line_index = 0 }" % (48 + 3), decls)
         entry = decls.split("    .decl = {")[1].split("        [%d] = {" % sensor)[1].split("        },")[0]
         self.assertIn(".priority = %d," % table.tasks[sensor].priority, entry)
@@ -843,6 +845,14 @@ class Partitioned(unittest.TestCase):
         report, text = emit.emit_gate(self.manifest)
         self.assertEqual(report.refusals, [])
         self.assertIn(".reg = 0xA4u, .node = 0,", text)
+
+    def test_a_build_of_one_node_grants_a_device_no_gate_register_names(self):
+        held = [("    watches: [witness]\n", "    devices: [/raw/dma]\n    accepts: [bus_master]\n")]
+        for text, manifest, edits in ((RP_WATCHER, RP_MANIFEST, held), (IMX_SYSTEM, IMX_MANIFEST, [])):
+            path = self.nodes([text], manifest, {0: edits})[0]
+            report, texts = emit.emit_system(path, self.manifest)
+            self.assertEqual([str(r) for r in report.refusals], [])
+            self.assertIn("kickos_gate_row_count = 0;", texts[3])
 
     def test_only_node_0_and_a_chip_with_a_gate_emit_one(self):
         write(self.manifest, MANIFESTS["qemu-arm64.yaml"])

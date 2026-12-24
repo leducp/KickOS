@@ -362,6 +362,13 @@ listed only for what no emulator and no host test shows.
       has been.
 - [ ] A `KICKOS_SPLIM_PLANT` capture that goes red with the stack limits restored after SP.
 - [ ] pizero2350-flat: the PMSAv8 regions rounded by the chip file's granule.
+- [ ] **A task cannot be granted the watchdog, which `platform/rp2350/chip.yaml` keeps `owner: kernel`.** Its
+      ACCESSCTRL register resets to privileged access only. Granting it needs the boot to set that register's
+      `SU` bit, `owner: kernel` dropped, and a run where a task that holds it reads one of its registers. The
+      TRNG and SHA256 registers reset the same way and need the same before a chip file describes them.
+- [ ] A task granted `/raw/dma` cannot use it: the block starts in reset, and `kos_periph_enable` releases the
+      UARTs alone (`arch_periph_enable`, the RP2040's too). Release it there, then a run where the holder reads
+      one of its registers.
 
 ### K64F (frdmk64f)
 

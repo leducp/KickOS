@@ -46,7 +46,7 @@ RULES = (
     "order.undeclared", "order.forward", "order.hosted",
     "ownership.device", "ownership.line", "ownership.gate", "ownership.kernel", "ownership.console",
     "ownership.slot", "ownership.pin",
-    "encoding.window", "encoding.budget", "encoding.page", "encoding.page-shared", "encoding.table",
+    "encoding.window", "encoding.budget", "encoding.page", "encoding.table",
     "encoding.bus-master",
     "encoding.watches", "restart.ends", "restart.no-isolation",
     "enforcement.no-protection", "enforcement.no-privilege-split", "enforcement.device-not-isolated",

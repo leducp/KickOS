@@ -38,11 +38,9 @@ devices:
   # The PCIe host bridge's four legacy interrupts, shared SPIs 3 to 6. Its windows are left out.
   pcie: { lines: { inta: 35, intb: 36, intc: 37, intd: 38 }, ref: "a15irqmap[VIRT_PCIE]" }
   # 32 virtio-mmio slots, /raw/virtio/0 to /raw/virtio/31: slot k is at the base plus
-  # k * stride and raises the line plus k. Eight share each page, so granting one grants
-  # its seven neighbours, which admission refuses unless the composition accepts it. And a
-  # virtio device is a bus master: it reads and writes its queues in RAM by physical address,
-  # which no MMU sees. Granting one hands its holder every byte of memory, so admission
-  # refuses that too unless accepted, and the driver would need what DMA needs besides.
+  # k * stride and raises the line plus k. Eight share each page, the smallest window the kernel
+  # maps, so admission refuses a grant of one. A virtio device is also a bus master: it reads and
+  # writes its queues in RAM by physical address, which no MMU sees.
   virtio:
     window: [0x0A000000, 0x200]
     count: 32

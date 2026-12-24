@@ -235,17 +235,18 @@ kernel does not hold for life, and not the console a `stdout` leaves to another.
 window a task holds or another entry of the list, and share no gate unit with a task's device or
 the kernel's. A window must be one the protection unit encodes, and no bus master's where the
 chip's bus gate refuses without a fault. Each entry is also checked for the grant-level limitations
-a task's device is checked for: a bus master, a gate or translating page wider than the window, a
+a task's device is checked for: a bus master, a gate wider than the window, a
 port bank driving a pin the board spends elsewhere, a channel of a module whose other channel
 another holder takes, each entry counting as a holder of its own, and a device the unit does not
 see. Since no task holds the entry, each limitation found needs its name in the composition's own
 `accepts`. A bus master among the entries also makes a `cached` region need `cached_incoherent`,
 as a task's does. The init grants none of them: a task holding
 `memory` passes one, or part of one, in a spawn's window list, and the kernel admits it there as
-any other window, exclusive while a thread holds it. Where the chip has a partition gate, each
-window is a row of its node, as a held device's is, so on the ESP32-C6 the APM opens it to that
-node's user mode, and on the HP node a run-time window over a device no task holds and the list
-does not name is refused `-KOS_EPERM`. On a chip without one, the list is checked and changes nothing the kernel does, its
+any other window, exclusive while a thread holds it. On a node of a partition whose chip has a
+partition gate, and on every ESP32-C6 build, each window is a row of its node, as a held device's
+is, so on the ESP32-C6 the APM opens it to that node's user mode, and on the HP node a run-time
+window over a device no task holds and the list does not name is refused `-KOS_EPERM`. On any other
+build the gate judges no grant: the list is checked and changes nothing the kernel does, its
 run-time windows being admitted by the protection unit alone.
 
 A task has a `name`; exactly one of `program` (a
@@ -342,7 +343,7 @@ file states what the part is, never a verdict -- and each name says where it may
 | `no_protection` | composition | nothing is isolated | `protection.unit: none`, or a build with the unit off (the nRF51, the STM32F103, the F302R8, the LX6) |
 | `no_privilege_split` | composition | a task cannot be held unprivileged | `privilege: false` (the nRF51's M0, the LX6, the ESP32-C6's LP core) |
 | `device_not_isolated` | task | a device grant the unit cannot see | `covers_devices: false` (the K64F) |
-| `coarse_gate` | task | a gate wider than the window, so the neighbours come along | a `device_gate` wider than the window, a whole-port register bank, two devices in one translating page by `stride`, or the channels of a `module_gate` module held by different tasks, the kernel's console counting as one |
+| `coarse_gate` | task | a gate wider than the window, so the neighbours come along | a `device_gate` wider than the window, a whole-port register bank, or the channels of a `module_gate` module held by different tasks, the kernel's console counting as one |
 | `bus_master` | task | a device that writes memory by physical address | `bus_master: true` (DMA engines, virtio, Ethernet and USB controllers) |
 | `cached_incoherent` | composition | a `cached` region shared without coherence | `clusters_coherent: false`, `data_cache`, or a `bus_master` reaching the region |
 
@@ -423,12 +424,11 @@ Each refusal names the rule it breaks, the rules of each class listed after it:
   windows for a task than `KICKOS_MAX_THREAD_WINDOWS`, its region budget, a watcher's
   `/init/status` among them, both of which the spawn checks whether or not the build enforces its
   unit; a task watching more than the 32 tasks the bits of its notification stand for; on a
-  translating board a device window that is not whole pages, unless its page holds another
-  device's window as well and the task accepts `coarse_gate`, a device alone in its page being
-  described at page size in the chip file; a shared region rounds up to the granule instead; a
-  bus master's window on a chip whose bus gate refuses without a fault and opens nothing to the
-  bus masters (the ESP32-C6). `encoding.table`, `encoding.window`, `encoding.budget`,
-  `encoding.watches`, `encoding.page`, `encoding.page-shared`, `encoding.bus-master`.
+  translating board a device window that is not whole pages, which the kernel never maps, a device
+  alone in its page being described at page size in the chip file; a shared region rounds up to the
+  granule instead; a bus master's window on a chip whose bus gate refuses without a fault and opens
+  nothing to the bus masters (the ESP32-C6). `encoding.table`, `encoding.window`, `encoding.budget`,
+  `encoding.watches`, `encoding.page`, `encoding.bus-master`.
 - **Enforcement**: a grant the platform cannot enforce -- a bus-side unit, a gate coarser than
   the window, a bus master, no unit or no privilege split -- unless its named limitation is in
   `accepts`; a port range held twice or overlapping a kernel-owned one, as a window is.

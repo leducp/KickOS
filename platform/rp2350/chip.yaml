@@ -27,7 +27,8 @@ partition_gate:
   kind: accessctrl
   device: accessctrl
   # No node is ever assigned these: both kernels need them, SRAM banks 0 to 7 are striped across both
-  # nodes, SRAM8 and SRAM9 hold the cores' stacks, and no composition grants the DMA controller.
+  # nodes, SRAM8 and SRAM9 hold the cores' stacks, and no node of a partition is granted the DMA
+  # controller.
   never_assigned:
     rom: 0x14
     xip_main: 0x18
@@ -103,7 +104,9 @@ devices:
   timer0: { window: [0x400B0000, 0x4000], owner: kernel, ref: "Table 13 Address map, p.32" }
   ticks: { window: [0x40108000, 0x4000], owner: kernel, ref: "Table 13 Address map, p.32" }
   accessctrl: { window: [0x40060000, 0x4000], owner: kernel, ref: "Table 13 Address map, p.32" }
-  watchdog: { window: [0x400D8000, 0x4000], ref: "Table 13 Address map, p.32" }
+  # Its ACCESSCTRL register resets to privileged access only (Table 966, p.864) and no boot opens it,
+  # so the bus would refuse a task the unit admits.
+  watchdog: { window: [0x400D8000, 0x4000], owner: kernel, ref: "Table 13 Address map, p.32" }
   # The cache and the QSPI interface every task's code is fetched through: XIP_CTRL powers down
   # and pins the cache, XIP_QMI translates the XIP window and sends raw commands to the flash.
   xip_ctrl: { window: [0x400C8000, 0x4000], owner: kernel, ref: "Table 13 Address map, p.32" }

@@ -39,7 +39,7 @@ NOT_NEEDED = {
     "no_privilege_split": "a unit with `privilege: false`",
     "cached_incoherent": "a `cached` region over a data cache while a task holds a bus master",
     "device_not_isolated": "a device window granted where the unit has `covers_devices: false`",
-    "coarse_gate": ("a device window a `device_gate`, a translating page or a pin's port bank opens with its neighbours, "
+    "coarse_gate": ("a device window a `device_gate` or a pin's port bank opens with its neighbours, "
                     "or a channel of a `module_gate` module whose other channel a task or the kernel's console holds"),
     "bus_master": "a grant of a `bus_master` device",
 }
@@ -1745,16 +1745,6 @@ def region_size(size, chip, cluster, manifest):
     return size
 
 
-def page_neighbour(page, windows, grant):
-    """The path of another device window in a page `grant` spans, or None."""
-    first = grant.base // page * page
-    last = -(-grant.end() // page) * page
-    for device, path, base, size in windows:
-        if path != grant.path and base < last and first < base + size:
-            return path
-    return None
-
-
 def gpio_path(function):
     """The device path of a `gpio` function's port, or None."""
     if function is None:
@@ -1779,13 +1769,12 @@ def check_window_rule(f, node, chip, cluster, manifest):
 
 def check_encoding(f, tasks, dynamic, chip, cluster, manifest):
     # The spawn checks a window's encoding and count whether or not the build enforces.
-    windows = device_windows(chip, cluster)
     silent = [view for view, unit in unit_views(chip, cluster) if unit.silent_gate]
     for grant in dynamic.grants:
-        check_window_encoding(f, dynamic, grant, chip, cluster, manifest, windows, silent)
+        check_window_encoding(f, dynamic, grant, chip, cluster, manifest, silent)
     for task in tasks:
         for grant in task.grants:
-            check_window_encoding(f, task, grant, chip, cluster, manifest, windows, silent)
+            check_window_encoding(f, task, grant, chip, cluster, manifest, silent)
         count = len(task.grants) + len(task.maps)
         if task.watches:
             count = count + 1
@@ -1796,7 +1785,7 @@ def check_encoding(f, tasks, dynamic, chip, cluster, manifest):
                                                                                 manifest.thread_windows))
 
 
-def check_window_encoding(f, holder, grant, chip, cluster, manifest, windows, silent):
+def check_window_encoding(f, holder, grant, chip, cluster, manifest, silent):
     if grant.space != "mem":
         return
     if grant.device.bus_master and silent:
@@ -1810,7 +1799,7 @@ def check_window_encoding(f, holder, grant, chip, cluster, manifest, windows, si
                  "%s holds `%s`, the 0x%X-byte window at 0x%X, and the protection unit encodes a "
                  "window only as %s" % (holder.label(), grant.path, grant.size, grant.base, window_prose(manifest)))
     for view, unit in unit_views(chip, cluster):
-        if unit.page is None or whole_pages(unit.page, grant) or page_neighbour(unit.page, windows, grant):
+        if unit.page is None or whole_pages(unit.page, grant):
             continue
         f.refuse(grant.node, "encoding.page",
                  "%s holds `%s`, the 0x%X-byte window at 0x%X, which is not whole 0x%X-byte pages of "
@@ -1820,7 +1809,7 @@ def check_window_encoding(f, holder, grant, chip, cluster, manifest, windows, si
         break
 
 
-def grant_limits(chip, cluster, board, windows, grant, modules):
+def grant_limits(chip, cluster, board, grant, modules):
     """Each limitation that makes `grant` unenforceable, as {name: [(rule, reason)]}, every cause
     listed. `modules` maps a `module_gate` device's name to each (task, path) holding one of its
     channels, the kernel's console channel as (None, path)."""
@@ -1846,7 +1835,7 @@ def grant_limits(chip, cluster, board, windows, grant, modules):
                            "a channel of module `%s`, which is one gate, and %s holds `%s`"
                            % (grant.device.name, holder, path)))
             break
-    # One view's gate or page cause stands for every view.
+    # One view's gate cause stands for every view.
     viewed = False
     for view, unit in unit_views(chip, cluster):
         if unit.covers_devices is False and "device_not_isolated" not in limits:
@@ -1861,14 +1850,6 @@ def grant_limits(chip, cluster, board, windows, grant, modules):
                 coarse.append(("enforcement.coarse-gate",
                                "which the 0x%X-byte %s of %s opens with what sits beside it"
                                % (size, kind, view_name(chip, view))))
-                viewed = True
-                continue
-        if unit.page is not None and not whole_pages(unit.page, grant):
-            neighbour = page_neighbour(unit.page, windows, grant)
-            if neighbour is not None:
-                coarse.append(("encoding.page-shared",
-                               "whose 0x%X-byte page of %s also holds `%s`"
-                               % (unit.page, view_name(chip, view), neighbour)))
                 viewed = True
     if coarse:
         limits["coarse_gate"] = coarse
@@ -1922,7 +1903,6 @@ def check_enforcement(f, root, tasks, dynamic, chip, cluster, board, manifest, a
             f.refuse(root, rule, "no task here is held as it is declared: %s, so the composition needs `%s` "
                      "in its `accepts`" % (reason, name))
 
-    windows = device_windows(chip, cluster)
     modules = {}
     for task in tasks:
         if task.unresolved:
@@ -1942,7 +1922,7 @@ def check_enforcement(f, root, tasks, dynamic, chip, cluster, board, manifest, a
         for grant in task.grants:
             if no_build_protects:
                 break
-            for name, causes in grant_limits(chip, cluster, board, windows, grant, modules).items():
+            for name, causes in grant_limits(chip, cluster, board, grant, modules).items():
                 needs.add(name)
                 if name in accepted or "no_protection" in needed:
                     continue
@@ -1966,7 +1946,7 @@ def check_enforcement(f, root, tasks, dynamic, chip, cluster, board, manifest, a
     for grant in dynamic.grants:
         if no_build_protects:
             break
-        for name, causes in grant_limits(chip, cluster, board, windows, grant, modules).items():
+        for name, causes in grant_limits(chip, cluster, board, grant, modules).items():
             needs.add(name)
             if name in accepted or "no_protection" in needed:
                 continue
