@@ -1122,6 +1122,7 @@ namespace kickos
         {
             return -err;
         }
+        Thread* const before = e->server;
         endpoint_server_set(e, c);
         // A creator watching for this task's readiness is told the first time a member waits
         // on the endpoint it named, through the deferred wake: switching to it here would
@@ -1135,6 +1136,15 @@ namespace kickos
         // woken caller instead of this receiver.
         int32_t const took = endpoint_take(e, c, user_space_of(c), buf, cap_len, badge_out, false,
                                            dw);
+        // The callers still queued lend to `c` from here on, and no more to the server before.
+        if (before != c)
+        {
+            if (before != nullptr)
+            {
+                pi_settle(before, dw->held());
+            }
+            pi_settle(c, dw->held());
+        }
         if (took != TAKE_NONE)
         {
             return took;

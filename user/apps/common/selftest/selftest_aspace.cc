@@ -3563,7 +3563,7 @@ namespace selftest
         IF_MAIN_CODE = 0, // main's code span, two words
         IF_MAIN_WIN = 2,  // main's window, two words
         IF_PROBE = 4,     // peer_foreign's address in peer0
-        IF_BYTES = 5,     // its first word there
+        IF_BYTES = 5,     // if_code of it there
         IF_OWN = 6,       // pages of peer0's own spans probed, then reached
         IF_FOREIGN = 8,   // other pages probed, then reached
         IF_WORDS = 10
@@ -3580,6 +3580,21 @@ namespace selftest
         uintptr_t if_up(uintptr_t a)
         {
             return if_down(a + ASPACE_GRANULE - 1u);
+        }
+
+        // Past a prologue, which functions of both programs can share.
+        constexpr uint32_t IF_CODE_WORDS = 8;
+
+        // The code at `at`, folded into one word.
+        uint64_t if_code(uintptr_t at)
+        {
+            uint64_t const volatile* const words = reinterpret_cast<uint64_t const volatile*>(at);
+            uint64_t sum = 0;
+            for (uint32_t i = 0; i < IF_CODE_WORDS; i++)
+            {
+                sum = sum * 31u + words[i];
+            }
+            return sum;
         }
 
         bool if_reached(uintptr_t page)
@@ -3620,7 +3635,7 @@ namespace selftest
         }
         uintptr_t const probe = reinterpret_cast<uintptr_t>(&peer_foreign);
         io[IF_PROBE] = probe;
-        io[IF_BYTES] = *reinterpret_cast<uint64_t const volatile*>(probe);
+        io[IF_BYTES] = if_code(probe);
     }
 
     void t_image_foreign_unmapped()
@@ -3648,14 +3663,15 @@ namespace selftest
         TAP_CHECK(task_end(&t) == 0);
 
         uintptr_t const probe = static_cast<uintptr_t>(io[IF_PROBE]);
-        bool const probe_in_main = probe >= h.code_start and probe + 8u <= h.code_end;
+        bool const probe_in_main =
+            probe >= h.code_start and probe + 8u * IF_CODE_WORDS <= h.code_end;
         uint64_t mine = 0;
         if (probe_in_main)
         {
-            mine = *reinterpret_cast<uint64_t const volatile*>(probe);
+            mine = if_code(probe);
         }
         tap::diag("another program's spans: peer0 reached %lu of %lu of its own page(s) and %lu "
-                  "of %lu of main's other page(s); at 0x%lx peer0 runs %lx, main holds %lx",
+                  "of %lu of main's other page(s); at 0x%lx peer0's code sums to %lx, main's to %lx",
                   static_cast<unsigned long>(io[IF_OWN + 1]),
                   static_cast<unsigned long>(io[IF_OWN]),
                   static_cast<unsigned long>(io[IF_FOREIGN + 1]),

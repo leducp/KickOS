@@ -78,6 +78,23 @@ namespace kickos
             tail = n;
         }
 
+        void push_front(ListNode* n)
+        {
+            KICKOS_DEBUG_ASSERT(n->next == nullptr and n->prev == nullptr);
+            KICKOS_DEBUG_ASSERT(not list_contains(head, n));
+            n->next = head;
+            n->prev = nullptr;
+            if (head != nullptr)
+            {
+                head->prev = n;
+            }
+            else
+            {
+                tail = n;
+            }
+            head = n;
+        }
+
         void unlink(ListNode* n)
         {
             // Unlinking a node not on this list splices this list's head/tail onto that

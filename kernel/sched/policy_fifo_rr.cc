@@ -52,13 +52,21 @@ namespace kickos
         }
 #endif
 
-        void rq_push_back(Thread* t)
+        void rq_push(Thread* t, bool front)
         {
             KernelCore const c = queue_core_of(t);
-#if KICKOS_KERNEL_CORES > 1
             uint32_t const key = rq_key(t);
+            List& l = kernel().ready[c][key];
+            if (front)
+            {
+                l.push_front(&t->link);
+            }
+            else
+            {
+                l.push_back(&t->link);
+            }
+#if KICKOS_KERNEL_CORES > 1
             uint32_t const bm = kernel().ready_bitmap[c];
-            kernel().ready[c][key].push_back(&t->link);
             kernel().ready_bitmap[c] = bm | (1u << key);
             // The top rises to `key` exactly when no bit at or above it was set.
             if ((bm >> key) == 0)
@@ -66,8 +74,7 @@ namespace kickos
                 publish_top(c, 1u << key);
             }
 #else
-            kernel().ready[c][rq_key(t)].push_back(&t->link);
-            kernel().ready_bitmap[c] |= (1u << rq_key(t));
+            kernel().ready_bitmap[c] |= (1u << key);
 #endif
         }
 
@@ -207,9 +214,11 @@ namespace kickos
 #endif
     }
 
-    void policy_on_ready(Thread* t)
+    void policy_on_ready(Thread* t, bool lowered)
     {
-        rq_push_back(t);
+        // Not an RR thread: its slice is armed again when it runs out under a lent priority, so
+        // one put back ahead of its equals could keep the core from them for good.
+        rq_push(t, lowered and (t->policy != Policy::RR or t->quantum_ns == 0));
     }
 
     void policy_on_remove(Thread* t)

@@ -1680,7 +1680,8 @@ namespace
 
     // Priority donation: low(8) holds the mutex, high(20) waits and boosts it,
     // and medium(12) must not preempt it. Semaphore posts reach the highest-priority
-    // waiter, ordering low -> high -> medium.
+    // waiter, ordering low -> high -> medium. A peer(8) is ready behind low from the gate on, and
+    // the boost ending does not put low behind it.
     uint64_t g_mtx_unit = 1000000ull;
     kos_sem_t g_pi_go = KOS_SEM_INIT(0);
     kos_mutex_t g_pi_m = KOS_MUTEX_INIT;
@@ -1710,32 +1711,41 @@ namespace
         kos_sem_wait(&g_pi_go, KOS_NEVER);
         log_put('m');
     }
+    void pi_peer(void*)
+    {
+        stage_wait();
+        log_put('p');
+    }
     void t_mutex_pi()
     {
         TAP_SKIP_ONE_CORE_ORDER();
-        TAP_ASK(.workers = 3);
+        TAP_ASK(.workers = 4);
         log_reset();
         kos::thread::Handle lo;
         kos::thread::Handle hi;
         kos::thread::Handle md;
+        kos::thread::Handle pe;
         ArmHold hold;
-        TAP_HOLD(hold.thread(&lo) and hold.thread(&hi) and hold.thread(&md));
+        TAP_HOLD(hold.thread(&lo) and hold.thread(&hi) and hold.thread(&md) and hold.thread(&pe));
         kos_mutex_t* const m = mtx_fresh(&g_pi_m);
         TAP_CHECK(kos_sem_init(&g_gate, 0) == 0);
         TAP_CHECK(kos_sem_init(&g_pi_go, 0) == 0);
         lo = kos::thread::create_caps(pi_low, m, "piLo", 8, nullptr, 0);
         hi = kos::thread::create_caps(pi_high, m, "piHi", 20, nullptr, 0);
         md = kos::thread::create_caps(pi_med, nullptr, "piMd", 12, nullptr, 0);
-        TAP_CHECK(lo.valid() and hi.valid() and md.valid());
+        pe = kos::thread::create_caps(pi_peer, nullptr, "piPe", 8, nullptr, 0);
+        TAP_CHECK(lo.valid() and hi.valid() and md.valid() and pe.valid());
         stage_release();
         TAP_CHECK(hold.joined());
         TAP_CHECK(count('l') == 1 and count('u') == 1 and count('h') == 1
-                  and count('H') == 1 and count('m') == 1 and count('z') == 1);
+                  and count('H') == 1 and count('m') == 1 and count('z') == 1
+                  and count('p') == 1);
         // High blocks only at the mutex; h before u proves it waited before unlock.
         TAP_CHECK(nth('h', 1) < nth('u', 1));
         TAP_CHECK(nth('u', 1) < nth('m', 1)); // BOOST: boosted low finished CS before med
         TAP_CHECK(nth('u', 1) < nth('H', 1)); // high acquired only after low released
         TAP_CHECK(nth('m', 1) < nth('z', 1)); // REVERT: low back at base, med ran first
+        TAP_CHECK(nth('z', 1) < nth('p', 1)); // TURN KEPT: low still ahead of its equal
     }
 
     // --- Chained/nested boost across two mutexes (H5) ---------------------------
@@ -2162,7 +2172,7 @@ namespace
     // --- A thread sets its own priority ----------------------------------------------------
     // S starts below P and raises itself above it, so readying P does not preempt S ('r'
     // first). S then lowers itself below P, which must hand P the CPU before the call returns
-    // ('p' before 'l').
+    // ('p' before 'l'), and queues behind Q, ready at the lower priority ('q' before 'l').
     constexpr uint8_t SP_LOW = 6;
     constexpr uint8_t SP_PEER = 8;
     constexpr uint8_t SP_HIGH = 10;
@@ -2184,29 +2194,37 @@ namespace
         kos_sem_wait(&g_sp_go, KOS_NEVER);
         log_put('p');
     }
+    void sp_equal(void*)
+    {
+        stage_wait();
+        log_put('q');
+    }
     void t_prio_self_raise_lower()
     {
         TAP_SKIP_ONE_CORE_ORDER();
-        TAP_ASK(.workers = 2);
+        TAP_ASK(.workers = 3);
         log_reset();
         g_sp_raise = -99;
         g_sp_lower = -99;
         kos::thread::Handle sp;
         kos::thread::Handle pp;
+        kos::thread::Handle qq;
         ArmHold hold;
-        TAP_HOLD(hold.thread(&sp) and hold.thread(&pp));
+        TAP_HOLD(hold.thread(&sp) and hold.thread(&pp) and hold.thread(&qq));
         TAP_CHECK(kos_sem_init(&g_gate, 0) == 0);
         TAP_CHECK(kos_sem_init(&g_sp_go, 0) == 0);
         sp = kos::thread::create_caps(sp_self, nullptr, "spSelf", SP_LOW, nullptr, 0);
         pp = kos::thread::create_caps(sp_peer, nullptr, "spPeer", SP_PEER, nullptr, 0);
-        TAP_CHECK(sp.valid() and pp.valid());
+        qq = kos::thread::create_caps(sp_equal, nullptr, "spEq", SP_LOW, nullptr, 0);
+        TAP_CHECK(sp.valid() and pp.valid() and qq.valid());
         stage_release();
         TAP_CHECK(hold.joined());
         TAP_CHECK(g_sp_raise == 0);
         TAP_CHECK(g_sp_lower == 0);
-        TAP_CHECK(count('r') == 1 and count('p') == 1 and count('l') == 1);
+        TAP_CHECK(count('r') == 1 and count('p') == 1 and count('q') == 1 and count('l') == 1);
         TAP_CHECK(nth('r', 1) < nth('p', 1)); // RAISE: P readied below S stayed off the CPU
         TAP_CHECK(nth('p', 1) < nth('l', 1)); // LOWER: P ran before S's call returned
+        TAP_CHECK(nth('q', 1) < nth('l', 1)); // BEHIND: so did its new equal
     }
 
     // L holds the mutex and H waits on it, boosting L to H's priority. L lowers its own base

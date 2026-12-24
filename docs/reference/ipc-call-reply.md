@@ -128,7 +128,8 @@ Both buffer bound-checks run up front, in caller context, once. Two paths:
   all, its server dead and restartable or not yet started, parks the caller exactly as a busy one
   does, under the caller's own deadline, so long as a holder of `CAP_WAIT` or `KOS_CAP_HANDOUT`
   remains. Where no server thread exists, `Endpoint::server` is null and D2 has no target: the
-  caller parks undonated, and the first receive that pops it donates (D1). A receiver that is
+  caller parks undonated, and the first receive on the endpoint makes its receiver the server
+  every queued caller lends to, whether that receive pops it or not. A receiver that is
   dying, or one of a published console whose task ended, takes nothing; the caller parks for the
   next one.
 - **Dead for good** (no `CAP_WAIT` and no `KOS_CAP_HANDOUT` holder left): refused at once with
@@ -567,7 +568,10 @@ sole effective-priority writer):
   trailing `reschedule()` the CPU goes straight to the server.
 - **D2 -- boost on enqueue.** A caller parking on `send_waiters` while the server is busy
   boosts `Endpoint::server` NOW (not at the next recv), so the driver does not serve a
-  low-priority transaction at low priority while a high-priority caller queues.
+  low-priority transaction at low priority while a high-priority caller queues. A server parked
+  on a mutex passes the boost on to its holder, along the whole chain (`pi_raise`). A receive that
+  changes `Endpoint::server` recomputes both threads (`endpoint_recv_locked`): the callers still
+  queued lend to the new server from there on, and the server before keeps nothing of theirs.
 - **D3 -- revert by recompute, through ONE funnel.** On reply (and on reply-cap
   close/teardown) the server's priority is recomputed by `thread_effective_prio`, never
   restored-to-base. `mutex_unlock`'s revert is rebased onto the SAME funnel -- two live
@@ -1061,11 +1065,6 @@ walks a shorter chain and never a torn one.
   mutex waiter stops waiting (expiry or cancel) walks the same edges and stops at the same
   place, so a mutex owner parked in a call does not lower the server it donates to until that
   server's own next recompute.
-- **D2 through an already-held mutex is not re-boosted.** If the server is parked on a
-  mutex when a high caller enqueues, D2 writes `ep->server`'s field but the mutex owner is
-  not re-boosted (the chain walk runs only at `mutex_lock`). No current consumer takes a
-  mutex mid-transaction. A ~10-line fix (re-run `mutex_lock`'s pass-2 chain walk after the
-  D2 raise) is banked for when one does.
 - **An UNTIMED call still parks indefinitely.** A `kos_call` of `KOS_NEVER` has no
   deadline, and an endpoint that can still be served keeps it parked, whether or not a server
   ever comes back; a finite timeout is the bounded form, and its deadline covers both phases (the wait on `send_waiters` and
@@ -1085,7 +1084,7 @@ walks a shorter chain and never a torn one.
   walks the `WAIT_MUTEX` wait edge (`Thread::wait_mutex()`), which only `mutex_lock` ever
   seats, and a call park tags `WAIT_EP_*` instead, so the accessor answers `nullptr` there.
   The walk therefore ends at root, reports no `-KOS_EDEADLK`, and both threads wedge. LATENT:
-  no in-tree service takes a mutex mid-transaction (same premise as the D2 limit above). A
+  no in-tree service takes a mutex mid-transaction. A
   timed call would bound that wedge, not detect it: the cycle stays invisible, the caller
   learns only that time ran out, and the service stays blocked until the caller releases the
   mutex of its own accord.

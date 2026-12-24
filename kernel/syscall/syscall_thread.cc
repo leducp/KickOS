@@ -1826,6 +1826,7 @@ namespace kickos
             sched::set_prio(c, now, lock);
             if (now < was)
             {
+                policy_on_yield(c);
                 sched::reschedule(nullptr, lock);
             }
         }
