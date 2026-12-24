@@ -1827,10 +1827,14 @@ namespace
     int g_od_result = -99;
     kos_mutex_t g_od_m = KOS_MUTEX_INIT;
     kos_sem_t g_od_holds = KOS_SEM_INIT(0);
+    // Both threads on one core, the waiter above the owner: the post lets it run until it parks
+    // on the owner's word, and the owner dies with it there.
+    uint32_t g_od_at_death = 0;
     void od_owner(void* arg)
     {
         kos_mutex_lock(mtx_arg(arg), KOS_NEVER);
         kos_sem_post(&g_od_holds);
+        g_od_at_death = __atomic_load_n(&mtx_arg(arg)->word, __ATOMIC_RELAXED);
         kos_exit(0);     // exits still owning: the death hands the word over
     }
     void od_waiter(void* arg)
@@ -1854,10 +1858,11 @@ namespace
         TAP_HOLD(hold.thread(&ow) and hold.thread(&wt));
         kos_mutex_t* const m = mtx_fresh(&g_od_m);
         TAP_CHECK(kos_sem_init(&g_od_holds, 0) == 0);
-        ow = irq_spawn(od_owner, m, "odOwn", 8, nullptr, 0);
         wt = irq_spawn(od_waiter, m, "odWt", 12, nullptr, 0);
+        ow = irq_spawn(od_owner, m, "odOwn", 8, nullptr, 0);
         TAP_CHECK(ow.valid() and wt.valid());
         TAP_CHECK(hold.joined());
+        TAP_CHECK((g_od_at_death & KOS_WORD_WAITERS) != 0); // the waiter was parked on it
         TAP_CHECK(g_od_result == -KOS_EOWNERDEAD);
         TAP_CHECK(m->word == 0);
     }
@@ -2036,42 +2041,42 @@ namespace
         TAP_CHECK(rebound == 0);
     }
 
-    // B(6) holds M1 and M2; H(20) waits on M1 and boosts B. D(12) is ready
-    // when B releases M2. B must retain H's donation rather than return to base
-    // priority and let D run. Semaphore priority orders the setup.
-    kos_sem_t g_mh_go = KOS_SEM_INIT(0);
+    // B(6) holds M1 and M2 while D(12) waits on M2 and H(20) on M1. Handing M2 to D, B must keep
+    // what H still lends it, or D runs before B gives M1 up. On one core, so that each post lets
+    // its waiter run until it parks.
+    kos_sem_t g_mh_go_d = KOS_SEM_INIT(0);
+    kos_sem_t g_mh_go_h = KOS_SEM_INIT(0);
     kos_mutex_t g_mh_m1 = KOS_MUTEX_INIT;
     kos_mutex_t g_mh_m2 = KOS_MUTEX_INIT;
     void mh_b(void*)
     {
-        stage_wait();
         kos_mutex_lock(&g_mh_m1, KOS_NEVER);
         kos_mutex_lock(&g_mh_m2, KOS_NEVER);
         log_put('b');
-        kos_sem_post(&g_mh_go);
-        kos_mutex_unlock(&g_mh_m2); // H on M1 must keep B boosted
+        kos_sem_post(&g_mh_go_d); // D parks on M2, boost B to 12
+        kos_sem_post(&g_mh_go_h); // H parks on M1, boost B to 20
+        kos_mutex_unlock(&g_mh_m2);
         log_put('x');
         kos_mutex_unlock(&g_mh_m1); // hand to H, B drops to base
     }
     void mh_h(void*)
     {
-        stage_wait();
-        kos_sem_wait(&g_mh_go, KOS_NEVER);
+        kos_sem_wait(&g_mh_go_h, KOS_NEVER);
         log_put('h');
-        kos_sem_post(&g_mh_go);
-        kos_mutex_lock(&g_mh_m1, KOS_NEVER); // B holds -> block, boost B to 20
+        kos_mutex_lock(&g_mh_m1, KOS_NEVER);
         log_put('H');
         kos_mutex_unlock(&g_mh_m1);
     }
     void mh_d(void*)
     {
-        stage_wait();
-        kos_sem_wait(&g_mh_go, KOS_NEVER);
+        kos_sem_wait(&g_mh_go_d, KOS_NEVER);
         log_put('d');
+        kos_mutex_lock(&g_mh_m2, KOS_NEVER);
+        log_put('D');
+        kos_mutex_unlock(&g_mh_m2);
     }
     void t_mutex_multi_held()
     {
-        TAP_SKIP_ONE_CORE_ORDER();
         TAP_ASK(.workers = 3);
         log_reset();
         kos::thread::Handle b;
@@ -2081,21 +2086,14 @@ namespace
         TAP_HOLD(hold.thread(&b) and hold.thread(&h) and hold.thread(&d));
         (void)mtx_fresh(&g_mh_m1);
         (void)mtx_fresh(&g_mh_m2);
-        TAP_CHECK(kos_sem_init(&g_gate, 0) == 0);
-        TAP_CHECK(kos_sem_init(&g_mh_go, 0) == 0);
-        b = kos::thread::create_caps(mh_b, nullptr, "mhB", 6, nullptr, 0);
-        h = kos::thread::create_caps(mh_h, nullptr, "mhH", 20, nullptr, 0);
-        d = kos::thread::create_caps(mh_d, nullptr, "mhD", 12, nullptr, 0);
+        TAP_CHECK(kos_sem_init(&g_mh_go_d, 0) == 0);
+        TAP_CHECK(kos_sem_init(&g_mh_go_h, 0) == 0);
+        h = irq_spawn(mh_h, nullptr, "mhH", 20, nullptr, 0);
+        d = irq_spawn(mh_d, nullptr, "mhD", 12, nullptr, 0);
+        b = irq_spawn(mh_b, nullptr, "mhB", 6, nullptr, 0);
         TAP_CHECK(b.valid() and h.valid() and d.valid());
-        stage_release();
         TAP_CHECK(hold.joined());
-        TAP_CHECK(count('b') == 1 and count('h') == 1 and count('x') == 1
-                  and count('H') == 1 and count('d') == 1);
-        TAP_CHECK(nth('b', 1) < nth('h', 1)); // B owned both before H was let go
-        // h before x proves H was waiting on M1 when B released M2.
-        TAP_CHECK(nth('h', 1) < nth('x', 1));
-        TAP_CHECK(nth('x', 1) < nth('H', 1)); // M2 released before M1 handed off
-        TAP_CHECK(nth('H', 1) < nth('d', 1)); // RECOMPUTE: B stayed boosted, H ran before D
+        TAP_CHECK(log_eq("bdhxHD"));
     }
 
     // --- unlock by a non-owner / of an unlocked mutex both refuse --------------
@@ -5514,12 +5512,11 @@ namespace
     // Synchronize on a separate endpoint to avoid receiving a loop call as a token.
     char const SR_GOOD[] = "OK!!";
     char const SR_BAD[] = "BAD!";
-    // The abandoned call left call_seq at A and the timeout unwind rolled it to A+1, so the
-    // caller's k-th further call runs at A+1+k and the packed low byte (A) comes round again
-    // at k == 255. The loops below are sized so the LAST call is exactly that one: anything
-    // shorter and the sequence test refuses the cap before this arm's guard is consulted.
-    constexpr int SR_SEQ_PERIOD = 1 << 8; // KCAP_REPLY_SEQ_BITS
-    constexpr int SR_ALIAS_CALL = SR_SEQ_PERIOD - 1;
+    // The abandoned call left call_seq at A, so the caller's k-th further call runs at A+k and
+    // the packed low byte (A) comes round again at k == 256. The loops below are sized so the
+    // LAST call is exactly that one: anything shorter and the sequence test refuses the cap
+    // before this arm's guard is consulted.
+    constexpr int SR_ALIAS_CALL = 1 << 8; // KCAP_REPLY_SEQ_BITS
     // Main's mark before its first receive, and what the caller read of it before calling.
     Atomic<int, Order::RELAXED> g_sr_main_receiving{0};
     Atomic<int, Order::RELAXED> g_sr_caller_saw{-1};
@@ -5553,7 +5550,7 @@ namespace
             int32_t const rc = kos_call(child_cap(0), buf, 4, sizeof(buf), KOS_NEVER);
             if (rc != 4 or memcmp(buf, SR_GOOD, 4) != 0)
             {
-                ok = false; // one log entry for the whole loop: 255 of these say nothing
+                ok = false; // one log entry for the whole loop
             }
         }
         char c = 'X';

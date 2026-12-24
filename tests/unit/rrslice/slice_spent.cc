@@ -9,7 +9,10 @@
 #include <kickos/instance.h>
 #include <kickos/irqlock.h>
 #include <kickos/sched.h>
+#include <kickos/sync.h>
 #include <kickos/thread.h>
+
+#include <kickos/sys/abi.h>
 
 #include "kseam_test.h"
 
@@ -93,6 +96,24 @@ TEST_F(RrSlice, a_fresh_thread_is_armed_a_whole_quantum)
     EXPECT_EQ(a->slice_deadline_ns, g_now_ns + QUANTUM_NS);
 }
 
+TEST_F(RrSlice, a_slice_that_runs_out_with_no_peer_is_followed_by_a_whole_one)
+{
+    Thread* const a = rr(0);
+    g_now_ns = 1000000u;
+    {
+        IrqLock lock;
+        sched::reschedule(nullptr, lock);
+    }
+    ASSERT_EQ(kernel().current(kickos_kernel_core()), a);
+    g_now_ns = a->slice_deadline_ns;
+    {
+        IrqLock lock;
+        sched::tick_rr(g_now_ns, lock);
+    }
+    ASSERT_EQ(kernel().current(kickos_kernel_core()), a);
+    EXPECT_EQ(a->slice_deadline_ns, g_now_ns + QUANTUM_NS);
+}
+
 // A deadline kept across a yield to a peer has passed by the time the yielder resumes, which
 // costs it a whole turn behind its peer for a min-delta sliver.
 TEST_F(RrSlice, a_yield_to_a_peer_resumes_on_a_whole_quantum)
@@ -113,6 +134,37 @@ TEST_F(RrSlice, a_yield_to_a_peer_resumes_on_a_whole_quantum)
         IrqLock lock;
         sched::tick_rr(g_now_ns, lock);
     }
+    ASSERT_EQ(kernel().current(kickos_kernel_core()), a);
+    EXPECT_EQ(a->slice_deadline_ns, g_now_ns + QUANTUM_NS);
+}
+
+namespace
+{
+    uint32_t g_word = 0;
+
+    void wake_before_the_old_deadline(Thread*)
+    {
+        g_now_ns += QUANTUM_NS / 4u;
+        EXPECT_EQ(word_wake(reinterpret_cast<uintptr_t>(&g_word), 1u, 1u), 1);
+    }
+}
+
+TEST_F(RrSlice, a_wait_shorter_than_the_slice_resumes_on_a_whole_quantum)
+{
+    Thread* const a = rr(0);
+    g_now_ns = 1000000u;
+    {
+        IrqLock lock;
+        sched::reschedule(nullptr, lock);
+    }
+    ASSERT_EQ(kernel().current(kickos_kernel_core()), a);
+    Thread* const b = rr(1);
+    g_now_ns += QUANTUM_NS / 2u;
+    g_word = KOS_WORD_WAITERS;
+    wake_next_park(wake_before_the_old_deadline);
+    ASSERT_EQ(word_wait(reinterpret_cast<uintptr_t>(&g_word), g_word, KOS_LIMIT_NONE), 1);
+    ASSERT_EQ(kernel().current(kickos_kernel_core()), b);
+    sched::yield();
     ASSERT_EQ(kernel().current(kickos_kernel_core()), a);
     EXPECT_EQ(a->slice_deadline_ns, g_now_ns + QUANTUM_NS);
 }

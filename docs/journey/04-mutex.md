@@ -1253,14 +1253,15 @@ boost chB: 10 -> 20 (base 10)
 boost chC: 10 -> 20 (base 5)
 drop  chC: 20 -> 5 (base 5)
 drop  chB: 20 -> 10 (base 10)
-boost mhB: 6 -> 20 (base 6)
+boost odOwn: 8 -> 12 (base 8)
+boost mhB: 6 -> 12 (base 6)
+boost mhB: 12 -> 20 (base 6)
 drop  mhB: 20 -> 6 (base 6)
 ```
 
 Read the chain lines: one hop when `chB` blocks, two hops when `chA` blocks, and each thread handed
-back down to its own base when it unlocks. `t_mutex_owner_died` runs between the chain and
-`t_mutex_multi_held` and prints nothing: on this board its holder exits before its waiter asks
-(Stop 14). Run the same breakpoints on `libcrace` and only `main` and a few of its witnesses show
+back down to its own base when it unlocks. `odOwn` has a boost and no drop: it dies holding its
+mutex (Stop 14). Run the same breakpoints on `libcrace` and only `main` and a few of its witnesses show
 up (`mholder`, `mrunner`), never a `racer`: equal priorities never boost.
 
 **Why, and the contract:** [Book: Priority inheritance, "Boosting: the lock path"](../book/priority-inheritance-lending-urgency.md)
@@ -1292,10 +1293,10 @@ thread's reply, and callers queued on an endpoint it serves. Those are
 in the middle of serving a call never throws away the caller's loan.
 
 The recompute is what makes holding two mutexes correct. In `t_mutex_multi_held`, `mhB` (6) holds
-M1 and M2, and `mhH` (20) waits on M1. When `mhB` releases M2, M1 still has a waiter at 20, so the
-recompute gives 20 again and `set_prio` is not called at all. That is why the log above shows one
-`boost mhB` and one `drop mhB`, the drop coming only at the unlock of M1. A reset to base at the
-first unlock would let `mhD` (12) in.
+M1 and M2, `mhD` (12) waits on M2 and `mhH` (20) on M1. When `mhB` hands M2 to `mhD`, M1 still has a
+waiter at 20, so the recompute gives 20 again and `set_prio` is not called at all. That is why the
+log above shows two `boost mhB` and one `drop mhB`, the drop coming only at the unlock of M1. A reset
+to base at the first unlock would let `mhD` run, and `mhH` would wait behind it.
 
 The drop is followed by `sched::wake` of the new holder, whose scheduling pass takes over. An
 unlock with no waiter has nothing to drop: when the last waiter left without the lock, its
@@ -1461,28 +1462,41 @@ $17 = 0x0
 `cycA` was at its base priority, so there was no loan to take back, and it stays at 10. The word still carries the waiters bit, so `cycA`'s unlock enters the kernel, finds no
 record and clears the word to 0.
 
-The waiter's side of a holder's death is meant to show in `t_mutex_owner_died`: `odOwn` (8)
-locks a mutex and exits holding it, and `odWt` (12) locks it too. On this one-core board `odOwn`
-runs to its exit before `main` creates `odWt`, so no waiter is parked at the death and
-`mutex_owner_exit` hands nothing over. `odWt` takes the word from a dead id instead, as in Stop 8.
-On `selftest`, `break kickos::mutex_lock if $_streq($k->currents.cells[0]->name, "odWt")`,
-`continue`:
+A holder that dies with a waiter parked is `t_mutex_owner_died`: `odWt` (12) waits on a semaphore,
+`odOwn` (8) locks a mutex and posts that semaphore, `odWt` runs and parks on the mutex, and `odOwn`
+exits holding it. On `selftest`:
 
 ```
-(gdb) p/x *(unsigned*)va
-$1 = 0x1a05
-(gdb) p kickos_kernel_pools.threads[(*(unsigned*)va & 0xff) - 1].name
-$2 = "odWt", '\000' <repeats 11 times>
-(gdb) p/x $k->currents.cells[0]->lock_id
-$3 = 0x1b05
+(gdb) break kickos::mutex_owner_exit if $_streq(dying->name, "odOwn")
+(gdb) continue
+(gdb) p dying->prio
+$1 = 12 '\f'
+(gdb) p dying->base_prio
+$2 = 8 '\b'
+(gdb) p $w = (kickos::Thread*)((char*)dying->held_list->waiters.head - (char*)&((kickos::Thread*)0)->link)
+$3 = (kickos::Thread *) 0x20004690 <kickos::(anonymous namespace)::system_pools+15280>
+(gdb) p $w->name
+$4 = "odWt", '\000' <repeats 11 times>
+(gdb) p $va = $w->wait_va
+$5 = 536939092
+(gdb) p/x *(unsigned*)$va
+$6 = 0x80000403
+(gdb) p/x dying->lock_id
+$7 = 0x403
+(gdb) p/x $w->lock_id
+$8 = 0x1a05
 (gdb) finish
-Value returned is $4 = -130
+(gdb) p/x *(unsigned*)$va
+$9 = 0x1a05
+(gdb) p $w->wait_result
+$10 = -130
+(gdb) p $k->currents.cells[0]->name
+$11 = "odWt", '\000' <repeats 11 times>
 ```
 
-The word holds `odOwn`'s id, slot 4 at generation `0x1a`. `odWt` took that slot after `odOwn`
-left it, so it holds the same slot at the next generation, `0x1b`: the generation is what tells
-the two ids apart. The lock returns `-130`, `-KOS_EOWNERDEAD`, and `odWt` holds the mutex. The
-hand-over listed above runs only when a waiter is parked at the holder's death.
+At the death the word names `odOwn`, with the waiters bit, and `odOwn` runs at the 12 it borrows.
+After the hand-over the word names `odWt` alone, `odWt`'s lock will return `-130`, `-KOS_EOWNERDEAD`,
+and `odWt` already has the CPU. The value of `wait_va` and the ids differ from build to build.
 
 **Why, and the contract:** [Book: Priority inheritance, "Owner-died"](../book/priority-inheritance-lending-urgency.md),
 [Reference: invariants](../reference/invariants.md) (`mutex-owner-death-reaches-the-next-taker`,

@@ -14,23 +14,13 @@
 
 #include "kseam_test.h"
 
-namespace
+namespace kickos
 {
-    // The top of the running thread's kernel block, ctx.kernel_sp on the chip.
-    uintptr_t g_kernel_sp = 0;
-}
-
-// kernel/init/fault.cc's bound over g_kernel_sp.
-extern "C" bool kickos_fault_frame_on_kernel_stack(void const* frame, size_t bytes)
-{
-    kickos::Thread* const c = kickos::sched::current();
-    if (c == nullptr or c == kickos::sched::idle() or g_kernel_sp == 0)
+    // The exit path's check of a block no thread here has.
+    bool kstack_canary_intact(int)
     {
-        return false;
+        return true;
     }
-    uintptr_t const lo = g_kernel_sp - KICKOS_KERNEL_STACK_SIZE;
-    uintptr_t const f = reinterpret_cast<uintptr_t>(frame);
-    return f >= lo and f < g_kernel_sp and bytes <= (g_kernel_sp - f);
 }
 
 namespace kickos
@@ -63,14 +53,13 @@ namespace kickos
                 t->stack_base = reinterpret_cast<void*>(STACK_BASE);
                 t->stack_size = STACK_SIZE;
                 kernel().current(kickos_kernel_core()) = t;
-                g_kernel_sp = 0;
             }
 
             // A kernel bug in syscall dispatch faults with its frame on the kernel block.
             TEST_F(V6mFaultFrame, a_frame_inside_the_kernel_block_is_read)
             {
                 seat_current();
-                g_kernel_sp = KERNEL_SP;
+                kernel().current(kickos_kernel_core())->ctx.kernel_sp = KERNEL_SP;
                 EXPECT_TRUE(armv6m_fault_frame_readable(at(KERNEL_SP - FRAME), EXC_PSP));
                 EXPECT_TRUE(
                     armv6m_fault_frame_readable(at(KERNEL_SP - KICKOS_KERNEL_STACK_SIZE), EXC_PSP));
@@ -98,7 +87,7 @@ namespace kickos
 
             TEST_F(V6mFaultFrame, a_psp_frame_with_no_thread_stack_is_not_read)
             {
-                g_kernel_sp = KERNEL_SP;
+                kernel().current(kickos_kernel_core())->ctx.kernel_sp = KERNEL_SP;
                 EXPECT_FALSE(armv6m_fault_frame_readable(at(STACK_BASE), EXC_PSP));
                 EXPECT_FALSE(armv6m_fault_frame_readable(at(KERNEL_SP - FRAME), EXC_PSP));
             }

@@ -18,6 +18,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <tuple>
+#include <unistd.h>
 
 #include "stub_seam.h"
 #include "sys_fixture.h"
@@ -1543,6 +1544,7 @@ namespace kickos
                 uint32_t windows = 0;
                 bool hidden = true;
                 bool refuse_at_first = false;
+                bool drop_at_first = false;
             };
             CreateSeen g_create;
 
@@ -1571,6 +1573,11 @@ namespace kickos
                 {
                     refuse_map(true);
                     g_create.refuse_at_first = false;
+                }
+                if (g_create.drop_at_first)
+                {
+                    drop(record_of(g_main));
+                    g_create.drop_at_first = false;
                 }
             }
 
@@ -1633,6 +1640,23 @@ namespace kickos
                 Thread* const entry = entry_of(t);
                 ASSERT_NE(entry, nullptr);
                 EXPECT_NE(entry->state, ThreadState::INACTIVE);
+                EXPECT_EQ(create_mapped(blk), LONG_PAGES);
+            }
+
+            // Another call's edit drops the record between two passes of an uncached window.
+            TEST_F(SysPresync, a_long_uncached_window_whose_record_drops_mid_passes_syncs_again)
+            {
+                uintptr_t const blk = reserve_only(LONG_PAGES * G);
+                ASSERT_NE(blk, 0u);
+                watch_create(blk, uva(MAIN_OUT), false);
+                g_create.drop_at_first = true;
+                kos_thread_t h = KOS_THREAD_NONE;
+                alarm(10u); // a create that notes no window goes round for good: end it red
+                EXPECT_EQ(spawn(g_main, window_spawn(blk, LONG_PAGES * G), MAIN_OUT, &h), 0);
+                alarm(0u);
+                on_window(nullptr);
+                EXPECT_FALSE(g_create.drop_at_first) << "fixture: no pass opened a window";
+                EXPECT_EQ(g_syncs, 2u * LONG_PAGES) << "a sync per granule before each round";
                 EXPECT_EQ(create_mapped(blk), LONG_PAGES);
             }
 

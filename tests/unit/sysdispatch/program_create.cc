@@ -601,6 +601,22 @@ namespace kickos
                 << "the strings are the kernel's copy on the child's stack";
         }
 
+        // The entry thread's stack top is sized by the strings' first reading. A sibling that makes
+        // one longer before the copy gets the create refused.
+        TEST_F(ProgramCreate, an_argv_string_grown_after_its_measure_is_refused)
+        {
+            creator(AUTH_TASKS);
+            g_block.argv[0] = text("peer0", 0);
+            g_block.argv[1] = text("x", 8);
+            g_block.argv[2] = nullptr;
+            g_block.p.argv = g_block.argv;
+            g_domain_for_probe = []() { (void)text("longer than it was", 8); };
+            kos_task_t h = KOS_TASK_NONE;
+            EXPECT_EQ(create("peer0", &h), -KOS_EFAULT);
+            EXPECT_EQ(g_domain_for_probe, nullptr) << "fixture: the string never grew";
+            EXPECT_EQ(h, KOS_TASK_NONE);
+        }
+
         TEST_F(ProgramCreate, a_task_holds_the_pins_its_create_gives_and_no_other)
         {
             creator(AUTH_TASKS | AUTH_PINS);

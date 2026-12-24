@@ -75,6 +75,19 @@ namespace
         EXPECT_EQ(kickos::sam3x8e::uart_brgr_cd(84000000u, 115200u), 46u);
     }
 
+    // PMC_MCKR.CSS selects PLLA: 84 MHz needs FWS = 4 in both banks (datasheet sec.45).
+    TEST(ClockBringupSam3x8e, both_flash_banks_wait_before_the_clock_rises)
+    {
+        for (uintptr_t const bank : {ct::EEFC0_FMR, ct::EEFC1_FMR})
+        {
+            power_on();
+            rf::seed(ct::PMC_SR, SR_ALL);
+            rf::watch_switch(ct::PMC_MCKR, 0x3u, 0x2u, bank);
+            (void)ct::bring_up();
+            EXPECT_GE((rf::at_switch() >> 8) & 0xFu, 4u);
+        }
+    }
+
     TEST(ClockBringupSam3x8e, a_source_that_never_comes_up_stays_on_the_last_confirmed_clock)
     {
         struct Case

@@ -228,3 +228,15 @@ TEST_F(CapBadge, a_delegated_copy_carries_the_badge)
     EXPECT_EQ(notify_signal(child, childs), 0);
     EXPECT_EQ(pending_of(t, src), 1u << 11);
 }
+
+TEST_F(CapBadge, a_create_the_full_table_refuses_gives_its_notification_back)
+{
+    Thread* const t = seat_pool(0, PRIO);
+    attach_caps(t, KICKOS_CAP_FIRST_DYNAMIC);
+    uint32_t cap = KCAP_INVALID;
+    EXPECT_EQ(notify_create(t, &cap), -KOS_EMFILE);
+    for (int i = 0; i < static_cast<int>(kernel().notifies.count()); i++)
+    {
+        EXPECT_EQ(kernel().notifies.refs()[i], 0u) << "slot " << i;
+    }
+}

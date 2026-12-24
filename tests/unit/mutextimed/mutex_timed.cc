@@ -441,6 +441,45 @@ namespace kickos
             EXPECT_EQ(g_word, waiter->lock_id);
         }
 
+        // The heir's word keeps its waiters bit, or its release never enters the kernel and the
+        // second waiter sleeps for good.
+        TEST_F(MutexTimed, a_death_with_two_waiters_leaves_the_heir_a_contended_word)
+        {
+            g_holder = seat_pool(SLOT_HOLDER, PRIO_HOLDER);
+            Thread* const heir = seat_pool(SLOT_WAITER, PRIO_WAITER);
+            Thread* const second = seat_pool(SLOT_TAIL, PRIO_PARTIAL);
+            WordRecord* const m = own_mutex(g_holder, &g_word);
+            park_mutex_waiter(heir, m);
+            park_mutex_waiter(second, m);
+            {
+                IrqLock lock;
+                sched::reschedule(nullptr, lock);
+                g_holder->dying = true;
+                mutex_owner_exit(g_holder, lock);
+            }
+            EXPECT_EQ(heir->wait_result, MUTEX_OWNER_DIED);
+            EXPECT_EQ(g_word, heir->lock_id | KOS_WORD_WAITERS);
+        }
+
+        // Two contended words: giving one up keeps what the other's waiter lends.
+        TEST_F(MutexTimed, an_unlock_keeps_the_boost_another_held_word_gives)
+        {
+            g_holder = seat_pool(SLOT_HOLDER, PRIO_HOLDER);
+            Thread* const waiter = seat_pool(SLOT_WAITER, PRIO_PARTIAL);
+            Thread* const donor = seat_pool(SLOT_TAIL, PRIO_WAITER);
+            park_mutex_waiter(waiter, own_mutex(g_holder, &g_word));
+            park_mutex_waiter(donor, own_mutex(g_holder, &g_far_word));
+            {
+                IrqLock lock;
+                sched::set_prio(g_holder, thread_effective_prio(g_holder), lock);
+                sched::reschedule(nullptr, lock);
+            }
+            ASSERT_EQ(kernel().current(kickos_kernel_core()), g_holder);
+            ASSERT_EQ(g_holder->prio, PRIO_WAITER) << "fixture: the holder inherits the donor";
+            EXPECT_EQ(mutex_unlock(va(&g_word)), 0);
+            EXPECT_EQ(g_holder->prio, PRIO_WAITER);
+        }
+
         TEST_F(MutexTimed, an_untimed_wait_never_reaches_the_timer)
         {
             Thread* const waiter = seat_waiter_over_holder();

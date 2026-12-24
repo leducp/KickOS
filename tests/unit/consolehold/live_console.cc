@@ -687,6 +687,7 @@ TEST_F(ConsoleLive, a_writer_parked_on_a_replaced_console_moves_to_the_new_one)
             ASSERT_TRUE(cap_console_publish(publisher, g_next_console, lock));
             cap_console_serve(g_live.served, lock);
             g_moved = parked->wait_kind == WAIT_EP_SEND and parked->wait_obj == next
+                      and parked->wait_queue == &next->send_waiters
                       and next->send_waiters.head == &parked->link;
             g_next_receiver = seat_pool(2, PRIO_WRITER + 1);
             attach_caps(g_next_receiver, KICKOS_SEAM_CAP_WIDTH);

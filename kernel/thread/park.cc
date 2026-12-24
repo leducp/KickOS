@@ -54,10 +54,6 @@ namespace kickos
                 // The edge names the list this thread is on, so a miss is a kernel bug.
                 KICKOS_ASSERT(unlinked);
                 t->call_state = CALL_NONE;
-                // The abandoned reply cap must die with the call it named: cap_reply_caller
-                // matches only the low 8 bits of call_seq, so a cap left on this call's seq
-                // resolves to this thread again after exactly 256 further calls.
-                t->call_seq++;
                 // D3, after the unlink and the CALL_NONE for the same reason as above.
                 pi_settle(server, held);
                 // The server keeps the reply capability: reclaiming it would reach into
@@ -70,11 +66,6 @@ namespace kickos
                 // Queue-less on no list at all, and no donation to revert: priority does not
                 // cross to a peer's scheduler.
                 t->call_state = CALL_NONE;
-                // For the same reason the local arm above bumps it: a reply still in flight
-                // names this call by call_seq, so a seq left standing resolves to this thread
-                // again after the sequence wraps. The far arm validates all 16 bits, so that is
-                // 65536 calls here where the local arm's masked 8 make it 256.
-                t->call_seq++;
                 endpoint_far_call_withdraw(t);
                 break;
             }

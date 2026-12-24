@@ -96,6 +96,7 @@ TEST_F(MpuSkip, a_total_commit_programs_every_descriptor)
         EXPECT_EQ(g_mpu.desc[i].rasr, a.rasr[i]) << "slot " << i;
     }
     EXPECT_EQ(g_mpu.ctrl, MPU_CTRL_ENABLED);
+    EXPECT_TRUE(g_mpu.in_force);
     EXPECT_EQ(g_mpu.unknown_reads, 0u);
 }
 
@@ -153,6 +154,7 @@ TEST_F(MpuSkip, a_switch_within_a_domain_writes_one_descriptor)
 
     EXPECT_EQ(descriptors_touched(0, 8), 1u);
     EXPECT_NE(g_mpu.desc[ARCH_MPU_ENCODED_SLOTS - 1].touches, 0u);
+    EXPECT_TRUE(g_mpu.in_force) << "the incoming thread can still run under the outgoing one's stack";
     for (size_t i = 0; i < ARCH_MPU_ENCODED_SLOTS; i++)
     {
         EXPECT_EQ(g_mpu.desc[i].rbar, b.rbar[i]) << "slot " << i;

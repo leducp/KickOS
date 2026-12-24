@@ -28,6 +28,10 @@ namespace kickos::testfix::regfile
     // Runs before every access through word(), with the address it reaches.
     void on_access(void (*hook)(uintptr_t address));
 
+    // at_switch() is then what `reg` held when the bits `mask` of `select` became `want`, not 0.
+    void watch_switch(uintptr_t select, uint32_t mask, uint32_t want, uintptr_t reg);
+    uint32_t at_switch();
+
     // How many waits ran, and how many timed out on a plant.
     uint32_t waits();
     uint32_t timeouts();

@@ -19,6 +19,8 @@ namespace kickos
         // no such entry does, and the console drains before it.
         extern uint32_t g_reboot_outcome;
         extern uint32_t g_console_drains;
+        // What console_handover_refused answers, 1 while a publish is under way or after a panic.
+        extern int g_handover_refused;
         // The entry the last context built enters at, and where a backend translates the
         // second argument it was given (0 if none).
         extern uintptr_t g_context_entry;

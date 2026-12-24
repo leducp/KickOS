@@ -441,3 +441,17 @@ TEST(VRange, covers_finds_the_one_granted_entry_at_the_end_of_a_full_list)
     EXPECT_FALSE(v.covers(BASE, 4, ARCH_MAP_R)) << "a reserved entry admitted a pointer";
     EXPECT_FALSE(v.covers(last + G, 4, ARCH_MAP_R)) << "past every entry";
 }
+
+TEST(VRange, place_answers_the_first_gap_up_to_the_last_page_of_the_area)
+{
+    constexpr size_t AREA = 4;
+    kickos::VirtualRanges v = made();
+    EXPECT_EQ(v.place(BASE, AREA, AREA), BASE) << "an empty area holds one range of its size";
+    EXPECT_EQ(v.place(BASE, AREA, AREA + 1u), 0u);
+    ASSERT_TRUE(v.reserve(BASE, 1));
+    ASSERT_TRUE(v.reserve(BASE + 2 * G, 1));
+    EXPECT_EQ(v.place(BASE, AREA, 1), BASE + G);
+    ASSERT_TRUE(v.reserve(BASE + G, 1));
+    EXPECT_EQ(v.place(BASE, AREA, 1), BASE + 3 * G) << "the last page of the area was never given";
+    EXPECT_EQ(v.place(BASE, AREA, 2), 0u) << "a range past the end of its area";
+}

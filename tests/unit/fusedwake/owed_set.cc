@@ -255,6 +255,8 @@ TEST_F(FusedWake, a_reply_refusal_reports_no_notification_consumed)
     EXPECT_EQ(endpoint_reply_recv(KOS_CAP_NONE, 0, 0, reinterpret_cast<uintptr_t>(&opts)),
               -KOS_EBADF);
     EXPECT_EQ(opts.notify, 0u);
+    EXPECT_EQ(kernel().notifies.resolve(notify_bound_handle(l.server->notify_bound))->accept, 0u)
+        << "the window outlived the receive that opened it";
 }
 
 // A server buffer the boundary check refuses still spends the reply cap and answers the caller.
@@ -294,8 +296,8 @@ TEST_F(FusedWake, a_reply_alone_from_a_refused_buffer_spends_the_cap_and_faults_
         << "the reply cap outlived the refusal";
 }
 
-// Unknown flags must still write back zero after opts validation succeeds.
-TEST_F(FusedWake, an_undefined_flag_bit_reports_no_notification_consumed)
+// Unknown flags and a reserved word must still write back zero after opts validation succeeds.
+TEST_F(FusedWake, an_undefined_flag_bit_or_reserved_word_reports_no_notification_consumed)
 {
     Line l{};
     ASSERT_NO_FATAL_FAILURE(seat_server_with_a_line(&l));
@@ -306,6 +308,13 @@ TEST_F(FusedWake, an_undefined_flag_bit_reports_no_notification_consumed)
     EXPECT_EQ(endpoint_reply_recv(KOS_CAP_NONE, 0, 0, reinterpret_cast<uintptr_t>(&opts)),
               -KOS_EINVAL);
     EXPECT_EQ(opts.notify, 0u) << "the accepted mask was reported back as consumed";
+
+    kos_reply_recv_opts_init(&opts, KOS_CAP_NONE, 0, KOS_NEVER);
+    opts.rsv0 = 1u;
+    opts.notify = l.bit;
+    EXPECT_EQ(endpoint_reply_recv(KOS_CAP_NONE, 0, 0, reinterpret_cast<uintptr_t>(&opts)),
+              -KOS_EINVAL);
+    EXPECT_EQ(opts.notify, 0u);
 }
 
 // Reject buf while accepting opts to isolate payload validation.

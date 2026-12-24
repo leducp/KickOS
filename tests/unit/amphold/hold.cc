@@ -324,6 +324,22 @@ namespace kickos
                 << "a second reply answered the far caller again";
         }
 
+        TEST_F(AmpHold, a_far_call_is_cut_to_the_buffer_of_the_receiver_parked_for_it)
+        {
+            uint32_t ep = KCAP_INVALID;
+            Thread* const r = seat_receiver(1, PRIO_RECEIVER, &ep);
+            ASSERT_EQ(sched::current(), r);
+            wake_next_park(call_arrives);
+            kos_reply_recv_opts opts{};
+            kos_reply_recv_opts_init(&opts, ep, 0, KOS_NEVER);
+            EXPECT_EQ(endpoint_reply_recv(KOS_CAP_NONE, reinterpret_cast<uintptr_t>(g_rbuf),
+                                          kos_call_lens_pack(0, CALL_LEN - 1u),
+                                          reinterpret_cast<uintptr_t>(&opts)),
+                      static_cast<int32_t>(CALL_LEN - 1u));
+            EXPECT_EQ(g_rbuf[CALL_LEN - 1u], POISON) << "the landing ran past the buffer";
+            EXPECT_EQ(endpoint_reply(opts.info.reply_cap, reinterpret_cast<uintptr_t>(g_rbuf), 0u), 0);
+        }
+
         // A reply from a buffer the boundary check refuses still answers the far caller, as a
         // fault, and spends the reply capability.
         TEST_F(AmpHold, a_far_reply_from_a_refused_buffer_answers_a_fault_and_spends_the_cap)
@@ -1384,6 +1400,19 @@ namespace kickos
                 << "the release that freed the slot returned no credit";
         }
 
+        TEST_F(AmpReplyHold, a_far_reply_is_cut_to_its_caller_s_buffer)
+        {
+            uint32_t far = KCAP_INVALID;
+            Thread* const c = seat_caller(1, PRIO_RECEIVER, &far);
+            ASSERT_EQ(sched::current(), c);
+            wake_next_park(reply_arrives);
+            uint8_t const after = g_cbuf[REPLY_LEN - 1u];
+            EXPECT_EQ(endpoint_call(far, reinterpret_cast<uintptr_t>(g_cbuf), 1u, REPLY_LEN - 1u,
+                                    KOS_LIMIT_NONE),
+                      static_cast<int32_t>(REPLY_LEN - 1u));
+            EXPECT_EQ(g_cbuf[REPLY_LEN - 1u], after) << "the landing ran past the buffer";
+        }
+
         namespace
         {
             void empty_reply_arrives(Thread*)
@@ -1911,15 +1940,18 @@ namespace kickos
             EXPECT_EQ(g_caller->wait_kind, WAIT_NONE);
         }
 
-        // The count is the receiver's: one taking less than the send answers less.
-        TEST_F(AmpReplyHold, a_far_send_whose_receiver_took_less_returns_that_count)
+        // The count is the receiver's: one taking less than the send answers less, and a peer
+        // claiming more than was sent is not believed.
+        TEST_F(AmpReplyHold, a_far_send_returns_its_receivers_count_and_never_more_than_it_sent)
         {
             uint32_t far = KCAP_INVALID;
             g_caller = seat_caller(1, PRIO_RECEIVER, &far);
             g_ack_len = 3u;
             wake_next_park(ack_arrives);
-
             EXPECT_EQ(send_far(far, KOS_LIMIT_NONE), 3);
+            g_ack_len = CALL_LEN + 1u;
+            wake_next_park(ack_arrives);
+            EXPECT_EQ(send_far(far, KOS_LIMIT_NONE), static_cast<int32_t>(CALL_LEN));
             g_ack_len = CALL_LEN;
         }
 
@@ -1975,8 +2007,7 @@ namespace kickos
 
             EXPECT_EQ(rc, -KOS_ETIMEDOUT);
             EXPECT_TRUE(published_withdrawn(0u)) << "the abandoned send was not withdrawn";
-            EXPECT_EQ(g_caller->call_seq, static_cast<uint16_t>(seq + 2u))
-                << "the abandoned send's sequence still names this thread";
+            EXPECT_EQ(g_caller->call_seq, static_cast<uint16_t>(seq + 1u));
             EXPECT_EQ(g_hold_at_service, 0u) << "the late answer reached the sender";
             EXPECT_EQ(g_reply_tail_at_service, g_reply_tail_before + 1u)
                 << "the late answer's slot was never released";
@@ -2684,6 +2715,21 @@ namespace kickos
             run_noreturn(slay_exit);
 
             EXPECT_TRUE(slot_woken(next)) << "the slot the slain sender was woken for is lost";
+            EXPECT_EQ(endpoint_far_send_waiting(PEER, OUTBOUND.index), 0u);
+        }
+
+        // One whose endpoint is gone by the time it wakes publishes nothing either.
+        TEST_F(AmpReplyHold, a_woken_sender_that_can_no_longer_send_hands_its_slot_on)
+        {
+            uint32_t far = KCAP_INVALID;
+            g_caller = seat_sender_and_holder(&far);
+            fill_outbound(far);
+            ASSERT_FALSE(HasFailure());
+            Thread* const next = far_waiter(3, PRIO_BELOW, PEER, OUTBOUND);
+            wake_next_park(reused_then_peer_frees_a_slot);
+
+            EXPECT_EQ(send_far(far, KOS_LIMIT_NONE), -KOS_EBADF);
+            EXPECT_TRUE(slot_woken(next)) << "the slot the refused sender was woken for is lost";
             EXPECT_EQ(endpoint_far_send_waiting(PEER, OUTBOUND.index), 0u);
         }
 

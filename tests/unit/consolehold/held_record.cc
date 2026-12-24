@@ -160,8 +160,8 @@ TEST(ConsoleHeld, ARecordWithNoRoomForItsFirstLineIsNotHeld)
     });
 }
 
-// A thread slain inside its record never commits it. Its open record is dropped at the slay,
-// or every later record would find one still open and none would be held again.
+// A thread slain inside its record never commits it. Its open record is dropped at the slay, or
+// the thread seated next in its slot would report the dead one's lines ahead of its own.
 TEST(ConsoleHeld, ARecordItsWriterWasSlainInsideIsDroppedForTheNext)
 {
     run_isolated([]() {
@@ -170,7 +170,6 @@ TEST(ConsoleHeld, ARecordItsWriterWasSlainInsideIsDroppedForTheNext)
         consoleseam::g_current = thread(1);
         kickos::kprintf_fault(kHead, "t1");
         kickos::kconsole_slain();
-        consoleseam::g_current = thread(2);
         record("t2", 0x200u);
         EXPECT_EQ(held(), text("t2", 0x200u));
         EXPECT_EQ(consoleseam::pushes_after_commit(), 0u);

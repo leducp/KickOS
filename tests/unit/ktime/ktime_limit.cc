@@ -39,6 +39,7 @@ namespace kickos
             Thread* g_setter = nullptr;
             uint64_t g_deadline_before = 0;
             uint64_t g_deadline_after = 0;
+            uint64_t g_comparator_after = 0;
 
             uintptr_t word_va()
             {
@@ -75,6 +76,7 @@ namespace kickos
                 g_deadline_before = parked->deadline_ns;
                 set_realtime(realtime_now() - HOUR_NS);
                 g_deadline_after = parked->deadline_ns;
+                g_comparator_after = g_comparator[kickos_kernel_core()];
                 g_now_ns = g_deadline_after;
                 ktime_on_timer();
             }
@@ -163,6 +165,8 @@ namespace kickos
                 << "the deadline is not the realtime left on the monotonic clock";
             EXPECT_EQ(g_deadline_after, g_deadline_before + HOUR_NS)
                 << "a set an hour back did not move the realtime deadline an hour out";
+            EXPECT_EQ(g_comparator_after, g_deadline_after)
+                << "the timer still fires at the deadline the set moved";
             EXPECT_EQ(waiter->wait_result, -KOS_ETIMEDOUT);
             EXPECT_FALSE(waiter->on_timer);
             EXPECT_EQ(kernel().sleepq(kickos_kernel_core()), nullptr);

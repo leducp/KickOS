@@ -71,6 +71,29 @@ TEST(ConsoleHeldRtt, ARefusedUserLineIsNotOnRtt)
     });
 }
 
+// A record line waits for the ring and is offered again: RTT took it at the first offer.
+TEST(ConsoleHeldRtt, ARecordLineOfferedAgainIsOnRttOnce)
+{
+    run_isolated([]() {
+        consoleseam::reset(kRing);
+        consoleseam::set_slot_free(0);
+        consoleseam::g_current = thread(1);
+        while (kickos::kconsole_write_user("f", 1, false) > 0)
+        {
+        }
+        g_rtt.clear();
+        consoleseam::g_room_hook = []() {
+            consoleseam::set_slot_free(1);
+            console_tx_isr();
+        };
+        kickos::kprintf_record("  PC=0x%x\n", 0x100u);
+        console_tx_flush_sync();
+        EXPECT_NE(consoleseam::wire().find("  PC=0x100\n"), std::string::npos)
+            << "premise: the line was never offered again";
+        EXPECT_EQ(g_rtt, "  PC=0x100\n");
+    });
+}
+
 // The control: a kernel line is offered once, and RTT carries it whatever the chip did with it.
 TEST(ConsoleHeldRtt, AKernelLineReachesRttUnderADriver)
 {
