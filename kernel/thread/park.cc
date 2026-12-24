@@ -298,6 +298,7 @@ namespace kickos
     void console_wake(Held held)
     {
         Kernel& k = kernel();
+        Thread* top = nullptr;
         for (int s = 0; s < k.threads.next; s++)
         {
             Thread* const t = &k.threads.slots()[s];
@@ -307,7 +308,14 @@ namespace kickos
             }
             t->clear_wait_edge();
             t->wait_result = 0;
-            sched::wake(t, held);
+            if (sched::wake_no_resched(t, held))
+            {
+                sched::keep_top(t, &top, held);
+            }
+        }
+        if (top != nullptr)
+        {
+            sched::resched_after_wake(top, held);
         }
     }
 

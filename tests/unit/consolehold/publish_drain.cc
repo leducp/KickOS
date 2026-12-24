@@ -353,3 +353,108 @@ TEST_F(ConsoleDrain, a_publisher_slain_in_its_drain_leaves_the_console_the_kerne
         expect_published();
     });
 }
+
+namespace
+{
+    ucontext_t g_record_ctx;
+    alignas(16) char g_record_stack[256u * 1024u];
+
+    constexpr char const* FAULT_LINE = "\n=== THREAD FAULT === thread '%s' killed\n";
+
+    void record_body()
+    {
+        kprintf_record(FAULT_LINE, "first");
+        ADD_FAILURE() << "fixture: the record's line was never cut";
+    }
+
+    // Past the record's entry and into its line, a gap a byte.
+    constexpr uint32_t GAP_INSIDE_THE_LINE = 10u;
+
+    void stop_inside_the_record()
+    {
+        swapcontext(&g_record_ctx, &g_main_ctx);
+    }
+}
+
+// A polled console, as before its ring is armed and after its driver died: the thread whose
+// record is on the wire is slain inside the line, and the next thread's record goes out.
+TEST_F(ConsoleDrain, a_thread_slain_inside_its_record_s_line_leaves_the_line_to_the_next_record)
+{
+    run_isolated([]() {
+        deviceseam::reset();
+        Thread* const first = seat_pool(0, PRIO_WRITER);
+        {
+            IrqLock lock;
+            sched::reschedule(nullptr, lock);
+        }
+        ASSERT_EQ(sched::current(), first);
+        getcontext(&g_record_ctx);
+        g_record_ctx.uc_stack.ss_sp = g_record_stack;
+        g_record_ctx.uc_stack.ss_size = sizeof(g_record_stack);
+        g_record_ctx.uc_link = &g_main_ctx;
+        makecontext(&g_record_ctx, record_body, 0);
+        run_in_chunk_gap(stop_inside_the_record, GAP_INSIDE_THE_LINE);
+        swapcontext(&g_main_ctx, &g_record_ctx);
+        ASSERT_FALSE(deviceseam::g_wire.empty()) << "fixture: stopped ahead of the line";
+        ASSERT_EQ(deviceseam::g_wire.find("killed"), std::string::npos) << "fixture: past the line";
+
+        Thread* const second = seat_pool(1, PRIO_WRITER);
+        {
+            IrqLock lock;
+            thread_cancel_kind(first, CANCEL_SLAY, lock);
+        }
+        run_noreturn([]() { kickos_thread_slay_exit(nullptr); });
+        {
+            IrqLock lock;
+            sched::reschedule(nullptr, lock);
+        }
+        ASSERT_EQ(sched::current(), second);
+        EXPECT_EQ(kprintf_fault(FAULT_LINE, "second"), 0u) << "the slain record still holds the line";
+        krecord_end();
+        EXPECT_NE(deviceseam::g_wire.find("thread 'second' killed"), std::string::npos);
+    });
+}
+
+namespace
+{
+    Thread* g_top_waiter = nullptr;
+    bool g_top_was_blocked = false;
+
+    void park_on_the_console(Thread* t)
+    {
+        detach_ready(t);
+        seat_blocked(t);
+        t->wait_kind = WAIT_CONSOLE;
+    }
+}
+
+// The lower waiter's slot comes first: the wake switches once, with both ready.
+TEST_F(ConsoleDrain, a_wake_readies_every_console_waiter_ahead_of_its_one_switch)
+{
+    run_isolated([]() {
+        deviceseam::reset();
+        Thread* const waker = seat_pool(0, 5);
+        Thread* const lower = seat_pool(1, PRIO_WRITER);
+        g_top_waiter = seat_pool(2, PRIO_PUBLISHER);
+        park_on_the_console(lower);
+        park_on_the_console(g_top_waiter);
+        {
+            IrqLock lock;
+            sched::reschedule(nullptr, lock);
+        }
+        ASSERT_EQ(sched::current(), waker);
+        g_top_was_blocked = false;
+        run_at_next_switch([]() {
+            g_top_was_blocked = g_top_waiter->state == ThreadState::BLOCKED;
+        });
+        uint32_t const switches = g_switches;
+        {
+            IrqLock lock;
+            console_wake(lock);
+        }
+        EXPECT_FALSE(g_top_was_blocked) << "the switch left a waiter blocked";
+        EXPECT_EQ(g_switches, switches + 1u);
+        EXPECT_EQ(sched::current(), g_top_waiter);
+        EXPECT_NE(lower->state, ThreadState::BLOCKED);
+    });
+}
