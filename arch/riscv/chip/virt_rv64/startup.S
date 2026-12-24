@@ -223,13 +223,19 @@ _start:
 .Lhart_park:
     wfi
     /* Drop the edge before reading the state: msip is level-sensitive, so a word left set
-       would carry into supervisor mode as a doorbell no peer asked for. */
+       would carry into supervisor mode as a doorbell no peer asked for. The fence keeps the
+       load after the store: a load that went first could read zero, and the late store then
+       erase the ring that follows the release. */
     slli    t0, s11, 2
     li      t1, KICKOS_RV64_CLINT_PA
     add     t0, t0, t1
     sw      zero, 0(t0)
+    fence   o, r
     ld      t0, 0(s10)
     beqz    t0, .Lhart_park
+    /* Acquire: the branch orders this hart's later stores after the load, never its loads
+       (Unprivileged ISA 20260120, RVWMO rule 11). Pairs with release_secondaries. */
+    fence   r, rw
 
 .Lhart_prologue:
 #endif
@@ -640,6 +646,8 @@ _start:
 
 /* The machine-mode trap vector: reports mcause and mepc, apart from the cross-hart doorbell. */
     .balign 4
+    .global kickos_rv64_mtrap       /* tests/static/check_rv64_irq_fence.sh reads this body */
+kickos_rv64_mtrap:
 .Lmtrap:
 #if KICKOS_NUM_CORES > 1
     /* THE CROSS-HART DOORBELL'S MACHINE-MODE LEG. A peer's CLINT msip write raises a MACHINE
@@ -653,7 +661,12 @@ _start:
        path left.
 
        CLEARING MSIP MUST PRECEDE THE mret: msip is level-sensitive, so a word left set
-       re-enters here forever. */
+       re-enters here forever.
+
+       THE FENCE orders that clear before every load of a request this hart makes from here on.
+       Neither the CSR write nor the mret does (Unprivileged ISA 20260120, 6.1.1 and A.4.2): a
+       load that went first could miss a peer's new request, and the late clear then erase the
+       ring that announces it. */
     csrrw   t0, mscratch, t0        /* t0 = &save area; mscratch = t0's original */
     sd      t1, 8(t0)
     csrr    t1, mcause
@@ -663,6 +676,7 @@ _start:
     bnez    t1, .Lmtrap_hard
     ld      t1, 0(t0)               /* this hart's CLINT msip word, precomputed at bring-up */
     sw      zero, 0(t1)
+    fence   o, r
     li      t1, 2                   /* mip.SSIP */
     csrs    mip, t1
     ld      t1, 8(t0)

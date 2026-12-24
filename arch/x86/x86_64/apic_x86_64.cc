@@ -371,6 +371,10 @@ namespace kickos::x86_64
 
     void apic_doorbell_send(uint32_t cores)
     {
+        // A WRMSR to an x2APIC register may complete before an earlier store is visible to the
+        // core it interrupts. Intel asks for MFENCE;LFENCE (SDM 325384-092 vol. 3, 13.12.3), AMD
+        // for MFENCE (APM 24593 rev. 3.45 vol. 2, 16.11.2).
+        __asm__ volatile("mfence\n\tlfence" ::: "memory");
         for (uint32_t core = 0; core < KICKOS_KERNEL_CORES; ++core)
         {
             if ((cores & (1u << core)) == 0)

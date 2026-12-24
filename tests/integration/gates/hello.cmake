@@ -201,9 +201,13 @@ endif()
 # a multi-hart rv64 image links no caller, and a clause keyed on the hart count demands a symbol
 # the linker is entitled to drop. The RP2350 and ESP32-C6 owe it for the AMP window alone too.
 # An M-profile DMB has one defined option, SY; a seq_cst fence emits the reserved `dmb ish`.
+#
+# x86_64 owes a pair ahead of the WRMSR that sends its doorbell, Intel asking for both fences and
+# AMD for the first.
 # It runs no image, so it carries the host label.
 set(_fence_full "")
 set(_fence_refused "")
+set(_fence_send "")
 if(KICKOS_ARCH STREQUAL "armv8a" AND KICKOS_ARM64_GIC_VERSION EQUAL 3
    AND (KICKOS_AMP_NODE OR KICKOS_NUM_CORES GREATER 1))
   set(_fence_full "ish")
@@ -213,12 +217,16 @@ elseif(KICKOS_ARCH MATCHES "^rv(32|64)imac$" AND KICKOS_AMP_NODE)
   set(_fence_refused "r,r w,w rw,w r,rw")
 elseif(KICKOS_ARCH STREQUAL "armv7m" AND KICKOS_AMP_NODE)
   set(_fence_full "sy")
+elseif(KICKOS_ARCH STREQUAL "x86_64" AND KICKOS_KERNEL_CORES GREATER 1)
+  set(_fence_full "mfence,lfence")
+  set(_fence_refused "mfence lfence lfence,mfence")
+  set(_fence_send _ZN6kickos6x86_6418apic_doorbell_sendEj wrmsr)
 endif()
 if(NOT _fence_full STREQUAL "")
   add_test(NAME ipi_fence
     COMMAND "${PROJECT_SOURCE_DIR}/tests/static/check_ipi_fence.sh"
             "$<TARGET_FILE:hello>" "${CMAKE_NM}" "${CMAKE_OBJDUMP}"
-            "${_fence_full}" "${_fence_refused}")
+            "${_fence_full}" "${_fence_refused}" ${_fence_send})
   kickos_host_gate(ipi_fence)
 endif()
 
