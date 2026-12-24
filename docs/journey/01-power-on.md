@@ -111,7 +111,7 @@ PC. `0x20400000` is the top of the 4 MiB SRAM.
 
 **Why, and the contract:** [Book: interrupts and traps](../book/interrupts-and-traps.md),
 [Book: the machine underneath](../book/the-machine-underneath.md),
-[Reference: adding a board/chip](../reference/porting.md#adding-a-boardchip-the-seven-edit-points)
+[Reference: adding a board/chip](../reference/porting.md#adding-a-boardchip-the-eight-edit-points)
 
 ### Stop 2: the reset handler sets up the C runtime
 

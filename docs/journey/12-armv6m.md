@@ -81,7 +81,7 @@ Word 0 is the top of the 32 KiB SRAM, and it is already in `sp`. Word 1 is `Rese
 bit 0 set (the Thumb bit), and the core has cleared it into `pc`.
 
 **Why, and the contract:** [Book: Interrupts and traps](../book/interrupts-and-traps.md),
-[Reference: porting, the seven edit points](../reference/porting.md)
+[Reference: porting, the eight edit points](../reference/porting.md)
 
 ### Stop 2: exception priorities, two bits wide
 **Where:** `arch/arm/armv6m/arch_armv6m.cc`, `kickos_armv6m_init`; `arch/arm/armv6m/regs.h`,

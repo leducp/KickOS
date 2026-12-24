@@ -278,7 +278,8 @@ enum kos_syscall_nr
     KOS_SYS_RAM_ALLOC = 13,     // (size)                -> user-RAM ptr, or 0/NULL on ANY failure
     KOS_SYS_IRQ_CLAIM = 14,     // (line, flags, kos_cap_t* out) -> 0, or -KOS_E*: EPERM (lacks
                                 //   KOS_AUTH_IRQ, or the arch dispatches the line to a kernel
-                                //   vector of its own and no holder ever frees it), EINVAL
+                                //   vector of its own and no holder ever frees it, or above one
+                                //   core the caller is not pinned to the core it runs on), EINVAL
                                 //   (line/flags/out-ptr), EFAULT (out-ptr), EBUSY (line owned),
                                 //   EAGAIN (line still retiring from its last holder, or the
                                 //   task's binding budget), ENOMEM (binding pool), EMFILE (cap
@@ -291,7 +292,8 @@ enum kos_syscall_nr
                                 //   with no bit pending), ETIMEDOUT, ECANCELED. Waits on the
                                 //   notification the caller is bound to
     KOS_SYS_IRQ_ACK = 16,       // (irq_cap) -> 0, or -KOS_EBADF / -KOS_EACCES (cap lacks WAIT)
-                                //   / -KOS_EINVAL (the line signals no notification)
+                                //   / -KOS_EINVAL (the line signals no notification) / -KOS_EPERM
+                                //   (above one core, a caller not pinned to the line's claim core)
     KOS_SYS_CPU_CLOCK_HZ = 22,  // ()  -> running core clock in Hz (u64), 0 if unknown (NO KOS_E*).
                                 //   On x86_64 the timestamp counter's rate, the one the kernel's
                                 //   clock and kos_monotonic_now scale by
@@ -369,7 +371,9 @@ enum kos_syscall_nr
                                //    was already set and the raise had no effect), or
                                //    -KOS_EBADF/-KOS_EACCES (missing SIGNAL). Raises the bit
                                //    without touching any controller.
-    KOS_SYS_IRQ_DISCARD = 44,  // (irq_cap) -> 0, or -KOS_EBADF / -KOS_EACCES (cap lacks WAIT).
+    KOS_SYS_IRQ_DISCARD = 44,  // (irq_cap) -> 0, or -KOS_EBADF / -KOS_EACCES (cap lacks WAIT)
+                               //   / -KOS_EPERM (above one core, a caller not pinned to the
+                               //   line's claim core).
                                //   Drops whatever the controller has latched for the line.
                                //   Neither masks nor unmasks.
     KOS_SYS_CALL = 46,         // (ep_cap, buf, kos_call_lens_pack(send_len, recv_cap),
