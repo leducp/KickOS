@@ -48,7 +48,7 @@ namespace kickos
     // request is fully consumed before the caller parks. Returns the incoming thread's
     // context for the arch to restore, or nullptr for a refusal, in which case NOTHING was
     // written.
-    extern "C" struct arch_context* kickos_ipc_fastpath(uint32_t* args)
+    extern "C" [[gnu::hot]] struct arch_context* kickos_ipc_fastpath(uint32_t* args)
     {
         // Entered with interrupts masked by the trap itself, so there is no IrqLock here
         // and no lock release to order anything against.

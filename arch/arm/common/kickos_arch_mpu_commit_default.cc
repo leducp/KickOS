@@ -17,6 +17,7 @@ extern "C"
     struct arch_mpu_encoded const* kickos_arm_mpu_pending(void);
     void kickos_arm_mpu_program(struct arch_mpu_encoded const* img);
 
+    [[gnu::hot]]
     void kickos_arch_mpu_commit(void)
     {
         struct arch_mpu_encoded const* const img = kickos_arm_mpu_pending();
@@ -35,7 +36,7 @@ extern "C"
 
 #else
 
-extern "C" void kickos_arch_mpu_commit(void)
+extern "C" [[gnu::hot]] void kickos_arch_mpu_commit(void)
 {
 }
 

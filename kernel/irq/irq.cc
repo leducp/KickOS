@@ -181,6 +181,7 @@ namespace kickos
         // line had an owner would phantom-wake the first wait. After that only LEVEL keeps
         // discarding; clearing for EDGE would drop the coalesced raises this path exists to
         // redeliver, so an EDGE driver with a known-stale latch calls irq_discard.
+        [[gnu::hot]]
         void rearm_locked(IrqBinding* b, Held held)
         {
             if (not b->needs_rearm)
@@ -208,6 +209,7 @@ namespace kickos
         // is rearm_locked, on the next wait or ack. It reads the binding's own copy of the
         // object pointer and the badge, seated at attach: this path resolves no capability and
         // walks no pool.
+        [[gnu::hot]]
         void irq_event_isr(void* arg)
         {
             IrqBinding* b = static_cast<IrqBinding*>(arg);
@@ -891,6 +893,7 @@ namespace kickos
         // Valid links are in [1, the binding pool's count]; an invalid one returns null rather
         // than panic, keeping the interrupt-masked wait path safe. The null check also stops
         // GCC from adding an abort call on RX.
+        [[gnu::hot]]
         IrqBinding* signaller_at(uint8_t ref)
         {
             if (ref == NOTIFY_SIGNALLER_NONE)
@@ -963,6 +966,7 @@ namespace kickos
         return bind_chain(b, n, notify_obj, bit);
     }
 
+    [[gnu::hot]]
     void irq_signallers_rearm(Notification* n, uint32_t mask, Held held)
     {
         for (IrqBinding* b = signaller_first(n); b != nullptr; b = signaller_next(b))
@@ -974,6 +978,7 @@ namespace kickos
         }
     }
 
+    [[gnu::hot]]
     void irq_signallers_owe_rearm(Notification* n, uint32_t taken)
     {
         for (IrqBinding* b = signaller_first(n); b != nullptr; b = signaller_next(b))
@@ -1180,7 +1185,7 @@ namespace kickos
 }
 
 // ISR context. `irq` is the device line that fired.
-extern "C" void kickos_isr_irq(int irq)
+extern "C" [[gnu::hot]] void kickos_isr_irq(int irq)
 {
     if (irq < 0 or irq >= KICKOS_MAX_IRQ)
     {

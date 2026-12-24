@@ -57,6 +57,7 @@ static void mpu_held_invalidate(void)
 //
 // noinline is LOAD-BEARING: the diff below is UNROLLED, so an inlined body would be emitted
 // eight times over.
+[[gnu::hot]]
 static __attribute__((noinline)) void mpu_write_slot(uint32_t slot, uint32_t rbar, uint32_t rasr)
 {
     reg32(MPU_RNR) = slot;
@@ -79,7 +80,7 @@ static __attribute__((noinline)) void mpu_write_slot(uint32_t slot, uint32_t rba
 // which costs a skipped descriptor most of what the skip saves.
 static_assert(ARCH_MPU_ENCODED_SLOTS == 8, "the diff below is unrolled slot by slot");
 
-extern "C" void kickos_arm_mpu_program(struct arch_mpu_encoded const* img)
+extern "C" [[gnu::hot]] void kickos_arm_mpu_program(struct arch_mpu_encoded const* img)
 {
     if (img == nullptr)
     {

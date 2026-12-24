@@ -22,6 +22,7 @@
 
 namespace kickos
 {
+    [[gnu::hot]]
     Thread* wq_pop_highest(List& q)
     {
         KICKOS_ASSERT_EXCLUSION_HELD();
@@ -45,6 +46,7 @@ namespace kickos
         return best;
     }
 
+    [[gnu::hot]]
     Thread* wq_peek_highest(List& q)
     {
         Thread* best = thread_of(q.head);
@@ -65,6 +67,7 @@ namespace kickos
 
     // switch_to bumps the incoming thread's switch_count, so an advance is proof of a real
     // switch-in and the acquire load is what makes the waker's writes readable.
+    [[gnu::hot]]
     void wq_confirm_resume(Thread* c, uint32_t epoch)
     {
         // Reaching the cap means the switch is never coming (a masked or lost pend).
@@ -78,6 +81,7 @@ namespace kickos
         }
     }
 
+    [[gnu::hot]]
     uint32_t park_queueless(Thread* c, WaitKind kind, void* obj, Held held)
     {
         // BLOCKED before the detach: on_remove reads `state` to tell a park from a set_prio
@@ -91,6 +95,7 @@ namespace kickos
         return c->switch_count;
     }
 
+    [[gnu::hot]]
     uint32_t wq_park(List& q, WaitKind kind, void* obj, Held held)
     {
         Thread* c = sched::current();
@@ -102,6 +107,7 @@ namespace kickos
         return epoch;
     }
 
+    [[gnu::hot]]
     uint32_t wq_block(List& q, WaitKind kind, void* obj, Thread* woken, Held held)
     {
         uint32_t const epoch = wq_park(q, kind, obj, held);
@@ -152,6 +158,7 @@ namespace kickos
     // Unchecked preconditions: `caller` is already off the ready set and off every other
     // queue, so its `link` is free; and its CAP_REPLY is already installed in `server`'s
     // table. The cap entry and this membership must move together or the funnel miscounts.
+    [[gnu::hot]]
     void reply_donor_park(Thread* server, Thread* caller)
     {
         server->reply_waiters.push(&caller->link);
@@ -167,6 +174,7 @@ namespace kickos
     // The false return must be branched on: `link` is ready-list XOR wait-queue XOR
     // reply-donor, so completing a transaction against a caller this did not unlink would
     // walk two lists through one node.
+    [[gnu::hot]]
     bool reply_donor_unpark(Thread* server, Thread* caller)
     {
         // The clear rides the unlink: clearing on a miss would erase a live edge while the
@@ -210,6 +218,7 @@ namespace kickos
         ep->server = nullptr;
     }
 
+    [[gnu::hot]]
     void endpoint_server_set(Endpoint* ep, Thread* t)
     {
         // Keeps index_of's divide off the per-message path.
@@ -286,6 +295,7 @@ namespace kickos
         }
 
         // `t`'s base priority and what mutex holders and IPC servers are lent: never a watch's.
+        [[gnu::hot]]
         uint8_t donated_prio(Thread* t)
         {
             uint8_t p = t->base_prio;
@@ -340,6 +350,7 @@ namespace kickos
     // The single effective-priority funnel. Runs under IrqLock on every mutex unlock,
     // reply and close, so NO term added here may walk the capability table: the watch term walks
     // only the watches armed on one declaration, and only for a thread of an ended task.
+    [[gnu::hot]]
     uint8_t thread_effective_prio(Thread* t)
     {
         return lent_prio(t, task_lend(lend_task_of(t)));
@@ -486,6 +497,7 @@ namespace kickos
         // A PI word's holder id, a plain word's count.
         constexpr uint32_t WORD_VALUE = ~static_cast<uint32_t>(KOS_WORD_WAITERS);
 
+        [[gnu::hot]]
         WordRecord* record_find(arch_phys_addr_t key)
         {
             for (WordRecord* m = kernel().word_active; m != nullptr; m = m->next_active)
@@ -499,6 +511,7 @@ namespace kickos
         }
 
         // Never null: each waiter parks on one record. `owner` is a PI record's alone.
+        [[gnu::hot]]
         WordRecord* record_take(arch_phys_addr_t key, WordKind kind, Thread* owner)
         {
             Kernel& k = kernel();
@@ -528,6 +541,7 @@ namespace kickos
         }
 
         // `m` has no waiter left and, a PI record, is off its owner's held list.
+        [[gnu::hot]]
         void record_free(WordRecord* m)
         {
             if (m->prev_active == nullptr)
@@ -1028,6 +1042,7 @@ namespace kickos
         }
     }
 
+    [[gnu::hot]]
     int word_wait(uintptr_t va, uint32_t expected, uint64_t limit_word, uint32_t kind)
     {
         WaitLimit const limit(limit_word, kind);
@@ -1075,6 +1090,7 @@ namespace kickos
         return static_cast<int>(c->wait_result);
     }
 
+    [[gnu::hot]]
     int word_wake(uintptr_t va, uint32_t n, uint32_t units)
     {
         if (units > n)

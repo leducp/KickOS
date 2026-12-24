@@ -579,6 +579,7 @@ namespace kickos
     // context. This must stay the one copy: the placement answer, the switch that owes the pass
     // and the redirect that takes it have to agree, and a second spelling beside them is the copy
     // that goes stale.
+    [[gnu::hot]]
     inline bool thread_slay_claim_pending(Thread const* t)
     {
         return (t->cancel_kind == CANCEL_SLAY or t->fault_deferred != 0) and not t->dying;
@@ -900,6 +901,7 @@ namespace kickos
 
         // Index of a TCB in this pool, or -1 if it is not a pool slot (idle).
         // Out of line, one body for the whole image.
+        [[gnu::hot]]
         __attribute__((noinline, noclone)) int index_of(Thread const* t) const
         {
             return slot_index_of<Thread>(slots(), count(), t);

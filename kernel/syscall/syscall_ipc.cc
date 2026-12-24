@@ -58,6 +58,7 @@ namespace kickos
                 }
             }
 
+            [[gnu::hot]]
             void offer(Thread* t)
             {
                 sched::keep_top(t, &top_, held_);
@@ -768,6 +769,7 @@ namespace kickos
     // node takes it, after a slot of its port's lane of the peer's call ring where that lane is
     // full, so KOS_POLL always answers it -KOS_EAGAIN. Endpoint death, timeout and cancellation
     // send no data.
+    [[gnu::hot]]
     int32_t endpoint_send(uint32_t cap, uintptr_t buf, size_t len, uint64_t deadline)
     {
         if (len > KOS_EP_MSG_MAX)
@@ -923,6 +925,7 @@ namespace kickos
         // waits. `foreign` where `r` is not the thread whose map is loaded. The one take of a
         // receive and of the pairing at a console's serve.
         // noinline: inlined into the receive, its locals would widen every syscall chain's frame.
+        [[gnu::hot]]
         __attribute__((noinline)) int32_t endpoint_take(Endpoint* e, Thread* r, UserOwner space,
                                                         uintptr_t buf, size_t cap_len,
                                                         uintptr_t badge_out, bool foreign,
@@ -1139,6 +1142,7 @@ namespace kickos
     // receive without metadata. Add wakes to dw; parking takes its pending wake.
     // Returns bytes received or -KOS_E*. On park, sets parked and epoch; the caller
     // must run wq_confirm_resume before reading wait_result.
+    [[gnu::hot]]
     int32_t endpoint_recv_locked(ParkToken const& ask, Thread* c, uint32_t cap, uintptr_t buf,
                                  size_t cap_len, uintptr_t badge_out, WaitLimit const& limit,
                                  DeferredWake* dw, bool* parked, uint32_t* epoch)
@@ -1352,6 +1356,7 @@ namespace kickos
     // receiver is taken or a far ring is read, the reply being a park. A far call whose port's
     // lane of the peer ring is full parks until a slot of it frees, publishing nothing and
     // spending no sequence before then.
+    [[gnu::hot]]
     int32_t endpoint_call(uint32_t cap, uintptr_t buf, size_t send_len, size_t recv_cap,
                           uint64_t deadline)
     {
@@ -1401,6 +1406,7 @@ namespace kickos
     // Reply with IrqLock held. Consumes the reply cap and adds wakes to dw.
     // Returns 0 or -KOS_E* (EBADF, EFAULT, or ESRCH). A server buffer the boundary check
     // refused (`readable` false) is copied from nowhere: the caller is answered -KOS_EFAULT.
+    [[gnu::hot]]
     int endpoint_reply_locked(Thread* c, uint32_t reply_cap, uintptr_t buf, size_t len,
                               bool readable, DeferredWake* dw)
     {
@@ -1511,6 +1517,7 @@ namespace kickos
     // service loops must handle it without terminating the shared service.
     // opts->notify reads 0 from entry until a leave writes the consumed bits, which it takes
     // only once written. A refused leave answers -KOS_EFAULT, except after a received message.
+    [[gnu::hot]]
     int32_t endpoint_reply_recv(uint32_t reply_cap, uintptr_t buf, uintptr_t lens,
                                 uintptr_t opts)
     {

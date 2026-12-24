@@ -565,8 +565,10 @@ lists, the conversion buffer, the signal table) allocated in its task's heap.
    family's `common/image.ld`, and configure refuses a chip with neither. A section only the kernel may supply (the vector table,
    a boot block, `.init`, `.fini`) is kept through `KICKOS_KERNEL_KEEP(<name>)`
    (`arch/common/sections.ld.h`), never a bare `KEEP(*(<name>))`: it selects the kernel's
-   inputs alone, so an image's section of the same name is an orphan and the link refuses it,
-   and the chip's constants and peripheral base addresses in its chip file
+   inputs alone, so an image's section of the same name is an orphan and the link refuses it.
+   A chip that runs the kernel from flash behind a cache puts `KICKOS_KERNEL_HOT_TEXT`
+   (`arch/common/sections.ld.h`) ahead of the kernel's `.text`, as `cortexm.ld.h` does.
+   The chip's constants and peripheral base addresses go in its chip file
    `platform/<chip>/chip.yaml`, from which configure writes `kickos/chip_limits.h`,
    `kickos/chip_mmap.h`, `irq.h`, `chip_layout.h`, `chip_tables.h` and `chip.cmake`
    into the build tree. **The chip code names no

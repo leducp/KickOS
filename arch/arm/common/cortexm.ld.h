@@ -18,6 +18,7 @@ EXTERN(g_isr_vector)
 
 /* What .text holds after the vectors the chip places first: the kernel's code. */
 #define KICKOS_CORTEXM_TEXT                                                   \
+    KICKOS_KERNEL_HOT_TEXT                                                    \
     KICKOS_KERNEL_SECTIONS(.text .text.*)                                     \
     KICKOS_KERNEL_SECTIONS(.rodata .rodata.*)                                 \
     KICKOS_CODE_DEBRIS_SECTIONS                                               \

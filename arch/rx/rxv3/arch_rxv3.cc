@@ -415,6 +415,7 @@ constexpr uint32_t FRAME_R1_OFF = 168;
 constexpr uint32_t FRAME_R1_OFF = 28;
 #endif
 
+[[gnu::hot]]
 void arch_ctx_set_syscall_result(struct arch_context* ctx, uint32_t result)
 {
     reinterpret_cast<uint32_t*>(ctx->sp + FRAME_R1_OFF)[0] = result;
@@ -436,6 +437,7 @@ void arch_ctx_redirect(struct arch_context* ctx, void (*entry)(void* arg),
 }
 
 // --- Critical section: raise PSW.IPL to the kernel lock level ---------------
+[[gnu::hot]]
 arch_irq_state_t arch_irq_save(void)
 {
     uint32_t psw;
@@ -450,6 +452,7 @@ arch_irq_state_t arch_irq_save(void)
 static_assert(PSW_IPL_SHIFT == 24 and PSW_IPL_MASK == 0x0f000000u,
               "arch_irq_restore's IPL field literals are b27-b24");
 
+[[gnu::hot]]
 int arch_in_isr(void)
 {
     return g_in_isr;
@@ -755,6 +758,7 @@ static_assert(MPU_REGION_COUNT <= ARCH_MPU_ENCODED_SLOTS,
 static_assert(ARCH_MPU_ENCODED_SLOTS <= MPU_REGION_COUNT,
               "this part cannot hold a full per-thread set; refuse, never drop the top slots");
 
+[[gnu::hot]]
 void arch_mpu_apply(struct arch_mpu_region const* regions, size_t n,
                     struct arch_mpu_encoded const* image)
 {
@@ -765,6 +769,7 @@ void arch_mpu_apply(struct arch_mpu_region const* regions, size_t n,
 
 // Programs the stashed set after the physical swap. The SWINT path already runs with
 // PSW.I=0; the bracket covers any other caller.
+[[gnu::hot]]
 void kickos_arch_mpu_commit(void)
 {
     arch_irq_state_t const irq = arch_irq_save();
@@ -860,6 +865,7 @@ void arch_mpu_apply_now(struct arch_mpu_region const* regions, size_t n,
     arch_irq_restore(irq);
 }
 #else
+[[gnu::hot]]
 void arch_mpu_apply(struct arch_mpu_region const* regions, size_t n,
                     struct arch_mpu_encoded const* image)
 {
@@ -867,6 +873,7 @@ void arch_mpu_apply(struct arch_mpu_region const* regions, size_t n,
     (void)n;
     (void)image;
 }
+[[gnu::hot]]
 void kickos_arch_mpu_commit(void) {}
 
 // Nothing is deferred on this backend, so the set is already live when apply returns.
@@ -934,6 +941,7 @@ void kickos_rx_icu_line_arm(int line, int on)
 // Self-bracketed so the soft-line g_irq_masked/g_irq_pending RMWs are atomic against a
 // device ISR whatever the caller holds: a bare RMW preempted mid-update writes back a stale
 // mask, re-enabling a mid-service line into a phantom wake.
+[[gnu::hot]]
 void arch_irq_mask(int line)
 {
     if (line < 0)
@@ -956,6 +964,7 @@ void arch_irq_mask(int line)
     arch_irq_restore(s);
 }
 
+[[gnu::hot]]
 void arch_irq_unmask(int line)
 {
     if (line < 0)

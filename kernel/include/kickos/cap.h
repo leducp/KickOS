@@ -278,6 +278,7 @@ namespace kickos
                   "the widest table is whole chunks within the width ceiling");
 
     // The entry a thread-relative index names. `index` must already be bound-tested.
+    [[gnu::hot]]
     inline CapEntry* cap_slot(CapEntry* const* dir, uint32_t index)
     {
         return dir[index >> KCAP_CHUNK_SHIFT] + (index & (KCAP_CHUNK_SLOTS - 1u));

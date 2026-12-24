@@ -148,6 +148,7 @@ namespace kickos
         }
 #endif
 
+        [[gnu::hot]]
         int word_name(Thread const* c, uintptr_t va, WordRef* out, uint32_t** word)
         {
             *word = nullptr;
@@ -186,6 +187,7 @@ namespace kickos
         return rc;
     }
 
+    [[gnu::hot]]
     int word_open(Thread const* c, uintptr_t va, WordRef* out, uint32_t** word)
     {
         int const rc = word_name(c, va, out, word);

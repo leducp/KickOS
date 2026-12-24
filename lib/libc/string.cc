@@ -127,6 +127,7 @@ namespace
 extern "C"
 {
 
+[[gnu::hot]]
 void* memcpy(void* dst, void const* src, size_t n)
 {
     copy_ascending(static_cast<unsigned char*>(dst), static_cast<unsigned char const*>(src), n);

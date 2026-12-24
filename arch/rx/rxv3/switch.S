@@ -56,7 +56,7 @@
 #include <kickos/board_config.h>
 #include "chip_layout.h"
 
-    .text
+    .section .text.hot.kickos_switch, "ax", @progbits
 
 /* Rewinds the interrupted PC at 8[r0] to its image's _kickos_user_cas load when it lies in
    [cas_start, cas_store] of any header the image table names, and goes to .Lpendsw_ucas_out.

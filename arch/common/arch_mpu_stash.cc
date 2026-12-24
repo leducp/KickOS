@@ -27,12 +27,13 @@ extern "C"
     struct arch_mpu_encoded const* g_pend_image = nullptr;
 }
 
-extern "C" struct arch_mpu_encoded const* kickos_arm_mpu_pending(void)
+extern "C" [[gnu::hot]] struct arch_mpu_encoded const* kickos_arm_mpu_pending(void)
 {
     return g_pend_image;
 }
 
 // A chip replaces only the commit, never this, so this definition is not overridable.
+[[gnu::hot]]
 void arch_mpu_apply(struct arch_mpu_region const* regions, size_t n,
                     struct arch_mpu_encoded const* image)
 {
@@ -61,6 +62,7 @@ void arch_mpu_apply_now(struct arch_mpu_region const* regions, size_t n,
 #else
 
 // The two apply symbols must still resolve.
+[[gnu::hot]]
 void arch_mpu_apply(struct arch_mpu_region const* regions, size_t n,
                     struct arch_mpu_encoded const* image)
 {

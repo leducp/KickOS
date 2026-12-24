@@ -91,6 +91,7 @@ static int kickos_arm_contain_wild_sp(char const* why, char const* site, uint32_
 #endif
 
 // --- Switch: always deferred to PendSV (the outgoing ctx is g_arch_current) --
+[[gnu::hot]]
 void arch_switch(struct arch_context* from, struct arch_context* to)
 {
     (void)from; // PendSV saves g_arch_current; `from` is always that thread
@@ -102,6 +103,7 @@ void arch_switch(struct arch_context* from, struct arch_context* to)
 
 // ctx->sp is the base of the PendSV-pushed block, whose first word reloads r4. r4, not the
 // AAPCS r0, is the register the trap's own ABI answers in (arch_syscall_reg in switch.S).
+[[gnu::hot]]
 void arch_ctx_set_syscall_result(struct arch_context* ctx, uint32_t result)
 {
 #if ARCH_USER_STORE_CHECKED
@@ -118,6 +120,7 @@ void arch_ctx_set_syscall_result(struct arch_context* ctx, uint32_t result)
     reinterpret_cast<uint32_t*>(ctx->sp)[0] = result;
 }
 
+[[gnu::hot]]
 int arch_in_isr(void)
 {
     uint32_t ipsr;
@@ -201,6 +204,7 @@ void arch_timer_disarm(void)
 // The stash and the two apply entries are arch/common/arch_mpu_stash.cc.
 
 // --- Interrupt controller (NVIC) --------------------------------------------
+[[gnu::hot]]
 void arch_irq_mask(int line)
 {
     if (line < 0)
@@ -211,6 +215,7 @@ void arch_irq_mask(int line)
     reg32(NVIC_ICER0 + (l >> 5) * 4) = 1u << (l & 31);
 }
 
+[[gnu::hot]]
 void arch_irq_unmask(int line)
 {
     if (line < 0)
@@ -263,6 +268,7 @@ void SysTick_Handler(void)
 }
 
 // IPSR holds 16 + the external line.
+[[gnu::hot]]
 void kickos_arm_default_irq(void)
 {
     uint32_t ipsr;

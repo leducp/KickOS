@@ -1130,6 +1130,7 @@ namespace kickos
         return true;
     }
 
+    [[gnu::hot]]
     CapEntry* cap_lookup(Thread* c, uint32_t cap_handle)
     {
         if (c == nullptr)
@@ -1190,6 +1191,7 @@ namespace kickos
         }
     }
 
+    [[gnu::hot]]
     uint32_t cap_obj_generation(CapType type, int obj_handle)
     {
         uint32_t const k = static_cast<uint32_t>(type);
@@ -1267,6 +1269,7 @@ namespace kickos
         return e.obj;
     }
 
+    [[gnu::hot]]
     void* cap_resolve_e(Thread* c, uint32_t cap_handle, CapType want, uint8_t need, int* err)
     {
         KICKOS_ASSERT_EXCLUSION_HELD();
@@ -1454,6 +1457,7 @@ namespace kickos
         *out_width = 0;
     }
 
+    [[gnu::hot]]
     bool cap_slot_vacant(Thread const* c, int index)
     {
         if (index < KOS_CAP_FIRST_DYNAMIC or index >= static_cast<int>(thread_cap_capacity(c)))
@@ -1464,6 +1468,7 @@ namespace kickos
                == static_cast<uint8_t>(CapType::CAP_EMPTY);
     }
 
+    [[gnu::hot]]
     CapEntry* cap_install_at(Thread* c, int index, int obj_handle, CapType type, uint8_t rights,
                              uint32_t badge)
     {
@@ -1504,6 +1509,7 @@ namespace kickos
         return 0;
     }
 
+    [[gnu::hot]]
     int cap_install_reply(Thread* c, Thread* caller, uint32_t* out_cap)
     {
         *out_cap = KCAP_INVALID;
@@ -1533,6 +1539,7 @@ namespace kickos
         return 0;
     }
 
+    [[gnu::hot]]
     void cap_slot_vacate(Thread* c, uint32_t index, CapEntry* e)
     {
         if (e->type == static_cast<uint8_t>(CapType::CAP_REPLY))
@@ -1625,6 +1632,7 @@ namespace kickos
         return c->cap_reply_live;
     }
 
+    [[gnu::hot]]
     bool cap_can_take_reply(Thread* c)
     {
         if (c->cap_free_head == KCAP_FREE_NONE)
@@ -1637,6 +1645,7 @@ namespace kickos
     namespace
     {
         // `t` while it still waits for the reply to the call `seq` counts, else nullptr.
+        [[gnu::hot]]
         Thread* reply_awaiting(Thread* t, uint32_t seq, uint32_t seq_mask)
         {
             if (t->state != ThreadState::BLOCKED or t->call_state != CALL_REPLY_WAIT)
@@ -1673,6 +1682,7 @@ namespace kickos
         return reply_awaiting(&tp.slots()[index], seq, seq_mask);
     }
 
+    [[gnu::hot]]
     Thread* cap_reply_caller(CapEntry const& e)
     {
         // The thread slot's whole generation: the handle and the 8-bit sequence both come

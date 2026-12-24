@@ -196,6 +196,7 @@ namespace kickos
         }
     }
 
+    [[gnu::hot]]
     void ktime_rearm(Thread const* incoming, Held)
     {
         uint64_t const next = next_event(incoming);
@@ -224,6 +225,7 @@ namespace kickos
         ktime_rearm(t, held);
     }
 
+    [[gnu::hot]]
     void ktime_land_at_isr_exit()
     {
 #if not KICKOS_ARCH_SWITCH_LANDS_LATER
@@ -451,7 +453,7 @@ namespace kickos
 {
     // The landing hook of a KICKOS_ARCH_SWITCH_LANDS_LATER arch, called masked. A newer booking
     // taken before this one landed owns the flag, and that booking's own landing settles it.
-    extern "C" void kickos_switch_landed(struct arch_context const* landed)
+    extern "C" [[gnu::hot]] void kickos_switch_landed(struct arch_context const* landed)
     {
         Thread const* const t = sched::current();
 #if KICKOS_LIBC_REENT and not KICKOS_REENT_PER_THREAD

@@ -117,6 +117,7 @@ namespace kickos
 
         // On a translating backend a non-null `found` holds what c's range list answers for
         // [ptr, ptr + len), asked in its stead.
+        [[gnu::hot]]
         bool thread_range_ok(Thread const* c, uintptr_t ptr, size_t len, uint32_t need,
                              VirtualRange const* const* found = nullptr)
         {
@@ -175,6 +176,7 @@ namespace kickos
         }
     }
 
+    [[gnu::hot]]
     bool user_range_ok(uintptr_t ptr, size_t len, uint32_t need)
     {
         return thread_range_ok(sched::current(), ptr, len, need);
@@ -369,6 +371,7 @@ namespace kickos
 #endif
     }
 
+    [[gnu::hot]]
     bool user_readable_ok(uintptr_t ptr, size_t len)
     {
         if (user_range_ok(ptr, len, ARCH_MPU_R))
@@ -380,6 +383,7 @@ namespace kickos
 
     namespace
     {
+        [[gnu::hot]]
         bool thread_writable(Thread const* c, uintptr_t ptr, size_t len,
                              VirtualRange const* const* found)
         {
@@ -391,6 +395,7 @@ namespace kickos
         }
     }
 
+    [[gnu::hot]]
     bool thread_writable_ok(Thread const* c, uintptr_t ptr, size_t len)
     {
         return thread_writable(c, ptr, len, nullptr);
@@ -399,6 +404,7 @@ namespace kickos
 #if not KICKOS_HAVE_ASPACE
     // region_denies_write and region_holds are thread_writable_ok's own predicates, so the two
     // answers cannot drift apart.
+    [[gnu::hot]]
     WordReach thread_word_reach(Thread const* c, uintptr_t va)
     {
         WordReach out;
@@ -441,6 +447,7 @@ namespace kickos
     }
 #endif
 
+    [[gnu::hot]]
     bool user_writable_ok(uintptr_t ptr, size_t len)
     {
         return thread_writable_ok(sched::current(), ptr, len);
@@ -451,6 +458,7 @@ namespace kickos
     {
         // Whether one region of c's set answers both a read and a write across [ptr, ptr + len),
         // no region of the set denying the write. True answers the same for any shorter length.
+        [[gnu::hot]]
         bool one_region_reads_and_writes(Thread const* c, uintptr_t ptr, size_t len)
         {
             uintptr_t const end = ptr + len;
@@ -475,6 +483,7 @@ namespace kickos
     }
 #endif
 
+    [[gnu::hot]]
     bool user_readable_and_writable_ok(uintptr_t ptr, size_t read_len, size_t write_len)
     {
 #if not KICKOS_HAVE_ASPACE
@@ -698,12 +707,14 @@ namespace kickos
 
     // kdst is kernel storage and usrc is user memory, so the two ends are disjoint by
     // construction.
+    [[gnu::hot]]
     bool kaccess_from_user(void* kdst, UserOwner sspace, uintptr_t usrc, size_t n)
     {
         return access_copy(nullptr, reinterpret_cast<uintptr_t>(kdst), sspace, usrc, n);
     }
 
     // ksrc is kernel storage, udst is user memory: disjoint for the same reason.
+    [[gnu::hot]]
     bool kaccess_to_user(UserOwner dspace, uintptr_t udst, void const* ksrc, size_t n)
     {
         if (not kstore_admitted(udst, n))
@@ -789,6 +800,7 @@ namespace kickos
     // Compare overlap only within the same space, which is every pair where the backend does
     // not translate. Return failure rather than asserting: user code can request overlap, and
     // fault reporting uses this path.
+    [[gnu::hot]]
     bool ep_copy(UserOwner dspace, uintptr_t dst, UserOwner sspace, uintptr_t src, size_t n)
     {
         bool one_space = true;
@@ -804,6 +816,7 @@ namespace kickos
 
     // `out` == 0 is an info-less recv, which answers true. KCAP_INVALID marks a plain send
     // and a real handle marks a call.
+    [[gnu::hot]]
     bool write_recv_info(UserOwner ospace, uintptr_t out, uint32_t badge, uint32_t reply_cap)
     {
         if (out == 0)

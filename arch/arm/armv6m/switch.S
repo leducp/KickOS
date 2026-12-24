@@ -26,7 +26,7 @@
 
     .syntax unified
     .thumb
-    .text
+    .section .text.hot.kickos_switch, "ax", %progbits
     .cpu cortex-m0plus
 
 /* struct arch_context field offsets the PSP bounds guard reads as plain displacements.
