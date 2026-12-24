@@ -34,6 +34,10 @@ namespace kickos::esp32::reg::uart
     constexpr uintptr_t OFF_STATUS = 0x1Cu; // RO
     constexpr uintptr_t OFF_CONF0 = 0x20u;
     constexpr uintptr_t OFF_CONF1 = 0x24u;
+    constexpr uintptr_t OFF_FLOW_CONF = 0x34u;
+    constexpr uintptr_t OFF_IDLE_CONF = 0x40u;
+    constexpr uintptr_t OFF_RS485_CONF = 0x44u;
+    constexpr uintptr_t OFF_MEM_CONF = 0x58u;
 
     // Interrupt bits, identical across RAW / ST / ENA / CLR (TRM Registers 19.2 to 19.5).
     constexpr uint32_t RXFIFO_FULL_INT = 1u << 0;
@@ -111,6 +115,14 @@ namespace kickos::esp32::reg::uart
     // withholds every outgoing byte.
     constexpr uint32_t CONF0_8N1 = CONF0_TICK_REF_ALWAYS_ON | (3u << CONF0_BIT_NUM_S)
                                    | (1u << CONF0_STOP_BIT_NUM_S);
+
+    // IDLE_CONF (TRM Register 19.17) at reset: TX_BRK_NUM 10, TX_IDLE_NUM and RX_IDLE_THRHD both
+    // 0x100 bit times.
+    constexpr uint32_t IDLE_CONF_DEFAULT = (0xAu << 20) | (0x100u << 10) | 0x100u;
+
+    // MEM_CONF (TRM Register 19.23) at reset: TX_SIZE and RX_SIZE one 128-byte block each, the
+    // threshold extensions zero.
+    constexpr uint32_t MEM_CONF_DEFAULT = (1u << 7) | (1u << 3);
 }
 
 // Family membership: the shared ESP UART body (system/driver/espuart) names ONE spelling for

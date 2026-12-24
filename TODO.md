@@ -386,6 +386,11 @@ listed only for what no emulator and no host test shows.
 
 ### ESP32 (esp32-wroom, esp32-wroom-smp)
 
+- [ ] **After a software reboot the ROM's boot log is garbled.** Over 986 reboots in one capture on
+      esp32-wroom no `entry` line of the ROM was whole, and the kernel came up every time. `arch_reboot`
+      resets the digital core alone, so the chip is probably still on the PLL when the ROM sets its
+      UART. The kernel then also programs that PLL again with the core on it. Going back to the crystal
+      before the reset is the fix to try.
 - [ ] **Move `kickos_lx6_fault_report` onto the panic stack.** It runs on the stack that faulted, so it
       cannot report that thread's own overflow, and it holds the lx6 kernel-stack floor at 1088
       above one core instead of 1024. Owed with it: a planted thread-stack fault on esp32-wroom-smp.

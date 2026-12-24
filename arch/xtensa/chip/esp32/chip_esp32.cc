@@ -40,6 +40,14 @@ namespace kickos
     void kprintf(char const* fmt, ...);
 }
 
+namespace kickos::espuart::con
+{
+    constexpr uintptr_t FLOW_CONF = BASE + reg::uart::OFF_FLOW_CONF;
+    constexpr uintptr_t IDLE_CONF = BASE + reg::uart::OFF_IDLE_CONF;
+    constexpr uintptr_t RS485_CONF = BASE + reg::uart::OFF_RS485_CONF;
+    constexpr uintptr_t MEM_CONF = BASE + reg::uart::OFF_MEM_CONF;
+}
+
 namespace mmap = kickos::esp32::mmap;
 namespace reg = kickos::esp32::reg;
 namespace irq = kickos::esp32::irq;
@@ -355,6 +363,12 @@ namespace
         delay_us(160, 40);     // PLL lock settle (no lock bit on this chip; conservative)
         wait_slow_cycle();     // config latched across the domain before the source flip
 
+        // Ahead of the flip, which doubles APB and so the baud of whatever the ROM still has queued.
+        if constexpr (CONSOLE_FROM_ROM)
+        {
+            arch_console_flush_sync();
+        }
+
         // The 480/2 divider must be set before the source flips onto the PLL.
         r32(reg::dport::CPU_PER_CONF) = reg::dport::CPUPERIOD_SEL_240;
         uint32_t clk = r32(reg::rtc_cntl::CLK_CONF);
@@ -370,9 +384,6 @@ namespace
         // APB doubled 40->80 MHz, so the ROM's UART0 divider now halves the baud.
         if constexpr (CONSOLE_FROM_ROM)
         {
-            while (((r32(con::STATUS) >> reg::uart::TXFIFO_CNT_S) & reg::uart::TXFIFO_CNT_MASK) != 0)
-            {
-            }
             r32(con::CLKDIV) = reg::uart::clkdiv(reg::system::APB_CLOCK_HZ, reg::uart::CONSOLE_BAUD);
         }
     }
@@ -437,7 +448,11 @@ namespace
                       and reg::uart::OFF_INT_CLR < CONSOLE_WIN_SIZE
                       and reg::uart::OFF_CONF0 < CONSOLE_WIN_SIZE
                       and reg::uart::OFF_CONF1 < CONSOLE_WIN_SIZE
-                      and reg::uart::OFF_CLKDIV < CONSOLE_WIN_SIZE,
+                      and reg::uart::OFF_CLKDIV < CONSOLE_WIN_SIZE
+                      and reg::uart::OFF_FLOW_CONF < CONSOLE_WIN_SIZE
+                      and reg::uart::OFF_IDLE_CONF < CONSOLE_WIN_SIZE
+                      and reg::uart::OFF_RS485_CONF < CONSOLE_WIN_SIZE
+                      and reg::uart::OFF_MEM_CONF < CONSOLE_WIN_SIZE,
                   "arch_console_reclaim writes outside the window it reports");
 
     constexpr uint32_t io_mux_word(uint32_t select)
@@ -575,6 +590,9 @@ void arch_console_reclaim(void)
     r32(con::INT_ENA) = 0;
     r32(con::INT_CLR) = 0xFFFFFFFFu;
 
+    // The FIFOs' share of the UART RAM, ahead of the FIFO reset: at TX_SIZE 0 no byte leaves.
+    r32(con::MEM_CONF) = reg::uart::MEM_CONF_DEFAULT;
+
     // Framing and clock select, plus a FIFO reset in the same absolute word so the dead
     // driver's queued bytes do not bury the dump. The two RST bits are R/W, not
     // self-clearing, so the second store is what releases them.
@@ -589,6 +607,10 @@ void arch_console_reclaim(void)
          << reg::uart::TXFIFO_EMPTY_THRHD_S)
         | ((reg::uart::RXFIFO_FULL_THRHD & reg::uart::RXFIFO_FULL_THRHD_MASK)
            << reg::uart::RXFIFO_FULL_THRHD_S);
+
+    r32(con::FLOW_CONF) = 0;                            // FORCE_XOFF stops the transmitter
+    r32(con::RS485_CONF) = 0;                           // RS485 gates TX on a busy receiver
+    r32(con::IDLE_CONF) = reg::uart::IDLE_CONF_DEFAULT; // TX_IDLE_NUM stretches to 1023 bit times
 
     // Baud off the fixed 80 MHz APB, the same constant folding clock_init_240mhz does.
     // SystemCoreClock is deliberately not consulted: it is writable state.
