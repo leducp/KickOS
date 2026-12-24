@@ -1156,7 +1156,11 @@ namespace kickos
         // A creator watching for this task's readiness is told the first time a member waits
         // on the endpoint it named, through the deferred wake: switching to it here would
         // leave wq_block parking the creator instead of this receiver.
-        Thread* const creator = task_note_receive(c->task, cap_lookup(c, cap)->obj);
+        Thread* creator = nullptr;
+        if (c->task != nullptr and c->task->watch_ep != 0)
+        {
+            creator = task_note_receive(c->task, cap_lookup(c, cap)->obj);
+        }
         if (creator != nullptr)
         {
             dw->offer(creator);
@@ -1527,8 +1531,8 @@ namespace kickos
             return -KOS_EFAULT;
         }
         // Snapshot the user-writable inputs once before parking, including the
-        // in/out notify mask. info is output-only.
-        kos_reply_recv_opts in = {};
+        // in/out notify mask. info is output-only: neither copied nor read here.
+        kos_reply_recv_opts in;
         if (not kaccess_from_user(&in, user_space_of(c), opts,
                                   offsetof(kos_reply_recv_opts, info)))
         {

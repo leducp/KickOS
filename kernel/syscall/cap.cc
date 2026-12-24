@@ -1285,25 +1285,20 @@ namespace kickos
             *err = KOS_EACCES; // named a valid cap but it lacks a required right
             return nullptr;
         }
-        // WRAP: the stored global handle re-checks the object-gen in its own pool, and the
-        // entry's whole generation refuses a slot reused since the install. A stale object
-        // (freed under a still-live cap) stays EBADF (set above).
-        if (cap_obj(*e) != e->obj)
-        {
-            return nullptr;
-        }
+        // The generation the install recorded refuses a slot freed or reused since. A stale
+        // object (freed under a still-live cap) stays EBADF (set above).
         void* p = nullptr;
         if (want == CapType::CAP_ENDPOINT)
         {
-            p = kernel().endpoints.resolve(e->obj);
+            p = kernel().endpoints.resolve_at(e->obj, e->obj_gen);
         }
         else if (want == CapType::CAP_IRQ)
         {
-            p = kernel().irq_bindings.resolve(e->obj);
+            p = kernel().irq_bindings.resolve_at(e->obj, e->obj_gen);
         }
         else if (want == CapType::CAP_NOTIFY)
         {
-            p = kernel().notifies.resolve(e->obj);
+            p = kernel().notifies.resolve_at(e->obj, e->obj_gen);
         }
         else if (want == CapType::CAP_PROGRAM)
         {
@@ -1313,7 +1308,7 @@ namespace kickos
         else if (want == CapType::CAP_FRAME)
         {
             // A run still being minted names no frame yet.
-            FrameRun* const f = kernel().frame_runs.resolve(e->obj);
+            FrameRun* const f = kernel().frame_runs.resolve_at(e->obj, e->obj_gen);
             if (f != nullptr and f->pages != 0)
             {
                 p = f;
@@ -1321,7 +1316,11 @@ namespace kickos
         }
         else if (want == CapType::CAP_ASPACE)
         {
-            p = domain_resolve(e->obj);
+            Domain* const d = domain_resolve(e->obj);
+            if (d != nullptr and d->generation == e->obj_gen)
+            {
+                p = d;
+            }
         }
 #endif
         if (p != nullptr)
@@ -1635,6 +1634,26 @@ namespace kickos
         return cap_reply_live(c) < KICKOS_CAP_REPLY_MAX;
     }
 
+    namespace
+    {
+        // `t` while it still waits for the reply to the call `seq` counts, else nullptr.
+        Thread* reply_awaiting(Thread* t, uint32_t seq, uint32_t seq_mask)
+        {
+            if (t->state != ThreadState::BLOCKED or t->call_state != CALL_REPLY_WAIT)
+            {
+                return nullptr; // not parked in a call anymore (replied / aborted)
+            }
+            // The WIDTH IS THE ARM'S, so the narrow local entry and the whole-field far tag run
+            // this one clause: an arm comparing more bits than its storage carries would refuse
+            // every live call.
+            if (((static_cast<uint32_t>(t->call_seq) ^ seq) & seq_mask) != 0u)
+            {
+                return nullptr; // a newer call rolled the seq (late-reply ABA guard)
+            }
+            return t;
+        }
+    }
+
     Thread* cap_reply_thread(uint32_t handle, uint32_t seq, uint32_t seq_mask)
     {
         uint32_t const index = handle & ((1u << ThreadPool::INDEX_BITS) - 1u);
@@ -1651,30 +1670,21 @@ namespace kickos
         {
             return nullptr; // slot reclaimed under the cap: stale
         }
-        Thread* t = &tp.slots()[index];
-        if (t->state != ThreadState::BLOCKED or t->call_state != CALL_REPLY_WAIT)
-        {
-            return nullptr; // not parked in a call anymore (replied / aborted)
-        }
-        // The WIDTH IS THE ARM'S, so the narrow local entry and the whole-field far tag run
-        // this one clause: an arm comparing more bits than its storage carries would refuse
-        // every live call.
-        if (((static_cast<uint32_t>(t->call_seq) ^ seq) & seq_mask) != 0u)
-        {
-            return nullptr; // a newer call rolled the seq (late-reply ABA guard)
-        }
-        return t;
+        return reply_awaiting(&tp.slots()[index], seq, seq_mask);
     }
 
     Thread* cap_reply_caller(CapEntry const& e)
     {
         // The thread slot's whole generation: the handle and the 8-bit sequence both come
         // round on a slot reused often enough.
-        if (cap_obj(e) != e.obj)
+        uint32_t const index = handle_index(cap_reply_handle(e));
+        ThreadPool& tp = kernel().threads;
+        if (index >= static_cast<uint32_t>(tp.next)
+            or tp.wide_gen(static_cast<int>(index)) != e.obj_gen)
         {
             return nullptr;
         }
-        return cap_reply_thread(cap_reply_handle(e), cap_reply_seq(e), KCAP_REPLY_SEQ_MASK);
+        return reply_awaiting(&tp.slots()[index], cap_reply_seq(e), KCAP_REPLY_SEQ_MASK);
     }
 
     int handle_close(Thread* c, uint32_t cap_handle, Held held)

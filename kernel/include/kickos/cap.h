@@ -176,8 +176,9 @@ namespace kickos
         // (kcap_free_link below).
         int32_t obj;
         // The whole generation of the object `obj` names, at the install; a pool handle
-        // carries its low 16 bits. Read through cap_obj_live or cap_obj. A CAP_WATCH, whose
-        // reference pins its object, holds its two list links here instead, armed or raised.
+        // carries its low 16 bits. Read through cap_resolve_e, cap_obj_live or cap_obj. A
+        // CAP_WATCH, whose reference pins its object, holds its two list links here instead,
+        // armed or raised.
         uint32_t obj_gen;
         uint8_t type : KCAP_TYPE_BITS;
         // CAP_REPLY's call sequence, low half. cap_install_at zeroes both halves, so no entry
@@ -569,7 +570,8 @@ namespace kickos
 
     // Install at a specified empty index without changing the refcount, and return the entry.
     // Delegated cap i uses child index KICKOS_CAP_FIRST_DYNAMIC + i. Panics in every build on an
-    // index cap_slot_vacant refuses, so a caller handed the index tests it first.
+    // index cap_slot_vacant refuses, so a caller handed the index tests it first. `obj_handle` must
+    // name a live object now: no lookup asks its pool again.
     //
     // `badge` is NOT defaulted, and that is the whole of it: a released entry keeps the badge
     // its last occupant left, so every install site has to say what this one carries.

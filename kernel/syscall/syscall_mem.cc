@@ -446,8 +446,50 @@ namespace kickos
         return thread_writable_ok(sched::current(), ptr, len);
     }
 
+#if not KICKOS_HAVE_ASPACE
+    namespace
+    {
+        // Whether one region of c's set answers both a read and a write across [ptr, ptr + len),
+        // no region of the set denying the write. True answers the same for any shorter length.
+        bool one_region_reads_and_writes(Thread const* c, uintptr_t ptr, size_t len)
+        {
+            uintptr_t const end = ptr + len;
+            if (c == nullptr or end < ptr)
+            {
+                return false;
+            }
+            bool held = false;
+            for (arch_mpu_region const& r : c->mpu)
+            {
+                if (region_denies_write(r, ptr, end))
+                {
+                    return false;
+                }
+                if (region_holds(r, ptr, end, ARCH_MPU_R | ARCH_MPU_W))
+                {
+                    held = true;
+                }
+            }
+            return held;
+        }
+    }
+#endif
+
     bool user_readable_and_writable_ok(uintptr_t ptr, size_t read_len, size_t write_len)
     {
+#if not KICKOS_HAVE_ASPACE
+        size_t longer = read_len;
+        if (write_len > longer)
+        {
+            longer = write_len;
+        }
+        // The common buffer in one walk of the set. A no decides nothing: the two halves may
+        // come from different regions, or from the image's static extents.
+        if (one_region_reads_and_writes(sched::current(), ptr, longer))
+        {
+            return true;
+        }
+#endif
         return user_readable_ok(ptr, read_len) and user_writable_ok(ptr, write_len);
     }
 

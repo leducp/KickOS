@@ -3247,8 +3247,8 @@ save-frame, deferred switch.
 
 A thread that blocks and a thread that is preempted are saved alike, 30 words each way, and every rv32
 switch is a trap. A second, shorter frame for a thread that blocks was measured and refused. On the
-ESP32-C6 the most it could save is 167 cycles a switch: 2.7 percent of an 8-byte call and reply (6130
-cycles), 5.6 percent of a handoff between two threads (2984 cycles). The expected saving was about two thirds
+ESP32-C6 the most it could save is 167 cycles a switch: 3.9 percent of an 8-byte call and reply (4326
+cycles), 6.9 percent of a handoff between two threads (2420 cycles). The expected saving was about two thirds
 of that. The price is two frame layouts at each of the four places that resume a thread. rv32 is not the
 slow one either: the save, the restore and the protection commit take 219 cycles there and 327 on the
 STM32F411. That Arm figure is a floor: neither the hardware's own stacking nor the MPU descriptor write is

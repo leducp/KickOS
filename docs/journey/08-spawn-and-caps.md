@@ -91,8 +91,9 @@ which object, what kind of object, and what this thread may do with it.
         // (kcap_free_link below).
         int32_t obj;
         // The whole generation of the object `obj` names, at the install; a pool handle
-        // carries its low 16 bits. Read through cap_obj_live or cap_obj. A CAP_WATCH, whose
-        // reference pins its object, holds its two list links here instead, armed or raised.
+        // carries its low 16 bits. Read through cap_resolve_e, cap_obj_live or cap_obj. A
+        // CAP_WATCH, whose reference pins its object, holds its two list links here instead,
+        // armed or raised.
         uint32_t obj_gen;
         uint8_t type : KCAP_TYPE_BITS;
         // CAP_REPLY's call sequence, low half. cap_install_at zeroes both halves, so no entry

@@ -138,6 +138,20 @@ namespace kickos
             return &Store::slots()[index];
         }
 
+        // The slot a handle names while its whole generation is still `gen`, or nullptr. free()
+        // moves the generation, so this refuses a freed or reused slot without asking the free
+        // list. `gen` must have been read while the handle resolved: a slot never claimed has a
+        // generation too, and is not refused.
+        T* resolve_at(int handle, uint32_t gen)
+        {
+            uint32_t const index = handle_index(static_cast<uint32_t>(handle));
+            if (index >= static_cast<uint32_t>(Store::count()) or generations()[index] != gen)
+            {
+                return nullptr;
+            }
+            return &Store::slots()[index];
+        }
+
         // The validated slot INDEX a handle names, or -1 for out-of-range, freed or stale.
         // index_of(resolve(h)) recovers it by pointer subtraction and so spends a DIVIDE that
         // this never does. O(1).
