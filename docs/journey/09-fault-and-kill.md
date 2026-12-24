@@ -617,13 +617,10 @@ Both slots are empty (the second holds a free-list link). The thread holds no mu
 no thread waits on any mutex word (the kernel's list of live records, `word_active`, is empty).
 There is nothing for this sweep to release.
 
-The `selftest` image has a thread `odOwn` exit while it holds a mutex that `odWt` wants (its
+The `selftest` image has a thread `odOwn` exit while it holds a mutex that `odWt` waits on (its
 test `t_mutex_owner_died`, `user/apps/common/selftest/main.cc`). That is an ordinary exit, not
-a fault, but the teardown is the same code. `odWt` is told `-KOS_EOWNERDEAD` either way: by the
-hand-over above when it is parked on the word as `odOwn` exits, or, when it reaches the word
-only after the exit, by its own lock finding the dead id there. On this build the run takes the
-second road: stop at `break kickos::sched::exit_current if $_streq($k->currents.cells[0]->name,
-"odOwn")`, and `p $k->currents.cells[0]->held_list` prints `0x0`.
+a fault, but the teardown is the same code, and there the held list has a record: `odWt` is told
+`-KOS_EOWNERDEAD` by the hand-over above. [4. A mutex, Stop 14](04-mutex.md) stops in it.
 
 **Why, and the contract:** [Book: Adding a kernel object type](../book/adding-a-kernel-object-type-the-additive-recipe.md)
 (the close protocol and the teardown flag), [Book: Priority inheritance](../book/priority-inheritance-lending-urgency.md)

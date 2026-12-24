@@ -213,6 +213,36 @@ namespace kickos
                 << "the precondition still owes this one: the count is not one-shot";
         }
 
+        // Dropping one hold takes that task alone off its creator's list: the others, created
+        // before it and after it, are still there for the creator's death to find.
+        TEST_F(CreatorHold, a_hold_dropped_leaves_the_others_to_the_creators_death)
+        {
+            bystander();
+            Thread* const creator = seat_pool(SLOT_CREATOR, PRIO_MID);
+            uint16_t const tag = kernel().threads.kill_tag_of(creator);
+            Task* groups[3] = {};
+            for (Task*& g : groups)
+            {
+                g = create_for(creator);
+                ASSERT_NE(g, nullptr);
+            }
+            Thread* const member = seat_pool(SLOT_MEMBER, PRIO_LOW);
+            join_task(member, groups[0]);
+            {
+                IrqLock lock;
+                task_drop_hold(groups[1], lock);
+            }
+            ASSERT_TRUE(task_created_by(groups[0], tag));
+            ASSERT_TRUE(task_created_by(groups[2], tag));
+
+            kernel().current(kickos_kernel_core()) = creator;
+            run_exit(0);
+
+            EXPECT_FALSE(task_created_by(groups[0], tag))
+                << "the next thread in the creator's slot would inherit this one";
+            EXPECT_FALSE(task_created_by(groups[2], tag));
+        }
+
         // The creator hold and the members' hold are TWO references on ONE domain, and
         // separating them is what keeps a domain alive whichever order the deaths arrive in.
         TEST_F(CreatorHold, the_creator_hold_is_a_domain_reference_of_its_own)

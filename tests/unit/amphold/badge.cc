@@ -249,6 +249,23 @@ namespace kickos
             EXPECT_EQ(endpoint_badge(t, full, BADGE + 1u, &out), 0);
         }
 
+        TEST_F(IpcBadge, a_mint_the_full_table_refuses_gives_its_reference_back)
+        {
+            Thread* const t = seat_holder(1, PRIO_SENDER);
+            uint32_t full = KCAP_INVALID;
+            ASSERT_EQ(endpoint_create(&full), 0);
+            uint32_t out = KCAP_INVALID;
+            uint32_t caps = 1;
+            while (endpoint_badge(t, full, BADGE, &out) == 0)
+            {
+                caps++;
+            }
+            EXPECT_EQ(endpoint_badge(t, full, BADGE, &out), -KOS_EMFILE);
+            IrqLock lock;
+            int const idx = kernel().endpoints.live_index(cap_lookup(t, full)->obj);
+            EXPECT_EQ(kernel().endpoints.refs()[idx], caps);
+        }
+
         // A mint at the endpoint's reference ceiling seats nothing: a capability with no
         // reference of its own would outlive the endpoint.
         TEST_F(IpcBadge, a_mint_at_the_reference_ceiling_is_refused_and_seats_nothing)
@@ -339,6 +356,35 @@ namespace kickos
             EXPECT_EQ(g_opts_at_park.info.badge, BADGE)
                 << "the parked caller's badge did not reach the receiver";
             EXPECT_EQ(rc, 1);
+        }
+
+        namespace
+        {
+            void receive_short_and_answer_long(Thread*)
+            {
+                kos_reply_recv_opts_init(&g_opts_at_park, g_pair.wait, 0u, KOS_NEVER);
+                g_rc_at_park = endpoint_reply_recv(
+                    KOS_CAP_NONE, reinterpret_cast<uintptr_t>(g_rbuf),
+                    kos_call_lens_pack(0, MSG_LEN - 1u), reinterpret_cast<uintptr_t>(&g_opts_at_park));
+                EXPECT_EQ(g_rbuf[MSG_LEN - 1u], 0u) << "the request ran past the receiver's buffer";
+                memset(g_rbuf, 0xA5, sizeof(g_rbuf));
+                EXPECT_EQ(endpoint_reply(g_opts_at_park.info.reply_cap,
+                                         reinterpret_cast<uintptr_t>(g_rbuf), RECV_CAP),
+                          0);
+            }
+        }
+
+        // A call that parks before its receiver: each side's copy stops at that side's buffer.
+        TEST_F(IpcBadge, a_parked_call_and_its_reply_are_cut_to_the_buffer_that_takes_them)
+        {
+            ASSERT_NO_FATAL_FAILURE(seat_pair(&g_pair));
+            g_rc_at_park = 0;
+            wake_next_park(receive_short_and_answer_long);
+            int32_t const rc = endpoint_call(g_pair.badged, reinterpret_cast<uintptr_t>(g_sbuf),
+                                             MSG_LEN, MSG_LEN, KOS_LIMIT_NONE);
+            EXPECT_EQ(g_rc_at_park, static_cast<int32_t>(MSG_LEN - 1u));
+            EXPECT_EQ(rc, static_cast<int32_t>(MSG_LEN));
+            EXPECT_EQ(g_sbuf[MSG_LEN], 0x5Au) << "the reply ran past the caller's buffer";
         }
 
         TEST_F(IpcBadge, the_register_fastpath_delivers_the_badge)

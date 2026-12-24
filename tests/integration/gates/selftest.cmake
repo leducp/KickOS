@@ -38,7 +38,7 @@ set(KICKOS_EXPECT_SKIPS "")
 if(KICKOS_KERNEL_CORES GREATER 1)
   list(APPEND KICKOS_EXPECT_SKIPS
     fifo_order preempt_on_ready irq_thread_ctx sleep_order
-    mutex_pi_donation mutex_chain_boost mutex_multi_held mutex_deadlock
+    mutex_pi_donation mutex_chain_boost mutex_deadlock
     prio_self_raise_lower prio_self_boosted
     reply_abandoned_cap call_timeout_revert call_infoless_revert call_close_reply
     call_donation_hold call_donation_slow call_donation_pending

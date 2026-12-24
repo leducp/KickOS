@@ -167,6 +167,22 @@ namespace kickos
                     << "a second page passed a budget of one while the first was staged";
             }
 
+            TEST_F(BudgetRace, a_frame_run_staged_outside_the_lock_holds_its_pages)
+            {
+                uintptr_t const word = reserve(first_, G, 0);
+                ASSERT_NE(word, 0u);
+                {
+                    IrqLock lock;
+                    set_budget(KOS_BUDGET_PAGES, task_usage(peer_, BudgetKind::PAGES) + 1u);
+                }
+                uint64_t const rc = race(first_, KOS_SYS_FRAME_CREATE, G, word, second_,
+                                         KOS_SYS_FRAME_CREATE, G, word);
+                ASSERT_TRUE(g_raced) << "fixture: the parked call opened no window";
+                EXPECT_EQ(err(rc), 0) << "the parked run was refused";
+                EXPECT_EQ(err(g_race_rc), -KOS_EAGAIN)
+                    << "a second page passed a budget of one while the first was staged";
+            }
+
             // A frame run's stage is no reservation: it holds pages, not a block.
             TEST_F(BudgetRace, a_frame_run_staged_outside_the_lock_holds_no_block)
             {

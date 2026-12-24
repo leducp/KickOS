@@ -306,6 +306,15 @@ namespace kickos
                 << "the peer is still parked, and is now the highest";
         }
 
+        TEST_F(FastRefuse, take_cuts_the_request_to_the_receivers_buffer)
+        {
+            Stage s = stage();
+            s.w->ipc.len = SEND_BYTES - sizeof(uint32_t);
+            ASSERT_NE(kickos_ipc_fastpath(g_scratch.args), nullptr);
+            EXPECT_EQ(s.w->wait_result, static_cast<intptr_t>(SEND_BYTES - sizeof(uint32_t)));
+            EXPECT_EQ(g_scratch.recv_buf[1], 0u) << "the request ran past the receiver's buffer";
+        }
+
         // --- no current thread ---------------------------------------------------------
 
         TEST_F(FastRefuse, no_current_thread)
