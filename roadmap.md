@@ -301,13 +301,68 @@ Every peripheral class behind one contract, on every chip that has it.
 | M11.8.1 | Pad settings in the board file, and the UART pin roles | planned |
 | M11.8.2 | One GPIO class for every chip | planned |
 | M11.8.3 | A task waits on a pin's edge or level | planned |
+| M11.8.4 | Program names, arguments and driver start leave the kernel | planned |
+| M11.8.5 | Program headers checked when the system is built | planned |
+| M11.8.6 | A region board takes memory back when a task ends | planned |
 | M11.9 | A class opened by name reaches a local engine or a service, and a UART that is not the console | planned |
+| M11.9.1 | Rights belong to the task | planned |
+| M11.9.2 | One event says that a task is fully gone | planned |
+| M11.9.3 | A creator gives a new task its budgets out of its own | planned |
 | M11.10 | The kernel places every mapping on MMU boards | planned |
 
 **After M11.10, one pull request per chip**, one at a time. Each moves its engines onto M11.4 to M11.9
 and runs the silicon tests `TODO.md` lists for it: the K64F, the XMC4800, the STM32F411, the RP2040 and
 RP2350, the ESP32, the ESP32-C6, the i.MX RT1062, the RX72M and the i.MX 8M Plus. Each gets its number
 here when it opens.
+
+**Creating a task, M11.8.4 to M11.9.3.** The target: the kernel knows tasks, and nothing about programs;
+the static composition is data the init reads. A loader for programs the build did not declare then uses
+the same calls, which is the third layer of `docs/reference/architecture.md` (*Three layers*). Each step
+is useful alone.
+
+- **M11.8.4, names, arguments and driver start.** The lookup of a program and of its instances by name,
+  the reading of argument strings, and the special path that starts a packaged driver leave the kernel. A
+  library function finds the program's number and packs the arguments; the init builds a driver as it
+  builds any program. A user creates a task by its program's name, with no handle to find and close. A
+  creator that starts a console driver first hands the console over by a call of its own. The right to
+  start one program is later an endpoint to the service that starts it. Depends on nothing. It comes
+  before M11.9, which also changes how a driver starts.
+- **M11.8.5, program headers.** A program header is the small block of facts at the head of each program
+  in the image: where its parts are, their sizes, what it declares. The build checks it, and the boot no
+  longer does. The kernel keeps one test, that it and the programs come from one build. A user notices one
+  thing: a header damaged in flash is no longer named at boot. Depends on nothing, and follows
+  M11.8.4.
+- **M11.8.6, memory comes back.** Without an MMU, a block a task reserves at run time is never given back,
+  so a task that reserves some and restarts again and again uses up the board's RAM. Each task gets one range
+  of memory instead, as large as its budget says, and reserves its blocks inside it. When the task is gone the
+  whole range is free at once, as an address space is on an MMU board, and a restart finds the same range,
+  empty. The tasks of a creator end with it, on every board: memory is lent only by a creator to a task it
+  creates, so no borrower is left with a window on a range that was reset. A device that a dead driver left
+  writing then reaches that driver's own range only. No call frees a single block: a program that wants to free
+  uses its heap, which is the library's business. A user notices that `ram_bytes` is really set aside, so
+  a budget larger than its use costs RAM. Depends on nothing; M11.9.3 needs it.
+- **M11.9.1, rights belong to the task.** The capability table, the authority and the device windows
+  become the task's, and a thread create passes none of them. The reason is one definition of a task on MPU
+  and MMU boards. The MPU set per thread came from the first generation of KickOS, and it makes the same
+  program behave differently on the two. A worker thread, a `std::thread` included, then reaches all its
+  task holds, on every board. What goes with it: on an MPU board a worker that writes to its own task's
+  device by mistake no longer faults, a worker cannot hold less authority than its task, and its exit no
+  longer closes what only it held. The window limit counts per task, so a task that hosts several drivers
+  may no longer fit. A running task may still take a new device window for itself, where it has the right to;
+  the window is then its whole task's. The capability tables keep their chunks, which M11.9.3 needs. Depends on M11.8.4: the
+  init must already give a driver its windows and lines.
+- **M11.9.2, one event for a task that is gone.** The watch on a program's instance leaves the kernel.
+  `KOS_TASK_DEAD` comes to mean that nothing of the task is in the way of the next one, its interrupt lines
+  included. A user notices that only a task's creator can wait for it to be gone. Depends on M11.9.1: a
+  create that is refused must leave nothing that is still dying.
+- **M11.9.3, budgets come from the creator.** The task declarations leave the kernel. A create states the
+  new task's budgets, priority limits, cores and authority, the kernel takes the budgets from the
+  creator's own, and they come back when the task is gone. The compose tool proves before the boot that
+  the sums fit. A user notices that each page of memory is given once, so a composition with
+  many tasks may have to state smaller figures. It costs a little RAM
+  per task. Depends on M11.8.6, M11.9.1 and M11.9.2.
+
+`TODO.md` (*Creating a task*) holds what each step still has to settle.
 
 **Planned, no number yet:**
 
@@ -338,7 +393,7 @@ It waits for the end of M11, because it judges a finished surface.
 - **A power manager.** Clock states, idle and voltage policy in a userspace service. Waits for the
   clock service (M11.7).
 - **Services found by name at run time.** Today the composition fixes the names.
-- **Programs loaded at run time**, each isolated. Waits for storage.
+- **Programs loaded at run time**, each isolated. Waits for storage and for M11.9.3.
 - **A run loop library**, over the notifications.
 - **Introspection** of the running system.
 - **POSIX and CMSIS-RTOS2 layers.**
@@ -368,6 +423,9 @@ Do not propose these again without new facts.
   19 times the rebuild time and saved 640 bytes at best.
 - **Periods and execution times checked by the host tool alone.** Without a kernel that meters budgets,
   the check looks like a guarantee and is not one.
+- **A task created empty, then filled by small calls and started.** It takes about twice the traps, every
+  other call must know what to do with a half-built task, and each program that passes a list pays for the
+  loop.
 - **A shorter RISC-V context switch.** The gain is a few percent, for a second frame layout in the
   switch code: `docs/reference/porting.md`, *One frame for every RISC-V switch*.
 - **Work taken out of the kernel lock.** The measured ceiling of a scheduler pass's switch half was
