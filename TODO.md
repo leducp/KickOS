@@ -691,7 +691,7 @@ listed only for what no emulator and no host test shows.
 Owed to a real part:
 
 - [ ] A PLIC completion sent for a source its context has disabled is ignored, and one sent before the
-      driver quieted a level source forwards it again, so the rearm owes it; `plic::init` completes a
+      driver quieted a level source forwards it again, so the rearm sends it; `plic::init` completes a
       claim left open by whatever ran before. `tests/unit/rv64plic` holds both on a model.
 - [ ] The barrier ahead of a line's enable: `fence o,o` (PLIC, ESP32-C6), `dsb` (GICv2, GICv3), `extw`
       (LX6). An emulator runs in program order, so no run on one goes red without it.

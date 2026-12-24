@@ -187,12 +187,6 @@ int arch_rv_has_mcounteren(void)
     return 1;
 }]])
 
-kickos_seam_default(arch_rv_hw_clear_pending [[
-void arch_rv_hw_clear_pending(int line)
-{
-    (void)line;
-}]])
-
 # 0: no device line is delivered by the supervisor external interrupt, which stays disabled.
 kickos_seam_default(arch_rv_hw_init [[
 int arch_rv_hw_init(void)

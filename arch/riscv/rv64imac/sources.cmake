@@ -25,7 +25,6 @@ set(KICKOS_ARCH_SOURCES
   common/arch_ram_common.cc
   common/startup_ranges.cc
   ${_rv64_defaults}
-  ${KICKOS_SEAM_DEFAULTS_DIR}/arch_rv_hw_clear_pending_default.cc
   ${KICKOS_SEAM_DEFAULTS_DIR}/arch_rv_hw_init_default.cc
   ${KICKOS_SEAM_DEFAULTS_DIR}/arch_rv_hw_mask_default.cc
   ${KICKOS_SEAM_DEFAULTS_DIR}/arch_rv_hw_take_default.cc

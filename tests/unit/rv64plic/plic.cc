@@ -8,7 +8,8 @@
 // claim takes the best pending source the context has enabled, whatever the threshold (chapter
 // 8); a completion for a source the context has disabled is ignored and one for a source nobody
 // claimed is not refused (chapter 9). The model refuses an access outside the registers the
-// part has.
+// part has. It looks for a pending source to raise where QEMU's does: at an assertion, a claim,
+// a completion and a threshold or priority write, and not at an enable.
 
 #include "arch/riscv/chip/virt_rv64/plic.h"
 
@@ -44,6 +45,8 @@ namespace
         // Sources claimed through each context, and completion writes each context received.
         uint32_t claims[CONTEXTS] = {};
         uint32_t completions[CONTEXTS] = {};
+        // A source the context may take was pending when the part last looked.
+        bool raised[CONTEXTS] = {};
 
         // Claimed and not completed: the gateway forwards nothing.
         bool claimed(uint32_t source) const
@@ -72,6 +75,15 @@ namespace
         {
             level[source] = high;
             settle();
+            look();
+        }
+
+        void look()
+        {
+            for (uint32_t context = 0; context < CONTEXTS; context++)
+            {
+                raised[context] = best(context, threshold[context]) != 0u;
+            }
         }
 
         uint32_t best(uint32_t context, uint32_t above) const
@@ -91,12 +103,11 @@ namespace
         // The context's external interrupt pending bit.
         bool eip(uint32_t context) const
         {
-            return best(context, threshold[context]) != 0u;
+            return raised[context] and best(context, threshold[context]) != 0u;
         }
     };
 
     Model g_plic;
-    uint32_t g_owed = 0;
 
     class Plic : public ::testing::Test
     {
@@ -112,7 +123,6 @@ namespace
                 g_plic.claims[context] = 0;
                 g_plic.completions[context] = 0;
             }
-            g_owed = 0;
         }
     };
 }
@@ -139,6 +149,7 @@ uint32_t mmio_read(uintptr_t addr, uint32_t width)
         {
             g_plic.claims[context]++;
         }
+        g_plic.look();
         return source;
     }
     if (at >= plic::ENABLE)
@@ -167,6 +178,7 @@ void mmio_write(uintptr_t addr, uint32_t width, uint32_t value)
         if (reg == plic::THRESHOLD)
         {
             g_plic.threshold[context] = value;
+            g_plic.look();
             return;
         }
         ASSERT_EQ(reg, plic::CLAIM);
@@ -176,6 +188,7 @@ void mmio_write(uintptr_t addr, uint32_t width, uint32_t value)
             g_plic.waiting[value] = false;
             g_plic.settle();
         }
+        g_plic.look();
         return;
     }
     if (at >= plic::ENABLE)
@@ -192,6 +205,7 @@ void mmio_write(uintptr_t addr, uint32_t width, uint32_t value)
     ASSERT_GE(source, 1u) << "source 0 does not exist";
     ASSERT_LE(source, SOURCES) << "a priority the part does not have";
     g_plic.priority[source] = value;
+    g_plic.look();
 }
 
 namespace
@@ -199,19 +213,12 @@ namespace
     // The interrupt as the kernel runs it: the take, then the generic ISR's mask.
     int interrupt()
     {
-        int const line = plic::line_take(BASE, CTX, &g_owed);
+        int const line = plic::line_take(BASE, CTX);
         if (line != 0)
         {
             plic::line_mask(BASE, CTX, LINES, line);
         }
         return line;
-    }
-
-    // The kernel's rearm of a level line: the discard, then the unmask.
-    void rearm_level(int line)
-    {
-        plic::line_clear_pending(BASE, CTX, LINES, &g_owed, line);
-        plic::line_unmask(BASE, CTX, LINES, &g_owed, line);
     }
 
     constexpr int UART_LINE = static_cast<int>(UART);
@@ -264,80 +271,52 @@ namespace
         fill_others(CTX, UART);
         Model const before = g_plic;
 
-        plic::line_unmask(BASE, CTX, LINES, &g_owed, UART_LINE);
+        plic::line_unmask(BASE, CTX, LINES, UART_LINE);
         expect_others_untouched(before, CTX);
         g_plic.assert_line(UART, true);
-        ASSERT_EQ(plic::line_take(BASE, CTX, &g_owed), UART_LINE);
+        ASSERT_EQ(plic::line_take(BASE, CTX), UART_LINE);
         expect_others_untouched(before, CTX);
         plic::line_mask(BASE, CTX, LINES, UART_LINE);
         EXPECT_FALSE(g_plic.enabled(CTX, UART));
         expect_others_untouched(before, CTX);
         g_plic.assert_line(UART, false);
-        plic::line_clear_pending(BASE, CTX, LINES, &g_owed, UART_LINE);
-        expect_others_untouched(before, CTX);
-        plic::line_unmask(BASE, CTX, LINES, &g_owed, UART_LINE);
+        plic::line_unmask(BASE, CTX, LINES, UART_LINE);
         expect_others_untouched(before, CTX);
 
         EXPECT_EQ(g_plic.claims[CTX], 1u);
-        EXPECT_EQ(g_plic.completions[CTX], 1u);
+        EXPECT_EQ(g_plic.completions[CTX], 2u);
         EXPECT_TRUE(g_plic.enabled(CTX, UART));
-        EXPECT_FALSE(g_plic.claimed(UART));
-    }
-
-    TEST_F(Plic, an_edge_rearm_completes_in_the_calling_hart_s_context_alone)
-    {
-        fill_others(CTX, UART);
-        plic::line_unmask(BASE, CTX, LINES, &g_owed, UART_LINE);
-        g_plic.assert_line(UART, true);
-        ASSERT_EQ(interrupt(), UART_LINE);
-        g_plic.assert_line(UART, false);
-        Model const before = g_plic;
-        plic::line_unmask(BASE, CTX, LINES, &g_owed, UART_LINE);
-        expect_others_untouched(before, CTX);
-        EXPECT_EQ(g_plic.completions[CTX], 1u);
         EXPECT_FALSE(g_plic.claimed(UART));
     }
 
     TEST_F(Plic, a_line_enabled_in_one_context_interrupts_that_hart_alone)
     {
-        plic::line_unmask(BASE, CTX, LINES, &g_owed, UART_LINE);
+        plic::line_unmask(BASE, CTX, LINES, UART_LINE);
         g_plic.assert_line(UART, true);
         for (uint32_t context = 0; context < CONTEXTS; context++)
         {
             EXPECT_EQ(g_plic.eip(context), context == CTX) << "context " << context;
         }
-        EXPECT_EQ(plic::line_take(BASE, PEER, &g_owed), 0) << "a peer has nothing to claim";
-        EXPECT_EQ(g_owed, 0u);
+        EXPECT_EQ(plic::line_take(BASE, PEER), 0) << "a peer has nothing to claim";
         EXPECT_TRUE(g_plic.eip(CTX)) << "the request is still the routed hart's";
-        EXPECT_EQ(plic::line_take(BASE, CTX, &g_owed), UART_LINE);
+        EXPECT_EQ(plic::line_take(BASE, CTX), UART_LINE);
         EXPECT_EQ(g_plic.claims[CTX], 1u);
     }
 
-    // `owed` is one word for every context: the hart that rearms a line pays the completion.
     TEST_F(Plic, a_claim_rearmed_by_another_hart_completes_in_the_rearming_hart_s_context)
     {
-        plic::line_unmask(BASE, CTX, LINES, &g_owed, UART_LINE);
+        plic::line_unmask(BASE, CTX, LINES, UART_LINE);
         g_plic.assert_line(UART, true);
         ASSERT_EQ(interrupt(), UART_LINE);
         g_plic.assert_line(UART, false);
         ASSERT_TRUE(g_plic.claimed(UART));
 
-        plic::line_clear_pending(BASE, PEER, LINES, &g_owed, UART_LINE);
-        EXPECT_EQ(g_plic.completions[PEER], 1u);
+        Model const before = g_plic;
+        plic::line_unmask(BASE, PEER, LINES, UART_LINE);
         EXPECT_FALSE(g_plic.claimed(UART)) << "the completion was ignored";
-        EXPECT_FALSE(g_plic.enabled(PEER, UART)) << "opened for the write alone";
-        EXPECT_EQ(g_owed, 0u);
-        plic::line_unmask(BASE, PEER, LINES, &g_owed, UART_LINE);
+        expect_others_untouched(before, PEER);
         EXPECT_TRUE(g_plic.enabled(PEER, UART));
         EXPECT_EQ(g_plic.completions[PEER], 1u);
-        for (uint32_t context = 0; context < CONTEXTS; context++)
-        {
-            if (context != PEER)
-            {
-                EXPECT_EQ(g_plic.completions[context], 0u) << "context " << context;
-                EXPECT_FALSE(g_plic.enabled(context, UART)) << "context " << context;
-            }
-        }
         g_plic.assert_line(UART, true);
         EXPECT_TRUE(g_plic.eip(PEER));
         EXPECT_FALSE(g_plic.eip(CTX));
@@ -345,57 +324,40 @@ namespace
 
     TEST_F(Plic, a_take_completes_nothing)
     {
-        plic::line_unmask(BASE, CTX, LINES, &g_owed, UART_LINE);
+        plic::line_unmask(BASE, CTX, LINES, UART_LINE);
         g_plic.assert_line(UART, true);
         g_plic.writes = 0;
-        EXPECT_EQ(plic::line_take(BASE, CTX, &g_owed), UART_LINE);
+        EXPECT_EQ(plic::line_take(BASE, CTX), UART_LINE);
         EXPECT_EQ(g_plic.writes, 0u);
         EXPECT_TRUE(g_plic.claimed(UART));
-        EXPECT_EQ(g_owed, 1u << UART);
         EXPECT_FALSE(g_plic.eip(CTX)) << "a claimed source re-enters nothing, masked or not";
     }
 
-    TEST_F(Plic, a_level_line_interrupts_again_after_each_rearm)
+    TEST_F(Plic, a_line_interrupts_again_after_each_unmask)
     {
-        plic::line_unmask(BASE, CTX, LINES, &g_owed, UART_LINE);
+        plic::line_unmask(BASE, CTX, LINES, UART_LINE);
         for (int burst = 0; burst < 3; burst++)
         {
             g_plic.assert_line(UART, true);
             ASSERT_TRUE(g_plic.eip(CTX)) << "burst " << burst;
             ASSERT_EQ(interrupt(), UART_LINE) << "burst " << burst;
             g_plic.assert_line(UART, false);
-            rearm_level(UART_LINE);
+            plic::line_unmask(BASE, CTX, LINES, UART_LINE);
             EXPECT_FALSE(g_plic.claimed(UART)) << "the completion was ignored";
             EXPECT_TRUE(g_plic.enabled(CTX, UART));
-            EXPECT_EQ(g_owed, 0u);
             EXPECT_FALSE(g_plic.eip(CTX)) << "a quieted device interrupts no more";
         }
     }
 
-    TEST_F(Plic, an_edge_line_interrupts_again_after_each_unmask)
-    {
-        plic::line_unmask(BASE, CTX, LINES, &g_owed, UART_LINE);
-        for (int burst = 0; burst < 3; burst++)
-        {
-            g_plic.assert_line(UART, true);
-            ASSERT_TRUE(g_plic.eip(CTX)) << "burst " << burst;
-            ASSERT_EQ(interrupt(), UART_LINE) << "burst " << burst;
-            g_plic.assert_line(UART, false);
-            plic::line_unmask(BASE, CTX, LINES, &g_owed, UART_LINE);
-            EXPECT_FALSE(g_plic.claimed(UART)) << "the completion was ignored";
-            EXPECT_EQ(g_owed, 0u);
-            EXPECT_FALSE(g_plic.eip(CTX));
-        }
-    }
 
     // A claim the handler did not mask, as one taken on a core the line is not routed to.
     TEST_F(Plic, a_rearm_of_a_line_left_unmasked_completes_it)
     {
-        plic::line_unmask(BASE, CTX, LINES, &g_owed, UART_LINE);
+        plic::line_unmask(BASE, CTX, LINES, UART_LINE);
         g_plic.assert_line(UART, true);
-        ASSERT_EQ(plic::line_take(BASE, CTX, &g_owed), UART_LINE);
+        ASSERT_EQ(plic::line_take(BASE, CTX), UART_LINE);
         g_plic.assert_line(UART, false);
-        rearm_level(UART_LINE);
+        plic::line_unmask(BASE, CTX, LINES, UART_LINE);
         EXPECT_FALSE(g_plic.claimed(UART));
         EXPECT_TRUE(g_plic.enabled(CTX, UART));
         g_plic.assert_line(UART, true);
@@ -405,21 +367,18 @@ namespace
     TEST_F(Plic, a_rearm_completes_its_own_line_alone)
     {
         g_plic.priority[OTHER_LINE] = 1u;
-        plic::line_unmask(BASE, CTX, LINES, &g_owed, UART_LINE);
-        plic::line_unmask(BASE, CTX, LINES, &g_owed, OTHER_LINE);
+        plic::line_unmask(BASE, CTX, LINES, UART_LINE);
+        plic::line_unmask(BASE, CTX, LINES, OTHER_LINE);
         g_plic.assert_line(UART, true);
         g_plic.assert_line(OTHER_LINE, true);
         ASSERT_EQ(interrupt(), OTHER_LINE) << "lowest source first";
         ASSERT_EQ(interrupt(), UART_LINE);
-        EXPECT_EQ(g_owed, (1u << UART) | (1u << OTHER_LINE));
         g_plic.assert_line(UART, false);
         g_plic.assert_line(OTHER_LINE, false);
-        rearm_level(UART_LINE);
-        EXPECT_EQ(g_owed, 1u << OTHER_LINE);
+        plic::line_unmask(BASE, CTX, LINES, UART_LINE);
         EXPECT_FALSE(g_plic.claimed(UART));
         EXPECT_TRUE(g_plic.claimed(OTHER_LINE)) << "its driver has not rearmed it";
-        plic::line_unmask(BASE, CTX, LINES, &g_owed, OTHER_LINE);
-        EXPECT_EQ(g_owed, 0u);
+        plic::line_unmask(BASE, CTX, LINES, OTHER_LINE);
         EXPECT_FALSE(g_plic.claimed(OTHER_LINE));
     }
 
@@ -434,38 +393,31 @@ namespace
         mmio_write(claim, 4u, UART);
         plic::gate(BASE, CTX, UART, false);
         g_plic.assert_line(UART, false);
-        plic::gate(BASE, CTX, UART, true);
+        plic::line_unmask(BASE, CTX, LINES, UART_LINE);
         EXPECT_TRUE(g_plic.eip(CTX))
             << "the model forwards a source still asserted at its completion";
     }
 
     TEST_F(Plic, a_source_asserted_again_by_the_rearm_is_delivered)
     {
-        plic::line_unmask(BASE, CTX, LINES, &g_owed, UART_LINE);
+        plic::line_unmask(BASE, CTX, LINES, UART_LINE);
         g_plic.assert_line(UART, true);
         ASSERT_EQ(interrupt(), UART_LINE);
-        rearm_level(UART_LINE);
+        plic::line_unmask(BASE, CTX, LINES, UART_LINE);
         EXPECT_TRUE(g_plic.eip(CTX));
         EXPECT_EQ(interrupt(), UART_LINE);
     }
 
-    TEST_F(Plic, a_clear_of_a_masked_line_completes_it_and_leaves_it_masked)
-    {
-        plic::line_unmask(BASE, CTX, LINES, &g_owed, UART_LINE);
-        g_plic.assert_line(UART, true);
-        ASSERT_EQ(interrupt(), UART_LINE);
-        plic::line_clear_pending(BASE, CTX, LINES, &g_owed, UART_LINE);
-        EXPECT_FALSE(g_plic.claimed(UART)) << "written while disabled, the completion is ignored";
-        EXPECT_FALSE(g_plic.enabled(CTX, UART));
-        EXPECT_FALSE(g_plic.eip(CTX)) << "a masked line does not interrupt";
-    }
 
-    TEST_F(Plic, a_clear_with_nothing_owed_writes_nothing)
+
+    // Its request came while the line was masked, with no claim of it to complete.
+    TEST_F(Plic, a_source_asserted_while_masked_interrupts_at_the_unmask)
     {
-        plic::line_unmask(BASE, CTX, LINES, &g_owed, UART_LINE);
-        g_plic.writes = 0;
-        plic::line_clear_pending(BASE, CTX, LINES, &g_owed, UART_LINE);
-        EXPECT_EQ(g_plic.writes, 0u);
+        g_plic.assert_line(UART, true);
+        EXPECT_FALSE(g_plic.eip(CTX));
+        plic::line_unmask(BASE, CTX, LINES, UART_LINE);
+        EXPECT_TRUE(g_plic.eip(CTX));
+        EXPECT_EQ(interrupt(), UART_LINE);
     }
 
     TEST_F(Plic, a_line_the_controller_does_not_carry_reaches_no_register)
@@ -473,8 +425,7 @@ namespace
         g_plic.writes = 0;
         for (int line : {-1, 0, static_cast<int>(LINES), 31})
         {
-            plic::line_unmask(BASE, CTX, LINES, &g_owed, line);
-            plic::line_clear_pending(BASE, CTX, LINES, &g_owed, line);
+            plic::line_unmask(BASE, CTX, LINES, line);
             plic::line_mask(BASE, CTX, LINES, line);
         }
         EXPECT_EQ(g_plic.writes, 0u);
@@ -485,9 +436,8 @@ namespace
     {
         plic::gate(BASE, CTX, UART, true);
         g_plic.writes = 0;
-        EXPECT_EQ(plic::line_take(BASE, CTX, &g_owed), 0);
+        EXPECT_EQ(plic::line_take(BASE, CTX), 0);
         EXPECT_EQ(g_plic.writes, 0u);
-        EXPECT_EQ(g_owed, 0u);
     }
 
     TEST_F(Plic, a_gate_moves_its_source_s_bit_in_its_context_alone)
