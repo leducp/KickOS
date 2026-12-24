@@ -193,10 +193,30 @@ namespace kickos
             return oldest;
         }
 
-        // Hands `c` the oldest send or call held for `e`, as a delivery would: the length it
-        // lands, with Thread::far_hold naming the record. -1 where none is held. Caller holds
-        // IrqLock.
-        int32_t far_held_take(Thread* c, Endpoint const* e, size_t cap_len)
+        // The word a far request `tag` routes is answered where receiver `r`, its metadata at
+        // `badge_out`, can answer no call, as a local call is refused; KOS_BADGE_NONE where `r`
+        // takes the request.
+        uint32_t far_call_refusal(Thread* r, uintptr_t badge_out, amp::ReplyTag const& tag)
+        {
+            if ((tag.seq & amp::REPLY_SEND) != 0u)
+            {
+                return KOS_BADGE_NONE;
+            }
+            if (badge_out == 0)
+            {
+                return amp::REPLY_NO_CALLS;
+            }
+            if (not cap_can_take_reply(r))
+            {
+                return amp::REPLY_NO_ROOM;
+            }
+            return KOS_BADGE_NONE;
+        }
+
+        // Hands `c`, its metadata at `badge_out`, the oldest send or call held for `e` that it can
+        // take, as a delivery would: the length it lands, with Thread::far_hold naming the record.
+        // The calls ahead of it are refused. -1 where none is held. Caller holds IrqLock.
+        int32_t far_held_take(Thread* c, Endpoint const* e, size_t cap_len, uintptr_t badge_out)
         {
             if (g_far_held_count[amp::self()] == 0u)
             {
@@ -221,6 +241,13 @@ namespace kickos
                 if (amp::call_withdrawn(record))
                 {
                     amp::inbound_withdraw(record);
+                    continue;
+                }
+                uint32_t const refusal =
+                    far_call_refusal(c, badge_out, amp::inbound_at(record)->tag);
+                if (refusal != KOS_BADGE_NONE)
+                {
+                    amp::inbound_refuse(record, refusal);
                     continue;
                 }
                 c->far_hold = record + 1u;
@@ -466,10 +493,12 @@ namespace kickos
             }
             // A capability is disclosed only beside the bytes it answers for, and never for a send.
             uint32_t rcap = KCAP_INVALID;
-            if (copied and badge_out != 0 and in != nullptr and not send
-                and cap_install_far_reply(c, record, &rcap) != 0)
+            if (copied and in != nullptr and not send)
             {
-                rcap = KCAP_INVALID;
+                // Outside the assert, as the local mint. far_call_refusal admitted the call.
+                int const minted = cap_install_far_reply(c, record, &rcap);
+                KICKOS_ASSERT(minted == 0);
+                (void)minted;
             }
             bool const info_ok = write_recv_info(user_space_of(c), badge_out, badge, rcap);
             if (not info_ok and rcap != KCAP_INVALID)
@@ -974,7 +1003,7 @@ namespace kickos
             }
 #if KICKOS_AMP_NODE
             {
-                int32_t const far = far_held_take(r, e, cap_len);
+                int32_t const far = far_held_take(r, e, cap_len, badge_out);
                 if (far >= 0)
                 {
                     return far;
@@ -1666,6 +1695,14 @@ namespace kickos
         {
             result = -KOS_EFAULT;
         }
+        else if (word == amp::REPLY_NO_ROOM)
+        {
+            result = -KOS_EMFILE;
+        }
+        else if (word == amp::REPLY_NO_CALLS)
+        {
+            result = -KOS_ENOTSUP;
+        }
         caller->far_hold = hold + 1u;
         caller->wait_result = result;
         caller->call_state = CALL_NONE;
@@ -1744,7 +1781,8 @@ namespace kickos
     }
 
     // Runs in the doorbell handler with local interrupts masked; takes no lock and copies
-    // nothing. False pops no receiver, and dispatch_call holds or refuses the call.
+    // nothing. False pops no receiver, and dispatch_call holds or refuses the call. A call its
+    // receiver could not answer is refused here, true, the receiver still parked.
     bool endpoint_far_call_deliver(uint32_t from, uint32_t port, amp::ReplyTag const& tag,
                                    uint32_t badge, uint32_t len, uint32_t slot, Held held)
     {
@@ -1755,7 +1793,8 @@ namespace kickos
         {
             return false;
         }
-        if (not endpoint_takes_to(e, wq_peek_highest(e->recv_waiters)))
+        Thread* const w = wq_peek_highest(e->recv_waiters);
+        if (not endpoint_takes_to(e, w))
         {
             return false;
         }
@@ -1766,7 +1805,13 @@ namespace kickos
         {
             return false;
         }
-        Thread* const w = wq_pop_highest(e->recv_waiters);
+        uint32_t const refusal = far_call_refusal(w, w->ipc.badge_out, tag);
+        if (refusal != KOS_BADGE_NONE)
+        {
+            amp::inbound_refuse(record, refusal);
+            return true;
+        }
+        (void)wq_pop_highest(e->recv_waiters); // IrqLock keeps w at the head.
         size_t const n = ipc_len_min(len, w->ipc.len);
         w->far_hold = record + 1u;
         w->wait_result = static_cast<intptr_t>(n);
@@ -1862,7 +1907,7 @@ namespace kickos
             far_held_clear(h);
             if (amp::hold_live(h.record))
             {
-                amp::inbound_refuse(h.record);
+                amp::inbound_refuse(h.record, amp::REPLY_REFUSED);
             }
         }
     }

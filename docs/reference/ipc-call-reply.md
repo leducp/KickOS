@@ -716,8 +716,8 @@ is the exclusion; no `IrqLock` is taken. FIVE clauses, and any failure counts
   node 0 made to node 1.
 
 On success NOTHING IS COPIED: the caller is handed the reply's slot as a hold
-(`Thread::far_hold`), the length clamped into `call_rx_cap` as its `wait_result`, or
-`-KOS_ECONNREFUSED` where the reply's badge word is `amp::REPLY_REFUSED`, then
+(`Thread::far_hold`), the length clamped into `call_rx_cap` as its `wait_result`, or the errno
+the reply's badge word stands for (below), then
 `call_state = CALL_NONE`, `clear_wait_edge()` and `sched::wake`. The slot is TAKEN AND NOT
 RELEASED. The caller snapshots the reply in its own `kos_call` (`far_reply_land`), out of the slot it
 holds, with interrupts open, checks the hold before and after that snapshot, and copies from the
@@ -868,16 +868,21 @@ strand a caller already parked on that publication, and nothing on this node cou
 The recovery a regressed call-ring tail needs is a coordinated restart, which is a mechanism this
 layer does not have.
 
-**A REPLY CARRIES TWO REASONS, THE REFUSAL AND THE FAULT, AND A ZERO-LENGTH ANSWER CARRIES NONE.**
-A reply's `amp::Slot::badge` word is `KOS_BADGE_NONE` for an answer, `amp::REPLY_REFUSED` where the
-request's port could not be served: bound to nothing, its endpoint dead for good, or dead for good
-while the request was held, and `amp::REPLY_FAULTED` where a copy was refused on the serving node:
-the receiver's landing of the request, or the server's reply buffer read by `kos_reply`. The caller
-reads the refusal as `-KOS_ECONNREFUSED` and the fault as `-KOS_EFAULT`, as the local rendezvous
-answers both, and every other word as an answer. A deferred answer keeps its word
-(`amp::Inbound::word`). A zero-length answer is still a
-genuine empty answer, a call refused past its take, a caller whose route a resynchronisation
-stopped believing, or a deferred answer whose bytes were lost, and a caller cannot tell those apart.
+**A REPLY CARRIES WHY IT IS NO ANSWER, AND A ZERO-LENGTH ANSWER CARRIES NOTHING.**
+A reply's `amp::Slot::badge` word is `KOS_BADGE_NONE` for an answer, or one of these, which the
+caller reads as the errno the local rendezvous answers for the same cause:
+
+| word | cause on the serving node | the caller reads |
+|---|---|---|
+| `amp::REPLY_REFUSED` | the port is bound to nothing, or its endpoint is dead for good, now or while the request was held | `-KOS_ECONNREFUSED` |
+| `amp::REPLY_FAULTED` | a copy was refused: the receiver's landing of the request, or the server's reply buffer read by `kos_reply` | `-KOS_EFAULT` |
+| `amp::REPLY_NO_ROOM` | the receiver the call met can take no reply capability: its table is full, or it holds `KICKOS_CAP_REPLY_MAX` | `-KOS_EMFILE` |
+| `amp::REPLY_NO_CALLS` | the receiver the call met takes no metadata | `-KOS_ENOTSUP` |
+
+Every other word reads as an answer. A deferred answer keeps its word (`amp::Inbound::word`). A
+zero-length answer is still a genuine empty answer, a call its receiver died holding, a caller
+whose route a resynchronisation stopped believing, or a deferred answer whose bytes were lost, and
+a caller cannot tell those apart.
 
 *Why the reason rides the badge word and not the tag.* `ReplyTag::seq` has a spare half, and it
 stays spare: writing it would make the SERVING node an author of the CALLING node's own route word,
@@ -978,8 +983,13 @@ in order:
    and its lane's slots, for good, and no other port's.
 3. a record is seated for the held slot (`amp::inbound_seat`) BEFORE any receiver is popped, so a
    seat that fails refuses the call on the spot and leaves the receiver parked. Every popped
-   receiver's call is therefore a record, whatever the receiver asked for.
-4. `wq_pop_highest(e->recv_waiters)` takes the receiver, which carries the record on its TCB
+   receiver's call is therefore a record.
+4. a call whose receiver can answer none, taking no metadata or at its reply-capability bound, is
+   refused through that record (`far_call_refusal`, `amp::inbound_refuse`), the receiver still
+   parked, as a local call is before its pop. A receive that meets a held call it cannot answer
+   refuses it the same way and goes on to the next request held. A send asks for no capability and
+   is always taken.
+5. `wq_pop_highest(e->recv_waiters)` takes the receiver, which carries the record on its TCB
    (`Thread::far_hold`) and is woken with the payload length truncated to its `ipc.len`, as any
    datagram is. **NOTHING IS COPIED IN THE SERVICE**: the doorbell body runs with this core's
    interrupts masked, and at `KOS_EP_MSG_MAX` one copy is the ISR-latency cost M8's P6 priced.
@@ -993,10 +1003,9 @@ lock afterwards. `kos_recv_info` carries the badge the call's slot carried, whic
 (`amp::Inbound::badge`), beside a `CAP_REPLY` installed for the record (`cap_install_far_reply`)
 **only where the bytes landed**: a capability is disclosed only beside the bytes it answers for, which is the rule
 the local rendezvous keeps by minting only after its own copy. Where no capability reaches the
-receiver, for an info-less receive, a table with no room, a refused copy or a refused info write,
-the landing ANSWERS THE RECORD itself (`amp::inbound_reply`, a `PORT_REPLY` carrying the tag, empty
-for a call and the count taken for a send, which releases the slot). **A refused copy and a refused
-info write are ONE fault with ONE answer**: the receiver is told `-KOS_EFAULT` with `reply_cap`
+receiver, for a send, a refused copy or a refused info write, the landing ANSWERS THE RECORD itself
+(a `PORT_REPLY` carrying the tag, the count taken for a send landed, which releases the slot).
+**A refused copy and a refused info write are ONE fault with ONE answer**: the receiver is told `-KOS_EFAULT` with `reply_cap`
 reading `KOS_CAP_NONE`, a capability already installed is undone (`cap_uninstall_far_reply`), and
 the record is answered `REPLY_FAULTED` (`amp::inbound_fault`). A receiver that never
 lands, the slay exit and every `exit_current` included, gives the record back in `cap_teardown`,
@@ -1014,11 +1023,11 @@ mask, so replies may complete OUT OF ORDER while the tail still advances in orde
 
 **EVERY REFUSAL PAST THE TAKE PUBLISHES A `PORT_REPLY` CARRYING THE TAG**: a far caller under
 `KOS_NEVER` has no deadline, so a refusal that answered nothing would leave that thread parked for
-the life of the image. Two sites answer, one on each side of the pop, and never one per arm: a call
+the life of the image. Two sites answer, one on each side of the seat, and never one per arm: a call
 nothing delivered or held reaches the one bool whose single caller publishes `amp::REPLY_REFUSED`
-and releases the slot (`dispatch_call`, `kernel/amp/ampwindow.cc`), and every refusal after the pop
-is an answer to the record (`amp::inbound_reply`, empty), whoever holds it. An answer written per
-arm would be a new leak for each arm added. The window layer answers no port with a payload of its
+and releases the slot (`dispatch_call`, `kernel/amp/ampwindow.cc`), and every refusal past the seat
+is an answer to the record, whoever holds it. An answer written per arm would be a new leak for each
+arm added. The window layer answers no port with a payload of its
 own: every answer carrying bytes is a thread's reply.
 
 **The register fastpath refuses a far endpoint** as a fall-through returning null, never an

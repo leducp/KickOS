@@ -2336,6 +2336,15 @@ namespace
                                            KOS_POLICY_FIFO, 0ns, 0, far_off)
                       .error() == -KOS_EINVAL);
 
+        // A table wider than any the system seats is malformed, and never -KOS_EAGAIN.
+        struct kos_thread_params wide = {};
+        wide.entry = capdest_never_runs;
+        wide.name = "cd0";
+        wide.prio = 10;
+        wide.cap_width = UINT16_MAX;
+        kos_thread_t none = KOS_THREAD_NONE;
+        TAP_CHECK(kos_thread_create(&wide, &none) == -KOS_EINVAL);
+
         // A collision with a DEFAULTED entry counts too: entry 0 defaults to child_cap(0) and
         // entry 1 names it explicitly.
         uint16_t const vs_default[] = {0, KOS_SPAWN_DELEGATED_CAP0};
