@@ -175,7 +175,7 @@ namespace kickos
     // parked through an address in it ends with -KOS_EFAULT. Caller holds IrqLock.
     void word_reach_lost(struct arch_aspace* space, uintptr_t base, size_t bytes, Held held);
 #endif
-    // The plain word pair (kickos/sys/abi.h, KOS_SYS_WORD_WAIT and KOS_SYS_WORD_WAKE), thread
+    // The plain word pair (<kickos/sys.h>, kos_word_wait and kos_word_wake), thread
     // context only, each taking its own IrqLock: word_wake drops it to retry a lost
     // compare-and-swap. A PI record's word answers -KOS_EINVAL to both, as a plain record's does
     // to mutex_lock and mutex_unlock.

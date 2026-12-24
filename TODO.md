@@ -41,8 +41,6 @@ another test red, or the entry says what is lost.
       - The selftest arm `mutex_chain_boost`: `MutexTimed` covers it, but Stop 12 of
         `docs/journey/04-mutex.md` and one of its exercises are a debugger session on it. It goes when
         they have another example.
-- [ ] **Drivers, init and user library.**
-      - The meaning of each system call is written in `sys.h` alone; `abi.h` keeps the numbers and the packing.
 - [ ] **Compose tool and CI.**
       - The tool: the `priv[]` array nobody reads, `chip --compare`, the `gate` and `--node` options, `emit()`,
         the names stated twice, the fields nobody reads, the manifest checks that only our own build could

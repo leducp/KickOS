@@ -153,7 +153,7 @@
 
 - **`syscall-return-abi`** -- A system call that fails returns a negated -KOS_E* code whose magnitude and meaning mirror POSIX; success is non-negative. The exceptions are `kos_ram_alloc` (NULL on failure) and the clock calls `kos_cpu_clock_hz`, `kos_cpu_clock_set` and `kos_periph_clock_hz` (a rate in Hz, 0 meaning unknown or not done). -KOS_ETIMEDOUT means nothing happened for the caller (except a far send). -KOS_ENOMEM, -KOS_EAGAIN, -KOS_EOVERFLOW and -KOS_EMFILE are distinct exhaustions and never collapsed. -KOS_EOWNERDEAD returns with the mutex held.
   - *applies:* user/kernel boundary, syscall ABI; kernel (all arches) + userspace wrappers
-  - *source:* system/include/kickos/sys/errno.h; user/include/kickos/sys/abi.h; kernel/syscall/syscall.cc (every dispatch return site, args_fit); ipc-call-reply.md
+  - *source:* system/include/kickos/sys/errno.h; user/include/kickos/sys.h; kernel/syscall/syscall.cc (every dispatch return site, args_fit); ipc-call-reply.md
 
 - **`handle-not-pointer-across-boundary`** -- No kernel pointer crosses the user/kernel boundary: kernel objects are named by handles, and a stale handle fails to resolve rather than naming a recycled object.
   - *applies:* user/kernel boundary; kernel (all arches)

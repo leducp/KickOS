@@ -820,7 +820,7 @@ ordered-pair rings and placement. `invariants.md` states what they guarantee
   **`EOVERFLOW`** is a bounded counter already at its ceiling, refused rather than wrapped --
   `KOS_SYS_WORD_WAKE` banking a unit past `KOS_SEM_COUNT_MAX`, and an object's reference count at
   its ceiling, which a spawn's delegation batch, a console driver's publish or a watch can meet
-  (documented per call in `user/include/kickos/sys/abi.h`);
+  (documented per call in `user/include/kickos/sys.h`);
   **`ETIMEDOUT`** is a caller-supplied deadline that passed before the operation could happen,
   and it promises that NOTHING happened for the caller: `KOS_SYS_SEND`, `KOS_SYS_REPLY_RECV`,
   `KOS_SYS_CALL`, `KOS_SYS_WORD_WAIT` and `KOS_SYS_THREAD_JOIN` whose deadline passes

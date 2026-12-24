@@ -16,7 +16,7 @@ namespace kickos
 {
     struct Thread; // kickos/thread.h
 
-    // kos_watch for `c`: 0, or the first refusal in the order KOS_SYS_WATCH lists. An INSTANCE
+    // kos_watch for `c`: 0, or the first refusal in the order <kickos/sys.h> lists. An INSTANCE
     // watch's handle goes to `c`'s word at `out`, which cap_out_check admitted and no other kind
     // touches.
     int watch_call(Thread* c, uint32_t spec, uintptr_t source, uint32_t notify_cap, uintptr_t arg,
