@@ -118,6 +118,14 @@ The [CI setup](.github/actions/gtest/action.yml) shows how to install it with Co
 Without GoogleTest, sim can build with `KICKOS_BUILD_UNIT_TESTS=OFF`, but the host unit
 suite is omitted.
 
+Every other target builds with KickOS's own [toolchain](#toolchains). Provision it once, then
+source it in each shell that configures:
+
+```sh
+tools/kickos-toolchain.sh kickos-toolchain
+. kickos-toolchain/kickos-toolchain.sh
+```
+
 Build and test an emulator target:
 
 ```sh
@@ -188,15 +196,9 @@ the build directory.
 
 Every board builds with KickOS's own toolchain (`conan/toolchain/`): GCC, binutils,
 newlib and libstdc++ from pinned sources, one compiler per target family, restored from its
-release or built once per machine. Provision it, then configure in a shell that has sourced it:
-
-```sh
-tools/kickos-toolchain.sh kickos-toolchain
-. kickos-toolchain/kickos-toolchain.sh
-```
-
-`KICKOS_TOOLCHAIN`, which the second line sets, is the one variable the toolchain files read;
-configure stops without it. Its newlib is the compiler's own. The x86-64 UEFI image is linked
+release or built once per machine. [Building](#building) gives the two commands that provision it.
+`KICKOS_TOOLCHAIN`, which the second sets, is the one variable the toolchain files read; configure
+stops without it. Its newlib is the compiler's own. The x86-64 UEFI image is linked
 with the `i386pep` linker emulation, which the toolchain's `x86_64-elf` binutils carry. The
 Cortex-M family also carries newlib's small-memory nano profile: the `microbit` QEMU test board
 defaults to it, every other board to full newlib.

@@ -343,7 +343,10 @@ application reads (`kos_monotonic_now`, and `kos_cpu_clock_hz` for the `cpu cloc
 alike: every row the stated posture owes is printed in the shape its clock owes, nothing is
 refused, and the run ends in one boot. The figures themselves are read, not judged.
 
-    APP=userbench JUDGE=tests/integration/check_userbench.sh tools/bench/bench.sh <board>
+    APP=userbench tools/bench/bench.sh <board>
+
+The image's own row names that judge, with an argument where the task text runs from flash. A
+`JUDGE` given by hand runs without it, and so refuses a good capture of such a board.
 
 Its row sets a 90 s capture window on every board, so a capture needs no `CAP_SECS`. A run that
 outlasts it is cut, and the judge refuses it as `the bench did not finish`.

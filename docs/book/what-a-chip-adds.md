@@ -245,7 +245,7 @@ Each fact it uses has one home:
   console, LED, flash tool), the per-board caveats, and the hardware facts a porter
   cannot derive from a manual.
 - `../reference/porting.md` holds the contract for a new chip or board ("Adding a
-  board/chip (the seven edit points)", "Chip-family units", the pin-mux and
+  board/chip (the eight edit points)", "Chip-family units", the pin-mux and
   peripheral-enable seams, "Clock retune"), and Part 6 is the porting guide over it.
 - `../journey/01-power-on.md` shows the code: Stop 1 (the vector table and the flash
   alias), Stop 4 (`arch_init` and the clock tree), Stop 5 (the early console on

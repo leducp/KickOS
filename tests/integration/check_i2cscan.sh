@@ -19,6 +19,9 @@ fi
 if has_e '^\[i2cscan\] (ERROR|FAIL)'; then
     jfail error "i2cscan reported a failure"
 fi
+if has_e '^\[i2cscan\].*%'; then
+    jfail format "i2cscan printed a format its formatter does not take, so an address went missing"
+fi
 _open="$(printf '%s\n' "$OUT" | grep -n -m1 '^\[i2cscan\] /dev/i2c[0-9][0-9]* with [1-9][0-9]* lines: open rc 0$' | cut -d: -f1)"
 [ -n "$_open" ] || jfail open "no successful open of the bus"
 jafter count "$_open" ' devices' "device count after the open" part

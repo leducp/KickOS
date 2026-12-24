@@ -245,6 +245,7 @@ tests/integration/check_rxirq.sh|rxirq.capture||panic|after|[rxirq] cycle 2:|KER
 tests/integration/check_i2cscan.sh|i2cscan-rx72m.capture||open|swap|open rc 0|open rc -11
 tests/integration/check_i2cscan.sh|i2cscan-rx72m.capture||open|swap|with 4 lines|with 0 lines
 tests/integration/check_i2cscan.sh|i2cscan-rx72m.capture||error|after|open rc 0|[i2cscan] ERROR: 0x50 rc -11
+tests/integration/check_i2cscan.sh|i2cscan-rx72m.capture||format|after|open rc 0|[i2cscan] 0x%02x present
 tests/integration/check_i2cscan.sh|i2cscan-rx72m.capture||count|drop|0 devices|
 tests/integration/check_i2cscan.sh|i2cscan-rx72m.capture||pass|drop|[i2cscan] PASS|
 tests/integration/check_i2cscan.sh|i2cscan-rx72m.capture||pass|order|0 devices|[i2cscan] PASS
