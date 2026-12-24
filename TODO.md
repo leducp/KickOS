@@ -340,6 +340,12 @@ listed only for what no emulator and no host test shows.
 
 ### RP2040 (picopi)
 
+- [ ] On picopi and pizero2350, an entry without a chip reset, which finds the core on PLL_SYS: a throwaway
+      image prints a line, then from a privileged thread puts the core back as a reset leaves it and jumps to
+      vector 1: PRIMASK set, SysTick off, every NVIC line disabled and its pending bit cleared, MPU_CTRL 0, on
+      the RP2350 MSPLIM and PSPLIM 0, MSP from vector 0, CONTROL 0 (SPSEL included), an ISB, then BASEPRI
+      (RP2350) and PRIMASK 0. A second banner passes. A control image does the same after moving clk_sys to
+      clk_ref by hand: silence counts against the PLL's reset only where the control prints its banner.
 - [ ] **On the RP parts a crystal that never starts leaves the console garbled.** clk_peri then runs off
       the ring oscillator while `uart_frame_set` programs the crystal's divisors, and `pl011uart`
       refuses its open.
@@ -355,8 +361,14 @@ listed only for what no emulator and no host test shows.
 - [ ] pizero2350-amp2: node 1 faulting on the UART that ACCESSCTRL gives to node 0. No composition puts
       `pl011uart` on a node of that partition yet.
 - [ ] **One boot in several hundred ran 4 to 5 times slower**, its baud rate and sleeps right, and never
-      again. Two things the boot does not report: the flash read mode the boot ROM settles on by trial,
-      and the fall back to 12 MHz where a PLL does not lock (`arch/arm/chip/rp2xxx`). Report both.
+      again. The first suspect is the flash read mode the boot ROM settles on by trial: EBh, BBh, 0Bh
+      and 03h at divisor 3, then at 6, 12 and 24 (datasheet 5.2.7, Table 452). A PLL_SYS that never locks
+      leaves the core on the ring oscillator, 48 MHz nominal and 18.4 to 96 MHz (8.3.1), but SysTick is
+      then programmed for 48 MHz and the sleeps would run long. From the kernel, once per boot over 2000
+      reboots or more, print the time of a fixed loop and: CLK_SYS_CTRL (0x4001003c), whose AUXSRC (bits
+      7:5) is 0 on the PLL and 2 on the ring oscillator; PLL_SYS CS (0x40050000), whose bit 31 is LOCK;
+      QMI M0_TIMING (0x400d000c), M0_RFMT (0x400d0010) and M0_RCMD (0x400d0014), whose divisor, width or
+      command a slow flash mode changes.
 - [ ] Stick parity on the PL011.
 - [ ] A pin of the upper bank (GPIO32 to 47) muxed on the board, whose SD card and HDMI sit there: none
       has been.

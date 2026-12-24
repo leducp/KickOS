@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// The crystal, clk_ref and clk_sys on PLL_SYS, falling back to the ROSC without the crystal and to
-// the crystal without the PLL, for both parts. The part's family_map.h and regs/ come from the
-// chip's include path; the system timer's tick starts off clk_ref.
+// The crystal, clk_ref and clk_sys on PLL_SYS, for both parts. Without the crystal both stay on the
+// ROSC. Without the PLL, clk_peri takes the crystal and clk_sys stays where it was: on clk_ref, or on
+// the ROSC after an RP2350 reset. The part's family_map.h and regs/ come from the chip's include
+// path; the system timer's tick starts off clk_ref.
 //
 // Datasheets RP-008371-DS-1 (RP2040) and RP-008373-DS-2 (RP2350); section "a / b" is RP2040 first.
 
@@ -54,6 +55,20 @@ namespace kickos::rp2xxx::clocktree
         return true;
     }
 
+    // Which of the two divisor pairs clk_peri needs. bring_up() leaves clk_peri on either
+    // PLL_SYS or a slower fallback source, and CLOCKS is the hardware's own record of which.
+    // The aux mux alone does not answer it: the RP2350 bootrom parks clk_sys on the ROSC
+    // through that same mux, so the aux SOURCE has to be PLL_SYS too.
+    static inline bool console_clk_on_pll()
+    {
+        bool const on_aux =
+            (r32(reg::clocks::CLK_SYS_SELECTED) & reg::clocks::CLK_SYS_SELECTED_AUX) != 0;
+        bool const aux_is_pll =
+            (r32(reg::clocks::CLK_SYS_CTRL) & reg::clocks::CLK_SYS_AUXSRC_MASK) ==
+            reg::clocks::CLK_SYS_AUXSRC_PLL;
+        return on_aux and aux_is_pll;
+    }
+
     // Returns the clk_sys it lands on.
     static inline uint32_t bring_up()
     {
@@ -81,6 +96,16 @@ namespace kickos::rp2xxx::clocktree
         // track the PLL.
         part::tick_start(tick_cycles(part::clk_ref_xosc_hz()));
 
+        // The PLL's reset stops the core where clk_sys still runs from it, as after an entry
+        // without a chip reset. Only then: the RP2350's bootrom leaves clk_sys on the ROSC.
+        uint32_t no_pll_hz = reg::clocks::CLK_SYS_NO_PLL_HZ;
+        if (console_clk_on_pll())
+        {
+            r32(reg::clocks::CLK_SYS_CTRL) = reg::clocks::CLK_SYS_AUXSRC_PLL | reg::clocks::CLK_SYS_SRC_REF;
+            wait(reg::clocks::CLK_SYS_SELECTED, reg::clocks::CLK_SYS_SELECTED_REF);
+            no_pll_hz = part::clk_ref_xosc_hz();
+        }
+
         if (pll_sys_lock())
         {
             // The glitchless clk_sys mux (datasheet 2.15.3.1 / 8.1.3.2): AUXSRC while still on
@@ -93,21 +118,7 @@ namespace kickos::rp2xxx::clocktree
             return reg::clocks::CLK_SYS_HZ;
         }
         r32(reg::clocks::CLK_PERI_CTRL) = reg::clocks::CLK_PERI_ENABLE_XOSC;
-        return reg::clocks::CLK_SYS_NO_PLL_HZ;
-    }
-
-    // Which of the two divisor pairs clk_peri needs. bring_up() leaves clk_peri on either
-    // PLL_SYS or a slower fallback source, and CLOCKS is the hardware's own record of which.
-    // The aux mux alone does not answer it: the RP2350 bootrom parks clk_sys on the ROSC
-    // through that same mux, so the aux SOURCE has to be PLL_SYS too.
-    static inline bool console_clk_on_pll()
-    {
-        bool const on_aux =
-            (r32(reg::clocks::CLK_SYS_SELECTED) & reg::clocks::CLK_SYS_SELECTED_AUX) != 0;
-        bool const aux_is_pll =
-            (r32(reg::clocks::CLK_SYS_CTRL) & reg::clocks::CLK_SYS_AUXSRC_MASK) ==
-            reg::clocks::CLK_SYS_AUXSRC_PLL;
-        return on_aux and aux_is_pll;
+        return no_pll_hz;
     }
 
     // clk_peri in Hz, the UARTCLK of both UARTs (4.2 / 12.1). 0 if stopped or on the ROSC, whose

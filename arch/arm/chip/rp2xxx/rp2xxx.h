@@ -45,9 +45,9 @@ namespace kickos::rp2xxx
     bool wait_mask(uintptr_t addr, uint32_t mask);
     void unreset(uint32_t mask);
 
-    // The crystal, clk_ref and clk_sys on PLL_SYS, falling back to the ROSC without the crystal and
-    // to the crystal without the PLL; SystemCoreClock follows every switch, and the system
-    // timer's tick starts off clk_ref. The chip releases IO_BANK0, PADS_BANK0 and its timer first.
+    // The crystal, clk_ref and clk_sys on PLL_SYS, with the fallbacks clock_bringup.h names;
+    // SystemCoreClock follows every switch, and the system timer's tick starts off clk_ref. The chip
+    // releases IO_BANK0, PADS_BANK0 and its timer first.
     void clocks_init();
     // PLL_USB and clk_usb, then USBCTRL out of reset. After clocks_init.
     void usb_clock_init();
