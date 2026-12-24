@@ -8,6 +8,7 @@
 // says so.
 
 #include <kickos/sys.h>
+#include <kickos/sys/serve.h>
 #include <kickos/driver/spi.h>
 
 #include "sample.h"
@@ -82,9 +83,13 @@ int main(int, char**)
         kos_reply_recv_opts_init(&opts, served, 0u, KOS_NEVER);
         int32_t const n = kos_reply_recv(reply, &s, kos_call_lens_pack(sizeof(s), 0u), &opts);
         reply = KOS_CAP_NONE;
-        if (n < 0)
+        if (kickos::serve_transaction_failed(n))
         {
             continue;
+        }
+        if (n < 0)
+        {
+            return 0;
         }
         reply = opts.info.reply_cap;
 

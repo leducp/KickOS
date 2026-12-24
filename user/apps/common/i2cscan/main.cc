@@ -104,13 +104,13 @@ int main(int, char**)
         }
         if (answer == 1)
         {
-            ksnprintf(m, sizeof(m), "[i2cscan] 0x%02x present\n", static_cast<unsigned>(addr));
+            ksnprintf(m, sizeof(m), "[i2cscan] 0x%x present\n", static_cast<unsigned>(addr));
             say(m);
             found++;
         }
         else if (answer != 0)
         {
-            ksnprintf(m, sizeof(m), "[i2cscan] ERROR: 0x%02x rc %d\n", static_cast<unsigned>(addr),
+            ksnprintf(m, sizeof(m), "[i2cscan] ERROR: 0x%x rc %d\n", static_cast<unsigned>(addr),
                       static_cast<int>(answer));
             say(m);
             ok = false;
