@@ -217,7 +217,7 @@ namespace
     {
         EXPECT_EQ(open(20000000u), 10000000) << "60 MHz / 6, the smallest divider";
         EXPECT_EQ(g_part.brr, 0u);
-        EXPECT_EQ(g_part.semr, rs::SEMR_ABCSE);
+        EXPECT_EQ(g_part.semr, rs::SEMR_RXDESEL | rs::SEMR_ABCSE);
         EXPECT_EQ(open(115u), 115) << "60 MHz / (2048 x 254), in the largest divider";
         EXPECT_EQ(g_part.brr, 253u);
         EXPECT_EQ(count(stats_.measured),
@@ -238,14 +238,14 @@ namespace
     TEST_F(UartSci, six_base_clocks_per_bit_are_taken_where_they_are_the_nearest)
     {
         EXPECT_EQ(open(10000000u), 10000000);
-        EXPECT_EQ(g_part.semr, rs::SEMR_ABCSE);
+        EXPECT_EQ(g_part.semr, rs::SEMR_RXDESEL | rs::SEMR_ABCSE);
         EXPECT_EQ(g_part.smr & rs::SMR_CKS_MASK, 0u);
         EXPECT_EQ(g_part.brr, 0u);
         EXPECT_EQ(open(2000000u), 2000000) << "60 MHz / (6 x 5); 1875000 with 8 or 16";
-        EXPECT_EQ(g_part.semr, rs::SEMR_ABCSE);
+        EXPECT_EQ(g_part.semr, rs::SEMR_RXDESEL | rs::SEMR_ABCSE);
         EXPECT_EQ(g_part.brr, 4u);
         EXPECT_EQ(open(1250000u), 1250000) << "60 MHz / (16 x 3) and / (6 x 8)";
-        EXPECT_EQ(g_part.semr, rs::SEMR_BGDM) << "a tie goes to 16 base clocks per bit";
+        EXPECT_EQ(g_part.semr, rs::SEMR_RXDESEL | rs::SEMR_BGDM) << "a tie goes to 16 base clocks per bit";
         EXPECT_EQ(g_part.brr, 2u);
     }
 
@@ -263,6 +263,23 @@ namespace
         }
         device_ = "/raw/sci1";
         EXPECT_EQ(open(10000000u), 10000000) << "not a prefix match on sci12";
+    }
+
+    TEST_F(UartSci, a_frame_starts_on_a_falling_edge_where_the_channel_can)
+    {
+        g_part.semr = rs::SEMR_BGDM;
+        EXPECT_GT(open(0u), 0);
+        EXPECT_EQ(g_part.semr, rs::SEMR_RXDESEL | rs::SEMR_BGDM) << "the adopted divisor is kept";
+        EXPECT_GT(open(115200u), 0);
+        EXPECT_NE(g_part.semr & rs::SEMR_RXDESEL, 0u);
+        // SCI12 reserves the bit.
+        device_ = "/raw/sci12";
+        g_part = Part{};
+        EXPECT_GT(open(115200u), 0);
+        EXPECT_EQ(g_part.semr & rs::SEMR_RXDESEL, 0u);
+        g_part = Part{};
+        EXPECT_GT(open(0u), 0);
+        EXPECT_EQ(g_part.semr & rs::SEMR_RXDESEL, 0u);
     }
 
     TEST_F(UartSci, an_adopted_divisor_of_six_base_clocks_per_bit_is_read_back)

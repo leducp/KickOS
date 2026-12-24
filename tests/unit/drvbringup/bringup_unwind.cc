@@ -238,6 +238,26 @@ namespace
     static_assert(L_IDLE.count == 1 and L_IDLE.at[drv::KOS_DRV_TOK_EP] == 0,
                   "an entry holding nothing still holds the endpoint it hands on");
 
+    // The RX72M SCI's shape: the UART shape on three lines, every place of an entry's layout taken.
+    constexpr drv::Descriptor on_three_lines(drv::Descriptor d)
+    {
+        d.line_count = 3;
+        d.lines[1] = {KOS_IRQ_EDGE};
+        d.lines[2] = {KOS_IRQ_LEVEL};
+        d.threads[0].cap_count = 4;
+        d.threads[0].caps[2] = {drv::KOS_DRV_RES_LINE1, KOS_CAP_WAIT, 0};
+        d.threads[0].caps[3] = {drv::KOS_DRV_RES_LINE2, KOS_CAP_WAIT, 0};
+        d.threads[1].caps[1].badge = drv::doorbell_badge(3);
+        return d;
+    }
+    constexpr drv::Descriptor k_sci = on_three_lines(k_uart);
+    static_assert(drv::valid(k_sci) and drv::ring_doorbell_shape_ok(k_sci, K_READY_OFF, K_BLOCK),
+                  "a UART shape on three lines is not a driver shape");
+    constexpr drv::Layout L_SCI = drv::layout_of(k_sci);
+    static_assert(L_SCI.count == 6 and L_SCI.at[drv::KOS_DRV_TOK_LINE0 + 2] == 3
+                      and L_SCI.at[drv::KOS_DRV_TOK_EP] == 4 and L_SCI.at[drv::KOS_DRV_TOK_DOORBELL] == 5,
+                  "the three-line entry layout is notify, lines 0 to 2, ep, doorbell");
+
     // L3: a window is the entry thread's, which the kernel seats it on.
     constexpr drv::Descriptor window_on(drv::Descriptor d, uint8_t i)
     {

@@ -46,9 +46,9 @@ namespace kickos::driver
 
 enum
 {
-    KOS_DRV_LINES_MAX = 2,
+    KOS_DRV_LINES_MAX = 3,
     KOS_DRV_THREADS_MAX = 3,
-    KOS_DRV_CAPS_MAX = 3
+    KOS_DRV_CAPS_MAX = 4
 };
 
 // What a per-thread cap entry NAMES. A thread's caps[] index IS its child cap index offset
@@ -62,7 +62,8 @@ enum
     KOS_DRV_RES_EP = 0,
     KOS_DRV_RES_NOTIFY = 1,
     KOS_DRV_RES_LINE0 = 2,
-    KOS_DRV_RES_LINE1 = 3
+    KOS_DRV_RES_LINE1 = 3,
+    KOS_DRV_RES_LINE2 = 4
 };
 
 static_assert(sizeof(kos_driver_instance::lines) / sizeof(kos_driver_line) == KOS_DRV_LINES_MAX,
@@ -580,7 +581,8 @@ constexpr bool token_held(Descriptor const& d, uint8_t tok)
 // thread 0's capabilities first, in their order, so that its body reads them where every thread
 // reads its own, then the other tokens it holds in token order. KOS_DRV_TOK_NONE for a token it
 // does not hold. kickos_add_driver states the same layout to the init (cmake/driver_metadata.cmake).
-struct Layout
+// Word-aligned: returning one by bytes is a call to memcpy on a core without unaligned access.
+struct alignas(uint32_t) Layout
 {
     uint8_t at[KOS_DRV_TOK_COUNT];
     uint8_t count;

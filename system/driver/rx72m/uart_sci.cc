@@ -20,7 +20,7 @@
 //   4. SMR, SCMR, SEMR and BRR are writable ONLY with SCR.TE and SCR.RE both 0 (notes on
 //      sec.42.2.9/12/13/15), so open takes the channel down first.
 //
-// SCR.TEIE stays 0 and RIE covers ERI: both are group LEVEL sources no driver claims.
+// SCR.TEIE stays 0: no driver claims TEI. RIE covers ERI as well as RXI.
 
 #include <kickos/driver/board_lookup.h> // board_text_starts, board_text_equal
 #include <kickos/driver/uart.h>
@@ -39,9 +39,9 @@ namespace
 {
     namespace rs = kickos::rx::reg::sci;
 
-    // SEMR.ABCSE is reserved on SCI12 (sec.42.2.15 Note 2 p.2195). A channel no board entry
-    // names is not known to have the bit.
-    bool has_abcse(char const* device)
+    // SEMR.ABCSE and SEMR.RXDESEL are reserved on SCI12 (sec.42.2.15 Note 2 p.2195). A channel no
+    // board entry names is not known to have them.
+    bool has_full_semr(char const* device)
     {
         if (device == nullptr or not kickos::driver::board_text_starts(device, "/raw/sci"))
         {
@@ -180,13 +180,15 @@ int32_t kos_uart_open_window(struct kos_uart* u, uint32_t window, char const* de
         return -KOS_ENOTSUP;
     }
 
+    bool const full_semr = has_full_semr(device);
+
     // Settled before the first write: a rate refused leaves the channel as found.
     rs::BaudSetting bs = {};
     if (cfg->baud != 0u)
     {
         uint32_t const clk = kos_periph_clock_hz(window);
         uint32_t err = 0;
-        if (not rs::baud_nearest(clk, cfg->baud, has_abcse(device), &bs, &err))
+        if (not rs::baud_nearest(clk, cfg->baud, full_semr, &bs, &err))
         {
             return -KOS_ENOTSUP; // no clock to divide, or a rate past every divider's reach
         }
@@ -232,6 +234,12 @@ int32_t kos_uart_open_window(struct kos_uart* u, uint32_t window, char const* de
         r8(regs + rs::SMR_OFFSET) = static_cast<uint8_t>(frame | bs.cks);
         r8(regs + rs::SEMR_OFFSET) = bs.semr; // BRME 0, so MDDR stays out of the rate
         r8(regs + rs::BRR_OFFSET) = bs.brr;
+    }
+    if (full_semr)
+    {
+        // A line held low would otherwise start a frame, and raise ERI, at every frame time
+        // (sec.42.14.2 p.2314).
+        r8(regs + rs::SEMR_OFFSET) = static_cast<uint8_t>(r8(regs + rs::SEMR_OFFSET) | rs::SEMR_RXDESEL);
     }
 
     // RIE carries ERI as well as RXI (sec.42.2.10 p.2167). TIE arms in kos_uart_write, on a
