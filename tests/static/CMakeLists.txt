@@ -106,7 +106,7 @@ endif()
 kickos_tree_scripts(doc_names extern_c_linkage ascii spdx include_guards shell_special_names
                     ternary panic_banners syscall_return_codes death_stack_seating
                     panic_stack_seat mpu_record park_death_point geometry_emitted atomic_rmw
-                    amp_slot_snapshot ci_named_lists awk_portable poll_stop_lines kernel_core_index
+                    amp_slot_snapshot ci_named_lists awk_portable poll_stop_lines
                     esp_tx_latch_ack irq_line_op_sole)
 # dash_punct, the heaviest corpus scan, has taken 117 s on a contended box.
 kickos_tree_scripts(dash_punct amp_no_xip_pin TIMEOUT 300)

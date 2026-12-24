@@ -13,10 +13,9 @@
 # kickos_xmcssc is the SERVICE: the bring-up shim, the endpoint, the driver thread, and its OWN
 # private copy of the same engine. An image hosting this service may also hold a consumer that
 # reached the public class names through kickos_spi_proxy, and one ELF has one meaning per
-# symbol, so the service's five class symbols are RENAMED below. A sixth class call that
-# forgets its rename here is reported as a duplicate symbol ONLY where another definer of that
-# public name is in the same link; forgetting the rename on ALL FIVE is not reported at all,
-# and tests/static/check_class_backend.sh is what catches that. See xmcssc.cc.
+# symbol, so the service's five class symbols are RENAMED below. A name left as it is fails the
+# link as a duplicate symbol where the same image links another definer of it, the proxy
+# included. See xmcssc.cc.
 #
 # REGDIR carries regs/usic.h (the shared USIC offset + bit-field header): definitions only, no
 # code. No class leaf: the SSC engine needs no shared register-logic object.

@@ -57,11 +57,6 @@ static uint32_t g_mpu_held_ro[KICKOS_NUM_CORES];
 
 // One-time PMSAv8 setup: the MAIR attribute indirection and MemManage enable. Runs once PER
 // CORE (the MPU is banked), before the scheduler starts.
-//
-// LINK ANCHOR: the chip file's arch_init references this symbol, defined only here, so GNU ld
-// pulls this member and kickos_arch_mpu_commit / arch_mpu_region_encodable resolve to the
-// overrides below. Without the reference the fallback TU answers first and the board
-// silently declines.
 void kickos_arm_pmsav8_init(void)
 {
     // kickos_arch_mpu_commit zeroes MPU_CTRL and reprograms per-thread rows ONLY, so a chip

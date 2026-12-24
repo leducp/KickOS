@@ -19,10 +19,11 @@ endif()
 
 set(_toolchain_libs c m gcc stdc++ supc++)
 # The members of a leaf's kernel archive group, every group's members checked on the way. A
-# member named by its file is the archive of that KickOS:: name.
+# member named by its file, or linked whole, is the archive of that KickOS:: name.
 function(_archive_group leaf out_text out_members)
   get_property(_links TARGET ${leaf} PROPERTY INTERFACE_LINK_LIBRARIES)
-  string(REGEX REPLACE "\\$<TARGET_FILE:(KickOS::[A-Za-z0-9_]+)>" "\\1" _links "${_links}")
+  string(REGEX REPLACE "\\$<(TARGET_FILE:|LINK_LIBRARY:KICKOS_WHOLE,)(KickOS::[A-Za-z0-9_]+)>" "\\2"
+         _links "${_links}")
   string(REGEX MATCHALL "LINK_GROUP:(RESCAN|KICKOS_KERNEL),[^>]*" _groups "${_links}")
   if(NOT _groups)
     message(FATAL_ERROR "${leaf} links no archive group: '${_links}'")

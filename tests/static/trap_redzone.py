@@ -1034,9 +1034,8 @@ class Graph(object):
     def dropped_tus(self, defined):
         """The seam fallbacks the link cannot have extracted.
 
-        A fallback lives alone in a <name>_default.cc unit (arch/CMakeLists.txt, enforced by
-        tests/static/check_seam_defaults.sh), so one whose every global is defined elsewhere
-        is not in the image. Only that naming: two rival non-fallback definitions say nothing
+        A fallback lives alone in a <name>_default.cc unit (arch/CMakeLists.txt), so one whose
+        every global is defined elsewhere is not in the image. Only that naming: two rival non-fallback definitions say nothing
         about which one won, so they stay in and are refused if the walk reaches them.
         """
         skip = set()

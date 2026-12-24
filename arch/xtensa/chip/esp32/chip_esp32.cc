@@ -709,8 +709,7 @@ uint32_t arch_periph_clock_hz(uintptr_t base)
     return reg::system::APB_CLOCK_HZ;
 }
 
-// A UART other than the console, out of its module reset with its clock on. Must stay in this
-// TU: arch_init anchors it, and anywhere else the arch/common fallback answers first.
+// A UART other than the console, out of its module reset with its clock on.
 int arch_periph_enable(uintptr_t base)
 {
     if (base == CONSOLE.base)

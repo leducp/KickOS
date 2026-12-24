@@ -98,9 +98,6 @@ console_tx_backend const* arch_console_tx_backend(int* irq_line)
     return &kickos::rp2xxx::console_backend;
 }
 
-// Must stay in this TU: arch_init anchors it here, and anywhere else the arch/common fallback
-// resolves the call first and the link still succeeds.
-//
 // A UART's RESET_DONE asserts only while clk_peri runs.
 int arch_periph_enable(uintptr_t base)
 {

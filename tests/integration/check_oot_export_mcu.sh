@@ -27,6 +27,7 @@
 #     policy is not part of the interface);
 #   - every installed header compiles standalone with the package's OWN cross
 #     compiler and its OWN definitions (check_public_headers.sh);
+#   - a consumer's project that takes the source tree by add_subdirectory configures;
 #   - the single-board guard rejects a cross-board request at find_package time, and a package
 #     whose configuration names an arch its targets do not carry is refused there too;
 #   - a clean of the app removes every file its link wrote, each image's own among them.
@@ -528,6 +529,31 @@ OTHER_BOARD=picopi
 if [ "$PKG_BOARD" = "$OTHER_BOARD" ]; then
   OTHER_BOARD=qemu
 fi
+# The same app with the source tree as a subdirectory of the consumer's project. The generate step
+# resolves every feature the kernel's link names, so nothing is built.
+echo "== the app configures with add_subdirectory(KickOS) =="
+mkdir -p "$TMP/subdir-src"
+cat >"$TMP/subdir-src/CMakeLists.txt" <<EOF
+cmake_minimum_required(VERSION 3.24)
+project(kickos_subdir_app LANGUAGES C CXX ASM)
+set(KICKOS_BUILD_APPS OFF CACHE BOOL "")
+set(KICKOS_BUILD_TESTS OFF CACHE BOOL "")
+add_subdirectory("$KICKOS_SRC" kickos)
+add_executable(subdir_app "$KICKOS_SRC/examples/oot-app/main.cc")
+target_link_libraries(subdir_app PRIVATE KickOS::kernel KickOS::system_default)
+kickos_image_link(subdir_app)
+EOF
+cache_of() {
+  sed -n "s/^$1:[A-Z]*=//p" "$KICKOS_BUILD/CMakeCache.txt"
+}
+"$CMAKE" -S "$TMP/subdir-src" -B "$TMP/subdir" -G "$GEN" \
+  -DCMAKE_MAKE_PROGRAM="$(cache_of CMAKE_MAKE_PROGRAM)" \
+  -DCMAKE_TOOLCHAIN_FILE="$(cache_of CMAKE_TOOLCHAIN_FILE)" \
+  -DKICKOS_BOARD="$PKG_BOARD" >"$TMP/subdir.log" 2>&1 || {
+  sed -n '/CMake Error/,$p' "$TMP/subdir.log" | sed -n '1,30p' >&2
+  fail "add_subdirectory(KickOS) does not configure for $PKG_BOARD"
+}
+
 echo "== single-board guard: a cross-board request must be rejected =="
 if "$CMAKE" -S "$KICKOS_SRC/examples/oot-mcu-app" -B "$TMP/mismatch" -G "$GEN" \
      -DCMAKE_TOOLCHAIN_FILE="$TC" -DCMAKE_PREFIX_PATH="$TMP/prefix" \

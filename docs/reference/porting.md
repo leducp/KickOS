@@ -44,20 +44,15 @@ share and would otherwise copy (`arch/arm64/common/`: the GIC backends, the arch
 semihosting seams, the VMSA constants its startup assembly reads), and those translation units go
 into the ARCH archive answering the same `arch.h`. Two things differ from a chip directory. It is
 NOT globbed, so a file added there needs an explicit entry in the arch source list
-(`arch/CMakeLists.txt`). And the chip archive precedes the arch archive in the link group, so a
-seam whose fallback sits in the arch archive must keep its backend definition chip-side. Moved
-here the backend would share an archive with its own fallback, and which one the image takes is
-then the source order of that `add_library()` call: the fallback listed first replaces the
-backend and the board SILENTLY DECLINES, the backend listed first leaves the fallback
-unextracted. `tests/static/check_seam_defaults.sh` refuses the pair either way, and reads the group's
-scan order off the link map first, so the order this paragraph rests on is checked before the
-answers that depend on it.
+(`arch/CMakeLists.txt`). And a backend that answers a seam here shares an archive with that seam's
+fallback, where the first member that defines the symbol is the one the link takes:
+`arch/CMakeLists.txt` lists the fallbacks last.
 
 No KickOS seam is a weak symbol. An optional seam's fallback body lives ALONE in a
 translation unit named `<symbol>_default.cc` that defines EXACTLY ONE global symbol (a
 one-definition body is a row of `arch/seam_defaults.cmake`, written to that file at configure
-time), and a backend's own definition must sit in an always-anchored archive member -- the rule
-is stated in `arch/CMakeLists.txt` ("Seam fallbacks: the lone-TU rule") and detailed under
+time). A chip's own definition may sit in any member of its archive, which the link takes whole.
+The rule is stated in `arch/CMakeLists.txt` ("Seam fallbacks: the lone-TU rule") and detailed under
 *Privileged register write* below.
 
 ### The panic reporter runs on a stack of its own (`kickos_panic_stack_enter`)
@@ -2034,27 +2029,13 @@ into every `kickos_arch_*` library. The rule is stated canonically in `arch/CMak
 and MSVC `.lib` share, not a language guarantee. A second symbol in that TU would drag the
 member in unconditionally and collide on every chip with a backend.
 
-**The load-bearing invariant is on the BACKEND side: a chip's definition must live in an
-always-ANCHORED archive member** -- one the link pulls for some other reason
-(`chip_<chip>.cc`, force-loaded via `-u g_isr_vector` -> `startup.S` -> `Reset_Handler`;
-`arch/arm/chip/xmc4800/usic_uart.cc`, pulled for `arch_console_tx_backend`). Scan order
-(`kickos_arch_*` after `kickos_chip_*` in the rescan group) is only a BACKSTOP, not a
-resolution guarantee: `arch/CMakeLists.txt` states the mechanism, and reversing the group
-FAILS THE LINK with a multiple-definition error wherever both a fallback and its backend
-are anchored, as `qemu-m33` and `qemu-arm64` showed.
-**A chip that puts its definition in a dedicated TU nothing else references gets NEITHER
-protection -- the fallback resolves the reference first and the board SILENTLY DECLINES at
-runtime.** Proved by mutation: the group reversed plus `arch_idle_wait` moved into an
-unreferenced TU linked with ZERO diagnostics, `objdump` showing the fallback's `wfi`
-instead of the chip's `nop`.
-
-`tests/static/check_seam_defaults.sh` (ctest `seam_defaults`, run on EVERY board) gates it in four
-legs, all four mutation-proved: the one-symbol rule, plus no fallback in `kickos_kernel`; for
-a seam a backend defines, the fallback member ABSENT from the link map with the backend's
-member present -- the anchoring leg; for a seam no backend defines, the fallback member
-present in the map's inclusion list for that exact symbol, and a board that resolves no seam
-from a fallback at all fails too, so the gate cannot go vacuous; and zero weak symbols
-outside `tests/static/weak_allowlist.txt`.
+**A chip's definition always wins.** The link scans `kickos_kernel`, then the chip archive, then
+the arch one, and takes every member of the chip archive, so a definition no other file
+references is in the image as well. A second definition of the same symbol fails the link only
+where its own file is linked too: two in the chip archive always do, and one in the arch archive
+is silently left out where nothing else needs its file.
+The `weak` rule of `tests/static/check_image_rules.sh` refuses a weak symbol that is not on
+`tests/static/weak_allowlist.txt`, in any of these archives and in the image.
 
 | Chip | Block | Register | Per-entry value mask | Why it needs the seam |
 |------|-------|----------|----------------------|-----------------------|
@@ -2594,11 +2575,9 @@ Given a new part's program memory and SRAM, in order:
 9. **If your `<chip>.ld` writes an `AT` clause, decide whether the LOADER honours LMA** before
    writing it, and pin the decision with an `ASSERT` either way (*An `AT` clause in `<chip>.ld` is
    only valid if the LOADER honours LMA*, above).
-10. **Put every seam your chip defines in `chip_<chip>.cc`**, or in another member the link always
-    pulls, and never in a dedicated TU nothing else references. A seam's fallback is a one-symbol
-    archive member, not a weak symbol, so an unanchored definition is never extracted and the board
-    silently declines at run time. Gated by ctest `seam_defaults`; see *Privileged register write*
-    above.
+10. **Define each seam your chip answers in any file of the chip's directory.** The link takes the
+    chip's archive whole, so the definition replaces the fallback wherever it sits; see *Privileged
+    register write* above.
 
 ---
 

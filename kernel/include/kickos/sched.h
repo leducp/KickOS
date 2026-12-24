@@ -17,9 +17,9 @@
 namespace kickos
 {
     class IrqLock;
+#if KICKOS_KERNEL_CORES > 1
     enum KernelCore : uint32_t;
 
-#if KICKOS_KERNEL_CORES > 1
     // The placement rule: `t->affinity` already carries every narrowing applied to the thread,
     // so its task's core set is not re-read here. This makes the scheduler anti-work-conserving
     // by construction: a runnable thread waits while a core it may not run on idles.

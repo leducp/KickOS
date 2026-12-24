@@ -36,11 +36,25 @@ namespace kickos
 {
     // A slot index in [0, KICKOS_KERNEL_CORES). It converts to an integer and no integer converts
     // to it, so a slot is never arch_cpu_id(), the machine's identity, which under AMP answers
-    // 1..3 on a peer and indexes past the one slot. A conversion to it is written only here and
-    // by the unit fixture (tests/static/check_kernel_core_index.sh).
+    // 1..3 on a peer. A one-core kernel's is slot 0 whatever it is written from: a cast of that
+    // identity indexes no further.
+#if KICKOS_KERNEL_CORES > 1
     enum KernelCore : uint32_t
     {
     };
+#else
+    class KernelCore
+    {
+      public:
+        constexpr explicit KernelCore(uint32_t)
+        {
+        }
+        constexpr operator uint32_t() const
+        {
+            return 0u;
+        }
+    };
+#endif
 
     // The running core's slot. A macro: an inline function here compiles to other code.
 #if KICKOS_MULTICORE_MODEL_SHARED

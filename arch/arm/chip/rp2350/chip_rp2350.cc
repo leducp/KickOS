@@ -80,8 +80,6 @@ extern "C"
 void kickos_armv7m_ccr_init(void);
 void kickos_armv7m_init(void);
 #if KICKOS_HAVE_MPU
-// LINK ANCHOR: this reference pulls arch_arm_pmsav8.cc, so its kickos_arch_mpu_commit /
-// arch_mpu_region_encodable replace the v7-M fallback TUs.
 void kickos_arm_pmsav8_init(void);
 #endif
 
@@ -210,9 +208,6 @@ console_tx_backend const* arch_console_tx_backend(int* irq_line)
 #endif
 }
 
-// Must stay in this TU: arch_init anchors it here, and anywhere else the arch/common fallback
-// resolves the call first and the link still succeeds.
-//
 // A UART's RESET_DONE asserts only while clk_peri runs (7.5).
 int arch_periph_enable(uintptr_t base)
 {

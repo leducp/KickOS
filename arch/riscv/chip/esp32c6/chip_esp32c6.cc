@@ -727,8 +727,7 @@ uint32_t arch_periph_clock_hz(uintptr_t base)
 }
 
 // KOS_SYS_PERIPH_ENABLE, keyed on the exact block base: the gates in kernel-owned PCR. A UART
-// other than the console gets its bus and XTAL function clocks. Must stay in this TU: arch_init
-// anchors it, and anywhere else the arch/common fallback answers first.
+// other than the console gets its bus and XTAL function clocks.
 int arch_periph_enable(uintptr_t base)
 {
     if (base == mmap::RMT_BASE)

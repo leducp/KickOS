@@ -25,6 +25,7 @@
 
 #include <kickos/domain.h>
 #include <kickos/endpoint.h>
+#include <kickos/instance.h>
 #include <kickos/sched.h>
 #include <kickos/task.h>
 #include <kickos/thread.h>

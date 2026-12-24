@@ -585,55 +585,15 @@ if(_oot_board AND KICKOS_BOARD STREQUAL _oot_board)
   endif()
 endif()
 
-# Every archive of the rescan group, so the gate sees the WHOLE set of definitions the link had
-# to choose from; a partial list reads a backend as absent. add_test does NOT split a
-# $<TARGET_OBJECTS:> expansion, so they arrive as one semicolon-joined argument.
-set(_seam_archives "$<TARGET_FILE:kickos_kernel>" "$<TARGET_FILE:kickos_lib>"
-                   "$<TARGET_FILE:kickos_user_${KICKOS_LIBC_DEFAULT}>"
-                   "$<TARGET_FILE:kickos_arch_${KICKOS_ARCH}>")
+# No seam is a weak symbol, in any archive of the kernel's link group or in the image.
+set(_kos_group "$<TARGET_FILE:kickos_kernel>" "$<TARGET_FILE:kickos_lib>"
+               "$<TARGET_FILE:kickos_user_${KICKOS_LIBC_DEFAULT}>"
+               "$<TARGET_FILE:kickos_arch_${KICKOS_ARCH}>")
 if(KICKOS_CHIP AND TARGET kickos_chip_${KICKOS_CHIP})
-  list(APPEND _seam_archives "$<TARGET_FILE:kickos_chip_${KICKOS_CHIP}>")
+  list(APPEND _kos_group "$<TARGET_FILE:kickos_chip_${KICKOS_CHIP}>")
 endif()
-# The CLASS BACKEND this image actually linked, which is outside the rescan group by
-# construction (it must precede it) and so is in none of the lists above. Without it the
-# shadowing legs below cannot see the very definition they exist to protect, and a second
-# definer of a class symbol passes the gate green. Read off the app target rather than off the
-# selection, so an image that declares no class adds nothing and the gate does not inventory a
-# definition this link never had to choose from.
-get_target_property(_class_backends selftest KICKOS_APP_CLASS_BACKENDS)
-if(_class_backends)
-  foreach(_cb ${_class_backends})
-    list(APPEND _seam_archives "$<TARGET_FILE:${_cb}>")
-  endforeach()
-endif()
-if(TARGET kickos_string)
-  list(APPEND _seam_archives "$<TARGET_OBJECTS:kickos_string>")
-endif()
-list(APPEND _seam_archives "$<TARGET_OBJECTS:selftest>")
-get_target_property(_selftest_core selftest KICKOS_SELFTEST_CORE)
-if(_selftest_core)
-  list(APPEND _seam_archives "$<TARGET_OBJECTS:${_selftest_core}>")
-endif()
-add_test(
-  NAME    seam_defaults
-  COMMAND "${PROJECT_SOURCE_DIR}/tests/static/check_seam_defaults.sh"
-          "${CMAKE_NM}" "${CMAKE_READELF}"
-          "${_selftest_elf}" "${_selftest_map}"
-          "${PROJECT_SOURCE_DIR}/tests/static/weak_allowlist.txt"
-          ${_seam_archives})
-kickos_host_gate(seam_defaults)
-
-# Driver-class shadowing gate, on the SAME inventory.
-add_test(
-  NAME    class_backend
-  COMMAND "${PROJECT_SOURCE_DIR}/tests/static/check_class_backend.sh"
-          "${CMAKE_NM}"
-          # Escaped, because CMake splits an unescaped `;` in a COMMAND argument into
-          # separate arguments and the positional ones after it would shift.
-          "${PROJECT_SOURCE_DIR}/user/include/kickos/driver\;${PROJECT_SOURCE_DIR}/user/include/kickos\;${PROJECT_SOURCE_DIR}/user/include/kickos/sys"
-          "${_selftest_map}"
-          ${_seam_archives})
-kickos_host_gate(class_backend)
+kickos_image_rule(weak selftest "${PROJECT_SOURCE_DIR}/tests/static/weak_allowlist.txt"
+                  ${_kos_group})
 
 # The rv64 reader below takes THREE images, so a reference the optimiser only emits in one of
 # them is still in the corpus. A shape preset that builds no cxxtest leaves it to the reference.

@@ -51,6 +51,9 @@
 #   x86_64_kernel_vec  no instruction outside the embedded program's text (.kimg<n>t) is a vector
 #                or x87 one but the port's own: XSAVE64 and XRSTOR64 in the switch paths, XSETBV and
 #                XGETBV in the enable. A thread's vector state is live across every kernel entry
+#   weak         no weak symbol outside the allowlist given, in any of the archives given after it or
+#                in the image: a seam is never one (arch/CMakeLists.txt). A C++ mangled name is not
+#                read, vague linkage being weak too, and every seam has C linkage
 #   barrier      each function given holds the barrier given with it, ahead of the instruction given
 #                third if any: `<symbol>=<barrier>[=<instruction>]`, the last two as EREs. No
 #                emulator reorders memory as the ISA allows, so no run misses a barrier. Not read:
@@ -262,6 +265,16 @@ rule_rv_entry() {
 ctl_rv_entry() {
     grep -v "${TAB}fence[.]i" "$D" > "$TMP/d.p" || true
     D="$TMP/d.p"
+}
+
+rule_weak() {
+    awk 'FNR == NR { if ($1 !~ /^#/) allow[$1] = 1; next }
+        NF > 1 && $(NF - 1) ~ /^[wWvV]$/ && $NF !~ /^_?_Z/ && !($NF in allow) { print "weak symbol " $NF }' \
+        "$X" "$N" | sort -u
+}
+ctl_weak() {
+    { cat "$N"; echo "00000000 00000004 W arch_planted_seam"; } > "$TMP/n.p"
+    N="$TMP/n.p"
 }
 
 rule_barrier() {
@@ -571,6 +584,22 @@ case "$RULE" in
             tool_out "$TMP/nm.prog" "[0-9a-fA-F]" "$NM" -S --defined-only "$_p"
             cat "$TMP/nm.prog" >> "$N"
         done < "$TMP/progs" ;;
+    weak)
+        X="${1:?weak takes the allowlist}"
+        shift
+        image_elf_set "$ELF" "$ELF.map" "$TMP/elfs"
+        image_raw_set "$ELF.map" "$TMP/raws"
+        : > "$TMP/nm.all"
+        for _f in "$@" $(cat "$TMP/elfs"); do
+            tool_out "$TMP/nm.one" "[0-9a-fA-F] [A-Z] " "$NM" "$_f"
+            cat "$TMP/nm.one" >> "$TMP/nm.all"
+        done
+        # An image's own object, linked against the C library's weak references.
+        for _f in $(cat "$TMP/raws"); do
+            tool_out "$TMP/nm.one" "[0-9a-fA-F] [A-Z] " "$NM" --defined-only "$_f"
+            cat "$TMP/nm.one" >> "$TMP/nm.all"
+        done
+        N="$TMP/nm.all" ;;
     barrier)
         [ "$#" -gt 0 ] || fail "barrier takes <symbol>=<barrier>[=<instruction>]..."
         BARRIERS="$(printf '%s\n' "$@")" ;;

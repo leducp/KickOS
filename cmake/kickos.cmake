@@ -54,13 +54,16 @@ set(KICKOS_IMAGE_EMBED_NAMES "${CMAKE_CURRENT_LIST_DIR}/embed_names.txt")
 # kickos_image_link_features()
 #   The KICKOS_KERNEL link group the kernel's archives ride. Its bounds tell tools/image-link.py
 #   which inputs are the kernel's, and a link no launcher reads fails on them, naming
-#   kickos_image_link.
+#   kickos_image_link. KICKOS_WHOLE takes every member of an archive.
 macro(kickos_image_link_features)
   foreach(_kos_lang C CXX ASM)
     set(CMAKE_${_kos_lang}_LINK_GROUP_USING_KICKOS_KERNEL_SUPPORTED TRUE)
     set(CMAKE_${_kos_lang}_LINK_GROUP_USING_KICKOS_KERNEL
         "LINKER:--kickos-image-link-needs-kickos_image_link,--start-group"
         "LINKER:--end-group,--kickos-image-link-end")
+    set(CMAKE_${_kos_lang}_LINK_LIBRARY_USING_KICKOS_WHOLE_SUPPORTED TRUE)
+    set(CMAKE_${_kos_lang}_LINK_LIBRARY_USING_KICKOS_WHOLE
+        "LINKER:--whole-archive" "<LINK_ITEM>" "LINKER:--no-whole-archive")
   endforeach()
 endmacro()
 
