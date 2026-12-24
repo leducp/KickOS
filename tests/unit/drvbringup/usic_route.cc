@@ -5,7 +5,8 @@
 // names: the SSC engine (system/driver/xmc4800/xmcssc/spi_usic.cc) its receive events, the UART
 // backend (system/driver/xmc4800/uart_usic.cc) its transmit-buffer event. Each opens a host buffer
 // as its window, prefilled with a sentinel, over window_fake.h and the fakes below, which hand the
-// buffer out at one place and take that place in every peripheral call. The UART backend's regs
+// buffer out at one place and take that place in every peripheral call. The SSC engine's open is
+// refused with the handle closed, whichever step refuses it. The UART backend's regs
 // rules ride the same buffer: a refused open leaves regs 0, a close zeroes it, and a close the
 // platform denies keeps it.
 
@@ -46,6 +47,10 @@ namespace
     uint32_t g_reg_writes = 0;
     uint32_t g_reg_write_place = NO_PLACE;
     uint32_t g_clock_place = NO_PLACE;
+    uint32_t g_enable_place = NO_PLACE;
+    int g_enable_rc = 0;
+    // What the channel's first register held when its module was enabled.
+    uint32_t g_kscfg_at_enable = 0;
 
     uint32_t word(uintptr_t offset)
     {
@@ -101,6 +106,13 @@ extern "C"
     {
         g_clock_place = window;
         return PERIPH_HZ;
+    }
+
+    int kos_periph_enable(uint32_t window)
+    {
+        g_enable_place = window;
+        g_kscfg_at_enable = word(ru::off::KSCFG);
+        return g_enable_rc;
     }
 
     int kos_periph_reg_write(uint32_t window, uint32_t offset, uint32_t value)
@@ -164,7 +176,20 @@ namespace
             g_reg_writes = 0u;
             g_reg_write_place = NO_PLACE;
             g_clock_place = NO_PLACE;
+            g_enable_place = NO_PLACE;
+            g_enable_rc = 0;
+            g_kscfg_at_enable = 0u;
             bus_.regs = 0x1234u;
+        }
+
+        // A handle an open refused: no device opens against it.
+        void expect_closed()
+        {
+            EXPECT_EQ(bus_.regs, 0u);
+            struct kos_spi_device_config dcfg = {};
+            dcfg.cs_policy = KOS_BUS_CS_HW;
+            struct kos_spi_device d;
+            EXPECT_EQ(kos_spi_device_open(&d, &bus_, &dcfg), -KOS_EINVAL);
         }
 
         struct kos_spi_bus_config const cfg_ = spi_config(1u);
@@ -238,7 +263,7 @@ TEST_F(UsicSpiPlace, the_peripheral_calls_take_the_place_and_an_empty_one_is_eba
     EXPECT_EQ(bus_.regs, reinterpret_cast<uintptr_t>(g_window));
     EXPECT_EQ(bus_.window, OTHER_PLACE);
     EXPECT_EQ(word(ru::off::KSCFG), ru::KSCFG_MODEN | ru::KSCFG_BPMODEN);
-    EXPECT_EQ(g_reg_writes, 3u) << "FDR, BRG and CCR";
+    EXPECT_EQ(g_reg_writes, 4u) << "CCR off, FDR, BRG and CCR";
     EXPECT_EQ(g_reg_write_place, OTHER_PLACE);
 
     struct kos_spi_device_config dcfg = {};
@@ -251,6 +276,44 @@ TEST_F(UsicSpiPlace, the_peripheral_calls_take_the_place_and_an_empty_one_is_eba
     EXPECT_EQ(kos_spi_bus_close(&bus_), 0);
     EXPECT_EQ(g_reg_write_place, OTHER_PLACE) << "the CCR store of the close";
     EXPECT_EQ(bus_.regs, 0u);
+}
+
+TEST_F(UsicSpiPlace, the_module_leaves_reset_before_its_first_register_is_reached)
+{
+    ASSERT_EQ(kos_spi_bus_open_window(&bus_, PLACE, DEVICE, &cfg_), 0);
+    EXPECT_EQ(g_enable_place, PLACE);
+    EXPECT_EQ(g_kscfg_at_enable, SENTINEL);
+
+    prefill();
+    g_enable_rc = -KOS_EBUSY;
+    EXPECT_EQ(kos_spi_bus_open_window(&bus_, PLACE, DEVICE, &cfg_), -KOS_EBUSY);
+    EXPECT_EQ(word(ru::off::KSCFG), SENTINEL);
+    expect_closed();
+}
+
+TEST_F(UsicSpiPlace, an_open_refused_at_any_store_leaves_the_handle_closed)
+{
+    for (RegWrite const how : {RegWrite::REFUSED, RegWrite::DISCARDED})
+    {
+        for (uint32_t stored = 0u; stored < 4u; stored++)
+        {
+            prefill();
+            bus_.regs = 0x1234u;
+            g_reg_write = how;
+            g_stored_first = stored;
+            EXPECT_EQ(kos_spi_bus_open_window(&bus_, PLACE, DEVICE, &cfg_), -KOS_EPERM)
+                << "after " << stored;
+            expect_closed();
+        }
+    }
+}
+
+TEST_F(UsicSpiPlace, a_window_shorter_than_the_registers_the_engine_reaches_is_ebadf)
+{
+    g_held.size = static_cast<uint32_t>(ru::off::TBUF0);
+    EXPECT_EQ(kos_spi_bus_open_window(&bus_, PLACE, DEVICE, &cfg_), -KOS_EBADF);
+    EXPECT_EQ(word(ru::off::KSCFG), SENTINEL);
+    expect_closed();
 }
 
 TEST_F(UsicSpiPlace, an_open_by_name_goes_through_the_grant_of_the_row_s_device)

@@ -30,8 +30,7 @@ namespace spi = kickos::spi;
 
 namespace
 {
-    // UNPRIVILEGED driver thread, on the channel window its instance names. The module's clock and
-    // reset are released here, or by the kernel's console bring-up for the console's module.
+    // UNPRIVILEGED driver thread, on the channel window its instance names.
     void bus_thread(void* arg)
     {
         // The line is already owned before the bus open arms RIEN/AIEN, which is the ordering
@@ -45,13 +44,11 @@ namespace
         cfg.notify = spi::KOS_SPI_CAP_NOTIFY;
         cfg.notify_bit = 0;
 
-        (void)kos_periph_enable(instance->window);
         struct kos_spi_bus bus;
         int32_t const opened = kos_spi_bus_open_window(&bus, instance->window, instance->device, &cfg);
         if (opened < 0)
         {
-            kos::print("[xmcssc] ERROR: channel bring-up refused (a PV register store was "
-                         "discarded)\n");
+            kos::print("[xmcssc] ERROR: channel bring-up refused\n");
             drv::trap();
         }
 

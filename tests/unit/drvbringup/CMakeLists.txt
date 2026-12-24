@@ -71,8 +71,9 @@ kickos_add_unit_test(NAME drv_usic_route
 target_compile_options(drv_usic_route PRIVATE -include "${CMAKE_CURRENT_SOURCE_DIR}/usic_mmap.h")
 target_compile_definitions(drv_usic_route PRIVATE KICKOS_CHIP_NAMESPACE=kickos::xmc)
 
-# The USIC SSC engine's bound on a word whose receive event never comes, over a host buffer for its
-# window. usic_stall.cc answers kos_notify_wait, which is how a case times a word. HOST-ONLY:
+# The USIC SSC engine's bound on a word whose receive event never comes, and its open after a driver
+# that died, over a model of its channel. usic_stall.cc answers kos_notify_wait, which is how a case
+# times a word. seam/ is searched first: its MMIO accessors call the model. HOST-ONLY:
 # usic_stall.cc defines public kos_* names.
 kickos_add_unit_test(NAME drv_usic_stall
   SOURCES usic_stall.cc
@@ -81,6 +82,7 @@ kickos_add_unit_test(NAME drv_usic_stall
   INCLUDES "${CMAKE_CURRENT_SOURCE_DIR}/usic" "${PROJECT_SOURCE_DIR}/arch/arm/chip/xmc4800"
            "${PROJECT_SOURCE_DIR}/user/include" "${PROJECT_SOURCE_DIR}/system/include"
            "${PROJECT_BINARY_DIR}/generated/include")
+target_include_directories(drv_usic_stall BEFORE PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/seam")
 target_compile_options(drv_usic_stall PRIVATE -include "${CMAKE_CURRENT_SOURCE_DIR}/usic_mmap.h")
 target_compile_definitions(drv_usic_stall PRIVATE KICKOS_CHIP_NAMESPACE=kickos::xmc)
 
