@@ -533,6 +533,7 @@ namespace kickos
                 uint32_t* const word = host<uint32_t>(blk + AT);
                 *word = 0;
                 EXPECT_EQ(call_released(main_, KOS_SYS_MUTEX_LOCK, blk + AT, 0), 0);
+                EXPECT_EQ(call_released(main_, KOS_SYS_MUTEX_UNLOCK, blk + AT, 2), -KOS_EINVAL);
                 EXPECT_EQ(*word, main_->lock_id);
                 EXPECT_EQ(call_released(main_, KOS_SYS_MUTEX_UNLOCK, blk + AT), 0);
                 EXPECT_EQ(*word, 0u);

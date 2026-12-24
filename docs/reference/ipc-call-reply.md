@@ -89,6 +89,14 @@ One buffer carries the request out and receives the reply back (**in-place**): t
 request is fully copied at rendezvous before the caller parks, so overwriting `buf` with
 the reply is safe. A client wanting split tx/rx copies locally.
 
+**The reply is in `buf` once `kos_call` returns, and is promised there no earlier.** The register form
+brings a short reply back in the caller's registers, and only the caller, once it runs again, stores
+it in `buf`; every other call has it there before the caller is woken. Which form a call took
+depends on the lengths, the deadline, the two priorities, the processor and whether the server was
+already waiting in its receive, so nothing may rely on it.
+A thread that shares `buf`, the server included, may still read the request there after `kos_reply`
+returned, and what it stores there before the call returns may be overwritten.
+
 - Requires `CAP_SIGNAL` on `ep` (a `CAP_ENDPOINT` cap), the same right as `kos_send`.
 - `send_len > KOS_EP_MSG_MAX` (256) -> `-KOS_EINVAL` (never clamped). `recv_cap` above the
   bound is clamped (harmless). Reply truncation into `recv_cap` follows datagram semantics
@@ -164,7 +172,7 @@ half then high (`kos_limit_word`, all ones for no limit).
 
     kos_reply(kos_cap_t reply_cap, void const* buf, size_t len) -> int
 
-Completes a call: copy the reply into the parked caller's buffer and wake it. The stub issues
+Completes a call: hand the reply to the parked caller and wake it. The stub issues
 `KOS_SYS_REPLY_RECV` with `lens` packing `len` and a receive capacity of 0, and `opts` null. The
 dispatch answers a null `opts` with the reply alone, at the top of the arm and before any of the
 receive's validation, so it receives nothing and never parks. The cap is consumed on EVERY exit
@@ -172,7 +180,7 @@ receive's validation, so it receives nothing and never parks. The cap is consume
 
 | Return | Meaning |
 |---|---|
-| `0` | reply delivered, caller woken |
+| `0` | the reply is on its way and the caller woken; the bytes are in its buffer once its `kos_call` returns, and may never be if it is killed before that |
 | `-KOS_EBADF` | the handle is not a live `CAP_REPLY` cap |
 | `-KOS_EFAULT` | `buf` not readable by the server for `len`, or the reply copy was refused (see below). The cap is consumed either way |
 | `-KOS_ESRCH` | the caller is gone/aborted/reused (stale resolve); the cap is still consumed |

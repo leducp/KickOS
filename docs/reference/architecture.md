@@ -1886,6 +1886,16 @@ that also holds a lock the named thread then takes closes a false cycle, so that
 `-KOS_EDEADLK`, which the libc locks turn into a trap; and a try of the word tells the forger
 whether the thread lives (`-KOS_EBUSY`) or not (`-KOS_EOWNERDEAD`).
 
+**What `std::mutex` and `kos::Mutex` do with a dead holder's mutex.** They share one take
+(`kickos_mutex_take`). It gives the mutex back unrepaired (`KOS_SYS_MUTEX_UNLOCK` with `dead`): the
+next waiter is handed it with `-KOS_EOWNERDEAD` and does the same, and the last leaves an id whose slot
+field is 0, which no thread has, so this mark never reads as live. `lock()` throws
+`std::errc::owner_dead`, a try answers false, and `kos_mutex_lock` on `native()` or `native_handle()`
+takes it to repair. `std::condition_variable`'s wait calls `std::terminate` when it is refused or
+cannot return with the mutex held: the standard asks for the mutex held or for that, and `wait` has no
+answer to give. The C library's own locks and the thread registry in `user/src/gthr.cc` end the task
+instead, since no program can repair them. A mutex the C++ library keeps for itself stays refused.
+
 While a dying holder's window unmaps run, its words stay held at the inherited priority: a
 waiter waits for those passes, and the dying thread keeps its boost until the hand-over
 (`invariants.md`, `mutex-owner-death-reaches-the-next-taker`). That is accepted, the ownership

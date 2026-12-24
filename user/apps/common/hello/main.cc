@@ -54,6 +54,6 @@ int main(int, char**)
     kos::thread::create(ping, nullptr, "ping", 10);
     kos::thread::create(pong, nullptr, "pong", 10);
 
-    (void)g_done.wait();
+    g_done.wait();
     return 0;
 }

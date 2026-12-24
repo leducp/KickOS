@@ -160,12 +160,14 @@ int kos_word_wake(uint32_t* word, uint32_t n, uint32_t units);
 //   -KOS_EOWNERDEAD acquired and the lock IS HELD, but the previous holder died holding it and
 //                   the state may be torn: repair the invariant, then unlock as normal. The
 //                   first take after the death answers it, a waiter's or a later lock's or try's,
-//                   and only that one
+//                   and only that one, unless it gives the mutex back unrepaired
+//                   (kickos_mutex_unlock_dead), as a std::mutex or kos::Mutex lock does
 //   -KOS_EBUSY      KOS_POLL found it held, NOT acquired
 //   -KOS_ETIMEDOUT  the time ran out, or a try under any other passed deadline found it held,
 //                   NOT acquired
 //   -KOS_ECANCELED  the waiter was cancelled, NOT acquired
-//   -KOS_EDEADLK    a lock the caller holds, or one whose wait would close a cycle, NOT acquired
+//   -KOS_EDEADLK    a lock the caller holds, or one whose wait would close a cycle of waits none of
+//                   which has a deadline, NOT acquired. A wait with one ends the cycle it is in
 //   -KOS_EINVAL     a misaligned word, one not in normal cacheable memory or in the AMP
 //                   partition's share, or a word whose bits disagree with the kernel's record
 //                   of its waiters, NOT acquired
@@ -285,6 +287,9 @@ int32_t kos_send(kos_cap_t ep, void const* buf, size_t len, kos_monotonic_t unti
 // other deadline passed and NO reply was received). A request already taken by a server stays
 // taken: its eventual kos_reply gets -KOS_ESRCH and the reply cap is consumed there. Nothing is
 // retried and no bytes land in the buffer after a timeout returns.
+// The reply is in `buf` once the call returns, and is promised there no earlier, whatever kos_reply
+// answered the server. Until then `buf` is the call's: another thread that reads it may still see
+// the request, and what it stores there may be lost.
 // On armv6m, armv7m, rxv3 and rv32imac, a call with KOS_NEVER and both lengths <=
 // KOS_CALL_REG_BYTES (20) uses the register form and touches `buf` in the stub: a buffer the
 // caller cannot read or write may fault it there instead of answering -KOS_EFAULT.
@@ -299,6 +304,8 @@ int32_t kos_call_generic(kos_cap_t ep, void* buf, size_t send_len, size_t recv_c
 // Complete the call named by `reply_cap` (from kos_recv_info.reply_cap): copy `len` reply
 // bytes to the parked caller and wake it. The cap is ONE-SHOT, consumed here; a server loop
 // must reply or kos_handle_close it on EVERY path, else the caller parks forever.
+// 0 does not say the bytes are in the caller's buffer: they are once its kos_call returns, and may
+// never be where the caller is killed before that.
 // -> 0, or a negative -KOS_E*: EBADF (bad / non-reply cap), EFAULT (bad reply buffer),
 // ESRCH (the caller is already gone, aborted or its slot reused; cap consumed anyway).
 int kos_reply(kos_cap_t reply_cap, void const* buf, size_t len);
@@ -388,6 +395,13 @@ uint32_t kickos_self_lock_id(void);
 // lock freed meanwhile with no entry at all.
 // `limit` and `kind` as KOS_SYS_MUTEX_LOCK takes them (abi.h).
 int kickos_mutex_lock_entry(kos_mutex_t* m, uint64_t limit, uint32_t kind);
+// The take behind std::mutex and kos::Mutex, toward `ns` on the clock `kind` names: kos_mutex_lock
+// but for two codes. -KOS_EOWNERDEAD is a mutex NOT held, given back for the next taker to be told
+// as well, and a thread killed while it waits ends at the kernel's entry instead of returning.
+int kickos_mutex_take(kos_mutex_t* m, int64_t ns, uint32_t kind);
+// Give back unrepaired a mutex taken with -KOS_EOWNERDEAD: the next taker, a waiter first, is told
+// as the caller was. Answers as kos_mutex_unlock.
+int kickos_mutex_unlock_dead(kos_mutex_t* m);
 // Set the CALLING thread's base priority. Lowering is always allowed; raising is allowed up to
 // the calling task's declared priority ceiling. A thread boosted by priority
 // inheritance keeps the boost: the call moves the base it falls back to once the boost ends. A

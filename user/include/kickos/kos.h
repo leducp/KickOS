@@ -8,10 +8,15 @@
 #define KICKOS_KOS_H
 
 #include <kickos/sys.h>
+#include <kickos/sys/trap.h>
 
 #include <chrono>
 #include <ratio>
 #include <type_traits>
+#if __STDC_HOSTED__
+#include <bits/functexcept.h> // std::__throw_system_error
+#include <errno.h>
+#endif
 
 // Time crosses as std::chrono, defining no clock: a duration converts to kos_duration_t rounding
 // up and saturating, a steady_clock point to kos_monotonic_t and a system_clock point to
@@ -229,11 +234,54 @@ namespace kos
         kos_exit(code);
     }
 
+    namespace detail
+    {
+        [[noreturn]] inline void end_task()
+        {
+            KOS_TRAP_ILLEGAL();
+            __builtin_unreachable();
+        }
+
+        // The std::system_error std::mutex::lock throws for the same refusal.
+        [[noreturn]] inline void mutex_refused([[maybe_unused]] int rc)
+        {
+#if __STDC_HOSTED__
+            int e = EINVAL;
+            if (rc == -KOS_EOWNERDEAD)
+            {
+                e = EOWNERDEAD;
+            }
+            else if (rc == -KOS_EDEADLK)
+            {
+                e = EDEADLK;
+            }
+            else if (rc == -KOS_EFAULT)
+            {
+                e = EFAULT;
+            }
+            else if (rc == -KOS_EPERM)
+            {
+                e = EPERM;
+            }
+            std::__throw_system_error(e);
+#else
+            end_task();
+#endif
+        }
+    }
+
     // Counting semaphore over a kos_sem_t word it holds: no kernel object, so a static or a member
     // costs only the word, and nothing is freed. Not copyable or movable, since the word's address
-    // is the semaphore. wait and post return the raw codes (see kos_sem_wait). A semaphore more
-    // than one thread touches lives in memory every one of them can write, never on a thread's
-    // stack: a region board gives each stack to its own thread.
+    // is the semaphore. A semaphore more than one thread touches lives in memory every one of them
+    // can write, never on a thread's stack: a region board gives each stack to its own thread.
+    //
+    // wait returns with a unit, and the try and timed waits answer whether they took one. A zero or
+    // negative duration, or a point already passed, is a try. A wait or a post that is refused ends
+    // the task: a word the kernel refuses, or a post past KOS_SEM_COUNT_MAX.
+    //
+    // A thread killed while it waits ends there and releases nothing it holds. One that may be
+    // cancelled and must clean up calls kos_sem_wait on native(), as does a caller that wants the
+    // codes: -KOS_ECANCELED leaves it to run until its next system call.
     class Semaphore
     {
     public:
@@ -250,30 +298,36 @@ namespace kos
         Semaphore(Semaphore const&) = delete;
         Semaphore& operator=(Semaphore const&) = delete;
 
-        int wait()
+        void wait()
         {
-            return kos_sem_wait(&sem_, KOS_NEVER);
+            if (not taken(kos_sem_wait(&sem_, KOS_NEVER)))
+            {
+                detail::end_task();
+            }
         }
         // Takes only a unit already banked.
-        int try_wait()
+        bool try_wait()
         {
-            return kos_sem_wait(&sem_, KOS_POLL);
+            return taken(kos_sem_wait(&sem_, KOS_POLL));
         }
         template <class Rep, class Period>
-        int wait_for(std::chrono::duration<Rep, Period> d)
+        bool wait_for(std::chrono::duration<Rep, Period> d)
         {
-            return kos_sem_wait(&sem_, after(d));
+            return taken(kos_sem_wait(&sem_, after(d)));
         }
 #if __STDC_HOSTED__
         template <class Duration>
-        int wait_until(std::chrono::time_point<std::chrono::steady_clock, Duration> t)
+        bool wait_until(std::chrono::time_point<std::chrono::steady_clock, Duration> t)
         {
-            return kos_sem_wait(&sem_, to_kos(t));
+            return taken(kos_sem_wait(&sem_, to_kos(t)));
         }
 #endif
-        int post()
+        void post()
         {
-            return kos_sem_post(&sem_);
+            if (kos_sem_post(&sem_) != 0)
+            {
+                detail::end_task();
+            }
         }
         kos_sem_t* native()
         {
@@ -281,16 +335,50 @@ namespace kos
         }
 
     private:
+        static bool taken(int rc)
+        {
+            if (rc == -KOS_ECANCELED)
+            {
+                // Only a kill cancels the wait, and a killed thread ends at its next kernel entry.
+                kos_yield();
+            }
+            return rc == 0;
+        }
+
         kos_sem_t sem_;
     };
 
     // Priority-inheritance mutex over a kos_mutex_t word it holds: no kernel object, so a
     // static or a member costs only the word, and nothing is freed. Not copyable or movable,
-    // since the word's address is the mutex. lock, the timed locks and unlock return the raw codes
-    // (see kos_mutex_lock). ROBUST-MUTEX CAVEAT: -KOS_EOWNERDEAD means the lock IS held (owner
-    // died), so do NOT treat every rc < 0 as "not acquired" or you strand the mutex;
-    // special-case rc == -KOS_EOWNERDEAD as held. Its storage must outlive every holder and
-    // waiter: the kernel writes the word at the next hand-over.
+    // since the word's address is the mutex. Its storage must outlive every holder and waiter:
+    // the kernel writes the word at the next hand-over.
+    //
+    // It behaves as std::mutex and std::timed_mutex do on KickOS, and std::lock_guard,
+    // std::unique_lock, std::scoped_lock and std::lock take it. lock returns with the mutex held.
+    // The try and timed locks answer whether they took it: false for one another thread kept, and
+    // at once for one the caller holds. A zero or negative duration, or a point already passed, is
+    // a try. try_lock_until takes a point of steady_clock or of system_clock, and of no other clock.
+    //
+    // lock() throws std::system_error, and does not hold the mutex:
+    //   - std::errc::owner_dead where its holder died with it, since what it guarded may be half
+    //     written. A try or a timed lock answers false there. Every later lock, a waiting one
+    //     first, is told the same until a thread takes the mutex with kos_mutex_lock on native(),
+    //     which answers -KOS_EOWNERDEAD and HOLDS it, repairs, and unlocks it with
+    //     kos_mutex_unlock;
+    //   - std::errc::resource_deadlock_would_occur for a mutex the caller holds, or a lock that
+    //     closes a deadlock: a cycle of threads each waiting for the next with no deadline. A timed
+    //     lock in the cycle ends it by giving up, so lock() waits for that;
+    //   - std::errc::invalid_argument or bad_address for a word the kernel refuses.
+    // unlock() by a thread that does not hold the mutex, which the C++ standard leaves undefined,
+    // throws std::errc::operation_not_permitted and leaves the mutex as it was. Out of a guard's
+    // destructor that ends the program, as any throw there does.
+    // In a program built without exceptions a throw ends the task, as it does for std::mutex.
+    // lock() and unlock() link the C++ exception runtime, its flash and its heap reserve, into the
+    // program. The C calls on native() do not.
+    //
+    // A thread killed while it waits ends there and releases nothing it holds, as in std::mutex. One
+    // that may be cancelled and must clean up uses the C calls on native() too: -KOS_ECANCELED
+    // leaves it to run until its next system call, an unlock being none.
     class Mutex
     {
     public:
@@ -299,40 +387,54 @@ namespace kos
         Mutex(Mutex const&) = delete;
         Mutex& operator=(Mutex const&) = delete;
 
-        int lock()
+        void lock()
         {
-            return kos_mutex_lock(&word_, KOS_NEVER);
+            int const rc = kickos_mutex_take(&word_, KOS_NEVER.ns, KOS_LIMIT_MONOTONIC);
+            if (rc != 0)
+            {
+                detail::mutex_refused(rc);
+            }
         }
-        // True with the mutex held, a dead holder's stolen one included (-KOS_EOWNERDEAD); a
-        // caller that must see that death uses try_lock_for with a zero duration.
         bool try_lock()
         {
-            int const rc = kos_mutex_lock(&word_, KOS_POLL);
-            return rc == 0 or rc == -KOS_EOWNERDEAD;
+            return take(KOS_POLL.ns, KOS_LIMIT_MONOTONIC);
         }
         template <class Rep, class Period>
-        int try_lock_for(std::chrono::duration<Rep, Period> d)
+        bool try_lock_for(std::chrono::duration<Rep, Period> d)
         {
-            return kos_mutex_lock(&word_, after(d));
+            return take(after(d).ns, KOS_LIMIT_MONOTONIC);
         }
 #if __STDC_HOSTED__
         template <class Duration>
-        int try_lock_until(std::chrono::time_point<std::chrono::steady_clock, Duration> t)
+        bool try_lock_until(std::chrono::time_point<std::chrono::steady_clock, Duration> t)
         {
-            return kos_mutex_lock(&word_, to_kos(t));
+            return take(to_kos(t).ns, KOS_LIMIT_MONOTONIC);
         }
         template <class Duration>
-        int try_lock_until(std::chrono::time_point<std::chrono::system_clock, Duration> t)
+        bool try_lock_until(std::chrono::time_point<std::chrono::system_clock, Duration> t)
         {
-            return kos_mutex_lock_realtime(&word_, to_kos(t));
+            return take(to_kos(t).ns, KOS_LIMIT_REALTIME);
         }
 #endif
-        int unlock()
+        void unlock()
         {
-            return kos_mutex_unlock(&word_);
+            int const rc = kos_mutex_unlock(&word_);
+            if (rc != 0)
+            {
+                detail::mutex_refused(rc);
+            }
+        }
+        kos_mutex_t* native()
+        {
+            return &word_;
         }
 
     private:
+        bool take(int64_t ns, uint32_t kind)
+        {
+            return kickos_mutex_take(&word_, ns, kind) == 0;
+        }
+
         kos_mutex_t word_ = KOS_MUTEX_INIT;
     };
 

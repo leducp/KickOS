@@ -77,6 +77,13 @@ a timed condition wait ends at its deadline
 a timed lock of a held mutex ends at its deadline
 a recursive timed lock waits until every level is released
 a recursive wait held two deep gives both levels back
+a timed guard owns a kos::Mutex exactly when it took it
+two threads lock two kos::Mutex in opposite orders
+a kos::Mutex lock goes through once the timed lock facing it gives up
+a std::timed_mutex lock goes through once the timed lock facing it gives up
+a kos::Mutex whose holder was slain refuses each lock until one thread repairs it
+a std::mutex whose holder was slain refuses each lock until one thread repairs it
+a thread killed while it waits for a kos::Mutex runs no guarded section
 a thread inheriting its priority ignores the one it names
 each thread rethrows its own caught exception while another holds one
 each thread counts only its own uncaught exception

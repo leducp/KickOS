@@ -44,6 +44,10 @@ namespace kickos
         return ((gen & LOCK_ID_GEN_MASK) << LOCK_ID_SLOT_BITS) | (slot + 1u);
     }
 
+    // The holder's id in a mutex word its taker gave back as a dead holder's: slot field 0, so no
+    // thread's, now or later.
+    constexpr uint32_t LOCK_ID_DEAD = 1u << LOCK_ID_SLOT_BITS;
+
     // The kos_thread_t of the thread whose id this is: the generation's low 16 bits over the
     // slot index.
     constexpr uint32_t lock_id_handle(uint32_t id)

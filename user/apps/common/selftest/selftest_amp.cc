@@ -8,11 +8,6 @@
 
 #include <kickos/libc/fmt.h>
 
-#if KICKOS_AMP_NODE and KICKOS_AMP_OWN_IMAGE and KICKOS_AMP_CLOCK_SHARED
-#include <bits/gthr.h>
-#include <errno.h>
-#endif
-
 namespace selftest
 {
 #if KICKOS_AMP_NODE
@@ -932,23 +927,21 @@ namespace selftest
     constexpr uint64_t AMP_WALL_SETTLE_NS = 300000000ull;
     // Below the echo peer's AMP_HOLD_NS, or a wait the reply woke passes.
     constexpr uint64_t AMP_WALL_ENDED_MAX_NS = 1000000000ull;
-    __gthread_cond_t g_awall_cond = __GTHREAD_COND_INIT;
-    __gthread_mutex_t g_awall_mutex = __GTHREAD_MUTEX_INIT;
+    kos_cond_t g_awall_cond = KOS_COND_INIT;
+    kos_mutex_t g_awall_mutex = KOS_MUTEX_INIT;
     uint32_t g_awall_seq = 0;
     int g_awall_rc = -1;
     uint64_t g_awall_ended = 0;
 
-    // The system_clock wait the C++ runtime makes, an hour ahead.
+    // The realtime wait behind std::condition_variable's on system_clock, an hour ahead.
     void amp_wall_waiter(void*)
     {
-        (void)__gthread_mutex_lock(&g_awall_mutex);
-        uint64_t const at = kos_realtime_now().ns + AMP_WALL_AHEAD_NS;
-        __gthread_time_t abs;
-        abs.tv_sec = static_cast<time_t>(at / 1000000000u);
-        abs.tv_nsec = static_cast<long>(at % 1000000000u);
-        int const rc = __gthread_cond_timedwait(&g_awall_cond, &g_awall_mutex, &abs);
+        (void)kos_mutex_lock(&g_awall_mutex, KOS_NEVER);
+        kos_realtime_t at = kos_realtime_now();
+        at.ns += static_cast<int64_t>(AMP_WALL_AHEAD_NS);
+        int const rc = kos_cond_wait_realtime(&g_awall_cond, &g_awall_mutex, at);
         g_awall_ended = kos_monotonic_now().ns;
-        (void)__gthread_mutex_unlock(&g_awall_mutex);
+        (void)kos_mutex_unlock(&g_awall_mutex);
         g_awall_rc = rc;
     }
 
@@ -991,7 +984,7 @@ namespace selftest
                   g_awall_rc, after);
         TAP_CHECK(got == static_cast<int32_t>(sizeof(req)));
         TAP_CHECK(req[2] == 0);
-        TAP_CHECK(joined and g_awall_rc == ETIMEDOUT);
+        TAP_CHECK(joined and g_awall_rc == -KOS_ETIMEDOUT);
         TAP_CHECK(g_awall_ended > called and g_awall_ended - called < AMP_WALL_ENDED_MAX_NS);
         // The peer's hold ran out, so its reply rang this node a whole hold after the set.
         TAP_CHECK(req[3] == 0);

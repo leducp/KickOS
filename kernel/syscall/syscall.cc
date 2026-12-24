@@ -973,7 +973,11 @@ uint64_t syscall_body(uintptr_t nr,
         }
         case KOS_SYS_MUTEX_UNLOCK:
         {
-            return static_cast<uint64_t>(mutex_unlock(a0));
+            if (a1 > 1u)
+            {
+                return static_cast<uint64_t>(-KOS_EINVAL);
+            }
+            return static_cast<uint64_t>(mutex_unlock(a0, a1 != 0));
         }
         case KOS_SYS_WORD_WAIT:
         {

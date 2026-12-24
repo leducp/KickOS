@@ -208,12 +208,10 @@ namespace selftest
     // Its id stays in the word. The next take answers the death once, and a thread now holding
     // the dead holder's slot, at a new generation, does not stand in for it.
     kos_mutex_t g_wsh_m = KOS_MUTEX_INIT;
-    kos::Mutex g_wsh_wrapped;
     kos_sem_t g_wsh_park = KOS_SEM_INIT(0);
     void wsh_holder(void*)
     {
         (void)kos_mutex_lock(&g_wsh_m, KOS_NEVER);
-        (void)g_wsh_wrapped.lock();
         kos_sem_post(&g_done);
         (void)kos_sem_wait(&g_wsh_park, KOS_NEVER);
     }
@@ -245,13 +243,6 @@ namespace selftest
         int const unlocked = kos_mutex_unlock(&g_wsh_m);
         int const second = kos_mutex_lock(&g_wsh_m, KOS_POLL);
         int const released = kos_mutex_unlock(&g_wsh_m);
-        // A try that steals the dead holder's lock holds it.
-        bool const wrapped = g_wsh_wrapped.try_lock();
-        int wrapped_unlocked = -1;
-        if (wrapped)
-        {
-            wrapped_unlocked = g_wsh_wrapped.unlock();
-        }
         kos_sem_post(&g_wsh_park);
         TAP_CHECK(hold.joined());
         tap::diag("slain holder: slot reused %d, first take %d, second %d",
@@ -261,8 +252,69 @@ namespace selftest
         TAP_CHECK(second == 0);
         TAP_CHECK(released == 0);
         TAP_CHECK(g_wsh_m.word == 0);
-        TAP_CHECK(wrapped and wrapped_unlocked == 0);
         TAP_SKIP_UNLESS(reused, "the slain holder's slot went to no new thread");
+    }
+
+    // --- A dead holder's mutex given back unrepaired ----------------------------------------
+    // Two threads wait through std::mutex's take when the holder is slain: each is told in its
+    // turn, holding nothing, and so is main after them, until main repairs through the C call.
+    kos_mutex_t g_wdt_m = KOS_MUTEX_INIT;
+    kos_sem_t g_wdt_park = KOS_SEM_INIT(0);
+    constexpr int WDT_WAITERS = 2;
+    constexpr uint32_t WDT_PARK_US = 5000;
+    Atomic<int32_t, Order::RELAXED> g_wdt_rc[WDT_WAITERS];
+    void wdt_holder(void*)
+    {
+        (void)kos_mutex_lock(&g_wdt_m, KOS_NEVER);
+        kos_sem_post(&g_done);
+        (void)kos_sem_wait(&g_wdt_park, KOS_NEVER);
+    }
+    void wdt_waiter(void* arg)
+    {
+        kos_sem_post(&g_done);
+        g_wdt_rc[reinterpret_cast<uintptr_t>(arg)] =
+            kickos_mutex_take(&g_wdt_m, KOS_NEVER.ns, KOS_LIMIT_MONOTONIC);
+    }
+    void t_mutex_dead_told()
+    {
+        TAP_ASK(.workers = 3);
+        kos::thread::Handle holder;
+        kos::thread::Handle waiters[WDT_WAITERS];
+        g_wdt_m.word = 0;
+        ArmHold hold;
+        TAP_HOLD(hold.owned(&g_wdt_m) and hold.thread(&holder) and hold.thread(&waiters[0])
+                 and hold.thread(&waiters[1]));
+        TAP_CHECK(kos_sem_init(&g_wdt_park, 0) == 0);
+        holder = kos::thread::create_caps(wdt_holder, nullptr, "wdtH", 10, nullptr, 0);
+        TAP_CHECK(holder.valid());
+        TAP_CHECK(kos_sem_wait(&g_done, after_us(STALL_TOLERANT_US)) == 0);
+        for (int i = 0; i < WDT_WAITERS; i++)
+        {
+            g_wdt_rc[i] = WORD_UNSET;
+            waiters[i] = kos::thread::create_caps(
+                wdt_waiter, reinterpret_cast<void*>(static_cast<uintptr_t>(i)), "wdtW", 11, nullptr, 0);
+            TAP_CHECK(waiters[i].valid());
+            TAP_CHECK(kos_sem_wait(&g_done, after_us(STALL_TOLERANT_US)) == 0);
+        }
+        kos::sleep_for(std::chrono::microseconds{WDT_PARK_US});
+        uint32_t const contended = __atomic_load_n(&g_wdt_m.word, __ATOMIC_RELAXED);
+        TAP_CHECK(holder.cancel(KOS_CANCEL_SLAY) == 0);
+        TAP_CHECK(hold.joined());
+        int const later = kickos_mutex_take(&g_wdt_m, KOS_NEVER.ns, KOS_LIMIT_MONOTONIC);
+        int const tried = kickos_mutex_take(&g_wdt_m, KOS_POLL.ns, KOS_LIMIT_MONOTONIC);
+        int const repairing = kos_mutex_lock(&g_wdt_m, KOS_NEVER);
+        int const unlocked = kos_mutex_unlock(&g_wdt_m);
+        int const after = kickos_mutex_take(&g_wdt_m, KOS_NEVER.ns, KOS_LIMIT_MONOTONIC);
+        int const released = kos_mutex_unlock(&g_wdt_m);
+        tap::diag("dead told: word 0x%x, waiters %ld %ld, later %d, try %d, repair %d, after %d",
+                  static_cast<unsigned>(contended), static_cast<long>(g_wdt_rc[0].load()),
+                  static_cast<long>(g_wdt_rc[1].load()), later, tried, repairing, after);
+        TAP_CHECK((contended & KOS_WORD_WAITERS) != 0);
+        TAP_CHECK(g_wdt_rc[0] == -KOS_EOWNERDEAD and g_wdt_rc[1] == -KOS_EOWNERDEAD);
+        TAP_CHECK(later == -KOS_EOWNERDEAD and tried == -KOS_EOWNERDEAD);
+        TAP_CHECK(repairing == -KOS_EOWNERDEAD and unlocked == 0);
+        TAP_CHECK(after == 0 and released == 0);
+        TAP_CHECK(g_wdt_m.word == 0);
     }
 
     // --- A condition variable ---------------------------------------------------------------

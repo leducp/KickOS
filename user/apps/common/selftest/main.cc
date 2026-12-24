@@ -1937,7 +1937,8 @@ namespace
                                           KOS_LIMIT_MONOTONIC) == -KOS_EDEADLK);
         TAP_CHECK(kos_mutex_unlock(self) == 0);
         TAP_CHECK(g_dl_wrapped.try_lock());
-        TAP_CHECK(not g_dl_wrapped.try_lock() and g_dl_wrapped.unlock() == 0);
+        TAP_CHECK(not g_dl_wrapped.try_lock());
+        TAP_CHECK(kos_mutex_unlock(g_dl_wrapped.native()) == 0);
 
         // Cross-thread cycle: A owns M1 + waits M2; B owns M2 + tries M1 -> -KOS_EDEADLK.
         g_cyc_rb = -99;
@@ -12264,6 +12265,7 @@ int main(int, char**)
     TAP_ADD("mutex_kill_pending", t_mutex_kill_pending);
     TAP_ADD_PINNED("sem_killed_poster", t_sem_killed_poster);
     TAP_ADD("mutex_slain_holder", t_mutex_slain_holder);
+    TAP_ADD("mutex_dead_told", t_mutex_dead_told);
     TAP_ADD_PINNED("cond_signal_wakes", t_cond_signal_wakes);
     TAP_ADD_PINNED("cond_broadcast_all", t_cond_broadcast_all);
     TAP_ADD("cond_timed_wait", t_cond_timed_wait);

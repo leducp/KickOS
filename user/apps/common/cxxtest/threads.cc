@@ -298,8 +298,8 @@ namespace
     void stale_holder()
     {
         (void)__gthread_setspecific(g_old_key, &g_stale_value);
-        (void)g_key_set.post();
-        (void)g_key_swapped.wait();
+        g_key_set.post();
+        g_key_swapped.wait();
         g_seen_under_new = __gthread_getspecific(g_new_key);
     }
 
@@ -327,7 +327,7 @@ namespace
 
     void blocks_on_semaphore()
     {
-        (void)g_nc_block.wait();
+        g_nc_block.wait();
     }
 
     // With the task at its thread budget, the create right after the join needs the slot of
@@ -448,7 +448,7 @@ namespace
 
     void loose_parent()
     {
-        (void)g_loose_go.wait();
+        g_loose_go.wait();
         std::thread a(returns_now);
         a.join();
         for (int i = 0; i < SPRAY; i++)
@@ -476,7 +476,7 @@ namespace
         std::thread t(loose_parent);
         kos_thread_t const parent = t.native_handle();
         t.detach();
-        (void)g_loose_go.post();
+        g_loose_go.post();
         bool const parent_gone = kos_thread_join(parent, kos::after(GONE_BOUND)) == 0;
         bool intact = true;
         for (int i = 0; i < SPRAY; i++)
@@ -497,6 +497,209 @@ namespace
             g_spray[i] = nullptr;
         }
         return parent_gone and g_loose_child_gone and g_loose_ran and intact;
+    }
+
+    // kos::Mutex under the standard guards.
+    kos::Mutex g_guard_a;
+    kos::Mutex g_guard_b;
+    bool g_guard_got = false;
+    std::chrono::nanoseconds g_guard_waited{0};
+
+    void guard_timed_taker()
+    {
+        auto const t0 = std::chrono::steady_clock::now();
+        std::unique_lock<kos::Mutex> lock(g_guard_a, 10ms);
+        g_guard_waited = std::chrono::steady_clock::now() - t0;
+        g_guard_got = lock.owns_lock();
+    }
+
+    bool timed_guard_owns_what_it_took()
+    {
+        g_guard_a.lock();
+        std::thread kept(guard_timed_taker);
+        kept.join();
+        g_guard_a.unlock();
+        bool const refused = not g_guard_got and g_guard_waited >= 10ms and g_guard_waited < 2s;
+        std::thread freed(guard_timed_taker);
+        freed.join();
+        return refused and g_guard_got and g_guard_a.native()->word == 0u;
+    }
+
+    constexpr int GUARD_ROUNDS = 50;
+    int g_guard_count = 0;
+
+    void guard_both(kos::Mutex* first, kos::Mutex* second)
+    {
+        for (int i = 0; i < GUARD_ROUNDS; i++)
+        {
+            std::scoped_lock both(*first, *second);
+            int const seen = g_guard_count;
+            std::this_thread::yield();
+            g_guard_count = seen + 1;
+        }
+    }
+
+    // Each thread holds one mutex and asks for the other's. The one with a limit gives up and lets
+    // go, and the other goes on.
+    template <class M>
+    struct Facing
+    {
+        M first;
+        M second;
+        uint32_t holding = 0;
+        bool gave_up = false;
+        bool through = false;
+
+        void hold(M& m)
+        {
+            m.lock();
+            bump(&holding);
+            while (read(&holding) < 2u)
+            {
+                std::this_thread::sleep_for(1ms);
+            }
+        }
+    };
+    Facing<kos::Mutex> g_facing_kos;
+    Facing<std::timed_mutex> g_facing_std;
+
+    template <class M>
+    void backs_off(Facing<M>* f)
+    {
+        f->hold(f->first);
+        f->gave_up = not f->second.try_lock_for(200ms);
+        f->first.unlock();
+    }
+
+    template <class M>
+    void goes_on(Facing<M>* f)
+    {
+        f->hold(f->second);
+        // The other is parked by now, so this lock is the one that closes the cycle.
+        std::this_thread::sleep_for(20ms);
+        std::lock_guard<M> lock(f->first);
+        f->through = true;
+        f->second.unlock();
+    }
+
+    template <class M>
+    bool facing_locks_part(Facing<M>* f)
+    {
+        std::thread a(backs_off<M>, f);
+        std::thread b(goes_on<M>, f);
+        a.join();
+        b.join();
+        return f->gave_up and f->through;
+    }
+
+    kos_mutex_t* word_of(kos::Mutex& m)
+    {
+        return m.native();
+    }
+
+    kos_mutex_t* word_of(std::mutex& m)
+    {
+        return reinterpret_cast<kos_mutex_t*>(m.native_handle());
+    }
+
+    // A thread slain with the mutex held. The thread that waits and one that comes later are told
+    // by an exception and hold nothing, until the slayer repairs through the C call.
+    template <class M>
+    struct Orphaned
+    {
+        M mutex;
+        uint32_t held = 0;
+        uint32_t told = 0;
+        uint32_t took = 0;
+    };
+    Orphaned<kos::Mutex> g_orphaned_kos;
+    Orphaned<std::mutex> g_orphaned_std;
+
+    template <class M>
+    void dies_holding(void* arg)
+    {
+        Orphaned<M>* const o = static_cast<Orphaned<M>*>(arg);
+        o->mutex.lock();
+        bump(&o->held);
+        while (true)
+        {
+            std::this_thread::sleep_for(1ms);
+        }
+    }
+
+    template <class M>
+    void takes_once(Orphaned<M>* o)
+    {
+        try
+        {
+            std::lock_guard<M> lock(o->mutex);
+            bump(&o->took);
+        }
+        catch (std::system_error const& e)
+        {
+            if (e.code() == std::errc::owner_dead)
+            {
+                bump(&o->told);
+            }
+        }
+    }
+
+    bool waited_on(kos_mutex_t const* m)
+    {
+        auto const limit = std::chrono::steady_clock::now() + GONE_BOUND;
+        while ((read(&m->word) & KOS_WORD_WAITERS) == 0u)
+        {
+            if (std::chrono::steady_clock::now() >= limit)
+            {
+                return false;
+            }
+            std::this_thread::sleep_for(1ms);
+        }
+        return true;
+    }
+
+    template <class M>
+    bool orphaned_mutex_is_repaired(Orphaned<M>* o)
+    {
+        kos_mutex_t* const word = word_of(o->mutex);
+        auto const victim = kos::thread::create(dies_holding<M>, o, "victim", 20);
+        while (victim.valid() and read(&o->held) == 0u)
+        {
+            std::this_thread::sleep_for(1ms);
+        }
+        std::thread waiting(takes_once<M>, o);
+        bool const waited = waited_on(word);
+        bool const slain = victim.cancel(KOS_CANCEL_SLAY) == 0 and victim.join_for(GONE_BOUND) == 0;
+        waiting.join();
+        takes_once(o);
+        bool const refused = read(&o->told) == 2u and read(&o->took) == 0u
+                             and not o->mutex.try_lock() and not o->mutex.try_lock();
+
+        bool const repaired =
+            kos_mutex_lock(word, KOS_NEVER) == -KOS_EOWNERDEAD and kos_mutex_unlock(word) == 0;
+        std::thread after(takes_once<M>, o);
+        after.join();
+        takes_once(o);
+        return waited and slain and refused and repaired and read(&o->told) == 2u
+               and read(&o->took) == 2u;
+    }
+
+    bool g_guard_section_ran = false;
+
+    void guard_waiter(void*)
+    {
+        std::lock_guard<kos::Mutex> lock(g_guard_a);
+        g_guard_section_ran = true;
+    }
+
+    bool killed_waiter_runs_no_section()
+    {
+        g_guard_a.lock();
+        auto const waiter = kos::thread::create(guard_waiter, nullptr, "guardwait", 20);
+        bool const waited = waited_on(g_guard_a.native());
+        bool const gone = waiter.cancel(KOS_CANCEL_KILL) == 0 and waiter.join_for(GONE_BOUND) == 0;
+        g_guard_a.unlock();
+        return waited and gone and not g_guard_section_ran and g_guard_a.native()->word == 0u;
     }
 
     unsigned heap_in_use()
@@ -540,7 +743,7 @@ namespace
         ~Unwinding()
         {
             g_a_uncaught = std::uncaught_exceptions();
-            (void)g_a_unwinding.post();
+            g_a_unwinding.post();
             (void)g_b_counted.wait_for(HOLD_BOUND);
         }
     };
@@ -570,10 +773,10 @@ namespace
         }
         catch (std::runtime_error const&)
         {
-            (void)g_a_caught.post();
+            g_a_caught.post();
             (void)g_b_caught.wait_for(HOLD_BOUND);
             g_a_own = rethrows_own('a');
-            (void)g_a_rethrown.post();
+            g_a_rethrown.post();
             (void)g_b_rethrown.wait_for(HOLD_BOUND);
         }
     }
@@ -582,7 +785,7 @@ namespace
     {
         (void)g_a_unwinding.wait_for(HOLD_BOUND);
         g_b_uncaught = std::uncaught_exceptions();
-        (void)g_b_counted.post();
+        g_b_counted.post();
         (void)g_a_caught.wait_for(HOLD_BOUND);
         try
         {
@@ -590,10 +793,10 @@ namespace
         }
         catch (std::runtime_error const&)
         {
-            (void)g_b_caught.post();
+            g_b_caught.post();
             (void)g_a_rethrown.wait_for(HOLD_BOUND);
             g_b_own = rethrows_own('b');
-            (void)g_b_rethrown.post();
+            g_b_rethrown.post();
         }
     }
 
@@ -610,11 +813,11 @@ namespace
         if (reused)
         {
             std::thread t(stale_holder);
-            (void)g_key_set.wait();
+            g_key_set.wait();
             reused = __gthread_key_delete(g_old_key) == 0
                      and __gthread_key_create(&g_new_key, new_dtor) == 0
                      and g_new_key != g_old_key;
-            (void)g_key_swapped.post();
+            g_key_swapped.post();
             t.join();
             if (reused)
             {
@@ -741,6 +944,26 @@ void cxxtest_threads(void (*report)(char const*, bool))
         }
         report("a recursive wait held two deep gives both levels back",
                recursive_wait_keeps_depth());
+        report("a timed guard owns a kos::Mutex exactly when it took it",
+               timed_guard_owns_what_it_took());
+        {
+            std::thread a(guard_both, &g_guard_a, &g_guard_b);
+            std::thread b(guard_both, &g_guard_b, &g_guard_a);
+            a.join();
+            b.join();
+            report("two threads lock two kos::Mutex in opposite orders",
+                   g_guard_count == 2 * GUARD_ROUNDS);
+        }
+        report("a kos::Mutex lock goes through once the timed lock facing it gives up",
+               facing_locks_part(&g_facing_kos));
+        report("a std::timed_mutex lock goes through once the timed lock facing it gives up",
+               facing_locks_part(&g_facing_std));
+        report("a kos::Mutex whose holder was slain refuses each lock until one thread repairs it",
+               orphaned_mutex_is_repaired(&g_orphaned_kos));
+        report("a std::mutex whose holder was slain refuses each lock until one thread repairs it",
+               orphaned_mutex_is_repaired(&g_orphaned_std));
+        report("a thread killed while it waits for a kos::Mutex runs no guarded section",
+               killed_waiter_runs_no_section());
 #if KICKOS_KERNEL_CORES == 1
         {
             g_step.store(0);

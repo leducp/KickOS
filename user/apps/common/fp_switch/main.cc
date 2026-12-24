@@ -629,7 +629,7 @@ int main(int, char**)
         return 1;
     }
 
-    (void)g_done.wait();
+    g_done.wait();
     if (g_failed)
     {
         return 1;

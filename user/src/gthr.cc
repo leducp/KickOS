@@ -20,6 +20,8 @@
 #include <time.h>
 #include <unistd.h>
 
+#include <exception>
+
 namespace
 {
     constexpr uint32_t KEY_FREE = 0;
@@ -144,6 +146,10 @@ namespace
             {
                 return EFAULT;
             }
+            case -KOS_EOWNERDEAD:
+            {
+                return EOWNERDEAD;
+            }
             default:
             {
                 return EINVAL;
@@ -151,42 +157,18 @@ namespace
         }
     }
 
-    // What the dead holder guarded may be torn, and no C++ caller can be told: its task ends.
-    [[noreturn]] void owner_died()
-    {
-        KOS_TRAP_ILLEGAL();
-        __builtin_unreachable();
-    }
-
-    // Toward the deadline `ns` on the clock `kind` names. A wait cancelled by a kill asks again at
-    // the kernel's entry, which ends the thread there.
-    int take_until(kos_mutex_t* m, int64_t ns, uint32_t kind)
-    {
-        int rc = 0;
-        if (kind == KOS_LIMIT_REALTIME)
-        {
-            kos_realtime_t const until = {ns};
-            rc = kos_mutex_lock_realtime(m, until);
-        }
-        else
-        {
-            kos_monotonic_t const until = {ns};
-            rc = kos_mutex_lock(m, until);
-        }
-        while (rc == -KOS_ECANCELED)
-        {
-            rc = kickos_mutex_lock_entry(m, kos_limit_word(ns), kind);
-        }
-        if (rc == -KOS_EOWNERDEAD)
-        {
-            owner_died();
-        }
-        return rc;
-    }
-
     int take(kos_mutex_t* m)
     {
-        return take_until(m, KOS_NEVER.ns, KOS_LIMIT_MONOTONIC);
+        return kickos_mutex_take(m, KOS_NEVER.ns, KOS_LIMIT_MONOTONIC);
+    }
+
+    // The registry a thread died editing is this library's, which no program can repair.
+    void take_runs()
+    {
+        if (take(&s_runs_lock) != 0)
+        {
+            KOS_TRAP_ILLEGAL();
+        }
     }
 
     // The absolute `abs` on `clock` as a deadline of the kind that clock's waits take, in
@@ -235,7 +217,7 @@ namespace
         {
             return EINVAL;
         }
-        int const rc = take_until(m, at, kind);
+        int const rc = kickos_mutex_take(m, at, kind);
         // A deadline at or before the clock's epoch is a poll, answered -KOS_EBUSY.
         if (rc == -KOS_EBUSY)
         {
@@ -267,7 +249,7 @@ namespace
         }
         else
         {
-            rc = errno_of(take_until(w, untimed.ns, KOS_LIMIT_MONOTONIC));
+            rc = errno_of(kickos_mutex_take(w, untimed.ns, KOS_LIMIT_MONOTONIC));
         }
         if (rc == 0)
         {
@@ -276,11 +258,13 @@ namespace
         return rc;
     }
 
+    // std::condition_variable's wait returns with the mutex held or calls terminate(), and ignores
+    // what this answers. A mutex whose holder died is no success it could report.
     int cond_answer(int rc)
     {
-        if (rc == -KOS_EOWNERDEAD)
+        if (rc != 0 and rc != -KOS_ETIMEDOUT)
         {
-            owner_died();
+            std::terminate();
         }
         return errno_of(rc);
     }
@@ -325,7 +309,7 @@ namespace
     // Off the registry, for the caller alone.
     Run* claim(__gthread_t thread)
     {
-        (void)take(&s_runs_lock);
+        take_runs();
         Run* r = s_runs;
         while (r != nullptr and r->handle != thread)
         {
@@ -397,7 +381,7 @@ namespace
         r->ret = r->func(r->arg);
         if (kickos_user_cas(&r->state, RUN_LIVE, RUN_RETURNED) == RUN_DETACHED)
         {
-            (void)take(&s_runs_lock);
+            take_runs();
             unlink(&s_detached, r);
             (void)kos_mutex_unlock(&s_runs_lock);
             free(r);
@@ -421,7 +405,7 @@ int __kickos_gthr_mutex_lock(__gthread_mutex_t* m)
 
 int __kickos_gthr_mutex_trylock(__gthread_mutex_t* m)
 {
-    int const rc = take_until(word_of(m), KOS_POLL.ns, KOS_LIMIT_MONOTONIC);
+    int const rc = kickos_mutex_take(word_of(m), KOS_POLL.ns, KOS_LIMIT_MONOTONIC);
     if (rc == -KOS_EDEADLK)
     {
         return EBUSY;
@@ -523,10 +507,7 @@ int __kickos_gthr_cond_wait_recursive(__gthread_cond_t* c, __gthread_recursive_m
 {
     uint32_t const depth = m->__depth;
     int const rc = cond_wait(c, word_of(m));
-    if (rc != EPERM)
-    {
-        m->__depth = depth;
-    }
+    m->__depth = depth;
     return rc;
 }
 
@@ -607,7 +588,7 @@ int __kickos_gthr_create(__gthread_t* thread, void* (*func)(void*), void* arg)
         free(r);
         return errno_of(rc);
     }
-    (void)take(&s_runs_lock);
+    take_runs();
     r->handle = h;
     r->next = s_runs;
     s_runs = r;
@@ -661,7 +642,7 @@ int __kickos_gthr_join(__gthread_t thread, void** value)
 // A thread that has returned is freed here, and a running one frees its record on return.
 int __kickos_gthr_detach(__gthread_t thread)
 {
-    (void)take(&s_runs_lock);
+    take_runs();
     Run* r = s_runs;
     while (r != nullptr and r->handle != thread)
     {

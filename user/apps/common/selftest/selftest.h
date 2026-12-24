@@ -902,6 +902,7 @@ namespace selftest
     KICKOS_SELFTEST_LOCAL void t_mutex_kill_pending();
     KICKOS_SELFTEST_LOCAL void t_sem_killed_poster();
     KICKOS_SELFTEST_LOCAL void t_mutex_slain_holder();
+    KICKOS_SELFTEST_LOCAL void t_mutex_dead_told();
     KICKOS_SELFTEST_LOCAL void t_cond_signal_wakes();
     KICKOS_SELFTEST_LOCAL void t_cond_broadcast_all();
     KICKOS_SELFTEST_LOCAL void t_cond_timed_wait();

@@ -529,6 +529,11 @@ tests/integration/check_qemu_cxxterm.sh|cxxterm.capture||returned|after|cxxterm:
 tests/integration/check_qemu_cxxterm.sh|cxxterm.capture||terminate|swap|[St13runtime_error]|[St9exception]
 tests/integration/check_qemu_cxxterm.sh|cxxterm.capture||terminate|drop|terminate: uncaught|
 tests/integration/check_qemu_cxxterm.sh|cxxterm.capture||panic|after|terminate: uncaught|KERNEL PANIC: planted
+tests/integration/check_qemu_cxxterm.sh;--orphan|cxxterm-orphan.capture||throw|drop|cxxterm: locking|
+tests/integration/check_qemu_cxxterm.sh;--orphan|cxxterm-orphan.capture||returned|after|cxxterm: locking|cxxterm: returned from a refused lock
+tests/integration/check_qemu_cxxterm.sh;--orphan|cxxterm-orphan.capture||terminate|swap|[St12system_error]|[St9exception]
+tests/integration/check_qemu_cxxterm.sh;--orphan|cxxterm-orphan.capture||terminate|drop|terminate: uncaught|
+tests/integration/check_qemu_cxxterm.sh;--orphan|cxxterm-orphan.capture||panic|after|terminate: uncaught|KERNEL PANIC: planted
 tests/integration/check_qemu_cxxterm.sh;--worker|cxxterm-worker.capture||sibling|drop|cxxterm: sibling running|
 tests/integration/check_qemu_cxxterm.sh;--worker|cxxterm-worker.capture||throw|drop|cxxterm: worker throwing|
 tests/integration/check_qemu_cxxterm.sh;--worker|cxxterm-worker.capture||returned|after|cxxterm: worker throwing|cxxterm: worker returned from an uncaught throw
@@ -1257,6 +1262,7 @@ tests/integration/check_mutexbench.sh;aspace|the bench ended
 tests/integration/check_userbench.sh|the bench ended
 tests/integration/check_userbench.sh;flash|the bench ended
 tests/integration/check_qemu_cxxterm.sh|terminate stopped the image
+tests/integration/check_qemu_cxxterm.sh;--orphan|terminate stopped the image
 tests/integration/check_qemu_cxxterm.sh;--worker|the creator ended the system cleanly
 tests/integration/check_reclaimwit.sh;drain|the drain arm shut the system down with main's panic status, 134
 tests/integration/check_reboot.sh;refused|the app shut down cleanly with status 0
