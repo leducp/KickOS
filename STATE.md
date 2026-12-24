@@ -17,15 +17,16 @@ owed are in `TODO.md`, one list per chip.
 
 The order from here:
 
-1. M11.8.1 to M11.8.3, the steps after M11.8.
-2. M11.9.
-3. M11.7 (the clock service) and M11.10 (MMU placement), once the maintainer has answered the decision
+1. The shorter IPC round trip, then the entries of `TODO.md`, *Cuts*, one pull request at a time.
+2. M11.8.1 to M11.8.6, the steps after M11.8. The last three start the plan for creating tasks.
+3. M11.9, then M11.9.1 to M11.9.3, the rest of that plan.
+4. M11.7 (the clock service) and M11.10 (MMU placement), once the maintainer has answered the decision
    lists of their designs.
-4. One pull request per chip, one at a time.
+5. One pull request per chip, one at a time.
 
 M11 has run on `rx72m`, `xmc4800-relax`, `esp32c6-wroom`, `esp32-wroom`, `f411disco`, `frdmk64f`,
-`pizero2350` and `picopi`, with no regression, and UART receive on the last three. Not run yet: I2C past
-the open, and `teensy41`.
+`pizero2350` and `picopi`, with no regression, and UART receive on the last three and on `rx72m`. Not run
+yet: I2C past the open, and `teensy41`.
 
 A design or a review is checked against `docs/constitution.md`.
 

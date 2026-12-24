@@ -10,28 +10,7 @@ leaves this file at its milestone's merge and git keeps it:
 
 ## Questions for the maintainer
 
-Each one waits for a ruling before any work.
-
-- [ ] **Should `AUTH_IRQ` name its lines?** Its holder claims any line that no driver holds and the
-      kernel does not drive. A composed task gets its lines as capabilities and does not need it.
-- [ ] **Does attaching an IRQ line to a notification need more than `CAP_SIGNAL`?** `watch_irq`
-      (`kernel/notify/watch.cc`) lets a holder of a signal copy put its own line on another task's
-      notification: the waiter's waits then answer `-KOS_EPERM` above one core, or it wakes at
-      interrupt rate. `CAP_WAIT`, the bind, or a check of the claim core.
-- [ ] **Do `std::thread` and `std::async` workers inherit anything?** `user/src/gthr.cc` spawns them with
-      no windows, capabilities or authority, so on a region board one that touches a shared window
-      faults its task. Inherit the shared windows and the transferable capabilities, or state the limit.
-- [ ] **Does a join deliver the thread's exit code?** `kos_thread_join` answers 0 for every exit, clean or
-      faulted (the waiter sweep of `sched::exit_current`). Only a task's creator reads a status, the
-      task's, by `kos_task_state`.
-- [ ] **Must a `Held` token be unable to outlive its lock?** It can be copied and stored, so it shows that
-      its holder was given the lock, not that the lock is held now (`kernel/include/kickos/held.h`).
-- [ ] **Does a round-robin quantum count CPU time?** Today it is wall-clock (`rr-quantum-is-wall-clock`): a
-      thread preempted inside its slice loses that part. POSIX `SCHED_RR` lets it finish the unexpired part
-      when it resumes. CPU time needs a switch-out hook and a remaining-slice field.
-- [ ] **ESP32-C6 HP: two tasks that cooperate can pass data through the U-mode trap registers**
-      (`uscratch`, `utvec`, `uepc`, `ucause`, `uie`, `uip`), which no switch saves or clears; nothing in
-      `arch/riscv/rv32imac` writes `mideleg` either. Clear them on a U-mode resume, or accept it.
+None open.
 
 ## Known limits
 
@@ -44,8 +23,159 @@ line each. Close one by fixing it or by moving it to the reference page that own
 - imx8mp EL3 entry: `SCR_EL3` is written for the A53, where the later trap controls (API, APK, ATA, FGTEn, HXEn, EnSCXT) are RES0. The first chip that enters at EL3 on a later core sets them from the ID fields.
 - GICv3: a core with affinity 0 at or above 16 and `ICC_CTLR_EL1.RSS` clear is refused at bring-up (`arch/arm64/common/arch_arm64_gicv3.cc`). No model here produces the case, and the range selector itself has never been exercised.
 
+## Cuts
+
+Accepted removals. Each entry is one pull request. Before a cut lands, a planted bug must still turn
+another test red, or the entry says what is lost.
+
+- [ ] **Static checks.**
+      - Deleted, since the link, a host test or a run catches what they refuse, or nobody does it:
+        `check_class_backend.sh`, `check_atomic_rmw.sh` (`style.md` and `invariants.md` name it), `check_tlbi_shareability.sh`,
+        `check_lx6_park_mask.sh`, `check_esp_tx_latch_ack.sh`, `check_doorbell_generic.sh`,
+        `check_panic_stack_seat.sh`, `check_park_death_point.sh`, `check_amp_no_xip_pin.sh`,
+        `check_awk_portable.sh`, `check_shell_special_names.sh`, `check_host_gate_boots.sh`, and the `c6_hp`
+        image rule.
+      - Deleted with a loss: `check_syscall_return_codes.sh`. A new error code with no line in `abi.h` is then
+        found in review only.
+      - `check_rv64_irq_fence.sh`, `check_doorbell_isb.sh` and `check_ipi_fence.sh` become one short rule of
+        `check_image_rules.sh`: this function holds this barrier. The rule covers every fence they read today,
+        x86_64's included, which must stand ahead of the send. Lost elsewhere: a fence written on the wrong
+        side of its store. That order belongs in a host test.
+      - One line that every fatal report prints replaces `check_panic_banners.sh`. The raw serial report of
+        x86_64 needs the line too.
+      - A host test of the order in which a core serves its requests replaces
+        `check_route_service_order.sh`. `check_kernel_core_index.sh` goes once a one-core kernel indexes slot 0.
+      - Smaller: the console rows of `trap_redzone_indirect.txt`, the floors of the console reach check, the
+        list of what each judge prints, the "no panic" clause of each judge moved to the shared code, the
+        tolerance for a split console line, the list of source suffixes in `tests/lib/gate.sh`.
+      - After one more step: `check_seam_defaults.sh` once a chip archive is linked whole (its own self-test
+        can go now), `check_death_stack_seating.sh` once `slaypeer` runs on rx72m, `check_x86_64_entry_cld.sh`
+        once an arm sets the direction flag across a tick, `check_amp_slot_snapshot.sh` once a type makes a
+        second read visible. `check_x86_64_no_vector.sh` shrinks to an image rule.
+      - Deleted, a board run being the proof: `check_boot_tp.py`, `rx_tls_fit.py` and `check_app_stack.sh`, which
+        watches one test driver only. `check_mpu_record.sh` stays: nothing else sees what it refuses.
+- [ ] **Sample captures.** The three `libcrace` captures go down to a few rounds, their header line to match,
+      and each says that it was cut.
+- [ ] **Unit tests and selftest.** Nothing is lost.
+      - Whole files that another suite already covers: `tests/unit/rootslot` (`invariants.md` names it),
+        `tests/unit/ampshare/share_stack.cc`, `tests/unit/drvbringup/cores`, its `k64mmio` and
+        `esp_uart_flush.cc`, and the AMP cold resets that only a run of all cases in one process needs. The
+        ring loop of `amp_seam.cc` stays.
+      - Cases written twice: the console refusals of `consoleown`, the system call list of `gen_idmap.cc`, four
+        cases of `mtimeconv`, the address-space identifiers of `mapexec` and `mapfence`, and single cases in
+        `taskbudget`, `cancelkind`, `sysdispatch`, `schedwake`, `slayhook`, `slaypeer`, `amphold`, `taskdeath`
+        and `drvbringup`.
+      - Cases written in full become tables: the refusals of a shutdown and of the init's walk, and those of
+        `imagecheck`, best done as M11.8.5 moves it. The scheduler suites share their helpers.
+      - The UART contract gains a case for an empty window place, then each engine drops its own.
+      - Selftest arms: `task_dead_after_every_sweep`, `slain_dead_after_every_sweep`, `task_slay_walk`,
+        `instance_watch_lends_priority`, `slay_watch_lends_priority` and `mutex_chain_boost`.
+- [ ] **Drivers, init and user library.**
+      - The UART engines share their open checks and their flush in a private header, and one CMake function
+        makes a console driver's wrapper. Lost: a thread name per driver. Then `uartirqwit` on frdmk64f and
+        f411disco.
+      - The init no longer checks the table our own tool wrote. It keeps the check of an AMP crossing, which
+        reads the running kernel.
+      - A driver's descriptor is checked when it is built, not again at run time.
+      - The K64F SPI engine muxes its pins at open: the mux, the chip selects idle, then the clock.
+      - `kos::Irq` and `kos::Notification` derive from `kos::OwnedCap`; one print function; the header
+        `sys/serve.h`, the libc link options stated twice and the unused Conan option go; one out-of-tree example in
+        place of two.
+      - The meaning of each system call is written in `sys.h` alone; `abi.h` keeps the numbers and the packing.
+      - `simcon` runs on the dispatcher the boards use. Its answer to a read changes.
+- [ ] **Compose tool and CI.**
+      - The tool: the `priv[]` array nobody reads, `chip --compare`, the `gate` and `--node` options, `emit()`,
+        the names stated twice, the fields nobody reads, the manifest checks that only our own build could
+        fail, the tests of the test walker. The checks a driver author can fail stay. The domain pool is
+        sized by the tasks that need a domain. `KICKOS_MAX_SPAWN_GRANTS` defaults to what most boards state.
+      - The tool no longer refuses a statement that does no harm, such as an `accepts` nothing needs.
+      - CI builds x86_64 at 12 cores alone, 4 and 8 go.
+      - The design page says that `clusters_coherent` decides coherence, and the code reads `smp`: correct it.
+      - CI: each job runs a test once, and any skipped test fails its step. The steps that poll a run and the
+        telemetry steps stay, being the only runs of their tests. The `system_link` cases that stop at
+        configure run once per toolchain. Those that link stay on each chip's linker script, one of which
+        guards the K64F's flash security bytes.
+- [ ] **Test apps.**
+      - The four peer tasks of the selftest compositions come from one fragment.
+      - `stackguard` and `kernelhalf` go, two selftest arms holding both. Lost: the exact fault code.
+      - `xmccshold` goes. Its result first moves to `user/include/kickos/driver/xmcssc.h`: with PCR.FEM set the
+        chip select holds for the whole frame, and with FEM clear it pulses at each word.
+      - `inprstorm` keeps its FIFO image alone. Its result to keep: the console rate does not move when the
+        clock of the storm grows by hundreds of times.
+      - One script judges `mpu_fault` and `rootfault`; one header holds the SPI loopback of the K64F and the
+        XMC4800, and one the AMP echo protocol; one template holds the compositions of `userbench`. The
+        checks that `k64dspi` agrees with itself go, and `clockretune`'s scan of the chip sources.
+- [ ] **Docs.** The bench diary of `docs/reference/boards.md`, from *Unprivileged root* to the end, goes. Lost:
+      dated captures, which git keeps. Seven facts move first:
+      - a device grant that looks useless is not one if its holder calls `kos_periph_enable` or another
+        `kos_periph_*` call;
+      - the results of `xmccshold` and `inprstorm` (*Test apps* above);
+      - the command that captures `c6txidle`;
+      - what `c6blink`, `rxdrv` and `f411spi` do on a composition;
+      - `conreclaim` has no capture of its present form;
+      - a start by `st-flash write` sometimes halts the STM32F411;
+      - the result mask of the XMC4800's baud divider was exercised, never shown to be tight.
+
+      The last three also stand in the lists of their boards below. In the same pull request:
+      - the matrix rows and pages that point into the diary, the retired boards, and the chip table of
+        `porting.md`, which repeats the matrix;
+      - one table of what CI covers in place of four, and the error list of `architecture.md`, which
+        disagrees with `errno.h` on a timeout: a timed-out call may have been received;
+      - `ipc-call-reply.md` states that a short reply is in the caller's buffer once its call returns, not
+        when `kos_reply` does;
+      - the README links the Book's walkthrough of a first program and says where a driver author starts.
+- [ ] **Kernel and arch.** Then a selftest on one board of each family, both ESP32s included.
+      - Kernel: the SMP trace ring and its decoder, the counters that bound the walks of a mutex chain, the
+        states kept only for a debug check of the publication records, the core iterator, the counter table
+        of the AMP window, the lane tables computed at boot, two walks over every thread slot, `thread_cancel`,
+        the hand-written sizes of `Task` and `Endpoint`, a grant check's parameter that no caller varies, a second lock and search for each page of a new
+        stack. Idle is told by its priority. Lost: the trace ring for the next lost wake, and a bug in the
+        wait graph then hangs instead of stopping.
+      - One copy of what is written several times: the reset tail, the vector tables, the first frame of a
+        thread and the region rule on Cortex-M; the rv64 line controller, the rv32 trap stubs, the ESP
+        console, the RX deferred MPU load, the CPUID reads of x86_64, the LX6 injected line, the GIC helpers.
+        x86_64 then reads its boot constants once, not at every map.
+      - Dead: the X6 image, which does not link, the rv64 transient window, the baud beacon and the USB clock
+        dump of the RT1062, two trace options nobody sets, `ns_to_cycles` on armv7m.
+      - The rv64 lock in C, with a relaxed load in the wait and one fence after it.
+      - Whether a chip has uncached memory, stated by its chip file alone.
+- [ ] **System call layer.** Before M11.8.4. Then `userbench` on xmc4800-relax, for the merged send and call.
+      - Standard output is one entry for all threads. The console no longer counts in a task's endpoint
+        budget, and a dead one no longer stays charged to its holders. `console-returns-to-the-kernel` changes.
+      - A call that answers 32 bits answers in the result registers. Lost: `-KOS_EFAULT` for a bad pointer, which
+        faults its caller instead. `syscall-return-abi` changes.
+      - The check of argument widths on 64-bit boards goes. A hand-written trap with high bits set is read by
+        its low half.
+      - A mapping too long for one pass may fail halfway, and is undone; the page tables are no longer
+        reserved first. A higher-priority creator that retries at once gets `-KOS_EAGAIN` until the slain
+        thread has run its exit. **Waits for
+        M11.9.2, whose design relies on that reserve and comes first.**
+      - One reader of a create's arguments, one rendezvous for send and call, one way to make an endpoint, one
+        copy of a capability with a badge, one reader of a user's text; the kind's row names its pool; rv64
+        plans no cache sync, having none to do; `KICKOS_PRESYNC` and the arm nothing calls go.
+      - `kos_port_reg_write` keeps its name and shares the call of `kos_periph_reg_write`.
+      - First, unit tests for what only the selftest sees: two grants on one slot, a spawn that hands out the
+        right to receive, and a receive whose metadata cannot be written, which must leave no reply
+        capability behind.
+
 ## Kernel
 
+- [ ] **A join answers the thread's exit code.** `kos_thread_join` answers 0 for every exit, clean or faulted
+      (the waiter sweep of `sched::exit_current`). Only a task's creator reads a status, the task's, by
+      `kos_task_state`.
+- [ ] **Attaching an interrupt line to a notification needs `CAP_WAIT`.** `watch_irq` (`kernel/notify/watch.cc`)
+      asks for `CAP_SIGNAL` alone, so a holder of a signal copy can put its own line on another task's
+      notification: the waiter's waits then answer `-KOS_EPERM` above one core, or it wakes at interrupt rate.
+- [ ] **A round-robin thread keeps the rest of its slice when it is preempted**, as POSIX `SCHED_RR` does. Today
+      a slice is wall-clock time and the preempted part is lost. It needs a hook at the switch out and the time
+      left in place of a deadline; measure what the switch pays. `rr-quantum-is-wall-clock` changes. A thread
+      with time left could then also keep its turn when a lent priority ends.
+- [ ] **The ESP32-C6 clears its U-mode trap registers on a switch** (`uscratch`, `utvec`, `uepc`, `ucause`, `uie`,
+      `uip`). No switch saves or clears them today, so two tasks that cooperate can pass data through them.
+      Nothing in `arch/riscv/rv32imac` writes `mideleg` either. Measure what the switch pays.
+- [ ] **A lender that dies before the borrower has finished an uncached mapping of its memory.** The note that a
+      cache sync is owed goes with the lender's record, and nobody has traced what the frame pool does with
+      such frames: the next user might read stale data. A finished uncached mapping has the same question.
 - [ ] **Per-space placement on the MMU boards (M11.10).** Today a user address is the physical address
       plus one constant, the same in every space. The kernel picks a free range in each space instead
       (`kos_ram_alloc`, stacks, self-grants), so a multi-page allocation needs no contiguous frames and
@@ -56,8 +186,10 @@ line each. Close one by fixing it or by moving it to the reference page that own
       stacks) are refused until it unmaps.
 - [ ] **On a region board nothing frees an arena block or its ownership record**
       (`kernel/mem/ramown.cc`, `arch/common/ram_arena.h`), so a task that reserves memory and is
-      restarted again and again drains the arena. Only default stacks are reused. A general allocator
-      also takes back the alignment gap a block skips.
+      restarted again and again drains the arena. Only default stacks are reused. Goes with M11.8.6:
+      one range for each task, freed whole, once the tasks it created have ended with it. To settle: a write of
+      the kernel on its way there (next entry); the range where regions are powers of two; and the init,
+      which reserves blocks for others, for the life of the system.
 - [ ] **A late write on a region backend re-proves nothing.** A deferred delivery writes the address
       the boundary check admitted, and `mutex_owner_exit` stores to a waiter's word unchecked;
       `word_reach_lost` exists under translation only. Establish whether a retype or a block given
@@ -80,8 +212,6 @@ line each. Close one by fixing it or by moving it to the reference page that own
       console driver writes it; a console driver's own prints while its task owns the UART; an ordinary
       line the console ring cannot take; and a fault handler that reads the clock between the anchor
       stores of a retune reads a torn anchor.
-- [ ] **A dead published console stays charged to every holder's task** until the next publish, since
-      the stdout seat still names its endpoint. Low.
 - [ ] **The PMSAv7 record is per core but its slot base is not.** `mpu_held_invalidate` clears one
       core's record, while `g_fixed_count` and `g_pend_image` are one per chip
       (`arch/arm/common/arch_arm_mpu_pmsav7.cc`, `arch/common/arch_mpu_stash.cc`). Trigger: a multicore
@@ -113,12 +243,36 @@ line each. Close one by fixing it or by moving it to the reference page that own
       capability handed to a client inside an IPC reply: its rights, its revocation, and what a task's
       death does to it. A flash write must also invalidate the chip's flash cache or prefetch buffer.
       No design may close this door.
-- [ ] **Where the program model lives.** The kernel reads image declarations, finds programs by name,
-      picks instances, restarts and copies argv, so user strings and image headers are parsed
-      privileged. The other split: a generic create in the kernel, bounded by what the caller holds,
-      and the rest in the init as the loader. Decide with the first loader or storage work.
 - [ ] **Shared libraries on MMU boards, with dynamic loading.** Goes with loading programs from
       storage. A fixed-address runtime in the boot image would not survive it.
+
+### Creating a task
+
+What the steps M11.8.4 to M11.9.3 of `roadmap.md` still have to settle.
+
+- [ ] **M11.8.4:**
+      - The console is handed over before the driver's create. A create that is refused gives it back, and so
+        does the death of the creator between the two calls. A driver whose other lines cannot be claimed
+        must still be refused while the kernel holds the console, as today.
+      - The init holds a driver's lines while it starts it, so the compose tool counts them for the init.
+      - "Any free instance" becomes a loop in the library, whose order is no longer exact between two creators.
+- [ ] **M11.8.5:** the header is made of the target's words, so the host needs a small reader that widens them.
+      The check runs once per linked image, so once per AMP node. A loader will need the same check.
+- [ ] **M11.9.1:**
+      - A reply capability lives in the task's table, and only the thread that received the call may use it.
+      - The death of one thread still answers its open call and leaves the endpoints it serves.
+      - The invariants on device windows, on capabilities per thread and on the authority word change, with
+        the pages that explain them.
+      - A switch inside one task could load the stack region alone. It needs a change in each MPU backend.
+- [ ] **M11.9.2:**
+      - Above one core `KOS_TASK_DEAD` waits until the task's last line has retired, and a create moves a line to
+        the child instead of copying it.
+      - The late report may run in the interrupt from another core, which must not free an address space.
+- [ ] **M11.9.3:**
+      - The compose tool sums pages and RAM bytes, which it does not today, and adds a creator's children to
+        its share.
+      - A memory domain needs a budget, or counts with the task.
+      - What a dead task leaves in use is charged to its creator; its death report says how much.
 
 ### Time spent with interrupts masked
 
@@ -194,6 +348,8 @@ line each. Close one by fixing it or by moving it to the reference page that own
       never a hook left in a shared path; task creation qualifies once the boot has a static path.
       Tests: `-KOS_ENOSYS` from the dispatch table, and one image on a cut-down kernel. After LTO and
       short diagnostics.
+- [ ] **The XMC4800 kernel built with `-mslow-flash-data`.** Each IPC round trip is several percent shorter, for
+      about 1.5 KB of flash.
 - [ ] **A zero-copy slot pool between AMP nodes, for bulk data.** A user library, no kernel change.
       Trigger: a real bulk use across nodes, and a measurement on pizero2350-amp2 and
       esp32c6-wroom-amp2 (on a PC it wins at 4 KiB and loses below 256 B). It needs a generation per
@@ -277,18 +433,18 @@ line each. Close one by fixing it or by moving it to the reference page that own
       and later callers wait forever; waiters lend it no priority either (`user/src/gthr_once.cc`). An
       owner does not fit the 32-bit `__gthread_once_t`: it needs a change of
       `kickos-gcc-threads.patch`, carried by a toolchain release.
-- [ ] **`kos::thread::create` does not reach every field of `kos_thread_params`:** `flags` and `cap_width`
-      are out of reach. `create_caps` takes the same defaulted arguments in another order. One way to
-      create replaces both (`user/include/kickos/kos.h`). Decide: the struct itself, or a builder.
+- [ ] **`kos::thread::create` does not reach every field of `kos_thread_params`:** `flags` is out of reach, and
+      `cap_width` too, which M11.9.1 removes. `create_caps` takes the same defaulted arguments in another
+      order. One way to create replaces both (`user/include/kickos/kos.h`). Decide: the struct itself, or a
+      builder.
 
 ## Composition
 
 - [ ] **A task that hosts a driver keeps the driver's authority for life** (`hosted_authority` in
       `tools/compose/kickos_compose/emit.py`). Once its drivers are up, the task narrows its own
       authority word to what the composition declares for it (`kos_cap_narrow`), before its entry runs.
-- [ ] **A node composition admitted apart from its partition may name a far `stdout`.** It is a crossing:
-      `check_partitioned` (`tools/compose/kickos_compose/composition.py`) refuses the others and must
-      refuse this one.
+      Look again after M11.9.1: the init then gives the task its drivers' windows and lines, and the task
+      needs no authority to start them.
 
 ## Boards
 
@@ -317,6 +473,8 @@ listed only for what no emulator and no host test shows.
 - [ ] **A rate at each end of the divisor's range**, on every UART engine that programs one.
 - [ ] **A capture crossing a 32-bit wrap of the clock** on f411disco, teensy41 and rx72m, whose wrap is
       now counted by the overflow interrupt; `sam3x8e` once a due works.
+- [ ] `rebootdemo` with a plain reset on frdmk64f, xmc4800-relax, esp32-wroom, esp32c6-wroom and rx72m, unless a
+      capture of it is on record.
 - [ ] **A plain reboot on teensy41 (AIRCR).**
       `rebootdemo` lands in the boot device there and never reaches it.
 - [ ] **A failed CDC bring-up traps** (a planted failure): teensy41.
@@ -371,10 +529,10 @@ listed only for what no emulator and no host test shows.
       has been.
 - [ ] A `KICKOS_SPLIM_PLANT` capture that goes red with the stack limits restored after SP.
 - [ ] pizero2350-flat: the PMSAv8 regions rounded by the chip file's granule.
-- [ ] **A task cannot be granted the watchdog, which `platform/rp2350/chip.yaml` keeps `owner: kernel`.** Its
-      ACCESSCTRL register resets to privileged access only. Granting it needs the boot to set that register's
-      `SU` bit, `owner: kernel` dropped, and a run where a task that holds it reads one of its registers. The
-      TRNG and SHA256 registers reset the same way and need the same before a chip file describes them.
+- [ ] **The watchdog stays closed to tasks until someone needs it** (`owner: kernel` in
+      `platform/rp2350/chip.yaml`). Its ACCESSCTRL register resets to privileged access only. Granting it
+      needs the boot to set that register's `SU` bit, `owner: kernel` dropped, and a run where a task that
+      holds it reads one of its registers. The TRNG and SHA256 registers reset the same way and need the same before a chip file describes them.
 - [ ] A task granted `/raw/dma` cannot use it: the block starts in reset, and `kos_periph_enable` releases the
       UARTs alone (`arch_periph_enable`, the RP2040's too). Release it there, then a run where the holder reads
       one of its registers.
@@ -412,8 +570,6 @@ listed only for what no emulator and no host test shows.
 - [ ] **Move `kickos_lx6_fault_report` onto the panic stack.** It runs on the stack that faulted, so it
       cannot report that thread's own overflow, and it holds the lx6 kernel-stack floor at 1088
       above one core instead of 1024. Owed with it: a planted thread-stack fault on esp32-wroom-smp.
-- [ ] `tests/static/check_esp_tx_latch_ack.sh` goes: a 240-byte burst takes 3 wakes on this part and on the
-      esp32c6-wroom, which is what the gate stood in for.
 - [ ] On a scope: an 8N2 frame (CONF0.STOP_BIT_NUM = 3), and the engine's top rate, the manual giving
       none.
 - [ ] UART2 echoing through a loopback wire, at a rate and a frame it programs.
@@ -431,7 +587,10 @@ listed only for what no emulator and no host test shows.
       composition declares, and a way to stop a transfer the APM refuses.
 - [ ] The amp2 LP node runs from HP SRAM, the LP CPU not reaching flash, and its build links every image
       the HP node's does. Building only the images it runs is the one way left to give it room.
-- [ ] UART1 echoing on its own line through a loopback wire.
+- [ ] **UART1 can transmit and never receive.** Its input has no pad of its own, and no call routes one to it:
+      `arch_pinmux_set` writes the output side of the GPIO matrix alone, and the kernel holds the matrix. An
+      input signal is judged by the device that hears it, and a pin given back parks the input high. Goes
+      with the UART pin roles of M11.8.1. Then UART1 echoing on its own line through a loopback wire.
 - [ ] The APM backstop: an LP CPU record on a path other than HP_APM_M2 stopping node 1, a path turned
       off by a master that keeps re-latching doing the same, and the LP CPU's master ID on HP_APM_M0,
       LP_APM and LP_APM0 (witnessed on HP_APM_M2 and HP_APM_M3).
@@ -449,6 +608,13 @@ listed only for what no emulator and no host test shows.
       at 8N1, transmit only.
 - [ ] A driver granted U1C0 setting its FDR, BRG and CCR through `kos_periph_reg_write` and echoing at
       its own baud through a loopback wire.
+- [ ] **The trace timestamps may be constant.** `arch_trace_now` reads the DWT cycle counter there, and in a bench
+      image that counter always read as its own control register. Not confirmed on a telemetry build. The kernel's
+      clock already avoids the counter: use the same timer, and correct `telemetry.md`, which calls this
+      board cycle-accurate.
+- [ ] `conreclaim` in its present form, where a test driver holds the console when it dies.
+- [ ] The result mask of the USIC baud divider (`FDR_RESULT_MASK`): a write of a configuration bit inside the masked
+      span that must read as discarded.
 - [ ] `xmcssc` at the slowest clock its bound admits: a word's receive time against `SLOW_WORD_US`.
 
 ### STM32F4 (f411disco, blackpill)
@@ -458,6 +624,8 @@ listed only for what no emulator and no host test shows.
 - [ ] *(small)* **Debug in sleep:** set `DBGMCU`'s `DBG_SLEEP` and `DBG_STOP` in a debug build, so a
       probe reaches an STM32 that idles in WFI.
 - [ ] `f411spi`'s loopback, with PA7 wired to PA6.
+- [ ] A start by `st-flash write` sometimes halts the chip, so the capture starts the image by a read under
+      reset. 34 clean starts in a row are owed to show that it helps.
 - [ ] A rate above pclk/16 (OVER8), and a parity error the transmit path meets.
 - [ ] blackpill, no capture since its probe failed: the clock bring-up reaching the PLL, a whole last
       line of a panic dump, `rebootdemo` through AIRCR, and the console handover with a selftest under
@@ -508,7 +676,6 @@ listed only for what no emulator and no host test shows.
       - An NMI or a machine check inside either `swapgs` window of `trap_x86_64.S` runs on the user gs
         base, and its report is lost.
       - The TSC is assumed invariant; `CPUID.80000007H:EDX[8]` is never read.
-      - `ninja x6_image` does not link: `nokernel_x86_64.cc` lacks the kernel names its objects call.
       - An image 0 with no bss is refused by `pe_fragment` (`tools/image-link.py`) unless its data ends
         on a page. Theoretical: libc always brings a bss.
 - [ ] **Q35 COM2 to COM4 interrupts through the I/O APIC.** The kernel drives none
@@ -672,16 +839,14 @@ Owed to a real part:
 - [ ] **Tests that rest on a fixed time.** Each must wait on its event; moving the margin is not a repair.
       - `reboot_reset`'s 12 s `QEMU_TIMEOUT` (`tests/integration/check_reboot.sh`) and the planted
         console of `capture_teardown`;
+      - `restart_witness`: a 500 ms sleep in its sensor lets the watcher read the first death before the next start;
       - the SMP arms `threads_reach_every_core` and `slice_preempts_every_core`;
       - a loaded host breaks two more: the one-core `stress` gates keep the 20 s default
         (`tests/integration/gates/stress.cmake`), and `image_restart_churn`'s 1,000 cycles can push the
         whole selftest past ctest's limit.
 - [ ] **Move `panicgate`'s text-format cases 2, 4 and 5 to unit tests**, if they check a computation alone.
 - [ ] **Replace `tests/unit/initwalk`'s scripted fake kernel with the real kernel** through a bridge.
-- [ ] **Static gates a capture has replaced:** the ATOMCTL half of `tests/static/check_lx6_park_mask.sh`
-      (every esp32 boot prints the register per core), the lx6 clause of
-      `tests/static/check_doorbell_generic.sh` (the -smp selftest runs the cross-core wakes), and the
-      `c6_hp` image rule (`wallclock` prints the clock a constructor read after a power-on reset).
+      `fake_rules.cc` tests the fake alone and goes with it, but for its one case on a console flush.
 - [ ] **The GIC routing write and the rv64 PLIC context choice have no host test.** `arch_irq_route` and
       `arch_irq_unmask` (`arch/arm64/common/arch_arm64_gicv2.cc`, `arch_arm64_gicv3.cc`) need their
       register writes in a header over the MMIO seam, as `tests/unit/rv64plic` has; `plic_context` sits in
@@ -696,7 +861,7 @@ Owed to a real part:
       shows it, and must not.
 - [ ] **No packaged driver's stack is bounded by the app-stack gate.** `tests/static/app_stack_roots.txt`
       holds one test driver, `rwsink`. Do the same for every packaged driver, against the stack its
-      composition or descriptor states.
+      composition or descriptor states, or delete the check (*Questions*).
 - [ ] **`appdata_no_kernel` cannot compare high-half addresses.** Its awk carries them as doubles
       (`h2n`), which lose the low bits, so the MMU images have no window check for their kernel-placed
       section.
@@ -709,10 +874,6 @@ Owed to a real part:
       the RX72M console must write itself, no read-back wait on the RX CMTW start bit, the MPU before
       the cache on the RT1062, the TOR entry in place of an all-ones NAPOT on the ESP32-C6, and the
       GPIO-matrix half of that chip's pin mux refusals. Each wants a test where a host can hold it.
-- [ ] **The SMP trace ring has never met a real stall.** `KICKOS_SMP_TRACE` and
-      `tools/smptrace_decode.py` tell three causes of a thread that never runs again, shown only on
-      runs that pass. Use them first on the next lost wake; if the verdict does not separate the causes,
-      move the hooks.
 - [ ] **The sim's fake register bases are written twice:** `SIMCON_WIN_BASES`
       (`system/driver/sim/simcon/simcon.cc`) copies `SIM_PVREG_BASES` (`arch/sim/sim.cc`), order
       included, with no check.
@@ -750,7 +911,8 @@ Owed to a real part:
 
 - [ ] **Move `docs/design-m10-composition.md` to `docs/reference/`.** It describes the chip, board and
       composition files as they are, so it is a reference page under the wrong name. Move it once no open
-      branch edits it, and drop "M10.1 adds" from its list of authorities.
+      branch edits it, and drop "M10.1 adds" from its list of authorities. *The Kconfig split* shrinks to its
+      one rule: Kconfig configures the kernel, the composition the user side.
 - [ ] **The journey's PL022 capstone.** Chapter 18 walks the K64F `k64dspi` service. The plan is a PL022
       SPI engine behind the bus-service contract on `qemu`, its service, a client app and an emulator
       gate: the contract's first emulator run.
@@ -759,6 +921,10 @@ Owed to a real part:
 
 ## Refused or parked ideas
 
+- **Three cuts that look right and are not:** the arm64 EL2 feature table (without it a selftest arm goes red on
+  a Cortex-A710 entered at EL2), the arm64 ticket lock's draw in C (GCC calls a helper that lives in the
+  application's text), and the shared RP2040/RP2350 UART helpers in one file (the second image of the RP2350
+  has no console, and does not link).
 - **More MHz on the STM32F411:** it runs at 84 MHz by choice; 96 or 100 only if someone needs it.
 - **The per-source interrupt mask of the ESP32** (an internal interrupt number in the map register):
   slower than `INTENABLE`, and a write on the bus inside an ISR. It becomes the answer if two
