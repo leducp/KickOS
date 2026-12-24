@@ -213,8 +213,8 @@ One thread, `bus_thread`, which receives the window grant, gets its driver insta
 argument, and holds one capability: the endpoint, with the right to wait on it. `kickos_add_driver`
 writes this as `KICKOS_DRIVER_DESCRIPTOR` into a generated header
 (`kickos/driver/declared/k64dspi.h`), and `k64dspi.cc` expands it into a `constexpr` descriptor
-that two `static_assert`s check at compile time: `drv::valid` (the generic shape rules) and
-`spi::desc_ok` (the endpoint sits where `serve_loop` will wait on it).
+that two `static_assert`s check at compile time: `drv::valid` (the generic shape rules), inside
+`bring_up`, and `spi::desc_ok` (the endpoint sits where `serve_loop` will wait on it).
 
 The third decision the build makes is **which code answers the SPI class**. Every backend of the
 class defines the same five public names, so exactly one may be linked into an image.
@@ -285,11 +285,12 @@ the ring block, and calls the start function the instance names, `k64dspi_spi_st
 ```cpp
     int k64dspi_spi_start(struct kos_driver_start const* start)
     {
-        return drv::bring_up(k_desc, start);
+        return drv::bring_up<k_desc>(start);
     }
 ```
 
-`bring_up` checks the descriptor (`valid`), then follows it. It has one thread, so there is nothing to spawn: the entry thread narrows its endpoint capability to `KOS_CAP_WAIT`
+`bring_up` follows the descriptor, which the compiler has already checked. It has one thread,
+so there is nothing to spawn: the entry thread narrows its endpoint capability to `KOS_CAP_WAIT`
 and runs the thread's body itself, with the window base as its argument. A descriptor with more
 threads would see each spawned into the task first, along the path [08](08-spawn-and-caps.md) walks from Stop 8 on.
 
@@ -300,7 +301,7 @@ $ arm-none-eabi-objdump -d -C --no-show-raw-insn $PROXY --disassemble=k64dspi_sp
 ```
 
 Expect one branch, to
-`kickos::driver::bring_up(kickos::driver::Descriptor const&, kos_driver_start const*)`.
+`kickos::driver::detail::bring_up(kickos::driver::Descriptor const&, kos_driver_start const*)`.
 <!-- unverified: needs a FRDM-K64F build -->
 
 On a board: `break k64dspi_spi_start`, `continue`, then `p *start->instance`. Expect `window = 0`

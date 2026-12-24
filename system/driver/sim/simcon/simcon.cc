@@ -291,8 +291,6 @@ namespace
     }
 
     constexpr drv::Descriptor k_desc = KICKOS_DRIVER_DESCRIPTOR;
-
-    static_assert(drv::valid(k_desc), "the simcon descriptor is not a well-formed driver shape");
 }
 
 extern "C"
@@ -327,7 +325,7 @@ extern "C"
         {
             return -1;
         }
-        return drv::bring_up(k_desc, start);
+        return drv::bring_up<k_desc>(start);
     }
 #endif
 
@@ -341,7 +339,7 @@ extern "C"
         {
             return -1;
         }
-        return drv::bring_up(k_desc, start);
+        return drv::bring_up<k_desc>(start);
     }
 #endif
 
@@ -352,7 +350,7 @@ extern "C"
 #elif defined(SIMCON_START_WINDOWED)
         return simconsole_start_windowed(start);
 #else
-        return drv::bring_up(k_desc, start);
+        return drv::bring_up<k_desc>(start);
 #endif
     }
 }

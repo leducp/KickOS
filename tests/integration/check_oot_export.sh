@@ -107,6 +107,22 @@ int f() { return KOS_SYS_KCONSOLE_WRITE; }'; do
   }
 done
 
+echo "== a driver whose descriptor is no driver shape does not compile =="
+_drv='#include <kickos/sys/driver_service.h>
+constexpr kickos::driver::Descriptor EMPTY = {};
+int f(struct kos_driver_start const* s) { return kickos::driver::'
+app_tu unchecked "${_drv}detail::bring_up(EMPTY, s); }" "$@" || {
+  sed -n '1,4p' "$TMP/raw_unchecked.err" >&2
+  fail "a TU naming an empty descriptor does not compile, so the refusal below would be the probe's own"
+}
+if app_tu shape "${_drv}bring_up<EMPTY>(s); }" "$@"; then
+  fail "a driver starts from a descriptor valid() refuses"
+fi
+grep -q 'not a well-formed driver shape' "$TMP/raw_shape.err" || {
+  sed -n '1,4p' "$TMP/raw_shape.err" >&2
+  fail "a driver of an empty descriptor is refused, but not by its shape"
+}
+
 # Our warning flags are this project's hygiene policy and not part of the interface, so
 # nothing on the exported targets may carry one.
 echo "== our warning policy must not reach the consumer's TUs =="

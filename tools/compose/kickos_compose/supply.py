@@ -90,6 +90,16 @@ def threads_of(task, manifest):
     return threads
 
 
+def staged_for(task):
+    """The capabilities the init prepares to start a driver: its entry thread's whole layout inside
+    another task, and all but the lines, which the create claims, in a task of its own."""
+    if task.catalogue is None:
+        return 0
+    if task.hosted is not None:
+        return len(task.catalogue.entry)
+    return len([token for token in task.catalogue.entry if not token.startswith("line:")])
+
+
 def check_priorities(f, tasks, manifest):
     if manifest.priority is None:
         return
@@ -627,6 +637,11 @@ def check_supply(f, root, tasks, shared, chip, cluster, manifest, translating, r
                 f.refuse(task.node, "supply.spawn-grants",
                          "%s%s is spawned with %d capabilities, and one spawn delegates at most %d, so "
                          "KICKOS_MAX_SPAWN_GRANTS would have to grow" % (task.label(), thread, caps, bound))
+        staged = staged_for(task)
+        if bound is not None and staged > bound:
+            f.refuse(task.node, "supply.spawn-grants",
+                     "%s starts driver `%s` with %d capabilities, and the init stages at most %d, so "
+                     "KICKOS_MAX_SPAWN_GRANTS would have to grow" % (task.label(), task.driver, staged, bound))
         check_stack(f, task, manifest)
         check_hosted_blocks(f, task, tasks, translating)
 

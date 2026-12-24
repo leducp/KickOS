@@ -317,9 +317,11 @@ reference services; a new bus driver writes an engine against `<kickos/driver/sp
 
 ## The bring-up (`<kickos/sys/driver_service.h>`)
 
-A bus service's whole bring-up is `kickos::driver::bring_up(desc, start)` over a
+A bus service's whole bring-up is `kickos::driver::bring_up<desc>(start)` over a
 `constexpr Descriptor` authored in the driver's own TU, which is also the only TU that sees the
-chip's register directory, run by the service task's entry thread, the descriptor's thread 0.
+chip's register directory, run by the service task's entry thread, the descriptor's thread 0. The
+descriptor is checked in the build, by that call: one that breaks a leg of `valid()`, or that is
+not a constant, does not compile.
 The task's create has already claimed its IRQ lines (the ones its composition binds) into that
 thread and attached each to the ONE notification the init made for the start (line `i` on BIT
 `i`), seated its MMIO window on it, and delegated the endpoint, the notification and its doorbell

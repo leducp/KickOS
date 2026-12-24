@@ -61,8 +61,6 @@ namespace
     }
 
     constexpr drv::Descriptor k_desc = KICKOS_DRIVER_DESCRIPTOR;
-
-    static_assert(drv::valid(k_desc), "the k64dspi descriptor is not a well-formed driver shape");
     static_assert(spi::desc_ok(k_desc), "the k64dspi cap positions do not match KOS_SPI_CAP_*");
     static_assert(KICKOS_DRIVER_SLOTS == KOS_BUS_DEV_MAX,
                   "the composition hands each client a mask of the slots serve_one keys");
@@ -72,6 +70,6 @@ extern "C"
 {
     int k64dspi_spi_start(struct kos_driver_start const* start)
     {
-        return drv::bring_up(k_desc, start);
+        return drv::bring_up<k_desc>(start);
     }
 }

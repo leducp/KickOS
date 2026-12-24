@@ -42,9 +42,6 @@ another test red, or the entry says what is lost.
         `docs/journey/04-mutex.md` and one of its exercises are a debugger session on it. It goes when
         they have another example.
 - [ ] **Drivers, init and user library.**
-      - The init no longer checks the table our own tool wrote. It keeps the check of an AMP crossing, which
-        reads the running kernel.
-      - A driver's descriptor is checked when it is built, not again at run time.
       - `kos::Irq` and `kos::Notification` derive from `kos::OwnedCap`; one print function; the header
         `sys/serve.h`, the libc link options stated twice and the unused Conan option go; one out-of-tree example in
         place of two.

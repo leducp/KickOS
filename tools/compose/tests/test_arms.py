@@ -601,6 +601,8 @@ PLAIN_DRIVER = ("drivers:\n  xmcssc:\n", "drivers:\n  plain:\n    windows: []\n 
                 "    start: plain_start\n    receiver: service\n    client: []\n    slots: 0\n  xmcssc:\n")
 ARM64_HOSTED = ("    watches: [sensor]\n", "    watches: [sensor]\n    drivers:\n"
                 "      - { driver: plain, serves: /svc/plain, priority: 11 }\n")
+# xmcssc placing a doorbell none of its threads holds.
+XMC_SSC_DOORBELL = ("    entry: [ep, notify, \"line:0\"]\n", "    entry: [ep, notify, \"line:0\", doorbell]\n")
 # A ring block for xmcssc and for plain.
 XMC_SSC_BLOCK = ("    block: none\n    block_cache: cached\n    posture: retain\n",
                  "    block: 64\n    block_cache: cached\n    posture: retain\n")
@@ -1319,9 +1321,19 @@ ADMISSION_ARMS = [
      [("    uses: [/svc/sensor]\n", "    uses: [/svc/sensor, { path: /amp/3, slots: [0] }]\n")], [], False),
     ("supply.spawn-grants", "xmc4800-relax.yaml", [], [("  KICKOS_MAX_SPAWN_GRANTS: 6\n", "  KICKOS_MAX_SPAWN_GRANTS: 1\n")],
      True),
-    ("supply.spawn-grants", "xmc4800-relax.yaml", [], [("  KICKOS_MAX_SPAWN_GRANTS: 6\n", "  KICKOS_MAX_SPAWN_GRANTS: 2\n")],
-     True),
+    ("supply.spawn-grants", "xmc4800-relax.yaml",
+     [("stdout: /svc/console", "stdout: kernel"),
+      ("  - name: console\n    driver: xmcuartirq\n" + XMC_CONSOLE + "    accepts: [coarse_gate]\n\n", "")],
+     [("  KICKOS_MAX_SPAWN_GRANTS: 6\n", "  KICKOS_MAX_SPAWN_GRANTS: 2\n")], True),
     (None, "xmc4800-relax.yaml", [], [("  KICKOS_MAX_SPAWN_GRANTS: 6\n", "  KICKOS_MAX_SPAWN_GRANTS: 3\n")], False),
+    # What the init stages for a driver, no thread of which holds as much: the endpoint, the
+    # notification and the doorbell for a task of its own, and the lines too inside another task.
+    ("supply.spawn-grants", "xmc4800-relax.yaml", [],
+     [("  KICKOS_MAX_SPAWN_GRANTS: 6\n", "  KICKOS_MAX_SPAWN_GRANTS: 2\n"), ("caps: 3, badged: 0", "caps: 2, badged: 0")], True),
+    ("supply.spawn-grants", "xmc4800-relax.yaml", XMC_HOSTED,
+     [("  KICKOS_MAX_SPAWN_GRANTS: 6\n", "  KICKOS_MAX_SPAWN_GRANTS: 3\n"), XMC_SSC_DOORBELL], True),
+    (None, "xmc4800-relax.yaml", XMC_HOSTED,
+     [("  KICKOS_MAX_SPAWN_GRANTS: 6\n", "  KICKOS_MAX_SPAWN_GRANTS: 4\n"), XMC_SSC_DOORBELL], False),
     ("supply.stack", "xmc4800-relax.yaml", [], [("  min_stack: 960\n", "  min_stack: 4096\n")], True),
     (None, "xmc4800-relax.yaml", [], [("  min_stack: 960\n", "  min_stack: 2048\n")], False),
     ("supply.arena", "xmc4800-relax.yaml", [], [("  user_stack: 4096\n", "  user_stack: 0x10000\n"),

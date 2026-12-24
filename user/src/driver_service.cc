@@ -108,19 +108,8 @@ kos::thread::Handle spawn(Thread const& t, bool first, Layout const& l,
 }
 }
 
-int bring_up(Descriptor const& d, struct kos_driver_start const* start)
+int detail::bring_up(Descriptor const& d, struct kos_driver_start const* start)
 {
-    // valid() bounds every index below, so it runs first. d.tag is L10's own subject: a
-    // descriptor that failed only L10 reaches fail() with a null tag.
-    if (not valid(d))
-    {
-        char const* tag = d.tag;
-        if (tag == nullptr)
-        {
-            tag = "[driver] ";
-        }
-        return fail(tag, "ERROR: the descriptor is not a well-formed driver shape\n");
-    }
     for (uint8_t i = 0; i < d.thread_count; i++)
     {
         if (d.threads[i].entry == nullptr)
