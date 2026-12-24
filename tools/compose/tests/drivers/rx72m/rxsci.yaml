@@ -14,7 +14,7 @@ tasks:
   - name: rxsci
     driver: rxsci
     devices: [/raw/console]
-    lines: { txi: /raw/console/txi, rxi: /raw/console/rxi }
+    lines: { txi: /raw/console/txi, rxi: /raw/console/rxi, eri: /raw/console/eri }
     core: 0
     serves: /svc/console
     priority: 12

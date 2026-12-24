@@ -37,6 +37,7 @@ devices:
   wdt: { window: [0x00088020, 0x10], ref: "Table 5.1 List of I/O Registers (Address Order), p.224" }
   iwdt: { window: [0x00088030, 0x10], ref: "Table 5.1 List of I/O Registers (Address Order), p.224" }
   # Every SCI channel, any of which a board may name as its console.
+  # ERI is a source of a level group: line 256 + the source's bit in BL0, 352 + it in AL0.
   sci0:
     window: [0x0008A000, 0x20]
     symbol: SCI0
@@ -45,6 +46,7 @@ devices:
     lines:
       rxi: { number: 58, ref: "Table 15.5 Interrupt Vector Table (2/6), p.522" }
       txi: { number: 59, ref: "Table 15.5 Interrupt Vector Table (2/6), p.522" }
+      eri: { number: 257, ref: "Table 15.7 Group Interrupt Requests (1/3), GRPBL0.IS1, p.530" }
   sci1:
     window: [0x0008A020, 0x20]
     symbol: SCI1
@@ -53,6 +55,7 @@ devices:
     lines:
       rxi: { number: 60, ref: "Table 15.5 Interrupt Vector Table (2/6), p.522" }
       txi: { number: 61, ref: "Table 15.5 Interrupt Vector Table (2/6), p.522" }
+      eri: { number: 259, ref: "Table 15.7 Group Interrupt Requests (1/3), GRPBL0.IS3, p.530" }
   sci2:
     window: [0x0008A040, 0x20]
     symbol: SCI2
@@ -61,6 +64,7 @@ devices:
     lines:
       rxi: { number: 62, ref: "Table 15.5 Interrupt Vector Table (2/6), p.522" }
       txi: { number: 63, ref: "Table 15.5 Interrupt Vector Table (2/6), p.522" }
+      eri: { number: 261, ref: "Table 15.7 Group Interrupt Requests (1/3), GRPBL0.IS5, p.530" }
   sci3:
     window: [0x0008A060, 0x20]
     symbol: SCI3
@@ -69,6 +73,7 @@ devices:
     lines:
       rxi: { number: 80, ref: "Table 15.5 Interrupt Vector Table (3/6), p.523" }
       txi: { number: 81, ref: "Table 15.5 Interrupt Vector Table (3/6), p.523" }
+      eri: { number: 263, ref: "Table 15.7 Group Interrupt Requests (1/3), GRPBL0.IS7, p.530" }
   sci4:
     window: [0x0008A080, 0x20]
     symbol: SCI4
@@ -77,6 +82,7 @@ devices:
     lines:
       rxi: { number: 82, ref: "Table 15.5 Interrupt Vector Table (3/6), p.523" }
       txi: { number: 83, ref: "Table 15.5 Interrupt Vector Table (3/6), p.523" }
+      eri: { number: 265, ref: "Table 15.7 Group Interrupt Requests (1/3), GRPBL0.IS9, p.530" }
   sci5:
     window: [0x0008A0A0, 0x20]
     symbol: SCI5
@@ -85,6 +91,7 @@ devices:
     lines:
       rxi: { number: 84, ref: "Table 15.5 Interrupt Vector Table (3/6), p.523" }
       txi: { number: 85, ref: "Table 15.5 Interrupt Vector Table (3/6), p.523" }
+      eri: { number: 267, ref: "Table 15.7 Group Interrupt Requests (1/3), GRPBL0.IS11, p.530" }
   sci6:
     window: [0x0008A0C0, 0x20]
     symbol: SCI6
@@ -93,6 +100,7 @@ devices:
     lines:
       rxi: { number: 86, ref: "Table 15.5 Interrupt Vector Table (3/6), p.523" }
       txi: { number: 87, ref: "Table 15.5 Interrupt Vector Table (3/6), p.523" }
+      eri: { number: 269, ref: "Table 15.7 Group Interrupt Requests (1/3), GRPBL0.IS13, p.530" }
   sci7:
     window: [0x000D00E0, 0x20]
     symbol: SCI7
@@ -101,6 +109,7 @@ devices:
     lines:
       rxi: { number: 98, ref: "Table 15.5 Interrupt Vector Table (3/6), p.523" }
       txi: { number: 99, ref: "Table 15.5 Interrupt Vector Table (3/6), p.523" }
+      eri: { number: 375, ref: "Table 15.7 Group Interrupt Requests (3/3), GRPAL0.IS23, p.532" }
   sci8:
     window: [0x000D0000, 0x20]
     symbol: SCI8
@@ -109,6 +118,7 @@ devices:
     lines:
       rxi: { number: 100, ref: "Table 15.5 Interrupt Vector Table (3/6), p.523" }
       txi: { number: 101, ref: "Table 15.5 Interrupt Vector Table (3/6), p.523" }
+      eri: { number: 353, ref: "Table 15.7 Group Interrupt Requests (3/3), GRPAL0.IS1, p.532" }
   sci9:
     window: [0x000D0020, 0x20]
     symbol: SCI9
@@ -117,6 +127,7 @@ devices:
     lines:
       rxi: { number: 102, ref: "Table 15.5 Interrupt Vector Table (3/6), p.523" }
       txi: { number: 103, ref: "Table 15.5 Interrupt Vector Table (3/6), p.523" }
+      eri: { number: 357, ref: "Table 15.7 Group Interrupt Requests (3/3), GRPAL0.IS5, p.532" }
   sci10:
     window: [0x000D0040, 0x20]
     symbol: SCI10
@@ -125,6 +136,7 @@ devices:
     lines:
       rxi: { number: 104, ref: "Table 15.5 Interrupt Vector Table (3/6), p.523" }
       txi: { number: 105, ref: "Table 15.5 Interrupt Vector Table (3/6), p.523" }
+      eri: { number: 361, ref: "Table 15.7 Group Interrupt Requests (3/3), GRPAL0.IS9, p.532" }
   sci11:
     window: [0x000D0060, 0x20]
     symbol: SCI11
@@ -133,6 +145,7 @@ devices:
     lines:
       rxi: { number: 114, ref: "Table 15.5 Interrupt Vector Table (3/6), p.523" }
       txi: { number: 115, ref: "Table 15.5 Interrupt Vector Table (3/6), p.523" }
+      eri: { number: 365, ref: "Table 15.7 Group Interrupt Requests (3/3), GRPAL0.IS13, p.532" }
   sci12:
     window: [0x0008B300, 0x20]
     symbol: SCI12
@@ -141,6 +154,7 @@ devices:
     lines:
       rxi: { number: 116, ref: "Table 15.5 Interrupt Vector Table (3/6), p.523" }
       txi: { number: 117, ref: "Table 15.5 Interrupt Vector Table (3/6), p.523" }
+      eri: { number: 273, ref: "Table 15.7 Group Interrupt Requests (1/3), GRPBL0.IS17, p.530" }
   # Any RIIC channel, which a board may wire as an I2C bus. TEI and EEI are sources of the level
   # group BL1: line 256 + 32 + the source's bit.
   riic0:

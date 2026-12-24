@@ -210,9 +210,9 @@ extern "C"
     //
     // RELEASES NOTHING. The window grant, the line cap and the endpoint cap belong to the
     // consumer that acquired them and are still held after this returns. A block the open
-    // enabled through kos_periph_enable is disabled again, which on a chip whose bus gates it per
-    // privilege makes its registers fault until the next open. Device handles issued against
-    // this bus are dead once it returns and must not be transferred through.
+    // enabled through kos_periph_enable is disabled again where the chip can, which on one whose
+    // bus gates it per privilege makes its registers fault until the next open. Device handles
+    // issued against this bus are dead once it returns and must not be transferred through.
     int32_t kos_spi_bus_close(struct kos_spi_bus* b);
 
     // BLOCKING, WITH NO DEADLINE ANY ARGUMENT HERE CAN EXPRESS. kos_call takes one, but these

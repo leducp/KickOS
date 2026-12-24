@@ -16,7 +16,7 @@ set(_selftest_console_rows
     "pizero2350/rpusb|devices: [/raw/usbctrl]|lines: { irq: /raw/usbctrl/irq }|core: 0"
     "qemu-arm64/pl011uart|devices: [/raw/console]|lines: { irq: /raw/console/global }|core: 0"
     "qemu-riscv64/ns16550irq|devices: [/raw/console]|lines: { irq: /raw/console/irq }|core: 0"
-    "rx72m/rxsci|devices: [/raw/console]|lines: { txi: /raw/console/txi, rxi: /raw/console/rxi }|core: 0"
+    "rx72m/rxsci|devices: [/raw/console]|lines: { txi: /raw/console/txi, rxi: /raw/console/rxi, eri: /raw/console/eri }|core: 0"
     "sim/simcon|"
     "teensy41/rt1062usb|devices: [/raw/usb1]|accepts: [bus_master]|lines: { irq: /raw/usb1/irq }|core: 0"
     "xmc4800-relax/xmcuartirq|devices: [/raw/console]|lines: { irq: /raw/console/sr0 }|core: 0")

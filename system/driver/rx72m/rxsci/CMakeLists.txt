@@ -11,15 +11,15 @@
 # driver would compile the SAME backend, and an image gets exactly one definition of
 # that class.
 #
-# Both lines EDGE: a raise taken while a line is masked latches and redelivers on the rearm.
-# TEI and ERI are LEVEL and are not claimed (see rxsci.h). One wait covers both lines and the
-# doorbell, so the window holder services RXI itself.
+# TXI and RXI are EDGE: a raise taken while a line is masked latches and redelivers on the rearm.
+# ERI is LEVEL (see rxsci.h). One wait covers every line and the doorbell, so the window holder
+# services RXI and ERI itself.
 kickos_add_driver(rxsci SOURCES rxsci.cc ../uart_sci.cc
                           "${PROJECT_SOURCE_DIR}/system/driver/front/uart_front.cc"
                   REGDIR arch/rx/chip/rx72m
-                  WINDOWS regs LINES txi:edge rxi:edge
+                  WINDOWS regs LINES txi:edge rxi:edge eri:level
                   BLOCK ${KICKOS_UART_BLOCK_SIZE} INIT block_init BARRIER 1 READY uart::KOS_UART_READY_OFFSET
                   POSTURE handover CONSOLE START rxsci_console_start
                   RIGHTS write read control
-                  THREAD rxsciirq PRIORITY 1 ENTRY irq_entry ARG block WINDOW regs CAPS notify:wait txi:wait rxi:wait
+                  THREAD rxsciirq PRIORITY 1 ENTRY irq_entry ARG block WINDOW regs CAPS notify:wait txi:wait rxi:wait eri:wait
                   THREAD service ENTRY uart::console_thread ARG block CAPS ep:wait notify:signal:doorbell)

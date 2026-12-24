@@ -109,7 +109,7 @@ struct kos_driver_instance
     struct kos_driver_launch* launch;
     uint16_t window;      // the place of its register window in the spawn list of the thread that
                           // drives it, KOS_TABLE_NONE for none
-    struct kos_driver_line lines[2]; // its lines by role
+    struct kos_driver_line lines[3]; // its lines by role
     uint8_t line_count;
 };
 

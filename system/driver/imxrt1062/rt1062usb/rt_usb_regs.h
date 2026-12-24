@@ -6,7 +6,8 @@
 // and the CCGR6 gate are the kernel's (arch/arm/chip/imxrt1062/).
 //
 //   - The controller is a BUS MASTER, so a wrong field corrupts memory at DMA time instead
-//     of faulting at the poke site. Coherency rests on KICKOS_IMXRT_DCACHE=OFF.
+//     of faulting at the poke site. Coherency rests on the driver's block being uncached
+//     (BLOCK_CACHE in its declaration), the L1 D-cache being on by default.
 //   - Three per-endpoint bit conventions meet here. ENDPTPRIME / ENDPTFLUSH /
 //     ENDPTSTAT / ENDPTCOMPLETE put OUT endpoint n at bit n and IN at bit 16 + n
 //     (RM 42.7.35, 42.7.38); the dQH list puts OUT at index 2n and IN at 2n + 1

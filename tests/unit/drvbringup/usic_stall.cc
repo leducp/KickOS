@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// The XMC4800 USIC SSC engine (system/driver/xmc4800/xmcssc/spi_usic.cc) over a host buffer for
-// its window. The fake kos_notify_wait plays the line: a case decides how long a word takes to
-// raise its receive event, or that the line goes silent from some word on. A silent line must end
-// the transfer -KOS_EIO with the channel stopped and its chip select idle; a word at the slowest
-// clock setting and the longest delays must still complete.
+// The XMC4800 USIC SSC engine (system/driver/xmc4800/xmcssc/spi_usic.cc) over a model of its
+// channel: the receive buffer is two words deep, a read of RBUF releases the older one (RM
+// 18.2.6.1), and stopping the protocol leaves it alone. The fake kos_notify_wait plays the line: a
+// case decides how long a word takes to raise its receive event, that the line goes silent from
+// some word on, or that the thread dies there. A silent line must end the transfer -KOS_EIO with
+// the channel stopped and its chip select idle; a word at the slowest clock setting and the longest
+// delays must still complete; a driver opened after one that died must receive its own words alone.
 //
 // What this cannot witness: the bound's margin over a real word on silicon (xmc4800-relax).
 
@@ -18,6 +20,8 @@
 #include "window_fake.h"
 
 #include <gtest/gtest.h>
+
+#include <deque>
 
 #include <stdint.h>
 #include <stdio.h>
@@ -43,7 +47,18 @@ namespace
     // Eight bits plus four slave-select delays of 4 x 32 shift clocks each, at the exact rate.
     constexpr uint64_t SLOW_WORD_US = (520ull * 1000000ull * 2097152ull + PERIPH_HZ - 1u) / PERIPH_HZ;
 
-    alignas(512) uint32_t g_window[0x200u / 4u];
+    // The channel's registers but RBUF, at the address the window names.
+    constexpr uintptr_t BASE = 0x40030200u;
+    constexpr uint32_t WINDOW_SIZE = 0x200u;
+    constexpr size_t RBUF_DEPTH = 2u;
+    uint32_t g_window[WINDOW_SIZE / 4u];
+    std::deque<uint32_t> g_rbuf;
+
+    // The thread that waits is cancelled.
+    struct Death
+    {
+    };
+    bool g_dies = false;
 
     // The one place of the calling thread's spawn list that holds a window.
     constexpr uint32_t PLACE = 1u;
@@ -71,6 +86,8 @@ namespace
         void SetUp() override
         {
             memset(g_window, 0, sizeof(g_window));
+            g_rbuf.clear();
+            g_dies = false;
             g_word_us = 0;
             g_silent_from = NEVER;
             g_lands_late = false;
@@ -81,15 +98,19 @@ namespace
             g_fmr_at_poll = 0;
             g_pscr_at_poll = 0;
 
-            kickos::test::g_window = {PLACE, reinterpret_cast<uintptr_t>(g_window), sizeof(g_window),
-                                      KOS_WINDOW_DEVICE, nullptr};
+            kickos::test::g_window = {PLACE, BASE, WINDOW_SIZE, KOS_WINDOW_DEVICE, nullptr};
+            ASSERT_EQ(open_bus(&bus_), 0);
+            ASSERT_GT(open_device(&dev_), 0);
+        }
+
+        int32_t open_bus(struct kos_spi_bus* b)
+        {
             struct kos_spi_bus_config cfg = {};
             cfg.irq = 3;
             cfg.notify = 4;
             cfg.notify_bit = 0u;
             cfg.irq_index = 1u;
-            ASSERT_EQ(kos_spi_bus_open_window(&bus_, PLACE, nullptr, &cfg), 0);
-            ASSERT_GT(open_device(&dev_), 0);
+            return kos_spi_bus_open_window(b, PLACE, nullptr, &cfg);
         }
 
         int32_t open_device(struct kos_spi_device* d)
@@ -111,6 +132,34 @@ namespace
     };
 }
 
+uint32_t mmio_read(uintptr_t addr, uint32_t width)
+{
+    EXPECT_EQ(width, 4u);
+    uintptr_t const reg = addr - BASE;
+    if (reg != ru::off::RBUF)
+    {
+        return word(reg);
+    }
+    if (g_rbuf.empty())
+    {
+        return 0u;
+    }
+    uint32_t const oldest = g_rbuf.front();
+    g_rbuf.pop_front();
+    return oldest;
+}
+
+void mmio_write(uintptr_t addr, uint32_t width, uint32_t value)
+{
+    EXPECT_EQ(width, 4u);
+    uintptr_t const reg = addr - BASE;
+    word(reg) = value;
+    if (reg == ru::off::PSCR)
+    {
+        word(ru::off::PSR) &= ~(value & RX_FLAGS);
+    }
+}
+
 extern "C"
 {
     int kos_notify_bind(kos_cap_t)
@@ -125,11 +174,6 @@ extern "C"
 
     int kos_notify_wait(uint32_t, kos_monotonic_t until, uint32_t*)
     {
-        // PSCR is write-1-to-clear on PSR, which a host buffer only stores.
-        uint32_t const pscr = word(ru::off::PSCR);
-        word(ru::off::PSR) &= ~(pscr & RX_FLAGS);
-        word(ru::off::PSCR) = 0u;
-
         if (g_banked)
         {
             g_banked = false;
@@ -140,7 +184,7 @@ extern "C"
             g_polls++;
             g_ccr_at_poll = word(ru::off::CCR);
             g_fmr_at_poll = word(ru::off::FMR);
-            g_pscr_at_poll = pscr;
+            g_pscr_at_poll = word(ru::off::PSCR);
             return -KOS_ETIMEDOUT;
         }
 
@@ -159,8 +203,15 @@ extern "C"
         {
             return -KOS_ETIMEDOUT;
         }
-        word(ru::off::RBUF) = word(ru::off::TBUF0); // the engine's internal loop-back
+        if (g_rbuf.size() < RBUF_DEPTH)
+        {
+            g_rbuf.push_back(word(ru::off::TBUF0)); // the engine's internal loop-back
+        }
         word(ru::off::PSR) |= ru::PSR_AIF;
+        if (g_dies)
+        {
+            throw Death{};
+        }
         if (g_lands_late)
         {
             g_banked = true;
@@ -180,10 +231,16 @@ extern "C"
         return PERIPH_HZ;
     }
 
+    int kos_periph_enable(uint32_t window)
+    {
+        EXPECT_EQ(window, PLACE);
+        return 0;
+    }
+
     int kos_periph_reg_write(uint32_t window, uint32_t offset, uint32_t value)
     {
         EXPECT_EQ(window, PLACE);
-        memcpy(reinterpret_cast<unsigned char*>(g_window) + offset, &value, sizeof(value));
+        word(offset) = value;
         return 0;
     }
 }
@@ -216,6 +273,25 @@ TEST_F(UsicStall, the_transfer_after_a_stall_restarts_the_channel)
     EXPECT_EQ(word(ru::off::CCR), CCR_RUNNING);
     EXPECT_EQ(buf[0], 0xC3u);
     EXPECT_EQ(buf[1], 0x3Cu);
+}
+
+TEST_F(UsicStall, a_driver_opened_after_one_that_died_inside_a_word_receives_its_own_words)
+{
+    unsigned char last[1] = {0x5Au};
+    g_dies = true;
+    EXPECT_THROW(transfer(&dev_, last, sizeof(last)), Death);
+    g_dies = false;
+
+    ASSERT_EQ(open_bus(&bus_), 0);
+    ASSERT_GT(open_device(&dev_), 0);
+    for (int round = 0; round < 2; round++)
+    {
+        unsigned char buf[3] = {0x11u, 0x22u, 0x33u};
+        EXPECT_EQ(transfer(&dev_, buf, sizeof(buf)), 3);
+        EXPECT_EQ(buf[0], 0x11u) << "round " << round;
+        EXPECT_EQ(buf[1], 0x22u) << "round " << round;
+        EXPECT_EQ(buf[2], 0x33u) << "round " << round;
+    }
 }
 
 TEST_F(UsicStall, a_word_whose_event_races_the_expiry_is_still_progress)

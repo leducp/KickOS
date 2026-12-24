@@ -3,9 +3,9 @@
 //
 // RX72M SCI buffered IRQ-driven userspace UART driver.
 //
-// TXI and RXI are EDGE. TEI and ERI, group-interrupt sources, are LEVEL and are NOT claimed:
-// the error flags (ORER, FER, PER) are cleared inside kos_uart_read instead, so error
-// recovery waits for the next read. kos_uart_flush only polls TEND and clears nothing.
+// TXI and RXI are EDGE. ERI, a group-interrupt source, is LEVEL and is claimed because a frame in
+// error raises it alone, no RXI, and stops reception until kos_uart_read has cleared the error
+// flags (UM sec.42.3.9 p.2241). TEI, LEVEL too, is NOT claimed: kos_uart_flush polls TEND.
 //
 // The RX MPU checks every user-mode access over the whole address space, SFR aperture
 // included, with no carve-out (UM sec.17.1 and Table 17.1). 16 bytes is the MPU minimum,

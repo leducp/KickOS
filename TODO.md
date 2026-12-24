@@ -302,12 +302,12 @@ listed only for what no emulator and no host test shows.
 
 - [ ] `rootauth` wherever a capture of it exists, and `selftest` but on f411disco, frdmk64f and
       xmc4800-relax: their authority arms now claim an interrupt line where they muxed a pin (M11.8).
-- [ ] **UART receive has run on frdmk64f, pizero2350 and picopi alone**, since the bench tools send no
-      byte. Give them a host sender, then:
-      - run `uartirqwit` on every other board with a UART driver; the cables of f411disco and rx72m carry
-        no wire to the board's receive pin;
-      - on every part, show a byte with a framing, parity or break error dropped and counted, and an
-        overrun counted in `rx_dropped`; a noisy byte counted in `rx_noise` on f411disco, blackpill and
+- [ ] **UART receive has run on frdmk64f, pizero2350, picopi and rx72m alone**, since the bench tools
+      send no byte. Give them a host sender, then:
+      - run `uartirqwit` on every other board with a UART driver; the cable of f411disco carries no wire
+        to the board's receive pin;
+      - on every part, show a byte with a framing, parity or break error dropped and counted (rx72m has
+        shown a break), and an overrun counted in `rx_dropped`; a noisy byte counted in `rx_noise` on f411disco, blackpill and
         frdmk64f needs a line that is noisy and still frames;
       - send a byte to the CDC console of pizero2350. teensy41 has taken a few, from a terminal's echo.
 - [ ] **By eye, the terminal panic's LED blink:** teensy41, esp32-wroom, esp32c6-wroom, xmc4800-relax,
@@ -393,6 +393,8 @@ listed only for what no emulator and no host test shows.
 - [ ] Each task's code window is the whole 8 MiB of flash, kernel constants and boot header included.
 - [ ] `rt1062usb` trapping on USBSTS.SEI and coming back through its supervisor. Nothing here makes the
       controller's bus-master read fail.
+- [ ] `rt1062usb` with the descriptors of a driver that died left alone until the controller's reset
+      (`block_init`): an enumeration from power-on, then the driver killed in a loop while the host sends.
 - [ ] LPUART6's RX daisy routing its input to the console's RX pin. Needs a reader, so it goes with the
       LPUART engine.
 

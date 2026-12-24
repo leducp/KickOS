@@ -18,10 +18,10 @@
 // pages, "RM n.n.n" its printed section numbers.
 
 #include <kickos/driver/spi.h>
-#include <kickos/driver/window.h> // kos_device_window_regs
+#include <kickos/driver/window.h> // kos_device_block_regs
 
 #include <kickos/io/mmio.h> // r32
-#include <kickos/sys.h>     // kos_periph_reg_write, kos_periph_clock_hz, kos_notify_wait, ack
+#include <kickos/sys.h>     // kos_periph_enable, kos_periph_reg_write, kos_periph_clock_hz, kos_notify_wait, ack
 #include <kickos/sys/errno.h>
 #include <kickos/sys/table.h> // KOS_TABLE_NONE
 
@@ -39,6 +39,9 @@ namespace
     constexpr uint32_t FDR_WORD = ru::FDR_DM_FRACTIONAL | ru::FDR_STEP_367;
     constexpr uint32_t BRG_WORD = ru::BRG_PDIV_13 | ru::BRG_DCTQ_15 | ru::BRG_PCTQ_0;
     constexpr uint32_t CCR_WORD = ru::CCR_MODE_SSC | ru::CCR_RIEN | ru::CCR_AIEN;
+
+    // Up to the end of the last register the engine reaches.
+    constexpr uint32_t REGS_EXTENT = ru::off::TBUF0 + 4u;
 
     // SCTR field positions for the word size (FLE/WLE are N+1).
     constexpr unsigned SCTR_FLE_SHIFT = 16u;
@@ -189,7 +192,7 @@ int32_t kos_spi_bus_open_window(struct kos_spi_bus* b, uint32_t window, char con
     {
         return -KOS_EINVAL;
     }
-    uintptr_t const win = kos_device_window_regs(window);
+    uintptr_t const win = kos_device_block_regs(window, REGS_EXTENT);
     if (win == 0u)
     {
         return -KOS_EBADF;
@@ -199,11 +202,19 @@ int32_t kos_spi_bus_open_window(struct kos_spi_bus* b, uint32_t window, char con
     {
         return -KOS_EINVAL;
     }
-    b->regs = win;
-    b->window = static_cast<uint16_t>(window);
-    b->irq = cfg->irq;
-    b->notify = cfg->notify;
-    b->notify_bit = cfg->notify_bit;
+    // The module is held in reset after a start-up (RM 18.10).
+    int32_t const enabled = kos_periph_enable(window);
+    if (enabled != 0)
+    {
+        return enabled;
+    }
+    struct kos_spi_bus const found = {.regs = win,
+                                      .window = static_cast<uint16_t>(window),
+                                      .ep = KOS_CAP_NONE,
+                                      .board = nullptr,
+                                      .irq = cfg->irq,
+                                      .notify = cfg->notify,
+                                      .notify_bit = cfg->notify_bit};
 
     // The RM fixes the ORDER: KSCFG first (with MODEN=0 the channel is inaccessible except
     // through KSCFG), then every configuration register while CCR.MODE=0, then CCR last.
@@ -213,11 +224,18 @@ int32_t kos_spi_bus_open_window(struct kos_spi_bus* b, uint32_t window, char con
     uint32_t const kscfg_sync = r32(win + ru::off::KSCFG);
     __asm volatile("" : : "r"(kscfg_sync) : "memory");
 
-    if (not priv_write_verify(b, ru::off::FDR, FDR_WORD, ~FDR_RESULT_MASK))
+    // A driver that died inside a transfer left its protocol running and its last word in RBUF.
+    int32_t const stopped = stop_channel(&found);
+    if (stopped != 0)
+    {
+        return stopped;
+    }
+
+    if (not priv_write_verify(&found, ru::off::FDR, FDR_WORD, ~FDR_RESULT_MASK))
     {
         return -KOS_EPERM;
     }
-    if (not priv_write_verify(b, ru::off::BRG, BRG_WORD, 0xFFFFFFFFu))
+    if (not priv_write_verify(&found, ru::off::BRG, BRG_WORD, 0xFFFFFFFFu))
     {
         return -KOS_EPERM;
     }
@@ -228,7 +246,6 @@ int32_t kos_spi_bus_open_window(struct kos_spi_bus* b, uint32_t window, char con
                              | (7u << SCTR_FLE_SHIFT);
     r32(win + ru::off::TCSR) = TCSR_BASE;
     r32(win + ru::off::PCR) = ru::PCR_MSLSEN;
-    r32(win + ru::off::PSCR) = ru::PSCR_MSLS | PSCR_CLEAR_RX; // clear stale flags
 
     // Internal loop-back: DX0 receives the channel's own transmitter (input "G"). Input-stage
     // config must be done while CCR.MODE=0 (RM p.18-57).
@@ -238,10 +255,11 @@ int32_t kos_spi_bus_open_window(struct kos_spi_bus* b, uint32_t window, char con
     r32(win + ru::off::INPR) =
         (cfg->irq_index << ru::INPR_RINP_SHIFT) | (cfg->irq_index << ru::INPR_AINP_SHIFT);
 
-    if (not priv_write_verify(b, ru::off::CCR, CCR_WORD, 0xFFFFFFFFu))
+    if (not priv_write_verify(&found, ru::off::CCR, CCR_WORD, 0xFFFFFFFFu))
     {
         return -KOS_EPERM;
     }
+    *b = found;
     return 0;
 }
 
@@ -383,11 +401,6 @@ int32_t kos_spi_transfer(struct kos_spi_device* d, struct kos_bus_seg const* seg
     r32(win + ru::off::SCTR) = d->prog[PROG_SCTR];
     r32(win + ru::off::PCR) = d->prog[PROG_PCR];
 
-    volatile uint32_t* tcsr = reinterpret_cast<volatile uint32_t*>(win + ru::off::TCSR);
-    volatile uint32_t* pscr = reinterpret_cast<volatile uint32_t*>(win + ru::off::PSCR);
-    volatile uint32_t* rbuf = reinterpret_cast<volatile uint32_t*>(win + ru::off::RBUF);
-    volatile uint32_t* tbuf0 = reinterpret_cast<volatile uint32_t*>(win + ru::off::TBUF0);
-
     for (uint32_t i = 0; i < len; i++)
     {
         // Frame markers must be set BEFORE the TBUF write; they are sampled when TDV goes
@@ -404,9 +417,9 @@ int32_t kos_spi_transfer(struct kos_spi_device* d, struct kos_bus_seg const* seg
                 tcsr_val |= ru::TCSR_EOF;
             }
         }
-        *tcsr = tcsr_val;
+        r32(win + ru::off::TCSR) = tcsr_val;
 
-        *tbuf0 = static_cast<uint32_t>(buf[i]) & 0xFFu; // TDV=1 -> clock one frame
+        r32(win + ru::off::TBUF0) = static_cast<uint32_t>(buf[i]) & 0xFFu; // TDV=1 -> clock one frame
 
         // The wait rearms the line itself, so the ack below is the EARLY rearm and not the only
         // one. A failed wait whose word did land, its event racing the expiry, is still progress.
@@ -427,10 +440,11 @@ int32_t kos_spi_transfer(struct kos_spi_device* d, struct kos_bus_seg const* seg
             }
             return -KOS_EIO;
         }
-        buf[i] = static_cast<unsigned char>(*rbuf & 0xFFu); // read releases RBUF
+        buf[i] = static_cast<unsigned char>(r32(win + ru::off::RBUF) & 0xFFu); // read releases RBUF
 
-        *pscr = PSCR_CLEAR_RX; // W1C AIF/RIF BEFORE re-arm: an un-cleared level re-asserts
-                               // the line on unmask and storms it.
+        // W1C AIF/RIF BEFORE re-arm: an un-cleared level re-asserts the line on unmask and
+        // storms it.
+        r32(win + ru::off::PSCR) = PSCR_CLEAR_RX;
         if (waited != 0)
         {
             // The late event banked its bit after the expiry; left, the next word's wait takes it.
@@ -441,7 +455,7 @@ int32_t kos_spi_transfer(struct kos_spi_device* d, struct kos_bus_seg const* seg
 
     if (cs_hw)
     {
-        *pscr = ru::PSCR_MSLS; // defensively force MSLS inactive after the EOF word
+        r32(win + ru::off::PSCR) = ru::PSCR_MSLS; // defensively force MSLS inactive after the EOF word
     }
     return static_cast<int32_t>(len);
 }
