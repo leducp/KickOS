@@ -41,12 +41,11 @@ extern "C" void kfault_terminate(void) __attribute__((noreturn));
 // - arch_rv_hw_take: the line the interrupt is for, claimed at the controller so that it is
 //   no longer asserted for that line, or 0 where nothing is left to claim.
 // - arch_rv_hw_mask and arch_rv_hw_unmask: the line gated at the controller for this hart.
-// - arch_rv_hw_unmask and arch_rv_hw_clear_pending: every store made before the call ordered
+// - arch_rv_hw_unmask: the line's claim completed, and every store made before the call ordered
 //   ahead of the store that lets the line interrupt again (arch_irq_unmask in arch.h).
 extern "C" int arch_rv_hw_init(void);
 extern "C" void arch_rv_hw_mask(int line);
 extern "C" void arch_rv_hw_unmask(int line);
-extern "C" void arch_rv_hw_clear_pending(int line);
 extern "C" int arch_rv_hw_take(void);
 
 // 0 keeps only the one-line fault marker.
@@ -603,7 +602,6 @@ void arch_irq_clear_pending(int line)
     take_posts(me, row);
     row.pending = row.pending.load() & ~bit;
     row.raised = row.raised.load() & ~bit;
-    arch_rv_hw_clear_pending(line);
     if (row.raised.load() != 0u)
     {
         // The take may have raised other lines, and only the dispatch delivers them.
@@ -727,7 +725,6 @@ void arch_irq_clear_pending(int line)
     }
     arch_irq_state_t s = arch_irq_save();
     (void)take_bit(&g_irq_pending, 1u << line);
-    arch_rv_hw_clear_pending(line);
     arch_irq_restore(s);
 }
 

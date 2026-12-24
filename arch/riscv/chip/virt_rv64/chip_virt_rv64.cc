@@ -102,8 +102,6 @@ namespace
     // `riscv,ndev` of the device tree QEMU publishes.
     constexpr uint32_t PLIC_SOURCES = 95;
 
-    uint32_t g_plic_owed = 0;
-
     // Only while the core index is mhartid and the machine gives hart N the S context 2N + 1.
     uint32_t plic_context(void)
     {
@@ -345,17 +343,12 @@ void arch_rv_hw_mask(int line)
 
 void arch_rv_hw_unmask(int line)
 {
-    plic::line_unmask(PLIC_BASE, plic_context(), KICKOS_IRQ_FREE_BASE, &g_plic_owed, line);
-}
-
-void arch_rv_hw_clear_pending(int line)
-{
-    plic::line_clear_pending(PLIC_BASE, plic_context(), KICKOS_IRQ_FREE_BASE, &g_plic_owed, line);
+    plic::line_unmask(PLIC_BASE, plic_context(), KICKOS_IRQ_FREE_BASE, line);
 }
 
 int arch_rv_hw_take(void)
 {
-    return plic::line_take(PLIC_BASE, plic_context(), &g_plic_owed);
+    return plic::line_take(PLIC_BASE, plic_context());
 }
 
 void arch_shutdown(int status)
