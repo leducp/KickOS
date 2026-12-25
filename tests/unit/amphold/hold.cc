@@ -353,7 +353,7 @@ namespace kickos
             seat_receiver(1, PRIO_RECEIVER, &ep);
             wake_next_park(call_arrives);
             uint32_t const answers = answer_ring().head.v[0].load();
-            uint32_t const faults = amp::counts(ME).deliver_fault.load();
+            uint32_t const faults = amp::counts(ME).of[KOS_AMP_COUNT_DELIVER_FAULT].load();
             g_ipc_seam_refuse_write = reinterpret_cast<uintptr_t>(g_rbuf);
 
             kos_reply_recv_opts opts{};
@@ -363,7 +363,7 @@ namespace kickos
             EXPECT_EQ(g_tail_at_service, g_tail_before);
             EXPECT_EQ(rc, -KOS_EFAULT);
             EXPECT_EQ(opts.info.reply_cap, KOS_CAP_NONE);
-            EXPECT_EQ(amp::counts(ME).deliver_fault.load(), faults + 1u);
+            EXPECT_EQ(amp::counts(ME).of[KOS_AMP_COUNT_DELIVER_FAULT].load(), faults + 1u);
             ASSERT_EQ(answer_ring().head.v[0].load(), answers + 1u);
             EXPECT_TRUE(faulted_at(answers, PEER_TAG)) << "the far caller was told it was answered";
             EXPECT_EQ(call_ring().tail.v[SERVED.index].load(), g_tail_before + 1u);
@@ -1034,7 +1034,7 @@ namespace kickos
             Thread* const r = seat_receiver(1, PRIO_RECEIVER, &ep);
             wake_next_park(call_arrives);
             uint32_t const answers = answer_ring().head.v[0].load();
-            uint32_t const faults = amp::counts(ME).deliver_fault.load();
+            uint32_t const faults = amp::counts(ME).of[KOS_AMP_COUNT_DELIVER_FAULT].load();
             kos_reply_recv_opts refused{};
             g_ipc_seam_refuse_write = reinterpret_cast<uintptr_t>(&refused.info);
 
@@ -1045,7 +1045,7 @@ namespace kickos
             EXPECT_EQ(refused.info.reply_cap, KOS_CAP_NONE);
             EXPECT_EQ(cap_reply_live(r), 0u)
                 << "the capability the receiver was never told of stayed installed";
-            EXPECT_EQ(amp::counts(ME).deliver_fault.load(), faults + 1u);
+            EXPECT_EQ(amp::counts(ME).of[KOS_AMP_COUNT_DELIVER_FAULT].load(), faults + 1u);
             ASSERT_EQ(answer_ring().head.v[0].load(), answers + 1u)
                 << "the far caller is unanswered";
             EXPECT_TRUE(faulted_at(answers, PEER_TAG));
@@ -1550,14 +1550,14 @@ namespace kickos
             uint32_t far = KCAP_INVALID;
             Thread* const c = seat_caller(1, PRIO_RECEIVER, &far);
             wake_next_park(refusal_arrives);
-            uint32_t const drops = amp::counts(ME).reply_drop.load();
+            uint32_t const drops = amp::counts(ME).of[KOS_AMP_COUNT_REPLY_DROP].load();
 
             int32_t const rc = call(far);
 
             EXPECT_EQ(rc, -KOS_ECONNREFUSED);
             EXPECT_TRUE(cbuf_holds(g_cbuf, REQUEST_FILL, CALL_LEN));
             EXPECT_EQ(c->far_hold, 0u);
-            EXPECT_EQ(amp::counts(ME).reply_drop.load(), drops);
+            EXPECT_EQ(amp::counts(ME).of[KOS_AMP_COUNT_REPLY_DROP].load(), drops);
             EXPECT_EQ(reply_ring().tail.v[0].load(), g_reply_tail_before + 1u)
                 << "the refusal's slot was never released";
             EXPECT_EQ(amphold::g_raise_mask & PEER_CORE_BIT, PEER_CORE_BIT);
@@ -1598,14 +1598,14 @@ namespace kickos
             uint32_t far = KCAP_INVALID;
             Thread* const c = seat_caller(1, PRIO_RECEIVER, &far);
             wake_next_park(empty_reply_arrives);
-            uint32_t const drops = amp::counts(ME).reply_drop.load();
+            uint32_t const drops = amp::counts(ME).of[KOS_AMP_COUNT_REPLY_DROP].load();
 
             int32_t const rc = call(far);
 
             EXPECT_EQ(rc, 0);
             EXPECT_TRUE(cbuf_holds(g_cbuf, REQUEST_FILL, CALL_LEN));
             EXPECT_EQ(c->far_hold, 0u);
-            EXPECT_EQ(amp::counts(ME).reply_drop.load(), drops);
+            EXPECT_EQ(amp::counts(ME).of[KOS_AMP_COUNT_REPLY_DROP].load(), drops);
             EXPECT_EQ(reply_ring().tail.v[0].load(), g_reply_tail_before + 1u)
                 << "the empty reply's slot was never released";
             EXPECT_EQ(amphold::g_raise_mask & PEER_CORE_BIT, PEER_CORE_BIT);
@@ -1669,14 +1669,14 @@ namespace kickos
             uint32_t far = KCAP_INVALID;
             seat_caller(1, PRIO_RECEIVER, &far);
             wake_next_park(reply_arrives);
-            uint32_t const faults = amp::counts(ME).deliver_fault.load();
+            uint32_t const faults = amp::counts(ME).of[KOS_AMP_COUNT_DELIVER_FAULT].load();
             g_ipc_seam_refuse_write = reinterpret_cast<uintptr_t>(g_cbuf);
 
             int32_t const rc = call(far);
             g_ipc_seam_refuse_write = 0;
 
             EXPECT_EQ(rc, -KOS_EFAULT);
-            EXPECT_EQ(amp::counts(ME).deliver_fault.load(), faults + 1u);
+            EXPECT_EQ(amp::counts(ME).of[KOS_AMP_COUNT_DELIVER_FAULT].load(), faults + 1u);
             EXPECT_EQ(reply_ring().tail.v[0].load(), g_reply_tail_before + 1u);
         }
 
@@ -1687,13 +1687,13 @@ namespace kickos
             uint32_t far = KCAP_INVALID;
             Thread* const c = seat_caller(1, PRIO_RECEIVER, &far);
             wake_next_park(timed_out_then_reply_arrives);
-            uint32_t const drops = amp::counts(ME).reply_drop.load();
+            uint32_t const drops = amp::counts(ME).of[KOS_AMP_COUNT_REPLY_DROP].load();
 
             int32_t const rc = call(far);
 
             EXPECT_EQ(rc, -KOS_ETIMEDOUT);
             EXPECT_EQ(g_hold_at_service, 0u) << "a caller no longer waiting was handed the slot";
-            EXPECT_EQ(amp::counts(ME).reply_drop.load(), drops + 1u);
+            EXPECT_EQ(amp::counts(ME).of[KOS_AMP_COUNT_REPLY_DROP].load(), drops + 1u);
             EXPECT_EQ(g_reply_tail_at_service, g_reply_tail_before + 1u)
                 << "a reply nobody lands was left holding the ring";
             EXPECT_EQ(g_credit_at_service, PEER_CORE_BIT);
@@ -1977,7 +1977,7 @@ namespace kickos
         {
             uint32_t far = KCAP_INVALID;
             g_caller = seat_caller(1, PRIO_RECEIVER, &far);
-            uint32_t const sent = amp::counts(ME).sent.load();
+            uint32_t const sent = amp::counts(ME).of[KOS_AMP_COUNT_SENT].load();
             uint16_t const seq = g_caller->call_seq;
 
             EXPECT_EQ(send_far(far, DEADLINE_POLL), -KOS_EAGAIN) << "an empty ring";
@@ -1985,11 +1985,11 @@ namespace kickos
             fill_outbound(far);
             ASSERT_FALSE(HasFailure());
             uint32_t const head = outbound_ring().head.v[OUTBOUND.index].load();
-            uint32_t const refused = amp::counts(ME).send_refused.load();
+            uint32_t const refused = amp::counts(ME).of[KOS_AMP_COUNT_SEND_REFUSED].load();
             EXPECT_EQ(send_far(far, DEADLINE_POLL), -KOS_EAGAIN) << "a full ring";
             EXPECT_EQ(outbound_ring().head.v[OUTBOUND.index].load(), head);
-            EXPECT_EQ(amp::counts(ME).send_refused.load(), refused);
-            EXPECT_EQ(amp::counts(ME).sent.load(), sent + OUTBOUND.slots);
+            EXPECT_EQ(amp::counts(ME).of[KOS_AMP_COUNT_SEND_REFUSED].load(), refused);
+            EXPECT_EQ(amp::counts(ME).of[KOS_AMP_COUNT_SENT].load(), sent + OUTBOUND.slots);
             EXPECT_EQ(g_caller->call_seq, seq);
             EXPECT_EQ(g_caller->wait_kind, WAIT_NONE);
         }
@@ -2120,13 +2120,13 @@ namespace kickos
             poison_cbuf();
             uint32_t const head = outbound_ring().head.v[OUTBOUND.index].load();
             uint16_t const seq = g_caller->call_seq;
-            uint32_t const refused = amp::counts(ME).send_refused.load();
+            uint32_t const refused = amp::counts(ME).of[KOS_AMP_COUNT_SEND_REFUSED].load();
 
             EXPECT_EQ(call_far(far, NOW), -KOS_ETIMEDOUT);
             EXPECT_EQ(call_far(far, DEADLINE_POLL), -KOS_EAGAIN);
             EXPECT_EQ(outbound_ring().head.v[OUTBOUND.index].load(), head);
             EXPECT_EQ(g_caller->call_seq, seq);
-            EXPECT_EQ(amp::counts(ME).send_refused.load(), refused);
+            EXPECT_EQ(amp::counts(ME).of[KOS_AMP_COUNT_SEND_REFUSED].load(), refused);
             EXPECT_EQ(g_caller->wait_kind, WAIT_NONE);
             EXPECT_TRUE(cbuf_holds(g_cbuf, REQUEST_FILL, CALL_LEN));
         }
@@ -2397,7 +2397,7 @@ namespace kickos
             fill_outbound(far);
             ASSERT_FALSE(HasFailure());
             uint32_t const head = outbound_ring().head.v[OUTBOUND.index].load();
-            uint32_t const refused = amp::counts(ME).send_refused.load();
+            uint32_t const refused = amp::counts(ME).of[KOS_AMP_COUNT_SEND_REFUSED].load();
             wake_next_park(unrelated_doorbell_then_peer_frees_a_slot_then_acks);
 
             int32_t const rc = send_far(far, KOS_LIMIT_NONE);
@@ -2406,7 +2406,7 @@ namespace kickos
             EXPECT_EQ(outbound_ring().head.v[OUTBOUND.index].load(), head + 1u);
             EXPECT_TRUE(published_at(head, g_acked_tag));
             EXPECT_EQ(g_caller->wait_kind, WAIT_NONE);
-            EXPECT_EQ(amp::counts(ME).send_refused.load(), refused)
+            EXPECT_EQ(amp::counts(ME).of[KOS_AMP_COUNT_SEND_REFUSED].load(), refused)
                 << "a wait for a slot was counted as a refusal";
         }
 
@@ -2419,7 +2419,7 @@ namespace kickos
             poison_cbuf();
             uint32_t const head = outbound_ring().head.v[OUTBOUND.index].load();
             uint16_t const seq = g_caller->call_seq;
-            uint32_t const refused = amp::counts(ME).send_refused.load();
+            uint32_t const refused = amp::counts(ME).of[KOS_AMP_COUNT_SEND_REFUSED].load();
             wake_next_park(peer_frees_a_slot_then_replies);
 
             int32_t const rc = call(far);
@@ -2430,7 +2430,7 @@ namespace kickos
             EXPECT_EQ(g_caller->call_seq, static_cast<uint16_t>(seq + 1u))
                 << "the wait for a slot spent a sequence";
             EXPECT_EQ(g_caller->far_hold, 0u);
-            EXPECT_EQ(amp::counts(ME).send_refused.load(), refused)
+            EXPECT_EQ(amp::counts(ME).of[KOS_AMP_COUNT_SEND_REFUSED].load(), refused)
                 << "a wait for a slot was counted as a refusal";
         }
 
@@ -2443,14 +2443,14 @@ namespace kickos
             poison_cbuf();
             uint32_t const head = outbound_ring().head.v[OUTBOUND.index].load();
             uint16_t const seq = g_caller->call_seq;
-            uint32_t const sent = amp::counts(ME).sent.load();
+            uint32_t const sent = amp::counts(ME).of[KOS_AMP_COUNT_SENT].load();
             wake_next_park(deadline_passes);
 
             int32_t const rc = call(far);
 
             EXPECT_EQ(rc, -KOS_ETIMEDOUT);
             EXPECT_EQ(outbound_ring().head.v[OUTBOUND.index].load(), head);
-            EXPECT_EQ(amp::counts(ME).sent.load(), sent);
+            EXPECT_EQ(amp::counts(ME).of[KOS_AMP_COUNT_SENT].load(), sent);
             EXPECT_EQ(g_caller->call_seq, seq);
             EXPECT_EQ(g_caller->far_hold, 0u);
             EXPECT_TRUE(cbuf_holds(g_cbuf, REQUEST_FILL, CALL_LEN));
@@ -2492,7 +2492,7 @@ namespace kickos
             fill_outbound(far);
             ASSERT_FALSE(HasFailure());
             uint32_t const head = outbound_ring().head.v[OUTBOUND.index].load();
-            uint32_t const sent = amp::counts(ME).sent.load();
+            uint32_t const sent = amp::counts(ME).of[KOS_AMP_COUNT_SENT].load();
             wake_next_park(killed_while_waiting);
 
             int32_t const rc = send_far(far, KOS_LIMIT_NONE);
@@ -2500,7 +2500,7 @@ namespace kickos
             EXPECT_EQ(rc, -KOS_ECANCELED);
             EXPECT_EQ(g_caller->wait_kind, WAIT_NONE);
             EXPECT_EQ(outbound_ring().head.v[OUTBOUND.index].load(), head);
-            EXPECT_EQ(amp::counts(ME).sent.load(), sent);
+            EXPECT_EQ(amp::counts(ME).of[KOS_AMP_COUNT_SENT].load(), sent);
 
             peer_frees_a_slot(g_caller);
             EXPECT_EQ(g_caller->state, ThreadState::RUNNING);
@@ -2897,11 +2897,11 @@ namespace kickos
 
             void hostile_reply_is_dropped(Thread const* c, amp::ReplyTag const& tag)
             {
-                uint32_t const drops = amp::counts(ME).reply_drop.load();
+                uint32_t const drops = amp::counts(ME).of[KOS_AMP_COUNT_REPLY_DROP].load();
                 peer_replies(tag);
                 uint32_t const tail_before = reply_ring().tail.v[0].load();
                 doorbell();
-                EXPECT_EQ(amp::counts(ME).reply_drop.load(), drops + 1u)
+                EXPECT_EQ(amp::counts(ME).of[KOS_AMP_COUNT_REPLY_DROP].load(), drops + 1u)
                     << "the refusal was not counted";
                 EXPECT_EQ(reply_ring().tail.v[0].load(), tail_before + 1u)
                     << "a reply nobody lands was left holding the ring";
@@ -2910,14 +2910,14 @@ namespace kickos
 
             void own_reply_completes(Thread const* c, amp::ReplyTag const& tag)
             {
-                uint32_t const drops = amp::counts(ME).reply_drop.load();
+                uint32_t const drops = amp::counts(ME).of[KOS_AMP_COUNT_REPLY_DROP].load();
                 peer_replies(tag);
                 uint32_t const tail_before = reply_ring().tail.v[0].load();
                 doorbell();
                 EXPECT_EQ(c->state, ThreadState::READY) << "the control did not complete";
                 EXPECT_NE(c->far_hold, 0u);
                 EXPECT_EQ(c->wait_result, static_cast<intptr_t>(REPLY_LEN));
-                EXPECT_EQ(amp::counts(ME).reply_drop.load(), drops);
+                EXPECT_EQ(amp::counts(ME).of[KOS_AMP_COUNT_REPLY_DROP].load(), drops);
                 EXPECT_EQ(reply_ring().tail.v[0].load(), tail_before);
             }
         }
@@ -3044,12 +3044,12 @@ namespace kickos
             EXPECT_FALSE(endpoint_is_far(reused)) << "the reused slot still carries the far route";
 
             uint32_t const out_head = outbound_ring().head.v[OUTBOUND.index].load();
-            uint32_t const sent = amp::counts(ME).sent.load();
+            uint32_t const sent = amp::counts(ME).of[KOS_AMP_COUNT_SENT].load();
             EXPECT_EQ(endpoint_send(local, reinterpret_cast<uintptr_t>(g_cbuf), CALL_LEN, 0u),
                       -KOS_EAGAIN);
             EXPECT_EQ(outbound_ring().head.v[OUTBOUND.index].load(), out_head)
                 << "the send crossed to the peer";
-            EXPECT_EQ(amp::counts(ME).sent.load(), sent);
+            EXPECT_EQ(amp::counts(ME).of[KOS_AMP_COUNT_SENT].load(), sent);
         }
 
         // --- the register fastpath at a node's posture -----------------------------------
@@ -3139,7 +3139,7 @@ namespace kickos
             Thread* const c = g_fs.c;
             amp::ReplyTag const tag = {kernel().threads.handle_for(kernel().threads.index_of(c)),
                                        amp::reply_seq(c->call_seq)};
-            uint32_t const drops = amp::counts(ME).reply_drop.load();
+            uint32_t const drops = amp::counts(ME).of[KOS_AMP_COUNT_REPLY_DROP].load();
             peer_replies(tag);
             uint32_t const tail_before = reply_ring().tail.v[0].load();
             doorbell();
@@ -3147,7 +3147,7 @@ namespace kickos
             EXPECT_EQ(c->far_hold, 0u) << "a caller with no continuation was handed a hold";
             EXPECT_EQ(c->state, ThreadState::BLOCKED);
             EXPECT_EQ(c->call_state, CALL_REPLY_WAIT);
-            EXPECT_EQ(amp::counts(ME).reply_drop.load(), drops + 1u);
+            EXPECT_EQ(amp::counts(ME).of[KOS_AMP_COUNT_REPLY_DROP].load(), drops + 1u);
             EXPECT_EQ(reply_ring().tail.v[0].load(), tail_before + 1u);
         }
 

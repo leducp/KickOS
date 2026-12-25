@@ -53,13 +53,13 @@ namespace
     TEST_F(NocacheAdmission, a_chip_that_programs_the_attribute_admits_the_grant)
     {
         g_region_seam.nocache = ARCH_MPU_NOCACHE_PROGRAMMED;
-        EXPECT_TRUE(kickos::grant_region_admissible(ARENA_BASE, 4096u, RW_NC, false));
+        EXPECT_TRUE(kickos::grant_region_admissible(ARENA_BASE, 4096u, RW_NC));
     }
 
     TEST_F(NocacheAdmission, a_chip_with_no_cache_in_the_path_admits_the_grant)
     {
         g_region_seam.nocache = ARCH_MPU_NOCACHE_ALREADY;
-        EXPECT_TRUE(kickos::grant_region_admissible(ARENA_BASE, 4096u, RW_NC, false));
+        EXPECT_TRUE(kickos::grant_region_admissible(ARENA_BASE, 4096u, RW_NC));
     }
 
     // THE ARM NO BOARD REACHES, and it must refuse HERE: every commit backend drops a
@@ -67,22 +67,22 @@ namespace
     TEST_F(NocacheAdmission, a_chip_that_cannot_express_the_attribute_refuses_the_grant)
     {
         g_region_seam.nocache = ARCH_MPU_NOCACHE_REFUSED;
-        EXPECT_FALSE(kickos::grant_region_admissible(ARENA_BASE, 4096u, RW_NC, false));
+        EXPECT_FALSE(kickos::grant_region_admissible(ARENA_BASE, 4096u, RW_NC));
     }
 
     // The refusal is keyed on the REQUEST, not on the chip.
     TEST_F(NocacheAdmission, a_refusing_chip_still_admits_an_ordinary_grant)
     {
         g_region_seam.nocache = ARCH_MPU_NOCACHE_REFUSED;
-        EXPECT_TRUE(kickos::grant_region_admissible(ARENA_BASE, 4096u, RW, false));
+        EXPECT_TRUE(kickos::grant_region_admissible(ARENA_BASE, 4096u, RW));
     }
 
     TEST_F(NocacheAdmission, the_memory_type_never_widens_what_geometry_refuses)
     {
         g_region_seam.nocache = ARCH_MPU_NOCACHE_PROGRAMMED;
-        EXPECT_FALSE(kickos::grant_region_admissible(ARENA_BASE + 1u, 4096u, RW_NC, false));
-        EXPECT_FALSE(kickos::grant_region_admissible(0x40000000u, 4096u, RW_NC, false));
-        EXPECT_FALSE(kickos::grant_region_admissible(ARENA_BASE, 0u, RW_NC, false));
+        EXPECT_FALSE(kickos::grant_region_admissible(ARENA_BASE + 1u, 4096u, RW_NC));
+        EXPECT_FALSE(kickos::grant_region_admissible(0x40000000u, 4096u, RW_NC));
+        EXPECT_FALSE(kickos::grant_region_admissible(ARENA_BASE, 0u, RW_NC));
     }
 
     // A region backend asks the chip's bus-master rows, as a translating one does.

@@ -142,8 +142,8 @@ namespace kickos
 
             {
                 IrqLock lock;
-                thread_cancel(victim, lock);
-                thread_cancel(victim, lock);
+                thread_cancel_kind(victim, CANCEL_KILL, lock);
+                thread_cancel_kind(victim, CANCEL_KILL, lock);
             }
 
             EXPECT_EQ(victim->cancel_kind, CANCEL_KILL) << "still the kind the first call wrote";
@@ -215,7 +215,7 @@ namespace kickos
 
             {
                 IrqLock lock;
-                thread_cancel(peer, lock);
+                thread_cancel_kind(peer, CANCEL_KILL, lock);
             }
             run_exit_faulted(0);
 
@@ -232,7 +232,7 @@ namespace kickos
             claim_the_line(waiter);
             {
                 IrqLock lock;
-                thread_cancel(waiter, lock);
+                thread_cancel_kind(waiter, CANCEL_KILL, lock);
             }
             // Armed even on an arm that must NOT park: an unarmed park is a fixture exit(1)
             // that takes the rest of the suite with it, and a waker nothing consumed is
@@ -305,7 +305,7 @@ namespace kickos
             attach_caps(waiter, CAP_WIDTH);
             {
                 IrqLock lock;
-                thread_cancel(waiter, lock);
+                thread_cancel_kind(waiter, CANCEL_KILL, lock);
             }
             EXPECT_EQ(notify_wait(waiter, LINE_BIT, KOS_LIMIT_NONE), -KOS_ECANCELED);
             EXPECT_EQ(g_switches, 0u);

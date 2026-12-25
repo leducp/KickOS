@@ -3,7 +3,6 @@
 
 #include <kickos/sync.h>
 #include <kickos/sched.h>
-#include <kickos/smptrace.h>
 #include <kickos/cap.h>
 #include <kickos/domain.h>
 #include <kickos/instance.h>
@@ -27,15 +26,6 @@ namespace kickos
     {
         KICKOS_ASSERT_EXCLUSION_HELD();
         Thread* best = wq_peek_highest(q);
-        // The search is recorded whether or not it found anything: an absent record says
-        // nobody looked, a different finding from looking and coming back empty.
-        KOS_TRACE(::kickos::KOS_TR_SEARCH, KOS_TRACE_ID(&q), KOS_TRACE_ID(best));
-        if (best == nullptr)
-        {
-            // The head too, so a queue that is genuinely empty is told apart from a search
-            // that read a queue the parked thread is not on.
-            KOS_TRACE(::kickos::KOS_TR_EMPTY, KOS_TRACE_ID(&q), KOS_TRACE_ID(q.head));
-        }
         if (best != nullptr)
         {
             q.unlink(&best->link);
@@ -102,8 +92,6 @@ namespace kickos
         uint32_t const epoch = park_queueless(c, kind, obj, held);
         c->wait_queue = &q;
         q.push_back(&c->link);
-        // BEFORE the reschedule, which on a stall never returns.
-        KOS_TRACE(::kickos::KOS_TR_PARK, KOS_TRACE_ID(c), KOS_TRACE_ID(&q));
         return epoch;
     }
 
@@ -383,12 +371,8 @@ namespace kickos
         // highest lent to any of them, until the wait with a limit in it ends.
         void pi_raise_chain(Thread* o, uint8_t p, Held held)
         {
-            for (int depth = 0; o != nullptr and depth <= kernel().threads.count(); depth++)
+            while (o != nullptr and o->prio < p)
             {
-                if (o->prio >= p)
-                {
-                    return;
-                }
                 sched::set_prio(o, p, held);
                 lender_moved(o);
                 o = pi_next(o);
@@ -399,12 +383,8 @@ namespace kickos
         // first thread the recompute leaves where it was.
         void pi_settle_from(Thread* o, uint8_t p, Held held)
         {
-            for (int depth = 0; depth <= kernel().threads.count(); depth++)
+            while (p != o->prio)
             {
-                if (p == o->prio)
-                {
-                    return;
-                }
                 sched::set_prio(o, p, held);
                 lender_moved(o);
                 o = pi_next(o);
@@ -424,34 +404,15 @@ namespace kickos
             }
         }
 
-#ifndef KICKOS_PI_DRAIN_POPS
-#define KICKOS_PI_DRAIN_POPS (kernel().threads.count() + 1)
-#endif
-
         // Each task a watch waiter's move marked has its threads recomputed, which can move
-        // another waiter and mark another task. From a consistent state one priority change moves
-        // each thread at most once, a lowered value never rising again within the drain nor a
-        // raised one falling, so a waiter marks at most once: passes <= W <= N, the thread slots,
-        // each recomputing the threads of the marked tasks and their mutex chains, up to N + 1
-        // each. A watched task is ended before it is lent to, its threads waiting on nothing, so
-        // in a state the ABI reaches a drain takes one pass. KICKOS_PI_DRAIN_POPS (N + 1) is not
-        // reached from a consistent state; past it the lends are left as they stand, silent in a
-        // release build as the mutex chain's bound is. A test posture lowers it to reach that arm.
+        // another waiter and mark another task. One priority change moves every thread the same
+        // way, up or down, so a drain ends.
         void pi_drain_deaths(Held held)
         {
             Kernel& k = kernel();
-            for (int pops = 0; k.watch_lend_owed; pops++)
+            while (k.watch_lend_owed)
             {
                 k.watch_lend_owed = false;
-                if (pops >= KICKOS_PI_DRAIN_POPS)
-                {
-                    KICKOS_DEBUG_ASSERT(KICKOS_PI_DRAIN_POPS < kernel().threads.count() + 1);
-                    for (Task& t : k.tasks())
-                    {
-                        (void)task_watch_lend_owed_take(&t);
-                    }
-                    return;
-                }
                 for (Task& t : k.tasks())
                 {
                     if (not task_watch_lend_owed_take(&t))
@@ -941,7 +902,6 @@ namespace kickos
             {
                 ListNode* const after = n->next;
                 Thread* const t = thread_of(n);
-                KOS_TRACE(::kickos::KOS_TR_SEARCH, KOS_TRACE_ID(&q), KOS_TRACE_ID(t));
                 n->next = nullptr;
                 n->prev = nullptr;
                 t->clear_wait_edge();

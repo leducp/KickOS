@@ -191,11 +191,11 @@ namespace kickos
         void peer_idle_publish()
         {
             uint32_t peers = 0;
-            for (KernelCore const core : KernelCores::peers())
+            for (uint32_t core = 1; core < KICKOS_KERNEL_CORES; core++)
             {
                 Thread* const tcb = &kernel().idle_tcb_peer[core - 1];
                 idle_build(tcb, g_peer_idle_stack[core - 1]);
-                sched::add_idle(tcb, core);
+                sched::add_idle(tcb, static_cast<KernelCore>(core));
                 peers |= 1u << core;
             }
             // AFTER every block above is complete: this is the release each peer's wait acquires.
@@ -268,8 +268,8 @@ namespace kickos
         console_buffer_init(); // after irq_init
         ktrace_init();
 #if KICKOS_AMP_NODE
-        // Before any node can be poked: the doorbell is open from arch_init, and a service
-        // reaching an unminted node refuses every message it was sent.
+        // Before any node can be poked: the doorbell is open from arch_init, and a service ahead
+        // of this one would read from cursors not yet taken from the window.
         amp::window_init();
 #if KICKOS_AMP_SHARE
         amp_share_clear();

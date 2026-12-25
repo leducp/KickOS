@@ -81,15 +81,13 @@ namespace kickos
 
     // Full admission policy for ONE prospective committed region (data or MMIO):
     //   size 0 / wrap                              -> refuse
-    //   hits a reserved block (authorized too)     -> refuse   [Rule 7 core]
+    //   hits a reserved block (every caller)       -> refuse   [Rule 7 core]
     //   memory type this chip cannot encode        -> refuse
-    //   DEV : authorized caller + exactly-encodable + inside an aperture + not a bit-band alias
+    //   DEV : exactly-encodable + inside an aperture + not a bit-band alias
     //   RAM : exactly encodable + confined to the user arena (every caller)
-    //
-    // `caller_authorized` is AUTH_MEMORY on the caller's authority cap. Only the DEV arm reads
-    // it.
-    bool grant_region_admissible(uintptr_t base, size_t size, uint32_t attr,
-                                 bool caller_authorized);
+    // Nothing here asks who may have a device: a caller acting for a thread checks its AUTH_MEMORY
+    // first.
+    bool grant_region_admissible(uintptr_t base, size_t size, uint32_t attr);
 
     // Boot self-check: every reserved block is well-formed, the static grantable extents are
     // reserved-disjoint, and no aperture meets them.
@@ -99,7 +97,7 @@ namespace kickos
     inline bool grant_window_in_aperture(uintptr_t, size_t) { return true; }
     inline bool grant_window_bus_master(uintptr_t, size_t) { return false; }
     // The memory-type arm survives with enforcement off.
-    inline bool grant_region_admissible(uintptr_t, size_t, uint32_t attr, bool)
+    inline bool grant_region_admissible(uintptr_t, size_t, uint32_t attr)
     {
         return grant_nocache_admissible(attr);
     }

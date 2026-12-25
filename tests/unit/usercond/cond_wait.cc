@@ -226,7 +226,7 @@ namespace kickos
             {
                 EXPECT_TRUE(on_cond(parked));
                 g_cond_parks++;
-                thread_cancel(parked, kickos::IrqLock());
+                thread_cancel_kind(parked, CANCEL_KILL, kickos::IrqLock());
             }
 
             // The waiter is CURRENT, and the holder the only other runnable thread on its core,

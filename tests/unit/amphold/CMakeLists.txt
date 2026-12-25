@@ -36,6 +36,9 @@ kickos_add_kseam(kickos_kseam_amp
 kickos_add_unit_test(NAME amp_hold SOURCES hold.cc
   LIBRARIES kickos_kseam_amp)
 
+kickos_add_unit_test(NAME amp_early SOURCES early.cc
+  LIBRARIES kickos_kseam_amp)
+
 # The endpoint badge's mint and its delivery on the local, fastpath and far paths, over the same
 # source set.
 kickos_add_unit_test(NAME ipc_badge SOURCES badge.cc stale_reply.cc

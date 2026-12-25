@@ -6,7 +6,6 @@
 #include <kickos/aspace.h>
 #include <kickos/notify.h>
 #include <kickos/sched.h>
-#include <kickos/smptrace.h>
 #include <kickos/start_watch.h>
 #include <kickos/cap.h>
 #include <kickos/console_tx.h>
@@ -124,11 +123,6 @@ namespace kickos
                        static_cast<uint16_t>(SCHED_ENTRY_RESEAT | (t - &k.threads.slots()[0])));
         }
 
-        void count_ask([[maybe_unused]] uint32_t peers, [[maybe_unused]] uint8_t prio)
-        {
-            KOS_TRACE(::kickos::KOS_TR_ASK, peers, prio);
-        }
-
         // Moves READY `t`, linked here, to where the policy's placement invariant puts it.
         // Returns this core's bit when its next pass takes it: a peer `t` is staged toward is
         // raised by the flush that publishes the entry.
@@ -147,7 +141,6 @@ namespace kickos
             }
             if (p.core != me)
             {
-                count_ask(1u << p.core, t->prio);
                 return 0;
             }
             return 1u << me;
@@ -183,7 +176,6 @@ namespace kickos
                 }
                 out.drop_asked[h] = out.drop_asked[h].load() + 1u;
                 out.raise = out.raise | (1u << h);
-                count_ask(1u << h, static_cast<uint8_t>(mine + 1));
             }
         }
 
@@ -208,7 +200,6 @@ namespace kickos
                 }
                 policy_on_remove(t);
                 publish_ready(t, c, me);
-                count_ask(1u << c, t->prio);
             }
         }
 
@@ -403,7 +394,6 @@ namespace kickos
 #endif
             }
             seat_running(next, me);
-            KOS_TRACE(::kickos::KOS_TR_RUN, KOS_TRACE_ID(next), next->prio);
             next->switch_count.store(next->switch_count.load() + 1u);
             // What the incoming thread may touch is installed here and nowhere else.
             (void)aspace_activate_for(next);
@@ -837,8 +827,6 @@ namespace kickos
             // readying an exited thread runs it in a slot the next spawn hands to another.
             if (t->state != ThreadState::BLOCKED)
             {
-                KOS_TRACE(::kickos::KOS_TR_REFUSED, KOS_TRACE_ID(t),
-                          static_cast<uint32_t>(static_cast<ThreadState>(t->state)));
                 return false;
             }
             t->state.to<ThreadState::READY>();
@@ -847,7 +835,6 @@ namespace kickos
             // is what makes a wake land where the waker runs.
             uint32_t const me = kickos_kernel_core();
             publish_ready(t, SCHED_HOME_FOR(t, me), me);
-            KOS_TRACE(::kickos::KOS_TR_READY, KOS_TRACE_ID(t), t->prio);
             if (t->notify_bound != KOS_NOTIFY_UNBOUND and notify_lend_woken(t))
             {
                 watch_lend_settle(held);
@@ -1246,23 +1233,6 @@ namespace kickos
             return kernel().current(kickos_kernel_core());
 #endif
         }
-        Thread* idle()
-        {
-            return kernel().idle(kickos_kernel_core());
-        }
-#if KICKOS_KERNEL_CORES > 1
-        bool is_idle(Thread const* t)
-        {
-            for (KernelCore const core : KernelCores::all())
-            {
-                if (kernel().idle(core) == t)
-                {
-                    return true;
-                }
-            }
-            return false;
-        }
-#endif
         [[gnu::hot]]
         uint64_t next_timed_event(Thread const* t)
         {

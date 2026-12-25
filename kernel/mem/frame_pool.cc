@@ -90,18 +90,7 @@ namespace kickos
         {
             return 0;
         }
-        size_t const g = arch_aspace_granule();
-        // The frames are already this caller's, so the loop needs no lock of its own.
-        for (size_t i = 0; i < pages; i++)
-        {
-            void* const p = frame_pool_ptr(run + static_cast<arch_phys_addr_t>(i * g));
-            if (p == nullptr)
-            {
-                frame_pool_free_run(run, pages);
-                return 0;
-            }
-            kmemset(p, 0, g);
-        }
+        kmemset(frame_pool_alias(run), 0, pages * arch_aspace_granule());
         return run;
     }
 

@@ -499,7 +499,7 @@ namespace kickos
                 << "the exit completes first, then hands over once, into the peer's exit";
         }
 
-        // The dying test in thread_cancel is the ONLY thing sparing a thread from its own
+        // The dying test in thread_cancel_kind is the ONLY thing sparing a thread from its own
         // group's cancel, and it has to cover two directions: the thread whose exit issued the
         // cancel, and a peer already tearing down when a second member goes. Without it the
         // two mark each other, and a second task_release on a slot already at zero is how that

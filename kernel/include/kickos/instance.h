@@ -75,64 +75,6 @@ namespace kickos
 #endif
     }
 
-    // The slots from `first` on, in order.
-    class KernelCores
-    {
-      public:
-        class Iterator
-        {
-          public:
-            KernelCore operator*() const
-            {
-                return static_cast<KernelCore>(at);
-            }
-            void operator++()
-            {
-                at++;
-            }
-            bool operator!=(Iterator other) const
-            {
-                return at != other.at;
-            }
-
-          private:
-            friend class KernelCores;
-            uint32_t at;
-        };
-
-        static constexpr KernelCores all()
-        {
-            return KernelCores(0u);
-        }
-
-        // Every slot but 0, the one kmain boots on.
-        static constexpr KernelCores peers()
-        {
-            return KernelCores(1u);
-        }
-
-        Iterator begin() const
-        {
-            Iterator i;
-            i.at = first;
-            return i;
-        }
-        Iterator end() const
-        {
-            Iterator i;
-            i.at = KICKOS_KERNEL_CORES;
-            return i;
-        }
-
-      private:
-        constexpr explicit KernelCores(uint32_t f)
-            : first(f)
-        {
-        }
-
-        uint32_t first;
-    };
-
     struct Kernel;
 
     // One cell per slot, reached only through Kernel's accessors. They sit on Kernel and not

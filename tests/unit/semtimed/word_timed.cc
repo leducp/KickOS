@@ -136,7 +136,7 @@ namespace kickos
 
             void cancel(Thread* parked)
             {
-                thread_cancel(parked, kickos::IrqLock());
+                thread_cancel_kind(parked, CANCEL_KILL, kickos::IrqLock());
             }
 
             void cancel_then_expire(Thread* parked)
@@ -640,7 +640,7 @@ namespace kickos
             Thread* const waiter = seat_waiter_over_holder();
             {
                 IrqLock lock;
-                thread_cancel(waiter, lock);
+                thread_cancel_kind(waiter, CANCEL_KILL, lock);
             }
 
             run_noreturn(wait_while_cancelled);
@@ -659,13 +659,13 @@ namespace kickos
             park_word_waiter(b, m);
             {
                 IrqLock lock;
-                thread_cancel(a, lock);
+                thread_cancel_kind(a, CANCEL_KILL, lock);
             }
             EXPECT_EQ(record(), m) << "a record with a waiter left was freed";
             EXPECT_EQ(a->wait_result, -KOS_ECANCELED);
             {
                 IrqLock lock;
-                thread_cancel(b, lock);
+                thread_cancel_kind(b, CANCEL_KILL, lock);
             }
             EXPECT_EQ(record(), nullptr) << "the emptied record was kept";
             EXPECT_EQ(g_word, PARKED) << "an abort wrote the word";

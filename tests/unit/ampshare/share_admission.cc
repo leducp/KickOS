@@ -81,25 +81,24 @@ namespace
 
     TEST(AmpShare, a_window_inside_the_share_is_admitted)
     {
-        EXPECT_TRUE(grant_region_admissible(SHARE, SHARE_SIZE, RW, false));
-        EXPECT_TRUE(grant_region_admissible(SHARE + MIN_REGION, MIN_REGION, RW, false));
-        EXPECT_TRUE(grant_region_admissible(SHARE + SHARE_SIZE - MIN_REGION, MIN_REGION, RW,
-                                            false));
+        EXPECT_TRUE(grant_region_admissible(SHARE, SHARE_SIZE, RW));
+        EXPECT_TRUE(grant_region_admissible(SHARE + MIN_REGION, MIN_REGION, RW));
+        EXPECT_TRUE(grant_region_admissible(SHARE + SHARE_SIZE - MIN_REGION, MIN_REGION, RW));
     }
 
     TEST(AmpShare, nothing_past_or_below_the_share_is)
     {
-        EXPECT_FALSE(grant_region_admissible(SHARE, SHARE_SIZE + MIN_REGION, RW, false));
-        EXPECT_FALSE(grant_region_admissible(SHARE + SHARE_SIZE, MIN_REGION, RW, false));
-        EXPECT_FALSE(grant_region_admissible(SHARE - MIN_REGION, 2u * MIN_REGION, RW, false));
-        EXPECT_FALSE(grant_region_admissible(SHARE - MIN_REGION, MIN_REGION, RW, false));
+        EXPECT_FALSE(grant_region_admissible(SHARE, SHARE_SIZE + MIN_REGION, RW));
+        EXPECT_FALSE(grant_region_admissible(SHARE + SHARE_SIZE, MIN_REGION, RW));
+        EXPECT_FALSE(grant_region_admissible(SHARE - MIN_REGION, 2u * MIN_REGION, RW));
+        EXPECT_FALSE(grant_region_admissible(SHARE - MIN_REGION, MIN_REGION, RW));
     }
 
     // The control: the arena's own confinement is unchanged.
     TEST(AmpShare, the_arena_is_still_admitted)
     {
-        EXPECT_TRUE(grant_region_admissible(ARENA_BASE, MIN_REGION, RW, false));
-        EXPECT_FALSE(grant_region_admissible(ARENA_BASE + ARENA_SIZE, MIN_REGION, RW, false));
+        EXPECT_TRUE(grant_region_admissible(ARENA_BASE, MIN_REGION, RW));
+        EXPECT_FALSE(grant_region_admissible(ARENA_BASE + ARENA_SIZE, MIN_REGION, RW));
     }
 
     // Seated once, for root: its holder names any part of it, and no other task names any.

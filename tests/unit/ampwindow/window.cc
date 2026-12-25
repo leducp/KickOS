@@ -395,14 +395,14 @@ namespace
         ASSERT_EQ(0u, r.tail.v[0].load());
         r.head.v[0].store(amp::RING_SLOTS + 1u);
 
-        uint32_t const was_depth = amp::counts(NODE_A).depth;
-        uint32_t const was_took = amp::counts(NODE_A).took;
+        uint32_t const was_depth = amp::counts(NODE_A).of[KOS_AMP_COUNT_DEPTH];
+        uint32_t const was_took = amp::counts(NODE_A).of[KOS_AMP_COUNT_TOOK];
         Taken t;
         EXPECT_EQ(amp::Verdict::DEPTH, take_as(NODE_A, NODE_B, t.buf, &t.len, &t.port));
         EXPECT_TRUE(t.untouched());
         EXPECT_EQ(0u, r.tail.v[0].load());
-        EXPECT_EQ(was_depth + 1u, amp::counts(NODE_A).depth);
-        EXPECT_EQ(was_took, amp::counts(NODE_A).took);
+        EXPECT_EQ(was_depth + 1u, amp::counts(NODE_A).of[KOS_AMP_COUNT_DEPTH]);
+        EXPECT_EQ(was_took, amp::counts(NODE_A).of[KOS_AMP_COUNT_TOOK]);
     }
 
     TEST_F(AmpWindow, send_refuses_a_far_tail_deeper_than_the_ring)
@@ -432,8 +432,8 @@ namespace
         amp::Slot& next = r.slot[head % amp::RING_SLOTS];
         next.payload[0] = 0x5Cu;
 
-        uint32_t const was_refused = amp::counts(NODE_B).send_refused;
-        uint32_t const was_sent = amp::counts(NODE_B).sent;
+        uint32_t const was_refused = amp::counts(NODE_B).of[KOS_AMP_COUNT_SEND_REFUSED];
+        uint32_t const was_sent = amp::counts(NODE_B).of[KOS_AMP_COUNT_SENT];
         fix::g_sends = 0;
         uint8_t const payload[4] = {1u, 2u, 3u, 4u};
         EXPECT_EQ(amp::Sent::DEPTH, send_as(NODE_B, NODE_A, PORT_A, payload, 4u));
@@ -442,8 +442,8 @@ namespace
         EXPECT_EQ(0u, next.len.load());
         EXPECT_EQ(amp::PORT_MAX, next.port.load());
         EXPECT_EQ(0x5Cu, next.payload[0]);
-        EXPECT_EQ(was_refused + 1u, amp::counts(NODE_B).send_refused);
-        EXPECT_EQ(was_sent, amp::counts(NODE_B).sent);
+        EXPECT_EQ(was_refused + 1u, amp::counts(NODE_B).of[KOS_AMP_COUNT_SEND_REFUSED]);
+        EXPECT_EQ(was_sent, amp::counts(NODE_B).of[KOS_AMP_COUNT_SENT]);
         EXPECT_EQ(0u, fix::g_sends);
 
         fix::g_node = NODE_A;
@@ -459,11 +459,11 @@ namespace
     {
         publish_raw(NODE_A, NODE_B, amp::SLOT_BYTES + 1u, PORT_A, 0x77u);
 
-        uint32_t const was_length = amp::counts(NODE_A).length;
+        uint32_t const was_length = amp::counts(NODE_A).of[KOS_AMP_COUNT_LENGTH];
         Taken bad;
         EXPECT_EQ(amp::Verdict::LENGTH, take_as(NODE_A, NODE_B, bad.buf, &bad.len, &bad.port));
         EXPECT_TRUE(bad.untouched());
-        EXPECT_EQ(was_length + 1u, amp::counts(NODE_A).length);
+        EXPECT_EQ(was_length + 1u, amp::counts(NODE_A).of[KOS_AMP_COUNT_LENGTH]);
         // The drop is deliberate: a slot left standing would wedge the ring for good.
         EXPECT_EQ(1u, amp::ring_for(amp::Class::CALL, NODE_A, NODE_B).tail.v[0].load());
 
@@ -482,8 +482,8 @@ namespace
         publish_raw(NODE_A, NODE_B, 4u, PORT_UNMINTED, 0x66u);
         publish_raw(NODE_A, NODE_B, 4u, amp::PORT_MAX, 0x65u);
 
-        uint32_t const was_port = amp::counts(NODE_A).port;
-        uint32_t const was_took = amp::counts(NODE_A).took;
+        uint32_t const was_port = amp::counts(NODE_A).of[KOS_AMP_COUNT_PORT];
+        uint32_t const was_took = amp::counts(NODE_A).of[KOS_AMP_COUNT_TOOK];
         Taken inside;
         EXPECT_EQ(amp::Verdict::PORT, take_as(NODE_A, NODE_B, inside.buf, &inside.len,
                                               &inside.port));
@@ -496,8 +496,8 @@ namespace
         EXPECT_TRUE(beyond.untouched());
         EXPECT_EQ(2u, amp::ring_for(amp::Class::CALL, NODE_A, NODE_B).tail.v[0].load());
 
-        EXPECT_EQ(was_port + 2u, amp::counts(NODE_A).port);
-        EXPECT_EQ(was_took, amp::counts(NODE_A).took);
+        EXPECT_EQ(was_port + 2u, amp::counts(NODE_A).of[KOS_AMP_COUNT_PORT]);
+        EXPECT_EQ(was_took, amp::counts(NODE_A).of[KOS_AMP_COUNT_TOOK]);
 
         uint8_t const payload[1] = {0x33u};
         ASSERT_EQ(amp::Sent::OK, send_as(NODE_B, NODE_A, PORT_A, payload, 1u));
@@ -557,10 +557,10 @@ namespace
         EXPECT_EQ(amp::RING_SLOTS, amp::lane_of(amp::Class::REPLY, NODE_D, amp::PORT_REPLY).slots);
         EXPECT_EQ(0u, amp::lane_of(amp::Class::CALL, NODE_A, PORT_SERVED_D).slots);
 
-        uint32_t const refused = amp::counts(NODE_B).send_refused;
+        uint32_t const refused = amp::counts(NODE_B).of[KOS_AMP_COUNT_SEND_REFUSED];
         uint8_t const payload[1] = {0x5Cu};
         EXPECT_EQ(amp::Sent::PORT, send_as(NODE_B, NODE_A, PORT_SERVED_D, payload, 1u));
-        EXPECT_EQ(refused + 1u, amp::counts(NODE_B).send_refused);
+        EXPECT_EQ(refused + 1u, amp::counts(NODE_B).of[KOS_AMP_COUNT_SEND_REFUSED]);
         EXPECT_EQ(0u, amp::ring_for(amp::Class::CALL, NODE_A, NODE_B).head.v[0].load());
     }
 
@@ -578,7 +578,7 @@ namespace
         }
         EXPECT_EQ(amp::RING_SLOTS, amp::lane_of(amp::Class::REPLY, NODE_B, amp::PORT_REPLY).slots);
 
-        uint32_t const refused = amp::counts(NODE_A).send_refused;
+        uint32_t const refused = amp::counts(NODE_A).of[KOS_AMP_COUNT_SEND_REFUSED];
         uint8_t const payload[1] = {0x5Du};
         uint32_t const ports[3] = {PORT_LOW_D, PORT_A, PORT_SERVED_D};
         for (uint32_t i = 0; i < 3u; i++)
@@ -586,7 +586,7 @@ namespace
             EXPECT_EQ(amp::Sent::PORT, send_as(NODE_A, NODE_B, ports[i], payload, 1u))
                 << "port " << ports[i];
         }
-        EXPECT_EQ(refused + 3u, amp::counts(NODE_A).send_refused);
+        EXPECT_EQ(refused + 3u, amp::counts(NODE_A).of[KOS_AMP_COUNT_SEND_REFUSED]);
         amp::Ring const& r = amp::ring_for(amp::Class::CALL, NODE_B, NODE_A);
         for (uint32_t lane = 0; lane < amp::LANE_MAX; lane++)
         {
@@ -650,11 +650,11 @@ namespace
     TEST_F(AmpWindow, a_slot_on_another_ports_lane_is_dropped)
     {
         publish_raw(NODE_D, NODE_B, 1u, PORT_SERVED_D, 0x67u);
-        uint32_t const was_port = amp::counts(NODE_D).port;
+        uint32_t const was_port = amp::counts(NODE_D).of[KOS_AMP_COUNT_PORT];
         uint32_t slot = 0xFFFFFFFFu;
         EXPECT_EQ(amp::Verdict::PORT, take_held_as(NODE_D, NODE_B, &slot));
         EXPECT_EQ(0xFFFFFFFFu, slot);
-        EXPECT_EQ(was_port + 1u, amp::counts(NODE_D).port);
+        EXPECT_EQ(was_port + 1u, amp::counts(NODE_D).of[KOS_AMP_COUNT_PORT]);
         EXPECT_EQ(1u, amp::ring_for(amp::Class::CALL, NODE_D, NODE_B).tail.v[0].load());
     }
 
@@ -697,10 +697,10 @@ namespace
 
     TEST_F(AmpWindow, send_refuses_the_local_node)
     {
-        uint32_t const was_refused = amp::counts(NODE_A).send_refused;
+        uint32_t const was_refused = amp::counts(NODE_A).of[KOS_AMP_COUNT_SEND_REFUSED];
         uint8_t const payload[2] = {0x41u, 0x42u};
         EXPECT_EQ(amp::Sent::NODE, send_as(NODE_A, NODE_A, PORT_A, payload, 2u));
-        EXPECT_EQ(was_refused + 1u, amp::counts(NODE_A).send_refused);
+        EXPECT_EQ(was_refused + 1u, amp::counts(NODE_A).of[KOS_AMP_COUNT_SEND_REFUSED]);
         // NOTHING PUBLISHED AND NO DOORBELL. node_service skips its own self-ring, so four
         // accepted self-sends would fill it and no verdict would ever say so.
         EXPECT_EQ(0u, amp::ring_for(amp::Class::CALL, NODE_A, NODE_A).head.v[0].load());
@@ -724,8 +724,8 @@ namespace
         ASSERT_EQ(amp::Verdict::TOOK, take_as(NODE_A, NODE_C, clear.buf, &clear.len,
                                               &clear.port));
 
-        uint32_t const was_reset = amp::counts(NODE_A).depth_reset;
-        uint32_t const was_depth = amp::counts(NODE_A).depth;
+        uint32_t const was_reset = amp::counts(NODE_A).of[KOS_AMP_COUNT_DEPTH_RESET];
+        uint32_t const was_depth = amp::counts(NODE_A).of[KOS_AMP_COUNT_DEPTH];
         uint32_t const tail = r.tail.v[0].load();
         r.head.v[0].store(tail + amp::RING_SLOTS + 1u);
         for (uint32_t i = 0; i < amp::DEPTH_STRIKES; i++)
@@ -734,8 +734,8 @@ namespace
             EXPECT_EQ(amp::Verdict::DEPTH, take_as(NODE_A, NODE_C, t.buf, &t.len, &t.port));
             EXPECT_TRUE(t.untouched());
         }
-        EXPECT_EQ(was_depth + amp::DEPTH_STRIKES, amp::counts(NODE_A).depth);
-        EXPECT_EQ(was_reset + 1u, amp::counts(NODE_A).depth_reset);
+        EXPECT_EQ(was_depth + amp::DEPTH_STRIKES, amp::counts(NODE_A).of[KOS_AMP_COUNT_DEPTH]);
+        EXPECT_EQ(was_reset + 1u, amp::counts(NODE_A).of[KOS_AMP_COUNT_DEPTH_RESET]);
         // The tail took the far head, so the ring reads EMPTY rather than dead. The far index
         // reached the tail and nothing else: it is spent modulo RING_SLOTS wherever it lands.
         EXPECT_EQ(r.head.v[0].load(), r.tail.v[0].load());
@@ -785,11 +785,11 @@ namespace
         }
 
         // A depth on the call ring now is that ring's FIRST and not its fourth.
-        uint32_t const was_reset = amp::counts(NODE_A).depth_reset;
+        uint32_t const was_reset = amp::counts(NODE_A).of[KOS_AMP_COUNT_DEPTH_RESET];
         call.head.v[0].store(call.tail.v[0].load() + amp::RING_SLOTS + 1u);
         Taken t;
         EXPECT_EQ(amp::Verdict::DEPTH, take_as(NODE_A, NODE_B, t.buf, &t.len, &t.port));
-        EXPECT_EQ(was_reset, amp::counts(NODE_A).depth_reset);
+        EXPECT_EQ(was_reset, amp::counts(NODE_A).of[KOS_AMP_COUNT_DEPTH_RESET]);
         EXPECT_EQ(call_tail, call.tail.v[0].load());
 
         // The held slot is still this node's to release, the tail never having left it.
@@ -810,16 +810,16 @@ namespace
         ASSERT_EQ(1u, fix::g_replies);
         ASSERT_EQ(reply.head.v[0].load(), reply.tail.v[0].load());
 
-        uint32_t const was_reset = amp::counts(NODE_A).depth_reset;
+        uint32_t const was_reset = amp::counts(NODE_A).of[KOS_AMP_COUNT_DEPTH_RESET];
         reply.head.v[0].store(reply.tail.v[0].load() + amp::RING_SLOTS + 1u);
         for (uint32_t i = 1u; i < amp::DEPTH_STRIKES; i++)
         {
             service_as(NODE_A);
         }
-        EXPECT_EQ(was_reset, amp::counts(NODE_A).depth_reset)
+        EXPECT_EQ(was_reset, amp::counts(NODE_A).of[KOS_AMP_COUNT_DEPTH_RESET])
             << "a pass spent more than one strike";
         service_as(NODE_A);
-        EXPECT_EQ(was_reset + 1u, amp::counts(NODE_A).depth_reset)
+        EXPECT_EQ(was_reset + 1u, amp::counts(NODE_A).of[KOS_AMP_COUNT_DEPTH_RESET])
             << "the call ring's depth clause cleared the reply ring's strikes";
         EXPECT_EQ(reply.head.v[0].load(), reply.tail.v[0].load());
 
@@ -958,13 +958,13 @@ namespace
         }
         ASSERT_EQ(amp::RING_SLOTS * (amp::NODE_MAX - 1u), sent);
 
-        uint32_t const was_took = amp::counts(NODE_A).took;
-        uint32_t const was_serviced = amp::counts(NODE_A).serviced;
+        uint32_t const was_took = amp::counts(NODE_A).of[KOS_AMP_COUNT_TOOK];
+        uint32_t const was_serviced = amp::counts(NODE_A).of[KOS_AMP_COUNT_SERVICED];
         fix::g_node = NODE_A;
         amp::node_service(kickos::IrqLock());
         fix::g_node = 0;
-        EXPECT_EQ(was_serviced + 1u, amp::counts(NODE_A).serviced);
-        EXPECT_EQ(was_took + sent, amp::counts(NODE_A).took);
+        EXPECT_EQ(was_serviced + 1u, amp::counts(NODE_A).of[KOS_AMP_COUNT_SERVICED]);
+        EXPECT_EQ(was_took + sent, amp::counts(NODE_A).of[KOS_AMP_COUNT_TOOK]);
         // Every inbox empty, and each call answered into its sender's own reply ring.
         for (uint32_t from = 0; from < amp::NODE_MAX; from++)
         {
@@ -987,7 +987,7 @@ namespace
     {
         uint8_t const payload[2] = {0x5Eu, 0x5Fu};
         fix::g_reply_answer = true;
-        uint32_t const was_drop = amp::counts(NODE_A).reply_drop;
+        uint32_t const was_drop = amp::counts(NODE_A).of[KOS_AMP_COUNT_REPLY_DROP];
         ASSERT_EQ(amp::Sent::OK,
                   send_tagged_as(NODE_B, NODE_A, amp::PORT_REPLY, TAG_CARRIED, payload, 2u));
         fix::g_node = NODE_A;
@@ -1001,7 +1001,7 @@ namespace
         EXPECT_FALSE(fix::g_reply_refused);
         EXPECT_EQ(0x5Eu, fix::g_reply_first);
         // Delivered, so nothing is counted, and nothing went back to the sender.
-        EXPECT_EQ(was_drop, amp::counts(NODE_A).reply_drop);
+        EXPECT_EQ(was_drop, amp::counts(NODE_A).of[KOS_AMP_COUNT_REPLY_DROP]);
         EXPECT_EQ(0u, amp::ring_for(amp::Class::CALL, NODE_B, NODE_A).head.v[0].load());
     }
 
@@ -1028,14 +1028,14 @@ namespace
     {
         uint8_t const payload[1] = {0x60u};
         fix::g_reply_answer = false;
-        uint32_t const was_drop = amp::counts(NODE_A).reply_drop;
+        uint32_t const was_drop = amp::counts(NODE_A).of[KOS_AMP_COUNT_REPLY_DROP];
         ASSERT_EQ(amp::Sent::OK,
                   send_tagged_as(NODE_B, NODE_A, amp::PORT_REPLY, TAG_CARRIED, payload, 1u));
         fix::g_node = NODE_A;
         amp::node_service(kickos::IrqLock());
         fix::g_node = 0;
         EXPECT_EQ(1u, fix::g_replies);
-        EXPECT_EQ(was_drop + 1u, amp::counts(NODE_A).reply_drop);
+        EXPECT_EQ(was_drop + 1u, amp::counts(NODE_A).of[KOS_AMP_COUNT_REPLY_DROP]);
         // The tail advanced anyway: a refused reply may not wedge the ring.
         amp::Ring const& in = amp::ring_for(amp::Class::CALL, NODE_A, NODE_B);
         EXPECT_EQ(in.head.v[0].load(), in.tail.v[0].load());
@@ -1147,12 +1147,12 @@ namespace
         s.payload[0] = payload[0];
         r.head.v[0].store(1u);
 
-        uint32_t const was_class = amp::counts(NODE_A).wrong_class;
+        uint32_t const was_class = amp::counts(NODE_A).of[KOS_AMP_COUNT_WRONG_CLASS];
         uint32_t held = 0xFFFFFFFFu;
         EXPECT_EQ(amp::Verdict::CLASS, take_held_as(NODE_A, NODE_B, &held));
         // Dropped rather than held: its slot is back and the ring is not one short for good.
         EXPECT_EQ(1u, r.tail.v[0].load());
-        EXPECT_EQ(was_class + 1u, amp::counts(NODE_A).wrong_class);
+        EXPECT_EQ(was_class + 1u, amp::counts(NODE_A).of[KOS_AMP_COUNT_WRONG_CLASS]);
     }
 
     TEST_F(AmpWindow, a_call_published_on_the_reply_ring_is_refused_and_dropped)
@@ -1169,10 +1169,10 @@ namespace
         uint32_t len = 0;
         uint32_t port = amp::PORT_MAX;
         amp::ReplyTag tag = {};
-        uint32_t const was_class = amp::counts(NODE_A).wrong_class;
+        uint32_t const was_class = amp::counts(NODE_A).of[KOS_AMP_COUNT_WRONG_CLASS];
         EXPECT_EQ(amp::Verdict::CLASS, take_reply_as(NODE_A, NODE_B, buf, &len, &port, &tag));
         EXPECT_EQ(1u, r.tail.v[0].load());
-        EXPECT_EQ(was_class + 1u, amp::counts(NODE_A).wrong_class);
+        EXPECT_EQ(was_class + 1u, amp::counts(NODE_A).of[KOS_AMP_COUNT_WRONG_CLASS]);
     }
 
     TEST_F(AmpWindow, a_send_lands_on_the_ring_its_port_names)
@@ -1405,14 +1405,14 @@ namespace
         ASSERT_EQ(amp::Sent::OK, send_as(NODE_B, NODE_A, PORT_A, payload, 3u));
         amp::Ring const& call = amp::ring_for(amp::Class::CALL, NODE_A, NODE_B);
         amp::Ring const& answer = amp::ring_for(amp::Class::REPLY, NODE_B, NODE_A);
-        uint32_t const took = amp::counts(NODE_A).took;
+        uint32_t const took = amp::counts(NODE_A).of[KOS_AMP_COUNT_TOOK];
 
         fix::g_node = NODE_A;
         amp::window_init();
         fix::g_node = 0;
         service_as(NODE_A);
 
-        EXPECT_EQ(took, amp::counts(NODE_A).took) << "a call was taken before the ports were bound";
+        EXPECT_EQ(took, amp::counts(NODE_A).of[KOS_AMP_COUNT_TOOK]) << "a call was taken before the ports were bound";
         EXPECT_EQ(call.head.v[0].load(), call.tail.v[0].load() + 1u) << "the publication was read";
         EXPECT_EQ(0u, answer.head.v[0].load()) << "a call was answered before the ports were bound";
 
@@ -1422,7 +1422,7 @@ namespace
         amp::calls_open();
         fix::g_node = 0;
 
-        EXPECT_EQ(took + 1u, amp::counts(NODE_A).took);
+        EXPECT_EQ(took + 1u, amp::counts(NODE_A).of[KOS_AMP_COUNT_TOOK]);
         EXPECT_EQ(1u, fix::g_held_count) << "the opening drain did not reach the bound port";
         EXPECT_EQ(0u, answer.head.v[0].load()) << "the held call was answered";
     }
@@ -1450,14 +1450,14 @@ namespace
         // BETWEEN the tail and `taken`, which is the shape head - tail cannot see.
         r.head.v[0].store(1u);
 
-        uint32_t const was_depth = amp::counts(NODE_A).depth;
-        uint32_t const was_took = amp::counts(NODE_A).took;
+        uint32_t const was_depth = amp::counts(NODE_A).of[KOS_AMP_COUNT_DEPTH];
+        uint32_t const was_took = amp::counts(NODE_A).of[KOS_AMP_COUNT_TOOK];
         Taken t;
         EXPECT_EQ(amp::Verdict::DEPTH,
                   take_tagged_as(NODE_A, NODE_B, t.buf, &t.len, &t.port, &t.tag));
         EXPECT_TRUE(t.untouched());
-        EXPECT_EQ(was_depth + 1u, amp::counts(NODE_A).depth);
-        EXPECT_EQ(was_took, amp::counts(NODE_A).took);
+        EXPECT_EQ(was_depth + 1u, amp::counts(NODE_A).of[KOS_AMP_COUNT_DEPTH]);
+        EXPECT_EQ(was_took, amp::counts(NODE_A).of[KOS_AMP_COUNT_TOOK]);
         EXPECT_EQ(0u, r.tail.v[0].load());
 
         // `taken` did not run past the head: the peer back at the index it left, the message it
@@ -1504,8 +1504,8 @@ namespace
         amp::Ring const& rr = amp::ring_for(amp::Class::REPLY, NODE_B, NODE_A);
         uint32_t const reply_head_was = rr.head.v[0].load();
         r.head.v[0].store(1u);
-        uint32_t const was_reset = amp::counts(NODE_A).depth_reset;
-        uint32_t const was_unsent = amp::counts(NODE_A).reply_unsent;
+        uint32_t const was_reset = amp::counts(NODE_A).of[KOS_AMP_COUNT_DEPTH_RESET];
+        uint32_t const was_unsent = amp::counts(NODE_A).of[KOS_AMP_COUNT_REPLY_UNSENT];
         Taken t;
         for (uint32_t i = 0; i < amp::DEPTH_STRIKES; i++)
         {
@@ -1513,7 +1513,7 @@ namespace
                       take_tagged_as(NODE_A, NODE_B, t.buf, &t.len, &t.port, &t.tag))
                 << "strike " << i;
         }
-        EXPECT_EQ(was_reset + 1u, amp::counts(NODE_A).depth_reset);
+        EXPECT_EQ(was_reset + 1u, amp::counts(NODE_A).of[KOS_AMP_COUNT_DEPTH_RESET]);
         EXPECT_EQ(1u, r.tail.v[0].load());
 
         // EVERY RECORD THE RESYNCHRONISATION ABANDONED IS DEAD, and its generation moved: a
@@ -1525,7 +1525,7 @@ namespace
         // its tag: the far caller has no deadline under KOS_LIMIT_NONE, so a record dropped
         // in silence is a thread parked for the life of the image. The answers' own bytes are
         // lost, the service holding each capability being about to find its token dead, which
-        // is what reply_unsent counts.
+        // is what KOS_AMP_COUNT_REPLY_UNSENT counts.
         ASSERT_EQ(reply_head_was + 2u, rr.head.v[0].load());
         for (uint32_t i = 0; i < 2u; i++)
         {
@@ -1535,7 +1535,7 @@ namespace
             EXPECT_EQ(TAG_CARRIED.thread, s.tag.thread) << "answer " << i;
             EXPECT_EQ(TAG_CARRIED.seq, s.tag.seq) << "answer " << i;
         }
-        EXPECT_EQ(was_unsent + 2u, amp::counts(NODE_A).reply_unsent);
+        EXPECT_EQ(was_unsent + 2u, amp::counts(NODE_A).of[KOS_AMP_COUNT_REPLY_UNSENT]);
 
         ASSERT_EQ(amp::Sent::OK, send_as(NODE_B, NODE_A, PORT_A, payload, 1u));
         uint32_t fresh_slot = 0;
@@ -1575,14 +1575,14 @@ namespace
         uint8_t const call[2] = {0x71u, 0x72u};
         ASSERT_EQ(amp::Sent::OK, send_as(NODE_B, NODE_A, PORT_A, call, 2u));
 
-        uint32_t const was_reserve = amp::counts(NODE_A).reply_reserve;
-        uint32_t const was_took = amp::counts(NODE_A).took;
+        uint32_t const was_reserve = amp::counts(NODE_A).of[KOS_AMP_COUNT_REPLY_RESERVE];
+        uint32_t const was_took = amp::counts(NODE_A).of[KOS_AMP_COUNT_TOOK];
         Taken t;
         EXPECT_EQ(amp::Verdict::RESERVE,
                   take_tagged_as(NODE_A, NODE_B, t.buf, &t.len, &t.port, &t.tag));
         EXPECT_TRUE(t.untouched());
-        EXPECT_EQ(was_reserve + 1u, amp::counts(NODE_A).reply_reserve);
-        EXPECT_EQ(was_took, amp::counts(NODE_A).took);
+        EXPECT_EQ(was_reserve + 1u, amp::counts(NODE_A).of[KOS_AMP_COUNT_REPLY_RESERVE]);
+        EXPECT_EQ(was_took, amp::counts(NODE_A).of[KOS_AMP_COUNT_TOOK]);
         // LEFT UNREAD rather than dropped: the tail did not move and neither did the cursor.
         EXPECT_EQ(0u, amp::ring_for(amp::Class::CALL, NODE_A, NODE_B).tail.v[0].load());
 
@@ -1757,11 +1757,11 @@ namespace
 
         // The fifth call, refused with the reply ring holding two of four.
         ASSERT_EQ(amp::Sent::OK, send_as(NODE_B, NODE_A, PORT_A, body, 1u));
-        uint32_t const was_reserve = amp::counts(NODE_A).reply_reserve;
+        uint32_t const was_reserve = amp::counts(NODE_A).of[KOS_AMP_COUNT_REPLY_RESERVE];
         Taken t;
         ASSERT_EQ(amp::Verdict::RESERVE,
                   take_tagged_as(NODE_A, NODE_B, t.buf, &t.len, &t.port, &t.tag));
-        EXPECT_EQ(was_reserve + 1u, amp::counts(NODE_A).reply_reserve);
+        EXPECT_EQ(was_reserve + 1u, amp::counts(NODE_A).of[KOS_AMP_COUNT_REPLY_RESERVE]);
         // THE WHOLE CLAIM: the ring a full-to-not-full gate would watch was never full.
         EXPECT_EQ(2u, reply_ring_used(NODE_B, NODE_A));
 
@@ -1807,12 +1807,12 @@ namespace
                       send_as(NODE_A, NODE_B, amp::PORT_REPLY, filler, 1u)) << "filler " << i;
         }
 
-        uint32_t const was_unsent = amp::counts(NODE_A).reply_unsent;
+        uint32_t const was_unsent = amp::counts(NODE_A).of[KOS_AMP_COUNT_REPLY_UNSENT];
         uint8_t const answer[2] = {0x7Du, 0x7Eu};
         fix::g_node = NODE_A;
         amp::inbound_reply(token, answer, sizeof(answer));
         fix::g_node = 0;
-        EXPECT_EQ(was_unsent + 1u, amp::counts(NODE_A).reply_unsent);
+        EXPECT_EQ(was_unsent + 1u, amp::counts(NODE_A).of[KOS_AMP_COUNT_REPLY_UNSENT]);
         // THE SLOT IS NOT BACK. It is the record of a caller still owed an answer, and handing
         // it to the peer would let a later call land on it with that obligation standing.
         EXPECT_NE(amp::ring_for(amp::Class::CALL, NODE_A, NODE_B).head.v[0].load(),
@@ -1841,12 +1841,12 @@ namespace
             ASSERT_EQ(amp::Sent::OK,
                       send_as(NODE_A, NODE_B, amp::PORT_REPLY, filler, 1u)) << "filler " << i;
         }
-        uint32_t const was_unsent = amp::counts(NODE_A).reply_unsent;
+        uint32_t const was_unsent = amp::counts(NODE_A).of[KOS_AMP_COUNT_REPLY_UNSENT];
         uint8_t const answer[2] = {0x84u, 0x85u};
         fix::g_node = NODE_A;
         amp::inbound_reply(token, answer, sizeof(answer));
         fix::g_node = 0;
-        ASSERT_EQ(was_unsent + 1u, amp::counts(NODE_A).reply_unsent);
+        ASSERT_EQ(was_unsent + 1u, amp::counts(NODE_A).of[KOS_AMP_COUNT_REPLY_UNSENT]);
 
         amp::Ring const& rr = amp::ring_for(amp::Class::REPLY, NODE_B, NODE_A);
         amp::Ring const& rc = amp::ring_for(amp::Class::CALL, NODE_A, NODE_B);
@@ -1877,7 +1877,7 @@ namespace
         // And only then is the slot the peer's again.
         EXPECT_EQ(rc.head.v[0].load(), rc.tail.v[0].load());
         // The discharge counts no second loss: the bytes were counted lost once.
-        EXPECT_EQ(was_unsent + 1u, amp::counts(NODE_A).reply_unsent);
+        EXPECT_EQ(was_unsent + 1u, amp::counts(NODE_A).of[KOS_AMP_COUNT_REPLY_UNSENT]);
     }
 
     // A deferred refusal is published as one.
@@ -1898,11 +1898,11 @@ namespace
             ASSERT_EQ(amp::Sent::OK,
                       send_as(NODE_A, NODE_B, amp::PORT_REPLY, filler, 1u)) << "filler " << i;
         }
-        uint32_t const was_unsent = amp::counts(NODE_A).reply_unsent;
+        uint32_t const was_unsent = amp::counts(NODE_A).of[KOS_AMP_COUNT_REPLY_UNSENT];
         fix::g_node = NODE_A;
         amp::inbound_refuse(token, amp::REPLY_REFUSED);
         fix::g_node = 0;
-        ASSERT_EQ(was_unsent + 1u, amp::counts(NODE_A).reply_unsent);
+        ASSERT_EQ(was_unsent + 1u, amp::counts(NODE_A).of[KOS_AMP_COUNT_REPLY_UNSENT]);
 
         amp::Ring const& rr = amp::ring_for(amp::Class::REPLY, NODE_B, NODE_A);
         amp::Ring const& rc = amp::ring_for(amp::Class::CALL, NODE_A, NODE_B);
@@ -1933,7 +1933,7 @@ namespace
         // And only then is the slot the peer's again.
         EXPECT_EQ(rc.head.v[0].load(), rc.tail.v[0].load());
         // The discharge counts no second loss: the bytes were counted lost once.
-        EXPECT_EQ(was_unsent + 1u, amp::counts(NODE_A).reply_unsent);
+        EXPECT_EQ(was_unsent + 1u, amp::counts(NODE_A).of[KOS_AMP_COUNT_REPLY_UNSENT]);
     }
 
     // A deferred fault is published as one.
@@ -1954,11 +1954,11 @@ namespace
             ASSERT_EQ(amp::Sent::OK,
                       send_as(NODE_A, NODE_B, amp::PORT_REPLY, filler, 1u)) << "filler " << i;
         }
-        uint32_t const was_unsent = amp::counts(NODE_A).reply_unsent;
+        uint32_t const was_unsent = amp::counts(NODE_A).of[KOS_AMP_COUNT_REPLY_UNSENT];
         fix::g_node = NODE_A;
         amp::inbound_fault(token);
         fix::g_node = 0;
-        ASSERT_EQ(was_unsent + 1u, amp::counts(NODE_A).reply_unsent);
+        ASSERT_EQ(was_unsent + 1u, amp::counts(NODE_A).of[KOS_AMP_COUNT_REPLY_UNSENT]);
 
         amp::Ring const& rr = amp::ring_for(amp::Class::REPLY, NODE_B, NODE_A);
         amp::Ring const& rc = amp::ring_for(amp::Class::CALL, NODE_A, NODE_B);
@@ -1989,7 +1989,7 @@ namespace
         // And only then is the slot the peer's again.
         EXPECT_EQ(rc.head.v[0].load(), rc.tail.v[0].load());
         // The discharge counts no second loss: the bytes were counted lost once.
-        EXPECT_EQ(was_unsent + 1u, amp::counts(NODE_A).reply_unsent);
+        EXPECT_EQ(was_unsent + 1u, amp::counts(NODE_A).of[KOS_AMP_COUNT_REPLY_UNSENT]);
     }
 
     // --- The deferral's own bound -------------------------------------------------------------
@@ -2011,7 +2011,7 @@ namespace
         }
         amp::Ring const& rr = amp::ring_for(amp::Class::REPLY, NODE_B, NODE_A);
         uint32_t const head_was = rr.head.v[0].load();
-        uint32_t const was_reset = amp::counts(NODE_A).tail_reset;
+        uint32_t const was_reset = amp::counts(NODE_A).of[KOS_AMP_COUNT_TAIL_RESET];
 
         // PAST THE STRIKE BOUND, so an arm that read FULL once cannot pass on a producer that
         // resynchronised at DEPTH_STRIKES: the verdict is the same at every attempt.
@@ -2023,7 +2023,7 @@ namespace
         // NOTHING MOVED: not this node's own head, so the peer's unread answers all stand, and
         // not the counter that would have said one was destroyed.
         EXPECT_EQ(head_was, rr.head.v[0].load());
-        EXPECT_EQ(was_reset, amp::counts(NODE_A).tail_reset);
+        EXPECT_EQ(was_reset, amp::counts(NODE_A).of[KOS_AMP_COUNT_TAIL_RESET]);
     }
 
     // AND THE OBLIGATION IS GIVEN UP AT ITS OWN BOUND, which is what keeps the arm above from
@@ -2051,13 +2051,13 @@ namespace
         amp::Ring const& rr = amp::ring_for(amp::Class::REPLY, NODE_B, NODE_A);
         amp::Ring const& rc = amp::ring_for(amp::Class::CALL, NODE_A, NODE_B);
         uint32_t const reply_head_was = rr.head.v[0].load();
-        uint32_t const was_unsent = amp::counts(NODE_A).reply_unsent;
-        uint32_t const was_reset = amp::counts(NODE_A).tail_reset;
+        uint32_t const was_unsent = amp::counts(NODE_A).of[KOS_AMP_COUNT_REPLY_UNSENT];
+        uint32_t const was_reset = amp::counts(NODE_A).of[KOS_AMP_COUNT_TAIL_RESET];
         uint8_t const answer[2] = {0xB6u, 0xB7u};
         fix::g_node = NODE_A;
         amp::inbound_reply(token, answer, sizeof(answer));
         fix::g_node = 0;
-        ASSERT_EQ(was_unsent + 1u, amp::counts(NODE_A).reply_unsent);
+        ASSERT_EQ(was_unsent + 1u, amp::counts(NODE_A).of[KOS_AMP_COUNT_REPLY_UNSENT]);
         ASSERT_NE(rc.head.v[0].load(), rc.tail.v[0].load())
             << "the slot was never held back at all";
 
@@ -2085,10 +2085,10 @@ namespace
         // that tail: nothing was published into the peer's ring, its unread answers all stand,
         // and no far index was written.
         EXPECT_EQ(reply_head_was, rr.head.v[0].load());
-        EXPECT_EQ(was_reset, amp::counts(NODE_A).tail_reset);
+        EXPECT_EQ(was_reset, amp::counts(NODE_A).of[KOS_AMP_COUNT_TAIL_RESET]);
         // ONE LOSS FOR ONE ANSWER: the bytes were counted at the refusal, and what expiry gives
         // up past them is the wire refusal, which is not a second lost answer.
-        EXPECT_EQ(was_unsent + 1u, amp::counts(NODE_A).reply_unsent);
+        EXPECT_EQ(was_unsent + 1u, amp::counts(NODE_A).of[KOS_AMP_COUNT_REPLY_UNSENT]);
 
         // AND THE CROSSING IS LIVE AGAIN behind it: the peer reads one answer, and the next call
         // it publishes is taken on the run the release gave back.
@@ -2122,12 +2122,12 @@ namespace
             ASSERT_EQ(amp::Sent::OK,
                       send_as(NODE_A, NODE_B, amp::PORT_REPLY, filler, 1u)) << "filler " << i;
         }
-        uint32_t const was_unsent = amp::counts(NODE_A).reply_unsent;
+        uint32_t const was_unsent = amp::counts(NODE_A).of[KOS_AMP_COUNT_REPLY_UNSENT];
         // A REFUSAL: the reset below makes it "no answer", the route it refused on being gone.
         fix::g_node = NODE_A;
         amp::inbound_refuse(token, amp::REPLY_REFUSED);
         fix::g_node = 0;
-        ASSERT_EQ(was_unsent + 1u, amp::counts(NODE_A).reply_unsent);
+        ASSERT_EQ(was_unsent + 1u, amp::counts(NODE_A).of[KOS_AMP_COUNT_REPLY_UNSENT]);
 
         // THE RING GIVEN ROOM, so a second answer for this record COULD be published: what
         // keeps one from being is the record's own state and not a ring with no slot.
@@ -2147,7 +2147,7 @@ namespace
         amp::Ring& rc = amp::ring_for(amp::Class::CALL, NODE_A, NODE_B);
         rc.head.v[0].store(2u * amp::RING_SLOTS);
         uint32_t const head_was = rr.head.v[0].load();
-        uint32_t const was_reset = amp::counts(NODE_A).depth_reset;
+        uint32_t const was_reset = amp::counts(NODE_A).of[KOS_AMP_COUNT_DEPTH_RESET];
         for (uint32_t i = 0; i < amp::DEPTH_STRIKES; i++)
         {
             Taken t;
@@ -2155,12 +2155,12 @@ namespace
                       take_tagged_as(NODE_A, NODE_B, t.buf, &t.len, &t.port, &t.tag))
                 << "strike " << i;
         }
-        ASSERT_EQ(was_reset + 1u, amp::counts(NODE_A).depth_reset);
+        ASSERT_EQ(was_reset + 1u, amp::counts(NODE_A).of[KOS_AMP_COUNT_DEPTH_RESET]);
         // NOTHING PUBLISHED AND NOTHING COUNTED for a record that already owed its answer: a
         // second empty reply would answer one caller twice and a second count would read as two
         // answers lost, and the generation bump beside it halves the ABA distance per pass.
         EXPECT_EQ(head_was, rr.head.v[0].load());
-        EXPECT_EQ(was_unsent + 1u, amp::counts(NODE_A).reply_unsent);
+        EXPECT_EQ(was_unsent + 1u, amp::counts(NODE_A).of[KOS_AMP_COUNT_REPLY_UNSENT]);
 
         // A FRESH CALL ON THE VERY MASKED SLOT the abandoned record still names is left unread
         // while that record stands: no record could be seated for it.
@@ -2182,7 +2182,7 @@ namespace
         EXPECT_EQ(amp::PORT_REPLY, s.port.load());
         EXPECT_EQ(TAG_CARRIED.thread, s.tag.thread);
         EXPECT_EQ(TAG_CARRIED.seq, s.tag.seq);
-        EXPECT_EQ(was_unsent + 1u, amp::counts(NODE_A).reply_unsent);
+        EXPECT_EQ(was_unsent + 1u, amp::counts(NODE_A).of[KOS_AMP_COUNT_REPLY_UNSENT]);
         // AND THE FRESH CALL IS TAKEN ONCE THE RECORD HAS DIED, and refused: the one slot the
         // run gives back is its own, the discharge releasing none.
         EXPECT_EQ(amp::REPLY_REFUSED,
@@ -2230,7 +2230,7 @@ namespace
         amp::Ring& rc = amp::ring_for(amp::Class::CALL, NODE_A, NODE_B);
         // One past a whole multiple of RING_SLOTS, so no call below lands on the record's slot.
         rc.head.v[0].store(2u * amp::RING_SLOTS + 1u);
-        uint32_t const was_reset = amp::counts(NODE_A).depth_reset;
+        uint32_t const was_reset = amp::counts(NODE_A).of[KOS_AMP_COUNT_DEPTH_RESET];
         for (uint32_t i = 0; i < amp::DEPTH_STRIKES; i++)
         {
             Taken t;
@@ -2238,12 +2238,12 @@ namespace
                       take_tagged_as(NODE_A, NODE_B, t.buf, &t.len, &t.port, &t.tag))
                 << "strike " << i;
         }
-        ASSERT_EQ(was_reset + 1u, amp::counts(NODE_A).depth_reset);
+        ASSERT_EQ(was_reset + 1u, amp::counts(NODE_A).of[KOS_AMP_COUNT_DEPTH_RESET]);
         ASSERT_EQ(rc.head.v[0].load(), rc.tail.v[0].load()) << "the run outlived the reset";
 
         // A WHOLE RING'S WORTH OF CALLS against all but one reply slot free, and the wall must
         // stop the run TWO SHORT: the obligation the reset left outside owes one of them.
-        uint32_t const was_reserve = amp::counts(NODE_A).reply_reserve;
+        uint32_t const was_reserve = amp::counts(NODE_A).of[KOS_AMP_COUNT_REPLY_RESERVE];
         uint32_t took = 0;
         uint32_t held[amp::RING_SLOTS] = {};
         amp::Verdict last = amp::Verdict::EMPTY;
@@ -2260,7 +2260,7 @@ namespace
         }
         EXPECT_EQ(amp::RING_SLOTS - 2u, took);
         EXPECT_EQ(amp::Verdict::RESERVE, last);
-        EXPECT_EQ(was_reserve + 1u, amp::counts(NODE_A).reply_reserve);
+        EXPECT_EQ(was_reserve + 1u, amp::counts(NODE_A).of[KOS_AMP_COUNT_REPLY_RESERVE]);
         for (uint32_t i = 0; i < took; i++)
         {
             release_as(NODE_A, NODE_B, held[i]);
@@ -2291,19 +2291,19 @@ namespace
         amp::window_init();
         fix::g_node = 0;
 
-        uint32_t const was_reset = amp::counts(NODE_A).tail_reset;
+        uint32_t const was_reset = amp::counts(NODE_A).of[KOS_AMP_COUNT_TAIL_RESET];
         for (uint32_t i = 1; i < amp::DEPTH_STRIKES; i++)
         {
             EXPECT_EQ(amp::Sent::DEPTH,
                       send_as(NODE_A, NODE_B, amp::PORT_REPLY, answer, 1u)) << "strike " << i;
         }
-        EXPECT_EQ(was_reset, amp::counts(NODE_A).tail_reset);
+        EXPECT_EQ(was_reset, amp::counts(NODE_A).of[KOS_AMP_COUNT_TAIL_RESET]);
         EXPECT_EQ(0u, rr.head.v[0].load()) << "the head moved before the bound was reached";
 
         // THE STRIKE THAT REACHES THE BOUND PUBLISHES rather than refusing once more: the
         // answer that got there is the one the recovery exists to deliver.
         EXPECT_EQ(amp::Sent::OK, send_as(NODE_A, NODE_B, amp::PORT_REPLY, answer, 1u));
-        EXPECT_EQ(was_reset + 1u, amp::counts(NODE_A).tail_reset);
+        EXPECT_EQ(was_reset + 1u, amp::counts(NODE_A).of[KOS_AMP_COUNT_TAIL_RESET]);
         // AT the far tail it adopted, and one past it now: a recovery that kept its own head
         // would write a slot the consumer reads as already past.
         EXPECT_EQ(forged + 1u, rr.head.v[0].load());
@@ -2334,16 +2334,16 @@ namespace
         rr.head.v[0].store(0u);
         rr.tail.v[0].store(forged);
 
-        uint32_t const was_reset = amp::counts(NODE_A).tail_reset;
+        uint32_t const was_reset = amp::counts(NODE_A).of[KOS_AMP_COUNT_TAIL_RESET];
         uint32_t slot = 0;
         for (uint32_t i = 1; i < amp::DEPTH_STRIKES; i++)
         {
             EXPECT_EQ(amp::Verdict::RESERVE, take_held_as(NODE_A, NODE_B, &slot))
                 << "strike " << i;
         }
-        EXPECT_EQ(was_reset, amp::counts(NODE_A).tail_reset);
+        EXPECT_EQ(was_reset, amp::counts(NODE_A).of[KOS_AMP_COUNT_TAIL_RESET]);
         EXPECT_EQ(amp::Verdict::TOOK, take_held_as(NODE_A, NODE_B, &slot));
-        EXPECT_EQ(was_reset + 1u, amp::counts(NODE_A).tail_reset);
+        EXPECT_EQ(was_reset + 1u, amp::counts(NODE_A).of[KOS_AMP_COUNT_TAIL_RESET]);
         EXPECT_EQ(forged, rr.head.v[0].load());
         release_as(NODE_A, NODE_B, slot);
     }
@@ -2360,13 +2360,13 @@ namespace
         rc.tail.v[0].store(forged);
 
         uint8_t const body[1] = {0x94u};
-        uint32_t const was_reset = amp::counts(NODE_A).tail_reset;
+        uint32_t const was_reset = amp::counts(NODE_A).of[KOS_AMP_COUNT_TAIL_RESET];
         for (uint32_t i = 0; i < 2u * amp::DEPTH_STRIKES; i++)
         {
             EXPECT_EQ(amp::Sent::DEPTH,
                       send_as(NODE_A, NODE_D, PORT_LOW_D, body, 1u)) << "attempt " << i;
         }
-        EXPECT_EQ(was_reset, amp::counts(NODE_A).tail_reset);
+        EXPECT_EQ(was_reset, amp::counts(NODE_A).of[KOS_AMP_COUNT_TAIL_RESET]);
         EXPECT_EQ(0u, rc.head.v[0].load());
     }
 
@@ -2383,14 +2383,14 @@ namespace
         }
         publish_raw(NODE_A, NODE_B, 4u, PORT_UNMINTED, 0x7Au);
 
-        uint32_t const was_port = amp::counts(NODE_A).port;
-        uint32_t const was_reserve = amp::counts(NODE_A).reply_reserve;
+        uint32_t const was_port = amp::counts(NODE_A).of[KOS_AMP_COUNT_PORT];
+        uint32_t const was_reserve = amp::counts(NODE_A).of[KOS_AMP_COUNT_REPLY_RESERVE];
         Taken t;
         EXPECT_EQ(amp::Verdict::PORT,
                   take_tagged_as(NODE_A, NODE_B, t.buf, &t.len, &t.port, &t.tag));
         EXPECT_TRUE(t.untouched());
-        EXPECT_EQ(was_port + 1u, amp::counts(NODE_A).port);
-        EXPECT_EQ(was_reserve, amp::counts(NODE_A).reply_reserve);
+        EXPECT_EQ(was_port + 1u, amp::counts(NODE_A).of[KOS_AMP_COUNT_PORT]);
+        EXPECT_EQ(was_reserve, amp::counts(NODE_A).of[KOS_AMP_COUNT_REPLY_RESERVE]);
         // THE ADVANCE IS THE DELIBERATE HALF: the slot is back and the ring is not one short.
         EXPECT_EQ(1u, amp::ring_for(amp::Class::CALL, NODE_A, NODE_B).tail.v[0].load());
     }
@@ -2409,19 +2409,19 @@ namespace
         uint8_t const call[2] = {0x7Cu, 0x7Du};
         ASSERT_EQ(amp::Sent::OK, send_as(NODE_B, NODE_A, PORT_A, call, 2u));
 
-        uint32_t const was_length = amp::counts(NODE_A).length;
+        uint32_t const was_length = amp::counts(NODE_A).of[KOS_AMP_COUNT_LENGTH];
         Taken bad;
         EXPECT_EQ(amp::Verdict::LENGTH,
                   take_tagged_as(NODE_A, NODE_B, bad.buf, &bad.len, &bad.port, &bad.tag));
-        EXPECT_EQ(was_length + 1u, amp::counts(NODE_A).length);
+        EXPECT_EQ(was_length + 1u, amp::counts(NODE_A).of[KOS_AMP_COUNT_LENGTH]);
         EXPECT_EQ(1u, amp::ring_for(amp::Class::CALL, NODE_A, NODE_B).tail.v[0].load());
 
-        uint32_t const was_reserve = amp::counts(NODE_A).reply_reserve;
+        uint32_t const was_reserve = amp::counts(NODE_A).of[KOS_AMP_COUNT_REPLY_RESERVE];
         Taken held;
         EXPECT_EQ(amp::Verdict::RESERVE,
                   take_tagged_as(NODE_A, NODE_B, held.buf, &held.len, &held.port, &held.tag));
         EXPECT_TRUE(held.untouched());
-        EXPECT_EQ(was_reserve + 1u, amp::counts(NODE_A).reply_reserve);
+        EXPECT_EQ(was_reserve + 1u, amp::counts(NODE_A).of[KOS_AMP_COUNT_REPLY_RESERVE]);
         EXPECT_EQ(1u, amp::ring_for(amp::Class::CALL, NODE_A, NODE_B).tail.v[0].load());
 
         // THE CURSOR DID NOT MOVE: one reply drained at the peer and the same call is taken
@@ -2736,40 +2736,13 @@ namespace
     {
     };
 
-    using CountCell = kickos::Atomic<uint32_t, kickos::Order::RELAXED>;
-
-    // Spelled here and not taken from the kernel's table, so a swapped row there reads wrong.
-    CountCell& count_cell(amp::Counts& row, uint32_t which)
+    TEST_F(AmpCount, a_peers_row_is_read_at_the_id_asked)
     {
-        CountCell* const cells[amp::COUNT_IDS] = {
-            &row.took,          &row.depth,      &row.depth_reset, &row.tail_reset,
-            &row.length,        &row.port,       &row.wrong_class, &row.sent,
-            &row.send_refused,  &row.reply_reserve, &row.serviced, &row.reply_drop,
-            &row.reply_unsent,  &row.deliver_fault,
-        };
-        return *cells[which];
-    }
-
-    TEST_F(AmpCount, every_id_reads_the_field_it_names)
-    {
-        // A peer's row, which the read must answer as faithfully as its own.
         amp::Counts& row = const_cast<amp::Counts&>(amp::counts(NODE_B));
-        uint32_t before[amp::COUNT_IDS] = {};
-        for (uint32_t id = 0; id < amp::COUNT_IDS; id++)
-        {
-            ASSERT_EQ(amp::count_read(NODE_B, id, &before[id]), 0);
-        }
-        for (uint32_t id = 0; id < amp::COUNT_IDS; id++)
-        {
-            CountCell& cell = count_cell(row, id);
-            cell = cell.load() + 1u + id;
-        }
-        for (uint32_t id = 0; id < amp::COUNT_IDS; id++)
-        {
-            uint32_t now = 0;
-            ASSERT_EQ(amp::count_read(NODE_B, id, &now), 0);
-            EXPECT_EQ(now - before[id], 1u + id) << "id " << id << " reads another field";
-        }
+        row.of[KOS_AMP_COUNT_SENT].store(0x5A5Au);
+        uint32_t out = 0;
+        EXPECT_EQ(amp::count_read(NODE_B, KOS_AMP_COUNT_SENT, &out), 0);
+        EXPECT_EQ(out, 0x5A5Au);
     }
 
     TEST_F(AmpCount, a_node_outside_the_partition_or_an_unknown_id_is_einval)

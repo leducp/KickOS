@@ -872,8 +872,6 @@ objects that lend nothing:
         uint32_t const epoch = park_queueless(c, kind, obj, held);
         c->wait_queue = &q;
         q.push_back(&c->link);
-        // BEFORE the reschedule, which on a stall never returns.
-        KOS_TRACE(::kickos::KOS_TR_PARK, KOS_TRACE_ID(c), KOS_TRACE_ID(&q));
         return epoch;
     }
 
@@ -1125,12 +1123,8 @@ liked: that is **priority inversion**. Pass 2, `pi_raise(t, c->prio, lock)`, pre
 ```cpp
         void pi_raise_chain(Thread* o, uint8_t p, Held held)
         {
-            for (int depth = 0; o != nullptr and depth <= kernel().threads.count(); depth++)
+            while (o != nullptr and o->prio < p)
             {
-                if (o->prio >= p)
-                {
-                    return;
-                }
                 sched::set_prio(o, p, held);
                 lender_moved(o);
                 o = pi_next(o);

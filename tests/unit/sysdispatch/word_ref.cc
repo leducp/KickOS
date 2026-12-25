@@ -668,7 +668,7 @@ namespace kickos
                 *lock = main_->lock_id;
                 {
                     IrqLock held;
-                    thread_cancel(main_, held);
+                    thread_cancel_kind(main_, CANCEL_KILL, held);
                 }
                 ASSERT_EQ(main_->cancel_kind, CANCEL_KILL) << "fixture: no cancel is pending";
 

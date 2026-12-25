@@ -321,13 +321,6 @@ if(KICKOS_WITNESS_KSTACK)
   add_compile_definitions(KICKOS_WITNESS_KSTACK=1)
 endif()
 
-option(KICKOS_SMP_TRACE "Record a per-core park/wake event ring for SMP diagnosis" OFF)
-if(KICKOS_SMP_TRACE)
-  add_compile_definitions(KICKOS_SMP_TRACE=1)
-else()
-  add_compile_definitions(KICKOS_SMP_TRACE=0)
-endif()
-
 # Select native chip transport or SEGGER RTT. Do not cache resolved config
 # values: they would override later defconfig changes.
 if(KICKOS_CONSOLE STREQUAL "chip")

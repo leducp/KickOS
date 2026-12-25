@@ -757,7 +757,7 @@ so what happens to the rest depends on who put the name there:
   configure naming the symbol rather than being ignored, the posture being a variant's to
   state.
 - A name Kconfig does not declare at all is DROPPED, because the same namespace carries
-  the build-graph switches (`KICKOS_BUILD_TESTS`, `KICKOS_BUILD_APPS`, `KICKOS_SMP_TRACE`),
+  the build-graph switches (`KICKOS_BUILD_TESTS`, `KICKOS_BUILD_APPS`),
   the interpreter and toolchain locations, and `KICKOS_KERNEL_DATA_RESERVE` above. CMake's own
   non-fatal "manually-specified variables were not used" notice is what still reports one
   that is neither a knob nor a switch, so a typo is visible but not fatal. A candidate's

@@ -32,7 +32,7 @@ namespace
 
         amp::Ring const& answer = amp::ring_for(amp::Class::REPLY, NODE_KERNEL, NODE_PEER);
         uint32_t const answered = answer.head.v[0].load();
-        uint32_t const took = amp::counts(NODE_PEER).took;
+        uint32_t const took = amp::counts(NODE_PEER).of[KOS_AMP_COUNT_TOOK];
         uint8_t const payload[2] = {0x51u, 0x52u};
         ASSERT_EQ(amp::Sent::OK,
                   amp::send(NODE_PEER, PORT_PEER, TAG_CARRIED, BADGE_CARRIED, payload, 2u));
@@ -41,7 +41,7 @@ namespace
         amp::node_service(kickos::IrqLock());
         fix::g_node = NODE_KERNEL;
 
-        EXPECT_EQ(took + 1u, amp::counts(NODE_PEER).took) << "the call was left unread";
+        EXPECT_EQ(took + 1u, amp::counts(NODE_PEER).of[KOS_AMP_COUNT_TOOK]) << "the call was left unread";
         ASSERT_EQ(answered + 1u, answer.head.v[0].load()) << "the call was never answered";
         amp::Slot const& s = answer.slot[answered % amp::RING_SLOTS];
         EXPECT_EQ(amp::REPLY_REFUSED, s.badge);

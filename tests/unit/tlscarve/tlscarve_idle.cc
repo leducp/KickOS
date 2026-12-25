@@ -51,6 +51,13 @@ namespace
         return g_unstrided + KICKOS_STACK_ALIGN;
     }
 
+    Thread const* pool_thread(int slot)
+    {
+        Thread* const t = &kernel().threads.slots()[slot];
+        t->base_prio = KICKOS_PRIO_MIN;
+        return t;
+    }
+
     void expect_uncarved(Thread const* t)
     {
         EXPECT_EQ(kickos::tls_carve(t, idle_base(), IDLE_BYTES), nullptr);
@@ -83,12 +90,12 @@ TEST(TlsCarveIdle, every_peer_core_idle_takes_its_stack_uncarved)
 
 TEST(TlsCarveIdle, a_pool_thread_on_an_idle_stack_is_refused)
 {
-    Thread const* const t = &kernel().threads.slots()[ThreadPool::ROOT_INDEX + 1];
+    Thread const* const t = pool_thread(ThreadPool::ROOT_INDEX + 1);
     KICKOS_EXPECT_PANIC(kickos::tls_carve(t, idle_base(), IDLE_BYTES), "assert: admissible");
 }
 
 TEST(TlsCarveIdle, a_strided_block_is_carved_and_seated_at_its_base)
 {
-    Thread const* const root = &kernel().threads.slots()[ThreadPool::ROOT_INDEX];
+    Thread const* const root = pool_thread(ThreadPool::ROOT_INDEX);
     EXPECT_EQ(kickos::tls_carve(root, g_strided, TLSCARVE_STRIDE), g_strided);
 }

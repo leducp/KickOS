@@ -48,7 +48,9 @@ namespace
 
     Thread const* pool_thread()
     {
-        return &kernel().threads.slots()[ThreadPool::ROOT_INDEX + 1];
+        Thread* const t = &kernel().threads.slots()[ThreadPool::ROOT_INDEX + 1];
+        t->base_prio = KICKOS_PRIO_MIN;
+        return t;
     }
 }
 

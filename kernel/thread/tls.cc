@@ -10,6 +10,7 @@
 #include <kickos/instance.h>
 #include <kickos/kernel.h>
 #include <kickos/kruntime.h>
+#include <kickos/sched.h>
 #include <kickos/ustack.h>
 
 namespace kickos
@@ -104,26 +105,6 @@ size_t tls_libc_carve(size_t image)
 
 namespace
 {
-    // By storage: thread_create runs before the scheduler knows any idle thread.
-    bool is_idle_tcb(Thread const* t)
-    {
-        Kernel& k = kernel();
-        if (t == &k.idle_tcb)
-        {
-            return true;
-        }
-#if KICKOS_KERNEL_CORES > 1
-        for (Thread const& peer : k.idle_tcb_peer)
-        {
-            if (t == &peer)
-            {
-                return true;
-            }
-        }
-#endif
-        return false;
-    }
-
     bool carve_fits(uintptr_t base, size_t size, size_t carve, size_t image)
     {
         (void)image;
@@ -165,7 +146,7 @@ size_t tls_pool_carve_size(size_t image)
 size_t tls_carve_size(Thread const* t)
 {
     size_t const image = task_image(t->task);
-    if (is_idle_tcb(t))
+    if (sched::is_idle(t))
     {
         return tls_block_size(image);
     }
@@ -189,7 +170,7 @@ void* tls_carve(Thread const* t, void* stack_base, size_t stack_size)
     // leave the thread pointer answering for a block nobody seated.
     bool const admissible
         = carve_fits(reinterpret_cast<uintptr_t>(stack_base), stack_size, carve, image);
-    KICKOS_ASSERT(admissible or is_idle_tcb(t));
+    KICKOS_ASSERT(admissible or sched::is_idle(t));
     if (not admissible)
     {
         return nullptr;

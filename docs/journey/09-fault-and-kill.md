@@ -244,7 +244,7 @@ extern "C" bool kickos_fault_kill_thread(void* frame)
     }
     ::kickos::Thread* const c = ::kickos::sched::current();
     // ...
-    if (c == nullptr or c == ::kickos::sched::idle())
+    if (c == nullptr or ::kickos::sched::is_idle(c))
     {
         return false;
     }

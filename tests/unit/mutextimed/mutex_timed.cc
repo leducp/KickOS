@@ -103,7 +103,7 @@ namespace kickos
             void cancel(Thread* parked)
             {
                 note_the_parked_state();
-                thread_cancel(parked, kickos::IrqLock());
+                thread_cancel_kind(parked, CANCEL_KILL, kickos::IrqLock());
             }
 
             // The expiry readies the waiter above the holder, so the holder's unlock comes later.
@@ -721,7 +721,7 @@ namespace kickos
             g_cycle_prio_lent = g_holder->prio;
             {
                 IrqLock lock;
-                thread_cancel(g_cycle_donor, lock);
+                thread_cancel_kind(g_cycle_donor, CANCEL_KILL, lock);
                 sched::set_prio(g_cycle_donor, PRIO_FAR, lock); // out of the way of the two
             }
             deadline_fires();

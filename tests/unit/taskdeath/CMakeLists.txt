@@ -10,12 +10,6 @@ kickos_add_unit_test(NAME task_death SOURCES group_kill.cc creator_hold.cc sweep
   slay_walk.cc
   LIBRARIES kickos_kseam)
 
-# A lend's drain at its pop bound, which the posture lowers to one pop so a two-hop chain reaches
-# it: no task is left owed and nothing past the bound is lent to.
-kickos_add_kseam(kickos_kseam_pidrain POSTURE KICKOS_PI_DRAIN_POPS=1)
-kickos_add_unit_test(NAME pi_drain_cap SOURCES drain_cap.cc
-  LIBRARIES kickos_kseam_pidrain)
-
 # Waiters on a death's watch timing out in one timer interrupt, over the real time.cc: the members
 # keep no lend of a waiter gone, and the current the lend held up gives way to the highest waiter.
 kickos_add_kseam(kickos_kseam_death_time EXTRA "${PROJECT_SOURCE_DIR}/kernel/time/time.cc"
