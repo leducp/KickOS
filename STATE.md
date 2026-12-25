@@ -4,8 +4,8 @@
 
 The working note from one session to the next: where we are, what comes next in order, and what no
 command can tell. What a command answers (`git log`, `ctest`, a grep) is not written here. Open work is
-in `TODO.md`, the numbers in `roadmap.md`, the wire values in `docs/reference/boards.md`, the docs map in
-`docs/README.md`.
+in `TODO.md`, the numbers in `roadmap.md`, what each board has shown in `docs/reference/boards.md`, the
+docs map in `docs/README.md`.
 
 A line leaves this file when it stops being true, and git keeps it:
 `git log -p -S'<a phrase of the line>' -- STATE.md` finds the commit that removed it.

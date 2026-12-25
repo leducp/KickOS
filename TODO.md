@@ -41,24 +41,6 @@ another test red, or the entry says what is lost.
       - The selftest arm `mutex_chain_boost`: `MutexTimed` covers it, but Stop 12 of
         `docs/journey/04-mutex.md` and one of its exercises are a debugger session on it. It goes when
         they have another example.
-- [ ] **Docs.** The bench diary of `docs/reference/boards.md`, from *Unprivileged root* to the end, goes. Lost:
-      dated captures, which git keeps. Six facts move first:
-      - a device grant that looks useless is not one if its holder calls `kos_periph_enable` or another
-        `kos_periph_*` call;
-      - the command that captures `c6txidle`;
-      - what `c6blink`, `rxdrv` and `f411spi` do on a composition;
-      - `conreclaim` has no capture of its present form;
-      - a start by `st-flash write` sometimes halts the STM32F411;
-      - the result mask of the XMC4800's baud divider was exercised, never shown to be tight.
-
-      The last three also stand in the lists of their boards below. In the same pull request:
-      - the matrix rows and pages that point into the diary, the retired boards, and the chip table of
-        `porting.md`, which repeats the matrix;
-      - one table of what CI covers in place of four, and the error list of `architecture.md`, which
-        disagrees with `errno.h` on a timeout: a timed-out call may have been received;
-      - `ipc-call-reply.md` states that a short reply is in the caller's buffer once its call returns, not
-        when `kos_reply` does;
-      - the README links the Book's walkthrough of a first program and says where a driver author starts.
 - [ ] **System call layer.** Before M11.8.4. Then `userbench` on xmc4800-relax, for the merged send and call.
       - Standard output is one entry for all threads. The console no longer counts in a task's endpoint
         budget, and a dead one no longer stays charged to its holders. `console-returns-to-the-kernel` changes.
@@ -405,6 +387,8 @@ listed only for what no emulator and no host test shows.
       now counted by the overflow interrupt; `sam3x8e` once a due works.
 - [ ] `rebootdemo` with a plain reset on frdmk64f, xmc4800-relax, esp32-wroom, esp32c6-wroom and rx72m, unless a
       capture of it is on record.
+- [ ] A selftest whose arm panics or faults handing the board back to its bootloader (picopi, pizero2350,
+      teensy41), unless a capture of it is on record.
 - [ ] **A plain reboot on teensy41 (AIRCR).**
       `rebootdemo` lands in the boot device there and never reaches it.
 - [ ] **A failed CDC bring-up traps** (a planted failure): teensy41.
@@ -567,7 +551,8 @@ listed only for what no emulator and no host test shows.
 - [ ] `f411spi`'s loopback, with PA7 wired to PA6.
 - [ ] `uartirqwit` on f411disco, whose UART engine shares its open checks and its flush with the others.
 - [ ] A start by `st-flash write` sometimes halts the chip, so the capture starts the image by a read under
-      reset. 34 clean starts in a row are owed to show that it helps.
+      reset. 34 clean starts in a row are owed to show that it helps: 2 of 23 starts by `write` halted, so
+      fewer could be luck.
 - [ ] A rate above pclk/16 (OVER8), and a parity error the transmit path meets.
 - [ ] blackpill, no capture since its probe failed: the clock bring-up reaching the PLL, a whole last
       line of a panic dump, `rebootdemo` through AIRCR, and the console handover with a selftest under

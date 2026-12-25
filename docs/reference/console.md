@@ -671,8 +671,8 @@ The chips with a real `arch_console_reclaim` body are what
 `grep -rn "^void arch_console_reclaim(void)" arch/` reports, minus the declaration in
 `arch/include/kickos/arch/arch.h`. The others keep the no-op fallback, so on their boards the
 state flips and the polled route is restored, but the device is whatever the driver left. The
-real bodies are silicon-only (no emulated board carries one), and the `xmc4800` one is
-witnessed by `conreclaim` (`c5d9b0d`). See
+real bodies are silicon-only (no emulated board carries one), and `conreclaim`
+is the test of the `xmc4800` one. See
 [architecture.md](architecture.md), "Object model, capabilities & IPC" ->
 "Console device handover".
 

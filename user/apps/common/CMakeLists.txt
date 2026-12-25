@@ -245,9 +245,9 @@ endif()
 
 # --- Full-C++ opt-in smoke test -----------------------------------------------------------
 # The toolchain's libstdc++ over newlib, so not the sim, whose runtime and terminate handler are
-# the host's; and where the board's heap holds cxxtest's high-water, 6,136 B
-# (docs/reference/boards.md). Every link runs --orphan-handling=error, so a linker script that
-# homes no EH table refuses the image.
+# the host's; and where the board's heap holds cxxtest's high-water, 6,136 B.
+# Every link runs --orphan-handling=error, so a linker script that homes no EH table refuses the
+# image.
 file(STRINGS "${PROJECT_SOURCE_DIR}/boards/${KICKOS_BOARD}/composition.yaml" _kos_heap
      REGEX "^heap: *[0-9]+" LIMIT_COUNT 1)
 string(REGEX REPLACE "^heap: *([0-9]+).*$" "\\1" _kos_heap "${_kos_heap}")

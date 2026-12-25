@@ -74,11 +74,12 @@ console pins and wiring.
 | **Xtensa LX6** | | |
 | `esp32-wroom` | ESP32 | None |
 | **x86-64** | | |
-| `qemu-x86_64` | QEMU `q35` / UEFI | None; shared firmware map |
+| `qemu-x86_64` | QEMU `q35` / UEFI | MMU, x86-64 page tables |
 | **Host** | | |
 | `sim` | Linux process | `mprotect` over the user arena |
 
-The `imx8mp-evk` target has local QEMU tests but no CI job or hardware validation. The
+CI builds the `imx8mp-evk` target and does not run it: its QEMU tests are local, and it has no
+hardware validation. The
 `microbit` QEMU tests use 32 KiB of RAM; they do not represent a physical micro:bit v1.
 
 For a new MCU target, the board reference gives a minimum of 32 KiB of RAM and 128 KiB of
@@ -143,6 +144,18 @@ cmake --preset picopi
 cmake --build --preset picopi
 ```
 
+### A first program, a first driver
+
+- **A program:** the Book walks through one from two source files to a running image,
+  [on a board](docs/book/the-toolchain-from-source-to-a-running-image.md#building-and-flashing-the-f411-example)
+  or [under QEMU](docs/book/the-toolchain-from-source-to-a-running-image.md#without-a-board-the-same-example-under-qemu).
+  [`examples/oot-app`](examples/oot-app/) is the same thing ready to build.
+- **A driver:** start with [how an interrupt reaches a driver](docs/journey/07-interrupt-to-a-driver.md),
+  then [a whole SPI driver and its client](docs/journey/18-a-real-system.md). The exact rules are in
+  [driver packaging](docs/reference/architecture.md#driver-packaging-class-versus-service), and in the
+  [bus](docs/reference/bus-service.md) and [console](docs/reference/console.md) pages for the two kinds
+  of service that exist.
+
 ### Presets
 
 Presets select a board and configuration variant. Each uses a separate directory under
@@ -206,25 +219,9 @@ defaults to it, every other board to full newlib.
 
 ## CI coverage
 
-[The CI workflow](.github/workflows/ci.yml) defines the exact builds and test selections.
-Warnings are errors. Coverage includes:
-
-| Target | Checks |
-|---|---|
-| Linux sim | Source checks, kernel and unit tests, plus a UBSan build |
-| Cortex-M3/M4/M7/M33 | Four QEMU MPS2 machines, with and without MPU enforcement |
-| Cortex-M0 | QEMU `microbit`, without memory enforcement |
-| ARM64 | QEMU `virt`: single core, four cores, core isolation, GICv3 and AMP; single-core and multicore benchmark checks |
-| RV32IMAC | QEMU `virt` with and without PMP; ESP32-C6 builds |
-| RV64IMAC | QEMU `virt`: Sv39, Sv48 and four harts; single-core and multicore benchmark checks |
-| x86-64 | QEMU `q35` with UEFI, including benchmark checks |
-| Xtensa LX6 | ESP32 builds and host checks, including SMP and benchmark configurations |
-| Other Cortex-M boards | Build and static checks, including MPU and RP2350 AMP configurations |
-| RXv3 | RX72M builds and host checks, including selftest, flat and benchmark configurations; runs are validated on the RX72M hardware |
-
-ARM64 AMP runtime tests cover shared-image and two-image configurations. Three-image AMP
-partitions are built and checked for link-layout agreement; CI does not boot them. RP2350
-AMP checks also run without booting hardware.
+[The CI workflow](.github/workflows/ci.yml) builds every board and runs the sim and the QEMU targets.
+Warnings are errors. The [board reference](docs/reference/boards.md#ci-coverage--cross-toolchains)
+has one table of what is run and what is only built, and lists what no CI run can show.
 
 Local emulator tests may report a skip when tools are missing; CTest can still exit
 successfully. CI checks the required tools, and the x86-64 job also rejects skipped tests.
