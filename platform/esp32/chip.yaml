@@ -32,17 +32,17 @@ devices:
   # KICKOS_IRQ_FREE_BASE.
   uart0:
     window: [0x3FF40000, 0x1000]
-    classes: { uart: [] }
+    classes: { uart: [tx, rx, rts, cts] }
     ref: "Table 3.3-6 Peripheral Address Mapping, p.72"
     lines: { irq: 30 }
   uart1:
     window: [0x3FF50000, 0x1000]
-    classes: { uart: [] }
+    classes: { uart: [tx, rx, rts, cts] }
     ref: "Table 3.3-6 Peripheral Address Mapping, p.72"
     lines: { irq: 28 }
   uart2:
     window: [0x3FF6E000, 0x1000]
-    classes: { uart: [] }
+    classes: { uart: [tx, rx, rts, cts] }
     ref: "Table 3.3-6 Peripheral Address Mapping, p.73"
     lines: { irq: 29 }
   # The window also holds every pad's GPIO matrix routing. The pins are those with an IO_MUX
@@ -96,6 +96,27 @@ memory:
     link: { region: DRAM1, access: rw }
     ref: "Table 3.3-2 Embedded Memory Address Mapping, p.68, and 3.3.2.4 Internal SRAM 1, p.69"
 
+# [14:7] are IO_MUX_x_REG's, bit 0 the open drain of GPIO_PINn_REG, and the rest the GPIO matrix's, as
+# `pinmux` states. The register's sleep settings, [6:0], are not in the word: no pad sleeps here.
+pad:
+  mask: 0xFFFFFF83
+  select_shift: 12
+  class: { uart: { rx: 0x200, cts: 0x200 } } # FUN_IE
+  release: 0x2800
+  settings:
+    pull: { none: 0x000, up: 0x100, down: 0x080 }
+    open_drain: 0x1
+    # 0 the weakest to 3 the strongest: the manual gives no current.
+    drive: { 0: 0x000, 1: 0x400, 2: 0x800, 3: 0xC00 }
+  default: { drive: 2 }
+  limits:
+    - pins: [GPIO34, GPIO35, GPIO36, GPIO37, GPIO38, GPIO39]
+      pull: [none]
+      open_drain: [false]
+      drive: []
+      ref: "Register 6.34 IO_MUX_x_REG, p.149"
+  ref: "Register 6.34 IO_MUX_x_REG, p.149; Register 6.30 GPIO_PINn_REG, p.146"
+
 # MCU_SEL is the function, and 2 is the GPIO: the pad then drives the matrix's output signal the word names
 # under bit 15, or its bit of GPIO_OUT without it.
 pinmux:
@@ -108,6 +129,7 @@ pinmux:
     mask: 0xFF
     when: { mask: 0x8000, value: 0x8000 }
     gpio: []
+    lacks: [GPIO34, GPIO35, GPIO36, GPIO37, GPIO38, GPIO39] # inputs alone
     signals:
       uart0.tx: 14
       uart0.rts: 15

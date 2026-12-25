@@ -10,6 +10,9 @@
 #include <kickos/sys.h>
 #include <kickos/libc/fmt.h>
 
+#include <board_devices.h>
+#include <kickos/driver/board_lookup.h>
+
 #include <stdint.h>
 #include <stdlib.h>
 
@@ -20,11 +23,11 @@
 
 namespace
 {
-    // stm32f411 func encoding: bits[1:0] MODER, bits[7:4] the AF number, bit 8 presets an output
-    // high.
+    namespace board = kickos::stm32f411::board;
+
+    // stm32f411 func encoding: bits[1:0] MODER, bit 8 presets an output high.
     constexpr uint32_t MUX_OUTPUT = 0x01u;
     constexpr uint32_t MUX_OUT_HIGH = 0x100u;
-    constexpr uint32_t MUX_AF5 = 0x52u; // AF5 = SPI1
 
     constexpr uint32_t WINDOW_BYTES = 0x10u;
     constexpr uint32_t CR1_OFFSET = 0x00u;
@@ -62,6 +65,12 @@ namespace
             give_up(what, rc);
         }
     }
+
+    // The board file's SPI1: its SCK, MISO and MOSI with their pads, and its chip select.
+    constexpr board::device const* BUS =
+        kickos::driver::board_device_named(board::devices, board::device_count, "/dev/spi0");
+    static_assert(BUS->chip_select_count == 1u and BUS->chip_selects[0].pin == KICKOS_PIN_PE3,
+                  "the board file wires SPI1 to no gyro");
 }
 
 int main(int, char**)
@@ -69,12 +78,13 @@ int main(int, char**)
     // PE3 is the on-board gyro's chip select (UM1842), and its SDO drives PA6: deselect it before
     // any SCK activity. One call gates GPIOE's clock, presets PE3 high, then switches it to
     // output, so it never drives low.
-    mux_pin("pinmux PE3", KICKOS_PIN_PE3, MUX_OUTPUT | MUX_OUT_HIGH);
+    mux_pin("pinmux PE3", BUS->chip_selects[0].pin, BUS->chip_selects[0].select | MUX_OUTPUT | MUX_OUT_HIGH);
     // Glitch-free ahead of CR1 only because CPOL=0 is CR1's reset value; a CPOL=1 variant must
     // write CR1 first.
-    mux_pin("pinmux PA5/SCK", KICKOS_PIN_PA5, MUX_AF5);
-    mux_pin("pinmux PA6/MISO", KICKOS_PIN_PA6, MUX_AF5);
-    mux_pin("pinmux PA7/MOSI", KICKOS_PIN_PA7, MUX_AF5);
+    for (uint32_t i = 0; i < BUS->pin_count; i++)
+    {
+        mux_pin("pinmux SPI1", BUS->pins[i].pin, BUS->pins[i].select);
+    }
 
     kos_window_t const window = kos_grant_mmio("/raw/spi1");
     kos_line_t const line = kos_grant_irq("irq");

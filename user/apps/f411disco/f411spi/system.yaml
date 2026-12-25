@@ -12,4 +12,3 @@ tasks:
     ceiling: 10
     devices: [/raw/spi1]
     lines: { irq: /raw/spi1/global }
-    pins: [PE3, PA5, PA6, PA7]

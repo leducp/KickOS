@@ -67,22 +67,22 @@ devices:
   # Every UART, any of which a board may name as its console.
   uart1:
     window: [0x30860000, 0x1000]
-    classes: { uart: [] }
+    classes: { uart: [tx, rx, rts, cts] }
     ref: "Table 2-5 AIPS3 Memory Map, p.33"
     lines: { irq: { number: 26, ref: "Table 7-1 Arm Domain Interrupt Summary, p.948" } }
   uart2:
     window: [0x30890000, 0x1000]
-    classes: { uart: [] }
+    classes: { uart: [tx, rx, rts, cts] }
     ref: "Table 2-5 AIPS3 Memory Map, p.33"
     lines: { irq: { number: 27, ref: "Table 7-1 Arm Domain Interrupt Summary, p.948" } }
   uart3:
     window: [0x30880000, 0x1000]
-    classes: { uart: [] }
+    classes: { uart: [tx, rx, rts, cts] }
     ref: "Table 2-5 AIPS3 Memory Map, p.33"
     lines: { irq: { number: 28, ref: "Table 7-1 Arm Domain Interrupt Summary, p.948" } }
   uart4:
     window: [0x30A60000, 0x1000]
-    classes: { uart: [] }
+    classes: { uart: [tx, rx, rts, cts] }
     ref: "Table 2-5 AIPS3 Memory Map, p.33"
     lines: { irq: { number: 29, ref: "Table 7-1 Arm Domain Interrupt Summary, p.948" } }
 
@@ -131,6 +131,20 @@ devices:
   timer: { owner: kernel, cluster: a53, sysreg: true }
 
 # The word kos_pinmux_set takes carries MUX_MODE in bits 2:0, and ALT5 is the pad's GPIO.
+# Bit 5 says the word carries SW_PAD_CTL_PAD, as every row's does. The manual states no reset value for
+# it, so what a row leaves out is no pull, X1 and the slow slew.
+pad:
+  mask: 0xFFDB7
+  arm: 0x20
+  input_select: { shift: 16, mask: 0xF, enable: 0x8000 }
+  release: 0x25
+  settings:
+    pull: { none: 0x0, up: 0x5000, down: 0x4000 }
+    open_drain: 0x800
+    drive: { 0: 0x000, 1: 0x100, 2: 0x080, 3: 0x180 } # X1, X2, X4, X6
+    slew: { 0: 0x000, 1: 0x400 } # slow, fast
+  ref: "8.2.4.284 SW_PAD_CTL_PAD_UART1_RXD SW PAD Control Register, pp.1833-1834"
+
 pinmux:
   shift: 0
   mask: 0x7

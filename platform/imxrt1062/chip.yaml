@@ -40,42 +40,42 @@ devices:
   # Every LPUART, any of which a board may name as its console.
   lpuart1:
     window: [0x40184000, 0x4000]
-    classes: { uart: [] }
+    classes: { uart: [tx, rx, rts, cts] }
     ref: "Table 3-3 AIPS-2 memory map, p.38"
     lines: { irq: { number: 20, ref: "Table 4-2 CM7 domain interrupt summary, p.45" } }
   lpuart2:
     window: [0x40188000, 0x4000]
-    classes: { uart: [] }
+    classes: { uart: [tx, rx, rts, cts] }
     ref: "Table 3-3 AIPS-2 memory map, p.38"
     lines: { irq: { number: 21, ref: "Table 4-2 CM7 domain interrupt summary, p.45" } }
   lpuart3:
     window: [0x4018C000, 0x4000]
-    classes: { uart: [] }
+    classes: { uart: [tx, rx, rts, cts] }
     ref: "Table 3-3 AIPS-2 memory map, p.38"
     lines: { irq: { number: 22, ref: "Table 4-2 CM7 domain interrupt summary, p.45" } }
   lpuart4:
     window: [0x40190000, 0x4000]
-    classes: { uart: [] }
+    classes: { uart: [tx, rx, rts, cts] }
     ref: "Table 3-3 AIPS-2 memory map, p.38"
     lines: { irq: { number: 23, ref: "Table 4-2 CM7 domain interrupt summary, p.45" } }
   lpuart5:
     window: [0x40194000, 0x4000]
-    classes: { uart: [] }
+    classes: { uart: [tx, rx, rts, cts] }
     ref: "Table 3-3 AIPS-2 memory map, p.38"
     lines: { irq: { number: 24, ref: "Table 4-2 CM7 domain interrupt summary, p.45" } }
   lpuart6:
     window: [0x40198000, 0x4000]
-    classes: { uart: [] }
+    classes: { uart: [tx, rx, rts, cts] }
     ref: "Table 3-3 AIPS-2 memory map, p.38"
     lines: { irq: { number: 25, ref: "Table 4-2 CM7 domain interrupt summary, p.45" } }
   lpuart7:
     window: [0x4019C000, 0x4000]
-    classes: { uart: [] }
+    classes: { uart: [tx, rx, rts, cts] }
     ref: "Table 3-3 AIPS-2 memory map, p.38"
     lines: { irq: { number: 26, ref: "Table 4-2 CM7 domain interrupt summary, p.45" } }
   lpuart8:
     window: [0x401A0000, 0x4000]
-    classes: { uart: [] }
+    classes: { uart: [tx, rx, rts, cts] }
     ref: "Table 3-3 AIPS-2 memory map, p.38"
     lines: { irq: { number: 27, ref: "Table 4-2 CM7 domain interrupt summary, p.45" } }
   # The OTG1 core. OTG2 and the non-core block share its slot and stay the kernel's. A bus
@@ -174,6 +174,23 @@ memory:
 
 # The word kos_pinmux_set takes carries MUX_MODE in bits 3:0, four bits where the pad has an
 # ALT8 or ALT9 and three on the others, and ALT5 is the pad's GPIO.
+# Bit 5 says the word carries SW_PAD_CTL_PAD, as every row's does. What a row leaves out is what most
+# pads reset to: the keeper, R0/6, 150 MHz, the slow slew. `up` and `down` are 100 kohm; drive 0 is the output
+# driver off and drive n is R0/n.
+pad:
+  mask: 0xFF7FF7
+  arm: 0x20
+  input_select: { shift: 20, mask: 0xF, enable: 0x10000 }
+  release: 0x5
+  settings:
+    pull: { none: 0x0, keeper: 0x2000, down: 0x6000, up: 0x46000, up_47k: 0x26000, up_22k: 0x66000 }
+    open_drain: 0x1000
+    drive: { 0: 0x000, 1: 0x040, 2: 0x080, 3: 0x0C0, 4: 0x100, 5: 0x140, 6: 0x180, 7: 0x1C0 }
+    slew: { 0: 0x000, 1: 0x800 } # slow, fast
+    speed: { 0: 0x000, 1: 0x200, 2: 0x400, 3: 0x600 } # 50, 100, 150, 200 MHz
+  default: { pull: keeper, drive: 6, slew: 0, speed: 2 }
+  ref: "11.6.170 SW_PAD_CTL_PAD_GPIO_AD_B0_03 SW PAD Control Register, pp.632-633"
+
 pinmux:
   shift: 0
   mask: 0xF

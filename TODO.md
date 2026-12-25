@@ -537,11 +537,13 @@ listed only for what no emulator and no host test shows.
 
 ### STM32F4 (f411disco, blackpill)
 
-- [ ] `arch_pinmux_set` leaves the pin speed at reset, so SPI1 runs at the slow setting at about 1.3 MHz,
-      not checked against the datasheet. It joins the pad settings of M11.8.1.
+- [ ] `f411spi` with the fast pads its board file states, and its loopback, with PA7 wired to PA6: the board's
+      cable is being repaired. The speed itself is not checked against the datasheet, which the documents
+      folder lacks.
+- [ ] USART1, USART6, and USART2's RTS and CTS have no pin in the chip file: their alternate functions are in
+      the datasheet alone.
 - [ ] *(small)* **Debug in sleep:** set `DBGMCU`'s `DBG_SLEEP` and `DBG_STOP` in a debug build, so a
       probe reaches an STM32 that idles in WFI.
-- [ ] `f411spi`'s loopback, with PA7 wired to PA6.
 - [ ] `uartirqwit` on f411disco, whose UART engine shares its open checks and its flush with the others.
 - [ ] A start by `st-flash write` sometimes halts the chip, so the capture starts the image by a read under
       reset. 34 clean starts in a row are owed to show that it helps: 2 of 23 starts by `write` halted, so
@@ -570,8 +572,10 @@ listed only for what no emulator and no host test shows.
       the WAIT low-hold), and a deadline passing in the middle of a write.
 - [ ] Open with SDA held low by a device; `kos_i2c_bus_close` putting the channel back in module stop,
       and the open after it.
-- [ ] The RIIC pins' drive capacity: the manual gives its timing with high-drive output (UM Table
-      65.39), and the pad word `kos_pinmux_set` takes carries no such bit. Goes with M11.8.1.
+- [ ] On a scope: RIIC1's edges with the high drive its row states. P20 and P21 have no lower one (UM Table
+      22.2), so nothing is expected to move.
+- [ ] The SCI pins whose table states CTS alone or RTS alone (P74, P75, P80, P83, PB4, PB5, PC4, PC5) are not in
+      the chip file, which names a pin that takes either.
 - [ ] P53 and P65 have no PmnPFS register, so the chip file does not name them and no task can hold
       them.
 - [ ] `ucasrewind` from a `KICKOS_WITNESS_REWIND` build with the `mov.l r15, 8[r0]` write-back dropped,

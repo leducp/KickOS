@@ -16,7 +16,9 @@ console:
 
 # RIIC1: SCL1 on CN1 pin 10 (board Table 5-1) and SDA1 on CN4 pin 5 (board Table 5-6).
 devices:
-  /dev/i2c0: { device: /raw/riic1, pins: [P21, P20] }
+  /dev/i2c0:
+    device: /raw/riic1
+    pins: { scl: { pin: P21, drive: 1 }, sda: { pin: P20, drive: 1 } }
 
 leds:
   led6: { pin: P80, active: low } # the CPU Card's user LED (board Table 5-9)

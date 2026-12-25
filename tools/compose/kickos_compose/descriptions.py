@@ -83,11 +83,22 @@ BOARD_MEMORY_FIELDS = ("size", "base", "cluster", "link", "ref", "symbol")
 PIN_FUNCTION_FIELDS = ("function", "input_select", "input_bits", "ref")
 # A board device's class is its entry name less `/dev/` and its number. Each class lists its pin
 # roles in the order board_devices.h states them; a class with no roles lists its pins freely.
-DEVICE_CLASSES = {"i2c": ("scl", "sda"), "spi": (), "uart": ()}
+DEVICE_CLASSES = {"i2c": ("scl", "sda"), "spi": (), "uart": ("tx", "rx", "rts", "cts")}
+# The roles a device may lack. A board may leave any role of such a class unwired.
+OPTIONAL_ROLES = {"uart": ("rts", "cts")}
+# The classes whose engine cannot run a board device that states no pins.
+PINNED_CLASSES = ("i2c",)
 DEVICE_NAME = re.compile(r"/dev/([a-z][a-z0-9_]*?)[0-9]+")
-PAD_FIELDS = ("mask", "select_shift", "function", "class", "release", "ref")
+PAD_FIELDS = (
+    "mask", "select_shift", "arm", "function", "class", "input_select", "release", "settings", "default", "limits", "ref",
+)
+# What a board row may state of a pin's pad, in the order a word is put together from them. A level is the chip's
+# own index.
+PAD_LEVELS = ("drive", "slew", "speed")
+PAD_SETTINGS = ("pull", "open_drain") + PAD_LEVELS
+PULL = re.compile(r"none|keeper|(up|down)(_[0-9]+k)?")
 PINMUX_FIELDS = ("shift", "mask", "when", "gpio", "matrix", "inputs", "ref")
-MATRIX_FIELDS = ("shift", "mask", "when", "gpio", "signals", "ref")
+MATRIX_FIELDS = ("shift", "mask", "when", "gpio", "signals", "lacks", "ref")
 # A level LED lights at its `active` level; an addressable one is sent its state as data.
 LED_KINDS = ("level", "addressable")
 
@@ -248,18 +259,48 @@ class BoardDevice:
         self.chip_selects = chip_selects
         # The class whose roles its pins take, or None for an entry of a class with none.
         self.role_class = None
-        # [selector] of each pin's role, beside `pins`, under such a class.
-        self.selectors = []
+        # [(role, selector or None)] of each pin, beside `pins`, under such a class: None where a
+        # matrix carries the role's signal to the pin.
+        self.roles = []
+        # {pin: {setting: value}} of the pads the row states something of.
+        self.settings = {}
 
 
 class Pad:
     def __init__(self):
         self.mask = 0
         self.select_shift = 0
+        # The bits every word carries, a chip select's included.
+        self.arm = 0
         self.function = 0
         self.release = 0
-        # {class: bits}
+        # {class: bits, or {role: bits}}
         self.classes = {}
+        # {setting: {value: bits}} of what the chip's pads can be set to.
+        self.settings = {}
+        # {setting: value} where a row states none.
+        self.default = {}
+        # [(pins or None, selectors or None, {setting: [value]}, what)]: what fewer values those pins, or
+        # any pin at those selectors, take, and what such a pin is there, or None.
+        self.limits = []
+        # (shift, mask, enable): where the word carries a pin's `input_select`, or None.
+        self.input_select = None
+
+    def offered(self, pin, selector, setting):
+        """The values `setting` takes on `pin` at `selector`."""
+        values = list(self.settings.get(setting, ()))
+        for pins, selectors, limited, what in self.limits:
+            if setting in limited and (pins is None or pin in pins) and (selectors is None or selector in selectors):
+                values = [value for value in values if value in limited[setting]]
+        return values
+
+    def cause(self, pin, selector, setting, value):
+        """What `pin` is at `selector` that keeps `value` of `setting` from it, or None."""
+        for pins, selectors, limited, what in self.limits:
+            if what is not None and selector in selectors and value not in limited.get(setting, (value,)):
+                if value in self.settings.get(setting, ()):
+                    return what
+        return None
 
 
 class PinMux:
@@ -279,6 +320,8 @@ class PinMux:
         # A third, the input signal of the device the pin's level reaches, stated likewise.
         self.inputs = None
         self.signals = {}
+        # The pins such a matrix does not reach.
+        self.lacks = ()
         self.ref = None
 
 
@@ -444,7 +487,7 @@ def check_chip(path, text, report):
     if "pinmux" in top:
         chip.pinmux = check_pinmux(f, chip, top["pinmux"], "`pinmux`", PINMUX_FIELDS)
     for device in chip.devices.values():
-        if any(device.classes.values()) and chip.pad is None:
+        if any(device.classes.values()) and "pad" not in top:
             f.refuse(device.node, "chip.pad-word",
                      "device `%s` states the pin roles of a class, and the chip states no `pad` to make its "
                      "pins' words from" % device.name)
@@ -1288,7 +1331,9 @@ def check_classes(f, node, device, what):
                 role = f.name(item, "%s `%s` role" % (what, device_class), IDENTIFIER)
                 if role is not None:
                     signals[role] = role
-        if tuple(signals) != DEVICE_CLASSES[device_class]:
+        optional = OPTIONAL_ROLES.get(device_class, ())
+        if tuple(signals) != tuple(r for r in DEVICE_CLASSES[device_class] if r in signals or r not in optional) \
+                and (signals or not optional):
             reads = "no pin by role"
             if DEVICE_CLASSES[device_class]:
                 reads = "%s in that order" % ", then ".join("`%s`" % r for r in DEVICE_CLASSES[device_class])
@@ -1305,7 +1350,7 @@ def check_pad(f, node):
         return None
     pad = Pad()
     words = []
-    for field in ("mask", "function", "release"):
+    for field in ("mask", "arm", "function", "release"):
         if field in values:
             word = f.integer(values[field], "`pad` %s" % field, 32)
             if word is None:
@@ -1321,14 +1366,123 @@ def check_pad(f, node):
         classes = value_pairs(f, values["class"], "`pad` class")
     for name, (key, value) in classes:
         device_class = check_class(f, key, "`pad` class", role_classes())
-        word = f.integer(value, "`pad` class `%s`" % name, 32)
-        if device_class is not None and word is not None:
-            pad.classes[device_class] = word
-            words.append((value, "class `%s`" % device_class, word))
+        if device_class is None:
+            continue
+        if not isinstance(value, MappingNode):
+            word = f.integer(value, "`pad` class `%s`" % name, 32)
+            if word is not None:
+                pad.classes[device_class] = word
+                words.append((value, "class `%s`" % device_class, word))
+            continue
+        pad.classes[device_class] = {}
+        for role, (rkey, rvalue) in value_pairs(f, value, "`pad` class `%s`" % name):
+            f.enum(rkey, "`pad` class `%s` role" % name, DEVICE_CLASSES[device_class])
+            word = f.integer(rvalue, "`pad` class `%s` role `%s`" % (name, role), 32)
+            if word is not None:
+                pad.classes[device_class][role] = word
+                words.append((rvalue, "class `%s` role `%s`" % (device_class, role), word))
+    if "settings" in values:
+        for name, (key, value) in value_pairs(f, values["settings"], "`pad` settings"):
+            if f.enum(key, "`pad` setting", PAD_SETTINGS) is None:
+                continue
+            bits = {False: 0}
+            if name == "open_drain":
+                bits[True] = f.integer(value, "`pad` setting `open_drain`", 32)
+                words.append((value, "setting `open_drain`", bits[True] or 0))
+            else:
+                bits = {}
+                for text, (vkey, vvalue) in value_pairs(f, value, "`pad` setting `%s`" % name):
+                    level = check_setting(f, name, vkey, "`pad` setting `%s`" % name)
+                    bits[level] = f.integer(vvalue, "`pad` setting `%s` `%s`" % (name, text), 32)
+                    words.append((vvalue, "setting `%s` `%s`" % (name, text), bits[level] or 0))
+            if None not in bits and None not in bits.values():
+                pad.settings[name] = bits
+    if "default" in values:
+        pad.default = check_pad_default(f, values["default"], pad)
+    if "input_select" in values:
+        select = f.fields(values["input_select"], "`pad` input_select", ("shift", "mask", "enable"),
+                          ("shift", "mask", "enable")) or {}
+        pad.input_select = tuple(f.integer(select[field], "`pad` input_select %s" % field, bits)
+                                 for field, bits in (("shift", 5), ("mask", 32), ("enable", 32)) if field in select)
+        if len(pad.input_select) != 3 or None in pad.input_select:
+            return None
+        words.append((values["input_select"], "`input_select`",
+                      pad.input_select[1] << pad.input_select[0] | pad.input_select[2]))
+    if "limits" in values:
+        for item in f.sequence(values["limits"], "`pad` limits") or ():
+            limit = check_pad_limit(f, item, pad)
+            if limit is not None:
+                pad.limits.append(limit)
     check_ref(f, values)
     for word_node, what, word in words:
         check_pad_word(f, pad, word_node, "`pad` %s" % what, word)
     return pad
+
+
+def check_setting(f, name, node, what):
+    """The value `node` states of the pad setting `name`, or None once refused."""
+    if name == "pull":
+        return f.name(node, what, PULL)
+    if name == "open_drain":
+        return f.boolean(node, what)
+    return f.integer(node, what, 8)
+
+
+def check_pad_default(f, node, pad):
+    """{setting: value} of the pad's `default`, each a value its `settings` state."""
+    default = {}
+    for name, (key, value) in value_pairs(f, node, "`pad` default"):
+        if f.enum(key, "`pad` default setting", PAD_SETTINGS) is None:
+            continue
+        setting = check_setting(f, name, value, "`pad` default `%s`" % name)
+        if setting is None:
+            continue
+        if setting not in pad.settings.get(name, ()):
+            f.refuse(value, "chip.pad-word", "`pad` default `%s: %s` is no value its `settings` state"
+                     % (name, setting_text(setting)))
+            continue
+        default[name] = setting
+    return default
+
+
+def setting_text(value):
+    """A setting's value as a description file spells it."""
+    if isinstance(value, bool):
+        return str(value).lower()
+    return str(value)
+
+
+def check_pad_limit(f, node, pad):
+    """(pins, selectors, {setting: [value]}, what) of one entry of the pad's `limits`, or None once refused."""
+    values = f.fields(node, "a `pad` limit", ("pins", "selectors", "as", "ref") + PAD_SETTINGS, ())
+    if values is None:
+        return None
+    check_ref(f, values)
+    scope = {"pins": None, "selectors": None}
+    for field, pattern in (("pins", PIN), ("selectors", SELECTOR)):
+        if field in values:
+            scope[field] = [f.name(item, "a `pad` limit's %s" % field, pattern)
+                            for item in f.sequence(values[field], "a `pad` limit's %s" % field) or ()]
+    if scope["pins"] is None and scope["selectors"] is None:
+        f.refuse(node, "form.missing", "a `pad` limit needs the `pins` or the `selectors` it holds for")
+        return None
+    meaning = None
+    if "as" in values:
+        meaning = f.string(values["as"], "a `pad` limit's `as`")
+    if (scope["selectors"] is None) != ("as" not in values):
+        f.refuse(node, "form.missing", "a `pad` limit states `as`, what a pin is there, beside `selectors` and with "
+                                       "them alone")
+        return None
+    limited = {}
+    for name in PAD_SETTINGS:
+        if name in values:
+            limited[name] = [check_setting(f, name, item, "a `pad` limit's `%s`" % name)
+                             for item in f.sequence(values[name], "a `pad` limit's `%s`" % name) or ()]
+            for value in limited[name]:
+                if value is not None and value not in pad.settings.get(name, ()):
+                    f.refuse(values[name], "chip.pad-word", "a `pad` limit keeps `%s: %s`, which the `settings` do not state"
+                             % (name, setting_text(value)))
+    return scope["pins"], scope["selectors"], limited, meaning
 
 
 def check_pinmux(f, chip, node, what, allowed):
@@ -1353,6 +1507,8 @@ def check_pinmux(f, chip, node, what, allowed):
             if function.split(".")[0] not in chip.devices:
                 f.refuse(key, "chip.device-unknown", "%s signal `%s` names no device of this chip" % (what, function))
             mux.signals[function] = f.integer(value, "%s signal `%s`" % (what, function), 8)
+    if "lacks" in values:
+        mux.lacks = [f.name(item, "%s lacks" % what, PIN) for item in f.sequence(values["lacks"], "%s lacks" % what) or ()]
     mux.ref = check_ref(f, values)
     if None in (mux.shift, mux.mask, *mux.signals.values(), *mux.gpio, *mux.when) or len(mux.when) != 2:
         return None
@@ -2031,14 +2187,15 @@ def check_board(path, text, report, chips, boards):
                 if device is not None and device_class is not None:
                     signals = check_device_class(f, chip, values["device"], what, device, device_class)
                 entry_first = first = len(used)
-                selectors = []
-                if signals and "pins" not in values:
-                    f.refuse(value, "form.missing",
-                             "%s needs `pins`: %s" % (what, ", then ".join("`%s`" % r for r in signals)))
-                elif signals:
-                    selectors = check_role_pins(f, chip, values["pins"], "%s pin" % what, device, signals, used)
-                elif "pins" in values:
-                    check_pin_list(f, chip, values["pins"], "%s pin" % what, device, used)
+                roles = []
+                settings = {}
+                if "pins" not in values and device_class in PINNED_CLASSES and signals:
+                    f.refuse(value, "form.missing", "%s needs `pins`: %s" % (what, role_prose(signals)))
+                elif signals and "pins" in values:
+                    roles = check_role_pins(f, chip, values["pins"], "%s pin" % what, device, device_class, signals,
+                                            used, settings)
+                elif "pins" in values and (signals is not None or not isinstance(values["pins"], MappingNode)):
+                    check_pin_list(f, chip, values["pins"], "%s pin" % what, device, used, settings)
                 pins = [pin for pin, node, pin_what in used[first:]]
                 first = len(used)
                 if "chip_selects" in values:
@@ -2047,17 +2204,20 @@ def check_board(path, text, report, chips, boards):
                                  "%s is of class `%s`, which has no chip select" % (what, device_class))
                     items = f.sequence(values["chip_selects"], "%s chip selects" % what)
                     for item in items or ():
-                        check_gpio_pin(f, chip, item, "%s chip select" % what, used)
+                        pin_node, stated = split_pin(f, item, "%s chip select" % what)
+                        if pin_node is not None:
+                            pin = check_gpio_pin(f, chip, pin_node, "%s chip select" % what, used)
+                            check_pad_settings(f, chip, stated, "%s chip select" % what, pin, "gpio", settings)
                 chip_selects = [pin for pin, node, pin_what in used[first:]]
-                if device is not None:
-                    for pin, node, pin_what in used[entry_first:]:
-                        device_pins[id(node)] = (device, entry_name)
+                for pin, node, pin_what in used[entry_first:]:
+                    device_pins[id(node)] = (device, entry_name)
                 if device is not None and device_class is not None:
                     entry = BoardDevice(entry_name, f.path(values["device"], "%s device" % what), device, pins,
                                         chip_selects)
-                    if signals and None not in selectors and len(selectors) == len(signals):
+                    entry.settings = settings
+                    if signals:
                         entry.role_class = device_class
-                        entry.selectors = selectors
+                        entry.roles = roles
                     wired_devices.append(entry)
 
     reserved = {}
@@ -2338,12 +2498,63 @@ def instances_prose(device):
     return "instances"
 
 
-def check_pin_list(f, chip, node, what, device, used):
+def check_pin_list(f, chip, node, what, device, used, settings=None):
+    """`settings`, where the list's pins may state their pads, takes each pin's."""
     items = f.sequence(node, "%ss" % what)
     if items is None:
         return
     for item in items:
+        stated = {}
+        if settings is not None:
+            item, stated = split_pin(f, item, what)
+        if item is None:
+            continue
         check_board_pin(f, chip, item, what, device, used)
+        if stated:
+            pin = item.value
+            carried = [selector for selector, function in ((chip and chip.pins) or {}).get(pin, {}).items()
+                       if selector != "gpio" and device is not None and function.startswith(device + ".")]
+            if carried:
+                check_pad_settings(f, chip, stated, what, pin, carried[0], settings)
+
+
+def split_pin(f, node, what):
+    """(the pin's node, {setting: node}) of a row's pin: its name, or a mapping of `pin` and what the row
+    states of its pad. (None, {}) once refused."""
+    if not isinstance(node, MappingNode):
+        return node, {}
+    values = f.fields(node, what, ("pin",) + PAD_SETTINGS, ("pin",))
+    if values is None or "pin" not in values:
+        return None, {}
+    return values.pop("pin"), values
+
+
+def check_pad_settings(f, chip, stated, what, pin, selector, settings):
+    """Keeps in `settings` what a row states of `pin`'s pad, refusing what the pad cannot do."""
+    if chip is None or pin is None or not stated:
+        return
+    pad = chip.pad or Pad()
+    settings[pin] = {}
+    for name, node in stated.items():
+        value = check_setting(f, name, node, "%s `%s` `%s`" % (what, pin, name))
+        if value is None:
+            continue
+        offered = pad.offered(pin, selector, name)
+        if name == "open_drain" and not offered:
+            offered = [False]
+        if value in offered:
+            settings[pin][name] = value
+            continue
+        subject = "that pad"
+        cause = pad.cause(pin, selector, name, value)
+        if cause is not None:
+            subject = "a pin at `%s` is %s and" % (selector, cause)
+        can = "has no `%s` to set" % name
+        if offered not in ([], [False], ["none"]):
+            can = "takes `%s` %s alone" % (name, ", ".join(setting_text(v) for v in offered))
+        f.refuse(node, "board.pad-setting",
+                 "%s `%s` states `%s: %s`, and on chip `%s` %s %s"
+                 % (what, pin, name, setting_text(value), chip.name, subject, can))
 
 
 def check_device_name(f, node, name, what):
@@ -2371,20 +2582,44 @@ def check_device_class(f, chip, node, what, device, device_class):
     return offered[device_class]
 
 
-def check_role_pins(f, chip, node, what, device, signals, used):
-    """Each role's pin selector, in role order; None where refused."""
-    items = f.sequence(node, "%ss" % what) or ()
-    if len(items) != len(signals):
-        f.refuse(node, "board.pin-signal",
-                 "%ss list %d, and the class reads %d in this order: %s"
-                 % (what, len(items), len(signals), ", then ".join("`%s`" % r for r in signals)))
-    selectors = []
-    for index, item in enumerate(items):
-        signal = None
-        if len(items) == len(signals):
-            signal = list(signals.values())[index]
-        selectors.append(check_board_pin(f, chip, item, what, device, used, signal))
-    return selectors
+def role_prose(signals):
+    return ", ".join("`%s`" % role for role in signals)
+
+
+def check_role_pins(f, chip, node, what, device, device_class, signals, used, settings):
+    """[(role, selector or None)] of the pins the mapping `node` gives the class's roles, in the
+    class's order, as `used` then lists them."""
+    pins = f.mapping(node, "%ss" % what)
+    if pins is None:
+        return []
+    for role, (key, value) in pins.items():
+        if role not in signals:
+            f.refuse(key, "board.pin-signal", "%ss name `%s`, and the device takes %s" % (what, role, role_prose(signals)))
+    missing = [role for role in signals if role not in pins]
+    if missing and device_class in PINNED_CLASSES:
+        f.refuse(node, "board.pin-signal", "%ss leave out %s, and the device takes %s"
+                 % (what, ", ".join("`%s`" % r for r in missing), role_prose(signals)))
+    roles = []
+    # {signal: the role that carries it already}
+    carried = {}
+    for role, signal in signals.items():
+        if role not in pins:
+            continue
+        if signal in carried:
+            f.refuse(pins[role][0], "board.pin-signal",
+                     "%ss wire `%s` and `%s`, which are one signal of the device, `%s.%s`: it is one of the two"
+                     % (what, carried[signal], role, device, signal))
+            continue
+        carried[signal] = role
+        item, stated = split_pin(f, pins[role][1], "%s `%s`" % (what, role))
+        if item is None:
+            continue
+        first = len(used)
+        selector = check_board_pin(f, chip, item, "%s `%s`" % (what, role), device, used, signal, matrix=True)
+        if len(used) != first:
+            roles.append((role, selector))
+            check_pad_settings(f, chip, stated, "%s `%s`" % (what, role), item.value, selector, settings)
+    return roles
 
 
 def chip_pin(f, chip, node, what, pin):
@@ -2397,9 +2632,16 @@ def chip_pin(f, chip, node, what, pin):
     return chip.pins[pin]
 
 
-def check_board_pin(f, chip, node, what, device, used, signal=None):
+def matrix_carries(chip, pin, function):
+    """Whether a matrix the pin's word selects through takes `function` to `pin`, or from it."""
+    mux = chip.pinmux
+    return mux is not None and any(side is not None and function in side.signals and pin not in side.lacks
+                                   for side in (mux.matrix, mux.inputs))
+
+
+def check_board_pin(f, chip, node, what, device, used, signal=None, matrix=False):
     """A pin wired to `device`, carrying `signal` of it where the role names one. The selector
-    of that signal, or None."""
+    of that signal, or None, as for a signal the chip's matrix carries to it under `matrix`."""
     pin = f.name(node, what, PIN)
     if pin is None:
         return None
@@ -2409,6 +2651,8 @@ def check_board_pin(f, chip, node, what, device, used, signal=None):
         return None
     carried = [function for selector, function in functions.items()
                if selector != "gpio" and function.startswith(device + ".")]
+    if matrix and "%s.%s" % (device, signal) not in carried and matrix_carries(chip, pin, "%s.%s" % (device, signal)):
+        return None
     if not carried:
         f.refuse(node, "board.pin-function",
                  "%s `%s` has no function of `%s` on chip `%s`" % (what, pin, device.replace(".", "/"), chip.name))

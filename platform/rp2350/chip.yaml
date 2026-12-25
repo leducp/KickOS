@@ -69,13 +69,13 @@ devices:
   uart0:
     window: [0x40070000, 0x4000]
     gate_register: 0xA0
-    classes: { uart: [] }
+    classes: { uart: [tx, rx, rts, cts] }
     ref: "Table 13 Address map, p.32"
     lines: { irq: { number: 33, ref: "Table 95 System-level interrupts, p.82" } }
   uart1:
     window: [0x40078000, 0x4000]
     gate_register: 0xA4
-    classes: { uart: [] }
+    classes: { uart: [tx, rx, rts, cts] }
     ref: "Table 13 Address map, p.32"
     lines: { irq: { number: 34, ref: "Table 95 System-level interrupts, p.82" } }
   # The DPRAM and, 64 KiB above it, the register block.
@@ -132,9 +132,70 @@ memory:
     ref: "Table 11 Address map, p.31"
 
 # The word kos_pinmux_set takes carries FUNCSEL in bits 4:0: 5 is SIO, the GPIO, and 31 none.
+# [15:10] are the pad register's [5:0] and bit 17 says the word carries them, as every row's does. The
+# Schmitt trigger is on, its reset state. Both pulls together hold the pad at its last level.
+pad:
+  mask: 0x2FF1F
+  arm: 0x20800
+  class:
+    uart: { tx: 0x200, rx: 0x100, rts: 0x200, cts: 0x100 } # the output driver, or the input buffer
+  release: 0x1F
+  settings:
+    pull: { none: 0x0000, up: 0x2000, down: 0x1000, keeper: 0x3000 }
+    drive: { 0: 0x0000, 1: 0x4000, 2: 0x8000, 3: 0xC000 } # 2, 4, 8, 12 mA
+    slew: { 0: 0x000, 1: 0x400 } # slow, fast
+  default: { pull: down, drive: 1, slew: 0 }
+  ref: "9.11.3 Pad Control - User Bank, p.785"
+
 pinmux: { shift: 0, mask: 0x1F, gpio: [5, 31], ref: "9.4 Function select, p.589" }
 
 # Pins are GPIOn. A selector other than `gpio` is the function its CTRL.FUNCSEL selects.
 pins:
+  GPIO0: { f2: uart0.tx }
+  GPIO1: { f2: uart0.rx }
+  GPIO2: { f2: uart0.cts, f11: uart0.tx }
+  GPIO3: { f2: uart0.rts, f11: uart0.rx }
   GPIO4: { f2: uart1.tx }
   GPIO5: { f2: uart1.rx }
+  GPIO6: { f2: uart1.cts, f11: uart1.tx }
+  GPIO7: { f2: uart1.rts, f11: uart1.rx }
+  GPIO8: { f2: uart1.tx }
+  GPIO9: { f2: uart1.rx }
+  GPIO10: { f2: uart1.cts, f11: uart1.tx }
+  GPIO11: { f2: uart1.rts, f11: uart1.rx }
+  GPIO12: { f2: uart0.tx }
+  GPIO13: { f2: uart0.rx }
+  GPIO14: { f2: uart0.cts, f11: uart0.tx }
+  GPIO15: { f2: uart0.rts, f11: uart0.rx }
+  GPIO16: { f2: uart0.tx }
+  GPIO17: { f2: uart0.rx }
+  GPIO18: { f2: uart0.cts, f11: uart0.tx }
+  GPIO19: { f2: uart0.rts, f11: uart0.rx }
+  GPIO20: { f2: uart1.tx }
+  GPIO21: { f2: uart1.rx }
+  GPIO22: { f2: uart1.cts, f11: uart1.tx }
+  GPIO23: { f2: uart1.rts, f11: uart1.rx }
+  GPIO24: { f2: uart1.tx }
+  GPIO25: { f2: uart1.rx }
+  GPIO26: { f2: uart1.cts, f11: uart1.tx }
+  GPIO27: { f2: uart1.rts, f11: uart1.rx }
+  GPIO28: { f2: uart0.tx }
+  GPIO29: { f2: uart0.rx }
+  GPIO30: { f2: uart0.cts, f11: uart0.tx }
+  GPIO31: { f2: uart0.rts, f11: uart0.rx }
+  GPIO32: { f2: uart0.tx }
+  GPIO33: { f2: uart0.rx }
+  GPIO34: { f2: uart0.cts, f11: uart0.tx }
+  GPIO35: { f2: uart0.rts, f11: uart0.rx }
+  GPIO36: { f2: uart1.tx }
+  GPIO37: { f2: uart1.rx }
+  GPIO38: { f2: uart1.cts, f11: uart1.tx }
+  GPIO39: { f2: uart1.rts, f11: uart1.rx }
+  GPIO40: { f2: uart1.tx }
+  GPIO41: { f2: uart1.rx }
+  GPIO42: { f2: uart1.cts, f11: uart1.tx }
+  GPIO43: { f2: uart1.rts, f11: uart1.rx }
+  GPIO44: { f2: uart0.tx }
+  GPIO45: { f2: uart0.rx }
+  GPIO46: { f2: uart0.cts, f11: uart0.tx }
+  GPIO47: { f2: uart0.rts, f11: uart0.rx }

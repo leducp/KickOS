@@ -9,7 +9,7 @@ import re
 
 from .descriptions import (
     APERTURE_UNITS, POW2_UNITS, check_board, check_chip, device_layout, device_symbols, line_macro, line_symbols, memory_layout,
-    memory_symbol, reaches, unit_views,
+    memory_symbol, reaches, setting_text, unit_views,
 )
 from .subset import Report, index_below, read_utf8
 
@@ -477,18 +477,72 @@ def device_selector(chip, entry, pin):
     return selectors[0], value
 
 
-def device_pad_word(chip, entry, pin, selector):
-    """The word kos_pinmux_set takes to route `pin` onto a device of a class with roles."""
-    value = selector_value(selector)
-    if value is None:
-        raise Failure("device `%s` pin `%s` carries `%s` at `%s`, which names no mux value"
-                      % (entry.name, pin, entry.path, selector))
+def device_route(chip, entry, index):
+    """(selector or None for the matrix, function, word) of the board device's pin at `index`."""
+    pin = entry.pins[index]
+    if entry.role_class is None:
+        role, selector = None, device_selector(chip, entry, pin)[0]
+        function = chip.pins[pin][selector]
+    else:
+        role, selector = entry.roles[index]
+        signals = chip.devices[entry.path.split("/")[2]].classes[entry.role_class]
+        function = "%s.%s" % (entry.function_prefix, signals[role])
+    return selector, function, device_pad_word(chip, entry, pin, role, selector, function)
+
+
+def device_pad_word(chip, entry, pin, role, selector, function):
+    """The word kos_pinmux_set takes to route `pin` onto the device's signal `function`, None for a chip
+    select, whose engine adds its GPIO function, and to set its pad as the row states."""
     pad = chip.pad
-    select = value << pad.select_shift
-    if select & ~pad.mask:
-        raise Failure("device `%s` pin `%s` selector `%s` is 0x%X at the chip's `pad` select_shift, outside its mask 0x%X"
-                      % (entry.name, pin, selector, select, pad.mask))
-    return select | pad.function | pad.classes.get(entry.role_class, 0)
+    what = "device `%s` pin `%s`" % (entry.name, pin)
+    word = 0
+    if selector is not None:
+        value = selector_value(selector)
+        if value is None and selector != "in":
+            raise Failure("%s carries `%s` at `%s`, which names no mux value" % (what, entry.path, selector))
+        word = (value or 0) << pad.select_shift
+        if word & ~pad.mask:
+            raise Failure("%s selector `%s` is 0x%X at the chip's `pad` select_shift, outside its mask 0x%X"
+                          % (what, selector, word, pad.mask))
+    elif function is not None:
+        word = matrix_word(chip.pinmux, function)
+    if function is not None:
+        bits = pad.classes.get(entry.role_class, 0)
+        if isinstance(bits, dict):
+            bits = bits.get(role, 0)
+        word |= pad.function | bits
+        select = chip.pin_details.get((pin, selector), (None, None))[0]
+        if pad.input_select is not None and select is not None:
+            shift, mask, enable = pad.input_select
+            if select & ~mask:
+                raise Failure("%s input_select %d is past the `pad` input_select mask 0x%X" % (what, select, mask))
+            word |= enable | select << shift
+    word |= pad.arm
+    stated = entry.settings.get(pin, {})
+    for name, values in pad.settings.items():
+        if name in stated:
+            word |= values[stated[name]]
+        elif name in pad.default:
+            word |= values[pad.default[name]]
+    return word
+
+
+def matrix_word(mux, function):
+    """The bits that put a pin on the chip's matrix and carry `function` to it, or from it, or both."""
+    word = mux.gpio[0] << mux.shift
+    matrix = mux.matrix
+    signal = matrix.signals.get(function)
+    if signal is not None:
+        word |= matrix.when[1] | signal << matrix.shift
+    elif matrix.gpio:
+        word |= matrix.when[1] | matrix.gpio[0] << matrix.shift
+    if mux.inputs is not None and function in mux.inputs.signals:
+        word |= mux.inputs.when[1] | mux.inputs.signals[function] << mux.inputs.shift
+    return word
+
+
+def settings_text(entry, pin):
+    return "".join(", %s %s" % (name, setting_text(value)) for name, value in entry.settings.get(pin, {}).items())
 
 
 def device_input_select(chip, pin, selector):
@@ -512,6 +566,10 @@ def emit_devices(view):
     entries = []
     if view.board is not None:
         banner += " and platform/%s/%s.yaml" % (chip.name, view.board.name)
+        for entry in view.board.devices:
+            if chip.pad is None and (entry.pins or entry.chip_selects):
+                raise Failure("device `%s` names pins, and chip `%s` states no `pad` to make their words from"
+                              % (entry.name, chip.name))
         entries = [entry for entry in view.board.devices if view.reaches(chip.devices[entry.path.split("/")[2]])]
     lines = ["// %s\n// %s\n" % (banner, chip.manual),
              "\n#ifndef KICKOS_BOARD_DEVICES_H\n#define KICKOS_BOARD_DEVICES_H\n\n#include <stdint.h>\n\n",
@@ -519,15 +577,17 @@ def emit_devices(view):
              "    // pin is the number kos_pinmux_set names it by.\n"
              "    // select is the whole kos_pinmux_set word, pad bits included; release returns the pin to an\n"
              "    // undriven input. input_select is NONE where the pin states none, since 0 is a selector.\n"
-             "    // A class with no roles carries the mux value alone in select, as in board_pins.h.\n"
+             "    // A chip select's select is its pad's settings alone, to which its engine adds the GPIO function.\n"
              "    inline constexpr uint32_t INPUT_SELECT_NONE = 0xFFFFFFFFu;\n\n"
              "    struct device_pin\n    {\n        uint32_t pin;\n"
-             "        uint32_t select;\n        uint32_t release;\n        uint32_t input_select;\n    };\n\n"
+             "        uint32_t select;\n        uint32_t release;\n        uint32_t input_select;\n"
+             "        char const* role;\n    };\n\n"
              "    // name is the path a class opens the device as, device the grant that reaches its window.\n"
-             "    // An I2C device lists SCL, then SDA.\n"
+             "    // An I2C device lists SCL, then SDA; a UART those the board wires of TX, RX, RTS and\n"
+             "    // CTS, in that order. role names each, as `scl`, and is null in a class with no roles.\n"
              "    struct device\n    {\n        char const* name;\n        char const* device;\n"
              "        device_pin const* pins;\n        uint32_t pin_count;\n"
-             "        uint32_t const* chip_selects;\n        uint32_t chip_select_count;\n    };\n"]
+             "        device_pin const* chip_selects;\n        uint32_t chip_select_count;\n    };\n"]
     rows = []
     for entry in entries:
         stem = entry.name[len("/dev/"):]
@@ -537,22 +597,23 @@ def emit_devices(view):
             lines.append("\n    inline constexpr device_pin %s[] = {\n" % pins)
             for index, pin in enumerate(entry.pins):
                 number = device_pin_id(chip, entry, pin)
-                if entry.role_class is None:
-                    selector, value = device_selector(chip, entry, pin)
-                    words = "%du, 0u, INPUT_SELECT_NONE" % value
-                else:
-                    selector = entry.selectors[index]
-                    words = "%s, %s, %s" % (hex_u(device_pad_word(chip, entry, pin, selector)),
-                                            hex_u(chip.pad.release), device_input_select(chip, pin, selector))
-                ref = "%s %s: %s" % (pin, selector, chip.pins[pin][selector])
-                lines.append("        {%du, %s},%s\n" % (number, words, comment(ref, "c")))
+                selector, function, word = device_route(chip, entry, index)
+                words = "%s, %s, %s" % (hex_u(word), hex_u(chip.pad.release), device_input_select(chip, pin, selector))
+                ref = "%s %s: %s" % (pin, selector or "matrix", function) + settings_text(entry, pin)
+                role = "nullptr"
+                if entry.role_class is not None:
+                    role = '"%s"' % entry.roles[index][0]
+                lines.append("        {%du, %s, %s},%s\n" % (number, words, role, comment(ref, "c")))
             lines.append("    };\n")
         selects = "nullptr"
         if entry.chip_selects:
             selects = "%s_chip_selects" % stem
-            lines.append("    inline constexpr uint32_t %s[] = {\n" % selects)
+            lines.append("    inline constexpr device_pin %s[] = {\n" % selects)
             for pin in entry.chip_selects:
-                lines.append("        %du,%s\n" % (device_pin_id(chip, entry, pin), comment(pin, "c")))
+                lines.append("        {%du, %s, %s, INPUT_SELECT_NONE, nullptr},%s\n"
+                             % (device_pin_id(chip, entry, pin),
+                                hex_u(device_pad_word(chip, entry, pin, None, None, None)), hex_u(chip.pad.release),
+                                comment(pin + settings_text(entry, pin), "c")))
             lines.append("    };\n")
         window = window_of(chip, entry.path)
         if window is None:
