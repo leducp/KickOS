@@ -121,7 +121,6 @@ def manifest(facts, knobs):
     target["arch"] = string_knob(knobs, "KICKOS_ARCH")
     target["cores"] = knob(knobs, "KICKOS_NUM_CORES")
     target["kernel_cores"] = knob(knobs, "KICKOS_KERNEL_CORES")
-    target["isolated_cores"] = Hex(knob(knobs, "KICKOS_ISOLATED_CORES", 0))
     if facts["amp"] is not None:
         target["amp"] = {
             "node": facts["amp"]["node"],

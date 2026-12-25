@@ -20,7 +20,7 @@ from kickos_compose.subset import File, Report
 from kickos_compose.__main__ import REFUSED
 from test_arms import (
     ARM64_AMP, ARM64_PAIR, C6_AMP, C6_MANIFEST, C6_PAIR, CONSOLE_DRIVER, FAR_STDOUT, IMX_MANIFEST, IMX_SYSTEM,
-    K64F_MANIFEST, LOCAL,
+    K64F_MANIFEST, LOCAL, LONE,
     MANIFESTS, ON_REQUEST, ON_REQUEST_SERVING, PLAIN_DRIVER, PLATFORM, PORTS, REGION_POOLS, RIGHTS_HEADER, RIGHT_BITS, RP_AMP,
     RP_CONSOLES, RP_MANIFEST, RP_OWN_CONSOLE, RP_PAIR, RP_WATCHER, SINK_REQUEST, SLOT_BITS, SYSTEMS, TREE, XMC_HOSTED, XMC_PROTECTION,
     XMC_SSC_BLOCK, amp_of,
@@ -158,13 +158,6 @@ class Emitted(unittest.TestCase):
         self.assertEqual(table, None)
         self.assertEqual([r.split(": ")[1] for r in refusals], ["supply.size"])
 
-    def test_memory_registers_are_words_shared_by_the_device(self):
-        refusals, table, path, manifest = self.table("xmc4800-relax.yaml")
-        self.assertEqual(table.privs, [(0x10, 4), (0x14, 4), (0x40, 4)])
-        windows = [g for g in table.grants if g.kind == "window"]
-        self.assertEqual([(g.path, g.priv_first, g.priv_count) for g in windows],
-                         [("/raw/usic0/ch0", 0, 3), ("/raw/usic0/ch1", 0, 3)])
-
     def test_user_grants_number_their_capabilities_in_declaration_order(self):
         refusals, table, path, manifest = self.table("xmc4800-relax.yaml")
         sensor = self.grants_of(table, "sensor")
@@ -182,13 +175,12 @@ class Emitted(unittest.TestCase):
         self.assertEqual([(r.name, r.size, r.uncached) for r in table.regions], [("/shm/history", 64, False)])
         self.assertEqual(table.ends_task, None)
 
-    def test_ports_and_their_byte_registers(self):
+    def test_a_port_range(self):
         refusals, table, path, manifest = self.table("qemu-x86_64.yaml")
         self.assertEqual(refusals, [])
         ports = self.grants_of(table, "sensor")[0]
-        self.assertEqual((ports.kind, ports.base, ports.size, ports.priv_first, ports.priv_count),
-                         ("ports", 0x70, 2, 0, 1))
-        self.assertEqual(table.privs, [(0, 1)])
+        self.assertEqual((ports.kind, ports.base, ports.size),
+                         ("ports", 0x70, 2))
         self.assertEqual(table.tasks[0].core_mask, 1 << 1)
 
     def test_an_instance_window_and_line_count_from_their_device(self):
@@ -263,11 +255,11 @@ class Emitted(unittest.TestCase):
         refusals, table, path, manifest = self.table("qemu-arm64.yaml", edits)
         self.assertNotEqual(refusals, [])
         self.assertEqual(table, None)
-        report, text = emit.emit(path, manifest)
-        self.assertEqual(text, None)
+        report, texts = emit.emit_system(path, manifest)
+        self.assertEqual(texts, None)
 
     def test_a_table_layout_the_tool_does_not_emit_is_refused(self):
-        edits = [("  table: 7\n", "  table: 6\n")]
+        edits = [("  table: 8\n", "  table: 7\n")]
         refusals, table, path, manifest = self.table("qemu-arm64.yaml", manifest_edits=edits)
         self.assertEqual(table, None)
         self.assertEqual([r.split(": ")[1] for r in refusals], ["form.version"])
@@ -468,7 +460,8 @@ class Emitted(unittest.TestCase):
         return (dict(zip(self.POOLS, (int(n) for n in pools))), decls,
                 dict(zip(self.KINDS, (int(n) for n in init))), table)
 
-    def check_sums(self, name, edits=(), manifest_edits=(), reserve=None, cores=1, translating=False):
+    def check_sums(self, name, edits=(), manifest_edits=(), reserve=None, cores=1, translating=False,
+                   blocks=1):
         reserve = reserve or {}
         pools, decls, init, table = self.sized(name, edits, manifest_edits)
         for pool, kind in self.SIZED:
@@ -479,10 +472,10 @@ class Emitted(unittest.TestCase):
                 total = 0
             self.assertEqual(pools[pool], total, "%s is not the sum of the %s budgets" % (pool, kind))
         self.assertEqual(pools["tasks"], cores + 1 + len(decls))
-        retained = 0
         if translating:
-            retained = 1 + 2 * len(decls)
-        self.assertEqual(pools["domains"], 2 + len(decls) + retained)
+            self.assertEqual(pools["domains"], 3 + 3 * len(decls))
+        else:
+            self.assertEqual(pools["domains"], 2 + max(1, blocks))
         # The init's table is its CAP_SLOTS budget, and a directory row seats the widest table any
         # thread may ask: a declaration's whole budget, or the init's.
         self.assertEqual(pools["width"], init["CAP_SLOTS"])
@@ -498,6 +491,16 @@ class Emitted(unittest.TestCase):
         self.check_sums("xmc4800-relax.yaml")
         self.check_sums("qemu-arm64.yaml", cores=4, translating=True)
         self.check_sums("qemu-x86_64.yaml", cores=2, translating=True)
+
+    # A region board's task takes a domain of its own for a ring block, or for the block a creator
+    # may pass one started on request.
+    def test_a_region_board_sizes_its_domains_by_the_tasks_that_may_hold_a_block(self):
+        no_block = [("    block: 1024\n", "    block: none\n"), ("    barrier: 1\n", "    barrier: none\n")]
+        hosted_block = [("    block: none\n    block_cache: cached\n", "    block: 512\n    block_cache: cached\n")]
+        self.check_sums("xmc4800-relax.yaml", manifest_edits=no_block, blocks=0)
+        self.check_sums("xmc4800-relax.yaml", [ON_REQUEST], manifest_edits=no_block, blocks=1)
+        self.check_sums("xmc4800-relax.yaml", [ON_REQUEST], blocks=2)
+        self.check_sums("xmc4800-relax.yaml", XMC_HOSTED, manifest_edits=hosted_block, blocks=2)
 
     def test_a_stated_budget_default_and_reserve_size_the_pools(self):
         edits = [("budgets: { threads: 1 }\n", "budgets: { threads: 3, notifications: 2 }\n"
@@ -685,7 +688,7 @@ class Partitioned(unittest.TestCase):
         return paths
 
     def rows(self, texts, manifest, edits=None):
-        report, found = partition.admit_partition(self.nodes(texts, manifest, edits), self.manifest, 0)
+        report, found = partition.admit_partition(self.nodes(texts, manifest, edits), self.manifest)
         self.assertEqual([str(r) for r in report.refusals], [])
         return [(r.gate, r.node, r.base, r.size, r.access, r.register) for r in found.rows]
 
@@ -720,7 +723,7 @@ class Partitioned(unittest.TestCase):
 
     def test_partition_regions_are_placed_in_node_0_s_declaration_order(self):
         paths = self.nodes(ARM64_PAIR, ARM64_AMP, self.LOG)
-        report, found = partition.admit_partition(paths, self.manifest, 0)
+        report, found = partition.admit_partition(paths, self.manifest)
         self.assertEqual([str(r) for r in report.refusals], [])
         self.assertEqual(found.admitted[0].offsets, {"/shm/log": 0, "/shm/book": 0x2000})
         self.assertEqual(found.admitted[1].offsets, {"/shm/log": 0, "/shm/book": 0x2000})
@@ -803,7 +806,7 @@ class Partitioned(unittest.TestCase):
         manifest = amp_of(manifest, 1, "[[0, 2], [1, 3], [1, 4], [0, 6], [1, 7]]", "0x4000", "cached",
                           "[[0x40800000, 0x33000], [0x40833000, 0x45000]]", "[0x40878000, 0x8000]")
         paths = self.nodes([read(os.path.join(amp, "node0.yaml")), read(os.path.join(amp, "echo1.yaml"))], manifest)
-        report, found = partition.admit_partition(paths, self.manifest, 0)
+        report, found = partition.admit_partition(paths, self.manifest)
         self.assertEqual([str(r) for r in report.refusals], [])
         rows = [(r.gate, r.node, r.base, r.size, r.access, r.register) for r in found.rows]
         self.assertNotEqual(self.dynamic_rows(rows, found.admitted), [], rows)
@@ -841,10 +844,6 @@ class Partitioned(unittest.TestCase):
         far = RP_CONSOLES.replace("[/raw/uart1, none]", "[none, /raw/uart1]")
         self.assertEqual(self.rows(RP_PAIR, far, {0: [("stdout: kernel", "stdout: /amp/3")]}),
                          [(0, 1, 0x40078000, 0x4000, "rw", 0xA4)])
-        write(self.manifest, RP_CONSOLES)
-        report, text = emit.emit_gate(self.manifest)
-        self.assertEqual(report.refusals, [])
-        self.assertIn(".reg = 0xA4u, .node = 0,", text)
 
     def test_a_build_of_one_node_grants_a_device_no_gate_register_names(self):
         held = [("    watches: [witness]\n", "    devices: [/raw/dma]\n    accepts: [bus_master]\n")]
@@ -873,32 +872,34 @@ class Partitioned(unittest.TestCase):
         self.assertEqual(said(alone, "emit", "-o", output), "")
 
     def test_only_node_0_and_a_chip_with_a_gate_emit_one(self):
-        write(self.manifest, MANIFESTS["qemu-arm64.yaml"])
-        report, text = emit.emit_gate(self.manifest)
-        self.assertEqual((report.refusals, text), ([], None))
-        write(self.manifest, ARM64_AMP)
-        report, text = emit.emit_gate(self.manifest)
-        self.assertIn("kickos_gate_row_count = 0;", text)
-        write(self.manifest, ARM64_AMP.replace("    node: 0\n", "    node: 1\n"))
-        report, text = emit.emit_gate(self.manifest)
-        self.assertEqual((report.refusals, text), ([], None))
-        write(self.manifest, C6_AMP.replace("    node: 0\n", "    node: 1\n"))
-        report, text = emit.emit_gate(self.manifest)
-        self.assertEqual(report.refusals, [])
-        self.assertIn(".base = 0x4083C000ull, .size = 0x3C000ull, .gate = 0, .reg = 0x0u, .node = 1,", text)
-        write(self.manifest, mutate(C6_AMP, [("  amp:\n    node: 0\n    nodes: 2\n    ports: [[0, 2], [1, 3]]\n"
-                                              "    share: 0x4000\n    share_cache: cached\n"
-                                              "    slices: [[0x40800000, 0x3C000], [0x4083C000, 0x3C000]]\n"
-                                              "    window: [0x40878000, 0x8000]\n", "")])[0])
-        report, text = emit.emit_gate(self.manifest)
-        self.assertIn("kickos_gate_row_count = 0;", text)
+        node_1 = ("    node: 0\n", "    node: 1\n")
+        lone_c6 = mutate(C6_AMP, [("  amp:\n    node: 0\n    nodes: 2\n    ports: [[0, 2], [1, 3]]\n"
+                                   "    share: 0x4000\n    share_cache: cached\n"
+                                   "    slices: [[0x40800000, 0x3C000], [0x4083C000, 0x3C000]]\n"
+                                   "    window: [0x40878000, 0x8000]\n", "")])[0]
+        cases = [(ARM64_PAIR, ARM64_AMP, {}, "kickos_gate_row_count = 0;"),
+                 (ARM64_PAIR, mutate(ARM64_AMP, [node_1])[0], {}, None),
+                 (C6_PAIR, mutate(C6_AMP, [node_1])[0], {},
+                  ".base = 0x4083C000ull, .size = 0x3C000ull, .gate = 0, .reg = 0x0u, .node = 1,"),
+                 (C6_PAIR[:1], lone_c6, {0: LONE}, "kickos_gate_row_count = 0;")]
+        for texts, manifest, edits, wanted in cases:
+            paths = self.nodes(texts, manifest, edits)
+            if len(paths) > 1:
+                report, emitted = emit.emit_system(None, self.manifest, "table.c", paths)
+            else:
+                report, emitted = emit.emit_system(paths[0], self.manifest)
+            self.assertEqual([str(r) for r in report.refusals], [])
+            if wanted is None:
+                self.assertEqual(emitted[3], None)
+            else:
+                self.assertIn(wanted, emitted[3])
 
     def test_the_command_line_refuses_a_partition_as_it_refuses_a_composition(self):
         paths = self.nodes(ARM64_PAIR, ARM64_AMP, {1: [("    serves: /amp/3\n", "")]})
         env = dict(os.environ)
         env["PYTHONPATH"] = os.path.join(TREE, "tools", "compose")
         run = subprocess.run([sys.executable, "-m", "kickos_compose", "partition"] + paths
-                             + ["--manifest", self.manifest, "--node", "0"], env=env, capture_output=True, text=True)
+                             + ["--manifest", self.manifest], env=env, capture_output=True, text=True)
         self.assertEqual(run.returncode, REFUSED, run.stdout + run.stderr)
         self.assertIn("partition.unserved", run.stdout)
 

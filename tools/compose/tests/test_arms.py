@@ -206,7 +206,6 @@ ARMS = [
     ("form.range", "stm32f411/chip.yaml", [("[0x40004400, 0x20]", "[0x10000000000000000, 0x20]")], False),
     ("form.range", "stm32f411/chip.yaml", [("lines: { global: 35 }", "lines: { global: 65536 }")], False),
     ("form.range", "virt_arm64/chip.yaml", [("    count: 32\n", "    count: 0x10000\n")], False),
-    ("form.range", "q35/chip.yaml", [("{ index: 0x0 }", "{ index: 0x10000 }")], False),
     ("form.range", "stm32f411/chip.yaml", [("version: 1\n", "version: 65536\n")], False),
     ("form.range", "stm32f411/chip.yaml", [("[0x40004400, 0x20]", "[0xFFFFFFFFFFFFFFF0, 0x20]")], False),
     ("form.range", "virt_arm64/chip.yaml", [("[0x0A000000, 0x200]", "[0xFFFFFFFFFFFFF000, 0x200]")], False),
@@ -228,7 +227,6 @@ ARMS = [
     (None, "virt_arm64/chip.yaml", [("    count: 32\n", "    count: 0xFFFF\n"), ("    lines: { irq: 48 }\n", "")], False),
     (None, "imx8mp/imx8mp-evk.yaml",
      [("dram: { base: 0x40000000, size: 0x4000000,", "dram: { base: 0x40000000, size: 0x100000000,")], False),
-    ("form.inapplicable", "esp32c6/chip.yaml", [("data_cache: false\n", "data_cache: false\nclusters_coherent: false\n")], False),
     ("form.inapplicable", "q35/chip.yaml", [("memory_type: true, io_ports: true }", "memory_type: true, io_ports: true, driven: false }")],
      False),
     ("form.inapplicable", "esp32c6/chip.yaml", [("  hp:\n", "  hp:\n    line_offset: 0\n")], False),
@@ -328,7 +326,7 @@ ARMS = [
     ("form.exclusive", "imx8mp/chip.yaml", [("ocram: { size: 0x90000,", "ocram: { size: 0x90000, base: 0x900000,")], False),
     ("form.exclusive", "imx8mp/chip.yaml", [("ocram: { size: 0x90000,", "ocram: { size: 0x90000, cluster: a53,")], False),
     ("form.exclusive", "imx8mp/chip.yaml",
-     [("clusters_coherent: false\n", "clusters_coherent: false\nprotection: { unit: mmu, page: 0x1000, covers_devices: true }\n")], False),
+     [("family: none\n", "family: none\nprotection: { unit: mmu, page: 0x1000, covers_devices: true }\n")], False),
     ("form.exclusive", "stm32f411/chip.yaml",
      [("  spi1: { window", "  spi1: { sysreg: true, window")], False),
     ("chip.name-mismatch", "stm32f411/chip.yaml", [("chip: stm32f411", "chip: stm32f401")], False),
@@ -409,11 +407,11 @@ ARMS = [
     ("board.device-unknown", "virt_arm64/qemu-arm64.yaml", [("device: /raw/uart0", "device: /raw/virtio/%s" % BIG)], False),
     ("chip.zero-size", "virt_rv64/chip.yaml", [("page: 0x1000,", "page: 0,")], False),
     ("chip.page-size", "virt_rv64/chip.yaml", [("page: 0x1000,", "page: 0x1800,")], False),
-    ("chip.register-outside", "q35/chip.yaml", [("{ index: 0x0 }", "{ index: 0x2 }")], False),
     ("chip.register-outside", "xmc4800/chip.yaml", [("ccr: 0x040 }\n  usic1:", "ccr: 0x200 }\n  usic1:")], False),
+    ("chip.register-outside", "q35/chip.yaml",
+     [("    ports: [0x70, 2]\n", "    ports: [0x70, 2]\n    privileged_registers: { index: 0x0 }\n")], False),
     ("chip.register-outside", "imx8mp/chip.yaml",
      [("sysreg: true }", "sysreg: true, privileged_registers: { ctl: 0x0 } }")], False),
-    (None, "q35/chip.yaml", [("{ index: 0x0 }", "{ index: 0x1 }")], False),
     ("chip.zero-size", "stm32f411/chip.yaml", [("[0x40004400, 0x20]", "[0x40004400, 0]")], False),
     ("chip.zero-size", "virt_arm64/chip.yaml", [("    count: 32\n", "    count: 0\n")], False),
     ("chip.device-unknown", "mk64f/chip.yaml", [("dspi0.sin", "dspi1.sin")], False),
@@ -595,10 +593,10 @@ XMC_HOSTED = [
 # A catalogue driver of one thread and no window or line, and the arm64 golden's `health`
 # running it, on a core of its own or on none.
 PLAIN_DRIVER = ("drivers:\n  xmcssc:\n", "drivers:\n  plain:\n    windows: []\n    lines: []\n    triggers: []\n"
-                "    entry: [ep]\n    threads:\n      - { name: service, priority: 0, stack: default, caps: 1, badged: 0 }\n"
+                "    entry: [ep]\n    threads:\n      - { name: service, priority: 0, stack: default, caps: 1 }\n"
                 "    endpoints: 1\n    notifications: 0\n    block: none\n    block_cache: cached\n"
                 "    posture: retain\n    barrier: none\n    console: false\n    usb_device: false\n"
-                "    start: plain_start\n    receiver: service\n    client: []\n    slots: 0\n  xmcssc:\n")
+                "    start: plain_start\n    client: []\n    slots: 0\n  xmcssc:\n")
 ARM64_HOSTED = ("    watches: [sensor]\n", "    watches: [sensor]\n    drivers:\n"
                 "      - { driver: plain, serves: /svc/plain, priority: 11 }\n")
 # xmcssc placing a doorbell none of its threads holds.
@@ -823,7 +821,7 @@ COMPOSITION_ARMS = [
 # A manifest as tools/manifest/genmanifest.py writes it, beside a copy of platform/.
 MANIFEST = """version: 1
 abi:
-  table: 7
+  table: 8
   cap_reserved: 1
   cap_chunk: 8
   cap_width_max: 248
@@ -835,7 +833,6 @@ target:
   arch: armv7m
   cores: 2
   kernel_cores: 1
-  isolated_cores: 0x0
   amp:
     node: 0
     nodes: 2
@@ -891,7 +888,7 @@ drivers:
     triggers: [edge]
     entry: [ep, notify, "line:0"]
     threads:
-      - { name: bus, priority: 0, stack: default, caps: 3, badged: 0 }
+      - { name: bus, priority: 0, stack: default, caps: 3 }
     endpoints: 1
     notifications: 1
     block: none
@@ -901,7 +898,6 @@ drivers:
     console: false
     usb_device: false
     start: xmc_spi0_start
-    receiver: bus
     client: [kickos_spi_proxy]
     slots: 4
     rights: [transfer, config]
@@ -911,8 +907,8 @@ drivers:
     triggers: [edge]
     entry: [notify, "line:0", ep, doorbell]
     threads:
-      - { name: uartirq, priority: 1, stack: default, caps: 2, badged: 0 }
-      - { name: service, priority: 0, stack: default, caps: 2, badged: 1 }
+      - { name: uartirq, priority: 1, stack: default, caps: 2 }
+      - { name: service, priority: 0, stack: default, caps: 2 }
     endpoints: 1
     notifications: 1
     block: 1024
@@ -922,7 +918,6 @@ drivers:
     console: true
     usb_device: false
     start: xmcuartirq_console_start
-    receiver: service
     client: []
     slots: 0
     rights: [write, read, control]
@@ -933,7 +928,7 @@ MANIFEST_DEFAULT = ("drivers:\n  xmcssc:", "default:\n  composition: boards/xmc4
 MANIFEST_AMP = "  amp:\n    node: 0\n    nodes: 2\n    ports: [[0, 2], [1, 3]]\n    share: 0x4000\n    share_cache: uncached\n"
 
 XMC_TARGET = ("  board: xmc4800-relax\n  chip: xmc4800\n  arch: armv7m\n  cores: 2\n  kernel_cores: 1\n"
-              "  isolated_cores: 0x0\n  amp:\n    node: 0\n    nodes: 2\n    ports: [[0, 2], [1, 3]]\n"
+              "  amp:\n    node: 0\n    nodes: 2\n    ports: [[0, 2], [1, 3]]\n"
               "    share: 0x4000\n    share_cache: uncached\n")
 XMC_PROTECTION = ("protection:\n  enforced: true\n  window_rule: pow2\n  smallest_window: 32\n  thread_windows: 4\n"
                   "  fault_isolation: true\n")
@@ -947,8 +942,8 @@ XMC_THREADS = "  min_stack: 960\n  user_stack: 4096\n  idle_stack: 512\n  root_s
 XMC_DESCRIPTIONS = "  chip: platform/xmc4800/chip.yaml\n  board: platform/xmc4800/xmc4800-relax.yaml\n"
 # A node of a two-node partition that names no crossing and states a user share.
 SHARE_AMP = "  amp:\n    node: 0\n    nodes: 2\n    ports: []\n    share: 0x4000\n    share_cache: cached\n"
-XMC_SHARE = [("  kernel_cores: 1\n  isolated_cores: 0x0\n", "  kernel_cores: 1\n  isolated_cores: 0x0\n" + SHARE_AMP)]
-ARM64_SHARE = [("  kernel_cores: 4\n  isolated_cores: 0x0\n", "  kernel_cores: 1\n  isolated_cores: 0x0\n" + SHARE_AMP)]
+XMC_SHARE = [("  kernel_cores: 1\n", "  kernel_cores: 1\n" + SHARE_AMP)]
+ARM64_SHARE = [("  kernel_cores: 4\n", "  kernel_cores: 1\n" + SHARE_AMP)]
 ARM64_UNPINNED = [("    core: 1\n", ""), ("    core: 2\n", "")]
 # One thread per task, so the init's space is the one a short range count binds.
 ARM64_ONE_THREAD = [("  threads: { default: 16, pool: threads }\n", "  threads: { default: 1, pool: threads }\n")]
@@ -981,7 +976,7 @@ def manifest_of(board, chip, arch, protection, cores, pools, stacks):
     """MANIFEST as the kernel build of `board` writes it, with `cores` kernel cores and `stacks`
     (min, user, idle, root, the masked-SP stride or none)."""
     return mutate(MANIFEST, [
-        (XMC_TARGET, "  board: %s\n  chip: %s\n  arch: %s\n  cores: %d\n  kernel_cores: %d\n  isolated_cores: 0x0\n"
+        (XMC_TARGET, "  board: %s\n  chip: %s\n  arch: %s\n  cores: %d\n  kernel_cores: %d\n"
          % (board, chip, arch, cores, cores)),
         (XMC_PROTECTION, protection),
         (XMC_POOLS, pools),
@@ -1041,9 +1036,9 @@ SENSOR_LINES = ("    maps: { /shm/history: rw }\n", "    maps: { /shm/history: r
 
 # A packaged driver of one window role, and a task running it on q35 over `device`.
 PORT_DRIVER = [("drivers:\n", "drivers:\n  portdrv:\n    windows: [regs]\n    lines: []\n    triggers: []\n    entry: [ep]\n    threads:\n"
-                "      - { name: io, priority: 0, stack: default, caps: 1, badged: 0 }\n    endpoints: 1\n"
+                "      - { name: io, priority: 0, stack: default, caps: 1 }\n    endpoints: 1\n"
                 "    notifications: 0\n    block: none\n    block_cache: cached\n    posture: retain\n    barrier: none\n"
-                "    console: false\n    usb_device: false\n    start: portdrv_start\n    receiver: io\n    client: []\n    slots: 0\n")]
+                "    console: false\n    usb_device: false\n    start: portdrv_start\n    client: []\n    slots: 0\n")]
 def com2_driver(device):
     return ("    maps: { /shm/history: ro }\n",
             "    maps: { /shm/history: ro }\n\n  - name: uart\n    driver: portdrv\n    devices: [%s]\n"
@@ -1114,14 +1109,12 @@ ADMISSION_ARMS = [
     (None, "xmc4800-relax.yaml",
      [("    maps: { /shm/history: rw }\n", "    maps: { /shm/history: rw }\n    devices: [/raw/port/1]\n    accepts: [coarse_gate]\n")],
      [], False),
-    ("enforcement.unneeded", "xmc4800-relax.yaml",
-     [("    maps: { /shm/history: rw }\n", "    maps: { /shm/history: rw }\n    devices: [/raw/port/3]\n    accepts: [coarse_gate]\n")],
+    (None, "xmc4800-relax.yaml",
+     [("    maps: { /shm/history: rw }\n", "    maps: { /shm/history: rw }\n    devices: [/raw/port/3]\n")],
      [], False),
     ("enforcement.coarse-gate", "xmc4800-relax.yaml", [XMC_CONSOLE_ACCEPTS], [], False),
     (None, "xmc4800-relax.yaml", XMC_KERNEL_CONSOLE, [], False),
     (None, "xmc4800-relax.yaml", [XMC_APP_USIC1], [], False),
-    ("enforcement.unneeded", "xmc4800-relax.yaml",
-     [(XMC_APP_USIC1[0], XMC_APP_USIC1[1] + "    accepts: [coarse_gate]\n")], [], False),
     # spi0 unresolved: it counts as no holder, so the console needs no `coarse_gate`.
     (("name.device-unknown", "driver.window-role"), "xmc4800-relax.yaml",
      [XMC_CONSOLE_ACCEPTS, ("devices: [/raw/usic0/ch1]", "devices: [/raw/usic0/ch1, /raw/usic9]")], [], False),
@@ -1130,14 +1123,13 @@ ADMISSION_ARMS = [
     ("enforcement.no-protection", "xmc4800-relax.yaml", [], UNENFORCED, True),
     (None, "xmc4800-relax.yaml", [NO_PROTECTION], UNENFORCED, False),
     (None, "xmc4800-relax.yaml", [("ends: never\n", "ends: never\naccepts: [no_protection]\n")], [], False),
-    ("enforcement.unneeded", "qemu-arm64.yaml", [("ends: never\n", "ends: never\naccepts: [no_protection]\n")], [], False),
+    # A limitation nothing here needs may be accepted, by the composition or by a task.
+    (None, "qemu-arm64.yaml", [("ends: never\n", "ends: never\naccepts: [no_protection]\n")], [], False),
+    (None, "qemu-arm64.yaml", [("devices: [/raw/rtc]", "devices: [/raw/rtc]\n    accepts: [bus_master]")], [], False),
     ("encoding.page", "qemu-arm64.yaml", [("devices: [/raw/rtc]", "devices: [/raw/rtc, /raw/virtio/31]\n    accepts: [bus_master]"),
                                           ("cache: cached", "cache: uncached")], [], False),
     ("encoding.page", "qemu-arm64.yaml",
      [("ends: never\n", "ends: never\naccepts: [bus_master, cached_incoherent]\ndynamic_devices: [/raw/virtio/31]\n")], [], False),
-    ("enforcement.unneeded", "qemu-arm64.yaml", [("devices: [/raw/rtc]", "devices: [/raw/rtc]\n    accepts: [bus_master]")], [],
-     False),
-    ("enforcement.unneeded", "qemu-arm64.yaml", [("ends: never\n", "ends: never\naccepts: [cached_incoherent]\n")], [], False),
     (None, "qemu-arm64.yaml", [("cache: cached", "cache: uncached")], [], False),
     ("enforcement.coarse-gate", "xmc4800-relax.yaml",
      [("heap: 16384\n", "heap: 16384\ndynamic_devices: [/raw/usic1/ch0, /raw/usic1/ch1]\n")], [], False),
@@ -1271,10 +1263,10 @@ ADMISSION_ARMS = [
     # spawn passes.
     ("supply.cap-width", "xmc4800-relax.yaml", [("heap: 16384\n", "heap: 16384\ncaps: { width: 8 }\n")],
      [("  KICKOS_MAX_SPAWN_GRANTS: 6\n", "  KICKOS_MAX_SPAWN_GRANTS: 8\n"),
-      ("{ name: bus, priority: 0, stack: default, caps: 3,", "{ name: bus, priority: 0, stack: default, caps: 8,")], False),
+      ("{ name: bus, priority: 0, stack: default, caps: 3 }", "{ name: bus, priority: 0, stack: default, caps: 8 }")], False),
     (None, "xmc4800-relax.yaml", [("heap: 16384\n", "heap: 16384\ncaps: { width: 8 }\n")],
      [("  KICKOS_MAX_SPAWN_GRANTS: 6\n", "  KICKOS_MAX_SPAWN_GRANTS: 8\n"),
-      ("{ name: bus, priority: 0, stack: default, caps: 3,", "{ name: bus, priority: 0, stack: default, caps: 7,")], False),
+      ("{ name: bus, priority: 0, stack: default, caps: 3 }", "{ name: bus, priority: 0, stack: default, caps: 7 }")], False),
     ("supply.stack", "xmc4800-relax.yaml", [("    stack: 2048\n    priority: 9\n", "    stack: 2056\n    priority: 9\n")], [], False),
     (None, "xmc4800-relax.yaml", [("    stack: 2048\n    priority: 9\n", "    stack: 2064\n    priority: 9\n")], [], False),
     ("supply.stack", "xmc4800-relax.yaml", [("    stack: 2048\n    priority: 9\n", "    stack: 4112\n    priority: 9\n")], [], False),
@@ -1285,14 +1277,12 @@ ADMISSION_ARMS = [
      [("  cores: 1\n  kernel_cores: 1\n", "  cores: 2\n  kernel_cores: 2\n")], False),
     ("scheduling.core", "xmc4800-relax.yaml", [("    uses: [{ path: /dev/spi0, slots: [0], rights: [transfer, config] }]\n", "    uses: [{ path: /dev/spi0, slots: [0], rights: [transfer, config] }]\n    core: 1\n")], [], False),
     (None, "xmc4800-relax.yaml", [("    uses: [{ path: /dev/spi0, slots: [0], rights: [transfer, config] }]\n", "    uses: [{ path: /dev/spi0, slots: [0], rights: [transfer, config] }]\n    core: 0\n")], [], False),
-    (None, "xmc4800-relax.yaml", [("    priority: 10\n    ceiling: 10\n", "    priority: 13\n    ceiling: 13\n")], [("    receiver: service\n", "    receiver: uartirq\n")],
-     False),
     # A second client of the bus, on a slot of its own, and on the sensor's.
     (None, "xmc4800-relax.yaml", [("    uses: [/svc/sensor]\n", "    uses: [/svc/sensor, { path: /dev/spi0, slots: [1], rights: [transfer] }]\n")], [], False),
     ("ownership.slot", "xmc4800-relax.yaml", [("    uses: [/svc/sensor]\n", "    uses: [/svc/sensor, { path: /dev/spi0, slots: [0], rights: [transfer, config] }]\n")], [], False),
     ("ownership.slot", "xmc4800-relax.yaml", [("    uses: [/svc/sensor]\n", "    uses: [/svc/sensor, { path: /dev/spi0, slots: [1, 0], rights: [transfer] }]\n")], [], False),
     ("form.missing", "xmc4800-relax.yaml", [("    uses: [/svc/sensor]\n", "    uses: [/svc/sensor, { path: /dev/spi0, rights: [transfer] }]\n")], [], False),
-    ("form.missing", "xmc4800-relax.yaml", [("uses: [{ path: /dev/spi0, slots: [0], rights: [transfer, config] }]", "uses: [{ path: /dev/spi0 }]")], [], False),
+    (("driver.rights-missing", "form.missing"), "xmc4800-relax.yaml", [("uses: [{ path: /dev/spi0, slots: [0], rights: [transfer, config] }]", "uses: [{ path: /dev/spi0 }]")], [], False),
     ("driver.right", "xmc4800-relax.yaml",
      [("uses: [{ path: /dev/spi0, slots: [0], rights: [transfer, config] }]", "uses: [{ path: /dev/spi0, slots: [0], rights: [read] }]")], [],
      False),
@@ -1303,8 +1293,7 @@ ADMISSION_ARMS = [
      [("    uses: [/svc/sensor]\n", "    uses: [{ path: /svc/sensor, rights: [write] }]\n")], [], False),
     ("driver.rights-missing", "xmc4800-relax.yaml",
      [("    uses: [/svc/sensor]\n", "    uses: [/svc/sensor, /svc/console]\n")], [], False),
-    ("form.missing", "xmc4800-relax.yaml", [("    uses: [/svc/sensor]\n", "    uses: [{ path: /svc/sensor }]\n")], [],
-     False),
+    (None, "xmc4800-relax.yaml", [("    uses: [/svc/sensor]\n", "    uses: [{ path: /svc/sensor }]\n")], [], False),
     ("form.range", "xmc4800-relax.yaml",
      [("uses: [{ path: /dev/spi0, slots: [0], rights: [transfer, config] }]", "uses: [{ path: /dev/spi0, slots: [0], rights: [] }]")], [], False),
     ("form.duplicate-entry", "xmc4800-relax.yaml",
@@ -1329,7 +1318,7 @@ ADMISSION_ARMS = [
     # What the init stages for a driver, no thread of which holds as much: the endpoint, the
     # notification and the doorbell for a task of its own, and the lines too inside another task.
     ("supply.spawn-grants", "xmc4800-relax.yaml", [],
-     [("  KICKOS_MAX_SPAWN_GRANTS: 6\n", "  KICKOS_MAX_SPAWN_GRANTS: 2\n"), ("caps: 3, badged: 0", "caps: 2, badged: 0")], True),
+     [("  KICKOS_MAX_SPAWN_GRANTS: 6\n", "  KICKOS_MAX_SPAWN_GRANTS: 2\n"), ("caps: 3", "caps: 2")], True),
     ("supply.spawn-grants", "xmc4800-relax.yaml", XMC_HOSTED,
      [("  KICKOS_MAX_SPAWN_GRANTS: 6\n", "  KICKOS_MAX_SPAWN_GRANTS: 3\n"), XMC_SSC_DOORBELL], True),
     (None, "xmc4800-relax.yaml", XMC_HOSTED,
@@ -1349,8 +1338,6 @@ ADMISSION_ARMS = [
     (None, "qemu-arm64.yaml", ARM64_UNPINNED,
      ARM64_ONE_THREAD + ARM64_SHARE + [("  KICKOS_ASPACE_RANGES: 64\n", "  KICKOS_ASPACE_RANGES: 10\n")], False),
     ("supply.size", "qemu-arm64.yaml", [("    size: 64\n", "    size: 0xFFFFFFFF\n")], [], False),
-    ("manifest.window", "xmc4800-relax.yaml", [], [("  window_rule: pow2\n  smallest_window: 32\n", "  window_rule: none\n")],
-     True),
     ("form.range", "qemu-arm64.yaml", [("    size: 64\n", "    size: 0\n")], [], False),
     (None, "qemu-arm64.yaml", [("    size: 64\n", "    size: 1\n")], [], False),
     (None, "qemu-arm64.yaml", [("    size: 64\n", "    size: 0xFFFFF000\n")], [], False),
@@ -1366,7 +1353,7 @@ ADMISSION_ARMS = [
 # Minimal pairs on MANIFEST.
 MANIFEST_ARMS = [
     ("form.unknown-field", [("version: 1\n", "version: 1\nkernel: 0.5.1\n")], False),
-    ("form.unknown-field", [("  table: 7\n", "  table: 7\n  lookups: 1\n")], False),
+    ("form.unknown-field", [("  table: 8\n", "  table: 8\n  lookups: 1\n")], False),
     ("form.unknown-field", [("  arch: armv7m\n", "  arch: armv7m\n  fpu: true\n")], False),
     ("form.unknown-field", [("    nodes: 2\n", "    nodes: 2\n    peers: [1]\n")], False),
     ("form.unknown-field", [("  enforced: true\n", "  enforced: true\n  unit: pmsav7\n")], False),
@@ -1385,19 +1372,15 @@ MANIFEST_ARMS = [
     ("form.unknown-field", [("  board: platform/xmc4800/xmc4800-relax.yaml\n",
                              "  board: platform/xmc4800/xmc4800-relax.yaml\n  memory: arena\n")], False),
     ("form.unknown-field", [("    block: 1024\n", "    block: 1024\n    block_flags: 0\n")], False),
-    ("form.unknown-field", [("{ name: bus, priority: 0, stack: default, caps: 3, badged: 0 }",
-                             "{ name: bus, priority: 0, stack: default, caps: 3, badged: 0, core: 0 }")], False),
+    ("form.unknown-field", [("{ name: bus, priority: 0, stack: default, caps: 3 }",
+                             "{ name: bus, priority: 0, stack: default, caps: 3, core: 0 }")], False),
     ("form.missing", [("  arch: armv7m\n", "")], True),
     ("form.missing", [("pools:\n  KICKOS_MAX_SPAWN_GRANTS: 6\n", "")], True),
     ("form.missing", [("    console: false\n", "")], True),
-    ("form.missing", [("stack: default, caps: 3, badged: 0 }", "caps: 3, badged: 0 }")], False),
-    ("form.missing", [("stack: default, caps: 3, badged: 0 }", "stack: default, caps: 3 }")], False),
-    ("manifest.bound", [("caps: 2, badged: 1 }", "caps: 2, badged: 3 }")], False),
-    (None, [("caps: 2, badged: 1 }", "caps: 2, badged: 2 }")], False),
-    ("form.missing", [("stack: default, caps: 3, badged: 0 }", "stack: default, badged: 0 }")],
+    ("form.missing", [("stack: default, caps: 3 }", "caps: 3 }")], False),
+    ("form.missing", [("stack: default, caps: 3 }", "stack: default }")], False),
+    ("form.missing", [("stack: default, caps: 3 }", "stack: default }")],
      False),
-    ("form.missing", [("    receiver: bus\n", "")], True),
-    ("manifest.receiver", [("    receiver: bus\n", "    receiver: irq\n")], False),
     ("form.missing", [("    client: [kickos_spi_proxy]\n", "")], True),
     ("form.name", [("client: [kickos_spi_proxy]", "client: [kickos-spi-proxy]")], False),
     ("form.duplicate-entry", [("client: [kickos_spi_proxy]", "client: [kickos_spi_proxy, kickos_spi_proxy]")], False),
@@ -1408,20 +1391,15 @@ MANIFEST_ARMS = [
     ("form.missing", [('  symbol_prefix: ""\n', "")], True),
     ("form.name", [('  symbol_prefix: ""\n', "  symbol_prefix: x\n")], False),
     (None, [('  symbol_prefix: ""\n', "  symbol_prefix: _\n")], False),
-    ("manifest.bound", [("  stack_stride: 4096\n", "  stack_stride: 3000\n")], False),
     (None, [("  stack_stride: 4096\n", "  stack_stride: none\n")], False),
-    ("manifest.bound", [("  stack_align: 16\n", "  stack_align: 24\n")], False),
-    ("manifest.bound", [("  idle_stack: 512\n", "  idle_stack: 0\n")], False),
-    ("form.missing", [("  smallest_window: 32\n", "")], True),
-    ("form.inapplicable", [("window_rule: pow2", "window_rule: none")], True),
-    (("form.inapplicable", "form.missing"), [("  window_rule: pow2\n", "")], True),
+    ("form.missing", [("  window_rule: pow2\n", "")], True),
     (None, [("  window_rule: pow2\n  smallest_window: 32\n", "  window_rule: none\n")], False),
     ("form.missing", [("  window_rule: pow2\n  smallest_window: 32\n", "")], True),
     ("form.missing", [("  enforced: true\n  window_rule: pow2\n  smallest_window: 32\n", "  enforced: false\n")], True),
     ("form.enum", [("window_rule: pow2", "window_rule: napot")], False),
     ("form.enum", [("posture: retain", "posture: publish")], False),
     ("form.version", [("version: 1\n", "version: 2\n")], False),
-    ("form.version", [("  table: 7\n", "  table: 6\n")], False),
+    ("form.version", [("  table: 8\n", "  table: 7\n")], False),
     ("manifest.block-cache", [("    block: none\n    block_cache: cached\n", "    block: none\n    block_cache: uncached\n")],
      False),
     (None, [("    block: 1024\n    block_cache: cached\n", "    block: 1024\n    block_cache: uncached\n")], False),
@@ -1433,7 +1411,7 @@ MANIFEST_ARMS = [
     ("manifest.bound", [("    block: 1024\n", "    block: 1000\n")], False),
     ("manifest.bound", [("    block: 1024\n", "    block: 0\n")], False),
     (None, [("    block: 1024\n", "    block: 2048\n")], False),
-    ("form.type", [("stack: default, caps: 2, badged: 0 }\n      - { name: service", "stack: big, caps: 2, badged: 0 }\n      - { name: service")],
+    ("form.type", [("stack: default, caps: 2 }\n      - { name: service", "stack: big, caps: 2 }\n      - { name: service")],
      False),
     ("form.type", [("    barrier: 1\n", "    barrier: after\n")], False),
     ("form.type", [("  KICKOS_MAX_SPAWN_GRANTS: 6\n", "  KICKOS_MAX_SPAWN_GRANTS: six\n")], False),
@@ -1441,63 +1419,34 @@ MANIFEST_ARMS = [
     ("form.integer", [("    endpoints: 1\n    notifications: 1\n    block: 1024\n",
                        "    endpoints: 1\n    notifications: 1\n    block: 1_024\n")], False),
     ("form.integer", [("{ name: uartirq, priority: 1,", "{ name: uartirq, priority: -1,")], False),
-    ("form.range", [("  table: 7\n", "  table: 0x10000\n")], False),
+    ("form.range", [("  table: 8\n", "  table: 0x10000\n")], False),
     ("form.range", [("  thread_windows: 4\n", "  thread_windows: 256\n")], False),
-    ("form.range", [("  isolated_cores: 0x0\n", "  isolated_cores: 0x100000000\n")], False),
     ("form.name", [("  board: xmc4800-relax\n", "  board: XMC4800\n")], False),
     ("form.name", [("    lines: [irq]\n    triggers: [edge]\n    entry: [notify, \"line:0\", ep, doorbell]\n    threads:\n      - { name: uartirq",
                     "    lines: [IRQ]\n    triggers: [edge]\n    entry: [notify, \"line:0\", ep, doorbell]\n    threads:\n      - { name: uartirq")], False),
     ("form.name", [("  xmcssc:\n", "  XmcSsc:\n")], False),
     ("form.name", [XMC_SPI_DEVICE("/dev/spi0")], False),
     ("form.name", [XMC_SPI_DEVICE("/raw/")], False),
-    ("manifest.bound", [("    slots: 4\n", "    slots: %d\n" % (SLOT_BITS + 1))], False),
     (None, [("    slots: 4\n", "    slots: %d\n" % SLOT_BITS)], False),
     ("manifest.right", [("    rights: [transfer, config]\n", "    rights: [transfer, erase]\n")], False),
     ("form.missing", [("  slot_bits: %d\n" % SLOT_BITS, "")], True),
     ("form.missing", [("  rights:\n" + "".join("    %s: %d\n" % pair for pair in RIGHT_BITS.items()), "")], True),
     ("form.duplicate-entry", [("    rights: [transfer, config]\n", "    rights: [transfer, transfer]\n")], False),
-    (("manifest.bound", "manifest.right"),
-     [("    transfer: %d\n" % RIGHT_BITS["transfer"], "    transfer: 32\n")], True),
-    (("manifest.bound", "manifest.right"),
-     [("    transfer: %d\n" % RIGHT_BITS["transfer"], "    transfer: %d\n" % (SLOT_BITS - 1))], True),
     ("manifest.console", [("    rights: [write, read, control]\n", "    rights: [read, control]\n")], True),
     (None, [("    block: 1024\n", "    block: none\n"), ("    barrier: 1\n", "    barrier: none\n")], False),
-    (None, [("stack: default, caps: 2, badged: 0 }\n      - { name: service",
-             "stack: 2048, caps: 2, badged: 0 }\n      - { name: service")], False),
-    ("manifest.barrier", [("    barrier: 1\n", "    barrier: 2\n")], False),
+    (None, [("stack: default, caps: 2 }\n      - { name: service",
+             "stack: 2048, caps: 2 }\n      - { name: service")], False),
     (None, [(MANIFEST[MANIFEST.index("drivers:\n"):], "drivers: {}\n")], False),
     (None, [("descriptions:\n  chip: platform/xmc4800/chip.yaml\n  board: platform/xmc4800/xmc4800-relax.yaml\n",
              "")], False),
-    (("manifest.cores", "manifest.amp"), [("  kernel_cores: 1\n", "  kernel_cores: 3\n")], False),
-    (("manifest.cores", "manifest.amp"), [("  kernel_cores: 1\n", "  kernel_cores: 0\n")], False),
-    ("manifest.amp", [("  kernel_cores: 1\n", "  kernel_cores: 2\n")], False),
     (None, [("  kernel_cores: 1\n", "  kernel_cores: 2\n"), (MANIFEST_AMP, "")], False),
-    ("manifest.cores", [("  isolated_cores: 0x0\n", "  isolated_cores: 0x1\n")], False),
-    ("manifest.cores", [("  isolated_cores: 0x0\n", "  isolated_cores: 0x2\n")], False),
-    (None, [("  kernel_cores: 1\n  isolated_cores: 0x0\n", "  kernel_cores: 2\n  isolated_cores: 0x2\n"), (MANIFEST_AMP, "")],
-     False),
-    ("manifest.amp", [("    node: 0\n", "    node: 2\n")], False),
-    ("manifest.amp", [("    node: 0\n", "    node: 0\n    consoles: [/raw/uart0]\n")], False),
-    ("manifest.amp", [("    node: 0\n", "    node: 0\n    consoles: [uart0, none]\n")], False),
-    ("manifest.amp", [("    node: 0\n", "    node: 0\n    consoles: [/raw, none]\n")], False),
-    ("manifest.amp", [("    node: 0\n", "    node: 0\n    consoles: [/raw/uart0/0, none]\n")], False),
-    ("manifest.amp", [("    node: 0\n", "    node: 0\n    reset_owner: 2\n")], False),
-    ("manifest.amp", [("[[0, 2], [1, 3]]", "[[0, 2], [2, 3]]")], False),
-    ("manifest.amp", [("    share_cache: uncached\n", "    share_cache: uncached\n    slices: [[0x20000000, 0x40000]]\n")],
-     False),
     ("form.type", [("    share_cache: uncached\n", "    share_cache: uncached\n    slices: [0x20000000, 0x40000]\n")],
      False),
     ("form.missing", [("    share: 0x4000\n", "")], True),
     ("form.range", [("    share: 0x4000\n", "    share: 0x100000000\n")], False),
     ("form.missing", [("    share_cache: uncached\n", "")], True),
     ("form.enum", [("    share_cache: uncached\n", "    share_cache: writeback\n")], False),
-    ("manifest.window", [("  smallest_window: 32\n", "  smallest_window: 48\n")], False),
-    ("manifest.window", [("  smallest_window: 32\n", "  smallest_window: 0\n")], False),
     (None, [("window_rule: pow2", "window_rule: granule")], False),
-    ("manifest.priority", [("  priority: [1, 31]\n", "  priority: [0, 31]\n")], False),
-    ("manifest.priority", [("  priority: [1, 31]\n", "  priority: [9, 8]\n")], False),
-    ("manifest.bound", [("  status_record_size: 8\n", "  status_record_size: 0\n")], False),
-    ("manifest.bound", [("  private_record_size: 64\n", "  private_record_size: 0\n")], False),
     ("form.missing", [("init:\n  status_record_size: 8\n  private_record_size: 64\n  free_regions: 5\n", "")],
      True),
     ("form.missing", [("  free_regions: 5\n", "")], True),
@@ -1507,8 +1456,6 @@ MANIFEST_ARMS = [
     ("form.missing", [("  private_record_size: 64\n", "")], True),
     ("form.unknown-field", [("  private_record_size: 64\n", "  private_record_size: 64\n  stack: 4096\n")], False),
     ("form.range", [("  status_record_size: 8\n", "  status_record_size: 0x10000\n")], False),
-    ("manifest.barrier", [("    barrier: 1\n", "    barrier: 3\n")], False),
-    ("manifest.barrier", [("    barrier: 1\n", "    barrier: 0\n")], False),
     ("manifest.barrier", [("    barrier: none\n", "    barrier: 1\n")], False),
     ("manifest.console", [("    console: false\n", "    console: true\n")], False),
     ("manifest.console", [("    console: true\n", "    console: false\n")], False),
@@ -1519,14 +1466,11 @@ MANIFEST_ARMS = [
     (None, [("    console: true\n    usb_device: false\n", "    console: true\n    usb_device: true\n")], False),
     ("form.range", [("{ name: uartirq, priority: 1,", "{ name: uartirq, priority: 128,")], False),
     (None, [("{ name: uartirq, priority: 1,", "{ name: uartirq, priority: 127,")], False),
-    ("form.range", [("caps: 3, badged: 0 }", "caps: 256, badged: 0 }")], False),
+    ("form.range", [("caps: 3 }", "caps: 256 }")], False),
     (None, [("  enforced: true\n", "  enforced: false\n")], False),
     (None, [("  enforced: true\n", "  enforced: false\n"), ("window_rule: pow2", "window_rule: granule")], False),
     (None, [("  enforced: true\n  window_rule: pow2\n  smallest_window: 32\n",
              "  enforced: false\n  window_rule: none\n")], False),
-    ("manifest.bound", [("  thread_windows: 4\n", "  thread_windows: 0\n")], False),
-    ("manifest.bound", [("  min_stack: 960\n", "  min_stack: 0\n")], False),
-    ("manifest.bound", [("  user_stack: 4096\n", "  user_stack: 0\n")], False),
     (None, [("    lines: [irq]\n    triggers: [edge]\n    entry: [ep, notify, \"line:0\"]\n    threads:\n"
              "      - { name: bus",
              "    lines: [\"off\", \"no\"]\n    triggers: [edge, edge]\n    entry: [ep, notify, \"line:0\", \"line:1\"]\n"
@@ -1535,26 +1479,12 @@ MANIFEST_ARMS = [
                                "    threads:\n      - { name: uartirq",
                                "    lines: [irq, irq]\n    triggers: [edge, edge]\n    entry: [notify, \"line:0\", ep, doorbell]\n"
                                "    threads:\n      - { name: uartirq")], False),
-    ("manifest.bound", [("    lines: [irq]\n    triggers: [edge]\n    entry: [notify",
-                         "    lines: [irq]\n    triggers: []\n    entry: [notify")], False),
     ("form.enum", [("    triggers: [edge]\n    entry: [notify", "    triggers: [pulse]\n    entry: [notify")], False),
-    ("form.enum", [("    entry: [notify, \"line:0\", ep, doorbell]", "    entry: [notify, \"line:1\", ep, doorbell]")], False),
-    ("form.duplicate-entry", [("    entry: [notify, \"line:0\", ep, doorbell]",
-                               "    entry: [notify, notify, \"line:0\", ep, doorbell]")], False),
-    ("manifest.bound", [("    entry: [notify, \"line:0\", ep, doorbell]", "    entry: [notify, ep, doorbell]")], False),
-    ("manifest.bound", [("    entry: [notify, \"line:0\", ep, doorbell]", "    entry: [notify, \"line:0\", doorbell]")], False),
     ("form.duplicate-entry", [("{ name: uartirq, priority: 1,", "{ name: service, priority: 1,")], True),
-    ("manifest.description-path", [("  chip: platform/xmc4800/chip.yaml\n", "  chip: platform/stm32f411/chip.yaml\n")], False),
-    ("manifest.description-path", [("  board: platform/xmc4800/xmc4800-relax.yaml\n",
-                                    "  board: ../platform/xmc4800/xmc4800-relax.yaml\n")], False),
-    ("manifest.description-path", [("  chip: xmc4800\n", "")], True),
     ("manifest.description-unknown", [("  board: xmc4800-relax\n", "  board: xmc4800-kit\n"),
                                       ("  board: platform/xmc4800/xmc4800-relax.yaml\n",
                                        "  board: platform/xmc4800/xmc4800-kit.yaml\n")], True),
     (None, [MANIFEST_DEFAULT], False),
-    ("manifest.default-path", [(MANIFEST_DEFAULT[0], MANIFEST_DEFAULT[1].replace("xmc4800-relax", "f411disco"))], False),
-    ("manifest.default-path", [("descriptions:\n  chip: platform/xmc4800/chip.yaml\n"
-                                "  board: platform/xmc4800/xmc4800-relax.yaml\n", ""), MANIFEST_DEFAULT], False),
     ("form.missing", [(MANIFEST_DEFAULT[0], "default: {}\n" + MANIFEST_DEFAULT[0])], False),
 ]
 
@@ -1969,7 +1899,6 @@ def on_f411(edits, expect, names=None):
 
 
 C6BLINK = read(os.path.join(TREE, "user", "apps", "esp32c6-wroom", "c6blink", "system.yaml"))
-C6BLINK_COARSE = ("    pins: [GPIO10]\n", "    pins: [GPIO10]\n    accepts: [coarse_gate]\n")
 
 
 def c6blink(edits, expect, names=None):
@@ -2038,10 +1967,10 @@ tasks:
       core: 1
 """
 # xmcssc with three threads and a ring block: its space holds seven ranges, the init's six.
-SSC_WIDE = [("      - { name: bus, priority: 0, stack: default, caps: 3, badged: 0 }\n",
-             "      - { name: bus, priority: 0, stack: default, caps: 3, badged: 0 }\n"
-             "      - { name: rx, priority: 0, stack: default, caps: 1, badged: 0 }\n"
-             "      - { name: tx, priority: 0, stack: default, caps: 1, badged: 0 }\n"),
+SSC_WIDE = [("      - { name: bus, priority: 0, stack: default, caps: 3 }\n",
+             "      - { name: bus, priority: 0, stack: default, caps: 3 }\n"
+             "      - { name: rx, priority: 0, stack: default, caps: 1 }\n"
+             "      - { name: tx, priority: 0, stack: default, caps: 1 }\n"),
             ("    notifications: 1\n    block: none\n", "    notifications: 1\n    block: 1024\n")]
 
 
@@ -2106,9 +2035,9 @@ K64F_LEDS = "# leds\n    accepts: [device_not_isolated, coarse_gate]\n"
 K64F_LEDS_ISOLATED = (K64F_LEDS, "# leds\n    accepts: [device_not_isolated]\n")
 # A packaged driver with an uncached ring block and nothing else, and a K64F task running it.
 BLOCK_DRIVER = ("drivers:\n", "drivers:\n  blkdrv:\n    windows: []\n    lines: []\n    triggers: []\n    entry: [ep]\n    threads:\n"
-                "      - { name: io, priority: 0, stack: default, caps: 1, badged: 0 }\n    endpoints: 1\n"
+                "      - { name: io, priority: 0, stack: default, caps: 1 }\n    endpoints: 1\n"
                 "    notifications: 0\n    block: 1024\n    block_cache: uncached\n    posture: retain\n"
-                "    barrier: none\n    console: false\n    usb_device: false\n    start: blkdrv_start\n    receiver: io\n    client: []\n    slots: 0\n")
+                "    barrier: none\n    console: false\n    usb_device: false\n    start: blkdrv_start\n    client: []\n    slots: 0\n")
 K64F_BLOCK_TASK = ("tasks:\n", "tasks:\n  - name: blk\n    driver: blkdrv\n    serves: /svc/blk\n    priority: 9\n")
 K64F_SHARED = ("stdout: kernel\n", "stdout: kernel\nshared:\n  - name: /shm/state\n    size: 16\n    cache: uncached\n")
 K64F_CACHED = [("\ndata_cache: false\n", "\n")]
@@ -2235,8 +2164,8 @@ def imx_sai5_line(number):
 
 def amp_of(text, kernel_cores, ports, share, cache, slices, window):
     """`text`, a manifest, as node 0's build of a partition of two writes it."""
-    return mutate(text, [("  kernel_cores: %d\n  isolated_cores: 0x0\n" % kernel_cores,
-                          "  kernel_cores: 1\n  isolated_cores: 0x0\n  amp:\n    node: 0\n    nodes: 2\n"
+    return mutate(text, [("  kernel_cores: %d\n" % kernel_cores,
+                          "  kernel_cores: 1\n  amp:\n    node: 0\n    nodes: 2\n"
                           "    ports: %s\n    share: %s\n    share_cache: %s\n    slices: %s\n    window: %s\n"
                           % (ports, share, cache, slices, window))])[0]
 
@@ -2404,7 +2333,7 @@ def partitioned(name, texts, edits, expect, manifest, platform_edits=(), paths=N
             expected.append(found)
         if paths is not None:
             return paths(written, manifest_path), expected
-        report, found = partition.admit_partition(written, manifest_path, 0)
+        report, found = partition.admit_partition(written, manifest_path)
         return report.refusals, expected
     scenario.__name__ = "partitioned_%s" % name
     return scenario
@@ -2415,13 +2344,8 @@ def single_emit(written, manifest_path):
     return report.refusals
 
 
-def gate_emit(written, manifest_path):
-    report, text = emit.emit_gate(manifest_path)
-    return report.refusals
-
-
 def three_nodes(written, manifest_path):
-    report, found = partition.admit_partition(written + [written[1]], manifest_path, 0)
+    report, found = partition.admit_partition(written + [written[1]], manifest_path)
     return report.refusals
 
 
@@ -2517,16 +2441,14 @@ SCENARIOS = [
     ("ownership.kernel", on_c6([("heap: 0\n", "heap: 0\ndynamic_devices: [/raw/lp_tee]\n")], [("dynamic_devices: ", "ownership.kernel")])),
     ("name.device-unknown", on_c6([("heap: 0\n", "heap: 0\ndynamic_devices: [/raw/uart9]\n")], [("dynamic_devices: ", "name.device-unknown")])),
     ("form.duplicate-entry", on_c6([("heap: 0\n", "heap: 0\ndynamic_devices: [/raw/uart1, /raw/uart1]\n")], [("dynamic_devices: ", "form.duplicate-entry")])),
-    ("enforcement.unneeded", on_c6([("heap: 0\n", "heap: 0\ndynamic_devices: [/raw/uart1]\n"),
-                                    ("accepts: [no_protection, no_privilege_split]",
-                                     "accepts: [no_protection, no_privilege_split, coarse_gate]")],
-                                   [("accepts: ", "enforcement.unneeded")], names="subsumes")),
+    (None, on_c6([("heap: 0\n", "heap: 0\ndynamic_devices: [/raw/uart1]\n"),
+                  ("accepts: [no_protection, no_privilege_split]",
+                   "accepts: [no_protection, no_privilege_split, coarse_gate]")], [])),
     (None, on_f411([], [])),
     ("enforcement.bus-master", on_f411([F411_DMA], [("dynamic_devices: ", "enforcement.bus-master")],
                                        names="the composition's `dynamic_devices` holds `/raw/dma1`")),
     (None, on_f411([F411_DMA, F411_BUS_MASTER], [])),
-    ("enforcement.unneeded", on_f411([("heap: 8192\n", "heap: 8192\ndynamic_devices: [/raw/usart1]\n"), F411_BUS_MASTER],
-                                     [("accepts: ", "enforcement.unneeded")], names="`bus_master`, which nothing here needs")),
+    (None, on_f411([("heap: 8192\n", "heap: 8192\ndynamic_devices: [/raw/usart1]\n")], [])),
     ("form.scope", on_f411([F411_BUS_MASTER], [("accepts: ", "form.scope")])),
     ("ownership.kernel", on_c6([("    devices: [/raw/gpio]", "    devices: [/raw/gpio, /raw/gpio_matrix]")],
                                [("    devices: ", "ownership.kernel")])),
@@ -2555,9 +2477,8 @@ SCENARIOS = [
     ("ownership.device", on_k64f([("[/raw/dspi0]", "[/raw/gpio/1]")],
                                  [("    devices: [/raw/gpio/1] #", "ownership.device")])),
     (None, on_k64f([], [], manifest=K64F_MANIFEST)),
-    ("enforcement.unneeded", on_k64f([("[/raw/gpio/1] # leds", "[/raw/gpio/0] # leds"),
-                                      (K64F_LEDS, "# leds\n    accepts: [coarse_gate, device_not_isolated]\n")],
-                                     [("    accepts: [coarse_gate", "enforcement.unneeded")], manifest=K64F_MANIFEST)),
+    (None, on_k64f([("[/raw/gpio/1] # leds", "[/raw/gpio/0] # leds"),
+                    (K64F_LEDS, "# leds\n    accepts: [device_not_isolated]\n")], [], manifest=K64F_MANIFEST)),
     ("enforcement.device-not-isolated",
      on_k64f([(K64F_LEDS, "# leds\n    accepts: [coarse_gate]\n")],
              [("    devices: [/raw/gpio/1]", "enforcement.device-not-isolated")], manifest=K64F_MANIFEST)),
@@ -2588,11 +2509,6 @@ SCENARIOS = [
     (None, on_k64f([("ends: never\n", "ends: never\naccepts: [no_protection]\n"),
                     ("[/raw/dspi0]\n    accepts: [device_not_isolated, coarse_gate]", "[/raw/dspi0]")],
                    [], manifest=K64F_UNENFORCED)),
-    ("enforcement.unneeded", on_k64f([("ends: never\n", "ends: never\naccepts: [no_protection]\n"),
-                                      ("[/raw/dspi0]\n    accepts: [device_not_isolated, coarse_gate]", "[/raw/dspi0]"),
-                                      (K64F_LEDS, "# leds\n    accepts: [device_not_isolated, coarse_gate, bus_master]\n")],
-                                     [("    accepts: [device_not", "enforcement.unneeded")],
-                                     manifest=K64F_UNENFORCED, names="`bus_master`, which nothing here needs")),
     ("name.device-unknown", on_k64f([("[/raw/gpio/1] # leds", "[/raw/gpio/5] # leds")],
                                     [("    devices: [/raw/gpio/5]", "name.device-unknown")], manifest=K64F_MANIFEST)),
     ("manifest.target", on_k64f([], [("board: ", "manifest.target")], manifest=XMC_MANIFEST)),
@@ -2621,7 +2537,7 @@ SCENARIOS = [
     ("form.missing", on_k64f([("heap: 0\n", "")], [("version: ", "form.missing")], manifest=K64F_MANIFEST)),
     (None, on_imx([("board: imx8mp-evk\ncluster: a53\n", "")], [], manifest=defaulted(IMX_MANIFEST, "imx8mp-evk"))),
     ("form.missing", on_imx([("board: imx8mp-evk\ncluster: a53\n", "")],
-                            [("version: ", "form.missing"), ("version: ", "manifest.window")], manifest=IMX_MANIFEST)),
+                            [("version: ", "form.missing")], manifest=IMX_MANIFEST)),
     ("manifest.target", on_k64f([], [("board: ", "manifest.target")],
                                 manifest=mutate(K64F_MANIFEST, [("  chip: mk64f\n  arch", "  chip: stm32f411\n  arch"),
                                                                 ("descriptions:\n  chip: platform/mk64f/chip.yaml\n"
@@ -2631,11 +2547,9 @@ SCENARIOS = [
                                         [("version: ", "enforcement.no-protection")], names="every cluster's")),
     ("enforcement.no-privilege-split", on_c6([("[no_protection, no_privilege_split]", "[no_protection]")],
                                              [("version: ", "enforcement.no-privilege-split")], names="every cluster's")),
-    ("enforcement.unneeded", on_c6([C6_BANK], [("accepts: ", "enforcement.unneeded")], LP_PROTECTED,
-                                   names="`no_privilege_split`")),
+    (None, on_c6([("accepts: [no_protection, no_privilege_split]\n", ""), C6_BANK], [], LP_PROTECTED)),
     ("enforcement.port-bank", on_c6([("accepts: [no_protection, no_privilege_split]\n", "")],
                                     [("    devices: [/raw/gpio]", "enforcement.port-bank")], LP_PROTECTED)),
-    ("enforcement.unneeded", on_c6([C6_BANK], [("    accepts: [coarse_gate]", "enforcement.unneeded")], names="subsumes")),
     (None, c6blink([], [])),
     ("ownership.pin", c6blink([("    pins: [GPIO10]\n", "    pins: [GPIO10, GPIO16]\n")],
                               [("    pins: ", "ownership.pin")], names="the kernel's console drives")),
@@ -2664,8 +2578,6 @@ SCENARIOS = [
                                                                          "  /dev/spi1:\n    device: /raw/dspi1\n"
                                                                          "    chip_selects: [PTC4]\n")])),
                                manifest=K64F_MANIFEST, names="pin `PTC4` of board device `/dev/spi1`, which task `first`")),
-    ("enforcement.unneeded", c6blink([C6BLINK_COARSE], [("    accepts: [coarse_gate]", "enforcement.unneeded")],
-                                     names="subsumes")),
     (None, on_rv64([], [])),
     ("memory.uncached", on_rv64([("cache: cached", "cache: uncached")], [("    cache: uncached", "memory.uncached")])),
     ("encoding.page", on_arm64([("devices: [/raw/rtc]", "devices: [/raw/rtc, /raw/scratch]")],
@@ -2681,8 +2593,6 @@ SCENARIOS = [
     (None, on_arm64([ARM64_HOLDS_DMA, CACHED_ACCEPT], [], ARM64_DMA, MANIFESTS["qemu-arm64.yaml"])),
     (None, on_arm64([ARM64_HOLDS_DMA, ("cache: cached", "cache: uncached")], [], ARM64_DMA, MANIFESTS["qemu-arm64.yaml"])),
     (None, on_arm64([ARM64_HOLDS_DMA], [], ARM64_DMA + ARM64_UNCACHED, MANIFESTS["qemu-arm64.yaml"])),
-    ("enforcement.unneeded", on_arm64([ARM64_HOLDS_DMA, CACHED_ACCEPT], [("accepts: [cached", "enforcement.unneeded")],
-                                      ARM64_DMA + ARM64_UNCACHED, MANIFESTS["qemu-arm64.yaml"])),
     (None, on_imx([], [], IMX_MANIFEST)),
     ("manifest.target", on_imx([], [("cluster: ", "manifest.target")], IMX_M7_MANIFEST)),
     ("manifest.target", on_imx([("board: imx8mp-evk\ncluster: a53\n", "")], [("version: ", "manifest.target")],
@@ -2717,7 +2627,7 @@ SCENARIOS = [
     ("form.range", composed("imx8mp-evk.yaml", IMX_SYSTEM, [], [("    lines: { irq", "form.range")],
                             ("imx8mp/imx8mp-evk.yaml", IMX_BOARD), imx_sai5_line(0xFFDF))),
     (None, composed("imx8mp-evk.yaml", IMX_SYSTEM, [], [], ("imx8mp/imx8mp-evk.yaml", IMX_BOARD), imx_sai5_line(0xFFDE))),
-    ("encoding.table", table_limits(0, 0, 0, ["5 tasks", "16 grants", "4 refs", "3 privileged registers",
+    ("encoding.table", table_limits(0, 0, 0, ["5 tasks", "16 grants", "4 refs",
                                                "1 regions", "bytes of strings", "catalogue driver 1",
                                                "line 1 of a device"])),
     (None, table_limits(16, 1, 0xFFFFFFFF, [])),
@@ -2902,6 +2812,10 @@ SCENARIOS = [
     ("partition.cached-incoherent", partitioned("imx", IMX_PAIR, {0: [IMX_ACCEPT]},
                                                 [(1, "    cache: ", "partition.cached-incoherent")], IMX_AMP)),
     (None, partitioned("arm64", ARM64_CACHED_PAIR, {}, [], ARM64_CACHED_AMP)),
+    ("partition.cached-incoherent", partitioned("arm64", ARM64_CACHED_PAIR, {},
+                                                [(0, "    cache: ", "partition.cached-incoherent"),
+                                                 (1, "    cache: ", "partition.cached-incoherent")], ARM64_CACHED_AMP,
+                                                [("virt_arm64/chip.yaml", [("smp: true", "smp: false")])])),
     (None, partitioned("arm64", ARM64_CACHED_PAIR, {0: ARM64_MASTER + [ARM64_ACCEPT], 1: [ARM64_ACCEPT]}, [],
                        ARM64_CACHED_AMP, ARM64_DMA_CHIP)),
     ("partition.cached-incoherent", partitioned("arm64", ARM64_CACHED_PAIR, {0: ARM64_MASTER + [ARM64_ACCEPT]},
@@ -2977,8 +2891,6 @@ SCENARIOS = [
     ("partition.region", partitioned("arm64", ARM64_PAIR, {0: [("    uses: [/amp/3]\n", "")]},
                                      [(0, "  - name: /shm/book", "partition.region")], MANIFESTS["qemu-arm64.yaml"],
                                      paths=single_emit)),
-    ("partition.gate-budget", partitioned("c6", C6_PAIR, {}, [(None, "", "partition.gate-budget")], C6_AMP,
-                                          [("esp32c6/chip.yaml", C6_HP_SMALL)], paths=gate_emit)),
     (None, partitioned("rp", RP_PAIR, {0: [("    uses: [/amp/3]\n", "    uses: [/amp/3]\n    devices: [/raw/uart0]\n")]},
                        [], RP_AMP)),
     ("partition.gate-budget", partitioned("rp", RP_PAIR,

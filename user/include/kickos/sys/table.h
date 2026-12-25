@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Philippe Leduc
 //
 // The layout of the table a composition is emitted as (docs/design-m10-composition.md, "The
-// emitted table"): a header, then task[], grant[], ref[], priv[], region[] and pin[] in that
+// emitted table"): a header, then task[], grant[], ref[], region[] and pin[] in that
 // order with no gap between them, then the string pool. A string is an offset into the pool, an
 // index or a count is 16 bits, KOS_TABLE_NONE standing for none, and a pin is its kos_pin_t in 16
 // bits.
@@ -130,13 +130,11 @@ struct kos_table_header
     uint16_t task_count;
     uint16_t grant_count;
     uint16_t ref_count;
-    uint16_t priv_count;
     uint16_t region_count;
+    uint16_t pin_count;
     uint32_t strings_size;
     uint8_t init_priority; // the priority the init lowers itself to, its first act
-    uint8_t rsv0;
-    uint16_t pin_count;
-    uint32_t rsv2;
+    uint8_t rsv0[7];
 };
 
 struct kos_table_task
@@ -181,22 +179,14 @@ struct kos_table_grant
     uint32_t size; // bytes, or ports
     uint16_t line_index;
     uint16_t line;
-    uint16_t priv_first;
-    uint16_t priv_count;
     uint32_t badge; // an endpoint use's badge, which the init mints its copy with, or KOS_BADGE_NONE
+    uint32_t rsv0;
 };
 
 struct kos_table_ref
 {
     uint16_t task;
     uint16_t rsv0;
-};
-
-struct kos_table_priv
-{
-    uint16_t offset;
-    uint8_t width;
-    uint8_t rsv0;
 };
 
 struct kos_table_region
@@ -214,7 +204,6 @@ static inline uint16_t const* kos_table_pins(struct kos_table_header const* h)
     return (uint16_t const*)((char const*)(h + 1) + h->task_count * sizeof(struct kos_table_task)
                              + h->grant_count * sizeof(struct kos_table_grant)
                              + h->ref_count * sizeof(struct kos_table_ref)
-                             + h->priv_count * sizeof(struct kos_table_priv)
                              + h->region_count * sizeof(struct kos_table_region));
 }
 
@@ -244,18 +233,15 @@ KOS_STATIC_ASSERT(offsetof(struct kos_table_header, grant_count) == 12,
                   "header.grant_count (table layout)");
 KOS_STATIC_ASSERT(offsetof(struct kos_table_header, ref_count) == 14,
                   "header.ref_count (table layout)");
-KOS_STATIC_ASSERT(offsetof(struct kos_table_header, priv_count) == 16,
-                  "header.priv_count (table layout)");
-KOS_STATIC_ASSERT(offsetof(struct kos_table_header, region_count) == 18,
+KOS_STATIC_ASSERT(offsetof(struct kos_table_header, region_count) == 16,
                   "header.region_count (table layout)");
+KOS_STATIC_ASSERT(offsetof(struct kos_table_header, pin_count) == 18,
+                  "header.pin_count (table layout)");
 KOS_STATIC_ASSERT(offsetof(struct kos_table_header, strings_size) == 20,
                   "header.strings_size (table layout)");
 KOS_STATIC_ASSERT(offsetof(struct kos_table_header, init_priority) == 24,
                   "header.init_priority (table layout)");
 KOS_STATIC_ASSERT(offsetof(struct kos_table_header, rsv0) == 25, "header.rsv0 (table layout)");
-KOS_STATIC_ASSERT(offsetof(struct kos_table_header, pin_count) == 26,
-                  "header.pin_count (table layout)");
-KOS_STATIC_ASSERT(offsetof(struct kos_table_header, rsv2) == 28, "header.rsv2 (table layout)");
 
 KOS_STATIC_ASSERT(sizeof(struct kos_table_task) == 64, "a task is 64 bytes (table layout)");
 KOS_STATIC_ASSERT(offsetof(struct kos_table_task, name) == 0, "task.name (table layout)");
@@ -307,20 +293,12 @@ KOS_STATIC_ASSERT(offsetof(struct kos_table_grant, size) == 24, "grant.size (tab
 KOS_STATIC_ASSERT(offsetof(struct kos_table_grant, line_index) == 28,
                   "grant.line_index (table layout)");
 KOS_STATIC_ASSERT(offsetof(struct kos_table_grant, line) == 30, "grant.line (table layout)");
-KOS_STATIC_ASSERT(offsetof(struct kos_table_grant, priv_first) == 32,
-                  "grant.priv_first (table layout)");
-KOS_STATIC_ASSERT(offsetof(struct kos_table_grant, priv_count) == 34,
-                  "grant.priv_count (table layout)");
-KOS_STATIC_ASSERT(offsetof(struct kos_table_grant, badge) == 36, "grant.badge (table layout)");
+KOS_STATIC_ASSERT(offsetof(struct kos_table_grant, badge) == 32, "grant.badge (table layout)");
+KOS_STATIC_ASSERT(offsetof(struct kos_table_grant, rsv0) == 36, "grant.rsv0 (table layout)");
 
 KOS_STATIC_ASSERT(sizeof(struct kos_table_ref) == 4, "a ref is 4 bytes (table layout)");
 KOS_STATIC_ASSERT(offsetof(struct kos_table_ref, task) == 0, "ref.task (table layout)");
 KOS_STATIC_ASSERT(offsetof(struct kos_table_ref, rsv0) == 2, "ref.rsv0 (table layout)");
-
-KOS_STATIC_ASSERT(sizeof(struct kos_table_priv) == 4, "a priv is 4 bytes (table layout)");
-KOS_STATIC_ASSERT(offsetof(struct kos_table_priv, offset) == 0, "priv.offset (table layout)");
-KOS_STATIC_ASSERT(offsetof(struct kos_table_priv, width) == 2, "priv.width (table layout)");
-KOS_STATIC_ASSERT(offsetof(struct kos_table_priv, rsv0) == 3, "priv.rsv0 (table layout)");
 
 KOS_STATIC_ASSERT(sizeof(struct kos_table_region) == 16, "a region is 16 bytes (table layout)");
 KOS_STATIC_ASSERT(offsetof(struct kos_table_region, name) == 0, "region.name (table layout)");

@@ -21,7 +21,7 @@
 // Maximum delegated capabilities per spawn. Staging costs 16 bytes per entry
 // on the caller's stack, so this limit is independent of table width.
 #ifndef KICKOS_MAX_SPAWN_GRANTS
-#define KICKOS_MAX_SPAWN_GRANTS 6
+#define KICKOS_MAX_SPAWN_GRANTS 9
 #endif
 // Windows one thread may hold, staged on the spawner's stack like the grant list.
 #ifndef KICKOS_MAX_THREAD_WINDOWS

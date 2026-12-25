@@ -9,7 +9,7 @@ from ruamel.yaml.nodes import MappingNode, ScalarNode
 from .descriptions import (
     PART, check_board, check_boot, chip_pin, cluster_views, has_gpio, reaches, unit_views,
 )
-from .manifest import CORES, read_manifest
+from .manifest import AUTHORITIES, read_manifest
 from .region import ram_size
 from .supply import FarStdout, check_drivers, check_priorities, check_scheduling, check_supply
 from .subset import FILE_NAME, IDENTIFIER, PIN, PROGRAM_NAME, File, Report, index_below, line_of, read_utf8
@@ -27,22 +27,13 @@ TASK_FIELDS = (
 CAPS_FIELDS = ("width", "slots")
 # The widest figure a budget states: a declaration carries each in 32 bits.
 BUDGET_BITS = 32
+# The cores a task's 32-bit core mask names.
+CORES = 32
 # A packaged driver listed under a task's `drivers`, which runs as threads of that task.
 HOSTED_FIELDS = ("name", "driver", "priority", "devices", "lines", "serves", "accepts")
 USE_FIELDS = ("path", "slots", "rights")
 SHARED_FIELDS = ("name", "size", "cache", "partition")
 SHARED_REQUIRED = ("name", "size", "cache")
-AUTHORITIES = ("memory", "pstate", "irq", "system", "console", "tasks", "bus_master", "bootloader", "realtime")
-NOT_NEEDED = {
-    "no_protection": ("a build that enforces nothing or a unit `none`, and every unit here translates, "
-                      "which no build turns off"),
-    "no_privilege_split": "a unit with `privilege: false`",
-    "cached_incoherent": "a `cached` region over a data cache while a task holds a bus master",
-    "device_not_isolated": "a device window granted where the unit has `covers_devices: false`",
-    "coarse_gate": ("a device window a `device_gate` or a pin's port bank opens with its neighbours, "
-                    "or a channel of a `module_gate` module whose other channel a task or the kernel's console holds"),
-    "bus_master": "a grant of a `bus_master` device",
-}
 NOCACHE_REFUSED = "refused"
 NOCACHE_PROGRAMMED = "programmed"
 NOCACHE_ALREADY = "already"
@@ -319,13 +310,9 @@ def admit_composition(path, text, platform, report, cache, manifest, partition=F
         check_ownership(f, tasks, dynamic, chip, cluster, board, stdout, manifest)
         kernel_pins = check_pins(f, tasks, board, console_device(board, manifest))
     if chip is not None and manifest is not None:
-        check_window_rule(f, top.get("board", root), chip, cluster, manifest)
         check_encoding(f, tasks, dynamic, chip, cluster, manifest)
-        needed = check_enforcement(f, root, tasks, dynamic, chip, cluster, board, manifest, accepts)
-        check_memory_type(f, tasks, dynamic, shared, chip, cluster, manifest, accepts, needed)
-        for name, node in accepts:
-            if name not in needed and name not in TASK_LIMITATIONS:
-                unneeded(f, node, "the composition's", name)
+        check_enforcement(f, root, tasks, dynamic, chip, cluster, board, manifest, accepts)
+        check_memory_type(f, tasks, dynamic, shared, chip, cluster, manifest, accepts)
         check_drivers(f, tasks, manifest)
         check_console_drivers(f, chip, cluster, board, tasks, manifest)
         check_slots(f, tasks, served, manifest)
@@ -901,7 +888,7 @@ def check_hosted(f, node, index, host, chip, cluster, console=None):
 
 def check_use(f, node, task, what):
     """One item of `uses`: a path, or `{ path, slots, rights }` naming the device slots of a bus it
-    uses or the rights it holds over the service, either or both."""
+    uses or the rights it holds over the service, or neither."""
     path_node = node
     slots = None
     slots_node = None
@@ -910,10 +897,6 @@ def check_use(f, node, task, what):
     if isinstance(node, MappingNode):
         use = f.fields(node, "%s use" % what, USE_FIELDS, ("path",))
         if use is None or "path" not in use:
-            return
-        if "slots" not in use and "rights" not in use:
-            f.refuse(node, "form.missing",
-                     "%s use names neither `slots` nor `rights`; a plain path says the same" % what)
             return
         path_node = use["path"]
         if "slots" in use:
@@ -1768,17 +1751,6 @@ def whole_pages(page, grant):
     return grant.base % page == 0 and grant.size % page == 0
 
 
-def check_window_rule(f, node, chip, cluster, manifest):
-    if manifest.window_rule != "none":
-        return
-    for view, unit in unit_views(chip, cluster):
-        if unit.page is None:
-            f.refuse(node, "manifest.window",
-                     "the manifest's window rule is `none`, which only a translating build has, and %s "
-                     "does not translate" % view_name(chip, view))
-            return
-
-
 def check_encoding(f, tasks, dynamic, chip, cluster, manifest):
     # The spawn checks a window's encoding and count whether or not the build enforces.
     silent = [view for view, unit in unit_views(chip, cluster) if unit.silent_gate]
@@ -1886,9 +1858,7 @@ def kernel_console_channel(chip, board, tasks):
 
 def check_enforcement(f, root, tasks, dynamic, chip, cluster, board, manifest, accepts):
     """Refuses each grant the platform cannot enforce unless its limitation is accepted at its scope,
-    the top of the composition for a window of `dynamic_devices`, and judges each grant-level name
-    the top accepts. Returns the names of the composition-wide limitations some build of the part
-    could need."""
+    the top of the composition for a window of `dynamic_devices`."""
     units = unit_views(chip, cluster)
     union = ""
     if cluster is None and len(units) > 1:
@@ -1897,10 +1867,7 @@ def check_enforcement(f, root, tasks, dynamic, chip, cluster, board, manifest, a
     if not manifest.enforced:
         needed["no_protection"] = ("enforcement.no-protection", "the kernel build enforces no protection unit")
     no_build_protects = False
-    could_need = set()
     for view, unit in units:
-        if unit.page is None:
-            could_need.add("no_protection")
         if unit.unit == "none":
             no_build_protects = True
         if unit.unit == "none" and "no_protection" not in needed:
@@ -1930,56 +1897,26 @@ def check_enforcement(f, root, tasks, dynamic, chip, cluster, board, manifest, a
         modules.setdefault(console[0], []).append((None, console[1]))
     for task in tasks:
         accepted = [name for name, node in task.accepts]
-        needs = set()
         for grant in task.grants:
             if no_build_protects:
                 break
             for name, causes in grant_limits(chip, cluster, board, grant, modules).items():
-                needs.add(name)
                 if name in accepted or "no_protection" in needed:
                     continue
                 for rule, reason in causes:
                     f.refuse(grant.node, rule, "%s holds `%s`, %s, so it needs `%s` in its `accepts`"
                              % (task.label(), grant.path, reason, name))
-        if task.unresolved:
-            continue
-        for name, node in task.accepts:
-            if name in needs:
-                continue
-            if no_build_protects:
-                f.refuse(node, "enforcement.unneeded",
-                         "%s's `accepts` lists `%s`, which `no_protection` subsumes: with no grant enforced "
-                         "by any build of the part, none is unenforceable" % (task.label(), name))
-            else:
-                unneeded(f, node, "%s's" % task.label(), name)
 
     accepted = [name for name, node in accepts]
-    needs = set()
     for grant in dynamic.grants:
         if no_build_protects:
             break
         for name, causes in grant_limits(chip, cluster, board, grant, modules).items():
-            needs.add(name)
             if name in accepted or "no_protection" in needed:
                 continue
             for rule, reason in causes:
                 f.refuse(grant.node, rule, "%s holds `%s`, %s, so the composition needs `%s` in its `accepts`"
                          % (dynamic.label(), grant.path, reason, name))
-    for name, node in accepts:
-        if name not in TASK_LIMITATIONS or name in needs:
-            continue
-        if no_build_protects:
-            f.refuse(node, "enforcement.unneeded",
-                     "the composition's `accepts` lists `%s`, which `no_protection` subsumes: with no grant "
-                     "enforced by any build of the part, none is unenforceable" % name)
-        else:
-            unneeded(f, node, "the composition's", name)
-    return could_need | set(needed)
-
-
-def unneeded(f, node, owner, name):
-    f.refuse(node, "enforcement.unneeded",
-             "%s `accepts` lists `%s`, which nothing here needs: it is for %s" % (owner, name, NOT_NEEDED[name]))
 
 
 def nocache_support(chip, unit, manifest):
@@ -1993,7 +1930,7 @@ def nocache_support(chip, unit, manifest):
     return NOCACHE_REFUSED
 
 
-def check_memory_type(f, tasks, dynamic, shared, chip, cluster, manifest, accepts, needed):
+def check_memory_type(f, tasks, dynamic, shared, chip, cluster, manifest, accepts):
     master = None
     for grant in [grant for task in tasks for grant in task.grants] + dynamic.grants:
         if grant.device.bus_master and master is None:
@@ -2016,9 +1953,6 @@ def check_memory_type(f, tasks, dynamic, shared, chip, cluster, manifest, accept
             f.refuse(region.cache_node, "partition.region",
                      "partition region `%s` is `%s`, and the partition's user share it lives in is `%s`, the one "
                      "memory type every mapping of it carries" % (region.path, region.cache, manifest.amp_share_cache))
-        # The partition build decides: another node's cache or bus master may make it incoherent here.
-        if region.partition and region.cache == "cached" and chip.data_cache:
-            needed.add("cached_incoherent")
         if region.cache == "uncached":
             for view, unit in unit_views(chip, cluster):
                 if nocache_support(chip, unit, manifest) == NOCACHE_REFUSED:
@@ -2029,7 +1963,6 @@ def check_memory_type(f, tasks, dynamic, shared, chip, cluster, manifest, accept
                     break
         if region.cache != "cached" or not chip.data_cache or master is None:
             continue
-        needed.add("cached_incoherent")
         if "cached_incoherent" not in accepted:
             f.refuse(region.cache_node, "memory.cached-incoherent",
                      "shared region `%s` is `cached` over the part's data cache, and %s holds `%s`, a bus master "

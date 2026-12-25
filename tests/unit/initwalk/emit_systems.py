@@ -84,7 +84,7 @@ tasks:
 """
 
 
-# A two-thread packaged driver with a restart, whose receiver is not its entry thread, a client
+# A two-thread packaged driver with a restart, that receives in its second thread, a client
 # of it and a watcher of it, on the Relax Kit.
 TESTDRV = """  testdrv:
     windows: []
@@ -92,8 +92,8 @@ TESTDRV = """  testdrv:
     triggers: []
     entry: [ep]
     threads:
-      - { name: entry, priority: 0, stack: default, caps: 0, badged: 0 }
-      - { name: worker, priority: 0, stack: default, caps: 1, badged: 0 }
+      - { name: entry, priority: 0, stack: default, caps: 0 }
+      - { name: worker, priority: 0, stack: default, caps: 1 }
     endpoints: 1
     notifications: 0
     block: none
@@ -103,7 +103,6 @@ TESTDRV = """  testdrv:
     console: false
     usb_device: false
     start: testdrv_start
-    receiver: worker
     client: []
     slots: 0
 """
@@ -230,8 +229,8 @@ def main(argv):
         if admitted is None:
             print("emit_systems.py: %s refused" % name, file=sys.stderr)
             return 1
-        report, source = emit.emit(composition, manifest)
-        write(requests[name], source)
+        report, texts = emit.emit_system(composition, manifest)
+        write(requests[name], texts[0])
         rows.append(describe(name, admitted))
     externs = "".join("    extern struct kos_table_header const* const kickos_table_%s;\n" % name
                       for name in sorted(requests))

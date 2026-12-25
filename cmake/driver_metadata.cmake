@@ -207,7 +207,6 @@ function(kickos_driver_metadata name out_packaged out_json out_header)
       set(_window true)
     endif()
     set(_caps "")
-    set(_badged 0)
     foreach(_g IN LISTS T_CAPS)
       if(NOT _g MATCHES "^([^:]+):(wait|signal)(:doorbell)?$")
         message(FATAL_ERROR "kickos_add_driver(${name}): THREAD ${_role} grant '${_g}' is not "
@@ -244,7 +243,6 @@ function(kickos_driver_metadata name out_packaged out_json out_header)
       endif()
       if(NOT _doorbell STREQUAL "")
         set(_badge "${_drv}doorbell_badge(${_line_count})")
-        math(EXPR _badged "${_badged} + 1")
       endif()
       if(_i EQUAL 1)
         if("${_token}" IN_LIST _entry)
@@ -273,7 +271,7 @@ function(kickos_driver_metadata name out_packaged out_json out_header)
     _kickos_json_quote("${_role}" _qrole)
     _kickos_json_count("${T_PRIORITY}" _qprio)
     list(APPEND _threads "{\"name\": ${_qrole}, \"priority\": ${_qprio}, \"stack\": \"default\", \
-\"caps\": ${_cap_count}, \"badged\": ${_badged}}")
+\"caps\": ${_cap_count}}")
   endforeach()
   set(_rest ep)
   if(_unbadged)
@@ -390,12 +388,11 @@ function(kickos_driver_metadata name out_packaged out_json out_header)
     set(_block_flags KOS_MEM_NOCACHE)
   endif()
   _kickos_json_quote("${M_START}" _qstart)
-  _kickos_json_quote("${_receivers}" _qreceiver)
   set(${out_json} "{\"windows\": ${_jwindows}, \"lines\": ${_jlines}, \"triggers\": ${_jtriggers}, \
 \"entry\": ${_jentry}, \"threads\": ${_jthreads}, \
 \"endpoints\": ${KICKOS_DRIVER_ENDPOINTS}, \"notifications\": ${_notifications}, \
 \"block\": ${_qblock}, \"block_cache\": ${_qblock_cache}, \"posture\": ${_qposture}, \"barrier\": ${_qbarrier}, \"console\": ${_console}, \
-\"usb_device\": ${_usb_device}, \"start\": ${_qstart}, \"receiver\": ${_qreceiver}, \"client\": ${_jclients}, \
+\"usb_device\": ${_usb_device}, \"start\": ${_qstart}, \"client\": ${_jclients}, \
 \"slots\": ${M_SLOTS}, \"authority\": ${_jauthority}, \"rights\": ${_jrights}${_jdevice}}"
       PARENT_SCOPE)
 

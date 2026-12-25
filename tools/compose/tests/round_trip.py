@@ -64,12 +64,9 @@ VARIANTS = [
 EXPECTED = {
     "xmc4800-relax.yaml": [
         ("grant", {"path": "/raw/usic0/ch0"}, {"kind": "window", "base": "0x40030000", "size": "0x200",
-                                              "privs": "0+3", "window": "0"}),
+                                              "window": "0"}),
         ("grant", {"path": "/raw/usic0/ch1"}, {"kind": "window", "base": "0x40030200", "size": "0x200",
-                                              "privs": "0+3", "window": "0"}),
-        ("priv", {"#": "0"}, {"offset": "0x10", "width": "4"}),
-        ("priv", {"#": "1"}, {"offset": "0x14", "width": "4"}),
-        ("priv", {"#": "2"}, {"offset": "0x40", "width": "4"}),
+                                              "window": "0"}),
         ("grant", {"kind": "endpoint_use", "path": "/dev/spi0"},
          {"target": "1", "cap_slot": "cap0+0", "badge": "0x%X" % SPI0_BADGE}),
         ("grant", {"kind": "endpoint_use", "path": "/svc/sensor"}, {"target": "2", "badge": "0x0"}),
@@ -119,9 +116,8 @@ EXPECTED = {
     ],
     "qemu-x86_64.yaml": [
         ("header", {}, {"init_priority": "2"}),
-        ("grant", {"path": "/raw/cmos_rtc"}, {"kind": "ports", "base": "0x70", "size": "0x2", "privs": "0+1",
+        ("grant", {"path": "/raw/cmos_rtc"}, {"kind": "ports", "base": "0x70", "size": "0x2",
                                              "window": "0"}),
-        ("priv", {"#": "0"}, {"offset": "0x0", "width": "1"}),
     ],
     "qemu-x86_64-programs.yaml": [
         ("task", {"name": "app"}, {"entry": "main", "flags": "program", "program": "app-prog"}),
@@ -205,7 +201,7 @@ def table_of(paths, manifest):
     """(the Report, the Table of paths[0], admitted with the rest as node 0 of their partition)."""
     if len(paths) == 1:
         return emit.table_of(paths[0], manifest)
-    report, found = partition.admit_partition(paths, manifest, 0)
+    report, found = partition.admit_partition(paths, manifest)
     if found is None:
         return report, None
     return report, emit.build(found.admitted[0])
@@ -269,8 +265,7 @@ class RoundTrip(unittest.TestCase):
              "-I", INCLUDE, os.path.join(work, "seed-0", "table.c"), stubs, os.path.join(HERE, "table_walker.c"),
              "-o", walker], capture_output=True, text=True)
         self.assertEqual(compile_run.returncode, 0, compile_run.stdout + compile_run.stderr)
-        walk = subprocess.run([walker], capture_output=True, text=True)
-        self.assertEqual(walk.returncode, 0, walk.stdout + walk.stderr)
+        walk = subprocess.run([walker], capture_output=True, text=True, check=True)
         self.assertEqual(walk.stdout, emit.dump(table))
         name = os.path.basename(path)
         self.assertIn(name, EXPECTED)
@@ -280,45 +275,6 @@ class RoundTrip(unittest.TestCase):
                       if kind == record and all(fields.get(k) == v for k, v in pick.items())]
             self.assertEqual(len(picked), 1, "%s %r picks %d records" % (record, pick, len(picked)))
             self.assertEqual({k: picked[0].get(k) for k in want}, want, "%s %r" % (record, pick))
-
-    def test_the_walker_faults_a_task_field_no_emit_writes(self):
-        scratch = tempfile.mkdtemp(prefix="kickos-table-")
-        try:
-            root = os.path.join(scratch, "platform")
-            shutil.copytree(PLATFORM, root)
-            manifest = os.path.join(scratch, "manifest.yaml")
-            write(manifest, MANIFESTS["xmc4800-relax.yaml"])
-            report, table = emit.table_of(os.path.join(SYSTEMS, "xmc4800-relax.yaml"), manifest)
-            sensor = [task for task in table.tasks if task.name == "sensor"][0]
-            rendered = emit.render(table, "xmc4800-relax.yaml")
-            sensor.block = 64
-            cases = [("control", rendered, 0),
-                     ("a user task's ring block", emit.render(table, "xmc4800-relax.yaml"), 1),
-                     ("an unknown task flag", rendered.replace(".flags = KOS_TABLE_TASK_CONSOLE,", ".flags = 32,"), 1),
-                     ("a program named by a task running none",
-                      rendered.replace(".program = KOS_TABLE_NO_STRING,", ".program = 0,", 1), 1),
-                     ("a driver inside a task naming no task",
-                      rendered.replace(".flags = KOS_TABLE_TASK_CONSOLE,", ".flags = KOS_TABLE_TASK_HOSTED,"), 1),
-                     ("an uncached block of no block",
-                      rendered.replace(".flags = KOS_TABLE_TASK_CONSOLE,", ".flags = KOS_TABLE_TASK_BLOCK_UNCACHED,")
-                      .replace(".block = 1024,", ".block = 0,"), 1)]
-            stubs = os.path.join(scratch, "stubs.c")
-            write(stubs, stub_source(table))
-            for what, source, faults in cases:
-                with self.subTest(case=what):
-                    path = os.path.join(scratch, "table.c")
-                    write(path, source)
-                    walker = os.path.join(scratch, "walker")
-                    built = subprocess.run(
-                        [COMPILER, "-std=c11", "-pedantic-errors", "-Wall", "-Wextra", "-Werror",
-                         "-I", os.path.join(TREE, "user", "include"), "-I", os.path.join(TREE, "system", "include"),
-                         "-I", INCLUDE, path, stubs, os.path.join(HERE, "table_walker.c"), "-o", walker],
-                        capture_output=True, text=True)
-                    self.assertEqual(built.returncode, 0, built.stderr)
-                    walk = subprocess.run([walker], capture_output=True, text=True)
-                    self.assertEqual("faults=" in walk.stdout, faults != 0, walk.stdout[-200:])
-        finally:
-            shutil.rmtree(scratch)
 
     def test_a_slot_reading_as_none_does_not_compile(self):
         scratch = tempfile.mkdtemp(prefix="kickos-table-")

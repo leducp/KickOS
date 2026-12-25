@@ -34,7 +34,6 @@ devices:
   # kos_port_reg_write, a byte-wide write that withholds that bit.
   cmos_rtc:
     ports: [0x70, 2]
-    privileged_registers: { index: 0x0 }
   # The four 16550s at their fixed PC ports, any of which a board may name as its console. The
   # kernel writes its exit line to the console's port whoever holds it. Only COM1 is populated
   # unless QEMU is given more serial ports.

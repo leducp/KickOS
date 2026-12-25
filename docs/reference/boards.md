@@ -1460,8 +1460,8 @@ signal is attributable to PMP and not to the root posture.
 (`user/apps/esp32c6-wroom/c6blink/system.yaml`), and the out-sel write moved to a child thread
 holding no window, which is first refused `kos_periph_enable` and is then the one killed, ending
 the system. The bank also holds the console's and the reserved pins, and the task still accepts no
-`coarse_gate`: the platform-wide `no_protection` the LP core's cluster brings subsumes it, and
-admission refuses it as unneeded. `tests/integration/check_c6blink.sh` judges the capture.
+`coarse_gate`: the platform-wide `no_protection` the LP core's cluster brings subsumes it.
+`tests/integration/check_c6blink.sh` judges the capture.
 `c6txidle` is built only in a flat tree configured with `KICKOS_WITNESS_TXIDLE`, which the
 configure refuses without the marker its judge names (no test code in a production kernel, ruled
 2026-11-25), and runs on the board's default composition, the kernel's probe

@@ -58,18 +58,16 @@ def node_manifest(manifest, node):
     return made
 
 
-def admit_partition(paths, manifest_path, node):
-    """(the Report, the Partition or None once refused). `node` is this build's index, which its
-    manifest states."""
+def admit_partition(paths, manifest_path):
+    """(the Report, the Partition or None once refused)."""
     report = Report()
     manifest = read_manifest(manifest_path, report)
     if not manifest:
         return report, None
-    if manifest.amp_nodes != len(paths) or manifest.amp_node != node:
+    if manifest.amp_nodes != len(paths):
         report.refuse(paths[0], 1, "manifest.amp",
-                      "the partition names %d node composition(s) and this build is node %d, where the kernel "
-                      "build's manifest states %s node(s) and node %s"
-                      % (len(paths), node, manifest.amp_nodes, manifest.amp_node))
+                      "the partition names %d node composition(s), where the kernel build's manifest states %s "
+                      "node(s)" % (len(paths), manifest.amp_nodes or 1))
         return report, None
     cache = Cache()
     admitted = []

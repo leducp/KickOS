@@ -28,7 +28,7 @@ UNIT_FLOOR = {"pmsav6": 256}
 CHIP_VERSIONS = (1,)
 BOARD_VERSIONS = (1,)
 CHIP_FIELDS = (
-    "version", "chip", "manual", "arch", "protection", "cores", "clusters_coherent",
+    "version", "chip", "manual", "arch", "protection", "cores",
     "partition_gate", "data_cache", "interrupts", "timebase", "c", "reserved",
     "devices", "memory", "pins", "esptool_image", "family", "exits_on_fault", "cpu",
     "stack_limit", "apertures", "pad", "pinmux",
@@ -390,11 +390,8 @@ def check_chip(path, text, report):
                      "`chip: %s` sits in platform/%s/, which names it `%s`" % (name, folder, folder))
     chip = Chip(folder, path)
 
-    for flag in ("clusters_coherent", "data_cache"):
-        if flag in top:
-            setting = f.boolean(top[flag], "`%s`" % flag)
-            if flag == "data_cache" and setting is False:
-                chip.data_cache = False
+    if "data_cache" in top:
+        chip.data_cache = f.boolean(top["data_cache"], "`data_cache`") is not False
     if "esptool_image" in top:
         chip.esptool_image = words(f, top["esptool_image"], "`esptool_image`")
     if "exits_on_fault" in top:
@@ -425,9 +422,6 @@ def check_chip(path, text, report):
         f.refuse(root, "form.missing",
                  "an rv64imac chip needs `timebase`: the user clock reads the time CSR at its rate")
     translates = check_cores(f, top, root, chip)
-    if "clusters_coherent" in top and not chip.multi_arch:
-        f.refuse(top["clusters_coherent"], "form.inapplicable",
-                 "`clusters_coherent` is for a part whose clusters each carry their own `arch`")
     devices = {}
     if "devices" in top:
         devices = f.mapping(top["devices"], "`devices`")
@@ -1242,13 +1236,14 @@ def check_device(f, chip, key, value, windows):
 
     if "privileged_registers" in values:
         registers = f.mapping(values["privileged_registers"], "%s privileged_registers" % what)
+        register_windows = [shape for shape in shapes if shape != "ports"]
         if registers is not None:
             for register, (rkey, rvalue) in registers.items():
                 f.name(rkey, "%s register" % what, IDENTIFIER)
                 rwhat = "register `%s` of %s" % (register, what)
                 offset = f.integer(rvalue, rwhat, 16)
                 if offset is not None:
-                    check_register(f, rvalue, rwhat, offset, shapes, spans)
+                    check_register(f, rvalue, rwhat, offset, register_windows, spans)
                     device.registers.append(offset)
     if "gate_register" in values:
         device.gate_register = f.integer(values["gate_register"], "%s gate_register" % what, 16)

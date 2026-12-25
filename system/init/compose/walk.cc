@@ -66,8 +66,7 @@ namespace kickos::init
         , tasks_{reinterpret_cast<kos_table_task const*>(table + 1)}
         , grants_{reinterpret_cast<kos_table_grant const*>(tasks_ + table->task_count)}
         , refs_{reinterpret_cast<kos_table_ref const*>(grants_ + table->grant_count)}
-        , regions_{reinterpret_cast<kos_table_region const*>(
-              reinterpret_cast<kos_table_priv const*>(refs_ + table->ref_count) + table->priv_count)}
+        , regions_{reinterpret_cast<kos_table_region const*>(refs_ + table->ref_count)}
         , pins_{kos_table_pins(table)}
         , strings_{kos_table_strings(table)}
         , build_{build}

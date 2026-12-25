@@ -67,6 +67,8 @@ if(DEFINED CASE)
   elseif(CASE STREQUAL "client_no_target")
     kickos_driver_metadata(d _p _j _h ${_tail} CLIENT d_proxy ${_one})
     kickos_driver_clients_exist(d "${_j}")
+  elseif(CASE STREQUAL "barrier_zero")
+    kickos_driver_metadata(d _p _j _h BLOCK 1024 POSTURE retain BARRIER 0 READY 0u START d_start ${_one})
   elseif(CASE STREQUAL "barrier_no_waiter")
     kickos_driver_metadata(d _p _j _h BLOCK 1024 POSTURE retain BARRIER 1 READY 0u START d_start ${_one})
   elseif(CASE STREQUAL "window_past_entry")
@@ -75,6 +77,8 @@ if(DEFINED CASE)
     kickos_driver_metadata(d _p _j _h ${_tail} THREAD service ENTRY s CAPS ep:wait ep:signal)
   elseif(CASE STREQUAL "device_no_window")
     kickos_driver_metadata(d _p _j _h ${_tail} DEVICE /raw/uart0 ${_one})
+  elseif(CASE STREQUAL "slots_past_badge")
+    kickos_driver_metadata(d _p _j _h ${_tail} SLOTS 25 ${_one})
   elseif(CASE STREQUAL "authority_unknown")
     kickos_driver_metadata(d _p _j _h ${_tail} AUTHORITY root ${_one})
   endif()
@@ -95,9 +99,9 @@ if(_bad)
   message(FATAL_ERROR "FAIL: the catalogue entry is not JSON: ${_bad}\n${_json}")
 endif()
 foreach(_check "windows;0;no" "lines;0;n" "lines;1;false" "lines;2;ignore" "threads;0;name;off"
-               "threads;1;name;service" "threads;0;caps;4" "threads;0;badged;0" "threads;1;caps;2"
-               "threads;1;badged;1" "threads;0;priority;1" "notifications;1" "start;uart_console_start"
-               "client;0;uart_proxy" "client;1;uart_stats" "receiver;service" "block_cache;cached"
+               "threads;1;name;service" "threads;0;caps;4" "threads;1;caps;2"
+               "threads;0;priority;1" "notifications;1" "start;uart_console_start"
+               "client;0;uart_proxy" "client;1;uart_stats" "block_cache;cached"
                "triggers;0;level" "triggers;1;edge" "triggers;2;edge" "entry;0;notify" "entry;1;line:0"
                "entry;2;line:1" "entry;3;line:2" "entry;4;ep" "entry;5;doorbell" "device;/raw/uart0")
   list(POP_BACK _check _want)
@@ -177,8 +181,10 @@ foreach(_case_rule "bare_thread;THREAD given with no role" "metadata_alone;besid
                    "window_unheld;is held by 0"
                    "window_twice;THREAD irq holds window"
                    "window_past_entry;THREAD service holds window"
+                   "barrier_zero;BARRIER 0 with 1 THREADs"
                    "barrier_no_waiter;BARRIER 1 with 1 THREADs"
                    "entry_token_twice;is granted ep twice"
+                   "slots_past_badge;SLOTS 25 is not a count from 1 to 24"
                    "authority_unknown;AUTHORITY 'root' is none of"
                    "device_no_window;DEVICE names what its first window role drives"
                    "window_undeclared;holds window 'regs'" "line_no_trigger;LINES entry 'irq'"
