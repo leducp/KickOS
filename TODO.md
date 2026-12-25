@@ -41,12 +41,6 @@ another test red, or the entry says what is lost.
       - The selftest arm `mutex_chain_boost`: `MutexTimed` covers it, but Stop 12 of
         `docs/journey/04-mutex.md` and one of its exercises are a debugger session on it. It goes when
         they have another example.
-- [ ] **Compose tool and CI.**
-      - CI builds x86_64 at 12 cores alone, 4 and 8 go.
-      - CI: each job runs a test once, and any skipped test fails its step. The steps that poll a run and the
-        telemetry steps stay, being the only runs of their tests. The `system_link` cases that stop at
-        configure run once per toolchain. Those that link stay on each chip's linker script, one of which
-        guards the K64F's flash security bytes.
 - [ ] **Test apps.**
       - The four peer tasks of the selftest compositions come from one fragment.
       - `stackguard` and `kernelhalf` go, two selftest arms holding both. Lost: the exact fault code.
