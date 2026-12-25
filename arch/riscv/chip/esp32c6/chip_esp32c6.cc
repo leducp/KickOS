@@ -68,7 +68,6 @@ namespace irq = kickos::esp32c6::irq;
 
 namespace kickos::espuart::con
 {
-    constexpr uintptr_t FSM_STATUS = BASE + reg::uart::OFF_FSM_STATUS;
     constexpr uintptr_t SWFC_CONF0 = BASE + reg::uart::OFF_SWFC_CONF0;
     constexpr uintptr_t IDLE_CONF = BASE + reg::uart::OFF_IDLE_CONF;
     constexpr uintptr_t RS485_CONF = BASE + reg::uart::OFF_RS485_CONF;
@@ -122,33 +121,9 @@ namespace
          irq::UART1_IRQ, 9u, 9u},
     };
 
-    constexpr uart_instance uart_of(uintptr_t base)
-    {
-        for (uart_instance const& u : UARTS)
-        {
-            if (u.base == base)
-            {
-                return u;
-            }
-        }
-        return {0u, 0u, 0u, 0u, -1, 0u, 0u};
-    }
-
-    // At run time a pointer, not a copy: a struct returned by value is a memcpy call.
-    uart_instance const* uart_find(uintptr_t base)
-    {
-        for (uart_instance const& u : UARTS)
-        {
-            if (u.base == base)
-            {
-                return &u;
-            }
-        }
-        return nullptr;
-    }
-
-    constexpr uart_instance CONSOLE = uart_of(KICKOS_BOARD_CONSOLE_BASE);
-    static_assert(CONSOLE.base != 0u, "the board's console is not a UART of this chip");
+    static_assert(kickos::espuart::uart_find(UARTS, KICKOS_BOARD_CONSOLE_BASE) != nullptr,
+                  "the board's console is not a UART of this chip");
+    constexpr uart_instance CONSOLE = *kickos::espuart::uart_find(UARTS, KICKOS_BOARD_CONSOLE_BASE);
     constexpr int CONSOLE_LINE = KICKOS_BOARD_CONSOLE_LINE_IRQ;
     static_assert(CONSOLE.line == CONSOLE_LINE, "the console's line is its UART's");
 #if KICKOS_AMP_OWN_IMAGE
@@ -169,29 +144,6 @@ namespace
     // MTIME's rate as MTIME_TOP_HZ >> g_mtime_shift, set before the constructors run.
     uint32_t g_mtime_shift = 0u;
 
-    // -DKICKOS_C6_EARLY_MARK=1 emits one raw byte per boot stage (A..H) on UART0, which the ROM
-    // brought up. Must touch no global: it runs before .data/.bss are live.
-#ifndef KICKOS_C6_EARLY_MARK
-#define KICKOS_C6_EARLY_MARK 0
-#endif
-#if KICKOS_C6_EARLY_MARK
-    void c6_early_mark(char c)
-    {
-        uint32_t spin = 0;
-        while (((r32(mmap::UART0_BASE + reg::uart::OFF_STATUS) >> reg::uart::TXFIFO_CNT_S)
-                & reg::uart::TXFIFO_CNT_MASK)
-               >= reg::uart::TXFIFO_LIMIT)
-        {
-            if (++spin > 200000u)
-            {
-                return;
-            }
-        }
-        r32(mmap::UART0_BASE + reg::uart::OFF_FIFO) = static_cast<uint8_t>(c);
-    }
-#else
-    inline void c6_early_mark(char) {}
-#endif
     // TX-empty interrupt threshold. The condition is level but the INT_RAW bit is a latch:
     // enabling INT_ENA on an idle channel raises at once, and the source stays asserted
     // after the FIFO refills until INT_CLR is written (esp_uart_console.h).
@@ -350,13 +302,7 @@ namespace
             return;
         }
         g_console_quiesced = true;
-        r32(con::INT_ENA) = 0;
-        r32(con::INT_CLR) = 0xFFFFFFFFu;
-        uint32_t conf1 = r32(con::CONF1);
-        conf1 &= ~(reg::uart::TXFIFO_EMPTY_THRHD_MASK << reg::uart::TXFIFO_EMPTY_THRHD_S);
-        conf1 |= (CONSOLE_TXFIFO_EMPTY_THRHD & reg::uart::TXFIFO_EMPTY_THRHD_MASK)
-                 << reg::uart::TXFIFO_EMPTY_THRHD_S;
-        r32(con::CONF1) = conf1;
+        kickos::espuart::console::quiesce(CONSOLE_TXFIFO_EMPTY_THRHD);
     }
 
     // --- Watchdogs (regs/wdt.h; TRM ch.14 MWDT, ch.15 RWDT/SWD): the ROM arms them and
@@ -439,26 +385,9 @@ bool arch_console_write_sync(char const* buf, size_t n)
     return kickos::espuart::console::write_sync(buf, n);
 }
 
-// STATUS.TXFIFO_CNT reaching 0 leaves up to one frame still clocking out of the shifter;
-// FSM_STATUS.ST_UTX_OUT idle means the transmitter is done.
 void arch_console_flush_sync(void)
 {
-    uint32_t spin = 0;
-    while (true)
-    {
-        uint32_t const queued = (r32(con::STATUS) >> reg::uart::TXFIFO_CNT_S)
-                                & reg::uart::TXFIFO_CNT_MASK;
-        uint32_t const tx_fsm = (r32(con::FSM_STATUS) >> reg::uart::ST_UTX_OUT_S)
-                                & reg::uart::ST_UTX_OUT_MASK;
-        if (queued == 0 and tx_fsm == reg::uart::ST_UTX_OUT_IDLE)
-        {
-            return;
-        }
-        if (++spin > KICKOS_POLL_SPIN_MAX)
-        {
-            return; // a wedged UART drops the tail, never hangs
-        }
-    }
+    kickos::espuart::console::flush_sync();
 }
 
 uint64_t arch_clock_now(void)
@@ -610,13 +539,7 @@ void kickos_rv_ext_dispatch_dev(void)
     }
     uint32_t const lines = kickos::esp::lines_to_post(UART_ROUTES, DEV_ROUTE_COUNT, status_1,
                                                       g_dev_unmasked);
-    for (kickos::esp::UartRoute const& route : UART_ROUTES)
-    {
-        if ((lines & (1u << static_cast<unsigned>(route.line))) != 0u)
-        {
-            kickos_isr_irq(route.line);
-        }
-    }
+    kickos::espuart::lines_post(UART_ROUTES, lines);
 }
 
 #if defined(KICKOS_BOARD_LED_ADDRESSABLE)
@@ -686,7 +609,7 @@ int arch_pinmux_set(uint32_t pin, uint32_t func)
 // branch clock silently garbles the wire. The crystal is readable (PCR_CLK_XTAL_FREQ, MHz).
 uint32_t arch_periph_clock_hz(uintptr_t base)
 {
-    uart_instance const* const u = uart_find(base);
+    uart_instance const* const u = kickos::espuart::uart_find(UARTS, base);
     if (u == nullptr)
     {
         return 0;
@@ -744,7 +667,7 @@ int arch_periph_enable(uintptr_t base)
     {
         return -KOS_EBUSY;
     }
-    uart_instance const* const u = uart_find(base);
+    uart_instance const* const u = kickos::espuart::uart_find(UARTS, base);
     if (u == nullptr)
     {
         return -KOS_ENOTSUP;
@@ -928,10 +851,8 @@ void arch_init(void)
     {
         apm_refuse(refusal);
     }
-    c6_early_mark('F');  // mtvec + mie + permissive bootstrap PMP installed
     inject_doorbell_init();
     apm_interrupts_init();
-    c6_early_mark('G');  // inject doorbell and APM records wired
 
 #if KICKOS_AMP_OWN_IMAGE
     // LP_TRIGGER_HP sets PMU_SW_INT. Route that level to an HP CPU vector
@@ -973,7 +894,6 @@ void arch_shutdown(int status)
 
 void Reset_Handler(void)
 {
-    c6_early_mark('A'); // reset entry reached (gp/sp/tp already set by _start)
     // The kernel's .data loads where it runs, so this copy is a no-op.
     uint32_t* src = &_sidata;
     uint32_t* dst = &_sdata;
@@ -988,23 +908,18 @@ void Reset_Handler(void)
 #if KICKOS_AMP_OWN_IMAGE && KICKOS_AMP_NODE_ID == 0
     arch_amp_shared_zero();
 #endif
-    c6_early_mark('B'); // .data copied + .bss zeroed
     wdt_disable_all(); // or the ROM-armed watchdogs reset the part in seconds
     // Ahead of every refusal, which prints on it.
     console_uart_init();
     // Before anything unprivileged exists: arch_console_reclaim has no other way back to a
     // working baud (see g_console_clkdiv).
     g_console_clkdiv = r32(con::CLKDIV);
-    c6_early_mark('E'); // watchdogs disabled, console up
     flash_text_map(); // every image's template is read from flash from here on
     kickos_crt_images_data();
-    c6_early_mark('C'); // every image's .data copied and the rest of its window zeroed
     kickos::esp32c6::clocktree::bring_up(arch_console_flush_sync);
     mtime_rate_init(); // a constructor may read SystemCoreClock
     kickos_crt_ctors();
-    c6_early_mark('D'); // C++ static constructors (init_array) ran
     arch_init();
-    c6_early_mark('H'); // arch_init returned, kmain next
     kickos::kmain(0, nullptr);
     arch_shutdown(0);
 }

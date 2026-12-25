@@ -65,8 +65,8 @@ thread, and restores it on the first switch-in:
 
 | Port | Where the mode lives in the fabricated frame |
 |---|---|
-| armv7m | `ctx.npriv` **and** `ctx.resting_npriv` (`arch/arm/armv7m/arch_armv7m.cc`) |
-| armv6m | the same two fields (`arch/arm/armv6m/arch_armv6m.cc`), read by `switch.S` at fixed offsets |
+| armv7m | `ctx.npriv` **and** `ctx.resting_npriv` (`arch/arm/common/arch_arm_common.cc`) |
+| armv6m | the same two fields, set by the same code, read by `switch.S` at fixed offsets |
 | rv32imac | `mstatus.MPP` in the fabricated frame -- M-mode for privileged, U (0) otherwise (`arch/riscv/rv32imac/arch_rv32imac.cc`) |
 | rxv3 | `PSW_THREAD_USER` vs `PSW_THREAD_KERNEL` in the fabricated PSW (`arch/rx/rxv3/arch_rxv3.cc`) |
 | lx6 (Xtensa) | nowhere: the core has no ring split, so `arch_context_init` takes the flag and discards it (`arch/xtensa/lx6/arch_xtensa.cc`) |

@@ -91,21 +91,15 @@ starts with `break kickos::thread_self_grant if size == 24`, `continue`, `delete
 recipes are written.
 
 ### Stop 1: the vector
-**Where:** `arch/arm/chip/mps2/startup.S`, `g_isr_vector`; `arch/arm/common/arch_arm_common.cc`,
-`kickos_arm_default_irq`
+**Where:** `arch/arm/chip/mps2/startup.S`, `g_isr_vector`; `arch/arm/common/core_vectors.inc`,
+`KICKOS_DEVICE_VECTORS`; `arch/arm/common/arch_arm_common.cc`, `kickos_arm_default_irq`
 
 On Cortex-M the **vector table** is an array of addresses. Entry 0 is the initial stack pointer,
 entries 1 to 15 are the core's own exceptions, and entry `16 + n` is the handler for NVIC
-line `n`. On the MPS2 machines every one of the 48 device lines but one gets the same handler:
+line `n`. On the MPS2 machines every one of the 48 device lines but one gets the same handler, written by one macro:
 
 ```
-    .rept KICKOS_LAYOUT_LINE_DUALTIMER_IRQ
-    .word kickos_arm_default_irq
-    .endr
-    .word kickos_mps2_clock_isr      /* dual timer 1 (clock wrap) */
-    .rept KICKOS_MAX_IRQ - KICKOS_LAYOUT_LINE_DUALTIMER_IRQ - 1
-    .word kickos_arm_default_irq
-    .endr
+    KICKOS_DEVICE_VECTORS KICKOS_LAYOUT_LINE_DUALTIMER_IRQ, KICKOS_VECTOR(kickos_mps2_clock_isr) /* dual timer 1 (clock wrap) */
 ```
 
 The one exception is line 10, the dual timer the kernel's clock counts on: its wrap interrupt goes

@@ -173,11 +173,12 @@ void arch_fault_report_extra(void)
 
 # --- RISC-V rv32imac --------------------------------------------------------
 
-# Runs at the head of the external-doorbell trap, before the line's ISR: a chip with a
-# level-triggered source de-asserts it here.
+# Runs at the head of the inject doorbell's trap, before the line's ISR: drops mip.SSIP, or a
+# chip's own level-triggered source.
 kickos_seam_default(arch_rv_ext_eoi [[
 void arch_rv_ext_eoi(void)
 {
+    __asm volatile("csrc mip, %0" ::"r"(1u << 1) : "memory");
 }]])
 
 # A core that traps on `csrw mcounteren` (ESP32-C6 HP core) answers 0.

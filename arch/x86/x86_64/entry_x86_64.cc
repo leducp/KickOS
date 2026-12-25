@@ -65,27 +65,11 @@ namespace
         com1_puts("\n");
     }
 
-    constexpr uint32_t msr_efer = 0xc0000080u;
-
     // CPUID 0x80000001, EDX bit 20: the execute-disable bit's presence. The extended leaf need
     // not exist, so its own maximum is read first.
     unsigned nx_capable(void)
     {
-        uint32_t a = 0;
-        uint32_t b = 0;
-        uint32_t c = 0;
-        uint32_t d = 0;
-        __asm__ volatile("cpuid"
-                         : "=a"(a), "=b"(b), "=c"(c), "=d"(d)
-                         : "a"(0x80000000u), "c"(0u));
-        if (a < 0x80000001u)
-        {
-            return 0;
-        }
-        __asm__ volatile("cpuid"
-                         : "=a"(a), "=b"(b), "=c"(c), "=d"(d)
-                         : "a"(0x80000001u), "c"(0u));
-        if ((d & (1u << 20)) == 0)
+        if (cpuid(0x80000000u).a < 0x80000001u or (cpuid(0x80000001u).d & (1u << 20)) == 0)
         {
             return 0;
         }
@@ -361,14 +345,10 @@ extern "C" bool kickos_x86_64_fp_enable(uint64_t* xcr0, uint32_t* xsave_size)
     *xcr0 = (static_cast<uint64_t>(hi) << 32) | lo;
     // CPUID leaf 0xD subleaf 0: EAX the supported components, EBX the area the enabled ones
     // need (Intel SDM Vol 1 section 13.2).
-    uint32_t a = 0;
-    uint32_t b = 0;
-    uint32_t c = 0;
-    uint32_t d = 0;
-    __asm__ volatile("cpuid" : "=a"(a), "=b"(b), "=c"(c), "=d"(d) : "a"(0xdu), "c"(0u));
-    *xsave_size = b;
-    return *xcr0 == KICKOS_X86_64_XCR0 and (a & KICKOS_X86_64_XCR0) == KICKOS_X86_64_XCR0
-           and b == KICKOS_X86_64_XSAVE_SIZE;
+    kickos::x86_64::CpuidRegs const r = kickos::x86_64::cpuid(0xdu);
+    *xsave_size = r.b;
+    return *xcr0 == KICKOS_X86_64_XCR0 and (r.a & KICKOS_X86_64_XCR0) == KICKOS_X86_64_XCR0
+           and r.b == KICKOS_X86_64_XSAVE_SIZE;
 }
 
 // Entered with the hardware frame on whatever stack was live. It reports and halts, so the
@@ -402,7 +382,7 @@ extern "C" KICKOS_EFIAPI status_t efi_main(handle_t image_handle, system_table* 
     __asm__ volatile("pushfq\n\tpop %0" : "=r"(rflags_in) : : "memory");
     uint64_t const cr0_in = read_cr0_ordered();
     uint64_t const cr3_in = read_cr3_ordered();
-    uint32_t const efer_lo = read_msr_low_ordered(msr_efer);
+    uint32_t const efer_lo = read_msr_low_ordered(MSR_EFER);
 
     __asm__ volatile("cli");
 

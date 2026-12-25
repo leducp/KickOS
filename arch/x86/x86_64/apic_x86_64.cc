@@ -90,27 +90,6 @@ namespace kickos::x86_64
             return (static_cast<uint64_t>(hi) << 32) | lo;
         }
 
-        struct cpuid_result
-        {
-            uint32_t eax;
-            uint32_t ebx;
-            uint32_t ecx;
-            uint32_t edx;
-        };
-
-        cpuid_result cpuid(uint32_t leaf)
-        {
-            cpuid_result r;
-            r.eax = 0;
-            r.ebx = 0;
-            r.ecx = 0;
-            r.edx = 0;
-            __asm__ volatile("cpuid"
-                             : "=a"(r.eax), "=b"(r.ebx), "=c"(r.ecx), "=d"(r.edx)
-                             : "a"(leaf), "c"(0u));
-            return r;
-        }
-
         void apic_write(uint32_t reg, uint32_t value)
         {
             if (g_x2)
@@ -287,8 +266,8 @@ namespace kickos::x86_64
 
     void apic_init(void)
     {
-        cpuid_result const feat = cpuid(1);
-        if ((feat.edx & (1u << 9)) == 0)
+        CpuidRegs const feat = cpuid(1);
+        if ((feat.d & (1u << 9)) == 0)
         {
             refuse("KickOS: x86_64 processor reports no local APIC\n");
         }
@@ -301,7 +280,7 @@ namespace kickos::x86_64
             base |= apic_base_enable;
             write_msr(msr_apic_base, base);
         }
-        if ((feat.ecx & (1u << 21)) != 0)
+        if ((feat.c & (1u << 21)) != 0)
         {
             write_msr(msr_apic_base, base | apic_base_extd);
             g_x2 = true;

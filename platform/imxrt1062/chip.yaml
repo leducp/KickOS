@@ -1,8 +1,7 @@
 # SPDX-License-Identifier: CECILL-C
 # Copyright (c) 2026 Philippe Leduc
 #
-# Values from IMXRT1060RM, the memory type and the data cache from arch_mpu_nocache_support in
-# chip_imxrt1062.cc.
+# Values from IMXRT1060RM. The arena is in OCRAM, which the M7's data cache covers.
 
 version: 1
 chip: imxrt1062

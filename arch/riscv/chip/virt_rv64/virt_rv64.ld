@@ -300,19 +300,10 @@ SECTIONS
         . = ALIGN(4096);
     } > RAM
 
-    /* The transient window's leaf table, the one page of boot tables the kernel writes after
-       boot, so it cannot sit in the read-execute leaf its siblings do. LOADED and outside
-       _sbss.._ebss: _start fills the level-1 entry naming it before Reset_Handler zeroes
-       anything. */
-    .mmu_leaves : AT(ADDR(.mmu_leaves) - KICKOS_RV64_VA_BASE) ALIGN(4096)
-    {
-        KEEP(*(.mmu_leaves))
-    } > RAM
-
 #if KICKOS_NUM_CORES > 1
     /* The boot handshake (startup.S): the per-hart claim, release and probe words every hart
        reaches untranslated before the boot hart has run the C runtime. LOADED and outside
-       _sbss.._ebss for the reason .mmu_leaves is. */
+       _sbss.._ebss, whose zeroing would take a claim back under its hart. */
     .smpboot : AT(ADDR(.smpboot) - KICKOS_RV64_VA_BASE) ALIGN(8)
     {
         KEEP(*(.smpboot))
@@ -382,16 +373,13 @@ ASSERT(KICKOS_RV64_HART_STACK_STRIDE >= KICKOS_RV64_TRAP_FRAME_NONE + KICKOS_RV6
 ASSERT(_estack <= ORIGIN(KTEXT) + 0x40000000,
        "KickOS: the image outgrows the 1 GiB the root's kernel-window level-1 table maps; startup.S owes a second level-2 entry")
 
-/* Every byte of the two boot-table sections is a page startup.S writes under one name, so the
+/* Every byte of the boot-table section is a page startup.S writes under one name, so the
    hardware walks no table its BOOT_LEAF checks did not read. The root chain above level 2 is
    checked in startup.S, being one span of a single section. */
 ASSERT(ADDR(.mmu_boot) == kickos_rv64_root
        && kickos_rv64_kernel_l1 == kickos_rv64_high_l2 + 4096
-       && kickos_rv64_window_l1 == kickos_rv64_kernel_l1 + 4096
-       && ADDR(.mmu_boot) + SIZEOF(.mmu_boot) == kickos_rv64_window_l1 + 4096,
+       && ADDR(.mmu_boot) + SIZEOF(.mmu_boot) == kickos_rv64_kernel_l1 + 4096,
        "KickOS: .mmu_boot holds bytes no boot table in startup.S accounts for, so the hardware can walk a page whose leaves nothing checked")
-ASSERT(ADDR(.mmu_leaves) == kickos_rv64_window_l0 && SIZEOF(.mmu_leaves) == 4096,
-       "KickOS: .mmu_leaves holds bytes other than kickos_rv64_window_l0, so the hardware can walk a page whose leaves nothing checked")
 
 /* The write-execute boundary, the half of it the linker owns: nothing stored to is linked below
    the boundary startup.S maps read-execute. */

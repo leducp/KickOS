@@ -202,6 +202,7 @@ def limit_values(view):
     if chip.timebase_hz is not None:
         values.append(("KICKOS_CHIP_TIMEBASE_HZ", chip.timebase_hz, chip.refs.get("timebase_hz")))
     values.append(("KICKOS_CHIP_DCACHE", int(chip.data_cache), None))
+    values.append(("KICKOS_CHIP_MEMORY_TYPE", int(any(unit.memory_type for unit in view.units())), None))
     values.append(("KICKOS_CHIP_SILENT_BUS_GATE", int(silent_gate(view)), None))
     rule = region_rule(view)
     if rule is not None:

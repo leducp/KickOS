@@ -717,7 +717,7 @@ one taken for `sink`.
 ### Stop 9: thread_create builds the TCB and a first frame
 **Where:** `kernel/thread/thread.cc`, `thread_create`, `tls_carve`;
 `kernel/syscall/syscall_thread.cc`, `thread_regions_stage`;
-`arch/arm/armv7m/arch_armv7m.cc`, `arch_context_init`
+`arch/arm/common/arch_arm_common.cc`, `arch_context_init`
 
 `thread_create` fills the thread control block (TCB) from the staged `ThreadAttr`. It zeroes
 the TCB first, then seats the capability run and its free head (after the zeroing, or they

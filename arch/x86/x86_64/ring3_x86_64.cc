@@ -32,7 +32,6 @@ namespace kickos::x86_64
     {
         using namespace kickos::q35;
 
-        constexpr uint32_t msr_efer = 0xc0000080;
         constexpr uint32_t msr_star = 0xc0000081;
         constexpr uint32_t msr_lstar = 0xc0000082;
         constexpr uint32_t msr_fmask = 0xc0000084;
@@ -54,23 +53,16 @@ namespace kickos::x86_64
         // Asked of the core that sets the bits: the boot core's floor check says nothing of an AP.
         uint64_t cr4_offered(void)
         {
-            uint32_t a = 0;
-            uint32_t b = 0;
-            uint32_t c = 0;
-            uint32_t d = 0;
-            __asm__ volatile("cpuid" : "=a"(a), "=b"(b), "=c"(c), "=d"(d) : "a"(0u), "c"(0u));
-            uint32_t const top = a;
             uint64_t bits = 0;
-            __asm__ volatile("cpuid" : "=a"(a), "=b"(b), "=c"(c), "=d"(d) : "a"(1u), "c"(0u));
-            if ((d & leaf1_edx_mce) != 0)
+            if ((cpuid(1u).d & leaf1_edx_mce) != 0)
             {
                 bits |= cr4_mce;
             }
-            if (top < 7)
+            if (cpuid(0u).a < 7)
             {
                 return bits;
             }
-            __asm__ volatile("cpuid" : "=a"(a), "=b"(b), "=c"(c), "=d"(d) : "a"(7u), "c"(0u));
+            uint32_t const b = cpuid(7u).b;
             if ((b & leaf7_ebx_smep) != 0)
             {
                 bits |= cr4_smep;
@@ -147,7 +139,7 @@ namespace kickos::x86_64
         write_msr(msr_star, star);
         write_msr(msr_lstar, reinterpret_cast<uint64_t>(&kickos_x86_64_syscall_entry));
         write_msr(msr_fmask, fmask);
-        write_msr(msr_efer, read_msr(msr_efer) | efer_sce);
+        write_msr(MSR_EFER, read_msr(MSR_EFER) | efer_sce);
         write_cr4(cr4_owned(read_cr4(), cr4_offered()));
     }
 

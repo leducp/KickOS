@@ -408,30 +408,21 @@ TEST_F(MapFence, ThePeerSetIsSampledBeforeTheEdits)
     EXPECT_EQ(op_at(static_cast<size_t>(at)).arg, 0u);
 }
 
-// Direct and transient acquisition.
+// Direct acquisition.
 
-TEST_F(MapFence, AcquireOfAFrameOutsideTheKernelWindowSpendsASlot)
+TEST_F(MapFence, AcquireOfAFrameOutsideTheKernelWindowIsRefusedAndNamesTheFrame)
 {
-    seed(VA_DEEP, PA_A, RIGHTS_DATA);
+    arch_phys_addr_t const outside = static_cast<arch_phys_addr_t>(window_pa_hi());
+    ASSERT_EQ(arch_aspace_map(space, VA_DEEP, outside, 1, RIGHTS_DATA, ARCH_MAP_NORMAL),
+              ARCH_ASPACE_OK);
 
-    // Do not dereference the simulated slot address.
-    void* const p = arch_aspace_acquire(space, VA_DEEP + 0x40, ARCH_ASPACE_READ, nullptr, nullptr);
-    ASSERT_NE(p, nullptr);
-
-    uintptr_t const slot0 =
-        window_va() + RUNNING_CORE * ARCH_ASPACE_ACQUIRE_MIN * arch_aspace_granule();
-    EXPECT_EQ(reinterpret_cast<uintptr_t>(p), slot0 + 0x40);
-    ASSERT_EQ(ops_with(OP_SFENCE_PAGE), 1u);
-    EXPECT_EQ(arg_of_nth(OP_SFENCE_PAGE, 0), slot0);
-
-    arch_aspace_release(space, VA_DEEP + 0x40);
-
-    // The last release unmaps and fences the same slot address.
-    ASSERT_EQ(ops_with(OP_SFENCE_PAGE), 2u);
-    EXPECT_EQ(arg_of_nth(OP_SFENCE_PAGE, 1), slot0);
+    arch_phys_addr_t frame = 0;
+    EXPECT_EQ(arch_aspace_acquire(space, VA_DEEP + 0x40, ARCH_ASPACE_READ, nullptr, &frame),
+              nullptr);
+    EXPECT_EQ(frame, outside);
 }
 
-TEST_F(MapFence, AcquireOfAFrameInsideTheKernelWindowSpendsNone)
+TEST_F(MapFence, AcquireOfAFrameInsideTheKernelWindowFencesNothing)
 {
     // Direct RAM acquisition needs no mapping or fence.
     arch_phys_addr_t const inside =

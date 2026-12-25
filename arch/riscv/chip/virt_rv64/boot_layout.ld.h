@@ -86,11 +86,4 @@
  */
 #define KICKOS_RV64_KERNEL_WINDOW_SIZE 0x40000000
 
-/* The transient window the map editor reaches a frame through when no kernel mapping already
- * covers it (aspace_rv64imac.cc, arch_aspace_acquire). One level-2 slot, with a level-1 and a
- * level-0 table under it in .mmu_boot. Every leaf is U-clear. The slot must be one the boot
- * tables do not otherwise use and must sit at a level-1 boundary; startup.S checks both.
- */
-#define KICKOS_RV64_WINDOW_VA 0xFFFFFFFFC0000000
-
 #endif

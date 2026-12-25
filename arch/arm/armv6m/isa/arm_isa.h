@@ -9,7 +9,12 @@
 #ifndef KICKOS_ARCH_ARM_ARMV6M_ISA_ARM_ISA_H
 #define KICKOS_ARCH_ARM_ARMV6M_ISA_ARM_ISA_H
 
+#include <kickos/arch/armv6m_trap_stack.h>
+
 #include <stdint.h>
+
+// The {r4-r11} block a switch saves below the hardware frame, in bytes.
+#define KICKOS_ARM_CALLEE_FRAME KICKOS_ARMV6M_TRAP_FRAME
 
 #define KICKOS_ARM_BANNER_WILD_PSP_WHY "\n=== ARMV6M EXCEPTION (wild PSP: %s) ===\n"
 #define KICKOS_ARM_BANNER_WILD_PSP "\n=== ARMV6M EXCEPTION (wild PSP) ===\n"
@@ -23,5 +28,7 @@ static inline void kickos_arm_irq_line_prio(unsigned line)
 {
     (void)line;
 }
+
+static inline void kickos_arm_ctx_profile_init(struct arch_context*) {}
 
 #endif

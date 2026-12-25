@@ -31,13 +31,7 @@ g_isr_vector:
     /* SIO_IRQ_BELL is dispatched here and never through kickos_isr_irq, so it occupies no
        kernel irq_table slot. KICKOS_KERNEL_LINES (CMakeLists.txt) carries it to irq_claim
        under the same condition, which refuses a capability over the line. */
-    .rept KICKOS_LAYOUT_LINE_SIO_IRQ_BELL
-    .word KICKOS_VECTOR(kickos_arm_default_irq)
-    .endr
-    .word KICKOS_VECTOR(kickos_rp2350_doorbell_service)
-    .rept KICKOS_MAX_IRQ - KICKOS_LAYOUT_LINE_SIO_IRQ_BELL - 1
-    .word KICKOS_VECTOR(kickos_arm_default_irq)
-    .endr
+    KICKOS_DEVICE_VECTORS KICKOS_LAYOUT_LINE_SIO_IRQ_BELL, KICKOS_VECTOR(kickos_rp2350_doorbell_service)
 #else
     .rept KICKOS_MAX_IRQ
     .word KICKOS_VECTOR(kickos_arm_default_irq)
@@ -63,10 +57,5 @@ g_image_def:
     .word 0x000001ff                 /* LAST item: size=1 word */
     .word 0x00000000                 /* LINK: 0 = self-loop (single block) */
     .word 0xab123579                 /* PICOBIN_BLOCK_MARKER_END */
-
-    .text
-    .thumb_func
-NMI_Handler:
-    b       .
 
     .end

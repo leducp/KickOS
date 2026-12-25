@@ -18,6 +18,7 @@
 #include "regs/usic.h"
 #include "clock_bringup.h"
 #include "usic.h"
+#include "crt_tail.h"
 
 #include <kickos/arch/arch.h>
 #include <kickos/arch/bounded_wait.h>
@@ -36,20 +37,12 @@ namespace flash = kickos::xmc::reg::flash;
 namespace rp = kickos::xmc::reg::port;
 namespace clocktree = kickos::xmc::clocktree;
 
-namespace kickos
-{
-    int kmain(int argc, char** argv);
-}
-
 extern "C"
 {
     void kickos_armv7m_ccr_init(void);
     void kickos_armv7m_init(void);
     void kickos_xmc_usic_init(void);
     bool kickos_xmc_usic_write(char const* buf, size_t n);
-
-    extern void (*__init_array_start[])();
-    extern void (*__init_array_end[])();
 
     uint32_t SystemCoreClock = 144000000u; // fCPU after the bring-up (drives SysTick)
 }
@@ -476,13 +469,7 @@ void Reset_Handler(void)
     r32(kickos::arm::SCB_VTOR) = mmap::FLASH_CACHED_BASE;
 
     kickos_ranges_init();
-    for (void (**fn)() = __init_array_start; fn != __init_array_end; fn++)
-    {
-        (*fn)();
-    }
-    arch_init();
-    kickos::kmain(0, nullptr);
-    arch_shutdown(0);
+    kickos_crt_tail();
 }
 
 }

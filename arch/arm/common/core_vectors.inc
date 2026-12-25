@@ -3,8 +3,8 @@
  *
  * Core-exception vector slots 0..15 for the chip startup tables, one macro per profile
  * (V7M, V6M with slots 4..6 reserved, V8M with slot 7 = SecureFault). A chip invokes it right
- * after its own .section/.align/g_isr_vector header; the device-IRQ table below slot 15 stays
- * per chip. NMI_Handler is file-local to each chip.
+ * after its own .section/.align/g_isr_vector header, then KICKOS_DEVICE_VECTORS or its own table.
+ * NMI_Handler parks, file-local, and is dropped at link from an object that holds no table.
  */
 
 #ifndef KICKOS_ARCH_ARM_COMMON_CORE_VECTORS_INC
@@ -89,5 +89,25 @@
     .word PendSV_Handler             /* 14: PendSV */
     .word KICKOS_VECTOR(SysTick_Handler) /* 15: SysTick */
     .endm
+
+    /* The KICKOS_MAX_IRQ device words: every line to the generic IRQ-as-event entry but `line`,
+       which takes `isr`. */
+    .macro KICKOS_DEVICE_VECTORS line, isr
+    .rept \line
+    .word KICKOS_VECTOR(kickos_arm_default_irq)
+    .endr
+    .word \isr
+    .rept KICKOS_MAX_IRQ - \line - 1
+    .word KICKOS_VECTOR(kickos_arm_default_irq)
+    .endr
+    .endm
+
+    .pushsection .text.NMI_Handler, "ax", %progbits
+    .syntax unified
+    .thumb
+    .thumb_func
+NMI_Handler:
+    b       .
+    .popsection
 
 #endif

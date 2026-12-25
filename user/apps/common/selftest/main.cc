@@ -4284,6 +4284,10 @@ namespace
         stray = kos::thread::create(devexcl_hold, nullptr, "devpart", 10, KOS_POLICY_FIFO, 0ns,
                                     nullptr, 0, DeviceWindow(win + WIN / 2u, WIN / 2u).list(), 1);
         TAP_CHECK(stray.error() == -KOS_EBUSY);
+        // A run that ends off every unit's granule, over the same window: its shape is refused.
+        stray = kos::thread::create(devexcl_hold, nullptr, "devodd", 10, KOS_POLICY_FIFO, 0ns,
+                                    nullptr, 0, DeviceWindow(win, WIN - 8u).list(), 1);
+        TAP_CHECK(stray.error() == -KOS_EINVAL);
         // 3. Adjacent but disjoint (base == held last + 1): admitted. This is the mk64f PIT
         //    CH2 shape: a grant flush against a block, which must not be read as overlapping.
         adj = kos::thread::create(devexcl_hold, nullptr, "devadj", 10, KOS_POLICY_FIFO, 0ns,

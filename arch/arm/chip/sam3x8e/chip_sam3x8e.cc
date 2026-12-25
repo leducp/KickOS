@@ -29,8 +29,6 @@ extern "C"
     void kickos_armv7m_ccr_init(void);
     void kickos_armv7m_init(void);
 
-    extern uint32_t _sidata, _sdata, _edata, _sbss, _ebss;
-
     // PMC_MCKR comes out of reset selecting MAINCK undivided (sec.28.15.11, reset 0x1) and
     // MAINCK is the fast RC, so MCK is this until clock_init moves one of the two terms.
     uint32_t SystemCoreClock = kickos::sam3x8e::clocktree::MAINCK_RC_HZ;
@@ -293,17 +291,7 @@ void Reset_Handler(void)
     // The vector table lives at 0x0008_0000; reset fetched it through the 0x0 boot alias.
     r32(kickos::arm::SCB_VTOR) = mmap::FLASH_BASE;
 
-    uint32_t* src = &_sidata;
-    uint32_t* dst = &_sdata;
-    while (dst < &_edata)
-    {
-        *dst++ = *src++;
-    }
-    for (uint32_t* b = &_sbss; b < &_ebss; b++)
-    {
-        *b = 0;
-    }
-    kickos_crt_images_data();
+    kickos_ranges_init();
     kickos_crt_tail();
 }
 

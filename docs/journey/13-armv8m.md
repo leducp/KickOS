@@ -216,7 +216,7 @@ commit sets it before every write. Stop 5 decodes the three descriptors.
 
 ### Stop 5: reading a base-plus-limit descriptor
 **Where:** `arch/arm/common/pmsav8_encode.h`, `pmsav8_encode`, `pmsav8_rbar_attr`,
-`pmsav8_rlar_attr`; `arch/arm/common/regs_v8m.h`; `arch/arm/common/arch_arm_pmsav8.cc`,
+`pmsav8_rlar_attr`; `arch/arm/common/regs_v8m.h`; `arch/arm/common/arch_arm_common.cc`,
 `arch_mpu_region_encodable`
 
 On v7-M a region is a base and a power-of-two size, and it must be aligned to its own size.
@@ -277,7 +277,8 @@ which feeds `pmsav8_encode` a region set and asks what the hardware would decide
 
 ### Stop 6: stack limit registers
 **Where:** `arch/arm/armv7m/switch.S`, `PendSV_Handler` and `svc_trampoline`;
-`arch/arm/armv7m/arch_armv7m.cc`, `arch_context_init` and `kickos_armv7m_init`;
+`arch/arm/common/arch_arm_common.cc`, `arch_context_init`; `arch/arm/armv7m/arch_armv7m.cc`,
+`kickos_armv7m_init`;
 `arch/arm/armv7m/include/kickos/arch/armv7m_trap_stack.h`, `KICKOS_ARMV7M_SPLIM_ROOM`
 
 ARMv8-M Mainline adds two registers v7-M lacks: `MSPLIM` and `PSPLIM`, one per stack pointer.

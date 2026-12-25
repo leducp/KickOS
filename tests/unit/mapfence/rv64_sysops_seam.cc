@@ -8,8 +8,7 @@
 
 #include "rv64_sysops_seam.h"
 
-extern "C" void kickos_rv64_aspace_boot(uint64_t* user_root, uint64_t* window_leaves,
-                                        uintptr_t window_va, uintptr_t window_delta,
+extern "C" void kickos_rv64_aspace_boot(uint64_t* user_root, uintptr_t window_delta,
                                         arch_phys_addr_t pa_lo, arch_phys_addr_t pa_hi,
                                         unsigned phys_bits);
 
@@ -24,21 +23,21 @@ namespace
     static_assert((size_t{1} << KICKOS_RV64_GRANULE_SHIFT) == SYSOPS_GRANULE,
                   "the shared frame pool hands out frames of the Sv39 granule");
 
-    // Frame 0 is the pool's failure answer. The boot root reaches the transient window's leaf
-    // table through a kernel-half table, a slot every space copies and shares.
+    // Frame 0 is the pool's failure answer. The boot root names a kernel-half table, in a slot
+    // every space copies and shares.
     constexpr size_t FRAME_BOOT_ROOT = 1;
-    constexpr size_t FRAME_WINDOW_LEAVES = 2;
-    constexpr size_t FRAME_KERNEL_TABLE = 3;
-    constexpr size_t FRAME_POOL_FIRST = 4;
+    constexpr size_t FRAME_KERNEL_TABLE = 2;
+    constexpr size_t FRAME_POOL_FIRST = 3;
 
-    constexpr uintptr_t SEAM_WINDOW_VA = 0xFFFFFFD000000000ull;
+    constexpr uintptr_t SEAM_KERNEL_VA = 0xFFFFFFD000000000ull;
     constexpr unsigned SEAM_PHYS_BITS = 40;
+    constexpr arch_phys_addr_t SEAM_WINDOW_SIZE = 0x40000000;
 
     constexpr unsigned SATP_ASID_SHIFT = 44;
     constexpr uint64_t SATP_ASID_MASK = 0xFFFFull << SATP_ASID_SHIFT;
     constexpr unsigned SEAM_ASID_BITS = 16;
 
-    // The array models the RAM window; physical addresses are byte offsets into it.
+    // Physical addresses are byte offsets into the array, which backs the bottom of the window.
     alignas(SYSOPS_GRANULE) unsigned char g_phys[SYSOPS_FRAMES * SYSOPS_GRANULE] = {};
 
     uint64_t g_satp[KICKOS_NUM_CORES] = {};
@@ -129,29 +128,20 @@ namespace kickos
             {
                 g_phys[i] = 0;
             }
-            frame_ptr(FRAME_BOOT_ROOT)[(SEAM_WINDOW_VA >> 30) & 0x1FFu] =
+            frame_ptr(FRAME_BOOT_ROOT)[(SEAM_KERNEL_VA >> 30) & 0x1FFu] =
                 table_pte(FRAME_KERNEL_TABLE);
-            frame_ptr(FRAME_KERNEL_TABLE)[(SEAM_WINDOW_VA >> 21) & 0x1FFu] =
-                table_pte(FRAME_WINDOW_LEAVES);
             // Initialize every hart with the boot root before handover.
             for (uint32_t c = 0; c < KICKOS_NUM_CORES; c++)
             {
                 g_satp[c] = boot_satp();
             }
-            kickos_rv64_aspace_boot(frame_ptr(FRAME_BOOT_ROOT), frame_ptr(FRAME_WINDOW_LEAVES),
-                                    SEAM_WINDOW_VA, reinterpret_cast<uintptr_t>(g_phys), 0,
-                                    static_cast<arch_phys_addr_t>(SYSOPS_FRAMES * SYSOPS_GRANULE),
-                                    SEAM_PHYS_BITS);
+            kickos_rv64_aspace_boot(frame_ptr(FRAME_BOOT_ROOT), reinterpret_cast<uintptr_t>(g_phys), 0,
+                                    SEAM_WINDOW_SIZE, SEAM_PHYS_BITS);
         }
 
         uint64_t window_pa_hi()
         {
-            return static_cast<uint64_t>(SYSOPS_FRAMES) * SYSOPS_GRANULE;
-        }
-
-        uintptr_t window_va()
-        {
-            return SEAM_WINDOW_VA;
+            return SEAM_WINDOW_SIZE;
         }
 
         uintptr_t window_delta()

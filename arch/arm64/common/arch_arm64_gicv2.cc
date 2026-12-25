@@ -10,6 +10,7 @@
 #include <kickos/chip_limits.h>
 
 #include "gic.h"
+#include "a53.h"
 #include "gicd.h"
 #include "gicv2.h"
 
@@ -18,22 +19,9 @@
 #include <stddef.h>
 #include <stdint.h>
 
-extern "C"
-{
-    // VA - PA for the kernel's half, defined by every arm64 chip linker script.
-    extern unsigned char __kickos_arm64_va_base[];
-}
-
 namespace
 {
     using namespace kickos::arm64;
-
-    // Device registers are reached through the kernel's half (TTBR1): TTBR0's per-process root
-    // maps no device.
-    inline uintptr_t dev_va(uintptr_t pa)
-    {
-        return pa + reinterpret_cast<uintptr_t>(__kickos_arm64_va_base);
-    }
 
     inline volatile uint32_t* gicd32(uintptr_t off)
     {

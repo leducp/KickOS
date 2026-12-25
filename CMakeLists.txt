@@ -621,11 +621,6 @@ include("${PROJECT_SOURCE_DIR}/cmake/amp_partition.cmake")
 add_compile_definitions(KICKOS_MIN_STACK_SIZE=${KICKOS_MIN_STACK_SIZE})
 message(STATUS "KickOS: caller-stack floor KICKOS_MIN_STACK_SIZE=${KICKOS_MIN_STACK_SIZE} (arch=${KICKOS_ARCH})")
 
-# RX MPU wedge-localizer trace (arch/rx/rxv3/arch_rxv3.cc), command line only.
-if(DEFINED KICKOS_RX_MPU_TRACE)
-  add_compile_definitions(KICKOS_RX_MPU_TRACE=${KICKOS_RX_MPU_TRACE})
-endif()
-
 set(_telem 0)
 if(KICKOS_TELEMETRY STREQUAL "rtt")
   set(_telem 1)

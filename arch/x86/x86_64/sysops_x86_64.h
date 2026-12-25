@@ -25,9 +25,11 @@ extern "C"
     inline void kickos_x86_64_cpuid(uint32_t leaf, uint32_t sub, uint32_t* a, uint32_t* b,
                                     uint32_t* c, uint32_t* d)
     {
-        __asm__ volatile("cpuid"
-                         : "=a"(*a), "=b"(*b), "=c"(*c), "=d"(*d)
-                         : "a"(leaf), "c"(sub));
+        kickos::x86_64::CpuidRegs const r = kickos::x86_64::cpuid(leaf, sub);
+        *a = r.a;
+        *b = r.b;
+        *c = r.c;
+        *d = r.d;
     }
 
     // This core only.

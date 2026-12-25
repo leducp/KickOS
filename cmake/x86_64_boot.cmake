@@ -6,12 +6,8 @@
 # tools/x86_64-link.sh --one-pass; an application image is an executable, linked through the
 # same tool by cmake/toolchain-x86_64-uefi.cmake's rule.
 #
-# Two probe families:
-#   - X1 and X2 carry NO kernel and no interrupt source, over an explicit OBJECT subset, and
-#     take the declining kickos_x86_64_isr fallback so every vector reports.
-#   - X6 carries the real arch and chip ARCHIVES. Archives, because a fallback TU sits
-#     beside the chip's own definition of the same symbol and member order inside a group is
-#     what resolves that; linking the objects raw would be a duplicate definition.
+# The X1 and X2 probes carry NO kernel and no interrupt source, over an explicit OBJECT subset,
+# and take the declining kickos_x86_64_isr fallback so every vector reports.
 
 # The link tool and what it runs: the two guards before every link, and the map it writes.
 set(KICKOS_X86_64_LINK "${CMAKE_CURRENT_SOURCE_DIR}/tools/x86_64-link.sh")
@@ -37,25 +33,19 @@ set(KICKOS_X86_64_PROBE_DEPENDS "${KICKOS_X86_64_LINK}" "${KICKOS_NO_GOT}" "${KI
     "${KICKOS_X86_64_NOIMAGE_DIR}/kickos_image_table.ld"
     "${KICKOS_X86_64_NOIMAGE_DIR}/kickos_image_frames.ld")
 
-# One probe image from the OBJECT libraries named, and the chip and arch archives after them with
-# ARCHIVES. DEPENDS names the OBJECT FILES, not the targets: a DEPENDS on an OBJECT library alone
-# is order-only, so an edited source rebuilds its object and leaves the link untaken.
+# One probe image from the OBJECT libraries named. DEPENDS names the OBJECT FILES, not the
+# targets: a DEPENDS on an OBJECT library alone is order-only, so an edited source rebuilds its
+# object and leaves the link untaken.
 function(kickos_x86_64_probe_image image)
-  cmake_parse_arguments(_p "ARCHIVES" "" "OBJECTS" ${ARGN})
+  cmake_parse_arguments(_p "" "" "OBJECTS" ${ARGN})
   set(_objs "")
   foreach(_t IN LISTS _p_OBJECTS)
     list(APPEND _objs "$<TARGET_OBJECTS:${_t}>")
   endforeach()
-  set(_libs "")
-  set(_link "")
-  if(_p_ARCHIVES)
-    set(_libs "$<TARGET_FILE:kickos_chip_q35>" "$<TARGET_FILE:kickos_arch_x86_64>")
-    set(_link -Wl,--start-group ${_libs} -Wl,--end-group)
-  endif()
   add_custom_command(
     OUTPUT "${image}"
-    COMMAND ${KICKOS_X86_64_PROBE_LINK} -o "${image}" ${_objs} ${_link}
-    DEPENDS ${_objs} ${_libs} ${KICKOS_X86_64_PROBE_DEPENDS}
+    COMMAND ${KICKOS_X86_64_PROBE_LINK} -o "${image}" ${_objs}
+    DEPENDS ${_objs} ${KICKOS_X86_64_PROBE_DEPENDS}
     COMMENT "x86_64: linking the PE32+ UEFI application ${image}"
     COMMAND_EXPAND_LISTS
     VERBATIM)
@@ -135,20 +125,6 @@ foreach(_cls IN LISTS KICKOS_X2_CLASSES)
 endforeach()
 
 set(KICKOS_X1_IMAGE "${KICKOS_X86_64_IMAGE_none}")
-
-# X6 is the AP-entry witness. It uses the same UEFI handover but reserves a low
-# SIPI page and releases one AP after ExitBootServices. It is built on demand.
-add_library(kickos_x86_64_probe6 OBJECT
-  "${KICKOS_X86_64_DIR}/landed_x6_x86_64.cc"
-  "${KICKOS_X86_64_DIR}/smp_boot_x86_64.cc"
-  "${KICKOS_X86_64_DIR}/smp_trampoline.S")
-kickos_apply_freestanding(kickos_x86_64_probe6)
-target_include_directories(kickos_x86_64_probe6 PRIVATE ${KICKOS_X86_64_INCLUDES})
-
-set(KICKOS_X6_IMAGE "${PROJECT_BINARY_DIR}/kickos_x86_64_x6.efi")
-kickos_x86_64_probe_image("${KICKOS_X6_IMAGE}" ARCHIVES OBJECTS kickos_x86_64_boot_ap
-  kickos_x86_64_probe6 kickos_x86_64_nokernel)
-add_custom_target(x6_image DEPENDS "${KICKOS_X6_IMAGE}")
 
 set(KICKOS_X1_ESP "${PROJECT_BINARY_DIR}/esp.img")
 add_custom_command(
@@ -312,7 +288,7 @@ if(NOT "kickos_kernel" IN_LIST _kos_kernel_half)
 endif()
 set(_kos_probe_objects kickos_x86_64_boot_com1)
 if(KICKOS_KERNEL_CORES EQUAL 1)
-  list(APPEND _kos_probe_objects kickos_x86_64_x2 kickos_x86_64_probe6)
+  list(APPEND _kos_probe_objects kickos_x86_64_x2)
   foreach(_cls IN LISTS KICKOS_X2_CLASSES)
     list(APPEND _kos_probe_objects kickos_x86_64_probe_${_cls})
   endforeach()

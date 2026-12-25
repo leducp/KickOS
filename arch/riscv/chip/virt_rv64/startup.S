@@ -67,13 +67,8 @@
 .endm
 
 #define VPN2(va)    KICKOS_RV64_VPN(va, 2)
-#define VPN1(va)    KICKOS_RV64_VPN(va, 1)
-#define VPN0(va)    KICKOS_RV64_VPN(va, 0)
 #define MMIO_VPN2   VPN2(KICKOS_RV64_VA_BASE)
 #define KERNEL_VPN2 VPN2(KICKOS_RV64_VA_BASE + KICKOS_RV64_DRAM_BASE)
-#define WINDOW_VPN2 VPN2(KICKOS_RV64_WINDOW_VA)
-#define WINDOW_VPN1 VPN1(KICKOS_RV64_WINDOW_VA)
-#define WINDOW_VPN0 VPN0(KICKOS_RV64_WINDOW_VA)
 
 /* The tables above level 2, one per level the mode adds over Sv39. KICKOS_RV64_VA_BASE has every
  * bit above 32 set, so every kernel-half address takes the same slot at each of them; the guard
@@ -139,14 +134,14 @@
 .if KICKOS_RV64_DRAM_SIZE > GIGAPAGE
 .error "KICKOS_RV64_DRAM_SIZE outgrows the one level-2 slot spent on it"
 .endif
-.if ROOT_SLOT(KICKOS_RV64_APP_VA_BASE) == ROOT_SLOT(KICKOS_RV64_VA_BASE) || ROOT_SLOT(KICKOS_RV64_APP_VA_BASE) == ROOT_SLOT(KICKOS_RV64_VA_BASE + KICKOS_RV64_DRAM_BASE) || ROOT_SLOT(KICKOS_RV64_APP_VA_BASE) == ROOT_SLOT(KICKOS_RV64_WINDOW_VA)
+.if ROOT_SLOT(KICKOS_RV64_APP_VA_BASE) == ROOT_SLOT(KICKOS_RV64_VA_BASE) || ROOT_SLOT(KICKOS_RV64_APP_VA_BASE) == ROOT_SLOT(KICKOS_RV64_VA_BASE + KICKOS_RV64_DRAM_BASE)
 .error "KICKOS_RV64_APP_VA_BASE lands in a root slot the boot root already fills: a per-space mapping there would edit a table every space shares"
 .endif
-.if !HIGH_CANONICAL(KICKOS_RV64_VA_BASE) || !HIGH_CANONICAL(KICKOS_RV64_WINDOW_VA)
+.if !HIGH_CANONICAL(KICKOS_RV64_VA_BASE)
 .error "the kernel half is not a canonical address in the configured paging mode: the walk faults on the sign bits before it reaches a table"
 .endif
-.if UPPER_TABLES != 0 && (UPPER_SLOT != KICKOS_RV64_VPN(KICKOS_RV64_VA_BASE + KICKOS_RV64_DRAM_BASE, 3) || UPPER_SLOT != KICKOS_RV64_VPN(KICKOS_RV64_WINDOW_VA, 3))
-.error "the devices, the kernel window and the transient window take different slots above level 2: the one chain _start fills reaches only one of them"
+.if UPPER_TABLES != 0 && UPPER_SLOT != KICKOS_RV64_VPN(KICKOS_RV64_VA_BASE + KICKOS_RV64_DRAM_BASE, 3)
+.error "the devices and the kernel window take different slots above level 2: the one chain _start fills reaches only one of them"
 .endif
 .if KICKOS_RV64_KERNEL_WINDOW_SIZE != GIGAPAGE
 .error "KICKOS_RV64_KERNEL_WINDOW_SIZE is not the span of the kernel-window level-1 table"
@@ -156,12 +151,6 @@
 .endif
 .if KTEXT_MEGAPAGES >= 512
 .error "KICKOS_RV64_KTEXT_SIZE fills the kernel window, leaving no read-write leaf for kernel data"
-.endif
-.if WINDOW_VPN2 == MMIO_VPN2 || WINDOW_VPN2 == KERNEL_VPN2
-.error "KICKOS_RV64_WINDOW_VA lands in a level-2 slot the boot tables already fill"
-.endif
-.if WINDOW_VPN1 != 0 || WINDOW_VPN0 != 0
-.error "KICKOS_RV64_WINDOW_VA is not level-1 aligned: the window's two tables are entered at index 0"
 .endif
 
     .section .text.init, "ax"
@@ -507,32 +496,15 @@ _start:
     csrc    mstatus, t0
     SEAT_MTVEC .Lmtrap
 
-    /* The transient window's two non-leaf entries. A non-leaf entry holds the next table's
+    /* The kernel window's non-leaf entry. A non-leaf entry holds the next table's
        PHYSICAL frame number, and a shift of a relocatable symbol is not a relocation any object
-       format carries, so they are filled here.
+       format carries, so it and the chain below are filled here.
 
        BOOT HART ONLY, through the end of the chain below: one root serves every hart, so a
        secondary re-writing these entries would edit tables a walker is already reading. */
 #if KICKOS_NUM_CORES > 1
     bnez    s11, .Lboot_tables_done
 #endif
-    la      t0, kickos_rv64_window_l0
-    srli    t0, t0, 12
-    slli    t0, t0, 10
-    ori     t0, t0, PTE_V
-    la      t1, kickos_rv64_window_l1
-    sd      t0, WINDOW_VPN1 * 8(t1)
-
-    la      t0, kickos_rv64_window_l1
-    srli    t0, t0, 12
-    slli    t0, t0, 10
-    ori     t0, t0, PTE_V
-    la      t1, kickos_rv64_high_l2
-    li      t2, WINDOW_VPN2 * 8
-    add     t1, t1, t2
-    sd      t0, 0(t1)
-
-    /* The kernel window's non-leaf entry. */
     la      t0, kickos_rv64_kernel_l1
     srli    t0, t0, 12
     slli    t0, t0, 10
@@ -1025,26 +997,10 @@ kickos_rv64_kernel_l1:
 .error "kickos_rv64_kernel_l1 does not hold 512 leaves stepping 2 MiB from KICKOS_RV64_DRAM_BASE"
 .endif
 
-/* The transient window's level-1 table. A slot mapped under it is kernel data: no U and no X. */
-    .balign 4096
-    .global kickos_rv64_window_l1
-kickos_rv64_window_l1:
-    .fill   512, 8, 0
-
-/* The one table page the kernel writes after boot (arch_aspace_acquire and _release), so it
- * cannot sit in the read-execute leaf. Homed in the writable half by virt_rv64.ld, and LOADED:
- * _start fills the level-1 entry above it before .bss is zeroed.
- */
-    .section .mmu_leaves, "aw"
-    .balign 4096
-    .global kickos_rv64_window_l0
-kickos_rv64_window_l0:
-    .fill   512, 8, 0
-
 #if KICKOS_NUM_CORES > 1
-/* The boot handshake, reached UNTRANSLATED by every hart. LOADED and outside _sbss.._ebss for
- * the same reason .mmu_leaves is: a hart claims its row and parks before the boot hart has
- * reached the C runtime, and .bss zeroing would take the claims back under it.
+/* The boot handshake, reached UNTRANSLATED by every hart. LOADED and outside _sbss.._ebss:
+ * a hart claims its row and parks before the boot hart has reached the C runtime, and .bss
+ * zeroing would take the claims back under it.
  */
     .section .smpboot, "aw", @progbits
     .balign 8

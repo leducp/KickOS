@@ -17,22 +17,8 @@
 
 namespace
 {
-    struct Regs
-    {
-        uint32_t a;
-        uint32_t b;
-        uint32_t c;
-        uint32_t d;
-    };
-
-    Regs cpuid(uint32_t leaf)
-    {
-        Regs r = {0, 0, 0, 0};
-        __asm__ volatile("cpuid"
-                         : "=a"(r.a), "=b"(r.b), "=c"(r.c), "=d"(r.d)
-                         : "a"(leaf), "c"(0u));
-        return r;
-    }
+    using kickos::x86_64::cpuid;
+    using kickos::x86_64::CpuidRegs;
 
     // CPUID features required through x86-64-v3. The kernel disables vector state separately.
     // Leaf 1 EDX: FPU, CX8, CMOV, CLFSH, MMX, FXSR, SSE, SSE2.
@@ -55,9 +41,9 @@ namespace
         {
             return false;
         }
-        Regs const l1 = cpuid(1);
-        Regs const l7 = cpuid(7);
-        Regs const e1 = cpuid(0x80000001u);
+        CpuidRegs const l1 = cpuid(1);
+        CpuidRegs const l7 = cpuid(7);
+        CpuidRegs const e1 = cpuid(0x80000001u);
         // Leaf 1 EBX bits 15:8: the CLFLUSH line in 8-byte units.
         uint32_t const clflush_line = ((l1.b >> 8) & 0xFFu) * 8u;
         return clflush_line >= kickos::x86_64::CLFLUSH_LINE and (l1.d & leaf1_edx) == leaf1_edx

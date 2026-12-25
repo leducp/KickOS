@@ -271,7 +271,7 @@ trap_entry:
     li      t1, 7
     beq     t0, t1, .Ltimer         /* machine timer (mtip) */
     li      t1, 1
-    beq     t0, t1, .Lssoft         /* supervisor software (ssip) -> injected IRQ (virt) */
+    beq     t0, t1, .Lext           /* supervisor software (ssip) -> injected IRQ (virt) */
     li      t1, KICKOS_RV_INJECT_DOORBELL_CPU_INT
     beq     t0, t1, .Lext           /* the C6 external inject doorbell (rv_trap_ids.h) */
     li      t1, KICKOS_RV_DEV_CPU_INT
@@ -291,74 +291,31 @@ trap_entry:
     j       .Lextamp
 #endif
 
-/* --- Timer (mtip). kickos_isr_timer re-arms or disarms mtimecmp, which is what clears mtip,
-   and may arch_switch, whose msip fires on mret. */
+/* One ISR arm. MIE=0 throughout the trap, so a wake's pended msip switch fires only after mret,
+   with g_isr_depth back to 0. */
+    .macro  ISR_ARM body
+    la      t0, g_isr_depth
+    lw      t1, 0(t0)
+    addi    t1, t1, 1
+    sw      t1, 0(t0)
+    call    \body
+    la      t0, g_isr_depth
+    lw      t1, 0(t0)
+    addi    t1, t1, -1
+    sw      t1, 0(t0)
+    j       .Lrestore
+    .endm
+
+/* kickos_isr_timer re-arms or disarms mtimecmp, which is what clears mtip. */
 .Ltimer:
-    la      t0, g_isr_depth
-    lw      t1, 0(t0)
-    addi    t1, t1, 1
-    sw      t1, 0(t0)
-    call    kickos_isr_timer
-    la      t0, g_isr_depth
-    lw      t1, 0(t0)
-    addi    t1, t1, -1
-    sw      t1, 0(t0)
-    j       .Lrestore
-
-/* --- Supervisor software (ssip): the arch_irq_inject channel. kickos_rv_dispatch_soft clears
-   ssip before running the line's ISR. */
-.Lssoft:
-    la      t0, g_isr_depth
-    lw      t1, 0(t0)
-    addi    t1, t1, 1
-    sw      t1, 0(t0)
-    call    kickos_rv_dispatch_soft
-    la      t0, g_isr_depth
-    lw      t1, 0(t0)
-    addi    t1, t1, -1
-    sw      t1, 0(t0)
-    j       .Lrestore
-
-/* --- External inject doorbell: a real machine interrupt through the C6 interrupt matrix,
-   which reports mcause = the CPU interrupt ID. MIE=0 throughout the trap, so a wake's pended
-   msip switch fires only after mret, with g_isr_depth back to 0. */
+    ISR_ARM kickos_isr_timer
 .Lext:
-    la      t0, g_isr_depth
-    lw      t1, 0(t0)
-    addi    t1, t1, 1
-    sw      t1, 0(t0)
-    call    kickos_rv_ext_dispatch
-    la      t0, g_isr_depth
-    lw      t1, 0(t0)
-    addi    t1, t1, -1
-    sw      t1, 0(t0)
-    j       .Lrestore
-
-/* --- Real device external IRQ (C6: every UART, on KICKOS_RV_DEV_CPU_INT). */
+    ISR_ARM kickos_rv_ext_dispatch
 .Lextdev:
-    la      t0, g_isr_depth
-    lw      t1, 0(t0)
-    addi    t1, t1, 1
-    sw      t1, 0(t0)
-    call    kickos_rv_ext_dispatch_dev
-    la      t0, g_isr_depth
-    lw      t1, 0(t0)
-    addi    t1, t1, -1
-    sw      t1, 0(t0)
-    j       .Lrestore
-
+    ISR_ARM kickos_rv_ext_dispatch_dev
 #if KICKOS_AMP_OWN_IMAGE
 .Lextamp:
-    la      t0, g_isr_depth
-    lw      t1, 0(t0)
-    addi    t1, t1, 1
-    sw      t1, 0(t0)
-    call    kickos_c6_amp_doorbell_service
-    la      t0, g_isr_depth
-    lw      t1, 0(t0)
-    addi    t1, t1, -1
-    sw      t1, 0(t0)
-    j       .Lrestore
+    ISR_ARM kickos_c6_amp_doorbell_service
 #endif
 
 /* --- The deferred switcher (msip), with MIE=0. g_arch_current is always valid here, the

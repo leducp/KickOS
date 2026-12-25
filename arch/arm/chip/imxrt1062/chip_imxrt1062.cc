@@ -37,6 +37,7 @@
 #include "regs/lpuart.h"
 #include "regs/usbphy.h"
 #include "regs/wdog.h"
+#include "crt_tail.h"
 
 #include <stddef.h>
 #include <stdint.h>
@@ -48,12 +49,6 @@ namespace irq = kickos::imxrt1062::irq;
 static_assert(irq::GPT1_IRQ == KICKOS_LAYOUT_LINE_GPT1_IRQ,
               "startup.S vectors the clock-wrap ISR at KICKOS_LAYOUT_LINE_GPT1_IRQ");
 
-namespace kickos
-{
-    int kmain(int argc, char** argv);
-    void kprintf(char const* fmt, ...);
-}
-
 extern "C"
 {
     void kickos_armv7m_ccr_init(void);
@@ -61,9 +56,6 @@ extern "C"
     void kickos_armv7m_icache_enable(void);
     void kickos_armv7m_dcache_enable(void);
     void _boot_entry(void);
-
-    extern void (*__init_array_start[])();
-    extern void (*__init_array_end[])();
 
     extern uint32_t g_isr_vector[];       // @ 0x6000_2000, not the flash base
     extern char __boot_image_length[];    // on-flash image extent
@@ -414,35 +406,7 @@ namespace
         // no sense to it, so a floating pad could hold the port down. Read-modify-write
         // preserves reserved bits (RM 42.6).
         r32(reg::usbphy::USBNC_OTG1_CTRL) |= reg::usbphy::OTG_CTRL_OVER_CUR_DIS;
-
-        // Read back: a gate that did not take is indistinguishable from one that did until the
-        // driver's first access bus-errors. Want ccgr6 low 2 bits set, pll1 LOCK set and BYPASS
-        // clear, phyctrl SFTRST/CLKGATE clear, phypwd zero, id 0xE4A1FA05.
-        kickos::kprintf("[usbclk] ccgr6=%x pll1=%x phyctrl=%x phypwd=%x id=%x\n",
-                        r32(reg::usbphy::CCGR6), r32(reg::usbphy::PLL_USB1),
-                        r32(reg::usbphy::PHY1_CTRL), r32(reg::usbphy::PHY1_PWD),
-                        r32(kickos::imxrt1062::mmap::USB1_BASE));
     }
-
-#ifdef KICKOS_UART_BEACON
-    // Baud beacon: a FIXED SBR (independent of UART_CLK_ROOT_HZ) and 0x55 forever. The host
-    // baud that reads clean 0x55 is the on-wire baud, so
-    // real_uart_clk = clean_reader_baud * (OSR+1) * BEACON_SBR.
-    constexpr uint32_t BEACON_SBR = 11u;
-    void uart_beacon(void)
-    {
-        r32(con::CTRL) = 0;
-        r32(con::BAUD) = (15u << 24) | (BEACON_SBR & 0x1FFFu);
-        r32(con::CTRL) = reg::lpuart::CTRL_TE;
-        while (true)
-        {
-            while ((r32(con::STAT) & reg::lpuart::STAT_TDRE) == 0)
-            {
-            }
-            r32(con::DATA) = 0x55u;
-        }
-    }
-#endif
 
     int con_tx_slot_free(void) { return (r32(con::STAT) & reg::lpuart::STAT_TDRE) != 0; }
     void con_tx_push(uint8_t b) { r32(con::DATA) = b; }
@@ -472,18 +436,6 @@ namespace
 extern "C"
 {
 
-// The M7 caches OCRAM, where the arena lives (DTCM would not be cached). arch_init enables the
-// D-cache only under KICKOS_HAVE_MPU, so moving that enable or the arena must change this
-// answer too.
-int arch_mpu_nocache_support(void)
-{
-#if KICKOS_HAVE_MPU && defined(KICKOS_IMXRT_DCACHE) && KICKOS_IMXRT_DCACHE
-    return ARCH_MPU_NOCACHE_PROGRAMMED;
-#else
-    return ARCH_MPU_NOCACHE_ALREADY;
-#endif
-}
-
 void arch_init(void)
 {
 #if KICKOS_HAVE_MPU
@@ -491,6 +443,8 @@ void arch_init(void)
     // enabled, since the cache arms the speculation into unbacked space they deny.
     kickos_arm_mpu_fixed_init();
     kickos_armv7m_icache_enable();
+    // Never on in a build without the MPU, which counts all of its memory as uncached
+    // (arch/common/nocache_rule.h).
 #if defined(KICKOS_IMXRT_DCACHE) && KICKOS_IMXRT_DCACHE
     kickos_armv7m_dcache_enable();
 #endif
@@ -500,11 +454,8 @@ void arch_init(void)
     console_uart_init();
     if (kickos_usb_device_console != 0)
     {
-        usb_clock_init(); // after console_uart_init: a refusal here must still be able to print
+        usb_clock_init();
     }
-#ifdef KICKOS_UART_BEACON
-    uart_beacon(); // never returns
-#endif
     kickos_armv7m_init();
 }
 
@@ -702,13 +653,7 @@ void Reset_Handler(void)
     __asm volatile("isb" ::: "memory");
 
     kickos_ranges_init();
-    for (void (**fn)() = __init_array_start; fn != __init_array_end; fn++)
-    {
-        (*fn)();
-    }
-    arch_init();
-    kickos::kmain(0, nullptr);
-    arch_shutdown(0);
+    kickos_crt_tail();
 }
 
 }

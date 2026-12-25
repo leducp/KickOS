@@ -38,8 +38,6 @@ namespace
     static_assert(LEVEL_LEAF - LEVEL_ROOT + 1 == 3,
                   "tests/static/trap_redzone_roots.txt bounds each table walk at 3 activations");
 
-    constexpr size_t ACQUIRE_CAPACITY = SIZE_MAX;
-
     // Descriptor fields, Table D8-50 and Table D8-52 (DDI 0487 M.b section D8.3).
     constexpr uint64_t DESC_VALID = 1ull << 0;
     constexpr uint64_t DESC_BIT1 = 1ull << 1; // table below level 3, page at level 3

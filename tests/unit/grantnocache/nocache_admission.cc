@@ -17,6 +17,7 @@
 #include <kickos/sys/errno.h>
 
 #include "grant_seam.h"
+#include "nocache_rule.h"
 
 #include <gtest/gtest.h>
 
@@ -68,6 +69,16 @@ namespace
     {
         g_region_seam.nocache = ARCH_MPU_NOCACHE_REFUSED;
         EXPECT_FALSE(kickos::grant_region_admissible(ARENA_BASE, 4096u, RW_NC));
+    }
+
+    TEST(NocacheRule, the_chip_facts_and_the_enforcement_decide_the_answer)
+    {
+        using kickos::arch::nocache_support;
+        EXPECT_EQ(nocache_support(true, true, true), ARCH_MPU_NOCACHE_PROGRAMMED);
+        EXPECT_EQ(nocache_support(true, true, false), ARCH_MPU_NOCACHE_PROGRAMMED);
+        EXPECT_EQ(nocache_support(true, false, true), ARCH_MPU_NOCACHE_REFUSED);
+        EXPECT_EQ(nocache_support(true, false, false), ARCH_MPU_NOCACHE_ALREADY);
+        EXPECT_EQ(nocache_support(false, true, true), ARCH_MPU_NOCACHE_ALREADY);
     }
 
     // The refusal is keyed on the REQUEST, not on the chip.

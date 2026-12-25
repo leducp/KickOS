@@ -26,24 +26,11 @@ g_isr_vector:
     KICKOS_CORE_VECTORS_V7M
 #endif
 
-    .rept KICKOS_LAYOUT_LINE_DUALTIMER_IRQ
-    .word KICKOS_VECTOR(kickos_arm_default_irq)
-    .endr
-    .word KICKOS_VECTOR(kickos_mps2_clock_isr) /* dual timer 1 (clock wrap) */
-    .rept KICKOS_MAX_IRQ - KICKOS_LAYOUT_LINE_DUALTIMER_IRQ - 1
-    .word KICKOS_VECTOR(kickos_arm_default_irq)
-    .endr
+    KICKOS_DEVICE_VECTORS KICKOS_LAYOUT_LINE_DUALTIMER_IRQ, KICKOS_VECTOR(kickos_mps2_clock_isr) /* dual timer 1 (clock wrap) */
     .size g_isr_vector, . - g_isr_vector
 
 #if KICKOS_ENTRY_BARRIER
     KICKOS_ENTRY_STUB kickos_mps2_clock_isr
 #endif
-
-    .text
-    .thumb_func
-    /* File-local: the vector word above is the only reference, and a chip that wants a
-     * real NMI handler edits this startup.S. */
-NMI_Handler:
-    b       .
 
     .end

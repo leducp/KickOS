@@ -82,15 +82,6 @@ another test red, or the entry says what is lost.
       - `ipc-call-reply.md` states that a short reply is in the caller's buffer once its call returns, not
         when `kos_reply` does;
       - the README links the Book's walkthrough of a first program and says where a driver author starts.
-- [ ] **Arch.** Then a selftest on one board of each family, both ESP32s included.
-      - One copy of what is written several times: the reset tail, the vector tables, the first frame of a
-        thread and the region rule on Cortex-M; the rv64 line controller, the rv32 trap stubs, the ESP
-        console, the RX deferred MPU load, the CPUID reads of x86_64, the LX6 injected line, the GIC helpers.
-        x86_64 then reads its boot constants once, not at every map.
-      - Dead: the X6 image, which does not link, the rv64 transient window, the baud beacon and the USB clock
-        dump of the RT1062, two trace options nobody sets, `ns_to_cycles` on armv7m.
-      - The rv64 lock in C, with a relaxed load in the wait and one fence after it.
-      - Whether a chip has uncached memory, stated by its chip file alone.
 - [ ] **System call layer.** Before M11.8.4. Then `userbench` on xmc4800-relax, for the merged send and call.
       - Standard output is one entry for all threads. The console no longer counts in a task's endpoint
         budget, and a dead one no longer stays charged to its holders. `console-returns-to-the-kernel` changes.
@@ -422,6 +413,9 @@ listed only for what no emulator and no host test shows.
         shown a break), and an overrun counted in `rx_dropped`; a noisy byte counted in `rx_noise` on f411disco, blackpill and
         frdmk64f needs a line that is noisy and still frames;
       - send a byte to the CDC console of pizero2350. teensy41 has taken a few, from a terminal's echo.
+- [ ] **A boot and a `selftest` since the Arm boards share their reset code and vector tables:** f411disco,
+      blackpill, frdmk64f, teensy41, picopi, pizero2350 and both its AMP nodes. The due too, whose memory
+      set-up at reset also changed; its unit is faulty.
 - [ ] **By eye, the terminal panic's LED blink:** teensy41, esp32-wroom, esp32c6-wroom, xmc4800-relax,
       f411disco, blackpill, and picopi on an official Pico (the bench's clone has no LED on GPIO25).
 - [ ] **The console driver's bring-up line with no client writing** (`uartquiet`): every board with a

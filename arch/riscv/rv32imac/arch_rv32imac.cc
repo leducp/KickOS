@@ -410,13 +410,6 @@ bool arch_mpu_region_encodable(uintptr_t base, size_t size)
     return (base & (size - 1)) == 0;
 }
 
-// A PMP entry carries no memory type, and the parts in tree reach the arena uncached, so it
-// is already in the state a nocache grant asks for.
-int arch_mpu_nocache_support(void)
-{
-    return ARCH_MPU_NOCACHE_ALREADY;
-}
-
 int arch_bitband_present(void)
 {
     return 0;
@@ -433,8 +426,7 @@ int arch_bitband_present(void)
 //
 // ESP32-C6 (chip_esp32c6.cc): the HP core is M/U-only with no SSIP, so its override raises a
 // real machine interrupt from a FROM_CPU source on a dedicated CPU interrupt ID. The C6
-// reports mcause = that ID rather than the standard 11, and switch.S demuxes it to .Lext.
-static constexpr uint32_t MIP_SSIP = 1u << 1;
+// reports mcause = that ID rather than the standard 11, and switch.S sends both to .Lext.
 
 // bit set = line masked. All lines start MASKED at reset (the arch.h reset contract).
 static uint32_t g_irq_masked = 0xFFFFFFFFu;
@@ -521,19 +513,7 @@ bool arch_irq_inject(int irq)
     return true;
 }
 
-// SSIP dispatch (switch.S .Lssoft), ISR context.
-void kickos_rv_dispatch_soft(void)
-{
-    __asm volatile("csrc mip, %0" ::"r"(MIP_SSIP) : "memory");
-    int line = g_inject_line;
-    g_inject_line = -1;
-    if (line >= 0)
-    {
-        kickos_isr_irq(line);
-    }
-}
-
-// External-doorbell dispatch (switch.S .Lext), ISR context. The EOI comes first so a level
+// The inject doorbell's dispatch (switch.S .Lext), ISR context. The EOI comes first so a level
 // source cannot re-fire.
 void kickos_rv_ext_dispatch(void)
 {

@@ -248,14 +248,7 @@ namespace kickos::x86_64
 {
 uint32_t boot_apic_id(void)
 {
-    uint32_t a = 0;
-    uint32_t b = 0;
-    uint32_t c = 0;
-    uint32_t d = 0;
-    __asm__ volatile("cpuid"
-                     : "=a"(a), "=b"(b), "=c"(c), "=d"(d)
-                     : "a"(1u), "c"(0u));
-    return b >> 24;
+    return cpuid(1u).b >> 24;
 }
 }
 #endif

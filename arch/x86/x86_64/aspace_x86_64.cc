@@ -43,8 +43,6 @@ namespace
     // PS is defined only at levels 2 and 3, never at the root or level 4.
     constexpr int HEIGHT_LARGEST_LEAF = 2;
 
-    constexpr size_t ACQUIRE_CAPACITY = SIZE_MAX;
-
     // Entry bits (Intel SDM Vol 3 chapter 5).
     constexpr uint64_t PTE_P = 1ull << 0;
     constexpr uint64_t PTE_RW = 1ull << 1;
@@ -74,8 +72,6 @@ namespace
     // reporting no attribute table at all.
     constexpr uint64_t PAT_POWER_UP = 0x0007040600070406ull;
     constexpr unsigned PAT_FIELDS = 8;
-
-    constexpr unsigned TAG_BITS_RECORDED = 0;
 }
 
 #include "aspace_walk.h"
@@ -98,10 +94,10 @@ namespace
     };
     IdentityRun g_identity_runs[2] = {};
 
-    // The leaf bits ARCH_MAP_NOCACHE and ARCH_MAP_DEVICE select under the PAT, which nothing
-    // writes after boot; all ones where the PAT cannot encode it.
-    uint64_t g_nocache_bits = ~0ull;
-    uint64_t g_device_bits = ~0ull;
+    // The leaf bits each enum arch_map_memtype selects under the PAT, which nothing writes after
+    // boot; all ones where the PAT cannot encode it. And the first address past MAXPHYADDR.
+    uint64_t g_type_bits[3] = {~0ull, ~0ull, ~0ull};
+    arch_phys_addr_t g_phys_limit = 0;
     uintptr_t g_user_lo = 0;
     uintptr_t g_user_hi = 0;
 
@@ -172,8 +168,7 @@ namespace
         {
             return false;
         }
-        return static_cast<arch_phys_addr_t>(end)
-               <= (static_cast<arch_phys_addr_t>(1) << phys_addr_bits());
+        return static_cast<arch_phys_addr_t>(end) <= g_phys_limit;
     }
 
     bool pat_supported(void)
@@ -321,8 +316,12 @@ namespace
 
     bool memtype_bits(enum arch_map_memtype type, uint64_t* out)
     {
-        return kickos::x86_64::aspace_memtype_bits(kickos::x86_64::aspace_attribute_table(), type,
-                                                   out);
+        if (static_cast<unsigned>(type) > ARCH_MAP_DEVICE or g_type_bits[type] == ~0ull)
+        {
+            return false;
+        }
+        *out = g_type_bits[type];
+        return true;
     }
 
     // x86 cannot disable reads or express execute-only mappings.
@@ -729,15 +728,14 @@ namespace kickos::x86_64
             kickos_x86_64_write_msr(MSR_EFER, efer | EFER_NXE);
         }
 
-        uint64_t nocache = 0;
-        if (memtype_bits(ARCH_MAP_NOCACHE, &nocache))
+        g_phys_limit = static_cast<arch_phys_addr_t>(1) << phys_addr_bits();
+        uint64_t const pat = aspace_attribute_table();
+        constexpr enum arch_map_memtype TYPES[] = {ARCH_MAP_NORMAL, ARCH_MAP_NOCACHE, ARCH_MAP_DEVICE};
+        for (enum arch_map_memtype type : TYPES)
         {
-            g_nocache_bits = nocache;
-        }
-        uint64_t device = 0;
-        if (memtype_bits(ARCH_MAP_DEVICE, &device))
-        {
-            g_device_bits = device;
+            uint64_t bits = ~0ull;
+            (void)aspace_memtype_bits(pat, type, &bits);
+            g_type_bits[type] = bits;
         }
 
         g_boot_root =
@@ -1102,7 +1100,7 @@ void* arch_aspace_acquire(struct arch_aspace* space, uintptr_t va,
     if (mapped)
     {
         // Every user table entry carries RW (table_desc_user), so the leaf decides a write.
-        bool const refused = type == g_device_bits
+        bool const refused = type == g_type_bits[ARCH_MAP_DEVICE]
                              or (access == ARCH_ASPACE_WRITE and (leaf & PTE_RW) == 0);
         reachable = not refused and identity_maps(frame);
         if (frame_out != nullptr)
@@ -1117,7 +1115,7 @@ void* arch_aspace_acquire(struct arch_aspace* space, uintptr_t va,
     }
     if (uncached != nullptr)
     {
-        *uncached = type == g_nocache_bits;
+        *uncached = type == g_type_bits[ARCH_MAP_NOCACHE];
     }
     return reinterpret_cast<void*>(static_cast<uintptr_t>(frame) + off);
 }

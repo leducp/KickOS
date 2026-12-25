@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: CECILL-C
 # Copyright (c) 2026 Philippe Leduc
 #
-# Values from the XMC4700/XMC4800 Reference Manual V1.3, and arch_mpu_nocache_support in
-# arch/arm/common/arch_mpu_nocache_support_default.cc.
+# Values from the XMC4700/XMC4800 Reference Manual V1.3. A PMSAv7 descriptor
+# carries a memory type.
 
 version: 1
 chip: xmc4800
