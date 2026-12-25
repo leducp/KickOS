@@ -189,8 +189,11 @@ its controller:
 - **`CS_GPIO`** -- a software GPIO the driver owns, asserted before the first clock and
   released after the last drain (the coherent-transaction answer). The K64F DSPI engine
   drives the chip select the device's `cs_index` names among those the board file wires to its
-  bus, through that pin's GPIO port `PSOR`/`PCOR` (write-only atomic set/clear), directly from
-  the unprivileged thread: K64F GPIO is an ungated crossbar slave, so no grant is needed.
+  bus, each a handle of the GPIO class (`gpio.md`), whose set and clear are one store. The service's task
+  holds the window of each port a chip select is on, after its controller's: `devices: [/raw/dspi0, /raw/gpio/2]`.
+  The build names the one that is missing. A thread holds four windows at most (`KICKOS_MAX_THREAD_WINDOWS`), one
+  of them the controller's, so the chip selects of one bus are on three ports at most. Each of those ports is then
+  closed to every other task.
 - **`CS_NONE`** -- no chip-select managed.
 
 ## Device slots

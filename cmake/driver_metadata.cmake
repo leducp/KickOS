@@ -6,11 +6,11 @@
 # its descriptor. Script-safe: it creates no target, so tests/static/check_driver_metadata.cmake
 # drives it under cmake -P.
 
-set(KICKOS_DRIVER_OPTIONS CONSOLE USB_DEVICE LOCAL)
+set(KICKOS_DRIVER_OPTIONS CONSOLE USB_DEVICE CHIP_SELECTS LOCAL)
 set(KICKOS_DRIVER_SINGLE CLASS REGDIR TAG DEVICE BLOCK BLOCK_CACHE INIT POSTURE BARRIER READY START SLOTS)
 set(KICKOS_DRIVER_MULTI SOURCES WINDOWS LINES CLIENT THREAD AUTHORITY RIGHTS)
 set(KICKOS_DRIVER_METADATA TAG DEVICE WINDOWS LINES BLOCK BLOCK_CACHE INIT POSTURE BARRIER READY START CONSOLE
-    USB_DEVICE CLIENT SLOTS AUTHORITY RIGHTS)
+    USB_DEVICE CHIP_SELECTS CLIENT SLOTS AUTHORITY RIGHTS)
 # The badge layout a client's slot mask rides: installed beside this file, in the tree under user/.
 set(KICKOS_DRIVER_RIGHTS_HEADER "${CMAKE_CURRENT_LIST_DIR}/rights.h")
 if(NOT EXISTS "${KICKOS_DRIVER_RIGHTS_HEADER}")
@@ -121,6 +121,14 @@ function(kickos_driver_metadata name out_packaged out_json out_header)
     endif()
     _kickos_json_quote("${M_DEVICE}" _qdevice)
     set(_jdevice ", \"device\": ${_qdevice}")
+  endif()
+  set(_jselects "")
+  if(M_CHIP_SELECTS)
+    if(NOT DEFINED M_WINDOWS)
+      message(FATAL_ERROR "kickos_add_driver(${name}): CHIP_SELECTS are those of the bus its first window role "
+        "is, and it declares no WINDOWS")
+    endif()
+    set(_jselects ", \"chip_selects\": true")
   endif()
   # The device slots the service keys on each client's badge, a slot mask of
   # KOS_BADGE_SLOT_BITS (<kickos/sys/rights.h>).
@@ -393,7 +401,7 @@ function(kickos_driver_metadata name out_packaged out_json out_header)
 \"endpoints\": ${KICKOS_DRIVER_ENDPOINTS}, \"notifications\": ${_notifications}, \
 \"block\": ${_qblock}, \"block_cache\": ${_qblock_cache}, \"posture\": ${_qposture}, \"barrier\": ${_qbarrier}, \"console\": ${_console}, \
 \"usb_device\": ${_usb_device}, \"start\": ${_qstart}, \"client\": ${_jclients}, \
-\"slots\": ${M_SLOTS}, \"authority\": ${_jauthority}, \"rights\": ${_jrights}${_jdevice}}"
+\"slots\": ${M_SLOTS}, \"authority\": ${_jauthority}, \"rights\": ${_jrights}${_jdevice}${_jselects}}"
       PARENT_SCOPE)
 
   set(_block_macro "")

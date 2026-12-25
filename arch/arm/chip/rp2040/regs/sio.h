@@ -26,6 +26,8 @@ namespace kickos::rp2040::reg::sio
     constexpr uintptr_t GPIO_OE_XOR = mmap::SIO_BASE + 0x2cu;
 
     // The registers setting and clearing pin `n`'s output enable, at bit n mod 32.
+    constexpr uintptr_t gpio_out_set(uint32_t) { return GPIO_OUT_SET; }
+    constexpr uintptr_t gpio_out_clr(uint32_t) { return GPIO_OUT_CLR; }
     constexpr uintptr_t gpio_oe_set(uint32_t) { return GPIO_OE_SET; }
     constexpr uintptr_t gpio_oe_clr(uint32_t) { return GPIO_OE_CLR; }
 }

@@ -21,6 +21,7 @@ namespace kickos::stm32f411::reg::gpio
     constexpr uintptr_t BSRR = 0x18u;  // atomic set [15:0] / reset [31:16]
 
     // MODER 2-bit field encodings.
+    constexpr uint32_t MODER_INPUT = 0x0u;
     constexpr uint32_t MODER_OUTPUT = 0x1u; // general-purpose output
     constexpr uint32_t MODER_AF = 0x2u;     // alternate function
 }

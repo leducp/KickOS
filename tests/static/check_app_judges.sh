@@ -187,7 +187,8 @@ tests/integration/check_k64dspi.sh|k64dspi-loopback-unwired.capture|K64DSPI_LOOP
 tests/integration/check_k64dspi.sh|k64dspi-loopback-unwired.capture|K64DSPI_LOOPBACK:BOOL=ON|error|swap|loopback: MISMATCH|loopback: FAIL (rc=-5)|swap|loopback MISMATCH (every transfer completed, rx != tx)|loopback FAIL (see per-case lines above)
 tests/integration/check_k64dspi.sh|k64dspi-loopback-unwired.capture|K64DSPI_LOOPBACK:BOOL=ON|loopback|drop|loopback MISMATCH (every|
 tests/integration/check_k64dspi.sh|k64dspi-loopback-unwired.capture|K64DSPI_LOOPBACK:BOOL=ON|error|after|zero-tx loopback: MISMATCH|[k64dspi] ERROR: planted
-tests/integration/check_rxdrv.sh|rxdrv.capture||mux|swap|general I/O rc 0|general I/O rc -16
+tests/integration/check_rxdrv.sh|rxdrv.capture||open|swap|gpio P80 open rc 0|gpio P80 open rc -13
+tests/integration/check_rxdrv.sh|rxdrv.capture||config|drop|gpio config rc|
 tests/integration/check_rxdrv.sh|rxdrv.capture||console-pin|drop|refused (-KOS_EACCES)|
 tests/integration/check_rxdrv.sh|rxdrv.capture||no-select|drop|PMR without PSEL|
 tests/integration/check_rxdrv.sh|rxdrv.capture||analog|drop|pinmux P80 ASEL|
@@ -635,13 +636,15 @@ tests/integration/check_trapnest.sh;576;292|trapnest.capture||band|drop|[trapnes
 tests/integration/check_trapnest.sh;576;292|trapnest.capture||band|drop|[trapnest] ticker band intact|
 tests/integration/check_trapnest.sh;576;292|trapnest.capture||band|swap|worker band intact: 0 of 292 words written below the parked sp|worker band CORRUPTED: 3 of 292 words written below the parked sp, the lowest 600 bytes above the band's base
 tests/integration/check_trapnest.sh;576;292|trapnest.capture||band|swap|main band intact: 0 of 292|main band intact: 0 of 291
-tests/integration/check_gpioblink.sh|gpioblink.capture||start|drop|driving port|
-tests/integration/check_gpioblink.sh|gpioblink.capture||error|after|driving port|[gpioblink] ERROR: pinmux rc -1, window /raw/port/5
-tests/integration/check_gpioblink.sh|gpioblink.capture||function|drop|is refused|
-tests/integration/check_gpioblink.sh|gpioblink.capture||error|swap|a function the pin has not is refused|ERROR: a function the pin has not answered rc 0
+tests/integration/check_gpioblink.sh|gpioblink.capture||start|drop|driving /dev/gpio0|
+tests/integration/check_gpioblink.sh|gpioblink.capture||start|swap|started at 1, readback=1|started at 1, readback=0
+tests/integration/check_gpioblink.sh|gpioblink.capture||error|after|driving /dev/gpio0|[gpioblink] ERROR: close rc -13
+tests/integration/check_gpioblink.sh|gpioblink.capture||name|drop|is refused|
+tests/integration/check_gpioblink.sh|gpioblink.capture||error|swap|a name the board has not is refused|ERROR: a name the board has not answered rc 0
 tests/integration/check_gpioblink.sh|gpioblink.capture||cycle|swap|cycle 4 led=1 readback=1|cycle 4 led=1 readback=0
 tests/integration/check_gpioblink.sh|gpioblink.capture||cycle|drop|cycle 9 |
-tests/integration/check_gpioblink.sh|gpioblink.capture||verdict|swap|PASS (10 cycles, readback ok)|FAIL (readback did not track the drive)
+tests/integration/check_gpioblink.sh|gpioblink.capture||toggle|swap|toggle readback=1,0|toggle readback=1,1
+tests/integration/check_gpioblink.sh|gpioblink.capture||verdict|swap|PASS (10 cycles, readback ok)|FAIL (the pins did not track the drive)
 tests/integration/check_gpioblink.sh|gpioblink.capture||verdict|drop|[gpioblink] PASS|
 tests/integration/check_gpioblink.sh|gpioblink.capture||fault|after|[gpioblink] PASS|=== THREAD FAULT === thread 'gpioblink' killed, system continues
 tests/integration/check_specfault.sh|specfault.capture||announce|drop|[specfault] reading|

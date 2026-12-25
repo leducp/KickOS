@@ -101,18 +101,23 @@ target_include_directories(drv_riic_engine BEFORE PRIVATE "${CMAKE_CURRENT_SOURC
 target_compile_definitions(drv_riic_engine PRIVATE KICKOS_CHIP_NAMESPACE=kickos::rx)
 
 # The K64F DSPI engine's bound on a frame that never completes, its open and its close, over host
-# buffers for its window and ports. dspi_stall.cc answers dspi_rx_count, which is how a case
-# times a received frame. HOST-ONLY: dspi_stall.cc defines public kos_* names.
+# buffers for its window and ports, its chip selects through the real GPIO class. dspi_stall.cc
+# answers dspi_rx_count, which is how a case times a received frame. HOST-ONLY: dspi_stall.cc defines
+# public kos_* names.
+include("${PROJECT_SOURCE_DIR}/tests/unit/common/chip_headers.cmake")
+kickos_chip_headers(mk64f frdmk64f armv7m _k64_include _k64_generated)
 kickos_add_unit_test(NAME drv_dspi_stall
-  SOURCES dspi_stall.cc
+  SOURCES dspi_stall.cc ${KICKOS_CHIP_HEADERS_frdmk64f}
+          "${PROJECT_SOURCE_DIR}/system/driver/front/gpio_front.cc"
           "${PROJECT_SOURCE_DIR}/system/driver/mk64f/k64dspi/spi_dspi.cc"
           "${PROJECT_SOURCE_DIR}/system/driver/front/spi_front.cc"
-  INCLUDES "${CMAKE_CURRENT_SOURCE_DIR}/dspi" "${PROJECT_SOURCE_DIR}/arch/arm/chip/mk64f/class"
+  INCLUDES "${CMAKE_CURRENT_SOURCE_DIR}/dspi" "${_k64_generated}"
+           "${PROJECT_SOURCE_DIR}/arch/arm/chip/mk64f/class" "${PROJECT_SOURCE_DIR}/arch/arm/chip/mk64f/include"
            "${PROJECT_SOURCE_DIR}/user/include" "${PROJECT_SOURCE_DIR}/system/include"
            "${PROJECT_BINARY_DIR}/generated/include")
-target_compile_options(drv_dspi_stall PRIVATE -include "${CMAKE_CURRENT_SOURCE_DIR}/dspi_mmap.h")
-target_compile_definitions(drv_dspi_stall PRIVATE KICKOS_CHIP_NAMESPACE=kickos::mk64f
-                           KICKOS_CHIP_PORT_PINS=32)
+target_compile_options(drv_dspi_stall PRIVATE -include "${CMAKE_CURRENT_SOURCE_DIR}/dspi_mmap.h"
+                       "SHELL:-include ${_k64_include}/kickos/chip_limits.h")
+target_compile_definitions(drv_dspi_stall PRIVATE KICKOS_CHIP_NAMESPACE=kickos::mk64f)
 
 # The K64F UART backend's close, opens and receive errors over a host buffer for its window, whose
 # S1 receive flags clear the way the part clears them (seam/).

@@ -44,7 +44,7 @@ if(KICKOS_BUILD_UNIT_TESTS)
   foreach(_unit IN ITEMS
       amphold amprelay ampreset ampshare ampwindow arm64el2 atomiccas c6apm ccrbringup clkanchor clockbringup consolebaud consoleline
       consoleown consolering consoletxsmp ctxredirect dcacheplan
-      deathspace doorbell drvbringup espuartroute f411pinmux fastrefuse faultline flashmmu frame fusedwake gthrtimed grantaperture grantlookup
+      deathspace doorbell drvbringup espuartroute f411pinmux fastrefuse faultline flashmmu frame fusedwake gthrtimed gpio grantaperture grantlookup
       grantnocache
       heapbreak i2cclass imagecheck imagecrt0 imx8mppinmux imx8mpwdog imxrtgate initwalk irqquiesce isrresume kstring
       k64fpinmux k64fsysmpu mapexec mapfence mapshoot mpuoverlap mpuskip mtimeconv padword placeadmit presync ramalign ramowner regionsync

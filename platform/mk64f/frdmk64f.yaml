@@ -19,6 +19,7 @@ leds:
 
 # The SPI bus as this board wires it for the KickCAT slave: DSPI0 with a GPIO chip select.
 devices:
+  /dev/gpio0: { device: /raw/gpio/1, pins: [PTB21] } # the blue LED
   /dev/spi0:
     device: /raw/dspi0
     pins: [PTD1, PTD2, PTD3]

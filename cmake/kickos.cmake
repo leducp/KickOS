@@ -523,7 +523,7 @@ endfunction()
 
 # ---------------------------------------------------------------------------
 # kickos_add_driver(<name> [SOURCES <src...>] [CLASS <leaf>] [REGDIR <dir>]
-#                   [TAG <word>] [DEVICE </raw path>] [WINDOWS <role>...]
+#                   [TAG <word>] [DEVICE </raw path>] [WINDOWS <role>...] [CHIP_SELECTS]
 #                   [LINES <role>:edge|level...]
 #                   [BLOCK <bytes>|none] [BLOCK_CACHE cached|uncached] [INIT <function>]
 #                   [POSTURE handover|retain] [BARRIER <threads before the poll>|none] [READY <expr>]
@@ -545,6 +545,8 @@ endfunction()
 #   sits above the lines; the thread granted ep:wait receives on the endpoint. TAG prefixes the
 #   diagnostics, the name by default; DEVICE is the /raw device its first window role drives,
 #   and the tool refuses another device bound to that role;
+#   CHIP_SELECTS has its composition grant it, after its window roles, the GPIO port of each chip
+#   select of the board device its first role is, which its entry thread then holds too;
 #   READY is the latch's offset in the block, polled after BARRIER threads. BLOCK_CACHE uncached
 #   types the ring block KOS_MEM_NOCACHE. USB_DEVICE marks a console served over the board's USB
 #   device controller, whose clock tree chip init brings up in an image whose stdout it is. CLIENT

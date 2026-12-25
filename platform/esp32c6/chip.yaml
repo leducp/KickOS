@@ -175,6 +175,9 @@ pad:
   default: { drive: 2 }
   ref: "Register 7.20 IO_MUX_GPIOn_REG, pp.282-283; Register 7.13 GPIO_PINn_REG, p.277"
 
+# The pad's own bit of GPIO_OUT, its input buffer on. GPIO_ENABLE says which way a pin goes.
+gpio: { input: { word: 0x80801200 }, output: { word: 0x80801200 }, ref: "7.4.1; Register 7.20 IO_MUX_GPIOn_REG, p.282" }
+
 # MCU_SEL is the function, and 1 is the GPIO matrix: the pad then drives the output signal [31:24] name under
 # bit 23, 128 being its own bit of GPIO_OUT.
 pinmux:

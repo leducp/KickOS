@@ -275,7 +275,7 @@ What the steps M11.8.4 to M11.9.3 of `roadmap.md` still have to settle.
       chip's `pad` in `platform/xmc4800/chip.yaml` and an `i2c` class on its USIC.
 - [ ] **No I2C proxy and no I2C bus service.**
 - [ ] **A stuck I2C bus on a controller with no clock-pulse primitive.** One shared helper on the GPIO
-      class (M11.8.2) bit-bangs the bus's two pins. Until then such an engine answers `-KOS_EBUSY` at
+      class bit-bangs the bus's two pins. Until then such an engine answers `-KOS_EBUSY` at
       open (`user/include/kickos/driver/i2c.h`).
 - [ ] **What the clock service (M11.7) takes over:**
       - **A clock retune is refused while a driver owns the console** (`cpu_clock_set` in
@@ -368,6 +368,14 @@ listed only for what no emulator and no host test shows.
 - [ ] **A boot and a `selftest` since the Arm boards share their reset code and vector tables:** f411disco,
       blackpill, frdmk64f, teensy41, picopi, pizero2350 and both its AMP nodes. The due too, whose memory
       set-up at reset also changed; its unit is faulty.
+- [ ] **`gpioblink` on every board that builds it:** xmc4800-relax, rx72m, esp32c6-wroom, esp32-wroom, f411disco,
+      blackpill, frdmk64f, teensy41, picopi, pizero2350, due. With it `c6blink` on esp32c6-wroom, `rxdrv` and `rxirq` on rx72m,
+      `selftest` on xmc4800-relax, whose pin call now clears `Pn_HWSEL`, and
+      `k64dspi` on frdmk64f, whose chip select is now a handle of the GPIO class. On picopi it is also the first
+      run of a window made of eighths of an MPU region, and on f411disco of the 256-byte bit-band window: the
+      trial that showed the alias works was of 32 bytes.
+- [ ] **The GPIO class on the nRF51**, once its manual is among the documents this project reads from, and the
+      section numbers of the PL061 manual in `docs/reference/gpio.md`, for the same reason.
 - [ ] **By eye, the terminal panic's LED blink:** teensy41, esp32-wroom, esp32c6-wroom, xmc4800-relax,
       f411disco, blackpill, and picopi on an official Pico (the bench's clone has no LED on GPIO25).
 - [ ] **The console driver's bring-up line with no client writing** (`uartquiet`): every board with a
@@ -468,6 +476,9 @@ listed only for what no emulator and no host test shows.
 
 ### i.MX RT1062 (teensy41)
 
+- [ ] The GPIO class drives GPIO1 to GPIO4. `IOMUXC_GPR_GPR26` to `29` hand each pad to GPIO6 to GPIO9 instead,
+      which the core reaches faster and which would let two tasks split one pad bank; no word of
+      `kos_pinmux_set` carries that choice. GPIO5 and its three pads are not in the chip file.
 - [ ] Idle spins: `arch_idle_wait` is a `nop`, since WFI stops SysTick, the wake source. Move the next
       event to a GPT1 compare and restore WFI. Power only.
 - [ ] Each task's code window is the whole 8 MiB of flash, kernel constants and boot header included.

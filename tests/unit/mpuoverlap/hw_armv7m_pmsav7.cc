@@ -12,15 +12,32 @@
 #define arch_mpu_encoded hw_pmsav7_encoded
 #define arch_mpu_encoded_seated hw_pmsav7_seated
 #define arch_mpu_region_encodable hw_pmsav7_encodable
+#define arch_mpu_min_region hw_pmsav7_min_region
 
 #include "arch/arm/armv7m/include/kickos/arch/mpu_encoded.h"
 #include "hw.h"
 
 #include "arch/arm/common/arch_mpu_encode_default.cc"
 
+static size_t g_min_region = 32u;
+
+extern "C" size_t hw_pmsav7_min_region(void)
+{
+    return g_min_region;
+}
+
 extern "C" bool hw_pmsav7_encodable(uintptr_t base, size_t size)
 {
-    return hw_encodable(base, size);
+    return kickos::arm::region_encodable(base, size, g_min_region, true);
+}
+
+HwAccess hw_armv6m_pmsav7(arch_mpu_region const* regions, size_t n, uintptr_t addr,
+                          uint32_t* seated)
+{
+    g_min_region = 256u;
+    HwAccess const got = hw_armv7m_pmsav7(regions, n, addr, seated);
+    g_min_region = 32u;
+    return got;
 }
 
 HwAccess hw_armv7m_pmsav7(arch_mpu_region const* regions, size_t n, uintptr_t addr,
@@ -29,6 +46,15 @@ HwAccess hw_armv7m_pmsav7(arch_mpu_region const* regions, size_t n, uintptr_t ad
     hw_pmsav7_encoded img = {};
     *seated = hw_pmsav7_encode(regions, n, &img);
     int ap = -1;
+    // A region below the part's floor, or a subregion disabled in one, is UNPREDICTABLE there.
+    for (unsigned i = 0; i < ARCH_MPU_ENCODED_SLOTS; i++)
+    {
+        uint64_t const size = uint64_t(1) << (((img.rasr[i] >> 1) & 0x1Fu) + 1u);
+        if ((img.rasr[i] & 1u) != 0 and (size < g_min_region or (size < 256u and (img.rasr[i] & 0xFF00u) != 0)))
+        {
+            *seated = 0;
+        }
+    }
     for (unsigned i = 0; i < ARCH_MPU_ENCODED_SLOTS; i++)
     {
         uint32_t const rasr = img.rasr[i];

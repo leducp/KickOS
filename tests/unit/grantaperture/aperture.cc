@@ -20,6 +20,9 @@ RegionSeam g_region_seam = {.min_region = KICKOS_CHIP_REGION_GRANULE,
                             .reserved = kickos::chip::reserved_blocks,
                             .apertures = kickos::chip::window_apertures,
                             .bus_masters = kickos::chip::bus_master_apertures,
+#if defined(CASE_BITBAND)
+                            .bitband = 1,
+#endif
 #if defined(CASE_GATE)
                             .bitband = 0,
                             .gate = CASE_GATE

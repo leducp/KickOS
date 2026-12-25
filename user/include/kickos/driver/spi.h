@@ -99,7 +99,8 @@ extern "C"
     //
     //   -KOS_EINVAL   a null argument, or a line or notification the engine needs and cfg lacks.
     //   -KOS_ENOENT   a name no SPI row of the board carries, nor any endpoint grant.
-    //   -KOS_EACCES   a row whose raw device the caller holds no grant of, or one of its pins.
+    //   -KOS_EACCES   a row whose raw device the caller holds no grant of, or one of its pins, or the
+    //                 port of a GPIO chip select that the engine drives itself.
     //   -KOS_EPERM    a bring-up store the platform refused or discarded.
     //   -KOS_EBUSY    a block the kernel holds.
     //   -KOS_EIO      a block that never left reset.

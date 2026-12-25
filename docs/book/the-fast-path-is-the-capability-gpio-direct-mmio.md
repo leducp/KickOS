@@ -127,6 +127,10 @@ happens is pure address arithmetic against the protection unit's minimum region:
 - Some chips pack the output register and the mux registers **inside one minimum-size region**,
   so no window separates them -- the grant that gives you the toggle unavoidably gives you the
   remux. No kernel cleverness recovers the separation; it is arithmetic, not policy.
+- Some of those chips show the same register **at a second address**, with room around it. Several
+  Cortex-M parts mirror each bit of a peripheral register as a word of its own (*bit-banding*), so
+  sixteen output bits that were packed beside the mux become sixteen words with nothing dangerous
+  among them. Where the arithmetic fails at one address, ask whether the hardware has another.
 - Some chips have **no per-pin peripheral gate at all** (the toggle registers are reachable by
   any unprivileged code regardless), so the grant is bookkeeping only and isolation rests on
   trust.
@@ -144,11 +148,10 @@ story to its hardware floor; you do not degrade every chip's performance to a sy
 
 Put the two halves back together and the design is symmetric with the two jobs a pin has:
 
-- **Configure (pin-mux): one-shot, privileged, kernel-owned.** It happens once at bring-up, it
-  touches registers shared across many pins, and it is exactly the dangerous authority you do
-  *not* want in a driver's hands. It is a privileged step the init path performs before it spawns
-  the driver -- and it is verified, not re-performed, on any later cold claim. A driver never
-  re-muxes at runtime.
+- **Configure (pin-mux): rare, checked, kernel-owned.** It happens at bring-up, it touches registers
+  shared across many pins, and it is exactly the dangerous authority you do *not* want in a driver's
+  hands. So the driver asks: it makes a system call that names one pin, and the kernel checks that the
+  pin is that task's before it writes anything.
 - **Toggle: direct, hot, driver-owned.** The pin's set/clear register rides the driver's granted
   MMIO window; asserting and releasing a CS is a plain store the MPU authorises for free. No trap
   crosses the transaction's timing budget.
@@ -157,6 +160,34 @@ Configuration is rare, shared, and dangerous, so it pays the syscall gladly. Tog
 frequent, private, and cheap, so it must not pay it at all. The same reasoning tells you *which*
 mechanism each pin's *each job* wants -- and it is the capability model, not a special "fast GPIO
 tier", that delivers the hot half: the grant the driver already holds is the fast path.
+
+In a program the split is visible in the calls themselves. The open may fail, and returns why. The others
+are one store or one load each, and have nothing to return:
+
+```c
+struct kos_gpio cs;
+struct kos_gpio_mode released = {0};
+released.direction = KOS_GPIO_OUTPUT;
+released.level = 1;
+
+/* Cold: the kernel checks that this task holds the pin. */
+int32_t rc = kos_gpio_open(&cs, "/dev/gpio0", &released);
+if (rc == 0)
+{
+    /* Hot: straight to the port, around every transfer. */
+    kos_gpio_clear(&cs, cs.mask);
+    transfer(buffer, length);
+    kos_gpio_set(&cs, cs.mask);
+}
+```
+
+Two details of that code are worth a second look. The level is part of the open, which sets it *before* the
+pin becomes an output, because a chip select that starts low, even for a microsecond, has selected its device. And the two hot
+lines check nothing at all. That is not carelessness: a check in software would cost more than the store
+it guards, and the MPU is already making the one that matters.
+
+*Try it: `user/apps/common/gpioblink` runs on an emulated arm64 board, whose GPIO reads back what it is
+driven to. Open the pin with a null mode instead and watch which line of its output changes first.*
 
 ## The transferable rule
 
@@ -178,6 +209,7 @@ hide one chip's inability to draw a fine line.
   chokepoint a syscall pays: [Chapter 8.1](handles-and-the-resolve-chokepoint.md), *Naming a kernel object: the handle and the resolve
   chokepoint*.
 - The MPU that enforces the window for free on every access: [Chapter 7](memory-protection.md), *Memory protection*.
+- What each chip's window reaches, and the class's exact contract: `../reference/gpio.md`.
 - The exact grant contract and per-chip memory-domain matrix: `../reference/architecture.md`
   ("Memory domains").
 - Further reading: Tanenbaum, *Modern Operating Systems*, ch.1 (the cost of a mode switch) and

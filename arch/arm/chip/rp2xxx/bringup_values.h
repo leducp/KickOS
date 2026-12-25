@@ -38,7 +38,8 @@ namespace kickos::rp2xxx
 
     // KOS_SYS_PINMUX_SET's func word: [4:0] the IO_BANK0 funcsel, PIN_INPUT sets the pad's input
     // enable, PIN_DRIVE clears its output disable, PIN_SIO_OUT enables the SIO output and its
-    // absence disables it. PIN_PAD says [15:10] are the pad register's [5:0]: DRIVE, PUE, PDE,
+    // absence disables it. PIN_SIO_LOW and PIN_SIO_HIGH give that output its level, which it keeps
+    // without either. PIN_PAD says [15:10] are the pad register's [5:0]: DRIVE, PUE, PDE,
     // SCHMITT and SLEWFAST; without it they take their reset value. A word without PIN_INPUT or
     // PIN_DRIVE leaves that enable as it finds it.
     constexpr uint32_t PIN_FUNCSEL_MASK = 0x1fu;
@@ -46,13 +47,16 @@ namespace kickos::rp2xxx
     constexpr uint32_t PIN_DRIVE = 1u << 9;
     constexpr uint32_t PIN_SIO_OUT = 1u << 16;
     constexpr uint32_t PIN_PAD = 1u << 17;
+    constexpr uint32_t PIN_SIO_LOW = 1u << 18;
+    constexpr uint32_t PIN_SIO_HIGH = 1u << 19;
     constexpr uint32_t PIN_PAD_SHIFT = 10u;
     constexpr uint32_t PAD_SETTINGS = 0x3Fu;
     // 4 mA, the pull-down, the Schmitt trigger, the slow edge: every bank 0 pad's (RP2040 datasheet
     // RP-008371-DS-1, 2.19.6.3; RP2350 datasheet RP-008373-DS-2, 9.11.3).
     constexpr uint32_t PAD_SETTINGS_RESET = 0x16u;
     constexpr uint32_t PIN_FIELDS =
-        PIN_FUNCSEL_MASK | PIN_INPUT | PIN_DRIVE | PIN_SIO_OUT | PIN_PAD | (PAD_SETTINGS << PIN_PAD_SHIFT);
+        PIN_FUNCSEL_MASK | PIN_INPUT | PIN_DRIVE | PIN_SIO_OUT | PIN_PAD | (PAD_SETTINGS << PIN_PAD_SHIFT)
+        | PIN_SIO_LOW | PIN_SIO_HIGH;
     static_assert(((PIN_INPUT | PIN_DRIVE | PIN_SIO_OUT) & PIN_FUNCSEL_MASK) == 0u
                       and (PIN_INPUT & PIN_DRIVE) == 0u
                       and ((PIN_INPUT | PIN_DRIVE) & PIN_SIO_OUT) == 0u,
@@ -65,6 +69,11 @@ namespace kickos::rp2xxx
     constexpr bool pin_word_ok(uint32_t func)
     {
         bool const states_pad = (func & PIN_PAD) != 0u;
+        uint32_t const level = func & (PIN_SIO_LOW | PIN_SIO_HIGH);
+        if ((level != 0u and (func & PIN_SIO_OUT) == 0u) or level == (PIN_SIO_LOW | PIN_SIO_HIGH))
+        {
+            return false;
+        }
         return (func & ~PIN_FIELDS) == 0u
                and (states_pad or (func & (PAD_SETTINGS << PIN_PAD_SHIFT)) == 0u);
     }

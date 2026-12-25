@@ -83,7 +83,8 @@ namespace kickos
     //   size 0 / wrap                              -> refuse
     //   hits a reserved block (every caller)       -> refuse   [Rule 7 core]
     //   memory type this chip cannot encode        -> refuse
-    //   DEV : exactly-encodable + inside an aperture + not a bit-band alias
+    //   DEV : exactly-encodable + inside an aperture + not a bit-band alias, unless it is
+    //         an aperture whole, in the peripherals' alias
     //   RAM : exactly encodable + confined to the user arena (every caller)
     // Nothing here asks who may have a device: a caller acting for a thread checks its AUTH_MEMORY
     // first.
@@ -106,7 +107,7 @@ namespace kickos
 
     // The device arm every device window passes, at a spawn and in a declaration at boot: 0,
     // -KOS_EINVAL (empty, wrapping, outside every aperture, not one region) or -KOS_EPERM (the
-    // kernel's own device, a bit-band alias, a window the chip's bus gate keeps closed,
+    // kernel's own device, a bit-band alias that is no aperture whole, a window the chip's bus gate keeps closed,
     // arch_window_gate_open). Neither authority nor occupancy.
     int grant_device_window_admit(uintptr_t base, size_t size);
 }

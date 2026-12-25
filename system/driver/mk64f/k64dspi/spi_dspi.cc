@@ -2,20 +2,20 @@
 // Copyright (c) 2026 Philippe Leduc
 //
 // The K64F DSPI backend of the SPI class <kickos/driver/spi.h>: the block bring-up plus the
-// polled full-duplex FIFO engine, for a thread that ALREADY HOLDS the DSPI register window and
-// whose task holds the pins the board file wires to that DSPI, which the open muxes.
+// polled full-duplex FIFO engine, for a thread that ALREADY HOLDS the DSPI register window and the
+// window of each port a chip select is on, and whose task holds the pins the board file wires to
+// that DSPI, which the open muxes.
 //
 // CHIP SELECT IS A SOFTWARE GPIO, NOT hardware PCS: DSPI's CONT/PCS model has no zero-clock CS
 // deassert, so releasing hardware PCS0 clocked a trailing dummy byte that corrupted
 // length-sensitive LAN9252 mailbox writes. A device's cs_index names one of the board device's
-// chip selects. The GPIO write path is ungated (K64 RM 3.10.1.1: a direct crossbar slave with
-// no PACR and no SYSMPU coverage), so the unprivileged owner sets a chip select's direction and
-// toggles PSOR/PCOR with no grant of its own.
+// chip selects, each a handle of the GPIO class, whose set and clear are one store.
 //
 // Register addresses / bit fields are clean-room from the K64 Sub-Family Reference Manual;
 // "RM ch.NN" are its printed chapters.
 
 #include <kickos/driver/board_lookup.h>
+#include <kickos/driver/gpio.h>
 #include <kickos/driver/spi.h>
 #include <kickos/driver/window.h> // kos_device_block_regs
 
@@ -37,15 +37,6 @@ namespace
     namespace board = kickos::mk64f::board;
     namespace mmap = kickos::mk64f::mmap;
 
-    // The DSPI window is load-bearing even though GPIO needs none: its place is what
-    // kos_periph_enable is called with.
-    constexpr uintptr_t GPIO_PSOR = 0x04u; // set   -> CS high (idle)
-    constexpr uintptr_t GPIO_PCOR = 0x08u; // clear -> CS low  (asserted)
-    constexpr uintptr_t GPIO_PDDR = 0x14u; // 1 = output
-
-    // PCR MUX[10:8] (RM 11.5.1); alternative 1 is GPIO on every pin.
-    constexpr uint32_t PCR_MUX_GPIO = 1u << 8;
-
     board::device const* row_over(char const* device)
     {
         return kickos::driver::board_device_over(board::devices, board::device_count, device);
@@ -61,9 +52,28 @@ namespace
         return mmap::GPIOA_BASE + (pin / KICKOS_CHIP_PORT_PINS) * mmap::GPIO_STRIDE;
     }
 
-    constexpr uint32_t gpio_bit(uint32_t pin)
+    // The place of the window at `base` in the calling thread's spawn list, or KOS_TABLE_NONE.
+    uint32_t window_at(uintptr_t base)
     {
-        return 1u << (pin % KICKOS_CHIP_PORT_PINS);
+        struct kos_window held;
+        for (uint32_t k = 0u; kos_window_get(k, &held) == 0; k++)
+        {
+            if (held.kind == KOS_WINDOW_DEVICE and held.base == base)
+            {
+                return k;
+            }
+        }
+        return KOS_TABLE_NONE;
+    }
+
+    // The handle of a chip select chip_selects_open opened. The window is at its physical address,
+    // no unit of this chip translating.
+    struct kos_gpio chip_select(uint32_t pin)
+    {
+        struct kos_gpio g = {};
+        g.regs = gpio_port(pin);
+        g.mask = 1u << (pin % KICKOS_CHIP_PORT_PINS);
+        return g;
     }
 
     // Glitch-free ahead of the DSPI config only because CTAR0 resets to CPOL=0, the pins' idle
@@ -79,27 +89,32 @@ namespace
                 return rc;
             }
         }
+        return 0;
+    }
+
+    // Each chip select an output that starts released, so no device of the bus is selected. One an
+    // earlier open left driven stays so.
+    int32_t chip_selects_open(board::device const* bus)
+    {
+        struct kos_gpio_mode released = {};
+        released.direction = KOS_GPIO_OUTPUT;
+        released.level = 1u;
         for (uint32_t k = 0u; k < bus->chip_select_count; k++)
         {
-            board::device_pin const& cs = bus->chip_selects[k];
-            int const rc = kos_pinmux_set(cs.pin, cs.select | PCR_MUX_GPIO);
+            kos_pin_t const pin = bus->chip_selects[k].pin;
+            uint32_t const place = window_at(gpio_port(pin));
+            if (place == KOS_TABLE_NONE)
+            {
+                return -KOS_EACCES;
+            }
+            struct kos_gpio cs;
+            int32_t const rc = kos_gpio_open_window(&cs, place, &pin, 1u, &released);
             if (rc != 0)
             {
                 return rc;
             }
         }
         return 0;
-    }
-
-    // Preload PDOR high, THEN switch the pin to output, so it cannot glitch an assert.
-    void chip_selects_idle(board::device const* bus)
-    {
-        for (uint32_t k = 0u; k < bus->chip_select_count; k++)
-        {
-            uint32_t const pin = bus->chip_selects[k].pin;
-            r32(gpio_port(pin) + GPIO_PSOR) = gpio_bit(pin);
-            r32(gpio_port(pin) + GPIO_PDDR) |= gpio_bit(pin);
-        }
     }
 
     // DSPI register offsets within the granted window (RM ch.50).
@@ -223,15 +238,22 @@ namespace
         return best;
     }
 
-    // PSOR/PCOR are write-only atomic set/clear: no RMW, so no race with the port's other bits.
-    void cs_write(struct kos_spi_device const* d, uintptr_t reg)
+    void cs_assert(struct kos_spi_device const* d)
     {
-        if (d->cs_policy != KOS_BUS_CS_GPIO)
+        if (d->cs_policy == KOS_BUS_CS_GPIO)
         {
-            return;
+            struct kos_gpio const cs = chip_select(d->prog[PROG_CS]);
+            kos_gpio_clear(&cs, cs.mask);
         }
-        uint32_t const cs = d->prog[PROG_CS];
-        r32(gpio_port(cs) + reg) = gpio_bit(cs);
+    }
+
+    void cs_release(struct kos_spi_device const* d)
+    {
+        if (d->cs_policy == KOS_BUS_CS_GPIO)
+        {
+            struct kos_gpio const cs = chip_select(d->prog[PROG_CS]);
+            kos_gpio_set(&cs, cs.mask);
+        }
     }
 }
 
@@ -264,14 +286,16 @@ int32_t kos_spi_bus_open_window(struct kos_spi_bus* b, uint32_t window, char con
         {
             return -KOS_ENOENT;
         }
-        int32_t const muxed = pins_mux(row);
-        if (muxed != 0)
+        // Released ahead of the bus's own pins, so no device sees them move while it is selected.
+        int32_t rc = chip_selects_open(row);
+        if (rc == 0)
         {
-            return muxed;
+            rc = pins_mux(row);
         }
-        // BEFORE the periph_enable check: ordered after it, a refusal would leave each chip select
-        // a floating input (PDDR resets to 0).
-        chip_selects_idle(row);
+        if (rc != 0)
+        {
+            return rc;
+        }
     }
 
     // Until this returns, the window reads supervisor-only and the block is unclocked: it
@@ -425,7 +449,7 @@ int32_t kos_spi_transfer(struct kos_spi_device* d, struct kos_bus_seg const* seg
     volatile uint32_t* pushr = reinterpret_cast<volatile uint32_t*>(win + PUSHR_OFFSET);
     volatile uint32_t* popr = reinterpret_cast<volatile uint32_t*>(win + POPR_OFFSET);
 
-    cs_write(d, GPIO_PCOR);
+    cs_assert(d);
 
     // A frame that never completes (the module halted or disabled, a received byte lost) ends
     // the transfer once this many polls have moved no byte. The frame term is a healthy frame's
@@ -465,13 +489,13 @@ int32_t kos_spi_transfer(struct kos_spi_device* d, struct kos_bus_seg const* seg
             if (idle >= stall_polls)
             {
                 halt_flushed(win);
-                cs_write(d, GPIO_PSOR);
+                cs_release(d);
                 return -KOS_EIO;
             }
         }
     }
 
-    cs_write(d, GPIO_PSOR);
+    cs_release(d);
     return static_cast<int32_t>(len);
 }
 
@@ -482,7 +506,11 @@ int32_t kos_spi_bus_close(struct kos_spi_bus* b)
         return 0; // never opened, or already closed
     }
     halt_flushed(b->regs);
-    chip_selects_idle(row_of(b));
+    for (uint32_t k = 0u; row_of(b) != nullptr and k < row_of(b)->chip_select_count; k++)
+    {
+        struct kos_gpio const cs = chip_select(row_of(b)->chip_selects[k].pin);
+        kos_gpio_set(&cs, cs.mask);
+    }
     // Last: every register access above needs the slot open.
     int32_t const rc = kos_periph_disable(b->window);
     b->regs = 0u;

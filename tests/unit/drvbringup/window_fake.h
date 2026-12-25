@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// The windows of the calling thread's spawn list, one or two, as kos_window_get and kos_grant_mmio
+// The windows of the calling thread's spawn list, one or two and what a test adds, as kos_window_get and kos_grant_mmio
 // answer for them. It defines both names, so one source of a test program includes it.
 
 #ifndef KICKOS_TESTS_UNIT_DRVBRINGUP_WINDOW_FAKE_H
@@ -16,6 +16,8 @@
 
 #include <stdint.h>
 #include <string.h>
+
+#include <vector>
 
 namespace kickos::test
 {
@@ -32,6 +34,8 @@ namespace kickos::test
     inline WindowFake g_window;
     // A second window, held once a test gives it a size.
     inline WindowFake g_second;
+    // Windows a test adds, each at the place it says.
+    inline std::vector<WindowFake> g_added;
 
     inline WindowFake const* window_at(uint32_t place)
     {
@@ -42,6 +46,13 @@ namespace kickos::test
         if (g_second.size != 0u and place == g_second.place)
         {
             return &g_second;
+        }
+        for (WindowFake const& w : g_added)
+        {
+            if (w.place == place)
+            {
+                return &w;
+            }
         }
         return nullptr;
     }

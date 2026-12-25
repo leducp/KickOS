@@ -20,7 +20,7 @@ tasks:
 
   - name: k64dspi
     driver: k64dspi
-    devices: [/raw/dspi0]
+    devices: [/raw/dspi0, /raw/gpio/2]
     accepts: [coarse_gate, device_not_isolated]
     serves: /svc/k64dspi
     priority: 12

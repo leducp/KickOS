@@ -23,19 +23,27 @@ namespace kickos::xmc::pinmux
     //   [4:0] the PC code of Pn_IOCR (Table 26-5), pull and open drain included
     //   [7:5] PDx of Pn_PDR (Table 26-6), with bit 8 alone
     //   [8]   the word carries PDx; without it the pin takes the reset code, 2
+    //   [9], [10]  a general purpose output starts low, or high; without either it keeps its latch
     constexpr uint32_t PD_SHIFT = 5u;
     constexpr uint32_t PD_MASK = 0x7u;
     constexpr uint32_t PD_ARM = 1u << 8;
     constexpr uint32_t PD_RESET = 2u;
-    constexpr uint32_t FIELDS = reg::port::PC_FIELD_MASK | (PD_MASK << PD_SHIFT) | PD_ARM;
+    constexpr uint32_t OUT_LOW = 1u << 9;
+    constexpr uint32_t OUT_HIGH = 1u << 10;
+    constexpr uint32_t PC_OPEN_DRAIN = 0x8u; // of an output
+    constexpr uint32_t FIELDS = reg::port::PC_FIELD_MASK | (PD_MASK << PD_SHIFT) | PD_ARM | OUT_LOW | OUT_HIGH;
     // P14 and P15 are analog pins with a digital input: no PDR, and no output.
     constexpr uint32_t FIRST_ANALOG_PORT = 14u;
 
     constexpr int refusal(uint32_t port, uint32_t func)
     {
         bool const states_pd = (func & PD_ARM) != 0u;
+        uint32_t const level = func & (OUT_LOW | OUT_HIGH);
         if ((func & ~FIELDS) != 0u or (not states_pd and ((func >> PD_SHIFT) & PD_MASK) != 0u)
-            or (states_pd and port >= FIRST_ANALOG_PORT))
+            or ((states_pd or level != 0u) and port >= FIRST_ANALOG_PORT)
+            or (level != 0u
+                and (func & reg::port::PC_FIELD_MASK & ~PC_OPEN_DRAIN) != reg::port::PC_OUTPUT_PP_GP)
+            or level == (OUT_LOW | OUT_HIGH))
         {
             return -KOS_EINVAL;
         }
@@ -59,8 +67,30 @@ namespace kickos::xmc::pinmux
         }
         uintptr_t const iocr = reg::port::base(port) + reg::port::iocr_off(pin);
         uint32_t const shift = reg::port::pc_shift(pin);
-        r(iocr) = (r(iocr) & ~(reg::port::PC_FIELD_MASK << shift))
-                  | ((func & reg::port::PC_FIELD_MASK) << shift);
+        uint32_t const others = r(iocr) & ~(reg::port::PC_FIELD_MASK << shift);
+        bool changes = false;
+        if ((func & (OUT_LOW | OUT_HIGH)) != 0u)
+        {
+            bool const is_high = (r(reg::port::base(port) + reg::port::off::OUT) & (1u << pin)) != 0u;
+            changes = is_high != ((func & OUT_HIGH) != 0u);
+        }
+        if (changes)
+        {
+            // One field holds the direction and the drain, so the pin passes through an input for the
+            // level to change under neither the old one nor the new one.
+            r(iocr) = others | (reg::port::PC_INPUT_NOPULL << shift);
+            uint32_t omr = 1u << pin;
+            if ((func & OUT_LOW) != 0u)
+            {
+                omr = 1u << (pin + reg::port::OMR_RESET_SHIFT);
+            }
+            r(reg::port::base(port) + reg::port::off::OMR) = omr;
+        }
+        r(iocr) = others | ((func & reg::port::PC_FIELD_MASK) << shift);
+        // Last, so a pin the debug port has at reset (P0.7, P0.8, P2.1) leaves it for a function that
+        // is ready: while its field is set, the hardware can override IOCR (26.8.8).
+        uintptr_t const hwsel = reg::port::base(port) + reg::port::off::HWSEL;
+        r(hwsel) = r(hwsel) & ~(0x3u << (pin * 2u));
     }
 }
 

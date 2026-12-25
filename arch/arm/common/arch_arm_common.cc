@@ -14,6 +14,7 @@
 #include <arm_isa.h> // per-profile: the panic banners, the device-priority write, the frame fields
 
 #include "ctx_redirect.h"
+#include "pmsa_subregion.h"
 #include "regs.h"
 
 #include <stddef.h>
@@ -125,7 +126,7 @@ static_assert(KICKOS_CHIP_REGION_GRANULE == 0 or KICKOS_CHIP_REGION_GRANULE == 3
 
 bool arch_mpu_region_encodable(uintptr_t base, size_t size)
 {
-    return arch_ram_region_admissible(base, size);
+    return kickos::arm::region_encodable(base, size, arch_mpu_min_region(), arch_mpu_region_pow2() != 0);
 }
 
 #if KICKOS_KERNEL_STACKS

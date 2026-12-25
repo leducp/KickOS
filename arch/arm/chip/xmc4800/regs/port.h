@@ -17,6 +17,7 @@ namespace kickos::xmc::reg::port
 
     namespace off
     {
+        constexpr uintptr_t OUT = 0x00;    // the output latches (RM 26.8.4)
         constexpr uintptr_t OMR = 0x04;    // Output Modification (set/reset in one write)
         constexpr uintptr_t IOCR0 = 0x10;  // IOCRx group = IOCR0 + (pin/4)*4 (IOCR0/4/8/12)
         constexpr uintptr_t IN = 0x24;     // RM 26.8.6: read-only pad input (readable even as PP output)

@@ -313,7 +313,7 @@ def admit_composition(path, text, platform, report, cache, manifest, partition=F
         check_encoding(f, tasks, dynamic, chip, cluster, manifest)
         check_enforcement(f, root, tasks, dynamic, chip, cluster, board, manifest, accepts)
         check_memory_type(f, tasks, dynamic, shared, chip, cluster, manifest, accepts)
-        check_drivers(f, tasks, manifest)
+        check_drivers(f, tasks, manifest, chip, board)
         check_console_drivers(f, chip, cluster, board, tasks, manifest)
         check_slots(f, tasks, served, manifest)
         check_priorities(f, tasks, manifest)
@@ -1116,7 +1116,7 @@ def resolve_grant(f, chip, cluster, task, node, what, console=None):
                  % (what, path, chip.name, from_cluster(cluster), raw_hint(path)))
         return None
     if device.owner == "kernel":
-        kernel_owned(f, node, "%s `%s`" % (what, path), device)
+        kernel_owned(f, node, "%s `%s`" % (what, path), device, chip.driving(device.name, parts[3:]))
         return None
     window = device_window(device, parts)
     if window is None:
@@ -1254,8 +1254,13 @@ def line_hint(device):
     return "; device `%s` has lines %s" % (device.name, names)
 
 
-def kernel_owned(f, node, subject, device):
-    f.refuse(node, "ownership.kernel", "%s is of device `%s`, which the kernel holds for life" % (subject, device.name))
+def kernel_owned(f, node, subject, device, driving=None):
+    """`driving` is the window a task drives the device's pins through, where it has one."""
+    instead = ""
+    if driving is not None:
+        instead = ": its pins are driven through `%s`" % driving
+    f.refuse(node, "ownership.kernel",
+             "%s is of device `%s`, which the kernel holds for life%s" % (subject, device.name, instead))
 
 
 def name_tasks(f, tasks):
@@ -1716,6 +1721,11 @@ def view_name(chip, view):
 def encodable(manifest, base, size):
     smallest = manifest.smallest_window
     if manifest.window_rule == "pow2":
+        # A region of 256 bytes or more can leave out any of its eighths, so a smaller window is a run of them.
+        eighth = smallest // 8
+        if smallest >= 256 and size < smallest:
+            return (size != 0 and size % eighth == 0 and base % eighth == 0
+                    and base // smallest == (base + size - 1) // smallest)
         return size >= smallest and size & (size - 1) == 0 and base % size == 0
     if manifest.window_rule == "granule":
         return size % smallest == 0 and base % smallest == 0
@@ -1724,7 +1734,10 @@ def encodable(manifest, base, size):
 
 def window_prose(manifest):
     if manifest.window_rule == "pow2":
-        return "a power of two of at least 0x%X, aligned to its size" % manifest.smallest_window
+        words = "a power of two of at least 0x%X, aligned to its size" % manifest.smallest_window
+        if manifest.smallest_window >= 256:
+            words += ", or whole eighths of one such smallest window"
+        return words
     return "a multiple of 0x%X in size and base" % manifest.smallest_window
 
 
@@ -1738,13 +1751,6 @@ def region_size(size, chip, cluster, manifest):
         if unit.page is not None:
             size = -(-size // unit.page) * unit.page
     return size
-
-
-def gpio_path(function):
-    """The device path of a `gpio` function's port, or None."""
-    if function is None:
-        return None
-    return "/raw/" + "/".join(function.split(".")[:-1])
 
 
 def whole_pages(page, grant):
@@ -1793,7 +1799,23 @@ def check_window_encoding(f, holder, grant, chip, cluster, manifest, silent):
         break
 
 
-def grant_limits(chip, cluster, board, grant, modules):
+def foreign_pins(chip, board, tasks, grant):
+    """[what] of each pin the window of `grant` drives, its holder does not hold, and the board or another
+    task uses."""
+    holder = getattr(grant.task, "hosted", None) or grant.task
+    held = {pin: task for task in tasks for pin in task.pins}
+    foreign = []
+    for pin in sorted(chip.pins or {}):
+        if chip.gpio_window(pin) != grant.path or held.get(pin) is holder:
+            continue
+        if pin in held:
+            foreign.append("`%s`, %s's" % (pin, held[pin].label()))
+        elif pin in board.wired:
+            foreign.append("`%s`, the board's %s" % (pin, board.wired[pin]))
+    return foreign
+
+
+def grant_limits(chip, cluster, board, tasks, grant, modules):
     """Each limitation that makes `grant` unenforceable, as {name: [(rule, reason)]}, every cause
     listed. `modules` maps a `module_gate` device's name to each (task, path) holding one of its
     channels, the kernel's console channel as (None, path)."""
@@ -1804,11 +1826,10 @@ def grant_limits(chip, cluster, board, grant, modules):
     if grant.space != "mem":
         return limits
     coarse = []
-    for pin in sorted(chip.pins or {}):
-        if gpio_path(chip.pins[pin].get("gpio")) == grant.path and pin in board.wired:
-            coarse.append(("enforcement.port-bank",
-                           "whose registers drive pin `%s` too, the board's %s" % (pin, board.wired[pin])))
-            break
+    foreign = foreign_pins(chip, board, tasks, grant)
+    if foreign:
+        coarse.append(("enforcement.port-bank",
+                       "whose registers drive pins it does not hold: %s" % "; ".join(foreign)))
     for task, path in modules.get(grant.device.name, []):
         # Each entry of `dynamic_devices` may go to a different task.
         if task is not grant.task or (isinstance(task, DynamicDevices) and path != grant.path):
@@ -1900,7 +1921,7 @@ def check_enforcement(f, root, tasks, dynamic, chip, cluster, board, manifest, a
         for grant in task.grants:
             if no_build_protects:
                 break
-            for name, causes in grant_limits(chip, cluster, board, grant, modules).items():
+            for name, causes in grant_limits(chip, cluster, board, tasks, grant, modules).items():
                 if name in accepted or "no_protection" in needed:
                     continue
                 for rule, reason in causes:
@@ -1911,7 +1932,7 @@ def check_enforcement(f, root, tasks, dynamic, chip, cluster, board, manifest, a
     for grant in dynamic.grants:
         if no_build_protects:
             break
-        for name, causes in grant_limits(chip, cluster, board, grant, modules).items():
+        for name, causes in grant_limits(chip, cluster, board, tasks, grant, modules).items():
             if name in accepted or "no_protection" in needed:
                 continue
             for rule, reason in causes:

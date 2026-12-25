@@ -68,6 +68,20 @@ namespace kickos
         constexpr uintptr_t BB_PERI_ALIAS_LAST = 0x43FFFFFFu; // [0x42000000,0x44000000)
         constexpr uintptr_t BB_SRAM_ALIAS_BASE = 0x22000000u;
         constexpr uintptr_t BB_SRAM_ALIAS_LAST = 0x23FFFFFFu; // [0x22000000,0x24000000)
+
+        // Whether the window is one of the chip's apertures whole. A bit-band alias is granted in
+        // no other shape: part of a row, or a span over two, is refused.
+        bool is_an_aperture(uintptr_t base, size_t size)
+        {
+            for (struct arch_reserved_block const& a : arch_window_apertures())
+            {
+                if (a.base == base and a.size == size)
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
     }
 
     bool grant_hits_reserved(uintptr_t base, size_t size)
@@ -170,12 +184,14 @@ namespace kickos
             {
                 return false;
             }
-            // On a bit-band chip refuse ANY DEV window intersecting either alias
-            // region; nothing in-tree grants an alias, so a blanket refusal is the
-            // simplest sound rule. DEV-only, hence here and not in hits_reserved.
+            // On a bit-band chip a window meeting the SRAM's alias is refused, and one meeting the
+            // peripherals' unless the chip file states it as an aperture of its own. The alias of a
+            // reserved block is refused above whatever the chip file states. DEV-only, hence here
+            // and not in hits_reserved.
             if (arch_bitband_present() != 0)
             {
-                if (grant_ranges_overlap(base, last, BB_PERI_ALIAS_BASE, BB_PERI_ALIAS_LAST)
+                if ((grant_ranges_overlap(base, last, BB_PERI_ALIAS_BASE, BB_PERI_ALIAS_LAST)
+                     and not is_an_aperture(base, size))
                     or grant_ranges_overlap(base, last, BB_SRAM_ALIAS_BASE, BB_SRAM_ALIAS_LAST))
                 {
                     return false;

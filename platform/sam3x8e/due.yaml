@@ -12,5 +12,8 @@ console:
   device: /raw/uart
   pins: { tx: PA9, rx: PA8 }
 
+devices:
+  /dev/gpio0: { device: /raw/pio_data/1, pins: [PB27] } # the "L" LED
+
 leds:
   l: { pin: PB27, active: high, diagnostic: true } # the "L" LED

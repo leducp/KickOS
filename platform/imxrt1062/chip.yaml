@@ -191,6 +191,9 @@ pad:
   default: { pull: keeper, drive: 6, slew: 0, speed: 2 }
   ref: "11.6.170 SW_PAD_CTL_PAD_GPIO_AD_B0_03 SW PAD Control Register, pp.632-633"
 
+# The function select's bit 4, SION, lets the pad be read while it drives. GDIR says which way a pin goes.
+gpio: { input: { word: 0x15 }, output: { word: 0x15 }, ref: "11.6.91 SW_MUX_CTL_PAD_GPIO_B1_00 SW MUX Control Register, p.520; 12.5.2 GPIO Write Mode" }
+
 pinmux:
   shift: 0
   mask: 0xF

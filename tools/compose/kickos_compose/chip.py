@@ -27,7 +27,8 @@ LIMITS = (
 # The fields `interrupts` states in lines, which the built cluster's line_offset moves.
 LINE_LIMITS = ("count", "soft_only_from", "free_from")
 INCLUDE_OUTPUTS = ("chip_mmap.h", "chip_limits.h")
-CHIP_OUTPUTS = ("irq.h", "chip_layout.h", "chip_tables.h", "chip.cmake", "board_pins.h", "board_devices.h")
+CHIP_OUTPUTS = ("irq.h", "chip_layout.h", "chip_tables.h", "chip.cmake", "board_pins.h", "board_devices.h",
+                "gpio_tables.h")
 NAME_NUMBER = re.compile(r"[a-z]+?([0-9]+)")
 
 
@@ -200,6 +201,7 @@ def limit_values(view):
     values.append(("KICKOS_CHIP_DCACHE", int(chip.data_cache), None))
     values.append(("KICKOS_CHIP_MEMORY_TYPE", int(any(unit.memory_type for unit in view.units())), None))
     values.append(("KICKOS_CHIP_SILENT_BUS_GATE", int(silent_gate(view)), None))
+    values.append(("KICKOS_CHIP_GPIO", int(chip.gpio is not None), None))
     rule = region_rule(view)
     if rule is not None:
         values.append(("KICKOS_CHIP_REGION_GRANULE", rule[0], None))
@@ -560,6 +562,142 @@ def device_pin_id(chip, entry, pin):
     return pin_id(chip, pin)
 
 
+def gpio_rows(chip, entry, pins):
+    """The device_pin rows of pins an entry has as GPIOs, each with its pad alone."""
+    return "".join("        {%du, %s, %s, INPUT_SELECT_NONE, nullptr},%s\n"
+                   % (device_pin_id(chip, entry, pin), hex_u(device_pad_word(chip, entry, pin, None, None, None)),
+                      hex_u(chip.pad.release), comment(pin + settings_text(entry, pin), "c"))
+                   for pin in pins)
+
+
+PULL_NAMES = ("none", "up", "down", "keeper", "up_47k", "up_22k")
+
+
+# The settings a program may change, the others being the board file's alone.
+RUN_TIME_SETTINGS = ("pull", "open_drain")
+
+
+def setting_value(name, value):
+    """The number the GPIO class gives a setting's value."""
+    if name == "pull":
+        if value not in PULL_NAMES:
+            raise Failure("the GPIO class has no name for the pull `%s`" % value)
+        return PULL_NAMES.index(value)
+    return int(value)
+
+
+def pad_offer(chip, pin):
+    """struct kos_gpio_offer of one pin, as its initializer."""
+    pad = chip.pad
+    pulls = 1 << PULL_NAMES.index("none")
+    for value in pad.offered(pin, None, "pull"):
+        pulls |= 1 << setting_value("pull", value)
+    flags = []
+    if pin not in chip.gpio.input_only:
+        flags.append("KOS_GPIO_CAN_OUTPUT")
+    if True in pad.offered(pin, None, "open_drain"):
+        flags.append("KOS_GPIO_CAN_OPEN_DRAIN")
+    return "{0x%X, %s}" % (pulls, " | ".join(flags) or "0")
+
+
+def gpio_direction(chip, direction):
+    """(word, mask): the bits that make a pin a GPIO going that way, and the pad's bits it takes beside them."""
+    word, without = chip.gpio.directions[direction]
+    kept = chip.pad.arm
+    for name, values in chip.pad.settings.items():
+        if name not in without:
+            for bits in values.values():
+                kept |= bits
+    if word & kept & ~chip.pad.arm:
+        raise Failure("chip `%s` `gpio` %s word 0x%X sets bits of the pad's settings, 0x%X"
+                      % (chip.name, direction, word, word & kept))
+    return word, kept
+
+
+def emit_gpio(view):
+    """What the GPIO class reads of the chip: its ports, and what each pin's pad takes in which bits."""
+    chip = view.chip
+    lines = [opening(view, "cxx"), "\n#ifndef KICKOS_GPIO_TABLES_H\n#define KICKOS_GPIO_TABLES_H\n"]
+    if chip.gpio is None:
+        lines.append("\n#endif\n")
+        return "".join(lines)
+    if chip.pad is None:
+        raise Failure("chip `%s` states `gpio` and no `pad` to make its pins' words from" % chip.name)
+    numbers = pin_ids(chip)
+    width = port_pins(chip)
+    group = width
+    ports = {}
+    for pin, number in numbers:
+        device = port_bit(chip, pin)[0]
+        group = device.group or width
+        ports.setdefault(number // width, chip.gpio_window(pin))
+    if group > 32:
+        raise Failure("chip `%s` has ports of %d pins, and `group` states how many one register reaches"
+                      % (chip.name, group))
+    lines.append("\n#include <kickos/driver/gpio.h>\n\n#include <stdint.h>\n\nnamespace %s::board\n{\n" % namespace(chip))
+    lines.append("    // Pin n is bit n modulo GPIO_PORT_PINS of its port, and a register reaches GPIO_GROUP_PINS of them.\n"
+                 "    inline constexpr uint32_t GPIO_PORT_PINS = %du;\n"
+                 "    inline constexpr uint32_t GPIO_GROUP_PINS = %du;\n"
+                 "    inline constexpr uint32_t GPIO_PIN_COUNT = %du;\n\n" % (width, group, pin_count(chip)))
+    lines.append("    // The /raw path of each port's window, by port number.\n"
+                 "    inline constexpr char const* gpio_ports[] = {\n")
+    for port in range(max(ports) + 1):
+        path = "nullptr"
+        if port in ports:
+            path = '"%s"' % ports[port]
+        lines.append("        %s,\n" % path)
+    lines.append("    };\n\n"
+                 "    // word makes a pin a GPIO going that way, and pad is the bits of a pad's settings it takes too.\n"
+                 "    struct gpio_direction\n    {\n        uint32_t word;\n        uint32_t pad;\n    };\n")
+    for direction in ("input", "output"):
+        lines.append("    inline constexpr gpio_direction gpio_%s{%s, %s};\n"
+                     % ((direction,) + tuple(hex_u(value) for value in gpio_direction(chip, direction))))
+    if chip.gpio.levels is None:
+        lines.append("    // A register of the port says which way a pin goes.\n"
+                     "#define KICKOS_GPIO_WORD_DRIVES 0\n")
+    else:
+        lines.append("    // The word carries the direction, and gives an output its level with one of these.\n"
+                     "#define KICKOS_GPIO_WORD_DRIVES 1\n"
+                     "    inline constexpr uint32_t gpio_levels[] = {%s, %s};\n"
+                     % tuple(hex_u(value) for value in chip.gpio.levels))
+    default = chip.pad.arm
+    for name, value in chip.pad.default.items():
+        default |= chip.pad.settings[name][value]
+    lines.append("    // The pad of a pin no board device states, and the word that lets a pin go.\n"
+                 "    inline constexpr uint32_t GPIO_PAD_DEFAULT = %s;\n"
+                 "    inline constexpr uint32_t GPIO_RELEASE = %s;\n\n" % (hex_u(default), hex_u(chip.pad.release)))
+    lines.append("    // The bits of each value of the settings a program may change.\n"
+                 "    enum gpio_setting : uint8_t\n    {\n        SET_PULL,\n        SET_OPEN_DRAIN\n    };\n    struct gpio_bits\n    {\n        gpio_setting setting;\n        uint8_t value;\n        uint32_t bits;\n    };\n"
+                 "    inline constexpr gpio_bits gpio_settings[] = {\n")
+    for name in RUN_TIME_SETTINGS:
+        for value, bits in chip.pad.settings.get(name, {}).items():
+            lines.append("        {SET_%s, %d, %s},\n" % (name.upper(), setting_value(name, value), hex_u(bits)))
+    if not any(name in chip.pad.settings for name in RUN_TIME_SETTINGS):
+        lines.append("        {SET_PULL, KOS_GPIO_PULL_NONE, 0u},\n")
+    lines.append("    };\n\n")
+    kinds = []
+    kind_of = [0] * pin_count(chip)
+    for pin, number in numbers:
+        offer = pad_offer(chip, pin)
+        if offer not in kinds:
+            kinds.append(offer)
+        kind_of[number] = kinds.index(offer)
+    lines.append("    // What the pads take, and which of these each pin's is.\n"
+                 "    inline constexpr struct kos_gpio_offer gpio_pads[] = {\n")
+    lines.extend("        %s,\n" % kind for kind in kinds)
+    lines.append("    };\n")
+    if len(kinds) == 1:
+        lines.append("    constexpr uint32_t gpio_pad_kind(uint32_t)\n    {\n        return 0u;\n    }\n")
+    else:
+        lines.append("    inline constexpr uint8_t gpio_pad_rows[] = {\n")
+        for start in range(0, len(kind_of), 16):
+            lines.append("        %s,\n" % ", ".join(str(kind) for kind in kind_of[start:start + 16]))
+        lines.append("    };\n    constexpr uint32_t gpio_pad_kind(uint32_t pin)\n    {\n"
+                     "        return gpio_pad_rows[pin];\n    }\n")
+    lines.append("}\n\n#endif\n")
+    return "".join(lines)
+
+
 def emit_devices(view):
     chip = view.chip
     banner = "Generated by kickos_compose chip from platform/%s/chip.yaml" % chip.name
@@ -577,7 +715,8 @@ def emit_devices(view):
              "    // pin is the number kos_pinmux_set names it by.\n"
              "    // select is the whole kos_pinmux_set word, pad bits included; release returns the pin to an\n"
              "    // undriven input. input_select is NONE where the pin states none, since 0 is a selector.\n"
-             "    // A chip select's select is its pad's settings alone, to which its engine adds the GPIO function.\n"
+             "    // The select of a chip select and of a GPIO device's pin is its pad's settings alone, to which the\n"
+             "    // GPIO class adds the function.\n"
              "    inline constexpr uint32_t INPUT_SELECT_NONE = 0xFFFFFFFFu;\n\n"
              "    struct device_pin\n    {\n        uint32_t pin;\n"
              "        uint32_t select;\n        uint32_t release;\n        uint32_t input_select;\n"
@@ -592,7 +731,10 @@ def emit_devices(view):
     for entry in entries:
         stem = entry.name[len("/dev/"):]
         pins = "nullptr"
-        if entry.pins:
+        if entry.device_class == "gpio":
+            pins = "%s_pins" % stem
+            lines.append("\n    inline constexpr device_pin %s[] = {\n%s    };\n" % (pins, gpio_rows(chip, entry, entry.pins)))
+        elif entry.pins:
             pins = "%s_pins" % stem
             lines.append("\n    inline constexpr device_pin %s[] = {\n" % pins)
             for index, pin in enumerate(entry.pins):
@@ -608,13 +750,8 @@ def emit_devices(view):
         selects = "nullptr"
         if entry.chip_selects:
             selects = "%s_chip_selects" % stem
-            lines.append("    inline constexpr device_pin %s[] = {\n" % selects)
-            for pin in entry.chip_selects:
-                lines.append("        {%du, %s, %s, INPUT_SELECT_NONE, nullptr},%s\n"
-                             % (device_pin_id(chip, entry, pin),
-                                hex_u(device_pad_word(chip, entry, pin, None, None, None)), hex_u(chip.pad.release),
-                                comment(pin + settings_text(entry, pin), "c")))
-            lines.append("    };\n")
+            lines.append("    inline constexpr device_pin %s[] = {\n%s    };\n"
+                         % (selects, gpio_rows(chip, entry, entry.chip_selects)))
         window = window_of(chip, entry.path)
         if window is None:
             raise Failure("device `%s` raw device `%s` has no window of its own" % (entry.name, entry.path))
@@ -694,6 +831,10 @@ def emit_cmake(view):
     if silent_gate(view):
         silent = "ON"
     facts.append("set(KICKOS_CHIP_SILENT_BUS_GATE %s)\n" % silent)
+    gpio = "OFF"
+    if view.chip.gpio is not None:
+        gpio = "ON"
+    facts.append("set(KICKOS_CHIP_GPIO %s)\n" % gpio)
     if view.chip.family is not None:
         facts.append("set(KICKOS_CHIP_FAMILY_DIR \"%s\")\nset(KICKOS_CHIP_FAMILY_SOURCES \"%s\")\n"
                      % (view.chip.family[0], ";".join(view.chip.family[1])))
@@ -941,6 +1082,7 @@ def generate(view):
         "chip.cmake": emit_cmake(view),
         "board_pins.h": emit_board(view),
         "board_devices.h": emit_devices(view),
+        "gpio_tables.h": emit_gpio(view),
     }
 
 

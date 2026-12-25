@@ -19,9 +19,9 @@ BUDGET_KIND = re.compile(r"^\s*X\(\s*([A-Z0-9_]+)\s*,\s*([a-z0-9_]+)\s*,\s*([a-z
 
 DRIVER_FIELDS = ("windows", "lines", "triggers", "entry", "threads", "endpoints", "notifications", "block",
                  "block_cache", "posture", "barrier", "console", "usb_device", "start", "client",
-                 "slots", "authority", "rights", "device")
+                 "slots", "authority", "rights", "device", "chip_selects")
 # A catalogue entry may leave these out.
-DRIVER_OPTIONAL = ("authority", "rights", "device")
+DRIVER_OPTIONAL = ("authority", "rights", "device", "chip_selects")
 # <kickos/sys/rights.h>'s slot-mask width, and one right of its KOS_RIGHTS: X(NAME, name, bit).
 SLOT_BITS = re.compile(r"^#define KOS_BADGE_SLOT_BITS ([0-9]+)u$")
 RIGHT = re.compile(r"^\s*X\(\s*[A-Z0-9_]+\s*,\s*([a-z0-9_]+)\s*,\s*([0-9]+)\s*\)\s*\\?\s*$")

@@ -151,6 +151,8 @@ namespace
             g_held = {PLACE, mmap_k64::DSPI0_BASE, sizeof(mmap_k64::g_dspi0_window),
                       KOS_WINDOW_DEVICE, DEVICE};
             kickos::test::g_second = {};
+            kickos::test::g_added = {{0u, mmap_k64::GPIOA_BASE + mmap_k64::GPIO_STRIDE, mmap_k64::GPIO_STRIDE},
+                                     {1u, gpioc(), mmap_k64::GPIO_STRIDE}};
             g_enables = 0;
             g_enabled_place = NO_PLACE;
             g_enable_rc = 0;
@@ -301,22 +303,28 @@ TEST_F(DspiStall, a_refused_enable_leaves_no_open_bus)
     EXPECT_EQ(g_disables, 0u) << "and closing it disables nothing";
 }
 
-// PTD1, PTD2 and PTD3 at alternative 2, PTC4 as GPIO, in MUX[10:8] (RM 11.5.1).
-TEST_F(DspiStall, the_open_muxes_the_board_pins_then_idles_the_chip_selects_then_clocks_the_block)
+// PTD1, PTD2 and PTD3 at alternative 2, PTC4 as GPIO with its row's pull-up, in MUX[10:8] and
+// PE and PS (RM 11.5.1).
+TEST_F(DspiStall, the_open_idles_the_chip_selects_then_muxes_the_bus_then_clocks_the_block)
 {
     struct Pin
     {
         kos_pin_t pin;
         uint32_t word;
     };
-    constexpr Pin EXPECTED[] = {{97u, 0x200u}, {98u, 0x200u}, {99u, 0x200u}, {68u, 0x100u}};
+    constexpr Pin EXPECTED[] = {{68u, 0x103u}, {97u, 0x200u}, {98u, 0x200u}, {99u, 0x200u}};
     ASSERT_EQ(g_muxed.size(), 4u);
     for (uint32_t i = 0; i < 4u; i++)
     {
         SCOPED_TRACE(i);
         EXPECT_EQ(g_muxed[i].pin, EXPECTED[i].pin);
         EXPECT_EQ(g_muxed[i].word, EXPECTED[i].word);
-        EXPECT_EQ(g_muxed[i].outputs, 0u) << "ahead of the chip selects";
+        uint32_t outputs = CS_BIT;
+        if (i == 0u)
+        {
+            outputs = 0u;
+        }
+        EXPECT_EQ(g_muxed[i].outputs, outputs) << "the bus's pins move once the chip select drives high";
         EXPECT_EQ(g_muxed[i].enables, 0u) << "ahead of the clock";
     }
     EXPECT_EQ(g_outputs_at_enable, CS_BIT) << "the chip select drives high before the clock";
@@ -336,6 +344,35 @@ TEST_F(DspiStall, an_open_whose_pin_is_refused_drives_nothing_and_enables_nothin
     EXPECT_EQ(refused.regs, 0u);
     EXPECT_EQ(reg(gpioc() + PSOR), 0u);
     EXPECT_EQ(reg(gpioc() + PDDR), 0u);
+    EXPECT_EQ(g_enables, 1u) << "the fixture's own open alone";
+}
+
+TEST_F(DspiStall, a_chip_select_stays_driven_through_a_close_and_an_open)
+{
+    ASSERT_EQ(kos_spi_bus_close(&bus_), 0);
+    EXPECT_EQ(reg(gpioc() + PDDR), CS_BIT);
+    g_muxed.clear();
+    struct kos_spi_bus_config const cfg = bus_config();
+    ASSERT_EQ(kos_spi_bus_open(&bus_, BUS, &cfg), 0);
+    for (Muxed const& m : g_muxed)
+    {
+        EXPECT_EQ(m.outputs, CS_BIT);
+    }
+    EXPECT_EQ(reg(gpioc() + PDDR), CS_BIT);
+}
+
+TEST_F(DspiStall, an_open_without_the_window_of_its_chip_select_s_port_is_eacces)
+{
+    kickos::test::g_added.pop_back();
+    reg(gpioc() + PSOR) = 0u;
+    g_muxed.clear();
+    struct kos_spi_bus refused;
+    struct kos_spi_bus_config const cfg = bus_config();
+
+    EXPECT_EQ(kos_spi_bus_open(&refused, BUS, &cfg), -KOS_EACCES);
+    EXPECT_EQ(refused.regs, 0u);
+    EXPECT_EQ(reg(gpioc() + PSOR), 0u);
+    EXPECT_TRUE(g_muxed.empty());
     EXPECT_EQ(g_enables, 1u) << "the fixture's own open alone";
 }
 

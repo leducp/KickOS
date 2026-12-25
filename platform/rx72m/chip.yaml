@@ -191,9 +191,11 @@ devices:
   # reaches every pin's general-I/O switch, the console's included. Each port's DSCR2 sits in
   # /raw/mpc.
   # A pin exists where its port has a PmnPFS register (23.2.2 to 23.2.25, pp.923-961).
+  # PDR, PODR and PIDR of every port, a byte each.
   port:
-    window: [0x0008C000, 0x100]
+    window: [0x0008C000, 0x60]
     pins: 192
+    group: 8
     pin_names:
       format: "P{port}{bit}"
       ports: ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", A, B, C, D, E, F, G, H, J, K, L, M, N, Q]
@@ -201,6 +203,8 @@ devices:
              0xFF, 0x2F, 0xFF, 0xFF, 0xFF, 0x3F, 0xFF]
     symbol: PORT
     ref: "Table 5.1 List of I/O Registers (Address Order), p.243"
+  # PMR, which hands a pin to its peripheral, and the pads: ODR0, ODR1, PCR and DSCR.
+  port_pads: { window: [0x0008C060, 0xA0], owner: kernel, ref: "Table 5.1 List of I/O Registers (Address Order), pp.244-246" }
   # PWPR and every pin's PFS: a holder would route any pin, the console's included, past
   # arch_pinmux_set.
   mpc: { window: [0x0008C100, 0x100], owner: kernel, symbol: MPC, ref: "Table 5.1 List of I/O Registers (Address Order), p.246" }
@@ -323,9 +327,14 @@ pad:
     - { pins: [P36, P40, P41, P42, P43, P44, P45, P46, P47], drive: [0] }
   ref: "Table 22.2 Port Functions, pp.873-874; 22.3.5 to 22.3.9, ODR0 to DSCR2, pp.883-887; 23.2.3 P1n Pin Function Control Register (P1nPFS), p.925; 23.4.1 Procedure for Specifying Input/Output Pin Function, p.977"
 
-# The word's PSEL is judged whenever the word writes PmnPFS, bit 9, whatever its PMR bit: PMR sits
-# in the grantable port window, so a PSEL written with PMR clear would be routed from there. PSEL
-# 0 is no function. ISEL, bit 6, makes the pin an IRQn input whatever the task holds: two pins of
+# PSEL 0 and PMR clear. PDR says which way a pin goes.
+gpio:
+  input: { word: 0x200 }
+  output: { word: 0x200 }
+  ref: "22.3.1 Port Direction Register (PDR), p.879; 22.3.4 Port Mode Register (PMR), p.882; Table 22.2, p.873"
+
+# The word's PSEL is judged whenever the word writes PmnPFS, bit 9, whatever its PMR bit: a PSEL left
+# there with PMR clear is what a later word would route. PSEL 0 is no function. ISEL, bit 6, makes the pin an IRQn input whatever the task holds: two pins of
 # one IRQn can both feed it until a pin interrupt has its own call.
 pinmux:
   shift: 0

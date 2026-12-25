@@ -449,6 +449,14 @@ ARMS = [
     ("form.text", "stm32f411/chip.yaml", [("format: \"PH{bit}\"", "format: \"PH-{bit}\"")], False),
     ("form.duplicate-entry", "stm32f411/chip.yaml", [("format: \"PH{bit}\"", "format: \"PE{bit}\"")], False),
     ("chip.device-unknown", "esp32c6/chip.yaml", [("uart1.tx: 9", "uart2.tx: 9")], False),
+    ("chip.device-unknown", "stm32f411/chip.yaml", [("    drives: gpioh\n", "    drives: gpio\n")], False),
+    ("chip.device-unknown", "stm32f411/chip.yaml", [("    drives: gpioh\n", "    drives: usart1\n")], False),
+    ("chip.pad-word", "mk64f/chip.yaml", [("input: { word: 0x100 }", "input: { word: 0x1000 }")], False),
+    ("form.missing", "mk64f/chip.yaml", [("gpio: { input: { word: 0x100 },", "gpio: {")], False),
+    ("form.enum", "xmc4800/chip.yaml", [("without: [pull]", "without: [pulls]")], False),
+    ("form.missing", "xmc4800/chip.yaml", [("low: 0x200, high: 0x400, ", "low: 0x200, ")], False),
+    ("chip.pad-word", "xmc4800/chip.yaml", [("low: 0x200, high: 0x400,", "low: 0x200, high: 0x800,")], False),
+    ("chip.pad-word", "esp32/chip.yaml", [("  input_only: [GPIO34,", "  input_only: [GPIO24,")], False),
     ("board.name-mismatch", "stm32f411/f411disco.yaml", [("board: f411disco", "board: blackpill")], False),
     ("board.chip-unknown", "stm32f411/f411disco.yaml", [("chip: stm32f411", "chip: stm32f412")], False),
     ("board.device-unknown", "stm32f411/f411disco.yaml", [("device: /raw/usart2", "device: /raw/usart3")], False),
@@ -1088,9 +1096,9 @@ ADMISSION_ARMS = [
       ("{ irq: /raw/usic0/sr0 }", "{ irq: /raw/usic1/sr0 }")], [], True),
     ("supply.hosted-block", "qemu-arm64.yaml", [ARM64_HOSTED, ARM64_CEILING, ARM64_HOSTED_CORE],
      [PLAIN_DRIVER, PLAIN_BLOCK], False),
-    ("encoding.window", "xmc4800-relax.yaml", [], [("  smallest_window: 32\n", "  smallest_window: 0x400\n")], True),
+    ("encoding.window", "xmc4800-relax.yaml", [], [("  smallest_window: 32\n", "  smallest_window: 0x2000\n")], True),
     ("encoding.window", "xmc4800-relax.yaml", [NO_PROTECTION],
-     UNENFORCED + [("  smallest_window: 32\n", "  smallest_window: 0x400\n")], True),
+     UNENFORCED + [("  smallest_window: 32\n", "  smallest_window: 0x2000\n")], True),
     (None, "xmc4800-relax.yaml", [NO_PROTECTION], UNENFORCED + [("  smallest_window: 32\n", "  smallest_window: 0x200\n")],
      False),
     (None, "xmc4800-relax.yaml", [], [("  smallest_window: 32\n", "  smallest_window: 0x200\n")], False),
@@ -1652,6 +1660,27 @@ def board_device(row, expect, chip_edits=K64F_I2C, name="/dev/i2c0"):
     return scenario
 
 
+def gpio_device(device, pins, expect, chip_edits=()):
+    return board_device("    device: %s\n    pins: %s\n" % (device, pins), [("    pins: ",) + e for e in expect],
+                        chip_edits=list(chip_edits), name="/dev/gpio1")
+
+
+def gpio_ports_apart(root):
+    """Two pins of the RX72M's one port device, on two of its ports."""
+    board = os.path.join(root, "rx72m", "rx72m.yaml")
+    write(board, mutate(read(board), [("pins: [P80]", "pins: [P80, P90]")])[0])
+    return run([os.path.join(root, "rx72m", "chip.yaml"), board]), [
+        (board, line_starting(board, "  /dev/gpio0: "), "board.pin-function", "`P90` is on another port than `P80`")]
+
+
+def gpio_on_the_kernels_half(root):
+    """The F411's ports by the device whose pins they are, which the kernel keeps."""
+    board = os.path.join(root, "stm32f411", "f411disco.yaml")
+    write(board, mutate(read(board), [("device: /raw/gpio_data/3", "device: /raw/gpio/3")])[0])
+    return run([os.path.join(root, "stm32f411", "chip.yaml"), board]), [
+        (board, line_starting(board, "  /dev/gpio0: "), "board.device-class", "driven through `/raw/gpio_data/3`")]
+
+
 def uart_device(pins, expect):
     return board_device("    device: /raw/uart1\n    pins: %s\n" % pins, expect, chip_edits=[], name="/dev/uart1")
 
@@ -1928,7 +1957,9 @@ def on_f411(edits, expect, names=None):
     return composed("f411disco.yaml", F411_DEFAULT, edits, expect, names=names, manifest=F411_MANIFEST)
 
 
-C6BLINK = read(os.path.join(TREE, "user", "apps", "esp32c6-wroom", "c6blink", "system.yaml"))
+# Its pin by name too, beside its board device's.
+C6BLINK = read(os.path.join(TREE, "user", "apps", "esp32c6-wroom", "c6blink", "system.yaml")).replace(
+    "    devices: [/raw/gpio]\n", "    devices: [/raw/gpio]\n    pins: [GPIO10]\n")
 
 
 def c6blink(edits, expect, names=None):
@@ -2069,6 +2100,23 @@ BLOCK_DRIVER = ("drivers:\n", "drivers:\n  blkdrv:\n    windows: []\n    lines: 
                 "    notifications: 0\n    block: 1024\n    block_cache: uncached\n    posture: retain\n"
                 "    barrier: none\n    console: false\n    usb_device: false\n    start: blkdrv_start\n    client: []\n    slots: 0\n")
 K64F_BLOCK_TASK = ("tasks:\n", "tasks:\n  - name: blk\n    driver: blkdrv\n    serves: /svc/blk\n    priority: 9\n")
+# A packaged driver that drives the chip selects of its bus, and the K64F SPI task running it.
+SELECT_MANIFEST = mutate(K64F_MANIFEST, [(BLOCK_DRIVER[0], BLOCK_DRIVER[1].replace("blkdrv", "seldrv").replace(
+    "windows: []", "windows: [regs]").replace("block: 1024", "block: none").replace("block_cache: uncached", "block_cache: cached")
+    + "    chip_selects: true\n")])[0]
+K64F_SELECTS = [("chip_selects: [PTC4]", "chip_selects: [PTC4, PTD0]")]
+
+
+def on_selects(devices, expect, names=None, board_edits=()):
+    edits = [("    program: spi_main\n    stack: 2048\n    priority: 9\n    ceiling: 9\n    devices: [/raw/dspi0]\n",
+              "    driver: seldrv\n    serves: /svc/spi\n    priority: 9\n    devices: %s\n" % devices)]
+    platform_edits = ()
+    if board_edits:
+        platform_edits = (("mk64f/frdmk64f.yaml", board_edits),)
+    return composed("frdmk64f.yaml", K64F_SYSTEM, edits, [("    devices: %s" % devices, rule) for rule in expect],
+                    platform_edits=platform_edits, names=names, manifest=SELECT_MANIFEST)
+
+
 K64F_SHARED = ("stdout: kernel\n", "stdout: kernel\nshared:\n  - name: /shm/state\n    size: 16\n    cache: uncached\n")
 K64F_CACHED = [("\ndata_cache: false\n", "\n")]
 ARM64_SCRATCH = [("  gpio: { window", "  scratch: { window: [0x09020000, 0x100] }\n  gpio: { window")]
@@ -2506,6 +2554,22 @@ SCENARIOS = [
     ("board.pin-signal", board_device("    device: /raw/dspi0\n    pins: { scl: PTD2, sda: PTD1 }\n",
                                       [("    pins: ", "board.pin-signal", "`PTD2` carries `dspi0.sout`, not `dspi0.sck`"),
                                        ("    pins: ", "board.pin-signal", "`PTD1` carries `dspi0.sck`, not `dspi0.sout`")])),
+    (None, gpio_device("/raw/gpio/2", "[{ pin: PTC1, pull: up }, PTC2]", [])),
+    (None, gpio_device("/raw/gpio/2", "[{ pin: PTC1, open_drain: true, drive: 1 }]", [])),
+    ("form.missing", board_device("    device: /raw/gpio/2\n", [("    device: /raw/gpio/2", "form.missing", "needs `pins`")],
+                                  chip_edits=[], name="/dev/gpio1")),
+    ("form.missing", gpio_device("/raw/gpio/2", "[]", [("form.missing", "list none, and the device is the pins it drives")])),
+    ("board.device-class", gpio_on_the_kernels_half),
+    ("board.pin-function", gpio_device("/raw/gpio/2", "[PTC1, PTD1]", [
+        ("board.pin-function", "`PTD1` is a pin of `/raw/gpio/3`, not of `/raw/gpio/2`")])),
+    ("board.pin-not-gpio", gpio_device("/raw/gpio/2", "[PTC1]", [("board.pin-not-gpio", "`PTC1` has no `gpio` function")],
+                                       [("bits: [0x3F0FFFFF, 0x00FF3FFF, 0x000FFFFF,", "bits: [0x3F0FFFFF, 0x00FF3FFF, 0x000FFFFD,")])),
+    ("board.pad-setting", gpio_device("/raw/gpio/2", "[{ pin: PTC1, pull: keeper }]", [
+        ("board.pad-setting", "takes `pull` none, up, down alone")])),
+    ("board.device-class", board_device("    device: /raw/uart1\n    pins: [PTC4]\n",
+                                        [("    device: /raw/uart1", "board.device-class", "is of class `gpio` on `/raw/uart1`")],
+                                        chip_edits=[], name="/dev/gpio1")),
+    ("board.pin-function", gpio_ports_apart),
     ("form.missing", board_device("    device: /raw/dspi0\n",
                                   [("    device: ", "form.missing", "needs `pins`: `scl`, `sda`")])),
     ("form.unknown-field", board_device("    device: /raw/dspi0\n    protocol: i2c\n    pins: { scl: PTD1, sda: PTD2 }\n",
@@ -2528,7 +2592,7 @@ SCENARIOS = [
     ("form.unknown-field", board_alone_broken_chip),
     ("board.pin-function", console_on_instance),
     ("board.pin-not-gpio", without_gpio("stm32f411/chip.yaml", [f411_ports(d="0xEFFF"), ("\npins:\n", "\npins:\n  PD12: {}\n")],
-                                        "stm32f411/f411disco.yaml", "  ld4: ")),
+                                        "stm32f411/f411disco.yaml", "  ld4: ", also="  /dev/gpio0: ")),
     ("board.pin-not-gpio", without_gpio("stm32f411/chip.yaml", [f411_ports(e="0xFFF7"), ("\npins:\n", "\npins:\n  PE3: {}\n")],
                                         "stm32f411/f411disco.yaml", "    chip_select: ", also="    chip_selects: ")),
     ("board.pin-not-gpio", without_gpio("mk64f/chip.yaml", [("0x000FFFFF, 0x0000FFFF,", "0x000FFFEF, 0x0000FFFF,")],
@@ -2570,6 +2634,8 @@ SCENARIOS = [
                                        names="the composition's `dynamic_devices` holds `/raw/dma1`")),
     (None, on_f411([F411_DMA, F411_BUS_MASTER], [])),
     (None, on_f411([("heap: 8192\n", "heap: 8192\ndynamic_devices: [/raw/usart1]\n")], [])),
+    ("ownership.kernel", on_f411([("heap: 8192\n", "heap: 8192\ndynamic_devices: [/raw/gpio/3]\n")],
+                                 [("dynamic_devices: ", "ownership.kernel")], names="through `/raw/gpio_data/3`")),
     ("form.scope", on_f411([F411_BUS_MASTER], [("accepts: ", "form.scope")])),
     ("ownership.kernel", on_c6([("    devices: [/raw/gpio]", "    devices: [/raw/gpio, /raw/gpio_matrix]")],
                                [("    devices: ", "ownership.kernel")])),
@@ -2595,8 +2661,8 @@ SCENARIOS = [
                                   [("lines: { alarm: 34 }", "lines: { alarm: 30 }")])),
     ("form.name", on_arm64([], [("virt_arm64/chip.yaml", "  Rtc: ", "form.name")],
                            [("  rtc: { window", "  Rtc: { window")])),
-    ("ownership.device", on_k64f([("[/raw/dspi0]", "[/raw/gpio/1]")],
-                                 [("    devices: [/raw/gpio/1] #", "ownership.device")])),
+    ("ownership.device", on_k64f([("[/raw/dspi0]", "[/raw/gpio/3]"), ("[/raw/gpio/1] #", "[/raw/gpio/3] #")],
+                                 [("    devices: [/raw/gpio/3] #", "ownership.device")])),
     (None, on_k64f([], [], manifest=K64F_MANIFEST)),
     (None, on_k64f([("[/raw/gpio/1] # leds", "[/raw/gpio/0] # leds"),
                     (K64F_LEDS, "# leds\n    accepts: [device_not_isolated]\n")], [], manifest=K64F_MANIFEST)),
@@ -2606,6 +2672,13 @@ SCENARIOS = [
     ("enforcement.port-bank", on_k64f([K64F_LEDS_ISOLATED], [("    devices: [/raw/gpio/1]", "enforcement.port-bank")],
                                       manifest=K64F_MANIFEST, names="console pin `rx`")),
     (None, on_k64f([("[/raw/gpio/1] # leds", "[/raw/gpio/4] # leds"), K64F_LEDS_ISOLATED], [], manifest=K64F_MANIFEST)),
+    ("enforcement.port-bank", on_k64f([("[/raw/gpio/1] # leds", "[/raw/gpio/4] # leds"), K64F_LEDS_ISOLATED,
+                                       ("devices: [/raw/dspi0]\n", "devices: [/raw/dspi0]\n    pins: [PTE24]\n")],
+                                      [("    devices: [/raw/gpio/4]", "enforcement.port-bank")],
+                                      manifest=K64F_MANIFEST, names="`PTE24`, task `spi`'s")),
+    (None, on_k64f([("[/raw/gpio/1] # leds", "[/raw/gpio/4] # leds"),
+                    (K64F_LEDS, "# leds\n    accepts: [device_not_isolated]\n    pins: [PTE24]\n")], [],
+                   manifest=K64F_MANIFEST)),
     ("enforcement.coarse-gate",
      on_k64f([("[/raw/dspi0]\n    accepts: [device_not_isolated, coarse_gate]", "[/raw/dspi0]\n    accepts: [device_not_isolated]")],
              [("    devices: [/raw/dspi0]", "enforcement.coarse-gate")], manifest=K64F_MANIFEST)),
@@ -2623,6 +2696,13 @@ SCENARIOS = [
     ("memory.uncached", on_k64f([K64F_BLOCK_TASK], [("    driver: blkdrv", "memory.uncached")], K64F_CACHED,
                                 manifest=mutate(K64F_MANIFEST, [BLOCK_DRIVER])[0])),
     (None, on_k64f([K64F_BLOCK_TASK], [], manifest=mutate(K64F_MANIFEST, [BLOCK_DRIVER])[0])),
+    (None, on_selects("[/raw/dspi0, /raw/gpio/2]", [])),
+    ("driver.window-role", on_selects("[/raw/dspi0]", ["driver.window-role"], "lacks `/raw/gpio/2`, the port that pin")),
+    ("driver.window-role", on_selects("[/raw/dspi0, /raw/gpio/3]", ["driver.window-role", "driver.window-role"], "seldrv")),
+    (None, on_selects("[/raw/dspi0, /raw/gpio/3, /raw/gpio/2]", [], board_edits=K64F_SELECTS)),
+    ("driver.window-role", on_selects("[/raw/dspi0, /raw/gpio/2]", ["driver.window-role"],
+                                      "drives chip select `PTD0` of board device `/dev/spi0`, and lacks `/raw/gpio/3`",
+                                      K64F_SELECTS)),
     (None, on_k64f([K64F_SHARED], [], manifest=K64F_MANIFEST)),
     (None, on_k64f([K64F_SHARED, ("ends: never\n", "ends: never\naccepts: [no_protection]\n"),
                     ("[/raw/dspi0]\n    accepts: [device_not_isolated, coarse_gate]", "[/raw/dspi0]"),

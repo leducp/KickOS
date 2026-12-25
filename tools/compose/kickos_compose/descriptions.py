@@ -31,7 +31,7 @@ CHIP_FIELDS = (
     "version", "chip", "manual", "arch", "protection", "cores",
     "partition_gate", "data_cache", "interrupts", "timebase", "c", "reserved",
     "devices", "memory", "pins", "esptool_image", "family", "exits_on_fault", "cpu",
-    "stack_limit", "apertures", "pad", "pinmux",
+    "stack_limit", "apertures", "pad", "pinmux", "gpio",
 )
 FAMILY_FIELDS = ("dir", "sources")
 # A path below arch/, one name per level and no level above it.
@@ -47,7 +47,7 @@ CORE_RELEASES = ("psci", "chip")
 DEVICE_FIELDS = (
     "window", "ports", "channels", "blocks", "count", "stride", "lines", "bus_master", "owner", "sysreg", "host",
     "privileged_registers", "cluster", "ref", "symbol", "gate_register", "module_gate", "classes", "pins",
-    "pin_names",
+    "pin_names", "group", "drives",
 )
 PIN_NAMES_FIELDS = ("format", "ports", "first", "bits", "ref")
 MEMORY_FIELDS = ("size", "base", "at", "cluster", "arena", "bank_line", "link", "ref", "symbol")
@@ -83,7 +83,7 @@ BOARD_MEMORY_FIELDS = ("size", "base", "cluster", "link", "ref", "symbol")
 PIN_FUNCTION_FIELDS = ("function", "input_select", "input_bits", "ref")
 # A board device's class is its entry name less `/dev/` and its number. Each class lists its pin
 # roles in the order board_devices.h states them; a class with no roles lists its pins freely.
-DEVICE_CLASSES = {"i2c": ("scl", "sda"), "spi": (), "uart": ("tx", "rx", "rts", "cts")}
+DEVICE_CLASSES = {"i2c": ("scl", "sda"), "spi": (), "uart": ("tx", "rx", "rts", "cts"), "gpio": ()}
 # The roles a device may lack. A board may leave any role of such a class unwired.
 OPTIONAL_ROLES = {"uart": ("rts", "cts")}
 # The classes whose engine cannot run a board device that states no pins.
@@ -98,6 +98,12 @@ PAD_LEVELS = ("drive", "slew", "speed")
 PAD_SETTINGS = ("pull", "open_drain") + PAD_LEVELS
 PULL = re.compile(r"none|keeper|(up|down)(_[0-9]+k)?")
 PINMUX_FIELDS = ("shift", "mask", "when", "gpio", "matrix", "inputs", "ref")
+# How a word makes a pin a GPIO, in each direction. `without` lists the settings a direction has no use
+# for, on a chip where their bits would mean something else there.
+GPIO_FIELDS = ("input", "output", "input_only", "ref")
+GPIO_DIRECTION_FIELDS = ("word", "without")
+# What the word of an output adds to start it at a level, on a chip whose word carries the direction.
+GPIO_LEVEL_FIELDS = ("low", "high")
 MATRIX_FIELDS = ("shift", "mask", "when", "gpio", "signals", "lacks", "ref")
 # A level LED lights at its `active` level; an addressable one is sent its state as data.
 LED_KINDS = ("level", "addressable")
@@ -141,6 +147,11 @@ class Device:
         # its first port where it states one.
         self.pin_names = None
         self.first_port = None
+        # The pins one register reaches, where that is fewer than a port's.
+        self.group = None
+        # The port device whose pins this one's window drives, instance for instance, and its node.
+        self.drives = None
+        self.drives_node = None
         self.lines = {}
         self.sources = {}
         self.owner = None
@@ -257,6 +268,8 @@ class BoardDevice:
         self.function_prefix = function_prefix
         self.pins = pins
         self.chip_selects = chip_selects
+        # The class its name states.
+        self.device_class = None
         # The class whose roles its pins take, or None for an entry of a class with none.
         self.role_class = None
         # [(role, selector or None)] of each pin, beside `pins`, under such a class: None where a
@@ -325,6 +338,18 @@ class PinMux:
         self.ref = None
 
 
+class Gpio:
+    """How the GPIO class makes a pin of this chip an input and an output."""
+
+    def __init__(self):
+        # {direction: (word, [the settings it leaves out])}
+        self.directions = {}
+        # (low, high), or None where a register of the port says which way a pin goes.
+        self.levels = None
+        # The pins with no output.
+        self.input_only = ()
+
+
 class Protection:
     def __init__(self, unit):
         self.unit = unit
@@ -363,6 +388,8 @@ class Chip:
         self.pad = None
         # PinMux, or None on a chip whose pins have no function to select.
         self.pinmux = None
+        # Gpio, or None on a chip the GPIO class does not run on.
+        self.gpio = None
         self.manual = None
         self.arch = None
         # {cluster: arch} for a part whose clusters carry their own
@@ -407,6 +434,28 @@ class Chip:
         # and each as a Window.
         self.apertures = []
         self.aperture_windows = []
+
+    def driving(self, name, rest):
+        """The /raw path of the device whose `drives` names device `name`, down to the instance `rest`
+        spells, or None where none does."""
+        for device in self.devices.values():
+            if device.drives == name:
+                return "/raw/" + "/".join([device.name] + rest)
+        return None
+
+    def gpio_window(self, pin):
+        """The /raw path of the window that drives `pin` as a GPIO, or None."""
+        function = (self.pins or {}).get(pin, {}).get("gpio")
+        if function is None:
+            return None
+        parts = function.split(".")[:-1]
+        return self.driving(parts[0], parts[1:]) or "/raw/" + "/".join(parts)
+
+    def gpio_group(self, pin):
+        """(window, group): the registers `pin` is a bit of."""
+        parts = self.pins[pin]["gpio"].split(".")
+        device = self.devices[parts[0]]
+        return (self.gpio_window(pin), int(parts[-1]) // (device.group or device.pins))
 
 
 # A part with no clusters reaches its windows as one view, named by None.
@@ -486,7 +535,11 @@ def check_chip(path, text, report):
         chip.pad = check_pad(f, top["pad"])
     if "pinmux" in top:
         chip.pinmux = check_pinmux(f, chip, top["pinmux"], "`pinmux`", PINMUX_FIELDS)
+    if "gpio" in top:
+        chip.gpio = check_gpio(f, chip, top["gpio"])
     for device in chip.devices.values():
+        if device.drives is not None:
+            check_drives(f, chip, device)
         if any(device.classes.values()) and "pad" not in top:
             f.refuse(device.node, "chip.pad-word",
                      "device `%s` states the pin roles of a class, and the chip states no `pad` to make its "
@@ -495,6 +548,11 @@ def check_chip(path, text, report):
         check_chip_pins(f, top["pins"], chip, devices)
     if chip.pins is not None:
         name_port_pins(f, chip)
+        if chip.gpio is not None:
+            for pin, node in chip.gpio.input_only:
+                if pin is not None and "gpio" not in chip.pins.get(pin, ()):
+                    f.refuse(node, "chip.pad-word", "`gpio` input_only names `%s`, which is no GPIO of this chip" % pin)
+            chip.gpio.input_only = [pin for pin, node in chip.gpio.input_only]
     check_overlaps(f, chip, windows)
     check_apertures(f, top, root, chip, windows)
     check_gate_edges(f, chip, windows)
@@ -1213,6 +1271,11 @@ def check_device(f, chip, key, value, windows):
         device.pins = check_size(f, values["pins"], "%s pins" % what, 16)
     if "pin_names" in values:
         check_pin_names(f, values["pin_names"], device, what)
+    if "group" in values:
+        device.group = check_size(f, values["group"], "%s group" % what, 16)
+    if "drives" in values:
+        device.drives = f.name(values["drives"], "%s drives" % what, IDENTIFIER)
+        device.drives_node = values["drives"]
     if device.window is not None and len(shapes) == 1:
         base, size = device.window
         if device.count is not None and device.stride is not None:
@@ -1513,6 +1576,53 @@ def check_pinmux(f, chip, node, what, allowed):
     if None in (mux.shift, mux.mask, *mux.signals.values(), *mux.gpio, *mux.when) or len(mux.when) != 2:
         return None
     return mux
+
+
+def check_gpio(f, chip, node):
+    values = f.fields(node, "`gpio`", GPIO_FIELDS, ("input", "output"))
+    if values is None or "input" not in values or "output" not in values:
+        return None
+    gpio = Gpio()
+    for direction in ("input", "output"):
+        what = "`gpio` %s" % direction
+        fields = GPIO_DIRECTION_FIELDS
+        if direction == "output":
+            fields = fields + GPIO_LEVEL_FIELDS
+        stated = f.fields(values[direction], what, fields, ("word",))
+        if stated is None or "word" not in stated:
+            return None
+        word = f.integer(stated["word"], "%s word" % what, 32)
+        if word is None:
+            return None
+        if chip.pad is not None:
+            check_pad_word(f, chip.pad, stated["word"], "%s word" % what, word)
+        without = []
+        if "without" in stated:
+            without = [f.enum(item, "%s without" % what, PAD_SETTINGS)
+                       for item in f.sequence(stated["without"], "%s without" % what) or ()]
+        gpio.directions[direction] = (word, without)
+        levels = [name for name in GPIO_LEVEL_FIELDS if name in stated]
+        if len(levels) == 1:
+            f.refuse(values[direction], "form.missing", "%s states `%s` alone, and an output starts at either level"
+                     % (what, levels[0]))
+        elif levels:
+            gpio.levels = tuple(f.integer(stated[name], "%s %s" % (what, name), 32) for name in levels)
+            for name, bits in zip(levels, gpio.levels):
+                if bits is not None and chip.pad is not None:
+                    check_pad_word(f, chip.pad, stated[name], "%s %s" % (what, name), bits)
+    if "input_only" in values:
+        gpio.input_only = [(f.name(item, "`gpio` input_only", PIN), item)
+                           for item in f.sequence(values["input_only"], "`gpio` input_only") or ()]
+    check_ref(f, values)
+    return gpio
+
+
+def check_drives(f, chip, device):
+    """`drives`: a second window onto a port device's pins, one instance for each of its own."""
+    port = chip.devices.get(device.drives)
+    if port is None or port.pins is None or port.count != device.count:
+        f.refuse(device.drives_node, "chip.device-unknown",
+                 "device `%s` drives the pins of `%s`, which is no device of as many ports" % (device.name, device.drives))
 
 
 def check_pad_word(f, pad, node, what, word):
@@ -2191,6 +2301,11 @@ def check_board(path, text, report, chips, boards):
                 settings = {}
                 if "pins" not in values and device_class in PINNED_CLASSES and signals:
                     f.refuse(value, "form.missing", "%s needs `pins`: %s" % (what, role_prose(signals)))
+                elif device_class == "gpio":
+                    if signals is not None and "pins" in values:
+                        check_gpio_pins(f, chip, values["pins"], "%s pin" % what, device, used, settings)
+                    elif signals is not None:
+                        f.refuse(value, "form.missing", "%s needs `pins`, the pins it drives" % what)
                 elif signals and "pins" in values:
                     roles = check_role_pins(f, chip, values["pins"], "%s pin" % what, device, device_class, signals,
                                             used, settings)
@@ -2214,6 +2329,7 @@ def check_board(path, text, report, chips, boards):
                 if device is not None and device_class is not None:
                     entry = BoardDevice(entry_name, f.path(values["device"], "%s device" % what), device, pins,
                                         chip_selects)
+                    entry.device_class = device_class
                     entry.settings = settings
                     if signals:
                         entry.role_class = device_class
@@ -2572,6 +2688,15 @@ def check_device_name(f, node, name, what):
 
 def check_device_class(f, chip, node, what, device, device_class):
     offered = chip.devices[device.split(".")[0]].classes
+    if device_class == "gpio" and chip.gpio is not None:
+        if "/raw/" + device.replace(".", "/") in {chip.gpio_window(pin) for pin in chip.pins or ()}:
+            return {}
+        parts = device.split(".")
+        driving = chip.driving(parts[0], parts[1:])
+        if driving is not None:
+            f.refuse(node, "board.device-class", "%s is on `/raw/%s`, which the kernel keeps: its pins are driven "
+                     "through `%s`" % (what, "/".join(parts), driving))
+            return None
     if device_class not in offered:
         can = "whose chip entry lists no class"
         if offered:
@@ -2580,6 +2705,32 @@ def check_device_class(f, chip, node, what, device, device_class):
                  "%s is of class `%s` on `/raw/%s`, %s" % (what, device_class, device.replace(".", "/"), can))
         return None
     return offered[device_class]
+
+
+def check_gpio_pins(f, chip, node, what, device, used, settings):
+    """The pins of a `/dev/gpio` row, which one access to its device reaches together. A setting is judged for
+    the pad, since the row does not say which way its pins go."""
+    group = None
+    items = f.sequence(node, "%ss" % what)
+    if items is not None and not items:
+        f.refuse(node, "form.missing", "%ss list none, and the device is the pins it drives" % what)
+    for item in items or ():
+        pin_node, stated = split_pin(f, item, what)
+        pin = None
+        if pin_node is not None:
+            pin = check_gpio_pin(f, chip, pin_node, what, used)
+        if pin is None:
+            continue
+        reached = chip.gpio_group(pin)
+        if reached[0] != "/raw/" + device.replace(".", "/"):
+            f.refuse(pin_node, "board.pin-function", "%s `%s` is a pin of `%s`, not of `/raw/%s`"
+                     % (what, pin, reached[0], device.replace(".", "/")))
+        elif group is not None and reached != group[0]:
+            f.refuse(pin_node, "board.pin-function", "%s `%s` is on another port than `%s`, and one access reaches "
+                     "the pins of one port" % (what, pin, group[1]))
+        else:
+            group = group or (reached, pin)
+            check_pad_settings(f, chip, stated, what, pin, None, settings)
 
 
 def role_prose(signals):

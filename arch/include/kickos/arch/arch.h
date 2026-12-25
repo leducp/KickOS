@@ -373,8 +373,10 @@ int arch_periph_reg_write(uintptr_t base, uintptr_t offset, uint32_t value);
 // Write `word`, the chip's encoding of a function and pad, to pin `pin`, its number in the chip
 // file. The kernel has judged the number, the pin's holder and the word's function before the
 // call. A backend refuses before its first write. The word sets the pin's
-// function and its pad: pull, open drain, drive and slew. What it does not carry stays as the last
-// holder left it, the pin's output level for one; docs/reference/porting.md lists it per chip.
+// function and its pad: pull, open drain, drive and slew. On a chip whose word also carries a GPIO's
+// direction (STM32F411, XMC4800, SAM3X8E, RP2040, RP2350) it sets that, and an output's level where it
+// states one, so that no other level is driven and an open-drain line is never driven high. What the
+// word does not carry stays as the last holder left it; docs/reference/porting.md lists it per chip.
 // Return 0, -KOS_EINVAL for bits the chip does not define, or -KOS_ENOSYS without a backend.
 int arch_pinmux_set(uint32_t pin, uint32_t word);
 
@@ -812,8 +814,8 @@ struct arch_reserved_span arch_port_apertures(void);
 // port the chip does not list or a bit its mask withholds. The caller checks possession.
 int arch_port_reg_write(uint16_t port, uint8_t value);
 
-// Whether Cortex-M bit-band aliases exist. If set, device grants must reject
-// both alias windows. The default returns zero; chips with aliases return one.
+// Whether Cortex-M bit-band aliases exist. If set, device grants reject both alias
+// windows, but for a window in the peripherals' that is one of arch_window_apertures whole. The default returns zero; chips with aliases return one.
 int arch_bitband_present(void);
 
 // Whether the chip's bus gate lets this node reach all of [base, base + size) the way a device

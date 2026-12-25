@@ -64,7 +64,7 @@ class Emitted(unittest.TestCase):
         path = os.path.join(self.systems, "pins.yaml")
         write(path, mutate(local, [("stdout: kernel\n", "board: frdmk64f\nstdout: kernel\nheap: 0\n"),
                                    ("    program: main\n", "    program: main\n    stack: 4096\n"),
-                                   ("    devices: [/raw/dspi0]\n",
+                                   ("    devices: [/raw/dspi0, /raw/gpio/2]\n",
                                     "    devices: [/raw/dspi0]\n    pins: [PTB21, PTD1]\n")])[0])
         manifest = os.path.join(self.scratch, "manifest.yaml")
         write(manifest, K64F_MANIFEST)
@@ -77,6 +77,16 @@ class Emitted(unittest.TestCase):
         with mock.patch.object(emit, "PIN_LIMIT", 4):
             report, table = emit.table_of(path, manifest)
         self.assertIn("gives one task 5 pins, past the 4 it carries", " ".join(str(r) for r in report.refusals))
+
+    def test_a_window_under_the_smallest_region_is_whole_eighths_of_one(self):
+        coarse = types.SimpleNamespace(smallest_window=0x100, window_rule="pow2")
+        fine = types.SimpleNamespace(smallest_window=0x20, window_rule="pow2")
+        base = 0xD0000000
+        for at, size, answer in ((0, 0x40, True), (0x40, 0x60, True), (0xE0, 0x20, True), (0, 0x100, True),
+                                 (0xE0, 0x40, False), (0x10, 0x40, False), (0, 0x30, False), (0, 0, False)):
+            with self.subTest(at=at, size=size):
+                self.assertEqual(composition.encodable(coarse, base + at, size), answer)
+        self.assertFalse(composition.encodable(fine, base, 0x60))
 
     def test_a_hosted_driver_s_pins_are_its_host_s(self):
         host = composition.Task(0, None)

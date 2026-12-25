@@ -16,6 +16,7 @@ console:
 
 # RIIC1: SCL1 on CN1 pin 10 (board Table 5-1) and SDA1 on CN4 pin 5 (board Table 5-6).
 devices:
+  /dev/gpio0: { device: /raw/port, pins: [P80] } # LED6
   /dev/i2c0:
     device: /raw/riic1
     pins: { scl: { pin: P21, drive: 1 }, sda: { pin: P20, drive: 1 } }

@@ -24,6 +24,7 @@ parts:
     pins: [PA5, PA6, PA7]
 
 devices:
+  /dev/gpio0: { device: /raw/gpio_data/3, pins: [PD12] } # the green LED
   /dev/spi0:
     device: /raw/spi1
     pins: [{ pin: PA5, speed: 2 }, PA6, { pin: PA7, speed: 2 }]

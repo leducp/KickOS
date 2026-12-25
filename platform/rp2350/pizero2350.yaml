@@ -14,6 +14,9 @@ console:
   device: /raw/uart1
   pins: { tx: GPIO4, rx: GPIO5 }
 
+devices:
+  /dev/gpio0: { device: /raw/sio_gpio, pins: [GPIO17] } # a free header pin
+
 # The board's QSPI flash, a W25Q128JVSI.
 memory:
   xip_flash:

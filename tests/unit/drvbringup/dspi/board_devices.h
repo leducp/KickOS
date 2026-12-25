@@ -38,7 +38,7 @@ namespace kickos::mk64f::board
         {99u, 0x200u, 0u, INPUT_SELECT_NONE, nullptr},
     };
     inline constexpr device_pin spi0_chip_selects[] = {
-        {68u, 0x0u, 0x0u, INPUT_SELECT_NONE, nullptr},
+        {68u, 0x3u, 0x0u, INPUT_SELECT_NONE, nullptr}, // pull up
     };
 
     inline constexpr device_pin spi2_chip_selects[] = {

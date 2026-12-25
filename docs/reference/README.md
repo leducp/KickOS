@@ -29,6 +29,8 @@ and, for hardware facts, the TRM section.)
 - **`bus-service.md`** -- the SPI/I2C bus-service wire ABI over call/reply: `kos_bus_req`/`seg`/
   `rsp`/`cfg`, the inline budget, the segment model, chip-select policy, and the neutral client
   wrapper.
+- **`gpio.md`** -- the GPIO class: what a program writes, what each chip has, and what the holder of a port's
+  window can reach beside its own pins.
 - **`telemetry.md`** -- the trace wire-format: the record layout, the pure encoders/decoders,
   and the golden-vector source of truth.
 - **`bench.md`** -- the bench chain (`../../tools/bench/`): the flash-and-capture order per

@@ -144,6 +144,22 @@ namespace
         EXPECT_FALSE(admitted(SRAM_ALIAS, DEVICE_SIZE, DEV)) << "the SRAM alias";
     }
 
+    // A chip states an alias window as an aperture of its own to grant it.
+    TEST_F(ReservedOverlap, a_bit_band_alias_that_is_an_aperture_whole_is_a_device_window)
+    {
+        g_region_seam.bitband = 1;
+        struct arch_reserved_block const alone[] = {{PERI_ALIAS, 2u * DEVICE_SIZE},
+                                                    {SRAM_ALIAS, DEVICE_SIZE},
+                                                    {alias_of(LOW), DEVICE_SIZE}};
+        struct arch_reserved_span const stated = g_region_seam.apertures;
+        g_region_seam.apertures = arch_reserved_span(alone);
+        EXPECT_TRUE(admitted(PERI_ALIAS, 2u * DEVICE_SIZE, DEV));
+        EXPECT_FALSE(admitted(PERI_ALIAS, DEVICE_SIZE, DEV)) << "half of it";
+        EXPECT_FALSE(admitted(SRAM_ALIAS, DEVICE_SIZE, DEV)) << "the SRAM's alias, whatever is stated";
+        EXPECT_FALSE(admitted(alias_of(LOW), DEVICE_SIZE, DEV)) << "a reserved block's, whatever is stated";
+        g_region_seam.apertures = stated;
+    }
+
     TEST_F(ReservedOverlap, a_reserved_block_is_no_device_window)
     {
         EXPECT_FALSE(admitted(LOW, LOW_SIZE, DEV));

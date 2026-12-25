@@ -153,6 +153,8 @@ class Driver:
         # The device slots its service keys on each client's badge, the badge a slot mask; 0 for
         # a service keying nothing on one.
         self.slots = 0
+        # It drives the chip selects of its bus, and holds the GPIO port of each after its window roles.
+        self.chip_selects = False
         # The authority its entry thread runs START with, by name; its other threads take none.
         self.authority = []
         # The rights its protocol checks on a client's badge, by name; a use naming none holds all.
@@ -495,6 +497,8 @@ def check_driver(f, node, what, manifest):
         driver.console = f.boolean(values["console"], "%s console" % what) is True
     if "usb_device" in values:
         driver.usb_device = f.boolean(values["usb_device"], "%s usb_device" % what) is True
+    if "chip_selects" in values:
+        driver.chip_selects = f.boolean(values["chip_selects"], "%s chip_selects" % what) is True
     if "start" in values:
         driver.start = f.name(values["start"], "%s start" % what, C_IDENTIFIER)
     if "device" in values:
