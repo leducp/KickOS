@@ -296,9 +296,9 @@ and gates on CDC host-drain, so app/boot output is dropped; UART0 does not.
   (`TTBR0_EL1` and `TTBR1_EL1`) where Sv39/Sv48 have `satp` alone and x86_64 has `cr3` alone, its
   app window is IDENTITY-linked where the RISC-V one links at `0x40000000`
   and loads at `0x80200000`. Its image gates are
-  FIFTEEN:
+  THIRTEEN:
   `qemu_arm64_hello`, `qemu_arm64_selftest`, `qemu_arm64_fault_dump`, `qemu_arm64_deadstack`,
-  `qemu_arm64_stack_guard`, `qemu_arm64_kernel_half`, `qemu_arm64_faultsurvive`,
+  `qemu_arm64_faultsurvive`,
   `qemu_arm64_tlsprobe`, `qemu_arm64_errnoprobe`, `qemu_arm64_fp_switch` and, since 2026-08-29,
   `qemu_arm64_panicgate1` through `qemu_arm64_panicgate5`; plus the `host`-labelled gates every
   build tree registers, one of which is the fleet-wide `ascii` gate and one `console_reach`,
@@ -429,8 +429,8 @@ and gates on CDC host-drain, so app/boot output is dropped; UART0 does not.
     maps it or opens it in the task's I/O permission bitmap, and it cannot execute a privileged
     instruction, raise its own privilege level or write the MSR the syscall entry takes its
     pointer from.
-    `../../tests/integration/check_kernel_half_x86_64.sh` witnesses the kernel half: a ring-3 read
-    of kernel state is killed by a page fault on a PRESENT page, not a missing one.
+    The self-test arm `kernel_state_unreachable` witnesses the kernel half: a ring-3 read of this
+    core's GDT or of the IDT ends the task that made it.
   - **SMEP and SMAP keep the kernel out of user pages.** The floor requires both, every core sets
     both in CR4 and never lifts them, and the kernel reaches a task's memory only through
     `arch_aspace_acquire`'s kernel-half view. RFLAGS.AC would lift SMAP and ring 3 can set it, so
@@ -1180,8 +1180,8 @@ re-deriving the per-region counts as a whole-suite one.
   regions' bodies. They all land in `<build>/user/apps/common/selftest/` with the usual `.elf` /
   `.bin` / `.hex`.
 - Each image declares only the instances of `stpeer`, the selftest's peer program, that its own
-  arms hold at once: none, or up to four. Its composition is the board's with the other peer
-  declarations cut, written to `<build>/user/apps/common/selftest/peers<k>/`, so a part pays in
+  arms hold at once: none, or up to four. Its composition is the board's with those peer
+  declarations added, written to `<build>/user/apps/common/selftest/peers<k>/`, so a part pays in
   RAM and flash only for its own peers' images. The part holding `task_watch_reports` also
   declares one instance of `stserve`, the same sources under a name of their own, which serves the
   endpoint that arm passes it; a create of `stpeer` never takes it.
@@ -1372,7 +1372,7 @@ Five things read across the whole table.
   straight to the armv7m reporter, which prints the register dump and labels it `=== MPU FAULT ===`
   only when the CFSR MMFSR byte is set; the `MPU FAULT: thread 'root'` form (`task` in every capture
   on this page, all of them older than M4.8.3) comes from
-  `kickos_isr_fault`, the RISC-V / chip-hook route. `tests/integration/check_rootfault.sh` encodes exactly
+  `kickos_isr_fault`, the RISC-V / chip-hook route. `tests/integration/check_mpu_fault.sh` encodes exactly
   that two-family split. On the ARM boards, attribution to root therefore rests on the
   announce-before-poke ordering plus the `MMFAR` match.
 - **Only the XMC's announce line is clipped.** It runs a userspace console driver, so

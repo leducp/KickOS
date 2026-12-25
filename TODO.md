@@ -41,21 +41,10 @@ another test red, or the entry says what is lost.
       - The selftest arm `mutex_chain_boost`: `MutexTimed` covers it, but Stop 12 of
         `docs/journey/04-mutex.md` and one of its exercises are a debugger session on it. It goes when
         they have another example.
-- [ ] **Test apps.**
-      - The four peer tasks of the selftest compositions come from one fragment.
-      - `stackguard` and `kernelhalf` go, two selftest arms holding both. Lost: the exact fault code.
-      - `xmccshold` goes. Its result first moves to `user/include/kickos/driver/xmcssc.h`: with PCR.FEM set the
-        chip select holds for the whole frame, and with FEM clear it pulses at each word.
-      - `inprstorm` keeps its FIFO image alone. Its result to keep: the console rate does not move when the
-        clock of the storm grows by hundreds of times.
-      - One script judges `mpu_fault` and `rootfault`; one header holds the SPI loopback of the K64F and the
-        XMC4800, and one the AMP echo protocol; one template holds the compositions of `userbench`. The
-        checks that `k64dspi` agrees with itself go, and `clockretune`'s scan of the chip sources.
 - [ ] **Docs.** The bench diary of `docs/reference/boards.md`, from *Unprivileged root* to the end, goes. Lost:
-      dated captures, which git keeps. Seven facts move first:
+      dated captures, which git keeps. Six facts move first:
       - a device grant that looks useless is not one if its holder calls `kos_periph_enable` or another
         `kos_periph_*` call;
-      - the results of `xmccshold` and `inprstorm` (*Test apps* above);
       - the command that captures `c6txidle`;
       - what `c6blink`, `rxdrv` and `f411spi` do on a composition;
       - `conreclaim` has no capture of its present form;
@@ -498,6 +487,7 @@ listed only for what no emulator and no host test shows.
       that raises `rx_dropped`, a known line received with nothing transmitted in between, and
       `irq_spurious` flat. Needs the host sender (*Several boards*) and a slow reader.
 - [ ] An instruction fetch refused by the SYSMPU: a dump that names no chip address.
+- [ ] `k64dspi`, built with `K64DSPI_LOOPBACK` and without: its loopback client is now the XMC4800's too.
 
 ### i.MX RT1062 (teensy41)
 

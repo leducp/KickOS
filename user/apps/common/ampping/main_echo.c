@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Philippe Leduc
 //
 // Echo calls on the crossing this node's composition serves, the first partition port named
-// for it; a marked call is held first, answered before a hold, or sets the wall clock and is held.
+// for it; a call may ask for more by its first byte (<kickos/apps/amp_echo.h>).
 // Port 4 is served by a task that never receives, for amp_far_share, and port 7 by main_mortal.c.
 
 #include <iso646.h> // and / or / not are macros in C, not keywords
@@ -14,31 +14,10 @@
 #include "book.h"
 
 #include <kickos/amp.h>
+#include <kickos/apps/amp_echo.h>
 #include <kickos/sys.h>
 
-// Written before the first receive, so a caller this node has answered reads it. The selftest's
-// amp_share_crossing states the same line and word. A RISC-V node whose sleep wrote below the sp
-// it was made from writes AMP_SHARE_DIRTY there instead.
-#define AMP_SHARE_LINE 64u
-#define AMP_SHARE_MARK(node) (0x53480000u | (uint32_t)(node))
-#define AMP_SHARE_DIRTY(node) (0x53440000u | (uint32_t)(node))
-// The calls this node has received, at this word of its own line. amp_far_call_held reads it.
-#define AMP_SEEN_WORD 4u
-// The sends this node has received, at this word of its own line. amp_far_send_held reads it.
-#define AMP_SENT_WORD 12u
-// A call whose first byte is AMP_HOLD_MARK is answered once node 0 stores its second byte at
-// AMP_HOLD_WORD of its own line, or after AMP_HOLD_NS. amp_far_reply_unmapped states the same.
-#define AMP_HOLD_MARK 0xD0u
-// A call whose first byte is AMP_BUSY_MARK is answered at once, and this node then stays off its
-// receive as for an AMP_HOLD_MARK call. amp_far_call_held states the same.
-#define AMP_BUSY_MARK 0xD2u
-#define AMP_HOLD_WORD 8u
-#define AMP_HOLD_NS (2000ull * 1000ull * 1000ull)
 #define AMP_HOLD_POLL_NS (1000ull * 1000ull)
-// A call whose first byte is AMP_WALL_MARK sets the wall clock a day ahead, then is held as an
-// AMP_HOLD_MARK call is, and answered with the set's code in its third byte and whether node 0's
-// store came in its fourth. amp_far_wall states the same.
-#define AMP_WALL_MARK 0xD1u
 #define AMP_WALL_DAY_NS (86400ull * 1000000000ull)
 
 // True once node 0 stored `seq`, false after AMP_HOLD_NS of the monotonic clock without it. The

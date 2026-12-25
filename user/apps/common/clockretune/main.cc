@@ -88,6 +88,11 @@ int main(int, char**)
     uint64_t const t_pre = kos_monotonic_now().ns;
     uint64_t const hz_low = kos_cpu_clock_set(KOS_PSTATE_LOW);
     print_hz("after set(LOW)", hz_low);
+    if (hz_low == 0)
+    {
+        emit("[clockretune] NO RETUNE: the chip has no clock change, or refused this one\n");
+        return 1;
+    }
 
     // 2. IMMEDIATELY re-read now() several times. Assert monotonic (no backward step)
     //    and no phantom forward jump (a jump == elapsed time repriced at the new rate:
@@ -125,7 +130,7 @@ int main(int, char**)
     //    that the clock actually changed AND that now() stayed coherent (same physical
     //    work priced at the new rate).
     uint64_t const spin_low = timed_spin("LOW");
-    if (spin_max != 0 and hz_low != 0)
+    if (spin_max != 0)
     {
         // Integer ratio x100 (the formatter has no width flag, so no "x.yy"): a
         // measured 300 vs an expected hz_MAX/hz_LOW x100 of 300 is a 3.00x match.

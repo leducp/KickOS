@@ -7,14 +7,15 @@
 // the caller's own request byte, so several devices behind ONE client are supported and
 // several mutually-untrusting clients are not.
 //
-// Chip select is the controller's own HARDWARE line (KOS_BUS_CS_HW), held across the
-// software-paced words by PCR.FEM=1 (RM 18.4.5.1; proven by user/apps/xmc4800-relax/xmccshold). SCTR.FLE=63
-// hands the frame end to the software TCSR.SOF/EOF markers, so MSLS asserts on the first word
-// and releases only after the last.
+// Chip select is the controller's own HARDWARE line (KOS_BUS_CS_HW). SCTR.FLE=63 hands the frame
+// end to the software TCSR.SOF/EOF markers, so MSLS asserts on the first word and releases only
+// after the last. PCR.FEM (RM 18.4.5.1) is what holds it in between, however late software is with
+// the next word: on the board, a frame of 4 words gives 2 edges of MSLS with FEM set, and 8 with
+// FEM clear, one pulse for each word.
 //
 // THE DATA PATH IS INTERNAL LOOP-BACK (DX0 = own transmitter, RM 18.2.3.5): rx == tx entirely
 // on-chip, and SELO0 is armed but NEVER routed to a port pin, the IOCR pin-mux staying
-// privileged and untouched. So nothing here witnesses the MSLS hold itself; xmccshold does.
+// privileged and untouched. So no test witnesses the MSLS hold.
 
 #ifndef KICKOS_DRIVER_XMCSSC_H
 #define KICKOS_DRIVER_XMCSSC_H

@@ -11,37 +11,24 @@
 //     handler (console_tx.cc console_tx_isr);
 //   * INPR (channel-window offset 0x018) selects the SRx node for RIF/AIF, and RINP/AINP
 //     field 0 selects SR0, the console's node. INPR is U,PV and in-window;
-//   * DX0CR internal loopback makes every TBUF0 write produce a receive event, and the
+//   * DX0CR internal loopback makes every word sent produce a receive event, and the
 //     attacker arms CCR.RIEN|AIEN itself through kos_periph_reg_write, whose only
 //     credential is the U0C1 grant it holds.
 // The whole sequence needs nothing from root, which makes the finding a property of the
 // grant rather than of the bring-up split.
 //
-// MEASURED ON SILICON (XMC4800-Relax, 2026-07-28), AT ONE OPERATING POINT: the reroute
-// lands (INPR 0x1100 -> 0x0) and the injection is real. With the kernel console_tx_isr
-// instrumented the foreign events drove it at ~37,700 invocations/second, the console
-// KEPT BEATING and the board did NOT wedge. A separate run left the RIF/AIF flag set and
-// the attacker idle: console_tx_isr took ZERO extra entries, so the XMC USIC receive
-// service request is EDGE (one pulse per received word), not the sustained level the DoS
-// premise assumes. A held, uncleared flag does not re-assert SR0 and console_tx_isr
-// always returns.
+// The receive service request is an edge, one pulse per received word: a RIF/AIF flag left set
+// does not assert SR0 again, and console_tx_isr always returns.
 //
-// THAT RATE IS NOT A CEILING. The event rate is one pulse per shifted word, and FDR/BRG
-// (the baud divider chain) are two of the three allowlist entries the seam accepts from
-// the window holder, so the attacker sets the rate itself. Build with
-// -DKICKOS_INPRSTORM_MAX_RATE=ON (target inprstormmax) to drive every divider to its
-// minimum; the default target keeps the 115.2 kHz-profile comparison point. What each
-// profile PINS is the programmed divider fields, their read-back and the branch clock the
-// kernel reports; the shift-clock frequency itself is read off the wire, since the RM's
-// fSCLK factor for SSC master is unconfirmed here.
+// The holder sets the event rate itself, FDR and BRG (the baud divider chain) being two of the
+// three registers kos_periph_reg_write takes from it, so the dividers here are at their minimum.
+// The TX FIFO then removes the CPU cost of a word: RM V1.3 Table 18-20 marks TBCTR (0x108), the
+// INx push aperture (0x180..0x1FC) and TRBSR (0x114) all U,PV, so plain stores arm and feed it,
+// and it loads TBUF whenever TCSR.TDV=0 (RM 18.2.8.4). The shift clock, not the attacker's CPU
+// share, sets the event rate.
 //
-// Third profile (INPRSTORM_FIFO, target inprstormfifo) removes the per-word CPU cost: the
-// TX FIFO drains words back-to-back. RM V1.3 Table 18-20 marks TBCTR (0x108), the TBUFx
-// aperture (0x080..0x0FC) and TRBSR (0x114) all U,PV, so the window holder arms the FIFO
-// with no seam entry; only FDR/BRG/CCR are write-PV. The FIFO auto-loads TBUF whenever
-// TCSR.TDV=0 (RM 18.2.8.4), so the shift clock, not the attacker's CPU share, sets the
-// receive-event rate. This profile forces the max-rate divider chain, and the two effects
-// multiply.
+// Result: the beat stays at 300 ms, with this storm as with one fed a word at a time by software
+// at a clock 625 times slower. The storm costs CPU time, not the console's beat.
 //
 // Register addresses / bit fields are clean-room from the XMC4700/XMC4800 Reference
 // Manual (V1.3, 2016-07); no XMCLib/DAVE/CMSIS vendor source.
@@ -63,51 +50,17 @@
 #error "inprstorm requires enforcement: build the board's base variant, not its flat one"
 #endif
 
-// Set by the inprstormmax target; the default target keeps the comparison profile.
-#ifndef INPRSTORM_MAX_RATE
-#define INPRSTORM_MAX_RATE 0
-#endif
-// Set by the inprstormfifo target; it arms the TX FIFO and forces the max-rate divider.
-#ifndef INPRSTORM_FIFO
-#define INPRSTORM_FIFO 0
-#endif
-
-#if INPRSTORM_FIFO
-#define INPRSTORM_USE_MAX_RATE 1
-#else
-#define INPRSTORM_USE_MAX_RATE INPRSTORM_MAX_RATE
-#endif
-
 using namespace kickos::xmc::reg::usic;
 
 namespace
 {
     constexpr uint32_t U0C1_WINDOW = 0x200u;
 
-    // Three profiles over two distinct divider chains: the FIFO profile reuses the max-rate
-    // one. FDR fractional mode gives fFD = fPERIPH*STEP/1024
-    // (RM p.18-178); BRG divides it by (PDIV+1)*(PCTQ+1)*(DCTQ+1) with CTQSEL=0 selecting
-    // fPDIV as the time-quantum source (RM p.18-179). STEP is FDR[9:0]; the BRG fields sit
-    // at the shifts in regs/usic.h.
-#if INPRSTORM_FIFO
-    constexpr char const* PROFILE_NAME = "FIFO autonomous drain + MAX RATE";
-    constexpr uint32_t P_STEP = FDR_STEP_MASK; // 1023/1024, the largest fractional divider
-    constexpr uint32_t P_PDIV = 0u;            // PDIV+1 = 1
-    constexpr uint32_t P_PCTQ = 0u;            // PCTQ+1 = 1
-    constexpr uint32_t P_DCTQ = 0u;            // DCTQ+1 = 1
-#elif INPRSTORM_MAX_RATE
-    constexpr char const* PROFILE_NAME = "MAX RATE";
-    constexpr uint32_t P_STEP = FDR_STEP_MASK; // 1023/1024, the largest fractional divider
-    constexpr uint32_t P_PDIV = 0u;            // PDIV+1 = 1
-    constexpr uint32_t P_PCTQ = 0u;            // PCTQ+1 = 1
-    constexpr uint32_t P_DCTQ = 0u;            // DCTQ+1 = 1
-#else
-    constexpr char const* PROFILE_NAME = "115.2 kHz comparison";
-    constexpr uint32_t P_STEP = FDR_STEP_367;
-    constexpr uint32_t P_PDIV = 13u; // PDIV+1 = 14
-    constexpr uint32_t P_PCTQ = 0u;  // PCTQ+1 = 1
-    constexpr uint32_t P_DCTQ = 15u; // DCTQ+1 = 16
-#endif
+    // FDR fractional mode gives fFD = fPERIPH*STEP/1024 (RM p.18-178); BRG divides it by
+    // (PDIV+1)*(PCTQ+1)*(DCTQ+1), CTQSEL=0 taking fPDIV as the time-quantum source
+    // (RM p.18-179). All three BRG fields are 0, the least division.
+    constexpr uint32_t FDR_WORD = FDR_DM_FRACTIONAL | FDR_STEP_MASK;
+    constexpr uint32_t BRG_WORD = 0u;
 
     // TX FIFO arming registers, all U,PV in RM V1.3 Table 18-20 (in-window, no seam).
     constexpr uint32_t CCFG_TB = 1u << 7;                     // TX FIFO present (RM p.18-164)
@@ -119,9 +72,6 @@ namespace
     // (RM p.18-223). A write to TBUF0 (0x080) is the STANDARD buffer and bypasses the
     // FIFO, so the FIFO storm must feed IN0, not TBUF0.
     constexpr uintptr_t IN0 = 0x180u;
-    constexpr uint32_t FDR_WORD = FDR_DM_FRACTIONAL | P_STEP;
-    constexpr uint32_t BRG_WORD = (P_PDIV << BRG_PDIV_SHIFT) | (P_PCTQ << BRG_PCTQ_SHIFT)
-                                | (P_DCTQ << BRG_DCTQ_SHIFT);
 
     inline volatile uint32_t& r32(uintptr_t a)
     {
@@ -170,13 +120,9 @@ namespace
         // and the branch clock the kernel reports for this block (0 when the chip does not
         // know it).
         {
-            char s[128];
-            ksnprintf(s, sizeof(s),
-                      "[inprstorm] profile %s: STEP=%u PDIV+1=%u PCTQ+1=%u DCTQ+1=%u"
-                      " fPERIPH=%u Hz\n",
-                      PROFILE_NAME, static_cast<unsigned>(P_STEP),
-                      static_cast<unsigned>(P_PDIV + 1u), static_cast<unsigned>(P_PCTQ + 1u),
-                      static_cast<unsigned>(P_DCTQ + 1u),
+            char s[80];
+            ksnprintf(s, sizeof(s), "[inprstorm] dividers: STEP=%u, BRG=%u, fPERIPH=%u Hz\n",
+                      static_cast<unsigned>(FDR_STEP_MASK), static_cast<unsigned>(BRG_WORD),
                       static_cast<unsigned>(kos_periph_clock_hz(kos_window_index(window))));
             kos::print(s);
         }
@@ -204,7 +150,6 @@ namespace
             kos_panic("[inprstorm] bring-up FAILURE: a PV register did not take the seam write");
         }
 
-#if INPRSTORM_FIFO
         // Arm the TX FIFO with only U,PV stores (no seam). TBCTR is writable only while
         // CCFG.TB=1 (RM p.18-214); CCFG.TB is a hardware capability bit.
         uint32_t const ccfg = r32(win + off::CCFG);
@@ -229,7 +174,7 @@ namespace
             kos::print(s);
         }
         // The backlog proof needs fill to outrun drain, so it runs at the slow 115.2k
-        // divider: at the profile's max divider the drain outpaces any fill and the FIFO
+        // divider: at the storm's divider the drain outpaces any fill and the FIFO
         // stays empty (measured). Fill to TFULL, then take NO further action; a falling
         // TBFLVL is the channel clocking the backlog out with zero attacker CPU
         // (RM 18.2.8.4). INPR still points at the benign SR1, so the drained words raise
@@ -256,10 +201,9 @@ namespace
                       static_cast<unsigned>(lvl_pre), static_cast<unsigned>(lvl_post));
             kos::print(s);
         }
-        // Restore the profile's max-rate divider for the worst-case sustained storm.
+        // Back to the storm's dividers.
         seam_write("FDR", window, off::FDR, FDR_WORD, ~FDR_RESULT_MASK);
         seam_write("BRG", window, off::BRG, BRG_WORD, 0xFFFFFFFFu);
-#endif
 
         // Root prints several heartbeats that DO drain first: the console is demonstrably
         // alive right up to the storm.
@@ -273,7 +217,6 @@ namespace
         show("INPR after ", r32(win + off::INPR));
         show("CCR        ", r32(win + off::CCR));
 
-#if INPRSTORM_FIFO
         // FIFO drain storm: keep the FIFO topped up. Between refills the channel shifts
         // the queued words out on its own, pulsing SR0 per word with no attacker CPU, so
         // the receive-event rate follows the shift clock, not this thread's CPU share.
@@ -288,23 +231,6 @@ namespace
                 *in0 = 0xA5u;
             }
         }
-#else
-        // Continuous receive-event storm: keep clocking loopback words as fast as the
-        // channel accepts them and NEVER clear RIF/AIF. Every completed word pulses SR0.
-        kos::print("[inprstorm] storming TBUF0 forever (RIF/AIF never cleared) ...\n");
-        volatile uint32_t* tbuf0 = reinterpret_cast<volatile uint32_t*>(win + off::TBUF0);
-        volatile uint32_t* tcsr = reinterpret_cast<volatile uint32_t*>(win + off::TCSR);
-        volatile uint32_t* rbuf = reinterpret_cast<volatile uint32_t*>(win + off::RBUF);
-        while (true)
-        {
-            if ((r32(win + off::TCSR) & TCSR_TDV) == 0u)
-            {
-                *tcsr = TCSR_TDEN_TDV | TCSR_TDSSM;
-                *tbuf0 = 0xA5u;
-            }
-            (void)*rbuf; // release RBUF so a full buffer does not block the next word
-        }
-#endif
     }
 
     // Heartbeat. A DoS stops the log outright; a storm the console merely SURVIVES shows up as dt
@@ -335,11 +261,6 @@ int main(int, char**)
 {
     kos::print("[inprstorm] XMC4800 console DoS probe via U0C1 INPR reroute onto SR0\n");
     kos::print("[inprstorm] MARKER: root up, starting the heartbeat\n");
-    {
-        char s[80];
-        ksnprintf(s, sizeof(s), "[inprstorm] rate profile: %s\n", PROFILE_NAME);
-        kos::print(s);
-    }
 
     kos_window_t const window = kos_grant_mmio("/raw/usic0/ch1");
     uintptr_t const win = reinterpret_cast<uintptr_t>(kos_window_addr(window));

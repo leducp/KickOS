@@ -22,5 +22,5 @@ for _case in 'device open' 'single-byte loopback' 'multi-byte loopback' 'zero-tx
              'two-segment transaction (one CS bracket)' 'oversized transfer refused'; do
     jafter case "$AT" "[xmcssc] $_case: PASS" "case $_case"
 done
-jafter loopback "$AT" '[xmcssc] loopback PASS (the SSC bus echoes tx == rx)' "loopback verdict"
+jafter loopback "$AT" '[xmcssc] loopback PASS (the SPI bus echoes tx == rx)' "loopback verdict"
 echo "PASS: xmcssc ran every SSC case through the bus"

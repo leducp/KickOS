@@ -12,9 +12,9 @@
 #include <kickos/sys.h>
 #include <kickos/libc/fmt.h>
 
+#include <kickos/apps/spi_loopback.h>
 #include <kickos/driver/spi.h>
 
-#include <stddef.h>
 #include <stdint.h>
 #include <stdlib.h>
 
@@ -31,58 +31,14 @@ namespace
     constexpr uint32_t U0C1_WINDOW = 0x200u;
 #endif
 
-    int g_fails = 0;
-
-    void report(char const* label, bool ok)
-    {
-        char s[80];
-        char const* verdict = "PASS";
-        if (not ok)
-        {
-            verdict = "FAIL";
-            g_fails++;
-        }
-        ksnprintf(s, sizeof(s), "[xmcssc] %s: %s\n", label, verdict);
-        kos::print(s);
-    }
-
-    bool buffers_equal(unsigned char const* a, unsigned char const* b, size_t n)
-    {
-        for (size_t i = 0; i < n; i++)
-        {
-            if (a[i] != b[i])
-            {
-                return false;
-            }
-        }
-        return true;
-    }
-
-    bool buffer_is(unsigned char const* a, unsigned char v, size_t n)
-    {
-        for (size_t i = 0; i < n; i++)
-        {
-            if (a[i] != v)
-            {
-                return false;
-            }
-        }
-        return true;
-    }
-
     // The client body, IDENTICAL in both builds below the bus config it is handed.
     int run_client(struct kos_spi_bus_config const* bcfg_in)
     {
         struct kos_spi_bus_config bcfg = *bcfg_in;
         struct kos_spi_bus bus;
         int32_t const brc = kos_spi_bus_open(&bus, "/dev/spi0", &bcfg);
-        report("bus open", brc == 0);
-        if (brc != 0)
-        {
-            char s[80];
-            ksnprintf(s, sizeof(s), "[xmcssc] bus open rc=%d\n", static_cast<int>(brc));
-            kos::print(s);
-        }
+        kickos::apps::spi_loopback::Run run("xmcssc");
+        run.report("bus open", brc, true);
 
         // hz = 0 is the only rate this channel accepts: its baud profile is fixed at bring-up
         // and BRG also pins the clock polarity and phase, so kos_spi_device_open reports the
@@ -106,54 +62,13 @@ namespace
                       static_cast<int>(hz), static_cast<unsigned long>(dev.hz));
             kos::print(s);
         }
-        report("device open", hz > 0);
-
+        int32_t open_rc = 0;
+        if (hz <= 0)
         {
-            unsigned char const pattern[] = {0xA5u, 0x3Cu, 0x00u, 0xFFu};
-            struct kos_bus_seg seg = {1u, 0u, 0u};
-            bool ok = true;
-            for (unsigned i = 0; i < sizeof(pattern); i++)
-            {
-                unsigned char buf[1] = {pattern[i]};
-                int32_t const n = kos_spi_transfer(&dev, &seg, 1u, buf, 1u);
-                if (n != 1 or buf[0] != pattern[i])
-                {
-                    ok = false;
-                }
-            }
-            report("single-byte loopback", ok);
+            open_rc = -1;
         }
-
-        // Exercises the per-word IRQ-paced loop and, for CS_HW, the SOF..EOF frame spanning
-        // all words in one MSLS bracket.
-        {
-            unsigned char const tx[5] = {0x11u, 0x22u, 0x33u, 0x44u, 0x55u};
-            unsigned char buf[5] = {0x11u, 0x22u, 0x33u, 0x44u, 0x55u};
-            struct kos_bus_seg seg = {static_cast<uint16_t>(sizeof(buf)), 0u, 0u};
-            int32_t const n = kos_spi_transfer(&dev, &seg, 1u, buf, sizeof(buf));
-            report("multi-byte loopback",
-                   n == static_cast<int32_t>(sizeof(buf)) and buffers_equal(tx, buf, sizeof(buf)));
-        }
-
-        {
-            unsigned char buf[4] = {0u, 0u, 0u, 0u};
-            struct kos_bus_seg seg = {static_cast<uint16_t>(sizeof(buf)), 0u, 0u};
-            int32_t const n = kos_spi_transfer(&dev, &seg, 1u, buf, sizeof(buf));
-            report("zero-tx loopback",
-                   n == static_cast<int32_t>(sizeof(buf)) and buffer_is(buf, 0x00u, sizeof(buf)));
-        }
-
-        // Two segments in ONE CS bracket. The class returns EVERY full-duplex byte, so the
-        // read phase is the tail of the same buffer.
-        {
-            unsigned char const cmd[3] = {0x03u, 0x00u, 0x64u};
-            unsigned char buf[7] = {0x03u, 0x00u, 0x64u, 0u, 0u, 0u, 0u};
-            struct kos_bus_seg seg[2] = {{3u, 0u, 0u}, {4u, 0u, 0u}};
-            int32_t const n = kos_spi_transfer(&dev, seg, 2u, buf, sizeof(buf));
-            report("two-segment transaction (one CS bracket)",
-                   n == static_cast<int32_t>(sizeof(buf)) and buffers_equal(cmd, buf, 3)
-                       and buffer_is(buf + 3, 0x00u, 4));
-        }
+        run.report("device open", open_rc, true);
+        run.transfers(&dev);
 
         // The API's own ceiling: refused, in every implementation, without clocking.
         {
@@ -161,16 +76,14 @@ namespace
             struct kos_bus_seg seg = {static_cast<uint16_t>(KOS_SPI_XFER_MAX + 1), 0u, 0u};
             int32_t const n =
                 kos_spi_transfer(&dev, &seg, 1u, buf, static_cast<uint32_t>(KOS_SPI_XFER_MAX) + 1u);
-            report("oversized transfer refused", n == -KOS_EINVAL);
+            int32_t rc = 0;
+            if (n != -KOS_EINVAL)
+            {
+                rc = -1;
+            }
+            run.report("oversized transfer refused", rc, true);
         }
-
-        if (g_fails == 0)
-        {
-            kos::print("[xmcssc] loopback PASS (the SSC bus echoes tx == rx)\n");
-            return 0;
-        }
-        kos::print("[xmcssc] loopback FAIL (see per-case lines above)\n");
-        return 1;
+        return run.verdict();
     }
 }
 

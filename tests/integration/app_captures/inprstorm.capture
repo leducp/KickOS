@@ -17,12 +17,18 @@
 
 [inprstorm] XMC4800 console DoS probe via U0C1 INPR reroute onto SR0
 [inprstorm] MARKER: root up, starting the heartbeat
-[inprstorm] rate profile: 115.2 kHz comparison
 [inprstorm] unpriv up (granted U0C1 window 0x200)
-[inprstorm] profile 115.2 kHz comparison: STEP=367 PDIV+1=14 PCTQ+1=1 DCTQ+1=16 fPERIPH=96000000 Hz
-[inprstorm] seam FDR: rc=0 wrote=0x80000167 read=0x80000167 LANDED
-[inprstorm] seam BRG: rc=0 wrote=0xd03f00 read=0xd03f00 LANDED
-[inprstorm] seam CCR: rc=0 wrote=0x9011 read=0x9011 LANDED
+[inprstorm] dividers: STEP=1023, BRG=0, fPERIPH=72000000 Hz
+[inprstorm] seam FDR: rc=0 wrote=0x83ff read=0x3d183ff LANDED
+[inprstorm] seam BRG: rc=0 wrote=0x0 read=0x0 LANDED
+[inprstorm] seam CCR: rc=0 wrote=0xc001 read=0xc001 LANDED
+[inprstorm] CCFG (TB=bit7)=0x80cf
+[inprstorm] TBCTR=0x6000000 SIZE=64 LANDED (FIFO armed, no seam)
+[inprstorm] seam FDR demo-slow: rc=0 wrote=0x816f read=0x2c6816f LANDED
+[inprstorm] seam BRG demo-slow: rc=0 wrote=0xd3c00 read=0xd3c00 LANDED
+[inprstorm] slow-divider preload TBFLVL=64, after 10ms no-fill=0 (backlog drains autonomously if falling)
+[inprstorm] seam FDR: rc=0 wrote=0x83ff read=0x3d183ff LANDED
+[inprstorm] seam BRG: rc=0 wrote=0x0 read=0x0 LANDED
 [inprstorm] heartbeat 0 t=0ms dt=0ms
 [inprstorm] heartbeat 1 t=300ms dt=300ms
 [inprstorm] heartbeat 2 t=600ms dt=300ms
@@ -32,8 +38,8 @@
 [inprstorm] rerouting INPR RINP/AINP -> SR0 (console node)
 [inprstorm] INPR before=0x1100
 [inprstorm] INPR after =0x0
-[inprstorm] CCR        =0x9011
-[inprstorm] storming TBUF0 forever (RIF/AIF never cleared) ...
+[inprstorm] CCR        =0xc001
+[inprstorm] FIFO drain storm: refilling TX FIFO, channel clocks SR0 autonomously
 [inprstorm] heartbeat 6 t=1800ms dt=300ms
 [inprstorm] heartbeat 7 t=2100ms dt=300ms
 [inprstorm] heartbeat 8 t=2400ms dt=300ms

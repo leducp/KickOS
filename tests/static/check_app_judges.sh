@@ -102,6 +102,7 @@ tests/integration/check_clockretune.sh|clockretune-frdmk64f.capture||line|drop|[
 tests/integration/check_clockretune.sh|clockretune-frdmk64f.capture||line|after|[clockretune] spin MAX:|planted
 tests/integration/check_clockretune.sh|clockretune-frdmk64f.capture||line|drop|clock retune test done|
 tests/integration/check_clockretune.sh|clockretune-frdmk64f.capture||monotonic|swap|MONOTONIC OK: no backward step, no phantom jump|MONOTONIC FAIL: backward step across retune
+tests/integration/check_clockretune.sh|clockretune-frdmk64f.capture||refused|swap|after set(LOW): cpu_clock_hz = 20971520|NO RETUNE: the chip has no clock change
 tests/integration/check_clockretune.sh|clockretune-frdmk64f.capture||rate|swap|after set(LOW): cpu_clock_hz = 20971520|after set(LOW): cpu_clock_hz = 120000000
 tests/integration/check_clockretune.sh|clockretune-frdmk64f.capture||rate|swap|after set(MAX): cpu_clock_hz = 120000000|after set(MAX): cpu_clock_hz = 20971520
 tests/integration/check_clockretune.sh|clockretune-frdmk64f.capture||ratio|swap|x100 = 57|x100 = 37
@@ -186,21 +187,6 @@ tests/integration/check_k64dspi.sh|k64dspi-loopback-unwired.capture|K64DSPI_LOOP
 tests/integration/check_k64dspi.sh|k64dspi-loopback-unwired.capture|K64DSPI_LOOPBACK:BOOL=ON|error|swap|loopback: MISMATCH|loopback: FAIL (rc=-5)|swap|loopback MISMATCH (every transfer completed, rx != tx)|loopback FAIL (see per-case lines above)
 tests/integration/check_k64dspi.sh|k64dspi-loopback-unwired.capture|K64DSPI_LOOPBACK:BOOL=ON|loopback|drop|loopback MISMATCH (every|
 tests/integration/check_k64dspi.sh|k64dspi-loopback-unwired.capture|K64DSPI_LOOPBACK:BOOL=ON|error|after|zero-tx loopback: MISMATCH|[k64dspi] ERROR: planted
-tests/integration/check_k64dspi.sh|k64dspi-loopback-unwired.capture|K64DSPI_LOOPBACK:BOOL=ON|verdict|swap|: MISMATCH|: PASS
-tests/integration/check_k64dspi.sh|k64dspi-loopback-unwired.capture|K64DSPI_LOOPBACK:BOOL=ON|verdict|swap|loopback MISMATCH (every transfer completed, rx != tx)|loopback PASS (the SPI bus echoes tx == rx)
-tests/integration/check_k64dspi.sh|k64dspi-loopback-unwired.capture|K64DSPI_LOOPBACK:BOOL=ON|verdict|swap|zero-tx loopback: MISMATCH|zero-tx loopback: PASS|after|loopback MISMATCH (every|[k64dspi] loopback PASS (the SPI bus echoes tx == rx)
-tests/integration/check_k64dspi.sh|k64dspi-loopback-unwired.capture|K64DSPI_LOOPBACK:BOOL=ON|case|after|single-byte loopback: MISMATCH|[k64dspi] single-byte loopback: PASS
-tests/integration/check_k64dspi.sh;@dspi0-loopback|k64dspi-loopback.capture|K64DSPI_LOOPBACK:BOOL=ON|verdict|after|loopback PASS (the SPI|[k64dspi] loopback MISMATCH (every transfer completed, rx != tx)
-tests/integration/check_k64dspi.sh;@dspi0-loopback|k64dspi-loopback.capture|K64DSPI_LOOPBACK:BOOL=ON|case|after|zero-tx loopback: PASS|[k64dspi] zero-tx loopback: MISMATCH
-tests/integration/check_k64dspi.sh|k64dspi-lan9252-unwired.capture||verdict|drop|BYTE_TEST attempt 8:|
-tests/integration/check_k64dspi.sh|k64dspi-lan9252-unwired.capture||verdict|swap|attempt 3: 0x0 (xfer OK)|attempt 3: 0x87654321 (xfer OK)
-tests/integration/check_k64dspi.sh|k64dspi-lan9252-unwired.capture||verdict|swap|BYTE_TEST MISMATCH: no valid signature; check CS (D9/PTC4), baud/mode, or shield seating|BYTE_TEST PASS: ESC SPI link OK (read 0x87654321)
-tests/integration/check_k64dspi.sh|k64dspi-lan9252-unwired.capture||verdict|swap|attempt 8: 0x0 (xfer OK)|attempt 8: 0x87654321 (xfer OK)
-tests/integration/check_k64dspi.sh|k64dspi-lan9252-unwired.capture||verdict|order|BYTE_TEST attempt 1:|BYTE_TEST attempt 2:
-tests/integration/check_k64dspi.sh|k64dspi-lan9252-unwired.capture||verdict|after|BYTE_TEST attempt 8:|[k64dspi] BYTE_TEST attempt 9: 0x0 (xfer OK)
-tests/integration/check_k64dspi.sh|k64dspi-lan9252-unwired.capture||verdict|after|BYTE_TEST MISMATCH|[k64dspi] LAN9252 BYTE_TEST PASS: ESC SPI link OK (read 0x87654321)
-tests/integration/check_k64dspi.sh;@lan9252|k64dspi-lan9252.capture||verdict|after|BYTE_TEST attempt 1:|[k64dspi] BYTE_TEST attempt 2: 0x0 (xfer OK)
-tests/integration/check_k64dspi.sh;@lan9252|k64dspi-lan9252.capture||verdict|swap|attempt 1: 0x87654321 (xfer OK)|attempt 1: 0x0 (xfer OK)
 tests/integration/check_rxdrv.sh|rxdrv.capture||mux|swap|general I/O rc 0|general I/O rc -16
 tests/integration/check_rxdrv.sh|rxdrv.capture||console-pin|drop|refused (-KOS_EACCES)|
 tests/integration/check_rxdrv.sh|rxdrv.capture||no-select|drop|PMR without PSEL|
@@ -258,13 +244,6 @@ tests/integration/check_c6txidle.sh|c6txidle.capture||state|drop|ST_UTX_OUT 2|
 tests/integration/check_c6txidle.sh|c6txidle.capture||verdict|drop|PASS the flush|
 tests/integration/check_c6txidle.sh|c6txidle.capture||verdict|after|ST_UTX_OUT 2|[c6txidle] FAIL the flush returned before the last frame could finish
 tests/integration/check_c6txidle.sh|c6txidle.capture||error|after|[c6txidle] TAIL|[c6txidle] ERROR: the console FIFO never stayed empty
-tests/integration/check_xmccshold.sh|xmccshold.capture||error|swap|FEM=1: MSLS edges = 2 : PASS|FEM=1: MSLS edges = 8 : FAIL
-tests/integration/check_xmccshold.sh|xmccshold.capture||fault|after|FEM=0: MSLS edges|=== THREAD FAULT === thread 'xmccshold' killed, system continues
-tests/integration/check_xmccshold.sh|xmccshold.capture||fem1-run|drop|run 1 FEM=1|
-tests/integration/check_xmccshold.sh|xmccshold.capture||fem1-verdict|drop|FEM=1: MSLS edges|
-tests/integration/check_xmccshold.sh|xmccshold.capture||fem1-verdict|order|run 1 FEM=1|run 2 FEM=0
-tests/integration/check_xmccshold.sh|xmccshold.capture||fem0-run|drop|run 2 FEM=0|
-tests/integration/check_xmccshold.sh|xmccshold.capture||verdict|drop|VERDICT: hardware|
 tests/integration/check_pvprobe.sh|pvprobe.capture||error|after|probe up (granted|[pvprobe] ERROR: planted
 tests/integration/check_pvprobe.sh|pvprobe.capture||probe-up|drop|probe up (granted|
 tests/integration/check_pvprobe.sh|pvprobe.capture||seam-b|drop|seam BRG: rc=0 wrote=0x2aa0000|
@@ -313,8 +292,9 @@ tests/integration/check_conreclaim.sh|conreclaim.capture||error|after|[testusic]
 tests/integration/check_xmcssc.sh|xmcssc.capture||bus-open|drop|bus open: PASS|
 tests/integration/check_xmcssc.sh|xmcssc.capture||error|swap|zero-tx loopback: PASS|zero-tx loopback: FAIL
 tests/integration/check_xmcssc.sh|xmcssc.capture||case|drop|multi-byte loopback: PASS|
+tests/integration/check_xmcssc.sh|xmcssc.capture||case|swap|zero-tx loopback: PASS|zero-tx loopback: MISMATCH
 tests/integration/check_xmcssc.sh|xmcssc.capture||case|order|single-byte loopback: PASS|zero-tx loopback: PASS
-tests/integration/check_xmcssc.sh|xmcssc.capture||loopback|drop|loopback PASS (the SSC|
+tests/integration/check_xmcssc.sh|xmcssc.capture||loopback|drop|loopback PASS (the SPI|
 tests/integration/check_spi_slots.sh;xmcslots|xmcssc_slots.capture||case|drop|holder opens its slot 0|
 tests/integration/check_spi_slots.sh;xmcslots|xmcssc_slots.capture||case|drop|holder transfers on its slot 0|
 tests/integration/check_spi_slots.sh;xmcslots|xmcssc_slots.capture||case|drop|intruder opens its slot 1|
@@ -710,38 +690,38 @@ tests/integration/check_reclaimwit.sh;drain|reclaimwit-drain.capture||drain-tail
 tests/integration/check_reclaimwit.sh;drain|reclaimwit-drain.capture||reclaimed|drop|kernel: console driver task ended|
 tests/integration/check_reclaimwit.sh;drain|reclaimwit-drain.capture||live|drop|  [reclaimwit] LIVE |
 tests/integration/check_reclaimwit.sh;drain|reclaimwit-drain.capture||verdict|swap|LIVE PASS 0123456789abcdef <<<DRAIN-END>>>|LIVE FAIL 0 58 0 -111
-tests/integration/check_mpu_fault.sh;thread-kill|mpu_fault.capture||error|after|A: writing my own region|[domain] ERROR: planted
-tests/integration/check_mpu_fault.sh;thread-kill|mpu_fault.capture||confined|after|A: my region ok|[domain] cross-domain write completed
-tests/integration/check_mpu_fault.sh;thread-kill|mpu_fault.capture||control|drop|A: my region ok|
-tests/integration/check_mpu_fault.sh;thread-kill|mpu_fault.capture||announce|drop|expect fault at|
-tests/integration/check_mpu_fault.sh;thread-kill|mpu_fault.capture||killed|drop|=== THREAD FAULT|
-tests/integration/check_mpu_fault.sh;thread-kill|mpu_fault.capture||address|swap|ADDR=0x21000|ADDR=0x21004
-tests/integration/check_mpu_fault.sh;thread-kill|mpu_fault.capture||panic|after|ADDR=0x21000|=== FATAL ===
-tests/integration/check_mpu_fault.sh;thread-kill|mpu_fault-armv6m.capture|KICKOS_ARCH:STRING=armv6m|address|swap|PC=0x10010d64|PC=0x10010d66
-tests/integration/check_mpu_fault.sh;thread-kill|mpu_fault-armv6m.capture|KICKOS_ARCH:STRING=armv6m|address|drop|  PC=0x|
-tests/integration/check_mpu_fault.sh;thread-kill|mpu_fault-armv6m.capture|KICKOS_ARCH:STRING=armv6m|site|swap|by the store at|by the access at
-tests/integration/check_mpu_fault.sh;thread-kill|mpu_fault-armv6m.capture|KICKOS_ARCH:STRING=armv6m|address|swap|by the store at 0x10010d65|by the store at 0x10010d69
-tests/integration/check_mpu_fault.sh;thread-kill|mpu_fault-armv6m.capture|KICKOS_ARCH:STRING=armv6m|address|cache||KICKOS_ARCH:STRING=armv7m
-tests/integration/check_mpu_fault.sh;thread-kill|mpu_fault-armv6m.capture|KICKOS_ARCH:STRING=armv6m|killed|drop|=== THREAD FAULT|
-tests/integration/check_rootfault.sh;thread-kill|rootfault.capture||error|after|child: wrote|[rootfault] ERROR: planted
-tests/integration/check_rootfault.sh;thread-kill|rootfault.capture||confined|after|main: writing the child|[rootfault] main: NOT confined
-tests/integration/check_rootfault.sh;thread-kill|rootfault.capture||control|drop|child: wrote my own|
-tests/integration/check_rootfault.sh;thread-kill|rootfault.capture||announce|drop|main: writing the child|
-tests/integration/check_rootfault.sh;thread-kill|rootfault.capture||killed|drop|=== THREAD FAULT|
-tests/integration/check_rootfault.sh;thread-kill|rootfault.capture||address|swap|ADDR=0x20000|ADDR=0x20004
-tests/integration/check_rootfault.sh;thread-kill|rootfault.capture||panic|after|ADDR=0x20000|=== FATAL ===
-tests/integration/check_rootfault.sh;thread-kill|rootfault-armv6m.capture|KICKOS_ARCH:STRING=armv6m|address|swap|PC=0x10010d64|PC=0x10010d66
-tests/integration/check_rootfault.sh;thread-kill|rootfault-armv6m.capture|KICKOS_ARCH:STRING=armv6m|address|drop|  PC=0x|
-tests/integration/check_rootfault.sh;thread-kill|rootfault-armv6m.capture|KICKOS_ARCH:STRING=armv6m|site|swap|by the store at|by the access at
-tests/integration/check_rootfault.sh;thread-kill|rootfault-armv6m.capture|KICKOS_ARCH:STRING=armv6m|address|swap|by the store at 0x10010d65|by the store at 0x10010d69
-tests/integration/check_rootfault.sh;thread-kill|rootfault-armv6m.capture|KICKOS_ARCH:STRING=armv6m|address|cache||KICKOS_ARCH:STRING=armv7m
-tests/integration/check_rootfault.sh;thread-kill|rootfault-armv6m.capture|KICKOS_ARCH:STRING=armv6m|killed|drop|=== THREAD FAULT|
-tests/integration/check_rootfault.sh;panic|rootfault-panic.capture||error|after|child: wrote|[rootfault] ERROR: planted
-tests/integration/check_rootfault.sh;panic|rootfault-panic.capture||confined|after|main: writing the child|[rootfault] main: NOT confined
-tests/integration/check_rootfault.sh;panic|rootfault-panic.capture||control|drop|child: wrote my own|
-tests/integration/check_rootfault.sh;panic|rootfault-panic.capture||announce|drop|main: writing the child|
-tests/integration/check_rootfault.sh;panic|rootfault-panic.capture||marker|drop|MPU FAULT: thread|
-tests/integration/check_rootfault.sh;panic|rootfault-panic.capture||address|swap|attempted write at 0xffff9e832000|attempted write at 0xffff9e832004
+tests/integration/check_mpu_fault.sh;thread-kill;mpu_fault|mpu_fault.capture||error|after|A: writing my own region|[domain] ERROR: planted
+tests/integration/check_mpu_fault.sh;thread-kill;mpu_fault|mpu_fault.capture||confined|after|A: my region ok|[domain] cross-domain write completed
+tests/integration/check_mpu_fault.sh;thread-kill;mpu_fault|mpu_fault.capture||control|drop|A: my region ok|
+tests/integration/check_mpu_fault.sh;thread-kill;mpu_fault|mpu_fault.capture||announce|drop|expect fault at|
+tests/integration/check_mpu_fault.sh;thread-kill;mpu_fault|mpu_fault.capture||killed|drop|=== THREAD FAULT|
+tests/integration/check_mpu_fault.sh;thread-kill;mpu_fault|mpu_fault.capture||address|swap|ADDR=0x21000|ADDR=0x21004
+tests/integration/check_mpu_fault.sh;thread-kill;mpu_fault|mpu_fault.capture||panic|after|ADDR=0x21000|=== FATAL ===
+tests/integration/check_mpu_fault.sh;thread-kill;mpu_fault|mpu_fault-armv6m.capture|KICKOS_ARCH:STRING=armv6m|address|swap|PC=0x10010d64|PC=0x10010d66
+tests/integration/check_mpu_fault.sh;thread-kill;mpu_fault|mpu_fault-armv6m.capture|KICKOS_ARCH:STRING=armv6m|address|drop|  PC=0x|
+tests/integration/check_mpu_fault.sh;thread-kill;mpu_fault|mpu_fault-armv6m.capture|KICKOS_ARCH:STRING=armv6m|site|swap|by the store at|by the access at
+tests/integration/check_mpu_fault.sh;thread-kill;mpu_fault|mpu_fault-armv6m.capture|KICKOS_ARCH:STRING=armv6m|address|swap|by the store at 0x10010d65|by the store at 0x10010d69
+tests/integration/check_mpu_fault.sh;thread-kill;mpu_fault|mpu_fault-armv6m.capture|KICKOS_ARCH:STRING=armv6m|address|cache||KICKOS_ARCH:STRING=armv7m
+tests/integration/check_mpu_fault.sh;thread-kill;mpu_fault|mpu_fault-armv6m.capture|KICKOS_ARCH:STRING=armv6m|killed|drop|=== THREAD FAULT|
+tests/integration/check_mpu_fault.sh;thread-kill;rootfault|rootfault.capture||error|after|child: wrote|[rootfault] ERROR: planted
+tests/integration/check_mpu_fault.sh;thread-kill;rootfault|rootfault.capture||confined|after|main: writing the child|[rootfault] main: NOT confined
+tests/integration/check_mpu_fault.sh;thread-kill;rootfault|rootfault.capture||control|drop|child: wrote my own|
+tests/integration/check_mpu_fault.sh;thread-kill;rootfault|rootfault.capture||announce|drop|main: writing the child|
+tests/integration/check_mpu_fault.sh;thread-kill;rootfault|rootfault.capture||killed|drop|=== THREAD FAULT|
+tests/integration/check_mpu_fault.sh;thread-kill;rootfault|rootfault.capture||address|swap|ADDR=0x20000|ADDR=0x20004
+tests/integration/check_mpu_fault.sh;thread-kill;rootfault|rootfault.capture||panic|after|ADDR=0x20000|=== FATAL ===
+tests/integration/check_mpu_fault.sh;thread-kill;rootfault|rootfault-armv6m.capture|KICKOS_ARCH:STRING=armv6m|address|swap|PC=0x10010d64|PC=0x10010d66
+tests/integration/check_mpu_fault.sh;thread-kill;rootfault|rootfault-armv6m.capture|KICKOS_ARCH:STRING=armv6m|address|drop|  PC=0x|
+tests/integration/check_mpu_fault.sh;thread-kill;rootfault|rootfault-armv6m.capture|KICKOS_ARCH:STRING=armv6m|site|swap|by the store at|by the access at
+tests/integration/check_mpu_fault.sh;thread-kill;rootfault|rootfault-armv6m.capture|KICKOS_ARCH:STRING=armv6m|address|swap|by the store at 0x10010d65|by the store at 0x10010d69
+tests/integration/check_mpu_fault.sh;thread-kill;rootfault|rootfault-armv6m.capture|KICKOS_ARCH:STRING=armv6m|address|cache||KICKOS_ARCH:STRING=armv7m
+tests/integration/check_mpu_fault.sh;thread-kill;rootfault|rootfault-armv6m.capture|KICKOS_ARCH:STRING=armv6m|killed|drop|=== THREAD FAULT|
+tests/integration/check_mpu_fault.sh;panic;rootfault|rootfault-panic.capture||error|after|child: wrote|[rootfault] ERROR: planted
+tests/integration/check_mpu_fault.sh;panic;rootfault|rootfault-panic.capture||confined|after|main: writing the child|[rootfault] main: NOT confined
+tests/integration/check_mpu_fault.sh;panic;rootfault|rootfault-panic.capture||control|drop|child: wrote my own|
+tests/integration/check_mpu_fault.sh;panic;rootfault|rootfault-panic.capture||announce|drop|main: writing the child|
+tests/integration/check_mpu_fault.sh;panic;rootfault|rootfault-panic.capture||marker|drop|MPU FAULT: thread|
+tests/integration/check_mpu_fault.sh;panic;rootfault|rootfault-panic.capture||address|swap|attempted write at 0xffff9e832000|attempted write at 0xffff9e832004
 tests/integration/check_app_arms.sh;ringpriv;5|ringpriv.capture||error|after|[ringpriv] ok - CONTROL.SPSEL=1|[ringpriv] ERROR: planted
 tests/integration/check_app_arms.sh;ringpriv;5|ringpriv.capture||arms|drop|[ringpriv] ok - a permitted unprivileged msr|
 tests/integration/check_app_arms.sh;ringpriv;5|ringpriv.capture||verdict|swap|PASS (5 arms)|PASS (4 arms)
@@ -1063,9 +1043,9 @@ tests/integration/check_qemu_panicgate.sh;[panicgate] the task ended with KOS_EX
 tests/integration/check_qemu_panicgate.sh;[panicgate] the task ended with KOS_EXIT_PANIC, the system runs on;KERNEL PANIC:;[panicgate] task message|panicgate-task.capture||absent|after|  [panicgate] task message|KERNEL PANIC: [panicgate] task message
 tests/integration/check_qemu_panicgate.sh;[panicgate] the task ended with KOS_EXIT_PANIC, the system runs on;KERNEL PANIC:;[panicgate] task message|panicgate-task.capture||also|drop|[panicgate] task message|
 tests/integration/check_qemu_panicgate.sh;[panicgate] the task ended with KOS_EXIT_PANIC, the system runs on;KERNEL PANIC:;[panicgate] task message|panicgate-task.capture||fault|after|[panicgate] case 6|=== HARD FAULT === planted
-tests/integration/check_mpu_fault.sh;panic|mpu_fault-panic.capture||marker|drop|=== MPU FAULT|
-tests/integration/check_mpu_fault.sh;panic|mpu_fault-panic.capture||address|swap|MMFAR=0x20011000|MMFAR=0x20011004
-tests/integration/check_mpu_fault.sh;panic|mpu_fault-panic.capture||control|drop|A: my region ok|
+tests/integration/check_mpu_fault.sh;panic;mpu_fault|mpu_fault-panic.capture||marker|drop|=== MPU FAULT|
+tests/integration/check_mpu_fault.sh;panic;mpu_fault|mpu_fault-panic.capture||address|swap|MMFAR=0x20011000|MMFAR=0x20011004
+tests/integration/check_mpu_fault.sh;panic;mpu_fault|mpu_fault-panic.capture||control|drop|A: my region ok|
 tests/integration/check_reboot.sh;reset|rebootdemo-reset.capture||panic|after|[rebootdemo] reboot declined: rc=-38|=== FATAL ===
 tests/integration/check_reboot.sh;reset|rebootdemo-reset.capture||fault|after|[rebootdemo] reboot declined: rc=-38|=== THREAD FAULT === thread 'main' killed, system continues
 tests/integration/check_reboot.sh;reset|rebootdemo-reset.capture||fault|after|[rebootdemo] reboot declined: rc=-38|arch_reboot: the reset was requested and did not take

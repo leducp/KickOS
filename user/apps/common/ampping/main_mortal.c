@@ -1,11 +1,7 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// Echoes calls on crossing AMP_MORTAL_PORT, a call's third byte replaced by this instance's
-// life, the count of its starts stored at AMP_LIVES_WORD of this node's line. A call marked
-// AMP_DIE_MARK is answered; this instance then waits for its kernel to take one more message,
-// stores how many it took at AMP_TAKEN_WORD, and ends AMP_LINGER_NS later. The selftest's
-// amp_far_server_gone states the same port, mark, words and linger.
+// The mortal peer of <kickos/apps/amp_echo.h>, which the selftest's amp_far_server_gone ends once.
 
 #include <iso646.h> // and / or / not are macros in C, not keywords
 #include <stdbool.h>
@@ -13,16 +9,11 @@
 #include <stdlib.h>
 
 #include <kickos/amp.h>
+#include <kickos/apps/amp_echo.h>
 #include <kickos/sys.h>
 
-#define AMP_MORTAL_PORT "/amp/7"
-#define AMP_SHARE_LINE 64u
-#define AMP_LIVES_WORD 16u
-#define AMP_DIE_MARK 0xD4u
-#define AMP_TAKEN_WORD 20u
 #define AMP_DIE_NS (2000ull * 1000ull * 1000ull)
 #define AMP_DIE_POLL_NS (1000ull * 1000ull)
-#define AMP_LINGER_NS (200ull * 1000ull * 1000ull)
 
 static uint32_t mortal_took(void)
 {
@@ -45,7 +36,7 @@ static uint32_t mortal_hold(uint32_t took)
 
 int main(void)
 {
-    kos_cap_t const ep = kos_grant_endpoint(AMP_MORTAL_PORT);
+    kos_cap_t const ep = kos_grant_endpoint(AMP_MORTAL_NAME);
     kos_window_t const share = kos_grant_mem("/shm/share");
     unsigned char* const view = (unsigned char*)kos_window_addr(share);
     if (ep == KOS_CAP_NONE or view == NULL or kos_window_size(share) < (KOS_AMP_SELF_NODE + 1u) * AMP_SHARE_LINE)
