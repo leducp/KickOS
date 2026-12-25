@@ -358,7 +358,7 @@ def build(admitted):
             elif field == "devices":
                 for k, held in enumerate(task.grants):
                     name = held.path
-                    if task.driver is not None:
+                    if task.driver is not None and k < len(task.catalogue.windows):
                         name = task.catalogue.windows[k]
                     kind = "window"
                     if held.space == "port":

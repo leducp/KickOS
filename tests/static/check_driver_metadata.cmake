@@ -77,6 +77,8 @@ if(DEFINED CASE)
     kickos_driver_metadata(d _p _j _h ${_tail} THREAD service ENTRY s CAPS ep:wait ep:signal)
   elseif(CASE STREQUAL "device_no_window")
     kickos_driver_metadata(d _p _j _h ${_tail} DEVICE /raw/uart0 ${_one})
+  elseif(CASE STREQUAL "selects_no_window")
+    kickos_driver_metadata(d _p _j _h ${_tail} CHIP_SELECTS ${_one})
   elseif(CASE STREQUAL "slots_past_badge")
     kickos_driver_metadata(d _p _j _h ${_tail} SLOTS 25 ${_one})
   elseif(CASE STREQUAL "authority_unknown")
@@ -171,6 +173,13 @@ foreach(_check "client;0;Uart_proxy" "client;1;_uart_proxy")
   endif()
 endforeach()
 
+kickos_driver_metadata(bus _packaged _json _header SOURCES bus.cc ${_tail} WINDOWS regs CHIP_SELECTS
+                       THREAD service ENTRY s WINDOW regs CAPS ep:wait)
+string(JSON _got GET "${_json}" chip_selects)
+if(NOT _got)
+  message(FATAL_ERROR "FAIL: a driver declaring CHIP_SELECTS does not say so in its catalogue entry")
+endif()
+
 foreach(_case_rule "bare_thread;THREAD given with no role" "metadata_alone;beside its THREADs"
                    "option_alone;beside its THREADs" "no_start;declares START"
                    "no_entry;THREAD service is not <role>" "no_receiver;0 threads are granted"
@@ -179,6 +188,7 @@ foreach(_case_rule "bare_thread;THREAD given with no role" "metadata_alone;besid
                    "no_posture;declares POSTURE" "no_barrier;declares BARRIER"
                    "barrier_no_ready;BARRIER 1 with READY" "ready_no_barrier;BARRIER none with READY"
                    "window_unheld;is held by 0"
+                   "selects_no_window;CHIP_SELECTS are those of the bus"
                    "window_twice;THREAD irq holds window"
                    "window_past_entry;THREAD service holds window"
                    "barrier_zero;BARRIER 0 with 1 THREADs"

@@ -28,8 +28,10 @@ kickos_add_driver(spi_k64dspi SOURCES spi_dspi.cc ${_spi_front} CLASS kickos_cla
 # No DEVICE: spi_dspi.cc drives whichever of DSPI0/1/2 its window is. No line: the pump polls its FIFOs.
 # The window grant is inert on coarse-AIPS for the peripheral itself, but it is what authorises the
 # driver's kos_periph_enable. The open muxes the bus's pins, which the task holds with DSPI's window.
+# CHIP_SELECTS: it holds the GPIO port of each chip select the board file wires to that DSPI. The GPIO
+# class is linked by its name, one copy serving the service and the app beside it.
 kickos_add_driver(k64dspi SOURCES k64dspi.cc spi_dspi.cc ${_spi_front} CLASS kickos_class_mk64f REGDIR arch/arm/chip/mk64f
-                  WINDOWS regs BLOCK none BARRIER none
+                  WINDOWS regs CHIP_SELECTS BLOCK none BARRIER none
                   POSTURE retain START k64dspi_spi_start CLIENT kickos_spi_proxy SLOTS 4
                   RIGHTS transfer config
                   THREAD service ENTRY bus_thread ARG instance WINDOW regs CAPS ep:wait)
@@ -39,3 +41,6 @@ target_compile_definitions(kickos_k64dspi PRIVATE
   kos_spi_device_open=k64dspi_device_open
   kos_spi_transfer=k64dspi_transfer
   kos_spi_bus_close=k64dspi_bus_close)
+foreach(_t IN ITEMS kickos_spi_k64dspi kickos_k64dspi)
+  target_link_libraries(${_t} PUBLIC KickOS::kickos_gpio)
+endforeach()

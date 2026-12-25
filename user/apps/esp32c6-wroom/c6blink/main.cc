@@ -3,8 +3,8 @@
 //
 // ESP32-C6 GPIO10 blink: per-thread peripheral isolation on RISC-V PMP. A U-mode access to an HP
 // peripheral passes PMP first, then the bus-side APM (TRM 16.1), and only PMP traps: an APM denial
-// reads 0 or drops the write and raises a separate interrupt (TRM 16.5). The task's entry muxes
-// GPIO10 through kos_pinmux_set, probes kos_periph_enable as the window's holder, drives and reads
+// reads 0 or drops the write and raises a separate interrupt (TRM 16.5). The task's entry opens
+// GPIO10 through the GPIO class, probes kos_periph_enable as the window's holder, drives and reads
 // back the pad through the 64-byte pin bank its composition grants, is refused as a pad's signal
 // the CPU's dedicated-GPIO outputs and UART1's, which it does not hold, then a child thread holding
 // no window probes the same call and writes GPIO10's matrix out-sel, the escalation surface
@@ -12,12 +12,11 @@
 // ends.
 
 #include <kickos/chip_limits.h>
+#include <kickos/driver/gpio.h>
 #include <kickos/kos.h>
 #include <kickos/sys.h>
 #include <kickos/sys/errno.h>
 #include <kickos/libc/fmt.h>
-
-#include <gpio_class.h>
 
 #include <stdint.h>
 #include <stdlib.h>
@@ -50,10 +49,6 @@ namespace
     // GPIO10 is a non-strapping header pin (strapping 8/9/15, USB-JTAG 12/13, console 16/17).
     constexpr int BLINK_PIN = 10;
     constexpr uint32_t WINDOW_BYTES = 0x40u;
-    constexpr uint32_t W1TS_OFFSET = 0x08u;
-    constexpr uint32_t W1TC_OFFSET = 0x0Cu;
-    constexpr uint32_t ENABLE_W1TS_OFFSET = 0x24u;
-    constexpr uint32_t IN_OFFSET = 0x3Cu; // the pad, readable on a push-pull output
     // GPIO_FUNCn_OUT_SEL_CFG (Reg 7.13), past the pin bank in the same block.
     constexpr uintptr_t OUT_SEL_OFFSET = 0x554u + 4u * BLINK_PIN;
 
@@ -112,15 +107,14 @@ int main(int, char**)
         exit(1);
     }
 
-    // Both mux stages in one mediated call: the IO_MUX pad on the matrix with a driver, and the
-    // matrix out-sel at 128 so GPIO_OUT and GPIO_ENABLE drive the pad.
-    int const mux = kos_pinmux_set(KICKOS_PIN_GPIO10,
-                                   IO_MUX_MCU_SEL_GPIO | IO_MUX_FUN_DRV_2 | IO_MUX_FUN_IE |
-                                       PINMUX_MATRIX_EN | (OUT_SEL_SIMPLE << PINMUX_OUT_SEL_S));
-    if (mux != 0)
+    struct kos_gpio led;
+    struct kos_gpio_mode mode = {};
+    mode.direction = KOS_GPIO_OUTPUT;
+    int const opened = kos_gpio_open(&led, "/dev/gpio0", &mode);
+    if (opened != 0)
     {
-        char m[48];
-        ksnprintf(m, sizeof(m), "[c6blink] ERROR: pinmux rc %d\n", mux);
+        char m[64];
+        ksnprintf(m, sizeof(m), "[c6blink] ERROR: gpio open rc %d\n", opened);
         kos::print(m);
         exit(1);
     }
@@ -128,24 +122,18 @@ int main(int, char**)
     // The holder passes possession and reaches arch_periph_enable: nothing to gate on GPIO.
     verdict("periph_enable holder", kos_periph_enable(kos_window_index(window)), 0);
 
-    uint32_t const bit = 1u << BLINK_PIN;
-    r32(win + ENABLE_W1TS_OFFSET) = bit;
-    uint32_t const out = kickos::esp32c6::driver::gpio_out_read(win);
-    char rb[56];
-    ksnprintf(rb, sizeof(rb), "[c6blink] GPIO_OUT readback 0x%lx\n", static_cast<unsigned long>(out));
-    kos::print(rb);
     kos::print("[c6blink] blinking GPIO10 via the 64 B pin bank\n");
 
     // GPIO_IN is the pad, not the latch: on a bare header pin the only proof the pin moved.
     bool ok = true;
     for (int i = 0; i < DRIVER_BLINKS; i++)
     {
-        r32(win + W1TS_OFFSET) = bit;
+        kos_gpio_set(&led, led.mask);
         kos_sleep_for(kos_ns(HALF_PERIOD_NS));
-        int const hi = static_cast<int>((r32(win + IN_OFFSET) >> BLINK_PIN) & 1u);
-        r32(win + W1TC_OFFSET) = bit;
+        int const hi = static_cast<int>(kos_gpio_read(&led) >> BLINK_PIN);
+        kos_gpio_clear(&led, led.mask);
         kos_sleep_for(kos_ns(HALF_PERIOD_NS));
-        int const lo = static_cast<int>((r32(win + IN_OFFSET) >> BLINK_PIN) & 1u);
+        int const lo = static_cast<int>(kos_gpio_read(&led) >> BLINK_PIN);
 
         char s[64];
         ksnprintf(s, sizeof(s), "[c6blink] blink %d pad=1/%d pad=0/%d\n", i + 1, hi, lo);

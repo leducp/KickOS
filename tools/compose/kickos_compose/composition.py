@@ -313,7 +313,7 @@ def admit_composition(path, text, platform, report, cache, manifest, partition=F
         check_encoding(f, tasks, dynamic, chip, cluster, manifest)
         check_enforcement(f, root, tasks, dynamic, chip, cluster, board, manifest, accepts)
         check_memory_type(f, tasks, dynamic, shared, chip, cluster, manifest, accepts)
-        check_drivers(f, tasks, manifest)
+        check_drivers(f, tasks, manifest, chip, board)
         check_console_drivers(f, chip, cluster, board, tasks, manifest)
         check_slots(f, tasks, served, manifest)
         check_priorities(f, tasks, manifest)

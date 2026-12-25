@@ -63,7 +63,7 @@ class Emitted(unittest.TestCase):
         path = os.path.join(self.systems, "pins.yaml")
         write(path, mutate(local, [("stdout: kernel\n", "board: frdmk64f\nstdout: kernel\nheap: 0\n"),
                                    ("    program: main\n", "    program: main\n    stack: 4096\n"),
-                                   ("    devices: [/raw/dspi0]\n",
+                                   ("    devices: [/raw/dspi0, /raw/gpio/2]\n",
                                     "    devices: [/raw/dspi0]\n    pins: [PTB21, PTD1]\n")])[0])
         manifest = os.path.join(self.scratch, "manifest.yaml")
         write(manifest, K64F_MANIFEST)

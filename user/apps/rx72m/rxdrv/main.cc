@@ -3,7 +3,7 @@
 //
 // RX72M (RXv3) LED6 blink: per-thread peripheral isolation on the RX MPU, which is CPU-side and
 // checks every user-mode access to the whole address space, the SFR aperture included (UM
-// r01uh0804ej0120 sec.17.1, Table 17.1). The task's entry muxes P80 through kos_pinmux_set,
+// r01uh0804ej0120 sec.17.1, Table 17.1). The task's entry opens P80 through the GPIO class,
 // probes kos_periph_enable as the window's holder, drives and reads back LED6 through the port
 // window its composition grants, then a child thread holding no window probes the same call and
 // writes the console pin's function select in the MPC, which nothing grants: the fault kills the
@@ -13,12 +13,11 @@
 
 #include <kickos/chip_limits.h>
 #include <kickos/chip_mmap.h>
+#include <kickos/driver/gpio.h>
 #include <kickos/kos.h>
 #include <kickos/sys.h>
 #include <kickos/sys/errno.h>
 #include <kickos/libc/fmt.h>
-
-#include <port_class.h>
 
 #include <stdint.h>
 #include <stdlib.h>
@@ -30,14 +29,7 @@
 
 namespace
 {
-    // UM sec.22.3: one byte per port in each register row.
-    constexpr uint32_t PDR_OFFSET = 0x00u;
-    constexpr uint32_t PODR_OFFSET = 0x20u;
-    constexpr uint32_t PIDR_OFFSET = 0x40u;
     constexpr uint32_t WINDOW_BYTES = 0x50u;
-    constexpr uint32_t PORT8 = 8u;
-    constexpr uint32_t P80 = 0u;
-    constexpr uint8_t LED6 = 1u << P80;
 
     // arch_pinmux_set `func` word, mirrored from arch/rx/chip/rx72m/regs/mpc.h: [6:0] the PmnPFS
     // byte but its ASEL bit, [8] the PORTm.PMR bit value, [9] arm the PFS write.
@@ -102,12 +94,16 @@ int main(int, char**)
         exit(1);
     }
 
-    // Both mux stages in one mediated call: PmnPFS PSEL=000000b and PORT8.PMR bit 0 clear.
-    int const mux = kos_pinmux_set(KICKOS_PIN_P80, PINMUX_PFS_EN | PFS_PSEL_HIZ);
+    struct kos_gpio led6;
+    // It starts high, the LED off.
+    struct kos_gpio_mode mode = {};
+    mode.direction = KOS_GPIO_OUTPUT;
+    mode.level = 1;
+    int const opened = kos_gpio_open(&led6, "/dev/gpio0", &mode);
     char m[64];
-    ksnprintf(m, sizeof(m), "[rxdrv] pinmux P80 -> general I/O rc %d\n", mux);
+    ksnprintf(m, sizeof(m), "[rxdrv] gpio P80 open rc %d\n", opened);
     kos::print(m);
-    if (mux != 0)
+    if (opened != 0)
     {
         exit(1);
     }
@@ -139,28 +135,20 @@ int main(int, char**)
     // The holder reaches arch_periph_enable, which has nothing to gate on the port block.
     verdict("periph_enable holder", kos_periph_enable(kos_window_index(window)), 0);
 
-    uintptr_t const pdr = win + PDR_OFFSET + PORT8;
-    uintptr_t const podr = win + PODR_OFFSET + PORT8;
-    uintptr_t const pidr = win + PIDR_OFFSET + PORT8;
-    // Drive high (LED off) before the direction, so the pin does not glitch on.
-    r8(podr) = static_cast<uint8_t>(r8(podr) | LED6);
-    r8(pdr) = static_cast<uint8_t>(r8(pdr) | LED6);
-    uint8_t const odr = kickos::rx::driver::port_odr_read(win + PODR_OFFSET, PORT8);
-    char rb[48];
-    ksnprintf(rb, sizeof(rb), "[rxdrv] PORT8 PODR readback 0x%x\n", odr);
-    kos::print(rb);
+    // The same again, on a pin that already drives.
+    verdict("gpio config", kos_gpio_config(&led6, led6.mask, &mode), 0);
     kos::print("[rxdrv] blinking LED6 (P80) via the port window\n");
 
-    // PIDR is the pad, not the latch (UM sec.22.3.3): the console-visible proof the pin moved.
+    // The read is of the pad, not of the latch (UM sec.22.3.3): the console-visible proof the pin moved.
     bool ok = true;
     for (int i = 0; i < DRIVER_BLINKS; i++)
     {
-        r8(podr) = static_cast<uint8_t>(r8(podr) & ~LED6);
+        kos_gpio_clear(&led6, led6.mask);
         kos_sleep_for(kos_ns(HALF_PERIOD_NS));
-        int const lo = static_cast<int>((r8(pidr) >> P80) & 1u);
-        r8(podr) = static_cast<uint8_t>(r8(podr) | LED6);
+        int const lo = static_cast<int>(kos_gpio_read(&led6));
+        kos_gpio_set(&led6, led6.mask);
         kos_sleep_for(kos_ns(HALF_PERIOD_NS));
-        int const hi = static_cast<int>((r8(pidr) >> P80) & 1u);
+        int const hi = static_cast<int>(kos_gpio_read(&led6));
 
         char s[64];
         ksnprintf(s, sizeof(s), "[rxdrv] blink %d pad=0/%d pad=1/%d\n", i + 1, lo, hi);

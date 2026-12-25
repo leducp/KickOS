@@ -96,7 +96,7 @@ of it (Stop 2). This one has two tasks:
 tasks:
   - name: k64dspi
     driver: k64dspi
-    devices: [/raw/dspi0]
+    devices: [/raw/dspi0, /raw/gpio/2]
     accepts: [coarse_gate, device_not_isolated]
     serves: /dev/spi0
     priority: 12
@@ -113,7 +113,8 @@ Read it line by line, because every grant in the rest of the chapter starts here
 - `driver: k64dspi` says this task is a **packaged driver**: the init does not spawn a thread at
   an entry point, it calls the driver's own start function, which the driver's build declaration
   names (Stop 2).
-- `devices: [/raw/dspi0]` grants the driver the **register window** of DSPI0. The chip file gives
+- `devices: [/raw/dspi0, /raw/gpio/2]` grants the driver the **register window** of DSPI0, and that of
+  GPIO port C, where the bus's chip select is. The chip file gives
   that device its address and size: `dspi0: { window: [0x4002C000, 0x40], ... }`. A window is a
   range of device addresses a thread is allowed to reach, and a window's path is always under
   `/raw`.
@@ -203,14 +204,16 @@ That descriptor is the second table. The driver's build line declares its shape:
 
 ```cmake
 kickos_add_driver(k64dspi SOURCES k64dspi.cc spi_dspi.cc CLASS kickos_class_mk64f REGDIR arch/arm/chip/mk64f
-                  WINDOWS regs BLOCK none BARRIER none
+                  WINDOWS regs CHIP_SELECTS BLOCK none BARRIER none
                   POSTURE retain START k64dspi_spi_start CLIENT kickos_spi_proxy SLOTS 4
                   RIGHTS transfer config
                   THREAD service ENTRY bus_thread ARG instance WINDOW regs CAPS ep:wait)
 ```
 
-One thread, `bus_thread`, which receives the window grant, gets its driver instance as its
-argument, and holds one capability: the endpoint, with the right to wait on it. `kickos_add_driver`
+One thread, `bus_thread`, which receives the window grants, gets its driver instance as its
+argument, and holds one capability: the endpoint, with the right to wait on it. `CHIP_SELECTS` says that
+the task also holds the GPIO port of each chip select of its bus: the build refuses a composition that
+leaves one out, and names it. `kickos_add_driver`
 writes this as `KICKOS_DRIVER_DESCRIPTOR` into a generated header
 (`kickos/driver/declared/k64dspi.h`), and `k64dspi.cc` expands it into a `constexpr` descriptor
 that two `static_assert`s check at compile time: `drv::valid` (the generic shape rules), inside
@@ -231,6 +234,10 @@ $ grep -E '\.kind|\.cap_slot|\.base|\.size' build/frdmk64f/kickos_compose/k64dsp
             .kind = KOS_GRANT_WINDOW,
             .cap_slot = KOS_TABLE_NONE,
             .base = 0x4002C000u,
+            .size = 0x40u,
+            .kind = KOS_GRANT_WINDOW,
+            .cap_slot = KOS_TABLE_NONE,
+            .base = 0x400FF080u,
             .size = 0x40u,
             .kind = KOS_GRANT_ENDPOINT_SERVE,
             .cap_slot = KOS_TABLE_NONE,
@@ -316,11 +323,11 @@ and `device = "/raw/dspi0"`.
 **Where:** `system/driver/mk64f/k64dspi/k64dspi.cc`, `bus_thread`;
 `system/driver/mk64f/k64dspi/spi_dspi.cc`, `kos_spi_bus_open_window` (linked as
 `k64dspi_bus_open_window`),
-`pins_mux`, `chip_selects_idle`; `kernel/syscall/syscall.cc`, the `KOS_SYS_PERIPH_ENABLE` arm;
+`chip_selects_open`, `pins_mux`; `kernel/syscall/syscall.cc`, the `KOS_SYS_PERIPH_ENABLE` arm;
 `kernel/syscall/syscall_mem.cc`, `caller_device_window`; `arch/arm/chip/mk64f/chip_mk64f.cc`,
 `arch_periph_enable`
 
-The driver thread is unprivileged, at priority 12, holding one window and one capability, past
+The driver thread is unprivileged, at priority 12, holding two windows and one capability, past
 its start. Its first act is the bus bring-up, through the class:
 
 ```cpp
@@ -346,18 +353,18 @@ The thread is a *local* user of the class: it holds the window, so it fills `bas
 `ep` empty. The `kos_spi_bus_open` it calls is the engine's, under its private name. The engine
 does four things, in this order:
 
-1. **Route the pins** (`pins_mux`). Pin muxing chooses what a pin is for (GPIO, SPI clock, UART,
+1. **Chip selects released** (`chip_selects_open`). For each chip select the board wires to this bus,
+   it opens the pin through the GPIO class (`kos_gpio_open_window`), as an output that starts at 1.
+   The engine finds the window of the pin's port in its thread's own list, and the open answers
+   `EACCES` without it. The level is written before the pin becomes an output, so the line never
+   drives low for an instant, and one that an earlier run left released stays so. From then on a
+   transfer sets and clears it with one store, with no system call. On the K64F the GPIO block sits
+   behind no bridge slot, so the window protects nothing there; the class asks for it on every chip.
+2. **Route the pins** (`pins_mux`). Pin muxing chooses what a pin is for (GPIO, SPI clock, UART,
    ...). It goes through the `kos_pinmux_set` syscall, which the kernel allows only on a pin the
    caller's task holds. The task holds these because the composition gives it `/raw/dspi0` and the
    board file wires them to it. The engine looks the bus up by its `/raw` path in the generated
-   `board_devices.h`, sets the three bus pins to their SPI function (alternative 2) and the chip
-   select to GPIO.
-2. **Chip selects to idle** (`chip_selects_idle`). For each chip select the board wires to this
-   bus, it writes the pin's GPIO `PSOR` (set) register, then makes the pin an output in `PDDR`.
-   High first, output second, so the pin never drives low for an instant. These are direct
-   stores from an unprivileged thread with no grant at all: on the K64F the GPIO block sits
-   behind no bridge slot, so every thread reaches it (the chip file says so beside the `gpio`
-   device).
+   `board_devices.h`, and sets the three bus pins to their SPI function (alternative 2).
 3. **Clock and open the controller** (`kos_periph_enable`). Until this returns, DSPI0 is
    unclocked and its bridge slot is supervisor-only: an unprivileged load from `0x4002C000`
    would bus-fault. The syscall's check is **possession**: `caller_device_window` asks
@@ -379,17 +386,21 @@ is open, it is open for every unprivileged thread on the chip, which is exactly 
 
 ```
 $ arm-none-eabi-objdump -d -C --no-show-raw-insn $PROXY --disassemble=k64dspi_bus_open_window | grep -E 'bl\b|str\b'
-   13d3a:	str	r1, [r0, #8]
-   13d40:	str	r2, [r0, #0]
-   13d46:	bl	13452 <kos_window_get>
-   13d92:	bl	1347e <kos_pinmux_set>
-   13dae:	bl	1347e <kos_pinmux_set>
-   13db8:	bl	13c90 <(anonymous namespace)::chip_selects_idle(kickos::mk64f::board::device const*)>
-   13dc0:	bl	13592 <kos_periph_enable>
-   13dca:	str	r6, [r5, #0]
-   13dce:	str	r4, [r5, #12]
-   13dd0:	str	r3, [r6, #0]
-   13dd6:	str	r3, [r6, #0]
+   15264:	str	r1, [r0, #8]
+   1526a:	str	r2, [r0, #0]
+   15270:	bl	13516 <kos_window_get>
+   152d6:	str	r3, [sp, #20]
+   152f6:	bl	13656 <kos_periph_enable>
+   15300:	str	r6, [r5, #0]
+   15306:	str	r4, [r5, #12]
+   15308:	str	r3, [r6, #0]
+   1530e:	str	r3, [r6, #0]
+   15326:	str	r3, [sp, #24]
+   15338:	str	r3, [sp, #12]
+   1533a:	bl	13516 <kos_window_get>
+   15360:	str	r3, [sp, #0]
+   1536a:	bl	15a02 <kos_gpio_open_window>
+   15384:	bl	13542 <kos_pinmux_set>
 $ arm-none-eabi-objdump -d --no-show-raw-insn $PROXY --disassemble=kos_periph_enable | grep -E 'movs|bl'
    13594:	movs	r3, #0
    1359e:	movs	r0, #39	@ 0x27
@@ -398,7 +409,8 @@ $ arm-none-eabi-objdump -d --no-show-raw-insn $PROXY --disassemble=kos_periph_en
 
 The stores through `r0` close the `kos_spi_bus` struct (its base stays 0 until the clock is on);
 the one of `r6` through `r5`, after `kos_periph_enable` returns, records the base; the two stores
-through `r6` at the end are the two `MCR` writes; `39` is `KOS_SYS_PERIPH_ENABLE`.
+through `r6` after it are the two `MCR` writes. The compiler placed the chip selects and the pins at the
+end, though they run before `kos_periph_enable`. `39` is `KOS_SYS_PERIPH_ENABLE`.
 
 On a board: `break '(anonymous namespace)::bus_thread'`, `continue`, `p/x $r0`. Expect
 `0x4002c000`: the window base, passed as a value. Then `break arch_periph_enable`, `continue`,
@@ -779,7 +791,7 @@ tasks:
     program: main
     priority: 9
     ceiling: 9
-    devices: [/raw/dspi0]
+    devices: [/raw/dspi0, /raw/gpio/2]
     accepts: [coarse_gate, device_not_isolated]
 ```
 

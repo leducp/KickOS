@@ -187,7 +187,8 @@ tests/integration/check_k64dspi.sh|k64dspi-loopback-unwired.capture|K64DSPI_LOOP
 tests/integration/check_k64dspi.sh|k64dspi-loopback-unwired.capture|K64DSPI_LOOPBACK:BOOL=ON|error|swap|loopback: MISMATCH|loopback: FAIL (rc=-5)|swap|loopback MISMATCH (every transfer completed, rx != tx)|loopback FAIL (see per-case lines above)
 tests/integration/check_k64dspi.sh|k64dspi-loopback-unwired.capture|K64DSPI_LOOPBACK:BOOL=ON|loopback|drop|loopback MISMATCH (every|
 tests/integration/check_k64dspi.sh|k64dspi-loopback-unwired.capture|K64DSPI_LOOPBACK:BOOL=ON|error|after|zero-tx loopback: MISMATCH|[k64dspi] ERROR: planted
-tests/integration/check_rxdrv.sh|rxdrv.capture||mux|swap|general I/O rc 0|general I/O rc -16
+tests/integration/check_rxdrv.sh|rxdrv.capture||open|swap|gpio P80 open rc 0|gpio P80 open rc -13
+tests/integration/check_rxdrv.sh|rxdrv.capture||config|drop|gpio config rc|
 tests/integration/check_rxdrv.sh|rxdrv.capture||console-pin|drop|refused (-KOS_EACCES)|
 tests/integration/check_rxdrv.sh|rxdrv.capture||no-select|drop|PMR without PSEL|
 tests/integration/check_rxdrv.sh|rxdrv.capture||analog|drop|pinmux P80 ASEL|

@@ -12,4 +12,3 @@ tasks:
     ceiling: 10
     devices: [/raw/port]
     accepts: [coarse_gate]
-    pins: [P80]

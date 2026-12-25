@@ -17,12 +17,12 @@
    heap    16 KiB available
    kstack  1056 B x 5 = 5280 B
 
-[rxdrv] pinmux P80 -> general I/O rc 0
+[rxdrv] gpio P80 open rc 0
 [rxdrv] pinmux PB1/TXD6 refused (-KOS_EACCES): the task does not hold the console pin
 [rxdrv] pinmux P80 PMR without PSEL refused (-KOS_EINVAL)
 [rxdrv] PASS pinmux P80 ASEL rc -22 (want -22)
 [rxdrv] PASS periph_enable holder rc 0 (want 0)
-[rxdrv] PORT8 PODR readback 0x1
+[rxdrv] PASS gpio config rc 0 (want 0)
 [rxdrv] blinking LED6 (P80) via the port window
 [rxdrv] blink 1 pad=0/0 pad=1/1
 [rxdrv] blink 2 pad=0/0 pad=1/1

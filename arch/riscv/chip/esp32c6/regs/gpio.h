@@ -15,7 +15,7 @@ namespace kickos::esp32c6::reg::gpio
 {
     constexpr uintptr_t BLOCK_END = mmap::GPIO_BASE + 0xFFFu; // last byte of the 4 KB block
 
-    // Base-relative offsets, used by the class leaf (class/gpio_class.cc).
+    // Base-relative offsets.
     constexpr uintptr_t OUT_OFFSET = 0x04u;         // Reg 7.1 output data latch
     constexpr uintptr_t OUT_W1TS_OFFSET = 0x08u;    // Reg 7.2 set-1s (WT)
     constexpr uintptr_t OUT_W1TC_OFFSET = 0x0Cu;    // Reg 7.3 clear-1s (WT)

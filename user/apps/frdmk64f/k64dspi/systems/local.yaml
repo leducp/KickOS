@@ -13,5 +13,5 @@ tasks:
     program: main
     priority: 9
     ceiling: 9
-    devices: [/raw/dspi0]
+    devices: [/raw/dspi0, /raw/gpio/2]
     accepts: [coarse_gate, device_not_isolated]

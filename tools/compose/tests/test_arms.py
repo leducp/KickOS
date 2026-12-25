@@ -1960,7 +1960,9 @@ def on_f411(edits, expect, names=None):
     return composed("f411disco.yaml", F411_DEFAULT, edits, expect, names=names, manifest=F411_MANIFEST)
 
 
-C6BLINK = read(os.path.join(TREE, "user", "apps", "esp32c6-wroom", "c6blink", "system.yaml"))
+# Its pin by name too, beside its board device's.
+C6BLINK = read(os.path.join(TREE, "user", "apps", "esp32c6-wroom", "c6blink", "system.yaml")).replace(
+    "    devices: [/raw/gpio]\n", "    devices: [/raw/gpio]\n    pins: [GPIO10]\n")
 
 
 def c6blink(edits, expect, names=None):
@@ -2101,6 +2103,23 @@ BLOCK_DRIVER = ("drivers:\n", "drivers:\n  blkdrv:\n    windows: []\n    lines: 
                 "    notifications: 0\n    block: 1024\n    block_cache: uncached\n    posture: retain\n"
                 "    barrier: none\n    console: false\n    usb_device: false\n    start: blkdrv_start\n    client: []\n    slots: 0\n")
 K64F_BLOCK_TASK = ("tasks:\n", "tasks:\n  - name: blk\n    driver: blkdrv\n    serves: /svc/blk\n    priority: 9\n")
+# A packaged driver that drives the chip selects of its bus, and the K64F SPI task running it.
+SELECT_MANIFEST = mutate(K64F_MANIFEST, [(BLOCK_DRIVER[0], BLOCK_DRIVER[1].replace("blkdrv", "seldrv").replace(
+    "windows: []", "windows: [regs]").replace("block: 1024", "block: none").replace("block_cache: uncached", "block_cache: cached")
+    + "    chip_selects: true\n")])[0]
+K64F_SELECTS = [("chip_selects: [PTC4]", "chip_selects: [PTC4, PTD0]")]
+
+
+def on_selects(devices, expect, names=None, board_edits=()):
+    edits = [("    program: spi_main\n    stack: 2048\n    priority: 9\n    ceiling: 9\n    devices: [/raw/dspi0]\n",
+              "    driver: seldrv\n    serves: /svc/spi\n    priority: 9\n    devices: %s\n" % devices)]
+    platform_edits = ()
+    if board_edits:
+        platform_edits = (("mk64f/frdmk64f.yaml", board_edits),)
+    return composed("frdmk64f.yaml", K64F_SYSTEM, edits, [("    devices: %s" % devices, rule) for rule in expect],
+                    platform_edits=platform_edits, names=names, manifest=SELECT_MANIFEST)
+
+
 K64F_SHARED = ("stdout: kernel\n", "stdout: kernel\nshared:\n  - name: /shm/state\n    size: 16\n    cache: uncached\n")
 K64F_CACHED = [("\ndata_cache: false\n", "\n")]
 ARM64_SCRATCH = [("  gpio: { window", "  scratch: { window: [0x09020000, 0x100] }\n  gpio: { window")]
@@ -2680,6 +2699,13 @@ SCENARIOS = [
     ("memory.uncached", on_k64f([K64F_BLOCK_TASK], [("    driver: blkdrv", "memory.uncached")], K64F_CACHED,
                                 manifest=mutate(K64F_MANIFEST, [BLOCK_DRIVER])[0])),
     (None, on_k64f([K64F_BLOCK_TASK], [], manifest=mutate(K64F_MANIFEST, [BLOCK_DRIVER])[0])),
+    (None, on_selects("[/raw/dspi0, /raw/gpio/2]", [])),
+    ("driver.window-role", on_selects("[/raw/dspi0]", ["driver.window-role"], "lacks `/raw/gpio/2`, the port that pin")),
+    ("driver.window-role", on_selects("[/raw/dspi0, /raw/gpio/3]", ["driver.window-role", "driver.window-role"], "seldrv")),
+    (None, on_selects("[/raw/dspi0, /raw/gpio/3, /raw/gpio/2]", [], board_edits=K64F_SELECTS)),
+    ("driver.window-role", on_selects("[/raw/dspi0, /raw/gpio/2]", ["driver.window-role"],
+                                      "drives chip select `PTD0` of board device `/dev/spi0`, and lacks `/raw/gpio/3`",
+                                      K64F_SELECTS)),
     (None, on_k64f([K64F_SHARED], [], manifest=K64F_MANIFEST)),
     (None, on_k64f([K64F_SHARED, ("ends: never\n", "ends: never\naccepts: [no_protection]\n"),
                     ("[/raw/dspi0]\n    accepts: [device_not_isolated, coarse_gate]", "[/raw/dspi0]"),

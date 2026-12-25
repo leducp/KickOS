@@ -14,4 +14,3 @@ tasks:
     priority: 10
     ceiling: 10
     devices: [/raw/gpio]
-    pins: [GPIO10]
