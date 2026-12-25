@@ -731,122 +731,6 @@ namespace
         return rc;
     }
 #endif
-
-#if UINTPTR_MAX > UINT32_MAX
-    // The argument words each call's stub passes from a 32-bit type: bit n for argument n,
-    // zero-extended, bit n + 8 for an int argument, sign-extended. KOS_SYS_EXIT,
-    // KOS_SYS_CPU_CLOCK_SET and KOS_SYS_PERIPH_CLOCK_HZ are absent: none has a refusal to
-    // answer with.
-    constexpr uint16_t W0 = 1u << 0;
-    constexpr uint16_t W1 = 1u << 1;
-    constexpr uint16_t W2 = 1u << 2;
-    constexpr uint16_t W3 = 1u << 3;
-    constexpr uint16_t W4 = 1u << 4;
-    constexpr unsigned SIGNED_SHIFT = 8;
-    constexpr uint16_t I0 = W0 << SIGNED_SHIFT;
-
-    struct NarrowArgs
-    {
-        uint8_t nr;
-        uint16_t words;
-    };
-    constexpr NarrowArgs NARROW_ARGS[] = {
-        {KOS_SYS_SLEEP, W0 | W1},
-        {KOS_SYS_HANDLE_CLOSE, W0},
-        {KOS_SYS_IRQ_RAISE, W0},
-        {KOS_SYS_AMP_COUNT, W0 | W1},
-        {KOS_SYS_IRQ_CLAIM, I0 | W1},
-        {KOS_SYS_NOTIFY_WAIT, W0 | W1 | W2},
-        {KOS_SYS_IRQ_ACK, W0},
-        {KOS_SYS_MUTEX_LOCK, W1 | W2},
-        {KOS_SYS_NOTIFY_BIND, W0},
-        {KOS_SYS_PINMUX_SET, W0 | W1},
-        {KOS_SYS_SHUTDOWN, I0 | W1},
-        {KOS_SYS_TERMINAL_OUTCOME, W0},
-        {KOS_SYS_PERIPH_ENABLE, W0},
-        {KOS_SYS_CAP_NARROW, W0 | W1},
-        {KOS_SYS_PERIPH_REG_WRITE, W0 | W1 | W2 | W3},
-        {KOS_SYS_NOTIFY, W0},
-        {KOS_SYS_IRQ_DISCARD, W0},
-        {KOS_SYS_CALL, W0 | W3 | W4},
-        {KOS_SYS_NOTIFY_UNBIND, W0},
-        {KOS_SYS_THREAD_JOIN, W0 | W1 | W2},
-        {KOS_SYS_SEND, W0 | W3 | W4},
-        {KOS_SYS_THREAD_CANCEL, W0},
-        {KOS_SYS_TASK_SLAY, W0},
-        {KOS_SYS_FRAME_MAP, W0 | W1},
-        {KOS_SYS_FRAME_UNMAP, W0 | W1},
-        {KOS_SYS_THREAD_AFFINITY, W0 | W1},
-        {KOS_SYS_TASK_CORES, W0},
-        {KOS_SYS_REPLY_RECV, W0},
-        {KOS_SYS_NOTIFY_BADGE, W0 | W1},
-        {KOS_SYS_TASK_STATE, W0},
-        {KOS_SYS_PERIPH_DISABLE, W0},
-        {KOS_SYS_WORD_WAIT, W1 | W2 | W3},
-        {KOS_SYS_WORD_WAKE, W1 | W2},
-        {KOS_SYS_ENDPOINT_BADGE, W0 | W1},
-        {KOS_SYS_TASK_CREATE, W0},
-        {KOS_SYS_REALTIME_SET, W0 | W1},
-        {KOS_SYS_WATCH, W0 | W2},
-    };
-
-    constexpr size_t narrow_args_end()
-    {
-        size_t end = 0;
-        for (NarrowArgs const& n : NARROW_ARGS)
-        {
-            if (n.nr >= end)
-            {
-                end = n.nr + 1u;
-            }
-        }
-        return end;
-    }
-    constexpr size_t NARROW_ARGS_END = narrow_args_end();
-
-    struct NarrowTable
-    {
-        uint16_t words[NARROW_ARGS_END];
-    };
-    constexpr NarrowTable narrow_table()
-    {
-        NarrowTable t{};
-        for (NarrowArgs const& n : NARROW_ARGS)
-        {
-            t.words[n.nr] = n.words;
-        }
-        return t;
-    }
-    constexpr NarrowTable NARROW_TABLE = narrow_table();
-
-    bool arg_fits(uintptr_t a, uint16_t words, unsigned n)
-    {
-        if ((words & (W0 << n)) != 0 and static_cast<uint32_t>(a) != a)
-        {
-            return false;
-        }
-        if ((words & (I0 << n)) != 0
-            and static_cast<intptr_t>(static_cast<int32_t>(a)) != static_cast<intptr_t>(a))
-        {
-            return false;
-        }
-        return true;
-    }
-
-    // A word whose bits past its 32-bit field are set is refused, never narrowed onto another
-    // value; refused before any other check of the call.
-    bool args_fit(uintptr_t nr, uintptr_t a0, uintptr_t a1, uintptr_t a2, uintptr_t a3,
-                  uintptr_t a4)
-    {
-        if (nr >= NARROW_ARGS_END)
-        {
-            return true;
-        }
-        uint16_t const words = NARROW_TABLE.words[nr];
-        return arg_fits(a0, words, 0) and arg_fits(a1, words, 1) and arg_fits(a2, words, 2)
-               and arg_fits(a3, words, 3) and arg_fits(a4, words, 4);
-    }
-#endif
 }
 
 // The death point of a cancelled thread. A cancel breaks the target's park, so it returns to
@@ -870,12 +754,6 @@ extern "C" uint64_t syscall_dispatch(uintptr_t nr,
     {
         sched::exit_current(KOS_EXIT_CANCELLED, sched::EXIT_RETURN);
     }
-#if UINTPTR_MAX > UINT32_MAX
-    if (not args_fit(nr, a0, a1, a2, a3, a4))
-    {
-        return static_cast<uint64_t>(-KOS_EINVAL);
-    }
-#endif
     uint64_t rc = 0;
 #if KICKOS_HAVE_ASPACE
     // One call site keeps syscall_body inlined: a second adds its frame to the trap red zone.
@@ -910,6 +788,16 @@ uint64_t created(uint64_t answer)
     return answer;
 }
 
+// A VALUE answer (<kickos/sys/abi.h>): status 0 with `value` beside it, or a refusal alone.
+uint64_t answer(int rc, uint32_t value)
+{
+    if (rc != 0)
+    {
+        return static_cast<uint64_t>(rc);
+    }
+    return kos_u64_join(0, value);
+}
+
 uint64_t syscall_body(uintptr_t nr,
                       uintptr_t a0, uintptr_t a1,
                       uintptr_t a2, uintptr_t a3, uintptr_t a4)
@@ -927,7 +815,8 @@ uint64_t syscall_body(uintptr_t nr,
             {
                 len = MAX_CONSOLE_WRITE;
             }
-            if ((a2 & ~static_cast<uintptr_t>(KOS_KCONSOLE_NOWAIT)) != 0)
+            uint32_t const flags = static_cast<uint32_t>(a2);
+            if ((flags & ~KOS_KCONSOLE_NOWAIT) != 0)
             {
                 return static_cast<uint64_t>(-KOS_EINVAL);
             }
@@ -936,7 +825,7 @@ uint64_t syscall_body(uintptr_t nr,
                 // NOT 0: a len-0 write legitimately returns 0.
                 return static_cast<uint64_t>(-KOS_EFAULT);
             }
-            bool const wait = (a2 & KOS_KCONSOLE_NOWAIT) == 0;
+            bool const wait = (flags & KOS_KCONSOLE_NOWAIT) == 0;
             return static_cast<uint64_t>(console_write_user(a0, len, wait));
         }
         case KOS_SYS_YIELD:
@@ -947,7 +836,8 @@ uint64_t syscall_body(uintptr_t nr,
         case KOS_SYS_SLEEP:
         {
             return static_cast<uint64_t>(ktime_sleep(
-                kos_u64_join(static_cast<uint32_t>(a0), static_cast<uint32_t>(a1)), a2));
+                kos_u64_join(static_cast<uint32_t>(a0), static_cast<uint32_t>(a1)),
+                static_cast<uint32_t>(a2)));
         }
         case KOS_SYS_HANDLE_CLOSE:
         {
@@ -957,7 +847,7 @@ uint64_t syscall_body(uintptr_t nr,
         }
         case KOS_SYS_MUTEX_LOCK:
         {
-            if (not ktime_limit_kind_ok(a3))
+            if (not ktime_limit_kind_ok(static_cast<uint32_t>(a3)))
             {
                 return static_cast<uint64_t>(-KOS_EINVAL);
             }
@@ -967,15 +857,16 @@ uint64_t syscall_body(uintptr_t nr,
         }
         case KOS_SYS_MUTEX_UNLOCK:
         {
-            if (a1 > 1u)
+            uint32_t const dead = static_cast<uint32_t>(a1);
+            if (dead > 1u)
             {
                 return static_cast<uint64_t>(-KOS_EINVAL);
             }
-            return static_cast<uint64_t>(mutex_unlock(a0, a1 != 0));
+            return static_cast<uint64_t>(mutex_unlock(a0, dead != 0));
         }
         case KOS_SYS_WORD_WAIT:
         {
-            if (not ktime_limit_kind_ok(a4))
+            if (not ktime_limit_kind_ok(static_cast<uint32_t>(a4)))
             {
                 return static_cast<uint64_t>(-KOS_EINVAL);
             }
@@ -990,38 +881,24 @@ uint64_t syscall_body(uintptr_t nr,
         }
         case KOS_SYS_ENDPOINT_CREATE:
         {
-            int rc = cap_out_check(a0);
-            if (rc != 0)
-            {
-                return static_cast<uint64_t>(rc);
-            }
             uint32_t h = KCAP_INVALID;
-            rc = endpoint_create(&h);
-            return cap_out_deliver(a0, rc, h);
+            int const rc = endpoint_create(&h);
+            return answer(rc, h);
         }
         case KOS_SYS_ENDPOINT_BADGE:
         {
-            int rc = cap_out_check(a2);
-            if (rc != 0)
-            {
-                return static_cast<uint64_t>(rc);
-            }
             uint32_t h = KCAP_INVALID;
-            rc = endpoint_badge(sched::current(), static_cast<uint32_t>(a0),
-                                static_cast<uint32_t>(a1), &h);
-            return cap_out_deliver(a2, rc, h);
+            int const rc = endpoint_badge(sched::current(), static_cast<uint32_t>(a0),
+                                          static_cast<uint32_t>(a1), &h);
+            return answer(rc, h);
         }
 #if KICKOS_AMP_NODE
         case KOS_SYS_AMP_COUNT:
         {
-            int rc = cap_out_check(a2);
-            if (rc != 0)
-            {
-                return static_cast<uint64_t>(rc);
-            }
             uint32_t count = 0;
-            rc = amp::count_read(static_cast<uint32_t>(a0), static_cast<uint32_t>(a1), &count);
-            return out_word_deliver(a2, rc, count);
+            int const rc =
+                amp::count_read(static_cast<uint32_t>(a0), static_cast<uint32_t>(a1), &count);
+            return answer(rc, count);
         }
 #endif
         case KOS_SYS_SEND:
@@ -1095,62 +972,34 @@ uint64_t syscall_body(uintptr_t nr,
         }
         case KOS_SYS_PROGRAM_FIND:
         {
-            int rc = cap_out_check(a1);
-            if (rc != 0)
-            {
-                return static_cast<uint64_t>(rc);
-            }
-            uint32_t h = KOS_CAP_NONE;
-            rc = program_find_call(a0, &h);
-            return cap_out_deliver(a1, rc, h);
+            uint32_t h = KCAP_INVALID;
+            int const rc = program_find_call(a0, &h);
+            return answer(rc, h);
         }
         case KOS_SYS_WATCH:
         {
             // UNGATED by authority: each kind gates on its source (watch.cc).
-            uint32_t const spec = static_cast<uint32_t>(a0);
-            uintptr_t out = 0;
-            if ((spec >> KOS_WATCH_KIND_SHIFT) == KOS_WATCH_INSTANCE)
-            {
-                int const rc = cap_out_check(a4);
-                if (rc != 0)
-                {
-                    return static_cast<uint64_t>(rc);
-                }
-                out = a4;
-            }
-            return static_cast<uint64_t>(
-                watch_call(sched::current(), spec, a1, static_cast<uint32_t>(a2), a3, out));
+            uint32_t h = 0; // which no kind but INSTANCE writes: the answer is then a status alone
+            int const rc = watch_call(sched::current(), static_cast<uint32_t>(a0), a1,
+                                      static_cast<uint32_t>(a2), a3, &h);
+            return answer(rc, h);
         }
         case KOS_SYS_WINDOW_GET:
         {
             // UNGATED: it answers only the caller's own windows (syscall_mem.cc).
-            return static_cast<uint64_t>(window_get_call(a0, a1));
+            return static_cast<uint64_t>(window_get_call(static_cast<uint32_t>(a0), a1));
         }
         case KOS_SYS_TASK_STATE:
         {
             // UNGATED by authority, gated by creatorship inside (task.cc) but for the caller's
-            // own task. Any int is a status, so it rides an out-parameter, a null one asking for
-            // the bits alone.
-            if (a1 != 0)
-            {
-                int const orc = cap_out_check(a1);
-                if (orc != 0)
-                {
-                    return static_cast<uint64_t>(orc);
-                }
-            }
+            // own task. Any int is a status, so it rides the high half beside the bits.
             int32_t status = 0;
             int const state = task_state_call(static_cast<kos_task_t>(a0), &status);
-            if (state < 0 or a1 == 0 or (state & KOS_TASK_ENDED) == 0)
+            if (state < 0)
             {
                 return static_cast<uint64_t>(state);
             }
-            uint64_t const rc = out_word_deliver(a1, 0, static_cast<uint32_t>(status));
-            if (rc != 0)
-            {
-                return rc;
-            }
-            return static_cast<uint64_t>(state);
+            return kos_u64_join(static_cast<uint32_t>(state), static_cast<uint32_t>(status));
         }
         case KOS_SYS_THREAD_JOIN:
         {
@@ -1176,12 +1025,13 @@ uint64_t syscall_body(uintptr_t nr,
 #endif
         case KOS_SYS_THREAD_SET_PRIORITY:
         {
-            return static_cast<uint64_t>(thread_set_priority(a0));
+            return static_cast<uint64_t>(thread_set_priority(static_cast<uint32_t>(a0)));
         }
         case KOS_SYS_THREAD_CANCEL:
         {
             // UNGATED by authority, gated by parenthood inside (syscall_thread.cc).
-            return static_cast<uint64_t>(thread_cancel_call(static_cast<kos_thread_t>(a0), a1));
+            return static_cast<uint64_t>(thread_cancel_call(static_cast<kos_thread_t>(a0),
+                                                            static_cast<uint32_t>(a1)));
         }
         case KOS_SYS_TASK_SLAY:
         {
@@ -1197,7 +1047,8 @@ uint64_t syscall_body(uintptr_t nr,
             // nobody and leave root's slot EXITED but unreclaimable (ThreadPool::retire never
             // lists ROOT_INDEX). A cancelled member dies cancelled, keeping the status its
             // task's end latched.
-            bool const roots_task = a1 == KOS_EXIT_TASK and c->task != nullptr
+            bool const task_scope = static_cast<uint32_t>(a1) == KOS_EXIT_TASK;
+            bool const roots_task = task_scope and c->task != nullptr
                                     and c->task == root->task and c->cancel_kind == CANCEL_NONE;
             if (kernel().threads.is_root(c) or roots_task)
             {
@@ -1210,7 +1061,7 @@ uint64_t syscall_body(uintptr_t nr,
                 kickos_terminate(static_cast<int>(a0));
             }
             sched::ExitCause cause = sched::EXIT_RETURN;
-            if (a1 == KOS_EXIT_TASK)
+            if (task_scope)
             {
                 cause = sched::EXIT_TASK;
             }
@@ -1278,7 +1129,7 @@ uint64_t syscall_body(uintptr_t nr,
             // OUT of the -KOS_E* scheme: a u32 Hz whose 0 sentinel already means unknown, a
             // place with no device window included.
             IrqLock lock;
-            arch_mpu_region const* const r = caller_device_window(a0);
+            arch_mpu_region const* const r = caller_device_window(static_cast<uint32_t>(a0));
             if (r == nullptr)
             {
                 return 0;
@@ -1373,15 +1224,21 @@ uint64_t syscall_body(uintptr_t nr,
         }
         case KOS_SYS_FRAME_CREATE:
         {
-            return static_cast<uint64_t>(frame_create_call(a0, a1));
+            uint32_t h = KCAP_INVALID;
+            int const rc = frame_create_call(a0, &h);
+            return answer(rc, h);
         }
         case KOS_SYS_ASPACE_SELF:
         {
-            return static_cast<uint64_t>(aspace_self_call(a0));
+            uint32_t h = KCAP_INVALID;
+            int const rc = aspace_self_call(&h);
+            return answer(rc, h);
         }
         case KOS_SYS_MEM_COUNT:
         {
-            return static_cast<uint64_t>(mem_count_call(a0, a1));
+            uint32_t count = 0;
+            int const rc = mem_count_call(static_cast<uint32_t>(a0), &count);
+            return answer(rc, count);
         }
 #endif
         case KOS_SYS_MEM_SELF_GRANT:
@@ -1422,7 +1279,7 @@ uint64_t syscall_body(uintptr_t nr,
         case KOS_SYS_PERIPH_ENABLE:
         {
             IrqLock lock;
-            arch_mpu_region const* const r = caller_device_window(a0);
+            arch_mpu_region const* const r = caller_device_window(static_cast<uint32_t>(a0));
             if (r == nullptr)
             {
                 return static_cast<uint64_t>(-KOS_EBADF);
@@ -1432,7 +1289,7 @@ uint64_t syscall_body(uintptr_t nr,
         case KOS_SYS_PERIPH_DISABLE:
         {
             IrqLock lock;
-            arch_mpu_region const* const r = caller_device_window(a0);
+            arch_mpu_region const* const r = caller_device_window(static_cast<uint32_t>(a0));
             if (r == nullptr)
             {
                 return static_cast<uint64_t>(-KOS_EBADF);
@@ -1442,29 +1299,32 @@ uint64_t syscall_body(uintptr_t nr,
         case KOS_SYS_PERIPH_REG_WRITE:
         {
             // UNGATED: possession of the window is the gate, the chip's list the bound.
-            if (a3 == KOS_WINDOW_PORTS)
+            uint32_t const place = static_cast<uint32_t>(a0);
+            uint32_t const offset = static_cast<uint32_t>(a1);
+            uint32_t const value = static_cast<uint32_t>(a2);
+            uint32_t const kind = static_cast<uint32_t>(a3);
+            if (kind == KOS_WINDOW_PORTS)
             {
-                return static_cast<uint64_t>(port_reg_write_call(a0, a1, a2));
+                return static_cast<uint64_t>(port_reg_write_call(place, offset, value));
             }
             // A misaligned offset is -KOS_EINVAL whatever the place holds.
-            if (a3 != KOS_WINDOW_DEVICE or (a1 & (sizeof(uint32_t) - 1u)) != 0)
+            if (kind != KOS_WINDOW_DEVICE or (offset & (sizeof(uint32_t) - 1u)) != 0)
             {
                 return static_cast<uint64_t>(-KOS_EINVAL);
             }
             IrqLock lock;
-            arch_mpu_region const* const r = caller_device_window(a0);
+            arch_mpu_region const* const r = caller_device_window(place);
             if (r == nullptr)
             {
                 return static_cast<uint64_t>(-KOS_EBADF);
             }
             // Compared against the size, never as offset + 4: the window size is the only
             // operand that cannot wrap here.
-            if (a1 > r->size or r->size - a1 < sizeof(uint32_t))
+            if (offset > r->size or r->size - offset < sizeof(uint32_t))
             {
                 return static_cast<uint64_t>(-KOS_EINVAL);
             }
-            return static_cast<uint64_t>(
-                arch_periph_reg_write(r->base, a1, static_cast<uint32_t>(a2)));
+            return static_cast<uint64_t>(arch_periph_reg_write(r->base, offset, value));
         }
         case KOS_SYS_CAP_NARROW:
         {
@@ -1487,26 +1347,16 @@ uint64_t syscall_body(uintptr_t nr,
         }
         case KOS_SYS_NOTIFY_CREATE:
         {
-            int rc = cap_out_check(a0);
-            if (rc != 0)
-            {
-                return static_cast<uint64_t>(rc);
-            }
             uint32_t h = KCAP_INVALID;
-            rc = notify_create(sched::current(), &h);
-            return cap_out_deliver(a0, rc, h);
+            int const rc = notify_create(sched::current(), &h);
+            return answer(rc, h);
         }
         case KOS_SYS_NOTIFY_BADGE:
         {
-            int rc = cap_out_check(a2);
-            if (rc != 0)
-            {
-                return static_cast<uint64_t>(rc);
-            }
             uint32_t h = KCAP_INVALID;
-            rc = notify_badge(sched::current(), static_cast<uint32_t>(a0),
-                              static_cast<uint32_t>(a1), &h);
-            return cap_out_deliver(a2, rc, h);
+            int const rc = notify_badge(sched::current(), static_cast<uint32_t>(a0),
+                                        static_cast<uint32_t>(a1), &h);
+            return answer(rc, h);
         }
         case KOS_SYS_NOTIFY:
         {
@@ -1535,15 +1385,10 @@ uint64_t syscall_body(uintptr_t nr,
             {
                 return static_cast<uint64_t>(-KOS_EPERM);
             }
-            int rc = cap_out_check(a2);
-            if (rc != 0)
-            {
-                return static_cast<uint64_t>(rc);
-            }
             uint32_t h = KCAP_INVALID;
-            rc = irq_claim(sched::current(), static_cast<int>(a0),
-                           static_cast<unsigned int>(a1), &h);
-            return cap_out_deliver(a2, rc, h);
+            int const rc = irq_claim(sched::current(), static_cast<int>(a0),
+                                     static_cast<unsigned int>(a1), &h);
+            return answer(rc, h);
         }
         case KOS_SYS_IRQ_ACK:
         {

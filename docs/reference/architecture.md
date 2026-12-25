@@ -119,8 +119,8 @@ because "we are seL4-like" otherwise reads as a promise that these are coming.
   (`kos_cap_t`) packing a **16-bit** table index against a **16-bit** generation
   (`kernel/include/kickos/cap.h`). Both widths are FIXED fleet-wide and neither is derived from
   a table width, so the same logical capability prints the same value on every board. The
-  word is spendable in full because the handle no longer travels in an errno-carrying return: a
-  minting syscall returns a status and writes the handle to an out-parameter. The all-ones index
+  word is spendable in full because the handle shares no 32-bit word with an errno: a minting
+  syscall answers its status and the handle in two halves of its result. The all-ones index
   is never a slot, which is what makes `KOS_CAP_AUTHORITY` and `KOS_CAP_NONE` unmintable. A table
   is at most `KICKOS_CAP_WIDTH_MAX` (248) slots wide, whole chunks within the byte the kernel
   counts a table's IRQ capabilities in (`cmake/cap_geometry.cmake`). **No board states a width at
@@ -783,11 +783,12 @@ ordered-pair rings and placement. `invariants.md` states what they guarantee
 - **Syscall return ABI (`system/include/kickos/sys/errno.h`).** A syscall that can fail returns its
   error as the **negated** code `-KOS_E*`; a success -- a count, a byte-count -- is
   **non-negative**, so `rc < 0` is unambiguously an error and never aliases a valid count (counts
-  and byte-counts stay small). **A handle is never a return value**, and that is what buys the
-  handle word its full width: every minting syscall (`KOS_SYS_NOTIFY_CREATE`,
-  `KOS_SYS_ENDPOINT_CREATE`, `KOS_SYS_IRQ_CLAIM`, `KOS_SYS_THREAD_CREATE`,
-  `user/include/kickos/sys/abi.h`) returns a status and writes the handle through an
-  out-parameter. So every handle class spends all 32 bits and a live handle may have bit 31 set:
+  and byte-counts stay small). **A handle never shares a word with a status**, and that is what
+  buys the handle word its full width. A call that mints one capability (`KOS_SYS_NOTIFY_CREATE`,
+  `KOS_SYS_ENDPOINT_CREATE`, `KOS_SYS_IRQ_CLAIM`, a VALUE in `user/include/kickos/sys/abi.h`)
+  answers its status in the low half of the 64-bit result and the handle in the high half, and the
+  library writes the handle to the caller's out-parameter; `KOS_SYS_THREAD_CREATE` and
+  `KOS_SYS_TASK_CREATE` write it there from the kernel, before the new thread can run. So every handle class spends all 32 bits and a live handle may have bit 31 set:
   `cap.h`'s `KCAP_INDEX_BITS` / `KCAP_GEN_BITS`, the "NO SIGN TEST" note on `free()` in
   `kernel/include/kickos/slotpool.h`, and `ThreadPool::INDEX_BITS`. A code means
   what POSIX means by it. `errno.h` says what each one means here, and `user/include/kickos/sys.h`

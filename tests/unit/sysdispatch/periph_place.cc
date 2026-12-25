@@ -142,12 +142,9 @@ namespace kickos
                 EXPECT_EQ(write(WINDOW + SIZE, 0), -KOS_EBADF);
                 EXPECT_EQ(clock(WINDOW + SIZE), 0u);
 #if UINTPTR_MAX > 0xFFFFFFFFu
-                // A word past its 32-bit argument is refused before the place is read.
-                uintptr_t const wide = static_cast<uintptr_t>(1) << 32;
-                EXPECT_EQ(disable(wide), -KOS_EINVAL) << "place 0 behind a truncation";
-                EXPECT_EQ(enable(wide), -KOS_EINVAL);
-                EXPECT_EQ(write(wide, 0), -KOS_EINVAL);
-                EXPECT_EQ(clock(wide), 0u);
+                uintptr_t const past = (static_cast<uintptr_t>(1) << 32) | KICKOS_MAX_THREAD_WINDOWS;
+                EXPECT_EQ(disable(past), -KOS_EBADF) << "past every list by its low half";
+                EXPECT_EQ(clock(past), 0u);
 #endif
                 EXPECT_EQ(seam_calls(), 0u) << "a refusal reaches no seam";
             }
@@ -161,15 +158,29 @@ namespace kickos
 
                 EXPECT_EQ(write(PLACE, SIZE), -KOS_EINVAL) << "the first word past it";
                 EXPECT_EQ(write(PLACE, SIZE + 0x1000u), -KOS_EINVAL);
-#if UINTPTR_MAX > 0xFFFFFFFFu
-                EXPECT_EQ(write(PLACE, ~static_cast<uintptr_t>(3u)), -KOS_EINVAL)
-                    << "an offset past its 32-bit argument";
-                EXPECT_EQ(write(PLACE, 0, static_cast<uintptr_t>(1) << 32), -KOS_EINVAL);
-#endif
                 // offset + 4 wraps to 0 in 32 bits, which a bound written as a sum admits.
                 EXPECT_EQ(write(PLACE, 0xFFFFFFFCu), -KOS_EINVAL);
                 EXPECT_EQ(g_periph.writes, 1u) << "a refusal reaches no seam";
             }
+
+#if UINTPTR_MAX > 0xFFFFFFFFu
+            // The low half of each argument is what the call checks, and what the chip is given.
+            TEST_F(SysPeriphPlace, a_register_write_is_the_low_half_of_its_arguments)
+            {
+                uintptr_t const high = static_cast<uintptr_t>(1) << 32;
+                hold_device();
+                EXPECT_EQ(write(high | PLACE, high | 0x10u, high | 0xA5u), 0);
+                EXPECT_EQ(g_periph.writes, 1u);
+                EXPECT_EQ(g_periph.offset, 0x10u);
+                EXPECT_EQ(g_periph.value, 0xA5u);
+                EXPECT_EQ(write(high | PLACE, high | SIZE), -KOS_EINVAL) << "past the window";
+                EXPECT_EQ(static_cast<int>(syscall_dispatch(KOS_SYS_PERIPH_REG_WRITE, PLACE, 0, 0xA5u,
+                                                            high | KOS_WINDOW_DEVICE, 0)),
+                          0);
+                EXPECT_EQ(g_periph.writes, 2u);
+                EXPECT_EQ(disable(high | PLACE), 0);
+            }
+#endif
 
             // The place holds a device window: the call says which kind of window it means, so a
             // byte meant for a port never lands in a register.

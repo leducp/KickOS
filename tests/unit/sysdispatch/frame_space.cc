@@ -211,10 +211,7 @@ namespace kickos
               protected:
                 int32_t count(uint32_t which, uint32_t* out)
                 {
-                    *host<uint32_t>(uva(MAIN_OUT)) = 0xDEADu;
-                    int32_t const rc = err(call_as(main_, KOS_SYS_MEM_COUNT, which, uva(MAIN_OUT)));
-                    *out = *host<uint32_t>(uva(MAIN_OUT));
-                    return rc;
+                    return value(call_as(main_, KOS_SYS_MEM_COUNT, which), out);
                 }
 
                 uint32_t count(uint32_t which)
@@ -295,8 +292,7 @@ namespace kickos
                 NOTHING,
                 AUTHORITY,
                 RUN_SLOT,
-                CAP_SLOT,
-                OUT_WORD
+                CAP_SLOT
             };
 
             struct Refusal
@@ -354,11 +350,6 @@ namespace kickos
                             }
                             break;
                         }
-                        case Short::OUT_WORD:
-                        {
-                            refuse_acquire(uva(MAIN_OUT), 1);
-                            break;
-                        }
                     }
                 }
             };
@@ -392,8 +383,6 @@ namespace kickos
                 {"a_full_run_pool_is_enomem", Short::RUN_SLOT, G, -KOS_ENOMEM, false},
                 {"a_full_cap_table_is_emfile_before_any_frame_is_taken", Short::CAP_SLOT, G,
                  -KOS_EMFILE, false},
-                {"a_mint_whose_out_word_went_away_is_efault", Short::OUT_WORD, 2 * G, -KOS_EFAULT,
-                 true},
             };
 
             INSTANTIATE_TEST_SUITE_P(Short, FrameMintRefusal, ::testing::ValuesIn(REFUSALS),
@@ -432,7 +421,8 @@ namespace kickos
                 on_window(slay_in_window);
                 if (setjmp(g_slay_at) == 0)
                 {
-                    (void)frame_create_call(3 * G, uva(EDIT_OUT));
+                    uint32_t cap = KCAP_INVALID;
+                    (void)frame_create_call(3 * G, &cap);
                     FAIL() << "the mint opened no window";
                 }
                 on_window(nullptr);
@@ -470,6 +460,17 @@ namespace kickos
                 EXPECT_EQ(err(call_as(main_, KOS_SYS_FRAME_MAP, fcap, acap, va_word(0), high)),
                           -KOS_EINVAL);
                 EXPECT_EQ(run_refs(obj), 1u) << "the narrowed flags mapped the run";
+            }
+
+            TEST_F(FrameRunHold, a_length_is_checked_and_used_whole)
+            {
+                uintptr_t const wide = (static_cast<uintptr_t>(1) << 32) | G;
+                uint32_t cap = KCAP_INVALID;
+                EXPECT_EQ(create(wide, &cap), -KOS_ENOMEM) << "a run of the low half was made";
+                EXPECT_EQ(reserve_only(wide), 0u) << "a block of the low half was reserved";
+                EXPECT_EQ(err(call_as(main_, KOS_SYS_MEM_SELF_GRANT, uva(MAIN_OUT), wide, 0)),
+                          -KOS_EPERM)
+                    << "the page of the low half, which the caller holds, was granted";
             }
 
             TEST_F(FrameRunHold, the_address_word_is_checked_as_an_out_word_and_maps_nothing)
@@ -871,7 +872,7 @@ namespace kickos
                 for (int i = 0; i < KICKOS_SEAM_BUDGET_FRAME_RUNS; i++)
                 {
                     uint32_t cap = KCAP_INVALID;
-                    ASSERT_EQ(create_as(minter, word, G, &cap), 0);
+                    ASSERT_EQ(create_as(minter, G, &cap), 0);
                     kept[i] = delegate(main_, obj_of(minter, cap));
                     ASSERT_NE(kept[i], KCAP_INVALID);
                 }
@@ -907,21 +908,6 @@ namespace kickos
                 EXPECT_EQ(err, 0);
                 EXPECT_EQ(close(main_, acap), 0);
                 EXPECT_EQ(d->refcount, held);
-            }
-
-            TEST_F(SpaceSelf, an_undeliverable_capability_gives_its_slot_back)
-            {
-                uint32_t last = KCAP_INVALID;
-                uint32_t acap = KCAP_INVALID;
-                while (space_self(&acap) == 0)
-                {
-                    last = acap;
-                }
-                ASSERT_EQ(close(main_, last), 0) << "fixture: the table holds no free slot";
-                refuse_acquire(uva(MAIN_OUT), 1);
-                EXPECT_EQ(space_self(&acap), -KOS_EFAULT);
-                EXPECT_EQ(acap, KCAP_INVALID);
-                EXPECT_EQ(space_self(&acap), 0) << "the undelivered capability kept its slot";
             }
 
             TEST_F(MemCount, each_id_answers_its_source)
@@ -1021,14 +1007,13 @@ namespace kickos
                 cap_seat_authority(main_, 0);
                 uint32_t out = 0;
                 EXPECT_EQ(count(KOS_MEM_FRAMES_FREE, &out), -KOS_EPERM);
-                EXPECT_EQ(out, 0xDEADu) << "a refused read wrote its out word";
+                EXPECT_EQ(out, KCAP_INVALID) << "a refused read answered a count";
             }
 
             TEST_F(MemCount, an_unknown_id_is_einval)
             {
                 uint32_t out = 0;
                 EXPECT_EQ(count(KOS_MEM_TABLES_HELD + 1u, &out), -KOS_EINVAL);
-                EXPECT_EQ(out, 0xDEADu);
             }
         }
     }

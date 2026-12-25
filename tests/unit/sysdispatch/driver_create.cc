@@ -468,7 +468,7 @@ namespace kickos
             uint32_t w = KCAP_INVALID;
             EXPECT_EQ(watch_call(c, watch_spec(KOS_WATCH_INSTANCE, KOS_INSTANCE_STARTABLE), prog_,
                                  note_, reinterpret_cast<uintptr_t>(text("drv", 16)),
-                                 reinterpret_cast<uintptr_t>(&w)),
+                                 &w),
                       -KOS_EALREADY);
             EXPECT_EQ(c->cap_free_head, head) << "the arm that found nothing in the way took a slot";
             EXPECT_TRUE(testfix::no_watch_listed())

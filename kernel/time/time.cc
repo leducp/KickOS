@@ -278,7 +278,7 @@ namespace kickos
         }
     }
 
-    int ktime_sleep(uint64_t limit, uintptr_t kind)
+    int ktime_sleep(uint64_t limit, uint32_t kind)
     {
         if (kind == KOS_LIMIT_RELATIVE)
         {
@@ -304,7 +304,7 @@ namespace kickos
         {
             return -KOS_EINVAL;
         }
-        WaitLimit const l(limit, static_cast<uint32_t>(kind));
+        WaitLimit const l(limit, kind);
         if (ktime_limit_passed(l))
         {
             sched::yield();

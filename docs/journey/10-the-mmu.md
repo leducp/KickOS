@@ -769,18 +769,18 @@ physical memory.
 should see:
 
 ```
-arch_aspace_acquire (space=0xffffff8040322000, va=1077137236, access=ARCH_ASPACE_WRITE, ...)
-#1  ... in kickos::(anonymous namespace)::access_copy (dspace=0xffffff8040322000, dst=dst@entry=1077137236, sspace=sspace@entry=0x0, ...)
-#2  ... in kickos::kaccess_to_user (dspace=<optimized out>, udst=udst@entry=1077137236, ...)
-#3  ... in kickos::out_word_deliver (out=1077137236, rc=rc@entry=0, ...)
-#4  ... in kickos::cap_out_deliver (out=<optimized out>, rc=0, cap=1)
-$1 = 0x4033cf54
-Value returned is $2 = (void *) 0xffffff804033cf54
+arch_aspace_acquire (space=..., va=1074829961, access=ARCH_ASPACE_READ, ...)
+#1  ... in kickos::(anonymous namespace)::access_copy (dspace=dspace@entry=0x0, dst=..., sspace=..., src=src@entry=1074829961, n=n@entry=8)
+#2  ... in kickos::kaccess_from_user (kdst=..., sspace=<optimized out>, usrc=usrc@entry=1074829961, n=n@entry=8)
+#3  ... in kickos::(anonymous namespace)::user_string_len (s=s@entry=1074829961, room=room@entry=256, own=... "init")
+#4  ... in kickos::program_find_call (name=name@entry=1074829961, out_prog=...)
+$1 = 0x40109a89
+Value returned is $2 = (void *) 0xffffff8040109a89
 ```
 
-The init's first call that answers a capability returns it through an out-pointer on root's
-stack, `0x4033cf54`. The kernel writes it at `0xffffff804033cf54`: the same physical byte,
-through TTBR1.
+The first bytes the kernel takes from the init are the name of a program, which `kos_program_find`
+passes by address, `0x40109a89`. The kernel reads it at `0xffffff8040109a89`: the same physical
+bytes, through TTBR1.
 
 **Why, and the contract:** [Reference: The map editor's acquire pair](../reference/porting.md#the-map-editors-acquire-pair-arch_aspace_acquire-arch_aspace_release),
 [Reference: invariants.md](../reference/invariants.md) (`user-args-validated-at-boundary`,

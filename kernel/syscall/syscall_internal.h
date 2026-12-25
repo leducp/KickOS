@@ -12,8 +12,6 @@
 
 #include <kickos/aspace.h>    // the kaccess byte-access seam
 #include <kickos/cap.h>       // KCAP_INVALID (the minting out-parameter's failure value)
-#include <kickos/irqlock.h>   // cap_out_deliver's undo
-#include <kickos/sched.h>     // sched::current (cap_out_deliver's owner)
 #include <kickos/thread.h>    // the IPC state reply_wait_seat writes
 #include <kickos/sys/abi.h>   // kos_thread_params (thread_create_call parameter)
 #include <kickos/sys/witness.h>
@@ -76,37 +74,34 @@ namespace kickos
     // The device region at `place` of the current thread's spawn list, its base the block's
     // physical one on every backend, or null. The whole authorisation of the peripheral calls;
     // no authority bit gates them. Caller holds IrqLock.
-    arch_mpu_region const* caller_device_window(uintptr_t place);
+    arch_mpu_region const* caller_device_window(uint32_t place);
 
     // KOS_SYS_WINDOW_GET: writes to `out` the index-th window of the caller's spawn list, its
     // base where the caller reaches it. 0, or -KOS_EFAULT (`out`), -KOS_EBADF (no window there).
-    int window_get_call(uintptr_t index, uintptr_t out);
+    int window_get_call(uint32_t index, uintptr_t out);
 
     // KOS_SYS_PERIPH_REG_WRITE of KOS_WINDOW_PORTS: one byte to the port at `offset` of the port
     // window at `place`, which the chip keeps for the kernel's write. 0, or -KOS_EINVAL (a value
     // past a byte, or an offset past the window), -KOS_EBADF (no port window there), else the
     // seam's answer, and -KOS_ENOSYS where the arch has no ports.
-    int port_reg_write_call(uintptr_t place, uintptr_t offset, uintptr_t value);
+    int port_reg_write_call(uint32_t place, uint32_t offset, uint32_t value);
 
 #if KICKOS_HAVE_ASPACE
     // --- Frame runs and address spaces (syscall_mem.cc) ------------------------
     // A run of fresh, zeroed frames covering `bytes` in whole pages, charged to the caller's
-    // task for its whole life, and a capability naming it, written to the out word `out`. 0,
-    // or in this order: -KOS_EPERM (no AUTH_MEMORY), -KOS_EINVAL / -KOS_EFAULT (`out`),
-    // -KOS_EINVAL (no space, `bytes` 0 or past a run), -KOS_EAGAIN (the task's run budget),
-    // -KOS_ENOMEM (the run pool), -KOS_EMFILE, -KOS_ENOMEM (no run that long, or one not
-    // cleared), -KOS_EFAULT (`out` went away: nothing is left minted).
-    int frame_create_call(uintptr_t bytes, uintptr_t out);
+    // task for its whole life, and a capability naming it in *out_cap. 0, or in this order:
+    // -KOS_EPERM (no AUTH_MEMORY), -KOS_EINVAL (no space, `bytes` 0 or past a run), -KOS_EAGAIN
+    // (the task's run budget), -KOS_ENOMEM (the run pool), -KOS_EMFILE, -KOS_ENOMEM (no run that
+    // long, or one not cleared).
+    int frame_create_call(uintptr_t bytes, uint32_t* out_cap);
 
-    // A capability naming the caller's own space and holding no reference on it, written to
-    // `out`. 0, or -KOS_EINVAL / -KOS_EFAULT (`out`), -KOS_EINVAL (no space), -KOS_EMFILE.
-    int aspace_self_call(uintptr_t out);
+    // A capability naming the caller's own space and holding no reference on it, in *out_cap. 0,
+    // or -KOS_EMFILE.
+    int aspace_self_call(uint32_t* out_cap);
 
-    // One kos_mem_count_id count, read when the call runs, written to `out`. 0, or in this
-    // order: -KOS_EPERM
-    // (no AUTH_MEMORY), -KOS_EINVAL / -KOS_EFAULT (`out`), -KOS_EINVAL (an unknown id, or
-    // RANGES_FREE with no space).
-    int mem_count_call(uintptr_t which, uintptr_t out);
+    // One kos_mem_count_id count, read when the call runs, in *out. 0, or -KOS_EPERM (no
+    // AUTH_MEMORY), or -KOS_EINVAL (an unknown id, or RANGES_FREE with no space).
+    int mem_count_call(uint32_t which, uint32_t* out);
 #endif
 
     // --- The owner of a user end -----------------------------------------------
@@ -137,9 +132,9 @@ namespace kickos
     [[nodiscard]] bool write_recv_info(UserOwner ospace, uintptr_t out, uint32_t badge,
                                        uint32_t reply_cap);
 
-    // --- A mint's out word ------------------------------------------------------
-    // Checked BEFORE the object is created: a mint that cannot deliver its handle leaves
-    // an object nothing can name or close. The kernel writes it privileged, so an
+    // --- A create's out word ----------------------------------------------------
+    // Checked BEFORE the object is created: a create that cannot deliver its handle leaves
+    // an object nothing can name. The kernel writes it privileged, so an
     // unprivileged caller must own it. kos_thread_t and kos_task_t are 32-bit too; `width` is
     // a power of two.
     inline int cap_out_check(uintptr_t out, size_t width = sizeof(uint32_t))
@@ -155,36 +150,6 @@ namespace kickos
         return 0;
     }
 
-    // Nothing is written on failure: the stub seated its codec's NONE before trapping,
-    // so the sys.h "always written" guarantee already holds.
-    //
-    // cap_out_check proved this word writable and aligned, so one granule holds all of it and
-    // a refusal here moves NO byte: the mapping went away since that check.
-    inline uint64_t out_word_deliver(uintptr_t out, int rc, uint32_t value)
-    {
-        if (rc == 0
-            and not kaccess_to_user(user_space_of(sched::current()), out, &value,
-                                    sizeof(value)))
-        {
-            rc = -KOS_EFAULT;
-        }
-        return static_cast<uint64_t>(rc);
-    }
-
-    // For a capability the caller just minted into its own table: one whose handle cannot be
-    // written is closed again, so a refused delivery leaves the table and the object as they
-    // were before the mint.
-    inline uint64_t cap_out_deliver(uintptr_t out, int rc, uint32_t cap)
-    {
-        uint64_t const delivered = out_word_deliver(out, rc, cap);
-        if (rc == 0 and delivered != 0)
-        {
-            IrqLock lock;
-            (void)handle_close(sched::current(), cap, lock);
-        }
-        return delivered;
-    }
-
 #if KICKOS_WITNESS_UACCESS
     int64_t witness_uaccess(uintptr_t op, uintptr_t uaddr, uintptr_t ns);
 #endif
@@ -193,7 +158,8 @@ namespace kickos
 #endif
 
     // Every minting call returns a status and writes its handle out-parameter on every path
-    // (KCAP_INVALID on failure): a handle spends all 32 bits. A charged create and irq_claim
+    // (KCAP_INVALID on failure): a handle spends all 32 bits, so the dispatch answers it beside
+    // the status. A charged create and irq_claim
     // can answer -KOS_ENOMEM the pool, -KOS_EMFILE the caller's table, or -KOS_EAGAIN the
     // calling task's ceiling for that pool while the pool still holds slots (task.h).
     //
@@ -318,7 +284,7 @@ namespace kickos
     // is raised: a kill breaks whatever park it is in with -KOS_ECANCELED so it reaches its own
     // death point, a slay also claims its next resume, so it executes no further unprivileged
     // instruction.
-    int thread_cancel_call(kos_thread_t thread, uintptr_t kind);
+    int thread_cancel_call(kos_thread_t thread, uint32_t kind);
 #if KICKOS_KERNEL_CORES > 1
     // Placement, and the task's core read: each answers a mask, which cannot reach bit 31, or
     // -KOS_E*. The thread call sets the mask it answers, or reads it for KOS_AFFINITY_QUERY,
@@ -327,9 +293,9 @@ namespace kickos
     int thread_affinity_call(kos_thread_t thread, uint32_t core_mask);
     int task_cores(kos_task_t task);
 #endif
-    // The caller's own base priority. Takes the whole argument word, so a value that would
+    // The caller's own base priority. Wider than the library's uint8_t, so a value that would
     // truncate into range is refused rather than read.
-    int thread_set_priority(uintptr_t priority);
+    int thread_set_priority(uint32_t priority);
     // Cancels a task's whole group and drops the creator's hold, gated on the creator being the
     // caller. Never waits.
     int task_slay(kos_task_t task);

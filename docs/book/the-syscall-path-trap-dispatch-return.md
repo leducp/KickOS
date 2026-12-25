@@ -251,7 +251,8 @@ application and the kernel; renumbering is a silent, spectacular failure mode.
 words. A 64-bit *result* needs no such treatment: it rides the ABI's own return-register
 pair through `arch_syscall64`, so the monotonic clock read has no out-pointer at all,
 and none of the pointer hazards below apply to it ([Chapter 7.1](alignment-across-the-syscall-boundary.md) makes that the worked
-example of a guard with no subject). The reason for splitting the arguments is
+example of a guard with no subject). The same pair carries a status and one 32-bit value at once,
+which is how a call that creates a capability answers its handle. The reason for splitting the arguments is
 not the MCU's word size, it is *uniformity*: the fleet includes a 64-bit host sim, so an
 ABI that relied on `uintptr_t` being 64 bits wide would be a different ABI on different
 targets. Splitting at the boundary makes the register layout identical everywhere, and

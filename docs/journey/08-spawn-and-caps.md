@@ -388,8 +388,7 @@ holds `0x3ff`; `main` holds `0x71`, the four bits its composition lists: memory 
 `kernel/sync/sync.cc`, `endpoint_slot_claim`; `kernel/syscall/cap.cc`, `cap_install`, `cap_install_at`
 
 `main`'s first call after its `printf` is `kos_endpoint_create`. The syscall arm
-`KOS_SYS_ENDPOINT_CREATE` checks the out-pointer (`cap_out_check`), then calls
-`endpoint_create`, which asks `endpoint_mint` for every right and one reference:
+`KOS_SYS_ENDPOINT_CREATE` calls `endpoint_create`, which asks `endpoint_mint` for every right and one reference:
 
 ```
             Endpoint* ep = nullptr;
@@ -429,8 +428,9 @@ with every right into the caller's table:
 ```
 
 `cap_install_at` unlinks the slot from the free list and fills it. The handle is built from
-the slot's current generation and its index. The handle goes back through an out-parameter,
-not the return value, because a handle may use all 32 bits.
+the slot's current generation and its index. The handle goes back in a register of its
+own, beside the one that holds the status, because a handle may use all 32 bits.
+`kos_endpoint_create` stores it in `main`'s variable.
 
 **Try it:**
 

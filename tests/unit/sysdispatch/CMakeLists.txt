@@ -61,8 +61,9 @@ kickos_sysdispatch_link(sys_presync g_sys_image 0)
 kickos_sysdispatch_link(sys_frame_space g_sys_image 0)
 kickos_sysdispatch_link(sys_word_ref g_word_text 4096)
 kickos_sysdispatch_link(sys_page_budget g_sys_image 0)
-# A capability mint whose out word is refused at the delivery.
-kickos_add_unit_test(NAME sys_cap_deliver SOURCES cap_deliver.cc
+# A capability answered in the result registers, over the real endpoint calls, and a create whose
+# out word is refused at the delivery.
+kickos_add_unit_test(NAME sys_cap_deliver SOURCES cap_deliver.cc "${_k}/syscall/syscall_ipc.cc"
   DEFINITIONS SYS_IMAGE_BYTES=${_image_bytes}
   LIBRARIES kickos_kseam_sysdispatch)
 kickos_sysdispatch_link(sys_cap_deliver g_sys_image 0)

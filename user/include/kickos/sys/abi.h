@@ -25,8 +25,7 @@
 
 // A capability handle. 16 index bits + 16 generation bits, so a live handle spends the
 // WHOLE 32-bit word and may have bit 31 set: `h < 0` is not an error test on a capability,
-// and every capability-MINTING call returns a status and delivers the handle through an
-// out-parameter.
+// and no call answers one in the word that carries its status.
 typedef uint32_t kos_cap_t;
 
 // A thread handle: 16 index bits + 16 generation bits over the THREAD pool, whose slots and
@@ -234,6 +233,8 @@ typedef kos_cap_t kos_program_t;
 // its refusals and their order stand on its function in <kickos/sys.h>; a call with none says it
 // here. A struct or a flag further down says what its own fields refuse. An unknown number answers
 // -KOS_EINVAL, and so does an unknown enum kos_limit_kind.
+// A VALUE is a status and one 32-bit answer in the 64-bit result: the status in the low half, and
+// where it is 0 the answer in the high half.
 enum kos_syscall_nr
 {
     KOS_SYS_KCONSOLE_WRITE = 1,  // (buf, len, flags) -> bytes
@@ -244,11 +245,11 @@ enum kos_syscall_nr
                                  //   every other member is stopped as by a member's fault and `code`
                                  //   is the task's status
     KOS_SYS_IRQ_RAISE = 9,       // (irq_cap) -> status
-    KOS_SYS_AMP_COUNT = 10,      // (node, enum kos_amp_count_id, uint32_t* out) -> status
-    KOS_SYS_NOTIFY_CREATE = 11,  // (kos_cap_t* out) -> status
+    KOS_SYS_AMP_COUNT = 10,      // (node, enum kos_amp_count_id) -> VALUE count
+    KOS_SYS_NOTIFY_CREATE = 11,  // () -> VALUE kos_cap_t
     KOS_SYS_MONOTONIC_NOW = 12,  // () -> ns (u64)
     KOS_SYS_RAM_ALLOC = 13,      // (size) -> pointer
-    KOS_SYS_IRQ_CLAIM = 14,      // (line, flags, kos_cap_t* out) -> status
+    KOS_SYS_IRQ_CLAIM = 14,      // (line, flags) -> VALUE kos_cap_t
     KOS_SYS_NOTIFY_WAIT = 15,    // (accept mask, deadline lo, deadline hi) -> status in the low half
                                  //   and the consumed bits in the high half of the 64-bit result
     KOS_SYS_IRQ_ACK = 16,        // (irq_cap) -> status
@@ -256,7 +257,7 @@ enum kos_syscall_nr
     KOS_SYS_CPU_CLOCK_HZ = 22,   // () -> Hz (u64)
     KOS_SYS_MUTEX_LOCK = 24,     // (kos_mutex_t*, limit lo, limit hi, enum kos_limit_kind) -> status
     KOS_SYS_MUTEX_UNLOCK = 25,   // (kos_mutex_t*, 0, or 1 for kickos_mutex_unlock_dead) -> status
-    KOS_SYS_ENDPOINT_CREATE = 26, // (kos_cap_t* out) -> status
+    KOS_SYS_ENDPOINT_CREATE = 26, // () -> VALUE kos_cap_t
     KOS_SYS_NOTIFY_BIND = 28,    // (notify_cap) -> status
     KOS_SYS_CPU_CLOCK_SET = 30,  // (kos_pstate_t as u32) -> Hz (u64)
     KOS_SYS_PERIPH_CLOCK_HZ = 32, // (window place) -> Hz (u32)
@@ -284,9 +285,9 @@ enum kos_syscall_nr
                                  //   trap-handler fastpath alone implements it; the generic
                                  //   dispatch answers KOS_CALL_REG_FALLBACK, the stub's cue to make
                                  //   the call again as KOS_SYS_CALL
-    KOS_SYS_MEM_COUNT = 57,      // (enum kos_mem_count_id, uint32_t* out) -> status
-    KOS_SYS_ASPACE_SELF = 58,    // (kos_cap_t* out) -> status
-    KOS_SYS_FRAME_CREATE = 59,   // (bytes, kos_cap_t* out) -> status
+    KOS_SYS_MEM_COUNT = 57,      // (enum kos_mem_count_id) -> VALUE count
+    KOS_SYS_ASPACE_SELF = 58,    // () -> VALUE kos_cap_t
+    KOS_SYS_FRAME_CREATE = 59,   // (bytes) -> VALUE kos_cap_t
     KOS_SYS_FRAME_MAP = 60,      // (frame cap, address-space cap, uintptr_t* va in-out, KOS_MEM_*)
                                  //   -> status
     KOS_SYS_FRAME_UNMAP = 61,    // (frame cap, address-space cap, virtual address) -> status
@@ -296,10 +297,11 @@ enum kos_syscall_nr
     KOS_SYS_REPLY_RECV = 68,     // (reply_cap, buf, kos_call_lens_pack(reply_len, recv_cap),
                                  //   kos_reply_recv_opts* in-out) -> received bytes or status. A
                                  //   null opts is kos_reply
-    KOS_SYS_NOTIFY_BADGE = 69,   // (source notify_cap, bit, kos_cap_t* out) -> status
+    KOS_SYS_NOTIFY_BADGE = 69,   // (source notify_cap, bit) -> VALUE kos_cap_t
     KOS_SYS_WINDOW_GET = 74,     // (index, struct kos_window* out) -> status
-    KOS_SYS_TASK_STATE = 76,     // (kos_task_t, int* status or NULL) -> enum kos_task_state bits or
-                                 //   status
+    KOS_SYS_TASK_STATE = 76,     // (kos_task_t) -> enum kos_task_state bits in the low half, with the
+                                 //   status the task ended with in the high half where ENDED is
+                                 //   set, or status
     KOS_SYS_THREAD_SET_PRIORITY = 77, // (priority) -> status
     KOS_SYS_PERIPH_DISABLE = 79, // (window place) -> status
     KOS_SYS_WITNESS_UACCESS = 80, // RESERVED for the uaccess witness (<kickos/sys/witness.h>):
@@ -314,12 +316,13 @@ enum kos_syscall_nr
     KOS_SYS_WORD_WAIT = 82,      // (uint32_t* word, expected, limit lo, limit hi,
                                  //   enum kos_limit_kind) -> 1, 0 or status
     KOS_SYS_WORD_WAKE = 83,      // (uint32_t* word, n, units) -> waiters woken or status
-    KOS_SYS_ENDPOINT_BADGE = 84, // (source endpoint cap, badge, kos_cap_t* out) -> status
+    KOS_SYS_ENDPOINT_BADGE = 84, // (source endpoint cap, badge) -> VALUE kos_cap_t
     KOS_SYS_TASK_CREATE = 85,    // (kos_program_t, struct kos_task_params*, kos_task_t* out) -> status
-    KOS_SYS_PROGRAM_FIND = 86,   // (char const* name, kos_program_t* out) -> status
+    KOS_SYS_PROGRAM_FIND = 86,   // (char const* name) -> VALUE kos_program_t
     KOS_SYS_REALTIME_NOW = 87,   // () -> ns (u64)
     KOS_SYS_REALTIME_SET = 88,   // (ns lo, ns hi) -> status
-    KOS_SYS_WATCH = 89           // (spec, source, notify_cap, arg, kos_cap_t* out) -> status
+    KOS_SYS_WATCH = 89           // (spec, source, notify_cap, arg) -> status, or for an INSTANCE
+                                 //   VALUE kos_cap_t
 };
 // The raw console write's number, refused in an app as kos_kconsole_write is (<kickos/sys.h>).
 #if defined(KICKOS_APP_IMAGE)
@@ -583,10 +586,10 @@ static inline size_t kos_call_lens_recv(uintptr_t packed)
 // 64-bit ARGUMENTS are passed as two uintptr_t halves, identically on 32-bit (ARM M-class)
 // and 64-bit (sim) targets: never rely on uintptr_t being 64 bits. A limit takes (lo, hi).
 // On a 64-bit target an argument of a 32-bit type, a half included, fills its register
-// zero-extended, or sign-extended for an int. Any other word is refused -KOS_EINVAL, but by
-// KOS_SYS_EXIT and KOS_SYS_CPU_CLOCK_SET, which have no refusal and narrow it.
-// A 64-bit RESULT comes back whole in the psABI's long-long return register pair, so it
-// needs no out-pointer.
+// zero-extended, or sign-extended for an int; the kernel reads its low 32 bits. The KOS_MEM_*
+// flags are the exception: they are read whole, so a bit past the last flag is refused wherever it is.
+// A 64-bit RESULT comes back whole in the psABI's long-long return register pair, so neither it
+// nor a VALUE needs an out-pointer.
 static inline uint32_t kos_u64_lo(uint64_t v)
 {
     return (uint32_t)(v & 0xffffffffu);

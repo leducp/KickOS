@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// A call whose out word cannot be written, over the REAL system-call, capability, notification
-// and interrupt layers at the translating posture: the page holding the out word is refused
-// between the call's check and its delivery, the call answers -KOS_EFAULT, and it leaves what
-// it would have answered as it was before it. A mint leaves the caller's table and the object's
-// pool, a create leaves no thread or task running, and a wait leaves its bits pending.
+// What a call answers beside its status, over the REAL system-call, capability, notification and
+// interrupt layers at the translating posture: a mint's handle and a wait's bits in the result's
+// high half, and a create's handle in the caller's out word. A create whose out word went away
+// between the check and the delivery answers -KOS_EFAULT and leaves no thread or task running.
 
 #include "../common/seam_pools.h"
 
@@ -35,63 +34,74 @@ namespace kickos
                 NOTIFY_BADGE,
                 PROGRAM,
                 IRQ,
-                SPACE
+                SPACE,
+                FRAME,
+                ENDPOINT,
+                ENDPOINT_BADGE,
+                WATCH
             };
 
-            class CapDeliver : public SysFixture, public ::testing::WithParamInterface<Mint>
+            class CapAnswer : public SysFixture, public ::testing::WithParamInterface<Mint>
             {
               protected:
                 void SetUp() override
                 {
                     SysFixture::SetUp();
-                    cap_seat_authority(main_, AUTH_MEMORY | AUTH_TASKS | AUTH_IRQ);
-                    uint32_t src = KCAP_INVALID;
-                    ASSERT_EQ(mint(Mint::NOTIFY, &src), 0);
-                    source_ = src;
+                    maker_ = member(2, MAIN_PRIO + 1, task_);
+                    cap_seat_authority(maker_, AUTH_MEMORY | AUTH_TASKS | AUTH_IRQ);
+                    ASSERT_EQ(value(call_as(maker_, KOS_SYS_NOTIFY_CREATE), &source_), 0);
+                    ASSERT_EQ(value(call_as(maker_, KOS_SYS_ENDPOINT_CREATE), &ep_), 0);
+                    // A live instance: a watch on a startable one is refused.
+                    ASSERT_NE(new_task(main_, 0, 0, 0), KOS_TASK_NONE);
+                    ASSERT_NE(program_for(maker_), KCAP_INVALID);
+                    memcpy(host<char>(uva(EDIT_PARAMS, PROGRAM_AT)), "peer0", 6);
                 }
 
-                // The out word sits on a page of its own, apart from the program name the
-                // find reads.
-                uintptr_t out() const
+                uint64_t mint(Mint m)
                 {
-                    return uva(EDIT_OUT);
-                }
-
-                int32_t mint(Mint m, uint32_t* cap)
-                {
-                    *host<uint32_t>(out()) = KCAP_INVALID;
-                    uint64_t rc = 0;
                     switch (m)
                     {
                         case Mint::NOTIFY:
                         {
-                            rc = call_as(main_, KOS_SYS_NOTIFY_CREATE, out());
-                            break;
+                            return call_as(maker_, KOS_SYS_NOTIFY_CREATE);
                         }
                         case Mint::NOTIFY_BADGE:
                         {
-                            rc = call_as(main_, KOS_SYS_NOTIFY_BADGE, source_, 1u, out());
-                            break;
+                            return call_as(maker_, KOS_SYS_NOTIFY_BADGE, source_, 1u);
                         }
                         case Mint::PROGRAM:
                         {
-                            rc = call_as(main_, KOS_SYS_PROGRAM_FIND, uva(MAIN_OUT, PROGRAM_AT),
-                                         out());
-                            break;
+                            return call_as(maker_, KOS_SYS_PROGRAM_FIND, uva(MAIN_OUT, PROGRAM_AT));
                         }
                         case Mint::IRQ:
                         {
-                            rc = call_as(main_, KOS_SYS_IRQ_CLAIM, CLAIM_LINE, 0u, out());
-                            break;
+                            return call_as(maker_, KOS_SYS_IRQ_CLAIM, CLAIM_LINE, 0u);
                         }
                         case Mint::SPACE:
                         {
-                            rc = call_as(main_, KOS_SYS_ASPACE_SELF, out());
-                            break;
+                            return call_as(maker_, KOS_SYS_ASPACE_SELF);
+                        }
+                        case Mint::FRAME:
+                        {
+                            return call_as(maker_, KOS_SYS_FRAME_CREATE, G);
+                        }
+                        case Mint::ENDPOINT:
+                        {
+                            return call_as(maker_, KOS_SYS_ENDPOINT_CREATE);
+                        }
+                        case Mint::ENDPOINT_BADGE:
+                        {
+                            return call_as(maker_, KOS_SYS_ENDPOINT_BADGE, ep_, 1u);
+                        }
+                        case Mint::WATCH:
+                        {
+                            return call_as(maker_, KOS_SYS_WATCH,
+                                           (static_cast<uint32_t>(KOS_WATCH_INSTANCE)
+                                            << KOS_WATCH_KIND_SHIFT) | KOS_INSTANCE_STARTABLE,
+                                           program_for(maker_), source_, uva(EDIT_PARAMS, PROGRAM_AT));
                         }
                     }
-                    *cap = *host<uint32_t>(out());
-                    return err(rc);
+                    return 0;
                 }
 
                 uint32_t usage(BudgetKind kind)
@@ -100,69 +110,76 @@ namespace kickos
                     return task_usage(task_, kind);
                 }
 
+                Thread* maker_ = nullptr;
                 uint32_t source_ = KCAP_INVALID;
+                uint32_t ep_ = KCAP_INVALID;
             };
 
-            TEST_P(CapDeliver, an_undeliverable_capability_leaves_nothing_behind)
+            TEST_P(CapAnswer, a_mint_answers_its_handle_beside_a_status_of_0)
             {
-                Mint const m = GetParam();
-                uint32_t cap = KCAP_INVALID;
-                // A first mint closed again: an object a kind keeps per holder (the line) is
-                // free to take, and its slot is the table's next.
-                ASSERT_EQ(mint(m, &cap), 0);
-                ASSERT_EQ(close(main_, cap), 0);
-                uint32_t last = KCAP_INVALID;
-                uint32_t filler = KCAP_INVALID;
-                while (mint(Mint::SPACE, &filler) == 0)
+                uint64_t const r = mint(GetParam());
+                ASSERT_EQ(kos_u64_lo(r), 0u);
+                EXPECT_EQ(close(maker_, kos_u64_hi(r)), 0) << "the answer names no capability";
+            }
+
+            // A caller whose store of the answer faults ends there, never having read the handle.
+            TEST_P(CapAnswer, a_capability_nobody_was_told_of_goes_with_its_thread)
+            {
+                ASSERT_EQ(err(mint(GetParam())), 0);
+                exit_as(maker_);
+                EXPECT_EQ(usage(BudgetKind::NOTIFICATIONS), 0u);
+                EXPECT_EQ(usage(BudgetKind::IRQ_BINDINGS), 0u);
+                EXPECT_EQ(usage(BudgetKind::FRAME_RUNS), 0u);
+                EXPECT_EQ(usage(BudgetKind::ENDPOINTS), 0u);
+                for (uint8_t const r : PoolSpan<uint8_t>{kernel().notifies.refs(), kernel().notifies.count()})
                 {
-                    last = filler;
+                    EXPECT_EQ(r, 0u);
                 }
-                ASSERT_EQ(close(main_, last), 0) << "fixture: the table holds no free slot";
+                for (uint8_t const r : PoolSpan<uint8_t>{kernel().endpoints.refs(), kernel().endpoints.count()})
+                {
+                    EXPECT_EQ(r, 0u);
+                }
+            }
+
+            TEST_P(CapAnswer, a_full_table_refuses_a_mint_and_keeps_nothing)
+            {
+                uint32_t filler = KCAP_INVALID;
+                while (value(call_as(maker_, KOS_SYS_ASPACE_SELF), &filler) == 0)
+                {
+                }
                 uint32_t const notifies = usage(BudgetKind::NOTIFICATIONS);
-                uint32_t const bindings = usage(BudgetKind::IRQ_BINDINGS);
-
-                refuse_acquire(out(), 1);
-                EXPECT_EQ(mint(m, &cap), -KOS_EFAULT);
-                EXPECT_EQ(cap, KCAP_INVALID);
-                EXPECT_EQ(usage(BudgetKind::NOTIFICATIONS), notifies)
-                    << "the undelivered notification stayed charged";
-                EXPECT_EQ(usage(BudgetKind::IRQ_BINDINGS), bindings)
-                    << "the undelivered claim kept its binding";
-
-                EXPECT_EQ(mint(m, &cap), 0) << "the undelivered capability kept its slot or its object";
-                EXPECT_NE(cap, KCAP_INVALID);
+                uint32_t const endpoints = usage(BudgetKind::ENDPOINTS);
+                EXPECT_EQ(mint(GetParam()), static_cast<uint64_t>(-KOS_EMFILE));
+                EXPECT_EQ(usage(BudgetKind::NOTIFICATIONS), notifies);
+                EXPECT_EQ(usage(BudgetKind::ENDPOINTS), endpoints);
+                EXPECT_EQ(usage(BudgetKind::IRQ_BINDINGS), 0u);
+                EXPECT_EQ(usage(BudgetKind::FRAME_RUNS), 0u);
             }
 
-            TEST_F(CapDeliver, a_line_or_flags_word_past_32_bits_is_refused_not_narrowed)
+            // The register's high half is not part of a 32-bit argument: the low one is what the
+            // call checks, and what it acts on.
+            TEST_F(CapAnswer, a_32_bit_argument_is_its_low_half)
             {
                 uintptr_t const high = static_cast<uintptr_t>(1) << 32;
-                EXPECT_EQ(err(call_as(main_, KOS_SYS_IRQ_CLAIM, high | CLAIM_LINE, 0u, out())),
-                          -KOS_EINVAL);
-                EXPECT_EQ(err(call_as(main_, KOS_SYS_IRQ_CLAIM, CLAIM_LINE, high, out())),
-                          -KOS_EINVAL);
-                EXPECT_EQ(usage(BudgetKind::IRQ_BINDINGS), 0u) << "the narrowed line was claimed";
+                EXPECT_EQ(err(call_as(maker_, KOS_SYS_IRQ_CLAIM, high | CLAIM_LINE, high)), 0);
+                EXPECT_EQ(err(call_as(maker_, KOS_SYS_IRQ_CLAIM, CLAIM_LINE, 0u)), -KOS_EBUSY)
+                    << "another line was claimed";
+                EXPECT_EQ(err(call_as(maker_, KOS_SYS_IRQ_CLAIM, high | KICKOS_MAX_IRQ, 0u)),
+                          -KOS_EINVAL)
+                    << "a line past the last";
+                EXPECT_EQ(err(call_as(maker_, KOS_SYS_NOTIFY_BADGE, high | source_, high | 32u)),
+                          -KOS_EINVAL)
+                    << "a bit past the last";
+                EXPECT_EQ(err(call_as(maker_, KOS_SYS_NOTIFY_BIND, high | source_)), 0);
+                EXPECT_EQ(err(call_as(maker_, KOS_SYS_HANDLE_CLOSE, high | source_)), 0);
+                EXPECT_EQ(err(call_as(maker_, KOS_SYS_HANDLE_CLOSE, source_)), -KOS_EBADF);
             }
 
-            TEST_F(CapDeliver, a_handle_word_past_32_bits_is_refused_not_narrowed)
-            {
-                uintptr_t const high = static_cast<uintptr_t>(1) << 32;
-                uintptr_t const wide = high | source_;
-                *host<uint32_t>(out()) = KCAP_INVALID;
-                EXPECT_EQ(err(call_as(main_, KOS_SYS_NOTIFY_BADGE, wide, 1u, out())), -KOS_EINVAL);
-                EXPECT_EQ(err(call_as(main_, KOS_SYS_NOTIFY_BADGE, source_, high | 1u, out())),
-                          -KOS_EINVAL);
-                EXPECT_EQ(*host<uint32_t>(out()), KCAP_INVALID) << "a narrowed word minted a badge";
-                EXPECT_EQ(err(call_as(main_, KOS_SYS_NOTIFY, wide)), -KOS_EINVAL);
-                EXPECT_EQ(err(call_as(main_, KOS_SYS_NOTIFY_BIND, wide)), -KOS_EINVAL);
-                EXPECT_EQ(err(call_as(main_, KOS_SYS_CAP_NARROW, wide, 0u)), -KOS_EINVAL);
-                EXPECT_EQ(err(call_as(main_, KOS_SYS_HANDLE_CLOSE, wide)), -KOS_EINVAL);
-                EXPECT_EQ(err(call_as(main_, KOS_SYS_NOTIFY_BIND, source_)), 0)
-                    << "the narrowed handle was narrowed, closed or bound";
-            }
-
-            INSTANTIATE_TEST_SUITE_P(EachMint, CapDeliver,
+            INSTANTIATE_TEST_SUITE_P(EachMint, CapAnswer,
                                      ::testing::Values(Mint::NOTIFY, Mint::NOTIFY_BADGE,
-                                                       Mint::PROGRAM, Mint::IRQ, Mint::SPACE));
+                                                       Mint::PROGRAM, Mint::IRQ, Mint::SPACE,
+                                                       Mint::FRAME, Mint::ENDPOINT,
+                                                       Mint::ENDPOINT_BADGE, Mint::WATCH));
 
             constexpr uint32_t BIT = 1u << 3;
 
@@ -181,9 +198,7 @@ namespace kickos
                 void SetUp() override
                 {
                     SysFixture::SetUp();
-                    *host<uint32_t>(uva(MAIN_OUT)) = KCAP_INVALID;
-                    ASSERT_EQ(err(call_as(main_, KOS_SYS_NOTIFY_CREATE, uva(MAIN_OUT))), 0);
-                    note_ = *host<uint32_t>(uva(MAIN_OUT));
+                    ASSERT_EQ(value(call_as(main_, KOS_SYS_NOTIFY_CREATE), &note_), 0);
                     IrqLock lock;
                     obj_ = cap_lookup(main_, note_)->obj;
                 }
@@ -288,16 +303,6 @@ namespace kickos
                 EXPECT_EQ(wait(), static_cast<uint64_t>(notify_wait_bits(BIT)));
                 running() = main_;
                 EXPECT_EQ(pending(), 0u) << "the answered bits stayed pending";
-            }
-
-            TEST_F(OutDeliver, a_limit_half_past_32_bits_is_refused_not_narrowed)
-            {
-                ASSERT_EQ(err(call_as(main_, KOS_SYS_NOTIFY_BIND, note_)), 0);
-                ASSERT_TRUE(notify_raise(note(), BIT));
-                uintptr_t const high = static_cast<uintptr_t>(1) << 32;
-
-                EXPECT_EQ(err(call_as(main_, KOS_SYS_NOTIFY_WAIT, BIT, high, 0u)), -KOS_EINVAL);
-                EXPECT_EQ(pending(), BIT) << "a narrowed limit consumed the bits";
             }
 
             TEST_F(OutDeliver, a_wait_by_a_thread_bound_to_nothing_is_refused)

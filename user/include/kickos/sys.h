@@ -22,8 +22,10 @@ extern "C"
 // the cross toolchains and 8 on the host. One static_assert per name in
 // user/src/syscall_stubs.cc holds them at 4, so a name added here needs one there.
 
-// A result word the caller cannot write may fault the caller, in the call's own store, instead of
-// answering the -KOS_EFAULT a list below names.
+// An out word that is null or misaligned answers -KOS_EINVAL. One the caller cannot write may fault
+// the caller, in the call's own store, instead of answering an -KOS_EFAULT a list below names for it.
+// A call that answers a new capability stores KOS_CAP_NONE there before it enters the kernel, so that
+// fault comes with nothing created.
 
 // Debug console: unbuffered, straight at the kernel console, which is the users' until a console
 // is published. NOT stdout: ordinary output is libc stdio over a userspace console driver. The
@@ -227,7 +229,8 @@ struct __sFILE;
 kos_mutex_t* kos_libc_malloc_lock(void);
 kos_mutex_t* kos_libc_file_lock(struct __sFILE* stream);
 
-// Capability creation returns status and writes out_cap (KOS_CAP_NONE on failure).
+// Capability creation returns status and writes out_cap (KOS_CAP_NONE on failure), but stores nothing
+// through a null or misaligned one.
 // Handles use all 32 bits and are local to a thread; delegate them through
 // kos_thread_params.caps rather than copying their values to another thread.
 // Creation errors are -KOS_ENOMEM for pool exhaustion, -KOS_EMFILE for a full
@@ -237,19 +240,19 @@ kos_mutex_t* kos_libc_file_lock(struct __sFILE* stream);
 // full rights; send requires SIGNAL and receive requires WAIT. Both block for
 // a peer and copy min(sent, capacity) bytes. Truncation is allowed.
 // Sends above KOS_EP_MSG_MAX fail with EINVAL; receive capacities are clamped.
-int kos_endpoint_create(kos_cap_t* out_cap); // -> 0, or -KOS_ENOMEM/-KOS_EMFILE/-KOS_EAGAIN/-KOS_EINVAL/-KOS_EFAULT
+int kos_endpoint_create(kos_cap_t* out_cap); // -> 0, or -KOS_ENOMEM/-KOS_EMFILE/-KOS_EAGAIN/-KOS_EINVAL
 // MINT a copy of `source_cap` carrying `badge`, which every message sent through the copy
 // delivers in kos_recv_info.badge, so a server tells its clients apart by what the minter gave
 // each. The copy holds the source's KOS_CAP_SIGNAL and KOS_CAP_TRANSFER and nothing else.
 // `source_cap` must hold KOS_CAP_SIGNAL and KOS_CAP_HANDOUT (-KOS_EACCES otherwise), which no
 // badged copy holds, so a badged holder cannot mint itself another client's badge. Also -KOS_EINVAL
-// (badge KOS_BADGE_NONE, or out_cap null or misaligned), -KOS_EBADF, -KOS_EFAULT, -KOS_EMFILE (the
-// caller's cap table) or -KOS_EOVERFLOW.
+// (badge KOS_BADGE_NONE, or out_cap null or misaligned), -KOS_EBADF, -KOS_EMFILE (the caller's cap
+// table) or -KOS_EOVERFLOW.
 int kos_endpoint_badge(kos_cap_t source_cap, uint32_t badge, kos_cap_t* out_cap);
 #if defined(KICKOS_AMP_NODE) && KICKOS_AMP_NODE
 // One of `node`'s window counts (enum kos_amp_count_id), as that node last wrote it, into *out: a
-// report, each count its own relaxed read. 0, or -KOS_E*: EINVAL (a null or misaligned out),
-// EFAULT (out), EINVAL (a node outside the partition, an unknown id).
+// report, each count its own relaxed read. 0, or -KOS_EINVAL (a null or misaligned out, a node
+// outside the partition, an unknown id).
 int kos_amp_count(uint32_t node, uint32_t which, uint32_t* out);
 #endif
 // Send `len` bytes: a RENDEZVOUS, waiting for a receiver until `until`. The deadline bounds the
@@ -438,9 +441,9 @@ int kos_thread_set_priority(uint8_t priority);
 int kos_task_cores(kos_task_t task);
 
 // A capability on the program named `name`, its CMake target. Returns 0 and *out_prog, or
-// -KOS_ENOENT (no such program), -KOS_EFAULT (the name or out_prog), -KOS_EINVAL (a name past
-// KICKOS_ARGV_MAX) or -KOS_EMFILE, with KOS_CAP_NONE. It carries KOS_CAP_TRANSFER, and
-// kos_handle_close closes it.
+// -KOS_ENOENT (no such program), -KOS_EFAULT (the name), -KOS_EINVAL (a name past
+// KICKOS_ARGV_MAX, or out_prog null or misaligned) or -KOS_EMFILE, with KOS_CAP_NONE. It carries
+// KOS_CAP_TRANSFER, and kos_handle_close closes it.
 int kos_program_find(char const* name, kos_program_t* out_prog);
 
 // Create an instance of `prog` and start its entry thread at the declared priority, with the
@@ -496,9 +499,9 @@ int kos_task_create(kos_program_t prog, struct kos_task_params const* params,
 
 // Tie an event source of `kind` to a notification: `notify_cap`'s badge bit is raised on each of
 // `events` the source reports. The watch names the notification object, not the capability:
-// closing notify_cap does not end it. A non-NULL `out_watch` is KOS_CAP_NONE unless an INSTANCE
-// watch is armed. Returns 0, or the first refusal in this order:
-//   -KOS_EINVAL, -KOS_EFAULT  INSTANCE: `out_watch` null or misaligned, or unwritable.
+// closing notify_cap does not end it. A non-NULL, aligned `out_watch` is KOS_CAP_NONE unless an
+// INSTANCE watch is armed. Returns 0, or the first refusal in this order:
+//   -KOS_EINVAL     INSTANCE: `out_watch` null or misaligned.
 //   -KOS_EINVAL     an unknown kind, an event the kind does not define, an undefined flag bit in the
 //                   raw call, `arg` not 0 for TASK or IRQ, `arg` or `events` 0 for INSTANCE, a TASK
 //                   disarm naming a notification.
@@ -554,7 +557,7 @@ int kos_watch(enum kos_watch_kind kind, uint32_t events, uintptr_t source, kos_c
 
 // The enum kos_task_state bits for the task `task` names, KOS_TASK_NONE for your own, or
 // -KOS_EBADF once your hold is gone, which for a task you slew is its death (kos_task_slay),
-// -KOS_EPERM for a task you did not create, -KOS_EINVAL / -KOS_EFAULT for a bad `status`.
+// -KOS_EPERM for a task you did not create, -KOS_EINVAL for a misaligned `status`.
 // ORPHANED is answered for your own task alone.
 // ENDED comes first, at the end's cause, with its members stopped and possibly still tearing
 // down; DEAD, not the absence of LIVE, is the death: it is set once every member's teardown is
@@ -563,7 +566,8 @@ int kos_watch(enum kos_watch_kind kind, uint32_t events, uintptr_t source, kos_c
 // entry returned), KOS_EXIT_FAULT when a member faulted first, and KOS_EXIT_CANCELLED when the
 // entry was cancelled, every member was cancelled, or the end was caused by a thread already
 // cancelled.
-// The entry is the first thread a non-member seats in the task. *status is written only then.
+// The entry is the first thread a non-member seats in the task. *status is written only then,
+// for a task that has ended, so one you cannot write goes unnoticed before.
 int kos_task_state(kos_task_t task, int* status);
 
 // The index-th window of the list the calling thread was spawned with, its size, kind and
@@ -709,11 +713,11 @@ void kos_panic(char const* msg) __attribute__((noreturn));
 // Above one kernel core the claimer must be pinned to the core it runs on (-KOS_EPERM
 // otherwise), and the line is routed there; every thread that waits on, acks or discards it
 // must be pinned to that same core.
-// -> 0, or -KOS_E*: EPERM (also no KOS_AUTH_IRQ, or a line the kernel takes on a vector of its own,
-// which no holder ever frees), EINVAL (the line, the flags or out_cap), EFAULT (out_cap), EBUSY (the
-// line is owned), EAGAIN (the line is still retiring from its last holder, or this TASK is at its
-// ceiling of bindings with the pool still having slots), ENOMEM (binding pool) or EMFILE (the
-// caller's cap table); the cap lands in *out_cap.
+// -> 0, or -KOS_E*: EINVAL (a null or misaligned out_cap, asked before anything else), EPERM (also no
+// KOS_AUTH_IRQ, or a line the kernel takes on a vector of its own, which no holder ever frees),
+// EINVAL (the line or the flags), EBUSY (the line is owned), EAGAIN (the line is still retiring from
+// its last holder, or this TASK is at its ceiling of bindings with the pool still having slots),
+// ENOMEM (binding pool) or EMFILE (the caller's cap table); the cap lands in *out_cap.
 int kos_irq_claim(int line, unsigned int flags, kos_cap_t* out_cap);
 // Rearm early after servicing the device, allowing IRQs during later work.
 // Optional: kos_notify_wait rearms on entry. Repeated acks have no effect.
@@ -742,14 +746,14 @@ int kos_irq_raise(kos_cap_t irq_cap);
 // what confines its holder to one bit.
 //
 // Create one and install a full-rights capability naming it. 0, or -KOS_E* (ENOMEM pool,
-// EMFILE cap table, EAGAIN this TASK's ceiling of notifications, EINVAL/EFAULT out-ptr).
+// EMFILE cap table, EAGAIN this TASK's ceiling of notifications, EINVAL out-ptr).
 int kos_notify_create(kos_cap_t* out_cap);
 // MINT a second name for the same object, badged with `bit` (0..31) and carrying the
 // source's rights, so a signal through the new capability raises that bit and no other. The
 // badge is set AT THE COPY: an unbadged capability is the unconfined one and a badged copy
 // reaches its own bit only, which is why `source_cap` must itself be UNBADGED
 // (-KOS_EACCES otherwise). Also -KOS_EBADF, -KOS_EINVAL (bit out of range, or out_cap null or
-// misaligned), -KOS_EFAULT, -KOS_EMFILE (the caller's cap table) or -KOS_EOVERFLOW.
+// misaligned), -KOS_EMFILE (the caller's cap table) or -KOS_EOVERFLOW.
 int kos_notify_badge(kos_cap_t source_cap, uint32_t bit, kos_cap_t* out_cap);
 // Raise this capability's badge bit. Needs KOS_CAP_SIGNAL; touches no controller, so the
 // waiter must be idempotent about finding no work. -KOS_EALREADY where the bit was already
@@ -877,18 +881,16 @@ int kos_mem_self_grant(void* base, size_t size, uint32_t flags);
 // Mint a run of fresh, zeroed frames covering `bytes`, rounded up to whole pages, and a
 // capability naming it, carrying KOS_CAP_TRANSFER. The run is charged to the caller's
 // declaration, one of its FRAME_RUNS budget and its pages of its PAGES budget, for the run's
-// whole life, wherever it is mapped and whoever holds it. 0, or in this order -KOS_E*: EPERM (no
-// KOS_AUTH_MEMORY), EINVAL (a null or misaligned out_frame), EFAULT (out_frame), EINVAL (a caller
-// with no address space, bytes 0, or more pages than a run can name), EAGAIN (the task's
-// FRAME_RUNS or PAGES budget), ENOMEM (the run pool), EMFILE
-// (the caller's cap table), ENOMEM (no free run that long in the pool, or one the kernel could
-// not clear).
+// whole life, wherever it is mapped and whoever holds it. 0, or in this order -KOS_E*: EINVAL (a
+// null or misaligned out_frame), EPERM (no KOS_AUTH_MEMORY), EINVAL (a caller with no address
+// space, bytes 0, or more pages than a run can name), EAGAIN (the task's FRAME_RUNS or PAGES
+// budget), ENOMEM (the run pool), EMFILE (the caller's cap table), ENOMEM (no free run that long in
+// the pool, or one the kernel could not clear).
 int kos_frame_create(size_t bytes, kos_cap_t* out_frame);
 // A capability naming the calling task's address space, carrying KOS_CAP_TRANSFER, for
 // kos_frame_map and kos_frame_unmap. Needs no authority: those calls need KOS_AUTH_MEMORY. The
 // capability holds no reference: from the instant the task ends it names nothing, and every call
-// that names it answers -KOS_EBADF. 0, or -KOS_E*: EINVAL (a null or misaligned out_space), EFAULT
-// (out_space), EMFILE.
+// that names it answers -KOS_EBADF. 0, or -KOS_E*: EINVAL (a null or misaligned out_space), EMFILE.
 int kos_aspace_self(kos_cap_t* out_space);
 // Map the frame RUN `frame` names into the address space `space` names. *va is where, on a page
 // boundary, or 0 for the kernel to choose: the run's own address, which no range the kernel
@@ -921,8 +923,8 @@ int kos_frame_unmap(kos_cap_t frame, kos_cap_t space, uintptr_t va);
 // as a translation table of any space, the table reserves of calls in progress included: a frame
 // leaves the one count for the other when a map builds a table, and comes back when an unmap or a
 // space's end frees it. 0, or in this order
-// -KOS_E*: EPERM (no KOS_AUTH_MEMORY), EINVAL (a null or misaligned out), EFAULT (out), EINVAL (an
-// unknown id, or KOS_MEM_RANGES_FREE for a caller with no address space).
+// -KOS_E*: EINVAL (a null or misaligned out), EPERM (no KOS_AUTH_MEMORY), EINVAL (an unknown id, or
+// KOS_MEM_RANGES_FREE for a caller with no address space).
 int kos_mem_count(uint32_t which, uint32_t* out);
 #endif
 

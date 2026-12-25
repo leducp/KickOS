@@ -129,10 +129,11 @@ whatever is left, strictly less than 31.
 Now look at where that 31 came from. Not from the register, which is 32 bits wide. Not from
 the machine, which has no opinion about sign. It came from a single interface decision --
 that one return register would carry both the handle and the error code -- and a different
-decision undoes it. A capability-minting syscall takes an out-parameter and returns a
-status: `kos_endpoint_create(kos_cap_t* out_cap)` returns 0 or a negated error and
-writes the handle through the pointer (`user/include/kickos/sys.h`). The handle no longer
-shares a register with the failure signal, so it is a full **unsigned 32 bits**, and all of
+decision undoes it. A call that mints a capability answers in **two** registers, the pair a
+64-bit result comes back in: a status in one, the handle in the other. The library then writes
+the handle where its caller asked, `kos_endpoint_create(kos_cap_t* out_cap)`, and returns the
+status (`user/include/kickos/sys.h`). The handle no longer shares a register with the failure
+signal, so it is a full **unsigned 32 bits**, and all of
 them are spent: a fixed 16 index bits and 16 generation bits (`KCAP_INDEX_BITS`,
 `KCAP_GEN_BITS`), with a live handle allowed to have bit 31 set.
 

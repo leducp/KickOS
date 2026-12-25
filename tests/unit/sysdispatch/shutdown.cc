@@ -121,12 +121,10 @@ namespace kickos
                 Shutdown, SysShutdownRefused,
                 ::testing::Values(
                     Refusal{"unknown_outcome", CAP_AUTH_ALL, UNKNOWN, STATUS, -KOS_EINVAL},
-                    Refusal{"outcome_past_32_bits", CAP_AUTH_ALL, PAST_32_BITS | KOS_SHUTDOWN_HALT,
+                    Refusal{"unknown_outcome_past_32_bits", CAP_AUTH_ALL, PAST_32_BITS | UNKNOWN,
                             STATUS, -KOS_EINVAL},
-                    Refusal{"status_past_32_bits", CAP_AUTH_ALL, KOS_SHUTDOWN_REBOOT,
-                            PAST_32_BITS | STATUS, -KOS_EINVAL},
-                    Refusal{"status_not_sign_extended", CAP_AUTH_ALL, KOS_SHUTDOWN_REBOOT,
-                            static_cast<uint32_t>(-STATUS), -KOS_EINVAL},
+                    Refusal{"bootloader_past_32_bits_without_bootloader", NO_BOOTLOADER,
+                            PAST_32_BITS | KOS_SHUTDOWN_BOOTLOADER, STATUS, -KOS_EPERM},
                     Refusal{"unknown_outcome_without_authority", 0u, UNKNOWN, STATUS, -KOS_EPERM},
                     Refusal{"halt_without_system", NO_SYSTEM, KOS_SHUTDOWN_HALT, STATUS, -KOS_EPERM},
                     Refusal{"reboot_without_system", NO_SYSTEM, KOS_SHUTDOWN_REBOOT, STATUS,
@@ -193,6 +191,12 @@ namespace kickos
                 EXPECT_EQ(shutdown(AUTH_SYSTEM, KOS_SHUTDOWN_REBOOT), -KOS_ENOSYS);
                 EXPECT_EQ(g_reboot_outcome, static_cast<uint32_t>(KOS_SHUTDOWN_REBOOT));
                 EXPECT_EQ(g_console_drains, 1u);
+            }
+
+            TEST_F(SysShutdown, the_outcome_admitted_is_the_one_done)
+            {
+                EXPECT_EQ(shutdown(AUTH_SYSTEM, PAST_32_BITS | KOS_SHUTDOWN_REBOOT), -KOS_ENOSYS);
+                EXPECT_EQ(g_reboot_outcome, static_cast<uint32_t>(KOS_SHUTDOWN_REBOOT));
             }
 
             TEST_F(SysShutdown, bootloader_is_admitted_with_both)

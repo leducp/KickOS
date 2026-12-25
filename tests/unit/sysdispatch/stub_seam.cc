@@ -34,33 +34,34 @@ namespace
 
 namespace kickos
 {
-    int endpoint_create(uint32_t*)
+    // The endpoint calls are weak: a gate that links the real syscall_ipc.cc takes its own.
+    __attribute__((weak)) int endpoint_create(uint32_t*)
     {
         unreached("endpoint_create");
     }
 
-    int endpoint_badge(Thread*, uint32_t, uint32_t, uint32_t*)
+    __attribute__((weak)) int endpoint_badge(Thread*, uint32_t, uint32_t, uint32_t*)
     {
         unreached("endpoint_badge");
     }
 
-    int32_t endpoint_send(uint32_t, uintptr_t, size_t, uint64_t)
+    __attribute__((weak)) int32_t endpoint_send(uint32_t, uintptr_t, size_t, uint64_t)
     {
         unreached("endpoint_send");
     }
 
-    int32_t endpoint_call(uint32_t, uintptr_t, size_t, size_t, uint64_t)
+    __attribute__((weak)) int32_t endpoint_call(uint32_t, uintptr_t, size_t, size_t, uint64_t)
     {
         unreached("endpoint_call");
     }
 
-    int32_t endpoint_reply_recv(uint32_t, uintptr_t, uintptr_t, uintptr_t)
+    __attribute__((weak)) int32_t endpoint_reply_recv(uint32_t, uintptr_t, uintptr_t, uintptr_t)
     {
         testfix::g_reply_recvs++;
         return testfix::STUB_REPLY_RECV_RC;
     }
 
-    int endpoint_reply(uint32_t reply_cap, uintptr_t buf, size_t len)
+    __attribute__((weak)) int endpoint_reply(uint32_t reply_cap, uintptr_t buf, size_t len)
     {
         testfix::g_replies++;
         testfix::g_reply_cap = reply_cap;
@@ -74,7 +75,7 @@ namespace kickos
         unreached("cpu_clock_set");
     }
 
-    int ktime_sleep(uint64_t, uintptr_t)
+    int ktime_sleep(uint64_t, uint32_t)
     {
         unreached("ktime_sleep");
     }

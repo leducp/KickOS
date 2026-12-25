@@ -17,10 +17,9 @@ namespace kickos
     struct Thread; // kickos/thread.h
 
     // kos_watch for `c`: 0, or the first refusal in the order <kickos/sys.h> lists. An INSTANCE
-    // watch's handle goes to `c`'s word at `out`, which cap_out_check admitted and no other kind
-    // touches.
+    // watch's handle goes to *out_cap, which no other kind touches.
     int watch_call(Thread* c, uint32_t spec, uintptr_t source, uint32_t notify_cap, uintptr_t arg,
-                   uintptr_t out);
+                   uint32_t* out_cap);
 
     // The declaration of program capability `prog`'s instance named by the user string at
     // `name`, admitted to `c` exactly as a create of it is, into *decl: 0, or -KOS_EBADF,

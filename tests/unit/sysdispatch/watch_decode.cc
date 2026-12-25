@@ -93,12 +93,12 @@ namespace kickos
                     return cap;
                 }
 
-                int32_t watch(uintptr_t s, uintptr_t source, uint32_t notify, uintptr_t arg = 0,
-                              uintptr_t out = 0)
+                // The whole 64-bit answer: a TASK or an IRQ watch answers a status and no value.
+                int64_t watch(uintptr_t s, uintptr_t source, uint32_t notify, uintptr_t arg = 0)
                 {
                     kernel().current(kickos_kernel_core()) = creator_;
-                    return static_cast<int32_t>(
-                        syscall_dispatch(KOS_SYS_WATCH, s, source, notify, arg, out));
+                    return static_cast<int64_t>(
+                        syscall_dispatch(KOS_SYS_WATCH, s, source, notify, arg, 0));
                 }
 
                 uintptr_t handle() const
@@ -319,25 +319,6 @@ namespace kickos
             clear();
             ASSERT_EQ(watch(spec(KOS_WATCH_TASK, KOS_TASK_ENDED), handle(), badged), 0);
             EXPECT_EQ(pending(), 1u << 3) << "the re-arm raised the replaced bit";
-        }
-
-        TEST_F(SysWatch, an_instance_watch_refuses_its_out_pointer_first_and_a_task_watch_never_reads_it)
-        {
-            uint32_t const instance = spec(KOS_WATCH_INSTANCE, KOS_INSTANCE_STARTABLE);
-            EXPECT_EQ(watch(instance, BAD_CAP, BAD_CAP, 1u), -KOS_EINVAL) << "no out-pointer";
-            EXPECT_EQ(watch(instance, BAD_CAP, BAD_CAP, 1u, 1u), -KOS_EINVAL) << "a misaligned one";
-            EXPECT_EQ(watch(instance, BAD_CAP, BAD_CAP, 1u, 4u), -KOS_EFAULT) << "an unwritable one";
-            EXPECT_EQ(watch(spec(KOS_WATCH_TASK, ENDS), handle(), note_, 0, 1u), 0);
-        }
-
-        TEST_F(SysWatch, a_spec_word_past_32_bits_is_refused_not_narrowed)
-        {
-            static_assert(sizeof(uintptr_t) > sizeof(uint32_t), "the host word is the wider");
-            uintptr_t const high = static_cast<uintptr_t>(1) << 32;
-            EXPECT_EQ(watch(high | spec(KOS_WATCH_TASK, ENDS), handle(), note_), -KOS_EINVAL);
-            clear();
-            kill_task();
-            EXPECT_EQ(pending(), 0u) << "the narrowed spec armed a watch";
         }
 
         TEST_F(SysWatch, a_task_disarm_ends_the_watch)

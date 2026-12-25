@@ -82,6 +82,17 @@ namespace kickos
             return static_cast<int32_t>(rc);
         }
 
+        // The status of an answer carrying a value, the value in *out, KCAP_INVALID on a refusal.
+        inline int32_t value(uint64_t r, uint32_t* out)
+        {
+            *out = KCAP_INVALID;
+            if (err(r) == 0)
+            {
+                *out = kos_u64_hi(r);
+            }
+            return err(r);
+        }
+
         template <typename T>
         T* host(uintptr_t va)
         {
@@ -254,26 +265,19 @@ namespace kickos
                 return call_as(main_, KOS_SYS_RAM_ALLOC, bytes);
             }
 
-            // A mint as `t`, whose out word is at `out`.
-            static int32_t create_as(Thread* t, uintptr_t out, size_t bytes, uint32_t* cap)
+            static int32_t create_as(Thread* t, size_t bytes, uint32_t* cap)
             {
-                *host<uint32_t>(out) = KCAP_INVALID;
-                int32_t const rc = err(call_as(t, KOS_SYS_FRAME_CREATE, bytes, out));
-                *cap = *host<uint32_t>(out);
-                return rc;
+                return value(call_as(t, KOS_SYS_FRAME_CREATE, bytes), cap);
             }
 
             int32_t create(size_t bytes, uint32_t* cap)
             {
-                return create_as(main_, uva(MAIN_OUT), bytes, cap);
+                return create_as(main_, bytes, cap);
             }
 
             int32_t space_self(uint32_t* cap)
             {
-                *host<uint32_t>(uva(MAIN_OUT)) = KCAP_INVALID;
-                int32_t const rc = err(call_as(main_, KOS_SYS_ASPACE_SELF, uva(MAIN_OUT)));
-                *cap = *host<uint32_t>(uva(MAIN_OUT));
-                return rc;
+                return value(call_as(main_, KOS_SYS_ASPACE_SELF), cap);
             }
 
             static FrameRun* run_of(Thread* t, uint32_t cap, int* err)
@@ -409,15 +413,13 @@ namespace kickos
                 kos_thread_t const h = kernel().threads.handle_for(i);
                 if (progs_[i].thread != h)
                 {
-                    uint32_t* const out = host<uint32_t>(uva(MAIN_OUT, PROGRAM_AT + 8));
-                    *out = KCAP_INVALID;
-                    if (err(call_as(t, KOS_SYS_PROGRAM_FIND, uva(MAIN_OUT, PROGRAM_AT),
-                                    uva(MAIN_OUT, PROGRAM_AT + 8)))
+                    uint32_t cap = KCAP_INVALID;
+                    if (value(call_as(t, KOS_SYS_PROGRAM_FIND, uva(MAIN_OUT, PROGRAM_AT)), &cap)
                         != 0)
                     {
                         return KCAP_INVALID;
                     }
-                    progs_[i] = {h, *out};
+                    progs_[i] = {h, cap};
                 }
                 return progs_[i].cap;
             }

@@ -189,8 +189,7 @@ namespace kickos
                 uintptr_t const word = reserve(first_, G, 0);
                 ASSERT_NE(word, 0u);
                 set_budget(KOS_BUDGET_RAM_BLOCKS, 2);
-                *host<uint32_t>(word) = KCAP_INVALID;
-                uint64_t const rc = race(first_, KOS_SYS_FRAME_CREATE, G, word, second_,
+                uint64_t const rc = race(first_, KOS_SYS_FRAME_CREATE, G, 0, second_,
                                          KOS_SYS_RAM_ALLOC, G, 0);
                 ASSERT_TRUE(g_raced) << "fixture: the parked call opened no window";
                 EXPECT_EQ(err(rc), 0);
