@@ -254,7 +254,7 @@ unknown flag, and a list that names the same block twice (`-KOS_EINVAL`), then a
         }
         // Rule 7 bounds the arena, not who inside it reserved what: a sibling task's block is
         // in-arena too.
-        if (not grant_region_admissible(base, rsz, attr, false)
+        if (not grant_region_admissible(base, rsz, attr)
             or not ram_owner_nameable(granter->task, base, size))
         {
             return -KOS_EPERM;

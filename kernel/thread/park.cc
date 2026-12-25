@@ -177,11 +177,6 @@ namespace kickos
         thread_abort_park(t, -KOS_ECANCELED, held);
     }
 
-    void thread_cancel(Thread* t, Held held)
-    {
-        thread_cancel_kind(t, CANCEL_KILL, held);
-    }
-
     namespace
     {
         // What holds a console writer parked, asked under the same lock as the park.
@@ -316,12 +311,11 @@ namespace kickos
         {
             return;
         }
-        Kernel& k = kernel();
         // escalate refuses a dying thread, so a task holding one thread matches only itself.
-        for (int s = 0; s < k.threads.next; s++)
+        for (ListNode* m = task_members(t); m != nullptr; m = m->next)
         {
-            Thread* const p = &k.threads.slots()[s];
-            if (p->task != t or not thread_cancel_escalate(p, CANCEL_SLAY))
+            Thread* const p = KICKOS_CONTAINER_OF(m, Thread, member);
+            if (not thread_cancel_escalate(p, CANCEL_SLAY))
             {
                 continue;
             }
@@ -343,17 +337,12 @@ namespace kickos
         {
             return;
         }
-        Kernel& k = kernel();
         Thread* top = nullptr;
         // Every pending claim and not only this call's marks: a walker switched out between its
         // marks and its aborts may never run again.
-        for (int s = 0; s < k.threads.next; s++)
+        for (ListNode* m = task_members(t); m != nullptr; m = m->next)
         {
-            Thread* const p = &k.threads.slots()[s];
-            if (p->task != t)
-            {
-                continue;
-            }
+            Thread* const p = KICKOS_CONTAINER_OF(m, Thread, member);
             KICKOS_DEBUG_ASSERT(p->cancel_kind == CANCEL_SLAY or p->dying
                                 or p->state == ThreadState::EXITED
                                 or p->state == ThreadState::INACTIVE);

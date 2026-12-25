@@ -77,9 +77,9 @@ namespace
             return kickos::grant_hits_reserved(base, size);
         }
 
-        static bool admitted(uintptr_t base, size_t size, uint32_t attr, bool authorized)
+        static bool admitted(uintptr_t base, size_t size, uint32_t attr)
         {
-            return kickos::grant_region_admissible(base, size, attr, authorized);
+            return kickos::grant_region_admissible(base, size, attr);
         }
     };
 
@@ -137,42 +137,35 @@ namespace
 
     TEST_F(ReservedOverlap, a_device_window_on_a_bit_band_alias_is_refused)
     {
-        EXPECT_TRUE(admitted(PERI_ALIAS, DEVICE_SIZE, DEV, true)) << "a chip with no bit-band";
-        EXPECT_TRUE(admitted(SRAM_ALIAS, DEVICE_SIZE, DEV, true)) << "a chip with no bit-band";
+        EXPECT_TRUE(admitted(PERI_ALIAS, DEVICE_SIZE, DEV)) << "a chip with no bit-band";
+        EXPECT_TRUE(admitted(SRAM_ALIAS, DEVICE_SIZE, DEV)) << "a chip with no bit-band";
         g_region_seam.bitband = 1;
-        EXPECT_FALSE(admitted(PERI_ALIAS, DEVICE_SIZE, DEV, true)) << "the peripheral alias";
-        EXPECT_FALSE(admitted(SRAM_ALIAS, DEVICE_SIZE, DEV, true)) << "the SRAM alias";
+        EXPECT_FALSE(admitted(PERI_ALIAS, DEVICE_SIZE, DEV)) << "the peripheral alias";
+        EXPECT_FALSE(admitted(SRAM_ALIAS, DEVICE_SIZE, DEV)) << "the SRAM alias";
     }
 
     TEST_F(ReservedOverlap, a_reserved_block_is_no_device_window)
     {
-        EXPECT_FALSE(admitted(LOW, LOW_SIZE, DEV, true));
-        EXPECT_TRUE(admitted(HIGH_END, HIGH_SIZE, DEV, true)) << "the device beside it";
+        EXPECT_FALSE(admitted(LOW, LOW_SIZE, DEV));
+        EXPECT_TRUE(admitted(HIGH_END, HIGH_SIZE, DEV)) << "the device beside it";
     }
 
     TEST_F(ReservedOverlap, a_reserved_block_inside_the_arena_is_no_ram_grant)
     {
         g_region_seam.reserved = arch_reserved_span(ARENA_BLOCK);
-        EXPECT_FALSE(admitted(IN_ARENA, IN_ARENA_SIZE, RW, true));
-        EXPECT_FALSE(admitted(IN_ARENA, IN_ARENA_SIZE, RW, false));
-        EXPECT_TRUE(admitted(IN_ARENA + IN_ARENA_SIZE, IN_ARENA_SIZE, RW, false))
+        EXPECT_FALSE(admitted(IN_ARENA, IN_ARENA_SIZE, RW));
+        EXPECT_TRUE(admitted(IN_ARENA + IN_ARENA_SIZE, IN_ARENA_SIZE, RW))
             << "the region beside it";
-    }
-
-    TEST_F(ReservedOverlap, a_device_grant_needs_an_authorised_caller)
-    {
-        EXPECT_FALSE(admitted(DEVICE, DEVICE_SIZE, DEV, false));
-        EXPECT_TRUE(admitted(DEVICE, DEVICE_SIZE, DEV, true));
     }
 
     TEST_F(ReservedOverlap, a_device_window_lies_inside_one_aperture)
     {
         uintptr_t const top = APERTURE_BASE + APERTURE_SIZE;
-        EXPECT_TRUE(admitted(top - DEVICE_SIZE, DEVICE_SIZE, DEV, true))
+        EXPECT_TRUE(admitted(top - DEVICE_SIZE, DEVICE_SIZE, DEV))
             << "the aperture's last window";
-        EXPECT_FALSE(admitted(ARENA_BASE, DEVICE_SIZE, DEV, true)) << "the arena's RAM";
-        EXPECT_FALSE(admitted(top, DEVICE_SIZE, DEV, true)) << "past the aperture";
-        EXPECT_FALSE(admitted(APERTURE_BASE - DEVICE_SIZE, 2u * DEVICE_SIZE, DEV, true))
+        EXPECT_FALSE(admitted(ARENA_BASE, DEVICE_SIZE, DEV)) << "the arena's RAM";
+        EXPECT_FALSE(admitted(top, DEVICE_SIZE, DEV)) << "past the aperture";
+        EXPECT_FALSE(admitted(APERTURE_BASE - DEVICE_SIZE, 2u * DEVICE_SIZE, DEV))
             << "across its low edge";
         EXPECT_TRUE(kickos::grant_window_in_aperture(APERTURE_BASE, APERTURE_SIZE));
         EXPECT_FALSE(kickos::grant_window_in_aperture(APERTURE_BASE, 0u)) << "empty";
@@ -183,9 +176,9 @@ namespace
     {
         struct arch_reserved_span const stated = g_region_seam.apertures;
         g_region_seam.apertures = arch_reserved_span();
-        EXPECT_FALSE(admitted(DEVICE, DEVICE_SIZE, DEV, true));
+        EXPECT_FALSE(admitted(DEVICE, DEVICE_SIZE, DEV));
         g_region_seam.apertures = stated;
-        EXPECT_TRUE(admitted(DEVICE, DEVICE_SIZE, DEV, true));
+        EXPECT_TRUE(admitted(DEVICE, DEVICE_SIZE, DEV));
     }
 
     TEST_F(ReservedOverlap, a_ram_grant_is_one_region_inside_the_arena_for_every_caller)
@@ -193,12 +186,11 @@ namespace
         uintptr_t const block = ARENA_BASE + 0x1000u;
         uintptr_t const below = 0x1000u;
         uintptr_t const past_top = ARENA_BASE + ARENA_SIZE;
-        EXPECT_TRUE(admitted(block, ARENA_REGION, RW, true));
-        EXPECT_TRUE(admitted(block, ARENA_REGION, RW, false));
-        EXPECT_FALSE(admitted(block + 1u, ARENA_REGION, RW, true)) << "a base inside a region";
-        EXPECT_FALSE(admitted(below, below, RW, true)) << "below the arena";
-        EXPECT_FALSE(admitted(past_top, ARENA_REGION, RW, true)) << "past the arena's top";
-        EXPECT_FALSE(admitted(WRAPPING, WRAP_SIZE, RW, true)) << "wrapping";
-        EXPECT_FALSE(admitted(ARENA_BASE, 0u, RW, true)) << "empty";
+        EXPECT_TRUE(admitted(block, ARENA_REGION, RW));
+        EXPECT_FALSE(admitted(block + 1u, ARENA_REGION, RW)) << "a base inside a region";
+        EXPECT_FALSE(admitted(below, below, RW)) << "below the arena";
+        EXPECT_FALSE(admitted(past_top, ARENA_REGION, RW)) << "past the arena's top";
+        EXPECT_FALSE(admitted(WRAPPING, WRAP_SIZE, RW)) << "wrapping";
+        EXPECT_FALSE(admitted(ARENA_BASE, 0u, RW)) << "empty";
     }
 }

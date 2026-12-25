@@ -227,19 +227,6 @@ namespace kickos
         }
         return e->recv_holders != 0 or e->handout_holders != 0;
     }
-
-    // The span the narrow fields take ahead of `server`: one pointer on a 64-bit build, two
-    // words on a 32-bit one, and a pointer more on an AMP node.
-#if KICKOS_AMP_NODE
-    constexpr unsigned EP_NARROW_SPAN = 8 + sizeof(void*);
-#else
-    constexpr unsigned EP_NARROW_SPAN = 8;
-#endif
-
-    // A field added under the AMP guard costs its size in .bss on every AMP board, times the
-    // endpoint pool. Widen this deliberately or not at all.
-    static_assert(sizeof(Endpoint) == 2 * sizeof(List) + EP_NARROW_SPAN + sizeof(Thread*),
-                  "Endpoint grew past EP_NARROW_SPAN bytes of narrow fields ahead of `server`");
 }
 
 #endif

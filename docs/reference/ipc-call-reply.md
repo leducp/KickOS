@@ -707,7 +707,7 @@ server took reads `-KOS_ETIMEDOUT`.
 **Delivering it (`endpoint_far_reply_deliver`).** The window's `PORT_REPLY` route runs it
 from inside the doorbell service body, so this core's interrupts are masked and that mask
 is the exclusion; no `IrqLock` is taken. FIVE clauses, and any failure counts
-`amp::Counts::reply_drop` and the service releases the reply's slot itself, nobody landing it:
+`KOS_AMP_COUNT_REPLY_DROP` and the service releases the reply's slot itself, nobody landing it:
 
 - **Clauses 1 to 4**: `cap_reply_thread(tag.thread, amp::reply_seq(tag.seq),
   amp::REPLY_SEQ_MASK)`, the same body `cap_reply_caller` runs over a `CAP_REPLY` entry: index
@@ -797,7 +797,7 @@ taken by the service pass THE PEER'S OWN DRAIN RAISES. That raise is what makes 
 delay rather than a strand: a take that advances a reply ring's tail rings the node whose answers
 that slot belonged to, because a credit return is not a publication anybody rescans. The caller sees only the latency; the refusal is
 the serving node's own, the take's `amp::Verdict::RESERVE`, counted in
-`amp::Counts::reply_reserve` apart from the producer-side `send_refused` so that a take declined
+`KOS_AMP_COUNT_REPLY_RESERVE` apart from the producer-side `KOS_AMP_COUNT_SEND_REFUSED` so that a take declined
 and a publication refused are never read as one number.
 
 **AND WHAT IT OWES IS NOT DERIVED FROM THE HELD RUN ALONE.** A CALL-ring resynchronisation sets
@@ -814,7 +814,7 @@ would hand the peer back a slot this node is still being served on.
 **AN ANSWER THE REPLY RING REFUSES ANYWAY LOSES ITS BYTES AND NOT AT ONCE ITS CALLER**, and the two
 halves of that are separate mechanisms. It is reachable only where a peer regressed a tail under a
 reservation it had already granted. The BYTES are gone: the reply capability was spent to reach the
-publication, so nothing holds what would remake them, and `amp::Counts::reply_unsent` counts one,
+publication, so nothing holds what would remake them, and `KOS_AMP_COUNT_REPLY_UNSENT` counts one,
 readable from userspace as `kos_amp_count(node, KOS_AMP_COUNT_REPLY_UNSENT, &out)`. That count is
 the only signal outside the kernel that an answer was lost, which is why the counter and its read
 land together: the exceptional loss would otherwise be invisible exactly where it would be
@@ -835,7 +835,7 @@ resynchronising a legitimately full ring would destroy a slow peer's unread answ
 loss where there was none. A node holding an answer for such a ring owns neither index and can
 publish nothing, so an unbounded obligation there is the whole held run behind it pinned for the
 life of the image, every later call meeting a masked slot the standing record refuses, and
-`send_refused` climbing once per doorbell any other peer raises. At the bound the call slot goes
+`KOS_AMP_COUNT_SEND_REFUSED` climbing once per doorbell any other peer raises. At the bound the call slot goes
 back and the record dies UNANSWERED: no far index is written, the peer's own unread answers stand,
 and what is given up is this answer's wire refusal alone -- which is the state that held before
 the slot was ever held back. **The bound is PER RECORD**, so a peer that drains at the last pass
@@ -856,7 +856,7 @@ far tail whose outstanding count exceeds the ring's depth cannot come from a wel
 at all: that tail only advances, and this node publishes nothing past `KOS_AMP_RING_SLOTS` beyond
 the tail it last read. After `amp::DEPTH_STRIKES` (4) consecutive such readings on one reply ring the
 index THIS NODE OWNS is resynchronised to the far tail, the publication that reached the bound is
-taken rather than refused once more, and `amp::Counts::tail_reset` counts one
+taken rather than refused once more, and `KOS_AMP_COUNT_TAIL_RESET` counts one
 (`KOS_AMP_COUNT_TAIL_RESET`, the producer's counterpart of `KOS_AMP_COUNT_DEPTH_RESET`). What it abandons is
 this node's own answers the peer's regression had already declared it would not read, and the far
 index it adopts is still spent modulo the ring's depth alone. Both readers of that tail run it: the
@@ -897,9 +897,9 @@ malformed peer can forge a refusal there as it can forge an empty answer, which 
 nothing more.
 
 *Where the other distinctions live.* At the node that caused them, as a count: the
-resynchronisation's answers and the deferred ones each count `amp::Counts::reply_unsent`
-(`KOS_AMP_COUNT_REPLY_UNSENT`, read with `kos_amp_count`), where a call refused past its take counts
-nothing of the kind, and the producer's recovery counts `amp::Counts::tail_reset`.
+resynchronisation's answers and the deferred ones each count `KOS_AMP_COUNT_REPLY_UNSENT`
+(read with `kos_amp_count`), where a call refused past its take counts
+nothing of the kind, and the producer's recovery counts `KOS_AMP_COUNT_TAIL_RESET`.
 
 *And the thread whose own buffer refused a copy is told on its own node.* A far reply's landing
 (`far_reply_land`) runs in the caller's own `kos_call` and answers a refused `kaccess_to_user` as
@@ -908,12 +908,12 @@ that call's `-KOS_EFAULT`; a far request's receiver is answered the same way by 
 `write_recv_info` alike. Only the OTHER end, the far caller or sender, learns of it through the
 wire, as `REPLY_FAULTED`.
 
-*The count is held apart from `reply_unsent`, and holding it apart is the point of both fields.*
-`amp::Counts::deliver_fault` (`KOS_AMP_COUNT_DELIVER_FAULT`) counts an arrival this node could not put
+*The count is held apart from `KOS_AMP_COUNT_REPLY_UNSENT`, and holding it apart is the point of both.*
+`KOS_AMP_COUNT_DELIVER_FAULT` counts an arrival this node could not put
 into a local thread's buffer, once per arrival however many of its copies were refused. Folding it
-into `reply_unsent` was refused: a non-zero row there must keep naming a malformed or regressed
+into `KOS_AMP_COUNT_REPLY_UNSENT` was refused: a non-zero row there must keep naming a malformed or regressed
 PEER, where a refused copy is this node's own buffer fault on a message that arrived intact.
-`reply_drop` is not its home either, that field naming a reply the tag validation turned away,
+`KOS_AMP_COUNT_REPLY_DROP` is not its home either, that count naming a reply the tag validation turned away,
 which is a reply that reached no caller at all -- where this one resolved a live parked caller, woke
 it, and could not fill its buffer.
 
@@ -921,7 +921,7 @@ it, and could not fill its buffer.
 abandons a sender's whole held run at once, which is what makes it memory-safe (`amp::Inbound`'s
 generation), and every live record in that run names a far caller parked on an answer. Each is
 published an empty `PORT_REPLY` carrying its own tag before its record dies, read out of the record
-while it can still be named; each counts `amp::Counts::reply_unsent`, the service holding that
+while it can still be named; each counts `KOS_AMP_COUNT_REPLY_UNSENT`, the service holding that
 capability being about to find its token dead. A publication refused there defers exactly as
 `amp::inbound_reply`'s does.
 

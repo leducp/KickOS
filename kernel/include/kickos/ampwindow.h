@@ -334,8 +334,7 @@ namespace kickos
             return Lane{index, index * lane_slots(to), lane_slots(to)};
         }
 
-        // lane_of read from the per-node table window_init seats, for a node and port known only
-        // at run time.
+        // lane_of for a node and port known only at run time.
         Lane lane_for(Class cls, uint32_t to, uint32_t port);
 
         struct alignas(LINE_BYTES) Index
@@ -377,8 +376,8 @@ namespace kickos
         // serves nothing, which then answers a caller with silence rather than a refusal.
         //
         // A sender validates a far port against its OWN copy of the far node's row
-        // (kernel/syscall/syscall_ipc.cc), which is why window_init seats every row and not just
-        // its own. Both images derive the mint from the one partition list, so neither has to
+        // (kernel/syscall/syscall_ipc.cc), which is why an image holds every row and not just its
+        // own. Both images derive the mint from the one partition list, so neither has to
         // check the other.
         bool port_minted(uint32_t node, uint32_t port);
 
@@ -508,8 +507,8 @@ namespace kickos
         // resynchronisation freed under its holder: that slot belongs to a later wrap's call
         // by then and its caller is gone, so nothing is sent and nothing is released.
         //
-        // A REFUSED PUBLICATION IS COUNTED IN reply_unsent AND ITS CALLER IS STILL ANSWERED.
-        // The answer's BYTES cannot be remade from here, the reply capability being spent, so
+        // A REFUSED PUBLICATION IS COUNTED (KOS_AMP_COUNT_REPLY_UNSENT) AND ITS CALLER IS STILL
+        // ANSWERED. The answer's BYTES cannot be remade from here, the reply capability being spent, so
         // what outlives the refusal is the obligation alone: the record is left pending with
         // its call slot held, and node_service publishes an empty answer for it once that ring
         // is believable again. The payload is NOT retained: that would make the kernel the
@@ -588,64 +587,28 @@ namespace kickos
         //
         // THIS STRUCT'S WIDTH IS SHARED-REGION BUDGET. It is placed as g_counts[NODE_MAX]
         // (kernel/amp/ampwindow.cc) inside KICKOS_AMP_SHARED_SIZE, and a chip script's ASSERT
-        // on __kickos_amp_shared_end is the whole of the check: a field added here costs its
-        // width once per node and grows with nothing else, growth per ordered pair being
-        // Window's alone.
+        // on __kickos_amp_shared_end is the whole of the check.
+        //
+        // Indexed by the KOS_AMP_COUNT_* ids. A lost answer counts one REPLY_UNSENT, never one
+        // per attempt to publish its refusal, and DELIVER_FAULT is this node's own buffer fault
+        // on a message that arrived intact, one per arrival.
+        constexpr uint32_t COUNT_IDS = KOS_AMP_COUNT_DELIVER_FAULT + 1u;
         struct Counts
         {
-            Atomic<uint32_t, Order::RELAXED> took;
-            Atomic<uint32_t, Order::RELAXED> depth;
-            Atomic<uint32_t, Order::RELAXED> depth_reset; // rings resynchronised after DEPTH_STRIKES
-            // The producer's half of that count: reply rings whose far TAIL this node stopped
-            // believing, its own head resynchronised to it after DEPTH_STRIKES. Apart from
-            // depth_reset because the loss is the other side's: a depth reset abandons a peer's
-            // unread publications, this abandons this node's own unread answers.
-            Atomic<uint32_t, Order::RELAXED> tail_reset;
-            Atomic<uint32_t, Order::RELAXED> length;
-            Atomic<uint32_t, Order::RELAXED> port;
-            Atomic<uint32_t, Order::RELAXED> wrong_class; // a reply on the call ring, or the reverse
-            Atomic<uint32_t, Order::RELAXED> sent;
-            Atomic<uint32_t, Order::RELAXED> send_refused;
-            // Calls left unread because the reply ring toward that sender had no slot to
-            // reserve, or their slot's previous record still stood. APART FROM send_refused: this
-            // is the consumer declining to take, and the producer's arithmetic that send_refused
-            // reports is untouched.
-            Atomic<uint32_t, Order::RELAXED> reply_reserve;
-            Atomic<uint32_t, Order::RELAXED> serviced; // times its doorbell drained its inboxes
-            // Replies taken and then refused by the endpoint layer's validation of the tag.
-            // A node running no kernel of its own counts EVERY reply here, its thread pool
-            // refusing each at the first clause.
-            Atomic<uint32_t, Order::RELAXED> reply_drop;
-            // ANSWERS WHOSE BYTES WERE LOST, and the only signal that one was: a publication
-            // the reply ring refused (inbound_reply), and a record a call-ring resynchronisation
-            // abandoned before its service had replied. Held apart from send_refused, which the
-            // first of those also counts: that field mixes a caller's own declined call, which
-            // its syscall is told about, with an ANSWER nothing holds the capability to remake.
-            // ONE COUNT PER LOST ANSWER and never one per attempt to publish its refusal, so
-            // neither the discharge that succeeds nor the expiry at DEFER_PASSES counts. Both
-            // causes need a malformed or regressed peer, so a non-zero row names one.
-            Atomic<uint32_t, Order::RELAXED> reply_unsent;
-            // ARRIVALS THIS NODE COULD NOT PUT IN A LOCAL THREAD'S BUFFER, and answered
-            // -KOS_EFAULT instead of a byte count: a reply's payload, a call's payload, or the
-            // kos_recv_info a call's receiver named. APART FROM reply_unsent, which must keep
-            // naming a malformed or regressed PEER: every cause here is this node's own buffer
-            // fault on a message that arrived intact. One count per arrival, so a copy and an
-            // info write both refused counts once.
-            Atomic<uint32_t, Order::RELAXED> deliver_fault;
+            Atomic<uint32_t, Order::RELAXED> of[COUNT_IDS];
         };
 
         Counts const& counts(uint32_t node);
 
-        // One count of `node`'s row, named by its id: the ids number Counts' fields in
-        // declaration order. 0, or -KOS_EINVAL for a node outside the partition or an unknown id.
-        constexpr uint32_t COUNT_IDS = 14u;
+        // One count of `node`'s row, named by its id. 0, or -KOS_EINVAL for a node outside the
+        // partition or an unknown id.
         int count_read(uint32_t node, uint32_t which, uint32_t* out);
 
-        // Count one Counts::deliver_fault on THIS node, under its lock: one writer per row is
+        // Count one KOS_AMP_COUNT_DELIVER_FAULT on THIS node, under its lock: one writer per row is
         // why a row may sit where a peer reads it.
         void count_deliver_fault(void);
 
-        // Drain every inbox of THIS node, its calls none from window_init to calls_open, routing a
+        // Drain every inbox of THIS node, but none of its calls while they are held, routing a
         // PORT_REPLY to whatever local caller its tag names and answering every taken CALL the
         // endpoint layer neither delivered nor held with a REPLY_REFUSED reply carrying the same
         // tag on the sender's PORT_REPLY.
@@ -664,13 +627,11 @@ namespace kickos
         // refuses every index at the first clause. Nothing else here touches kernel() state.
         void node_service(Held held);
 
-        // Seat the static mint and THIS NODE'S OWN rows, then read the rings once, its calls
-        // left unread until calls_open. Kernel init, before any node can be poked.
+        // Seat THIS NODE'S OWN rows, then read the rings once, its calls left unread until
+        // calls_open. Kernel init, before any node can be poked.
         //
-        // The mint is every row because port_minted is asked about peers; every other table here
-        // is this node's alone. A peer is already inside node_service by the time kmain reaches
-        // here, having been released in arch_init, so writing a peer's row would race its own
-        // drain with nothing ordering the two.
+        // A peer is already inside node_service by the time kmain reaches here, having been
+        // released in arch_init, so writing a peer's row would race its own drain.
         void window_init(void);
 
         // Take THIS node's calls from now on, and drain the ones that waited. Kernel init, once

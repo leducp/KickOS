@@ -106,12 +106,12 @@ namespace kickos
     // death lends them. Caller holds IrqLock.
     void watch_lend_task(Task* t, Held held);
     // The threads of every task task_watch_lend_owe marked take again what the watches on its
-    // death lend them, within pi_drain_deaths' bound. Caller holds IrqLock.
+    // death lend them. Caller holds IrqLock.
     void watch_lend_settle(Held held);
     // `o` raised to `p`, or its effective priority recomputed, and the change passed on along
     // what it waits on: a mutex's holder, and the threads of an ended task a watch it waits on
-    // names, within pi_drain_deaths' bound. A raise for a waiter is made once the waiter is on
-    // the queue it waits on, or the recomputes do not count it. Caller holds IrqLock.
+    // names. A raise for a waiter is made once the waiter is on the queue it waits on, or the
+    // recomputes do not count it. Caller holds IrqLock.
     void pi_raise(Thread* o, uint8_t p, Held held);
     void pi_settle(Thread* o, Held held);
 

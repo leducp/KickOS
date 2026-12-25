@@ -82,13 +82,7 @@ another test red, or the entry says what is lost.
       - `ipc-call-reply.md` states that a short reply is in the caller's buffer once its call returns, not
         when `kos_reply` does;
       - the README links the Book's walkthrough of a first program and says where a driver author starts.
-- [ ] **Kernel and arch.** Then a selftest on one board of each family, both ESP32s included.
-      - Kernel: the SMP trace ring and its decoder, the counters that bound the walks of a mutex chain, the
-        states kept only for a debug check of the publication records, the core iterator, the counter table
-        of the AMP window, the lane tables computed at boot, two walks over every thread slot, `thread_cancel`,
-        the hand-written sizes of `Task` and `Endpoint`, a grant check's parameter that no caller varies, a second lock and search for each page of a new
-        stack. Idle is told by its priority. Lost: the trace ring for the next lost wake, and a bug in the
-        wait graph then hangs instead of stopping.
+- [ ] **Arch.** Then a selftest on one board of each family, both ESP32s included.
       - One copy of what is written several times: the reset tail, the vector tables, the first frame of a
         thread and the region rule on Cortex-M; the rv64 line controller, the rv32 trap stubs, the ESP
         console, the RX deferred MPU load, the CPUID reads of x86_64, the LX6 injected line, the GIC helpers.

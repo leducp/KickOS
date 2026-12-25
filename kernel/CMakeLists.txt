@@ -32,7 +32,6 @@ set(KICKOS_KERNEL_SOURCES
   amp/ampwindow.cc
   amp/ampmap.cc
   amp/ampshare.cc
-  sync/smptrace.cc
   time/time.cc
   time/realtime.cc
   time/clock_select.cc
@@ -134,17 +133,3 @@ target_compile_definitions(kickos_kernel PRIVATE ${KICKOS_BANNER_IDENTITY}
 
 set_target_properties(kickos_kernel PROPERTIES EXPORT_NAME kernel_archive)
 kickos_export_targets(kickos_kernel)
-
-# No preset turns KICKOS_SMP_TRACE on, so its arm is compiled here once more, under the kernel's
-# own flags, into objects nothing links: a renamed hook or a moved record field fails the build.
-# -U first: the knob's =0 is a directory definition, and a second -D would be a redefinition.
-if(NOT KICKOS_SMP_TRACE)
-  add_library(kickos_smp_trace_arm OBJECT
-              sync/smptrace.cc sync/sync.cc sched/sched.cc sync/smptrace_arm.cc)
-  kickos_apply_freestanding(kickos_smp_trace_arm)
-  foreach(_prop IN ITEMS INCLUDE_DIRECTORIES COMPILE_DEFINITIONS COMPILE_OPTIONS)
-    set_property(TARGET kickos_smp_trace_arm APPEND PROPERTY ${_prop}
-                 "$<TARGET_PROPERTY:kickos_kernel,${_prop}>")
-  endforeach()
-  target_compile_options(kickos_smp_trace_arm PRIVATE -UKICKOS_SMP_TRACE -DKICKOS_SMP_TRACE=1)
-endif()

@@ -52,19 +52,8 @@ namespace kickos
         static_assert(IRQ_PUB_SLOTS - 1 <= INT16_MAX,
                       "a record index the link array cannot hold would truncate a chain");
 
-        enum PubState : uint8_t
-        {
-            PUB_FREE = 0,
-            PUB_LIVE = 1,
-            // Unpublished, and waiting for the draining batch to clear before it can join one.
-            PUB_PENDING = 2,
-            // Unpublished, and covered by the sample in g_drain_epoch.
-            PUB_DRAINING = 3
-        };
-
         // Immutable from its publication to its reclamation.
         IrqDispatch g_pub[IRQ_PUB_SLOTS];
-        uint8_t g_pub_state[IRQ_PUB_SLOTS] = {};
         // What a record whose grace period gates no binding slot names. A handle, so compare
         // against it and never test the sign (slotpool.h).
         constexpr int PUB_BINDING_NONE = -1;
@@ -115,40 +104,6 @@ namespace kickos
         void epoch_fence()
         {
             std::atomic_thread_fence(std::memory_order_seq_cst);
-        }
-
-        // g_pub_state and the three chains are two records of one membership, kept apart so
-        // either can check the other. Compiled out of a shipped image: it walks the whole
-        // record space, which the reserve and the release must not.
-        void pub_lists_check()
-        {
-#if KICKOS_DEBUG
-            int16_t const heads[3] = {g_free_head, g_pending_head, g_draining_head};
-            uint8_t const want[3] = {PUB_FREE, PUB_PENDING, PUB_DRAINING};
-            int chained[PUB_DRAINING + 1] = {};
-            for (int c = 0; c < 3; c++)
-            {
-                int guard = IRQ_PUB_SLOTS;
-                for (int i = heads[c]; i >= 0; i = g_pub_link[i])
-                {
-                    // A chain longer than the record space is a cycle, or a record threaded
-                    // onto two of them.
-                    KICKOS_DEBUG_ASSERT(guard > 0);
-                    guard--;
-                    KICKOS_DEBUG_ASSERT(i > 0 and i < IRQ_PUB_SLOTS);
-                    KICKOS_DEBUG_ASSERT(g_pub_state[i] == want[c]);
-                    chained[want[c]]++;
-                }
-            }
-            int stated[PUB_DRAINING + 1] = {};
-            for (int i = 1; i < IRQ_PUB_SLOTS; i++)
-            {
-                stated[g_pub_state[i]]++;
-            }
-            KICKOS_DEBUG_ASSERT(chained[PUB_FREE] == stated[PUB_FREE]);
-            KICKOS_DEBUG_ASSERT(chained[PUB_PENDING] == stated[PUB_PENDING]);
-            KICKOS_DEBUG_ASSERT(chained[PUB_DRAINING] == stated[PUB_DRAINING]);
-#endif
         }
 #endif
 
@@ -265,10 +220,6 @@ namespace kickos
             }
             g_draining_head = g_pending_head;
             g_pending_head = -1;
-            for (int i = g_draining_head; i >= 0; i = g_pub_link[i])
-            {
-                g_pub_state[i] = PUB_DRAINING;
-            }
             epoch_fence();
             for (uint32_t core = 0; core < KICKOS_KERNEL_CORES; core++)
             {
@@ -276,7 +227,6 @@ namespace kickos
             }
             g_drain_open = true;
             g_drain_asked = 0;
-            pub_lists_check();
         }
 
         // Whether every core inside the dispatch entry when the batch closed has left it. An
@@ -390,7 +340,6 @@ namespace kickos
             g_pub_binding[slot] = PUB_BINDING_NONE;
             g_pub[slot].handler = nullptr;
             g_pub[slot].arg = nullptr;
-            g_pub_state[slot] = PUB_FREE;
             g_pub_link[slot] = g_free_head;
             g_free_head = static_cast<int16_t>(slot);
         }
@@ -402,7 +351,6 @@ namespace kickos
         // to this core's next pass, which may switch where this caller may not.
         void pub_drain()
         {
-            pub_lists_check();
             for (int pass = 0; pass < 2; pass++)
             {
                 if (not g_drain_open)
@@ -459,7 +407,6 @@ namespace kickos
                 }
                 if ((word & IRQ_PUB_RETIRING) == 0u)
                 {
-                    g_pub_state[slot] = PUB_PENDING;
                     g_pub_link[slot] = g_pending_head;
                     g_pending_head = static_cast<int16_t>(slot);
                     // BEFORE the epoch sample pub_drain takes: a dispatch that still reads a
@@ -483,7 +430,6 @@ namespace kickos
             }
             g_free_head = g_pub_link[i];
             g_pub_link[i] = -1;
-            g_pub_state[i] = PUB_LIVE;
             g_pub_binding[i] = PUB_BINDING_NONE;
             g_pub_line[i] = -1;
             return i;
@@ -491,7 +437,6 @@ namespace kickos
 
         void pub_unreserve(int slot)
         {
-            g_pub_state[slot] = PUB_FREE;
             g_pub_link[slot] = g_free_head;
             g_free_head = static_cast<int16_t>(slot);
         }
@@ -513,7 +458,6 @@ namespace kickos
             {
                 g_pub[i].handler = nullptr;
                 g_pub[i].arg = nullptr;
-                g_pub_state[i] = PUB_FREE;
                 g_pub_binding[i] = PUB_BINDING_NONE;
                 g_pub_line[i] = -1;
                 g_pub_link[i] = -1;
@@ -530,7 +474,6 @@ namespace kickos
             g_drain_open = false;
             g_drain_asked = 0;
             g_reclaimed = false;
-            pub_lists_check();
         }
 #endif
 

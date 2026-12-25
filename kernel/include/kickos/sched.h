@@ -264,17 +264,13 @@ namespace kickos
             __attribute__((noreturn));
 
         Thread* current();
-        Thread* idle();
 
-        // Whether `t` is an idle thread on any core; idle() answers for the calling core alone.
-#if KICKOS_KERNEL_CORES > 1
-        bool is_idle(Thread const* t);
-#else
+        // Whether `t` is an idle thread, on any core. base_prio and never prio: every other
+        // thread is refused KICKOS_PRIO_IDLE, and a lent priority moves prio alone.
         inline bool is_idle(Thread const* t)
         {
-            return t == idle();
+            return t->base_prio == KICKOS_PRIO_IDLE;
         }
-#endif
 
         // The policy's earliest timed event for `t` (ns), or UINT64_MAX for none. `t` may be null.
         uint64_t next_timed_event(Thread const* t);

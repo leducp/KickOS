@@ -53,9 +53,6 @@ CI_SOURCE_EXT = ('.c', '.cc', '.cpp', '.cxx')
 # The archives kickos_privatise_runtime rewrites (cmake/kickos.cmake): their .ci files keep the
 # names the compiler emitted, and the link resolves those to the kernel's private twins.
 PRIVATISED_CI = re.compile(r'/CMakeFiles/kickos_(kernel|arch_[^/]+|chip_[^/]+)\.dir/')
-# The SMP trace arm, compiled a second time into objects no image links (kernel/CMakeLists.txt):
-# its code is on no path an image runs.
-UNLINKED_CI = re.compile(r'/CMakeFiles/kickos_smp_trace_arm\.dir/')
 # Appended to a caller key to stand for every unlocated indirect site inside it.
 UNLOCATED_SUFFIX = '@indirect'
 SITE_PREFIX = '!site '
@@ -903,12 +900,11 @@ def corpus(build_dir):
     the build graph builds is not read, and one beside such an object that no compile command
     names is refused. The declared floor stays the gross guard on a build that barely started.
     """
-    want = {ci: src for ci, src in build_units(build_dir).items() if not UNLINKED_CI.search(ci)}
+    want = build_units(build_dir)
     # realpath on both sides: the database records the path cmake resolved, and a build
     # directory reached through a symlink globs as the other spelling of it.
     found = set(os.path.realpath(p)
-                for p in glob.glob(os.path.join(build_dir, '**', '*.ci'), recursive=True)
-                if not UNLINKED_CI.search(p))
+                for p in glob.glob(os.path.join(build_dir, '**', '*.ci'), recursive=True))
     missing = sorted(set(want) - found)
     if missing:
         die('CORPUS IS NOT THIS BUILD: %d translation unit(s) of %s left no .ci file, the'

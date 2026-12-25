@@ -328,11 +328,11 @@ only then, with root already runnable, publishes the peers:
         void peer_idle_publish()
         {
             uint32_t peers = 0;
-            for (KernelCore const core : KernelCores::peers())
+            for (uint32_t core = 1; core < KICKOS_KERNEL_CORES; core++)
             {
                 Thread* const tcb = &kernel().idle_tcb_peer[core - 1];
                 idle_build(tcb, g_peer_idle_stack[core - 1]);
-                sched::add_idle(tcb, core);
+                sched::add_idle(tcb, static_cast<KernelCore>(core));
                 peers |= 1u << core;
             }
             // AFTER every block above is complete: this is the release each peer's wait acquires.
@@ -1020,12 +1020,12 @@ The receiver checks the head it reads; the sender checks the tail it reads:
                 uint32_t const used = outstanding(head, tail);
                 if (used > ln.slots)
                 {
-                    count_up(g_counts[me].send_refused);
+                    count_up(me, KOS_AMP_COUNT_SEND_REFUSED);
                     return Sent::DEPTH;
                 }
                 if (used == ln.slots)
                 {
-                    count_up(g_counts[me].send_refused);
+                    count_up(me, KOS_AMP_COUNT_SEND_REFUSED);
                     return Sent::FULL;
                 }
 

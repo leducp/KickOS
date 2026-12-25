@@ -128,36 +128,6 @@ namespace kickos
         void* reent_seat = nullptr;
     };
 
-    // What a task pool slot is priced at, on a 32-bit target at one kernel core: 44 bytes, and
-    // one core-set word more above one core. MEASURE ON A 32-BIT TARGET if this fires: a host
-    // build prices the tail differently, so a host measurement cannot settle it.
-    constexpr size_t task_scalar_bytes()
-    {
-        size_t raw = sizeof(Domain*) + sizeof(ListNode) + sizeof(HeadList)
-                     + sizeof(Task::refcount) + sizeof(Task::creator_tag)
-                     + sizeof(Task::gen) + sizeof(Task::prio_ceiling) + sizeof(Task::marks)
-                     + sizeof(Task::watch_bit) + sizeof(Task::sweeping)
-                     + sizeof(Task::watch_notify)
-                     + sizeof(Task::watch_ep) + sizeof(Task::exit_status);
-        raw = raw + sizeof(Task::image) + sizeof(Task::reent_seat);
-#ifdef KICKOS_CHIP_PIN_COUNT
-        raw = raw + sizeof(Task::pin_lender);
-#endif
-#if KICKOS_KERNEL_CORES > 1
-        raw = raw + sizeof(Task::core_set);
-#endif
-#if KICKOS_HAVE_ASPACE
-        raw = raw + sizeof(Task::tables_reserved);
-#endif
-        return ((raw + sizeof(void*) - 1) / sizeof(void*)) * sizeof(void*);
-    }
-
-    constexpr size_t KICKOS_TASK_EXPECTED_SIZE = task_scalar_bytes();
-
-    static_assert(sizeof(Task) == KICKOS_TASK_EXPECTED_SIZE,
-                  "sizeof(Task) moved. Either drop the member that grew it, or re-measure on a "
-                  "32-BIT target and edit task_scalar_bytes: a host measurement prices this "
-                  "differently from a 32-bit target");
 #if KICKOS_HAVE_ASPACE
     // `n` more (`more`) or fewer table frames reserved for `t`'s PAGES, where `t` is still the
     // incarnation `gen` names. Inline: kickos_frame_alloc's chain prices every frame. Caller

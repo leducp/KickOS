@@ -141,8 +141,7 @@ namespace kickos
         return false;
     }
 
-    bool grant_region_admissible(uintptr_t base, size_t size, uint32_t attr,
-                                 bool caller_authorized)
+    bool grant_region_admissible(uintptr_t base, size_t size, uint32_t attr)
     {
         // grant_hits_reserved answers size 0 as touching nothing, so that refusal is here.
         if (size == 0)
@@ -164,13 +163,8 @@ namespace kickos
         }
         if ((attr & ARCH_MPU_DEV) != 0)
         {
-            // Choice 5A: an MMIO/device grant needs the caller's AUTH_MEMORY, and must
-            // map to exactly one MPU descriptor with no rounding (a rounded window
-            // over-grants the neighbouring registers).
-            if (not caller_authorized)
-            {
-                return false;
-            }
+            // Exactly one MPU descriptor with no rounding: a rounded window over-grants the
+            // neighbouring registers.
             if (not arch_mpu_region_encodable(base, size)
                 or not grant_window_in_aperture(base, size))
             {
@@ -298,7 +292,7 @@ namespace kickos
         {
             return -KOS_EINVAL;
         }
-        if (not grant_region_admissible(base, size, ARCH_MPU_R | ARCH_MPU_W | ARCH_MPU_DEV, true))
+        if (not grant_region_admissible(base, size, ARCH_MPU_R | ARCH_MPU_W | ARCH_MPU_DEV))
         {
             return -KOS_EPERM; // reserved block / bit-band alias
         }

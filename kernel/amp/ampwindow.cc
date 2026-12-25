@@ -27,26 +27,60 @@ namespace kickos
             // THE ONE OBJECT BOTH SIDES WRITE.
             KICKOS_AMP_SHARED("window") constinit Window g_window{};
 
-            // Which ports each node has minted. NOT in the window: it is what a far port is
-            // validated AGAINST, so a far side able to write it would validate itself. Under
-            // the shared image every core of the partition runs this file over this one array,
-            // which is why window_init stores a whole row at a time and never a bit at a time.
-            uint32_t g_minted[NODE_MAX];
-
-            // Each node's call lanes, seated with g_minted from the same build constants: the
-            // lane count, the slots per lane, and per port its lane index PLUS ONE, 0 for none.
+            // What each node serves, from the partition list: the ports it has minted, its call
+            // lanes' count and slots per lane, and per port its lane index PLUS ONE, 0 for none.
+            // NOT in the window: a far port is validated against it.
             struct Lanes
             {
+                uint32_t minted;
                 uint8_t count;
                 uint8_t slots;
                 uint8_t lane1[PORT_MAX];
             };
             static_assert(RING_SLOTS <= 0xFFu, "a lane count and width must fit a byte");
-            Lanes g_lanes[NODE_MAX];
+            struct LaneTable
+            {
+                Lanes of[NODE_MAX];
+            };
+            constexpr LaneTable lane_table()
+            {
+                LaneTable t = {};
+                for (uint32_t node = 0; node < NODE_MAX; node++)
+                {
+                    Lanes& row = t.of[node];
+                    row.minted = call_ports(node) | (1u << PORT_REPLY);
+                    row.count = static_cast<uint8_t>(lane_count(node));
+                    row.slots = static_cast<uint8_t>(lane_slots(node));
+                    for (uint32_t port = 0; port < PORT_MAX; port++)
+                    {
+                        Lane const ln = lane_of(Class::CALL, node, port);
+                        if (ln.slots != 0u)
+                        {
+                            row.lane1[port] = static_cast<uint8_t>(ln.index + 1u);
+                        }
+                    }
+                }
+                return t;
+            }
+            constexpr LaneTable LANES = lane_table();
 
-            // Set from window_init to calls_open. Zero is also a node that runs no kernel, which
+            // Set until calls_open. An own image starts with it set, its doorbell being live
+            // before window_init. False in a shared image is also a node that runs no kernel, which
             // binds no port and must refuse every call. A node writes its own cell alone.
-            bool g_calls_held[NODE_MAX];
+            struct CallsHeld
+            {
+                bool of[NODE_MAX];
+            };
+            constexpr CallsHeld calls_held_at_boot()
+            {
+                CallsHeld h = {};
+                for (bool& held : h.of)
+                {
+                    held = not KICKOS_AMP_SHARED_IMAGE;
+                }
+                return h;
+            }
+            constinit CallsHeld g_calls_held = calls_held_at_boot();
 
             // Shared, unlike the two records above: a count is a report and no validation
             // reads one, so a peer's row may be that peer's own writing.
@@ -128,7 +162,7 @@ namespace kickos
                 {
                     return Lane{0u, 0u, RING_SLOTS};
                 }
-                uint32_t const slots = g_lanes[to].slots;
+                uint32_t const slots = LANES.of[to].slots;
                 // A node serving no port has no call lane.
                 if (slots == 0u)
                 {
@@ -215,8 +249,9 @@ namespace kickos
             }
 
             // One writer per row, so a load and a store rather than an increment.
-            void count_up(Atomic<uint32_t, Order::RELAXED>& c)
+            void count_up(uint32_t me, uint32_t which)
             {
+                Atomic<uint32_t, Order::RELAXED>& c = g_counts[me].of[which];
                 c.store(c.load() + 1u);
             }
 
@@ -292,7 +327,7 @@ namespace kickos
                 strikes = 0;
                 head = tail;
                 r.head.v[0].store(head);
-                count_up(g_counts[me].tail_reset);
+                count_up(me, KOS_AMP_COUNT_TAIL_RESET);
                 return true;
             }
 
@@ -327,7 +362,7 @@ namespace kickos
                         continue;
                     }
                     ReplyTag const tag = r.tag;
-                    count_up(g_counts[me].reply_unsent);
+                    count_up(me, KOS_AMP_COUNT_REPLY_UNSENT);
                     if (send(from, PORT_REPLY, tag, KOS_BADGE_NONE, nullptr, 0u) == Sent::OK)
                     {
                         record_drop(r);
@@ -422,7 +457,7 @@ namespace kickos
             {
                 return false;
             }
-            return (g_minted[node] & (1u << port)) != 0u;
+            return (LANES.of[node].minted & (1u << port)) != 0u;
         }
 
         Lane lane_for(Class cls, uint32_t to, uint32_t port)
@@ -431,12 +466,12 @@ namespace kickos
             {
                 return Lane{0u, 0u, RING_SLOTS};
             }
-            if (to >= NODE_MAX or port >= PORT_MAX or g_lanes[to].lane1[port] == 0u)
+            if (to >= NODE_MAX or port >= PORT_MAX or LANES.of[to].lane1[port] == 0u)
             {
                 return Lane{0u, 0u, 0u};
             }
-            uint32_t const index = g_lanes[to].lane1[port] - 1u;
-            uint32_t const slots = g_lanes[to].slots;
+            uint32_t const index = LANES.of[to].lane1[port] - 1u;
+            uint32_t const slots = LANES.of[to].slots;
             return Lane{index, index * slots, slots};
         }
 
@@ -452,55 +487,19 @@ namespace kickos
             return g_counts[node];
         }
 
-        namespace
-        {
-            using CountField = Atomic<uint32_t, Order::RELAXED> Counts::*;
-            constexpr CountField COUNT_FIELDS[] = {
-                &Counts::took,          &Counts::depth,         &Counts::depth_reset,
-                &Counts::tail_reset,    &Counts::length,        &Counts::port,
-                &Counts::wrong_class,   &Counts::sent,          &Counts::send_refused,
-                &Counts::reply_reserve, &Counts::serviced,      &Counts::reply_drop,
-                &Counts::reply_unsent,  &Counts::deliver_fault,
-            };
-            static_assert(sizeof(COUNT_FIELDS) / sizeof(COUNT_FIELDS[0]) == COUNT_IDS,
-                          "one id per count");
-            static_assert(sizeof(Counts) == COUNT_IDS * sizeof(Atomic<uint32_t, Order::RELAXED>),
-                          "a field of Counts has no id");
-            constexpr bool names(uint32_t id, CountField field)
-            {
-                return COUNT_FIELDS[id] == field;
-            }
-            static_assert(names(KOS_AMP_COUNT_TOOK, &Counts::took)
-                              and names(KOS_AMP_COUNT_DEPTH, &Counts::depth)
-                              and names(KOS_AMP_COUNT_DEPTH_RESET, &Counts::depth_reset)
-                              and names(KOS_AMP_COUNT_TAIL_RESET, &Counts::tail_reset)
-                              and names(KOS_AMP_COUNT_LENGTH, &Counts::length)
-                              and names(KOS_AMP_COUNT_PORT, &Counts::port)
-                              and names(KOS_AMP_COUNT_WRONG_CLASS, &Counts::wrong_class)
-                              and names(KOS_AMP_COUNT_SENT, &Counts::sent)
-                              and names(KOS_AMP_COUNT_SEND_REFUSED, &Counts::send_refused)
-                              and names(KOS_AMP_COUNT_REPLY_RESERVE, &Counts::reply_reserve)
-                              and names(KOS_AMP_COUNT_SERVICED, &Counts::serviced)
-                              and names(KOS_AMP_COUNT_REPLY_DROP, &Counts::reply_drop)
-                              and names(KOS_AMP_COUNT_REPLY_UNSENT, &Counts::reply_unsent)
-                              and names(KOS_AMP_COUNT_DELIVER_FAULT, &Counts::deliver_fault)
-                              and KOS_AMP_COUNT_DELIVER_FAULT + 1u == COUNT_IDS,
-                          "each row sits at the id the ABI names it by");
-        }
-
         int count_read(uint32_t node, uint32_t which, uint32_t* out)
         {
             if (node >= NODE_MAX or which >= COUNT_IDS)
             {
                 return -KOS_EINVAL;
             }
-            *out = (g_counts[node].*COUNT_FIELDS[which]).load();
+            *out = g_counts[node].of[which].load();
             return 0;
         }
 
         void count_deliver_fault(void)
         {
-            count_up(g_counts[self()].deliver_fault);
+            count_up(self(), KOS_AMP_COUNT_DELIVER_FAULT);
         }
 
         namespace
@@ -513,7 +512,7 @@ namespace kickos
                 Lane const ln = lane_for(class_of(port), to, port);
                 if (ln.slots == 0u)
                 {
-                    count_up(g_counts[me].send_refused);
+                    count_up(me, KOS_AMP_COUNT_SEND_REFUSED);
                     return Sent::PORT;
                 }
                 uint32_t head = r.head.v[ln.index].load();
@@ -527,18 +526,18 @@ namespace kickos
                 if (class_of(port) == Class::REPLY
                     and not tail_believed(me, to, r, head, tail))
                 {
-                    count_up(g_counts[me].send_refused);
+                    count_up(me, KOS_AMP_COUNT_SEND_REFUSED);
                     return Sent::DEPTH;
                 }
                 uint32_t const used = outstanding(head, tail);
                 if (used > ln.slots)
                 {
-                    count_up(g_counts[me].send_refused);
+                    count_up(me, KOS_AMP_COUNT_SEND_REFUSED);
                     return Sent::DEPTH;
                 }
                 if (used == ln.slots)
                 {
-                    count_up(g_counts[me].send_refused);
+                    count_up(me, KOS_AMP_COUNT_SEND_REFUSED);
                     return Sent::FULL;
                 }
 
@@ -557,7 +556,7 @@ namespace kickos
                 // order, and a peer acquiring this index reads whatever the slot holds when it
                 // does.
                 r.head.v[ln.index].store(head + 1u);
-                count_up(g_counts[me].sent);
+                count_up(me, KOS_AMP_COUNT_SENT);
 
                 ring_peer(me, to);
                 return Sent::OK;
@@ -570,17 +569,17 @@ namespace kickos
             uint32_t const me = self();
             if (not is_peer(to))
             {
-                count_up(g_counts[me].send_refused);
+                count_up(me, KOS_AMP_COUNT_SEND_REFUSED);
                 return Sent::NODE;
             }
             if (port >= PORT_MAX)
             {
-                count_up(g_counts[me].send_refused);
+                count_up(me, KOS_AMP_COUNT_SEND_REFUSED);
                 return Sent::PORT;
             }
             if (len > SLOT_BYTES)
             {
-                count_up(g_counts[me].send_refused);
+                count_up(me, KOS_AMP_COUNT_SEND_REFUSED);
                 return Sent::LENGTH;
             }
 
@@ -618,7 +617,7 @@ namespace kickos
                     strikes = 0;
                     return true;
                 }
-                count_up(g_counts[me].depth);
+                count_up(me, KOS_AMP_COUNT_DEPTH);
                 // The tail does not move: no slot has been identified to drop, and advancing on
                 // an index this node just refused to believe would trust it after all.
                 strikes = strikes + 1u;
@@ -637,7 +636,7 @@ namespace kickos
                     {
                         g_reply_gen[me][from] = static_cast<uint16_t>(g_reply_gen[me][from] + 1u);
                     }
-                    count_up(g_counts[me].depth_reset);
+                    count_up(me, KOS_AMP_COUNT_DEPTH_RESET);
                 }
                 return false;
             }
@@ -649,12 +648,12 @@ namespace kickos
             {
                 if (len > SLOT_BYTES)
                 {
-                    count_up(g_counts[me].length);
+                    count_up(me, KOS_AMP_COUNT_LENGTH);
                     return Verdict::LENGTH;
                 }
                 if (not port_minted(me, port))
                 {
-                    count_up(g_counts[me].port);
+                    count_up(me, KOS_AMP_COUNT_PORT);
                     return Verdict::PORT;
                 }
                 // A ring carries ONE class. Without this a peer publishing replies into the
@@ -662,14 +661,14 @@ namespace kickos
                 // those slots are held for the life of the image.
                 if (class_of(port) != cls)
                 {
-                    count_up(g_counts[me].wrong_class);
+                    count_up(me, KOS_AMP_COUNT_WRONG_CLASS);
                     return Verdict::CLASS;
                 }
                 // A port publishes on its own lane alone, or a peer could spend one port's share
                 // as another's.
                 if (lane_for(cls, me, port).index != ln.index)
                 {
-                    count_up(g_counts[me].port);
+                    count_up(me, KOS_AMP_COUNT_PORT);
                     return Verdict::PORT;
                 }
                 return Verdict::TOOK;
@@ -713,7 +712,7 @@ namespace kickos
                     }
                 }
                 Ring const& calls = ring_for(Class::CALL, me, from);
-                for (uint32_t lane = 0; lane < g_lanes[me].count; lane++)
+                for (uint32_t lane = 0; lane < LANES.of[me].count; lane++)
                 {
                     Inbox const& ib = inbox_of(Class::CALL, me, from, lane);
                     uint32_t const held = outstanding(ib.taken, calls.tail.v[lane].load());
@@ -808,7 +807,7 @@ namespace kickos
                 {
                     return true;
                 }
-                count_up(g_counts[me].reply_drop);
+                count_up(me, KOS_AMP_COUNT_REPLY_DROP);
                 return false;
             }
         }
@@ -856,7 +855,7 @@ namespace kickos
                         *out_tag = s.tag;
                         *out_badge = s.badge.load();
                         *out_slot = at & RING_MASK;
-                        count_up(g_counts[me].took);
+                        count_up(me, KOS_AMP_COUNT_TOOK);
                     }
                     else
                     {
@@ -901,11 +900,11 @@ namespace kickos
         uint32_t call_ring_room(uint32_t to, uint32_t lane, uint32_t* out_tail)
         {
             *out_tail = 0u;
-            if (not is_peer(to) or lane >= g_lanes[to].count)
+            if (not is_peer(to) or lane >= LANES.of[to].count)
             {
                 return ROOM_REFUSED;
             }
-            uint32_t const slots = g_lanes[to].slots;
+            uint32_t const slots = LANES.of[to].slots;
             Ring const& r = ring_for(Class::CALL, to, self());
             // FAR: the consumer owns the tail, and it is compared, never spent.
             uint32_t const tail = r.tail.v[lane].load();
@@ -922,13 +921,13 @@ namespace kickos
                           ReplyTag* out_tag, uint32_t* out_badge, uint32_t* out_slot)
         {
             uint32_t const me = self();
-            if (not is_peer(from) or lane >= g_lanes[me].count)
+            if (not is_peer(from) or lane >= LANES.of[me].count)
             {
                 return Verdict::EMPTY;
             }
 
             Ring& r = ring_for(Class::CALL, me, from);
-            uint32_t const slots = g_lanes[me].slots;
+            uint32_t const slots = LANES.of[me].slots;
             Lane const ln = {lane, lane * slots, slots};
             Inbox& ib = inbox_of(Class::CALL, me, from, lane);
             uint32_t const tail = r.tail.v[lane].load();
@@ -963,7 +962,7 @@ namespace kickos
             Verdict const admitted = reply_reserved(me, from, slot);
             if (admitted != Verdict::TOOK)
             {
-                count_up(g_counts[me].reply_reserve);
+                count_up(me, KOS_AMP_COUNT_REPLY_RESERVE);
                 return admitted;
             }
             ib.taken = at + 1u;
@@ -972,7 +971,7 @@ namespace kickos
             *out_tag = s.tag;
             *out_badge = s.badge.load();
             *out_slot = slot;
-            count_up(g_counts[me].took);
+            count_up(me, KOS_AMP_COUNT_TOOK);
             return Verdict::TOOK;
         }
 
@@ -1025,7 +1024,7 @@ namespace kickos
         void node_service(Held held)
         {
             uint32_t const me = self();
-            count_up(g_counts[me].serviced);
+            count_up(me, KOS_AMP_COUNT_SERVICED);
             ring_hold(me);
 
             // BOUNDED BOTH WAYS. This body runs with this core's interrupts masked, so a peer
@@ -1085,14 +1084,14 @@ namespace kickos
             // RESERVE names the pair's one reply ring, so it ends that sender's every lane.
             done = 0;
             for (uint32_t from = 0;
-                 not g_calls_held[me] and from < NODE_MAX and done < SERVICE_PER_CALL; from++)
+                 not g_calls_held.of[me] and from < NODE_MAX and done < SERVICE_PER_CALL; from++)
             {
                 if (from == me)
                 {
                     continue;
                 }
                 bool reserved = false;
-                Lanes const& lanes = g_lanes[me];
+                Lanes const& lanes = LANES.of[me];
                 for (uint32_t lane = 0; lane < lanes.count and not reserved; lane++)
                 {
                     for (uint32_t i = 0; i < lanes.slots and done < SERVICE_PER_CALL; i++)
@@ -1208,8 +1207,8 @@ namespace kickos
                 // so the room cannot have gone. What reaches this is a peer whose reply tail
                 // regressed under the reservation. The answer's BYTES are lost with no path
                 // holding the capability to remake them, and this is what tells that loss apart
-                // from a caller's own refused call in send_refused.
-                count_up(g_counts[self()].reply_unsent);
+                // from a caller's own refused call, KOS_AMP_COUNT_SEND_REFUSED.
+                count_up(self(), KOS_AMP_COUNT_REPLY_UNSENT);
                 // THE OBLIGATION OUTLIVES THE ANSWER. The token dies here as on the sent path, so
                 // no holder answers twice; the record stays live and pending, which holds its
                 // call slot back and keeps a later call off the same masked slot, and
@@ -1259,7 +1258,7 @@ namespace kickos
 
         uint32_t call_head(uint32_t to, uint32_t lane)
         {
-            if (not is_peer(to) or lane >= g_lanes[to].count)
+            if (not is_peer(to) or lane >= LANES.of[to].count)
             {
                 return 0u;
             }
@@ -1268,11 +1267,11 @@ namespace kickos
 
         void call_withdraw(uint32_t to, uint32_t lane, uint32_t at)
         {
-            if (not is_peer(to) or lane >= g_lanes[to].count)
+            if (not is_peer(to) or lane >= LANES.of[to].count)
             {
                 return;
             }
-            uint32_t const slots = g_lanes[to].slots;
+            uint32_t const slots = LANES.of[to].slots;
             Ring& r = ring_for(Class::CALL, to, self());
             // FAR: the consumer owns the tail. Only this node publishes into the lane and it holds
             // its lock here, so a slot still outstanding cannot be published again under the store.
@@ -1353,34 +1352,11 @@ namespace kickos
 
         void window_init(void)
         {
-            // Masked from the first store: this node's own doorbell handler reads every table
-            // below, and a half-copied lane row drops a call with no reply.
+            // Masked from the first store: this node's own doorbell handler reads what is seated
+            // below.
             IrqLock lock;
             uint32_t const me = self();
-            g_calls_held[me] = true;
-
-            // The mint is the one table-wide write, and each row is stored WHOLE rather than a
-            // bit at a time: every node runs this loop over the same build constants, so a
-            // complete row is the same row whatever order two nodes' stores land in, while
-            // `|=` is a read-modify-write two nodes can interleave into a lost bit.
-            // Peers derive the same rows from the same list, which is what lets a sender validate
-            // a far port against its own copy.
-            for (uint32_t node = 0; node < NODE_MAX; node++)
-            {
-                g_minted[node] = call_ports(node) | (1u << PORT_REPLY);
-                Lanes row = {};
-                row.count = static_cast<uint8_t>(lane_count(node));
-                row.slots = static_cast<uint8_t>(lane_slots(node));
-                for (uint32_t port = 0; port < PORT_MAX; port++)
-                {
-                    Lane const ln = lane_of(Class::CALL, node, port);
-                    if (ln.slots != 0u)
-                    {
-                        row.lane1[port] = static_cast<uint8_t>(ln.index + 1u);
-                    }
-                }
-                g_lanes[node] = row;
-            }
+            g_calls_held.of[me] = true;
 
             // This node's row and no other's. The tail is the only per-node field not already
             // at its identity here, and it lives in the region every node writes: a warm start
@@ -1411,7 +1387,7 @@ namespace kickos
         void calls_open(void)
         {
             IrqLock lock;
-            g_calls_held[self()] = false;
+            g_calls_held.of[self()] = false;
             node_service(lock);
         }
     }

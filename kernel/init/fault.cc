@@ -154,7 +154,7 @@ extern "C" void kickos_fault_record_at_entry(uint32_t exception)
 extern "C" bool kickos_fault_defer_kill(void)
 {
     ::kickos::Thread* const c = ::kickos::sched::current();
-    if (c == nullptr or c == ::kickos::sched::idle() or c->dying)
+    if (c == nullptr or ::kickos::sched::is_idle(c) or c->dying)
     {
         return false;
     }
@@ -177,7 +177,7 @@ extern "C" void kickos_fault_record_addr_unit(char const* unit)
 extern "C" bool kickos_fault_frame_trusted(void const* frame, size_t bytes)
 {
     ::kickos::Thread* const c = ::kickos::sched::current();
-    if (c == nullptr or c == ::kickos::sched::idle())
+    if (c == nullptr or ::kickos::sched::is_idle(c))
     {
         return false;
     }
@@ -202,7 +202,7 @@ extern "C" bool kickos_fault_frame_trusted(void const* frame, size_t bytes)
 extern "C" bool kickos_fault_frame_on_kernel_stack(void const* frame, size_t bytes)
 {
     ::kickos::Thread* const c = ::kickos::sched::current();
-    if (c == nullptr or c == ::kickos::sched::idle())
+    if (c == nullptr or ::kickos::sched::is_idle(c))
     {
         return false;
     }
@@ -236,7 +236,7 @@ extern "C" bool kickos_fault_frame_on_kernel_stack(void const* frame, size_t byt
 extern "C" uintptr_t kickos_fault_stack_top(void)
 {
     ::kickos::Thread* const c = ::kickos::sched::current();
-    if (c == nullptr or c == ::kickos::sched::idle())
+    if (c == nullptr or ::kickos::sched::is_idle(c))
     {
         return 0;
     }
@@ -361,7 +361,7 @@ extern "C" bool kickos_fault_kill_thread(void* frame)
     // The core's own half of the rule, stated here so it does not rest on every backend's
     // predicate being exact: nothing to kill before the scheduler runs, and idle may not be
     // killed.
-    if (c == nullptr or c == ::kickos::sched::idle())
+    if (c == nullptr or ::kickos::sched::is_idle(c))
     {
         return false;
     }

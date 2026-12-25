@@ -87,8 +87,6 @@ namespace kickos
     void* frame_pool_alias(arch_phys_addr_t frame);
 
     // `pages` consecutive frames with every byte zero, or 0 when no run that long is free.
-    // Whole-run or nothing: a frame the kernel cannot reach through its own alias fails the
-    // whole allocation and the answer is 0.
     arch_phys_addr_t frame_pool_alloc_user_run(size_t pages);
 
     // Panics unless every frame of the run is allocated.

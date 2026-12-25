@@ -12,3 +12,14 @@ kickos_add_unit_test(NAME frame_alloc
   SOURCES frame_alloc.cc "${PROJECT_SOURCE_DIR}/kernel/mem/frame.cc"
   INCLUDES $<TARGET_PROPERTY:kickos_kernel,INCLUDE_DIRECTORIES>
   DEFINITIONS $<TARGET_PROPERTY:kickos_kernel,COMPILE_DEFINITIONS>)
+
+# The kernel's own pool over that allocator, at the translating posture.
+kickos_add_unit_test(NAME frame_pool
+  SOURCES frame_pool.cc "${PROJECT_SOURCE_DIR}/tests/unit/common/kpanic_seam.cc"
+          "${PROJECT_SOURCE_DIR}/kernel/mem/frame.cc"
+          "${PROJECT_SOURCE_DIR}/kernel/mem/frame_pool.cc"
+          "${PROJECT_SOURCE_DIR}/kernel/init/instance.cc"
+  INCLUDES "${PROJECT_SOURCE_DIR}/tests/unit/common"
+  POSTURE KICKOS_HAVE_ASPACE=1 KICKOS_ARCH_IRQ_WINDOW=1)
+target_compile_options(frame_pool PRIVATE -ffunction-sections -fdata-sections)
+target_link_options(frame_pool PRIVATE -Wl,--gc-sections)

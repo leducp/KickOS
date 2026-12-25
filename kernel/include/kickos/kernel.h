@@ -157,7 +157,6 @@ namespace kickos
     // in switch_to. MONOTONIC in the enum's VALUES: a kind at or below the recorded one is
     // discarded, so a later kill can never demote a slay. A no-op on a dead or dying thread.
     void thread_cancel_kind(Thread* t, uint8_t kind, Held held);
-    void thread_cancel(Thread* t, Held held);
 }
 
 // Enter the panic / fault dead-end. Call FIRST, before any dump is printed. In order: mask

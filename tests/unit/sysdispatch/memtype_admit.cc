@@ -95,6 +95,12 @@ namespace kickos
                 EXPECT_EQ(spawn_device(), 0);
             }
 
+            TEST_F(MemtypeAdmit, a_device_window_needs_a_creator_with_the_memory_authority)
+            {
+                cap_seat_authority(main_, AUTH_TASKS);
+                EXPECT_EQ(spawn_device(), -KOS_EPERM);
+            }
+
             TEST_F(MemtypeAdmit, a_device_window_the_backend_cannot_type_is_unsupported)
             {
                 refuse_device_type(true);

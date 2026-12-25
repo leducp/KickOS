@@ -353,8 +353,9 @@ namespace kickos
         uint64_t const now = ktime_now();
         KernelCore const me = kickos_kernel_core();
         uint32_t peers = 0;
-        for (KernelCore const c : KernelCores::all())
+        for (uint32_t i = 0; i < KICKOS_KERNEL_CORES; i++)
         {
+            KernelCore const c = static_cast<KernelCore>(i);
             if (c == me)
             {
                 continue;

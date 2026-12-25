@@ -839,7 +839,7 @@ ordered-pair rings and placement. `invariants.md` states what they guarantee
   and
   **`ECANCELED`** is *this* thread having been cancelled by `KOS_SYS_THREAD_CANCEL`: the wait it was
   in, or was about to enter, is abandoned and the thread is expected to exit itself
-  (`kernel/thread/park.cc`'s `thread_cancel`/`thread_abort_park` sets `wait_result`, the death point
+  (`kernel/thread/park.cc`'s `thread_cancel_kind`/`thread_abort_park` sets `wait_result`, the death point
   is the next syscall ENTRY in `kernel/syscall/syscall.cc`, and each park site refuses to
   re-block an already-cancelled thread through `park_cancel_pending`). Six syscalls
   stay OUT of this scheme by return type: `ram_alloc` returns a pointer (every failure is NULL -- a
@@ -1179,11 +1179,11 @@ carries a memory-type field (ARM PMSA: device + XN); it is a silent no-op on PMP
 only real if the kernel can *refuse* a grant overlapping a block it owns for life (timebase, IRQ
 controller, MPU, clock/reset gates). The refusal is **mechanical and binds every granter,
 privileged ones included** -- it is not "trust the granter". `grant_region_admissible(base, size,
-attr, caller_authorized)` (`kernel/grant`) is the single-region policy, its fourth argument
-AUTH_MEMORY on the caller's authority cap and never `Thread::privileged`: refuse size-0/wrap,
-refuse ANY reserved-block overlap, refuse a memory type the chip cannot honour, then for a
-**device** grant require that authority + exactly one MPU descriptor (no rounding) + a window
-inside one bus aperture + not a bit-band alias, or for a **RAM** grant require
+attr)` (`kernel/grant`) is the single-region policy. It never asks who may have a device: a caller
+acting for a thread checks its AUTH_MEMORY first, and a window the image declares has no caller to
+check. It is: refuse size-0/wrap, refuse ANY reserved-block overlap, refuse a
+memory type the chip cannot honour, then for a **device** grant require exactly one MPU descriptor
+(no rounding) + a window inside one bus aperture + not a bit-band alias, or for a **RAM** grant require
 `arch_ram_region_admissible` AND confinement to the user arena **for every caller** (no
 privileged waiver), an own-image AMP partition's user share being the one range outside it
 admitted, its holder root's reservation (`invariants.md`,
@@ -1669,12 +1669,6 @@ feeds the slave app.
   `tests/cmake/kickos_tests.cmake`: `kickos_add_qemu_test([NAME] TARGET SCRIPT ...)` is a QEMU
   boot gate (exit 77 = SKIP) that keeps the per-board QEMU env prefix in exactly one place.
 - **CTest** runs the sim ELF natively in CI.
-- **`KICKOS_SMP_TRACE`** (CMake `option()`, default `OFF`, selected by no preset) compiles the
-  per-core park/wake event ring (`kickos/smptrace.h`) into `smptrace.cc`, `sync.cc` and `sched.cc`;
-  it is a diagnostic knob for an SMP park that never woke, never a posture, and the guarded code
-  compiles to nothing when it is off. `kickos_smp_trace_arm`, an object library nothing links,
-  compiles those three TUs and `smptrace_arm.cc` with it on under the kernel's flags in every
-  build that ships it off, so the arm cannot rot unnoticed.
 
 ---
 

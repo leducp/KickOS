@@ -188,7 +188,7 @@ namespace kickos
 
             void kill(Thread* parked)
             {
-                thread_cancel(parked, IrqLock());
+                thread_cancel_kind(parked, CANCEL_KILL, IrqLock());
             }
 
             void slay(Thread* parked)
@@ -333,6 +333,29 @@ namespace kickos
             EXPECT_NE(g_owed_after_set, 0) << "the peer moved the owner's deadline and asked nothing";
             EXPECT_EQ(g_owner_armed_last, g_deadline_after)
                 << "the owner's dispatch left its comparator on the old deadline";
+        }
+
+        TEST_F(SleepqCores, a_wall_set_moves_a_deadline_on_the_last_cores_queue)
+        {
+            seat_waiter_with_peer();
+            set_wall(BASE_NS);
+            Thread* const sleeper = seat_pool(SLOT_SECOND, PRIO_SECOND);
+            detach_ready(sleeper);
+            seat_blocked(sleeper);
+            sleeper->wait_queue = nullptr;
+            sleeper->wait_kind = WAIT_SLEEP;
+            sleeper->wait_obj = nullptr;
+            sleeper->queue_core = PEER;
+            {
+                AsCore const peer(PEER);
+                IrqLock lock;
+                ktime_limit_arm(sleeper, WaitLimit(BASE_NS + HOUR_NS, KOS_LIMIT_REALTIME), lock);
+            }
+            uint64_t const before = sleeper->deadline_ns;
+            set_wall(BASE_NS + HOUR_NS / 2u);
+
+            EXPECT_LT(sleeper->deadline_ns, before);
+            EXPECT_EQ(head(PEER), sleeper);
         }
 
         // Each queue edit asserts it is keyed where the thread's queue_core says, the one fact
