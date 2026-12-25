@@ -90,13 +90,16 @@ memory:
 # Every pull-up is on at reset, so a word turns one off (bit 6) and a row that states nothing keeps it.
 # The part has no pull-down and one drive.
 pad:
-  mask: 0x71
+  mask: 0x1F1
   function: 0x10
   release: 0x01
   settings:
     pull: { up: 0x00, none: 0x40 }
     open_drain: 0x20
   ref: "31.5.1 Pull-up Resistor Control and 31.5.6 Multi Drive Control (Open Drain), pp.622-623"
+
+# Bit 0 is an input. The word gives an output its level too.
+gpio: { input: { word: 0x01 }, output: { word: 0x00, low: 0x80, high: 0x100 }, ref: "31.5.4 Output Control, p.622" }
 
 pinmux:
   shift: 0

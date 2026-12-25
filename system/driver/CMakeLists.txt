@@ -10,3 +10,10 @@ endif()
 if(IS_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/${_chip_drivers}")
   add_subdirectory(${_chip_drivers})
 endif()
+
+# The GPIO class, one body over what the chip file states under `gpio` and the chip's own
+# <kickos/driver/gpio_port.h>. REGDIR is what puts the board's generated headers on its path.
+if(KICKOS_CHIP_GPIO)
+  kickos_add_driver(gpio SOURCES front/gpio_front.cc REGDIR "arch/${KICKOS_ARCH_FAMILY}/chip/${KICKOS_CHIP}")
+  kickos_select_class_backend(gpio KickOS::kickos_gpio)
+endif()

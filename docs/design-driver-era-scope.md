@@ -2,7 +2,7 @@
 <!-- Copyright (c) 2026 Philippe Leduc -->
 # Driver era: the parts not built yet
 
-> **Status: ACTIVE.** Clock selection and the clock service (M11.7), GPIO (M11.8.2, M11.8.3) and
+> **Status: ACTIVE.** Clock selection and the clock service (M11.7), the wait on a pin (M11.8.3) and
 > DMA. `roadmap.md` assigns the work. What is built is described in `reference/`. Section numbers
 > are kept from the first version, because other files cite them.
 
@@ -56,26 +56,8 @@ Two shapes, by what the part has:
 
 ## 3.5 GPIO
 
-**A pin is toggled by direct MMIO, never by a call.** The hot case is a chip select, which brackets
-every transfer. A call costs about 100 to 200 cycles, so two of them add 1.4 to 3.4 us to a transfer
-that may last 0.2 us. A call is fine at 1 kHz and below, and never inside a bus transaction. A kernel
-toggle call was built and removed for this reason.
+The class, and what each chip's window reaches, are in `reference/gpio.md`. Not built:
 
-Can the set, clear and input registers be granted without the pin mux?
-
-| chip | window without the mux | smallest honest grant |
-| --- | --- | --- |
-| XMC4800 (PMSAv7) | no: `OMR` (+0x04) and `IOCR0`-`IOCR12` (+0x10 to +0x1C) share one 32-byte region, and there is no bit-band at 0x48028000. The input register alone can be granted read-only | 64 bytes, the whole port with its mux: give the driver a port of its own |
-| K64F (SYSMPU, AIPS) | no question to ask: GPIO is a crossbar slave that neither unit covers | none: every thread reaches every pin's data and direction. The mux stays privileged behind AIPS |
-| RX72M (RX MPU) | yes: the `PODR` page (0x0008C020, 16 bytes) holds no `PDR`, `PMR` or `MPC` | 16 bytes, which hold the outputs of 16 ports. `PODR` has no set or clear alias, so a driver uses `BSET` and `BCLR`. Not checked on silicon |
-| ESP32-C6 (PMP) | yes: 8 bytes over `W1TS`/`W1TC` (+0x08), with `IO_MUX` and `FUNCn_OUT_SEL` outside | 8 bytes, which reach the whole pin bank. Not checked on silicon |
-| ESP32 (LX6) | no question to ask: no MPU and no privilege split | none |
-
-Not built:
-
-- **One class for every chip.** Its open answers a descriptor (set, clear and input addresses, and a
-  mask) so that set, clear and read inline to one access on every chip. It fails at bring-up where a pin
-  cannot be driven directly, so a driver never runs slowly in silence.
 - **Waiting on a pin's edge or level.** A port's interrupt line is shared by its pins. The demultiplexer
   must not park on one subscriber while the line is masked, or a slow subscriber deafens the port. It
   keeps a sticky pending bit per subscriber, acknowledges the port's flag before it delivers, and never

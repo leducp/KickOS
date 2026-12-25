@@ -104,7 +104,7 @@ memory:
 # A word writes the pin's whole pad: OSPEEDR in [11:10], OTYPER in [9] and PUPDR in [13:12], each 0
 # where a row states nothing.
 pad:
-  mask: 0x3FF3
+  mask: 0x7FF3
   select_shift: 4
   function: 0x2
   release: 0x0
@@ -113,6 +113,12 @@ pad:
     open_drain: 0x200
     speed: { 0: 0x000, 1: 0x400, 2: 0x800, 3: 0xC00 } # low, medium, fast, high
   ref: "8.4.2 GPIOx_OTYPER, p.158; 8.4.3 GPIOx_OSPEEDR and 8.4.4 GPIOx_PUPDR, p.159"
+
+# MODER says which way a pin goes, and the word gives an output its level too.
+gpio:
+  input: { word: 0x0 }
+  output: { word: 0x1, low: 0x4000, high: 0x100 }
+  ref: "8.4.1 GPIOx_MODER, p.158; 8.4.7 GPIOx_BSRR, p.161"
 
 pinmux:
   shift: 4

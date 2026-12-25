@@ -15,7 +15,7 @@ namespace
     namespace rp = kickos::rp2xxx;
     using File = FakeFile<uint32_t>;
 
-    constexpr rp::PinRegs REGS = {0x38u, 0x40u, 0x100u, 0x200u};
+    constexpr rp::PinRegs REGS = {0x18u, 0x20u, 0x38u, 0x40u, 0x100u, 0x200u};
     constexpr uint32_t ISO = 1u << 8;
     constexpr uint32_t OD = 1u << 7;
     constexpr uint32_t IE = 1u << 6;
@@ -57,6 +57,23 @@ TEST(Rp2xxxPadWord, the_pad_is_set_before_the_function_and_the_output_enable_is_
     EXPECT_EQ(File::file.count(REGS.oe_clr), 0u);
 }
 
+TEST(Rp2xxxPadWord, an_output_has_its_level_before_its_enable)
+{
+    uint32_t const output = 5u | rp::PIN_DRIVE | rp::PIN_SIO_OUT;
+    (void)pad_after(0u, output | rp::PIN_SIO_HIGH);
+    EXPECT_EQ(File::file[REGS.out_set], 1u << 1);
+    EXPECT_EQ(File::file.count(REGS.out_clr), 0u);
+    EXPECT_TRUE(File::before(REGS.out_set, REGS.oe_set));
+    (void)pad_after(0u, output | rp::PIN_SIO_LOW);
+    EXPECT_EQ(File::file[REGS.out_clr], 1u << 1);
+    EXPECT_TRUE(File::before(REGS.out_clr, REGS.oe_set));
+    (void)pad_after(0u, output);
+    EXPECT_EQ(File::file.count(REGS.out_set) + File::file.count(REGS.out_clr), 0u) << "the latch is kept";
+    EXPECT_TRUE(rp::pin_word_ok(output | rp::PIN_SIO_LOW));
+    EXPECT_FALSE(rp::pin_word_ok(5u | rp::PIN_SIO_LOW)) << "a level for a pin that is no output";
+    EXPECT_FALSE(rp::pin_word_ok(output | rp::PIN_SIO_LOW | rp::PIN_SIO_HIGH));
+}
+
 TEST(Rp2xxxPadWord, a_word_that_states_no_pad_takes_the_reset_settings)
 {
     EXPECT_TRUE(rp::pin_word_ok(2u | rp::PIN_DRIVE));
@@ -74,6 +91,6 @@ TEST(Rp2xxxPadWord, a_stated_pad_is_the_register_s_low_six_bits)
 TEST(Rp2xxxPadWord, a_setting_the_word_does_not_arm_and_an_undefined_bit_are_refused)
 {
     EXPECT_FALSE(rp::pin_word_ok(2u | (1u << 10)));
-    EXPECT_FALSE(rp::pin_word_ok(2u | (1u << 18)));
+    EXPECT_FALSE(rp::pin_word_ok(2u | (1u << 20)));
     EXPECT_FALSE(rp::pin_word_ok(2u | (1u << 5)));
 }

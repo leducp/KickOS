@@ -12,6 +12,9 @@ console:
   device: /raw/uart0
   pins: { tx: GPIO0, rx: GPIO1 }
 
+devices:
+  /dev/gpio0: { device: /raw/sio_gpio, pins: [GPIO25] } # the LED
+
 leds:
   led: { pin: GPIO25, active: high, diagnostic: true }
 

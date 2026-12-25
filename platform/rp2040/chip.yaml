@@ -85,7 +85,7 @@ memory:
 # [15:10] are the pad register's [5:0] and bit 17 says the word carries them, as every row's does. The
 # Schmitt trigger is on, its reset state. Both pulls together hold the pad at its last level.
 pad:
-  mask: 0x2FF1F
+  mask: 0xFFF1F
   arm: 0x20800
   class:
     uart: { tx: 0x200, rx: 0x100, rts: 0x200, cts: 0x100 } # the output driver, or the input buffer
@@ -96,6 +96,10 @@ pad:
     slew: { 0: 0x000, 1: 0x400 } # slow, fast
   default: { pull: down, drive: 1, slew: 0 }
   ref: "2.19.6.3 Pad Control - User Bank, p.299"
+
+# SIO, its input buffer on. An output has its driver on, SIO's output enable, bit 16, which an input
+# lacks, and its level.
+gpio: { input: { word: 0x105 }, output: { word: 0x10305, low: 0x40000, high: 0x80000 }, ref: "2.19.2 Function Select, p.237; 2.3.1.7 GPIO_OE, p.42" }
 
 pinmux: { shift: 0, mask: 0x1F, gpio: [5, 31], ref: "2.19.2 Function Select, p.237" }
 

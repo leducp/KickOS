@@ -17,9 +17,12 @@ namespace kickos::rp2xxx
     // runs under a system call, whose stack the build bounds.
     using Reg = volatile uint32_t& (*)(uintptr_t address);
 
-    // A pin's registers: its bit's SIO output enable set and clear, its funcsel and its pad.
+    // A pin's registers: its bit's SIO level and output enable, each set and cleared, its funcsel and
+    // its pad.
     struct PinRegs
     {
+        uintptr_t out_set;
+        uintptr_t out_clr;
         uintptr_t oe_set;
         uintptr_t oe_clr;
         uintptr_t ctrl;
@@ -41,6 +44,14 @@ namespace kickos::rp2xxx
     {
         uint32_t pad = (r(regs.pad) & ~PAD_SETTINGS) | pad_settings(func);
         r(regs.pad) = pad;
+        if ((func & PIN_SIO_LOW) != 0u)
+        {
+            r(regs.out_clr) = 1u << (pin % 32u);
+        }
+        if ((func & PIN_SIO_HIGH) != 0u)
+        {
+            r(regs.out_set) = 1u << (pin % 32u);
+        }
         uintptr_t oe = regs.oe_clr;
         if ((func & PIN_SIO_OUT) != 0u)
         {

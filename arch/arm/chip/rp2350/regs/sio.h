@@ -22,7 +22,9 @@ namespace kickos::rp2350::reg::sio
     constexpr uintptr_t GPIO_OUT_SET = BASE + 0x018u; // set 1s in GPIO_OUT (bank 0)
     constexpr uintptr_t GPIO_OUT_CLR = BASE + 0x020u; // clear 1s in GPIO_OUT (bank 0)
 
-    // The registers setting and clearing pin `n`'s output enable, at bit n mod 32.
+    // The registers setting and clearing pin `n`'s level, then its output enable, at bit n mod 32.
+    constexpr uintptr_t gpio_out_set(uint32_t n) { return GPIO_OUT_SET + (n / 32u) * 4u; }
+    constexpr uintptr_t gpio_out_clr(uint32_t n) { return GPIO_OUT_CLR + (n / 32u) * 4u; }
     constexpr uintptr_t gpio_oe_set(uint32_t n) { return BASE + 0x038u + (n / 32u) * 4u; }
     constexpr uintptr_t gpio_oe_clr(uint32_t n) { return BASE + 0x040u + (n / 32u) * 4u; }
     static_assert(gpio_oe_set(32u) == BASE + 0x03Cu and gpio_oe_clr(47u) == BASE + 0x044u,

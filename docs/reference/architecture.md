@@ -978,8 +978,8 @@ Each named device app is judged on its bench capture by `tests/integration/check
 so a window there seems to add nothing. But holding the window is the only thing that authorises
 `kos_periph_enable` and the other `kos_periph_*` calls. So before removing a grant, ask whether its
 holder makes one of them: `k64uartirq`, `k64dspi` and `k64drv` do, and stop working without it. The
-grant of `gpioblink` is the other case: on the K64F it changes nothing, and it is kept for the chips
-that enforce it.
+grant of `gpioblink` is the other case: on the K64F it protects nothing, and the GPIO class asks for it all
+the same, so one program and one composition rule hold on every chip.
 
 **The K64F AIPS `PACR` bit is DERIVED from the block base, not tabled** (`slot_of` / `pacr_of` /
 `pacr_sp_bit`, `arch/arm/chip/mk64f/regs/aips.h`, each pinned by `static_assert`), because a table
@@ -1119,7 +1119,7 @@ an LP CPU record reads mode 2.
 
 **The C6 GPIO window's granularity is a REGISTER limit, not a PMP limit, and it is a real
 boundary caveat.** The GPIO matrix block is at `0x6009_1000` and the granted window (`c6blink`) is
-its first **64 bytes** -- pow2 and 64-aligned, so one PMP NAPOT entry -- covering the pin BANK:
+its first **64 bytes** (`gpio.md` has every chip's) -- pow2 and 64-aligned, so one PMP NAPOT entry -- covering the pin BANK:
 the output latch `GPIO_OUT` (`+0x0004`) with its atomic `W1TS` (`+0x0008`) / `W1TC` (`+0x000C`),
 the direction `GPIO_ENABLE` (`+0x0020`) with `ENABLE_W1TS` (`+0x0024`) / `ENABLE_W1TC` (`+0x0028`),
 and `GPIO_IN` (`+0x003C`).
@@ -1181,7 +1181,7 @@ included -- the K64F AIPS bridge PACR pages, the ESP32-C6 HP_APM/HP_TEE. On a **
 test also covers each reserved block's word-per-bit alias image, and a device grant reaching
 either alias window is refused, but for one in the peripherals' that is exactly a row of the chip file's
 `apertures`. The STM32F411 states one for the levels of each GPIO port, whose other registers are the
-kernel's. `grant_reserved_validate` asserts once at boot (`kmain`) that the
+kernel's (`gpio.md`). `grant_reserved_validate` asserts once at boot (`kmain`) that the
 arena + app extents are reserved-disjoint. Where nothing enforces (`KICKOS_MEMORY_ENFORCED=0`)
 the whole module is inline no-op stubs, so the call sites pay zero flash; a translating board
 enforces without an MPU and takes the real module.

@@ -135,7 +135,8 @@ namespace kickos::rp2xxx
     void pin_function(uint32_t pin, uint32_t func)
     {
         constexpr PadBits BITS = {part::PAD_RELEASE, reg::pads::OD, reg::pads::IE};
-        PinRegs const regs = {reg::sio::gpio_oe_set(pin), reg::sio::gpio_oe_clr(pin),
+        PinRegs const regs = {reg::sio::gpio_out_set(pin), reg::sio::gpio_out_clr(pin),
+                              reg::sio::gpio_oe_set(pin), reg::sio::gpio_oe_clr(pin),
                               reg::io_bank0::gpio_ctrl(pin), reg::pads::gpio(pin)};
         write_pin<r32>(regs, BITS, pin, func);
     }

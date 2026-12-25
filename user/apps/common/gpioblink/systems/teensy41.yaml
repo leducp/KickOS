@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: CECILL-C
+# Copyright (c) 2026 Philippe Leduc
+#
+# /dev/gpio0 is GPIO_B0_03, the LED, which the kernel takes back for a terminal panic.
+
+version: 1
+board: teensy41
+stdout: kernel
+ends: main
+heap: 16384
+accepts: [no_protection] # for the -flat build alone
+
+tasks:
+  - name: main
+    program: main
+    stack: 4096
+    priority: 10
+    ceiling: 10
+    devices: [/raw/gpio2]
+    accepts: [coarse_gate]

@@ -57,6 +57,10 @@ devices:
   # The generic timer; ID 30 is private to each core.
   timer: { owner: kernel, sysreg: true, lines: { el1_phys: 30 } }
 
+# The PL061 has no pad and no function to select.
+pad: { mask: 0x0, release: 0x0 }
+gpio: { input: { word: 0x0 }, output: { word: 0x0 } }
+
 # The span of guest RAM the image is linked into, from the start of the machine's RAM.
 memory:
   dram: { base: 0x40000000, size: 0x4000000, ref: "virt_memmap[VIRT_MEM]" }

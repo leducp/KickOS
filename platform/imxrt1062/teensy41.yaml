@@ -13,6 +13,9 @@ console:
   device: /raw/lpuart6
   pins: { tx: GPIO_AD_B0_02, rx: GPIO_AD_B0_03 }
 
+devices:
+  /dev/gpio0: { device: /raw/gpio2, pins: [GPIO_B0_03] } # the LED
+
 leds:
   led: { pin: GPIO_B0_03, active: high, diagnostic: true } # Teensy pin 13
 

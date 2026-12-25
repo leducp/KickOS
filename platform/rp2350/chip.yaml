@@ -119,6 +119,7 @@ devices:
     symbol: SIO_BASE
     # The RP2350B's; the RP2350A does not bond out GPIO30 to 47.
     pins: 48
+    group: 32
     pin_names: { format: "GPIO{bit}", ref: "Table 1 RP2350 device family, p.14" }
     ref: "3.1.11 List of registers, p.54"
   # The inter-core FIFOs, the spinlocks and the doorbells. The doorbell line is
@@ -143,7 +144,7 @@ memory:
 # [15:10] are the pad register's [5:0] and bit 17 says the word carries them, as every row's does. The
 # Schmitt trigger is on, its reset state. Both pulls together hold the pad at its last level.
 pad:
-  mask: 0x2FF1F
+  mask: 0xFFF1F
   arm: 0x20800
   class:
     uart: { tx: 0x200, rx: 0x100, rts: 0x200, cts: 0x100 } # the output driver, or the input buffer
@@ -154,6 +155,10 @@ pad:
     slew: { 0: 0x000, 1: 0x400 } # slow, fast
   default: { pull: down, drive: 1, slew: 0 }
   ref: "9.11.3 Pad Control - User Bank, p.785"
+
+# SIO, its input buffer on. An output has its driver on, SIO's output enable, bit 16, which an input
+# lacks, and its level.
+gpio: { input: { word: 0x105 }, output: { word: 0x10305, low: 0x40000, high: 0x80000 }, ref: "9.4 Function select, p.589; 3.1.11 GPIO_OE, p.54" }
 
 pinmux: { shift: 0, mask: 0x1F, gpio: [5, 31], ref: "9.4 Function select, p.589" }
 

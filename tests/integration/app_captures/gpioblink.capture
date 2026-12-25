@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: CECILL-C
 # Copyright (c) 2026 Philippe Leduc
 #
-# Captured on xmc4800-relax.
+# Captured on xmc4800-relax. The [gpioblink] lines but the cycles are written by hand.
 
   ==============================================
                   KickOS unknown
@@ -17,8 +17,8 @@
    heap    29 KiB available
    kstack  1008 B x 5 = 5040 B
 
-[gpioblink] driving port 5 pin 8 via a direct MMIO grant
-[gpioblink] a function the pin has not is refused
+[gpioblink] a name the board has not is refused
+[gpioblink] driving /dev/gpio0, started at 1, readback=1
 [gpioblink] cycle 0 led=1 readback=1 / led=0 readback=0
 [gpioblink] cycle 1 led=1 readback=1 / led=0 readback=0
 [gpioblink] cycle 2 led=1 readback=1 / led=0 readback=0
@@ -29,4 +29,5 @@
 [gpioblink] cycle 7 led=1 readback=1 / led=0 readback=0
 [gpioblink] cycle 8 led=1 readback=1 / led=0 readback=0
 [gpioblink] cycle 9 led=1 readback=1 / led=0 readback=0
+[gpioblink] toggle readback=1,0 write readback=1,0
 [gpioblink] PASS (10 cycles, readback ok)

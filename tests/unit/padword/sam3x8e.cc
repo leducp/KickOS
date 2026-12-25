@@ -57,5 +57,29 @@ TEST_F(Sam3x8ePadWord, a_gpio_takes_a_direction)
     EXPECT_EQ(File::file[PORT + 0x14u], PIN9);
     EXPECT_EQ(File::file.count(PORT + 0x10u), 0u);
     EXPECT_EQ(pm::refusal(1u << 1), -KOS_EINVAL);
-    EXPECT_EQ(pm::refusal(1u << 7), -KOS_EINVAL);
+    EXPECT_EQ(pm::refusal(1u << 9), -KOS_EINVAL);
+}
+
+TEST_F(Sam3x8ePadWord, an_open_drain_line_is_never_driven_high)
+{
+    constexpr uintptr_t OER = PORT + 0x10u;
+    constexpr uintptr_t ODR = PORT + 0x14u;
+    constexpr uintptr_t SODR = PORT + 0x30u;
+    constexpr uintptr_t CODR = PORT + 0x34u;
+    constexpr uintptr_t MDER = PORT + 0x50u;
+    constexpr uintptr_t MDDR = PORT + 0x54u;
+    write(pm::GPIO_OUT | pm::OPEN_DRAIN | pm::OUT_HIGH);
+    EXPECT_EQ(File::file[SODR], PIN9);
+    EXPECT_TRUE(File::before(MDER, SODR)) << "the drain ahead of the level";
+    EXPECT_TRUE(File::before(SODR, OER)) << "and the level ahead of the direction";
+    write(pm::GPIO_OUT | pm::OUT_LOW);
+    EXPECT_EQ(File::file[CODR], PIN9);
+    EXPECT_EQ(File::file.count(SODR), 0u);
+    EXPECT_TRUE(File::before(CODR, MDDR)) << "a drain is dropped once the line is low";
+    EXPECT_TRUE(File::before(CODR, OER));
+    write(pm::GPIO_IN);
+    EXPECT_TRUE(File::before(ODR, MDDR)) << "or once the pin has stopped driving";
+    EXPECT_EQ(pm::refusal(pm::GPIO_IN | pm::OUT_LOW), -KOS_EINVAL);
+    EXPECT_EQ(pm::refusal(pm::PERIPH_A | pm::OUT_HIGH), -KOS_EINVAL);
+    EXPECT_EQ(pm::refusal(pm::OUT_LOW | pm::OUT_HIGH), -KOS_EINVAL);
 }

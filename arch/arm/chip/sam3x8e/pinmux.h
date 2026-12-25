@@ -23,6 +23,8 @@ namespace kickos::sam3x8e::pinmux
     constexpr uintptr_t PDR = 0x04u;
     constexpr uintptr_t OER = 0x10u;
     constexpr uintptr_t ODR = 0x14u;
+    constexpr uintptr_t SODR = 0x30u;
+    constexpr uintptr_t CODR = 0x34u;
     constexpr uintptr_t MDER = 0x50u;
     constexpr uintptr_t MDDR = 0x54u;
     constexpr uintptr_t PUDR = 0x60u;
@@ -33,6 +35,7 @@ namespace kickos::sam3x8e::pinmux
     //   [4]  a peripheral, A or B by [0]; clear, the GPIO, an output or an input by [0]
     //   [5]  open drain
     //   [6]  pull-up off: every pull-up is on at reset (31.5.1), so 0 is on
+    //   [7], [8]  a GPIO output starts low, or high; without either it keeps its latch
     constexpr uint32_t GPIO_OUT = 0x00u;
     constexpr uint32_t GPIO_IN = 0x01u;
     constexpr uint32_t PERIPH_A = 0x10u;
@@ -40,28 +43,48 @@ namespace kickos::sam3x8e::pinmux
     constexpr uint32_t FUNCTION = 0x11u;
     constexpr uint32_t OPEN_DRAIN = 1u << 5;
     constexpr uint32_t PULL_OFF = 1u << 6;
+    constexpr uint32_t OUT_LOW = 1u << 7;
+    constexpr uint32_t OUT_HIGH = 1u << 8;
 
     constexpr int refusal(uint32_t func)
     {
-        if ((func & ~(FUNCTION | OPEN_DRAIN | PULL_OFF)) != 0u)
+        uint32_t const level = func & (OUT_LOW | OUT_HIGH);
+        if ((func & ~(FUNCTION | OPEN_DRAIN | PULL_OFF | OUT_LOW | OUT_HIGH)) != 0u
+            or (level != 0u and (func & FUNCTION) != GPIO_OUT) or level == (OUT_LOW | OUT_HIGH))
         {
             return -KOS_EINVAL;
         }
         return 0;
     }
 
-    // `base` is the pin's port. The pad comes before the function, so an open-drain line is never
-    // driven high.
+    // `base` is the pin's port. The pad comes before the function. A pin that becomes an input stops
+    // driving before that, and a drain is set ahead of the level and dropped after it, so an
+    // open-drain line is never driven high.
     template <Reg r>
     void write(uintptr_t base, uint32_t pin, uint32_t func)
     {
         uint32_t const mask = 1u << pin;
-        uintptr_t drain = MDDR;
+        uint32_t const function = func & FUNCTION;
+        if (function == GPIO_IN)
+        {
+            r(base + ODR) = mask;
+        }
         if ((func & OPEN_DRAIN) != 0u)
         {
-            drain = MDER;
+            r(base + MDER) = mask;
         }
-        r(base + drain) = mask;
+        if ((func & OUT_LOW) != 0u)
+        {
+            r(base + CODR) = mask;
+        }
+        if ((func & OUT_HIGH) != 0u)
+        {
+            r(base + SODR) = mask;
+        }
+        if ((func & OPEN_DRAIN) == 0u)
+        {
+            r(base + MDDR) = mask;
+        }
         uintptr_t pull = PUER;
         if ((func & PULL_OFF) != 0u)
         {
@@ -69,16 +92,13 @@ namespace kickos::sam3x8e::pinmux
         }
         r(base + pull) = mask;
 
-        uint32_t const function = func & FUNCTION;
         if (function == GPIO_OUT or function == GPIO_IN)
         {
             r(base + PER) = mask;
-            uintptr_t direction = OER;
-            if (function == GPIO_IN)
+            if (function == GPIO_OUT)
             {
-                direction = ODR;
+                r(base + OER) = mask;
             }
-            r(base + direction) = mask;
             return;
         }
         uint32_t absr = r(base + ABSR) & ~mask;

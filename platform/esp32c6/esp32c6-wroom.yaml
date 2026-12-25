@@ -14,6 +14,7 @@ console:
 
 # On header J3 with nothing wired: the pull-up keeps an open RXD idle.
 devices:
+  /dev/gpio0: { device: /raw/gpio, pins: [GPIO10] } # a free header pin
   /dev/uart1: { device: /raw/uart1, pins: { tx: GPIO18, rx: { pin: GPIO19, pull: up } } }
 
 leds:

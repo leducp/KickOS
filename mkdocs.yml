@@ -97,6 +97,7 @@ nav:
       - "KickOS board support": reference/boards.md
       - "The SPI / I2C bus-service contract": reference/bus-service.md
       - "The kernel console": reference/console.md
+      - "The GPIO class": reference/gpio.md
       - "KickOS invariants": reference/invariants.md
       - "Synchronous call/reply IPC: the reply capability": reference/ipc-call-reply.md
       - "KickOS porting guide": reference/porting.md

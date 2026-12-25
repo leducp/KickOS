@@ -22,13 +22,14 @@ namespace kickos::stm32f411::pinmux
     // func encoding:
     //   [1:0] the MODER field, verbatim (00 input, 01 output, 10 alternate function, 11 analog)
     //   [7:4] the AF number, 0 but in the alternate function mode
-    //   [8]   preset an output high
+    //   [8]   an output starts high, whatever its latch holds
     //   [9]   OTYPER: open drain
     //   [11:10] OSPEEDR, verbatim (0 low to 3 high)
     //   [13:12] PUPDR, verbatim (01 pull-up, 10 pull-down)
+    //   [14]  an output starts low, whatever its latch holds
     // OTYPER, OSPEEDR and PUPDR are written 0 where the word leaves them 0. That is not what PA13 to
     // PA15, PB3 and PB4, the debug pins, reset to: they lose their pull, and PA13 and PB3 their
-    // speed (RM0383 Rev 4, 8.4.3 and 8.4.4). The output level is kept without bit 8.
+    // speed (RM0383 Rev 4, 8.4.3 and 8.4.4). The output level is kept without bits 8 and 14.
     constexpr uint32_t MODE = 0x3u;
     constexpr uint32_t AF_SHIFT = 4u;
     constexpr uint32_t AF_MASK = 0xFu;
@@ -37,14 +38,16 @@ namespace kickos::stm32f411::pinmux
     constexpr uint32_t SPEED_SHIFT = 10u;
     constexpr uint32_t PULL_SHIFT = 12u;
     constexpr uint32_t PULL_RESERVED = 0x3u;
+    constexpr uint32_t OUT_LOW = 1u << 14;
     constexpr uint32_t FIELDS = MODE | (AF_MASK << AF_SHIFT) | OUT_HIGH | OPEN_DRAIN | (0x3u << SPEED_SHIFT)
-                                | (0x3u << PULL_SHIFT);
+                                | (0x3u << PULL_SHIFT) | OUT_LOW;
 
     constexpr int refusal(uint32_t func)
     {
         uint32_t const mode = func & MODE;
         if ((func & ~FIELDS) != 0u or ((func >> PULL_SHIFT) & 0x3u) == PULL_RESERVED
-            or ((func & OUT_HIGH) != 0u and mode != reg::gpio::MODER_OUTPUT)
+            or ((func & (OUT_HIGH | OUT_LOW)) != 0u and mode != reg::gpio::MODER_OUTPUT)
+            or (func & (OUT_HIGH | OUT_LOW)) == (OUT_HIGH | OUT_LOW)
             or (((func >> AF_SHIFT) & AF_MASK) != 0u and mode != reg::gpio::MODER_AF))
         {
             return -KOS_EINVAL;
@@ -65,18 +68,31 @@ namespace kickos::stm32f411::pinmux
     void write(uintptr_t base, uint32_t pin, uint32_t func)
     {
         uint32_t const mode = func & MODE;
-        // The drain ahead of the level and the function, so an open-drain line is never driven high.
-        uint32_t otyper = r(base + reg::gpio::OTYPER) & ~(1u << pin);
+        // A pin that becomes an input stops driving before its pad changes.
+        if (mode == reg::gpio::MODER_INPUT)
+        {
+            field2<r>(base + reg::gpio::MODER, pin, mode);
+        }
+        // A drain is set ahead of the level and the function, and dropped after the level, so an
+        // open-drain line is never driven high.
+        uintptr_t const otyper = base + reg::gpio::OTYPER;
         if ((func & OPEN_DRAIN) != 0u)
         {
-            otyper |= 1u << pin;
+            r(otyper) = r(otyper) | (1u << pin);
         }
-        r(base + reg::gpio::OTYPER) = otyper;
         // Level BEFORE MODER: a BSRR set on a still-input pin is inert and the MODER switch
         // then drives high directly. Reversed, the pin asserts the ODR reset level (low) first.
         if ((func & OUT_HIGH) != 0u)
         {
             r(base + reg::gpio::BSRR) = 1u << pin;
+        }
+        if ((func & OUT_LOW) != 0u)
+        {
+            r(base + reg::gpio::BSRR) = 1u << (pin + 16u);
+        }
+        if ((func & OPEN_DRAIN) == 0u)
+        {
+            r(otyper) = r(otyper) & ~(1u << pin);
         }
         // AFR BEFORE MODER, so the pin never passes through the function an earlier holder left.
         if (mode == reg::gpio::MODER_AF)

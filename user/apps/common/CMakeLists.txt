@@ -272,8 +272,9 @@ if((KICKOS_ARCH STREQUAL "armv7m" AND NOT KICKOS_MFLOAT_ABI STREQUAL "soft")
   kickos_shape_app(fp_switch core)
 endif()
 
-# --- GPIO from userspace: the boards whose layout gpioblink carries -------------------------
-if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/gpioblink/systems/${KICKOS_BOARD}.yaml")
+# --- GPIO from userspace: the boards with a /dev/gpio0 -------------------------------------
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/gpioblink/systems/${KICKOS_BOARD}.yaml"
+   AND NOT KICKOS_AMP_NODE)
   add_subdirectory(gpioblink)
 endif()
 

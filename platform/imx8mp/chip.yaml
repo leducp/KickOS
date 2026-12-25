@@ -145,6 +145,9 @@ pad:
     slew: { 0: 0x000, 1: 0x400 } # slow, fast
   ref: "8.2.4.284 SW_PAD_CTL_PAD_UART1_RXD SW PAD Control Register, pp.1833-1834"
 
+# The function select's bit 4, SION, lets the pad be read while it drives. GDIR says which way a pin goes.
+gpio: { input: { word: 0x15 }, output: { word: 0x15 }, ref: "8.2.4.132 SW_MUX_CTL_PAD_UART1_RXD SW MUX Control Register, p.1538" }
+
 pinmux:
   shift: 0
   mask: 0x7

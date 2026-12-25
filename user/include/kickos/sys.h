@@ -823,8 +823,9 @@ int kos_cap_narrow(kos_cap_t cap, uint32_t mask);
 // Writes `word`, the chip's own encoding of a pin's function and of its pad's pull, open drain,
 // drive and slew, as far as the pad has them, to pin `pin`, which the caller's task holds: its
 // composition gave it, by a board device over a raw device the task holds or by name, or its
-// creator lent it. What the word does not carry stays as the pin's last holder left it, its output
-// level for one: docs/reference/porting.md lists it per chip.
+// creator lent it. On the STM32F411, the XMC4800, the SAM3X8E and both RPs the word also carries a
+// GPIO's direction, and an output's level where it states one. What the word does not carry stays as
+// the pin's last holder left it: docs/reference/porting.md lists it per chip.
 // Returns 0, or the first refusal in this order:
 //   -KOS_ENOSYS  a chip that numbers no pin.
 //   -KOS_EINVAL  no such pin.

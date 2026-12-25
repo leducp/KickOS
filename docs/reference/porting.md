@@ -887,11 +887,11 @@ them. A pad setting the word leaves out is written too, so the last holder's doe
 | chip | a pad setting left out | kept from the last holder |
 | --- | --- | --- |
 | `mk64f` | 0: no pull, push-pull, low drive, fast. PTA0 to PTA5 reset to other values | direction and level |
-| `stm32f411` | 0: no pull, push-pull, low speed. PA13 to PA15, PB3 and PB4 reset to other values | the level, without the word's preset; the AF number, outside the AF mode |
+| `stm32f411` | 0: no pull, push-pull, low speed. PA13 to PA15, PB3 and PB4 reset to other values | the level, without the word's; the AF number, outside the AF mode |
 | `rx72m` | 0, the reset value | direction and level; `PmnPFS` without bit 9, its `ISEL` included |
-| `xmc4800` | no pull, push-pull, `PDx` 2, the reset value | level, `HWSEL` |
-| `sam3x8e` | the pull-up on, push-pull, the reset value | the level; the direction, for a peripheral |
-| `rp2040`, `rp2350` | pull-down, 4 mA, slow, Schmitt, the reset value | level; the input enable without `PIN_INPUT`, the output disable without `PIN_DRIVE` |
+| `xmc4800` | no pull, push-pull, `PDx` 2, the reset value | the level, without the word's |
+| `sam3x8e` | the pull-up on, push-pull, the reset value | the level, without the word's; the direction, for a peripheral |
+| `rp2040`, `rp2350` | pull-down, 4 mA, slow, Schmitt, the reset value | the level, without the word's; the input enable without `PIN_INPUT`, the output disable without `PIN_DRIVE` |
 | `imxrt1062` | 0x10B0: keeper, R0/6, 150 MHz, slow. `GPIO_EMC_27` and `GPIO_AD_B0_04` to `11` reset to other values | direction and level; the input select, without bit 16 |
 | `imx8mp` | nothing without bit 5: the whole pad is kept, the manual giving no reset value | direction and level; the input select, without bit 15 |
 | `esp32`, `esp32c6` | 0: no pull, push-pull, drive 0, where the reset is 2 | `GPIO_ENABLE` and `GPIO_OUT`, but for a pad that only feeds an input signal, which stops driving |
@@ -975,6 +975,41 @@ output-preset-high arm in `[8]` (`OUT_HIGH`, chip-local at
 its idle level -- which is what an active-low chip select needs. The bit is refused
 `-KOS_EINVAL` on any non-output mode. A new field is a per-chip encoding change, not an ABI one:
 that is the point of `func` being chip-opaque.
+
+### A GPIO backend (`<kickos/driver/gpio_port.h>`)
+
+`gpio.md` is the class a program uses. One body, `system/driver/front/gpio_front.cc`, serves every
+chip, and a chip gives it two things. No code of the class names a chip.
+
+1. **In the chip file**, the key `gpio`: the word `kos_pinmux_set` takes to make a pin an input and an
+   output, the settings a direction has no use for where their bits would mean something else there
+   (`without`, on `xmc4800`), and the pins with no output (`input_only`). Where that word carries the
+   direction, `arch_pinmux_set` also gives an output its level, by the bits `low` and `high` state, in the order
+   that shows no other level and never drives an open-drain line high. The pad's settings come from
+   `pad`, which states them already. The device the pins' `gpio` functions name is the one a task is granted.
+   Where the kernel must keep that block, state the part a task may have as a device of its own whose
+   `drives` names the first, as `gpio_data` of `stm32f411` does. `group` says how many pins one register
+   reaches, where that is fewer than the device's `pins`: 8 on `rx72m`, 32 on `rp2350` and `esp32`.
+2. **`arch/<family>/chip/<chip>/include/kickos/driver/gpio_port.h`**, C, inline, over the window's
+   address: `kos_gpio_port_set`, `_clear`, `_toggle`, `_write` and `_read`, each on the pins of a mask. Where a
+   register of the port holds the direction, also `_output`, `_input` and `_high`, the pins that drive a 1 now.
+   Every access goes through `<kickos/driver/gpio_reg.h>`, which the host test replaces by a model. Two macros say whether a set and
+   a toggle are one access each. Every register is cited from the manual.
+
+A chip that lacks a register to toggle a pin reads and writes. A chip that lacks one to set a pin does the
+same over the whole port, and says so with `KOS_GPIO_PORT_SET_IS_ATOMIC 0`.
+
+The build does the rest: `KICKOS_CHIP_GPIO` turns the hot calls of the header on, and the library is
+`kickos_gpio`. Add the chip to `tests/unit/gpio`, with a `cases/<chip>.h` that says what each call finds
+and leaves in the registers and where the model finds the level and the direction, and a `/dev/gpio0` to the board file, which `gpioblink` then drives given a
+composition of its own.
+
+**The window.** Take the smallest one the protection unit names that holds the levels, and leave out the
+function select and the locks where the unit can. A PMSAv7 or PMSAv8 unit names 32 bytes. A PMSAv6 one names
+256, and a window under that is whole eighths of one (`arch/arm/common/pmsa_subregion.h`). On a Cortex-M3
+or M4 with a bit-band alias, a port whose levels share their region with its function select may be
+granted through the alias: state the window as an `apertures` row of its own, and the rest of the port as
+the kernel's.
 
 ### Peripheral enable (`arch_periph_enable`)
 

@@ -88,7 +88,7 @@ def main(argv):
     headers.add_argument("--include-dir", required=True,
                          help="where kickos/chip_mmap.h and kickos/chip_limits.h go")
     headers.add_argument("--chip-dir", required=True,
-                         help="where irq.h, chip_layout.h, chip_tables.h, chip.cmake, board_pins.h and board_devices.h go")
+                         help="where irq.h, chip_layout.h, chip_tables.h, chip.cmake, board_pins.h, board_devices.h and gpio_tables.h go")
     rule = commands.add_parser("region", help="print the no-unit granule, then the size and alignment the RAM "
                                               "region rule gives each want, one pair per line")
     rule.add_argument("--min-region", required=True, type=int, help="arch_mpu_min_region")

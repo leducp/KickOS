@@ -577,7 +577,9 @@ class Generated(unittest.TestCase):
         for line in ("{97u, 0x200u, 0x0u, INPUT_SELECT_NONE, nullptr}, /* PTD1 alt2: dspi0.sck */",
                      "{99u, 0x200u, 0x0u, INPUT_SELECT_NONE, nullptr}, /* PTD3 alt2: dspi0.sin */",
                      "spi0_chip_selects[] = {\n        {68u, 0x0u, 0x0u, INPUT_SELECT_NONE, nullptr}, /* PTC4 */",
-                     '{"/dev/spi0", "/raw/dspi0", spi0_pins, 3u, spi0_chip_selects, 1u},', "device_count = 1u;",
+                     '{"/dev/spi0", "/raw/dspi0", spi0_pins, 3u, spi0_chip_selects, 1u},', "device_count = 2u;",
+                     "gpio0_pins[] = {\n        {53u, 0x0u, 0x0u, INPUT_SELECT_NONE, nullptr}, /* PTB21 */",
+                     '{"/dev/gpio0", "/raw/gpio/1", gpio0_pins, 1u, nullptr, 0u},',
                      "namespace kickos::mk64f::board", "and platform/mk64f/frdmk64f.yaml"):
             with self.subTest(line=line):
                 self.assertIn(line, board)
@@ -702,6 +704,8 @@ class Generated(unittest.TestCase):
                 functions = {(number, place, value): base
                              for number, place, value, base, what in chip.pin_functions(part)}
             for entry in view.board.devices:
+                if entry.device_class == "gpio":
+                    continue
                 for index, pin in enumerate(entry.pins):
                     word = chip.device_route(part, entry, index)[2]
                     reached = []
@@ -721,6 +725,60 @@ class Generated(unittest.TestCase):
         # A GPIO_B0 pad's ALT9 is no ALT1, nor its undefined 13 the GPIO.
         rt = self.view(os.path.join(PLATFORM, "imxrt1062", "chip.yaml")).chip
         self.assertEqual((routed(rt.pinmux, 9), routed(rt.pinmux, 13)), (9, 13))
+
+    def test_each_gpio_word_routes_a_pin_to_no_device(self):
+        """The words the GPIO class gives a pin, whatever its pad, as the kernel judges them."""
+        judged = 0
+        for name in sorted(os.listdir(PLATFORM)):
+            part = self.view(os.path.join(PLATFORM, name, "chip.yaml"), ARCHES[name]).chip
+            if part.gpio is None or part.pinmux is None:
+                continue
+            muxes = chip.pinmux_selectors(part)
+            for direction in ("input", "output"):
+                word, pads = chip.gpio_direction(part, direction)
+                for bits in (word, word | pads):
+                    with self.subTest(chip=name, direction=direction, word=hex(bits)):
+                        self.assertEqual(bits & ~part.pad.mask, 0)
+                        for mux in muxes:
+                            self.assertIn(routed(mux, bits), [None] + mux.gpio)
+                        judged += 1
+        self.assertGreater(judged, 40)
+
+    def test_a_gpio_key_the_tables_cannot_be_made_from_is_a_failure(self):
+        part = os.path.join(self.scratch, "platform", "stm32f411", "chip.yaml")
+        os.makedirs(os.path.dirname(part))
+        with open(os.path.join(PLATFORM, "stm32f411", "chip.yaml"), encoding="ascii") as stream:
+            shipped = stream.read()
+        group = [("    pins: 16\n    pin_names: { format: \"P{port}{bit}\"", "    pins: 64\n    pin_names: { format: \"P{port}{bit}\""),
+                 ("    pins: 16\n    pin_names: { format: \"PH{bit}\"", "    pins: 64\n    pin_names: { format: \"PH{bit}\"")]
+        word = [("input: { word: 0x0 }", "input: { word: 0x1000 }")]
+        for edits, message in ((group, "has ports of 64 pins, and `group` states"),
+                               (word, "`gpio` input word 0x1000 sets bits of the pad's settings, 0x1000")):
+            with self.subTest(message=message):
+                text = shipped
+                for old, new in edits:
+                    self.assertEqual(text.count(old), 1, old)
+                    text = text.replace(old, new)
+                self.write(part, text)
+                with self.assertRaisesRegex(chip.Failure, re.escape(message)):
+                    chip.generate(self.view(part))
+        view = self.view(os.path.join(PLATFORM, "stm32f411", "chip.yaml"))
+        view.chip.pad = None
+        with self.assertRaisesRegex(chip.Failure, "states `gpio` and no `pad`"):
+            chip.emit_gpio(view)
+
+    def test_the_gpio_tables_name_the_window_of_each_port(self):
+        def tables(name, arch="armv7m"):
+            return chip.generate(self.view(os.path.join(PLATFORM, name, "chip.yaml"), arch))["gpio_tables.h"]
+        f411 = tables("stm32f411")
+        self.assertIn('"/raw/gpio_data/4",\n        nullptr,\n        nullptr,\n        "/raw/gpioh_data",\n    };', f411)
+        self.assertNotIn("/raw/gpio/", f411)
+        self.assertIn("GPIO_GROUP_PINS = 8u;", tables("rx72m", "rxv3"))
+        self.assertIn("GPIO_GROUP_PINS = 32u;", tables("rp2350"))
+        self.assertNotIn("namespace", tables("nrf51", "armv6m"))
+        xmc = tables("xmc4800")
+        self.assertIn("gpio_input{0x0u, 0x1E3u};", xmc)
+        self.assertIn("gpio_output{0x10u, 0x1E8u};", xmc)
 
     def test_a_function_of_a_repeated_device_names_its_instance_s_window(self):
         with open(self.path, encoding="ascii") as stream:
@@ -841,7 +899,7 @@ class Generated(unittest.TestCase):
         text = chip.generate(self.view(os.path.join(PLATFORM, "rx72m", "rx72m.yaml"), "rxv3"))["board_devices.h"]
         for line in ("{17u, 0x130Fu, 0x200u, INPUT_SELECT_NONE, \"scl\"}, /* P21 psel15: riic1.scl, drive 1 */",
                      "{16u, 0x130Fu, 0x200u, INPUT_SELECT_NONE, \"sda\"}, /* P20 psel15: riic1.sda, drive 1 */",
-                     '{"/dev/i2c0", "/raw/riic1", i2c0_pins, 2u, nullptr, 0u},', "device_count = 1u;",
+                     '{"/dev/i2c0", "/raw/riic1", i2c0_pins, 2u, nullptr, 0u},', "device_count = 2u;",
                      "namespace kickos::rx::board"):
             with self.subTest(line=line):
                 self.assertIn(line, text)

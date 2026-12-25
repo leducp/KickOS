@@ -16,6 +16,7 @@ console:
 
 # USIC0 channel 1 in SSC mode.
 devices:
+  /dev/gpio0: { device: /raw/port/5, pins: [P5.8] } # LED2
   /dev/spi0: { device: /raw/usic0/ch1 }
 
 leds:

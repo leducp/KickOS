@@ -195,6 +195,7 @@ devices:
   port:
     window: [0x0008C000, 0x60]
     pins: 192
+    group: 8
     pin_names:
       format: "P{port}{bit}"
       ports: ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", A, B, C, D, E, F, G, H, J, K, L, M, N, Q]
@@ -325,6 +326,12 @@ pad:
     # Fixed at normal.
     - { pins: [P36, P40, P41, P42, P43, P44, P45, P46, P47], drive: [0] }
   ref: "Table 22.2 Port Functions, pp.873-874; 22.3.5 to 22.3.9, ODR0 to DSCR2, pp.883-887; 23.2.3 P1n Pin Function Control Register (P1nPFS), p.925; 23.4.1 Procedure for Specifying Input/Output Pin Function, p.977"
+
+# PSEL 0 and PMR clear. PDR says which way a pin goes.
+gpio:
+  input: { word: 0x200 }
+  output: { word: 0x200 }
+  ref: "22.3.1 Port Direction Register (PDR), p.879; 22.3.4 Port Mode Register (PMR), p.882; Table 22.2, p.873"
 
 # The word's PSEL is judged whenever the word writes PmnPFS, bit 9, whatever its PMR bit: a PSEL left
 # there with PMR clear is what a later word would route. PSEL 0 is no function. ISEL, bit 6, makes the pin an IRQn input whatever the task holds: two pins of

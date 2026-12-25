@@ -157,6 +157,9 @@ pad:
     slew: { 0: 0x0, 1: 0x4 } # fast, slow
   ref: "11.5.1 Pin Control Register n (PORTx_PCRn), pp.288-290; Table 10-2 Ports summary, p.242"
 
+# PDDR says which way a pin goes, so one word serves both.
+gpio: { input: { word: 0x100 }, output: { word: 0x100 }, ref: "11.5.1 Pin Control Register n (PORTx_PCRn), p.288" }
+
 pinmux: { shift: 8, mask: 0x7, gpio: [0, 1], ref: "11.5.1 Pin Control Register n (PORTx_PCRn), p.288" }
 
 # Pins are PTxN. A selector other than `gpio` is the ALT number the pin's PCR selects.

@@ -82,9 +82,9 @@ devices:
       ch1: { window: [0x48024200, 0x200] }
     privileged_registers: { fdr: 0x010, brg: 0x014, ccr: 0x040 }
 
-  # A port's window holds its pins' IOCR mux too, so a grant of it reaches the kernel's
-  # console pins in that port.
   # The pins are the LFBGA-196's, the largest package.
+  # The levels, and beside them each pin's function and pad, which take a privileged write alone
+  # (Table 26-4, p.26-13).
   port:
     window: [0x48028000, 0x100]
     count: 10
@@ -159,7 +159,7 @@ memory:
 # pad. The class of each pin is Table 26-10's. IOCR carries a pull for an input and the open drain for an
 # output, so a pin of either kind lacks the other.
 pad:
-  mask: 0x1FF
+  mask: 0x7FF
   class: { uart: { tx: 0x10, rx: 0x00 } }
   release: 0x000
   settings:
@@ -190,6 +190,14 @@ pad:
       open_drain: [false]
       drive: []
   ref: "26.8.2 Pad Driver Mode Register, Table 26-6, pp.26-18 and 26-19; Table 26-5 Standard PCx Coding, p.26-17"
+
+# PCx says which way a pin goes, and the word gives an output its level too: the pull's codes are an input's, and the open drain's an output's.
+gpio:
+  input: { word: 0x00, without: [open_drain] }
+  output: { word: 0x10, low: 0x200, high: 0x400, without: [pull] }
+  input_only: [P14.0, P14.1, P14.2, P14.3, P14.4, P14.5, P14.6, P14.7, P14.8, P14.9, P14.12, P14.13, P14.14,
+               P14.15, P15.2, P15.3, P15.4, P15.5, P15.6, P15.7, P15.8, P15.9, P15.12, P15.13, P15.14, P15.15]
+  ref: "Table 26-5 Standard PCx Coding, p.26-17; 26.2 Port 14 and Port 15"
 
 pinmux:
   shift: 0

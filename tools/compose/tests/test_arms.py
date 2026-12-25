@@ -451,6 +451,12 @@ ARMS = [
     ("chip.device-unknown", "esp32c6/chip.yaml", [("uart1.tx: 9", "uart2.tx: 9")], False),
     ("chip.device-unknown", "stm32f411/chip.yaml", [("    drives: gpioh\n", "    drives: gpio\n")], False),
     ("chip.device-unknown", "stm32f411/chip.yaml", [("    drives: gpioh\n", "    drives: usart1\n")], False),
+    ("chip.pad-word", "mk64f/chip.yaml", [("input: { word: 0x100 }", "input: { word: 0x1000 }")], False),
+    ("form.missing", "mk64f/chip.yaml", [("gpio: { input: { word: 0x100 },", "gpio: {")], False),
+    ("form.enum", "xmc4800/chip.yaml", [("without: [pull]", "without: [pulls]")], False),
+    ("form.missing", "xmc4800/chip.yaml", [("low: 0x200, high: 0x400, ", "low: 0x200, ")], False),
+    ("chip.pad-word", "xmc4800/chip.yaml", [("low: 0x200, high: 0x400,", "low: 0x200, high: 0x800,")], False),
+    ("chip.pad-word", "esp32/chip.yaml", [("  input_only: [GPIO34,", "  input_only: [GPIO24,")], False),
     ("board.name-mismatch", "stm32f411/f411disco.yaml", [("board: f411disco", "board: blackpill")], False),
     ("board.chip-unknown", "stm32f411/f411disco.yaml", [("chip: stm32f411", "chip: stm32f412")], False),
     ("board.device-unknown", "stm32f411/f411disco.yaml", [("device: /raw/usart2", "device: /raw/usart3")], False),
@@ -1657,6 +1663,27 @@ def board_device(row, expect, chip_edits=K64F_I2C, name="/dev/i2c0"):
     return scenario
 
 
+def gpio_device(device, pins, expect, chip_edits=()):
+    return board_device("    device: %s\n    pins: %s\n" % (device, pins), [("    pins: ",) + e for e in expect],
+                        chip_edits=list(chip_edits), name="/dev/gpio1")
+
+
+def gpio_ports_apart(root):
+    """Two pins of the RX72M's one port device, on two of its ports."""
+    board = os.path.join(root, "rx72m", "rx72m.yaml")
+    write(board, mutate(read(board), [("pins: [P80]", "pins: [P80, P90]")])[0])
+    return run([os.path.join(root, "rx72m", "chip.yaml"), board]), [
+        (board, line_starting(board, "  /dev/gpio0: "), "board.pin-function", "`P90` is on another port than `P80`")]
+
+
+def gpio_on_the_kernels_half(root):
+    """The F411's ports by the device whose pins they are, which the kernel keeps."""
+    board = os.path.join(root, "stm32f411", "f411disco.yaml")
+    write(board, mutate(read(board), [("device: /raw/gpio_data/3", "device: /raw/gpio/3")])[0])
+    return run([os.path.join(root, "stm32f411", "chip.yaml"), board]), [
+        (board, line_starting(board, "  /dev/gpio0: "), "board.device-class", "driven through `/raw/gpio_data/3`")]
+
+
 def uart_device(pins, expect):
     return board_device("    device: /raw/uart1\n    pins: %s\n" % pins, expect, chip_edits=[], name="/dev/uart1")
 
@@ -2511,6 +2538,22 @@ SCENARIOS = [
     ("board.pin-signal", board_device("    device: /raw/dspi0\n    pins: { scl: PTD2, sda: PTD1 }\n",
                                       [("    pins: ", "board.pin-signal", "`PTD2` carries `dspi0.sout`, not `dspi0.sck`"),
                                        ("    pins: ", "board.pin-signal", "`PTD1` carries `dspi0.sck`, not `dspi0.sout`")])),
+    (None, gpio_device("/raw/gpio/2", "[{ pin: PTC1, pull: up }, PTC2]", [])),
+    (None, gpio_device("/raw/gpio/2", "[{ pin: PTC1, open_drain: true, drive: 1 }]", [])),
+    ("form.missing", board_device("    device: /raw/gpio/2\n", [("    device: /raw/gpio/2", "form.missing", "needs `pins`")],
+                                  chip_edits=[], name="/dev/gpio1")),
+    ("form.missing", gpio_device("/raw/gpio/2", "[]", [("form.missing", "list none, and the device is the pins it drives")])),
+    ("board.device-class", gpio_on_the_kernels_half),
+    ("board.pin-function", gpio_device("/raw/gpio/2", "[PTC1, PTD1]", [
+        ("board.pin-function", "`PTD1` is a pin of `/raw/gpio/3`, not of `/raw/gpio/2`")])),
+    ("board.pin-not-gpio", gpio_device("/raw/gpio/2", "[PTC1]", [("board.pin-not-gpio", "`PTC1` has no `gpio` function")],
+                                       [("bits: [0x3F0FFFFF, 0x00FF3FFF, 0x000FFFFF,", "bits: [0x3F0FFFFF, 0x00FF3FFF, 0x000FFFFD,")])),
+    ("board.pad-setting", gpio_device("/raw/gpio/2", "[{ pin: PTC1, pull: keeper }]", [
+        ("board.pad-setting", "takes `pull` none, up, down alone")])),
+    ("board.device-class", board_device("    device: /raw/uart1\n    pins: [PTC4]\n",
+                                        [("    device: /raw/uart1", "board.device-class", "is of class `gpio` on `/raw/uart1`")],
+                                        chip_edits=[], name="/dev/gpio1")),
+    ("board.pin-function", gpio_ports_apart),
     ("form.missing", board_device("    device: /raw/dspi0\n",
                                   [("    device: ", "form.missing", "needs `pins`: `scl`, `sda`")])),
     ("form.unknown-field", board_device("    device: /raw/dspi0\n    protocol: i2c\n    pins: { scl: PTD1, sda: PTD2 }\n",
@@ -2533,7 +2576,7 @@ SCENARIOS = [
     ("form.unknown-field", board_alone_broken_chip),
     ("board.pin-function", console_on_instance),
     ("board.pin-not-gpio", without_gpio("stm32f411/chip.yaml", [f411_ports(d="0xEFFF"), ("\npins:\n", "\npins:\n  PD12: {}\n")],
-                                        "stm32f411/f411disco.yaml", "  ld4: ")),
+                                        "stm32f411/f411disco.yaml", "  ld4: ", also="  /dev/gpio0: ")),
     ("board.pin-not-gpio", without_gpio("stm32f411/chip.yaml", [f411_ports(e="0xFFF7"), ("\npins:\n", "\npins:\n  PE3: {}\n")],
                                         "stm32f411/f411disco.yaml", "    chip_select: ", also="    chip_selects: ")),
     ("board.pin-not-gpio", without_gpio("mk64f/chip.yaml", [("0x000FFFFF, 0x0000FFFF,", "0x000FFFEF, 0x0000FFFF,")],
@@ -2602,8 +2645,8 @@ SCENARIOS = [
                                   [("lines: { alarm: 34 }", "lines: { alarm: 30 }")])),
     ("form.name", on_arm64([], [("virt_arm64/chip.yaml", "  Rtc: ", "form.name")],
                            [("  rtc: { window", "  Rtc: { window")])),
-    ("ownership.device", on_k64f([("[/raw/dspi0]", "[/raw/gpio/1]")],
-                                 [("    devices: [/raw/gpio/1] #", "ownership.device")])),
+    ("ownership.device", on_k64f([("[/raw/dspi0]", "[/raw/gpio/3]"), ("[/raw/gpio/1] #", "[/raw/gpio/3] #")],
+                                 [("    devices: [/raw/gpio/3] #", "ownership.device")])),
     (None, on_k64f([], [], manifest=K64F_MANIFEST)),
     (None, on_k64f([("[/raw/gpio/1] # leds", "[/raw/gpio/0] # leds"),
                     (K64F_LEDS, "# leds\n    accepts: [device_not_isolated]\n")], [], manifest=K64F_MANIFEST)),

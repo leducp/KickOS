@@ -17,6 +17,8 @@ namespace kickos::xmc::mmap
 
 #include <gtest/gtest.h>
 
+#include <vector>
+
 namespace
 {
     namespace pm = kickos::xmc::pinmux;
@@ -27,10 +29,28 @@ namespace
     constexpr uintptr_t P1_PDR1 = 0x48028144u;
     constexpr uint32_t ALT2 = 0x12u;
 
+    constexpr uintptr_t P1_OMR = 0x48028104u;
+
+    // P1_IOCR4 as each change of a level found it.
+    std::vector<uint32_t> g_function_at_level;
+
+    volatile uint32_t& watched(uintptr_t address)
+    {
+        if (address == P1_OMR)
+        {
+            g_function_at_level.push_back(File::file[P1_IOCR4]);
+        }
+        return File::at(address);
+    }
+
     class Xmc4800PadWord : public ::testing::Test
     {
       protected:
-        void SetUp() override { File::clear(); }
+        void SetUp() override
+        {
+            File::clear();
+            g_function_at_level.clear();
+        }
     };
 }
 
@@ -54,12 +74,49 @@ TEST_F(Xmc4800PadWord, the_driver_is_set_before_the_pin_takes_its_function)
     EXPECT_EQ(File::file[P1_PDR1], 0u);
 }
 
+// P0.7 and P0.8 are the debug port's at reset: P0_HWSEL reads 0x00014000.
+TEST_F(Xmc4800PadWord, a_word_takes_the_pin_back_from_the_hardware)
+{
+    constexpr uintptr_t P0_HWSEL = 0x48028074u;
+    constexpr uintptr_t P0_IOCR4 = 0x48028014u;
+    File::file[P0_HWSEL] = 0x00014000u;
+    pm::write<File::at>(0u, 7u, 0x10u);
+    EXPECT_EQ(File::file[P0_HWSEL], 0x00010000u) << "that pin alone";
+    EXPECT_TRUE(File::before(P0_IOCR4, P0_HWSEL));
+}
+
+// Pn_IOCR holds the direction and the drain in one field: the level changes under an input.
+TEST_F(Xmc4800PadWord, an_output_shows_no_other_level)
+{
+    constexpr uintptr_t P1_OUT = 0x48028100u;
+    constexpr uint32_t DRAINED = 0x18u;
+    File::file[P1_IOCR4] = 0x10u << 11;
+    pm::write<watched>(1u, 5u, DRAINED | pm::OUT_HIGH);
+    EXPECT_EQ(g_function_at_level, std::vector<uint32_t>{0u}) << "an input while the level changes";
+    EXPECT_EQ(File::file[P1_OMR], 1u << 5);
+    EXPECT_EQ(File::file[P1_IOCR4], DRAINED << 11);
+    File::clear();
+    File::file[P1_OUT] = 1u << 5;
+    pm::write<File::at>(1u, 5u, 0x10u | pm::OUT_LOW);
+    EXPECT_EQ(File::file[P1_OMR], 1u << 21);
+    File::clear();
+    File::file[P1_OUT] = 1u << 5;
+    pm::write<File::at>(1u, 5u, 0x10u | pm::OUT_HIGH);
+    EXPECT_EQ(File::file.count(P1_OMR), 0u) << "one that drives its level already keeps driving it";
+    EXPECT_EQ(pm::refusal(1u, 0x10u | pm::OUT_LOW), 0);
+    EXPECT_EQ(pm::refusal(1u, pm::OUT_LOW), -KOS_EINVAL) << "an input";
+    EXPECT_EQ(pm::refusal(1u, ALT2 | pm::OUT_LOW), -KOS_EINVAL);
+    EXPECT_EQ(pm::refusal(1u, 0x10u | pm::OUT_LOW | pm::OUT_HIGH), -KOS_EINVAL);
+}
+
 TEST_F(Xmc4800PadWord, an_analog_port_has_no_driver_to_set)
 {
     EXPECT_EQ(pm::refusal(14u, 0x02u), 0);
     pm::write<File::at>(14u, 0u, 0x02u);
-    EXPECT_EQ(File::file.size(), 1u);
+    EXPECT_EQ(File::file.count(0x48028E40u), 0u);
+    EXPECT_EQ(File::file.count(0x48028E00u), 0u) << "a latch read for a word that states no level";
     EXPECT_EQ(pm::refusal(14u, pm::PD_ARM), -KOS_EINVAL);
+    EXPECT_EQ(pm::refusal(14u, 0x10u | pm::OUT_HIGH), -KOS_EINVAL) << "nor a level";
     EXPECT_EQ(pm::refusal(1u, 1u << 5), -KOS_EINVAL) << "a driver code the word does not arm";
-    EXPECT_EQ(pm::refusal(1u, 1u << 9), -KOS_EINVAL);
+    EXPECT_EQ(pm::refusal(1u, 1u << 11), -KOS_EINVAL);
 }

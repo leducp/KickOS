@@ -1,8 +1,7 @@
 # SPDX-License-Identifier: CECILL-C
 # Copyright (c) 2026 Philippe Leduc
 #
-# The blinker as the task's entry, holding P5's port block, whose P5.9 the kernel's diagnostic
-# LED spends, and P5.8, the pin it blinks.
+# /dev/gpio0 is P5.8. The port drives P5.9 too, the kernel's diagnostic LED.
 
 version: 1
 board: xmc4800-relax
@@ -19,4 +18,3 @@ tasks:
     ceiling: 10
     devices: [/raw/port/5]
     accepts: [coarse_gate]
-    pins: [P5.8]

@@ -50,6 +50,7 @@ devices:
   gpio:
     window: [0x3FF44000, 0x1000]
     pins: 40
+    group: 32
     pin_names: { format: "GPIO{bit}", bits: [0xFF0EFFFFFF], ref: "Register 6.34 IO_MUX_x_REG, p.149" }
     ref: "Table 3.3-6 Peripheral Address Mapping, p.72"
 
@@ -116,6 +117,13 @@ pad:
       drive: []
       ref: "Register 6.34 IO_MUX_x_REG, p.149"
   ref: "Register 6.34 IO_MUX_x_REG, p.149; Register 6.30 GPIO_PINn_REG, p.146"
+
+# The pad's own bit of GPIO_OUT, its input buffer on. GPIO_ENABLE says which way a pin goes.
+gpio:
+  input: { word: 0x2200 }
+  output: { word: 0x2200 }
+  input_only: [GPIO34, GPIO35, GPIO36, GPIO37, GPIO38, GPIO39]
+  ref: "Register 6.34 IO_MUX_x_REG, p.149"
 
 # MCU_SEL is the function, and 2 is the GPIO: the pad then drives the matrix's output signal the word names
 # under bit 15, or its bit of GPIO_OUT without it.
