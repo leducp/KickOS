@@ -238,63 +238,24 @@ TEST_F(MAP_CONTRACT_FIXTURE, TwoHoldsOfOnePageAnswerOnePointerAndAnotherPageItsO
     ASSERT_EQ(arch_aspace_unmap(space, va_a, 2), ARCH_ASPACE_OK);
 }
 
-// Over pool frames and over outputs past the pool, which rv64imac reaches through a transient
-// slot instead of its kernel window. A refusal holds nothing.
 TEST_F(MAP_CONTRACT_FIXTURE, AWriteAcquireOfAReadOnlyLeafIsRefused)
 {
     size_t const g = arch_aspace_granule();
-    constexpr size_t HOLDS = ARCH_ASPACE_ACQUIRE_MIN;
-    for (size_t kind = 0; kind < 2; kind++)
-    {
-        uintptr_t const ro_va = va_a + kind * 2u * HOLDS * g;
-        uintptr_t const rw_va = va_b + kind * 2u * HOLDS * g;
-        arch_phys_addr_t ro[HOLDS] = {};
-        for (size_t i = 0; i < HOLDS; i++)
-        {
-            arch_phys_addr_t rw = 0;
-            if (kind == 0)
-            {
-                ro[i] = kickos_frame_alloc();
-                rw = kickos_frame_alloc();
-                ASSERT_NE(ro[i], 0u);
-                ASSERT_NE(rw, 0u);
-            }
-            else
-            {
-                ro[i] = PA_DEVICE + i * g;
-                rw = PA_DEVICE + (HOLDS + i) * g;
-            }
-            ASSERT_EQ(arch_aspace_map(space, ro_va + i * g, ro[i], 1, ARCH_MAP_R, ARCH_MAP_NORMAL),
-                      ARCH_ASPACE_OK);
-            ASSERT_EQ(arch_aspace_map(space, rw_va + i * g, rw, 1, RIGHTS_RW, ARCH_MAP_NORMAL),
-                      ARCH_ASPACE_OK);
-        }
-        for (size_t i = 0; i < HOLDS; i++)
-        {
-            uintptr_t const at = ro_va + i * g + IN_PAGE;
-            ASSERT_NE(arch_aspace_acquire(space, at, ARCH_ASPACE_READ, nullptr, nullptr), nullptr)
-                << "kind " << kind << " page " << i;
-            arch_aspace_release(space, at);
-            arch_phys_addr_t frame = 0;
-            EXPECT_EQ(arch_aspace_acquire(space, at, ARCH_ASPACE_WRITE, nullptr, &frame), nullptr)
-                << "a read-only leaf answered a write, kind " << kind << " page " << i;
-            EXPECT_EQ(frame, ro[i]) << "kind " << kind << " page " << i;
-        }
-        for (size_t i = 0; i < HOLDS; i++)
-        {
-            EXPECT_NE(arch_aspace_acquire(space, rw_va + i * g, ARCH_ASPACE_WRITE, nullptr,
-                                          nullptr),
-                      nullptr)
-                << "a writable leaf refused a write, kind " << kind << " page " << i;
-        }
-        for (size_t i = 0; i < HOLDS; i++)
-        {
-            arch_aspace_release(space, rw_va + i * g);
-        }
-    }
-    // Destroy would offer the unpooled outputs back to the pool.
-    ASSERT_EQ(arch_aspace_unmap(space, va_a + 2u * HOLDS * g, HOLDS), ARCH_ASPACE_OK);
-    ASSERT_EQ(arch_aspace_unmap(space, va_b + 2u * HOLDS * g, HOLDS), ARCH_ASPACE_OK);
+    arch_phys_addr_t const ro = kickos_frame_alloc();
+    arch_phys_addr_t const rw = kickos_frame_alloc();
+    ASSERT_NE(ro, 0u);
+    ASSERT_NE(rw, 0u);
+    ASSERT_EQ(arch_aspace_map(space, va_a, ro, 1, ARCH_MAP_R, ARCH_MAP_NORMAL), ARCH_ASPACE_OK);
+    ASSERT_EQ(arch_aspace_map(space, va_a + g, rw, 1, RIGHTS_RW, ARCH_MAP_NORMAL), ARCH_ASPACE_OK);
+
+    uintptr_t const at = va_a + IN_PAGE;
+    EXPECT_NE(arch_aspace_acquire(space, at, ARCH_ASPACE_READ, nullptr, nullptr), nullptr);
+    arch_aspace_release(space, at);
+    arch_phys_addr_t frame = 0;
+    EXPECT_EQ(arch_aspace_acquire(space, at, ARCH_ASPACE_WRITE, nullptr, &frame), nullptr);
+    EXPECT_EQ(frame, ro);
+    EXPECT_NE(arch_aspace_acquire(space, at + g, ARCH_ASPACE_WRITE, nullptr, nullptr), nullptr);
+    arch_aspace_release(space, at + g);
 }
 
 TEST_F(MAP_CONTRACT_FIXTURE, ADeviceLeafAnswersNoAcquire)

@@ -57,17 +57,8 @@ namespace
 
     bool offers_la57(void)
     {
-        uint32_t a = 0;
-        uint32_t b = 0;
-        uint32_t c = 0;
-        uint32_t d = 0;
-        __asm__ volatile("cpuid" : "=a"(a), "=b"(b), "=c"(c), "=d"(d) : "a"(0u), "c"(0u));
-        if (a < 7u)
-        {
-            return false;
-        }
-        __asm__ volatile("cpuid" : "=a"(a), "=b"(b), "=c"(c), "=d"(d) : "a"(7u), "c"(0u));
-        return (c & CPUID_7_ECX_LA57) != 0;
+        using kickos::x86_64::cpuid;
+        return cpuid(0u).a >= 7u and (cpuid(7u).c & CPUID_7_ECX_LA57) != 0;
     }
 
     [[gnu::constructor]] void enter_la57(void)

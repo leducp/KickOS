@@ -251,17 +251,6 @@ bool arch_mpu_loaded_writable(uintptr_t base, size_t n)
 }
 #endif
 
-// PMSAv8 is byte-granular on a 32-byte page: a window is encodable EXACTLY iff base and
-// base+size both land on a 32-byte boundary, any multiple of the granule being nameable.
-bool arch_mpu_region_encodable(uintptr_t base, size_t size)
-{
-    if (size < 32u)
-    {
-        return false;
-    }
-    return (base & 31u) == 0 and (size & 31u) == 0;
-}
-
 }
 
 #endif // KICKOS_HAVE_MPU

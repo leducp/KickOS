@@ -1,8 +1,7 @@
 # SPDX-License-Identifier: CECILL-C
 # Copyright (c) 2026 Philippe Leduc
 #
-# Values from the ESP32-C6 TRM v1.2, the c6blink app, and arch_mpu_nocache_support in
-# arch/riscv/rv32imac/arch_rv32imac.cc.
+# Values from the ESP32-C6 TRM v1.2 and the c6blink app. A PMP entry carries no memory type.
 
 version: 1
 chip: esp32c6

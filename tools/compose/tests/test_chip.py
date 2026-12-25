@@ -82,6 +82,7 @@ HAND_IRQ = """namespace kickos::sm::irq
 HAND_LIMITS = """#define KICKOS_MAX_IRQ 40
 #define KICKOS_IRQ_FREE_BASE 30
 #define KICKOS_CHIP_DCACHE 1
+#define KICKOS_CHIP_MEMORY_TYPE 1
 #define KICKOS_CHIP_SILENT_BUS_GATE 0
 #define KICKOS_CHIP_REGION_GRANULE 32
 #define KICKOS_CHIP_REGION_POW2 1
@@ -312,6 +313,12 @@ class Generated(unittest.TestCase):
         for name, value in (("imxrt1062", 1), ("stm32f411", 0)):
             view = self.view(os.path.join(PLATFORM, name, "chip.yaml"))
             self.assertIn(("KICKOS_CHIP_DCACHE", value, None), chip.limit_values(view), name)
+
+    def test_the_memory_type_reaches_the_limits(self):
+        for name, arch, value in (("xmc4800", "armv7m", 1), ("mk64f", "armv7m", 0), ("rx72m", "rxv3", 0),
+                                  ("esp32c6", "rv32imac", 0), ("nrf51", "armv6m", 0), ("sim", "sim", 0)):
+            view = self.view(os.path.join(PLATFORM, name, "chip.yaml"), arch)
+            self.assertIn(("KICKOS_CHIP_MEMORY_TYPE", value, None), chip.limit_values(view), name)
 
     def test_a_silent_bus_gate_reaches_the_limits_and_the_cmake_facts(self):
         for name, arch, value, fact in (("esp32c6", "rv32imac", 1, "ON"), ("imxrt1062", "armv7m", 0, "OFF"),

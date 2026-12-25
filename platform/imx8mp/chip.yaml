@@ -3,8 +3,7 @@
 #
 # Values from the i.MX 8M Plus Reference Manual (IMX8MPRM rev 3): the A53 and Cortex-M7 memory
 # maps (ch. 2), the A53 and CM7 interrupt summaries (ch. 7). The tree builds no M7 image, so the
-# M7's values are the RM's alone, but for its memory type, which
-# arch/arm/common/arch_mpu_nocache_support_default.cc states for PMSAv7.
+# M7's values are the RM's alone, but for its memory type: a PMSAv7 descriptor carries one.
 # The A53's memory type is arch_aspace_memtype_support in arch/arm64/armv8a/aspace_armv8a.cc.
 
 version: 1

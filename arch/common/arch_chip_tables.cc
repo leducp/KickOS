@@ -5,6 +5,7 @@
 #include <kickos/chip_limits.h>
 
 #include "chip_tables.h"
+#include "nocache_rule.h"
 
 struct arch_reserved_span arch_reserved_blocks(void)
 {
@@ -25,6 +26,15 @@ struct arch_reserved_span arch_port_apertures(void)
 {
     return kickos::chip::port_apertures;
 }
+
+// A build with page tables answers in arch_mpu_none.cc.
+#if not KICKOS_HAVE_ASPACE
+int arch_mpu_nocache_support(void)
+{
+    return kickos::arch::nocache_support(KICKOS_HAVE_MPU != 0, KICKOS_CHIP_MEMORY_TYPE != 0,
+                                         KICKOS_CHIP_DCACHE != 0);
+}
+#endif
 
 #if not KICKOS_CHIP_SILENT_BUS_GATE
 int arch_window_gate_open(uintptr_t base, size_t size)

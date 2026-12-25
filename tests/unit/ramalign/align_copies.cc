@@ -77,13 +77,23 @@ namespace
         EXPECT_NE(rows, 0u) << "the table holds no row at this build's stride";
     }
 
-#if KICKOS_TLS && KICKOS_TLS_FROM_SP
     void geometry(size_t min_region, int pow2)
     {
         g_region_seam.min_region = min_region;
         g_region_seam.pow2 = pow2;
     }
 
+    TEST(RamAlign, ABaseLimitUnitNamesAnyRunOfItsGranule)
+    {
+        geometry(32u, 0);
+        EXPECT_TRUE(arch_ram_region_admissible(0x1020u, 96u));
+        EXPECT_FALSE(arch_ram_region_admissible(0x1010u, 96u));
+        EXPECT_FALSE(arch_ram_region_admissible(0x1020u, 100u));
+        EXPECT_FALSE(arch_ram_region_admissible(0x1020u, 16u));
+        EXPECT_FALSE(arch_ram_region_admissible(0x1020u, 0u));
+    }
+
+#if KICKOS_TLS && KICKOS_TLS_FROM_SP
     TEST(RamAlign, ABaseLimitMpuStridesOnlyAStackSizedBlock)
     {
         geometry(32u, 0);

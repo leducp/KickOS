@@ -151,8 +151,8 @@ endif()
 #   arch_ipi_fence    called by the AMP window and by the GICv3 send, so not by a GICv2 or rv64
 #                     image of one kernel. An M-profile DMB has one defined option, SY.
 #   the sends         ahead of the write that rings the peer; on x86_64 MFENCE, then LFENCE.
-#   rv64 lines        above one kernel core a raise is posted to the line's hart, below it the
-#                     words are shared, so the functions that owe the fence differ.
+#   rv64 lines        above one kernel core a raise is posted to the line's hart.
+#   rv64 lock         taken by a load and a fence, given back by a fence and a store.
 #   rv64 harts        the trap and the parked hart drop the ring before they read what it announces.
 #   service_fence     armv8a alone: on rv64 its SFENCE.VMA orders later fetches too.
 #   the TLB flushes   armv8a above one kernel core: the broadcast forms, no run seeing a local one
@@ -178,12 +178,10 @@ elseif(KICKOS_ARCH STREQUAL "x86_64" AND KICKOS_KERNEL_CORES GREATER 1)
        "_ZN6kickos6x86_6418apic_doorbell_sendEj=^lfence$=^wrmsr$")
 endif()
 if(KICKOS_ARCH STREQUAL "rv64imac")
-  list(APPEND _barriers "arch_irq_inject=^fence rw,rw$")
   if(KICKOS_KERNEL_CORES GREATER 1)
-    list(APPEND _barriers "kickos_rv64_isr_dispatch=^fence rw,rw$"
-         "arch_irq_clear_pending=^fence rw,rw$")
-  else()
-    list(APPEND _barriers "arch_irq_unmask=^fence rw,rw$")
+    list(APPEND _barriers "arch_irq_inject=^fence rw,rw$" "kickos_rv64_isr_dispatch=^fence rw,rw$"
+         "arch_irq_clear_pending=^fence rw,rw$" "arch_kernel_lock=^fence r,rw$"
+         "arch_kernel_unlock=^fence rw,w$")
   endif()
   if(KICKOS_NUM_CORES GREATER 1)
     list(APPEND _barriers "kickos_rv64_mtrap=^fence o,r$=^csrs mip,"

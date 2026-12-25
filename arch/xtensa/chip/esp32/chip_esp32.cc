@@ -110,31 +110,6 @@ namespace
                       and UART_ROUTES[2].status_bit == 1u << UARTS[2].cpu_int,
                   "every UART has its route");
 
-    constexpr uart_instance uart_of(uintptr_t base)
-    {
-        for (uart_instance const& u : UARTS)
-        {
-            if (u.base == base)
-            {
-                return u;
-            }
-        }
-        return {0u, 0u, 0u, 0u, -1, 0u, 0u};
-    }
-
-    // At run time a pointer, not a copy: a struct returned by value is a memcpy call.
-    uart_instance const* uart_find(uintptr_t base)
-    {
-        for (uart_instance const& u : UARTS)
-        {
-            if (u.base == base)
-            {
-                return &u;
-            }
-        }
-        return nullptr;
-    }
-
     // Pre-rev-3 silicon corrupts a DPORT read that races an APB read on the other core, so the
     // two module gates are read once, before the APP_CPU runs, and only written after.
     uint32_t g_perip_clk_en = 0;
@@ -155,8 +130,9 @@ namespace
         r32(reg::dport::PERIP_RST_EN) = g_perip_rst_en;
     }
 
-    constexpr uart_instance CONSOLE = uart_of(KICKOS_BOARD_CONSOLE_BASE);
-    static_assert(CONSOLE.perip != 0u, "the board's console is not a UART of this chip");
+    static_assert(kickos::espuart::uart_find(UARTS, KICKOS_BOARD_CONSOLE_BASE) != nullptr,
+                  "the board's console is not a UART of this chip");
+    constexpr uart_instance CONSOLE = *kickos::espuart::uart_find(UARTS, KICKOS_BOARD_CONSOLE_BASE);
     constexpr int CONSOLE_LINE = KICKOS_BOARD_CONSOLE_LINE_IRQ;
     static_assert(CONSOLE.line == CONSOLE_LINE, "the console's line is its UART's");
 
@@ -507,15 +483,7 @@ namespace
     {
         // The CPU interrupt is armed below while the ring is still unarmed, so a stale
         // ROM-enabled source would storm the level-1 dispatcher.
-        r32(con::INT_ENA) = 0;
-        r32(con::INT_CLR) = 0xFFFFFFFFu;
-
-        uint32_t conf1 = r32(con::CONF1);
-        conf1 &= ~(reg::uart::TXFIFO_EMPTY_THRHD_MASK << reg::uart::TXFIFO_EMPTY_THRHD_S);
-        conf1 |= (reg::uart::TXFIFO_EMPTY_THRHD & reg::uart::TXFIFO_EMPTY_THRHD_MASK)
-                 << reg::uart::TXFIFO_EMPTY_THRHD_S;
-        r32(con::CONF1) = conf1;
-
+        kickos::espuart::console::quiesce(reg::uart::TXFIFO_EMPTY_THRHD);
     }
 
     // Every UART's source on its own CPU interrupt and logical line, so a driver granted a UART
@@ -541,13 +509,7 @@ void kickos_lx6_dispatch_dev(int cpu_int)
 {
     uint32_t const lines = kickos::esp::lines_to_post(UART_ROUTES, UART_COUNT,
                                                       1u << static_cast<unsigned>(cpu_int), ~0u);
-    for (kickos::esp::UartRoute const& route : UART_ROUTES)
-    {
-        if ((lines & (1u << static_cast<unsigned>(route.line))) != 0u)
-        {
-            kickos_isr_irq(route.line);
-        }
-    }
+    kickos::espuart::lines_post(UART_ROUTES, lines);
 }
 
 #if KICKOS_NUM_CORES > 1
@@ -696,7 +658,7 @@ int arch_pinmux_set(uint32_t pin, uint32_t func)
 // answer 0: a wrong branch clock silently garbles the wire.
 uint32_t arch_periph_clock_hz(uintptr_t base)
 {
-    if (uart_find(base) == nullptr)
+    if (kickos::espuart::uart_find(UARTS, base) == nullptr)
     {
         return 0;
     }
@@ -716,7 +678,7 @@ int arch_periph_enable(uintptr_t base)
     {
         return -KOS_EBUSY;
     }
-    uart_instance const* const u = uart_find(base);
+    uart_instance const* const u = kickos::espuart::uart_find(UARTS, base);
     if (u == nullptr)
     {
         return -KOS_ENOTSUP;
@@ -864,27 +826,9 @@ bool arch_console_write_sync(char const* buf, size_t n)
     return kickos::espuart::console::write_sync(buf, n);
 }
 
-// Block until the console UART is transmission-complete. STATUS.TXFIFO_CNT reaching 0 is only
-// buffer-empty and leaves up to one frame still clocking out of the shifter;
-// STATUS.ST_UTX_OUT is the transmitter state machine itself, idle only at its TX_IDLE
-// encoding (TRM Register 19.8).
 void arch_console_flush_sync(void)
 {
-    uint32_t spin = 0;
-    while (true)
-    {
-        uint32_t const status = r32(con::STATUS);
-        uint32_t const queued = (status >> reg::uart::TXFIFO_CNT_S) & reg::uart::TXFIFO_CNT_MASK;
-        uint32_t const tx_fsm = (status >> reg::uart::ST_UTX_OUT_S) & reg::uart::ST_UTX_OUT_MASK;
-        if (queued == 0 and tx_fsm == reg::uart::ST_UTX_OUT_IDLE)
-        {
-            return;
-        }
-        if (++spin > KICKOS_POLL_SPIN_MAX)
-        {
-            return; // bounded, as arch.h requires: a wedged UART drops the tail, never hangs
-        }
-    }
+    kickos::espuart::console::flush_sync();
 }
 
 console_tx_backend const* arch_console_tx_backend(int* irq_line)

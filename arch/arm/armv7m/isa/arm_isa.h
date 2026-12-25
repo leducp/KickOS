@@ -11,7 +11,12 @@
 
 #include "../regs.h" // NVIC_IPR0, PRIO_DEVICE
 
+#include <kickos/arch/armv7m_trap_stack.h>
+
 #include <stdint.h>
+
+// The {r4-r11} block a switch saves below the hardware frame, in bytes.
+#define KICKOS_ARM_CALLEE_FRAME KICKOS_ARMV7M_TRAP_FRAME
 
 #define KICKOS_ARM_BANNER_WILD_PSP_WHY "\n=== ARMV7M EXCEPTION (wild PSP: %s) ===\n"
 #define KICKOS_ARM_BANNER_WILD_PSP "\n=== ARMV7M EXCEPTION (wild PSP) ===\n"
@@ -27,6 +32,19 @@ static inline void kickos_arm_irq_line_prio(unsigned line)
 {
     reinterpret_cast<volatile uint8_t*>(kickos::armv7m::NVIC_IPR0)[line] =
         static_cast<uint8_t>(kickos::armv7m::PRIO_DEVICE);
+}
+
+// A rebuilt context resets the frame format too: a thread that had an extended FP frame stacked
+// resumes on a plain 8-word one, every frame it held being discarded.
+static inline void kickos_arm_ctx_profile_init(struct arch_context* ctx)
+{
+    ctx->exc_return = 0xFFFFFFFDu; // thread mode, PSP, non-FP frame
+#if KICKOS_ARMV7M_RESULT_DEFERRED
+    ctx->result_owed = 0;
+#endif
+#if KICKOS_ARMV7M_SPLIM
+    ctx->splim = ((ctx->stack_lo + 7u) & ~7u) + KICKOS_ARMV7M_SPLIM_ROOM;
+#endif
 }
 
 #endif

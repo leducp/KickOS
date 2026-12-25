@@ -6,7 +6,7 @@
 // arch/common/doorbell_protocol.cc.
 //
 // The rendezvous cells are shared memory: a CLINT msip word carries the wake and nothing back.
-// A draw takes g_next_ticket with AMOADD.W, and the holder alone advances g_now_serving.
+// The holder alone advances g_now_serving.
 //
 // SSIP carries both a peer's raise and this hart's own device-line injection, so the cell and
 // not the raise says a service is owed (kickos_rv64_doorbell_pending).
@@ -87,24 +87,6 @@ namespace
     // g_now_serving from.
     alignas(KICKOS_DOORBELL_LINE) uint32_t g_next_ticket = 0;
     alignas(KICKOS_DOORBELL_LINE) uint32_t g_now_serving = 0;
-
-    // No ordering bits: a drawn ticket grants nothing and publishes nothing.
-    uint32_t kernel_lock_draw(void)
-    {
-        uint32_t tick = 0;
-        __asm volatile("amoadd.w %0, %1, (%2)"
-                       : "=r"(tick)
-                       : "r"(1u), "r"(&g_next_ticket)
-                       : "memory");
-        return tick;
-    }
-
-    uint32_t now_serving(void)
-    {
-        uint32_t v = 0;
-        __asm volatile("lw %0, 0(%1)" : "=r"(v) : "r"(&g_now_serving) : "memory");
-        return v;
-    }
 #endif
 }
 
@@ -174,26 +156,22 @@ void kickos_rv64_translation_rendezvous(uint32_t peers)
 #if KICKOS_KERNEL_CORES > 1
 void arch_kernel_lock(void)
 {
-    uint32_t const ticket = kernel_lock_draw();
-    kickos::doorbell::await_turn([ticket] { return now_serving() == ticket; });
-    // Acquire half; no Zalasr load-acquire in this baseline.
-    __asm volatile("fence r, rw" ::: "memory");
+    // Relaxed: a drawn ticket grants nothing and publishes nothing.
+    uint32_t const ticket = __atomic_fetch_add(&g_next_ticket, 1u, __ATOMIC_RELAXED);
+    // An acquire load would put a fence in every turn of the wait.
+    kickos::doorbell::await_turn(
+        [ticket] { return __atomic_load_n(&g_now_serving, __ATOMIC_RELAXED) == ticket; });
+    __atomic_thread_fence(__ATOMIC_ACQUIRE);
     kickos::klock::owner_take();
 }
 
-// Fence plus plain store is the release: it pairs with the fence the wait leaves on, so
-// everything done under the lock publishes before the next ticket is served.
+// Pairs with the fence the wait leaves on, so everything done under the lock publishes before the
+// next ticket is served.
 void arch_kernel_unlock(void)
 {
     kickos::klock::owner_drop();
-    uint32_t v = 0;
-    __asm volatile("lw     %0, 0(%1)\n"
-                   "addi   %0, %0, 1\n"
-                   "fence  rw, w\n"
-                   "sw     %0, 0(%1)"
-                   : "=&r"(v)
-                   : "r"(&g_now_serving)
-                   : "memory");
+    uint32_t const served = __atomic_load_n(&g_now_serving, __ATOMIC_RELAXED);
+    __atomic_store_n(&g_now_serving, served + 1u, __ATOMIC_RELEASE);
 }
 #endif
 

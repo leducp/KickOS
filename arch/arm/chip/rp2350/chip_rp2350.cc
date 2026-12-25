@@ -28,6 +28,7 @@
 #include "regs/timer.h"
 #include "../rp2xxx/rp2xxx.h"
 #include "regs.h"
+#include "crt_tail.h"
 
 namespace reg = kickos::rp2350::reg;
 namespace irq = kickos::rp2350::irq;
@@ -71,7 +72,6 @@ namespace
 
 namespace kickos
 {
-    int kmain(int argc, char** argv);
     void kpanic(char const* msg) __attribute__((noreturn));
 }
 
@@ -83,8 +83,6 @@ void kickos_armv7m_init(void);
 void kickos_arm_pmsav8_init(void);
 #endif
 
-extern void (*__init_array_start[])();
-extern void (*__init_array_end[])();
 extern uint32_t g_isr_vector[];
 
 // clk_sys as the bootrom leaves it; SysTick reads it live.
@@ -328,12 +326,6 @@ void Reset_Handler(void)
     // publication. The region is outside .bss, so kickos_ranges_init does not reach it.
     arch_amp_shared_zero();
 #endif
-    for (void (**fn)() = __init_array_start; fn != __init_array_end; fn++)
-    {
-        (*fn)();
-    }
-    arch_init();
-    kickos::kmain(0, nullptr);
-    arch_shutdown(0);
+    kickos_crt_tail();
 }
 }

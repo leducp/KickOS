@@ -9,6 +9,7 @@
 #define KICKOS_ARCH_COMMON_ESP_UART_CONSOLE_H
 
 #include <kickos/arch/console_poll.h>
+#include <kickos/config/limits.h> // KICKOS_POLL_SPIN_MAX
 #include <kickos/console_tx.h>
 #include <kickos/io/mmio.h>
 
@@ -30,8 +31,67 @@ namespace kickos::espuart::con
     constexpr uintptr_t CONF1 = BASE + reg::uart::OFF_CONF1;
 }
 
+extern "C" void kickos_isr_irq(int line);
+
+namespace kickos::espuart
+{
+    // The row of `uarts` whose block is at `base`, or null. A pointer, not a copy: a struct
+    // returned by value is a memcpy call.
+    template <typename Uart, size_t N>
+    constexpr Uart const* uart_find(Uart const (&uarts)[N], uintptr_t base)
+    {
+        for (Uart const& u : uarts)
+        {
+            if (u.base == base)
+            {
+                return &u;
+            }
+        }
+        return nullptr;
+    }
+
+    template <typename Route, size_t N>
+    void lines_post(Route const (&routes)[N], uint32_t lines)
+    {
+        for (Route const& route : routes)
+        {
+            if ((lines & (1u << static_cast<unsigned>(route.line))) != 0u)
+            {
+                kickos_isr_irq(route.line);
+            }
+        }
+    }
+}
+
 namespace kickos::espuart::console
 {
+    // Every source off and forgotten, and the TX-empty threshold set.
+    inline void quiesce(uint32_t tx_empty_threshold)
+    {
+        r32(con::INT_ENA) = 0;
+        r32(con::INT_CLR) = 0xFFFFFFFFu;
+        r32(con::CONF1) = (r32(con::CONF1)
+                           & ~(reg::uart::TXFIFO_EMPTY_THRHD_MASK << reg::uart::TXFIFO_EMPTY_THRHD_S))
+                          | (tx_empty_threshold << reg::uart::TXFIFO_EMPTY_THRHD_S);
+    }
+
+    // STATUS.TXFIFO_CNT reaching 0 leaves up to one frame still clocking out of the shifter; an
+    // idle ST_UTX_OUT means the transmitter is done.
+    inline void flush_sync(void)
+    {
+        for (uint32_t spin = 0; spin <= KICKOS_POLL_SPIN_MAX; spin++)
+        {
+            uint32_t const queued = (r32(con::STATUS) >> reg::uart::TXFIFO_CNT_S)
+                                    & reg::uart::TXFIFO_CNT_MASK;
+            uint32_t const tx_fsm = (r32(con::BASE + reg::uart::OFF_TX_FSM) >> reg::uart::ST_UTX_OUT_S)
+                                    & reg::uart::ST_UTX_OUT_MASK;
+            if (queued == 0 and tx_fsm == reg::uart::ST_UTX_OUT_IDLE)
+            {
+                return;
+            }
+        }
+    }
+
     inline int tx_slot_free(void)
     {
         uint32_t const queued = (r32(con::STATUS) >> reg::uart::TXFIFO_CNT_S)

@@ -35,6 +35,7 @@
 #include "sysmpu_rights.h"
 #include "regs/uart.h"
 #include "regs/wdog.h"
+#include "crt_tail.h"
 
 namespace mmap = kickos::mk64f::mmap;
 namespace reg = kickos::mk64f::reg;
@@ -43,7 +44,6 @@ namespace clocktree = kickos::mk64f::clocktree;
 
 namespace kickos
 {
-    int kmain(int argc, char** argv);
     void kprintf(char const* fmt, ...);
 }
 
@@ -51,9 +51,6 @@ extern "C"
 {
     void kickos_armv7m_ccr_init(void);
     void kickos_armv7m_init(void);
-
-    extern void (*__init_array_start[])();
-    extern void (*__init_array_end[])();
 
     // FEI reset clock: MCGOUTCLK = 32.768 kHz internal ref x 640 FLL.
     uint32_t SystemCoreClock = 20971520u;
@@ -559,23 +556,6 @@ extern "C" void kickos_arch_mpu_commit(void)
 }
 #endif
 
-// SRTADDR/ENDADDR are addr[31:5]: a window is exact iff base and base+size both land on a
-// 32-byte boundary, with no power-of-two size.
-bool arch_mpu_region_encodable(uintptr_t base, size_t size)
-{
-    if (size < 32u)
-    {
-        return false;
-    }
-    return (base & 31u) == 0 and (size & 31u) == 0;
-}
-
-// A SYSMPU descriptor names no memory type; the Cortex-M4 has no data cache.
-int arch_mpu_nocache_support(void)
-{
-    return ARCH_MPU_NOCACHE_ALREADY;
-}
-
 int arch_bitband_present(void)
 {
     return 1;
@@ -723,13 +703,7 @@ void Reset_Handler(void)
     kickos_armv7m_enable_fpu(); // before ANY later code: a hard-float ABI could emit FP anywhere
 
     kickos_ranges_init();
-    for (void (**fn)() = __init_array_start; fn != __init_array_end; fn++)
-    {
-        (*fn)();
-    }
-    arch_init();
-    kickos::kmain(0, nullptr);
-    arch_shutdown(0);
+    kickos_crt_tail();
 }
 
 }

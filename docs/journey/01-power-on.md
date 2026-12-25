@@ -62,17 +62,13 @@ g_isr_vector:
     KICKOS_CORE_VECTORS_V7M
 #endif
 
-    .rept KICKOS_LAYOUT_LINE_DUALTIMER_IRQ
-    .word kickos_arm_default_irq
-    .endr
-    .word kickos_mps2_clock_isr      /* dual timer 1 (clock wrap) */
-    .rept KICKOS_MAX_IRQ - KICKOS_LAYOUT_LINE_DUALTIMER_IRQ - 1
-    .word kickos_arm_default_irq
-    .endr
+    KICKOS_DEVICE_VECTORS KICKOS_LAYOUT_LINE_DUALTIMER_IRQ, KICKOS_VECTOR(kickos_mps2_clock_isr) /* dual timer 1 (clock wrap) */
 ```
 
 `KICKOS_LAYOUT_LINE_DUALTIMER_IRQ` is 10, the line the chip file `platform/mps2/chip.yaml` gives
-the dual timer.
+the dual timer. `KICKOS_DEVICE_VECTORS` writes one word per device line: `kickos_arm_default_irq`
+for every line but that one, which gets `kickos_mps2_clock_isr`. `KICKOS_VECTOR` names a small stub
+that runs a `dsb`, then jumps to the handler.
 
 ```
     .macro KICKOS_CORE_VECTORS_V7M
@@ -90,7 +86,7 @@ Notice the three kernel entries: `SVC_Handler` (the syscall trap, [02](02-first-
 `PendSV_Handler` (the context switch, Stop 13 below) and `SysTick_Handler` (the one-shot timer,
 [03](03-sleep.md)). `_estack` is a linker symbol: the end of RAM.
 
-**f411disco:** `arch/arm/chip/stm32f411/startup.S` uses the same macro and 86 device lines.
+**f411disco:** `arch/arm/chip/stm32f411/startup.S` uses the same macros and 86 device lines.
 There too one line is different: the TIM2 interrupt goes to `kickos_tim2_clock_isr`, which keeps
 the clock counting. The table sits at the start of internal flash, `0x08000000`, which
 the chip aliases to address 0 at boot.
@@ -227,10 +223,6 @@ kernel declares its globals `constinit`, so they need no code to initialise.
 Every other constructor (the application's, libstdc++'s, newlib's) goes to a second list,
 `.kickos_app_init_array`. That list runs much later, in user mode (Stop 15). A constructor run
 here would run privileged, before the kernel exists, and could not make a syscall.
-
-**f411disco:** `Reset_Handler` in `arch/arm/chip/stm32f411/chip_stm32f411.cc` has the same
-order, but spells the constructor loop out instead of calling `kickos_crt_tail`. The result is
-the same.
 
 **Try it:**
 
@@ -512,7 +504,7 @@ kept for a later block small enough to fit there.
 ### Stop 8: idle and root are fabricated as if they had already been switched out
 
 **Where:** `kernel/init/kmain.cc`, `idle_build`, `kmain`; `kernel/thread/thread.cc`,
-`thread_create`; `arch/arm/armv7m/arch_armv7m.cc`, `arch_context_init`
+`thread_create`; `arch/arm/common/arch_arm_common.cc`, `arch_context_init`
 
 A context switch saves a thread's registers on its own stack, and later restores them from
 there. A brand-new thread has never been switched out, so there is nothing to restore. The

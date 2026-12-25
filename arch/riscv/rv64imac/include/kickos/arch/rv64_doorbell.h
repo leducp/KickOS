@@ -15,8 +15,6 @@
 
 #include <stdint.h>
 
-#if KICKOS_NUM_CORES > 1
-
 extern "C"
 {
 
@@ -50,7 +48,5 @@ int kickos_rv64_inject_owed(void);
 uint32_t kickos_rv64_core_online_read(uint32_t id);
 
 }
-
-#endif
 
 #endif // KICKOS_ARCH_RV64_DOORBELL_H

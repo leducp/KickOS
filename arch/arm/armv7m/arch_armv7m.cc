@@ -4,13 +4,11 @@
 // ARMv7-M arch backend: the arch.h seam parts this profile does not share with ARMv6-M.
 
 #include <kickos/arch/arch.h>
-#include "ctx_redirect.h"
 #include "../common/fault_resume.h"
 #if defined(__ARM_ARCH_8M_MAIN__)
 #include "../common/regs_v8m.h"
 #endif
 #include <kickos/diag.h>
-#include <kickos/units.h>
 
 #include "regs.h"
 #include <kickos/arch/armv7m_fault_frame.h>
@@ -195,92 +193,6 @@ namespace
 
 extern "C"
 {
-    // An unprivileged thread whose entry returns cannot run kickos_thread_return: with
-    // nPRIV=1 the BASEPRI write in IrqLock is a no-op and the SCS write in arch_switch
-    // BusFaults. This one traps out via the exit syscall.
-    extern void (*kickos_image_thread_return)(void);
-
-    extern uint32_t SystemCoreClock;
-}
-
-namespace
-{
-    using namespace kickos::units; // _s == 1e9 ns
-
-    inline uint64_t ns_to_cycles(uint64_t ns)
-    {
-        uint64_t f = SystemCoreClock;
-        return (ns * f) / 1_s;
-    }
-}
-
-extern "C"
-{
-
-// --- Context init: fabricate a first-switch-in frame -----------------------
-void arch_context_init(struct arch_context* ctx,
-                       void (*entry)(void*), void* arg,
-                       void* stack_base, size_t stack_size,
-                       int privileged)
-{
-    uintptr_t top = reinterpret_cast<uintptr_t>(stack_base) + stack_size;
-    top &= ~static_cast<uintptr_t>(7); // AAPCS: 8-byte aligned stack
-    uint32_t* sp = reinterpret_cast<uint32_t*>(top);
-
-    uint32_t ret = reinterpret_cast<uint32_t>(kickos_thread_return);
-    if (not privileged)
-    {
-        ret = reinterpret_cast<uint32_t>(kickos_image_thread_return);
-    }
-
-    *(--sp) = 0x01000000u;                                    // xPSR (Thumb bit)
-    *(--sp) = reinterpret_cast<uint32_t>(entry) & ~1u;        // PC = entry
-    *(--sp) = ret;                                            // LR: entry returns here
-    *(--sp) = 0;                                              // r12
-    *(--sp) = 0;                                              // r3
-    *(--sp) = 0;                                              // r2
-    *(--sp) = 0;                                              // r1
-    *(--sp) = reinterpret_cast<uint32_t>(arg);               // r0 = arg
-
-    for (int i = 0; i < 8; i++)
-    {
-        *(--sp) = 0; // r11..r4
-    }
-
-    ctx->sp = reinterpret_cast<uint32_t>(sp);
-    ctx->exc_return = 0xFFFFFFFDu; // thread mode, PSP, non-FP frame
-    // CONTROL.nPRIV: 0 = privileged, 1 = unprivileged.
-    uint32_t npriv = 1;
-    if (privileged)
-    {
-        npriv = 0;
-    }
-    ctx->npriv = npriv;
-    ctx->resting_npriv = npriv;
-#if KICKOS_ARMV7M_RESULT_DEFERRED
-    ctx->result_owed = 0;
-#endif
-
-    // The PSP guard in PendSV and SVC_Handler checks against these; `top` is the aligned
-    // high edge.
-    ctx->stack_lo = reinterpret_cast<uint32_t>(stack_base);
-    ctx->stack_hi = static_cast<uint32_t>(top);
-#if KICKOS_ARMV7M_SPLIM
-    ctx->splim = ((ctx->stack_lo + 7u) & ~7u) + KICKOS_ARMV7M_SPLIM_ROOM;
-#endif
-
-    // ctx->kernel_sp IS UNTOUCHED: thread_create seats it before this call, and zero is its
-    // no-block marker.
-}
-
-// The rebuilt context carries EXC_RETURN 0xFFFFFFFD (thread mode, PSP, NON-FP frame), so
-// the rebuild also RESETS the frame format: a thread that had an extended FP frame stacked
-// resumes on a plain 8-word one. Sound only because every frame it held is discarded here.
-void arch_ctx_redirect(struct arch_context* ctx, void (*entry)(void* arg),
-                       void* stack_base, size_t stack_size)
-{
-    arch_ctx_redirect_to_block(ctx, entry, stack_base, stack_size);
-}
 
 // --- Critical section: raise BASEPRI to the kernel lock threshold -----------
 [[gnu::hot]]

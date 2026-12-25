@@ -23,6 +23,7 @@
 #include "stm32_usart.h"
 #include "clock_bringup.h"
 #include "pinmux.h"
+#include "crt_tail.h"
 
 #include <kickos/arch/arch.h>
 #include <kickos/arch/bounded_wait.h>
@@ -52,18 +53,10 @@ namespace clocktree = kickos::stm32f411::clocktree;
 static_assert(irq::TIM2_IRQ == KICKOS_LAYOUT_LINE_TIM2_IRQ,
               "startup.S vectors the clock-wrap ISR at KICKOS_LAYOUT_LINE_TIM2_IRQ");
 
-namespace kickos
-{
-    int kmain(int argc, char** argv);
-}
-
 extern "C"
 {
     void kickos_armv7m_ccr_init(void);
     void kickos_armv7m_init(void);
-
-    extern void (*__init_array_start[])();
-    extern void (*__init_array_end[])();
 
     uint32_t SystemCoreClock = 16000000u; // HSI at reset
 }
@@ -428,13 +421,7 @@ void Reset_Handler(void)
     kickos_armv7m_enable_fpu(); // before any code a hard-float ABI might emit FP into
 
     kickos_ranges_init();
-    for (void (**fn)() = __init_array_start; fn != __init_array_end; fn++)
-    {
-        (*fn)();
-    }
-    arch_init();
-    kickos::kmain(0, nullptr);
-    arch_shutdown(0);
+    kickos_crt_tail();
 }
 
 }

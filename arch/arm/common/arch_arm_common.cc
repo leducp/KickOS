@@ -11,8 +11,9 @@
 #include <kickos/sys/atomic.h>
 #include <kickos/units.h> // _s literal (== 1e9 ns) for the ns/cycle conversions
 
-#include <arm_isa.h> // per-profile: the panic banners and the device-priority write
+#include <arm_isa.h> // per-profile: the panic banners, the device-priority write, the frame fields
 
+#include "ctx_redirect.h"
 #include "regs.h"
 
 #include <stddef.h>
@@ -42,6 +43,9 @@ extern "C"
 {
 
     extern uint32_t SystemCoreClock;
+    // An unprivileged thread whose entry returns cannot run kickos_thread_return, so this one
+    // traps out via the exit syscall.
+    extern void (*kickos_image_thread_return)(void);
 
     Atomic<struct arch_context*, Order::RELAXED> g_arch_current = nullptr;
     Atomic<struct arch_context*, Order::RELAXED> g_arch_next = nullptr;
@@ -59,6 +63,70 @@ extern "C"
 // Anything file-local below is `static`, never an anonymous namespace: C language
 // linkage overrides the namespace, so an anonymous namespace nested in this block
 // emits an unmangled GLOBAL symbol.
+
+// --- Context init: fabricate a first-switch-in frame -----------------------
+void arch_context_init(struct arch_context* ctx,
+                       void (*entry)(void*), void* arg,
+                       void* stack_base, size_t stack_size,
+                       int privileged)
+{
+    uintptr_t top = reinterpret_cast<uintptr_t>(stack_base) + stack_size;
+    top &= ~static_cast<uintptr_t>(7);
+    uint32_t* sp = reinterpret_cast<uint32_t*>(top);
+
+    uint32_t ret = reinterpret_cast<uint32_t>(kickos_thread_return);
+    if (not privileged)
+    {
+        ret = reinterpret_cast<uint32_t>(kickos_image_thread_return);
+    }
+
+    *(--sp) = 0x01000000u;                              // xPSR (Thumb bit)
+    *(--sp) = reinterpret_cast<uint32_t>(entry) & ~1u;  // PC = entry
+    *(--sp) = ret;                                      // LR: entry returns here
+    *(--sp) = 0;                                        // r12
+    *(--sp) = 0;                                        // r3
+    *(--sp) = 0;                                        // r2
+    *(--sp) = 0;                                        // r1
+    *(--sp) = reinterpret_cast<uint32_t>(arg);          // r0 = arg
+    for (size_t i = 0; i < KICKOS_ARM_CALLEE_FRAME / sizeof(uint32_t); i++)
+    {
+        *(--sp) = 0; // r11..r4
+    }
+
+    ctx->sp = reinterpret_cast<uint32_t>(sp);
+    uint32_t npriv = 1;
+    if (privileged)
+    {
+        npriv = 0;
+    }
+    ctx->npriv = npriv;
+    ctx->resting_npriv = npriv;
+
+    // The PSP guards in switch.S check against these; `top` is the aligned high edge.
+    ctx->stack_lo = reinterpret_cast<uint32_t>(stack_base);
+    ctx->stack_hi = static_cast<uint32_t>(top);
+    kickos_arm_ctx_profile_init(ctx);
+
+    // ctx->kernel_sp IS UNTOUCHED: thread_create seats it before this call, and zero is its
+    // no-block marker.
+}
+
+void arch_ctx_redirect(struct arch_context* ctx, void (*entry)(void* arg),
+                       void* stack_base, size_t stack_size)
+{
+    arch_ctx_redirect_to_block(ctx, entry, stack_base, stack_size);
+}
+
+// PMSAv7, PMSAv8 and SYSMPU name 32 bytes at the least; PMSAv6 names 256 (RASR SIZE >= 7, RBAR
+// bits 7:5 reserved).
+static_assert(KICKOS_CHIP_REGION_GRANULE == 0 or KICKOS_CHIP_REGION_GRANULE == 32
+                  or KICKOS_CHIP_REGION_GRANULE == 256,
+              "the chip file's protection granule is not one an ARM region unit names");
+
+bool arch_mpu_region_encodable(uintptr_t base, size_t size)
+{
+    return arch_ram_region_admissible(base, size);
+}
 
 #if KICKOS_KERNEL_STACKS
 // A trap prologue refused the running thread's live SP. Contain the thread instead of ending

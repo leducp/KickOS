@@ -7,7 +7,7 @@
  * resumed inline (arch.h arch_syscall contract). WHICH STACK it runs on is
  * KICKOS_KERNEL_STACKS, and armv7m_trap_stack.h says which chips take which.
  *
- * Saved-frame layout (must match arch_context_init in arch_armv7m.cc), low->high address on
+ * Saved-frame layout (must match arch_context_init in arch_arm_common.cc), low->high address on
  * the thread's PSP:
  *     [r4 r5 r6 r7 r8 r9 r10 r11]              <- PendSV-saved (ctx.sp points here)
  *     [r0 r1 r2 r3 r12 LR PC xPSR]             <- hardware exception frame

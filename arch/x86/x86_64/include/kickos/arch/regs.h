@@ -62,6 +62,23 @@ namespace kickos::x86_64
         __asm__ volatile("movq %0, %%cr4" ::"r"(v) : "memory");
     }
 
+    struct CpuidRegs
+    {
+        uint32_t a;
+        uint32_t b;
+        uint32_t c;
+        uint32_t d;
+    };
+
+    static inline CpuidRegs cpuid(uint32_t leaf, uint32_t sub = 0)
+    {
+        CpuidRegs r = {};
+        __asm__ volatile("cpuid" : "=a"(r.a), "=b"(r.b), "=c"(r.c), "=d"(r.d) : "a"(leaf), "c"(sub));
+        return r;
+    }
+
+    constexpr uint32_t MSR_EFER = 0xc0000080u;
+
     static inline uint64_t read_msr(uint32_t index)
     {
         uint32_t lo = 0;

@@ -3,8 +3,7 @@
 //
 // Host hooks for the RV64 map editor. Record fences, satp writes and peer notifications without
 // executing them. The real backend performs table walks, descriptor updates, reclamation,
-// residency tracking and slot allocation over a host array. Keep this header independent of
-// GTest.
+// and residency tracking over a host array. Keep this header independent of GTest.
 
 #ifndef KICKOS_TESTS_UNIT_MAPFENCE_RV64_SYSOPS_SEAM_H
 #define KICKOS_TESTS_UNIT_MAPFENCE_RV64_SYSOPS_SEAM_H
@@ -27,10 +26,9 @@ namespace kickos
         // asid_bits sets the implemented low ASID bits before the boot probe runs.
         void sysops_reset(unsigned asid_bits = 16);
 
-        // Bounds of the direct RAM window and virtual base of transient slots.
-        // Transient pointers have no host backing and must not be dereferenced.
+        // First address past the direct RAM window. A pointer into the window past the frame pool
+        // has no host backing and must not be dereferenced.
         uint64_t window_pa_hi();
-        uintptr_t window_va();
 
         // Physical-to-host address offset supplied at handover.
         uintptr_t window_delta();

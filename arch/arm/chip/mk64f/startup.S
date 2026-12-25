@@ -33,9 +33,4 @@ g_isr_vector:
     .word 0xFFFFFFFF                 /* 0x408: FPROT0-3 (no protection) */
     .word 0xFFFFFBFE                 /* 0x40C: FSEC=0xFE, FOPT=0xFB, FEPROT/FDPROT=0xFF */
 
-    .text
-    .thumb_func
-NMI_Handler:
-    b       .
-
     .end

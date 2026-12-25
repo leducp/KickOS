@@ -148,7 +148,6 @@ arch    rv32imac header=arch/riscv/rv32imac/include/kickos/arch/rv_trap_stack.h
 
 # The symbols the .Lintr arms of switch.S branch to.
 root    rv32imac TRAP kickos_isr_timer
-root    rv32imac TRAP kickos_rv_dispatch_soft
 root    rv32imac TRAP kickos_rv_ext_dispatch
 root    rv32imac TRAP kickos_rv_ext_dispatch_dev
 root    rv32imac TRAP ?kickos_c6_amp_doorbell_service
@@ -186,7 +185,6 @@ root    rv32imac SWITCH ?kickos_trace_switch_done
 # .Lfault's reporter. kickos_arch_mpu_commit is NOT here: .Lswitch and .Lecall are its only
 # callers and neither is a nested path.
 root    rv32imac NESTED kickos_isr_timer
-root    rv32imac NESTED kickos_rv_dispatch_soft
 root    rv32imac NESTED kickos_rv_ext_dispatch
 root    rv32imac NESTED kickos_rv_ext_dispatch_dev
 root    rv32imac NESTED ?kickos_c6_amp_doorbell_service

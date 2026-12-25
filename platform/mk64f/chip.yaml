@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: CECILL-C
 # Copyright (c) 2026 Philippe Leduc
 #
-# Values from the K64 Sub-Family Reference Manual (K64P144M120SF5RM), the memory type and the
-# data cache from arch_mpu_nocache_support in chip_mk64f.cc.
+# Values from the K64 Sub-Family Reference Manual (K64P144M120SF5RM). A SYSMPU descriptor
+# names no memory type, and the Cortex-M4 has no data cache.
 
 version: 1
 chip: mk64f

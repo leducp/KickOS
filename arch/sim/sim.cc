@@ -1352,12 +1352,6 @@ int arch_mpu_region_pow2(void)
     return 0;
 }
 
-// Nothing but the CPU reads the arena.
-int arch_mpu_nocache_support(void)
-{
-    return ARCH_MPU_NOCACHE_ALREADY;
-}
-
 int arch_bitband_present(void)
 {
     return 0;

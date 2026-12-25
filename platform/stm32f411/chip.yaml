@@ -1,8 +1,7 @@
 # SPDX-License-Identifier: CECILL-C
 # Copyright (c) 2026 Philippe Leduc
 #
-# Values from RM0383, the f411spi app, and arch_mpu_nocache_support in
-# arch/arm/common/arch_mpu_nocache_support_default.cc.
+# Values from RM0383 and the f411spi app. A PMSAv7 descriptor carries a memory type.
 
 version: 1
 chip: stm32f411

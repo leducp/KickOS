@@ -3,9 +3,8 @@
 //
 // RV64 page tables for the configured paging mode.
 // Roots copy the boot root's kernel entries and share the tables below them.
-// Frames inside the kernel RAM window use a fixed address offset. Other frames
-// use reference-counted (space, page) slots, with ARCH_ASPACE_ACQUIRE_MIN
-// distinct pages per core.
+// Frames inside the kernel RAM window use a fixed address offset. The kernel
+// reaches no other frame.
 
 #include <kickos/arch/arch.h>
 #include <kickos/arch/aspace_residency.h>
@@ -58,7 +57,6 @@ namespace
     constexpr uint64_t PTE_W = 1ull << 2;
     constexpr uint64_t PTE_X = 1ull << 3;
     constexpr uint64_t PTE_U = 1ull << 4;
-    constexpr uint64_t PTE_G = 1ull << 5;
     constexpr uint64_t PTE_A = 1ull << 6;
     constexpr uint64_t PTE_D = 1ull << 7;
     constexpr uint64_t PTE_RWX = PTE_R | PTE_W | PTE_X;
@@ -78,30 +76,13 @@ namespace
         return static_cast<uint32_t>((satp & SATP_ASID_MASK) >> SATP_ASID_SHIFT);
     }
 
-    constexpr size_t ACQUIRE_CAPACITY = ARCH_ASPACE_ACQUIRE_MIN;
-    static_assert(ACQUIRE_CAPACITY * KICKOS_NUM_CORES <= PTES,
-                  "the transient window outgrows the one level-0 table the chip provides");
-
     uint64_t* g_boot_root = nullptr;
     uint64_t g_boot_ppn = 0;
-    uint64_t* g_window_leaves = nullptr;
-    uintptr_t g_window_va = 0;
     uintptr_t g_window_delta = 0;
     arch_phys_addr_t g_window_pa_lo = 0;
     arch_phys_addr_t g_window_pa_hi = 0;
     // Platform physical address width. Zero rejects every range.
     unsigned g_phys_bits = 0;
-
-    struct WindowSlot
-    {
-        struct arch_aspace* space;
-        uintptr_t page;
-        uint32_t holds; // 0 marks the slot free; space is null then too
-    };
-    WindowSlot g_slots[KICKOS_NUM_CORES][ACQUIRE_CAPACITY];
-
-    // Reject hold-count overflow to avoid unmapping a page still in use.
-    constexpr uint32_t HOLDS_MAX = 0xFFFFFFFFu;
 
     uint64_t read_satp()
     {
@@ -129,7 +110,6 @@ namespace
         return static_cast<arch_phys_addr_t>(reinterpret_cast<uintptr_t>(p) - g_window_delta);
     }
 
-    // Only DRAM uses direct acquisition; device frames use temporary slots.
     bool in_kernel_window(arch_phys_addr_t pa)
     {
         return pa >= g_window_pa_lo and pa < g_window_pa_hi;
@@ -413,85 +393,6 @@ namespace
         return end <= (static_cast<uint64_t>(1) << g_phys_bits);
     }
 
-    uintptr_t slot_va(size_t core, size_t slot)
-    {
-        return g_window_va + ((core * ACQUIRE_CAPACITY) + slot) * GRANULE;
-    }
-
-    uint64_t* slot_entry(size_t core, size_t slot)
-    {
-        return &g_window_leaves[(core * ACQUIRE_CAPACITY) + slot];
-    }
-
-    // Repeated acquires of (space, page) share one reference-counted slot and pointer.
-    // Returns null if every slot holds a different page.
-    void* window_take(struct arch_aspace* space, uintptr_t page, arch_phys_addr_t pa)
-    {
-        size_t const core = static_cast<size_t>(arch_cpu_id());
-        for (size_t i = 0; i < ACQUIRE_CAPACITY; i++)
-        {
-            if (g_slots[core][i].holds == 0)
-            {
-                continue;
-            }
-            if (g_slots[core][i].space != space or g_slots[core][i].page != page)
-            {
-                continue;
-            }
-            if (g_slots[core][i].holds == HOLDS_MAX)
-            {
-                return nullptr;
-            }
-            g_slots[core][i].holds++;
-            return reinterpret_cast<void*>(slot_va(core, i));
-        }
-        for (size_t i = 0; i < ACQUIRE_CAPACITY; i++)
-        {
-            if (g_slots[core][i].holds != 0)
-            {
-                continue;
-            }
-            // Kernel data mapping: global, non-user and non-executable.
-            // The parent entries do not set G (Privileged ISA 12.3.1).
-            *slot_entry(core, i) =
-                pa_ppn(pa) | PTE_V | PTE_G | PTE_R | PTE_W | PTE_A | PTE_D;
-            kickos_rv64_fence_w_w();
-            kickos_rv64_sfence_page(slot_va(core, i));
-            g_slots[core][i].space = space;
-            g_slots[core][i].page = page;
-            g_slots[core][i].holds = 1;
-            return reinterpret_cast<void*>(slot_va(core, i));
-        }
-        return nullptr;
-    }
-
-    void window_drop(struct arch_aspace* space, uintptr_t page)
-    {
-        size_t const core = static_cast<size_t>(arch_cpu_id());
-        for (size_t i = 0; i < ACQUIRE_CAPACITY; i++)
-        {
-            if (g_slots[core][i].holds == 0)
-            {
-                continue;
-            }
-            if (g_slots[core][i].space != space or g_slots[core][i].page != page)
-            {
-                continue;
-            }
-            g_slots[core][i].holds--;
-            if (g_slots[core][i].holds != 0)
-            {
-                return;
-            }
-            *slot_entry(core, i) = 0;
-            kickos_rv64_fence_w_w();
-            kickos_rv64_sfence_page(slot_va(core, i));
-            g_slots[core][i].space = nullptr;
-            g_slots[core][i].page = 0;
-            return;
-        }
-    }
-
     struct AsidField
     {
         unsigned bits;   // the width the field spans: the highest bit that stuck, plus one
@@ -717,7 +618,7 @@ void* arch_aspace_acquire(struct arch_aspace* space, uintptr_t va,
     {
         *frame = 0;
     }
-    if (space == nullptr or g_window_leaves == nullptr)
+    if (space == nullptr)
     {
         return nullptr;
     }
@@ -730,57 +631,38 @@ void* arch_aspace_acquire(struct arch_aspace* space, uintptr_t va,
     uintptr_t const off = va & static_cast<uintptr_t>(GRANULE - 1);
     arch_irq_state_t const s = arch_irq_save();
     uint64_t const* const entry = leaf_entry(root_of(space), page);
+    uint64_t desc = 0;
+    if (entry != nullptr)
+    {
+        desc = *entry;
+    }
+    arch_irq_restore(s);
     if (entry == nullptr)
     {
-        arch_irq_restore(s);
         return nullptr;
     }
-    uint64_t const desc = *entry;
     arch_phys_addr_t const out = entry_pa(desc);
     if (frame != nullptr)
     {
         *frame = out;
     }
-    if ((desc & PTE_SW_DEVICE) != 0 or (access == ARCH_ASPACE_WRITE and (desc & PTE_W) == 0))
-    {
-        arch_irq_restore(s);
-        return nullptr;
-    }
-    if (in_kernel_window(out))
-    {
-        arch_irq_restore(s);
-        return reinterpret_cast<void*>(static_cast<uintptr_t>(out) + g_window_delta + off);
-    }
-    void* const slot = window_take(space, page, out);
-    arch_irq_restore(s);
-    if (slot == nullptr)
+    if ((desc & PTE_SW_DEVICE) != 0 or (access == ARCH_ASPACE_WRITE and (desc & PTE_W) == 0)
+        or not in_kernel_window(out))
     {
         return nullptr;
     }
-    return reinterpret_cast<void*>(reinterpret_cast<uintptr_t>(slot) + off);
+    return reinterpret_cast<void*>(static_cast<uintptr_t>(out) + g_window_delta + off);
 }
 
-// An unmatched release is ignored, not a panic: the fault reporter uses this path.
 void arch_aspace_release(struct arch_aspace* space, uintptr_t va)
 {
-    if (space == nullptr or g_window_leaves == nullptr)
-    {
-        return;
-    }
-    uintptr_t const page = va & ~static_cast<uintptr_t>(GRANULE - 1);
-    // Out-of-range addresses cannot hold a window slot.
-    if (not low_half_page(page))
-    {
-        return;
-    }
-    arch_irq_state_t const s = arch_irq_save();
-    window_drop(space, page);
-    arch_irq_restore(s);
+    (void)space;
+    (void)va;
 }
 
 arch_phys_addr_t arch_aspace_frame_at(struct arch_aspace* space, uintptr_t va)
 {
-    if (space == nullptr or g_window_leaves == nullptr)
+    if (space == nullptr)
     {
         return 0;
     }
@@ -802,13 +684,10 @@ arch_phys_addr_t arch_aspace_frame_at(struct arch_aspace* space, uintptr_t va)
     return out;
 }
 
-void kickos_rv64_aspace_boot(uint64_t* user_root, uint64_t* window_leaves, uintptr_t window_va,
-                             uintptr_t window_delta, arch_phys_addr_t pa_lo,
+void kickos_rv64_aspace_boot(uint64_t* user_root, uintptr_t window_delta, arch_phys_addr_t pa_lo,
                              arch_phys_addr_t pa_hi, unsigned phys_bits)
 {
     g_boot_root = user_root;
-    g_window_leaves = window_leaves;
-    g_window_va = window_va;
     g_window_delta = window_delta;
     g_window_pa_lo = pa_lo;
     g_window_pa_hi = pa_hi;
@@ -816,15 +695,6 @@ void kickos_rv64_aspace_boot(uint64_t* user_root, uint64_t* window_leaves, uintp
     g_boot_ppn = satp_of(user_root) & SATP_PPN_MASK;
     g_asid_field = measure_asid_field();
     g_asid_capacity = asid_capacity_of(g_asid_field);
-    for (size_t c = 0; c < KICKOS_NUM_CORES; c++)
-    {
-        for (size_t i = 0; i < ACQUIRE_CAPACITY; i++)
-        {
-            g_slots[c][i].space = nullptr;
-            g_slots[c][i].page = 0;
-            g_slots[c][i].holds = 0;
-        }
-    }
 }
 
 }

@@ -12,6 +12,7 @@
 
 #include <kickos/arch/arch.h>
 #include "ctx_redirect.h"
+#include <kickos/arch/doorbell_part.h>
 #include <kickos/arch/doorbell_protocol.h>
 #include <kickos/arch/percpu.h>
 #include <kickos/arch/rv64_doorbell.h>
@@ -110,7 +111,6 @@ namespace
         }
     }
 
-#if KICKOS_KERNEL_CORES > 1
     using kickos::Atomic;
     using kickos::Order;
     using RowWord = Atomic<uint32_t, Order::RELAXED>;
@@ -230,78 +230,14 @@ namespace
     {
         uint32_t const me = arch_cpu_id();
         IrqRow& row = g_irq_row[me];
-        take_posts(me, row);
+        if constexpr (KICKOS_KERNEL_CORES > 1)
+        {
+            take_posts(me, row);
+        }
         uint32_t const taken = row.raised.load();
         row.raised = 0u;
         return taken;
     }
-#else
-    // Controller state shared by all cores: the kernel's IRQ layer masks a line on whichever
-    // core services it and unmasks it on whichever core its driver runs on.
-    //
-    // A set bit in g_irq_unmasked means unmasked, so zero is the arch.h reset state.
-    uint32_t g_irq_unmasked = 0;
-    uint32_t g_irq_pending = 0;
-
-    // Bit set = the line has a raise no dispatch has taken yet. A set and not one line
-    // identity: a single identity is overwritten by the next producer before the first core's
-    // dispatch consumes it, losing the raise and leaving its driver asleep for good.
-    //
-    // This word owes no fence: raise_line sets sip.SSIP on the calling hart, so the consumer
-    // that must not miss a bit is that hart's own dispatch and doorbell poll, and same-hart
-    // accesses to one address are ordered. A peer's poll may read it stale at no cost.
-    uint32_t g_irq_raised = 0;
-
-    // The three words above are touched from ISR and thread context on any core, and the ISR
-    // path holds no kernel lock, so a plain read-modify-write could let a mask on one core
-    // clobber a rearm's unmask on another and leave the line masked for good. Every mutation
-    // below is one AMO, and none of them orders anything: the "memory" clobber constrains GCC
-    // and not the hardware, and an AMO with .aq and .rl both clear adds no order. A caller that
-    // publishes to one of these words and then reads another owes the fence below.
-    uint32_t load_word(uint32_t const* w)
-    {
-        uint32_t v = 0;
-        __asm volatile("lw %0, 0(%1)" : "=r"(v) : "r"(w) : "memory");
-        return v;
-    }
-
-    void set_bit(uint32_t* w, uint32_t bit)
-    {
-        __asm volatile("amoor.w zero, %0, (%1)" ::"r"(bit), "r"(w) : "memory");
-    }
-
-    // Answers whether THIS caller cleared the bit, so a redelivery happens exactly once when
-    // two cores race for it.
-    bool take_bit(uint32_t* w, uint32_t bit)
-    {
-        uint32_t old = 0;
-        __asm volatile("amoand.w %0, %1, (%2)" : "=&r"(old) : "r"(~bit), "r"(w) : "memory");
-        return (old & bit) != 0;
-    }
-
-    // Store->load, the one order RVWMO does not preserve. FENCE.TSO is not a substitute: it
-    // omits exactly that edge. Inlined: check_image_rules.sh (barrier) reads it out of the functions
-    // that owe it.
-    __attribute__((always_inline)) inline void fence_store_load(void)
-    {
-        __asm volatile("fence rw, rw" ::: "memory");
-    }
-
-    void raise_line(int line)
-    {
-        uint32_t const bit = 1u << line;
-        __asm volatile("amoor.w zero, %0, (%1)" ::"r"(bit), "r"(&g_irq_raised) : "memory");
-        __asm volatile("csrs sip, %0" ::"r"(SIP_SSIP) : "memory");
-    }
-
-    // Takes the whole set and leaves it empty, so a raise landing after this is a new one.
-    uint32_t take_raised(void)
-    {
-        uint32_t taken = 0;
-        __asm volatile("amoswap.w %0, zero, (%1)" : "=r"(taken) : "r"(&g_irq_raised) : "memory");
-        return taken;
-    }
-#endif
 
     [[noreturn]] void rv64_unexpected_interrupt(uint64_t scause)
     {
@@ -553,7 +489,6 @@ int arch_bitband_present(void)
 }
 
 // --- Interrupt controller ---------------------------------------------------
-#if KICKOS_KERNEL_CORES > 1
 // Each body is self-bracketed as arch.h requires, and reads its hart index inside the bracket.
 void arch_irq_mask(int line)
 {
@@ -599,7 +534,10 @@ void arch_irq_clear_pending(int line)
     arch_irq_state_t s = arch_irq_save();
     uint32_t const me = arch_cpu_id();
     IrqRow& row = g_irq_row[me];
-    take_posts(me, row);
+    if constexpr (KICKOS_KERNEL_CORES > 1)
+    {
+        take_posts(me, row);
+    }
     row.pending = row.pending.load() & ~bit;
     row.raised = row.raised.load() & ~bit;
     if (row.raised.load() != 0u)
@@ -619,19 +557,22 @@ bool arch_irq_inject(int irq)
     uint32_t const bit = 1u << irq;
     arch_irq_state_t s = arch_irq_save();
     uint32_t const me = arch_cpu_id();
-    uint32_t const hart = line_hart(irq);
-    if (hart == me)
+    if constexpr (KICKOS_KERNEL_CORES > 1)
     {
-        inject_here(g_irq_row[me], bit);
+        uint32_t const hart = line_hart(irq);
+        if (hart != me)
+        {
+            post_to(hart, me, bit);
+            arch_irq_restore(s);
+            return true;
+        }
     }
-    else
-    {
-        post_to(hart, me, bit);
-    }
+    inject_here(g_irq_row[me], bit);
     arch_irq_restore(s);
     return true;
 }
 
+#if KICKOS_KERNEL_CORES > 1
 // Called with the line masked in its old route's row.
 void arch_irq_route(int line, uint32_t core)
 {
@@ -659,6 +600,7 @@ int arch_irq_line_core(int line)
     }
     return static_cast<int>(line_hart(line));
 }
+#endif
 
 // Whether this hart owes a dispatch a line: its own row's set, or a peer's untaken post.
 int kickos_rv64_inject_owed(void)
@@ -668,105 +610,18 @@ int kickos_rv64_inject_owed(void)
     {
         return 1;
     }
-    for (uint32_t from = 0; from < KICKOS_NUM_CORES; from++)
+    if constexpr (KICKOS_KERNEL_CORES > 1)
     {
-        if (g_posted[from].to[me].load() != g_acked[me].to[from].load())
+        for (uint32_t from = 0; from < KICKOS_NUM_CORES; from++)
         {
-            return 1;
+            if (g_posted[from].to[me].load() != g_acked[me].to[from].load())
+            {
+                return 1;
+            }
         }
     }
     return 0;
 }
-#else
-// Each body is self-bracketed as arch.h requires.
-void arch_irq_mask(int line)
-{
-    if (line < 0 or line >= IRQ_LINES)
-    {
-        return;
-    }
-    arch_irq_state_t s = arch_irq_save();
-    (void)take_bit(&g_irq_unmasked, 1u << line);
-    arch_rv_hw_mask(line);
-    arch_irq_restore(s);
-}
-
-void arch_irq_unmask(int line)
-{
-    if (line < 0 or line >= IRQ_LINES)
-    {
-        return;
-    }
-    uint32_t const bit = 1u << line;
-    arch_irq_state_t s = arch_irq_save();
-    set_bit(&g_irq_unmasked, bit);
-    arch_rv_hw_unmask(line);
-    // A raise latched while the line was masked is redelivered here: sip.SSIP is set with SIE
-    // clear, so it fires at arch_irq_restore.
-    //
-    // The fence is what makes the handshake hold. This writes g_irq_unmasked then reads
-    // g_irq_pending and arch_irq_inject does the reverse, so without a fence on both sides both
-    // writes may sit behind both reads and neither side raises: the bit stays pending, the line
-    // unmasked, and the driver asleep for good. The take only settles which side delivers.
-    // arch_irq_save masks this hart alone, which is no exclusion against a peer.
-    fence_store_load();
-    if (take_bit(&g_irq_pending, bit))
-    {
-        raise_line(line);
-    }
-    arch_irq_restore(s);
-}
-
-void arch_irq_clear_pending(int line)
-{
-    if (line < 0 or line >= IRQ_LINES)
-    {
-        return;
-    }
-    arch_irq_state_t s = arch_irq_save();
-    (void)take_bit(&g_irq_pending, 1u << line);
-    arch_irq_restore(s);
-}
-
-bool arch_irq_inject(int irq)
-{
-    if (irq < 0 or irq >= IRQ_LINES)
-    {
-        return false;
-    }
-    uint32_t const bit = 1u << irq;
-    arch_irq_state_t s = arch_irq_save();
-    if ((load_word(&g_irq_unmasked) & bit) != 0)
-    {
-        raise_line(irq);
-    }
-    else
-    {
-        set_bit(&g_irq_pending, bit);
-        // A rearm may have unmasked the line between the read above and the latch without
-        // seeing this store. Re-read and take the bit back: exactly one side takes it and
-        // delivers.
-        //
-        // Pairs with arch_irq_unmask's fence: the latch must be visible to that hart's take
-        // before this re-read answers, or both sides read stale and no raise is made.
-        fence_store_load();
-        if ((load_word(&g_irq_unmasked) & bit) != 0 and take_bit(&g_irq_pending, bit))
-        {
-            raise_line(irq);
-        }
-    }
-    arch_irq_restore(s);
-    return true;
-}
-
-// Whether a device line is still raised.
-int kickos_rv64_inject_owed(void)
-{
-    uint32_t raised = 0;
-    __asm volatile("lw %0, 0(%1)" : "=r"(raised) : "r"(&g_irq_raised) : "memory");
-    return raised != 0u;
-}
-#endif
 
 // The interrupt leg of the entry (switch.S .Lintr), ISR context with SIE clear.
 //

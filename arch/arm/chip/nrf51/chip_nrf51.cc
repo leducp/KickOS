@@ -30,8 +30,6 @@ extern "C"
 {
     void kickos_armv6m_init(void);
 
-    extern uint32_t _sidata, _sdata, _edata, _sbss, _ebss;
-
     // Read only by the SysTick ns-to-cycles conversion.
     uint32_t SystemCoreClock = 16000000u;
 }
@@ -115,17 +113,7 @@ void arch_shutdown(int status)
 
 void Reset_Handler(void)
 {
-    uint32_t* src = &_sidata;
-    uint32_t* dst = &_sdata;
-    while (dst < &_edata)
-    {
-        *dst++ = *src++;
-    }
-    for (uint32_t* b = &_sbss; b < &_ebss; b++)
-    {
-        *b = 0;
-    }
-    kickos_crt_images_data();
+    kickos_ranges_init();
     kickos_crt_tail();
 }
 

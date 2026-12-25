@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: CECILL-C
 # Copyright (c) 2026 Philippe Leduc
 #
-# QEMU's RV32 `virt` machine. Values from arch_mpu_nocache_support and the PMP commit in
-# arch/riscv/rv32imac/arch_rv32imac.cc; the CLINT layout from the RISC-V Privileged ISA v1.10 and
+# QEMU's RV32 `virt` machine. A PMP entry carries no memory type. Values from the PMP
+# commit in arch/riscv/rv32imac/arch_rv32imac.cc; the CLINT layout from the RISC-V Privileged ISA v1.10 and
 # QEMU's `virt` memory map.
 
 version: 1

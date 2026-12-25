@@ -5,7 +5,6 @@
 // with ARMv7-M.
 
 #include <kickos/arch/arch.h>
-#include "ctx_redirect.h"
 #include <kickos/arch/armv6m_fault_frame.h>
 #include <kickos/arch/armv6m_trap_stack.h>
 #include <kickos/diag.h>
@@ -50,11 +49,6 @@ static_assert(offsetof(struct arch_context, trace_tid) == KICKOS_ARMV6M_CTX_OFF_
               "switch.S telemetry hook expects ctx.trace_tid at F_CTX_TRACE_TID");
 #endif
 
-namespace
-{
-    // gas cannot count the registers in an stmia, so F_TRAP_FRAME is priced against this.
-    constexpr size_t CALLEE_BLOCK_WORDS = 8;
-}
 static_assert(KICKOS_PANIC_STACK_SIZE >= KICKOS_ARMV6M_PANIC_FRAME + KICKOS_ARMV6M_PANIC_DEPTH,
               "KICKOS_PANIC_STACK_SIZE is below what this arch's panic reporter descends");
 static_assert(KICKOS_ARMV6M_IDLE_FRAME
@@ -67,7 +61,8 @@ static_assert(KICKOS_IDLE_STACK_SIZE >= KICKOS_ARMV6M_IDLE_FRAME + KICKOS_ARMV6M
               "KICKOS_IDLE_STACK_SIZE cannot hold an interrupt and the switch it pends below "
               "idle's own frames");
 
-static_assert(CALLEE_BLOCK_WORDS * sizeof(uint32_t) == KICKOS_ARMV6M_TRAP_FRAME,
+// gas cannot count the registers in an stmia.
+static_assert(KICKOS_ARMV6M_TRAP_FRAME == 8u * sizeof(uint32_t),
               "PSP_GUARD's F_TRAP_FRAME prices {r4-r11}: eight words");
 // The SVC class's structural half, scraped by the red-zone gate and derived in
 // armv6m_trap_stack.h.
@@ -132,60 +127,6 @@ namespace
 
 extern "C"
 {
-
-void arch_context_init(struct arch_context* ctx,
-                       void (*entry)(void*), void* arg,
-                       void* stack_base, size_t stack_size,
-                       int privileged)
-{
-    extern void (*kickos_image_thread_return)(void);
-
-    uintptr_t top = reinterpret_cast<uintptr_t>(stack_base) + stack_size;
-    top &= ~static_cast<uintptr_t>(7);
-    uint32_t* sp = reinterpret_cast<uint32_t*>(top);
-
-    uint32_t ret = reinterpret_cast<uint32_t>(kickos_thread_return);
-    if (not privileged)
-    {
-        ret = reinterpret_cast<uint32_t>(kickos_image_thread_return);
-    }
-
-    *(--sp) = 0x01000000u;                              // xPSR (Thumb bit)
-    *(--sp) = reinterpret_cast<uint32_t>(entry) & ~1u;  // PC = entry
-    *(--sp) = ret;                                      // LR: entry returns here
-    *(--sp) = 0;                                        // r12
-    *(--sp) = 0;                                        // r3
-    *(--sp) = 0;                                        // r2
-    *(--sp) = 0;                                        // r1
-    *(--sp) = reinterpret_cast<uint32_t>(arg);          // r0 = arg
-    for (size_t i = 0; i < CALLEE_BLOCK_WORDS; i++)
-    {
-        *(--sp) = 0;
-    }
-
-    ctx->sp = reinterpret_cast<uint32_t>(sp);
-    uint32_t npriv = 1;
-    if (privileged)
-    {
-        npriv = 0;
-    }
-    ctx->npriv = npriv;
-    ctx->resting_npriv = npriv;
-
-    // The PSP guard in PendSV and the SVC fastpath checks against these; `top` is the
-    // aligned high edge.
-    ctx->stack_lo = reinterpret_cast<uint32_t>(stack_base);
-    ctx->stack_hi = static_cast<uint32_t>(top);
-
-    // ctx->kernel_sp IS UNTOUCHED: thread_create seats it before this call, and zero is its
-    // no-block marker.
-}
-
-void arch_ctx_redirect(struct arch_context* ctx, void (*entry)(void* arg),
-                       void* stack_base, size_t stack_size)
-{
-    arch_ctx_redirect_to_block(ctx, entry, stack_base, stack_size);
-}
 
 // --- Fault reporting. HardFault is the whole fault taxonomy on v6-M and there are no
 // fault-status registers, so the stacked frame is the entire dump. ------------

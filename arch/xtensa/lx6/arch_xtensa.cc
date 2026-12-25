@@ -338,21 +338,9 @@ extern "C"
     static LineCell g_irq_unmasked[32] = {};
     // Per core: arch_irq_inject raises INTSET on the CALLING core, so that same core's
     // dispatch must read it.
-#if KICKOS_KERNEL_CORES > 1
     // EVERY line raised here and not yet dispatched, so two raises before one dispatch both
     // survive. Written by its own core alone, under that core's bracket or from its dispatch.
     static kickos::Atomic<uint32_t, kickos::Order::RELAXED> g_inject_set[KICKOS_NUM_CORES] = {};
-#else
-    // ONE line deep: at one kernel core arch.h's one-redelivery-per-IrqLock-region rule is
-    // what keeps a second raise from overwriting the first. The -1 sentinel is spelled per
-    // element because 0 is a valid line.
-    static_assert(KICKOS_NUM_CORES <= 2, "the sentinel below lists one value per core");
-#if KICKOS_NUM_CORES > 1
-    static kickos::Atomic<int, kickos::Order::RELAXED> g_inject_line[KICKOS_NUM_CORES] = {-1, -1};
-#else
-    static kickos::Atomic<int, kickos::Order::RELAXED> g_inject_line[KICKOS_NUM_CORES] = {-1};
-#endif
-#endif
     // A raise landed while masked: latched one-deep, coalesced, redelivered at unmask.
     // Serialised by the kernel lock at every access, unlike g_irq_unmasked: no ISR-context
     // path reaches it.
@@ -593,26 +581,14 @@ void kickos_lx6_dispatch_l1(void)
         uint32_t bit = 1u << SW_INT_L1;
         __asm volatile("wsr.intclear %0; rsync" ::"a"(bit) : "memory");
         phys_int_disable(bit);
-#if KICKOS_KERNEL_CORES > 1
         uint32_t raised = g_inject_set[arch_cpu_id()];
         g_inject_set[arch_cpu_id()] = 0u;
-        for (int line = 0; line < 32 and raised != 0u; line++)
+        while (raised != 0u)
         {
-            uint32_t const one = 1u << static_cast<unsigned>(line);
-            if ((raised & one) != 0u)
-            {
-                raised = raised & ~one;
-                kickos_isr_irq(line);
-            }
-        }
-#else
-        int line = g_inject_line[arch_cpu_id()];
-        g_inject_line[arch_cpu_id()] = -1;
-        if (line >= 0)
-        {
+            int const line = __builtin_ctz(raised);
+            raised = raised & (raised - 1u);
             kickos_isr_irq(line);
         }
-#endif
     }
 
     // A CPU interrupt several routes share is demuxed ONCE.
@@ -803,12 +779,6 @@ bool arch_mpu_region_encodable(uintptr_t base, size_t size)
     return (base & 15u) == 0 and (size & 15u) == 0;
 }
 
-// The classic ESP32 cache covers external flash and PSRAM only; the arena is internal SRAM.
-int arch_mpu_nocache_support(void)
-{
-    return ARCH_MPU_NOCACHE_ALREADY;
-}
-
 
 
 // --- The kernel-owned mask for a REAL device line -----------------------------
@@ -872,11 +842,7 @@ void arch_irq_unmask(int line)
     if (g_irq_pending[l].test())
     {
         g_irq_pending[l].clear();
-#if KICKOS_KERNEL_CORES > 1
         g_inject_set[arch_cpu_id()] = g_inject_set[arch_cpu_id()].load() | (1u << l);
-#else
-        g_inject_line[arch_cpu_id()] = static_cast<int>(l);
-#endif
         uint32_t bit = 1u << SW_INT_L1;
         phys_int_enable(bit);
         __asm volatile("wsr.intset %0; rsync" ::"a"(bit) : "memory");
@@ -884,8 +850,8 @@ void arch_irq_unmask(int line)
     arch_irq_restore(s);
 }
 
-// Above one kernel core it also discards every raise of the line this core holds: its inject
-// latch and a peer's post not yet taken. Other posts the take finds go back to this core's
+// Discards every raise of the line this core holds: its latch, its inject set, and above one
+// kernel core a peer's post not yet taken. Other posts the take finds go back to this core's
 // own doorbell.
 void arch_irq_clear_pending(int line)
 {
@@ -896,10 +862,10 @@ void arch_irq_clear_pending(int line)
     assert_line_core(line);
     arch_irq_state_t s = arch_irq_save();
     g_irq_pending[static_cast<unsigned>(line) & 31u].clear();
-#if KICKOS_KERNEL_CORES > 1
     uint32_t const me = arch_cpu_id();
     uint32_t const bit = 1u << (static_cast<unsigned>(line) & 31u);
     g_inject_set[me] = g_inject_set[me].load() & ~bit;
+#if KICKOS_KERNEL_CORES > 1
     uint32_t const rest = take_owed(me) & ~bit;
     if (rest != 0u)
     {
@@ -998,12 +964,8 @@ bool arch_irq_inject(int irq)
         }
 #endif
         // Recorded BEFORE the doorbell rings: the dispatcher reads it.
-#if KICKOS_KERNEL_CORES > 1
         g_inject_set[arch_cpu_id()] =
             g_inject_set[arch_cpu_id()].load() | (1u << (static_cast<unsigned>(irq) & 31u));
-#else
-        g_inject_line[arch_cpu_id()] = irq;
-#endif
         uint32_t bit = 1u << SW_INT_L1;
         // Enabled JUST-IN-TIME, disabled again by the dispatcher: the ROM boots with int 7
         // pending, so a doorbell left enabled at rest storms the level-1 handler.

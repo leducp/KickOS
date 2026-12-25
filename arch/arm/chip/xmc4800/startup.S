@@ -23,9 +23,4 @@ g_isr_vector:
     .endr
     .size g_isr_vector, . - g_isr_vector
 
-    .text
-    .thumb_func
-NMI_Handler:
-    b       .
-
     .end

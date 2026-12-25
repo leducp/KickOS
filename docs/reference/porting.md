@@ -1736,10 +1736,8 @@ windows, does real work and can RUN OUT.
 **`ARCH_ASPACE_ACQUIRE_MIN` (`arch/include/kickos/arch/arch.h`) is how many are holdable at once
 per core, and a windowed backend sizes its pool for that figure and `static_assert`s against it.**
 The figure counts OUTSTANDING CALLS and not distinct pages: two acquires of one page are two holds
-unless the backend counts references. `arch/riscv/rv64imac/aspace_rv64imac.cc` is the worked
-windowed backend: `ACQUIRE_CAPACITY`, a per-core slot table, and the `static_assert` against this
-figure. `arch/arm64/armv8a/aspace_armv8a.cc` carries the assert in the shape an UNBOUNDED port
-fills in, its acquire being an addition and its release a no-op.
+unless the backend counts references. The three backends in the tree map all their memory: the
+acquire is an addition, the release a no-op, and a frame outside what the kernel maps answers null.
 
 **An alias holds until its holder next unmasks, and no longer.** Nothing pins the frame or the
 tables an acquire walked: above one kernel core, an edit of the space that removes a leaf or
@@ -2480,9 +2478,8 @@ granule and returns 0; the sim returns its host's page.
 | != 0 | 1 | power of two, >= `min` | the size | ARM PMSAv6 (256), PMSAv7 (32), RISC-V PMP NAPOT (8) |
 | != 0 | 0 | multiple of `min` | `min` | ARM PMSAv8 (32), NXP SYSMPU (32), RX (16) |
 
-On a v8-M chip the mode depends on the posture: `arch_arm_pmsav8.cc`, which defines
-`pow2() == 0`, enters the link only at `KICKOS_HAVE_MPU=1`, so a flat build of the same chip
-shapes regions with the v7-M power-of-two fallback.
+Both figures come from the chip file, so a flat build rounds and checks by the same row as an
+enforcing build of the same chip.
 
 **`KICKOS_TLS` is a fourth leg where the arch selects `ARCH_TLS_FROM_SP`, and there it overrides
 the table for one size.** With the knob on, a block whose rounded size is exactly
@@ -2946,12 +2943,12 @@ ARMv8-M part: Mainline is a superset of v7-M for everything the arch layer touch
 critical section, DWT, SysTick, NVIC, PendSV/SVCall -- so a new arch would duplicate a large,
 identical backend to swap one file. The chip reuses `armv7m` verbatim and opts into PMSAv8
 through its chip file's `pmsav8` unit (`KICKOS_ARM_PMSAV8_SOURCE`), which pulls the PMSAv8 TU into
-the chip library so the v7-M fallback TUs are never extracted. A v7-M chip's unit never adds it and
-its fallback stands. Selection is by presence-in-link, not by an `#ifdef` fork inside one
+the chip library so the v7-M commit and encoder are never extracted. A v7-M chip's unit never adds
+it and its fallback stands. Selection is by presence-in-link, not by an `#ifdef` fork inside one
 function -- and the overridden symbol is `kickos_arch_mpu_commit` (the deferred-commit seam),
-never `arch_mpu_apply`, which stays the shared stash. The posture matters: the PMSAv8 TU enters
-the link only at `KICKOS_HAVE_MPU=1`, so a non-enforcement build of the SAME chip still takes the
-v7-M pow2 fallback (`arch/seam_defaults.cmake`).
+never `arch_mpu_apply`, which stays the shared stash. The PMSAv8 TU enters the link only at
+`KICKOS_HAVE_MPU=1`. A flat build of the same chip programs no region, and still admits any window
+that is a multiple of 32 bytes on a 32-byte boundary, as the enforcing one does.
 
 ### RXv3 RX MPU (`rx72m`)
 

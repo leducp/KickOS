@@ -16,7 +16,7 @@ kickos_add_unit_test(NAME grant_nocache
           "${PROJECT_SOURCE_DIR}/kernel/thread/thread.cc"
           "${PROJECT_SOURCE_DIR}/kernel/init/instance.cc"
   INCLUDES $<TARGET_PROPERTY:kickos_kernel,INCLUDE_DIRECTORIES>
-           "${PROJECT_SOURCE_DIR}/tests/unit/common"
+           "${PROJECT_SOURCE_DIR}/tests/unit/common" "${PROJECT_SOURCE_DIR}/arch/common"
   DEFINITIONS $<TARGET_PROPERTY:kickos_kernel,COMPILE_DEFINITIONS>)
 target_compile_options(grant_nocache PRIVATE -ffunction-sections -fdata-sections)
 target_link_options(grant_nocache PRIVATE -Wl,--gc-sections)

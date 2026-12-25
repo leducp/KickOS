@@ -64,10 +64,9 @@ real table.
 The table itself is shorter in meaning. `KICKOS_CORE_VECTORS_V6M` leaves slots 4, 5 and 6 empty:
 ARMv6-M has no MemManage, BusFault or UsageFault exception. Every fault is a HardFault (Stop 11).
 
-`Reset_Handler` on the nRF51 is C, as on the reference chip, but it copies the kernel's `.data`
-and clears its `.bss` with two plain loops instead of calling `kickos_ranges_init`. Then
-`kickos_crt_images_data` copies every image's data, and `kickos_crt_tail` runs the constructors,
-calls `arch_init` and enters `kmain`, exactly as in [Power-on](01-power-on.md).
+`Reset_Handler` on the nRF51 is C, as on the reference chip: `kickos_ranges_init` copies and clears
+memory from the two tables, then `kickos_crt_tail` runs the constructors, calls `arch_init` and
+enters `kmain`, exactly as in [Power-on](01-power-on.md).
 
 **Try it:** connect, then before `continue`:
 ```
@@ -179,7 +178,7 @@ $2 = 0xfffffff9
 [Reference: porting, context switch and first-thread start](../reference/porting.md)
 
 ### Stop 5: the Thumb-1 save, one word shorter
-**Where:** `arch/arm/armv6m/switch.S`, `PendSV_Handler`; `arch/arm/armv6m/arch_armv6m.cc`,
+**Where:** `arch/arm/armv6m/switch.S`, `PendSV_Handler`; `arch/arm/common/arch_arm_common.cc`,
 `arch_context_init`; `arch/arm/armv6m/include/kickos/arch/context.h`, `struct arch_context`
 
 The job is the same as on the reference: the hardware has already pushed the eight caller-saved

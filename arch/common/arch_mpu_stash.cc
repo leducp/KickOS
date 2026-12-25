@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Philippe Leduc
 //
 // The deferred-commit stash of every backend whose switch is pended (PendSV on ARM, msip on
-// rv32imac), in a member of its own so a host gate can drive it (tests/unit/mpuskip).
+// rv32imac, SWINT on RX), in a member of its own so a host gate can drive it (tests/unit/mpuskip).
 //
 // arch_mpu_apply runs on the OUTGOING thread and the physical swap comes later: programming the
 // hardware there would run the outgoing thread under the INCOMING thread's regions. It only
@@ -20,8 +20,8 @@
 // earlier switch still addresses valid storage; of two switch_book calls under one lock the
 // second names the thread the switch lands on.
 //
-// Global for rv32imac's commit, which reads it in place: a call would cost the msip switch
-// path a frame its red zone does not reserve.
+// Global for the commits of rv32imac and RX, which read it in place: a call would cost rv32imac's
+// msip switch path a frame its red zone does not reserve.
 extern "C"
 {
     struct arch_mpu_encoded const* g_pend_image = nullptr;

@@ -206,28 +206,6 @@ namespace
     // bit set = a raise landed on this soft line while masked, latched one-deep and
     // redelivered through the SWINT2 doorbell at unmask.
     uint32_t g_irq_pending = 0;
-
-#ifndef KICKOS_RX_MPU_TRACE
-#define KICKOS_RX_MPU_TRACE 0
-#endif
-#if KICKOS_RX_MPU_TRACE
-    void rx_mpu_mark(char c)
-    {
-        constexpr uintptr_t SSR = KICKOS_BOARD_CONSOLE_BASE + 0x04; // TDRE = b7
-        constexpr uintptr_t TDR = KICKOS_BOARD_CONSOLE_BASE + 0x03;
-        uint32_t spin = 0;
-        while ((r8(SSR) & (1u << 7)) == 0)
-        {
-            if (++spin > 200000u)
-            {
-                return; // a wedged FIFO must not block the localizer itself
-            }
-        }
-        r8(TDR) = static_cast<uint8_t>(c);
-    }
-#else
-    inline void rx_mpu_mark(char) {}
-#endif
 }
 
 extern "C"
@@ -596,7 +574,6 @@ void kickos_rx_fault_report(uint32_t cause, uint32_t* saved)
     kickos_fault_report_begin();
     uint32_t const pc = saved[0];
     uint32_t const psw = saved[1];
-    rx_mpu_mark('F'); // raw, pre-console: an exception fired rather than a hang
     kpanic_enter();
 #if KICKOS_HAVE_MPU
     // The access exception (+0x54) IS the RX MPU violation, and the RX MPU checks user mode
@@ -734,7 +711,7 @@ uint32_t arch_mpu_encode(struct arch_mpu_region const* regions, size_t n,
     return kickos::rxv3::rx_mpu_encode(regions, n, out);
 }
 
-static struct arch_mpu_encoded const* g_pend_image = nullptr;
+extern "C" struct arch_mpu_encoded const* g_pend_image; // arch/common/arch_mpu_stash.cc
 
 // The region words the MPU holds, and whether that record may be believed. A commit
 // programs only the slots whose words differ from it, so anything that writes a region or
@@ -755,15 +732,6 @@ static_assert(MPU_REGION_COUNT <= ARCH_MPU_ENCODED_SLOTS,
 static_assert(ARCH_MPU_ENCODED_SLOTS <= MPU_REGION_COUNT,
               "this part cannot hold a full per-thread set; refuse, never drop the top slots");
 
-[[gnu::hot]]
-void arch_mpu_apply(struct arch_mpu_region const* regions, size_t n,
-                    struct arch_mpu_encoded const* image)
-{
-    (void)regions;
-    (void)n;
-    g_pend_image = image;
-}
-
 // Programs the stashed set after the physical swap. The SWINT path already runs with
 // PSW.I=0; the bracket covers any other caller.
 [[gnu::hot]]
@@ -775,10 +743,6 @@ void kickos_arch_mpu_commit(void)
     {
         arch_irq_restore(irq);
         return;
-    }
-    if (g_in_isr)
-    {
-        rx_mpu_mark('[');
     }
     // Overlaps OR their permission bits with the background (UM sec.17.1.4), so MPBAC must
     // stay 0 or every user thread is silently granted. MPOPI.INV clears any stale region V
@@ -836,49 +800,12 @@ void kickos_arch_mpu_commit(void)
         uint32_t const mpu_sync = r32(MPU_MPEN);
         __asm volatile("" ::"r"(mpu_sync) : "memory");
     }
-    if (g_in_isr)
-    {
-        rx_mpu_mark(']');
-    }
     arch_irq_restore(irq);
 }
 
-// THE STASH IS RESTORED, and that is this entry's whole reason to exist: a switch to another
-// thread may already be pended behind the caller, and the stash is ONE cell. Leaving this set
-// in it would have the epilogue program the CALLER's regions onto the incoming thread, which
-// would then run under them until the next switch re-stashed. Self-bracketed: an interrupt
-// between the two writes below could decide a switch, and the restore would then drop the
-// image that switch stashed.
-void arch_mpu_apply_now(struct arch_mpu_region const* regions, size_t n,
-                        struct arch_mpu_encoded const* image)
-{
-    (void)regions;
-    (void)n;
-    arch_irq_state_t const irq = arch_irq_save();
-    struct arch_mpu_encoded const* const pend = g_pend_image;
-    g_pend_image = image;
-    kickos_arch_mpu_commit();
-    g_pend_image = pend;
-    arch_irq_restore(irq);
-}
 #else
 [[gnu::hot]]
-void arch_mpu_apply(struct arch_mpu_region const* regions, size_t n,
-                    struct arch_mpu_encoded const* image)
-{
-    (void)regions;
-    (void)n;
-    (void)image;
-}
-[[gnu::hot]]
 void kickos_arch_mpu_commit(void) {}
-
-// Nothing is deferred on this backend, so the set is already live when apply returns.
-void arch_mpu_apply_now(struct arch_mpu_region const* regions, size_t n,
-                        struct arch_mpu_encoded const* image)
-{
-    arch_mpu_apply(regions, n, image);
-}
 #endif
 
 // 16-byte pages: RSPAGEn/REPAGEn hold addr[31:4], any page-granular bounds.
@@ -893,13 +820,6 @@ bool arch_mpu_region_encodable(uintptr_t base, size_t size)
         return false;
     }
     return (base & (RX_MPU_PAGE - 1u)) == 0 and (size & (RX_MPU_PAGE - 1u)) == 0;
-}
-
-// An RX MPU region pair encodes permissions only, and every RX part in tree runs the arena
-// uncached, so a nocache request is already satisfied.
-int arch_mpu_nocache_support(void)
-{
-    return ARCH_MPU_NOCACHE_ALREADY;
 }
 
 // Rule 7 (arch.h): bit-band is a Cortex-M alias window, and an RX link resolves this seam
@@ -1058,7 +978,6 @@ void arch_idle_wait(void)
 // GCC emits the full GPR save and RTE for these.
 __attribute__((interrupt)) void kickos_rx_timer_isr(void)
 {
-    rx_mpu_mark('T');
     g_in_isr = g_in_isr + 1;
     // No stop-and-clear here: ktime_on_timer disarms before it reads the queue, and
     // arch_timer_disarm stops CMTW0 BEFORE dropping the IR flag, so no match can re-latch

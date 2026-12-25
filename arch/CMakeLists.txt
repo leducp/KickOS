@@ -61,8 +61,6 @@ endif()
 set(KICKOS_SEAM_DEFAULTS_ARM
   ${KICKOS_SEAM_DEFAULTS_DIR}/arch_bitband_present_default.cc
   ${KICKOS_SEAM_DEFAULTS_DIR}/arch_idle_wait_default.cc
-  arm/common/arch_mpu_nocache_support_default.cc
-  arm/common/arch_mpu_region_encodable_default.cc
   ${KICKOS_SEAM_DEFAULTS_DIR}/arch_shutdown_default.cc
   arm/common/arch_reboot_default.cc
   arm/common/kickos_arch_mpu_commit_default.cc)
@@ -236,7 +234,7 @@ if(KICKOS_CHIP AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/${KICKOS_ARCH_FAMILY}/chi
 
   # The PMSAv8 backend (a v8-M chip file's pmsav8 unit) goes into the chip archive, never the
   # armv7m arch list: v6-M/v7-M must never link it, and from the chip archive its
-  # kickos_arch_mpu_commit and arch_mpu_region_encodable win over the arch fallbacks.
+  # kickos_arch_mpu_commit wins over the arch fallback.
   if(KICKOS_HAVE_MPU AND KICKOS_ARM_PMSAV8_SOURCE)
     list(APPEND _chip_src "${KICKOS_ARM_PMSAV8_SOURCE}")
   endif()
