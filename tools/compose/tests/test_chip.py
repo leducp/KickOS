@@ -58,36 +58,6 @@ SMALL_APERTURES = """apertures:
   - { window: [0x40000000, 0x20000000], ref: "p.2" }
 """
 
-HAND_MMAP = """#include <stdint.h>
-namespace kickos::sm::mmap
-{
-    constexpr uintptr_t UART_BASE = 0x40001000u;
-    constexpr uintptr_t PORTA_BASE = 0x40002000u;
-    constexpr uintptr_t PORT_STRIDE = 0x100u;
-    constexpr uintptr_t SCU_TRAP_BASE = 0x50000160u;
-    constexpr uintptr_t PLL_REGS = 0x50000710u;
-}
-"""
-
-HAND_IRQ = """namespace kickos::sm::irq
-{
-    enum node : int
-    {
-        UART_RX = 5,
-        UART_TX_IRQ = 6,
-    };
-}
-"""
-
-HAND_LIMITS = """#define KICKOS_MAX_IRQ 40
-#define KICKOS_IRQ_FREE_BASE 30
-#define KICKOS_CHIP_DCACHE 1
-#define KICKOS_CHIP_MEMORY_TYPE 1
-#define KICKOS_CHIP_SILENT_BUS_GATE 0
-#define KICKOS_CHIP_REGION_GRANULE 32
-#define KICKOS_CHIP_REGION_POW2 1
-"""
-
 
 def routed(mux, word):
     """The selector `word` routes its pin by, as the kernel reads it, or None."""
@@ -116,15 +86,6 @@ class Generated(unittest.TestCase):
         described, board = chip.read(path or self.path, report)
         self.assertEqual([str(r) for r in report.refusals], [])
         return chip.view_of(described, arch, board)
-
-    def header(self, name, text):
-        path = os.path.join(self.scratch, "hand", name)
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        self.write(path, text)
-        return path
-
-    def compare(self, name, text):
-        return chip.compare(self.view(), self.header(name, text), COMPILER)
 
     def test_mmap_names_values_and_refs(self):
         text = chip.generate(self.view())["chip_mmap.h"]
@@ -504,38 +465,6 @@ class Generated(unittest.TestCase):
                 outputs = chip.generate(self.view(os.path.join(PLATFORM, name, "chip.yaml"), arch))
                 self.assertEqual(sorted(outputs), sorted(chip.INCLUDE_OUTPUTS + chip.CHIP_OUTPUTS))
 
-    def test_the_generated_headers_pass_their_own_compare(self):
-        outputs = chip.generate(self.view())
-        for name in ("chip_mmap.h", "irq.h", "chip_limits.h"):
-            with self.subTest(header=name):
-                self.assertEqual(self.compare(name, outputs[name]), None)
-
-    def test_a_hand_header_agrees(self):
-        self.assertEqual(self.compare("chip_mmap.h", HAND_MMAP), None)
-        self.assertEqual(self.compare("irq.h", HAND_IRQ), None)
-        self.assertEqual(self.compare("chip_limits.h", HAND_LIMITS), None)
-
-    def test_a_planted_difference_shows(self):
-        plants = [
-            ("chip_mmap.h", HAND_MMAP, "UART_BASE = 0x40001000u", "UART_BASE = 0x40001004u"),
-            ("chip_mmap.h", HAND_MMAP, "constexpr uintptr_t PORT_STRIDE", "constexpr uint32_t PORT_STRIDE"),
-            ("chip_mmap.h", HAND_MMAP, "namespace kickos::sm::mmap", "namespace kickos::small::mmap"),
-            ("irq.h", HAND_IRQ, "UART_RX = 5", "UART_RX = 4"),
-            ("irq.h", HAND_IRQ, "enum node : int", "enum node : unsigned"),
-            ("irq.h", HAND_IRQ, "enum node : int", "enum line : int"),
-            ("chip_limits.h", HAND_LIMITS, "KICKOS_MAX_IRQ 40", "KICKOS_MAX_IRQ 41"),
-            ("chip_limits.h", HAND_LIMITS, "#define KICKOS_IRQ_FREE_BASE 30\n", ""),
-        ]
-        for name, text, old, new in plants:
-            with self.subTest(plant=new):
-                self.assertNotEqual(self.compare(name, text.replace(old, new)), None)
-
-    def test_a_header_sharing_nothing_is_refused(self):
-        hand = self.header("chip_mmap.h", "#include <stdint.h>\nnamespace kickos::sm::mmap { constexpr uintptr_t X = 1; }\n")
-        report, said, status = chip.run(self.path, "armv7m", header=hand, compiler=COMPILER)
-        self.assertEqual(status, 1)
-        self.assertIn("declares none", said[0])
-
     def test_the_cli_writes_only_what_changed(self):
         include = os.path.join(self.scratch, "out", "include")
         chip_dir = os.path.join(self.scratch, "out", "chip")
@@ -560,15 +489,6 @@ class Generated(unittest.TestCase):
         self.assertIn("chip.line-range", said.getvalue())
         self.assertFalse(os.path.exists(out))
 
-    def test_the_cli_compares(self):
-        hand = self.header("irq.h", HAND_IRQ)
-        arguments = ["chip", self.path, "--arch", "armv7m", "--compare", hand, "--cxx", " ".join(COMPILER)]
-        with contextlib.redirect_stdout(io.StringIO()):
-            self.assertEqual(main(arguments), 0)
-            self.write(hand, HAND_IRQ.replace("UART_RX = 5", "UART_RX = 3"))
-            self.assertEqual(main(arguments), 1)
-            self.assertEqual(main(arguments[:-2]), 1)
-
     def test_a_wrong_or_unknown_arch_is_refused(self):
         report = Report()
         described, board = chip.read(self.path, report)
@@ -576,22 +496,6 @@ class Generated(unittest.TestCase):
             with self.subTest(arch=arch):
                 with self.assertRaises(chip.Failure):
                     chip.view_of(described, arch)
-
-    def test_a_compiler_that_does_not_run_fails(self):
-        with self.assertRaises(chip.Failure):
-            chip.compare(self.view(), self.header("irq.h", HAND_IRQ), ["/nonexistent/c++"])
-
-    def test_a_name_in_a_comment_is_not_declared(self):
-        hand = self.header("irq.h", HAND_IRQ + "// TIMER_TICK lives elsewhere\n")
-        self.assertIn("TIMER_TICK", chip.absent_from(self.view(), hand, "irq.h"))
-        self.assertEqual(self.compare("irq.h", HAND_IRQ + "// TIMER_TICK lives elsewhere\n"), None)
-
-    def test_nothing_generated_to_compare_is_refused(self):
-        self.write(self.path, SMALL.replace(", lines: { rx: 5, tx: { number: 6, ref: \"p.11\", symbol: UART_TX_IRQ } }",
-                                            "").replace(", lines: { tick: 7 }", ""))
-        report, said, status = chip.run(self.path, "armv7m", header=self.header("irq.h", HAND_IRQ), compiler=COMPILER)
-        self.assertEqual(status, 1)
-        self.assertIn("nothing to compare", said[0])
 
     def test_two_region_units_in_one_build_fail(self):
         text = SMALL.replace("protection: { unit: pmsav7, granule: 32, covers_devices: true, memory_type: true }\n",
@@ -608,10 +512,6 @@ class Generated(unittest.TestCase):
         with contextlib.redirect_stderr(io.StringIO()):
             status = main(["chip", self.path, "--arch", "rv32imac", "--include-dir", out, "--chip-dir", out])
         self.assertEqual(status, 4)
-
-    def test_a_compare_of_another_header_fails(self):
-        with self.assertRaises(chip.Failure):
-            chip.run(self.path, "armv7m", header=self.header("chip_tables.h", ""), compiler=COMPILER)
 
     def test_the_described_chips_keep_the_values_their_headers_had(self):
         golden = {
@@ -1045,9 +945,8 @@ class Generated(unittest.TestCase):
             path = os.path.join(scratch, "chip.yaml")
             with open(path, "wb") as stream:
                 stream.write(b"chip: \xff\n")
-            report, said, status = chip.run(path, "armv7m", scratch, scratch)
+            report = chip.run(path, "armv7m", scratch, scratch)
         self.assertEqual([(r.path, r.line, r.rule) for r in report.refusals], [(path, 1, "form.unreadable")])
-        self.assertIsNone(status)
 
     def test_a_chip_file_alone_wires_no_pin(self):
         alone = chip.generate(self.view(os.path.join(PLATFORM, "stm32f411", "chip.yaml")))["board_pins.h"]

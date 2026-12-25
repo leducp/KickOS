@@ -92,8 +92,7 @@ metadata declares, as `lines: { irq: /raw/usic0/sr1 }`.
 | `manual` | string | yes | the document the values come from, with its version, which opens every header generated from the file |
 | `arch` | string | unless `cores` gives one per cluster | the kernel architecture |
 | `protection` | mapping | unless per cluster | see below |
-| `cores` | mapping | no | a core count range, `smp` and, on an armv8a view of several cores and on no other, `release`, what starts a core other than the first where no firmware answers PSCI: `chip` for a mechanism of the chip's own, or `psci` for none, PSCI alone starting one; on a part whose cores are protected differently, one entry per cluster, each with its `protection`, and on a multi-architecture part also its `arch`, count range, `smp` and `line_offset`, the number its controller adds to a source number |
-| `clusters_coherent` | boolean | no | on a multi-architecture part, whether the clusters' caches are coherent with each other; absent is read as `false` |
+| `cores` | mapping | no | a core count range, `smp`, whether the cores of one cluster see one memory coherently, absent being read as `false`, and, on an armv8a view of several cores and on no other, `release`, what starts a core other than the first where no firmware answers PSCI: `chip` for a mechanism of the chip's own, or `psci` for none, PSCI alone starting one; on a part whose cores are protected differently, one entry per cluster, each with its `protection`, and on a multi-architecture part also its `arch`, count range, `smp` and `line_offset`, the number its controller adds to a source number |
 | `partition_gate` | mapping | no | a bus-enforced assignment of devices to nodes: its `kind` (`apm`, `accessctrl`, `rdc`), and either the `device` it is programmed through, a per-peripheral gate each device names its register in by `gate_register` with the registers no node is assigned `never_assigned` (each a name and its offset), or its `gates`, each a device of the chip with the `regions` it holds (its catch-all among them), the device `ranges` it fronts, the `memory` it fronts for every other node, and the ranges every other node's `kernel` holds through it, each a `window` and its `access` |
 | `data_cache` | boolean | no | whether a data cache sits over the part's RAM; absent is read as `true` |
 | `esptool_image` | list | no | where the ROM boots only esptool's image format, the `elf2image` options of that image, each a word |
@@ -141,7 +140,7 @@ which case its `window` or `ports` is required, so its reserved range is checked
 and a device reached through system registers alone, as the generic timer is, says so with
 `sysreg: true` instead; `host: true` for a device the host reaches for it, with no window, which
 only a part the host runs has, its unit being `mprotect`; `privileged_registers` for registers
-inside the window only privilege can write; `module_gate: true` when a register inside each
+inside a device window only privilege can write; `module_gate: true` when a register inside each
 channel's window reaches the whole module; `classes`, on a device a board may wire, a mapping
 from each class the device can run (`i2c`, `spi`, `uart`) to the roles of its pins, in the
 order the class reads them, each the device's signal of that name or `{ role: signal }`, and an
@@ -347,22 +346,17 @@ file states what the part is, never a verdict -- and each name says where it may
 | `device_not_isolated` | task | a device grant the unit cannot see | `covers_devices: false` (the K64F) |
 | `coarse_gate` | task | a gate wider than the window, so the neighbours come along | a `device_gate` wider than the window, a whole-port register bank, or the channels of a `module_gate` module held by different tasks, the kernel's console counting as one |
 | `bus_master` | task | a device that writes memory by physical address | `bus_master: true` (DMA engines, virtio, Ethernet and USB controllers) |
-| `cached_incoherent` | composition | a `cached` region shared without coherence | `clusters_coherent: false`, `data_cache`, or a `bus_master` reaching the region |
+| `cached_incoherent` | composition | a `cached` region shared without coherence | `data_cache`, `cores` `smp`, or a `bus_master` reaching the region |
 
 A platform-wide limitation is accepted once, at the top of the composition; one that belongs to
 a grant is accepted on the task holding it, so the risk sits beside the grant that takes it, and
 for a window of `dynamic_devices`, which no task holds, at the top of the composition. A
-name nothing in the composition needs is refused, so a stale acceptance cannot hide a change.
-Need is judged across every build of the part from the chip and board files alone, so one file
-fits every build of its board: a name only some builds need, as `no_protection` is needed by a
-build with a region unit off, is admitted when listed against a build that enforces it, and a
-name the files rule out is refused, as `device_not_isolated` is where the unit covers devices and
-`no_protection` where every unit translates, a translating unit never being built off. On
+name nothing in the composition needs changes nothing and is admitted, so one file fits every
+build of its board: `no_protection`, which a build with its region unit off needs, may stay
+listed against a build that enforces it. On
 a part whose clusters are protected differently and share one `arch`, as the ESP32-C6's are, a
 composition names no cluster, and the limitations derived are the union of every cluster's.
-Under `no_protection` no grant is enforced, so no grant-level limitation is demanded; listing
-one is refused as unneeded where no build of the part enforces a grant, and admitted where a
-build that enforces would demand it. A device that a pin's `gpio` function names holds that pin, so
+Under `no_protection` no grant is enforced, so no grant-level limitation is demanded. A device that a pin's `gpio` function names holds that pin, so
 granting it to a task while the board spends one of its pins elsewhere (console, LEDs, parts,
 buses or reserved pins) needs `coarse_gate` on that task.
 Port I/O is not on the list: it has a real grant.
@@ -503,11 +497,10 @@ by name, and a `core_mask` of 0 leaves the task unpinned.
 
 ```text
 header    magic u32, version u16, flags u16 (ends: never / on a task),
-          ends_task u16, task_count u16, grant_count u16, ref_count u16, priv_count u16,
-          region_count u16, strings_size u32, init_priority u8 (the init's `priority`),
-          rsv0 u8, pin_count u16, rsv2 u32 (both rsv zero); the arrays follow in this order:
-          task[], grant[], ref[], priv[], region[], pin[] (each a pin's number, u16), then the
-          strings
+          ends_task u16, task_count u16, grant_count u16, ref_count u16, region_count u16,
+          pin_count u16, strings_size u32, init_priority u8 (the init's `priority`),
+          rsv0 u8[7] (zero); the arrays follow in this order:
+          task[], grant[], ref[], region[], pin[] (each a pin's number, u16), then the strings
 
 task      name u32, block u32 (a packaged driver's ring block in bytes, or 0),
           entry (a pointer: user code, or a packaged driver's instance),
@@ -535,13 +528,10 @@ grant     kind u8 (endpoint_serve, endpoint_use, notification, window, ports, re
           grant's place in the spawn's window list, or none),
           base u64 (a window's PHYSICAL base, or a port range's first port),
           size u32 (bytes, or ports), line_index u16, line u16 (the source number the kernel
-          takes), priv_first u16, priv_count u16 -> priv[]: the privileged registers inside it,
-          badge u32 (an endpoint use's badge, its slot mask and its rights, which the init mints the
-          delegated copy with; 0 for none)
+          takes), badge u32 (an endpoint use's badge, its slot mask and its rights, which the init
+          mints the delegated copy with; 0 for none), rsv0 u32 (zero)
 
 ref       task u16
-priv      offset u16, width u8 (1, 2 or 4 bytes): left out of the task's direct reach; the
-          bits a write may carry are kernel policy and stay in the kernel's allowlist
 region    name u32, size u32, flags u8 (uncached)
 strings   the names, NUL-terminated
 ```
@@ -591,11 +581,6 @@ the user share, which the partition build places in node 0's declaration order a
 every node mapping it needs; the init maps it at the share's base plus that offset and never
 reserves it.
 
-A privileged register's width is the kernel call that writes it, the chip file stating none: a
-port register is one byte through `kos_port_reg_write`, a memory register a 32-bit word through
-`kos_periph_reg_write`. A device's registers are one run of `priv[]`, which every window of that
-device names.
-
 **The table carries every device fact the init needs, so no kernel device catalogue is
 required.** A window grant states its physical base and size, a port grant its first port and
 count, and the kind says which: the init hands exactly those to the spawn, and the kernel checks
@@ -614,14 +599,14 @@ installed beside the package's CMake files, where `kickos_compose` finds it.
 | section | contents | from |
 | --- | --- | --- |
 | `abi` | `table`, the version of the emitted table's layout; `cap_reserved`, the capability indices the kernel reserves in every table; `symbol_prefix`, what the link spells before a C name, `""` or rx-elf's `_` | declared in `cmake/manifest.cmake`, `KICKOS_CAP_FIRST_DYNAMIC` in `cmake/cap_geometry.cmake`, and the prefix in the toolchain file of an ABI that adds one |
-| `target` | board, chip, arch; cores, kernel cores, isolated cores; on an AMP node, its node, the partition's nodes, its ports and the bytes of its user share | the resolved Kconfig, and the node and port list as `tools/kconfig/genconfig.py` derives them |
+| `target` | board, chip, arch; cores, kernel cores; on an AMP node, its node, the partition's nodes, its ports and the bytes of its user share | the resolved Kconfig, and the node and port list as `tools/kconfig/genconfig.py` derives them |
 | `protection` | whether the build enforces its unit; the window rule, `pow2` (a power of two, naturally aligned), `granule` (a multiple of the smallest window, 16 bytes on a region build whose seam states no unit) or `none` (a translating build, whose page is its chip file's), and the smallest window, as the seams state them whether or not the build enforces, the kernel rounding every arena block and checking every device window by them either way; `KICKOS_MAX_THREAD_WINDOWS` as `thread_windows`; whether a fault ends its task rather than the system, as `fault_isolation` | `KICKOS_MEMORY_ENFORCED`, `KICKOS_FAULT_ISOLATION`, `KICKOS_HAVE_ASPACE`, the chip file's region rule, and the resolved Kconfig |
 | `pools` | every `KICKOS_MAX_*` but `KICKOS_MAX_THREAD_WINDOWS`, every `KICKOS_BUDGET_*` default, `KICKOS_MAX_SPAWN_GRANTS`, the RAM owner table size, `KICKOS_ASPACE_RANGES` | the resolved Kconfig |
 | `threads` | the priority range; `KICKOS_MIN_STACK_SIZE` as `min_stack`; `KICKOS_USER_STACK_SIZE`, the stack a runtime spawn defaults to, as `user_stack`; the idle and root stacks; `KICKOS_STACK_ALIGN` as `stack_align`; `stack_stride`, the block every stack is where the thread pointer is SP masked, or `none` | declared in `cmake/sched_geometry.cmake` and `cmake/stack_geometry.cmake`, the stride as the top-level `CMakeLists.txt` derives it, and the resolved Kconfig |
 | `descriptions` | the board's chip and board files, by their path beside the manifest, on a board that has them; admission and emission against the manifest read the board and chip there and nowhere else | `platform/<chip>/<board>.yaml` and its chip file, copied beside the manifest |
 | `default` | `composition`, the board's default composition, by its path beside the manifest, on a board that has one, which needs its descriptions | `boards/<board>/composition.yaml`, copied beside the manifest |
 | `init` | `status_record_size`, one watched task's record in a watcher's status block, which sizes the watcher's `/init/status`; `private_record_size`, one record in its private block, which holds one per task and one per shared region; `free_regions`, the regions root's set holds past its static regions and its stack, which the init self-grants into on a region board | `cmake/init_geometry.cmake` beside `cmake/driver_geometry.cmake`; `KICKOS_MPU_MAX_REGIONS` in `cmake/mpu_geometry.cmake` less the static regions root's linker script bounds and its stack |
-| `drivers` | the packaged driver catalogue: window and line roles, threads with their priority offset, stack, capabilities and badged copies, the thread that receives, the endpoints and notifications each creates, ring block and its memory type (`block_cache`, `cached` or `uncached`), endpoint posture, readiness barrier, whether it takes the console and whether that console is a USB device controller (`usb_device`), its start, the libraries its clients link, and the device slots a bus service keys on a client's badge (`slots`, 0 for none) | `kickos_add_driver`, and what the shared bring-up creates as `cmake/driver_geometry.cmake` declares it |
+| `drivers` | the packaged driver catalogue: window and line roles, threads with their priority offset, stack and capabilities, the endpoints and notifications each creates, ring block and its memory type (`block_cache`, `cached` or `uncached`), endpoint posture, readiness barrier, whether it takes the console and whether that console is a USB device controller (`usb_device`), its start, the libraries its clients link, and the device slots a bus service keys on a client's badge (`slots`, 0 for none) | `kickos_add_driver`, and what the shared bring-up creates as `cmake/driver_geometry.cmake` declares it |
 
 The catalogue lists the drivers this build declares, and a composition naming a `driver` the
 catalogue does not list is refused.
@@ -647,7 +632,7 @@ removed. A run that refuses exits 3, so a caller tells a refusal from a tool tha
 so a build whose default no longer fits fails; `kickos_compose` runs it on the integrator's.
 Without a manifest it checks a composition against the descriptions alone and says that only their
 rules ran. Its `chip` subcommand writes the kernel's chip headers, tables and link values from a
-chip file at configure, and with `--compare` asserts a hand-written header against them.
+chip file at configure.
 
 ## The Kconfig split
 
@@ -758,8 +743,8 @@ gap.
 init spends exactly:
 
 - a kernel task; the boot's are one idle task per kernel core and the init's;
-- a memory domain on a region board where it brings a ring block, the kernel keeping two, a
-  mapped region being a window; on a translating board every task, the init's included, spends
+- a memory domain on a region board where it brings a ring block or starts on request, its creator
+  being free to give it one, the kernel keeping two, a mapped region being a window; on a translating board every task, the init's included, spends
   one;
 - its threads: a user task's one, at its `stack`, or each thread a packaged driver's catalogue
   declares, on the kernel's default stack of `KICKOS_USER_STACK_SIZE`, each one whole stride where

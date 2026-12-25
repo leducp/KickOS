@@ -666,10 +666,11 @@ endmenu
 config KICKOS_MAX_SPAWN_GRANTS
 	int "Caps one spawn may delegate"
 	range 2 16
-	default 6
+	default 9
 	help
-	  Costs caller stack, not .bss: thread_create_call stages the grant list in arrays
-	  on the calling thread's own stack. The trap figures that price that stack were
+	  Each one costs an entry of the list the kernel copies a spawn's grants into, and
+	  caller stack: thread_create_call resolves them in arrays on the calling thread's
+	  own stack. The trap figures that price that stack were
 	  each measured at a grant count, which the arch's trap header states, and the build
 	  refuses more until they are re-measured. lx6 runs a system call as a plain call on
 	  the caller's own stack, which no trap figure prices, so it refuses nothing here.

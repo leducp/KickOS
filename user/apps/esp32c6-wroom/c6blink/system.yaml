@@ -2,7 +2,7 @@
 # Copyright (c) 2026 Philippe Leduc
 #
 # The bank holds the console's and the reserved pins too, and still no `coarse_gate`: the
-# platform-wide `no_protection` the LP core brings subsumes it, and admission refuses it as unneeded.
+# platform-wide `no_protection` the LP core brings subsumes it.
 
 version: 1
 stdout: kernel

@@ -2,13 +2,10 @@
 # Copyright (c) 2026 Philippe Leduc
 #
 # The kernel's chip headers, tables and link values, written from a chip file for the built
-# cluster, the board's console and LED pins from its board file, and the symbol compare that
-# proves a generated header against a hand-written one.
+# cluster, and the board's console and LED pins from its board file.
 
 import os
 import re
-import subprocess
-import tempfile
 
 from .descriptions import (
     APERTURE_UNITS, POW2_UNITS, check_board, check_chip, device_layout, device_symbols, line_macro, line_symbols, memory_layout,
@@ -31,7 +28,6 @@ LIMITS = (
 LINE_LIMITS = ("count", "soft_only_from", "free_from")
 INCLUDE_OUTPUTS = ("chip_mmap.h", "chip_limits.h")
 CHIP_OUTPUTS = ("irq.h", "chip_layout.h", "chip_tables.h", "chip.cmake", "board_pins.h", "board_devices.h")
-COMMENT = re.compile(r"/\*.*?\*/|//[^\n]*", re.S)
 NAME_NUMBER = re.compile(r"[a-z]+?([0-9]+)")
 
 
@@ -886,153 +882,10 @@ def write(outputs, include_dir, chip_dir):
         write_if_changed(os.path.join(chip_dir, name), outputs[name])
 
 
-PROBE = """
-#include <type_traits>
-#include <stdint.h>
-
-namespace kickos_compare_absent
-{
-    struct absent
-    {
-    };
-%s}
-
-namespace kickos_compare
-{
-    template <typename T>
-    constexpr bool constant(T const& v, unsigned long long want)
-    {
-        if constexpr (std::is_same_v<T, ::kickos_compare_absent::absent>)
-        {
-            return true;
-        }
-        else
-        {
-            return std::is_same_v<T, uintptr_t> and static_cast<unsigned long long>(v) == want;
-        }
-    }
-
-    template <typename E, typename T>
-    constexpr bool enumerator(T const& v, long long want)
-    {
-        if constexpr (std::is_same_v<T, ::kickos_compare_absent::absent>)
-        {
-            return true;
-        }
-        else
-        {
-            return std::is_same_v<T, E> and static_cast<long long>(v) == want;
-        }
-    }
-}
-"""
-
-
-def compare_source(view, header, kind):
-    """A C++ source asserting what `header` declares against the generated values."""
-    chip = view.chip
-    lines = ["#include \"%s\"\n" % os.path.abspath(header)]
-    if kind == "chip_limits.h":
-        for macro, value, ref in limit_values(view):
-            lines.append("#if !defined(%s)\n#error \"%s is not defined\"\n" % (macro, macro))
-            lines.append("#elif %s != %d\n#error \"%s is not %d\"\n#endif\n" % (macro, value, macro, value))
-        return "".join(lines)
-    if kind == "chip_mmap.h":
-        symbols = mmap_symbols(view)
-        scope = "%s::mmap" % namespace(chip)
-    else:
-        symbols = irq_symbols(view)
-        scope = "%s::irq" % namespace(chip)
-    absent = absent_from(view, header, kind)
-    probes = "".join("    inline constexpr absent %s{};\n" % symbol for symbol in absent)
-    lines.append(PROBE % probes)
-    lines.append("namespace %s\n{\n    using namespace ::kickos_compare_absent;\n}\n" % scope)
-    if kind == "chip_mmap.h":
-        for symbol, value, ref in symbols:
-            lines.append("static_assert(kickos_compare::constant(%s::%s, 0x%Xull), \"%s\");\n"
-                         % (scope, symbol, value, symbol))
-        return "".join(lines)
-    enum = line_enum(chip)
-    name = enum.split(" ")[0]
-    lines.append("namespace kickos_compare_generated\n{\n    enum %s\n    {\n" % enum)
-    for symbol, number, ref in symbols:
-        lines.append("        %s = %d,\n" % (symbol, number))
-    lines.append("    };\n}\n")
-    lines.append("static_assert(std::is_same_v<std::underlying_type_t<%s::%s>, "
-                 "std::underlying_type_t<kickos_compare_generated::%s>>, \"the underlying type of %s\");\n"
-                 % (scope, name, name, name))
-    for symbol, number, ref in symbols:
-        lines.append("static_assert(kickos_compare::enumerator<%s::%s>(%s::%s, %d), \"%s\");\n"
-                     % (scope, name, scope, symbol, number, symbol))
-    return "".join(lines)
-
-
-def absent_from(view, header, kind):
-    """The generated symbols `header` does not spell, which the compare leaves unasserted."""
-    with open(header, encoding="utf-8") as stream:
-        text = COMMENT.sub(" ", stream.read())
-    return [name for name in compare_names(view, kind) if not re.search(r"\b%s\b" % re.escape(name), text)]
-
-
-def compare_names(view, kind):
-    if kind == "chip_limits.h":
-        return [macro for macro, value, ref in limit_values(view)]
-    if kind == "chip_mmap.h":
-        return [symbol for symbol, value, ref in mmap_symbols(view)]
-    return [symbol for symbol, value, ref in irq_symbols(view)]
-
-
-def compared_kind(header):
-    kind = os.path.basename(header)
-    if kind not in ("chip_mmap.h", "irq.h", "chip_limits.h"):
-        raise Failure("--compare takes a chip_mmap.h, irq.h or chip_limits.h, not %s" % kind)
-    return kind
-
-
-def compare(view, header, compiler):
-    """None when `header` agrees with the generated values, else the compiler's diagnostics."""
-    kind = compared_kind(header)
-    with tempfile.TemporaryDirectory(prefix="kickos-compare-") as scratch:
-        source = os.path.join(scratch, "compare.cc")
-        with open(source, "w", encoding="ascii", newline="\n") as stream:
-            stream.write(compare_source(view, header, kind))
-        try:
-            result = subprocess.run(compiler + ["-std=c++20", "-fsyntax-only", "-x", "c++", source],
-                                    capture_output=True, text=True, timeout=300)
-        except (OSError, subprocess.TimeoutExpired) as error:
-            raise Failure("the compiler %s did not run: %s" % (" ".join(compiler), error))
-    if result.returncode != 0:
-        return (result.stdout + result.stderr).strip() or "the compiler failed with no output"
-    return None
-
-
-def run(path, arch, include_dir=None, chip_dir=None, header=None, compiler=None):
-    """(report, lines to print, exit status)"""
+def run(path, arch, include_dir, chip_dir):
+    """The Report, the headers written unless it holds a refusal."""
     report = Report()
     chip, board = read(path, report)
-    if report.refusals or chip is None:
-        return report, [], None
-    view = view_of(chip, arch, board)
-    outputs = generate(view)
-    if header is None:
-        write(outputs, include_dir, chip_dir)
-        return report, [], 0
-    kind = compared_kind(header)
-    said = []
-    absent = absent_from(view, header, kind)
-    if not compare_names(view, kind):
-        said.append("kickos_compose: the generated %s declares nothing to compare %s with" % (kind, header))
-        return report, said, 1
-    if len(absent) == len(compare_names(view, kind)):
-        said.append("kickos_compose: %s declares none of the generated %s's symbols" % (header, kind))
-        return report, said, 1
-    failure = compare(view, header, compiler)
-    if absent:
-        said.append("kickos_compose: %s does not declare %s, which the generated %s adds"
-                    % (header, ", ".join(absent), kind))
-    if failure is not None:
-        said.append("kickos_compose: %s disagrees with the generated %s:" % (header, kind))
-        said.append(failure)
-        return report, said, 1
-    said.append("kickos_compose: %s agrees with the generated %s" % (header, kind))
-    return report, said, 0
+    if chip is not None and not report.refusals:
+        write(generate(view_of(chip, arch, board)), include_dir, chip_dir)
+    return report

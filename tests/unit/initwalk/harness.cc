@@ -105,7 +105,6 @@ namespace harness
         kos_table_header const* const header = *system.table;
         size_t const size = sizeof(kos_table_header) + header->task_count * sizeof(kos_table_task)
                             + header->grant_count * sizeof(kos_table_grant) + header->ref_count * sizeof(kos_table_ref)
-                            + header->priv_count * sizeof(kos_table_priv)
                             + header->region_count * sizeof(kos_table_region) + header->pin_count * sizeof(uint16_t)
                             + header->strings_size;
         bytes_.resize((size + sizeof(uint64_t) - 1u) / sizeof(uint64_t));

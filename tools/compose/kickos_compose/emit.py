@@ -8,11 +8,11 @@
 import os
 
 from .chip import pin_id
-from .composition import AUTHORITIES, Cache, admit_composition, amp_port, read_composition, region_size
-from .descriptions import check_chip, host_runs
-from .manifest import read_manifest
+from .composition import Cache, admit_composition, amp_port, read_composition, region_size
+from .descriptions import host_runs
+from .manifest import AUTHORITIES, read_manifest
 from .partition import admit_partition, derive_gate, place_regions
-from .subset import File, Report, line_of, read_utf8
+from .subset import File, Report, line_of
 from .region import ram_align, ram_size
 from .supply import FarStdout, arena_blocks, ring_block, status_block
 
@@ -29,9 +29,6 @@ CAPABILITY_KINDS = ("endpoint_serve", "endpoint_use", "notification", "line", "p
 WINDOW_KINDS = ("window", "ports", "region", "status")
 # The window kinds a task's declaration carries, which the kernel seats for a packaged driver.
 DECL_WINDOW_KINDS = ("window", "ports")
-# A privileged register's width is the kernel call that writes it: a port register one byte
-# through kos_port_reg_write, a memory register a 32-bit word through kos_periph_reg_write.
-WIDTHS = {"port": 1, "mem": 4}
 GRANT_FLAGS = {"ro": "KOS_WINDOW_RO", "uncached": "KOS_WINDOW_UNCACHED", "wait": "KOS_CAP_WAIT",
                "signal": "KOS_CAP_SIGNAL", "level": "KOS_IRQ_LEVEL"}
 REGION_FLAGS = {"uncached": "KOS_MEM_NOCACHE", "partition": "KOS_TABLE_REGION_PARTITION"}
@@ -105,8 +102,6 @@ class GrantEntry:
         self.size = 0
         self.line_index = None
         self.line = None
-        self.priv_first = 0
-        self.priv_count = 0
         # An endpoint use's badge, a bus client's slot mask, or a driver doorbell's bit plus one;
         # 0 for none.
         self.badge = 0
@@ -133,7 +128,6 @@ class Table:
         self.tasks = []
         self.grants = []
         self.refs = []
-        self.privs = []
         self.regions = []
         self.pins = []
         self.strings = Pool()
@@ -144,14 +138,6 @@ class Table:
         self.usb_device_console = False
 
 
-def emit(path, manifest_path):
-    """(the Report, the emitted C source or None once refused)."""
-    report, table = table_of(path, manifest_path)
-    if table is None:
-        return report, None
-    return report, render(table, os.path.basename(path), path)
-
-
 def emit_system(path, manifest_path, output="table.c", partition=None, name=None):
     """(the Report, None once refused, or the (C source, asserts script, CMake fragment, gate C source
     or None) a system target is built from); `output` is the name the C source is compiled under,
@@ -159,7 +145,7 @@ def emit_system(path, manifest_path, output="table.c", partition=None, name=None
     the node compositions in node order, the composition is the one at this build's node index,
     admitted with every other."""
     if partition is not None:
-        report, found = admit_partition(partition, manifest_path, node_of(manifest_path))
+        report, found = admit_partition(partition, manifest_path)
         if found is None:
             return report, None
         path = partition[found.manifest.amp_node]
@@ -183,14 +169,6 @@ def emit_system(path, manifest_path, output="table.c", partition=None, name=None
         name = path
     return report, (render(table, source, name, output), render_asserts(admitted, name),
                     render_fragment(admitted, table, source, gate is not None), gate)
-
-
-def node_of(manifest_path):
-    """The node index the manifest at `manifest_path` states, or None."""
-    manifest = read_manifest(manifest_path, Report())
-    if not manifest:
-        return None
-    return manifest.amp_node
 
 
 def emits_gate(manifest, chip):
@@ -219,36 +197,6 @@ def single_gate(f, admitted):
         f.refuse(node, "partition.gate-budget", message)
 
     return derive_gate(admitted.chip, manifest, grants, manifest.amp_nodes or 1, refuse)
-
-
-def emit_gate(manifest_path):
-    """(the Report, the gate C source of a build linking no composition, or None once refused or
-    where the build carries none)."""
-    report = Report()
-    manifest = read_manifest(manifest_path, report)
-    if not manifest:
-        return report, None
-    chip = None
-    if manifest.descriptions is not None:
-        text = read_utf8(manifest.descriptions[0], report)
-        if text is not None:
-            chip = check_chip(manifest.descriptions[0], text, report)
-    if report.refusals:
-        return report, None
-    if chip is None:
-        if manifest.amp_node == 0:
-            return report, render_gate([], os.path.basename(manifest_path))
-        return report, None
-    if not emits_gate(manifest, chip):
-        return report, None
-
-    def refuse(k, grant, message):
-        report.refuse(manifest_path, 1, "partition.gate-budget", message)
-
-    rows = derive_gate(chip, manifest, [], manifest.amp_nodes or 1, refuse)
-    if report.refusals:
-        return report, None
-    return report, render_gate(rows, os.path.basename(manifest_path))
 
 
 def render_gate(rows, source):
@@ -321,7 +269,6 @@ def build(admitted):
     table.init_priority = admitted.init_priority
     if admitted.stdout != "kernel" and not isinstance(admitted.stdout, FarStdout):
         table.usb_device_console = admitted.stdout.catalogue.usb_device
-    runs = {}
     tasks = admitted.tasks
 
     for task in tasks:
@@ -348,7 +295,7 @@ def build(admitted):
         if task.driver is None:
             entry.stack = task.stack
             held = set(task.authority)
-            for other in hosted_by(task, tasks):
+            for other in task.hosts:
                 held.update(hosted_authority(other))
             entry.authority = [name for name in AUTHORITIES if name in held]
         else:
@@ -419,13 +366,6 @@ def build(admitted):
                     made = grant(kind, name, held.path)
                     made.base = held.base
                     made.size = held.size
-                    device = held.device
-                    if device.name not in runs:
-                        runs[device.name] = (len(table.privs), len(device.registers))
-                        for offset in device.registers:
-                            table.privs.append((offset, WIDTHS[held.space]))
-                    if device.registers:
-                        made.priv_first, made.priv_count = runs[device.name]
             elif field == "maps":
                 for mapped, node in task.maps:
                     made = grant("region", mapped, mapped)
@@ -455,7 +395,7 @@ def build(admitted):
 
         # The endpoint each driver listed under `drivers` serves, which its threads take from this
         # task's entry thread.
-        for other in hosted_by(task, tasks):
+        for other in task.hosts:
             if other.serves is not None:
                 made = grant("endpoint_hosted", other.serves[0], other.serves[0])
                 made.target = other.index
@@ -481,11 +421,6 @@ def build(admitted):
             offset = admitted.offsets[path]
         table.regions.append(RegionEntry(pool.add(path), size, region.cache == "uncached", offset))
     return table
-
-
-def hosted_by(task, tasks):
-    """The drivers listed under `task`'s `drivers`."""
-    return [other for other in tasks if other.hosted is task]
 
 
 def hosted_authority(task):
@@ -538,7 +473,6 @@ def check_table(f, root, table):
         ("holds %d tasks", len(table.tasks), COUNT_LIMIT),
         ("holds %d grants", len(table.grants), COUNT_LIMIT),
         ("holds %d refs", len(table.refs), COUNT_LIMIT),
-        ("holds %d privileged registers", len(table.privs), COUNT_LIMIT),
         ("holds %d regions", len(table.regions), COUNT_LIMIT),
         ("holds %d pins", len(table.pins), COUNT_LIMIT),
         ("gives one task %d pins", max([task.pin_count for task in table.tasks] + [0]), PIN_LIMIT),
@@ -691,7 +625,6 @@ def render(table, source, composition=None, output="table.c"):
         ("task", "struct kos_table_task", len(table.tasks)),
         ("grant", "struct kos_table_grant", len(table.grants)),
         ("ref", "struct kos_table_ref", len(table.refs)),
-        ("priv", "struct kos_table_priv", len(table.privs)),
         ("region", "struct kos_table_region", len(table.regions)),
         ("pin", "uint16_t", len(table.pins)),
         ("strings", "char", pool.size),
@@ -729,7 +662,6 @@ def render(table, source, composition=None, output="table.c"):
     out.append("        .task_count = %d," % len(table.tasks))
     out.append("        .grant_count = %d," % len(table.grants))
     out.append("        .ref_count = %d," % len(table.refs))
-    out.append("        .priv_count = %d," % len(table.privs))
     out.append("        .region_count = %d," % len(table.regions))
     out.append("        .pin_count = %d," % len(table.pins))
     out.append("        .strings_size = %d," % pool.size)
@@ -803,8 +735,6 @@ def render(table, source, composition=None, output="table.c"):
             out.append("            .size = 0x%Xu," % grant.size)
             out.append("            .line_index = %s," % none_or(grant.line_index))
             out.append("            .line = %s," % none_or(grant.line))
-            out.append("            .priv_first = %d," % grant.priv_first)
-            out.append("            .priv_count = %d," % grant.priv_count)
             out.append("            .badge = 0x%Xu," % grant.badge)
             out.append("        },")
         out.append("    },")
@@ -812,11 +742,6 @@ def render(table, source, composition=None, output="table.c"):
         out.append("    .ref = {")
         for n, task in enumerate(table.refs):
             out.append("        [%d] = { .task = %d }," % (n, task))
-        out.append("    },")
-    if table.privs:
-        out.append("    .priv = {")
-        for n, (offset, width) in enumerate(table.privs):
-            out.append("        [%d] = { .offset = 0x%Xu, .width = %d }," % (n, offset, width))
         out.append("    },")
     if table.regions:
         out.append("    .region = {")
@@ -1189,10 +1114,10 @@ def dump(table):
     flags = []
     if table.ends_task is not None:
         flags.append("ends_task")
-    out = ["header magic=ok version=%d flags=%s ends_task=%s tasks=%d grants=%d refs=%d privs=%d regions=%d "
+    out = ["header magic=ok version=%d flags=%s ends_task=%s tasks=%d grants=%d refs=%d regions=%d "
            "pins=%d strings=%d init_priority=%d"
            % (table.version, names_or_dash(flags), none_text(table.ends_task), len(table.tasks), len(table.grants),
-              len(table.refs), len(table.privs), len(table.regions), len(table.pins), pool.size,
+              len(table.refs), len(table.regions), len(table.pins), pool.size,
               table.init_priority)]
     for n, task in enumerate(table.tasks):
         names = []
@@ -1232,15 +1157,12 @@ def dump(table):
                       names_or_dash(["%d:%d" % (line.line, line.line_index) for line in lines]), launch))
     for n, grant in enumerate(table.grants):
         out.append("grant %d kind=%s flags=%s cap_slot=%s name=%s path=%s target=%s window=%s base=0x%X size=0x%X "
-                   "line_index=%s line=%s privs=%d+%d badge=0x%X"
+                   "line_index=%s line=%s badge=0x%X"
                    % (n, grant.kind, names_or_dash(grant.flags), none_text(grant.cap_slot, "cap0+%d"), grant.name,
                       grant.path, none_text(grant.target), none_text(grant.window), grant.base, grant.size,
-                      none_text(grant.line_index), none_text(grant.line), grant.priv_first, grant.priv_count,
-                      grant.badge))
+                      none_text(grant.line_index), none_text(grant.line), grant.badge))
     for n, task in enumerate(table.refs):
         out.append("ref %d task=%d" % (n, task))
-    for n, (offset, width) in enumerate(table.privs):
-        out.append("priv %d offset=0x%X width=%d" % (n, offset, width))
     for n, region in enumerate(table.regions):
         names = []
         if region.uncached:

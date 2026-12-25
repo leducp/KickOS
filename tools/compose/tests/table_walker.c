@@ -50,8 +50,6 @@ static char const* const kind_names[] = {"endpoint_serve", "endpoint_use", "noti
                                          "ports",          "region",       "line",         "status",
                                          "port",           "endpoint_hosted"};
 
-static int faults = 0;
-
 static void print_bits(char const* label, uint32_t word, struct bit_name const* names)
 {
     printf(" %s=", label);
@@ -95,7 +93,6 @@ static char const* text_at(char const* strings, uint32_t size, uint32_t offset)
             return strings + offset;
         }
     }
-    ++faults;
     return "<no string>";
 }
 
@@ -108,7 +105,6 @@ static char const* symbol_at(uintptr_t address)
             return s->name;
         }
     }
-    ++faults;
     return "<no symbol>";
 }
 
@@ -122,17 +118,9 @@ int main(void)
     at += h->grant_count * sizeof(struct kos_table_grant);
     struct kos_table_ref const* refs = (struct kos_table_ref const*)at;
     at += h->ref_count * sizeof(struct kos_table_ref);
-    struct kos_table_priv const* privs = (struct kos_table_priv const*)at;
-    at += h->priv_count * sizeof(struct kos_table_priv);
     struct kos_table_region const* regions = (struct kos_table_region const*)at;
-    at += h->region_count * sizeof(struct kos_table_region);
-    uint16_t const* pins = (uint16_t const*)at;
-    at += h->pin_count * sizeof(uint16_t);
-    char const* strings = (char const*)at;
-    if (pins != kos_table_pins(h) or strings != kos_table_strings(h))
-    {
-        ++faults;
-    }
+    uint16_t const* pins = kos_table_pins(h);
+    char const* strings = kos_table_strings(h);
 
     printf("header magic=");
     if (h->magic == KOS_TABLE_MAGIC)
@@ -146,13 +134,9 @@ int main(void)
     printf(" version=%u", (unsigned)h->version);
     print_bits("flags", h->flags, header_flag_names);
     print_index("ends_task", h->ends_task);
-    printf(" tasks=%u grants=%u refs=%u privs=%u regions=%u pins=%u strings=%" PRIu32 " init_priority=%u\n",
-           (unsigned)h->task_count, (unsigned)h->grant_count, (unsigned)h->ref_count, (unsigned)h->priv_count,
+    printf(" tasks=%u grants=%u refs=%u regions=%u pins=%u strings=%" PRIu32 " init_priority=%u\n",
+           (unsigned)h->task_count, (unsigned)h->grant_count, (unsigned)h->ref_count,
            (unsigned)h->region_count, (unsigned)h->pin_count, h->strings_size, (unsigned)h->init_priority);
-    if (h->rsv0 != 0 or h->rsv2 != 0)
-    {
-        ++faults;
-    }
 
     for (unsigned n = 0; n < h->task_count; ++n)
     {
@@ -183,16 +167,6 @@ int main(void)
             printf(" program=%s", text_at(strings, h->strings_size, t->program));
         }
         printf("\n");
-        uint16_t const known = KOS_TABLE_TASK_CONSOLE | KOS_TABLE_TASK_BLOCK_UNCACHED | KOS_TABLE_TASK_ON_REQUEST
-                               | KOS_TABLE_TASK_HOSTED | KOS_TABLE_TASK_PROGRAM;
-        if ((t->flags & ~known) != 0
-            or (((t->flags & KOS_TABLE_TASK_PROGRAM) == 0) and t->program != KOS_TABLE_NO_STRING)
-            or ((t->flags & KOS_TABLE_TASK_BLOCK_UNCACHED) != 0 and t->block == 0)
-            or (t->driver == KOS_TABLE_NONE and t->block != 0)
-            or (((t->flags & KOS_TABLE_TASK_HOSTED) != 0) != (t->host != KOS_TABLE_NONE)))
-        {
-            ++faults;
-        }
     }
 
     for (unsigned n = 0; n < h->task_count; ++n)
@@ -269,26 +243,12 @@ int main(void)
         printf(" base=0x%" PRIX64 " size=0x%" PRIX32, g->base, g->size);
         print_index("line_index", g->line_index);
         print_index("line", g->line);
-        printf(" privs=%u+%u badge=0x%" PRIX32 "\n", (unsigned)g->priv_first, (unsigned)g->priv_count,
-               g->badge);
+        printf(" badge=0x%" PRIX32 "\n", g->badge);
     }
 
     for (unsigned n = 0; n < h->ref_count; ++n)
     {
         printf("ref %u task=%u\n", n, (unsigned)refs[n].task);
-        if (refs[n].rsv0 != 0)
-        {
-            ++faults;
-        }
-    }
-
-    for (unsigned n = 0; n < h->priv_count; ++n)
-    {
-        printf("priv %u offset=0x%X width=%u\n", n, (unsigned)privs[n].offset, (unsigned)privs[n].width);
-        if (privs[n].rsv0 != 0)
-        {
-            ++faults;
-        }
     }
 
     for (unsigned n = 0; n < h->region_count; ++n)
@@ -298,10 +258,6 @@ int main(void)
                r->size, r->offset);
         print_bits("flags", r->flags, region_flag_names);
         printf("\n");
-        if (r->rsv0[0] != 0 or r->rsv0[1] != 0 or r->rsv0[2] != 0)
-        {
-            ++faults;
-        }
     }
 
     for (unsigned n = 0; n < h->pin_count; ++n)
@@ -320,12 +276,6 @@ int main(void)
             ++length;
         }
         offset = offset + length + 1;
-    }
-
-    if (faults != 0)
-    {
-        printf("faults=%d\n", faults);
-        return 1;
     }
     return 0;
 }

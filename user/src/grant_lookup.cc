@@ -44,8 +44,7 @@ namespace
         t.task = reinterpret_cast<kos_table_task const*>(header + 1);
         t.grant = reinterpret_cast<kos_table_grant const*>(t.task + header->task_count);
         t.ref = reinterpret_cast<kos_table_ref const*>(t.grant + header->grant_count);
-        auto const priv = reinterpret_cast<kos_table_priv const*>(t.ref + header->ref_count);
-        t.region = reinterpret_cast<kos_table_region const*>(priv + header->priv_count);
+        t.region = reinterpret_cast<kos_table_region const*>(t.ref + header->ref_count);
         t.strings = kos_table_strings(header);
         return t;
     }

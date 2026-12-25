@@ -161,11 +161,6 @@ def own_tasks(tasks):
     return [task for task in tasks if task.hosted is None]
 
 
-def hosted_by(task, tasks):
-    """The drivers listed under `task`'s `drivers`."""
-    return [other for other in tasks if other.hosted is task]
-
-
 def copy(held):
     made = Held()
     made.add(held)
@@ -423,7 +418,7 @@ def task_needs(task, tasks, manifest, consoles):
     if consoles and task not in consoles:
         held.endpoints = held.endpoints + 1
     threads = len(threads_of(task, manifest))
-    for other in hosted_by(task, tasks):
+    for other in task.hosts:
         driver = held_by(other)
         driver.endpoints = 0
         held.add(driver)
@@ -467,7 +462,7 @@ def check_caps(f, task, tasks, manifest, cap_defaults):
                  "%s takes capability tables %d slots wide, past the widest one thread seats, %d"
                  % (task.label(), width, manifest.cap_width_max))
     runs = threads_of(task, manifest)
-    for other in hosted_by(task, tasks):
+    for other in task.hosts:
         runs = runs + threads_of(other, manifest)
     for name, priority, stack, caps in runs:
         need = (manifest.cap_reserved or 0) + (caps or 0)
@@ -588,11 +583,17 @@ def check_budgets(f, root, tasks, shared, manifest, translating, defaults, cap_d
         sizing.pools[kind.pool] = sizing.pools.get(kind.pool, 0) + total
     kernel = manifest.kernel_cores or 1
     sizing.pools["tasks"] = kernel + 1 + len(own)
-    sizing.pools["domains"] = 2 + len(own)
     if translating:
-        # Root's, and for each task two spaces of tasks already dead that it may still hold: the
-        # one it borrows its block from and the one its entry thread's windows map.
-        sizing.pools["domains"] = sizing.pools["domains"] + 1 + 2 * len(own)
+        # Two the kernel keeps, root's, and for each task its own and two spaces of tasks already
+        # dead that it may still hold: the one it borrows its block from and the one its entry
+        # thread's windows map.
+        sizing.pools["domains"] = 3 + 3 * len(own)
+    else:
+        # A task started on request may get a block from its creator. The kernel keeps two for good
+        # and takes no pool with none left to hand out.
+        shared_blocks = [task for task in own if task.on_request
+                         or any(ring_block(run) is not None for run in [task] + task.hosts)]
+        sizing.pools["domains"] = 2 + max(1, len(shared_blocks))
     if manifest.cap_chunk is not None:
         widest = max([sizing.init.get("cap_slots", 0)] + [task.budgets.get("cap_slots", 0) for task in own])
         if manifest.cap_width_max is not None:
@@ -671,7 +672,7 @@ def check_supply(f, root, tasks, shared, chip, cluster, manifest, translating, r
 def check_hosted_blocks(f, task, tasks, translating):
     """The ring block of a driver inside `task` is the task's own shared block, which a translating
     build spends on its stack."""
-    held = [other for other in hosted_by(task, tasks) if ring_block(other) is not None]
+    held = [other for other in task.hosts if ring_block(other) is not None]
     limit = 1
     if translating:
         limit = 0
@@ -704,7 +705,7 @@ def check_ranges(f, root, tasks, reserved, manifest):
                  % (init, IMAGE_RANGES, seat, ranges))
     for task in own_tasks(tasks):
         held = space_of(task)
-        for other in hosted_by(task, tasks):
+        for other in task.hosts:
             if held is not None and space_of(other) is not None:
                 held = held + space_of(other) - IMAGE_RANGES
         if held is not None and held > ranges:

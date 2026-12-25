@@ -2,5 +2,3 @@
 # Copyright (c) 2026 Philippe Leduc
 
 CONFIG_BOARD_QEMU_X86_64=y
-
-CONFIG_KICKOS_MAX_SPAWN_GRANTS=9

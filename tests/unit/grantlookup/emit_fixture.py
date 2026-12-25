@@ -43,13 +43,13 @@ def main(argv):
         write(manifest, MANIFESTS[golden])
         composition = os.path.join(scratch, "%s.yaml" % fixture)
         write(composition, mutate(read(os.path.join(SYSTEMS, golden)), list(edits))[0])
-        report, source = emit.emit(composition, manifest)
+        report, texts = emit.emit_system(composition, manifest)
         for refusal in report.refusals:
             print(refusal, file=sys.stderr)
-        if source is None:
+        if texts is None:
             print("emit_fixture.py: %s refused" % fixture, file=sys.stderr)
             return 1
-        write(output, source)
+        write(output, texts[0])
     return 0
 
 

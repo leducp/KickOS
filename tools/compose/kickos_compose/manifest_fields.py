@@ -18,7 +18,7 @@ BUDGET_KNOB = "KICKOS_BUDGET_%s"
 BUDGET_KIND = re.compile(r"^\s*X\(\s*([A-Z0-9_]+)\s*,\s*([a-z0-9_]+)\s*,\s*([a-z0-9_]+)\s*\)\s*\\?\s*$")
 
 DRIVER_FIELDS = ("windows", "lines", "triggers", "entry", "threads", "endpoints", "notifications", "block",
-                 "block_cache", "posture", "barrier", "console", "usb_device", "start", "receiver", "client",
+                 "block_cache", "posture", "barrier", "console", "usb_device", "start", "client",
                  "slots", "authority", "rights", "device")
 # A catalogue entry may leave these out.
 DRIVER_OPTIONAL = ("authority", "rights", "device")
