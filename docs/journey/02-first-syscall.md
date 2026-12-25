@@ -450,6 +450,10 @@ object, links a queue, or changes a counter. One function means one place to aud
     CapEntry* cap_lookup(Thread* c, uint32_t cap_handle)
     {
         // ...
+        if (cap_handle == KOS_CAP_STDOUT)
+        {
+            return stdout_entry_of(c);
+        }
         uint32_t const idx = cap_handle & KCAP_INDEX_MASK;
         // ...
         if (idx >= thread_cap_capacity(c))
@@ -483,7 +487,9 @@ and returns null: `-KOS_EBADF` for "names nothing usable", `-KOS_EACCES` for "na
 thing but you may not do that with it". The caller, `rendezvous_once` under `endpoint_send`, holds an
 `IrqLock`, so nobody can close the object between the resolve and its use.
 
-For `hello`'s `main`, slot 0 has never been filled.
+Handle 0, the standard output, is the one exception: it names no slot of the table but one entry
+the kernel keeps for every thread, filled when a console is published. `hello` publishes none, so
+`stdout_entry_of` answers null.
 
 **Try it:** `break kickos::cap_resolve_e if cap_handle == 0`, `continue`:
 
@@ -492,7 +498,7 @@ Breakpoint 1, kickos::cap_resolve_e (c=c@entry=0x200024e8 <...>, cap_handle=cap_
     want=want@entry=kickos::CapType::CAP_ENDPOINT, need=need@entry=2 '\002', err=...) at .../kernel/syscall/cap.cc:1240
 (gdb) p c->name
 $1 = "main", '\000' <repeats 11 times>
-(gdb) p c->caps[0][0]
+(gdb) p 'kickos::(anonymous namespace)::g_cap_all'.per_instance[0].stdout_entry
 $2 = {obj = 0, obj_gen = 0, type = 0 '\000', seq_lo = 0 '\000', rights = 0 '\000', seq_hi = 0 '\000', gen = 0, badge = 0}
 (gdb) finish
 Value returned is $3 = (void *) 0x0

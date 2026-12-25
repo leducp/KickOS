@@ -176,31 +176,6 @@ namespace kickos
             expect_handed_back();
         }
 
-        TEST_F(SpawnRefs, a_standard_output_at_its_ceiling_undoes_every_grant)
-        {
-            Thread* const spawner = spawner_with_grants();
-            Kernel& k = kernel();
-            Endpoint* const ep = endpoint();
-            int const idx = k.endpoints.index_of(ep);
-            int const obj = k.endpoints.handle_for(idx);
-            {
-                IrqLock lock;
-                k.endpoints.refs()[idx] = 1;
-                ASSERT_TRUE(cap_stdout_far_seat(spawner, obj, lock));
-                k.endpoints.refs()[idx] = UINT8_MAX;
-            }
-            snapshot();
-            // One grant short of the grants: the standard output's endpoint fills the task's budget.
-            EXPECT_EQ(spawn(GRANTS - 1), -KOS_EOVERFLOW);
-            EXPECT_EQ(g_refs.out, UNWRITTEN);
-            for (int g = 0; g < GRANTS - 1; g++)
-            {
-                EXPECT_EQ(refs(g), 1u) << "grant " << g << " kept the refused spawn's reference";
-            }
-            EXPECT_EQ(k.endpoints.refs()[idx], UINT8_MAX);
-            expect_handed_back();
-        }
-
         TEST_F(SpawnRefs, two_grants_on_one_slot_are_refused_and_take_nothing)
         {
             (void)spawner_with_grants();

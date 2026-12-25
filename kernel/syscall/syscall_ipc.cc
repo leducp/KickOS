@@ -92,6 +92,12 @@ namespace kickos
 
         // A send or call attempt's answer where it parked: no byte count or -KOS_E* is this.
         constexpr int32_t PARKED = INT32_MIN;
+#if KICKOS_AMP_NODE
+        // The answer of an attempt a far slot wake readied and whose endpoint is local by now, a
+        // publish having moved the standard output: it goes again once that slot is handed on,
+        // since a local park would keep it.
+        constexpr int32_t NO_LONGER_FAR = INT32_MIN + 1;
+#endif
 
 #if KICKOS_AMP_NODE
         // Copy from a held ring slot into private storage while interrupts are open. A reset
@@ -459,7 +465,7 @@ namespace kickos
             c->ipc.far_lane = lane;
             c->ipc.far_at = amp::call_head(node, lane) - 1u;
             // Priority does not cross to the peer's scheduler.
-            *out_epoch = park_queueless(ask)(c, WAIT_EP_FAR_REPLY, e, held);
+            *out_epoch = park_queueless(ask)(c, WAIT_EP_FAR_REPLY, nullptr, held);
             ktime_limit_arm(c, limit, held);
             // No wake schedules this park; request a switch explicitly.
             sched::reschedule(nullptr, held);
@@ -747,6 +753,12 @@ namespace kickos
             uint32_t const badge = sender_badge(c, cap);
             // A far endpoint is told apart before its holders are checked: it has no local receiver.
             bool const far = endpoint_is_far(e);
+#if KICKOS_AMP_NODE
+            if (slot_woken and not far)
+            {
+                return NO_LONGER_FAR;
+            }
+#endif
             if (not far and not endpoint_servable(e))
             {
                 return -KOS_ECONNREFUSED;
@@ -864,6 +876,13 @@ namespace kickos
                 bool far_slot = false;
                 int32_t const rc = rendezvous_once(c, cap, buf, len, recv_cap, limit, slot_woken,
                                                    &epoch, &far_slot);
+#if KICKOS_AMP_NODE
+                if (rc == NO_LONGER_FAR)
+                {
+                    slot_woken = false;
+                    continue;
+                }
+#endif
                 if (rc != PARKED)
                 {
                     return rc;
@@ -1582,8 +1601,7 @@ namespace kickos
         {
             return false;
         }
-        Endpoint const* const e = caller->wait_far_endpoint();
-        if (e == nullptr or endpoint_far_node(e) != from)
+        if (caller->wait_kind != WAIT_EP_FAR_REPLY or caller->ipc.far_node != from)
         {
             return false;
         }
@@ -1887,7 +1905,7 @@ namespace kickos
                 continue;
             }
             CapEntry const* const e = cap_lookup(root, KICKOS_CAP_FIRST_DYNAMIC + i);
-            if (e != nullptr and cap_stdout_far_seat(root, cap_obj(*e), lock))
+            if (e != nullptr and cap_stdout_far_seat(cap_obj(*e), lock))
             {
                 return;
             }

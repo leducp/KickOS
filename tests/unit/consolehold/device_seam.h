@@ -30,9 +30,9 @@ namespace deviceseam
 
     void reset();
 
-    // A console driver create's console sequence, with no writer in flight to drain: `publisher`
-    // publishes `ep` for `served`. False, with nothing handed over, where the publish is refused.
-    bool publish(kickos::Thread* publisher, kickos::Endpoint* ep, kickos::Task* served);
+    // A console driver create's console sequence, with no writer in flight to drain: `ep`
+    // published for `served`. False, with nothing handed over, where the publish is refused.
+    bool publish(kickos::Endpoint* ep, kickos::Task* served);
 }
 
 #endif

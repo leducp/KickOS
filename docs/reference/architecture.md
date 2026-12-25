@@ -1684,15 +1684,16 @@ shows it holding; else the composition's `budgets`, else the kernel build's Kcon
 (`KICKOS_BUDGET_*`), either raised to at least what the composition shows the task holding;
 root's are the init's. Each kind that names a pool sizes
 that pool, at the same build, to the sum of every task's budget, the init's and the
-composition's `reserve`, so **a task within its budget always finds its slot, whatever the other
+composition's `reserve`, with one endpoint more where a console may be published, so **a task within its budget always finds its slot, whatever the other
 tasks hold.** RAM bytes and pages name no pool: they bound the task and size nothing. A take
 past the budget is refused before any slot is claimed (-KOS_EAGAIN, or NULL from
 `kos_ram_alloc`). Nothing changes a budget or a pool size at run time. What a task uses is read
 off what it holds at the moment it asks, never counted beside it, so a close, an unbind or a
 death gives it back with nothing to refund. Capability slots are the exception to a close: they
 count a thread's reserved capability runs, which only the end of its death sweep gives back. One object counts once however many capabilities
-name it. A capability delegated into a task, or seated by the kernel, counts against the task
-that holds it, and a spawn's grant list is checked against the receiving task before it lands. A
+name it. The standard output is in no task's table and counts against none: the kernel's entry
+keeps its endpoint, in that one slot more. A capability delegated into a task, or seated by the
+kernel, counts against the task that holds it, and a spawn's grant list is checked against the receiving task before it lands. A
 notification also counts while a thread is bound to it or a held IRQ binding raises into it,
 since either keeps its slot allocated, and attaching a binding is checked against every task
 holding the line. A client that keeps a capability on a dead endpoint keeps paying for that slot
@@ -1749,10 +1750,11 @@ by the composer (maintainer, 2026-10-22; `tools/compose/kickos_compose/supply.py
   bump the slot cap-gen, empty the entry, `refs--`; the object frees only at the LAST close
   (refs -> 0). Thread exit closes every held cap (`cap_teardown`, called from `exit_current`) so
   no thread leaks references. A teardown-close that would strand a parked waiter LEAKS (floors
-  refs at 1), never strands -- unreachable today (every parked waiter pins its own cap).
+  refs at 1), never strands -- unreachable today (a parked waiter pins its own cap, and one
+  parked on its standard output is moved by the publish that drops the kernel's).
 - **Well-known reserved cap indices (`system/include/kickos/sys/cap_index.h`).** Indices
   `[0 .. KICKOS_CAP_FIRST_DYNAMIC)` (today `[0..1)`) are reserved well-known slots: index 0 =
-  `KOS_CAP_STDOUT` (the send-only console endpoint). A service is reached by
+  `KOS_CAP_STDOUT` (the standard output, send-only). A service is reached by
   path, never by a well-known index. Axis-3 authority is deliberately **not** one of them: the
   authority word names no pool object, holds no refcount and bumps no generation, so it lives in
   the TCB as `Thread::authority` (one 32-bit word in the padding before `slice_deadline_ns`;
@@ -1766,11 +1768,11 @@ by the composer (maintainer, 2026-10-22; `tools/compose/kickos_compose/supply.py
   (`cap_install` -> `cap_run_peek_free`) and **allocates nothing**, refusing `-KOS_EMFILE` when the
   table is full. It can **never alias a reserved slot**, and not because of a scan floor: the
   reserved plane is simply never THREADED ONTO the list -- `cap_run_free_build` starts at
-  `KICKOS_CAP_FIRST_DYNAMIC`, and `cap_run_free_release` / `cap_run_free_unlink` no-op below it --
+  `KICKOS_CAP_FIRST_DYNAMIC`, and nothing ever fills a slot below it --
   so no pop can hand back a well-known index. A release goes to the list **tail**, never the head,
   so with `F` free slots each slot's cap-gen advances once per `F` mints instead of one counter
-  taking every mint. A reserved slot is seated
-  ONLY by the kernel: `cap_install_defaults` seats stdout.
+  taking every mint. No table holds the standard output: `cap_lookup` answers index 0 with one entry
+  of the kernel's, the same for every thread, and with nothing for a member of the console's own task.
   Userspace only *names* a reserved slot by these constants -- it never chooses the index. The
   range is not frozen, but either direction is an ABI break: renumber **downward** only for a
   slot nothing seats -- every table gains it as a dynamic slot, and a default width, the
@@ -1785,11 +1787,9 @@ by the composer (maintainer, 2026-10-22; `tools/compose/kickos_compose/supply.py
   child table has cap-gen 0 in every slot, so
   on a fresh table `handle == index`; delegation places delegated cap `i` at child index
   `KOS_SPAWN_DELEGATED_CAP0 + i` (`KICKOS_CAP_FIRST_DYNAMIC + i`, today `i + 1`, so a default grant
-  list fills the first dynamic slots and the child's own-creates follow it), and
-  `cap_install_defaults` seats the stdout
-  cap at index 0 only once a console is published, and the first publish seats every live
-  thread's empty index 0 too (`console.md`); before any publish it seats nothing, and a plain app
-  needs no manifest, its output going to the kernel console through `kos_kconsole_write`.
+  list fills the first dynamic slots and the child's own-creates follow it). Index 0 answers once a console is published, in a thread
+  created before that as in a later one (`console.md`); before any publish it names nothing, and a
+  plain app needs no manifest, its output going to the kernel console through `kos_kconsole_write`.
   Delegation rides
   `kos_thread_params.caps` (each entry `(source_cap, rights_mask)`),
   requires the source cap carry `CAP_TRANSFER`, and NARROWS rights subset-only (`child.rights =
@@ -1807,9 +1807,9 @@ by the composer (maintainer, 2026-10-22; `tools/compose/kickos_compose/supply.py
   block it reserved. Same problem as handles, applied to RAM instead of objects; designed
   together, and the reservation carries the owning task's generation for the same reason a
   handle does.
-- **Low-barrier is a hard constraint.** A plain app never writes a capability manifest: the
-  runtime/root task wires the default cap set (`cap_install_defaults`), which seats the stdout cap
-  at reserved index 0 once a console is published and nothing before -- `write`/`printf` reach
+- **Low-barrier is a hard constraint.** A plain app never writes a capability manifest: its
+  standard output is at reserved index 0 once a console is published, whoever created it, and
+  nothing is there before -- `write`/`printf` reach
   the kernel console through its syscall until then, and the console service through index 0
   after, with no fall back to the kernel console (`console.md`). Customization is opt-in
   delegation. Do not resurrect CapDL-manifest-to-boot friction -- the exact seL4 pain KickOS

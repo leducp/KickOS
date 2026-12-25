@@ -32,13 +32,13 @@ namespace deviceseam
         g_window_free = true;
     }
 
-    bool publish(kickos::Thread* publisher, kickos::Endpoint* ep, kickos::Task* served)
+    bool publish(kickos::Endpoint* ep, kickos::Task* served)
     {
         using namespace kickos;
         {
             IrqLock lock;
             int const handle = kernel().endpoints.handle_for(kernel().endpoints.index_of(ep));
-            if (not cap_console_publish(publisher, handle, lock))
+            if (not cap_console_publish(handle, lock))
             {
                 return false;
             }

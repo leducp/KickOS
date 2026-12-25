@@ -174,8 +174,12 @@ namespace kickos
     int endpoint_badge(Thread* c, uint32_t src_cap, uint32_t badge, uint32_t* out_cap);
     // The badge of the capability `cap` names in c's table. `cap` must have resolved in the
     // same IrqLock hold.
-    inline uint32_t sender_badge(Thread const* c, uint32_t cap)
+    inline uint32_t sender_badge(Thread* c, uint32_t cap)
     {
+        if (cap == KOS_CAP_STDOUT)
+        {
+            return cap_badge(*cap_lookup(c, cap)); // the entry is the kernel's, not in c's table
+        }
         return cap_badge(*cap_slot(c->caps, cap & KCAP_INDEX_MASK));
     }
 #if KICKOS_AMP_NODE

@@ -57,7 +57,7 @@ namespace kickos
             int publish(Published const& p)
             {
                 IrqLock lock;
-                return cap_console_publish_through(p.publisher, p.e, p.publisher->task, lock);
+                return cap_console_publish_through(p.e, p.publisher->task, lock);
             }
 
             // Everything a refusal must leave as it found it.
@@ -66,8 +66,6 @@ namespace kickos
                 EXPECT_EQ(p.e->rights, rights) << "the publisher's rights moved";
                 EXPECT_EQ(p.ep->recv_holders, holders) << "the receiver count moved";
                 EXPECT_EQ(cap_console_endpoint(), nullptr) << "a console was published";
-                EXPECT_EQ(cap_slot(p.publisher->caps, 0)->type, static_cast<uint8_t>(CapType::CAP_EMPTY))
-                    << "the publisher's stdout was seated";
             }
         }
 
@@ -134,9 +132,10 @@ namespace kickos
                 << "the publisher holds WAIT and HANDOUT";
             EXPECT_EQ(p.ep->recv_holders, 1u) << "and counts as receiving";
             EXPECT_EQ(cap_console_endpoint(), p.ep) << "the endpoint is the console";
-            EXPECT_EQ(cap_slot(p.publisher->caps, 0)->type, static_cast<uint8_t>(CapType::CAP_ENDPOINT))
-                << "and the publisher's stdout names it";
-            EXPECT_EQ(cap_badge(*cap_slot(p.publisher->caps, 0)), static_cast<uint32_t>(KOS_RIGHT_WRITE))
+            IrqLock lock;
+            CapEntry const* const out = cap_lookup(p.publisher, KOS_CAP_STDOUT);
+            ASSERT_NE(out, nullptr) << "and the publisher's stdout names it";
+            EXPECT_EQ(cap_badge(*out), static_cast<uint32_t>(KOS_RIGHT_WRITE))
                 << "a stdout seat carries `write` and no other right";
         }
 

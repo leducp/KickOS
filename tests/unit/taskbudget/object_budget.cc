@@ -1107,114 +1107,15 @@ namespace kickos
                        "member's TASK and not on dying threads at large";
             }
 
-            // A console endpoint published by a task of its own, as the console driver's.
-            int published_console(Thread* publisher)
+            // The published console is every task's standard output, and no task's object.
+            TEST_F(TaskBudget, a_published_console_costs_no_task_its_endpoint_budget)
             {
+                Thread* const dest = creator_in_task(SLOT_SECOND, 1);
                 int const obj = referenced_endpoint();
-                EXPECT_TRUE(cap_console_publish(publisher, obj, kickos::IrqLock()))
-                    << "fixture: the console endpoint was published";
-                return obj;
-            }
-
-            // The endpoint `t`'s standard output seat names, -1 for none.
-            int stdout_of(Thread* t)
-            {
-                CapEntry const* const e = cap_slot(t->caps, KOS_CAP_STDOUT);
-                if (e->type != static_cast<uint8_t>(CapType::CAP_ENDPOINT))
-                {
-                    return -1;
-                }
-                return e->obj;
-            }
-
-            TEST_F(TaskBudget, a_spawn_seating_the_console_counts_it_against_the_endpoint_budget)
-            {
-                Thread* const publisher = creator_in_task(SLOT_FIRST, 0);
-                (void)published_console(publisher);
-                Thread* const dest = creator_in_task(SLOT_SECOND, 1);
-                for (int i = 0; i < KICKOS_SEAM_BUDGET_ENDPOINTS; i++)
-                {
-                    (void)hold_endpoint(dest);
-                }
                 IrqLock lock;
-                EXPECT_FALSE(task_object_admit_grants(dest->task, nullptr, nullptr, 0))
-                    << "the console endpoint the spawn seats as standard output is one past the "
-                       "destination's budget";
-            }
-
-            TEST_F(TaskBudget, a_spawn_into_a_task_already_holding_the_console_costs_nothing)
-            {
-                Thread* const publisher = creator_in_task(SLOT_FIRST, 0);
-                (void)published_console(publisher);
-                Thread* const dest = creator_in_task(SLOT_SECOND, 1);
-                {
-                    IrqLock lock;
-                    ASSERT_TRUE(cap_stdout_reserve(dest->task));
-                    cap_install_defaults(dest, lock);
-                }
-                (void)hold_endpoint(dest);
-                IrqLock lock;
-                EXPECT_TRUE(task_object_admit_grants(dest->task, nullptr, nullptr, 0));
-            }
-
-            TEST_F(TaskBudget, a_new_console_replaces_a_seat_the_budget_holds_in_its_place)
-            {
-                Thread* const publisher = creator_in_task(SLOT_FIRST, 0);
-                int const first = published_console(publisher);
-                Thread* const dest = creator_in_task(SLOT_SECOND, 1);
-                {
-                    IrqLock lock;
-                    ASSERT_TRUE(cap_stdout_reserve(dest->task));
-                    cap_install_defaults(dest, lock);
-                }
-                (void)hold_endpoint(dest);
-                ASSERT_EQ(stdout_of(dest), first);
-                int const second = published_console(publisher);
-                EXPECT_EQ(stdout_of(dest), second);
-            }
-
-            TEST_F(TaskBudget, a_new_console_admits_each_task_once_and_moves_all_its_seats)
-            {
-                Thread* const publisher = creator_in_task(SLOT_FIRST, 0);
-                int const first = published_console(publisher);
-                Thread* const dest = creator_in_task(SLOT_SECOND, 1);
-                Thread* const sibling = sibling_of(dest, SLOT_THIRD);
-                {
-                    IrqLock lock;
-                    ASSERT_TRUE(cap_stdout_reserve(dest->task));
-                    cap_install_defaults(dest, lock);
-                    ASSERT_TRUE(cap_stdout_reserve(sibling->task));
-                    cap_install_defaults(sibling, lock);
-                }
-                ASSERT_EQ(stdout_of(dest), first);
-                ASSERT_EQ(stdout_of(sibling), first);
-                uint16_t const epoch = kernel().hold_epoch;
-                int const second = published_console(publisher);
-                EXPECT_EQ(stdout_of(dest), second);
-                EXPECT_EQ(stdout_of(sibling), second);
-                EXPECT_EQ(static_cast<uint16_t>(kernel().hold_epoch - epoch), 1u)
-                    << "the task holding two seats on the console was walked more than once";
-            }
-
-            TEST_F(TaskBudget, a_new_console_past_the_endpoint_budget_leaves_the_seat_it_had)
-            {
-                Thread* const publisher = creator_in_task(SLOT_FIRST, 0);
-                int const first = published_console(publisher);
-                Thread* const dest = creator_in_task(SLOT_SECOND, 1);
-                {
-                    IrqLock lock;
-                    ASSERT_TRUE(cap_stdout_reserve(dest->task));
-                    cap_install_defaults(dest, lock);
-                    EXPECT_TRUE(obj_ref_inc(CapType::CAP_ENDPOINT, first, CAP_SIGNAL));
-                    uint32_t cap = KCAP_INVALID;
-                    ASSERT_EQ(cap_install(dest, first, CapType::CAP_ENDPOINT, CAP_SIGNAL, &cap), 0);
-                }
-                (void)hold_endpoint(dest);
-                ASSERT_EQ(stdout_of(dest), first);
-                (void)published_console(publisher);
-                EXPECT_EQ(stdout_of(dest), first)
-                    << "the task still holds the first console by another capability, so the "
-                       "second is one past its budget";
+                ASSERT_TRUE(cap_console_publish(obj, lock));
+                ASSERT_NE(cap_lookup(dest, KOS_CAP_STDOUT), nullptr);
+                EXPECT_EQ(task_object_usage(dest->task, BudgetKind::ENDPOINTS), 0u);
             }
         }
     }

@@ -144,9 +144,9 @@ that was not already held.
   authority word.
 - **Minted by the kernel.** When a client calls a server, the kernel places a
   one-shot **reply capability** in the server's table, naming the waiting client.
-  When a console driver is published, the kernel seats a send-only copy of its
-  endpoint in slot 0, `KOS_CAP_STDOUT`, of each later thread outside the
-  driver's task.
+  When a console driver is published, the kernel writes one entry of its own, a
+  send-only capability on the driver's endpoint, and capability 0,
+  `KOS_CAP_STDOUT`, names it in every thread outside the driver's task.
 - **Closed.** `kos_handle_close` empties the slot, changes its generation so the
   old handle stops working, and drops one reference; the last reference destroys
   the object. A thread that exits closes everything it holds.
@@ -226,7 +226,7 @@ entry lists. A task finds a granted endpoint by the name the composition gave it
 
 A plain application writes no composition. Each board has a default one,
 `boards/<board>/composition.yaml`, with a single task named `main`; the app
-links `KickOS::system_default`, and the kernel seats the reserved slots on every
+links `KickOS::system_default`, and the kernel keeps the standard output for every
 thread. A system that needs a driver task or a second app writes its own file.
 Chapter 0.5, *[The toolchain: from source to a running
 image](the-toolchain-from-source-to-a-running-image.md)*, shows where the
@@ -250,7 +250,7 @@ tasks:
 
 So the thread that runs `main` holds:
 
-- **Slot 0, `KOS_CAP_STDOUT`: empty.** No console driver was published.
+- **Capability 0, `KOS_CAP_STDOUT`: nothing.** No console driver was published.
 - **Every other slot: empty**, for objects the app creates itself. The C
   library's two locks are not in the table at all; they belong to whatever owns
   the heap (Chapter 0.6,
@@ -263,7 +263,7 @@ So the thread that runs `main` holds:
 
 Why may this app print at all? `printf` ends in `_write`, which calls
 `stdout_write` (`user/include/kickos/sys/emit.h`). That function first sends the
-bytes on slot 0. The slot is empty, the send answers `-KOS_EBADF`, and
+bytes on capability 0. Nothing is published, so the send answers `-KOS_EBADF`, and
 `stdout_write` hands the bytes to `kos_kconsole_write`, the kernel's debug console,
 which takes user output only until a console driver is published. That one system call needs no capability and no authority bit: it is the single
 sanctioned exception to the capability rule, because the kernel must print a
@@ -280,9 +280,10 @@ and names a `console` task; the `f411disco/f4uartirq` row of
 board `/raw/console` is USART2 and that line is its interrupt, 38. When the init
 creates that driver's task, the create publishes the driver's endpoint as the
 console (which
-needs `KOS_AUTH_CONSOLE`), and every later thread gets a send-only copy in
-slot 0. The same `printf` now succeeds on its first send: the right to write the
-console is a capability the app possesses. The source does not change, and the
+needs `KOS_AUTH_CONSOLE`), and capability 0 names it, send-only, in every
+thread but the driver's. The same `printf` now succeeds on its first send: the right
+to write the console is a capability every app possesses, and it costs none of
+them a slot or a place in a budget. The source does not change, and the
 app still holds no window on USART2. Only the driver does.
 
 ## Reading map

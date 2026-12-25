@@ -400,23 +400,18 @@ class FarStdout:
         self.node = node
 
 
-def consoles_of(tasks, stdout):
-    """The tasks that may serve the console: the one `stdout` names, and each console driver started on
-    request. A far `stdout` is listed itself: no task serves it, so every task holds its seat."""
-    consoles = [task for task in tasks if task.on_request and task.catalogue is not None
-                and task.catalogue.console]
+def has_console(tasks, stdout):
+    """Whether the standard output may name an endpoint: the one `stdout` names, on another node
+    included, or that of a console driver started on request."""
     if stdout is not None and stdout != "kernel":
-        consoles.append(stdout)
-    return consoles
+        return True
+    return any(task.on_request and task.catalogue is not None and task.catalogue.console for task in tasks)
 
 
-def task_needs(task, tasks, manifest, consoles):
+def task_needs(task, manifest):
     """What `task` holds by kind as far as the composition states it, the drivers it runs as its
-    threads included, and the console endpoint the kernel seats as its standard output wherever a task
-    other than it may serve the console: the least a budget of each kind may be."""
+    threads included: the least a budget of each kind may be."""
     held = held_by(task)
-    if consoles and task not in consoles:
-        held.endpoints = held.endpoints + 1
     threads = len(threads_of(task, manifest))
     for other in task.hosts:
         driver = held_by(other)
@@ -537,14 +532,13 @@ def check_budgets(f, root, tasks, shared, manifest, translating, defaults, cap_d
     check_budget_kinds(f, defaults, "the composition's `budgets`", manifest)
     check_budget_kinds(f, reserve, "the composition's `reserve`", manifest)
     own = own_tasks(tasks)
-    consoles = consoles_of(tasks, stdout)
     for stated, what in [(defaults, "the composition's `budgets`")] + [(task.stated, task.label()) for task in own]:
         if "cap_slots" in stated:
             f.refuse(stated["cap_slots"][1], "supply.budget-kind",
                      "%s names budget `cap_slots`, which a task states as `caps: { slots: N }`" % what)
     for task in own:
         check_budget_kinds(f, task.stated, task.label(), manifest)
-        needs = task_needs(task, tasks, manifest, consoles)
+        needs = task_needs(task, manifest)
         for kind in manifest.budgets:
             if not kind.charged():
                 continue
@@ -580,6 +574,10 @@ def check_budgets(f, root, tasks, shared, manifest, translating, defaults, cap_d
             f.refuse(root, "supply.pool",
                      "budget `%s` sizes pool `%s`, which no system's pools TU holds" % (kind.key, kind.pool))
             continue
+        if kind.key == "endpoints" and has_console(tasks, stdout):
+            # The kernel's standard output keeps its endpoint once every task has closed it, and no
+            # budget pays for it.
+            total = total + 1
         sizing.pools[kind.pool] = sizing.pools.get(kind.pool, 0) + total
     kernel = manifest.kernel_cores or 1
     sizing.pools["tasks"] = kernel + 1 + len(own)

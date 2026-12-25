@@ -459,8 +459,8 @@ out-struct they carried survives, nested in `kos_reply_recv_opts`:
 This is a deliberate DoS closure: a service that must not have its handle table filled by
 untrusted callers receives info-less, so hostile `kos_call`s bounce with `ENOTSUP` instead of
 burning cap slots and pinning the server's priority. The console does not: it serves framed calls
-from every task's stdout seat and tells what each caller may do by the rights its badge carries,
-a seat holding `write` alone (`console.md`, *The two protocols a published console endpoint
+from every task's standard output and tells what each caller may do by the rights its badge carries,
+one holding `write` alone (`console.md`, *The two protocols a published console endpoint
 carries*).
 
 **`kos_recv_info` never grew an input field, and the nesting is what keeps it that way.** A
@@ -495,7 +495,7 @@ the party that handed the capability out chose.
   over the service's protocol, `KOS_RIGHT_WRITE`, `READ`, `CONTROL`, `CONFIG` and `TRANSFER`. A
   service checks the right an op needs with `kos_badge_grants` before it acts on the op.
 - The init mints each badge a composition declares, a bus client's slot mask and the rights of
-  each use (`bus-service.md`, *Device slots*). The kernel seats every task's stdout with
+  each use (`bus-service.md`, *Device slots*). The kernel badges every task's standard output with
   `KOS_RIGHT_WRITE` alone, the one badge it mints itself.
 
 ## A copy the boundary check cannot promise
@@ -717,8 +717,8 @@ is the exclusion; no `IrqLock` is taken. FIVE clauses, and any failure counts
   first clause, which is what makes the same call inert on a peer that runs no kernel of its
   own.
 - **Clause 5, the cross-node clause**, which the four above cannot carry: the resolved caller
-  must be parked on a far endpoint whose node equals the RING the reply arrived on
-  (`caller->wait_far_endpoint()`, `WAIT_EP_FAR_REPLY`). The four above are satisfied by any
+  must be parked for an answer of the node whose RING the reply arrived on
+  (`caller->ipc.far_node`, `WAIT_EP_FAR_REPLY`). The four above are satisfied by any
   caller parked in a call, a LOCAL one included, so without this node 2 can complete a call
   node 0 made to node 1.
 
@@ -747,8 +747,9 @@ resynchronisation, and never by the take, which moves nothing.
 `endpoint_call`, whose far arm parks the caller WITH a continuation to land in; and the fastpath's
 own park, which has none, parks only a local caller, so clause 5 refuses any far reply naming it.
 
-**The park.** `WAIT_EP_FAR_REPLY`, `wait_obj` the far `Endpoint`, queue-less on no list at
-all, `ipc.far_node`, `ipc.far_lane` and `ipc.far_at` naming the slot its call took.
+**The park.** `WAIT_EP_FAR_REPLY`, no `wait_obj`, queue-less on no list at all, `ipc.far_node`,
+`ipc.far_lane` and `ipc.far_at` naming the slot its call took. Nothing pins the far `Endpoint`: a
+console publish may drop a far standard output while a writer waits for its answer.
 `thread_abort_park` unwinds it with no donor list to unlink and no server to deflate, withdraws
 the call (the serving-side step 2 below). `call_seq` stays: `CALL_NONE` refuses a reply still in
 flight until the caller's next call, whose own number refuses it from then on.

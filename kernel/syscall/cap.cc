@@ -119,59 +119,15 @@ namespace kickos
                       "naming where its object's generation comes from and the budget its objects "
                       "draw on");
 
-        // "No stdout target published yet": the all-ones index, which SlotPool never seats.
-        // Tested by EQUALITY, never by sign: a live handle may be negative as an int.
-        constexpr int KCAP_STDOUT_NONE = -1;
-
-        // Console stdout target: the GLOBAL gen-encoded endpoint handle a userspace
-        // console driver serves. The kernel holds ONE ref on it (moved on re-publish);
-        // cap_install_defaults seats a send-only copy at index 0 of every child. The kernel
-        // ref closes the publish-to-first-spawn zero-ref window. cap_console_reset seats this
-        // one and g_stdout_far at boot: an initialiser here would reach instance 0 alone.
-        constinit InstanceLocal<int> g_stdout_target = {};
-
-        int& stdout_target()
-        {
-            return g_stdout_target.get();
-        }
-
-        // The far endpoint every spawn seats as its standard output where no console is published.
-        constinit InstanceLocal<int> g_stdout_far = {};
-
-        // The endpoint a spawn into `t` seats as its standard output, or KCAP_STDOUT_NONE.
-        int stdout_seat_for(Task const* t)
-        {
-            if (task_serves_console(t))
-            {
-                return KCAP_STDOUT_NONE;
-            }
-            if (stdout_target() == KCAP_STDOUT_NONE)
-            {
-                return g_stdout_far.get();
-            }
-            return stdout_target();
-        }
-
-        CapEntry* stdout_on_console(Thread const* t)
-        {
-            if (thread_cap_capacity(t) == 0)
-            {
-                return nullptr;
-            }
-            CapEntry* const e = cap_slot(t->caps, KOS_CAP_STDOUT);
-            if (e->type != static_cast<uint8_t>(CapType::CAP_ENDPOINT) or e->obj != stdout_target())
-            {
-                return nullptr;
-            }
-            return e;
-        }
-
         // Every .bss datum this module owns. The slab itself is one flat array in the pools'
         // storage, carved into uniform CHUNKS at boot. The free list is threaded THROUGH THE
         // FREE CHUNKS THEMSELVES, so there is no side table (CapChunkList, cap.h).
         struct CapState
         {
             CapChunkList free_chunks;
+            // Every task's standard output, KOS_CAP_STDOUT: the published console, or the far
+            // endpoint `stdout: /amp/N` names, or empty. Holds one reference.
+            CapEntry stdout_entry;
             // Threads inside cap_teardown right now. A count, not a flag: a dying thread can
             // be switched out mid-sweep and a second thread can then enter and finish its own
             // sweep first.
@@ -194,7 +150,7 @@ namespace kickos
         // `teardown` is the noreturn exit path, which must never strand a parked waiter: a last
         // reference dropped there with a waiter still linked LEAKS the object instead, refs
         // floored at 1. Unreachable via close, since a parked waiter is BLOCKED and pins its
-        // own cap.
+        // own cap, or is a writer the publish moved before it drops the console.
         bool leaks(bool parked, uint8_t* refs, bool teardown)
         {
             if (not parked)
@@ -964,12 +920,10 @@ namespace kickos
 
         // Count the task's objects from its members' capabilities and bindings, each pool slot
         // once however many references keep it alive: thread and IRQ bindings retain
-        // notifications after their capabilities close. A standard output seat naming endpoint
-        // `unseated` counts nothing. Marks with `epoch`, and counts each kind up to the budgets
-        // holds_begin seated in `out`. O(the capability slots of t's members, plus their
-        // bindings).
-        void task_object_holds(Task const* t, uint16_t epoch, TaskObjectHolds* out,
-                               int unseated = KCAP_STDOUT_NONE)
+        // notifications after their capabilities close. Marks with `epoch`, and counts each kind
+        // up to the budgets holds_begin seated in `out`. O(the capability slots of t's members,
+        // plus their bindings).
+        void task_object_holds(Task const* t, uint16_t epoch, TaskObjectHolds* out)
         {
             if (t == nullptr)
             {
@@ -987,11 +941,6 @@ namespace kickos
                 for (uint32_t e = 0; e < end; e++)
                 {
                     CapEntry const* const entry = cap_slot(th->caps, e);
-                    if (e == KOS_CAP_STDOUT and cap_obj(*entry) == unseated
-                        and entry->type == static_cast<uint8_t>(CapType::CAP_ENDPOINT))
-                    {
-                        continue;
-                    }
                     (void)stage_object(static_cast<CapType>(entry->type), cap_obj(*entry), epoch,
                                        out);
                 }
@@ -1017,24 +966,6 @@ namespace kickos
 
     }
 
-    namespace
-    {
-        // Whether `t` can hold endpoint `seat` in place of the standard output seats naming
-        // endpoint `was`. O(the capability slots of t's members, plus their bindings).
-        bool admit_stdout_swap(Task const* t, int was, int seat)
-        {
-            if (t == nullptr)
-            {
-                return true;
-            }
-            TaskObjectHolds holds;
-            holds_begin(t, &holds);
-            uint16_t const epoch = hold_epoch_begin();
-            task_object_holds(t, epoch, &holds, was);
-            return stage_hold(HELD_ENDPOINT, kernel().endpoints.live_index(seat), epoch, &holds);
-        }
-    }
-
     uint32_t task_object_usage(Task const* t, BudgetKind kind)
     {
 #if KICKOS_HAVE_ASPACE
@@ -1058,8 +989,7 @@ namespace kickos
     // O(the capability slots of t's members, plus their bindings, plus n).
     bool task_object_admit_grants(Task const* t, Thread* spawner, kos_cap_grant const* grants, int n)
     {
-        int const seat = stdout_seat_for(t);
-        if (t == nullptr or (n <= 0 and seat == KCAP_STDOUT_NONE))
+        if (t == nullptr or n <= 0)
         {
             return true; // No task budget, and nothing to check.
         }
@@ -1067,11 +997,6 @@ namespace kickos
         holds_begin(t, &holds);
         uint16_t const epoch = hold_epoch_begin();
         task_object_holds(t, epoch, &holds);
-        if (seat != KCAP_STDOUT_NONE
-            and not stage_hold(HELD_ENDPOINT, kernel().endpoints.live_index(seat), epoch, &holds))
-        {
-            return false;
-        }
         for (int i = 0; i < n; i++)
         {
             // An IRQ grant also adds its attached notification to the destination's holds.
@@ -1115,12 +1040,31 @@ namespace kickos
         return true;
     }
 
+    namespace
+    {
+        // The standard output of every task but the one serving the console, whose member would
+        // send to itself. noinline: inlined, it makes every other lookup save more registers.
+        __attribute__((noinline)) CapEntry* stdout_entry_of(Thread const* c)
+        {
+            CapEntry* const e = &cap_state().stdout_entry;
+            if (e->type == static_cast<uint8_t>(CapType::CAP_EMPTY) or task_serves_console(c->task))
+            {
+                return nullptr;
+            }
+            return e;
+        }
+    }
+
     [[gnu::hot]]
     CapEntry* cap_lookup(Thread* c, uint32_t cap_handle)
     {
         if (c == nullptr)
         {
             return nullptr;
+        }
+        if (cap_handle == KOS_CAP_STDOUT)
+        {
+            return stdout_entry_of(c);
         }
         uint32_t const idx = cap_handle & KCAP_INDEX_MASK;
         // Bounded by THIS task's run, not by the codec's index field: an encodable index past
@@ -1350,8 +1294,7 @@ namespace kickos
         {
             ep->console = EP_CONSOLE_NONE;
         }
-        stdout_target() = KCAP_STDOUT_NONE;
-        g_stdout_far.get() = KCAP_STDOUT_NONE;
+        cap_state().stdout_entry.type = static_cast<uint8_t>(CapType::CAP_EMPTY);
     }
 
     CapEntry** cap_directory(int slot)
@@ -1841,212 +1784,48 @@ namespace kickos
 
     namespace
     {
-        // Slot 0 of `t`, which has one, on `target`, the CAP_SIGNAL reference already taken.
-        // Written DIRECTLY, since cap_install_at rejects index 0.
-        void stdout_seat_taken(Thread* t, int target, Held held)
+        // Every task's standard output on endpoint `obj`, the entry's reference already taken.
+        void stdout_entry_seat(int obj, Held held)
         {
-            CapEntry& e = *cap_slot(t->caps, KOS_CAP_STDOUT);
-            bool const had_prior = (e.type != static_cast<uint8_t>(CapType::CAP_EMPTY));
+            CapEntry& e = cap_state().stdout_entry;
             CapEntry const prior = e;
-            e.obj = target;
-            e.obj_gen = cap_obj_generation(CapType::CAP_ENDPOINT, target);
+            e.obj = obj;
+            e.obj_gen = cap_obj_generation(CapType::CAP_ENDPOINT, obj);
             e.type = static_cast<uint8_t>(CapType::CAP_ENDPOINT);
             e.rights = CAP_SIGNAL;
-            cap_badge_seat(&e, KOS_RIGHT_WRITE); // never inherited
-            cap_reply_seq_seat(&e, 0u);
-            if (had_prior)
+            cap_badge_seat(&e, KOS_RIGHT_WRITE);
+            if (prior.type != static_cast<uint8_t>(CapType::CAP_EMPTY))
             {
                 obj_ref_drop(prior, /*teardown=*/false, held);
             }
         }
-
     }
 
-    // CAP_SIGNAL bumps endpoint_refs but NOT recv_holders, so a client does not hold the
-    // dead-endpoint gate open.
-    bool cap_seat_stdout(Thread* t, int target, Held held)
-    {
-        // Slot 0 is written with no bound test below. Ordered before the ref so a runless `t`
-        // leaves nothing to undo.
-        if (thread_cap_capacity(t) == 0)
-        {
-            return false;
-        }
-        if (not obj_ref_inc(CapType::CAP_ENDPOINT, target, CAP_SIGNAL))
-        {
-            return false; // at the ceiling: seat nothing, leave any prior seat alone
-        }
-        stdout_seat_taken(t, target, held);
-        return true;
-    }
-
-    bool cap_stdout_far_seat(Thread* root, int obj, Held held)
+    bool cap_stdout_far_seat(int obj, Held held)
     {
         if (not obj_ref_inc(CapType::CAP_ENDPOINT, obj, 0))
         {
             return false;
         }
-        if (not cap_seat_stdout(root, obj, held))
-        {
-            obj_ref_undo(CapType::CAP_ENDPOINT, obj, 0);
-            return false;
-        }
-        g_stdout_far.get() = obj;
+        stdout_entry_seat(obj, held);
         return true;
     }
 
-    void cap_install_defaults(Thread* child, Held held)
-    {
-        // Pre-publish: nothing seated (index 0 empty), and the apps write the kernel console. A
-        // member of the console's own task would send to itself.
-        int const seat = stdout_seat_for(child->task);
-        if (seat != KCAP_STDOUT_NONE)
-        {
-            stdout_seat_taken(child, seat, held);
-        }
-    }
-
-    bool cap_stdout_reserve(Task const* t)
-    {
-        int const seat = stdout_seat_for(t);
-        if (seat == KCAP_STDOUT_NONE)
-        {
-            return true;
-        }
-        return obj_ref_inc(CapType::CAP_ENDPOINT, seat, CAP_SIGNAL);
-    }
-
-    void cap_stdout_unreserve(Task const* t)
-    {
-        int const seat = stdout_seat_for(t);
-        if (seat != KCAP_STDOUT_NONE)
-        {
-            obj_ref_undo(CapType::CAP_ENDPOINT, seat, CAP_SIGNAL);
-        }
-    }
-
-    namespace
-    {
-        // Moves every standard output seat on the published console to endpoint `seat`, one
-        // admission per task: a task its budget refuses keeps the seats it had.
-        void stdout_move(int seat, Held held)
-        {
-            Kernel& k = kernel();
-            for (Task& t : k.tasks())
-            {
-                bool on_console = false;
-                for (ListNode* m = task_members(&t); m != nullptr and not on_console; m = m->next)
-                {
-                    Thread const* const th = KICKOS_CONTAINER_OF(m, Thread, member);
-                    on_console = stdout_on_console(th) != nullptr;
-                }
-                if (not on_console or not admit_stdout_swap(&t, stdout_target(), seat))
-                {
-                    continue;
-                }
-                for (ListNode* m = task_members(&t); m != nullptr; m = m->next)
-                {
-                    Thread* const th = KICKOS_CONTAINER_OF(m, Thread, member);
-                    if (stdout_on_console(th) != nullptr)
-                    {
-                        (void)cap_seat_stdout(th, seat, held);
-                    }
-                }
-            }
-            for (int i = 0; i < k.threads.count(); i++)
-            {
-                Thread* const th = &k.threads.slots()[i];
-                if (th->task == nullptr and stdout_on_console(th) != nullptr)
-                {
-                    (void)cap_seat_stdout(th, seat, held);
-                }
-            }
-        }
-    }
-
-    namespace
-    {
-        bool stdout_empty(Thread const* th)
-        {
-            return thread_cap_capacity(th) != 0 and th->state != ThreadState::EXITED
-                   and not th->dying and cap_slot(th->caps, KOS_CAP_STDOUT)->type
-                           == static_cast<uint8_t>(CapType::CAP_EMPTY);
-        }
-
-        // The first publish: every live thread whose standard output is empty takes endpoint
-        // `seat`, one admission per task, as stdout_move does.
-        void stdout_seat_empty(int seat, Held held)
-        {
-            Kernel& k = kernel();
-            for (Task& t : k.tasks())
-            {
-                bool empty = false;
-                for (ListNode* m = task_members(&t); m != nullptr and not empty; m = m->next)
-                {
-                    empty = stdout_empty(KICKOS_CONTAINER_OF(m, Thread, member));
-                }
-                if (not empty or task_serves_console(&t)
-                    or not admit_stdout_swap(&t, KCAP_STDOUT_NONE, seat))
-                {
-                    continue;
-                }
-                for (ListNode* m = task_members(&t); m != nullptr; m = m->next)
-                {
-                    Thread* const th = KICKOS_CONTAINER_OF(m, Thread, member);
-                    if (stdout_empty(th))
-                    {
-                        (void)cap_seat_stdout(th, seat, held);
-                    }
-                }
-            }
-            for (int i = 0; i < k.threads.count(); i++)
-            {
-                Thread* const th = &k.threads.slots()[i];
-                if (th->task == nullptr and stdout_empty(th))
-                {
-                    (void)cap_seat_stdout(th, seat, held);
-                }
-            }
-        }
-    }
-
-    // The publisher's slot is seated here because root predates console publication.
-    bool cap_console_publish(Thread* publisher, int obj_handle, Held held)
+    bool cap_console_publish(int obj_handle, Held held)
     {
         if (not obj_ref_inc(CapType::CAP_ENDPOINT, obj_handle, 0))
         {
             return false;
         }
-        if (not cap_seat_stdout(publisher, obj_handle, held))
-        {
-            obj_ref_undo(CapType::CAP_ENDPOINT, obj_handle, 0);
-            return false;
-        }
+        Endpoint* const ep = kernel().endpoints.resolve(obj_handle);
         Endpoint* const old = cap_console_endpoint();
-        if (old != nullptr)
+        if (old != nullptr and old != ep)
         {
             old->console = EP_CONSOLE_NONE;
-            if (stdout_target() != obj_handle)
-            {
-                stdout_move(obj_handle, held);
-                senders_move(old, kernel().endpoints.resolve(obj_handle), held);
-            }
+            senders_move(old, ep, held);
         }
-        if (stdout_target() == KCAP_STDOUT_NONE)
-        {
-            stdout_seat_empty(obj_handle, held);
-        }
-        if (stdout_target() != KCAP_STDOUT_NONE)
-        {
-            CapEntry stale = {};
-            stale.obj = stdout_target();
-            stale.obj_gen = cap_obj_generation(CapType::CAP_ENDPOINT, stale.obj);
-            stale.type = static_cast<uint8_t>(CapType::CAP_ENDPOINT);
-            obj_ref_drop(stale, /*teardown=*/false, held);
-        }
-        stdout_target() = obj_handle;
+        stdout_entry_seat(obj_handle, held);
         // No task serves it until cap_console_serve names one.
-        Endpoint* const ep = cap_console_endpoint();
         if (ep != nullptr)
         {
             ep->console = EP_CONSOLE_ENDED;
@@ -2054,7 +1833,7 @@ namespace kickos
         return true;
     }
 
-    int cap_console_publish_through(Thread* publisher, CapEntry* e, Task* served_by, Held held)
+    int cap_console_publish_through(CapEntry* e, Task* served_by, Held held)
     {
         Endpoint* const ep = kernel().endpoints.resolve(cap_obj(*e));
         if (ep == nullptr)
@@ -2074,7 +1853,7 @@ namespace kickos
         {
             return -KOS_EOVERFLOW;
         }
-        if (not cap_console_publish(publisher, e->obj, held))
+        if (not cap_console_publish(e->obj, held))
         {
             return -KOS_EOVERFLOW;
         }
@@ -2096,28 +1875,6 @@ namespace kickos
             return;
         }
         ep->console = EP_CONSOLE_SERVED;
-        // A member's stdout naming the console its own task serves would send to itself.
-        Kernel& k = kernel();
-        for (int i = 0; i < k.threads.count(); i++)
-        {
-            Thread* const th = &k.threads.slots()[i];
-            if (th->task != t)
-            {
-                continue;
-            }
-            CapEntry* const e = stdout_on_console(th);
-            if (e == nullptr)
-            {
-                continue;
-            }
-            // No gen bump: KOS_CAP_STDOUT answers again once a later publish seats it.
-            CapEntry const prior = *e;
-            e->type = static_cast<uint8_t>(CapType::CAP_EMPTY);
-            e->rights = 0;
-            cap_run_free_release(th->caps, KOS_CAP_STDOUT, e, &th->cap_free_head);
-            obj_ref_drop(prior, /*teardown=*/false, held);
-        }
-        // Last: the vacate above runs before any waiting work is handed over.
         endpoint_pair_waiting(ep, held);
     }
 
@@ -2143,10 +1900,16 @@ namespace kickos
 
     Endpoint* cap_console_endpoint()
     {
-        if (stdout_target() == KCAP_STDOUT_NONE)
+        CapEntry const& e = cap_state().stdout_entry;
+        if (e.type == static_cast<uint8_t>(CapType::CAP_EMPTY))
         {
             return nullptr;
         }
-        return kernel().endpoints.resolve(stdout_target());
+        Endpoint* const ep = kernel().endpoints.resolve(e.obj);
+        if (endpoint_is_far(ep))
+        {
+            return nullptr;
+        }
+        return ep;
     }
 }

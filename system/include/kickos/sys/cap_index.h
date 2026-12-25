@@ -14,8 +14,8 @@
 
 // The reserved (well-known) capability indices are kernel policy. An own-create or a
 // delegation NEVER lands below KICKOS_CAP_FIRST_DYNAMIC (enforced in cap_install_at): the kernel
-// seats the reserved slots, and userspace only NAMES them by these constants. A service is
-// reached by path, never by a well-known index.
+// answers the reserved indices itself, and userspace only NAMES them by these constants. A service
+// is reached by path, never by a well-known index.
 //
 // The range is not frozen, but a renumber may only go DOWNWARD, only for a slot NOTHING
 // seats, and is an ABI break. It is one edit, in cmake/cap_geometry.cmake. Appending a
@@ -29,7 +29,7 @@
 
 enum kos_cap_index
 {
-    KOS_CAP_STDOUT = 0, // send-only console endpoint, seated once the console is published
+    KOS_CAP_STDOUT = 0, // the standard output, one for every thread: empty until a publish
     KOS_CAP_FIRST_DYNAMIC = KICKOS_CAP_FIRST_DYNAMIC // first index an own-create may take
 };
 

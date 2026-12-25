@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// A spawn seats the far standard output the composition names, or the published console, on the
-// child's capability 0, or is refused: a child with no capability 0 would write this node's
-// kernel console instead, or nothing once a console is published.
+// A child's capability 0 is the far standard output the composition names, or the published
+// console, and takes no reference of its own.
 
 #include <kickos/cap.h>
 #include <kickos/endpoint.h>
@@ -50,8 +49,8 @@ namespace kickos
                     g_arena_used = 0;
                 }
 
-                // The spawner, its own capability 0 seated on endpoint `*obj` as the boot seats a
-                // far standard output, the endpoint's references then set to `refs`.
+                // The spawner, the standard output on endpoint `*obj` as the boot puts a far one, the
+                // endpoint's references then set to `refs`.
                 Thread* far_spawner(int* obj, uint8_t refs)
                 {
                     Kernel& k = kernel();
@@ -66,7 +65,7 @@ namespace kickos
                     *obj = k.endpoints.handle_for(idx);
                     IrqLock lock;
                     k.endpoints.refs()[idx] = 1;
-                    EXPECT_TRUE(cap_stdout_far_seat(spawner, *obj, lock));
+                    EXPECT_TRUE(cap_stdout_far_seat(*obj, lock));
                     k.endpoints.refs()[idx] = refs;
                     return spawner;
                 }
@@ -87,7 +86,7 @@ namespace kickos
                     *obj = k.endpoints.handle_for(idx);
                     IrqLock lock;
                     k.endpoints.refs()[idx] = 1;
-                    EXPECT_TRUE(cap_console_publish(spawner, *obj, lock));
+                    EXPECT_TRUE(cap_console_publish(*obj, lock));
                     k.endpoints.refs()[idx] = refs;
                     return spawner;
                 }
@@ -116,19 +115,11 @@ namespace kickos
                 child = kernel().threads.resolve(g_far.out);
             }
             ASSERT_NE(child, nullptr);
-            CapEntry const* const out = cap_slot(child->caps, KOS_CAP_STDOUT);
+            CapEntry const* const out = cap_lookup(child, KOS_CAP_STDOUT);
+            ASSERT_NE(out, nullptr);
             ASSERT_EQ(out->type, static_cast<uint8_t>(CapType::CAP_ENDPOINT));
             EXPECT_EQ(cap_obj(*out), obj);
-            EXPECT_EQ(kernel().endpoints.refs()[kernel().endpoints.live_index(obj)], 3u);
-        }
-
-        TEST_F(SpawnStdout, a_far_standard_output_at_its_reference_ceiling_refuses_the_spawn)
-        {
-            int obj = 0;
-            (void)far_spawner(&obj, UINT8_MAX);
-            EXPECT_EQ(spawn(), -KOS_EOVERFLOW) << "the child would fall back on the kernel console";
-            EXPECT_EQ(g_far.out, UNWRITTEN);
-            EXPECT_EQ(kernel().endpoints.refs()[kernel().endpoints.live_index(obj)], UINT8_MAX);
+            EXPECT_EQ(kernel().endpoints.refs()[kernel().endpoints.live_index(obj)], 2u);
         }
 
         TEST_F(SpawnStdout, a_child_is_seated_on_the_published_console)
@@ -142,19 +133,12 @@ namespace kickos
                 child = kernel().threads.resolve(g_far.out);
             }
             ASSERT_NE(child, nullptr);
-            CapEntry const* const out = cap_slot(child->caps, KOS_CAP_STDOUT);
+            CapEntry const* const out = cap_lookup(child, KOS_CAP_STDOUT);
+            ASSERT_NE(out, nullptr);
             ASSERT_EQ(out->type, static_cast<uint8_t>(CapType::CAP_ENDPOINT));
             EXPECT_EQ(cap_obj(*out), obj);
-            EXPECT_EQ(kernel().endpoints.refs()[kernel().endpoints.live_index(obj)], 3u);
+            EXPECT_EQ(kernel().endpoints.refs()[kernel().endpoints.live_index(obj)], 2u);
         }
 
-        TEST_F(SpawnStdout, a_published_console_at_its_reference_ceiling_refuses_the_spawn)
-        {
-            int obj = 0;
-            (void)console_spawner(&obj, UINT8_MAX);
-            EXPECT_EQ(spawn(), -KOS_EOVERFLOW) << "the child would have no standard output";
-            EXPECT_EQ(g_far.out, UNWRITTEN);
-            EXPECT_EQ(kernel().endpoints.refs()[kernel().endpoints.live_index(obj)], UINT8_MAX);
-        }
     }
 }

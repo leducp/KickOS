@@ -86,18 +86,17 @@
  *                    incoming frame.
  *   _SYS_FAST     0  the same epilogue, kept a macro of its own because it is a distinct SITE
  *                    with its own guard.
- *   _SYSK       796  ENFORCED over 656 measured, as headroom. THE PANIC REPORTER IS NOT ON
+ *   _SYSK       796  ENFORCED over 620 measured, as headroom. THE PANIC REPORTER IS NOT ON
  *                    THIS CHAIN: kpanic leaves this stack before it prints
  *                    (kickos_panic_stack_enter, switch.S). kickos_ipc_fastpath is the other
- *                    root and is dominated. rx72m sets the measurement, a task create of 9
- *                    grants seating its default capabilities; arch_rxv3.cc refuses more
- *                    than 9:
- *                    syscall_dispatch[48] -> task_create_call[136] -> spawn_locked[252]
- *                    -> cap_install_defaults[20] -> cap_seat_stdout[52] -> obj_ref_drop[28]
- *                    -> irq_ref_drop[28] -> irq_detach[12] -> irq_line_op[4]
- *                    -> arch_irq_mask[12] -> kickos_rx_group_arm[32]
- *                    -> kickos_rx_icu_line_arm[4] -> icu_ier_set[24] -> arch_irq_restore[4].
- *                    rx72m-flat reads 616, the same create, spawn_locked[212].
+ *                    root and is dominated. rx72m sets the measurement, a create claiming the
+ *                    lines a driver declares:
+ *                    syscall_dispatch[56] -> task_create_call[180] -> driver_lines[56]
+ *                    -> irq_declared_claim[88] -> claim_commit[72] -> slot_claim[20]
+ *                    -> task_admit[20] -> task_usage[4] -> task_object_usage[36]
+ *                    -> task_object_holds[36] -> stage_object[32] -> stage_hold[16]
+ *                    -> held_mark[4]. arch_rxv3.cc refuses a create of more than 9 grants.
+ *                    rx72m-flat reads the same.
  *                    ONE FIGURE COVERS EVERY POSTURE, as rv32imac's _SYS does.
  *
  * ENFORCED figures are those measurements rounded up to 64, or above them as headroom where a

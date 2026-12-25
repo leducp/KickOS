@@ -78,8 +78,9 @@ namespace kickos
         WAIT_EP_SEND,   // wait_obj: the Endpoint; on its send_waiters
         WAIT_EP_RECV,   // wait_obj: the Endpoint; on its recv_waiters
         WAIT_EP_REPLY,  // wait_obj: the SERVER thread; queue-less on its reply_waiters
-        // wait_obj: the FAR Endpoint; queue-less on no list at all. No server thread exists
-        // to name, the receiver being in another kernel.
+        // wait_obj: none; queue-less on no list at all. No server thread exists to name, the
+        // receiver being in another kernel, and ipc.far_node tells which. The endpoint is not
+        // named: a publish may free a standard output under a writer waiting here.
         WAIT_EP_FAR_REPLY,
         // wait_obj: none; queue-less on no list at all, waiting for a slot of lane ipc.far_lane of
         // the call ring toward ipc.far_node. Nothing is published yet.
@@ -449,14 +450,6 @@ namespace kickos
                 return nullptr;
             }
             return static_cast<Thread*>(wait_obj);
-        }
-        Endpoint* wait_far_endpoint() const
-        {
-            if (wait_kind != WAIT_EP_FAR_REPLY)
-            {
-                return nullptr;
-            }
-            return static_cast<Endpoint*>(wait_obj);
         }
         Thread* wait_join_target() const
         {

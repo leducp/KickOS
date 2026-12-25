@@ -26,8 +26,8 @@ packaged console driver, `appsink` (`user/apps/common/sinkdrv/appsink.cc`), at p
 serves `/svc/console` and starts only when another task asks for it (`start: on_request`). The
 init starts `main`. `main` then does, in order:
 
-1. a `printf` before any console is published: its slot 0 is empty, so the line goes to the
-   kernel's own debug console.
+1. a `printf` before any console is published: its stdout, capability 0, names nothing, so the
+   line goes to the kernel's own debug console.
 2. `kos_endpoint_create`: a new endpoint, and a capability to it in `main`'s own table.
 3. `kos_program_find` and `kos_task_create`: an instance of the declared task `sink`, with one
    capability granted, the endpoint with `WAIT | TRANSFER`. The declaration serves the console,
@@ -127,7 +127,8 @@ has generation 0, so on a fresh table the handle equals the index. That is why `
 driver can write `KOS_SPAWN_DELEGATED_CAP0` (the number 1) and mean "my slot 1".
 
 One slot is reserved in every table (`system/include/kickos/sys/cap_index.h`): slot 0,
-`KOS_CAP_STDOUT`, the send-only console endpoint. Only the kernel fills it. Every other slot,
+`KOS_CAP_STDOUT`, the standard output. It stays empty: the kernel answers that index itself, with
+one entry it keeps for every thread (Stop 12). Every other slot,
 from `KOS_CAP_FIRST_DYNAMIC` (1) up, is the thread's own. A mutex is not in the table at all:
 it is a word in the memory of the threads that share it, the C library's locks included
 ([Mutex](04-mutex.md)).
@@ -203,7 +204,7 @@ allocate on a server's behalf.
 (gdb) set $P = &kickos::kickos_kernel_pools
 (gdb) set $r = &$P->threads[0]
 (gdb) p $r->caps[0]
-$1 = (kickos::CapEntry *) 0x200022e0 <kickos::(anonymous namespace)::system_pools+6048>
+$1 = (kickos::CapEntry *) 0x20002290 <kickos::(anonymous namespace)::system_pools+6048>
 (gdb) p $r->caps[1]
 $2 = (kickos::CapEntry *) 0x0 <g_isr_vector>
 (gdb) p $r->cap_width
@@ -241,8 +242,8 @@ thread but idle. Its power is entirely in its table and its authority word:
 ```
 
 So root holds every authority bit (`CAP_AUTH_ALL`) and no capability at all. Slot 0 stays
-empty: no console has been published, and a thread whose slot 0 is empty prints through the
-kernel's own debug console instead. Everything else in the system is created later, by root or
+empty, as in every table (Stop 12), and no console has been published, so a print goes through the
+kernel's own debug console. Everything else in the system is created later, by root or
 by the threads it starts.
 
 Root never runs the application directly. Its entry, `kickos_root_entry`
@@ -362,7 +363,7 @@ $3 = {obj = 1, obj_gen = 0, type = 7 '\a', seq_lo = 0 '\000', rights = 4 '\004',
 (gdb) p c->caps[0][3]
 $4 = {obj = 0, obj_gen = 0, type = 6 '\006', seq_lo = 0 '\000', rights = 7 '\a', seq_hi = 0 '\000', gen = 0, badge = 1}
 (gdb) p/x $P->tasks[3]
-$5 = {domain = 0x20003294, free_node = {next = 0x0, prev = 0x0}, members = {head = 0x20002b28}, refcount = 0x1, creator_tag = 0x1, gen = 0x0, prio_ceiling = 0xc, marks = 0x80, watch_bit = 0xc0, sweeping = 0x0, image = 0x1, watch_notify = 0x1, watch_ep = 0x0, exit_status = 0x82, reent_seat = 0x20010424}
+$5 = {domain = 0x20003244, free_node = {next = 0x0, prev = 0x0}, members = {head = 0x20002ad8}, refcount = 0x1, creator_tag = 0x1, gen = 0x0, prio_ceiling = 0xc, marks = 0x80, watch_bit = 0xc0, sweeping = 0x0, image = 0x1, watch_notify = 0x1, watch_ep = 0x0, exit_status = 0x82, reent_seat = 0x20010424}
 (gdb) p $P->threads[1].name
 $6 = "main", '\000' <repeats 11 times>
 (gdb) p/x $P->threads[1].authority
@@ -542,7 +543,7 @@ Value returned is $3 = 0
 (gdb) p/x *$o
 $4 = 0x3
 (gdb) p/x $P->tasks[2]
-$5 = {domain = 0x20003294, free_node = {next = 0x0, prev = 0x0}, members = {head = 0x20002ca0}, refcount = 0x1, creator_tag = 0x2, gen = 0x0, prio_ceiling = 0xc, marks = 0x90, watch_bit = 0x0, sweeping = 0x0, image = 0x2, watch_notify = 0x0, watch_ep = 0x1, exit_status = 0x82, reent_seat = 0x20018000}
+$5 = {domain = 0x20003244, free_node = {next = 0x0, prev = 0x0}, members = {head = 0x20002c50}, refcount = 0x1, creator_tag = 0x2, gen = 0x0, prio_ceiling = 0xc, marks = 0x90, watch_bit = 0x0, sweeping = 0x0, image = 0x2, watch_notify = 0x0, watch_ep = 0x1, exit_status = 0x82, reent_seat = 0x20018000}
 ```
 
 `finish` lands in `syscall_body`. The handle is 3, which is slot 2: `sink`, the second
@@ -588,7 +589,7 @@ Breakpoint 1, arch_ram_alloc (size=512)
 Breakpoint 1, arch_ram_alloc (size=8192)
 #1  kickos::(anonymous namespace)::boot_stack_alloc (size=size@entry=8192, exhausted_msg=... "kmain: no arena for the root stack")
 Breakpoint 1, arch_ram_alloc (size=128)
-#1  kickos::ram_owner_alloc (owner=0x2000341c <...>, size=size@entry=128)
+#1  kickos::ram_owner_alloc (owner=0x200033cc <...>, size=size@entry=128)
 Breakpoint 2, kickos::ThreadPool::stack_pop (this=<optimized out>)
 #1  kickos::spawn_locked (p=..., kname=... "main", ...)
 Breakpoint 1, arch_ram_alloc (size=8192)
@@ -742,7 +743,7 @@ stack, and `npriv = 1` makes the thread unprivileged.
 (gdb) set $t = t
 (gdb) finish
 (gdb) p/x $t->ctx
-$1 = {sp = 0x20027fa0, npriv = 0x1, resting_npriv = 0x1, stack_lo = 0x20026180, stack_hi = 0x20027fe0, kernel_sp = 0x20001710, exc_return = 0xfffffffd}
+$1 = {sp = 0x20027fa0, npriv = 0x1, resting_npriv = 0x1, stack_lo = 0x20026180, stack_hi = 0x20027fe0, kernel_sp = 0x200016c0, exc_return = 0xfffffffd}
 (gdb) x/16wx $t->ctx.sp
 0x20027fa0:	0x00000000	0x00000000	0x00000000	0x00000000
 0x20027fb0:	0x00000000	0x00000000	0x00000000	0x00000000
@@ -770,7 +771,7 @@ how those are committed at the context switch.
 
 ### Stop 10: seat the slots, then make it runnable
 **Where:** `kernel/syscall/syscall_thread.cc`, the end of `spawn_locked`, `task_create_locked`,
-`task_create_call`; `kernel/syscall/cap.cc`, `cap_install_defaults`, `cap_seat_authority`,
+`task_create_call`; `kernel/syscall/cap.cc`, `cap_seat_authority`,
 `cap_install_at`; `kernel/sched/sched.cc`, `sched::add`
 
 After `thread_create` nothing may fail. The order is:
@@ -781,7 +782,6 @@ After `thread_create` nothing may fail. The order is:
         // and the reference loop already holds a reference for every cap seated here.
         Thread* const made = &k.threads.slots()[i];
         task_run_join(tk, i);
-        cap_install_defaults(made, lock);
         cap_seat_authority(made, p->authority);
         for (int ci = 0; ci < ncaps; ci++)
         {
@@ -798,8 +798,7 @@ After `thread_create` nothing may fail. The order is:
         }
 ```
 
-`cap_install_defaults` fills slot 0 with a send-only copy of the published console endpoint,
-if one is published, and leaves it empty otherwise. The authority word is seated from the
+Slot 0 stays empty, whatever is published (Stop 12). The authority word is seated from the
 (already checked) request; for an entry thread that is the declaration's authority. Each grant
 goes to its slot, with the badge it had in the parent.
 
@@ -830,26 +829,26 @@ stop:
 Then seven times: `continue`, `p $k->currents.cells[0]->name`. Trimmed:
 
 ```
-Breakpoint 4, kickos::cap_console_publish_through (publisher=publisher@entry=0x200029d8 <...>, ...)
+Breakpoint 4, kickos::cap_console_publish_through (e=0x20002320 <...>, ...)
 $1 = "main", '\000' <repeats 11 times>
-Breakpoint 3, kickos::sched::add (t=t@entry=0x20002b50 <...>, held=held@entry=...)
+Breakpoint 3, kickos::sched::add (t=t@entry=0x20002b00 <...>, held=held@entry=...)
 $2 = "main", '\000' <repeats 11 times>
-Breakpoint 6, kickos::cap_narrow (c=0x20002b50 <...>, cap_handle=cap_handle@entry=1, mask=mask@entry=1, ...)
+Breakpoint 6, kickos::cap_narrow (c=0x20002b00 <...>, cap_handle=cap_handle@entry=1, mask=mask@entry=1, ...)
 $3 = "sink", '\000' <repeats 11 times>
-Breakpoint 7, kickos::cap_resolve_e (c=c@entry=0x20002b50 <...>, cap_handle=cap_handle@entry=1, ...)
+Breakpoint 7, kickos::cap_resolve_e (c=c@entry=0x20002b00 <...>, cap_handle=cap_handle@entry=1, ...)
 $4 = "sink", '\000' <repeats 11 times>
-Breakpoint 5, kickos::handle_close (c=0x200029d8 <...>, cap_handle=cap_handle@entry=2, ...)
+Breakpoint 5, kickos::handle_close (c=0x20002988 <...>, cap_handle=cap_handle@entry=2, ...)
 $5 = "main", '\000' <repeats 11 times>
-Breakpoint 6, kickos::cap_narrow (c=0x200029d8 <...>, cap_handle=cap_handle@entry=1, mask=mask@entry=14, ...)
+Breakpoint 6, kickos::cap_narrow (c=0x20002988 <...>, cap_handle=cap_handle@entry=1, mask=mask@entry=14, ...)
 $6 = "main", '\000' <repeats 11 times>
-Breakpoint 3, kickos::sched::add (t=t@entry=0x20002cc8 <...>, held=held@entry=...)
+Breakpoint 3, kickos::sched::add (t=t@entry=0x20002c78 <...>, held=held@entry=...)
 $7 = "main", '\000' <repeats 11 times>
 ```
 
-The create publishes the console before `sink` (the TCB at `0x20002b50`) is added. `sink`
+The create publishes the console before `sink` (the TCB at `0x20002b00`) is added. `sink`
 then runs at once: it narrows its grant and parks in its first receive. Only after that does
 `main` close its program capability, narrow its endpoint and add `worker` (the TCB at
-`0x20002cc8`).
+`0x20002c78`).
 
 **Why, and the contract:** [Reference: architecture, "Object model, capabilities & IPC"](../reference/architecture.md#object-model-capabilities--ipc)
 (where a spawn grant lands, and the reserved slots), [Reference: architecture, "Scheduler (the core constraint)"](../reference/architecture.md#scheduler-the-core-constraint)
@@ -890,42 +889,51 @@ $4 = 0x0
 (gdb) p c->caps[0][0]
 $5 = {obj = 0, obj_gen = 0, type = 0 '\000', seq_lo = 0 '\000', rights = 0 '\000', seq_hi = 0 '\000', gen = 0, badge = 0}
 (gdb) bt 4
-#0  kickos::cap_resolve_e (c=c@entry=0x20002b50 <...>, cap_handle=cap_handle@entry=1, want=want@entry=kickos::CapType::CAP_ENDPOINT, need=need@entry=1 '\001', ...)
-#1  0x00008034 in kickos::endpoint_recv_locked (ask=<synthetic pointer>..., c=0x20002b50 <...>, cap=1, ...)
+#0  kickos::cap_resolve_e (c=c@entry=0x20002b00 <...>, cap_handle=cap_handle@entry=1, want=want@entry=kickos::CapType::CAP_ENDPOINT, need=need@entry=1 '\001', ...)
+#1  0x00008034 in kickos::endpoint_recv_locked (ask=<synthetic pointer>..., c=0x20002b00 <...>, cap=1, ...)
 #2  kickos::endpoint_reply_recv (reply_cap=reply_cap@entry=4294967295, ...)
 #3  0x00006dd2 in (anonymous namespace)::syscall_body (nr=68, ...)
 (gdb) finish
-Value returned is $6 = (void *) 0x200034a0 <kickos::(anonymous namespace)::system_pools+10592>
+Value returned is $6 = (void *) 0x20003450 <kickos::(anonymous namespace)::system_pools+10592>
 ```
 
 A receive needs `WAIT` (1), and `sink`'s slot 1 carries exactly that: the create granted
 `WAIT | TRANSFER`, and `bring_up` gave back `TRANSFER`. `sink` has no authority at all: its
-declaration names none. Its slot 0 is empty: a thread of the task that serves the console gets
-no stdout, or it would send its own prints to itself (Stop 12).
+declaration names none. Its slot 0 is empty, as in every table (Stop 12).
 
 **Why, and the contract:** [Book: Naming a kernel object](../book/handles-and-the-resolve-chokepoint.md),
 [Reference: architecture, "Object model, capabilities & IPC"](../reference/architecture.md#object-model-capabilities--ipc)
 ("One resolve chokepoint")
 
-### Stop 12: publishing the console fills slot 0 for later children
+### Stop 12: publishing the console gives every thread its stdout
 **Where:** `kernel/syscall/syscall_thread.cc`, `driver_publish`; `kernel/syscall/cap.cc`,
-`cap_console_publish_through`, `cap_console_publish`, `cap_seat_stdout`, `cap_console_serve`,
-`cap_install_defaults`
+`cap_console_publish_through`, `cap_console_publish`, `cap_console_serve`, `cap_lookup`,
+`stdout_entry_of`
 
 `sink`'s declaration serves the console, so creating it needs `AUTH_CONSOLE`, and its create
 publishes the console through the capability the declaration names as its ready endpoint:
 `main`'s, granted in the create. `driver_publish` calls `cap_console_publish_through`. That
-capability must carry `HANDOUT`. `cap_console_publish` then takes two references on the
-endpoint: one for the kernel itself (the published target, so the endpoint outlives every
-thread's copy), and one for the publisher's own slot 0, which `cap_seat_stdout` fills with a
-`SIGNAL`-only copy, badged with the `write` right. A publisher's capability without `WAIT`
+capability must carry `HANDOUT`. `cap_console_publish` then writes one capability entry of the
+kernel's own, `stdout_entry`: the endpoint, `SIGNAL` alone, badged with the `write` right. It takes
+one reference, so the endpoint outlives every thread's copy. A publisher's capability without `WAIT`
 gains it here and counts as a receiver until the publisher narrows it; `main`'s already holds
-`WAIT`. `cap_console_serve` records that `sink`'s task serves the console and empties slot 0 of
-its members.
+`WAIT`. `cap_console_serve` records that `sink`'s task serves the console.
 
-From now on, every spawn's `cap_install_defaults` seats slot 0 of the new child on this
-endpoint. This is the "default capability set" a plain application gets without writing any
-manifest: `worker` just calls `printf`, and the C library's `_write` sends on slot 0.
+That one entry is the stdout of every thread. Slot 0 of a table is always empty, and `cap_lookup`
+never reads it:
+
+```
+        if (cap_handle == KOS_CAP_STDOUT)
+        {
+            return stdout_entry_of(c);
+        }
+```
+
+`stdout_entry_of` answers the entry, or nothing to a thread of the task that serves the console,
+which would send its own prints to itself. So a publish writes one place, a spawn does nothing for
+stdout, and no task pays for the console out of its budget. This is what a plain application gets
+without writing any manifest: `worker` just calls `printf`, and the C library's `_write` sends on
+capability 0.
 
 **Try it:**
 
@@ -939,27 +947,26 @@ $2 = 2
 (gdb) finish
 Value returned is $3 = 0
 (gdb) p/d $P->endpoints.arrays.refs[0]
-$4 = 4
-(gdb) p $k->currents.cells[0]->caps[0][0]
+$4 = 3
+(gdb) p 'kickos::(anonymous namespace)::g_cap_all'.per_instance[0].stdout_entry
 $5 = {obj = 0, obj_gen = 0, type = 1 '\001', seq_lo = 0 '\000', rights = 2 '\002', seq_hi = 0 '\000', gen = 0, badge = 16777216}
+(gdb) p $k->currents.cells[0]->caps[0][0]
+$6 = {obj = 0, obj_gen = 0, type = 0 '\000', seq_lo = 0 '\000', rights = 0 '\000', seq_hi = 0 '\000', gen = 0, badge = 0}
 ```
 
-`main`'s slot 0 is now a send-only (`SIGNAL`, 2) copy of endpoint 0, and the endpoint has two
-more references. The badge `0x01000000` is the `write` right (`KOS_RIGHT_WRITE`), which `sink`
-checks before it counts a send. Later, at `worker`'s spawn:
+The entry is a send-only (`SIGNAL`, 2) copy of endpoint 0, which has one more reference, and
+`main`'s own slot 0 is still empty. The badge `0x01000000` is the `write` right
+(`KOS_RIGHT_WRITE`), which `sink` checks before it counts a send. Later, at `worker`'s first print:
 
 ```
-(gdb) break kickos::cap_install_defaults
+(gdb) break stdout_entry_of
 (gdb) continue
-(gdb) continue
-(gdb) continue
-(gdb) p child->name
-$6 = "worker\000\000\000\000\000\000\000\000\000"
-(gdb) finish
-(gdb) p $P->threads[3].caps[0][0]
-$7 = {obj = 0, obj_gen = 0, type = 1 '\001', seq_lo = 0 '\000', rights = 2 '\002', seq_hi = 0 '\000', gen = 0, badge = 16777216}
-(gdb) p/d $P->endpoints.arrays.refs[0]
-$8 = 5
+(gdb) p c->name
+$7 = "worker\000\000\000\000\000\000\000\000\000"
+(gdb) bt 3
+#0  kickos::(anonymous namespace)::stdout_entry_of (c=0x20002c78 <...>)
+#1  0x0000217c in kickos::cap_resolve_e (c=c@entry=0x20002c78 <...>, cap_handle=cap_handle@entry=0, ...)
+#2  0x000016f2 in kickos::(anonymous namespace)::rendezvous_once (slot_woken=false, ..., cap=0, buf=536938696, len=33, ...)
 ```
 
 **Why, and the contract:** [Reference: console, "Capability handover"](../reference/console.md#capability-handover),

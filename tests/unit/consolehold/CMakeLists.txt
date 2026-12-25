@@ -39,7 +39,7 @@ kickos_add_unit_test(NAME console_held_recv SOURCES held_recv.cc
 
 # console_live: a published console dies with its task, over the real syscall_ipc.cc, cap.cc,
 # task.cc and park.cc of the K-seam: sends park while the task lives, a send of no deadline never
-# parks, and a publish onto another endpoint moves the stdout seats naming the console.
+# parks, and a publish onto another endpoint moves every thread's stdout.
 kickos_add_unit_test(NAME console_live SOURCES live_console.cc
   INCLUDES "${PROJECT_SOURCE_DIR}/kernel/syscall" "${PROJECT_SOURCE_DIR}/tests/unit/fusedwake"
   LIBRARIES kickos_kseam_ipc_smp)

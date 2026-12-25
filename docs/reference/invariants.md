@@ -111,7 +111,7 @@
   - *applies:* syscall + privilege, thread exit; armv7m, armv6m, rx, rv64imac
   - *source:* each arch's arch_context_init (the return address by privilege); kernel/task/image.cc (kickos_image_thread_return); user/src/syscall_stubs.cc (kickos_user_thread_return); kernel/thread/thread.cc (kickos_thread_return)
 
-- **`task-within-its-budget-finds-its-slot`** -- Every task has a fixed budget per kind (`KOS_BUDGET_KINDS`), set when the system is built; a budget a task states below what its composition shows it holding is refused. A task within its budget always finds its slot whatever other tasks hold; a take past the budget is refused before any slot is claimed (-KOS_EAGAIN, NULL from `kos_ram_alloc`). What a task uses is what it holds now, so a close, an unbind or a death gives it back; capability slots come back only when the holding thread's death sweep ends.
+- **`task-within-its-budget-finds-its-slot`** -- Every task has a fixed budget per kind (`KOS_BUDGET_KINDS`), set when the system is built; a budget a task states below what its composition shows it holding is refused. A task within its budget always finds its slot whatever other tasks hold, and the endpoint the kernel's standard output keeps has a slot of its own; a take past the budget is refused before any slot is claimed (-KOS_EAGAIN, NULL from `kos_ram_alloc`). What a task uses is what it holds now, so a close, an unbind or a death gives it back; capability slots come back only when the holding thread's death sweep ends.
   - *applies:* syscall object pools, threads, memory; kernel (all arches)
   - *source:* user/include/kickos/sys/budget.h (`KOS_BUDGET_KINDS`); kernel/task/task.cc (`task_budget`, `task_usage`, `task_admit`); kernel/syscall/cap.cc (`task_object_usage`); tools/compose/kickos_compose/supply.py (`check_budgets`); tests/unit/taskbudget; user/apps/common/budgetwit; architecture.md "Task budgets"
 
@@ -169,7 +169,7 @@
 
 - **`own-create-skips-reserved-cap-index`** -- The reserved capability indices (index 0 is stdout) are written only by the kernel: no create, spawn grant or declared claim lands on one, and a holder's close or narrow of one is refused -KOS_EPERM.
   - *applies:* user/kernel boundary, capability naming; kernel (all arches)
-  - *source:* system/include/kickos/sys/cap_index.h; kernel/include/kickos/cap.h (cap_run_free_build); kernel/syscall/cap.cc (cap_install, cap_install_at, cap_install_defaults)
+  - *source:* system/include/kickos/sys/cap_index.h; kernel/include/kickos/cap.h (cap_run_free_build); kernel/syscall/cap.cc (cap_install, cap_install_at, cap_console_publish)
 
 - **`mutex-owner-death-reaches-the-next-taker`** -- When a mutex holder dies holding it, exactly one taker is told, by -KOS_EOWNERDEAD with the mutex held: the top waiter if any waited, else the next thread to take, try or wait. A taker that gives the mutex back unrepaired passes that on to the next, in the same order, for as long as it takes. The dying thread's borrowed priority boost ends once its words are handed over, and the hand-over costs time linear in the thread slot count. The death stays reported until a later occupant of the dead holder's slot reaches the same truncated generation.
   - *applies:* the mutex word's contended path, thread exit; every arch
@@ -283,13 +283,13 @@
   - *applies:* IRQ dispatch; kernel + any arch routing a line to its own vector
   - *source:* kernel/irq/irq.cc (irq_line_kernel_owned); arch/include/kickos/arch/arch.h (arch_irq_line_kernel_owned); cmake/kernel_lines.cmake (KICKOS_KERNEL_LINES); tests/unit/irqquiesce
 
-- **`console-returns-to-the-kernel`** -- A console handed to a userspace driver comes back to the kernel when that driver's task ends, and on any panic; after a publish, a user write to the kernel console is refused -KOS_EBUSY, and the kernel prints a line when a console driver dies. The first publish points the empty standard output of every live thread outside the driver's own task at the console, where the thread's task budget admits the seat.
+- **`console-returns-to-the-kernel`** -- A console handed to a userspace driver comes back to the kernel when that driver's task ends, and on any panic; after a publish, a user write to the kernel console is refused -KOS_EBUSY, and the kernel prints a line when a console driver dies. A publish points the standard output of every thread outside the driver's own task at the console: it is one entry of the kernel's, which no task's budget pays for and none can refuse, and a dead console is charged to nobody. The writers parked on a console move to the next one published.
   - *applies:* console ownership; kernel + every board that publishes a console
-  - *source:* kernel/init/console.cc (console_on_driver_death, kpanic_enter); kernel/task/task.cc (task_end); kernel/syscall/cap.cc (cap_console_task_ended); tests/unit/consolepub; tests/unit/windowholder; console.md clauses 7 and 8
+  - *source:* kernel/init/console.cc (console_on_driver_death, kpanic_enter); kernel/task/task.cc (task_end); kernel/syscall/cap.cc (cap_console_task_ended, cap_console_publish); tests/unit/consolepub; tests/unit/consolehold; tests/unit/windowholder; console.md clauses 7 and 8
 
 - **`kos-print-is-stdout`** -- `kos_print` is a stdout write: it takes the same route as `write(1)`, blocks where `write(1)` would, and on a refusal falls back to no other route (-KOS_ECONNREFUSED for a console gone for good, -KOS_EBUSY for the kernel console after a publish). The console's own serving task gets no stdout. Only `kos_kconsole_write` drops. A write is atomic per chunk of `KICKOS_KCONSOLE_CHUNK` bytes, 128 at most.
   - *applies:* every userspace print; every app, whatever console its compositions name; every console driver's own threads
-  - *source:* user/src/print.cc; user/include/kickos/sys/emit.h; kernel/syscall/cap.cc (cap_install_defaults, cap_console_serve); tests/unit/stdoutwrite; tests/unit/consolehold; tests/integration/check_sim_conrestart.sh
+  - *source:* user/src/print.cc; user/include/kickos/sys/emit.h; kernel/syscall/cap.cc (stdout_entry_of, cap_console_serve); tests/unit/stdoutwrite; tests/unit/consolehold; tests/integration/check_sim_conrestart.sh
 
 - **`publish-then-prove-before-any-client`** -- During a console handover no client runs until the driver is proven receiving or has died; the publisher waits with no deadline, and a driver that dies in bring-up gives the console back and is reported as a failed start. A driver that neither serves nor ends holds every later start; the only bound is the driver's own: a driver thread waiting at its readiness barrier ends its task once `KOS_DRV_READY_WAIT` (1 s) runs out. A publish needs HANDOUT (-KOS_EACCES otherwise) and leaves its caller holding WAIT and HANDOUT on the endpoint, so the endpoint receives from the publish on and a send parks until the driver takes it.
   - *applies:* console handover; every board with a userspace console service

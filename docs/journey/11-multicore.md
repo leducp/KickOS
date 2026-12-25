@@ -1203,8 +1203,8 @@ Under SMP, the console is easy: there is one kernel, so all cores put their line
 and one drain sends them to the UART. Two AMP kernels share no UART. The partition gives each
 node's kernel a UART of its own, or none: amp3 gives node 0 the first PL011 and node 2 the second,
 and node 1 none. Node 1's tasks still print, as clients of a service: node 0 runs `amprelay`
-serving port 6, node 1's composition says `stdout: /amp/6`, and node 1's kernel seats every
-thread's capability 0 on that far endpoint at boot. Each write is one far send, and the relay
+serving port 6, node 1's composition says `stdout: /amp/6`, and node 1's kernel points every
+thread's standard output, its capability 0, at that far endpoint at boot. Each write is one far send, and the relay
 writes each message it receives whole on node 0's console.
 
 **Try it:** boot the ampcon partition (`ctest -R amp_console` in a `qemu-arm64-amp3-n0` build).

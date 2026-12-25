@@ -142,7 +142,7 @@ namespace kickos
                 {
                     IrqLock lock;
                     int const handle = kernel().endpoints.handle_for(kernel().endpoints.index_of(ep));
-                    EXPECT_TRUE(cap_console_publish(creator, handle, lock));
+                    EXPECT_TRUE(cap_console_publish(handle, lock));
                     cap_console_serve(e.group, lock);
                 }
                 e.entry = seat_pool(entry_slot, PRIO_WALKER);

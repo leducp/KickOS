@@ -158,17 +158,12 @@ namespace kickos
             }
 
             // The published console, served by `owner` for the task `served_by`, or for no task
-            // at all where it is null. A publisher of its own, so `owner` holds exactly ONE cap
-            // on the endpoint and the sweep's recv_holders arithmetic is the arm's subject rather
-            // than the seat in slot 0.
-            int publish_console_served_by(Thread* owner, int index, int publisher_slot,
-                                          Task* served_by = nullptr)
+            // at all where it is null.
+            int publish_console_served_by(Thread* owner, int index, Task* served_by = nullptr)
             {
-                Thread* const publisher = spawn(publisher_slot, PRIO_PEER);
-                attach_caps(publisher, KICKOS_CAP_FIRST_DYNAMIC + 1);
                 Endpoint* const ep = endpoint();
                 int const handle = kernel().endpoints.handle_for(kernel().endpoints.index_of(ep));
-                EXPECT_TRUE(cap_console_publish(publisher, handle, kickos::IrqLock()))
+                EXPECT_TRUE(cap_console_publish(handle, kickos::IrqLock()))
                     << "fixture: the console endpoint was published";
                 cap_install_at(owner, index, handle, CapType::CAP_ENDPOINT, CAP_WAIT, KCAP_BADGE_NONE);
                 // Through the real counter locator, so recv_holders and endpoint_refs move
@@ -319,7 +314,7 @@ namespace kickos
         {
             Thread* const outer = dying_sweeper(0, SWEEP_WIDTH);
             Thread* const sender = spawn(1, PRIO_PEER);
-            int const handle = publish_console_served_by(outer, KICKOS_CAP_FIRST_DYNAMIC, 2, task(0));
+            int const handle = publish_console_served_by(outer, KICKOS_CAP_FIRST_DYNAMIC, task(0));
             park_plain_sender(sender, kernel().endpoints.resolve(handle));
 
             trace_reset();
@@ -340,7 +335,7 @@ namespace kickos
         {
             Thread* const outer = dying_sweeper(0, SWEEP_WIDTH);
             Thread* const sender = spawn(1, PRIO_PEER);
-            int const handle = publish_console_served_by(outer, KICKOS_CAP_FIRST_DYNAMIC, 2);
+            int const handle = publish_console_served_by(outer, KICKOS_CAP_FIRST_DYNAMIC);
             park_plain_sender(sender, kernel().endpoints.resolve(handle));
 
             cap_teardown(outer);
@@ -373,7 +368,7 @@ namespace kickos
         {
             g_closer = spawn(0, PRIO_PEER);
             attach_caps(g_closer, KICKOS_CAP_FIRST_DYNAMIC + 1);
-            (void) publish_console_served_by(g_closer, KICKOS_CAP_FIRST_DYNAMIC, 1, task(0));
+            (void) publish_console_served_by(g_closer, KICKOS_CAP_FIRST_DYNAMIC, task(0));
             g_closer_cap = cap_handle_at(g_closer, KICKOS_CAP_FIRST_DYNAMIC);
 
             trace_reset();
@@ -393,7 +388,7 @@ namespace kickos
             g_closer = spawn(0, PRIO_CLOSER);
             attach_caps(g_closer, KICKOS_CAP_FIRST_DYNAMIC + 1);
             Task* const served = task(0);
-            int const handle = publish_console_served_by(g_closer, KICKOS_CAP_FIRST_DYNAMIC, 1, served);
+            int const handle = publish_console_served_by(g_closer, KICKOS_CAP_FIRST_DYNAMIC, served);
             g_closer_cap = cap_handle_at(g_closer, KICKOS_CAP_FIRST_DYNAMIC);
             Thread* const sender = spawn(2, PRIO_ABOVE_CLOSER);
             park_plain_sender(sender, kernel().endpoints.resolve(handle));
@@ -433,7 +428,7 @@ namespace kickos
             g_closer = spawn(0, PRIO_PEER);
             attach_caps(g_closer, KICKOS_CAP_FIRST_DYNAMIC + 1);
             Task* const served = task(0);
-            int const handle = publish_console_served_by(g_closer, KICKOS_CAP_FIRST_DYNAMIC, 1, served);
+            int const handle = publish_console_served_by(g_closer, KICKOS_CAP_FIRST_DYNAMIC, served);
             Thread* const sender = spawn(2, PRIO_PEER);
             park_plain_sender(sender, kernel().endpoints.resolve(handle));
             {
@@ -453,48 +448,6 @@ namespace kickos
             EXPECT_EQ(sender->wait_result, -KOS_ECONNREFUSED)
                 << "the sender parked on the console was not answered once nothing can serve it";
             EXPECT_NE(sender->state, ThreadState::BLOCKED);
-        }
-
-        namespace
-        {
-            Thread* g_publisher = nullptr;
-            Thread* g_seated = nullptr;
-            uint8_t g_stdout_type = 0xFFu;
-
-            void publish_the_first_console()
-            {
-                trace_add("publish");
-                Endpoint* const ep = endpoint();
-                int const handle = kernel().endpoints.handle_for(kernel().endpoints.index_of(ep));
-                EXPECT_TRUE(cap_console_publish(g_publisher, handle, kickos::IrqLock()))
-                    << "fixture: the console endpoint was published";
-                g_stdout_type = cap_slot(g_seated->caps, KOS_CAP_STDOUT)->type;
-            }
-        }
-
-        // The sweep has passed the standard output slot, so a seat landing there now is one no
-        // chunk ever releases.
-        TEST_F(CapSweep, the_first_publish_seats_no_thread_whose_sweep_has_started)
-        {
-            Thread* const outer = seat_pool(0, PRIO_SWEEPER);
-            outer->dying = true;
-            attach_caps(outer, SWEEP_WIDTH);
-            g_seated = outer;
-            g_publisher = spawn(1, PRIO_PEER);
-            attach_caps(g_publisher, KICKOS_CAP_FIRST_DYNAMIC + 1);
-            ASSERT_EQ(cap_slot(outer->caps, KOS_CAP_STDOUT)->type,
-                      static_cast<uint8_t>(CapType::CAP_EMPTY))
-                << "fixture: nothing was published before the sweep";
-
-            trace_reset();
-            run_in_chunk_gap(publish_the_first_console, GAP_AFTER_FIRST_CHUNK);
-
-            cap_teardown(outer);
-
-            EXPECT_STREQ(trace(), "gap1 gap2 publish gap3 gap4")
-                << "the publish runs after the chunk holding the standard output slot";
-            EXPECT_EQ(g_stdout_type, static_cast<uint8_t>(CapType::CAP_EMPTY))
-                << "the publish seated a thread whose sweep had passed its standard output";
         }
 
         // --- an endpoint dead for good ----------------------------------------------------
