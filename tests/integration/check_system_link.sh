@@ -222,16 +222,18 @@ fi
 CONFIGURED=$?
 if [ "$ARM" = refused ] || [ "$ARM" = notool ] || [ "$ARM" = nocc ] || [ "$ARM" = program ]; then
     [ "$CONFIGURED" -ne 0 ] || fail "the $ARM arm configured"
-    grep -qE "$EXPECT" "$TMP/build.configure.log" || {
+    # CMake wraps its messages, at a place that moves with the length of the paths they name.
+    tr -s '[:space:]' ' ' <"$TMP/build.configure.log" >"$TMP/build.configure.line"
+    grep -qE "$EXPECT" "$TMP/build.configure.line" || {
         sed -n '/CMake Error/,$p' "$TMP/build.configure.log" | sed -n '1,20p' >&2
         fail "the configure failed without the tool's '$EXPECT' line (see above)"
     }
-    if [ -n "$ALSO" ] && ! grep -qE "$ALSO" "$TMP/build.configure.log"; then
+    if [ -n "$ALSO" ] && ! grep -qE "$ALSO" "$TMP/build.configure.line"; then
         sed -n '/CMake Error/,$p' "$TMP/build.configure.log" | sed -n '1,20p' >&2
         fail "the configure failed without '$ALSO' (see above)"
     fi
     echo "PASS: the $ARM arm failed the configure:"
-    grep -m 1 -E "$EXPECT" "$TMP/build.configure.log"
+    grep -oE "$EXPECT" "$TMP/build.configure.line" | sed -n '1p'
     exit 0
 fi
 [ "$CONFIGURED" -eq 0 ] || {
