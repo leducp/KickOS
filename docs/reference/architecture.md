@@ -789,59 +789,29 @@ ordered-pair rings and placement. `invariants.md` states what they guarantee
   `user/include/kickos/sys/abi.h`) returns a status and writes the handle through an
   out-parameter. So every handle class spends all 32 bits and a live handle may have bit 31 set:
   `cap.h`'s `KCAP_INDEX_BITS` / `KCAP_GEN_BITS`, the "NO SIGN TEST" note on `free()` in
-  `kernel/include/kickos/slotpool.h`, and `ThreadPool::INDEX_BITS`. The code set
-  mirrors POSIX magnitudes AND meanings -- `EPERM` `ENOENT` `ESRCH` `EIO` `ENXIO` `EBADF` `EAGAIN` `ENOMEM` `EACCES`
-  `EFAULT` `EBUSY` `EINVAL` `EMFILE` `EPIPE` `EDEADLK` `ENOSYS` `EOVERFLOW` `ENOTSUP` `ETIMEDOUT`
-  `ECONNREFUSED` `EALREADY`
-  `ECANCELED`: `EAGAIN` means a later try may succeed, a `KOS_POLL` wait that would block among
-  them (I2C arbitration loss can follow partial transfer), `EBUSY` a resource held until
-  something is done about it, a mutex a `KOS_POLL` try found held and a thread a `KOS_POLL` join
-  found running among them, `ECONNREFUSED` a send or call to an endpoint dead for good: no thread
-  holds a receiving (WAIT) copy of it, and none holds a HANDOUT copy that could give one out. A
-  blocking send or call to an endpoint someone can still serve is a rendezvous: it waits for a
-  receiver, under its own deadline (`ETIMEDOUT`; `KOS_NEVER` waits for ever), and `KOS_POLL`
-  answers `EAGAIN`; a cross-node one always answers `KOS_POLL` with `EAGAIN`. `EACCES` is a
-  capability missing a right and `EPERM` missing
-  authority or ownership -- plus `ENOTIFY` (42), which no POSIX name carries: a receive woken by
-  an IRQ notification with no message -- plus
-  **`EOWNERDEAD`**, state whose writer died part-way: a mutex *acquired*
-  while its prior owner died holding it, still returned negative (`-KOS_EOWNERDEAD`) for the
-  caller to special-case as HELD, and a `kos_task_status` record the init died writing. Six of
-  those carry a kernel-specific meaning that has to be
-  stated, because the POSIX name does not give it:
-  **`ESRCH`** is a one-shot reply cap whose parked caller is gone (aborted or reused);
-  **`ENOSYS`** is an arch backend that does not implement the call on this chip -- the
-  declining fallback TU (e.g. `arch/common/arch_pinmux_set_default.cc`), so an unported syscall
-  is a clean refusal rather than a silent no-op; **`EMFILE`** is ONE thread's capability table
-  refusing a mint, and it is deliberately not `ENOMEM` because the fix is a wider declaration
-  rather than more RAM (from `KOS_SYS_CALL` it names the SERVER's table, since the reply cap is
-  minted into the receiver). TWO conditions produce it, and the second has free slots: the run's
-  free list is empty, or the thread already holds `KICKOS_CAP_REPLY_MAX` live `CAP_REPLY` entries;
-  **`EOVERFLOW`** is a bounded counter already at its ceiling, refused rather than wrapped --
-  `KOS_SYS_WORD_WAKE` banking a unit past `KOS_SEM_COUNT_MAX`, and an object's reference count at
-  its ceiling, which a spawn's delegation batch, a console driver's publish or a watch can meet
-  (documented per call in `user/include/kickos/sys.h`);
-  **`ETIMEDOUT`** is a caller-supplied deadline that passed before the operation could happen,
-  and it promises that NOTHING happened for the caller: `KOS_SYS_SEND`, `KOS_SYS_REPLY_RECV`,
-  `KOS_SYS_CALL`, `KOS_SYS_WORD_WAIT` and `KOS_SYS_THREAD_JOIN` whose deadline passes
-  expire with no peer, move no bytes, return no reply, take no unit,
-  and leave the joined thread running. Every time argument is a 64-bit limit: a monotonic
+  `kernel/include/kickos/slotpool.h`, and `ThreadPool::INDEX_BITS`. A code means
+  what POSIX means by it. `errno.h` says what each one means here, and `user/include/kickos/sys.h`
+  which ones each call answers and why. Four rules hold across the calls:
+  - **Each exhaustion has its own code.** `ENOMEM` is a pool or memory, `EAGAIN` a budget, `EMFILE` a
+    capability table, whose cure is a wider table and not more RAM, and `EOVERFLOW` a counter at its
+    ceiling, refused rather than wrapped.
+  - **`ENOSYS` is a call this build or this chip does not have.** The fallback answers it (e.g.
+    `arch/common/arch_pinmux_set_default.cc`), so an unported call is refused and never a silent no-op.
+  - **`ETIMEDOUT` says the caller got nothing. It does not say the other side did nothing.** A receive,
+    a wait or a join that times out took no message and no unit, and left the joined thread running. But
+    a **timed-out call may have been received**: once a server has taken the request, the timeout only
+    ends the wait for the reply. The server may still act on it, and its late `kos_reply` answers `ESRCH`.
+    So a client that sends the request again may have it done twice. A send to another node may have been
+    received in the same way; one within a node was not.
+  - **`ECANCELED` is this thread being killed.** The wait it was in, or was about to enter, is abandoned,
+    and the thread dies at its next system call entry.
+
+  Every time argument is a 64-bit limit: a monotonic
   deadline (`kos_monotonic_t`, `KOS_NEVER` for none, `KOS_LIMIT_NONE` at the trap), and on a
   sleep, a mutex lock and a word wait a kind beside it, realtime or (sleep only) relative
-  (`kos_limit_kind`); a `KOS_POLL` wait answers `EAGAIN` or `EBUSY` as
-  above, and a polled plain word wait answers `ETIMEDOUT`. `kernel/time/time.cc` decides only THAT a deadline
-  expired and delegates each park's unwind to `thread_abort_park`
-  (`kernel/thread/park.cc`), which unlinks the right queue and reverts the right
-  donation; the deadline is cancelled in `sched::wake_no_resched`, the one unpark funnel, so a
-  rendezvous that beats it can never also report it. ONE caveat, and it is the reason the promise is
-  worded per-caller: a `KOS_SYS_CALL` whose request a server had already taken leaves
-  that server holding its reply capability, whose eventual reply answers `ESRCH`;
-  and
-  **`ECANCELED`** is *this* thread having been cancelled by `KOS_SYS_THREAD_CANCEL`: the wait it was
-  in, or was about to enter, is abandoned and the thread is expected to exit itself
-  (`kernel/thread/park.cc`'s `thread_cancel_kind`/`thread_abort_park` sets `wait_result`, the death point
-  is the next syscall ENTRY in `kernel/syscall/syscall.cc`, and each park site refuses to
-  re-block an already-cancelled thread through `park_cancel_pending`). Six syscalls
+  (`kos_limit_kind`). A `KOS_POLL` wait that would block answers `EAGAIN`, or `EBUSY` for a mutex or a
+  join, and a polled plain word wait `ETIMEDOUT`. A deadline and the event it races never both report:
+  the one unpark funnel, `sched::wake_no_resched`, cancels the deadline. Six syscalls
   stay OUT of this scheme by return type: `ram_alloc` returns a pointer (every failure is NULL -- a
   negated errno cast to a pointer would be non-NULL); `cpu_clock_hz`/`cpu_clock_set` answer a u64
   Hz and `KOS_SYS_PERIPH_CLOCK_HZ` a u32 Hz, 0 already meaning unknown / no-silicon-clock at
@@ -1002,8 +972,14 @@ buffer of a kernel copy: a system call's pointer into one answers `-KOS_EFAULT`.
 | K64F -- SYSMPU (bus-slave-side) | **no** | **AIPS PACR** (by privilege+master, per 4 KB slot, NOT per-thread) | **no** | an unprivileged access to a supervisor-only slot faults via AIPS while SYSMPU latches no error (the Book's K64F bring-up account); a cleared PACR SP bit admits ALL user code, which `k64drv` witnesses on silicon by a windowless thread reading LPTMR0 through the open slot |
 
 Each named device app is judged on its bench capture by `tests/integration/check_<app>.sh`
-(`mpu_fault` by `check_mpu_fault.sh`); the runs are recorded in
-`boards.md`.
+(`mpu_fault` by `check_mpu_fault.sh`); `boards.md` says which boards have shown it.
+
+**A device grant that looks useless may not be.** On the K64F the SYSMPU does not check a peripheral,
+so a window there seems to add nothing. But holding the window is the only thing that authorises
+`kos_periph_enable` and the other `kos_periph_*` calls. So before removing a grant, ask whether its
+holder makes one of them: `k64uartirq`, `k64dspi` and `k64drv` do, and stop working without it. The
+grant of `gpioblink` is the other case: on the K64F it changes nothing, and it is kept for the chips
+that enforce it.
 
 **The K64F AIPS `PACR` bit is DERIVED from the block base, not tabled** (`slot_of` / `pacr_of` /
 `pacr_sp_bit`, `arch/arm/chip/mk64f/regs/aips.h`, each pinned by `static_assert`), because a table
@@ -1418,7 +1394,7 @@ feeds the slave app.
   holds. A holder that dies holding one leaves its dead id in the word and what the lock
   guards torn: a heap, a `FILE`, the environment, the exit-handler table or stdio's set-up. So the
   next take answers `-KOS_EOWNERDEAD` and traps its taker, ending its task; on a chip that holds
-  one task, whose init shares the image's libc, it ends the whole image (boards.md). A wait a kill
+  one task, whose init shares the image's libc, it ends the whole image. A wait a kill
   cancelled asks again through the contended entry alone (`kickos_mutex_lock_entry`), never the
   compare-and-swap, so the thread dies at that entry. A kill that lands before an uncontended take
   dies at the first system call inside the section, holding the lock: inside stdio that is
@@ -1983,7 +1959,7 @@ yet is a debt rather than a pass. This holds for every arm whose counterpart is 
 looped back or simulated: a forged publication, a host seam standing in for a backend and a
 loopback console are the same shape as an AMP peer.
 
-Per-chip evidence and its dates are in `boards.md`, and so is which of this CI checks on each push and
+Per-chip evidence is in `boards.md`, and so is which of this CI checks on each push and
 which stays a bench step ("CI coverage & cross toolchains").
 
 ---

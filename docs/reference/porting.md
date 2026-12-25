@@ -793,7 +793,7 @@ the same silent out-of-range fallback.
 LOADER-dependent, not arch-dependent, and both sides of the decision look identical in the
 linker script.
 
-Broken case, fixed in M4.5.6: `arch/riscv/chip/esp32c6/esp32c6.ld` linked `.data`
+Broken case, since fixed: `arch/riscv/chip/esp32c6/esp32c6.ld` linked `.data`
 `> RAM AT > RAM` with an explicit VMA at `ORIGIN + 128K` while the load counter kept
 counting from the end of `.text`, so `_sidata` landed OUTSIDE every loaded segment. esptool
 `elf2image` builds the bootable image from VMAs, so those bytes were never loaded, and
@@ -814,7 +814,7 @@ real work. The `qemu-riscv` `+MPU` 15/15 gate is the proof. **Do NOT add the
 `_sidata == _sdata` assert to `virt_rv32.ld`**; a comment in that file already says so.
 
 So: decide which side your loader is on BEFORE writing an `AT` clause, and pin the decision
-with an `ASSERT` either way. `docs/reference/boards.md`, *M4.5.6*, holds the wire evidence.
+with an `ASSERT` either way.
 
 **A `*pattern*` in an input-section spec matches the archive MEMBER name, never the archive
 path.** GNU `ld` tests such a pattern against each input's own filename: for an object named on
@@ -841,52 +841,14 @@ toolchain file -- see `arch/xtensa/` (ESP32) or `arch/rx/` (RX72M) for worked ex
 
 Status: eight arch backends (**armv7m** Cortex-M3/M4/M4F/M7/M33, **armv6m** Cortex-M0/M0+,
 **armv8a** Cortex-A53, **rxv3** Renesas RX72M, **lx6** Xtensa/ESP32, **rv32imac** RISC-V,
-**rv64imac** RISC-V, **x86_64** Intel/AMD 64-bit) across the chips below, plus the host `sim`.
+**rv64imac** RISC-V, **x86_64** Intel/AMD 64-bit), plus the host `sim`.
 The count is the directory set under `arch/` that carries a backend: `arch/arm/armv6m`,
 `arch/arm/armv7m`, `arch/arm64/armv8a`, `arch/riscv/rv32imac`, `arch/riscv/rv64imac`,
 `arch/rx/rxv3`, `arch/xtensa/lx6` and `arch/x86/x86_64`.
-"MPU" is whether the chip ships an enforcement backend: a region unit or `mmu` in its chip file.
-Where it does, cross-domain trapping is
-silicon-proven unless the row says otherwise:
 
-| Chip | Board | Core | MPU | Validation |
-|------|-------|------|-----|------------|
-| `mps2` | qemu / qemu-m7 / qemu-m3 | M4F / M7 / M3 | PMSAv7 | QEMU (six runnable CI gates, the three machines each in both postures, **plus runtime enforcement gates**) |
-| `an505` | qemu-m33 | M33 | PMSAv8 | QEMU (two runnable CI gates, the machine in both postures, **plus runtime enforcement gates**); the `mps2` backend over its own memory map, through its chip file's `family` |
-| `nrf51` | microbit | M0 | -- | QEMU (runnable CI gate) |
-| `virt_rv32` | qemu-riscv | RV32IMAC | PMP | QEMU (runnable CI gate, **plus a runtime enforcement gate**) |
-| `virt_rv64` | qemu-riscv64 / qemu-riscv64-sv48 / qemu-riscv64-smp | RV64IMAC | **Sv39 + Sv48 MMU** | QEMU (three runnable CI gates in one job: both paging postures at 52 arms each, re-derived 2026-08-29 by `ctest -N`, and a four-hart shared kernel), **plus runtime translation-enforcement gates**: an UNPRIVILEGED read of a dead thread's stack page after its unmap (`qemu_riscv64_deadstack`) and a surviving fault. Both paging postures run because a level-count bug shows in only one (`../reference/boards.md`, *CI coverage*) |
-| `virt_arm64` | qemu-arm64 (+ `-smp`, `-smpiso`, `-gicv3`, the `-amp` family) | Cortex-A53 | **VMSAv8 MMU** | QEMU (runnable CI gates at one kernel core -- the `qemu-arm64` job, 42 ctest arms re-derived 2026-08-29 by `ctest -N` -- at four cores, at four cores with one isolated, at four cores under a GICv3, and as an AMP partition of one, two and three images, **plus runtime translation-enforcement gates**) |
-| `imx8mp` | imx8mp-evk | quad Cortex-A53 (one brought up) | **VMSAv8 MMU** | QEMU, **NOT IN CI**: `.github/workflows/ci.yml` carries no job for it, so the board is LOCAL `ctest` only (`--preset imx8mp-evk`), 48 arms (`ctest -N` 2026-09-02), **plus runtime translation-enforcement gates**. The second armv8a chip, and what moved the shared-kernel predicate's per-part half out of the arch. Hands over at EL3 with no firmware, wires a GIC-500, and brings up ONE core because the machine models no secondary release (`../reference/boards.md`, *Per-board caveats*) |
-| `q35` | qemu-x86_64 | x86_64 | **x86-64 paging MMU** | QEMU (runnable CI gate, the `qemu-x86_64` job), booted as a PE32+ UEFI application under OVMF firmware the job resolves rather than names, because `-kernel` cannot start such an image at all. The chip translates (`HAS_ASPACE`, `arch/x86/x86_64/aspace_x86_64.cc`): the firmware's identity map is the kernel half and carries no U/S bit, the boot refuses a map that lets ring 3 reach it, each task runs in its own address space, and SMEP and SMAP, which the boot refuses a processor without, keep the kernel out of user pages, the interrupt entry resetting RFLAGS so ring 3's AC cannot lift SMAP, **plus a runtime translation-enforcement gate**, a ring-3 reach into the kernel half (the self-test arm `kernel_state_unreachable`) (`../reference/boards.md`, *CI coverage*) |
-| `xmc4800` | xmc4800-relax | M4F | PMSAv7 | **hardware** (LED + USIC VCOM console over the buffered ring; enforcement + the canonical per-thread peripheral-isolation proof) |
-| `stm32f411` | f411disco / blackpill | M4F | PMSAv7 | **hardware** (LED + UART + ping-pong; enforcement selftest + `mpu_fault` MemManage denial + an unprivileged root, all on `f411disco` 2026-07-29). Witnessed on one of the two boards; `blackpill` shares this backend and was not re-run |
-| `rp2040` | picopi | M0+ | PMSAv6-M | **hardware** (selftest over UART0/GP0; v6-M cross-domain fault silicon-proven 2026-07-19) |
-| `rp2350` | pizero2350 | M33 | **PMSAv8** | **hardware** (enforcement selftest + `mpu_fault` MemManage denial + bench/soak). Reuses the `armv7m` backend verbatim; only the MPU descriptor shape differs |
-| `mk64f` | frdmk64f | M4F | SYSMPU | **hardware** (revalidated 2026-07-15: full selftest + buffered console ring; **unprivileged root on the FULL service list**, 2026-07-29). SYSMPU enforces SRAM/domains but is bus-slave-side, so it cannot gate peripherals; the `AIPS0` PACR half of that is `arch_periph_enable`'s, below |
-| `imxrt1062` | teensy41 | **M7** | PMSAv7 + fixed | **hardware** (enforcement selftest + soak). The only speculating core: needs the fixed-region wrap (`boards.md`, *what the M7 may speculate into*) |
-| `rx72m` | rx72m | RXv3 | RX MPU | **hardware** (selftest + SCI6 console; DPFPU switch; enforcement + a granted peripheral window). **No CI gate** -- see below |
-| `esp32` | esp32-wroom | Xtensa LX6 | -- | **hardware** (selftest + console, 240 MHz). No per-domain MPU and no privilege split |
-| `esp32c6` | esp32c6-wroom | RV32IMAC | PMP | **hardware** (selftest + buffered ring console; first real peripheral IRQ; enforcement + peripheral isolation). Peripheral access also needs the bus-side APM, whose rows `arch_init` derives at boot from the image's composition; a device window no row opens and every bus master's window are refused, and the APM's violation interrupt stops the LP node |
-| `sam3x8e` | due | M3 | -- | port proven on silicon (2026-07-09); test unit retired (peripheral-I/O fault) |
-
-Build-only chips are verified by construction (register review + image
-inspection); flash to a board to confirm.
-
-**What CI does and does not re-check.** Not every row above is defended by a green CI run, and a
-porter needs to know which. Enforcement is gated at RUNTIME on the sim (`mprotect`), `virt_rv32`
-(PMP) and the four MPS2 images (full TAP suite as unprivileged threads plus a real MemManage denial;
-PMSAv7 on the M4/M7/M3, PMSAv8 on the M33). Translation enforcement is gated at RUNTIME too, on
-`virt_arm64` and on both `virt_rv64` paging postures. The silicon boards get an enforcement
-**build** sweep instead, and it is worth having on its own -- it compiles their enforcement-only link surface,
-including `arch_reserved_blocks`, which a chip file generates (the host tool refusing a protecting
-file that marks no kernel-owned window and does not say `reserved: none`) and which has **no
-fallback TU on purpose** on a chip without one, so an enforcing port that forgets to declare its
-reserved set is refused or fails to LINK rather than leaving a silent open hole --
-but their chip-specific trapping (SYSMPU, the M7 anti-speculation wrap, PMSAv6) stays
-silicon-proven. Xtensa and Renesas RX are build-only (no upstream emulator models the ESP32
-or the RX72M), so a change to the arch seam is unverified there until it runs on the bench.
-Per-ISA detail: `boards.md` ("CI coverage & cross toolchains").
+`boards.md` lists each board with its chip, its core and what it has shown, and *CI coverage & cross
+toolchains* there says which of them CI runs and which it only builds. A chip CI only builds is
+unverified after a change to the arch seam until it runs on the bench.
 
 ### Cross toolchains (before you configure anything)
 
@@ -1897,8 +1859,7 @@ XMC4700/XMC4800 RM V1.3 front matter, Table 2: `U` = unprivileged mode permitted
 privileged mode permitted, and a cell lists every mode that is permitted. So `U,PV` on a
 register's `Write` column means an unprivileged store lands, and `Write = PV` with no `U` means
 it does not. This is reference-manual knowledge citable from nothing in this tree, which is why
-it is stated here: a porter cannot read the seam table below, or `boards.md`'s USIC records,
-without it. On the XMC USIC channel, RM Table 18-20 marks **exactly three** registers
+it is stated here: a porter cannot read the seam table below without it. On the XMC USIC channel, RM Table 18-20 marks **exactly three** registers
 `Write = PV`: `FDR`, `BRG` and `CCR`. Every other channel register the drivers touch --
 `KSCFG`, `SCTR`, `TCSR`, `PCR`, `PSCR`, `DX0CR`, `INPR`, `CCFG`, `TBCTR`, `TRBSR` and the `INx`
 push aperture -- is `U,PV`, so an in-window holder reaches it with a plain store. `INPR` in
@@ -1983,8 +1944,7 @@ little; it is there so no entry carries a blanket word. A `static_assert` pins e
 composed grant against the word it must equal, so a field-mask edit in the chip's register
 header cannot widen a grant silently.
 
-Silicon witness (`.session/m456-silicon/b2-pvprobe.log`, `xmc4800-relax` at commit
-`270b6fa`):
+`pvprobe` shows it on `xmc4800-relax`:
 
 ```
 [pvprobe] mask refusal: CCR|TBIEN rc=-22 (want -22), pre=0xc001 post=0xc001 unchanged
@@ -2831,7 +2791,9 @@ abandoned (the system never returns to boot).
   silence, whatever the build enforces: on the ESP32-C6, one no row of this node opens, on the HP
   and the LP node alike, and any window over a bus master.
   A granted peripheral window that works beside an ungranted one that faults is proven on silicon on the
-  XMC4800. The F411's own app for it, `f411spi`, has not run (`boards.md`).
+  XMC4800 and the STM32F411: `f411spi` is one task that holds SPI1's window, its line and its four pins.
+  It muxes the pins, enables SPI1, moves four words on the line, then reads GPIOB, which it does not
+  hold, and is killed for it.
 
 ---
 
@@ -3269,7 +3231,7 @@ retired.
 
 Since then the chip layer has been brought up on real hardware across the fleet -- `mk64f` (M1
 baseline + SYSMPU enforcement + the first unprivileged MMIO drivers), **`rp2040` running on a
-real Raspberry Pi Pico** (see the RP2040 section), and the rest of the table above. The
+real Raspberry Pi Pico** (see the RP2040 section), and the other boards `boards.md` lists. The
 STM32 chips reuse the `mps2`/`mk64f`/`rp2040` patterns.
 
 Hardware MPU enforcement is **done** (M2): the cross-domain trap is silicon-proven on SYSMPU,

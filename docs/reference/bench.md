@@ -61,7 +61,7 @@ all questions this answers, so none of them needs a shell on the bench host.
 TRACKED, because it is what the project knows about its own boards:
 
 - the flash-and-capture ORDER per board class. Arm-after-flash on a J-Link, arm-first on
-  an ST-Link, one handle for an Espressif part, no separate reset on the f302nucleo.
+  an ST-Link, and one handle for an Espressif part.
 - every refusal: 0-byte log, held port, dead reader, vanished probe, a write that failed,
   no SWD speed that identifies the core, an app that owes a TAP plan and announced none, a
   report that names a cycle rate and then reads zero or one constant.
@@ -334,6 +334,18 @@ armv6m and over a capture alike. rxv3 has no QEMU machine, so its witness is the
     EXTRA_CMAKE="-DKICKOS_WITNESS_REWIND=ON -DKICKOS_WITNESS_REWIND_SCRATCH=check_rewind.sh" \
         APP=ucasrewind JUDGE=tests/integration/check_rewind.sh VARIANT= tools/bench/bench.sh rx72m
 
+## `c6txidle`, the console flush witness
+
+`c6txidle` (`user/apps/esp32c6-wroom/c6txidle`) shows that the ESP32-C6's console flush waits for the
+last frame to leave. A probe in the kernel sends a line, calls the flush, and holds the transmitter in
+reset as soon as it returns, so the line arrives whole only where the flush waited. The probe is
+built only in a flat tree configured with `KICKOS_WITNESS_TXIDLE`, which configure refuses without the
+name of its judge:
+
+    EXTRA_CMAKE="-DKICKOS_WITNESS_TXIDLE=ON -DKICKOS_WITNESS_TXIDLE_SCRATCH=check_c6txidle.sh" \
+        APP=c6txidle JUDGE=tests/integration/check_c6txidle.sh VARIANT=flat \
+        tools/bench/bench.sh esp32c6-wroom
+
 ## `userbench`, the performance bench
 
 The kernel carries no bench instrument. `userbench` (`user/apps/common/userbench/main.cc`) times
@@ -443,3 +455,6 @@ are in-kernel era figures and do not compare with `userbench` rows.
   a board directory builds to a judge or its waiver list.
 - a board absent from the bus is REPORTED as absent. It is never silently skipped, and an
   absent board is not a pass.
+- a console bug cannot be traced through the console it breaks. A marker byte written to a UART whose
+  transmit path is at fault can be lost with the rest, and its absence proves nothing. Use the LED or
+  the driver's `KOS_UART_STATS` counters.

@@ -3,7 +3,7 @@
 # Flashing KickOS to hardware
 
 > **This page holds every flash recipe.** For the board matrix -- per-board LED / console /
-> flash tool and what is HW-validated vs build-only -- and for the silicon record, see
+> flash tool and what is HW-validated vs build-only -- see
 > [boards.md](reference/boards.md). Validation status is never claimed here.
 
 Every non-sim build emits three images next to the app ELF (via
@@ -100,14 +100,17 @@ st-flash --connect-under-reset write \
 **NEVER add `--reset` to a `--connect-under-reset` write.** That pair leaves the
 core under halting debug with `DEMCR.VC_HARDERR` armed, so the FIRST HardFault
 halts the CPU at `HardFault_Handler`'s first instruction instead of running it:
-no LED, no fault dump, and a board that reads as locked up forever. It cost weeks
-of hunting a phantom firmware bug (measured 2026-08-13,
-`DFSR.VCATCH` set, `DHCSR.S_LOCKUP` clear -- `reference/boards.md`, *M4.5.6*).
-`tools/flash-stlink.sh` no longer emits the pair.
+no LED, no fault dump, and a board that reads as locked up forever.
+`tools/flash-stlink.sh` never emits the pair.
+
+To tell this halt from a real lockup, read the core through the probe: `DFSR.VCATCH` is set
+and `DHCSR.S_LOCKUP` is clear. Writing `0x01000000` to `DEMCR` from gdb and continuing lets the
+same boot print its report. A debugger steps past the catch, so a fault that reports under gdb
+can still be silent without it.
 
 **The write does not start the image from reset.** It points the core at the reset vector
-without resetting it and leaves halting debug on with `DEMCR`'s vector catches armed, so a run
-whose start faults halts silently (measured: `reference/boards.md`, *M4.5.6*). `st-flash reset`
+without resetting it and leaves halting debug on with `DEMCR`'s vector catches armed. Now and
+then that start jumps to a wild address, faults, and halts before the console is up. `st-flash reset`
 leaves halting debug on too. A read under reset resets the core, halts it at the vector, and
 its detach clears `C_DEBUGEN`, so the image starts from reset with debug off.
 `FLASH_STLINK_RESET=1 tools/flash.sh <board>` does exactly that, and the bench capture runs it

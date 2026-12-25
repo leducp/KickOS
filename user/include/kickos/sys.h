@@ -264,11 +264,13 @@ int kos_amp_count(uint32_t node, uint32_t which, uint32_t* out);
 // thread of its own. Returns bytes transferred or -KOS_E*: EINVAL for len > KOS_EP_MSG_MAX, EFAULT
 // for an invalid buffer, EBADF/EACCES for an invalid capability or missing SIGNAL right,
 // ECONNREFUSED for an endpoint dead for good, whatever the deadline, EAGAIN for KOS_POLL wherever
-// the send would wait, which a far send always does, and ETIMEDOUT for any other deadline that
-// passed with NO receiver taking it: the send did NOT happen and no bytes crossed. ECANCELED for a
-// sender cancelled while it waits, nothing sent either. ECONNREFUSED arrives at once, or on waking
-// when the endpoint a sender is parked on dies for good; nothing was sent. A far send that gives up
-// before a receiver took it withdraws it. A zero-length message is valid.
+// the send would wait, which a far send always does, ETIMEDOUT for any other deadline that passed
+// before the send completed, and ECANCELED for a sender cancelled while it waits. A send within a
+// node that answers either of the last two was not received and no bytes crossed. A far send can
+// answer either after a receiver on the serving node took it: giving up does not undo a take.
+// ECONNREFUSED arrives at once, or on waking when the endpoint a sender is parked on dies for good;
+// nothing was sent. A far send that gives up before a receiver took it withdraws it. A zero-length
+// message is valid.
 //
 // For all IPC copies, either buffer may become inaccessible after validation.
 // Both parties receive EFAULT; any bytes already copied remain changed. A receiver's info refused
