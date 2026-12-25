@@ -1852,7 +1852,9 @@ mostly writable, but a few registers discard an unprivileged store **silently** 
 fault, read-back unchanged. `int arch_periph_reg_write(uintptr_t base, uintptr_t offset,
 uint32_t value)` (`arch/include/kickos/arch/arch.h`) performs that one store privileged,
 reached from userspace as syscall `KOS_SYS_PERIPH_REG_WRITE` (42) via
-`kos_periph_reg_write(window, offset, value)`.
+`kos_periph_reg_write(window, offset, value)`. The call's fourth word is the kind of window
+meant, `KOS_WINDOW_DEVICE` here; `kos_port_reg_write` makes the same call with
+`KOS_WINDOW_PORTS`, which takes the port path to `arch_port_reg_write`.
 
 **The `U` / `PV` notation this page uses is the XMC reference manual's, and it is ADDITIVE.**
 XMC4700/XMC4800 RM V1.3 front matter, Table 2: `U` = unprivileged mode permitted, `PV` =
@@ -1908,11 +1910,11 @@ unprivileged store is silently DISCARDED -- `pvprobe` only), what a chip does wi
 block gated or in reset (`pvprobe` again), and any chip's actual mask column.
 
 **The gate is a STRICTER possession predicate** than `arch_periph_enable`'s.
-The `KOS_SYS_PERIPH_REG_WRITE` arm (`kernel/syscall/syscall.cc`) first finds the device
-region at `place` of the caller's spawn list, the lookup `caller_device_window`
-(`kernel/syscall/syscall_mem.cc`) makes (`-KOS_EBADF` for none), then requires that region
-to **CONTAIN** the whole word at
-`offset` (`-KOS_EINVAL` otherwise), compared against the window size so nothing wraps. No
+The `KOS_SYS_PERIPH_REG_WRITE` arm (`kernel/syscall/syscall.cc`) first reads the window kind: a
+port write leaves for `port_reg_write_call`, and a kind that is neither is `-KOS_EINVAL`. For a
+device it finds the region at `place` of the caller's spawn list, the lookup
+`caller_device_window` (`kernel/syscall/syscall_mem.cc`) makes (`-KOS_EBADF` for none), then
+requires that region to **CONTAIN** the whole word at `offset` (`-KOS_EINVAL` otherwise), compared against the window size so nothing wraps. No
 authority bit and no privileged exception. The containment half is not a refinement, it is what
 makes the possession check bound anything: matching the base alone lets a 32-byte window
 at a block's start reach every register the chip table names anywhere in that block

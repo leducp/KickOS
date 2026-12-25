@@ -31,9 +31,11 @@ namespace kickos
     // access. len==0 passes.
     bool user_range_ok(uintptr_t ptr, size_t len, uint32_t need);
 
+#if not KICKOS_HAVE_ASPACE
     // The same scan without the len==0 short-circuit: does a region the caller
     // already carries describe this range with exactly `need`, memory type included?
     bool user_range_typed_ok(uintptr_t ptr, size_t len, uint32_t need);
+#endif
 
     // A user READ buffer (name / console text): granted-region OR the app's
     // readable code/data extent (arch_user_text_readable).
@@ -46,9 +48,10 @@ namespace kickos
     // The same, for thread `c` rather than the caller.
     bool thread_writable_ok(Thread const* c, uintptr_t ptr, size_t len);
 
-    // A caller's byte as a kernel record prints it: '?' for a control byte, which would let the
-    // caller start lines that read as kernel output.
-    char user_text_byte(char b);
+    // The caller's text at `s` as a kernel record prints it, its length in `*len`: cut to `cap`
+    // with its NUL, and '?' for a control byte, which would let the caller start lines that read
+    // as kernel output. False where it stops being readable first.
+    bool user_text_in(char* buf, size_t cap, uintptr_t s, size_t* len);
 #if KICKOS_HAVE_ASPACE
     // The same, with `found` what c's range list answers for [ptr, ptr + len), null for none.
     bool thread_writable_found(Thread const* c, uintptr_t ptr, size_t len,
@@ -79,10 +82,10 @@ namespace kickos
     // base where the caller reaches it. 0, or -KOS_EFAULT (`out`), -KOS_EBADF (no window there).
     int window_get_call(uintptr_t index, uintptr_t out);
 
-    // KOS_SYS_PORT_REG_WRITE: one byte to the port at `offset` of the port window at `place`,
-    // which the chip keeps for the kernel's write. 0, or -KOS_EINVAL (a value past a byte, or
-    // an offset past the window), -KOS_EBADF (no port window there), else the seam's answer, and
-    // -KOS_ENOSYS where the arch has no ports.
+    // KOS_SYS_PERIPH_REG_WRITE of KOS_WINDOW_PORTS: one byte to the port at `offset` of the port
+    // window at `place`, which the chip keeps for the kernel's write. 0, or -KOS_EINVAL (a value
+    // past a byte, or an offset past the window), -KOS_EBADF (no port window there), else the
+    // seam's answer, and -KOS_ENOSYS where the arch has no ports.
     int port_reg_write_call(uintptr_t place, uintptr_t offset, uintptr_t value);
 
 #if KICKOS_HAVE_ASPACE
@@ -285,18 +288,20 @@ namespace kickos
     // path. Takes its own IrqLock.
     int program_find_call(uintptr_t name, uint32_t* out_prog);
 
-#if KICKOS_PRESYNC
+#if KICKOS_HAVE_ASPACE
     // An interrupt window between two rounds or passes of a call, and its cancelled caller's
     // death point.
     void presync_yield();
     // Under the kernel lock, on a spawn's first round: its parameters and window list into the
     // caller's record, which every round's plan and locked pass then read.
     void spawn_presync_enter(kos_thread_params const* p);
-    // Under the kernel lock: what the spawn or the task creation will owe a sync and stage, for
-    // a call it would not refuse at once (aspace.h, presync_begin).
-    void spawn_presync_plan();
-    // A task create's, as the spawn's two above, `prog` the program it names.
+    // A task create's.
     void task_spawn_presync_enter(uintptr_t params);
+    // Under the kernel lock: what a create will owe a sync and stage, for a call it would not
+    // refuse at once (aspace.h, presync_begin). `prog` is the program a task create names.
+#if KICKOS_ARCH_ALIAS_DCACHE
+    void spawn_presync_plan();
+#endif
     void task_spawn_presync_plan(uint32_t prog);
 #endif
 

@@ -384,35 +384,36 @@ holds `0x3ff`; `main` holds `0x71`, the four bits its composition lists: memory 
 [Book: Authority comes from possession, or from identity](../book/authority-from-possession-or-from-identity.md)
 
 ### Stop 5: an own-create takes the head of the free list
-**Where:** `kernel/syscall/syscall_ipc.cc`, `endpoint_create`; `kernel/sync/sync.cc`,
-`endpoint_claim_created`; `kernel/syscall/cap.cc`, `cap_install`, `cap_install_at`
+**Where:** `kernel/syscall/syscall_ipc.cc`, `endpoint_create`, `endpoint_mint`;
+`kernel/sync/sync.cc`, `endpoint_slot_claim`; `kernel/syscall/cap.cc`, `cap_install`, `cap_install_at`
 
 `main`'s first call after its `printf` is `kos_endpoint_create`. The syscall arm
 `KOS_SYS_ENDPOINT_CREATE` checks the out-pointer (`cap_out_check`), then calls
-`endpoint_create`:
+`endpoint_create`, which asks `endpoint_mint` for every right and one reference:
 
 ```
-        Endpoint* ep = nullptr;
-        int const i = endpoint_claim_created(c->task, &ep);
-        if (i == SLOT_OVER_BUDGET)
-        {
-            return -KOS_EAGAIN; // the task holds its budget of endpoints
-        }
-        // The bound, not the sign: an index this unit cannot bound reads as out of range below.
-        if (kernel().endpoints.at(i) == nullptr)
-        {
-            return -KOS_ENOMEM;
-        }
-        kernel().endpoints.refs()[i] = 1;
-        int const obj = kernel().endpoints.handle_for(i);
-        int const rc = cap_install(c, obj, CapType::CAP_ENDPOINT, CAP_RIGHTS_ALL, out_cap);
+            Endpoint* ep = nullptr;
+            int const i = endpoint_slot_claim(c->task, &ep);
+            if (i == SLOT_OVER_BUDGET)
+            {
+                return -KOS_EAGAIN;
+            }
+            // The bound, not the sign: an index this unit cannot bound reads as out of range below.
+            if (k.endpoints.at(i) == nullptr)
+            {
+                return -KOS_ENOMEM;
+            }
+            // ...
+            k.endpoints.refs()[i] = refs;
+            int const obj = k.endpoints.handle_for(i);
+            int const rc = cap_install(c, obj, CapType::CAP_ENDPOINT, rights, out_cap);
 ```
 
-`endpoint_claim_created` takes a free pool slot and charges it to the caller's task. A task
+`endpoint_slot_claim` takes a free pool slot and charges it to the caller's task. A task
 that already holds its budget of endpoints is refused with `-KOS_EAGAIN`, so one task cannot
-empty a pool that others need; a full pool is `-KOS_ENOMEM`. `refs()[i] = 1` is the creator's
-reference: an object lives exactly as long as some capability names it. Then `cap_install`
-puts a capability with every right into the caller's table:
+empty a pool that others need; a full pool is `-KOS_ENOMEM`. The one reference is the creator's: an
+object lives exactly as long as some capability names it. Then `cap_install` puts a capability
+with every right into the caller's table:
 
 ```
         uint32_t const index = cap_run_peek_free(c->cap_free_head);
@@ -504,7 +505,7 @@ with `kos_program_find` (it lands in slot 2) and asks for the instance named `si
    IRQ binding is still retiring. A `KOS_WATCH_INSTANCE` watch reports when nothing is in the
    way any more.
 
-4. **Stage the grants** (`create_grants_in`), and find the declaration's ready endpoint among
+4. **Stage the grants** (`grants_in`), and find the declaration's ready endpoint among
    them (`ready_endpoint`). For a packaged driver, `driver_admit` stages its device windows and
    admits its lines.
 5. **Build the task** (`task_build`). `task_create_admit` checks `AUTH_TASKS` again and any
@@ -629,27 +630,24 @@ leaves nothing behind.
    (`spawn_stack_admit`). The device windows are admissible (`spawn_windows_admit`). Every
    authority bit asked for is one the caller holds (`spawn_authority_admit`): authority only
    narrows on the way down.
-2. **The grant list.** Copied in one pass, then checked entry by entry:
+2. **The grant list.** Copied in one pass (`grants_in`), then checked entry by entry
+   (`grants_admit`):
 
 ```
-            for (int ci = 0; ci < ncaps; ci++)
+            for (int i = 0; i < n; i++)
             {
-                kos_cap_t const source = deleg_badge[ci];
-                uint8_t const mask = deleg_kind[ci];
-                CapEntry* se = cap_lookup(spawner, source);
-                if (se == nullptr or not cap_obj_live(*se))
+                kos_cap_grant const& g = kernel().grant_stage[i];
+                CapEntry const* const e = cap_lookup(spawner, g.source_cap);
+                if (e == nullptr or not cap_obj_live(*e))
                 {
                     return -KOS_EBADF;
                 }
-                if ((se->rights & CAP_TRANSFER) != CAP_TRANSFER)
-                {
-                    return -KOS_EACCES;
-                }
                 // Narrow-only, with one exception: an endpoint cap carrying the handout right
                 // may seat CAP_WAIT in the child without holding it.
-                uint8_t grantable = se->rights;
+                uint8_t grantable = e->rights;
                 // ...
-                if ((mask & grantable) != mask)
+                if ((e->rights & CAP_TRANSFER) == 0
+                    or (g.rights_mask & grantable) != g.rights_mask)
                 {
                     return -KOS_EACCES;
                 }
@@ -692,23 +690,20 @@ $4 = 8192
 (gdb) p arg
 $5 = (void *) 0x20027fe0
 (gdb) finish
-kickos::spawn_locked (...) at .../kernel/syscall/syscall_thread.cc:1292
-1292	        task_run_join(tk, i);
-(gdb) p deleg_dest[0]
+kickos::spawn_locked (...) at .../kernel/syscall/syscall_thread.cc:1273
+1273	        task_run_join(tk, i);
+(gdb) p $k->dest_stage[0]
 $6 = 1
-(gdb) p/x deleg_kind[0]
-$7 = 0x15
-(gdb) p/x deleg_obj[0]
-$8 = 0x0
+(gdb) p/x $k->grant_stage[0].rights_mask
+$7 = 0x5
 (gdb) p/d $P->endpoints.arrays.refs[0]
-$9 = 2
+$8 = 2
 ```
 
 The child's table is 16 wide. The task has no member yet. The stack is the block the kernel
 picked in Stop 7, and the argument is the `kos_task_args` block at its top. The single grant
-goes to child slot 1. `deleg_kind` packs the kind and the rights in one byte: `0x1` endpoint,
-`0x5` `WAIT | TRANSFER`. It names endpoint 0, which now has two references: `main`'s and the
-one taken for `sink`.
+goes to child slot 1 with the rights `0x5`, `WAIT | TRANSFER`. It names endpoint 0, which now
+has two references: `main`'s and the one taken for `sink`.
 
 **Why, and the contract:** [Book: The syscall path](../book/the-syscall-path-trap-dispatch-return.md)
 (validate, then use), [Reference: architecture, "Object model, capabilities & IPC"](../reference/architecture.md#object-model-capabilities--ipc)
@@ -790,9 +785,11 @@ After `thread_create` nothing may fail. The order is:
         cap_seat_authority(made, p->authority);
         for (int ci = 0; ci < ncaps; ci++)
         {
-            cap_install_at(made, static_cast<int>(deleg_dest[ci]), deleg_obj[ci],
-                           static_cast<CapType>(kcap_grant_type(deleg_kind[ci])),
-                           kcap_grant_rights(deleg_kind[ci]), deleg_badge[ci]);
+            // ...
+            CapEntry const& e = grant_source(spawner, ci);
+            cap_install_at(made, static_cast<int>(k.dest_stage[ci]), cap_obj(e),
+                           static_cast<CapType>(e.type), k.grant_stage[ci].rights_mask,
+                           cap_badge(e));
         }
         // ...
         if (into == nullptr)

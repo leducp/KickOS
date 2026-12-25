@@ -171,6 +171,21 @@ namespace kickos
                 EXPECT_EQ(g_periph.writes, 1u) << "a refusal reaches no seam";
             }
 
+            // The place holds a device window: the call says which kind of window it means, so a
+            // byte meant for a port never lands in a register.
+            TEST_F(SysPeriphPlace, a_port_write_reaches_no_device_window)
+            {
+                hold_device();
+                EXPECT_EQ(static_cast<int>(syscall_dispatch(KOS_SYS_PERIPH_REG_WRITE, PLACE, 0,
+                                                            0xA5u, KOS_WINDOW_PORTS, 0)),
+                          -KOS_ENOSYS);
+                EXPECT_EQ(static_cast<int>(syscall_dispatch(KOS_SYS_PERIPH_REG_WRITE, PLACE, 0,
+                                                            0xA5u, KOS_WINDOW_MEMORY, 0)),
+                          -KOS_EINVAL)
+                    << "nor does a write of a kind the call does not take";
+                EXPECT_EQ(g_periph.writes, 0u);
+            }
+
             TEST_F(SysPeriphPlace, a_misaligned_offset_is_invalid_whatever_the_place)
             {
                 EXPECT_EQ(write(PLACE, 0x2u), -KOS_EINVAL) << "no window at the place";

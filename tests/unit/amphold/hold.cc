@@ -3008,6 +3008,32 @@ namespace kickos
             EXPECT_NE(cap, KCAP_INVALID);
             EXPECT_EQ(amp_endpoint_mint(c, PEER, PORT_FAR, CAP_SIGNAL, &cap), 0);
             EXPECT_NE(cap, KCAP_INVALID);
+            Endpoint const* const far = kernel().endpoints.resolve(cap_lookup(c, cap)->obj);
+            ASSERT_NE(far, nullptr);
+            EXPECT_EQ(far->recv_holders, 0u) << "a far endpoint has no receiver on this node";
+        }
+
+        TEST_F(AmpHold, a_fresh_endpoint_receives_through_its_creator)
+        {
+            Thread* const c = seat_pool(1, PRIO_RECEIVER);
+            attach_caps(c, KICKOS_SEAM_CAP_WIDTH);
+            {
+                IrqLock lock;
+                sched::reschedule(nullptr, lock);
+            }
+            ASSERT_EQ(sched::current(), c);
+            uint32_t cap = KCAP_INVALID;
+            ASSERT_EQ(endpoint_create(&cap), 0);
+            IrqLock lock;
+            CapEntry const* const e = cap_lookup(c, cap);
+            ASSERT_NE(e, nullptr);
+            EXPECT_EQ(e->rights, static_cast<uint32_t>(CAP_RIGHTS_ALL));
+            Endpoint const* const ep = kernel().endpoints.resolve(e->obj);
+            ASSERT_NE(ep, nullptr);
+            EXPECT_EQ(ep->recv_holders, 1u) << "the creator is a receiver";
+            EXPECT_EQ(ep->handout_holders, 1u) << "and a handout holder";
+            EXPECT_EQ(kernel().endpoints.refs()[kernel().endpoints.index_of(ep)], 1u);
+            EXPECT_TRUE(endpoint_servable(ep)) << "so a caller parks for it";
         }
 
         // The pool full but for the far endpoint's slot, so the create after its close lands

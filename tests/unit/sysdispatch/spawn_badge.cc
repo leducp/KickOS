@@ -135,5 +135,33 @@ namespace kickos
             ASSERT_NE(child, nullptr);
             EXPECT_STREQ(child->name, "a?=== PANIC??");
         }
+
+        // The block's last bytes, with no NUL before what the caller cannot read.
+        TEST_F(SpawnBadge, a_name_the_caller_cannot_read_whole_is_no_name)
+        {
+            Kernel& k = kernel();
+            Thread* const spawner = seat_pool(2, 5);
+            join_task(spawner, task(0));
+            attach_caps(spawner, KICKOS_SEAM_CAP_WIDTH);
+            k.current(kickos_kernel_core()) = spawner;
+            ASSERT_TRUE(spawner->mpu.add(reinterpret_cast<uintptr_t>(&g_grants), sizeof(g_grants),
+                                         ARCH_MPU_R | ARCH_MPU_W));
+            char* const last = reinterpret_cast<char*>(&g_grants) + sizeof(g_grants) - 2u;
+            memset(last, 'x', 2u);
+            kos_thread_params& p = g_grants.p;
+            p = {};
+            p.entry = entry;
+            p.name = last;
+            p.prio = 1;
+            ASSERT_EQ(thread_create_call(&p, reinterpret_cast<uintptr_t>(&g_grants.out)), 0)
+                << "a bad name refuses nothing";
+            Thread* child = nullptr;
+            {
+                IrqLock lock;
+                child = k.threads.resolve(g_grants.out);
+            }
+            ASSERT_NE(child, nullptr);
+            EXPECT_STREQ(child->name, "user");
+        }
     }
 }

@@ -267,7 +267,8 @@ enum kos_syscall_nr
     KOS_SYS_PERIPH_ENABLE = 39,  // (window place) -> status
     KOS_SYS_CAP_NARROW = 40,     // (cap, mask) -> status
     KOS_SYS_PANIC = 41,          // (msg), no return
-    KOS_SYS_PERIPH_REG_WRITE = 42, // (window place, offset, value) -> status
+    KOS_SYS_PERIPH_REG_WRITE = 42, // (window place, offset, value, KOS_WINDOW_DEVICE or
+                                 //   KOS_WINDOW_PORTS) -> status
     KOS_SYS_NOTIFY = 43,         // (notify_cap) -> status
     KOS_SYS_IRQ_DISCARD = 44,    // (irq_cap) -> status
     KOS_SYS_CALL = 46,           // (ep_cap, buf, kos_call_lens_pack(send_len, recv_cap), deadline lo,
@@ -297,7 +298,6 @@ enum kos_syscall_nr
                                  //   null opts is kos_reply
     KOS_SYS_NOTIFY_BADGE = 69,   // (source notify_cap, bit, kos_cap_t* out) -> status
     KOS_SYS_WINDOW_GET = 74,     // (index, struct kos_window* out) -> status
-    KOS_SYS_PORT_REG_WRITE = 75, // (window place, offset, value) -> status
     KOS_SYS_TASK_STATE = 76,     // (kos_task_t, int* status or NULL) -> enum kos_task_state bits or
                                  //   status
     KOS_SYS_THREAD_SET_PRIORITY = 77, // (priority) -> status

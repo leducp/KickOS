@@ -307,7 +307,7 @@ namespace kickos
             return 0;
         }
 
-#if KICKOS_PRESYNC
+#if KICKOS_HAVE_ASPACE
         // A call working outside the lock reads only what its first round copied, never user
         // memory.
         PresyncRecord const* spawn_record()
@@ -321,60 +321,151 @@ namespace kickos
         }
 #endif
 
-        // The name pointer inside the copy is still user memory. user_readable_ok, because an
-        // app global lies in no granted region on a backend modelling no static-data region.
-        int spawn_params_in(uintptr_t pu, kos_thread_params* out)
+        // One checked copy of `bytes` caller bytes: 0, -KOS_EINVAL for a misaligned pointer, else
+        // -KOS_EFAULT. user_readable_ok, because an app global lies in no granted region on a
+        // backend modelling no static-data region. The copy can refuse past it: the granted-range
+        // record and the page tables may disagree (kickos/aspace.h).
+        int user_in(void* to, uintptr_t from, size_t bytes, size_t align)
         {
-#if KICKOS_PRESYNC
-            PresyncRecord const* const r = spawn_record();
-            if (r != nullptr)
+            if ((from & (align - 1u)) != 0)
             {
-                if (not r->has_params)
-                {
-                    return -KOS_EFAULT;
-                }
-                *out = r->params;
-                return 0;
+                return -KOS_EINVAL;
             }
-#endif
-            if (not user_readable_ok(pu, sizeof(*out)))
-            {
-                return -KOS_EFAULT;
-            }
-            // Can still refuse after user_readable_ok: the granted-range record and the page
-            // tables may disagree (kickos/aspace.h).
-            if (not kaccess_from_user(out, user_space_of(sched::current()), pu, sizeof(*out)))
+            if (not user_readable_ok(from, bytes)
+                or not kaccess_from_user(to, user_space_of(sched::current()), from, bytes))
             {
                 return -KOS_EFAULT;
             }
             return 0;
         }
 
-        // `p`'s window count and pointer already admitted.
-        int spawn_windows_in(kos_thread_params const* p, kos_window* out)
+        template <typename T>
+        int user_in(T* to, T const* from, size_t n = 1)
         {
-            uint16_t const n = p->window_count;
-#if KICKOS_PRESYNC
+            return user_in(to, reinterpret_cast<uintptr_t>(from), sizeof(T) * n, alignof(T));
+        }
+
+        // The name pointer inside the copy is still user memory.
+        int spawn_params_in(kos_thread_params const* p, kos_thread_params* out)
+        {
+            if (p == nullptr)
+            {
+                return -KOS_EINVAL;
+            }
+#if KICKOS_HAVE_ASPACE
             PresyncRecord const* const r = spawn_record();
             if (r != nullptr)
             {
-                if (not r->has_windows)
-                {
-                    return -KOS_EFAULT;
-                }
+                *out = r->params;
+                return r->params_rc;
+            }
+#endif
+            return user_in(out, p);
+        }
+
+        // `p`'s windows into window_stage.
+        int spawn_windows_in(kos_thread_params const* p)
+        {
+            uint16_t const n = p->window_count;
+            if (n > KICKOS_MAX_THREAD_WINDOWS or p->windows == nullptr)
+            {
+                return -KOS_EINVAL;
+            }
+            kos_window* const out = kernel().window_stage;
+#if KICKOS_HAVE_ASPACE
+            PresyncRecord const* const r = spawn_record();
+            if (r != nullptr)
+            {
                 for (uint16_t i = 0; i < n; i++)
                 {
                     out[i] = r->windows[i];
                 }
-                return 0;
+                return r->windows_rc;
             }
 #endif
-            uintptr_t const wu = reinterpret_cast<uintptr_t>(p->windows);
-            if (not user_readable_ok(wu, sizeof(kos_window) * n)
-                or not kaccess_from_user(out, user_space_of(sched::current()), wu,
-                                         sizeof(kos_window) * n))
+            return user_in(out, p->windows, n);
+        }
+
+        // A create's `n` grants into grant_stage and the child's index of each into dest_stage,
+        // where they stay for as long as the lock is held.
+        int grants_in(kos_cap_grant const* caps, uint16_t const* dest, uint32_t n)
+        {
+            if (n == 0)
             {
-                return -KOS_EFAULT;
+                return 0;
+            }
+            if (n > KICKOS_MAX_SPAWN_GRANTS or caps == nullptr)
+            {
+                return -KOS_EINVAL;
+            }
+            int rc = user_in(kernel().grant_stage, caps, n);
+            uint16_t* const out = kernel().dest_stage;
+            if (rc == 0 and dest != nullptr)
+            {
+                rc = user_in(out, dest, n);
+            }
+            if (rc != 0)
+            {
+                return rc;
+            }
+            // An absent array, or a 0 entry, means default placement, and 0 is the only reserved
+            // index, so no destination names a reserved slot.
+            static_assert(KOS_CAP_FIRST_DYNAMIC == 1,
+                          "a second reserved index needs a destination refusal here");
+            for (uint32_t i = 0; i < n; i++)
+            {
+                if (dest == nullptr or out[i] == 0)
+                {
+                    out[i] = static_cast<uint16_t>(KOS_SPAWN_DELEGATED_CAP0 + i);
+                }
+            }
+            return 0;
+        }
+
+        // The spawner's entry behind staged grant `i`, once grants_admit has found it.
+        CapEntry const& grant_source(Thread* spawner, int i)
+        {
+            return *cap_lookup(spawner, kernel().grant_stage[i].source_cap);
+        }
+
+        // Whether `spawner` may hand over the `n` staged grants: 0, -KOS_EBADF or -KOS_EACCES for
+        // the first it may not, then -KOS_EINVAL for two on one slot.
+        int grants_admit(Thread* spawner, int n)
+        {
+            for (int i = 0; i < n; i++)
+            {
+                kos_cap_grant const& g = kernel().grant_stage[i];
+                CapEntry const* const e = cap_lookup(spawner, g.source_cap);
+                if (e == nullptr or not cap_obj_live(*e))
+                {
+                    return -KOS_EBADF;
+                }
+                // Narrow-only, with one exception: an endpoint cap carrying the handout right
+                // may seat CAP_WAIT in the child without holding it.
+                uint8_t grantable = e->rights;
+                if (static_cast<CapType>(e->type) == CapType::CAP_ENDPOINT
+                    and (e->rights & CAP_HANDOUT) != 0)
+                {
+                    grantable = static_cast<uint8_t>(grantable | CAP_WAIT);
+                }
+                if ((e->rights & CAP_TRANSFER) == 0
+                    or (g.rights_mask & grantable) != g.rights_mask)
+                {
+                    return -KOS_EACCES;
+                }
+            }
+            // Defaulted destinations included: a second install on the same slot would silently
+            // overwrite the first and leak its reference.
+            uint16_t const* const dest = kernel().dest_stage;
+            for (int i = 1; i < n; i++)
+            {
+                for (int j = 0; j < i; j++)
+                {
+                    if (dest[i] == dest[j])
+                    {
+                        return -KOS_EINVAL;
+                    }
+                }
             }
             return 0;
         }
@@ -464,28 +555,17 @@ namespace kickos
             // atomic. Snapshotted in one pass and admitted from the copy, as the grant list is.
             if (p->window_count > 0)
             {
-                uint16_t const nwin = p->window_count;
-                kos_window* const wbuf = kernel().window_stage;
-                if (nwin > KICKOS_MAX_THREAD_WINDOWS)
-                {
-                    return -KOS_EINVAL;
-                }
                 if (not staged)
                 {
-                    uintptr_t const wu = reinterpret_cast<uintptr_t>(p->windows);
-                    if (p->windows == nullptr or (wu & (alignof(kos_window) - 1)) != 0)
+                    int const rc = spawn_windows_in(p);
+                    if (rc != 0)
                     {
-                        return -KOS_EINVAL;
-                    }
-                    int const crc = spawn_windows_in(p, wbuf);
-                    if (crc != 0)
-                    {
-                        return crc;
+                        return rc;
                     }
                 }
-                for (uint16_t i = 0; i < nwin; i++)
+                for (uint16_t i = 0; i < p->window_count; i++)
                 {
-                    int const wrc = window_admit(wbuf, i, into);
+                    int const wrc = window_admit(kernel().window_stage, i, into);
                     if (wrc != 0)
                     {
                         return wrc;
@@ -506,8 +586,7 @@ namespace kickos
             return 0;
         }
 
-        // The flags, the policy, the quantum, the authority word and the grant list's shape; its
-        // entries are the locked pass's.
+        // The flags, the policy, the quantum and the authority word.
         int spawn_authority_admit(kos_thread_params const* p)
         {
             if ((p->flags & ~(KOS_THREAD_ESSENTIAL | KOS_THREAD_INHERIT_PRIO)) != 0u)
@@ -534,22 +613,6 @@ namespace kickos
                 if (not cap_check_authority(sched::current(), p->authority))
                 {
                     return -KOS_EPERM;
-                }
-            }
-            int const ncaps = static_cast<int>(p->cap_count);
-            if (ncaps > 0)
-            {
-                // Delegated cap i lands at child index KICKOS_CAP_FIRST_DYNAMIC + i by default,
-                // above the kernel's reserved slots, and cap.h asserts those indices fit the child
-                // width; a caller-named destination is refused at the child table's bound.
-                if (ncaps > KICKOS_MAX_SPAWN_GRANTS)
-                {
-                    return -KOS_EINVAL;
-                }
-                uintptr_t const cu = reinterpret_cast<uintptr_t>(p->caps);
-                if (p->caps == nullptr or (cu & (alignof(kos_cap_grant) - 1)) != 0)
-                {
-                    return -KOS_EINVAL;
                 }
             }
             return 0;
@@ -599,30 +662,26 @@ namespace kickos
         }
     }
 
-#if KICKOS_PRESYNC
+#if KICKOS_HAVE_ASPACE
     namespace
     {
-        void presync_windows_in(Thread const* c, PresyncRecord* r, kos_window const* list,
-                                uint16_t n)
+        void presync_windows_in(PresyncRecord* r, kos_window const* list, uint16_t n)
         {
-            uintptr_t const wu = reinterpret_cast<uintptr_t>(list);
-            size_t const bytes = sizeof(kos_window) * n;
-            if (n == 0 or n > KICKOS_MAX_THREAD_WINDOWS or wu == 0
-                or (wu & (alignof(kos_window) - 1)) != 0 or not user_readable_ok(wu, bytes))
+            r->windows_rc = 0;
+            if (n == 0 or n > KICKOS_MAX_THREAD_WINDOWS)
             {
                 return;
             }
-            r->has_windows = kaccess_from_user(r->windows, user_space_of(c), wu, bytes);
-            r->window_count = n;
+            r->windows_rc = static_cast<int16_t>(user_in(r->windows, list, n));
+            if (r->windows_rc == 0)
+            {
+                r->window_count = n;
+            }
         }
 
 #if KICKOS_ARCH_ALIAS_DCACHE
         void presync_windows_note(Thread const* c, PresyncRecord const* r)
         {
-            if (not r->has_windows)
-            {
-                return;
-            }
             VirtualRanges const* const own = domain_ranges(thread_domain(c));
             for (uint16_t i = 0; i < r->window_count; i++)
             {
@@ -644,53 +703,48 @@ namespace kickos
 
     void spawn_presync_enter(kos_thread_params const* p)
     {
-        Thread const* const c = sched::current();
         PresyncRecord* const r = presync_record();
-        uintptr_t const pu = reinterpret_cast<uintptr_t>(p);
-        if (c == nullptr or r == nullptr or p == nullptr
-            or (pu & (alignof(kos_thread_params) - 1)) != 0
-            or not user_readable_ok(pu, sizeof(r->params))
-            or not kaccess_from_user(&r->params, user_space_of(c), pu, sizeof(r->params)))
+        if (r == nullptr)
         {
             return;
         }
-        r->has_params = true;
-        presync_windows_in(c, r, r->params.windows, r->params.window_count);
+        r->params_rc = static_cast<int16_t>(user_in(&r->params, p));
+        if (r->params_rc == 0)
+        {
+            presync_windows_in(r, r->params.windows, r->params.window_count);
+        }
     }
 
     void task_spawn_presync_enter(uintptr_t pu)
     {
-        Thread const* const c = sched::current();
         PresyncRecord* const r = presync_record();
-        if (c == nullptr or r == nullptr or pu == 0
-            or (pu & (alignof(kos_task_params) - 1)) != 0
-            or not user_readable_ok(pu, sizeof(r->task_params))
-            or not kaccess_from_user(&r->task_params, user_space_of(c), pu,
-                                     sizeof(r->task_params)))
+        if (r == nullptr)
         {
             return;
         }
-        r->has_task_params = true;
-        presync_windows_in(c, r, r->task_params.windows, r->task_params.window_count);
+        r->params_rc = static_cast<int16_t>(
+            user_in(&r->task_params, reinterpret_cast<kos_task_params const*>(pu)));
+        if (r->params_rc == 0)
+        {
+            presync_windows_in(r, r->task_params.windows, r->task_params.window_count);
+        }
     }
 
+#if KICKOS_ARCH_ALIAS_DCACHE
     void spawn_presync_plan()
     {
         Thread* const c = sched::current();
         PresyncRecord const* const r = presync_record();
-        if (c == nullptr or c->task == nullptr or r == nullptr or not r->has_params)
+        if (c == nullptr or c->task == nullptr or r == nullptr or r->params_rc != 0)
         {
             return;
         }
-        kos_thread_params const& p = r->params;
-        if (spawn_admit(&p, c->task) != 0)
+        if (spawn_admit(&r->params, c->task) == 0)
         {
-            return;
+            presync_windows_note(c, r);
         }
-#if KICKOS_ARCH_ALIAS_DCACHE
-        presync_windows_note(c, r);
-#endif
     }
+#endif
 
     namespace
     {
@@ -727,7 +781,7 @@ namespace kickos
     {
         Thread* const c = sched::current();
         PresyncRecord const* const r = presync_record();
-        if (c == nullptr or c->task == nullptr or r == nullptr or not r->has_task_params)
+        if (c == nullptr or c->task == nullptr or r == nullptr or r->params_rc != 0)
         {
             return;
         }
@@ -752,7 +806,7 @@ namespace kickos
 
     namespace
     {
-#if not KICKOS_PRESYNC
+#if not KICKOS_HAVE_ASPACE
         // noinline: a member offset folded into every field access costs each one a wide
         // encoding on Thumb.
         __attribute__((noinline)) CreateStage* create_stage()
@@ -763,10 +817,8 @@ namespace kickos
 
         // A create's argv: the caller's vector, or none for { name }, and the bytes its strings
         // took with their NULs when they were measured.
-        // `caps_staged`: the spawn takes its delegations from grant_stage and dest_stage in place
-        // of p->caps and p->cap_dest. `driver`: window_stage holds the entry thread's windows
-        // already, in place of p->windows, and the entry thread is built and left out of the
-        // scheduler, for the caller to add.
+        // `driver`: window_stage holds the entry thread's windows already, in place of p->windows,
+        // and the entry thread is built and left out of the scheduler, for the caller to add.
         struct ArgBlock
         {
             uintptr_t vector;
@@ -775,7 +827,6 @@ namespace kickos
             uint16_t decl;
             uint16_t bytes;
             bool driver;
-            bool caps_staged;
         };
         static_assert(KICKOS_ARGV_MAX <= UINT16_MAX, "an ArgBlock count no longer fits its field");
 
@@ -879,9 +930,7 @@ namespace kickos
                 else
                 {
                     uintptr_t su = 0;
-                    uintptr_t const slot = a.vector + i * sizeof(uintptr_t);
-                    if (not user_readable_ok(slot, sizeof(su))
-                        or not kaccess_from_user(&su, user_space_of(sched::current()), slot, sizeof(su)))
+                    if (user_in(&su, reinterpret_cast<uintptr_t const*>(a.vector) + i) != 0)
                     {
                         return -KOS_EFAULT;
                     }
@@ -902,12 +951,13 @@ namespace kickos
     }
 
     // Drops the references the first `n` grants of a spawn took.
-    static void spawn_refs_undo(uint8_t const* kind, int const* obj, int n)
+    static void spawn_refs_undo(Thread* spawner, int n)
     {
-        for (int ci = 0; ci < n; ci++)
+        for (int i = 0; i < n; i++)
         {
-            obj_ref_undo(static_cast<CapType>(kcap_grant_type(kind[ci])), obj[ci],
-                         kcap_grant_rights(kind[ci]));
+            CapEntry const& e = grant_source(spawner, i);
+            obj_ref_undo(static_cast<CapType>(e.type), cap_obj(e),
+                         kernel().grant_stage[i].rights_mask);
         }
     }
 
@@ -942,131 +992,21 @@ namespace kickos
         {
             return arc;
         }
-        // The whole grant list is validated before anything is claimed. Sized by the grant
-        // bound: these live on the caller's stack, which can be 1 KiB.
-        int deleg_obj[KICKOS_MAX_SPAWN_GRANTS];
-        // Kind and rights packed in one byte (kcap_grant_pack): this frame sits on the syscall
-        // descent the trap red zone measures, and a third wide array would move the SVC
-        // reservation a whole 64-byte step on every board that enforces the class.
-        uint8_t deleg_kind[KICKOS_MAX_SPAWN_GRANTS];
-        // A badge travels with the copy. Unbadged, the child's notification copy would raise bit
-        // 0 and its endpoint copy would send as no client at all, neither a narrowing.
-        uint32_t deleg_badge[KICKOS_MAX_SPAWN_GRANTS];
-        uint16_t deleg_dest[KICKOS_MAX_SPAWN_GRANTS];
+        // The whole grant list is validated before anything is claimed. A task create staged its
+        // own ahead of its other arguments.
         int const ncaps = static_cast<int>(p->cap_count);
-
-        if (ncaps > 0)
+        int grc = 0;
+        if (args == nullptr)
         {
-            bool const staged = args != nullptr and args->caps_staged;
-            uintptr_t const cu = reinterpret_cast<uintptr_t>(p->caps);
-            // user_readable_ok, as for the params struct: the array may be a global.
-            if (not staged
-                and not user_readable_ok(cu, sizeof(kos_cap_grant) * static_cast<size_t>(ncaps)))
-            {
-                return -KOS_EFAULT;
-            }
-            // Snapshotted in one pass and validated from the copy, so no double fetch. The copy
-            // sits in the arrays it is validated into: the source handle in deleg_badge and the
-            // mask in deleg_kind until the check of its own entry overwrites them.
-            for (int ci = 0; ci < ncaps; ci++)
-            {
-                kos_cap_grant g;
-                if (staged)
-                {
-                    g = kernel().grant_stage[ci];
-                }
-                else if (not kaccess_from_user(&g, user_space_of(spawner),
-                                               cu + static_cast<size_t>(ci) * sizeof(kos_cap_grant),
-                                               sizeof(kos_cap_grant)))
-                {
-                    return -KOS_EFAULT;
-                }
-                deleg_badge[ci] = g.source_cap;
-                deleg_kind[ci] = g.rights_mask;
-                deleg_dest[ci] = 0;
-            }
-            if (staged)
-            {
-                for (int ci = 0; ci < ncaps; ci++)
-                {
-                    deleg_dest[ci] = kernel().dest_stage[ci];
-                }
-            }
-            else if (p->cap_dest != nullptr)
-            {
-                uintptr_t const du = reinterpret_cast<uintptr_t>(p->cap_dest);
-                // Must precede the copy: a misaligned halfword load traps in the kernel on a
-                // strict-align arch.
-                if ((du & (alignof(uint16_t) - 1)) != 0)
-                {
-                    return -KOS_EINVAL;
-                }
-                if (not user_readable_ok(du, sizeof(uint16_t) * static_cast<size_t>(ncaps)))
-                {
-                    return -KOS_EFAULT;
-                }
-                for (int ci = 0; ci < ncaps; ci++)
-                {
-                    if (not kaccess_from_user(&deleg_dest[ci], user_space_of(spawner),
-                                              du + static_cast<size_t>(ci) * sizeof(uint16_t),
-                                              sizeof(uint16_t)))
-                    {
-                        return -KOS_EFAULT;
-                    }
-                }
-            }
-            for (int ci = 0; ci < ncaps; ci++)
-            {
-                kos_cap_t const source = deleg_badge[ci];
-                uint8_t const mask = deleg_kind[ci];
-                CapEntry* se = cap_lookup(spawner, source);
-                if (se == nullptr or not cap_obj_live(*se))
-                {
-                    return -KOS_EBADF;
-                }
-                if ((se->rights & CAP_TRANSFER) != CAP_TRANSFER)
-                {
-                    return -KOS_EACCES;
-                }
-                // Narrow-only, with one exception: an endpoint cap carrying the handout right
-                // may seat CAP_WAIT in the child without holding it.
-                uint8_t grantable = se->rights;
-                if (static_cast<CapType>(se->type) == CapType::CAP_ENDPOINT
-                    and (se->rights & CAP_HANDOUT) != 0)
-                {
-                    grantable = static_cast<uint8_t>(grantable | CAP_WAIT);
-                }
-                if ((mask & grantable) != mask)
-                {
-                    return -KOS_EACCES;
-                }
-                deleg_obj[ci] = cap_obj(*se);
-                deleg_kind[ci] = kcap_grant_pack(se->type, mask);
-                deleg_badge[ci] = cap_badge(*se);
-                // An absent array, or a 0 entry, means default placement, and 0 is the only
-                // reserved index, so no destination names a reserved slot.
-                static_assert(KOS_CAP_FIRST_DYNAMIC == 1,
-                              "a second reserved index needs a destination refusal here");
-                unsigned dest = deleg_dest[ci];
-                if (dest == 0u)
-                {
-                    dest = static_cast<unsigned>(KOS_SPAWN_DELEGATED_CAP0) +
-                           static_cast<unsigned>(ci);
-                }
-                deleg_dest[ci] = static_cast<uint16_t>(dest);
-            }
-            // Defaulted destinations included: a second install on the same slot would silently
-            // overwrite the first and leak its reference.
-            for (int ci = 1; ci < ncaps; ci++)
-            {
-                for (int cj = 0; cj < ci; cj++)
-                {
-                    if (deleg_dest[ci] == deleg_dest[cj])
-                    {
-                        return -KOS_EINVAL;
-                    }
-                }
-            }
+            grc = grants_in(p->caps, p->cap_dest, p->cap_count);
+        }
+        if (grc == 0)
+        {
+            grc = grants_admit(spawner, ncaps);
+        }
+        if (grc != 0)
+        {
+            return grc;
         }
         Kernel& k = kernel();
         // An ended task takes no member, live members or none: a restart is a new task.
@@ -1272,7 +1212,7 @@ namespace kickos
         // taken so the only unwind owed here is the run.
         for (int ci = 0; ci < ncaps; ci++)
         {
-            if (deleg_dest[ci] >= attr.cap_width)
+            if (k.dest_stage[ci] >= attr.cap_width)
             {
                 cap_slab_detach(attr.cap_dir, &attr.cap_free_head, &attr.cap_width);
                 spawn_unwind(k, attr, tk, stack, stack_size, i);
@@ -1283,7 +1223,7 @@ namespace kickos
         // The grant list is a take against the child's task, admitted before any reference is
         // taken. Without it a task at its ceiling passes its objects into a second task and
         // takes its whole ceiling over again.
-        if (not task_object_admit_grants(tk, deleg_kind, deleg_obj, ncaps))
+        if (not task_object_admit_grants(tk, spawner, k.grant_stage, ncaps))
         {
             cap_slab_detach(attr.cap_dir, &attr.cap_free_head, &attr.cap_width);
             spawn_unwind(k, attr, tk, stack, stack_size, i);
@@ -1295,19 +1235,20 @@ namespace kickos
         // refusal after it would leave the caller a name for nothing.
         for (int ci = 0; ci < ncaps; ci++)
         {
-            if (obj_ref_inc(static_cast<CapType>(kcap_grant_type(deleg_kind[ci])), deleg_obj[ci],
-                            kcap_grant_rights(deleg_kind[ci])))
+            CapEntry const& e = grant_source(spawner, ci);
+            if (obj_ref_inc(static_cast<CapType>(e.type), cap_obj(e),
+                            k.grant_stage[ci].rights_mask))
             {
                 continue;
             }
-            spawn_refs_undo(deleg_kind, deleg_obj, ci);
+            spawn_refs_undo(spawner, ci);
             cap_slab_detach(attr.cap_dir, &attr.cap_free_head, &attr.cap_width);
             spawn_unwind(k, attr, tk, stack, stack_size, i);
             return -KOS_EOVERFLOW; // an object refcount is at its ceiling
         }
         if (not cap_stdout_reserve(tk))
         {
-            spawn_refs_undo(deleg_kind, deleg_obj, ncaps);
+            spawn_refs_undo(spawner, ncaps);
             cap_slab_detach(attr.cap_dir, &attr.cap_free_head, &attr.cap_width);
             spawn_unwind(k, attr, tk, stack, stack_size, i);
             return -KOS_EOVERFLOW;
@@ -1318,7 +1259,7 @@ namespace kickos
             if (not kaccess_to_user(user_space_of(spawner), out, &named, sizeof(named)))
             {
                 cap_stdout_unreserve(tk);
-                spawn_refs_undo(deleg_kind, deleg_obj, ncaps);
+                spawn_refs_undo(spawner, ncaps);
                 cap_slab_detach(attr.cap_dir, &attr.cap_free_head, &attr.cap_width);
                 spawn_unwind(k, attr, tk, stack, stack_size, i);
                 return -KOS_EFAULT;
@@ -1333,14 +1274,17 @@ namespace kickos
         cap_seat_authority(made, p->authority);
         for (int ci = 0; ci < ncaps; ci++)
         {
-            cap_install_at(made, static_cast<int>(deleg_dest[ci]), deleg_obj[ci],
-                           static_cast<CapType>(kcap_grant_type(deleg_kind[ci])),
-                           kcap_grant_rights(deleg_kind[ci]), deleg_badge[ci]);
+            // A badge travels with the copy. Unbadged, the child's notification copy would raise
+            // bit 0 and its endpoint copy would send as no client at all, neither a narrowing.
+            CapEntry const& e = grant_source(spawner, ci);
+            cap_install_at(made, static_cast<int>(k.dest_stage[ci]), cap_obj(e),
+                           static_cast<CapType>(e.type), k.grant_stage[ci].rights_mask,
+                           cap_badge(e));
         }
         *child = made;
         if (pending)
         {
-#if KICKOS_PRESYNC
+#if KICKOS_HAVE_ASPACE
             // The spawner's exit abandons it (task_abandon_building) until spawn_finish adds it.
             if (into == nullptr)
             {
@@ -1365,64 +1309,25 @@ namespace kickos
                                                       int* child)
     {
         IrqLock lock;
-        if (p == nullptr)
-        {
-            return -KOS_EINVAL;
-        }
-        // The misalignment reject must precede the typed copy: on a strict-align arch a
-        // misaligned word load traps in the kernel.
-        uintptr_t const pu = reinterpret_cast<uintptr_t>(p);
-        if ((pu & (alignof(kos_thread_params) - 1)) != 0)
-        {
-            return -KOS_EINVAL;
-        }
-#if KICKOS_PRESYNC
+#if KICKOS_HAVE_ASPACE
         kos_thread_params params;
 #else
         kos_thread_params& params = create_stage()->params;
 #endif
-        int const prc = spawn_params_in(pu, &params);
+        int const prc = spawn_params_in(p, &params);
         if (prc != 0)
         {
             return prc;
         }
-        // Each source byte is checked caller-readable before the privileged copy: the kernel
-        // must neither fault on a bad name pointer nor leak another domain's page through it.
-        // A string with no NUL stops at the first unreachable byte.
+        // A name the caller cannot read to its NUL or to the cap is no name.
         char namebuf[KICKOS_THREAD_NAME_MAX];
         char const* kname = nullptr;
-        if (params.name != nullptr)
+        size_t len = 0;
+        if (params.name != nullptr
+            and user_text_in(namebuf, sizeof(namebuf), reinterpret_cast<uintptr_t>(params.name),
+                             &len))
         {
-            uintptr_t const np = reinterpret_cast<uintptr_t>(params.name);
-            size_t ni = 0;
-            bool name_ok = false;
-            for (; ni + 1 < sizeof(namebuf); ni++)
-            {
-                if (not user_readable_ok(np + ni, 1))
-                {
-                    break;
-                }
-                if (not kaccess_from_user(&namebuf[ni], user_space_of(sched::current()),
-                                          np + ni, 1))
-                {
-                    break; // readable a moment ago, gone now
-                }
-                if (namebuf[ni] == '\0')
-                {
-                    name_ok = true;
-                    break;
-                }
-                namebuf[ni] = user_text_byte(namebuf[ni]);
-            }
-            if (ni + 1 >= sizeof(namebuf))
-            {
-                name_ok = true; // filled to the cap with readable bytes, no NUL yet
-            }
-            namebuf[ni] = '\0';
-            if (name_ok)
-            {
-                kname = namebuf;
-            }
+            kname = namebuf;
         }
         Thread* made = nullptr;
         int const rc = spawn_locked(&params, kname, nullptr, nullptr, out, lock, &made);
@@ -1492,7 +1397,7 @@ namespace kickos
             }
             size_t pages = 0;
             size_t need = 0;
-            for (uint16_t i = 0; r->has_windows and i < r->window_count; i++)
+            for (uint16_t i = 0; i < r->window_count; i++)
             {
                 if (r->windows[i].kind != KOS_WINDOW_PORTS)
                 {
@@ -1503,7 +1408,7 @@ namespace kickos
             if (task)
             {
                 kos_task_params const& tp = r->task_params;
-                if (not r->has_task_params)
+                if (r->params_rc != 0)
                 {
                     return 0;
                 }
@@ -1885,31 +1790,15 @@ namespace kickos
 
         int task_params_in(uintptr_t pu, kos_task_params* out)
         {
-            if ((pu & (alignof(kos_task_params) - 1)) != 0)
-            {
-                return -KOS_EINVAL;
-            }
-            bool copied = false;
-#if KICKOS_PRESYNC
+#if KICKOS_HAVE_ASPACE
             PresyncRecord const* const r = spawn_record();
             if (r != nullptr)
             {
-                if (not r->has_task_params)
-                {
-                    return -KOS_EFAULT;
-                }
                 *out = r->task_params;
-                copied = true;
+                return r->params_rc;
             }
 #endif
-            if (not copied
-                and (not user_readable_ok(pu, sizeof(*out))
-                     or not kaccess_from_user(out, user_space_of(sched::current()), pu,
-                                              sizeof(*out))))
-            {
-                return -KOS_EFAULT;
-            }
-            return 0;
+            return user_in(out, reinterpret_cast<kos_task_params const*>(pu));
         }
 
         // Gives the task a create built its pins: free ones from a creator holding AUTH_PINS, else
@@ -1926,21 +1815,14 @@ namespace kickos
             {
                 from = nullptr;
             }
-            uintptr_t const pu = reinterpret_cast<uintptr_t>(tp.pins);
-            if ((pu & (alignof(uint16_t) - 1)) != 0)
-            {
-                return -KOS_EINVAL;
-            }
             for (uint8_t i = 0; i < tp.pin_count; i++)
             {
                 uint16_t pin = 0;
-                uintptr_t const at = pu + i * sizeof(pin);
-                if (not user_readable_ok(at, sizeof(pin))
-                    or not kaccess_from_user(&pin, user_space_of(c), at, sizeof(pin)))
+                int rc = user_in(&pin, tp.pins + i);
+                if (rc == 0)
                 {
-                    return -KOS_EFAULT;
+                    rc = task_pin_claim(t, pin, from);
                 }
-                int const rc = task_pin_claim(t, pin, from);
                 if (rc != 0)
                 {
                     return rc;
@@ -2056,7 +1938,7 @@ namespace kickos
         // instance_named for the create's own name, which a sibling may rewrite between rounds.
         int create_instance_named(kos_task_params const& tp, size_t program)
         {
-#if KICKOS_PRESYNC
+#if KICKOS_HAVE_ASPACE
             PresyncRecord* const r = presync_record();
             if (r != nullptr and r->active)
             {
@@ -2179,52 +2061,6 @@ namespace kickos
                 return rc;
             }
             *obj = cap_lookup(c, cap)->obj;
-            return 0;
-        }
-
-        // Stages the create's delegations and the entry thread's destination of each, as
-        // spawn_locked places it.
-        int create_grants_in(Thread* c, kos_task_params const& tp)
-        {
-            if (tp.cap_count == 0)
-            {
-                return 0;
-            }
-            if (tp.cap_count > KICKOS_MAX_SPAWN_GRANTS)
-            {
-                return -KOS_EINVAL;
-            }
-            uintptr_t const gu = reinterpret_cast<uintptr_t>(tp.caps);
-            size_t const gbytes = sizeof(kos_cap_grant) * tp.cap_count;
-            if (gu == 0 or (gu & (alignof(kos_cap_grant) - 1)) != 0)
-            {
-                return -KOS_EINVAL;
-            }
-            if (not user_readable_ok(gu, gbytes)
-                or not kaccess_from_user(kernel().grant_stage, user_space_of(c), gu, gbytes))
-            {
-                return -KOS_EFAULT;
-            }
-            uint16_t* const out = kernel().dest_stage;
-            uintptr_t const du = reinterpret_cast<uintptr_t>(tp.cap_dest);
-            size_t const dbytes = sizeof(uint16_t) * tp.cap_count;
-            if (tp.cap_dest != nullptr and (du & (alignof(uint16_t) - 1)) != 0)
-            {
-                return -KOS_EINVAL;
-            }
-            if (tp.cap_dest != nullptr
-                and (not user_readable_ok(du, dbytes)
-                     or not kaccess_from_user(out, user_space_of(c), du, dbytes)))
-            {
-                return -KOS_EFAULT;
-            }
-            for (uint8_t i = 0; i < tp.cap_count; i++)
-            {
-                if (tp.cap_dest == nullptr or out[i] == 0)
-                {
-                    out[i] = static_cast<uint16_t>(KOS_SPAWN_DELEGATED_CAP0 + i);
-                }
-            }
             return 0;
         }
 
@@ -2448,7 +2284,7 @@ namespace kickos
         }
 
         // argv measured, or the instance's name where the caller passes none.
-        int argv_in(Thread* c, kos_task_params const& tp, kos_task_decl const& d, ArgBlock* a)
+        int argv_in(kos_task_params const& tp, kos_task_decl const& d, ArgBlock* a)
         {
             a->name = image_decl_name(&d);
             if (tp.argv == nullptr)
@@ -2466,22 +2302,16 @@ namespace kickos
                 a->bytes = static_cast<uint16_t>(n + 1u);
                 return 0;
             }
-            uintptr_t const vu = reinterpret_cast<uintptr_t>(tp.argv);
-            if ((vu & (alignof(char*) - 1)) != 0)
-            {
-                return -KOS_EINVAL;
-            }
-            a->vector = vu;
+            a->vector = reinterpret_cast<uintptr_t>(tp.argv);
             size_t used = 0;
             uint32_t argc = 0;
             while (true)
             {
                 uintptr_t su = 0;
-                uintptr_t const at = vu + argc * sizeof(uintptr_t);
-                if (not user_readable_ok(at, sizeof(su))
-                    or not kaccess_from_user(&su, user_space_of(c), at, sizeof(su)))
+                int const rc = user_in(&su, reinterpret_cast<uintptr_t const*>(a->vector) + argc);
+                if (rc != 0)
                 {
-                    return -KOS_EFAULT;
+                    return rc;
                 }
                 if (su == 0)
                 {
@@ -2527,7 +2357,7 @@ namespace kickos
         {
             IrqLock lock;
             Thread* const c = sched::current();
-#if KICKOS_PRESYNC
+#if KICKOS_HAVE_ASPACE
             // Both copies in the caller's record, off the syscall descent the trap red zone prices.
             PresyncRecord* const r = presync_record();
             if (r == nullptr)
@@ -2554,12 +2384,11 @@ namespace kickos
             kos_task_decl const& d = *image_decl(static_cast<size_t>(sel));
             bool const driver = (d.flags & KOS_DECL_DRIVER) != 0;
             ArgBlock args{};
-            rc = create_grants_in(c, tp);
+            rc = grants_in(tp.caps, tp.cap_dest, tp.cap_count);
             if (rc != 0)
             {
                 return rc;
             }
-            args.caps_staged = true;
             int ready = -1;
             if (d.ready != 0)
             {
@@ -2571,7 +2400,7 @@ namespace kickos
             }
             args.decl = static_cast<uint16_t>(sel);
             args.driver = driver;
-            rc = argv_in(c, tp, d, &args);
+            rc = argv_in(tp, d, &args);
             if (rc != 0)
             {
                 return rc;

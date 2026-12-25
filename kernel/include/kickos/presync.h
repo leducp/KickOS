@@ -18,24 +18,18 @@
 
 struct arch_aspace;
 
-// A translating backend whose system calls can let an interrupt in: it clears, copies and syncs
-// a call's frames outside the kernel lock.
-#define KICKOS_PRESYNC (KICKOS_HAVE_ASPACE and KICKOS_ARCH_IRQ_WINDOW)
-
-#if KICKOS_ARCH_ALIAS_DCACHE and not KICKOS_ARCH_IRQ_WINDOW
-#error "a kernel view that owes a mapping's frames a sync syncs them outside the lock"
-#endif
-
-// The aspace call sites reach presync_yield and presync_record under KICKOS_HAVE_ASPACE alone.
+static_assert(KICKOS_HAVE_ASPACE or not KICKOS_ARCH_ALIAS_DCACHE,
+              "only a translating backend owes a mapping's frames a sync");
 static_assert(not KICKOS_HAVE_ASPACE or KICKOS_ARCH_IRQ_WINDOW,
-              "a translating backend opens an interrupt window between its passes");
+              "a translating backend clears, copies and syncs a call's frames outside the kernel "
+              "lock, and opens an interrupt window between its passes");
 
 namespace kickos
 {
     struct Domain;
     struct Task;
 
-#if not KICKOS_PRESYNC
+#if not KICKOS_HAVE_ASPACE
     inline void presync_commit() {}
 #endif
 
@@ -83,19 +77,18 @@ namespace kickos
         // sends the call round only where the run is there by then.
         bool staged_short = false;
         bool active = false;
-        // A spawn's parameters and window list, copied in once when the call enters: its plan
-        // and its locked pass read these and never the caller's memory again.
-        bool has_params = false;
-        bool has_windows = false;
-        // The count copied with the list: the caller's own count may pass the array.
+        // A create's parameters and window list, copied in once when the call enters, and what
+        // each copy answered: its plan and its locked pass read these and never the caller's
+        // memory again. A task create builds its entry thread's in `params`.
+        int16_t params_rc = 0;
+        int16_t windows_rc = 0;
+        // The windows copied: the caller's own count may pass the array.
         uint16_t window_count = 0;
         kos_thread_params params = {};
         kos_window windows[KICKOS_MAX_THREAD_WINDOWS] = {};
         // The thread a thread create built and has yet to make runnable, as its handle plus
         // one, or 0: its slot may be freed and seated again across a window.
         uint32_t building = 0;
-        // A task create's, read the same way.
-        bool has_task_params = false;
         // The declaration the parameters' instance name selects, as instance_named answers it,
         // once has_instance is set: the name is read from the caller once per call.
         bool has_instance = false;

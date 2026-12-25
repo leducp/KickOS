@@ -158,7 +158,7 @@ namespace kickos
         }
     };
 
-#if not KICKOS_PRESYNC
+#if not KICKOS_HAVE_ASPACE
     struct CreateStage
     {
         kos_task_params task_params = {};
@@ -305,7 +305,7 @@ namespace kickos
         // Each pin's holder, by kos_pin_t: its task's pool slot plus one, 0 for none.
         uint8_t pin_owner[KICKOS_CHIP_PIN_COUNT] = {};
 #endif
-#if not KICKOS_PRESYNC
+#if not KICKOS_HAVE_ASPACE
         // A create's parameter copies, under the same rule as window_stage. The presync record
         // holds them where there is one.
         CreateStage create_stage;
@@ -314,7 +314,7 @@ namespace kickos
         // A spawn's region set, under the same rule as window_stage.
         MpuSet spawn_regions;
 #endif
-#if KICKOS_PRESYNC
+#if KICKOS_HAVE_ASPACE
         // Per thread slot (aspace.h, presync_begin), and how many are live. Under IrqLock, but
         // for the owner's own reads and its staged run's bytes outside it.
         PoolSpan<PresyncRecord> presync() const

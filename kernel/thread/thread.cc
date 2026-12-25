@@ -546,7 +546,7 @@ namespace kickos
 #if KICKOS_KERNEL_CORES > 1
         t->reseat_owed = reseat_owed;
 #endif
-#if KICKOS_PRESYNC
+#if KICKOS_HAVE_ASPACE
         presync_fresh(t);
 #endif
         // Must follow the kmemset, which would otherwise zero the directory pointer AND the

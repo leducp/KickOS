@@ -163,7 +163,7 @@ TEST_F(ConsoleLive, no_line_is_handed_to_a_receiver_once_the_task_ended)
 
 namespace
 {
-    // A writer parked sending `line` on `ep`, as send_once leaves it, on a thread not running.
+    // A writer parked sending `line` on `ep`, as rendezvous_once leaves it, on a thread not running.
     Thread* park_sender(int slot, uint8_t prio, Endpoint* ep, char const* line)
     {
         Thread* const s = seat_pool(slot, prio);
@@ -282,7 +282,7 @@ namespace
 
     char g_call_buf[4] = {'c', 'a', 'l', 'l'};
 
-    // A caller parked on `ep` before any receiver took it, as call_once leaves it.
+    // A caller parked on `ep` before any receiver took it, as rendezvous_once leaves it.
     Thread* park_caller(int slot, uint8_t prio, Endpoint* ep)
     {
         Thread* const s = seat_pool(slot, prio);

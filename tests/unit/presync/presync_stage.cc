@@ -24,7 +24,7 @@
 #include <stdint.h>
 #include <string.h>
 
-#if not KICKOS_PRESYNC
+#if not KICKOS_HAVE_ASPACE
 #error "this gate's posture is a translating backend working outside the lock"
 #endif
 

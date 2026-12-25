@@ -55,9 +55,7 @@ namespace kickos
 #if KICKOS_HAVE_ASPACE
             EXPECT_EQ(non_zero_byte<FrameRun>(), -1) << "FrameRun";
             EXPECT_EQ(non_zero_byte<aspace::ResidencyRow>(), -1) << "ResidencyRow";
-#if KICKOS_PRESYNC
             EXPECT_EQ(non_zero_byte<PresyncRecord>(), -1) << "PresyncRecord";
-#endif
 #endif
 #if not KICKOS_HAVE_ASPACE
             EXPECT_EQ(non_zero_byte<RamBlock>(), -1) << "RamBlock";

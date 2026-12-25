@@ -18,6 +18,8 @@
 #include <kickos/budget.h>
 #include <kickos/held.h>
 
+struct kos_cap_grant; // kickos/sys/abi.h
+
 namespace kickos
 {
     struct Thread;   // kickos/thread.h
@@ -122,26 +124,6 @@ namespace kickos
     static_assert(CAP_RIGHTS_ALL < (1u << KCAP_RIGHTS_BITS),
                   "a rights bit no longer fits the entry's rights field: the call sequence "
                   "packed beside it would be overwritten");
-
-    // A SPAWN'S GRANT LIST IS STAGED ON THE SPAWNER'S OWN STACK, which is the syscall descent
-    // the trap red zones measure, so its kind and rights are PACKED into one byte per grant
-    // beside the badge, which is staged at its stored width.
-    static_assert(KCAP_TYPE_BITS + KCAP_RIGHTS_BITS <= 8,
-                  "a staged grant packs its kind and its rights into ONE byte; widen the staging "
-                  "arrays and the frame together or not at all");
-
-    constexpr uint8_t kcap_grant_pack(uint8_t type, uint8_t rights)
-    {
-        return static_cast<uint8_t>((type << KCAP_RIGHTS_BITS) | rights);
-    }
-    constexpr uint8_t kcap_grant_type(uint8_t packed)
-    {
-        return static_cast<uint8_t>(packed >> KCAP_RIGHTS_BITS);
-    }
-    constexpr uint8_t kcap_grant_rights(uint8_t packed)
-    {
-        return static_cast<uint8_t>(packed & ((1u << KCAP_RIGHTS_BITS) - 1u));
-    }
 
     // The thread's authority word, held in Thread::authority.
     enum CapAuthority : uint32_t
@@ -566,6 +548,11 @@ namespace kickos
     [[nodiscard]] int cap_install(Thread* c, int obj_handle, CapType type, uint8_t rights,
                                   uint32_t* out_cap);
 
+    // cap_install of a badged capability that takes a reference of its own: 0, -KOS_EOVERFLOW at
+    // the object's reference ceiling, or -KOS_EMFILE with the reference given back.
+    [[nodiscard]] int cap_install_copy(Thread* c, int obj_handle, CapType type, uint8_t rights,
+                                       uint32_t badge, uint32_t* out_cap);
+
     // Whether `index` is a dynamic index of `c`'s table holding no capability.
     bool cap_slot_vacant(Thread const* c, int index);
 
@@ -758,9 +745,9 @@ namespace kickos
 
     // Check a spawn's grants, and the console endpoint it seats as the child's standard output,
     // against the destination task's budgets. Count each object once, including notifications
-    // retained by granted IRQs. `packed` contains kcap_grant_pack bytes; only the kind is used.
-    [[nodiscard]] bool task_object_admit_grants(Task const* t, uint8_t const* packed,
-                                                int const* objs, int n);
+    // retained by granted IRQs. `spawner` holds every grant's source.
+    [[nodiscard]] bool task_object_admit_grants(Task const* t, Thread* spawner,
+                                                kos_cap_grant const* grants, int n);
 
     // Check whether each task holding this IRQ can also hold the notification.
     // Used before attachment, including when the IRQ has already been delegated.

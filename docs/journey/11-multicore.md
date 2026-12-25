@@ -1089,18 +1089,18 @@ call sequence.
 [Reference: invariants, `amp-hold-landed-by-its-holder-or-given-back-at-exit`](../reference/invariants.md#scheduler--instance-state)
 
 ### Stop 17: a call that crosses kernels
-**Where:** `kernel/syscall/syscall_ipc.cc`, `endpoint_call`, `call_once` (the far arm), `far_rendezvous`, `far_send_or_park`, `endpoint_far_call_deliver`, `endpoint_far_hold`, `endpoint_far_reply_deliver`, `far_call_land`, `far_reply_land`; `arch/common/doorbell_protocol.cc`, `kickos_doorbell_service`; `kernel/amp/ampwindow.cc`, `kickos_amp_node_service`, `node_service`, `dispatch_call`
+**Where:** `kernel/syscall/syscall_ipc.cc`, `endpoint_call`, `rendezvous`, `rendezvous_once` (the far arm), `far_rendezvous`, `far_send_or_park`, `endpoint_far_call_deliver`, `endpoint_far_hold`, `endpoint_far_reply_deliver`, `far_call_land`, `far_reply_land`; `arch/common/doorbell_protocol.cc`, `kickos_doorbell_service`; `kernel/amp/ampwindow.cc`, `kickos_amp_node_service`, `node_service`, `dispatch_call`
 
 The `ampping` app on node 0 calls node 1 with plain `kos_call`, the call of
 [Call and reply](05-call-and-reply.md). Locality never reaches the API: the app does not know the
-endpoint is far. In the kernel, `endpoint_call` runs `call_once`, which resolves the capability as
+endpoint is far. In the kernel, `endpoint_call` runs `rendezvous_once`, which resolves the capability as
 usual and then branches:
 
 ```cpp
 #if KICKOS_AMP_NODE
             if (far)
             {
-                return far_rendezvous(c, e, buf, send_len, recv_cap, false, badge, limit, ask,
+                return far_rendezvous(c, e, buf, len, recv_cap, not call, badge, limit, ask,
                                       out_epoch, out_far_slot, &relay, lock);
             }
 #endif
@@ -1176,20 +1176,21 @@ server's own syscall (`endpoint_reply_recv`), copying the request out of the slo
 `delete`, `break 'kickos::(anonymous namespace)::far_reply_land'`, `continue`:
 
 ```
-Thread 1 hit Breakpoint 3.1, kickos::(anonymous namespace)::far_reply_land (c=..., buf=buf@entry=1077129112) at .../syscall_ipc.cc
+Thread 1 hit Breakpoint 3.1, kickos::(anonymous namespace)::far_reply_land (c=..., buf=buf@entry=1085419416) at .../syscall_ipc.cc
 (gdb) bt
-#0  kickos::(anonymous namespace)::far_reply_land (c=..., buf=buf@entry=1077129112)
-#1  0xffffff8040015d44 in kickos::endpoint_call (cap=cap@entry=1, buf=buf@entry=1077129112, send_len=send_len@entry=4, recv_cap=4, deadline=deadline@entry=569549392) at .../syscall_ipc.cc
-#2  0xffffff80400133e4 in (anonymous namespace)::syscall_body (nr=46, a0=1, a1=1077129112, a2=2052, a3=569549392, a4=0) at .../syscall.cc
+#0  kickos::(anonymous namespace)::far_reply_land (c=..., buf=buf@entry=1085419416)
+#1  0xffffff804001a524 in kickos::(anonymous namespace)::rendezvous (cap=cap@entry=1, buf=buf@entry=1085419416, len=len@entry=4, recv_cap=recv_cap@entry=4, deadline=deadline@entry=549380496) at .../syscall_ipc.cc
+#2  0xffffff804001a908 in kickos::endpoint_call (cap=cap@entry=1, buf=buf@entry=1085419416, send_len=send_len@entry=4, recv_cap=4, deadline=deadline@entry=549380496) at .../syscall_ipc.cc
+#3  0xffffff8040017544 in (anonymous namespace)::syscall_body (nr=46, a0=1, a1=1085419416, a2=2052, a3=549380496, a4=0) at .../syscall.cc
 (gdb) p c->name
 $1 = "main", '\000' <repeats 11 times>
 ```
 
 The call's deadline crosses the trap as two words, `a3` and `a4`, and here it is an absolute time
-on the monotonic clock, 569549392 ns.
+on the monotonic clock, 549380496 ns.
 
-Node 0's `main` has woken inside the same `endpoint_call` that parked it, and copies the reply
-into its buffer. Its `kos_call` returns and the console prints
+Node 0's `main` has woken inside the same `rendezvous`, under `endpoint_call`, that parked it, and
+copies the reply into its buffer. Its `kos_call` returns and the console prints
 `ping 1 -> pong 2 from node 1 (4 byte(s))`: node 1 returned the round number plus one.
 
 **Why, and the contract:** [Book: Synchronous call and reply](../book/synchronous-call-and-reply.md),

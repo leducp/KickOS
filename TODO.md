@@ -41,7 +41,7 @@ another test red, or the entry says what is lost.
       - The selftest arm `mutex_chain_boost`: `MutexTimed` covers it, but Stop 12 of
         `docs/journey/04-mutex.md` and one of its exercises are a debugger session on it. It goes when
         they have another example.
-- [ ] **System call layer.** Before M11.8.4. Then `userbench` on xmc4800-relax, for the merged send and call.
+- [ ] **System call layer.** Before M11.8.4.
       - Standard output is one entry for all threads. The console no longer counts in a task's endpoint
         budget, and a dead one no longer stays charged to its holders. `console-returns-to-the-kernel` changes.
       - A call that answers 32 bits answers in the result registers. Lost: `-KOS_EFAULT` for a bad pointer, which
@@ -52,13 +52,6 @@ another test red, or the entry says what is lost.
         reserved first. A higher-priority creator that retries at once gets `-KOS_EAGAIN` until the slain
         thread has run its exit. **Waits for
         M11.9.2, whose design relies on that reserve and comes first.**
-      - One reader of a create's arguments, one rendezvous for send and call, one way to make an endpoint, one
-        copy of a capability with a badge, one reader of a user's text; the kind's row names its pool; rv64
-        plans no cache sync, having none to do; `KICKOS_PRESYNC` and the arm nothing calls go.
-      - `kos_port_reg_write` keeps its name and shares the call of `kos_periph_reg_write`.
-      - First, unit tests for what only the selftest sees: two grants on one slot, a spawn that hands out the
-        right to receive, and a receive whose metadata cannot be written, which must leave no reply
-        capability behind.
 
 ## Kernel
 

@@ -640,3 +640,118 @@ TEST_F(FusedWake, a_caller_queued_before_the_first_receive_lends_to_the_server_t
     ASSERT_EQ(caller->wait_kind, WAIT_EP_SEND) << "fixture: the caller still waits";
     EXPECT_EQ(server->prio, PRIO_CALLER) << "the waiting caller lends its server nothing";
 }
+
+namespace
+{
+    // A capability the receiver was never told of would hold its slot, and its place in the reply
+    // bound, for the life of the thread.
+    void expect_no_reply_capability(Thread* receiver)
+    {
+        IrqLock lock;
+        EXPECT_EQ(cap_reply_live(receiver), 0u) << "the reply capability still counts";
+        for (uint32_t i = 0; i < thread_cap_capacity(receiver); i++)
+        {
+            EXPECT_NE(cap_slot(receiver->caps, i)->type, static_cast<uint8_t>(CapType::CAP_REPLY))
+                << "and holds slot " << i;
+        }
+        EXPECT_EQ(receiver->reply_waiters.head, nullptr) << "a caller still waits for its reply";
+    }
+}
+
+// The metadata's word turns unwritable once the receive is under way, past its boundary check.
+TEST_F(FusedWake, a_receive_whose_metadata_is_refused_keeps_no_reply_capability)
+{
+    Endpoint* const ep = endpoint();
+    Thread* const server = seat_on_me(0, PRIO_SERVER);
+    Thread* const caller = seat_on_me(1, PRIO_LOW);
+    queue_on(caller, ep, CALL_SEND_WAIT);
+    attach_caps(server, KICKOS_SEAM_CAP_WIDTH);
+    uint32_t cap = KCAP_INVALID;
+    {
+        IrqLock lock;
+        ASSERT_EQ(cap_install(server,
+                              kernel().endpoints.handle_for(kernel().endpoints.index_of(ep)),
+                              CapType::CAP_ENDPOINT, CAP_WAIT, &cap),
+                  0);
+        sched::reschedule(nullptr, lock);
+    }
+    ASSERT_EQ(sched::current(), server);
+    uint8_t buf[4] = {};
+    kos_reply_recv_opts opts{};
+    kos_reply_recv_opts_init(&opts, cap, 0, KOS_NEVER);
+
+    g_ipc_seam_refuse_write = reinterpret_cast<uintptr_t>(&opts.info);
+    int32_t const rc = endpoint_reply_recv(KOS_CAP_NONE, reinterpret_cast<uintptr_t>(buf),
+                                           kos_call_lens_pack(0, sizeof(buf)),
+                                           reinterpret_cast<uintptr_t>(&opts));
+    g_ipc_seam_refuse_write = 0;
+
+    EXPECT_EQ(rc, -KOS_EFAULT);
+    EXPECT_EQ(caller->wait_result, -KOS_EFAULT) << "the caller would wait for ever";
+    EXPECT_EQ(caller->call_state, CALL_NONE);
+    expect_no_reply_capability(server);
+}
+
+// The same refusal met by the caller, which finds the receiver parked.
+TEST_F(FusedWake, a_call_to_a_receiver_whose_metadata_is_refused_leaves_it_no_reply_capability)
+{
+    Endpoint* const ep = endpoint();
+    Thread* const caller = seat_on_me(0, PRIO_HIGH);
+    Thread* const server = seat_on_me(1, PRIO_LOW);
+    attach_caps(caller, KICKOS_SEAM_CAP_WIDTH);
+    attach_caps(server, KICKOS_SEAM_CAP_WIDTH);
+    static uint8_t rx[4];
+    static kos_recv_info info;
+    uint32_t cap = KCAP_INVALID;
+    {
+        IrqLock lock;
+        ASSERT_EQ(cap_install(caller,
+                              kernel().endpoints.handle_for(kernel().endpoints.index_of(ep)),
+                              CapType::CAP_ENDPOINT, CAP_SIGNAL, &cap),
+                  0);
+        ep->recv_holders = 1;
+        detach_ready(server);
+        testfix::seat_blocked(server);
+        server->ipc.buf = reinterpret_cast<uintptr_t>(rx);
+        server->ipc.len = sizeof(rx);
+        server->ipc.badge_out = reinterpret_cast<uintptr_t>(&info);
+        server->wait_result = WAIT_RESULT_POISON;
+        server->wait_kind = WAIT_EP_RECV;
+        server->wait_obj = ep;
+        server->wait_queue = &ep->recv_waiters;
+        ep->recv_waiters.push_back(&server->link);
+        sched::reschedule(nullptr, lock);
+    }
+    ASSERT_EQ(sched::current(), caller);
+    uint8_t buf[4] = {1, 2, 3, 4};
+
+    g_ipc_seam_refuse_write = reinterpret_cast<uintptr_t>(&info);
+    int32_t const rc = endpoint_call(cap, reinterpret_cast<uintptr_t>(buf), sizeof(buf),
+                                     sizeof(buf), KOS_LIMIT_NONE);
+    g_ipc_seam_refuse_write = 0;
+
+    EXPECT_EQ(rc, -KOS_EFAULT);
+    EXPECT_EQ(server->wait_result, -KOS_EFAULT) << "the receiver has left the queue";
+    EXPECT_EQ(server->state, ThreadState::READY);
+    EXPECT_EQ(caller->call_state, CALL_NONE);
+    expect_no_reply_capability(server);
+}
+
+// A fresh endpoint receives through its creator, who may also seat another receiver.
+TEST_F(FusedWake, a_created_endpoint_counts_its_creator_s_rights)
+{
+    Thread* const creator = seat_on_me(0, PRIO_SERVER);
+    attach_caps(creator, KICKOS_SEAM_CAP_WIDTH);
+    {
+        IrqLock lock;
+        sched::reschedule(nullptr, lock);
+    }
+    ASSERT_EQ(sched::current(), creator);
+    uint32_t cap = KCAP_INVALID;
+    ASSERT_EQ(endpoint_create(&cap), 0);
+    IrqLock lock;
+    Endpoint const* const ep = kernel().endpoints.resolve(cap_obj(*cap_lookup(creator, cap)));
+    ASSERT_NE(ep, nullptr);
+    EXPECT_EQ(ep->recv_holders, 1u);
+    EXPECT_EQ(ep->handout_holders, 1u);
+}

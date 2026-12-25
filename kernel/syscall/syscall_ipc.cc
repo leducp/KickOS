@@ -64,6 +64,15 @@ namespace kickos
                 sched::keep_top(t, &top_, held_);
             }
 
+            // Off its queue already: no reschedule here, the guard's completion makes it.
+            void wake(Thread* t)
+            {
+                if (sched::wake_no_resched(t, held_))
+                {
+                    offer(t);
+                }
+            }
+
             [[nodiscard]] Thread* take()
             {
                 Thread* const t = top_;
@@ -558,31 +567,54 @@ namespace kickos
 #endif
     }
 
-    // Rollback endpoint_refs (all capabilities) and both holder counts (WAIT and HANDOUT).
+    namespace
+    {
+        // A fresh endpoint, `refs` references held on it and `c`'s capability of `rights` among
+        // them: its slot, or -KOS_EAGAIN (the task's budget), -KOS_ENOMEM (the pool) or
+        // -KOS_EMFILE. Caller holds IrqLock.
+        int endpoint_mint(Thread* c, uint8_t rights, uint8_t refs, uint32_t* out_cap)
+        {
+            *out_cap = KCAP_INVALID;
+            Kernel& k = kernel();
+            Endpoint* ep = nullptr;
+            int const i = endpoint_slot_claim(c->task, &ep);
+            if (i == SLOT_OVER_BUDGET)
+            {
+                return -KOS_EAGAIN;
+            }
+            // The bound, not the sign: an index this unit cannot bound reads as out of range below.
+            if (k.endpoints.at(i) == nullptr)
+            {
+                return -KOS_ENOMEM;
+            }
+            if ((rights & CAP_WAIT) != 0)
+            {
+                ep->recv_holders = 1;
+            }
+            if ((rights & CAP_HANDOUT) != 0)
+            {
+                ep->handout_holders = 1;
+            }
+            k.endpoints.refs()[i] = refs;
+            int const obj = k.endpoints.handle_for(i);
+            int const rc = cap_install(c, obj, CapType::CAP_ENDPOINT, rights, out_cap);
+            if (rc != 0)
+            {
+                k.endpoints.refs()[i] = 0;
+                k.endpoints.free(obj);
+                return rc;
+            }
+            return i;
+        }
+    }
+
     int endpoint_create(uint32_t* out_cap)
     {
         IrqLock lock;
-        *out_cap = KCAP_INVALID;
-        Thread* c = sched::current();
-        Endpoint* ep = nullptr;
-        int const i = endpoint_claim_created(c->task, &ep);
-        if (i == SLOT_OVER_BUDGET)
+        int const i = endpoint_mint(sched::current(), CAP_RIGHTS_ALL, 1, out_cap);
+        if (i < 0)
         {
-            return -KOS_EAGAIN; // the task holds its budget of endpoints
-        }
-        // The bound, not the sign: an index this unit cannot bound reads as out of range below.
-        if (kernel().endpoints.at(i) == nullptr)
-        {
-            return -KOS_ENOMEM;
-        }
-        kernel().endpoints.refs()[i] = 1;
-        int const obj = kernel().endpoints.handle_for(i);
-        int const rc = cap_install(c, obj, CapType::CAP_ENDPOINT, CAP_RIGHTS_ALL, out_cap);
-        if (rc != 0)
-        {
-            kernel().endpoints.refs()[i] = 0;
-            kernel().endpoints.free(obj);
-            return rc;
+            return i;
         }
         return 0;
     }
@@ -610,21 +642,7 @@ namespace kickos
         // No HANDOUT on the copy: a holder minting from its own badged copy could send as any
         // client of the server.
         uint8_t const rights = static_cast<uint8_t>(e->rights & (CAP_SIGNAL | CAP_TRANSFER));
-        // The reference comes BEFORE the slot: a refused bump must leave no capability.
-        if (not obj_ref_inc(CapType::CAP_ENDPOINT, obj, rights))
-        {
-            return -KOS_EOVERFLOW;
-        }
-        uint32_t const index = cap_run_peek_free(c->cap_free_head);
-        if (index == KCAP_NO_SLOT)
-        {
-            obj_ref_undo(CapType::CAP_ENDPOINT, obj, rights);
-            return -KOS_EMFILE;
-        }
-        CapEntry const* const ne = cap_install_at(c, static_cast<int>(index), obj,
-                                                  CapType::CAP_ENDPOINT, rights, badge);
-        *out_cap = (static_cast<uint32_t>(ne->gen) << KCAP_INDEX_BITS) | index;
-        return 0;
+        return cap_install_copy(c, obj, CapType::CAP_ENDPOINT, rights, badge, out_cap);
     }
 
 #if KICKOS_AMP_NODE
@@ -647,43 +665,70 @@ namespace kickos
         {
             return -KOS_EINVAL;
         }
-        Endpoint* ep = nullptr;
-        int const i = endpoint_slot_claim(c->task, &ep);
-        // As endpoint_create's.
-        if (i == SLOT_OVER_BUDGET)
+        // Never CAP_WAIT: receive and server binding on a far endpoint are refused.
+        int const i = endpoint_mint(c, rights, 1, out_cap);
+        if (i < 0)
         {
-            return -KOS_EAGAIN;
+            return i;
         }
-        if (kernel().endpoints.at(i) == nullptr)
-        {
-            return -KOS_ENOMEM;
-        }
+        Endpoint* const ep = kernel().endpoints.slot(i);
         ep->far_node = static_cast<uint8_t>(node + 1u);
         ep->far_port = static_cast<uint8_t>(port);
-        kernel().endpoints.refs()[i] = 1;
-        int const obj = kernel().endpoints.handle_for(i);
-        // Never CAP_WAIT: receive and server binding on a far endpoint are refused.
-        int const rc = cap_install(c, obj, CapType::CAP_ENDPOINT, rights, out_cap);
-        if (rc != 0)
-        {
-            kernel().endpoints.refs()[i] = 0;
-            kernel().endpoints.free(obj);
-            return rc;
-        }
         return 0;
     }
 #endif
 
     namespace
     {
-        // One attempt of endpoint_send, under the lock: its answer, or PARKED with the park's
+        // The room for a reply that makes a rendezvous a send. A call's is at most KOS_EP_MSG_MAX.
+        constexpr size_t NO_REPLY = SIZE_MAX;
+
+        // The transfer of `s`'s message, in its ipc fields, into receiver `r`'s buffer and
+        // metadata, whichever of the two runs: the bytes taken, truncated as a datagram, with the
+        // reply capability of a call. -KOS_EFAULT leaves `r` no capability, which it would never
+        // be told of.
+        __attribute__((always_inline)) inline int32_t message_move(Thread* s, bool call, Thread* r,
+                                                                   UserOwner space, uintptr_t buf,
+                                                                   size_t cap_len,
+                                                                   uintptr_t badge_out)
+        {
+            size_t const n = ipc_len_min(s->ipc.len, cap_len);
+            if (not ep_copy(space, buf, ipc_buf_space(s), s->ipc.buf, n))
+            {
+                return -KOS_EFAULT;
+            }
+            uint32_t rcap = KCAP_INVALID;
+            if (call)
+            {
+                // Not inside the assert: a compiled-out condition would drop the mint.
+                int const minted = cap_install_reply(r, s, &rcap);
+                KICKOS_ASSERT(minted == 0);
+                (void)minted;
+            }
+            if (write_recv_info(user_space_of(r), badge_out, s->ipc.badge, rcap))
+            {
+                return static_cast<int32_t>(n);
+            }
+            if (call)
+            {
+                bool const undone = cap_uninstall_reply(r, rcap, s);
+                KICKOS_ASSERT(undone);
+                (void)undone;
+            }
+            return -KOS_EFAULT;
+        }
+
+        // One attempt of a send or a call, under the lock: its answer, or PARKED with the park's
         // epoch in `*out_epoch`, and `*out_far_slot` set where the park waits for a slot of a lane
         // of a far call ring. `slot_woken` is an attempt such a park's wake readied.
-        int32_t send_once(Thread* c, uint32_t cap, uintptr_t buf, size_t len,
-                          WaitLimit const& limit, [[maybe_unused]] bool slot_woken,
-                          uint32_t* out_epoch, [[maybe_unused]] bool* out_far_slot)
+        int32_t rendezvous_once(Thread* c, uint32_t cap, uintptr_t buf, size_t len, size_t recv_cap,
+                                WaitLimit const& limit, [[maybe_unused]] bool slot_woken,
+                                uint32_t* out_epoch, [[maybe_unused]] bool* out_far_slot)
         {
+            bool const call = recv_cap != NO_REPLY;
             IrqLock lock;
+            // Check cancellation before removing a receiver or creating reply state.
+            // A nonreturning exit after those changes would strand the receiver.
             ParkToken const ask = park_cancel_pending(c);
             if (ask.cancelled())
             {
@@ -700,11 +745,24 @@ namespace kickos
                 return -err;
             }
             uint32_t const badge = sender_badge(c, cap);
-#if KICKOS_AMP_NODE
-            // Handle far endpoints before checking the holders: they have no local receiver.
-            if (endpoint_is_far(e))
+            // A far endpoint is told apart before its holders are checked: it has no local receiver.
+            bool const far = endpoint_is_far(e);
+            if (not far and not endpoint_servable(e))
             {
-                // A far rendezvous always waits for the serving node's answer.
+                return -KOS_ECONNREFUSED;
+            }
+            // A dying receiver's table may be mid-teardown, which releases IrqLock between
+            // chunks. The sender waits for the next receiver, or for the refusal of an endpoint
+            // that death leaves dead for good.
+            Thread* w = wq_peek_highest(e->recv_waiters);
+            if (not endpoint_takes_to(e, w))
+            {
+                w = nullptr;
+            }
+            // Only a send to a waiting receiver never parks: a call waits for its reply, and a far
+            // send for the serving node's answer.
+            if (call or w == nullptr)
+            {
                 if (limit.poll())
                 {
                     return -KOS_EAGAIN;
@@ -713,52 +771,126 @@ namespace kickos
                 {
                     return -KOS_ETIMEDOUT;
                 }
-                return far_rendezvous(c, e, buf, len, 0u, true, badge, limit, ask, out_epoch,
-                                      out_far_slot, &relay, lock);
+            }
+#if KICKOS_AMP_NODE
+            if (far)
+            {
+                return far_rendezvous(c, e, buf, len, recv_cap, not call, badge, limit, ask,
+                                      out_epoch, out_far_slot, &relay, lock);
             }
 #endif
-            if (not endpoint_servable(e))
+            if (call)
             {
-                return -KOS_ECONNREFUSED;
-            }
-            // Consumed even when it takes no byte: a writer offering the rest again then parks
-            // until the receiver receives again, rather than spinning on it. A receiver that takes
-            // nothing leaves the sender waiting for the next one, or for the refusal of an endpoint
-            // its death leaves dead for good.
-            Thread* w = wq_peek_highest(e->recv_waiters);
-            if (endpoint_takes_to(e, w))
-            {
-                (void)wq_pop_highest(e->recv_waiters); // IrqLock keeps w at the head.
-                size_t const n = ipc_len_min(len, w->ipc.len); // datagram truncation, not an error
-                // Wake the removed receiver with EFAULT; a partial copy is not a zero-length
-                // message.
-                if (not ep_copy(ipc_buf_space(w), w->ipc.buf, user_space_of(c), buf, n)
-                    or not write_recv_info(user_space_of(w), w->ipc.badge_out, badge,
-                                           KCAP_INVALID))
+                // Probe before removing the receiver so a refusal cannot strand it.
+                if (w != nullptr and w->ipc.badge_out == 0)
                 {
-                    w->wait_result = -KOS_EFAULT;
-                    sched::wake(w, lock);
-                    return -KOS_EFAULT;
+                    return -KOS_ENOTSUP; // Calls require receive metadata.
                 }
-                w->wait_result = static_cast<intptr_t>(n);
-                sched::wake(w, lock);
-                return static_cast<int>(n); // did not block: no resume barrier
-            }
-            if (limit.poll())
-            {
-                return -KOS_EAGAIN;
-            }
-            if (ktime_limit_passed(limit))
-            {
-                return -KOS_ETIMEDOUT;
+                if (w != nullptr and not cap_can_take_reply(w))
+                {
+                    return -KOS_EMFILE;
+                }
+                c->call_seq++; // Before the mint that packs it, here or in the receiver's take.
             }
             c->ipc.buf = buf;
             c->ipc.len = len;
             c->ipc.badge = badge;
-            c->call_state = CALL_NONE;
+            Thread* woken = nullptr;
+            if (w != nullptr)
+            {
+                (void)wq_pop_highest(e->recv_waiters); // IrqLock keeps w at the head.
+                int32_t const n = message_move(c, call, w, ipc_buf_space(w), w->ipc.buf,
+                                               w->ipc.len, w->ipc.badge_out);
+                // The receiver has left the queue, so it is woken with a fault too: a partial copy
+                // is not a zero-length message. A send that moved no byte consumed it as well: a
+                // writer offering the rest again then parks until the receiver receives again,
+                // rather than spinning on it.
+                w->wait_result = n;
+                if (n < 0 or not call)
+                {
+                    sched::wake(w, lock);
+                    return n; // did not block: no resume barrier
+                }
+                // The request was fully copied above, so the reply may overwrite buf.
+                reply_wait_seat(c, buf, recv_cap);
+                // Donate to the server before waking it.
+                if (c->prio > w->prio)
+                {
+                    sched::set_prio(w, c->prio, lock);
+                }
+                *out_epoch = park_queueless(ask)(c, WAIT_EP_REPLY, w, lock);
+                reply_donor_park(w, c); // Off the ready queue; link can be reused.
+                if (sched::wake_no_resched(w, lock))
+                {
+                    woken = w;
+                }
+            }
+            else
+            {
+                // One wait kind for a sender and a caller, whose mint and transfer the receive
+                // completes: call_state separates the two.
+                c->call_state = CALL_NONE;
+                if (call)
+                {
+                    c->call_rx_cap = recv_cap;
+                    c->call_state = CALL_SEND_WAIT;
+                }
+                // On send_waiters before the donation, whose recomputes count it there.
+                *out_epoch = wq_park(ask)(e->send_waiters, WAIT_EP_SEND, e, lock);
+                if (call and e->server != nullptr and c->prio > e->server->prio)
+                {
+                    pi_raise(e->server, c->prio, lock);
+                }
+            }
+            // Before the switch. A call keeps this deadline as it moves from send_waiters to
+            // reply_waiters.
             ktime_limit_arm(c, limit, lock);
-            *out_epoch = wq_block(ask)(e->send_waiters, WAIT_EP_SEND, e, nullptr, lock);
+            sched::reschedule(woken, lock);
             return PARKED;
+        }
+
+        // A call, or a send where `recv_cap` is NO_REPLY, its buffer checked: the bytes replied or
+        // sent, or -KOS_E*.
+        [[gnu::hot]]
+        int32_t rendezvous(uint32_t cap, uintptr_t buf, size_t len, size_t recv_cap,
+                           uint64_t deadline)
+        {
+            WaitLimit const limit(deadline);
+            Thread* const c = sched::current();
+            bool slot_woken = false;
+            while (true)
+            {
+                uint32_t epoch = 0;
+                bool far_slot = false;
+                int32_t const rc = rendezvous_once(c, cap, buf, len, recv_cap, limit, slot_woken,
+                                                   &epoch, &far_slot);
+                if (rc != PARKED)
+                {
+                    return rc;
+                }
+                wq_confirm_resume(c, epoch);
+                // A far slot wait the slot's wake ended reads 0 and publishes again.
+                if (not far_slot or c->wait_result != 0)
+                {
+                    break;
+                }
+                slot_woken = true;
+            }
+            c->call_state = CALL_NONE;
+#if KICKOS_AMP_NODE
+            if (c->far_hold != 0u and recv_cap != NO_REPLY)
+            {
+                far_reply_land(c, buf);
+            }
+            else if (c->far_hold != 0u)
+            {
+                // A far send's answer carries no bytes: its slot goes back uncopied.
+                IrqLock lock;
+                amp::hold_release(c->far_hold - 1u);
+                c->far_hold = 0u;
+            }
+#endif
+            return static_cast<int32_t>(c->wait_result);
         }
     }
 
@@ -780,38 +912,7 @@ namespace kickos
         {
             return -KOS_EFAULT; // Validate in caller context.
         }
-        Thread* c = sched::current();
-        bool slot_woken = false;
-        while (true)
-        {
-            uint32_t epoch = 0;
-            bool far_slot = false;
-            int32_t const rc =
-                send_once(c, cap, buf, len, WaitLimit(deadline), slot_woken, &epoch, &far_slot);
-            if (rc != PARKED)
-            {
-                return rc;
-            }
-            wq_confirm_resume(c, epoch);
-            // n (>= 0), -KOS_ECONNREFUSED (dead for good), -KOS_ETIMEDOUT (ktime_on_timer), or
-            // -KOS_ECANCELED (this parked caller was cancelled). A far slot wait the slot's wake
-            // ended reads 0 and publishes again.
-            if (not far_slot or c->wait_result != 0)
-            {
-                break;
-            }
-            slot_woken = true;
-        }
-#if KICKOS_AMP_NODE
-        // A far send's answer carries no bytes: its slot goes back uncopied.
-        if (c->far_hold != 0u)
-        {
-            IrqLock lock;
-            amp::hold_release(c->far_hold - 1u);
-            c->far_hold = 0u;
-        }
-#endif
-        return static_cast<int32_t>(c->wait_result);
+        return rendezvous(cap, buf, len, NO_REPLY, deadline);
     }
 
     namespace
@@ -819,8 +920,8 @@ namespace kickos
         // endpoint_take's answer where no work waits: no byte count or -KOS_E* is this.
         constexpr int32_t TAKE_NONE = INT32_MIN + 1;
 
-        // Answer `s`, a SEND_WAIT caller popped off c's endpoint, with `answer`, and drop the
-        // donation it gave `c`. call_state is cleared before the wake.
+        // Answer `s`, a sender or caller popped off c's endpoint, with `answer`, and drop the
+        // donation a caller gave `c`. call_state is cleared before the wake.
         void caller_refuse(Thread* c, Thread* s, int32_t answer, DeferredWake* dw)
         {
             s->call_state = CALL_NONE;
@@ -830,10 +931,7 @@ namespace kickos
             {
                 sched::set_prio(c, np, dw->held());
             }
-            if (sched::wake_no_resched(s, dw->held()))
-            {
-                dw->offer(s);
-            }
+            dw->wake(s);
         }
 
         // Refuses with `answer` every SEND_WAIT caller on `e` that a pop would reach before the
@@ -876,10 +974,7 @@ namespace kickos
                     s->clear_wait_edge();
                     s->call_state = CALL_NONE;
                     s->wait_result = answer;
-                    if (sched::wake_no_resched(s, dw->held()))
-                    {
-                        dw->offer(s);
-                    }
+                    dw->wake(s);
                 }
                 n = after;
             }
@@ -948,61 +1043,28 @@ namespace kickos
             Thread* const s = wq_pop_highest(e->send_waiters);
             if (s != nullptr)
             {
-                if (s->call_state == CALL_SEND_WAIT)
+                bool const call = s->call_state == CALL_SEND_WAIT;
+                int32_t const n = message_move(s, call, r, space, buf, cap_len, badge_out);
+                if (n < 0)
                 {
-                    size_t const n = ipc_len_min(s->ipc.len, cap_len);
-                    bool ok = ep_copy(space, buf, ipc_buf_space(s), s->ipc.buf, n);
-                    if (ok)
-                    {
-                        uint32_t rcap = KCAP_INVALID;
-                        // Allocate outside the assert so release builds also execute it.
-                        int const minted = cap_install_reply(r, s, &rcap);
-                        KICKOS_ASSERT(minted == 0);
-                        ok = write_recv_info(user_space_of(r), badge_out, s->ipc.badge, rcap);
-                        if (not ok)
-                        {
-                            bool const undone = cap_uninstall_reply(r, rcap, s);
-                            KICKOS_ASSERT(undone);
-                            (void)undone;
-                        }
-                    }
-                    if (not ok)
-                    {
-                        // Stop on copy failure: if our buffer is invalid, continuing would fail
-                        // every queued sender.
-                        caller_refuse(r, s, -KOS_EFAULT, dw);
-                        return -KOS_EFAULT;
-                    }
-                    reply_wait_seat(s, s->ipc.buf, s->call_rx_cap);
-                    reply_donor_park(r, s);
-                    if (s->prio > r->prio)
-                    {
-                        sched::set_prio(r, s->prio, dw->held());
-                    }
-                    return static_cast<int>(n);
+                    // Fail both ends and stop: our buffer may be the invalid one, and continuing
+                    // would fail every queued sender.
+                    caller_refuse(r, s, n, dw);
+                    return n;
                 }
-                size_t const n = ipc_len_min(s->ipc.len, cap_len);
-                if (not ep_copy(space, buf, ipc_buf_space(s), s->ipc.buf, n))
+                if (not call)
                 {
-                    // Fail both ends and stop; our buffer may be the invalid one.
-                    s->wait_result = -KOS_EFAULT;
-                    if (sched::wake_no_resched(s, dw->held()))
-                    {
-                        dw->offer(s);
-                    }
-                    return -KOS_EFAULT;
+                    s->wait_result = n;
+                    dw->wake(s);
+                    return n;
                 }
-                if (not write_recv_info(user_space_of(r), badge_out, s->ipc.badge, KCAP_INVALID))
+                reply_wait_seat(s, s->ipc.buf, s->call_rx_cap);
+                reply_donor_park(r, s);
+                if (s->prio > r->prio)
                 {
-                    caller_refuse(r, s, -KOS_EFAULT, dw);
-                    return -KOS_EFAULT;
+                    sched::set_prio(r, s->prio, dw->held());
                 }
-                s->wait_result = static_cast<intptr_t>(n);
-                if (sched::wake_no_resched(s, dw->held()))
-                {
-                    dw->offer(s);
-                }
-                return static_cast<int>(n);
+                return n;
             }
 #if KICKOS_AMP_NODE
             {
@@ -1070,10 +1132,7 @@ namespace kickos
             e->recv_waiters.unlink(&w->link);
             w->clear_wait_edge();
             w->wait_result = result;
-            if (sched::wake_no_resched(w, dw->held()))
-            {
-                dw->offer(w);
-            }
+            dw->wake(w);
         }
     }
 
@@ -1210,143 +1269,6 @@ namespace kickos
         return 0;
     }
 
-    namespace
-    {
-        // One attempt of endpoint_call, under the lock, answering as send_once does.
-        int32_t call_once(Thread* c, uint32_t cap, uintptr_t buf, size_t send_len, size_t recv_cap,
-                          WaitLimit const& limit, [[maybe_unused]] bool slot_woken,
-                          uint32_t* out_epoch, [[maybe_unused]] bool* out_far_slot)
-        {
-            IrqLock lock;
-            // Check cancellation before removing a receiver or creating reply state.
-            // A nonreturning exit after those changes would strand the receiver.
-            ParkToken const ask = park_cancel_pending(c);
-            if (ask.cancelled())
-            {
-                sched::exit_current(KOS_EXIT_CANCELLED, sched::EXIT_RETURN, &lock);
-            }
-#if KICKOS_AMP_NODE
-            FarSlotRelay relay(slot_woken, lock);
-#endif
-            int err = 0;
-            Endpoint* e = static_cast<Endpoint*>(
-                cap_resolve_e(c, cap, CapType::CAP_ENDPOINT, CAP_SIGNAL, &err));
-            if (e == nullptr)
-            {
-                return -err;
-            }
-            uint32_t const badge = sender_badge(c, cap);
-            // Handle far endpoints before checking the holders: they have no local receiver.
-            bool const far = endpoint_is_far(e);
-            if (not far and not endpoint_servable(e))
-            {
-                return -KOS_ECONNREFUSED;
-            }
-            if (limit.poll())
-            {
-                return -KOS_EAGAIN;
-            }
-            if (ktime_limit_passed(limit))
-            {
-                return -KOS_ETIMEDOUT;
-            }
-#if KICKOS_AMP_NODE
-            if (far)
-            {
-                return far_rendezvous(c, e, buf, send_len, recv_cap, false, badge, limit, ask,
-                                      out_epoch, out_far_slot, &relay, lock);
-            }
-#endif
-            Thread* w = wq_peek_highest(e->recv_waiters);
-            // A dying receiver's table may be mid-teardown, which releases IrqLock between
-            // chunks. The caller waits for the next receiver, or for the refusal of an endpoint
-            // that death leaves dead for good.
-            if (not endpoint_takes_to(e, w))
-            {
-                w = nullptr;
-            }
-            if (w != nullptr)
-            {
-                // Probe before removing the receiver so a refusal cannot strand it.
-                if (w->ipc.badge_out == 0)
-                {
-                    return -KOS_ENOTSUP; // Calls require receive metadata.
-                }
-                if (not cap_can_take_reply(w))
-                {
-                    return -KOS_EMFILE;
-                }
-                (void)wq_pop_highest(e->recv_waiters); // IrqLock keeps w at the head.
-                size_t const n = ipc_len_min(send_len, w->ipc.len);
-                if (not ep_copy(ipc_buf_space(w), w->ipc.buf, user_space_of(c), buf, n))
-                {
-                    // The caller is unchanged. Wake the receiver because it has left recv_waiters.
-                    w->wait_result = -KOS_EFAULT;
-                    sched::wake(w, lock);
-                    return -KOS_EFAULT;
-                }
-                c->call_seq++; // Advance before packing the reply capability.
-                uint32_t rcap = KCAP_INVALID;
-                // Not inside the assert: a compiled-out condition would drop the mint.
-                int const minted = cap_install_reply(w, c, &rcap);
-                KICKOS_ASSERT(minted == 0);
-                if (not write_recv_info(user_space_of(w), w->ipc.badge_out, badge, rcap))
-                {
-                    // Revoke the undisclosed capability and fail both ends.
-                    // The receiver has left recv_waiters, but the caller has not parked.
-                    bool const undone = cap_uninstall_reply(w, rcap, c);
-                    KICKOS_ASSERT(undone);
-                    (void)undone;
-                    w->wait_result = -KOS_EFAULT;
-                    sched::wake(w, lock);
-                    return -KOS_EFAULT;
-                }
-                w->wait_result = static_cast<intptr_t>(n);
-                // The request was fully copied above, so the reply may overwrite buf.
-                reply_wait_seat(c, buf, recv_cap);
-                // Donate to the server before waking it.
-                if (c->prio > w->prio)
-                {
-                    sched::set_prio(w, c->prio, lock);
-                }
-                *out_epoch = park_queueless(ask)(c, WAIT_EP_REPLY, w, lock);
-                reply_donor_park(w, c); // Off the ready queue; link can be reused.
-                // Arm the reply deadline before the switch.
-                ktime_limit_arm(c, limit, lock);
-                Thread* woken = nullptr;
-                if (sched::wake_no_resched(w, lock))
-                {
-                    woken = w;
-                }
-                sched::reschedule(woken, lock);
-                // Close inside IrqLock so a deferred switch does not add the round trip.
-                // Keep fastpath and slowpath samples separate.
-            }
-            else
-            {
-                // Slowpath: park on send_waiters as a call; recv completes the mint and the
-                // transfer in server context later.
-                c->ipc.buf = buf;
-                c->ipc.len = send_len;
-                c->ipc.badge = badge;
-                c->call_rx_cap = recv_cap;
-                c->call_seq++; // Packed when the receiver removes this call.
-                c->call_state = CALL_SEND_WAIT;
-                // Same wait kind as a plain sender; call_state is what separates the two. On
-                // send_waiters before the donation, whose recomputes count it there.
-                *out_epoch = wq_park(ask)(e->send_waiters, WAIT_EP_SEND, e, lock);
-                if (e->server != nullptr and c->prio > e->server->prio)
-                {
-                    pi_raise(e->server, c->prio, lock);
-                }
-                // Keep this deadline when the caller moves from send_waiters to reply_waiters.
-                ktime_limit_arm(c, limit, lock);
-                sched::reschedule(nullptr, lock);
-            }
-            return PARKED;
-        }
-    }
-
     // Send a request and receive its reply in one buffer. Returns reply bytes
     // or -KOS_E*: EINVAL for length, EFAULT for buffers, EBADF/EACCES for capability
     // access, EPIPE for endpoint/server death, EMFILE for server reply-cap capacity,
@@ -1360,7 +1282,6 @@ namespace kickos
     int32_t endpoint_call(uint32_t cap, uintptr_t buf, size_t send_len, size_t recv_cap,
                           uint64_t deadline)
     {
-        WaitLimit const limit(deadline);
         if (send_len > KOS_EP_MSG_MAX)
         {
             return -KOS_EINVAL;
@@ -1372,35 +1293,7 @@ namespace kickos
         {
             return -KOS_EFAULT;
         }
-        Thread* c = sched::current();
-        bool slot_woken = false;
-        while (true)
-        {
-            uint32_t epoch = 0;
-            bool far_slot = false;
-            int32_t const rc =
-                call_once(c, cap, buf, send_len, recv_cap, limit, slot_woken, &epoch, &far_slot);
-            if (rc != PARKED)
-            {
-                return rc;
-            }
-            wq_confirm_resume(c, epoch);
-            // A far slot wait the slot's wake ended reads 0 and publishes again.
-            if (not far_slot or c->wait_result != 0)
-            {
-                break;
-            }
-            slot_woken = true;
-        }
-        c->call_state = CALL_NONE;
-#if KICKOS_AMP_NODE
-        if (c->far_hold != 0u)
-        {
-            far_reply_land(c, buf);
-        }
-#endif
-        // reply bytes, or -KOS_EPIPE/-KOS_EMFILE/-KOS_ENOTSUP/-KOS_ETIMEDOUT/-KOS_ECANCELED
-        return static_cast<int32_t>(c->wait_result);
+        return rendezvous(cap, buf, send_len, recv_cap, deadline);
     }
 
     // Reply with IrqLock held. Consumes the reply cap and adds wakes to dw.
@@ -1475,10 +1368,7 @@ namespace kickos
         caller->call_state = CALL_NONE;
         sched::set_prio(c, thread_effective_prio(c), dw->held());
         // Defer rescheduling so a fused receive can park first.
-        if (sched::wake_no_resched(caller, dw->held()))
-        {
-            dw->offer(caller);
-        }
+        dw->wake(caller);
         if (not ok)
         {
             return -KOS_EFAULT;
@@ -1933,30 +1823,13 @@ namespace kickos
         {
             return -KOS_EINVAL;
         }
-        Endpoint* ep = nullptr;
-        int const i = endpoint_slot_claim(c->task, &ep);
-        // As endpoint_create's.
-        if (i == SLOT_OVER_BUDGET)
-        {
-            return -KOS_EAGAIN;
-        }
-        if (kernel().endpoints.at(i) == nullptr)
-        {
-            return -KOS_ENOMEM;
-        }
         // Keep separate references for the capability and binding: port_bind stores
         // a slot index, so the binding must keep that slot alive after the cap closes.
-        kernel().endpoints.refs()[i] = 2;
-        int const obj = kernel().endpoints.handle_for(i);
-        int const rc = cap_install(c, obj, CapType::CAP_ENDPOINT, CAP_RIGHTS_ALL, out_cap);
-        if (rc != 0)
+        int const i = endpoint_mint(c, CAP_RIGHTS_ALL, 2, out_cap);
+        if (i < 0)
         {
-            kernel().endpoints.refs()[i] = 0;
-            kernel().endpoints.free(obj);
-            return rc;
+            return i;
         }
-        ep->recv_holders = 1;
-        ep->handout_holders = 1;
         amp::port_bind(port, static_cast<uint16_t>(i));
         for (FarHeld& h : g_far_held[amp::self()])
         {

@@ -32,37 +32,45 @@ namespace kickos
         // Where the whole generation of the object a kind's handle names comes from.
         enum class CapGen : uint8_t
         {
-            NONE, // CAP_EMPTY alone
-            ENDPOINT_POOL,
-            IRQ_POOL,
-            NOTIFY_POOL,
-            FRAME_POOL,
+            NONE,          // CAP_EMPTY alone
+            NO_OBJECT,     // a kind this build has no object of
+            POOL,          // the slot of the row's pool
             DOMAIN,        // the domain slot, whose space an address-space capability names
             THREAD,        // the parked caller's thread slot, or a far caller's reply record
             STATIC_RECORD, // a build-time program's image record, which no slot reuse takes
             PINNED         // the entry's own reference keeps its object: live while it exists
         };
 
-        // A kind's generation source, and the budget its objects draw on: NO_BUDGET for a kind
-        // whose capability names an object no task allocates.
+        // A kind's generation source, the budget its objects draw on (NO_BUDGET for a kind whose
+        // capability names an object no task allocates), and the pool that counts their
+        // references, nullptr for a kind that holds none.
         struct CapKind
         {
             CapType type;
             CapGen gen;
             BudgetKind budget;
+            SlotArrays const* pool;
         };
 
         // One row per CapType, in its order.
         constexpr CapKind CAP_KINDS[] = {
-            {CapType::CAP_EMPTY, CapGen::NONE, NO_BUDGET},
-            {CapType::CAP_ENDPOINT, CapGen::ENDPOINT_POOL, BudgetKind::ENDPOINTS},
-            {CapType::CAP_REPLY, CapGen::THREAD, NO_BUDGET},
-            {CapType::CAP_IRQ, CapGen::IRQ_POOL, BudgetKind::IRQ_BINDINGS},
-            {CapType::CAP_FRAME, CapGen::FRAME_POOL, BudgetKind::FRAME_RUNS},
-            {CapType::CAP_ASPACE, CapGen::DOMAIN, NO_BUDGET},
-            {CapType::CAP_NOTIFY, CapGen::NOTIFY_POOL, BudgetKind::NOTIFICATIONS},
-            {CapType::CAP_PROGRAM, CapGen::STATIC_RECORD, NO_BUDGET},
-            {CapType::CAP_WATCH, CapGen::PINNED, NO_BUDGET},
+            {CapType::CAP_EMPTY, CapGen::NONE, NO_BUDGET, nullptr},
+            {CapType::CAP_ENDPOINT, CapGen::POOL, BudgetKind::ENDPOINTS,
+             &kickos_kernel_pools.endpoints.arrays},
+            {CapType::CAP_REPLY, CapGen::THREAD, NO_BUDGET, nullptr},
+            {CapType::CAP_IRQ, CapGen::POOL, BudgetKind::IRQ_BINDINGS,
+             &kickos_kernel_pools.irq_bindings.arrays},
+#if KICKOS_HAVE_ASPACE
+            {CapType::CAP_FRAME, CapGen::POOL, BudgetKind::FRAME_RUNS,
+             &kickos_kernel_pools.frame_runs.arrays},
+#else
+            {CapType::CAP_FRAME, CapGen::NO_OBJECT, BudgetKind::FRAME_RUNS, nullptr},
+#endif
+            {CapType::CAP_ASPACE, CapGen::DOMAIN, NO_BUDGET, nullptr},
+            {CapType::CAP_NOTIFY, CapGen::POOL, BudgetKind::NOTIFICATIONS,
+             &kickos_kernel_pools.notifies.arrays},
+            {CapType::CAP_PROGRAM, CapGen::STATIC_RECORD, NO_BUDGET, nullptr},
+            {CapType::CAP_WATCH, CapGen::PINNED, NO_BUDGET, &kickos_kernel_pools.notifies.arrays},
         };
 
         constexpr BudgetKind cap_kind_budget(CapType type)
@@ -108,8 +116,8 @@ namespace kickos
         }
         static_assert(cap_kinds_complete(),
                       "every CapType but CAP_EMPTY needs its row in CAP_KINDS, in enum order, "
-                      "naming where its object's generation comes from and the budget its "
-                      "objects draw on");
+                      "naming where its object's generation comes from and the budget its objects "
+                      "draw on");
 
         // "No stdout target published yet": the all-ones index, which SlotPool never seats.
         // Tested by EQUALITY, never by sign: a live handle may be negative as an int.
@@ -537,6 +545,52 @@ namespace kickos
 
     namespace
     {
+        // Whether `type` is a kind of this build whose capabilities hold no reference.
+        constexpr bool cap_kind_counts_nothing(CapType type)
+        {
+            if (type >= CapType::CAP_KIND_MAX)
+            {
+                return false;
+            }
+            CapKind const& kind = CAP_KINDS[static_cast<uint32_t>(type)];
+            return kind.pool == nullptr and kind.gen != CapGen::NONE
+                   and kind.gen != CapGen::NO_OBJECT;
+        }
+
+        // The live slot of its kind's pool that `obj_handle` names, or -1: for a kind that counts
+        // no reference, always.
+        int cap_slot_live(CapType type, int obj_handle)
+        {
+            Kernel& k = kernel();
+            switch (type)
+            {
+            case CapType::CAP_ENDPOINT:
+            {
+                return k.endpoints.live_index(obj_handle);
+            }
+            case CapType::CAP_IRQ:
+            {
+                return k.irq_bindings.live_index(obj_handle);
+            }
+            case CapType::CAP_NOTIFY:
+            case CapType::CAP_WATCH:
+            {
+                return k.notifies.live_index(obj_handle);
+            }
+#if KICKOS_HAVE_ASPACE
+            case CapType::CAP_FRAME:
+            {
+                return k.frame_runs.live_index(obj_handle);
+            }
+#endif
+            default:
+            {
+                KICKOS_ASSERT(cap_kind_counts_nothing(type));
+                return -1;
+            }
+            }
+        }
+
         // Locate every counter one cap naming `obj_handle` moves: the object-side refcount,
         // plus recv_holders for a WAIT-bearing endpoint cap and handout_holders for one
         // carrying the handout right. False = nothing to move (a poolless type, or a handle
@@ -549,19 +603,17 @@ namespace kickos
             *refs = nullptr;
             *holders = nullptr;
             *handouts = nullptr;
-            switch (type)
+            int const idx = cap_slot_live(type, obj_handle);
+            if (idx < 0)
             {
-            case CapType::CAP_ENDPOINT:
+                return false;
+            }
+            *refs = &pool_local(CAP_KINDS[static_cast<uint32_t>(type)].pool->refs)[idx];
+            if (type == CapType::CAP_ENDPOINT)
             {
-                int const idx = kernel().endpoints.live_index(obj_handle);
-                if (idx < 0)
-                {
-                    return false;
-                }
-                Endpoint* const ep = kernel().endpoints.at(idx);
-                *refs = &kernel().endpoints.refs()[idx];
                 // A cap COPY carrying CAP_WAIT adds a receiver holder, and one carrying the
                 // handout right a holder that may seat one.
+                Endpoint* const ep = kernel().endpoints.slot(idx);
                 if ((rights & CAP_WAIT) != 0)
                 {
                     *holders = &ep->recv_holders;
@@ -570,59 +622,8 @@ namespace kickos
                 {
                     *handouts = &ep->handout_holders;
                 }
-                return true;
             }
-            case CapType::CAP_IRQ:
-            {
-                int const idx = kernel().irq_bindings.live_index(obj_handle);
-                if (idx < 0)
-                {
-                    return false;
-                }
-                *refs = &kernel().irq_bindings.refs()[idx];
-                return true;
-            }
-            case CapType::CAP_NOTIFY:
-            case CapType::CAP_WATCH:
-            {
-                int const idx = kernel().notifies.live_index(obj_handle);
-                if (idx < 0)
-                {
-                    return false;
-                }
-                *refs = &kernel().notifies.refs()[idx];
-                return true;
-            }
-#if KICKOS_HAVE_ASPACE
-            case CapType::CAP_FRAME:
-            {
-                int const idx = kernel().frame_runs.live_index(obj_handle);
-                if (idx < 0)
-                {
-                    return false;
-                }
-                *refs = &kernel().frame_runs.refs()[idx];
-                return true;
-            }
-            case CapType::CAP_ASPACE:
-            {
-                return false; // holds no reference
-            }
-#endif
-            case CapType::CAP_REPLY:
-            {
-                return false; // names a thread by generational handle: no pool refcount
-            }
-            case CapType::CAP_PROGRAM:
-            {
-                return false;
-            }
-            default:
-            {
-                KICKOS_ASSERT(false); // unknown type must trap in debug
-                return false;
-            }
-            }
+            return true;
         }
     }
 
@@ -828,9 +829,8 @@ namespace kickos
                                   == cap_kind_budget(CapType::CAP_NOTIFY),
                       "each held pool counts the budget its CapType's row in CAP_KINDS names");
 
-        constinit SlotArrays const* const HELD_ARRAYS[HELD_POOLS] = {
-            &kickos_kernel_pools.endpoints.arrays, &kickos_kernel_pools.irq_bindings.arrays,
-            &kickos_kernel_pools.notifies.arrays};
+        constexpr CapType HELD_TYPE[HELD_POOLS] = {CapType::CAP_ENDPOINT, CapType::CAP_IRQ,
+                                                   CapType::CAP_NOTIFY};
 
         // One task's holdings: how many distinct slots of each held pool its members hold, and
         // its budget of each, which is the whole of its ceiling.
@@ -854,21 +854,6 @@ namespace kickos
                 return kn.irq_bindings.slot(slot)->hold_mark;
             }
             return kn.notifies.slot(slot)->hold_mark;
-        }
-
-        // The live slot of held pool `k` that `handle` names, or -1.
-        int held_live_index(int k, int handle)
-        {
-            Kernel& kn = kernel();
-            if (k == HELD_ENDPOINT)
-            {
-                return kn.endpoints.live_index(handle);
-            }
-            if (k == HELD_IRQ)
-            {
-                return kn.irq_bindings.live_index(handle);
-            }
-            return kn.notifies.live_index(handle);
         }
 
         // Counts slot `slot` of held pool `k` the first time this epoch reaches it, unless the
@@ -909,7 +894,7 @@ namespace kickos
             bool wrap = true;
             for (int p = 0; p < HELD_POOLS; p++)
             {
-                int const count = HELD_ARRAYS[p]->count;
+                int const count = CAP_KINDS[static_cast<uint32_t>(HELD_TYPE[p])].pool->count;
                 if (at < count)
                 {
                     uint16_t& mark = held_mark(p, at);
@@ -953,7 +938,7 @@ namespace kickos
             {
                 return true;
             }
-            bool staged = stage_hold(k, held_live_index(k, obj_handle), epoch, h);
+            bool staged = stage_hold(k, cap_slot_live(type, obj_handle), epoch, h);
             if (k == HELD_IRQ)
             {
                 staged = stage_hold(HELD_NOTIFY, binding_notify_slot(obj_handle), epoch, h)
@@ -1071,7 +1056,7 @@ namespace kickos
     }
 
     // O(the capability slots of t's members, plus their bindings, plus n).
-    bool task_object_admit_grants(Task const* t, uint8_t const* packed, int const* objs, int n)
+    bool task_object_admit_grants(Task const* t, Thread* spawner, kos_cap_grant const* grants, int n)
     {
         int const seat = stdout_seat_for(t);
         if (t == nullptr or (n <= 0 and seat == KCAP_STDOUT_NONE))
@@ -1090,8 +1075,8 @@ namespace kickos
         for (int i = 0; i < n; i++)
         {
             // An IRQ grant also adds its attached notification to the destination's holds.
-            if (not stage_object(static_cast<CapType>(kcap_grant_type(packed[i])), objs[i], epoch,
-                                 &holds))
+            CapEntry const& e = *cap_lookup(spawner, grants[i].source_cap);
+            if (not stage_object(static_cast<CapType>(e.type), cap_obj(e), epoch, &holds))
             {
                 return false;
             }
@@ -1161,18 +1146,6 @@ namespace kickos
 
     namespace
     {
-        // The whole 32-bit generation of the slot `handle` names in a pool of `n`, or 0 past
-        // its end.
-        uint32_t pool_generation(uint32_t const* gens, uint32_t n, uint32_t handle)
-        {
-            uint32_t const index = handle_index(handle);
-            if (index >= n)
-            {
-                return 0;
-            }
-            return gens[index];
-        }
-
         uint32_t thread_generation(uint32_t handle)
         {
 #if KICKOS_AMP_NODE
@@ -1200,35 +1173,25 @@ namespace kickos
             return 0;
         }
         uint32_t const raw = static_cast<uint32_t>(obj_handle);
-        Kernel& kn = kernel();
         // No default: a source added to CapGen without its arm here fails -Wswitch.
         switch (CAP_KINDS[k].gen)
         {
         case CapGen::NONE:
+        case CapGen::NO_OBJECT:
         case CapGen::STATIC_RECORD:
         case CapGen::PINNED:
         {
             return 0;
         }
-        case CapGen::ENDPOINT_POOL:
+        case CapGen::POOL:
         {
-            return pool_generation(kn.endpoints.generations(), kn.endpoints.count(), raw);
-        }
-        case CapGen::IRQ_POOL:
-        {
-            return pool_generation(kn.irq_bindings.generations(), kn.irq_bindings.count(), raw);
-        }
-        case CapGen::NOTIFY_POOL:
-        {
-            return pool_generation(kn.notifies.generations(), kn.notifies.count(), raw);
-        }
-        case CapGen::FRAME_POOL:
-        {
-#if KICKOS_HAVE_ASPACE
-            return pool_generation(kn.frame_runs.generations(), kn.frame_runs.count(), raw);
-#else
-            return 0; // no frame run exists where nothing translates
-#endif
+            SlotArrays const* const pool = CAP_KINDS[k].pool;
+            uint32_t const index = handle_index(raw);
+            if (index >= static_cast<uint32_t>(pool->count))
+            {
+                return 0;
+            }
+            return pool_local(pool->gen)[index];
         }
         case CapGen::DOMAIN:
         {
@@ -1506,6 +1469,24 @@ namespace kickos
             cap_install_at(c, static_cast<int>(index), obj_handle, type, rights,
                            KCAP_BADGE_NONE);
         *out_cap = (static_cast<uint32_t>(e->gen) << KCAP_INDEX_BITS) | index;
+        return 0;
+    }
+
+    int cap_install_copy(Thread* c, int obj_handle, CapType type, uint8_t rights, uint32_t badge,
+                         uint32_t* out_cap)
+    {
+        // The reference comes BEFORE the slot: a refused bump must leave no capability.
+        if (not obj_ref_inc(type, obj_handle, rights))
+        {
+            return -KOS_EOVERFLOW;
+        }
+        int const rc = cap_install(c, obj_handle, type, rights, out_cap);
+        if (rc != 0)
+        {
+            obj_ref_undo(type, obj_handle, rights);
+            return rc;
+        }
+        cap_badge_seat(cap_slot(c->caps, *out_cap & KCAP_INDEX_MASK), badge);
         return 0;
     }
 
