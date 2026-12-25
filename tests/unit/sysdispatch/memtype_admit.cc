@@ -147,14 +147,7 @@ namespace kickos
                 EXPECT_EQ(err(call_as(child, KOS_SYS_PERIPH_REG_WRITE, 0, STUB_DEVICE_SIZE)),
                           -KOS_EINVAL);
 
-                // The address it reaches the window at names nothing, and neither does the base.
-                // An address past 32 bits is refused as a word wider than the place argument.
-                int unnamed = -KOS_EBADF;
-                if ((static_cast<uint64_t>(win) >> 32) != 0u)
-                {
-                    unnamed = -KOS_EINVAL;
-                }
-                EXPECT_EQ(err(call_as(child, KOS_SYS_PERIPH_ENABLE, win)), unnamed);
+                // The device's base names nothing: a place is an index.
                 EXPECT_EQ(err(call_as(child, KOS_SYS_PERIPH_ENABLE, STUB_DEVICE_BASE)), -KOS_EBADF);
                 EXPECT_EQ(err(call_as(child, KOS_SYS_PERIPH_ENABLE, 1)), -KOS_EBADF);
                 EXPECT_EQ(err(call_as(main_, KOS_SYS_PERIPH_ENABLE, 0)), -KOS_EBADF)
@@ -195,7 +188,7 @@ namespace kickos
                 ASSERT_NE(win, 0u);
                 EXPECT_EQ(err(call_as(child, KOS_SYS_KCONSOLE_WRITE, win, 4)), -KOS_EFAULT)
                     << "a console write read the device";
-                EXPECT_EQ(err(call_as(child, KOS_SYS_NOTIFY_CREATE, win)), -KOS_EFAULT)
+                EXPECT_EQ(err(call_as(child, KOS_SYS_WINDOW_GET, 0, win)), -KOS_EFAULT)
                     << "an out word was written to the device";
                 // The acquire's own refusal answers the calls above alike, so ask admission direct.
                 running() = child;

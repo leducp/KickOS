@@ -63,29 +63,50 @@ void kos_sleep_until(kos_monotonic_t until)
     sleep_limit(until.ns, KOS_LIMIT_MONOTONIC);
 }
 
-// Holds the "always written" guarantee on the paths the kernel never reaches: a null or
-// unwritable out-pointer is refused at the boundary.
-static inline __attribute__((always_inline)) void cap_out_clear(kos_cap_t* out_cap)
+static bool out_word_ok(void const* out)
 {
-    if (out_cap != nullptr)
+    return out != nullptr
+           and (reinterpret_cast<uintptr_t>(out) & (alignof(uint32_t) - 1u)) == 0;
+}
+
+// A call that answers a VALUE (<kickos/sys/abi.h>): its status, and the value in *out on a 0.
+static int value_call(uint32_t* out, uintptr_t nr, uintptr_t a0, uintptr_t a1 = 0,
+                      uintptr_t a2 = 0, uintptr_t a3 = 0)
+{
+    if (not out_word_ok(out))
+    {
+        return -KOS_EINVAL;
+    }
+    uint64_t const r = arch_syscall64(nr, a0, a1, a2, a3, 0);
+    int const rc = static_cast<int32_t>(kos_u64_lo(r));
+    if (rc == 0)
+    {
+        *out = kos_u64_hi(r);
+    }
+    return rc;
+}
+
+// The same for a call that mints, which leaves KOS_CAP_NONE in an aligned word on a refusal. The
+// word is written BEFORE the trap: one the caller cannot write faults it there, with nothing minted.
+static int mint_call(kos_cap_t* out_cap, uintptr_t nr, uintptr_t a0 = 0, uintptr_t a1 = 0,
+                     uintptr_t a2 = 0, uintptr_t a3 = 0)
+{
+    if (out_word_ok(out_cap))
     {
         *out_cap = KOS_CAP_NONE;
     }
+    return value_call(out_cap, nr, a0, a1, a2, a3);
 }
 
 int kos_endpoint_create(kos_cap_t* out_cap)
 {
-    cap_out_clear(out_cap);
-    return static_cast<int>(arch_syscall(KOS_SYS_ENDPOINT_CREATE,
-                                         reinterpret_cast<uintptr_t>(out_cap), 0, 0, 0, 0));
+    return mint_call(out_cap, KOS_SYS_ENDPOINT_CREATE);
 }
 
 #if KICKOS_AMP_NODE
 int kos_amp_count(uint32_t node, uint32_t which, uint32_t* out)
 {
-    return static_cast<int>(arch_syscall(KOS_SYS_AMP_COUNT, static_cast<uintptr_t>(node),
-                                         static_cast<uintptr_t>(which),
-                                         reinterpret_cast<uintptr_t>(out), 0, 0));
+    return value_call(out, KOS_SYS_AMP_COUNT, node, which);
 }
 #endif
 
@@ -229,30 +250,42 @@ int kos_task_create(kos_program_t prog, struct kos_task_params const* params,
 
 int kos_program_find(char const* name, kos_program_t* out_prog)
 {
-    cap_out_clear(out_prog);
-    return static_cast<int>(arch_syscall(KOS_SYS_PROGRAM_FIND, reinterpret_cast<uintptr_t>(name),
-                                         reinterpret_cast<uintptr_t>(out_prog), 0, 0, 0));
+    return mint_call(out_prog, KOS_SYS_PROGRAM_FIND, reinterpret_cast<uintptr_t>(name));
 }
 
 int kos_watch(enum kos_watch_kind kind, uint32_t events, uintptr_t source, kos_cap_t notify_cap,
               uintptr_t arg, kos_cap_t* out_watch)
 {
-    cap_out_clear(out_watch);
+    if (out_word_ok(out_watch))
+    {
+        *out_watch = KOS_CAP_NONE;
+    }
     uint32_t const spec = (static_cast<uint32_t>(kind) << KOS_WATCH_KIND_SHIFT) | events;
     if ((spec >> KOS_WATCH_KIND_SHIFT) != static_cast<uint32_t>(kind)
         or (events & ~KOS_WATCH_EVENTS_MASK) != 0u)
     {
         return -KOS_EINVAL;
     }
-    return static_cast<int>(arch_syscall(KOS_SYS_WATCH, static_cast<uintptr_t>(spec), source,
-                                         static_cast<uintptr_t>(notify_cap), arg,
-                                         reinterpret_cast<uintptr_t>(out_watch)));
+    if (kind != KOS_WATCH_INSTANCE)
+    {
+        return static_cast<int>(arch_syscall(KOS_SYS_WATCH, spec, source, notify_cap, arg, 0));
+    }
+    return value_call(out_watch, KOS_SYS_WATCH, spec, source, notify_cap, arg);
 }
 
 int kos_task_state(kos_task_t task, int* status)
 {
-    return static_cast<int>(arch_syscall(KOS_SYS_TASK_STATE, static_cast<uintptr_t>(task),
-                                         reinterpret_cast<uintptr_t>(status), 0, 0, 0));
+    if (status != nullptr and not out_word_ok(status))
+    {
+        return -KOS_EINVAL;
+    }
+    uint64_t const r = arch_syscall64(KOS_SYS_TASK_STATE, task, 0, 0, 0, 0);
+    int const state = static_cast<int32_t>(kos_u64_lo(r));
+    if (status != nullptr and state >= 0 and (state & KOS_TASK_ENDED) != 0)
+    {
+        *status = static_cast<int32_t>(kos_u64_hi(r));
+    }
+    return state;
 }
 
 int kos_window_get(uint32_t index, struct kos_window* out)
@@ -349,11 +382,7 @@ void kickos_user_thread_return(void)
 
 int kos_irq_claim(int line, unsigned int flags, kos_cap_t* out_cap)
 {
-    cap_out_clear(out_cap);
-    return static_cast<int>(
-        arch_syscall(KOS_SYS_IRQ_CLAIM, static_cast<uintptr_t>(line),
-                     static_cast<uintptr_t>(flags),
-                     reinterpret_cast<uintptr_t>(out_cap), 0, 0));
+    return mint_call(out_cap, KOS_SYS_IRQ_CLAIM, static_cast<uintptr_t>(line), flags);
 }
 
 int kos_reply_recv(kos_cap_t reply_cap, void* buf, uintptr_t lens,
@@ -367,25 +396,17 @@ int kos_reply_recv(kos_cap_t reply_cap, void* buf, uintptr_t lens,
 
 int kos_notify_create(kos_cap_t* out_cap)
 {
-    cap_out_clear(out_cap);
-    return static_cast<int>(
-        arch_syscall(KOS_SYS_NOTIFY_CREATE, reinterpret_cast<uintptr_t>(out_cap), 0, 0, 0, 0));
+    return mint_call(out_cap, KOS_SYS_NOTIFY_CREATE);
 }
 
 int kos_endpoint_badge(kos_cap_t source_cap, uint32_t badge, kos_cap_t* out_cap)
 {
-    cap_out_clear(out_cap);
-    return static_cast<int>(
-        arch_syscall(KOS_SYS_ENDPOINT_BADGE, static_cast<uintptr_t>(source_cap),
-                     static_cast<uintptr_t>(badge), reinterpret_cast<uintptr_t>(out_cap), 0, 0));
+    return mint_call(out_cap, KOS_SYS_ENDPOINT_BADGE, source_cap, badge);
 }
 
 int kos_notify_badge(kos_cap_t source_cap, uint32_t bit, kos_cap_t* out_cap)
 {
-    cap_out_clear(out_cap);
-    return static_cast<int>(
-        arch_syscall(KOS_SYS_NOTIFY_BADGE, static_cast<uintptr_t>(source_cap),
-                     static_cast<uintptr_t>(bit), reinterpret_cast<uintptr_t>(out_cap), 0, 0));
+    return mint_call(out_cap, KOS_SYS_NOTIFY_BADGE, source_cap, bit);
 }
 
 int kos_notify(kos_cap_t notify_cap)
@@ -575,16 +596,12 @@ int kos_mem_self_grant(void* base, size_t size, uint32_t flags)
 #if KICKOS_HAVE_ASPACE
 int kos_frame_create(size_t bytes, kos_cap_t* out_frame)
 {
-    cap_out_clear(out_frame);
-    return static_cast<int>(arch_syscall(KOS_SYS_FRAME_CREATE, static_cast<uintptr_t>(bytes),
-                                         reinterpret_cast<uintptr_t>(out_frame), 0, 0, 0));
+    return mint_call(out_frame, KOS_SYS_FRAME_CREATE, bytes);
 }
 
 int kos_aspace_self(kos_cap_t* out_space)
 {
-    cap_out_clear(out_space);
-    return static_cast<int>(arch_syscall(KOS_SYS_ASPACE_SELF,
-                                         reinterpret_cast<uintptr_t>(out_space), 0, 0, 0, 0));
+    return mint_call(out_space, KOS_SYS_ASPACE_SELF);
 }
 
 int kos_frame_map(kos_cap_t frame, kos_cap_t space, uintptr_t* va, uint32_t flags)
@@ -603,8 +620,7 @@ int kos_frame_unmap(kos_cap_t frame, kos_cap_t space, uintptr_t va)
 
 int kos_mem_count(uint32_t which, uint32_t* out)
 {
-    return static_cast<int>(arch_syscall(KOS_SYS_MEM_COUNT, static_cast<uintptr_t>(which),
-                                         reinterpret_cast<uintptr_t>(out), 0, 0, 0));
+    return value_call(out, KOS_SYS_MEM_COUNT, which);
 }
 #endif
 

@@ -251,7 +251,8 @@ application and the kernel; renumbering is a silent, spectacular failure mode.
 words. A 64-bit *result* needs no such treatment: it rides the ABI's own return-register
 pair through `arch_syscall64`, so the monotonic clock read has no out-pointer at all,
 and none of the pointer hazards below apply to it ([Chapter 7.1](alignment-across-the-syscall-boundary.md) makes that the worked
-example of a guard with no subject). The reason for splitting the arguments is
+example of a guard with no subject). The same pair carries a status and one 32-bit value at once,
+which is how a call that creates a capability answers its handle. The reason for splitting the arguments is
 not the MCU's word size, it is *uniformity*: the fleet includes a 64-bit host sim, so an
 ABI that relied on `uintptr_t` being 64 bits wide would be a different ABI on different
 targets. Splitting at the boundary makes the register layout identical everywhere, and
@@ -466,10 +467,10 @@ is the one place the kernel streams a user buffer privileged instead of copying 
 through the bounce seam (which is why it clamps the length and bounds the buffer against
 the caller's own regions before reading a byte).
 
-The libc bottom edge shows the intended shape working end to end: `_write` sends to the
-calling thread's own stdout capability. Only a thread with no stdout capability writes
-through the kernel console, and only until a console driver is published: the first
-publish seats every such thread on the driver, and from then on the kernel refuses user
+The libc bottom edge shows the intended shape working end to end: `_write` sends on
+capability 0, the standard output. Until a console driver is published it names nothing,
+and the bytes go through the kernel console. A publish makes it name the driver, in every
+thread at once but the driver's own, and from then on the kernel refuses user
 output. A driver that is gone does not send its clients back to the kernel; their writes
 are refused. The kernel path is the bring-up path, not a fallback.
 

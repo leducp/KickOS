@@ -77,6 +77,15 @@ namespace kickos
                 EXPECT_EQ(write(KOS_KCONSOLE_NOWAIT << 1), -KOS_EINVAL);
                 EXPECT_EQ(g_kconsole_writes, 0u);
             }
+
+            TEST_F(SysKconsoleFlags, the_flags_are_the_low_half_of_the_register)
+            {
+                uintptr_t const high = static_cast<uintptr_t>(1) << 32;
+                EXPECT_EQ(write(high), 5);
+                EXPECT_TRUE(g_kconsole_waits);
+                EXPECT_EQ(write(high | KOS_KCONSOLE_NOWAIT), 5);
+                EXPECT_FALSE(g_kconsole_waits);
+            }
         }
     }
 }

@@ -1722,7 +1722,7 @@ namespace kickos
         namespace
         {
             // A far call park as endpoint_call's far arm leaves it, on a thread not running: the
-            // sequence committed, the reply capacity recorded, parked queue-less on the endpoint.
+            // sequence committed, the reply capacity recorded, parked queue-less on the endpoint's node.
             amp::ReplyTag park_far_caller(Thread* c, uint32_t far)
             {
                 IrqLock lock;
@@ -1734,7 +1734,7 @@ namespace kickos
                 amp::ReplyTag const tag = {kernel().threads.handle_for(kernel().threads.index_of(c)),
                                            amp::reply_seq(c->call_seq)};
                 c->ipc.buf = reinterpret_cast<uintptr_t>(g_cbuf);
-                c->ipc.len = RECV_CAP;
+                c->ipc.far_node = endpoint_far_node(e);
                 c->ipc.badge_out = 0;
                 c->call_rx_cap = RECV_CAP;
                 c->call_state = CALL_REPLY_WAIT;
@@ -1742,7 +1742,7 @@ namespace kickos
                 policy_on_remove(c);
                 c->wait_queue = nullptr;
                 c->wait_kind = WAIT_EP_FAR_REPLY;
-                c->wait_obj = e;
+                c->wait_obj = nullptr;
                 c->wait_result = WAIT_RESULT_POISON;
                 return tag;
             }
@@ -3195,11 +3195,6 @@ namespace kickos
 
             Thread* const child = seat_pool(1, PRIO_BELOW);
             attach_caps(child, KICKOS_SEAM_CAP_WIDTH);
-            {
-                IrqLock lock;
-                ASSERT_TRUE(cap_stdout_reserve(child->task));
-                cap_install_defaults(child, lock);
-            }
             CapEntry const* const seated = cap_lookup(child, KOS_CAP_STDOUT);
             ASSERT_NE(seated, nullptr);
             EXPECT_EQ(cap_obj(*seated), cap_obj(*out));
@@ -3243,6 +3238,104 @@ namespace kickos
                       static_cast<int32_t>(sizeof(line)));
             EXPECT_EQ(peer_ring.slot[OUTBOUND.base + head % OUTBOUND.slots].len.load(), sizeof(line));
             EXPECT_EQ(peer_ring.head.v[OUTBOUND.index].load(), head + 1u);
+        }
+
+        // Every thread's standard output moves at a publish, and with it goes the last reference on
+        // the far endpoint a writer still waits for an answer from.
+        namespace
+        {
+            int g_far_slot = -1;
+
+            // Root holds port 2, served here, and then port 3, the standard output.
+            void console_published_then_ack(Thread* parked)
+            {
+                {
+                    IrqLock lock;
+                    int const local = cap_lookup(parked, KICKOS_CAP_FIRST_DYNAMIC)->obj;
+                    ASSERT_TRUE(cap_console_publish(local, lock));
+                    ASSERT_EQ(handle_close(parked, KICKOS_CAP_FIRST_DYNAMIC + 1, lock), 0);
+                    ASSERT_EQ(kernel().endpoints.refs()[g_far_slot], 0u)
+                        << "the publish kept the far endpoint";
+                    ASSERT_EQ(kernel().endpoints.index_of(endpoint()), g_far_slot)
+                        << "fixture: the slot was not used again";
+                }
+                whole_ack_arrives(parked);
+            }
+        }
+
+        TEST_F(AmpHold, a_far_write_ends_though_a_publish_freed_its_endpoint_meanwhile)
+        {
+            Thread* const root = seat_pool(0, PRIO_RECEIVER);
+            attach_caps(root, KICKOS_SEAM_CAP_WIDTH);
+            amp_ports_seat(root);
+            {
+                IrqLock lock;
+                sched::reschedule(nullptr, lock);
+                g_far_slot = kernel().endpoints.live_index(cap_lookup(root, KOS_CAP_STDOUT)->obj);
+            }
+            ASSERT_EQ(sched::current(), root);
+            uint8_t const line[5] = {'l', 'i', 'n', 'e', '\n'};
+            g_call_lane = OUTBOUND;
+            wake_next_park(console_published_then_ack);
+            EXPECT_EQ(endpoint_send(KOS_CAP_STDOUT, reinterpret_cast<uintptr_t>(line), sizeof(line),
+                                    KOS_LIMIT_NONE),
+                      static_cast<int32_t>(sizeof(line)))
+                << "the answer found nobody to give it to";
+            EXPECT_EQ(root->far_hold, 0u);
+            IrqLock lock;
+            EXPECT_EQ(cap_lookup(root, KOS_CAP_STDOUT)->obj,
+                      cap_lookup(root, KICKOS_CAP_FIRST_DYNAMIC)->obj)
+                << "the next write goes elsewhere than the console";
+        }
+
+        // A writer waiting for a slot of the peer's ring when its standard output moves to a local
+        // console waits there next, and must not keep the slot it is woken for.
+        namespace
+        {
+            Thread* g_behind = nullptr;
+
+            void parked_on_the_console(Thread* parked)
+            {
+                EXPECT_EQ(parked->wait_kind, WAIT_EP_SEND);
+                EXPECT_EQ(g_behind->wait_kind, WAIT_NONE) << "the writer took the slot away with it";
+                IrqLock lock;
+                thread_abort_park(parked, -KOS_ETIMEDOUT, lock);
+            }
+
+            void console_published_then_peer_frees_a_slot(Thread* parked)
+            {
+                EXPECT_EQ(parked->wait_kind, WAIT_EP_FAR_SEND);
+                {
+                    IrqLock lock;
+                    int const local = cap_lookup(parked, KICKOS_CAP_FIRST_DYNAMIC)->obj;
+                    ASSERT_TRUE(cap_console_publish(local, lock));
+                }
+                wake_next_park(parked_on_the_console);
+                peer_frees_a_slot(parked);
+            }
+        }
+
+        TEST_F(AmpHold, a_writer_a_publish_moves_off_a_full_far_ring_hands_its_slot_on)
+        {
+            Thread* const root = seat_pool(0, PRIO_RECEIVER);
+            attach_caps(root, KICKOS_SEAM_CAP_WIDTH);
+            amp_ports_seat(root);
+            {
+                IrqLock lock;
+                sched::reschedule(nullptr, lock);
+            }
+            ASSERT_EQ(sched::current(), root);
+            fill_raw(outbound_ring(), OUTBOUND);
+            g_behind = far_waiter(1, PRIO_BELOW, PEER, OUTBOUND);
+            uint32_t const head = outbound_ring().head.v[OUTBOUND.index].load();
+            wake_next_park(console_published_then_peer_frees_a_slot);
+            uint8_t const line[5] = {'l', 'i', 'n', 'e', '\n'};
+            EXPECT_EQ(endpoint_send(KOS_CAP_STDOUT, reinterpret_cast<uintptr_t>(line), sizeof(line),
+                                    KOS_LIMIT_NONE),
+                      -KOS_ETIMEDOUT);
+            EXPECT_EQ(outbound_ring().head.v[OUTBOUND.index].load(), head)
+                << "the line went to the peer";
+            EXPECT_EQ(endpoint_far_send_waiting(PEER, OUTBOUND.index), 0u);
         }
 
         // A local port's binding names its endpoint by slot index, so closing the capability

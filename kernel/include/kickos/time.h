@@ -71,7 +71,7 @@ namespace kickos
     };
 
     // Whether a wait takes a limit of `kind`: RELATIVE is a sleep's alone.
-    constexpr bool ktime_limit_kind_ok(uintptr_t kind)
+    constexpr bool ktime_limit_kind_ok(uint32_t kind)
     {
         return kind == KOS_LIMIT_MONOTONIC or kind == KOS_LIMIT_REALTIME;
     }
@@ -110,7 +110,7 @@ namespace kickos
     // Park the current thread for `limit`, which may be RELATIVE: nanoseconds from now. A
     // passed deadline or a relative 0 yields and never parks. -KOS_EINVAL for an unknown kind,
     // else 0.
-    int ktime_sleep(uint64_t limit, uintptr_t kind);
+    int ktime_sleep(uint64_t limit, uint32_t kind);
 
     // Queue `t` for the monotonic `deadline_ns`, already floored, marked as a realtime deadline
     // where `wall`.

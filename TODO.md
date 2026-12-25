@@ -42,12 +42,6 @@ another test red, or the entry says what is lost.
         `docs/journey/04-mutex.md` and one of its exercises are a debugger session on it. It goes when
         they have another example.
 - [ ] **System call layer.** Before M11.8.4.
-      - Standard output is one entry for all threads. The console no longer counts in a task's endpoint
-        budget, and a dead one no longer stays charged to its holders. `console-returns-to-the-kernel` changes.
-      - A call that answers 32 bits answers in the result registers. Lost: `-KOS_EFAULT` for a bad pointer, which
-        faults its caller instead. `syscall-return-abi` changes.
-      - The check of argument widths on 64-bit boards goes. A hand-written trap with high bits set is read by
-        its low half.
       - A mapping too long for one pass may fail halfway, and is undone; the page tables are no longer
         reserved first. A higher-priority creator that retries at once gets `-KOS_EAGAIN` until the slain
         thread has run its exit. **Waits for

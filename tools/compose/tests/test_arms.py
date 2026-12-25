@@ -1196,13 +1196,10 @@ ADMISSION_ARMS = [
     ("scheduling.console-driver", "xmc4800-relax.yaml", [],
      [("posture: handover", "posture: retain"), ("    console: true\n", "    console: false\n")], True),
     # A task's stated budget below what its composition gives it to hold: the sensor serves an
-    # endpoint, uses another and is seated the console's as its standard output, which the kernel's
-    # console does not take.
+    # endpoint and uses another. Its standard output, the console, counts in no budget.
     ("supply.budget", "xmc4800-relax.yaml",
-     [("    serves: /svc/sensor\n", "    serves: /svc/sensor\n    budgets: { endpoints: 2 }\n")], [], False),
+     [("    serves: /svc/sensor\n", "    serves: /svc/sensor\n    budgets: { endpoints: 1 }\n")], [], False),
     (None, "xmc4800-relax.yaml",
-     [("    serves: /svc/sensor\n", "    serves: /svc/sensor\n    budgets: { endpoints: 3 }\n")], [], False),
-    (None, "xmc4800-relax.yaml", XMC_KERNEL_CONSOLE +
      [("    serves: /svc/sensor\n", "    serves: /svc/sensor\n    budgets: { endpoints: 2 }\n")], [], False),
     ("supply.budget", "xmc4800-relax.yaml",
      [("    serves: /svc/sensor\n", "    serves: /svc/sensor\n    budgets: { threads: 0 }\n")], [], False),
@@ -2635,7 +2632,7 @@ SCENARIOS = [
                                "    uses: [/svc/sensor, { path: /dev/spi0, slots: [1], rights: [transfer] },\n"
                                "           { path: /svc/console, rights: [write] }]\n"
                                "    budgets: { endpoints: 2 }\n")],
-                             [("    budgets: {", "supply.budget")], [], XMC_ENDPOINTS_2, names="holds 4 of them")),
+                             [("    budgets: {", "supply.budget")], [], XMC_ENDPOINTS_2, names="holds 3 of them")),
     ("supply.arena", on_xmc([], [("version: ", "supply.arena")], [(XMC_ARENA, XMC_ARENA.replace("size: 0x40000", "size: 0x7000"))],
                             XMC_MANIFEST)),
     ("supply.arena", on_xmc([], [("version: ", "supply.arena")],

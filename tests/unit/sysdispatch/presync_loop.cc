@@ -75,19 +75,6 @@ namespace kickos
                 }
             }
 
-            int live_notifications()
-            {
-                int n = 0;
-                for (uint8_t const r : PoolSpan<uint8_t>{kernel().notifies.refs(), kernel().notifies.count()})
-                {
-                    if (r != 0)
-                    {
-                        n++;
-                    }
-                }
-                return n;
-            }
-
             int created_tasks()
             {
                 int n = 0;
@@ -3042,14 +3029,6 @@ namespace kickos
                 EXPECT_EQ(host_pool_used(), before);
             }
 
-            TEST_F(SysPresync, a_mint_whose_out_word_went_away_answers_efault_and_frees_its_object)
-            {
-                int const notifies = live_notifications();
-                refuse_acquire(uva(MAIN_OUT), 1);
-                EXPECT_EQ(err(call_as(g_main, KOS_SYS_NOTIFY_CREATE, uva(MAIN_OUT))), -KOS_EFAULT);
-                EXPECT_EQ(live_notifications(), notifies) << "the undelivered capability stayed installed";
-            }
-
             uintptr_t g_staged_va = 0;
             bool g_named_in_window = false;
 
@@ -3329,11 +3308,9 @@ namespace kickos
                     uint32_t copy = KCAP_INVALID;
                     ASSERT_EQ(notify_badge(g_main, note_, WATCH_BIT, &copy), 0);
                     memcpy(host<char>(uva(EDIT_PARAMS, PROGRAM_AT)), "peer1", 6);
-                    *host<uint32_t>(uva(EDIT_PARAMS, PROGRAM_AT + 8)) = KCAP_INVALID;
                     ASSERT_EQ(err(call_as(g_main, KOS_SYS_WATCH,
                                           watch_spec(KOS_WATCH_INSTANCE, KOS_INSTANCE_STARTABLE),
-                                          program_for(g_main), copy, uva(EDIT_PARAMS, PROGRAM_AT),
-                                          uva(EDIT_PARAMS, PROGRAM_AT + 8))),
+                                          program_for(g_main), copy, uva(EDIT_PARAMS, PROGRAM_AT))),
                               0)
                         << "a copy another create holds staged was not in the way";
                     ASSERT_EQ(pending(), 0u);
@@ -3379,21 +3356,6 @@ namespace kickos
                 uint32_t note_ = KCAP_INVALID;
                 uint32_t poked_inside_ = 0xDEADu;
             };
-
-            TEST_F(SysPresyncWatch, an_undelivered_re_arm_keeps_the_earlier_watch)
-            {
-                watch_while_staged();
-                uint32_t again = KCAP_INVALID;
-                ASSERT_EQ(notify_badge(g_main, note_, WATCH_BIT + 1u, &again), 0);
-                refuse_acquire(uva(EDIT_OUT), 1);
-                EXPECT_EQ(err(call_as(g_main, KOS_SYS_WATCH,
-                                      watch_spec(KOS_WATCH_INSTANCE, KOS_INSTANCE_STARTABLE),
-                                      program_for(g_main), again, uva(EDIT_PARAMS, PROGRAM_AT),
-                                      uva(EDIT_OUT))),
-                          -KOS_EFAULT);
-                unstage(Unstage::BEGIN);
-                EXPECT_EQ(pending(), 1u << WATCH_BIT) << "the refused re-arm took the earlier one";
-            }
 
             TEST_F(SysPresyncWatch, a_call_entering_with_the_copy_staged_raises_the_watch_it_held)
             {

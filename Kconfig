@@ -630,9 +630,10 @@ config KICKOS_BUDGET_ENDPOINTS
 	help
 	  A task's ENDPOINTS budget: the endpoints its threads hold at once, a delegated
 	  or kernel-seated capability counting as an own create does and one endpoint
-	  counting once however many capabilities name it. Over the budget a create or a
-	  delegation answers -KOS_EAGAIN. The endpoint pool is the sum of every task's
-	  budget, the init's and the reserve's.
+	  counting once however many capabilities name it. The standard output counts in no
+	  task's. Over the budget a create or a delegation answers -KOS_EAGAIN. The
+	  endpoint pool is the sum of every task's budget, the init's and the reserve's,
+	  and one more for the standard output where a system has a console.
 
 config KICKOS_BUDGET_NOTIFICATIONS
 	int "Notifications a task may hold"

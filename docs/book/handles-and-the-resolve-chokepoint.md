@@ -93,11 +93,12 @@ from a board's table size, so the same logical capability prints the same value 
 target.
 
 That it is *unsigned*, with no sign bit held back, is a consequence of how the handle
-travels, and the two facts have to be read together. A minting syscall does not return the
-handle: it returns a **status** -- 0 or a negated error code -- and writes the handle
+travels, and the two facts have to be read together. A minting call does not return the
+handle: it returns a **status** -- 0 or a negated error code -- and hands the handle back
 through an **out-parameter**, as in `kos_endpoint_create(kos_cap_t* out_cap)`
-(`user/include/kickos/sys.h`). With failure carried in the return value, the handle never
-has to reserve a bit to signal it, so a live handle may have bit 31 set and `h < 0` is *not*
+(`user/include/kickos/sys.h`). Under that function the trap answers both in registers, the status
+in one and the handle in the other, and the library stores the handle. With failure carried in a
+word of its own, the handle never has to reserve a bit to signal it, so a live handle may have bit 31 set and `h < 0` is *not*
 an error test on one. [Chapter 8.7](stale-handles-generation-width-and-allocation-policy.md) works through what that extra bit is worth.
 
 It does cost something, though, and this is the part worth internalising: once every bit

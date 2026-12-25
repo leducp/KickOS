@@ -420,7 +420,7 @@ namespace kickos
                     }
                     uint32_t h = KCAP_INVALID;
                     int const rc = watch_call(c, watch_spec(KOS_WATCH_INSTANCE, KOS_INSTANCE_STARTABLE),
-                                              prog, note, name, reinterpret_cast<uintptr_t>(&h));
+                                              prog, note, name, &h);
                     if (rc != 0)
                     {
                         return rc;
@@ -1554,12 +1554,12 @@ namespace kickos
             uint32_t w = KCAP_INVALID;
             EXPECT_EQ(watch_call(c, watch_spec(KOS_WATCH_INSTANCE, 0u), prog_, note,
                                  reinterpret_cast<uintptr_t>(text("peer0", 40)),
-                                 reinterpret_cast<uintptr_t>(&w)),
+                                 &w),
                       -KOS_EINVAL)
                 << "no event: the close disarms";
             EXPECT_EQ(watch(c, "peer0", note, note), -KOS_EBADF) << "no program";
             EXPECT_EQ(watch_call(c, watch_spec(KOS_WATCH_INSTANCE, KOS_INSTANCE_STARTABLE), prog_,
-                                 note, 0x10u, reinterpret_cast<uintptr_t>(&w)),
+                                 note, 0x10u, &w),
                       -KOS_EFAULT);
             EXPECT_EQ(watch("peer", note), -KOS_ENOENT);
             EXPECT_EQ(watch("main", note), -KOS_EPERM) << "an instance the init alone starts";

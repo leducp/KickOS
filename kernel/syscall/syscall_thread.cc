@@ -1246,19 +1246,11 @@ namespace kickos
             spawn_unwind(k, attr, tk, stack, stack_size, i);
             return -KOS_EOVERFLOW; // an object refcount is at its ceiling
         }
-        if (not cap_stdout_reserve(tk))
-        {
-            spawn_refs_undo(spawner, ncaps);
-            cap_slab_detach(attr.cap_dir, &attr.cap_free_head, &attr.cap_width);
-            spawn_unwind(k, attr, tk, stack, stack_size, i);
-            return -KOS_EOVERFLOW;
-        }
         if (into == nullptr and not pending)
         {
             kos_thread_t const named = k.threads.handle_for(i);
             if (not kaccess_to_user(user_space_of(spawner), out, &named, sizeof(named)))
             {
-                cap_stdout_unreserve(tk);
                 spawn_refs_undo(spawner, ncaps);
                 cap_slab_detach(attr.cap_dir, &attr.cap_free_head, &attr.cap_width);
                 spawn_unwind(k, attr, tk, stack, stack_size, i);
@@ -1270,7 +1262,6 @@ namespace kickos
         // and the reference loop already holds a reference for every cap seated here.
         Thread* const made = &k.threads.slots()[i];
         task_run_join(tk, i);
-        cap_install_defaults(made, lock);
         cap_seat_authority(made, p->authority);
         for (int ci = 0; ci < ncaps; ci++)
         {
@@ -1621,7 +1612,7 @@ namespace kickos
     //
     // No timer is needed to reach a spinning victim: on one core a target distinct from the
     // caller is READY, BLOCKED or refused, and both live states are claimed at the resume.
-    int thread_cancel_call(kos_thread_t thread, uintptr_t kind)
+    int thread_cancel_call(kos_thread_t thread, uint32_t kind)
     {
         uint8_t cancel = CANCEL_KILL;
         if (kind == KOS_CANCEL_SLAY)
@@ -1708,7 +1699,7 @@ namespace kickos
     }
 #endif
 
-    int thread_set_priority(uintptr_t priority)
+    int thread_set_priority(uint32_t priority)
     {
         // prio indexes the ready lists and a 1u<<prio bitmap shift, as at spawn.
         if (priority < KICKOS_PRIO_MIN or priority > KICKOS_PRIO_MAX)
@@ -2240,7 +2231,7 @@ namespace kickos
                 return rc;
             }
             // The last step that can fail: a refusal has to leave a working console behind.
-            int const pub = cap_console_publish_through(c, cap_lookup(c, ep), t, lock);
+            int const pub = cap_console_publish_through(cap_lookup(c, ep), t, lock);
             if (pub != 0)
             {
                 return pub;

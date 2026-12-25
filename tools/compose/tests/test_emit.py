@@ -22,7 +22,8 @@ from test_arms import (
     ARM64_AMP, ARM64_PAIR, C6_AMP, C6_MANIFEST, C6_PAIR, CONSOLE_DRIVER, FAR_STDOUT, IMX_MANIFEST, IMX_SYSTEM,
     K64F_MANIFEST, LOCAL, LONE,
     MANIFESTS, ON_REQUEST, ON_REQUEST_SERVING, PLAIN_DRIVER, PLATFORM, PORTS, REGION_POOLS, RIGHTS_HEADER, RIGHT_BITS, RP_AMP,
-    RP_CONSOLES, RP_MANIFEST, RP_OWN_CONSOLE, RP_PAIR, RP_WATCHER, SINK_REQUEST, SLOT_BITS, SYSTEMS, TREE, XMC_HOSTED, XMC_PROTECTION,
+    RP_CONSOLES, RP_MANIFEST, RP_OWN_CONSOLE, RP_PAIR, RP_WATCHER, SINK_REQUEST, SLOT_BITS, SYSTEMS, TREE, XMC_HOSTED,
+    XMC_KERNEL_CONSOLE, XMC_PROTECTION,
     XMC_SSC_BLOCK, amp_of,
     defaulted, manifest_of, mutate, read, write,
 )
@@ -464,12 +465,15 @@ class Emitted(unittest.TestCase):
                    blocks=1):
         reserve = reserve or {}
         pools, decls, init, table = self.sized(name, edits, manifest_edits)
+        console = "\nstdout: kernel\n" not in read(os.path.join(self.systems, "emitted-" + name))
         for pool, kind in self.SIZED:
             total = init[kind] + reserve.get(kind, 0) + sum(decl.get(kind, 0) for decl in decls)
             if pool == "ram_owners" and translating:
                 total = 0
             if pool == "frame_runs" and not translating:
                 total = 0
+            if pool == "endpoints" and console:
+                total = total + 1  # the kernel's standard output
             self.assertEqual(pools[pool], total, "%s is not the sum of the %s budgets" % (pool, kind))
         self.assertEqual(pools["tasks"], cores + 1 + len(decls))
         if translating:
@@ -491,6 +495,15 @@ class Emitted(unittest.TestCase):
         self.check_sums("xmc4800-relax.yaml")
         self.check_sums("qemu-arm64.yaml", cores=4, translating=True)
         self.check_sums("qemu-x86_64.yaml", cores=2, translating=True)
+
+    # The kernel's standard output holds an endpoint no budget pays for, where there is a console.
+    def test_a_published_console_adds_one_endpoint_and_no_budget(self):
+        pools, decls, init = self.check_sums("xmc4800-relax.yaml")
+        budgets = init["ENDPOINTS"] + sum(decl["ENDPOINTS"] for decl in decls)
+        self.assertEqual(pools["endpoints"], budgets + 1)
+        kernel = self.sized("xmc4800-relax.yaml", XMC_KERNEL_CONSOLE)
+        self.assertEqual(kernel[0]["endpoints"],
+                         kernel[2]["ENDPOINTS"] + sum(decl["ENDPOINTS"] for decl in kernel[1]))
 
     # A region board's task takes a domain of its own for a ring block, or for the block a creator
     # may pass one started on request.

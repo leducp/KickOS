@@ -213,7 +213,7 @@ namespace kickos
     }
 #endif
 
-    arch_mpu_region const* caller_device_window(uintptr_t place)
+    arch_mpu_region const* caller_device_window(uint32_t place)
     {
         Thread const* const c = sched::current();
         if (c == nullptr or place >= KICKOS_MAX_THREAD_WINDOWS)
@@ -221,7 +221,7 @@ namespace kickos
             return nullptr;
         }
         uint8_t flags = 0;
-        arch_mpu_region const* const r = c->mpu.window(static_cast<uint32_t>(place), &flags);
+        arch_mpu_region const* const r = c->mpu.window(place, &flags);
         if (r == nullptr or (r->attr & ARCH_MPU_DEV) == 0)
         {
             return nullptr;
@@ -298,7 +298,7 @@ namespace kickos
         }
     }
 
-    int window_get_call(uintptr_t index, uintptr_t out)
+    int window_get_call(uint32_t index, uintptr_t out)
     {
         IrqLock lock;
         Thread* const c = sched::current();
@@ -310,8 +310,7 @@ namespace kickos
         // Zeroed whole, padding included, which the copy below hands to the caller.
         kos_window w;
         kmemset(&w, 0, sizeof(w));
-        uint32_t const at = static_cast<uint32_t>(index);
-        if (c == nullptr or at != index or not thread_window_at(c, at, &w))
+        if (c == nullptr or not thread_window_at(c, index, &w))
         {
             return -KOS_EBADF;
         }
@@ -322,7 +321,7 @@ namespace kickos
         return 0;
     }
 
-    int port_reg_write_call(uintptr_t place, uintptr_t offset, uintptr_t value)
+    int port_reg_write_call(uint32_t place, uint32_t offset, uint32_t value)
     {
 #if KICKOS_ARCH_HAS_PORTS
         if (value > 0xffu)
@@ -850,23 +849,19 @@ namespace kickos
         }
     }
 
-    int frame_create_call(uintptr_t bytes, uintptr_t out)
+    int frame_create_call(uintptr_t bytes, uint32_t* out_cap)
     {
         Thread* const c = sched::current();
         if (not cap_check_authority(c, AUTH_MEMORY))
         {
             return -KOS_EPERM;
         }
-        int rc = cap_out_check(out);
-        if (rc != 0)
-        {
-            return rc;
-        }
-        uint32_t cap = KCAP_INVALID;
+        *out_cap = KCAP_INVALID;
         int obj = FRAME_RUN_NONE;
+        int rc = 0;
         {
             IrqLock lock;
-            rc = frame_create_stage(c, static_cast<size_t>(bytes), &cap, &obj, lock);
+            rc = frame_create_stage(c, static_cast<size_t>(bytes), out_cap, &obj, lock);
         }
         if (rc == 0)
         {
@@ -874,42 +869,28 @@ namespace kickos
             IrqLock lock;
             if (not aspace_reserve_run(obj))
             {
-                (void)handle_close(c, cap, lock); // the empty run: frees no frame
+                (void)handle_close(c, *out_cap, lock); // the empty run: frees no frame
                 rc = -KOS_ENOMEM;
             }
         }
         presync_release(rc == 0);
-        return static_cast<int>(cap_out_deliver(out, rc, cap));
+        return rc;
     }
 
-    int aspace_self_call(uintptr_t out)
+    int aspace_self_call(uint32_t* out_cap)
     {
+        IrqLock lock;
         Thread* const c = sched::current();
-        int rc = cap_out_check(out);
-        if (rc != 0)
-        {
-            return rc;
-        }
-        uint32_t cap = KCAP_INVALID;
-        {
-            IrqLock lock;
-            rc = cap_install(c, domain_handle(thread_domain(c)), CapType::CAP_ASPACE, CAP_TRANSFER,
-                             &cap);
-        }
-        return static_cast<int>(cap_out_deliver(out, rc, cap));
+        return cap_install(c, domain_handle(thread_domain(c)), CapType::CAP_ASPACE, CAP_TRANSFER,
+                           out_cap);
     }
 
-    int mem_count_call(uintptr_t which, uintptr_t out)
+    int mem_count_call(uint32_t which, uint32_t* out)
     {
         Thread* const c = sched::current();
         if (not cap_check_authority(c, AUTH_MEMORY))
         {
             return -KOS_EPERM;
-        }
-        int const rc = cap_out_check(out);
-        if (rc != 0)
-        {
-            return rc;
         }
         size_t count = 0;
         {
@@ -941,7 +922,8 @@ namespace kickos
             }
         }
         KICKOS_DEBUG_ASSERT(count <= UINT32_MAX);
-        return static_cast<int>(out_word_deliver(out, 0, static_cast<uint32_t>(count)));
+        *out = static_cast<uint32_t>(count);
+        return 0;
     }
 #endif
 }

@@ -447,19 +447,11 @@ namespace kickos
         }
     }
 
-    // Return index to the free-list tail. Reserved indices remain unavailable.
+    // Return index to the free-list tail: a dynamic one, no reserved slot being ever filled.
     // `e` must be this slot's entry; its obj field is overwritten by free-list links.
     inline void cap_run_free_release(CapEntry* const* run, uint32_t index, CapEntry* e,
                                      uint16_t* head)
     {
-        if (index < KICKOS_CAP_FIRST_DYNAMIC)
-        {
-            // Out of the list, but still a DEAD entry, so it must not keep the object handle
-            // it named: leave the null link pair a zeroed run carries. That keeps "a dead
-            // entry's obj holds the free-list links" true of every dead entry.
-            kcap_free_link(e, KCAP_FREE_NONE, KCAP_FREE_NONE);
-            return;
-        }
         uint16_t const self = kcap_free_ref(index);
         if (*head == KCAP_FREE_NONE)
         {
@@ -500,10 +492,8 @@ namespace kickos
     // Carve the slab and thread the free list. Call once, before any thread exists.
     void cap_slab_init();
 
-    // Seat "no stdout target" and "no far one": at boot, in each instance, and with a reset of
-    // the endpoint pool, so no cap_install_defaults seat and no note-site comparison can match a
-    // handle from a previous life. It drops the NAME and not the kernel's reference on that
-    // endpoint, so it is sound ONLY with that pool empty.
+    // Forget the standard output's endpoint. It drops the NAME and not its reference, so it is
+    // sound ONLY as part of resetting the endpoint pool.
     void cap_console_reset();
 
     // The one resolve chokepoint: validate a per-thread cap handle and return the named
@@ -634,38 +624,19 @@ namespace kickos
     // exit_current retry it still gates is conservative rather than load-bearing.
     bool cap_teardown_active();
 
-    // Seat (or re-seat) thread t's reserved stdout slot (index 0) as a SEND-ONLY (CAP_SIGNAL)
-    // copy of console endpoint `target`. This and cap_install_defaults are the only paths that
-    // seat the reserved slot, and nothing bumps its cap-gen: no holder may close it, and it names
-    // the published endpoint, a dead one included, until the next publish moves it. Takes the
-    // new ref BEFORE dropping any prior one, so re-seating the same endpoint never transiently
-    // frees it.
-    // False = nothing seated and any prior seat left exactly as it was.
-    bool cap_seat_stdout(Thread* t, int target, Held held);
+    // KOS_CAP_STDOUT resolves, in every task, to one entry of the kernel's own: a SEND-ONLY
+    // (CAP_SIGNAL) capability on the published console, a dead one included until the next
+    // publish, or on the far standard output. No table holds it, no budget pays for it and no
+    // holder may close it. Empty before a publish, and in a member of the console's own task.
 
-    // Seat `root`'s slot 0, and every later child's, on far endpoint `obj`, the composition's
-    // `stdout: /amp/N`, with a ref of the kernel's own. Touches no console state. Boot only.
-    bool cap_stdout_far_seat(Thread* root, int obj, Held held);
+    // Every task's standard output on far endpoint `obj`, the composition's `stdout: /amp/N`.
+    // Touches no console state. Boot only.
+    bool cap_stdout_far_seat(int obj, Held held);
 
-    // The reference a child of `t` seats its standard output with, taken: false where it is at
-    // its ceiling, and the spawn is then refused. True having taken nothing where no seat is owed.
-    bool cap_stdout_reserve(Task const* t);
-    // Gives back what cap_stdout_reserve took, for a spawn refused after it.
-    void cap_stdout_unreserve(Task const* t);
-
-    // The privileged default cap set for a freshly spawned child. Pre-publish it installs
-    // NOTHING (index 0 empty; write() takes the kernel console). Post-publish it seats
-    // a send-only (CAP_SIGNAL) copy of the console endpoint at index 0, or of the far standard
-    // output, on the reference cap_stdout_reserve took for the child.
-    void cap_install_defaults(Thread* child, Held held);
-
-    // Move the kernel's stdout-target ref to `obj_handle` AND seat `publisher`'s own slot 0 on
-    // it. Both refs are taken before either seat moves, and the new ones
-    // before the old are dropped, so a re-publish of the same endpoint never transiently frees it
-    // and a ceiling refusal leaves the prior arrangement intact. The kernel's own ref carries
-    // rights 0, the publisher's CAP_SIGNAL. The endpoint takes no send until cap_console_serve
-    // names its task. False = nothing changed.
-    bool cap_console_publish(Thread* publisher, int obj_handle, Held held);
+    // Every task's standard output on `obj_handle`, the senders parked on the console before it
+    // moved there. The entry's reference carries rights 0. The endpoint takes no send until
+    // cap_console_serve names its task. False = nothing changed.
+    bool cap_console_publish(int obj_handle, Held held);
 
     // A console driver's create publishes through the creator's endpoint capability `e`, which must hold
     // HANDOUT, for `served_by`, the task whose end is the console's death. One not holding WAIT
@@ -673,11 +644,10 @@ namespace kickos
     // publish leaves `e` holding WAIT and HANDOUT. Returns 0, -KOS_EBADF (its endpoint is gone),
     // -KOS_EACCES (no HANDOUT), -KOS_EBUSY (the console's registers held by a thread outside
     // `served_by`) or -KOS_EOVERFLOW (a counter at its ceiling); a refusal changes nothing.
-    int cap_console_publish_through(Thread* publisher, CapEntry* e, Task* served_by, Held held);
+    int cap_console_publish_through(CapEntry* e, Task* served_by, Held held);
 
     // `t` serves the published console from here on (task_console_serve), and its endpoint takes
-    // sends until `t` ends; a null `t` leaves it taking none. A member of `t` whose stdout names
-    // the console loses that seat.
+    // sends until `t` ends; a null `t` leaves it taking none.
     void cap_console_serve(Task* t, Held held);
 
     // The task serving the published console ended: no send is taken there from here on, the
@@ -743,9 +713,8 @@ namespace kickos
     // other kind. task_usage's arm for these kinds.
     uint32_t task_object_usage(Task const* t, BudgetKind kind);
 
-    // Check a spawn's grants, and the console endpoint it seats as the child's standard output,
-    // against the destination task's budgets. Count each object once, including notifications
-    // retained by granted IRQs. `spawner` holds every grant's source.
+    // Check a spawn's grants against the destination task's budgets. Count each object once,
+    // including notifications retained by granted IRQs. `spawner` holds every grant's source.
     [[nodiscard]] bool task_object_admit_grants(Task const* t, Thread* spawner,
                                                 kos_cap_grant const* grants, int n);
 

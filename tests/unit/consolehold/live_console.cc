@@ -5,7 +5,7 @@
 // kernel/syscall/cap.cc, kernel/task/task.cc and kernel/thread/park.cc: a send parks on it while
 // its task lives, receiver or not, until that task's end refuses it where nothing else can serve
 // it; a send of no deadline never parks; and a publish onto another endpoint, of a live console or
-// a dead one, moves every stdout seat naming it and every sender parked on it.
+// a dead one, moves every thread's stdout and every sender parked on it.
 
 #include <string.h>
 
@@ -71,7 +71,7 @@ namespace
         IrqLock lock;
         int const handle = kernel().endpoints.handle_for(kernel().endpoints.index_of(l->ep));
         ASSERT_EQ(cap_install(l->writer, handle, CapType::CAP_ENDPOINT, CAP_SIGNAL, &l->cap), 0);
-        ASSERT_TRUE(cap_console_publish(l->writer, handle, lock));
+        ASSERT_TRUE(cap_console_publish(handle, lock));
         if (serve)
         {
             cap_console_serve(l->served, lock);
@@ -602,15 +602,12 @@ TEST_F(ConsoleLive, a_writer_moved_onto_a_console_whose_driver_already_waits_is_
     g_parked_on_send = false;
     wake_next_park([](Thread* parked) {
         g_parked_on_send = parked->wait_kind == WAIT_EP_SEND;
-        Thread* const publisher = seat_pool(2, PRIO_WRITER - 1);
-        detach_ready(publisher);
-        attach_caps(publisher, KICKOS_SEAM_CAP_WIDTH);
         Live next = g_live;
         next.ep = endpoint();
         park_receiver(&next);
         IrqLock lock;
         int const handle = kernel().endpoints.handle_for(kernel().endpoints.index_of(next.ep));
-        ASSERT_TRUE(cap_console_publish(publisher, handle, lock));
+        ASSERT_TRUE(cap_console_publish(handle, lock));
         cap_console_serve(g_live.served, lock);
     });
     int32_t const rc = endpoint_send(KOS_CAP_STDOUT, reinterpret_cast<uintptr_t>(g_live.buf),
@@ -676,15 +673,12 @@ TEST_F(ConsoleLive, a_writer_parked_on_a_replaced_console_moves_to_the_new_one)
     memset(g_next_buf, 0, sizeof(g_next_buf));
     wake_next_park([](Thread* parked) {
         g_parked_on_send = parked->wait_kind == WAIT_EP_SEND;
-        Thread* const publisher = seat_pool(1, PRIO_WRITER - 1);
-        detach_ready(publisher);
-        attach_caps(publisher, KICKOS_SEAM_CAP_WIDTH);
         Endpoint* const next = endpoint();
         uint32_t wait_cap = KCAP_INVALID;
         {
             IrqLock lock;
             g_next_console = kernel().endpoints.handle_for(kernel().endpoints.index_of(next));
-            ASSERT_TRUE(cap_console_publish(publisher, g_next_console, lock));
+            ASSERT_TRUE(cap_console_publish(g_next_console, lock));
             cap_console_serve(g_live.served, lock);
             g_moved = parked->wait_kind == WAIT_EP_SEND and parked->wait_obj == next
                       and parked->wait_queue == &next->send_waiters
@@ -711,14 +705,14 @@ TEST_F(ConsoleLive, a_writer_parked_on_a_replaced_console_moves_to_the_new_one)
     EXPECT_EQ(rc, 4) << "the writer was not served by the new console";
     EXPECT_EQ(g_next_rc, 4);
     EXPECT_EQ(memcmp(g_next_buf, "abcd", 4), 0);
-    EXPECT_EQ(cap_slot(g_live.writer->caps, KOS_CAP_STDOUT)->obj, g_next_console)
+    EXPECT_EQ(cap_lookup(g_live.writer, KOS_CAP_STDOUT)->obj, g_next_console)
         << "the writer's stdout still names the replaced console";
     EXPECT_EQ(cap_console_endpoint()->console, EP_CONSOLE_SERVED);
 }
 
-// A restart after the console's death publishes onto another endpoint: the seat naming the dead
-// console follows it, and the next send is taken there.
-TEST_F(ConsoleLive, a_stdout_seat_on_a_dead_console_follows_the_restarts_publish)
+// A restart after the console's death publishes onto another endpoint: the standard output that
+// named the dead console follows it, and the next send is taken there.
+TEST_F(ConsoleLive, a_stdout_on_a_dead_console_follows_the_restarts_publish)
 {
     ASSERT_NO_FATAL_FAILURE(stage(&g_live, true));
     {
@@ -729,18 +723,15 @@ TEST_F(ConsoleLive, a_stdout_seat_on_a_dead_console_follows_the_restarts_publish
                             sizeof(g_live.buf), KOS_LIMIT_NONE),
               -KOS_ECONNREFUSED)
         << "a send was taken by a console whose task ended";
-    Thread* const publisher = seat_pool(2, PRIO_WRITER - 1);
-    detach_ready(publisher);
-    attach_caps(publisher, KICKOS_SEAM_CAP_WIDTH);
     Endpoint* const next = endpoint();
     int handle = -1;
     {
         IrqLock lock;
         handle = kernel().endpoints.handle_for(kernel().endpoints.index_of(next));
-        ASSERT_TRUE(cap_console_publish(publisher, handle, lock));
+        ASSERT_TRUE(cap_console_publish(handle, lock));
         cap_console_serve(task(1), lock);
     }
-    EXPECT_EQ(cap_slot(g_live.writer->caps, KOS_CAP_STDOUT)->obj, handle)
+    EXPECT_EQ(cap_lookup(g_live.writer, KOS_CAP_STDOUT)->obj, handle)
         << "the writer's stdout still names the dead console";
     g_receiver = nullptr;
     g_live.ep = next;
@@ -752,8 +743,7 @@ TEST_F(ConsoleLive, a_stdout_seat_on_a_dead_console_follows_the_restarts_publish
     EXPECT_EQ(memcmp(g_receiver_buf, "abcd", 4), 0);
 }
 
-// The first publish seats every live thread whose standard output is empty, as a later one moves
-// the seats naming the console it replaces: a thread spawned before it writes to the service.
+// A publish reaches every thread: one spawned before the first writes to the service.
 TEST_F(ConsoleLive, a_thread_spawned_before_the_first_publish_writes_to_the_service)
 {
     Thread* const early = seat_pool(0, PRIO_WRITER);
@@ -763,17 +753,14 @@ TEST_F(ConsoleLive, a_thread_spawned_before_the_first_publish_writes_to_the_serv
         sched::reschedule(nullptr, lock);
     }
     ASSERT_EQ(sched::current(), early);
-    ASSERT_EQ(cap_slot(early->caps, KOS_CAP_STDOUT)->type, static_cast<uint8_t>(CapType::CAP_EMPTY))
+    ASSERT_EQ(cap_lookup(early, KOS_CAP_STDOUT), nullptr)
         << "fixture: the early thread already has a standard output";
-    Thread* const publisher = seat_pool(2, PRIO_WRITER - 1);
-    detach_ready(publisher);
-    attach_caps(publisher, KICKOS_SEAM_CAP_WIDTH);
     g_live.ep = endpoint();
     memcpy(g_live.buf, "abcd", sizeof(g_live.buf));
     {
         IrqLock lock;
         int const handle = kernel().endpoints.handle_for(kernel().endpoints.index_of(g_live.ep));
-        ASSERT_TRUE(cap_console_publish(publisher, handle, lock));
+        ASSERT_TRUE(cap_console_publish(handle, lock));
         cap_console_serve(task(0), lock);
     }
     park_receiver(&g_live);

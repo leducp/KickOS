@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Philippe Leduc
 //
 // A thread of the task serving the published console holds no stdout: the REAL kernel/syscall/
-// cap.cc seats none at its spawn and empties one a publish finds, and the REAL
+// cap.cc resolves none for it, and the REAL
 // kernel/init/console.cc then refuses its line at once instead of waiting.
 
 #include <string.h>
@@ -20,6 +20,7 @@
 #include <kickos/thread.h>
 
 #include <kickos/sys/errno.h>
+#include <kickos/sys/rights.h>
 
 #include "device_seam.h"
 #include "isolated_arm.h"
@@ -40,14 +41,14 @@ namespace
 
     bool g_member_parked = false;
 
-    uint8_t stdout_type(Thread const* t)
+    bool has_stdout(Thread* t)
     {
-        return cap_slot(t->caps, KOS_CAP_STDOUT)->type;
+        IrqLock lock;
+        return cap_lookup(t, KOS_CAP_STDOUT) != nullptr;
     }
 }
 
-// The driver's thread is spawned after the publish, as every bring-up spawns it: its stdout stays
-// empty, while a client spawned at the same point gets the console. Its print then finds no
+// A thread of the driver's task finds no standard output, while any other thread's is the console. Its print then finds no
 // endpoint, and the kernel console, published, refuses the line without waiting.
 TEST_F(ConsoleOwnTask, a_driver_thread_spawned_after_the_publish_has_no_stdout_and_its_print_is_refused)
 {
@@ -57,8 +58,6 @@ TEST_F(ConsoleOwnTask, a_driver_thread_spawned_after_the_publish_has_no_stdout_a
         attach_caps(member, KICKOS_SEAM_CAP_WIDTH);
         Thread* const client = seat_pool(1, PRIO_OTHER);
         attach_caps(client, KICKOS_SEAM_CAP_WIDTH);
-        Thread* const publisher = seat_pool(2, PRIO_OTHER);
-        attach_caps(publisher, KICKOS_SEAM_CAP_WIDTH);
         Task* const served = task(0);
         join_task(member, served);
         {
@@ -66,17 +65,10 @@ TEST_F(ConsoleOwnTask, a_driver_thread_spawned_after_the_publish_has_no_stdout_a
             sched::reschedule(nullptr, lock);
         }
         ASSERT_EQ(sched::current(), member);
-        ASSERT_TRUE(deviceseam::publish(publisher, endpoint(), served));
-        {
-            IrqLock lock;
-            ASSERT_TRUE(cap_stdout_reserve(member->task));
-            cap_install_defaults(member, lock);
-            ASSERT_TRUE(cap_stdout_reserve(client->task));
-            cap_install_defaults(client, lock);
-        }
-        EXPECT_EQ(stdout_type(client), static_cast<uint8_t>(CapType::CAP_ENDPOINT))
+        ASSERT_TRUE(deviceseam::publish(endpoint(), served));
+        EXPECT_TRUE(has_stdout(client))
             << "fixture: a client spawned after the publish did not get the console";
-        EXPECT_EQ(stdout_type(member), static_cast<uint8_t>(CapType::CAP_EMPTY))
+        EXPECT_FALSE(has_stdout(member))
             << "the console's own task got the console as its stdout";
         char const line[] = "line\n";
         EXPECT_EQ(endpoint_send(KOS_CAP_STDOUT, reinterpret_cast<uintptr_t>(line), 5,
@@ -90,8 +82,7 @@ TEST_F(ConsoleOwnTask, a_driver_thread_spawned_after_the_publish_has_no_stdout_a
     });
 }
 
-// The publisher serves the console from its own task: the publish that seats its stdout on the
-// console empties that seat again once its task is named.
+// The publisher serves the console from its own task, so it finds no standard output either.
 TEST_F(ConsoleOwnTask, a_publish_for_the_callers_own_task_leaves_its_stdout_empty)
 {
     run_isolated([]() {
@@ -103,10 +94,65 @@ TEST_F(ConsoleOwnTask, a_publish_for_the_callers_own_task_leaves_its_stdout_empt
         Endpoint* const ep = endpoint();
         int const idx = kernel().endpoints.index_of(ep);
         uint32_t const refs_before = kernel().endpoints.refs()[idx];
-        ASSERT_TRUE(deviceseam::publish(publisher, ep, served));
-        EXPECT_EQ(stdout_type(publisher), static_cast<uint8_t>(CapType::CAP_EMPTY))
+        ASSERT_TRUE(deviceseam::publish(ep, served));
+        EXPECT_FALSE(has_stdout(publisher))
             << "the publisher's stdout names the console its own task serves";
         EXPECT_EQ(kernel().endpoints.refs()[idx], refs_before + 1u)
-            << "the emptied seat kept its reference";
+            << "one reference, the kernel's, for every thread's standard output";
+    });
+}
+
+// The task that served the console before is a client of the next one, like any other.
+TEST_F(ConsoleOwnTask, a_task_that_served_an_earlier_console_prints_to_the_next)
+{
+    run_isolated([]() {
+        deviceseam::reset();
+        Thread* const before = seat_pool(0, PRIO_MEMBER);
+        attach_caps(before, KICKOS_SEAM_CAP_WIDTH);
+        Task* const first = task(0);
+        join_task(before, first);
+        Thread* const after = seat_pool(1, PRIO_MEMBER);
+        attach_caps(after, KICKOS_SEAM_CAP_WIDTH);
+        Task* const second = task(1);
+        join_task(after, second);
+        ASSERT_TRUE(deviceseam::publish(endpoint(), first));
+        EXPECT_FALSE(has_stdout(before));
+        EXPECT_TRUE(has_stdout(after));
+        ASSERT_TRUE(deviceseam::publish(endpoint(), second));
+        EXPECT_TRUE(has_stdout(before));
+        EXPECT_FALSE(has_stdout(after));
+    });
+}
+
+// Capability 0 is one entry for every thread: a task that could close it or narrow it would take the
+// standard output away from all of them.
+TEST_F(ConsoleOwnTask, no_task_closes_or_narrows_the_standard_output)
+{
+    run_isolated([]() {
+        deviceseam::reset();
+        Thread* const hostile = seat_pool(0, PRIO_MEMBER);
+        attach_caps(hostile, KICKOS_SEAM_CAP_WIDTH);
+        join_task(hostile, task(0));
+        Thread* const other = seat_pool(1, PRIO_OTHER);
+        attach_caps(other, KICKOS_SEAM_CAP_WIDTH);
+        join_task(other, task(1));
+        Endpoint* const ep = endpoint();
+        int const idx = kernel().endpoints.index_of(ep);
+        ASSERT_TRUE(deviceseam::publish(ep, task(2)));
+        IrqLock lock;
+        uint32_t const refs = kernel().endpoints.refs()[idx];
+        CapEntry const before = *cap_lookup(other, KOS_CAP_STDOUT);
+        EXPECT_EQ(cap_narrow(hostile, KOS_CAP_STDOUT, 0u, lock), -KOS_EPERM);
+        EXPECT_EQ(cap_narrow(hostile, KOS_CAP_STDOUT, CAP_RIGHTS_ALL, lock), -KOS_EPERM);
+        EXPECT_EQ(handle_close(hostile, KOS_CAP_STDOUT, lock), -KOS_EPERM);
+        for (Thread* const t : {hostile, other})
+        {
+            CapEntry const* const e = cap_lookup(t, KOS_CAP_STDOUT);
+            ASSERT_NE(e, nullptr) << "a thread lost its standard output";
+            EXPECT_EQ(e->obj, before.obj);
+            EXPECT_EQ(e->rights, CAP_SIGNAL);
+            EXPECT_EQ(cap_badge(*e), static_cast<uint32_t>(KOS_RIGHT_WRITE));
+        }
+        EXPECT_EQ(kernel().endpoints.refs()[idx], refs);
     });
 }

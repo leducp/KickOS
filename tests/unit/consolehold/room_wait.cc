@@ -153,7 +153,7 @@ TEST_F(ConsoleRoom, a_writer_waiting_for_room_is_woken_by_a_publish_and_refused)
         stage(kTxLine);
         wake_next_park([](Thread* parked) {
             g_park_kind = parked->wait_kind;
-            ASSERT_TRUE(deviceseam::publish(parked, endpoint(), task(0)));
+            ASSERT_TRUE(deviceseam::publish(endpoint(), task(0)));
         });
         EXPECT_EQ(kconsole_write_user(kLine.data(), kLine.size(), true), -KOS_EBUSY);
         EXPECT_EQ(g_park_kind, WAIT_CONSOLE) << "the writer did not sleep on the console";

@@ -173,18 +173,17 @@ namespace kickos
                 {
                     char* const name = host<char>(uva(EDIT_PARAMS, PROGRAM_AT));
                     memcpy(name, instance, strlen(instance) + 1u);
-                    uint32_t* const o = host<uint32_t>(uva(EDIT_PARAMS, PROGRAM_AT + 8));
-                    *o = KCAP_INVALID;
+                    uint32_t cap = KCAP_INVALID;
                     int32_t const rc =
-                        err(call_as(main_, KOS_SYS_WATCH,
-                                    watch_spec(KOS_WATCH_INSTANCE, KOS_INSTANCE_STARTABLE),
-                                    program_for(main_), watch_copy_, uva(EDIT_PARAMS, PROGRAM_AT),
-                                    uva(EDIT_PARAMS, PROGRAM_AT + 8)));
+                        value(call_as(main_, KOS_SYS_WATCH,
+                                      watch_spec(KOS_WATCH_INSTANCE, KOS_INSTANCE_STARTABLE),
+                                      program_for(main_), watch_copy_, uva(EDIT_PARAMS, PROGRAM_AT)),
+                              &cap);
                     if (rc != 0)
                     {
                         return rc;
                     }
-                    return *o;
+                    return cap;
                 }
 
                 uint32_t pending() const

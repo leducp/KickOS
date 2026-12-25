@@ -83,7 +83,7 @@ namespace
             Endpoint* const console = endpoint();
             published_handle = kernel().endpoints.handle_for(kernel().endpoints.index_of(console));
         }
-        ASSERT_TRUE(cap_console_publish(c->driver, published_handle, lock));
+        ASSERT_TRUE(cap_console_publish(published_handle, lock));
         cap_console_serve(task(0), lock);
         c->sender->ipc.buf = reinterpret_cast<uintptr_t>(c->sender_buf);
         c->sender->ipc.len = sizeof(c->sender_buf);

@@ -57,7 +57,7 @@ namespace
         }
         ASSERT_EQ(sched::current(), g_writer);
         g_served = task(0);
-        ASSERT_TRUE(deviceseam::publish(g_writer, endpoint(), g_served));
+        ASSERT_TRUE(deviceseam::publish(endpoint(), g_served));
         deviceseam::g_window_free = false;
     }
 
@@ -138,7 +138,7 @@ TEST_F(ConsoleRefused, a_user_write_after_a_restarts_publish_is_refused)
         ASSERT_EQ(deviceseam::g_reclaims, 1u);
         Endpoint* const ep = cap_console_endpoint();
         ASSERT_NE(ep, nullptr);
-        ASSERT_TRUE(deviceseam::publish(g_writer, ep, task(1)));
+        ASSERT_TRUE(deviceseam::publish(ep, task(1)));
         EXPECT_EQ(write_user("line\n"), -KOS_EBUSY);
         EXPECT_FALSE(g_writer_parked);
         EXPECT_EQ(deviceseam::g_wire, diag::kConsoleReclaimed);

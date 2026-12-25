@@ -691,7 +691,7 @@ TEST(CapTable, reserved_plane_is_never_handed_out)
     ASSERT_NO_FATAL_FAILURE(fresh(&list, &run, &head));
     for (uint32_t i = 0; i < FIRST; i++)
     {
-        set_type(run, i, CapType::CAP_ENDPOINT); // the kernel's stdout seat's shape
+        set_type(run, i, CapType::CAP_ENDPOINT);
     }
 
     for (uint32_t n = 0; n < SPAN; n++)
@@ -712,23 +712,11 @@ TEST(CapTable, reserved_plane_is_never_handed_out)
         }
     }
     EXPECT_TRUE(reserved_intact) << "the reserved plane is what it was before the refusals";
-
-    // Closing a reserved slot must not put it in the list: it is the kernel's to re-seat,
-    // and an own create that could land there would alias a well-known name. clear() zeroes
-    // every obj, so without the marker the case passes either way.
-    CapEntry* reserved = cap_slot(run, KOS_CAP_STDOUT);
-    reserved->obj = 0x5AA5;
-    close_at(run, KOS_CAP_STDOUT, &head);
-    EXPECT_EQ(head, KCAP_FREE_NONE) << "releasing a reserved index adds nothing to the list";
-    // Out of the list, but still a DEAD entry, so obj must carry the null link pair or the
-    // "a dead entry holds its free-list links in obj" invariant is not universal.
-    EXPECT_EQ(reserved->obj, 0u) << "and the closed reserved entry keeps no stale object handle";
-    EXPECT_EQ(take(run, &head), KCAP_NO_SLOT) << "so the table is still full";
 }
 
 // A runless thread has capacity 0, and a run whose list was never threaded is the same
 // thing: both must refuse. KCAP_FREE_NONE is 0, so a zeroed TCB fails CLOSED instead of
-// handing out slot 0, the kernel's stdout seat.
+// handing out slot 0, which names the standard output.
 TEST(CapTable, no_list_is_refused)
 {
     uint16_t head = KCAP_FREE_NONE;

@@ -19,10 +19,10 @@ register-based (`sys/abi.h`), so a result too wide for one register is either sp
 ABI's return-register pair or written through a caller-supplied **out-pointer**: the stub allocates
 a local, passes its address, and the kernel stores the result there.
 
-The receive path is the canonical example, because its result is a STRUCT and no register pair can
-carry it. `kos_reply_recv` takes a `struct kos_reply_recv_opts*` with a `struct kos_recv_info`
-nested in it, and the kernel, running privileged, stores the badge and the reply capability
-through that nested member. Likewise a struct-TAKING syscall, thread spawn, copies the caller's
+The receive path is the canonical example of the second, because its result is a STRUCT and no
+register pair can carry it. `kos_reply_recv` takes a `struct kos_reply_recv_opts*` with a
+`struct kos_recv_info` nested in it, and the kernel, running privileged, stores the badge and the
+reply capability through that nested member. Likewise a struct-TAKING syscall, thread spawn, copies the caller's
 struct into kernel memory before reading its fields. In both directions the
 kernel issues a **typed memory access** through a pointer the caller chose. A typed access has an
 alignment precondition, and the kernel did not pick the pointer.
@@ -30,9 +30,17 @@ alignment precondition, and the kernel did not pick the pointer.
 **The first question is therefore whether the pointer needs to exist at all**, and the cheapest
 guard is the one with no subject. A 64-bit scalar fits the return-register pair on every ISA in
 this fleet, so the monotonic clock read, on a board where it is a syscall, hands its value back in
-registers and has no out-pointer to align, to bound, or to reject. That is not an optimisation; it
-removes a whole failure mode from
-the ABI, and the next section is what that failure mode costs when it is left in.
+registers and has no out-pointer to align, to bound, or to reject. A status and one 32-bit value fit
+the same pair, so a call that creates a capability answers its handle there too. The caller still
+passes a pointer to the C function, but the store through it is the caller's own, made in user mode:
+the hardware checks it, and a bad pointer faults the program that chose it. That is not an
+optimisation; it removes a whole failure mode from the ABI, and the next section is what that
+failure mode costs when it is left in.
+
+What moves with the store is one question: what if it faults after the kernel has acted? A capability
+nobody was told of still sits in the caller's table and is swept when its thread ends. The library
+also writes "no capability" to the word before the trap, so a bad pointer faults before there is
+anything to lose.
 
 ## Alignment is a hardware property, and it is not uniform
 

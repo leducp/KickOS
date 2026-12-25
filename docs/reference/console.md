@@ -177,9 +177,12 @@ A node's tasks write their own UART, or another node's console as an ordinary cr
 - The writing node's composition names that port as its standard output, `stdout: /amp/N`; the
   host tool refuses a port this node serves or no other node does, and a node's standard output
   that reaches no console: `stdout: kernel` on a node whose entry is `none`, or a chain of relays
-  that loops or ends there. The kernel seats every thread's capability 0 on the far endpoint at
-  boot (`cap_stdout_far_seat`), touching no console state, and refuses a spawn whose child it
-  cannot seat there.
+  that loops or ends there. The kernel points the standard output of every thread at the far
+  endpoint at boot (`cap_stdout_far_seat`), touching no console state. A console published on that
+  node takes its place: a writer waiting for the peer's answer still gets it, and its next chunk goes
+  to the console. A writer waiting for a slot of the peer's ring is not woken by the publish: it goes
+  to the console once the peer frees a slot, so a peer that never does holds it. No composed system
+  reaches either case, the host tool refusing a console driver beside `stdout: /amp/N`.
 - A write is then far sends of up to `KOS_EP_MSG_MAX` bytes each, and a far
   send is a rendezvous: each returns only once the relay has received it, after waiting for a slot
   of its port's lane of the call ring toward the owner where that lane is full
@@ -189,7 +192,7 @@ A node's tasks write their own UART, or another node's console as an ordinary cr
   moved back under it, or `EINVAL`. The atomic unit stays one chunk: the relay writes a message in
   one write, so a message longer than `KICKOS_KCONSOLE_CHUNK` can meet another writer's bytes at the
   owner console's chunk boundary.
-- The relay forwards under its own badge, its standard output seat holding `write` alone, so a
+- The relay forwards under its own badge, its standard output holding `write` alone, so a
   forwarded request that needs `read` or `control` is refused by the console and answered empty.
 - The relay runs at the priority its composition gives it. A relay that never runs, starved or
   stopped, leaves its blocking writers waiting, as a pipe nobody reads does. The relay is one
@@ -280,13 +283,15 @@ worse than losing the line.
 `kos_print` and libc's `_write` all write through it, so `kos_print` blocks where `write(1)` would
 and, for a task that set O_NONBLOCK, stops where it would wait. `stdout_write` sends on capability
 0, and a receiver taking fewer bytes than a chunk, none included, is offered the rest again there:
-the rendezvous consumed the receive, so the next send parks until the driver receives again and
-the retry never spins. An empty capability 0 (`-KOS_EBADF`) is a standard output of the kernel
-console, which takes the line until a console is published and refuses it `-KOS_EBUSY` from then
-on. Capability 0 is the kernel's seat: no holder may close or narrow it (`-KOS_EPERM`), and it
-names the published endpoint, a dead one included, until the next publish moves it, in every
-console state. `kconsole_write_all`, the entry for a writer that starts at the kernel console,
-sends to `stdout_write` what the kernel console refused with `-KOS_EBUSY`.
+the rendezvous consumed the receive, so the next send parks until the driver receives again and the
+retry never spins. An empty capability 0 (`-KOS_EBADF`) is a standard output of the kernel console,
+which takes the line until a console is published and refuses it `-KOS_EBUSY` from then on.
+Capability 0 is one entry of the kernel's for every thread (`stdout_entry`,
+`kernel/syscall/cap.cc`), held in no thread's table: no holder may close or narrow it
+(`-KOS_EPERM`), it counts in no task's ENDPOINTS budget, and it names the published endpoint, a dead
+one included, until the next publish moves it, in every console state. `kconsole_write_all`, the
+entry for a writer that starts at the kernel console, sends to `stdout_write` what the kernel
+console refused with `-KOS_EBUSY`.
 
 **A refusal ends the write, as `write(2)` ends.** Any other answer of the send, and any refusal of
 the kernel console, stops `stdout_write` where it stands: it reports the bytes that went and that
@@ -325,8 +330,8 @@ is the measurement states which at the call, `KICKOS_KCONSOLE_MEASURED(DROP, buf
 compiles.
 
 **A thread of the task that serves the console has no capability 0.** A send there would wait on
-the very receiver that is sending, so neither the spawn nor a publish seats one in it, and a
-publish empties the one a member already holds (`cap_console_serve`). Its `kos_print`, `printf`,
+the very receiver that is sending, so the lookup of capability 0 answers a member nothing
+(`stdout_entry_of`), until a publish names another task. Its `kos_print`, `printf`,
 `std::terminate` and exception reports take the kernel console, which refuses the line at once
 (`-KOS_EBUSY`), RTT included. A driver that needs a line on the wire writes it through its own
 device path.
@@ -614,21 +619,20 @@ to a thread of any other task is refused `-KOS_EBUSY`; a window is taken only at
 other path moves one. Every holder the reclaim waits for is therefore a member of the task whose
 end it follows, which that end slays, so the reclaim always comes.
 
-**A publish onto another endpoint moves stdout with it, and the writers parked on the old one
-(ruled 2026-11-25).** Every thread's capability 0 naming the console it replaces, a dead one
-included, is seated on the new endpoint, and every sender parked on the replaced one moves, in its
-order, to the new one's queue and keeps waiting there under its own deadline, its donation
-following it to the new server (`senders_move`, `kernel/syscall/cap.cc`). The serve that names
-the console's task hands the work waiting on it, held kernel records first, then writers in their
-order, to a driver already parked receiving there, through the take a receive runs
-(`endpoint_pair_waiting`), under the same lock: each time to the highest-priority receiver that may
-take, a dying one passed over, and only where the map loaded admits every store into it, both
-sides staying parked otherwise. A restart publishing the same endpoint again leaves every seat as it is, and the
-endpoint takes sends again once its task is named. **The first publish seats every live thread's
-empty capability 0** on the console the same way, one admission per task, a task its budget
-refuses keeping its empty seats; the console's own task is emptied again as it is named
-(`cap_console_serve`). So a thread spawned before the first publish writes to the service after
-it, and the kernel console refuses only a thread no seat could reach.
+**A publish moves the standard output of every thread, and the writers parked on the old console
+(ruled 2026-11-25).** Capability 0 is one entry, so the publish writes it once and every thread's
+next write goes to the new endpoint: a thread spawned before the first publish, one spawned during a
+publish, and one of the task that served the console before, if it still lives. No task's budget is
+asked. Every sender parked on the replaced endpoint moves, in its order, to the new one's queue and
+keeps waiting there under its own deadline, its donation following it to the new server
+(`senders_move`, `kernel/syscall/cap.cc`). The serve that names the console's task hands the work
+waiting on it, held kernel records first, then writers in their order, to a driver already parked
+receiving there, through the take a receive runs (`endpoint_pair_waiting`), under the same lock:
+each time to the highest-priority receiver that may take, a dying one passed over, and only where
+the map loaded admits every store into it, both sides staying parked otherwise. A restart publishing
+the same endpoint again changes no standard output, and the endpoint takes sends again once its task
+is named. From the first publish on, the threads of the console's own task are the only ones with no
+standard output.
 
 **From the task's end on, the console endpoint hands a line to no receiver** (`EP_CONSOLE_ENDED`,
 `endpoint_takes_to` in `kernel/syscall/syscall_internal.h`), though a receiver of it may still
@@ -744,7 +748,7 @@ sequence with the console publish call instead, being the handover demo rather t
 **Publish and driver start are ONE atomic act.** A console driver's create refuses, before it
 publishes, everything it can know: the endpoint, the window, and the lines, which it claims first,
 the kernel console's own among them (`architecture.md`, "A packaged driver's create"). A publish leaves
-`g_stdout_target` naming an endpoint with no receiver while the task it was published for lives,
+the standard output naming an endpoint with no receiver while the task it was published for lives,
 and every task started afterwards then parks on its first `printf` until a receiver comes. The
 kernel cannot tell "published" from "published and served", so the publisher starts no
 console-dependent task before the wait below ends. A create that fails past the publish ends
@@ -767,10 +771,10 @@ endpoint outlives the instances
 of its driver: a restart's create publishes the SAME endpoint again through that HANDOUT, which
 seats the init's WAIT and hands the console over and the new driver on it, and the init narrows,
 as the first start did. The init drops the endpoint once its driver is out of restarts, which
-leaves it dead for good and refuses every sender parked there; the seats still name it, so the
-next publish moves them. Neither drop tears
+leaves it dead for good and refuses every sender parked there; the standard output still names
+it until the next publish. Neither drop tears
 the endpoint down, because the kernel holds its own
-`g_stdout_target` reference.
+reference on it through the standard output.
 
 **The handover ends only once the driver is proven to receive.** After the drop, the init waits on
 the driver task's watch until the task reads `KOS_TASK_READY`, a member having waited on the
@@ -815,13 +819,12 @@ driver acts on the op, and a missing one is refused `-KOS_EACCES`: `KOS_UART_REA
 `KOS_UART_SET_MODE` and `KOS_UART_CONFIGURE` need `control`, and `KOS_UART_WRITE`, `KOS_UART_STATS`
 and `KOS_UART_DRAIN` need `write`, as does a plain send, which a driver drops without it and counts
 nowhere a writer reads. `KOS_UART_STATS` answers every receive and IRQ counter as 0 to a caller
-without `read`, their timing being the console's input, and states none of them as measured. Every task's stdout seat carries `write`
-alone: the kernel seats it with
-`KOS_RIGHT_WRITE` and delivers its own held records under that badge. A task that reads the
-console or sets its mode holds a use of the console's path, `uses: [{ path: /svc/console, rights:
-[read] }]`, whose badge the init mints; a use of the console names the rights it holds, of those
-the driver declares (`kickos_add_driver(... RIGHTS write read control)`), and admission refuses one
-naming none.
+without `read`, their timing being the console's input, and states none of them as measured. Every
+task's standard output carries `write` alone: the kernel badges it with `KOS_RIGHT_WRITE` and
+delivers its own held records under that badge. A task that reads the console or sets its mode holds
+a use of the console's path, `uses: [{ path: /svc/console, rights: [read] }]`, whose badge the init
+mints; a use of the console names the rights it holds, of those the driver declares
+(`kickos_add_driver(... RIGHTS write read control)`), and admission refuses one naming none.
 
 | op | answer |
 | --- | --- |

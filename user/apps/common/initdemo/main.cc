@@ -51,9 +51,9 @@ namespace
         return count;
     }
 
-    // Post-publish worker: an ordinary app that just prints. Its cap 0 was seated to
-    // the published endpoint by cap_install_defaults at spawn, so _write sends there and the
-    // sink counts the bytes.
+    // Post-publish worker: an ordinary app that just prints. Every thread's
+    // standard output is the published endpoint, so _write sends there and the sink counts the
+    // bytes.
     void worker(void*)
     {
         fwrite(WORKER_PAYLOAD, 1, PAYLOAD_LEN, stdout);
@@ -65,8 +65,8 @@ namespace
 
 int main(int, char**)
 {
-    // The poison write: main's cap 0 is EMPTY (main was spawned before any publish), so this
-    // send fails and falls back to the debug console. Must run BEFORE publish.
+    // The poison write: capability 0 names nothing before a publish, so this send fails and falls
+    // back to the debug console. Must run BEFORE publish.
     printf("[init] pre-publish\n");
     fflush(stdout);
 
@@ -105,7 +105,7 @@ int main(int, char**)
     // Drop main's own WAIT so the sink is the sole receiver; the endpoint stays to ask its count.
     (void)kos_cap_narrow(ep, kickos::driver::KOS_DRV_HANDOVER_KEPT);
 
-    // Spawn the printing worker AFTER publish, so its cap 0 is seated to the endpoint.
+    // Spawned after the publish, so what the worker prints reaches the sink.
     auto const w = kos::thread::create(worker, nullptr, "worker", WORKER_PRIO);
     if (not w.valid())
     {
