@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: CECILL-C
+# Copyright (c) 2026 Philippe Leduc
+#
+# Captured on esp32c6-wroom from its reset on, the cut lines of the boot before it left out.
+ESP-ROM:esp32c6-20220919
+Build:Sep 19 2022
+rst:0x1 (POWERON),boot:0xc (SPI_FAST_FLASH_BOOT)
+SPIWP:0xee
+mode:DIO, clock div:2
+load:0x40800000,len:0x13bf8
+entry 0x40800000
+
+  ==============================================
+                  KickOS unknown
+  ==============================================
+   board   esp32c6-wroom
+   arch    rv32imac
+   cpu     rv32imac_zicsr_zifencei
+   mpu     enforce
+   sched   tickless
+   build   2026-12-25 01:13:12 +0100
+   app     uartecho Dec 25 2026 01:11:08 +0100
+   commit  53776ceeb
+   heap    30 KiB available
+   kstack  1184 B x 5 = 5920 B
+
+[uartecho] PASS clock on (0)
+[uartecho] PASS RXD on the TXD pad before the open (0)
+[uartecho] PASS open (115190)
+[uartecho] PASS the open gave the TXD pad its row's word (0)
+[uartecho] PASS RXD on the TXD pad (0)
+[uartecho] PASS the line heard on its own pad (31)
+[uartecho] PASS the TXD pad alone (0)
+[uartecho] PASS the line heard no more (0)
+[uartecho] PASS receive errors (0)
+[uartecho] PASS

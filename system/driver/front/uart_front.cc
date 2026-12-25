@@ -29,7 +29,7 @@ int32_t kos_uart_open(struct kos_uart* u, char const* name, struct kos_uart_conf
     {
         return found;
     }
-    return kos_uart_open_window(u, uart.window, uart.device, cfg);
+    return kos_uart_open_window(u, uart.window, name, cfg);
 }
 
 }

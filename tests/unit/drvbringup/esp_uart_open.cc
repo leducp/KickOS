@@ -156,9 +156,9 @@ namespace
 
         void power_on() { part_power_on(); }
 
-        int32_t open(struct kos_uart* u, struct kos_uart_config const* cfg)
+        int32_t open(struct kos_uart* u, struct kos_uart_config const* cfg, char const* device = nullptr)
         {
-            return kos_uart_open_window(u, PLACE, nullptr, cfg);
+            return kos_uart_open_window(u, PLACE, device, cfg);
         }
 
         // The last refusal an open has, on a request that moves the frame: its own crossing on

@@ -438,9 +438,9 @@ namespace
 
         void power_on() { part_reset(); }
 
-        int32_t open(struct kos_uart* u, struct kos_uart_config const* cfg)
+        int32_t open(struct kos_uart* u, struct kos_uart_config const* cfg, char const* device = nullptr)
         {
-            return kos_uart_open_window(u, PLACE, nullptr, cfg);
+            return kos_uart_open_window(u, PLACE, device, cfg);
         }
 
         // A shifter that never ends its character: the last thing an open waits on.

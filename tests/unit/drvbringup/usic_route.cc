@@ -333,9 +333,9 @@ namespace
             g_stored_first = 0u;
         }
 
-        int32_t open(struct kos_uart* u, struct kos_uart_config const* cfg)
+        int32_t open(struct kos_uart* u, struct kos_uart_config const* cfg, char const* device = nullptr)
         {
-            return kos_uart_open_window(u, PLACE, nullptr, cfg);
+            return kos_uart_open_window(u, PLACE, device, cfg);
         }
 
         // A channel enable the bus discards: the last thing an open learns.

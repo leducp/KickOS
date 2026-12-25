@@ -191,9 +191,9 @@ namespace
             kickos::test::g_window = {PLACE, BASE, 0x100u, KOS_WINDOW_DEVICE, nullptr};
         }
 
-        int32_t open(struct kos_uart* u, struct kos_uart_config const* cfg)
+        int32_t open(struct kos_uart* u, struct kos_uart_config const* cfg, char const* device = nullptr)
         {
-            return kos_uart_open_window(u, PLACE, nullptr, cfg);
+            return kos_uart_open_window(u, PLACE, device, cfg);
         }
 
         // A modulated divisor in place: refused with the channel already enabled.
@@ -248,7 +248,17 @@ namespace
         EXPECT_EQ(g_part.brr, 2u);
     }
 
-    TEST_F(UartSci, a_channel_without_six_base_clocks_per_bit_stops_at_eight)
+    TEST_F(UartSci, a_channel_opened_by_its_board_name_has_its_sci_s_divider)
+{
+    // SCI1 and SCI12, whose SEMR has no ABCSE.
+    device_ = "/dev/uart3";
+    EXPECT_EQ(open(10000000u), 10000000);
+    g_part = Part{};
+    device_ = "/dev/uart4";
+    EXPECT_EQ(open(10000000u), 7500000);
+}
+
+TEST_F(UartSci, a_channel_without_six_base_clocks_per_bit_stops_at_eight)
     {
         // SCI12 reserves the bit, and a channel no board entry names is not known to have it.
         for (char const* device : {"/raw/sci12", static_cast<char const*>(nullptr)})

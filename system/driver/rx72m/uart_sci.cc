@@ -2,7 +2,8 @@
 // Copyright (c) 2026 Philippe Leduc
 //
 // The RX72M SCI backend of the raw UART class <kickos/driver/uart.h>, for a channel the
-// kernel has already clocked and pinned and released at the console handover.
+// kernel has clocked. The open routes the pins of the channel's board row, and leaves those of a
+// channel no row wires as the console set them.
 //
 // Every function here touches the granted register window, so all of them run in the single
 // thread holding that grant. The register file is BYTE-mapped.
@@ -26,6 +27,7 @@
 #include <kickos/driver/uart.h>
 
 #include "../front/uart_engine.h"
+#include "../front/uart_pins.h"
 
 #include <kickos/io/mmio.h>    // r8
 #include <kickos/poll_bound.h> // KICKOS_POLL_SPIN_MAX
@@ -177,7 +179,13 @@ int32_t kos_uart_open_window(struct kos_uart* u, uint32_t window, char const* de
         return -KOS_ENOTSUP;
     }
 
-    bool const full_semr = has_full_semr(device);
+    char const* raw = device;
+    auto const* const row = kickos::driver::front::uart_row(device);
+    if (row != nullptr)
+    {
+        raw = row->device;
+    }
+    bool const full_semr = has_full_semr(raw);
 
     // Settled before the first write: a rate refused leaves the channel as found.
     rs::BaudSetting bs = {};
@@ -200,6 +208,11 @@ int32_t kos_uart_open_window(struct kos_uart* u, uint32_t window, char const* de
     {
         // Nothing in the channel has been written yet, so this leaves it as it was found.
         return -KOS_EBUSY;
+    }
+    int32_t const routed = kickos::driver::front::uart_pins_route(device);
+    if (routed != 0)
+    {
+        return routed;
     }
     r8(regs + rs::SCR_OFFSET) = 0u; // TE, RE, TIE, RIE off; CKE = 00 = on-chip BRG
 

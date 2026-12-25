@@ -236,6 +236,16 @@ tests/integration/check_c6blink.sh|c6blink.capture||cpu-gpio|order|PASS (pad tra
 tests/integration/check_c6blink.sh|c6blink.capture||announce|drop|poking UNGRANTED|
 tests/integration/check_c6blink.sh|c6blink.capture||killed|swap|thread 'c6poke'|thread 'c6blink'
 tests/integration/check_c6blink.sh|c6blink.capture||kill-address|swap|ADDR=0x6009157c|ADDR=0x60091040
+tests/integration/check_uartecho.sh|uartecho.capture||open|drop|PASS open|
+tests/integration/check_uartecho.sh|uartecho.capture||before|drop|pad before the open|
+tests/integration/check_uartecho.sh|uartecho.capture||routed|drop|the open gave|
+tests/integration/check_uartecho.sh|uartecho.capture||error|swap|PASS the open gave the TXD pad its row's word (0)|FAIL the open gave the TXD pad its row's word (31)
+tests/integration/check_uartecho.sh|uartecho.capture||heard|swap|own pad (31)|own pad (30)
+tests/integration/check_uartecho.sh|uartecho.capture||error|swap|PASS the line heard on|FAIL the line heard on
+tests/integration/check_uartecho.sh|uartecho.capture||parked|drop|heard no more|
+tests/integration/check_uartecho.sh|uartecho.capture||parked|order|heard on its own pad|heard no more
+tests/integration/check_uartecho.sh|uartecho.capture||fault|after|PASS open|=== THREAD FAULT ===
+tests/integration/check_uartecho.sh|uartecho.capture||pass|cut|[uartecho] PASS receive errors|
 tests/integration/check_c6txidle.sh|c6txidle.capture||tail|swap|<<<TXIDLE-END>>>|<<<TXIDLE-END>>
 tests/integration/check_c6txidle.sh|c6txidle.capture||tail|swap|<<<TXIDLE-END>>>|<<<TXIDLE-END>>~
 tests/integration/check_c6txidle.sh|c6txidle.capture||tail|drop|[c6txidle] TAIL|

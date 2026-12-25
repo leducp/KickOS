@@ -2,7 +2,8 @@
 // Copyright (c) 2026 Philippe Leduc
 //
 // XMC4800 USIC backend of <kickos/driver/uart.h>, for a channel kickos_xmc_usic_init has
-// already clocked, pinned and given a divisor.
+// already clocked and given a divisor. The open routes the pins of the channel's board row; the
+// channel only transmits, so the input a row wires is routed to its pad and read by nothing.
 //
 // Register addresses / bit fields are clean-room from the XMC4700/XMC4800 Reference Manual
 // (V1.3, 2016-07); no XMCLib/DAVE/CMSIS vendor source. "RM p.NN" are the manual's printed
@@ -11,6 +12,7 @@
 #include <kickos/driver/uart.h>
 
 #include "../front/uart_engine.h"
+#include "../front/uart_pins.h"
 
 #include <kickos/io/mmio.h>    // r32
 #include <kickos/sys.h>        // kos_periph_reg_write, kos_periph_clock_hz
@@ -75,7 +77,7 @@ namespace
 extern "C"
 {
 
-int32_t kos_uart_open_window(struct kos_uart* u, uint32_t window, char const*,
+int32_t kos_uart_open_window(struct kos_uart* u, uint32_t window, char const* device,
                              struct kos_uart_config const* cfg)
 {
     struct kos_uart found;
@@ -117,6 +119,12 @@ int32_t kos_uart_open_window(struct kos_uart* u, uint32_t window, char const*,
         {
             return -KOS_ENOTSUP;
         }
+    }
+
+    int32_t const routed = kickos::driver::front::uart_pins_route(device);
+    if (routed != 0)
+    {
+        return routed;
     }
 
     // The transmit-buffer event to the service request the line index names.

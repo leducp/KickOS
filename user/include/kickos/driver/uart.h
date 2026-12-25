@@ -121,7 +121,8 @@ extern "C"
     //   -KOS_EINVAL   a malformed cfg: what kos_uart_cfg_check rejects, or a line_index the
     //                 backend's device has no line for.
     //   -KOS_ENOENT   a name no UART row of the board carries.
-    //   -KOS_EACCES   a row whose raw device the caller holds no grant of.
+    //   -KOS_EACCES   a row whose raw device the caller holds no grant of, or a pin of it the
+    //                 caller's task does not hold.
     //   -KOS_EBADF    a place that holds no device window.
     //   -KOS_EPERM    a register store the platform refused.
     //   -KOS_EBUSY    a block the kernel holds, or a transmit path still busy at the bound.
@@ -129,8 +130,24 @@ extern "C"
     //                 update never completes.
     //   -KOS_ENOTSUP  a frame, rate, clock or gate this platform cannot do: a parity its
     //                 controller cannot express, stick parity (MARK, SPACE) included.
-    // A backend whose block the kernel gates (the K64's, the RP's PL011) answers what
-    // kos_periph_enable does: -KOS_EBADF, -KOS_EBUSY, -KOS_EIO or -KOS_ENOTSUP, as above.
+    // The K64's and the RP's PL011 backends turn their block on themselves and answer what
+    // kos_periph_enable does: -KOS_EBADF, -KOS_EBUSY, -KOS_EIO or -KOS_ENOTSUP, as above. ON THE
+    // STM32F411, THE RX72M, THE XMC4800, THE ESP32 AND THE ESP32-C6 A CALLER THAT OPENS A UART
+    // OTHER THAN THE CONSOLE'S CALLS kos_periph_enable ON ITS WINDOW FIRST: a block
+    // with no clock is refused with -KOS_ENOTSUP or -KOS_EBUSY, or opens and moves no byte.
+    //
+    // THE OPEN ROUTES THE PINS OF ITS BOARD DEVICE, each with the pad the board file states. A
+    // channel no board device wires, or one of a board device over a device with no pins, keeps
+    // the pins it has. The caller's task holds them, or -KOS_EACCES comes back before any
+    // register of the channel is written. No refusal and no close takes a pin back: a line
+    // left undriven reads as a break at the far end. RTS and CTS are routed where the board
+    // wires them and the controller's own flow control stays off.
+    //
+    // A BOARD DEVICE MAY WIRE TX ALONE OR RX ALONE, and the open runs both directions all the same.
+    // No call has an error for the side with no pin. With no TX pin, kos_uart_write takes its
+    // bytes and counts them as sent, and they reach no wire. With no RX pin, kos_uart_read answers
+    // for the level the chip gives an unconnected input: high is an idle line and returns 0; low
+    // is a break, counted in stats.rx_framing where the engine measures it.
     //
     // cfg->stats is validated ONCE here and never again: a consumer that wants no counters
     // supplies a private struct rather than a null pointer. The service route points it at
@@ -148,7 +165,9 @@ extern "C"
     // kos_uart_open for a thread handed its window by its spawn, as every packaged driver's
     // is. `window` is the place of the channel's device window in the calling thread's spawn
     // list, as kos_window_get takes it. `device` is that window's /raw path, which finds the
-    // board device for an engine that reads one; null for a device no board entry wires.
+    // first board device over it, or the board device's own /dev name, -KOS_ENOENT where an
+    // engine that routes pins finds no such name; null for a device no board entry wires. A
+    // packaged driver has the /raw path alone.
     int32_t kos_uart_open_window(struct kos_uart* u, uint32_t window, char const* device,
                                  struct kos_uart_config const* cfg);
 

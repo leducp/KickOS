@@ -355,6 +355,12 @@ listed only for what no emulator and no host test shows.
 
 ### Several boards
 
+- [ ] **A UART's own flow control.** A board row routes RTS and CTS, and no engine turns the controller's
+      flow control on: `kos_uart_config` has no field for it.
+- [ ] A UART engine of the ESP parts, the STM32F4, the RX72M and the XMC4800 does not turn its block's clock on:
+      a task that opens a UART the console is not calls `kos_periph_enable` first. The K64F's and the PL011's do.
+- [ ] `kos_uart_open` by name takes its own board row where two share a UART. The I2C and SPI opens take the
+      first row over the device, whichever name they were given.
 - [ ] `rootauth` wherever a capture of it exists, and `selftest` but on f411disco, frdmk64f and
       xmc4800-relax: their authority arms now claim an interrupt line where they muxed a pin (M11.8).
 - [ ] **UART receive has run on frdmk64f, pizero2350, picopi and rx72m alone**, since the bench tools
@@ -505,10 +511,8 @@ listed only for what no emulator and no host test shows.
       composition declares, and a way to stop a transfer the APM refuses.
 - [ ] The amp2 LP node runs from HP SRAM, the LP CPU not reaching flash, and its build links every image
       the HP node's does. Building only the images it runs is the one way left to give it room.
-- [ ] **UART1 can transmit and never receive.** Its input has no pad of its own, and no call routes one to it:
-      `arch_pinmux_set` writes the output side of the GPIO matrix alone, and the kernel holds the matrix. An
-      input signal is judged by the device that hears it, and a pin given back parks the input high. Goes
-      with the UART pin roles of M11.8.1. Then UART1 echoing on its own line through a loopback wire.
+- [ ] `uartecho` with GPIO18 wired to GPIO19: the line then comes back through the RXD pin of the row, whose
+      routing no run shows without a wire. The arms that expect silence need the wire off.
 - [ ] The APM backstop: an LP CPU record on a path other than HP_APM_M2 stopping node 1, a path turned
       off by a master that keeps re-latching doing the same, and the LP CPU's master ID on HP_APM_M0,
       LP_APM and LP_APM0 (witnessed on HP_APM_M2 and HP_APM_M3).
@@ -564,7 +568,8 @@ listed only for what no emulator and no host test shows.
 - [ ] The SCI engine's modulated divisor (SEMR.BRME and MDDR), which its 16-byte window does not reach.
 - [ ] A six-clock bit (ABCSE), and the kernel console on its HOCO fallback, which takes that bit too.
 - [ ] `i2cscan` on RIIC1: an empty bus, then a device on CN1 pin 10 (SCL1) and CN4 pin 5 (SDA1). It
-      needs pull-ups on P20 and P21, and answers `-KOS_EBUSY` at open without them.
+      needs pull-ups on P20 and P21, and answers `-KOS_EBUSY` at open without them. Something on the board
+      holds P21 low against the chip's own pull-up, so `pull: up` on the row does not do.
 - [ ] A pin's `ISEL` bit is not judged: a holder sets it on its own pin whatever line its task holds,
       so two pins of one `IRQn` can both feed it. Goes with the pin watch (M11.8.3).
 - [ ] On a scope: an address NACK ending in a STOP, a device stretching past `until` and the STOP or

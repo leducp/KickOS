@@ -55,19 +55,22 @@ kickos_add_unit_test(NAME drv_uart_flush
   INCLUDES "${PROJECT_SOURCE_DIR}/user/include" "${PROJECT_SOURCE_DIR}/system/include"
            "${PROJECT_BINARY_DIR}/generated/include")
 
+# The board_devices.h the UART and USIC engines below read.
+set(BOARD_ROWS "${PROJECT_SOURCE_DIR}/tests/unit/common/board_rows")
+
 # The USIC SSC engine's and UART backend's routing of their events onto their line's index, over
-# a host buffer for a window. usic/ holds the board_devices.h the SSC engine reads. HOST-ONLY:
+# a host buffer for a window. HOST-ONLY:
 # usic_route.cc defines public kos_* names.
 kickos_add_unit_test(NAME drv_usic_route
   SOURCES usic_route.cc
           "${PROJECT_SOURCE_DIR}/system/driver/xmc4800/xmcssc/spi_usic.cc"
           "${PROJECT_SOURCE_DIR}/system/driver/xmc4800/uart_usic.cc"
-  INCLUDES "${CMAKE_CURRENT_SOURCE_DIR}/usic" "${PROJECT_SOURCE_DIR}/arch/arm/chip/xmc4800" "${PROJECT_SOURCE_DIR}/arch/arm/chip/xmc4800/class"
+  INCLUDES "${BOARD_ROWS}" "${PROJECT_SOURCE_DIR}/arch/arm/chip/xmc4800" "${PROJECT_SOURCE_DIR}/arch/arm/chip/xmc4800/class"
            "${PROJECT_SOURCE_DIR}/tests/unit/common"
            "${PROJECT_SOURCE_DIR}/user/include" "${PROJECT_SOURCE_DIR}/system/include"
            "${PROJECT_BINARY_DIR}/generated/include")
 target_compile_options(drv_usic_route PRIVATE -include "${CMAKE_CURRENT_SOURCE_DIR}/usic_mmap.h")
-target_compile_definitions(drv_usic_route PRIVATE KICKOS_CHIP_NAMESPACE=kickos::xmc)
+target_compile_definitions(drv_usic_route PRIVATE KICKOS_CHIP_NAMESPACE=kickos::boardrows)
 
 # The USIC SSC engine's bound on a word whose receive event never comes, and its open after a driver
 # that died, over a model of its channel. usic_stall.cc answers kos_notify_wait, which is how a case
@@ -76,12 +79,12 @@ target_compile_definitions(drv_usic_route PRIVATE KICKOS_CHIP_NAMESPACE=kickos::
 kickos_add_unit_test(NAME drv_usic_stall
   SOURCES usic_stall.cc
           "${PROJECT_SOURCE_DIR}/system/driver/xmc4800/xmcssc/spi_usic.cc"
-  INCLUDES "${CMAKE_CURRENT_SOURCE_DIR}/usic" "${PROJECT_SOURCE_DIR}/arch/arm/chip/xmc4800"
+  INCLUDES "${BOARD_ROWS}" "${PROJECT_SOURCE_DIR}/arch/arm/chip/xmc4800"
            "${PROJECT_SOURCE_DIR}/user/include" "${PROJECT_SOURCE_DIR}/system/include"
            "${PROJECT_BINARY_DIR}/generated/include")
 target_include_directories(drv_usic_stall BEFORE PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/seam")
 target_compile_options(drv_usic_stall PRIVATE -include "${CMAKE_CURRENT_SOURCE_DIR}/usic_mmap.h")
-target_compile_definitions(drv_usic_stall PRIVATE KICKOS_CHIP_NAMESPACE=kickos::xmc)
+target_compile_definitions(drv_usic_stall PRIVATE KICKOS_CHIP_NAMESPACE=kickos::boardrows)
 
 # The RX72M RIICa engine behind the I2C class front, over a model of one channel driving the
 # shared wire of tests/unit/common. seam/ is searched first: its MMIO accessors call the model.
@@ -123,7 +126,8 @@ kickos_add_unit_test(NAME drv_uart_k64_close
            "${PROJECT_SOURCE_DIR}/tests/unit/common"
            "${PROJECT_SOURCE_DIR}/user/include" "${PROJECT_SOURCE_DIR}/system/include"
            "${PROJECT_BINARY_DIR}/generated/include")
-target_include_directories(drv_uart_k64_close BEFORE PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/seam")
+target_include_directories(drv_uart_k64_close BEFORE PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/seam" ${BOARD_ROWS})
+target_compile_definitions(drv_uart_k64_close PRIVATE KICKOS_CHIP_NAMESPACE=kickos::boardrows)
 
 # The NS16550 backend's open, transfers and close over a model of the part, at the QEMU RV64
 # `virt` chip's register spacing and clock. seam/ is searched first: its MMIO accessors call the
@@ -148,7 +152,8 @@ kickos_add_unit_test(NAME drv_uart_stm32f4
            "${PROJECT_SOURCE_DIR}/tests/unit/common"
            "${PROJECT_SOURCE_DIR}/user/include" "${PROJECT_SOURCE_DIR}/system/include"
            "${PROJECT_BINARY_DIR}/generated/include")
-target_include_directories(drv_uart_stm32f4 BEFORE PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/seam")
+target_include_directories(drv_uart_stm32f4 BEFORE PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/seam" ${BOARD_ROWS})
+target_compile_definitions(drv_uart_stm32f4 PRIVATE KICKOS_CHIP_NAMESPACE=kickos::boardrows)
 
 # The RX72M SCI backend's opens, close and receive errors over a model of its status register.
 # seam/ is searched first: its MMIO accessors call the model.
@@ -160,7 +165,8 @@ kickos_add_unit_test(NAME drv_uart_sci
            "${PROJECT_SOURCE_DIR}/tests/unit/common"
            "${PROJECT_SOURCE_DIR}/user/include" "${PROJECT_SOURCE_DIR}/system/include"
            "${PROJECT_BINARY_DIR}/generated/include")
-target_include_directories(drv_uart_sci BEFORE PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/seam")
+target_include_directories(drv_uart_sci BEFORE PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/seam" ${BOARD_ROWS})
+target_compile_definitions(drv_uart_sci PRIVATE KICKOS_CHIP_NAMESPACE=kickos::boardrows)
 
 # The PL011 backend over a model of the part. seam/ is searched first: its MMIO accessors call
 # the model. HOST-ONLY: uart_pl011.cc defines the public kos_uart_* names.
@@ -171,7 +177,8 @@ kickos_add_unit_test(NAME drv_uart_pl011
            "${PROJECT_SOURCE_DIR}/tests/unit/common"
            "${PROJECT_SOURCE_DIR}/user/include" "${PROJECT_SOURCE_DIR}/system/include"
            "${PROJECT_BINARY_DIR}/generated/include")
-target_include_directories(drv_uart_pl011 BEFORE PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/seam")
+target_include_directories(drv_uart_pl011 BEFORE PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/seam" ${BOARD_ROWS})
+target_compile_definitions(drv_uart_pl011 PRIVATE KICKOS_CHIP_NAMESPACE=kickos::boardrows)
 
 # The RT1062 USB console's block over a restart: its queue heads wait for the controller's reset.
 # The driver's declaration is rendered here, no host build configuring its chip. seam/ is searched
@@ -241,10 +248,11 @@ foreach(_esp_chip "esp32c6;riscv;esp32c6/c6uart/uart_c6.cc;1"
              "${PROJECT_SOURCE_DIR}/tests/unit/common"
              "${PROJECT_SOURCE_DIR}/user/include" "${PROJECT_SOURCE_DIR}/system/include")
   target_include_directories(drv_esp_uart_open_${_esp_name} BEFORE PRIVATE
-    "${CMAKE_CURRENT_SOURCE_DIR}/seam")
+    "${CMAKE_CURRENT_SOURCE_DIR}/seam" ${BOARD_ROWS})
   target_compile_options(drv_esp_uart_open_${_esp_name} PRIVATE
     -include "${CMAKE_CURRENT_SOURCE_DIR}/esp_mmap.h")
-  target_compile_definitions(drv_esp_uart_open_${_esp_name} PRIVATE KICKOS_TEST_ESP_C6=${_esp_c6})
+  target_compile_definitions(drv_esp_uart_open_${_esp_name} PRIVATE
+    KICKOS_TEST_ESP_C6=${_esp_c6} KICKOS_CHIP_NAMESPACE=kickos::boardrows)
 endforeach()
 
 # The USB CDC class layer's bulk IN pump, held while the bus is suspended, and the service's flush

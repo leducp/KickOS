@@ -11,7 +11,8 @@
 //       static constexpr uint32_t BAUD;     // a rate its open accepts, 0 where it programs none
 //       static constexpr RateEdge EDGES[];  // requests on its model's clock: see RateEdge
 //       void power_on();                    // a channel its open accepts, its grants held
-//       int32_t open(struct kos_uart*, struct kos_uart_config const*); // on its window's place
+//       // on its window's place, `device` being what the open is told the channel is
+//       int32_t open(struct kos_uart*, struct kos_uart_config const*, char const* device = nullptr);
 //       void refuse(struct kos_uart_config*); // the next open refuses, as late as the engine can
 //       uint32_t writes();                  // its register writes and platform calls so far
 //       void receive_noisy(unsigned char);  // where flags_noise(PART): a byte with that flag alone
@@ -21,14 +22,30 @@
 #define KICKOS_TESTS_UNIT_COMMON_UART_CONTRACT_H
 
 #include <kickos/driver/uart.h>
+#include <kickos/sys.h>
 #include <kickos/sys/errno.h>
 
 #include <gtest/gtest.h>
 
 #include <stdint.h>
 
+#include <utility>
+#include <vector>
+
 namespace kickos::test::uart
 {
+    // What the engine asked of kos_pinmux_set, and what the kernel answers.
+    struct Pins
+    {
+        std::vector<std::pair<uint32_t, uint32_t>> routed;
+        int rc = 0;
+    };
+    inline Pins g_pins;
+
+    // The raw device board_rows/board_devices.h wires, by its first row and by its second.
+    constexpr char const* WIRED_RAW = "/raw/wired";
+    constexpr char const* WIRED_SECOND = "/dev/uart2";
+
     enum class Part
     {
         PL011,
@@ -55,6 +72,12 @@ namespace kickos::test::uart
     constexpr bool flags_noise(Part part)
     {
         return part == Part::STM32F4 or part == Part::K64;
+    }
+
+    // Whether its engine routes the pins of its board row: the NS16550's machines have none.
+    constexpr bool routes_pins(Part part)
+    {
+        return part != Part::NS16550;
     }
 
     // The receive counters its engine measures. The USIC engine receives nothing.
@@ -96,6 +119,7 @@ namespace kickos::test::uart
         void SetUp() override
         {
             bench.power_on();
+            g_pins = {};
             cfg.stats = &stats;
             cfg.baud = Bench::BAUD;
             cfg.data_bits = 8u;
@@ -212,6 +236,52 @@ namespace kickos::test::uart
         }
     }
 
+    TYPED_TEST_P(UartContract, an_open_routes_each_pin_of_its_row_with_the_row_s_word)
+    {
+        if constexpr (routes_pins(TypeParam::PART))
+        {
+            using Routed = std::vector<std::pair<uint32_t, uint32_t>>;
+            ASSERT_GT(this->bench.open(&this->uart, &this->cfg, WIRED_RAW), 0);
+            EXPECT_EQ(g_pins.routed, (Routed{{5u, 0x1105u}, {6u, 0x1106u}, {7u, 0x1107u}}));
+            this->SetUp();
+            ASSERT_GT(this->bench.open(&this->uart, &this->cfg, WIRED_SECOND), 0);
+            EXPECT_EQ(g_pins.routed, (Routed{{8u, 0x1108u}, {9u, 0x1109u}}))
+                << "two rows over one device: the name picks its own";
+        }
+    }
+
+    TYPED_TEST_P(UartContract, a_pin_refused_refuses_the_open_with_nothing_written)
+    {
+        if constexpr (routes_pins(TypeParam::PART))
+        {
+            g_pins.rc = -KOS_EACCES;
+            uint32_t const writes = this->bench.writes();
+            EXPECT_EQ(this->bench.open(&this->uart, &this->cfg, WIRED_RAW), -KOS_EACCES);
+            EXPECT_EQ(this->uart.regs, 0u);
+            // These two turn their block on to read it, and that counts as a platform call.
+            if (TypeParam::PART != Part::K64 and TypeParam::PART != Part::PL011)
+            {
+                EXPECT_EQ(this->bench.writes(), writes);
+            }
+        }
+    }
+
+    TYPED_TEST_P(UartContract, a_board_name_no_row_carries_is_refused_with_no_pin_routed)
+    {
+        if constexpr (routes_pins(TypeParam::PART))
+        {
+            EXPECT_EQ(this->bench.open(&this->uart, &this->cfg, "/dev/uart9"), -KOS_ENOENT);
+            EXPECT_EQ(this->uart.regs, 0u);
+            EXPECT_TRUE(g_pins.routed.empty());
+        }
+    }
+
+    TYPED_TEST_P(UartContract, a_channel_no_row_wires_keeps_its_pins)
+    {
+        ASSERT_GT(this->bench.open(&this->uart, &this->cfg, "/raw/unwired"), 0);
+        EXPECT_TRUE(g_pins.routed.empty());
+    }
+
     REGISTER_TYPED_TEST_SUITE_P(UartContract, a_refused_open_leaves_the_object_unbound,
                                 a_malformed_request_is_refused_unbound_before_any_write,
                                 a_place_with_no_device_window_is_refused_unbound_before_any_write,
@@ -219,7 +289,16 @@ namespace kickos::test::uart
                                 stick_parity_is_framed_or_refused_with_nothing_written,
                                 a_rate_runs_at_the_nearest_setting_or_is_refused_unwritten,
                                 an_open_states_the_receive_counters_its_controller_measures,
-                                a_noisy_byte_is_delivered_and_counted_where_the_receiver_flags_it);
+                                a_noisy_byte_is_delivered_and_counted_where_the_receiver_flags_it,
+                                an_open_routes_each_pin_of_its_row_with_the_row_s_word,
+                                a_pin_refused_refuses_the_open_with_nothing_written,
+                                a_board_name_no_row_carries_is_refused_with_no_pin_routed, a_channel_no_row_wires_keeps_its_pins);
+}
+
+extern "C" int kos_pinmux_set(kos_pin_t pin, uint32_t word)
+{
+    kickos::test::uart::g_pins.routed.emplace_back(pin, word);
+    return kickos::test::uart::g_pins.rc;
 }
 
 #endif

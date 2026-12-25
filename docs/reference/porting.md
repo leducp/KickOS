@@ -1094,7 +1094,7 @@ that reads back off (QEMU's) it leaves the baud as it was.
 
 **A granted UART comes up with its clock, its pads and its interrupt** (ruled 2026-11-25), and
 each has its own source. The clock is this seam's, through the rows above. The pads are the
-driver's, muxed with `kos_pinmux_set` once the composition gives its task the pins. The interrupt is the chip
+engine's: `kos_uart_open` hands `kos_pinmux_set` the word of each pin of the UART's board device. The interrupt is the chip
 file's line for that UART, which the task names in its composition's `lines:`. On the ESP32 and
 the ESP32-C6, the chip routes the UART's source through the interrupt matrix when its line is
 first unmasked.

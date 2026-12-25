@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: CECILL-C
+# Copyright (c) 2026 Philippe Leduc
+
+version: 1
+stdout: kernel
+ends: main
+accepts: [no_protection, no_privilege_split]
+
+tasks:
+  - name: main
+    program: main
+    priority: 10
+    ceiling: 10
+    devices: [/raw/uart1]

@@ -45,6 +45,20 @@ namespace kickos::driver
         return nullptr;
     }
 
+    // The pin a row of a class with roles wires as `role`, or nullptr.
+    template <typename Device>
+    constexpr auto board_pin_of(Device const& row, char const* role) -> decltype(row.pins)
+    {
+        for (uint32_t i = 0u; i < row.pin_count; i++)
+        {
+            if (row.pins[i].role != nullptr and board_text_equal(row.pins[i].role, role))
+            {
+                return &row.pins[i];
+            }
+        }
+        return nullptr;
+    }
+
     // The row wired over the raw device `raw`, a /raw path, or nullptr.
     template <typename Device>
     constexpr Device const* board_device_over(Device const* rows, uint32_t count, char const* raw)

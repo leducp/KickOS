@@ -8,7 +8,7 @@
 //
 // Section numbers cite Arm PrimeCell UART (PL011) TRM, DDI 0183G (r1p5).
 //
-// The open muxes no pin.
+// The open routes the pins of the channel's board row, where the chip has pins to route.
 //
 // kos_uart_flush polls FR.BUSY, sleeping between reads: the part raises no interrupt when the
 // shifter empties (2.8). Its bound is FIFO_DEPTH + 1 characters at the divisor in place.
@@ -16,6 +16,7 @@
 #include <kickos/driver/uart.h>
 
 #include "../front/uart_engine.h"
+#include "../front/uart_pins.h"
 
 #include <kickos/io/mmio.h>   // r32
 #include <kickos/sys.h>       // kos_sleep_for
@@ -150,7 +151,7 @@ namespace
 extern "C"
 {
 
-int32_t kos_uart_open_window(struct kos_uart* u, uint32_t window, char const*,
+int32_t kos_uart_open_window(struct kos_uart* u, uint32_t window, char const* device,
                              struct kos_uart_config const* cfg)
 {
     struct kos_uart found;
@@ -204,6 +205,12 @@ int32_t kos_uart_open_window(struct kos_uart* u, uint32_t window, char const*,
     if (kos_uart_flush(&found) != 0)
     {
         return -KOS_EBUSY;
+    }
+
+    int32_t const routed = kickos::driver::front::uart_pins_route(device);
+    if (routed != 0)
+    {
+        return routed;
     }
 
     r32(regs + pl011::IMSC) = 0u;

@@ -15,6 +15,7 @@
 #include <kickos/driver/uart.h>
 
 #include "../../front/uart_engine.h"
+#include "../../front/uart_pins.h"
 
 #include <kickos/io/mmio.h>    // r32
 #include <kickos/poll_bound.h> // KICKOS_POLL_SPIN_MAX
@@ -84,7 +85,7 @@ namespace
 extern "C"
 {
 
-int32_t kos_uart_open_window(struct kos_uart* u, uint32_t window, char const*,
+int32_t kos_uart_open_window(struct kos_uart* u, uint32_t window, char const* device,
                              struct kos_uart_config const* cfg)
 {
     struct kos_uart found;
@@ -133,6 +134,12 @@ int32_t kos_uart_open_window(struct kos_uart* u, uint32_t window, char const*,
         {
             return adopted;
         }
+    }
+
+    int32_t const routed = kickos::driver::front::uart_pins_route(device);
+    if (routed != 0)
+    {
+        return routed;
     }
 
     // AN OPEN THAT MOVES NEITHER THE DIVISOR NOR THE FRAME WAITS FOR NOTHING AND CROSSES NOTHING:

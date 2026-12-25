@@ -12,6 +12,12 @@ console:
   device: /raw/uart0
   pins: { tx: GPIO1, rx: GPIO3 }
 
+# UART1's own pins are the flash's, so it leaves by the GPIO matrix. UART2 is on the header pins named
+# TX2 and RX2. The pull-ups keep an open RXD idle.
+devices:
+  /dev/uart1: { device: /raw/uart1, pins: { tx: GPIO26, rx: { pin: GPIO27, pull: up } } }
+  /dev/uart2: { device: /raw/uart2, pins: { tx: GPIO17, rx: { pin: GPIO16, pull: up } } }
+
 leds:
   d2: { pin: GPIO2, active: high, diagnostic: true } # the DevKit v1 / NodeMCU-32S blue LED
 
