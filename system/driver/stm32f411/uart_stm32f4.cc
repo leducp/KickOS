@@ -19,10 +19,10 @@
 // needs the SR-then-DR pair (RM0383 sec.19.6.1).
 
 #include <kickos/driver/uart.h>
-#include <kickos/driver/window.h>
+
+#include "../front/uart_engine.h"
 
 #include <kickos/io/mmio.h>    // r32
-#include <kickos/poll_bound.h> // KICKOS_POLL_SPIN_MAX
 #include <kickos/sys.h>        // kos_periph_clock_hz
 #include <kickos/sys/errno.h>  // KOS_EBADF, KOS_ENOTSUP, KOS_EBUSY
 
@@ -66,23 +66,13 @@ namespace
         }
         bool const has_parity = (cfg->parity != KOS_UART_PARITY_NONE);
         uint32_t cr1 = 0u;
-        bool expressible = false;
-        if (cfg->data_bits == 8u and not has_parity)
+        if (cfg->data_bits != 8u and (cfg->data_bits != 7u or not has_parity))
         {
-            expressible = true;
-        }
-        if (cfg->data_bits == 7u and has_parity)
-        {
-            expressible = true;
+            return false;
         }
         if (cfg->data_bits == 8u and has_parity)
         {
-            expressible = true;
             cr1 = cr1 | ru::CR1_M;
-        }
-        if (not expressible)
-        {
-            return false;
         }
         if (has_parity)
         {
@@ -195,17 +185,13 @@ extern "C"
 int32_t kos_uart_open_window(struct kos_uart* u, uint32_t window, char const*,
                              struct kos_uart_config const* cfg)
 {
-    u->regs = 0u;
-    int32_t const bad_cfg = kos_uart_cfg_check(cfg);
-    if (bad_cfg != 0)
+    struct kos_uart found;
+    int32_t const bad = kickos::driver::front::uart_open_begin(u, window, cfg, &found);
+    if (bad != 0)
     {
-        return bad_cfg;
+        return bad;
     }
-    uintptr_t const regs = kos_device_window_regs(window);
-    if (regs == 0u)
-    {
-        return -KOS_EBADF;
-    }
+    uintptr_t const regs = found.regs;
     uint32_t frame_cr1 = 0u;
     uint32_t frame_cr2 = 0u;
     if (not encode_frame(cfg, &frame_cr1, &frame_cr2))
@@ -241,20 +227,9 @@ int32_t kos_uart_open_window(struct kos_uart* u, uint32_t window, char const*,
         }
     }
 
-    struct kos_uart found = {regs, static_cast<uint16_t>(window), cfg->stats};
-
     // A divisor or frame change with a byte still in the shifter corrupts it on the wire,
     // and TC is what says the shifter is idle (RM0383 sec.19.3.2).
-    bool drained = false;
-    for (uint32_t i = 0; i < KICKOS_POLL_SPIN_MAX; i++)
-    {
-        if (tx_idle(regs))
-        {
-            drained = true;
-            break;
-        }
-    }
-    if (not drained)
+    if (kickos::driver::front::uart_flush_spin(&found) != 0)
     {
         // Nothing in the channel has been written yet, so this leaves it as it was found.
         return -KOS_EBUSY;
@@ -357,14 +332,7 @@ uint32_t kos_uart_write(struct kos_uart* u, unsigned char const* src, uint32_t n
 
 int32_t kos_uart_flush(struct kos_uart* u)
 {
-    for (uint32_t i = 0; i < KICKOS_POLL_SPIN_MAX; i++)
-    {
-        if (kos_uart_drained(u) == 0)
-        {
-            return 0;
-        }
-    }
-    return -KOS_EBUSY;
+    return kickos::driver::front::uart_flush_spin(u);
 }
 
 int32_t kos_uart_drained(struct kos_uart* u)

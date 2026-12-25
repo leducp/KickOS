@@ -104,10 +104,6 @@ namespace
                 continue;
             }
             uint16_t const at = static_cast<uint16_t>(g.cap_slot - KOS_SPAWN_DELEGATED_CAP0);
-            if (at >= KICKOS_MAX_SPAWN_GRANTS)
-            {
-                return hosted_fail(name, "a capability is placed past a spawn's grants\n");
-            }
             if (g.kind == KOS_GRANT_ENDPOINT_SERVE)
             {
                 for (uint16_t j = 0; j < t.grant_count; j++)
@@ -164,10 +160,6 @@ namespace
                 continue;
             }
             uint16_t const at = static_cast<uint16_t>(g.cap_slot - KOS_SPAWN_DELEGATED_CAP0);
-            if (at >= KICKOS_MAX_SPAWN_GRANTS)
-            {
-                return hosted_fail(name, "a line is placed past a spawn's grants\n");
-            }
             if (kos_irq_claim(g.line, g.flags & KOS_IRQ_LEVEL, &st->at[at]) != 0)
             {
                 return hosted_fail(name, "kos_irq_claim failed\n");

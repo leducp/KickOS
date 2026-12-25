@@ -28,11 +28,9 @@ namespace
     }
 
     constexpr drv::Descriptor k_desc = KICKOS_DRIVER_DESCRIPTOR;
-
-    static_assert(drv::valid(k_desc), "the testlate descriptor is not a driver shape");
 }
 
 extern "C" int testlate_start(struct kos_driver_start const* start)
 {
-    return drv::bring_up(k_desc, start);
+    return drv::bring_up<k_desc>(start);
 }

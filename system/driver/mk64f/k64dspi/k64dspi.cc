@@ -14,6 +14,7 @@
 // shadowing warning in <kickos/driver/spi.h>.
 
 #include <kickos/kos.h>
+#include <kickos/libc/fmt.h>
 #include <kickos/sys.h>
 
 #include <kickos/driver/k64dspi.h>
@@ -45,7 +46,9 @@ namespace
         int32_t const opened = kos_spi_bus_open_window(&bus, instance->window, instance->device, &cfg);
         if (opened < 0)
         {
-            kos::print("[k64dspi] ERROR: bus bring-up refused, its DSPI unreachable\n");
+            char line[64];
+            ksnprintf(line, sizeof(line), "[k64dspi] ERROR: bus open rc %d\n", static_cast<int>(opened));
+            kos::print(line);
             drv::trap();
         }
 
@@ -58,8 +61,6 @@ namespace
     }
 
     constexpr drv::Descriptor k_desc = KICKOS_DRIVER_DESCRIPTOR;
-
-    static_assert(drv::valid(k_desc), "the k64dspi descriptor is not a well-formed driver shape");
     static_assert(spi::desc_ok(k_desc), "the k64dspi cap positions do not match KOS_SPI_CAP_*");
     static_assert(KICKOS_DRIVER_SLOTS == KOS_BUS_DEV_MAX,
                   "the composition hands each client a mask of the slots serve_one keys");
@@ -69,12 +70,6 @@ extern "C"
 {
     int k64dspi_spi_start(struct kos_driver_start const* start)
     {
-        int32_t const muxed = k64dspi_bus_mux(start->instance->device);
-        if (muxed != 0)
-        {
-            kos::print("[k64dspi] ERROR: the board device over the DSPI window was not muxed\n");
-            return muxed;
-        }
-        return drv::bring_up(k_desc, start);
+        return drv::bring_up<k_desc>(start);
     }
 }

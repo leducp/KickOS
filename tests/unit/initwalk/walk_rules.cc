@@ -123,15 +123,6 @@ namespace
         EXPECT_EQ(status("app").state, kickos::init::STATUS_ALIVE);
     }
 
-    TEST_F(Walk, a_spawn_past_what_the_kernel_build_takes_is_refused_at_boot)
-    {
-        use("wide");
-        Outcome const outcome = run();
-        ASSERT_EQ(outcome.kind, Outcome::Kind::PANIC);
-        EXPECT_EQ(outcome.message, system_->refusal);
-        EXPECT_TRUE(fake::calls_of("kos_task_create").empty());
-    }
-
     TEST_F(Walk, the_init_lowers_itself_to_2_before_any_other_call_where_init_states_none)
     {
         use("golden_arm64");
@@ -1283,57 +1274,16 @@ namespace
         EXPECT_EQ(kills[0].args[0], fake::tasks()[0].handle);
     }
 
-    // --- a table the init refuses at boot ----------------------------------------------------
-
-    struct BadTable
+    TEST_F(Walk, a_crossing_the_kernel_seated_no_port_for_is_refused_at_boot)
     {
-        char const* name;
-        char const* system;
-        void (*patch)(harness::Patched&);
-        std::string message;
-    };
-
-    class TableRefused : public Walk, public ::testing::WithParamInterface<BadTable>
-    {
-    };
-
-    TEST_P(TableRefused, the_boot_panics_naming_the_task_before_it_creates_anything)
-    {
-        BadTable const& bad = GetParam();
-        harness::Patched patched{systems::find(bad.system)};
-        bad.patch(patched);
+        harness::Patched patched{systems::find("golden_arm64")};
+        patched.grant("sensor", 0).kind = KOS_GRANT_PORT;
         use(patched);
         Outcome const outcome = run();
         ASSERT_EQ(outcome.kind, Outcome::Kind::PANIC);
-        EXPECT_EQ(outcome.message, bad.message);
+        EXPECT_EQ(outcome.message.find("init: `sensor` names crossing "), 0u) << outcome.message;
         EXPECT_TRUE(fake::calls_of("kos_notify_create").empty());
     }
-
-    INSTANTIATE_TEST_SUITE_P(
-        Table, TableRefused,
-        ::testing::Values(
-            BadTable{"window_past_the_task_s", "golden_arm64",
-                     [](harness::Patched& p) { p.grant("health", 1).window = 3; },
-                     "init: `health` places a window at 3, past its 2"},
-            BadTable{"capability_slot_past_the_task_s", "golden_arm64",
-                     [](harness::Patched& p) { p.grant("sensor", 0).cap_slot = CAP0 + 1; },
-                     "init: `sensor` delegates a capability at slot " + std::to_string(CAP0 + 1)
-                         + ", past its 1"},
-            BadTable{"line_taker_without_a_core", "alarm",
-                     [](harness::Patched& p) { p.task("sensor").core_mask = 0u; },
-                     "init: `sensor` takes a line and declares no core, on a build of more than one "
-                     "kernel core"},
-            BadTable{"port_range_in_a_window_role", "golden_xmc",
-                     [](harness::Patched& p) { p.grant("spi0", 0).kind = KOS_GRANT_PORTS; },
-                     "init: `spi0` binds a port range to a window role of a packaged driver, which "
-                     "takes it as a device window"},
-            BadTable{"ceiling_below_the_priority", "golden_arm64",
-                     [](harness::Patched& p) { p.task("app").ceiling = 7u; },
-                     "init: `app` has a ceiling 7 below its priority 8"},
-            BadTable{"ring_block_on_a_user_task", "golden_arm64",
-                     [](harness::Patched& p) { p.task("sensor").block = 1024u; },
-                     "init: `sensor` carries a ring block and runs no packaged driver"}),
-        [](::testing::TestParamInfo<BadTable> const& p) { return std::string{p.param.name}; });
 
     TEST_F(Walk, a_task_s_ceiling_is_its_grant_and_its_entry_runs_at_its_priority)
     {

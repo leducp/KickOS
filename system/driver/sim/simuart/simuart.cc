@@ -139,8 +139,6 @@ namespace
     }
 
     constexpr drv::Descriptor k_desc = KICKOS_DRIVER_DESCRIPTOR;
-
-    static_assert(drv::valid(k_desc), "the simuart descriptor is not a well-formed driver shape");
     static_assert(uart::desc_ok(k_desc), "the simuart cap positions do not match KOS_UART_CAP_*");
 }
 
@@ -149,7 +147,7 @@ extern "C"
 
 int simuart_start(struct kos_driver_start const* start)
 {
-    return drv::bring_up(k_desc, start);
+    return drv::bring_up<k_desc>(start);
 }
 
 }

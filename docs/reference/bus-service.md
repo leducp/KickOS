@@ -317,9 +317,11 @@ reference services; a new bus driver writes an engine against `<kickos/driver/sp
 
 ## The bring-up (`<kickos/sys/driver_service.h>`)
 
-A bus service's whole bring-up is `kickos::driver::bring_up(desc, start)` over a
+A bus service's whole bring-up is `kickos::driver::bring_up<desc>(start)` over a
 `constexpr Descriptor` authored in the driver's own TU, which is also the only TU that sees the
-chip's register directory, run by the service task's entry thread, the descriptor's thread 0.
+chip's register directory, run by the service task's entry thread, the descriptor's thread 0. The
+descriptor is checked in the build, by that call: one that breaks a leg of `valid()`, or that is
+not a constant, does not compile.
 The task's create has already claimed its IRQ lines (the ones its composition binds) into that
 thread and attached each to the ONE notification the init made for the start (line `i` on BIT
 `i`), seated its MMIO window on it, and delegated the endpoint, the notification and its doorbell
@@ -332,10 +334,10 @@ then runs thread 0's body; a failing step traps the driver thread. A thread that
 a doorbell badge below it: a badge inside the lines' range would read as a device interrupt. A bus takes
 the `KOS_DRV_EP_RETAIN` posture: the init keeps SIGNAL, TRANSFER and HANDOUT on the endpoint, so
 it can delegate a narrowed copy per client, and never receives; a failing step traps the driver
-thread and never exits it. The per-class bring-up stays in the driver's start, ahead of
-`bring_up`: `k64dspi_spi_start` muxes the pins the board file wires to its DSPI there
-(`k64dspi_bus_mux`, reading the generated `board_devices.h`): the task holds those pins because
-it holds the DSPI they are wired to.
+thread and never exits it. The per-class bring-up is
+the engine's open, on the thread that holds the window: `kos_spi_bus_open_window` muxes the pins the
+board file wires to its DSPI there, reading the generated `board_devices.h`. The task holds those
+pins because it holds the DSPI they are wired to.
 
 ## The client side is the CLASS, not a wrapper (`<kickos/driver/spi.h>`)
 
@@ -349,8 +351,7 @@ four bodies marshal onto this protocol; `-DKICKOS_SPI_LOCAL_ENGINE=ON` selects t
 engine instead, and a client body is identical either way. An app built both ways carries two
 compositions: the proxy one runs the packaged service on `/dev/spi0`, the local one grants the
 client the peripheral's window, and its line where the engine is interrupt-paced. `k64dspi` picks
-one on the same option, its source reading `KICKOS_SPI_LOCAL` (the K64F client also takes
-the bus pins with DSPI's window and calls `k64dspi_bus_mux` before `kos_spi_bus_open`); `xmcssc` emits both in every
+one on the same option, from one source; `xmcssc` emits both in every
 configure, `xmcssc` on the proxy and `xmcssc_local` linking the local engine itself, its source
 reading `XMCSSC_LOCAL`. The mapping IS the
 1:1 rule:

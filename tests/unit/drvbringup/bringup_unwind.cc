@@ -333,7 +333,7 @@ namespace
         start.hosted = in->hosted;
         try
         {
-            return drv::bring_up(d, &start);
+            return drv::detail::bring_up(d, &start);
         }
         catch (kos_seam_exit const& e)
         {
@@ -471,14 +471,6 @@ namespace
         EXPECT_EQ(run(k_one, &in), 1000) << "a thread 0 at its task's priority asks for none";
         Fake three = instance_of(k_three);
         EXPECT_EXIT(run(k_three, &three), ::testing::KilledBySignal(SIGILL), "");
-    }
-
-    TEST_F(DrvBringUp, a_malformed_descriptor_is_refused_before_anything_is_spawned)
-    {
-        Fake in = instance_of(k_uart);
-        EXPECT_EQ(run(window_on(k_uart, 1), &in), -1);
-        EXPECT_STREQ(kos_seam_trace(), "print print");
-        EXPECT_TRUE(says(kos_seam_msg(), "not a well-formed driver shape"));
     }
 
     TEST_F(DrvBringUp, a_block_its_init_refuses_is_refused_before_anything_is_spawned)

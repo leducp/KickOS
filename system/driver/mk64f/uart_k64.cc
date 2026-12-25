@@ -17,10 +17,10 @@
 // must wait on IRQ 32 as well.
 
 #include <kickos/driver/uart.h>
-#include <kickos/driver/window.h>
+
+#include "../front/uart_engine.h"
 
 #include <kickos/io/mmio.h>    // r8
-#include <kickos/poll_bound.h> // KICKOS_POLL_SPIN_MAX
 #include <kickos/sys.h>        // kos_periph_enable/disable, kos_periph_clock_hz
 #include <kickos/sys/errno.h>  // KOS_EBADF, KOS_EPERM, KOS_ENOTSUP, KOS_EBUSY
 
@@ -69,23 +69,13 @@ namespace
         }
         bool const has_parity = (cfg->parity != KOS_UART_PARITY_NONE);
         uint8_t c1 = 0u;
-        bool expressible = false;
-        if (cfg->data_bits == 8u and not has_parity)
+        if (cfg->data_bits != 8u and (cfg->data_bits != 7u or not has_parity))
         {
-            expressible = true;
-        }
-        if (cfg->data_bits == 7u and has_parity)
-        {
-            expressible = true;
+            return false;
         }
         if (cfg->data_bits == 8u and has_parity)
         {
-            expressible = true;
             c1 = static_cast<uint8_t>(c1 | ru::C1_M);
-        }
-        if (not expressible)
-        {
-            return false;
         }
         if (has_parity)
         {
@@ -138,17 +128,13 @@ extern "C"
 int32_t kos_uart_open_window(struct kos_uart* u, uint32_t window, char const*,
                              struct kos_uart_config const* cfg)
 {
-    u->regs = 0u;
-    int32_t const bad_cfg = kos_uart_cfg_check(cfg);
-    if (bad_cfg != 0)
+    struct kos_uart found;
+    int32_t const bad = kickos::driver::front::uart_open_begin(u, window, cfg, &found);
+    if (bad != 0)
     {
-        return bad_cfg;
+        return bad;
     }
-    uintptr_t const regs = kos_device_window_regs(window);
-    if (regs == 0u)
-    {
-        return -KOS_EBADF;
-    }
+    uintptr_t const regs = found.regs;
     uint8_t c1 = 0u;
     uint8_t sbns = 0u;
     if (not encode_frame(cfg, &c1, &sbns))
@@ -185,20 +171,9 @@ int32_t kos_uart_open_window(struct kos_uart* u, uint32_t window, char const*,
         return enabled;
     }
 
-    struct kos_uart found = {regs, static_cast<uint16_t>(window), cfg->stats};
-
     // PFIFO is writable only while TE and RE are clear (RM 52.3.16), and a byte still in the
     // shifter would be truncated on the wire.
-    bool drained = false;
-    for (uint32_t i = 0; i < KICKOS_POLL_SPIN_MAX; i++)
-    {
-        if (tx_idle(regs))
-        {
-            drained = true;
-            break;
-        }
-    }
-    if (not drained)
+    if (kickos::driver::front::uart_flush_spin(&found) != 0)
     {
         // Nothing was written yet, so the channel is as found. The refusal stands whatever
         // the disable says.
@@ -326,14 +301,7 @@ uint32_t kos_uart_write(struct kos_uart* u, unsigned char const* src, uint32_t n
 
 int32_t kos_uart_flush(struct kos_uart* u)
 {
-    for (uint32_t i = 0; i < KICKOS_POLL_SPIN_MAX; i++)
-    {
-        if (kos_uart_drained(u) == 0)
-        {
-            return 0;
-        }
-    }
-    return -KOS_EBUSY;
+    return kickos::driver::front::uart_flush_spin(u);
 }
 
 int32_t kos_uart_drained(struct kos_uart* u)

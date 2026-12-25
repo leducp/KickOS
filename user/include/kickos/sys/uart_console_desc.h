@@ -47,15 +47,13 @@
                                                                                             \
         constexpr ::kickos::driver::Descriptor k_desc = KICKOS_DRIVER_DESCRIPTOR;           \
                                                                                             \
-        static_assert(::kickos::driver::valid(k_desc),                                      \
-                      "the " #svc_name " descriptor is not a well-formed driver shape");    \
         static_assert(::kickos::uart::desc_ok(k_desc),                                      \
                       "the " #svc_name " cap positions do not match KOS_UART_CAP_*");       \
     }                                                                                       \
                                                                                             \
     extern "C" int svc_name##_console_start(struct kos_driver_start const* start)           \
     {                                                                                       \
-        return ::kickos::driver::bring_up(k_desc, start);                                   \
+        return ::kickos::driver::bring_up<k_desc>(start);                                   \
     }
 
 #endif

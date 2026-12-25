@@ -74,8 +74,6 @@ namespace
     }
 
     constexpr drv::Descriptor k_desc = KICKOS_DRIVER_DESCRIPTOR;
-
-    static_assert(drv::valid(k_desc), "the rpusb descriptor is not a well-formed driver shape");
     static_assert(usb::desc_ok(k_desc), "the rpusb cap positions do not match KOS_USB_CAP_*");
 }
 
@@ -84,7 +82,7 @@ extern "C"
 
 int rpusb_console_start(struct kos_driver_start const* start)
 {
-    return drv::bring_up(k_desc, start);
+    return drv::bring_up<k_desc>(start);
 }
 
 }

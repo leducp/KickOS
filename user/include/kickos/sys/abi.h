@@ -230,402 +230,96 @@ typedef kos_cap_t kos_program_t;
 #define KOS_EXIT_THREAD 0u
 #define KOS_EXIT_TASK 1u
 
+// Each line below gives a call's number and what its registers carry, in and out. What a call does,
+// its refusals and their order stand on its function in <kickos/sys.h>; a call with none says it
+// here. A struct or a flag further down says what its own fields refuse. An unknown number answers
+// -KOS_EINVAL, and so does an unknown enum kos_limit_kind.
 enum kos_syscall_nr
 {
-    KOS_SYS_KCONSOLE_WRITE = 1, // (buf, len, flags)     -> bytes written, WHICH CAN BE SHORT
-                                //   where the console took part or a page went away
-                                //   mid-stream, or with no input byte completed -KOS_EFAULT
-                                //   (bad buffer), -KOS_EBUSY (a console was published, or a
-                                //   panic took the device), -KOS_ECANCELED (cancelled while
-                                //   waiting), -KOS_EINVAL (a flag other than
-                                //   KOS_KCONSOLE_NOWAIT) or, with KOS_KCONSOLE_NOWAIT,
-                                //   -KOS_EAGAIN where it would have to wait. Waits, with no
-                                //   bound, for room in the console
-    KOS_SYS_YIELD = 2,          // ()                    -> 0
-    KOS_SYS_SLEEP = 3,          // (limit lo, limit hi, enum kos_limit_kind) -> 0, or -KOS_EINVAL
-                                //   (an unknown kind). Yields for a passed deadline or a
-                                //   relative 0, never parking; KOS_LIMIT_NONE sleeps until
-                                //   cancelled
-    KOS_SYS_HANDLE_CLOSE = 17,  // (cap)   -> 0, -KOS_EBADF (bad cap), -KOS_EPERM (a reserved
-                                //   index)
-    KOS_SYS_THREAD_CREATE = 7,   // (kos_thread_params*, kos_thread_t* out) -> 0, or -KOS_E*
-                                //   (EINVAL/EFAULT/EPERM/EACCES/EBADF/EBUSY/ENOMEM/EAGAIN/
-                                //   EOVERFLOW/ENOTSUP). A RAM range it names, data grant,
-                                //   stack or memory window, answers ENOTSUP for a memory type
-                                //   this chip cannot honour, then EINVAL where no one region
-                                //   descriptor names it, then EPERM, then EBUSY. Across
-                                //   arguments the first refusal answers, in the order:
-                                //   priority, the stack, the data grant, the windows, the
-                                //   authority word, the capabilities
-    KOS_SYS_EXIT = 8,           // (code, scope)         -> does not return. Ends the calling
-                                //   thread (KOS_EXIT_THREAD), or with KOS_EXIT_TASK its task
-                                //   as a member's fault does, every other member stopped and
-                                //   code the task's status. Ends the SYSTEM when the caller is
-                                //   root, which needs KOS_AUTH_SYSTEM for it and panics
-                                //   without
-    KOS_SYS_IRQ_RAISE = 9,      // (irq_cap) -> 0, or -KOS_EBADF (no live line), -KOS_EACCES (cap
-                                //   lacks SIGNAL), -KOS_ENOTSUP (a line the controller cannot
-                                //   raise from software, or a banked one)
-    KOS_SYS_AMP_COUNT = 10,     // (node, enum kos_amp_count_id, uint32_t* out) -> 0, or
-                                //   -KOS_EINVAL (out, a node outside the partition, an unknown
-                                //   id), -KOS_EFAULT (out). AMP nodes only.
-    KOS_SYS_NOTIFY_CREATE = 11, // (kos_cap_t* out) -> 0, or -KOS_E* (ENOMEM notification
-                                //   pool, EMFILE caller's cap table, EAGAIN task's
-                                //   notification budget, EINVAL/EFAULT out-ptr, EPERM)
-    KOS_SYS_MONOTONIC_NOW = 12,     // ()  -> monotonic nanoseconds (u64, in registers; cannot fail).
-                                //   Where KICKOS_CLOCK_USER is set kos_monotonic_now reads the
-                                //   same counter in user mode and does not make this call
-    KOS_SYS_RAM_ALLOC = 13,     // (size)                -> user-RAM ptr, or 0/NULL on ANY failure
-    KOS_SYS_IRQ_CLAIM = 14,     // (line, flags, kos_cap_t* out) -> 0, or -KOS_E*: EPERM (lacks
-                                //   KOS_AUTH_IRQ, or the arch dispatches the line to a kernel
-                                //   vector of its own and no holder ever frees it, or above one
-                                //   core the caller is not pinned to the core it runs on), EINVAL
-                                //   (line/flags/out-ptr), EFAULT (out-ptr), EBUSY (line owned),
-                                //   EAGAIN (line still retiring from its last holder, or the
-                                //   task's binding budget), ENOMEM (binding pool), EMFILE (cap
-                                //   table)
-    KOS_SYS_NOTIFY_WAIT = 15,   // (accept mask, deadline lo, deadline hi) -> 0 in the low
-                                //   half with the consumed bits in the high half of the 64-bit
-                                //   result, or -KOS_E*: EINVAL (an empty mask), EPERM (the
-                                //   caller is bound to no notification, or above one core not
-                                //   pinned exactly to its lines' claim core), EAGAIN (KOS_POLL
-                                //   with no bit pending), ETIMEDOUT, ECANCELED. Waits on the
-                                //   notification the caller is bound to
-    KOS_SYS_IRQ_ACK = 16,       // (irq_cap) -> 0, or -KOS_EBADF / -KOS_EACCES (cap lacks WAIT)
-                                //   / -KOS_EINVAL (the line signals no notification) / -KOS_EPERM
-                                //   (above one core, a caller not pinned to the line's claim core)
-    KOS_SYS_CPU_CLOCK_HZ = 22,  // ()  -> running core clock in Hz (u64), 0 if unknown (NO KOS_E*).
-                                //   On x86_64 the timestamp counter's rate, the one the kernel's
-                                //   clock and kos_monotonic_now scale by
-    KOS_SYS_MUTEX_LOCK = 24,    // (kos_mutex_t*, limit lo, limit hi, enum kos_limit_kind) -> 0 held;
-                                //   -KOS_EOWNERDEAD held, its holder having died;
-                                //   -KOS_EBUSY (KOS_POLL found it held) / -KOS_ETIMEDOUT (any
-                                //   other deadline ran out, or a passed one found it held) /
-                                //   -KOS_EDEADLK (the caller holds it, or its wait would close a
-                                //   cycle of waits without a limit) / -KOS_ECANCELED /
-                                //   -KOS_EINVAL (misaligned, not
-                                //   normal memory, the AMP share, a word disagreeing with the
-                                //   waiters the kernel holds, a word threads wait on with
-                                //   KOS_SYS_WORD_WAIT, or a kind other than MONOTONIC or
-                                //   REALTIME) /
-                                //   -KOS_EFAULT (a word the caller cannot write, or one whose
-                                //   page went away while it waited) NOT held. A passed deadline
-                                //   is a try. kos_mutex_lock enters only on contention
-    KOS_SYS_MUTEX_UNLOCK = 25,  // (kos_mutex_t*, dead) -> 0, -KOS_EPERM (caller not the holder),
-                                //   -KOS_EINVAL / -KOS_EFAULT (as the lock). `dead` is 0, or 1 to
-                                //   give back unrepaired what a dead holder left: the next taker,
-                                //   a waiter first, answers -KOS_EOWNERDEAD too. Never the death
-                                //   point of a kill: the release completes, and the kill lands
-                                //   at the next entry
-    KOS_SYS_ENDPOINT_CREATE = 26, // (kos_cap_t* out) -> 0, or -KOS_E* (ENOMEM endpoint pool,
-                                  //   EMFILE caller's cap table, EAGAIN task's endpoint
-                                  //   budget, EINVAL/EFAULT)
-    KOS_SYS_NOTIFY_BIND = 28,   // (notify_cap) -> 0, or -KOS_E*: EBADF, EACCES (cap lacks
-                                //   WAIT), EBUSY (another thread is bound, or the caller is
-                                //   already bound to a different object), EOVERFLOW (the
-                                //   object's reference count is at its ceiling)
-    KOS_SYS_CPU_CLOCK_SET = 30,  // (kos_pstate_t as u32) -> landed core Hz (u64); 0 == cannot-change
-    KOS_SYS_PERIPH_CLOCK_HZ = 32, // (window place) -> the branch clock in Hz (u32) of the device
-                                  //   window at that place of the caller's spawn list, 0 if
-                                  //   unknown or no device window there (NO KOS_E*)
-    KOS_SYS_PINMUX_SET = 33,  // (kos_pin_t, word) -> 0, or the first of: -KOS_ENOSYS (a chip that
-                              //   numbers no pin), -KOS_EINVAL (no such pin), -KOS_EACCES (a pin
-                              //   the caller's task does not hold), -KOS_EINVAL (a function the
-                              //   pin has not) or -KOS_EACCES (one of a device the task does not
-                              //   hold), -KOS_EINVAL (a word the chip does not define)
-    KOS_SYS_SHUTDOWN = 36,    // (status, enum kos_shutdown_outcome) -> does not return, or
-                              //   -KOS_EPERM (no KOS_AUTH_SYSTEM, or KOS_AUTH_BOOTLOADER for that
-                              //   outcome, or a reset asked on an AMP node that does not own it),
-                              //   -KOS_EINVAL (an unknown outcome), -KOS_ENOSYS (an outcome
-                              //   this chip has no entry for)
-    KOS_SYS_MEM_SELF_GRANT = 37, // (base, size, kos_mem_flags) -> 0, or -KOS_E*
-                              //   (EPERM/EINVAL/ENOMEM/ENOTSUP/EBUSY/EAGAIN). ENOTSUP is a
-                              //   memory type this chip cannot honour; EINVAL an undefined flag
-                              //   bit, or a range overlapping the caller's own regions in a way
-                              //   its MPU cannot decide (any overlap on ARMv8-M); EBUSY the
-                              //   range mapped elsewhere with another type; EAGAIN the page
-                              //   tables the map needs, past the task's page budget.
-    KOS_SYS_TERMINAL_OUTCOME = 38, // (enum kos_shutdown_outcome) -> 0, or -KOS_EPERM (no
-                              //   KOS_AUTH_SYSTEM or no KOS_AUTH_BOOTLOADER, or a reset on an
-                              //   AMP node that does not own it), -KOS_EINVAL (an unknown
-                              //   outcome), -KOS_EALREADY (set once per boot, and set)
-    KOS_SYS_PERIPH_ENABLE = 39, // (window place) -> 0, -KOS_EBADF (no device window at that
-                                //   place of the caller's spawn list), -KOS_EBUSY (a block the
-                                //   kernel holds), -KOS_EIO (the block never left reset),
-                                //   -KOS_ENOTSUP (a block the chip cannot gate, or no backend).
-                                //   Gated on the window, not on an authority bit.
-    KOS_SYS_CAP_NARROW = 40,   // (cap, mask) -> 0, -KOS_EBADF (the caller holds no authority
-                               //   to give up, or the cap names nothing), -KOS_EPERM (a
-                               //   reserved index). Intersects the
-                               //   authority word, or any cap's rights. UNGATED by authority.
-    KOS_SYS_PANIC = 41,        // (msg) -> does not return. Ends the system for root and for
-                               //   a holder of KOS_AUTH_SYSTEM; ends the caller's task with
-                               //   KOS_EXIT_PANIC otherwise. msg is copied into kernel
-                               //   memory bounded + byte-checked; a message the kernel
-                               //   cannot read is replaced, never dereferenced.
-    KOS_SYS_PERIPH_REG_WRITE = 42, // (window place, offset, value) -> 0, -KOS_EBADF (no device
-                               //   window at that place of the caller's spawn list), -KOS_EINVAL
-                               //   (a misaligned offset, or a word not whole inside the
-                               //   window), -KOS_EPERM (a register off
-                               //   this chip's allowlist, or a value bit outside its mask),
-                               //   -KOS_EIO (a block clock gated or held in reset),
-                               //   -KOS_ENOTSUP (no backend). Gated on the window, not on an
-                               //   authority bit.
-    KOS_SYS_NOTIFY = 43,       // (notify_cap) -> 0, -KOS_EALREADY (this capability's badge bit
-                               //    was already set and the raise had no effect), or
-                               //    -KOS_EBADF/-KOS_EACCES (missing SIGNAL). Raises the bit
-                               //    without touching any controller.
-    KOS_SYS_IRQ_DISCARD = 44,  // (irq_cap) -> 0, or -KOS_EBADF / -KOS_EACCES (cap lacks WAIT)
-                               //   / -KOS_EPERM (above one core, a caller not pinned to the
-                               //   line's claim core).
-                               //   Drops whatever the controller has latched for the line.
-                               //   Neither masks nor unmasks.
-    KOS_SYS_CALL = 46,         // (ep_cap, buf, kos_call_lens_pack(send_len, recv_cap),
-                               //   deadline lo, deadline hi) -> reply bytes (>= 0), or -KOS_E*
-                               //   (EINVAL/EFAULT/
-                               //   EBADF/EACCES/ENOTSUP, ECONNREFUSED the endpoint dead
-                               //   for good, and nothing was sent, EPIPE the
-                               //   server died holding the request, EMFILE the SERVER's cap
-                               //   table has no slot for the reply cap, EAGAIN KOS_POLL and
-                               //   nothing was sent, ETIMEDOUT no reply came in time).
-                               //   KOS_LIMIT_NONE waits forever
-    KOS_SYS_NOTIFY_UNBIND = 47, // (notify_cap) -> 0, or -KOS_E*: EBADF, EACCES (cap lacks
-                               //   WAIT), EPERM (the caller is not the bound thread). Unconsumed
-                               //   bits are LEFT pending for the next server.
-    KOS_SYS_THREAD_JOIN = 48,  // (kos_thread_t, deadline lo, deadline hi) -> 0 (the target is gone,
-                               //   INCLUDING a target that had already exited),
-                               //   -KOS_EBUSY (KOS_POLL, still running), -KOS_ETIMEDOUT,
-                               //   -KOS_ECANCELED (the CALLER was cancelled
-                               //   while waiting), -KOS_EBADF (never allocated / reclaimed
-                               //   under this handle), -KOS_EPERM (another task's thread
-                               //   the caller did not spawn), -KOS_EDEADLK (naming yourself).
-    KOS_SYS_SEND = 50,         // (cap, buf, len, deadline lo, deadline hi) -> bytes transferred,
-                               //   or -KOS_E*:
-                               //   EINVAL (len above KOS_EP_MSG_MAX, rejected and never
-                               //   clamped), EFAULT (bad buffer), EBADF/EACCES (bad cap / no
-                               //   SIGNAL right), ECONNREFUSED (the endpoint dead for good,
-                               //   no WAIT or HANDOUT holder left, at once or on waking when
-                               //   it dies), EAGAIN (KOS_POLL wherever the send would wait,
-                               //   which a far send always does); nothing sent. ETIMEDOUT
-                               //   where any other deadline passed with no receiver taking it,
-                               //   at once for a passed one, which never parks.
-                               //   KOS_LIMIT_NONE parks until a receiver takes it.
-                               //   EFAULT also answers a
-                               //   rendezvous copy refused at either end, and the receiver's
-                               //   info refused after the payload landed, the message lost
-                               //   (sys.h)
-    KOS_SYS_THREAD_CANCEL = 53, // (kos_thread_t, enum kos_cancel) -> 0 (the cancel raised, never
-                               //    waiting), -KOS_EBADF (bad, stale or exited handle),
-                               //    -KOS_EPERM (different parent), -KOS_EINVAL (self, idle, or an
-                               //    unknown kind)
-    KOS_SYS_TASK_SLAY = 54,    // (kos_task_t) -> 0 (every live member stopped, never waiting;
-                               //   the creator's hold goes at the death, so the handle names
-                               //   nothing afterwards), -KOS_EBADF (never
-                               //   created / freed under this handle / an idle or root task, which is
-                               //   unnameable), -KOS_EPERM (the caller did not create it).
-    KOS_SYS_CALL_REG = 56,     // (ep_cap, kos_call_lens_pack(send_len, recv_cap), payload in
-                               //   the remaining argument registers) -> as KOS_SYS_CALL, with
-                               //   the reply delivered in registers too. INTERNAL:
-                               //   kos_call selects it on size alone. Implemented
-                               //   ONLY in the trap-handler fastpath; the generic dispatch
-                               //   answers KOS_CALL_REG_FALLBACK, the stub's cue to re-issue
-                               //   as KOS_SYS_CALL.
-    KOS_SYS_MEM_COUNT = 57,    // (enum kos_mem_count_id, uint32_t* out) -> 0, or -KOS_EPERM (no
-                               //   AUTH_MEMORY), -KOS_EINVAL (out, an unknown id, or
-                               //   KOS_MEM_RANGES_FREE with no address space), -KOS_EFAULT
-                               //   (out). Translating boards only.
-    KOS_SYS_ASPACE_SELF = 58,  // (kos_cap_t* out) -> 0, or -KOS_EINVAL (out), -KOS_EFAULT
-                               //   (out), -KOS_EMFILE (cap table). Translating boards only.
-    KOS_SYS_FRAME_CREATE = 59, // (bytes, kos_cap_t* out) -> 0, or -KOS_EPERM (no
-                               //   AUTH_MEMORY), -KOS_EINVAL (out, a caller with no address
-                               //   space, bytes 0 or past a run), -KOS_EFAULT (out), -KOS_EAGAIN
-                               //   (the task's run budget), -KOS_ENOMEM (the run pool, or no
-                               //   cleared run that long), -KOS_EMFILE (cap table). Translating
-                               //   boards only.
-    KOS_SYS_FRAME_MAP = 60,    // (frame cap, address-space cap, uintptr_t* va, KOS_MEM_*)
-                               //   -> 0 with *va where the run was mapped, or -KOS_EPERM
-                               //   without AUTH_MEMORY, -KOS_EINVAL (a null or misaligned va,
-                               //   an address off a page boundary, an undefined flag),
-                               //   -KOS_EFAULT (va), -KOS_EBADF on a cap that does not
-                               //   resolve, -KOS_ENOMEM when the space cannot take the range
-                               //   there, -KOS_EBUSY while another mapping of the run carries
-                               //   another memory type, -KOS_ENOTSUP for a memory type the
-                               //   chip cannot honour over the run's frames, -KOS_EAGAIN when
-                               //   the page tables the map needs pass the page budget of the
-                               //   space's task. *va 0 maps at the run's own address.
-    KOS_SYS_FRAME_UNMAP = 61,  // (frame cap, address-space cap, virtual address) -> 0, or
-                               //    -KOS_EBADF for an invalid cap, -KOS_EINVAL for a nontranslating space,
-                               //    -KOS_EPERM for a range not mapped through KOS_SYS_FRAME_MAP,
-                               //    -KOS_EBUSY while its map is unfinished, -KOS_ENOMEM when the
-                               //    backend refuses the unmap.
-                               //    Receivers using the unmapped range are woken with -KOS_EFAULT.
-    KOS_SYS_THREAD_AFFINITY = 63, // (kos_thread_t, core mask or KOS_AFFINITY_QUERY) -> the mask the
-                               //   thread now runs on (>= 0), or -KOS_EPERM (no allowed core or
-                               //   another task's thread), -KOS_EINVAL (nonzero mask with no
-                               //   machine core), -KOS_EBADF (bad or exited handle). Zero selects
-                               //   the task default; a nonzero mask intersects the machine and
-                               //   task grant and may include isolated cores; KOS_AFFINITY_QUERY
-                               //   sets nothing. Above one kernel core only: the stub answers
-                               //   -KOS_ENOSYS without trapping.
-    KOS_SYS_CORE_CURRENT = 65, // () -> the kernel core the caller ran on; cannot fail. Above
-                               //   one kernel core only: the stub answers 0 without trapping.
-                               //   On armv8a and x86_64 kos_core_current reads a register the
-                               //   kernel seats per core and does not make this call
-    KOS_SYS_TASK_CORES = 67,   // (kos_task_t, KOS_TASK_NONE for the caller's) -> the task's core
-                               //   grant, or -KOS_EBADF, -KOS_EPERM (a task the caller did not
-                               //   create). Above one kernel core only, as above.
-    KOS_SYS_REPLY_RECV = 68,   // (reply_cap, buf, kos_call_lens_pack(reply_len, recv_cap),
-                               //   kos_reply_recv_opts* in-out) -> received bytes, or
-                               //   -KOS_ENOTIFY (a notification and no message), -KOS_EINVAL,
-                               //   -KOS_EFAULT, -KOS_EPERM, -KOS_EACCES, -KOS_EBADF,
-                               //   -KOS_ESRCH, -KOS_EMFILE, -KOS_ENOTSUP, -KOS_EPIPE,
-                               //   -KOS_EAGAIN (KOS_POLL with nothing to receive),
-                               //   -KOS_ETIMEDOUT, -KOS_ECANCELED. A null opts replies and
-                               //   receives nothing: 0, or -KOS_EBADF (bad / non-reply cap),
-                               //   -KOS_ESRCH (stale caller), -KOS_EFAULT (bad buffer)
-    KOS_SYS_NOTIFY_BADGE = 69, // (source notify_cap, bit, kos_cap_t* out) -> 0, or -KOS_E*:
-                               //   EBADF, EINVAL (bit at or above 32, or a bad out-ptr),
-                               //   EFAULT (out-ptr), EACCES (a badged source cannot mint),
-                               //   EMFILE (caller's cap table), EOVERFLOW (the object's
-                               //   reference count). MINTS a second name for the same object,
-                               //   badged with `bit` and carrying the source's rights.
-    KOS_SYS_WINDOW_GET = 74,   // (index, struct kos_window* out) -> 0 with *out the index-th
-                               //   window of the caller's spawn list, its base where the caller
-                               //   reaches it, or -KOS_EFAULT (out: null, misaligned or
-                               //   unwritable), -KOS_EBADF (no window at that index).
-    KOS_SYS_PORT_REG_WRITE = 75, // (window place, offset, value) -> 0, or -KOS_EBADF (no port
-                               //   window at that place of the caller's spawn list), -KOS_EINVAL
-                               //   (an offset past the window, a port the chip does not keep
-                               //   for this write, a value outside its mask or past a byte),
-                               //   -KOS_ENOSYS (an arch with no ports).
-    KOS_SYS_TASK_STATE = 76,   // (kos_task_t, KOS_TASK_NONE for the caller's, int* status or
-                               //   NULL) -> enum kos_task_state bits,
-                               //   with *status the status the task ended with where ENDED is
-                               //   set and status is not NULL, or -KOS_EBADF (stale task),
-                               //   -KOS_EPERM (not the creator), -KOS_EINVAL / -KOS_EFAULT
-                               //   (status).
-    KOS_SYS_THREAD_SET_PRIORITY = 77, // (priority) -> 0, or -KOS_EINVAL (outside
-                               //   KICKOS_PRIO_MIN to KICKOS_PRIO_MAX), -KOS_EPERM (above the
-                               //   calling task's priority ceiling). The caller's OWN base
-                               //   priority; an inherited boost above it stays.
-    KOS_SYS_PERIPH_DISABLE = 79, // (window place) -> 0, -KOS_EBADF (no device window at that
-                                //   place of the caller's spawn list), -KOS_EBUSY (a block the
-                                //   kernel holds), -KOS_EIO (a block that would not stop),
-                                //   -KOS_ENOTSUP (a block the chip cannot gate).
-                                //   KOS_SYS_PERIPH_ENABLE's undo, gated the same way
+    KOS_SYS_KCONSOLE_WRITE = 1,  // (buf, len, flags) -> bytes
+    KOS_SYS_YIELD = 2,           // ()
+    KOS_SYS_SLEEP = 3,           // (limit lo, limit hi, enum kos_limit_kind) -> status
+    KOS_SYS_THREAD_CREATE = 7,   // (kos_thread_params*, kos_thread_t* out) -> status
+    KOS_SYS_EXIT = 8,            // (code, KOS_EXIT_THREAD or KOS_EXIT_TASK), no return. For the task,
+                                 //   every other member is stopped as by a member's fault and `code`
+                                 //   is the task's status
+    KOS_SYS_IRQ_RAISE = 9,       // (irq_cap) -> status
+    KOS_SYS_AMP_COUNT = 10,      // (node, enum kos_amp_count_id, uint32_t* out) -> status
+    KOS_SYS_NOTIFY_CREATE = 11,  // (kos_cap_t* out) -> status
+    KOS_SYS_MONOTONIC_NOW = 12,  // () -> ns (u64)
+    KOS_SYS_RAM_ALLOC = 13,      // (size) -> pointer
+    KOS_SYS_IRQ_CLAIM = 14,      // (line, flags, kos_cap_t* out) -> status
+    KOS_SYS_NOTIFY_WAIT = 15,    // (accept mask, deadline lo, deadline hi) -> status in the low half
+                                 //   and the consumed bits in the high half of the 64-bit result
+    KOS_SYS_IRQ_ACK = 16,        // (irq_cap) -> status
+    KOS_SYS_HANDLE_CLOSE = 17,   // (cap) -> status
+    KOS_SYS_CPU_CLOCK_HZ = 22,   // () -> Hz (u64)
+    KOS_SYS_MUTEX_LOCK = 24,     // (kos_mutex_t*, limit lo, limit hi, enum kos_limit_kind) -> status
+    KOS_SYS_MUTEX_UNLOCK = 25,   // (kos_mutex_t*, 0, or 1 for kickos_mutex_unlock_dead) -> status
+    KOS_SYS_ENDPOINT_CREATE = 26, // (kos_cap_t* out) -> status
+    KOS_SYS_NOTIFY_BIND = 28,    // (notify_cap) -> status
+    KOS_SYS_CPU_CLOCK_SET = 30,  // (kos_pstate_t as u32) -> Hz (u64)
+    KOS_SYS_PERIPH_CLOCK_HZ = 32, // (window place) -> Hz (u32)
+    KOS_SYS_PINMUX_SET = 33,     // (kos_pin_t, word) -> status
+    KOS_SYS_SHUTDOWN = 36,       // (status, enum kos_shutdown_outcome) -> status, or no return
+    KOS_SYS_MEM_SELF_GRANT = 37, // (base, size, kos_mem_flags) -> status
+    KOS_SYS_TERMINAL_OUTCOME = 38, // (enum kos_shutdown_outcome) -> status
+    KOS_SYS_PERIPH_ENABLE = 39,  // (window place) -> status
+    KOS_SYS_CAP_NARROW = 40,     // (cap, mask) -> status
+    KOS_SYS_PANIC = 41,          // (msg), no return
+    KOS_SYS_PERIPH_REG_WRITE = 42, // (window place, offset, value) -> status
+    KOS_SYS_NOTIFY = 43,         // (notify_cap) -> status
+    KOS_SYS_IRQ_DISCARD = 44,    // (irq_cap) -> status
+    KOS_SYS_CALL = 46,           // (ep_cap, buf, kos_call_lens_pack(send_len, recv_cap), deadline lo,
+                                 //   deadline hi) -> reply bytes or status
+    KOS_SYS_NOTIFY_UNBIND = 47,  // (notify_cap) -> status
+    KOS_SYS_THREAD_JOIN = 48,    // (kos_thread_t, deadline lo, deadline hi) -> status
+    KOS_SYS_SEND = 50,           // (cap, buf, len, deadline lo, deadline hi) -> bytes or status
+    KOS_SYS_THREAD_CANCEL = 53,  // (kos_thread_t, enum kos_cancel) -> status
+    KOS_SYS_TASK_SLAY = 54,      // (kos_task_t) -> status
+    KOS_SYS_CALL_REG = 56,       // (ep_cap, kos_call_lens_pack(send_len, recv_cap), payload in the
+                                 //   remaining argument registers) -> as KOS_SYS_CALL, the reply in
+                                 //   registers too. INTERNAL: kos_call picks it on size alone. The
+                                 //   trap-handler fastpath alone implements it; the generic
+                                 //   dispatch answers KOS_CALL_REG_FALLBACK, the stub's cue to make
+                                 //   the call again as KOS_SYS_CALL
+    KOS_SYS_MEM_COUNT = 57,      // (enum kos_mem_count_id, uint32_t* out) -> status
+    KOS_SYS_ASPACE_SELF = 58,    // (kos_cap_t* out) -> status
+    KOS_SYS_FRAME_CREATE = 59,   // (bytes, kos_cap_t* out) -> status
+    KOS_SYS_FRAME_MAP = 60,      // (frame cap, address-space cap, uintptr_t* va in-out, KOS_MEM_*)
+                                 //   -> status
+    KOS_SYS_FRAME_UNMAP = 61,    // (frame cap, address-space cap, virtual address) -> status
+    KOS_SYS_THREAD_AFFINITY = 63, // (kos_thread_t, core mask or KOS_AFFINITY_QUERY) -> mask or status
+    KOS_SYS_CORE_CURRENT = 65,   // () -> core
+    KOS_SYS_TASK_CORES = 67,     // (kos_task_t) -> mask or status
+    KOS_SYS_REPLY_RECV = 68,     // (reply_cap, buf, kos_call_lens_pack(reply_len, recv_cap),
+                                 //   kos_reply_recv_opts* in-out) -> received bytes or status. A
+                                 //   null opts is kos_reply
+    KOS_SYS_NOTIFY_BADGE = 69,   // (source notify_cap, bit, kos_cap_t* out) -> status
+    KOS_SYS_WINDOW_GET = 74,     // (index, struct kos_window* out) -> status
+    KOS_SYS_PORT_REG_WRITE = 75, // (window place, offset, value) -> status
+    KOS_SYS_TASK_STATE = 76,     // (kos_task_t, int* status or NULL) -> enum kos_task_state bits or
+                                 //   status
+    KOS_SYS_THREAD_SET_PRIORITY = 77, // (priority) -> status
+    KOS_SYS_PERIPH_DISABLE = 79, // (window place) -> status
     KOS_SYS_WITNESS_UACCESS = 80, // RESERVED for the uaccess witness (<kickos/sys/witness.h>):
-                                //   (op, uaddr, ns) -> the byte read, 0 after a write, or
-                                //   -KOS_EPERM (a caller without the whole authority word),
-                                //   -KOS_EINVAL (an unknown op), -KOS_ENOSYS (no address space
-                                //   to leave). Any kernel not built for the witness answers
-                                //   -KOS_EINVAL, as for an unknown number
-    KOS_SYS_WITNESS_REWINDS = 81, // RESERVED for the rewind witness (<kickos/sys/witness.h>):
-                                //   () -> how many times the switcher has moved a stacked PC
-                                //   inside the user compare-and-swap's window back to its load
-                                //   since boot. Any kernel not built for the witness answers
-                                //   -KOS_EINVAL
-    KOS_SYS_WORD_WAIT = 82,     // (uint32_t* word, expected, limit lo, limit hi,
-                                //   enum kos_limit_kind) -> 1 woken with a unit, 0 woken
-                                //   without one, -KOS_EAGAIN (the word is not `expected`,
-                                //   nothing parked), -KOS_ETIMEDOUT (at once for a passed
-                                //   deadline),
-                                //   -KOS_ECANCELED, -KOS_EFAULT (a word the caller cannot write,
-                                //   or whose reach it lost while parked), -KOS_EINVAL
-                                //   (misaligned, not normal memory, the AMP share, a word threads
-                                //   wait on as a mutex, or a kind other than MONOTONIC or
-                                //   REALTIME). A plain word: no owner, no priority inheritance
-    KOS_SYS_WORD_WAKE = 83,     // (uint32_t* word, n, units) -> k, the waiters woken: the
-                                //   min(n, parked) highest, FIFO among equals, the first
-                                //   min(units, k) handed a unit (their wait answers 1). Units no
-                                //   waiter takes are added to bits 30..0, only once no waiter is
-                                //   left, and KOS_WORD_WAITERS is cleared when none is. Refused
-                                //   with nothing done: -KOS_EINVAL (units > n, or as the wait),
-                                //   -KOS_EFAULT, and -KOS_EOVERFLOW (the count would carry out
-                                //   of bit 30). Never a death point of a cancel
-    KOS_SYS_ENDPOINT_BADGE = 84, // (source endpoint cap, badge, kos_cap_t* out) -> 0, or -KOS_E*:
-                                //   EINVAL (badge KOS_BADGE_NONE, or a bad out-ptr), EFAULT
-                                //   (out-ptr), EBADF, EACCES (the source lacks SIGNAL or HANDOUT,
-                                //   as every badged copy does), EMFILE (caller's cap table),
-                                //   EOVERFLOW (the
-                                //   endpoint's reference count). MINTS a copy carrying `badge`,
-                                //   with the source's SIGNAL and TRANSFER and nothing else
-    KOS_SYS_TASK_CREATE = 85,   // (kos_program_t, struct kos_task_params*, kos_task_t* out) -> 0,
-                                //   or -KOS_E*: EFAULT (the params, a string, the vector or the
-                                //   out-pointer), EBADF (no program handle), ENOENT (no declared
-                                //   instance of that name), EPERM (no KOS_AUTH_TASKS, an `init`
-                                //   instance and a caller other than the init, a declared
-                                //   authority bit, ceiling or core the caller does not hold, a
-                                //   declared device without KOS_AUTH_MEMORY, line without
-                                //   KOS_AUTH_IRQ or console without KOS_AUTH_CONSOLE, a line the
-                                //   kernel owns, or the block, stack and windows as
-                                //   KOS_SYS_THREAD_CREATE), EBUSY (the named instance is live, a
-                                //   declared line or window held, a pin the init gives held, the
-                                //   console handing over, or the block mapped elsewhere with
-                                //   another memory type), ENOMEM
-                                //   (every instance the caller may start is live, or a pool
-                                //   full), EINVAL (a pin the chip has not, the params, the pins
-                                //   or the vector misaligned, argv past KICKOS_ARGV_MAX bytes or
-                                //   KICKOS_MAX_ARGC strings, a ready endpoint or a lines'
-                                //   notification missing from the caps, windows passed to a
-                                //   packaged driver's declaration, more windows than
-                                //   KICKOS_MAX_THREAD_WINDOWS (the caller's, or a declaration's
-                                //   device windows), or the rest as a spawn),
-                                //   EAGAIN (the last incarnation ended and not yet dead, a
-                                //   declared line still retiring from its last holder, an IRQ
-                                //   binding the last incarnation released still retiring; or as
-                                //   KOS_SYS_THREAD_CREATE), EACCES (a pin the creator's task does
-                                //   not hold, or as KOS_SYS_THREAD_CREATE), ENOSYS (pins on a chip
-                                //   that numbers none), EOVERFLOW, ENOTSUP and EMFILE
-                                //   as KOS_SYS_THREAD_CREATE. Never waits: a KOS_WATCH_INSTANCE
-                                //   watch reports when the instance can start again. A packaged
-                                //   driver's declaration publishes its console through the
-                                //   creator's capability at `ready`, which keeps WAIT, then claims
-                                //   its lines for the entry thread, bound to the notification at
-                                //   `notify`, and seats its device windows on it. Starts the
-                                //   instance's entry thread. With no instance named and none
-                                //   startable, the refusal <kickos/sys.h> states.
-    KOS_SYS_PROGRAM_FIND = 86,  // (char const* name, kos_program_t* out) -> 0, or -KOS_E*:
-                                //   ENOENT (no program of that name), EFAULT (the name or the
-                                //   out-pointer), EINVAL (a name past KICKOS_ARGV_MAX), EMFILE
-                                //   (caller's cap table). MINTS a program capability with
-                                //   TRANSFER
-    KOS_SYS_REALTIME_NOW = 87,  // () -> Unix-epoch nanoseconds (u64, in registers; cannot
-                                //   fail): the monotonic clock plus the offset the last
-                                //   KOS_SYS_REALTIME_SET stored, none before it
-    KOS_SYS_REALTIME_SET = 88,  // (ns_lo, ns_hi) -> 0, or -KOS_EPERM (no KOS_AUTH_REALTIME).
-                                //   The realtime clock reads ns from now on
-    KOS_SYS_WATCH = 89          // (spec, source, notify_cap, arg,
-                                //   kos_cap_t* out) -> 0, or -KOS_E*, the first that applies in
-                                //   this order: EINVAL and EFAULT (INSTANCE: the out-pointer null
-                                //   or misaligned, or unwritable), EINVAL (kind 0 or unknown, an
-                                //   event bit the kind does not define, a flag bit, arg not 0 for
-                                //   TASK or IRQ, arg 0 or events 0 for INSTANCE, a TASK disarm
-                                //   naming a notification), EBADF (a stale task, a capability
-                                //   naming nothing of the kind), EPERM (TASK: not the creator;
-                                //   INSTANCE: no KOS_AUTH_TASKS), EFAULT and EINVAL (INSTANCE: the
-                                //   name unreadable, or past KICKOS_ARGV_MAX), ENOENT (INSTANCE:
-                                //   no such instance in that program), EPERM (INSTANCE: a create
-                                //   of it would be refused the caller's admission, or a
-                                //   declaration that starts once has started), EINVAL (TASK:
-                                //   READY of a task whose declaration names no ready endpoint),
-                                //   EACCES (IRQ: the line's capability lacks WAIT), ENOTSUP (IRQ:
-                                //   a disarm), EBUSY (IRQ: the line already signals something),
-                                //   EALREADY (INSTANCE: nothing is in the way of a create, and
-                                //   nothing is armed), EBADF and EACCES (the notification: no such
-                                //   capability, or it lacks SIGNAL), EPERM (IRQ: the notification
-                                //   carries a line claimed on another core), EAGAIN (IRQ: a
-                                //   holding task's notification budget), EOVERFLOW (the
-                                //   notification's reference count), EMFILE (INSTANCE: the
-                                //   caller's capability table). Raises notify_cap's badge bit on
-                                //   each event asked. TASK (kos_task_t): replaces the task's one
-                                //   watch, raises at once for an event already reported, events 0
-                                //   with KOS_CAP_NONE disarms. IRQ (line capability): ONE-WAY and
-                                //   once per line, holding a reference on the notification. TASK
-                                //   and IRQ never read `out`. INSTANCE (program capability, arg
-                                //   the instance's name): raised ONCE, when no past incarnation is
-                                //   in the way of a create any more; MINTS the watch capability at
-                                //   `out`, holding a reference on the notification, whose close
-                                //   disarms it
+                                 //   (op, uaddr, ns) -> the byte read, 0 after a write, or
+                                 //   -KOS_EPERM (a caller without the whole authority word),
+                                 //   -KOS_EINVAL (an unknown op, or a kernel not built for it),
+                                 //   -KOS_ENOSYS (no address space to leave)
+    KOS_SYS_WITNESS_REWINDS = 81, // RESERVED for the rewind witness (<kickos/sys/witness.h>): ()
+                                 //   -> how many times the switcher has moved a stacked PC inside
+                                 //   the user compare-and-swap's window back to its load since
+                                 //   boot, or -KOS_EINVAL from a kernel not built for it
+    KOS_SYS_WORD_WAIT = 82,      // (uint32_t* word, expected, limit lo, limit hi,
+                                 //   enum kos_limit_kind) -> 1, 0 or status
+    KOS_SYS_WORD_WAKE = 83,      // (uint32_t* word, n, units) -> waiters woken or status
+    KOS_SYS_ENDPOINT_BADGE = 84, // (source endpoint cap, badge, kos_cap_t* out) -> status
+    KOS_SYS_TASK_CREATE = 85,    // (kos_program_t, struct kos_task_params*, kos_task_t* out) -> status
+    KOS_SYS_PROGRAM_FIND = 86,   // (char const* name, kos_program_t* out) -> status
+    KOS_SYS_REALTIME_NOW = 87,   // () -> ns (u64)
+    KOS_SYS_REALTIME_SET = 88,   // (ns lo, ns hi) -> status
+    KOS_SYS_WATCH = 89           // (spec, source, notify_cap, arg, kos_cap_t* out) -> status
 };
 // The raw console write's number, refused in an app as kos_kconsole_write is (<kickos/sys.h>).
 #if defined(KICKOS_APP_IMAGE)

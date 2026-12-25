@@ -59,7 +59,6 @@ namespace systems
         kickos::init::Build build;
         uint32_t cap_reserved;
         uint32_t amp_ports;
-        char const* refusal; // the panic the walk refuses it with at boot, or null
         Figures figures;
         Limits limits;
     };

@@ -17,8 +17,9 @@
 
 #include <kickos/driver/uart.h>
 
+#include "../front/uart_engine.h"
+
 #include <kickos/io/mmio.h>    // r32
-#include <kickos/poll_bound.h> // KICKOS_POLL_SPIN_MAX
 #include <kickos/sys/errno.h>  // KOS_EBUSY
 
 #include "uart_esp.h"
@@ -133,14 +134,7 @@ uint32_t kos_uart_write(struct kos_uart* u, unsigned char const* src, uint32_t n
 
 int32_t kos_uart_flush(struct kos_uart* u)
 {
-    for (uint32_t i = 0; i < KICKOS_POLL_SPIN_MAX; i++)
-    {
-        if (kos_uart_drained(u) == 0)
-        {
-            return 0;
-        }
-    }
-    return -KOS_EBUSY;
+    return kickos::driver::front::uart_flush_spin(u);
 }
 
 int32_t kos_uart_drained(struct kos_uart* u)

@@ -9,10 +9,10 @@
 // pages, "RM n.n.n" its printed section numbers.
 
 #include <kickos/driver/uart.h>
-#include <kickos/driver/window.h>
+
+#include "../front/uart_engine.h"
 
 #include <kickos/io/mmio.h>    // r32
-#include <kickos/poll_bound.h> // KICKOS_POLL_SPIN_MAX
 #include <kickos/sys.h>        // kos_periph_reg_write, kos_periph_clock_hz
 #include <kickos/sys/errno.h>  // KOS_EBADF, KOS_EPERM, KOS_ENOTSUP, KOS_EBUSY
 
@@ -78,17 +78,13 @@ extern "C"
 int32_t kos_uart_open_window(struct kos_uart* u, uint32_t window, char const*,
                              struct kos_uart_config const* cfg)
 {
-    u->regs = 0u;
-    int32_t const bad_cfg = kos_uart_cfg_check(cfg);
-    if (bad_cfg != 0)
+    struct kos_uart found;
+    int32_t const bad = kickos::driver::front::uart_open_begin(u, window, cfg, &found);
+    if (bad != 0)
     {
-        return bad_cfg;
+        return bad;
     }
-    uintptr_t const regs = kos_device_window_regs(window);
-    if (regs == 0u)
-    {
-        return -KOS_EBADF;
-    }
+    uintptr_t const regs = found.regs;
     if (cfg->data_bits != FRAME_DATA_BITS or cfg->parity != KOS_UART_PARITY_NONE or
         cfg->stop_bits != FRAME_STOP_BITS)
     {
@@ -99,8 +95,6 @@ int32_t kos_uart_open_window(struct kos_uart* u, uint32_t window, char const*,
     {
         return -KOS_EINVAL;
     }
-
-    struct kos_uart found = {regs, static_cast<uint16_t>(window), cfg->stats};
 
     // FDR and BRG are Write = PV (RM Table 18-20, p.18-155) and the seam's allowlist carries a
     // CCR entry only, so the kernel's setting is the one this channel has. A request rounds to
@@ -175,14 +169,7 @@ uint32_t kos_uart_write(struct kos_uart* u, unsigned char const* src, uint32_t n
 
 int32_t kos_uart_flush(struct kos_uart* u)
 {
-    for (uint32_t i = 0; i < KICKOS_POLL_SPIN_MAX; i++)
-    {
-        if (kos_uart_drained(u) == 0)
-        {
-            return 0;
-        }
-    }
-    return -KOS_EBUSY;
+    return kickos::driver::front::uart_flush_spin(u);
 }
 
 int32_t kos_uart_drained(struct kos_uart* u)

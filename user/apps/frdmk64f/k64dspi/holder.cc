@@ -16,7 +16,6 @@
 
 #include "witness.h"
 
-#include <kickos/driver/k64dspi.h>
 #include <kickos/driver/spi.h>
 
 #include <stddef.h>
@@ -113,11 +112,6 @@ int main(int, char**)
     if (win == 0u or kos_window_size(window) < mmap::DSPI0_SIZE)
     {
         give_up("no /raw/dspi0 window", -1);
-    }
-    int32_t const muxed = k64dspi_bus_mux("/raw/dspi0");
-    if (muxed != 0)
-    {
-        give_up("bus pins", muxed);
     }
 
     struct kos_spi_bus bus;

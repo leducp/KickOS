@@ -59,7 +59,7 @@ READELF="${5:-readelf}"
 scratch_dir
 
 # The provisioning THIS build resolved, read from the header it generated, and handed to the
-# child configure so the example can static_assert the installed headers state the same. A
+# child configure, where oot_provisioning.cc asserts the installed headers state the same. A
 # deleted board_config.h install rule otherwise leaves config/system.h's fleet defaults
 # standing and the app compiles against a geometry the libraries do not have.
 BOARD_CFG="$KICKOS_BUILD/generated/include/kickos/board_config.h"
@@ -69,8 +69,6 @@ knob() {
 }
 EXPECT_BUDGET_THREADS="$(knob KICKOS_BUDGET_THREADS)"
 EXPECT_USER_STACK_SIZE="$(knob KICKOS_USER_STACK_SIZE)"
-# An empty value passes as a -D nothing defines, and the example's #ifdef then skips the
-# assertion in silence.
 [ -n "$EXPECT_BUDGET_THREADS" ] || fail "$BOARD_CFG states no KICKOS_BUDGET_THREADS"
 [ -n "$EXPECT_USER_STACK_SIZE" ] || fail "$BOARD_CFG states no KICKOS_USER_STACK_SIZE"
 
@@ -185,9 +183,10 @@ grep -q "required symbol [^ ]*kickos_link_one_system_target. not defined" "$TMP/
 $(sed -n '1,6p' "$TMP/nosystem.log" | tr '\n' ' ')"
 
 echo "== configuring out-of-tree MCU app with the shipped toolchain (no -DKICKOS_BOARD) =="
-"$CMAKE" -S "$KICKOS_SRC/examples/oot-mcu-app" -B "$TMP/build" -G "$GEN" \
+"$CMAKE" -S "$KICKOS_SRC/examples/oot-app" -B "$TMP/build" -G "$GEN" \
   -DCMAKE_TOOLCHAIN_FILE="$TC" -DCMAKE_PREFIX_PATH="$TMP/prefix" \
   -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
+  -DCMAKE_PROJECT_INCLUDE="$KICKOS_SRC/tests/integration/oot_provisioning.cmake" \
   -DKICKOS_EXPECT_BUDGET_THREADS="$EXPECT_BUDGET_THREADS" \
   -DKICKOS_EXPECT_USER_STACK_SIZE="$EXPECT_USER_STACK_SIZE" >/dev/null \
   || fail "out-of-tree MCU configure (find_package) failed"
@@ -201,7 +200,7 @@ object its own TU became can be read"
 
 # WHICH DELIVERABLE, read off what the build produced. Exactly one of the two, so a build that
 # reached no link at all fails here instead of skipping the arms below in silence.
-APP="$TMP/build/oot_mcu_app"
+APP="$TMP/build/oot_app"
 EFI="$APP.efi"
 KIND=""
 if [ -f "$APP" ]; then
@@ -257,8 +256,8 @@ le_ascii() { # <file> <byte offset> <width>
 
 echo "== the plain path emits its deliverable =="
 if [ "$KIND" = elf ]; then
-  [ -f "$TMP/build/oot_mcu_app.bin" ] || fail "kickos_emit_image produced no .bin"
-  [ -f "$TMP/build/oot_mcu_app.hex" ] || fail "kickos_emit_image produced no .hex"
+  [ -f "$TMP/build/oot_app.bin" ] || fail "kickos_emit_image produced no .bin"
+  [ -f "$TMP/build/oot_app.hex" ] || fail "kickos_emit_image produced no .hex"
   # The linked image, not just the object: a driver that linked the wrong family would still
   # have compiled the right one.
   tool_out "$TMP/app_hdr" 'Machine:' "$READELF" -h "$APP"
@@ -555,7 +554,7 @@ cache_of() {
 }
 
 echo "== single-board guard: a cross-board request must be rejected =="
-if "$CMAKE" -S "$KICKOS_SRC/examples/oot-mcu-app" -B "$TMP/mismatch" -G "$GEN" \
+if "$CMAKE" -S "$KICKOS_SRC/examples/oot-app" -B "$TMP/mismatch" -G "$GEN" \
      -DCMAKE_TOOLCHAIN_FILE="$TC" -DCMAKE_PREFIX_PATH="$TMP/prefix" \
      -DKICKOS_BOARD="$OTHER_BOARD" >"$TMP/mismatch.log" 2>&1; then
   fail "a mismatched -DKICKOS_BOARD=$OTHER_BOARD was accepted (single-board guard gone)"
@@ -577,7 +576,7 @@ ARCH_CFG="$TMP/archless/lib/cmake/KickOS/KickOSConfig.cmake"
 grep -q '^set(KICKOS_ARCH "' "$ARCH_CFG" || fail "$ARCH_CFG sets no KICKOS_ARCH to replace"
 sed 's/^set(KICKOS_ARCH ".*")$/set(KICKOS_ARCH "kickos_no_such_arch")/' "$ARCH_CFG" \
   > "$ARCH_CFG.new" && mv "$ARCH_CFG.new" "$ARCH_CFG"
-if "$CMAKE" -S "$KICKOS_SRC/examples/oot-mcu-app" -B "$TMP/archless-build" -G "$GEN" \
+if "$CMAKE" -S "$KICKOS_SRC/examples/oot-app" -B "$TMP/archless-build" -G "$GEN" \
      -DCMAKE_TOOLCHAIN_FILE="$TC" -DCMAKE_PREFIX_PATH="$TMP/archless" >"$TMP/archless.log" 2>&1; then
   fail "a package naming an arch it does not ship configured (arch guard gone)"
 fi

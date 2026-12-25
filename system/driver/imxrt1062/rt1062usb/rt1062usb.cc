@@ -907,8 +907,6 @@ namespace
     }
 
     constexpr drv::Descriptor k_desc = KICKOS_DRIVER_DESCRIPTOR;
-
-    static_assert(drv::valid(k_desc), "the rtusb descriptor is not a well-formed driver shape");
     // usb::desc_ok is the same check spelled for a 2 KiB block with Shared at offset 0,
     // which this driver cannot use: the dQH list has to sit at offset 0.
     static_assert(drv::ring_doorbell_shape_ok(k_desc, READY_OFFSET, BLOCK_SIZE),
@@ -920,7 +918,7 @@ extern "C"
 
 int rtusb_console_start(struct kos_driver_start const* start)
 {
-    return drv::bring_up(k_desc, start);
+    return drv::bring_up<k_desc>(start);
 }
 
 }

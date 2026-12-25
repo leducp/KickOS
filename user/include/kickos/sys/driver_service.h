@@ -444,9 +444,9 @@ constexpr bool valid_l8(Descriptor const& d)
 }
 
 // L10. A half-authored descriptor.
-// A null entry is NOT checked here: an entry that is forward-declared at the descriptor,
-// which the sim console does deliberately, has no constant address under
-// -fsanitize=undefined, so testing it makes valid() non-constant. bring_up checks it.
+// A null entry is NOT checked here: an entry only declared at the descriptor, as
+// uart::console_thread is, has no constant address under -fsanitize=undefined, so testing it
+// makes valid() non-constant. bring_up checks it.
 constexpr bool valid_l10(Descriptor const& d)
 {
     return d.tag != nullptr;
@@ -844,7 +844,18 @@ static_assert(KICKOS_DRIVER_ENDPOINTS == 1 and KICKOS_DRIVER_NOTIFICATIONS == 1,
 // cause fails the task it runs in, and it returns 0 once the latch reads KOS_DRV_READY_SERVICE,
 // or at once for a driver with no latch; a failed step past the first spawn still traps, ending
 // the task the driver runs in. The caller then probes the endpoint before anything calls it.
-int bring_up(Descriptor const& d, struct kos_driver_start const* start);
+namespace detail
+{
+    int bring_up(Descriptor const& d, struct kos_driver_start const* start);
+}
+
+// D is a namespace-scope constant, checked here, in the build.
+template <Descriptor const& D>
+int bring_up(struct kos_driver_start const* start)
+{
+    static_assert(valid(D), "the descriptor is not a well-formed driver shape");
+    return detail::bring_up(D, start);
+}
 
 }
 

@@ -73,12 +73,12 @@ namespace
                 continue;
             }
             out.push_back(Case{systems::ALL[i].name, Scenario::FIRST});
-            if (systems::ALL[i].refusal == nullptr and restartable(systems::ALL[i]) != nullptr)
+            if (restartable(systems::ALL[i]) != nullptr)
             {
                 out.push_back(Case{systems::ALL[i].name, Scenario::RESTART});
                 out.push_back(Case{systems::ALL[i].name, Scenario::FAILED});
             }
-            if (systems::ALL[i].refusal == nullptr and restartable(systems::ALL[i], true) != nullptr)
+            if (restartable(systems::ALL[i], true) != nullptr)
             {
                 out.push_back(Case{systems::ALL[i].name, Scenario::DRIVER_RESTART});
                 out.push_back(Case{systems::ALL[i].name, Scenario::DRIVER_FAILED});
@@ -166,13 +166,6 @@ namespace
         fake::script(steps);
         harness::Outcome const outcome = harness::run(system);
 
-        if (system.refusal != nullptr)
-        {
-            ASSERT_EQ(outcome.kind, harness::Outcome::Kind::PANIC);
-            EXPECT_EQ(outcome.message, system.refusal);
-            EXPECT_TRUE(fake::calls_of("kos_task_create").empty());
-            return;
-        }
         ASSERT_EQ(outcome.kind, harness::Outcome::Kind::IDLE) << outcome.message;
         uint32_t live = 0;
         for (fake::Thread const& t : fake::threads())

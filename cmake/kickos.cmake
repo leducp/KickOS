@@ -6,7 +6,7 @@
 #
 # The application owns the final link: the link recipe lives on the exported KickOS::kernel and
 # system targets, never in these helpers. An app is three lines,
-# examples/oot-mcu-app being the reference shape.
+# examples/oot-app being the reference shape.
 
 # ---------------------------------------------------------------------------
 # Board -> {arch, chip} resolution.
@@ -597,6 +597,42 @@ function(kickos_add_driver name)
   set(_declared_dir "${CMAKE_CURRENT_BINARY_DIR}/kickos_${name}_declared")
   kickos_write_if_changed("${_declared_dir}/kickos/driver/declared/${name}.h" "${_header}")
   target_include_directories(kickos_${name} PRIVATE "${_declared_dir}")
+endfunction()
+
+# ---------------------------------------------------------------------------
+# kickos_add_uart_console(<name> BACKEND <src>... LINES <role>:<edge|level>... UP <text>
+#                         REGDIR <dir> [CLASS <leaf>] [BAUD <rate>])
+#   Builds kickos_<name>, the console UART driver over the engine in BACKEND: an interrupt thread
+#   `uartirq` holding the register window and every line, and a service thread holding the
+#   endpoint. BAUD 0, the default, keeps the divisor the boot console left. UP is what the
+#   driver's first line says it serves. An engine defines the whole UART class, so an image links
+#   one of these.
+# ---------------------------------------------------------------------------
+function(kickos_add_uart_console name)
+  cmake_parse_arguments(UART "" "REGDIR;CLASS;BAUD;UP" "BACKEND;LINES" ${ARGN})
+  if(NOT DEFINED UART_BAUD)
+    set(UART_BAUD 0)
+  endif()
+  if(NOT DEFINED UART_UP)
+    message(FATAL_ERROR "kickos_add_uart_console(${name}): no UP, the text of its first line")
+  endif()
+  set(_class "")
+  if(DEFINED UART_CLASS)
+    set(_class CLASS ${UART_CLASS})
+  endif()
+  list(TRANSFORM UART_LINES REPLACE ":.*" ":wait" OUTPUT_VARIABLE _waits)
+  configure_file("${PROJECT_SOURCE_DIR}/system/driver/front/uart_console.cc.in"
+    "${CMAKE_CURRENT_BINARY_DIR}/${name}.cc" @ONLY)
+  kickos_add_driver(${name} SOURCES "${CMAKE_CURRENT_BINARY_DIR}/${name}.cc" ${UART_BACKEND}
+                            "${PROJECT_SOURCE_DIR}/system/driver/front/uart_front.cc"
+                    REGDIR ${UART_REGDIR} ${_class}
+                    WINDOWS regs LINES ${UART_LINES}
+                    BLOCK ${KICKOS_UART_BLOCK_SIZE} INIT block_init BARRIER 1 READY uart::KOS_UART_READY_OFFSET
+                    POSTURE handover CONSOLE START ${name}_console_start
+                    RIGHTS write read control
+                    THREAD uartirq PRIORITY 1 ENTRY irq_entry ARG block WINDOW regs CAPS notify:wait ${_waits}
+                    THREAD service ENTRY uart::console_thread ARG block CAPS ep:wait notify:signal:doorbell)
+  set_target_properties(kickos_${name} PROPERTIES KICKOS_UART_UP "[${name}] device up (${UART_UP})")
 endfunction()
 
 # ---------------------------------------------------------------------------

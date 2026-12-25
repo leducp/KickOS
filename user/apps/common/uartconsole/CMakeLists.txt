@@ -7,23 +7,14 @@ add_executable(uartconsole main.cc)
 kickos_app_system(uartconsole COMPOSITION systems/${KICKOS_BOARD}.yaml)
 kickos_emit_image(uartconsole)
 
-# The judge takes the driver's up line as its source prints it.
+# The judge takes the driver's up line, which kickos_add_uart_console states.
 file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/systems/${KICKOS_BOARD}.yaml" _uc_driver
      REGEX "^ *driver: " LIMIT_COUNT 1)
 string(REGEX REPLACE "^ *driver: *([a-z0-9_]+).*$" "\\1" _uc_driver "${_uc_driver}")
-file(GLOB _uc_sources "${PROJECT_SOURCE_DIR}/system/driver/*/${_uc_driver}/*.cc"
-                       "${PROJECT_SOURCE_DIR}/system/driver/${_uc_driver}/*.cc")
-set(_uc_up "")
-foreach(_uc_source IN LISTS _uc_sources)
-  file(STRINGS "${_uc_source}" _uc_line REGEX "\"\\[${_uc_driver}\\] [^\"]* up \\(" LIMIT_COUNT 1)
-  if(_uc_line)
-    string(REGEX REPLACE "^.*\"(\\[${_uc_driver}\\] [^\"]* up \\([^\"]*)\\\\n\".*$" "\\1" _uc_up
-           "${_uc_line}")
-  endif()
-endforeach()
-if(_uc_up STREQUAL "")
+get_target_property(_uc_up kickos_${_uc_driver} KICKOS_UART_UP)
+if(NOT _uc_up)
   message(FATAL_ERROR "uartconsole: ${_uc_driver}, the driver systems/${KICKOS_BOARD}.yaml names, "
-                      "prints no up line in its source")
+                      "is declared by no kickos_add_uart_console and states no up line")
 endif()
 kickos_app_judge(uartconsole tests/integration/check_uartconsole.sh ARGS "${_uc_up}")
 

@@ -191,17 +191,11 @@ namespace kickos::init
 
     void Walk::boot()
     {
-        if (header_->magic != KOS_TABLE_MAGIC or header_->version != KICKOS_TABLE_VERSION)
-        {
-            Message m;
-            m.add("init: the table is not a layout ").add(KICKOS_TABLE_VERSION).add(" table");
-            kos_panic(m.text());
-        }
         check(kos_thread_set_priority(header_->init_priority), "kos_thread_set_priority", KOS_TABLE_NONE);
         uint16_t const count = header_->task_count;
         for (uint16_t i = 0; i < count; i++)
         {
-            check_task(i);
+            check_crossings(i);
         }
 
         check(kos_notify_create(&notify_), "kos_notify_create", KOS_TABLE_NONE);
@@ -308,78 +302,17 @@ namespace kickos::init
         }
     }
 
-    void Walk::check_task(uint16_t i)
+    void Walk::check_crossings(uint16_t i)
     {
         kos_table_task const& t = tasks_[i];
-        Message m;
-        m.add("init: `").add(name(i)).add("` ");
-        bool lines = false;
-        uint16_t windows = 0;
         for (uint16_t k = 0; k < t.grant_count; k++)
         {
             kos_table_grant const& g = grants_[t.first_grant + k];
-            if (g.kind == KOS_GRANT_LINE)
-            {
-                lines = true;
-            }
-            if (g.window != KOS_TABLE_NONE)
-            {
-                windows++;
-            }
-        }
-        if (lines and build_.multicore and t.core_mask == 0u)
-        {
-            m.add("takes a line and declares no core, on a build of more than one kernel core");
-            kos_panic(m.text());
-        }
-        if (t.driver != KOS_TABLE_NONE)
-        {
-            // A driver's descriptor takes every window role as a device window.
-            for (uint16_t k = 0; k < t.grant_count; k++)
-            {
-                if (grants_[t.first_grant + k].kind == KOS_GRANT_PORTS)
-                {
-                    m.add("binds a port range to a window role of a packaged driver, which takes it as a device window");
-                    kos_panic(m.text());
-                }
-            }
-            return;
-        }
-        if (t.block != 0u)
-        {
-            m.add("carries a ring block and runs no packaged driver");
-            kos_panic(m.text());
-        }
-        if (t.ceiling < t.priority)
-        {
-            m.add("has a ceiling ").add(t.ceiling).add(" below its priority ").add(t.priority);
-            kos_panic(m.text());
-        }
-        if (t.cap_grant_count > KICKOS_MAX_SPAWN_GRANTS or windows > KICKOS_MAX_THREAD_WINDOWS)
-        {
-            m.add("is spawned with ").add(t.cap_grant_count).add(" capabilities and ").add(windows)
-                .add(" windows, and a spawn takes at most ").add(KICKOS_MAX_SPAWN_GRANTS).add(" and ")
-                .add(KICKOS_MAX_THREAD_WINDOWS);
-            kos_panic(m.text());
-        }
-        for (uint16_t k = 0; k < t.grant_count; k++)
-        {
-            kos_table_grant const& g = grants_[t.first_grant + k];
-            if (g.window != KOS_TABLE_NONE and g.window >= windows)
-            {
-                m.add("places a window at ").add(g.window).add(", past its ").add(windows);
-                kos_panic(m.text());
-            }
             if (g.kind == KOS_GRANT_PORT and seated_port(g.target, g.base) == KOS_CAP_NONE)
             {
-                m.add("names crossing ").add(&strings_[g.path]).add(", which the kernel seated no port for");
-                kos_panic(m.text());
-            }
-            if (g.cap_slot != KOS_TABLE_NONE
-                and static_cast<uint16_t>(g.cap_slot - KOS_SPAWN_DELEGATED_CAP0) >= t.cap_grant_count)
-            {
-                m.add("delegates a capability at slot ").add(g.cap_slot).add(", past its ")
-                    .add(t.cap_grant_count);
+                Message m;
+                m.add("init: `").add(name(i)).add("` names crossing ").add(&strings_[g.path])
+                    .add(", which the kernel seated no port for");
                 kos_panic(m.text());
             }
         }

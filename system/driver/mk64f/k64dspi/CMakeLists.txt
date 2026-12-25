@@ -13,9 +13,9 @@
 # kickos_k64dspi is the SERVICE: the bring-up shim, the endpoint, the driver thread, and its OWN
 # private copy of the same engine. An image hosting this service may also hold a consumer that
 # reached the public class names through kickos_spi_proxy, and one ELF has one meaning per
-# symbol, so the service's five class symbols and the engine's bus mux are RENAMED below. A name
-# left as it is fails the link as a duplicate symbol where the same image links another definer of
-# it, the proxy included. See k64dspi.cc.
+# symbol, so the service's five class symbols are RENAMED below. A name left as it is fails the
+# link as a duplicate symbol where the same image links another definer of it, the proxy
+# included. See k64dspi.cc.
 #
 # The DSPI RX-FIFO fill-level read is shared register logic, so both targets link the
 # kickos_class_mk64f leaf rather than carrying a local copy. REGDIR puts the board's generated
@@ -27,7 +27,7 @@ kickos_add_driver(spi_k64dspi SOURCES spi_dspi.cc ${_spi_front} CLASS kickos_cla
 
 # No DEVICE: spi_dspi.cc drives whichever of DSPI0/1/2 its window is. No line: the pump polls its FIFOs.
 # The window grant is inert on coarse-AIPS for the peripheral itself, but it is what authorises the
-# driver's kos_periph_enable. START muxes the bus's pins, which the task holds with DSPI's window.
+# driver's kos_periph_enable. The open muxes the bus's pins, which the task holds with DSPI's window.
 kickos_add_driver(k64dspi SOURCES k64dspi.cc spi_dspi.cc ${_spi_front} CLASS kickos_class_mk64f REGDIR arch/arm/chip/mk64f
                   WINDOWS regs BLOCK none BARRIER none
                   POSTURE retain START k64dspi_spi_start CLIENT kickos_spi_proxy SLOTS 4
@@ -38,5 +38,4 @@ target_compile_definitions(kickos_k64dspi PRIVATE
   kos_spi_bus_open_window=k64dspi_bus_open_window
   kos_spi_device_open=k64dspi_device_open
   kos_spi_transfer=k64dspi_transfer
-  kos_spi_bus_close=k64dspi_bus_close
-  k64dspi_bus_mux=k64dspi_service_bus_mux)
+  kos_spi_bus_close=k64dspi_bus_close)

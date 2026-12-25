@@ -14,7 +14,8 @@
 // shifter empties (2.8). Its bound is FIFO_DEPTH + 1 characters at the divisor in place.
 
 #include <kickos/driver/uart.h>
-#include <kickos/driver/window.h>
+
+#include "../front/uart_engine.h"
 
 #include <kickos/io/mmio.h>   // r32
 #include <kickos/sys.h>       // kos_sleep_for
@@ -152,17 +153,13 @@ extern "C"
 int32_t kos_uart_open_window(struct kos_uart* u, uint32_t window, char const*,
                              struct kos_uart_config const* cfg)
 {
-    u->regs = 0u;
-    int32_t const bad_cfg = kos_uart_cfg_check(cfg);
-    if (bad_cfg != 0)
+    struct kos_uart found;
+    int32_t const bad = kickos::driver::front::uart_open_begin(u, window, cfg, &found);
+    if (bad != 0)
     {
-        return bad_cfg;
+        return bad;
     }
-    uintptr_t const regs = kos_device_window_regs(window);
-    if (regs == 0u)
-    {
-        return -KOS_EBADF;
-    }
+    uintptr_t const regs = found.regs;
     uint32_t frame = 0u;
     if (not encode_frame(cfg, &frame))
     {
@@ -204,7 +201,6 @@ int32_t kos_uart_open_window(struct kos_uart* u, uint32_t window, char const*,
         return rate;
     }
 
-    struct kos_uart found = {regs, static_cast<uint16_t>(window), nullptr};
     if (kos_uart_flush(&found) != 0)
     {
         return -KOS_EBUSY;

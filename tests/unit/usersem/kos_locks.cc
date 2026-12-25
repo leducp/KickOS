@@ -3,7 +3,7 @@
 //
 // kos::Mutex under the standard guards and kos::Semaphore, over the real user/src/mutex.cc and
 // sem.cc. The kernel here answers a contended entry as a script says, and ends a killed thread at
-// its next entry by ending the process with KILLED.
+// its next entry by ending the process with KILLED. A moved-from capability wrapper is here too.
 
 #include <gtest/gtest.h>
 
@@ -14,6 +14,7 @@
 #include <mutex>
 #include <system_error>
 #include <type_traits>
+#include <utility>
 
 #include <kickos/arch/arch.h>
 #include <kickos/kos.h>
@@ -93,6 +94,17 @@ namespace
 extern "C" int64_t kickos_monotonic_now(void)
 {
     return NOW_NS;
+}
+
+namespace
+{
+    int g_closes = 0;
+}
+
+extern "C" int kos_handle_close(kos_cap_t)
+{
+    g_closes++;
+    return 0;
 }
 
 extern "C" uint32_t kickos_self_lock_id(void)
@@ -382,5 +394,36 @@ namespace
         EXPECT_EXIT((void)g_a.try_lock_for(1ms), ended, "");
         EXPECT_EXIT(g_sem.wait(), ended, "");
         EXPECT_EXIT((void)g_sem.wait_for(1ms), ended, "");
+    }
+
+    template <class Cap>
+    void a_moved_from_wrapper_names_nothing()
+    {
+        g_closes = 0;
+        {
+            Cap first = Cap::adopt(5u);
+            Cap second = std::move(first);
+            EXPECT_FALSE(first.valid());
+            EXPECT_EQ(first.error(), -KOS_EBADF);
+            EXPECT_EQ(second.handle(), 5u);
+            EXPECT_EQ(second.error(), 0);
+
+            Cap third = Cap::adopt(6u);
+            third = std::move(second);
+            EXPECT_EQ(g_closes, 1) << "the capability the assignment replaced";
+            EXPECT_EQ(second.error(), -KOS_EBADF);
+            EXPECT_EQ(third.handle(), 5u);
+        }
+        EXPECT_EQ(g_closes, 2) << "the moved capability closes once";
+    }
+
+    TEST(KosOwnedCap, a_moved_from_irq_names_nothing)
+    {
+        a_moved_from_wrapper_names_nothing<kos::Irq>();
+    }
+
+    TEST(KosOwnedCap, a_moved_from_notification_names_nothing)
+    {
+        a_moved_from_wrapper_names_nothing<kos::Notification>();
     }
 }

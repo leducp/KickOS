@@ -141,7 +141,7 @@ namespace kickos::init
         };
 
         void boot();
-        void check_task(uint16_t i);
+        void check_crossings(uint16_t i);
         void scan();
         bool startable(uint16_t i);
         bool serving(uint16_t i);

@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// The one stdout writer: kos_print (user/src/print.cc), libc's _write (user/src/newlib_stubs.cc)
-// and the TAP harness (tests/tap/tap.cc) all write through stdout_write below. An app calls
-// kos_print; the names here are its implementation.
+// The one stdout writer: kos_print (user/src/print.cc) and libc's _write
+// (user/src/newlib_stubs.cc) both write through stdout_write below. An app calls kos_print; the
+// names here are its implementation.
 //
 // Sends through this thread's stdout cap at index 0, a local console or another node's service.
 // An empty index 0 (-KOS_EBADF) is a standard output of the kernel console, which takes the line
@@ -144,16 +144,6 @@ inline WriteResult stdout_write(char const* s, size_t total)
         return {sent + k.sent, k.error};
     }
     return {sent, 0};
-}
-
-inline void emit(char const* s)
-{
-    size_t total = 0;
-    while (s[total] != '\0')
-    {
-        total++;
-    }
-    (void)stdout_write(s, total);
 }
 
 }

@@ -15,22 +15,7 @@ class KickOSDev(ConanFile):
 
     settings = "os", "compiler", "build_type", "arch"
 
-    options = {
-        "unit_tests": [True, False],
-    }
-    default_options = {
-        "unit_tests": True,
-    }
-
     generators = "CMakeDeps"
 
     def requirements(self):
-        if self.options.unit_tests:
-            self.requires("gtest/1.15.0")
-
-    def configure(self):
-        if self.options.unit_tests:
-            # gmock is unused: every KickOS seam is an extern "C" free function, so the linker
-            # redirects it. Left True to share ../KickCAT's cached gtest binary; flipping it
-            # forces a separate package id and a rebuild.
-            self.options["gtest"].build_gmock = True
+        self.requires("gtest/1.15.0")

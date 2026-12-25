@@ -7,8 +7,8 @@
 // I/O permission bitmap opens the data port alone. The index port's top bit masks NMIs, so the
 // index is written through kos_port_reg_write, a byte-wide write that withholds that bit.
 
+#include <kickos/kos.h>
 #include <kickos/sys.h>
-#include <kickos/sys/serve.h>
 
 #include "sample.h"
 
@@ -61,7 +61,7 @@ int main(int, char**)
         kos_reply_recv_opts_init(&opts, served, 0u, KOS_NEVER);
         int32_t const n = kos_reply_recv(reply, &s, kos_call_lens_pack(sizeof(s), 0u), &opts);
         reply = KOS_CAP_NONE;
-        if (kickos::serve_transaction_failed(n))
+        if (kos::serve_transaction_failed(n))
         {
             continue;
         }

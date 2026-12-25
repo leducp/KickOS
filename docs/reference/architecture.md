@@ -820,7 +820,7 @@ ordered-pair rings and placement. `invariants.md` states what they guarantee
   **`EOVERFLOW`** is a bounded counter already at its ceiling, refused rather than wrapped --
   `KOS_SYS_WORD_WAKE` banking a unit past `KOS_SEM_COUNT_MAX`, and an object's reference count at
   its ceiling, which a spawn's delegation batch, a console driver's publish or a watch can meet
-  (documented per call in `user/include/kickos/sys/abi.h`);
+  (documented per call in `user/include/kickos/sys.h`);
   **`ETIMEDOUT`** is a caller-supplied deadline that passed before the operation could happen,
   and it promises that NOTHING happened for the caller: `KOS_SYS_SEND`, `KOS_SYS_REPLY_RECV`,
   `KOS_SYS_CALL`, `KOS_SYS_WORD_WAIT` and `KOS_SYS_THREAD_JOIN` whose deadline passes
@@ -1652,7 +1652,8 @@ feeds the slave app.
   exported driver-lib linking `kickos_user`, its `.data`/`.bss` landing app-side, and with a `THREAD`
   a packaged driver whose declaration generates both its descriptor, the `KICKOS_DRIVER_DESCRIPTOR`
   of `<kickos/driver/declared/<name>.h>`, and the export manifest's catalogue. Every driver a service
-  list carries is packaged. A line role is named after the chip file's line it binds, except on a
+  list carries is packaged. A console UART driver of the tree is declared by `kickos_add_uart_console`,
+  which names the engine and its lines and states the rest of that shape once. A line role is named after the chip file's line it binds, except on a
   module whose channels share their lines, as the XMC's USIC is, where the role is `irq`. A
   composition binds each role to a line, and the driver's `START`, in the task's entry thread, is
   handed a `kos_driver_instance` carrying each line as its number and its index among its

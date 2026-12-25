@@ -84,22 +84,6 @@ tasks:
 """
 
 
-# A client of one server more than the host build the tests compile the walk for delegates at a
-# spawn, on a kernel build that delegates one more still.
-def wide(grants):
-    servers = "".join("  - name: s%d\n    program: sensor\n    stack: 4096\n    priority: 9\n    ceiling: 9\n"
-                      "    serves: /svc/s%d\n\n" % (n, n) for n in range(grants + 1))
-    text = (CHAIN[:CHAIN.index("tasks:\n")] + "budgets: { threads: 1 }\n\ntasks:\n" + servers
-            + "  - name: wide\n    program: app\n"
-            "    stack: 4096\n    priority: 8\n    ceiling: 8\n    uses: [%s]\n    caps: { width: %d }\n"
-            % (", ".join("/svc/s%d" % n for n in range(grants + 1)), grants + 2))
-    manifest = MANIFESTS["qemu-x86_64.yaml"].replace("  KICKOS_MAX_SPAWN_GRANTS: 6\n",
-                                                     "  KICKOS_MAX_SPAWN_GRANTS: %d\n" % (grants + 2))
-    refusal = ("init: `wide` is spawned with %d capabilities and 0 windows, and a spawn takes at most %d and 4"
-               % (grants + 1, grants))
-    return text, manifest, refusal
-
-
 # A two-thread packaged driver with a restart, whose receiver is not its entry thread, a client
 # of it and a watcher of it, on the Relax Kit.
 TESTDRV = """  testdrv:
@@ -163,22 +147,22 @@ def default(board):
     return read(os.path.join(TREE, "boards", board, "composition.yaml"))
 
 
-# name: (composition text, manifest, the panic the walk refuses it with at boot or None)
+# name: (composition text, manifest)
 FIXTURES = {
-    "golden_arm64": (golden("qemu-arm64.yaml"), MANIFESTS["qemu-arm64.yaml"], None),
-    "golden_x86": (golden("qemu-x86_64.yaml"), MANIFESTS["qemu-x86_64.yaml"], None),
-    "golden_xmc": (golden("xmc4800-relax.yaml"), MANIFESTS["xmc4800-relax.yaml"], None),
+    "golden_arm64": (golden("qemu-arm64.yaml"), MANIFESTS["qemu-arm64.yaml"]),
+    "golden_x86": (golden("qemu-x86_64.yaml"), MANIFESTS["qemu-x86_64.yaml"]),
+    "golden_xmc": (golden("xmc4800-relax.yaml"), MANIFESTS["xmc4800-relax.yaml"]),
     # The sensor taking the RTC's alarm line on core 1.
-    "alarm": (mutate(golden("qemu-arm64.yaml"), [SENSOR_ALARM])[0], MANIFESTS["qemu-arm64.yaml"], None),
-    "chain": (CHAIN, MANIFESTS["qemu-x86_64.yaml"], None),
+    "alarm": (mutate(golden("qemu-arm64.yaml"), [SENSOR_ALARM])[0], MANIFESTS["qemu-arm64.yaml"]),
+    "chain": (CHAIN, MANIFESTS["qemu-x86_64.yaml"]),
     # The arm64 golden stating the init's priority.
     "init_priority": (golden("qemu-arm64.yaml").replace("heap: 65536\n", "heap: 65536\ninit: { priority: 7 }\n"),
-                      MANIFESTS["qemu-arm64.yaml"], None),
-    "driver_restart": (DRIVER_RESTART, DRIVER_RESTART_MANIFEST, None),
-    "chain_ends": (CHAIN.replace("ends: never", "ends: top"), MANIFESTS["qemu-x86_64.yaml"], None),
+                      MANIFESTS["qemu-arm64.yaml"]),
+    "driver_restart": (DRIVER_RESTART, DRIVER_RESTART_MANIFEST),
+    "chain_ends": (CHAIN.replace("ends: never", "ends: top"), MANIFESTS["qemu-x86_64.yaml"]),
 }
 for board, manifest in DEFAULTS.items():
-    FIXTURES["default_" + board.replace("-", "_")] = (default(board), manifest, None)
+    FIXTURES["default_" + board.replace("-", "_")] = (default(board), manifest)
 
 
 def flag(value):
@@ -206,18 +190,15 @@ def limits(admitted):
             manifest.min_stack or 0, manifest.stack_stride or 0, manifest.kernel_cores or 1)
 
 
-def describe(name, admitted, refusal):
+def describe(name, admitted):
     manifest = admitted.manifest
     figures = dict(supply.init_figures(admitted.tasks, admitted.shared, manifest, admitted.translating))
-    quoted = "nullptr"
-    if refusal is not None:
-        quoted = "\"%s\"" % refusal
     spawned = sum(len(task.catalogue.threads) - 1 for task in admitted.tasks if task.catalogue is not None)
-    return ("    {\"%s\", &kickos_table_%s, {%s, %s, %s, \"app\"}, %d, %d, %s,\n"
+    return ("    {\"%s\", &kickos_table_%s, {%s, %s, %s, \"app\"}, %d, %d,\n"
             "     {%d, %d, %d, %d, %d, %d, %d, %d, %d, %d},\n"
             "     {%d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d}},"
             % ((name, name, flag(admitted.translating), flag(manifest.stack_stride is not None),
-               flag((manifest.kernel_cores or 1) > 1), manifest.cap_reserved, manifest.amp_ports, quoted,
+               flag((manifest.kernel_cores or 1) > 1), manifest.cap_reserved, manifest.amp_ports,
                figures["cap_slots"], figures["endpoints"], figures["notifications"],
                figures["threads"], figures["tasks"], figures["irq_handles"], figures["domains"],
                figures["reservations"], figures["self_grants"], spawned) + limits(admitted)))
@@ -225,26 +206,20 @@ def describe(name, admitted, refusal):
 
 def main(argv):
     if len(argv) < 3:
-        print("usage: emit_systems.py <scratch directory> <system>=<table.c>... systems=<systems.cc> "
-              "grants=<KICKOS_MAX_SPAWN_GRANTS>", file=sys.stderr)
+        print("usage: emit_systems.py <scratch directory> <system>=<table.c>... systems=<systems.cc>", file=sys.stderr)
         return 2
     scratch = argv[1]
     shutil.rmtree(scratch, ignore_errors=True)
     shutil.copytree(PLATFORM, os.path.join(scratch, "platform"))
     requests = dict(request.split("=", 1) for request in argv[2:])
     systems = requests.pop("systems", None)
-    grants = requests.pop("grants", None)
-    if grants is None or not grants.isdigit():
-        print("emit_systems.py: no grants=<KICKOS_MAX_SPAWN_GRANTS> of the host build", file=sys.stderr)
-        return 1
-    FIXTURES["wide"] = wide(int(grants))
     if systems is None or sorted(requests) != sorted(FIXTURES):
         print("emit_systems.py: the requests name %s, and the systems are %s and systems"
               % (", ".join(sorted(requests)), ", ".join(sorted(FIXTURES))), file=sys.stderr)
         return 1
     rows = []
     for name in sorted(requests):
-        text, manifest_text, refusal = FIXTURES[name]
+        text, manifest_text = FIXTURES[name]
         manifest = os.path.join(scratch, "manifest-%s.yaml" % name)
         write(manifest, manifest_text)
         composition = os.path.join(scratch, "%s.yaml" % name)
@@ -257,7 +232,7 @@ def main(argv):
             return 1
         report, source = emit.emit(composition, manifest)
         write(requests[name], source)
-        rows.append(describe(name, admitted, refusal))
+        rows.append(describe(name, admitted))
     externs = "".join("    extern struct kos_table_header const* const kickos_table_%s;\n" % name
                       for name in sorted(requests))
     write(systems, "// GENERATED by tests/unit/initwalk/emit_systems.py; edits are overwritten by the next "

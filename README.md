@@ -36,7 +36,8 @@ the vendor's open-source headers and credited in the file that uses them.
   the [porting guide](docs/reference/porting.md).
 - **CMake integration.** Applications can use `find_package(KickOS)`, link `KickOS::kernel` and
   `KickOS::system_default` and provide an ordinary `main`, whose return value ends the system
-  with that status. See the [host](examples/oot-app/) and [MCU](examples/oot-mcu-app/) examples.
+  with that status. See the [example](examples/oot-app/), the same for the
+  sim and a board.
 
 ## Supported targets
 

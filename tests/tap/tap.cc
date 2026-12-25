@@ -72,7 +72,7 @@ namespace tap
 
         void emit(char const* s)
         {
-            kickos::emit(s);
+            kos_print(s);
         }
 
         // Stands in for the tail of a line the assembly buffer could not hold, and carries

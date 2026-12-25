@@ -654,7 +654,7 @@ Breakpoint 12, kickos::irq_ack (c=0x20004400 <...>, cap_handle=cap_handle@entry=
 Word 0 is what `main` wrote, word 1 is the driver's copy.
 
 On the f411 the same place is held by a real UART driver, `f4uartirq`
-(`system/driver/stm32f411/f4uartirq/f4uartirq.cc`, a few lines over the shared service). Its
+(`system/driver/stm32f411/uart_stm32f4.cc` under the shared service). Its
 interrupt thread is `irq_loop`:
 
 ```
