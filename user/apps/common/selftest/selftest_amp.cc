@@ -6,6 +6,7 @@
 
 #include "selftest.h"
 
+#include <kickos/apps/amp_echo.h>
 #include <kickos/libc/fmt.h>
 
 namespace selftest
@@ -534,12 +535,6 @@ namespace selftest
 #if KICKOS_AMP_OWN_IMAGE
     // --- The partition's user share ---------------------------------------------------------
     constexpr uint32_t AMP_SHARE_WORD = 0x53574F52u;
-    // An echo peer's line and word (user/apps/common/ampping/main_echo.c).
-    constexpr uintptr_t AMP_SHARE_LINE = 64u;
-    constexpr uint32_t amp_share_mark(uint32_t node)
-    {
-        return 0x53480000u | node;
-    }
 
     // Every node's line, on whole granules: what the crossing maps and the rest keep clear of.
     size_t amp_share_lines(size_t g)
@@ -688,7 +683,7 @@ namespace selftest
 
     // One node's write through its mapping of the share, read back through this node's: the
     // echo peer marks its line before it first receives, so a peer that answered has. A RISC-V
-    // peer whose syscall wrote on its own stack marks it 0x5344xxxx instead (main_echo.c).
+    // peer whose syscall wrote on its own stack marks it AMP_SHARE_DIRTY instead.
     void t_amp_share_crossing()
     {
         uint32_t far_node = 0;
@@ -711,19 +706,12 @@ namespace selftest
         uint32_t const word = *line;
         tap::diag("share: node %u's word through this node's window: 0x%lx",
                   static_cast<unsigned>(far_node), static_cast<unsigned long>(word));
-        TAP_CHECK(word == amp_share_mark(far_node));
+        TAP_CHECK(word == AMP_SHARE_MARK(far_node));
     }
 
     // --- A far call finding no receiver parked waits for the port's next receive -------------
     // As a local call waits for a receiver, and one whose caller gave up is withdrawn. The echo
-    // peer holds a call marked AMP_HOLD_MARK until node 0 stores the call's sequence at
-    // AMP_HOLD_WORD of its own line, or answers one marked AMP_BUSY_MARK and then stays off its
-    // receive until that store (user/apps/common/ampping/main_echo.c).
-    constexpr uint8_t AMP_HOLD_MARK = 0xD0u;
-    constexpr uint8_t AMP_BUSY_MARK = 0xD2u;
-    constexpr uintptr_t AMP_HOLD_WORD = 8u;
-    // The calls an echo peer has received, at this word of its own line.
-    constexpr uintptr_t AMP_SEEN_WORD = 4u;
+    // peer holds one call until node 0 releases it, and stays off its receive after another.
     constexpr uint64_t AMP_TOOK_POLL_NS = 100000ull;
     // Far below the echo's own hold bound, so the call gives up while the echo is off its receive.
     constexpr uint32_t AMP_WITHDRAW_US = 200u * 1000u;
@@ -913,15 +901,10 @@ namespace selftest
 
 #if KICKOS_AMP_OWN_IMAGE and KICKOS_AMP_CLOCK_SHARED
     // --- A peer's set of the shared wall clock ends a realtime wait here -------------------
-    // The echo peer sets the wall clock a day ahead on a call marked AMP_WALL_MARK, then holds the
-    // call until node 0 stores the call's sequence at AMP_WALL_HOLD_WORD of its own line or its
-    // hold runs out, answering the set's code in the reply's third byte and whether the store came
-    // in its fourth (user/apps/common/ampping/main_echo.c). Nothing stores it during the call, so
-    // the reply comes a whole hold after the set, and a waiter woken by its doorbell is late.
+    // Nothing releases the call marked AMP_WALL_MARK while it is held, so the reply comes a whole
+    // hold after the set, and a waiter woken by its doorbell is late.
     // The waiter never touches the share: on a region board its window reaches main alone, and
     // no thread of main's task may self-grant the init's reservation.
-    constexpr uint8_t AMP_WALL_MARK = 0xD1u;
-    constexpr uintptr_t AMP_WALL_HOLD_WORD = 8u;
     constexpr uint64_t AMP_WALL_AHEAD_NS = 3600000000000ull;
     // Main's sleep between starting the waiter and its call; the waiter parks inside it.
     constexpr uint64_t AMP_WALL_SETTLE_NS = 300000000ull;
@@ -956,7 +939,7 @@ namespace selftest
         TAP_CHECK(view != 0 and size >= AMP_SHARE_LINE);
         TAP_ASK(.workers = 1);
         auto* const release =
-            reinterpret_cast<Atomic<uint32_t, Order::RELEASE>*>(view + AMP_WALL_HOLD_WORD);
+            reinterpret_cast<Atomic<uint32_t, Order::RELEASE>*>(view + AMP_HOLD_WORD);
         uint32_t const seq = ((g_awall_seq + 1u) & 0x7Fu) | 0x80u;
         g_awall_seq = seq;
         release->store(seq ^ 0xFFu);
@@ -1040,11 +1023,8 @@ namespace selftest
     }
 
     // --- A far send waits until a receiver on the far node takes it -------------------------
-    // The echo peer answers a call marked AMP_BUSY_MARK and then stays off its receive for its
-    // hold, and counts the sends it receives at AMP_SENT_WORD of its own line
-    // (user/apps/common/ampping/main_echo.c). A send made while it is off returns only once it
-    // receives again, and one that gives up first is withdrawn and never reaches it.
-    constexpr uintptr_t AMP_SENT_WORD = 12u;
+    // A send made while the echo peer is off its receive, after a call marked AMP_BUSY_MARK, returns
+    // only once it receives again, and one that gives up first is withdrawn and never reaches it.
     // Below the echo's own hold, which the send must outlast.
     constexpr uint64_t AMP_SEND_HELD_MIN_NS = 1000ull * 1000ull * 1000ull;
 
@@ -1100,17 +1080,8 @@ namespace selftest
     }
 
     // --- A far caller waits while its server can restart, and is refused once it cannot ------
-    // The peer's task on AMP_MORTAL_PORT restarts once (user/apps/common/ampping/main_mortal.c).
-    // It answers a call marked AMP_DIE_MARK, stores at AMP_TAKEN_WORD of its line how many
-    // messages its kernel took before it gave up waiting for one, and ends AMP_LINGER_NS later;
-    // each answer carries in its third byte its life, counted at AMP_LIVES_WORD.
+    // The mortal peer (<kickos/apps/amp_echo.h>) restarts once.
     // Port 7 is spent once this arm ran: it is single-shot per boot, so no other arm may use it.
-    constexpr uint32_t AMP_MORTAL_PORT = 7u;
-    constexpr uint8_t AMP_DIE_MARK = 0xD4u;
-    constexpr uintptr_t AMP_LIVES_WORD = 16u;
-    constexpr uintptr_t AMP_TAKEN_WORD = 20u;
-    constexpr uint64_t AMP_LINGER_NS = 200ull * 1000ull * 1000ull;
-
     struct AmpGoneRound
     {
         int32_t got;

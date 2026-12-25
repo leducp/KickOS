@@ -422,15 +422,19 @@ if(NOT _selftest_demands_rc EQUAL 0)
 endif()
 string(REGEX MATCHALL "[a-z0-9_]+ workers=[0-9]+" _selftest_workers_rows "${_selftest_demands}")
 
-# <source>, a composition whose peers are its last tasks, cut to its first <count> peers in
-# <dir>, into <out>: main's THREADS budget <main_threads>, peer<i>'s the i-th of the list
-# <peer_threads>, stserve's 1. <served> is 1 where the instance of stserve is declared beside them.
+# <source>, with the first <count> of peer0 to peer3 declared after its tasks, in <dir>, into <out>:
+# main's THREADS budget <main_threads>, peer<i>'s the i-th of the list <peer_threads>. <served> is 1
+# where the instance of stserve is declared beside them. The arms start the peers, never the init:
+# each runs the role its argv names. peer3 is on core 0 alone, a task narrower than the machine.
 # An absolute <source> is one this file rendered into its binary directory.
 # A <source> other than <case> takes main's one-line `budgets` and `caps` from <case>.
 function(_selftest_part_composition source case count served main_threads peer_threads dir out)
   get_filename_component(_src "${source}" ABSOLUTE BASE_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_src}")
   file(READ "${_src}" _text)
   if(NOT source STREQUAL case)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+                 "${CMAKE_CURRENT_SOURCE_DIR}/${case}")
     _selftest_main_block("${CMAKE_CURRENT_SOURCE_DIR}/${case}" _case_main)
     set(_lines "")
     foreach(_key budgets caps)
@@ -450,38 +454,23 @@ function(_selftest_part_composition source case count served main_threads peer_t
     string(SUBSTRING "${_text}" ${_at} -1 _tail)
     set(_text "${_head}${_lines}${_tail}")
   endif()
-  set(_cut "  - name: peer${count}\n")
-  if(count EQUAL 0)
-    set(_cut "  # Started by the arms")
-  endif()
-  string(FIND "${_text}" "${_cut}" _at)
-  if(NOT _at EQUAL -1)
-    string(SUBSTRING "${_text}" 0 ${_at} _text)
-  endif()
-  string(REGEX REPLACE "\n+$" "\n" _text "${_text}")
+  set(_i 0)
+  while(_i LESS count)
+    list(GET peer_threads ${_i} _threads)
+    set(_core "")
+    if(_i EQUAL 3)
+      set(_core "    core: 0\n")
+    endif()
+    string(APPEND _text "\n  - name: peer${_i}\n    program: stpeer\n    priority: 10\n"
+"    ceiling: 12\n${_core}    start: on_request\n    authority: [memory, tasks, irq]\n"
+"    budgets: { threads: ${_threads} }\n")
+    math(EXPR _i "${_i} + 1")
+  endwhile()
   if(served)
     string(APPEND _text "\n  # Started by task_watch_reports, which passes it the endpoint it serves.\n"
 "  - name: peers\n    program: stserve\n    priority: 10\n    ceiling: 12\n    serves: /svc/peers\n"
-"    start: on_request\n    authority: [memory, tasks, irq]\n    budgets: { threads: 4 }\n")
+"    start: on_request\n    authority: [memory, tasks, irq]\n    budgets: { threads: 1 }\n")
   endif()
-  set(_stated "budgets: { threads: 4 }")
-  string(LENGTH "${_stated}" _stated_len)
-  set(_i 0)
-  foreach(_threads IN LISTS peer_threads)
-    string(FIND "${_text}" "  - name: peer${_i}\n" _p)
-    math(EXPR _i "${_i} + 1")
-    if(_p EQUAL -1)
-      continue()
-    endif()
-    string(SUBSTRING "${_text}" 0 ${_p} _head)
-    string(SUBSTRING "${_text}" ${_p} -1 _tail)
-    string(FIND "${_tail}" "${_stated}" _b)
-    string(SUBSTRING "${_tail}" 0 ${_b} _mid)
-    math(EXPR _b "${_b} + ${_stated_len}")
-    string(SUBSTRING "${_tail}" ${_b} -1 _tail)
-    set(_text "${_head}${_mid}budgets: { threads: ${_threads} }${_tail}")
-  endforeach()
-  string(REPLACE "${_stated}" "budgets: { threads: 1 }" _text "${_text}")
   string(REPLACE "budgets: { ram_blocks: 48," "budgets: { threads: ${main_threads}, ram_blocks: 48,"
                  _text "${_text}")
   set(_base "${CMAKE_CURRENT_SOURCE_DIR}")
@@ -648,11 +637,14 @@ foreach(_img IN LISTS _selftest_images)
     set(_img_nodes "")
     set(_img_node_at 0)
     foreach(_node IN LISTS _selftest_partition)
+      # Every other node's is an echo peer's, which starts no peer.
+      set(_img_node_need 0)
       set(_img_node_served 0)
-      if(_img_served AND _img_node_at EQUAL KICKOS_AMP_NODE_ID)
-        set(_img_node_served 1)
+      if(_img_node_at EQUAL KICKOS_AMP_NODE_ID)
+        set(_img_node_need ${_img_need})
+        set(_img_node_served ${_img_served})
       endif()
-      _selftest_part_composition("${_node}" "${_node}" ${_img_need} ${_img_node_served}
+      _selftest_part_composition("${_node}" "${_node}" ${_img_node_need} ${_img_node_served}
                                  ${_img_main_threads} "${_img_peer_threads}" "${_img_dir}" _node)
       list(APPEND _img_nodes "${_node}")
       math(EXPR _img_node_at "${_img_node_at} + 1")

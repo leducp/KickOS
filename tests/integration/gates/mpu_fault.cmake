@@ -6,7 +6,7 @@
 if(NOT TARGET mpu_fault)
   return()
 endif()
-kickos_app_judge(mpu_fault tests/integration/check_mpu_fault.sh ARGS ${KICKOS_FAULT_OUTCOME})
+kickos_app_judge(mpu_fault tests/integration/check_mpu_fault.sh ARGS ${KICKOS_FAULT_OUTCOME} mpu_fault)
 
 # Through the same script as the QEMU boards: a PASS/FAIL_REGULAR_EXPRESSION pair cannot
 # require the control marker AND pin the fault address the app announced, and without both a
@@ -14,7 +14,7 @@ kickos_app_judge(mpu_fault tests/integration/check_mpu_fault.sh ARGS ${KICKOS_FA
 if(KICKOS_ARCH STREQUAL "sim")
   add_test(NAME mpu_fault
     COMMAND "${PROJECT_SOURCE_DIR}/tests/integration/check_mpu_fault.sh" "$<TARGET_FILE:mpu_fault>"
-            ${KICKOS_FAULT_OUTCOME})
+            ${KICKOS_FAULT_OUTCOME} mpu_fault)
   set_tests_properties(mpu_fault PROPERTIES TIMEOUT 15)
 endif()
 
@@ -23,5 +23,5 @@ endif()
 if(KICKOS_HAVE_MPU)
   kickos_add_qemu_test(TARGET mpu_fault
     SCRIPT "${PROJECT_SOURCE_DIR}/tests/integration/check_mpu_fault.sh"
-    ARGS ${KICKOS_FAULT_OUTCOME})
+    ARGS ${KICKOS_FAULT_OUTCOME} mpu_fault)
 endif()

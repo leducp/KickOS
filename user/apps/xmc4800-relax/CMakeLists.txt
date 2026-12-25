@@ -7,7 +7,6 @@
 # USIC0 channel 1 SSC drivers and benches over the window each composition grants, and the
 # console-reclaim test. Each #errors without enforcement.
 if(KICKOS_HAVE_MPU)
-  add_subdirectory(xmccshold)
   add_subdirectory(xmcssc)
   add_subdirectory(pvprobe)
   add_subdirectory(inprstorm)

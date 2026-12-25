@@ -70,8 +70,8 @@ Knobs (honored by the dispatcher and every backend):
 
 **The resolver cannot find a SECOND target built in a shared source dir.** `flash_resolve`
 (`tools/flash-common.sh`) looks for `<app>/<app>.hex` -- the directory and the image must share a
-name. A `CMakeLists.txt` that adds two executables from one directory breaks that: `inprstormmax.hex`
-is emitted into `inprstorm/`, so `tools/flash.sh xmc4800-relax inprstormmax` fails to resolve it. Use
+name. A `CMakeLists.txt` that adds two executables from one directory breaks that: `k64dspi_probe.hex`
+is emitted into `k64dspi/`, so `tools/flash.sh frdmk64f k64dspi_probe` fails to resolve it. Use
 `FLASH_IMAGE=<path> tools/flash.sh <board>` for those, or split the app directories. This is in
 `flash_resolve`, so it applies to **every board and every backend**, not just the J-Link ones.
 

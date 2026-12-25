@@ -16,7 +16,7 @@ set -u
 judge_capture inprstorm
 
 if has_f '[inprstorm] CCFG.TB=0'; then
-    jfail no-fifo "the TX FIFO was absent, so the fifo profile could not run"
+    jfail no-fifo "the TX FIFO was absent, so nothing stormed"
 fi
 jafter root-up 1 '[inprstorm] MARKER: root up, starting the heartbeat' "startup marker"
 jafter reroute "$AT" '[inprstorm] rerouting INPR RINP/AINP -> SR0 (console node)' "reroute"

@@ -21,6 +21,9 @@ fi
 if has_e '^\[clockretune\] MONOTONIC FAIL'; then
     jfail monotonic "the clock stepped backward or jumped across the retune"
 fi
+if has_f '[clockretune] NO RETUNE'; then
+    jfail refused "the chip has no clock change, or refused the one to LOW"
+fi
 jafter start 1 '[clockretune] START privileged retune harness' "start line"
 
 # <n> <ERE>: line <n> of the run, as LINE, is whole.

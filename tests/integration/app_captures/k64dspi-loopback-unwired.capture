@@ -19,7 +19,7 @@
 [k64dspi] device open rc=0 achieved=1000000 Hz
 [k64dspi] device open: PASS
 [k64dspi] single-byte loopback: MISMATCH
-[k64dspi] multi-byte (>FIFO) loopback: MISMATCH
+[k64dspi] multi-byte loopback: MISMATCH
 [k64dspi] zero-tx loopback: MISMATCH
 [k64dspi] two-segment transaction (one CS bracket): MISMATCH
 [k64dspi] loopback MISMATCH (every transfer completed, rx != tx)

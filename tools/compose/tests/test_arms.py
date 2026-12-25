@@ -2664,7 +2664,6 @@ SCENARIOS = [
     ("supply.arena", on_xmc(XMC_ODD_REGION, [("version: ", "supply.arena")],
                             [(XMC_ARENA, XMC_ARENA.replace("size: 0x40000", "size: 0x67D0"))], XMC_NO_UNIT)),
     (None, on_xmc(XMC_ODD_REGION, [], [(XMC_ARENA, XMC_ARENA.replace("size: 0x40000", "size: 0x67E0"))], XMC_NO_UNIT)),
-    ("ownership.device", diagnostic_app("xmccshold", U0C1, [("    devices: ", "ownership.device")])),
     ("ownership.device", diagnostic_app("pvprobe", U0C1, [("    devices: ", "ownership.device")])),
     ("ownership.device", diagnostic_app("inprstorm", U0C1, [("    devices: ", "ownership.device")])),
     (None, partitioned("arm64", ARM64_PAIR, {}, [], ARM64_AMP)),

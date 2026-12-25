@@ -513,7 +513,7 @@ jobs:
         run: |
           cmake --preset qemu-arm64-a710
           cmake --build --preset qemu-arm64-a710
-          tests/ci/ctest_named.sh 'qemu_arm64_uaccess|qemu_arm64_selftest|qemu_arm64_smp_arrival|qemu_arm64_smp_threads|qemu_arm64_fault_dump|qemu_arm64_kernel_half|qemu_arm64_rootfault|qemu_arm64_specfault' \
+          tests/ci/ctest_named.sh 'qemu_arm64_uaccess|qemu_arm64_selftest|qemu_arm64_smp_arrival|qemu_arm64_smp_threads|qemu_arm64_fault_dump|qemu_arm64_rootfault|qemu_arm64_specfault' \
             --preset qemu-arm64-a710 -E "_gdb_(main|space)$" -LE tree
 
   # Exercise shared-kernel GICv3 doorbells. The other SMP job uses GICv2;

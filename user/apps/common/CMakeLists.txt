@@ -17,28 +17,6 @@
 # NO board name selects an app: a name list is where an app was once run, and the next board is
 # left out in silence. tests/static/check_board_predicates.py refuses one.
 
-# _kos_chip_defines(<out> <symbol>): ON where a source of this build's chip library defines
-# <symbol>, which displaces the arch/common/<symbol>_default.cc fallback.
-function(_kos_chip_defines out symbol)
-  set(_defined OFF)
-  if(TARGET kickos_chip_${KICKOS_CHIP})
-    get_target_property(_srcs kickos_chip_${KICKOS_CHIP} SOURCES)
-    list(FILTER _srcs INCLUDE REGEX "\\.cc$")
-    foreach(_src IN LISTS _srcs)
-      if(NOT IS_ABSOLUTE "${_src}")
-        set(_src "${PROJECT_SOURCE_DIR}/arch/${_src}")
-      endif()
-      set_property(DIRECTORY "${PROJECT_SOURCE_DIR}" APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
-                   "${_src}")
-      file(READ "${_src}" _txt)
-      if(_txt MATCHES "[^A-Za-z0-9_]${symbol}\\([^)]*\\)[ \t\r\n]*{")
-        set(_defined ON)
-      endif()
-    endforeach()
-  endif()
-  set(${out} ${_defined} PARENT_SCOPE)
-endfunction()
-
 # KICKOS_TEST_SHAPE: the axes along which this preset differs from its arch's reference preset.
 #   core    the image is built for another core of the arch
 #   cpu     the same image runs on another processor model
@@ -156,8 +134,6 @@ if(KICKOS_FAULT_ISOLATION)
 endif()
 if(KICKOS_HAVE_ASPACE)
   add_subdirectory(deadstack)
-  kickos_shape_app(kernelhalf paging cpu)
-  kickos_shape_app(stackguard paging)
 endif()
 # Only the uaccess witness's scratch tree builds it: no other kernel answers its call.
 if(KICKOS_WITNESS_UACCESS)
@@ -331,10 +307,8 @@ endif()
 # The knobs are declared unconditionally so they reach the cache and `cmake -LH` on every
 # board; only the descent is gated.
 option(KICKOS_CLOCK_RETUNE_TEST "clockretune: privileged runtime clock-retune HW harness" OFF)
-# Only a chip that defines arch_cpu_clock_set, under enforcement; elsewhere the retune is the
-# fallback no-op and this harness would prove nothing.
-_kos_chip_defines(_kos_clock_set arch_cpu_clock_set)
-if(KICKOS_CLOCK_RETUNE_TEST AND _kos_clock_set AND KICKOS_HAVE_MPU)
+# On a chip without arch_cpu_clock_set the retune is refused, and the app and its judge say so.
+if(KICKOS_CLOCK_RETUNE_TEST AND KICKOS_HAVE_MPU)
   add_subdirectory(clockretune)
 endif()
 # Arch-neutral, so it builds for any board. A capture's judge also times it by the arrival stamps

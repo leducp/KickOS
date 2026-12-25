@@ -6,6 +6,7 @@
 # capability differs. KICKOS_SPI_LOCAL_ENGINE selects both the backend and the composition. Judged
 # from a silicon capture.
 add_executable(k64dspi main.cc)
+target_include_directories(k64dspi PRIVATE "${PROJECT_SOURCE_DIR}/user/apps/common/include")
 kickos_link_class_backends(k64dspi spi)
 if(KICKOS_SPI_LOCAL_ENGINE)
   kickos_app_system(k64dspi COMPOSITION systems/local.yaml)

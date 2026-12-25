@@ -57,7 +57,8 @@ foreach(_amp_node RANGE 0 ${_amp_last_node})
   endif()
 endforeach()
 add_executable(ampecho main_echo.c crossing.c)
-target_include_directories(ampecho PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+target_include_directories(ampecho PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}"
+                           "${PROJECT_SOURCE_DIR}/user/apps/common/include")
 kickos_app_system(ampecho PARTITION ${_ampecho_partition})
 kickos_emit_image(ampecho)
 # The task that never receives, the program ampecho_spare of the echo compositions' second task.
@@ -67,6 +68,7 @@ target_link_libraries(ampecho_spare PRIVATE kickos)
 kickos_program_link(ampecho_spare)
 # The program of the echo compositions' task on port 7.
 add_executable(ampecho_mortal main_mortal.c)
+target_include_directories(ampecho_mortal PRIVATE "${PROJECT_SOURCE_DIR}/user/apps/common/include")
 target_link_libraries(ampecho_mortal PRIVATE kickos)
 kickos_program_link(ampecho_mortal)
 
