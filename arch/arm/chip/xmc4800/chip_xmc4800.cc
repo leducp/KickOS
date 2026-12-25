@@ -11,6 +11,7 @@
 #include <kickos/chip_mmap.h>
 #include "board_pins.h"
 #include "chip_tables.h"
+#include "pinmux.h"
 #include "regs/ccu4.h"
 #include "regs/flash.h"
 #include "regs/port.h"
@@ -438,22 +439,16 @@ void arch_diag_led_set(int on)
     }
 }
 
-// KOS_SYS_PINMUX_SET. func is the raw 5-bit PC code (0x10 = output push-pull general-purpose;
-// 0x12 = push-pull alt-func-2, the console TX).
+// KOS_SYS_PINMUX_SET, func encoded as pinmux.h states.
 int arch_pinmux_set(uint32_t id, uint32_t func)
 {
     uint32_t const port = id / KICKOS_CHIP_PORT_PINS;
-    uint32_t const pin = id % KICKOS_CHIP_PORT_PINS;
-    if (func > rp::PC_FIELD_MASK)
+    int const refused = kickos::xmc::pinmux::refusal(port, func);
+    if (refused != 0)
     {
-        return -KOS_EINVAL;
+        return refused;
     }
-    uintptr_t const iocr = rp::base(port) + rp::iocr_off(pin);
-    uint32_t const shift = rp::pc_shift(pin);
-    uint32_t v = r32(iocr);
-    v &= ~(rp::PC_FIELD_MASK << shift);
-    v |= (func & rp::PC_FIELD_MASK) << shift;
-    r32(iocr) = v;
+    kickos::xmc::pinmux::write<r32>(port, id % KICKOS_CHIP_PORT_PINS, func);
     return 0;
 }
 

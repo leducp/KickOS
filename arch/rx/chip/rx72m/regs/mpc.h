@@ -25,14 +25,8 @@ namespace kickos::rx::reg::mpc
 
     constexpr uintptr_t pfs(uint32_t port, uint32_t pin) { return PFS + port * 8u + pin; }
 
-    // arch_pinmux_set `func` encoding for this chip: [6:0] the PmnPFS byte written
-    // verbatim (PSEL[5:0] | ISEL bit6, sec.23.2.2), [8] the PORTm.PMR bit value, [9] arm the PFS
-    // write. ASEL, bit 7, routes the pin to the ADC or the DAC, which no chip-file function
-    // names, so it is refused with [31:10].
-    constexpr uint32_t PINMUX_PFS_MASK = 0x0000007Fu;
-    constexpr uint32_t PINMUX_PMR = 1u << 8;     // 1 = peripheral function, 0 = general I/O
-    constexpr uint32_t PINMUX_PFS_EN = 1u << 9;  // arm the PmnPFS write
-    constexpr uint32_t PINMUX_RESERVED = 0xFFFFFC80u;
+    // PORTm.DSCR2, a byte per port and a bit per pin, among the MPC's registers (UM sec.22.3.9).
+    constexpr uintptr_t dscr2(uint32_t port) { return mmap::MPC + 0x28 + port; }
 }
 
 #endif

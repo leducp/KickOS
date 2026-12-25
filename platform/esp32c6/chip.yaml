@@ -184,6 +184,18 @@ pinmux:
       rmt.out0: 71
       rmt.out1: 72
     ref: "Table 7.11-1 Peripheral Signals via GPIO Matrix, pp.257-260"
+  # The signal the pad's level reaches: GPIO_FUNCn_IN_SEL_CFG_REG of signal n takes the pin's number.
+  inputs:
+    shift: 16
+    mask: 0x7F
+    when: { mask: 0x2, value: 0x2 }
+    gpio: []
+    signals:
+      uart0.rx: 6
+      uart0.cts: 7
+      uart1.rx: 9
+      uart1.cts: 10
+    ref: "Table 7.11-1 Peripheral Signals via GPIO Matrix, pp.257-260; Register 7.15 GPIO_FUNCn_IN_SEL_CFG_REG, p.279"
 
 # Pins are GPIOn. A selector other than `gpio` is the IO MUX function its MCU_SEL selects. f1 is
 # every pad's GPIO function: a UART signal listed under it reaches the pad through the GPIO

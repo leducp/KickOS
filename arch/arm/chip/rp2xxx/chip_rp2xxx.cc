@@ -16,6 +16,7 @@
 #include "bringup_values.h"
 #include "clock_bringup.h"
 #include "family_map.h"
+#include "pinmux.h"
 #include "regs/clocks.h"
 #include "regs/io_bank0.h"
 #include "regs/pads.h"
@@ -131,26 +132,12 @@ namespace kickos::rp2xxx
         unreset(reg::resets::USBCTRL);
     }
 
-    // One store clears the pad's release bits and output disable, ahead of its input enable. The
-    // SIO output is settled first, so the pin never drives what an earlier holder left there.
     void pin_function(uint32_t pin, uint32_t func)
     {
-        uintptr_t oe = reg::sio::gpio_oe_clr(pin);
-        if ((func & PIN_SIO_OUT) != 0u)
-        {
-            oe = reg::sio::gpio_oe_set(pin);
-        }
-        r32(oe) = 1u << (pin % 32u);
-        r32(reg::io_bank0::gpio_ctrl(pin)) = func & PIN_FUNCSEL_MASK;
-        uint32_t const clr = pad_clear(func, part::PAD_RELEASE, reg::pads::OD);
-        if (clr != 0u)
-        {
-            r32(reg::pads::gpio(pin) + ATOMIC_CLR) = clr;
-        }
-        if ((func & PIN_INPUT) != 0u)
-        {
-            r32(reg::pads::gpio(pin) + ATOMIC_SET) = reg::pads::IE;
-        }
+        constexpr PadBits BITS = {part::PAD_RELEASE, reg::pads::OD, reg::pads::IE};
+        PinRegs const regs = {reg::sio::gpio_oe_set(pin), reg::sio::gpio_oe_clr(pin),
+                              reg::io_bank0::gpio_ctrl(pin), reg::pads::gpio(pin)};
+        write_pin<r32>(regs, BITS, pin, func);
     }
 }
 
@@ -307,7 +294,7 @@ uint64_t arch_clock_now(void)
 // A peripheral input needs PIN_INPUT: the RP2350's input enable resets 0.
 int arch_pinmux_set(uint32_t pin, uint32_t func)
 {
-    if ((func & ~kickos::rp2xxx::PIN_FIELDS) != 0u)
+    if (not kickos::rp2xxx::pin_word_ok(func))
     {
         return -KOS_EINVAL;
     }

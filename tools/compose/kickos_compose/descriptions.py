@@ -86,7 +86,7 @@ PIN_FUNCTION_FIELDS = ("function", "input_select", "input_bits", "ref")
 DEVICE_CLASSES = {"i2c": ("scl", "sda"), "spi": (), "uart": ()}
 DEVICE_NAME = re.compile(r"/dev/([a-z][a-z0-9_]*?)[0-9]+")
 PAD_FIELDS = ("mask", "select_shift", "function", "class", "release", "ref")
-PINMUX_FIELDS = ("shift", "mask", "when", "gpio", "gpio_matrix", "matrix", "ref")
+PINMUX_FIELDS = ("shift", "mask", "when", "gpio", "matrix", "inputs", "ref")
 MATRIX_FIELDS = ("shift", "mask", "when", "gpio", "signals", "ref")
 # A level LED lights at its `active` level; an addressable one is sent its state as data.
 LED_KINDS = ("level", "addressable")
@@ -273,11 +273,11 @@ class PinMux:
         self.when = (0, 0)
         # The selectors that route the pin to no device.
         self.gpio = []
-        # Whether those hand the pin to a matrix a register other than the word's selects through.
-        self.gpio_matrix = False
         # A second selector the word carries, the output signal of a matrix that reaches every pin,
         # as a PinMux whose `signals` are {function: selector}, or None.
         self.matrix = None
+        # A third, the input signal of the device the pin's level reaches, stated likewise.
+        self.inputs = None
         self.signals = {}
         self.ref = None
 
@@ -1343,10 +1343,10 @@ def check_pinmux(f, chip, node, what, allowed):
         when = f.fields(values["when"], "%s when" % what, ("mask", "value"), ("mask", "value")) or {}
         mux.when = tuple(f.integer(when[field], "%s when %s" % (what, field), 32) for field in ("mask", "value")
                          if field in when)
-    if "gpio_matrix" in values:
-        mux.gpio_matrix = f.boolean(values["gpio_matrix"], "%s gpio_matrix" % what) is True
     if "matrix" in values:
         mux.matrix = check_pinmux(f, chip, values["matrix"], "`pinmux` matrix", MATRIX_FIELDS)
+    if "inputs" in values:
+        mux.inputs = check_pinmux(f, chip, values["inputs"], "`pinmux` inputs", MATRIX_FIELDS)
     if "signals" in values:
         for function, (key, value) in (f.mapping(values["signals"], "%s signals" % what) or {}).items():
             f.name(key, "%s signal" % what, FUNCTION)

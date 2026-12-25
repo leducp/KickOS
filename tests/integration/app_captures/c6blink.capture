@@ -41,6 +41,7 @@ entry 0x40800000
 [c6blink] PASS pinmux out-sel 28 rc -22 (want -22)
 [c6blink] PASS pinmux out-sel 35 rc -22 (want -22)
 [c6blink] PASS pinmux out-sel 9 rc -13 (want -13)
+[c6blink] PASS pinmux in-sel 9 rc -13 (want -13)
 [c6blink] PASS pinmux no out-sel rc -22 (want -22)
 [c6blink] PASS periph_enable non-holder rc -9 (want -9)
 [c6blink] poking UNGRANTED out-sel @ 0x6009157c (expect MPU FAULT)

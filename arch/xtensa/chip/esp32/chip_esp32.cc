@@ -23,6 +23,7 @@
 #include <kickos/chip_mmap.h>
 #include "board_pins.h"
 #include "irq.h"
+#include "pinmux.h"
 #include "routing.h"
 #include "uart_routes.h"
 #include "regs/uart.h"
@@ -628,15 +629,16 @@ void arch_diag_led_set(int on)
 static_assert(true KICKOS_CHIP_PINS(KICKOS_CHIP_PIN), "a pin of the chip file has no IO_MUX register");
 #undef KICKOS_CHIP_PIN
 
-// One-shot pin-function config (KOS_SYS_PINMUX_SET), the IO_MUX layer only: no GPIO-matrix
-// routing. func is the raw IO_MUX_GPIOn word (MCU_SEL | drive | FUN_IE), written verbatim.
+// Covers every stage a pad passes: the IO MUX, its open drain, and both sides of the GPIO matrix.
 int arch_pinmux_set(uint32_t pin, uint32_t func)
 {
-    if ((func & ~reg::gpio::IO_MUX_FIELDS) != 0u)
+    using PinChip = kickos::esp32::pinmux::Chip;
+    int const refused = kickos::esppinmux::refusal<PinChip>(pin, func);
+    if (refused != 0)
     {
-        return -KOS_EINVAL;
+        return refused;
     }
-    r32(mmap::IO_MUX_BASE + reg::gpio::IO_MUX_OFF[pin]) = func;
+    kickos::esppinmux::write<PinChip, r32>(pin, func);
     return 0;
 }
 

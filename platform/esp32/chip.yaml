@@ -96,13 +96,53 @@ memory:
     link: { region: DRAM1, access: rw }
     ref: "Table 3.3-2 Embedded Memory Address Mapping, p.68, and 3.3.2.4 Internal SRAM 1, p.69"
 
-# The word kos_pinmux_set takes is IO_MUX_x_REG, whose MCU_SEL is the function: 2 is the GPIO,
-# whose output signal the `gpio` window's matrix registers select.
-pinmux: { shift: 12, mask: 0x7, gpio: [2], gpio_matrix: true, ref: "Register 6.34 IO_MUX_x_REG, p.149" }
+# MCU_SEL is the function, and 2 is the GPIO: the pad then drives the matrix's output signal the word names
+# under bit 15, or its bit of GPIO_OUT without it.
+pinmux:
+  shift: 12
+  mask: 0x7
+  gpio: [2]
+  ref: "Register 6.34 IO_MUX_x_REG, p.149"
+  matrix:
+    shift: 24
+    mask: 0xFF
+    when: { mask: 0x8000, value: 0x8000 }
+    gpio: []
+    signals:
+      uart0.tx: 14
+      uart0.rts: 15
+      uart1.tx: 17
+      uart1.rts: 18
+      uart2.tx: 198
+      uart2.rts: 199
+    ref: "Table 6.9-1, pp.124-131"
+  # The signal the pad's level reaches: GPIO_FUNCy_IN_SEL_CFG_REG of signal y takes the pin's number.
+  inputs:
+    shift: 16
+    mask: 0xFF
+    when: { mask: 0x2, value: 0x2 }
+    gpio: []
+    signals:
+      uart0.rx: 14
+      uart0.cts: 15
+      uart1.rx: 17
+      uart1.cts: 18
+      uart2.rx: 198
+      uart2.cts: 199
+    ref: "Table 6.9-1, pp.124-131; Register 6.31 GPIO_FUNCy_IN_SEL_CFG_REG, p.146"
 
-# Pins are GPIOn. A selector other than `gpio` is the IO MUX function its MCU_SEL selects. f2 is
-# every pad's GPIO function: a UART signal listed under it reaches the pad through the GPIO
-# matrix (Table 6.9-1, pp.124-131), so any UART may use the pad.
+# Pins are GPIOn. A selector other than `gpio` is the IO MUX function its MCU_SEL selects (Table 6.10-1
+# IO_MUX Pin Summary, p.133). The GPIO matrix carries every UART signal to any pin besides.
 pins:
   GPIO1: { f0: uart0.tx }
   GPIO3: { f0: uart0.rx }
+  GPIO6: { f4: uart1.cts }
+  GPIO7: { f4: uart2.rts }
+  GPIO8: { f4: uart2.cts }
+  GPIO9: { f4: uart1.rx }
+  GPIO10: { f4: uart1.tx }
+  GPIO11: { f4: uart1.rts }
+  GPIO16: { f4: uart2.rx }
+  GPIO17: { f4: uart2.tx }
+  GPIO19: { f3: uart0.cts }
+  GPIO22: { f3: uart0.rts }

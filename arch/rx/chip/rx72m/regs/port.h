@@ -24,6 +24,12 @@ namespace kickos::rx::reg::port
 
     constexpr uintptr_t pmr(uint32_t p) { return PMR_BASE + p; }
 
+    // ODR0 holds two bits a pin for pins 0 to 3 and ODR1 for 4 to 7, a pair per port; PCR and DSCR
+    // are a byte per port and a bit per pin (UM sec.22.3.5 to 22.3.8).
+    constexpr uintptr_t odr(uint32_t p, uint32_t pin) { return mmap::PORT + 0x80 + p * 2u + pin / 4u; }
+    constexpr uintptr_t pcr(uint32_t p) { return mmap::PORT + 0xC0 + p; }
+    constexpr uintptr_t dscr(uint32_t p) { return mmap::PORT + 0xE0 + p; }
+
     // The row-bit numbering the chip file's `gpio` functions use.
     constexpr uint32_t port_of(uint32_t row_bit) { return row_bit / 8u; }
     constexpr uint8_t mask_of(uint32_t row_bit) { return static_cast<uint8_t>(1u << (row_bit % 8u)); }

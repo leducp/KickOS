@@ -274,10 +274,15 @@ def function_window(chip, function):
 def pinmux_selectors(chip):
     """The PinMux of each selector a kos_pinmux_set word carries, in the order the kernel judges."""
     selectors = []
+    inputs = None
     mux = chip.pinmux
     while mux is not None:
         selectors.append(mux)
+        if mux.inputs is not None:
+            inputs = mux.inputs
         mux = mux.matrix
+    if inputs is not None:
+        selectors.append(inputs)
     return selectors
 
 
@@ -300,7 +305,7 @@ def pin_functions(chip):
         if value > mux.mask:
             raise Failure("%s is the selector %d, past the `pinmux` mask 0x%X" % (what, value, mux.mask))
         # The kernel admits a GPIO selector on any pin first, whatever device a later row names.
-        if what != "GPIO" and value in mux.gpio and mux.matrix is None and not mux.gpio_matrix:
+        if what != "GPIO" and value in mux.gpio:
             raise Failure("%s is the selector %d, one of the `pinmux` GPIO's" % (what, value))
     return [row for row in rows if row[3] is not None]
 
@@ -327,8 +332,23 @@ def emit_limits(view):
                 number = "KICKOS_PIN_ANY"
             lines.append(" \\\n    {%s, %d, %d, 0x%X},%s" % (number, place, value, base, comment(what, "c")))
         lines.append("\n")
+        lines.extend(input_lines(view.chip))
     lines.append("\n#endif\n")
     return "".join(lines)
+
+
+def input_lines(chip):
+    """The input signals a word may route a pin to, and the pins with a function that reaches one past
+    the matrix, on a chip whose `pinmux` states `inputs`."""
+    if chip.pinmux.inputs is None:
+        return []
+    signals = chip.pinmux.inputs.signals
+    rows = ["{%d, %d, %d}, " % (number, selector_value(selector), signals[function])
+            for pin, number in pin_ids(chip) for selector, function in chip.pins[pin].items() if function in signals]
+    return ["/* The input signals a word may route a pin to. */\n#define KICKOS_PIN_INPUT_SIGNALS %s\n"
+            % "".join("%d, " % signal for signal in signals.values()).rstrip(),
+            "/* {pin, selector, the input signal that function reaches}, */\n#define KICKOS_PIN_DIRECT_INPUTS %s\n"
+            % "".join(rows).rstrip()]
 
 
 def layout_values(view):

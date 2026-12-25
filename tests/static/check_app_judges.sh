@@ -228,6 +228,7 @@ tests/integration/check_c6blink.sh|c6blink.capture||error|swap|[c6blink] blink 4
 tests/integration/check_c6blink.sh|c6blink.capture||cpu-gpio|drop|out-sel 28 rc|
 tests/integration/check_c6blink.sh|c6blink.capture||error|swap|PASS pinmux out-sel 35 rc -22|FAIL pinmux out-sel 35 rc 0
 tests/integration/check_c6blink.sh|c6blink.capture||foreign-signal|drop|out-sel 9 rc|
+tests/integration/check_c6blink.sh|c6blink.capture||foreign-input|drop|in-sel 9 rc|
 tests/integration/check_c6blink.sh|c6blink.capture||no-signal|drop|no out-sel rc|
 tests/integration/check_c6blink.sh|c6blink.capture||non-holder|drop|periph_enable non-holder|
 tests/integration/check_c6blink.sh|c6blink.capture||non-holder|order|no out-sel rc|periph_enable non-holder

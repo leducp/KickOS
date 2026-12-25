@@ -21,6 +21,7 @@ namespace kickos::esp32c6::reg::gpio
     constexpr uintptr_t OUT_W1TC_OFFSET = 0x0Cu;    // Reg 7.3 clear-1s (WT)
     constexpr uintptr_t ENABLE_OFFSET = 0x20u;      // Reg 7.4 direction
     constexpr uintptr_t ENABLE_W1TS_OFFSET = 0x24u;
+    constexpr uintptr_t ENABLE_W1TC_OFFSET = 0x28u;
     constexpr uintptr_t FUNC_OUT_SEL_CFG_BASE_OFFSET = 0x554u; // FUNCn @ +0x4*n
 
     constexpr uintptr_t OUT = mmap::GPIO_BASE + OUT_OFFSET;
@@ -28,6 +29,7 @@ namespace kickos::esp32c6::reg::gpio
     constexpr uintptr_t OUT_W1TC = mmap::GPIO_BASE + OUT_W1TC_OFFSET;
     constexpr uintptr_t ENABLE = mmap::GPIO_BASE + ENABLE_OFFSET;
     constexpr uintptr_t ENABLE_W1TS = mmap::GPIO_BASE + ENABLE_W1TS_OFFSET;
+    constexpr uintptr_t ENABLE_W1TC = mmap::GPIO_BASE + ENABLE_W1TC_OFFSET;
     constexpr uintptr_t FUNC_OUT_SEL_CFG_BASE = mmap::GPIO_BASE + FUNC_OUT_SEL_CFG_BASE_OFFSET;
 
     // Per-pin output-function select register (FUNCn_OUT_SEL_CFG). Its output enable is the
@@ -35,6 +37,12 @@ namespace kickos::esp32c6::reg::gpio
     inline constexpr uintptr_t func_out_sel_cfg(uint32_t pin)
     {
         return FUNC_OUT_SEL_CFG_BASE + 0x4u * pin;
+    }
+
+    // GPIO_PINn_REG, whose bit 2 is the pad's open drain (Register 7.13, p.277).
+    inline constexpr uintptr_t pin_reg(uint32_t pin)
+    {
+        return mmap::GPIO_BASE + 0x74u + 0x4u * pin;
     }
 
     // Per-signal input select (FUNCn_IN_SEL_CFG): the pad IN_SEL names reaches the signal once
@@ -47,14 +55,6 @@ namespace kickos::esp32c6::reg::gpio
 
     constexpr uint32_t OUT_SEL_SIMPLE = 128u;    // out-sel value: bit n of GPIO_OUT drives the pad
     constexpr uint32_t RMT_SIG_OUT0_IDX = 71u;   // GPIO matrix signal index: RMT ch-0 TX
-
-    // arch_pinmux_set `func` encoding: [15:0] the IO_MUX_GPIOn_REG word, [23] arm the matrix
-    // out-sel write, [31:24] the out-sel signal index. [22:16] must be zero (reserved).
-    constexpr uint32_t PINMUX_IO_MUX_MASK = 0x0000FFFFu; // Reg 7.20 defines up to FILTER_EN (bit 15)
-    constexpr uint32_t PINMUX_RESERVED = 0x007F0000u;
-    constexpr uint32_t PINMUX_MATRIX_EN = 1u << 23;
-    constexpr uint32_t PINMUX_OUT_SEL_S = 24;
-    constexpr uint32_t PINMUX_OUT_SEL_MASK = 0xFFu;
 }
 
 #endif

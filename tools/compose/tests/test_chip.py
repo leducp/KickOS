@@ -647,13 +647,11 @@ class Generated(unittest.TestCase):
         self.write(self.path, text.replace(SMALL_PINMUX, mux.replace("mask: 0x7,", "mask: 0x1,")))
         with self.assertRaisesRegex(chip.Failure, "GPIO is the selector 5, past the `pinmux` mask 0x1"):
             chip.generate(self.view(board))
-        # The kernel would pass alt3 as the GPIO, unless that is a matrix the function goes through.
+        # The kernel would pass alt3 as the GPIO.
         both = mux.replace("gpio: [0, 5]", "gpio: [0, 3]")
         self.write(self.path, text.replace(SMALL_PINMUX, both))
         with self.assertRaisesRegex(chip.Failure, "PA1 alt3: uart.tx is the selector 3, one of the `pinmux` GPIO's"):
             chip.generate(self.view(board))
-        self.write(self.path, text.replace(SMALL_PINMUX, both.replace("gpio: [0, 3]", "gpio: [0, 3], gpio_matrix: true")))
-        self.assertIn("    {1, 0, 3, 0x40001000}, /* PA1 alt3: uart.tx */", chip.generate(self.view(board))["chip_limits.h"])
         self.write(self.path, text.replace(SMALL_PINMUX, ""))
         with self.assertRaisesRegex(chip.Failure, "gives pin `PA1` the function `alt2` and states no `pinmux`"):
             chip.generate(self.view(board))
@@ -742,6 +740,13 @@ class Generated(unittest.TestCase):
         self.write(self.path, text.replace("  gap: {", "  gap: { pins: 8,"))
         with self.assertRaisesRegex(chip.Failure, "port devices `port` and `gap` state different `pins`"):
             chip.generate(self.view(board))
+
+    def test_the_input_signals_of_a_matrix_are_listed_for_the_chip(self):
+        c6 = chip.generate(self.view(os.path.join(PLATFORM, "esp32c6", "chip.yaml"), "rv32imac"))["chip_limits.h"]
+        self.assertIn("    {0x2, 0x2, 16, 0x7F}, /* Table 7.11-1", c6)
+        self.assertIn("    {KICKOS_PIN_ANY, 2, 9, 0x60001000}, /* uart1.rx */ ", c6)
+        self.assertIn("#define KICKOS_PIN_INPUT_SIGNALS 6, 7, 9, 10,\n", c6)
+        self.assertIn("#define KICKOS_PIN_DIRECT_INPUTS {17, 0, 6},\n", c6)
 
     def test_the_rx72m_board_s_i2c_bus_carries_its_pfs_words(self):
         text = chip.generate(self.view(os.path.join(PLATFORM, "rx72m", "rx72m.yaml"), "rxv3"))["board_devices.h"]

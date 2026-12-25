@@ -15,6 +15,8 @@ namespace kickos::stm32f411::reg::gpio
 {
     constexpr uintptr_t MODER = 0x00u; // 2 bits/pin
     constexpr uintptr_t OTYPER = 0x04u; // 1 bit/pin, set = open-drain
+    constexpr uintptr_t OSPEEDR = 0x08u; // 2 bits/pin
+    constexpr uintptr_t PUPDR = 0x0Cu;  // 2 bits/pin
     constexpr uintptr_t AFRL = 0x20u;  // 4 bits/pin, pins 0-7; AFRH, the next word, 8-15
     constexpr uintptr_t BSRR = 0x18u;  // atomic set [15:0] / reset [31:16]
 

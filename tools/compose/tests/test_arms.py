@@ -2414,7 +2414,7 @@ SCENARIOS = [
                                         "mk64f/frdmk64f.yaml", "    chip_selects: ")),
     ("board.pin-not-gpio", without_gpio("stm32f411/chip.yaml", [f411_ports(a="0xFFFB")],
                                         "stm32f411/f411disco.yaml", "  pins: { tx", "PA2")),
-    ("board.pin-not-gpio", without_gpio("esp32/chip.yaml", [("[0xFF0EFFFFFF]", "[0xFF0EFFFFBF]"), ("\npins:\n", "\npins:\n  GPIO6: {}\n")],
+    ("board.pin-not-gpio", without_gpio("esp32/chip.yaml", [("[0xFF0EFFFFFF]", "[0xFF0EFFFFBF]")],
                                         "esp32/esp32-wroom.yaml", "  GPIO6: ", "GPIO6")),
     ("form.layout", absent_composition),
     ("form.unreadable", unreadable_composition),

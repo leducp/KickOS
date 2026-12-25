@@ -558,13 +558,12 @@ void arch_diag_led_set(int on)
     }
 }
 
-// KOS_SYS_PINMUX_SET, func encoded as pinmux::set states. SW_PAD_CTL stays at its reset default,
-// NOT safe for every pad.
+// KOS_SYS_PINMUX_SET, func encoded as pinmux.h states.
 int arch_pinmux_set(uint32_t id, uint32_t func)
 {
     uint32_t const port = id / KICKOS_CHIP_PORT_PINS;
     uint32_t const pin = id % KICKOS_CHIP_PORT_PINS;
-    return kickos::imxrt1062::pinmux::set(port, pin, func, r32);
+    return kickos::imxrt1062::pinmux::set<r32>(port, pin, func);
 }
 
 uint64_t arch_clock_now(void)
