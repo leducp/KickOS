@@ -968,7 +968,7 @@ buffer of a kernel copy: a system call's pointer into one answers `-KOS_EFAULT`.
 |---|---|---|---|---|
 | XMC4800 -- ARM v7-M PMSA (CPU-side) | yes | none per-thread (some peripheral registers are PV-write-only at the bus -- a kernel/user split, not a per-master gate) | **yes** | silicon-witnessed: a granted USIC-SSC DEV window works + an ungranted peripheral poke faults MemManage (`pvprobe`, and the `xmcssc` loopback) |
 | RISC-V PMP (qemu-riscv; ESP32-C6) | yes | ESP32-C6 APM/PMS (per security-mode, default-deny user; opened at boot over each device a composition grants) | **yes** (PMP discriminates per thread; APM per node) | PMP path proven on qemu-riscv; **C6 SRAM enforcement + per-thread peripheral isolation witnessed on silicon** (`selftest`, `mpu_fault`; `c6blink` drives GPIO10 through the 64 B pin bank its composition grants, the APM opened over it, and a windowless thread's write to the matrix out-sel past the bank PMP-faults) |
-| RX72M, RXv3 MPU (CPU-side) | yes | none (PRCR is an unrelated write-latch, not a privilege gate) | **yes** | silicon-witnessed: SRAM/domain enforcement (`selftest` + the `mpu_fault` cross-domain trap) AND a real granted peripheral window: `rxdrv` blinks LED6 through the 256-byte port window its composition grants while a windowless thread's write to the console pin's `PB1PFS` in the ungranted MPC faults (thread `rxpoke` killed) |
+| RX72M, RXv3 MPU (CPU-side) | yes | none (PRCR is an unrelated write-latch, not a privilege gate) | **yes** | silicon-witnessed: SRAM/domain enforcement (`selftest` + the `mpu_fault` cross-domain trap) AND a real granted peripheral window: `rxdrv` blinks LED6 through the 96-byte port window its composition grants while a windowless thread's write to the console pin's `PB1PFS` in the ungranted MPC faults (thread `rxpoke` killed) |
 | K64F -- SYSMPU (bus-slave-side) | **no** | **AIPS PACR** (by privilege+master, per 4 KB slot, NOT per-thread) | **no** | an unprivileged access to a supervisor-only slot faults via AIPS while SYSMPU latches no error (the Book's K64F bring-up account); a cleared PACR SP bit admits ALL user code, which `k64drv` witnesses on silicon by a windowless thread reading LPTMR0 through the open slot |
 
 Each named device app is judged on its bench capture by `tests/integration/check_<app>.sh`
@@ -1159,7 +1159,7 @@ attr)` (`kernel/grant`) is the single-region policy. It never asks who may have 
 acting for a thread checks its AUTH_MEMORY first, and a window the image declares has no caller to
 check. It is: refuse size-0/wrap, refuse ANY reserved-block overlap, refuse a
 memory type the chip cannot honour, then for a **device** grant require exactly one MPU descriptor
-(no rounding) + a window inside one bus aperture + not a bit-band alias, or for a **RAM** grant require
+(no rounding) + a window inside one bus aperture + not a bit-band alias but for a row of the chip's apertures whole, or for a **RAM** grant require
 `arch_ram_region_admissible` AND confinement to the user arena **for every caller** (no
 privileged waiver), an own-image AMP partition's user share being the one range outside it
 admitted, its holder root's reservation (`invariants.md`,
@@ -1179,7 +1179,9 @@ itself, with **no fallback TU on purpose**, so an enforcing port that forgets it
 its tick feeds the timebase) and includes every access-permission controller, bus-side ones
 included -- the K64F AIPS bridge PACR pages, the ESP32-C6 HP_APM/HP_TEE. On a **bit-band core** (`arch_bitband_present()` != 0) the overlap
 test also covers each reserved block's word-per-bit alias image, and a device grant reaching
-either alias window is refused. `grant_reserved_validate` asserts once at boot (`kmain`) that the
+either alias window is refused, but for one in the peripherals' that is exactly a row of the chip file's
+`apertures`. The STM32F411 states one for the levels of each GPIO port, whose other registers are the
+kernel's. `grant_reserved_validate` asserts once at boot (`kmain`) that the
 arena + app extents are reserved-disjoint. Where nothing enforces (`KICKOS_MEMORY_ENFORCED=0`)
 the whole module is inline no-op stubs, so the call sites pay zero flash; a translating board
 enforces without an MPU and takes the real module.

@@ -25,6 +25,8 @@ using HwRun = HwAccess (*)(arch_mpu_region const* regions, size_t n, uintptr_t a
                            uint32_t* seated);
 
 HwAccess hw_armv7m_pmsav7(arch_mpu_region const*, size_t, uintptr_t, uint32_t*);
+// The same encoder told an ARMv6-M's floor, a region of 256 bytes.
+HwAccess hw_armv6m_pmsav7(arch_mpu_region const*, size_t, uintptr_t, uint32_t*);
 HwAccess hw_armv7m_pmsav8(arch_mpu_region const*, size_t, uintptr_t, uint32_t*);
 HwAccess hw_armv7m_sysmpu(arch_mpu_region const*, size_t, uintptr_t, uint32_t*);
 HwAccess hw_rv32imac(arch_mpu_region const*, size_t, uintptr_t, uint32_t*);

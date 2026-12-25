@@ -29,6 +29,10 @@ constexpr ApertureCase CASES[] = {
     {"TIMER", 0x40054000u, 0x4000u, -KOS_EPERM},
     {"UART1", 0x40038000u, 0x4000u, 0},
     {"PIO0", 0x50200000u, 0x100000u, 0},
+    {"SIO GPIO", 0xD0000000u, 0x40u, 0},
+    {"SIO past the GPIO", 0xD0000040u, 0x20u, -KOS_EINVAL},
+    {"SIO GPIO and past it", 0xD0000000u, 0x60u, -KOS_EINVAL},
+    {"SIO's smallest whole region", 0xD0000000u, 0x100u, -KOS_EINVAL},
     KICKOS_CASE_ARMV7M_MPU,
 };
 

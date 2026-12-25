@@ -5,6 +5,8 @@
 
 #include "region_seam.h"
 
+#include "../../../arch/arm/common/pmsa_subregion.h"
+
 extern "C"
 {
     uintptr_t arch_ram_base(void) { return g_region_seam.ram_base; }
@@ -28,15 +30,8 @@ extern "C"
 
     bool arch_mpu_region_encodable(uintptr_t base, size_t size)
     {
-        size_t const min = g_region_seam.min_region;
-        if (size == 0 or size < min)
-        {
-            return false;
-        }
-        if (g_region_seam.pow2 != 0)
-        {
-            return (size & (size - 1u)) == 0u and (base & (size - 1u)) == 0u;
-        }
-        return min == 0 or (size % min == 0 and base % min == 0);
+        // Every unit the seam stands for names a region as the ARM ones do, eighths aside, which no
+        // other has a region large enough for.
+        return kickos::arm::region_encodable(base, size, g_region_seam.min_region, g_region_seam.pow2 != 0);
     }
 }

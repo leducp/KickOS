@@ -156,6 +156,33 @@ namespace
         }
     }
 
+    // An ARMv6-M MPU names no region under 256 bytes: a smaller window is eighths of one.
+    TEST(MpuOverlap, AWindowUnderTheSmallestRegionReachesItsOwnBytesAlone)
+    {
+        constexpr uintptr_t REGS = 0xD0000000u;
+        constexpr uintptr_t PAST = 0x200u;
+        for (uintptr_t base : {REGS, REGS + 0x20u, REGS + 0xC0u})
+        {
+            arch_mpu_region const window = region(base, 0x40u, RW | ARCH_MPU_DEV);
+            for (uintptr_t at = REGS - PAST; at < REGS + PAST; at += 4u)
+            {
+                uint32_t seated = 0;
+                HwAccess const got = hw_armv6m_pmsav7(&window, 1u, at, &seated);
+                bool const inside = at >= base and at < base + 0x40u;
+                EXPECT_EQ(seated, 1u);
+                EXPECT_EQ(got.read, inside) << std::hex << at;
+                EXPECT_EQ(got.write, inside) << std::hex << at;
+            }
+        }
+        for (uintptr_t base : {REGS + 0x10u, REGS + 0xE0u})
+        {
+            arch_mpu_region const window = region(base, 0x40u, RW | ARCH_MPU_DEV);
+            uint32_t seated = 1;
+            (void)hw_armv6m_pmsav7(&window, 1u, base, &seated);
+            EXPECT_EQ(seated, 0u) << std::hex << base;
+        }
+    }
+
     struct HwBackend
     {
         char const* name;

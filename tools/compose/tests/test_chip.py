@@ -225,7 +225,7 @@ class Generated(unittest.TestCase):
             "an505": "0x50002000 0x1000", "esp32": None, "esp32c6": None, "imx8mp": None,
             "imxrt1062": "0x401EC000 0x4000", "mk64f": "0x40037000 0x120", "mps2": "0x40002000 0x1000",
             "nrf51": None, "q35": None, "rp2040": "0x40054000 0x4000", "rp2350": "0x400B0000 0x4000",
-            "rx72m": "0x94200 0x100", "sam3x8e": "0x40080000 0x4000", "sim": None,
+            "rx72m": "0x8C060 0xA0", "sam3x8e": "0x40080000 0x4000", "sim": None,
             "stm32f411": "0x40000000 0x400", "virt_arm64": None, "virt_rv32": None, "virt_rv64": None,
             "xmc4800": "0x4000C000 0x4000",
         }
@@ -919,7 +919,7 @@ class Generated(unittest.TestCase):
         rp2040 = chip.generate(self.view(os.path.join(PLATFORM, "rp2040", "chip.yaml"), "armv6m"))["chip_mmap.h"]
         self.assertIn("USBCTRL_SIZE = 0x20000u;", rp2040)
         f411 = chip.generate(self.view(os.path.join(PLATFORM, "stm32f411", "chip.yaml"), "armv7m"))["chip_mmap.h"]
-        self.assertIn("GPIO_SIZE = 0x400u;", f411)
+        self.assertIn("GPIO_DATA_SIZE = 0x100u;", f411)
         xmc = chip.generate(self.view(os.path.join(PLATFORM, "xmc4800", "chip.yaml"), "armv7m"))["chip_mmap.h"]
         self.assertIn("USIC0_CH0_SIZE = 0x200u;", xmc)
 

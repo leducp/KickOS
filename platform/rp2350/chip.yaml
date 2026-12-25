@@ -63,6 +63,7 @@ apertures:
   - { window: [0x400F0000, 0x10000], ref: "Table 13 Address map, TRNG_BASE to SHA256_BASE, p.32" }
   - { window: [0x50000000, 0x500000], ref: "Table 14 Address map, DMA_BASE to PIO2_BASE, p.33" }
   - { window: [0x50600000, 0x100000], ref: "Table 14 Address map, HSTX_FIFO_BASE, p.33" }
+  - { window: [0xD0000000, 0x40], ref: "3.1.11 List of registers, CPUID to GPIO_HI_OE_SET, p.54" }
 
 devices:
   # An APB window is a device's registers and the XOR, SET and CLR aliases above them.
@@ -111,14 +112,21 @@ devices:
   # and pins the cache, XIP_QMI translates the XIP window and sends raw commands to the flash.
   xip_ctrl: { window: [0x400C8000, 0x4000], owner: kernel, ref: "Table 13 Address map, p.32" }
   xip_qmi: { window: [0x400D0000, 0x4000], owner: kernel, ref: "Table 13 Address map, p.32" }
-  # GPIO output, the inter-core FIFOs, the spinlocks and the doorbells. The doorbell line is
-  # core-local: each core's controller sees only its own.
-  sio:
-    window: [0xD0000000, 0x200]
-    owner: kernel
+  # SIO's levels and output enables, every pin of the chip in two words. The rest of the enables is
+  # beside the FIFOs, and stays the kernel's.
+  sio_gpio:
+    window: [0xD0000000, 0x40]
+    symbol: SIO_BASE
     # The RP2350B's; the RP2350A does not bond out GPIO30 to 47.
     pins: 48
     pin_names: { format: "GPIO{bit}", ref: "Table 1 RP2350 device family, p.14" }
+    ref: "3.1.11 List of registers, p.54"
+  # The inter-core FIFOs, the spinlocks and the doorbells. The doorbell line is
+  # core-local: each core's controller sees only its own.
+  sio:
+    window: [0xD0000040, 0x1C0]
+    owner: kernel
+    symbol: SIO_CORE_BASE
     ref: "Table 15 Address map, p.34"
     lines: { bell: { number: 26, symbol: SIO_IRQ_BELL, when: doorbell, ref: "Table 95 System-level interrupts, p.83" } }
 

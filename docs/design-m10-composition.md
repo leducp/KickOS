@@ -172,7 +172,8 @@ chip's largest package that `kos_pinmux_set` can mux, whatever a board's module 
 So a composition may hold any of them, and `pins` lists only those with another function.
 `pin_names` is a mapping of `format`, as `"PT{port}{bit}"`; `ports`, each port's label; `bits`, a
 mask per port of the pins it has, all of them where absent; and `first`, the number of a port that
-stands alone. Where a port's names follow no format it is the list of them, in bit order. A pin's
+stands alone. Where a port's names follow no format it is the list of them, in bit order. Where the kernel keeps that device, another
+one that states `drives: <device>`, with as many instances, is the window a task holds to drive the pins. A pin's
 number, which `kos_pinmux_set` takes and
 `chip_limits.h` carries as `KICKOS_PIN_<name>`, is its port's number times `pins` plus its bit, the
 bit alone on a chip of one port. Every pin
@@ -423,8 +424,9 @@ listed against a build that enforces it. On
 a part whose clusters are protected differently and share one `arch`, as the ESP32-C6's are, a
 composition names no cluster, and the limitations derived are the union of every cluster's.
 Under `no_protection` no grant is enforced, so no grant-level limitation is demanded. A device that a pin's `gpio` function names holds that pin, so
-granting it to a task while the board spends one of its pins elsewhere (console, LEDs, parts,
-buses or reserved pins) needs `coarse_gate` on that task.
+granting it to a task needs `coarse_gate` on that task where it drives a pin the task does not hold and the
+board spends (console, LEDs, parts, buses or reserved pins) or another task holds. The refusal lists each such
+pin with who has it.
 Port I/O is not on the list: it has a real grant.
 
 A shared region's `cache` is `cached` or `uncached`, and it is required, since whether a

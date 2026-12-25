@@ -2803,7 +2803,9 @@ abandoned (the system never returns to boot).
   is no fallback TU, so a missing one is a link error. A new **ARMv7-M chip with the
   Cortex-M bit-band alias (any M3/M4)** must also define `arch_bitband_present()` to return
   **1** -- the fallback answers 0, which is fail-OPEN for the bit-band alias refusal (a device
-  grant into a reserved block's `0x42000000`/`0x22000000` alias image would be admitted).
+  grant into a reserved block's `0x42000000`/`0x22000000` alias image would be admitted). A window in the
+  peripherals' alias is admitted only where it is one row of the chip's `apertures` whole and images no
+  reserved block, as the ports' levels of `stm32f411` are; one in the SRAM's never is.
   Silicon M7 (no bit-band) and non-ARM archs keep 0. The answer follows the machine, not the
   core: QEMU's `mps2` machines model the alias on all three of their cores, the AN500's M7
   included, so `mps2` answers 1 everywhere, and `an505`, which compiles the same chip file,

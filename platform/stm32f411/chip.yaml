@@ -21,6 +21,14 @@ apertures:
   - { window: [0x40023000, 0x400], ref: "Table 1, AHB1 CRC, p.38" }
   - { window: [0x40026000, 0x800], ref: "Table 1, AHB1 DMA1 and DMA2, p.38" }
   - { window: [0x50000000, 0x40000], ref: "Table 1, AHB2 USB OTG FS, p.38" }
+  # The bit-band alias of each port's IDR and ODR, a word a bit. The kernel admits a window here only
+  # where it is one of these rows whole.
+  - { window: [0x42400200, 0x100], ref: "2.3.3 Bit banding, p.40; GPIOA" }
+  - { window: [0x42408200, 0x100], ref: "2.3.3 Bit banding, p.40; GPIOB" }
+  - { window: [0x42410200, 0x100], ref: "2.3.3 Bit banding, p.40; GPIOC" }
+  - { window: [0x42418200, 0x100], ref: "2.3.3 Bit banding, p.40; GPIOD" }
+  - { window: [0x42420200, 0x100], ref: "2.3.3 Bit banding, p.40; GPIOE" }
+  - { window: [0x42438200, 0x100], ref: "2.3.3 Bit banding, p.40; GPIOH" }
 
 devices:
   wwdg: { window: [0x40002C00, 0x400], ref: "Table 1, p.39" }
@@ -53,9 +61,11 @@ devices:
     ref: "Table 1, p.39"
     lines: { global: { number: 28, symbol: TIM2_IRQ, ref: "Table 37 Vector table, p.204" } }
   rcc: { window: [0x40023800, 0x400], owner: kernel, ref: "Table 1, p.38" }
-  # Every GPIO port. A pin is muxed through kos_pinmux_set, never through a granted window.
+  # Every GPIO port in two parts, MODER to PUPDR and BSRR to AFRH: a pin is muxed through
+  # kos_pinmux_set, never through a granted window. IDR and ODR between them are no part of the
+  # kernel's, and a task reaches them through their bit-band alias, `gpio_data`.
   gpio:
-    window: [0x40020000, 0x400]
+    window: [0x40020000, 0x10]
     count: 5
     stride: 0x400
     pins: 16
@@ -63,13 +73,25 @@ devices:
     owner: kernel
     symbol: GPIOA_BASE
     ref: "Table 1, p.38"
+  gpio_set: { window: [0x40020018, 0x3E8], count: 5, stride: 0x400, owner: kernel, ref: "8.4.7 GPIOx_BSRR, p.161" }
+  gpio_data:
+    window: [0x42400200, 0x100]
+    count: 5
+    stride: 0x8000
+    drives: gpio
+    ref: "8.4.5 GPIOx_IDR and 8.4.6 GPIOx_ODR, p.160; 2.3.3 Bit banding, p.40"
   # F and G are not on this part, and H has two pins.
   gpioh:
-    window: [0x40021C00, 0x400]
+    window: [0x40021C00, 0x10]
     pins: 16
     pin_names: { format: "PH{bit}", first: 7, bits: [0x3] }
     owner: kernel
     ref: "Table 1, p.38"
+  gpioh_set: { window: [0x40021C18, 0x3E8], owner: kernel, ref: "8.4.7 GPIOx_BSRR, p.161" }
+  gpioh_data:
+    window: [0x42438200, 0x100]
+    drives: gpioh
+    ref: "8.4.5 GPIOx_IDR and 8.4.6 GPIOx_ODR, p.160; 2.3.3 Bit banding, p.40"
   # The flash interface: the wait states the kernel sets with the clock.
   flash: { window: [0x40023C00, 0x400], owner: kernel, ref: "Table 1, p.38" }
 

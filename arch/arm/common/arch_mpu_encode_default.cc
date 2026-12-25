@@ -7,6 +7,7 @@
 
 #include <kickos/arch/arch.h>
 
+#include "pmsa_subregion.h"
 #include "regs.h"
 
 #include <bit>
@@ -69,8 +70,18 @@ extern "C" uint32_t arch_mpu_encode(struct arch_mpu_region const* regions, size_
         // PRIVDEFENA background instead.
         if (arch_mpu_region_encodable(regions[i].base, regions[i].size))
         {
-            out->rbar[i] = static_cast<uint32_t>(regions[i].base);
-            out->rasr[i] = mpu_rasr(regions[i].size, regions[i].attr);
+            uintptr_t base = regions[i].base;
+            size_t size = regions[i].size;
+            uint32_t disabled = 0;
+            if (kickos::arm::subregion_run(base, size, arch_mpu_min_region()))
+            {
+                size_t const min = arch_mpu_min_region();
+                disabled = kickos::arm::subregion_disable(base, size, min);
+                base -= base % min;
+                size = min;
+            }
+            out->rbar[i] = static_cast<uint32_t>(base);
+            out->rasr[i] = mpu_rasr(size, regions[i].attr) | disabled;
             seated |= static_cast<uint32_t>(1) << i;
         }
     }

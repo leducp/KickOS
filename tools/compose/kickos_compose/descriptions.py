@@ -47,7 +47,7 @@ CORE_RELEASES = ("psci", "chip")
 DEVICE_FIELDS = (
     "window", "ports", "channels", "blocks", "count", "stride", "lines", "bus_master", "owner", "sysreg", "host",
     "privileged_registers", "cluster", "ref", "symbol", "gate_register", "module_gate", "classes", "pins",
-    "pin_names",
+    "pin_names", "drives",
 )
 PIN_NAMES_FIELDS = ("format", "ports", "first", "bits", "ref")
 MEMORY_FIELDS = ("size", "base", "at", "cluster", "arena", "bank_line", "link", "ref", "symbol")
@@ -141,6 +141,9 @@ class Device:
         # its first port where it states one.
         self.pin_names = None
         self.first_port = None
+        # The port device whose pins this one's window drives, instance for instance, and its node.
+        self.drives = None
+        self.drives_node = None
         self.lines = {}
         self.sources = {}
         self.owner = None
@@ -408,6 +411,22 @@ class Chip:
         self.apertures = []
         self.aperture_windows = []
 
+    def driving(self, name, rest):
+        """The /raw path of the device whose `drives` names device `name`, down to the instance `rest`
+        spells, or None where none does."""
+        for device in self.devices.values():
+            if device.drives == name:
+                return "/raw/" + "/".join([device.name] + rest)
+        return None
+
+    def gpio_window(self, pin):
+        """The /raw path of the window that drives `pin` as a GPIO, or None."""
+        function = (self.pins or {}).get(pin, {}).get("gpio")
+        if function is None:
+            return None
+        parts = function.split(".")[:-1]
+        return self.driving(parts[0], parts[1:]) or "/raw/" + "/".join(parts)
+
 
 # A part with no clusters reaches its windows as one view, named by None.
 PART = None
@@ -487,6 +506,8 @@ def check_chip(path, text, report):
     if "pinmux" in top:
         chip.pinmux = check_pinmux(f, chip, top["pinmux"], "`pinmux`", PINMUX_FIELDS)
     for device in chip.devices.values():
+        if device.drives is not None:
+            check_drives(f, chip, device)
         if any(device.classes.values()) and "pad" not in top:
             f.refuse(device.node, "chip.pad-word",
                      "device `%s` states the pin roles of a class, and the chip states no `pad` to make its "
@@ -1213,6 +1234,9 @@ def check_device(f, chip, key, value, windows):
         device.pins = check_size(f, values["pins"], "%s pins" % what, 16)
     if "pin_names" in values:
         check_pin_names(f, values["pin_names"], device, what)
+    if "drives" in values:
+        device.drives = f.name(values["drives"], "%s drives" % what, IDENTIFIER)
+        device.drives_node = values["drives"]
     if device.window is not None and len(shapes) == 1:
         base, size = device.window
         if device.count is not None and device.stride is not None:
@@ -1513,6 +1537,14 @@ def check_pinmux(f, chip, node, what, allowed):
     if None in (mux.shift, mux.mask, *mux.signals.values(), *mux.gpio, *mux.when) or len(mux.when) != 2:
         return None
     return mux
+
+
+def check_drives(f, chip, device):
+    """`drives`: a second window onto a port device's pins, one instance for each of its own."""
+    port = chip.devices.get(device.drives)
+    if port is None or port.pins is None or port.count != device.count:
+        f.refuse(device.drives_node, "chip.device-unknown",
+                 "device `%s` drives the pins of `%s`, which is no device of as many ports" % (device.name, device.drives))
 
 
 def check_pad_word(f, pad, node, what, word):

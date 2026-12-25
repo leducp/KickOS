@@ -19,6 +19,7 @@ interrupts: { count: { value: 45, ref: "Table 9-1 Peripheral Identifiers, p.39" 
 apertures:
   - { window: [0x40000000, 0xCC000], ref: "Figure 7-1 SAM3X/A Product Mapping, HSMCI to DACC, p.31" }
   - { window: [0x400E0800, 0x140], ref: "Figure 7-1 SAM3X/A Product Mapping, UART, p.31" }
+  - { window: [0x400E0E00, 0x800], ref: "Figure 7-1 SAM3X/A Product Mapping, PIOA to PIOD, p.31" }
   - { window: [0x400E1A30, 0x20], ref: "Figure 7-1 SAM3X/A Product Mapping, RTT, p.31" }
   - { window: [0x400E1A50, 0x10], ref: "Figure 7-1 SAM3X/A Product Mapping, WDT, p.31" }
   - { window: [0x400E1A60, 0x50], ref: "Figure 7-1 SAM3X/A Product Mapping, RTC and GPBR, p.31" }
@@ -50,8 +51,9 @@ devices:
   eefc0: { window: [0x400E0A00, 0x200], owner: kernel, ref: "Figure 7-1 SAM3X/A Product Mapping, p.31" }
   eefc1: { window: [0x400E0C00, 0x200], owner: kernel, ref: "Figure 7-1 SAM3X/A Product Mapping, p.31" }
   # PIOA to PIOD. A pin is muxed through kos_pinmux_set, never through a granted window.
+  # PIO_PER to PIO_OSR: whether a pin is its peripheral's or the port's, and which way it goes.
   pio:
-    window: [0x400E0E00, 0x200]
+    window: [0x400E0E00, 0x20]
     count: 4
     stride: 0x200
     pins: 32
@@ -62,7 +64,11 @@ devices:
       ref: "Table 4-3 144-lead LQFP SAM3X4/8E Pinout, p.18"
     owner: kernel
     symbol: PIOA_BASE
-    ref: "Figure 7-1 SAM3X/A Product Mapping, p.31"
+    ref: "Figure 7-1 SAM3X/A Product Mapping, p.31; 31.7, p.633"
+  # PIO_IFER to PIO_PDSR: the levels, and the glitch filter of the inputs.
+  pio_data: { window: [0x400E0E20, 0x20], count: 4, stride: 0x200, drives: pio, ref: "31.7, p.633" }
+  # The rest of a port: its interrupts, its pads and the peripheral each pin goes to.
+  pio_pads: { window: [0x400E0E40, 0x1C0], count: 4, stride: 0x200, owner: kernel, ref: "31.7, p.633" }
 
 memory:
   flash:
