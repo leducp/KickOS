@@ -497,8 +497,8 @@ namespace
         kos::print("[pspguard] ERROR: the syscall trap accepted a PSP it must refuse\n");
 #endif
 #else
-        uint32_t const before = g_ticks;
         volatile uint32_t* const addr = &g_ticks;
+        uint32_t before = 0;
         uint32_t saved = 0;
         uint32_t spins = 0;
         uint32_t observed = 0;
@@ -513,10 +513,12 @@ namespace
             "vldmia %[fl], {s0-s31}  \n\t"
 #endif
 #if KICKOS_PSPGUARD_MODE == 1 || KICKOS_PSPGUARD_MODE == 9
-            "vmov   s16, %[bf]       \n\t"
+            "vmov   s16, %[ad]       \n\t" // FPCA set before the SP moves
 #endif
             "mov    %[sv], sp        \n\t"
             "mov    sp, %[low]       \n\t"
+            // Read once the SP is out of bounds: a tick taken before the move is a legal save.
+            "ldr    %[bf], [%[ad]]   \n\t"
             "movs   %[sn], #0        \n\t"
             "1:                      \n\t"
 #if KICKOS_PSPGUARD_MODE == 1 || KICKOS_PSPGUARD_MODE == 9
@@ -533,14 +535,14 @@ namespace
             // "l" on Thumb-1: its cmp/adds reach the low registers only, and the generic
             // "r" lets gcc hand this block an r8-r12 it cannot encode.
 #if defined(__ARM_ARCH) && (__ARM_ARCH >= 7)
-            : [sv] "=&r"(saved), [sn] "=&r"(spins), [ob] "=&r"(observed)
-            : [low] "r"(target), [ad] "r"(addr), [bf] "r"(before), [lim] "r"(SPIN_LIMIT)
+            : [sv] "=&r"(saved), [sn] "=&r"(spins), [ob] "=&r"(observed), [bf] "=&r"(before)
+            : [low] "r"(target), [ad] "r"(addr), [lim] "r"(SPIN_LIMIT)
 #if KICKOS_PSPGUARD_MODE == 1
               , [fl] "r"(FP_LEFT_BANK.s)
 #endif
 #else
-            : [sv] "=&l"(saved), [sn] "=&l"(spins), [ob] "=&l"(observed)
-            : [low] "l"(target), [ad] "l"(addr), [bf] "l"(before), [lim] "l"(SPIN_LIMIT)
+            : [sv] "=&l"(saved), [sn] "=&l"(spins), [ob] "=&l"(observed), [bf] "=&l"(before)
+            : [low] "l"(target), [ad] "l"(addr), [lim] "l"(SPIN_LIMIT)
 #endif
             : "cc", "memory"
 #if KICKOS_PSPGUARD_MODE == 1
