@@ -30,6 +30,7 @@
 #include "board_pins.h"
 #include "irq.h"
 #include "routing.h"
+#include "pinmux.h"
 #include "regs/cgc.h"
 #include "regs/flash.h"
 #include "regs/icu.h"
@@ -612,37 +613,18 @@ void arch_console_reclaim(void)
     r8(con::SCR) = sci::SCR_TE;
 }
 
-// Covers BOTH mux stages an RX pin passes, MPC PmnPFS.PSEL and PORTm.PMR, which func packs
-// (reg::mpc::PINMUX_*). A word setting PMR writes its PSEL too: the function the kernel admitted
-// is the word's, never the one PmnPFS already holds.
+// KOS_SYS_PINMUX_SET, func encoded as pinmux.h states. A word setting PMR writes its PSEL too: the
+// function the kernel admitted is the word's, never the one PmnPFS already holds.
 int arch_pinmux_set(uint32_t id, uint32_t func)
 {
     uint32_t const p = port::port_of(id);
     uint32_t const pin = port::pin_of(id);
-    if ((func & mpc::PINMUX_RESERVED) != 0u
-        or (func & (mpc::PINMUX_PMR | mpc::PINMUX_PFS_EN)) == mpc::PINMUX_PMR)
+    int const refused = kickos::rx::pinmux::refusal(p, pin, func);
+    if (refused != 0)
     {
-        return -KOS_EINVAL;
+        return refused;
     }
-    uintptr_t const pmr = port::pmr(p);
-    uint8_t const bit = static_cast<uint8_t>(1u << pin);
-    if ((func & mpc::PINMUX_PFS_EN) != 0u)
-    {
-        // PSEL may only change while this pin's PMR bit is 0, else the pin emits an
-        // unexpected edge (UM sec.23.4.2 (1)). Clearing it first is step 1 of sec.23.4.1.
-        r8(pmr) = static_cast<uint8_t>(r8(pmr) & ~bit);
-        mpc_pfs_unlock(true);
-        r8(mpc::pfs(p, pin)) = static_cast<uint8_t>(func & mpc::PINMUX_PFS_MASK);
-        mpc_pfs_unlock(false);
-    }
-    if ((func & mpc::PINMUX_PMR) != 0u)
-    {
-        r8(pmr) = static_cast<uint8_t>(r8(pmr) | bit);
-    }
-    else
-    {
-        r8(pmr) = static_cast<uint8_t>(r8(pmr) & ~bit);
-    }
+    kickos::rx::pinmux::write<r8, mpc_pfs_unlock>(p, pin, func);
     return 0;
 }
 

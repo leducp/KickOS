@@ -880,6 +880,27 @@ this order, and the backend runs last:
 4. the word: `-KOS_EINVAL` from the backend for any bit the chip does not define. It returns
    nothing else but 0, and refuses before its first write.
 
+The word sets the pin's function and its pad: pull, open drain, drive and slew, as far as the pad has
+them. A pad setting the word leaves out is written too, so the last holder's does not stay, except on
+`imx8mp`. What is written then, and what the call leaves as it finds it:
+
+| chip | a pad setting left out | kept from the last holder |
+| --- | --- | --- |
+| `mk64f` | 0: no pull, push-pull, low drive, fast. PTA0 to PTA5 reset to other values | direction and level |
+| `stm32f411` | 0: no pull, push-pull, low speed. PA13 to PA15, PB3 and PB4 reset to other values | the level, without the word's preset; the AF number, outside the AF mode |
+| `rx72m` | 0, the reset value | direction and level; `PmnPFS` without bit 9, its `ISEL` included |
+| `xmc4800` | no pull, push-pull, `PDx` 2, the reset value | level, `HWSEL` |
+| `sam3x8e` | the pull-up on, push-pull, the reset value | the level; the direction, for a peripheral |
+| `rp2040`, `rp2350` | pull-down, 4 mA, slow, Schmitt, the reset value | level; the input enable without `PIN_INPUT`, the output disable without `PIN_DRIVE` |
+| `imxrt1062` | 0x10B0: keeper, R0/6, 150 MHz, slow. `GPIO_EMC_27` and `GPIO_AD_B0_04` to `11` reset to other values | direction and level; the input select, without bit 16 |
+| `imx8mp` | nothing without bit 5: the whole pad is kept, the manual giving no reset value | direction and level; the input select, without bit 15 |
+| `esp32`, `esp32c6` | 0: no pull, push-pull, drive 0, where the reset is 2 | `GPIO_ENABLE` and `GPIO_OUT`, but for a pad that only feeds an input signal, which stops driving |
+
+The pad's settings are written before the function on `rx72m`, `stm32f411`, `xmc4800`, `sam3x8e`,
+`imxrt1062` and both RPs, with it on `mk64f`, whose one register holds both, and after it on `imx8mp`. On
+the ESP parts the open drain comes before the output signal, and the pull and the drive with the function,
+in the one IO MUX register that holds them.
+
 The **declining fallback**
 (`arch/common/arch_pinmux_set_default.cc`) **returns `-KOS_ENOSYS`**, so
 a task that muxes pins on a chip with no backend fails LOUD rather than silently
@@ -889,29 +910,34 @@ Backends exist for `mk64f`, `xmc4800`, `rp2040`, `rp2350`, `esp32c6`, `rx72m`,
 `stm32f411`, `sam3x8e`, `imxrt1062`, `imx8mp`, `esp32` and `virt_arm64`, whose PL061 has no
 function to select and takes word 0 alone. `nrf51`, `mps2`, `an505`, `q35` and
 the two RISC-V `virt_*` machines keep the declining fallback (no central mux block --
-per-peripheral PSEL, emulated, or virtual). Per-backend caveats: `imxrt1062`
-leaves `SW_PAD_CTL` at its reset value. Its `func` carries `MUX_MODE | SION` in `[4:0]`, a
-has-daisy bit `[16]`, a daisy-table index `[15:8]` and the `SELECT_INPUT` value `[23:20]`
-(`arch/arm/chip/imxrt1062/pinmux.h`); a daisy write is admitted only when that table's row
-ties the register to the pad and `MUX_MODE` being muxed and the value is that pad's, and is
-otherwise `-KOS_EINVAL` with no register written, so an LPUART's RX daisy is reachable only
-by a task holding that LPUART; the chip file names the pins of ports 1 to 4, the three of port 5 being
-another block's; `imx8mp` names GPIO5's pads 22 to 29 alone (the
-UART1 to UART4 pads), and its `func` carries the `SW_MUX_CTL` word, an optional `SW_PAD_CTL`
-value and an optional RXD input select, refusing any bit no register field takes; `mk64f`
-writes `func` as the raw `PORTx_PCRn` word and refuses its `LK` bit, whose lock would outlive the
-pin's holder, and its `IRQC` field, which raises the port's interrupt or a DMA request; `esp32c6`
-packs BOTH of that family's mux stages into `func` -- the IO_MUX pad word in bits `[15:0]`,
-the GPIO-matrix out-sel signal index in `[31:24]` behind an arm bit `[23]` -- and refuses a pad put
-on the matrix without its signal, which would take the one an earlier holder left (`esp32` muxes
-the pad only); `rx72m` likewise packs both RX stages -- the MPC `PmnPFS` byte
-(`PSEL[5:0]` | `ISEL`) in `[6:0]`, the `PORTm.PMR` bit value in `[8]`, an arm
-bit for the `PFS` write in `[9]` -- and does the MPC `PWPR` unlock plus the mandated
-"clear `PMR`, write `PSEL`, restore `PMR`" order itself, since a `PFS` write outside
-that bracket is silently dropped. It refuses `PMR` without the `PFS` write, and `ASEL`, no
-function of the chip file being the ADC's or the DAC's. A pin's port there is the DENSE register
-index 0..0x17 (PORT0..PORTQ; `PORTG` is 0x10); `rp2350` states the RP2350B's 48 pins, of which the
-RP2350A bonds out 30, and both RP parts write the SIO output enable on every call, set or cleared.
+per-peripheral PSEL, emulated, or virtual). Each word is stated at the top of its chip's
+`pinmux.h`, or of `arch/common/esp_pinmux.h` for the two ESP parts and
+`arch/arm/chip/rp2xxx/bringup_values.h` for the RPs. What a porter would trip on:
+
+- `mk64f` takes the raw `PORTx_PCRn` word and refuses its `LK` bit, whose lock would outlive the pin's
+  holder, and its `IRQC` field, which raises the port's interrupt or a DMA request.
+- `imxrt1062` writes `SW_PAD_CTL_PAD` on every call. An input select is written only where the
+  `DAISY` table ties it to the pad and the `MUX_MODE` being muxed, with that pad's value, so an LPUART's RX
+  daisy is reachable only by a task holding that LPUART. The chip file names the pins of ports 1 to 4, the
+  three of port 5 being another block's.
+- `imx8mp` names GPIO5's pads 22 to 29 alone, the UART1 to UART4 pads.
+- `esp32` and `esp32c6` set the IO MUX, the open drain of `GPIO_PINn` and both sides of the GPIO matrix. An
+  output signal and an input signal are each armed by a bit of their own. The C6 refuses a pad put on the
+  matrix without its output signal; on the ESP32 such a pad is its bit of `GPIO_OUT`, and GPIO34 to 39,
+  which have no driver, take no output signal. An input that heard a pad through the matrix hears it no
+  more once the pad gets another word: it reads high from then on, as an idle line. An input a pad's own
+  function reached past the matrix is not set to read high, and what it reads then is the part's. The IO
+  MUX's sleep settings are refused, nothing here putting a pad to sleep. On the ESP32 the pads with an RTC
+  function take their pulls from the RTC IO MUX alone, which the call writes beside the IO MUX.
+- `rx72m` does the MPC `PWPR` unlock and the mandated "clear `PMR`, write `PSEL`, restore `PMR`" order
+  itself, since a `PFS` write outside that bracket is silently dropped. It refuses `PMR` without the `PFS`
+  write, `ASEL`, no function of the chip file being the ADC's or the DAC's, and a drive the pad does not
+  have, as on P40 to P47. `DSCR2` sits among the MPC's registers, so this call alone reaches it. A pin's
+  port there is the DENSE register index 0..0x17 (PORT0..PORTQ; `PORTG` is 0x10).
+- `rp2350` states the RP2350B's 48 pins, of which the RP2350A bonds out 30, and both RP parts write the SIO
+  output enable on every call, set or cleared.
+- `sam3x8e` has every pull-up on at reset, so its bit turns one off.
+- `xmc4800` has no pad driver on P14 and P15, which are inputs alone.
 
 A task muxes the pins it holds and no
 other. The compose tool derives them: the pins and chip selects of every board device over a raw
@@ -933,7 +959,8 @@ Holding a pin does not open every function of it. The kernel reads the word's fu
 file's `pinmux` states it: each selector's `shift` and `mask`, the bits under which it routes the
 pin at all, and its values that are the GPIO or no function. A device's function passes when a
 thread of the caller's task holds the device's window. A function the chip file leaves out is
-refused until it is written there. Pull, drive, open drain and input-path bits are never judged.
+refused until it is written there. An input signal of a matrix is a function too, of the device that
+hears it. Pull, drive, open drain and slew are never judged.
 Two limits remain, each of the part:
 
 - On `sam3x8e` and `xmc4800` a peripheral's input follows its pin whatever the pin's function is,
@@ -946,9 +973,8 @@ output-preset-high arm in `[8]` (`OUT_HIGH`, chip-local at
 `arch/arm/chip/stm32f411/pinmux.h`): the preset writes `BSRR` **before**
 `MODER`, so a pin never drives the `ODR` reset level for even one cycle on its way to
 its idle level -- which is what an active-low chip select needs. The bit is refused
-`-KOS_EINVAL` on any non-output mode. `OSPEEDR` and `PUPDR` stay unreachable through
-this seam. A new field is a per-chip encoding change, not an ABI one: that is the point of
-`func` being chip-opaque.
+`-KOS_EINVAL` on any non-output mode. A new field is a per-chip encoding change, not an ABI one:
+that is the point of `func` being chip-opaque.
 
 ### Peripheral enable (`arch_periph_enable`)
 
@@ -1068,7 +1094,7 @@ that reads back off (QEMU's) it leaves the baud as it was.
 
 **A granted UART comes up with its clock, its pads and its interrupt** (ruled 2026-11-25), and
 each has its own source. The clock is this seam's, through the rows above. The pads are the
-driver's, muxed with `kos_pinmux_set` once the composition gives its task the pins. The interrupt is the chip
+engine's: `kos_uart_open` hands `kos_pinmux_set` the word of each pin of the UART's board device. The interrupt is the chip
 file's line for that UART, which the task names in its composition's `lines:`. On the ESP32 and
 the ESP32-C6, the chip routes the UART's source through the interrupt matrix when its line is
 first unmasked.

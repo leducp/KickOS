@@ -41,6 +41,7 @@
 #include "apm_rows.h"
 #include "board_pins.h"
 #include "irq.h"
+#include "pinmux.h"
 #include "clock_bringup.h"
 #include "mtime_conv.h"
 #include "regs/apm.h"
@@ -578,26 +579,16 @@ void arch_diag_led_set(int on)
 }
 #endif
 
-// Covers BOTH stages a pad passes: the IO_MUX pad function and the GPIO matrix out-sel, which
-// func packs (reg::gpio::PINMUX_*). A pad put on the matrix names its signal, or it would take
-// the one an earlier holder left there.
+// Covers every stage a pad passes: the IO MUX, its open drain, and both sides of the GPIO matrix.
 int arch_pinmux_set(uint32_t pin, uint32_t func)
 {
-    uint32_t const out_sel = (func >> reg::gpio::PINMUX_OUT_SEL_S) & reg::gpio::PINMUX_OUT_SEL_MASK;
-    bool const names_signal = (func & reg::gpio::PINMUX_MATRIX_EN) != 0u;
-    bool const on_matrix = (func & reg::io_mux::MCU_SEL_MASK) == reg::io_mux::MCU_SEL_GPIO;
-    if ((func & reg::gpio::PINMUX_RESERVED) != 0u or names_signal != on_matrix
-        or (not names_signal and out_sel != 0u))
+    using PinChip = kickos::esp32c6::pinmux::Chip;
+    int const refused = kickos::esppinmux::refusal<PinChip>(pin, func);
+    if (refused != 0)
     {
-        return -KOS_EINVAL;
+        return refused;
     }
-    // Signal first, pad last: the pad must not be driven by whatever signal the ROM
-    // left selected, even for the few cycles between the two writes.
-    if (names_signal)
-    {
-        r32(reg::gpio::func_out_sel_cfg(pin)) = out_sel;
-    }
-    r32(reg::io_mux::gpio(pin)) = func & reg::gpio::PINMUX_IO_MUX_MASK;
+    kickos::esppinmux::write<PinChip, r32>(pin, func);
     return 0;
 }
 

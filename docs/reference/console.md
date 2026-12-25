@@ -609,7 +609,8 @@ is involved in. A panic's reclaim writes no such line.
 
 **The reclaim takes back the UART's registers, not its pads.** While the kernel drives the console
 no task holds the console's pins. A composition that gives the console to a task may name those
-pins in that task's `pins:`, and where it routed them elsewhere, or left another pad setting, the
+pins in that task's `pins:`, or through a board device over the console's UART, whose engine routes them at
+open and leaves them routed at close. Where the task routed them elsewhere, or left another pad setting, the
 kernel's lines after the reclaim do not reach the wire.
 
 **The console's registers stay inside the task the console is published for.** A publish is

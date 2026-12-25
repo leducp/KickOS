@@ -29,9 +29,9 @@
 
 namespace
 {
-    // arch_pinmux_set `func` word, mirrored from arch/riscv/chip/esp32c6/regs/ (io_mux.h, gpio.h):
-    // [15:0] the IO_MUX_GPIOn_REG word (Reg 7.20), [23] arm the matrix out-sel write, [31:24] the
-    // out-sel signal index.
+    // arch_pinmux_set `func` word, as arch/common/esp_pinmux.h states it: [15:7] the IO_MUX_GPIOn_REG
+    // word (Reg 7.20), [23] arm the matrix output signal in [31:24], [1] arm the input signal in
+    // [22:16].
     constexpr uint32_t IO_MUX_MCU_SEL_GPIO = 1u << 12;
     constexpr uint32_t IO_MUX_FUN_DRV_2 = 2u << 10;
     constexpr uint32_t IO_MUX_FUN_IE = 1u << 9; // pad input path, for the GPIO_IN readback
@@ -43,6 +43,9 @@ namespace
     constexpr uint32_t OUT_SEL_CPU_GPIO_FIRST = 28u;
     constexpr uint32_t OUT_SEL_CPU_GPIO_LAST = 35u;
     constexpr uint32_t OUT_SEL_U1TXD = 9u;
+    constexpr uint32_t PINMUX_IN_ROUTE = 1u << 1;
+    constexpr uint32_t PINMUX_IN_SEL_S = 16;
+    constexpr uint32_t IN_SEL_U1RXD = 9u;
 
     // GPIO10 is a non-strapping header pin (strapping 8/9/15, USB-JTAG 12/13, console 16/17).
     constexpr int BLINK_PIN = 10;
@@ -175,6 +178,13 @@ int main(int, char**)
                                IO_MUX_MCU_SEL_GPIO | IO_MUX_FUN_DRV_2 | PINMUX_MATRIX_EN | (sel << PINMUX_OUT_SEL_S)),
                 want);
     }
+
+    // An input signal is its device's too: UART1's RXD would hear this pad.
+    verdict("pinmux in-sel 9",
+            kos_pinmux_set(KICKOS_PIN_GPIO10, IO_MUX_MCU_SEL_GPIO | IO_MUX_FUN_IE | PINMUX_IN_ROUTE |
+                                                  (IN_SEL_U1RXD << PINMUX_IN_SEL_S) | PINMUX_MATRIX_EN |
+                                                  (OUT_SEL_SIMPLE << PINMUX_OUT_SEL_S)),
+            -KOS_EACCES);
 
     // The pad on the matrix with no signal named would take the one an earlier holder left.
     verdict("pinmux no out-sel", kos_pinmux_set(KICKOS_PIN_GPIO10, IO_MUX_MCU_SEL_GPIO | IO_MUX_FUN_DRV_2),

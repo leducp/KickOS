@@ -19,6 +19,7 @@
 #include <kickos/driver/uart.h>
 
 #include "../front/uart_engine.h"
+#include "../front/uart_pins.h"
 
 #include <kickos/io/mmio.h>    // r8
 #include <kickos/sys.h>        // kos_periph_enable/disable, kos_periph_clock_hz
@@ -125,7 +126,7 @@ namespace
 extern "C"
 {
 
-int32_t kos_uart_open_window(struct kos_uart* u, uint32_t window, char const*,
+int32_t kos_uart_open_window(struct kos_uart* u, uint32_t window, char const* device,
                              struct kos_uart_config const* cfg)
 {
     struct kos_uart found;
@@ -179,6 +180,12 @@ int32_t kos_uart_open_window(struct kos_uart* u, uint32_t window, char const*,
         // the disable says.
         (void)kos_periph_disable(window);
         return -KOS_EBUSY;
+    }
+    int32_t const routed = kickos::driver::front::uart_pins_route(device);
+    if (routed != 0)
+    {
+        (void)kos_periph_disable(window);
+        return routed;
     }
     r8(regs + ru::C2_OFFSET) = 0u;
 

@@ -29,20 +29,20 @@ devices:
   # whole 1 KiB bus slot.
   usart1:
     window: [0x40011000, 0x20]
-    classes: { uart: [] }
+    classes: { uart: [tx, rx] }
     ref: "Table 1, p.39"
     lines: { global: { number: 37, symbol: USART1_IRQ, ref: "Table 37 Vector table, p.204" } }
   usart2:
     window: [0x40004400, 0x20]
-    classes: { uart: [] }
+    classes: { uart: [tx, rx] }
     ref: "Table 1, p.39"
     lines: { global: { number: 38, symbol: USART2_IRQ, ref: "Table 37 Vector table, p.204" } }
   usart6:
     window: [0x40011400, 0x20]
-    classes: { uart: [] }
+    classes: { uart: [tx, rx] }
     ref: "Table 1, p.39"
     lines: { global: { number: 71, symbol: USART6_IRQ, ref: "Table 37 Vector table, p.205" } }
-  spi1: { window: [0x40013000, 0x20], lines: { global: 35 }, ref: "Table 1, p.39" }
+  spi1: { window: [0x40013000, 0x20], classes: { spi: [] }, lines: { global: 35 }, ref: "Table 1, p.39" }
   # The bus matrix's masters but the core (2.1 System architecture, p.36).
   dma1: { window: [0x40026000, 0x400], bus_master: true, ref: "Table 1, p.38" }
   dma2: { window: [0x40026400, 0x400], bus_master: true, ref: "Table 1, p.38" }
@@ -79,6 +79,19 @@ memory:
 
 # The word kos_pinmux_set takes: MODER in bits 1:0, which routes a function only at 2, and the
 # AF number in bits 7:4.
+# A word writes the pin's whole pad: OSPEEDR in [11:10], OTYPER in [9] and PUPDR in [13:12], each 0
+# where a row states nothing.
+pad:
+  mask: 0x3FF3
+  select_shift: 4
+  function: 0x2
+  release: 0x0
+  settings:
+    pull: { none: 0x0000, up: 0x1000, down: 0x2000 }
+    open_drain: 0x200
+    speed: { 0: 0x000, 1: 0x400, 2: 0x800, 3: 0xC00 } # low, medium, fast, high
+  ref: "8.4.2 GPIOx_OTYPER, p.158; 8.4.3 GPIOx_OSPEEDR and 8.4.4 GPIOx_PUPDR, p.159"
+
 pinmux:
   shift: 4
   mask: 0xF

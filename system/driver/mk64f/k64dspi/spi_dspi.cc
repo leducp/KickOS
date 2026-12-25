@@ -44,8 +44,7 @@ namespace
     constexpr uintptr_t GPIO_PDDR = 0x14u; // 1 = output
 
     // PCR MUX[10:8] (RM 11.5.1); alternative 1 is GPIO on every pin.
-    constexpr uint32_t PCR_MUX_SHIFT = 8u;
-    constexpr uint32_t PCR_MUX_GPIO = 1u << PCR_MUX_SHIFT;
+    constexpr uint32_t PCR_MUX_GPIO = 1u << 8;
 
     board::device const* row_over(char const* device)
     {
@@ -74,7 +73,7 @@ namespace
         for (uint32_t k = 0u; k < bus->pin_count; k++)
         {
             board::device_pin const& pin = bus->pins[k];
-            int const rc = kos_pinmux_set(pin.pin, pin.select << PCR_MUX_SHIFT);
+            int const rc = kos_pinmux_set(pin.pin, pin.select);
             if (rc != 0)
             {
                 return rc;
@@ -82,7 +81,8 @@ namespace
         }
         for (uint32_t k = 0u; k < bus->chip_select_count; k++)
         {
-            int const rc = kos_pinmux_set(bus->chip_selects[k], PCR_MUX_GPIO);
+            board::device_pin const& cs = bus->chip_selects[k];
+            int const rc = kos_pinmux_set(cs.pin, cs.select | PCR_MUX_GPIO);
             if (rc != 0)
             {
                 return rc;
@@ -96,7 +96,7 @@ namespace
     {
         for (uint32_t k = 0u; k < bus->chip_select_count; k++)
         {
-            uint32_t const pin = bus->chip_selects[k];
+            uint32_t const pin = bus->chip_selects[k].pin;
             r32(gpio_port(pin) + GPIO_PSOR) = gpio_bit(pin);
             r32(gpio_port(pin) + GPIO_PDDR) |= gpio_bit(pin);
         }
@@ -342,7 +342,7 @@ int32_t kos_spi_device_open(struct kos_spi_device* d, struct kos_spi_bus* b,
         {
             return -KOS_ENOTSUP; // a chip select the board file does not wire to this DSPI
         }
-        cs = bus->chip_selects[cfg->cs_index];
+        cs = bus->chip_selects[cfg->cs_index].pin;
     }
 
     if (cfg->hz == 0u)

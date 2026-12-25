@@ -17,6 +17,7 @@ namespace kickos::mk64f::board
         uint32_t select;
         uint32_t release;
         uint32_t input_select;
+        char const* role;
     };
 
     struct device
@@ -25,23 +26,23 @@ namespace kickos::mk64f::board
         char const* device;
         device_pin const* pins;
         uint32_t pin_count;
-        uint32_t const* chip_selects;
+        device_pin const* chip_selects;
         uint32_t chip_select_count;
     };
 
     inline constexpr uint32_t INPUT_SELECT_NONE = 0xFFFFFFFFu;
 
     inline constexpr device_pin spi0_pins[] = {
-        {97u, 2u, 0u, INPUT_SELECT_NONE},
-        {98u, 2u, 0u, INPUT_SELECT_NONE},
-        {99u, 2u, 0u, INPUT_SELECT_NONE},
+        {97u, 0x200u, 0u, INPUT_SELECT_NONE, nullptr},
+        {98u, 0x200u, 0u, INPUT_SELECT_NONE, nullptr},
+        {99u, 0x200u, 0u, INPUT_SELECT_NONE, nullptr},
     };
-    inline constexpr uint32_t spi0_chip_selects[] = {
-        68u,
+    inline constexpr device_pin spi0_chip_selects[] = {
+        {68u, 0x0u, 0x0u, INPUT_SELECT_NONE, nullptr},
     };
 
-    inline constexpr uint32_t spi2_chip_selects[] = {
-        52u,
+    inline constexpr device_pin spi2_chip_selects[] = {
+        {52u, 0x0u, 0x0u, INPUT_SELECT_NONE, nullptr},
     };
 
     inline constexpr device device_rows[] = {

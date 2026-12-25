@@ -11,8 +11,8 @@
 // console channel before open() runs. Neither APB carries a bus-side supervisor-protect
 // register, so a granted window is live the moment it is granted.
 //
-// THE PIN MUX LIVES IN GPIO, OUTSIDE THIS WINDOW: the console channel's pins are the board
-// file's, and this driver's task holds them only where its composition names them.
+// THE PIN MUX LIVES IN GPIO, OUTSIDE THIS WINDOW: the open routes the pins of the channel's board
+// row through kos_pinmux_set, and leaves those of a channel no row wires as the console set them.
 //
 // ORE (SR bit 3) is the trap on this part: a bare DR read clears RXNE but NOT ORE, and with
 // RXNEIE armed a stuck ORE holds the single USART vector asserted forever. Every error latch
@@ -21,6 +21,7 @@
 #include <kickos/driver/uart.h>
 
 #include "../front/uart_engine.h"
+#include "../front/uart_pins.h"
 
 #include <kickos/io/mmio.h>    // r32
 #include <kickos/sys.h>        // kos_periph_clock_hz
@@ -182,7 +183,7 @@ namespace
 extern "C"
 {
 
-int32_t kos_uart_open_window(struct kos_uart* u, uint32_t window, char const*,
+int32_t kos_uart_open_window(struct kos_uart* u, uint32_t window, char const* device,
                              struct kos_uart_config const* cfg)
 {
     struct kos_uart found;
@@ -233,6 +234,11 @@ int32_t kos_uart_open_window(struct kos_uart* u, uint32_t window, char const*,
     {
         // Nothing in the channel has been written yet, so this leaves it as it was found.
         return -KOS_EBUSY;
+    }
+    int32_t const routed = kickos::driver::front::uart_pins_route(device);
+    if (routed != 0)
+    {
+        return routed;
     }
     r32(regs + ru::CR1_OFFSET) = 0u; // UE=0: channel off, every source disarmed
 

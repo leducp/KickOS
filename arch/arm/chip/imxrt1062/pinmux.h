@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// What KOS_SYS_PINMUX_SET writes of a pad's mux and daisy once the pad itself is admitted, over
+// What KOS_SYS_PINMUX_SET writes of a pad, its mux and its daisy once the pad itself is admitted, over
 // the register accessor the chip passes, so a host unit test can pin it.
 
 #ifndef KICKOS_ARCH_ARM_CHIP_IMXRT1062_PINMUX_H
@@ -9,13 +9,14 @@
 
 #include <kickos/sys/errno.h>
 
-#include <stddef.h>
 #include <stdint.h>
 
 #include "regs/iomuxc.h"
 
 namespace kickos::imxrt1062::pinmux
 {
+    // The accessor is a template argument, so every register access is a direct call at most: this
+    // runs under a system call, whose stack the build bounds.
     using Reg = volatile uint32_t& (*)(uintptr_t address);
 
     // A SELECT_INPUT value hands the input to one (pad, MUX_MODE) pair: a row admits that alone.
@@ -28,59 +29,72 @@ namespace kickos::imxrt1062::pinmux
         uint32_t value;
     };
 
-    // Indexed by func bits[15:8]: the index is ABI, so a row is only ever appended.
+    // A pin's pair not listed here has no input select this call writes.
     constexpr daisy_row DAISY[] = {
         {reg::iomuxc::LPUART6_RX_SELECT_INPUT, 1u, 3u, 2u, 1u}, // GPIO_AD_B0_03 ALT2, RM 11.6.336
     };
-    constexpr size_t DAISY_COUNT = sizeof(DAISY) / sizeof(DAISY[0]);
-
-    constexpr uint32_t HAS_DAISY = 1u << 16;
-    constexpr uint32_t FUNC_FIELDS = reg::iomuxc::MUX_FIELD_MASK | 0xFF00u | HAS_DAISY | (0xFu << 20);
-
-    constexpr uint32_t daisy_index(uint32_t func)
-    {
-        return (func >> 8) & 0xFFu;
-    }
-
-    constexpr uint32_t daisy_value(uint32_t func)
-    {
-        return (func >> 20) & 0xFu;
-    }
 
     // func encoding:
     //   bits[4:0]   MUX_MODE | SION, written to SW_MUX_CTL_PAD
-    //   bit[16]     has-daisy
-    //   bits[15:8]  DAISY index
-    //   bits[23:20] the value written to that row's SELECT_INPUT
+    //   bit[5]      the word carries SW_PAD_CTL_PAD, in the fields below; without it the pad takes
+    //               PAD_CTL_RESET, what most pads reset to
+    //   bits[8:6]   DSE     bits[10:9]  SPEED   bit[11] SRE   bit[12] ODE
+    //   bit[13]     PKE     bit[14]     PUE     bits[18:17] PUS   bit[19] HYS
+    //   bit[16]     write the input select of the pad's own function
+    //   bits[23:20] its value
     // and the rest 0.
+    constexpr uint32_t PAD_WRITE = 1u << 5;
+    constexpr uint32_t PAD_FIELDS = 0xE7FC0u;
+    constexpr uint32_t HAS_DAISY = 1u << 16;
+    constexpr uint32_t DAISY_SHIFT = 20u;
+    constexpr uint32_t DAISY_VALUE = 0xFu;
+    constexpr uint32_t FUNC_FIELDS = reg::iomuxc::MUX_FIELD_MASK | PAD_WRITE | PAD_FIELDS | HAS_DAISY
+                                     | (DAISY_VALUE << DAISY_SHIFT);
+
+    // SW_PAD_CTL_PAD under `func`: SRE [0], DSE [5:3], SPEED [7:6], ODE [11], PKE [12], PUE [13],
+    // PUS [15:14], HYS [16] (IMXRT1060RM Rev. 3, 11.6.170).
+    constexpr uint32_t pad_ctl(uint32_t func)
+    {
+        if ((func & PAD_WRITE) == 0u)
+        {
+            return reg::iomuxc::PAD_CTL_RESET;
+        }
+        return ((func >> 11) & 0x1u) | (((func >> 6) & 0x7u) << 3) | (((func >> 9) & 0x3u) << 6)
+               | (((func >> 12) & 0x7u) << 11) | (((func >> 17) & 0x7u) << 14);
+    }
+
+    constexpr daisy_row const* daisy_of(uint32_t port, uint32_t pin, uint32_t mux_mode)
+    {
+        for (daisy_row const& row : DAISY)
+        {
+            if (row.port == port and row.pin == pin and row.mux_mode == mux_mode)
+            {
+                return &row;
+            }
+        }
+        return nullptr;
+    }
+
     // A refused call writes nothing.
-    inline int set(uint32_t port, uint32_t pin, uint32_t func, Reg r)
+    template <Reg r>
+    int set(uint32_t port, uint32_t pin, uint32_t func)
     {
         uint32_t const field = func & reg::iomuxc::MUX_FIELD_MASK;
+        uint32_t const daisy_value = (func >> DAISY_SHIFT) & DAISY_VALUE;
         bool const has_daisy = (func & HAS_DAISY) != 0u;
-        if ((func & ~FUNC_FIELDS) != 0u)
+        daisy_row const* const row = daisy_of(port, pin, field & ~reg::iomuxc::SION_BIT);
+        if ((func & ~FUNC_FIELDS) != 0u or ((func & PAD_WRITE) == 0u and (func & PAD_FIELDS) != 0u)
+            or (has_daisy and (row == nullptr or row->value != daisy_value))
+            or (not has_daisy and daisy_value != 0u))
         {
             return -KOS_EINVAL;
         }
-        if (has_daisy)
-        {
-            uint32_t const idx = daisy_index(func);
-            if (idx >= DAISY_COUNT)
-            {
-                return -KOS_EINVAL;
-            }
-            daisy_row const& row = DAISY[idx];
-            uint32_t const mode = field & ~reg::iomuxc::SION_BIT;
-            if (row.port != port or row.pin != pin or row.mux_mode != mode
-                or row.value != daisy_value(func))
-            {
-                return -KOS_EINVAL;
-            }
-        }
+        // The pad first, so an open-drain line is never driven high.
+        r(reg::iomuxc::sw_pad(port, pin)) = pad_ctl(func);
         r(reg::iomuxc::sw_mux(port, pin)) = field;
         if (has_daisy)
         {
-            r(DAISY[daisy_index(func)].select_input) = daisy_value(func);
+            r(row->select_input) = daisy_value;
         }
         return 0;
     }

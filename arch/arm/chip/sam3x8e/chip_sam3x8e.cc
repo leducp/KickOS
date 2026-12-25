@@ -17,6 +17,7 @@
 #include <kickos/chip_mmap.h>
 #include "board_pins.h"
 #include "irq.h"
+#include "pinmux.h"
 #include <chip_layout.h>
 #include "regs.h"
 #include "uart_baud.h"
@@ -62,16 +63,10 @@ namespace
     constexpr uintptr_t PIO_PER_OFF = 0x00;
     constexpr uintptr_t PIO_PDR_OFF = 0x04;
     constexpr uintptr_t PIO_OER_OFF = 0x10;
-    constexpr uintptr_t PIO_ODR_OFF = 0x14;
     constexpr uintptr_t PIO_SODR_OFF = 0x30;
     constexpr uintptr_t PIO_CODR_OFF = 0x34;
     constexpr uintptr_t PIO_MDDR_OFF = 0x54;
-    constexpr uintptr_t PIO_ABSR_OFF = 0x70;
     constexpr uint32_t PMC_PID_PIO_SHIFT = 11u;
-    constexpr uint32_t PINMUX_FUNC_GPIO_OUT = 0x00u;
-    constexpr uint32_t PINMUX_FUNC_GPIO_IN = 0x01u;
-    constexpr uint32_t PINMUX_FUNC_PERIPH_A = 0x10u;
-    constexpr uint32_t PINMUX_FUNC_PERIPH_B = 0x11u;
 
     constexpr uintptr_t led_out(bool level)
     {
@@ -248,38 +243,13 @@ int arch_pinmux_set(uint32_t id, uint32_t func)
 {
     uint32_t const port = id / KICKOS_CHIP_PORT_PINS;
     uint32_t const pin = id % KICKOS_CHIP_PORT_PINS;
-    if (func != PINMUX_FUNC_GPIO_OUT and func != PINMUX_FUNC_GPIO_IN and
-        func != PINMUX_FUNC_PERIPH_A and func != PINMUX_FUNC_PERIPH_B)
+    int const refused = kickos::sam3x8e::pinmux::refusal(func);
+    if (refused != 0)
     {
-        return -KOS_EINVAL;
+        return refused;
     }
     r32(PMC_PCER0) = 1u << (PMC_PID_PIO_SHIFT + port); // write-1-to-set
-    uintptr_t const base = mmap::PIOA_BASE + port * mmap::PIO_STRIDE;
-    uint32_t const mask = 1u << pin;
-    if (func == PINMUX_FUNC_GPIO_OUT)
-    {
-        r32(base + PIO_PER_OFF) = mask;
-        r32(base + PIO_OER_OFF) = mask;
-    }
-    else if (func == PINMUX_FUNC_GPIO_IN)
-    {
-        r32(base + PIO_PER_OFF) = mask;
-        r32(base + PIO_ODR_OFF) = mask;
-    }
-    else
-    {
-        uint32_t absr = r32(base + PIO_ABSR_OFF);
-        if (func == PINMUX_FUNC_PERIPH_B)
-        {
-            absr |= mask;
-        }
-        else
-        {
-            absr &= ~mask;
-        }
-        r32(base + PIO_ABSR_OFF) = absr;
-        r32(base + PIO_PDR_OFF) = mask;
-    }
+    kickos::sam3x8e::pinmux::write<r32>(mmap::PIOA_BASE + port * mmap::PIO_STRIDE, pin, func);
     return 0;
 }
 

@@ -66,7 +66,9 @@ namespace kickos::imxrt1062::reg::iomuxc
                       and sw_mux(3u, 27u) == mmap::IOMUXC_BASE + 0x0B8u,
                   "a port's pin reaches another pin's pad");
 
-    // The pads' reset value: push-pull, drive R0/6, keeper enabled (RM 11.6.199).
+    // What most pads reset to: push-pull, drive R0/6, 150 MHz, the keeper (IMXRT1060RM Rev. 3,
+    // 11.6.170). GPIO_EMC_27 and GPIO_AD_B0_04 to 11, the debug and boot pins among them, reset to
+    // another value (11.6.152, 11.6.171 to 11.6.178).
     constexpr uint32_t PAD_CTL_RESET = 0x10B0u;
 
     // Daisy-chain input selects: which pad feeds an LPUART's RX (RM 11.6.327 to 11.6.340,

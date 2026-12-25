@@ -20,6 +20,7 @@ namespace kickos::xmc::reg::port
         constexpr uintptr_t OMR = 0x04;    // Output Modification (set/reset in one write)
         constexpr uintptr_t IOCR0 = 0x10;  // IOCRx group = IOCR0 + (pin/4)*4 (IOCR0/4/8/12)
         constexpr uintptr_t IN = 0x24;     // RM 26.8.6: read-only pad input (readable even as PP output)
+        constexpr uintptr_t PDR0 = 0x40;   // PDR0 pins 0-7, PDR1 8-15
         constexpr uintptr_t HWSEL = 0x74;  // RM 26.8.8: 2 bits/pin, non-zero hands the pin to a peripheral
     }
 
@@ -28,6 +29,11 @@ namespace kickos::xmc::reg::port
     constexpr uintptr_t iocr_off(uint32_t pin) { return off::IOCR0 + (pin / 4u) * 4u; }
     constexpr uint32_t pc_shift(uint32_t pin) { return (pin % 4u) * 8u + 3u; }
     constexpr uint32_t PC_FIELD_MASK = 0x1Fu; // PC is 5 bits
+
+    // The PDR register controlling `pin` and the PD field's place in it: eight fields a register,
+    // one every four bits (RM 26.8.2).
+    constexpr uintptr_t pdr_off(uint32_t pin) { return off::PDR0 + (pin / 8u) * 4u; }
+    constexpr uint32_t pd_shift(uint32_t pin) { return (pin % 8u) * 4u; }
 
     // PC codes (RM Table 26-5 "Port I/O Control").
     constexpr uint32_t PC_INPUT_NOPULL = 0x00u; // input, direct, no internal pull device

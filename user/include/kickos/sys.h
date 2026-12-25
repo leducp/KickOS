@@ -824,9 +824,11 @@ int kos_periph_reg_write(uint32_t window, uint32_t offset, uint32_t value);
 // reserved index below KOS_CAP_FIRST_DYNAMIC, the kernel's seat.
 int kos_cap_narrow(kos_cap_t cap, uint32_t mask);
 
-// Writes `word`, the chip's own encoding of a pin's function and pad, to pin `pin`, which the
-// caller's task holds: its composition gave it, by a board device over a raw device the task
-// holds or by name, or its creator lent it.
+// Writes `word`, the chip's own encoding of a pin's function and of its pad's pull, open drain,
+// drive and slew, as far as the pad has them, to pin `pin`, which the caller's task holds: its
+// composition gave it, by a board device over a raw device the task holds or by name, or its
+// creator lent it. What the word does not carry stays as the pin's last holder left it, its output
+// level for one: docs/reference/porting.md lists it per chip.
 // Returns 0, or the first refusal in this order:
 //   -KOS_ENOSYS  a chip that numbers no pin.
 //   -KOS_EINVAL  no such pin.

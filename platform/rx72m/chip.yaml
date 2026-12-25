@@ -41,7 +41,7 @@ devices:
   sci0:
     window: [0x0008A000, 0x20]
     symbol: SCI0
-    classes: { uart: [] }
+    classes: { uart: { tx: txd, rx: rxd, rts: ctsrts, cts: ctsrts } }
     ref: "Table 5.1 List of I/O Registers (Address Order), p.232"
     lines:
       rxi: { number: 58, ref: "Table 15.5 Interrupt Vector Table (2/6), p.522" }
@@ -50,7 +50,7 @@ devices:
   sci1:
     window: [0x0008A020, 0x20]
     symbol: SCI1
-    classes: { uart: [] }
+    classes: { uart: { tx: txd, rx: rxd, rts: ctsrts, cts: ctsrts } }
     ref: "Table 5.1 List of I/O Registers (Address Order), p.233"
     lines:
       rxi: { number: 60, ref: "Table 15.5 Interrupt Vector Table (2/6), p.522" }
@@ -59,7 +59,7 @@ devices:
   sci2:
     window: [0x0008A040, 0x20]
     symbol: SCI2
-    classes: { uart: [] }
+    classes: { uart: { tx: txd, rx: rxd, rts: ctsrts, cts: ctsrts } }
     ref: "Table 5.1 List of I/O Registers (Address Order), p.234"
     lines:
       rxi: { number: 62, ref: "Table 15.5 Interrupt Vector Table (2/6), p.522" }
@@ -68,7 +68,7 @@ devices:
   sci3:
     window: [0x0008A060, 0x20]
     symbol: SCI3
-    classes: { uart: [] }
+    classes: { uart: { tx: txd, rx: rxd, rts: ctsrts, cts: ctsrts } }
     ref: "Table 5.1 List of I/O Registers (Address Order), p.235"
     lines:
       rxi: { number: 80, ref: "Table 15.5 Interrupt Vector Table (3/6), p.523" }
@@ -77,7 +77,7 @@ devices:
   sci4:
     window: [0x0008A080, 0x20]
     symbol: SCI4
-    classes: { uart: [] }
+    classes: { uart: { tx: txd, rx: rxd, rts: ctsrts, cts: ctsrts } }
     ref: "Table 5.1 List of I/O Registers (Address Order), p.236"
     lines:
       rxi: { number: 82, ref: "Table 15.5 Interrupt Vector Table (3/6), p.523" }
@@ -86,7 +86,7 @@ devices:
   sci5:
     window: [0x0008A0A0, 0x20]
     symbol: SCI5
-    classes: { uart: [] }
+    classes: { uart: { tx: txd, rx: rxd, rts: ctsrts, cts: ctsrts } }
     ref: "Table 5.1 List of I/O Registers (Address Order), p.237"
     lines:
       rxi: { number: 84, ref: "Table 15.5 Interrupt Vector Table (3/6), p.523" }
@@ -95,7 +95,7 @@ devices:
   sci6:
     window: [0x0008A0C0, 0x20]
     symbol: SCI6
-    classes: { uart: [] }
+    classes: { uart: { tx: txd, rx: rxd, rts: ctsrts, cts: ctsrts } }
     ref: "Table 5.1 List of I/O Registers (Address Order), p.238"
     lines:
       rxi: { number: 86, ref: "Table 15.5 Interrupt Vector Table (3/6), p.523" }
@@ -104,7 +104,7 @@ devices:
   sci7:
     window: [0x000D00E0, 0x20]
     symbol: SCI7
-    classes: { uart: [] }
+    classes: { uart: { tx: txd, rx: rxd, rts: ctsrts, cts: ctsrts } }
     ref: "Table 5.1 List of I/O Registers (Address Order), p.279"
     lines:
       rxi: { number: 98, ref: "Table 15.5 Interrupt Vector Table (3/6), p.523" }
@@ -113,7 +113,7 @@ devices:
   sci8:
     window: [0x000D0000, 0x20]
     symbol: SCI8
-    classes: { uart: [] }
+    classes: { uart: { tx: txd, rx: rxd, rts: ctsrts, cts: ctsrts } }
     ref: "Table 5.1 List of I/O Registers (Address Order), p.273"
     lines:
       rxi: { number: 100, ref: "Table 15.5 Interrupt Vector Table (3/6), p.523" }
@@ -122,7 +122,7 @@ devices:
   sci9:
     window: [0x000D0020, 0x20]
     symbol: SCI9
-    classes: { uart: [] }
+    classes: { uart: { tx: txd, rx: rxd, rts: ctsrts, cts: ctsrts } }
     ref: "Table 5.1 List of I/O Registers (Address Order), p.275"
     lines:
       rxi: { number: 102, ref: "Table 15.5 Interrupt Vector Table (3/6), p.523" }
@@ -131,7 +131,7 @@ devices:
   sci10:
     window: [0x000D0040, 0x20]
     symbol: SCI10
-    classes: { uart: [] }
+    classes: { uart: { tx: txd, rx: rxd, rts: ctsrts, cts: ctsrts } }
     ref: "Table 5.1 List of I/O Registers (Address Order), p.276"
     lines:
       rxi: { number: 104, ref: "Table 15.5 Interrupt Vector Table (3/6), p.523" }
@@ -140,7 +140,7 @@ devices:
   sci11:
     window: [0x000D0060, 0x20]
     symbol: SCI11
-    classes: { uart: [] }
+    classes: { uart: { tx: txd, rx: rxd, rts: ctsrts, cts: ctsrts } }
     ref: "Table 5.1 List of I/O Registers (Address Order), p.278"
     lines:
       rxi: { number: 114, ref: "Table 15.5 Interrupt Vector Table (3/6), p.523" }
@@ -149,7 +149,7 @@ devices:
   sci12:
     window: [0x0008B300, 0x20]
     symbol: SCI12
-    classes: { uart: [] }
+    classes: { uart: { tx: txd, rx: rxd, rts: ctsrts, cts: ctsrts } }
     ref: "Table 5.1 List of I/O Registers (Address Order), p.241"
     lines:
       rxi: { number: 116, ref: "Table 15.5 Interrupt Vector Table (3/6), p.523" }
@@ -296,12 +296,32 @@ memory:
 # the write of PSEL 0 with PMR 0, the pin a general input again. A pin on SCLn or SDAn is an
 # N-channel open drain by its function, so the class adds no bit.
 pad:
-  mask: 0x3FF
+  mask: 0x7FFF
   select_shift: 0
   function: 0x300
-  class: { i2c: 0x000 }
+  class: { i2c: 0x000, uart: 0x000 }
   release: 0x200
-  ref: "23.2.3 P1n Pin Function Control Register (P1nPFS), p.925; 23.4.1 Procedure for Specifying Input/Output Pin Function, p.977"
+  # ODR in bit 10, PCR in 11, DSCR and DSCR2 in 12 and 13. Bit 14 is the P-channel open drain PE1 alone has,
+  # which no setting names.
+  settings:
+    pull: { none: 0x000, up: 0x800 }
+    open_drain: 0x400
+    # Normal, high, high-speed interface high-drive. The manual sets the last only as its application guide
+    # says (22.3.9, p.887).
+    drive: { 0: 0x0000, 1: 0x1000, 2: 0x2000 }
+  limits:
+    - { pins: [P35], pull: [none], open_drain: [false], drive: [] }
+    # High or high-speed high-drive.
+    - pins: [P17, P20, P21, P22, P23, P30, P31, P53, P60, P61, P62, P63, P64, P65, P66, P67, P70, P73, P87,
+             PG2, PG3, PG4, PG5, PG6, PG7]
+      drive: [1, 2]
+    # Fixed at high.
+    - pins: [P03, P05, P07, P10, P15, P16, P24, P25, P26, P32, P33, P34, P37, P71, P86,
+             PF0, PF1, PF2, PF3, PF4, PF5, PJ3, PJ5]
+      drive: [1]
+    # Fixed at normal.
+    - { pins: [P36, P40, P41, P42, P43, P44, P45, P46, P47], drive: [0] }
+  ref: "Table 22.2 Port Functions, pp.873-874; 22.3.5 to 22.3.9, ODR0 to DSCR2, pp.883-887; 23.2.3 P1n Pin Function Control Register (P1nPFS), p.925; 23.4.1 Procedure for Specifying Input/Output Pin Function, p.977"
 
 # The word's PSEL is judged whenever the word writes PmnPFS, bit 9, whatever its PMR bit: PMR sits
 # in the grantable port window, so a PSEL written with PMR clear would be routed from there. PSEL
@@ -314,15 +334,79 @@ pinmux:
   gpio: [0]
   ref: "22.3.4 Port Mode Register (PMR), p.882; 23.2.2 P0n Pin Function Control Register (P0nPFS), p.923"
 
-# Pins are Pmn. A selector is the PSEL value, in decimal, that PmnPFS takes. A port register
+# Pins are Pmn, their SCI signals from the 224-pin tables of 23.2.2 to 23.2.25. `ctsrts` is a pin that takes
+# either: one whose table states CTS alone or RTS alone is not listed. A selector is the PSEL value, in decimal, that PmnPFS takes. A port register
 # is one byte per port in a row, so a pin's `gpio` bit is its bit along the row: port index
 # times 8 plus n, the index running 0 to 9, A to H, J to N, then Q, with no gaps (PB is 11).
 pins:
-  P12: { psel15: { function: riic0.scl, ref: "Table 23.5 Register Settings for Input/Output Pin Function, p.926" } }
-  P13: { psel15: { function: riic0.sda, ref: "Table 23.5 Register Settings for Input/Output Pin Function, p.926" } }
-  P16: { psel15: { function: riic2.scl, ref: "Table 23.5 Register Settings for Input/Output Pin Function, p.926" } }
-  P17: { psel15: { function: riic2.sda, ref: "Table 23.5 Register Settings for Input/Output Pin Function, p.926" } }
-  P20: { psel15: { function: riic1.sda, ref: "Table 23.8 Register Settings for Input/Output Pin Function, p.929" } }
-  P21: { psel15: { function: riic1.scl, ref: "Table 23.8 Register Settings for Input/Output Pin Function, p.929" } }
-  PB0: { psel11: sci6.rxd }
-  PB1: { psel11: sci6.txd }
+  P00: { psel10: sci6.txd }
+  P01: { psel10: sci6.rxd }
+  P12: { psel10: sci2.rxd, psel15: { function: riic0.scl, ref: "Table 23.5 Register Settings for Input/Output Pin Function, p.926" } }
+  P13: { psel10: sci2.txd, psel15: { function: riic0.sda, ref: "Table 23.5 Register Settings for Input/Output Pin Function, p.926" } }
+  P14: { psel11: sci1.ctsrts }
+  P15: { psel10: sci1.rxd }
+  P16: { psel10: sci1.txd, psel11: sci3.rxd, psel15: { function: riic2.scl, ref: "Table 23.5 Register Settings for Input/Output Pin Function, p.926" } }
+  P17: { psel11: sci3.txd, psel15: { function: riic2.sda, ref: "Table 23.5 Register Settings for Input/Output Pin Function, p.926" } }
+  P20: { psel10: sci0.txd, psel15: { function: riic1.sda, ref: "Table 23.8 Register Settings for Input/Output Pin Function, p.929" } }
+  P21: { psel10: sci0.rxd, psel15: { function: riic1.scl, ref: "Table 23.8 Register Settings for Input/Output Pin Function, p.929" } }
+  P23: { psel10: sci3.txd, psel11: sci0.ctsrts }
+  P25: { psel10: sci3.rxd }
+  P26: { psel10: sci1.txd, psel11: sci3.ctsrts }
+  P30: { psel10: sci1.rxd }
+  P31: { psel11: sci1.ctsrts }
+  P32: { psel10: sci6.txd, psel11: sci0.txd }
+  P33: { psel10: sci6.rxd, psel11: sci0.rxd }
+  P50: { psel10: sci2.txd }
+  P52: { psel10: sci2.rxd }
+  P54: { psel11: sci2.ctsrts }
+  P55: { psel10: sci7.txd }
+  P57: { psel10: sci7.rxd }
+  P76: { psel10: sci11.rxd }
+  P77: { psel10: sci11.txd }
+  P81: { psel10: sci10.rxd }
+  P82: { psel10: sci10.txd }
+  P86: { psel10: sci10.rxd }
+  P87: { psel10: sci10.txd }
+  P90: { psel10: sci7.txd }
+  P92: { psel10: sci7.rxd }
+  P93: { psel11: sci7.ctsrts }
+  PA2: { psel10: sci5.rxd }
+  PA3: { psel10: sci5.rxd }
+  PA4: { psel10: sci5.txd }
+  PA6: { psel11: sci5.ctsrts }
+  PB0: { psel10: sci4.rxd, psel11: sci6.rxd }
+  PB1: { psel10: sci4.txd, psel11: sci6.txd }
+  PB2: { psel10: sci4.ctsrts, psel11: sci6.ctsrts }
+  PB4: { psel36: sci11.ctsrts }
+  PB6: { psel10: sci9.rxd, psel36: sci11.rxd }
+  PB7: { psel10: sci9.txd, psel36: sci11.txd }
+  PC0: { psel11: sci5.ctsrts }
+  PC2: { psel10: sci5.rxd }
+  PC3: { psel10: sci5.txd }
+  PC4: { psel36: sci10.ctsrts }
+  PC6: { psel10: sci8.rxd, psel36: sci10.rxd }
+  PC7: { psel10: sci8.txd, psel36: sci10.txd }
+  PE1: { psel12: sci12.txd }
+  PE2: { psel12: sci12.rxd }
+  PE3: { psel12: sci12.ctsrts }
+  PF0: { psel10: sci1.txd }
+  PF2: { psel10: sci1.rxd }
+  PH1: { psel10: sci7.rxd }
+  PH2: { psel10: sci7.txd }
+  PH3: { psel11: sci7.ctsrts }
+  PJ1: { psel10: sci8.rxd }
+  PJ2: { psel10: sci8.txd }
+  PJ3: { psel10: sci6.ctsrts, psel11: sci0.ctsrts }
+  PJ5: { psel11: sci2.ctsrts }
+  PK1: { psel10: sci8.rxd }
+  PK2: { psel10: sci8.txd }
+  PK3: { psel11: sci8.ctsrts }
+  PL1: { psel10: sci9.rxd }
+  PL2: { psel10: sci9.txd }
+  PL3: { psel11: sci9.ctsrts }
+  PM1: { psel10: sci10.rxd }
+  PM2: { psel10: sci10.txd }
+  PM3: { psel11: sci10.ctsrts }
+  PQ1: { psel10: sci11.rxd }
+  PQ2: { psel10: sci11.txd }
+  PQ3: { psel11: sci11.ctsrts }

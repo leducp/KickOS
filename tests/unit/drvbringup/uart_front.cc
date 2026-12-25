@@ -64,7 +64,7 @@ TEST_F(UartFront, a_name_opens_the_window_its_raw_device_is_granted_as)
 {
     EXPECT_EQ(kos_uart_open(&uart_, "/dev/uart0", &cfg_), ENGINE_RATE);
     EXPECT_EQ(g_opened_place, PLACE) << "the engine is handed the grant's place, never its address";
-    EXPECT_EQ(g_opened_device, "/raw/uart2");
+    EXPECT_EQ(g_opened_device, "/dev/uart0") << "the name, which picks the board row whose pins are routed";
     EXPECT_EQ(g_opened_cfg, &cfg_);
 }
 

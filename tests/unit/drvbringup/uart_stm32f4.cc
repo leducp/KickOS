@@ -199,9 +199,9 @@ namespace
             g_part = Part{};
         }
 
-        int32_t open(struct kos_uart* u, struct kos_uart_config const* cfg)
+        int32_t open(struct kos_uart* u, struct kos_uart_config const* cfg, char const* device = nullptr)
         {
-            return kos_uart_open_window(u, PLACE, nullptr, cfg);
+            return kos_uart_open_window(u, PLACE, device, cfg);
         }
 
         // No divisor to adopt: refused with the channel already enabled.

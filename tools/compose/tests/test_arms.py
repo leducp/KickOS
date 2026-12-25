@@ -99,28 +99,36 @@ RV32_UNRESERVED = [("[0x02000000, 0x10000], owner: kernel, ", "[0x02000000, 0x10
                    ("apertures:\n",
                     "apertures:\n  - { window: [0x00100000, 0x1000] }\n  - { window: [0x02000000, 0x10000] }\n")]
 
-# The K64F's DSPI0 lent the roles of an I2C device, and the pad word its pins' PCR would take.
-K64F_PAD = ("\npins:\n", "\npad: { mask: 0x7FF, select_shift: 8, class: { i2c: 0x20 }, release: 0x000 }\npins:\n")
+# The K64F's DSPI0 lent the roles of an I2C device, and the pad bits of that class.
+K64F_PAD = ("  release: 0x000\n", "  class: { i2c: 0x20 }\n  release: 0x000\n")
 K64F_CLASSES = "classes: { spi: [] }"
 K64F_ROLES = "classes: { spi: [], i2c: %s }"
 K64F_I2C = [K64F_PAD, (K64F_CLASSES, K64F_ROLES % "{ scl: sck, sda: sout }")]
 
 ARMS = [
     (None, "mk64f/chip.yaml", K64F_I2C, False),
-    ("chip.pad-word", "mk64f/chip.yaml", K64F_I2C[1:], False),
+    ("chip.pad-word", "sim/chip.yaml", [("classes: { uart: [] }", "classes: { uart: [tx, rx] }")], True),
     ("form.enum", "mk64f/chip.yaml",
      [K64F_PAD, (K64F_CLASSES, "classes: { spi: [], i2c: { scl: sck, sda: sout }, can: [tx, rx] }")], False),
-    ("form.enum", "mk64f/chip.yaml", [("\npins:\n", "\npad: { mask: 0x7FF, class: { can: 0x20 }, release: 0 }\npins:\n")],
-     False),
+    ("form.enum", "mk64f/chip.yaml", [("  release: 0x000\n", "  class: { can: 0x20 }\n  release: 0x000\n")], False),
     ("chip.class-roles", "mk64f/chip.yaml", [K64F_PAD, (K64F_CLASSES, K64F_ROLES % "{ sda: sout, scl: sck }")], False),
     ("chip.class-roles", "mk64f/chip.yaml", [K64F_PAD, (K64F_CLASSES, K64F_ROLES % "[scl]")], False),
     ("chip.class-roles", "mk64f/chip.yaml", [K64F_PAD, (K64F_CLASSES, K64F_ROLES % "[scl, sda, alert]")], False),
     ("chip.class-roles", "mk64f/chip.yaml", [(K64F_CLASSES, "classes: { spi: [sck] }")], False),
     (None, "mk64f/chip.yaml", [(K64F_CLASSES, "classes: { spi: [], uart: [] }")], False),
-    ("chip.pad-word", "mk64f/chip.yaml",
-     [("\npins:\n", "\npad: { mask: 0x7FF, class: { i2c: 0x820 }, release: 0 }\npins:\n")], False),
-    ("chip.pad-word", "mk64f/chip.yaml", [("\npins:\n", "\npad: { mask: 0x7FF, release: 0x800 }\npins:\n")], False),
-    ("form.missing", "mk64f/chip.yaml", [("\npins:\n", "\npad: { mask: 0x7FF }\npins:\n")], False),
+    ("chip.pad-word", "mk64f/chip.yaml", [("  release: 0x000\n", "  class: { i2c: 0x820 }\n  release: 0x000\n")], False),
+    ("chip.pad-word", "mk64f/chip.yaml", [("  release: 0x000\n", "  release: 0x800\n")], False),
+    ("form.missing", "mk64f/chip.yaml", [("  release: 0x000\n", "")], True),
+    ("chip.class-roles", "mk64f/chip.yaml", [(K64F_CLASSES, "classes: { spi: [], uart: [tx, cts] }")], False),
+    (None, "mk64f/chip.yaml", [(K64F_CLASSES, "classes: { spi: [], uart: [tx, rx, cts] }")], False),
+    ("chip.pad-word", "mk64f/chip.yaml", [("open_drain: 0x20", "open_drain: 0x80")], False),
+    ("chip.pad-word", "imxrt1062/chip.yaml", [("speed: 2 }", "speed: 4 }")], False),
+    ("chip.pad-word", "rx72m/chip.yaml", [("drive: [1, 2]", "drive: [1, 3]")], False),
+    ("chip.pad-word", "imx8mp/chip.yaml", [("enable: 0x8000", "enable: 0x100000")], False),
+    ("form.missing", "rx72m/chip.yaml", [("- { pins: [P35], ", "- { ")], False),
+    ("form.name", "mk64f/chip.yaml", [("up: 0x3", "above: 0x3")], False),
+    ("form.missing", "xmc4800/chip.yaml", [("as: an output, ", "")], False),
+    ("form.name", "esp32/chip.yaml", [("lacks: [GPIO34,", "lacks: [gpio-34,")], False),
     ("chip.line-order", "xmc4800/chip.yaml", [("      sr1: 85\n      sr2: 86\n", "      sr2: 86\n      sr1: 85\n")], False),
     (None, "rx72m/chip.yaml", [("      rxi: { number: 86", "      rx0: { number: 86")], False),
     ("form.unknown-field", "stm32f411/chip.yaml", [("chip: stm32f411\n", "chip: stm32f411\nvendor: st\n")], False),
@@ -268,7 +276,7 @@ ARMS = [
     ("form.path", "stm32f411/f411disco.yaml", [("device: /raw/usart2", "device: dev/usart2")], False),
     ("form.name", "stm32f411/chip.yaml", [("arch: armv7m", "arch: ARMv7-M")], False),
     ("form.name", "stm32f411/chip.yaml", [("lines: { global: 35 }", "lines: { Global: 35 }")], False),
-    ("form.name", "mk64f/chip.yaml", [("PTD3: { alt2: dspi0.sin }", "PTD3: { alt2: dspi0 }")], False),
+    ("form.name", "mk64f/chip.yaml", [("PTD3: { alt2: dspi0.sin,", "PTD3: { alt2: dspi0,")], False),
     ("form.name", "stm32f411/chip.yaml", [("\npins:\n", "\npins:\n  PD12: { gpio: gpio.d.12 }\n")], False),
     ("form.name", "stm32f411/chip.yaml", [("\npins:\n", "\npins:\n  PD12: { gpio: gpio }\n")], False),
     ("form.enum", "stm32f411/chip.yaml", [("unit: pmsav7", "unit: pmsav9")], False),
@@ -416,7 +424,7 @@ ARMS = [
     ("chip.zero-size", "virt_arm64/chip.yaml", [("    count: 32\n", "    count: 0\n")], False),
     ("chip.device-unknown", "mk64f/chip.yaml", [("dspi0.sin", "dspi1.sin")], False),
     ("chip.device-unknown", "imx8mp/chip.yaml", [("device: rdc }", "device: rdc2 }")], False),
-    ("chip.device-unknown", "mk64f/chip.yaml", [("\npins:\n", "\npins:\n  PTC4: { gpio: gpioc.4 }\n")], False),
+    ("chip.device-unknown", "mk64f/chip.yaml", [("  PTC4: { alt3: uart1.tx }\n", "  PTC4: { gpio: gpioc.4 }\n")], False),
     ("chip.device-unknown", "xmc4800/chip.yaml", [("\npins:\n", "\npins:\n  P5.8: { gpio: gpio.5.8 }\n")], False),
     ("chip.device-unknown", "stm32f411/chip.yaml", [("\npins:\n", "\npins:\n  PE3: { gpio: gpio.5.3 }\n")], False),
     ("chip.device-unknown", "stm32f411/chip.yaml", [("\npins:\n", "\npins:\n  PE3: { gpio: gpio.3 }\n")], False),
@@ -1612,9 +1620,9 @@ def f411_ports(a="0xFFFF", d="0xFFFF", e="0xFFFF"):
     return ("ports: [A, B, C, D, E] }", "ports: [A, B, C, D, E], bits: [%s, 0xFFFF, 0xFFFF, %s, %s] }" % (a, d, e))
 
 
-def without_gpio(chip, edits, board, prefix, pin=None):
+def without_gpio(chip, edits, board, prefix, pin=None, also=None):
     """A pin the chip lists without `gpio`, named where the board needs one, the refusal naming
-    `pin` where given."""
+    `pin` where given, and on the line `also` begins."""
     def scenario(root):
         chip_path = os.path.join(root, chip)
         board_path = os.path.join(root, board)
@@ -1622,7 +1630,10 @@ def without_gpio(chip, edits, board, prefix, pin=None):
         expected = (board_path, line_starting(board_path, prefix), "board.pin-not-gpio")
         if pin is not None:
             expected += ("`%s`" % pin,)
-        return run([chip_path, board_path]), [expected]
+        expected = [expected]
+        if also is not None:
+            expected.append((board_path, line_starting(board_path, also), "board.pin-not-gpio"))
+        return run([chip_path, board_path]), expected
     return scenario
 
 
@@ -1638,6 +1649,28 @@ def board_device(row, expect, chip_edits=K64F_I2C, name="/dev/i2c0"):
         write(board_path, mutate(read(board_path), [("  /dev/spi0:\n" + K64F_SPI_ROW, "  %s:\n%s" % (name, row))])[0])
         expected = [(board_path, line_starting(board_path, prefix), rule, names) for prefix, rule, names in expect]
         return run([chip_path, board_path]), expected
+    return scenario
+
+
+def uart_device(pins, expect):
+    return board_device("    device: /raw/uart1\n    pins: %s\n" % pins, expect, chip_edits=[], name="/dev/uart1")
+
+
+def pad_row(board, raw, pins, text=None, rule="board.pad-setting"):
+    """`board`, as <chip>/<name>, with a device of raw device `raw` whose `pins` are refused with `text` in the
+    message, or accepted where it is None."""
+    def scenario(root):
+        path = os.path.join(root, board + ".yaml")
+        entry = "  /dev/%s7:\n    device: %s\n    pins: %s\n" % ("i2c" if "scl" in pins else "uart", raw, pins)
+        have = read(path)
+        if "\ndevices:\n" in have:
+            write(path, have.replace("\ndevices:\n", "\ndevices:\n" + entry))
+        else:
+            write(path, have.rstrip("\n") + "\ndevices:\n" + entry)
+        expected = []
+        if text is not None:
+            expected = [(path, line_starting(path, "    pins: %s" % pins), rule, text)]
+        return run([os.path.join(os.path.dirname(path), "chip.yaml"), path]), expected
     return scenario
 
 
@@ -2346,7 +2379,7 @@ def three_nodes(written, manifest_path):
     return report.refusals
 
 
-I2C_ROW = "    device: /raw/dspi0\n    pins: [PTD1, PTD2]\n"
+I2C_ROW = "    device: /raw/dspi0\n    pins: { scl: PTD1, sda: PTD2 }\n"
 
 SCENARIOS = [
     (None, board_device(I2C_ROW, [])),
@@ -2376,15 +2409,106 @@ SCENARIOS = [
     ("form.inapplicable", board_device("    device: /raw/uart1\n    chip_selects: [PTC4]\n",
                                        [("    chip_selects: ", "form.inapplicable", "is of class `uart`, which has no chip select")],
                                        chip_edits=[], name="/dev/uart1")),
-    ("board.pin-signal", board_device("    device: /raw/dspi0\n    pins: [PTD1]\n",
+    ("board.pin-signal", board_device("    device: /raw/dspi0\n    pins: { scl: PTD1 }\n",
                                       [("    pins: ", "board.pin-signal",
-                                        "list 1, and the class reads 2 in this order: `scl`, then `sda`")])),
-    ("board.pin-signal", board_device("    device: /raw/dspi0\n    pins: [PTD2, PTD1]\n",
+                                        "leave out `sda`, and the device takes `scl`, `sda`")])),
+    ("board.pin-signal", board_device("    device: /raw/dspi0\n    pins: { scl: PTD1, sda: PTD2, smba: PTD3 }\n",
+                                      [("    pins: ", "board.pin-signal",
+                                        "name `smba`, and the device takes `scl`, `sda`")])),
+    ("form.type", board_device("    device: /raw/dspi0\n    pins: [PTD1, PTD2]\n", [("    pins: ", "form.type", "must be a mapping")])),
+    # A UART's pins by role, RTS and CTS where the board wires them.
+    (None, uart_device("{ tx: PTC4, rx: PTC3 }", [])),
+    (None, uart_device("{ tx: PTC4, rx: PTC3, cts: PTC2 }", [])),
+    (None, uart_device("{ tx: PTE0, rx: { pin: PTE1, pull: up }, rts: PTE3, cts: PTE2 }", [])),
+    (None, uart_device("{ tx: PTC4 }", [])),
+    (None, uart_device("{ rx: PTC3 }", [])),
+    ("board.pin-signal", uart_device("{ tx: PTC4, ri: PTC3 }", [("    pins: ", "board.pin-signal",
+                                                                 "name `ri`, and the device takes `tx`, `rx`, `rts`, `cts`")])),
+    ("board.pin-signal", pad_row("rx72m/rx72m", "/raw/sci6", "{ tx: PB1, rx: PB0, rts: PB2, cts: PJ3 }",
+        "wire `rts` and `cts`, which are one signal of the device, `sci6.ctsrts`", rule="board.pin-signal")),
+    ("board.pin-signal", uart_device("{ tx: PTC3, rx: PTC4 }",
+                                     [("    pins: ", "board.pin-signal", "`PTC3` carries `uart1.rx`, not `uart1.tx`"),
+                                      ("    pins: ", "board.pin-signal", "`PTC4` carries `uart1.tx`, not `uart1.rx`")])),
+    ("board.pin-function", uart_device("{ tx: PTB17, rx: PTC3 }",
+                                       [("    pins: ", "board.pin-function", "`PTB17` has no function of `uart1`")])),
+    # What a pad cannot do, each setting on a chip or a pin that lacks it.
+    (None, pad_row("mk64f/frdmk64f", "/raw/uart1", "{ tx: { pin: PTC4, pull: up, open_drain: true, drive: 1, slew: 1 }, rx: PTC3 }")),
+    ("board.pad-setting", pad_row("mk64f/frdmk64f", "/raw/uart1", "{ tx: { pin: PTC4, pull: keeper }, rx: PTC3 }",
+        "states `pull: keeper`, and on chip `mk64f` that pad takes `pull` none, up, down alone")),
+    ("board.pad-setting", pad_row("mk64f/frdmk64f", "/raw/uart1", "{ tx: { pin: PTC4, drive: 2 }, rx: PTC3 }",
+        "that pad takes `drive` 0, 1 alone")),
+    ("board.pad-setting", pad_row("mk64f/frdmk64f", "/raw/uart1", "{ tx: { pin: PTC4, slew: 2 }, rx: PTC3 }",
+        "that pad takes `slew` 0, 1 alone")),
+    ("board.pad-setting", pad_row("mk64f/frdmk64f", "/raw/uart1", "{ tx: { pin: PTC4, speed: 1 }, rx: PTC3 }",
+        "that pad has no `speed` to set")),
+    ("form.type", pad_row("mk64f/frdmk64f", "/raw/uart1", "{ tx: { pin: PTC4, open_drain: 1 }, rx: PTC3 }",
+        "`open_drain`", rule="form.type")),
+    ("form.name", pad_row("mk64f/frdmk64f", "/raw/uart1", "{ tx: { pin: PTC4, pull: high }, rx: PTC3 }",
+        "`pull`", rule="form.name")),
+    ("form.unknown-field", pad_row("mk64f/frdmk64f", "/raw/uart1", "{ tx: { pin: PTC4, bias: up }, rx: PTC3 }",
+        "has no field `bias`", rule="form.unknown-field")),
+    (None, pad_row("stm32f411/blackpill", "/raw/usart2", "{ tx: { pin: PA2, pull: down, open_drain: true, speed: 3 }, rx: PA3 }")),
+    ("board.pad-setting", pad_row("stm32f411/blackpill", "/raw/usart2", "{ tx: { pin: PA2, speed: 4 }, rx: PA3 }",
+        "that pad takes `speed` 0, 1, 2, 3 alone")),
+    ("board.pad-setting", pad_row("stm32f411/blackpill", "/raw/usart2", "{ tx: { pin: PA2, drive: 1 }, rx: PA3 }",
+        "that pad has no `drive` to set")),
+    ("board.pad-setting", pad_row("stm32f411/blackpill", "/raw/usart2", "{ tx: { pin: PA2, pull: keeper }, rx: PA3 }",
+        "that pad takes `pull` none, up, down alone")),
+    (None, pad_row("rx72m/rx72m", "/raw/sci6", "{ tx: { pin: PB1, drive: 2, open_drain: true }, rx: { pin: PB0, pull: up } }")),
+    ("board.pad-setting", pad_row("rx72m/rx72m", "/raw/sci6", "{ tx: PB1, rx: { pin: PB0, pull: down } }",
+        "that pad takes `pull` none, up alone")),
+    ("board.pad-setting", pad_row("rx72m/rx72m", "/raw/riic1", "{ scl: { pin: P21, drive: 0 }, sda: P20 }",
+        "pin `scl` `P21` states `drive: 0`, and on chip `rx72m` that pad takes `drive` 1, 2 alone")),
+    ("board.pad-setting", pad_row("rx72m/rx72m", "/raw/riic0", "{ scl: { pin: P12, slew: 1 }, sda: P13 }",
+        "that pad has no `slew` to set")),
+    ("board.pad-setting", pad_row("rx72m/rx72m", "/raw/sci1", "{ tx: { pin: P16, drive: 2 }, rx: P15 }",
+        "that pad takes `drive` 1 alone")),
+    (None, pad_row("xmc4800/xmc4800-relax", "/raw/usic0/ch0", "{ tx: { pin: P1.5, drive: 5, open_drain: true }, rx: { pin: P1.4, pull: up } }")),
+    ("board.pad-setting", pad_row("xmc4800/xmc4800-relax", "/raw/usic0/ch0", "{ tx: { pin: P1.5, drive: 2 }, rx: P1.4 }",
+        "that pad takes `drive` 0, 1, 4, 5 alone")),
+    ("board.pad-setting", pad_row("xmc4800/xmc4800-relax", "/raw/usic0/ch0", "{ tx: { pin: P1.5, pull: up }, rx: P1.4 }",
+        "a pin at `alt2` is an output and has no `pull` to set")),
+    ("board.pad-setting", pad_row("xmc4800/xmc4800-relax", "/raw/usic0/ch0", "{ tx: P1.5, rx: { pin: P1.4, open_drain: true } }",
+        "a pin at `in` is an input and has no `open_drain` to set")),
+    (None, pad_row("esp32/esp32-wroom", "/raw/uart2", "{ tx: { pin: GPIO4, drive: 3, open_drain: true }, rx: { pin: GPIO34, pull: none } }")),
+    ("board.pad-setting", pad_row("esp32/esp32-wroom", "/raw/uart2", "{ tx: GPIO4, rx: { pin: GPIO34, pull: up } }",
+        "that pad has no `pull` to set")),
+    ("board.pad-setting", pad_row("esp32/esp32-wroom", "/raw/uart2", "{ tx: GPIO4, rx: { pin: GPIO34, drive: 1 } }",
+        "that pad has no `drive` to set")),
+    ("board.pin-function", pad_row("esp32/esp32-wroom", "/raw/uart2", "{ tx: GPIO34, rx: GPIO4 }",
+        "`GPIO34` has no function of `uart2`", rule="board.pin-function")),
+    (None, pad_row("esp32c6/esp32c6-wroom", "/raw/uart1", "{ tx: { pin: GPIO4, drive: 0 }, rx: { pin: GPIO5, pull: up }, cts: GPIO6 }")),
+    ("board.pad-setting", pad_row("esp32c6/esp32c6-wroom", "/raw/uart1", "{ tx: { pin: GPIO4, slew: 1 }, rx: GPIO5 }",
+        "that pad has no `slew` to set")),
+    ("board.pad-setting", pad_row("esp32c6/esp32c6-wroom", "/raw/uart1", "{ tx: { pin: GPIO4, pull: keeper }, rx: GPIO5 }",
+        "that pad takes `pull` none, up, down alone")),
+    (None, pad_row("imxrt1062/teensy41", "/raw/lpuart6", "{ tx: { pin: GPIO_AD_B0_02, pull: up_22k, open_drain: true, drive: 7, slew: 1, speed: 3 }, rx: GPIO_AD_B0_03 }")),
+    ("board.pad-setting", pad_row("imxrt1062/teensy41", "/raw/lpuart6", "{ tx: { pin: GPIO_AD_B0_02, drive: 8 }, rx: GPIO_AD_B0_03 }",
+        "that pad takes `drive` 0, 1, 2, 3, 4, 5, 6, 7 alone")),
+    ("board.pad-setting", pad_row("imxrt1062/teensy41", "/raw/lpuart6", "{ tx: { pin: GPIO_AD_B0_02, pull: down_22k }, rx: GPIO_AD_B0_03 }",
+        "that pad takes `pull` none, keeper, down, up, up_47k, up_22k alone")),
+    (None, pad_row("imx8mp/imx8mp-evk", "/raw/uart2", "{ tx: { pin: UART2_TXD, pull: down, open_drain: true, drive: 3, slew: 1 }, rx: UART2_RXD }")),
+    ("board.pad-setting", pad_row("imx8mp/imx8mp-evk", "/raw/uart2", "{ tx: { pin: UART2_TXD, drive: 4 }, rx: UART2_RXD }",
+        "that pad takes `drive` 0, 1, 2, 3 alone")),
+    ("board.pad-setting", pad_row("imx8mp/imx8mp-evk", "/raw/uart2", "{ tx: { pin: UART2_TXD, speed: 0 }, rx: UART2_RXD }",
+        "that pad has no `speed` to set")),
+    (None, pad_row("rp2040/picopi", "/raw/uart1", "{ tx: { pin: GPIO4, pull: keeper, open_drain: false, drive: 3, slew: 1 }, rx: GPIO5, rts: GPIO7, cts: GPIO6 }")),
+    ("board.pad-setting", pad_row("rp2040/picopi", "/raw/uart1", "{ tx: { pin: GPIO4, open_drain: true }, rx: GPIO5, rts: GPIO7, cts: GPIO6 }",
+        "that pad has no `open_drain` to set")),
+    (None, pad_row("rp2350/pizero2350", "/raw/uart0", "{ tx: { pin: GPIO2, pull: up }, rx: GPIO3 }")),
+    ("board.pad-setting", pad_row("rp2350/pizero2350", "/raw/uart0", "{ tx: { pin: GPIO2, open_drain: true }, rx: GPIO3 }",
+        "that pad has no `open_drain` to set")),
+    (None, pad_row("sam3x8e/due", "/raw/uart", "{ tx: { pin: PA9, open_drain: true }, rx: { pin: PA8, pull: none } }")),
+    ("board.pad-setting", pad_row("sam3x8e/due", "/raw/uart", "{ tx: PA9, rx: { pin: PA8, pull: down } }",
+        "that pad takes `pull` up, none alone")),
+    ("board.pad-setting", pad_row("sam3x8e/due", "/raw/uart", "{ tx: { pin: PA9, drive: 1 }, rx: PA8 }",
+        "that pad has no `drive` to set")),
+    ("board.pin-signal", board_device("    device: /raw/dspi0\n    pins: { scl: PTD2, sda: PTD1 }\n",
                                       [("    pins: ", "board.pin-signal", "`PTD2` carries `dspi0.sout`, not `dspi0.sck`"),
                                        ("    pins: ", "board.pin-signal", "`PTD1` carries `dspi0.sck`, not `dspi0.sout`")])),
     ("form.missing", board_device("    device: /raw/dspi0\n",
-                                  [("    device: ", "form.missing", "needs `pins`: `scl`, then `sda`")])),
-    ("form.unknown-field", board_device("    device: /raw/dspi0\n    protocol: i2c\n    pins: [PTD1, PTD2]\n",
+                                  [("    device: ", "form.missing", "needs `pins`: `scl`, `sda`")])),
+    ("form.unknown-field", board_device("    device: /raw/dspi0\n    protocol: i2c\n    pins: { scl: PTD1, sda: PTD2 }\n",
                                         [("    protocol: ", "form.unknown-field", "has no field `protocol`")])),
     ("form.inapplicable", board_device(I2C_ROW + "    chip_selects: [PTC4]\n",
                                        [("    chip_selects: ", "form.inapplicable", "has no chip select")])),
@@ -2406,12 +2530,12 @@ SCENARIOS = [
     ("board.pin-not-gpio", without_gpio("stm32f411/chip.yaml", [f411_ports(d="0xEFFF"), ("\npins:\n", "\npins:\n  PD12: {}\n")],
                                         "stm32f411/f411disco.yaml", "  ld4: ")),
     ("board.pin-not-gpio", without_gpio("stm32f411/chip.yaml", [f411_ports(e="0xFFF7"), ("\npins:\n", "\npins:\n  PE3: {}\n")],
-                                        "stm32f411/f411disco.yaml", "    chip_select: ")),
-    ("board.pin-not-gpio", without_gpio("mk64f/chip.yaml", [("0x000FFFFF, 0x0000FFFF,", "0x000FFFEF, 0x0000FFFF,"), ("\npins:\n", "\npins:\n  PTC4: {}\n")],
+                                        "stm32f411/f411disco.yaml", "    chip_select: ", also="    chip_selects: ")),
+    ("board.pin-not-gpio", without_gpio("mk64f/chip.yaml", [("0x000FFFFF, 0x0000FFFF,", "0x000FFFEF, 0x0000FFFF,")],
                                         "mk64f/frdmk64f.yaml", "    chip_selects: ")),
     ("board.pin-not-gpio", without_gpio("stm32f411/chip.yaml", [f411_ports(a="0xFFFB")],
                                         "stm32f411/f411disco.yaml", "  pins: { tx", "PA2")),
-    ("board.pin-not-gpio", without_gpio("esp32/chip.yaml", [("[0xFF0EFFFFFF]", "[0xFF0EFFFFBF]"), ("\npins:\n", "\npins:\n  GPIO6: {}\n")],
+    ("board.pin-not-gpio", without_gpio("esp32/chip.yaml", [("[0xFF0EFFFFFF]", "[0xFF0EFFFFBF]")],
                                         "esp32/esp32-wroom.yaml", "  GPIO6: ", "GPIO6")),
     ("form.layout", absent_composition),
     ("form.unreadable", unreadable_composition),

@@ -372,8 +372,8 @@ int arch_pinmux_set(uint32_t id, uint32_t func)
     // dropped and the pin takes the ODR reset level (low) when MODER switches.
     uint32_t const gate = r32(rcc::AHB1ENR);
     __asm volatile("" ::"r"(gate) : "memory");
-    kickos::stm32f411::pinmux::write(mmap::GPIOA_BASE + port * mmap::GPIO_STRIDE,
-                                     id % KICKOS_CHIP_PORT_PINS, func, r32);
+    kickos::stm32f411::pinmux::write<r32>(mmap::GPIOA_BASE + port * mmap::GPIO_STRIDE,
+                                          id % KICKOS_CHIP_PORT_PINS, func);
     return 0;
 }
 

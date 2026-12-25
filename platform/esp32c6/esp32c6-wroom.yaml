@@ -12,6 +12,10 @@ console:
   device: /raw/uart0
   pins: { tx: GPIO16, rx: GPIO17 } # the USB bridge
 
+# On header J3 with nothing wired: the pull-up keeps an open RXD idle.
+devices:
+  /dev/uart1: { device: /raw/uart1, pins: { tx: GPIO18, rx: { pin: GPIO19, pull: up } } }
+
 leds:
   # LED2, a WS2812B on GPIO8, which is a strapping pin too.
   led2: { pin: GPIO8, kind: addressable, diagnostic: true }

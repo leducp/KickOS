@@ -63,8 +63,13 @@ it. So the port touches only board-level files, in this order:
    (`CHIP_STM32F411`), and a `boards/<board>/board.cmake` that names the arch and the
    chip for the build.
 2. **Describe the wiring.** A board file, `platform/stm32f411/<board>.yaml`: the
-   console device and its pins, the LED and its active level, any parts on a bus.
-   The configure checks every pin against the chip file. PB0 is not yet in
+   console device and its pins, the LED and its active level, any parts on a bus, and
+   each UART, SPI or I2C bus the board brings out, with the pins that carry it.
+   What a wire needs of the chip's pad is a fact of the PCB too, so it is written
+   beside the pin: `{ pin: PA3, pull: up }` for a line nothing else holds, or a
+   faster pad for a fast clock. The driver sends the word configure makes of it,
+   and knows neither the pin nor the pad.
+   The configure checks every pin and every pad setting against the chip file. PB0 is not yet in
    `platform/stm32f411/chip.yaml`, so the board file is refused until the chip file
    gains that pin's row. That row describes the chip, not the board, so it is the
    only change outside the board's own files.

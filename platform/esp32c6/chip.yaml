@@ -81,12 +81,12 @@ devices:
   # the kernel routes every UART's.
   uart0:
     window: [0x60000000, 0x1000]
-    classes: { uart: [] }
+    classes: { uart: [tx, rx, rts, cts] }
     ref: "Table 5.3-2, p.175"
     lines: { irq: 16 }
   uart1:
     window: [0x60001000, 0x1000]
-    classes: { uart: [] }
+    classes: { uart: [tx, rx, rts, cts] }
     ref: "Table 5.3-2, p.175"
     lines: { irq: 17 }
 
@@ -161,9 +161,22 @@ memory:
     ref: "Table 5.3-1, p.171, and 5.3.3.1 External Memory Address Mapping, p.172"
   lp_sram: { base: 0x50000000, size: 0x4000, ref: "Table 5.3-1, p.171" }
 
-# The low half of the word kos_pinmux_set takes is IO_MUX_GPIOn_REG, whose MCU_SEL is the
-# function: 1 is the GPIO matrix, which drives the pad by the signal bits 31:24 name where bit 23
-# is set, 128 being the GPIO's own output.
+# [15:7] are IO_MUX_GPIOn_REG's, bit 0 the open drain of GPIO_PINn_REG, and the rest the GPIO matrix's, as
+# `pinmux` states. The register's sleep settings, [6:0], are not in the word: no pad sleeps here.
+pad:
+  mask: 0xFFFFFF83
+  select_shift: 12
+  class: { uart: { rx: 0x200, cts: 0x200 } } # FUN_IE
+  release: 0x80801800
+  settings:
+    pull: { none: 0x000, up: 0x100, down: 0x080 }
+    open_drain: 0x1
+    drive: { 0: 0x000, 1: 0x400, 2: 0x800, 3: 0xC00 } # about 5, 10, 20, 40 mA
+  default: { drive: 2 }
+  ref: "Register 7.20 IO_MUX_GPIOn_REG, pp.282-283; Register 7.13 GPIO_PINn_REG, p.277"
+
+# MCU_SEL is the function, and 1 is the GPIO matrix: the pad then drives the output signal [31:24] name under
+# bit 23, 128 being its own bit of GPIO_OUT.
 pinmux:
   shift: 12
   mask: 0x7
@@ -184,10 +197,21 @@ pinmux:
       rmt.out0: 71
       rmt.out1: 72
     ref: "Table 7.11-1 Peripheral Signals via GPIO Matrix, pp.257-260"
+  # The signal the pad's level reaches: GPIO_FUNCn_IN_SEL_CFG_REG of signal n takes the pin's number.
+  inputs:
+    shift: 16
+    mask: 0x7F
+    when: { mask: 0x2, value: 0x2 }
+    gpio: []
+    signals:
+      uart0.rx: 6
+      uart0.cts: 7
+      uart1.rx: 9
+      uart1.cts: 10
+    ref: "Table 7.11-1 Peripheral Signals via GPIO Matrix, pp.257-260; Register 7.15 GPIO_FUNCn_IN_SEL_CFG_REG, p.279"
 
-# Pins are GPIOn. A selector other than `gpio` is the IO MUX function its MCU_SEL selects. f1 is
-# every pad's GPIO function: a UART signal listed under it reaches the pad through the GPIO
-# matrix (Table 7.11-1, p.257), so any UART may use the pad.
+# Pins are GPIOn. A selector other than `gpio` is the IO MUX function its MCU_SEL selects. The GPIO matrix
+# carries every signal `pinmux` lists to any pin besides.
 pins:
   GPIO16: { f0: uart0.tx }
   GPIO17: { f0: uart0.rx }

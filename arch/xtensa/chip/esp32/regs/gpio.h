@@ -18,6 +18,8 @@ namespace kickos::esp32::reg::gpio
     constexpr uintptr_t OUT_W1TS = mmap::GPIO_BASE + 0x08u;
     constexpr uintptr_t OUT_W1TC = mmap::GPIO_BASE + 0x0Cu;
     constexpr uintptr_t ENABLE_W1TS = mmap::GPIO_BASE + 0x24u;
+    constexpr uintptr_t ENABLE_W1TC = mmap::GPIO_BASE + 0x28u;
+    constexpr uintptr_t ENABLE1_W1TC = mmap::GPIO_BASE + 0x34u; // bit n is GPIO 32 + n
 
     // Per-pin registers (TRM v5.8 Registers 6.30 and 6.32). A zero GPIO_PINn is a push-pull pad
     // with its interrupt off; an out-sel of OUT_SEL_SIMPLE drives the pad from GPIO_OUT and
@@ -48,7 +50,6 @@ namespace kickos::esp32::reg::gpio
     }
     constexpr uint32_t SIG_IN_SEL = 1u << 7;
     constexpr uint32_t FUN_IE = 1u << 9;
-    constexpr uint32_t IO_MUX_FIELDS = 0x7FFFu; // MCU_SEL and the pad and sleep bits below it
 
     // GPIO-number -> IO_MUX register byte offset (from IO_MUX_BASE). The mapping is
     // SCRAMBLED in silicon (GPIO0 -> 0x44, GPIO2 -> 0x40, ...): it is NOT pin*4, so

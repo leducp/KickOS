@@ -104,7 +104,8 @@ metadata declares, as `lines: { irq: /raw/usic0/sr1 }`.
 | `apertures` | list | on a part with a core whose unit protects memory without translating | the bus windows a device window lies in, each a `window` (`[base, size]`) and its `ref`; none overlaps a `memory` entry, and every window of a device the kernel does not hold lies inside one |
 | `memory` | mapping | on a part with a core that does not translate | ordinary memory windows -- on-chip RAM, flash, apertures -- each a `size` and either a `base` or, where clusters' maps differ, `at`, one base per cluster, or neither for the arena of a part the host runs, which the host places and the link has no region for, and `cluster` on an entry one cluster alone reaches; for the part, or each of its clusters, that does not translate, exactly one entry it reaches is marked `arena: true`, the RAM its user arena is carved from |
 | `pins` | mapping | no | the functions of each pin that has one beside its GPIO |
-| `pinmux` | mapping | no | where the word `kos_pinmux_set` takes carries a pin's function: the selector's `shift` and `mask`, `when`, the `mask` and `value` under which the selector routes the pin at all, `gpio`, the selectors that route it to no device, which a function of `pins` names only where they hand the pin to a matrix that carries the device's signal, `gpio_matrix: true` where registers other than the word's set that matrix, `matrix` where the word carries a second selector, the output signal of a matrix that reaches every pin, with the same fields and `signals`, each `<device>.<signal>` and its number, and a `ref`. Required where a pin has a function beside its GPIO. The kernel judges each selector: a function of a device the caller's task does not hold is refused, and so is one neither `pins` nor `signals` states |
+| `pad` | mapping | where a board device names pins | what the word `kos_pinmux_set` takes sets of a pad beside its function, and the words a board device's pins are given: see *The pad word* below |
+| `pinmux` | mapping | no | where the word `kos_pinmux_set` takes carries a pin's function: the selector's `shift` and `mask`, `when`, the `mask` and `value` under which the selector routes the pin at all, `gpio`, the selectors that route it to no device, `matrix` where the word carries a second selector, the output signal of a matrix that reaches every pin, with the same fields, `signals`, each `<device>.<signal>` and its number, and `lacks`, the pins it does not reach, `inputs`, stated as `matrix` is, where it carries a third, the input signal the pin's level reaches, and a `ref`. Required where a pin has a function beside its GPIO. The kernel judges each selector: a function of a device the caller's task does not hold is refused, and so is one neither `pins` nor `signals` states |
 | `interrupts` | mapping | yes | `count`, the controller's line count; `soft_only_from`, the first line no hardware raises; `free_from`, the first line no device uses; `vectors`, the RX's INTB table size; each a number or `{ value: <number>, ref: <ref> }`. On a multi-architecture part the lines are source numbers, and the generator adds the built cluster's `line_offset` to each; every device's line is below `count` |
 | `timebase` | mapping | no | `hz`, the rate of the counter the kernel's clock and a user-mode read both count, a value or `{ value: <value>, ref: <ref> }`; generated as `KICKOS_CHIP_TIMEBASE_HZ` |
 | `reserved` | `none` | no | stated by a part whose protecting unit holds no window for the kernel, which the tool otherwise refuses: a protecting part marks the devices the kernel holds `owner: kernel` |
@@ -144,7 +145,9 @@ inside a device window only privilege can write; `module_gate: true` when a regi
 channel's window reaches the whole module; `classes`, on a device a board may wire, a mapping
 from each class the device can run (`i2c`, `spi`, `uart`) to the roles of its pins, in the
 order the class reads them, each the device's signal of that name or `{ role: signal }`, and an
-empty list for a class that states no role, a class with roles needing the chip's `pad`; and
+empty list for a class that states no role, a class with roles needing the chip's `pad`. An I2C
+device's roles are `scl` and `sda`; a UART's are `tx` and `rx`, then `rts` and `cts` where the device
+has them, and none on a machine whose UART has no pins; and
 `cluster` on a multi-architecture part. Every limitation that makes a grant
 unenforceable has a name here, which a refusal quotes and a composition's `accepts` lists.
 
@@ -182,6 +185,55 @@ number it ends in (`af7`, `f2`, `psel11`, `remap0`), or, for a one-letter select
 input-select register whose value picks this pin, as the i.MX RT's DAISY does; a `gpio`
 function is not.
 
+### The pad word
+
+A row of a board's `devices` gives each of its pins one word, which the engine hands to
+`kos_pinmux_set` as it is. The chip file's `pad` says how the word is put together:
+
+| field | meaning |
+| --- | --- |
+| `mask` | every bit such a word may set |
+| `select_shift` | where the pin's selector goes, 0 where absent |
+| `arm` | the bits every word carries, a chip select's too: where the chip has one, the bit that says the word sets the pad |
+| `function` | the bits of a word that gives the pin to its device, so none of a chip select's |
+| `class` | the bits of each class with roles: one number, or one per role, as the input buffer an RX pin needs |
+| `input_select` | where the word carries a pin's `input_select`: its `shift`, its `mask` and the `enable` bit beside it |
+| `release` | the word that returns the pin to an undriven input |
+| `settings` | what a board author may state of a pad, below, and the bits of each value |
+| `default` | the value of each setting a row leaves out; one left out here too adds no bit |
+| `limits` | the pins, or the selectors, that take fewer values: `pins` or `selectors`, then each setting they limit with the list of the values left, none for a pad without it. Beside `selectors`, `as` says what the pin is there, as `an output`, which the refusal quotes |
+
+| setting | values |
+| --- | --- |
+| `pull` | `none`, `up`, `down`, `keeper`, and a strength where the pad has several, as `up_22k` |
+| `open_drain` | `true` or `false` |
+| `drive` | the chip's own level, a number |
+| `slew` | the chip's own level of the edge |
+| `speed` | the chip's own level of the output's bandwidth |
+
+A level is the chip's index and no unit: the manuals share none, giving milliamps on one part,
+ohms on another and classes on a third. The chip file says beside each level what it is.
+
+| chip | pull | open drain | drive | slew or speed | a row that states nothing |
+| --- | --- | --- | --- | --- | --- |
+| `mk64f` | up, down | yes | 0 low, 1 high | slew: 0 fast, 1 slow | no pull, low, fast |
+| `stm32f411` | up, down | yes | - | speed: 0 low, 1 medium, 2 fast, 3 high | no pull, low |
+| `xmc4800` | up, down, on an input | yes, on an output | the codes of RM Table 26-6, by the pad's class | in the drive | no pull, code 2 |
+| `rp2040`, `rp2350` | up, down, keeper | - | 0 to 3: 2, 4, 8, 12 mA | slew: 0 slow, 1 fast | pull-down, 4 mA, slow |
+| `imxrt1062` | up (100k, 47k, 22k), down, keeper | yes | 0 off, 1 to 7: R0 divided by it | slew: 0 slow, 1 fast; speed: 0 to 3 | keeper, R0/6, slow, 150 MHz |
+| `imx8mp` | up, down | yes | 0 to 3: X1, X2, X4, X6 | slew: 0 slow, 1 fast | no pull, X1, slow |
+| `rx72m` | up | yes | 0 normal, 1 high, 2 high-speed high, as the pin has them | - | no pull, the pin's lowest |
+| `esp32`, `esp32c6` | up, down | yes | 0 to 3 | - | no pull, 2 |
+| `sam3x8e` | up | yes | - | - | the pull-up |
+
+A row that states nothing gives the pad what most pads of the chip reset to. `imx8mp`'s manual gives no reset
+value. The pads that reset to something else lose it: the debug and boot pins `porting.md` lists under
+*Pin-function config*, and the touch pads of `esp32` (GPIO0, 2, 4, 12 to 15 and 27), which reset with their
+pull-down on.
+The manual sections are the `ref` of each chip file's `pad`. An input filter, a Schmitt trigger and an
+inverted signal have no setting: the word carries the first two where the chip has them, so a task
+that makes its own word reaches them.
+
 ## The board file
 
 | field | type | required | meaning |
@@ -192,12 +244,26 @@ function is not.
 | `console` | mapping | yes | the kernel console's device and, where wired, its pins, each role the device's signal its pin carries (`tx`, or the USIC's `dout0`), or `semihosting: true` where the console is semihosting and so no device |
 | `leds` | mapping | no | each LED's pin, `kind` and owner, at most one being `owner: kernel`, the LED the kernel drives, whose `kind` is the chip file's `c` `led`; `kind: level`, the default, states the `active` level that lights it, and `kind: addressable`, an LED sent its state as data, states none |
 | `parts` | mapping | no | a soldered part: the bus it hangs on, its chip select, its pins |
-| `devices` | mapping | no | a class device as this board wires it, keyed by the path a class opens it as, `/dev/<class><number>`: its `device`, the `/raw` path it runs on, its `pins`, and an SPI device's `chip_selects`. The class is the name less its number; an unknown class and a class the raw device's `classes` does not list are refused. Several entries may name one raw device, one per use the board is wired for, and share its pins: the composition picks one |
+| `devices` | mapping | no | a class device as this board wires it, keyed by the path a class opens it as, `/dev/<class><number>`: its `device`, the `/raw` path it runs on, its `pins`, and an SPI device's `chip_selects`. The class is the name less its number; an unknown class and a class the raw device's `classes` does not list are refused. A class with roles takes `pins` as a mapping, each role and its pin, `{ tx: PC10, rx: PC11 }`: an I2C device needs both its pins, and a UART names those the board wires of `tx`, `rx`, `rts` and `cts`, `tx` alone where it only sends, or no `pins` at all. Two roles that are one signal of the device, as `rts` and `cts` of an RX72M SCI, are refused together. A class with none takes a list. Several entries may name one raw device, one per use the board is wired for, and share pins. A program that opens a UART by its name gets the pins of that entry. A driver the composition starts, and an I2C or SPI open, take the first entry over the device in file order, and no key of a composition picks another. The task holding the device holds the pins of every entry over it |
 | `reserved_pins` | mapping | no | pins the board has spent, with the reason: a task holds one only by naming it |
 | `system_pins` | mapping | no | pins the running system needs, with the reason, as the flash an image executes from: no task holds one |
 | `emulator` | mapping | no | where QEMU runs the board: the `qemu` binary, its `machine`, the `gicv3_machine` a GICv3 build runs instead, the `options` the command line carries, each a word, and `ram_global`, a QOM global set to the RAM link region's length |
 | `boot` | mapping | no | on a board with an armv8a core, the firmware under the kernel: `psci_el1`, the conduit PSCI answers on for a kernel entered at EL1, `none`, `hvc` or `smc`. `none` is a board with no PSCI at any level; a kernel entered at EL2 otherwise calls through `smc` whatever the field states, and one entered at EL3 has none. A composition's own `boot` replaces it, and `smc` stands where neither states one |
 | `memory` | mapping | no | memory soldered on the board, external flash, PSRAM or DRAM: each a `size`, a `base` in its chip's map, `cluster` where one cluster alone reaches it, and the `link` region the image is placed in, as a chip file's memory entry states them; it may overlap no window of its chip, link a region its chip already links, or take a C name its chip's headers already carry, and it joins the chip's in the headers generated for the board |
+
+A pin of a `devices` entry, or one of its chip selects, is its name, or a mapping of `pin` and what the
+board needs of its pad, each field one of the settings above:
+
+```yaml
+devices:
+  /dev/uart1:
+    device: /raw/uart1
+    pins: { tx: { pin: GPIO18, drive: 3 }, rx: { pin: GPIO19, pull: up } }
+```
+
+The tool refuses a value the pad does not have (`board.pad-setting`) and names those it has. It judges
+nothing else of a setting: an output with a pull is the board author's choice. A console pin, an LED and a
+part state no pad.
 
 A board spends each pin once: a pin named twice across the console, the LEDs and the parts is
 refused, as one also among `reserved_pins` or `system_pins` is, but for a bus line two parts on

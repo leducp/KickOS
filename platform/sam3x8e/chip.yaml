@@ -28,7 +28,7 @@ devices:
   # Masters, p.323), as every PDC peripheral's does.
   uart:
     window: [0x400E0800, 0x140]
-    classes: { uart: [] }
+    classes: { uart: [tx, rx] }
     bus_master: true
     ref: "Figure 7-1 SAM3X/A Product Mapping, p.31"
     lines: { irq: { number: 8, ref: "Table 9-1 Peripheral Identifiers, p.38" } }
@@ -81,6 +81,17 @@ memory:
 # The word kos_pinmux_set takes: bit 4 hands the pin to a peripheral, which bit 0 selects, A or B.
 # A peripheral's input follows the pin whatever drives it (31.5.3, p.622), so the kernel's check of
 # a function guards what a pin drives, never what a peripheral reads.
+# Every pull-up is on at reset, so a word turns one off (bit 6) and a row that states nothing keeps it.
+# The part has no pull-down and one drive.
+pad:
+  mask: 0x71
+  function: 0x10
+  release: 0x01
+  settings:
+    pull: { up: 0x00, none: 0x40 }
+    open_drain: 0x20
+  ref: "31.5.1 Pull-up Resistor Control and 31.5.6 Multi Drive Control (Open Drain), pp.622-623"
+
 pinmux:
   shift: 0
   mask: 0x1

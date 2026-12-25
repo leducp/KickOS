@@ -46,42 +46,42 @@ devices:
   # Windows are what a driver uses; the gate the kernel opens is the whole slot around it.
   uart0:
     window: [0x4006A000, 0x20]
-    classes: { uart: [] }
+    classes: { uart: [tx, rx, rts, cts] }
     ref: "Table 4-2 Peripheral bridge 0 slot assignments, p.178"
     lines:
       rxtx: { number: 31, symbol: UART0_RXTX_IRQ, ref: "Table 3-5 Interrupt vector assignments, p.74" }
       err: { number: 32, symbol: UART0_ERR_IRQ, ref: "Table 3-5 Interrupt vector assignments, p.74" }
   uart1:
     window: [0x4006B000, 0x20]
-    classes: { uart: [] }
+    classes: { uart: [tx, rx, rts, cts] }
     ref: "Table 4-2 Peripheral bridge 0 slot assignments, p.178"
     lines:
       rxtx: { number: 33, symbol: UART1_RXTX_IRQ, ref: "Table 3-5 Interrupt vector assignments, p.74" }
       err: { number: 34, symbol: UART1_ERR_IRQ, ref: "Table 3-5 Interrupt vector assignments, p.74" }
   uart2:
     window: [0x4006C000, 0x20]
-    classes: { uart: [] }
+    classes: { uart: [tx, rx, rts, cts] }
     ref: "Table 4-2 Peripheral bridge 0 slot assignments, p.178"
     lines:
       rxtx: { number: 35, symbol: UART2_RXTX_IRQ, ref: "Table 3-5 Interrupt vector assignments, p.74" }
       err: { number: 36, symbol: UART2_ERR_IRQ, ref: "Table 3-5 Interrupt vector assignments, p.75" }
   uart3:
     window: [0x4006D000, 0x20]
-    classes: { uart: [] }
+    classes: { uart: [tx, rx, rts, cts] }
     ref: "Table 4-2 Peripheral bridge 0 slot assignments, p.178"
     lines:
       rxtx: { number: 37, symbol: UART3_RXTX_IRQ, ref: "Table 3-5 Interrupt vector assignments, p.75" }
       err: { number: 38, symbol: UART3_ERR_IRQ, ref: "Table 3-5 Interrupt vector assignments, p.75" }
   uart4:
     window: [0x400EA000, 0x20]
-    classes: { uart: [] }
+    classes: { uart: [tx, rx, rts, cts] }
     ref: "Table 4-3 Peripheral bridge 1 slot assignments, p.181"
     lines:
       rxtx: { number: 66, symbol: UART4_RXTX_IRQ, ref: "Table 3-5 Interrupt vector assignments, p.75" }
       err: { number: 67, symbol: UART4_ERR_IRQ, ref: "Table 3-5 Interrupt vector assignments, p.75" }
   uart5:
     window: [0x400EB000, 0x20]
-    classes: { uart: [] }
+    classes: { uart: [tx, rx, rts, cts] }
     ref: "Table 4-3 Peripheral bridge 1 slot assignments, p.181"
     lines:
       rxtx: { number: 68, symbol: UART5_RXTX_IRQ, ref: "Table 3-5 Interrupt vector assignments, p.76" }
@@ -144,12 +144,79 @@ memory:
 
 # The word kos_pinmux_set takes is a PCR: MUX selects the pin's function, 0 disconnecting it and
 # 1 its GPIO.
+# A row's word is the pin's whole PCR: a pull and a slew the row leaves out are none and fast. PFE, the
+# passive filter, has no setting here, and `mask` leaves it out.
+pad:
+  mask: 0x767
+  select_shift: 8
+  release: 0x000
+  settings:
+    pull: { none: 0x0, up: 0x3, down: 0x2 }
+    open_drain: 0x20
+    drive: { 0: 0x00, 1: 0x40 } # low, high
+    slew: { 0: 0x0, 1: 0x4 } # fast, slow
+  ref: "11.5.1 Pin Control Register n (PORTx_PCRn), pp.288-290; Table 10-2 Ports summary, p.242"
+
 pinmux: { shift: 8, mask: 0x7, gpio: [0, 1], ref: "11.5.1 Pin Control Register n (PORTx_PCRn), p.288" }
 
 # Pins are PTxN. A selector other than `gpio` is the ALT number the pin's PCR selects.
+# 10.3.1 K64 Signal Multiplexing and Pin Assignments, pp.243-249.
 pins:
+  PTA0: { alt2: uart0.cts }
+  PTA1: { alt2: uart0.rx }
+  PTA2: { alt2: uart0.tx }
+  PTA3: { alt2: uart0.rts }
+  PTA14: { alt3: uart0.tx }
+  PTA15: { alt3: uart0.rx }
+  PTA16: { alt3: uart0.cts }
+  PTA17: { alt3: uart0.rts }
+  PTB2: { alt3: uart0.rts }
+  PTB3: { alt3: uart0.cts }
+  PTB8: { alt3: uart3.rts }
+  PTB9: { alt3: uart3.cts }
+  PTB10: { alt3: uart3.rx }
+  PTB11: { alt3: uart3.tx }
+  PTB12: { alt3: uart3.rts }
+  PTB13: { alt3: uart3.cts }
   PTB16: { alt3: uart0.rx }
   PTB17: { alt3: uart0.tx }
-  PTD1: { alt2: dspi0.sck }
-  PTD2: { alt2: dspi0.sout }
-  PTD3: { alt2: dspi0.sin }
+  PTC1: { alt3: uart1.rts }
+  PTC2: { alt3: uart1.cts }
+  PTC3: { alt3: uart1.rx }
+  PTC4: { alt3: uart1.tx }
+  PTC12: { alt3: uart4.rts }
+  PTC13: { alt3: uart4.cts }
+  PTC14: { alt3: uart4.rx }
+  PTC15: { alt3: uart4.tx }
+  PTC16: { alt3: uart3.rx }
+  PTC17: { alt3: uart3.tx }
+  PTC18: { alt3: uart3.rts }
+  PTC19: { alt3: uart3.cts }
+  PTD0: { alt3: uart2.rts }
+  PTD1: { alt2: dspi0.sck, alt3: uart2.cts }
+  PTD2: { alt2: dspi0.sout, alt3: uart2.rx }
+  PTD3: { alt2: dspi0.sin, alt3: uart2.tx }
+  PTD4: { alt3: uart0.rts }
+  PTD5: { alt3: uart0.cts }
+  PTD6: { alt3: uart0.rx }
+  PTD7: { alt3: uart0.tx }
+  PTD8: { alt3: uart5.rx }
+  PTD9: { alt3: uart5.tx }
+  PTD10: { alt3: uart5.rts }
+  PTD11: { alt3: uart5.cts }
+  PTE0: { alt3: uart1.tx }
+  PTE1: { alt3: uart1.rx }
+  PTE2: { alt3: uart1.cts }
+  PTE3: { alt3: uart1.rts }
+  PTE4: { alt3: uart3.tx }
+  PTE5: { alt3: uart3.rx }
+  PTE6: { alt3: uart3.cts }
+  PTE7: { alt3: uart3.rts }
+  PTE8: { alt3: uart5.tx }
+  PTE9: { alt3: uart5.rx }
+  PTE10: { alt3: uart5.cts }
+  PTE11: { alt3: uart5.rts }
+  PTE24: { alt3: uart4.tx }
+  PTE25: { alt3: uart4.rx }
+  PTE26: { alt3: uart4.cts }
+  PTE27: { alt3: uart4.rts }

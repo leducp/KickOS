@@ -12,13 +12,13 @@ A line leaves this file when it stops being true, and git keeps it:
 
 ## Where we are
 
-**M11, the driver era, is open. M11.1 to M11.6.2 and M11.8 landed.** M10 is closed, and the silicon runs it still
+**M11, the driver era, is open. M11.1 to M11.6.2, M11.8 and M11.8.1 landed.** M10 is closed, and the silicon runs it still
 owed are in `TODO.md`, one list per chip.
 
 The order from here:
 
 1. The shorter IPC round trip, then the entries of `TODO.md`, *Cuts*, one pull request at a time.
-2. M11.8.1 to M11.8.6, the steps after M11.8. The last three start the plan for creating tasks.
+2. M11.8.2 to M11.8.6, the steps after M11.8.1. The last three start the plan for creating tasks.
 3. M11.9, then M11.9.1 to M11.9.3, the rest of that plan.
 4. M11.7 (the clock service) and M11.10 (MMU placement), once the maintainer has answered the decision
    lists of their designs.

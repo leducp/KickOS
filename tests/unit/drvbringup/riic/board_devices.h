@@ -18,6 +18,7 @@ namespace kickos::rx::board
         uint32_t select;
         uint32_t release;
         uint32_t input_select;
+        char const* role;
     };
 
     struct device
@@ -26,20 +27,20 @@ namespace kickos::rx::board
         char const* device;
         device_pin const* pins;
         uint32_t pin_count;
-        uint32_t const* chip_selects;
+        device_pin const* chip_selects;
         uint32_t chip_select_count;
     };
 
     inline constexpr uint32_t INPUT_SELECT_NONE = 0xFFFFFFFFu;
 
     inline constexpr device_pin i2c0_pins[] = {
-        {17u, 0x30Fu, 0x200u, INPUT_SELECT_NONE},
-        {16u, 0x30Fu, 0x200u, INPUT_SELECT_NONE},
+        {17u, 0x30Fu, 0x200u, INPUT_SELECT_NONE, "scl"},
+        {16u, 0x30Fu, 0x200u, INPUT_SELECT_NONE, "sda"},
     };
 
     inline constexpr device_pin i2c2_pins[] = {
-        {10u, 0x30Fu, 0x200u, INPUT_SELECT_NONE},
-        {11u, 0x30Fu, 0x200u, INPUT_SELECT_NONE},
+        {10u, 0x30Fu, 0x200u, INPUT_SELECT_NONE, "scl"},
+        {11u, 0x30Fu, 0x200u, INPUT_SELECT_NONE, "sda"},
     };
 
     inline constexpr device device_rows[] = {
