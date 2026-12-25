@@ -139,9 +139,7 @@ namespace kickos
 #if KICKOS_HAVE_ASPACE
         h = pool_layout_type<FrameRun>(h);
         h = pool_layout_type<aspace::ResidencyRow>(h);
-#if KICKOS_PRESYNC
         h = pool_layout_type<PresyncRecord>(h);
-#endif
 #endif
 #if not KICKOS_HAVE_ASPACE
         h = pool_layout_type<RamBlock>(h);
@@ -261,7 +259,7 @@ namespace kickos
 #endif
         CapEntry cap_chunks[CAP_CHUNKS * KCAP_CHUNK_SLOTS];
         Thread threads[Threads];
-#if KICKOS_PRESYNC
+#if KICKOS_HAVE_ASPACE
         PresyncRecord presync[Threads] = {};
 #endif
         WordRecord word_records[Threads];
@@ -317,9 +315,7 @@ namespace kickos
             d.cap_dirs = first->cap_dirs;
 #if KICKOS_HAVE_ASPACE
             d.presync = nullptr;
-#if KICKOS_PRESYNC
             d.presync = first->presync;
-#endif
 #endif
 #if KICKOS_KERNEL_STACKS
             d.kstacks = &first->kstacks[0][0];

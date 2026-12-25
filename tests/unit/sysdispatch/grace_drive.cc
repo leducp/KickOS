@@ -23,7 +23,7 @@
 #include "stub_seam.h"
 #include "sys_fixture.h"
 
-#if not KICKOS_PRESYNC or KICKOS_KERNEL_CORES != 2
+#if not KICKOS_HAVE_ASPACE or KICKOS_KERNEL_CORES != 2
 #error "this gate's posture stages a create's copy outside the lock, at two kernel cores"
 #endif
 

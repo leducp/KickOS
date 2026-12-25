@@ -16,7 +16,7 @@
 
 #include "sys_fixture.h"
 
-#if not KICKOS_PRESYNC
+#if not KICKOS_HAVE_ASPACE
 #error "this gate's posture maps a create in passes"
 #endif
 

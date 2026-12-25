@@ -179,6 +179,28 @@ namespace kickos
                 return kernel().endpoints.handle_for(idx);
             }
 
+            // `holder`'s capability on an endpoint from the pool.
+            uint32_t endpoint_cap(Thread* holder)
+            {
+                uint32_t cap = KCAP_INVALID;
+                IrqLock lock;
+                EXPECT_EQ(cap_install(holder, referenced_endpoint(), CapType::CAP_ENDPOINT,
+                                      CAP_SIGNAL, &cap),
+                          0);
+                return cap;
+            }
+
+            // `holder`'s capability on a notification past every budget.
+            uint32_t spare_notify_cap(Thread* holder)
+            {
+                int obj = 0;
+                (void)notification(&obj);
+                uint32_t cap = KCAP_INVALID;
+                IrqLock lock;
+                EXPECT_EQ(cap_install(holder, obj, CapType::CAP_NOTIFY, CAP_WAIT, &cap), 0);
+                return cap;
+            }
+
             // An endpoint from the pool, charged to nobody, named in `holder`'s table.
             int hold_endpoint(Thread* holder)
             {
@@ -420,13 +442,9 @@ namespace kickos
                 ASSERT_GT(KICKOS_SEAM_NOTIFY - live_notifies(), 0)
                     << "fixture: the pool still has slots, so a refusal below is the ceiling";
 
-                uint8_t types[1];
-                int objs[1];
-                types[0] = kcap_grant_pack(static_cast<uint8_t>(CapType::CAP_IRQ), CAP_WAIT);
-                objs[0] = object_of(maker, line);
-
+                kos_cap_grant const grant = {line, CAP_WAIT};
                 IrqLock lock;
-                EXPECT_FALSE(task_object_admit_grants(dest->task, types, objs, 1))
+                EXPECT_FALSE(task_object_admit_grants(dest->task, maker, &grant, 1))
                     << "the line brings an object the destination has no room for";
             }
 
@@ -448,13 +466,9 @@ namespace kickos
                     ASSERT_EQ(notify_create(dest, &cap), 0);
                 }
 
-                uint8_t types[1];
-                int objs[1];
-                types[0] = kcap_grant_pack(static_cast<uint8_t>(CapType::CAP_IRQ), CAP_WAIT);
-                objs[0] = object_of(maker, line);
-
+                kos_cap_grant const grant = {line, CAP_WAIT};
                 IrqLock lock;
-                EXPECT_TRUE(task_object_admit_grants(dest->task, types, objs, 1))
+                EXPECT_TRUE(task_object_admit_grants(dest->task, maker, &grant, 1))
                     << "one slot of room is what the line's object needs";
             }
 
@@ -484,13 +498,9 @@ namespace kickos
                               0);
                 }
 
-                uint8_t types[1];
-                int objs[1];
-                types[0] = kcap_grant_pack(static_cast<uint8_t>(CapType::CAP_IRQ), CAP_WAIT);
-                objs[0] = object_of(maker, line);
-
+                kos_cap_grant const grant = {line, CAP_WAIT};
                 IrqLock lock;
-                EXPECT_TRUE(task_object_admit_grants(dest->task, types, objs, 1))
+                EXPECT_TRUE(task_object_admit_grants(dest->task, maker, &grant, 1))
                     << "the destination is at its ceiling and the line brings it no new slot";
             }
 
@@ -797,36 +807,27 @@ namespace kickos
                 uint32_t mine[KICKOS_SEAM_BUDGET_NOTIFICATIONS];
                 fill_to_the_ceiling(maker, mine);
 
-                // Pack kinds and rights as the spawn grant list does.
-                uint8_t types[KICKOS_SEAM_BUDGET_NOTIFICATIONS + 1];
-                int objs[KICKOS_SEAM_BUDGET_NOTIFICATIONS + 1];
+                kos_cap_grant list[KICKOS_SEAM_BUDGET_NOTIFICATIONS + 1];
                 for (int i = 0; i < KICKOS_SEAM_BUDGET_NOTIFICATIONS; i++)
                 {
-                    types[i] = kcap_grant_pack(static_cast<uint8_t>(CapType::CAP_NOTIFY), CAP_WAIT);
-                    objs[i] = object_of(maker, mine[i]);
+                    list[i] = {mine[i], CAP_WAIT};
                 }
-                // Allocate through the fixture without charging a task.
-                int extra = 0;
-                (void)notification(&extra);
 
                 IrqLock lock;
-                EXPECT_TRUE(task_object_admit_grants(destination, types, objs,
+                EXPECT_TRUE(task_object_admit_grants(destination, maker, list,
                                                      KICKOS_SEAM_BUDGET_NOTIFICATIONS))
                     << "a whole ceiling of distinct objects is admissible into an empty task";
 
                 for (int i = 0; i < KICKOS_SEAM_BUDGET_NOTIFICATIONS; i++)
                 {
-                    types[KICKOS_SEAM_BUDGET_NOTIFICATIONS] = types[i];
-                    objs[KICKOS_SEAM_BUDGET_NOTIFICATIONS] = objs[i];
-                    EXPECT_TRUE(task_object_admit_grants(destination, types, objs,
+                    list[KICKOS_SEAM_BUDGET_NOTIFICATIONS] = list[i];
+                    EXPECT_TRUE(task_object_admit_grants(destination, maker, list,
                                                          KICKOS_SEAM_BUDGET_NOTIFICATIONS + 1))
                         << "a repeat of grant " << i << " names a slot the list already took";
                 }
 
-                types[KICKOS_SEAM_BUDGET_NOTIFICATIONS] =
-                    kcap_grant_pack(static_cast<uint8_t>(CapType::CAP_NOTIFY), CAP_WAIT);
-                objs[KICKOS_SEAM_BUDGET_NOTIFICATIONS] = extra;
-                EXPECT_FALSE(task_object_admit_grants(destination, types, objs,
+                list[KICKOS_SEAM_BUDGET_NOTIFICATIONS] = {spare_notify_cap(maker), CAP_WAIT};
+                EXPECT_FALSE(task_object_admit_grants(destination, maker, list,
                                                       KICKOS_SEAM_BUDGET_NOTIFICATIONS + 1))
                     << "one distinct object past the ceiling refuses the whole list";
             }
@@ -839,54 +840,35 @@ namespace kickos
                 uint32_t mine[KICKOS_SEAM_BUDGET_NOTIFICATIONS];
                 fill_to_the_ceiling(maker, mine);
 
-                // Allocate extra objects through the fixture without charging a task.
-                int spare_notify = 0;
-                (void)notification(&spare_notify);
-                int eps[KICKOS_SEAM_BUDGET_ENDPOINTS + 1];
-                for (int i = 0; i < KICKOS_SEAM_BUDGET_ENDPOINTS + 1; i++)
-                {
-                    eps[i] = referenced_endpoint();
-                    ASSERT_GE(eps[i], 0);
-                }
-
-                constexpr int LIST_MAX =
-                    KICKOS_SEAM_BUDGET_NOTIFICATIONS + KICKOS_SEAM_BUDGET_ENDPOINTS + 2;
-                uint8_t types[LIST_MAX];
-                int objs[LIST_MAX];
+                kos_cap_grant list[KICKOS_SEAM_BUDGET_NOTIFICATIONS + KICKOS_SEAM_BUDGET_ENDPOINTS + 1];
                 int n = 0;
-                for (int i = 0; i < KICKOS_SEAM_BUDGET_NOTIFICATIONS; i++)
+                for (uint32_t cap : mine)
                 {
-                    types[n] = kcap_grant_pack(static_cast<uint8_t>(CapType::CAP_NOTIFY), CAP_WAIT);
-                    objs[n] = object_of(maker, mine[i]);
+                    list[n] = {cap, CAP_WAIT};
                     n++;
                 }
                 for (int i = 0; i < KICKOS_SEAM_BUDGET_ENDPOINTS; i++)
                 {
-                    types[n] = kcap_grant_pack(static_cast<uint8_t>(CapType::CAP_ENDPOINT),
-                                               CAP_SIGNAL);
-                    objs[n] = eps[i];
+                    list[n] = {endpoint_cap(maker), CAP_SIGNAL};
                     n++;
                 }
                 int const mixed = n;
 
                 IrqLock lock;
-                EXPECT_TRUE(task_object_admit_grants(destination, types, objs, mixed))
+                EXPECT_TRUE(task_object_admit_grants(destination, maker, list, mixed))
                     << "a whole ceiling of EACH kind is admissible into an empty task: this "
                        "list is 3 notifications and 2 endpoints, and one figure standing for both "
                        "would refuse the third notification at the endpoint ceiling of two";
 
                 // Exceed only the endpoint budget.
-                types[mixed] =
-                    kcap_grant_pack(static_cast<uint8_t>(CapType::CAP_ENDPOINT), CAP_SIGNAL);
-                objs[mixed] = eps[KICKOS_SEAM_BUDGET_ENDPOINTS];
-                EXPECT_FALSE(task_object_admit_grants(destination, types, objs, mixed + 1))
+                list[mixed] = {endpoint_cap(maker), CAP_SIGNAL};
+                EXPECT_FALSE(task_object_admit_grants(destination, maker, list, mixed + 1))
                     << "a third endpoint is past the endpoint ceiling of two, and the notification "
                        "budget of three must not be the figure it is measured against";
 
                 // Exceed only the notification budget.
-                types[mixed] = kcap_grant_pack(static_cast<uint8_t>(CapType::CAP_NOTIFY), CAP_WAIT);
-                objs[mixed] = spare_notify;
-                EXPECT_FALSE(task_object_admit_grants(destination, types, objs, mixed + 1))
+                list[mixed] = {spare_notify_cap(maker), CAP_WAIT};
+                EXPECT_FALSE(task_object_admit_grants(destination, maker, list, mixed + 1))
                     << "a fourth notification is past the notification ceiling of three, and the "
                        "endpoint budget of two must not be the figure it is measured against";
             }

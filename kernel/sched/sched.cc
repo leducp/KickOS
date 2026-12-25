@@ -1108,13 +1108,11 @@ namespace kickos
                 {
                     task_end(c->task, KOS_EXIT_FAULT, true, lock);
                 }
-#if KICKOS_HAVE_ASPACE and KICKOS_PRESYNC
+#if KICKOS_HAVE_ASPACE
                 // A thread leaving inside a call's work outside the lock: the run it staged and
                 // the thread it built have no other owner.
                 task_abandon_building(lock);
                 presync_exit();
-#endif
-#if KICKOS_HAVE_ASPACE
                 // Its windows and an ended task's space go in passes outside this bracket.
                 uint16_t const holder = static_cast<uint16_t>(slot + 1);
                 split = aspace_window_held(domain_ranges(thread_domain(c)), holder)

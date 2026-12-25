@@ -480,7 +480,7 @@ generation. `cap_resolve_e` then checks the slot's type against what the syscall
 endpoint here), checks the rights (a send needs `CAP_SIGNAL`, value 2), and finally asks the
 object pool, which checks a second generation on the object itself. Any failure sets the error
 and returns null: `-KOS_EBADF` for "names nothing usable", `-KOS_EACCES` for "names the right
-thing but you may not do that with it". The caller, `send_once` inside `endpoint_send`, holds an
+thing but you may not do that with it". The caller, `rendezvous_once` under `endpoint_send`, holds an
 `IrqLock`, so nobody can close the object between the resolve and its use.
 
 For `hello`'s `main`, slot 0 has never been filled.
@@ -489,7 +489,7 @@ For `hello`'s `main`, slot 0 has never been filled.
 
 ```
 Breakpoint 1, kickos::cap_resolve_e (c=c@entry=0x200024e8 <...>, cap_handle=cap_handle@entry=0,
-    want=want@entry=kickos::CapType::CAP_ENDPOINT, need=need@entry=2 '\002', err=...) at .../kernel/syscall/cap.cc:1232
+    want=want@entry=kickos::CapType::CAP_ENDPOINT, need=need@entry=2 '\002', err=...) at .../kernel/syscall/cap.cc:1240
 (gdb) p c->name
 $1 = "main", '\000' <repeats 11 times>
 (gdb) p c->caps[0][0]
@@ -507,12 +507,13 @@ succeeds, on an endpoint a server was given, is in
 [Reference: architecture](../reference/architecture.md) ("Object model, capabilities & IPC")
 
 ### Stop 9: an error comes home
-**Where:** `kernel/syscall/syscall_ipc.cc`, `endpoint_send`; `system/include/kickos/sys/errno.h`
+**Where:** `kernel/syscall/syscall_ipc.cc`, `rendezvous_once`; `system/include/kickos/sys/errno.h`
 
-Back in `endpoint_send`, the null pointer turns into a return of `-err`, that is `-KOS_EBADF`. The
-convention for every syscall that can fail is the same: success is zero or a positive count,
-failure is a *negated* error code, so `rc < 0` always means an error and can never be confused
-with a byte count (`syscall-return-abi`). The codes follow POSIX `errno` values where one exists:
+Back in `rendezvous_once`, the null pointer turns into a return of `-err`, that is
+`-KOS_EBADF`, which `rendezvous` and `endpoint_send` hand back unchanged. The convention for
+every syscall that can fail is the same: success is zero or a positive count, failure is a
+*negated* error code, so `rc < 0` always means an error and can never be confused with a byte
+count (`syscall-return-abi`). The codes follow POSIX `errno` values where one exists:
 `KOS_EBADF` is 9, as in POSIX. The Book lists the few syscalls that cannot use this convention,
 such as one returning a pointer, and why.
 

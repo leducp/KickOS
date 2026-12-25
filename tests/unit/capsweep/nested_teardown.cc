@@ -517,16 +517,6 @@ namespace kickos
             }
         }
 
-        TEST_F(CapSweep, a_fresh_endpoint_receives_through_its_creator)
-        {
-            Endpoint* ep = nullptr;
-            ASSERT_GE(endpoint_claim_created(nullptr, &ep), 0);
-
-            EXPECT_EQ(ep->recv_holders, 1u) << "the creator is a receiver";
-            EXPECT_EQ(ep->handout_holders, 1u) << "and a handout holder";
-            EXPECT_TRUE(endpoint_servable(ep)) << "so a caller parks for it";
-        }
-
         TEST_F(CapSweep, closing_the_last_receiver_with_no_handout_holder_kills_the_endpoint)
         {
             Endpoint* const ep = endpoint();
@@ -591,9 +581,10 @@ namespace kickos
             int claimed = -1;
             for (int i = 0; i < KICKOS_SEAM_ENDPOINTS and claimed != index; i++)
             {
-                claimed = endpoint_claim_created(nullptr, &again);
+                claimed = endpoint_slot_claim(nullptr, &again);
             }
             ASSERT_EQ(claimed, index) << "fixture: the freed slot came back";
+            again->recv_holders = 1;
             EXPECT_TRUE(endpoint_servable(again)) << "a reused slot starts as a fresh endpoint";
         }
 

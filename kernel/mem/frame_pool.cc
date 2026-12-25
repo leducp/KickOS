@@ -125,13 +125,11 @@ extern "C"
 arch_phys_addr_t kickos_frame_alloc(void)
 {
     kickos::IrqLock lock;
-#if KICKOS_PRESYNC
     arch_phys_addr_t const reserved = kickos_presync_table_take();
     if (reserved != 0)
     {
         return reserved;
     }
-#endif
     uintptr_t const p = kickos::g_frames.alloc();
     if (p == 0)
     {

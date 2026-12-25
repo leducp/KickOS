@@ -131,21 +131,7 @@ namespace kickos
         }
         int const obj = e->obj;
         uint8_t const rights = e->rights;
-        // The reference comes BEFORE the slot: a refused bump must leave no capability.
-        if (not obj_ref_inc(CapType::CAP_NOTIFY, obj, rights))
-        {
-            return -KOS_EOVERFLOW;
-        }
-        uint32_t const index = cap_run_peek_free(c->cap_free_head);
-        if (index == KCAP_NO_SLOT)
-        {
-            obj_ref_undo(CapType::CAP_NOTIFY, obj, rights);
-            return -KOS_EMFILE;
-        }
-        CapEntry const* const ne =
-            cap_install_at(c, static_cast<int>(index), obj, CapType::CAP_NOTIFY, rights, bit + 1u);
-        *out_cap = (static_cast<uint32_t>(ne->gen) << KCAP_INDEX_BITS) | index;
-        return 0;
+        return cap_install_copy(c, obj, CapType::CAP_NOTIFY, rights, bit + 1u, out_cap);
     }
 
     namespace

@@ -966,7 +966,7 @@ namespace kickos
         {
             return -KOS_EAGAIN;
         }
-#if KICKOS_PRESYNC
+#if KICKOS_HAVE_ASPACE
         // Another create is copying the data of its next space outside the lock.
         if (presync_image_staged_elsewhere(&t, asker))
         {
@@ -1327,7 +1327,7 @@ namespace kickos
         return t;
     }
 
-#if KICKOS_PRESYNC
+#if KICKOS_HAVE_ASPACE
     void task_abandon_building(Held held)
     {
         PresyncRecord* const r = presync_record();
@@ -1522,9 +1522,7 @@ namespace kickos
         {
 #if KICKOS_HAVE_ASPACE
             uint32_t ram = aspace_task_usage(task_domain(t), kind);
-#if KICKOS_PRESYNC
             ram = ram + presync_task_staged(t, kind);
-#endif
             return ram;
 #else
             return task_ram_usage(t, kind);
@@ -1534,9 +1532,7 @@ namespace kickos
         {
 #if KICKOS_HAVE_ASPACE
             uint32_t pages = task_object_usage(t, kind) + domain_pages_paid(t);
-#if KICKOS_PRESYNC
             pages = pages + presync_task_staged(t, kind) + t->tables_reserved;
-#endif
             return pages;
 #else
             return 0;

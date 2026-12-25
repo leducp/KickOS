@@ -55,7 +55,6 @@ namespace kickos
         // The last space written to this core's translation root.
         struct arch_aspace* g_current[KICKOS_NUM_CORES] = {};
 
-#if KICKOS_PRESYNC
         PresyncRecord* presync_of(Thread const* t)
         {
             int const i = kernel().threads.index_of(t);
@@ -141,7 +140,6 @@ namespace kickos
             return marked;
         }
 
-#endif
 
         // The locked pass's half of the sync a mapping of another memory type than its frames
         // last had, or a non-cacheable one, owes them: true where this call synced every pool
@@ -353,7 +351,6 @@ namespace kickos
         int data_copy(Task const* payer, struct arch_aspace* space, VirtualRanges* ranges,
                       Extent const& data, size_t image, size_t g)
         {
-#if KICKOS_PRESYNC
             // A system call copies ahead of its lock (presync_stage_image), its stage already
             // charged to `payer`, and goes round again when its stage is not a whole copy.
             PresyncRecord* const r = presync_record();
@@ -394,7 +391,6 @@ namespace kickos
                 }
                 return data_map(payer, space, ranges, data, staged);
             }
-#endif
             if (not admit_pages(payer, data.pages))
             {
                 return -KOS_EAGAIN;
@@ -426,7 +422,6 @@ namespace kickos
 
     namespace
     {
-#if KICKOS_PRESYNC
         // Writes granule `j` of `r`'s staged run, cleared or copied from the pristine image;
         // false when the run's frame has gone. Takes IrqLock for the one granule.
         bool stage_granule(PresyncRecord const& r, uint32_t j, size_t g)
@@ -444,7 +439,6 @@ namespace kickos
             }
             return copy_data_granule(r.staged, data_template(r.staged_image, g), j, g);
         }
-#endif
     }
 
     int aspace_image_seed(Task const* payer, struct arch_aspace* space, VirtualRanges* ranges,
@@ -656,7 +650,6 @@ namespace kickos
         return false;
     }
 
-#if KICKOS_PRESYNC
     PresyncRecord* presync_record()
     {
         return presync_of(sched::current());
@@ -682,9 +675,7 @@ namespace kickos
         r->active = true;
         if (entering)
         {
-            r->has_params = false;
-            r->has_windows = false;
-            r->has_task_params = false;
+            r->window_count = 0;
             r->has_instance = false;
         }
         return entering;
@@ -875,8 +866,6 @@ namespace kickos
         if (not refused)
         {
             r->active = false;
-            r->has_params = false;
-            r->has_windows = false;
         }
         return refused;
     }
@@ -1196,10 +1185,7 @@ namespace kickos
         r->refused = false;
         r->staged_short = false;
         r->active = false;
-        r->has_params = false;
-        r->has_windows = false;
     }
-#endif
 
     namespace
     {
@@ -2437,7 +2423,6 @@ namespace kickos
     }
 }
 
-#if KICKOS_PRESYNC
 extern "C" arch_phys_addr_t kickos_presync_table_take(void)
 {
     kickos::Kernel& k = kickos::kernel();
@@ -2457,6 +2442,5 @@ extern "C" arch_phys_addr_t kickos_presync_table_take(void)
     kickos::task_tables_reserved(r->table_payer, r->table_payer_gen, 1u, false);
     return f;
 }
-#endif
 
 #endif

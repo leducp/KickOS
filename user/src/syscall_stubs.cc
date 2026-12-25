@@ -263,7 +263,8 @@ int kos_window_get(uint32_t index, struct kos_window* out)
 
 int kos_port_reg_write(uint32_t window, uint16_t offset, uint8_t value)
 {
-    return static_cast<int>(arch_syscall(KOS_SYS_PORT_REG_WRITE, window, offset, value, 0, 0));
+    return static_cast<int>(arch_syscall(KOS_SYS_PERIPH_REG_WRITE, window, offset, value,
+                                         KOS_WINDOW_PORTS, 0));
 }
 
 int kos_task_slay(kos_task_t task)
@@ -550,7 +551,7 @@ int kos_periph_disable(uint32_t window)
 int kos_periph_reg_write(uint32_t window, uint32_t offset, uint32_t value)
 {
     return static_cast<int>(arch_syscall(KOS_SYS_PERIPH_REG_WRITE, window, offset,
-                                         static_cast<uintptr_t>(value), 0, 0));
+                                         static_cast<uintptr_t>(value), KOS_WINDOW_DEVICE, 0));
 }
 
 uint64_t kos_cpu_clock_set(kos_pstate_t pstate)

@@ -191,7 +191,6 @@ namespace kickos
         return e != nullptr and e->state == VirtualState::Granted and e->memtype != memtype;
     }
 
-#if KICKOS_PRESYNC
     // The work a system call does outside the kernel lock (kickos/presync.h). All but
     // presync_run and presync_release are called under IrqLock.
     //
@@ -284,7 +283,6 @@ namespace kickos
     // A task's declared block or data: a whole reservation of `own`'s at `base`.
     void aspace_reservation_note(VirtualRanges const* own, uintptr_t base, size_t bytes,
                                  enum arch_map_memtype type);
-#endif
 #endif
 
     // The most pages one locked pass maps or unmaps of a run whose size a caller chose.

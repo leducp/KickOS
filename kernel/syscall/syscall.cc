@@ -30,10 +30,6 @@
 
 #include "syscall_internal.h"
 
-#if KICKOS_HAVE_ASPACE and not KICKOS_PRESYNC
-#error "a translating backend lets an interrupt in between a call's rounds (KICKOS_ARCH_IRQ_WINDOW)"
-#endif
-
 namespace kickos
 {
     // syscall_dispatch answers 8 bytes on every target and the userspace stub narrows that
@@ -43,14 +39,33 @@ namespace kickos
     static_assert(sizeof(endpoint_reply_recv(0, 0, 0, 0)) == 4, "must be exactly 4 bytes");
     static_assert(sizeof(endpoint_call(0, 0, 0, 0, 0)) == 4, "must be exactly 4 bytes");
 
-    char user_text_byte(char b)
+    bool user_text_in(char* buf, size_t cap, uintptr_t s, size_t* len)
     {
-        unsigned char const c = static_cast<unsigned char>(b);
-        if (c < 0x20u or c == 0x7Fu)
+        UserOwner const space = user_space_of(sched::current());
+        bool readable = true;
+        size_t i = 0;
+        for (; i + 1 < cap; i++)
         {
-            return '?';
+            // Each byte is checked before the privileged copy dereferences it, so the kernel
+            // neither faults on a bad pointer nor leaks another domain's page.
+            if (not user_readable_ok(s + i, 1) or not kaccess_from_user(&buf[i], space, s + i, 1))
+            {
+                readable = false;
+                break;
+            }
+            if (buf[i] == '\0')
+            {
+                break;
+            }
+            unsigned char const b = static_cast<unsigned char>(buf[i]);
+            if (b < 0x20u or b == 0x7Fu)
+            {
+                buf[i] = '?';
+            }
         }
-        return b;
+        buf[i] = '\0';
+        *len = i;
+        return readable;
     }
 
     namespace
@@ -118,31 +133,12 @@ namespace kickos
         void user_panic_text(char* buf, size_t cap, uintptr_t msg)
         {
             buf[0] = '\0';
-            UserOwner const space = user_space_of(sched::current());
             if (msg == 0)
             {
                 return;
             }
-            // Each source byte is checked before the privileged copy dereferences it, so the
-            // kernel neither faults on a bad pointer nor leaks another domain's page.
             size_t i = 0;
-            for (; i + 1 < cap; i++)
-            {
-                if (not user_readable_ok(msg + i, 1))
-                {
-                    break;
-                }
-                if (not kaccess_from_user(&buf[i], space, msg + i, 1))
-                {
-                    break; // readable a moment ago, gone now: truncate here
-                }
-                if (buf[i] == '\0')
-                {
-                    break;
-                }
-                buf[i] = user_text_byte(buf[i]);
-            }
-            buf[i] = '\0';
+            (void)user_text_in(buf, cap, msg, &i); // cut where it stops being readable
             // <kickos/sys.h> promises a visible truncation. The probe byte is the first one
             // dropped: unreadable there means nothing was dropped.
             if (i + 1 == cap and user_readable_ok(msg + i, 1))
@@ -150,7 +146,8 @@ namespace kickos
                 char probe = '\0';
                 // A refused probe leaves it NUL, so no marker is written: the kernel cannot
                 // claim a truncation it could not read.
-                if (kaccess_from_user(&probe, space, msg + i, 1) and probe != '\0')
+                if (kaccess_from_user(&probe, user_space_of(sched::current()), msg + i, 1)
+                    and probe != '\0')
                 {
                     buf[i - 3] = '.';
                     buf[i - 2] = '.';
@@ -244,9 +241,7 @@ namespace
         }
         return ARCH_MAP_NORMAL;
     }
-#endif
 
-#if KICKOS_PRESYNC
     bool presync_wanted(uintptr_t nr)
     {
 #if KICKOS_ARCH_ALIAS_DCACHE
@@ -322,15 +317,15 @@ namespace
                 {
                     frame_map_plan(c, a0, a1, a3);
                 }
+                else if (nr == KOS_SYS_THREAD_CREATE and cap_out_check(a1) == 0)
+                {
+                    spawn_presync_plan();
+                }
 #else
                 (void)a2;
                 (void)a3;
 #endif
-                if (nr == KOS_SYS_THREAD_CREATE and cap_out_check(a1) == 0)
-                {
-                    spawn_presync_plan();
-                }
-                else if (nr == KOS_SYS_TASK_CREATE and cap_out_check(a2) == 0)
+                if (nr == KOS_SYS_TASK_CREATE and cap_out_check(a2) == 0)
                 {
                     task_spawn_presync_plan(static_cast<uint32_t>(a0));
                 }
@@ -361,7 +356,7 @@ namespace
 
 namespace kickos
 {
-#if KICKOS_PRESYNC
+#if KICKOS_HAVE_ASPACE
     __attribute__((noinline)) void presync_yield()
     {
         Thread* const c = sched::current();
@@ -770,7 +765,7 @@ namespace
         {KOS_SYS_TERMINAL_OUTCOME, W0},
         {KOS_SYS_PERIPH_ENABLE, W0},
         {KOS_SYS_CAP_NARROW, W0 | W1},
-        {KOS_SYS_PERIPH_REG_WRITE, W0 | W1 | W2},
+        {KOS_SYS_PERIPH_REG_WRITE, W0 | W1 | W2 | W3},
         {KOS_SYS_NOTIFY, W0},
         {KOS_SYS_IRQ_DISCARD, W0},
         {KOS_SYS_CALL, W0 | W3 | W4},
@@ -785,7 +780,6 @@ namespace
         {KOS_SYS_TASK_CORES, W0},
         {KOS_SYS_REPLY_RECV, W0},
         {KOS_SYS_NOTIFY_BADGE, W0 | W1},
-        {KOS_SYS_PORT_REG_WRITE, W0 | W1 | W2},
         {KOS_SYS_TASK_STATE, W0},
         {KOS_SYS_PERIPH_DISABLE, W0},
         {KOS_SYS_WORD_WAIT, W1 | W2 | W3},
@@ -883,7 +877,7 @@ extern "C" uint64_t syscall_dispatch(uintptr_t nr,
     }
 #endif
     uint64_t rc = 0;
-#if KICKOS_PRESYNC
+#if KICKOS_HAVE_ASPACE
     // One call site keeps syscall_body inlined: a second adds its frame to the trap red zone.
     bool const synced = presync_wanted(nr);
     while (true)
@@ -1157,11 +1151,6 @@ uint64_t syscall_body(uintptr_t nr,
                 return rc;
             }
             return static_cast<uint64_t>(state);
-        }
-        case KOS_SYS_PORT_REG_WRITE:
-        {
-            // UNGATED: possession of the port window is the gate, the chip's list the bound.
-            return static_cast<uint64_t>(port_reg_write_call(a0, a1, a2));
         }
         case KOS_SYS_THREAD_JOIN:
         {
@@ -1452,8 +1441,13 @@ uint64_t syscall_body(uintptr_t nr,
         }
         case KOS_SYS_PERIPH_REG_WRITE:
         {
+            // UNGATED: possession of the window is the gate, the chip's list the bound.
+            if (a3 == KOS_WINDOW_PORTS)
+            {
+                return static_cast<uint64_t>(port_reg_write_call(a0, a1, a2));
+            }
             // A misaligned offset is -KOS_EINVAL whatever the place holds.
-            if ((a1 & (sizeof(uint32_t) - 1u)) != 0)
+            if (a3 != KOS_WINDOW_DEVICE or (a1 & (sizeof(uint32_t) - 1u)) != 0)
             {
                 return static_cast<uint64_t>(-KOS_EINVAL);
             }

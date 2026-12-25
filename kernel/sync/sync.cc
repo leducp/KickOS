@@ -235,17 +235,6 @@ namespace kickos
         return i;
     }
 
-    int endpoint_claim_created(Task const* charged, Endpoint** out)
-    {
-        int const i = endpoint_slot_claim(charged, out);
-        if (i >= 0)
-        {
-            (*out)->recv_holders = 1;
-            (*out)->handout_holders = 1;
-        }
-        return i;
-    }
-
     namespace
     {
         // What the watches on ended task `r`'s death lend its threads, the highest waiter parked

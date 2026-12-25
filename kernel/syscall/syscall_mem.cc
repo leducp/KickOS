@@ -182,6 +182,7 @@ namespace kickos
         return thread_range_ok(sched::current(), ptr, len, need);
     }
 
+#if not KICKOS_HAVE_ASPACE
     bool user_range_typed_ok(uintptr_t ptr, size_t len, uint32_t need)
     {
         Thread* c = sched::current();
@@ -194,25 +195,6 @@ namespace kickos
         {
             return false; // address-space wrap
         }
-#if KICKOS_HAVE_ASPACE
-        // A self-grant seats no region, so the array below holds no entry for a block this
-        // question is ever asked about; a translating backend records the type here.
-        VirtualRanges const* const ranges = domain_ranges(thread_domain(c));
-        if (ranges != nullptr)
-        {
-            uint8_t memtype = static_cast<uint8_t>(ARCH_MAP_NORMAL);
-            if ((need & ARCH_MPU_NOCACHE) != 0)
-            {
-                memtype = static_cast<uint8_t>(ARCH_MAP_NOCACHE);
-            }
-            VirtualRange const* const e = ranges->find(ptr, len);
-            if (e != nullptr and e->state == VirtualState::Granted and e->memtype == memtype
-                and (e->rights & map_rights_of(need)) == map_rights_of(need))
-            {
-                return true;
-            }
-        }
-#endif
         for (arch_mpu_region const& r : c->mpu)
         {
             // Exact, not a superset: a region carrying a memory type the caller did not ask
@@ -229,6 +211,7 @@ namespace kickos
         }
         return false;
     }
+#endif
 
     arch_mpu_region const* caller_device_window(uintptr_t place)
     {

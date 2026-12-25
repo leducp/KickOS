@@ -375,7 +375,7 @@
 
 - **`a-blocked-send-is-a-rendezvous`** -- A blocked send or call is a rendezvous, local or far: it is refused -KOS_ECONNREFUSED only when its endpoint can never be served again (no receiver and no holder of `CAP_WAIT` or HANDOUT left), and otherwise parks under its own deadline, a dropped last holder refusing every sender parked there. A far send returns only once a receiver on the serving node has taken it, or when it is refused or withdrawn; under `KOS_POLL` it is refused -KOS_EAGAIN. Senders parked on a replaced console endpoint move to the new one.
   - *applies:* IPC send and call, local and far; kernel (all arches)
-  - *source:* kernel/include/kickos/endpoint.h (endpoint_servable); kernel/syscall/cap.cc (refuse_senders, senders_move); kernel/syscall/syscall_ipc.cc (send_once, call_once, far_rendezvous); tests/unit/amphold/hold.cc; tests/unit/capsweep/nested_teardown.cc; ipc-call-reply.md (the far send)
+  - *source:* kernel/include/kickos/endpoint.h (endpoint_servable); kernel/syscall/cap.cc (refuse_senders, senders_move); kernel/syscall/syscall_ipc.cc (rendezvous_once, far_rendezvous); tests/unit/amphold/hold.cc; tests/unit/capsweep/nested_teardown.cc; ipc-call-reply.md (the far send)
 
 - **`amp-hold-landed-by-its-holder-or-given-back-at-exit`** (`KICKOS_AMP_NODE`) -- A far message's payload is copied only by the thread that receives it, inside its own system call with interrupts open; a hold its thread never lands is given back when the thread exits, so no far slot is lost or handed to a stranger, and a landing made stale by a resynchronisation discloses nothing.
   - *applies:* AMP far IPC; every AMP node

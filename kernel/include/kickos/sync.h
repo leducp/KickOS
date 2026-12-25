@@ -214,9 +214,6 @@ namespace kickos
     // or with *out unchanged -1 when the pool is full and SLOT_OVER_BUDGET when the budget
     // refuses. Caller holds IrqLock.
     [[nodiscard]] int endpoint_slot_claim(Task const* charged, Endpoint** out);
-    // The same, seated for its creator, whose cap carries every right: a receiver and a
-    // handout holder from the start.
-    [[nodiscard]] int endpoint_claim_created(Task const* charged, Endpoint** out);
 
     // The single effective-priority recompute funnel. t's effective prio is the max of its
     // base_prio, the highest waiter across every mutex it holds, the prio of every caller

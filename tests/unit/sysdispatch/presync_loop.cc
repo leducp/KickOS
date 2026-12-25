@@ -23,7 +23,7 @@
 #include "stub_seam.h"
 #include "sys_fixture.h"
 
-#if not KICKOS_PRESYNC or not KICKOS_ARCH_ALIAS_DCACHE
+#if not KICKOS_HAVE_ASPACE or not KICKOS_ARCH_ALIAS_DCACHE
 #error "this gate's posture syncs a cacheable kernel view outside the lock"
 #endif
 
@@ -2837,6 +2837,16 @@ namespace kickos
                 kos_task_t t = KOS_TASK_NONE;
                 EXPECT_EQ(create_staged(g_main, MAIN_PARAMS, MAIN_OUT, &t), -KOS_EINVAL);
                 EXPECT_EQ(t, KOS_TASK_NONE);
+            }
+
+            // The copy its first round took is what answers, as a direct read would.
+            TEST_F(SysPresync, a_spawn_whose_params_cannot_be_read_says_why)
+            {
+                kos_thread_t child = KOS_THREAD_NONE;
+                EXPECT_EQ(spawn(g_main, 0, MAIN_OUT, &child), -KOS_EINVAL);
+                EXPECT_EQ(spawn(g_main, uva(MAIN_PARAMS) + 1u, MAIN_OUT, &child), -KOS_EINVAL);
+                EXPECT_EQ(spawn(g_main, uva(USER_PAGES), MAIN_OUT, &child), -KOS_EFAULT);
+                EXPECT_EQ(child, KOS_THREAD_NONE);
             }
 
             TEST_F(SysPresync, every_unprivileged_thread_enters_through_the_image_s_startup)

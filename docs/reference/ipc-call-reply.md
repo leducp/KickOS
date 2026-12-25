@@ -75,9 +75,9 @@ home and not two.
   `send_waiters`) / `CALL_REPLY_WAIT` (queue-less, bound to the reply cap, or to a far
   node's reply token where the park is `WAIT_EP_FAR_REPLY`).
 
-`call_state` is single-writer-clean at every park/unpark: `endpoint_send` sets
-`CALL_NONE` before parking a plain sender; `endpoint_call` sets `CALL_NONE` after
-`wq_confirm_resume` on EVERY return path. Without this an EPIPE-drained call would leave
+`call_state` is single-writer-clean at every park/unpark: `rendezvous_once` sets
+`CALL_NONE` before parking a plain sender, and `rendezvous`, which a send and a call share, sets
+it after `wq_confirm_resume` on EVERY return path. Without this an EPIPE-drained call would leave
 `CALL_SEND_WAIT` set and a later plain `kos_send` would be misread as a call.
 
 ## `KOS_SYS_CALL = 46`
@@ -526,9 +526,8 @@ receiver's own lost buffer.
 arm mints the one-shot `CAP_REPLY` into the receiver's table and only then writes the handle out,
 so a refused `write_recv_info` would leave a capability installed whose holder was never told the
 number of it: nothing can ever spend it, and the caller it names parks to its deadline or, untimed,
-forever. `endpoint_recv_locked`'s `CALL_SEND_WAIT` arm and `endpoint_call`'s fastpath each undo the
-mint
-with `cap_uninstall_reply` and then answer both ends `-KOS_EFAULT`. That retraction is SILENT,
+forever. `message_move`, the one transfer of a call whichever end runs it, undoes the mint
+with `cap_uninstall_reply`, and its caller answers both ends `-KOS_EFAULT`. That retraction is SILENT,
 unlike `handle_close`'s `CAP_REPLY` arm, which answers the parked caller as a
 close-instead-of-reply: here the minter is itself the one answering that caller, and a second
 answer would be a second wake. The scan stops here as it stops at a refused copy, and with less
@@ -557,8 +556,8 @@ and cannot fail -- the unmap route does not exist there, the frame syscalls bein
 `KICKOS_HAVE_ASPACE`-only. The overlap refusal is reachable on every board.
 
 **Which is why `kernel/syscall/syscall_ipc_fast.cc` discards its `write_recv_info` answer, and is
-not a third undisclosed mint.** A reader counting the sites that mint a reply cap and then disclose
-its handle finds three, and only two carry the retraction above. That file compiles under
+not a second undisclosed mint.** A reader counting the sites that mint a local caller's reply cap and
+then disclose its handle finds two, and only `message_move` carries the retraction above. That file compiles under
 `KICKOS_ARCH_HAS_IPC_FASTPATH` alone, which the armv6m, armv7m, rxv3 and rv32imac arch
 stanzas select in `arch/Kconfig` and no translating arch does, the two capability families being
 exclusive. So `write_recv_info` there reduces to that `kmemcpy` and cannot refuse, and a retraction arm
@@ -652,7 +651,7 @@ allocation goes through, which resets the whole aggregate; each caller then appl
 mode fields it owns. There is deliberately no per-caller list of fields to forget, a list
 being incomplete the moment a field is added.
 
-**Placement is load-bearing.** In both `endpoint_send` and `endpoint_call` the
+**Placement is load-bearing.** In `rendezvous_once`, which a send and a call share, the
 locality decision is taken immediately after the capability resolve and AHEAD of the
 dead-for-good test. A far endpoint carries no local receiver: its capability is minted with
 neither `CAP_WAIT` nor `KOS_CAP_HANDOUT`, and that test taken first would answer
@@ -694,7 +693,7 @@ null payload publishes the length alone), `KOS_BADGE_NONE` in its badge word, pu
 receiver's landing (`far_call_land`) through the same `amp::inbound_reply` every far answer
 takes, so the record, the slot's release and a refused publication's deferral are the call's.
 The sender seats its own length as the most an answer may claim (`call_rx_cap`), takes the
-count as its result, and gives the reply slot back WITHOUT copying (`endpoint_send`): its buffer
+count as its result, and gives the reply slot back WITHOUT copying (`rendezvous`): its buffer
 was validated readable only. A landing whose copy or info write is refused answers
 `REPLY_FAULTED`, `-KOS_EFAULT`, as a local send whose copy is refused; a receiver slain before its
 landing answers zero, no byte having been taken; a send whose port's endpoint is dead for good is
