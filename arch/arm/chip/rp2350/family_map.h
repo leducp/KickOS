@@ -12,9 +12,14 @@ namespace kickos::rp2350::reg
 {
 }
 
+namespace kickos::rp2350::irq
+{
+}
+
 namespace kickos::rp2xxx
 {
     namespace reg = kickos::rp2350::reg;
+    namespace irq = kickos::rp2350::irq;
 }
 
 #include <kickos/arch/bounded_wait.h>

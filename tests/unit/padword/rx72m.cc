@@ -150,6 +150,14 @@ TEST_F(Rx72mPadWord, a_word_without_bit_9_keeps_the_function_select)
     EXPECT_EQ(g_unlocks, 0);
 }
 
+TEST_F(Rx72mPadWord, a_function_leaves_the_interrupt_input_as_it_is_and_no_word_sets_it)
+{
+    File::file[P20PFS] = 0x4Au;
+    write(2u, 0u, pm::PFS_EN | 0x0Bu);
+    EXPECT_EQ(File::file[P20PFS], 0x4Bu);
+    EXPECT_EQ(pm::refusal(2u, 0u, pm::PFS_EN | pm::PFS_ISEL), -KOS_EINVAL);
+}
+
 TEST_F(Rx72mPadWord, the_pad_is_set_while_the_pin_is_off_its_function)
 {
     write(2u, 0u, SDA1 | pm::OPEN_DRAIN);

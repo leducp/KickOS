@@ -1,0 +1,60 @@
+# SPDX-License-Identifier: CECILL-C
+# Copyright (c) 2026 Philippe Leduc
+#
+# Captured on qemu-arm64.
+
+  ==============================================
+                  KickOS unknown
+  ==============================================
+   board   qemu-arm64
+   arch    armv8a
+   cpu     cortex-a53
+   mmu     enforce
+   uaccess ttbr0
+   sched   tickless
+   build   2026-12-25 09:34:51 +0100
+   app     gpiowatch Dec 25 2026 09:34:22 +0100
+   commit  62b8ba6d8-dirty
+   heap    16 KiB available
+   kstack  4096 B x 5 = 20480 B
+
+[gpiowatch] 1 the pins open
+[gpiowatch] 2 a pin with no trigger
+[gpiowatch] 3 is watched and quiet
+[gpiowatch] 4 until it has one
+[gpiowatch] 5 a pin of nobody's
+[gpiowatch] 6 a line watched already
+[gpiowatch] 7 a rise wakes
+[gpiowatch] 8 once
+[gpiowatch] 9 a fall does not
+[gpiowatch] 10 a rise again
+[gpiowatch] 11 two rises before the ack come as one
+[gpiowatch] 12 and no more
+[gpiowatch] 13 the trigger is now the fall
+[gpiowatch] 14 a fall wakes
+[gpiowatch] 15 a rise does not
+[gpiowatch] 16 the trigger is now both
+[gpiowatch] 17 a fall wakes
+[gpiowatch] 18 a rise wakes
+[gpiowatch] 19 no trigger while the pin is placed
+[gpiowatch] 20 the high level
+[gpiowatch] 21 the other level is quiet
+[gpiowatch] 22 the level wakes
+[gpiowatch] 23 and again for as long as it stands
+[gpiowatch] 24 it left before the ack
+[gpiowatch] 25 no trigger while the pin is placed
+[gpiowatch] 26 the low level
+[gpiowatch] 27 the other level is quiet
+[gpiowatch] 28 the level wakes
+[gpiowatch] 29 and again for as long as it stands
+[gpiowatch] 30 it left before the ack
+[gpiowatch] 31 no trigger while the pins are placed
+[gpiowatch] 32 the first pin rises
+[gpiowatch] 33 the second pin rises
+[gpiowatch] 34 neither moved
+[gpiowatch] 35 the second alone
+[gpiowatch] 36 nothing while it falls
+[gpiowatch] 37 both at once
+[gpiowatch] 38 each once
+[gpiowatch] 39 the pins close
+[gpiowatch] PASS (39 steps)

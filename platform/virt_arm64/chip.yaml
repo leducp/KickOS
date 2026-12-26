@@ -34,7 +34,7 @@ devices:
   # Created only when QEMU is given a second -serial.
   uart1: { window: [0x09040000, 0x1000], classes: { uart: [] }, lines: { global: 40 }, ref: "virt_memmap[VIRT_UART1]" } # PL011
   rtc: { window: [0x09010000, 0x1000], lines: { alarm: 34 }, ref: "virt_memmap[VIRT_RTC]" } # PL031
-  gpio: { window: [0x09030000, 0x1000], pins: 8, pin_names: { format: "GPIO{bit}" }, lines: { global: 39 }, ref: "virt_memmap[VIRT_GPIO]" } # PL061
+  gpio: { window: [0x09030000, 0x1000], pins: 8, pin_names: { format: "GPIO{bit}" }, lines: { global: { number: 39, symbol: GPIO_IRQ, ref: "a15irqmap[VIRT_GPIO]" } }, symbol: GPIO_BASE, ref: "virt_memmap[VIRT_GPIO]" } # PL061
   # The PCIe host bridge's four legacy interrupts, shared SPIs 3 to 6. Its windows are left out.
   pcie: { lines: { inta: 35, intb: 36, intc: 37, intd: 38 }, ref: "a15irqmap[VIRT_PCIE]" }
   # 32 virtio-mmio slots, /raw/virtio/0 to /raw/virtio/31: slot k is at the base plus
@@ -60,6 +60,7 @@ devices:
 # The PL061 has no pad and no function to select.
 pad: { mask: 0x0, release: 0x0 }
 gpio: { input: { word: 0x0 }, output: { word: 0x0 } }
+pin_interrupts: { triggers: [rise, fall, both, high, low], channel: pin, ref: "Arm PrimeCell GPIO (PL061) TRM, DDI 0190, GPIOIS, GPIOIBE and GPIOIEV" }
 
 # The span of guest RAM the image is linked into, from the start of the machine's RAM.
 memory:

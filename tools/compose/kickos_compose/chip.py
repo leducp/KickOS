@@ -9,7 +9,7 @@ import re
 
 from .descriptions import (
     APERTURE_UNITS, POW2_UNITS, check_board, check_chip, device_layout, device_symbols, line_macro, line_symbols, memory_layout,
-    memory_symbol, reaches, setting_text, unit_views,
+    memory_symbol, reaches, setting_text, unit_views, PIN_TRIGGERS,
 )
 from .subset import Report, index_below, read_utf8
 
@@ -217,9 +217,73 @@ def limit_values(view):
         values.append(("KICKOS_CHIP_PORT_PINS", port_pins(chip), None))
     if numbered:
         values.append(("KICKOS_CHIP_PIN_COUNT", pin_count(chip), None))
+    values.extend(pin_interrupt_values(view))
     for pin, number in numbered:
         values.append(("KICKOS_PIN_%s" % pin.replace(".", "_"), number, None))
     return values
+
+
+def pin_interrupts(view):
+    """The PinInterrupts of this build, or None where it has none."""
+    how = view.chip.pin_interrupts
+    if how is None or (None not in (view.cluster, how.cluster) and view.cluster != how.cluster):
+        return None
+    return how
+
+
+def pin_interrupt_values(view):
+    """What `pin_interrupts` states, nothing on a build that has none."""
+    how = pin_interrupts(view)
+    if how is None:
+        return []
+    chip = view.chip
+    if how.channel == "pin":
+        channels = pin_count(chip)
+    elif how.channel == "bit":
+        channels = port_pins(chip)
+    else:
+        channels = 1 + max(channel for channel, selection in how.channel.values())
+    triggers = sum(1 << PIN_TRIGGERS[trigger] for trigger in how.triggers)
+    return [("KICKOS_PIN_CHANNEL_COUNT", channels, None),
+            ("KICKOS_PIN_TRIGGERS", triggers, "bit n: the enum kos_pin_trigger n")]
+
+
+def pin_channel(chip, pin):
+    """The detector of `pin`'s edges and levels, or None for a pin that reaches none."""
+    how = chip.pin_interrupts
+    if how is None:
+        return None
+    if how.channel == "pin":
+        return pin_id(chip, pin)
+    if how.channel == "bit":
+        return pin_id(chip, pin) % port_pins(chip)
+    if pin not in how.channel:
+        return None
+    return how.channel[pin][0]
+
+
+def emit_pin_channels(view):
+    """KICKOS_PIN_INTERRUPTS, and KICKOS_PIN_CHANNEL(pin), an expression where the pins share by a rule, else
+    the rows to search. Clusters that share an `arch` share this header, and the node tells them apart."""
+    how = pin_interrupts(view)
+    if how is None:
+        return ""
+    chip = view.chip
+    has = "#define KICKOS_PIN_INTERRUPTS 1%s\n" % comment(how.ref, "c")
+    if view.cluster is None and how.cluster is not None:
+        node = chip.clusters.index(how.cluster)
+        alone = "KICKOS_AMP_NODE_ID == %d" % node
+        if node == 0:
+            alone = "!defined(KICKOS_AMP_NODE_ID) || " + alone
+        has = "/* The pins interrupt cluster `%s` alone. */\n#if %s\n%s#endif\n" % (how.cluster, alone, has)
+    if how.channel == "pin":
+        return has + "#define KICKOS_PIN_CHANNEL(pin) (pin)\n"
+    if how.channel == "bit":
+        return has + "#define KICKOS_PIN_CHANNEL(pin) ((pin) %% %du)\n" % port_pins(chip)
+    return (has + "/* {pin, its interrupt channel, the chip's selection of the pin there}, */\n"
+            "#define KICKOS_PIN_CHANNEL_ROWS%s\n"
+            % "".join(" \\\n    {%d, %d, %d}, /* %s */" % (pin_id(chip, pin), row[0], row[1], pin)
+                      for pin, row in how.channel.items()))
 
 
 def opening(view, style):
@@ -322,6 +386,7 @@ def emit_limits(view):
                  for base in range(0, pin_count(view.chip), 32)]
         lines.append("/* Bit n of word k: the chip has a pin 32k + n. */\n#define KICKOS_PIN_PRESENT%s\n"
                      % "".join(" 0x%08X," % word for word in words))
+    lines.append(emit_pin_channels(view))
     if view.chip.pinmux is not None and numbers:
         lines.append("/* {the bits that say the selector routes the pin, their value, shift, mask}, */\n"
                      "#define KICKOS_PINMUX_SELECTORS")

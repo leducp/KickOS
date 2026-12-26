@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: CECILL-C
+# Copyright (c) 2026 Philippe Leduc
+#
+# /dev/gpio0 is PD12, the green LED, through the bit-band alias of its port.
+
+version: 1
+board: f411disco
+stdout: kernel
+ends: main
+heap: 16384
+accepts: [no_protection] # for the -flat build alone
+
+tasks:
+  - name: main
+    program: main
+    stack: 4096
+    priority: 10
+    ceiling: 10
+    devices: [/raw/gpio_data/3]
+    accepts: [coarse_gate]
+    pins: [PD13, PD14]
+    lines: { a: /pin/PD13, b: /pin/PD14 }

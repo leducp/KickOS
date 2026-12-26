@@ -305,6 +305,10 @@ namespace kickos
         // Each pin's holder, by kos_pin_t: its task's pool slot plus one, 0 for none.
         uint8_t pin_owner[KICKOS_CHIP_PIN_COUNT] = {};
 #endif
+#ifdef KICKOS_PIN_INTERRUPTS
+        // Each pin interrupt channel's binding: its pool slot plus one, 0 for none.
+        uint8_t pin_binding[KICKOS_PIN_CHANNEL_COUNT] = {};
+#endif
 #if not KICKOS_HAVE_ASPACE
         // A create's parameter copies, under the same rule as window_stage. The presync record
         // holds them where there is one.

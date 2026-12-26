@@ -12,7 +12,8 @@ data_cache: false
 
 family: none
 exits_on_fault: false
-interrupts: { count: { value: 86, ref: "Table 37 Vector table, p.205" } }
+# The free block is clear of the EXTI lines, 6 to 10 and 23.
+interrupts: { count: { value: 86, ref: "Table 37 Vector table, p.205" }, free_from: 11 }
 
 apertures:
   - { window: [0x40000000, 0x6000], ref: "Table 1, APB1 TIM2 to I2C3, p.39" }
@@ -61,6 +62,19 @@ devices:
     ref: "Table 1, p.39"
     lines: { global: { number: 28, symbol: TIM2_IRQ, ref: "Table 37 Vector table, p.204" } }
   rcc: { window: [0x40023800, 0x400], owner: kernel, ref: "Table 1, p.38" }
+  syscfg: { window: [0x40013800, 0x400], owner: kernel, ref: "Table 1, p.39" }
+  exti:
+    window: [0x40013C00, 0x400]
+    owner: kernel
+    ref: "Table 1, p.39"
+    lines:
+      line0: { number: 6, symbol: EXTI0_IRQ, ref: "Table 37 Vector table, p.203" }
+      line1: { number: 7, ref: "Table 37 Vector table, p.203" }
+      line2: { number: 8, ref: "Table 37 Vector table, p.203" }
+      line3: { number: 9, ref: "Table 37 Vector table, p.203" }
+      line4: { number: 10, ref: "Table 37 Vector table, p.203" }
+      line9_5: { number: 23, symbol: EXTI9_5_IRQ, ref: "Table 37 Vector table, p.204" }
+      line15_10: { number: 40, symbol: EXTI15_10_IRQ, ref: "Table 37 Vector table, p.204" }
   # Every GPIO port in two parts, MODER to PUPDR and BSRR to AFRH: a pin is muxed through
   # kos_pinmux_set, never through a granted window. IDR and ODR between them are no part of the
   # kernel's, and a task reaches them through their bit-band alias, `gpio_data`.
@@ -119,6 +133,8 @@ gpio:
   input: { word: 0x0 }
   output: { word: 0x1, low: 0x4000, high: 0x100 }
   ref: "8.4.1 GPIOx_MODER, p.158; 8.4.7 GPIOx_BSRR, p.161"
+# EXTI line n takes pin n of one port.
+pin_interrupts: { triggers: [rise, fall, both], channel: bit, ref: "10.2.5 External interrupt/event line mapping, p.208" }
 
 pinmux:
   shift: 4

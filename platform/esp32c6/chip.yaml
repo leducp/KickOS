@@ -96,7 +96,11 @@ devices:
   gpio: { window: [0x60091000, 0x40], pins: 31, pin_names: { format: "GPIO{bit}" }, ref: "Table 5.3-2, p.176" }
   # The rest of the GPIO Matrix: pin configuration and the input and output function selects
   # that route any peripheral onto any pin, the console's included. Set through kos_pinmux_set.
-  gpio_matrix: { window: [0x60091040, 0xFC0], owner: kernel, ref: "7.15.1 GPIO Matrix Register Summary, pp.265-266" }
+  gpio_matrix:
+    window: [0x60091040, 0xFC0]
+    owner: kernel
+    ref: "7.15.1 GPIO Matrix Register Summary, pp.265-266"
+    lines: { irq: { number: 18, symbol: GPIO_IRQ } }
   # The general-purpose timer groups and the RTC watchdogs: each watchdog is disabled at boot.
   timg0: { window: [0x60008000, 0x1000], ref: "Table 5.3-2, p.175" }
   timg1: { window: [0x60009000, 0x1000], ref: "Table 5.3-2, p.175" }
@@ -177,6 +181,9 @@ pad:
 
 # The pad's own bit of GPIO_OUT, its input buffer on. GPIO_ENABLE says which way a pin goes.
 gpio: { input: { word: 0x80801200 }, output: { word: 0x80801200 }, ref: "7.4.1; Register 7.20 IO_MUX_GPIOn_REG, p.282" }
+# These interrupts are a source of the HP CPU's matrix (Table 10.3-1). The LP CPU hears the LP IO MUX in
+# their place, GPIO0 to GPIO7 (3.3.1), which nothing drives here.
+pin_interrupts: { triggers: [rise, fall, both, high, low], channel: pin, cluster: hp, ref: "Register 7.13 GPIO_PINn_REG, p.277" }
 
 # MCU_SEL is the function, and 1 is the GPIO matrix: the pad then drives the output signal [31:24] name under
 # bit 23, 128 being its own bit of GPIO_OUT.

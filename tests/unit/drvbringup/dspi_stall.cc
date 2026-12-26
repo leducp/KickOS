@@ -216,6 +216,24 @@ extern "C"
         return g_clock_hz;
     }
 
+    // No chip select has an interrupt line.
+    int kos_pin_trigger_set(kos_pin_t, uint32_t)
+    {
+        return -KOS_ENXIO;
+    }
+
+    int kos_watch(enum kos_watch_kind, uint32_t, uintptr_t, kos_cap_t, uintptr_t, kos_cap_t*)
+    {
+        ADD_FAILURE() << "a chip select is not watched";
+        return -KOS_EINVAL;
+    }
+
+    int kos_irq_ack(kos_cap_t)
+    {
+        ADD_FAILURE() << "a chip select is not watched";
+        return -KOS_EINVAL;
+    }
+
     int kos_pinmux_set(kos_pin_t pin, uint32_t word)
     {
         g_muxed.push_back({pin, word, reg(gpioc() + PDDR), g_enables});

@@ -13,4 +13,4 @@ tasks:
     devices: [/raw/port]
     accepts: [coarse_gate]
     pins: [P07]
-    authority: [irq]
+    lines: { irq15: /pin/P07 }

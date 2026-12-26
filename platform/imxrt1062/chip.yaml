@@ -128,11 +128,17 @@ devices:
     pins: 32
     pin_names: { format: "GPIO_AD_{port}_{bit:02}", ports: [B0, B1], ref: "Table 10-1 Muxing Options, pp.300-303" }
     ref: "Table 3-3 AIPS-2 memory map, p.38"
+    lines:
+      low: { number: 80, symbol: GPIO1_LOW_IRQ, ref: "Table 4-2 CM7 domain interrupt summary, p.47" } # pins 0 to 15
+      high: { number: 81, symbol: GPIO1_HIGH_IRQ, ref: "Table 4-2 CM7 domain interrupt summary, p.47" } # pins 16 to 31
   gpio2:
     window: [0x401BC000, 0x4000]
     pins: 32
     pin_names: { format: "GPIO_{port}_{bit:02}", ports: [B0, B1], ref: "Table 10-1 Muxing Options, pp.300-303" }
     ref: "Table 3-3 AIPS-2 memory map, p.38"
+    lines:
+      low: { number: 82, symbol: GPIO2_LOW_IRQ, ref: "Table 4-2 CM7 domain interrupt summary, p.47" } # pins 0 to 15
+      high: { number: 83, symbol: GPIO2_HIGH_IRQ, ref: "Table 4-2 CM7 domain interrupt summary, p.47" } # pins 16 to 31
   gpio3:
     window: [0x401C0000, 0x4000]
     pins: 32
@@ -142,11 +148,17 @@ devices:
                 GPIO_EMC_32, GPIO_EMC_33, GPIO_EMC_34, GPIO_EMC_35, GPIO_EMC_36, GPIO_EMC_37, GPIO_EMC_38,
                 GPIO_EMC_39, GPIO_EMC_40, GPIO_EMC_41]
     ref: "Table 3-3 AIPS-2 memory map, p.38"
+    lines:
+      low: { number: 84, symbol: GPIO3_LOW_IRQ, ref: "Table 4-2 CM7 domain interrupt summary, p.47" } # pins 0 to 15
+      high: { number: 85, symbol: GPIO3_HIGH_IRQ, ref: "Table 4-2 CM7 domain interrupt summary, p.47" } # pins 16 to 31
   gpio4:
     window: [0x401C4000, 0x4000]
     pins: 32
     pin_names: { format: "GPIO_EMC_{bit:02}", ref: "Table 10-1 Muxing Options, pp.300-303" }
     ref: "Table 3-3 AIPS-2 memory map, p.38"
+    lines:
+      low: { number: 86, symbol: GPIO4_LOW_IRQ, ref: "Table 4-2 CM7 domain interrupt summary, p.47" } # pins 0 to 15
+      high: { number: 87, symbol: GPIO4_HIGH_IRQ, ref: "Table 4-2 CM7 domain interrupt summary, p.47" } # pins 16 to 31
   # The bridges' own configuration: which masters are trusted and each slot's protection.
   aipstz1: { window: [0x4007C000, 0x4000], owner: kernel, ref: "Table 3-2 AIPS-1 memory map, p.37" }
   aipstz2: { window: [0x4017C000, 0x4000], owner: kernel, ref: "Table 3-3 AIPS-2 memory map, p.38" }
@@ -193,6 +205,7 @@ pad:
 
 # The function select's bit 4, SION, lets the pad be read while it drives. GDIR says which way a pin goes.
 gpio: { input: { word: 0x15 }, output: { word: 0x15 }, ref: "11.6.91 SW_MUX_CTL_PAD_GPIO_B1_00 SW MUX Control Register, p.520; 12.5.2 GPIO Write Mode" }
+pin_interrupts: { triggers: [rise, fall, both, high, low], channel: pin, ref: "12.6.1.8 GPIO interrupt status register, p.969" }
 
 pinmux:
   shift: 0

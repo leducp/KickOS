@@ -3,6 +3,7 @@
 
 #include <kickos/cap.h>
 #include <kickos/instance.h>
+#include <kickos/irq.h>
 #include <kickos/irqlock.h>
 #include <kickos/kernel.h>
 #include <kickos/notify.h>
@@ -24,6 +25,7 @@
 #include "kseam_test.h"
 #include "../common/seam_pools.h"
 #include "../common/watch_lists.h"
+#include "pin_model.h"
 #include "region_seam.h"
 #include "stub_seam.h"
 #include "syscall_internal.h"
@@ -742,6 +744,34 @@ namespace kickos
             EXPECT_EQ(create("peer0", &h), -KOS_EACCES) << "pin 2 is not the creator's";
             EXPECT_EQ(holders(1u, {own}), (std::vector<int>{HELD}));
             EXPECT_EQ(holders(2u, {own}), (std::vector<int>{NOT}));
+        }
+
+        TEST_F(ProgramCreate, a_create_takes_the_trigger_of_a_pin_it_lends_only_once_it_cannot_be_refused)
+        {
+            creator(AUTH_TASKS | AUTH_IRQ);
+            Thread* const c = sched::current();
+            pinmodel::reset();
+            {
+                IrqLock lock;
+                ASSERT_EQ(task_pin_claim(c->task, 1u, nullptr), 0);
+            }
+            uint32_t line = 0;
+            ASSERT_EQ(irq_claim(c, KICKOS_MAX_IRQ + 1, 0, &line), 0);
+            auto trigger = [](uint32_t pin, uint32_t what) {
+                return static_cast<int>(syscall_dispatch(KOS_SYS_PIN_TRIGGER_SET, pin, what, 0u, 0u, 0u));
+            };
+            ASSERT_EQ(trigger(1u, KOS_PIN_TRIGGER_RISE), 0);
+
+            kos_task_t h = KOS_TASK_NONE;
+            give(1u, 2u);
+            ASSERT_EQ(create("peer0", &h), -KOS_EACCES) << "pin 2 is not the creator's";
+            EXPECT_EQ(pinmodel::g_channel[1].trigger, KOS_PIN_TRIGGER_RISE);
+            give(1u);
+            ASSERT_EQ(create("peer0", &h), 0);
+            EXPECT_EQ(pinmodel::g_channel[1].trigger, KOS_PIN_TRIGGER_NONE);
+            EXPECT_EQ(trigger(1u, KOS_PIN_TRIGGER_FALL), -KOS_EACCES);
+            end(h);
+            EXPECT_EQ(trigger(1u, KOS_PIN_TRIGGER_FALL), 0);
         }
 
         TEST_F(ProgramCreate, a_pin_lent_on_goes_back_one_lender_at_a_time)

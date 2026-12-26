@@ -498,6 +498,13 @@ namespace
                                     static_cast<int>(irq::DEVICE_CORE));
         }
     }
+
+    // The pins' source, whose interrupts are each off until a pin has a trigger (pin_irq.cc).
+    void gpio_irq_setup()
+    {
+        route_source(irq::GPIO_SRC, irq::DEVICE_CORE, irq::GPIO_CPU_INT);
+        kickos_lx6_bind_dev_int(irq::GPIO_CPU_INT, irq::GPIO_IRQ, static_cast<int>(irq::DEVICE_CORE));
+    }
 }
 
 extern "C"
@@ -508,6 +515,11 @@ extern "C"
 // INT_CLR is left to the block's owner: clearing here would consume latches it must see.
 void kickos_lx6_dispatch_dev(int cpu_int)
 {
+    if (cpu_int == irq::GPIO_CPU_INT)
+    {
+        kickos_isr_irq(irq::GPIO_IRQ);
+        return;
+    }
     uint32_t const lines = kickos::esp::lines_to_post(UART_ROUTES, UART_COUNT,
                                                       1u << static_cast<unsigned>(cpu_int), ~0u);
     kickos::espuart::lines_post(UART_ROUTES, lines);
@@ -522,8 +534,14 @@ void kickos_lx6_route_dev_int(int cpu_int, int core)
     constexpr uint32_t EDGE_INPUTS = (1u << 10) | (1u << 22) | (1u << 28) | (1u << 30);
     static_assert(((1u << irq::UART0_CPU_INT) & EDGE_INPUTS) == 0
                       and ((1u << irq::UART1_CPU_INT) & EDGE_INPUTS) == 0
-                      and ((1u << irq::UART2_CPU_INT) & EDGE_INPUTS) == 0,
+                      and ((1u << irq::UART2_CPU_INT) & EDGE_INPUTS) == 0
+                      and ((1u << irq::GPIO_CPU_INT) & EDGE_INPUTS) == 0,
                   "a routed device line needs a Level-Triggered CPU input");
+    if (cpu_int == irq::GPIO_CPU_INT)
+    {
+        route_source(irq::GPIO_SRC, static_cast<uint32_t>(core), irq::GPIO_CPU_INT);
+        return;
+    }
     for (uart_instance const& u : UARTS)
     {
         if (static_cast<int>(u.cpu_int) == cpu_int)
@@ -791,6 +809,7 @@ void arch_init(void)
     kickos_lx6_init();
     console_irq_setup();
     uart_irq_setup();
+    gpio_irq_setup();
 #if KICKOS_NUM_CORES > 1
     // After the console is routed, so the release can report.
     uint32_t const arrived = kickos_esp32_release_secondaries();

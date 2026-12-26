@@ -2247,7 +2247,7 @@ namespace kickos
         // kernel console's own one short of its line (irq_declared_seat). Caller holds IrqLock,
         // ahead of the publish.
         __attribute__((noinline)) int driver_lines(Thread* entry, kos_task_decl const& d,
-                                                   LinesNote const& note)
+                                                   LinesNote const& note, Held lock)
         {
             int freed = -1;
             if ((d.flags & KOS_DECL_CONSOLE) != 0)
@@ -2264,7 +2264,7 @@ namespace kickos
                 }
                 int const rc = irq_declared_claim(entry, g[k].line, g[k].trigger, note.core,
                                                   g[k].slot, note.n, note.obj, line,
-                                                  g[k].line == freed);
+                                                  g[k].line == freed, lock);
                 if (rc != 0)
                 {
                     return rc;
@@ -2451,7 +2451,7 @@ namespace kickos
             // Ahead of the publish: a refusal has to leave a working console behind.
             if (driver)
             {
-                rc = driver_lines(held, d, note);
+                rc = driver_lines(held, d, note, lock);
                 if (rc != 0)
                 {
                     task_drop_hold(t, lock);

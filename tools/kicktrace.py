@@ -86,6 +86,7 @@ SYSCALL_NAME = {
     82: "word_wait", 83: "word_wake", 84: "endpoint_badge",
     85: "task_create", 86: "program_find",
     87: "realtime_now", 88: "realtime_set", 89: "watch",
+    90: "pin_trigger_set",
 }
 
 TRACE_MAGIC = 0x4B545243

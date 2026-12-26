@@ -403,7 +403,7 @@ jobs:
           cmake --preset qemu-arm64
           cmake --build --preset qemu-arm64
           # Require the TLS tests for this architecture, the default system's, and the GPIO class's.
-          tests/ci/ctest_named.sh 'no_privileged_tls|qemu_arm64_gdb_space|qemu_arm64_tlsprobe|qemu_arm64_uaccess|qemu_arm64_sysdefault_no_eh_runtime|qemu_arm64_sysdefault_no_driver_path|^qemu_arm64_sysdefault$|qemu_arm64_sysdefault_spin|qemu_arm64_system_link_stack|^qemu_arm64_gpioblink$|'"$LINK_REFUSALS|$CONFIGURE_REFUSALS" \
+          tests/ci/ctest_named.sh 'no_privileged_tls|qemu_arm64_gdb_space|qemu_arm64_tlsprobe|qemu_arm64_uaccess|qemu_arm64_sysdefault_no_eh_runtime|qemu_arm64_sysdefault_no_driver_path|^qemu_arm64_sysdefault$|qemu_arm64_sysdefault_spin|qemu_arm64_system_link_stack|^qemu_arm64_gpioblink$|^qemu_arm64_gpiowatch$|'"$LINK_REFUSALS|$CONFIGURE_REFUSALS" \
             --preset qemu-arm64 -LE tree
       # The runner has no i.MX 8M Plus emulator. Check the build and host tests only.
       - name: armv8a (NXP i.MX 8M Plus EVK) link surface

@@ -51,7 +51,7 @@ if (rc == 0)
   that a pin is an output. A bit outside the handle is dropped in silence.
 - `kos_gpio_close` makes the pins inputs and gives each pad back its released state. A task that ends without
   closing leaves its pins as they are, as for every device.
-- Waiting on an edge or a level is not in the class yet. It is M11.8.3 of `../../roadmap.md`.
+- `kos_gpio_watch` has a pin wake its task on an edge or a level: "Waiting on a pin", below.
 
 An image links the class with `kickos_link_class_backends(<app> gpio)`.
 
@@ -107,11 +107,107 @@ and clear are a read and a write of the whole port, whoever drives pins of one p
   PL061. Elsewhere it sets some and then clears the others, and on the STM32F411 it moves them one by one.
 - The PL061 takes a level only from a pin that is an output already, so there an output shows the level it had
   until the next access.
-- The i.MX 8M Plus names the pads of UART1 to UART4 alone, so those are the pins it opens. Nothing here turns on
-  the clock of its GPIO: `CCM_CCGR11` to `CCM_CCGR15` reset with it on (IMX8MPRM Rev. 3, 5.1.7.6), and a loader that
-  turns it off leaves the first access of an open without an answer.
+- The i.MX 8M Plus names the pads of UART1 to UART4 alone, so those are the pins it opens.
+- Nothing here turns on the clock of the GPIO of the two i.MX, for an open or for a pin's line. It is on from reset:
+  `CCM_CCGR11` to `CCM_CCGR15` of the 8M Plus (IMX8MPRM Rev. 3, 5.1.7.6), and `CCM_CCGR0` to `CCM_CCGR3` of the RT1062
+  (IMXRT1060RM Rev. 3, 14.7.21 to 14.7.24), whose boot ROM leaves those four gates alone (Table 9-6). A loader that turns
+  it off leaves the first access without an answer.
 - The nRF51 has no backend: its manual is not among those this project reads from. The other `virt` machines,
   `mps2`, `an505` and `q35` have no GPIO here.
+
+## Waiting on a pin
+
+A pin that can interrupt has a line, `/pin/<pin>`, that a composition binds as it binds a device's:
+
+```yaml
+    pins: [PTC3]
+    lines: { sync: /pin/PTC3 }
+```
+
+```c
+kos_cap_t note;
+kos_cap_t line = kos_grant_irq("sync").cap;
+kos_notify_create(&note);
+kos_notify_bind(note);
+int32_t rc = kos_gpio_watch(&in, KICKOS_PIN_PTC3, KOS_PIN_TRIGGER_FALL, line, note);
+while (rc == 0)
+{
+    uint32_t bits;
+    kos_notify_wait(1u, KOS_NEVER, &bits); /* hands the line back, then waits */
+    serve();
+}
+```
+
+- The line is one like any other: a capability, watched with `KOS_WATCH_IRQ`, waited on with `kos_notify_wait`, handed
+  back with `kos_irq_ack`, which is what `kos_gpio_watch_ack` calls. A pin has one line and a line one watcher.
+- `kos_pin_trigger_set` says what the pin raises it on, and changes it later. It is a kernel call: on most
+  chips the register is the kernel's. The task must hold the pin, and the pin's line must be bound, by it or by
+  another task.
+- **An edge is never lost** from the moment the trigger is set. The first edge wakes the task, and those that come before
+  the ack are one event at the ack. A new trigger drops what the old one had not delivered, but a bit it raised already
+  stays in the notification until a wait takes it. No chip but the RPs tells a rise from a fall when both are asked for, so the class
+  does not either: read the pin.
+- **A level that stands** comes back at each ack. Quiet what drives the pin before the ack.
+- The composition refuses the line of a pin its task does not hold (`ownership.pin`), and two pins that share an
+  interrupt channel (`ownership.line`). The kernel refuses both again, `-KOS_EACCES` and `-KOS_EBUSY`.
+- When the pin's holder ends, or lends the pin to another task, its trigger is gone and the pin raises nothing, whoever
+  has the line. A create that is refused lends nothing.
+- `kos_irq_raise` answers `-KOS_ENOTSUP` for the line of a pin.
+- Where two kernels share a chip, either node may have pins that interrupt, but not both: the pins of a port share one
+  interrupt and its registers, which two kernels would each read and write. The build refuses the second node
+  (`partition.line`). The RPs have a set for each core, so there each node may wait on its own pins. On the ESP32-C6 it is the
+  HP node alone: the interrupt of the GPIO matrix does not reach the LP CPU (TRM v1.2, 3.3.1, Table 10.3-1), so its build refuses
+  the line (`name.line-unknown`).
+- A pin's interrupt takes about 60 instructions more than a device's own line, on a Cortex-M4.
+
+| chip | pins that interrupt | shared channels | triggers | an output hears itself | manual |
+| --- | --- | --- | --- | --- | --- |
+| K64F | all | none | rise, fall, both, high, low | yes | K64P144M120SF5RM Rev. 5, 11.5.1, 11.5.4, 11.6.3 |
+| STM32F411 | all | the pins of one number, PA3 and PB3 | rise, fall, both | yes | RM0383 Rev 4, 7.2.3 to 7.2.6, 10.2, 10.3 |
+| XMC4800 | 33 | eight channels: `platform/xmc4800/chip.yaml` | rise, fall, both | yes | Reference Manual V1.3, 4.5, 4.10.2, Tables 4-8 and 4-9 |
+| RP2040 | all | none | rise, fall, both, high, low | yes | RP-008371-DS-1, 2.19.3, 2.19.6.1 |
+| RP2350 | all | none | rise, fall, both, high, low | yes | RP-008373-DS-2, 9.5, 9.11.1 |
+| SAM3X8E | all | none | rise, fall, both, high, low | yes | Atmel-11057, 31.5.10, 31.7 |
+| i.MX RT1062 | all of GPIO1 to GPIO4 | none | rise, fall, both, high, low | yes | IMXRT1060RM Rev. 3, 12.3, 12.6.1 |
+| i.MX 8M Plus | all it names | none | rise, fall, both, high, low | yes | IMX8MPRM Rev. 3, 8.3.5.1 |
+| ESP32-C6 | all | none | rise, fall, both, high, low | yes | TRM v1.2, Registers 7.9 to 7.13 |
+| ESP32 | all | none | rise, fall, both, high, low | yes | TRM v5.8, Registers 6.16 to 6.30 |
+| RX72M | 53 | sixteen channels, IRQ0 to IRQ15: `platform/rx72m/chip.yaml` | rise, fall, both, low | yes | R01UH0804EJ0120 Rev.1.20, 15.2.9, 15.7.4, 23.2.2 |
+| PL061 (`virt` arm64) | all | none | rise, fall, both, high, low | not in the emulator | Arm PrimeCell GPIO (PL061) TRM, DDI 0190 |
+
+"An output hears itself" is what each manual's input path says. Silicon has shown it on the RX72M alone.
+
+The first level of a pin's interrupt is the kernel's. It finds which pins fired, and for each closes the pin's
+interrupt, clears its flag and raises its line: the work is bounded by the pins of one port, or of the whole
+chip on the RPs and the ESPs. `kos_gpio_config` and `kos_pinmux_set` leave a trigger as it is; `kos_gpio_close` drops it.
+
+What keeps an edge that comes before the ack, by chip. On the STM32F411 and the ESP32, count up to two
+interrupts for each wake, and one more after a discard:
+
+| chip | how | where the manual says so |
+| --- | --- | --- |
+| K64F | the flag, set to raise a DMA request in place of the interrupt | 11.5.1 (`IRQC` 1 to 3, `ISF`), 11.6.3 |
+| STM32F411 | the kernel: a masked line latches nothing. The first edge interrupts once more, and the ack replays it | 10.2.2 (Figure 29), 10.3.5 |
+| XMC4800, RX72M | the interrupt controller, of a line that is masked | 2.8.4.1 and 2.8.4.2; 15.2.2 |
+| RP2040, RP2350 | the flag, ahead of the enable | 2.19.3; 9.5 |
+| SAM3X8E | the flag, ahead of the mask | 31.5.10 |
+| i.MX RT1062, i.MX 8M Plus | the flag, ahead of the mask | 12.6.1.8.4; 8.3.5.1.8.4 |
+| ESP32-C6 | the flag, ahead of the enable | read from Registers 7.9 and 7.12, no sentence says it; `gpiowatch` on the board will show it |
+| ESP32 | the flag, with the enable left on: that it latches without is not said. The first edge interrupts once more | Register 6.16 |
+| PL061 | the flag, ahead of the mask | not read: the emulator does so |
+
+- **K64F: no DMA channel may listen to a port.** The port has one DMA request, and the end of a transfer clears the
+  flags of every pin of the port that waits for its ack (K64P144M120SF5RM Rev. 5, 11.6.3), so their edges would be lost.
+  Nothing here chooses a source for a DMA channel yet.
+- **RX72M:** a trigger set on a pin that is a peripheral's, or dropped from it, takes the pin off the peripheral for a few register
+  writes, with interrupts masked (R01UH0804EJ0120 Rev.1.20, 23.4.2 (1)).
+- **RP2350 A2, erratum E9:** an input whose voltage is between the two levels leaks more than the pad's pull-down takes, and stays
+  at about 2.2 V (RP-008373-DS-2, appendix E, RP2350-E9). So a watched pin that only `pull: down` brings low may never fall:
+  give it a resistor of 8.2 kOhm or less, or let the line rest high on `pull: up`.
+
+On the i.MX, the PL061 and the ESP32 the window of a port also reaches its interrupt registers, so its holder can disturb
+the pins another task waits on. It is part of what `coarse_gate` accepts. An interrupt it opens for a pin nobody
+waits on is closed, and counted as spurious.
 
 ## What a window reaches
 

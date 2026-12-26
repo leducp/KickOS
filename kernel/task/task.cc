@@ -30,7 +30,9 @@ namespace kickos
 {
     namespace
     {
-        // The first three are their KOS_TASK_* bits, so task_state_call answers them as stored.
+        // This incarnation's entry thread was started, so the triggers of its pins are its own.
+        constexpr uint8_t TASK_MARK_OWN_TRIGGERS = 1u << 0;
+        // The next three are their KOS_TASK_* bits, so task_state_call answers them as stored.
         constexpr uint8_t TASK_MARK_READY = KOS_TASK_READY;
         constexpr uint8_t TASK_MARK_DEAD = KOS_TASK_DEAD;
         constexpr uint8_t TASK_MARK_ENDED = KOS_TASK_ENDED;
@@ -370,6 +372,11 @@ namespace kickos
                 }
                 if (owner == ending)
                 {
+                    // A task that never started leaves a lent pin as its lender had it.
+                    if ((t->marks & TASK_MARK_OWN_TRIGGERS) != 0)
+                    {
+                        irq_pin_quiet(pin);
+                    }
                     pin_owner(pin) = static_cast<uint8_t>(pin_lender(t) - 1);
                 }
             }
@@ -464,6 +471,16 @@ namespace kickos
             return -KOS_EACCES;
         }
         return 0;
+    }
+
+    bool task_pin_exists(uint32_t pin)
+    {
+        return pin_exists(pin);
+    }
+
+    bool task_pin_free(uint32_t pin)
+    {
+        return pin_owner(pin) == 0;
     }
 
     void task_init(void)
@@ -1063,7 +1080,18 @@ namespace kickos
 
     void task_mark_started(Task* t)
     {
-        t->marks = static_cast<uint8_t>(t->marks | TASK_MARK_STARTED);
+        t->marks = static_cast<uint8_t>(t->marks | TASK_MARK_STARTED | TASK_MARK_OWN_TRIGGERS);
+        if (pin_lender(t) < 2)
+        {
+            return; // no pin of its own was another task's
+        }
+        for (uint32_t pin = 0; pin < PINS; pin++)
+        {
+            if (pin_owner(pin) == static_cast<uint8_t>(slot_of(t) + 1))
+            {
+                irq_pin_quiet(pin);
+            }
+        }
     }
 
     void task_ready_seat(Task* t, int ep_obj)

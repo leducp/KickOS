@@ -182,8 +182,16 @@ the vector number is the line. On the others, one hardware interrupt can stand f
 several devices, or several events of one device, and the chip code must read the
 right status register before it knows what to call. The rest stays fixed on every
 family: the line number the kernel sees is a logical one, masking belongs to the
-kernel's handler and never to the demux, and a raise on a masked line is latched,
+kernel's handler and never to the chip's demux, and a raise on a masked line is latched,
 whatever the controller.
+
+Pins make the first level work hardest. A port of 32 pins often has one interrupt, and each of its pins may
+belong to a different task. So the kernel takes the port's line for itself, reads which pins fired, and gives
+each pin a line of its own, which its task waits on like any other. Two things could go wrong there. If the
+kernel masked the *port* until a task had answered, one slow task would make the 31 other pins deaf. So it
+silences only the pin that fired. And if it cleared the pin's flag *after* telling the task, an edge arriving
+in between would be wiped out with the old one. So it silences the pin, clears the flag, and only then
+tells the task: whatever comes later sets the flag again, and waits there for the answer.
 
 That last rule is part of the seam, not a property every controller has for free. The
 NVIC and the GIC latch a pending bit in hardware. A chip whose lines are raised from

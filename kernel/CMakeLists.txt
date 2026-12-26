@@ -43,6 +43,7 @@ set(KICKOS_KERNEL_SOURCES
   syscall/cap.cc
   syscall/word.cc
   irq/irq.cc
+  irq/irq_pin.cc
   notify/notify.cc
   notify/watch.cc
   task/start_watch.cc

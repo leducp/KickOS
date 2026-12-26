@@ -26,6 +26,13 @@ namespace kickos::mk64f::pinmux
         }
         return 0;
     }
+
+    // The PCR a pin takes for the word `func`, `pcr` being what it holds: its trigger stays, and so does
+    // the trigger's flag, which a 1 would clear.
+    constexpr uint32_t merged(uint32_t pcr, uint32_t func)
+    {
+        return (pcr & reg::port::PCR_IRQC_MASK) | func;
+    }
 }
 
 #endif

@@ -140,7 +140,7 @@ namespace kickos
 #if KICKOS_IMAGE_CHECK_SPANS
         bool line_ok(uint16_t line)
         {
-            return irq_line_admit(line) == 0;
+            return irq_claim_line_admit(line) == 0;
         }
 
         bool device_ok(uintptr_t base, uintptr_t size)

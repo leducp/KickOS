@@ -86,11 +86,11 @@ devices:
     ref: "Table 2-5 AIPS3 Memory Map, p.33"
     lines: { irq: { number: 29, ref: "Table 7-1 Arm Domain Interrupt Summary, p.948" } }
 
-  gpio1: { window: [0x30200000, 0x10000], pins: 32, ref: "Table 2-3 AIPS1 Memory Map, p.31" }
-  gpio2: { window: [0x30210000, 0x10000], pins: 32, ref: "Table 2-3 AIPS1 Memory Map, p.31" }
-  gpio3: { window: [0x30220000, 0x10000], pins: 32, ref: "Table 2-3 AIPS1 Memory Map, p.31" }
-  gpio4: { window: [0x30230000, 0x10000], pins: 32, ref: "Table 2-3 AIPS1 Memory Map, p.31" }
-  gpio5: { window: [0x30240000, 0x10000], pins: 32, ref: "Table 2-3 AIPS1 Memory Map, p.31" }
+  gpio1: { window: [0x30200000, 0x10000], pins: 32, lines: { low: { number: 64, symbol: GPIO1_LOW_IRQ }, high: { number: 65, symbol: GPIO1_HIGH_IRQ } }, ref: "Table 2-3 AIPS1 Memory Map, p.31" }
+  gpio2: { window: [0x30210000, 0x10000], pins: 32, lines: { low: { number: 66, symbol: GPIO2_LOW_IRQ }, high: { number: 67, symbol: GPIO2_HIGH_IRQ } }, ref: "Table 2-3 AIPS1 Memory Map, p.31" }
+  gpio3: { window: [0x30220000, 0x10000], pins: 32, lines: { low: { number: 68, symbol: GPIO3_LOW_IRQ }, high: { number: 69, symbol: GPIO3_HIGH_IRQ } }, ref: "Table 2-3 AIPS1 Memory Map, p.31" }
+  gpio4: { window: [0x30230000, 0x10000], pins: 32, lines: { low: { number: 70, symbol: GPIO4_LOW_IRQ }, high: { number: 71, symbol: GPIO4_HIGH_IRQ } }, ref: "Table 2-3 AIPS1 Memory Map, p.31" }
+  gpio5: { window: [0x30240000, 0x10000], pins: 32, lines: { low: { number: 72, symbol: GPIO5_LOW_IRQ }, high: { number: 73, symbol: GPIO5_HIGH_IRQ } }, ref: "Table 2-3 AIPS1 Memory Map, p.31" }
 
   # SAI5 and SAI6 raise the SAME source, 90: their eight interrupts are ORed onto one line.
   # Whoever holds the line hears both devices, so one holder takes the line and both.
@@ -147,6 +147,7 @@ pad:
 
 # The function select's bit 4, SION, lets the pad be read while it drives. GDIR says which way a pin goes.
 gpio: { input: { word: 0x15 }, output: { word: 0x15 }, ref: "8.2.4.132 SW_MUX_CTL_PAD_UART1_RXD SW MUX Control Register, p.1538" }
+pin_interrupts: { triggers: [rise, fall, both, high, low], channel: pin, ref: "8.3.5.1.8 GPIO interrupt status register (ISR)" }
 
 pinmux:
   shift: 0

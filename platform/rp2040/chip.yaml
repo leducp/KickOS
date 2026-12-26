@@ -11,13 +11,15 @@ arch: armv6m
 # The smallest region is 256 bytes (datasheet 2.4 p.76, Table 117 MPU_RASR p.90).
 protection: { unit: pmsav6, granule: 256, covers_devices: true, memory_type: true }
 data_cache: false
-family: { dir: arm/chip/rp2xxx, sources: [arm/chip/rp2xxx/chip_rp2xxx.cc, arm/chip/rp2xxx/rom_call.S] }
+family: { dir: arm/chip/rp2xxx, sources: [arm/chip/rp2xxx/chip_rp2xxx.cc, arm/chip/rp2xxx/pin_irq.cc, arm/chip/rp2xxx/rom_call.S] }
 exits_on_fault: false
 
 # Lines 26 to 31 are tied to zero, so only software ever pends them.
 interrupts:
   count: { value: 32, ref: "2.3.2 Interrupts, p.60" }
   soft_only_from: { value: 26, ref: "2.3.2 Interrupts, p.60" }
+  # Clear of IO_IRQ_BANK0's line 13 and of the UARTs', 20 and 21.
+  free_from: 22
 
 apertures:
   - { window: [0x40034000, 0x2C000], ref: "2.2.2 Detail, UART0_BASE to RTC_BASE, p.25" }
@@ -55,7 +57,11 @@ devices:
   psm: { window: [0x40010000, 0x4000], owner: kernel, ref: "2.2.2 Detail, p.25" }
   # Every pin's function select and pad. A pin is muxed through kos_pinmux_set, never through a
   # granted window.
-  io_bank0: { window: [0x40014000, 0x4000], owner: kernel, ref: "2.2.2 Detail, p.25" }
+  io_bank0:
+    window: [0x40014000, 0x4000]
+    owner: kernel
+    ref: "2.2.2 Detail, p.25"
+    lines: { irq: { number: 13, symbol: IO_BANK0_IRQ, ref: "2.3.2 Interrupts, p.60" } }
   pads_bank0: { window: [0x4001C000, 0x4000], owner: kernel, ref: "2.2.2 Detail, p.25" }
   xosc: { window: [0x40024000, 0x4000], owner: kernel, ref: "2.2.2 Detail, p.25" }
   pll_sys: { window: [0x40028000, 0x4000], owner: kernel, ref: "2.2.2 Detail, p.25" }
@@ -100,6 +106,7 @@ pad:
 # SIO, its input buffer on. An output has its driver on, SIO's output enable, bit 16, which an input
 # lacks, and its level.
 gpio: { input: { word: 0x105 }, output: { word: 0x10305, low: 0x40000, high: 0x80000 }, ref: "2.19.2 Function Select, p.237; 2.3.1.7 GPIO_OE, p.42" }
+pin_interrupts: { triggers: [rise, fall, both, high, low], channel: pin, per_core: true, ref: "2.19.3 Interrupts, p.239" }
 
 pinmux: { shift: 0, mask: 0x1F, gpio: [5, 31], ref: "2.19.2 Function Select, p.237" }
 

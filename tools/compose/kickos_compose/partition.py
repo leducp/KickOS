@@ -84,6 +84,7 @@ def admit_partition(paths, manifest_path):
     check_devices(files, admitted)
     check_pins(files, admitted)
     check_lines(files, admitted)
+    check_pin_lines(files, admitted)
     check_peer_start(files, admitted)
     check_reset_owner(files, admitted, manifest)
     check_led(files, admitted)
@@ -169,6 +170,24 @@ def chip_sources(made):
     line number less its `line_offset`, so two clusters' numberings of one source compare equal."""
     offset = made.chip.line_offsets.get(made.cluster, 0)
     return [(line.line - offset, line) for task in made.tasks for line in task.lines]
+
+
+def check_pin_lines(files, admitted):
+    """partition.line: pins that interrupt on two nodes, where the chip has one set of registers for them,
+    which two kernels would each read and write."""
+    first = None
+    for k, made in enumerate(admitted):
+        lines = [line for task in made.tasks for line in task.lines if line.pin is not None]
+        if not lines or made.chip.pin_interrupts.per_core:
+            continue
+        if first is None:
+            first = (k, lines[0])
+            continue
+        files[k].refuse(lines[0].node, "partition.line",
+                        "`%s` of %s on node %d: the interrupts of the chip's pins are one node's, and node %d has them, "
+                        "by `%s` of %s (%s:%d)"
+                        % (lines[0].path, lines[0].task.label(), k, first[0], first[1].path, first[1].task.label(),
+                           files[first[0]].filename, line_of(first[1].node)))
 
 
 def check_lines(files, admitted):

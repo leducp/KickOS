@@ -6,9 +6,10 @@
 
 namespace kickos::esp32::irq
 {
-    // TRM Table 8.3-1 (p.176): the matrix source of each UART.
+    // TRM Table 8.3-1 (p.176): the matrix source of each UART, and of the pins, which is each core's own.
     enum periph_src
     {
+        GPIO_SRC = 22,
         UART0_SRC = 34,
         UART1_SRC = 35,
         UART2_SRC = 36,
@@ -21,6 +22,7 @@ namespace kickos::esp32::irq
     // so masking one UART's line never masks another's.
     enum cpu_int
     {
+        GPIO_CPU_INT = 9,
         UART0_CPU_INT = 13,
         UART1_CPU_INT = 17,
         UART2_CPU_INT = 18,

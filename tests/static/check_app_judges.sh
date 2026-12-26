@@ -202,9 +202,9 @@ tests/integration/check_rxdrv.sh|rxdrv.capture||announce|drop|poking UNGRANTED|
 tests/integration/check_rxdrv.sh|rxdrv.capture||killed|swap|thread 'rxpoke'|thread 'rxdrv'
 tests/integration/check_rxdrv.sh|rxdrv.capture||kill-address|swap|ADDR=0x8c199|ADDR=0x8c068
 tests/integration/check_rxdrv.sh|rxdrv.capture||error|after|poking UNGRANTED|[rxdrv] UNGRANTED ACCESS DID NOT FAULT (MPU not enforcing)
-tests/integration/check_rxirq.sh|rxirq.capture||mux|swap|input rc 0 (want 0)|input rc -16 (want 0)
-tests/integration/check_rxirq.sh|rxirq.capture||claim|swap|line 79 rc 0 (want 0)|line 79 rc -1 (want 0)
-tests/integration/check_rxirq.sh|rxirq.capture||claim|order|[rxirq] pinmux P07|[rxirq] claim line
+tests/integration/check_rxirq.sh|rxirq.capture||mux|swap|pinmux P07 rc 0|pinmux P07 rc -16
+tests/integration/check_rxirq.sh|rxirq.capture||trigger|swap|low rc 0 (want 0)|low rc -6 (want 0)
+tests/integration/check_rxirq.sh|rxirq.capture||trigger|order|[rxirq] pinmux P07|[rxirq] trigger P07
 tests/integration/check_rxirq.sh|rxirq.capture||cycle|cut|[rxirq] cycle 3:|
 tests/integration/check_rxirq.sh|rxirq.capture||cycle|swap|cycle 4: pad 0/1,|cycle 4: pad 0/1;
 tests/integration/check_rxirq.sh|rxirq.capture||pad|swap|cycle 1: pad 0/1|cycle 1: pad 1/1
@@ -647,6 +647,15 @@ tests/integration/check_gpioblink.sh|gpioblink.capture||toggle|swap|toggle readb
 tests/integration/check_gpioblink.sh|gpioblink.capture||verdict|swap|PASS (10 cycles, readback ok)|FAIL (the pins did not track the drive)
 tests/integration/check_gpioblink.sh|gpioblink.capture||verdict|drop|[gpioblink] PASS|
 tests/integration/check_gpioblink.sh|gpioblink.capture||fault|after|[gpioblink] PASS|=== THREAD FAULT === thread 'gpioblink' killed, system continues
+tests/integration/check_gpiowatch.sh|gpiowatch.capture||error|after|10 a rise again|[gpiowatch] ERROR: 11 two rises before the ack come as one: got 0, want 1
+tests/integration/check_gpiowatch.sh|gpiowatch.capture||step|drop|two rises before the ack come as one|
+tests/integration/check_gpiowatch.sh|gpiowatch.capture||step|drop|both at once|
+tests/integration/check_gpiowatch.sh|gpiowatch.capture||level|drop|the low level|
+tests/integration/check_gpiowatch.sh|gpiowatch.capture||lacks|swap|20 the high level|this chip does not hear the high level
+tests/integration/check_gpiowatch.sh|gpiowatch.capture||lacks|swap|26 the low level|this chip does not hear the low level
+tests/integration/check_gpiowatch.sh|gpiowatch.capture||PASS|swap|26 the low level|this chip does not hear the low level|swap|board   qemu-arm64|board   blackpill
+tests/integration/check_gpiowatch.sh|gpiowatch.capture||verdict|drop|[gpiowatch] PASS|
+tests/integration/check_gpiowatch.sh|gpiowatch.capture||fault|after|[gpiowatch] PASS|=== THREAD FAULT === thread 'gpiowatch' killed, system continues
 tests/integration/check_specfault.sh|specfault.capture||announce|drop|[specfault] reading|
 tests/integration/check_specfault.sh|specfault.capture||error|after|[specfault] reading|[specfault] ERROR: read was permitted (wrap not no-access?)
 tests/integration/check_specfault.sh|specfault.capture||fault|drop|=== THREAD FAULT|

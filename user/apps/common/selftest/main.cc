@@ -567,7 +567,7 @@ namespace
     // A line with no hardware source. ISR delivery uses the binding passed as its argument,
     // not the interrupted thread's capability table.
 #if defined(KICKOS_IRQ_SOFT_ONLY_BASE)
-    constexpr int IRQ_CTX_LINE = KICKOS_IRQ_SOFT_ONLY_BASE + 1;
+    constexpr int IRQ_CTX_LINE = KICKOS_MAX_IRQ - 2;
 #else
     constexpr int IRQ_CTX_LINE = KICKOS_IRQ_FREE_BASE + 10;
 #endif
@@ -1329,21 +1329,19 @@ namespace
     int g_disc_serviced = 0;
     // The one arm that RETIRES a pending: its line must have no source that can re-assert
     // underneath the ICPR write. RP2040 IRQ15 is SIO_IRQ_PROC0, which re-asserts from the
-    // core-local FIFO level with no enable bit, and the retired latch redelivers. It also
-    // needs a line of its own: the ownership arm leaves its line bound to a stale handle, so
-    // sharing that one would make this arm depend on registration order.
+    // core-local FIFO level with no enable bit, and the retired latch redelivers.
 #if defined(KICKOS_IRQ_SOFT_ONLY_BASE)
-    constexpr int DISCARD_LINE = KICKOS_IRQ_SOFT_ONLY_BASE;
+    constexpr int DISCARD_LINE = KICKOS_MAX_IRQ - 1;
 #else
     constexpr int DISCARD_LINE = KICKOS_IRQ_FREE_BASE + 9;
 #endif
 
     static_assert(DISCARD_LINE < KICKOS_IRQ_FREE_BASE
-                      or DISCARD_LINE > KICKOS_IRQ_FREE_BASE + 8,
-                  "the discard line falls inside the selftest's nine-line IRQ block");
+                      or DISCARD_LINE > KICKOS_IRQ_FREE_BASE + 7,
+                  "the discard line falls inside the selftest's eight-line IRQ block");
     static_assert(IRQ_CTX_LINE < KICKOS_IRQ_FREE_BASE
-                      or IRQ_CTX_LINE > KICKOS_IRQ_FREE_BASE + 8,
-                  "the irq-context line falls inside the selftest's nine-line IRQ block");
+                      or IRQ_CTX_LINE > KICKOS_IRQ_FREE_BASE + 7,
+                  "the irq-context line falls inside the selftest's eight-line IRQ block");
     static_assert(IRQ_CTX_LINE != DISCARD_LINE,
                   "the irq-context and discard arms would share a line");
 
@@ -2472,7 +2470,7 @@ namespace
     // --- A line comes back when its holder dies --------------------------------
     // A dying thread's line cap is dropped and the binding slot freed, so the SAME line is
     // claimable again. Without that release the line returns -KOS_EBUSY forever.
-    constexpr int RECLAIM_LINE = KICKOS_IRQ_FREE_BASE + 8;
+    constexpr int RECLAIM_LINE = CLAIM_GATE_LINE;
 
     // Do NOT rewrite this as wait-then-raise: main's raise would land on a masked line and the arm
     // would deadlock instead of testing. The ack reaches the ARMED state with no event needed.
@@ -2520,7 +2518,7 @@ namespace
     // consumes, and dies. The pending bits live in the object, not the TCB, so the
     // successor's bind finds them. main's capability keeps the object and the line alive
     // across the gap.
-    constexpr int HANDOVER_LINE = KICKOS_IRQ_FREE_BASE + 8;
+    constexpr int HANDOVER_LINE = CLAIM_GATE_LINE;
     Atomic<int32_t, Order::RELAXED> g_ho_first{-99}; // event inherited from the first server
     Atomic<int32_t, Order::RELAXED> g_ho_second{-99}; // event after rearming
     Atomic<uint32_t, Order::RELAXED> g_ho_bound{0};

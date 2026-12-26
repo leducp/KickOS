@@ -1361,7 +1361,7 @@ namespace selftest
     // raises it, and a raise one core still holds for a released line reaches no later owner.
     // The owners claim on their own cores, which an ask from main's cannot.
     constexpr int XIRQ_LINE = KICKOS_IRQ_FREE_BASE + 5;
-    constexpr int XIRQ_STALE_LINE = KICKOS_IRQ_FREE_BASE + 8;
+    constexpr int XIRQ_STALE_LINE = KICKOS_IRQ_FREE_BASE + 7;
     constexpr uint32_t XIRQ_CLAIM_CORE = 1;
     constexpr uint32_t XIRQ_OTHER_CORE = 0;
     constexpr uint32_t XIRQ_ALL = 0xFFFFFFFFu;
