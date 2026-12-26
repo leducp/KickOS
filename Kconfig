@@ -586,18 +586,23 @@ config KICKOS_BUDGET_THREADS
 config KICKOS_BUDGET_RAM_BYTES
 	int "Bytes of kos_ram_alloc blocks a task may hold"
 	range 0 2147483647
-	default 2147483647
+	default 2147483647 if HAS_ASPACE
+	default 0
 	help
 	  A task's RAM_BYTES budget: the bytes of the blocks kos_ram_alloc reserved for it,
 	  each as the allocator rounded it. Over the budget kos_ram_alloc answers NULL.
+	  Every incarnation of a task has the whole budget: the blocks of the last one are
+	  gone when it starts.
 
-	  On a board that does not translate nothing frees a block, so the budget is a
-	  figure for the whole boot: every incarnation of a declared task draws on the
-	  same one, and a task that allocates at every start stops at it. On a translating
-	  board a task's blocks go with its space, so each incarnation has the whole budget.
+	  On a board that does not translate the budget is RAM set aside at boot, used or
+	  not: one range of the arena, the task's for the life of the system. So the default
+	  is 0, and a task that calls kos_ram_alloc states its figure in the composition.
+	  Where a region is a power of two, each block counts as the next power of two and
+	  the range starts on the largest one it holds. The build refuses a system whose
+	  ranges do not fit the arena.
 
-	  A ceiling only: the arena is not sized from it. The default bounds a task by the
-	  arena alone, so a composition states the figure of each task it bounds.
+	  On a translating board it is a ceiling only: the frames come from one pool, and
+	  the default bounds a task by that pool and its PAGES budget alone.
 
 config KICKOS_BUDGET_RAM_BLOCKS
 	int "kos_ram_alloc blocks a task may hold"
@@ -606,7 +611,7 @@ config KICKOS_BUDGET_RAM_BLOCKS
 	default 8
 	help
 	  A task's RAM_BLOCKS budget: how many blocks kos_ram_alloc reserved for it, over
-	  the same lifetime as KICKOS_BUDGET_RAM_BYTES. On a board that does not translate
+	  one incarnation as KICKOS_BUDGET_RAM_BYTES. On a board that does not translate
 	  the table that records each block's owner is the sum of every task's budget and
 	  the init's. On a translating board a block takes a range of the task's space,
 	  which holds KICKOS_ASPACE_RANGES, and no pool is sized from the budget.

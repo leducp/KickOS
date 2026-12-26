@@ -89,8 +89,8 @@ namespace kickos
 
 namespace
 {
-    using kickos::ram_owner_alloc;
     using kickos::ram_owner_nameable;
+    using kickos::ram_owner_take;
     using kickos::Task;
 
     Task* task_a() { return &kickos::g_tasks[0]; }
@@ -113,7 +113,7 @@ namespace
 
     TEST_F(OwnerTable, ReservingTaskNamesItsWholeBlock)
     {
-        void* const p = ram_owner_alloc(task_a(), 128);
+        void* const p = ram_owner_take(task_a(), 128);
         ASSERT_NE(p, nullptr);
         uintptr_t const b = reinterpret_cast<uintptr_t>(p);
         EXPECT_TRUE(ram_owner_nameable(task_a(), b, 128));
@@ -121,7 +121,7 @@ namespace
 
     TEST_F(OwnerTable, ReservingTaskNamesAnInteriorSubRange)
     {
-        void* const p = ram_owner_alloc(task_a(), 128);
+        void* const p = ram_owner_take(task_a(), 128);
         ASSERT_NE(p, nullptr);
         uintptr_t const b = reinterpret_cast<uintptr_t>(p);
         EXPECT_TRUE(ram_owner_nameable(task_a(), b + MIN_REGION, MIN_REGION));
@@ -132,7 +132,7 @@ namespace
     // admission arm admits it. Only ownership refuses.
     TEST_F(OwnerTable, SiblingTaskCannotNameIt)
     {
-        void* const p = ram_owner_alloc(task_a(), 128);
+        void* const p = ram_owner_take(task_a(), 128);
         ASSERT_NE(p, nullptr);
         uintptr_t const b = reinterpret_cast<uintptr_t>(p);
         EXPECT_FALSE(ram_owner_nameable(task_b(), b, 128));
@@ -141,13 +141,13 @@ namespace
 
     TEST_F(OwnerTable, NoTaskOwnsAnythingAndReservesNothing)
     {
-        void* const p = ram_owner_alloc(task_a(), 128);
+        void* const p = ram_owner_take(task_a(), 128);
         ASSERT_NE(p, nullptr);
         EXPECT_FALSE(ram_owner_nameable(nullptr, reinterpret_cast<uintptr_t>(p), 128));
         // A thread with no task cannot reserve either: the block would be owned by nobody,
         // and so nameable by nobody, for the life of the image.
         size_t const before = g_arena_used;
-        EXPECT_EQ(ram_owner_alloc(nullptr, 128), nullptr);
+        EXPECT_EQ(ram_owner_take(nullptr, 128), nullptr);
         EXPECT_EQ(g_arena_used, before);
     }
 
@@ -155,8 +155,8 @@ namespace
     // block owes nothing.
     TEST_F(OwnerTable, ASyncOwedMarksTheBlocksItMeetsAlone)
     {
-        void* const first = ram_owner_alloc(task_a(), 128);
-        void* const second = ram_owner_alloc(task_b(), 128);
+        void* const first = ram_owner_take(task_a(), 128);
+        void* const second = ram_owner_take(task_b(), 128);
         ASSERT_NE(first, nullptr);
         ASSERT_NE(second, nullptr);
         uintptr_t const a = reinterpret_cast<uintptr_t>(first);
@@ -186,8 +186,8 @@ namespace
     // see the seam between them, so a caller naming both at once is refused here or nowhere.
     TEST_F(OwnerTable, ARangeSpanningTwoBlocksIsRefusedToBoth)
     {
-        void* const first = ram_owner_alloc(task_a(), 128);
-        void* const second = ram_owner_alloc(task_b(), 128);
+        void* const first = ram_owner_take(task_a(), 128);
+        void* const second = ram_owner_take(task_b(), 128);
         ASSERT_NE(first, nullptr);
         ASSERT_NE(second, nullptr);
         uintptr_t const a = reinterpret_cast<uintptr_t>(first);
@@ -210,7 +210,7 @@ namespace
     // predicate's contract rather than a reachable escalation, and is why it rounds.
     TEST_F(OwnerTable, ARoundedExtentLeavingTheBlockIsRefused)
     {
-        void* const p = ram_owner_alloc(task_a(), 128);
+        void* const p = ram_owner_take(task_a(), 128);
         ASSERT_NE(p, nullptr);
         uintptr_t const b = reinterpret_cast<uintptr_t>(p);
         EXPECT_TRUE(b + 16u + 112u <= b + 128u);              // the NAMED range fits
@@ -220,50 +220,25 @@ namespace
 
     TEST_F(OwnerTable, SizeZeroAndAWrappingWindowAreRefused)
     {
-        void* const p = ram_owner_alloc(task_a(), 128);
+        void* const p = ram_owner_take(task_a(), 128);
         ASSERT_NE(p, nullptr);
         EXPECT_FALSE(ram_owner_nameable(task_a(), reinterpret_cast<uintptr_t>(p), 0));
         EXPECT_FALSE(ram_owner_nameable(task_a(), UINTPTR_MAX - 8u, 64));
         size_t const before = g_arena_used;
-        EXPECT_EQ(ram_owner_alloc(task_a(), 0), nullptr);
+        EXPECT_EQ(ram_owner_take(task_a(), 0), nullptr);
         EXPECT_EQ(g_arena_used, before);
     }
 
-    // A record outlives its task, and the handle it carries is (slot, generation): the next
-    // occupant of the slot is a different task and inherits nothing.
-    TEST_F(OwnerTable, ARecycledTaskSlotInheritsNothing)
+    // Between its allocation and its clear a block may still hold what an earlier incarnation left:
+    // its own task cannot name it either.
+    TEST_F(OwnerTable, ABlockNotOpenedYetIsNobodys)
     {
-        Task* const slot = task_a();
-        void* const p = ram_owner_alloc(slot, 128);
+        void* const p = kickos::ram_owner_alloc(task_a(), 128);
         ASSERT_NE(p, nullptr);
         uintptr_t const b = reinterpret_cast<uintptr_t>(p);
-        ASSERT_TRUE(ram_owner_nameable(slot, b, 128));
-        *slot = Task{};
-        slot->gen = 1; // what free_task's bump leaves behind
-        EXPECT_FALSE(ram_owner_nameable(slot, b, 128));
-    }
-
-    // A claim takes the record past the last one taken, never searching below it: a record
-    // below emptied for the claim is not reused.
-    TEST_F(OwnerTable, AClaimTakesTheRecordPastTheLastTaken)
-    {
-        void* const first = ram_owner_alloc(task_a(), MIN_REGION);
-        ASSERT_NE(first, nullptr);
-        kickos::RamBlock* const table = kickos::pool_local(kickos::kickos_kernel_pools.ram_owners);
-        int at = 0;
-        while (at < kickos::kickos_kernel_pools.ram_owner_count
-               and table[at].base != reinterpret_cast<uintptr_t>(first))
-        {
-            at++;
-        }
-        ASSERT_LT(at, kickos::kickos_kernel_pools.ram_owner_count);
-        uint32_t const size = table[at].size;
-        table[at].size = 0;
-        void* const second = ram_owner_alloc(task_a(), MIN_REGION);
-        bool const reused = table[at].size != 0;
-        table[at].size = size;
-        ASSERT_NE(second, nullptr);
-        EXPECT_FALSE(reused) << "the claim searched the table from its start";
+        EXPECT_FALSE(ram_owner_nameable(task_a(), b, 128));
+        kickos::ram_owner_open(task_a(), p);
+        EXPECT_TRUE(ram_owner_nameable(task_a(), b, 128));
     }
 
     // THE TABLE'S OWN EXHAUSTION AND NOT THE ARENA'S. Both refuse with NULL, both must
@@ -282,7 +257,7 @@ namespace
         size_t seated = 0;
         while (seated < KICKOS_SEAM_RAM_OWNERS + 1u)
         {
-            if (ram_owner_alloc(task_a(), MIN_REGION) == nullptr)
+            if (ram_owner_take(task_a(), MIN_REGION) == nullptr)
             {
                 break;
             }
@@ -292,9 +267,9 @@ namespace
         ASSERT_LT(seated, KICKOS_SEAM_RAM_OWNERS + 1u)
             << "no refusal within the ceiling: the table seated more records than it has slots";
         size_t const before = g_arena_used;
-        EXPECT_EQ(ram_owner_alloc(task_a(), MIN_REGION), nullptr);
+        EXPECT_EQ(ram_owner_take(task_a(), MIN_REGION), nullptr);
         EXPECT_EQ(g_arena_used, before);
-        EXPECT_EQ(ram_owner_alloc(task_b(), MIN_REGION), nullptr);
+        EXPECT_EQ(ram_owner_take(task_b(), MIN_REGION), nullptr);
         EXPECT_EQ(g_arena_used, before);
         EXPECT_NE(arch_ram_alloc(MIN_REGION), nullptr)
             << "the ARENA was spent too, so the refusals above name no one subject";

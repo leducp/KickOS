@@ -166,7 +166,12 @@ namespace bench
         kos_sem_t leader;
         kos_sem_t follower;
     };
+#if KICKOS_HAVE_ASPACE
     constexpr uint32_t XT_WORDS_BYTES = 4096;
+#else
+    constexpr uint32_t XT_WORDS_BYTES = 256; // within main's `ram_bytes` (CMakeLists.txt)
+#endif
+    static_assert(sizeof(XtWords) <= XT_WORDS_BYTES, "the words fit the block");
 
     inline XtWords* xt_words()
     {

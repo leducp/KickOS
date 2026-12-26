@@ -2,8 +2,8 @@
 // Copyright (c) 2026 Philippe Leduc
 //
 // The allocator under arch_ram_alloc keeps the alignment run-up a block skipped, and the next
-// block that fits it takes it; a block that would run across the bank line starts at it. Its copy
-// in the composition tool places seeded sequences alike.
+// block that fits it takes it; a block that would run across the bank line starts at it. The tasks'
+// ranges come off its other end. Its copy in the composition tool places seeded sequences alike.
 
 #include "ram_arena.h"
 
@@ -13,6 +13,7 @@
 
 using kickos::RamArena;
 using kickos::ram_arena_alloc;
+using kickos::ram_arena_carve;
 
 namespace
 {
@@ -179,5 +180,78 @@ namespace
             }
         }
         EXPECT_NE(lined, 0u);
+    }
+
+    size_t off_the_top(RamArena& a, size_t size, size_t align, size_t line = 0)
+    {
+        uintptr_t at = 0;
+        if (line != 0)
+        {
+            at = base() + line;
+        }
+        void* const p = ram_arena_carve(a, base(), TOTAL, size, align, at);
+        if (p == nullptr)
+        {
+            return SIZE_MAX;
+        }
+        return reinterpret_cast<uintptr_t>(p) - base();
+    }
+
+    TEST(RamArena, ARangeComesOffTheTopAndBoundsTheBlocks)
+    {
+        RamArena a;
+        EXPECT_EQ(take(a, 0x100, 16), 0u);
+        EXPECT_EQ(off_the_top(a, 0x4000, 0x2000), TOTAL - 0x4000);
+        EXPECT_EQ(off_the_top(a, 0x100, 0x100), TOTAL - 0x4100);
+        EXPECT_EQ(take(a, TOTAL - 0x4200, 16), 0x100u);
+        EXPECT_EQ(take(a, 16, 16), SIZE_MAX) << "a block ran into a range";
+    }
+
+    TEST(RamArena, ALaterRangeTakesThePieceAnAlignmentSkipped)
+    {
+        RamArena a;
+        EXPECT_EQ(off_the_top(a, 0x2800, 0x2000), TOTAL - 0x4000);
+        EXPECT_EQ(off_the_top(a, 0x400, 0x400), TOTAL - 0x400);
+        EXPECT_EQ(off_the_top(a, 0x1000, 0x1000), TOTAL - 0x5000) << "[-0x1800, -0x400) holds none on 0x1000";
+        EXPECT_EQ(off_the_top(a, 0x1400, 0x400), TOTAL - 0x1800);
+        EXPECT_EQ(a.spare_len, 0u);
+        EXPECT_EQ(a.held, 0x5000u);
+    }
+
+    TEST(RamArena, ARangeThatMeetsTheBlocksIsRefusedAndTakesNothing)
+    {
+        RamArena a;
+        EXPECT_EQ(take(a, 0x8010, 16), 0u);
+        EXPECT_EQ(off_the_top(a, TOTAL - 0x8000, 16), SIZE_MAX);
+        EXPECT_EQ(off_the_top(a, TOTAL - 0x8010, 0x2000), SIZE_MAX) << "its aligned start is taken";
+        EXPECT_EQ(a.held, 0u);
+        EXPECT_EQ(off_the_top(a, TOTAL - 0x8010, 16), 0x8010u);
+    }
+
+    TEST(RamArena, ARangeThatWouldRunAcrossTheLineEndsAtIt)
+    {
+        RamArena a;
+        EXPECT_EQ(off_the_top(a, 0x3000, 32, TOTAL - 0x2000), TOTAL - 0x5000);
+        RamArena low;
+        EXPECT_EQ(take(low, TOTAL - 0x4000, 32), 0u);
+        EXPECT_EQ(off_the_top(low, 0x3000, 32, TOTAL - 0x2000), SIZE_MAX);
+    }
+
+    TEST(RamArena, TheCompositionToolCarvesSeededSequencesAlike)
+    {
+        size_t refused = 0;
+        for (CarveSequence const& seq : CARVE_SEQUENCES)
+        {
+            RamArena a;
+            for (GapStep const& step : seq.steps)
+            {
+                ASSERT_EQ(off_the_top(a, step.size, step.align, seq.line), step.offset);
+                if (step.offset == SIZE_MAX)
+                {
+                    refused++;
+                }
+            }
+        }
+        EXPECT_NE(refused, 0u) << "no sequence reaches a refusal";
     }
 }

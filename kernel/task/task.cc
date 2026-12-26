@@ -314,24 +314,6 @@ namespace kickos
             watch_raise(t, TASK_MARK_ENDED);
         }
 
-#if not KICKOS_HAVE_ASPACE
-        // Every block the record pays for names no task from here on: an incarnation whose
-        // 16-bit generation wraps back onto a dead one's would name them again.
-        void ram_retire(Task const* t)
-        {
-            uint16_t const* const head = task_ram_head(t);
-            if (head == nullptr)
-            {
-                return;
-            }
-            RamBlock* const blocks = pool_local(kickos_kernel_pools.ram_owners);
-            for (uint16_t at = *head; at != 0; at = blocks[at - 1].next)
-            {
-                blocks[at - 1].owner = KOS_TASK_NONE;
-            }
-        }
-#endif
-
 #ifdef KICKOS_CHIP_PIN_COUNT
         constexpr uint32_t PINS = KICKOS_CHIP_PIN_COUNT;
 
@@ -435,9 +417,6 @@ namespace kickos
             // reader already handles, rather than a Domain* the pool may have re-handed.
             t->domain = nullptr;
             t->creator_tag = ThreadPool::KILL_TAG_NONE;
-#if not KICKOS_HAVE_ASPACE
-            ram_retire(t);
-#endif
             t->gen++;
             free_put(t);
         }
@@ -1125,6 +1104,11 @@ namespace kickos
         // The dead incarnation's creator hold ends here, and its handle with it, before its
         // successor's domain is claimed: a full domain pool holds the dead one's.
         task_drop_hold(t, held);
+#if not KICKOS_HAVE_ASPACE
+        // No thread that could reach the range is left: nothing of the last incarnation is in the
+        // way, the tasks it lent a window of it included (task_decl_in_the_way).
+        ram_range_reset(t);
+#endif
         Domain* const d = domain_for(DOM_CALLER_UNPRIVILEGED | dom_caller_image(image)
                                          | dom_caller_payer(slot_of(t)),
                                      mem_base, mem_size, mem_attr, donor, err);
@@ -1586,6 +1570,16 @@ namespace kickos
             return nullptr;
         }
         return &task_links()[i].ram;
+    }
+
+    uintptr_t* task_ram_base(Task const* t)
+    {
+        int const i = slot_of(t);
+        if (i < 0)
+        {
+            return nullptr;
+        }
+        return &task_links()[i].ram_base;
     }
 #endif
 

@@ -286,7 +286,7 @@ so two entries may name one pin.
 | `accepts` | list of names | no | platform-wide limitations the composition runs with knowingly, and the grant-level ones its `dynamic_devices` need |
 | `heap` | integer | unless `board` is absent | the image's libc heap, in bytes, which the link carries and no kernel figure sets; `heap: 0` carves none |
 | `init` | mapping | no | the init's own: `priority`, which the init lowers itself to at boot, one above the kernel build's lowest when absent |
-| `budgets` | mapping | no | a figure per budget kind of the kernel build (`KICKOS_BUDGET_*`), the budget of each task that states none of that kind in place of the build's default, raised to what the task holds; `cap_slots` is refused here, a task's capability slots being `caps` |
+| `budgets` | mapping | no | a figure per budget kind of the kernel build (`KICKOS_BUDGET_*`), the budget of each task that states none of that kind in place of the build's default, raised to what the task holds; `cap_slots` is refused here, a task's capability slots being `caps`. `ram_bytes` on a board that does not translate is RAM set aside for the task, used or not, and 0 where nothing states it: a task that calls `kos_ram_alloc` states the bytes it reserves |
 | `caps` | mapping | no | the capability tables of each task that states none: `width`, the slots each thread's table takes where its spawn asks none, and `slots`, the task's `cap_slots` budget, the sum of the widths of its live threads |
 | `reserve` | mapping | no | a figure per budget kind, added to the pool that kind sizes beside every task's budget and the init's |
 | `shared` | list | no | shared regions: `name` (a `/shm` path), a nonzero `size` and `cache`, and `partition: true` for a partition region, which lives in the partition's user share and every node naming it maps |
@@ -509,7 +509,7 @@ Each refusal names the rule it breaks, the rules of each class listed after it:
   `KICKOS_ASPACE_RANGES`; on a region board, the init's blocks, shared regions, ring blocks and
   stacks against the RAM the arena is carved from, the link checking the arena itself.
   `supply.pool`, `supply.budget`, `supply.cap-table`, `supply.spawn-grants`, `supply.stack`,
-  `supply.init-windows`, `supply.reservations`, `supply.ranges`, `supply.arena`, `supply.size`;
+  `supply.init-windows`, `supply.reservations`, `supply.ranges`, `supply.arena`, `supply.ram-bytes`, `supply.size`;
   a second driver with a ring block under one task's `drivers`, or one on a build that
   translates, `supply.hosted-block`; on a chip that holds one task, a second task beside the
   init, a task's `watches` or a `shared` region, `supply.one-task`.
@@ -813,6 +813,7 @@ gap.
 init spends exactly:
 
 - a kernel task; the boot's are one idle task per kernel core and the init's;
+- on a region board, its `ram_bytes`, set aside in the arena whether it reserves them or not;
 - a memory domain on a region board where it brings a ring block or starts on request, its creator
   being free to give it one, the kernel keeping two, a mapped region being a window; on a translating board every task, the init's included, spends
   one;
@@ -864,7 +865,8 @@ stride is refused, and the init gives each thread a whole stride and never hands
 composition's figure over as a caller stack. On a region board the idle and root stacks, then the
 init's reservations in the order above, then the kernel's default stacks of
 `KICKOS_USER_STACK_SIZE` in start order, each on the stride's alignment where SP is masked, are
-carved from the chip file's arena entry, each rounded and aligned as the allocator places it; the
+carved from the chip file's arena entry, each rounded and aligned as the allocator places it, below the
+range each task's `ram_bytes` sets aside from its top; the
 heap is the link's, below the arena, and the link's `ASSERT` stays the final word on the arena.
 
 ## Beyond boot: the nested init

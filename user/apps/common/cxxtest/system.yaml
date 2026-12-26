@@ -14,6 +14,7 @@ tasks:
     priority: 2
     ceiling: 31
     authority: [memory, system, tasks]
+    budgets: { ram_bytes: 8192 }
 
   - name: peer
     program: cxxtest_peer

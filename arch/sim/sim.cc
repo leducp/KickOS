@@ -1379,6 +1379,16 @@ void* arch_ram_alloc(size_t size)
                                    sim().arena_size, rsz, ralign);
 }
 
+void* arch_ram_carve(size_t size, size_t align)
+{
+    if (sim().arena == nullptr)
+    {
+        return nullptr;
+    }
+    return kickos::ram_arena_carve(sim().arena_state, reinterpret_cast<uintptr_t>(sim().arena),
+                                   sim().arena_size, size, align);
+}
+
 // arch_domain_static_regions (kernel/domain/domain.cc) returns 0 here: start.cc states the app
 // code and data windows empty, the app being host-process memory outside the arena.
 

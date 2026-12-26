@@ -126,6 +126,8 @@ kickos_add_kseam(kickos_kseam_sysdispatch_region
           "KICKOS_PIN_FUNCTIONS={0xFFFF,0,0,0},{0xFFFF,1,0,0},{0xFFFF,1,3,0x50000000},{1,0,2,0x50000000},")
 kickos_add_unit_test(NAME sys_ram_clear SOURCES ram_clear.cc
   LIBRARIES kickos_kseam_sysdispatch_region)
+kickos_add_unit_test(NAME sys_ram_life SOURCES ram_life.cc
+  LIBRARIES kickos_kseam_sysdispatch_region)
 kickos_add_unit_test(NAME spawn_unwind SOURCES spawn_unwind.cc task_stop.cc spawn_badge.cc spawn_stdout.cc program_create.cc
   driver_create.cc spawn_refs.cc
   LIBRARIES kickos_kseam_sysdispatch_region)
@@ -188,7 +190,7 @@ kickos_add_unit_test(NAME sys_witness_on SOURCES witness_gate.cc
 target_compile_definitions(sys_witness_on PRIVATE KICKOS_WITNESS_UACCESS=1)
 kickos_add_unit_test(NAME sys_witness_off SOURCES witness_gate.cc
   LIBRARIES kickos_kseam_sysdispatch_region)
-foreach(_gate IN ITEMS sys_ram_clear spawn_unwind sys_shutdown sys_led_terminate sys_realtime sys_thread_join sys_periph_place sys_kconsole_flags sys_watch_decode sys_witness_on
+foreach(_gate IN ITEMS sys_ram_clear sys_ram_life spawn_unwind sys_shutdown sys_led_terminate sys_realtime sys_thread_join sys_periph_place sys_kconsole_flags sys_watch_decode sys_witness_on
                        sys_witness_off sys_spawn_share)
   target_link_options(${_gate} PRIVATE -Wl,--gc-sections)
 endforeach()

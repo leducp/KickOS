@@ -72,17 +72,6 @@ another test red, or the entry says what is lost.
       It closes a denial by construction: today a holder of a task's `CAP_ASPACE` can map a run at the
       identity address of free pool frames, and the kernel's placements there (`kos_ram_alloc`, spawn
       stacks) are refused until it unmaps.
-- [ ] **On a region board nothing frees an arena block or its ownership record**
-      (`kernel/mem/ramown.cc`, `arch/common/ram_arena.h`), so a task that reserves memory and is
-      restarted again and again drains the arena. Only default stacks are reused. Goes with M11.8.6:
-      one range for each task, freed whole, once the tasks it created have ended with it. To settle: a write of
-      the kernel on its way there (next entry); the range where regions are powers of two; and the init,
-      which reserves blocks for others, for the life of the system.
-- [ ] **A late write on a region backend re-proves nothing.** A deferred delivery writes the address
-      the boundary check admitted, and `mutex_owner_exit` stores to a waiter's word unchecked;
-      `word_reach_lost` exists under translation only. Establish whether a retype or a block given
-      back can take a region from a parked thread. If one can, or once a region backend can give
-      memory back, the write needs a re-check or the wait must end with the region.
 - [ ] **`kos_thread_create` returns `-KOS_ENOMEM` for two different failures**: no free thread slot
       and no memory for the stack (`kernel/syscall/syscall_thread.cc`).
       A caller cannot tell a pool limit from a full arena. Give each its own code.
@@ -153,8 +142,8 @@ What the steps M11.8.6 to M11.9.3 of `roadmap.md` still have to settle.
         the child instead of copying it.
       - The late report may run in the interrupt from another core, which must not free an address space.
 - [ ] **M11.9.3:**
-      - The compose tool sums pages and RAM bytes, which it does not today, and adds a creator's children to
-        its share.
+      - On a board with an MMU the compose tool sums pages and RAM bytes, which it does not today. On every
+        board it adds a creator's children to its share.
       - A memory domain needs a budget, or counts with the task.
       - What a dead task leaves in use is charged to its creator; its death report says how much.
 

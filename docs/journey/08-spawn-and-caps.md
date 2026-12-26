@@ -563,7 +563,9 @@ There are two ways a thread gets a stack from it:
   or the create. The `KOS_SYS_RAM_ALLOC` arm checks `AUTH_MEMORY`, then `ram_owner_alloc`
   takes the block and records which task reserved it (`kernel/include/kickos/ramown.h`): a
   later grant of that block is admitted only to its owner. The block is cleared before it is
-  returned.
+  returned. The bytes come from a range set aside for the task at boot, as large as its composition
+  states under the task: `budgets: { ram_bytes: 4096 }`. A task without that line has no range, and
+  the call returns NULL.
 - **The kernel picks one.** A spawn with `stack_base == nullptr` gets a block of
   `KICKOS_USER_STACK_SIZE` (8 KiB here). `spawn_locked` first tries the free list
   (`ThreadPool::stack_pop`, zeroing a recycled block), then `arch_ram_alloc`. Such a stack is

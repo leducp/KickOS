@@ -37,6 +37,18 @@ if(KICKOS_KERNEL_CORES GREATER 1)
       "${KICKOS_KERNEL_CORES} cores needs ${_userbench_need}: name this variant in the table above")
   endif()
 endif()
+# The block main lends its cross-task pair (XT_WORDS_BYTES). Where the arena holds none past its
+# default stacks, the heap, which the bench does not use, makes room for it.
+set(_userbench_ram 256)
+if(KICKOS_ARCH STREQUAL "sim")
+  set(_userbench_ram 4096) # a region is a host page
+endif()
+kickos_app_ram(USERBENCH_RAM ${_userbench_ram} ", ")
+set(USERBENCH_HEAP "")
+if(KICKOS_BOARD MATCHES "^(microbit|due|f411disco|blackpill)$"
+   OR (KICKOS_CHIP STREQUAL "esp32c6" AND KICKOS_AMP_OWN_IMAGE))
+  set(USERBENCH_HEAP "\nheap: 0")
+endif()
 configure_file(system.yaml.in "${CMAKE_CURRENT_BINARY_DIR}/system.yaml" @ONLY)
 
 add_executable(userbench main.cc walk.cc)

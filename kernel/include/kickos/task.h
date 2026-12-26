@@ -62,6 +62,7 @@ namespace kickos
 #endif
 #if not KICKOS_HAVE_ASPACE
         uint16_t ram;
+        uintptr_t ram_base; // its range of the arena (ramown.h), 0 for none
 #endif
 #if KICKOS_KERNEL_CORES > 1
         HeadList irq_retiring;
@@ -351,8 +352,11 @@ namespace kickos
 #if not KICKOS_HAVE_ASPACE
     // The head of the chain of RAM owner records `t`'s record pays for, as task_runs_head.
     uint16_t* task_ram_head(Task const* t);
-    // RAM_BYTES or RAM_BLOCKS of every record on that chain: every incarnation's, as nothing
-    // frees a record. O(the record's blocks). Caller holds IrqLock.
+    // Where `t`'s range of the arena starts, 0 for a task with none; null for a task outside the
+    // pool.
+    uintptr_t* task_ram_base(Task const* t);
+    // RAM_BYTES or RAM_BLOCKS of every record on that chain. O(the record's blocks). Caller holds
+    // IrqLock.
     uint32_t task_ram_usage(Task const* t, BudgetKind kind);
 #endif
 

@@ -99,6 +99,15 @@ void* arch_ram_alloc(size_t size)
     return p;
 }
 
+void* arch_ram_carve(size_t size, size_t align)
+{
+    arch_irq_state_t s = arch_irq_save();
+    void* const p = kickos::ram_arena_carve(g_arena, reinterpret_cast<uintptr_t>(__kickos_ram_start),
+                                            arch_ram_size(), size, align, BANK_LINE);
+    arch_irq_restore(s);
+    return p;
+}
+
 #if defined(KICKOS_TELEMETRY) && KICKOS_TELEMETRY
 void arch_trace_stamp_id(struct arch_context* ctx, uint16_t id)
 {

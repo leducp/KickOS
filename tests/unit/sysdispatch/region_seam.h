@@ -15,10 +15,11 @@ namespace kickos
 {
     namespace testfix
     {
-        constexpr size_t ARENA_BYTES = 2u * KICKOS_USER_STACK_SIZE;
+        constexpr size_t ARENA_BYTES = 4u * KICKOS_USER_STACK_SIZE;
         constexpr size_t REGION_MIN = 256u;
         extern unsigned char g_arena[ARENA_BYTES];
         extern size_t g_arena_used;
+        extern size_t g_arena_carved; // off its top, by arch_ram_carve
     }
 }
 

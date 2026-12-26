@@ -25,6 +25,7 @@ namespace kickos
         alignas(256) unsigned char g_arena[ARENA_BYTES];
 #endif
         size_t g_arena_used = 0;
+        size_t g_arena_carved = 0;
     }
 
     Domain* domain_kernel(void)
@@ -54,13 +55,27 @@ extern "C"
         using kickos::testfix::g_arena;
         using kickos::testfix::g_arena_used;
         size_t const extent = arch_ram_region_size(size);
-        if (g_arena_used + extent > sizeof(g_arena))
+        if (g_arena_used + extent > sizeof(g_arena) - kickos::testfix::g_arena_carved)
         {
             return nullptr;
         }
         void* const p = &g_arena[g_arena_used];
         g_arena_used += extent;
         return p;
+    }
+
+    void* arch_ram_carve(size_t size, size_t align)
+    {
+        using kickos::testfix::g_arena;
+        using kickos::testfix::g_arena_carved;
+        uintptr_t const top = reinterpret_cast<uintptr_t>(g_arena) + sizeof(g_arena) - g_arena_carved;
+        uintptr_t const at = (top - size) & ~static_cast<uintptr_t>(align - 1u);
+        if (at < reinterpret_cast<uintptr_t>(g_arena) + kickos::testfix::g_arena_used)
+        {
+            return nullptr;
+        }
+        g_arena_carved = reinterpret_cast<uintptr_t>(g_arena) + sizeof(g_arena) - at;
+        return reinterpret_cast<void*>(at);
     }
 
     uintptr_t arch_ram_base(void)

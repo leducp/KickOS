@@ -58,7 +58,7 @@ RULES = (
     "scheduling.priority", "scheduling.ceiling", "scheduling.core", "scheduling.line-core",
     "scheduling.stdout-order", "scheduling.console-driver", "scheduling.init-priority-range", "scheduling.hosted",
     "supply.pool", "supply.budget", "supply.budget-kind", "supply.ceiling", "supply.spawn-grants", "supply.cap-width",
-    "supply.stack", "supply.arena", "supply.size", "supply.init-windows", "supply.hosted-block", "supply.ranges",
+    "supply.stack", "supply.arena", "supply.ram-bytes", "supply.size", "supply.init-windows", "supply.hosted-block", "supply.ranges",
     "manifest.amp", "manifest.barrier", "manifest.description-unknown", "manifest.default-unknown",
     "manifest.bound", "manifest.console", "manifest.block-cache",
     "manifest.target", "manifest.right", "manifest.psci",

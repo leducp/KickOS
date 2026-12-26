@@ -2498,8 +2498,9 @@ one default stack of `KICKOS_USER_STACK_SIZE` for every thread slot but root's. 
 applies at each step (`ram_arena_alloc`, `arch/common/ram_arena.h`): a block is bumped up to its
 alignment, and the largest run-up skipped so far is kept as one free range that the first later
 block that fits takes. The arena never takes a block back. An exited thread's default stack returns
-to a single-size free list on the thread pool instead, so the pool's stacks are a peak figure while
-every `kos_ram_alloc` is spent for good.
+to a single-size free list on the thread pool instead, so the pool's stacks are a peak figure. The
+blocks a task takes with `kos_ram_alloc` lie in its own range, at the other end of the arena, which is
+whole again at the task's next start. Only the init's blocks are spent for good.
 
 Three link-time checks hold the arena:
 
@@ -2509,8 +2510,9 @@ Three link-time checks hold the arena:
   configure `FATAL_ERROR`, and the check reads the script the board links, a board-local override
   included.
 - The composition's own `asserts.ld` (written by `kickos_compose emit`, linked by every image of
-  that system) replays the same blocks and each declared task's default stack, naming the block that
-  does not fit.
+  that system) carves the range each task's `ram_bytes` sets aside from `__kickos_ram_end` down, then
+  replays the same blocks and each declared task's default stack below them, naming the range or the
+  block that does not fit. `__kickos_system_ranges` in the image's map is where the ranges start.
 
 Configure prints the demand the chip's asserts replay, and only the demand:
 
@@ -2555,14 +2557,16 @@ The power-of-two mode and the TLS leg pay a natural-alignment run-up, which can 
 as the request, so compute it rather than add the sizes. A base+limit backend with `KICKOS_TLS`
 off pays at most one granule per block.
 
-**The RAM owner table is a second lifetime budget on a region board.** Every block
+**The RAM owner table is a second budget on a region board.** Every block
 `kos_ram_alloc` hands out also spends a record of the RAM owner table (`ram_owners` in the system's
 pools), which names the task that reserved it (`invariants.md`,
-`arena-block-owner-is-the-reserving-task`). Nothing frees a record: a dead task's records stay
-spent. So the table bounds how many blocks the whole system may reserve over its life, not how
-many are live. A full table answers NULL from `kos_ram_alloc`, as a spent arena does, and spends
-no arena doing it. The two causes are indistinguishable from userspace, so a board whose
-allocations start answering NULL has to be checked against both. A translating board records
+`arena-block-owner-is-the-reserving-task`). A task's records come back with its blocks, at its next
+start. Only the init's, which never starts again, are spent for the whole life of the system. So
+the table holds the sum of every task's RAM_BLOCKS budget and of the blocks the init reserves,
+however often the tasks restart, and the composer sizes it to that. A task past its RAM_BLOCKS
+budget gets NULL from `kos_ram_alloc`, as one whose range has no room does, and spends no RAM doing
+it. The two causes are indistinguishable from userspace, so a task whose reservations answer NULL
+has to be checked against both its `ram_bytes` and its `ram_blocks`. A translating board records
 ownership in its per-space range list (`KICKOS_ASPACE_RANGES`) instead, and a board with no
 protection records none.
 

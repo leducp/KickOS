@@ -2,5 +2,5 @@
 # Copyright (c) 2026 Philippe Leduc
 
 add_executable(mpu_fault main.cc)
-target_link_libraries(mpu_fault PRIVATE KickOS::kickos KickOS::system_default)
+kickos_app_default_ram(mpu_fault 8192)
 kickos_emit_image(mpu_fault)

@@ -14,7 +14,7 @@ from .manifest import AUTHORITIES, read_manifest
 from .partition import admit_partition, derive_gate, place_regions
 from .subset import File, Report, line_of
 from .region import ram_align, ram_size
-from .supply import FarStdout, arena_blocks, ring_block, status_block
+from .supply import FarStdout, arena_blocks, ring_block, status_block, task_ranges
 
 # The most entries of one kind, whose last index is then 0xFFFE.
 COUNT_LIMIT = 0xFFFF
@@ -975,9 +975,71 @@ def arena_step(tag, prev, size, align, line=None):
     ]
 
 
+def range_step(tag, prev, size, align, line=None):
+    """The ld statements that carve a range of `size` on `align` through the allocator's rule
+    (arch/common/ram_arena.h ram_arena_carve, region.py RangeModel), the state after tag `tag` from
+    the state after `prev`: where the ranges start (t) and the kept piece [ss, se). The range is
+    __kickos_system_range_<tag>. A comparison is ld's 0 or 1, so a choice is a product."""
+    def sym(kind, name):
+        return "__kickos_system_range_%s_%s" % (kind, name)
+
+    at = "__kickos_system_range_%s" % tag
+    top, ss, se = sym("t", prev), sym("ss", prev), sym("se", prev)
+    fit, inner, below, skip = sym("f", tag), sym("i", tag), sym("b", tag), sym("sk", tag)
+    upper, replace = sym("u", tag), sym("rp", tag)
+    out = [
+        "%s = (%s - 0x%X) / 0x%X * 0x%X;" % (inner, se, size, align, align),
+        "%s = ((%s - %s) >= 0x%X) * (%s >= %s);" % (fit, se, ss, size, inner, ss),
+        "%s = (%s - 0x%X) / 0x%X * 0x%X;" % (below, top, size, align, align),
+        "%s = %s + 0x%X;" % (skip, below, size),
+    ]
+    if line is not None:
+        crosses = sym("x", tag)
+        out.extend([
+            "%s = (%s < 0x%X) * (%s > 0x%X);" % (crosses, below, line, skip, line),
+            "%s = %s * ((0x%X - 0x%X) / 0x%X * 0x%X) + (1 - %s) * %s;" % (
+                below, crosses, line, size, align, align, crosses, below),
+            "%s = %s * 0x%X + (1 - %s) * %s;" % (skip, crosses, line, crosses, skip),
+        ])
+    return out + [
+        "%s = %s * %s + (1 - %s) * %s;" % (at, fit, inner, fit, below),
+        "%s = %s * ((%s - %s - 0x%X) > (%s - %s));" % (upper, fit, se, inner, size, inner, ss),
+        "%s = (1 - %s) * ((%s - %s) > (%s - %s));" % (replace, fit, top, skip, se, ss),
+        "%s = %s * %s + (1 - %s) * %s;" % (sym("t", tag), fit, top, fit, below),
+        "%s = %s * %s + %s * (%s + 0x%X) + (1 - %s - %s) * %s;" % (
+            sym("ss", tag), replace, skip, upper, inner, size, replace, upper, ss),
+        "%s = %s * %s + (%s - %s) * %s + (1 - %s - %s + %s) * %s;" % (
+            sym("se", tag), replace, top, fit, upper, inner, replace, fit, upper, se),
+    ]
+
+
+def range_asserts(admitted, start, end, line):
+    """The ld statements that carve each task's range from the linked arena's end down, as
+    ram_ranges_carve does: __kickos_system_range_<declaration> is where one starts, and
+    __kickos_system_ranges where the lowest does."""
+    out = ["__kickos_system_range_%s_start = %s;" % (kind, end) for kind in ("t", "ss", "se")]
+    prev = "start"
+    for decl, task, size, align in task_ranges(admitted.tasks, admitted.manifest):
+        why = ("       \"KickOS: the arena cannot hold the %d bytes %s sets aside with its `ram_bytes` budget, "
+               "below the tasks before it and above __kickos_ram_start; the budget would have to shrink, or "
+               "the image's static footprint\")" % (size, ld_text(task.label())))
+        out.extend(range_step(str(decl), prev, size, align, line))
+        out.extend(["ASSERT(__kickos_system_range_f_%d + (__kickos_system_range_t_%s - %s >= 0x%X) > 0,"
+                    % (decl, prev, start, size), why])
+        out.extend(["ASSERT(__kickos_system_range_%d >= %s," % (decl, start), why])
+        prev = str(decl)
+    out.append("__kickos_system_ranges = __kickos_system_range_t_%s;" % prev)
+    if prev != "start":
+        out.append("ASSERT(__kickos_boot_top <= __kickos_system_ranges,")
+        out.append("       \"KickOS: past the tasks' `ram_bytes`, the arena cannot back a default stack for every "
+                   "thread slot the THREADS budgets size; a `ram_bytes` or a `threads` budget would have to "
+                   "shrink, or the image's static footprint\")")
+    return out
+
+
 def arena_asserts(admitted):
     """On a region board, each block arch_ram_alloc places, from the linked arena's start, ends at or
-    below its end; the cursor and the kept free range are symbols of this script."""
+    below the tasks' ranges; the cursor and the kept free range are symbols of this script."""
     manifest = admitted.manifest
     out = []
     if admitted.translating:
@@ -985,6 +1047,7 @@ def arena_asserts(admitted):
     start = c_symbol(manifest, "__kickos_ram_start")
     end = c_symbol(manifest, "__kickos_ram_end")
     line = admitted.chip.arena_line.get(admitted.cluster)
+    out.extend(range_asserts(admitted, start, end, line))
     out.append("__kickos_system_arena_c_start = %s;" % start)
     out.append("__kickos_system_arena_gs_start = %s;" % start)
     out.append("__kickos_system_arena_ge_start = %s;" % start)
@@ -994,10 +1057,11 @@ def arena_asserts(admitted):
             continue
         placed = "__kickos_system_arena_%d" % n
         out.extend(arena_step(str(n), prev, ram_size(want, manifest), ram_align(want, manifest), line))
-        out.append("ASSERT(%s <= %s," % (placed, end))
+        out.append("ASSERT(%s <= __kickos_system_ranges," % placed)
         out.append("       \"KickOS: the arena cannot hold %s, placed as arch_ram_alloc places it after every "
-                   "block before it, from __kickos_ram_start to __kickos_ram_end; %s, or a block before it, "
-                   "would have to shrink, or the image's static footprint\")" % (ld_text(what), ld_text(figure)))
+                   "block before it, from __kickos_ram_start to __kickos_system_ranges, below the tasks' "
+                   "`ram_bytes`; %s, or a block before it, would have to shrink, or the image's static "
+                   "footprint\")" % (ld_text(what), ld_text(figure)))
         prev = str(n)
     return out
 

@@ -901,12 +901,19 @@ uint64_t kos_cpu_clock_set(kos_pstate_t pstate);
 // Reservation alone grants no access. Pass it to spawn/task creation or
 // use kos_mem_self_grant. Other tasks cannot name this reservation directly.
 // On MMU systems the result is an unmapped task address; elsewhere it is
-// an owned arena block. Either way its bytes are zero. A memory window
+// an owned block of the task's range. Either way its bytes are zero. A memory window
 // reaches it at the address kos_window_get answers, which a translating board
 // chooses.
 // NULL can mean exhausted memory or reservation records, or the task's RAM_BYTES or RAM_BLOCKS
-// budget. Records are not freed: per address space on MMU, where the budget is the incarnation's;
-// elsewhere per declaration, every incarnation's blocks counting against its budget for the boot.
+// budget. No call frees one block: every block of a task goes at its end, and its next incarnation
+// has the whole budget again. For memory to free, use the heap.
+// Without an MMU, RAM_BYTES is RAM set aside for the task at boot, used or not, at one place for
+// every incarnation. It is 0 unless the composition states it, and this call then returns NULL: a
+// task that calls it takes a line such as `budgets: { ram_bytes: 4096 }`.
+// Nothing stops a device's DMA when its driver dies, so it may still write to the block it was
+// given. A driver stops its device before its first reservation. A block its creator lent it may
+// also be written after the creator's own restart, until the driver is back and has stopped the
+// device.
 void* kos_ram_alloc(size_t size);
 
 // Grant access to RAM reserved by the caller's task. Requires AUTH_MEMORY.

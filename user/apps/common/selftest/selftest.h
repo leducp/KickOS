@@ -804,14 +804,12 @@ namespace selftest
         (st_ram_note<A>(name), ...);
     }
 
-#if KICKOS_HAVE_ASPACE
-    // A reservation in a task of the arm's own, which that task's end gives back. Translating
-    // backends only: on a bump arena nothing gives a block back.
+    // A reservation in a task of the arm's own, which that task's end gives back. A peer the
+    // CMakeLists gives no `ram_bytes` holds none where the board does not translate.
     inline void* st_ram_own(size_t size)
     {
         return kos_ram_alloc(size);
     }
-#endif
 
     // A member of ANOTHER task gets its own copy of this image's static data, so every report
     // from one crosses on an ENDPOINT and every release crosses on a semaphore. A global

@@ -81,7 +81,7 @@ tasks:
     core: 0
     start: on_request
     authority: [memory]
-    budgets: { threads: 1, ram_bytes: 0x8000, ram_blocks: 2 }
+    budgets: { threads: 1, ram_bytes: 0x4000, ram_blocks: 1 }
 
   - name: pager
     program: budgetwit_peer

@@ -331,9 +331,19 @@ class Emitted(unittest.TestCase):
         self.assertTrue(placed[0].startswith("__kickos_system_arena_0 = "))
         self.assertIn("__kickos_system_arena_a_0 = ALIGN(__kickos_system_arena_gs_start, 0x200);", asserts)
         self.assertIn("__kickos_system_arena_b_1 = ALIGN(__kickos_system_arena_0, ", asserts)
-        self.assertEqual(asserts.count("<= __kickos_ram_end,"), len(placed))
+        self.assertEqual(asserts.count("<= __kickos_system_ranges,"), len(placed))
+        self.assertIn("__kickos_system_ranges = __kickos_system_range_t_start;", asserts)
         self.assertIn("the arena cannot hold root's boot stack", asserts)
         self.assertIn("task `sensor`'s default stack", asserts)
+
+    def test_a_task_s_ram_bytes_are_carved_off_the_top_and_bound_every_block(self):
+        source, asserts, fragment, gate = self.system(
+            "xmc4800-relax.yaml", [("budgets: { threads: 1 }\n", "budgets: { threads: 1, ram_bytes: 0x6000 }\n")])
+        self.assertIn("__kickos_system_range_t_start = __kickos_ram_end;", asserts)
+        self.assertRegex(asserts, r"__kickos_system_range_b_\d+ = \(__kickos_system_range_t_start - 0x6000\) / 0x4000 \* 0x4000;")
+        self.assertRegex(asserts, r"__kickos_system_ranges = __kickos_system_range_t_\d+;")
+        self.assertIn("ASSERT(__kickos_boot_top <= __kickos_system_ranges,", asserts)
+        self.assertRegex(asserts, r"the 24576 bytes task `\w+` sets aside")
 
     def system_heap(self, edits, manifest_edits=()):
         refusals, table, path, manifest = self.table("qemu-arm64.yaml", edits, manifest_edits)
@@ -1029,6 +1039,34 @@ class ArenaReplays(unittest.TestCase):
             done = subprocess.run([cpp, "-P", "-I", os.path.join(TREE, "arch", "common"), "-I", layout]
                                   + defs + ["-"], input=source, text=True, capture_output=True, check=True)
         return ld_eval(done.stdout, env)
+
+    def test_the_emitted_statements_carve_every_range_as_the_model_does(self):
+        rng = random.Random(11)
+        crossed = kept = 0
+        for k in range(400):
+            floor, top = 0x1000, 0x40000 - rng.randrange(0, 0x1000, 16)
+            line = None
+            if k % 2:
+                line = rng.randrange(0x4000, 0x3C000, 0x2000)
+            env = {"R_%s_start" % kind: top for kind in ("t", "ss", "se")}
+            model = region.RangeModel(floor, top, line)
+            prev = "start"
+            for n in range(8):
+                align = 32 << rng.randrange(0, 9)
+                size = rng.randrange(32, 0x5000, 32)
+                was = model.top
+                carved = model.carve(size, align)
+                if carved is None:
+                    break
+                ld_eval(" ".join(emit.range_step(str(n), prev, size, align, line))
+                        .replace("__kickos_system_range_", "R_"), env)
+                self.assertEqual([env["R_%d" % n]] + [env["R_%s_%d" % (kind, n)] for kind in ("t", "ss", "se")],
+                                 [carved, model.top, model.ss, model.se], (top, line, size, align))
+                kept += model.top == was
+                crossed += line is not None and model.top != was and carved + size <= line < was
+                prev = str(n)
+        self.assertGreater(kept, 0)
+        self.assertGreater(crossed, 0)
 
     def test_the_emitted_statements_place_every_sequence_as_the_model_does(self):
         rng = random.Random(7)

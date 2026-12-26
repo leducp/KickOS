@@ -23,6 +23,7 @@ namespace kickos
     {
         inline constexpr char const kBootIdleStack[] = "kmain: no arena for the idle stack";
         inline constexpr char const kBootRootStack[] = "kmain: no arena for the root stack";
+        inline constexpr char const kBootRamRange[] = "kmain: no arena for a task's ram_bytes";
         inline constexpr char const kBootRootRun[] = "kmain: no capability run for root";
         inline constexpr char const kConsoleAttach[] = "console_buffer_init: irq_attach failed";
         // The kernel's line on the device a published console driver's death gave back.

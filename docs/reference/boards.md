@@ -1084,7 +1084,7 @@ fit; at the 32 KiB provisioning it is a RESIDUAL, and `user/apps/common/selftest
 says so at the microbit gate. Collapsing it means taking that board's part count to one and
 re-deriving the per-region counts as a whole-suite one.
 
-- The images are `selftest`, `selftest_p2` and so on up to the board's last part (`selftest_p6` on
+- The images are `selftest`, `selftest_p2` and so on up to the board's last part (`selftest_p7` on
   `microbit`). Each is compiled with the region run it carries
   (`KICKOS_SELFTEST_FIRST_REGION`, `KICKOS_SELFTEST_LAST_REGION`), which is what elides the other
   regions' bodies. They all land in `<build>/user/apps/common/selftest/` with the usual `.elf` /
@@ -1103,8 +1103,8 @@ re-deriving the per-region counts as a whole-suite one.
   obvious way to be fooled here.
 - Configure prints what to expect, off the same expressions:
   `-- selftest: split into <P> images over <R> regions: selftest plans <N1> (region(s) 1-1), ... (<sum> together)`
-- **`microbit` is the only split board with ctest gates, and it has six:** `microbit_selftest`
-  through `microbit_selftest_p6`, each with its OWN
+- **`microbit` is the only split board with ctest gates, and it has seven:** `microbit_selftest`
+  through `microbit_selftest_p7`, each with its OWN
   `EXPECT_SKIPS` / `EXPECT_PARTIALS`. A board's sets are DERIVED in
   `tests/integration/gates/selftest.cmake` from the facts that decide them: the workers an arm
   states in its `TAP_ASK` against the workers its composition seats, the tasks it asks
@@ -1113,7 +1113,8 @@ re-deriving the per-region counts as a whole-suite one.
   retiring from the arm before is waited out by the ask, not predicted), the objects it asks for
   against main's endpoint and notification budgets, the capability slots either ask holds or its skip reason
   states against the table main has left (`tests/static/selftest_demands.py` reads the arms).
-  The arena blocks the arms use are reserved at image start, and an image whose arena cannot back
+  The blocks the arms use are reserved at image start, out of main's `ram_bytes`, which the selftest's
+  `CMakeLists.txt` states for each chip, and an image whose figure cannot back
   them leaves the arms out at build and lists them (`user/apps/common/selftest/arena_fit.py`),
   and the gate drops them from its count and sets. No set names an arm under a board
   predicate, and the `board_predicates` gate refuses one. Each image is judged against the

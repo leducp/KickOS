@@ -20,7 +20,6 @@ constexpr int SWEEPER_THREADS = 3;
 constexpr size_t RAM_BYTES_BUDGET = 16384;
 constexpr int RAM_BLOCKS_BUDGET = 3;
 constexpr size_t RELAUNCH_BLOCK = 0x4000;
-constexpr int RELAUNCH_BLOCKS = 2;
 
 // The widths declaration's tables: its threads' width, its CAP_SLOTS budget, the widths its
 // first workers ask, and the replacement's, wider than any of them.
@@ -40,8 +39,9 @@ constexpr uint8_t SWEEP_CHILD_PRIO = 3;
 constexpr uint8_t PEER_PRIO = 11;
 constexpr std::chrono::seconds CALL_BOUND{2};
 constexpr int SIBLING_SPAWNS = SIBLING_THREADS - 1;
-// The restarts the arena-drain loop takes at most.
-constexpr int RELAUNCH_CAP = 1024;
+// The starts of `relaunch`: more bytes than the RAM of an emulated board that does not translate.
+constexpr int RELAUNCH_STARTS = 260;
+constexpr uint32_t RELAUNCH_MARK = 0x5AC35AC3u;
 
 // The pager's figures: the granule, how far a probe looks, and the run it leaves in main's
 // space as it dies.
