@@ -1037,7 +1037,7 @@ after.) Frame #4 is not a caller: it is the return address the kernel planted,
 
 **Where:** `system/init/compose/entry.cc`, `kickos_init_entry`; `system/init/compose/walk.cc`,
 `Walk::run`, `Walk::boot`, `Walk::start`, `Walk::create`; `boards/qemu/composition.yaml`;
-`user/src/syscall_stubs.cc`, `kos_task_create`, `kos_watch`
+`user/src/task_create.cc`, `kos_task_create`; `user/src/syscall_stubs.cc`, `kos_watch`
 
 After the constructors, root becomes the **init**. `kickos_init_entry` walks a table that the
 build generated from the composition (`boards/qemu/composition.yaml`). For a plain application
@@ -1053,8 +1053,7 @@ tasks:
     authority: [memory, system, tasks]
 ```
 
-`Walk::boot` first lowers root to the init's priority (2) and finds the image's program with
-`kos_program_find`. `Walk::start` then calls `Walk::create`, which asks the kernel to build the
+`Walk::boot` first lowers root to the init's priority (2). `Walk::start` then calls `Walk::create`, which asks the kernel to build the
 task and start it with `kos_task_create`. Then it sets a watch on the task with
 `kos_watch`. Both are ordinary syscalls; [08](08-spawn-and-caps.md) walks them in full. (A create
 answers `-KOS_EAGAIN` while an earlier incarnation of the task is still dying; the init then

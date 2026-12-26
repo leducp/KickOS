@@ -683,16 +683,16 @@ config KICKOS_ARGV_MAX
 	range 16 1024
 	default 256
 	help
-	  The strings kos_task_create copies onto the entry thread's stack, each NUL
-	  included, and the longest name kos_program_find and an instance name take.
+	  The strings of the argv kos_task_create takes, each NUL included. More answer
+	  -KOS_EINVAL. The library packs them on its caller's stack and the kernel copies
+	  them once onto the entry thread's.
 
 config KICKOS_MAX_ARGC
 	int "Strings one task create copies"
 	range 1 256
 	default 32
 	help
-	  The longest argv kos_task_create takes. A longer one answers -KOS_EINVAL. The
-	  create reads each string with interrupts masked, so this bounds that window.
+	  The longest argv kos_task_create takes. A longer one answers -KOS_EINVAL.
 
 config KICKOS_MAX_THREAD_WINDOWS
 	int "Windows one thread may hold"

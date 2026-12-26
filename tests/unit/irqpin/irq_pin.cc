@@ -117,7 +117,7 @@ namespace
         give(w.t, pin);
         EXPECT_EQ(notify_create(w.t, &w.note), 0);
         EXPECT_EQ(claim(w.t, pin, &w.line, core), 0);
-        EXPECT_EQ(watch_call(w.t, (KOS_WATCH_IRQ << KOS_WATCH_KIND_SHIFT) | KOS_IRQ_FIRED, w.line, w.note, 0, 0), 0);
+        EXPECT_EQ(watch_call(w.t, (KOS_WATCH_IRQ << KOS_WATCH_KIND_SHIFT) | KOS_IRQ_FIRED, w.line, w.note, nullptr), 0);
         EXPECT_EQ(notify_bind(w.t, w.note), 0);
         EXPECT_EQ(trigger(w.t, pin, what), 0);
         EXPECT_EQ(irq_ack(w.t, w.line), 0);
@@ -301,7 +301,7 @@ TEST_F(IrqPin, an_edge_between_the_trigger_and_the_first_wait_is_kept)
     ASSERT_EQ(trigger(w.t, PIN, KOS_PIN_TRIGGER_RISE), 0);
     drive(PIN, true);
     EXPECT_EQ(deliver(), 0);
-    ASSERT_EQ(watch_call(w.t, (KOS_WATCH_IRQ << KOS_WATCH_KIND_SHIFT) | KOS_IRQ_FIRED, w.line, w.note, 0, 0), 0);
+    ASSERT_EQ(watch_call(w.t, (KOS_WATCH_IRQ << KOS_WATCH_KIND_SHIFT) | KOS_IRQ_FIRED, w.line, w.note, nullptr), 0);
     ASSERT_EQ(notify_bind(w.t, w.note), 0);
     EXPECT_EQ(irq_ack(w.t, w.line), 0);
     EXPECT_EQ(deliver(), 1);
@@ -427,7 +427,7 @@ TEST_F(IrqPin, a_pin_whose_holder_died_or_lent_it_on_raises_nothing_whoever_has_
         w.t->authority = AUTH_IRQ | AUTH_PINS;
         ASSERT_EQ(notify_create(w.t, &w.note), 0);
         ASSERT_EQ(claim(w.t, PIN, &w.line), 0);
-        ASSERT_EQ(watch_call(w.t, (KOS_WATCH_IRQ << KOS_WATCH_KIND_SHIFT) | KOS_IRQ_FIRED, w.line, w.note, 0, 0), 0);
+        ASSERT_EQ(watch_call(w.t, (KOS_WATCH_IRQ << KOS_WATCH_KIND_SHIFT) | KOS_IRQ_FIRED, w.line, w.note, nullptr), 0);
         ASSERT_EQ(notify_bind(w.t, w.note), 0);
         Thread* const o = holder(1, CORE_A);
         {
@@ -497,7 +497,7 @@ namespace
         give(g_racer.t, NEXT);
         ASSERT_EQ(claim(g_racer.t, PIN, &g_racer.line), 0);
         ASSERT_EQ(watch_call(g_racer.t, (KOS_WATCH_IRQ << KOS_WATCH_KIND_SHIFT) | KOS_IRQ_FIRED, g_racer.line,
-                             g_racer.note, 0, 0), 0);
+                             g_racer.note, nullptr), 0);
         ASSERT_EQ(trigger(g_racer.t, PIN, KOS_PIN_TRIGGER_RISE), 0);
         ASSERT_EQ(irq_ack(g_racer.t, g_racer.line), 0);
     }

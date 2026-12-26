@@ -253,11 +253,10 @@ namespace
 }
 
 extern "C" int kos_watch(enum kos_watch_kind kind, uint32_t events, uintptr_t source, kos_cap_t notify_cap,
-                         uintptr_t arg, kos_cap_t* out_watch)
+                         kos_cap_t* out_watch)
 {
     EXPECT_EQ(kind, KOS_WATCH_IRQ);
     EXPECT_EQ(events, KOS_IRQ_FIRED);
-    EXPECT_EQ(arg, 0u);
     EXPECT_EQ(out_watch, nullptr);
     g_calls.push_back({'w', static_cast<uint32_t>(source), notify_cap});
     return g_watch_rc;

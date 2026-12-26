@@ -55,7 +55,7 @@ namespace
                     return made;
                 }
             }
-            int const watched = kos_watch(KOS_WATCH_IRQ, KOS_IRQ_FIRED, line.cap, cfg->notify, 0, nullptr);
+            int const watched = kos_watch(KOS_WATCH_IRQ, KOS_IRQ_FIRED, line.cap, cfg->notify, nullptr);
             if (watched != 0)
             {
                 return watched;

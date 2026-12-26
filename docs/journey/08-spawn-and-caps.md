@@ -29,11 +29,10 @@ init starts `main`. `main` then does, in order:
 1. a `printf` before any console is published: its stdout, capability 0, names nothing, so the
    line goes to the kernel's own debug console.
 2. `kos_endpoint_create`: a new endpoint, and a capability to it in `main`'s own table.
-3. `kos_program_find` and `kos_task_create`: an instance of the declared task `sink`, with one
+3. `kos_task_create("appsink", ...)`: an instance of the declared task `sink`, with one
    capability granted, the endpoint with `WAIT | TRANSFER`. The declaration serves the console,
    so the create also publishes the console through `main`'s endpoint capability.
-4. `kos_handle_close` of the program capability, and `kos_cap_narrow` of the endpoint:
-   `main` gives up `WAIT`, so `sink` is the only receiver.
+4. `kos_cap_narrow` of the endpoint: `main` gives up `WAIT`, so `sink` is the only receiver.
 5. `kos::thread::create`: a thread called `worker`, whose `printf` now reaches `sink`.
 6. `kos_call` on the endpoint: `sink` answers how many bytes it counted.
 
@@ -280,7 +279,7 @@ is a free-list link (Stop 2).
 The init runs as root, unprivileged, and uses only system calls. `Walk::boot` sets up what
 the init itself keeps for the life of the system: it lowers its own priority, creates a
 notification object and binds itself to it (this is how it hears about deaths, see
-[Fault and kill](09-fault-and-kill.md)), finds its program (`kos_program_find`), reserves a
+[Fault and kill](09-fault-and-kill.md)), reserves a
 private block of RAM for its records, and, for every task that serves an endpoint and does not
 start on request, creates that endpoint and narrows its own copy to
 `SIGNAL | TRANSFER | HANDOUT` with `kos_cap_narrow`. The init never receives on a server's
@@ -338,7 +337,9 @@ above. `Walk::create` fills a `kos_task_params` from the table entry and calls
         }
 ```
 
-`program` is the program capability that `Walk::boot` got from `kos_program_find`. The
+`program` is the name of the program the task runs, from the table. The library
+(`user/src/task_create.cc`) finds the task whose program and name match and makes the system call
+with its number in the table. The
 declaration the kernel selects with `p.instance` is the static facts the composer wrote into
 the image beside the table: the priority, the priority ceiling (12, from `ceiling:` in the
 YAML), the cores and the authority. The init does not pass them. The kernel takes them from the
@@ -473,9 +474,8 @@ head is the slot number plus one, so it named slot 1 before the call and names s
 
 A **task** is a group of threads that share one memory domain and live and die together: a
 fault in one ends the whole task ([Fault and kill](09-fault-and-kill.md)). A task is always an
-instance of a declaration the composer wrote into an image. `main` finds a program capability
-with `kos_program_find` (it lands in slot 2) and asks for the instance named `sink`, so that
-`sink` can die without taking `main` along.
+instance of a declaration the composer wrote into an image. `main` asks for the instance named
+`sink` of the program `appsink`, so that `sink` can die without taking `main` along.
 
 `task_create_locked` runs the whole create under one `IrqLock`. In order:
 

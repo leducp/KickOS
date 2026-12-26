@@ -5,7 +5,7 @@
 # undefined on a board with no UART class backend.
 # grant_lookup.cc stays its own TU: it names kickos_table, which only a system target defines.
 # image_start.cc stays its own TU: the app's image links it, and root's entry names the init's.
-set(KICKOS_USER_SOURCES src/syscall_stubs.cc src/mutex.cc src/mutex_take.cc src/sem.cc
+set(KICKOS_USER_SOURCES src/syscall_stubs.cc src/task_create.cc src/mutex.cc src/mutex_take.cc src/sem.cc
                         src/cond.cc src/print.cc src/init_args.cc src/root_entry.cc src/image_start.cc src/console_ring.cc
                         src/driver_service.cc
                         src/uart_service.cc src/uart_service_dev.cc src/usb_cdc_service.cc

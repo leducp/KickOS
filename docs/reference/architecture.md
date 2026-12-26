@@ -1523,19 +1523,17 @@ feeds the slave app.
   final link of each system running it replays that command for each task running it, with the
   task's declaration and header, the system's objects every task image takes
   (`KOS_IMAGE_SYSTEM_OBJECT`) and the system's driver and client archives. On the sim a
-  program's `main` is renamed `<task>_main` there. The init finds a program by the name its
-  table states for the task, and the executable's own by the executable's name.
+  program's `main` is renamed `<task>_main` there. The table names the program or the packaged
+  driver each task runs, as the composition spells it.
 - **Images.** An image is the user code of one link with its own copy of everything it links:
   its statics, its heap, its libc state, its constructors. The init is an image of its own, so an
   app is two: image 0, the init (`KickOS::init`, its driver path, its own copy of the table and
-  its header, program `init`), and image 1, every other object of the link, whose program is the
-  app's target. On a translating board every space starts from its own copy of its image's data.
+  its header), and image 1, every other object of the link. On a translating board every space starts from its own copy of its image's data.
   Each image starts with a header (`user/include/kickos/sys/image.h`) that the final link fills
   in.
   Before root is created the kernel checks every header in place (`kernel/task/image_check.cc`),
   and a malformed one panics naming the field. Root starts from image 0's header and runs image
-  0's code over image 0's window. Every other task runs its creator's image, or the image of the
-  program its create names; its threads get that image's window as their data region, are primed
+  0's code over image 0's window. Every other task runs the image that holds its declaration; its threads get that image's window as their data region, are primed
   from that image's libc state and return into that image's exit path. An image's constructors
   run once, in the first of its threads to enter it (`kickos_image_start_once`): the init's in
   root before the walk, the app's in the entry thread of the first task the init starts. The app's
@@ -1546,12 +1544,17 @@ feeds the slave app.
   machine's cores and the device arm a spawn admits a window with. A declaration is
   `start: init`, which only the init starts, or `start: on_request`, which any creator holding
   `AUTH_TASKS` starts.
-- **Programs and their instances.** `kos_program_find(name, &prog)` mints a `CAP_PROGRAM`
-  capability on the image whose program, its CMake target, is `name` (`-KOS_ENOENT` for none).
-  `kos_task_create(prog, &params, &task)` (`struct kos_task_params`) starts a declared instance:
-  `params.instance` names it, or NULL takes the lowest-numbered one the caller may start that is
-  not live. An instance is live from its create until its task is dead, and a second create of it
-  answers `-KOS_EBUSY`; with none left the call answers `-KOS_ENOMEM`. The create never waits: an
+- **Programs and their instances.** `kos_task_create("filter", &params, &task)` (`struct
+  kos_task_params`) starts a declared task of the program `filter`: `params.instance` names it, or
+  NULL starts the first one the kernel takes. The name is the composition's: a program, `main` for
+  the executable's own, or a packaged driver. The kernel knows no name. The library
+  (`user/src/task_create.cc`) reads the table, which every image holds, and gives the kernel the
+  declaration's number, which is the task's place in the table; `kos_instance_find` answers it for
+  a `KOS_WATCH_INSTANCE` watch. The kernel refuses a number past the last declaration
+  (`-KOS_ENOENT`), and checks every right against the declaration, so a caller that skips the
+  library gains nothing. With no instance named the library asks for one after the other, so two
+  creators at once may each get a later one than the first free. An instance is live from its create
+  until its task is dead, and a second create of it answers `-KOS_EBUSY`. The create never waits: an
   instance whose last incarnation has ended but is not yet dead answers `-KOS_EAGAIN`, and a
   `KOS_WATCH_INSTANCE` watch reports when it can start again. A declaration with neither
   `restart` nor `start: on_request` starts once: a create of it after its first incarnation started
@@ -1561,9 +1564,11 @@ feeds the slave app.
   starts its entry thread at the declared priority, with the declared authority and the caller's
   `params.caps` and `params.windows` delegated as a spawn's are. The entry is the image header's
   `decl_start`, `kickos_task_entry`, and its argument is a `struct kos_task_args` at the top of
-  its own stack: argc, the declaration's index, the shared block `params.block` names, the argv
-  vector and its strings, which the kernel copies from the caller, one copy per string, at most
-  `KICKOS_ARGV_MAX` bytes; with no argv it is `{ instance name }`. A declaration naming a ready
+  its own stack: argc, the declaration's number, the shared block `params.block` names, the argv
+  vector and its strings. The library packs argv into bytes, each string named by its offset, at most
+  `KICKOS_MAX_ARGC` strings and `KICKOS_ARGV_MAX` bytes; with no argv it is `{ instance name }`. The
+  kernel copies the bytes once, onto that stack, and refuses a string that starts or ends outside
+  them (`-KOS_EINVAL`); the image's entry turns the offsets into addresses. A declaration naming a ready
   endpoint takes it from `params.caps`, so a `KOS_WATCH_TASK` watch reports a first receive on it
   whenever the watch is armed, and a watch armed after the task ended raises at once. A declared device,
   line or console asks the creator for `AUTH_MEMORY`, `AUTH_IRQ` or `AUTH_CONSOLE`.
@@ -1658,7 +1663,7 @@ hardware constrains unprivileged userspace, so this model is designed against *a
 that exist (endpoint, notification, IRQ handle, memory grant), not over-fit to one. **Status:
 every `CapType` is live**: `CAP_ENDPOINT`, `CAP_REPLY` (the one-shot reply cap, minted by
 `cap_install_reply`), `CAP_IRQ` (a tier-1 interrupt-line binding, minted by `irq_claim` -- see
-*Drivers & interrupts* above), `CAP_NOTIFY`, `CAP_PROGRAM` and `CAP_WATCH` everywhere, and
+*Drivers & interrupts* above), `CAP_NOTIFY` and `CAP_WATCH` everywhere, and
 `CAP_FRAME` (a RUN of physical frames) and `CAP_ASPACE` (an address space, named by a
 generational domain handle) only where the board translates. `CAP_KIND_MAX` is checked against
 the entry's 4-bit type field, which holds 16 values. Each object pool was added additively

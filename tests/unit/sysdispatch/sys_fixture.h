@@ -9,6 +9,7 @@
 #ifndef KICKOS_TESTS_UNIT_SYSDISPATCH_SYS_FIXTURE_H
 #define KICKOS_TESTS_UNIT_SYSDISPATCH_SYS_FIXTURE_H
 
+#include "create_args.h"
 #include "../common/seam_pools.h"
 
 #include <kickos/aspace.h>
@@ -59,7 +60,9 @@ namespace kickos
         inline constexpr size_t DEST_AT = 2560;
         inline constexpr size_t VA_WORD_AT = 3072;
         inline constexpr size_t TASK_PARAMS_AT = 3200;
-        inline constexpr size_t PROGRAM_AT = 3584;
+        inline constexpr size_t NO_ARGS_AT = 3584;
+        // An empty argv's bytes: its one NULL word.
+        inline constexpr uint32_t NO_ARGS = sizeof(uintptr_t);
         inline constexpr unsigned char DIRTY = 0xEE;
 
         inline Thread*& running()
@@ -196,7 +199,7 @@ namespace kickos
                 KSeam::SetUp();
                 domain_init();
                 declare(peer_decls().decl, PEERS);
-                program("app", reinterpret_cast<uintptr_t>(&entry));
+                decl_start(reinterpret_cast<uintptr_t>(&entry));
                 task_ = task(0);
                 seat_others();
                 main_ = member(1, MAIN_PRIO, task_);
@@ -205,12 +208,8 @@ namespace kickos
                 user_ = reserve(main_, USER_PAGES * G, 0);
                 ASSERT_NE(user_, 0u);
                 g_user_base = user_;
-                memcpy(host<char>(uva(MAIN_OUT, PROGRAM_AT)), "app", 4);
-                for (ProgramCap& c : progs_)
-                {
-                    c = {};
-                }
-                ASSERT_NE(program_for(main_), KCAP_INVALID);
+                *host<uintptr_t>(uva(MAIN_OUT, NO_ARGS_AT)) = 0;
+                g_in_flight = 0;
                 sys_seam_reset();
             }
 
@@ -406,22 +405,15 @@ namespace kickos
                 }
             }
 
-            // `t`'s capability on `app`, which it finds on its first create.
-            uint32_t program_for(Thread* t)
+            // The create of declaration `decl` the parameters at `params` name, made by `t` with an
+            // empty argv, the answer at `out`.
+            uint64_t create_call(Thread* t, uint32_t decl, uintptr_t params, uintptr_t out)
             {
-                int const i = kernel().threads.index_of(t);
-                kos_thread_t const h = kernel().threads.handle_for(i);
-                if (progs_[i].thread != h)
-                {
-                    uint32_t cap = KCAP_INVALID;
-                    if (value(call_as(t, KOS_SYS_PROGRAM_FIND, uva(MAIN_OUT, PROGRAM_AT)), &cap)
-                        != 0)
-                    {
-                        return KCAP_INVALID;
-                    }
-                    progs_[i] = {h, cap};
-                }
-                return progs_[i].cap;
+                g_in_flight = g_in_flight | (1u << decl);
+                uint64_t const rc = call_as(t, KOS_SYS_TASK_CREATE, decl, params, out,
+                                            uva(MAIN_OUT, NO_ARGS_AT), NO_ARGS);
+                g_in_flight = g_in_flight & ~(1u << decl);
+                return rc;
             }
 
             // The parameters of a create of `app` on `page`: `base`..`bytes` handed over where
@@ -450,8 +442,7 @@ namespace kickos
                 uint32_t* const out = host<uint32_t>(uva(out_page));
                 *out = KOS_TASK_NONE;
                 int32_t const rc =
-                    err(call_as(t, KOS_SYS_TASK_CREATE, program_for(t), uva(page, TASK_PARAMS_AT),
-                                uva(out_page)));
+                    err(create_call(t, free_decl(), uva(page, TASK_PARAMS_AT), uva(out_page)));
                 *task_out = static_cast<kos_task_t>(*out);
                 return rc;
             }
@@ -535,12 +526,6 @@ namespace kickos
             Task* task_ = nullptr;
             Thread* main_ = nullptr;
             uintptr_t user_ = 0;
-            struct ProgramCap
-            {
-                kos_thread_t thread = KOS_THREAD_NONE;
-                uint32_t cap = KCAP_INVALID;
-            };
-            ProgramCap progs_[KICKOS_SEAM_THREAD_SLOTS] = {};
         };
     }
 }

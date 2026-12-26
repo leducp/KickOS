@@ -32,6 +32,7 @@
 
 #include "kseam_test.h"
 #include "region_seam.h"
+#include "create_args.h"
 #include "stub_seam.h"
 #include "syscall_internal.h"
 
@@ -97,16 +98,10 @@ namespace
         kos_cap_grant caps[2];
         uint16_t dest[2];
         kos_window window;
-        char strings[32];
+        uintptr_t args[8];
         uint32_t out;
     };
     Block g_block;
-
-    char const* text(char const* s, size_t at)
-    {
-        strcpy(&g_block.strings[at], s);
-        return &g_block.strings[at];
-    }
 }
 
 namespace kickos
@@ -121,7 +116,6 @@ namespace kickos
             // thread spawn's answer for the declared device.
             bool g_saw_pending = false;
             int g_racer_rc = PROBE_UNRUN;
-            uint32_t g_prog = KCAP_INVALID;
 
             bool console_entry_pending()
             {
@@ -205,10 +199,19 @@ namespace kickos
                 g_block.caps[0].source_cap = g_other_source;
             }
 
+            // The create g_block states, with an empty argv.
+            int create_block(uint32_t decl)
+            {
+                char const* const none[] = {nullptr};
+                uint32_t const lens = pack_argv(none, g_block.args);
+                return task_create_call(decl, reinterpret_cast<uintptr_t>(&g_block.p),
+                                        reinterpret_cast<uintptr_t>(&g_block.out),
+                                        reinterpret_cast<uintptr_t>(g_block.args), lens);
+            }
+
             void create_con()
             {
-                (void)task_create_call(g_prog, reinterpret_cast<uintptr_t>(&g_block.p),
-                                       reinterpret_cast<uintptr_t>(&g_block.out));
+                (void)create_block(decl_named("con"));
             }
 
             class DriverCreate : public KSeam
@@ -220,7 +223,7 @@ namespace kickos
                     g_arena_used = 0;
                     g_decls = CONTROL;
                     declare(g_decls.decl, 3);
-                    program("app", reinterpret_cast<uintptr_t>(&decl_entry));
+                    decl_start(reinterpret_cast<uintptr_t>(&decl_entry));
                     g_block = {};
                     g_handover_probe = nullptr;
                     g_handover_begin_probe = nullptr;
@@ -241,7 +244,6 @@ namespace kickos
                     k.current(kickos_kernel_core()) = c;
                     ASSERT_TRUE(c->mpu.add(reinterpret_cast<uintptr_t>(&g_block), sizeof(g_block),
                                            ARCH_MPU_R | ARCH_MPU_W));
-                    ASSERT_EQ(program_find_call(reinterpret_cast<uintptr_t>(text("app", 0)), &prog_), 0);
                     ASSERT_EQ(notify_create(c, &note_), 0);
                     g_block.caps[0] = {note_, KOS_CAP_WAIT | KOS_CAP_SIGNAL | KOS_CAP_TRANSFER};
                     g_block.p.caps = g_block.caps;
@@ -250,10 +252,8 @@ namespace kickos
 
                 int create(char const* instance, kos_task_t* out)
                 {
-                    g_block.p.instance = text(instance, 16);
                     g_block.out = KOS_TASK_NONE;
-                    int const rc = task_create_call(prog_, reinterpret_cast<uintptr_t>(&g_block.p),
-                                                    reinterpret_cast<uintptr_t>(&g_block.out));
+                    int const rc = create_block(decl_named(instance));
                     *out = g_block.out;
                     return rc;
                 }
@@ -414,8 +414,6 @@ namespace kickos
                     IrqLock lock;
                     return irq_declared_admit(line, KOS_IRQ_EDGE, nullptr, false) == 0;
                 }
-
-                uint32_t prog_ = KCAP_INVALID;
                 uint32_t note_ = KCAP_INVALID;
                 std::vector<int> fill_;
             };
@@ -466,9 +464,8 @@ namespace kickos
             Thread* const c = sched::current();
             uint32_t const head = c->cap_free_head;
             uint32_t w = KCAP_INVALID;
-            EXPECT_EQ(watch_call(c, watch_spec(KOS_WATCH_INSTANCE, KOS_INSTANCE_STARTABLE), prog_,
-                                 note_, reinterpret_cast<uintptr_t>(text("drv", 16)),
-                                 &w),
+            EXPECT_EQ(watch_call(c, watch_spec(KOS_WATCH_INSTANCE, KOS_INSTANCE_STARTABLE),
+                                 decl_named("drv"), note_, &w),
                       -KOS_EALREADY);
             EXPECT_EQ(c->cap_free_head, head) << "the arm that found nothing in the way took a slot";
             EXPECT_TRUE(testfix::no_watch_listed())
@@ -812,8 +809,6 @@ namespace kickos
             root(AUTH_TASKS | AUTH_CONSOLE);
             console_endpoint(CAP_SIGNAL | CAP_TRANSFER | CAP_HANDOUT);
             g_decls.decl[2].flags = KOS_DECL_DRIVER | KOS_DECL_CONSOLE;
-            g_block.p.instance = text("con", 16);
-            g_prog = prog_;
             // The creator and a thread that outlives the arm.
             kernel().live = 2;
             g_handover_probe = slay_the_creator;

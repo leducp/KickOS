@@ -421,10 +421,9 @@ namespace
     }
 
 #if KICKOS_HAVE_ASPACE
-    // The same run with the waiter the entry of the peer program `prog`, reaching the handoff's
+    // The same run with the waiter the entry of the peer program, reaching the handoff's
     // word through `win`.
-    bool handoff_run_peer(Handoff* ho, kos_program_t prog, kos_window const* win,
-                          uint64_t* d_ns)
+    bool handoff_run_peer(Handoff* ho, kos_window const* win, uint64_t* d_ns)
     {
         handoff_begin(ho);
         uint64_t const t0 = kos_monotonic_now().ns;
@@ -432,7 +431,7 @@ namespace
         params.windows = win;
         params.window_count = 1;
         kos_task_t peer = KOS_TASK_NONE;
-        int const created = kickos::apps::create_peer(prog, params, &peer);
+        int const created = kickos::apps::create_peer("mutexbench_peer", params, &peer);
         auto h = kos::thread::create_caps(holder, ho, "mx_h", HOLDER_PRIO, nullptr, 0,
                                           KOS_POLICY_FIFO, std::chrono::nanoseconds{0}, 0, nullptr,
                                           nullptr, 0, HOLDER_CORES);
@@ -632,8 +631,6 @@ namespace
         bool ok = b != nullptr and kos_mem_self_grant(b, sizeof(WindowBlock), 0) == 0;
         uint32_t free_slots = 0;
         ok = ok and kos_mem_count(KOS_MEM_RANGES_FREE, &free_slots) == 0;
-        kos_program_t prog = KOS_CAP_NONE;
-        ok = ok and kos_program_find("mutexbench_peer", &prog) == 0;
         uint64_t d_ns = 0;
         bool ran = false;
         if (ok and pairs == LOAD_PAIRS and pairs != 0)
@@ -642,16 +639,12 @@ namespace
             kos_window const win = {reinterpret_cast<uintptr_t>(b),
                                     static_cast<uint32_t>(sizeof(WindowBlock)), KOS_WINDOW_MEMORY,
                                     0};
-            ran = handoff_run_peer(&b->ho, prog, &win, &d_ns);
+            ran = handoff_run_peer(&b->ho, &win, &d_ns);
         }
         load_down();
-        if (prog != KOS_CAP_NONE)
-        {
-            (void)kos_handle_close(prog);
-        }
         if (not ok)
         {
-            kos::print("  mutex-handoff-window: SKIP (no block or no peer program)\n");
+            kos::print("  mutex-handoff-window: SKIP (no block)\n");
             return;
         }
         if (not load_stood("mutex-handoff-window", pairs))

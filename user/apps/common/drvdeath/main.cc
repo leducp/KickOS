@@ -207,21 +207,14 @@ namespace
     // The faulter's run: 0 once its task is dead.
     int run_faulter()
     {
-        kos_program_t prog = KOS_CAP_NONE;
-        int rc = kos_program_find("drvdeath_fault", &prog);
-        if (rc != 0)
-        {
-            return rc;
-        }
         kos_task_params fp = {};
         kos_task_t task = KOS_TASK_NONE;
-        rc = kickos::apps::create_peer(prog, fp, &task);
+        int rc = kickos::apps::create_peer("drvdeath_fault", fp, &task);
         if (rc == 0)
         {
             int status = 0;
             rc = kickos::apps::wait_dead(task, &status, std::chrono::seconds{2});
         }
-        (void)kos_handle_close(prog);
         return rc;
     }
 }

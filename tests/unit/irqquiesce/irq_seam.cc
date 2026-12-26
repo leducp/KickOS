@@ -385,7 +385,7 @@ namespace kickos
     }
 
     // The INSTANCE half: no program is nameable here.
-    int instance_watch_source(Thread*, uint32_t, uintptr_t, size_t*)
+    int instance_watch_admit(Thread*, uint32_t)
     {
         return -KOS_EBADF;
     }

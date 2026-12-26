@@ -26,7 +26,6 @@ namespace kickos::init
         bool translating; // each task in a space of its own, its stack block its data region
         bool sp_masked;   // every thread stack one stride, which the kernel hands out
         bool multicore;   // more than one kernel core: a line's claimer pins itself to its core
-        char const* program; // the program the user tasks are instances of
     };
 
     // A start's answer where it waits on its instance's watch rather than failing.
@@ -92,8 +91,8 @@ namespace kickos::init
         TaskRecord& record(uint16_t i);
         // The init's notification, whose bit i%32 a watch on task i raises.
         kos_cap_t notify() const;
-        // The program every declared task is an instance of.
-        kos_program_t program() const;
+        // The program task `i` runs, from the table's strings.
+        char const* program(uint16_t i) const;
 
         // Panics naming the kernel call, the task (KOS_TABLE_NONE for none) and its answer.
         [[noreturn]] void refused(char const* step, uint16_t task, char const* answer) const;
@@ -102,10 +101,10 @@ namespace kickos::init
         // Watches task `i`'s instance `handle` into `copy`: its end, its death and, for a task
         // serving an endpoint, its readiness. kos_watch's answer.
         int watch(uint16_t i, kos_task_t handle, kos_cap_t copy);
-        // After a create or a claim of task `i` answered -KOS_EAGAIN: arms the INSTANCE watch on
-        // `program` into `copy`. PARKED with the watch in the record, 0 where nothing is in the way
+        // After a create or a claim of task `i` answered -KOS_EAGAIN: arms its INSTANCE watch
+        // into `copy`. PARKED with the watch in the record, 0 where nothing is in the way
         // and one more try is final, or the watch's refusal.
-        int park(uint16_t i, kos_program_t program, kos_cap_t copy);
+        int park(uint16_t i, kos_cap_t copy);
         // Reserves `size` bytes with kos_ram_alloc, refusing a null answer.
         void* reserve(uint32_t size, char const* step, uint16_t task) const;
 
@@ -177,7 +176,6 @@ namespace kickos::init
         Build build_;
         uint16_t ends_;
         kos_cap_t notify_;
-        kos_program_t program_;
         PrivateRecord* private_;
         Report reports_[REPORTS];
         uint16_t report_count_;

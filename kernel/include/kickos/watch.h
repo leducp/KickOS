@@ -18,15 +18,13 @@ namespace kickos
 
     // kos_watch for `c`: 0, or the first refusal in the order <kickos/sys.h> lists. An INSTANCE
     // watch's handle goes to *out_cap, which no other kind touches.
-    int watch_call(Thread* c, uint32_t spec, uintptr_t source, uint32_t notify_cap, uintptr_t arg,
+    int watch_call(Thread* c, uint32_t spec, uintptr_t source, uint32_t notify_cap,
                    uint32_t* out_cap);
 
-    // The declaration of program capability `prog`'s instance named by the user string at
-    // `name`, admitted to `c` exactly as a create of it is, into *decl: 0, or -KOS_EBADF,
-    // -KOS_EPERM (no KOS_AUTH_TASKS), -KOS_EFAULT, -KOS_EINVAL, -KOS_ENOENT (the name), -KOS_EPERM
-    // (the declaration's admission, or one that starts once and has started). Caller holds
-    // IrqLock.
-    int instance_watch_source(Thread* c, uint32_t prog, uintptr_t name, size_t* decl);
+    // Whether `c` may watch declaration `decl`, admitted exactly as a create of it is: 0, or
+    // -KOS_EPERM (no KOS_AUTH_TASKS), -KOS_ENOENT (no such declaration), -KOS_EPERM (the
+    // declaration's admission, or one that starts once and has started). Caller holds IrqLock.
+    int instance_watch_admit(Thread* c, uint32_t decl);
 }
 
 #endif

@@ -155,8 +155,8 @@ namespace kickos
                     p->cap_count = 1;
                     uint32_t* const o = host<uint32_t>(uva(MAIN_OUT));
                     *o = KOS_TASK_NONE;
-                    int32_t const rc = err(call_as(main_, KOS_SYS_TASK_CREATE, program_for(main_),
-                                                   uva(MAIN_PARAMS, TASK_PARAMS_AT), uva(MAIN_OUT)));
+                    int32_t const rc = err(create_call(main_, free_decl(), uva(MAIN_PARAMS, TASK_PARAMS_AT),
+                                                       uva(MAIN_OUT)));
                     *out = static_cast<kos_task_t>(*o);
                     return rc;
                 }
@@ -168,16 +168,14 @@ namespace kickos
                     return watch_named("drv");
                 }
 
-                // The same on the instance `instance` names, of at most three characters.
+                // The same on the instance `instance` names.
                 int64_t watch_named(char const* instance)
                 {
-                    char* const name = host<char>(uva(EDIT_PARAMS, PROGRAM_AT));
-                    memcpy(name, instance, strlen(instance) + 1u);
                     uint32_t cap = KCAP_INVALID;
                     int32_t const rc =
                         value(call_as(main_, KOS_SYS_WATCH,
                                       watch_spec(KOS_WATCH_INSTANCE, KOS_INSTANCE_STARTABLE),
-                                      program_for(main_), watch_copy_, uva(EDIT_PARAMS, PROGRAM_AT)),
+                                      decl_named(instance), watch_copy_),
                               &cap);
                     if (rc != 0)
                     {
@@ -443,7 +441,7 @@ namespace kickos
             // Ends a wait that opens no window, so a case fails and does not hang.
             constexpr uint32_t GAPS_ENOUGH = 200u;
 
-            uintptr_t g_create[3] = {};
+            uintptr_t g_create[4] = {};
 
             Thread* g_built_entry = nullptr;
 
@@ -513,16 +511,17 @@ namespace kickos
                     p->caps = reinterpret_cast<kos_cap_grant const*>(uva(MAIN_PARAMS, CAPS_AT));
                     p->cap_count = 2;
                     *host<uint32_t>(uva(MAIN_OUT)) = KOS_TASK_NONE;
-                    g_create[0] = program_for(main_);
+                    g_create[0] = free_decl();
                     g_create[1] = uva(MAIN_PARAMS, TASK_PARAMS_AT);
                     g_create[2] = uva(MAIN_OUT);
+                    g_create[3] = uva(MAIN_OUT, NO_ARGS_AT);
                 }
 
                 int32_t create_console_drv(kos_task_t* out)
                 {
                     stage_create();
-                    int32_t const rc = err(call_as(main_, KOS_SYS_TASK_CREATE, g_create[0],
-                                                   g_create[1], g_create[2]));
+                    int32_t const rc = err(create_call(main_, static_cast<uint32_t>(g_create[0]),
+                                                       g_create[1], g_create[2]));
                     *out = static_cast<kos_task_t>(*host<uint32_t>(uva(MAIN_OUT)));
                     return rc;
                 }
@@ -581,7 +580,8 @@ namespace kickos
             peer_enters();
             ASSERT_TRUE(g_peer_inside);
             run_noreturn([]() {
-                (void)call_as(running(), KOS_SYS_TASK_CREATE, g_create[0], g_create[1], g_create[2]);
+                (void)call_as(running(), KOS_SYS_TASK_CREATE, g_create[0], g_create[1], g_create[2],
+                              g_create[3], NO_ARGS);
             });
             on_window(nullptr);
             EXPECT_TRUE(g_waited_open) << "fixture: the create opened no window";
@@ -607,7 +607,7 @@ namespace kickos
             g_core = 1;
             int const claimed = irq_claim(main_, OTHER_CORE_LINE, 0, &other);
             int64_t const watched = watch_call(main_, watch_spec(KOS_WATCH_IRQ, KOS_IRQ_FIRED),
-                                               other, main_note_, 0, 0);
+                                               other, main_note_, 0);
             g_core = 0;
             main_->affinity = 1u;
             running() = main_;

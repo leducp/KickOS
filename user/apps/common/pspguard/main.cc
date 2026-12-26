@@ -813,12 +813,6 @@ int main(int, char**)
     }
 #endif
 #if PG_SPLIM
-    kos_program_t prog = KOS_CAP_NONE;
-    if (kos_program_find(KICKOS_PSPGUARD_PEER_NAME, &prog) != 0)
-    {
-        kos::print("[pspguard] ERROR: no wild program\n");
-        return 1;
-    }
     char arg_text[4][24];
     ksnprintf(arg_text[0], sizeof(arg_text[0]), "%p", reinterpret_cast<void*>(g_arm.stack_lo));
     ksnprintf(arg_text[1], sizeof(arg_text[1]), "%p", reinterpret_cast<void*>(g_arm.stack_hi));
@@ -837,7 +831,7 @@ int main(int, char**)
     params.stack = st;
     params.stack_size = STACK_BYTES;
     kos_task_t victim = KOS_TASK_NONE;
-    if (kickos::apps::create_peer(prog, params, &victim) != 0)
+    if (kickos::apps::create_peer(KICKOS_PSPGUARD_PEER_NAME, params, &victim) != 0)
     {
         kos::print("[pspguard] ERROR: wild spawn refused\n");
         return 1;
@@ -847,7 +841,6 @@ int main(int, char**)
     {
     }
     (void)kos_task_slay(victim);
-    (void)kos_handle_close(prog);
 #if KICKOS_PSPGUARD_MODE == 6
     Arm volatile const* const back = static_cast<Arm volatile const*>(mem);
     g_arm.canary_at = back->canary_at;

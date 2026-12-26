@@ -98,7 +98,6 @@ namespace
         h.version = KOS_IMAGE_VERSION;
         h.size = sizeof(kos_image_header);
         h.build_id = BUILD;
-        h.program = 0x8300;
         h.code_start = 0x8000;
         h.code_end = 0x10000;
         h.window_start = 0x208000;
@@ -415,7 +414,6 @@ namespace
         h.code_end = 0x20000;
         h.start = 0x10001;
         h.thread_return = 0x10001;
-        h.program = 0x10100;
         h.stamp = 0x10100;
         h.data_load = 0x11000;
         h.ctor_start = h.ctor_end = 0x12000;
@@ -549,27 +547,11 @@ namespace
         EXPECT_EQ(check(h), ImageCheck::EH_FRAME);
     }
 
-    TEST(ImageCheck, program)
-    {
-        kos_image_header h = image();
-        h.program = 0;
-        EXPECT_EQ(check(h), ImageCheck::PROGRAM);
-    }
-
     TEST(ImageCheck, stamp)
     {
         kos_image_header h = image();
         h.stamp = 0x2000;
         EXPECT_EQ(check(h), ImageCheck::STAMP);
-    }
-
-    TEST(ImageCheck, program_with_no_nul_in_the_code_span)
-    {
-        kos_image_header h = image();
-        h.program = CODE_END - 8u;
-        unterminated_tail(h.program);
-        EXPECT_EQ(check(h), ImageCheck::PROGRAM);
-        restore_tail(h.program);
     }
 
     TEST(ImageCheck, stamp_with_no_nul_in_the_code_span)

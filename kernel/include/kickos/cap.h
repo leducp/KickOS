@@ -96,7 +96,6 @@ namespace kickos
                       // and holds no reference on it (no refcount)
         CAP_NOTIFY,   // a notification object; `obj` names a slot in the notification pool.
                       // CapEntry::badge carries this cap's BADGE (cap_badge_seat below)
-        CAP_PROGRAM,  // a program; `obj` is its image's index, a static record with no refcount
         CAP_WATCH,    // an INSTANCE watch (kernel/task/start_watch.cc): `obj` names the
                       // notification it raises, by a counted reference; the badge and the spare
                       // sequence bits carry its bit and declaration, and `obj_gen` holds its

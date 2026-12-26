@@ -442,8 +442,9 @@ namespace
         a.words[0] = 2;
         a.words[1] = static_cast<uintptr_t>(seam::task(name) - tasks);
         a.words[2] = 0;
-        a.words[3] = reinterpret_cast<uintptr_t>(name);
-        a.words[4] = reinterpret_cast<uintptr_t>(arg1);
+        uintptr_t const vector = reinterpret_cast<uintptr_t>(&a.words[3]);
+        a.words[3] = reinterpret_cast<uintptr_t>(name) - vector;
+        a.words[4] = reinterpret_cast<uintptr_t>(arg1) - vector;
         a.words[5] = 0;
         return a;
     }

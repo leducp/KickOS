@@ -51,19 +51,13 @@ int main(int, char**)
         kos::print("[taskleave] ERROR: the live space count is unreadable\n");
         return 1;
     }
-    kos_program_t prog = KOS_CAP_NONE;
-    if (kos_program_find("taskleave_peer", &prog) != 0)
-    {
-        kos::print("[taskleave] ERROR: no peer program\n");
-        return 1;
-    }
     int destroys = 0;
     for (int round = 0; round < ROUNDS; round++)
     {
         // The peer parks its closer, so its space is live from here until its leaver runs.
         kos_task_params params = {};
         kos_task_t group = KOS_TASK_NONE;
-        if (kickos::apps::create_peer(prog, params, &group) != 0)
+        if (kickos::apps::create_peer("taskleave_peer", params, &group) != 0)
         {
             kos::print("[taskleave] ERROR: no task slot\n");
             return 1;
@@ -101,7 +95,6 @@ int main(int, char**)
             destroys++;
         }
     }
-    (void)kos_handle_close(prog);
 
     char msg[96];
     ksnprintf(msg, sizeof(msg), "[taskleave] space destroys: %d of %d rounds\n", destroys, ROUNDS);

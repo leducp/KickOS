@@ -32,13 +32,12 @@ namespace kickos
         // Where the whole generation of the object a kind's handle names comes from.
         enum class CapGen : uint8_t
         {
-            NONE,          // CAP_EMPTY alone
-            NO_OBJECT,     // a kind this build has no object of
-            POOL,          // the slot of the row's pool
-            DOMAIN,        // the domain slot, whose space an address-space capability names
-            THREAD,        // the parked caller's thread slot, or a far caller's reply record
-            STATIC_RECORD, // a build-time program's image record, which no slot reuse takes
-            PINNED         // the entry's own reference keeps its object: live while it exists
+            NONE,      // CAP_EMPTY alone
+            NO_OBJECT, // a kind this build has no object of
+            POOL,      // the slot of the row's pool
+            DOMAIN,    // the domain slot, whose space an address-space capability names
+            THREAD,    // the parked caller's thread slot, or a far caller's reply record
+            PINNED     // the entry's own reference keeps its object: live while it exists
         };
 
         // A kind's generation source, the budget its objects draw on (NO_BUDGET for a kind whose
@@ -69,7 +68,6 @@ namespace kickos
             {CapType::CAP_ASPACE, CapGen::DOMAIN, NO_BUDGET, nullptr},
             {CapType::CAP_NOTIFY, CapGen::POOL, BudgetKind::NOTIFICATIONS,
              &kickos_kernel_pools.notifies.arrays},
-            {CapType::CAP_PROGRAM, CapGen::STATIC_RECORD, NO_BUDGET, nullptr},
             {CapType::CAP_WATCH, CapGen::PINNED, NO_BUDGET, &kickos_kernel_pools.notifies.arrays},
         };
 
@@ -253,10 +251,6 @@ namespace kickos
             {
                 return; // names a thread by generational handle: holds no pool refcount
             }
-            case CapType::CAP_PROGRAM:
-            {
-                return; // a static record
-            }
             case CapType::CAP_IRQ:
             {
                 irq_ref_drop(obj_handle, held);
@@ -413,10 +407,6 @@ namespace kickos
                 return; // neither parks a waiter, so a close strands nothing
             }
 #endif
-            case CapType::CAP_PROGRAM:
-            {
-                return;
-            }
             case CapType::CAP_IRQ:
             {
                 // NOTHING. A waiter parks on the NOTIFICATION and not on the line, so closing
@@ -1122,7 +1112,6 @@ namespace kickos
         {
         case CapGen::NONE:
         case CapGen::NO_OBJECT:
-        case CapGen::STATIC_RECORD:
         case CapGen::PINNED:
         {
             return 0;
@@ -1209,10 +1198,6 @@ namespace kickos
         else if (want == CapType::CAP_NOTIFY)
         {
             p = kernel().notifies.resolve_at(e->obj, e->obj_gen);
-        }
-        else if (want == CapType::CAP_PROGRAM)
-        {
-            p = const_cast<kos_image_header*>(image_program(e->obj));
         }
 #if KICKOS_HAVE_ASPACE
         else if (want == CapType::CAP_FRAME)

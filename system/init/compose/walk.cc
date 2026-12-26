@@ -72,7 +72,6 @@ namespace kickos::init
         , build_{build}
         , ends_{KOS_TABLE_NONE}
         , notify_{KOS_CAP_NONE}
-        , program_{KOS_CAP_NONE}
         , private_{nullptr}
         , reports_{}
         , report_count_{0}
@@ -122,9 +121,9 @@ namespace kickos::init
         return notify_;
     }
 
-    kos_program_t Walk::program() const
+    char const* Walk::program(uint16_t i) const
     {
-        return program_;
+        return &strings_[tasks_[i].program];
     }
 
     void Walk::refused(char const* step, uint16_t task, char const* answer) const
@@ -199,7 +198,6 @@ namespace kickos::init
 
         check(kos_notify_create(&notify_), "kos_notify_create", KOS_TABLE_NONE);
         check(kos_notify_bind(notify_), "kos_notify_bind", KOS_TABLE_NONE);
-        check(kos_program_find(build_.program, &program_), "kos_program_find", KOS_TABLE_NONE);
 
         // The order of the reservations is the arena's, which admission replays.
         uint32_t const private_size = (count + header_->region_count) * KICKOS_INIT_PRIVATE_RECORD_SIZE;
@@ -324,14 +322,14 @@ namespace kickos::init
         {
             events = events | KOS_TASK_READY;
         }
-        return kos_watch(KOS_WATCH_TASK, events, handle, copy, 0, nullptr);
+        return kos_watch(KOS_WATCH_TASK, events, handle, copy, nullptr);
     }
 
-    int Walk::park(uint16_t i, kos_program_t program, kos_cap_t copy)
+    int Walk::park(uint16_t i, kos_cap_t copy)
     {
         // Written KOS_CAP_NONE on every refusal.
-        int const rc = kos_watch(KOS_WATCH_INSTANCE, KOS_INSTANCE_STARTABLE, program, copy,
-                                 reinterpret_cast<uintptr_t>(name(i)), &record(i).startwait);
+        int const rc = kos_watch(KOS_WATCH_INSTANCE, KOS_INSTANCE_STARTABLE, i, copy,
+                                 &record(i).startwait);
         if (rc == -KOS_EALREADY)
         {
             return 0;
@@ -528,23 +526,8 @@ namespace kickos::init
             return rc;
         }
         // A line the last incarnation held retires with its record, which the watch reports.
-        kos_table_task const& t = tasks_[s.task];
-        kos_program_t program = program_;
-        if (t.program != KOS_TABLE_NO_STRING)
-        {
-            s.step = "kos_program_find";
-            rc = kos_program_find(strings_ + t.program, &program);
-            if (rc != 0)
-            {
-                return rc;
-            }
-        }
         s.step = "kos_watch";
-        rc = park(s.task, program, s.copy);
-        if (t.program != KOS_TABLE_NO_STRING)
-        {
-            (void)kos_handle_close(program);
-        }
+        rc = park(s.task, s.copy);
         if (rc != 0)
         {
             return rc;
@@ -653,30 +636,16 @@ namespace kickos::init
             p.stack = r.block;
             p.stack_size = t.stack;
         }
-        // A program task runs the program its record names, found for this create alone.
-        kos_program_t program = program_;
-        if (t.program != KOS_TABLE_NO_STRING)
-        {
-            int const found = kos_program_find(strings_ + t.program, &program);
-            if (found != 0)
-            {
-                return found;
-            }
-        }
-        int rc = kos_task_create(program, &p, &s.handle);
+        int rc = kos_task_create(program(s.task), &p, &s.handle);
         if (rc == -KOS_EAGAIN)
         {
             s.step = "kos_watch";
-            rc = park(s.task, program, s.copy);
+            rc = park(s.task, s.copy);
             if (rc == 0)
             {
                 s.step = "kos_task_create";
-                rc = kos_task_create(program, &p, &s.handle);
+                rc = kos_task_create(program(s.task), &p, &s.handle);
             }
-        }
-        if (t.program != KOS_TABLE_NO_STRING)
-        {
-            (void)kos_handle_close(program);
         }
         return rc;
     }

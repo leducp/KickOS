@@ -94,7 +94,8 @@ namespace kickos
             };
 
             Thread* g_creator = nullptr;
-            uint32_t g_program = KCAP_INVALID;
+            uint32_t g_decl = 0;
+            uintptr_t g_args = 0;
             uintptr_t g_params = 0;
             uintptr_t g_out = 0;
 
@@ -143,7 +144,8 @@ namespace kickos
             p->caps = reinterpret_cast<kos_cap_grant const*>(uva(MAIN_PARAMS, CAPS_AT));
             p->cap_count = 1;
             g_creator = main_;
-            g_program = program_for(main_);
+            g_decl = free_decl();
+            g_args = uva(MAIN_OUT, NO_ARGS_AT);
             g_params = uva(MAIN_PARAMS, TASK_PARAMS_AT);
             g_out = uva(MAIN_OUT);
             g_wire.clear();
@@ -151,7 +153,7 @@ namespace kickos
             on_window(kill_mid_handover);
             run_noreturn([]() {
                 uint64_t const rc =
-                    syscall_dispatch(KOS_SYS_TASK_CREATE, g_program, g_params, g_out, 0, 0);
+                    syscall_dispatch(KOS_SYS_TASK_CREATE, g_decl, g_params, g_out, g_args, NO_ARGS);
                 printf("the create answered %d\n", err(rc));
                 sched::exit_current(0, sched::EXIT_RETURN);
             });

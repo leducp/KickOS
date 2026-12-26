@@ -24,8 +24,6 @@ extern "C"
 
 #define KOS_TABLE_MAGIC 0x54534F4Bu
 #define KOS_TABLE_NONE 0xFFFFu
-// A string offset standing for none.
-#define KOS_TABLE_NO_STRING 0xFFFFFFFFu
 
 // kos_table_header.flags
 enum kos_table_flags
@@ -159,7 +157,8 @@ struct kos_table_task
     uint16_t first_watch; // ref[]: the tasks it watches
     uint16_t watch_count;
     uint16_t host; // a hosted driver's host task, or KOS_TABLE_NONE
-    // The program a program task runs, a string, or KOS_TABLE_NO_STRING for the executable's.
+    // The program it runs, a string, as its composition names it: a program, `main` for the
+    // executable's own, or a packaged driver.
     uint32_t program;
     uint16_t first_pin; // pin[]: the pins the init gives it, its hosted drivers' among them
     uint16_t pin_count;

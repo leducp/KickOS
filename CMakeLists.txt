@@ -858,10 +858,10 @@ if(TARGET kickos_kernel)
     kickos_export_name(kickos_string _kickos_string_name)
     target_link_libraries(kickos_kernel_leaf INTERFACE "$<TARGET_OBJECTS:${_kickos_string_name}>")
   endif()
-  # Every executable linking the kernel is an image, and carries its header (<kickos/sys/image.h>).
+  # Every executable linking the kernel is an image: its own copy of the source carries its stamp.
   target_sources(kickos_kernel_leaf INTERFACE
     "$<$<STREQUAL:$<TARGET_PROPERTY:TYPE>,EXECUTABLE>:$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/user/src/image_header.c>$<INSTALL_INTERFACE:$<INSTALL_PREFIX>/${KICKOS_CMAKE_DIR}/image_header.c>>")
-  # And the init image's header beside it.
+  # And the init image's header (<kickos/sys/image.h>) beside it.
   target_sources(kickos_kernel_leaf INTERFACE
     "$<$<STREQUAL:$<TARGET_PROPERTY:TYPE>,EXECUTABLE>:$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/user/src/init_image_header.c>$<INSTALL_INTERFACE:$<INSTALL_PREFIX>/${KICKOS_CMAKE_DIR}/init_image_header.c>>")
   # Every system target's table defines the symbol (<kickos/sys/table.h>), so a link of none
@@ -1217,7 +1217,7 @@ install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/tools/compose/pyproject.toml"
 # kickos.cmake include()s driver_geometry.cmake, driver_metadata.cmake, heap_symbol.cmake,
 # qemu_cpu.cmake and compose.cmake list-dir-relative, so they must land
 # beside it, as must rights.h, whose slot-mask width driver_metadata.cmake reads, image_header.c,
-# which KickOS::kernel compiles into every image, the image link with the names it renames, and
+# which each image's header is compiled from, the image link with the names it renames, and
 # the esptool image.
 install(FILES
           "${CMAKE_CURRENT_BINARY_DIR}/KickOSConfig.cmake"

@@ -32,7 +32,7 @@ THREAD_FIELDS = ("priority", "min_stack", "user_stack", "idle_stack", "root_stac
 INIT_FIELDS = ("status_record_size", "private_record_size", "free_regions")
 THREAD_ENTRY_FIELDS = ("name", "priority", "stack", "caps")
 # The layouts of the emitted table emit.py writes.
-TABLE_LAYOUTS = (8,)
+TABLE_LAYOUTS = (9,)
 
 
 class BudgetKind:

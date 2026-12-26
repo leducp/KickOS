@@ -52,7 +52,7 @@ namespace kickos
 {
     // The INSTANCE watch's source half lives beside the create in syscall_thread.cc, which only
     // the dispatch gates compile: here no program instance is nameable.
-    __attribute__((weak)) int instance_watch_source(Thread*, uint32_t, uintptr_t, size_t*)
+    __attribute__((weak)) int instance_watch_admit(Thread*, uint32_t)
     {
         return -KOS_ENOENT;
     }
@@ -422,9 +422,7 @@ namespace kickos
         {
             kos_task_decl const* g_decls = nullptr;
             size_t g_decl_count = 0;
-            char const* g_program = nullptr;
             uintptr_t g_decl_start = 0;
-            kos_image_header g_program_header = {};
         }
 
         void declare(kos_task_decl const* decls, size_t count)
@@ -433,17 +431,15 @@ namespace kickos
             g_decl_count = count;
         }
 
-        void program(char const* name, uintptr_t decl_start)
+        void decl_start(uintptr_t entry)
         {
-            g_program = name;
-            g_decl_start = decl_start;
+            g_decl_start = entry;
         }
 
         void reset()
         {
             g_decls = nullptr;
             g_decl_count = 0;
-            g_program = nullptr;
             g_decl_start = 0;
             // Disable gap injection before resetting traces or taking scheduler locks.
             g_gap_watch = false;
@@ -998,11 +994,6 @@ namespace kickos
         return 0;
     }
 
-    bool image_same_program(size_t a, size_t b)
-    {
-        return a == b;
-    }
-
     void image_thread_return_select(size_t)
     {
     }
@@ -1021,19 +1012,5 @@ namespace kickos
     {
         return reinterpret_cast<kos_decl_grant const*>(reinterpret_cast<char const*>(testfix::g_decls)
                                                        + d->grants);
-    }
-
-    char const* image_program_name(int)
-    {
-        return testfix::g_program;
-    }
-
-    kos_image_header const* image_program(int i)
-    {
-        if (i != 0 or testfix::g_program == nullptr)
-        {
-            return nullptr;
-        }
-        return &testfix::g_program_header;
     }
 }

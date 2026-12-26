@@ -56,7 +56,6 @@ namespace fake
         NOTIFY,
         ENDPOINT,
         LINE,
-        PROGRAM,
         WATCH // an INSTANCE watch
     };
 

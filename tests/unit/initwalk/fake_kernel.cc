@@ -1430,35 +1430,16 @@ static int spawn_thread(struct kos_thread_params const* params, kos_task_t into,
                         size_t call);
 static void publish(kos_cap_t ep, int64_t served_by);
 
-int kos_program_find(char const* name, kos_program_t* out_prog)
-{
-    size_t const call = record("kos_program_find", {});
-    g_calls[call].text = name;
-    *out_prog = KOS_CAP_NONE;
-    int const rc = scripted(call);
-    if (rc != 1)
-    {
-        return finish(call, rc);
-    }
-    if (table_full())
-    {
-        return finish(call, -KOS_EMFILE);
-    }
-    g_objects.push_back(Object{Kind::PROGRAM, 0u, 0u, -1, false, -1});
-    *out_prog = install(g_objects.size() - 1u, KOS_CAP_TRANSFER, -1);
-    return finish(call, 0);
-}
-
 // kernel/syscall/syscall_thread.cc, task_create_call: the named declaration, an empty task from it,
 // and its entry thread spawned into it at the declared priority with the declared authority.
-int kos_task_create(kos_program_t prog, struct kos_task_params const* params, kos_task_t* out_task)
+int kos_task_create(char const* program, struct kos_task_params const* params, kos_task_t* out_task)
 {
     uintptr_t pin = 0;
     if (params->pin_count != 0u)
     {
         pin = params->pins[0];
     }
-    size_t const call = record("kos_task_create", {reinterpret_cast<uintptr_t>(params->block), params->size, prog,
+    size_t const call = record("kos_task_create", {reinterpret_cast<uintptr_t>(params->block), params->size, 0u,
                                                    params->cap_count, params->window_count, params->flags,
                                                    params->pin_count, pin});
     if (params->instance != nullptr)
@@ -1470,11 +1451,6 @@ int kos_task_create(kos_program_t prog, struct kos_task_params const* params, ko
     if (rc != 1)
     {
         return finish(call, rc);
-    }
-    int64_t const program = object_of(prog);
-    if (program < 0 or g_objects[static_cast<size_t>(program)].kind != Kind::PROGRAM)
-    {
-        return finish(call, -KOS_EBADF);
     }
     if (g_config.table == nullptr or params->instance == nullptr)
     {
@@ -1493,6 +1469,10 @@ int kos_task_create(kos_program_t prog, struct kos_task_params const* params, ko
         return finish(call, -KOS_ENOENT);
     }
     kos_table_task const& t = tasks[decl];
+    if (strcmp(&strings[t.program], program) != 0)
+    {
+        return finish(call, -KOS_ENOENT);
+    }
     bool const driver = t.driver != KOS_TABLE_NONE;
     if (driver and params->window_count != 0u)
     {
@@ -1784,20 +1764,15 @@ static int watch_line(uint32_t events, uintptr_t source, kos_cap_t notify_cap)
 }
 
 // kernel/notify/watch.cc, the INSTANCE kind: armed only where a past incarnation is in the way.
-static int watch_instance(uint32_t events, uintptr_t source, kos_cap_t notify_cap, uintptr_t arg,
+static int watch_instance(uint32_t events, uintptr_t source, kos_cap_t notify_cap,
                           kos_cap_t* out_watch)
 {
-    if (events == 0u or arg == 0u)
+    if (events == 0u)
     {
         return -KOS_EINVAL;
     }
-    Cap const* const program = find_cap(static_cast<kos_cap_t>(source));
-    if (program == nullptr or g_objects[program->object].kind != Kind::PROGRAM)
-    {
-        return -KOS_EBADF;
-    }
-    int const decl = declaration(reinterpret_cast<char const*>(arg));
-    if (decl < 0)
+    int const decl = static_cast<int>(source);
+    if (source >= g_config.table->task_count)
     {
         return -KOS_ENOENT;
     }
@@ -1835,10 +1810,10 @@ static int watch_instance(uint32_t events, uintptr_t source, kos_cap_t notify_ca
 }
 
 int kos_watch(enum kos_watch_kind kind, uint32_t events, uintptr_t source, kos_cap_t notify_cap,
-              uintptr_t arg, kos_cap_t* out_watch)
+              kos_cap_t* out_watch)
 {
     // args[5] is the handle written at out_watch, KOS_CAP_NONE where none is.
-    size_t const call = record("kos_watch", {kind, events, source, notify_cap, arg, KOS_CAP_NONE});
+    size_t const call = record("kos_watch", {kind, events, source, notify_cap, 0u, KOS_CAP_NONE});
     if (out_watch != nullptr)
     {
         *out_watch = KOS_CAP_NONE;
@@ -1871,13 +1846,9 @@ int kos_watch(enum kos_watch_kind kind, uint32_t events, uintptr_t source, kos_c
     }
     if (kind == KOS_WATCH_INSTANCE)
     {
-        int const armed = watch_instance(events, source, notify_cap, arg, out_watch);
+        int const armed = watch_instance(events, source, notify_cap, out_watch);
         g_calls[call].args[5] = *out_watch;
         return finish(call, armed);
-    }
-    if (arg != 0u)
-    {
-        return finish(call, -KOS_EINVAL);
     }
     if (kind == KOS_WATCH_TASK)
     {

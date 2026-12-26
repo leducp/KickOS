@@ -213,10 +213,6 @@ typedef uint32_t kos_task_t;
 // "No task": a task answer that names none, and kos_task_cores' own-task argument.
 #define KOS_TASK_NONE 0u
 
-// A program handle: a capability on a program of the image table, minted by kos_program_find and
-// closed with kos_handle_close.
-typedef kos_cap_t kos_program_t;
-
 // KOS_EXIT_FAULT, from <kickos/sys/exit_status.h>, is the exit code a thread killed by a CPU fault
 // reports: its task's status (kos_task_state), and the process status when it was the last
 // thread live. A clean kos_exit(139) aliases it. KOS_EXIT_CANCELLED is the code a CANCELLED thread
@@ -317,11 +313,13 @@ enum kos_syscall_nr
                                  //   enum kos_limit_kind) -> 1, 0 or status
     KOS_SYS_WORD_WAKE = 83,      // (uint32_t* word, n, units) -> waiters woken or status
     KOS_SYS_ENDPOINT_BADGE = 84, // (source endpoint cap, badge) -> VALUE kos_cap_t
-    KOS_SYS_TASK_CREATE = 85,    // (kos_program_t, struct kos_task_params*, kos_task_t* out) -> status
-    KOS_SYS_PROGRAM_FIND = 86,   // (char const* name) -> VALUE kos_program_t
+    KOS_SYS_TASK_CREATE = 85,    // (declaration, struct kos_task_params*, kos_task_t* out, args,
+                                 //   kos_task_args_pack(argc, size)) -> status. `args` is `size`
+                                 //   bytes: argc + 1 words, the first argc each a string's offset
+                                 //   in them, then the strings with their NULs
     KOS_SYS_REALTIME_NOW = 87,   // () -> ns (u64)
     KOS_SYS_REALTIME_SET = 88,   // (ns lo, ns hi) -> status
-    KOS_SYS_WATCH = 89,          // (spec, source, notify_cap, arg) -> status, or for an INSTANCE
+    KOS_SYS_WATCH = 89,          // (spec, source, notify_cap) -> status, or for an INSTANCE
                                  //   VALUE kos_cap_t
     KOS_SYS_PIN_TRIGGER_SET = 90 // (kos_pin_t, enum kos_pin_trigger) -> status
 };
@@ -374,7 +372,7 @@ enum kos_watch_kind
 {
     KOS_WATCH_TASK = 1,    // source: a kos_task_t you created; events: KOS_TASK_READY, DEAD, ENDED
     KOS_WATCH_IRQ = 2,     // source: a line capability with KOS_CAP_WAIT; events: KOS_IRQ_FIRED
-    KOS_WATCH_INSTANCE = 3 // source: a kos_program_t; arg: the instance's name; events:
+    KOS_WATCH_INSTANCE = 3 // source: a declaration's number (kos_instance_find); events:
                            // KOS_INSTANCE_STARTABLE
 };
 #define KOS_IRQ_FIRED 1u
@@ -768,7 +766,8 @@ KOS_STATIC_ASSERT(offsetof(struct kos_thread_params, policy)
                       == offsetof(struct kos_thread_params, prio) + 1,
                   "prio, policy, cap_count and flags must share one word (ABI)");
 
-// kos_task_create's parameters. Each pointer is read once, at the call.
+// kos_task_create's parameters, all read at the call. The library reads `argv` and `instance`, which
+// the kernel ignores.
 struct kos_task_params
 {
     // NULL-terminated, at most KICKOS_MAX_ARGC strings and KICKOS_ARGV_MAX bytes with their NULs,
@@ -798,12 +797,19 @@ struct kos_task_params
     uint8_t pin_count;
 };
 
-// What the entry thread's argument points at, on its own stack: argv[argc] is NULL and the
-// strings follow the vector.
+// KOS_SYS_TASK_CREATE's argument count and the size of its argument bytes in one word.
+#define KOS_TASK_ARGC_SHIFT 16
+static inline uint32_t kos_task_args_pack(uint32_t argc, uint32_t size)
+{
+    return (argc << KOS_TASK_ARGC_SHIFT) | size;
+}
+
+// What the entry thread's argument points at, on its own stack: `argv` is the create's argument
+// bytes, whose offsets the image's entry turns into addresses before anything reads them.
 struct kos_task_args
 {
     uintptr_t argc;
-    uintptr_t decl;  // the declaration's index in its image
+    uintptr_t decl;  // the declaration's number, its record's index in the table
     uintptr_t block; // the shared block kos_task_params named, or 0
     char* argv[];
 };

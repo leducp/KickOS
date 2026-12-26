@@ -422,16 +422,12 @@ namespace
     public:
         bool start(char const* role, kos_cap_grant const* caps = nullptr, uint8_t cap_count = 0)
         {
-            if (kos_program_find(LIBCRACE_PEER, &prog_) != 0)
-            {
-                return false;
-            }
             char const* const argv[] = {"peer", role, nullptr};
             kos_task_params params = {};
             params.argv = argv;
             params.caps = caps;
             params.cap_count = cap_count;
-            running_ = kickos::apps::create_peer(prog_, params, &task_) == 0;
+            running_ = kickos::apps::create_peer(LIBCRACE_PEER, params, &task_) == 0;
             return running_;
         }
 
@@ -454,16 +450,10 @@ namespace
                 (void)kos_task_slay(task_);
                 running_ = false;
             }
-            if (prog_ != KOS_CAP_NONE)
-            {
-                (void)kos_handle_close(prog_);
-                prog_ = KOS_CAP_NONE;
-            }
             return status;
         }
 
     private:
-        kos_program_t prog_ = KOS_CAP_NONE;
         kos_task_t task_ = KOS_TASK_NONE;
         bool running_ = false;
     };

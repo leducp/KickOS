@@ -24,8 +24,6 @@ namespace
 
     constexpr std::chrono::seconds DEAD_BOUND{5};
 
-    kos_program_t g_peer = KOS_CAP_NONE;
-
     // The server's call: its report, and the reply capability that ends that start.
     bool server_call(kos_cap_t svc, Report* out, kos_cap_t* reply)
     {
@@ -63,7 +61,7 @@ namespace
         {
             p.cap_count = 2;
         }
-        return kickos::apps::create_peer(g_peer, p, out);
+        return kickos::apps::create_peer("budgetwit_peer", p, out);
     }
 
     // Runs `role` in `instance` to its end and answers its report.
@@ -94,7 +92,7 @@ namespace
         {
             kos_task_t t = KOS_TASK_NONE;
             int status = -1;
-            if (kickos::apps::create_peer(g_peer, p, &t) != 0
+            if (kickos::apps::create_peer("budgetwit_peer", p, &t) != 0
                 or kickos::apps::wait_dead(t, &status, DEAD_BOUND) != 0)
             {
                 return -2;
@@ -117,9 +115,9 @@ int main(int, char**)
     bool const server_up = server_call(svc, &first, &first_reply);
 
     kos_cap_t ep = KOS_CAP_NONE;
-    if (kos_endpoint_create(&ep) != 0 or kos_program_find("budgetwit_peer", &g_peer) != 0)
+    if (kos_endpoint_create(&ep) != 0)
     {
-        harness.check(false, "the report endpoint and the peer program");
+        harness.check(false, "the report endpoint");
         return harness.verdict();
     }
 

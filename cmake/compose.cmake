@@ -249,18 +249,12 @@ function(kickos_compose system)
     target_link_libraries(${system}_task${_k} PRIVATE KickOS::kernel)
     target_compile_definitions(${system}_task${_k} PRIVATE KOS_TABLE_IMAGE_TASK=${_k}
                                                            KICKOS_IMAGE_TASK=${_k})
-    # A program's image starts at its main and names its program; another task's names the
-    # executable's.
+    # A program's image starts at its main.
     foreach(_row IN LISTS _programs)
       string(REPLACE "|" ";" _row "${_row}")
       list(GET _row 0 _pk)
-      list(GET _row 2 _program)
       if(_pk EQUAL _k)
         target_compile_definitions(${system}_task${_k} PRIVATE KICKOS_IMAGE_TASK_PROGRAM=1)
-      endif()
-      if(_pk EQUAL _k AND NOT _program STREQUAL "main")
-        target_compile_definitions(${system}_task${_k} PRIVATE
-                                   "KICKOS_IMAGE_PROGRAM_NAME=\"${_program}\"")
       endif()
     endforeach()
     list(APPEND _task_tables ${system}_task${_k})

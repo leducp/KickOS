@@ -171,7 +171,7 @@ namespace
                 {
                     return hosted_fail(name, "kos_notify_badge of a line failed\n");
                 }
-                int const rc = kos_watch(KOS_WATCH_IRQ, KOS_IRQ_FIRED, st->at[at], bit, 0, nullptr);
+                int const rc = kos_watch(KOS_WATCH_IRQ, KOS_IRQ_FIRED, st->at[at], bit, nullptr);
                 (void)kos_handle_close(bit);
                 if (rc != 0)
                 {

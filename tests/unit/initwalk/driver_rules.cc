@@ -202,11 +202,8 @@ namespace
                   std::string::npos)
             << fake::console();
         EXPECT_TRUE(fake::calls_of("kos_notify_create").size() >= 4u);
-        // The init's own program handle stays open, and each other program's goes back after its create.
-        size_t const program_closes = fake::calls_of("kos_program_find").size() - 1u;
         EXPECT_EQ(fake::calls_of("kos_notify_create").size(), fake::calls_of("kos_handle_close").size()
-                                                                   - fake::calls_of("kos_notify_badge").size()
-                                                                   - program_closes)
+                                                                   - fake::calls_of("kos_notify_badge").size())
             << "every notification a refused start made goes back";
     }
 
@@ -231,7 +228,7 @@ namespace
         ASSERT_EQ(creates.size(), 2u) << "refused, then started at the bit";
         std::vector<fake::Call> const watches = harness::instance_watches();
         ASSERT_EQ(watches.size(), 1u);
-        EXPECT_EQ(watches[0].args[2], creates[0].args[2]) << "the program the create used";
+        EXPECT_EQ(watches[0].args[2], spi) << "its number in the table";
         EXPECT_EQ(fake::spawned("spi0").size(), 1u);
         EXPECT_EQ(status("spi0").deaths, 0u);
         EXPECT_EQ(harness::watches_held(), 0u);

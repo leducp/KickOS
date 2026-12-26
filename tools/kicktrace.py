@@ -84,7 +84,7 @@ SYSCALL_NAME = {
     76: "task_state", 77: "thread_set_priority",
     79: "periph_disable", 80: "witness_uaccess", 81: "witness_rewinds",
     82: "word_wait", 83: "word_wake", 84: "endpoint_badge",
-    85: "task_create", 86: "program_find",
+    85: "task_create",
     87: "realtime_now", 88: "realtime_set", 89: "watch",
     90: "pin_trigger_set",
 }

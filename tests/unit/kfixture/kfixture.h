@@ -212,7 +212,7 @@ namespace kickos
         void declare(kos_task_decl const* decls, size_t count);
         // Image 0's program, `name`, whose declared tasks' entry threads start at `decl_start`,
         // until the next reset.
-        void program(char const* name, uintptr_t decl_start);
+        void decl_start(uintptr_t entry);
         // Takes a READY thread off its ready list, or a HANDED one out of every ring entry naming
         // it, by hand. A fixture shortcut no kernel path takes: the kernel parks only a running
         // thread.

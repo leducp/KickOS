@@ -72,7 +72,7 @@ int main(int, char**)
     say(m);
     kos_cap_t note = KOS_CAP_NONE;
     if (mux != 0 or kos_notify_create(&note) != 0
-        or kos_watch(KOS_WATCH_IRQ, KOS_IRQ_FIRED, kos_grant_irq("irq15").cap, note, 0, nullptr) != 0
+        or kos_watch(KOS_WATCH_IRQ, KOS_IRQ_FIRED, kos_grant_irq("irq15").cap, note, nullptr) != 0
         or kos_notify_bind(note) != 0)
     {
         say("[rxirq] ERROR: the line could not be bound to a notification\n");

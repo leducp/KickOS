@@ -79,8 +79,8 @@ EXPECTED = {
         ("task", {"name": "sensor"}, {"block": "0", "flags": "program"}),
         ("task", {"#": "0"}, {"name": "console"}),
         ("string", {"offset": "0"}, {"text": "console"}),
-        ("string", {"offset": "8"}, {"text": "regs"}),
-        ("string", {"offset": "13"}, {"text": "/raw/usic0/ch0"}),
+        ("string", {"offset": "19"}, {"text": "regs"}),
+        ("string", {"offset": "24"}, {"text": "/raw/usic0/ch0"}),
         ("region", {"name": "/shm/history"}, {"size": "0x40", "flags": "-"}),
         ("grant", {"kind": "region", "flags": "-"}, {"window": "0", "target": "0"}),
         ("grant", {"kind": "status"}, {"path": "/init/status", "flags": "ro", "cap_slot": "none", "window": "0",
@@ -121,7 +121,7 @@ EXPECTED = {
     ],
     "qemu-x86_64-programs.yaml": [
         ("task", {"name": "app"}, {"entry": "main", "flags": "program", "program": "app-prog"}),
-        ("task", {"name": "health"}, {"entry": "main", "flags": "program", "program": "-"}),
+        ("task", {"name": "health"}, {"entry": "main", "flags": "program", "program": "main"}),
         ("task", {"name": "sensor"}, {"entry": "main", "flags": "program", "program": "sensor"}),
     ],
     "qemu-arm64-variant.yaml": [

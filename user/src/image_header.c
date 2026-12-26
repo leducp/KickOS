@@ -11,8 +11,8 @@
  * init_image_header.c compiles this as the init's header (KICKOS_IMAGE_INIT): root's entry, no
  * declaration. Each declared task's image carries its own, compiled beside its table copy by its
  * system target with KICKOS_IMAGE_TASK, its declaration's index: that declaration alone, started
- * at its entry. The executable's own copy only names the program, unless the task runs a program
- * of another target, which KICKOS_IMAGE_PROGRAM_NAME names.
+ * at its entry. The executable's own copy holds no header, only the image's stamp, which
+ * <kickos/app.h> emits into each of its TUs.
  */
 
 #include <kickos/sys/image.h>
@@ -26,17 +26,11 @@
 #include <sys/reent.h>
 #endif
 
-#if not defined(KICKOS_APP_IMAGE) and not defined(KICKOS_IMAGE_TASK)
-#error "image_header.c is compiled into an executable, which names the image"
-#endif
-
 #ifndef KICKOS_IMAGE_INIT
 #define KICKOS_IMAGE_INIT 0
 #endif
 
-#if not defined(KICKOS_IMAGE_TASK) and not KICKOS_IMAGE_INIT
-char const kickos_image_program[] = KICKOS_APP_IMAGE;
-#else
+#if defined(KICKOS_IMAGE_TASK) or KICKOS_IMAGE_INIT
 
 #if KICKOS_ARCH_SIM
 #define KOS_IMAGE_BOUND(name) 0
@@ -74,19 +68,10 @@ void kickos_user_thread_return(void);
 #if KICKOS_IMAGE_INIT
 #define KOS_IMAGE_DECLS 0
 KOS_IMAGE_INIT_OBJECT()
-char const kickos_init_app_program[] = KICKOS_APP_IMAGE;
-#define KOS_IMAGE_PROGRAM kos_image_program
-static char const kos_image_program[] = "init";
 #define KOS_IMAGE_START kickos_root_entry
 #else
 #define KOS_IMAGE_DECLS 1
 KOS_IMAGE_TASK_OBJECT(KICKOS_IMAGE_TASK)
-#ifdef KICKOS_IMAGE_PROGRAM_NAME
-#define KOS_IMAGE_PROGRAM kos_image_program
-static char const kos_image_program[] = KICKOS_IMAGE_PROGRAM_NAME;
-#else
-#define KOS_IMAGE_PROGRAM kickos_image_program
-#endif
 #ifdef KICKOS_IMAGE_TASK_PROGRAM
 #define KOS_IMAGE_START kickos_program_entry
 #else
@@ -118,7 +103,6 @@ struct kos_image_header const kickos_image_header = {
     .version = KOS_IMAGE_VERSION,
     .size = (uint16_t)sizeof(struct kos_image_header),
     .build_id = KOS_IMAGE_BOUND(__kickos_build_id),
-    .program = (uintptr_t)KOS_IMAGE_PROGRAM,
     .code_start = KOS_IMAGE_BOUND(__kickos_image_code_start),
     .code_end = KOS_IMAGE_BOUND(__kickos_image_code_end),
     .window_start = KOS_IMAGE_BOUND(__kickos_image_window_start),

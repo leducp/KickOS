@@ -103,7 +103,6 @@ namespace kickos
         TLS_SEGMENT,
         CTOR,
         EH_FRAME,
-        PROGRAM,
         STAMP,
         DECL_SPAN,
         DECL_NAME,
@@ -151,9 +150,6 @@ namespace kickos
     // The image holding declaration i, image_count() past the last.
     size_t image_of_decl(size_t i);
 
-    // Whether images a and b run one program: their program names are equal.
-    bool image_same_program(size_t a, size_t b);
-
     // The entry the entry thread of declaration i's task takes, in its image.
     uintptr_t image_decl_start(size_t i);
 
@@ -162,12 +158,6 @@ namespace kickos
 
     // A declaration's grant_count static grants, through the kernel's view.
     kos_decl_grant const* image_decl_grants(kos_task_decl const* d);
-
-    // Image i's program name, through the kernel's view.
-    char const* image_program_name(int i);
-
-    // Image i's record, which a program capability names, or null past the published count.
-    kos_image_header const* image_program(int i);
 
     // Seats kickos_image_thread_return with image i's, which the next arch_context_init plants.
     // Caller holds IrqLock.

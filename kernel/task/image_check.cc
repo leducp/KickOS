@@ -217,10 +217,6 @@ namespace kickos
             {
                 return ImageCheck::EH_FRAME;
             }
-            if (not byte_within(h.program, code) or not string_within(b, h.program, code.end))
-            {
-                return ImageCheck::PROGRAM;
-            }
             if (not byte_within(h.stamp, code) or not string_within(b, h.stamp, code.end))
             {
                 return ImageCheck::STAMP;
@@ -595,10 +591,6 @@ namespace kickos
             case ImageCheck::EH_FRAME:
             {
                 return "eh_frame";
-            }
-            case ImageCheck::PROGRAM:
-            {
-                return "program";
             }
             case ImageCheck::STAMP:
             {

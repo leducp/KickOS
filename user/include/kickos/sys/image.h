@@ -17,7 +17,7 @@
 #include <kickos/sys/budget.h>
 
 #define KOS_IMAGE_MAGIC 0x474d494bu // "KIMG" little-endian
-#define KOS_IMAGE_VERSION 6u
+#define KOS_IMAGE_VERSION 7u
 
 // The section the header object places it in, KEEP'd first in the image by the final script.
 #define KOS_IMAGE_HEADER_SECTION ".kickos_image_header"
@@ -107,7 +107,6 @@ struct kos_image_header
     uint16_t version;
     uint16_t size;            // sizeof(struct kos_image_header)
     uintptr_t build_id;       // the final link's: equal in every image of one link
-    uintptr_t program;        // NUL-terminated name, in the code span
     uintptr_t code_start;     // text, rodata, unwind tables, templates, the .data load image
     uintptr_t code_end;
     uintptr_t window_start;   // the image's writable window: .data, .bss and the heap
@@ -146,11 +145,6 @@ struct kos_image_header
 
 // The image's own header, in the image.
 extern struct kos_image_header const kickos_image_header;
-
-// The program name of the app's images beside it, in the init's image, and the same name in
-// each of the app's.
-extern char const kickos_init_app_program[];
-extern char const kickos_image_program[];
 
 #ifdef __cplusplus
 }

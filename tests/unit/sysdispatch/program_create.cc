@@ -22,6 +22,7 @@
 #include <type_traits>
 #include <vector>
 
+#include "create_args.h"
 #include "kseam_test.h"
 #include "../common/seam_pools.h"
 #include "../common/watch_lists.h"
@@ -328,6 +329,7 @@ namespace
         kos_thread_params spawn;
         char const* argv[KICKOS_MAX_ARGC + 2];
         char strings[64];
+        uintptr_t args[KICKOS_MAX_ARGC + 2 + 64 / sizeof(uintptr_t)];
         uint32_t lock_word;
         kos_task_t out;
         uint16_t pins[2];
@@ -371,12 +373,11 @@ namespace kickos
                     KSeam::SetUp();
                     g_arena_used = 0;
                     declare(DECLS.decl, 4);
-                    program("app", reinterpret_cast<uintptr_t>(&decl_entry));
+                    decl_start(reinterpret_cast<uintptr_t>(&decl_entry));
                     g_block = {};
                 }
 
-                // A creator holding `authority`, its table holding the program at `prog_`, a
-                // member of a task whose grant tops out at `ceiling` where it is not 0, in pool
+                // A creator holding `authority`, a member of a task whose grant tops out at `ceiling` where it is not 0, in pool
                 // slot `slot`, root's at 0.
                 void creator(uint32_t authority, uint8_t ceiling = 0, int slot = 2)
                 {
@@ -393,36 +394,38 @@ namespace kickos
                     k.current(kickos_kernel_core()) = c;
                     ASSERT_TRUE(c->mpu.add(reinterpret_cast<uintptr_t>(&g_block), sizeof(g_block),
                                            ARCH_MPU_R | ARCH_MPU_W));
-                    ASSERT_EQ(program_find_call(reinterpret_cast<uintptr_t>(text("app", 32)), &prog_),
-                              0);
                 }
 
+                // The create of `instance` with argv g_block.argv, its name alone where that is empty.
                 int create(char const* instance, kos_task_t* out)
                 {
-                    g_block.p.instance = nullptr;
-                    if (instance != nullptr)
+                    char const* const own[] = {instance, nullptr};
+                    char const* const* argv = own;
+                    if (g_block.argv[0] != nullptr)
                     {
-                        g_block.p.instance = text(instance, 48);
+                        argv = g_block.argv;
                     }
+                    return create_packed(decl_named(instance), pack_argv(argv, g_block.args), out);
+                }
+
+                // The create of declaration `decl` with the argument bytes g_block.args.
+                int create_packed(uint32_t decl, uint32_t lens, kos_task_t* out)
+                {
                     g_block.out = KOS_TASK_NONE;
-                    int const rc = task_create_call(prog_, reinterpret_cast<uintptr_t>(&g_block.p),
-                                                    reinterpret_cast<uintptr_t>(&g_block.out));
+                    int const rc = task_create_call(decl, reinterpret_cast<uintptr_t>(&g_block.p),
+                                                    reinterpret_cast<uintptr_t>(&g_block.out),
+                                                    reinterpret_cast<uintptr_t>(g_block.args), lens);
                     *out = g_block.out;
                     return rc;
                 }
 
                 // `c`'s INSTANCE watch on `instance` raising notification capability `note`'s bit:
                 // its handle, or the refusal.
-                int64_t watch(Thread* c, char const* instance, uint32_t note, uint32_t prog)
+                int64_t watch(Thread* c, char const* instance, uint32_t note)
                 {
-                    uintptr_t name = 0;
-                    if (instance != nullptr)
-                    {
-                        name = reinterpret_cast<uintptr_t>(text(instance, 40));
-                    }
                     uint32_t h = KCAP_INVALID;
                     int const rc = watch_call(c, watch_spec(KOS_WATCH_INSTANCE, KOS_INSTANCE_STARTABLE),
-                                              prog, note, name, &h);
+                                              decl_named(instance), note, &h);
                     if (rc != 0)
                     {
                         return rc;
@@ -432,7 +435,7 @@ namespace kickos
 
                 int64_t watch(char const* instance, uint32_t note)
                 {
-                    return watch(sched::current(), instance, note, prog_);
+                    return watch(sched::current(), instance, note);
                 }
 
                 // A notification of `c`'s, bound to it where `bind` holds, badged copy at `bit`.
@@ -499,8 +502,8 @@ namespace kickos
                 }
 
                 // Another creator in pool slot `slot`, a member of the current creator's task,
-                // holding `authority` and the program at *prog. The current creator stays current.
-                Thread* co_creator(int slot, uint32_t authority, uint32_t* prog)
+                // holding `authority`. The current creator stays current.
+                Thread* co_creator(int slot, uint32_t authority)
                 {
                     Thread* const c = sched::current();
                     Thread* const o = seat_pool(slot, PRIO_CREATOR);
@@ -509,10 +512,6 @@ namespace kickos
                     cap_seat_authority(o, authority);
                     EXPECT_TRUE(o->mpu.add(reinterpret_cast<uintptr_t>(&g_block), sizeof(g_block),
                                            ARCH_MPU_R | ARCH_MPU_W));
-                    kernel().current(kickos_kernel_core()) = o;
-                    EXPECT_EQ(program_find_call(reinterpret_cast<uintptr_t>(text("app", 32)), prog),
-                              0);
-                    kernel().current(kickos_kernel_core()) = c;
                     return o;
                 }
 
@@ -523,9 +522,13 @@ namespace kickos
                     int const obj = cap_lookup(c, cap)->obj;
                     return kernel().notifies.refs()[kernel().notifies.live_index(obj)];
                 }
-
-                uint32_t prog_ = KCAP_INVALID;
             };
+
+            // String `i` of the argument block `a`, which holds its offset from the vector.
+            char const* argument(uintptr_t const* a, size_t i)
+            {
+                return reinterpret_cast<char const*>(&a[3]) + a[3 + i];
+            }
 
             // peer0's and peer1's declarations.
             constexpr size_t DECL_PEER0 = 1;
@@ -534,30 +537,6 @@ namespace kickos
             // A link naming a slot no fixture seats, whose thread holds no table: a walk that
             // follows it faults.
             constexpr uint16_t POISON_LINK = static_cast<uint16_t>(KICKOS_SEAM_THREAD_SLOTS << 8);
-        }
-
-        TEST_F(ProgramCreate, a_program_is_found_by_its_name_and_no_other)
-        {
-            creator(AUTH_TASKS);
-            int err = 0;
-            IrqLock lock;
-            EXPECT_NE(cap_resolve_e(sched::current(), prog_, CapType::CAP_PROGRAM, 0, &err), nullptr);
-        }
-
-        TEST_F(ProgramCreate, an_unknown_program_is_no_entry)
-        {
-            creator(AUTH_TASKS);
-            uint32_t prog = KCAP_INVALID;
-            EXPECT_EQ(program_find_call(reinterpret_cast<uintptr_t>(text("ap", 40)), &prog), -KOS_ENOENT);
-            EXPECT_EQ(prog, KOS_CAP_NONE);
-        }
-
-        TEST_F(ProgramCreate, a_name_the_caller_cannot_read_is_a_fault)
-        {
-            creator(AUTH_TASKS);
-            static char const unheld[] = "app";
-            uint32_t prog = KCAP_INVALID;
-            EXPECT_EQ(program_find_call(reinterpret_cast<uintptr_t>(unheld), &prog), -KOS_EFAULT);
         }
 
         TEST_F(ProgramCreate, the_named_instance_starts_at_its_declared_priority_with_its_name_as_argv)
@@ -574,7 +553,7 @@ namespace kickos
             EXPECT_EQ(a[0], 1u) << "argc";
             EXPECT_EQ(a[1], 1u) << "the declaration's index";
             EXPECT_EQ(a[2], 0u) << "the shared block, none named";
-            EXPECT_STREQ(reinterpret_cast<char const*>(a[3]), "peer0");
+            EXPECT_STREQ(argument(a, 0), "peer0");
             EXPECT_EQ(a[4], 0u);
         }
 
@@ -585,7 +564,6 @@ namespace kickos
             g_block.argv[1] = text("role", 8);
             g_block.argv[2] = text("x", 16);
             g_block.argv[3] = nullptr;
-            g_block.p.argv = g_block.argv;
             kos_task_t h = KOS_TASK_NONE;
             ASSERT_EQ(create("peer0", &h), 0);
             Thread* const e = entry_of(h);
@@ -595,28 +573,70 @@ namespace kickos
             size_t const bytes = (7u * sizeof(uintptr_t) + 13u + 15u) & ~size_t{15u};
             auto const a = reinterpret_cast<uintptr_t const*>(top - bytes);
             ASSERT_EQ(a[0], 3u);
-            EXPECT_STREQ(reinterpret_cast<char const*>(a[3]), "peer0");
-            EXPECT_STREQ(reinterpret_cast<char const*>(a[4]), "role");
-            EXPECT_STREQ(reinterpret_cast<char const*>(a[5]), "x");
+            EXPECT_STREQ(argument(a, 0), "peer0");
+            EXPECT_STREQ(argument(a, 1), "role");
+            EXPECT_STREQ(argument(a, 2), "x");
             EXPECT_EQ(a[6], 0u);
-            EXPECT_GE(reinterpret_cast<uintptr_t>(a[3]), reinterpret_cast<uintptr_t>(e->stack_base))
-                << "the strings are the kernel's copy on the child's stack";
         }
 
-        // The entry thread's stack top is sized by the strings' first reading. A sibling that makes
-        // one longer before the copy gets the create refused.
-        TEST_F(ProgramCreate, an_argv_string_grown_after_its_measure_is_refused)
+        // Argument bytes the library would not make. Each refusal gives back the task, the thread
+        // slot and the stack the create had taken.
+        TEST_F(ProgramCreate, argument_bytes_that_do_not_hold_their_strings_are_refused)
         {
             creator(AUTH_TASKS);
-            g_block.argv[0] = text("peer0", 0);
-            g_block.argv[1] = text("x", 8);
-            g_block.argv[2] = nullptr;
-            g_block.p.argv = g_block.argv;
-            g_domain_for_probe = []() { (void)text("longer than it was", 8); };
+            uint32_t const holds = kernel().task_holds;
+            uint32_t const peer = decl_named("peer0");
+            constexpr uint32_t WORD = sizeof(uintptr_t);
+            char const* const argv[] = {"ab", "c", nullptr};
+            uint32_t const good = pack_argv(argv, g_block.args);
+            uint32_t const size = good & 0xFFFFu;
             kos_task_t h = KOS_TASK_NONE;
-            EXPECT_EQ(create("peer0", &h), -KOS_EFAULT);
-            EXPECT_EQ(g_domain_for_probe, nullptr) << "fixture: the string never grew";
+
+            EXPECT_EQ(create_packed(peer, kos_task_args_pack(2u, 3u * WORD - 1u), &h), -KOS_EINVAL)
+                << "a vector longer than the bytes";
+            EXPECT_EQ(create_packed(peer, kos_task_args_pack(KICKOS_MAX_ARGC + 1u, 0xFFFFu), &h),
+                      -KOS_EINVAL)
+                << "a string past the count";
+            EXPECT_EQ(create_packed(peer, kos_task_args_pack(2u, 3u * WORD + KICKOS_ARGV_MAX + 1u), &h),
+                      -KOS_EINVAL)
+                << "a byte past the bound";
+            EXPECT_EQ(create_packed(peer, kos_task_args_pack(2u, size - 1u), &h), -KOS_EINVAL)
+                << "a last string with no NUL";
+            g_block.args[1] = size;
+            EXPECT_EQ(create_packed(peer, good, &h), -KOS_EINVAL) << "a string at the end of the bytes";
+            g_block.args[0] = 0;
+            g_block.args[1] = 0;
+            EXPECT_EQ(create_packed(peer, kos_task_args_pack(2u, 2u * WORD), &h), -KOS_EINVAL)
+                << "no room for the vector's last word";
+            (void)pack_argv(argv, g_block.args);
+            g_block.args[1] = ~static_cast<uintptr_t>(0);
+            EXPECT_EQ(create_packed(peer, good, &h), -KOS_EINVAL) << "a string before the bytes";
+            static uintptr_t const unheld[4] = {};
+            EXPECT_EQ(task_create_call(peer, reinterpret_cast<uintptr_t>(&g_block.p),
+                                       reinterpret_cast<uintptr_t>(&g_block.out),
+                                       reinterpret_cast<uintptr_t>(unheld), kos_task_args_pack(0u, WORD)),
+                      -KOS_EFAULT);
+
             EXPECT_EQ(h, KOS_TASK_NONE);
+            EXPECT_EQ(kernel().task_holds, holds) << "a refused create spent a task";
+            (void)pack_argv(argv, g_block.args);
+            EXPECT_EQ(create_packed(peer, good, &h), 0) << "the same bytes, whole";
+        }
+
+        TEST_F(ProgramCreate, a_number_past_the_last_declaration_is_no_entry)
+        {
+            creator(AUTH_TASKS);
+            uint32_t const lens = kos_task_args_pack(0u, sizeof(uintptr_t));
+            kos_task_t h = KOS_TASK_NONE;
+            uint32_t const past = static_cast<uint32_t>(image_decl_count());
+            for (uint32_t const decl : {past, 0xFFFFu, 0x10001u, 0xFFFFFFFFu})
+            {
+                EXPECT_EQ(create_packed(decl, lens, &h), -KOS_ENOENT) << decl;
+                EXPECT_EQ(watch_call(sched::current(), watch_spec(KOS_WATCH_INSTANCE, KOS_INSTANCE_STARTABLE),
+                                     decl, 0u, nullptr),
+                          -KOS_ENOENT)
+                    << decl;
+            }
         }
 
         TEST_F(ProgramCreate, a_task_holds_the_pins_its_create_gives_and_no_other)
@@ -890,7 +910,6 @@ namespace kickos
                 g_block.argv[i] = empty;
             }
             g_block.argv[KICKOS_MAX_ARGC + 1] = nullptr;
-            g_block.p.argv = g_block.argv;
             kos_task_t h = KOS_TASK_NONE;
             EXPECT_EQ(create("peer0", &h), -KOS_EINVAL);
             g_block.argv[KICKOS_MAX_ARGC] = nullptr;
@@ -937,19 +956,6 @@ namespace kickos
             EXPECT_EQ(kernel().task_holds, holds) << "a refused create spent a task";
         }
 
-        TEST_F(ProgramCreate, no_instance_named_starts_the_first_free_one_then_none_is_left)
-        {
-            creator(AUTH_TASKS | AUTH_IRQ);
-            kos_task_t first = KOS_TASK_NONE;
-            kos_task_t second = KOS_TASK_NONE;
-            ASSERT_EQ(create(nullptr, &first), 0);
-            ASSERT_EQ(create(nullptr, &second), 0);
-            EXPECT_STREQ(entry_of(first)->name, "peer0");
-            EXPECT_STREQ(entry_of(second)->name, "peer1");
-            kos_task_t third = KOS_TASK_NONE;
-            EXPECT_EQ(create(nullptr, &third), -KOS_ENOMEM) << "every instance it may start is live";
-        }
-
         TEST_F(ProgramCreate, a_declared_authority_the_creator_lacks_is_refused)
         {
             creator(AUTH_TASKS);
@@ -957,40 +963,7 @@ namespace kickos
             kos_task_t h = KOS_TASK_NONE;
             EXPECT_EQ(create("peer1", &h), -KOS_EPERM);
             EXPECT_EQ(kernel().task_holds, holds) << "a refused create spent a task";
-            ASSERT_EQ(create(nullptr, &h), 0);
-            EXPECT_EQ(create(nullptr, &h), -KOS_ENOMEM) << "the one it lacks the authority for is skipped";
-        }
-
-        // With no instance named and none startable, a refusal that tells never and retry from
-        // every instance live.
-        TEST_F(ProgramCreate, no_instance_named_answers_never_where_the_caller_may_start_none)
-        {
-            creator(AUTH_TASKS | AUTH_IRQ, static_cast<uint8_t>(PRIO_PEER - 1u));
-            uint32_t const holds = kernel().task_holds;
-            kos_task_t h = KOS_TASK_NONE;
-            EXPECT_EQ(create(nullptr, &h), -KOS_EPERM) << "every ceiling is above the creator's";
-            EXPECT_EQ(kernel().task_holds, holds) << "a refused create spent a task";
-        }
-
-        TEST_F(ProgramCreate, no_instance_named_answers_retry_where_one_is_still_dying)
-        {
-            creator(AUTH_TASKS | AUTH_IRQ);
-            Thread* const c = sched::current();
-            kos_task_t first = KOS_TASK_NONE;
-            kos_task_t second = KOS_TASK_NONE;
-            ASSERT_EQ(create(nullptr, &first), 0);
-            ASSERT_EQ(create(nullptr, &second), 0);
-            Thread* const e = entry_of(first);
-            ASSERT_NE(e, nullptr);
-            ASSERT_EQ(task_slay(first), 0);
-            kos_task_t h = KOS_TASK_NONE;
-            EXPECT_EQ(create(nullptr, &h), -KOS_EAGAIN)
-                << "one instance's members still die while the other is live";
-            kernel().current(kickos_kernel_core()) = e;
-            run_exit(0);
-            kernel().current(kickos_kernel_core()) = c;
-            EXPECT_EQ(create(nullptr, &h), 0);
-            EXPECT_STREQ(entry_of(h)->name, "peer0");
+            ASSERT_EQ(create("peer0", &h), 0);
         }
 
         TEST_F(ProgramCreate, an_instance_the_init_starts_is_refused_to_any_other_creator)
@@ -1247,8 +1220,6 @@ namespace kickos
             ASSERT_TRUE(w->mpu.add(reinterpret_cast<uintptr_t>(&g_block), sizeof(g_block),
                                    ARCH_MPU_R | ARCH_MPU_W));
             kernel().current(kickos_kernel_core()) = w;
-            uint32_t prog = KCAP_INVALID;
-            ASSERT_EQ(program_find_call(reinterpret_cast<uintptr_t>(text("app", 32)), &prog), 0);
             uint32_t base = KCAP_INVALID;
             uint32_t const note = note_for(w, 0u, false, &base);
             int obj = 0;
@@ -1256,7 +1227,7 @@ namespace kickos
                 IrqLock lock;
                 obj = cap_lookup(w, base)->obj;
             }
-            ASSERT_GE(watch(w, "peer0", note, prog), 0);
+            ASSERT_GE(watch(w, "peer0", note), 0);
             run_exit(0);
             kernel().current(kickos_kernel_core()) = c;
             EXPECT_TRUE(testfix::no_watch_listed()) << "the swept watch stays listed";
@@ -1289,8 +1260,7 @@ namespace kickos
         {
             creator(AUTH_TASKS);
             Thread* const c = sched::current();
-            uint32_t prog2 = KCAP_INVALID;
-            Thread* const c2 = co_creator(5, AUTH_TASKS, &prog2);
+            Thread* const c2 = co_creator(5, AUTH_TASKS);
             ASSERT_FALSE(HasFailure());
             uint32_t base = KCAP_INVALID;
             uint32_t base2 = KCAP_INVALID;
@@ -1299,18 +1269,14 @@ namespace kickos
             kos_task_t h = KOS_TASK_NONE;
             ASSERT_EQ(create("peer0", &h), 0);
             ASSERT_GE(watch("peer0", note), 0);
-            ASSERT_GE(watch(c2, "peer0", note2, prog2), 0);
+            ASSERT_GE(watch(c2, "peer0", note2), 0);
             end(h);
             EXPECT_EQ(pending(c, base), 1u << 1);
             EXPECT_EQ(pending(c2, base2), 1u << 2);
             kos_task_t first = KOS_TASK_NONE;
             EXPECT_EQ(create("peer0", &first), 0);
-            g_block.p.instance = text("peer0", 48);
-            g_block.out = KOS_TASK_NONE;
             kernel().current(kickos_kernel_core()) = c2;
-            EXPECT_EQ(task_create_call(prog2, reinterpret_cast<uintptr_t>(&g_block.p),
-                                       reinterpret_cast<uintptr_t>(&g_block.out)),
-                      -KOS_EBUSY);
+            EXPECT_EQ(create("peer0", &first), -KOS_EBUSY);
             kernel().current(kickos_kernel_core()) = c;
         }
 
@@ -1370,8 +1336,7 @@ namespace kickos
         {
             creator(AUTH_TASKS);
             Thread* const c = sched::current();
-            uint32_t prog2 = KCAP_INVALID;
-            Thread* const c2 = co_creator(5, AUTH_TASKS, &prog2);
+            Thread* const c2 = co_creator(5, AUTH_TASKS);
             uint32_t base = KCAP_INVALID;
             uint32_t base2 = KCAP_INVALID;
             uint32_t const note = note_for(c, 1u, false, &base);
@@ -1381,7 +1346,7 @@ namespace kickos
             kos_task_t h = KOS_TASK_NONE;
             ASSERT_EQ(create("peer0", &h), 0);
             ASSERT_GE(watch("peer0", note), 0);
-            int64_t const w2 = watch(c2, "peer0", note2, prog2);
+            int64_t const w2 = watch(c2, "peer0", note2);
             ASSERT_GE(w2, 0);
             ASSERT_GE(watch("peer0", other), 0);
             EXPECT_EQ(testfix::watch_list(DECL_PEER0).size(), 2u) << "one watch per thread";
@@ -1465,8 +1430,7 @@ namespace kickos
         {
             creator(AUTH_TASKS | AUTH_IRQ);
             Thread* const c = sched::current();
-            uint32_t prog2 = KCAP_INVALID;
-            Thread* const c2 = co_creator(5, AUTH_TASKS | AUTH_IRQ, &prog2);
+            Thread* const c2 = co_creator(5, AUTH_TASKS | AUTH_IRQ);
             ASSERT_EQ(kernel().threads.slots()[KICKOS_SEAM_THREAD_SLOTS - 1].caps, nullptr)
                 << "fixture: the poison names a table";
             uint32_t base = KCAP_INVALID;
@@ -1481,7 +1445,7 @@ namespace kickos
             ASSERT_EQ(create("peer1", &h1), 0);
             ASSERT_GE(watch("peer0", note), 0);
             ASSERT_GE(watch("peer1", other), 0);
-            ASSERT_GE(watch(c2, "peer1", note2, prog2), 0);
+            ASSERT_GE(watch(c2, "peer1", note2), 0);
             std::vector<uint16_t> const a = testfix::watch_list(DECL_PEER0);
             std::vector<uint16_t> const b = testfix::watch_list(DECL_PEER1);
             ASSERT_EQ(a.size(), 1u);
@@ -1516,17 +1480,16 @@ namespace kickos
             ASSERT_EQ(kernel().threads.slots()[KICKOS_SEAM_THREAD_SLOTS - 1].caps, nullptr)
                 << "fixture: the poison names a table";
             Thread* t[4] = {c, nullptr, nullptr, nullptr};
-            uint32_t progs[4] = {prog_, KCAP_INVALID, KCAP_INVALID, KCAP_INVALID};
             for (int i = 1; i < 4; i++)
             {
-                t[i] = co_creator(4 + i, AUTH_TASKS, &progs[i]);
+                t[i] = co_creator(4 + i, AUTH_TASKS);
             }
             kos_task_t h = KOS_TASK_NONE;
             ASSERT_EQ(create("peer0", &h), 0);
             uint32_t w[4] = {};
             for (int i = 0; i < 4; i++)
             {
-                int64_t const r = watch(t[i], "peer0", note_for(t[i], 1u, false), progs[i]);
+                int64_t const r = watch(t[i], "peer0", note_for(t[i], 1u, false));
                 ASSERT_GE(r, 0);
                 w[i] = static_cast<uint32_t>(r);
             }
@@ -1580,17 +1543,10 @@ namespace kickos
             uint32_t const note = note_for(c, 4u, false, &base);
             kos_task_t h = KOS_TASK_NONE;
             ASSERT_EQ(create("peer0", &h), 0);
-            EXPECT_EQ(watch(nullptr, note), -KOS_EINVAL) << "no name";
             uint32_t w = KCAP_INVALID;
-            EXPECT_EQ(watch_call(c, watch_spec(KOS_WATCH_INSTANCE, 0u), prog_, note,
-                                 reinterpret_cast<uintptr_t>(text("peer0", 40)),
-                                 &w),
+            EXPECT_EQ(watch_call(c, watch_spec(KOS_WATCH_INSTANCE, 0u), decl_named("peer0"), note, &w),
                       -KOS_EINVAL)
                 << "no event: the close disarms";
-            EXPECT_EQ(watch(c, "peer0", note, note), -KOS_EBADF) << "no program";
-            EXPECT_EQ(watch_call(c, watch_spec(KOS_WATCH_INSTANCE, KOS_INSTANCE_STARTABLE), prog_,
-                                 note, 0x10u, &w),
-                      -KOS_EFAULT);
             EXPECT_EQ(watch("peer", note), -KOS_ENOENT);
             EXPECT_EQ(watch("main", note), -KOS_EPERM) << "an instance the init alone starts";
             EXPECT_EQ(watch("peer1", note), -KOS_EPERM) << "a declared authority the caller lacks";
@@ -1672,8 +1628,7 @@ namespace kickos
             void watch_death()
             {
                 uint32_t const note = note_for(c_, 9u, true);
-                ASSERT_EQ(watch_call(c_, watch_spec(KOS_WATCH_TASK, KOS_TASK_DEAD), h_, note, 0,
-                                     0),
+                ASSERT_EQ(watch_call(c_, watch_spec(KOS_WATCH_TASK, KOS_TASK_DEAD), h_, note, 0),
                           0);
             }
 
@@ -1906,8 +1861,7 @@ namespace kickos
             ASSERT_NE(e_, nullptr);
             uint32_t base = KCAP_INVALID;
             uint32_t const note = note_for(c_, 9u, false, &base);
-            ASSERT_EQ(watch_call(c_, watch_spec(KOS_WATCH_TASK, KOS_TASK_DEAD), h_, note, 0,
-                                 0),
+            ASSERT_EQ(watch_call(c_, watch_spec(KOS_WATCH_TASK, KOS_TASK_DEAD), h_, note, 0),
                       0);
             g_block.lock_word = 0;
             {
@@ -2199,7 +2153,7 @@ namespace kickos
         {
             dying_with_spinner(false);
             uint32_t const note = note_for(c_, BIT, true);
-            ASSERT_EQ(watch_call(c_, watch_spec(KOS_WATCH_TASK, KOS_TASK_DEAD), h_, note, 0, 0), 0);
+            ASSERT_EQ(watch_call(c_, watch_spec(KOS_WATCH_TASK, KOS_TASK_DEAD), h_, note, 0), 0);
             wake_next_park(the_deadline_passes_lent);
             EXPECT_EQ(wait(1u << BIT), -KOS_ETIMEDOUT);
             EXPECT_EQ(g_lent.member_prio, PRIO_PEER) << "a live task was lent to";
@@ -2219,8 +2173,8 @@ namespace kickos
             uint32_t live_note = KCAP_INVALID;
             ASSERT_EQ(notify_badge(c_, base, 2u, &live_note), 0);
             uint32_t const spec = watch_spec(KOS_WATCH_TASK, KOS_TASK_DEAD | KOS_TASK_ENDED);
-            ASSERT_EQ(watch_call(c_, spec, h_, ended, 0, 0), 0);
-            ASSERT_EQ(watch_call(c_, spec, live, live_note, 0, 0), 0);
+            ASSERT_EQ(watch_call(c_, spec, h_, ended, 0), 0);
+            ASSERT_EQ(watch_call(c_, spec, live, live_note, 0), 0);
             ASSERT_EQ(wait(0xFFFFFFFFu), notify_wait_bits(1u << 1)) << "fixture: the end reported";
             g_owner = other;
             wake_next_park(the_deadline_passes_lent);
@@ -2235,10 +2189,9 @@ namespace kickos
         {
             creator(AUTH_TASKS);
             c_ = sched::current();
-            uint32_t progs[3] = {KCAP_INVALID, KCAP_INVALID, KCAP_INVALID};
-            Thread* const high = co_creator(4, AUTH_TASKS, &progs[0]);
-            Thread* const low = co_creator(5, AUTH_TASKS, &progs[1]);
-            Thread* const raised = co_creator(6, AUTH_TASKS, &progs[2]);
+            Thread* const high = co_creator(4, AUTH_TASKS);
+            Thread* const low = co_creator(5, AUTH_TASKS);
+            Thread* const raised = co_creator(6, AUTH_TASKS);
             uint32_t base_high = KCAP_INVALID;
             uint32_t base_low = KCAP_INVALID;
             uint32_t base_raised = KCAP_INVALID;
@@ -2247,14 +2200,14 @@ namespace kickos
             uint32_t const note_raised = note_for(raised, 3u, true, &base_raised);
             kos_task_t first = KOS_TASK_NONE;
             ASSERT_EQ(create("peer0", &first), 0);
-            ASSERT_GE(watch(raised, "peer0", note_raised, progs[2]), 0);
+            ASSERT_GE(watch(raised, "peer0", note_raised), 0);
             end(first);
             ASSERT_EQ(pending(raised, base_raised), 1u << 3) << "fixture: the first watch raised";
             ASSERT_EQ(create("peer0", &h_), 0);
             e_ = entry_of(h_);
             ASSERT_NE(e_, nullptr);
-            ASSERT_GE(watch(high, "peer0", note_high, progs[0]), 0);
-            ASSERT_GE(watch(low, "peer0", note_low, progs[1]), 0);
+            ASSERT_GE(watch(high, "peer0", note_high), 0);
+            ASSERT_GE(watch(low, "peer0", note_low), 0);
             park_on(high, base_high, 1u << 1);
             park_on(low, base_low, 1u << 2);
             low->base_prio = PRIO_SPIN;

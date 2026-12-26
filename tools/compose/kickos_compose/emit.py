@@ -59,6 +59,8 @@ class TaskEntry:
         self.entry = None
         # The CMake target a program task runs, whose `main` is its entry.
         self.program = None
+        # The name a creator starts it by: that target, or the packaged driver it runs.
+        self.runs = None
         self.driver = None
         self.stack = 0
         self.block = 0
@@ -277,9 +279,8 @@ def build(admitted):
         symbol = (task.entry_name, "program")
         if task.program is not None:
             entry.program = task.program
-            # `main` is the executable's own, which the init finds by the executable's name.
-            if task.program != "main":
-                pool.add(task.program)
+        entry.runs = task.program or task.driver
+        pool.add(entry.runs)
         if task.driver is not None:
             entry.driver = catalogue.index(task.driver)
             symbol = (task.catalogue.start, "driver")
@@ -697,10 +698,7 @@ def render(table, source, composition=None, output="table.c"):
                 flags.append("KOS_TABLE_TASK_PROGRAM")
             if flags:
                 out.append("            .flags = %s," % " | ".join(flags))
-            if task.program is not None and task.program != "main":
-                out.append("            .program = %d," % pool.offsets[task.program])
-            else:
-                out.append("            .program = KOS_TABLE_NO_STRING,")
+            out.append("            .program = %d," % pool.offsets[task.runs])
             out.append("            .core_mask = 0x%Xu," % task.core_mask)
             out.append("            .authority = %s," % bits(task.authority, AUTHORITY_BITS))
             out.append("            .first_grant = %d," % task.first_grant)
@@ -1132,16 +1130,13 @@ def dump(table):
         if task.program is not None:
             names.append("program")
         flags = names_or_dash(names)
-        program = "-"
-        if task.program is not None and task.program != "main":
-            program = task.program
         out.append("task %d name=%s entry=%s driver=%s stack=%d block=%d priority=%d ceiling=%d restart_max=%d flags=%s "
                    "core_mask=0x%X authority=%s grants=%d+%d cap_grants=%d uses=%d+%d watches=%d+%d host=%s "
                    "pins=%d+%d program=%s"
                    % (n, task.name, task.entry, none_text(task.driver), task.stack, task.block, task.priority,
                       task.ceiling, task.restart_max, flags, task.core_mask, names_or_dash(task.authority), task.first_grant, task.grant_count,
                       task.cap_grant_count, task.first_use, task.use_count, task.first_watch, task.watch_count,
-                      none_text(task.host), task.first_pin, task.pin_count, program))
+                      none_text(task.host), task.first_pin, task.pin_count, task.runs))
     for n, task in enumerate(table.tasks):
         if task.driver is None:
             continue

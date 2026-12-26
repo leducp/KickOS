@@ -270,7 +270,7 @@ class Emitted(unittest.TestCase):
         self.assertEqual(texts, None)
 
     def test_a_table_layout_the_tool_does_not_emit_is_refused(self):
-        edits = [("  table: 8\n", "  table: 7\n")]
+        edits = [("  table: 9\n", "  table: 8\n")]
         refusals, table, path, manifest = self.table("qemu-arm64.yaml", manifest_edits=edits)
         self.assertEqual(table, None)
         self.assertEqual([r.split(": ")[1] for r in refusals], ["form.version"])
@@ -659,17 +659,8 @@ class Emitted(unittest.TestCase):
     def test_cost_prints_what_the_init_spends(self):
         run = self.cost("qemu-x86_64.yaml")
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
-        self.assertEqual(run.stdout, "cap_slots 10\nendpoints 1\nnotifications 2\nthreads 3\ntasks 3\nirq_handles 0\ndomains 6\n"
+        self.assertEqual(run.stdout, "cap_slots 8\nendpoints 1\nnotifications 2\nthreads 3\ntasks 3\nirq_handles 0\ndomains 6\n"
                                      "reservations 6\nself_grants 2\n")
-
-    def test_the_init_holds_a_program_of_another_name_for_its_create(self):
-        tasks = (("sensor", "sensor"), ("app", "main"), ("health", "health"))
-        named = self.cost("qemu-x86_64.yaml", [("program: %s" % p, "program: %s-prog" % t) for t, p in tasks])
-        main = self.cost("qemu-x86_64.yaml", [("program: %s" % p, "program: main") for t, p in tasks if p != "main"])
-        self.assertEqual(named.returncode, 0, named.stdout + named.stderr)
-        self.assertEqual(main.returncode, 0, main.stdout + main.stderr)
-        self.assertIn("cap_slots 9\n", main.stdout)
-        self.assertIn("cap_slots 10\n", named.stdout)
 
     def test_the_init_holds_nothing_for_a_task_started_on_request(self):
         mains = [("program: sensor", "program: main"), ("program: health", "program: main")]

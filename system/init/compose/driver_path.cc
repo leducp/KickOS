@@ -141,13 +141,13 @@ namespace kickos::init::driver_path
             p.caps = caps;
             p.cap_dest = dest;
             p.cap_count = n;
-            rc = kos_task_create(walk.program(), &p, &handle);
+            rc = kos_task_create(walk.program(task), &p, &handle);
             if (rc == -KOS_EAGAIN)
             {
-                rc = walk.park(task, walk.program(), badged);
+                rc = walk.park(task, badged);
                 if (rc == 0)
                 {
-                    rc = kos_task_create(walk.program(), &p, &handle);
+                    rc = kos_task_create(walk.program(task), &p, &handle);
                 }
             }
         }

@@ -780,19 +780,17 @@ namespace selftest
 
     kos_cap_t g_pl_ep = KOS_CAP_NONE;
 
-    kos_program_t g_peer_prog = KOS_CAP_NONE;
-
     namespace
     {
-        int create_waiting(kos_program_t prog, kos_task_params const& p, kos_task_t* t,
+        int create_waiting(char const* program, kos_task_params const& p, kos_task_t* t,
                            kos_cap_t note)
         {
             kos_monotonic_t const until = after_us(STALL_TOLERANT_US);
             if (note == KOS_CAP_NONE)
             {
-                return kickos::apps::create_when_startable(prog, p, until, t);
+                return kickos::apps::create_when_startable(program, p, until, t);
             }
-            int const rc = kos_task_create(prog, &p, t);
+            int const rc = kos_task_create(program, &p, t);
             if (rc != -KOS_EAGAIN)
             {
                 return rc;
@@ -803,17 +801,17 @@ namespace selftest
                 return rc;
             }
             int const started
-                = kickos::apps::create_when_startable(prog, p, until, badged, PEER_START_BIT, t);
+                = kickos::apps::create_when_startable(program, p, until, badged, PEER_START_BIT, t);
             (void)kos_handle_close(badged);
             return started;
         }
     }
 
-    int peer_start(kos_task_params const& p, kos_task_t* t, kos_program_t prog, kos_cap_t note)
+    int peer_start(kos_task_params const& p, kos_task_t* t, char const* program, kos_cap_t note)
     {
         if (p.instance != nullptr)
         {
-            return create_waiting(prog, p, t, note);
+            return create_waiting(program, p, t, note);
         }
         // Named, so a peer whose last incarnation is still dying is waited out and never passed:
         // the arm's i-th task at once is on peer<i>, the budget its ask sized.
@@ -824,10 +822,10 @@ namespace selftest
         for (int at = 0; at < SELFTEST_PEERS; at++)
         {
             name[4] = static_cast<char>('0' + at);
-            int const rc = create_waiting(prog, named, t, note);
+            int const rc = create_waiting(program, named, t, note);
             if (rc == -KOS_ENOENT and at == 0)
             {
-                return create_waiting(prog, p, t, note);
+                return create_waiting(program, p, t, note);
             }
             if (rc == -KOS_ENOENT)
             {
