@@ -54,7 +54,7 @@ namespace
         g_held_off = 0;
     }
 
-    // A console is always published, as a console driver's create does; `published` says whether it
+    // A console is always published, as the hand-over to a driver does; `published` says whether it
     // is the endpoint the driver serves.
     void stage(Console* c, bool published)
     {
@@ -84,7 +84,7 @@ namespace
             published_handle = kernel().endpoints.handle_for(kernel().endpoints.index_of(console));
         }
         ASSERT_TRUE(cap_console_publish(published_handle, lock));
-        cap_console_serve(task(0), lock);
+        testfix::console_serve(task(0), lock);
         c->sender->ipc.buf = reinterpret_cast<uintptr_t>(c->sender_buf);
         c->sender->ipc.len = sizeof(c->sender_buf);
         c->sender->call_state = CALL_NONE;
@@ -156,7 +156,7 @@ TEST_F(ConsoleHeldRecv, a_serve_hands_a_driver_already_parked_the_held_record_fi
     c.ep->recv_waiters.push_back(&w->link);
     c.ep->console = EP_CONSOLE_ENDED;
 
-    cap_console_serve(task(1), lock);
+    testfix::console_serve(task(1), lock);
 
     EXPECT_EQ(w->wait_result, 4) << "the parked driver was handed nothing";
     EXPECT_EQ(std::string(wbuf, 4), "REC\n") << "a sender went ahead of the held record";
@@ -322,7 +322,7 @@ TEST_F(ConsoleHeldRecv, a_serve_passes_a_held_record_over_a_receiver_with_no_roo
     {
         IrqLock lock;
         c.ep->console = EP_CONSOLE_ENDED;
-        cap_console_serve(task(1), lock);
+        testfix::console_serve(task(1), lock);
     }
     EXPECT_EQ(live->wait_result, 4) << "the record stuck behind a receiver with no room";
     EXPECT_EQ(std::string(g_live_buf, 4), "REC\n");

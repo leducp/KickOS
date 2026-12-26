@@ -378,22 +378,6 @@ namespace kickos
         return decl_image(i, &local);
     }
 
-    bool image_same_program(size_t a, size_t b)
-    {
-        char const* const x = image_program_name(static_cast<int>(a));
-        char const* const y = image_program_name(static_cast<int>(b));
-        size_t n = 0;
-        while (x[n] == y[n])
-        {
-            if (x[n] == '\0')
-            {
-                return true;
-            }
-            n++;
-        }
-        return false;
-    }
-
     uintptr_t image_decl_start(size_t i)
     {
         size_t local = 0;
@@ -412,26 +396,10 @@ namespace kickos
         return static_cast<kos_decl_grant const*>(image_view(k, header_of(k)->decls + d->grants));
     }
 
-    kos_image_header const* image_program(int i)
-    {
-        Records const& r = g_records.get();
-        if (i < 0 or static_cast<size_t>(i) >= r.count)
-        {
-            return nullptr;
-        }
-        return header_of(static_cast<size_t>(i));
-    }
-
     void image_thread_return_select(size_t i)
     {
         kickos_image_thread_return
             = reinterpret_cast<void (*)(void)>(header_of(i)->thread_return);
-    }
-
-    char const* image_program_name(int i)
-    {
-        size_t const k = static_cast<size_t>(i);
-        return static_cast<char const*>(image_view(k, header_of(k)->program));
     }
 }
 

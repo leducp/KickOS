@@ -117,7 +117,7 @@ namespace
         give(w.t, pin);
         EXPECT_EQ(notify_create(w.t, &w.note), 0);
         EXPECT_EQ(claim(w.t, pin, &w.line, core), 0);
-        EXPECT_EQ(watch_call(w.t, (KOS_WATCH_IRQ << KOS_WATCH_KIND_SHIFT) | KOS_IRQ_FIRED, w.line, w.note, 0, 0), 0);
+        EXPECT_EQ(watch_call(w.t, (KOS_WATCH_IRQ << KOS_WATCH_KIND_SHIFT) | KOS_IRQ_FIRED, w.line, w.note, nullptr), 0);
         EXPECT_EQ(notify_bind(w.t, w.note), 0);
         EXPECT_EQ(trigger(w.t, pin, what), 0);
         EXPECT_EQ(irq_ack(w.t, w.line), 0);
@@ -301,7 +301,7 @@ TEST_F(IrqPin, an_edge_between_the_trigger_and_the_first_wait_is_kept)
     ASSERT_EQ(trigger(w.t, PIN, KOS_PIN_TRIGGER_RISE), 0);
     drive(PIN, true);
     EXPECT_EQ(deliver(), 0);
-    ASSERT_EQ(watch_call(w.t, (KOS_WATCH_IRQ << KOS_WATCH_KIND_SHIFT) | KOS_IRQ_FIRED, w.line, w.note, 0, 0), 0);
+    ASSERT_EQ(watch_call(w.t, (KOS_WATCH_IRQ << KOS_WATCH_KIND_SHIFT) | KOS_IRQ_FIRED, w.line, w.note, nullptr), 0);
     ASSERT_EQ(notify_bind(w.t, w.note), 0);
     EXPECT_EQ(irq_ack(w.t, w.line), 0);
     EXPECT_EQ(deliver(), 1);
@@ -427,7 +427,7 @@ TEST_F(IrqPin, a_pin_whose_holder_died_or_lent_it_on_raises_nothing_whoever_has_
         w.t->authority = AUTH_IRQ | AUTH_PINS;
         ASSERT_EQ(notify_create(w.t, &w.note), 0);
         ASSERT_EQ(claim(w.t, PIN, &w.line), 0);
-        ASSERT_EQ(watch_call(w.t, (KOS_WATCH_IRQ << KOS_WATCH_KIND_SHIFT) | KOS_IRQ_FIRED, w.line, w.note, 0, 0), 0);
+        ASSERT_EQ(watch_call(w.t, (KOS_WATCH_IRQ << KOS_WATCH_KIND_SHIFT) | KOS_IRQ_FIRED, w.line, w.note, nullptr), 0);
         ASSERT_EQ(notify_bind(w.t, w.note), 0);
         Thread* const o = holder(1, CORE_A);
         {
@@ -497,7 +497,7 @@ namespace
         give(g_racer.t, NEXT);
         ASSERT_EQ(claim(g_racer.t, PIN, &g_racer.line), 0);
         ASSERT_EQ(watch_call(g_racer.t, (KOS_WATCH_IRQ << KOS_WATCH_KIND_SHIFT) | KOS_IRQ_FIRED, g_racer.line,
-                             g_racer.note, 0, 0), 0);
+                             g_racer.note, nullptr), 0);
         ASSERT_EQ(trigger(g_racer.t, PIN, KOS_PIN_TRIGGER_RISE), 0);
         ASSERT_EQ(irq_ack(g_racer.t, g_racer.line), 0);
     }
@@ -525,29 +525,18 @@ TEST_F(IrqPin, a_release_a_rebind_or_a_new_trigger_under_the_first_level_raises_
     }
 }
 
-// A driver declaration's own lines, claimed for its entry thread as its create goes.
-TEST_F(IrqPin, a_declared_line_of_a_pin_is_bound_as_a_controllers)
+// What the init does for a driver: the line first, while the pin is free, then the pin to its task.
+TEST_F(IrqPin, a_line_claimed_for_another_task_serves_the_task_that_gets_the_pin)
 {
-    Thread* const t = holder(0, CORE_A);
-    uint32_t cap = 0;
-    ASSERT_EQ(notify_create(t, &cap), 0);
-    IrqLock lock;
-    int const obj = cap_lookup(t, cap)->obj;
-    Notification* const n = kernel().notifies.resolve(obj);
-    auto const declare = [&](uint32_t pin, uint16_t slot, uint8_t bit, unsigned int flags)
-    {
-        return irq_declared_claim(t, line_of(pin), flags, CORE_A, slot, n, obj, bit, false, lock);
-    };
-    EXPECT_EQ(declare(PIN, 5, 0, 0), -KOS_EACCES) << "a pin the declaration was not given";
-    ASSERT_EQ(task_pin_claim(t->task, PIN, nullptr), 0);
-    ASSERT_EQ(task_pin_claim(t->task, TWIN, nullptr), 0);
-    EXPECT_EQ(irq_declared_admit(line_of(PIN), KOS_IRQ_LEVEL, t->task, false), -KOS_EINVAL);
-    ASSERT_EQ(irq_declared_admit(line_of(PIN), 0, t->task, false), 0);
-    ASSERT_EQ(declare(PIN, 5, 2, 0), 0);
-    EXPECT_EQ(kernel().irq_bindings.slot(0)->notify, n);
-    EXPECT_EQ(kernel().irq_bindings.slot(0)->badge, 2u);
-    EXPECT_EQ(declare(TWIN, 6, 3, 0), -KOS_EBUSY) << "two pins of one channel in one declaration";
-    ASSERT_EQ(irq_pin_trigger_set(t->task, PIN, KOS_PIN_TRIGGER_RISE), 0);
+    Thread* const init = holder(0, CORE_A);
+    init->authority = AUTH_IRQ | AUTH_PINS;
+    Thread* const driver = holder(1, CORE_A);
+    uint32_t line = 0;
+    ASSERT_EQ(claim(init, PIN, &line), 0);
+    EXPECT_EQ(trigger(driver, PIN, KOS_PIN_TRIGGER_RISE), -KOS_EACCES) << "a pin nobody gave it yet";
+    give(driver, PIN);
+    ASSERT_EQ(trigger(driver, PIN, KOS_PIN_TRIGGER_RISE), 0);
+    EXPECT_EQ(trigger(init, PIN, KOS_PIN_TRIGGER_FALL), -KOS_EACCES) << "the line does not give the pin";
     drive(PIN, true);
     EXPECT_FALSE(g_channel[PIN].open) << "before the first wait";
 }

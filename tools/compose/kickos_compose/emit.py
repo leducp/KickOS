@@ -59,6 +59,8 @@ class TaskEntry:
         self.entry = None
         # The CMake target a program task runs, whose `main` is its entry.
         self.program = None
+        # The name a creator starts it by: that target, or the packaged driver it runs.
+        self.runs = None
         self.driver = None
         self.stack = 0
         self.block = 0
@@ -105,10 +107,6 @@ class GrantEntry:
         # An endpoint use's badge, a bus client's slot mask, or a driver doorbell's bit plus one;
         # 0 for none.
         self.badge = 0
-        # A packaged driver's line: its trigger, and the entry thread's index the kernel claims it
-        # into, from KOS_SPAWN_DELEGATED_CAP0.
-        self.trigger = None
-        self.decl_slot = None
 
 
 class RegionEntry:
@@ -277,9 +275,8 @@ def build(admitted):
         symbol = (task.entry_name, "program")
         if task.program is not None:
             entry.program = task.program
-            # `main` is the executable's own, which the init finds by the executable's name.
-            if task.program != "main":
-                pool.add(task.program)
+        entry.runs = task.program or task.driver
+        pool.add(entry.runs)
         if task.driver is not None:
             entry.driver = catalogue.index(task.driver)
             symbol = (task.catalogue.start, "driver")
@@ -320,9 +317,8 @@ def build(admitted):
         entry.first_grant = len(table.grants)
         windows = []
 
-        # A packaged driver's Descriptor places the capabilities each of its threads receives, so
-        # its grants record no slot. Its windows sit where the kernel seats them from the task's
-        # declaration, which lists its device windows and port ranges in table order.
+        # A packaged driver's descriptor places the capabilities its entry thread receives
+        # (driver_caps, and its lines). Its windows are listed in table order.
         def grant(kind, name, path):
             made = GrantEntry(kind, pool.add(name), pool.add(path))
             if kind in CAPABILITY_KINDS and task.driver is None:
@@ -386,12 +382,10 @@ def build(admitted):
                     made.line = line.line
                     if task.driver is not None:
                         k = task.catalogue.lines.index(line.name)
-                        made.trigger = task.catalogue.triggers[k]
-                        made.decl_slot = task.catalogue.entry.index("line:%d" % k)
-                        if made.trigger == "level":
+                        made.cap_slot = task.catalogue.entry.index("line:%d" % k)
+                        entry.cap_grant_count = entry.cap_grant_count + 1
+                        if task.catalogue.triggers[k] == "level":
                             made.flags.append("level")
-                    if task.hosted is not None:
-                        made.cap_slot = made.decl_slot
 
         # The endpoint each driver listed under `drivers` serves, which its threads take from this
         # task's entry thread.
@@ -453,7 +447,7 @@ def driver_caps(task, entry, grant, served):
         bell.cap_slot = layout.index("doorbell")
         bell.badge = len(task.catalogue.lines) + 1
         made.append(bell)
-    entry.cap_grant_count = len(made)
+    entry.cap_grant_count = entry.cap_grant_count + len(made)
 
 
 def crossing(grant, path, right, manifest):
@@ -697,10 +691,7 @@ def render(table, source, composition=None, output="table.c"):
                 flags.append("KOS_TABLE_TASK_PROGRAM")
             if flags:
                 out.append("            .flags = %s," % " | ".join(flags))
-            if task.program is not None and task.program != "main":
-                out.append("            .program = %d," % pool.offsets[task.program])
-            else:
-                out.append("            .program = KOS_TABLE_NO_STRING,")
+            out.append("            .program = %d," % pool.offsets[task.runs])
             out.append("            .core_mask = 0x%Xu," % task.core_mask)
             out.append("            .authority = %s," % bits(task.authority, AUTHORITY_BITS))
             out.append("            .first_grant = %d," % task.first_grant)
@@ -833,18 +824,13 @@ def render_decls(table, declared):
         flags = []
         if task.console:
             flags.append("KOS_DECL_CONSOLE")
-        if task.driver is not None:
-            flags.append("KOS_DECL_DRIVER")
         if task.on_request:
             flags.append("KOS_DECL_ON_REQUEST")
         if task.restart_max > 0:
             flags.append("KOS_DECL_RESTARTS")
         own = table.grants[task.first_grant:task.first_grant + task.grant_count]
-        # A delegated capability's position in the create's list, which the init builds in
-        # table order.
-        passed = [grant for grant in own if grant.cap_slot is not None]
-        served = [grant for grant in passed if grant.kind == "endpoint_serve"]
-        notes = [grant for grant in passed if grant.kind == "notification" and grant.badge == 0]
+        # A delegated capability's position in the create's list is its slot.
+        served = [grant for grant in own if grant.kind == "endpoint_serve" and grant.cap_slot is not None]
         out.append("        [%d] = {" % n)
         out.append("            .name = offsetof(struct kickos_image_decls, names) + %d," % names.offsets[task.name])
         if held:
@@ -858,9 +844,7 @@ def render_decls(table, declared):
         out.append("            .priority = %d," % task.priority)
         out.append("            .ceiling = %d," % task.ceiling)
         if served:
-            out.append("            .ready = %d," % (passed.index(served[0]) + 1))
-        if task.driver is not None and notes and any(grant.kind == "line" for grant in held):
-            out.append("            .notify = %d," % (passed.index(notes[0]) + 1))
+            out.append("            .ready = %d," % (served[0].cap_slot + 1))
         if task.cap_width is not None:
             out.append("            .cap_width = %d," % task.cap_width)
         if task.budgets:
@@ -876,12 +860,8 @@ def render_decls(table, declared):
         for n, grant in enumerate(grants):
             fields = [".kind = %s" % DECL_KINDS[grant.kind]]
             if grant.kind == "line":
-                if grant.trigger is not None:
-                    fields.append(".trigger = KOS_IRQ_%s" % grant.trigger.upper())
                 fields.append(".line = %d" % grant.line)
                 fields.append(".line_index = %d" % grant.line_index)
-                if grant.decl_slot is not None:
-                    fields.append(".slot = KOS_SPAWN_DELEGATED_CAP0 + %d" % grant.decl_slot)
             else:
                 fields.append(".size = 0x%Xu" % grant.size)
                 fields.append(".base = 0x%Xu" % grant.base)
@@ -1132,16 +1112,13 @@ def dump(table):
         if task.program is not None:
             names.append("program")
         flags = names_or_dash(names)
-        program = "-"
-        if task.program is not None and task.program != "main":
-            program = task.program
         out.append("task %d name=%s entry=%s driver=%s stack=%d block=%d priority=%d ceiling=%d restart_max=%d flags=%s "
                    "core_mask=0x%X authority=%s grants=%d+%d cap_grants=%d uses=%d+%d watches=%d+%d host=%s "
                    "pins=%d+%d program=%s"
                    % (n, task.name, task.entry, none_text(task.driver), task.stack, task.block, task.priority,
                       task.ceiling, task.restart_max, flags, task.core_mask, names_or_dash(task.authority), task.first_grant, task.grant_count,
                       task.cap_grant_count, task.first_use, task.use_count, task.first_watch, task.watch_count,
-                      none_text(task.host), task.first_pin, task.pin_count, program))
+                      none_text(task.host), task.first_pin, task.pin_count, task.runs))
     for n, task in enumerate(table.tasks):
         if task.driver is None:
             continue

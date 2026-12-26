@@ -94,11 +94,11 @@ namespace kickos
                 }
 
                 // The whole 64-bit answer: a TASK or an IRQ watch answers a status and no value.
-                int64_t watch(uintptr_t s, uintptr_t source, uint32_t notify, uintptr_t arg = 0)
+                int64_t watch(uintptr_t s, uintptr_t source, uint32_t notify)
                 {
                     kernel().current(kickos_kernel_core()) = creator_;
                     return static_cast<int64_t>(
-                        syscall_dispatch(KOS_SYS_WATCH, s, source, notify, arg, 0));
+                        syscall_dispatch(KOS_SYS_WATCH, s, source, notify, 0, 0));
                 }
 
                 uintptr_t handle() const
@@ -176,10 +176,6 @@ namespace kickos
                     spec(KOS_WATCH_TASK, KOS_TASK_ENDED) | (1u << (KOS_WATCH_FLAGS_SHIFT + flag));
                 EXPECT_EQ(watch(flagged, handle(), note_), -KOS_EINVAL) << "flag bit " << flag;
             }
-            EXPECT_EQ(watch(spec(KOS_WATCH_TASK, KOS_TASK_ENDED), handle(), note_, 1u), -KOS_EINVAL)
-                << "a TASK arg";
-            EXPECT_EQ(watch(spec(KOS_WATCH_IRQ, KOS_IRQ_FIRED), claim(), note_, 1u), -KOS_EINVAL)
-                << "an IRQ arg";
             EXPECT_EQ(watch(spec(KOS_WATCH_TASK, 0), handle(), note_), -KOS_EINVAL)
                 << "a TASK disarm naming a notification";
             clear();

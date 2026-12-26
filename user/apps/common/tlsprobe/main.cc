@@ -297,13 +297,13 @@ namespace
 {
     // The peer's exit status, started once its last incarnation's members are dead, or a value no
     // status takes. Main writes its own thread-local storage while the peer runs.
-    int run_peer(kos_program_t prog)
+    int run_peer()
     {
         kos_task_params p{};
         p.instance = "peer";
         kos_task_t t = KOS_TASK_NONE;
         int const rc = kickos::apps::create_when_startable(
-            prog, p, kos::after(std::chrono::milliseconds{100}), &t);
+            "tlsprobe_peer", p, kos::after(std::chrono::milliseconds{100}), &t);
         if (rc != 0)
         {
             return -1000 + rc;
@@ -329,21 +329,15 @@ int main(int, char**)
     int bad = 0;
     char b[96];
     {
-        int status[2] = {-3000, -3000};
-        kos_program_t prog = KOS_CAP_NONE;
-        if (kos_program_find("tlsprobe_peer", &prog) == 0)
-        {
-            status[0] = run_peer(prog);
-            status[1] = run_peer(prog);
-            (void)kos_handle_close(prog);
-        }
-        if (status[0] == 0 and status[1] == 0)
+        int const first = run_peer();
+        int const second = run_peer();
+        if (first == 0 and second == 0)
         {
             kos::print("[tlsprobe] peer PASS\n");
         }
         else
         {
-            ksnprintf(b, sizeof(b), "[tlsprobe] peer FAIL %d then %d\n", status[0], status[1]);
+            ksnprintf(b, sizeof(b), "[tlsprobe] peer FAIL %d then %d\n", first, second);
             kos::print(b);
             bad++;
         }

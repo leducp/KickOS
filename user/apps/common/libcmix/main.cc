@@ -218,24 +218,18 @@ namespace
     // The peer's own arms, then the status its exit() ended its task with.
     void peer_arm()
     {
-        kos_program_t prog = KOS_CAP_NONE;
         kos_task_t task = KOS_TASK_NONE;
         char const* const argv[] = {"peer", nullptr};
         kos_task_params params = {};
         params.argv = argv;
         int status = -1000;
-        if (kos_program_find("libcmix_peer", &prog) == 0
-            and kickos::apps::create_peer(prog, params, &task) == 0)
+        if (kickos::apps::create_peer("libcmix_peer", params, &task) == 0)
         {
             while (kickos::apps::wait_dead(task, &status, std::chrono::seconds{1})
                    == -KOS_ETIMEDOUT)
             {
             }
             (void)kos_task_slay(task);
-        }
-        if (prog != KOS_CAP_NONE)
-        {
-            (void)kos_handle_close(prog);
         }
         printf("libcmix main: peer status %d\n", status);
         verdict(status == PEER_CODE, "peer_exit");

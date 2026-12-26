@@ -56,7 +56,6 @@ namespace fake
         NOTIFY,
         ENDPOINT,
         LINE,
-        PROGRAM,
         WATCH // an INSTANCE watch
     };
 
@@ -230,6 +229,8 @@ namespace fake
     void ready_all();
     // Raises `bit` of the init's notification with no task behind it.
     void raise_bit(uint32_t bit);
+    // The interrupt line the kernel holds while the console is its own.
+    void console_line(int line);
     // A past incarnation of declaration `name` in the way of a create: the create answers
     // -KOS_EAGAIN, and so does a claim of a line its table entry lists, until retired(name).
     void retire(char const* name);

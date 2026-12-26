@@ -546,22 +546,18 @@ namespace kickos
             return 0;
         }
 
-        // Leaves the admitted window list in window_stage. `staged`: window_stage holds the list
-        // already, in place of p->windows.
-        int spawn_windows_admit(kos_thread_params const* p, Task const* into, bool staged)
+        // Leaves the admitted window list in window_stage.
+        int spawn_windows_admit(kos_thread_params const* p, Task const* into)
         {
             // A window is the thread's own region, carried by no task or domain. The call's
             // admission and the commit in thread_create run inside one IrqLock, so the pair is
             // atomic. Snapshotted in one pass and admitted from the copy, as the grant list is.
             if (p->window_count > 0)
             {
-                if (not staged)
+                int const rc = spawn_windows_in(p);
+                if (rc != 0)
                 {
-                    int const rc = spawn_windows_in(p);
-                    if (rc != 0)
-                    {
-                        return rc;
-                    }
+                    return rc;
                 }
                 for (uint16_t i = 0; i < p->window_count; i++)
                 {
@@ -620,7 +616,7 @@ namespace kickos
 
         // Shared by the plan and the locked pass, before any claim. Leaves the admitted window
         // list in window_stage. Caller holds IrqLock.
-        int spawn_admit(kos_thread_params const* p, Task const* into, bool staged = false)
+        int spawn_admit(kos_thread_params const* p, Task const* into)
         {
             // prio indexes the ready lists and drives a 1u<<prio bitmap shift, so an
             // out-of-range value is an OOB write and UB. Priority 0 is idle's alone.
@@ -637,7 +633,7 @@ namespace kickos
             int rc = spawn_stack_admit(p, into);
             if (rc == 0)
             {
-                rc = spawn_windows_admit(p, into, staged);
+                rc = spawn_windows_admit(p, into);
             }
             if (rc == 0)
             {
@@ -748,7 +744,7 @@ namespace kickos
 
     namespace
     {
-        int program_instance(Thread* c, uint32_t prog, kos_task_params const& tp);
+        int create_admit(Thread* c, uint32_t decl);
 
         // What a create of declaration `decl`'s instance owes a sync and stages.
         void create_plan(Thread* c, void* mem_base, size_t mem_size, uint32_t mem_attr,
@@ -777,7 +773,7 @@ namespace kickos
         }
     }
 
-    void task_spawn_presync_plan(uint32_t prog)
+    void task_spawn_presync_plan(uint32_t decl)
     {
         Thread* const c = sched::current();
         PresyncRecord const* const r = presync_record();
@@ -791,12 +787,11 @@ namespace kickos
         {
             return;
         }
-        int const sel = program_instance(c, prog, tp);
-        if (sel < 0)
+        if (create_admit(c, decl) != 0)
         {
             return;
         }
-        create_plan(c, tp.block, tp.size, attr, static_cast<size_t>(sel));
+        create_plan(c, tp.block, tp.size, attr, decl);
 #if KICKOS_ARCH_ALIAS_DCACHE
         presync_windows_note(c, r);
 #endif
@@ -815,137 +810,63 @@ namespace kickos
         }
 #endif
 
-        // A create's argv: the caller's vector, or none for { name }, and the bytes its strings
-        // took with their NULs when they were measured.
-        // `driver`: window_stage holds the entry thread's windows already, in place of p->windows,
-        // and the entry thread is built and left out of the scheduler, for the caller to add.
+        // A create's arguments, `bytes` at the caller's `from` as KOS_SYS_TASK_CREATE takes them.
         struct ArgBlock
         {
-            uintptr_t vector;
-            char const* name;
+            uintptr_t from;
+            uint16_t bytes;
             uint16_t argc;
             uint16_t decl;
-            uint16_t bytes;
-            bool driver;
         };
-        static_assert(KICKOS_ARGV_MAX <= UINT16_MAX, "an ArgBlock count no longer fits its field");
+        constexpr size_t ARGS_MAX = (KICKOS_MAX_ARGC + 1u) * sizeof(uintptr_t) + KICKOS_ARGV_MAX;
+        static_assert(ARGS_MAX <= UINT16_MAX, "an ArgBlock count no longer fits its field");
 
-        // The caller-readable prefix of [s, s + room), found by halving rather than byte by
-        // byte.
-        size_t user_readable_prefix(uintptr_t s, size_t room)
+        // The argument count and size a create states: 0, or -KOS_EINVAL.
+        int args_admit(ArgBlock const& a)
         {
-            if (user_readable_ok(s, room))
+            // Wraps past the bound where the vector alone is longer than the bytes.
+            size_t const strings = a.bytes - (a.argc + 1u) * sizeof(uintptr_t);
+            if (a.argc > KICKOS_MAX_ARGC or strings > KICKOS_ARGV_MAX)
             {
-                return room;
+                return -KOS_EINVAL;
             }
-            size_t lo = 0;
-            size_t hi = room;
-            while (hi - lo > 1u)
-            {
-                size_t const mid = lo + (hi - lo) / 2u;
-                if (user_readable_ok(s, mid))
-                {
-                    lo = mid;
-                }
-                else
-                {
-                    hi = mid;
-                }
-            }
-            return lo;
+            return 0;
         }
 
-        constexpr size_t NAME_CHUNK = 8u;
-
-        // The length of the caller's string at `s`, read a chunk at a time: -KOS_EFAULT, or
-        // -KOS_EINVAL where `room` bytes hold no NUL. With `own`, -KOS_ENOENT where the string
-        // is not `own`.
-        int user_string_len(uintptr_t s, size_t room, char const* own)
-        {
-            char chunk[NAME_CHUNK];
-            size_t at = 0;
-            while (at < room)
-            {
-                size_t want = room - at;
-                if (want > NAME_CHUNK)
-                {
-                    want = NAME_CHUNK;
-                }
-                size_t const n = user_readable_prefix(s + at, want);
-                if (n == 0 or not kaccess_from_user(chunk, user_space_of(sched::current()), s + at, n))
-                {
-                    return -KOS_EFAULT;
-                }
-                for (size_t j = 0; j < n; j++)
-                {
-                    if (own != nullptr and chunk[j] != own[at + j])
-                    {
-                        return -KOS_ENOENT;
-                    }
-                    if (chunk[j] == '\0')
-                    {
-                        return static_cast<int>(at + j);
-                    }
-                }
-                if (n < want)
-                {
-                    return -KOS_EFAULT;
-                }
-                at = at + n;
-            }
-            return -KOS_EINVAL;
-        }
+        constexpr size_t ARGS_HEAD = offsetof(kos_task_args, argv);
 
         // struct kos_task_args and the strings behind it, rounded so SP stays aligned below.
         size_t arg_block_size(ArgBlock const& a)
         {
-            size_t const raw = (4u + a.argc) * sizeof(uintptr_t) + a.bytes;
+            size_t const raw = ARGS_HEAD + a.bytes;
             return (raw + KICKOS_STACK_ALIGN - 1u) & ~static_cast<size_t>(KICKOS_STACK_ALIGN - 1u);
         }
 
-        // `k` is where the kernel writes the block, `va` where the thread reads it, `block` the
-        // task's shared block. Each string is copied straight from the caller in one copy, within
-        // the bytes it measured at.
-        int arg_block_write(ArgBlock const& a, unsigned char* k, uintptr_t va, uintptr_t block)
+        // The arguments copied behind their head at `k`, `block` the task's shared block: 0,
+        // -KOS_EFAULT, or -KOS_EINVAL where a string of the copy starts or ends outside it. The
+        // task's own entry turns each offset into an address.
+        int arg_block_write(ArgBlock const& a, unsigned char* k, uintptr_t block)
         {
             uintptr_t* const words = reinterpret_cast<uintptr_t*>(k);
             words[0] = a.argc;
             words[1] = a.decl;
             words[2] = block;
-            size_t const strings = (4u + a.argc) * sizeof(uintptr_t);
-            size_t at = 0;
+            unsigned char* const copy = k + ARGS_HEAD;
+            if (user_in(copy, a.from, a.bytes, 1u) != 0)
+            {
+                return -KOS_EFAULT;
+            }
             for (uint32_t i = 0; i < a.argc; i++)
             {
-                words[3u + i] = va + strings + at;
-                char* const into = reinterpret_cast<char*>(k + strings + at);
-                size_t len = 0;
-                if (a.vector == 0)
+                if (words[3u + i] >= a.bytes)
                 {
-                    while (a.name[len] != '\0')
-                    {
-                        len++;
-                    }
-                    kmemcpy(into, a.name, len);
+                    return -KOS_EINVAL;
                 }
-                else
-                {
-                    uintptr_t su = 0;
-                    if (user_in(&su, reinterpret_cast<uintptr_t const*>(a.vector) + i) != 0)
-                    {
-                        return -KOS_EFAULT;
-                    }
-                    int const n = user_string_len(su, a.bytes - at, nullptr);
-                    if (n < 0 or not kaccess_from_user(into, user_space_of(sched::current()), su,
-                                                       static_cast<size_t>(n)))
-                    {
-                        return -KOS_EFAULT;
-                    }
-                    len = static_cast<size_t>(n);
-                }
-                into[len] = '\0';
-                at = at + len + 1u;
             }
-            words[3u + a.argc] = 0;
+            if (a.argc != 0 and copy[a.bytes - 1u] != '\0')
+            {
+                return -KOS_EINVAL;
+            }
             return 0;
         }
     }
@@ -986,8 +907,7 @@ namespace kickos
         {
             tk = spawner->task;
         }
-        bool const driver_entry = args != nullptr and args->driver;
-        int const arc = spawn_admit(p, tk, driver_entry);
+        int const arc = spawn_admit(p, tk);
         if (arc != 0)
         {
             return arc;
@@ -1178,7 +1098,7 @@ namespace kickos
             home = static_cast<unsigned char*>(ustack_kptr(reinterpret_cast<uintptr_t>(stack)));
 #endif
             uintptr_t const va = reinterpret_cast<uintptr_t>(stack) + stack_size - bytes;
-            int const arc_write = arg_block_write(*args, home + (stack_size - bytes), va,
+            int const arc_write = arg_block_write(*args, home + (stack_size - bytes),
                                                   reinterpret_cast<uintptr_t>(p->arg));
             if (arc_write != 0)
             {
@@ -1377,7 +1297,7 @@ namespace kickos
         // ranges can land, before anything is built: 1 while short, else 0, a refusal kept for
         // the build's arm to answer. A task create's new task does not exist yet: its reserve is
         // charged to no task until the arm, and bounded by its declaration's PAGES.
-        __attribute__((noinline)) int create_tables_pass(bool task, uint32_t prog)
+        __attribute__((noinline)) int create_tables_pass(bool task, uint32_t decl)
         {
             IrqLock lock;
             Thread* const c = sched::current();
@@ -1407,24 +1327,12 @@ namespace kickos
                 {
                     window_tables(tp.size, &pages, &need);
                 }
-                int const sel = program_instance(c, prog, tp);
-                if (sel < 0)
+                if (create_admit(c, decl) != 0)
                 {
                     return 0;
                 }
                 payer = nullptr;
-                kos_task_decl const* const d = image_decl(static_cast<size_t>(sel));
-                if (d != nullptr and (d->flags & KOS_DECL_DRIVER) != 0)
-                {
-                    kos_decl_grant const* const gr = image_decl_grants(d);
-                    for (uint16_t k = 0; k < d->grant_count; k++)
-                    {
-                        if (gr[k].kind == KOS_DECL_DEVICE)
-                        {
-                            window_tables(gr[k].size, &pages, &need);
-                        }
-                    }
-                }
+                kos_task_decl const* const d = image_decl(decl);
                 if (pages > ASPACE_MAP_PASS_PAGES
                     and (d == nullptr
                          or need > d->budgets[static_cast<size_t>(BudgetKind::PAGES)]))
@@ -1447,10 +1355,10 @@ namespace kickos
         }
 
         // A create's table reserve, a bounded pass at a time with a window between.
-        __attribute__((noinline)) void create_tables_take(bool task, uint32_t prog)
+        __attribute__((noinline)) void create_tables_take(bool task, uint32_t decl)
         {
             presync_record()->table_refusal = 0;
-            while (create_tables_pass(task, prog) > 0)
+            while (create_tables_pass(task, decl) > 0)
             {
                 presync_yield();
             }
@@ -1886,442 +1794,35 @@ namespace kickos
             return task_decl_state(i);
         }
 
-        // How near refusal `rc` leaves its instance to a start: a retry, its death, never.
-        int refusal_rank(int rc)
+        // What a create of declaration `decl` answers before it reads its parameters: 0, -KOS_EPERM
+        // or -KOS_ENOENT, or decl_startable's refusal. Caller holds IrqLock.
+        int create_admit(Thread* c, uint32_t decl)
         {
-            if (rc == -KOS_EAGAIN)
-            {
-                return 2;
-            }
-            if (rc == -KOS_EBUSY)
-            {
-                return 1;
-            }
-            return 0;
-        }
-
-        // The declaration over the program of image `program` the user string at `name` names,
-        // by index, or -KOS_ENOENT, -KOS_EFAULT or -KOS_EINVAL: every image running that program
-        // holds its own declarations.
-        int instance_named(uintptr_t name, size_t program)
-        {
-            size_t const n = image_decl_count();
-            for (size_t i = 0; i < n; i++)
-            {
-                if (not image_same_program(image_of_decl(i), program))
-                {
-                    continue;
-                }
-                int const is = user_string_len(name, KICKOS_ARGV_MAX, image_decl_name(image_decl(i)));
-                if (is == -KOS_ENOENT)
-                {
-                    continue;
-                }
-                if (is < 0)
-                {
-                    return is;
-                }
-                return static_cast<int>(i);
-            }
-            return -KOS_ENOENT;
-        }
-
-        // instance_named for the create's own name, which a sibling may rewrite between rounds.
-        int create_instance_named(kos_task_params const& tp, size_t program)
-        {
-#if KICKOS_HAVE_ASPACE
-            PresyncRecord* const r = presync_record();
-            if (r != nullptr and r->active)
-            {
-                if (not r->has_instance)
-                {
-                    r->instance = static_cast<int16_t>(
-                        instance_named(reinterpret_cast<uintptr_t>(tp.instance), program));
-                    r->has_instance = true;
-                }
-                return r->instance;
-            }
-#endif
-            return instance_named(reinterpret_cast<uintptr_t>(tp.instance), program);
-        }
-
-        // The declaration over the program of image `program` a create starts, by index, or
-        // the refusal.
-        int instance_select(Thread* c, kos_task_params const& tp, size_t program)
-        {
-            size_t const n = image_decl_count();
-            if (tp.instance != nullptr)
-            {
-                int const i = create_instance_named(tp, program);
-                if (i < 0)
-                {
-                    return i;
-                }
-                int const rc = decl_startable(c, static_cast<size_t>(i));
-                if (rc != 0)
-                {
-                    return rc;
-                }
-                return i;
-            }
-            // None startable: the refusal of the instance nearest to a start.
-            int refused = -KOS_ENOENT;
-            for (size_t i = 0; i < n; i++)
-            {
-                if (not image_same_program(image_of_decl(i), program))
-                {
-                    continue;
-                }
-                int const rc = decl_startable(c, i);
-                if (rc == 0)
-                {
-                    return static_cast<int>(i);
-                }
-                if (refused == -KOS_ENOENT or refusal_rank(rc) > refusal_rank(refused))
-                {
-                    refused = rc;
-                }
-            }
-            if (refused == -KOS_EBUSY)
-            {
-                return -KOS_ENOMEM; // every instance the caller may start is live
-            }
-            return refused;
-        }
-
-        // The image of the program capability `prog` names, held by a caller with AUTH_TASKS,
-        // or -KOS_EBADF or -KOS_EPERM. Caller holds IrqLock.
-        int program_image(Thread* c, uint32_t prog)
-        {
-            int err = 0;
-            void const* const program = cap_resolve_e(c, prog, CapType::CAP_PROGRAM, 0, &err);
-            if (program == nullptr)
-            {
-                return -err;
-            }
             if (not cap_check_authority(c, AUTH_TASKS))
             {
                 return -KOS_EPERM;
             }
-            int image = 0;
-            while (image_program(image) != nullptr and image_program(image) != program)
+            if (decl >= image_decl_count())
             {
-                image++;
+                return -KOS_ENOENT;
             }
-            return image;
+            return decl_startable(c, decl);
         }
 
-        // The declaration a create naming program capability `prog` instantiates: its index,
-        // or a refusal, as instance_select. Caller holds IrqLock.
-        int program_instance(Thread* c, uint32_t prog, kos_task_params const& tp)
-        {
-            int const image = program_image(c, prog);
-            if (image < 0)
-            {
-                return image;
-            }
-            return instance_select(c, tp, static_cast<size_t>(image));
-        }
-
-        // The caller's capability that delegated capability `at` of the create's staged list
-        // names, of `type`.
-        int create_source(Thread* c, kos_task_params const& tp, uint32_t at, CapType type,
-                          uint32_t* out)
+        // The endpoint behind delegated capability `at` of the create's staged list, which the
+        // declaration names ready.
+        int ready_endpoint(Thread* c, kos_task_params const& tp, uint32_t at, int* obj)
         {
             if (at >= tp.cap_count)
             {
                 return -KOS_EINVAL;
             }
-            kos_cap_grant const& g = kernel().grant_stage[at];
-            CapEntry const* const e = cap_lookup(c, g.source_cap);
-            if (e == nullptr or static_cast<CapType>(e->type) != type)
+            CapEntry const* const e = cap_lookup(c, kernel().grant_stage[at].source_cap);
+            if (e == nullptr or static_cast<CapType>(e->type) != CapType::CAP_ENDPOINT)
             {
                 return -KOS_EINVAL;
             }
-            *out = g.source_cap;
-            return 0;
-        }
-
-        // The endpoint behind delegated capability `at`, which the declaration names ready.
-        int ready_endpoint(Thread* c, kos_task_params const& tp, uint32_t at, int* obj)
-        {
-            uint32_t cap = 0;
-            int const rc = create_source(c, tp, at, CapType::CAP_ENDPOINT, &cap);
-            if (rc != 0)
-            {
-                return rc;
-            }
-            *obj = cap_lookup(c, cap)->obj;
-            return 0;
-        }
-
-        // Whether line slot `slot` of grant `k` is a free index of the entry thread's table,
-        // `width` wide.
-        bool line_slot_free(uint16_t slot, uint32_t width, kos_decl_grant const* g, uint16_t k,
-                            uint16_t const* dest, uint8_t n)
-        {
-            if (slot < KOS_SPAWN_DELEGATED_CAP0 or slot >= width)
-            {
-                return false;
-            }
-            for (uint8_t i = 0; i < n; i++)
-            {
-                if (dest[i] == slot)
-                {
-                    return false;
-                }
-            }
-            for (uint16_t j = 0; j < k; j++)
-            {
-                if (g[j].kind == KOS_DECL_LINE and g[j].slot == slot)
-                {
-                    return false;
-                }
-            }
-            return true;
-        }
-
-        struct LinesNote
-        {
-            Notification* n = nullptr;
-            int obj = 0;
-            uint32_t core = 0;
-        };
-
-        // The notification the declaration's lines are bound to, its object and its delivery
-        // core, or the refusal.
-        int lines_notify(Thread* c, kos_task_params const& tp, kos_task_decl const& d,
-                         Notification** n, int* obj, uint32_t* core)
-        {
-            uint32_t note = 0;
-            if (d.notify == 0)
-            {
-                return -KOS_EINVAL;
-            }
-            int rc = create_source(c, tp, d.notify - 1u, CapType::CAP_NOTIFY, &note);
-            if (rc != 0)
-            {
-                return rc;
-            }
-            *n = static_cast<Notification*>(cap_resolve_e(c, note, CapType::CAP_NOTIFY, CAP_SIGNAL, &rc));
-            if (*n == nullptr)
-            {
-                return -rc;
-            }
-            *obj = cap_lookup(c, note)->obj;
-#if KICKOS_KERNEL_CORES > 1
-            if (d.core_mask == 0 or (d.core_mask & (d.core_mask - 1u)) != 0)
-            {
-                return -KOS_EINVAL;
-            }
-            *core = static_cast<uint32_t>(__builtin_ctz(d.core_mask));
-#else
-            *core = kickos_kernel_core();
-#endif
-            return 0;
-        }
-
-        // Stages declaration `d`'s windows in window_stage and admits its lines and console: 0, or
-        // the refusal, with the lines' notification in *note. Caller holds IrqLock. noinline, as
-        // window_admit: its locals would otherwise sit in the armv7m SVC chain's widest frame.
-        __attribute__((noinline)) int driver_admit(Thread* c, kos_task_params const& tp,
-                                                   kos_task_decl const& d, kos_thread_params* p,
-                                                   LinesNote* note)
-        {
-            if (tp.window_count != 0)
-            {
-                return -KOS_EINVAL;
-            }
-            uint16_t const* const dest = kernel().dest_stage;
-            int rc = 0;
-            bool const console = (d.flags & KOS_DECL_CONSOLE) != 0;
-            int freed = -1;
-            if (console)
-            {
-                freed = console_tx_line();
-            }
-            kos_decl_grant const* const g = image_decl_grants(&d);
-            uint16_t windows = 0;
-            uint16_t lines = 0;
-            for (uint16_t k = 0; k < d.grant_count; k++)
-            {
-                if (g[k].kind == KOS_DECL_LINE)
-                {
-                    rc = irq_declared_admit(g[k].line, g[k].trigger, nullptr,
-                                            console and g[k].line == freed);
-                    if (rc != 0)
-                    {
-                        return rc;
-                    }
-                    if (not line_slot_free(g[k].slot, d.cap_width, g, k, dest, tp.cap_count))
-                    {
-                        return -KOS_EINVAL;
-                    }
-                    lines++;
-                    continue;
-                }
-                if (windows == KICKOS_MAX_THREAD_WINDOWS)
-                {
-                    return -KOS_EINVAL;
-                }
-                kos_window& w = kernel().window_stage[windows];
-                w.base = g[k].base;
-                w.size = g[k].size;
-                w.kind = KOS_WINDOW_DEVICE;
-                if (g[k].kind == KOS_DECL_PORTS)
-                {
-                    w.kind = KOS_WINDOW_PORTS;
-                }
-                w.flags = 0;
-                windows++;
-            }
-            p->windows = nullptr;
-            p->window_count = windows;
-            // The kernel claims each declared line into the new task, whose budget pays for it.
-            if (lines > d.budgets[KOS_BUDGET_IRQ_BINDINGS])
-            {
-                return -KOS_EAGAIN;
-            }
-            if (lines != 0)
-            {
-                rc = lines_notify(c, tp, d, &note->n, &note->obj, &note->core);
-                if (rc != 0)
-                {
-                    return rc;
-                }
-            }
-            if (console)
-            {
-                uint32_t ep = 0;
-                if (d.ready == 0)
-                {
-                    return -KOS_EINVAL;
-                }
-                rc = create_source(c, tp, d.ready - 1u, CapType::CAP_ENDPOINT, &ep);
-                if (rc != 0)
-                {
-                    return rc;
-                }
-                CapEntry const* const e = cap_lookup(c, ep);
-                if (kernel().endpoints.resolve(cap_obj(*e)) == nullptr)
-                {
-                    return -KOS_EBADF;
-                }
-                if ((e->rights & CAP_HANDOUT) == 0)
-                {
-                    return -KOS_EACCES;
-                }
-                if (console_handover_refused() != 0 or console_window_held_outside(nullptr))
-                {
-                    return -KOS_EBUSY;
-                }
-            }
-            return 0;
-        }
-
-        // Publishes the console declaration `d` declares for task `t` through the caller's
-        // capability at its ready position, and starts the handover. Caller holds IrqLock.
-        __attribute__((noinline)) int driver_publish(Thread* c, kos_task_params const& tp,
-                                                     kos_task_decl const& d, Task* t, Held lock)
-        {
-            uint32_t ep = 0;
-            int const rc = create_source(c, tp, d.ready - 1u, CapType::CAP_ENDPOINT, &ep);
-            if (rc != 0)
-            {
-                return rc;
-            }
-            // The last step that can fail: a refusal has to leave a working console behind.
-            int const pub = cap_console_publish_through(cap_lookup(c, ep), t, lock);
-            if (pub != 0)
-            {
-                return pub;
-            }
-            // Refuses every NEW kernel chip writer and gives up the ring, WITHOUT handing the device
-            // over: a writer already counted may be mid-message with no buffered path left, and it
-            // finishes synchronously before the entry thread runs.
-            console_handover_begin();
-            return 0;
-        }
-
-        // Claims declaration `d`'s lines into `entry`, bound as driver_admit resolved them, the
-        // kernel console's own one short of its line (irq_declared_seat). Caller holds IrqLock,
-        // ahead of the publish.
-        __attribute__((noinline)) int driver_lines(Thread* entry, kos_task_decl const& d,
-                                                   LinesNote const& note, Held lock)
-        {
-            int freed = -1;
-            if ((d.flags & KOS_DECL_CONSOLE) != 0)
-            {
-                freed = console_tx_line();
-            }
-            kos_decl_grant const* const g = image_decl_grants(&d);
-            uint8_t line = 0;
-            for (uint16_t k = 0; k < d.grant_count; k++)
-            {
-                if (g[k].kind != KOS_DECL_LINE)
-                {
-                    continue;
-                }
-                int const rc = irq_declared_claim(entry, g[k].line, g[k].trigger, note.core,
-                                                  g[k].slot, note.n, note.obj, line,
-                                                  g[k].line == freed, lock);
-                if (rc != 0)
-                {
-                    return rc;
-                }
-                line++;
-            }
-            return 0;
-        }
-
-        // argv measured, or the instance's name where the caller passes none.
-        int argv_in(kos_task_params const& tp, kos_task_decl const& d, ArgBlock* a)
-        {
-            a->name = image_decl_name(&d);
-            if (tp.argv == nullptr)
-            {
-                size_t n = 0;
-                while (a->name[n] != '\0')
-                {
-                    n++;
-                }
-                if (n + 1u > KICKOS_ARGV_MAX)
-                {
-                    return -KOS_EINVAL;
-                }
-                a->argc = 1;
-                a->bytes = static_cast<uint16_t>(n + 1u);
-                return 0;
-            }
-            a->vector = reinterpret_cast<uintptr_t>(tp.argv);
-            size_t used = 0;
-            uint32_t argc = 0;
-            while (true)
-            {
-                uintptr_t su = 0;
-                int const rc = user_in(&su, reinterpret_cast<uintptr_t const*>(a->vector) + argc);
-                if (rc != 0)
-                {
-                    return rc;
-                }
-                if (su == 0)
-                {
-                    break;
-                }
-                if (used == KICKOS_ARGV_MAX or argc == KICKOS_MAX_ARGC)
-                {
-                    return -KOS_EINVAL;
-                }
-                int const len = user_string_len(su, KICKOS_ARGV_MAX - used, nullptr);
-                if (len < 0)
-                {
-                    return len;
-                }
-                used = used + static_cast<size_t>(len) + 1u;
-                argc++;
-            }
-            a->argc = static_cast<uint16_t>(argc);
-            a->bytes = static_cast<uint16_t>(used);
+            *obj = e->obj;
             return 0;
         }
     }
@@ -2334,16 +1835,13 @@ namespace kickos
         {
             int entry = -1;
             kos_task_t task = KOS_TASK_NONE;
-            bool published = false;
         };
 
-        int task_name_and_start(Task* t, Thread* entry, bool console, uintptr_t uout, Held lock);
+        int task_name_and_start(Task* t, Thread* entry, uintptr_t uout, Held lock);
 
         // The locked pass of an instance's create, which writes the task's handle to the
-        // caller's word at `uout` before its entry runs, a refused write ending the task. A
-        // console create returns with `out->published` and its entry thread out of the
-        // scheduler, a failure having ended the task.
-        __attribute__((noinline)) int task_create_locked(uint32_t prog, uintptr_t pu,
+        // caller's word at `uout` before its entry runs, a refused write ending the task.
+        __attribute__((noinline)) int task_create_locked(ArgBlock const& args, uintptr_t pu,
                                                          uintptr_t uout, Created* out)
         {
             IrqLock lock;
@@ -2362,19 +1860,22 @@ namespace kickos
             kos_task_params& tp = r->task_params;
             kos_thread_params& p = r->params;
 #endif
-            int rc = task_params_in(pu, &tp);
+            int rc = create_admit(c, args.decl);
+            if (rc == 0)
+            {
+                rc = task_params_in(pu, &tp);
+            }
             if (rc != 0)
             {
                 return rc;
             }
-            int const sel = program_instance(c, prog, tp);
-            if (sel < 0)
+            kos_task_decl const& d = *image_decl(args.decl);
+            bool const console = (d.flags & KOS_DECL_CONSOLE) != 0;
+            // The kernel holds the console until this creator hands it over.
+            if (console and not console_handed_over_by(c))
             {
-                return sel;
+                return -KOS_EBUSY;
             }
-            kos_task_decl const& d = *image_decl(static_cast<size_t>(sel));
-            bool const driver = (d.flags & KOS_DECL_DRIVER) != 0;
-            ArgBlock args{};
             rc = grants_in(tp.caps, tp.cap_dest, tp.cap_count);
             if (rc != 0)
             {
@@ -2389,9 +1890,12 @@ namespace kickos
                     return rc;
                 }
             }
-            args.decl = static_cast<uint16_t>(sel);
-            args.driver = driver;
-            rc = argv_in(tp, d, &args);
+            // On another endpoint it would serve nobody, every writer waiting on the published one.
+            if (console and not cap_console_is(ready))
+            {
+                return -KOS_EINVAL;
+            }
+            rc = args_admit(args);
             if (rc != 0)
             {
                 return rc;
@@ -2402,8 +1906,7 @@ namespace kickos
                 return -KOS_EINVAL;
             }
             p = {};
-            p.entry = reinterpret_cast<void (*)(void*)>(
-                image_decl_start(static_cast<size_t>(sel)));
+            p.entry = reinterpret_cast<void (*)(void*)>(image_decl_start(args.decl));
             p.arg = tp.block;
             p.prio = d.priority;
             p.policy = KOS_POLICY_FIFO;
@@ -2415,17 +1918,8 @@ namespace kickos
             p.stack_base = tp.stack;
             p.stack_size = tp.stack_size;
             p.authority = d.authority;
-            LinesNote note;
-            if (driver)
-            {
-                rc = driver_admit(c, tp, d, &p, &note);
-                if (rc != 0)
-                {
-                    return rc;
-                }
-            }
             Task* t = nullptr;
-            rc = task_build(c, tp.block, tp.size, attr, static_cast<size_t>(sel), lock, &t);
+            rc = task_build(c, tp.block, tp.size, attr, args.decl, lock, &t);
             if (rc != 0)
             {
                 return rc;
@@ -2448,39 +1942,18 @@ namespace kickos
             {
                 task_ready_seat(t, ready);
             }
-            // Ahead of the publish: a refusal has to leave a working console behind.
-            if (driver)
-            {
-                rc = driver_lines(held, d, note, lock);
-                if (rc != 0)
-                {
-                    task_drop_hold(t, lock);
-                    return rc;
-                }
-            }
-            bool const console = driver and (d.flags & KOS_DECL_CONSOLE) != 0;
-            if (console)
-            {
-                rc = driver_publish(c, tp, d, t, lock);
-                if (rc != 0)
-                {
-                    task_drop_hold(t, lock);
-                    return rc;
-                }
-                out->published = true;
-            }
             out->entry = kernel().threads.handle_for(kernel().threads.index_of(held));
             if (pending)
             {
                 out->task = task_handle(t);
                 return SPAWN_PENDING;
             }
-            return task_name_and_start(t, held, console, uout, lock);
+            return task_name_and_start(t, held, uout, lock);
         }
 
-        // The create's last step: its handle into the caller's word, then its entry runnable
-        // unless a console publish holds it.
-        int task_name_and_start(Task* t, Thread* entry, bool console, uintptr_t uout, Held lock)
+        // The create's last step: its handle into the caller's word, the console to the task that
+        // serves it, then its entry runnable.
+        int task_name_and_start(Task* t, Thread* entry, uintptr_t uout, Held lock)
         {
             kos_task_t const named = task_handle(t);
             if (not kaccess_to_user(user_space_of(sched::current()), uout, &named, sizeof(named)))
@@ -2488,10 +1961,19 @@ namespace kickos
                 task_drop_hold(t, lock);
                 return -KOS_EFAULT;
             }
-            if (not console)
+            bool const console = task_declares_console(t);
+            if (console)
             {
-                task_mark_started(t);
-                sched::add(entry, lock);
+                task_console_serve(t);
+                cap_console_taken(lock);
+                console_owner_set_user();
+            }
+            task_mark_started(t);
+            sched::add(entry, lock);
+            // Last: a sender it hands to the driver may take this core.
+            if (console)
+            {
+                cap_console_serve(lock);
             }
             return 0;
         }
@@ -2518,19 +2000,27 @@ namespace kickos
                 return rc;
             }
             presync_commit();
-            return task_name_and_start(entry->task, entry, made.published, uout, lock);
+            return task_name_and_start(entry->task, entry, uout, lock);
         }
 #endif
     }
 
-    // An instance of the program, its entry thread started at the declared priority.
-    int task_create_call(uint32_t prog, uintptr_t pu, uintptr_t out)
+    // An instance of declaration `decl`, its entry thread started at the declared priority.
+    int task_create_call(uint32_t decl, uintptr_t pu, uintptr_t out, uintptr_t args_from,
+                         uint32_t args_lens)
     {
+        // Past the largest declaration count, so a number too wide for the field names none.
+        ArgBlock args = {args_from, static_cast<uint16_t>(args_lens),
+                         static_cast<uint16_t>(args_lens >> KOS_TASK_ARGC_SHIFT), UINT16_MAX};
+        if (decl < UINT16_MAX)
+        {
+            args.decl = static_cast<uint16_t>(decl);
+        }
         Created made;
 #if KICKOS_HAVE_ASPACE
-        create_tables_take(true, prog);
+        create_tables_take(true, args.decl);
 #endif
-        int rc = task_create_locked(prog, pu, out, &made);
+        int rc = task_create_locked(args, pu, out, &made);
 #if KICKOS_HAVE_ASPACE
         if (rc == SPAWN_PENDING)
         {
@@ -2538,83 +2028,74 @@ namespace kickos
         }
         create_tables_release();
 #endif
-        if (made.published)
-        {
-            // With the lock RELEASED: a writer counted before the refusal may be preempted below
-            // this creator's priority. A create that failed past the publish has ended its task,
-            // whose death set_user acts on.
-            console_publish_drain();
-            while (not irq_declared_seat())
-            {
-#if KICKOS_ARCH_IRQ_WINDOW
-                arch_irq_window();
-#endif
-            }
-            console_owner_set_user(); // strictly after the drain
-            if (rc == 0)
-            {
-                IrqLock lock;
-                // Named before this lock: a holder of the handle may have started it slain, or
-                // ended its task.
-                Thread* const entry = task_built(made.entry);
-                if (entry != nullptr and task_ended(entry->task))
-                {
-                    sched::add(entry, lock);
-                    thread_cancel_kind(entry, CANCEL_SLAY, lock);
-                }
-                else if (entry != nullptr)
-                {
-                    task_mark_started(entry->task);
-                    sched::add(entry, lock);
-                }
-            }
-        }
         return rc;
     }
 
-    int instance_watch_source(Thread* c, uint32_t prog, uintptr_t name, size_t* decl)
+    int console_publish_call(uint32_t ep)
     {
-        int const image = program_image(c, prog);
-        if (image < 0)
+        int line = -1;
         {
-            return image;
+            IrqLock lock;
+            Thread* const c = sched::current();
+            if (ep == KOS_CAP_NONE)
+            {
+                // Its own hand-over, whatever authority it still holds.
+                if (not console_handover_undo(c))
+                {
+                    return -KOS_EPERM;
+                }
+                return 0;
+            }
+            if (not cap_check_authority(c, AUTH_CONSOLE))
+            {
+                return -KOS_EPERM;
+            }
+            int err = 0;
+            if (cap_resolve_e(c, ep, CapType::CAP_ENDPOINT, 0, &err) == nullptr)
+            {
+                return -err;
+            }
+            line = console_tx_line();
+            int const rc = cap_console_publish_through(cap_lookup(c, ep), lock);
+            if (rc != 0)
+            {
+                return rc;
+            }
+            console_handover_begin();
         }
-        int const i = instance_named(name, static_cast<size_t>(image));
-        if (i < 0)
+        // With the lock released: a writer counted before the refusal may be preempted below this
+        // caller's priority.
+        console_publish_drain();
+        // A caller that claims the console's line next finds it free.
+        while (not irq_line_settled(line))
         {
-            return i;
+#if KICKOS_ARCH_IRQ_WINDOW
+            arch_irq_window();
+#endif
         }
-        int const rc = decl_admit(c, *image_decl(static_cast<size_t>(i)));
+        return 0;
+    }
+
+    int instance_watch_admit(Thread* c, uint32_t decl)
+    {
+        if (not cap_check_authority(c, AUTH_TASKS))
+        {
+            return -KOS_EPERM;
+        }
+        if (decl >= image_decl_count())
+        {
+            return -KOS_ENOENT;
+        }
+        int const rc = decl_admit(c, *image_decl(decl));
         if (rc != 0)
         {
             return rc;
         }
-        if (task_decl_spent(static_cast<size_t>(i)))
+        if (task_decl_spent(decl))
         {
             return -KOS_EPERM;
         }
-        *decl = static_cast<size_t>(i);
         return 0;
-    }
-
-    int program_find_call(uintptr_t name, uint32_t* out_prog)
-    {
-        IrqLock lock;
-        *out_prog = KOS_CAP_NONE; // seated before every early return
-        for (int i = 0; image_program(i) != nullptr; i++)
-        {
-            int const is = user_string_len(name, KICKOS_ARGV_MAX, image_program_name(i));
-            if (is == -KOS_ENOENT)
-            {
-                continue;
-            }
-            if (is < 0)
-            {
-                return is;
-            }
-            return cap_install(sched::current(), i, CapType::CAP_PROGRAM, CAP_TRANSFER, out_prog);
-        }
-        return -KOS_ENOENT;
     }
 
     // Every member is slain, a member running no system call included. The creator's hold goes

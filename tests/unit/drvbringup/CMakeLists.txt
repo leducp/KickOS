@@ -227,6 +227,7 @@ target_compile_definitions(drv_uart_front PRIVATE KICKOS_CHIP_NAMESPACE=kickos::
 kickos_add_unit_test(NAME drv_hosted_stage
   SOURCES hosted_stage.cc
           "${PROJECT_SOURCE_DIR}/system/init/compose/driver_task.cc"
+          "${PROJECT_SOURCE_DIR}/system/init/compose/driver_stage.cc"
   INCLUDES "${PROJECT_SOURCE_DIR}/user/include" "${PROJECT_SOURCE_DIR}/system/include"
            "${PROJECT_BINARY_DIR}/generated/include")
 

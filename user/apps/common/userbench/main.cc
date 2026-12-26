@@ -341,7 +341,7 @@ namespace
             rc = kos_notify_create(&note);
             if (rc == 0)
             {
-                rc = kos_watch(KOS_WATCH_IRQ, KOS_IRQ_FIRED, irq, note, 0, nullptr);
+                rc = kos_watch(KOS_WATCH_IRQ, KOS_IRQ_FIRED, irq, note, nullptr);
             }
             if (rc != 0)
             {
@@ -493,23 +493,8 @@ namespace
     // The peer program's tasks: a creating loop that waits for each to die.
     struct XtPeers
     {
-        kos_program_t prog = KOS_CAP_NONE;
         kos_task_t a = KOS_TASK_NONE;
         kos_task_t b = KOS_TASK_NONE;
-
-        bool open()
-        {
-            return kos_program_find("userbench_peer", &prog) == 0;
-        }
-
-        void close()
-        {
-            if (prog != KOS_CAP_NONE)
-            {
-                (void)kos_handle_close(prog);
-                prog = KOS_CAP_NONE;
-            }
-        }
     };
 
     void xt_wait(kos_task_t t)
@@ -525,16 +510,10 @@ namespace
     void xt_pingpong()
     {
         XtPeers peers;
-        if (not peers.open())
-        {
-            row("  xtask ping-pong: SKIP (no peer program)\n");
-            return;
-        }
         XtWords* const words = static_cast<XtWords*>(kos_ram_alloc(XT_WORDS_BYTES));
         if (words == nullptr or kos_mem_self_grant(words, XT_WORDS_BYTES, 0) != 0)
         {
             row("  xtask ping-pong: SKIP (no block for the words)\n");
-            peers.close();
             return;
         }
         (void)kos_sem_init(&words->leader, 0);
@@ -552,8 +531,8 @@ namespace
         pa.argv = lead_argv;
         pa.windows = &win;
         pa.window_count = 1;
-        int const rb = kickos::apps::create_peer(peers.prog, pb, &peers.b);
-        int const ra = kickos::apps::create_peer(peers.prog, pa, &peers.a);
+        int const rb = kickos::apps::create_peer("userbench_peer", pb, &peers.b);
+        int const ra = kickos::apps::create_peer("userbench_peer", pa, &peers.a);
         if (ra == 0 and rb == 0)
         {
             xt_wait(peers.a);
@@ -567,23 +546,16 @@ namespace
                 (void)kickos::apps::slay_until_dead(peers.b, KOS_NEVER);
             }
         }
-        peers.close();
     }
 
     // The server and the caller are the two tasks' entries, over an endpoint main made.
     void xt_callreply()
     {
         XtPeers peers;
-        if (not peers.open())
-        {
-            row("  xtask call/reply: SKIP (no peer program)\n");
-            return;
-        }
         kos_cap_t ep = KOS_CAP_NONE;
         if (kos_endpoint_create(&ep) != 0)
         {
             row("  xtask call/reply: SKIP (no endpoint)\n");
-            peers.close();
             return;
         }
         kos_cap_grant const scaps[] = {{ep, KOS_CAP_WAIT}};   // E(WAIT)@0
@@ -601,8 +573,8 @@ namespace
         pc.argv = caller_argv;
         pc.caps = ccaps;
         pc.cap_count = 1;
-        int const rs = kickos::apps::create_peer(peers.prog, ps, &peers.a);
-        int const rc = kickos::apps::create_peer(peers.prog, pc, &peers.b);
+        int const rs = kickos::apps::create_peer("userbench_peer", ps, &peers.a);
+        int const rc = kickos::apps::create_peer("userbench_peer", pc, &peers.b);
         if (rs == 0 and rc == 0)
         {
             xt_wait(peers.b); // caller finished + printed
@@ -619,7 +591,6 @@ namespace
             }
         }
         (void)kos_handle_close(ep);
-        peers.close();
     }
 
     void spawn_child(void*)
@@ -661,11 +632,6 @@ namespace
         spawn_line("thread", n, kos_monotonic_now().ns - t0);
 
         XtPeers peers;
-        if (not peers.open())
-        {
-            row("  spawn/exit: task SKIP (no peer program)\n");
-            return;
-        }
         char const* const exit_argv[] = {"sp_k", "exit", nullptr};
         kos_task_params params = {};
         params.argv = exit_argv;
@@ -674,7 +640,7 @@ namespace
         for (; n < SPAWN_REPS; n++)
         {
             kos_task_t t = KOS_TASK_NONE;
-            if (kickos::apps::create_peer(peers.prog, params, &t) != 0)
+            if (kickos::apps::create_peer("userbench_peer", params, &t) != 0)
             {
                 break;
             }
@@ -691,7 +657,6 @@ namespace
             }
         }
         spawn_line("task", n, kos_monotonic_now().ns - t0);
-        peers.close();
     }
 }
 

@@ -32,13 +32,12 @@ namespace kickos
         // Where the whole generation of the object a kind's handle names comes from.
         enum class CapGen : uint8_t
         {
-            NONE,          // CAP_EMPTY alone
-            NO_OBJECT,     // a kind this build has no object of
-            POOL,          // the slot of the row's pool
-            DOMAIN,        // the domain slot, whose space an address-space capability names
-            THREAD,        // the parked caller's thread slot, or a far caller's reply record
-            STATIC_RECORD, // a build-time program's image record, which no slot reuse takes
-            PINNED         // the entry's own reference keeps its object: live while it exists
+            NONE,      // CAP_EMPTY alone
+            NO_OBJECT, // a kind this build has no object of
+            POOL,      // the slot of the row's pool
+            DOMAIN,    // the domain slot, whose space an address-space capability names
+            THREAD,    // the parked caller's thread slot, or a far caller's reply record
+            PINNED     // the entry's own reference keeps its object: live while it exists
         };
 
         // A kind's generation source, the budget its objects draw on (NO_BUDGET for a kind whose
@@ -69,7 +68,6 @@ namespace kickos
             {CapType::CAP_ASPACE, CapGen::DOMAIN, NO_BUDGET, nullptr},
             {CapType::CAP_NOTIFY, CapGen::POOL, BudgetKind::NOTIFICATIONS,
              &kickos_kernel_pools.notifies.arrays},
-            {CapType::CAP_PROGRAM, CapGen::STATIC_RECORD, NO_BUDGET, nullptr},
             {CapType::CAP_WATCH, CapGen::PINNED, NO_BUDGET, &kickos_kernel_pools.notifies.arrays},
         };
 
@@ -128,6 +126,9 @@ namespace kickos
             // Every task's standard output, KOS_CAP_STDOUT: the published console, or the far
             // endpoint `stdout: /amp/N` names, or empty. Holds one reference.
             CapEntry stdout_entry;
+            // What stdout_entry was before the hand-over under way, its reference kept for an undo.
+            // Empty where it was, and between hand-overs.
+            CapEntry stdout_before;
             // Threads inside cap_teardown right now. A count, not a flag: a dying thread can
             // be switched out mid-sweep and a second thread can then enter and finish its own
             // sweep first.
@@ -150,7 +151,7 @@ namespace kickos
         // `teardown` is the noreturn exit path, which must never strand a parked waiter: a last
         // reference dropped there with a waiter still linked LEAKS the object instead, refs
         // floored at 1. Unreachable via close, since a parked waiter is BLOCKED and pins its
-        // own cap, or is a writer the publish moved before it drops the console.
+        // own cap, or is a writer moved off the console before its reference goes.
         bool leaks(bool parked, uint8_t* refs, bool teardown)
         {
             if (not parked)
@@ -253,10 +254,6 @@ namespace kickos
             {
                 return; // names a thread by generational handle: holds no pool refcount
             }
-            case CapType::CAP_PROGRAM:
-            {
-                return; // a static record
-            }
             case CapType::CAP_IRQ:
             {
                 irq_ref_drop(obj_handle, held);
@@ -287,52 +284,62 @@ namespace kickos
             }
         }
 
+        // `s` leaves `ep`'s queue and wakes with `answer`, the highest one woken in `*top` for the
+        // caller to reschedule for.
+        void sender_answer(Endpoint* ep, Thread* s, intptr_t answer, Thread** top, Held held)
+        {
+            ep->send_waiters.unlink(&s->link);
+            s->clear_wait_edge();
+            // A SEND_WAIT caller returns via kos_call's call_state clear.
+            s->wait_result = answer;
+            if (sched::wake_no_resched(s, held))
+            {
+                sched::keep_top(s, top, held);
+            }
+        }
+
+        void senders_refuse(Endpoint* ep, Thread** top, Held held)
+        {
+            while (not ep->send_waiters.empty())
+            {
+                sender_answer(ep, thread_of(ep->send_waiters.head), -KOS_ECONNREFUSED, top, held);
+            }
+        }
+
         void refuse_senders(Endpoint* ep, Held held)
         {
             Thread* top = nullptr;
-            while (not ep->send_waiters.empty())
-            {
-                Thread* const s = thread_of(ep->send_waiters.head);
-                ep->send_waiters.unlink(&s->link);
-                s->clear_wait_edge();
-                // A SEND_WAIT caller returns via kos_call's call_state clear.
-                s->wait_result = -KOS_ECONNREFUSED;
-                if (sched::wake_no_resched(s, held))
-                {
-                    sched::keep_top(s, &top, held);
-                }
-            }
+            senders_refuse(ep, &top, held);
             if (top != nullptr)
             {
                 sched::resched_after_wake(top, held);
             }
         }
 
-        // Every sender parked on `from` moves, in its order, to `to`'s queue and keeps waiting
-        // there under its own deadline, its donation following it to `to`'s server; the serve
-        // that follows hands it to a receiver already waiting there.
+        // `s`, linked on `to`'s queue now, waits there under its own deadline, its donation with it.
+        void sender_seat(Thread* s, Endpoint* to, Held held)
+        {
+            s->wait_queue = &to->send_waiters;
+            s->wait_obj = to;
+            if (s->call_state == CALL_SEND_WAIT and to->server != nullptr
+                and s->prio > to->server->prio)
+            {
+                pi_raise(to->server, s->prio, held);
+            }
+        }
+
+        // Every sender parked on `from` moves, in its order and ahead of those that came to `to`
+        // since; the serve that follows hands it to a receiver already waiting there. No switch.
         void senders_move(Endpoint* from, Endpoint* to, Held held)
         {
-            if (to == nullptr)
+            ListNode* n = from->send_waiters.tail;
+            while (n != nullptr)
             {
-#if KICKOS_AMP_NODE
-                endpoint_far_held_refuse(from, held);
-#endif
-                refuse_senders(from, held);
-                return;
-            }
-            while (not from->send_waiters.empty())
-            {
-                Thread* const s = thread_of(from->send_waiters.head);
+                Thread* const s = thread_of(n);
+                n = n->prev;
                 from->send_waiters.unlink(&s->link);
-                to->send_waiters.push_back(&s->link);
-                s->wait_queue = &to->send_waiters;
-                s->wait_obj = to;
-                if (s->call_state == CALL_SEND_WAIT and to->server != nullptr
-                    and s->prio > to->server->prio)
-                {
-                    pi_raise(to->server, s->prio, held);
-                }
+                to->send_waiters.push_front(&s->link);
+                sender_seat(s, to, held);
             }
             if (from->server != nullptr)
             {
@@ -341,6 +348,41 @@ namespace kickos
 #if KICKOS_AMP_NODE
             endpoint_far_held_move(from, to, held);
 #endif
+        }
+
+        // The senders that reached `from` through the standard output go to `to`, the endpoint it
+        // names again. Where that is null, no endpoint of this node, each wakes: a send with
+        // nothing taken, which its writer offers again, and a call refused. The senders holding
+        // `from` themselves stay. No switch.
+        void stdout_senders_back(Endpoint* from, Endpoint* to, Thread** top, Held held)
+        {
+            ListNode* n = from->send_waiters.head;
+            while (n != nullptr)
+            {
+                Thread* const s = thread_of(n);
+                n = n->next;
+                if (s->sent_to_stdout == 0)
+                {
+                    continue;
+                }
+                if (to != nullptr)
+                {
+                    from->send_waiters.unlink(&s->link);
+                    to->send_waiters.push_back(&s->link);
+                    sender_seat(s, to, held);
+                    continue;
+                }
+                intptr_t answer = 0;
+                if (s->call_state == CALL_SEND_WAIT)
+                {
+                    answer = -KOS_ECONNREFUSED;
+                }
+                sender_answer(from, s, answer, top, held);
+            }
+            if (from->server != nullptr)
+            {
+                pi_settle(from->server, held);
+            }
         }
 
         // `dropped` leaves a cap naming endpoint `obj`, by a close, a teardown or a narrow. The
@@ -413,10 +455,6 @@ namespace kickos
                 return; // neither parks a waiter, so a close strands nothing
             }
 #endif
-            case CapType::CAP_PROGRAM:
-            {
-                return;
-            }
             case CapType::CAP_IRQ:
             {
                 // NOTHING. A waiter parks on the NOTIFICATION and not on the line, so closing
@@ -1122,7 +1160,6 @@ namespace kickos
         {
         case CapGen::NONE:
         case CapGen::NO_OBJECT:
-        case CapGen::STATIC_RECORD:
         case CapGen::PINNED:
         {
             return 0;
@@ -1210,10 +1247,6 @@ namespace kickos
         {
             p = kernel().notifies.resolve_at(e->obj, e->obj_gen);
         }
-        else if (want == CapType::CAP_PROGRAM)
-        {
-            p = const_cast<kos_image_header*>(image_program(e->obj));
-        }
 #if KICKOS_HAVE_ASPACE
         else if (want == CapType::CAP_FRAME)
         {
@@ -1295,6 +1328,7 @@ namespace kickos
             ep->console = EP_CONSOLE_NONE;
         }
         cap_state().stdout_entry.type = static_cast<uint8_t>(CapType::CAP_EMPTY);
+        cap_state().stdout_before.type = static_cast<uint8_t>(CapType::CAP_EMPTY);
     }
 
     CapEntry** cap_directory(int slot)
@@ -1785,47 +1819,73 @@ namespace kickos
     namespace
     {
         // Every task's standard output on endpoint `obj`, the entry's reference already taken.
-        void stdout_entry_seat(int obj, Held held)
+        void stdout_entry_seat(int obj)
         {
             CapEntry& e = cap_state().stdout_entry;
-            CapEntry const prior = e;
             e.obj = obj;
             e.obj_gen = cap_obj_generation(CapType::CAP_ENDPOINT, obj);
             e.type = static_cast<uint8_t>(CapType::CAP_ENDPOINT);
             e.rights = CAP_SIGNAL;
             cap_badge_seat(&e, KOS_RIGHT_WRITE);
-            if (prior.type != static_cast<uint8_t>(CapType::CAP_EMPTY))
+        }
+
+        bool entry_empty(CapEntry const& e)
+        {
+            return e.type == static_cast<uint8_t>(CapType::CAP_EMPTY);
+        }
+
+        // The endpoint of this node `e` names, or null.
+        Endpoint* entry_endpoint(CapEntry const& e)
+        {
+            if (entry_empty(e))
             {
-                obj_ref_drop(prior, /*teardown=*/false, held);
+                return nullptr;
+            }
+            Endpoint* const ep = kernel().endpoints.resolve(e.obj);
+            if (endpoint_is_far(ep))
+            {
+                return nullptr;
+            }
+            return ep;
+        }
+
+        // What waits on `ep` handed over, the highest thread readied kept in `*top`.
+        void pair_waiting(Endpoint* ep, Thread** top, Held held)
+        {
+            Thread* const t = endpoint_pair_waiting(ep, held);
+            if (t != nullptr)
+            {
+                sched::keep_top(t, top, held);
             }
         }
     }
 
-    bool cap_stdout_far_seat(int obj, Held held)
+    bool cap_stdout_far_seat(int obj, Held)
     {
         if (not obj_ref_inc(CapType::CAP_ENDPOINT, obj, 0))
         {
             return false;
         }
-        stdout_entry_seat(obj, held);
+        stdout_entry_seat(obj);
         return true;
     }
 
-    bool cap_console_publish(int obj_handle, Held held)
+    bool cap_console_publish(int obj_handle, Held)
     {
         if (not obj_ref_inc(CapType::CAP_ENDPOINT, obj_handle, 0))
         {
             return false;
         }
-        Endpoint* const ep = kernel().endpoints.resolve(obj_handle);
-        Endpoint* const old = cap_console_endpoint();
-        if (old != nullptr and old != ep)
+        CapState& st = cap_state();
+        st.stdout_before = st.stdout_entry;
+        Endpoint* const old = entry_endpoint(st.stdout_before);
+        if (old != nullptr and old->console == EP_CONSOLE_ENDED)
         {
-            old->console = EP_CONSOLE_NONE;
-            senders_move(old, ep, held);
+            old->console = EP_CONSOLE_HELD;
         }
-        stdout_entry_seat(obj_handle, held);
-        // No task serves it until cap_console_serve names one.
+        stdout_entry_seat(obj_handle);
+        // No task serves it until a create starts one.
+        Endpoint* const ep = cap_console_endpoint();
         if (ep != nullptr)
         {
             ep->console = EP_CONSOLE_ENDED;
@@ -1833,7 +1893,7 @@ namespace kickos
         return true;
     }
 
-    int cap_console_publish_through(CapEntry* e, Task* served_by, Held held)
+    int cap_console_publish_through(CapEntry* e, Held held)
     {
         Endpoint* const ep = kernel().endpoints.resolve(cap_obj(*e));
         if (ep == nullptr)
@@ -1844,7 +1904,7 @@ namespace kickos
         {
             return -KOS_EACCES;
         }
-        if (console_window_held_outside(served_by))
+        if (console_handover_refused() != 0 or console_window_held())
         {
             return -KOS_EBUSY;
         }
@@ -1862,30 +1922,99 @@ namespace kickos
             e->rights = static_cast<uint8_t>(e->rights | CAP_WAIT);
             ep->recv_holders++;
         }
-        cap_console_serve(served_by, held);
         return 0;
     }
 
-    void cap_console_serve(Task* t, Held held)
+    bool cap_console_is(int obj_handle)
     {
-        task_console_serve(t);
+        CapEntry const& e = cap_state().stdout_entry;
+        return not entry_empty(e) and e.obj == obj_handle;
+    }
+
+    Thread* cap_stdout_restore(bool served, Held held)
+    {
+        CapState& st = cap_state();
+        CapEntry const left = st.stdout_entry;
+        st.stdout_entry = st.stdout_before;
+        st.stdout_before = CapEntry{};
+        Endpoint* const from = entry_endpoint(left);
+        Endpoint* const to = cap_console_endpoint();
+        Thread* top = nullptr;
+        if (from != nullptr and from != to)
+        {
+            from->console = EP_CONSOLE_NONE;
+            stdout_senders_back(from, to, &top, held);
+            pair_waiting(from, &top, held);
+        }
+        if (to != nullptr)
+        {
+            to->console = EP_CONSOLE_ENDED;
+            if (served)
+            {
+                to->console = EP_CONSOLE_SERVED;
+                pair_waiting(to, &top, held);
+            }
+            if (not endpoint_servable(to))
+            {
+#if KICKOS_AMP_NODE
+                endpoint_far_held_refuse(to, held);
+#endif
+                senders_refuse(to, &top, held);
+            }
+        }
+        obj_ref_drop(left, /*teardown=*/false, held);
+        return top;
+    }
+
+    void cap_console_taken(Held held)
+    {
+        CapEntry const prior = cap_state().stdout_before;
+        cap_state().stdout_before = CapEntry{};
+        Endpoint* const old = entry_endpoint(prior);
         Endpoint* const ep = cap_console_endpoint();
-        if (ep == nullptr or t == nullptr)
+        if (old != nullptr and ep != nullptr and old != ep)
+        {
+            old->console = EP_CONSOLE_NONE;
+            senders_move(old, ep, held);
+        }
+        if (not entry_empty(prior))
+        {
+            obj_ref_drop(prior, /*teardown=*/false, held);
+        }
+    }
+
+    void cap_console_serve(Held held)
+    {
+        Endpoint* const ep = cap_console_endpoint();
+        if (ep == nullptr)
         {
             return;
         }
         ep->console = EP_CONSOLE_SERVED;
-        endpoint_pair_waiting(ep, held);
+        Thread* const top = endpoint_pair_waiting(ep, held);
+        if (top != nullptr)
+        {
+            sched::resched_after_wake(top, held);
+        }
     }
 
     void cap_console_task_ended(Held held)
     {
+        Endpoint* ep = cap_console_endpoint();
+        uint8_t ended = EP_CONSOLE_ENDED;
+        // During a hand-over the task served what standard output named before it, whose writers
+        // wait for that hand-over to end.
+        CapEntry const& before = cap_state().stdout_before;
+        if (not entry_empty(before) and entry_endpoint(before) != ep)
+        {
+            ep = entry_endpoint(before);
+            ended = EP_CONSOLE_HELD;
+        }
         // Before the senders are woken, who may run at once, and while the slain receivers still
         // wait, so no line is handed to one.
-        Endpoint* const ep = cap_console_endpoint();
         if (ep != nullptr)
         {
-            ep->console = EP_CONSOLE_ENDED;
+            ep->console = ended;
         }
         console_note_driver_death();
         console_on_driver_death();
@@ -1900,16 +2029,6 @@ namespace kickos
 
     Endpoint* cap_console_endpoint()
     {
-        CapEntry const& e = cap_state().stdout_entry;
-        if (e.type == static_cast<uint8_t>(CapType::CAP_EMPTY))
-        {
-            return nullptr;
-        }
-        Endpoint* const ep = kernel().endpoints.resolve(e.obj);
-        if (endpoint_is_far(ep))
-        {
-            return nullptr;
-        }
-        return ep;
+        return entry_endpoint(cap_state().stdout_entry);
     }
 }

@@ -147,7 +147,7 @@ namespace kickos
                 {
                     {static_cast<uint32_t>(offsetof(WideDriver, names)),
                      static_cast<uint32_t>(offsetof(WideDriver, grant)), 0u, KOS_AUTH_MEMORY, 1024u,
-                     1u, KOS_DECL_DRIVER | KOS_DECL_ON_REQUEST, MAIN_PRIO, MAIN_PRIO, 0u, 0u,
+                     1u, KOS_DECL_ON_REQUEST, MAIN_PRIO, MAIN_PRIO, 0u,
                      KICKOS_SEAM_DECL_BUDGETS},
                 },
                 {
@@ -184,15 +184,20 @@ namespace kickos
                 return n;
             }
 
-            // A packaged driver's declared windows reserve their tables as a caller's windows do,
-            // so a window past one mapping pass is not refused for want of them.
-            TEST_F(PageBudget, a_driver_s_declared_window_past_one_pass_is_mapped_whole)
+            // A driver's device window, passed by its creator, reserves its tables as any other's.
+            TEST_F(PageBudget, a_device_window_past_one_pass_is_mapped_whole)
             {
                 ASSERT_GT(STUB_WIDE_DEVICE_SIZE / G, ASPACE_MAP_PASS_PAGES)
                     << "fixture: one pass maps the whole window";
                 declare(WIDE_DRIVER.decl, 1);
+                kos_task_params* const p = task_params(MAIN_PARAMS, 0, 0, 0);
+                *host<kos_window>(uva(MAIN_PARAMS, WINDOWS_AT)) = {
+                    STUB_WIDE_DEVICE_BASE, static_cast<uint32_t>(STUB_WIDE_DEVICE_SIZE),
+                    KOS_WINDOW_DEVICE, 0};
+                p->windows = reinterpret_cast<kos_window const*>(uva(MAIN_PARAMS, WINDOWS_AT));
+                p->window_count = 1;
                 kos_task_t h = KOS_TASK_NONE;
-                ASSERT_EQ(create_task(main_, 0, 0, 0, &h), 0);
+                ASSERT_EQ(create_staged(main_, MAIN_PARAMS, MAIN_OUT, &h), 0);
                 Task* const t = resolve(h);
                 ASSERT_NE(t, nullptr);
                 EXPECT_EQ(wide_window_mapped(t), STUB_WIDE_DEVICE_SIZE / G);

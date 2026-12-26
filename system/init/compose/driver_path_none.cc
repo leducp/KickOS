@@ -15,9 +15,14 @@ namespace kickos::init::driver_path
     {
     }
 
-    int start(Walk&, uint16_t, kos_cap_t, kos_task_t*)
+    int start(Walk&, uint16_t, char const**, kos_task_t*)
     {
         kos_panic("init: a driver task in a system linked without the driver path");
+    }
+
+    int handover(Walk&, uint16_t, int started, kos_task_t, kos_cap_t)
+    {
+        return started;
     }
 
     void host(Walk&, uint16_t, kos_cap_grant*, kos_task_params*)

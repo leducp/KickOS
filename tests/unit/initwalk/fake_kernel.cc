@@ -55,10 +55,15 @@ namespace fake
         enum class Owner
         {
             KERNEL,
+            HANDING, // from a publish to the driver's create
             USER,
             RECLAIMED
         };
         Owner g_owner = Owner::KERNEL;
+        Owner g_owner_before = Owner::KERNEL;
+        int64_t g_stdout_before = -1;
+        // The console's line, which the kernel holds while the console is its own; -1 for none.
+        int g_console_line = -1;
         uint32_t g_reclaims = 0;
         // The task the console was published for, into g_tasks, or CONSOLE_SELF for the init's
         // own, which never ends.
@@ -712,6 +717,7 @@ namespace fake
         g_console.clear();
         g_free_handles.clear();
         g_stdout = -1;
+        g_console_line = -1;
         g_owner = Owner::KERNEL;
         g_reclaims = 0;
         g_console_task = CONSOLE_SELF;
@@ -877,6 +883,11 @@ namespace fake
     void raise_bit(uint32_t bit)
     {
         g_objects[init_notification()].pending |= 1u << bit;
+    }
+
+    void console_line(int line)
+    {
+        g_console_line = line;
     }
 
     void retire(char const* name)
@@ -1430,35 +1441,66 @@ static int spawn_thread(struct kos_thread_params const* params, kos_task_t into,
                         size_t call);
 static void publish(kos_cap_t ep, int64_t served_by);
 
-int kos_program_find(char const* name, kos_program_t* out_prog)
+// kernel/init/console.cc, console_handover_undo.
+static bool undo_publish()
 {
-    size_t const call = record("kos_program_find", {});
-    g_calls[call].text = name;
-    *out_prog = KOS_CAP_NONE;
+    if (g_owner != Owner::HANDING)
+    {
+        return false;
+    }
+    g_owner = g_owner_before;
+    g_stdout = g_stdout_before;
+    return true;
+}
+
+// kernel/syscall/syscall_thread.cc, console_publish_call.
+int kos_console_publish(kos_cap_t ep)
+{
+    size_t const call = record("kos_console_publish", {ep});
     int const rc = scripted(call);
     if (rc != 1)
     {
         return finish(call, rc);
     }
-    if (table_full())
+    if (ep == KOS_CAP_NONE)
     {
-        return finish(call, -KOS_EMFILE);
+        if (not undo_publish())
+        {
+            return finish(call, -KOS_EPERM);
+        }
+        return finish(call, 0);
     }
-    g_objects.push_back(Object{Kind::PROGRAM, 0u, 0u, -1, false, -1});
-    *out_prog = install(g_objects.size() - 1u, KOS_CAP_TRANSFER, -1);
+    int64_t const object = object_of(ep);
+    if (object < 0 or g_objects[static_cast<size_t>(object)].kind != Kind::ENDPOINT)
+    {
+        return finish(call, -KOS_EBADF);
+    }
+    if ((find_cap(ep)->rights & KOS_CAP_HANDOUT) == 0u)
+    {
+        return finish(call, -KOS_EACCES);
+    }
+    // The registers are a live or a dying driver's.
+    if (g_owner == Owner::HANDING or g_owner == Owner::USER)
+    {
+        return finish(call, -KOS_EBUSY);
+    }
+    g_owner_before = g_owner;
+    g_stdout_before = g_stdout;
+    publish(ep, CONSOLE_SELF);
+    g_owner = Owner::HANDING;
     return finish(call, 0);
 }
 
 // kernel/syscall/syscall_thread.cc, task_create_call: the named declaration, an empty task from it,
 // and its entry thread spawned into it at the declared priority with the declared authority.
-int kos_task_create(kos_program_t prog, struct kos_task_params const* params, kos_task_t* out_task)
+static int create_declared(char const* program, struct kos_task_params const* params, kos_task_t* out_task)
 {
     uintptr_t pin = 0;
     if (params->pin_count != 0u)
     {
         pin = params->pins[0];
     }
-    size_t const call = record("kos_task_create", {reinterpret_cast<uintptr_t>(params->block), params->size, prog,
+    size_t const call = record("kos_task_create", {reinterpret_cast<uintptr_t>(params->block), params->size, 0u,
                                                    params->cap_count, params->window_count, params->flags,
                                                    params->pin_count, pin});
     if (params->instance != nullptr)
@@ -1470,11 +1512,6 @@ int kos_task_create(kos_program_t prog, struct kos_task_params const* params, ko
     if (rc != 1)
     {
         return finish(call, rc);
-    }
-    int64_t const program = object_of(prog);
-    if (program < 0 or g_objects[static_cast<size_t>(program)].kind != Kind::PROGRAM)
-    {
-        return finish(call, -KOS_EBADF);
     }
     if (g_config.table == nullptr or params->instance == nullptr)
     {
@@ -1493,10 +1530,15 @@ int kos_task_create(kos_program_t prog, struct kos_task_params const* params, ko
         return finish(call, -KOS_ENOENT);
     }
     kos_table_task const& t = tasks[decl];
-    bool const driver = t.driver != KOS_TABLE_NONE;
-    if (driver and params->window_count != 0u)
+    if (strcmp(&strings[t.program], program) != 0)
     {
-        return finish(call, -KOS_EINVAL);
+        return finish(call, -KOS_ENOENT);
+    }
+    bool const console = t.driver != KOS_TABLE_NONE and (t.flags & KOS_TABLE_TASK_CONSOLE) != 0u;
+    // kernel/syscall/syscall_thread.cc: the kernel's console until its creator hands it over.
+    if (console and g_owner != Owner::HANDING)
+    {
+        return finish(call, -KOS_EBUSY);
     }
     if ((t.authority & ~g_config.authority) != 0u)
     {
@@ -1518,64 +1560,30 @@ int kos_task_create(kos_program_t prog, struct kos_task_params const* params, ko
     {
         return finish(call, -KOS_EAGAIN);
     }
-    // A delegated capability's position in the create's list is its grant's among the task's
-    // grants that place one (tools/compose/kickos_compose/emit.py, render_decls).
+    // A delegated capability's position in the create's list is its slot
+    // (tools/compose/kickos_compose/emit.py, render_decls).
     int64_t ready = -1;
-    kos_cap_t ready_cap = KOS_CAP_NONE;
-    std::vector<kos_window> declared;
-    std::vector<int> lines;
-    uint16_t at = 0;
     for (uint16_t k = 0; k < t.grant_count; k++)
     {
         kos_table_grant const& g = grants[t.first_grant + k];
-        if (driver and g.kind == KOS_GRANT_WINDOW)
-        {
-            declared.push_back(kos_window{static_cast<uintptr_t>(g.base), g.size, KOS_WINDOW_DEVICE, 0});
-        }
-        if (driver and g.kind == KOS_GRANT_LINE)
-        {
-            lines.push_back(g.line);
-        }
-        if (g.cap_slot == KOS_TABLE_NONE)
+        if (g.kind != KOS_GRANT_ENDPOINT_SERVE or g.cap_slot == KOS_TABLE_NONE)
         {
             continue;
         }
-        at++;
-        if (g.kind != KOS_GRANT_ENDPOINT_SERVE)
-        {
-            continue;
-        }
-        if (at > params->cap_count or params->caps == nullptr)
+        uint32_t const at = g.cap_slot - KOS_SPAWN_DELEGATED_CAP0;
+        if (at >= params->cap_count or params->caps == nullptr)
         {
             return finish(call, -KOS_EINVAL);
         }
-        ready_cap = params->caps[at - 1u].source_cap;
-        ready = object_of(ready_cap);
+        ready = object_of(params->caps[at].source_cap);
         if (ready < 0 or g_objects[static_cast<size_t>(ready)].kind != Kind::ENDPOINT)
         {
             return finish(call, -KOS_EINVAL);
         }
     }
-    // The declaration's lines, claimed by the kernel for the entry thread (kernel/irq/irq.cc,
-    // irq_declared_claim).
-    for (int line : lines)
+    if (console and ready != g_stdout)
     {
-        for (Object const& o : g_objects)
-        {
-            if (o.kind == Kind::LINE and o.line == line and o.refs != 0u)
-            {
-                return finish(call, -KOS_EBUSY);
-            }
-        }
-    }
-    bool const console = driver and (t.flags & KOS_TABLE_TASK_CONSOLE) != 0u;
-    if (console)
-    {
-        Cap const* const c = find_cap(ready_cap);
-        if (c == nullptr or (c->rights & KOS_CAP_HANDOUT) == 0u)
-        {
-            return finish(call, -KOS_EACCES);
-        }
+        return finish(call, -KOS_EINVAL);
     }
     kos_task_t handle = KOS_TASK_NONE;
     int const made = create_task(params->block, params->size, params->flags, decl + 1u, &handle, call);
@@ -1592,11 +1600,6 @@ int kos_task_create(kos_program_t prog, struct kos_task_params const* params, ko
     p.cap_dest = params->cap_dest;
     p.windows = params->windows;
     p.window_count = params->window_count;
-    if (driver)
-    {
-        p.windows = declared.data();
-        p.window_count = static_cast<uint16_t>(declared.size());
-    }
     p.stack_base = params->stack;
     p.stack_size = params->stack_size;
     p.authority = t.authority;
@@ -1609,21 +1612,26 @@ int kos_task_create(kos_program_t prog, struct kos_task_params const* params, ko
         release_if_done(*task);
         return spawned;
     }
-    for (int line : lines)
-    {
-        size_t const object = make(Kind::LINE);
-        g_objects[object].line = line;
-        g_objects[object].refs = 1u;
-        g_threads.back().caps.push_back(Cap{KOS_CAP_NONE, object, ALL_RIGHTS, -1});
-    }
     if (console)
     {
-        publish(ready_cap, static_cast<int64_t>(task - g_tasks.data()));
+        g_owner = Owner::USER;
+        g_console_task = task - g_tasks.data();
     }
     task->decl = decl + 1;
     task->ready_object = ready;
     *out_task = handle;
     return finish(call, 0);
+}
+
+// user/src/task_create.cc: a refused create undoes its thread's hand-over.
+int kos_task_create(char const* program, struct kos_task_params const* params, kos_task_t* out_task)
+{
+    int const rc = create_declared(program, params, out_task);
+    if (rc != 0)
+    {
+        (void)undo_publish();
+    }
+    return rc;
 }
 
 static int create_task(void* mem_base, uint32_t mem_size, uint32_t mem_flags, uint16_t decl, kos_task_t* out_task,
@@ -1784,20 +1792,15 @@ static int watch_line(uint32_t events, uintptr_t source, kos_cap_t notify_cap)
 }
 
 // kernel/notify/watch.cc, the INSTANCE kind: armed only where a past incarnation is in the way.
-static int watch_instance(uint32_t events, uintptr_t source, kos_cap_t notify_cap, uintptr_t arg,
+static int watch_instance(uint32_t events, uintptr_t source, kos_cap_t notify_cap,
                           kos_cap_t* out_watch)
 {
-    if (events == 0u or arg == 0u)
+    if (events == 0u)
     {
         return -KOS_EINVAL;
     }
-    Cap const* const program = find_cap(static_cast<kos_cap_t>(source));
-    if (program == nullptr or g_objects[program->object].kind != Kind::PROGRAM)
-    {
-        return -KOS_EBADF;
-    }
-    int const decl = declaration(reinterpret_cast<char const*>(arg));
-    if (decl < 0)
+    int const decl = static_cast<int>(source);
+    if (source >= g_config.table->task_count)
     {
         return -KOS_ENOENT;
     }
@@ -1835,10 +1838,10 @@ static int watch_instance(uint32_t events, uintptr_t source, kos_cap_t notify_ca
 }
 
 int kos_watch(enum kos_watch_kind kind, uint32_t events, uintptr_t source, kos_cap_t notify_cap,
-              uintptr_t arg, kos_cap_t* out_watch)
+              kos_cap_t* out_watch)
 {
     // args[5] is the handle written at out_watch, KOS_CAP_NONE where none is.
-    size_t const call = record("kos_watch", {kind, events, source, notify_cap, arg, KOS_CAP_NONE});
+    size_t const call = record("kos_watch", {kind, events, source, notify_cap, 0u, KOS_CAP_NONE});
     if (out_watch != nullptr)
     {
         *out_watch = KOS_CAP_NONE;
@@ -1871,13 +1874,9 @@ int kos_watch(enum kos_watch_kind kind, uint32_t events, uintptr_t source, kos_c
     }
     if (kind == KOS_WATCH_INSTANCE)
     {
-        int const armed = watch_instance(events, source, notify_cap, arg, out_watch);
+        int const armed = watch_instance(events, source, notify_cap, out_watch);
         g_calls[call].args[5] = *out_watch;
         return finish(call, armed);
-    }
-    if (arg != 0u)
-    {
-        return finish(call, -KOS_EINVAL);
     }
     if (kind == KOS_WATCH_TASK)
     {
@@ -1988,6 +1987,10 @@ int kos_irq_claim(int line, unsigned int flags, kos_cap_t* out_cap)
     if (line_retiring(line))
     {
         return finish(call, -KOS_EAGAIN);
+    }
+    if (line == g_console_line and g_owner == Owner::KERNEL)
+    {
+        return finish(call, -KOS_EBUSY);
     }
     for (Object const& o : g_objects)
     {

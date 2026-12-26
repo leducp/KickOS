@@ -3253,6 +3253,7 @@ namespace kickos
                     IrqLock lock;
                     int const local = cap_lookup(parked, KICKOS_CAP_FIRST_DYNAMIC)->obj;
                     ASSERT_TRUE(cap_console_publish(local, lock));
+                    cap_console_taken(lock);
                     ASSERT_EQ(handle_close(parked, KICKOS_CAP_FIRST_DYNAMIC + 1, lock), 0);
                     ASSERT_EQ(kernel().endpoints.refs()[g_far_slot], 0u)
                         << "the publish kept the far endpoint";
@@ -3286,6 +3287,27 @@ namespace kickos
             EXPECT_EQ(cap_lookup(root, KOS_CAP_STDOUT)->obj,
                       cap_lookup(root, KICKOS_CAP_FIRST_DYNAMIC)->obj)
                 << "the next write goes elsewhere than the console";
+        }
+
+        // A hand-over undone gives a node its far standard output back.
+        TEST_F(AmpHold, an_undone_hand_over_names_the_far_standard_output_again)
+        {
+            Thread* const root = seat_pool(0, PRIO_RECEIVER);
+            attach_caps(root, KICKOS_SEAM_CAP_WIDTH);
+            amp_ports_seat(root);
+            IrqLock lock;
+            int const far = cap_lookup(root, KOS_CAP_STDOUT)->obj;
+            int const local = cap_lookup(root, KICKOS_CAP_FIRST_DYNAMIC)->obj;
+            uint8_t const refs = kernel().endpoints.refs()[kernel().endpoints.live_index(far)];
+            ASSERT_TRUE(cap_console_publish(local, lock));
+            ASSERT_EQ(cap_lookup(root, KOS_CAP_STDOUT)->obj, local);
+            Thread* const w = seat_pool(1, PRIO_BELOW);
+            park_plain_sender(w, kernel().endpoints.resolve(local));
+            w->sent_to_stdout = 1;
+            EXPECT_EQ(cap_stdout_restore(false, lock), w) << "the writer that waited sleeps on";
+            EXPECT_EQ(w->wait_result, 0);
+            EXPECT_EQ(cap_lookup(root, KOS_CAP_STDOUT)->obj, far);
+            EXPECT_EQ(kernel().endpoints.refs()[kernel().endpoints.live_index(far)], refs);
         }
 
         // A writer waiting for a slot of the peer's ring when its standard output moves to a local

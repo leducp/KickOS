@@ -208,20 +208,26 @@ namespace kickos
 
     // Hand the work waiting on `e` to the receivers parked on it that may take it, each through
     // the take a receive runs, until either runs out: for where receivers parked while they could
-    // take nothing. Caller holds IrqLock.
-    void endpoint_pair_waiting(Endpoint* e, Held held);
+    // take nothing. No switch: the highest thread readied, or null, for the caller to reschedule
+    // for. Caller holds IrqLock.
+    [[nodiscard]] Thread* endpoint_pair_waiting(Endpoint* e, Held held);
 
-    // Endpoint::console: SERVED from the publish to the end of the task it names, ENDED after.
+    // Endpoint::console, two bits: a sender waits though no holder can serve it, and no receiver
+    // takes. SERVED from the start of the task it names to that task's end, ENDED outside it, HELD
+    // where that task has ended and a hand-over to another endpoint is under way.
+    constexpr uint8_t EP_CONSOLE_WAITS = 1;
+    constexpr uint8_t EP_CONSOLE_SHUT = 2;
     constexpr uint8_t EP_CONSOLE_NONE = 0;
-    constexpr uint8_t EP_CONSOLE_SERVED = 1;
-    constexpr uint8_t EP_CONSOLE_ENDED = 2;
+    constexpr uint8_t EP_CONSOLE_SERVED = EP_CONSOLE_WAITS;
+    constexpr uint8_t EP_CONSOLE_ENDED = EP_CONSOLE_SHUT;
+    constexpr uint8_t EP_CONSOLE_HELD = EP_CONSOLE_WAITS | EP_CONSOLE_SHUT;
 
     // Whether a sender or caller waits for a receiver rather than being refused: one holds WAIT
     // or HANDOUT, or it is the published console while its task lives. False is the endpoint dead
     // for good. always_inline: -Os otherwise emits it out of line on every send and call.
     __attribute__((always_inline)) inline bool endpoint_servable(Endpoint const* e)
     {
-        if (e->console == EP_CONSOLE_SERVED)
+        if ((e->console & EP_CONSOLE_WAITS) != 0)
         {
             return true;
         }

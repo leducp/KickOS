@@ -1385,7 +1385,7 @@ namespace selftest
         {
             return rc;
         }
-        rc = kos_watch(KOS_WATCH_IRQ, KOS_IRQ_FIRED, *irq, *note, 0, nullptr);
+        rc = kos_watch(KOS_WATCH_IRQ, KOS_IRQ_FIRED, *irq, *note, nullptr);
         if (rc != 0)
         {
             return rc;
@@ -1651,7 +1651,7 @@ namespace selftest
             rc = kos_notify_create(&note);
         }
         if (rc == 0
-            and kos_watch(KOS_WATCH_IRQ, KOS_IRQ_FIRED, irq, note, 0, nullptr) != 0)
+            and kos_watch(KOS_WATCH_IRQ, KOS_IRQ_FIRED, irq, note, nullptr) != 0)
         {
             rc = 1;
         }
@@ -1695,7 +1695,7 @@ namespace selftest
             rc = kos_notify_create(&note);
         }
         if (rc == 0
-            and kos_watch(KOS_WATCH_IRQ, KOS_IRQ_FIRED, irq, note, 0, nullptr) != 0)
+            and kos_watch(KOS_WATCH_IRQ, KOS_IRQ_FIRED, irq, note, nullptr) != 0)
         {
             rc = -KOS_EINVAL;
         }
@@ -1728,8 +1728,7 @@ namespace selftest
     // The holder in *t ends under an instance watch armed while it lives, and the create after
     // the watch's bit starts `next` on peer0 into *t. 0 to go on, else the refusal that ended
     // the round.
-    int ir_round(kos_program_t prog, kos_cap_t n, kos_cap_t release, PeerRun& next,
-                 kos_task_t* t, IrRound* out)
+    int ir_round(kos_cap_t n, kos_cap_t release, PeerRun& next, kos_task_t* t, IrRound* out)
     {
         uint32_t bits = 0;
         out->claimed = kos_notify_wait(IR_CLAIMED, after_us(IR_UP_US), &bits);
@@ -1742,8 +1741,9 @@ namespace selftest
         out->watch = minted;
         if (minted == 0)
         {
-            out->watch = kos_watch(KOS_WATCH_INSTANCE, KOS_INSTANCE_STARTABLE, prog, badged,
-                                   reinterpret_cast<uintptr_t>("peer0"), &out->watch_cap);
+            out->watch = kos_watch(KOS_WATCH_INSTANCE, KOS_INSTANCE_STARTABLE,
+                                   static_cast<uintptr_t>(kos_instance_find(PEER_PROGRAM, "peer0")),
+                                   badged, &out->watch_cap);
         }
         (void)kos_handle_close(badged);
         (void)kos_notify(release);
@@ -1759,22 +1759,17 @@ namespace selftest
             return out->fired;
         }
         (void)kos_task_state(*t, &out->status);
-        out->again = next.try_start("peer0", t, prog);
+        out->again = next.try_start("peer0", t);
         return out->again;
     }
 
     void ir_creator(void*)
     {
-        kos_program_t prog = KOS_CAP_NONE;
         kos_cap_t n = KOS_CAP_NONE;
         kos_cap_t release = KOS_CAP_NONE;
         kos_task_t t = KOS_TASK_NONE;
         kos::thread::Handle busy;
-        int pre = kos_program_find("stpeer", &prog);
-        if (pre == 0)
-        {
-            pre = kos_notify_create(&n);
-        }
+        int pre = kos_notify_create(&n);
         if (pre == 0)
         {
             pre = kos_notify_create(&release);
@@ -1804,7 +1799,7 @@ namespace selftest
         holder.p.instance = "peer0";
         if (pre == 0)
         {
-            pre = holder.start(&t, prog);
+            pre = holder.start(&t);
         }
         g_ir_pre = pre;
         PeerRun last("nop");
@@ -1815,7 +1810,7 @@ namespace selftest
             {
                 next = &last;
             }
-            pre = ir_round(prog, n, release, *next, &t, &g_ir[r]);
+            pre = ir_round(n, release, *next, &t, &g_ir[r]);
         }
         g_ir_stop.store(1);
         if (busy.valid())
@@ -1829,7 +1824,6 @@ namespace selftest
         (void)kos_notify_unbind(n);
         (void)kos_handle_close(n);
         (void)kos_handle_close(release);
-        (void)kos_handle_close(prog);
     }
 
     void t_irq_holder_restart()

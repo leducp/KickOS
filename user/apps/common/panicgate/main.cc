@@ -51,16 +51,9 @@ namespace
     int task_case()
     {
         kos::print("[panicgate] case 6: a task without the system authority panics\n");
-        kos_program_t prog = KOS_CAP_NONE;
-        if (kos_program_find("panicgate_peer", &prog) != 0)
-        {
-            kos::print("[panicgate] ERROR: no peer program\n");
-            return 1;
-        }
         kos_task_params params = {};
         kos_task_t t = KOS_TASK_NONE;
-        int const rc = kos_task_create(prog, &params, &t);
-        (void)kos_handle_close(prog);
+        int const rc = kos_task_create("panicgate_peer", &params, &t);
         if (rc != 0)
         {
             kos::print("[panicgate] ERROR: kos_task_create refused\n");

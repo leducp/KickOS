@@ -556,11 +556,11 @@ namespace
         Step, FailedStart,
         ::testing::Values(
             FailedStep{"kos_thread_affinity", -KOS_EPERM, {"kos_thread_affinity", "kos_handle_close"}},
-            FailedStep{"kos_irq_claim", -KOS_EBUSY,
+            FailedStep{"kos_irq_claim", -KOS_EPERM,
                        {"kos_thread_affinity", "kos_irq_claim", "kos_thread_affinity", "kos_handle_close"}},
             FailedStep{"kos_task_create", -KOS_ENOMEM,
                        {"kos_thread_affinity", "kos_irq_claim", "kos_task_create", "kos_handle_close",
-                        "kos_handle_close", "kos_thread_affinity", "kos_handle_close"}}),
+                        "kos_thread_affinity", "kos_handle_close"}}),
         [](::testing::TestParamInfo<FailedStep> const& p)
         {
             return std::string{p.param.fn};
@@ -630,9 +630,7 @@ namespace
         ASSERT_EQ(watches.size(), 1u);
         EXPECT_EQ(watches[0].args[0], KOS_WATCH_INSTANCE);
         EXPECT_EQ(watches[0].args[1], KOS_INSTANCE_STARTABLE);
-        std::vector<fake::Call> const creates = fake::calls_of("kos_task_create");
-        ASSERT_GE(creates.size(), 1u);
-        EXPECT_EQ(watches[0].args[2], creates[0].args[2]) << "armed on the program the create used";
+        EXPECT_EQ(watches[0].args[2], index("sensor")) << "its number in the table";
         EXPECT_EQ(watches[0].result, 0);
         EXPECT_NE(watches[0].args[5], KOS_CAP_NONE);
         EXPECT_EQ(starts("sensor"), 1u);
@@ -708,26 +706,7 @@ namespace
         EXPECT_EQ(fake::calls_of("kos_irq_claim").size(), 2u);
         std::vector<fake::Call> const watches = harness::instance_watches();
         ASSERT_EQ(watches.size(), 1u);
-        // Armed on the program sensor's create finds, found for the watch alone.
-        std::vector<fake::Call> const& all = fake::calls();
-        std::vector<std::string> finds;
-        for (size_t k = 1; k + 1u < all.size(); k++)
-        {
-            if (all[k].fn == "kos_watch" and all[k].args[2] == watches[0].args[2])
-            {
-                EXPECT_EQ(all[k - 1u].fn, "kos_program_find");
-                finds.push_back(all[k - 1u].text);
-                EXPECT_EQ(all[k + 1u].fn, "kos_handle_close");
-                EXPECT_EQ(all[k + 1u].args[0], watches[0].args[2]);
-            }
-            if (all[k].fn == "kos_task_create" and all[k].text == "sensor")
-            {
-                EXPECT_EQ(all[k - 1u].fn, "kos_program_find");
-                finds.push_back(all[k - 1u].text);
-            }
-        }
-        ASSERT_EQ(finds.size(), 2u);
-        EXPECT_EQ(finds[0], finds[1]);
+        EXPECT_EQ(watches[0].args[2], index("sensor"));
         EXPECT_EQ(starts("sensor"), 1u);
         EXPECT_EQ(status("sensor").deaths, 0u);
         EXPECT_TRUE(fake::slays().empty());
@@ -853,7 +832,7 @@ namespace
         EXPECT_EQ(starts("app"), 0u);
     }
 
-    TEST_F(Walk, a_program_task_waits_on_the_program_its_create_found_which_then_goes_back)
+    TEST_F(Walk, a_task_that_ends_the_system_waits_out_its_last_incarnation)
     {
         use("chain_ends");
         fake::retire("top");
@@ -866,18 +845,8 @@ namespace
         EXPECT_EQ(status("late").state, 0u);
         std::vector<fake::Call> const watches = harness::instance_watches();
         ASSERT_EQ(watches.size(), 1u);
-        std::vector<fake::Call> const creates = creates_of("top");
-        ASSERT_EQ(creates.size(), 1u);
-        EXPECT_EQ(watches[0].args[2], creates[0].args[2]);
-        size_t programs = 0;
-        for (fake::Cap const& c : fake::table())
-        {
-            if (fake::objects()[c.object].kind == fake::Kind::PROGRAM)
-            {
-                programs++;
-            }
-        }
-        EXPECT_EQ(programs, 1u) << "the init's own alone";
+        ASSERT_EQ(creates_of("top").size(), 1u);
+        EXPECT_EQ(watches[0].args[2], index("top"));
         EXPECT_EQ(harness::watches_held(), 1u);
     }
 
@@ -912,9 +881,8 @@ namespace
             Refusal{"kos_endpoint_create", -KOS_ENOMEM, 0, "init: kos_endpoint_create for `sensor` answered -12"},
             Refusal{"kos_notify_create", -KOS_EAGAIN, 1, "init: kos_notify_create for `health` answered -11"},
             Refusal{"kos_notify_badge", -KOS_EMFILE, 0, "init: kos_notify_badge for `sensor` answered -24"},
-            Refusal{"kos_program_find", -KOS_EMFILE, 0, "init: kos_program_find answered -24"},
             Refusal{"kos_watch", -KOS_EACCES, 0, "init: kos_watch for `sensor` answered -13"},
-            Refusal{"kos_handle_close", -KOS_EBADF, 1, "init: kos_handle_close of the badged copy for `sensor` answered -9"},
+            Refusal{"kos_handle_close", -KOS_EBADF, 0, "init: kos_handle_close of the badged copy for `sensor` answered -9"},
             Refusal{"kos_notify_wait", -KOS_EINVAL, 0, "init: kos_notify_wait answered -22"},
             Refusal{"kos_task_state", -KOS_EBADF, 0, "init: kos_task_state for `sensor` answered -9"},
             Refusal{"kos_task_slay", -KOS_EPERM, 0, "init: kos_task_slay for `sensor` answered -1"},
@@ -1162,7 +1130,7 @@ namespace
              "kos_handle_close"});
         std::vector<std::string> const expected = {
             "kos_thread_self", "kos_thread_affinity", "kos_irq_claim", "kos_task_create", "kos_handle_close",
-            "kos_watch", "kos_handle_close", "kos_thread_self", "kos_thread_affinity", "kos_handle_close"};
+            "kos_thread_self", "kos_thread_affinity", "kos_watch", "kos_handle_close"};
         ASSERT_GE(seen.size(), expected.size());
         EXPECT_EQ(std::vector<std::string>(seen.begin(), seen.begin() + static_cast<ptrdiff_t>(expected.size())),
                   expected);

@@ -14,6 +14,7 @@
 #include <kickos/instance.h>
 #include <kickos/irqlock.h>
 #include <kickos/kernel.h>
+#include <kickos/task.h>
 
 #include "device_seam.h"
 
@@ -42,7 +43,12 @@ namespace deviceseam
             {
                 return false;
             }
-            cap_console_serve(served, lock);
+            kickos::task_console_serve(served);
+            if (served != nullptr)
+            {
+                kickos::cap_console_taken(lock);
+                kickos::cap_console_serve(lock);
+            }
             console_handover_begin();
         }
         console_owner_set_user();

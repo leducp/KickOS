@@ -77,7 +77,7 @@ TEST_F(TaskStop, a_kill_ends_the_console_task_before_its_member_runs)
         IrqLock lock;
         int const handle = kernel().endpoints.handle_for(kernel().endpoints.index_of(ep));
         ASSERT_TRUE(cap_console_publish(handle, lock));
-        cap_console_serve(served, lock);
+        testfix::console_serve(served, lock);
     }
     ASSERT_EQ(ep->console, EP_CONSOLE_SERVED) << "fixture: the console is not served";
 
@@ -178,7 +178,7 @@ TEST_F(TaskStop, a_running_slayer_marks_every_member_before_the_end_s_first_wake
         IrqLock lock;
         int const handle = kernel().endpoints.handle_for(kernel().endpoints.index_of(ep));
         ASSERT_TRUE(cap_console_publish(handle, lock));
-        cap_console_serve(served, lock);
+        testfix::console_serve(served, lock);
     }
     g_spinner = seat_pool(1, PRIO_MEMBER);
     join_task(g_spinner, served);
@@ -301,7 +301,7 @@ TEST_F(TaskStop, a_slay_switched_out_by_the_console_end_leaves_a_reused_slot_alo
         IrqLock lock;
         int const handle = kernel().endpoints.handle_for(kernel().endpoints.index_of(ep));
         ASSERT_TRUE(cap_console_publish(handle, lock));
-        cap_console_serve(g_reuse.slain, lock);
+        testfix::console_serve(g_reuse.slain, lock);
     }
     Thread* const sender = seat_pool(2, PRIO_SENDER);
     park_plain_sender(sender, ep);

@@ -12,9 +12,9 @@
 // Records the declaration index `decl` as the one kos_self answers for this image.
 extern "C" void kickos_self_enter(uintptr_t decl) __attribute__((visibility("hidden")));
 
-// The image's start for the declaration of `args`, its drivers' bring-up included, and that
-// declaration's table record.
-extern "C" kos_table_task const* kickos_task_enter(kos_task_args const* args)
+// The image's start for the declaration of `args`, its argv seated and its drivers' bring-up
+// included, and that declaration's table record.
+extern "C" kos_table_task const* kickos_task_enter(kos_task_args* args)
     __attribute__((visibility("hidden")));
 
 // The entry thread of a task whose image holds a packaged driver, the decl_start of such an

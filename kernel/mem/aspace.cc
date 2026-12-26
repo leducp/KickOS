@@ -676,7 +676,6 @@ namespace kickos
         if (entering)
         {
             r->window_count = 0;
-            r->has_instance = false;
         }
         return entering;
     }

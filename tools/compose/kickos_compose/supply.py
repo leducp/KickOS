@@ -116,13 +116,11 @@ def threads_of(task, manifest):
 
 
 def staged_for(task):
-    """The capabilities the init prepares to start a driver: its entry thread's whole layout inside
-    another task, and all but the lines, which the create claims, in a task of its own."""
+    """The capabilities the init prepares to start a driver: its entry thread's whole layout, its
+    lines included, in a task of its own as inside another."""
     if task.catalogue is None:
         return 0
-    if task.hosted is not None:
-        return len(task.catalogue.entry)
-    return len([token for token in task.catalogue.entry if not token.startswith("line:")])
+    return len(task.catalogue.entry)
 
 
 def check_priorities(f, tasks, manifest):
@@ -164,7 +162,6 @@ class Held:
         self.lines = 0
         # Capabilities past one per object: a notification's or an endpoint's badged copies.
         self.copies = 0
-        self.programs = 0
         # INSTANCE watches, each a capability of the arming table.
         self.watches = 0
 
@@ -173,12 +170,10 @@ class Held:
         self.notifications = self.notifications + other.notifications
         self.lines = self.lines + other.lines
         self.copies = self.copies + other.copies
-        self.programs = self.programs + other.programs
         self.watches = self.watches + other.watches
 
     def caps(self):
-        return (self.endpoints + self.notifications + self.lines + self.copies + self.programs
-                + self.watches)
+        return (self.endpoints + self.notifications + self.lines + self.copies + self.watches)
 
 
 def own_tasks(tasks):
@@ -211,13 +206,11 @@ def held_by(task):
 
 
 def kept_by_init(tasks, manifest):
-    """What the init holds for life: its notification, the program its tasks are instances of, each AMP
-    port, every endpoint it creates for a path a task it starts serves, a console driver's
+    """What the init holds for life: its notification, each AMP port, every endpoint it creates for a path a task it starts serves, a console driver's
     included, each watcher's notification, and the INSTANCE watch each task it starts may wait on its
     last incarnation's death through, all of them at once."""
     kept = Held()
     kept.notifications = 1
-    kept.programs = 1
     kept.endpoints = manifest.amp_ports
     kept.watches = len([task for task in own_tasks(tasks) if not task.on_request])
     for task in tasks:
@@ -234,25 +227,23 @@ def kept_by_init(tasks, manifest):
 
 def start_of(task):
     """What the init holds past what it keeps while it starts or restarts `task`: the badged copy of
-    the init's notification, and for a user task its lines, the badged copy of each endpoint whose
-    use names slots and the program it runs where that is not the executable's; for a driver with a
-    notification, that notification and its doorbell copy, which its create passes. A driver's lines
-    are claimed by its create, never in the init's table. The init never starts a driver inside a
-    task."""
+    the init's notification, and for a user task its lines and the badged copy of each endpoint whose
+    use names slots; for a driver, its
+    lines, its notification with its doorbell copy, and the copy each line is bound through, one at a
+    time. The init never starts a driver inside a task."""
     held = Held()
     if task.hosted is not None:
         return held
     held.copies = 1
+    held.lines = len(task.lines)
     if task.catalogue is None:
-        held.lines = len(task.lines)
         held.copies = held.copies + len([badge for badge in task.use_badges.values() if badge])
-        # A program of another name than the executable's, found for the create alone.
-        if task.program is not None and task.program != "main":
-            held.programs = 1
         return held
     if task.catalogue.notifications:
         held.notifications = task.catalogue.notifications
         if "doorbell" in task.catalogue.entry:
+            held.copies = held.copies + 1
+        if task.lines:
             held.copies = held.copies + 1
     return held
 
@@ -865,7 +856,9 @@ def check_scheduling(f, top, tasks, stdout, manifest):
             if not task.catalogue.console or task.catalogue.windows or task.catalogue.lines:
                 f.refuse(task.nodes["driver"], "scheduling.console-driver",
                          "%s runs driver `%s` on request, and a driver started on request takes the console "
-                         "and holds no window and no line" % (task.label(), task.driver))
+                         "and holds no window and no line: the program that creates it has no public call "
+                         "that lays them out, as the init does for a driver it starts"
+                         % (task.label(), task.driver))
             continue
         if task.catalogue is not None and task.catalogue.console and stdout is not None and task is not stdout:
             f.refuse(task.nodes["driver"], "scheduling.console-driver",

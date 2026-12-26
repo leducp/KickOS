@@ -231,9 +231,9 @@ TEST(ConsoleHeld, ARecordEndingInsideAnotherCoresPanicReclaimsNothing)
     });
 }
 
-// The console's task ends while the publish naming it is still handing the device over. The
-// death is acted on when the hand-off completes: the kernel takes the console back.
-TEST(ConsoleHeld, ATaskEndingDuringTheHandOffIsReclaimedWhenItCompletes)
+// A create refused past the hand-over notes the death of the task that was to serve. It is not the
+// death of the driver the next create starts.
+TEST(ConsoleHeld, ARefusedCreateSNoteIsNotTheNextDriversDeath)
 {
     run_isolated([]() {
         consoleseam::reset(kRing);
@@ -242,41 +242,42 @@ TEST(ConsoleHeld, ATaskEndingDuringTheHandOffIsReclaimedWhenItCompletes)
             console_handover_begin();
         }
         task_ends();
-        EXPECT_EQ(consoleseam::g_reclaims, 0u) << "the reclaim ran under a hand-off still draining";
+        EXPECT_EQ(consoleseam::g_reclaims, 0u) << "a device handed over to nobody was reclaimed";
         uint32_t const wakes = consoleseam::g_wakes;
         console_owner_set_user();
-        EXPECT_EQ(consoleseam::g_reclaims, 1u) << "the death noted in the hand-off was erased";
-        EXPECT_GT(consoleseam::g_wakes, wakes) << "the writers parked before the hand-off slept on";
-        kickos::kputs("after\n");
-        EXPECT_EQ(consoleseam::wire(), kReclaimed + "after\n")
-            << "the console stayed with a dead driver";
-    });
-}
-
-// The same, with a thread of that task still holding the device: the reclaim waits for that
-// thread's exit, and a user write in between is refused at once, nothing written.
-TEST(ConsoleHeld, ATaskEndingDuringTheHandOffWaitsForItsWindow)
-{
-    run_isolated([]() {
-        consoleseam::reset(kRing);
-        consoleseam::g_window_free = false;
         {
-            kickos::IrqLock lock;
-            console_handover_begin();
-        }
-        task_ends();
-        console_owner_set_user();
-        EXPECT_EQ(consoleseam::g_reclaims, 0u);
-        consoleseam::g_current = thread(1);
-        EXPECT_EQ(kickos::kconsole_write_user("line\n", 5, true), -KOS_EBUSY);
-        consoleseam::g_window_free = true;
-        {
+            // What every thread's exit runs.
             kickos::IrqLock lock;
             console_on_driver_death();
         }
+        EXPECT_EQ(consoleseam::g_reclaims, 0u) << "the console was taken from a live driver";
+        EXPECT_GT(consoleseam::g_wakes, wakes) << "the writers parked before the hand-off slept on";
+        task_ends();
         EXPECT_EQ(consoleseam::g_reclaims, 1u);
-        EXPECT_EQ(kickos::kconsole_write_user("line\n", 5, true), -KOS_EBUSY);
-        EXPECT_EQ(consoleseam::wire(), kReclaimed) << "a user line reached the reclaimed console";
+    });
+}
+
+// A panic after the hand-over and before any driver: the device is still the kernel's to reclaim.
+// The records held for the driver come first, then the panic's own line.
+TEST(ConsoleHeld, APanicBetweenTheHandOverAndTheDriverLosesNothing)
+{
+    run_isolated([]() {
+        consoleseam::reset(kRing);
+        kickos::kputs("before\n");
+        {
+            kickos::IrqLock lock;
+            console_handover_begin();
+        }
+        record("t1", 0x100u);
+        EXPECT_EQ(consoleseam::wire(), "before\n");
+        kpanic_enter();
+        kickos::kputs("panic\n");
+        std::string const wire = consoleseam::wire();
+        EXPECT_EQ(wire.find("before\n"), 0u);
+        size_t const at = wire.find("thread 't1' killed\n");
+        ASSERT_NE(at, std::string::npos) << "the held record is lost: " << wire;
+        EXPECT_LT(at, wire.find("panic\n")) << wire;
+        EXPECT_EQ(wire.substr(wire.size() - 6u), "panic\n");
     });
 }
 

@@ -535,7 +535,7 @@ namespace kos
         // that capability's badge bit there.
         int watch(kos_cap_t notify_cap)
         {
-            return kos_watch(KOS_WATCH_IRQ, KOS_IRQ_FIRED, handle(), notify_cap, 0, nullptr);
+            return kos_watch(KOS_WATCH_IRQ, KOS_IRQ_FIRED, handle(), notify_cap, nullptr);
         }
         int ack()
         {

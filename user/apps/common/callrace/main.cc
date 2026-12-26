@@ -153,7 +153,7 @@ namespace
         {
             return false;
         }
-        if (kos_watch(KOS_WATCH_IRQ, KOS_IRQ_FIRED, *line, *note, 0, nullptr) != 0)
+        if (kos_watch(KOS_WATCH_IRQ, KOS_IRQ_FIRED, *line, *note, nullptr) != 0)
         {
             return false;
         }

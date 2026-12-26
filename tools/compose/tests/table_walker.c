@@ -158,15 +158,7 @@ int main(void)
                (unsigned)t->use_count, (unsigned)t->first_watch, (unsigned)t->watch_count);
         print_index("host", t->host);
         printf(" pins=%u+%u", (unsigned)t->first_pin, (unsigned)t->pin_count);
-        if (t->program == KOS_TABLE_NO_STRING)
-        {
-            printf(" program=-");
-        }
-        else
-        {
-            printf(" program=%s", text_at(strings, h->strings_size, t->program));
-        }
-        printf("\n");
+        printf(" program=%s\n", text_at(strings, h->strings_size, t->program));
     }
 
     for (unsigned n = 0; n < h->task_count; ++n)

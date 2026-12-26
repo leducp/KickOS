@@ -74,20 +74,13 @@ thread in a task of its own. Here the faulter is a declared program, and `main` 
 `kos_task_create`:
 
 ```
-    kos_program_t prog = KOS_CAP_NONE;
-    if (kos_program_find(KICKOS_FS_PEER, &prog) != 0)
-    {
-        kos::print("[fs] ERROR: no faulter program\n");
-        return 1;
-    }
-    // ...
         char const* const argv[] = {"faulter", arg_text, nullptr};
         kos_task_params params = {};
         params.argv = argv;
         // ...
         kos::print("[fs] spawning the faulter\n");
         kos_task_t victim = KOS_TASK_NONE;
-        rc = kickos::apps::create_peer(prog, params, &victim);
+        rc = kickos::apps::create_peer(KICKOS_FS_PEER, params, &victim);
         // ...
         int status = 0;
         do
@@ -767,7 +760,7 @@ remains is the **creator's hold**: a task that its creator still names keeps its
 with no member, so the creator can read its state. `task_stop_for_slay` finds no member and no
 sweep left and calls `task_drop_hold`, which gives that up. With no member left, the slot goes
 back: its domain is released and its generation bumped, so the old handle `3` stops resolving.
-Then `main` closes its program capability, prints its line and returns 0, which ends the system.
+Then `main` prints its line and returns 0, which ends the system.
 
 The task is not a capability, so this is not a `handle_close`. It is the creator's authority,
 checked by `task_created_by`.

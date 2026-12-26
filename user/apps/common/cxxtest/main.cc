@@ -256,10 +256,10 @@ namespace
     constexpr uint32_t TK_STACK_MAX = KICKOS_MIN_STACK_SIZE + 1024u;
 
     // One incarnation of the peer; its exit status, or a value no status takes.
-    int run_peer(kos_program_t prog, kos_task_params const& p)
+    int run_peer(kos_task_params const& p)
     {
         kos_task_t t = KOS_TASK_NONE;
-        int const rc = kickos::apps::create_peer(prog, p, &t);
+        int const rc = kickos::apps::create_peer("cxxtest_peer", p, &t);
         if (rc != 0)
         {
             return rc;
@@ -277,14 +277,8 @@ namespace
     // startup on its own stack: the unwind tables and the constructors, before its entry.
     void test_task_start()
     {
-        kos_program_t prog = KOS_CAP_NONE;
-        if (kos_program_find("cxxtest_peer", &prog) != 0)
-        {
-            report("the peer program is found", false);
-            return;
-        }
         kos_task_params p = {};
-        int status = run_peer(prog, p);
+        int status = run_peer( p);
         report("a task runs in a space of its own", status >= 0);
         report("a task's constructors ran in its space",
                status >= 0 and (status & CXXTEST_PEER_CTOR_BAD) == 0);
@@ -297,7 +291,6 @@ namespace
         if (blk == nullptr or kos_mem_self_grant(blk, TK_STACK_MAX, 0) != 0)
         {
             report("a block for the least stack", false);
-            (void)kos_handle_close(prog);
             return;
         }
         auto const stk = static_cast<unsigned char*>(blk);
@@ -315,13 +308,12 @@ namespace
             q.size = TK_STACK_MAX;
             q.stack = stk;
             q.stack_size = size;
-            status = run_peer(prog, q);
+            status = run_peer( q);
             if (status == -KOS_EINVAL)
             {
                 size += 16u;
             }
         }
-        (void)kos_handle_close(prog);
         bool const least_ran = status == 0;
         // The carve sits at the low end; the scan starts above it.
         uintptr_t p0 = reinterpret_cast<uintptr_t>(stk) + size - KICKOS_MIN_STACK_SIZE;

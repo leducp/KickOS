@@ -52,15 +52,16 @@ namespace kickos
 {
     // The INSTANCE watch's source half lives beside the create in syscall_thread.cc, which only
     // the dispatch gates compile: here no program instance is nameable.
-    __attribute__((weak)) int instance_watch_source(Thread*, uint32_t, uintptr_t, size_t*)
+    __attribute__((weak)) int instance_watch_admit(Thread*, uint32_t)
     {
         return -KOS_ENOENT;
     }
 
     // The pairing lives beside the receive in syscall_ipc.cc, which only the IPC fixtures compile:
     // here no receive parks.
-    __attribute__((weak)) void endpoint_pair_waiting(Endpoint*, Held)
+    __attribute__((weak)) Thread* endpoint_pair_waiting(Endpoint*, Held)
     {
+        return nullptr;
     }
 
     namespace testfix
@@ -111,6 +112,7 @@ namespace kickos
         char const* g_fault_fmt[FAULT_FMT_MAX] = {};
         uint32_t g_fault_fmts = 0;
         bool g_console_window_held = false;
+        Thread const* g_handed_over_by = nullptr;
         void (*g_domain_for_probe)() = nullptr;
         uint32_t g_parked = 0;
         uintptr_t g_periph_disabled[PERIPH_RECORD_MAX] = {};
@@ -422,9 +424,7 @@ namespace kickos
         {
             kos_task_decl const* g_decls = nullptr;
             size_t g_decl_count = 0;
-            char const* g_program = nullptr;
             uintptr_t g_decl_start = 0;
-            kos_image_header g_program_header = {};
         }
 
         void declare(kos_task_decl const* decls, size_t count)
@@ -433,17 +433,15 @@ namespace kickos
             g_decl_count = count;
         }
 
-        void program(char const* name, uintptr_t decl_start)
+        void decl_start(uintptr_t entry)
         {
-            g_program = name;
-            g_decl_start = decl_start;
+            g_decl_start = entry;
         }
 
         void reset()
         {
             g_decls = nullptr;
             g_decl_count = 0;
-            g_program = nullptr;
             g_decl_start = 0;
             // Disable gap injection before resetting traces or taking scheduler locks.
             g_gap_watch = false;
@@ -517,6 +515,7 @@ namespace kickos
             g_console_reclaimed = 0;
             g_fault_fmts = 0;
             g_console_window_held = false;
+            g_handed_over_by = nullptr;
             g_domain_for_probe = nullptr;
             g_parked = 0;
             for (uintptr_t& b : g_periph_disabled)
@@ -998,11 +997,6 @@ namespace kickos
         return 0;
     }
 
-    bool image_same_program(size_t a, size_t b)
-    {
-        return a == b;
-    }
-
     void image_thread_return_select(size_t)
     {
     }
@@ -1021,19 +1015,5 @@ namespace kickos
     {
         return reinterpret_cast<kos_decl_grant const*>(reinterpret_cast<char const*>(testfix::g_decls)
                                                        + d->grants);
-    }
-
-    char const* image_program_name(int)
-    {
-        return testfix::g_program;
-    }
-
-    kos_image_header const* image_program(int i)
-    {
-        if (i != 0 or testfix::g_program == nullptr)
-        {
-            return nullptr;
-        }
-        return &testfix::g_program_header;
     }
 }

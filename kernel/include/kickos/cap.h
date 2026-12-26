@@ -96,7 +96,6 @@ namespace kickos
                       // and holds no reference on it (no refcount)
         CAP_NOTIFY,   // a notification object; `obj` names a slot in the notification pool.
                       // CapEntry::badge carries this cap's BADGE (cap_badge_seat below)
-        CAP_PROGRAM,  // a program; `obj` is its image's index, a static record with no refcount
         CAP_WATCH,    // an INSTANCE watch (kernel/task/start_watch.cc): `obj` names the
                       // notification it raises, by a counted reference; the badge and the spare
                       // sequence bits carry its bit and declaration, and `obj_gen` holds its
@@ -633,22 +632,36 @@ namespace kickos
     // Touches no console state. Boot only.
     bool cap_stdout_far_seat(int obj, Held held);
 
-    // Every task's standard output on `obj_handle`, the senders parked on the console before it
-    // moved there. The entry's reference carries rights 0. The endpoint takes no send until
-    // cap_console_serve names its task. False = nothing changed.
+    // Every task's standard output on `obj_handle`, what it named before kept for an undo. The
+    // entry's reference carries rights 0. No task serves the endpoint, which takes no send until
+    // cap_console_serve. False = nothing changed.
     bool cap_console_publish(int obj_handle, Held held);
 
-    // A console driver's create publishes through the creator's endpoint capability `e`, which must hold
-    // HANDOUT, for `served_by`, the task whose end is the console's death. One not holding WAIT
-    // gains it and counts as receiving, as an endpoint's creator does from the start, so every
+    // A hand-over publishes through its caller's endpoint capability `e`, which must hold HANDOUT.
+    // One not holding WAIT gains it and counts as receiving, as an endpoint's creator does from the start, so every
     // publish leaves `e` holding WAIT and HANDOUT. Returns 0, -KOS_EBADF (its endpoint is gone),
-    // -KOS_EACCES (no HANDOUT), -KOS_EBUSY (the console's registers held by a thread outside
-    // `served_by`) or -KOS_EOVERFLOW (a counter at its ceiling); a refusal changes nothing.
-    int cap_console_publish_through(CapEntry* e, Task* served_by, Held held);
+    // -KOS_EACCES (no HANDOUT), -KOS_EBUSY (a hand-over under way, a panic, or a live thread
+    // holding the console's registers) or -KOS_EOVERFLOW (a counter at its ceiling); a refusal
+    // changes nothing.
+    int cap_console_publish_through(CapEntry* e, Held held);
 
-    // `t` serves the published console from here on (task_console_serve), and its endpoint takes
-    // sends until `t` ends; a null `t` leaves it taking none.
-    void cap_console_serve(Task* t, Held held);
+    // The hand-over ends in a task that takes the console: the senders parked on the endpoint
+    // standard output named before move to the published one, ahead of its own, and nothing is kept
+    // for an undo any more. No switch.
+    void cap_console_taken(Held held);
+
+    // The published endpoint takes sends until the task marked to serve it (task_console_serve)
+    // ends. After cap_console_taken.
+    void cap_console_serve(Held held);
+
+    // Whether standard output names endpoint `obj_handle`.
+    bool cap_console_is(int obj_handle);
+
+    // A publish undone before any driver served: standard output names what it did before, `served`
+    // where the task that served it still lives, and the writers that came since go there. One that
+    // cannot, the kernel's console taking no parked writer, wakes to write again. No switch: the
+    // highest thread readied, or null, for the caller to reschedule for.
+    [[nodiscard]] Thread* cap_stdout_restore(bool served, Held held);
 
     // The task serving the published console ended: no send is taken there from here on, the
     // death is noted, the reclaim tried, and every parked sender answered.

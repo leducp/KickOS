@@ -358,9 +358,29 @@ namespace kickos
         return false;
     }
 
-    bool console_window_held_outside(Task const*)
+    bool console_window_held(void)
     {
         return testfix::g_console_window_held;
+    }
+
+    extern "C" __attribute__((weak)) int console_handover_refused(void)
+    {
+        return static_cast<int>(testfix::g_handed_over_by != nullptr);
+    }
+
+    bool console_handed_over_by(Thread const* t)
+    {
+        return t != nullptr and testfix::g_handed_over_by == t;
+    }
+
+    bool console_handover_undo(Thread const* t)
+    {
+        bool const undone = console_handed_over_by(t);
+        if (undone)
+        {
+            testfix::g_handed_over_by = nullptr;
+        }
+        return undone;
     }
 #endif
 

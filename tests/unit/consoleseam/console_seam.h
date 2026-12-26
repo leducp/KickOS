@@ -107,6 +107,8 @@ namespace consoleseam
     extern bool g_window_free;
     // What task_serves_console answers.
     extern bool g_serves_console;
+    // What task_declares_console answers.
+    extern bool g_declares_console;
     // arch_console_reclaim calls, and console_wake calls.
     extern uint32_t g_reclaims;
     extern uint32_t g_wakes;

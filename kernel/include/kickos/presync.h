@@ -89,10 +89,6 @@ namespace kickos
         // The thread a thread create built and has yet to make runnable, as its handle plus
         // one, or 0: its slot may be freed and seated again across a window.
         uint32_t building = 0;
-        // The declaration the parameters' instance name selects, as instance_named answers it,
-        // once has_instance is set: the name is read from the caller once per call.
-        bool has_instance = false;
-        int16_t instance = 0;
         kos_task_params task_params = {};
         // Set when the first span is noted, cleared by a completed call of another thread
         // that mapped a noted frame: only a live record excuses the locked pass.

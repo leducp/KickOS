@@ -457,7 +457,7 @@ int32_t kos_gpio_watch(struct kos_gpio const* g, kos_pin_t pin, uint32_t trigger
     {
         return -KOS_EINVAL;
     }
-    int const rc = kos_watch(KOS_WATCH_IRQ, KOS_IRQ_FIRED, line, notify, 0, nullptr);
+    int const rc = kos_watch(KOS_WATCH_IRQ, KOS_IRQ_FIRED, line, notify, nullptr);
     if (rc != 0)
     {
         return rc;

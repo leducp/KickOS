@@ -37,7 +37,7 @@ namespace kickos
     {
         namespace
         {
-            static_assert(static_cast<int>(CapType::CAP_KIND_MAX) == 9,
+            static_assert(static_cast<int>(CapType::CAP_KIND_MAX) == 8,
                           "a new capability kind needs its stale-entry case here");
 
             constexpr uint32_t WRAP = 1u << 16;
@@ -321,21 +321,6 @@ namespace kickos
             EXPECT_EQ(close(main_, cap), 0);
             EXPECT_EQ(caller->state, ThreadState::BLOCKED) << "closing the kept reply woke the new occupant";
             EXPECT_EQ(caller->wait_result, WAIT_RESULT_POISON);
-        }
-
-        // A build-time program is a static image record, which no slot reuse can take: its
-        // capability stays live for as long as the entry does.
-        TEST_F(StaleKind, a_program)
-        {
-            uint32_t const cap = program_for(main_);
-            ASSERT_NE(cap, KCAP_INVALID);
-            IrqLock lock;
-            CapEntry const* const e = cap_lookup(main_, cap);
-            ASSERT_NE(e, nullptr);
-            EXPECT_TRUE(cap_obj_live(*e));
-            int err = 0;
-            EXPECT_EQ(cap_resolve_e(main_, cap, CapType::CAP_PROGRAM, 0, &err), image_program(e->obj));
-            EXPECT_NE(image_program(e->obj), nullptr);
         }
 
         // An INSTANCE watch holds a reference on its notification, so the object outlives every

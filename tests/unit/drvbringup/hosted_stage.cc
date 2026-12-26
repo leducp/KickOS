@@ -156,7 +156,7 @@ extern "C"
         return -KOS_ENOSYS;
     }
 
-    int kos_watch(enum kos_watch_kind, uint32_t, uintptr_t, kos_cap_t, uintptr_t, kos_cap_t*)
+    int kos_watch(enum kos_watch_kind, uint32_t, uintptr_t, kos_cap_t, kos_cap_t*)
     {
         return -KOS_ENOSYS;
     }

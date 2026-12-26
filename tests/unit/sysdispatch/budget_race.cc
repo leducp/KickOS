@@ -211,7 +211,6 @@ namespace kickos
             // the copy's pages charge that declaration; a racing create seats another one.
             TEST_F(BudgetRace, a_create_copying_its_data_holds_its_declaration_and_its_pages)
             {
-                ASSERT_NE(program_for(creator_), KCAP_INVALID);
                 g_self = this;
                 g_parked = main_;
                 g_staged_for = task_decl_record(static_cast<size_t>(decl_ + 1));

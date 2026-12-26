@@ -62,10 +62,8 @@ int main(int, char**)
     harness.check(next_holder(turn, &reply) == 0, "the task started again muxes its pin again");
     let_end(reply);
 
-    kos_program_t prog = KOS_CAP_NONE;
     kos_cap_t loan = KOS_CAP_NONE;
-    harness.check(kos_program_find("pinown_holder", &prog) == 0 and kos_endpoint_create(&loan) == 0,
-                  "the borrower's program and its endpoint");
+    harness.check(kos_endpoint_create(&loan) == 0, "the borrower's endpoint");
     char const* argv[] = {"borrower", nullptr};
     uint16_t pins[] = {KICKOS_PIN_GPIO2};
     kos_cap_grant caps[] = {{loan, KOS_CAP_SIGNAL}};
@@ -77,9 +75,9 @@ int main(int, char**)
     p.pins = pins;
     p.pin_count = 1;
     kos_task_t borrower = KOS_TASK_NONE;
-    harness.check(kos_task_create(prog, &p, &borrower) == -KOS_EACCES, "a pin the creator does not hold is not lent");
+    harness.check(kos_task_create("pinown_holder", &p, &borrower) == -KOS_EACCES, "a pin the creator does not hold is not lent");
     pins[0] = KICKOS_PIN_GPIO1;
-    harness.check(kos_task_create(prog, &p, &borrower) == 0, "a held pin is lent");
+    harness.check(kos_task_create("pinown_holder", &p, &borrower) == 0, "a held pin is lent");
     harness.check(next_holder(loan, &reply) == 0, "the borrower muxes it");
     harness.check(kos_pinmux_set(KICKOS_PIN_GPIO1, 0u) == -KOS_EACCES, "its lender is refused it meanwhile");
     let_end(reply);

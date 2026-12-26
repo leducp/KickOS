@@ -117,7 +117,8 @@ true of the burst producer the ring once had and is not a rule about buffering:
 
 `g_console_state` starts `KERNEL_OWNED` (every board that never hands over stays here
 until a panic); a publish moves it to
-`HANDING_OFF` from any state, drains the in-flight chip writers, and only then flips `USER_OWNED`; and a
+`HANDING_OFF` from any state and drains the in-flight chip writers, the start of the driver's task flips
+it to `USER_OWNED`, a hand-over undone puts back the state the publish found, its ring disarmed; and a
 panic flips it to `PANICKED` **from any prior state, `KERNEL_OWNED` included** -- the axis records a publish, never whether the device is garbled, and a
 thread granted the console window can wreck the channel without ever publishing. See
 [architecture.md](architecture.md), "Console device handover".
@@ -128,7 +129,7 @@ move to `HANDING_OFF` gives up the ring under the same `IrqLock`, and giving it 
 line the ring refused was never accepted, so it is not among them: a kernel line is lost, and a
 user writer waiting for room is woken by the publish and refused.
 
-`HANDING_OFF` exists because the two halves of a publish cannot be one instant. It refuses
+`HANDING_OFF` lasts from the publish to the start of the driver's task. It refuses
 NEW chip writers while leaving the UART the kernel's, so a writer already counted in the
 in-flight bracket can finish on a device it still owns. Flipping `USER_OWNED` in the same
 masked region as the ring teardown instead makes an in-flight chunked writer resume, find
@@ -524,8 +525,9 @@ names the section above or below that carries its mechanism.
    console's window, runs once, writes what the driver never took, then the kernel's own line
    on the death, `kernel: console driver task ended, console reclaimed`. From the publish on, until
    the next publish and after it, a user write to the kernel console is refused `-KOS_EBUSY` at
-   once, so no user thread waits on the device's return ("Capability handover", "The publisher's
-   obligations").
+   once, so no user thread waits on the device's return. A hand-over undone before a driver took
+   the console is the one exception: a kernel console it found takes user writes again
+   ("Capability handover", "The publisher's obligations").
 8. **Panic output depends on neither the buffered path nor a debug probe.** `kpanic_enter` masks,
    reclaims once from any state, flushes the ring in order and writes polled, bounded on a wedged
    channel; RTT needs a probe and the driver may be what crashed. The diag LED is the
@@ -555,34 +557,54 @@ names the section above or below that carries its mechanism.
 
 ## Capability handover
 
-`console_tx_deinit` (flush -> disable
-TX IRQ -> `irq_detach`/NVIC-mask -> disarm the ring, all under one `IrqLock`) relinquishes
-the buffered path. A console driver's `kos_task_create`, gated on `AUTH_CONSOLE`, calls it, as
-the syscall the console publish call (29) does for an empty task an app fills, takes a kernel ref on
-the stdout endpoint, and flips `g_console_state` to `USER_OWNED` last. A
-stale in-flight chip writer that raced the flip is drained via the `g_chip_writers` count
-before the publish returns, and before the driver's entry thread first runs, so no driver code
-touches the device under it: the publisher parks on the console (`console_publish_drain`) and the
-last counted writer's leave wakes it, so a writer below its priority runs to that leave. Those
-writers never block, so a kill standing against the publisher does not end the wait, and a
-writer slain inside the bracket leaves it with its exit (`kconsole_slain`). A publisher slain
-in the drain, or killed or slain between two passes of its create before it, never hands the
-console over: its exit stores `RECLAIMED`, so the console is the
-kernel's, polled, until the next publish, and the records held since the hand-off began are
-written then. The panic path
-funnels through `kpanic_enter`, which flips the UART to `PANICKED` and polled-prints; a panic
-landing during the drain keeps the device, and the publish's last step hands nothing over.
+A console driver's creator hands the console over by a call of its own, `kos_console_publish(ep)`,
+then creates the driver. The kernel never does one for the other.
+
+| step | what the kernel does | where it fails |
+| --- | --- | --- |
+| the creator claims the driver's lines | nothing for the console: the one line the kernel holds for it answers `-KOS_EBUSY`, which the creator sets aside | any other refusal ends the start, the console never touched |
+| `kos_console_publish(ep)` | under one lock, standard output moves to `ep` and `console_tx_deinit` gives up the ring (flush, TX interrupt off, `irq_detach`, disarm), in `HANDING_OFF`; then it waits for the kernel's writers to leave and for the console's line to be free of any other core's dispatch | a refusal changes nothing |
+| the creator claims the line set aside | an ordinary claim | the creator undoes the hand-over |
+| `kos_task_create` | refuses `-KOS_EBUSY` a console driver whose creator has no hand-over under way, and `-KOS_EINVAL` one whose ready endpoint is not the published one; else, as its last step before the entry thread can run, marks the new task as the console's, moves the writers parked on the endpoint before to `ep`, and stores `USER_OWNED` | the library undoes the hand-over, whatever the refusal and the program |
+
+**Undone, a hand-over leaves the console as it found it**, whichever way: `KOS_CAP_NONE` in place of the
+endpoint, a refused `kos_task_create` of the thread that handed it over, or the end of that thread by any
+cause, a kill or a slay included (`console_handover_undo`, which `exit_current` runs). A create made by a
+bare system call undoes nothing: its caller does.
+
+| the publish found | undone, the console is | standard output names |
+| --- | --- | --- |
+| the kernel's console | the kernel's, and user writes reach it; the records held meanwhile are written | what it did: nothing, or another node's |
+| a console reclaimed from a dead driver | still reclaimed; the records held meanwhile are written | the dead driver's endpoint again |
+| a live driver, which only one holding no register allows | that driver's, and it takes the records held meanwhile; reclaimed as at its death where it ended during the hand-over | its endpoint again |
+
+A writer that parked on `ep` through its standard output goes where standard output then goes. Where that
+is an endpoint of this node it moves there and keeps waiting under its own deadline. The kernel's console
+takes no parked writer, so there it wakes: `kos_send` answers 0, nothing taken, and a call
+`-KOS_ECONNREFUSED`. `write`, `kos_print` and the init's own lines offer the bytes again and lose none; a
+program that sends on `KOS_CAP_STDOUT` itself does the same with the count. A sender holding a capability on
+`ep` of its own stays there, as on any endpoint.
+
+**The kernel's ring stays disarmed**: its lines are written polled from the first publish on, undone or not.
+The creator may still hold the ring's interrupt line when it undoes the hand-over, so the undo cannot attach
+it again.
+
+**A panic in between loses nothing.** The device is the kernel's from the publish to the driver's first
+instruction: `kpanic_enter` takes it from `HANDING_OFF` as from any other state, writes the held records,
+then its own lines, polled, and no later create gets the console.
+
+A stale chip writer that raced the publish is counted in `g_chip_writers` and drained before the call
+returns: the publisher parks on the console (`console_publish_drain`) and the last counted writer's
+leave wakes it, so a writer below its priority runs to that leave. Those writers never block, so a kill
+standing against the publisher does not end the wait, and a writer slain inside the bracket leaves it
+with its exit (`kconsole_slain`).
 
 **Who may publish, and what HANDOUT allows.** The caller holds `AUTH_CONSOLE` (`-KOS_EPERM`
-otherwise) and names an endpoint through a capability holding HANDOUT: `-KOS_EBADF` for a bad,
+otherwise; undoing its own hand-over asks for no authority) and names an endpoint through a capability holding HANDOUT: `-KOS_EBADF` for a bad,
 stale or non-endpoint capability, `-KOS_EACCES` for one without HANDOUT, a WAIT-only capability
-included. A console driver's create names it as the delegated capability at its declaration's
-ready position, and the task it creates is the one the console is published for. the console publish call
-also names the TASK the driver runs in, whose end is the driver's death:
-`KOS_TASK_NONE` for the caller's own, or a task the caller created (`-KOS_EBADF` for a handle naming
-nothing, `-KOS_EPERM` for another creator's, `-KOS_EBUSY` for one already ended). `-KOS_EBUSY` also answers a publish while another
-is still handing the console over, and any publish after a panic. It also answers a task a thread outside
-of which holds the console's registers (below). The publish seats WAIT on that capability when it
+included. `-KOS_EBUSY` answers a publish while another
+is still handing the console over, any publish after a panic, and one while a live thread holds the
+console's registers, which a driver still dying does (below). The publish seats WAIT on that capability when it
 does not hold it already, counted in `recv_holders`, and the endpoint receives as a fresh one does
 for its creator. Every publish therefore leaves the publisher holding WAIT and HANDOUT, and a WAIT
 it drops at the end of the handover. An endpoint's
@@ -600,9 +622,9 @@ once, before its members have run to their deaths (`task_stop`), and `console_on
 then asks the
 DEVICE: it defers while any live thread still holds `arch_console_reclaim_window()`. The task's end
 slays every member, so a holder of that task is gone in finite time: the note stays SET across a
-refusal and every `exit_current` re-runs the check, so the LAST holder's own exit reclaims. A
-death noted while a publish is still handing the device over is acted on when the hand-off
-completes (`console_owner_set_user`), so no path erases it; only the next publish retires it.
+refusal and every `exit_current` re-runs the check, so the LAST holder's own exit reclaims. A publish
+admitted once the registers are free and before that exit has reclaimed does it first
+(`console_handover_begin`).
 The reclaim writes, polled, the records held for the driver and then the kernel's own line on the
 death, `kernel: console driver task ended, console reclaimed`, a kernel message no user writer
 is involved in. A panic's reclaim writes no such line.
@@ -613,20 +635,23 @@ pins in that task's `pins:`, or through a board device over the console's UART, 
 open and leaves them routed at close. Where the task routed them elsewhere, or left another pad setting, the
 kernel's lines after the reclaim do not reach the wire.
 
-**The console's registers stay inside the task the console is published for.** A publish is
-refused `-KOS_EBUSY` while a thread outside the task it names holds a device window over
+**The console's registers stay inside the task that serves the console.** A publish is
+refused `-KOS_EBUSY` while a live thread holds a device window over
 `arch_console_reclaim_window()`, and from the publish to the reclaim a spawn giving such a window
 to a thread of any other task is refused `-KOS_EBUSY`; a window is taken only at a spawn, so no
 other path moves one. Every holder the reclaim waits for is therefore a member of the task whose
 end it follows, which that end slays, so the reclaim always comes.
 
-**A publish moves the standard output of every thread, and the writers parked on the old console
-(ruled 2026-11-25).** Capability 0 is one entry, so the publish writes it once and every thread's
+**A publish moves the standard output of every thread, and the start of its driver the writers parked
+on the old console.** Capability 0 is one entry, so the publish writes it once and every thread's
 next write goes to the new endpoint: a thread spawned before the first publish, one spawned during a
-publish, and one of the task that served the console before, if it still lives. No task's budget is
-asked. Every sender parked on the replaced endpoint moves, in its order, to the new one's queue and
-keeps waiting there under its own deadline, its donation following it to the new server
-(`senders_move`, `kernel/syscall/cap.cc`). The serve that names the console's task hands the work
+publish, and, once the new driver starts, one of the task that served the console before, if it still
+lives. No task's budget is asked. The replaced endpoint is kept until then, for an undo: a writer parked
+there keeps waiting, or is taken by a driver that still lives, though every holder of it goes
+(`EP_CONSOLE_HELD`). As the new driver starts, every sender still parked there moves, in its order and
+ahead of those that came since, to the new endpoint's queue and keeps waiting there under its own
+deadline, its donation following it to the new server (`cap_console_taken`, `senders_move`,
+`kernel/syscall/cap.cc`). The serve that names the console's task hands the work
 waiting on it, held kernel records first, then writers in their order, to a driver already parked
 receiving there, through the take a receive runs (`endpoint_pair_waiting`), under the same lock:
 each time to the highest-priority receiver that may take, a dying one passed over, and only where
@@ -743,17 +768,18 @@ printing it instead, opening that record on its first such line. `krecord_end` e
 A publish hands the device away but cannot police what the publisher does next. Three properties
 of the published console are therefore contracts on the PUBLISHER, not things the kernel
 enforces. For a packaged console driver the publisher is the init, and its driver path keeps
-them (`system/init/compose/driver_path.cc`); `user/apps/common/initdemo` open-codes the same
-sequence with the console publish call instead, being the handover demo rather than a driver.
+them (`system/init/compose/driver_path.cc`); `user/apps/common/initdemo` writes the same calls out for a
+console that is a plain sink.
 
-**Publish and driver start are ONE atomic act.** A console driver's create refuses, before it
-publishes, everything it can know: the endpoint, the window, and the lines, which it claims first,
-the kernel console's own among them (`architecture.md`, "A packaged driver's create"). A publish leaves
-the standard output naming an endpoint with no receiver while the task it was published for lives,
-and every task started afterwards then parks on its first `printf` until a receiver comes. The
-kernel cannot tell "published" from "published and served", so the publisher starts no
-console-dependent task before the wait below ends. A create that fails past the publish ends
-the task it made, that end being the console's death.
+**Hand over last, then start the driver at once.** Everything that can be known to fail comes before
+the publish: the init has claimed the driver's other lines and made its notification by then, so a
+driver whose lines are held is refused with the console still the kernel's. The init tells the
+console's own line from another holder's by counting: the kernel holds one line at most, so a second
+`-KOS_EBUSY` is a refusal. With a kernel console that holds no line, polled or reclaimed, one line held
+by another task is found only at the second claim, and the hand-over is undone. From the publish to the
+driver's first receive, every task that writes standard output waits, so the publisher starts no
+console-dependent task before the wait below ends. The publisher itself is one of them: it holds WAIT on
+the endpoint, so a line it writes there before the driver receives waits on itself.
 
 **The publisher MUST drop its own WAIT right when the handover ends.** Once the driver's task has
 ended, a sender is answered only by an endpoint nobody holds WAIT on, `recv_holders` at **0**. The
@@ -769,9 +795,8 @@ the init's walk (`system/init/compose/walk.cc`) keeps of every endpoint it creat
 Its task's end then gives the kernel its console back, and a send waits for the restarted driver
 while the init's HANDOUT remains (`endpoint_servable` in `kernel/include/kickos/endpoint.h`). The
 endpoint outlives the instances
-of its driver: a restart's create publishes the SAME endpoint again through that HANDOUT, which
-seats the init's WAIT and hands the console over and the new driver on it, and the init narrows,
-as the first start did. The init drops the endpoint once its driver is out of restarts, which
+of its driver: a restart publishes the SAME endpoint again through that HANDOUT, which
+seats the init's WAIT, and the init narrows, as the first start did. The init drops the endpoint once its driver is out of restarts, which
 leaves it dead for good and refuses every sender parked there; the standard output still names
 it until the next publish. Neither drop tears
 the endpoint down, because the kernel holds its own
@@ -787,7 +812,7 @@ driver's own: a thread past its readiness barrier traps once the latch's budget
 gives the kernel its console back, is waited to its death, then counted a failed start and
 reported, a user line the console no longer carries.
 
-**Two windows are dark on the wire.** The first runs from the publish flip to the driver
+**Two windows are dark on the wire.** The first runs from the publish to the driver
 serving capability 0: `console_emit`'s chip path already drops (RTT
 still carries it) while no receiver exists yet, and a client `send` parks on `send_waiters`
 (bounded when timed), the console being live, so the rendezvous absorbs the gap and there is no

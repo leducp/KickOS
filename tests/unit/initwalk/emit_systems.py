@@ -193,7 +193,7 @@ def describe(name, admitted):
     manifest = admitted.manifest
     figures = dict(supply.init_figures(admitted.tasks, admitted.shared, manifest, admitted.translating))
     spawned = sum(len(task.catalogue.threads) - 1 for task in admitted.tasks if task.catalogue is not None)
-    return ("    {\"%s\", &kickos_table_%s, {%s, %s, %s, \"app\"}, %d, %d,\n"
+    return ("    {\"%s\", &kickos_table_%s, {%s, %s, %s}, %d, %d,\n"
             "     {%d, %d, %d, %d, %d, %d, %d, %d, %d, %d},\n"
             "     {%d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d}},"
             % ((name, name, flag(admitted.translating), flag(manifest.stack_stride is not None),

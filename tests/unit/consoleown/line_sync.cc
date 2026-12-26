@@ -52,7 +52,7 @@ namespace kickos
 {
     bool dev_window_free(uintptr_t, size_t) { return true; }
 
-    void console_wake(Held) {}
+    void console_wake(Held, Thread*) {}
 
     namespace sched
     {

@@ -32,7 +32,6 @@ namespace kickos
             {
                 NOTIFY,
                 NOTIFY_BADGE,
-                PROGRAM,
                 IRQ,
                 SPACE,
                 FRAME,
@@ -53,8 +52,6 @@ namespace kickos
                     ASSERT_EQ(value(call_as(maker_, KOS_SYS_ENDPOINT_CREATE), &ep_), 0);
                     // A live instance: a watch on a startable one is refused.
                     ASSERT_NE(new_task(main_, 0, 0, 0), KOS_TASK_NONE);
-                    ASSERT_NE(program_for(maker_), KCAP_INVALID);
-                    memcpy(host<char>(uva(EDIT_PARAMS, PROGRAM_AT)), "peer0", 6);
                 }
 
                 uint64_t mint(Mint m)
@@ -68,10 +65,6 @@ namespace kickos
                         case Mint::NOTIFY_BADGE:
                         {
                             return call_as(maker_, KOS_SYS_NOTIFY_BADGE, source_, 1u);
-                        }
-                        case Mint::PROGRAM:
-                        {
-                            return call_as(maker_, KOS_SYS_PROGRAM_FIND, uva(MAIN_OUT, PROGRAM_AT));
                         }
                         case Mint::IRQ:
                         {
@@ -98,7 +91,7 @@ namespace kickos
                             return call_as(maker_, KOS_SYS_WATCH,
                                            (static_cast<uint32_t>(KOS_WATCH_INSTANCE)
                                             << KOS_WATCH_KIND_SHIFT) | KOS_INSTANCE_STARTABLE,
-                                           program_for(maker_), source_, uva(EDIT_PARAMS, PROGRAM_AT));
+                                           decl_named("peer0"), source_);
                         }
                     }
                     return 0;
@@ -177,7 +170,7 @@ namespace kickos
 
             INSTANTIATE_TEST_SUITE_P(EachMint, CapAnswer,
                                      ::testing::Values(Mint::NOTIFY, Mint::NOTIFY_BADGE,
-                                                       Mint::PROGRAM, Mint::IRQ, Mint::SPACE,
+                                                       Mint::IRQ, Mint::SPACE,
                                                        Mint::FRAME, Mint::ENDPOINT,
                                                        Mint::ENDPOINT_BADGE, Mint::WATCH));
 
@@ -260,7 +253,6 @@ namespace kickos
 
             TEST_F(OutDeliver, a_create_whose_handle_is_refused_ends_its_task)
             {
-                (void)program_for(main_);
                 uint32_t const holds = kernel().task_holds;
 
                 refuse_acquire(uva(EDIT_OUT), 1);

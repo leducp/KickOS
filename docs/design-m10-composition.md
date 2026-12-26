@@ -341,9 +341,9 @@ threads at that width; `restart: { max: N }`; and `start`, `init` (the default: 
 it) or `on_request`: a creator holding `AUTH_TASKS` starts it with `kos_task_create`, and it holds
 only what that creator passes, so it takes no `uses`, `maps`, `devices`, `lines`, `watches` or
 `restart` and is never `ends`. The one `driver` it may run takes the console and holds no window and
-no line, and `serves` the endpoint its creator passes it: the kernel console serves until the
-create publishes the declared console through that capability, `stdout` stays `kernel`, and no
-other task takes the console beside it. A `program` may `serves` too: the create takes the
+no line, and `serves` the endpoint its creator passes it: the kernel console serves until that
+creator hands it over on the endpoint (`kos_console_publish`), just ahead of the create, `stdout`
+stays `kernel`, and no other task takes the console beside it. A `program` may `serves` too: the create takes the
 endpoint from the creator's capabilities, and a `KOS_WATCH_TASK` watch reports the task's first
 receive on it. A creator also passes it pins, lending it those the creator itself holds
 (`kos_task_params.pins`): this is how a driver started at run time gets its pins, from a task whose

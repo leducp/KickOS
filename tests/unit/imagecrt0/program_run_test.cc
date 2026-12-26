@@ -8,7 +8,7 @@
 
 #include <stdint.h>
 
-extern "C" kos_table_task const* kickos_task_enter(kos_task_args const*)
+extern "C" kos_table_task const* kickos_task_enter(kos_task_args*)
 {
     return nullptr;
 }

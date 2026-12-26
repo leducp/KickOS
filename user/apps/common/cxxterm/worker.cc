@@ -16,15 +16,9 @@ int main(int, char**)
 {
     constexpr int POLLS = 30;
     constexpr uint64_t POLL_NS = 100000000ull;
-    kos_program_t prog = KOS_CAP_NONE;
-    if (kos_program_find("cxxterm_worker_peer", &prog) != 0)
-    {
-        kos::print("cxxterm: no peer program\n");
-        return 1;
-    }
     kos_task_params params = {};
     kos_task_t peer = KOS_TASK_NONE;
-    if (kickos::apps::create_peer(prog, params, &peer) != 0)
+    if (kickos::apps::create_peer("cxxterm_worker_peer", params, &peer) != 0)
     {
         kos::print("cxxterm: no task slot for the peer\n");
         return 1;
@@ -54,7 +48,6 @@ int main(int, char**)
     ksnprintf(line, sizeof(line), "cxxterm: the peer task is dead, status %d\n", status);
     kos::print(line);
     (void)kos_task_slay(peer);
-    (void)kos_handle_close(prog);
     if (status != 128 + SIGABRT)
     {
         return 1;

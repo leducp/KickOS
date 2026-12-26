@@ -406,8 +406,6 @@ namespace selftest
         // Every extent: handoff requires an exact base and page count.
         int32_t admitted = 0;
         int32_t last = 0;
-        kos_program_t prog = KOS_CAP_NONE;
-        (void)kos_program_find("stpeer", &prog);
         char const* nop[] = {"peer", "nop", nullptr};
         for (unsigned pages = 1; pages <= 32u; pages++)
         {
@@ -416,7 +414,7 @@ namespace selftest
             p.argv = nop;
             p.block = reinterpret_cast<void*>(guard);
             p.size = static_cast<uint32_t>(pages * g);
-            last = kos_task_create(prog, &p, &t);
+            last = kos_task_create(PEER_PROGRAM, &p, &t);
             if (last == 0)
             {
                 admitted++;
@@ -438,10 +436,9 @@ namespace selftest
             p.argv = nop;
             p.block = mine;
             p.size = SNP_BLK;
-            rep->w[4] = kos_task_create(prog, &p, &ok);
+            rep->w[4] = kos_task_create(PEER_PROGRAM, &p, &ok);
             rep->w[5] = slay_dead(ok, after_us(STALL_TOLERANT_US));
         }
-        (void)kos_handle_close(prog);
     }
 
     void pool_stack_worker(void* arg) // caps: E(SIGNAL)@0
@@ -833,9 +830,8 @@ namespace selftest
     {
         kos_cap_t space = KOS_CAP_NONE;
         kos_cap_t held = KOS_CAP_NONE;
-        kos_program_t prog = KOS_CAP_NONE;
         if (kos_aspace_self(&space) != 0 or kos_notify_create(&held) != 0
-            or kos_notify_bind(held) != 0 or kos_program_find("stpeer", &prog) != 0)
+            or kos_notify_bind(held) != 0)
         {
             return;
         }
@@ -850,7 +846,7 @@ namespace selftest
         p.caps = caps;
         p.cap_count = 5;
         kos_task_t t = KOS_TASK_NONE;
-        if (kos_task_create(prog, &p, &t) == 0)
+        if (kos_task_create(PEER_PROGRAM, &p, &t) == 0)
         {
             uint32_t bits = 0;
             (void)kos_notify_wait(~0u, KOS_NEVER, &bits);
@@ -898,7 +894,7 @@ namespace selftest
                                 {gate, KOS_CAP_WAIT | KOS_CAP_TRANSFER},
                                 {run, KOS_CAP_TRANSFER}};
         TAP_CHECK(PeerRun("sdc").caps(caps, 3).bound(note).start(&t) == 0);
-        TAP_CHECK(kos_watch(KOS_WATCH_TASK, KOS_TASK_ENDED | KOS_TASK_DEAD, t, note, 0, nullptr)
+        TAP_CHECK(kos_watch(KOS_WATCH_TASK, KOS_TASK_ENDED | KOS_TASK_DEAD, t, note, nullptr)
                   == 0);
         // From here no return until the grandchild is released.
         int32_t alive = 1;
@@ -1436,11 +1432,6 @@ namespace selftest
         mine[0] = DX_DONOR_WORD;
         out[DX_ADDR] = reinterpret_cast<uintptr_t>(blk);
         // The borrower, a peer of the donor's making over the donor's own reservation.
-        kos_program_t prog = KOS_CAP_NONE;
-        if (kos_program_find("stpeer", &prog) != 0)
-        {
-            return;
-        }
         PeerHex const at = peer_hex(reinterpret_cast<uintptr_t>(blk));
         char const* argv[] = {"peer", "dxB", at.s, nullptr};
         kos_cap_grant caps[] = {{DX_EP, KOS_CAP_WAIT}};
@@ -1451,8 +1442,7 @@ namespace selftest
         p.caps = caps;
         p.cap_count = 1;
         kos_task_t tb = KOS_TASK_NONE;
-        int const created = kos_task_create(prog, &p, &tb);
-        (void)kos_handle_close(prog);
+        int const created = kos_task_create(PEER_PROGRAM, &p, &tb);
         if (created != 0)
         {
             return;
@@ -1751,8 +1741,6 @@ namespace selftest
                 n++;
             }
             rep[LR_PARKED] = static_cast<uint64_t>(n);
-            kos_program_t prog = KOS_CAP_NONE;
-            (void)kos_program_find("stpeer", &prog);
             char const* nop[] = {"peer", "nop", nullptr};
             kos_task_params p{};
             p.argv = nop;
@@ -1761,7 +1749,7 @@ namespace selftest
             kos_task_t t = KOS_TASK_NONE;
             rep[LR_SPACES0] = mem_count(KOS_MEM_SPACES_HELD);
             rep[LR_FRAMES0] = mem_count(KOS_MEM_FRAMES_FREE);
-            int rc = kos_task_create(prog, &p, &t);
+            int rc = kos_task_create(PEER_PROGRAM, &p, &t);
             rep[LR_RC] = static_cast<uint64_t>(static_cast<uint32_t>(-rc));
             if (rc == 0)
             {
@@ -1769,7 +1757,6 @@ namespace selftest
             }
             rep[LR_SPACES1] = mem_count(KOS_MEM_SPACES_HELD);
             rep[LR_FRAMES1] = mem_count(KOS_MEM_FRAMES_FREE);
-            (void)kos_handle_close(prog);
             for (int i = 0; i < n; i++)
             {
                 (void)kos_sem_post(&g_lr_gate);
@@ -1837,9 +1824,7 @@ namespace selftest
         uint32_t const bytes = static_cast<uint32_t>(2u * g);
         void* const blk = st_ram_own(bytes);
         int rc = 0;
-        kos_program_t prog = KOS_CAP_NONE;
-        if (blk != nullptr and st_self_grant(blk, bytes, 0) == 0
-            and kos_program_find("stpeer", &prog) == 0)
+        if (blk != nullptr and st_self_grant(blk, bytes, 0) == 0)
         {
             kos_cap_grant caps[] = {{child_cap(0), KOS_CAP_SIGNAL}};
             uint16_t const dest = 0x0FFFu; // past any child capability run
@@ -1852,12 +1837,11 @@ namespace selftest
             p.cap_dest = &dest;
             p.cap_count = 1;
             kos_task_t t = KOS_TASK_NONE;
-            rc = kos_task_create(prog, &p, &t);
+            rc = kos_task_create(PEER_PROGRAM, &p, &t);
             if (rc == 0)
             {
                 (void)slay_dead(t, after_us(STALL_TOLERANT_US));
             }
-            (void)kos_handle_close(prog);
         }
         rep[LD_RC] = static_cast<uint64_t>(static_cast<uint32_t>(-rc));
         rep[LD_SPACES] = mem_count(KOS_MEM_SPACES_HELD);
@@ -2607,27 +2591,20 @@ namespace selftest
     void wa_bus_master_spawner(void* arg)
     {
         WaBusMaster* const out = static_cast<WaBusMaster*>(arg);
-        kos_program_t prog = KOS_CAP_NONE;
-        out->spare = kos_program_find("stpeer", &prog);
-        if (out->spare != 0)
-        {
-            return;
-        }
         kos_task_t t = KOS_TASK_NONE;
         kos_window const spare = {WA_DEV, WA_SIZE, KOS_WINDOW_DEVICE, 0};
-        out->spare = PeerRun("nop").windows(&spare, 1).start(&t, prog);
+        out->spare = PeerRun("nop").windows(&spare, 1).start(&t);
         out->slain[0] = 0;
         if (out->spare == 0)
         {
             out->slain[0] = slay_dead(t, after_us(STALL_TOLERANT_US));
         }
-        out->bus_master = PeerRun("nop").windows(&g_wa_bm_dev, 1).start(&t, prog);
+        out->bus_master = PeerRun("nop").windows(&g_wa_bm_dev, 1).start(&t);
         out->slain[1] = 0;
         if (out->bus_master == 0)
         {
             out->slain[1] = slay_dead(t, after_us(STALL_TOLERANT_US));
         }
-        (void)kos_handle_close(prog);
     }
 #endif
     // Receives the report of a holder of the device.
@@ -3597,15 +3574,10 @@ namespace selftest
             return sum;
         }
 
-        bool if_reached(uintptr_t page)
+        // Whether the kernel reads `page` for this task: as a message no receiver waits for.
+        bool if_reached(kos_cap_t ep, uintptr_t page)
         {
-            kos_program_t h = KOS_CAP_NONE;
-            int const rc = kos_program_find(reinterpret_cast<char const*>(page), &h);
-            if (rc == 0)
-            {
-                (void)kos_handle_close(h);
-            }
-            return rc != -KOS_EFAULT;
+            return kos_send(ep, reinterpret_cast<void const*>(page), 1, KOS_POLL) != -KOS_EFAULT;
         }
     }
 
@@ -3613,6 +3585,11 @@ namespace selftest
     {
         volatile uint64_t* const io = reinterpret_cast<volatile uint64_t*>(peer_word(block_hex));
         kos_image_header const& h = kickos_image_header;
+        kos_cap_t ep = KOS_CAP_NONE;
+        if (kos_endpoint_create(&ep) != 0)
+        {
+            return;
+        }
         uintptr_t const own[4] = {if_down(h.code_start), if_up(h.code_end), if_down(h.window_start),
                                   if_up(h.window_start + h.window_size)};
         for (int span = 0; span < 2; span++)
@@ -3627,7 +3604,7 @@ namespace selftest
                     at = IF_OWN;
                 }
                 io[at] = io[at] + 1u;
-                if (if_reached(page))
+                if (if_reached(ep, page))
                 {
                     io[at + 1] = io[at + 1] + 1u;
                 }

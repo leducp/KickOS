@@ -40,10 +40,9 @@ namespace
         {"notify_create", true, [](uint32_t* w) { return kos_notify_create(w); }},
         {"notify_badge", true, [](uint32_t* w) { return kos_notify_badge(1, 2, w); }},
         {"irq_claim", true, [](uint32_t* w) { return kos_irq_claim(3, 0, w); }},
-        {"program_find", true, [](uint32_t* w) { return kos_program_find("app", w); }},
         {"watch_instance", true,
          [](uint32_t* w)
-         { return kos_watch(KOS_WATCH_INSTANCE, KOS_INSTANCE_STARTABLE, 1, 2, 3, w); }},
+         { return kos_watch(KOS_WATCH_INSTANCE, KOS_INSTANCE_STARTABLE, 1, 2, w); }},
         {"frame_create", true, [](uint32_t* w) { return kos_frame_create(4096, w); }},
         {"aspace_self", true, [](uint32_t* w) { return kos_aspace_self(w); }},
         {"mem_count", false, [](uint32_t* w) { return kos_mem_count(KOS_MEM_FRAMES_FREE, w); }},

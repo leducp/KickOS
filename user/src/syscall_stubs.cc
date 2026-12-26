@@ -236,25 +236,8 @@ int kos_thread_set_priority(uint8_t priority)
                                          static_cast<uintptr_t>(priority), 0, 0, 0, 0));
 }
 
-int kos_task_create(kos_program_t prog, struct kos_task_params const* params,
-                    kos_task_t* out_task)
-{
-    if (out_task != NULL)
-    {
-        *out_task = KOS_TASK_NONE;
-    }
-    return static_cast<int>(arch_syscall(KOS_SYS_TASK_CREATE, static_cast<uintptr_t>(prog),
-                                         reinterpret_cast<uintptr_t>(params),
-                                         reinterpret_cast<uintptr_t>(out_task), 0, 0));
-}
-
-int kos_program_find(char const* name, kos_program_t* out_prog)
-{
-    return mint_call(out_prog, KOS_SYS_PROGRAM_FIND, reinterpret_cast<uintptr_t>(name));
-}
-
 int kos_watch(enum kos_watch_kind kind, uint32_t events, uintptr_t source, kos_cap_t notify_cap,
-              uintptr_t arg, kos_cap_t* out_watch)
+              kos_cap_t* out_watch)
 {
     if (out_word_ok(out_watch))
     {
@@ -268,9 +251,14 @@ int kos_watch(enum kos_watch_kind kind, uint32_t events, uintptr_t source, kos_c
     }
     if (kind != KOS_WATCH_INSTANCE)
     {
-        return static_cast<int>(arch_syscall(KOS_SYS_WATCH, spec, source, notify_cap, arg, 0));
+        return static_cast<int>(arch_syscall(KOS_SYS_WATCH, spec, source, notify_cap, 0, 0));
     }
-    return value_call(out_watch, KOS_SYS_WATCH, spec, source, notify_cap, arg);
+    return value_call(out_watch, KOS_SYS_WATCH, spec, source, notify_cap);
+}
+
+int kos_console_publish(kos_cap_t ep)
+{
+    return static_cast<int>(arch_syscall(KOS_SYS_CONSOLE_PUBLISH, ep, 0, 0, 0, 0));
 }
 
 int kos_task_state(kos_task_t task, int* status)

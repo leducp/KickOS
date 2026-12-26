@@ -298,21 +298,15 @@ void kickos_program_entry(void* args)
         void (*run)(kos_self_t const*);
     };
     static Program const programs[] = {
-        {nullptr, enter},
+        {"main", enter},
         {"health", enter},
         {"sensor", enter},
     };
     auto const strings = kos_table_strings(kickos_table);
-    char const* name = nullptr;
-    if (t->program != KOS_TABLE_NO_STRING)
-    {
-        name = &strings[t->program];
-    }
+    char const* const name = &strings[t->program];
     for (Program const& p : programs)
     {
-        bool const same = (p.name == nullptr and name == nullptr)
-                          or (p.name != nullptr and name != nullptr and strcmp(p.name, name) == 0);
-        if (same)
+        if (strcmp(p.name, name) == 0)
         {
             seam::TaskSelf self = {*t, static_cast<int>(a->argc), a->argv};
             p.run(&self.task);

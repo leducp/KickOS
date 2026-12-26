@@ -13,17 +13,30 @@
 
 #include "kfixture.h"
 
+#include <kickos/cap.h>
 #include <kickos/instance.h>
 #include <kickos/irqlock.h>
 #include <kickos/kernel.h>
 #include <kickos/klock.h>
 #include <kickos/sched.h>
+#include <kickos/task.h>
 #include <kickos/thread.h>
 
 namespace kickos
 {
     namespace testfix
     {
+        // `t` started as the published console's task; null for none serving it.
+        inline void console_serve(Task* t, Held held)
+        {
+            task_console_serve(t);
+            if (t != nullptr)
+            {
+                cap_console_taken(held);
+                cap_console_serve(held);
+            }
+        }
+
         // A gate derives its own named subclass, because TEST_F takes the fixture CLASS name as
         // the ctest suite name.
         class KSeam : public ::testing::Test

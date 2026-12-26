@@ -2709,54 +2709,17 @@ namespace kickos
                 EXPECT_EQ(t, KOS_TASK_NONE);
             }
 
-            uintptr_t g_name = 0;
-            bool g_renamed = false;
-
-            // A sibling renaming the instance the create asked for while the create is past its
-            // plan.
-            void rename_hook(uint32_t)
-            {
-                if (running() != g_main or g_renamed)
-                {
-                    return;
-                }
-                g_renamed = true;
-                memcpy(host<char>(g_name), "peer1", 6);
-            }
-
-            TEST_F(SysPresync, a_create_reads_its_instance_name_once)
-            {
-                kos_task_params* const p = task_params(MAIN_PARAMS, 0, 0, 0);
-                g_name = uva(MAIN_PARAMS, 3800);
-                memcpy(host<char>(g_name), "peer0", 6);
-                p->instance = reinterpret_cast<char const*>(g_name);
-                sys_seam_reset();
-                g_renamed = false;
-                on_window(rename_hook);
-                kos_task_t t = KOS_TASK_NONE;
-                ASSERT_EQ(create_staged(g_main, MAIN_PARAMS, MAIN_OUT, &t), 0);
-                EXPECT_TRUE(g_renamed) << "fixture: no window opened inside the create";
-                IrqLock lock;
-                Task* const created = task_resolve(t);
-                ASSERT_NE(created, nullptr);
-                EXPECT_EQ(created, task_decl_record(0))
-                    << "the locked pass started the instance the name was rewritten to";
-            }
-
             // The create never waits: a dying instance answers the retry, and the stage the plan
             // took for it is given back with its stager mark.
             TEST_F(SysPresync, a_create_of_a_dying_instance_answers_retry_and_keeps_no_stage)
             {
                 Task* record = nullptr;
                 ASSERT_NE(editor_starts_a_dying_peer(&record), nullptr) << "fixture: peer0 is not dying";
-                kos_task_params* const p = task_params(MAIN_PARAMS, 0, 0, 0);
-                uintptr_t const name = uva(MAIN_PARAMS, 3800);
-                memcpy(host<char>(name), "peer0", 6);
-                p->instance = reinterpret_cast<char const*>(name);
+                (void)task_params(MAIN_PARAMS, 0, 0, 0);
                 sys_seam_reset();
-                kos_task_t t = KOS_TASK_NONE;
-                EXPECT_EQ(create_staged(g_main, MAIN_PARAMS, MAIN_OUT, &t), -KOS_EAGAIN);
-                EXPECT_EQ(t, KOS_TASK_NONE);
+                EXPECT_EQ(err(create_call(g_main, decl_named("peer0"), uva(MAIN_PARAMS, TASK_PARAMS_AT),
+                                          uva(MAIN_OUT))),
+                          -KOS_EAGAIN);
                 EXPECT_EQ(g_main->wait_kind, WAIT_NONE) << "the create parked";
                 EXPECT_EQ(record_of(g_main).staged, 0u) << "the refused create kept its stage";
                 EXPECT_EQ(*task_image_stager(record), 0u) << "the refused create kept the stager mark";
@@ -2811,19 +2774,15 @@ namespace kickos
             }
 
             // A misaligned block is a malformed argument, as kos_thread_create answers it.
-            TEST_F(SysPresync, a_create_whose_params_or_vector_is_misaligned_is_invalid)
+            TEST_F(SysPresync, a_create_whose_params_are_misaligned_is_invalid)
             {
                 uintptr_t const grant = reserve_only(G);
                 ASSERT_NE(grant, 0u);
-                kos_task_params* const tp = task_params(MAIN_PARAMS, grant, G, 0);
+                (void)task_params(MAIN_PARAMS, grant, G, 0);
                 sys_seam_reset();
-                EXPECT_EQ(err(call_as(g_main, KOS_SYS_TASK_CREATE, program_for(g_main),
-                                      uva(MAIN_PARAMS, TASK_PARAMS_AT) + 1u, uva(MAIN_OUT))),
+                EXPECT_EQ(err(create_call(g_main, free_decl(), uva(MAIN_PARAMS, TASK_PARAMS_AT) + 1u,
+                                          uva(MAIN_OUT))),
                           -KOS_EINVAL);
-                tp->argv = reinterpret_cast<char const* const*>(uva(MAIN_PARAMS, WINDOWS_AT) + 1u);
-                kos_task_t t = KOS_TASK_NONE;
-                EXPECT_EQ(create_staged(g_main, MAIN_PARAMS, MAIN_OUT, &t), -KOS_EINVAL);
-                EXPECT_EQ(t, KOS_TASK_NONE);
             }
 
             // The copy its first round took is what answers, as a direct read would.
@@ -2863,8 +2822,7 @@ namespace kickos
                 cap_seat_authority(g_main, AUTH_MEMORY);
                 EXPECT_EQ(create_task(g_main, grant, G, 0, &t), -KOS_EPERM);
                 cap_seat_authority(g_main, AUTH_MEMORY | AUTH_TASKS);
-                EXPECT_EQ(err(call_as(g_main, KOS_SYS_TASK_CREATE, program_for(g_main),
-                                      uva(MAIN_PARAMS, TASK_PARAMS_AT), 0)),
+                EXPECT_EQ(err(create_call(g_main, free_decl(), uva(MAIN_PARAMS, TASK_PARAMS_AT), 0)),
                           -KOS_EINVAL);
                 EXPECT_EQ(err(call_as(g_main, KOS_SYS_THREAD_CREATE, p, 0)), -KOS_EINVAL);
                 EXPECT_EQ(host_pool_attempts(), 0u) << "a refused call took a run";
@@ -3307,10 +3265,9 @@ namespace kickos
                     ASSERT_EQ(notify_create(g_main, &note_), 0);
                     uint32_t copy = KCAP_INVALID;
                     ASSERT_EQ(notify_badge(g_main, note_, WATCH_BIT, &copy), 0);
-                    memcpy(host<char>(uva(EDIT_PARAMS, PROGRAM_AT)), "peer1", 6);
                     ASSERT_EQ(err(call_as(g_main, KOS_SYS_WATCH,
                                           watch_spec(KOS_WATCH_INSTANCE, KOS_INSTANCE_STARTABLE),
-                                          program_for(g_main), copy, uva(EDIT_PARAMS, PROGRAM_AT))),
+                                          decl_named("peer1"), copy)),
                               0)
                         << "a copy another create holds staged was not in the way";
                     ASSERT_EQ(pending(), 0u);

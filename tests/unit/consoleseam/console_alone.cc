@@ -33,6 +33,7 @@ extern "C"
 namespace kickos
 {
     bool task_serves_console(Task const*) { return false; }
+    bool task_declares_console(Task const*) { return false; }
 
     // No ring to wait on: the write ends.
     int console_room_wait(uint32_t, uint64_t) { return -KOS_ECANCELED; }

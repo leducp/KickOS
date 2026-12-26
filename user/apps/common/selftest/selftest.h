@@ -203,20 +203,18 @@ namespace selftest
     // The authority a thread creating a peer holds: every bit the declarations name.
     constexpr uint32_t PEER_CREATOR = KOS_AUTH_MEMORY | KOS_AUTH_TASKS | KOS_AUTH_IRQ;
     static_assert(KICKOS_SELFTEST_PEERS >= 0 and KICKOS_SELFTEST_PEERS <= SELFTEST_PEERS);
-    // The handle main holds on stpeer for the run, or KOS_CAP_NONE where no peer is declared.
-    extern KICKOS_SELFTEST_LOCAL kos_program_t g_peer_prog;
+    constexpr char const* PEER_PROGRAM = "stpeer";
     // The bit a peer start's instance watch, or a slay's death watch (slay_dead), raises on the
     // notification its thread is bound to: an arm passing that notification raises nothing else
     // on it.
     constexpr uint32_t PEER_START_BIT = 31;
-    // Starts the lowest-numbered of peer0 to peer3 not live with `p` through `prog`, waiting out
+    // Starts the lowest-numbered of peer0 to peer3 not live with `p`, of `program`, waiting out
     // one whose last incarnation is still dying instead of passing it, or p.instance, or for a
     // program declaring no peer0 its lowest-numbered instance not live; the create's answer,
-    // -KOS_EBUSY where every peer is live, with *t. A handle is a thread's own: a thread other
-    // than main's finds its own. A calling thread bound to a notification passes it, unbadged, as
+    // -KOS_EBUSY where every peer is live, with *t. A calling thread bound to a notification passes it, unbadged, as
     // `note`; one bound to none passes KOS_CAP_NONE, and a wait binds a notification of its own.
     KICKOS_SELFTEST_LOCAL int peer_start(kos_task_params const& p, kos_task_t* t,
-                                         kos_program_t prog = g_peer_prog,
+                                         char const* program = PEER_PROGRAM,
                                          kos_cap_t note = KOS_CAP_NONE);
     // The task's end status once it is dead, or PEER_UNDEAD past `bound_us`.
     constexpr int PEER_UNDEAD = -1000;
@@ -269,18 +267,18 @@ namespace selftest
             note = n;
             return *this;
         }
-        int start(kos_task_t* t, kos_program_t prog = g_peer_prog)
+        int start(kos_task_t* t, char const* program = PEER_PROGRAM)
         {
             p.argv = argv;
-            return peer_start(p, t, prog, note);
+            return peer_start(p, t, program, note);
         }
         // The create of `instance` alone.
-        int try_start(char const* instance, kos_task_t* t, kos_program_t prog = g_peer_prog)
+        int try_start(char const* instance, kos_task_t* t, char const* program = PEER_PROGRAM)
         {
             kos_task_params named = p;
             named.argv = argv;
             named.instance = instance;
-            return kos_task_create(prog, &named, t);
+            return kos_task_create(program, &named, t);
         }
         char const* argv[6];
         kos_task_params p{};

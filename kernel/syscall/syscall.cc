@@ -362,8 +362,6 @@ namespace kickos
         Thread* const c = sched::current();
         if (c != nullptr and c->cancel_kind != CANCEL_NONE and not c->dying)
         {
-            // A console driver's create reaches this with the console half handed over.
-            kconsole_slain();
             sched::exit_current(KOS_EXIT_CANCELLED, sched::EXIT_RETURN);
         }
         if (c != nullptr)
@@ -967,21 +965,19 @@ uint64_t syscall_body(uintptr_t nr,
             {
                 return static_cast<uint64_t>(rc);
             }
-            rc = task_create_call(static_cast<uint32_t>(a0), a1, a2);
+            rc = task_create_call(static_cast<uint32_t>(a0), a1, a2, a3, static_cast<uint32_t>(a4));
             return created(static_cast<uint64_t>(rc));
         }
-        case KOS_SYS_PROGRAM_FIND:
+        case KOS_SYS_CONSOLE_PUBLISH:
         {
-            uint32_t h = KCAP_INVALID;
-            int const rc = program_find_call(a0, &h);
-            return answer(rc, h);
+            return static_cast<uint64_t>(console_publish_call(static_cast<uint32_t>(a0)));
         }
         case KOS_SYS_WATCH:
         {
             // UNGATED by authority: each kind gates on its source (watch.cc).
             uint32_t h = 0; // which no kind but INSTANCE writes: the answer is then a status alone
             int const rc = watch_call(sched::current(), static_cast<uint32_t>(a0), a1,
-                                      static_cast<uint32_t>(a2), a3, &h);
+                                      static_cast<uint32_t>(a2), &h);
             return answer(rc, h);
         }
         case KOS_SYS_WINDOW_GET:

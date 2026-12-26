@@ -67,7 +67,7 @@ SYSCALL_NAME = {
     15: "notify_wait", 16: "irq_ack", 17: "handle_close",
     22: "cpu_clock_hz",
     24: "mutex_lock", 25: "mutex_unlock", 26: "endpoint_create",
-    28: "notify_bind", 30: "cpu_clock_set",
+    28: "notify_bind", 29: "console_publish", 30: "cpu_clock_set",
     32: "periph_clock_hz", 33: "pinmux_set",
     36: "shutdown", 37: "mem_self_grant", 38: "terminal_outcome",
     39: "periph_enable", 40: "cap_narrow", 41: "panic",
@@ -84,7 +84,7 @@ SYSCALL_NAME = {
     76: "task_state", 77: "thread_set_priority",
     79: "periph_disable", 80: "witness_uaccess", 81: "witness_rewinds",
     82: "word_wait", 83: "word_wake", 84: "endpoint_badge",
-    85: "task_create", 86: "program_find",
+    85: "task_create",
     87: "realtime_now", 88: "realtime_set", 89: "watch",
     90: "pin_trigger_set",
 }

@@ -769,18 +769,18 @@ physical memory.
 should see:
 
 ```
-arch_aspace_acquire (space=..., va=1074829961, access=ARCH_ASPACE_READ, ...)
-#1  ... in kickos::(anonymous namespace)::access_copy (dspace=dspace@entry=0x0, dst=..., sspace=..., src=src@entry=1074829961, n=n@entry=8)
-#2  ... in kickos::kaccess_from_user (kdst=..., sspace=<optimized out>, usrc=usrc@entry=1074829961, n=n@entry=8)
-#3  ... in kickos::(anonymous namespace)::user_string_len (s=s@entry=1074829961, room=room@entry=256, own=... "init")
-#4  ... in kickos::program_find_call (name=name@entry=1074829961, out_prog=...)
-$1 = 0x40109a89
-Value returned is $2 = (void *) 0xffffff8040109a89
+arch_aspace_acquire (space=..., va=1085279568, access=ARCH_ASPACE_READ, ...)
+#1  ... in kickos::(anonymous namespace)::access_copy (dspace=dspace@entry=0x0, dst=..., sspace=..., src=src@entry=1085279568, n=n@entry=80)
+#2  ... in kickos::kaccess_from_user (kdst=..., sspace=<optimized out>, usrc=usrc@entry=1085279568, n=n@entry=80)
+#3  ... in kickos::(anonymous namespace)::user_in (to=..., from=from@entry=1085279568, bytes=bytes@entry=80, align=align@entry=8)
+#4  ... in kickos::(anonymous namespace)::user_in<kos_task_params> (n=1, to=..., from=0x40b00d50)
+$1 = 0x40b00d50
+Value returned is $2 = (void *) 0xffffff8040b00d50
 ```
 
-The first bytes the kernel takes from the init are the name of a program, which `kos_program_find`
-passes by address, `0x40109a89`. The kernel reads it at `0xffffff8040109a89`: the same physical
-bytes, through TTBR1.
+The first bytes the kernel takes from the init are the parameters of its first create, which
+`kos_task_create` passes by address, `0x40b00d50` on the init's stack. The kernel reads them at
+`0xffffff8040b00d50`: the same physical bytes, through TTBR1.
 
 **Why, and the contract:** [Reference: The map editor's acquire pair](../reference/porting.md#the-map-editors-acquire-pair-arch_aspace_acquire-arch_aspace_release),
 [Reference: invariants.md](../reference/invariants.md) (`user-args-validated-at-boundary`,

@@ -18,24 +18,25 @@ namespace kickos::apps
     // calling thread is bound to, waited on until `until`, then the create again. -KOS_ETIMEDOUT,
     // or -KOS_ECANCELED, where the wait ends first; the bit is left pending where a raise races
     // that end.
-    inline int create_when_startable(kos_program_t prog, kos_task_params const& params,
+    inline int create_when_startable(char const* program, kos_task_params const& params,
                                      kos_monotonic_t until, kos_cap_t notify_cap, uint32_t bit,
                                      kos_task_t* out)
     {
         while (true)
         {
-            int const rc = kos_task_create(prog, &params, out);
+            int const rc = kos_task_create(program, &params, out);
             if (rc != -KOS_EAGAIN or params.instance == nullptr)
             {
                 return rc;
             }
             kos_cap_t watch = KOS_CAP_NONE;
             int const armed =
-                kos_watch(KOS_WATCH_INSTANCE, KOS_INSTANCE_STARTABLE, prog, notify_cap,
-                          reinterpret_cast<uintptr_t>(params.instance), &watch);
+                kos_watch(KOS_WATCH_INSTANCE, KOS_INSTANCE_STARTABLE,
+                          static_cast<uintptr_t>(kos_instance_find(program, params.instance)),
+                          notify_cap, &watch);
             if (armed == -KOS_EALREADY)
             {
-                return kos_task_create(prog, &params, out);
+                return kos_task_create(program, &params, out);
             }
             if (armed != 0)
             {
@@ -53,10 +54,10 @@ namespace kickos::apps
 
     // The same through a notification of its own, bound for the wait, for a calling thread bound to
     // nothing: where it cannot make or bind one, the create's -KOS_EAGAIN.
-    inline int create_when_startable(kos_program_t prog, kos_task_params const& params,
+    inline int create_when_startable(char const* program, kos_task_params const& params,
                                      kos_monotonic_t until, kos_task_t* out)
     {
-        int const rc = kos_task_create(prog, &params, out);
+        int const rc = kos_task_create(program, &params, out);
         if (rc != -KOS_EAGAIN or params.instance == nullptr)
         {
             return rc;
@@ -71,7 +72,7 @@ namespace kickos::apps
             (void)kos_handle_close(note);
             return rc;
         }
-        int const started = create_when_startable(prog, params, until, note, 0u, out);
+        int const started = create_when_startable(program, params, until, note, 0u, out);
         (void)kos_notify_unbind(note);
         (void)kos_handle_close(note);
         return started;
@@ -79,18 +80,18 @@ namespace kickos::apps
 
     // create_when_startable, a named instance waited for up to a second through a notification of
     // its own; with none named, the create alone.
-    inline int create_peer(kos_program_t prog, kos_task_params const& params, kos_task_t* out)
+    inline int create_peer(char const* program, kos_task_params const& params, kos_task_t* out)
     {
-        return create_when_startable(prog, params, kos::after(std::chrono::seconds{1}), out);
+        return create_when_startable(program, params, kos::after(std::chrono::seconds{1}), out);
     }
 
     // create_when_startable, a named instance waited for up to a second on bit `bit` of the
     // notification the calling thread is bound to, through `notify_cap`; with none named, the
     // create alone.
-    inline int create_peer(kos_program_t prog, kos_task_params const& params, kos_cap_t notify_cap,
+    inline int create_peer(char const* program, kos_task_params const& params, kos_cap_t notify_cap,
                            uint32_t bit, kos_task_t* out)
     {
-        return create_when_startable(prog, params, kos::after(std::chrono::seconds{1}), notify_cap,
+        return create_when_startable(program, params, kos::after(std::chrono::seconds{1}), notify_cap,
                                      bit, out);
     }
 
@@ -103,7 +104,7 @@ namespace kickos::apps
     inline int slay_until_dead(kos_task_t task, kos_monotonic_t until, kos_cap_t notify_cap,
                                uint32_t bit)
     {
-        int const armed = kos_watch(KOS_WATCH_TASK, KOS_TASK_DEAD, task, notify_cap, 0, nullptr);
+        int const armed = kos_watch(KOS_WATCH_TASK, KOS_TASK_DEAD, task, notify_cap, nullptr);
         if (armed != 0)
         {
             return armed;

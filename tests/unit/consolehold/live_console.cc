@@ -74,7 +74,7 @@ namespace
         ASSERT_TRUE(cap_console_publish(handle, lock));
         if (serve)
         {
-            cap_console_serve(l->served, lock);
+            testfix::console_serve(l->served, lock);
         }
         ASSERT_EQ(l->ep->recv_holders, 0u);
         ASSERT_EQ(l->ep->handout_holders, 0u);
@@ -211,7 +211,7 @@ TEST_F(ConsoleLive, a_serve_hands_a_driver_parked_before_it_the_first_writers_li
                                                      &second));
     {
         IrqLock lock;
-        cap_console_serve(task(1), lock);
+        testfix::console_serve(task(1), lock);
         EXPECT_EQ(first->wait_result, 4) << "the line waited for its writer to run";
         EXPECT_EQ(g_receiver->wait_result, 4) << "the driver waited for a writer to run";
     }
@@ -228,7 +228,7 @@ TEST_F(ConsoleLive, a_serve_keeps_the_order_of_writers_of_one_priority)
     ASSERT_NO_FATAL_FAILURE(stage_ended_with_writers(PRIO_WRITER, PRIO_WRITER, &first, &second));
     {
         IrqLock lock;
-        cap_console_serve(task(1), lock);
+        testfix::console_serve(task(1), lock);
     }
     EXPECT_EQ(memcmp(g_receiver_buf, LINE_FIRST, 4), 0) << "the later writer went first";
     EXPECT_EQ(second->wait_kind, WAIT_EP_SEND);
@@ -313,7 +313,7 @@ namespace
     void serve_again()
     {
         IrqLock lock;
-        cap_console_serve(task(1), lock);
+        testfix::console_serve(task(1), lock);
     }
 }
 
@@ -587,7 +587,7 @@ TEST_F(ConsoleLive, a_writer_parked_beside_a_driver_parked_before_the_serve_is_t
     wake_next_park([](Thread* parked) {
         g_parked_on_send = parked->wait_kind == WAIT_EP_SEND;
         IrqLock lock;
-        cap_console_serve(task(1), lock);
+        testfix::console_serve(task(1), lock);
     });
     EXPECT_EQ(send(g_live, KOS_LIMIT_NONE), 4) << "the writer and the driver stayed parked";
     EXPECT_TRUE(g_parked_on_send);
@@ -608,7 +608,7 @@ TEST_F(ConsoleLive, a_writer_moved_onto_a_console_whose_driver_already_waits_is_
         IrqLock lock;
         int const handle = kernel().endpoints.handle_for(kernel().endpoints.index_of(next.ep));
         ASSERT_TRUE(cap_console_publish(handle, lock));
-        cap_console_serve(g_live.served, lock);
+        testfix::console_serve(g_live.served, lock);
     });
     int32_t const rc = endpoint_send(KOS_CAP_STDOUT, reinterpret_cast<uintptr_t>(g_live.buf),
                                      sizeof(g_live.buf), KOS_LIMIT_NONE);
@@ -679,7 +679,7 @@ TEST_F(ConsoleLive, a_writer_parked_on_a_replaced_console_moves_to_the_new_one)
             IrqLock lock;
             g_next_console = kernel().endpoints.handle_for(kernel().endpoints.index_of(next));
             ASSERT_TRUE(cap_console_publish(g_next_console, lock));
-            cap_console_serve(g_live.served, lock);
+            testfix::console_serve(g_live.served, lock);
             g_moved = parked->wait_kind == WAIT_EP_SEND and parked->wait_obj == next
                       and parked->wait_queue == &next->send_waiters
                       and next->send_waiters.head == &parked->link;
@@ -729,7 +729,7 @@ TEST_F(ConsoleLive, a_stdout_on_a_dead_console_follows_the_restarts_publish)
         IrqLock lock;
         handle = kernel().endpoints.handle_for(kernel().endpoints.index_of(next));
         ASSERT_TRUE(cap_console_publish(handle, lock));
-        cap_console_serve(task(1), lock);
+        testfix::console_serve(task(1), lock);
     }
     EXPECT_EQ(cap_lookup(g_live.writer, KOS_CAP_STDOUT)->obj, handle)
         << "the writer's stdout still names the dead console";
@@ -761,7 +761,7 @@ TEST_F(ConsoleLive, a_thread_spawned_before_the_first_publish_writes_to_the_serv
         IrqLock lock;
         int const handle = kernel().endpoints.handle_for(kernel().endpoints.index_of(g_live.ep));
         ASSERT_TRUE(cap_console_publish(handle, lock));
-        cap_console_serve(task(0), lock);
+        testfix::console_serve(task(0), lock);
     }
     park_receiver(&g_live);
     EXPECT_EQ(endpoint_send(KOS_CAP_STDOUT, reinterpret_cast<uintptr_t>(g_live.buf),

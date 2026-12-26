@@ -182,12 +182,6 @@ int main(int, char**)
 #endif
     // THE FAULTER IS A PROGRAM OF ITS OWN: a fault ends the faulting thread's whole task, so a
     // victim in main's task would take main with it.
-    kos_program_t prog = KOS_CAP_NONE;
-    if (kos_program_find(KICKOS_FS_PEER, &prog) != 0)
-    {
-        kos::print("[fs] ERROR: no faulter program\n");
-        return 1;
-    }
     uint32_t runs = 1;
 #if KICKOS_FS_MODE == 10
     runs = FS_SWTRAP_COUNT;
@@ -211,7 +205,7 @@ int main(int, char**)
         params.stack_size = stack_size;
         kos::print("[fs] spawning the faulter\n");
         kos_task_t victim = KOS_TASK_NONE;
-        rc = kickos::apps::create_peer(prog, params, &victim);
+        rc = kickos::apps::create_peer(KICKOS_FS_PEER, params, &victim);
         if (rc != 0)
         {
             kos::print("[fs] ERROR: no task slot for the faulter\n");
@@ -244,7 +238,6 @@ int main(int, char**)
         }
 #endif
     }
-    (void)kos_handle_close(prog);
     kos::print("[fs] survivor ran after the fault\n");
 #if KICKOS_FS_MODE == 10
     if (not jumped)

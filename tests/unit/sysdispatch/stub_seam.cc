@@ -8,6 +8,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <kickos/irq.h>
+#include <kickos/sched.h>
 #include <kickos/arch/arch.h>
 #include <kickos/kernel.h>
 #include <kickos/image.h>
@@ -16,6 +18,7 @@
 #include <kickos/sys/errno.h>
 #include <kickos/sys/init.h>
 
+#include "kfixture.h"
 #include "stub_seam.h"
 #include "syscall_internal.h"
 
@@ -109,7 +112,6 @@ namespace kickos
         uint32_t g_handovers_begun = 0;
         uint32_t g_handovers_done = 0;
         void (*g_handover_probe)(void) = nullptr;
-        void (*g_handover_begin_probe)(void) = nullptr;
         int g_console_line = -1;
         uint32_t g_kconsole_writes = 0;
         uint32_t g_console_drains = 0;
@@ -261,17 +263,18 @@ extern "C"
 #if not KSEAM_REAL_CONSOLE
     int console_handover_refused(void)
     {
+        if (kickos::testfix::g_handed_over_by != nullptr)
+        {
+            return 1;
+        }
         return kickos::testfix::g_handover_refused;
     }
 
     void console_handover_begin(void)
     {
-        void (*const probe)(void) = kickos::testfix::g_handover_begin_probe;
-        kickos::testfix::g_handover_begin_probe = nullptr;
-        if (probe != nullptr)
-        {
-            probe();
-        }
+        kickos::testfix::g_handed_over_by = kickos::sched::current();
+        // console_tx_deinit's detach.
+        kickos::irq_detach(kickos::testfix::g_console_line);
         kickos::testfix::g_handovers_begun++;
     }
 
@@ -283,6 +286,7 @@ extern "C"
         {
             probe();
         }
+        kickos::testfix::g_handed_over_by = nullptr;
         kickos::testfix::g_handovers_done++;
     }
 

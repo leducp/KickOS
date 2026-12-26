@@ -34,15 +34,9 @@ int main(int, char**)
         give_up("the wait for the holder's end", waited);
     }
 
-    kos_program_t prog = KOS_CAP_NONE;
-    int rc = kos_program_find("k64dspi_probe", &prog);
-    if (rc != 0)
-    {
-        give_up("probe program", rc);
-    }
     kos_task_t t = KOS_TASK_NONE;
     kos_task_params params = {};
-    rc = kickos::apps::create_peer(prog, params, &t);
+    int const rc = kickos::apps::create_peer("k64dspi_probe", params, &t);
     if (rc != 0)
     {
         give_up("create of the probe", rc);

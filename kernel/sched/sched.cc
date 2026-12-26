@@ -1096,6 +1096,8 @@ namespace kickos
                 // across one of those gaps is a wake into a thread already in teardown.
                 // Unconsumed bits are left pending for the next server.
                 notify_unbind_self(c, lock);
+                // It hands the console to nobody any more.
+                (void)console_handover_undo(c);
                 // A fault or a task-scope exit ends the group (task_end), and so does the entry's
                 // death by any cause. A cancelled entry latches nothing: the task keeps
                 // KOS_EXIT_CANCELLED. An essential thread's death latches a fault, which a task

@@ -107,11 +107,10 @@ namespace kickos
             return irq_watch_arm(b, to.n, to.obj, to.bit);
         }
 
-        int watch_instance(Thread* c, uint32_t source, uint32_t notify_cap, uintptr_t arg,
-                           uint32_t* out_cap, Held held)
+        int watch_instance(Thread* c, uint32_t decl, uint32_t notify_cap, uint32_t* out_cap,
+                           Held held)
         {
-            size_t decl = 0;
-            int const rc = instance_watch_source(c, source, arg, &decl);
+            int const rc = instance_watch_admit(c, decl);
             if (rc != 0)
             {
                 return rc;
@@ -134,7 +133,7 @@ namespace kickos
         }
     }
 
-    int watch_call(Thread* c, uint32_t spec, uintptr_t source, uint32_t notify_cap, uintptr_t arg,
+    int watch_call(Thread* c, uint32_t spec, uintptr_t source, uint32_t notify_cap,
                    uint32_t* out_cap)
     {
         uint32_t const kind = spec >> KOS_WATCH_KIND_SHIFT;
@@ -146,10 +145,6 @@ namespace kickos
         }
         uint32_t const known = WATCH_EVENTS[kind];
         if (known == 0 or flags != 0 or (events & ~known) != 0)
-        {
-            return -KOS_EINVAL;
-        }
-        if ((arg != 0) != (kind == KOS_WATCH_INSTANCE))
         {
             return -KOS_EINVAL;
         }
@@ -179,7 +174,7 @@ namespace kickos
             }
             case KOS_WATCH_INSTANCE:
             {
-                return watch_instance(c, handle, notify_cap, arg, out_cap, lock);
+                return watch_instance(c, handle, notify_cap, out_cap, lock);
             }
         }
         return -KOS_EINVAL;

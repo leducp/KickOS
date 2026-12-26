@@ -1523,19 +1523,17 @@ feeds the slave app.
   final link of each system running it replays that command for each task running it, with the
   task's declaration and header, the system's objects every task image takes
   (`KOS_IMAGE_SYSTEM_OBJECT`) and the system's driver and client archives. On the sim a
-  program's `main` is renamed `<task>_main` there. The init finds a program by the name its
-  table states for the task, and the executable's own by the executable's name.
+  program's `main` is renamed `<task>_main` there. The table names the program or the packaged
+  driver each task runs, as the composition spells it.
 - **Images.** An image is the user code of one link with its own copy of everything it links:
   its statics, its heap, its libc state, its constructors. The init is an image of its own, so an
   app is two: image 0, the init (`KickOS::init`, its driver path, its own copy of the table and
-  its header, program `init`), and image 1, every other object of the link, whose program is the
-  app's target. On a translating board every space starts from its own copy of its image's data.
+  its header), and image 1, every other object of the link. On a translating board every space starts from its own copy of its image's data.
   Each image starts with a header (`user/include/kickos/sys/image.h`) that the final link fills
   in.
   Before root is created the kernel checks every header in place (`kernel/task/image_check.cc`),
   and a malformed one panics naming the field. Root starts from image 0's header and runs image
-  0's code over image 0's window. Every other task runs its creator's image, or the image of the
-  program its create names; its threads get that image's window as their data region, are primed
+  0's code over image 0's window. Every other task runs the image that holds its declaration; its threads get that image's window as their data region, are primed
   from that image's libc state and return into that image's exit path. An image's constructors
   run once, in the first of its threads to enter it (`kickos_image_start_once`): the init's in
   root before the walk, the app's in the entry thread of the first task the init starts. The app's
@@ -1546,12 +1544,17 @@ feeds the slave app.
   machine's cores and the device arm a spawn admits a window with. A declaration is
   `start: init`, which only the init starts, or `start: on_request`, which any creator holding
   `AUTH_TASKS` starts.
-- **Programs and their instances.** `kos_program_find(name, &prog)` mints a `CAP_PROGRAM`
-  capability on the image whose program, its CMake target, is `name` (`-KOS_ENOENT` for none).
-  `kos_task_create(prog, &params, &task)` (`struct kos_task_params`) starts a declared instance:
-  `params.instance` names it, or NULL takes the lowest-numbered one the caller may start that is
-  not live. An instance is live from its create until its task is dead, and a second create of it
-  answers `-KOS_EBUSY`; with none left the call answers `-KOS_ENOMEM`. The create never waits: an
+- **Programs and their instances.** `kos_task_create("filter", &params, &task)` (`struct
+  kos_task_params`) starts a declared task of the program `filter`: `params.instance` names it, or
+  NULL starts the first one the kernel takes. The name is the composition's: a program, `main` for
+  the executable's own, or a packaged driver. The kernel knows no name. The library
+  (`user/src/task_create.cc`) reads the table, which every image holds, and gives the kernel the
+  declaration's number, which is the task's place in the table; `kos_instance_find` answers it for
+  a `KOS_WATCH_INSTANCE` watch. The kernel refuses a number past the last declaration
+  (`-KOS_ENOENT`), and checks every right against the declaration, so a caller that skips the
+  library gains nothing. With no instance named the library asks for one after the other, so two
+  creators at once may each get a later one than the first free. An instance is live from its create
+  until its task is dead, and a second create of it answers `-KOS_EBUSY`. The create never waits: an
   instance whose last incarnation has ended but is not yet dead answers `-KOS_EAGAIN`, and a
   `KOS_WATCH_INSTANCE` watch reports when it can start again. A declaration with neither
   `restart` nor `start: on_request` starts once: a create of it after its first incarnation started
@@ -1561,23 +1564,24 @@ feeds the slave app.
   starts its entry thread at the declared priority, with the declared authority and the caller's
   `params.caps` and `params.windows` delegated as a spawn's are. The entry is the image header's
   `decl_start`, `kickos_task_entry`, and its argument is a `struct kos_task_args` at the top of
-  its own stack: argc, the declaration's index, the shared block `params.block` names, the argv
-  vector and its strings, which the kernel copies from the caller, one copy per string, at most
-  `KICKOS_ARGV_MAX` bytes; with no argv it is `{ instance name }`. A declaration naming a ready
+  its own stack: argc, the declaration's number, the shared block `params.block` names, the argv
+  vector and its strings. The library packs argv into bytes, each string named by its offset, at most
+  `KICKOS_MAX_ARGC` strings and `KICKOS_ARGV_MAX` bytes; with no argv it is `{ instance name }`. The
+  kernel copies the bytes once, onto that stack, and refuses a string that starts or ends outside
+  them (`-KOS_EINVAL`); the image's entry turns the offsets into addresses. A declaration naming a ready
   endpoint takes it from `params.caps`, so a `KOS_WATCH_TASK` watch reports a first receive on it
   whenever the watch is armed, and a watch armed after the task ended raises at once. A declared device,
   line or console asks the creator for `AUTH_MEMORY`, `AUTH_IRQ` or `AUTH_CONSOLE`.
-- **A packaged driver's create.** Its declaration's device windows are the entry thread's, and
-  the caller passes none (`-KOS_EINVAL`). A declared console is published through the caller's
-  capability on the ready endpoint, which holds WAIT until the caller narrows it, and the entry
-  thread runs only once the kernel's own console writers have drained. Each declared line is
-  claimed into the entry thread's table at the index its grant names, at its trigger, routed to
-  the declared core and bound to the notification the declaration names in `params.caps`, line
-  `k` raising bit `k`. Every line is claimed before the publish, so a refused claim leaves the
-  kernel its console: a line still retiring from its last holder answers `-KOS_EAGAIN`, a line held
-  `-KOS_EBUSY`. The kernel console's own line is promised to the driver there, refused to every
-  other claim from then on, and given to it once the drain is over and no other core can still be
-  in the kernel's handler for it. The entry thread runs
+- **A packaged driver's start.** To the kernel a packaged driver is any program: it is created with the
+  windows, capabilities and pins its creator passes, and there is no other path. Its creator is the
+  init, which reads the driver's table record (`system/init/compose/driver_stage.cc`): it makes the
+  notification and its doorbell, claims each line at its trigger, on the core the driver runs on,
+  binds line `k` to bit `k`, lists the windows, and passes each capability at the place the driver's
+  layout states. A driver that takes the console gets it by the init's own call ahead of the create
+  (`console.md`, *Capability handover*). The init holds one driver's lines while it starts it, which the
+  composition tool counts in its budget. The kernel still reads the declaration's devices and lines, to
+  know which authority the creator needs and which retiring line holds an instance watch back. The
+  entry thread runs
   `kickos_driver_task`, which hands the driver's `START` the `kos_driver_instance` its table
   record names and its block. The composition tool emits that instance as constant data into the
   image that runs it, with a zeroed launch slot for each of its threads past the barrier.
@@ -1585,8 +1589,7 @@ feeds the slave app.
   `KOS_TABLE_TASK_HOSTED` and naming its host, and no declaration. The init never starts it, but
   reserves its ring block and creates the host with that block as the task's shared block. The
   host's entry thread brings the driver up before the task's own entry: it takes the endpoint the
-  init passed it, makes the notification and its doorbell, claims each line and binds it to its
-  bit, then calls the driver's `START` with the driver's own instance, so a task may run one
+  init passed it, stages the rest as the init does for a driver's own task, with the same code, then calls the driver's `START` with the driver's own instance, so a task may run one
   driver several times, one at most with a ring block, the task having one shared block. The
   bring-up spawns every descriptor thread from that layout, thread 0 with the driver's windows
   and authority. A driver with a readiness latch is
@@ -1636,7 +1639,7 @@ feeds the slave app.
   module whose channels share their lines, as the XMC's USIC is, where the role is `irq`. A
   composition binds each role to a line, and the driver's `START`, in the task's entry thread, is
   handed a `kos_driver_instance` carrying each line as its number and its index among its
-  device's lines, which the create claimed. `bring_up` spawns the descriptor's other threads into
+  device's lines, which its creator claimed. `bring_up` spawns the descriptor's other threads into
   the task, delegating each its roles from the entry thread's layout, the threads past `BARRIER`
   waiting on the readiness latch (read every millisecond instead where the block is
   `BLOCK_CACHE uncached`, the kernel refusing a word wait in uncached memory), then runs thread
@@ -1658,7 +1661,7 @@ hardware constrains unprivileged userspace, so this model is designed against *a
 that exist (endpoint, notification, IRQ handle, memory grant), not over-fit to one. **Status:
 every `CapType` is live**: `CAP_ENDPOINT`, `CAP_REPLY` (the one-shot reply cap, minted by
 `cap_install_reply`), `CAP_IRQ` (a tier-1 interrupt-line binding, minted by `irq_claim` -- see
-*Drivers & interrupts* above), `CAP_NOTIFY`, `CAP_PROGRAM` and `CAP_WATCH` everywhere, and
+*Drivers & interrupts* above), `CAP_NOTIFY` and `CAP_WATCH` everywhere, and
 `CAP_FRAME` (a RUN of physical frames) and `CAP_ASPACE` (an address space, named by a
 generational domain handle) only where the board translates. `CAP_KIND_MAX` is checked against
 the entry's 4-bit type field, which holds 16 values. Each object pool was added additively
@@ -1672,7 +1675,7 @@ members' tables and bindings with interrupts masked, in time linear in their cap
 each charged entry costs a `SlotPool::live_index`, and each IRQ binding's notification a
 `SlotPool::index_of`, which divides on the 64-bit targets, where `sizeof(Notification)` is 24,
 and not on the 32-bit ones, where it is 16. An IRQ binding's attach to a notification (a
-`kos_watch` of an IRQ line, or a declared claim) and a console publish run that admission for
+`kos_watch` of an IRQ line) and a console publish run that admission for
 every task instead, still masked, in time linear in the capability slots of every task's
 members. The contract below is code-synced to `kernel/include/kickos/cap.h`,
 `kernel/syscall/cap.cc`, `kernel/syscall/syscall.cc`.
@@ -1753,7 +1756,7 @@ by the composer (maintainer, 2026-10-22; `tools/compose/kickos_compose/supply.py
   (refs -> 0). Thread exit closes every held cap (`cap_teardown`, called from `exit_current`) so
   no thread leaks references. A teardown-close that would strand a parked waiter LEAKS (floors
   refs at 1), never strands -- unreachable today (a parked waiter pins its own cap, and one
-  parked on its standard output is moved by the publish that drops the kernel's).
+  parked on its standard output leaves the endpoint before the kernel's reference to it goes).
 - **Well-known reserved cap indices (`system/include/kickos/sys/cap_index.h`).** Indices
   `[0 .. KICKOS_CAP_FIRST_DYNAMIC)` (today `[0..1)`) are reserved well-known slots: index 0 =
   `KOS_CAP_STDOUT` (the standard output, send-only). A service is reached by
@@ -1888,13 +1891,16 @@ drivers cannot share one peripheral, an ownership axis `g_console_state`
 (KERNEL_OWNED / HANDING_OFF / USER_OWNED / RECLAIMED / PANICKED) gates `console_emit` ahead of its buffered-vs-sync
 decision: in USER_OWNED the kernel touches the device on no path (RTT still carries kernel
 output). From the publish on, a user write to the kernel console is refused (`-KOS_EBUSY`), a
-reclaim and a panic included: the device comes back to the kernel alone. A console driver's
-create, gated on `AUTH_CONSOLE`, performs the handover -- it **relinquishes** the buffered
+reclaim and a panic included: the device comes back to the kernel alone, unless the hand-over is
+undone before a driver took it. The driver's creator
+hands the console over by its own call, `kos_console_publish`, gated on `AUTH_CONSOLE`, and then
+creates the driver: the call **relinquishes** the buffered
 path via `console_tx_deinit` (flush, disable the TX interrupt, detach/NVIC-mask, disarm), takes a
-kernel ref on the userspace driver's stdout endpoint, then flips the state to USER_OWNED last; a
-stale chip writer that raced the flip is drained (via the `g_chip_writers` count, the publisher
-parked on the console until the last counted writer's leave wakes it) before the driver's
-entry thread runs and the call returns. The publisher names the endpoint through a capability
+kernel ref on the userspace driver's stdout endpoint, and drains the chip writers already counted
+(`g_chip_writers`, the publisher parked on the console until the last one's leave wakes it). The
+start of the driver's task then stores USER_OWNED, before its entry thread can run. A refused
+create, or the creator's death in between, undoes the publish, and the console is what it was
+before it, for users too. The publisher names the endpoint through a capability
 holding HANDOUT, and the publish seats WAIT on it when it is missing, so the init creates a
 restarted console driver again and repeats the first handover (see [console.md](console.md),
 "Capability handover"). The **field panic path reclaims** the UART:
