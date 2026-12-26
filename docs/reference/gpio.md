@@ -192,7 +192,7 @@ interrupts for each wake, and one more after a discard:
 | RP2040, RP2350 | the flag, ahead of the enable | 2.19.3; 9.5 |
 | SAM3X8E | the flag, ahead of the mask | 31.5.10 |
 | i.MX RT1062, i.MX 8M Plus | the flag, ahead of the mask | 12.6.1.8.4; 8.3.5.1.8.4 |
-| ESP32-C6 | the flag, ahead of the enable | read from Registers 7.9 and 7.12, no sentence says it; `gpiowatch` on the board will show it |
+| ESP32-C6 | the flag, ahead of the enable | read from Registers 7.9 and 7.12, no sentence says it; `gpiowatch` shows it on esp32c6-wroom |
 | ESP32 | the flag, with the enable left on: that it latches without is not said. The first edge interrupts once more | Register 6.16 |
 | PL061 | the flag, ahead of the mask | not read: the emulator does so |
 

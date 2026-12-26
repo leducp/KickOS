@@ -8,6 +8,8 @@
 
 #include "../aperture_case.h"
 
+#define CASE_BITBAND 1
+
 constexpr ApertureCase CASES[] = {
     {"SMC", 0x400E0000u, 0x200u, -KOS_EINVAL},
     {"MATRIX", 0x400E0400u, 0x200u, -KOS_EINVAL},
