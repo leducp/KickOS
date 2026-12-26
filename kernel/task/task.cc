@@ -151,6 +151,19 @@ namespace kickos
             t->exit_status = KOS_EXIT_CANCELLED;
         }
 
+        // Nothing of `t` is left to reach its creator's memory. Once: `parent` ends here.
+        void leave_parent(Task* t)
+        {
+            if (t->parent == 0)
+            {
+                return;
+            }
+            TaskLinks& l = task_links()[t->parent - 1u];
+            KICKOS_DEBUG_ASSERT(l.children > 0);
+            l.children--;
+            t->parent = 0;
+        }
+
         // A slot for `d`, running image `image`. On a full pool `d` is released: a domain built
         // by a handoff holds a reference on its DONOR, and an abandoned one pins that donor's
         // space and every frame in it until the slot happens to be reused.
@@ -247,6 +260,12 @@ namespace kickos
             }
             int const decl = task_decl_of(t);
             if (decl >= 0 and start_watch_mark_decl(static_cast<size_t>(decl)))
+            {
+                (void)task_decl_dying_owe(static_cast<size_t>(decl));
+                lends = true;
+            }
+            int const creator = task_creator_decl_of(t);
+            if (creator >= 0 and start_watch_mark_decl(static_cast<size_t>(creator)))
             {
                 lends = true;
             }
@@ -395,6 +414,7 @@ namespace kickos
             {
                 task_watch_disarm(t, held);
                 watch_clear(t);
+                leave_parent(t);
             }
 #if KICKOS_HAVE_ASPACE
             if ((t->marks & TASK_MARK_ENDED) == 0)
@@ -541,6 +561,12 @@ namespace kickos
                 ThreadLinks& creator = k.threads.links()[creator_tag - 1];
                 task_links()[ti].created_next = creator.created_head;
                 creator.created_head = static_cast<uint8_t>(ti + 1);
+                int const pi = slot_of(k.threads.slots()[creator_tag - 1].task);
+                if (pi >= 0)
+                {
+                    t->parent = static_cast<uint8_t>(pi + 1);
+                    task_links()[pi].children++;
+                }
             }
             k.task_holds++;
 #if KICKOS_ARCH_ARENA_DCACHE and not KICKOS_HAVE_ASPACE
@@ -704,11 +730,6 @@ namespace kickos
         {
             state |= KOS_TASK_LIVE;
         }
-        // Only the caller's own task can lack a creator here: a handle resolves to a held task.
-        if (t->creator_tag == ThreadPool::KILL_TAG_NONE)
-        {
-            state |= KOS_TASK_ORPHANED;
-        }
         if ((state & KOS_TASK_ENDED) != 0)
         {
             *status = t->exit_status;
@@ -791,6 +812,34 @@ namespace kickos
     bool task_serves_console(Task const* t)
     {
         return t != nullptr and (t->marks & TASK_MARK_CONSOLE) != 0;
+    }
+
+    bool task_console_ending(Task const* ending)
+    {
+        Kernel& k = kernel();
+        Task const* t = nullptr;
+        for (Task const& each : k.tasks())
+        {
+            if (task_serves_console(&each))
+            {
+                t = &each;
+            }
+        }
+        while (t != nullptr and t != ending and not task_ended(t))
+        {
+            uint16_t const tag = t->creator_tag;
+            if (tag == ThreadPool::KILL_TAG_NONE or tag > k.threads.count())
+            {
+                return false;
+            }
+            Thread const& creator = k.threads.slots()[tag - 1];
+            if (creator.dying)
+            {
+                return true;
+            }
+            t = creator.task;
+        }
+        return t != nullptr;
     }
 
     bool task_declares_console(Task const* t)
@@ -946,6 +995,7 @@ namespace kickos
             {
                 pins_release(t);
             }
+            leave_parent(t);
             uint8_t const fresh =
                 static_cast<uint8_t>(TASK_MARK_DEAD | (~t->marks & TASK_MARK_ENDED));
             t->marks = static_cast<uint8_t>((t->marks & ~TASK_MARK_READY) | TASK_MARK_DEAD
@@ -990,7 +1040,7 @@ namespace kickos
         {
             return -KOS_EBUSY;
         }
-        if (retiring(t))
+        if (retiring(t) or task_links()[slot_of(&t)].children != 0)
         {
             return -KOS_EAGAIN;
         }
@@ -1129,27 +1179,30 @@ namespace kickos
         return notify_raise_deferred(n, watch_mask(t));
     }
 
-    void task_orphan_created_by(uint16_t tag, Held held)
+    bool task_end_created_by(uint16_t tag, Held held)
     {
         Kernel& k = kernel();
         if (tag == ThreadPool::KILL_TAG_NONE or tag > k.threads.count())
         {
-            return;
+            return false;
         }
-        ThreadLinks& creator = k.threads.links()[tag - 1];
-        while (creator.created_head != 0)
+        uint8_t const first = k.threads.links()[tag - 1].created_head;
+        if (first == 0)
         {
-            task_drop_hold(&k.tasks()[creator.created_head - 1], held);
+            return false;
         }
+        task_drop_hold(&k.tasks()[first - 1], held);
+        return true;
     }
 
     void task_drop_hold(Task* t, Held held)
     {
-        // Last, for it can switch: the walker that marked these members may never resume to end
-        // their parks, and no hold is left for a later slay to name the task by.
-        if (release_hold(t, held) and task_ended(t))
+        // Last, for it can switch, and also for a task already ended: the walker that marked its
+        // members may never resume to end their parks, and no hold is left for a later slay to name
+        // the task by.
+        if (release_hold(t, held))
         {
-            task_cancel_group(t, held);
+            (void)stop_group(t, held);
         }
     }
 
@@ -1464,14 +1517,47 @@ namespace kickos
         return &decl_slot(decl);
     }
 
-    Task* task_decl_dying(size_t decl)
+    bool task_decl_dying_owe(size_t decl)
     {
         Task& t = decl_slot(decl);
-        if ((t.refcount != 0 or t.sweeping != 0) and task_ended(&t))
+        if (not task_ended(&t))
         {
-            return &t;
+            return false;
         }
-        return nullptr;
+        bool any = false;
+        if (t.refcount != 0 or t.sweeping != 0)
+        {
+            task_watch_lend_owe(&t);
+            any = true;
+        }
+        int const own = slot_of(&t);
+        if (task_links()[own].children == 0)
+        {
+            return any;
+        }
+        for (Task& each : kernel().tasks())
+        {
+            if (each.parent == own + 1 and task_ended(&each))
+            {
+                task_watch_lend_owe(&each);
+                any = true;
+            }
+        }
+        return any;
+    }
+
+    int task_creator_decl_of(Task const* t)
+    {
+        if (t == nullptr or t->parent == 0)
+        {
+            return -1;
+        }
+        Task const* const creator = &kernel().tasks()[t->parent - 1u];
+        if (not task_ended(creator))
+        {
+            return -1;
+        }
+        return task_decl_of(creator);
     }
 
 #if KICKOS_KERNEL_CORES > 1

@@ -25,14 +25,17 @@ extern "C"
     void console_held_abandon(uint32_t) {}
     void console_held_write_sync(void) {}
     void console_held_clear(void) {}
+    int console_held_any(void) { return 0; }
     uint32_t console_held_ready(void) { return 0; }
     char const* console_held_data(void) { return nullptr; }
     void console_held_take(uint32_t) {}
+    void console_held_written(void) {}
 }
 
 namespace kickos
 {
     bool task_serves_console(Task const*) { return false; }
+    bool task_console_ending(Task const*) { return false; }
     bool task_declares_console(Task const*) { return false; }
 
     // No ring to wait on: the write ends.

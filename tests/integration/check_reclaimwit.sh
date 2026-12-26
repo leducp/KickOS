@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: CECILL-C
 # Copyright (c) 2026 Philippe Leduc
 #
-# CONSOLE RECLAIM ON DRIVER DEATH and the TERMINATE DRAIN, on one boot of reclaimwit
+# CONSOLE RECLAIM ON DRIVER DEATH and the TERMINATE DRAIN, on one boot of a reclaimwit image
 # (natively for the sim, on QEMU when QEMU_MACHINE is set).
 #
 # The verdict is a pair on the kernel console, plus the sink's silence:
@@ -19,12 +19,15 @@
 # spells the word MUTE four times, so `grep MUTE` matches the key on a CORRECT run and
 # reports a broken publish that did not happen.
 #
-#   check_reclaimwit.sh <reclaimwit.elf> <park|drain>
-#   KOS_CAPTURE=<log> check_reclaimwit.sh <board-build> <kickos-source> <cmake> <park|drain>
+#   check_reclaimwit.sh <reclaimwit.elf> <park|drain|init>
+#   KOS_CAPTURE=<log> check_reclaimwit.sh <board-build> <kickos-source> <cmake> <park|drain|init>
 #   park  polled to the LIVE record, then killed. A poll that runs out is a FAILURE, never a
 #         pass.
 #   drain main's task panic ends the system: the app's LAST line must be the LIVE record's
 #         sentinel line intact, which is what a drain cut short by arch_shutdown cannot produce.
+#   init  the init faults with the driver and main running. No LIVE line: the kernel's record of the
+#         fault, which only the console it took back writes though the driver was waiting for a line,
+#         and the init's status, which the system ends with once every task has.
 
 set -u
 . "$(dirname "$0")/../lib/gate.sh"
@@ -33,10 +36,10 @@ set -u
 
 if judging_capture; then
     shift 3
-    arm="${1:?usage: check_reclaimwit.sh <board-build> <kickos-source> <cmake> <park|drain>}"
+    arm="${1:?usage: check_reclaimwit.sh <board-build> <kickos-source> <cmake> <park|drain|init>}"
 else
-    elf="${1:?usage: check_reclaimwit.sh <reclaimwit.elf> <park|drain>}"
-    arm="${2:?usage: check_reclaimwit.sh <reclaimwit.elf> <park|drain>}"
+    elf="${1:?usage: check_reclaimwit.sh <reclaimwit.elf> <park|drain|init>}"
+    arm="${2:?usage: check_reclaimwit.sh <reclaimwit.elf> <park|drain|init>}"
 fi
 
 KEY_LINE='[reclaimwit] HOW TO READ THIS CAPTURE:'
@@ -49,6 +52,7 @@ RECLAIMED_LINE='kernel: console driver task ended, console reclaimed'
 PASS_LINE='  [reclaimwit] LIVE PASS '
 PARK_LINE='[reclaimwit] park arm:'
 DRAIN_LINE='[reclaimwit] drain arm:'
+INIT_LINE='[reclaimwit] init arm: the init faults while its tasks run'
 TAIL_LINE='  [reclaimwit] LIVE PASS 0123456789abcdef <<<DRAIN-END>>>'
 
 # grep -c exits 1 on zero matches, which kills a `set -e` caller before its fail message
@@ -57,11 +61,11 @@ n_of() { printf '%s\n' "$OUT" | grep -cF -- "$1" || true; }
 
 if judging_capture; then
     case "$arm" in
-        park|drain)
+        park|drain|init)
             judge_capture reclaimwit
             ;;
         *)
-            fail "<arm> is 'park' or 'drain', not '$arm'"
+            fail "<arm> is 'park', 'drain' or 'init', not '$arm'"
             ;;
     esac
 else
@@ -75,11 +79,11 @@ else
                 fail "no terminal line reached the wire: the image did not boot, or the console never came back after the driver died"
             fi
             ;;
-        drain)
+        drain|init)
             run_image "$elf"
             ;;
         *)
-            fail "<arm> is 'park' or 'drain', not '$arm'"
+            fail "<arm> is 'park', 'drain' or 'init', not '$arm'"
             ;;
     esac
 fi
@@ -87,12 +91,15 @@ fi
 assert_no_panic "the image panicked, so any reclaim cannot be credited to the driver's death"
 
 # Premise, first: a capture that lost its head makes every absence assertion below vacuous.
-if [ "$(n_of "$KEY_LINE")" -eq 0 ]; then
+if [ "$arm" = init ] && [ "$(n_of "$INIT_LINE")" -ne 1 ]; then
+    cfail arm "the init never announced its fault, so this capture witnesses nothing"
+fi
+if [ "$arm" != init ] && [ "$(n_of "$KEY_LINE")" -eq 0 ]; then
     cfail key "the app's reading key never reached the wire, so this capture witnesses nothing"
 fi
 # Every key line was printed while the kernel owned the console, so one missing is a line the
 # kernel console lost before the publish, never the publish's doing.
-if [ "$(n_of "$KEY_END")" -eq 0 ]; then
+if [ "$arm" != init ] && [ "$(n_of "$KEY_END")" -eq 0 ]; then
     cfail key "the app's reading key lost its tail: a key line never reached the wire before the publish"
 fi
 
@@ -125,6 +132,19 @@ fi
 # The kernel's own line on the slain driver's death, which only the reclaim writes.
 if [ "$(n_of "$RECLAIMED_LINE")" -ne 1 ]; then
     cfail reclaimed "the kernel's line on the driver's death did not reach the wire exactly once"
+fi
+
+if [ "$arm" = init ]; then
+    ROOT_FAULT="$(thread_fault_re root), system ends"
+    if [ "$(n_of "$ROOT_FAULT")" -ne 1 ]; then
+        cfail fault "the kernel's record of the init's fault did not reach the wire exactly once"
+    fi
+    if [ "$(n_of "=== THREAD FAULT ===")" -ne 1 ]; then
+        cfail other-fault "a thread other than the init's faulted: $(first_with "=== THREAD FAULT ===")"
+    fi
+    status_clause "every task ended and the system took the init's fault status, 139" 139
+    echo "PASS: the init's fault ended every task, and its record came out on the console the kernel took back"
+    exit 0
 fi
 
 # THE POSITIVE HALF: the kernel's record of main's task panic, carried by the reclaimed polled

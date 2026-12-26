@@ -237,9 +237,25 @@ namespace kickos
 
     namespace
     {
+        // `p`, or what the watches armed on declaration `decl` lend where that is higher; `p` for
+        // no declaration.
+        uint8_t decl_lend(int decl, uint8_t p)
+        {
+            if (decl < 0)
+            {
+                return p;
+            }
+            uint8_t const w = start_watch_lend(static_cast<size_t>(decl));
+            if (w > p)
+            {
+                return w;
+            }
+            return p;
+        }
+
         // What the watches on ended task `r`'s death lend its threads, the highest waiter parked
-        // on a bit its TASK watch or an INSTANCE watch armed on its declaration raises; 0 for a
-        // task that has not ended, after one flag test.
+        // on a bit its TASK watch or an INSTANCE watch armed on its declaration, or on that of
+        // the ended task which created it, raises; 0 for a task that has not ended, after one flag test.
         __attribute__((always_inline)) inline uint8_t task_lend(Task const* r)
         {
             if (not task_ended(r))
@@ -247,16 +263,8 @@ namespace kickos
                 return 0;
             }
             uint8_t p = task_watch_lend(r, 0);
-            int const decl = task_decl_of(r);
-            if (decl >= 0)
-            {
-                uint8_t const w = start_watch_lend(static_cast<size_t>(decl));
-                if (w > p)
-                {
-                    p = w;
-                }
-            }
-            return p;
+            p = decl_lend(task_decl_of(r), p);
+            return decl_lend(task_creator_decl_of(r), p);
         }
 
         // The task whose ending lends to `t`: its own, or, for the last member's sweep, whose

@@ -355,6 +355,8 @@ namespace kickos
         // A task is owed a recompute of what the watches on its death lend its threads
         // (task_watch_lend_owe), in the padding after task_fresh.
         bool watch_lend_owed = false;
+        // The status root's task ended with, the system's once every thread is gone.
+        int32_t init_status = 0;
 #if KICKOS_HAVE_ASPACE
         // Frame-run pool and its object-side refcount, same shape as the pools above.
         SlotPool<FrameRun, PoolStore<FrameRun, &KernelPools::frame_runs, BudgetKind::FRAME_RUNS>> frame_runs;

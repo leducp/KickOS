@@ -27,8 +27,8 @@ namespace kickos
             {
             };
 
-            constexpr int SLOT_VICTIM = 0;
-            constexpr int SLOT_PEER = 1;
+            constexpr int SLOT_VICTIM = 1;
+            constexpr int SLOT_PEER = 0;
             constexpr uint8_t PRIO_LOW = 4;
             constexpr uint8_t PRIO_HIGH = 6;
 
@@ -129,6 +129,22 @@ namespace kickos
                 run_noreturn(fault_exit);
                 EXPECT_TRUE(printed(KDIAG_F_FAULT_ADDR));
                 EXPECT_TRUE(printed(KDIAG_F_FAULT_ADDR_UNIT));
+            }
+
+            // Pool slot 0 is the init's thread, whose end is the system's.
+            TEST_F(FaultRecordPc, the_init_s_record_says_the_system_ends)
+            {
+                seat_victim();
+                kickos_fault_record("CFSR", 0x8200u, 0x1234u, 0, 0);
+                run_noreturn(fault_exit);
+                EXPECT_TRUE(printed(KDIAG_F_THREAD_FAULT));
+                EXPECT_FALSE(printed(KDIAG_F_INIT_FAULT));
+                kernel().current(kickos_kernel_core()) = g_peer;
+                g_fault_fmts = 0;
+                (void)seat_pool(SLOT_VICTIM, PRIO_LOW);
+                run_noreturn(fault_exit);
+                EXPECT_TRUE(printed(KDIAG_F_INIT_FAULT));
+                EXPECT_FALSE(printed(KDIAG_F_THREAD_FAULT));
             }
 
             TEST_F(FaultRecordPc, a_fresh_record_names_no_unit)

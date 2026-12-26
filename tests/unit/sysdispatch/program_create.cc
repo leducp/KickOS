@@ -501,6 +501,41 @@ namespace kickos
                     kernel().current(kickos_kernel_core()) = c;
                 }
 
+                // Creates peer0, whose entry is then the current thread and may create peer1.
+                Thread* run_peer0()
+                {
+                    kos_task_t h = KOS_TASK_NONE;
+                    EXPECT_EQ(create("peer0", &h), 0);
+                    Thread* const e = entry_of(h);
+                    if (e == nullptr)
+                    {
+                        return nullptr;
+                    }
+                    cap_seat_authority(e, AUTH_TASKS | AUTH_IRQ);
+                    EXPECT_TRUE(e->mpu.add(reinterpret_cast<uintptr_t>(&g_block), sizeof(g_block),
+                                           ARCH_MPU_R | ARCH_MPU_W));
+                    kernel().current(kickos_kernel_core()) = e;
+                    return e;
+                }
+
+                // `c` creates peer0, whose entry creates peer1 and exits: peer1's entry, not run
+                // yet, and `c` current again.
+                Thread* lent_and_ended(Thread* c)
+                {
+                    Thread* const e = run_peer0();
+                    if (e == nullptr)
+                    {
+                        return nullptr;
+                    }
+                    kos_task_t borrower = KOS_TASK_NONE;
+                    EXPECT_EQ(create("peer1", &borrower), 0);
+                    Thread* const made = entry_of(borrower);
+                    kernel().current(kickos_kernel_core()) = e;
+                    run_exit(0);
+                    kernel().current(kickos_kernel_core()) = c;
+                    return made;
+                }
+
                 // Another creator in pool slot `slot`, a member of the current creator's task,
                 // holding `authority`. The current creator stays current.
                 Thread* co_creator(int slot, uint32_t authority)
@@ -1142,6 +1177,45 @@ namespace kickos
             EXPECT_EQ(create("peer0", &next), 0);
             IrqLock lock;
             EXPECT_EQ(handle_close(c, static_cast<uint32_t>(w), lock), 0) << "the spent watch";
+        }
+
+        // A task the last life created may still hold a window on its memory: the next life waits
+        // for that task to be gone, and the watch reports it.
+        TEST_F(ProgramCreate, a_restart_waits_for_the_tasks_the_last_life_created)
+        {
+            creator(AUTH_TASKS | AUTH_IRQ);
+            Thread* const c = sched::current();
+            uint32_t base = KCAP_INVALID;
+            uint32_t const note = note_for(c, 3u, false, &base);
+            Thread* const borrower = lent_and_ended(c);
+            ASSERT_NE(borrower, nullptr);
+            EXPECT_EQ(borrower->cancel_kind, kickos::CANCEL_SLAY) << "its creator's death left it";
+
+            kos_task_t next = KOS_TASK_NONE;
+            EXPECT_EQ(create("peer0", &next), -KOS_EAGAIN);
+            ASSERT_GE(watch("peer0", note), 0) << "nothing was in the way";
+            EXPECT_EQ(pending(c, base), 0u);
+            kernel().current(kickos_kernel_core()) = borrower;
+            run_exit(0);
+            kernel().current(kickos_kernel_core()) = c;
+            EXPECT_EQ(pending(c, base), 1u << 3) << "the borrower's death was not reported";
+            EXPECT_EQ(create("peer0", &next), 0);
+        }
+
+        TEST_F(ProgramCreate, a_restart_waits_for_no_task_whose_create_was_refused)
+        {
+            creator(AUTH_TASKS | AUTH_IRQ);
+            Thread* const c = sched::current();
+            ASSERT_NE(run_peer0(), nullptr);
+            give(1u);
+            kos_task_t refused = KOS_TASK_NONE;
+            EXPECT_EQ(create("peer1", &refused), -KOS_EACCES) << "a pin peer0 does not hold";
+            g_block.p.pins = nullptr;
+            g_block.p.pin_count = 0u;
+            run_exit(0);
+            kernel().current(kickos_kernel_core()) = c;
+            kos_task_t next = KOS_TASK_NONE;
+            EXPECT_EQ(create("peer0", &next), 0) << "the refused create still counts as a task of the last life";
         }
 
         TEST_F(ProgramCreate, an_instance_watch_on_a_live_instance_waits_it_out_and_raises_once)
@@ -1996,6 +2070,27 @@ namespace kickos
                 << "a recompute of the member's priority drops the lend";
             kos_task_t next = KOS_TASK_NONE;
             EXPECT_EQ(create("peer0", &next), 0);
+        }
+
+        // What is in the way of a restart is a task its last life created: the wait lends to that
+        // task's thread, or a spinner between the two holds the restart off for good.
+        TEST_F(WatchLend, a_wait_on_a_restart_lends_to_the_tasks_the_last_life_created)
+        {
+            creator(AUTH_TASKS | AUTH_IRQ);
+            c_ = sched::current();
+            e_ = lent_and_ended(c_);
+            ASSERT_NE(e_, nullptr);
+            record_ = e_->task;
+            spin_ = seat_pool(SLOT_SPIN, PRIO_SPIN);
+            g_dying = Dying{record_, e_, c_};
+            g_lent = Lent{nullptr, 0u, 0u, 0u, 0u};
+            g_owner = nullptr;
+            note_ = note_for(c_, BIT, true, &base_);
+            ASSERT_GE(watch("peer0", note_), 0);
+            wake_next_park(the_member_dies_watched);
+            EXPECT_EQ(wait(1u << BIT), notify_wait_bits(1u << BIT)) << "the spinner starved the restart";
+            EXPECT_EQ(g_lent.member_prio, PRIO_CREATOR);
+            EXPECT_EQ(g_lent.member_recomputed, PRIO_CREATOR);
         }
 
         // The lend is taken once for the instance and combined with each thread's own: the

@@ -67,6 +67,7 @@ namespace heldfix
     {
         kickos::IrqLock lock;
         console_held_take(static_cast<uint32_t>(n));
+        console_held_written();
     }
 
     // A console driver create's console sequence, with no writer in flight to drain.

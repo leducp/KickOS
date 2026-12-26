@@ -34,7 +34,7 @@
     X(KOS_ECONNREFUSED, "endpoint has no receiver and none can be seated")                        \
     X(KOS_EALREADY,   "already in that state, so the call changed nothing")                       \
     X(KOS_ECANCELED,  "this thread was cancelled and is expected to exit")                        \
-    X(KOS_EOWNERDEAD, "mutex ACQUIRED but its owner died, or the init died writing the status")
+    X(KOS_EOWNERDEAD, "mutex ACQUIRED but its owner died")
 
 // Casting a value the enumeration cannot represent is what the guard below prevents; the
 // range is the smallest bit-field holding every enumerator, so this is the bound to test.

@@ -15,13 +15,6 @@ namespace
 {
     constexpr int64_t STATUS_RETRY_MS = 1;
 
-    // The init created the caller's task, so the task is orphaned once the init is gone.
-    bool init_gone(void)
-    {
-        int const state = kos_task_state(KOS_TASK_NONE, nullptr);
-        return state > 0 and (state & KOS_TASK_ORPHANED) != 0;
-    }
-
     // The caller's declaration index plus one, set by the task's start in its own image.
     uintptr_t s_decl = 0u;
 
@@ -207,18 +200,10 @@ int kos_task_status(uint32_t i, struct kos_task_status* out)
     auto const record = static_cast<kickos::init::StatusRecord const*>(block.addr) + i;
 
     kickos::init::StatusFields fields;
-    // A sleep, not a yield: the init writing the record may run below the caller.
+    // A sleep, not a yield: the init writing the record may run below the caller. An init that dies
+    // before its write ends takes the caller with it.
     while (not kickos::init::status_read(record, &fields))
     {
-        if (init_gone())
-        {
-            // Read again: the init may have ended its write before it died.
-            if (kickos::init::status_read(record, &fields))
-            {
-                break;
-            }
-            return -KOS_EOWNERDEAD;
-        }
         kos_sleep_for(kos_ms(STATUS_RETRY_MS));
     }
     out->name = &t.strings[t.task[task].name];

@@ -2,12 +2,14 @@
 # SPDX-License-Identifier: CECILL-C
 # Copyright (c) 2026 Philippe Leduc
 #
-# CI gate for TERMINAL REPORTING on a published console: run the two pubpanic images, whose
+# CI gate for TERMINAL REPORTING on a published console: run the three pubpanic images, whose
 # composition names the packaged simcon as stdout (a userspace driver owns the "wire"; see
-# system/driver/sim/simcon/simcon.cc), and require both terminal reports to still reach the
+# system/driver/sim/simcon/simcon.cc), and require each terminal report to still reach the
 # wire:
 #   pubpanic1  kos_panic  -> "KERNEL PANIC: [pubpanic] banner after handover"
 #   pubpanic2  ud2/SIGILL -> "=== SIM FAULT (illegal instruction)", exactly once
+#   pubpanic3  a shutdown the moment a task below ends by a fault -> that task's fault record,
+#              exactly once, where a thread's fault does not end the system
 #
 # Case 2 inverts on a backend with fault isolation: main's illegal instruction ends main's task,
 # which ends the system through the init. See the case-2 block.
@@ -21,17 +23,18 @@
 # USER_OWNED, so its absence is what proves the handover really happened. Without it a
 # regression that skipped the publish entirely would still pass here.
 #
-# usage: check_sim_pubpanic.sh <pubpanic1> <pubpanic2> [panic|thread-kill]
+# usage: check_sim_pubpanic.sh <pubpanic1> <pubpanic2> <pubpanic3> [panic|thread-kill]
 
 set -eu
 . "$(dirname "$0")/../lib/gate.sh"
 
-_usage="usage: check_sim_pubpanic.sh <pubpanic1> <pubpanic2> [panic|thread-kill]"
+_usage="usage: check_sim_pubpanic.sh <pubpanic1> <pubpanic2> <pubpanic3> [panic|thread-kill]"
 APP1="${1:?$_usage}"
 APP2="${2:?$_usage}"
+APP3="${3:?$_usage}"
 # What a user-thread fault DOES is a property of the backend, so the caller passes it in;
 # case 2's illegal instruction is executed by main.
-OUTCOME="${3:-panic}"
+OUTCOME="${4:-panic}"
 
 FAULT_STATUS=132 # kfault_terminate -> arch_shutdown(132) on the host
 # KOS_EXIT_FAULT, the status the init ends the system with once main's task faulted. Restated
@@ -131,4 +134,19 @@ COUNT="$(count_of "THREAD FAULT === thread 'main' killed")"
 [ "$RC" -eq "$TASK_FAULT_STATUS" ] \
   || fail "case 2: expected exit $TASK_FAULT_STATUS (KOS_EXIT_FAULT through the init), got $RC"
 
-echo "PASS: case 1 reaches the wire; case 2 ends main's task, its record reaches the wire over the driver, and the init ends the system with KOS_EXIT_FAULT"
+echo "== case 3: a shutdown as soon as a task below has faulted =="
+APP="$APP3"
+[ -x "$APP" ] || fail "no pubpanic3 image at $APP"
+set +e
+OUT="$(timeout "${SIM_TIMEOUT:-30}" "$APP" 2>&1)"
+RC=$?
+set -e
+printf '%s\n' "$OUT"
+common_asserts "case 3"
+[ "$RC" -eq 40 ] \
+  || fail "case 3: expected exit 40, main's shutdown once the faulter's task ended, got $RC"
+COUNT="$(count_of "THREAD FAULT === thread 'faulter' killed")"
+[ "$COUNT" -eq 1 ] \
+  || fail "case 3: the faulter's record appeared $COUNT times: the shutdown outran it, or it was written twice"
+
+echo "PASS: case 1 reaches the wire; case 2 ends main's task, its record reaches the wire over the driver, and the init ends the system with KOS_EXIT_FAULT; case 3's record outlives a shutdown at once"

@@ -215,11 +215,10 @@ namespace kickos
             self = link_of(slot, index);
         }
         push(decl, e, self);
-        Task* const dying = task_decl_dying(decl);
-        if (dying != nullptr)
+        if (task_decl_dying_owe(decl))
         {
             notify_lend_mark(target_of(*e));
-            watch_lend_task(dying, held);
+            watch_lend_settle(held);
         }
         return 0;
     }
@@ -233,10 +232,9 @@ namespace kickos
         {
             return;
         }
-        Task* const dying = task_decl_dying(decl);
-        if (dying != nullptr)
+        if (task_decl_dying_owe(decl))
         {
-            watch_lend_task(dying, held);
+            watch_lend_settle(held);
         }
     }
 
@@ -277,18 +275,16 @@ namespace kickos
         PoolSpan<Link> const heads = kernel().start_watches();
         for (int d = 0; d < heads.size(); d++)
         {
-            if (armed_at(heads[d]) == nullptr)
+            if (armed_at(heads[d]) == nullptr or not task_ended(task_decl_record(static_cast<size_t>(d))))
             {
                 continue;
             }
-            Task* const dying = task_decl_dying(static_cast<size_t>(d));
             Link x = heads[d];
-            for (CapEntry* e = armed_at(x); dying != nullptr and e != nullptr; e = armed_at(x))
+            for (CapEntry* e = armed_at(x); e != nullptr; e = armed_at(x))
             {
                 if (e->obj == notify_obj)
                 {
-                    task_watch_lend_owe(dying);
-                    any = true;
+                    any = task_decl_dying_owe(static_cast<size_t>(d)) or any;
                     break;
                 }
                 x = next_of(*e);

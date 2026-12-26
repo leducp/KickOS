@@ -186,7 +186,7 @@ namespace kickos
             {
                 kprintf_record(KDIAG_F_TASK_PANIC_MSG, buf);
             }
-            krecord_end();
+            krecord_close();
         }
     }
 }

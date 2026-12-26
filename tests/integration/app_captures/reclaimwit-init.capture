@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: CECILL-C
+# Copyright (c) 2026 Philippe Leduc
+
+  ==============================================
+   KickOS 0.5.1  -  microkernel RTOS
+  ==============================================
+   board   rx72m
+   arch    rxv3
+   cpu     rxv3
+   mpu     enforce
+   sched   tickless
+
+[reclaimwit] init arm: the init faults while its tasks run
+
+=== THREAD FAULT === thread 'root' killed, system ends
+  PC=0xffc1b2f4 cause=0x50
+
+kernel: console driver task ended, console reclaimed

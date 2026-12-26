@@ -77,6 +77,10 @@ kickos_add_unit_test(NAME console_drain SOURCES publish_drain.cc
 kickos_add_unit_test(NAME console_undone SOURCES undone_handover.cc
   LIBRARIES kickos_kseam_console)
 
+# console_ending: the record of a fault that ends the console's driver with it.
+kickos_add_unit_test(NAME console_ending SOURCES ending_driver.cc
+  LIBRARIES kickos_kseam_console)
+
 # console_room_amp: the same cases at an own-image AMP node's posture: a writer its ring refuses
 # waits for room there.
 kickos_add_kseam(kickos_kseam_console_amp
@@ -106,6 +110,9 @@ kickos_add_kseam(kickos_kseam_console_smp
           KICKOS_MULTICORE_MODEL_SHARED=1)
 
 kickos_add_unit_test(NAME console_undone_smp SOURCES undone_handover.cc TEST_PREFIX smp_
+  LIBRARIES kickos_kseam_console_smp)
+
+kickos_add_unit_test(NAME console_ending_smp SOURCES ending_driver.cc TEST_PREFIX smp_
   LIBRARIES kickos_kseam_console_smp)
 
 kickos_add_unit_test(NAME console_panic_unlocked SOURCES panic_unlocked.cc

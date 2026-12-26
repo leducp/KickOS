@@ -360,11 +360,10 @@ enum kos_cancel
 // What KOS_SYS_TASK_STATE answers for the task a handle names, or for the caller's own.
 enum kos_task_state
 {
-    KOS_TASK_LIVE = 1 << 0,    // it has members
-    KOS_TASK_READY = 1 << 1,   // a member has waited on its ready endpoint since it last emptied
-    KOS_TASK_DEAD = 1 << 2,    // it is empty and every member's teardown is done: its death
-    KOS_TASK_ENDED = 1 << 3,   // its status is set and it takes no member; set by its death too
-    KOS_TASK_ORPHANED = 1 << 4 // no creator holds it: the thread that created it died, or none did
+    KOS_TASK_LIVE = 1 << 0,  // it has members
+    KOS_TASK_READY = 1 << 1, // a member has waited on its ready endpoint since it last emptied
+    KOS_TASK_DEAD = 1 << 2,  // it is empty and every member's teardown is done: its death
+    KOS_TASK_ENDED = 1 << 3  // its status is set and it takes no member; set by its death too
 };
 
 // KOS_SYS_WATCH's spec: the kind in bits 31-24, flags in 23-16 (none defined, each refused),

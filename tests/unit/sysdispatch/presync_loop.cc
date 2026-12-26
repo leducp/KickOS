@@ -14,11 +14,13 @@
 #include <kickos/sys/init.h>
 #include <kickos/ustack.h>
 
+#include <algorithm>
 #include <setjmp.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <tuple>
 #include <unistd.h>
+#include <vector>
 
 #include "stub_seam.h"
 #include "sys_fixture.h"
@@ -2123,8 +2125,8 @@ namespace kickos
                 ASSERT_EQ(g_span.last, LONG_PAGES) << "fixture: the lender maps its reservation";
                 exit_as(lender);
                 on_window(nullptr);
-                // Main's pages handed to the lender take one more.
-                EXPECT_EQ(g_span.windows, 4u) << "a window after each pass";
+                // Main's pages handed to the lender take one more, and the borrower's end one.
+                EXPECT_EQ(g_span.windows, 5u) << "a window after each pass";
                 EXPECT_EQ(g_span.most, ASPACE_MAP_PASS_PAGES);
                 EXPECT_EQ(space_mapped(d, blk), 0u);
                 EXPECT_EQ(create_mapped(blk), LONG_PAGES) << "the trim unmapped its borrower";
@@ -2132,6 +2134,52 @@ namespace kickos
                 {
                     EXPECT_TRUE(frame_taken(aspace_frame_of(blk) + i * G)) << "page " << i;
                 }
+            }
+
+            constexpr size_t MADE = 3;
+            Thread* g_made[MADE];
+            std::vector<size_t> g_ended_at;
+
+            void count_ended(uint32_t)
+            {
+                size_t ended = 0;
+                for (Thread const* th : g_made)
+                {
+                    if (th->cancel_kind == CANCEL_SLAY)
+                    {
+                        ended++;
+                    }
+                }
+                g_ended_at.push_back(ended);
+            }
+
+            // One task for each locked pass: a creator of many tasks masks no longer than a
+            // creator of one.
+            TEST_F(SysPresync, a_creator_s_exit_opens_a_window_after_each_task_it_ends)
+            {
+                kos_task_t const a = new_task(g_main, user_, USER_PAGES * G, 0);
+                ASSERT_NE(a, KOS_TASK_NONE);
+                Thread* const lender = entry_of(a);
+                ASSERT_NE(lender, nullptr);
+                {
+                    IrqLock lock;
+                    cap_seat_authority(lender, AUTH_MEMORY | AUTH_TASKS);
+                }
+                for (Thread*& th : g_made)
+                {
+                    kos_task_t t = KOS_TASK_NONE;
+                    ASSERT_EQ(create_task(lender, 0, 0, 0, &t, {}, EDIT_PARAMS, EDIT_OUT), 0);
+                    th = entry_of(t);
+                    ASSERT_NE(th, nullptr);
+                }
+                g_ended_at.clear();
+                on_window(count_ended);
+                exit_as(lender);
+                on_window(nullptr);
+                std::vector<size_t> const steps = {1u, 2u, 3u};
+                EXPECT_TRUE(std::includes(g_ended_at.begin(), g_ended_at.end(), steps.begin(),
+                                          steps.end()))
+                    << "several tasks ended under one lock";
             }
 
             TEST_F(SysPresync, the_last_window_onto_a_shed_reservation_frees_it_in_passes)

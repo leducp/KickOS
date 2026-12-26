@@ -190,6 +190,8 @@ namespace kickos
 // The room a held fault record reserves: its banner, a PC line and an ADDR line.
 #define KDIAG_FAULT_RECORD_MAX (3 * (KDIAG_FAULT_LINE_MAX - 1))
 #define KDIAG_F_THREAD_FAULT "\n=== THREAD FAULT === thread '%s' killed, system continues\n"
+// The init's: its end is the system's.
+#define KDIAG_F_INIT_FAULT "\n=== THREAD FAULT === thread '%s' killed, system ends\n"
 #define KDIAG_F_FAULT_PC_LOST "  PC lost to a later fault\n"
 #define KDIAG_F_FAULT_PC      "  PC=%p\n"
 #define KDIAG_F_FAULT_PC_STAT "  PC=%p %s=0x%llx\n"

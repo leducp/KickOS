@@ -163,18 +163,22 @@ void console_tx_deinit(void);
 // commit: nonzero where `key` had a record open. Its masked cost is at most L + 6 passes over the
 // ring's storage, L the lines of that record. abandon: drops it.
 // write_sync: writes what is held with console_write_line_sync and changes nothing: the committed
-// records, a record the reader took part of from its next line, then each open record's lines.
+// records from the first byte the reader has not written, then each open record's lines.
 // Nothing where this core was changing the store. clear: empties the store, unless this core was
-// changing it.
-// ready: the committed bytes not yet taken, contiguous from data(), never more than one record's.
+// changing it. any: nonzero while a write_sync has something to write.
+// ready: the committed bytes not yet taken, contiguous from data(), never more than one record's; 0
+// while the reader has bytes it has not written. take: hands `n` of them to the reader. written: the
+// reader has written what it was handed, which frees it; until then a write_sync writes it.
 int console_held_append(uint32_t key, char const* buf, uint32_t n, uint32_t max);
 int console_held_commit(uint32_t key);
 void console_held_abandon(uint32_t key);
 void console_held_write_sync(void);
 void console_held_clear(void);
+int console_held_any(void);
 uint32_t console_held_ready(void);
 char const* console_held_data(void);
 void console_held_take(uint32_t n);
+void console_held_written(void);
 
 // Console device-ownership seam (state in console.cc). A kernel chip write is counted from
 // console_emit's state read to its leave, or a console create cannot drain it before handing

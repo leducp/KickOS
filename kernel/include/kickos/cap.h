@@ -672,6 +672,7 @@ namespace kickos
 
     // Hand the kernel records held for the published console to the first receiver parked on it
     // that can take one, as much as its buffer takes; with none they wait for its next receive.
+    // None goes to a driver a death under way ends (task_console_ending).
     // A receiver whose buffer the map loaded now cannot store into is woken to receive again
     // under its own, and the next one is tried: at most one wake per parked receiver. Never
     // parks. A woken receiver may preempt a thread caller at the lock's release, an interrupt's

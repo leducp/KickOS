@@ -40,7 +40,7 @@ namespace kickos
     // would end every node.
     bool reset_owned_here(void);
 
-    // A thread-fault record: the kprintf_record lines a thread prints before its krecord_end.
+    // A thread-fault record: the kprintf_record lines a thread prints before its krecord_close.
     // kprintf_record offers the line again while the kernel's own console has no room for it,
     // until it goes or kconsole_record_wait gives it up; thread context, no lock held.
     // kprintf_fault offers it once: 0 once the console took it, else the room its refusal
@@ -53,7 +53,13 @@ namespace kickos
     // console's registers or the line, or a stall window passed with nothing leaving the ring.
     // Thread context, no lock held.
     bool kconsole_record_wait(uint32_t need);
-    void krecord_end(void);
+    // The record's last line is printed: the console line is free for other writers. What a
+    // published console holds of the record waits for krecord_end, a slay between the two included.
+    void krecord_close(void);
+    // The exit's, once the thread is dying and before it ends `ending`, its task, or null where it ends
+    // none: hands the held record to the console's driver, or keeps it for the reclaim, or for the
+    // system's end, where this death ends that driver too.
+    void krecord_end(Task const* ending = nullptr);
     // From an interrupt: one record line, held for a published console's driver and handed to it
     // at once, or queued in a kernel-owned ring that a TX interrupt drains. 0 where it was dropped:
     // no held record could take it whole, or the console is reclaimed or panicked, its ring

@@ -798,31 +798,19 @@ namespace selftest
         TAP_CHECK(tables4 == tables0 and free4 == free0);
     }
 
-    // --- A space capability names nothing once its task has ended --------------------
-    // The child, entry of a task main created, hands its own space to a grandchild in a task
-    // of the child's making, which outlives it and maps through that space before and after.
-    // Its task outlives the one that made it, so nobody can slay it: main signals its gate on
-    // every path once it may exist, and its other waits bound themselves. The gate and `held`
-    // are notifications: they cross three tasks.
+    // --- A space ends with its task, whoever holds a capability to it ----------------
+    // The child, entry of a task main created, hands its own space to a grandchild in a task of the
+    // child's making, which maps a run through it and parks for good. The child's exit ends the
+    // grandchild: nothing is left to hold either space, or the run but main.
     void sd_grandchild(void*) // caps: report E(SIGNAL)@0, gate@1, run@2, space@3, held@4
     {
         (void)kos_notify_bind(child_cap(1));
         uintptr_t at = 0;
         int32_t rep = kos_frame_map(child_cap(2), child_cap(3), &at, 0);
-        if (rep == 0)
-        {
-            rep = kos_frame_unmap(child_cap(2), child_cap(3), at);
-        }
-        (void)kos_notify(child_cap(4));
         (void)kos_send(child_cap(0), &rep, sizeof(rep), after_us(STALL_TOLERANT_US));
+        (void)kos_notify(child_cap(4));
         uint32_t bits = 0;
         (void)kos_notify_wait(~0u, KOS_NEVER, &bits);
-        at = 0;
-        rep = kos_frame_map(child_cap(2), child_cap(3), &at, 0);
-        (void)kos_handle_close(child_cap(2));
-        (void)kos_handle_close(child_cap(3));
-        // A call, so main counts the run's frames while this thread is parked and not exiting.
-        (void)kos_call(child_cap(0), &rep, sizeof(rep), sizeof(rep), after_us(STALL_TOLERANT_US));
     }
 
     // The grandchild is a peer of the child's making.
@@ -896,35 +884,19 @@ namespace selftest
         TAP_CHECK(PeerRun("sdc").caps(caps, 3).bound(note).start(&t) == 0);
         TAP_CHECK(kos_watch(KOS_WATCH_TASK, KOS_TASK_ENDED | KOS_TASK_DEAD, t, note, nullptr)
                   == 0);
-        // From here no return until the grandchild is released.
         int32_t alive = 1;
-        int32_t dead = 1;
         bool const heard_alive = report_await(ep, &alive, sizeof(alive));
-        // The task stays held by main, so its domain outlives its death.
         bool const ended = heard_alive and task_dead(t);
-        (void)kos_notify(gate);
-        struct kos_reply_recv_opts opts;
-        kos_reply_recv_opts_init(&opts, ep, 0, after_us(STALL_TOLERANT_US));
-        bool const heard_dead =
-            ended
-            and kos_reply_recv(KOS_CAP_NONE, &dead, kos_call_lens_pack(0, sizeof(dead)), &opts)
-                    == static_cast<int32_t>(sizeof(dead));
-        // main's capability is the run's last holder while the grandchild waits in its call.
+        TAP_CHECK(task_end(&t, STALL_TOLERANT_US, note) == 0);
+        // main never opens the gate: only the child's death ends the grandchild.
+        bool const gone = spaces_back(spaces0);
         uint32_t const held = mem_count(KOS_MEM_FRAMES_FREE);
         (void)hold.close(&run);
         uint32_t const closed = mem_count(KOS_MEM_FRAMES_FREE);
-        if (heard_dead)
-        {
-            (void)kos_reply(opts.info.reply_cap, &dead, sizeof(dead));
-        }
-        TAP_CHECK(task_end(&t, STALL_TOLERANT_US, note) == 0);
-        // The grandchild's task, and the dead task's domain it held, go once it has its answer.
-        TAP_CHECK(spaces_back(spaces0));
-        tap::diag("space capability: %d while its task lived, %d once it was dead",
-                  static_cast<int>(alive), static_cast<int>(dead));
+        tap::diag("space capability: a map through it answered %d", static_cast<int>(alive));
         TAP_CHECK(heard_alive and alive == 0);
-        TAP_CHECK(ended and heard_dead);
-        TAP_CHECK(dead == -KOS_EBADF);
+        TAP_CHECK(ended);
+        TAP_CHECK(gone);
         TAP_CHECK(held != MEM_UNREAD and closed == held + MINT_BYTES / ASPACE_GRANULE);
     }
 
@@ -1361,66 +1333,32 @@ namespace selftest
         TAP_CHECK(task_end(&whole) == 0);
     }
 
-    // The donor task exits before its borrower, then a churn task allocates and writes frames:
-    // the borrower's data must survive on the domain lifetime reference. Pool counters alone
-    // cannot detect early reuse. main cannot serve as the donor; it joins it before the churn.
+    // The donor exits with a borrower of its block parked in a task of its making: the borrower ends
+    // with it, and both spaces and the block go back though nobody released the borrower. main
+    // cannot serve as the donor; it joins it.
     enum
     {
-        DX_STATUS = 0, // 1 once the donor seated a borrower into its own block
-        DX_ADDR = 1,   // the donor's address for that block
-        DX_HELD = 2,   // spaces held while the donor was still alive
+        DX_STATUS = 0, // 1 once the donor heard from a borrower it seated into its own block
+        DX_HELD = 1,   // spaces held while the donor was still alive
+        DX_SEEN = 2,   // the word the borrower read in that block
         DX_WORDS = 3
     };
-    // A reservation sits at its frames' own address, so a churn block at the donor's address
-    // landed on the donor's frame.
-    enum
-    {
-        CX_TAKEN = 0, // blocks the churn task got
-        CX_ADDR0 = 1, // one word per block: its address
-        CX_MAX = 24
-    };
     constexpr uint32_t DX_BLK = DX_RAM.size[0];
-    constexpr uint32_t DX_CBLK = DX_RAM.size[1];
     constexpr uint64_t DX_DONOR_WORD = 0xD0D0D0D0D0D0D0D0ull;
-    constexpr uint64_t DX_BORROW_WORD = 0xB0B0B0B0B0B0B0B0ull;
-    constexpr uint64_t DX_CHURN_WORD = 0xC0C0C0C0C0C0C0C0ull;
     constexpr int DX_EP = KOS_SPAWN_DELEGATED_CAP0; // the donor's and the borrower's endpoint index
-    // Main's four bounded steps between the borrower's seating and its call (the donor's join
-    // and slay, the churn's join and slay), and one more for the calls between them.
-    constexpr uint32_t DX_BORROW_US = 5u * STALL_TOLERANT_US;
-    struct DxReport
-    {
-        uint64_t seen;     // what the borrower found in the block
-        uint64_t readback; // what it read after writing its own word over it
-        uint64_t addr;
-    };
 
-    // Park until main has joined the donor and exhausted available frames with churn. Its task
-    // is the donor's, which main cannot slay, so its wait bounds itself.
-    void dx_borrower(void* arg) // caps: ep(WAIT)@0
+    void dx_borrower(void* arg) // caps: ep(WAIT|SIGNAL)@0
     {
-        volatile uint64_t* const blk = static_cast<volatile uint64_t*>(arg);
-        char msg[sizeof(DxReport)] = {};
-        struct kos_recv_info info = {0u, KOS_CAP_NONE};
+        uint64_t const seen = *static_cast<volatile uint64_t*>(arg);
+        (void)kos_send(DX_EP, &seen, sizeof(seen), KOS_NEVER);
+        char msg[sizeof(uint64_t)] = {};
         struct kos_reply_recv_opts opts;
-        kos_reply_recv_opts_init(&opts, DX_EP, 0, after_us(DX_BORROW_US));
-        int32_t const got =
-            kos_reply_recv(KOS_CAP_NONE, msg, kos_call_lens_pack(0, sizeof(msg)), &opts);
-        info = opts.info;
-        DxReport r = {};
-        r.seen = blk[0];
-        blk[0] = DX_BORROW_WORD; // and WRITES it: a stale mapping is writable, not only readable
-        r.readback = blk[0];
-        r.addr = reinterpret_cast<uintptr_t>(arg);
-        if (got >= 0)
-        {
-            memcpy(msg, &r, sizeof(r));
-            (void)kos_reply(info.reply_cap, msg, sizeof(msg));
-        }
+        kos_reply_recv_opts_init(&opts, DX_EP, 0, KOS_NEVER);
+        (void)kos_reply_recv(KOS_CAP_NONE, msg, kos_call_lens_pack(0, sizeof(msg)), &opts);
     }
 
     // main joins the donor instead of waiting for a post.
-    void dx_donor(void* arg) // caps: ep(WAIT|TRANSFER)@0; arg is main's report block
+    void dx_donor(void* arg) // caps: ep(WAIT|SIGNAL|TRANSFER)@0; arg is main's report block
     {
         volatile uint64_t* const out = static_cast<volatile uint64_t*>(arg);
         void* const blk = st_ram_own(DX_BLK);
@@ -1428,13 +1366,11 @@ namespace selftest
         {
             return;
         }
-        volatile uint64_t* const mine = static_cast<volatile uint64_t*>(blk);
-        mine[0] = DX_DONOR_WORD;
-        out[DX_ADDR] = reinterpret_cast<uintptr_t>(blk);
+        *static_cast<volatile uint64_t*>(blk) = DX_DONOR_WORD;
         // The borrower, a peer of the donor's making over the donor's own reservation.
         PeerHex const at = peer_hex(reinterpret_cast<uintptr_t>(blk));
         char const* argv[] = {"peer", "dxB", at.s, nullptr};
-        kos_cap_grant caps[] = {{DX_EP, KOS_CAP_WAIT}};
+        kos_cap_grant caps[] = {{DX_EP, static_cast<uint8_t>(KOS_CAP_WAIT | KOS_CAP_SIGNAL)}};
         kos_task_params p{};
         p.argv = argv;
         p.block = blk;
@@ -1442,132 +1378,54 @@ namespace selftest
         p.caps = caps;
         p.cap_count = 1;
         kos_task_t tb = KOS_TASK_NONE;
-        int const created = kos_task_create(PEER_PROGRAM, &p, &tb);
-        if (created != 0)
+        if (kos_task_create(PEER_PROGRAM, &p, &tb) != 0)
         {
             return;
         }
-        // Read last: main compares it after the join with no space allocated or freed between.
+        uint64_t seen = 0;
+        if (not report_await(DX_EP, &seen, sizeof(seen)))
+        {
+            return;
+        }
+        out[DX_SEEN] = seen;
         out[DX_HELD] = mem_count(KOS_MEM_SPACES_HELD);
         out[DX_STATUS] = 1;
     }
 
-    void dx_churn(void* arg)
-    {
-        volatile uint64_t* const out = static_cast<volatile uint64_t*>(arg);
-        size_t const g = ASPACE_GRANULE;
-        uint64_t taken = 0;
-        while (taken < static_cast<uint64_t>(CX_MAX))
-        {
-            void* const p = st_ram_own(g);
-            if (p == nullptr or st_self_grant(p, static_cast<uint32_t>(g), 0) != 0)
-            {
-                break;
-            }
-            *static_cast<volatile uint64_t*>(p) = DX_CHURN_WORD;
-            out[CX_ADDR0 + taken] = reinterpret_cast<uintptr_t>(p);
-            taken++;
-        }
-        out[CX_TAKEN] = taken;
-    }
-
-    void t_task_handoff_donor_exits()
+    void t_task_handoff_ends_with_donor()
     {
         TAP_ASK(.tasks = 2, .endpoints = 1);
         void* const dblk = st_ram<DX_RAM, 0>();
-        void* const cblk = st_ram<DX_RAM, 1>();
-        TAP_CHECK(dblk != nullptr and cblk != nullptr);
-        if (st_self_grant(dblk, DX_BLK, 0) != 0
-            or st_self_grant(cblk, DX_CBLK, 0) != 0)
+        TAP_CHECK(dblk != nullptr);
+        if (st_self_grant(dblk, DX_BLK, 0) != 0)
         {
-            tap::skip("the report blocks are not reachable");
+            tap::skip("the report block is not reachable");
             return;
         }
         volatile uint64_t* const dout = static_cast<volatile uint64_t*>(dblk);
-        volatile uint64_t* const cout = static_cast<volatile uint64_t*>(cblk);
         for (int i = 0; i < DX_WORDS; i++)
         {
             dout[i] = 0;
         }
-        for (int i = 0; i < CX_ADDR0 + CX_MAX; i++)
-        {
-            cout[i] = 0;
-        }
         uint32_t const spaces0 = mem_count(KOS_MEM_SPACES_HELD);
         kos_cap_t ep = KOS_CAP_NONE;
         kos_task_t td = KOS_TASK_NONE;
-        kos_task_t tc = KOS_TASK_NONE;
         ArmHold hold;
-        TAP_HOLD(hold.cap(&ep) and hold.task(&td) and hold.task(&tc));
+        TAP_HOLD(hold.cap(&ep) and hold.task(&td));
         TAP_CHECK(kos_endpoint_create(&ep) == 0);
         // TRANSFER lets the donor delegate the endpoint to the borrower.
-        kos_cap_grant dcaps[] = {{ep, static_cast<uint8_t>(KOS_CAP_WAIT | KOS_CAP_TRANSFER)}};
+        kos_cap_grant dcaps[] = {{ep, static_cast<uint8_t>(KOS_CAP_WAIT | KOS_CAP_SIGNAL | KOS_CAP_TRANSFER)}};
         PeerHex const dat = peer_hex(reinterpret_cast<uintptr_t>(dblk));
         TAP_CHECK(PeerRun("dxD", dat.s).caps(dcaps, 1).block(dblk, DX_BLK).start(&td) == 0);
-        // The donor has exited before any frame churn begins. From here no return until the
-        // borrower has been called: its task is no handle of main's.
         bool const donor_gone = peer_dead_status(td) == 0;
-        // Drop main's creator hold before the churn, or it hides a missing borrower reference.
         bool const donor_reaped = task_end(&td) == 0;
-        bool const seated = dout[DX_STATUS] == 1u;
-        uint64_t const held_after = mem_count(KOS_MEM_SPACES_HELD);
-
-        PeerHex const cat = peer_hex(reinterpret_cast<uintptr_t>(cblk));
-        bool churn_ran = PeerRun("dxC", cat.s).block(cblk, DX_CBLK).start(&tc) == 0;
-        if (churn_ran)
-        {
-            churn_ran = peer_dead_status(tc) == 0;
-        }
-        bool const churn_reaped = task_end(&tc) == 0;
-        uint64_t const churned = cout[CX_TAKEN];
-
-        // Release and receive in one call.
-        char msg[sizeof(DxReport)] = {};
-        int32_t const n = kos_call(ep, msg, sizeof(msg), sizeof(msg), after_us(STALL_TOLERANT_US));
-        DxReport r = {};
-        if (n == static_cast<int32_t>(sizeof(r)))
-        {
-            memcpy(&r, msg, sizeof(r));
-        }
-        (void)hold.close(&ep);
-        // The borrower's task, and with it the donor's domain, go once it has answered.
+        // Nobody calls the endpoint the borrower waits on.
         bool const released = spaces_back(spaces0);
-
-        // No frame the pool handed the churn task may be the one the borrower still maps.
-        bool handed_out = false;
-        uint64_t clo = 0;
-        uint64_t chi = 0;
-        for (uint64_t i = 0; i < churned and i < static_cast<uint64_t>(CX_MAX); i++)
-        {
-            uint64_t const tok = cout[CX_ADDR0 + i];
-            if (tok == dout[DX_ADDR])
-            {
-                handed_out = true;
-            }
-            if (clo == 0 or tok < clo)
-            {
-                clo = tok;
-            }
-            if (tok > chi)
-            {
-                chi = tok;
-            }
-        }
-        // Report the churn range: blocks outside it do not test frame reuse.
-        tap::diag("donor-exits: donor block 0x%lx, borrower at 0x%lx, spaces held %u -> %u",
-                  static_cast<unsigned long>(dout[DX_ADDR]), static_cast<unsigned long>(r.addr),
-                  static_cast<unsigned>(dout[DX_HELD]), static_cast<unsigned>(held_after));
-        tap::diag("donor-exits: borrower read 0x%lx, churn took %u blocks over 0x%lx..0x%lx",
-                  static_cast<unsigned long>(r.seen), static_cast<unsigned>(churned),
-                  static_cast<unsigned long>(clo), static_cast<unsigned long>(chi));
-        TAP_CHECK(donor_gone and donor_reaped and seated);
-        TAP_CHECK(churn_ran and churn_reaped);
-        // The donor's space ends with its task; the borrower keeps only the block it borrowed.
-        TAP_CHECK(held_after + 1u == dout[DX_HELD]);
-        TAP_CHECK(n == static_cast<int32_t>(sizeof(r))); // the borrower answered at all
-        TAP_CHECK(r.seen == DX_DONOR_WORD);
-        TAP_CHECK(r.readback == DX_BORROW_WORD);
-        TAP_CHECK(not handed_out);
+        tap::diag("donor-exits: spaces held %u with the borrower, %u before it",
+                  static_cast<unsigned>(dout[DX_HELD]), static_cast<unsigned>(spaces0));
+        TAP_CHECK(donor_gone and donor_reaped and dout[DX_STATUS] == 1u);
+        TAP_CHECK(dout[DX_SEEN] == DX_DONOR_WORD);
+        TAP_CHECK(dout[DX_HELD] == spaces0 + 2u);
         TAP_CHECK(released);
     }
 
@@ -3927,11 +3785,6 @@ namespace selftest
         if (arg != nullptr and peer_is(role, "dxB"))
         {
             dx_borrower(peer_ptr(arg));
-            return 0;
-        }
-        if (arg != nullptr and peer_is(role, "dxC"))
-        {
-            dx_churn(peer_ptr(arg));
             return 0;
         }
         if (arg == nullptr and peer_is(role, "rt"))

@@ -43,7 +43,7 @@ enum kos_errno
     KOS_ECONNREFUSED = 111, // endpoint has no receiver and no holder able to seat one
     KOS_EALREADY = 114,  // requested state already present, e.g. an IRQ notification is pending
     KOS_ECANCELED = 125, // wait cancelled; the thread is expected to exit
-    KOS_EOWNERDEAD = 130 // a mutex acquired after owner death, or a status the dead init left torn
+    KOS_EOWNERDEAD = 130 // a mutex acquired after owner death
 };
 
 #endif

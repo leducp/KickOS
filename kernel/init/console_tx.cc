@@ -67,12 +67,14 @@ namespace
         // Once disarmed, `buf` holds kernel records bound for the published console's driver,
         // over indices of their own: a producer drain still unwinding reads [tail, head), which
         // the disarm left empty. [held_tail, held_open) is the committed records, each a 16-bit
-        // length and its bytes, held_taken bytes of the first taken already. [held_open,
+        // length and its bytes, held_taken bytes of the first written by the driver already and
+        // held_given more handed to it since. [held_open,
         // held_head) is the open records' entries, interleaved: each record a marker, then its
         // lines.
         uint32_t held_head = 0;
         uint32_t held_tail = 0;
         uint32_t held_taken = 0;
+        uint32_t held_given = 0;
         uint32_t held_open = 0;
         bool held_changing = false;
 
@@ -889,7 +891,7 @@ void console_held_write_sync(void)
     {
         return;
     }
-    // Committed records, the first from the line after the one its reader was cut in.
+    // Committed records, the first from where the driver's own writes end.
     uint32_t at = tail;
     while (held_record_fits(r, at, open))
     {
@@ -903,17 +905,6 @@ void console_held_write_sync(void)
                 return;
             }
             from = from + r.held_taken;
-            if (r.buf[from - 1u] != '\n')
-            {
-                while (from != end and r.buf[from] != '\n')
-                {
-                    from++;
-                }
-                if (from != end)
-                {
-                    from++;
-                }
-            }
         }
         held_write(r, from, end - from);
         at = end;
@@ -947,12 +938,18 @@ void console_held_clear(void)
     r.held_open = 0;
     r.held_tail = 0;
     r.held_taken = 0;
+    r.held_given = 0;
+}
+
+int console_held_any(void)
+{
+    return static_cast<int>(tx().held_head != 0);
 }
 
 uint32_t console_held_ready(void)
 {
     ConsoleTxRing const& r = tx();
-    if (not held_record_fits(r, r.held_tail, r.held_open)
+    if (r.held_given != 0 or not held_record_fits(r, r.held_tail, r.held_open)
         or r.held_taken >= held_len(r, r.held_tail))
     {
         return 0;
@@ -968,9 +965,19 @@ char const* console_held_data(void)
 
 void console_held_take(uint32_t n)
 {
+    tx().held_given = n;
+}
+
+void console_held_written(void)
+{
     ConsoleTxRing& r = tx();
-    r.held_taken = r.held_taken + n;
+    if (r.held_given == 0)
+    {
+        return;
+    }
     held_change(r, true);
+    r.held_taken = r.held_taken + r.held_given;
+    r.held_given = 0;
     held_settle(r);
     held_change(r, false);
 }

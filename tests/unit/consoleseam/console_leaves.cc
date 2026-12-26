@@ -11,6 +11,11 @@
 #include <kickos/arch/arch.h>
 #include <kickos/kernel.h>
 
+namespace consoleleaves
+{
+    void (*g_at_shutdown)(void) = nullptr;
+}
+
 extern "C"
 {
     void arch_console_reclaim_window(uintptr_t* base, size_t* size)
@@ -21,6 +26,10 @@ extern "C"
 
     void arch_shutdown(int status)
     {
+        if (consoleleaves::g_at_shutdown != nullptr)
+        {
+            consoleleaves::g_at_shutdown();
+        }
         printf("SEAM: arch_shutdown(%d)\n", status);
         exit(43);
     }

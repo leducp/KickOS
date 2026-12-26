@@ -318,8 +318,9 @@ namespace kickos
             EXPECT_EQ(task_for(0, &err), group) << "and for the next task";
         }
 
-        // A task that has not ended keeps running when its creator lets go.
-        TEST_F(SweepWait, dropping_the_hold_on_a_running_task_cancels_nobody)
+        // A creator that lets go of a running task ends it: its members are claimed and their waits
+        // ended.
+        TEST_F(SweepWait, dropping_the_hold_on_a_running_task_ends_it)
         {
             Task* const group = task(0);
             Thread* const member = seat_pool(SLOT_LIGHT, PRIO_LOW);
@@ -333,8 +334,9 @@ namespace kickos
                 task_drop_hold(group, lock);
             }
 
-            EXPECT_EQ(member->cancel_kind, CANCEL_NONE);
-            EXPECT_EQ(member->state, ThreadState::BLOCKED) << "and left parked where it was";
+            EXPECT_TRUE(task_ended(group));
+            EXPECT_EQ(member->cancel_kind, CANCEL_SLAY);
+            EXPECT_NE(member->state, ThreadState::BLOCKED) << "and left parked where it was";
         }
 
         // An entry that ends its task alone has no member to cancel, so the end scans no

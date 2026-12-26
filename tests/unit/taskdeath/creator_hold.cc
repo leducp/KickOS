@@ -24,6 +24,8 @@
 #include <kickos/sched.h>
 #include <kickos/task.h>
 
+#include <unistd.h>
+
 #include "kseam_test.h"
 
 namespace kickos
@@ -84,7 +86,7 @@ namespace kickos
             EXPECT_EQ(task_resolve(handle), nullptr)
                 << "and the group is unnameable, so no handle reaches it either";
             EXPECT_EQ(task_member_count(group), 1)
-                << "its live member is untouched: a spawner's death is not a group kill";
+                << "its live member, slain, is a member until it has left";
         }
 
         // The successor half, and it does not depend on which slot a reclaim happens to
@@ -179,11 +181,38 @@ namespace kickos
             EXPECT_EQ(task_resolve(handle), nullptr) << "the creator's death is what ends it";
         }
 
-        // THE PRECONDITION, from the side that can only fail. task_orphan_created_by is
-        // skipped outright while no hold is live (Kernel::task_holds), so what needs a gate is
-        // that a sweep which is owed still runs, and for the second creator as much as the
-        // first. A boolean, or a count the sweep clears rather than task_drop_hold, orphans
-        // the first group and strands the second with its dead creator's tag.
+        // The init's end ends every task it created and, once they are gone, the system, with the
+        // init's own status: the last thread out is a slain one.
+        TEST_F(CreatorHold, the_init_s_fault_ends_the_system_with_its_status)
+        {
+            Thread* const init = seat_pool(SLOT_BYSTANDER, PRIO_LOW);
+            int err = 0;
+            {
+                IrqLock lock;
+                Task* const own = task_for(0, &err);
+                ASSERT_NE(own, nullptr);
+                task_ref(own);
+                task_member_join(own, init, SLOT_BYSTANDER);
+            }
+            Task* const group = create_for(init);
+            ASSERT_NE(group, nullptr);
+            Thread* const member = seat_pool(SLOT_MEMBER, PRIO_LOW);
+            join_task(member, group);
+            kernel().current(kickos_kernel_core()) = init;
+            run_exit_faulted(KOS_EXIT_FAULT);
+            EXPECT_EQ(member->cancel_kind, CANCEL_SLAY);
+            EXPECT_EXIT(
+                {
+                    dup2(STDERR_FILENO, STDOUT_FILENO);
+                    kernel().live = 1;
+                    kernel().current(kickos_kernel_core()) = member;
+                    run_exit(KOS_EXIT_CANCELLED);
+                },
+                ::testing::ExitedWithCode(1), "kickos_terminate\\(139\\)");
+        }
+
+        // Each creator's death ends its own tasks and no other's, the second's as much as the
+        // first's: a hold left behind strands its task with a dead creator's tag.
         TEST_F(CreatorHold, a_second_creators_hold_outlives_the_first_creators_sweep)
         {
             bystander();

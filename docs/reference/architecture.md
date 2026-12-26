@@ -636,8 +636,18 @@ member's capability sweep is done.
 The gate there is CREATORSHIP rather than possession, and the address space stays on `Domain`.
 0 from a cancel or from `KOS_SYS_TASK_SLAY` means the stop is COMMITTED and never that the group
 is gone; neither takes a time argument. Waiting for the end is a join of a member, or the task's
-`KOS_TASK_ENDED` and `KOS_TASK_DEAD` events (`kos_watch`, `KOS_WATCH_TASK`). A task whose
-creator is gone reads `KOS_TASK_ORPHANED` beside its state (`kos_task_state`).
+`KOS_TASK_ENDED` and `KOS_TASK_DEAD` events (`kos_watch`, `KOS_WATCH_TASK`).
+
+**The tasks a thread created end with it.** A thread that dies by any cause ends every task it created, as
+a slay does, on every board (`task_end_created_by`): only a creator lends memory to a task, so no borrower
+is left on memory whose owner is gone. The dying thread ends them one at a time with interrupts open
+between two, so the masked time is that of one slay, O(the members of one task), however many tasks it
+created. A task it created may have created others: those end in the exit of the thread that created them,
+in its own context, so a deep chain of creators adds passes and never a longer one. A task is dead before
+the tasks it created are gone, and its next incarnation waits for them (`TaskLinks::children`): a create
+answers `-KOS_EAGAIN` meanwhile and a `KOS_WATCH_INSTANCE` watch reports when it can start.
+The init creates every other task, so its end, a fault included, ends them all, and the system then ends
+with the init's own status.
 
 **A divide by zero is a fault where the core or its run-time ABI traps it.** Where faults are
 isolated it kills the dividing thread, and so ends its task as any member's fault does; where they

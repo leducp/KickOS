@@ -11773,7 +11773,7 @@ int main(int, char**)
     TAP_ADD("process_private_data", t_process_private_data, PW_RAM);
     TAP_ADD("task_siblings_share", t_task_siblings_share, SIB_RAM);
     TAP_ADD("task_handoff_readback", t_task_handoff_readback, HO_RAM);
-    TAP_ADD("task_handoff_donor_exits", t_task_handoff_donor_exits, DX_RAM);
+    TAP_ADD("task_handoff_ends_with_donor", t_task_handoff_ends_with_donor, DX_RAM);
     TAP_ADD("task_handoff_slice", t_task_handoff_slice, SL_RAM);
     TAP_ADD("reservation_teardown", t_reservation_teardown);
     TAP_ADD("frame_scrub_cross_task", t_frame_scrub_cross_task);

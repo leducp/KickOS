@@ -826,7 +826,7 @@ namespace selftest
     inline constexpr RamAsk SIB_RAM = {256u};
     inline constexpr RamAsk HO_RAM = {256u, 256u};
     inline constexpr RamAsk SL_RAM = {ST_GRANULES(2)};
-    inline constexpr RamAsk DX_RAM = {64u, 256u};
+    inline constexpr RamAsk DX_RAM = {64u};
 #if KICKOS_TLS
     // One stride-aligned victim stack of a stride and a verdict slot, whatever the base.
     inline constexpr RamAsk PFH_RAM = {3u * KICKOS_TLS_STRIDE};
@@ -858,7 +858,7 @@ namespace selftest
     KICKOS_SELFTEST_LOCAL void t_task_siblings_share();
     KICKOS_SELFTEST_LOCAL void t_task_handoff_readback();
     KICKOS_SELFTEST_LOCAL void t_task_handoff_slice();
-    KICKOS_SELFTEST_LOCAL void t_task_handoff_donor_exits();
+    KICKOS_SELFTEST_LOCAL void t_task_handoff_ends_with_donor();
     KICKOS_SELFTEST_LOCAL void t_reservation_teardown();
     KICKOS_SELFTEST_LOCAL void t_frame_scrub_cross_task();
     KICKOS_SELFTEST_LOCAL void t_spawn_budget_spares_a_create();

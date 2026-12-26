@@ -318,6 +318,11 @@ namespace kickos
         return consoleseam::g_window_free;
     }
 
+    bool task_console_ending(Task const*)
+    {
+        return false;
+    }
+
     bool task_serves_console(Task const*)
     {
         return consoleseam::g_serves_console;
