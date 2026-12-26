@@ -53,22 +53,19 @@ enum kos_decl_grant_kind
 // kos_task_decl.flags
 enum kos_task_decl_flags
 {
-    KOS_DECL_CONSOLE = 1 << 0, // serves the console its create publishes
-    KOS_DECL_DRIVER = 1 << 1,  // a packaged driver, whose create applies its grants
-    KOS_DECL_ON_REQUEST = 1 << 2, // started by any creator holding KOS_AUTH_TASKS, never the init
-    KOS_DECL_RESTARTS = 1 << 3    // declared `restart`: started again once its last start ended
+    KOS_DECL_CONSOLE = 1 << 0, // serves the console its creator handed over
+    KOS_DECL_ON_REQUEST = 1 << 1, // started by any creator holding KOS_AUTH_TASKS, never the init
+    KOS_DECL_RESTARTS = 1 << 2    // declared `restart`: started again once its last start ended
 };
 
 // A static grant of a declaration.
 struct kos_decl_grant
 {
     uint8_t kind;        // enum kos_decl_grant_kind
-    uint8_t trigger;     // KOS_DECL_LINE: KOS_IRQ_EDGE or KOS_IRQ_LEVEL
+    uint8_t rsv0;
     uint16_t line;       // KOS_DECL_LINE: the line at the interrupt controller
     uint16_t line_index; // KOS_DECL_LINE: its index among its device's lines
-    // KOS_DECL_LINE of a packaged driver: the entry thread's capability index the kernel claims
-    // the line into; 0 elsewhere.
-    uint16_t slot;
+    uint16_t rsv1;
     uint32_t size;       // bytes, or ports
     uintptr_t base;      // a window's physical base, or the first port
 };
@@ -87,12 +84,8 @@ struct kos_task_decl
     uint8_t priority;
     uint8_t ceiling; // at least priority
     // The delegated capability, by its position in the create's list plus one, whose endpoint
-    // a member's first receive on makes the task ready, and which a console publishes; 0 for
-    // none.
+    // a member's first receive on makes the task ready; 0 for none.
     uint16_t ready;
-    // A packaged driver's: the delegated notification, by its position in the create's list plus
-    // one, its lines are bound to, line k raising bit k; 0 for none.
-    uint16_t notify;
     // The capability-table width of a thread of the task that asks none, its entry thread's
     // included: a whole number of chunks.
     uint16_t cap_width;

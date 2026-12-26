@@ -654,7 +654,7 @@ namespace
         decl(0)->grants = GRANTS - DECLS;
         decl(0)->grant_count = 3;
         decl(1)->stack = 0;
-        decl(1)->flags = KOS_DECL_DRIVER | KOS_DECL_CONSOLE;
+        decl(1)->flags = KOS_DECL_CONSOLE;
         kos_image_header h = image();
         h.decls = DECLS;
         h.decl_count = 2;
@@ -781,30 +781,6 @@ namespace
         EXPECT_EQ(check_declared(h), ImageCheck::OK);
     }
 
-    TEST(ImageCheck, a_console_driver_started_on_request_is_accepted)
-    {
-        kos_image_header h = declared();
-        decl(1)->flags = KOS_DECL_DRIVER | KOS_DECL_ON_REQUEST | KOS_DECL_CONSOLE;
-        decl(1)->grant_count = 0;
-        EXPECT_EQ(check_declared(h), ImageCheck::OK);
-    }
-
-    TEST(ImageCheck, a_driver_started_on_request_without_the_console)
-    {
-        kos_image_header h = declared();
-        decl(1)->flags = KOS_DECL_DRIVER | KOS_DECL_ON_REQUEST;
-        decl(1)->grant_count = 0;
-        EXPECT_EQ(check_declared(h), ImageCheck::DECL_FLAGS);
-    }
-
-    TEST(ImageCheck, a_driver_started_on_request_holding_a_grant)
-    {
-        kos_image_header h = declared();
-        decl(1)->flags = KOS_DECL_DRIVER | KOS_DECL_ON_REQUEST | KOS_DECL_CONSOLE;
-        decl(1)->grant_count = 1;
-        EXPECT_EQ(check_declared(h), ImageCheck::DECL_FLAGS);
-    }
-
     TEST(ImageCheck, the_declarations_entry_outside_the_code_span)
     {
         kos_image_header h = declared();
@@ -816,13 +792,6 @@ namespace
     {
         kos_image_header h = declared();
         decl(0)->stack = 0x804;
-        EXPECT_EQ(check_declared(h), ImageCheck::DECL_STACK);
-    }
-
-    TEST(ImageCheck, declaration_with_no_stack_and_no_driver)
-    {
-        kos_image_header h = declared();
-        decl(0)->stack = 0;
         EXPECT_EQ(check_declared(h), ImageCheck::DECL_STACK);
     }
 

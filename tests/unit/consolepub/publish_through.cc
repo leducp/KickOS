@@ -57,7 +57,7 @@ namespace kickos
             int publish(Published const& p)
             {
                 IrqLock lock;
-                return cap_console_publish_through(p.e, p.publisher->task, lock);
+                return cap_console_publish_through(p.e, lock);
             }
 
             // Everything a refusal must leave as it found it.
@@ -110,9 +110,8 @@ namespace kickos
             expect_unchanged(p, rights, UINT8_MAX);
         }
 
-        // The console's registers held by a thread outside the task named: that task's end would
-        // not free them, so no reclaim would follow its death.
-        TEST_F(ConsolePublish, a_task_not_holding_the_console_window_is_refused)
+        // A driver still dying, or any thread granted the device: its registers go to one task.
+        TEST_F(ConsolePublish, a_console_whose_registers_a_thread_holds_is_refused)
         {
             uint8_t const rights = CAP_SIGNAL | CAP_TRANSFER | CAP_HANDOUT;
             Published const p = hold(rights);

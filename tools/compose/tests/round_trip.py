@@ -92,7 +92,7 @@ EXPECTED = {
         ("task", {"name": "sensor"}, {"authority": "memory,irq", "uses": "0+0", "host": "none"}),
         ("grant", {"kind": "endpoint_hosted"}, {"path": "/dev/spi0", "target": "4", "cap_slot": "cap0+2"}),
         ("grant", {"kind": "line", "path": "/raw/usic0/sr1"}, {"cap_slot": "cap0+2", "flags": "-"}),
-        ("grant", {"kind": "line", "path": "/raw/usic0/sr0"}, {"cap_slot": "none"}),
+        ("grant", {"kind": "line", "path": "/raw/usic0/sr0"}, {"cap_slot": "cap0+1"}),
     ],
     "xmc4800-twice.yaml": [
         ("task", {"name": "xmcssc"}, {"entry": "xmc_spi0_start", "flags": "hosted", "host": "1"}),

@@ -362,8 +362,6 @@ namespace kickos
         Thread* const c = sched::current();
         if (c != nullptr and c->cancel_kind != CANCEL_NONE and not c->dying)
         {
-            // A console driver's create reaches this with the console half handed over.
-            kconsole_slain();
             sched::exit_current(KOS_EXIT_CANCELLED, sched::EXIT_RETURN);
         }
         if (c != nullptr)
@@ -969,6 +967,10 @@ uint64_t syscall_body(uintptr_t nr,
             }
             rc = task_create_call(static_cast<uint32_t>(a0), a1, a2, a3, static_cast<uint32_t>(a4));
             return created(static_cast<uint64_t>(rc));
+        }
+        case KOS_SYS_CONSOLE_PUBLISH:
+        {
+            return static_cast<uint64_t>(console_publish_call(static_cast<uint32_t>(a0)));
         }
         case KOS_SYS_WATCH:
         {

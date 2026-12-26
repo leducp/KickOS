@@ -101,9 +101,8 @@ namespace kickos::init
         // Watches task `i`'s instance `handle` into `copy`: its end, its death and, for a task
         // serving an endpoint, its readiness. kos_watch's answer.
         int watch(uint16_t i, kos_task_t handle, kos_cap_t copy);
-        // After a create or a claim of task `i` answered -KOS_EAGAIN: arms its INSTANCE watch
-        // into `copy`. PARKED with the watch in the record, 0 where nothing is in the way
-        // and one more try is final, or the watch's refusal.
+        // After a refused start of task `i`: arms its INSTANCE watch into `copy`. PARKED with the watch
+        // in the record, 0 where nothing is in the way, or the watch's refusal.
         int park(uint16_t i, kos_cap_t copy);
         // Reserves `size` bytes with kos_ram_alloc, refusing a null answer.
         void* reserve(uint32_t size, char const* step, uint16_t task) const;
@@ -129,13 +128,11 @@ namespace kickos::init
         {
             uint16_t task;
             kos_task_t handle;
-            kos_cap_t copy;
             kos_cap_t lines[KICKOS_MAX_SPAWN_GRANTS];
             uint16_t line_count;
             // The badged endpoint copies its badged uses are delegated from, in grant order.
             kos_cap_t badged[KICKOS_MAX_SPAWN_GRANTS];
             uint16_t badged_count;
-            bool pinned;
             char const* step; // the step that failed
         };
 
@@ -145,9 +142,11 @@ namespace kickos::init
         bool startable(uint16_t i);
         bool serving(uint16_t i);
         void start(uint16_t i);
+        // One try at creating task `i`, holding nothing of its own after: 0 with *out, or the refusal
+        // of the kernel call *step.
+        int attempt(uint16_t i, char const** step, kos_task_t* out);
         int take_lines(Start& s);
         int mint_uses(Start& s);
-        int claim(Start& s, uint16_t line, kos_cap_t* out);
         int create(Start& s);
         void release(Start& s);
         void failed(uint16_t i, kos_task_t handle, char const* step, int rc);

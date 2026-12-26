@@ -130,7 +130,8 @@ inline WriteResult stdout_write(char const* s, size_t total)
         int32_t const r = stdout_send(s + sent, chunk, nonblock);
         // A count short of the chunk, zero included, leaves the rest to be offered again. That
         // is no spin: the rendezvous consumed the receive, so the next send parks until the
-        // driver receives again, or for a non-blocking task answers at once.
+        // driver receives again, or for a non-blocking task answers at once. An undone hand-over
+        // answers zero too, and the next send goes where standard output goes then.
         if (r >= 0)
         {
             sent += static_cast<size_t>(r);

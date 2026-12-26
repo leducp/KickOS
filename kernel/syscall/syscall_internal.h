@@ -217,7 +217,7 @@ namespace kickos
     // neither does one of a published console whose task ended: either would die with the line.
     inline bool endpoint_takes_to(Endpoint const* e, Thread const* w)
     {
-        return w != nullptr and not w->dying and e->console != EP_CONSOLE_ENDED;
+        return w != nullptr and not w->dying and (e->console & EP_CONSOLE_SHUT) == 0;
     }
 
     inline void reply_wait_seat(Thread* t, uintptr_t buf, size_t recv_cap)
@@ -251,11 +251,13 @@ namespace kickos
     int thread_create_call(kos_thread_params const* p, uintptr_t out);
     // Creates declaration `decl`'s task from the caller's struct kos_task_params at `params` and
     // starts its entry thread; never waits. `args` and `lens` are KOS_SYS_TASK_CREATE's own. The
-    // task's handle goes to `out` as
-    // thread_create_call's does. Takes its own IrqLock, which a console create drops to drain the
-    // console's kernel writers.
+    // task's handle goes to `out` as thread_create_call's does. Takes its own IrqLock.
     int task_create_call(uint32_t decl, uintptr_t params, uintptr_t out, uintptr_t args,
                          uint32_t lens);
+    // Hands the console over on endpoint capability `ep`, ahead of the create of the task that
+    // serves it, or with KOS_CAP_NONE undoes the caller's hand-over. Returns once no kernel writer
+    // is on the device and the console's line is free. Takes its own IrqLock.
+    int console_publish_call(uint32_t ep);
 
 #if KICKOS_HAVE_ASPACE
     // An interrupt window between two rounds or passes of a call, and its cancelled caller's

@@ -400,49 +400,36 @@ namespace kickos::init
 
     void Walk::start(uint16_t i)
     {
-        kos_table_task const& t = tasks_[i];
         TaskRecord& r = record(i);
         kos_cap_t copy = KOS_CAP_NONE;
         check(kos_notify_badge(notify_, i % 32u, &copy), "kos_notify_badge", i);
 
         kos_task_t handle = KOS_TASK_NONE;
-        int rc = 0;
-        char const* step = "the driver's start";
-        if (t.driver != KOS_TABLE_NONE)
+        char const* step = nullptr;
+        int rc = attempt(i, &step, &handle);
+        if (rc == -KOS_EAGAIN or rc == -KOS_EBUSY)
         {
-            rc = driver_path::start(*this, i, copy, &handle);
-            close(copy, "kos_handle_close of the badged copy", i);
+            // Its last incarnation may be in the way: members, bindings, retiring lines. Where nothing
+            // is, one more try is final.
+            step = "kos_watch";
+            rc = park(i, copy);
+            if (rc == 0)
+            {
+                rc = attempt(i, &step, &handle);
+            }
         }
-        else
+        if (rc == 0)
         {
-            Start s;
-            s.task = i;
-            s.handle = KOS_TASK_NONE;
-            s.copy = copy;
-            s.line_count = 0u;
-            s.badged_count = 0u;
-            s.pinned = false;
-            s.step = "kos_task_create";
-            rc = take_lines(s);
-            if (rc == 0)
-            {
-                rc = mint_uses(s);
-            }
-            if (rc == 0)
-            {
-                s.step = "kos_task_create";
-                rc = create(s);
-                handle = s.handle;
-            }
-            if (rc == 0)
-            {
-                // The task runs already: a watch armed after its end or its readiness reports it,
-                // and a refused one would leave its death unreported.
-                check(watch(i, handle, copy), "kos_watch", i);
-            }
-            release(s);
-            step = s.step;
+            // The task runs already: a watch armed after its end or its readiness reports it, and
+            // a refused one would leave its death unreported.
+            check(watch(i, handle, copy), "kos_watch", i);
+            step = "the driver's start";
         }
+        if (rc != PARKED)
+        {
+            rc = driver_path::handover(*this, i, rc, handle, copy);
+        }
+        close(copy, "kos_handle_close of the badged copy", i);
         if (rc == PARKED)
         {
             r.phase = Phase::STARTWAIT;
@@ -464,6 +451,58 @@ namespace kickos::init
         }
     }
 
+    int Walk::attempt(uint16_t i, char const** step, kos_task_t* out)
+    {
+        Start s;
+        s.task = i;
+        s.handle = KOS_TASK_NONE;
+        s.line_count = 0u;
+        s.badged_count = 0u;
+        s.step = nullptr;
+        int rc = 0;
+        // A line is claimed on the core that will wait on it.
+        bool const pinned = build_.multicore and grant_of(i, KOS_GRANT_LINE) != nullptr;
+        if (pinned)
+        {
+            s.step = "kos_thread_affinity";
+            int const mask = kos_thread_affinity(kos_thread_self(), tasks_[i].core_mask);
+            if (mask < 0)
+            {
+                *step = s.step;
+                return mask;
+            }
+        }
+        if (tasks_[i].driver != KOS_TABLE_NONE)
+        {
+            rc = driver_path::start(*this, i, &s.step, &s.handle);
+        }
+        else
+        {
+            rc = take_lines(s);
+            if (rc == 0)
+            {
+                rc = mint_uses(s);
+            }
+            if (rc == 0)
+            {
+                s.step = "kos_task_create";
+                rc = create(s);
+            }
+        }
+        release(s);
+        if (pinned)
+        {
+            int const unpinned = kos_thread_affinity(kos_thread_self(), 0u);
+            if (unpinned < 0)
+            {
+                check(unpinned, "kos_thread_affinity", i);
+            }
+        }
+        *step = s.step;
+        *out = s.handle;
+        return rc;
+    }
+
     int Walk::take_lines(Start& s)
     {
         kos_table_task const& t = tasks_[s.task];
@@ -474,18 +513,9 @@ namespace kickos::init
             {
                 continue;
             }
-            if (build_.multicore and not s.pinned)
-            {
-                s.step = "kos_thread_affinity";
-                int const rc = kos_thread_affinity(kos_thread_self(), t.core_mask);
-                if (rc < 0)
-                {
-                    return rc;
-                }
-                s.pinned = true;
-            }
+            // The table carries no trigger, so a user task takes its lines edge-triggered.
             s.step = "kos_irq_claim";
-            int const rc = claim(s, g.line, &s.lines[s.line_count]);
+            int const rc = kos_irq_claim(g.line, KOS_IRQ_EDGE, &s.lines[s.line_count]);
             if (rc != 0)
             {
                 return rc;
@@ -515,25 +545,6 @@ namespace kickos::init
             s.badged_count++;
         }
         return 0;
-    }
-
-    int Walk::claim(Start& s, uint16_t line, kos_cap_t* out)
-    {
-        // The table carries no trigger, so a user task takes its lines edge-triggered.
-        int rc = kos_irq_claim(line, KOS_IRQ_EDGE, out);
-        if (rc != -KOS_EAGAIN)
-        {
-            return rc;
-        }
-        // A line the last incarnation held retires with its record, which the watch reports.
-        s.step = "kos_watch";
-        rc = park(s.task, s.copy);
-        if (rc != 0)
-        {
-            return rc;
-        }
-        s.step = "kos_irq_claim";
-        return kos_irq_claim(line, KOS_IRQ_EDGE, out);
     }
 
     int Walk::create(Start& s)
@@ -636,18 +647,7 @@ namespace kickos::init
             p.stack = r.block;
             p.stack_size = t.stack;
         }
-        int rc = kos_task_create(program(s.task), &p, &s.handle);
-        if (rc == -KOS_EAGAIN)
-        {
-            s.step = "kos_watch";
-            rc = park(s.task, s.copy);
-            if (rc == 0)
-            {
-                s.step = "kos_task_create";
-                rc = kos_task_create(program(s.task), &p, &s.handle);
-            }
-        }
-        return rc;
+        return kos_task_create(program(s.task), &p, &s.handle);
     }
 
     void Walk::release(Start& s)
@@ -660,22 +660,12 @@ namespace kickos::init
         {
             close(s.badged[k], "kos_handle_close of a badged endpoint copy", s.task);
         }
-        if (s.pinned)
-        {
-            int const unpinned = kos_thread_affinity(kos_thread_self(), 0u);
-            if (unpinned < 0)
-            {
-                check(unpinned, "kos_thread_affinity", s.task);
-            }
-        }
-        close(s.copy, "kos_handle_close of the badged copy", s.task);
     }
 
     void Walk::failed(uint16_t i, kos_task_t handle, char const* step, int rc)
     {
         // Slain before it is reported: a console driver's failed start may still hold stdout. A
-        // restart its members still sweeping are in the way of is answered -KOS_EAGAIN and waits
-        // on the instance's watch.
+        // restart waits on the instance's watch while its members are still sweeping.
         if (handle != KOS_TASK_NONE)
         {
             check(kos_task_slay(handle), "kos_task_slay", i);
@@ -701,7 +691,7 @@ namespace kickos::init
             {
                 continue;
             }
-            // The bit may be another source's, and a start answered -KOS_EAGAIN again re-arms.
+            // The bit may be another source's, and the next start then arms again.
             if (r.phase == Phase::STARTWAIT)
             {
                 unpark(i);

@@ -281,10 +281,9 @@ namespace kickos
         }
     }
 
-    void console_wake(Held held)
+    void console_wake(Held held, Thread* top)
     {
         Kernel& k = kernel();
-        Thread* top = nullptr;
         for (int s = 0; s < k.threads.next; s++)
         {
             Thread* const t = &k.threads.slots()[s];

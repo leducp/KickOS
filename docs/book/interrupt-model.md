@@ -224,8 +224,8 @@ the ring in the writer's own context instead.
 line destroy it; whole lines in any order stay legible. The ring therefore takes a
 line whole or refuses it, under one short critical section.
 
-**Handing it over, and taking it back.** When a userspace console driver publishes
-itself, the kernel flushes the ring, detaches its handler and stops touching the
+**Handing it over, and taking it back.** When a userspace console driver takes
+over, the kernel flushes the ring, detaches its handler and stops touching the
 UART; the driver then claims the line as tier 1. If the system panics, or the driver
 dies, the kernel reclaims the UART and writes polled, the one path that works with no
 interrupts and no scheduler. `../reference/console.md` holds the exact ownership

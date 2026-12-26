@@ -67,7 +67,7 @@ SYSCALL_NAME = {
     15: "notify_wait", 16: "irq_ack", 17: "handle_close",
     22: "cpu_clock_hz",
     24: "mutex_lock", 25: "mutex_unlock", 26: "endpoint_create",
-    28: "notify_bind", 30: "cpu_clock_set",
+    28: "notify_bind", 29: "console_publish", 30: "cpu_clock_set",
     32: "periph_clock_hz", 33: "pinmux_set",
     36: "shutdown", 37: "mem_self_grant", 38: "terminal_outcome",
     39: "periph_enable", 40: "cap_narrow", 41: "panic",

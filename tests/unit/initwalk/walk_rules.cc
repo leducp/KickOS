@@ -556,7 +556,7 @@ namespace
         Step, FailedStart,
         ::testing::Values(
             FailedStep{"kos_thread_affinity", -KOS_EPERM, {"kos_thread_affinity", "kos_handle_close"}},
-            FailedStep{"kos_irq_claim", -KOS_EBUSY,
+            FailedStep{"kos_irq_claim", -KOS_EPERM,
                        {"kos_thread_affinity", "kos_irq_claim", "kos_thread_affinity", "kos_handle_close"}},
             FailedStep{"kos_task_create", -KOS_ENOMEM,
                        {"kos_thread_affinity", "kos_irq_claim", "kos_task_create", "kos_handle_close",
@@ -1129,8 +1129,8 @@ namespace
             {"kos_watch", "kos_thread_self", "kos_thread_affinity", "kos_irq_claim", "kos_task_create",
              "kos_handle_close"});
         std::vector<std::string> const expected = {
-            "kos_thread_self", "kos_thread_affinity", "kos_irq_claim", "kos_task_create", "kos_watch",
-            "kos_handle_close", "kos_thread_self", "kos_thread_affinity", "kos_handle_close"};
+            "kos_thread_self", "kos_thread_affinity", "kos_irq_claim", "kos_task_create", "kos_handle_close",
+            "kos_thread_self", "kos_thread_affinity", "kos_watch", "kos_handle_close"};
         ASSERT_GE(seen.size(), expected.size());
         EXPECT_EQ(std::vector<std::string>(seen.begin(), seen.begin() + static_cast<ptrdiff_t>(expected.size())),
                   expected);

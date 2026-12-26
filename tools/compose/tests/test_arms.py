@@ -1342,9 +1342,13 @@ ADMISSION_ARMS = [
      [("stdout: /svc/console", "stdout: kernel"),
       ("  - name: console\n    driver: xmcuartirq\n" + XMC_CONSOLE + "    accepts: [coarse_gate]\n\n", "")],
      [("  KICKOS_MAX_SPAWN_GRANTS: 6\n", "  KICKOS_MAX_SPAWN_GRANTS: 2\n")], True),
-    (None, "xmc4800-relax.yaml", [], [("  KICKOS_MAX_SPAWN_GRANTS: 6\n", "  KICKOS_MAX_SPAWN_GRANTS: 3\n")], False),
+    ("supply.spawn-grants", "xmc4800-relax.yaml", [],
+     [("  KICKOS_MAX_SPAWN_GRANTS: 6\n", "  KICKOS_MAX_SPAWN_GRANTS: 3\n")], True),
+    (None, "xmc4800-relax.yaml", [], [("  KICKOS_MAX_SPAWN_GRANTS: 6\n", "  KICKOS_MAX_SPAWN_GRANTS: 4\n")], False),
+    ("supply.spawn-grants", "qemu-arm64.yaml", [("    watches: [sensor]\n", "    watches: [sensor]\n    uses: [/svc/sensor]\n")],
+     [("  KICKOS_MAX_SPAWN_GRANTS: 6\n", "  KICKOS_MAX_SPAWN_GRANTS: 1\n")], True),
     # What the init stages for a driver, no thread of which holds as much: the endpoint, the
-    # notification and the doorbell for a task of its own, and the lines too inside another task.
+    # notification, the lines and the doorbell, for a task of its own as inside another task.
     ("supply.spawn-grants", "xmc4800-relax.yaml", [],
      [("  KICKOS_MAX_SPAWN_GRANTS: 6\n", "  KICKOS_MAX_SPAWN_GRANTS: 2\n"), ("caps: 3", "caps: 2")], True),
     ("supply.spawn-grants", "xmc4800-relax.yaml", XMC_HOSTED,

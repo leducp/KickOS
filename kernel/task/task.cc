@@ -793,6 +793,17 @@ namespace kickos
         return t != nullptr and (t->marks & TASK_MARK_CONSOLE) != 0;
     }
 
+    bool task_declares_console(Task const* t)
+    {
+        int const i = task_decl_of(t);
+        if (i < 0)
+        {
+            return false;
+        }
+        kos_task_decl const* const d = image_decl(static_cast<size_t>(i));
+        return d != nullptr and (d->flags & KOS_DECL_CONSOLE) != 0;
+    }
+
     void task_watch_lend_owe(Task* t)
     {
         if (t == nullptr)

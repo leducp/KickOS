@@ -115,6 +115,9 @@ namespace
         ASSERT_EQ(sched::current(), g_publisher);
         {
             IrqLock lock;
+            Endpoint const* const ep = endpoint();
+            ASSERT_TRUE(cap_console_publish(
+                kernel().endpoints.handle_for(kernel().endpoints.index_of(ep)), lock));
             console_handover_begin();
         }
         console_publish_drain();

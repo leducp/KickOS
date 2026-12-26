@@ -106,8 +106,8 @@ struct Thread
 
 enum kos_drv_ep
 {
-    // The create publishes the console, and the init probes it. From the publish on the console
-    // is USER_OWNED and a kernel-console write from the driver's task is DROPPED.
+    // The init hands the console over, then creates the driver and waits for its readiness. From the
+    // publish on the console is the driver's and a kernel-console write from the driver's task is DROPPED.
     KOS_DRV_EP_HANDOVER = 0,
     // No publish. The init keeps SIGNAL, TRANSFER and HANDOUT on the endpoint and never
     // receives, so a caller waits while no server receives. A failing driver thread under this

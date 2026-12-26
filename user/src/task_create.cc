@@ -181,5 +181,12 @@ int kos_task_create(char const* program, struct kos_task_params const* params, k
     {
         *out_task = KOS_TASK_NONE;
     }
-    return create_named(program, params, out_task);
+    int const rc = create_named(program, params, out_task);
+    if (rc != 0)
+    {
+        // A creator left with standard output on an endpoint it holds waits on its own next line.
+        // Refused and harmless where this thread handed no console over.
+        (void)kos_console_publish(KOS_CAP_NONE);
+    }
+    return rc;
 }

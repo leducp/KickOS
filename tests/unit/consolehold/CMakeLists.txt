@@ -73,6 +73,10 @@ kickos_add_unit_test(NAME console_room SOURCES room_wait.cc
 kickos_add_unit_test(NAME console_drain SOURCES publish_drain.cc
   LIBRARIES kickos_kseam_console)
 
+# console_undone: the standard output and its writers across a hand-over of the console undone.
+kickos_add_unit_test(NAME console_undone SOURCES undone_handover.cc
+  LIBRARIES kickos_kseam_console)
+
 # console_room_amp: the same cases at an own-image AMP node's posture: a writer its ring refuses
 # waits for room there.
 kickos_add_kseam(kickos_kseam_console_amp
@@ -100,6 +104,9 @@ kickos_add_kseam(kickos_kseam_console_smp
            "${PROJECT_SOURCE_DIR}/tests/unit/common"
   POSTURE KSEAM_REAL_CONSOLE=1 KICKOS_NUM_CORES=2 KICKOS_KERNEL_CORES=2
           KICKOS_MULTICORE_MODEL_SHARED=1)
+
+kickos_add_unit_test(NAME console_undone_smp SOURCES undone_handover.cc TEST_PREFIX smp_
+  LIBRARIES kickos_kseam_console_smp)
 
 kickos_add_unit_test(NAME console_panic_unlocked SOURCES panic_unlocked.cc
   LIBRARIES kickos_kseam_console_smp)

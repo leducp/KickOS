@@ -29,9 +29,9 @@ init starts `main`. `main` then does, in order:
 1. a `printf` before any console is published: its stdout, capability 0, names nothing, so the
    line goes to the kernel's own debug console.
 2. `kos_endpoint_create`: a new endpoint, and a capability to it in `main`'s own table.
-3. `kos_task_create("appsink", ...)`: an instance of the declared task `sink`, with one
-   capability granted, the endpoint with `WAIT | TRANSFER`. The declaration serves the console,
-   so the create also publishes the console through `main`'s endpoint capability.
+3. `kos_console_publish`: `main` hands the console over, on its endpoint capability. Then
+   `kos_task_create("appsink", ...)`: the declared task `sink`, which runs that driver, with one
+   capability granted, the endpoint with `WAIT | TRANSFER`.
 4. `kos_cap_narrow` of the endpoint: `main` gives up `WAIT`, so `sink` is the only receiver.
 5. `kos::thread::create`: a thread called `worker`, whose `printf` now reaches `sink`.
 6. `kos_call` on the endpoint: `sink` answers how many bytes it counted.
@@ -287,10 +287,9 @@ endpoint, so it gives up `WAIT` at once. `sink` starts on request, so its endpoi
 `main` creates.
 
 Then `Walk::start` starts each task the table starts at boot. For `initdemo` there is one,
-`main`:
+`main`. `Walk::attempt` makes one try at it:
 
 ```
-            s.step = "kos_task_create";
             rc = take_lines(s);
             if (rc == 0)
             {
@@ -300,21 +299,23 @@ Then `Walk::start` starts each task the table starts at boot. For `initdemo` the
             {
                 s.step = "kos_task_create";
                 rc = create(s);
-                handle = s.handle;
             }
-            if (rc == 0)
-            {
-                // The task runs already: a watch armed after its end or its readiness reports it,
-                // and a refused one would leave its death unreported.
-                check(watch(i, handle, copy), "kos_watch", i);
-            }
-            release(s);
+            // ...
+        release(s);
+```
+
+and `Walk::start` goes on where it answered 0:
+
+```
+            // The task runs already: a watch armed after its end or its readiness reports it, and
+            // a refused one would leave its death unreported.
+            check(watch(i, handle, copy), "kos_watch", i);
 ```
 
 In words: take the task's interrupt lines and mint the badged copies it is granted; ask the
 kernel to build the task and start it (`create`); then ask the kernel to raise a bit in the
 init's notification when that task ends or is dead, and, for a server, when it first waits on
-its endpoint. `Walk::watch` is one call, `kos_watch(KOS_WATCH_TASK, events, handle, copy, 0,
+its endpoint. `Walk::watch` is one call, `kos_watch(KOS_WATCH_TASK, events, handle, copy,
 nullptr)`, and `copy` is a badged copy of the notification, minted by `kos_notify_badge` just
 above. `Walk::create` fills a `kos_task_params` from the table entry and calls
 `kos_task_create`:
@@ -324,23 +325,13 @@ above. `Walk::create` fills a `kos_task_params` from the table entry and calls
         p.instance = name(s.task);
         p.cap_count = static_cast<uint8_t>(t.cap_grant_count);
         // ...
-        int rc = kos_task_create(program, &p, &s.handle);
-        if (rc == -KOS_EAGAIN)
-        {
-            s.step = "kos_watch";
-            rc = park(s.task, program, s.copy);
-            if (rc == 0)
-            {
-                s.step = "kos_task_create";
-                rc = kos_task_create(program, &p, &s.handle);
-            }
-        }
+        return kos_task_create(program(s.task), &p, &s.handle);
 ```
 
-`program` is the name of the program the task runs, from the table. The library
-(`user/src/task_create.cc`) finds the task whose program and name match and makes the system call
-with its number in the table. The
-declaration the kernel selects with `p.instance` is the static facts the composer wrote into
+`program(s.task)` is the name of the program the task runs, from the table. The kernel knows
+neither name: the library (`user/src/task_create.cc`) finds the task whose program and name match,
+packs its arguments into bytes, and makes the system call with the task's number in the table. The
+declaration of that number is the static facts the composer wrote into
 the image beside the table: the priority, the priority ceiling (12, from `ceiling:` in the
 YAML), the cores and the authority. The init does not pass them. The kernel takes them from the
 declaration, and it refuses a declaration whose authority bits, ceiling or cores the creator
@@ -348,30 +339,28 @@ does not hold. The kernel then starts the task's entry thread itself. For a prog
 `kickos_program_entry`, which calls the program's `main`. A create never waits: an instance
 whose last incarnation is still dying answers `-KOS_EAGAIN`, and `Walk::park` then arms a
 `KOS_WATCH_INSTANCE` watch that says when it can start again (Stop 6).
-Finally `Walk::release` closes the badged copy: the kernel's watch keeps its own record, so the
+Finally `Walk::start` closes the badged copy: the kernel's watch keeps its own record, so the
 init does not need the capability any more.
 
 **Try it:** `break kickos::task_create_call`, `continue`. The first hit is the init creating
 `main` (the backtrace goes through `syscall_dispatch` from `svc_trampoline`), and
-`p *(kos_task_params*)pu` shows `instance = ... "main"`. Now `break kickos::handle_close`,
-`continue`: the init closes handle 3, its badged copy.
+`p decl` shows 0, `main`'s number. Now `break kickos::handle_close`,
+`continue`: the init closes handle 2, its badged copy.
 
 ```
 (gdb) p c->caps[0][1]
 $2 = {obj = 0, obj_gen = 0, type = 6 '\006', seq_lo = 0 '\000', rights = 7 '\a', seq_hi = 0 '\000', gen = 0, badge = 0}
 (gdb) p c->caps[0][2]
-$3 = {obj = 1, obj_gen = 0, type = 7 '\a', seq_lo = 0 '\000', rights = 4 '\004', seq_hi = 0 '\000', gen = 0, badge = 0}
-(gdb) p c->caps[0][3]
-$4 = {obj = 0, obj_gen = 0, type = 6 '\006', seq_lo = 0 '\000', rights = 7 '\a', seq_hi = 0 '\000', gen = 0, badge = 1}
+$3 = {obj = 0, obj_gen = 0, type = 6 '\006', seq_lo = 0 '\000', rights = 7 '\a', seq_hi = 0 '\000', gen = 0, badge = 1}
 (gdb) p/x $P->tasks[3]
-$5 = {domain = 0x20003244, free_node = {next = 0x0, prev = 0x0}, members = {head = 0x20002ad8}, refcount = 0x1, creator_tag = 0x1, gen = 0x0, prio_ceiling = 0xc, marks = 0x80, watch_bit = 0xc0, sweeping = 0x0, image = 0x1, watch_notify = 0x1, watch_ep = 0x0, exit_status = 0x82, reent_seat = 0x20010424}
+$4 = {domain = 0x20003244, free_node = {next = 0x0, prev = 0x0}, members = {head = 0x20002ad8}, refcount = 0x1, creator_tag = 0x1, gen = 0x0, prio_ceiling = 0xc, marks = 0x80, watch_bit = 0xc0, sweeping = 0x0, image = 0x1, watch_notify = 0x1, watch_ep = 0x0, exit_status = 0x82, reent_seat = 0x20010424}
 (gdb) p $P->threads[1].name
-$6 = "main", '\000' <repeats 11 times>
+$5 = "main", '\000' <repeats 11 times>
 (gdb) p/x $P->threads[1].authority
-$7 = 0x71
+$6 = 0x71
 ```
 
-Slot 1 is the init's notification (type 6). Slot 2 is the program capability (type 7). Slot 3
+Slot 1 is the init's notification (type 6). Slot 2
 is the badged copy of the notification: its badge is stored as bit + 1, so `badge = 1` means
 bit 0. A declared task's record is fixed by its declaration, counted from the end of the task
 array (`decl_slot` in `kernel/task/task.cc`), so `main`, the first declaration, is in
@@ -469,7 +458,7 @@ head is the slot number plus one, so it named slot 1 before the call and names s
 
 ### Stop 6: a task is a declared instance with a creator
 **Where:** `kernel/syscall/syscall_thread.cc`, `task_create_call`, `task_create_locked`,
-`program_instance`, `decl_admit`, `task_build`; `kernel/task/task.cc`, `task_decl_state`,
+`create_admit`, `decl_admit`, `task_build`; `kernel/task/task.cc`, `task_decl_state`,
 `task_decl_in_the_way`, `task_create_declared`, `task_handle`
 
 A **task** is a group of threads that share one memory domain and live and die together: a
@@ -479,8 +468,9 @@ instance of a declaration the composer wrote into an image. `main` asks for the 
 
 `task_create_locked` runs the whole create under one `IrqLock`. In order:
 
-1. **Copy the parameters in** (`task_params_in`), and pick the declaration
-   (`program_instance`, which resolves the program capability and needs `AUTH_TASKS`).
+1. **Check the number** (`create_admit`): the caller holds `AUTH_TASKS`, and the number is a
+   declaration's. The kernel trusts nothing the library looked up. Steps 2 and 3 are part of this
+   check, and the parameters are copied in after it (`task_params_in`).
 2. **May this caller start it?** `decl_admit` refuses a declaration that does not start on
    request unless the caller is root, and every authority bit the declaration needs that the
    caller lacks: its own bits, and `AUTH_CONSOLE` for a console driver like `sink`. It also
@@ -507,8 +497,8 @@ instance of a declaration the composer wrote into an image. `main` asks for the 
    way any more.
 
 4. **Stage the grants** (`grants_in`), and find the declaration's ready endpoint among
-   them (`ready_endpoint`). For a packaged driver, `driver_admit` stages its device windows and
-   admits its lines.
+   them (`ready_endpoint`). A driver's windows and lines are its creator's to pass, as any
+   program's.
 5. **Build the task** (`task_build`). `task_create_admit` checks `AUTH_TASKS` again and any
    memory grant. `task_create_declared` takes the declaration's own task record, ends the dead
    incarnation's creator hold, picks the memory domain (`domain_for`), and records the creator.
@@ -518,8 +508,8 @@ instance of a declaration the composer wrote into an image. `main` asks for the 
    creator's scheduling grant and the declaration narrows it to its own ceiling and cores.
 6. **Spawn the entry thread** with `spawn_locked` (Stops 8 to 10), at the declared priority and
    authority, with the grants staged above.
-7. **Publish the console** for a declaration that serves it (Stop 12), claim a driver's lines,
-   and write the task's handle (`task_handle`) to the caller.
+7. **Write the task's handle** (`task_handle`) to the caller, and for a declaration that serves the
+   console end the hand-over its creator began (Stop 12), then start the entry thread.
 
 `creator_tag` records who created the task: only that thread may watch it or end it
 (`task_created_by`). A thread's tag is its pool index plus one. `task_handle` packs the slot
@@ -803,9 +793,8 @@ Slot 0 stays empty, whatever is published (Stop 12). The authority word is seate
 goes to its slot, with the badge it had in the parent.
 
 `sched::add` marks the child READY and links it into a ready queue. A thread of the caller's
-own task is added here. A create's entry thread is added by the create once nothing can fail,
-and a console driver's only after the lock is dropped and the kernel's last console writers
-have finished (`task_create_call`). Creation then follows the rule written above
+own task is added here. A create's entry thread is added by the create once nothing can fail
+(`task_name_and_start`). Creation then follows the rule written above
 `kos::thread::create` in `user/include/kickos/kos.h`: a child that outranks its creator runs
 before the call returns, and one that does not runs once the creator blocks or yields. `sink`
 (priority 12) outranks `main` (priority 2), so `sink` runs before `main`'s `kos_task_create`
@@ -826,7 +815,7 @@ stop:
 (gdb) break kickos::cap_resolve_e if $_streq(c->name, "sink")
 ```
 
-Then seven times: `continue`, `p $k->currents.cells[0]->name`. Trimmed:
+Then six times: `continue`, `p $k->currents.cells[0]->name`. Trimmed:
 
 ```
 Breakpoint 4, kickos::cap_console_publish_through (e=0x20002320 <...>, ...)
@@ -837,17 +826,15 @@ Breakpoint 6, kickos::cap_narrow (c=0x20002b00 <...>, cap_handle=cap_handle@entr
 $3 = "sink", '\000' <repeats 11 times>
 Breakpoint 7, kickos::cap_resolve_e (c=c@entry=0x20002b00 <...>, cap_handle=cap_handle@entry=1, ...)
 $4 = "sink", '\000' <repeats 11 times>
-Breakpoint 5, kickos::handle_close (c=0x20002988 <...>, cap_handle=cap_handle@entry=2, ...)
-$5 = "main", '\000' <repeats 11 times>
 Breakpoint 6, kickos::cap_narrow (c=0x20002988 <...>, cap_handle=cap_handle@entry=1, mask=mask@entry=14, ...)
-$6 = "main", '\000' <repeats 11 times>
+$5 = "main", '\000' <repeats 11 times>
 Breakpoint 3, kickos::sched::add (t=t@entry=0x20002c78 <...>, held=held@entry=...)
-$7 = "main", '\000' <repeats 11 times>
+$6 = "main", '\000' <repeats 11 times>
 ```
 
-The create publishes the console before `sink` (the TCB at `0x20002b00`) is added. `sink`
+`main` publishes the console before `sink` (the TCB at `0x20002b00`) is added. `sink`
 then runs at once: it narrows its grant and parks in its first receive. Only after that does
-`main` close its program capability, narrow its endpoint and add `worker` (the TCB at
+`main` narrow its endpoint and add `worker` (the TCB at
 `0x20002c78`).
 
 **Why, and the contract:** [Reference: architecture, "Object model, capabilities & IPC"](../reference/architecture.md#object-model-capabilities--ipc)
@@ -906,18 +893,21 @@ declaration names none. Its slot 0 is empty, as in every table (Stop 12).
 ("One resolve chokepoint")
 
 ### Stop 12: publishing the console gives every thread its stdout
-**Where:** `kernel/syscall/syscall_thread.cc`, `driver_publish`; `kernel/syscall/cap.cc`,
+**Where:** `kernel/syscall/syscall_thread.cc`, `console_publish_call`; `kernel/syscall/cap.cc`,
 `cap_console_publish_through`, `cap_console_publish`, `cap_console_serve`, `cap_lookup`,
 `stdout_entry_of`
 
-`sink`'s declaration serves the console, so creating it needs `AUTH_CONSOLE`, and its create
-publishes the console through the capability the declaration names as its ready endpoint:
-`main`'s, granted in the create. `driver_publish` calls `cap_console_publish_through`. That
+`sink`'s declaration serves the console, so creating it needs `AUTH_CONSOLE`, and the kernel
+refuses it `-KOS_EBUSY` until its creator hands the console over. `main` does so just before, with
+`kos_console_publish(ep)`: `console_publish_call` calls `cap_console_publish_through`. The
 capability must carry `HANDOUT`. `cap_console_publish` then writes one capability entry of the
 kernel's own, `stdout_entry`: the endpoint, `SIGNAL` alone, badged with the `write` right. It takes
 one reference, so the endpoint outlives every thread's copy. A publisher's capability without `WAIT`
 gains it here and counts as a receiver until the publisher narrows it; `main`'s already holds
-`WAIT`. `cap_console_serve` records that `sink`'s task serves the console.
+`WAIT`. The kernel then takes itself off the device. If the create is refused, the library calls
+`kos_console_publish(KOS_CAP_NONE)` and the kernel puts the console back as it was
+(`console_handover_undo`); if `main` dies first, the kernel does so at its exit. The create marks
+`sink`'s task as the one that serves the console, and `cap_console_serve` opens the endpoint to senders.
 
 That one entry is the stdout of every thread. Slot 0 of a table is always empty, and `cap_lookup`
 never reads it:
@@ -977,8 +967,8 @@ $7 = "worker\000\000\000\000\000\000\000\000\000"
 **Where:** `kernel/syscall/cap.cc`, `handle_close`, `obj_close_protocol`, `endpoint_rights_dropped`,
 `cap_slot_vacate`, `obj_ref_drop`
 
-`main` no longer needs its program capability. `kos_handle_close(prog)` reaches
-`handle_close`:
+The init no longer needs the badged copy of Stop 4 once the watch is armed. `kos_handle_close(copy)`
+reaches `handle_close`:
 
 ```
         CapEntry* e = cap_lookup(c, cap_handle);
@@ -1003,7 +993,7 @@ Four steps:
 
 1. **Look up**, with the same `cap_lookup` as a resolve. A reserved slot cannot be closed.
 2. **The type's close protocol** (`obj_close_protocol`). Most types have nothing to do, a
-   program among them, and none refuses the close. An endpoint counts its receivers and its
+   notification among them, and none refuses the close. An endpoint counts its receivers and its
    `HANDOUT` holders, so `endpoint_rights_dropped` takes this capability's rights off those
    counts. If that leaves no receiver and no `HANDOUT` holder, nobody can serve the endpoint
    any more, and every parked sender is answered `-KOS_ECONNREFUSED` at once (`refuse_senders`)
@@ -1012,33 +1002,33 @@ Four steps:
    goes to the **tail** of the free list. The tail, not the head, so a slot is reused as late
    as possible and its generation turns over slowly.
 4. **Drop the reference** (`obj_ref_drop`): `refs - 1`, and the object is freed when it
-   reaches 0. Destroy-on-last-close. A program is a static record and counts no references.
+   reaches 0. Destroy-on-last-close. Here slot 1 and the watch still hold references.
 
-From the moment of step 3, handle 2 in `main` is stale. If `main` used it again,
+From the moment of step 3, handle 2 in the init is stale. If the init used it again,
 `cap_lookup` would find generation 1 where the handle says 0, and answer `-KOS_EBADF`. When
 slot 2 is reused, its new handle is `0x00010002`, not 2.
 
 **Try it:**
 
 ```
-(gdb) break kickos::handle_close if $_streq(c->name, "main")
+(gdb) break kickos::handle_close
 (gdb) continue
 (gdb) p cap_handle
 $1 = 2
 (gdb) p c->caps[0][2]
-$2 = {obj = 1, obj_gen = 0, type = 7 '\a', seq_lo = 0 '\000', rights = 4 '\004', seq_hi = 0 '\000', gen = 0, badge = 0}
+$2 = {obj = 0, obj_gen = 0, type = 6 '\006', seq_lo = 0 '\000', rights = 7 '\a', seq_hi = 0 '\000', gen = 0, badge = 1}
 (gdb) p c->cap_free_head
 $3 = 4
 (gdb) finish
 Value returned is $4 = 0
 (gdb) p $k->currents.cells[0]->caps[0][2]
-$5 = {obj = 1048580, obj_gen = 0, type = 0 '\000', seq_lo = 0 '\000', rights = 0 '\000', seq_hi = 0 '\000', gen = 1, badge = 0}
+$5 = {obj = 524292, obj_gen = 0, type = 0 '\000', seq_lo = 0 '\000', rights = 0 '\000', seq_hi = 0 '\000', gen = 1, badge = 1}
 (gdb) p $k->currents.cells[0]->cap_free_head
 $6 = 4
 ```
 
-The program capability carries `TRANSFER` alone. After the close the slot's generation is 1,
-its `obj` now holds free-list links (`1048580` is `0x00100004`: previous index 15, the last
+After the close the slot's generation is 1,
+its `obj` now holds free-list links (`524292` is `0x00080004`: previous index 7, the last
 slot, and next index 3), and the free head is unchanged at index 3, because the released slot
 went to the tail.
 
@@ -1132,14 +1122,14 @@ then the reference.
 
 1. **A grant without `TRANSFER`.** In `initdemo`'s `main`, call
    `kos_cap_narrow(ep, KOS_CAP_WAIT | KOS_CAP_SIGNAL | KOS_CAP_HANDOUT)` just before
-   `kos_task_create`. Predict what the create answers and which check in `spawn_locked` says
+   `kos_console_publish`. Predict what the create answers and which check in `spawn_locked` says
    so. Check it with `break kickos::task_create_call`, `finish`, and the returned value
    (`-KOS_EACCES` is -13).
 2. **Widening is refused.** Change the grant mask to `KOS_CAP_WAIT | KOS_CAP_SIGNAL` and keep
    `main`'s full capability. Predict whether the create succeeds, then predict `sink`'s slot 1
    rights before and after `bring_up`'s narrow. Then narrow `main`'s capability to
    `KOS_CAP_SIGNAL | KOS_CAP_TRANSFER` first and predict again.
-3. **A stale handle.** After `kos_handle_close(prog)`, call `kos_handle_close(prog)` again.
+3. **A stale handle.** At the end of `main`, call `kos_handle_close(ep)` twice.
    Predict the answer, then stop in `cap_lookup` and print `cap_handle >> 16` and the slot's
    `gen` to see which comparison refuses it.
 4. **A second create.** Call `kos_task_create` for `sink` a second time while the first is

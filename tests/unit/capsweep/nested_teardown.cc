@@ -173,7 +173,7 @@ namespace kickos
                     << "fixture: the receiver cap took its references";
                 {
                     IrqLock lock;
-                    cap_console_serve(served_by, lock);
+                    testfix::console_serve(served_by, lock);
                 }
                 return handle;
             }

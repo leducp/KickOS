@@ -1053,7 +1053,8 @@ tasks:
     authority: [memory, system, tasks]
 ```
 
-`Walk::boot` first lowers root to the init's priority (2). `Walk::start` then calls `Walk::create`, which asks the kernel to build the
+`Walk::boot` first lowers root to the init's priority (2). `Walk::start` then reaches
+`Walk::create`, which asks the kernel to build the
 task and start it with `kos_task_create`. Then it sets a watch on the task with
 `kos_watch`. Both are ordinary syscalls; [08](08-spawn-and-caps.md) walks them in full. (A create
 answers `-KOS_EAGAIN` while an earlier incarnation of the task is still dying; the init then
@@ -1064,11 +1065,12 @@ watches for the instance to become startable and starts it when the watch report
         p.instance = name(s.task);
         p.cap_count = static_cast<uint8_t>(t.cap_grant_count);
         // ...
-        int rc = kos_task_create(program, &p, &s.handle);
+        return kos_task_create(program(s.task), &p, &s.handle);
 ```
 
-The init names the instance and nothing more about the thread. The kernel finds that
-instance's declaration in the image, takes its priority and authority from it, builds the task,
+The init names the program and the instance and nothing more about the thread. The library
+(`user/src/task_create.cc`) looks the two names up in the composition's table and gives the kernel
+a number, the task's place in it. The kernel reads the declaration of that number in the image, takes its priority and authority from it, builds the task,
 and creates the entry thread itself. Inside the kernel, the thread goes through the same
 `thread_create` and `arch_context_init` you saw in Stop 8: a fabricated frame, unprivileged,
 entry `kickos_program_entry`, the start a program's image header names. The new thread is ready

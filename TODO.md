@@ -41,7 +41,7 @@ another test red, or the entry says what is lost.
       - The selftest arm `mutex_chain_boost`: `MutexTimed` covers it, but Stop 12 of
         `docs/journey/04-mutex.md` and one of its exercises are a debugger session on it. It goes when
         they have another example.
-- [ ] **System call layer.** Before M11.8.4.
+- [ ] **System call layer.**
       - A mapping too long for one pass may fail halfway, and is undone; the page tables are no longer
         reserved first. A higher-priority creator that retries at once gets `-KOS_EAGAIN` until the slain
         thread has run its exit. **Waits for
@@ -137,14 +137,8 @@ another test red, or the entry says what is lost.
 
 ### Creating a task
 
-What the steps M11.8.4 to M11.9.3 of `roadmap.md` still have to settle.
+What the steps M11.8.5 to M11.9.3 of `roadmap.md` still have to settle.
 
-- [ ] **M11.8.4:**
-      - The console is handed over before the driver's create. A create that is refused gives it back, and so
-        does the death of the creator between the two calls. A driver whose other lines cannot be claimed
-        must still be refused while the kernel holds the console, as today.
-      - The init holds a driver's lines while it starts it, so the compose tool counts them for the init.
-      - "Any free instance" becomes a loop in the library, whose order is no longer exact between two creators.
 - [ ] **M11.8.5:** the header is made of the target's words, so the host needs a small reader that widens them.
       The check runs once per linked image, so once per AMP node. A loader will need the same check.
 - [ ] **M11.9.1:**

@@ -57,14 +57,14 @@ namespace
     using kickos::Order;
 
     // Who owns the UART TX register: in USER_OWNED the kernel touches the device on no path.
-    // No path restores KERNEL_OWNED, only a publish leaves RECLAIMED, and nothing leaves
-    // PANICKED.
+    // Only an undone hand-over goes back to KERNEL_OWNED, only a publish leaves RECLAIMED, and
+    // nothing leaves PANICKED.
     enum class ConsoleState : uint8_t
     {
         KERNEL_OWNED, // boot default; buffered ring or polled
-        HANDING_OFF,  // a publish is in progress: NEW kernel writers are refused, the UART is
-                      // still the kernel's, and a writer already inside the bracket finishes
-                      // on it
+        HANDING_OFF,  // from a publish to the start of the driver's task: NEW kernel writers are
+                      // refused, the UART is still the kernel's, and a writer already inside
+                      // the bracket finishes on it
         USER_OWNED,   // a userspace driver owns the UART; kernel chip path DROPS
         RECLAIMED,    // the kernel took the UART back at a driver's death; polled-only
         PANICKED      // a panic took it back for good; polled-only, its writers uncounted
@@ -93,17 +93,19 @@ namespace
 
     // Set by the cap layer when the published console's task ends, and sticky until the reclaim
     // goes through: a refused one, and a hand-off still under way, both leave it for a later
-    // step to act on. Only a new publish retires it (console_handover_begin).
+    // step to act on.
     constinit Atomic<bool, Order::RELAXED> g_console_driver_died = false;
 
-    // In-flight kernel chip writers. A console driver's create enters HANDING_OFF first and then
-    // parks until this is zero, so a writer that raced past a stale device-owning read is off
+    // In-flight kernel chip writers. A publish enters HANDING_OFF first and then parks until
+    // this is zero, so a writer that raced past a stale device-owning read is off
     // the device before the userspace driver touches it. That argument holds ONLY because
     // nothing increments after that flip, which is what chip_writer_enter enforces.
     constinit Atomic<int, Order::RELAXED> g_chip_writers = 0;
 
-    // The thread handing the console over, from its publish's first half to its last step.
+    // The thread handing the console over, from its publish to the start of the driver's task, and
+    // the state its publish found.
     constinit kickos::Thread* g_publisher = nullptr;
+    constinit ConsoleState g_before_publish = ConsoleState::KERNEL_OWNED;
 
     // An ISR's bracket closes before any switch; a thread's can be ended by a slay, whose exit
     // has to leave it (kconsole_slain). Caller holds IrqLock.
@@ -341,24 +343,24 @@ extern "C" int console_handover_refused(void)
 }
 
 // Publish's first half. Leaves the UART kernel-owned so a writer already inside the bracket
-// can finish on it. The caller MUST drain console_chip_writers to zero before
-// console_owner_set_user (console_publish_drain), else that writer lands on the driver's UART,
-// and the drain ends only because of the refusal installed here. A note standing here names
-// the console this publish replaces; one taken from here on names the task this publish serves.
+// can finish on it. The caller MUST drain console_chip_writers to zero before it returns
+// (console_publish_drain), else that writer lands on the driver's UART, and the drain ends only
+// because of the refusal installed here. A driver whose death was noted is reclaimed first: its
+// registers were released, and its exit has yet to come back for the reclaim.
 extern "C" void console_handover_begin(void)
 {
     kickos::IrqLock lock;
     KICKOS_ASSERT(console_handover_refused() == 0);
-    g_console_driver_died = false;
+    console_on_driver_death();
+    g_before_publish = g_console_state;
     g_console_state = ConsoleState::HANDING_OFF;
     g_publisher = kickos::sched::current();
     console_tx_deinit();
 }
 
-// Publish's LAST step. A writer still counted here is one the drain was meant to wait for,
-// and it would finish its message on the driver's UART. A panic during the drain keeps the
-// device. A death noted during the hand-off is acted on here, as console_on_driver_death would
-// have under USER_OWNED.
+// The driver's task starts: the device is its own. A writer still counted here is one the drain
+// was meant to wait for, and it would finish its message on the driver's UART. A panic since the
+// publish keeps the device. A death noted before this is the last driver's, never this task's.
 extern "C" void console_owner_set_user(void)
 {
     KICKOS_ASSERT(console_chip_writers() == 0);
@@ -368,12 +370,9 @@ extern "C" void console_owner_set_user(void)
     {
         return;
     }
+    g_console_driver_died = false;
     g_console_state = ConsoleState::USER_OWNED;
     kickos::console_wake(lock);
-    if (g_console_driver_died)
-    {
-        console_on_driver_death();
-    }
 }
 
 // Every access to the chip-writer count, mutators and reader alike, MUST run under IrqLock:
@@ -962,26 +961,56 @@ namespace kickos
             line_wake(lock);
         }
 #endif
-        // A publisher slain in its drain never hands the console over: it stays the kernel's,
-        // polled, until the next publish, and what the hand-off held goes out now.
-        if (g_publisher == t and g_console_state == ConsoleState::HANDING_OFF)
-        {
-            g_publisher = nullptr;
-            g_console_state = ConsoleState::RECLAIMED;
-            console_held_flush_sync();
-            console_wake(lock);
-        }
     }
 
-    bool console_window_held_outside(Task const* t)
+    bool console_handed_over_by(Thread const* t)
+    {
+        return g_publisher == t and g_console_state == ConsoleState::HANDING_OFF;
+    }
+
+    bool console_handover_undo(Thread const* t)
+    {
+        IrqLock lock;
+        if (not console_handed_over_by(t))
+        {
+            return false;
+        }
+        g_publisher = nullptr;
+        g_console_state = g_before_publish;
+        bool const served = g_before_publish == ConsoleState::USER_OWNED and not g_console_driver_died;
+        if (g_before_publish != ConsoleState::USER_OWNED)
+        {
+            // What the hand-over held goes out now. A driver takes it in its receives.
+            console_held_flush_sync();
+        }
+        // A driver that ended during the hand-over.
+        console_on_driver_death();
+        // One switch, last: a caller slain while switched out runs nothing past it.
+        console_wake(lock, cap_stdout_restore(served, lock));
+        return true;
+    }
+
+    bool console_window_held(void)
     {
         ConsoleWindow const w = console_window();
-        return w.size != 0 and dev_window_held_outside(w.base, w.size, t);
+        return w.size != 0 and not dev_window_free(w.base, w.size);
     }
 
     bool console_window_withheld(uintptr_t base, size_t size, Task const* t)
     {
-        if (not published(g_console_state) or task_serves_console(t))
+        ConsoleState const state = g_console_state;
+        if (not published(state))
+        {
+            return false;
+        }
+        bool taker = task_serves_console(t);
+        if (state == ConsoleState::HANDING_OFF)
+        {
+            // Another task than its caller's: the task a create builds, no other spawn names one.
+            Thread const* const c = sched::current();
+            taker = console_handed_over_by(c) and t != c->task and task_declares_console(t);
+        }
+        if (taker)
         {
             return false;
         }

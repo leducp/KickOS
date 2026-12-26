@@ -29,13 +29,19 @@ namespace kickos::init::driver_path
     // `task`'s ring block (1.1), which its record keeps for every start.
     void reserve(Walk& walk, uint16_t task);
 
-    // Creates packaged driver task `task` from its declaration, with its ring block, its endpoint
-    // and the notification and doorbell this start makes at the places its table entry states,
-    // its watch armed with `badged`, which the walk closes after; a console's handover then
-    // narrows the init's endpoint and waits for the task's readiness or death. Writes the task to
-    // *out, KOS_TASK_NONE for none, and answers 0, PARKED where a past incarnation is in the way
-    // and Walk::park armed its watch with `badged`, or another nonzero for a failed start (1.6).
-    int start(Walk& walk, uint16_t task, kos_cap_t badged, kos_task_t* out);
+    // Creates packaged driver task `task` as any program's, with its ring block, its windows and, at
+    // the places its table entry states, its endpoint and the notification, doorbell and lines this
+    // start makes and claims. The console is handed over ahead of the create of the driver that
+    // takes it, and is the kernel's again where the start fails. Writes the task to *out and the
+    // last kernel call to *step, and answers 0 or its refusal.
+    int start(Walk& walk, uint16_t task, char const** step, kos_task_t* out);
+
+    // The end of a console driver's start, which answered `started`: the init's WAIT on its endpoint
+    // goes, then, for one that started, a wait on its watch, armed through `badged`, until the task
+    // `handle` reads ready or dead. An ended task is waited to its death, so its failed start is
+    // reported once the kernel has its console back: -KOS_ECONNREFUSED. Answers `started` at once
+    // for any other task.
+    int handover(Walk& walk, uint16_t task, int started, kos_task_t handle, kos_cap_t badged);
 
     // Into the create of task `task`: the endpoint of each driver it runs, at the place its table
     // states, and the ring block of the one among them that has one as the task's shared block,

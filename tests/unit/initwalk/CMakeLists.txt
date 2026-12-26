@@ -49,6 +49,7 @@ set(_walk_includes "${CMAKE_CURRENT_SOURCE_DIR}" "${PROJECT_SOURCE_DIR}/system/i
 kickos_add_unit_test(NAME init_walk
   SOURCES walk_rules.cc walk_cost.cc fake_rules.cc driver_rules.cc harness.cc drivers.cc fake_kernel.cc ${_outputs}
           ${_walk_sources} "${PROJECT_SOURCE_DIR}/system/init/compose/driver_path.cc"
+          "${PROJECT_SOURCE_DIR}/system/init/compose/driver_stage.cc"
   INCLUDES ${_walk_includes}
   DEFINITIONS KICKOS_INITWALK_NO_DRIVERS=0)
 # The systems naming no driver, walked against the trivial driver path a system target links

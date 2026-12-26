@@ -40,15 +40,12 @@ namespace kickos
         // reached it.
         extern bool g_kconsole_waits;
         extern uint32_t g_kconsole_writes;
-        // How many console handovers a create began and finished.
+        // How many console handovers a publish began and a create finished.
         extern uint32_t g_handovers_begun;
         extern uint32_t g_handovers_done;
-        // What console_owner_set_user runs once before it counts, a console driver's create
-        // standing past its publish with the lock released; null for nothing.
+        // What console_owner_set_user runs once before it counts, a console driver's create at its
+        // last step; null for nothing.
         extern void (*g_handover_probe)(void);
-        // What console_handover_begin runs once, a console driver's create standing just past
-        // its publish with the lock still held; null for nothing.
-        extern void (*g_handover_begin_probe)(void);
         // The kernel console's own transmit line, or -1 for none.
         extern int g_console_line;
         // The device apertures arch_window_apertures answers, which hold no console window: one

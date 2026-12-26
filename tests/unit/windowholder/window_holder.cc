@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// dev_window_free and dev_window_held_outside over the real thread pool: a live thread holding
+// dev_window_free and dev_window_held_by over the real thread pool: a live thread holding
 // an overlapping device region holds the window, an exited one and an adjacent region do not,
 // and only a holder outside the task asked about counts against it.
 
@@ -64,22 +64,12 @@ namespace
     };
 }
 
-TEST_F(WindowHolder, a_holder_inside_the_task_asked_about_is_not_outside_it)
+TEST_F(WindowHolder, a_blocked_holder_is_found_and_told_from_another_task_s)
 {
     holder(0, task(1), WINDOW, ThreadState::BLOCKED);
     EXPECT_FALSE(kickos::dev_window_free(WINDOW, SIZE));
-    EXPECT_FALSE(kickos::dev_window_held_outside(WINDOW, SIZE, task(1)));
-    EXPECT_TRUE(kickos::dev_window_held_outside(WINDOW, SIZE, task(2)));
     EXPECT_TRUE(kickos::dev_window_held_by(WINDOW, SIZE, task(1)));
     EXPECT_FALSE(kickos::dev_window_held_by(WINDOW, SIZE, task(2)));
-}
-
-TEST_F(WindowHolder, one_holder_outside_among_members_is_outside)
-{
-    holder(0, task(1), WINDOW, ThreadState::READY);
-    holder(1, task(2), WINDOW + SIZE / 2u, ThreadState::RUNNING);
-    EXPECT_TRUE(kickos::dev_window_held_outside(WINDOW, SIZE, task(1)));
-    EXPECT_TRUE(kickos::dev_window_held_outside(WINDOW, SIZE, task(2)));
 }
 
 TEST_F(WindowHolder, an_exited_thread_and_an_adjacent_window_hold_nothing)
@@ -87,6 +77,5 @@ TEST_F(WindowHolder, an_exited_thread_and_an_adjacent_window_hold_nothing)
     holder(0, task(2), WINDOW, ThreadState::EXITED);
     holder(1, task(2), WINDOW + SIZE, ThreadState::READY);
     EXPECT_TRUE(kickos::dev_window_free(WINDOW, SIZE));
-    EXPECT_FALSE(kickos::dev_window_held_outside(WINDOW, SIZE, task(1)));
     EXPECT_FALSE(kickos::dev_window_held_by(WINDOW, SIZE, task(2)));
 }

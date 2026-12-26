@@ -226,10 +226,9 @@ with `line_bind(line, irq_event_isr, b)`. The line stays **masked**: the claim d
 In `t_irqdrv`, `main` claims, because `main` holds `AUTH_IRQ` and the driver does not. It then
 gives the driver a copy of the capability with `KOS_CAP_WAIT` only. The driver can wait on the line
 and acknowledge it, but cannot raise it or pass it on. A real system gives a driver its lines in
-one of two ways. A driver task the composition declares gets them from the kernel at its create
-(`driver_lines` in `kernel/syscall/syscall_thread.cc`), claimed into its entry thread and already
-attached to its notification. A task that hosts drivers itself claims them with `kos_irq_claim`
-and delegates them (`system/init/compose/driver_task.cc`).
+the same way. Whoever starts the driver claims them with `kos_irq_claim`, attaches each to the
+driver's notification and delegates them: the init for a driver with a task of its own, the entry
+thread of the task otherwise. Both run the same code (`system/init/compose/driver_stage.cc`).
 
 **Try it:** `break kickos::irq_claim if $r1 == 12`, `continue`, `finish`, then look at the
 binding. (The condition reads the line from `r1`: at that breakpoint gdb cannot name the
@@ -280,7 +279,7 @@ several sources at once (two lines, and a "doorbell" a service thread rings) and
 by the bits it gets back.
 
 `notify_for_line` in the self-test makes the line one of those sources with
-`kos_watch(KOS_WATCH_IRQ, KOS_IRQ_FIRED, line, note, 0, nullptr)`. In the kernel, `watch_irq`
+`kos_watch(KOS_WATCH_IRQ, KOS_IRQ_FIRED, line, note, nullptr)`. In the kernel, `watch_irq`
 checks that the line capability carries `KOS_CAP_WAIT` and that the line raises no notification
 yet (a second watch is `-KOS_EBUSY`), resolves the notification capability, which must carry
 `KOS_CAP_SIGNAL`, and takes its badge bit (an unbadged capability means bit 0). `irq_watch_arm`

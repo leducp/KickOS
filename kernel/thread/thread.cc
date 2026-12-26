@@ -140,11 +140,6 @@ namespace kickos
         }
     }
 
-    bool dev_window_held_outside(uintptr_t base, size_t size, Task const* t)
-    {
-        return dev_window_held(base, size, t, false);
-    }
-
     bool dev_window_held_by(uintptr_t base, size_t size, Task const* t)
     {
         return dev_window_held(base, size, t, true);
@@ -152,7 +147,7 @@ namespace kickos
 
     bool dev_window_free(uintptr_t base, size_t size)
     {
-        return not dev_window_held_outside(base, size, nullptr);
+        return not dev_window_held(base, size, nullptr, false);
     }
 
     bool memory_type_free(uintptr_t base, size_t size, uint32_t attr, Thread const* except)

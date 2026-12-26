@@ -162,7 +162,6 @@ namespace kickos
                              MAIN_PRIO,
                              MAIN_PRIO,
                              0u,
-                             0u,
                              KICKOS_SEAM_DECL_BUDGETS};
             }
             return d;

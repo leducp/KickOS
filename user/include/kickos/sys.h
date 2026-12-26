@@ -440,6 +440,28 @@ int kos_thread_set_priority(uint8_t priority);
 // EBADF, EPERM (a task the caller did not create), ENOSYS (one-core kernel).
 int kos_task_cores(kos_task_t task);
 
+// Hand the console over ahead of the create of the driver that takes it. From this call on
+// standard output is endpoint `ep`, where a sender waits for the driver, and the kernel is off the
+// device: no line of its own goes out, but a panic still does. The kernel's interrupt line is free
+// for this caller to claim. The driver's own create then ends the hand-over, `ep` its declaration's
+// ready endpoint, and only that driver's task is given the console's registers. Until then this
+// thread writes nothing to standard output: it holds KOS_CAP_WAIT on `ep`, so it would wait on
+// itself.
+// The hand-over is undone by KOS_CAP_NONE in place of `ep`, by a kos_task_create of this thread
+// that is refused, whatever program it names, or by this thread's death. The console and standard
+// output are then what they were, a live driver's included, but for the kernel's own console, which
+// writes polled from then on. A writer that waited on `ep` through its standard output goes where
+// that goes: to the endpoint it names again, or awake to write again, its kos_send answering 0.
+// `ep` holds KOS_CAP_WAIT and KOS_CAP_HANDOUT after it: drop WAIT (kos_cap_narrow) once the driver
+// serves, or a sender never learns of its end.
+// Waits for the kernel's writers to leave the device. Returns 0, or the first of: -KOS_EPERM (no
+// KOS_AUTH_CONSOLE, or KOS_CAP_NONE, which asks for no authority, from a thread with no hand-over
+// under way), -KOS_EBADF (no such
+// endpoint), -KOS_EACCES (no KOS_CAP_HANDOUT), -KOS_EBUSY (another hand-over under way, a panic, or
+// a live thread, a dying driver's among them, holds the console's registers) or -KOS_EOVERFLOW (the
+// endpoint's counts).
+int kos_console_publish(kos_cap_t ep);
+
 // The number of the declared task `instance` of `program`, or of the program's first where
 // `instance` is NULL, or -KOS_ENOENT: what a KOS_WATCH_INSTANCE watch names. Read from the
 // composition's table, which every image holds: no system call. A driver hosted in another task is no
@@ -457,11 +479,11 @@ int kos_instance_find(char const* program, char const* instance);
 // KOS_AUTH_TASKS and every authority bit, the ceiling and the cores the declaration names; only the
 // init starts a task declared `start: init`. An instance is live from its create until it is dead.
 // A declaration naming a ready endpoint takes it from params->caps, and a KOS_WATCH_TASK watch
-// reports a first receive on it even when armed after it. A packaged driver's declaration takes no
-// params->windows: the kernel seats its device windows on the entry thread, claims its lines into
-// the entry thread's table at the slots it names, bound to the notification it names in
-// params->caps, and publishes a declared console through the creator's capability on the ready
-// endpoint, which then holds WAIT until the creator narrows it (kos_cap_narrow).
+// reports a first receive on it even when armed after it. A packaged driver is created as any
+// program is: its creator, the init, passes its windows and its claimed lines. One that takes the
+// console is created by the thread that handed it over (kos_console_publish), on the endpoint it
+// handed it over on. Any refusal of this call, -KOS_EAGAIN included, undoes that thread's hand-over:
+// it hands the console over again before it creates the driver again.
 // The task runs its declaration's own image, whose statics start from the image at every create,
 // and only its own threads add threads to it: kos_thread_create naming it from another task
 // answers -KOS_EPERM. A create ends the dead incarnation's creator hold, whose handle then answers
@@ -470,25 +492,26 @@ int kos_instance_find(char const* program, char const* instance);
 // params->pins are pins the creator's task holds and lends the new one, which has them until it,
 // or a task that lent them, is dead: -KOS_EACCES for one the creator's task does not hold.
 // Never waits: an instance whose last incarnation has ended and is not yet dead, its members
-// still running to their deaths or sweeping, a declared line still retiring from its last holder,
-// or an IRQ binding the last incarnation released still retiring, answers -KOS_EAGAIN, and a
-// KOS_WATCH_INSTANCE watch reports when it can start again.
+// still running to their deaths or sweeping, or an IRQ binding the last incarnation released still
+// retiring, answers -KOS_EAGAIN, and a KOS_WATCH_INSTANCE watch reports when it can start again. A
+// declared line still retiring from its last holder answers its claim the same way, and holds the
+// watch back too.
 // The params, the names, argv and its strings are read in the caller, and out_task is cleared there: a
 // bad pointer among them faults it.
 // Returns 0 and out_task, or KOS_TASK_NONE and one of these, or of kos_thread_create's codes, whose
 // refusals of the block, the stack, the windows and the capabilities hold here too. The first
 // refusal answers, in the order: in the caller, `program` or the params NULL, the params misaligned,
-// no such program or instance, argv past its bounds; then in the kernel, out_task, the
-// declaration's (EPERM, then EBUSY or EAGAIN for an instance in the way), then the parameters':
+// no such program or instance, argv past its bounds; then in the kernel, out_task, no
+// KOS_AUTH_TASKS, the declaration's own rights, an instance in the way, a console not handed over,
+// the capabilities, the ready endpoint, the block, the pins, then as kos_thread_create.
 //   -KOS_EFAULT  a pointer in the params that the kernel reads: caps, cap_dest, windows or pins.
 //   -KOS_ENOENT  no such program, or no declared instance of that name.
 //   -KOS_EPERM   no KOS_AUTH_TASKS, an `init` instance and a caller other than the init, a declared
 //                authority bit, ceiling or core the caller does not hold, a declared device without
-//                KOS_AUTH_MEMORY, line without KOS_AUTH_IRQ or console without KOS_AUTH_CONSOLE, or
-//                a line the kernel owns.
-//   -KOS_EBUSY   the named instance is live, a declared line or window or a pin the init gives is
-//                held, the console is being handed over, or the block is mapped elsewhere with
-//                another memory type.
+//                KOS_AUTH_MEMORY, line without KOS_AUTH_IRQ or console without KOS_AUTH_CONSOLE.
+//   -KOS_EBUSY   the named instance is live, a window or a pin the init gives is held, a console
+//                driver whose creator has not handed the console over, or the block is mapped
+//                elsewhere with another memory type.
 //   -KOS_ENOMEM  a pool is full.
 //   -KOS_EAGAIN  as above, or a budget.
 //   -KOS_EACCES  a pin the creator's task does not hold.
@@ -496,9 +519,8 @@ int kos_instance_find(char const* program, char const* instance);
 //   -KOS_EINVAL  `program`, the params or out_task NULL, one of the last two misaligned, argv past
 //                KICKOS_ARGV_MAX bytes or KICKOS_MAX_ARGC strings, or lengthened by another thread
 //                as they are copied, the pins misaligned or one the chip has not, a ready endpoint
-//                or the lines' notification missing from the caps, windows passed to a packaged
-//                driver's declaration, or more windows than KICKOS_MAX_THREAD_WINDOWS, the caller's
-//                or the declaration's.
+//                missing from the caps, a console driver's that is not the one handed over, or more
+//                windows than KICKOS_MAX_THREAD_WINDOWS.
 // With no instance named and every one in the way: -KOS_EAGAIN where one answers it, else the first
 // refusal that is not -KOS_EBUSY, which says that every instance answered it.
 int kos_task_create(char const* program, struct kos_task_params const* params,

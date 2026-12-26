@@ -53,9 +53,8 @@ namespace
         EXPECT_EQ(seam::grant_endpoint(seam::task("sensor"), "/svc/sensor"), CAP0 + 1u);
     }
 
-    // A packaged driver's descriptor places its capabilities, so those grants name no slot. The
-    // endpoint it serves is at its entry thread's place of it.
-    TEST_F(Lookup, a_packaged_drivers_capability_grants_answer_invalid_but_its_served_endpoint)
+    // The endpoint a packaged driver serves and its line are at its entry thread's places of them.
+    TEST_F(Lookup, a_packaged_driver_s_endpoint_and_line_are_where_its_entry_thread_holds_them)
     {
         EXPECT_EQ(seam::grant_endpoint(seam::task("console"), "/svc/console"), CAP0 + 2u)
             << "after the notification and the line thread 0 holds";
@@ -66,10 +65,9 @@ namespace
             kos_self_t const* const driver = seam::task(name);
             EXPECT_EQ(seam::grant_endpoint(driver, "/svc/sensor"), KOS_CAP_NONE);
             EXPECT_EQ(seam::grant_notify(driver, "/init/events"), KOS_CAP_NONE);
-            kos_line_t const irq = seam::grant_irq(driver, "irq");
-            EXPECT_EQ(irq.cap, KOS_CAP_NONE);
-            EXPECT_EQ(irq.index, KOS_TABLE_NONE);
+            EXPECT_EQ(seam::grant_irq(driver, "rx").cap, KOS_CAP_NONE) << "no line of that name";
         }
+        EXPECT_EQ(seam::grant_irq(seam::task("console"), "irq").cap, CAP0 + 1u);
         EXPECT_TRUE(seam::asked.empty());
     }
 

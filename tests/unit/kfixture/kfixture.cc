@@ -59,8 +59,9 @@ namespace kickos
 
     // The pairing lives beside the receive in syscall_ipc.cc, which only the IPC fixtures compile:
     // here no receive parks.
-    __attribute__((weak)) void endpoint_pair_waiting(Endpoint*, Held)
+    __attribute__((weak)) Thread* endpoint_pair_waiting(Endpoint*, Held)
     {
+        return nullptr;
     }
 
     namespace testfix
@@ -111,6 +112,7 @@ namespace kickos
         char const* g_fault_fmt[FAULT_FMT_MAX] = {};
         uint32_t g_fault_fmts = 0;
         bool g_console_window_held = false;
+        Thread const* g_handed_over_by = nullptr;
         void (*g_domain_for_probe)() = nullptr;
         uint32_t g_parked = 0;
         uintptr_t g_periph_disabled[PERIPH_RECORD_MAX] = {};
@@ -513,6 +515,7 @@ namespace kickos
             g_console_reclaimed = 0;
             g_fault_fmts = 0;
             g_console_window_held = false;
+            g_handed_over_by = nullptr;
             g_domain_for_probe = nullptr;
             g_parked = 0;
             for (uintptr_t& b : g_periph_disabled)

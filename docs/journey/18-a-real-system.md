@@ -280,10 +280,11 @@ capability on, and can hand out the rights it no longer holds, but it can never 
 driver thread will be the endpoint's only receiver. That matters again in Stop 12.
 
 `Walk::scan` goes through the tasks in file order. The driver uses nothing, so it starts first.
-Because its table entry names a driver, `Walk::start` calls `driver_path::start`, which creates
-the task from its declaration with `kos_task_create`, passing the endpoint with
+Because its table entry names a driver, `Walk::attempt` calls `driver_path::start`, which creates
+the task with `kos_task_create`, passing the endpoint with
 `KOS_CAP_WAIT | KOS_CAP_TRANSFER` (the init can hand out a right it does not hold because it kept
-`KOS_CAP_HANDOUT`), and the task's pins, then arms its watch. The kernel seats the declared window
+`KOS_CAP_HANDOUT`), the window its table entry states and the task's pins, and the walk then arms its
+watch. The kernel seats the window
 `{0x4002C000, 0x40}` on the task's entry thread, records the task as the holder of each pin and
 starts the thread at priority 12. That thread runs `kickos_driver_task`, which takes the
 `kos_driver_instance` its table entry points at (the window's place and `/raw` path, its lines), adds

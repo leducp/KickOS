@@ -115,8 +115,9 @@ namespace kickos
     void pi_raise(Thread* o, uint8_t p, Held held);
     void pi_settle(Thread* o, Held held);
 
-    // Wake every thread parked on the console.
-    void console_wake(Held held);
+    // Wake every thread parked on the console, then reschedule for the highest of them and `top`, one
+    // the caller readied itself.
+    void console_wake(Held held, Thread* top = nullptr);
 
     // A publish's drain: returns once every kernel chip writer counted before its handover began
     // has left, parked until the last one's leave wakes it. A cancel does not end it: those

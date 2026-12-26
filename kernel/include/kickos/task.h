@@ -283,6 +283,8 @@ namespace kickos
     void task_console_serve(Task* t);
     // Whether `t` serves the published console, its task not yet ended. Null-safe: false.
     bool task_serves_console(Task const* t);
+    // Whether the declaration `t` runs takes the console. Null-safe: false.
+    bool task_declares_console(Task const* t);
     // A member released from `t` has swept its capabilities: true when that leaves the record
     // empty with no member sweeping, also where the slot was freed during the sweep, its
     // creator's hold gone. Caller holds IrqLock.

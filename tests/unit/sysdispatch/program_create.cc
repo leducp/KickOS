@@ -81,10 +81,10 @@ namespace
     // the line authority; back as the init starts it, declared `restart`.
     Decls const DECLS = {
         {
-            {name_at(0), 0u, 0u, 0u, 1024u, 0u, 0u, PRIO_PEER, PRIO_PEER, 0u, 0u, KICKOS_SEAM_DECL_BUDGETS},
-            {name_at(5), 0u, 0u, 0u, 1024u, 0u, KOS_DECL_ON_REQUEST, PRIO_PEER, PRIO_PEER, 0u, 0u, KICKOS_SEAM_DECL_BUDGETS},
-            {name_at(11), 0u, 0u, KOS_AUTH_IRQ, 1024u, 0u, KOS_DECL_ON_REQUEST, PRIO_PEER, PRIO_PEER, 0u, 0u, KICKOS_SEAM_DECL_BUDGETS},
-            {name_at(17), 0u, 0u, 0u, 1024u, 0u, KOS_DECL_RESTARTS, PRIO_PEER, PRIO_PEER, 0u, 0u, KICKOS_SEAM_DECL_BUDGETS},
+            {name_at(0), 0u, 0u, 0u, 1024u, 0u, 0u, PRIO_PEER, PRIO_PEER, 0u, KICKOS_SEAM_DECL_BUDGETS},
+            {name_at(5), 0u, 0u, 0u, 1024u, 0u, KOS_DECL_ON_REQUEST, PRIO_PEER, PRIO_PEER, 0u, KICKOS_SEAM_DECL_BUDGETS},
+            {name_at(11), 0u, 0u, KOS_AUTH_IRQ, 1024u, 0u, KOS_DECL_ON_REQUEST, PRIO_PEER, PRIO_PEER, 0u, KICKOS_SEAM_DECL_BUDGETS},
+            {name_at(17), 0u, 0u, 0u, 1024u, 0u, KOS_DECL_RESTARTS, PRIO_PEER, PRIO_PEER, 0u, KICKOS_SEAM_DECL_BUDGETS},
         },
         "main\0peer0\0peer1\0back",
     };

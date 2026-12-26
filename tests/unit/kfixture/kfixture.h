@@ -90,8 +90,10 @@ namespace kickos
         constexpr uint32_t FAULT_FMT_MAX = 8;
         extern char const* g_fault_fmt[FAULT_FMT_MAX];
         extern uint32_t g_fault_fmts;
-        // What console_window_held_outside answers. Reset clears it.
+        // What console_window_held answers. Reset clears it.
         extern bool g_console_window_held;
+        // The thread console_handed_over_by answers for. Reset clears it.
+        extern Thread const* g_handed_over_by;
         // Run once by the next domain_for, as a sibling on another core would act while a create
         // builds its task. Reset clears it.
         extern void (*g_domain_for_probe)();

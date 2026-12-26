@@ -294,8 +294,7 @@ namespace kickos
                 else if (g[k].kind == KOS_DECL_LINE)
                 {
                     lines++;
-                    if ((b.line_ok != nullptr and not b.line_ok(g[k].line))
-                        or (g[k].trigger & ~static_cast<uint8_t>(KOS_IRQ_LEVEL)) != 0)
+                    if (b.line_ok != nullptr and not b.line_ok(g[k].line))
                     {
                         return ImageCheck::DECL_LINE;
                     }
@@ -309,9 +308,7 @@ namespace kickos
             {
                 return ImageCheck::DECL_WINDOWS;
             }
-            // A driver's lines are bound to a notification its create names.
-            if (lines > b.lines_max
-                or (lines != 0 and (d.flags & KOS_DECL_DRIVER) != 0 and d.notify == 0))
+            if (lines > b.lines_max)
             {
                 return ImageCheck::DECL_LINES;
             }
@@ -354,21 +351,12 @@ namespace kickos
                 {
                     return ImageCheck::DECL_CORES;
                 }
-                uint16_t const known = KOS_DECL_CONSOLE | KOS_DECL_DRIVER | KOS_DECL_ON_REQUEST
-                                       | KOS_DECL_RESTARTS;
-                // A driver any creator may start holds no device, port or line, and takes the
-                // console.
-                bool const driver_on_request =
-                    (d.flags & (KOS_DECL_DRIVER | KOS_DECL_ON_REQUEST))
-                    == (KOS_DECL_DRIVER | KOS_DECL_ON_REQUEST);
-                if ((d.flags & ~known) != 0
-                    or (driver_on_request
-                        and (d.grant_count != 0 or (d.flags & KOS_DECL_CONSOLE) == 0)))
+                uint16_t const known = KOS_DECL_CONSOLE | KOS_DECL_ON_REQUEST | KOS_DECL_RESTARTS;
+                if ((d.flags & ~known) != 0)
                 {
                     return ImageCheck::DECL_FLAGS;
                 }
-                if (not aligned(d.stack, b.stack_align)
-                    or (d.stack == 0 and (d.flags & KOS_DECL_DRIVER) == 0))
+                if (not aligned(d.stack, b.stack_align))
                 {
                     return ImageCheck::DECL_STACK;
                 }

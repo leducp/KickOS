@@ -4,7 +4,8 @@
 // A packaged driver's bring-up in its own task, from the task's entry: the driver a declaration
 // names, and the drivers a task hosts. Linked into every task's image, never the init's.
 
-#include <kickos/board_config.h>
+#include "driver_stage.h"
+
 #include <kickos/sys/driver_service.h>
 #include <kickos/sys/emit.h> // kconsole_write_all
 #include <kickos/sys/image.h>
@@ -15,6 +16,8 @@
 
 // Every task image takes it, a program's included.
 KOS_IMAGE_SYSTEM_OBJECT()
+
+namespace driver_stage = kickos::driver_stage;
 
 namespace
 {
@@ -33,50 +36,18 @@ namespace
         return Table{tasks, grants, kos_table_strings(header)};
     }
 
-    // What a hosted driver's staging made, closed once its threads hold their own copies.
-    struct Staged
-    {
-        kos_cap_t at[KICKOS_MAX_SPAWN_GRANTS];
-        kos_cap_t ep;
-        kos_cap_t note;
-        kos_window windows[KICKOS_MAX_THREAD_WINDOWS];
-        uint8_t window_count;
-    };
-
-    void close_staged(Staged const& st)
-    {
-        for (kos_cap_t const cap : st.at)
-        {
-            if (cap != KOS_CAP_NONE)
-            {
-                (void)kos_handle_close(cap);
-            }
-        }
-        bool placed = false;
-        for (kos_cap_t const cap : st.at)
-        {
-            if (cap == st.note)
-            {
-                placed = true;
-            }
-        }
-        if (st.note != KOS_CAP_NONE and not placed)
-        {
-            (void)kos_handle_close(st.note);
-        }
-    }
-
     // The kernel console until a console is published, then the host's stdout.
     void hosted_say(char const* s)
     {
         kickos::kconsole_write_all(s, strlen(s));
     }
 
-    int hosted_fail(char const* name, char const* msg)
+    int hosted_fail(char const* name, char const* what, char const* msg)
     {
         hosted_say("[");
         hosted_say(name);
         hosted_say("] ERROR: ");
+        hosted_say(what);
         hosted_say(msg);
         return -1;
     }
@@ -89,98 +60,18 @@ namespace
                                    + kickos::driver::KOS_DRV_READY_WAIT));
     }
 
-    // Stages hosted record `h` of task `host` as its own task's create and init would: the
-    // endpoint the init passed the host, the notification and its doorbell, each line claimed and
-    // bound to its bit, and the windows thread 0 takes.
-    int stage(Table const& tb, uint16_t host, kos_table_task const& h, uint16_t index, Staged* st)
+    // The endpoint of the driver record `index` names among what the init passed task `t`.
+    kos_cap_t endpoint_of(Table const& tb, kos_table_task const& t, uint16_t index)
     {
-        char const* const name = &tb.strings[h.name];
-        kos_table_task const& t = tb.tasks[host];
-        for (uint16_t k = 0; k < h.grant_count; k++)
+        for (uint16_t j = 0; j < t.grant_count; j++)
         {
-            kos_table_grant const& g = tb.grants[h.first_grant + k];
-            if (g.cap_slot == KOS_TABLE_NONE or g.kind == KOS_GRANT_LINE)
+            kos_table_grant const& e = tb.grants[t.first_grant + j];
+            if (e.kind == KOS_GRANT_ENDPOINT_HOSTED and e.target == index)
             {
-                continue;
-            }
-            uint16_t const at = static_cast<uint16_t>(g.cap_slot - KOS_SPAWN_DELEGATED_CAP0);
-            if (g.kind == KOS_GRANT_ENDPOINT_SERVE)
-            {
-                for (uint16_t j = 0; j < t.grant_count; j++)
-                {
-                    kos_table_grant const& e = tb.grants[t.first_grant + j];
-                    if (e.kind == KOS_GRANT_ENDPOINT_HOSTED and e.target == index)
-                    {
-                        st->at[at] = static_cast<kos_cap_t>(e.cap_slot);
-                    }
-                }
-                if (st->at[at] == KOS_CAP_NONE)
-                {
-                    return hosted_fail(name, "the task it runs in holds no endpoint of it\n");
-                }
-                st->ep = st->at[at];
-                continue;
-            }
-            if (g.kind != KOS_GRANT_NOTIFICATION)
-            {
-                continue;
-            }
-            if (st->note == KOS_CAP_NONE and kos_notify_create(&st->note) != 0)
-            {
-                return hosted_fail(name, "kos_notify_create failed\n");
-            }
-            if (g.badge == 0u)
-            {
-                st->at[at] = st->note;
-            }
-            else if (kos_notify_badge(st->note, g.badge - 1u, &st->at[at]) != 0)
-            {
-                return hosted_fail(name, "kos_notify_badge of the doorbell failed\n");
+                return static_cast<kos_cap_t>(e.cap_slot);
             }
         }
-        uint16_t line = 0;
-        for (uint16_t k = 0; k < h.grant_count; k++)
-        {
-            kos_table_grant const& g = tb.grants[h.first_grant + k];
-            if (g.kind == KOS_GRANT_WINDOW)
-            {
-                kos_window& w = st->windows[g.window];
-                w.base = static_cast<uintptr_t>(g.base);
-                w.size = g.size;
-                w.kind = KOS_WINDOW_DEVICE;
-                w.flags = g.flags;
-                if (st->window_count <= g.window)
-                {
-                    st->window_count = static_cast<uint8_t>(g.window + 1u);
-                }
-                continue;
-            }
-            if (g.kind != KOS_GRANT_LINE or g.cap_slot == KOS_TABLE_NONE)
-            {
-                continue;
-            }
-            uint16_t const at = static_cast<uint16_t>(g.cap_slot - KOS_SPAWN_DELEGATED_CAP0);
-            if (kos_irq_claim(g.line, g.flags & KOS_IRQ_LEVEL, &st->at[at]) != 0)
-            {
-                return hosted_fail(name, "kos_irq_claim failed\n");
-            }
-            if (st->note != KOS_CAP_NONE)
-            {
-                kos_cap_t bit = KOS_CAP_NONE;
-                if (kos_notify_badge(st->note, line, &bit) != 0)
-                {
-                    return hosted_fail(name, "kos_notify_badge of a line failed\n");
-                }
-                int const rc = kos_watch(KOS_WATCH_IRQ, KOS_IRQ_FIRED, st->at[at], bit, nullptr);
-                (void)kos_handle_close(bit);
-                if (rc != 0)
-                {
-                    return hosted_fail(name, "kos_watch of a line failed\n");
-                }
-            }
-            line++;
-        }
-        return 0;
+        return KOS_CAP_NONE;
     }
 }
 
@@ -204,15 +95,14 @@ extern "C" void kickos_driver_hosted(kos_task_args const* args)
         {
             continue;
         }
-        Staged st = {};
-        for (kos_cap_t& cap : st.at)
-        {
-            cap = KOS_CAP_NONE;
-        }
-        st.ep = KOS_CAP_NONE;
-        st.note = KOS_CAP_NONE;
         // Its lines are claimed on the host's core, which admission makes the driver's.
-        int rc = stage(tb, host, h, i, &st);
+        driver_stage::Stage st;
+        int rc = driver_stage::stage(tb.grants + h.first_grant, h.grant_count,
+                                     endpoint_of(tb, tb.tasks[host], i), false, &st);
+        if (rc != 0)
+        {
+            rc = hosted_fail(&tb.strings[h.name], st.step, " failed\n");
+        }
         if (rc == 0)
         {
             kos_driver_start start = {};
@@ -229,9 +119,10 @@ extern "C" void kickos_driver_hosted(kos_task_args const* args)
         }
         if (rc == 0 and probe(st.ep) < 0)
         {
-            rc = hosted_fail(&tb.strings[h.name], "its endpoint never took the readiness probe\n");
+            rc = hosted_fail(&tb.strings[h.name], "its endpoint", " never took the readiness probe\n");
         }
-        close_staged(st);
+        driver_stage::unstage(st);
+        (void)kos_handle_close(st.ep);
         if (rc != 0)
         {
             kos_exit(1);

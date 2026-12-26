@@ -346,7 +346,31 @@ TEST(ConsoleHeldStore, TheConsoleWindowIsWithheldFromOtherTasksWhilePublished)
         kickos::Task const* const other = nullptr;
         EXPECT_FALSE(kickos::console_window_withheld(0x40000080u, 0x10u, other))
             << "withheld before any publish";
-        publish();
+        consoleseam::g_current = thread(2);
+        {
+            kickos::IrqLock lock;
+            console_handover_begin();
+        }
+        consoleseam::g_serves_console = true;
+        EXPECT_TRUE(kickos::console_window_withheld(0x40000080u, 0x10u, other))
+            << "given to the driver the hand-over replaces";
+        consoleseam::g_serves_console = false;
+        consoleseam::g_declares_console = true;
+        kickos::Task driver = {};
+        EXPECT_FALSE(kickos::console_window_withheld(0x40000080u, 0x10u, &driver))
+            << "withheld from the task its publisher creates for it";
+        kickos::Thread* const publisher = consoleseam::g_current;
+        consoleseam::g_current = thread(1);
+        EXPECT_TRUE(kickos::console_window_withheld(0x40000080u, 0x10u, &driver))
+            << "given to a console driver another thread creates";
+        consoleseam::g_current = publisher;
+        publisher->task = &driver;
+        EXPECT_TRUE(kickos::console_window_withheld(0x40000080u, 0x10u, &driver))
+            << "given to a thread of the publisher's own task";
+        publisher->task = nullptr;
+        console_owner_set_user();
+        EXPECT_TRUE(kickos::console_window_withheld(0x40000080u, 0x10u, other));
+        consoleseam::g_declares_console = false;
         EXPECT_TRUE(kickos::console_window_withheld(0x40000080u, 0x10u, other));
         EXPECT_TRUE(kickos::console_window_withheld(0x3FFFFF00u, 0x200u, other));
         EXPECT_FALSE(kickos::console_window_withheld(0x40000100u, 0x100u, other));

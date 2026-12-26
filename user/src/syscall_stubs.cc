@@ -256,6 +256,11 @@ int kos_watch(enum kos_watch_kind kind, uint32_t events, uintptr_t source, kos_c
     return value_call(out_watch, KOS_SYS_WATCH, spec, source, notify_cap);
 }
 
+int kos_console_publish(kos_cap_t ep)
+{
+    return static_cast<int>(arch_syscall(KOS_SYS_CONSOLE_PUBLISH, ep, 0, 0, 0, 0));
+}
+
 int kos_task_state(kos_task_t task, int* status)
 {
     if (status != nullptr and not out_word_ok(status))

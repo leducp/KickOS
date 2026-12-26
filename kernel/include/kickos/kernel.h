@@ -60,18 +60,23 @@ namespace kickos
     // unarmed, full or with no TX interrupt. It never waits on the device: at most its first byte
     // goes to a free TX slot, to start the drain.
     int kconsole_isr_record(char const* buf, size_t n);
-    // A thread ended inside its record, its kernel console write or its hand-off never reaches
-    // their ends: its open record is dropped, its line and its chip-writer bracket left, and its
-    // hand-off abandoned, the console then the kernel's, polled.
+    // A thread ended inside its record or its kernel console write never reaches their ends: its
+    // open record is dropped, its line and its chip-writer bracket left.
     void kconsole_slain(void);
     // The wild-stack refusal kickos_fault_contain_wild_stack made of `t`, as its record; nothing
     // for a thread it did not contain. Thread context, no lock held.
     void fault_contained_print(Thread const* t);
 
-    // Whether a live thread outside `t` holds the console's registers. Caller holds IrqLock.
-    bool console_window_held_outside(Task const* t);
-    // Whether [base, base+size) overlaps the console's registers while the console is published
-    // for a task other than `t`. Caller holds IrqLock.
+    // Whether a live thread holds the console's registers. Caller holds IrqLock.
+    bool console_window_held(void);
+    // Whether `t` handed the console over and no task has taken it since. Caller holds IrqLock.
+    bool console_handed_over_by(Thread const* t);
+    // Undoes the hand-over console_handed_over_by names `t` for: the console and the standard
+    // output are what they were before it, the ring aside, which stays disarmed. False where there
+    // is none. Caller holds IrqLock.
+    bool console_handover_undo(Thread const* t);
+    // Whether [base, base+size) overlaps the console's registers while the console is a task's
+    // other than `t`, or handed over for one. Caller holds IrqLock.
     bool console_window_withheld(uintptr_t base, size_t size, Task const* t);
 
     // Unrecoverable error: report and halt the system.
@@ -100,9 +105,6 @@ namespace kickos
     // windows from its spawn, before it is added, until its exit releases them. Callers pass a
     // non-wrapping window.
     bool dev_window_free(uintptr_t base, size_t size);
-    // True iff a thread that is not a member of `t` holds a DEV region overlapping
-    // [base, base+size).
-    bool dev_window_held_outside(uintptr_t base, size_t size, Task const* t);
     // Whether a live thread of task `t` holds a device window over [base, base + size). Caller
     // holds IrqLock.
     bool dev_window_held_by(uintptr_t base, size_t size, Task const* t);

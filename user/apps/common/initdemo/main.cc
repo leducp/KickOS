@@ -78,8 +78,7 @@ int main(int, char**)
     }
 
     // The sink serves the console from a task of its own: a thread of the serving task gets no
-    // stdout, so the worker below must live outside it. Its declaration publishes the console
-    // through the endpoint main passes.
+    // stdout, so the worker below must live outside it.
     kos_cap_grant const caps[1] = {
         { .source_cap = ep, .rights_mask = KOS_CAP_WAIT | KOS_CAP_TRANSFER },
     };
@@ -88,6 +87,11 @@ int main(int, char**)
     params.caps = caps;
     params.cap_count = 1;
     kos_task_t sink_task = KOS_TASK_NONE;
+    if (kos_console_publish(ep) != 0)
+    {
+        kos::print("[initdemo] ERROR: publish failed\n");
+        return 2;
+    }
     int const created = kos_task_create("appsink", &params, &sink_task);
     if (created != 0)
     {

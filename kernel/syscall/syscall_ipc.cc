@@ -839,6 +839,7 @@ namespace kickos
             }
             else
             {
+                c->sent_to_stdout = static_cast<uint8_t>(cap == KOS_CAP_STDOUT);
                 // One wait kind for a sender and a caller, whose mint and transfer the receive
                 // completes: call_state separates the two.
                 c->call_state = CALL_NONE;
@@ -1155,7 +1156,7 @@ namespace kickos
         }
     }
 
-    void endpoint_pair_waiting(Endpoint* e, Held held)
+    Thread* endpoint_pair_waiting(Endpoint* e, Held held)
     {
         DeferredWake dw(held);
         while (true)
@@ -1164,7 +1165,7 @@ namespace kickos
             Thread* const w = receiver_first(e, e->send_waiters.empty());
             if (w == nullptr or not endpoint_work_waits(e))
             {
-                return;
+                return dw.take();
             }
             // A store the loaded map refuses would answer both ends -KOS_EFAULT for a buffer the
             // receiver's own map admits. A lower receiver may take the work before it runs.
@@ -1182,7 +1183,7 @@ namespace kickos
             }
             if (took == TAKE_NONE)
             {
-                return;
+                return dw.take();
             }
             receiver_answer(e, w, took, &dw);
         }

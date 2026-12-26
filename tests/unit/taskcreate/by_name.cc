@@ -48,6 +48,7 @@ namespace
             m.task[i].name = names[i];
             m.task[i].program = programs[i];
         }
+        m.task[3].flags = KOS_TABLE_TASK_CONSOLE;
         m.task[4].flags = KOS_TABLE_TASK_HOSTED;
         memcpy(m.strings, STRINGS, sizeof(STRINGS));
         return m;
@@ -64,6 +65,7 @@ namespace
     std::vector<Create> g_creates;
     std::map<uint32_t, int> g_answers; // by number, 0 where absent
     std::set<uint32_t> g_free;         // refused with nothing of the instance in the way
+    int g_undone = 0;                  // the hand-overs taken back
     char* g_grows = nullptr;           // a string another thread writes to once it was measured
 
     void take(uint32_t decl, uintptr_t args, uint32_t lens)
@@ -88,6 +90,13 @@ namespace
 extern "C"
 {
     kos_table_header const* const kickos_table = &g_image.header;
+
+    int kos_console_publish(kos_cap_t ep)
+    {
+        EXPECT_EQ(ep, KOS_CAP_NONE);
+        g_undone++;
+        return 0;
+    }
 
     int kos_watch(enum kos_watch_kind kind, uint32_t events, uintptr_t source, kos_cap_t notify,
                   kos_cap_t* out)
@@ -142,6 +151,7 @@ namespace
             g_creates.clear();
             g_answers.clear();
             g_free.clear();
+            g_undone = 0;
             g_grows = nullptr;
             params_ = {};
         }
@@ -294,6 +304,37 @@ namespace
             EXPECT_EQ(create("peer", nullptr), refusal);
             EXPECT_EQ(tried(), Numbers{1u});
         }
+    }
+
+    // A creator that handed the console over has it back whatever refuses, the library or the
+    // kernel, and whatever program it named: its next line would else wait on itself.
+    TEST_F(ByName, a_refused_create_gives_the_console_back)
+    {
+        for (int const refusal : {-KOS_EBUSY, -KOS_EAGAIN, -KOS_ENOMEM, -KOS_EINVAL})
+        {
+            SetUp();
+            g_answers[3] = refusal;
+            EXPECT_EQ(create("uart", nullptr), refusal);
+            EXPECT_EQ(g_undone, 1) << refusal;
+        }
+        SetUp();
+        EXPECT_EQ(create("uart", nullptr), 0);
+        EXPECT_EQ(g_undone, 0) << "a console taken from its driver";
+        EXPECT_EQ(create("uart", "snik"), -KOS_ENOENT);
+        EXPECT_EQ(g_undone, 1);
+        EXPECT_EQ(create("urat", nullptr), -KOS_ENOENT);
+        EXPECT_EQ(g_undone, 2);
+        EXPECT_EQ(kos_task_create("uart", nullptr, &task_), -KOS_EINVAL);
+        EXPECT_EQ(g_undone, 3);
+        std::string const past(KICKOS_ARGV_MAX, 'x');
+        char const* const argv[] = {past.c_str(), nullptr};
+        params_.argv = argv;
+        EXPECT_EQ(create("uart", nullptr), -KOS_EINVAL);
+        EXPECT_EQ(g_undone, 4);
+        params_.argv = nullptr;
+        g_answers[1] = -KOS_ENOMEM;
+        EXPECT_EQ(create("peer", "left"), -KOS_ENOMEM);
+        EXPECT_EQ(g_undone, 5);
     }
 
     TEST_F(ByName, a_named_instance_is_never_passed)

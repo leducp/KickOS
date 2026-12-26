@@ -255,6 +255,7 @@ enum kos_syscall_nr
     KOS_SYS_MUTEX_UNLOCK = 25,   // (kos_mutex_t*, 0, or 1 for kickos_mutex_unlock_dead) -> status
     KOS_SYS_ENDPOINT_CREATE = 26, // () -> VALUE kos_cap_t
     KOS_SYS_NOTIFY_BIND = 28,    // (notify_cap) -> status
+    KOS_SYS_CONSOLE_PUBLISH = 29, // (endpoint cap, or KOS_CAP_NONE to undo one) -> status
     KOS_SYS_CPU_CLOCK_SET = 30,  // (kos_pstate_t as u32) -> Hz (u64)
     KOS_SYS_PERIPH_CLOCK_HZ = 32, // (window place) -> Hz (u32)
     KOS_SYS_PINMUX_SET = 33,     // (kos_pin_t, word) -> status

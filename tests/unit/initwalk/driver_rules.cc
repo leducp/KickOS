@@ -68,11 +68,17 @@ namespace
             }
         }
         std::vector<std::string> out;
-        if (at < 2u or at == all.size())
+        // From the notification the start makes.
+        size_t first = at;
+        while (first > 0u and all[first].fn != "kos_notify_create")
+        {
+            first--;
+        }
+        if (at == all.size())
         {
             return out;
         }
-        for (size_t i = at - 2u; i < all.size(); i++)
+        for (size_t i = first; i < all.size(); i++)
         {
             fake::Call const& c = all[i];
             if (c.fn == "kos_thread_self")
@@ -88,6 +94,13 @@ namespace
         return out;
     }
 
+    // The notification and its doorbell, the line bound to its bit, the console handed over last, then
+    // the create, what the start made closed, and the handover.
+    std::vector<std::string> const CONSOLE_START = {
+        "kos_notify_create", "kos_notify_badge", "kos_irq_claim", "kos_notify_badge", "kos_watch",
+        "kos_handle_close", "kos_console_publish", "kos_task_create", "kos_handle_close", "kos_handle_close",
+        "kos_handle_close", "kos_watch", "kos_cap_narrow", "kos_task_state"};
+
     // The init's capability on the endpoint the console's receiver holds.
     fake::Cap const* console_endpoint()
     {
@@ -100,6 +113,22 @@ namespace
             }
         }
         return nullptr;
+    }
+
+    // The line of `system`'s console driver.
+    int console_line_of(systems::System const& system)
+    {
+        auto const tasks = reinterpret_cast<kos_table_task const*>(*system.table + 1);
+        auto const grants = reinterpret_cast<kos_table_grant const*>(tasks + (*system.table)->task_count);
+        kos_table_task const& t = tasks[harness::index_of(system, "console")];
+        for (uint16_t k = 0; k < t.grant_count; k++)
+        {
+            if (grants[t.first_grant + k].kind == KOS_GRANT_LINE)
+            {
+                return grants[t.first_grant + k].line;
+            }
+        }
+        return -1;
     }
 
     TEST_F(Driver, an_uncached_ring_block_is_self_granted_and_given_to_the_task_uncached)
@@ -127,12 +156,8 @@ namespace
         Outcome const outcome = run();
         ASSERT_EQ(outcome.kind, Outcome::Kind::IDLE) << outcome.message;
 
-        std::vector<std::string> const expected = {
-            "kos_notify_create", "kos_notify_badge", "kos_task_create", "kos_handle_close", "kos_handle_close",
-            "kos_watch", "kos_cap_narrow", "kos_task_state"};
-        EXPECT_EQ(start_of("console", 0), expected);
+        EXPECT_EQ(start_of("console", 0), CONSOLE_START);
         EXPECT_EQ(fake::calls_of("kos_endpoint_create").size(), 3u) << "every endpoint the init's, made at boot";
-        EXPECT_TRUE(fake::calls_of("kos_irq_claim").empty()) << "the create claims the declared lines";
 
         // The ring block the init reserved and self-granted at boot, after the shared region.
         std::vector<fake::Block> const& r = fake::reservations();
@@ -141,22 +166,17 @@ namespace
         fake::Call const create = creates_of("console").at(0);
         EXPECT_EQ(create.args[0], reinterpret_cast<uintptr_t>(r[3].base));
         EXPECT_EQ(create.args[1], 1024u);
-        EXPECT_EQ(create.args[3], 3u) << "its endpoint, notification and doorbell";
-        EXPECT_EQ(create.args[4], 0u) << "no window passed: the declaration's is the kernel's to seat";
+        EXPECT_EQ(create.args[3], 4u) << "its notification, line, endpoint and doorbell";
+        EXPECT_EQ(create.args[4], 1u) << "its device window";
 
-        // The entry thread holds the endpoint, the notification and the doorbell at its layout's
-        // places, and the line the create claimed.
+        // Each at its layout's place, which the default placement gives them.
         fake::Thread const* const entry = fake::spawned("console").at(0);
         ASSERT_EQ(entry->caps.size(), 4u);
-        ASSERT_EQ(entry->dest.size(), 3u);
-        EXPECT_EQ(entry->dest[0], KOS_SPAWN_DELEGATED_CAP0 + 2u) << "the endpoint after notify and line";
-        EXPECT_EQ(entry->dest[1], KOS_SPAWN_DELEGATED_CAP0 + 0u);
-        EXPECT_EQ(entry->dest[2], KOS_SPAWN_DELEGATED_CAP0 + 3u);
-        EXPECT_EQ(entry->caps[0].rights, KOS_CAP_WAIT | KOS_CAP_TRANSFER);
-        EXPECT_EQ(entry->caps[2].badge, 1) << "the doorbell on the first bit above the line";
+        EXPECT_EQ(entry->caps[2].rights, KOS_CAP_WAIT | KOS_CAP_TRANSFER) << "the endpoint after notify and line";
+        EXPECT_EQ(entry->caps[3].badge, 1) << "the doorbell on the first bit above the line";
         ASSERT_EQ(entry->windows.size(), 1u);
         EXPECT_EQ(entry->windows[0].base, 0x40030000u);
-        EXPECT_EQ(fake::objects()[entry->caps[3].object].kind, fake::Kind::LINE);
+        EXPECT_EQ(fake::objects()[entry->caps[1].object].kind, fake::Kind::LINE);
         ASSERT_FALSE(fake::tasks().empty());
         EXPECT_EQ(fake::tasks()[0].ceiling, 13u) << "the console's priority plus its IRQ thread's offset";
 
@@ -182,7 +202,7 @@ namespace
     TEST_F(Driver, a_create_the_kernel_refuses_is_restarted_then_dead_for_good)
     {
         use("golden_xmc");
-        fake::refuse_if("kos_task_create", -KOS_EBUSY, 4,
+        fake::refuse_if("kos_task_create", -KOS_ENOMEM, 4,
                         [](fake::Call const& c)
                         {
                             return c.text == "spi0";
@@ -198,13 +218,14 @@ namespace
         EXPECT_EQ(status("sensor").state, kickos::init::STATUS_DEPENDENCY_DOWN);
         // health watches spi0 at bit 0 and sensor at bit 1, told of each.
         EXPECT_EQ(fake::calls_of("kos_notify").size(), 5u);
-        EXPECT_NE(fake::console().find("init: `spi0` failed to start: the driver's start answered -16\n"),
+        EXPECT_NE(fake::console().find("init: `spi0` failed to start: kos_task_create answered -12\n"),
                   std::string::npos)
             << fake::console();
         EXPECT_TRUE(fake::calls_of("kos_notify_create").size() >= 4u);
         EXPECT_EQ(fake::calls_of("kos_notify_create").size(), fake::calls_of("kos_handle_close").size()
-                                                                   - fake::calls_of("kos_notify_badge").size())
-            << "every notification a refused start made goes back";
+                                                                   - fake::calls_of("kos_notify_badge").size()
+                                                                   - fake::calls_of("kos_irq_claim").size())
+            << "every notification and line a refused start made goes back";
     }
 
     TEST_F(Driver, a_create_answered_eagain_waits_on_the_instance_watch_then_starts_at_its_bit)
@@ -225,7 +246,7 @@ namespace
         Outcome const outcome = run();
         ASSERT_EQ(outcome.kind, Outcome::Kind::IDLE) << outcome.message;
         std::vector<fake::Call> const creates = creates_of("spi0");
-        ASSERT_EQ(creates.size(), 2u) << "refused, then started at the bit";
+        ASSERT_EQ(creates.size(), 1u) << "its line was refused, then it started at the bit";
         std::vector<fake::Call> const watches = harness::instance_watches();
         ASSERT_EQ(watches.size(), 1u);
         EXPECT_EQ(watches[0].args[2], spi) << "its number in the table";
@@ -253,7 +274,7 @@ namespace
         EXPECT_EQ(creates_of("spi0").size(), 3u) << "the create, its one retry, then the restart's";
         EXPECT_EQ(status("spi0").deaths, 1u);
         EXPECT_EQ(fake::spawned("spi0").size(), 1u);
-        EXPECT_NE(fake::console().find("init: `spi0` failed to start: the driver's start answered -11\n"),
+        EXPECT_NE(fake::console().find("init: `spi0` failed to start: kos_task_create answered -11\n"),
                   std::string::npos)
             << fake::console();
         EXPECT_TRUE(fake::calls_of("kos_sleep_for").empty());
@@ -332,16 +353,13 @@ namespace
         Outcome const outcome = run();
         ASSERT_EQ(outcome.kind, Outcome::Kind::IDLE) << outcome.message;
 
-        std::vector<std::string> const expected = {
-            "kos_notify_create", "kos_notify_badge", "kos_task_create", "kos_handle_close", "kos_handle_close",
-            "kos_watch", "kos_cap_narrow", "kos_task_state"};
         ASSERT_EQ(creates_of("console").size(), 2u);
-        EXPECT_EQ(start_of("console", 0), expected);
-        EXPECT_EQ(start_of("console", 1), expected) << "created, watched, narrowed, its readiness read";
+        EXPECT_EQ(start_of("console", 0), CONSOLE_START);
+        EXPECT_EQ(start_of("console", 1), CONSOLE_START) << "created, watched, narrowed, its readiness read";
         EXPECT_EQ(fake::reclaims(), 1u) << "the kernel took the console back at the death";
         fake::Cap const* const ep = console_endpoint();
         ASSERT_NE(ep, nullptr);
-        EXPECT_EQ(ep->rights, KEPT) << "the WAIT the create's publish seated dropped at the end of the handover";
+        EXPECT_EQ(ep->rights, KEPT) << "the WAIT the publish seated dropped at the end of the handover";
         EXPECT_EQ(fake::spawned("console").size(), 2u);
         EXPECT_EQ(status("console").deaths, 1u);
         EXPECT_EQ(status("console").state, kickos::init::STATUS_ALIVE);
@@ -407,11 +425,87 @@ namespace
                       step::ready_all(), step::ready_all()});
         Outcome const outcome = run();
         ASSERT_EQ(outcome.kind, Outcome::Kind::IDLE) << outcome.message;
-        ASSERT_EQ(creates_of("console").size(), 2u) << "refused, then started at the bit";
+        ASSERT_EQ(creates_of("console").size(), 1u) << "its line was refused, then it started at the bit";
         EXPECT_EQ(endpoint_narrows(console), 1u) << "the start that ran narrows once";
         fake::Cap const* const ep = console_endpoint();
         ASSERT_NE(ep, nullptr);
         EXPECT_EQ(ep->rights, KEPT);
+    }
+
+    // The console's own line is the kernel's until the hand-over: claimed once more after it.
+    TEST_F(Driver, a_console_line_the_kernel_holds_is_claimed_past_the_hand_over)
+    {
+        use("golden_xmc");
+        fake::console_line(console_line_of(*system_));
+        fake::script({step::ready_all(), step::ready_all(), step::ready_all()});
+        Outcome const outcome = run();
+        ASSERT_EQ(outcome.kind, Outcome::Kind::IDLE) << outcome.message;
+        std::vector<std::string> const expected = {
+            "kos_notify_create", "kos_notify_badge", "kos_irq_claim", "kos_console_publish", "kos_irq_claim",
+            "kos_notify_badge", "kos_watch", "kos_handle_close", "kos_task_create"};
+        std::vector<std::string> seen = start_of("console", 0);
+        ASSERT_GE(seen.size(), expected.size());
+        seen.resize(expected.size());
+        EXPECT_EQ(seen, expected);
+        EXPECT_EQ(status("console").deaths, 0u);
+        EXPECT_EQ(fake::spawned("console").size(), 1u);
+    }
+
+    // A driver whose lines cannot be claimed is refused with the console still the kernel's, so
+    // the init says why.
+    TEST_F(Driver, a_console_driver_whose_line_is_refused_never_takes_the_console)
+    {
+        use("golden_xmc");
+        fake::refuse_if("kos_irq_claim", -KOS_EPERM, 1,
+                        [this](fake::Call const& c)
+                        {
+                            return c.args[0] == static_cast<uint64_t>(console_line_of(*system_));
+                        });
+        Outcome const outcome = run();
+        ASSERT_EQ(outcome.kind, Outcome::Kind::IDLE) << outcome.message;
+        EXPECT_TRUE(fake::calls_of("kos_console_publish").empty());
+        EXPECT_NE(fake::console().find("init: `console` failed to start: kos_irq_claim answered -1\n"),
+                  std::string::npos)
+            << fake::console();
+    }
+
+    // The console's registers still held by the last driver's dying thread: no failed start, but a
+    // wait for what is in the way, or one more try once nothing is.
+    TEST_F(Driver, a_hand_over_the_last_driver_is_in_the_way_of_is_no_failed_start)
+    {
+        use("golden_xmc");
+        fake::refuse_if("kos_console_publish", -KOS_EBUSY, 1, [](fake::Call const&) { return true; });
+        fake::script({step::ready_all(), step::ready_all(), step::ready_all()});
+        Outcome const outcome = run();
+        ASSERT_EQ(outcome.kind, Outcome::Kind::IDLE) << outcome.message;
+        ASSERT_EQ(harness::instance_watches().size(), 1u);
+        EXPECT_EQ(fake::calls_of("kos_console_publish").size(), 2u);
+        EXPECT_EQ(status("console").deaths, 0u);
+        EXPECT_EQ(fake::spawned("console").size(), 1u);
+    }
+
+    // Past the hand-over a refusal gives the console back, whichever call answers it: the init's
+    // report of it reaches the kernel's console.
+    TEST_F(Driver, a_start_refused_past_the_hand_over_gives_the_console_back)
+    {
+        for (char const* const call : {"kos_task_create", "kos_irq_claim"})
+        {
+            use("golden_xmc");
+            fake::console_line(console_line_of(*system_));
+            fake::refuse_if(call, -KOS_ENOMEM, 1,
+                            [this](fake::Call const& c)
+                            {
+                                return not fake::calls_of("kos_console_publish").empty()
+                                       and (c.text == "console" or c.fn == "kos_irq_claim");
+                            });
+            Outcome const outcome = run();
+            ASSERT_EQ(outcome.kind, Outcome::Kind::IDLE) << outcome.message;
+            EXPECT_EQ(status("console").deaths, 1u) << call;
+            EXPECT_NE(fake::console().find(std::string{"init: `console` failed to start: "} + call
+                                           + " answered -12\n"),
+                      std::string::npos)
+                << fake::console();
+        }
     }
 
     // The handover's waits on the console's watch bit.

@@ -116,13 +116,11 @@ def threads_of(task, manifest):
 
 
 def staged_for(task):
-    """The capabilities the init prepares to start a driver: its entry thread's whole layout inside
-    another task, and all but the lines, which the create claims, in a task of its own."""
+    """The capabilities the init prepares to start a driver: its entry thread's whole layout, its
+    lines included, in a task of its own as inside another."""
     if task.catalogue is None:
         return 0
-    if task.hosted is not None:
-        return len(task.catalogue.entry)
-    return len([token for token in task.catalogue.entry if not token.startswith("line:")])
+    return len(task.catalogue.entry)
 
 
 def check_priorities(f, tasks, manifest):
@@ -230,21 +228,22 @@ def kept_by_init(tasks, manifest):
 def start_of(task):
     """What the init holds past what it keeps while it starts or restarts `task`: the badged copy of
     the init's notification, and for a user task its lines and the badged copy of each endpoint whose
-    use names slots; for a driver with a
-    notification, that notification and its doorbell copy, which its create passes. A driver's lines
-    are claimed by its create, never in the init's table. The init never starts a driver inside a
-    task."""
+    use names slots; for a driver, its
+    lines, its notification with its doorbell copy, and the copy each line is bound through, one at a
+    time. The init never starts a driver inside a task."""
     held = Held()
     if task.hosted is not None:
         return held
     held.copies = 1
+    held.lines = len(task.lines)
     if task.catalogue is None:
-        held.lines = len(task.lines)
         held.copies = held.copies + len([badge for badge in task.use_badges.values() if badge])
         return held
     if task.catalogue.notifications:
         held.notifications = task.catalogue.notifications
         if "doorbell" in task.catalogue.entry:
+            held.copies = held.copies + 1
+        if task.lines:
             held.copies = held.copies + 1
     return held
 
@@ -857,7 +856,9 @@ def check_scheduling(f, top, tasks, stdout, manifest):
             if not task.catalogue.console or task.catalogue.windows or task.catalogue.lines:
                 f.refuse(task.nodes["driver"], "scheduling.console-driver",
                          "%s runs driver `%s` on request, and a driver started on request takes the console "
-                         "and holds no window and no line" % (task.label(), task.driver))
+                         "and holds no window and no line: the program that creates it has no public call "
+                         "that lays them out, as the init does for a driver it starts"
+                         % (task.label(), task.driver))
             continue
         if task.catalogue is not None and task.catalogue.console and stdout is not None and task is not stdout:
             f.refuse(task.nodes["driver"], "scheduling.console-driver",

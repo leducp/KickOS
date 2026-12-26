@@ -5,11 +5,12 @@
 // one's dispatch holds the grace period open: the create answers the retry with no park, the
 // INSTANCE watch on the driver is raised only by the reclamation, strictly after the grace, which
 // completes with or without a watcher, and the create then starts the driver at once. A user
-// task's line, which its creator claims, holds its watch the same way. A console driver's create,
-// whose publish retires the kernel console's own line, waits that grace out and never refuses.
+// task's line, which its creator claims, holds its watch the same way. A hand-over of the console,
+// which retires the kernel console's own line, waits that grace out before it returns.
 // Single-threaded: core one's dispatch runs the arm as core zero from inside its handler, or
 // stands on a context of its own while the arm runs.
 
+#include <kickos/console_tx.h>
 #include <kickos/irq.h>
 #include <kickos/notify.h>
 #include <kickos/sync.h>
@@ -47,7 +48,6 @@ namespace kickos
 
             constexpr uint16_t LINE = 5;
             constexpr int LINE_CARRIER = 7;
-            constexpr uint16_t LINE_SLOT = KOS_SPAWN_DELEGATED_CAP0 + 1u;
 
             struct DriverDecls
             {
@@ -60,11 +60,11 @@ namespace kickos
                 {
                     {static_cast<uint32_t>(offsetof(DriverDecls, names)),
                      static_cast<uint32_t>(offsetof(DriverDecls, grant)), 1u, 0u, 1024u, 1u,
-                     KOS_DECL_DRIVER | KOS_DECL_ON_REQUEST, MAIN_PRIO, MAIN_PRIO, 0u, 1u,
+                     KOS_DECL_ON_REQUEST, MAIN_PRIO, MAIN_PRIO, 0u,
                      KICKOS_SEAM_DECL_BUDGETS},
                 },
                 {
-                    {KOS_DECL_LINE, KOS_IRQ_EDGE, LINE, 0u, LINE_SLOT, 0u, 0u},
+                    {KOS_DECL_LINE, 0u, LINE, 0u, 0u, 0u, 0u},
                 },
                 "drv",
             };
@@ -74,10 +74,10 @@ namespace kickos
                 {
                     {static_cast<uint32_t>(offsetof(DriverDecls, names)),
                      static_cast<uint32_t>(offsetof(DriverDecls, grant)), 1u, 0u, 1024u, 1u,
-                     KOS_DECL_ON_REQUEST, MAIN_PRIO, MAIN_PRIO, 0u, 0u, KICKOS_SEAM_DECL_BUDGETS},
+                     KOS_DECL_ON_REQUEST, MAIN_PRIO, MAIN_PRIO, 0u, KICKOS_SEAM_DECL_BUDGETS},
                 },
                 {
-                    {KOS_DECL_LINE, KOS_IRQ_EDGE, LINE, 0u, 0u, 0u, 0u},
+                    {KOS_DECL_LINE, 0u, LINE, 0u, 0u, 0u, 0u},
                 },
                 "usr",
             };
@@ -145,12 +145,20 @@ namespace kickos
                     SysFixture::TearDown();
                 }
 
-                // A create of drv by main, handing over its lines' notification.
+                // Main claims drv's line, creates drv with it and closes its own copy: the claim's
+                // refusal, or the create's answer.
                 int32_t create_drv(kos_task_t* out)
                 {
+                    *out = KOS_TASK_NONE;
+                    uint32_t line = KCAP_INVALID;
+                    int const claimed = irq_claim(main_, LINE, 0, &line);
+                    if (claimed != 0)
+                    {
+                        return claimed;
+                    }
                     kos_task_params* const p = task_params(MAIN_PARAMS, 0, 0, 0);
                     *host<kos_cap_grant>(uva(MAIN_PARAMS, CAPS_AT)) = {
-                        main_note_, KOS_CAP_WAIT | KOS_CAP_SIGNAL | KOS_CAP_TRANSFER};
+                        line, KOS_CAP_WAIT | KOS_CAP_SIGNAL | KOS_CAP_TRANSFER};
                     p->caps = reinterpret_cast<kos_cap_grant const*>(uva(MAIN_PARAMS, CAPS_AT));
                     p->cap_count = 1;
                     uint32_t* const o = host<uint32_t>(uva(MAIN_OUT));
@@ -158,6 +166,8 @@ namespace kickos
                     int32_t const rc = err(create_call(main_, free_decl(), uva(MAIN_PARAMS, TASK_PARAMS_AT),
                                                        uva(MAIN_OUT)));
                     *out = static_cast<kos_task_t>(*o);
+                    IrqLock lock;
+                    EXPECT_EQ(handle_close(main_, line, lock), 0);
                     return rc;
                 }
 
@@ -383,10 +393,6 @@ namespace kickos
 
             void console_isr(void*) {}
 
-            void detach_the_console_line()
-            {
-                irq_detach(CONSOLE_LINE);
-            }
 
             void stand_in_the_handler(void*)
             {
@@ -441,44 +447,26 @@ namespace kickos
             // Ends a wait that opens no window, so a case fails and does not hang.
             constexpr uint32_t GAPS_ENOUGH = 200u;
 
-            uintptr_t g_create[4] = {};
+            uint32_t g_ep = KCAP_INVALID;
 
-            Thread* g_built_entry = nullptr;
-
-            // The creator slain at that window, its driver's entry thread not yet started.
+            // The creator slain at that window, no driver of its built yet.
             void slay_the_waiter(uint32_t)
             {
                 if (g_core == 0 and irq_line_retiring(CONSOLE_LINE))
                 {
                     g_waited_open = true;
-                    for (Thread& t : kernel().threads.all())
-                    {
-                        if (t.task_role == TASK_ROLE_ENTRY and t.state == ThreadState::INACTIVE)
-                        {
-                            g_built_entry = &t;
-                        }
-                    }
                     (void)thread_cancel_escalate(running(), CANCEL_SLAY);
                     kickos_thread_slay_exit(nullptr);
                 }
             }
 
-            // drv, declaring the console and the kernel console's own transmit line.
+            // A creator with an endpoint for the console, whose transmit line the kernel holds.
             class SysConsoleGrace : public SysGraceDrive
             {
               protected:
                 void SetUp() override
                 {
                     SysGraceDrive::SetUp();
-                    decls_ = DRIVER;
-                    kos_task_decl& d = decls_.decl[0];
-                    d.flags = KOS_DECL_DRIVER | KOS_DECL_ON_REQUEST | KOS_DECL_CONSOLE;
-                    d.ready = 1u;
-                    d.notify = 2u;
-                    d.cap_width = 8u;
-                    decls_.grant[0].line = CONSOLE_LINE;
-                    decls_.grant[0].slot = LINE_SLOT + 1u;
-                    declare(decls_.decl, 1);
                     cap_seat_authority(main_, AUTH_MEMORY | AUTH_TASKS | AUTH_IRQ | AUTH_CONSOLE);
                     {
                         IrqLock lock;
@@ -487,135 +475,64 @@ namespace kickos
                         ASSERT_EQ(cap_install(main_, obj, CapType::CAP_ENDPOINT, CAP_RIGHTS_ALL, &ep_),
                                   0);
                         ASSERT_TRUE(obj_ref_inc(CapType::CAP_ENDPOINT, obj, CAP_RIGHTS_ALL));
+                        g_ep = ep_;
                     }
                     g_console_line = CONSOLE_LINE;
                     ASSERT_TRUE(irq_attach(CONSOLE_LINE, console_isr, nullptr));
-                    g_handover_begin_probe = detach_the_console_line;
-                    begun_ = g_handovers_begun;
                 }
 
                 void TearDown() override
                 {
                     g_console_line = -1;
-                    g_handover_begin_probe = nullptr;
                     SysGraceDrive::TearDown();
                 }
 
-                // The create's arguments, on main's pages.
-                void stage_create()
-                {
-                    kos_task_params* const p = task_params(MAIN_PARAMS, 0, 0, 0);
-                    kos_cap_grant* const caps = host<kos_cap_grant>(uva(MAIN_PARAMS, CAPS_AT));
-                    caps[0] = {ep_, KOS_CAP_WAIT | KOS_CAP_SIGNAL | KOS_CAP_TRANSFER};
-                    caps[1] = {main_note_, KOS_CAP_WAIT | KOS_CAP_SIGNAL | KOS_CAP_TRANSFER};
-                    p->caps = reinterpret_cast<kos_cap_grant const*>(uva(MAIN_PARAMS, CAPS_AT));
-                    p->cap_count = 2;
-                    *host<uint32_t>(uva(MAIN_OUT)) = KOS_TASK_NONE;
-                    g_create[0] = free_decl();
-                    g_create[1] = uva(MAIN_PARAMS, TASK_PARAMS_AT);
-                    g_create[2] = uva(MAIN_OUT);
-                    g_create[3] = uva(MAIN_OUT, NO_ARGS_AT);
-                }
-
-                int32_t create_console_drv(kos_task_t* out)
-                {
-                    stage_create();
-                    int32_t const rc = err(create_call(main_, static_cast<uint32_t>(g_create[0]),
-                                                       g_create[1], g_create[2]));
-                    *out = static_cast<kos_task_t>(*host<uint32_t>(uva(MAIN_OUT)));
-                    return rc;
-                }
-
-                DriverDecls decls_;
                 uint32_t ep_ = KCAP_INVALID;
-                uint32_t begun_ = 0;
             };
         }
 
-        // Core one is inside a dispatch when the publish detaches the console's line, as it is
-        // whenever it waits there for the lock the create holds.
-        TEST_F(SysConsoleGrace, a_console_driver_s_create_waits_out_a_peer_s_dispatch)
+        // Core one is inside a dispatch when the hand-over detaches the console's line, as it is
+        // whenever it waits there for the lock the call holds.
+        TEST_F(SysConsoleGrace, a_hand_over_returns_with_the_console_s_line_free_to_claim)
         {
             ASSERT_TRUE(irq_attach(LINE_CARRIER, stand_in_the_handler, nullptr));
-            g_handover_begin_probe = []() {
-                detach_the_console_line();
-                EXPECT_TRUE(irq_line_retiring(CONSOLE_LINE)) << "fixture: no dispatch holds the grace";
-                run_in_chunk_gap(peer_leaves, GAPS_ENOUGH);
-            };
             g_waited_open = false;
             on_window(peer_leaves_at_window);
             peer_enters();
             ASSERT_TRUE(g_peer_inside);
-            kos_task_t t = KOS_TASK_NONE;
-            int32_t const rc = create_console_drv(&t);
+            int32_t const rc = err(call_as(main_, KOS_SYS_CONSOLE_PUBLISH, ep_));
             on_window(nullptr);
             bool const waited = not g_peer_inside;
             peer_leaves();
-            EXPECT_EQ(rc, 0) << "refused past the publish: the console is lost";
-            EXPECT_TRUE(waited) << "the driver starts while the kernel's handler may still run";
-            EXPECT_TRUE(g_waited_open) << "the creator's core took no interrupt while it waited";
-            EXPECT_EQ(g_handovers_begun, begun_ + 1u);
-            Thread* const e = entry_of(t);
-            ASSERT_NE(e, nullptr);
-            IrqLock lock;
-            CapEntry const* const line = cap_lookup(e, LINE_SLOT + 1u);
-            ASSERT_NE(line, nullptr);
-            IrqBinding const* const b = kernel().irq_bindings.resolve(static_cast<int>(line->obj));
-            ASSERT_NE(b, nullptr);
-            EXPECT_FALSE(irq_line_retiring(CONSOLE_LINE));
-            kickos_isr_irq(CONSOLE_LINE);
-            EXPECT_TRUE(b->fired) << "the driver was not given its line";
+            EXPECT_EQ(rc, 0);
+            EXPECT_TRUE(waited) << "back while the kernel's handler may still run";
+            EXPECT_TRUE(g_waited_open) << "the caller's core took no interrupt while it waited";
+            uint32_t line = KCAP_INVALID;
+            running() = main_;
+            EXPECT_EQ(irq_claim(main_, CONSOLE_LINE, 0, &line), 0);
         }
 
-        // The create is slain with its driver built and named, and the console's line promised.
-        TEST_F(SysConsoleGrace, a_creator_slain_waiting_for_a_peer_leaves_the_line_free)
+        TEST_F(SysConsoleGrace, a_creator_slain_waiting_for_a_peer_hands_nothing_over)
         {
             // Outlives the creator, whose space it keeps.
-            (void)member(4, 1, task_);
+            Thread* const other = member(4, 1, task_);
             ASSERT_TRUE(irq_attach(LINE_CARRIER, stand_in_the_handler, nullptr));
-            stage_create();
             g_waited_open = false;
-            g_built_entry = nullptr;
             on_window(slay_the_waiter);
             peer_enters();
             ASSERT_TRUE(g_peer_inside);
-            run_noreturn([]() {
-                (void)call_as(running(), KOS_SYS_TASK_CREATE, g_create[0], g_create[1], g_create[2],
-                              g_create[3], NO_ARGS);
-            });
+            run_noreturn([]() { (void)call_as(running(), KOS_SYS_CONSOLE_PUBLISH, g_ep); });
             on_window(nullptr);
-            EXPECT_TRUE(g_waited_open) << "fixture: the create opened no window";
-            Thread* const e = g_built_entry;
-            ASSERT_NE(e, nullptr);
-            EXPECT_EQ(e->cancel_kind, CANCEL_SLAY) << "the driver nobody starts was left to run";
-            running() = e;
-            run_exit(KOS_EXIT_CANCELLED);
-            running() = main_;
+            EXPECT_TRUE(g_waited_open) << "fixture: the call opened no window";
             peer_leaves();
             dispatch_as(1);
-            IrqLock lock;
-            EXPECT_EQ(kernel().irq_unseated, nullptr);
-            EXPECT_EQ(irq_declared_admit(CONSOLE_LINE, KOS_IRQ_EDGE, nullptr, false), 0)
-                << "the dead driver keeps the console's line";
-        }
-
-        // One notification takes lines of one core alone.
-        TEST_F(SysConsoleGrace, a_notification_of_another_core_is_refused_ahead_of_the_publish)
-        {
-            uint32_t other = KCAP_INVALID;
-            main_->affinity = 1u << 1;
-            g_core = 1;
-            int const claimed = irq_claim(main_, OTHER_CORE_LINE, 0, &other);
-            int64_t const watched = watch_call(main_, watch_spec(KOS_WATCH_IRQ, KOS_IRQ_FIRED),
-                                               other, main_note_, 0);
-            g_core = 0;
-            main_->affinity = 1u;
+            EXPECT_EQ(console_handover_refused(), 0) << "the dead creator's hand-over still stands";
+            cap_seat_authority(other, AUTH_IRQ);
+            other->affinity = 1u;
+            running() = other;
+            uint32_t line = KCAP_INVALID;
+            EXPECT_EQ(irq_claim(other, CONSOLE_LINE, 0, &line), 0) << "the line is nobody's";
             running() = main_;
-            ASSERT_EQ(claimed, 0);
-            ASSERT_EQ(watched, 0);
-            kos_task_t t = KOS_TASK_NONE;
-            EXPECT_EQ(create_console_drv(&t), -KOS_EPERM);
-            EXPECT_EQ(g_handovers_begun, begun_) << "the console was handed over";
         }
     }
 }

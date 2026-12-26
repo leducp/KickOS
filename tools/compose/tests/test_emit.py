@@ -104,24 +104,22 @@ class Emitted(unittest.TestCase):
         console, spi = table.tasks[0], table.tasks[1]
         self.assertEqual((console.entry, console.driver, spi.entry, spi.driver),
                          ("xmcuartirq_console_start", 1, "xmc_spi0_start", 0))
-        self.assertEqual((console.stack, console.cap_grant_count, spi.cap_grant_count), (0, 3, 2))
+        self.assertEqual((console.stack, console.cap_grant_count, spi.cap_grant_count), (0, 4, 3))
         grants = self.grants_of(table, "spi0")
         self.assertEqual([(g.kind, g.name, g.path, g.cap_slot) for g in grants],
-                         [("window", "regs", "/raw/usic0/ch1", None), ("line", "irq", "/raw/usic0/sr1", None),
+                         [("window", "regs", "/raw/usic0/ch1", None), ("line", "irq", "/raw/usic0/sr1", 2),
                           ("endpoint_serve", "/dev/spi0", "/dev/spi0", 0), ("notification", "notify", "notify", 1)])
         self.assertEqual((grants[0].base, grants[0].size), (0x40030200, 0x200))
-        self.assertEqual((grants[1].line, grants[1].line_index, grants[1].trigger, grants[1].decl_slot),
-                         (85, 1, "edge", 2))
+        self.assertEqual((grants[1].line, grants[1].line_index, grants[1].flags), (85, 1, []))
         console_caps = [(g.kind, g.cap_slot, g.badge) for g in self.grants_of(table, "console") if g.cap_slot is not None]
-        self.assertEqual(console_caps, [("endpoint_serve", 2, 0), ("notification", 0, 0), ("notification", 3, 2)])
+        self.assertEqual(sorted(console_caps, key=lambda cap: cap[1]),
+                         [("notification", 0, 0), ("line", 1, 0), ("endpoint_serve", 2, 0), ("notification", 3, 2)])
         self.assertEqual(table.externs[:2], [("xmcuartirq_console_start", "driver"), ("xmc_spi0_start", "driver")])
         source = emit.render(table, "xmc4800-relax.yaml")
-        self.assertIn("{ .kind = KOS_DECL_LINE, .trigger = KOS_IRQ_EDGE, .line = 85, .line_index = 1, "
-                      ".slot = KOS_SPAWN_DELEGATED_CAP0 + 2 }", source)
+        self.assertIn("{ .kind = KOS_DECL_LINE, .line = 85, .line_index = 1 }", source)
+        # The ready endpoint, by its place in the create's list, which is its place in the layout.
         every = source[source.index("#if KOS_TABLE_ALL\n"):source.index("#elif KOS_TABLE_ONE == 0\n")]
-        self.assertEqual(every.count(".notify = 2,"), 2, "each driver's lines bound to its second capability")
-        own = source[source.index("#elif KOS_TABLE_ONE == 1\n"):source.index("#elif KOS_TABLE_ONE == 2\n")]
-        self.assertEqual(own.count(".notify = 2,"), 1, "a task image's copy declares its own task alone")
+        self.assertEqual(re.findall(r"\.ready = (\d+),", every)[:2], ["3", "1"])
 
     def test_a_driver_task_carries_its_ring_block_and_whether_it_takes_the_console(self):
         refusals, table, path, manifest = self.table("xmc4800-relax.yaml")
@@ -150,8 +148,8 @@ class Emitted(unittest.TestCase):
               "    windows: [regs]\n    lines: [irq, err]\n    triggers: [edge, level]\n"
               "    entry: [ep, notify, \"line:0\", \"line:1\"]\n    threads:\n      - { name: bus,")])
         self.assertEqual(refusals, [])
-        lines = [(g.name, g.line, g.trigger, g.decl_slot) for g in self.grants_of(table, "spi0") if g.kind == "line"]
-        self.assertEqual(lines, [("irq", 85, "edge", 2), ("err", 86, "level", 3)])
+        lines = [(g.name, g.line, g.flags, g.cap_slot) for g in self.grants_of(table, "spi0") if g.kind == "line"]
+        self.assertEqual(lines, [("irq", 85, [], 2), ("err", 86, ["level"], 3)])
 
     def test_a_driver_task_restarts_and_holds_no_authority(self):
         refusals, table, path, manifest = self.table("xmc4800-relax.yaml")
@@ -443,7 +441,7 @@ class Emitted(unittest.TestCase):
         refusals, table, path, manifest = self.table("xmc4800-relax.yaml")
         self.assertEqual(refusals, [])
         decls = "\n".join(emit.render_decls(table, emit.declared_tasks(table)))
-        self.assertIn(".flags = KOS_DECL_CONSOLE | KOS_DECL_DRIVER,", decls)
+        self.assertIn(".flags = KOS_DECL_CONSOLE,", decls)
 
     # The pools KICKOS_SYSTEM_POOLS takes, and the kind whose budgets each sums.
     SIZED = (("threads", "THREADS"), ("endpoints", "ENDPOINTS"), ("notifies", "NOTIFICATIONS"),
@@ -661,6 +659,15 @@ class Emitted(unittest.TestCase):
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
         self.assertEqual(run.stdout, "cap_slots 8\nendpoints 1\nnotifications 2\nthreads 3\ntasks 3\nirq_handles 0\ndomains 6\n"
                                      "reservations 6\nself_grants 2\n")
+
+    def test_the_init_is_budgeted_for_the_line_of_a_driver_it_starts(self):
+        # No task but its two drivers takes a line, and the init claims one driver's at a time.
+        pools, decls, init, table = self.sized("xmc4800-relax.yaml")
+        lines = [grant for grant in table.grants if grant.kind == "line"]
+        self.assertEqual(len(lines), 2)
+        self.assertEqual(init["IRQ_BINDINGS"], 1)
+        # Its line, its notification, doorbell and the copy the line is bound through.
+        self.assertGreaterEqual(init["CAP_SLOTS"], 1 + 1 + 3 + 1 + 1 + 1 + 1)
 
     def test_the_init_holds_nothing_for_a_task_started_on_request(self):
         mains = [("program: sensor", "program: main"), ("program: health", "program: main")]

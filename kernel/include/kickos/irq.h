@@ -254,25 +254,6 @@ namespace kickos
     // EAGAIN for the task budget or a line still retiring, EBUSY for an occupied line.
     int irq_claim(Thread* c, int line, unsigned int flags, uint32_t* out_cap);
 
-    // A declaration's line, for a create: irq_claim's refusals for a claim by a member of `t`,
-    // with no pin asked and, with `freed`, the line taken as unbound, the console's own handler
-    // it is bound to being detached by the create's publish: -KOS_EBUSY only while another
-    // binding waits for that line. Caller holds IrqLock.
-    int irq_declared_admit(int line, unsigned int flags, Task const* t, bool freed);
-
-    // Claims `line` into `holder`'s table at `slot`, routed to `core`, and binds it to
-    // notification `n`, object `notify_obj`, raising `bit`: 0, or the claim's or the bind's
-    // refusal, a refused bind leaving the line claimed in `holder`. With `freed`, as admitted:
-    // everything but the line itself, which irq_declared_seat gives. Caller holds IrqLock.
-    int irq_declared_claim(Thread* holder, int line, unsigned int flags, uint32_t core,
-                           uint16_t slot, Notification* n, int notify_obj, uint8_t bit, bool freed,
-                           Held held);
-
-    // Gives the binding claimed with `freed`, if any still stands, its line, which the publish
-    // detached. Cannot refuse: false only while a dispatch of another core may still hold the
-    // console's handler, for a caller to ask again. Takes IrqLock itself.
-    bool irq_declared_seat();
-
     // The IRQ watch's halves (kernel/notify/watch.cc). Caller holds IrqLock.
     // The binding `irq_cap` names, with CAP_WAIT; else null with *err KOS_EBADF or KOS_EACCES.
     IrqBinding* irq_watch_source(Thread* c, uint32_t irq_cap, int* err);
@@ -343,10 +324,18 @@ namespace kickos
     // Whether `line` was released and a dispatch on another core may still hold it. Caller
     // holds IrqLock.
     bool irq_line_retiring(int line);
+    // Whether no dispatch can still hold what `line` was last released from, reclaiming what is
+    // over first: a claim of it is then no retry. Takes IrqLock itself.
+    bool irq_line_settled(int line);
     // From a scheduling pass: drains an open batch, and answers whether a reclamation ran since
     // the last pass asked, its INSTANCE watches then owed a look (start_watch_poke). Caller holds
     // IrqLock.
     bool irq_retire_serve(Held held);
+#else
+    inline bool irq_line_settled(int)
+    {
+        return true;
+    }
 #endif
 }
 

@@ -86,14 +86,20 @@ int main(int, char**)
     }
 
     // The driver is a task of its own: the console's death is its task's end, and main's task
-    // never ends before the verdict. Its declaration publishes the console through the endpoint
-    // main passes, so a refused create publishes nothing and reports on a kernel-owned console.
+    // never ends before the verdict. A refused create gives the kernel its console back, so either
+    // refusal is reported on it.
     kos_cap_grant const caps[1] = {{ep, KOS_CAP_WAIT | KOS_CAP_TRANSFER}};
     kos_task_params params = {};
     params.instance = "sink";
     params.caps = caps;
     params.cap_count = 1;
     kos_task_t drv_task = KOS_TASK_NONE;
+    int const publish_rc = kos_console_publish(ep);
+    if (publish_rc != 0)
+    {
+        print_rc("FAIL console_publish", publish_rc);
+        return 1;
+    }
     int const task_rc = kos_task_create("appsink", &params, &drv_task);
     if (task_rc != 0)
     {

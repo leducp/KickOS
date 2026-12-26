@@ -277,8 +277,9 @@ Now give the app a console driver, as the selftest does on this board under
 and names a `console` task; the `f411disco/f4uartirq` row of
 `user/apps/common/selftest/consoles.cmake` fills that task with
 `devices: [/raw/console]` and `lines: { global: /raw/console/global }`. On this
-board `/raw/console` is USART2 and that line is its interrupt, 38. When the init
-creates that driver's task, the create publishes the driver's endpoint as the
+board `/raw/console` is USART2 and that line is its interrupt, 38. Before the init
+creates that driver's task, it hands the console over: one call,
+`kos_console_publish`, makes the driver's endpoint the
 console (which
 needs `KOS_AUTH_CONSOLE`), and capability 0 names it, send-only, in every
 thread but the driver's. The same `printf` now succeeds on its first send: the right
