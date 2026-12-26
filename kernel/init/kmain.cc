@@ -309,14 +309,6 @@ namespace kickos
         }
 #endif
 
-#if KICKOS_LIBC_REENT
-        // Must precede idle's and root's creation below, which acquire out of it.
-        for (size_t i = 0; i < image_count(); i++)
-        {
-            reent_seam_read(i, image_record(i));
-        }
-#endif
-
         // Must precede the cap_slab_attach below: this rebuilds the free-chunk list from
         // scratch, so running it afterwards would hand root's run back to the free list.
         cap_slab_init();

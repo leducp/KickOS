@@ -1,0 +1,235 @@
+// SPDX-License-Identifier: CECILL-C
+// Copyright (c) 2026 Philippe Leduc
+//
+// What a program's header and its declarations must hold: one row per rule, tested in order.
+//
+//   KOS_IMAGE_BUILD_RULE(NAME, text, condition)   that kernel and program are one build
+//   KOS_IMAGE_RULE(NAME, text, condition)         the header h
+//   KOS_IMAGE_SPAN_RULE(NAME, text, condition)    h, where the board enforces the spans it states
+//                                                 (b.spans)
+//   KOS_IMAGE_PEER_RULE(NAME, text, condition)    h beside the header o of an earlier program of
+//                                                 the same memory, where b.spans
+//   KOS_DECL_RULE(NAME, text, condition)          the declaration d of h
+//   KOS_GRANT_RULE(NAME, text, condition)         the grant g of d
+//   KOS_LINK_RULE(NAME, text, condition)          the link t: how many programs, frame rows and
+//                                                 declarations it holds
+//
+// The includer defines the macros it wants, and this file leaves none defined. The kernel takes
+// the build rules at boot (kernel/task/image.cc), and tools/image_check.py every rule when the
+// system is linked. A condition is read as C++ and as Python: `and`, `or`, `not`, comparisons one
+// at a time, + - *, fields, calls and names, with no literal suffix and no bit operator. What
+// `not` applies to is in parentheses unless it is a call or a name, and a truth value is compared
+// with no number. The
+// text ends the sentence "program `x`: ...". A row may rest on every row above it, and no sum of
+// two header fields is formed where it could wrap.
+//
+// b is what the system gives a program: its memories, its limits and its devices. The functions a
+// condition calls, a span being [start, end) and an empty one meeting nothing:
+//
+//   aligned(v, a)             v is a multiple of a, a power of two
+//   pow2(v)                   v is a power of two
+//   only(v, mask)             v has no bit outside mask
+//   any(v, mask)              v has a bit of mask
+//   span(start, end)          that span
+//   code(h) window(h) data(h) the header's code, writable window and initialised data
+//   byte_in(p, s)             p is not 0 and lies in s
+//   within(start, end, s)     start <= end, and both lie in s or at its end
+//   fits(base, size, s)       size bytes at base lie in s
+//   apart(s, t)               the two share no byte
+//   text_in(h, b, p)          a string starts at p and ends inside the code span
+//   reaches(h, b, at, size)   size bytes at offset `at` from the declarations lie in the code
+//                             span, always true where b.spans is false
+//   named(h, b, at)           a string starts at that offset and ends inside the code span, always
+//                             true where b.spans is false
+//   windows(h, b, d) lines(h, b, d)  how many grants of d are windows, and lines
+//   one_holds(list, base, size)      an entry of the list holds size > 0 bytes at base
+//   none_meets(list, base, size)     no entry of the list shares a byte with them
+//   is_one(list, base, size)         an entry of the list is exactly those bytes
+//   region(unit, base, size)  one region of the protection unit covers exactly those bytes, true
+//                             where there is no unit
+//   eighths(unit, base, size) they are whole eighths of one smallest region, which has subregions from
+//                             256 bytes on
+//   among(list, v)            v is in the list
+
+#ifndef KOS_IMAGE_BUILD_RULE
+#define KOS_IMAGE_BUILD_RULE(name, text, ...)
+#endif
+#ifndef KOS_IMAGE_RULE
+#define KOS_IMAGE_RULE(name, text, ...)
+#endif
+#ifndef KOS_IMAGE_SPAN_RULE
+#define KOS_IMAGE_SPAN_RULE(name, text, ...)
+#endif
+#ifndef KOS_IMAGE_PEER_RULE
+#define KOS_IMAGE_PEER_RULE(name, text, ...)
+#endif
+#ifndef KOS_DECL_RULE
+#define KOS_DECL_RULE(name, text, ...)
+#endif
+#ifndef KOS_GRANT_RULE
+#define KOS_GRANT_RULE(name, text, ...)
+#endif
+#ifndef KOS_LINK_RULE
+#define KOS_LINK_RULE(name, text, ...)
+#endif
+
+KOS_IMAGE_BUILD_RULE(MAGIC, "it does not start with a program header",
+    h.magic == KOS_IMAGE_MAGIC)
+KOS_IMAGE_BUILD_RULE(VERSION, "its header is of another format version than the kernel's",
+    h.version == KOS_IMAGE_VERSION)
+KOS_IMAGE_BUILD_RULE(SIZE, "its header is not of the size the kernel reads",
+    h.size == b.header_size)
+KOS_IMAGE_BUILD_RULE(BUILD_ID, "it is not from the kernel's build",
+    h.build_id == b.build_id)
+
+KOS_IMAGE_RULE(NEEDS, "it asks for shared code, which this format does not carry",
+    h.needs == 0 and h.needs_count == 0)
+KOS_IMAGE_RULE(DECLS, "its list of declarations has no address, no count, or more tasks than the system",
+    (h.decls == 0) == (h.decl_count == 0) and h.decl_count <= b.decls_max
+    and aligned(h.decls, b.decl_align))
+KOS_IMAGE_RULE(START, "it has no entry",
+    h.start != 0)
+KOS_IMAGE_RULE(INIT_ARGS, "it has no aligned place for the init's arguments",
+    h.init_args != 0 and aligned(h.init_args, b.word))
+KOS_IMAGE_RULE(THREAD_RETURN, "it has no address for a thread's entry to return to",
+    h.thread_return != 0)
+KOS_IMAGE_RULE(TASK_START, "it states an entry for every thread on a board that takes none, or lacks the one it takes",
+    (h.task_start != 0) == b.task_start)
+KOS_IMAGE_RULE(DECL_START, "it has declarations and no task entry, or a task entry and no declaration",
+    (h.decl_start == 0) == (h.decl_count == 0))
+KOS_IMAGE_RULE(CAS, "its compare-and-swap sequence has one end missing or ends before it starts",
+    h.cas_start <= h.cas_store and (h.cas_start == 0) == (h.cas_store == 0))
+KOS_IMAGE_RULE(REENT_CARVE, "its libc state is off the stack alignment or leaves no room for the kernel's cell",
+    b.reent_cell == 0
+    or (h.reent_carve >= b.reent_cell and aligned(h.reent_carve, b.stack_align)))
+KOS_IMAGE_RULE(REENT_MAX, "its libc state takes more of a stack than any libc of this kernel",
+    b.reent_cell == 0 or h.reent_carve <= b.reent_max)
+KOS_IMAGE_RULE(REENT_WIDTH, "its libc state runs into the kernel's cell",
+    b.reent_cell == 0 or h.reent_width <= h.reent_carve - b.reent_cell)
+
+KOS_IMAGE_SPAN_RULE(TLS_SIZES, "its thread-local data is initialised past its end",
+    h.tls_init <= h.tls_total)
+KOS_IMAGE_SPAN_RULE(TLS_ALIGN, "its thread-local alignment is no power of two or is above a stack's",
+    pow2(h.tls_align) and h.tls_align <= b.stack_align)
+KOS_IMAGE_SPAN_RULE(TLS_SEGMENT, "its thread-local data lies outside the link's thread-local segment",
+    h.tls_offset <= b.tls.end - b.tls.start
+    and h.tls_total <= b.tls.end - b.tls.start - h.tls_offset)
+KOS_IMAGE_SPAN_RULE(CODE_SPAN, "its code is empty or lies outside code memory",
+    h.code_start != h.code_end and within(h.code_start, h.code_end, b.code))
+KOS_IMAGE_SPAN_RULE(START_CODE, "its entry lies outside its code",
+    byte_in(h.start, code(h)))
+KOS_IMAGE_SPAN_RULE(THREAD_RETURN_CODE, "the address its threads return to lies outside its code",
+    byte_in(h.thread_return, code(h)))
+KOS_IMAGE_SPAN_RULE(TASK_START_CODE, "its entry for every thread lies outside its code",
+    h.task_start == 0 or byte_in(h.task_start, code(h)))
+KOS_IMAGE_SPAN_RULE(DECL_START_CODE, "its task entry lies outside its code",
+    h.decl_start == 0 or byte_in(h.decl_start, code(h)))
+KOS_IMAGE_SPAN_RULE(CAS_CODE, "its compare-and-swap sequence lies outside its code",
+    h.cas_start == 0 or (byte_in(h.cas_start, code(h)) and byte_in(h.cas_store, code(h))))
+KOS_IMAGE_SPAN_RULE(CODE_KERNEL, "its code overlaps the kernel's",
+    apart(code(h), b.kernel_code))
+KOS_IMAGE_SPAN_RULE(WINDOW_SPAN, "its writable memory lies outside RAM",
+    fits(h.window_start, h.window_size, b.ram))
+KOS_IMAGE_SPAN_RULE(WINDOW_KERNEL, "its writable memory overlaps the kernel's code, data, stacks or memory pool",
+    apart(window(h), b.kernel_code) and apart(window(h), b.kernel_data)
+    and apart(window(h), b.kernel_stacks) and apart(window(h), b.arena))
+// Where code and windows share one memory, the code memory holds every program's code.
+KOS_IMAGE_SPAN_RULE(WINDOW_CODE, "its writable memory overlaps code memory",
+    apart(window(h), b.code))
+KOS_IMAGE_SPAN_RULE(WINDOW_REGION, "its writable memory is not one region of the protection unit",
+    h.window_size == 0 or region(b.window_unit, h.window_start, h.window_size))
+KOS_IMAGE_SPAN_RULE(INIT_ARGS_WINDOW, "the place for the init's arguments lies outside its writable memory",
+    fits(h.init_args, b.init_args_size, window(h)))
+KOS_IMAGE_SPAN_RULE(DATA, "its data and bss run backwards or out of its writable memory",
+    within(h.data_start, h.data_end, window(h)) and within(h.data_end, h.bss_end, window(h)))
+KOS_IMAGE_SPAN_RULE(HEAP, "its heap is misaligned, overlaps its bss or lies outside its writable memory",
+    within(h.heap_start, h.heap_end, window(h)) and h.heap_start >= h.bss_end
+    and aligned(h.heap_start, 8))
+// The kernel stores to this word at every switch.
+KOS_IMAGE_SPAN_RULE(REENT_SEAT, "the libc word the kernel writes is misaligned or outside its writable memory",
+    h.reent_seat == 0
+    or (aligned(h.reent_seat, b.word) and fits(h.reent_seat, b.word, window(h))))
+// Primed into every thread's own state from the program's copy of its data.
+KOS_IMAGE_SPAN_RULE(REENT_TEMPLATE, "its libc state lies outside its initialised data",
+    h.reent_width == 0 or fits(h.reent_template, h.reent_width, data(h)))
+// Where data loads where it runs, a template apart from it is the kernel's to fill at boot.
+KOS_IMAGE_SPAN_RULE(DATA_LOAD, "the first values of its data lie outside its code",
+    (b.data_in_place and h.data_load == h.data_start)
+    or fits(h.data_load, h.data_end - h.data_start, code(h)))
+KOS_IMAGE_SPAN_RULE(TLS_TEMPLATE, "the first values of its thread-local data are not at their place in the segment",
+    h.tls_template - b.tls.start == h.tls_offset and fits(h.tls_template, h.tls_init, b.tls))
+// Walked unprivileged by the program's own entry, from its code or its data.
+KOS_IMAGE_SPAN_RULE(CTOR, "its list of constructors holds a part word or lies outside its memory",
+    (within(h.ctor_start, h.ctor_end, code(h)) or within(h.ctor_start, h.ctor_end, window(h)))
+    and aligned(h.ctor_end - h.ctor_start, b.word))
+KOS_IMAGE_SPAN_RULE(EH_FRAME, "its unwind tables lie outside its code",
+    h.eh_frame == 0 or byte_in(h.eh_frame, code(h)))
+KOS_IMAGE_SPAN_RULE(STAMP, "its name and build time lie outside its code or have no end",
+    byte_in(h.stamp, code(h)) and text_in(h, b, h.stamp))
+
+KOS_IMAGE_PEER_RULE(CODE_OVERLAP, "its code overlaps another program's",
+    apart(code(h), code(o)))
+KOS_IMAGE_PEER_RULE(WINDOW_OVERLAP, "its writable memory overlaps another program's",
+    apart(window(h), window(o)))
+
+KOS_IMAGE_RULE(DECL_SPAN, "its declarations lie outside its code",
+    h.decl_count == 0 or reaches(h, b, 0, h.decl_count * b.decl_size))
+
+KOS_DECL_RULE(DECL_NAME, "a declaration's name is missing, outside its code or has no end",
+    d.name != 0 and reaches(h, b, d.name, 1) and named(h, b, d.name))
+KOS_DECL_RULE(DECL_PRIORITY, "its declared priority is outside the kernel's range",
+    d.priority >= b.prio_min and d.priority <= b.prio_max)
+KOS_DECL_RULE(DECL_CEILING, "its declared ceiling is below its priority or above the kernel's range",
+    d.ceiling >= d.priority and d.ceiling <= b.prio_max)
+KOS_DECL_RULE(DECL_CORES, "its declared cores are none of this kernel's",
+    d.core_mask == 0 or any(d.core_mask, b.cores))
+KOS_DECL_RULE(DECL_FLAGS, "its declaration sets a flag the kernel does not know",
+    only(d.flags, KOS_DECL_CONSOLE + KOS_DECL_ON_REQUEST + KOS_DECL_RESTARTS))
+KOS_DECL_RULE(DECL_STACK, "its declared stack is not a multiple of the stack alignment",
+    aligned(d.stack, b.stack_align))
+KOS_DECL_RULE(DECL_AUTHORITY, "its declaration sets an authority the kernel does not know",
+    only(d.authority, b.authority))
+KOS_DECL_RULE(DECL_GRANTS, "its list of declared devices and lines is misplaced or too long",
+    (d.grant_count == 0 and d.grants == 0)
+    or (d.grant_count != 0 and d.grant_count <= b.windows_max + b.lines_max
+        and aligned(h.decls + d.grants, b.grant_align)
+        and reaches(h, b, d.grants, d.grant_count * b.grant_size)))
+KOS_DECL_RULE(DECL_WINDOWS, "it declares more device windows than a thread may hold",
+    windows(h, b, d) <= b.windows_max)
+KOS_DECL_RULE(DECL_LINES, "it declares more interrupt lines than a spawn may grant",
+    lines(h, b, d) <= b.lines_max)
+
+KOS_GRANT_RULE(DECL_KIND, "it declares a grant that is no device, port range or line",
+    g.kind == KOS_DECL_DEVICE or g.kind == KOS_DECL_PORTS or g.kind == KOS_DECL_LINE)
+KOS_GRANT_RULE(DECL_DEVICE, "it declares a device window outside the chip's device space",
+    g.kind != KOS_DECL_DEVICE or not b.enforced or one_holds(b.apertures, g.base, g.size))
+KOS_GRANT_RULE(DECL_RESERVED, "it declares a device window over a device the kernel keeps",
+    g.kind != KOS_DECL_DEVICE or not b.enforced or none_meets(b.reserved, g.base, g.size))
+KOS_GRANT_RULE(DECL_BIT_BAND, "it declares a device window over a bit-band alias, which reaches other registers",
+    g.kind != KOS_DECL_DEVICE or not b.enforced
+    or (none_meets(b.sram_alias, g.base, g.size)
+        and (is_one(b.apertures, g.base, g.size) or none_meets(b.device_alias, g.base, g.size))))
+KOS_GRANT_RULE(DECL_REGION, "it declares a device window that is not one region of the protection unit",
+    g.kind != KOS_DECL_DEVICE or not b.enforced
+    or region(b.device_unit, g.base, g.size) or eighths(b.device_unit, g.base, g.size))
+KOS_GRANT_RULE(DECL_PORTS, "it declares ports outside the chip's port ranges",
+    g.kind != KOS_DECL_PORTS or one_holds(b.ports, g.base, g.size))
+KOS_GRANT_RULE(DECL_LINE, "it declares an interrupt line the kernel has no number for",
+    g.kind != KOS_DECL_LINE or g.line < b.irq_lines)
+KOS_GRANT_RULE(DECL_KERNEL_LINE, "it declares an interrupt line the kernel keeps",
+    g.kind != KOS_DECL_LINE or not among(b.kernel_lines, g.line))
+
+KOS_LINK_RULE(PROGRAMS, "it holds no program, or more programs than its task pool can start",
+    t.programs != 0 and t.programs - 1 <= b.decls_max)
+KOS_LINK_RULE(FRAMES, "it does not state the memory of every program",
+    t.frames == t.programs)
+KOS_LINK_RULE(DECLARATIONS, "it holds more declarations than its task pool",
+    t.declarations <= b.decl_count)
+
+#undef KOS_IMAGE_BUILD_RULE
+#undef KOS_IMAGE_RULE
+#undef KOS_IMAGE_SPAN_RULE
+#undef KOS_IMAGE_PEER_RULE
+#undef KOS_DECL_RULE
+#undef KOS_GRANT_RULE
+#undef KOS_LINK_RULE

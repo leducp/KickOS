@@ -24,11 +24,11 @@ function(kickos_host_image target)
 extern unsigned char ${_text}[];
 extern unsigned char ${_data}[];
 
-uintptr_t const __kickos_image_frames[8] = {
+uintptr_t const __kickos_image_frames[6] = {
     (uintptr_t)${_text}, (uintptr_t)${_text} + ${_text_bytes}, 0,
-    (uintptr_t)${_data}, (uintptr_t)${_data} + ${_data_bytes}, 0, 0, 0};
+    (uintptr_t)${_data}, (uintptr_t)${_data} + ${_data_bytes}, 0};
 __asm__(\".globl __kickos_image_frames_end\\n\"
-        \".set __kickos_image_frames_end, __kickos_image_frames + 64\\n\"
+        \".set __kickos_image_frames_end, __kickos_image_frames + 48\\n\"
         \".globl __kickos_image_frames_anchor\\n\"
         \".set __kickos_image_frames_anchor, 0\\n\");
 ")

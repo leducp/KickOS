@@ -410,10 +410,7 @@ int arch_periph_enable(uintptr_t base)
     return -KOS_ENOTSUP;
 }
 
-int arch_bitband_present(void)
-{
-    return 1;
-}
+KICKOS_ARCH_BITBAND_PRESENT()
 
 void Reset_Handler(void)
 {

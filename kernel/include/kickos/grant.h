@@ -19,6 +19,14 @@
 
 namespace kickos
 {
+    // The alias regions of a Cortex-M with bit-band (arch_bitband_present), the peripherals' first.
+    inline constexpr struct arch_reserved_block BIT_BAND_ALIASES[] = {
+        {0x42000000u, 0x2000000u},
+        {0x22000000u, 0x2000000u},
+    };
+    // The peripherals the first one aliases, 32 bytes of it to each byte of theirs.
+    inline constexpr struct arch_reserved_block BIT_BAND_DEVICES = {0x40000000u, 0x100000u};
+
     // Adjacency (a_last+1 == b_base) is NOT overlap: a grant may sit flush against a reserved
     // block (the mk64f PIT CH2 case). Callers pass non-wrapping ranges.
     inline bool grant_ranges_overlap(uintptr_t a_base, uintptr_t a_last,
@@ -105,7 +113,7 @@ namespace kickos
     inline void grant_reserved_validate(void) {}
 #endif
 
-    // The device arm every device window passes, at a spawn and in a declaration at boot: 0,
+    // The device arm every device window passes, at a spawn and at a task create: 0,
     // -KOS_EINVAL (empty, wrapping, outside every aperture, not one region) or -KOS_EPERM (the
     // kernel's own device, a bit-band alias that is no aperture whole, a window the chip's bus gate keeps closed,
     // arch_window_gate_open). Neither authority nor occupancy.

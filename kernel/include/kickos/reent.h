@@ -81,16 +81,9 @@ extern "C"
     void kickos_reent_heap_used(void);
 }
 
-struct kos_image_header;
-
 namespace kickos
 {
     struct Thread;
-
-    // Must precede the first thread_create, over image `image`'s published header, each image in
-    // turn. Panics on a carve that is off the stack alignment or leaves the state no room below
-    // its cell.
-    void reent_seam_read(size_t image, kos_image_header const& h);
 
     // The state idle runs on: image 0's, the image of the task the boot seats it in.
     void* reent_shared_state(void);

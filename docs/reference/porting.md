@@ -519,7 +519,8 @@ carve.
 no syscall (`kickos_self_lock_id`, `user/src/newlib_reent.cc`). It is the cell's last word, just
 below the TLS block; at `KICKOS_REENT_PER_THREAD` 0 it is read through `_impure_ptr`, at the end of
 the carve that pointer names, with the same one-core limit. A prime copies only the image header's
-`reent_width` bytes, and `reent_seam_read` refuses a width that runs into the cell.
+`reent_width` bytes, and the link refuses a width that runs into the cell
+(`<kickos/sys/image_rules.def>`, `REENT_WIDTH`).
 
 **A thread that ends through `kos_exit` frees the scratch libc built on the heap into its state**
 (`kickos_reent_release`, `user/src/newlib_reent.cc`), and a thread that returns from its entry
@@ -2873,18 +2874,18 @@ abandoned (the system never returns to boot).
   -- the MPU/PMP twin AND any bus-side gate, e.g. the K64F AIPS PACR pages or the ESP32-C6
   HP_APM/HP_TEE -- and the clock/reset gates); without a chip file there
   is no fallback TU, so a missing one is a link error. A new **ARMv7-M chip with the
-  Cortex-M bit-band alias (any M3/M4)** must also define `arch_bitband_present()` to return
-  **1** -- the fallback answers 0, which is fail-OPEN for the bit-band alias refusal (a device
-  grant into a reserved block's `0x42000000`/`0x22000000` alias image would be admitted). A window in the
-  peripherals' alias is admitted only where it is one row of the chip's `apertures` whole and images no
-  reserved block, as the ports' levels of `stm32f411` are; one in the SRAM's never is.
+  Cortex-M bit-band alias (any M3/M4)** must also state `KICKOS_ARCH_BITBAND_PRESENT()`, which defines
+  `arch_bitband_present()` to return **1** and tells the link's check of declared devices -- the
+  fallback answers 0, which is fail-OPEN for the bit-band alias refusal (a device grant into a reserved
+  block's `0x42000000`/`0x22000000` alias image would be admitted). A window in the peripherals' alias is
+  admitted only where it is one row of the chip's `apertures` whole and images no reserved block, as the
+  ports' levels of `stm32f411` are; one in the SRAM's never is.
   Silicon M7 (no bit-band) and non-ARM archs keep 0. The answer follows the machine, not the
   core: QEMU's `mps2` machines model the alias on all three of their cores, the AN500's M7
   included, so `mps2` answers 1 everywhere, and `an505`, which compiles the same chip file,
   answers 0.
-  Every chip answers `arch_window_gate_open`, asked on every device window of a spawn, and on an
-  image's declared spans where the build checks them (`KICKOS_IMAGE_CHECK_SPANS`): 0 refuses it
-  `-KOS_EPERM`. The generated chip tables answer it for a chip with no silent bus gate, opening
+  Every chip answers `arch_window_gate_open`, asked on every device window of a spawn or a task
+  create: 0 refuses it `-KOS_EPERM`. The generated chip tables answer it for a chip with no silent bus gate, opening
   everything. A chip whose bus gate refuses an access without a fault states
   `bus_gate: { traps: false }` in its chip file, which sets `KICKOS_CHIP_SILENT_BUS_GATE` to 1 in
   its `chip_limits.h`; the generated tables then leave the seam to the chip, so a port that declares

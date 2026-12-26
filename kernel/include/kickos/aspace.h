@@ -24,7 +24,6 @@ namespace kickos
     struct Thread;
     struct Domain;
     struct Task;
-    struct ImageSpan; // kickos/image.h
     class MpuSet;
 
     // What answers for a user end: its space where the backend translates, else the thread
@@ -134,9 +133,6 @@ namespace kickos
     // Image `image`'s kickos_task_start where each space of it reaches it: the entry
     // thread_create gives every unprivileged thread of that image.
     void (*aspace_task_start(size_t image))(void*);
-
-    // The images the link states the frames of, which is every image the link holds.
-    size_t aspace_image_frames_count();
 
     // Unmap what the space borrows, return the frames of a reservation it never mapped, then
     // destroy it. The one sanctioned way to end a space; arch_aspace_destroy alone strands both.
@@ -320,10 +316,6 @@ namespace kickos
     // handoff and reservations, leaving the destroy walk the image and the stacks. False once
     // none is left.
     bool aspace_trim_pass(struct arch_aspace* space, VirtualRanges* ranges);
-
-    // Image `image`'s spans as its tasks reach them: its read-only image, its writable one, and
-    // its thread-local template.
-    void aspace_image_spans(size_t image, ImageSpan* code, ImageSpan* ram, ImageSpan* tls);
 
     // Return the kernel alias of one byte of image `image`, even before spaces exist.
     // Return null outside that image.

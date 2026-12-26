@@ -4,7 +4,7 @@
 # The REAL kernel/grant/grant.cc over each chip's own chip_limits.h and chip_tables.h, written
 # from its chip file for one arch and included ahead of everything else with that view's cases:
 # the host build's own are the sim's. A third field names a view other than the chip's only one.
-# The code-map answers are the selftest's own (code_map.cmake).
+# The code-map answers are the selftest's own (code_map.cmake). An armv8a view translates.
 set(_tool "${PROJECT_SOURCE_DIR}/tools/compose")
 kickos_compose_inputs(_tool_inputs "${_tool}")
 include("${PROJECT_SOURCE_DIR}/user/apps/common/selftest/code_map.cmake")
@@ -19,6 +19,10 @@ foreach(_pair IN ITEMS "rp2040:armv6m" "rp2350:armv7m" "esp32c6:rv32imac" "stm32
   list(LENGTH _pair _fields)
   if(_fields EQUAL 3)
     list(GET _pair 2 _view)
+  endif()
+  set(_defs DEFINITIONS $<TARGET_PROPERTY:kickos_kernel,COMPILE_DEFINITIONS>)
+  if(_arch STREQUAL "armv8a")
+    set(_defs POSTURE KICKOS_HAVE_ASPACE=1 KICKOS_ARCH_IRQ_WINDOW=1)
   endif()
   set(_gen "${CMAKE_CURRENT_BINARY_DIR}/${_view}")
   set(_limits "${_gen}/include/kickos/chip_limits.h")
@@ -49,7 +53,7 @@ foreach(_pair IN ITEMS "rp2040:armv6m" "rp2350:armv7m" "esp32c6:rv32imac" "stm32
             "${PROJECT_SOURCE_DIR}/kernel/grant/grant.cc"
     INCLUDES $<TARGET_PROPERTY:kickos_kernel,INCLUDE_DIRECTORIES>
              "${PROJECT_SOURCE_DIR}/tests/unit/common"
-    DEFINITIONS $<TARGET_PROPERTY:kickos_kernel,COMPILE_DEFINITIONS>)
+    ${_defs})
   # The ESP32-C6 node's real gate, renamed so the seam's arch_window_gate_open reaches it as CASE_GATE:
   # the HP's in the esp32c6 view, the LP's in esp32c6_lp.
   if(_chip STREQUAL "esp32c6")

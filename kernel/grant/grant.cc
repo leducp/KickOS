@@ -62,12 +62,8 @@ namespace kickos
         // at  alias = 0x42000000 + (addr - 0x40000000) * 32. The SRAM twin aliases
         // [0x20000000,0x20100000) into [0x22000000,0x24000000). Present only where
         // arch_bitband_present() reports it (M3/M4).
-        constexpr uintptr_t BB_PERI_BASE = 0x40000000u;
-        constexpr uintptr_t BB_PERI_LAST = 0x400FFFFFu; // last byte that has an alias
-        constexpr uintptr_t BB_PERI_ALIAS_BASE = 0x42000000u;
-        constexpr uintptr_t BB_PERI_ALIAS_LAST = 0x43FFFFFFu; // [0x42000000,0x44000000)
-        constexpr uintptr_t BB_SRAM_ALIAS_BASE = 0x22000000u;
-        constexpr uintptr_t BB_SRAM_ALIAS_LAST = 0x23FFFFFFu; // [0x22000000,0x24000000)
+        constexpr uintptr_t BB_PERI_BASE = BIT_BAND_DEVICES.base;
+        constexpr uintptr_t BB_PERI_LAST = BB_PERI_BASE + BIT_BAND_DEVICES.size - 1u;
 
         // Whether the window is one of the chip's apertures whole. A bit-band alias is granted in
         // no other shape: part of a row, or a span over two, is refused.
@@ -113,7 +109,7 @@ namespace kickos
             if (bitband != 0 and b_base >= BB_PERI_BASE and b_last <= BB_PERI_LAST)
             {
                 uintptr_t const alias_base =
-                    BB_PERI_ALIAS_BASE + (b_base - BB_PERI_BASE) * 32u;
+                    BIT_BAND_ALIASES[0].base + (b_base - BB_PERI_BASE) * 32u;
                 uintptr_t const alias_last = alias_base + b.size * 32u - 1u;
                 if (grant_ranges_overlap(base, last, alias_base, alias_last))
                 {
@@ -190,9 +186,11 @@ namespace kickos
             // and not in hits_reserved.
             if (arch_bitband_present() != 0)
             {
-                if ((grant_ranges_overlap(base, last, BB_PERI_ALIAS_BASE, BB_PERI_ALIAS_LAST)
+                arch_reserved_block const& peri = BIT_BAND_ALIASES[0];
+                arch_reserved_block const& sram = BIT_BAND_ALIASES[1];
+                if ((grant_ranges_overlap(base, last, peri.base, peri.base + peri.size - 1u)
                      and not is_an_aperture(base, size))
-                    or grant_ranges_overlap(base, last, BB_SRAM_ALIAS_BASE, BB_SRAM_ALIAS_LAST))
+                    or grant_ranges_overlap(base, last, sram.base, sram.base + sram.size - 1u))
                 {
                     return false;
                 }

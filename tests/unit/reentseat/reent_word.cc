@@ -66,8 +66,6 @@ namespace
       protected:
         void SetUp() override
         {
-            // Before the reset's sched::start, which seats idle through the seam.
-            reent_seam_read(0, header_with_seam());
             KSeam::SetUp();
             g_seat = nullptr;
             g_task = Task{};

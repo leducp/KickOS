@@ -1036,8 +1036,7 @@ through the APM only a device its composition names, and no CPU peripheral and n
 PMP alone gates for the HP CPU (Table 16.1-1). A window granted at run time, by a spawn's window
 list, is therefore over a device of `dynamic_devices`. The kernel refuses with `-KOS_EPERM` every
 device window that no REE0 row opens for reads and writes (`arch_window_gate_open`, asked by
-`grant_device_window_admit` on a spawn's window list on every build, and on an image's declared
-spans where the build checks them, `KICKOS_IMAGE_CHECK_SPANS`, which only an enforcing build does):
+`grant_device_window_admit` on a spawn's and a task create's window list, on every build):
 an HP thread runs in user mode, so REE0, whether or not the build enforces the PMP. So
 every PMP entry over a device lies inside a row, and an HP user access the APM would refuse is a
 PMP fault first where the build enforces, and refused at admission where it does not. It is a
@@ -1531,8 +1530,12 @@ feeds the slave app.
   its header), and image 1, every other object of the link. On a translating board every space starts from its own copy of its image's data.
   Each image starts with a header (`user/include/kickos/sys/image.h`) that the final link fills
   in.
-  Before root is created the kernel checks every header in place (`kernel/task/image_check.cc`),
-  and a malformed one panics naming the field. Root starts from image 0's header and runs image
+  The link that writes the headers checks each one, with the declarations it points at, and stops
+  with a sentence naming the program and what is wrong (*The check of the headers* below). Before
+  root is created the kernel tests each header for one thing, that it and the kernel are one build, and
+  counts the programs and their declarations against its pools (`kernel/task/image.cc`). It panics
+  otherwise: an update that stopped before a program's header leaves such a flash. One that stopped
+  after it is not seen. Root starts from image 0's header and runs image
   0's code over image 0's window. Every other task runs the image that holds its declaration; its threads get that image's window as their data region, are primed
   from that image's libc state and return into that image's exit path. An image's constructors
   run once, in the first of its threads to enter it (`kickos_image_start_once`): the init's in
@@ -1540,8 +1543,7 @@ feeds the slave app.
   header points at the image's declarations, one per task of the composition in its table order,
   which the composer emits beside the table: name, priority, ceiling, cores, stack, authority,
   and the device windows, port windows and lines; the declarations of every image are numbered in
-  image order. The boot check holds each to the priority range, the
-  machine's cores and the device arm a spawn admits a window with. A declaration is
+  image order. A declaration is
   `start: init`, which only the init starts, or `start: on_request`, which any creator holding
   `AUTH_TASKS` starts.
 - **Programs and their instances.** `kos_task_create("filter", &params, &task)` (`struct
@@ -1629,6 +1631,62 @@ feeds the slave app.
   one section per part, at the program's own offsets, and the later images in `.kimgs`, wherever
   firmware loads it. A space maps its own image alone. `tools/gdb/kickos.py` loads the symbols of
   the program the stopped task runs beside the kernel's.
+- **The check of the headers.** Every image link ends with `tools/image_check.py` over the file it
+  wrote, in the tree and in an installed package alike, once per link and so once per AMP node. A
+  refused program leaves no image. The message names it, says what is wrong, then gives the rule
+  and the figures it read: "image-link: app: program `uart` (image 2): its heap is misaligned,
+  overlaps its bss or lies outside its writable memory (HEAP: heap_start 0x...)". The rules
+  are one table, `<kickos/sys/image_rules.def>`, whose conditions are both C++ and Python: the check
+  reads them as Python, and the kernel compiles the first four for its boot test. A header is made of the target's
+  words, which the check widens, so one host checks 32-bit and 64-bit images. What a program is held
+  to comes from the linked image too: the memories its linker script states, the system's pools, and
+  the kernel's own limits and device tables, which `kernel/task/image.cc` states in
+  `.kickos_image_limits`, a section no board loads. A board that enforces no memory is held to every
+  rule but these: where a program's code, writable memory and thread-local data lie, whether two
+  programs overlap (`KOS_IMAGE_SPAN_RULE`, `KOS_IMAGE_PEER_RULE`), whether its declarations, their names
+  and their grants lie in its code (`DECL_SPAN`, `DECL_NAME`, `DECL_GRANTS`), and which addresses a
+  device window may cover (`DECL_DEVICE`, `DECL_RESERVED`, `DECL_BIT_BAND`, `DECL_REGION`). A device window is held
+  to the same rules as `grant_device_window_admit`, but for the bus gate, and
+  `tests/unit/grantaperture` asks both about the same windows.
+
+  A loader of programs the build did not declare can compile the rows on a header's form, on its own
+  spans and on its declarations. It has to bring the functions the conditions call, the order in which
+  the rows are held, and `b`: no call gives a task those bounds yet. `BUILD_ID`, the thread-local rows
+  and the pool in `WINDOW_KERNEL` cannot serve it as they are: each supposes a program linked with
+  the kernel.
+
+  Two questions stay with the kernel, which asks them each time a task is created with the window:
+  whether the chip's bus gate opens it to this node (`arch_window_gate_open`), and on the sim whether
+  the host mapped the device there. The interrupt controller's own lines (`arch_irq_line_kernel_owned`)
+  are refused at the claim. The composition tool cannot emit a declaration that fails the first or
+  the third.
+
+  **The kernel trusts what the link checked.** It reads every other field of a header, and every
+  declaration, as it is in flash. Nothing names damage there, and it is not always the damaged
+  program that suffers:
+  - `cas_start`, `cas_store` (armv6-M and RX): every switch compares the stopped address with these,
+    whatever thread stopped. A wrong window moves any thread of the system that stops inside it, another
+    program's or a kernel one, to the start the header states, where it runs on with its own registers
+    and its own rights;
+  - `window_start`, `window_size` (region boards): the program gets other memory than its own, another
+    program's or the kernel's included, and the kernel takes addresses there for the program's own in
+    its system calls. A window over a device stops the boot. A translating board maps the spans of
+    the kernel's own table instead;
+  - `init_args`, `reent_*`, `tls_*`, `data_*`: the kernel itself reads or writes there (`tls_offset`
+    becomes a thread's own pointer to its data, which the thread then follows), at boot, when a
+    thread of the program is created, or at every switch to it (`reent_seat`). A wrong place or size
+    changes the kernel's memory or another program's, hands the program a copy of what lies there, or
+    stops the system with a kernel fault. The init's `reent_template` is also the state idle runs on;
+  - `stamp`: the banner prints what lies there, or the boot stops with a kernel fault;
+  - `start`, `decl_start`, `task_start`, `thread_return`: the program's threads run from a wrong address
+    with the program's own rights, and mostly fault. For the init that ends the system;
+  - `decl_count`: a higher one stops the boot, since the pools hold no such task. A lower one gives each
+    declaration after it another number, so a create starts another program's task, or finds none;
+  - `decls`, and a declaration's offsets: the kernel reads the declaration, its name or its devices
+    elsewhere, and may stop with a kernel fault;
+  - the rest of a declaration: the task gets another priority, right, budget or start rule. The kernel
+    still holds it to what its creator has, and the init has every right. A larger budget takes
+    room the pools count for other tasks.
 - **Declaring a driver.** The installed package's `kickos.cmake` gives a driver its single shape:
   `kickos_add_driver(<name> [SOURCES] [CLASS] [REGDIR] [THREAD ...]...)`, a freestanding,
   exported driver-lib linking `kickos_user`, its `.data`/`.bss` landing app-side, and with a `THREAD`

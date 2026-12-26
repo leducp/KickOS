@@ -321,6 +321,9 @@ kickos_emit_image(hello)
 linker script. `KickOS::system_default` is the board's default composition: one
 task named `main`, which runs this `main` unprivileged. Its return value ends
 the system. `kickos_emit_image` adds the binary generation and the link map.
+Each program in the image starts with a header that says where its code, data and
+entry are. The kernel trusts it, so the link reads every header back from the
+image it just wrote, and stops with a sentence naming the program if one is wrong.
 Configure the application with the package's own toolchain file, so that it is
 compiled with the same compiler and flags as the kernel it links with:
 

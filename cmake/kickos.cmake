@@ -44,10 +44,18 @@ if(KICKOS_IN_TREE)
                          ABSOLUTE)
   get_filename_component(KICKOS_ESP_IMAGE_TOOL "${CMAKE_CURRENT_LIST_DIR}/../tools/esp-image.py"
                          ABSOLUTE)
+  get_filename_component(_kos_check_tool "${CMAKE_CURRENT_LIST_DIR}/../tools" ABSOLUTE)
+  get_filename_component(_kos_check_headers "${CMAKE_CURRENT_LIST_DIR}/../user/include/kickos/sys"
+                         ABSOLUTE)
 else()
+  set(_kos_check_tool "${CMAKE_CURRENT_LIST_DIR}")
+  set(_kos_check_headers "${CMAKE_CURRENT_LIST_DIR}")
   set(KICKOS_IMAGE_LINK_TOOL "${CMAKE_CURRENT_LIST_DIR}/image-link.py")
   set(KICKOS_ESP_IMAGE_TOOL "${CMAKE_CURRENT_LIST_DIR}/esp-image.py")
 endif()
+# The check of every program's header that ends the image link, and the rules and layouts it reads.
+set(KICKOS_IMAGE_CHECK "${_kos_check_tool}/image_check.py" "${_kos_check_headers}/image_rules.def"
+                       "${_kos_check_headers}/image.h")
 set(KICKOS_IMAGE_NAMES "${CMAKE_CURRENT_LIST_DIR}/image_names.txt")
 set(KICKOS_IMAGE_EMBED_NAMES "${CMAKE_CURRENT_LIST_DIR}/embed_names.txt")
 
@@ -300,7 +308,7 @@ function(kickos_image_link target)
                                              CXX_LINKER_LAUNCHER "${_launcher}")
   set_property(TARGET ${target} APPEND PROPERTY LINK_DEPENDS
     "${KICKOS_IMAGE_LINK_TOOL}" "${KICKOS_IMAGE_NAMES}"
-    "${KICKOS_IMAGE_EMBED_NAMES}")
+    "${KICKOS_IMAGE_EMBED_NAMES}" ${KICKOS_IMAGE_CHECK})
   # The tool's one folder of every per-image file, removed whole.
   set_property(TARGET ${target} APPEND PROPERTY ADDITIONAL_CLEAN_FILES
     "$<TARGET_FILE:${target}>.kimg")

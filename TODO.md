@@ -37,7 +37,6 @@ another test red, or the entry says what is lost.
       - The order of each fence and the store it follows, which the `barrier` image rule does not read: a host
         test with the fence as a seam, as `tests/unit/mapfence` does.
 - [ ] **Unit tests and selftest.** Nothing is lost.
-      - The refusals of `imagecheck` become a table, best done as M11.8.5 moves it.
       - The selftest arm `mutex_chain_boost`: `MutexTimed` covers it, but Stop 12 of
         `docs/journey/04-mutex.md` and one of its exercises are a debugger session on it. It goes when
         they have another example.
@@ -137,10 +136,8 @@ another test red, or the entry says what is lost.
 
 ### Creating a task
 
-What the steps M11.8.5 to M11.9.3 of `roadmap.md` still have to settle.
+What the steps M11.8.6 to M11.9.3 of `roadmap.md` still have to settle.
 
-- [ ] **M11.8.5:** the header is made of the target's words, so the host needs a small reader that widens them.
-      The check runs once per linked image, so once per AMP node. A loader will need the same check.
 - [ ] **M11.9.1:**
       - A reply capability lives in the task's table, and only the thread that received the call may use it.
       - The death of one thread still answers its open call and leaves the endpoints it serves.

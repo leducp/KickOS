@@ -5,14 +5,18 @@
 
 #include <kickos/arch/arch.h>
 #include <kickos/aspace.h>
+#include <kickos/chip_limits.h>
 #include <kickos/config/system.h>
 #include <kickos/grant.h>
 #include <kickos/instance_local.h>
-#include <kickos/irq.h>
 #include <kickos/kernel.h>
 #include <kickos/klink.h>
 #include <kickos/pools.h>
 #include <kickos/kruntime.h>
+#include <kickos/sys/cap_rights.h>
+#include <kickos/sys/init.h>
+
+#include "chip_tables.h"
 
 extern "C"
 {
@@ -24,20 +28,6 @@ extern "C"
     extern unsigned char __kickos_build_id[] KICKOS_LINK_BOUND;
 #if not KICKOS_HAVE_ASPACE
     extern unsigned char __kickos_image_data_in_place[] KICKOS_LINK_BOUND;
-    extern unsigned char __kickos_codemem_start[] KICKOS_LINK_BOUND;
-    extern unsigned char __kickos_codemem_end[] KICKOS_LINK_BOUND;
-    extern unsigned char __kickos_kernel_code_start[] KICKOS_LINK_BOUND;
-    extern unsigned char __kickos_kernel_code_end[] KICKOS_LINK_BOUND;
-    extern unsigned char __kickos_rammem_start[] KICKOS_LINK_BOUND;
-    extern unsigned char __kickos_rammem_end[] KICKOS_LINK_BOUND;
-    extern unsigned char __kickos_kernel_data_start[] KICKOS_LINK_BOUND;
-    extern unsigned char __kickos_kernel_data_end[] KICKOS_LINK_BOUND;
-    extern unsigned char __kickos_kernel_stack_start[] KICKOS_LINK_BOUND;
-    extern unsigned char __kickos_kernel_stack_end[] KICKOS_LINK_BOUND;
-    extern unsigned char __kickos_ram_start[] KICKOS_LINK_BOUND;
-    extern unsigned char __kickos_ram_end[] KICKOS_LINK_BOUND;
-    extern unsigned char __kickos_tls_segment_start[] KICKOS_LINK_BOUND;
-    extern unsigned char __kickos_tls_segment_end[] KICKOS_LINK_BOUND;
 #endif
 #endif
 
@@ -61,18 +51,100 @@ namespace kickos
 #if not KICKOS_HAVE_ASPACE
         unsigned char* const volatile g_data_in_place = __kickos_image_data_in_place;
 #endif
-#if KICKOS_IMAGE_CHECK_SPANS and not KICKOS_HAVE_ASPACE
-        unsigned char* const volatile g_tls_start = __kickos_tls_segment_start;
-        unsigned char* const volatile g_tls_end = __kickos_tls_segment_end;
-#endif
 #endif
 
-        // The images a link may hold: the init's and one per declared task, which the task pool
-        // bounds.
-        size_t images_max()
+        // One limit this kernel was built with, by name: what the host holds each program to
+        // beside the image's own bounds (tools/image_check.py), a list being one row per entry.
+        struct ImageLimit
         {
-            return static_cast<size_t>(kickos_kernel_pools.task_count) + 1u;
+            char name[16];
+            uint64_t a;
+            uint64_t b;
+        };
+
+#if KICKOS_KERNEL_LINE_COUNT > 0
+        constexpr uint64_t KERNEL_LINES[] = {KICKOS_KERNEL_LINES};
+#endif
+
+        // The numbers past the controller's own, one per pin.
+#ifdef KICKOS_PIN_INTERRUPTS
+        constexpr uint64_t PIN_LINES = KICKOS_CHIP_PIN_COUNT;
+#else
+        constexpr uint64_t PIN_LINES = 0;
+#endif
+
+        constexpr ImageLimit LIMITS[] = {
+            {"header_size", sizeof(kos_image_header), 0},
+            {"decl_size", sizeof(kos_task_decl), 0},
+            {"grant_size", sizeof(kos_decl_grant), 0},
+            {"init_args_size", sizeof(kos_init_args), 0},
+            {"pools", offsetof(KernelPools, task_count), offsetof(KernelPools, decl_count)},
+            {"align", alignof(kos_task_decl), alignof(kos_decl_grant)},
+            // Of every chip: the check asks them where the chip states it has them.
+            {"device_alias", BIT_BAND_ALIASES[0].base, BIT_BAND_ALIASES[0].size},
+            {"aliased", BIT_BAND_DEVICES.base, BIT_BAND_DEVICES.size},
+            {"sram_alias", BIT_BAND_ALIASES[1].base, BIT_BAND_ALIASES[1].size},
+            {"checks", KICKOS_MEMORY_ENFORCED and not KICKOS_ARCH_SIM, KICKOS_MEMORY_ENFORCED},
+            {"stack_align", KICKOS_STACK_ALIGN, 0},
+            {"priority", KICKOS_PRIO_MIN, KICKOS_PRIO_MAX},
+            {"cores", KICKOS_CORE_SET_ALL, 0},
+            {"authority", KOS_AUTH_ALL, 0},
+            {"grants", KICKOS_MAX_THREAD_WINDOWS, KICKOS_MAX_SPAWN_GRANTS},
+            {"irq_lines", KICKOS_MAX_IRQ + PIN_LINES, 0},
+#if KICKOS_LIBC_REENT
+            {"reent", KICKOS_REENT_CELL_WORDS * sizeof(void*), KICKOS_REENT_CARVE_MAX},
+#else
+            {"reent", 0, 0},
+#endif
+#if not KICKOS_HAVE_ASPACE and not KICKOS_ARCH_SIM
+            {"region", KICKOS_CHIP_REGION_GRANULE, KICKOS_CHIP_REGION_POW2},
+            {"region_window", KICKOS_HAVE_MPU, 0},
+#endif
+        };
+
+        template <size_t N>
+        struct ImageLimits
+        {
+            ImageLimit row[N];
+        };
+
+        constexpr size_t LIMIT_ROWS = sizeof(LIMITS) / sizeof(LIMITS[0]) + KICKOS_KERNEL_LINE_COUNT
+                                      + chip::window_apertures.count + chip::reserved_blocks.count
+                                      + chip::port_apertures.count;
+
+        constexpr ImageLimits<LIMIT_ROWS> image_limits()
+        {
+            ImageLimits<LIMIT_ROWS> all{};
+            size_t n = 0;
+            for (ImageLimit const& l : LIMITS)
+            {
+                all.row[n++] = l;
+            }
+            for (struct arch_reserved_block const& a : chip::window_apertures)
+            {
+                all.row[n++] = {"aperture", a.base, a.size};
+            }
+            for (struct arch_reserved_block const& a : chip::reserved_blocks)
+            {
+                all.row[n++] = {"reserved", a.base, a.size};
+            }
+            for (struct arch_reserved_block const& a : chip::port_apertures)
+            {
+                all.row[n++] = {"ports", a.base, a.size};
+            }
+#if KICKOS_KERNEL_LINE_COUNT > 0
+            for (uint64_t const line : KERNEL_LINES)
+            {
+                all.row[n++] = {"kernel_line", line, 0};
+            }
+#endif
+            return all;
         }
+
+        // The section takes no memory on the target: the flags end its directive, and the line
+        // comment after them drops the ones the compiler adds.
+        __attribute__((used, section(".kickos_image_limits,\"\",%progbits\n#")))
+        constinit ImageLimits<LIMIT_ROWS> const g_image_limits = image_limits();
 
 #if KICKOS_IMAGE_CAS
         static_assert(offsetof(kos_image_header, cas_start) == KICKOS_IMAGE_HEADER_OFF_CAS_START
@@ -80,7 +152,7 @@ namespace kickos
                                   == KICKOS_IMAGE_HEADER_OFF_CAS_STORE,
                       "the switch reads each header's CAS window at these offsets");
 
-        // Widens the switcher's span to the CAS window of a checked header `h`.
+        // Widens the switcher's span to the CAS window of header `h`.
         void ucas_span_add(kos_image_header const& h)
         {
             if (h.cas_start == 0)
@@ -113,19 +185,10 @@ namespace kickos
         };
         constinit InstanceLocal<Records> g_records = {};
 
-
         uintptr_t addr(void const* p)
         {
             return reinterpret_cast<uintptr_t>(p);
         }
-
-#if KICKOS_IMAGE_CHECK_SPANS and KICKOS_HAVE_MPU and not KICKOS_HAVE_ASPACE \
-    and not KICKOS_ARCH_SIM
-        bool window_encodable(uintptr_t base, uintptr_t size)
-        {
-            return arch_mpu_region_encodable(base, static_cast<size_t>(size));
-        }
-#endif
 
         void const* image_view(size_t image, uintptr_t a)
         {
@@ -137,85 +200,25 @@ namespace kickos
             return reinterpret_cast<void const*>(a);
         }
 
-#if KICKOS_IMAGE_CHECK_SPANS
-        bool line_ok(uint16_t line)
+        // What the boot holds every header to before it reads another field of it: that it and
+        // this kernel are one build. Every other rule was held when the system was linked.
+        bool of_this_build(kos_image_header const& h)
         {
-            return irq_claim_line_admit(line) == 0;
-        }
-
-        bool device_ok(uintptr_t base, uintptr_t size)
-        {
-            return grant_device_window_admit(base, static_cast<size_t>(size)) == 0;
-        }
-
-#if KICKOS_ARCH_HAS_PORTS
-        bool ports_ok(uintptr_t base, uintptr_t count)
-        {
-            return count != 0 and base <= 0x10000u and count <= 0x10000u - base
-                   and port_aperture_ok(base, static_cast<size_t>(count));
-        }
-#endif
-#endif
-
-        ImageBounds bounds(size_t image)
-        {
-            ImageBounds b{};
-            b.image = image;
-            b.decls_max = static_cast<uintptr_t>(kickos_kernel_pools.task_count);
-#if KICKOS_IMAGE_CHECK_SPANS
-            b.prio_min = KICKOS_PRIO_MIN;
-            b.prio_max = KICKOS_PRIO_MAX;
-            b.cores = KICKOS_CORE_SET_ALL;
-            b.authority = KOS_AUTH_ALL;
-            b.stack_align = KICKOS_STACK_ALIGN;
-            b.windows_max = KICKOS_MAX_THREAD_WINDOWS;
-            b.lines_max = KICKOS_MAX_SPAWN_GRANTS;
-            b.line_ok = line_ok;
-            b.view = image_view;
-            b.device_ok = device_ok;
-#if KICKOS_ARCH_HAS_PORTS
-            b.ports_ok = ports_ok;
-#endif
-#endif
-#if KICKOS_ARCH_SIM
-            b.spans = false;
-#else
+            struct
+            {
+                uintptr_t build_id;
+                size_t header_size;
+            } b = {0, sizeof(kos_image_header)};
+#if not KICKOS_ARCH_SIM
             b.build_id = addr(g_build_id);
-            b.spans = true;
-#if not KICKOS_HAVE_ASPACE
-            b.data_in_place = addr(g_data_in_place) != 0;
 #endif
-#if KICKOS_HAVE_ASPACE
-            b.task_start = true;
-#endif
-#if KICKOS_IMAGE_CHECK_SPANS
-            b.tls_align_max = KICKOS_STACK_ALIGN;
-#if KICKOS_HAVE_ASPACE
-            b.data_in_place = true;
-            aspace_image_spans(image, &b.code, &b.ram, &b.tls);
-#else
-            b.tls = {addr(g_tls_start), addr(g_tls_end)};
-            unsigned char* const volatile w[] = {
-                __kickos_codemem_start,      __kickos_codemem_end,
-                __kickos_kernel_code_start,  __kickos_kernel_code_end,
-                __kickos_rammem_start,       __kickos_rammem_end,
-                __kickos_kernel_data_start,  __kickos_kernel_data_end,
-                __kickos_kernel_stack_start, __kickos_kernel_stack_end,
-                __kickos_ram_start,          __kickos_ram_end,
-            };
-            b.code = {addr(w[0]), addr(w[1])};
-            b.kernel_code = {addr(w[2]), addr(w[3])};
-            b.ram = {addr(w[4]), addr(w[5])};
-            b.kernel_data = {addr(w[6]), addr(w[7])};
-            b.kernel_stacks = {addr(w[8]), addr(w[9])};
-            b.arena = {addr(w[10]), addr(w[11])};
-#if KICKOS_HAVE_MPU
-            b.window_encodable = window_encodable;
-#endif
-#endif
-#endif
-#endif
-            return b;
+#define KOS_IMAGE_BUILD_RULE(name, text, ...)                                                      \
+    if (not (__VA_ARGS__))                                                                         \
+    {                                                                                              \
+        return false;                                                                              \
+    }
+#include <kickos/sys/image_rules.def>
+            return true;
         }
 
         // The kernel's own view of a header image `image`'s view names.
@@ -237,61 +240,31 @@ namespace kickos
             return g_table[i];
 #endif
         }
-
-        // The headers already checked, in the kernel's view.
-        kos_image_header const* const* checked_headers()
-        {
-#if KICKOS_HAVE_ASPACE
-            return pool_local(kickos_kernel_pools.image_headers);
-#else
-            return g_table;
-#endif
-        }
     }
 
     void image_records_publish(void)
     {
         size_t const n = static_cast<size_t>(addr(g_table_end) - addr(g_table))
                          / sizeof(kos_image_header const*);
-        if (n == 0 or n > images_max())
+        // The init's program and one per task, the most the pools hold.
+        if (n == 0 or n > static_cast<size_t>(kickos_kernel_pools.task_count) + 1u)
         {
-            kpanic("image table");
+            kpanic("more programs than the task pool holds");
         }
-#if KICKOS_HAVE_ASPACE
-        if (aspace_image_frames_count() != n)
-        {
-            kpanic("image frames");
-        }
-#endif
         Records& r = g_records.get();
         for (size_t i = 0; i < n; i++)
         {
-            ImageBounds const b = bounds(i);
             kos_image_header const* const h = kernel_view(i, g_table[i]);
-            // Where a backend translates, every image sits at the same addresses in spaces of
-            // its own, so no image's spans can meet another's.
-            size_t met = r.count;
-#if KICKOS_HAVE_ASPACE
-            met = 0;
-#endif
-            ImageCheck const c = image_header_check(*h, b, checked_headers(), met);
-            if (c != ImageCheck::OK)
+            if (not of_this_build(*h))
             {
-#if KICKOS_IMAGE_CHECK_SPANS
-                kprintf("image %u header refused at %s\n", static_cast<unsigned>(i),
-                        image_check_message(c));
-                kpanic("image header refused");
-#else
-                kpanic_refuse_unlocked_hex("image header refused at check ",
-                                           static_cast<unsigned>(c));
-#endif
+                kpanic("a program is not from the kernel's build");
             }
 #if KICKOS_HAVE_ASPACE
             pool_local(kickos_kernel_pools.image_headers)[r.count] = h;
-#else
+#elif not KICKOS_ARCH_SIM
             // Where the loader placed .data where it runs, its template is filled here, before
             // anything writes it, for the image's start stub to copy back at every start.
-            if (b.data_in_place and h->data_load != h->data_start)
+            if (addr(g_data_in_place) != 0 and h->data_load != h->data_start)
             {
                 kmemcpy(reinterpret_cast<void*>(h->data_load),
                         reinterpret_cast<void const*>(h->data_start),
@@ -302,11 +275,12 @@ namespace kickos
             ucas_span_add(*h);
 #endif
             r.count++;
+            // A task's number is held to this total alone, then indexes the pool.
+            if (h->decl_count > static_cast<size_t>(kickos_kernel_pools.decl_count) - r.decls)
+            {
+                kpanic("more declarations than the task pool holds");
+            }
             r.decls = r.decls + h->decl_count;
-        }
-        if (r.decls > static_cast<size_t>(kickos_kernel_pools.decl_count))
-        {
-            kpanic("image declarations");
         }
         kickos_image_thread_return
             = reinterpret_cast<void (*)(void)>(header_of(0)->thread_return);

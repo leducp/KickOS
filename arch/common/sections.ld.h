@@ -21,6 +21,7 @@
  * invoked inside the code section above this.
  */
 #define KICKOS_NONALLOC_SECTIONS                                              \
+    .kickos_image_limits 0 : { KEEP(*(.kickos_image_limits)) }                \
     .comment 0 : { *(.comment) }                                              \
     .note.GNU-stack 0 : { *(.note.GNU-stack) }                                \
     .debug_abbrev 0 : { *(.debug_abbrev) }                                    \
@@ -514,7 +515,7 @@
 #define KICKOS_APP_HEADER KICKOS_IMAGE0_HEADER
 #endif
 
-/* What the boot check holds every header to: the memory an image's code and its window may sit
+/* What the check of the link holds every header to: the memory an image's code and its window may sit
  * in, and the kernel's own code, data and stacks. in_place is 1 where .data loads where it runs,
  * with no load image to copy. The arena is __kickos_ram_start/_end and the thread-local segment
  * __kickos_tls_segment_start/_end. ABSOLUTE: ld files an address assigned outside every section

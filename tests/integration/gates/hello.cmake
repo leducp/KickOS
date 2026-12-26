@@ -37,6 +37,12 @@ if(TARGET hello_c)
   kickos_add_qemu_test(TARGET hello_c SCRIPT "${_hello_qemu}")
 endif()
 
+# Copies of the image with a damaged program header, which the link's check and the boot refuse.
+kickos_add_qemu_test(NAME ${_tag}_damaged_image TARGET hello
+  SCRIPT "${PROJECT_SOURCE_DIR}/tests/integration/check_damaged_image.sh"
+  ARGS "${CMAKE_NM}" "${PROJECT_SOURCE_DIR}/tools"
+  BOOTS 3)
+
 # The same image on the machine that hands every core over at EL2; the kernel drops to EL1 on
 # each. Under one image per node this image boots one node alone: ampping.cmake carries the
 # partition claim.

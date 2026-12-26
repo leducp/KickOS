@@ -31,26 +31,6 @@ namespace kickos
         constexpr size_t RUNTIME_WORDS = KICKOS_REENT_CELL_WORDS - 2;
     }
 
-    void reent_seam_read(size_t, kos_image_header const& h)
-    {
-        size_t const carve = static_cast<size_t>(h.reent_carve);
-        if (carve < CELL or carve % KICKOS_STACK_ALIGN != 0)
-        {
-            kpanic("an image's libc state carve is off the stack alignment or holds no cell");
-        }
-        // Every stack sum the kernel forms with the carve rests on this bound.
-        if (carve > KICKOS_REENT_CARVE_MAX)
-        {
-            kpanic("an image's libc state carve is larger than every profile's");
-        }
-        // A prime copies `width` bytes from the carve's base, so a wider state runs into the
-        // cell and the lock id the kernel wrote there.
-        if (static_cast<size_t>(h.reent_width) > carve - CELL)
-        {
-            kpanic("libc reentrant state is wider than its image's carve leaves below its cell");
-        }
-    }
-
     void* reent_shared_state(void)
     {
         return reinterpret_cast<void*>(image_record(0).reent_template);
@@ -71,7 +51,6 @@ namespace kickos
     void reent_prime(void* home, size_t image)
     {
         kos_image_header const& h = image_record(image);
-        // The image check places a template only for a nonzero width.
         if (h.reent_width == 0)
         {
             return;
