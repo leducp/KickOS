@@ -127,6 +127,10 @@ another test red, or the entry says what is lost.
 - [ ] **Shared libraries on MMU boards, with dynamic loading.** Goes with loading programs from
       storage. A fixed-address runtime in the boot image would not survive it.
 
+- [ ] **Nothing stops a device's DMA when its driver ends.** On a board with an MMU the pages go back to the common pool, so
+      the device can then write into any task's memory. No driver of the tree is in this case. It must be solved before the
+      first driver with DMA on the i.MX 8M Plus.
+
 ### Creating a task
 
 What the steps M11.8.6 to M11.9.3 of `roadmap.md` still have to settle.
@@ -338,8 +342,8 @@ listed only for what no emulator and no host test shows.
       a task that opens a UART the console is not calls `kos_periph_enable` first. The K64F's and the PL011's do.
 - [ ] `kos_uart_open` by name takes its own board row where two share a UART. The I2C and SPI opens take the
       first row over the device, whichever name they were given.
-- [ ] `rootauth` wherever a capture of it exists, and `selftest` but on f411disco, frdmk64f and
-      xmc4800-relax: their authority arms now claim an interrupt line where they muxed a pin (M11.8).
+- [ ] `rootauth` wherever a capture of it exists, and `selftest` on teensy41, picopi and pizero2350: their
+      authority arms now claim an interrupt line where they muxed a pin (M11.8).
 - [ ] **UART receive has run on frdmk64f, pizero2350, picopi and rx72m alone**, since the bench tools
       send no byte. Give them a host sender, then:
       - run `uartirqwit` on every other board with a UART driver; the cable of f411disco carries no wire
@@ -351,27 +355,22 @@ listed only for what no emulator and no host test shows.
 - [ ] **A boot and a `selftest` since the Arm boards share their reset code and vector tables:** f411disco,
       blackpill, frdmk64f, teensy41, picopi, pizero2350 and both its AMP nodes. The due too, whose memory
       set-up at reset also changed; its unit is faulty.
-- [ ] **`gpioblink` on every board that builds it:** xmc4800-relax, rx72m, esp32c6-wroom, esp32-wroom, f411disco,
-      blackpill, frdmk64f, teensy41, picopi, pizero2350, due. With it `c6blink` on esp32c6-wroom, `rxdrv` and `rxirq` on rx72m,
-      `selftest` on xmc4800-relax, whose pin call now clears `Pn_HWSEL`, and
-      `k64dspi` on frdmk64f, whose chip select is now a handle of the GPIO class. On picopi it is also the first
-      run of a window made of eighths of an MPU region, and on f411disco of the 256-byte bit-band window: the
-      trial that showed the alias works was of 32 bytes.
-- [ ] **`gpiowatch` on every board that builds it**, none of which needs a wire where an output hears itself, as its manual says:
-      - xmc4800-relax (P1.1 and P1.15), rx72m (P07 and P05), esp32c6-wroom (GPIO10 and 11), esp32-wroom (GPIO18 and 19), with `rxirq` on rx72m;
-      - f411disco (PD13 and PD14), blackpill (PB12 and PB13), frdmk64f (PTC2 and PTC3, header pins D6 and D7), teensy41 (pins 11 and 12),
-        picopi (GPIO14 and 15), pizero2350 (GPIO17 and 27), due (PB25 and PB26, header pins D2 and D22);
-      - if a board hears nothing, wire each of its two pins to a third and drive that one, and correct the column of
-        `docs/reference/gpio.md`;
-      - on frdmk64f it is also the first run of a closed edge that raises a DMA request in place of its interrupt, and on
-        f411disco, blackpill and esp32-wroom of one that interrupts once more: step 11, two rises before the ack;
-      - on esp32c6-wroom, step 11 also settles that a pin's edge latches while its `INT_ENA` is 0, which is read from two registers of
-        its manual and stated by no sentence. If it is red, `LATCHES_DISABLED` of the chip's `pin_irq.cc` is false.
-      Nothing may be on those pins meanwhile.
+- [ ] **`gpioblink`** on f411disco, blackpill, frdmk64f, teensy41, picopi and pizero2350. With it `k64dspi` on frdmk64f, whose
+      chip select is now a handle of the GPIO class. On picopi it is the first run of a window made of eighths of an
+      MPU region, and on f411disco of the 256-byte bit-band window.
+- [ ] **`selftest` and `userbench` with the interrupt lines that M11.8.3 leaves to an application:** f411disco, picopi and pizero2350.
+- [ ] **`reclaimwit_init`**, where the init itself faults: every board with memory protection but xmc4800-relax, rx72m and
+      esp32c6-wroom.
+- [ ] **The due** owes all of these as well. Its unit is faulty.
+- [ ] **`gpiowatch`** on f411disco (PD13 and PD14), blackpill (PB12 and PB13), frdmk64f (PTC2 and PTC3, header pins D6 and D7),
+      teensy41 (pins 11 and 12), picopi (GPIO14 and 15) and pizero2350 (GPIO17 and 27). Nothing may be on those pins meanwhile.
+      - No wire is needed where an output hears itself, as the manuals say. If a board hears nothing, wire each of its two
+        pins to a third and drive that one, and correct the column of `docs/reference/gpio.md`.
+      - On frdmk64f it is the first run of a closed edge that raises a DMA request in place of its interrupt, and on
+        f411disco and blackpill of one that interrupts once more: step 11, two rises before the ack.
 - [ ] **A pin watched on esp32-wroom-smp by a task of each core**, and by one of the APP CPU alone, whose enables are others.
 - [ ] **What the ESP32 does with a pin's edge while its `INT_ENA` is 0.** Its manual does not say (TRM v5.8, Register 6.16), so the
-      kernel leaves the enable on and pays one more interrupt. It also relies on a latched bit that stays when `INT_ENA` is cleared,
-      which step 11 of `gpiowatch` shows. To tell the two apart, on esp32-wroom (one core) with nothing on GPIO18, add this to `gpiowatch` right
+      kernel leaves the enable on and pays one more interrupt, and `gpiowatch` passes so. To know whether that interrupt is needed, on esp32-wroom (one core) with nothing on GPIO18, add this to `gpiowatch` right
       after its pins open: they are outputs at 0 there, their input buffer on, and the chip lets the task write these registers.
       1. Write 0x80 to `GPIO_PIN18_REG` (0x3FF440D0): `INT_TYPE` 1, a rise, and `INT_ENA` 0.
       2. Write 1 << 18 to `GPIO_STATUS_W1TC_REG` (0x3FF4404C), then read `GPIO_STATUS_REG` (0x3FF44044): bit 18 must be 0.
