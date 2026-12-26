@@ -253,6 +253,9 @@ int arch_pinmux_set(uint32_t id, uint32_t func)
     return 0;
 }
 
+// Atmel-11057C, 10.5.5.
+KICKOS_ARCH_BITBAND_PRESENT()
+
 void Reset_Handler(void)
 {
     // FIRST: the watchdog is enabled at reset and WDT_MR is write-once.
