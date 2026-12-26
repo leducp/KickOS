@@ -16,6 +16,8 @@
 
 #include <kickos/arch/arch.h>
 #include <kickos/config.h>
+#include <kickos/chip_limits.h> // KICKOS_PIN_INTERRUPTS
+#include <kickos/sys/errno.h>
 
 #include <kickos/notify.h>
 #include <kickos/sync.h>
@@ -71,9 +73,10 @@ namespace kickos
         IRQ_LEVEL = 1
     };
 
-    // Tier 1 binding: a line plus the notification it signals. Latency invariant: the ISR is
-    // handed this binding directly as its arg, so it never searches a table in ISR context.
-    // That holds only because SlotPool slot addresses are stable for the slot's life.
+    // Tier 1 binding: a line plus the notification it signals. Latency invariant: the ISR of a
+    // controller's line is handed this binding directly as its arg, so it never searches a table in
+    // ISR context. That holds only because SlotPool slot addresses are stable for the slot's life. A
+    // pin's is one index by its channel, under IrqLock (irq_pin.cc).
     // A freed slot keeps its last contents (slotpool.h), so no field below means anything
     // until irq_claim has seated them all. Whether a line is held is tracked by the line's
     // dispatch entry, which names the null-object default while the line is free.
@@ -95,17 +98,20 @@ namespace kickos
         // in the ISR: that would allow ack to unmask a level interrupt before the device is
         // serviced.
         bool needs_rearm = false;
+        // IRQ_EDGE or IRQ_LEVEL, or the enum kos_pin_trigger of a pin's line.
         uint8_t trigger = IRQ_EDGE;
         // False until the first arm. That arm discards a latch left from before the
         // line had an owner, whatever the trigger type; a LEVEL binding then keeps
-        // discarding on every rearm.
+        // discarding on every rearm. A pin's line keeps it false: the first arm is the way out of
+        // the path every other line takes at each rearm (rearm_locked).
         bool armed_once = false;
         // Set by the ISR that masked the line, cleared by the take that owes its rearm: a take
         // of a bit this line did not raise must not reopen it.
         bool fired = false;
 #if KICKOS_KERNEL_CORES > 1
-        // The core this line was claimed on, which is the core it is routed to, fixed for
-        // the binding's life. Read by the bind and the wait's admission, which the arch seam
+        // The core this line was claimed on, fixed for the binding's life, and the core it is
+        // routed to but for a pin's, whose controller line stays where its first claim put it.
+        // Read by the bind and the wait's admission, which the arch seam
         // cannot answer for: a controller whose gating state is global reports no owning
         // core, and that says nothing about delivery.
         uint8_t claim_core = 0;
@@ -121,7 +127,8 @@ namespace kickos
 
     // Call once at boot, before any attach or claim.
     void irq_init();
-    // IRQs that fired on a line with no driver (masked by the default handler).
+    // IRQs that fired on a line with no driver (masked by the default handler), or on a pin's
+    // channel that nobody has bound.
     // Best-effort diagnostic, readable outside ISR context.
     uint32_t irq_spurious_count();
 
@@ -141,6 +148,89 @@ namespace kickos
 #endif
         return arch_irq_line_kernel_owned(line);
     }
+
+    // Whether `trigger` is an enum kos_pin_trigger, had by the chip or not.
+    constexpr bool irq_pin_trigger_named(uint32_t trigger)
+    {
+        return trigger <= KOS_PIN_TRIGGER_HIGH or trigger == KOS_PIN_TRIGGER_LOW;
+    }
+
+    // The lines of the pins (irq_pin.cc), numbered past the interrupt controller's. On a chip that
+    // states no `pin_interrupts` there is none.
+#ifdef KICKOS_PIN_INTERRUPTS
+    constexpr bool irq_line_of_pin(int line)
+    {
+        return line >= KICKOS_MAX_IRQ;
+    }
+    // Whether `line` is a pin's: 0, -KOS_EINVAL for a number no pin has, or -KOS_ENOTSUP for a pin that
+    // raises no interrupt.
+    int irq_pin_line_admit(int line);
+    // Whether task `t` may claim pin line `line`: 0, or -KOS_EACCES where it does not hold the pin
+    // and, giving pins itself (`gives`), does not find it free either. Under IrqLock, as those below.
+    int irq_pin_holder_admit(int line, Task const* t, bool gives);
+    // 0, or -KOS_EBUSY for a line bound already, by this pin or one that shares its channel, or
+    // whose controller line somebody else has.
+    int irq_pin_claim_admit(int line);
+    // Seats the claimed `b`, pool slot `slot`: closed, with no trigger. The controller line behind the
+    // pin is routed to `core` at the first claim that needs it, and stays there.
+    void irq_pin_seat(IrqBinding* b, int slot, uint32_t core, Held held);
+    void irq_pin_release(IrqBinding* b);
+    void irq_pin_rearm(IrqBinding* b);
+    void irq_pin_discard(IrqBinding const* b);
+    // Pin `pin` changes hands: its line, where one is bound, loses its trigger.
+    void irq_pin_quiet(uint32_t pin);
+    // KOS_SYS_PIN_TRIGGER_SET for a thread of `t`.
+    int irq_pin_trigger_set(Task const* t, uint32_t pin, uint32_t trigger);
+#else
+    constexpr bool irq_line_of_pin(int)
+    {
+        return false;
+    }
+    inline int irq_pin_line_admit(int)
+    {
+        return -KOS_EINVAL;
+    }
+    inline int irq_pin_holder_admit(int, Task const*, bool)
+    {
+        return -KOS_EINVAL;
+    }
+    inline int irq_pin_claim_admit(int)
+    {
+        return -KOS_EINVAL;
+    }
+    inline void irq_pin_seat(IrqBinding*, int, uint32_t, Held)
+    {
+    }
+    inline void irq_pin_release(IrqBinding*)
+    {
+    }
+    inline void irq_pin_rearm(IrqBinding*)
+    {
+    }
+    inline void irq_pin_discard(IrqBinding const*)
+    {
+    }
+    inline void irq_pin_quiet(uint32_t)
+    {
+    }
+    inline int irq_pin_trigger_set(Task const*, uint32_t, uint32_t trigger)
+    {
+        if (not irq_pin_trigger_named(trigger))
+        {
+            return -KOS_EINVAL;
+        }
+        return -KOS_ENOSYS;
+    }
+#endif
+
+    // Whether the kernel's own `handler` has controller line `line`, or could: it is unbound.
+    bool irq_shared_admit(int line, IrqHandler handler);
+    // Binds the admitted `line` to `handler` for good, routed to `core` and unmasked. Nothing where it
+    // is bound to it already.
+    void irq_shared_attach(int line, IrqHandler handler, void* arg, uint32_t core, Held held);
+
+    // Whether `line` may be claimed: irq_line_admit's answer, or a pin's line.
+    int irq_claim_line_admit(int line);
 
     // Whether `line` may be bound, raised or unmasked from outside the kernel: 0, -KOS_EINVAL
     // out of range, or -KOS_EPERM for a line the kernel itself drives (irq_line_kernel_owned).
@@ -175,7 +265,8 @@ namespace kickos
     // refusal, a refused bind leaving the line claimed in `holder`. With `freed`, as admitted:
     // everything but the line itself, which irq_declared_seat gives. Caller holds IrqLock.
     int irq_declared_claim(Thread* holder, int line, unsigned int flags, uint32_t core,
-                           uint16_t slot, Notification* n, int notify_obj, uint8_t bit, bool freed);
+                           uint16_t slot, Notification* n, int notify_obj, uint8_t bit, bool freed,
+                           Held held);
 
     // Gives the binding claimed with `freed`, if any still stands, its line, which the publish
     // detached. Cannot refuse: false only while a dispatch of another core may still hold the

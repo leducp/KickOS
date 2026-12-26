@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// RX72M IRQ15 (vector 79, UM r01uh0804ej0120 Table 15.5 p.522), a plain INTB vector, claimed and
-// raised from its own pin: P07 is muxed as general I/O with PmnPFS.ISEL set (UM sec.23.2.2) and
-// driven as an output, so its pad feeds the IRQ15 input. IRQCR15 keeps its reset low-level
-// detection (UM sec.15.2.9 p.487), so a low drive is a standing request: each cycle drives the pin
+// RX72M IRQ15 (vector 79, UM r01uh0804ej0120 Table 15.5 p.522), a vector of its own, raised from its
+// own pin: P07 is general I/O driven as an output, and its trigger feeds its pad to the IRQ15 input
+// (UM sec.23.2.2). The trigger is the low level, so a low drive is a standing request: each cycle drives the pin
 // low, takes exactly one wake, sleeps with the request still standing, then drives it high and
 // waits for a wake that must not come. The sleep ending is the proof that the line was masked on
 // fire: an unmasked level source at IPL 4 would keep the IPL 1 switcher out for good.
@@ -22,8 +21,6 @@
 
 namespace
 {
-    constexpr int IRQ15_LINE = 79;
-
     // UM sec.22.3: one byte per port in each register row.
     constexpr uint32_t PDR_OFFSET = 0x00u;
     constexpr uint32_t PODR_OFFSET = 0x20u;
@@ -36,7 +33,6 @@ namespace
     // arch_pinmux_set `func` word, mirrored from arch/rx/chip/rx72m/regs/mpc.h: [7:0] the PmnPFS
     // byte, [9] arm the PFS write; PMR clear keeps the pin general I/O.
     constexpr uint32_t PINMUX_PFS_EN = 1u << 9;
-    constexpr uint32_t PFS_ISEL = 1u << 6;
 
     constexpr int CYCLES = 5;
     constexpr int64_t WAKE_WAIT_MS = 100;
@@ -68,28 +64,25 @@ int main(int, char**)
     uintptr_t const podr = win + PODR_OFFSET + PORT0;
     uintptr_t const pidr = win + PIDR_OFFSET + PORT0;
 
-    // High before the direction and before ISEL, so no request stands when the line is armed.
+    // High before the direction, so no request stands when the line is armed.
     r8(podr) = static_cast<uint8_t>(r8(podr) | PIN);
     r8(pdr) = static_cast<uint8_t>(r8(pdr) | PIN);
-    int const mux = kos_pinmux_set(KICKOS_PIN_P07, PINMUX_PFS_EN | PFS_ISEL);
-    ksnprintf(m, sizeof(m), "[rxirq] pinmux P07 -> IRQ15 input rc %d (want 0)\n", mux);
+    int const mux = kos_pinmux_set(KICKOS_PIN_P07, PINMUX_PFS_EN);
+    ksnprintf(m, sizeof(m), "[rxirq] pinmux P07 rc %d (want 0)\n", mux);
     say(m);
-    if (mux != 0)
-    {
-        exit(1);
-    }
-
-    kos::Irq irq = kos::Irq::claim(IRQ15_LINE);
-    ksnprintf(m, sizeof(m), "[rxirq] claim line %d rc %d (want 0)\n", IRQ15_LINE, irq.error());
-    say(m);
-    if (not irq.valid())
-    {
-        exit(1);
-    }
     kos_cap_t note = KOS_CAP_NONE;
-    if (kos_notify_create(&note) != 0 or irq.watch(note) != 0 or kos_notify_bind(note) != 0)
+    if (mux != 0 or kos_notify_create(&note) != 0
+        or kos_watch(KOS_WATCH_IRQ, KOS_IRQ_FIRED, kos_grant_irq("irq15").cap, note, 0, nullptr) != 0
+        or kos_notify_bind(note) != 0)
     {
         say("[rxirq] ERROR: the line could not be bound to a notification\n");
+        exit(1);
+    }
+    int const low = kos_pin_trigger_set(KICKOS_PIN_P07, KOS_PIN_TRIGGER_LOW);
+    ksnprintf(m, sizeof(m), "[rxirq] trigger P07 low rc %d (want 0)\n", low);
+    say(m);
+    if (low != 0)
+    {
         exit(1);
     }
 

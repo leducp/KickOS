@@ -215,6 +215,7 @@ exclude rv32imac ?console.cc:line_wake class=PANIC reason: the line state is wri
 unsized rv32imac __udivdi3 0 reason: measured from the ELF, frameless register-only leaf
 unsized rv32imac __umoddi3 0 reason: measured from the ELF, frameless register-only leaf
 unsized rv32imac __clzsi2  0 reason: measured from the ELF, frameless register-only leaf
+unsized rv32imac __ctzsi2  0 reason: measured from the ELF, frameless register-only leaf
 unsized rv32imac kickos_panic_stack_enter 0 reason: switch.S, three instructions that write no stack; jal leaves the return address in ra and the body never spills it
 unsized rv32imac __divdi3  0 reason: measured from libgcc.a for this multilib, frameless register-only leaf: its body touches sp nowhere and ends in a bare ret, exactly as the two above.
 unsized rv32imac __moddi3  0 reason: measured from the rv32imac libgcc.a disassembly, register-only body with no sp access
@@ -256,6 +257,7 @@ unsized rxv3 __udivdi3   28 reason: measured from the ELF, prologue push plus re
 unsized rxv3 __umoddi3   32 reason: measured from the ELF, prologue push plus return-address slot
 unsized rxv3 __divdi3    32 reason: measured from libgcc.a, pushm r6-r12 is 28 plus the return-address slot
 unsized rxv3 __clzsi2     4 reason: measured from libgcc.a, frameless leaf so the return-address slot only
+unsized rxv3 __ctzsi2     4 reason: measured from the ELF, frameless leaf so the return-address slot only
 
 # THE INTERRUPT STACK. Acceptance clears PSW.U, so every interrupt and exception runs on the ISP,
 # and boot runs on it before arch_start abandons its frames there. Acceptance also clears PSW.I,

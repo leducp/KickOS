@@ -548,10 +548,10 @@ namespace kickos
             uint16_t const absent = static_cast<uint16_t>(thread_cap_capacity(c));
             int const bindings = bindings_held();
             EXPECT_EQ(irq_declared_claim(c, LINE, KOS_IRQ_EDGE, kickos_kernel_core(), taken, n, obj, 0,
-                                         false),
+                                         false, lock),
                       -KOS_EINVAL);
             EXPECT_EQ(irq_declared_claim(c, LINE, KOS_IRQ_EDGE, kickos_kernel_core(), absent, n, obj, 0,
-                                         false),
+                                         false, lock),
                       -KOS_EINVAL);
             EXPECT_EQ(static_cast<CapType>(cap_lookup(c, note_)->type), CapType::CAP_NOTIFY);
             EXPECT_EQ(bindings_held(), bindings) << "a refused claim kept its binding";

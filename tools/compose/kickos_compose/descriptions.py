@@ -32,6 +32,7 @@ CHIP_FIELDS = (
     "partition_gate", "data_cache", "interrupts", "timebase", "c", "reserved",
     "devices", "memory", "pins", "esptool_image", "family", "exits_on_fault", "cpu",
     "stack_limit", "apertures", "pad", "pinmux", "gpio",
+    "pin_interrupts",
 )
 FAMILY_FIELDS = ("dir", "sources")
 # A path below arch/, one name per level and no level above it.
@@ -104,6 +105,15 @@ GPIO_FIELDS = ("input", "output", "input_only", "ref")
 GPIO_DIRECTION_FIELDS = ("word", "without")
 # What the word of an output adds to start it at a level, on a chip whose word carries the direction.
 GPIO_LEVEL_FIELDS = ("low", "high")
+# How a pin interrupts. `channel` says which pins share one of the chip's detectors: `pin`, each has its
+# own; `bit`, the pins of one bit number share one; or a mapping of each pin that reaches a detector to
+# it, or to [detector, the chip's own selection of the pin there].
+# `per_core` says that each core has interrupt registers of its own, so two nodes may each take pins, and
+# `cluster` which cluster they reach, where they do not reach every one.
+PIN_INTERRUPT_FIELDS = ("triggers", "channel", "per_core", "cluster", "ref")
+PIN_CHANNELS = ("pin", "bit")
+# Each trigger and its bit of KICKOS_PIN_TRIGGERS, the enum kos_pin_trigger value that names it.
+PIN_TRIGGERS = {"rise": 1, "fall": 2, "both": 3, "high": 4, "low": 8}
 MATRIX_FIELDS = ("shift", "mask", "when", "gpio", "signals", "lacks", "ref")
 # A level LED lights at its `active` level; an addressable one is sent its state as data.
 LED_KINDS = ("level", "addressable")
@@ -338,6 +348,18 @@ class PinMux:
         self.ref = None
 
 
+class PinInterrupts:
+    """How the pins of this chip interrupt."""
+
+    def __init__(self):
+        self.triggers = []
+        # `pin`, `bit`, or {pin: [channel, selection]}
+        self.channel = None
+        self.per_core = False
+        self.cluster = None
+        self.ref = None
+
+
 class Gpio:
     """How the GPIO class makes a pin of this chip an input and an output."""
 
@@ -390,6 +412,8 @@ class Chip:
         self.pinmux = None
         # Gpio, or None on a chip the GPIO class does not run on.
         self.gpio = None
+        # PinInterrupts, or None on a chip whose pins the kernel takes no interrupt from.
+        self.pin_interrupts = None
         self.manual = None
         self.arch = None
         # {cluster: arch} for a part whose clusters carry their own
@@ -553,6 +577,8 @@ def check_chip(path, text, report):
                 if pin is not None and "gpio" not in chip.pins.get(pin, ()):
                     f.refuse(node, "chip.pad-word", "`gpio` input_only names `%s`, which is no GPIO of this chip" % pin)
             chip.gpio.input_only = [pin for pin, node in chip.gpio.input_only]
+    if "pin_interrupts" in top:
+        chip.pin_interrupts = check_pin_interrupts(f, chip, top["pin_interrupts"])
     check_overlaps(f, chip, windows)
     check_apertures(f, top, root, chip, windows)
     check_gate_edges(f, chip, windows)
@@ -1190,6 +1216,14 @@ def unit_views(chip, cluster):
     return [(view, chip.protection[view]) for view in cluster_views(chip, cluster) if view in chip.protection]
 
 
+def node_cluster(chip, cluster, node):
+    """The cluster an image runs on. A composition names it as `cluster`, but where the clusters share an
+    `arch`: there node n of a partition runs on the nth, and an image outside a partition on the first."""
+    if cluster is not None or not chip.clusters:
+        return cluster
+    return chip.clusters[min(node or 0, len(chip.clusters) - 1)]
+
+
 def reaches(device, cluster):
     return device.cluster is None or cluster is None or device.cluster == cluster
 
@@ -1615,6 +1649,41 @@ def check_gpio(f, chip, node):
                            for item in f.sequence(values["input_only"], "`gpio` input_only") or ()]
     check_ref(f, values)
     return gpio
+
+
+def check_pin_interrupts(f, chip, node):
+    what = "`pin_interrupts`"
+    values = f.fields(node, what, PIN_INTERRUPT_FIELDS, ("triggers", "channel"))
+    if values is None or "triggers" not in values or "channel" not in values:
+        return None
+    found = PinInterrupts()
+    found.ref = check_ref(f, values)
+    if "per_core" in values:
+        found.per_core = f.boolean(values["per_core"], "%s per_core" % what)
+    if "cluster" in values:
+        found.cluster = check_cluster_ref(f, chip, values["cluster"], "%s cluster" % what)
+    for item in f.sequence(values["triggers"], "%s triggers" % what) or ():
+        trigger = f.enum(item, "%s triggers" % what, tuple(PIN_TRIGGERS))
+        if trigger is not None:
+            found.triggers.append(trigger)
+    if not isinstance(values["channel"], MappingNode):
+        found.channel = f.enum(values["channel"], "%s channel" % what, PIN_CHANNELS)
+        return found
+    found.channel = {}
+    for pin, (key, value) in f.mapping(values["channel"], "%s channel" % what).items():
+        pwhat = "%s channel of `%s`" % (what, pin)
+        if "gpio" not in (chip.pins or {}).get(pin, ()):
+            f.refuse(key, "chip.pad-word", "%s: `%s` is no GPIO of this chip" % (what, pin))
+            continue
+        numbers = [value]
+        if isinstance(value, SequenceNode):
+            numbers = f.sequence(value, pwhat)
+        numbers = [f.integer(number, pwhat, 8) for number in numbers]
+        if len(numbers) > 2 or not numbers or None in numbers:
+            f.refuse(value, "form.type", "%s is a detector, or [detector, selection]" % pwhat)
+            continue
+        found.channel[pin] = (numbers + [0])[:2]
+    return found
 
 
 def check_drives(f, chip, device):

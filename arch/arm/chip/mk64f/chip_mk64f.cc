@@ -692,7 +692,7 @@ int arch_pinmux_set(uint32_t id, uint32_t func)
     uint32_t const gate = r32(reg::sim::SCGC5);
     __asm volatile("" ::"r"(gate) : "memory");
     uintptr_t const pcr = mmap::PORTA_BASE + port * mmap::PORT_STRIDE + pin * reg::port::PCR_STRIDE;
-    r32(pcr) = func;
+    r32(pcr) = kickos::mk64f::pinmux::merged(r32(pcr), func);
     return 0;
 }
 

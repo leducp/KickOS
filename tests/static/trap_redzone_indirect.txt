@@ -126,24 +126,29 @@ backend x86_64 * console_q35.cc:q35_tx_
 # binding if a backend changes to inline switching.
 site rv32imac * kickos_isr_irq@1/1 irq.cc:irq_default_handler \
                                    irq.cc:irq_event_isr \
+                                   ?irq_pin.cc:irq_pin_isr \
                                    console_tx.cc:console_tx_isr_trampoline
 site rxv3     * kickos_isr_irq@1/1 irq.cc:irq_default_handler \
                                    irq.cc:irq_event_isr \
+                                   ?irq_pin.cc:irq_pin_isr \
                                    console_tx.cc:console_tx_isr_trampoline
 # armv8a: arch_switch defers while kickos_armv8a_irq holds
 # isr_depth, so none of these re-enters the scheduler's swap on this stack.
 site armv8a * kickos_isr_irq@1/1 irq.cc:irq_default_handler \
                                  irq.cc:irq_event_isr \
+                                 ?irq_pin.cc:irq_pin_isr \
                                  console_tx.cc:console_tx_isr_trampoline
 # rv64imac: arch_switch books its target while .Lintr holds
 # isr_depth, so none of these re-enters the scheduler's swap on this stack.
 site rv64imac * kickos_isr_irq@1/1 irq.cc:irq_default_handler \
                                    irq.cc:irq_event_isr \
+                                   ?irq_pin.cc:irq_pin_isr \
                                    console_tx.cc:console_tx_isr_trampoline
 # x86_64: arch_switch books its target while kickos_x86_64_isr
 # holds g_isr_depth, so none of these re-enters the scheduler's swap on this stack.
 site x86_64 * kickos_isr_irq@1/1 irq.cc:irq_default_handler \
                                irq.cc:irq_event_isr \
+                               ?irq_pin.cc:irq_pin_isr \
                                console_tx.cc:console_tx_isr_trampoline
 
 # --- armv7m: the IRQ table ------------------------------------------------------
@@ -151,6 +156,7 @@ site x86_64 * kickos_isr_irq@1/1 irq.cc:irq_default_handler \
 # re-enter the scheduler on this stack.
 site armv7m * kickos_isr_irq@1/1 irq.cc:irq_default_handler \
                                  irq.cc:irq_event_isr \
+                                 ?irq_pin.cc:irq_pin_isr \
                                  console_tx.cc:console_tx_isr_trampoline
 
 # --- armv6m: the IRQ table ------------------------------------------------------
@@ -158,11 +164,13 @@ site armv7m * kickos_isr_irq@1/1 irq.cc:irq_default_handler \
 # re-enter the scheduler on this stack.
 site armv6m * kickos_isr_irq@1/1 irq.cc:irq_default_handler \
                                  irq.cc:irq_event_isr \
+                                 ?irq_pin.cc:irq_pin_isr \
                                  console_tx.cc:console_tx_isr_trampoline
 
 # xtensa: the IRQ table, as on the other arches.
 site lx6 * kickos_isr_irq@1/1 irq.cc:irq_default_handler \
                               irq.cc:irq_event_isr \
+                              ?irq_pin.cc:irq_pin_isr \
                               console_tx.cc:console_tx_isr_trampoline
 
 # --- Boot, on the main stack (the stack=main classes) ------------------------------------------

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: CECILL-C
 # Copyright (c) 2026 Philippe Leduc
 #
-# A silicon capture of rxirq (user/apps/rx72m/rxirq): IRQ15, a plain INTB vector, claimed on P07
+# A silicon capture of rxirq (user/apps/rx72m/rxirq): the line of P07, IRQ15
 # and driven from the pin's own latch, wakes its waiter once per low drive and not while the pin
 # is high, and the sleep taken with the level request standing ends, so the line was masked on
 # fire and the switcher still ran.
@@ -17,8 +17,8 @@ judge_capture rxirq
 if has_e '^\[rxirq\] (ERROR|FAIL)'; then
     jfail error "rxirq reported a failure"
 fi
-jafter mux 1 '[rxirq] pinmux P07 -> IRQ15 input rc 0 (want 0)' "successful mux of P07"
-jafter claim "$AT" '[rxirq] claim line 79 rc 0 (want 0)' "claim of IRQ15's vector"
+jafter mux 1 '[rxirq] pinmux P07 rc 0 (want 0)' "successful mux of P07"
+jafter trigger "$AT" '[rxirq] trigger P07 low rc 0 (want 0)' "low trigger of P07"
 _n=1
 while [ "$_n" -le 5 ]; do
     _rel="$(printf '%s\n' "$OUT" | sed -n "$AT,\$p" | grep -n -m1 "^\[rxirq\] cycle $_n: " | cut -d: -f1)"

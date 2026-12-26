@@ -250,7 +250,9 @@ namespace kickos
     Task* task_create_declared(size_t decl, size_t image, uint16_t creator_tag, void* mem_base,
                                size_t mem_size, uint32_t mem_attr, Domain* donor, int* err,
                                Held held);
-    // `t`, a declaration's record task_create_declared seated, has started its entry thread.
+    // `t`, a declaration's record task_create_declared seated, has started its entry thread: its
+    // create can no longer be refused. The pins it was lent lose their lender's triggers here, and
+    // keep them where it never comes to this. Caller holds IrqLock. O(the chip's pins).
     void task_mark_started(Task* t);
     // The endpoint a member's first receive on makes `t` ready, from its create on, whether or
     // not a watch is armed yet. Caller holds IrqLock.
@@ -397,6 +399,10 @@ namespace kickos
     // 0 where `t` holds pin `pin`, -KOS_ENOSYS on a chip that numbers no pin, -KOS_EINVAL for a
     // number no pin has, else -KOS_EACCES. Caller holds IrqLock. O(1).
     int task_pin_check(Task const* t, uint32_t pin);
+    // Whether the chip has a pin `pin`. O(1).
+    bool task_pin_exists(uint32_t pin);
+    // Whether no task holds pin `pin`, which exists. Caller holds IrqLock. O(1).
+    bool task_pin_free(uint32_t pin);
 
     // Live members. Null-safe (0).
     TaskThreads task_member_count(Task const* t);

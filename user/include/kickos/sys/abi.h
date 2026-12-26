@@ -321,8 +321,9 @@ enum kos_syscall_nr
     KOS_SYS_PROGRAM_FIND = 86,   // (char const* name) -> VALUE kos_program_t
     KOS_SYS_REALTIME_NOW = 87,   // () -> ns (u64)
     KOS_SYS_REALTIME_SET = 88,   // (ns lo, ns hi) -> status
-    KOS_SYS_WATCH = 89           // (spec, source, notify_cap, arg) -> status, or for an INSTANCE
+    KOS_SYS_WATCH = 89,          // (spec, source, notify_cap, arg) -> status, or for an INSTANCE
                                  //   VALUE kos_cap_t
+    KOS_SYS_PIN_TRIGGER_SET = 90 // (kos_pin_t, enum kos_pin_trigger) -> status
 };
 // The raw console write's number, refused in an app as kos_kconsole_write is (<kickos/sys.h>).
 #if defined(KICKOS_APP_IMAGE)
@@ -378,6 +379,17 @@ enum kos_watch_kind
 };
 #define KOS_IRQ_FIRED 1u
 #define KOS_INSTANCE_STARTABLE 1u
+
+// What a pin raises its interrupt line on. The two edges are bits, and both of them is a trigger.
+enum kos_pin_trigger
+{
+    KOS_PIN_TRIGGER_NONE = 0,
+    KOS_PIN_TRIGGER_RISE = 1,
+    KOS_PIN_TRIGGER_FALL = 2,
+    KOS_PIN_TRIGGER_BOTH = 3,
+    KOS_PIN_TRIGGER_HIGH = 4,
+    KOS_PIN_TRIGGER_LOW = 8
+};
 #define KOS_WATCH_KIND_SHIFT 24
 #define KOS_WATCH_FLAGS_SHIFT 16
 #define KOS_WATCH_EVENTS_MASK 0xFFFFu

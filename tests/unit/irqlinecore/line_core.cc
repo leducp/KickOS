@@ -358,3 +358,17 @@ TEST_F(IrqLineCore, a_raise_the_old_core_held_does_not_reach_a_reclaim_on_anothe
     raise_on(LINE_ONE, CORE_B);
     EXPECT_EQ(pending_of(c.t, c.note), 1u);
 }
+
+// This seam's chip has no pin interrupts.
+TEST_F(IrqLineCore, a_pin_trigger_names_a_trigger_before_it_is_found_unsupported)
+{
+    IrqLock lock;
+    for (uint32_t const unknown : {5u, 7u, 9u, 32u + KOS_PIN_TRIGGER_RISE})
+    {
+        EXPECT_EQ(irq_pin_trigger_set(nullptr, 0u, unknown), -KOS_EINVAL) << unknown;
+    }
+    for (uint32_t const known : {KOS_PIN_TRIGGER_NONE, KOS_PIN_TRIGGER_BOTH, KOS_PIN_TRIGGER_HIGH, KOS_PIN_TRIGGER_LOW})
+    {
+        EXPECT_EQ(irq_pin_trigger_set(nullptr, 0u, known), -KOS_ENOSYS) << known;
+    }
+}

@@ -12,9 +12,14 @@ namespace kickos::rp2040::reg
 {
 }
 
+namespace kickos::rp2040::irq
+{
+}
+
 namespace kickos::rp2xxx
 {
     namespace reg = kickos::rp2040::reg;
+    namespace irq = kickos::rp2040::irq;
 }
 
 #include <kickos/io/mmio.h>

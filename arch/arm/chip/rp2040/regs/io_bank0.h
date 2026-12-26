@@ -20,6 +20,15 @@ namespace kickos::rp2040::reg::io_bank0
 
     constexpr uintptr_t gpio_ctrl(uint32_t n) { return mmap::IO_BANK0_BASE + n * STRIDE + CTRL_OFFSET; }
 
+    // Interrupts (RP-008371-DS-1, 2.19.6.1): the raw latches, then the enables and the masked status of processor 0,
+    // those of processor 1 INT_CORE_STRIDE further.
+    constexpr uintptr_t INTR0 = mmap::IO_BANK0_BASE + 0x0F0u;
+    constexpr uintptr_t INTE0 = mmap::IO_BANK0_BASE + 0x100u;
+    constexpr uintptr_t INTS0 = mmap::IO_BANK0_BASE + 0x120u;
+    constexpr uintptr_t INT_CORE_STRIDE = 0x30u;
+    // SIO's first register, the number of the core that reads it.
+    constexpr uintptr_t CORE_NUMBER = mmap::SIO_BASE;
+
     constexpr uint32_t FUNCSEL_SIO = 5u; // F5 = SIO (software GPIO)
 }
 

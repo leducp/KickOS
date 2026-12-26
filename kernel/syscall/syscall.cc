@@ -1154,6 +1154,12 @@ uint64_t syscall_body(uintptr_t nr,
             }
             return static_cast<uint64_t>(arch_pinmux_set(a0, a1));
         }
+        case KOS_SYS_PIN_TRIGGER_SET:
+        {
+            IrqLock lock;
+            return static_cast<uint64_t>(irq_pin_trigger_set(
+                sched::current()->task, static_cast<uint32_t>(a0), static_cast<uint32_t>(a1)));
+        }
         case KOS_SYS_RAM_ALLOC:
         {
             // POINTER return, OUT of the -KOS_E* scheme: a negative errno cast to void* would

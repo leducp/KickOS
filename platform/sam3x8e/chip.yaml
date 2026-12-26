@@ -14,7 +14,8 @@ data_cache: false
 family: none
 exits_on_fault: false
 # A line is its peripheral's identifier.
-interrupts: { count: { value: 45, ref: "Table 9-1 Peripheral Identifiers, p.39" } }
+# The free block is clear of the PIO lines, 11 to 14, and of the kernel's TC0, 27.
+interrupts: { count: { value: 45, ref: "Table 9-1 Peripheral Identifiers, p.39" }, free_from: 28 }
 
 apertures:
   - { window: [0x40000000, 0xCC000], ref: "Figure 7-1 SAM3X/A Product Mapping, HSMCI to DACC, p.31" }
@@ -64,6 +65,7 @@ devices:
       ref: "Table 4-3 144-lead LQFP SAM3X4/8E Pinout, p.18"
     owner: kernel
     symbol: PIOA_BASE
+    lines: { irq: { number: 11, symbol: PIOA_IRQ, ref: "Table 9-1 Peripheral Identifiers, p.38" } }
     ref: "Figure 7-1 SAM3X/A Product Mapping, p.31; 31.7, p.633"
   # PIO_IFER to PIO_PDSR: the levels, and the glitch filter of the inputs.
   pio_data: { window: [0x400E0E20, 0x20], count: 4, stride: 0x200, drives: pio, ref: "31.7, p.633" }
@@ -100,6 +102,7 @@ pad:
 
 # Bit 0 is an input. The word gives an output its level too.
 gpio: { input: { word: 0x01 }, output: { word: 0x00, low: 0x80, high: 0x100 }, ref: "31.5.4 Output Control, p.622" }
+pin_interrupts: { triggers: [rise, fall, both, high, low], channel: pin, ref: "31.5.10 Input Edge/Level Interrupt, p.625" }
 
 pinmux:
   shift: 0

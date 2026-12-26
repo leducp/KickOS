@@ -202,9 +202,9 @@ tests/integration/check_rxdrv.sh|rxdrv.capture||announce|drop|poking UNGRANTED|
 tests/integration/check_rxdrv.sh|rxdrv.capture||killed|swap|thread 'rxpoke'|thread 'rxdrv'
 tests/integration/check_rxdrv.sh|rxdrv.capture||kill-address|swap|ADDR=0x8c199|ADDR=0x8c068
 tests/integration/check_rxdrv.sh|rxdrv.capture||error|after|poking UNGRANTED|[rxdrv] UNGRANTED ACCESS DID NOT FAULT (MPU not enforcing)
-tests/integration/check_rxirq.sh|rxirq.capture||mux|swap|input rc 0 (want 0)|input rc -16 (want 0)
-tests/integration/check_rxirq.sh|rxirq.capture||claim|swap|line 79 rc 0 (want 0)|line 79 rc -1 (want 0)
-tests/integration/check_rxirq.sh|rxirq.capture||claim|order|[rxirq] pinmux P07|[rxirq] claim line
+tests/integration/check_rxirq.sh|rxirq.capture||mux|swap|pinmux P07 rc 0|pinmux P07 rc -16
+tests/integration/check_rxirq.sh|rxirq.capture||trigger|swap|low rc 0 (want 0)|low rc -6 (want 0)
+tests/integration/check_rxirq.sh|rxirq.capture||trigger|order|[rxirq] pinmux P07|[rxirq] trigger P07
 tests/integration/check_rxirq.sh|rxirq.capture||cycle|cut|[rxirq] cycle 3:|
 tests/integration/check_rxirq.sh|rxirq.capture||cycle|swap|cycle 4: pad 0/1,|cycle 4: pad 0/1;
 tests/integration/check_rxirq.sh|rxirq.capture||pad|swap|cycle 1: pad 0/1|cycle 1: pad 1/1

@@ -93,6 +93,7 @@ namespace kickos::xmc::reg::scu
     constexpr uint32_t USIC1_GATE_BIT = 1u << 7;  // CGATCLR1 and PRCLR1
     constexpr uint32_t USIC2_GATE_BIT = 1u << 8;  // CGATCLR1 and PRCLR1
     constexpr uint32_t CCU40_GATE_BIT = 1u << 2;  // CCU40 clock-gate bit (CGATCLR0)
+    constexpr uint32_t ERU1_GATE_BIT = 1u << 16;  // CGATCLR0 and PRCLR0 (RM pp.11-174, 11-177)
     constexpr uint32_t CCU40_RESET_BIT = 1u << 2; // CCU40 reset bit (PRCLR0)
 }
 

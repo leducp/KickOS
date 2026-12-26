@@ -47,7 +47,7 @@ if(KICKOS_BUILD_UNIT_TESTS)
       deathspace doorbell drvbringup espuartroute f411pinmux fastrefuse faultline flashmmu frame fusedwake gthrtimed gpio grantaperture grantlookup
       grantnocache
       heapbreak i2cclass imagecheck imagecrt0 imx8mppinmux imx8mpwdog imxrtgate initwalk irqquiesce isrresume kstring
-      k64fpinmux k64fsysmpu mapexec mapfence mapshoot mpuoverlap mpuskip mtimeconv padword placeadmit presync ramalign ramowner regionsync
+      k64fpinmux k64fsysmpu mapexec mapfence mapshoot mpuoverlap mpuskip mtimeconv padword pinirq placeadmit presync ramalign ramowner regionsync
       reschedowed rp2350gate rp2xxxbringup rv64plic simstack slotpool
       stdoutwrite taskbudget uartclass useratomic usersem valuecall vrange windowholder wrapextend)
     add_subdirectory(${_unit})
@@ -57,7 +57,7 @@ if(KICKOS_BUILD_UNIT_TESTS)
   # macros and avoid conflicts with preset definitions.
   add_subdirectory(kfixture)
   foreach(_unit IN ITEMS
-      cancelkind capbadge capsweep consolepub faultrecord faultstacktop irqbindown libclock lockid parkresult priodonor rangecheck
+      cancelkind capbadge capsweep consolepub faultrecord faultstacktop irqbindown irqpin libclock lockid parkresult priodonor rangecheck
       rrlanding rrslice schedwake slayhook taskdeath taskpool v6mframe wildstack windowclose wordref)
     add_subdirectory(${_unit})
   endforeach()

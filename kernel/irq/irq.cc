@@ -152,11 +152,20 @@ namespace kickos
                 return;
             }
             b->needs_rearm = false;
-            if (not b->armed_once or b->trigger == IRQ_LEVEL)
+            if (not b->armed_once)
+            {
+                if (irq_line_of_pin(b->line))
+                {
+                    irq_pin_rearm(b);
+                    return;
+                }
+                b->armed_once = true;
+                irq_line_op(b->line, LineOp::CLEAR, held);
+            }
+            else if (b->trigger == IRQ_LEVEL)
             {
                 irq_line_op(b->line, LineOp::CLEAR, held);
             }
-            b->armed_once = true;
             irq_line_op(b->line, LineOp::UNMASK, held);
         }
 
@@ -562,6 +571,40 @@ namespace kickos
         return 0;
     }
 
+    int irq_claim_line_admit(int line)
+    {
+        if (irq_line_of_pin(line))
+        {
+            return irq_pin_line_admit(line);
+        }
+        return irq_line_admit(line);
+    }
+
+#ifdef KICKOS_PIN_INTERRUPTS
+    bool irq_shared_admit(int line, IrqHandler handler)
+    {
+#if KICKOS_KERNEL_CORES > 1
+        return line_unbound(line) or irq_published(line).handler == handler;
+#else
+        return line_unbound(line) or kernel().irq_table[line].handler == handler;
+#endif
+    }
+
+    void irq_shared_attach(int line, IrqHandler handler, void* arg, uint32_t core, Held held)
+    {
+        if (not line_unbound(line))
+        {
+            return;
+        }
+        arch_irq_route(line, core);
+        // An unbound line leaves a record free for it (IRQ_PUB_SLOTS).
+        bool const bound = line_bind(line, handler, arg);
+        KICKOS_ASSERT(bound);
+        irq_line_op(line, LineOp::CLEAR, held);
+        irq_line_op(line, LineOp::UNMASK, held);
+    }
+#endif
+
     bool irq_attach(int irq, IrqHandler handler, void* arg)
     {
         if (irq_line_admit(irq) != 0)
@@ -602,7 +645,12 @@ namespace kickos
             {
                 return -KOS_EINVAL;
             }
-            return irq_line_admit(line);
+            // A pin's trigger is kos_pin_trigger_set's to say.
+            if (flags != 0 and irq_line_of_pin(line))
+            {
+                return -KOS_EINVAL;
+            }
+            return irq_claim_line_admit(line);
         }
 
         // What a claim of `line` for task `t` asks past its shape before it spends anything.
@@ -621,6 +669,10 @@ namespace kickos
             if (t != nullptr and not task_admit(t, BudgetKind::IRQ_BINDINGS, 1))
             {
                 return -KOS_EAGAIN; // this task holds its budget of bindings already
+            }
+            if (irq_line_of_pin(line))
+            {
+                return irq_pin_claim_admit(line);
             }
             // Promised to a binding that still waits for it, whatever the line is bound to now.
             IrqBinding const* const waits = kernel().irq_unseated;
@@ -651,7 +703,7 @@ namespace kickos
         // free slot for a negative one, and the line routed to `core`. With `freed`, the line
         // is left for irq_declared_seat.
         int claim_commit(Thread* holder, int line, unsigned int flags, uint32_t core, int slot,
-                         bool freed, uint32_t* out_cap, IrqBinding** out)
+                         bool freed, uint32_t* out_cap, IrqBinding** out, Held held)
         {
             Kernel& k = kernel();
 #if KICKOS_KERNEL_CORES > 1
@@ -733,6 +785,14 @@ namespace kickos
 #endif
                 return 0;
             }
+            if (irq_line_of_pin(line))
+            {
+#if KICKOS_KERNEL_CORES > 1
+                pub_unreserve(pub);
+#endif
+                irq_pin_seat(b, i, core, held);
+                return 0;
+            }
             // After the last exit that can fail: a refused claim must not leave the line routed
             // to a core that owns nothing. The line is masked until the first wait arms it, so
             // the route is programmed while nothing can be delivered against it.
@@ -767,13 +827,22 @@ namespace kickos
             return -KOS_EPERM;
         }
 #endif
-        int const rc = claim_admit(line, c->task, false);
+        int rc = 0;
+        if (irq_line_of_pin(line))
+        {
+            // Whoever may give a free pin to a new task claims its line for that task first.
+            rc = irq_pin_holder_admit(line, c->task, cap_check_authority(c, AUTH_PINS));
+        }
+        if (rc == 0)
+        {
+            rc = claim_admit(line, c->task, false);
+        }
         if (rc != 0)
         {
             return rc;
         }
         IrqBinding* b = nullptr;
-        return claim_commit(c, line, flags, kickos_kernel_core(), -1, false, out_cap, &b);
+        return claim_commit(c, line, flags, kickos_kernel_core(), -1, false, out_cap, &b, lock);
     }
 
     int irq_declared_admit(int line, unsigned int flags, Task const* t, bool freed)
@@ -787,16 +856,25 @@ namespace kickos
     }
 
     int irq_declared_claim(Thread* holder, int line, unsigned int flags, uint32_t core,
-                           uint16_t slot, Notification* n, int notify_obj, uint8_t bit, bool freed)
+                           uint16_t slot, Notification* n, int notify_obj, uint8_t bit, bool freed,
+                           Held held)
     {
-        int const rc = claim_admit(line, holder->task, freed);
+        int rc = 0;
+        if (irq_line_of_pin(line))
+        {
+            rc = irq_pin_holder_admit(line, holder->task, false);
+        }
+        if (rc == 0)
+        {
+            rc = claim_admit(line, holder->task, freed);
+        }
         if (rc != 0)
         {
             return rc;
         }
         uint32_t cap = KCAP_INVALID;
         IrqBinding* b = nullptr;
-        int const made = claim_commit(holder, line, flags, core, slot, freed, &cap, &b);
+        int const made = claim_commit(holder, line, flags, core, slot, freed, &cap, &b, held);
         if (made != 0)
         {
             return made;
@@ -1033,6 +1111,11 @@ namespace kickos
             return prc;
         }
 #endif
+        if (irq_line_of_pin(b->line))
+        {
+            irq_pin_discard(b);
+            return 0;
+        }
         // The controller only: needs_rearm and the mask state are both untouched, so a
         // discard can neither arm nor open a line. Discarding an armed line races the
         // device; the latch is only known stale between a wait return and its ack.
@@ -1049,7 +1132,7 @@ namespace kickos
         {
             return -err;
         }
-        if (not irq_inject(b->line, lock))
+        if (irq_line_of_pin(b->line) or not irq_inject(b->line, lock))
         {
             return -KOS_ENOTSUP;
         }
@@ -1100,6 +1183,14 @@ namespace kickos
         {
             // No line ever named it: there is none to mask, and no dispatch can hold it.
             k.irq_unseated = nullptr;
+            irq_detach_notify(idx);
+            k.irq_bindings.free(obj_handle);
+            return;
+        }
+        if (irq_line_of_pin(k.irq_bindings.slot(idx)->line))
+        {
+            // Its dispatch reads the binding under the lock this caller holds.
+            irq_pin_release(k.irq_bindings.slot(idx));
             irq_detach_notify(idx);
             k.irq_bindings.free(obj_handle);
             return;

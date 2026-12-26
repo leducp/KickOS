@@ -22,17 +22,19 @@ namespace kickos::rx::pinmux
     using Unlock = void (*)(bool on);
 
     // func encoding (UM R01UH0804EJ0120 Rev.1.20, 23.2.2 and 22.3.4 to 22.3.9):
-    //   [6:0]   the PmnPFS byte, PSEL[5:0] and ISEL. ASEL, bit 7, routes the pin to the ADC or the
-    //           DAC, which no chip-file function names, so it is refused
+    //   [5:0]   PSEL of PmnPFS. ISEL, bit 6, makes the pin an IRQn input, which is its trigger's to say
+    //           (pin_irq.cc), and ASEL, bit 7, routes it to the ADC or the DAC, which no chip-file
+    //           function names, so both are refused
     //   [8]     PMR: a peripheral function, taken with bit 9 alone
     //   [9]     write PmnPFS
     //   [10]    ODR: N-channel open drain
     //   [11]    PCR: pull-up
     //   [13:12] 0 normal, 1 high (DSCR), 2 high-speed interface high-drive (DSCR2)
     //   [14]    ODR: P-channel open drain, PE1 alone, without bit 10
-    // Bits [14:8] left 0 are written 0, their reset value. PmnPFS without bit 9 is kept, an ISEL set
-    // there included.
-    constexpr uint32_t PFS_MASK = 0x7Fu;
+    // Bits [14:8] left 0 are written 0, their reset value. PmnPFS without bit 9 is kept, and its
+    // ISEL always.
+    constexpr uint32_t PFS_MASK = 0x3Fu;
+    constexpr uint32_t PFS_ISEL = 1u << 6;
     constexpr uint32_t PMR = 1u << 8;
     constexpr uint32_t PFS_EN = 1u << 9;
     constexpr uint32_t OPEN_DRAIN = 1u << 10;
@@ -122,7 +124,8 @@ namespace kickos::rx::pinmux
         if ((func & PFS_EN) != 0u)
         {
             unlock(true);
-            r(reg::mpc::pfs(port, pin)) = static_cast<uint8_t>(func & PFS_MASK);
+            r(reg::mpc::pfs(port, pin)) =
+                static_cast<uint8_t>((r(reg::mpc::pfs(port, pin)) & PFS_ISEL) | (func & PFS_MASK));
             unlock(false);
         }
         if ((func & PMR) != 0u)

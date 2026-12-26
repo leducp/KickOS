@@ -266,15 +266,17 @@ namespace
     constexpr dev_route DEV_ROUTES[] = {
         {UARTS[0].line, UARTS[0].map_reg, KICKOS_RV_DEV_CPU_INT, DEV_PRIO},
         {UARTS[1].line, UARTS[1].map_reg, KICKOS_RV_DEV_CPU_INT, DEV_PRIO},
+        {irq::GPIO_IRQ, reg::intmtx::GPIO_MAP, KICKOS_RV_DEV_CPU_INT, DEV_PRIO},
     };
     constexpr uint32_t DEV_ROUTE_COUNT = sizeof(DEV_ROUTES) / sizeof(DEV_ROUTES[0]);
+    constexpr uint32_t UART_COUNT = sizeof(UARTS) / sizeof(UARTS[0]);
     using kickos::esp32c6::UART_ROUTES;
-    static_assert(DEV_ROUTE_COUNT == sizeof(UARTS) / sizeof(UARTS[0])
-                      and sizeof(UART_ROUTES) / sizeof(UART_ROUTES[0]) == DEV_ROUTE_COUNT
+    static_assert(DEV_ROUTE_COUNT == UART_COUNT + 1u
+                      and sizeof(UART_ROUTES) / sizeof(UART_ROUTES[0]) == UART_COUNT
                       and UART_ROUTES[0].line == UARTS[0].line and UART_ROUTES[1].line == UARTS[1].line,
                   "every UART has its route");
     static_assert(UARTS[0].line >= 0 and UARTS[0].line < 32 and UARTS[1].line >= 0
-                      and UARTS[1].line < 32,
+                      and UARTS[1].line < 32 and irq::GPIO_IRQ < 32,
                   "a demuxed logical line must fit the software-controller line space");
 
     // Bit `line` for each routed line not masked. Written with interrupts saved.
@@ -517,7 +519,7 @@ void arch_rv_hw_mask(int line)
 }
 
 // Services the APM's records, then posts the line of each unmasked UART whose source the matrix
-// reports asserted, once per pass.
+// reports asserted, once per pass, and that of the pins.
 // INT_CLR is left to the block's owner: clearing here would consume latches (overrun, framing,
 // parity counts) it must see.
 void kickos_rv_ext_dispatch_dev(void)
@@ -538,9 +540,13 @@ void kickos_rv_ext_dispatch_dev(void)
         (void)stopped;
 #endif
     }
-    uint32_t const lines = kickos::esp::lines_to_post(UART_ROUTES, DEV_ROUTE_COUNT, status_1,
+    uint32_t const lines = kickos::esp::lines_to_post(UART_ROUTES, UART_COUNT, status_1,
                                                       g_dev_unmasked);
     kickos::espuart::lines_post(UART_ROUTES, lines);
+    if ((status_0 & reg::intmtx::GPIO_STATUS_0) != 0u and (g_dev_unmasked & (1u << irq::GPIO_IRQ)) != 0u)
+    {
+        kickos_isr_irq(irq::GPIO_IRQ);
+    }
 }
 
 #if defined(KICKOS_BOARD_LED_ADDRESSABLE)

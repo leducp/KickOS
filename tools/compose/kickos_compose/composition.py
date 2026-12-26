@@ -6,8 +6,9 @@ import re
 
 from ruamel.yaml.nodes import MappingNode, ScalarNode
 
+from .chip import pin_channel, pin_id
 from .descriptions import (
-    PART, check_board, check_boot, chip_pin, cluster_views, has_gpio, reaches, unit_views,
+    PART, check_board, check_boot, chip_pin, cluster_views, has_gpio, node_cluster, reaches, unit_views,
 )
 from .manifest import AUTHORITIES, read_manifest
 from .region import ram_size
@@ -76,6 +77,8 @@ class Line:
         self.path = path
         self.node = node
         self.name = None
+        # The pin whose edges or levels raise it, None for a line of a device.
+        self.pin = None
 
 
 class Task:
@@ -309,6 +312,7 @@ def admit_composition(path, text, platform, report, cache, manifest, partition=F
     if chip is not None:
         check_ownership(f, tasks, dynamic, chip, cluster, board, stdout, manifest)
         kernel_pins = check_pins(f, tasks, board, console_device(board, manifest))
+        check_pin_lines(f, chip, tasks, cluster, manifest)
     if chip is not None and manifest is not None:
         check_encoding(f, tasks, dynamic, chip, cluster, manifest)
         check_enforcement(f, root, tasks, dynamic, chip, cluster, board, manifest, accepts)
@@ -1163,6 +1167,8 @@ def resolve_line(f, chip, cluster, task, node, what, console=None):
         return None
     path = console_line_path(chip, path, console)
     parts = path.split("/")
+    if parts[1] == "pin":
+        return resolve_pin_line(f, chip, cluster, task, node, what, path)
     device = chip_device(chip, parts, (4, 5))
     source = None
     if device is not None and reaches(device, cluster):
@@ -1190,6 +1196,57 @@ def resolve_line(f, chip, cluster, task, node, what, console=None):
     line = Line(task, number, list(device.sources).index(parts[-1]), path, node)
     line.device_lines = list(device.sources)
     return line
+
+
+def resolve_pin_line(f, chip, cluster, task, node, what, path):
+    """The Line of `/pin/<pin>`, numbered past the lines of the interrupt controller by the pin's number."""
+    pin = path[len("/pin/"):]
+    if "gpio" not in (chip.pins or {}).get(pin, ()):
+        f.refuse(node, "name.line-unknown", "%s, `%s`, names no pin of chip `%s`" % (what, path, chip.name))
+        return None
+    if chip.pin_interrupts is None:
+        f.refuse(node, "name.line-unknown", "%s, `%s`: the pins of chip `%s` raise no interrupt here"
+                 % (what, path, chip.name))
+        return None
+    if pin_channel(chip, pin) is None:
+        f.refuse(node, "name.line-unknown", "%s, `%s`: chip `%s` takes interrupts from %s, not from this pin"
+                 % (what, path, chip.name, ", ".join("`%s`" % one for one in chip.pin_interrupts.channel)))
+        return None
+    number = chip.interrupts["count"] + chip.line_offsets.get(cluster, 0) + pin_id(chip, pin)
+    line = Line(task, number, 0, path, node)
+    line.device_lines = [pin]
+    line.pin = pin
+    return line
+
+
+def check_pin_lines(f, chip, tasks, cluster, manifest):
+    """Refuses a line of a pin on a node no pin interrupts, one of a pin its task does not hold, and two
+    pins on one of the chip's detectors."""
+    taken = {}
+    here = None
+    if manifest is not None:
+        here = node_cluster(chip, cluster, manifest.amp_node)
+    for task in tasks:
+        holder = task.hosted or task
+        for line in task.lines:
+            if line.pin is None:
+                continue
+            reached = chip.pin_interrupts.cluster
+            if None not in (here, reached) and here != reached:
+                f.refuse(line.node, "name.line-unknown",
+                         "`%s` of %s: the pins of chip `%s` interrupt its `%s` cluster alone, and this node runs on `%s`, "
+                         "so the line would never fire" % (line.path, task.label(), chip.name, reached, here))
+                continue
+            if line.pin not in holder.pins:
+                f.refuse(line.node, "ownership.pin",
+                         "`%s` of %s is the line of a pin it does not hold: name it in its `pins`, or grant it "
+                         "the device whose pin it is" % (line.path, task.label()))
+            first = taken.setdefault(pin_channel(chip, line.pin), line)
+            if first.pin != line.pin:
+                f.refuse(line.node, "ownership.line",
+                         "`%s` of %s shares its interrupt channel %d with `%s`, which %s takes on line %d"
+                         % (line.path, task.label(), pin_channel(chip, line.pin), first.path, first.task.label(),
+                            line_of(first.node)))
 
 
 def kernel_line(chip, cluster, line):

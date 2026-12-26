@@ -197,7 +197,7 @@ class Generated(unittest.TestCase):
 
     def test_tree_family_exit_and_cpu(self):
         semihost = ("common", "common/semihost_console.cc")
-        rp = ("arm/chip/rp2xxx", "arm/chip/rp2xxx/chip_rp2xxx.cc;arm/chip/rp2xxx/rom_call.S")
+        rp = ("arm/chip/rp2xxx", "arm/chip/rp2xxx/chip_rp2xxx.cc;arm/chip/rp2xxx/pin_irq.cc;arm/chip/rp2xxx/rom_call.S")
         families = {"an505": ("arm/chip/mps2", "arm/chip/mps2/chip_mps2.cc;arm/chip/mps2/startup.S;"
                                                "common/semihost_console.cc"),
                     "mps2": semihost, "nrf51": semihost, "virt_rv32": semihost, "rp2040": rp, "rp2350": rp}
@@ -240,11 +240,13 @@ class Generated(unittest.TestCase):
 
     def test_tree_kernel_lines(self):
         for name, lines, doorbell in (
-                ("sim", "", ""), ("mps2", "DUALTIMER_IRQ=10", ""), ("stm32f411", "TIM2_IRQ=28", ""),
-                ("sam3x8e", "TC0_IRQ=27", ""),
-                ("rx72m", "CMTW_CMWI0=30;CMTW_CMWI1=31;ICU_GROUPBE0=106;ICU_GROUPBL2=107;ICU_GROUPBL0=110;"
+                ("sim", "", ""), ("mps2", "DUALTIMER_IRQ=10", ""), ("stm32f411", "TIM2_IRQ=28;EXTI0_IRQ=6;EXTI_LINE1=7;EXTI_LINE2=8;EXTI_LINE3=9;EXTI_LINE4=10;EXTI9_5_IRQ=23;"
+                              "EXTI15_10_IRQ=40", ""),
+                ("sam3x8e", "TC0_IRQ=27;PIOA_IRQ_0=11;PIOA_IRQ_1=12;PIOA_IRQ_2=13;PIOA_IRQ_3=14", ""),
+                ("rx72m", "CMTW_CMWI0=30;CMTW_CMWI1=31;" + ";".join("ICU_IRQ%d=%d" % (n, 64 + n) for n in range(16))
+                 + ";ICU_GROUPBE0=106;ICU_GROUPBL2=107;ICU_GROUPBL0=110;"
                           "ICU_GROUPBL1=111;ICU_GROUPAL0=112;ICU_GROUPAL1=113", ""),
-                ("rp2350", "", "SIO_IRQ_BELL=26"), ("virt_arm64", "TIMER_EL1_PHYS=30", ""),
+                ("rp2350", "IO_BANK0_IRQ=21", "SIO_IRQ_BELL=26"), ("virt_arm64", "TIMER_EL1_PHYS=30", ""),
                 ("imx8mp", "MU1_A_TO_A53=120", "")):
             path = os.path.join(TREE, "platform", name, "chip.yaml")
             text = chip.generate(self.view(path, ARCHES[name]))["chip.cmake"]
@@ -562,6 +564,23 @@ class Generated(unittest.TestCase):
                 with self.subTest(chip=name, line=line):
                     self.assertIn(line, text)
 
+    def test_the_lines_an_app_may_take_are_none_of_the_kernels(self):
+        with open(os.path.join(USER_INCLUDE, "kickos", "sys", "irq_free.h"), encoding="ascii") as stream:
+            default = int(re.search(r"#define KICKOS_IRQ_FREE_BASE (\d+)", stream.read()).group(1))
+        for name, arch in sorted(ARCHES.items()):
+            view = self.view(os.path.join(PLATFORM, name, "chip.yaml"), arch)
+            stated = view.chip.interrupts
+            first = stated.get("free_from", default)
+            # The span irq_free.h promises.
+            last = first + 10
+            if "soft_only_from" in stated:
+                last = first + 7
+            kernel = [line for when in (None, "doorbell") for line in chip.kernel_lines(view, when)
+                      if first <= int(line.split("=")[1]) <= last]
+            with self.subTest(chip=name):
+                self.assertEqual(kernel, [])
+                self.assertLess(last, stated["count"])
+
     def test_a_board_files_memory_joins_its_chips(self):
         board = "".join(chip.generate(self.view(os.path.join(PLATFORM, "rp2040", "picopi.yaml"), "armv6m")).values())
         alone = "".join(chip.generate(self.view(os.path.join(PLATFORM, "rp2040", "chip.yaml"), "armv6m")).values())
@@ -766,6 +785,36 @@ class Generated(unittest.TestCase):
         view.chip.pad = None
         with self.assertRaisesRegex(chip.Failure, "states `gpio` and no `pad`"):
             chip.emit_gpio(view)
+
+    def test_the_pins_of_a_chip_share_interrupt_channels_as_it_states(self):
+        part = os.path.join(self.scratch, "platform", "virt_arm64", "chip.yaml")
+        os.makedirs(os.path.dirname(part))
+        with open(os.path.join(PLATFORM, "virt_arm64", "chip.yaml"), encoding="ascii") as stream:
+            shipped = stream.read()
+        self.assertEqual(shipped.count("channel: pin,"), 1)
+
+        def limits(channel):
+            self.write(part, shipped.replace("channel: pin,", "channel: %s," % channel))
+            return chip.generate(self.view(part, "armv8a"))["chip_limits.h"]
+        own = limits("pin")
+        self.assertIn("#define KICKOS_PIN_CHANNEL(pin) (pin)\n", own)
+        self.assertIn("#define KICKOS_PIN_CHANNEL_COUNT 8\n", own)
+        self.assertIn("#define KICKOS_PIN_TRIGGERS 286 ", own)
+        self.assertIn("#define KICKOS_PIN_CHANNEL(pin) ((pin) % 8u)\n", limits("bit"))
+        rows = limits("{ GPIO1: 4, GPIO6: [2, 3] }")
+        self.assertIn("    {1, 4, 0}, /* GPIO1 */ \\\n    {6, 2, 3}, /* GPIO6 */\n", rows)
+        self.assertIn("#define KICKOS_PIN_CHANNEL_COUNT 5\n", rows)
+
+    def test_the_pins_of_a_part_interrupt_the_cluster_it_states(self):
+        def limits(name, arch):
+            return chip.generate(self.view(os.path.join(PLATFORM, name, "chip.yaml"), arch))["chip_limits.h"]
+        has = "#define KICKOS_PIN_INTERRUPTS 1 [^\n]*\n"
+        self.assertRegex(limits("esp32c6", "rv32imac"),
+                         r"\n#if !defined\(KICKOS_AMP_NODE_ID\) \|\| KICKOS_AMP_NODE_ID == 0\n%s#endif\n" % has)
+        for name, arch in (("esp32", "lx6"), ("virt_arm64", "armv8a"), ("imx8mp", "armv8a")):
+            self.assertRegex(limits(name, arch), "%s#define KICKOS_PIN_CHANNEL" % has)
+            self.assertNotIn("KICKOS_AMP_NODE_ID", limits(name, arch))
+        self.assertNotIn("KICKOS_PIN_", limits("sim", "sim"))
 
     def test_the_gpio_tables_name_the_window_of_each_port(self):
         def tables(name, arch="armv7m"):

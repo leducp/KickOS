@@ -10,7 +10,7 @@ arch: armv7m
 # The unit sits on the CPU's access path, so a device window is enforced per task.
 protection: { unit: pmsav8, granule: 32, covers_devices: true, memory_type: true }
 data_cache: false
-family: { dir: arm/chip/rp2xxx, sources: [arm/chip/rp2xxx/chip_rp2xxx.cc, arm/chip/rp2xxx/rom_call.S] }
+family: { dir: arm/chip/rp2xxx, sources: [arm/chip/rp2xxx/chip_rp2xxx.cc, arm/chip/rp2xxx/pin_irq.cc, arm/chip/rp2xxx/rom_call.S] }
 exits_on_fault: false
 stack_limit: true
 
@@ -18,8 +18,8 @@ interrupts:
   count: { value: 52, ref: "3.2 Interrupts, p.82" }
   # Lines 46 to 51 are hardwired to zero, so only software ever pends them.
   soft_only_from: { value: 46, ref: "3.2 Interrupts, p.83" }
-  # Clear of USBCTRL's line 14, which the default free block from 6 would cover.
-  free_from: 15
+  # Clear of USBCTRL's line 14, IO_IRQ_BANK0's 21, SIO_IRQ_BELL's 26 and the UARTs', 33 and 34.
+  free_from: 35
 
 # ACCESSCTRL: one register per peripheral at its offset from the gate's base (10.6.3, Table 911,
 # pp.827-829), each a device's `gate_register`.
@@ -96,7 +96,11 @@ devices:
   resets: { window: [0x40020000, 0x4000], owner: kernel, ref: "Table 13 Address map, p.32" }
   # Every pin's function select and pad. A pin is muxed through kos_pinmux_set, never through a
   # granted window.
-  io_bank0: { window: [0x40028000, 0x4000], owner: kernel, ref: "Table 13 Address map, p.32" }
+  io_bank0:
+    window: [0x40028000, 0x4000]
+    owner: kernel
+    ref: "Table 13 Address map, p.32"
+    lines: { irq: { number: 21, symbol: IO_BANK0_IRQ, ref: "3.2 Interrupts, p.83" } }
   pads_bank0: { window: [0x40038000, 0x4000], owner: kernel, ref: "Table 13 Address map, p.32" }
   xosc: { window: [0x40048000, 0x4000], owner: kernel, ref: "Table 13 Address map, p.32" }
   pll_sys: { window: [0x40050000, 0x4000], owner: kernel, ref: "Table 13 Address map, p.32" }
@@ -159,6 +163,7 @@ pad:
 # SIO, its input buffer on. An output has its driver on, SIO's output enable, bit 16, which an input
 # lacks, and its level.
 gpio: { input: { word: 0x105 }, output: { word: 0x10305, low: 0x40000, high: 0x80000 }, ref: "9.4 Function select, p.589; 3.1.11 GPIO_OE, p.54" }
+pin_interrupts: { triggers: [rise, fall, both, high, low], channel: pin, per_core: true, ref: "9.5 Interrupts, p.594" }
 
 pinmux: { shift: 0, mask: 0x1F, gpio: [5, 31], ref: "9.4 Function select, p.589" }
 

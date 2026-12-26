@@ -237,6 +237,22 @@ devices:
     symbol: ICU
     ref: "Table 5.1 List of I/O Registers (Address Order), p.218"
     lines:
+      irq0: { number: 64, ref: "Table 15.5 Interrupt Vector Table (2/6), p.522" }
+      irq1: { number: 65, ref: "Table 15.5 Interrupt Vector Table (2/6), p.522" }
+      irq2: { number: 66, ref: "Table 15.5 Interrupt Vector Table (2/6), p.522" }
+      irq3: { number: 67, ref: "Table 15.5 Interrupt Vector Table (2/6), p.522" }
+      irq4: { number: 68, ref: "Table 15.5 Interrupt Vector Table (2/6), p.522" }
+      irq5: { number: 69, ref: "Table 15.5 Interrupt Vector Table (2/6), p.522" }
+      irq6: { number: 70, ref: "Table 15.5 Interrupt Vector Table (2/6), p.522" }
+      irq7: { number: 71, ref: "Table 15.5 Interrupt Vector Table (2/6), p.522" }
+      irq8: { number: 72, ref: "Table 15.5 Interrupt Vector Table (2/6), p.522" }
+      irq9: { number: 73, ref: "Table 15.5 Interrupt Vector Table (2/6), p.522" }
+      irq10: { number: 74, ref: "Table 15.5 Interrupt Vector Table (2/6), p.522" }
+      irq11: { number: 75, ref: "Table 15.5 Interrupt Vector Table (2/6), p.522" }
+      irq12: { number: 76, ref: "Table 15.5 Interrupt Vector Table (2/6), p.522" }
+      irq13: { number: 77, ref: "Table 15.5 Interrupt Vector Table (2/6), p.522" }
+      irq14: { number: 78, ref: "Table 15.5 Interrupt Vector Table (2/6), p.522" }
+      irq15: { number: 79, ref: "Table 15.5 Interrupt Vector Table (2/6), p.522" }
       groupbe0: { number: 106, ref: "Table 15.5 Interrupt Vector Table (3/6), p.523" }
       groupbl2: { number: 107, ref: "Table 15.5 Interrupt Vector Table (3/6), p.523" }
       groupbl0: { number: 110, ref: "Table 15.5 Interrupt Vector Table (3/6), p.523" }
@@ -295,12 +311,12 @@ memory:
     link: { region: FVECT, access: rx }
     ref: "2.6.1 Exception Vector Table, Figure 2.8, p.178"
 
-# The word arch_pinmux_set takes: PmnPFS in bits 7:0, the pin's PORTm.PMR bit in bit 8, and bit 9
+# The word arch_pinmux_set takes: PSEL of PmnPFS in bits 5:0, the pin's PORTm.PMR bit in bit 8, and bit 9
 # arming the PmnPFS write. A routed function sets PMR and arms the write; the release word arms
 # the write of PSEL 0 with PMR 0, the pin a general input again. A pin on SCLn or SDAn is an
 # N-channel open drain by its function, so the class adds no bit.
 pad:
-  mask: 0x7FFF
+  mask: 0x7FBF
   select_shift: 0
   function: 0x300
   class: { i2c: 0x000, uart: 0x000 }
@@ -333,9 +349,68 @@ gpio:
   output: { word: 0x200 }
   ref: "22.3.1 Port Direction Register (PDR), p.879; 22.3.4 Port Mode Register (PMR), p.882; Table 22.2, p.873"
 
+# Sixteen detectors, IRQ0 to IRQ15, each fed by the one pin whose PmnPFS.ISEL is set among those below.
+pin_interrupts:
+  triggers: [rise, fall, both, low]
+  channel:
+    P10: 0
+    P30: 0
+    PD0: 0
+    P11: 1
+    P31: 1
+    PD1: 1
+    P12: 2
+    P32: 2
+    PD2: 2
+    P13: 3
+    P33: 3
+    PD3: 3
+    P14: 4
+    P34: 4
+    PB1: 4
+    PD4: 4
+    PF5: 4
+    P15: 5
+    PA4: 5
+    PD5: 5
+    PE5: 5
+    P16: 6
+    PA3: 6
+    PD6: 6
+    PE6: 6
+    P17: 7
+    PD7: 7
+    PE2: 7
+    PE7: 7
+    P00: 8
+    P20: 8
+    P40: 8
+    P01: 9
+    P21: 9
+    P41: 9
+    P02: 10
+    P42: 10
+    P55: 10
+    P03: 11
+    P43: 11
+    PA1: 11
+    P44: 12
+    PB0: 12
+    PC1: 12
+    P05: 13
+    P45: 13
+    PC6: 13
+    P46: 14
+    PC0: 14
+    PC7: 14
+    P07: 15
+    P47: 15
+    P67: 15
+  ref: "15.2.9 IRQ Control Register i (IRQCRi), p.487; 23.2.2 to 23.2.25, the ISEL bit of each PmnPFS, pp.923-957"
+
 # The word's PSEL is judged whenever the word writes PmnPFS, bit 9, whatever its PMR bit: a PSEL left
-# there with PMR clear is what a later word would route. PSEL 0 is no function. ISEL, bit 6, makes the pin an IRQn input whatever the task holds: two pins of
-# one IRQn can both feed it until a pin interrupt has its own call.
+# there with PMR clear is what a later word would route. PSEL 0 is no function. ISEL, bit 6, is no
+# part of the word: a pin becomes an IRQn input with its trigger.
 pinmux:
   shift: 0
   mask: 0x3F

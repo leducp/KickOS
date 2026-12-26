@@ -135,7 +135,8 @@ devices:
     symbol: SIM_SOPT1_BASE
     ref: "Table 4-2 Peripheral bridge 0 slot assignments, p.177"
     blocks: { main: { offset: 0x1000, symbol: SIM_BASE, ref: "SIM memory map, p.300" } }
-  port: { window: [0x40049000, 0x1000], count: 5, stride: 0x1000, owner: kernel, symbol: PORTA_BASE, ref: "Table 4-2 Peripheral bridge 0 slot assignments, p.177" } # A to E
+  port: { window: [0x40049000, 0x1000], count: 5, stride: 0x1000, owner: kernel, symbol: PORTA_BASE, ref: "Table 4-2 Peripheral bridge 0 slot assignments, p.177", # A to E
+          lines: { irq: { number: 59, symbol: PORTA_IRQ, ref: "Table 3-5 Interrupt vector assignments, p.75" } } }
 
 memory:
   # SRAM_L below the bank line and SRAM_U above: no access may run across it.
@@ -159,6 +160,9 @@ pad:
 
 # PDDR says which way a pin goes, so one word serves both.
 gpio: { input: { word: 0x100 }, output: { word: 0x100 }, ref: "11.5.1 Pin Control Register n (PORTx_PCRn), p.288" }
+
+# PCR[IRQC]. The kernel owns the five lines of the ports and turns each pin's flag into a line of its own.
+pin_interrupts: { triggers: [rise, fall, both, high, low], channel: pin, ref: "11.5.1 Pin Control Register n (PORTx_PCRn), IRQC, p.288" }
 
 pinmux: { shift: 8, mask: 0x7, gpio: [0, 1], ref: "11.5.1 Pin Control Register n (PORTx_PCRn), p.288" }
 

@@ -26,3 +26,9 @@ TEST(K64fPinmux, ALockAnInterruptSelectAndAnUndefinedBitAreRefused)
     EXPECT_EQ(pm::refusal(port::PCR_MUX_GPIO | (9u << 16u)), -KOS_EINVAL);
     EXPECT_EQ(pm::refusal(port::PCR_MUX_GPIO | (1u << 3)), -KOS_EINVAL);
 }
+
+TEST(K64fPinmux, APinKeepsItsTriggerAndItsFlagUnderANewWord)
+{
+    uint32_t const rise = 9u << port::PCR_IRQC_SHIFT;
+    EXPECT_EQ(pm::merged(port::PCR_ISF | rise | 0x777u, 0x103u), rise | 0x103u);
+}

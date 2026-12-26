@@ -167,9 +167,9 @@ ARMS = [
     ("form.name", "esp32/chip.yaml", [("cpu: lx6", "cpu: LX6")], False),
     ("form.name", "rp2040/chip.yaml", [("dir: arm/chip/rp2xxx,", "dir: ../rp2xxx,")], False),
     ("form.missing", "rp2040/chip.yaml",
-     [("sources: [arm/chip/rp2xxx/chip_rp2xxx.cc, arm/chip/rp2xxx/rom_call.S] }", "sources: [] }")], False),
+     [("sources: [arm/chip/rp2xxx/chip_rp2xxx.cc, arm/chip/rp2xxx/pin_irq.cc, arm/chip/rp2xxx/rom_call.S] }", "sources: [] }")], False),
     ("form.missing", "rp2040/chip.yaml",
-     [("family: { dir: arm/chip/rp2xxx, sources: [arm/chip/rp2xxx/chip_rp2xxx.cc, arm/chip/rp2xxx/rom_call.S] }",
+     [("family: { dir: arm/chip/rp2xxx, sources: [arm/chip/rp2xxx/chip_rp2xxx.cc, arm/chip/rp2xxx/pin_irq.cc, arm/chip/rp2xxx/rom_call.S] }",
        "family: { dir: arm/chip/rp2xxx }")], False),
     ("form.unknown-field", "rp2040/chip.yaml", [("family: { dir:", "family: { include: x, dir:")], False),
     ("form.missing", "stm32f411/chip.yaml", [("family: none\n", "")], True),
@@ -454,6 +454,14 @@ ARMS = [
     ("chip.pad-word", "mk64f/chip.yaml", [("input: { word: 0x100 }", "input: { word: 0x1000 }")], False),
     ("form.missing", "mk64f/chip.yaml", [("gpio: { input: { word: 0x100 },", "gpio: {")], False),
     ("form.enum", "xmc4800/chip.yaml", [("without: [pull]", "without: [pulls]")], False),
+    ("form.enum", "virt_arm64/chip.yaml", [("triggers: [rise,", "triggers: [rises,")], False),
+    ("chip.cluster-unknown", "esp32c6/chip.yaml", [("channel: pin, cluster: hp,", "channel: pin, cluster: mp,")], False),
+    ("chip.cluster-unknown", "virt_arm64/chip.yaml", [("channel: pin,", "channel: pin, cluster: hp,")], False),
+    ("form.missing", "virt_arm64/chip.yaml", [("low], channel: pin,", "low],")], False),
+    ("form.enum", "virt_arm64/chip.yaml", [("channel: pin,", "channel: pins,")], False),
+    (None, "virt_arm64/chip.yaml", [("channel: pin,", "channel: { GPIO1: 0, GPIO2: [0, 3] },")], False),
+    ("chip.pad-word", "virt_arm64/chip.yaml", [("channel: pin,", "channel: { GPIO8: 0 },")], False),
+    ("form.type", "virt_arm64/chip.yaml", [("channel: pin,", "channel: { GPIO1: [0, 1, 2] },")], False),
     ("form.missing", "xmc4800/chip.yaml", [("low: 0x200, high: 0x400, ", "low: 0x200, ")], False),
     ("chip.pad-word", "xmc4800/chip.yaml", [("low: 0x200, high: 0x400,", "low: 0x200, high: 0x800,")], False),
     ("chip.pad-word", "esp32/chip.yaml", [("  input_only: [GPIO34,", "  input_only: [GPIO24,")], False),
@@ -535,9 +543,9 @@ ARMS = [
     ("form.missing", "stm32f411/chip.yaml", [("lines: { global: 35 }", "lines: { global: { ref: p.3 } }")], False),
     ("form.missing", "stm32f411/chip.yaml", [('manual: "RM0383 STM32F411xC/E Reference Manual, Rev 4 (May 2025)"\n', "")],
      True),
-    ("form.missing", "stm32f411/chip.yaml", [('interrupts: { count: { value: 86, ref: "Table 37 Vector table, p.205" } }\n', "")],
+    ("form.missing", "stm32f411/chip.yaml", [('interrupts: { count: { value: 86, ref: "Table 37 Vector table, p.205" }, free_from: 11 }\n', "")],
      True),
-    ("form.missing", "stm32f411/chip.yaml", [('interrupts: { count: { value: 86, ref: "Table 37 Vector table, p.205" } }',
+    ("form.missing", "stm32f411/chip.yaml", [('interrupts: { count: { value: 86, ref: "Table 37 Vector table, p.205" }, free_from: 11 }',
                                           "interrupts: { }")], False),
     ("form.missing", "stm32f411/chip.yaml", [("count: { value: 86,", "count: {")], False),
     ("chip.link-duplicate", "xmc4800/chip.yaml",
@@ -795,6 +803,13 @@ COMPOSITION_ARMS = [
      [("    uses: [/svc/sensor]\n", "    uses: [/svc/sensor]\n    devices: [/raw/cmos_rtc]\n")], False),
     ("ownership.device", "qemu-arm64.yaml", [("    core: 2\n", "    core: 2\n    devices: [/raw/rtc]\n")], False),
     (None, "qemu-arm64.yaml", [("    core: 2\n", "    core: 2\n    devices: [/raw/gpio]\n")], False),
+    (None, "qemu-arm64.yaml", [("    core: 2\n", "    core: 2\n    pins: [GPIO3]\n    lines: { sync: /pin/GPIO3 }\n")], False),
+    ("ownership.pin", "qemu-arm64.yaml",
+     [("    core: 2\n", "    core: 2\n    pins: [GPIO4]\n    lines: { sync: /pin/GPIO3 }\n")], False),
+    ("ownership.line", "qemu-arm64.yaml",
+     [("    core: 2\n", "    core: 2\n    pins: [GPIO3]\n    lines: { a: /pin/GPIO3, b: /pin/GPIO3 }\n")], False),
+    ("name.line-unknown", "qemu-arm64.yaml",
+     [("    core: 2\n", "    core: 2\n    pins: [GPIO3]\n    lines: { sync: /pin/GPIO9 }\n")], False),
     (None, "qemu-x86_64.yaml", [("    uses: [/svc/sensor]\n", "    uses: [/svc/sensor]\n    devices: [/raw/com2]\n")], False),
     ("ownership.line", "xmc4800-relax.yaml", [("lines: { irq: /raw/usic0/sr1 }", "lines: { irq: /raw/usic0/sr0 }")], False),
     ("ownership.line", "xmc4800-relax.yaml",
@@ -1895,6 +1910,16 @@ def on_arm64(edits, expect, chip_edits, manifest=None):
                     platform_edits=(("virt_arm64/chip.yaml", chip_edits),), manifest=manifest)
 
 
+with open(os.path.join(PLATFORM, "virt_arm64", "chip.yaml"), encoding="utf-8") as _stream:
+    PL061_INTERRUPTS = next(line for line in _stream if line.startswith("pin_interrupts:"))
+PIN_SYNC = ("    core: 2\n", "    core: 2\n    pins: [GPIO3]\n    lines: { sync: /pin/GPIO3 }\n")
+PIN_PAIR = ("    core: 2\n", "    core: 2\n    pins: [GPIO3, GPIO4]\n    lines: { a: /pin/GPIO3, b: /pin/GPIO4 }\n")
+
+
+def pl061_channels(channel):
+    return "pin_interrupts: { triggers: [rise], channel: %s }\n" % channel
+
+
 PSCI_NONE_BOARD = [("psci_el1: hvc", "psci_el1: none")]
 
 
@@ -2646,6 +2671,14 @@ SCENARIOS = [
                                 "    lines: { irq: /raw/sai5/shared }\n  - name: echo\n    program: echo_main\n"
                                 "    stack: 4096\n    priority: 8\n    ceiling: 8\n    lines: { irq: /raw/sai6/shared }\n")],
                               [("    lines: { irq: /raw/sai6", "ownership.line")])),
+    ("name.line-unknown", on_arm64([PIN_SYNC], [("    lines: { sync: /pin/GPIO3 }", "name.line-unknown")],
+                                   [(PL061_INTERRUPTS, "")])),
+    ("name.line-unknown", on_arm64([PIN_SYNC], [("    lines: { sync: /pin/GPIO3 }", "name.line-unknown")],
+                                   [(PL061_INTERRUPTS, pl061_channels("{ GPIO4: 1 }"))])),
+    (None, on_arm64([PIN_SYNC], [], [(PL061_INTERRUPTS, pl061_channels("{ GPIO3: 0, GPIO4: [1, 2] }"))])),
+    ("ownership.line", on_arm64([PIN_PAIR], [("    lines: { a: /pin/GPIO3,", "ownership.line")],
+                                [(PL061_INTERRUPTS, pl061_channels("{ GPIO3: 1, GPIO4: [1, 2] }"))])),
+    (None, on_arm64([PIN_PAIR], [], [(PL061_INTERRUPTS, pl061_channels("bit"))])),
     (None, on_k64f([], [])),
     (None, on_k64f([("[/raw/dspi0]", "[/raw/gpio/0]")], [])),
     ("name.device-unknown", on_k64f([("[/raw/dspi0]", "[/dev/spi0]")], [("    devices: [/dev/spi0]", "name.device-unknown")],
@@ -2907,6 +2940,14 @@ SCENARIOS = [
                                          "    lines: { irq: /raw/rtc/alarm }\n")],
                                     1: [("    serves: /amp/3\n", "    serves: /amp/3\n    lines: { irq: /raw/rtc/alarm }\n")]},
                                    [(1, "    lines: ", "partition.line")], ARM64_AMP)),
+    ("partition.line", partitioned("arm64", ARM64_PAIR,
+                       {0: [("    uses: [/amp/3]\n", "    uses: [/amp/3]\n    pins: [GPIO2]\n    lines: { irq: /pin/GPIO2 }\n")],
+                        1: [("    serves: /amp/3\n", "    serves: /amp/3\n    pins: [GPIO3]\n    lines: { irq: /pin/GPIO3 }\n")]},
+                       [(1, "    lines: ", "partition.line")], ARM64_AMP)),
+    (None, partitioned("rp", RP_PAIR,
+                       {0: [("    uses: [/amp/3]\n", "    uses: [/amp/3]\n    pins: [GPIO2]\n    lines: { irq: /pin/GPIO2 }\n")],
+                        1: [("    serves: /amp/3\n", "    serves: /amp/3\n    pins: [GPIO3]\n    lines: { irq: /pin/GPIO3 }\n")]},
+                       [], RP_AMP)),
     (None, partitioned("arm64", ARM64_PAIR,
                        {0: [("    uses: [/amp/3]\n", "    uses: [/amp/3]\n    lines: { irq: /raw/rtc/alarm }\n")],
                         1: [("    serves: /amp/3\n", "    serves: /amp/3\n    lines: { irq: /raw/gpio/global }\n")]},
@@ -3040,6 +3081,13 @@ SCENARIOS = [
     ("form.inapplicable", partitioned("imx", IMX_PAIR, {0: [IMX_ACCEPT], 1: [IMX_ACCEPT, ("version: 1\n", "version: 1\nboot: { psci_el1: smc }\n")]},
                                       [(1, "boot: ", "form.inapplicable")], IMX_AMP)),
     (None, partitioned("c6", C6_PAIR, {}, [], C6_AMP)),
+    (None, partitioned("c6", C6_PAIR,
+                       {0: [("    uses: [/amp/3]\n", "    uses: [/amp/3]\n    pins: [GPIO5]\n    lines: { irq: /pin/GPIO5 }\n")]},
+                       [], C6_AMP)),
+    ("name.line-unknown", partitioned("c6", C6_PAIR,
+                       {1: [("    serves: /amp/3\n", "    serves: /amp/3\n    pins: [GPIO5]\n    lines: { irq: /pin/GPIO5 }\n")]},
+                       [(1, "    lines: ", "name.line-unknown")], C6_AMP,
+                       names="interrupt its `hp` cluster alone, and this node runs on `lp`")),
     # A node's own console UART, to its own console driver: the gate assigns it that node.
     (None, partitioned("rp", RP_PAIR, {0: RP_OWN_CONSOLE + FAR_STDOUT[0], 1: FAR_STDOUT[1]}, [], RP_CONSOLES)),
     # A node the partition did not give that UART is refused it.

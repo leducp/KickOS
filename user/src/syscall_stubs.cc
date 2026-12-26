@@ -326,6 +326,13 @@ int kos_pinmux_set(kos_pin_t pin, uint32_t word)
                                          static_cast<uintptr_t>(word), 0, 0, 0));
 }
 
+int kos_pin_trigger_set(kos_pin_t pin, uint32_t trigger)
+{
+    return static_cast<int>(arch_syscall(KOS_SYS_PIN_TRIGGER_SET,
+                                         static_cast<uintptr_t>(pin),
+                                         static_cast<uintptr_t>(trigger), 0, 0, 0));
+}
+
 int kos_handle_close(kos_cap_t cap)
 {
     return static_cast<int>(arch_syscall(KOS_SYS_HANDLE_CLOSE,

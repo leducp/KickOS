@@ -710,6 +710,10 @@ void kos_panic(char const* msg) __attribute__((noreturn));
 // the line and posts the bound notification; the holder waits in thread context and unmasks
 // once serviced. Possession of the cap, not an authority bit, authorises wait/ack/notify.
 // `flags` is a kos_irq_claim_flags set; the trigger type is fixed for the line's life.
+// The line of pin n is KICKOS_MAX_IRQ + n, claimed with `flags` 0 by a task that holds the pin, or by a
+// holder of KOS_AUTH_PINS while the pin is free: -KOS_EACCES otherwise, -KOS_ENOTSUP for a pin that raises
+// no interrupt, and -KOS_EBUSY also where the pin shares its channel with one whose line is claimed.
+// Its trigger is kos_pin_trigger_set's.
 // Above one kernel core the claimer must be pinned to the core it runs on (-KOS_EPERM
 // otherwise), and the line is routed there; every thread that waits on, acks or discards it
 // must be pinned to that same core.
@@ -838,6 +842,25 @@ int kos_cap_narrow(kos_cap_t cap, uint32_t mask);
 //                device no thread of the task holds the window of.
 //   -KOS_EINVAL  bits the chip does not define.
 int kos_pinmux_set(kos_pin_t pin, uint32_t word);
+
+// Makes pin `pin`, which the caller's task holds, raise its interrupt line on `trigger`, an enum
+// kos_pin_trigger. The line is the one a composition binds as `/pin/<pin>`, waited on and
+// acknowledged as any line (KOS_WATCH_IRQ, kos_irq_ack), and it raises nothing until this call.
+// From a success on, an edge is never lost: one that comes while the line waits for its ack is
+// delivered at the ack, several as one. A level that stands at the ack is delivered again. What the
+// old trigger had not delivered is dropped, but for a bit it raised already, which stays pending in the
+// notification until a wait takes it. kos_pinmux_set leaves the trigger alone.
+// The trigger goes with the holding: when the task that holds the pin ends or lends the pin on, it
+// is KOS_PIN_TRIGGER_NONE again. A create that is refused lends nothing.
+// Returns 0, or the first refusal in this order:
+//   -KOS_EINVAL  no such trigger.
+//   -KOS_ENOSYS  a chip whose pins raise no interrupt here.
+//   -KOS_EINVAL  no such pin.
+//   -KOS_EACCES  a pin the task does not hold.
+//   -KOS_ENOTSUP a pin or a trigger the chip has no interrupt for.
+//   -KOS_EBUSY   the pin shares its interrupt channel with another, whose line is bound.
+//   -KOS_ENXIO   no task has the pin's line.
+int kos_pin_trigger_set(kos_pin_t pin, uint32_t trigger);
 
 // Retune the core clock to a P-state. Returns the ACTUALLY-LANDED core Hz, which the caller
 // must compare against what the requested point implies. Needs KOS_AUTH_PSTATE. Returns 0
