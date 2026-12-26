@@ -300,7 +300,7 @@ Every peripheral class behind one contract, on every chip that has it.
 | M11.8 | Pins owned by a task | landed |
 | M11.8.1 | Pad settings in the board file, and the UART pin roles | landed |
 | M11.8.2 | One GPIO class for every chip | landed |
-| M11.8.3 | A task waits on a pin's edge or level | planned |
+| M11.8.3 | A task waits on a pin's edge or level | landed |
 | M11.8.4 | Program names, arguments and driver start leave the kernel | planned |
 | M11.8.5 | Program headers checked when the system is built | planned |
 | M11.8.6 | A region board takes memory back when a task ends | planned |

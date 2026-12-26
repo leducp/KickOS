@@ -233,6 +233,48 @@ extern "C" int kos_pinmux_set(kos_pin_t pin, uint32_t word)
     return 0;
 }
 
+namespace
+{
+    // The calls a watch makes, in order, and what each answers.
+    struct Call
+    {
+        char call;
+        uint32_t a;
+        uint32_t b;
+
+        bool operator==(Call const& o) const
+        {
+            return call == o.call and a == o.a and b == o.b;
+        }
+    };
+    std::vector<Call> g_calls;
+    int g_watch_rc = 0;
+    int g_trigger_rc = 0;
+}
+
+extern "C" int kos_watch(enum kos_watch_kind kind, uint32_t events, uintptr_t source, kos_cap_t notify_cap,
+                         uintptr_t arg, kos_cap_t* out_watch)
+{
+    EXPECT_EQ(kind, KOS_WATCH_IRQ);
+    EXPECT_EQ(events, KOS_IRQ_FIRED);
+    EXPECT_EQ(arg, 0u);
+    EXPECT_EQ(out_watch, nullptr);
+    g_calls.push_back({'w', static_cast<uint32_t>(source), notify_cap});
+    return g_watch_rc;
+}
+
+extern "C" int kos_pin_trigger_set(kos_pin_t pin, uint32_t trigger)
+{
+    g_calls.push_back({'t', pin, trigger});
+    return g_trigger_rc;
+}
+
+extern "C" int kos_irq_ack(kos_cap_t line)
+{
+    g_calls.push_back({'a', line, 0u});
+    return -KOS_EPERM;
+}
+
 extern "C" void gpio_test_write(uintptr_t at, uint32_t value, uint32_t width)
 {
     uint32_t const offset = static_cast<uint32_t>(at - reinterpret_cast<uintptr_t>(g_port.data()));
@@ -624,4 +666,43 @@ TEST_F(Gpio, an_open_by_name_takes_the_pins_of_the_board_device)
         }
         EXPECT_EQ(kos_gpio_close(&g_), 0);
     }
+}
+
+TEST_F(Gpio, a_watch_binds_the_line_then_sets_the_trigger)
+{
+    constexpr kos_cap_t LINE = 9;
+    constexpr kos_cap_t NOTE = 12;
+    kos_pin_t const pin = CASE.pins[1];
+    ASSERT_EQ(kos_gpio_open_pins(&g_, CASE.pins, 2u, nullptr), 0);
+    g_calls.clear();
+    EXPECT_EQ(kos_gpio_watch(&g_, pin, KOS_PIN_TRIGGER_BOTH, LINE, NOTE), 0);
+    EXPECT_EQ(g_calls, (std::vector<Call>{{'w', LINE, NOTE}, {'t', pin, KOS_PIN_TRIGGER_BOTH}}));
+
+    g_calls.clear();
+    g_watch_rc = -KOS_EBUSY;
+    EXPECT_EQ(kos_gpio_watch(&g_, pin, KOS_PIN_TRIGGER_BOTH, LINE, NOTE), -KOS_EBUSY);
+    EXPECT_EQ(g_calls, (std::vector<Call>{{'w', LINE, NOTE}})) << "a line watched already keeps its trigger";
+    g_watch_rc = 0;
+    g_trigger_rc = -KOS_ENOTSUP;
+    EXPECT_EQ(kos_gpio_watch(&g_, pin, KOS_PIN_TRIGGER_HIGH, LINE, NOTE), -KOS_ENOTSUP);
+    g_trigger_rc = 0;
+
+    g_calls.clear();
+    EXPECT_EQ(kos_gpio_watch_ack(LINE), -KOS_EPERM);
+    EXPECT_EQ(g_calls, (std::vector<Call>{{'a', LINE, 0u}}));
+
+    g_calls.clear();
+    EXPECT_EQ(kos_gpio_watch(&g_, CASE.elsewhere, KOS_PIN_TRIGGER_RISE, LINE, NOTE), -KOS_EINVAL);
+    EXPECT_EQ(kos_gpio_watch(nullptr, pin, KOS_PIN_TRIGGER_RISE, LINE, NOTE), -KOS_EINVAL);
+    EXPECT_TRUE(g_calls.empty());
+    EXPECT_EQ(kos_gpio_close(&g_), 0);
+#ifdef KICKOS_PIN_INTERRUPTS
+    EXPECT_EQ(g_calls.size(), 2u) << "a close silences each pin";
+    for (Call const& c : g_calls)
+    {
+        EXPECT_EQ(c.call, 't');
+        EXPECT_EQ(c.b, KOS_PIN_TRIGGER_NONE);
+    }
+#endif
+    EXPECT_EQ(kos_gpio_watch(&g_, pin, KOS_PIN_TRIGGER_RISE, LINE, NOTE), -KOS_EINVAL) << "closed";
 }

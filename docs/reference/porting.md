@@ -888,7 +888,7 @@ them. A pad setting the word leaves out is written too, so the last holder's doe
 | --- | --- | --- |
 | `mk64f` | 0: no pull, push-pull, low drive, fast. PTA0 to PTA5 reset to other values | direction and level |
 | `stm32f411` | 0: no pull, push-pull, low speed. PA13 to PA15, PB3 and PB4 reset to other values | the level, without the word's; the AF number, outside the AF mode |
-| `rx72m` | 0, the reset value | direction and level; `PmnPFS` without bit 9, its `ISEL` included |
+| `rx72m` | 0, the reset value | direction and level; `PmnPFS` without bit 9, and its `ISEL` always |
 | `xmc4800` | no pull, push-pull, `PDx` 2, the reset value | the level, without the word's |
 | `sam3x8e` | the pull-up on, push-pull, the reset value | the level, without the word's; the direction, for a peripheral |
 | `rp2040`, `rp2350` | pull-down, 4 mA, slow, Schmitt, the reset value | the level, without the word's; the input enable without `PIN_INPUT`, the output disable without `PIN_DRIVE` |
@@ -961,12 +961,8 @@ pin at all, and its values that are the GPIO or no function. A device's function
 thread of the caller's task holds the device's window. A function the chip file leaves out is
 refused until it is written there. An input signal of a matrix is a function too, of the device that
 hears it. Pull, drive, open drain and slew are never judged.
-Two limits remain, each of the part:
-
-- On `sam3x8e` and `xmc4800` a peripheral's input follows its pin whatever the pin's function is,
-  so the check guards what a pin drives, never what a peripheral reads.
-- On `rx72m` the `ISEL` bit makes a pin an `IRQn` input beside its function, and two pins may feed
-  one `IRQn`. The kernel does not judge it, so a task may raise a line another task holds.
+One limit remains: on `sam3x8e` and `xmc4800` a peripheral's input follows its pin whatever the pin's
+function is, so the check guards what a pin drives, never what a peripheral reads.
 
 `stm32f411` encodes MODER verbatim in `[1:0]`, the AF number in `[7:4]`, and an
 output-preset-high arm in `[8]` (`OUT_HIGH`, chip-local at
@@ -1010,6 +1006,47 @@ function select and the locks where the unit can. A PMSAv7 or PMSAv8 unit names 
 or M4 with a bit-band alias, a port whose levels share their region with its function select may be
 granted through the alias: state the window as an `apertures` row of its own, and the rest of the port as
 the kernel's.
+
+### Pin interrupts (`<kickos/arch/pin_irq.h>`)
+
+`gpio.md`, "Waiting on a pin", is what a program sees. The kernel's half is `kernel/irq/irq_pin.cc`, and a chip gives:
+
+1. **In the chip file**, the key `pin_interrupts`: the `triggers` the chip detects, and `channel`, which pins share a
+   detector. `pin`: each has its own. `bit`: the pins of one number share one, as an EXTI line. Otherwise a
+   mapping of each pin that reaches a detector to its number, or to `[number, selection]` where the backend needs to
+   know by which input. A pin left out of the mapping raises no interrupt. `per_core: true` says
+   that each core has interrupt registers of its own, so that each node of a partition may take pins, and `cluster` which cluster
+   the interrupts reach, where they do not reach every one. The controller lines behind the pins
+   go to the device the kernel keeps, under `lines`, so no task claims them.
+2. **`pin_irq.cc`** in the chip's directory: the seven functions of the header, over `<pin_reg.h>`, which the
+   host test replaces by a model.
+
+**The lines.** Pin `n` is line `KICKOS_MAX_IRQ + n`, past those of the interrupt controller. These numbers never reach
+`arch_irq_mask` and its kin. The kernel holds one byte for each channel, the binding that has it, and neither a dispatch entry
+nor a publication record: the first level reads the binding under the kernel lock, which a release takes too.
+
+**A closed channel must keep an edge.** That is the one rule a backend is built on: the first level closes the channel,
+clears its flag and only then raises the line, so an edge after the clear waits for the ack. Do not take it that a masked interrupt
+latches: find the sentence or the figure of the manual that says so, and cite it in `pin_irq.cc`. Where the flag stops with the enable,
+find another way to stop the interrupt alone: `mk64f` turns the interrupt of a closed edge into the DMA request of
+the same edge, whose flag latches as well. Where there is none, or the manual does not say, leave a closed edge enabled, as
+`stm32f411` and `esp32` do: the first edge interrupts once more, the kernel calls `arch_pin_irq_close` for the channel it did
+not wait for, and the backend keeps the edge and masks until the open. It masks only if the edge still stands: above one core, another
+core may have dropped it since the first level looked, and a pin masked with nothing kept is deaf. Where the flags of a port are cleared by a read, keep what each read
+finds, as `sam3x8e` does, and pend the controller line for an open pin whose flag the read took.
+
+**Locks.** The kernel calls every function but `arch_pin_irq_parent` and `arch_pin_irq_fired` under its lock, so a backend shares a
+register between pins with a plain read and write. `arch_pin_irq_fired` looks and changes nothing the
+others read, and `arch_pin_irq_take` looks again.
+
+**Cores.** The controller lines of the pins are routed to the core of the first claim that needs them and stay there. A holder may be on another
+core: the raise crosses as any notification does. A chip whose cores each have their own enables uses
+those of the core the line is routed to.
+
+Three bodies serve several chips: `arch/common/imx_pin_irq.h`, `arch/common/esp_pin_irq.h`, and
+`arch/common/own_line_pin_irq.h` for a chip whose every channel has a controller line, which is closed by masking that
+line. Add the chip to `tests/unit/pinirq`, with a `cases/<chip>.h` that is a model of its registers, written from the manual and not
+from `pin_irq.cc`: a model that shares the backend's mistake passes it. Give `gpiowatch` two pins and a composition.
 
 ### Peripheral enable (`arch_periph_enable`)
 

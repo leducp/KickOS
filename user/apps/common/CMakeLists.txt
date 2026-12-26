@@ -277,6 +277,10 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/gpioblink/systems/${KICKOS_BOARD}.yaml"
    AND NOT KICKOS_AMP_NODE)
   add_subdirectory(gpioblink)
 endif()
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/gpiowatch/systems/${KICKOS_BOARD}.yaml"
+   AND NOT KICKOS_AMP_NODE)
+  add_subdirectory(gpiowatch)
+endif()
 
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/i2cscan/systems/${KICKOS_BOARD}.yaml")
   add_subdirectory(i2cscan)

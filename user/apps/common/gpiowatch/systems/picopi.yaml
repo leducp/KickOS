@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: CECILL-C
+# Copyright (c) 2026 Philippe Leduc
+#
+# /dev/gpio0 is GPIO25, the LED. SIO drives every pin of the chip, the console's too.
+
+version: 1
+board: picopi
+stdout: kernel
+ends: main
+heap: 16384
+accepts: [no_protection] # for the -flat build alone
+
+tasks:
+  - name: main
+    program: main
+    stack: 4096
+    priority: 10
+    ceiling: 10
+    devices: [/raw/sio_gpio]
+    accepts: [coarse_gate]
+    pins: [GPIO14, GPIO15]
+    lines: { a: /pin/GPIO14, b: /pin/GPIO15 }

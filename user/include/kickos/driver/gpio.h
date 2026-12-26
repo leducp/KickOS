@@ -177,6 +177,30 @@ extern "C"
     // handle is 0.
     int32_t kos_gpio_close(struct kos_gpio* g);
 
+    // Have pin `pin` of the handle raise `line` on `trigger`, an enum kos_pin_trigger, into the
+    // notification capability `notify`, which carries the one bit it raises (kos_notify_badge). `line`
+    // is the pin's own line, `kos_grant_irq("sync").cap` for one the composition binds as
+    // `lines: { sync: /pin/PTC3 }`. The caller waits with kos_notify_wait and hands the line back with
+    // kos_gpio_watch_ack. That `line` is this pin's is not checked: another's would be waited on.
+    //
+    // An edge after a success is never lost, and several before an ack come as one. A level that still
+    // stands at the ack comes again. The pin may be an output: whether its own edges are seen is in
+    // docs/reference/gpio.md, by chip.
+    //
+    // A line is watched once. kos_pin_trigger_set changes the trigger of a watched pin, and
+    // KOS_PIN_TRIGGER_NONE silences it, as closing its handle does.
+    //
+    // Errors: -KOS_EINVAL for a null pointer, a closed handle or a pin that is not the handle's, then
+    // those of kos_watch, then those of kos_pin_trigger_set. After one of the last the line is watched
+    // and silent: kos_pin_trigger_set can still give the pin a trigger it has.
+    int32_t kos_gpio_watch(struct kos_gpio const* g, kos_pin_t pin, uint32_t trigger, kos_cap_t line,
+                           kos_cap_t notify);
+
+    // Hand a watched line back once what raised it is dealt with, so that it can raise again. A wait
+    // that covers the line's bit does it too, so the call is for a holder that works before it waits.
+    // Returns as kos_irq_ack.
+    int32_t kos_gpio_watch_ack(kos_cap_t line);
+
     // The bit of `pin` in the masks of this handle, or 0 where the handle has no such pin.
     static inline uint32_t kos_gpio_bit(struct kos_gpio const* g, kos_pin_t pin)
     {

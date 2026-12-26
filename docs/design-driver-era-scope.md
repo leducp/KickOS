@@ -2,8 +2,7 @@
 <!-- Copyright (c) 2026 Philippe Leduc -->
 # Driver era: the parts not built yet
 
-> **Status: ACTIVE.** Clock selection and the clock service (M11.7), the wait on a pin (M11.8.3) and
-> DMA. `roadmap.md` assigns the work. What is built is described in `reference/`. Section numbers
+> **Status: ACTIVE.** Clock selection and the clock service (M11.7) and DMA. `roadmap.md` assigns the work. What is built is described in `reference/`. Section numbers
 > are kept from the first version, because other files cite them.
 
 ## G4. Clock selection on more chips
@@ -54,12 +53,11 @@ Two shapes, by what the part has:
   against the caller's grants before it arms the channel, at the price of a call per transfer, or
   `KOS_AUTH_BUS_MASTER` stands alone between the holder and all of memory, and admission says so.
 
+On the K64F no channel may take a port as its request source (DMAMUX sources 49 to 53): the end of its
+transfers would clear the flags of pins that tasks wait on (`reference/gpio.md`, "Waiting on a pin").
+
 ## 3.5 GPIO
 
-The class, and what each chip's window reaches, are in `reference/gpio.md`. Not built:
+The class, what each chip's window reaches, and the wait on a pin are in `reference/gpio.md`. Not built:
 
-- **Waiting on a pin's edge or level.** A port's interrupt line is shared by its pins. The demultiplexer
-  must not park on one subscriber while the line is masked, or a slow subscriber deafens the port. It
-  keeps a sticky pending bit per subscriber, acknowledges the port's flag before it delivers, and never
-  blocks on a send.
 - **Giving a pin to a task already running.** Nothing needs it, and it changes the object model.

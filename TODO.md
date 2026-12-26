@@ -374,8 +374,42 @@ listed only for what no emulator and no host test shows.
       `k64dspi` on frdmk64f, whose chip select is now a handle of the GPIO class. On picopi it is also the first
       run of a window made of eighths of an MPU region, and on f411disco of the 256-byte bit-band window: the
       trial that showed the alias works was of 32 bytes.
+- [ ] **`gpiowatch` on every board that builds it**, none of which needs a wire where an output hears itself, as its manual says:
+      - xmc4800-relax (P1.1 and P1.15), rx72m (P07 and P05), esp32c6-wroom (GPIO10 and 11), esp32-wroom (GPIO18 and 19), with `rxirq` on rx72m;
+      - f411disco (PD13 and PD14), blackpill (PB12 and PB13), frdmk64f (PTC2 and PTC3, header pins D6 and D7), teensy41 (pins 11 and 12),
+        picopi (GPIO14 and 15), pizero2350 (GPIO17 and 27), due (PB25 and PB26, header pins D2 and D22);
+      - if a board hears nothing, wire each of its two pins to a third and drive that one, and correct the column of
+        `docs/reference/gpio.md`;
+      - on frdmk64f it is also the first run of a closed edge that raises a DMA request in place of its interrupt, and on
+        f411disco, blackpill and esp32-wroom of one that interrupts once more: step 11, two rises before the ack;
+      - on esp32c6-wroom, step 11 also settles that a pin's edge latches while its `INT_ENA` is 0, which is read from two registers of
+        its manual and stated by no sentence. If it is red, `LATCHES_DISABLED` of the chip's `pin_irq.cc` is false.
+      Nothing may be on those pins meanwhile.
+- [ ] **A pin watched on esp32-wroom-smp by a task of each core**, and by one of the APP CPU alone, whose enables are others.
+- [ ] **What the ESP32 does with a pin's edge while its `INT_ENA` is 0.** Its manual does not say (TRM v5.8, Register 6.16), so the
+      kernel leaves the enable on and pays one more interrupt. It also relies on a latched bit that stays when `INT_ENA` is cleared,
+      which step 11 of `gpiowatch` shows. To tell the two apart, on esp32-wroom (one core) with nothing on GPIO18, add this to `gpiowatch` right
+      after its pins open: they are outputs at 0 there, their input buffer on, and the chip lets the task write these registers.
+      1. Write 0x80 to `GPIO_PIN18_REG` (0x3FF440D0): `INT_TYPE` 1, a rise, and `INT_ENA` 0.
+      2. Write 1 << 18 to `GPIO_STATUS_W1TC_REG` (0x3FF4404C), then read `GPIO_STATUS_REG` (0x3FF44044): bit 18 must be 0.
+      3. `kos_gpio_set` the pin, and read `GPIO_IN_REG` (0x3FF4403C): bit 18 must be 1, or the input is off and the rest says nothing.
+      4. Read `GPIO_STATUS_REG`. **First answer:** bit 18 is 1 if the edge latches with the enable off.
+      5. `kos_gpio_clear` the pin and clear the status as in 2. Write 0x2080 to `GPIO_PIN18_REG`: the same, enabled for the APP CPU, which does not
+         run here, so nobody takes the interrupt. `kos_gpio_set` the pin and read the status: bit 18 must be 1.
+      6. Write 0x80 to `GPIO_PIN18_REG` and read the status again. **Second answer:** bit 18 is still 1 if a latched edge outlives its enable.
+      7. Write 0 to `GPIO_PIN18_REG`, clear the status and the pin, and let the app go on.
+      A pin from GPIO32 on has its bit, less 32, in `GPIO_STATUS1_REG` (0x3FF44050), `GPIO_STATUS1_W1TC_REG` (0x3FF44058) and `GPIO_IN1_REG` (0x3FF44040).
+      First answer 1: `LATCHES_DISABLED` of the chip's `pin_irq.cc` is true, and the extra interrupt goes. First 0 and second 1: the code is
+      right as it is. Both 0: a closed edge must be kept in RAM and replayed by `GPIO_STATUS_W1TS_REG`, as `stm32f411` does by `EXTI_SWIER`.
+- [ ] **Pins that interrupt the LP CPU of the ESP32-C6.** It hears the LP IO MUX, GPIO0 to GPIO7 (TRM v1.2, 3.3.1), and the build
+      refuses every pin's line there today.
+- [ ] **A pin's line raised by software** (`kos_irq_raise`): the STM32F411 (`EXTI_SWIER`) and both RPs (`PROCn_INTF`) can, and answer
+      `-KOS_ENOTSUP` as the others.
+- [ ] **The glitch filter of a pin** on the parts that have one (K64F `PORTx_DFER`, SAM3X8E, RX72M `IRQFLTE`, ESP32-C6): a noisy line
+      interrupts on each glitch today.
 - [ ] **The GPIO class on the nRF51**, once its manual is among the documents this project reads from, and the
-      section numbers of the PL061 manual in `docs/reference/gpio.md`, for the same reason.
+      section numbers of the PL061 manual in `docs/reference/gpio.md`, for the same reason. With them, the sentence that says its
+      `GPIORIS` latches an edge that `GPIOIE` masks, which the emulator alone shows.
 - [ ] **By eye, the terminal panic's LED blink:** teensy41, esp32-wroom, esp32c6-wroom, xmc4800-relax,
       f411disco, blackpill, and picopi on an official Pico (the bench's clone has no LED on GPIO25).
 - [ ] **The console driver's bring-up line with no client writing** (`uartquiet`): every board with a
@@ -575,8 +609,6 @@ listed only for what no emulator and no host test shows.
 - [ ] `i2cscan` on RIIC1: an empty bus, then a device on CN1 pin 10 (SCL1) and CN4 pin 5 (SDA1). It
       needs pull-ups on P20 and P21, and answers `-KOS_EBUSY` at open without them. Something on the board
       holds P21 low against the chip's own pull-up, so `pull: up` on the row does not do.
-- [ ] A pin's `ISEL` bit is not judged: a holder sets it on its own pin whatever line its task holds,
-      so two pins of one `IRQn` can both feed it. Goes with the pin watch (M11.8.3).
 - [ ] On a scope: an address NACK ending in a STOP, a device stretching past `until` and the STOP or
       reset after it, open's nine pulses, a read continued by a repeated START (`ICCR2.RS` written under
       the WAIT low-hold), and a deadline passing in the middle of a write.

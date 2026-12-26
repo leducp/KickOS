@@ -319,6 +319,9 @@ namespace
             {
                 continue;
             }
+#ifdef KICKOS_PIN_INTERRUPTS
+            (void)kos_pin_trigger_set(g->first + bit, KOS_PIN_TRIGGER_NONE); // refused where no line is bound
+#endif
             int32_t const rc = kos_pinmux_set(g->first + bit, board::GPIO_RELEASE);
             if (rc != 0 and first == 0)
             {
@@ -445,6 +448,26 @@ int32_t kos_gpio_open_window(struct kos_gpio* g, uint32_t window, kos_pin_t cons
         return -KOS_EBADF;
     }
     return open_at(g, regs, mode);
+}
+
+int32_t kos_gpio_watch(struct kos_gpio const* g, kos_pin_t pin, uint32_t trigger, kos_cap_t line,
+                       kos_cap_t notify)
+{
+    if (g == nullptr or g->regs == 0u or kos_gpio_bit(g, pin) == 0u)
+    {
+        return -KOS_EINVAL;
+    }
+    int const rc = kos_watch(KOS_WATCH_IRQ, KOS_IRQ_FIRED, line, notify, 0, nullptr);
+    if (rc != 0)
+    {
+        return rc;
+    }
+    return kos_pin_trigger_set(pin, trigger);
+}
+
+int32_t kos_gpio_watch_ack(kos_cap_t line)
+{
+    return kos_irq_ack(line);
 }
 
 int32_t kos_gpio_config(struct kos_gpio* g, uint32_t mask, struct kos_gpio_mode const* mode)

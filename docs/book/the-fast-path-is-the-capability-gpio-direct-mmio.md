@@ -189,6 +189,13 @@ it guards, and the MPU is already making the one that matters.
 *Try it: `user/apps/common/gpioblink` runs on an emulated arm64 board, whose GPIO reads back what it is
 driven to. Open the pin with a null mode instead and watch which line of its output changes first.*
 
+The same split answers a question the hot path raises: how does a task *wait* for a pin? Reading it in a loop is
+fast and wasteful. An interrupt is the kernel's to take, so waiting is a cold operation again: one call says which
+edge, the kernel checks that the task holds the pin, and the task then sleeps until the pin's own line wakes
+it. [Chapter 3](interrupt-model.md) follows such an interrupt from the port to the task.
+
+*Try it: `user/apps/common/gpiowatch` waits on two pins it drives itself. Have it wait on one of the two only, and see which step fails first.*
+
 ## The transferable rule
 
 When a privileged resource is touched *rarely*, put it behind a syscall and let the kernel check

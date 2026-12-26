@@ -647,6 +647,15 @@ tests/integration/check_gpioblink.sh|gpioblink.capture||toggle|swap|toggle readb
 tests/integration/check_gpioblink.sh|gpioblink.capture||verdict|swap|PASS (10 cycles, readback ok)|FAIL (the pins did not track the drive)
 tests/integration/check_gpioblink.sh|gpioblink.capture||verdict|drop|[gpioblink] PASS|
 tests/integration/check_gpioblink.sh|gpioblink.capture||fault|after|[gpioblink] PASS|=== THREAD FAULT === thread 'gpioblink' killed, system continues
+tests/integration/check_gpiowatch.sh|gpiowatch.capture||error|after|10 a rise again|[gpiowatch] ERROR: 11 two rises before the ack come as one: got 0, want 1
+tests/integration/check_gpiowatch.sh|gpiowatch.capture||step|drop|two rises before the ack come as one|
+tests/integration/check_gpiowatch.sh|gpiowatch.capture||step|drop|both at once|
+tests/integration/check_gpiowatch.sh|gpiowatch.capture||level|drop|the low level|
+tests/integration/check_gpiowatch.sh|gpiowatch.capture||lacks|swap|20 the high level|this chip does not hear the high level
+tests/integration/check_gpiowatch.sh|gpiowatch.capture||lacks|swap|26 the low level|this chip does not hear the low level
+tests/integration/check_gpiowatch.sh|gpiowatch.capture||PASS|swap|26 the low level|this chip does not hear the low level|swap|board   qemu-arm64|board   blackpill
+tests/integration/check_gpiowatch.sh|gpiowatch.capture||verdict|drop|[gpiowatch] PASS|
+tests/integration/check_gpiowatch.sh|gpiowatch.capture||fault|after|[gpiowatch] PASS|=== THREAD FAULT === thread 'gpiowatch' killed, system continues
 tests/integration/check_specfault.sh|specfault.capture||announce|drop|[specfault] reading|
 tests/integration/check_specfault.sh|specfault.capture||error|after|[specfault] reading|[specfault] ERROR: read was permitted (wrap not no-access?)
 tests/integration/check_specfault.sh|specfault.capture||fault|drop|=== THREAD FAULT|
