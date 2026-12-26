@@ -186,7 +186,7 @@ namespace kickos
             {
                 kprintf_record(KDIAG_F_TASK_PANIC_MSG, buf);
             }
-            krecord_end();
+            krecord_close();
         }
     }
 }
@@ -1206,11 +1206,14 @@ uint64_t syscall_body(uintptr_t nr,
                 // The block AND the record of who reserved it (ramown.h).
                 block = ram_owner_alloc(c->task, static_cast<size_t>(a0));
             }
-            // Cleared over the extent a region grants, with interrupts open: no other task can
-            // name the block, and the arena never takes one back, so this is its only clear.
+            // Cleared over the extent a region grants, with interrupts open: it may hold what an
+            // earlier incarnation left, and nothing can name it before it is opened. A range is
+            // reset only once every member of its task is gone, so never under this clear.
             if (block != nullptr)
             {
                 ram_block_clear(block, arch_ram_region_size(static_cast<size_t>(a0)));
+                IrqLock lock;
+                ram_owner_open(sched::current()->task, block);
             }
             return reinterpret_cast<uintptr_t>(block);
 #endif

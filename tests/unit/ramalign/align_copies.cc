@@ -59,6 +59,11 @@ namespace
             rows++;
             g_region_seam.min_region = c.min_region;
             g_region_seam.pow2 = c.pow2;
+            EXPECT_EQ(c.range, arch_ram_range_size(c.want))
+                << "range: min " << c.min_region << " pow2 " << c.pow2 << " want " << c.want;
+            EXPECT_EQ(c.range_align, arch_ram_range_align(c.range))
+                << "range align: min " << c.min_region << " pow2 " << c.pow2 << " stride "
+                << c.stride << " want " << c.want;
             if (c.refused)
             {
                 EXPECT_EQ(c.want, arch_ram_region_size(c.want))

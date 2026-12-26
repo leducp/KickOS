@@ -14,7 +14,7 @@ tasks:
     priority: 2
     ceiling: 31
     authority: [memory, system, tasks]
-    budgets: { threads: 4 }
+    budgets: { threads: 4@TLSPROBE_RAM@ }
 
   - name: peer
     program: tlsprobe_peer

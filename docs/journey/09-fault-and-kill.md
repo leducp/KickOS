@@ -438,7 +438,7 @@ then the thread exits:
 
 ```
     fault_record_print(c);
-    ::kickos::krecord_end();
+    ::kickos::krecord_close();
     ::kickos::sched::exit_current(KOS_EXIT_FAULT, ::kickos::sched::EXIT_FAULTED);
 ```
 
@@ -472,7 +472,7 @@ has been popped.
 
 ### Stop 6: exit, part one: mark it dying, end the task
 **Where:** `kernel/sched/sched.cc`, `sched::exit_current`; `kernel/task/task.cc`, `task_end`,
-`mark_ended`, `task_release`, `task_orphan_created_by`; `kernel/thread/park.cc`,
+`mark_ended`, `task_release`, `task_end_created_by`; `kernel/thread/park.cc`,
 `task_cancel_mark`, `task_cancel_parks`
 
 `exit_current` is the one exit path. A thread that returns from its function, one that calls
@@ -506,9 +506,9 @@ has been popped.
   restarts a driver can claim the device again.
 - `task_release`: the thread leaves its task. It is counted as **sweeping** until its
   capabilities are closed (next stop), so the task slot is not reused under it.
-- `task_orphan_created_by`: any task this thread created loses its creator. A dead thread's
-  pool slot will be reused, and the new occupant must not inherit power over tasks it never
-  made.
+- `task_end_created_by`: any task this thread created ends with it, one for each hold of the
+  lock. A dead thread's pool slot will be reused, and the new occupant must not inherit power
+  over tasks it never made.
 
 **Try it:**
 

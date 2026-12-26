@@ -52,6 +52,9 @@ namespace kickos
     {
         HeadList cap_runs;
         uint8_t created_next;
+        // The tasks this one's threads created that are not gone: each may hold a window on its
+        // memory, so its next incarnation waits for zero.
+        uint8_t children;
 #if KICKOS_HAVE_ASPACE
         HeadList runs;
         HeadList domains;
@@ -59,6 +62,7 @@ namespace kickos
 #endif
 #if not KICKOS_HAVE_ASPACE
         uint16_t ram;
+        uintptr_t ram_base; // its range of the arena (ramown.h), 0 for none
 #endif
 #if KICKOS_KERNEL_CORES > 1
         HeadList irq_retiring;
@@ -102,6 +106,9 @@ namespace kickos
         TaskThreads sweeping = 0;
         // The image whose code and data its threads run (<kickos/image.h>).
         uint8_t image = 0;
+        // The task whose thread created this one, by pool slot plus one, until this one is gone; 0
+        // for none.
+        uint8_t parent = 0;
 #ifdef KICKOS_CHIP_PIN_COUNT
         // Where this task's pins go at its end: 0 while it was given none, 1 for no task, else the
         // task that lent them, by pool slot plus two. Read only while a pin came through this task:
@@ -190,9 +197,9 @@ namespace kickos
     // The task `task` names, created by `c`'s task; else null with *err KOS_EBADF or KOS_EPERM.
     Task* task_resolve_created(Thread* c, kos_task_t task, int* err);
 
-    // Release the creator's hold: the group is no longer nameable, and the slot and its
-    // domain go back as soon as the last member leaves (at once, if there is none). A member
-    // its create has not started yet is started slain, so the task ends. Caller holds IrqLock.
+    // Release the creator's hold, which ends the task: every member is slain, one its create has
+    // not started yet started slain, the group is no longer nameable, and the slot and its domain
+    // go back as soon as the last member leaves (at once, if there is none). Caller holds IrqLock.
     void task_drop_hold(Task* t, Held held);
     // task_stop, and the hold dropped at once where no member is left, else at the death's
     // report (task_report_death); once slain, a second call does nothing.
@@ -231,8 +238,8 @@ namespace kickos
     // KOS_DECL_RESTARTS nor KOS_DECL_ON_REQUEST. Caller holds IrqLock.
     int task_decl_state(size_t decl);
     // What of `decl`'s past incarnations is in the way of a create by `asker`: -KOS_EAGAIN while
-    // the last one's members die or sweep, or an IRQ binding it released retires at its record's
-    // charge; -KOS_EBUSY while one is live, its entry thread not seated yet, or a create other
+    // the last one's members die or sweep, a task it created is not gone, or an IRQ binding it
+    // released retires at its record's charge; -KOS_EBUSY while one is live, its entry thread not seated yet, or a create other
     // than `asker`'s holds a copy of its data staged, any create's where `asker` is null; else 0.
     // Reads only. Caller holds IrqLock.
     int task_decl_in_the_way(size_t decl, Thread const* asker);
@@ -261,8 +268,8 @@ namespace kickos
     // seated again is never raised into. Caller holds IrqLock.
     void task_watch_notify_gone(int notify_handle);
     // KOS_TASK_LIVE | READY | DEAD | ENDED for the task `task` names, KOS_TASK_NONE for the
-    // caller's own, which adds ORPHANED, with *status the status it ended with where ENDED is
-    // set, or -KOS_EBADF / -KOS_EPERM.
+    // caller's own, with *status the status it ended with where ENDED is set, or -KOS_EBADF /
+    // -KOS_EPERM.
     int task_state_call(kos_task_t task, int32_t* status);
     // The task ends, its entry thread having died by any cause, or a member faulted or exited
     // with the task scope: it takes no member from here on, a watch asking for ENDED is raised, and
@@ -283,6 +290,10 @@ namespace kickos
     void task_console_serve(Task* t);
     // Whether `t` serves the published console, its task not yet ended. Null-safe: false.
     bool task_serves_console(Task const* t);
+    // Whether the task serving the console is ended by a death under way: that of the thread that
+    // created it, or of one further up, or of a creator's whole task, `ending` counted as ended.
+    // O(the task pool). Caller holds IrqLock.
+    bool task_console_ending(Task const* ending = nullptr);
     // Whether the declaration `t` runs takes the console. Null-safe: false.
     bool task_declares_console(Task const* t);
     // A member released from `t` has swept its capabilities: true when that leaves the record
@@ -303,11 +314,11 @@ namespace kickos
     // or null. Caller holds IrqLock.
     Thread* task_note_receive(Task* t, int ep_obj);
 
-    // Drop the hold of EVERY task a dying creator holds. Keyed on the tag, which is the whole
-    // gate: kill_tag_for_index derives it from the pool slot, so a recycled slot would inherit
-    // creator authority over groups it never made. O(the tasks the tag's slot holds), from the
-    // slot's created list.
-    void task_orphan_created_by(uint16_t tag, Held held);
+    // End one task a dying creator holds and drop its hold: false once it holds none. Keyed on the
+    // tag, which kill_tag_for_index derives from the pool slot: a hold left behind would be creator
+    // authority a recycled slot never earned. O(the task's members): its caller opens the
+    // interrupts between two. Caller holds IrqLock.
+    bool task_end_created_by(uint16_t tag, Held held);
 
     // The declaration whose own record `t` is, or -1 for a record the boot seats. Null-safe.
     int task_decl_of(Task const* t);
@@ -323,9 +334,13 @@ namespace kickos
 #endif
     // Declaration `decl`'s own record, or null past the declarations.
     Task* task_decl_record(size_t decl);
-    // Declaration `decl`'s own record while its incarnation has ended with a member still running
-    // or sweeping, else null. Caller holds IrqLock.
-    Task* task_decl_dying(size_t decl);
+    // Owes a recompute (task_watch_lend_owe) to declaration `decl`'s record while its incarnation
+    // has ended with a member still running or sweeping, and to each task it created that is
+    // still ending: whether there was one. Caller holds IrqLock.
+    bool task_decl_dying_owe(size_t decl);
+    // The declaration whose restart waits for `t` to be gone, `t` a task its ended incarnation
+    // created, or -1. Caller holds IrqLock.
+    int task_creator_decl_of(Task const* t);
 #if KICKOS_KERNEL_CORES > 1
     // The IRQ bindings `t`'s record pays for between their last capability's release and their
     // reclamation; null for a task outside the pool.
@@ -337,8 +352,11 @@ namespace kickos
 #if not KICKOS_HAVE_ASPACE
     // The head of the chain of RAM owner records `t`'s record pays for, as task_runs_head.
     uint16_t* task_ram_head(Task const* t);
-    // RAM_BYTES or RAM_BLOCKS of every record on that chain: every incarnation's, as nothing
-    // frees a record. O(the record's blocks). Caller holds IrqLock.
+    // Where `t`'s range of the arena starts, 0 for a task with none; null for a task outside the
+    // pool.
+    uintptr_t* task_ram_base(Task const* t);
+    // RAM_BYTES or RAM_BLOCKS of every record on that chain. O(the record's blocks). Caller holds
+    // IrqLock.
     uint32_t task_ram_usage(Task const* t, BudgetKind kind);
 #endif
 

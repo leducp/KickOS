@@ -1058,10 +1058,14 @@ namespace kickos
             {
                 task_member_leave(c, slot);
             }
-            // The creator's hold ends with the creator, keyed on the tag: a recycled pool
-            // slot answers kill_tag_of with its predecessor's, so a hold left behind is
-            // creator authority its successor never earned.
-            task_orphan_created_by(kernel().threads.kill_tag_of(c), lock);
+        }
+
+        // One locked pass ending a task `c` created: false once `c` holds none. Its caller opens
+        // the window between passes, as window_step's does.
+        __attribute__((noinline)) bool created_step(Thread const* c)
+        {
+            IrqLock lock;
+            return task_end_created_by(kernel().threads.kill_tag_of(c), lock);
         }
 
         void exit_current(int code, ExitCause cause, IrqLock* held)
@@ -1102,13 +1106,36 @@ namespace kickos
                 // death by any cause. A cancelled entry latches nothing: the task keeps
                 // KOS_EXIT_CANCELLED. An essential thread's death latches a fault, which a task
                 // already ended keeps out.
-                if (cause == EXIT_FAULTED or cause == EXIT_TASK or c->task_role == TASK_ROLE_ENTRY)
+                bool const ends_with =
+                    cause == EXIT_FAULTED or cause == EXIT_TASK or c->task_role == TASK_ROLE_ENTRY;
+                Task* ending = nullptr;
+                if (ends_with or c->task_role == TASK_ROLE_ESSENTIAL)
                 {
-                    task_end(c->task, code, c->cancel_kind == CANCEL_NONE, lock);
+                    ending = c->task;
                 }
-                else if (c->task_role == TASK_ROLE_ESSENTIAL)
+                // Ahead of the task's end, whose wakes can run a watcher that prints, or ends the
+                // system, before this thread runs again.
+                if (c->console_kept != 0)
                 {
-                    task_end(c->task, KOS_EXIT_FAULT, true, lock);
+                    krecord_end(ending);
+                }
+                if (ends_with)
+                {
+                    // A driver that ends its task by itself has written what it was handed; one
+                    // slain or faulting may not have. Ahead of the end, which reclaims the console.
+                    if (cause != EXIT_FAULTED and c->cancel_kind == CANCEL_NONE and task_serves_console(ending))
+                    {
+                        console_held_written();
+                    }
+                    task_end(ending, code, c->cancel_kind == CANCEL_NONE, lock);
+                }
+                else if (ending != nullptr)
+                {
+                    task_end(ending, KOS_EXIT_FAULT, true, lock);
+                }
+                if (kernel().threads.is_root(c) and c->task != nullptr)
+                {
+                    kernel().init_status = c->task->exit_status;
                 }
 #if KICKOS_HAVE_ASPACE
                 // A thread leaving inside a call's work outside the lock: the run it staged and
@@ -1160,6 +1187,14 @@ namespace kickos
                 }
             }
 #endif
+            // The tasks a thread created end with it, before its own task can be reported dead. It
+            // creates nothing more.
+            while (created_step(c))
+            {
+#if KICKOS_ARCH_IRQ_WINDOW
+                arch_irq_window();
+#endif
+            }
             // Must close every cap the exiting thread holds before its slot is reclaimable,
             // else object references leak (destroy-on-last-close).
             cap_teardown(c, left_task);
@@ -1205,6 +1240,11 @@ namespace kickos
                 }
                 if (k.live == 0)
                 {
+                    // The init's end is what ended the others.
+                    if (k.threads.slots()[ThreadPool::ROOT_INDEX].dying)
+                    {
+                        code = k.init_status;
+                    }
                     kickos_terminate(code);
                 }
                 reschedule(nullptr, lock);

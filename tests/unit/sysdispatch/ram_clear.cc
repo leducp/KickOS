@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// kos_ram_alloc over the REAL kernel/syscall/syscall.cc at the region posture: the block the
-// arena hands out still holds what was there, and the call clears every byte of the extent a
+// kos_ram_alloc over the REAL kernel/syscall/syscall.cc at the region posture: the block a task's
+// range hands out still holds what was there, and the call clears every byte of the extent a
 // region grants over it, not only the bytes asked for.
 
 #include <kickos/cap.h>
 #include <kickos/instance.h>
+#include <kickos/irqlock.h>
 #include <kickos/kernel.h>
+#include <kickos/ramown.h>
 #include <kickos/sched.h>
 #include <kickos/sync.h>
 #include <kickos/task.h>
@@ -41,23 +43,30 @@ namespace kickos
                 void SetUp() override
                 {
                     KSeam::SetUp();
-                    // Never rewound: ramown.cc keeps every block's owner for the image's life.
-                    memset(g_arena + g_arena_used, DIRTY, sizeof(g_arena) - g_arena_used);
+                    g_arena_carved = 0;
+                    memset(g_arena, DIRTY, sizeof(g_arena));
+                    decl_ = kos_task_decl{0u, 0u, 0u, 0u, 1024u, 0u, 0u, 10u, 10u, 0u,
+                                          KICKOS_SEAM_DECL_BUDGETS};
+                    decl_.budgets[KOS_BUDGET_RAM_BYTES] = 2u * REGION_MIN;
+                    declare(&decl_, 1);
+                    ASSERT_TRUE(ram_ranges_carve());
                     Thread* const c = seat_pool(1, 10);
-                    join_task(c, task(0));
+                    join_task(c, task(KICKOS_SEAM_TASKS - 1));
                     cap_seat_authority(c, AUTH_MEMORY);
                     kernel().current(kickos_kernel_core()) = c;
                 }
+
+                kos_task_decl decl_ = {};
             };
 
             TEST_F(SysRamClear, a_block_is_cleared_over_the_extent_its_region_grants)
             {
                 constexpr size_t ASKED = 100;
                 static_assert(ASKED < REGION_MIN, "the extent passes the bytes asked for");
-                size_t const at = g_arena_used;
+                uintptr_t const range = *task_ram_base(kernel().current(kickos_kernel_core())->task);
+                size_t const at = range + REGION_MIN - reinterpret_cast<uintptr_t>(g_arena);
                 uintptr_t const block = syscall_dispatch(KOS_SYS_RAM_ALLOC, ASKED, 0, 0, 0, 0);
                 ASSERT_EQ(block, reinterpret_cast<uintptr_t>(g_arena + at));
-                ASSERT_EQ(g_arena_used, at + REGION_MIN);
                 size_t dirty = 0;
                 for (size_t i = at; i < at + REGION_MIN; i++)
                 {
@@ -67,15 +76,16 @@ namespace kickos
                     }
                 }
                 EXPECT_EQ(dirty, 0u) << "the extent past the bytes asked for kept old bytes";
-                EXPECT_EQ(g_arena[at + REGION_MIN], DIRTY) << "the clear ran past the block";
+                EXPECT_EQ(g_arena[at - 1], DIRTY) << "the clear ran past the block";
             }
 
             TEST_F(SysRamClear, a_caller_without_memory_authority_gets_no_block)
             {
-                size_t const at = g_arena_used;
-                cap_seat_authority(kernel().current(kickos_kernel_core()), 0);
+                Thread* const c = kernel().current(kickos_kernel_core());
+                cap_seat_authority(c, 0);
                 EXPECT_EQ(syscall_dispatch(KOS_SYS_RAM_ALLOC, REGION_MIN, 0, 0, 0, 0), 0u);
-                EXPECT_EQ(g_arena_used, at);
+                IrqLock lock;
+                EXPECT_EQ(task_usage(c->task, BudgetKind::RAM_BLOCKS), 0u);
             }
         }
     }

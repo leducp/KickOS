@@ -219,8 +219,8 @@ TEST(ConsoleHeldStore, AbandoningOneOpenRecordKeepsTheOthersWhole)
     });
 }
 
-// The driver took part of a committed record and its task ended with two records open: the
-// reclaim writes the rest of the first from its next line, then each open record whole.
+// The driver wrote part of a committed record and its task ended with two records open: the
+// reclaim writes the rest of the first, then each open record whole.
 TEST(ConsoleHeldStore, AReclaimWritesAPartTakenRecordThenEachOpenOne)
 {
     run_isolated([]() {
@@ -229,11 +229,11 @@ TEST(ConsoleHeldStore, AReclaimWritesAPartTakenRecordThenEachOpenOne)
         three_records();
         take(1u);
         task_ends();
-        EXPECT_EQ(consoleseam::wire(), "a2\nb1\nb2\nc1\nc2\n" + kReclaimed);
+        EXPECT_EQ(consoleseam::wire(), "1\na2\nb1\nb2\nc1\nc2\n" + kReclaimed);
         as(2);
         kickos::kprintf_fault("b3\n");
         kickos::krecord_end();
-        EXPECT_EQ(consoleseam::wire(), "a2\nb1\nb2\nc1\nc2\n" + kReclaimed + "b3\n");
+        EXPECT_EQ(consoleseam::wire(), "1\na2\nb1\nb2\nc1\nc2\n" + kReclaimed + "b3\n");
         EXPECT_EQ(held(), "");
     });
 }

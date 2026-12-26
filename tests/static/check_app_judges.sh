@@ -713,6 +713,15 @@ tests/integration/check_reclaimwit.sh;drain|reclaimwit-drain.capture||drain-tail
 tests/integration/check_reclaimwit.sh;drain|reclaimwit-drain.capture||reclaimed|drop|kernel: console driver task ended|
 tests/integration/check_reclaimwit.sh;drain|reclaimwit-drain.capture||live|drop|  [reclaimwit] LIVE |
 tests/integration/check_reclaimwit.sh;drain|reclaimwit-drain.capture||verdict|swap|LIVE PASS 0123456789abcdef <<<DRAIN-END>>>|LIVE FAIL 0 58 0 -111
+tests/integration/check_reclaimwit.sh;init|reclaimwit-init.capture||arm|drop|init arm: the init faults|
+tests/integration/check_reclaimwit.sh;init|reclaimwit-init.capture||mute|after|init arm: the init faults|[reclaimwit] MUTE kernel console while the driver holds it
+tests/integration/check_reclaimwit.sh;init|reclaimwit-init.capture||sink|after|init arm: the init faults|[reclaimwit] routed through the driver, which discards it
+tests/integration/check_reclaimwit.sh;init|reclaimwit-init.capture||reclaimed|drop|kernel: console driver task ended|
+tests/integration/check_reclaimwit.sh;init|reclaimwit-init.capture||fault|drop|=== THREAD FAULT|
+tests/integration/check_reclaimwit.sh;init|reclaimwit-init.capture||fault|swap|thread 'root' killed|thread 'main' killed
+tests/integration/check_reclaimwit.sh;init|reclaimwit-init.capture||fault|swap|system ends|system continues
+tests/integration/check_reclaimwit.sh;init|reclaimwit-init.capture||other-fault|after|=== THREAD FAULT|=== THREAD FAULT === thread 'main' killed, system continues
+tests/integration/check_reclaimwit.sh;init|reclaimwit-init.capture||panic|after|init arm: the init faults|=== FATAL ===
 tests/integration/check_mpu_fault.sh;thread-kill;mpu_fault|mpu_fault.capture||error|after|A: writing my own region|[domain] ERROR: planted
 tests/integration/check_mpu_fault.sh;thread-kill;mpu_fault|mpu_fault.capture||confined|after|A: my region ok|[domain] cross-domain write completed
 tests/integration/check_mpu_fault.sh;thread-kill;mpu_fault|mpu_fault.capture||control|drop|A: my region ok|

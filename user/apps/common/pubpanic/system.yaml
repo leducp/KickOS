@@ -19,3 +19,10 @@ tasks:
     priority: 2
     ceiling: 2
     authority: [memory, system, tasks]
+
+  # Started by main in case 3, which it is below, so main is the first to run past its end.
+  - name: faulter
+    program: pubpanic_fault
+    priority: 1
+    ceiling: 1
+    start: on_request

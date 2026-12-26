@@ -89,6 +89,15 @@ grant it to yourself (`kos_mem_self_grant`), give a child a data region or a win
 you spawn it (`kos_thread_params`). Above the arch layer the kernel names no register and
 no descriptor format.
 
+Memory a task reserves goes with it on both. Page tables make that easy: drop the space, and every frame
+is free. A region part has no space to drop, so each task gets one range of RAM instead, set aside at
+boot and as large as the `ram_bytes` its composition states. The task reserves its blocks inside that
+range, and its next life finds the same range, empty. The price is that the RAM is set aside
+whether the task uses it or not.
+
+Memory is lent only one way, from a task to one it creates. So when a task ends, the tasks it created
+end with it, and nobody is left with a window on memory whose owner is gone.
+
 The portable promise is the floor both kinds keep: **a grant reaches its holder, and
 nothing a task was not granted is reachable from it**. Each backend may give more. A
 region unit can fence one thread's stack from its siblings, because the region set is

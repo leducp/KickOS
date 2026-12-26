@@ -72,17 +72,6 @@ another test red, or the entry says what is lost.
       It closes a denial by construction: today a holder of a task's `CAP_ASPACE` can map a run at the
       identity address of free pool frames, and the kernel's placements there (`kos_ram_alloc`, spawn
       stacks) are refused until it unmaps.
-- [ ] **On a region board nothing frees an arena block or its ownership record**
-      (`kernel/mem/ramown.cc`, `arch/common/ram_arena.h`), so a task that reserves memory and is
-      restarted again and again drains the arena. Only default stacks are reused. Goes with M11.8.6:
-      one range for each task, freed whole, once the tasks it created have ended with it. To settle: a write of
-      the kernel on its way there (next entry); the range where regions are powers of two; and the init,
-      which reserves blocks for others, for the life of the system.
-- [ ] **A late write on a region backend re-proves nothing.** A deferred delivery writes the address
-      the boundary check admitted, and `mutex_owner_exit` stores to a waiter's word unchecked;
-      `word_reach_lost` exists under translation only. Establish whether a retype or a block given
-      back can take a region from a parked thread. If one can, or once a region backend can give
-      memory back, the write needs a re-check or the wait must end with the region.
 - [ ] **`kos_thread_create` returns `-KOS_ENOMEM` for two different failures**: no free thread slot
       and no memory for the stack (`kernel/syscall/syscall_thread.cc`).
       A caller cannot tell a pool limit from a full arena. Give each its own code.
@@ -95,11 +84,15 @@ another test red, or the entry says what is lost.
 - [ ] **A store into frames whose mapping their owner is changing may be lost**, one the kernel makes
       for an IPC sender included. The loss stays in the owner's view of its own frames. A task that
       writes, from another core, bytes that share a cache line with a kernel copy races that copy.
+- [ ] **A console driver above a faulting thread runs before that thread's task is marked ended**, on the
+      boards that switch at once (arm64, rv64, x86_64 and the sim): the record's hand-over wakes it. A
+      sibling between the two in priority can run on meanwhile, and if it is the entry its exit status
+      stands. Raising the wake after the end closes it.
 - [ ] **Diagnostics are lost in five cases:** the first thread's PC in a double-fault race; a fault
-      record when the held store is full, on a console with no ring, or when the system ends before the
-      console driver writes it; a console driver's own prints while its task owns the UART; an ordinary
-      line the console ring cannot take; and a fault handler that reads the clock between the anchor
-      stores of a retune reads a torn anchor.
+      record when the held store is full, on a console with no ring, or before a reboot asked for while
+      it is held; a console driver's own prints while its task owns the UART; an ordinary line the
+      console ring cannot take; and a fault handler that reads the clock between the anchor stores of
+      a retune reads a torn anchor.
 - [ ] **The PMSAv7 record is per core but its slot base is not.** `mpu_held_invalidate` clears one
       core's record, while `g_fixed_count` and `g_pend_image` are one per chip
       (`arch/arm/common/arch_arm_mpu_pmsav7.cc`, `arch/common/arch_mpu_stash.cc`). Trigger: a multicore
@@ -149,8 +142,8 @@ What the steps M11.8.6 to M11.9.3 of `roadmap.md` still have to settle.
         the child instead of copying it.
       - The late report may run in the interrupt from another core, which must not free an address space.
 - [ ] **M11.9.3:**
-      - The compose tool sums pages and RAM bytes, which it does not today, and adds a creator's children to
-        its share.
+      - On a board with an MMU the compose tool sums pages and RAM bytes, which it does not today. On every
+        board it adds a creator's children to its share.
       - A memory domain needs a budget, or counts with the task.
       - What a dead task leaves in use is charged to its creator; its death report says how much.
 
@@ -160,8 +153,7 @@ What the steps M11.8.6 to M11.9.3 of `roadmap.md` still have to settle.
       frees the image's mapping, the stacks and the tables in one step with interrupts masked, and
       `aspace_image_seed` and `data_map` map a whole image in one step on every create. A task that
       faults and is restarted again and again charges both to every other task of its core. Use the
-      32-page passes there too, and drop one hold per locked pass in `task_orphan_created_by`, which
-      today frees every ended task of a creator back to back under one lock.
+      32-page passes there too.
 - [ ] **An exiting thread that holds an IRQ line scans its whole capability table under one lock**
       (`cap_teardown`, `kernel/syscall/cap.cc`), so the masked time grows with the table's width and
       not with what the thread holds. Every other pass is chunked. Both console reclaim paths rely

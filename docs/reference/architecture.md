@@ -109,7 +109,9 @@ because "we are seL4-like" otherwise reads as a promise that these are coming.
 
 - **No untyped memory and no `Retype`.** The kernel owns the arena and bump-allocates it, by
   design. It keeps one free range, the largest alignment run-up a block skipped, for a later
-  block that fits it, and frees no block (`arch/common/ram_arena.h`). Accountability for who may
+  block that fits it, and frees no block (`arch/common/ram_arena.h`). Each task has one range of it,
+  set aside at boot, which is reset whole when the task starts again (*A task's RAM on a region
+  board*, below). Accountability for who may
   obtain memory comes from Rule 7 grant admission plus the ways memory reaches a thread -- a spawn
   or task grant, a self-grant, `kos_ram_alloc`, and on a translating board a frame run's create
   and map -- each gated on `AUTH_MEMORY`.
@@ -636,8 +638,18 @@ member's capability sweep is done.
 The gate there is CREATORSHIP rather than possession, and the address space stays on `Domain`.
 0 from a cancel or from `KOS_SYS_TASK_SLAY` means the stop is COMMITTED and never that the group
 is gone; neither takes a time argument. Waiting for the end is a join of a member, or the task's
-`KOS_TASK_ENDED` and `KOS_TASK_DEAD` events (`kos_watch`, `KOS_WATCH_TASK`). A task whose
-creator is gone reads `KOS_TASK_ORPHANED` beside its state (`kos_task_state`).
+`KOS_TASK_ENDED` and `KOS_TASK_DEAD` events (`kos_watch`, `KOS_WATCH_TASK`).
+
+**The tasks a thread created end with it.** A thread that dies by any cause ends every task it created, as
+a slay does, on every board (`task_end_created_by`): only a creator lends memory to a task, so no borrower
+is left on memory whose owner is gone. The dying thread ends them one at a time with interrupts open
+between two, so the masked time is that of one slay, O(the members of one task), however many tasks it
+created. A task it created may have created others: those end in the exit of the thread that created them,
+in its own context, so a deep chain of creators adds passes and never a longer one. A task is dead before
+the tasks it created are gone, and its next incarnation waits for them (`TaskLinks::children`): a create
+answers `-KOS_EAGAIN` meanwhile and a `KOS_WATCH_INSTANCE` watch reports when it can start.
+The init creates every other task, so its end, a fault included, ends them all, and the system then ends
+with the init's own status.
 
 **A divide by zero is a fault where the core or its run-time ABI traps it.** Where faults are
 isolated it kills the dividing thread, and so ends its task as any member's fault does; where they
@@ -1748,7 +1760,8 @@ shows it holding; else the composition's `budgets`, else the kernel build's Kcon
 root's are the init's. Each kind that names a pool sizes
 that pool, at the same build, to the sum of every task's budget, the init's and the
 composition's `reserve`, with one endpoint more where a console may be published, so **a task within its budget always finds its slot, whatever the other
-tasks hold.** RAM bytes and pages name no pool: they bound the task and size nothing. A take
+tasks hold.** RAM bytes and pages name no pool. Pages, and RAM bytes on a translating board, bound the
+task and size nothing; on a region board RAM bytes are a range of the arena set aside for the task. A take
 past the budget is refused before any slot is claimed (-KOS_EAGAIN, or NULL from
 `kos_ram_alloc`). Nothing changes a budget or a pool size at run time. What a task uses is read
 off what it holds at the moment it asks, never counted beside it, so a close, an unbind or a
@@ -1766,6 +1779,45 @@ life, wherever it is mapped and whoever holds it.
 
 **Every budget is a ceiling, and a pool's budgets sum to at most the pool**, checked on the host
 by the composer (maintainer, 2026-10-22; `tools/compose/kickos_compose/supply.py`).
+
+**A task's RAM on a region board.** `ram_bytes` is RAM set aside, used or not: the boot carves one range of
+the arena for each declaration that states some, and it is that task's for the life of the system
+(`kernel/mem/ramown.cc`). A figure larger than what the task reserves costs the difference.
+
+- *Placement.* The ranges come off the top of the arena, those on the largest alignment first; the boot
+  stacks, the init's blocks and the default stacks grow from its bottom. A range is cut to whole units of a
+  region. Where a region is any run of a granule it sits on the granule. Where a region is a power of two it
+  starts on the largest power of two it holds, and is not rounded up itself. So a range loses only the
+  bytes between its end and the range above it, less than that power of two, and the largest such piece is
+  kept for a later range that fits it.
+- *Inside.* A block is a region: its size counts as the hardware rounds it. Blocks are placed from the top
+  of the range down. Where a region is a power of two, blocks whose rounded sizes add up to the budget
+  always fit, in any order. One exception on a granule board whose thread pointer is SP masked: a block of
+  exactly one stack stride sits on its own size, and may skip bytes.
+- *Reset.* No call frees one block. All of a task's blocks go at once when its next incarnation is
+  created, which waits until every thread of the last one, and every task it created, is gone. Nothing
+  can then reach the range: a memory window is lent only by a creator to a task it creates, a wait or a
+  message that names a byte of the range belongs to a thread of one of those tasks, and the kernel writes
+  there for one of those threads, under the lock or in the thread's own call. The reset is a walk of the
+  task's block records, bounded by its RAM blocks budget.
+- *Clearing.* A block is cleared when it is handed out, with interrupts open, and names nobody before it is
+  cleared. So no life of a task reads what an earlier one left, and no large clear runs at a death or a start.
+- *The init* never starts again. It has no range, and its blocks come from the arena for the life of the
+  system: the stacks, rings and shared regions it lends are counted there.
+- *A device left running.* The kernel stops no DMA when a driver dies, and closing the driver's windows
+  (`arch_periph_disable`) stops a bus master on no chip of the tree. So the device may still write to the
+  block it was given. That block is in the range of the driver, or of the creator that lent it, and never
+  another task's. The next life of the driver finds the device still writing, and any block it reserves may
+  lie where the device writes: it stops the device before its first reservation, or a clear is overwritten.
+  A creator that lent the block and starts again is exposed too. Its new blocks may lie there, it holds no
+  window to stop the device with, and the writes end only once the driver is back and has stopped it. A
+  packaged driver's block does not have this limit: the init lends it, and never starts again.
+
+The composer places the same ranges, and refuses with the figures a composition whose `ram_bytes` pass the
+arena (`supply.ram-bytes`) or leave its stacks no room (`supply.arena`); the link repeats both against
+the image's real static footprint. A translating board sets nothing aside: a task's blocks are frames of
+its own space and go with it. A device a dead driver left writing to one then writes to whatever task
+holds the frame next.
 
 - **Per-thread typed handle table, not global ids or fds.** A global object id every thread can name
   is ambient authority -- the opposite of the isolation pillar. Each `Thread` holds a `CapRun`,

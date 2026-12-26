@@ -12,7 +12,7 @@ if(KICKOS_BUILD_UNIT_TESTS)
   #   with EXTRA translation units beside it. klock.cc is listed at every posture: below two
   #   kernel cores it compiles to nothing. A posture linking the real console.cc takes its
   #   kpanic from there, and one linking the real word.cc or syscall_mem.cc its mutex word
-  #   access (word_seam.cc's definitions are weak).
+  #   access (word_seam.cc's definitions are weak, as range_seam.cc's).
   function(kickos_add_kseam name)
     cmake_parse_arguments(KS "" "" "POSTURE;EXTRA;INCLUDES" ${ARGN})
     set(_fx "${PROJECT_SOURCE_DIR}/tests/unit/kfixture")
@@ -22,7 +22,8 @@ if(KICKOS_BUILD_UNIT_TESTS)
       list(APPEND _common "${PROJECT_SOURCE_DIR}/tests/unit/common/kpanic_seam.cc")
     endif()
     kickos_add_kernel_host_lib(${name}
-      SOURCES "${_fx}/kfixture.cc" "${_fx}/karch_seam.cc" "${_fx}/word_seam.cc" ${_common}
+      SOURCES "${_fx}/kfixture.cc" "${_fx}/karch_seam.cc" "${_fx}/word_seam.cc"
+        "${_fx}/range_seam.cc" ${_common}
         ${KS_EXTRA}
         "${_k}/sched/sched.cc" "${_k}/sched/policy_fifo_rr.cc" "${_k}/sync/sync.cc"
         "${_k}/sync/klock.cc" "${_k}/thread/park.cc" "${_k}/syscall/cap.cc"

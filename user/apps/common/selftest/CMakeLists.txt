@@ -85,7 +85,7 @@ endif()
 # run in the order one image would run them in. main.cc refuses a build whose count differs
 # from the one stated here, because a region no image carries runs nowhere and no plan check
 # can see it.
-set(_selftest_regions 8)
+set(_selftest_regions 9)
 
 # The images this board ships, as the first region of each: image i carries its first region up
 # to the next image's first less one, so the images are contiguous, in order, and cover every
@@ -102,7 +102,7 @@ set(_selftest_regions 8)
 # the image list and each image's arm count off the targets below rather than restating either.
 set(_selftest_firsts 1)
 if(KICKOS_CHIP STREQUAL "nrf51")
-  set(_selftest_firsts 1 2 5 6 7 8)
+  set(_selftest_firsts 1 2 5 6 7 8 9)
 elseif(KICKOS_CHIP STREQUAL "esp32c6" AND (KICKOS_HAVE_MPU OR KICKOS_AMP_OWN_IMAGE))
   set(_selftest_firsts 1 4 6 7)
 endif()
@@ -223,6 +223,35 @@ if(NOT KICKOS_HAVE_ASPACE AND DEFINED KICKOS_CHIP_REGION_GRANULE)
   list(APPEND _selftest_defs KICKOS_SELFTEST_FIT=1)
 else()
   list(APPEND _selftest_defs KICKOS_SELFTEST_FIT=0)
+endif()
+# main's `ram_bytes`: the blocks of every arm of an image, reserved at start. arena_fit.py leaves out
+# the arms it cannot hold, or refuses the build of an emulator's image and says how much it needs.
+set(_selftest_ram_bytes "")
+set(_selftest_life_ram 1024)
+if(KICKOS_ARCH STREQUAL "sim")
+  # A region is a host page.
+  set(_selftest_ram_bytes 0x80000)
+  set(_selftest_life_ram 8192)
+elseif(KICKOS_CHIP STREQUAL "nrf51")
+  # Its arena holds little past the default stacks each image's THREADS budgets size: one figure for
+  # each image, the bytes its own arms ask.
+  set(_selftest_ram_bytes 0 0 272 32 2048 2768 256)
+elseif(NOT "${KICKOS_QEMU_MACHINE}" STREQUAL "")
+  set(_selftest_ram_bytes 32768)
+elseif(KICKOS_CHIP STREQUAL "stm32f411")
+  # Every arm's bytes and no more: the image with its console driver leaves the arena little past
+  # its default stacks.
+  set(_selftest_ram_bytes 14624)
+elseif(KICKOS_CHIP STREQUAL "rp2040")
+  # A region is 256 bytes at least.
+  set(_selftest_ram_bytes 29696)
+elseif(KICKOS_CHIP STREQUAL "rp2350")
+  set(_selftest_ram_bytes 24576)
+elseif(NOT KICKOS_HAVE_ASPACE)
+  set(_selftest_ram_bytes 20480)
+endif()
+if(KICKOS_HAVE_ASPACE)
+  set(_selftest_ram_bytes "")
 endif()
 # Derived from the cut; never a per-board knob.
 if(_selftest_parts GREATER 1)
@@ -423,7 +452,9 @@ endif()
 string(REGEX MATCHALL "[a-z0-9_]+ workers=[0-9]+" _selftest_workers_rows "${_selftest_demands}")
 
 # <source>, with the first <count> of peer0 to peer3 declared after its tasks, in <dir>, into <out>:
-# main's THREADS budget <main_threads>, peer<i>'s the i-th of the list <peer_threads>. <served> is 1
+# main's THREADS budget <main_threads>, peer<i>'s the i-th of the list <peer_threads>. On a board that
+# does not translate main's `ram_bytes` is _img_ram_bytes, which holds every block its arms
+# reserve, and peer0's _img_life_ram, which ram_comes_back fills. <served> is 1
 # where the instance of stserve is declared beside them. The arms start the peers, never the init:
 # each runs the role its argv names. peer3 is on core 0 alone, a task narrower than the machine.
 # An absolute <source> is one this file rendered into its binary directory.
@@ -454,16 +485,24 @@ function(_selftest_part_composition source case count served main_threads peer_t
     string(SUBSTRING "${_text}" ${_at} -1 _tail)
     set(_text "${_head}${_lines}${_tail}")
   endif()
+  set(_main_ram "")
+  if(NOT "${_img_ram_bytes}" STREQUAL "")
+    set(_main_ram " ram_bytes: ${_img_ram_bytes},")
+  endif()
   set(_i 0)
   while(_i LESS count)
     list(GET peer_threads ${_i} _threads)
     set(_core "")
+    set(_peer_ram "")
+    if(_i EQUAL 0 AND _img_life_ram AND NOT KICKOS_HAVE_ASPACE)
+      set(_peer_ram ", ram_bytes: ${_img_life_ram}")
+    endif()
     if(_i EQUAL 3)
       set(_core "    core: 0\n")
     endif()
     string(APPEND _text "\n  - name: peer${_i}\n    program: stpeer\n    priority: 10\n"
 "    ceiling: 12\n${_core}    start: on_request\n    authority: [memory, tasks, irq]\n"
-"    budgets: { threads: ${_threads} }\n")
+"    budgets: { threads: ${_threads}${_peer_ram} }\n")
     math(EXPR _i "${_i} + 1")
   endwhile()
   if(served)
@@ -471,7 +510,8 @@ function(_selftest_part_composition source case count served main_threads peer_t
 "  - name: peers\n    program: stserve\n    priority: 10\n    ceiling: 12\n    serves: /svc/peers\n"
 "    start: on_request\n    authority: [memory, tasks, irq]\n    budgets: { threads: 1 }\n")
   endif()
-  string(REPLACE "budgets: { ram_blocks: 48," "budgets: { threads: ${main_threads}, ram_blocks: 48,"
+  string(REPLACE "budgets: { ram_blocks: 48,"
+                 "budgets: { threads: ${main_threads},${_main_ram} ram_blocks: 48,"
                  _text "${_text}")
   set(_base "${CMAKE_CURRENT_SOURCE_DIR}")
   if(IS_ABSOLUTE "${source}")
@@ -566,6 +606,7 @@ endforeach()
 # On a region board each image is linked twice: once with every arm, for its size, and once with
 # the arms that link's arena cannot back left out (arena_fit.py). The sources compile once.
 set(_img_index 0)
+set(_img_ram_tag "")
 foreach(_img IN LISTS _selftest_images)
   list(GET _selftest_region_lo ${_img_index} _img_lo)
   list(GET _selftest_region_hi ${_img_index} _img_hi)
@@ -583,9 +624,20 @@ foreach(_img IN LISTS _selftest_images)
   # An image declares only the peers its own arms hold at once, so its RAM pays for no other
   # part's.
   set(_img_served 0)
+  set(_img_ram_bytes "${_selftest_ram_bytes}")
+  list(LENGTH _selftest_ram_bytes _figures)
+  if(_figures GREATER 1)
+    math(EXPR _at "${_img_index} - 1")
+    list(GET _selftest_ram_bytes ${_at} _img_ram_bytes)
+    set(_img_ram_tag "_r${_img_ram_bytes}")
+  endif()
+  set(_img_life_ram "")
   foreach(_region RANGE ${_img_lo} ${_img_hi})
     if("task_watch_reports" IN_LIST _selftest_arm_names_r${_region})
       set(_img_served 1)
+    endif()
+    if("ram_comes_back" IN_LIST _selftest_arm_names_r${_region})
+      set(_img_life_ram ${_selftest_life_ram})
     endif()
   endforeach()
   # The peers its arms hold at once, the workers main spawns and those each peer spawns beside its
@@ -633,6 +685,12 @@ foreach(_img IN LISTS _selftest_images)
     string(APPEND _img_dir "s")
     string(APPEND _img_sys "_served")
   endif()
+  if(_img_life_ram)
+    string(APPEND _img_dir "r")
+    string(APPEND _img_sys "_life")
+  endif()
+  string(APPEND _img_dir "${_img_ram_tag}")
+  string(APPEND _img_sys "${_img_ram_tag}")
   if(_img_console STREQUAL "kernel" AND _selftest_partition)
     set(_img_nodes "")
     set(_img_node_at 0)
@@ -679,7 +737,8 @@ foreach(_img IN LISTS _selftest_images)
   math(EXPR _img_tasks "${_img_peers} + ${_img_servers}")
   set_target_properties(${_img} PROPERTIES KICKOS_SELFTEST_PEERS ${_img_tasks}
                         KICKOS_SELFTEST_WORKERS ${_img_workers}
-                        KICKOS_SELFTEST_PEER_WORKERS ${_img_peer_workers})
+                        KICKOS_SELFTEST_PEER_WORKERS ${_img_peer_workers}
+                        KICKOS_SELFTEST_RAM_BYTES "${_img_ram_bytes}")
   _selftest_main_budgets("${_img_composition}" _img_budgets)
   list(GET _img_budgets 0 _img_endpoints)
   list(GET _img_budgets 1 _img_notifications)
@@ -847,6 +906,7 @@ if(_selftest_fit)
                    "${CMAKE_CURRENT_BINARY_DIR}/${_img}_sizing_left_out.cc")
     get_target_property(_img_left_out_bytes ${_img} KICKOS_SELFTEST_LEFT_OUT_BYTES)
     get_target_property(_img_workers ${_img} KICKOS_SELFTEST_WORKERS)
+    get_target_property(_img_ram_bytes ${_img} KICKOS_SELFTEST_RAM_BYTES)
     target_link_libraries(${_sizing} PRIVATE KickOS::kickos ${_img_system})
     kickos_image_link(${_sizing})
     target_link_options(${_sizing} PRIVATE
@@ -858,7 +918,7 @@ if(_selftest_fit)
               "$<TARGET_FILE:${_sizing}>" "${CMAKE_NM}" "${CMAKE_OBJCOPY}"
               "${_selftest_workers_file}" ${_img_workers} ${_selftest_stack_align}
               ${_selftest_stack_stride} "prefix=${KICKOS_C_SYMBOL_PREFIX}" ${_img_left_out_bytes}
-              ${_selftest_fit_refuses}
+              ${_selftest_fit_refuses} ${_img_ram_bytes}
               "${_out}_left_out.cc" "${_out}_left_out.txt" "${_out}_arena_ask.ld" ${_img}
       DEPENDS ${_sizing} "${CMAKE_CURRENT_SOURCE_DIR}/arena_fit.py" "${_selftest_workers_file}"
       VERBATIM)

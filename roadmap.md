@@ -303,7 +303,7 @@ Every peripheral class behind one contract, on every chip that has it.
 | M11.8.3 | A task waits on a pin's edge or level | landed |
 | M11.8.4 | Program names, arguments and driver start leave the kernel | landed |
 | M11.8.5 | Program headers checked when the system is built | landed |
-| M11.8.6 | A region board takes memory back when a task ends | planned |
+| M11.8.6 | A region board takes memory back when a task ends | landed |
 | M11.9 | A class opened by name reaches a local engine or a service, and a UART that is not the console | planned |
 | M11.9.1 | Rights belong to the task | planned |
 | M11.9.2 | One event says that a task is fully gone | planned |
@@ -320,15 +320,6 @@ the static composition is data the init reads. A loader for programs the build d
 the same calls, which is the third layer of `docs/reference/architecture.md` (*Three layers*). The right to
 start one program is then an endpoint to the service that starts it. Each step is useful alone.
 
-- **M11.8.6, memory comes back.** Without an MMU, a block a task reserves at run time is never given back,
-  so a task that reserves some and restarts again and again uses up the board's RAM. Each task gets one range
-  of memory instead, as large as its budget says, and reserves its blocks inside it. When the task is gone the
-  whole range is free at once, as an address space is on an MMU board, and a restart finds the same range,
-  empty. The tasks of a creator end with it, on every board: memory is lent only by a creator to a task it
-  creates, so no borrower is left with a window on a range that was reset. A device that a dead driver left
-  writing then reaches that driver's own range only. No call frees a single block: a program that wants to free
-  uses its heap, which is the library's business. A user notices that `ram_bytes` is really set aside, so
-  a budget larger than its use costs RAM. Depends on nothing; M11.9.3 needs it.
 - **M11.9.1, rights belong to the task.** The capability table, the authority and the device windows
   become the task's, and a thread create passes none of them. The reason is one definition of a task on MPU
   and MMU boards. The MPU set per thread came from the first generation of KickOS, and it makes the same

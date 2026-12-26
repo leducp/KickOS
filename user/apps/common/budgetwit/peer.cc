@@ -333,12 +333,22 @@ namespace
         return 0;
     }
 
-    // Each start's one block: its status says whether the block was had.
+    // Each start's one block, its whole budget: its status says whether the block was had, and
+    // held nothing of the last start.
     int role_relaunch()
     {
-        if (kos_ram_alloc(RELAUNCH_BLOCK) == nullptr)
+        uint32_t* const words = static_cast<uint32_t*>(kos_ram_alloc(RELAUNCH_BLOCK));
+        if (words == nullptr or kos_mem_self_grant(words, RELAUNCH_BLOCK, 0) != 0)
         {
             return 1;
+        }
+        for (size_t i = 0; i < RELAUNCH_BLOCK / sizeof(uint32_t); i++)
+        {
+            if (words[i] != 0u)
+            {
+                return 2;
+            }
+            words[i] = RELAUNCH_MARK;
         }
         return 0;
     }

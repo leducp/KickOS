@@ -896,13 +896,24 @@ namespace kickos
     }
 #endif
 
-    void krecord_end(void)
+    void krecord_close(void)
+    {
+        IrqLock lock;
+        Thread* const t = sched::current();
+        record_end(t, lock);
+        if (t != nullptr)
+        {
+            t->console_kept = 1;
+        }
+    }
+
+    void krecord_end(Task const* ending)
     {
         IrqLock lock;
         record_end(sched::current(), lock);
         ConsoleState const state = g_console_state;
         if (console_held_commit(held_key()) != 0 and state != ConsoleState::RECLAIMED
-            and state != ConsoleState::PANICKED)
+            and state != ConsoleState::PANICKED and not task_console_ending(ending))
         {
             cap_console_deliver(lock);
         }
@@ -943,8 +954,12 @@ namespace kickos
     {
         IrqLock lock;
         Thread* const t = sched::current();
-        record_end(t, lock);
-        console_held_abandon(held_key());
+        // A closed record stays, for the exit this slay runs to hand on.
+        if (t->console_record != 0)
+        {
+            record_end(t, lock);
+            console_held_abandon(held_key());
+        }
         if (t->console_writing != 0)
         {
             console_chip_writer_leave();
@@ -1303,9 +1318,27 @@ extern "C" void kpanic_write_unlocked(char const* buf, size_t n)
 #endif
 }
 
+// The system ends with records no driver has written: the kernel takes the device from it, as a panic
+// does, and writes them. Interrupts then stay masked, or the driver could write beside the end.
+static void console_write_unwritten(void)
+{
+    arch_irq_state_t const s = arch_irq_save();
+    {
+        kickos::IrqLock lock;
+        if (published(g_console_state) and console_held_any() != 0)
+        {
+            g_console_state = ConsoleState::RECLAIMED;
+            console_flush_then_reclaim();
+            return;
+        }
+    }
+    arch_irq_restore(s);
+}
+
 // See kernel.h.
 extern "C" void kickos_terminate(int status)
 {
+    console_write_unwritten();
     console_tx_flush_sync();
     // The RING being empty is not the DEVICE being idle: arch_shutdown can stop the core with
     // a byte still in the UART FIFO or shift register, truncating the last line.

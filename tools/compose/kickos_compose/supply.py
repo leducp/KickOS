@@ -3,7 +3,7 @@
 #
 # docs/design-m10-composition.md, "What one task costs", counted against the manifest.
 
-from .region import ArenaModel, ram_align, ram_size
+from .region import ArenaModel, RangeModel, ram_align, ram_size, range_align, range_size
 
 U32 = 0xFFFFFFFF
 # The ranges every address space opens with, its image's text and data
@@ -794,9 +794,22 @@ def arena_blocks(tasks, shared, manifest):
     return blocks
 
 
+def task_ranges(tasks, manifest):
+    """Each task's range of the arena, its RAM_BYTES budget, as (declaration, task, bytes, alignment) in
+    the order the boot carves them, from the top of the arena down (ram_ranges_carve)."""
+    ranges = []
+    for decl, task in enumerate(own_tasks(tasks)):
+        size = range_size(task.budgets.get("ram_bytes", 0), manifest)
+        if size:
+            ranges.append((decl, task, size, range_align(size, manifest)))
+    return sorted(ranges, key=lambda entry: -entry[3])
+
+
 def check_arena(f, root, shared, tasks, chip, cluster, manifest):
-    """Replays arch_ram_alloc over the arena entry."""
+    """Replays arch_ram_carve and arch_ram_alloc over the arena entry."""
     blocks = [size for what, size, figure in arena_blocks(tasks, shared, manifest)]
+    ranges = task_ranges(tasks, manifest)
+    aside = ", ".join("%s 0x%X" % (task.label(), size) for decl, task, size, align in ranges)
     for view, (base, size) in sorted(chip.arena.items(), key=lambda item: str(item[0])):
         if cluster is not None and view != cluster:
             continue
@@ -805,19 +818,33 @@ def check_arena(f, root, shared, tasks, chip, cluster, manifest):
             base = 0
         else:
             where = "the arena at 0x%X" % base
-        arena = ArenaModel(base, chip.arena_line.get(view))
+        line = chip.arena_line.get(view)
+        aside_at = RangeModel(base, base + size, line)
+        for decl, task, held, align in ranges:
+            if aside_at.carve(held, align) is None:
+                node = task.stated.get("ram_bytes", (0, task.node))[1]
+                f.refuse(node, "supply.ram-bytes",
+                         "%s sets 0x%X bytes aside with its `ram_bytes` budget on 0x%X, and %s holds 0x%X, "
+                         "0x%X of them left below the tasks before it; in all: %s"
+                         % (task.label(), held, align, where, size, aside_at.top - base, aside))
+                return
+        top = aside_at.top
+        arena = ArenaModel(base, line)
         for want in blocks:
             if not want:
                 continue
             arena.place(ram_size(want, manifest), ram_align(want, manifest))
         cursor = arena.cursor
-        if cursor > base + size:
+        if cursor > top:
+            beside = ""
+            if ranges:
+                beside = ", 0x%X of them set aside for the tasks' `ram_bytes`: %s" % (base + size - top, aside)
             f.refuse(root, "supply.arena",
                      "the composition carves 0x%X bytes from %s, its boot stacks, the init's "
                      "private block, the watchers' status blocks, shared regions, ring blocks and stacks, and the "
                      "kernel's default stacks, each rounded and aligned as the allocator places them, and the "
-                     "arena holds 0x%X"
-                     % (cursor - base, where, size))
+                     "arena holds 0x%X%s"
+                     % (cursor - base, where, size, beside))
             break
 
 

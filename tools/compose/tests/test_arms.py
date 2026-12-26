@@ -880,7 +880,7 @@ pools:
   KICKOS_MAX_SPAWN_GRANTS: 6
 budgets:
   threads: { default: 8, pool: threads }
-  ram_bytes: { default: 65536, pool: none }
+  ram_bytes: { default: 0, pool: none }
   ram_blocks: { default: 24, pool: ram_owners }
   pages: none
   endpoints: { default: 4, pool: endpoints }
@@ -964,7 +964,7 @@ XMC_TARGET = ("  board: xmc4800-relax\n  chip: xmc4800\n  arch: armv7m\n  cores:
 XMC_PROTECTION = ("protection:\n  enforced: true\n  window_rule: pow2\n  smallest_window: 32\n  thread_windows: 4\n"
                   "  fault_isolation: true\n")
 XMC_POOLS = ("  KICKOS_MAX_SPAWN_GRANTS: 6\nbudgets:\n"
-             "  threads: { default: 8, pool: threads }\n  ram_bytes: { default: 65536, pool: none }\n"
+             "  threads: { default: 8, pool: threads }\n  ram_bytes: { default: 0, pool: none }\n"
              "  ram_blocks: { default: 24, pool: ram_owners }\n  pages: none\n"
              "  endpoints: { default: 4, pool: endpoints }\n  notifications: { default: 7, pool: notifies }\n"
              "  irq_bindings: { default: 7, pool: irq_bindings }\n  frame_runs: none\n"
@@ -983,11 +983,11 @@ TRANSLATING = "protection:\n  enforced: true\n  window_rule: none\n  thread_wind
 
 def pools_of(threads, endpoints, translating):
     """The bounds and default budgets a kernel build of the fleet's exports, as their figures."""
-    region = ("  ram_bytes: { default: 65536, pool: none }\n  ram_blocks: { default: 24, pool: ram_owners }\n"
+    region = ("  ram_bytes: { default: 0, pool: none }\n  ram_blocks: { default: 24, pool: ram_owners }\n"
               "  pages: none\n")
     mapped = "  frame_runs: none\n"
     if translating:
-        region = ("  ram_bytes: { default: 65536, pool: none }\n  ram_blocks: { default: 24, pool: none }\n"
+        region = ("  ram_bytes: { default: 0, pool: none }\n  ram_blocks: { default: 24, pool: none }\n"
                   "  pages: { default: 1024, pool: none }\n")
         mapped = "  frame_runs: { default: 7, pool: frame_runs }\n"
     return ("  KICKOS_MAX_SPAWN_GRANTS: 6\n  KICKOS_ASPACE_RANGES: 64\n"
@@ -1361,6 +1361,19 @@ ADMISSION_ARMS = [
                                                  ("  stack_stride: 4096\n", "  stack_stride: 0x10000\n")], True),
     (None, "xmc4800-relax.yaml", [], [("  user_stack: 4096\n", "  user_stack: 0x2000\n")], False),
     (None, "xmc4800-relax.yaml", [("heap: 16384\n", "heap: 0x18000\n")], [], False),
+    # What a task states of `ram_bytes` is set aside: past the arena, or with the blocks past it.
+    ("supply.ram-bytes", "xmc4800-relax.yaml",
+     [("budgets: { threads: 1 }\n", "budgets: { threads: 1, ram_bytes: 0x10000 }\n")], [], True),
+    ("supply.arena", "xmc4800-relax.yaml",
+     [("budgets: { threads: 1 }\n", "budgets: { threads: 1, ram_bytes: 0x8000 }\n")],
+     [("  user_stack: 4096\n", "  user_stack: 0x4000\n"), ("  stack_stride: 4096\n", "  stack_stride: 0x4000\n")], True),
+    (None, "xmc4800-relax.yaml", [],
+     [("  user_stack: 4096\n", "  user_stack: 0x4000\n"), ("  stack_stride: 4096\n", "  stack_stride: 0x4000\n")], False),
+    (None, "xmc4800-relax.yaml",
+     [("budgets: { threads: 1 }\n", "budgets: { threads: 1, ram_bytes: 0x4000 }\n")], [], False),
+    # On a translating board it is a ceiling, and no arena is asked.
+    (None, "qemu-arm64.yaml", [], [("  ram_bytes: { default: 0, pool: none }\n",
+                                    "  ram_bytes: { default: 0x7FFFFFFF, pool: none }\n")], False),
     ("supply.ranges", "qemu-arm64.yaml", [], ARM64_ONE_THREAD + [("  KICKOS_ASPACE_RANGES: 64\n", "  KICKOS_ASPACE_RANGES: 8\n")], True),
     (None, "qemu-arm64.yaml", [], ARM64_ONE_THREAD + [("  KICKOS_ASPACE_RANGES: 64\n", "  KICKOS_ASPACE_RANGES: 9\n")], False),
     # The init's space holds the partition's user share, seated in root before the init runs.

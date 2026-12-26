@@ -10928,6 +10928,49 @@ namespace
 #endif
 }
 
+namespace
+{
+    // One life of ram_comes_back's task: its two blocks are its whole `ram_bytes` budget
+    // (CMakeLists.txt) where the board does not translate.
+    constexpr uint32_t RL_BLOCK = 512;
+    constexpr int RL_BLOCKS = 2;
+    constexpr int RL_STARTS = 600;
+    constexpr int RL_REFUSED = 41;
+    constexpr int RL_DIRTY = 42;
+    constexpr int RL_OVER = 43;
+    constexpr uint32_t RL_MARK = 0xA5C3A5C3u;
+
+#if KICKOS_SELFTEST_PEER
+    int peer_ram_life()
+    {
+        for (int b = 0; b < RL_BLOCKS; b++)
+        {
+            volatile uint32_t* const words = static_cast<volatile uint32_t*>(st_ram_own(RL_BLOCK));
+            if (words == nullptr
+                or st_self_grant(const_cast<uint32_t*>(words), RL_BLOCK, 0) != 0)
+            {
+                return RL_REFUSED;
+            }
+            for (uint32_t i = 0; i < RL_BLOCK / sizeof(uint32_t); i++)
+            {
+                if (words[i] != 0u)
+                {
+                    return RL_DIRTY;
+                }
+                words[i] = RL_MARK;
+            }
+        }
+#if KICKOS_SELFTEST_FIT
+        if (st_ram_own(RL_BLOCK) != nullptr)
+        {
+            return RL_OVER;
+        }
+#endif
+        return PEER_OK;
+    }
+#endif
+}
+
 #if KICKOS_SELFTEST_PEER
 namespace
 {
@@ -11060,6 +11103,10 @@ namespace
         if (argc == 2 and peer_is(argv[1], "own"))
         {
             return peer_own();
+        }
+        if (argc == 2 and peer_is(argv[1], "ramlife"))
+        {
+            return peer_ram_life();
         }
         if (argc == 2 and peer_is(argv[1], "nop"))
         {
@@ -11486,6 +11533,42 @@ namespace
         TAP_CHECK(failed == 0);
         TAP_CHECK(prev == KOS_TASK_NONE or kos_task_slay(prev) == 0);
     }
+
+    // Memory a task reserved comes back at its end, and holds nothing of it at the next start:
+    // the starts take more bytes than the RAM of a board without an MMU.
+    void t_ram_comes_back()
+    {
+        TAP_ASK(.tasks = 1);
+        int refused = 0;
+        int dirty = 0;
+        int other = 0;
+        for (int i = 0; i < RL_STARTS and refused + dirty + other == 0; i++)
+        {
+            kos_task_t t = KOS_TASK_NONE;
+            TAP_CHECK(pa_start("ramlife", nullptr, &t) == 0);
+            int const status = peer_dead_status(t);
+            TAP_CHECK(kos_task_slay(t) == 0);
+            if (status == RL_REFUSED)
+            {
+                refused++;
+            }
+            else if (status == RL_DIRTY)
+            {
+                dirty++;
+            }
+            else if (status != PEER_OK)
+            {
+                other = status;
+            }
+            if (status != PEER_OK)
+            {
+                tap::diag("start %d ended with %d", i, status);
+            }
+        }
+        TAP_CHECK(refused == 0);
+        TAP_CHECK(dirty == 0);
+        TAP_CHECK(other == 0);
+    }
 }
 
 namespace
@@ -11700,11 +11783,6 @@ int main(int, char**)
 #if KICKOS_HAVE_ASPACE
     TAP_ADD("caller_stack_arena", t_caller_stack_arena);
 #endif
-    TAP_ADD("mem_self_grant_nonpow2", t_selfgrant_nonpow2, SGNP_RAM);
-#if not KICKOS_HAVE_ASPACE
-    TAP_ADD("region_mode", t_region_mode, RM_RAM);
-#endif
-    TAP_ADD("domain_share", t_domain_share, DOM_RAM);
     TAP_ADD("cross_task_block", t_cross_task_block, XG_RAM);
     TAP_ADD("mmio_grant", t_mmio_grant);
 #if KICKOS_FAULT_ISOLATION
@@ -11722,9 +11800,6 @@ int main(int, char**)
 #if KICKOS_MEMORY_ENFORCED and not KICKOS_HAVE_ASPACE
     TAP_ADD_PINNED("window_ro_store", t_window_ro_store, RS_RAM);
 #endif
-#if not KICKOS_HAVE_ASPACE
-    TAP_ADD_PINNED("uncached_grant_sync", t_uncached_grant_sync, UG_RAM);
-#endif
 #undef TAP_ADD
 // Region 8.
 #if KICKOS_SELFTEST_REGION(8)
@@ -11732,6 +11807,11 @@ int main(int, char**)
 #else
 #define TAP_ADD(name, ...) TAP_ADD_ELIDED(name, __VA_ARGS__)
 #endif
+    TAP_ADD("mem_self_grant_nonpow2", t_selfgrant_nonpow2, SGNP_RAM);
+#if not KICKOS_HAVE_ASPACE
+    TAP_ADD("region_mode", t_region_mode, RM_RAM);
+#endif
+    TAP_ADD("domain_share", t_domain_share, DOM_RAM);
     TAP_ADD("caller_stack", t_caller_stack, CSTK_RAM);
 #if KICKOS_LIBC_REENT
     TAP_ADD("reent_stack", t_reent_stack, CSTK_RAM);
@@ -11773,7 +11853,7 @@ int main(int, char**)
     TAP_ADD("process_private_data", t_process_private_data, PW_RAM);
     TAP_ADD("task_siblings_share", t_task_siblings_share, SIB_RAM);
     TAP_ADD("task_handoff_readback", t_task_handoff_readback, HO_RAM);
-    TAP_ADD("task_handoff_donor_exits", t_task_handoff_donor_exits, DX_RAM);
+    TAP_ADD("task_handoff_ends_with_donor", t_task_handoff_ends_with_donor, DX_RAM);
     TAP_ADD("task_handoff_slice", t_task_handoff_slice, SL_RAM);
     TAP_ADD("reservation_teardown", t_reservation_teardown);
     TAP_ADD("frame_scrub_cross_task", t_frame_scrub_cross_task);
@@ -11884,6 +11964,16 @@ int main(int, char**)
     TAP_ADD("ipc_one_buffer_both_ends", t_ipc_one_buffer_both_ends);
     TAP_ADD("confused_deputy", t_confused_deputy, CD_RAM);
     TAP_ADD("mem_self_grant", t_selfgrant, SG_ASK);
+#undef TAP_ADD
+// Region 9.
+#if KICKOS_SELFTEST_REGION(9)
+#define TAP_ADD(name, ...) TAP_ADD_LIVE(name, __VA_ARGS__)
+#else
+#define TAP_ADD(name, ...) TAP_ADD_ELIDED(name, __VA_ARGS__)
+#endif
+#if not KICKOS_HAVE_ASPACE
+    TAP_ADD_PINNED("uncached_grant_sync", t_uncached_grant_sync, UG_RAM);
+#endif
     TAP_ADD("program_api", t_program_api);
     TAP_ADD("image_statics", t_image_statics);
 #if KICKOS_ARCH_SIM
@@ -11892,14 +11982,15 @@ int main(int, char**)
     TAP_ADD("image_preempts_creator", t_image_preempts_creator);
     TAP_ADD("image_statics_instances", t_image_statics_instances);
     TAP_ADD("image_restart_churn", t_image_restart_churn);
+    TAP_ADD("ram_comes_back", t_ram_comes_back);
 #if not KICKOS_ARCH_SIM
     TAP_ADD("image_nonblock", t_image_nonblock);
 #endif
 #undef TAP_ADD
 // A region this file cuts but the build does not know about is elided from EVERY image and
 // runs nowhere, which no plan check can see.
-#if KICKOS_SELFTEST_REGIONS != 8
-#error "this file cuts the registry into eight regions; say so in its CMakeLists"
+#if KICKOS_SELFTEST_REGIONS != 9
+#error "this file cuts the registry into nine regions; say so in its CMakeLists"
 #endif
 
     if (not st_ram_seat())

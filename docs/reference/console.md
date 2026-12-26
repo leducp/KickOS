@@ -105,7 +105,8 @@ because in the middle value the kernel must touch the device on *no* path at all
 ```
 a user write  ->  REFUSED -KOS_EBUSY in every state but KERNEL_OWNED, under the same read
 USER_OWNED    ->  DROP: the kernel touches nothing (RTT still carries the bytes)
-RECLAIMED     ->  console_write_line_owned (a driver death reclaimed the UART -> polled only)
+RECLAIMED     ->  console_write_line_owned (a driver death, or the system's end with a record
+                  held, reclaimed the UART -> polled only)
 PANICKED      ->  the polled writer, without the lock (a panic reclaimed it for good; the
                   writer is not counted, since no publish leaves PANICKED)
 KERNEL_OWNED  ->  console_tx_insert_line  (the ring's insert)
@@ -488,7 +489,7 @@ names the section above or below that carries its mechanism.
    the writer in `g_chip_writers`, so a publish drains every writer it let through. The writer
    then acts on that read and never reads the state again. The other device writes are the
    kernel's own and do not pass the gate: the ring flush of `kpanic_enter` and of
-   `kickos_terminate`, the held records the reclaim writes (`console_flush_then_reclaim`,
+   `kickos_terminate`, the held records the reclaim and the system's end write (`console_flush_then_reclaim`,
    `console_held_write_sync`) and its own line on the driver's death, the line of a refusal under the kernel lock (clause 8), and on q35
    the boot refusals and exit line `chip_q35.cc` writes with `com1_puts` ("The routing guard").
 2. **One line is one indivisible insert.** `console_tx_insert_line` copies a whole line under one
@@ -515,7 +516,8 @@ names the section above or below that carries its mechanism.
 5. **A publish hands over every line the ring accepted.** It refuses new chip writers
    (`HANDING_OFF`), flushes and disarms the ring under one `IrqLock`, drains the writers already
    counted, and stores `USER_OWNED` last ("Capability handover").
-6. **While a driver owns the UART the kernel writes nothing at it**, a fault record included:
+6. **While a driver owns the UART the kernel writes nothing at it**, a fault record included, until
+   the driver, or the system, ends:
    kernel lines drop (RTT still carries them), a fault record is held whole and handed to the
    driver between two of its receives, and a user write to the kernel console is refused
    (`-KOS_EBUSY`). A kernel write at the device beside the driver's drain interleaves with it
@@ -713,7 +715,8 @@ kernel print that still reaches the wire while a userspace driver owns the UART,
 it THROUGH THAT DRIVER: the kernel writes none of it at a device it handed away. Each
 `kprintf_record` line the reporter prints goes to the kernel console as before; from `HANDING_OFF`
 on, the chip path refuses it and the same masked read holds it in the record of the thread
-printing it instead, opening that record on its first such line. `krecord_end` ends the record.
+printing it instead, opening that record on its first such line. `krecord_close` follows its last
+line, and `krecord_end`, in the thread's exit, ends the record.
 
 - **Whole.** A record is held in the disarmed ring's storage, idle from the publish on, and a
   reader sees it only once `krecord_end` commits it, at most `KDIAG_FAULT_RECORD_MAX` bytes (285: room for a banner, a PC line and
@@ -724,33 +727,51 @@ printing it instead, opening that record on its first such line. `krecord_end` e
   inside it, keeps its tail: the lines before the publish went to the wire, the rest are held. A
   record with no room left at all is not held, and neither is any record on a console with no
   ring, an own-image AMP node or a chip that supplies no buffered backend; such a record reaches
-  RTT where the build carries RTT, and otherwise nothing. A thread slain inside its record never
-  ends it, and the slay drops it; one faulting again inside its own record adds to it.
+  RTT where the build carries RTT, and otherwise nothing. A record handed to the driver counts
+  against that room until the driver receives again, so records that come before it does have less.
+  A thread slain inside its record never
+  ends it, and the slay drops it; one slain after the last line keeps it, and its exit ends it. One
+  faulting again inside its own record adds to it.
 - **Between two receives, never inside one send.** `krecord_end` commits the record and hands it
   to a receiver already parked on the published endpoint (`cap_console_deliver`). A driver that
   is not parked, mid-write in its own drain, takes it at its next receive, ahead of every queued
   sender, and a record wider than its buffer arrives over consecutive receives with nothing in
-  between. The record therefore lands between two messages of the driver's input, and a line one
+  between. A driver is handed no more until it receives again, which says that it has written what it
+  took. The commit and the hand-over come before the thread's exit announces the end of its task, so a
+  watcher of that end sends no line ahead of the record. The record therefore lands between two messages of the driver's input, and a line one
   send carries is never split by it. A line a writer splits across sends can be; the banner opens
   with a newline of its own, so a record never shares a line with user bytes.
+- **Kept from a driver about to end.** In the thread's exit, the kernel looks up from the console's
+  task: to the thread that created it, to that thread's task, and so on. Where one of them is dying,
+  or has ended, or is the task this exit ends, the driver ends too, and might not write what it is
+  handed: no record goes to it any more. The reclaim writes them, or the system's end where that
+  comes first. So the record of the init's own fault, or of a fault in the driver's own task, does
+  not depend on the driver. It waits for the driver's end instead: lines the driver takes meanwhile
+  go ahead of it, and a task that keeps the ending threads off the CPU keeps it back.
 - **A held line never makes the faulting thread park**, and nothing waits on time.
-- **Each line reaches the wire once.** The reclaim flips the state, writes every held record and
-  empties the store under the lock the hold takes, so a line printed before it is held and
-  written by it, and a line printed after it reaches the device directly: a record the console's
-  death lands inside is written in two parts, with other lines possibly between them, and never
-  twice. The write moves nothing in the store: the committed records, the first from the line
-  after the one its reader was cut in, then each open record's lines, records in the order they
-  opened.
-- **What still loses it.** A held record a driver never received is lost when the system ends,
-  since `kickos_terminate` may not write a device the driver owns, and one the driver received is
-  lost with the rest of its ring. A driver death that reclaims the device writes what the driver
-  never took, polled (`console_on_driver_death`), and so does a panic (`kpanic_enter`); where the
-  driver had taken part of a record, that write starts at the next line of it, so the line the
-  driver was cut in is lost. The panic's write takes the lock the store is changed under, so
-  another core's change finishes first; a panic raised on the core changing the store, by a fault
-  inside the change, writes nothing held. Every walk of the store stops at an entry that does not
-  fit below its end, so a torn one is never followed off the ring, and the panic's own output is
-  never cut.
+- **Each line reaches the wire once, with one exception.** The reclaim flips the state, writes every
+  held record and empties the store under the lock the hold takes, so a line printed before it is
+  held and written by it, and a line printed after it reaches the device directly: a record the
+  console's death lands inside is written in two parts, with other lines possibly between them. The
+  write moves nothing in the store: the committed records, the first from where the driver's own
+  writes end, then each open record's lines, records in the order they opened. The exception is a
+  record the driver printed without receiving again since: a reclaim, a panic or the system's end
+  that comes then writes it a second time, for the kernel cannot see that it was printed. A driver
+  counts as having written it when its entry returns or a thread of it calls `exit()`.
+- **What still loses it.** What a driver took into a ring of its own is lost with that ring
+  where the driver ends, by its own exit included, or the system ends, before it is sent; for a
+  record the driver has not received again since, only its own exit or a reboot asked through
+  `kos_shutdown` loses it. Such a reboot writes no held record, since a chip that has no such
+  entry returns to the caller with nothing changed. A driver death that reclaims the device
+  writes what the driver had not written, polled (`console_on_driver_death`), and so do a panic
+  (`kpanic_enter`) and an ordered end of the system (`kickos_terminate`), which take the device
+  from a live driver for it. A panic takes it in every case, the system's end only where a
+  record is held. What the driver was sending stops at the bytes already in the device. Above
+  one core a driver still running on another core can mix its bytes into the record. The panic's
+  write takes the lock the store is changed under, so another core's change finishes first; a
+  panic raised on the core changing the store, by a fault inside the change, writes nothing
+  held. Every walk of the store stops at an entry that does not fit below its end, so a torn one
+  is never followed off the ring, and the panic's own output is never cut.
 - **Bounded by the ring.** Every step on the store runs under the lock, over the ring's storage,
   `KICKOS_CONSOLE_TX_SIZE` bytes, which the board sets through `KICKOS_DIAG_LINE_MAX` and no task
   can grow. A held line walks the open area at most once per open record, plus three; a commit

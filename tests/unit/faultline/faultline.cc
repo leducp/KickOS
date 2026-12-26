@@ -87,6 +87,7 @@ TEST(FaultLine, the_banner_holds_a_thirty_eight_character_thread_name)
 {
     std::string const name(38, 'n');
     expect_fits(width(KDIAG_F_THREAD_FAULT, name.c_str()));
+    expect_fits(width(KDIAG_F_INIT_FAULT, name.c_str()));
 }
 
 // A task's panic record: its banner at the same name bound, and its line at the longest message

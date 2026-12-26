@@ -51,6 +51,29 @@ def ram_align(want, manifest):
     return geometry
 
 
+def region_unit(manifest):
+    if manifest.window_rule in ("pow2", "granule"):
+        return manifest.smallest_window
+    return NO_UNIT_GRANULE
+
+
+def range_size(budget, manifest):
+    """arch_ram_range_size(): the bytes a task's range of a `budget`-byte RAM_BYTES budget holds."""
+    return budget // region_unit(manifest) * region_unit(manifest)
+
+
+def range_align(size, manifest):
+    """arch_ram_range_align()."""
+    align = region_unit(manifest)
+    if manifest.window_rule == "pow2":
+        while align * 2 <= size:
+            align = align * 2
+    stride = manifest.stack_stride
+    if stride is not None and size >= stride and stride > align:
+        align = stride
+    return align
+
+
 def pow2_ceil(want):
     power = 1
     while power < want:
@@ -104,4 +127,41 @@ class ArenaModel:
             self.gs = self.cursor
             self.ge = at
         self.cursor = at + size
+        return at
+
+
+class RangeModel:
+    """arch/common/ram_arena.h ram_arena_carve from `top` down to `floor`, with the bank `line` no range
+    runs across or None: where the last range ends, and the one kept piece [ss, se) an alignment made
+    it skip."""
+
+    def __init__(self, floor, top, line=None):
+        self.floor = floor
+        self.top = top
+        self.ss = top
+        self.se = top
+        self.line = line
+
+    def carve(self, size, align):
+        """The address a range of `size` on `align` lands at, or None where it does not fit."""
+        at = (self.se - size) // align * align
+        if at >= self.ss:
+            below = at - self.ss
+            above = self.se - at - size
+            if above > below:
+                self.ss = at + size
+            else:
+                self.se = at
+            return at
+        at = (self.top - size) // align * align
+        skipped = at + size
+        if self.line is not None and at < self.line < at + size:
+            at = (self.line - size) // align * align
+            skipped = self.line
+        if at < self.floor:
+            return None
+        if self.top - skipped > self.se - self.ss:
+            self.ss = skipped
+            self.se = self.top
+        self.top = at
         return at

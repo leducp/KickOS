@@ -347,7 +347,7 @@ namespace kickos
             kprintf_record(KDIAG_F_THREAD_CONTAINED, t->name);
             kprintf_record(KDIAG_F_FAULT_SP_LOST);
         }
-        krecord_end();
+        krecord_close();
     }
 }
 
@@ -423,7 +423,12 @@ namespace
         // kprintf_record, not kprintf: a published console DROPS the kernel chip path, and this
         // record is the one line naming the dead thread on the boards whose composition carries
         // a console driver.
-        ::kickos::kprintf_record(KDIAG_F_THREAD_FAULT, who);
+        char const* format = KDIAG_F_THREAD_FAULT;
+        if (::kickos::kernel().threads.is_root(c))
+        {
+            format = KDIAG_F_INIT_FAULT;
+        }
+        ::kickos::kprintf_record(format, who);
         if (not owned)
         {
             ::kickos::kprintf_record(KDIAG_F_FAULT_PC_LOST);
@@ -482,6 +487,6 @@ extern "C" void kickos_thread_fault_exit(void)
                   or kickos_fault_frame_on_kernel_stack(__builtin_stack_address(), 0));
 #endif
     fault_record_print(c);
-    ::kickos::krecord_end();
+    ::kickos::krecord_close();
     ::kickos::sched::exit_current(KOS_EXIT_FAULT, ::kickos::sched::EXIT_FAULTED);
 }

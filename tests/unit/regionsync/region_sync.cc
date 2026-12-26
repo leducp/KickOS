@@ -207,7 +207,7 @@ namespace
 
         uintptr_t take()
         {
-            void* const p = kickos::ram_owner_alloc(task(), BLOCK);
+            void* const p = kickos::ram_owner_take(task(), BLOCK);
             EXPECT_NE(p, nullptr);
             return reinterpret_cast<uintptr_t>(p);
         }

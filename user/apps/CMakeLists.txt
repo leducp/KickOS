@@ -63,6 +63,40 @@ function(kickos_app_system app)
   set_target_properties(${app} PROPERTIES KICKOS_APP_SYSTEM ${_system})
 endfunction()
 
+# kickos_app_ram(<out> <bytes> [<lead>])
+#   Sets <out> to <lead> and `ram_bytes: <bytes>`, the budget a composition states for a task that
+#   calls kos_ram_alloc, or to nothing where the board translates: there a block is whole pages and
+#   the default bounds no task.
+function(kickos_app_ram out bytes)
+  set(_text "")
+  if(NOT KICKOS_HAVE_ASPACE)
+    set(_text "${ARGN}ram_bytes: ${bytes}")
+  endif()
+  set(${out} "${_text}" PARENT_SCOPE)
+endfunction()
+
+# kickos_app_default_ram(<app> <bytes>)
+#   Composes <app> as the board's default composition does, its main holding <bytes> of
+#   `ram_bytes` where the board does not translate.
+function(kickos_app_default_ram app bytes)
+  set(_source "${PROJECT_SOURCE_DIR}/boards/${KICKOS_BOARD}/composition.yaml")
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_source}")
+  file(READ "${_source}" _text)
+  kickos_app_ram(_ram ${bytes})
+  if(_ram)
+    set(_main "\n    program: main\n")
+    string(FIND "${_text}" "${_main}" _at)
+    if(_at EQUAL -1 OR _text MATCHES "\n    budgets:")
+      message(FATAL_ERROR "kickos_app_default_ram(${app}): boards/${KICKOS_BOARD}/composition.yaml "
+        "runs no program main, or states budgets of its own")
+    endif()
+    string(REPLACE "${_main}" "${_main}    budgets: { ${_ram} }\n" _text "${_text}")
+  endif()
+  set(_out "${CMAKE_CURRENT_BINARY_DIR}/${app}.yaml")
+  file(CONFIGURE OUTPUT "${_out}" CONTENT "${_text}" @ONLY)
+  kickos_app_system(${app} COMPOSITION "${_out}")
+endfunction()
+
 # kickos_app_judge(<image> <judge> [ARGS <arg>...] [WINDOW <seconds>])
 #   Names the gate script, relative to the tree, that judges a silicon capture of <image> as
 #   tools/bench/bench.sh's JUDGE, and the arguments it takes after `<build> <tree> cmake`. The

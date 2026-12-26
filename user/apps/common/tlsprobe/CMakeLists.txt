@@ -10,7 +10,13 @@ target_include_directories(tlsprobe PRIVATE "${PROJECT_SOURCE_DIR}/user/apps/com
 set_source_files_properties(main.cc PROPERTIES COMPILE_OPTIONS -fno-exceptions)
 add_executable(tlsprobe_peer peer.cc)
 target_link_libraries(tlsprobe_peer PRIVATE kickos)
-kickos_app_system(tlsprobe COMPOSITION system.yaml)
+# main reserves the stack it hands a worker, half a stride, where main.cc has that worker.
+set(TLSPROBE_RAM "")
+if(NOT KICKOS_ARCH MATCHES "^(armv[67]m|rxv3)$")
+  kickos_app_ram(TLSPROBE_RAM 4096 ", ")
+endif()
+configure_file(system.yaml.in "${CMAKE_CURRENT_BINARY_DIR}/system.yaml" @ONLY)
+kickos_app_system(tlsprobe COMPOSITION "${CMAKE_CURRENT_BINARY_DIR}/system.yaml")
 kickos_emit_image(tlsprobe)
 # Six task images, where the ROM boots esptool's image format, whose segment count is bounded.
 # A single-node build only: an AMP node's slice seats fewer threads than its six tasks.

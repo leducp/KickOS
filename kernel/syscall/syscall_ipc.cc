@@ -1005,6 +1005,13 @@ namespace kickos
             }
         }
 
+        // Whether a receiver of `e` is to take a held record. None while the driver is about to end:
+        // it would end with the record unwritten, which the reclaim then writes.
+        bool held_waits(Endpoint const* e)
+        {
+            return e->console == EP_CONSOLE_SERVED and console_held_ready() != 0 and not task_console_ending();
+        }
+
         // The front of the held records, as much as `cap` takes, into a receiver's buffer and
         // metadata, badged as a stdout seat's send. Taken on a refused copy too, or every receive
         // into that buffer refuses it again; kept where the map loaded is not the receiver's
@@ -1046,7 +1053,12 @@ namespace kickos
                                                         uintptr_t badge_out, bool foreign,
                                                         DeferredWake* dw)
         {
-            if (e->console == EP_CONSOLE_SERVED and console_held_ready() != 0 and cap_len != 0)
+            // Back for more, so the driver has written what it was handed before.
+            if (e->console == EP_CONSOLE_SERVED and not foreign)
+            {
+                console_held_written();
+            }
+            if (cap_len != 0 and held_waits(e))
             {
                 return held_copy(space, user_space_of(r), buf, cap_len, badge_out, foreign);
             }
@@ -1132,7 +1144,7 @@ namespace kickos
         bool endpoint_work_waits(Endpoint const* e)
         {
             if (not e->send_waiters.empty()
-                or (e->console == EP_CONSOLE_SERVED and console_held_ready() != 0))
+                or held_waits(e))
             {
                 return true;
             }
@@ -1192,7 +1204,7 @@ namespace kickos
     void cap_console_deliver(Held held)
     {
         Endpoint* const e = cap_console_endpoint();
-        if (e == nullptr or e->console != EP_CONSOLE_SERVED or console_held_ready() == 0)
+        if (e == nullptr or not held_waits(e))
         {
             return;
         }

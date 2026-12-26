@@ -491,9 +491,12 @@ int kos_instance_find(char const* program, char const* instance);
 // of it after its first incarnation started answers -KOS_EPERM.
 // params->pins are pins the creator's task holds and lends the new one, which has them until it,
 // or a task that lent them, is dead: -KOS_EACCES for one the creator's task does not hold.
+// The new task ends with the thread that created it, and so does each task it creates in turn: a
+// thread that dies by any cause ends every task it created, as kos_task_slay does. The init's end
+// is so the end of the system.
 // Never waits: an instance whose last incarnation has ended and is not yet dead, its members
-// still running to their deaths or sweeping, or an IRQ binding the last incarnation released still
-// retiring, answers -KOS_EAGAIN, and a KOS_WATCH_INSTANCE watch reports when it can start again. A
+// still running to their deaths or sweeping, a task the last incarnation created not gone yet, or
+// an IRQ binding it released still retiring, answers -KOS_EAGAIN, and a KOS_WATCH_INSTANCE watch reports when it can start again. A
 // declared line still retiring from its last holder answers its claim the same way, and holds the
 // watch back too.
 // The params, the names, argv and its strings are read in the caller, and out_task is cleared there: a
@@ -563,7 +566,7 @@ int kos_task_create(char const* program, struct kos_task_params const* params,
 //   KOS_WATCH_INSTANCE: `source` is the number of a declared task (kos_instance_find)
 //     which the caller may create, the event KOS_INSTANCE_STARTABLE. Raised
 //     ONCE, when nothing of a past incarnation is in the way of a create any more: no member
-//     running or sweeping, no IRQ binding or declared line still retiring, no create of it under
+//     running or sweeping, no task it created still ending, no IRQ binding or declared line still retiring, no create of it under
 //     way. Armed on a live instance it waits out that incarnation. The watch, a capability of
 //     the calling thread's own table holding a reference on the notification, lands in
 //     *out_watch; kos_handle_close disarms it, and closes it once raised. That thread's death
@@ -577,15 +580,14 @@ int kos_task_create(char const* program, struct kos_task_params const* params,
 //     took the instance first.
 //   A thread parked in kos_notify_wait, or in kos_reply_recv with the notification open, on a bit
 //   a TASK watch asking for KOS_TASK_DEAD or an INSTANCE watch raises lends its priority to the
-//   threads of that task, or of that instance's last incarnation, once it has ended and until
-//   they are gone; never to a task that has not ended.
+//   threads of that task, or of that instance's last incarnation and of the tasks it created,
+//   once it has ended and until they are gone; never to a task that has not ended.
 int kos_watch(enum kos_watch_kind kind, uint32_t events, uintptr_t source, kos_cap_t notify_cap,
               kos_cap_t* out_watch);
 
 // The enum kos_task_state bits for the task `task` names, KOS_TASK_NONE for your own, or
 // -KOS_EBADF once your hold is gone, which for a task you slew is its death (kos_task_slay),
 // -KOS_EPERM for a task you did not create, -KOS_EINVAL for a misaligned `status`.
-// ORPHANED is answered for your own task alone.
 // ENDED comes first, at the end's cause, with its members stopped and possibly still tearing
 // down; DEAD, not the absence of LIVE, is the death: it is set once every member's teardown is
 // done, and a watch asking for either is raised at it. Where ENDED is set and `status` is not
@@ -664,8 +666,7 @@ static inline uint32_t kos_window_index(kos_window_t window)
 }
 // The i-th task the caller's declaration watches, the one bit i of /init/events stands for, read from record i of
 // its own /init/status. 0, or -KOS_EINVAL (a null `out`, i past the last, or no status window
-// held), -KOS_EOWNERDEAD (the init died with the record half written), `out` then untouched. A
-// record the init is writing is slept on until the write ends or the init is gone.
+// held), `out` then untouched. A record the init is writing is slept on until the write ends.
 // It names a function and its struct, as stat does, which GCC's -Wshadow reads in C++ as the
 // function hiding the struct's constructor.
 #if defined(__GNUC__)
@@ -900,12 +901,19 @@ uint64_t kos_cpu_clock_set(kos_pstate_t pstate);
 // Reservation alone grants no access. Pass it to spawn/task creation or
 // use kos_mem_self_grant. Other tasks cannot name this reservation directly.
 // On MMU systems the result is an unmapped task address; elsewhere it is
-// an owned arena block. Either way its bytes are zero. A memory window
+// an owned block of the task's range. Either way its bytes are zero. A memory window
 // reaches it at the address kos_window_get answers, which a translating board
 // chooses.
 // NULL can mean exhausted memory or reservation records, or the task's RAM_BYTES or RAM_BLOCKS
-// budget. Records are not freed: per address space on MMU, where the budget is the incarnation's;
-// elsewhere per declaration, every incarnation's blocks counting against its budget for the boot.
+// budget. No call frees one block: every block of a task goes at its end, and its next incarnation
+// has the whole budget again. For memory to free, use the heap.
+// Without an MMU, RAM_BYTES is RAM set aside for the task at boot, used or not, at one place for
+// every incarnation. It is 0 unless the composition states it, and this call then returns NULL: a
+// task that calls it takes a line such as `budgets: { ram_bytes: 4096 }`.
+// Nothing stops a device's DMA when its driver dies, so it may still write to the block it was
+// given. A driver stops its device before its first reservation. A block its creator lent it may
+// also be written after the creator's own restart, until the driver is back and has stopped the
+// device.
 void* kos_ram_alloc(size_t size);
 
 // Grant access to RAM reserved by the caller's task. Requires AUTH_MEMORY.

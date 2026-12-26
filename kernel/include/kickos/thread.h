@@ -193,6 +193,9 @@ namespace kickos
         uint8_t on_timer : 1 = 0;
         // deadline_ns is a realtime deadline, which a set of the wall clock moves.
         uint8_t timer_wall : 1 = 0;
+        // Printed a whole fault record, which its exit is to end (krecord_close). Here for the spare
+        // bit, written as the two above under IrqLock.
+        uint8_t console_kept : 1 = 0;
 
         // Assigned in thread_create (KICKOS_TID_* above); 0 is idle-only after wrap.
         uint16_t id = 0;
@@ -336,7 +339,7 @@ namespace kickos
         // Inside the kernel console's chip-writer bracket in thread context, which a slay can end
         // before its leave (kconsole_slain). Written under IrqLock by the thread itself.
         uint8_t console_writing : 1 = 0;
-        // Inside its own fault record, from the record's first line to krecord_end or the slay
+        // Inside its own fault record, from the record's first line to krecord_close or the slay
         // (kconsole_slain): the record holds the console line ahead of every other thread's.
         // Written under IrqLock by the thread itself.
         uint8_t console_record : 1 = 0;

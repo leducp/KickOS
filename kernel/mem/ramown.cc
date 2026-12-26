@@ -8,9 +8,10 @@
 #include <kickos/ampshare.h>
 #include <kickos/arch/arch.h>
 #include <kickos/budget.h>
+#include <kickos/image.h>
 #include <kickos/kruntime.h> // kmemset
 #include <kickos/pools.h>
-#include <kickos/task.h> // task_handle: the owner's identity, index AND generation
+#include <kickos/task.h>
 
 namespace kickos
 {
@@ -21,13 +22,19 @@ namespace kickos
             return pool_span(kickos_kernel_pools.ram_owners, kickos_kernel_pools.ram_owner_count);
         }
 
-        // The records below it are taken, the rest free: nothing frees a record.
+        // The first record never taken yet, and the head of the records given back, its index plus
+        // one.
         constinit InstanceLocal<uint16_t> g_fresh = {0};
+        constinit InstanceLocal<uint16_t> g_free = {0};
 
-        // The first free record, or nullptr when every one is taken. O(1).
+        // A free record, or nullptr when every one is taken. O(1).
         RamBlock* free_block()
         {
             PoolSpan<RamBlock> const all = blocks();
+            if (g_free.get() != 0)
+            {
+                return &all[g_free.get() - 1];
+            }
             if (g_fresh.get() >= all.size())
             {
                 return nullptr;
@@ -42,22 +49,114 @@ namespace kickos
                    and task_admit(owner, BudgetKind::RAM_BYTES, static_cast<uint32_t>(rsz));
         }
 
-        // `b`, the record free_block answered, is `owner`'s, and its record pays for it from here
-        // on.
-        void record(Task const* owner, RamBlock* b, uintptr_t base, uint32_t size)
+        // `b`, the record free_block answered, goes to the chain at `link`.
+        void record(uint16_t* link, RamBlock* b, uintptr_t base, uint32_t size)
         {
-            uint16_t* const head = task_ram_head(owner);
-            g_fresh.get()++;
-            *b = RamBlock{base, size, task_handle(owner)};
-            b->next = *head;
-            *head = static_cast<uint16_t>(b - blocks().begin() + 1);
+            if (g_free.get() != 0)
+            {
+                g_free.get() = b->next;
+            }
+            else
+            {
+                g_fresh.get()++;
+            }
+            *b = RamBlock{base, size};
+            b->next = *link;
+            *link = static_cast<uint16_t>(b - blocks().begin() + 1);
         }
+
+        // The highest place for `rsz` bytes on `ralign` in [base, base + size) between the blocks
+        // chained at `*link`, and in `*link` where it goes on the chain; 0 where none fits. From the
+        // top down, so what is left of a range in power-of-two mode is a run of ever larger blocks
+        // towards its aligned base, which holds any block no larger than their sum. O(the blocks).
+        // A task with no range has base 0.
+        uintptr_t place(uintptr_t base, size_t size, size_t rsz, size_t ralign, uint16_t** link)
+        {
+            if (base == 0)
+            {
+                return 0;
+            }
+            RamBlock* const all = blocks().begin();
+            uintptr_t top = base + size;
+            while (true)
+            {
+                uint16_t const below = **link;
+                uintptr_t floor = base;
+                if (below != 0)
+                {
+                    floor = all[below - 1].base + all[below - 1].size;
+                }
+                if (top - floor >= rsz)
+                {
+                    uintptr_t const at = (top - rsz) & ~static_cast<uintptr_t>(ralign - 1u);
+                    if (at >= floor)
+                    {
+                        return at;
+                    }
+                }
+                if (below == 0)
+                {
+                    return 0;
+                }
+                top = all[below - 1].base;
+                *link = &all[below - 1].next;
+            }
+        }
+
+        // The bytes of `t`'s range.
+        size_t range_size(Task const* t)
+        {
+            return arch_ram_range_size(task_budget(t, BudgetKind::RAM_BYTES));
+        }
+    }
+
+    bool ram_ranges_carve()
+    {
+        for (size_t align = ~(~static_cast<size_t>(0) >> 1); align != 0; align = align >> 1)
+        {
+            for (size_t d = 0; d < image_decl_count(); d++)
+            {
+                Task const* const t = task_decl_record(d);
+                size_t const size = range_size(t);
+                if (size == 0 or arch_ram_range_align(size) != align)
+                {
+                    continue;
+                }
+                void* const at = arch_ram_carve(size, align);
+                if (at == nullptr)
+                {
+                    return false;
+                }
+                *task_ram_base(t) = reinterpret_cast<uintptr_t>(at);
+            }
+        }
+        return true;
+    }
+
+    void ram_range_reset(Task const* owner)
+    {
+        uint16_t* const head = task_ram_head(owner);
+        if (*head == 0)
+        {
+            return;
+        }
+        RamBlock* const all = blocks().begin();
+        RamBlock* b = &all[*head - 1];
+        b->size = 0;
+        while (b->next != 0)
+        {
+            b = &all[b->next - 1];
+            b->size = 0;
+        }
+        b->next = g_free.get();
+        g_free.get() = *head;
+        *head = 0;
     }
 
     void* ram_owner_alloc(Task const* owner, size_t size)
     {
-        kos_task_t const tag = task_handle(owner);
-        if (tag == KOS_TASK_NONE or size == 0)
+        uint16_t* link = task_ram_head(owner);
+        if (link == nullptr or size == 0)
         {
             return nullptr;
         }
@@ -66,9 +165,9 @@ namespace kickos
         {
             return nullptr; // an extent RamBlock::size cannot hold, never a truncated one
         }
-        // The budget and the slot before the arena is spent: the allocator never takes a block
-        // back, so recording after allocating would drain the arena one lost block per call once
-        // the table filled.
+        // The budget and the slot before the arena is spent: it never takes a block of root's
+        // back, so recording after allocating would drain it one lost block per call once the
+        // table filled.
         if (not admit(owner, rsz))
         {
             return nullptr;
@@ -78,22 +177,44 @@ namespace kickos
         {
             return nullptr;
         }
-        void* const p = arch_ram_alloc(size);
-        if (p == nullptr)
+        uintptr_t at = 0;
+        if (task_decl_of(owner) < 0)
+        {
+            at = reinterpret_cast<uintptr_t>(arch_ram_alloc(size));
+        }
+        else
+        {
+            at = place(*task_ram_base(owner), range_size(owner), rsz, arch_ram_region_align(size),
+                       &link);
+        }
+        if (at == 0)
         {
             return nullptr;
         }
         // The size the allocator reserved, the request rounded to a describable region:
         // recording the request would refuse a self-grant of the block at the extent the
         // descriptor covers.
-        record(owner, slot, reinterpret_cast<uintptr_t>(p), static_cast<uint32_t>(rsz));
-        return p;
+        record(link, slot, at, static_cast<uint32_t>(rsz));
+        return reinterpret_cast<void*>(at);
+    }
+
+    void ram_owner_open(Task const* owner, void* base)
+    {
+        RamBlock* const all = blocks().begin();
+        for (uint16_t at = *task_ram_head(owner); at != 0; at = all[at - 1].next)
+        {
+            if (all[at - 1].base == reinterpret_cast<uintptr_t>(base))
+            {
+                all[at - 1].open = true;
+                return;
+            }
+        }
     }
 
     bool ram_owner_nameable(Task const* owner, uintptr_t base, size_t size)
     {
-        kos_task_t const tag = task_handle(owner);
-        if (tag == KOS_TASK_NONE or size == 0)
+        uint16_t const* const head = task_ram_head(owner);
+        if (head == nullptr or size == 0)
         {
             return false;
         }
@@ -107,13 +228,12 @@ namespace kickos
         {
             return false; // the committed window wraps
         }
-        // The record's chain holds every incarnation's blocks; only this one's are nameable.
         // O(the record's blocks).
         RamBlock const* const all = blocks().begin();
-        for (uint16_t at = *task_ram_head(owner); at != 0; at = all[at - 1].next)
+        for (uint16_t at = *head; at != 0; at = all[at - 1].next)
         {
             RamBlock const& b = all[at - 1];
-            if (b.owner == tag and base >= b.base and last <= b.base + b.size - 1u)
+            if (b.open and base >= b.base and last <= b.base + b.size - 1u)
             {
                 return true;
             }
@@ -149,8 +269,8 @@ namespace kickos
 #if KICKOS_AMP_SHARE
     bool ram_owner_seat(Task const* owner, uintptr_t base, size_t size)
     {
-        kos_task_t const tag = task_handle(owner);
-        if (tag == KOS_TASK_NONE or size == 0 or arch_ram_region_size(size) != size
+        uint16_t* const head = task_ram_head(owner);
+        if (head == nullptr or size == 0 or arch_ram_region_size(size) != size
             or size != static_cast<size_t>(static_cast<uint32_t>(size))
             or not arch_ram_region_admissible(base, size))
         {
@@ -165,7 +285,8 @@ namespace kickos
         {
             return false;
         }
-        record(owner, b, base, static_cast<uint32_t>(size));
+        record(head, b, base, static_cast<uint32_t>(size));
+        b->open = true;
         return true;
     }
 #endif

@@ -85,6 +85,7 @@ TEST(ConsoleHeld, TakingEverythingFinishedLeavesTheOpenRecordWhole)
             ASSERT_EQ(first, text("t1", 0x100u));
             kickos::IrqLock lock;
             console_held_take(static_cast<uint32_t>(first.size()));
+            console_held_written();
         }
         kickos::kprintf_fault(kPc, 0x200u);
         kickos::kprintf_fault(kAddr, 0x201u);
@@ -114,6 +115,7 @@ TEST(ConsoleHeld, RecordsTheDriverHasNotTakenQueueInOrder)
             all += part;
             kickos::IrqLock lock;
             console_held_take(static_cast<uint32_t>(part.size()));
+            console_held_written();
         }
         EXPECT_EQ(all, text("t1", 0x100u) + text("t2", 0x200u));
     });
@@ -298,9 +300,8 @@ TEST(ConsoleHeld, ARecordAcrossAPublishKeepsItsTail)
     });
 }
 
-// The driver took part of a record's first line and died: what the reclaim writes starts at the
-// next line, never inside one.
-TEST(ConsoleHeld, AReclaimAfterAPartTakenStartsOnALine)
+// The driver wrote part of a record's first line and died: the reclaim writes the rest of it.
+TEST(ConsoleHeld, AReclaimAfterAPartWrittenGoesOnFromThere)
 {
     run_isolated([]() {
         consoleseam::reset(kRing);
@@ -309,10 +310,50 @@ TEST(ConsoleHeld, AReclaimAfterAPartTakenStartsOnALine)
         {
             kickos::IrqLock lock;
             console_held_take(5u);
+            console_held_written();
         }
         task_ends();
-        EXPECT_EQ(consoleseam::wire(), "  PC=0x100\n  ADDR=0x101\n" + kReclaimed);
+        EXPECT_EQ(consoleseam::wire(), text("t1", 0x100u).substr(5u) + kReclaimed);
         EXPECT_EQ(held(), "");
+    });
+}
+
+// A driver handed a record is given nothing more until it has written it, and one that dies first
+// leaves it to the reclaim, whole and ahead of the next.
+TEST(ConsoleHeld, AReclaimWritesWhatTheDriverWasHandedAndNeverWrote)
+{
+    run_isolated([]() {
+        consoleseam::reset(kRing * 2u);
+        publish();
+        record("t1", 0x100u);
+        record("t2", 0x200u);
+        {
+            kickos::IrqLock lock;
+            console_held_take(console_held_ready());
+        }
+        EXPECT_EQ(held(), "") << "a second record was handed over the first";
+        task_ends();
+        EXPECT_EQ(consoleseam::wire(), text("t1", 0x100u) + text("t2", 0x200u) + kReclaimed);
+        EXPECT_EQ(held(), "");
+    });
+}
+
+// Slain between its record's last line and its exit: the record is whole, and the exit hands it on.
+TEST(ConsoleHeld, ARecordClosedBeforeTheSlayIsHandedOnWhole)
+{
+    run_isolated([]() {
+        consoleseam::reset(kRing);
+        publish();
+        consoleseam::g_current = thread(1);
+        kickos::kprintf_fault(kHead, "t1");
+        kickos::kprintf_fault(kPc, 0x100u);
+        kickos::kprintf_fault(kAddr, 0x101u);
+        kickos::krecord_close();
+        EXPECT_EQ(held(), "") << "handed on before the exit has marked the death";
+        kickos::kconsole_slain();
+        kickos::krecord_end();
+        EXPECT_EQ(held(), text("t1", 0x100u));
+        EXPECT_EQ(consoleseam::g_deliveries, 1u);
     });
 }
 

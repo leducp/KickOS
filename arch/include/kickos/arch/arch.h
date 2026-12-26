@@ -557,6 +557,44 @@ static inline size_t arch_ram_region_align(size_t want)
     return geometry;
 }
 
+// The bytes a task's range of a `want`-byte budget holds: whole units of a region, never more than
+// the budget, so blocks within it always count the same in both.
+static inline size_t arch_ram_range_size(size_t want)
+{
+    size_t unit = arch_mpu_min_region();
+    if (unit == 0)
+    {
+        unit = 16u;
+    }
+    return want & ~(unit - 1u);
+}
+
+// The alignment of a range of `size` bytes: in power-of-two mode the largest power of two it holds,
+// on which every split of it into blocks placed from the top down fits, whatever their order.
+static inline size_t arch_ram_range_align(size_t size)
+{
+    size_t const min = arch_mpu_min_region();
+    size_t align = 16u;
+    if (min != 0)
+    {
+        align = min;
+        if (arch_mpu_region_pow2() != 0)
+        {
+            while (align <= size / 2u)
+            {
+                align = align << 1;
+            }
+        }
+    }
+#if KICKOS_TLS && KICKOS_TLS_FROM_SP
+    if (size >= KICKOS_TLS_STRIDE and KICKOS_TLS_STRIDE > align)
+    {
+        return KICKOS_TLS_STRIDE;
+    }
+#endif
+    return align;
+}
+
 // True iff a RAM block at (base,size) is nameable by one descriptor. The RAM test;
 // arch_mpu_region_encodable is the MMIO one.
 static inline bool arch_ram_region_admissible(uintptr_t base, size_t size)
@@ -591,6 +629,10 @@ static inline bool arch_ram_region_admissible(uintptr_t base, size_t size)
 uintptr_t arch_ram_base(void);
 size_t arch_ram_size(void);
 void* arch_ram_alloc(size_t size);
+// `size` bytes on `align`, a power of two, off the top of that arena for the life of the system:
+// arch_ram_alloc ends below them from here on. Null, and nothing taken, where they do not fit above
+// its blocks. For the boot, on a backend that does not translate.
+void* arch_ram_carve(size_t size, size_t align);
 
 // Fill up to max shared application regions: code RX and image `image`'s static data RW/NX.
 // Return their count, or zero if none are modeled. The kernel prepends these

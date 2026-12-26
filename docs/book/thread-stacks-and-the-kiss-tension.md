@@ -97,18 +97,21 @@ unprivileged spawn/exit loop just recycles the same block). Allocation is O(1) a
 fragmentation-free. It is a few lines -- because the constraint (one size class) did
 the work the general allocator's machinery would have.
 
-The general freeing allocator is still the right tool for *arbitrary* allocations
-(`ram_alloc`). But the kernel does not need it to own stacks well -- and shipping the
+The general freeing allocator is still the right tool for *arbitrary* allocations: it is the C heap,
+in the library. But the kernel does not need it to own stacks well -- and shipping the
 small, scoped version instead of the big, general one is the KISS move.
 
 ## And the escape hatch: userspace owns its stacks
 
 The kernel owning stacks at all is itself a convenience, not a necessity. The only
 stacks the kernel *must* own are its own two threads -- **idle** and **root/main** --
-which are static, build-time-sized buffers. Every other stack is a userspace concern:
-an app can hand `spawn` its own buffer, taken from `kos_ram_alloc`, and control the memory
-entirely. Apps that want deterministic, self-owned memory use it; apps that just want a thread
-use the convenient path and get the free-list.
+which are static, build-time-sized buffers. Every other stack is a userspace concern: an
+app can hand `spawn` its own buffer, taken from `kos_ram_alloc`, and control the memory
+entirely. That memory never comes back one block at a time either. Each task's blocks
+sit in one range of the arena, as large as the `ram_bytes` its composition states, and
+the whole range is free again when the task ends: one more allocator that stays simple
+because the problem was made smaller. Apps that want deterministic, self-owned memory
+use it; apps that just want a thread use the convenient path and get the free-list.
 
 ## The lesson
 

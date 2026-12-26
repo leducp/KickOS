@@ -7,7 +7,7 @@
 
 version: 1
 stdout: kernel
-ends: main
+ends: main@USERBENCH_HEAP@
 
 tasks:
   - name: main
@@ -15,7 +15,7 @@ tasks:
     priority: 2
     ceiling: 31
     authority: [memory, system, tasks, irq]
-    budgets: { threads: @_userbench_threads@ }
+    budgets: { threads: @_userbench_threads@@USERBENCH_RAM@ }
 
   # Two tasks over one program, started by main's cross-task rows.
   - name: xa

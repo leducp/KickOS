@@ -23,6 +23,7 @@ namespace kickos
     {
         inline constexpr char const kBootIdleStack[] = "kmain: no arena for the idle stack";
         inline constexpr char const kBootRootStack[] = "kmain: no arena for the root stack";
+        inline constexpr char const kBootRamRange[] = "kmain: no arena for a task's ram_bytes";
         inline constexpr char const kBootRootRun[] = "kmain: no capability run for root";
         inline constexpr char const kConsoleAttach[] = "console_buffer_init: irq_attach failed";
         // The kernel's line on the device a published console driver's death gave back.
@@ -190,6 +191,8 @@ namespace kickos
 // The room a held fault record reserves: its banner, a PC line and an ADDR line.
 #define KDIAG_FAULT_RECORD_MAX (3 * (KDIAG_FAULT_LINE_MAX - 1))
 #define KDIAG_F_THREAD_FAULT "\n=== THREAD FAULT === thread '%s' killed, system continues\n"
+// The init's: its end is the system's.
+#define KDIAG_F_INIT_FAULT "\n=== THREAD FAULT === thread '%s' killed, system ends\n"
 #define KDIAG_F_FAULT_PC_LOST "  PC lost to a later fault\n"
 #define KDIAG_F_FAULT_PC      "  PC=%p\n"
 #define KDIAG_F_FAULT_PC_STAT "  PC=%p %s=0x%llx\n"

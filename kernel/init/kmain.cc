@@ -15,6 +15,7 @@
 #include <kickos/klock.h>
 #include <kickos/klink.h>
 #include <kickos/pool_storage.h>
+#include <kickos/ramown.h>
 #include <kickos/reent.h>
 #include <kickos/time.h>
 #include <kickos/irq.h>
@@ -298,6 +299,10 @@ namespace kickos
         void* const root_stack =
             boot_stack_alloc(KICKOS_ROOT_STACK_SIZE, diag::kBootRootStack);
         size_t const root_stack_size = KICKOS_ROOT_STACK_SIZE;
+        if (not ram_ranges_carve())
+        {
+            kpanic(diag::kBootRamRange);
+        }
 #endif
 
 #if KICKOS_KERNEL_STACKS

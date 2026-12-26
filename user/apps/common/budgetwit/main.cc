@@ -78,7 +78,7 @@ namespace
         return heard and kickos::apps::wait_dead(t, &status, DEAD_BOUND) == 0;
     }
 
-    // Starts `relaunch` until a start's block is refused: the start that was, or -1.
+    // Starts `relaunch` until a start's block is refused or dirty: the start that was, or -1.
     int relaunch_until_refused(kos_cap_t ep, int cap)
     {
         char const* argv[] = {"peer", "relaunch", nullptr};
@@ -224,17 +224,10 @@ int main(int, char**)
                   "a kos_ram_alloc past the task's RAM_BYTES budget answers NULL");
     harness.check(ram_ran and r.count == RAM_BLOCKS_BUDGET,
                   "the block past the task's RAM_BLOCKS budget answers NULL");
-#if KICKOS_HAVE_ASPACE
-    int const refused = relaunch_until_refused(ep, RELAUNCH_BLOCKS + 2);
+    int const refused = relaunch_until_refused(ep, RELAUNCH_STARTS);
     harness.note_rc("the relaunch refused at start", refused);
-    harness.check(refused == -1, "each incarnation of a translating board's task has its whole RAM "
-                                 "budget");
-#else
-    int const refused = relaunch_until_refused(ep, RELAUNCH_CAP);
-    harness.note_rc("the relaunch refused at start", refused);
-    harness.check(refused == RELAUNCH_BLOCKS,
-                  "a declaration that allocates at every start is refused past its lifetime budget");
-#endif
+    harness.check(refused == -1,
+                  "a task that reserves its whole budget at every start finds it again, cleared");
     Report one{-1, -1, 0, 0, 0, 0, 0};
     harness.check(run("sibling", "one", ep, KOS_CAP_NONE, &one) and one.rc == 0 and one.count == 1,
                   "and a sibling's spawn still succeeds");

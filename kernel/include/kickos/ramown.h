@@ -6,12 +6,14 @@
 // in-arena range is admissible to every caller. The translating twin is the space's own
 // VirtualRanges (vrange.h).
 //
+// Each declaration has one range of the arena, its RAM_BYTES budget, carved at boot for the life
+// of the system. Its blocks are placed inside, and all of them go at once when its next
+// incarnation is created: by then no thread that could reach the range is left. Root, the init,
+// never restarts and has no range: it takes its blocks from the arena itself, for good.
+//
 // Total over an address no block describes: that is nobody's reservation. The kernel's own
 // arena blocks (boot stacks, the thread pool's default stacks, the sim's guard page) reach
 // arch_ram_alloc directly and are recorded nowhere, which is what stops a caller naming one.
-//
-// Nothing frees a record, as nothing gives an arena block back. A dead task's blocks stay
-// recorded with no owner (free_task clears it), so they are nameable by nobody.
 
 #ifndef KICKOS_RAMOWN_H
 #define KICKOS_RAMOWN_H
@@ -55,23 +57,37 @@ namespace kickos
     {
         uintptr_t base = 0;
         // 0: a free slot. Every member's default is zero so the table stays in .bss, and a
-        // free slot spans nothing and names no task.
+        // free slot spans nothing.
         uint32_t size = 0;
-        kos_task_t owner = KOS_TASK_NONE;
-        // The next record the same task record pays for, its index plus one (task_ram_head).
+        // The next record the same task record pays for, its index plus one (task_ram_head), from
+        // the highest block of a range down; of a free slot, the next free one.
         uint16_t next = 0;
+        // Cleared, so its task may name it (ram_owner_open).
+        bool open = false;
 #if KICKOS_ARCH_ARENA_DCACHE
         bool sync_owed = false;
 #endif
     };
 
-    // The arena allocation and its ownership record, which cannot be taken apart: a block
-    // handed out with no owner is nameable by nobody and lost for the life of the image.
-    // Null when either the arena or the table is exhausted, and the arm that fails spends
+    // The range of every declaration that states RAM_BYTES, those on the largest alignment first,
+    // from the top of the arena down. False where the arena does not hold them. Boot, once.
+    bool ram_ranges_carve();
+
+    // Every block of `owner`'s range goes back at once. O(its blocks). Caller holds IrqLock and
+    // has found nothing of the last incarnation in the way (task_decl_in_the_way).
+    void ram_range_reset(Task const* owner);
+
+    // The allocation and its ownership record, which cannot be taken apart: a block handed out
+    // with no record is nameable by nobody. The block is not cleared and names nobody until
+    // ram_owner_open: an allocating thread slain in between leaves it counted and unreachable.
+    // Null when either the range (root's arena) or the table is exhausted, and the arm that fails spends
     // nothing; kos_ram_alloc has no route out for an errno, so the two are indistinguishable.
     //
-    // Caller holds IrqLock: the bump pointer and this table are read-modify-written together.
+    // Caller holds IrqLock.
     void* ram_owner_alloc(Task const* owner, size_t size);
+    // `owner`'s block at `base`, cleared since its allocation, can be named by it from here on.
+    // Caller holds IrqLock.
+    void ram_owner_open(Task const* owner, void* base);
 
     // Whether [base, base + size) as it will be committed (ram_grant_extent) lies inside one
     // block `owner` reserved: on a base+limit backend the rounding can carry an interior base

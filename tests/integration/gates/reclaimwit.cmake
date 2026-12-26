@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: CECILL-C
 # Copyright (c) 2026 Philippe Leduc
 
-# The console-reclaim gates, one per mode, riding `reclaimwit` and `reclaimwit_drain`.
+# The console-reclaim gates, one per mode, riding `reclaimwit`, `reclaimwit_drain` and `reclaimwit_init`.
 
 if(NOT TARGET reclaimwit)
   return()
@@ -22,4 +22,9 @@ else()
     SCRIPT "${_reclaimwit_script}" ARGS park)
   kickos_add_qemu_test(NAME ${_tag}_reclaimwit_drain TARGET reclaimwit_drain
     SCRIPT "${_reclaimwit_script}" ARGS drain)
+endif()
+if(TARGET reclaimwit_init)
+  kickos_app_judge(reclaimwit_init tests/integration/check_reclaimwit.sh ARGS init)
+  kickos_add_qemu_test(NAME ${_tag}_reclaimwit_init TARGET reclaimwit_init
+    SCRIPT "${_reclaimwit_script}" ARGS init)
 endif()

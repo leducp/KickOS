@@ -86,17 +86,18 @@
  *                    incoming frame.
  *   _SYS_FAST     0  the same epilogue, kept a macro of its own because it is a distinct SITE
  *                    with its own guard.
- *   _SYSK       796  ENFORCED over 528 measured, as headroom. THE PANIC REPORTER IS NOT ON
+ *   _SYSK       796  ENFORCED over 636 measured, as headroom. THE PANIC REPORTER IS NOT ON
  *                    THIS CHAIN: kpanic leaves this stack before it prints
  *                    (kickos_panic_stack_enter, switch.S). kickos_ipc_fastpath is the other
  *                    root and is dominated. rx72m sets the measurement, a server killed at its
- *                    receive, whose end refuses the senders of its endpoint:
- *                    syscall_dispatch[56] -> endpoint_reply_recv[132] -> exit_current[44]
- *                    -> cap_teardown[36] -> teardown_entry[48] -> obj_close_protocol[24]
- *                    -> endpoint_rights_dropped[32] -> refuse_senders[28] -> wake_no_resched[8]
- *                    -> watch_lend_settle[4] -> pi_drain_deaths[36] -> pi_settle_from[8]
- *                    -> notify_lend_owe[24] -> start_watch_owe_into[36] -> task_decl_dying[8]
- *                    -> task_ended[4]. arch_rxv3.cc refuses a create of more than 9 grants.
+ *                    receive that had handed the console over, whose end undoes it:
+ *                    syscall_dispatch[56] -> endpoint_reply_recv[132] -> exit_current[52]
+ *                    -> console_handover_undo[32] -> cap_stdout_restore[60]
+ *                    -> endpoint_pair_waiting[44] -> endpoint_take[52]
+ *                    -> callers_refuse_above_plain[40] -> DeferredWake::wake[20]
+ *                    -> wake_no_resched[8] -> watch_lend_settle[4] -> pi_drain_deaths[36]
+ *                    -> pi_settle_from[8] -> notify_lend_owe[24] -> start_watch_owe_into[32]
+ *                    -> task_decl_dying_owe[32] -> task_watch_lend_owe[4]. arch_rxv3.cc refuses a create of more than 9 grants.
  *                    ONE FIGURE COVERS EVERY POSTURE, as rv32imac's _SYS does.
  *
  * ENFORCED figures are those measurements rounded up to 64, or above them as headroom where a
@@ -132,18 +133,13 @@
 
 /* The measured descent of the two stubs a dying thread runs PRIVILEGED on its own KERNEL
  * BLOCK, kickos_fault_stack_top answering with ctx.kernel_sp: kickos_thread_fault_exit and
- * kickos_thread_slay_exit. 424 on rx72m, the slay stub's contained-stack record included: the
- * fault stub's record line descends the priority settle of the wake that ends its console
- * write:
- *   kickos_thread_fault_exit[8] -> fault_record_print[64] -> kprintf_record[24]
- *   -> kvprintf_fault[108] -> console_emit[32] -> console_chip_writer_leave[8]
- *   -> console_wake[24] -> wake[8] -> wake_no_resched[8] -> watch_lend_settle[4]
- *   -> pi_drain_deaths[40] -> pi_settle_from[24] -> notify_lend_owe[24]
- *   -> start_watch_owe_into[36] -> task_decl_dying[8] -> task_ended[4]
+ * kickos_thread_slay_exit. 464 on rx72m, the exit of a thread that had handed the console over:
+ *   kickos_thread_slay_exit[8] -> kickos_thread_fault_exit[8] -> exit_current[52]
+ *   -> console_handover_undo[32], then down the _SYSK chain above
  *
- * Rounded like a thread-stack figure because it never binds: 236 + 448 = 684 against 1052
- * usable, where SYSK asks 1040. 448 is enforced over the 424 measured. */
-#define KICKOS_RX_TRAP_KERNEL_DEPTH_EXITK 448
+ * Rounded like a thread-stack figure because it never binds: 236 + 512 = 748 against 1052
+ * usable, where SYSK asks 1040. */
+#define KICKOS_RX_TRAP_KERNEL_DEPTH_EXITK 512
 
 /* What each guard enforces: room below the USP, in bytes.
  *

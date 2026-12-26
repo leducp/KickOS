@@ -279,6 +279,10 @@ extern "C"
         kickos::testfix::g_held_off = kickos::testfix::g_held_off + n;
     }
 
+    void console_held_written(void)
+    {
+    }
+
     // Always fail shutdown so exit(0) cannot hide unrun tests.
     // Tests of last-thread exit must keep another thread live.
     void kickos_terminate(int status)
@@ -321,7 +325,11 @@ namespace kickos
 {
 #if not KSEAM_REAL_CONSOLE
     // Link-only stubs: a record here never reaches a console.
-    void krecord_end(void)
+    void krecord_end(Task const*)
+    {
+    }
+
+    void krecord_close(void)
     {
     }
 
