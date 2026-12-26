@@ -501,6 +501,8 @@ names the section above or below that carries its mechanism.
    it and a kernel line that finds it taken, an interrupt's included, dropped. A path that splits
    a line across two inserts, or writes a line's bytes outside one `IrqLock` span or that
    ownership, puts one producer's bytes inside another's line ("The buffered path").
+   One case does so on purpose: a fault record, on a console with no active ring, cuts into the line
+   another thread is writing. The record starts on a new line.
 3. **The ring drains.** Its consumer is the TX-empty ISR on a backend that has one, and every
    producer until its own line has left on a backend that does not (`irq_line < 0`). The TX ISR
    sits in the `IrqLock`-maskable device band (`PRIO_DEVICE`), so the producer's publish and prime

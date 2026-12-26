@@ -131,6 +131,11 @@ another test red, or the entry says what is lost.
       the device can then write into any task's memory. No driver of the tree is in this case. It must be solved before the
       first driver with DMA on the i.MX 8M Plus.
 
+- [ ] **The sim sometimes stalls.** `sim_published_console` normally takes about one second. It passed its limit of 60 s in one CI
+      run, and 7 of 48 runs started together were still going after 40 s. Each of them was in `mprotect`, at the
+      entry of a system call, and none was asleep. The cause is not known. To do: catch one alive, and read its CPU time, its
+      signals and its host calls.
+
 ### Creating a task
 
 What the steps M11.8.6 to M11.9.3 of `roadmap.md` still have to settle.
