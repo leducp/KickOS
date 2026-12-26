@@ -62,8 +62,8 @@
 # loader's bytes and zeros to the window's end, in section .kickos_images at
 # __kickos_image<n>_store, which the kernel's script places among the kernel's pages. The kernel's
 # script includes kickos_image_table.ld, every image's header address, and kickos_image_frames.ld,
-# per image its code span, window and thread-local segment and the delta taking an address of
-# each span to its frame, past the address of __kickos_image_frames_anchor. The kernel's link is
+# per image its code span and window and the delta taking an address of each span to its frame,
+# past the address of __kickos_image_frames_anchor. The kernel's link is
 # the command's kernel group, its symbol definitions and its -T script, and writes the command's
 # output.
 #
@@ -72,6 +72,10 @@
 # program's own offsets from its first byte, at an address firmware chooses: .kimg0t the text,
 # .kimg0d the data, .kimg0b the bss and heap; the later images' objects are in .kimgs. An alias
 # then names the kernel's view as an offset from __kickos_image0_load_start, which is the anchor.
+#
+# Every final link but --partial and --program ends with the check of each program's header and
+# declarations over what it wrote (image_check.py, beside this file): a rule broken names the
+# program, and leaves no output.
 #
 # In <kernel objects file>, the objects after a `--kernel-only` line ride the command too, and
 # only the kernel's link takes them.
@@ -93,6 +97,12 @@ import re
 import struct
 import subprocess
 import sys
+
+# Run with -I, which leaves this file's folder out of the path; a link writes nothing into it.
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.dont_write_bytecode = True
+
+import image_check
 
 BEGIN = '--kickos-image-link-needs-kickos_image_link'
 END = '--kickos-image-link-end'
@@ -544,6 +554,29 @@ def code_end(nm, path):
     return None
 
 
+def check_programs(nm, out, programs=None, tasks=None):
+    """Removes `out` and stops where a program or a declaration of it breaks a rule. The global
+    symbols of `out`, {name: value}, as nm spells them."""
+    image = out
+    written = [out]
+    if os.path.exists(out + '.elf'):
+        # x86_64's image is no ELF file; its ELF twin holds the same bytes at the same addresses.
+        image = out + '.elf'
+        written += [image, out + '.map']
+    held = False
+    try:
+        names = image_check.symbols(nm, image)
+        image_check.check(image, names, programs, tasks)
+        held = True
+    except image_check.Refused as e:
+        fail(os.path.basename(out) + ': ' + str(e))
+    finally:
+        for path in written:
+            if not held and os.path.exists(path):
+                os.remove(path)
+    return names
+
+
 def symbols(nm, path, flags):
     r = subprocess.run([nm] + flags + [path], capture_output=True, text=True)
     if r.returncode != 0:
@@ -682,6 +715,7 @@ def host_main(own, cmd, programs):
     table = host_table(cc, kimg, len(objs))
     run([cc] + both + final_only + objs + [table, '-o', out] + kernel_inputs + libs,
         'the final link')
+    check_programs(nm, out, tasks=tasks)
 
 
 def digest_of(paths):
@@ -814,16 +848,12 @@ def pe_fragment(kimg, ld, objcopy, program, segments):
     return image, lines, base
 
 
-SPAN_NAMES = ('__kickos_app_rom_start', '__kickos_app_rom_end', '__kickos_app_sram_start',
-              '__kickos_app_sram_end', '__kickos_tls_segment_start', '__kickos_tls_segment_end')
-
-
 def image_spans(program, values):
     """(rom_lo, rom_hi, sram_lo, sram_hi, tls_lo, tls_hi) the program at `program` states."""
-    missing = [name for name in SPAN_NAMES if name not in values]
+    missing = [name for name in image_check.SPAN_NAMES if name not in values]
     if missing:
         fail(program + ': states no ' + ' '.join(missing))
-    spans = tuple(values[name] for name in SPAN_NAMES)
+    spans = tuple(values[name] for name in image_check.SPAN_NAMES)
     # The kernel takes an address past the window's start for a window byte.
     if spans[2] % PAGE or spans[0] % PAGE or spans[1] > spans[2]:
         fail(program + ': its code span and its window do not each start on a page, in that order')
@@ -912,7 +942,7 @@ def embed(driver, objcopy, nm, names_file, kernel_objects, kernel_only, entries,
     image_inputs = [t for t in image_inputs if os.path.abspath(t) not in only]
     parts, _ = partition(nm, image_inputs)
     flags = {}
-    program_parts(nm, parts, image_inputs, bound, flags, only)
+    tasks = program_parts(nm, parts, image_inputs, bound, flags, only)
     # Both links take the command's symbol definitions. The program takes its link-time assert
     # scripts; the kernel takes its -T script and its map.
     program_own = []
@@ -1101,8 +1131,7 @@ def embed(driver, objcopy, nm, names_file, kernel_objects, kernel_only, entries,
                                   ' + 0x%x - 0x%x' % (label, off, va))
         rows += ['/* Image %d, %s. */' % (n, os.path.basename(program)),
                  'QUAD(0x%x); QUAD(0x%x); QUAD(%s);' % (sp[0], sp[1], deltas[0]),
-                 'QUAD(0x%x); QUAD(0x%x); QUAD(%s);' % (sp[2], sp[3], deltas[1]),
-                 'QUAD(0x%x); QUAD(0x%x);' % (sp[4], sp[5])]
+                 'QUAD(0x%x); QUAD(0x%x); QUAD(%s);' % (sp[2], sp[3], deltas[1])]
     with open(frames, 'w') as fh:
         fh.write('\n'.join(rows) + '\n')
     with open(table, 'w') as fh:
@@ -1146,7 +1175,7 @@ def embed(driver, objcopy, nm, names_file, kernel_objects, kernel_only, entries,
 
     # What a program's own link left undefined, a weak reference, is what one link of the
     # kernel and the image would have bound.
-    taken = {name for _, name in symbols(nm, out, ['-g', '--defined-only'])}
+    taken = set(check_programs(nm, out, [(p[0], p[2][HEADER], p[4]) for p in programs], tasks))
     for n, (_, raw, values, _, _) in enumerate(programs):
         left = {name for _, name in symbols(nm, raw, ['-u'])} - set(values)
         bound = sorted((left & taken) - entries)
@@ -1208,7 +1237,7 @@ def main(argv):
     cc, both, image_only, final_only, image_inputs, kernel_inputs, out = classify(cmd)
     parts, restarts = partition(nm, image_inputs)
     flags = {}
-    program_parts(nm, parts, image_inputs, programs, flags)
+    tasks = program_parts(nm, parts, image_inputs, programs, flags)
     kimg = out + '.kimg'
     os.makedirs(kimg, exist_ok=True)
     sweep_image_maps(kimg)
@@ -1315,8 +1344,7 @@ def main(argv):
         else:
             fail('the code end did not settle in ' + str(PIN_LINKS) + ' links')
 
-    taken = {name for _, name in symbols(nm, out, ['-g', '--defined-only'])}
-    bound = sorted((undefined & taken) - allowed)
+    bound = sorted((undefined & set(check_programs(nm, out, tasks=tasks))) - allowed)
     if bound:
         os.remove(out)
         fail('the final link gave an image what only another image or the kernel defines: '

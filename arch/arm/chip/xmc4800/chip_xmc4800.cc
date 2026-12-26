@@ -452,10 +452,7 @@ int arch_pinmux_set(uint32_t id, uint32_t func)
     return 0;
 }
 
-int arch_bitband_present(void)
-{
-    return 1;
-}
+KICKOS_ARCH_BITBAND_PRESENT()
 
 void Reset_Handler(void)
 {

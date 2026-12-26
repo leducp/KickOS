@@ -25,6 +25,7 @@ SECTIONS
         *(.debug_*)
         *(.eh_frame)
         *(.fini_array)
+        *(.kickos_image_limits)
     }
 
     .text __image_base__ + __section_alignment__ :

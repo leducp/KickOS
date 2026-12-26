@@ -1,0 +1,194 @@
+// SPDX-License-Identifier: CECILL-C
+// Copyright (c) 2026 Philippe Leduc
+//
+// The cases of <kickos/sys/image_rules.def>, each run at both word sizes over a system of two
+// programs: by image_rules_test.cc over the rules as C++, and by test_image_check.py over linked
+// images holding it. Each row is statements both languages read, `;` between them.
+//
+//   IMAGE_SYSTEM(statements)               the system every case starts from
+//   IMAGE_REFUSED(RULE, name, statements)  what makes RULE refuse it
+//   IMAGE_ACCEPTED(name, statements)       a change no rule refuses
+//
+// h is the program under test, o the one before it, d the declaration of h, whose grants are the
+// device window g, the port range p and the line l, b what the system gives a program and t what
+// the link holds. TOP is the largest word. put(at, text) writes a string and its end into h's
+// code, and endless(at) fills the rest of h's code so that no string starting there ends.
+
+// A board whose code memory is [0x1000, 0x100000) with the kernel's code at its base, and whose
+// RAM is [0x200000, 0x300000) with the kernel's data at its base and its stacks on top.
+IMAGE_SYSTEM(
+    b.build_id = 0x5eed; b.spans = true; b.enforced = true; b.data_in_place = false;
+    b.task_start = false; b.stack_align = 16;
+    b.code = span(0x1000, 0x100000); b.kernel_code = span(0x1000, 0x8000);
+    b.ram = span(0x200000, 0x300000); b.kernel_data = span(0x200000, 0x204000);
+    b.kernel_stacks = span(0x2f0000, 0x300000); b.arena = span(0x214000, 0x2f0000);
+    b.tls = span(0x9000, 0x9100);
+    b.decls_max = 4; b.decl_count = 4; b.prio_min = 1; b.prio_max = 31; b.cores = 1;
+    b.authority = 0xff; b.windows_max = 4; b.lines_max = 9; b.irq_lines = 64;
+    b.reent_cell = 32; b.reent_max = 256;
+    b.apertures.append(span(0x40000000, 0x40100000)); b.reserved.append(span(0x40010000, 0x40011000));
+    b.ports.append(span(0x3f8, 0x400)); b.kernel_lines.append(11);
+
+    o.magic = KOS_IMAGE_MAGIC; o.version = KOS_IMAGE_VERSION; o.size = b.header_size;
+    o.build_id = 0x5eed; o.code_start = 0x10000; o.code_end = 0x12000; o.start = 0x10101; o.thread_return = 0x10201;
+    o.stamp = 0x10300; o.data_load = 0x11000; o.ctor_start = 0x10400; o.ctor_end = 0x10400;
+    o.window_start = 0x20c000; o.window_size = 0x4000; o.data_start = 0x20c000;
+    o.data_end = 0x20c100; o.bss_end = 0x20c200; o.heap_start = 0x20c200; o.heap_end = 0x210000;
+    o.init_args = 0x20c040; o.tls_template = 0x9000; o.tls_align = 8; o.reent_carve = 32;
+
+    h.magic = KOS_IMAGE_MAGIC; h.version = KOS_IMAGE_VERSION; h.size = b.header_size;
+    h.build_id = 0x5eed; h.code_start = 0x8000; h.code_end = 0x10000; h.start = 0x8101; h.thread_return = 0x8201;
+    h.stamp = 0x8310; h.data_load = 0xf000; h.ctor_start = 0xa000; h.ctor_end = 0xa010;
+    h.eh_frame = 0xb000; h.cas_start = 0x8500; h.cas_store = 0x8508;
+    h.window_start = 0x208000; h.window_size = 0x4000; h.data_start = 0x208000;
+    h.data_end = 0x208100; h.bss_end = 0x208400; h.heap_start = 0x208400; h.heap_end = 0x20c000;
+    h.init_args = 0x208180; h.reent_template = 0x208010; h.reent_width = 0x40;
+    h.reent_carve = 0x60; h.reent_seat = 0x208020;
+    h.tls_template = 0x9000; h.tls_offset = 0; h.tls_init = 0x20; h.tls_total = 0x40;
+    h.tls_align = 8;
+    h.decl_start = 0x8181; h.decls = 0x8400; h.decl_count = 1;
+    put(0x8310, "stamp");
+
+    d.name = 0x300; d.grants = 0x200; d.grant_count = 3; d.priority = 5; d.ceiling = 7;
+    d.core_mask = 1; d.authority = 1; d.stack = 0x400; put(0x8700, "uart");
+    g.kind = KOS_DECL_DEVICE; g.base = 0x40020000; g.size = 0x1000;
+    p.kind = KOS_DECL_PORTS; p.base = 0x3f8; p.size = 8;
+    l.kind = KOS_DECL_LINE; l.line = 5;
+
+    t.programs = 2; t.frames = 2; t.declarations = 1;)
+
+IMAGE_ACCEPTED(as_linked, h.magic = h.magic)
+IMAGE_REFUSED(MAGIC, magic, h.magic = 0)
+IMAGE_REFUSED(VERSION, version, h.version = h.version + 1)
+IMAGE_REFUSED(SIZE, size, h.size = h.size - 1)
+IMAGE_REFUSED(BUILD_ID, another_link, h.build_id = 0x5eee)
+IMAGE_REFUSED(NEEDS, needs_an_address, h.needs = 0x8000)
+IMAGE_REFUSED(NEEDS, needs_a_count, h.needs_count = 1)
+IMAGE_REFUSED(DECLS, declarations_with_no_count, h.decl_count = 0)
+IMAGE_REFUSED(DECLS, a_count_with_no_declarations, h.decls = 0)
+IMAGE_REFUSED(DECLS, more_declarations_than_tasks, h.decl_count = 5)
+IMAGE_REFUSED(DECLS, declarations_misaligned, h.decls = 0x8402)
+IMAGE_REFUSED(START, no_entry, h.start = 0)
+IMAGE_REFUSED(INIT_ARGS, no_place_for_arguments, h.init_args = 0)
+IMAGE_REFUSED(INIT_ARGS, arguments_misaligned, h.init_args = 0x208182)
+IMAGE_REFUSED(THREAD_RETURN, no_return_address, h.thread_return = 0)
+IMAGE_REFUSED(TASK_START, a_thread_entry_the_board_takes_none_of, h.task_start = 0x8121)
+IMAGE_REFUSED(DECL_START, declarations_with_no_task_entry, h.decl_start = 0)
+IMAGE_REFUSED(DECL_START, a_task_entry_with_no_declaration, h.decls = 0; h.decl_count = 0)
+IMAGE_REFUSED(CAS, cas_ends_before_it_starts, h.cas_store = 0x84f0)
+IMAGE_REFUSED(CAS, cas_with_no_start, h.cas_start = 0)
+IMAGE_ACCEPTED(no_cas, h.cas_start = 0; h.cas_store = 0)
+IMAGE_REFUSED(REENT_CARVE, libc_state_off_the_stack_alignment, h.reent_carve = 0x64)
+IMAGE_REFUSED(REENT_CARVE, libc_state_short_of_the_cell, h.reent_carve = 16)
+IMAGE_REFUSED(REENT_MAX, libc_state_past_the_largest, h.reent_carve = 0x110)
+IMAGE_REFUSED(REENT_MAX, libc_state_that_would_wrap, h.reent_carve = TOP - 15)
+IMAGE_REFUSED(REENT_WIDTH, libc_state_into_the_cell, h.reent_width = 0x41)
+IMAGE_ACCEPTED(no_libc_state, b.reent_cell = 0; h.reent_carve = 0; h.reent_width = 0; o.reent_carve = 0)
+
+IMAGE_REFUSED(TLS_SIZES, thread_local_data_past_its_end, h.tls_init = 0x41)
+IMAGE_REFUSED(TLS_ALIGN, thread_local_alignment_of_three, h.tls_align = 3)
+IMAGE_REFUSED(TLS_ALIGN, thread_local_alignment_of_none, h.tls_align = 0)
+IMAGE_REFUSED(TLS_ALIGN, thread_local_alignment_above_a_stack, h.tls_align = 32)
+IMAGE_REFUSED(TLS_SEGMENT, thread_local_offset_past_the_segment, h.tls_offset = 0x101)
+IMAGE_REFUSED(TLS_SEGMENT, thread_local_size_that_would_wrap, h.tls_offset = 0x10; h.tls_total = TOP - 7)
+IMAGE_REFUSED(CODE_SPAN, code_backwards, h.code_end = 0x7000)
+IMAGE_REFUSED(CODE_SPAN, no_code, h.code_end = 0x8000)
+IMAGE_REFUSED(CODE_SPAN, code_past_code_memory, h.code_end = 0x100001)
+IMAGE_REFUSED(CODE_KERNEL, code_over_the_kernel, h.code_start = 0x7ff0)
+IMAGE_REFUSED(CODE_OVERLAP, code_over_another_program, h.code_end = 0x10010)
+IMAGE_REFUSED(START_CODE, entry_outside, h.start = 0x10001)
+IMAGE_REFUSED(THREAD_RETURN_CODE, return_address_outside, h.thread_return = 0x7fff)
+IMAGE_REFUSED(DECL_START_CODE, task_entry_outside, h.decl_start = 0x10001)
+IMAGE_REFUSED(CAS_CODE, cas_outside, h.cas_store = 0x10000)
+IMAGE_REFUSED(WINDOW_SPAN, window_that_would_wrap, h.window_size = TOP)
+IMAGE_REFUSED(WINDOW_SPAN, window_outside_ram, h.window_start = 0x100000)
+IMAGE_REFUSED(WINDOW_KERNEL, window_over_kernel_data, h.window_start = 0x203000)
+IMAGE_REFUSED(WINDOW_KERNEL, window_over_the_kernel_stacks, h.window_start = 0x2f0000; b.arena = span(0, 0))
+IMAGE_REFUSED(WINDOW_KERNEL, window_over_the_pool, h.window_start = 0x214000)
+IMAGE_REFUSED(WINDOW_KERNEL, window_over_kernel_code, b.ram = span(0x1000, 0x300000); h.window_start = 0x6000)
+IMAGE_REFUSED(WINDOW_CODE, window_over_code_memory, b.ram = span(0x1000, 0x300000); h.window_start = 0x20000)
+IMAGE_ACCEPTED(code_and_window_in_one_memory, b.ram = span(0x1000, 0x300000))
+IMAGE_REFUSED(WINDOW_OVERLAP, window_over_another_program, h.window_size = 0x4010)
+IMAGE_REFUSED(WINDOW_REGION, window_off_its_own_size, b.window_unit = unit(32, true); h.window_size = 0x3ff0)
+IMAGE_REFUSED(WINDOW_REGION, window_off_the_granule, b.window_unit = unit(32, false); h.window_size = 0x3ff0)
+IMAGE_ACCEPTED(window_of_one_region, b.window_unit = unit(32, true))
+IMAGE_REFUSED(INIT_ARGS_WINDOW, arguments_outside_the_window, h.init_args = 0x20c000)
+IMAGE_REFUSED(DATA, data_backwards, h.data_end = 0x207ff0)
+IMAGE_REFUSED(DATA, bss_past_the_window, h.bss_end = 0x20c010)
+IMAGE_REFUSED(HEAP, heap_over_bss, h.heap_start = 0x2083f8)
+IMAGE_REFUSED(HEAP, heap_misaligned, h.heap_start = 0x208404)
+IMAGE_REFUSED(HEAP, heap_past_the_window, h.heap_end = 0x20c010)
+IMAGE_REFUSED(REENT_SEAT, libc_word_in_kernel_data, h.reent_seat = 0x200010)
+IMAGE_REFUSED(REENT_SEAT, libc_word_misaligned, h.reent_seat = 0x208022)
+IMAGE_ACCEPTED(no_libc_word, h.reent_seat = 0)
+IMAGE_REFUSED(REENT_TEMPLATE, libc_state_past_the_data, h.reent_template = 0x2080f0)
+IMAGE_REFUSED(DATA_LOAD, first_values_outside_the_code, h.data_load = 0x208000)
+IMAGE_REFUSED(DATA_LOAD, first_values_past_the_code, h.data_load = 0xff80)
+IMAGE_ACCEPTED(data_loaded_in_place, b.data_in_place = true; h.data_load = 0x208000)
+IMAGE_REFUSED(DATA_LOAD, a_copy_of_data_in_place_outside, b.data_in_place = true; h.data_load = 0x208040)
+IMAGE_REFUSED(TLS_TEMPLATE, thread_local_values_off_their_offset, h.tls_template = 0x9008)
+IMAGE_REFUSED(CTOR, constructors_with_a_part_word, h.ctor_end = 0xa012)
+IMAGE_REFUSED(CTOR, constructors_outside, h.ctor_start = 0x10000; h.ctor_end = 0x10010)
+IMAGE_ACCEPTED(constructors_in_the_data, h.ctor_start = 0x208040; h.ctor_end = 0x208050)
+IMAGE_REFUSED(EH_FRAME, unwind_tables_outside, h.eh_frame = 0x10000)
+IMAGE_REFUSED(STAMP, stamp_outside, h.stamp = 0x10000)
+IMAGE_REFUSED(STAMP, stamp_with_no_end, h.stamp = 0xfff0; endless(0xfff0))
+IMAGE_ACCEPTED(stamp_ending_on_the_last_byte, h.stamp = 0xfff0; endless(0xfff0); put(0xfffc, "end"))
+
+// A board that translates: every program has the same addresses, in memory of its own.
+IMAGE_ACCEPTED(memory_of_its_own, b.task_start = true; b.data_in_place = true; h.task_start = 0x8121; o.task_start = 0x10121)
+IMAGE_REFUSED(TASK_START, no_thread_entry_where_one_is_taken, b.task_start = true; b.data_in_place = true; o.task_start = 0x10121)
+IMAGE_REFUSED(TASK_START_CODE, thread_entry_outside, b.task_start = true; b.data_in_place = true; h.task_start = 0x10001; o.task_start = 0x10121)
+
+IMAGE_REFUSED(DECL_SPAN, declarations_past_the_code, h.decls = 0xfffc)
+IMAGE_REFUSED(DECL_SPAN, declarations_before_the_code, h.decls = 0x7000)
+IMAGE_REFUSED(DECL_NAME, no_name, d.name = 0)
+IMAGE_REFUSED(DECL_NAME, name_outside, d.name = 0x7c00)
+IMAGE_REFUSED(DECL_NAME, name_with_no_end, d.name = 0x7bf0; endless(0xfff0))
+IMAGE_REFUSED(DECL_PRIORITY, priority_below_the_range, d.priority = 0)
+IMAGE_REFUSED(DECL_PRIORITY, priority_above_the_range, d.priority = 32; d.ceiling = 32)
+IMAGE_REFUSED(DECL_CEILING, ceiling_below_the_priority, d.ceiling = 4)
+IMAGE_REFUSED(DECL_CEILING, ceiling_above_the_range, d.ceiling = 32)
+IMAGE_REFUSED(DECL_CORES, cores_of_no_kernel, d.core_mask = 2)
+IMAGE_ACCEPTED(any_core, d.core_mask = 0)
+IMAGE_REFUSED(DECL_FLAGS, flag_undefined, d.flags = 8)
+IMAGE_ACCEPTED(every_flag, d.flags = 7)
+IMAGE_REFUSED(DECL_STACK, stack_misaligned, d.stack = 0x408)
+IMAGE_REFUSED(DECL_AUTHORITY, authority_undefined, d.authority = 0x100)
+IMAGE_REFUSED(DECL_GRANTS, more_grants_than_a_thread_holds, d.grant_count = 14)
+IMAGE_REFUSED(DECL_GRANTS, grants_with_no_count, d.grant_count = 0)
+IMAGE_REFUSED(DECL_GRANTS, grants_misaligned, d.grants = 0x202)
+IMAGE_REFUSED(DECL_GRANTS, grants_outside, d.grants = 0x7bf0)
+IMAGE_ACCEPTED(no_grant, d.grant_count = 0; d.grants = 0)
+IMAGE_REFUSED(DECL_WINDOWS, more_windows_than_a_thread_holds, b.windows_max = 1)
+IMAGE_REFUSED(DECL_LINES, more_lines_than_a_spawn_grants, b.lines_max = 0)
+IMAGE_REFUSED(DECL_KIND, a_grant_of_no_kind, g.kind = 0)
+IMAGE_REFUSED(DECL_DEVICE, device_outside_device_space, g.base = 0x50000000)
+IMAGE_REFUSED(DECL_DEVICE, device_of_no_byte, g.size = 0)
+IMAGE_REFUSED(DECL_RESERVED, device_of_the_kernel, g.base = 0x40010000)
+IMAGE_ACCEPTED(device_where_nothing_is_enforced, b.enforced = false; g.base = 0x50000000)
+IMAGE_REFUSED(DECL_REGION, device_of_no_region, b.device_unit = unit(32, true); g.size = 0xff0)
+IMAGE_ACCEPTED(device_of_eighths_of_a_region, b.device_unit = unit(256, true); g.size = 0x40)
+IMAGE_REFUSED(DECL_REGION, device_of_eighths_of_two_regions, b.device_unit = unit(256, true); g.base = g.base + 0xe0; g.size = 0x40)
+IMAGE_REFUSED(DECL_REGION, device_of_eighths_of_a_small_region, b.device_unit = unit(128, true); g.size = 0x40)
+IMAGE_REFUSED(DECL_BIT_BAND, device_over_a_bit_band_alias, b.apertures.append(span(0x42000000, 0x44000000)); b.device_alias.append(span(0x42000000, 0x44000000)); g.base = 0x42010000)
+IMAGE_ACCEPTED(device_alias_that_is_an_aperture_whole, b.apertures.append(span(0x42010000, 0x42010000 + g.size)); b.device_alias.append(span(0x42000000, 0x44000000)); g.base = 0x42010000)
+IMAGE_REFUSED(DECL_BIT_BAND, sram_alias_that_is_an_aperture_whole, b.apertures.append(span(0x22010000, 0x22010000 + g.size)); b.sram_alias.append(span(0x22000000, 0x24000000)); g.base = 0x22010000)
+IMAGE_ACCEPTED(device_there_with_no_bit_band, b.apertures.append(span(0x42000000, 0x44000000)); g.base = 0x42010000)
+IMAGE_REFUSED(DECL_PORTS, ports_outside, p.base = 0x3fc)
+IMAGE_REFUSED(DECL_LINE, line_past_the_last, l.line = 64)
+IMAGE_REFUSED(DECL_KERNEL_LINE, line_of_the_kernel, l.line = 11)
+
+// A board that enforces no memory, and the sim, whose headers state no span.
+IMAGE_ACCEPTED(spans_the_link_does_not_state, b.spans = false; h.code_start = 0; h.code_end = 0; h.window_size = 0)
+IMAGE_ACCEPTED(programs_that_overlap_where_no_span_is_enforced, b.spans = false; h.code_end = 0x10010; h.window_size = 0x4010)
+IMAGE_REFUSED(DECL_PRIORITY, a_declaration_with_no_span_stated, b.spans = false; h.code_start = 0; h.code_end = 0; d.priority = 0)
+
+IMAGE_REFUSED(PROGRAMS, more_programs_than_tasks, b.decls_max = 0; h.decl_count = 0; h.decls = 0; h.decl_start = 0)
+IMAGE_REFUSED(PROGRAMS, no_program, t.programs = 0; t.frames = 0)
+IMAGE_REFUSED(FRAMES, a_program_with_no_memory_stated, t.frames = 1)
+IMAGE_REFUSED(DECLARATIONS, more_declarations_than_the_pool, b.decl_count = 0)
+
+#undef IMAGE_SYSTEM
+#undef IMAGE_REFUSED
+#undef IMAGE_ACCEPTED

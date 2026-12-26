@@ -40,10 +40,10 @@
 // one over these): what a declaration's create prices its data copy from.
 extern "C"
 {
-    __attribute__((weak)) uintptr_t __kickos_image_frames[8] = {};
+    __attribute__((weak)) uintptr_t __kickos_image_frames[6] = {};
 }
 __asm__(".weak __kickos_image_frames_end\n"
-        ".set __kickos_image_frames_end, __kickos_image_frames + 64\n"
+        ".set __kickos_image_frames_end, __kickos_image_frames + 48\n"
         ".weak __kickos_image_frames_anchor\n"
         ".set __kickos_image_frames_anchor, 0\n");
 #endif

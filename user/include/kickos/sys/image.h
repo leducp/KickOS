@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// The image header: one per image, at the image's first code byte, read by the kernel in place
-// and checked at boot (kernel/task/image_check.cc) before any field is used. Every field is
-// pointer-wide so a C initialiser can take each one from a link-time address; the final link's
-// script states the bounds, the image its own entry points.
+// The image header: one per image, at the image's first code byte, read by the kernel in place.
+// The link that writes it holds every field to <kickos/sys/image_rules.def>, and the boot only
+// that image and kernel are one build. Every field is pointer-wide so a C initialiser can take
+// each one from a link-time address; the final link's script states the bounds, the image its own
+// entry points. tools/image_check.py reads the structures below out of this text.
 //
 // An address is the image's own view of it: the task's on a translating board, the physical one
 // elsewhere. A span is [start, end) or [start, start + size), and an empty one has end == start.

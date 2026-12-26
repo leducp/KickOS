@@ -447,7 +447,7 @@ foreach(_kos_profile IN LISTS KICKOS_LIBC_PROFILES)
          "(${KICKOS_REENT_STATE_${_kos_profile}} + ${KICKOS_REENT_CELL_WORDS} * ${CMAKE_SIZEOF_VOID_P} + ${KICKOS_STACK_ALIGN} - 1) / ${KICKOS_STACK_ALIGN} * ${KICKOS_STACK_ALIGN}")
   endif()
 endforeach()
-# The kernel refuses an image header that states a larger carve.
+# The link refuses a program whose header states a larger carve (image_rules.def, REENT_MAX).
 set(KICKOS_REENT_CARVE_MAX 0)
 foreach(_kos_profile IN LISTS KICKOS_LIBC_PROFILES)
   if(KICKOS_REENT_CARVE_${_kos_profile} GREATER KICKOS_REENT_CARVE_MAX)
@@ -1217,8 +1217,8 @@ install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/tools/compose/pyproject.toml"
 # kickos.cmake include()s driver_geometry.cmake, driver_metadata.cmake, heap_symbol.cmake,
 # qemu_cpu.cmake and compose.cmake list-dir-relative, so they must land
 # beside it, as must rights.h, whose slot-mask width driver_metadata.cmake reads, image_header.c,
-# which each image's header is compiled from, the image link with the names it renames, and
-# the esptool image.
+# which each image's header is compiled from, the image link with the names it renames, the check
+# that ends it with the rules and layouts it reads, and the esptool image.
 install(FILES
           "${CMAKE_CURRENT_BINARY_DIR}/KickOSConfig.cmake"
           "${CMAKE_CURRENT_BINARY_DIR}/KickOSConfigVersion.cmake"
@@ -1235,6 +1235,9 @@ install(FILES
           "${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_names.txt"
           "${CMAKE_CURRENT_SOURCE_DIR}/cmake/image_partial.lds"
           "${CMAKE_CURRENT_SOURCE_DIR}/tools/image-link.py"
+          "${CMAKE_CURRENT_SOURCE_DIR}/tools/image_check.py"
+          "${CMAKE_CURRENT_SOURCE_DIR}/user/include/kickos/sys/image_rules.def"
+          "${CMAKE_CURRENT_SOURCE_DIR}/user/include/kickos/sys/image.h"
           "${CMAKE_CURRENT_SOURCE_DIR}/tools/esp-image.py"
         DESTINATION "${KICKOS_CMAKE_DIR}")
 

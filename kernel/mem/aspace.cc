@@ -30,8 +30,8 @@
 extern "C"
 {
     // Per image, in image order, the spans every space of it maps and where the loader put
-    // their bytes (tools/image-link.py): rows of eight words, rom_lo, rom_hi, rom_delta,
-    // sram_lo, sram_hi, sram_delta, tls_lo, tls_hi. A delta plus the anchor's address, added to
+    // their bytes (tools/image-link.py): rows of six words, rom_lo, rom_hi, rom_delta,
+    // sram_lo, sram_hi, sram_delta. A delta plus the anchor's address, added to
     // a program address, names the frame holding that byte.
     extern unsigned char __kickos_image_frames[] KICKOS_LINK_BOUND;
     extern unsigned char __kickos_image_frames_end[] KICKOS_LINK_BOUND;
@@ -197,8 +197,6 @@ namespace kickos
             uintptr_t sram_lo;
             uintptr_t sram_hi;
             uintptr_t sram_delta;
-            uintptr_t tls_lo;
-            uintptr_t tls_hi;
         };
 
         size_t frames_count()
@@ -535,19 +533,6 @@ namespace kickos
     void (*aspace_task_start(size_t image))(void*)
     {
         return reinterpret_cast<void (*)(void*)>(image_record(image).task_start);
-    }
-
-    size_t aspace_image_frames_count()
-    {
-        return frames_count();
-    }
-
-    void aspace_image_spans(size_t image, ImageSpan* code, ImageSpan* ram, ImageSpan* tls)
-    {
-        FramesRow const& r = row_of(image);
-        *code = ImageSpan{r.rom_lo, r.rom_hi};
-        *ram = ImageSpan{r.sram_lo, r.sram_hi};
-        *tls = ImageSpan{r.tls_lo, r.tls_hi};
     }
 
     void* aspace_image_alias(size_t image, void const* app_ptr)

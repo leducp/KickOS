@@ -938,7 +938,7 @@ isolation is real, and you just watched it refuse.
 **Where:** `user/src/root_entry.cc`, `kickos_root_entry`; `user/src/image_start.cc`,
 `kickos_image_start_once`, `image_start`; `arch/arm/common/cortexm.ld.h`,
 `.kickos_app_init_array`; `user/src/newlib_reent.cc`, `kickos_self_lock_id`;
-`kernel/thread/reent.cc`, `reent_seam_read`, `reent_cell_seat`, `reent_prime`, `reent_seat`;
+`kernel/thread/reent.cc`, `reent_cell_seat`, `reent_prime`, `reent_seat`;
 `user/src/newlib_sbrk.cc`, `_sbrk`; `user/src/newlib_lock.cc`
 
 Root now does what a normal C runtime does before `main`: it runs the constructors, the ones
@@ -974,7 +974,7 @@ What the C library needs is already in place:
   Each thread's state sits at the base of its own stack block. When the kernel creates a thread
   it copies the image's pristine state there (`reent_prime`) and writes a small cell at its end
   with the state's address and the thread's lock id (`reent_cell_seat`). Each image's figures for
-  this were read at boot (`reent_seam_read` in `kmain`). On every switch, where the switch lands,
+  this are in its header, which the link checked. On every switch, where the switch lands,
   `reent_seat` points the incoming thread's `_impure_ptr` at its own state.
 - **The heap.** An image that calls `malloc` grows its heap with `_sbrk`, a bump pointer over the
   unused part of the image's data window (`_kickos_heap_start` to `_kickos_heap_limit`).

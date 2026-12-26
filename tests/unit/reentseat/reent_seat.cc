@@ -122,7 +122,6 @@ namespace
         {
             KSeam::SetUp();
             aspace_seam_reset();
-            reent_seam_read(0, header_with_seam());
             g_write_count = 0;
         }
 

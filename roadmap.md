@@ -302,7 +302,7 @@ Every peripheral class behind one contract, on every chip that has it.
 | M11.8.2 | One GPIO class for every chip | landed |
 | M11.8.3 | A task waits on a pin's edge or level | landed |
 | M11.8.4 | Program names, arguments and driver start leave the kernel | landed |
-| M11.8.5 | Program headers checked when the system is built | planned |
+| M11.8.5 | Program headers checked when the system is built | landed |
 | M11.8.6 | A region board takes memory back when a task ends | planned |
 | M11.9 | A class opened by name reaches a local engine or a service, and a UART that is not the console | planned |
 | M11.9.1 | Rights belong to the task | planned |
@@ -315,15 +315,11 @@ and runs the silicon tests `TODO.md` lists for it: the K64F, the XMC4800, the ST
 RP2350, the ESP32, the ESP32-C6, the i.MX RT1062, the RX72M and the i.MX 8M Plus. Each gets its number
 here when it opens.
 
-**Creating a task, M11.8.5 to M11.9.3.** The target: the kernel knows tasks, and nothing about programs;
+**Creating a task, M11.8.6 to M11.9.3.** The target: the kernel knows tasks, and nothing about programs;
 the static composition is data the init reads. A loader for programs the build did not declare then uses
 the same calls, which is the third layer of `docs/reference/architecture.md` (*Three layers*). The right to
 start one program is then an endpoint to the service that starts it. Each step is useful alone.
 
-- **M11.8.5, program headers.** A program header is the small block of facts at the head of each program
-  in the image: where its parts are, their sizes, what it declares. The build checks it, and the boot no
-  longer does. The kernel keeps one test, that it and the programs come from one build. A user notices one
-  thing: a header damaged in flash is no longer named at boot. Depends on nothing.
 - **M11.8.6, memory comes back.** Without an MMU, a block a task reserves at run time is never given back,
   so a task that reserves some and restarts again and again uses up the board's RAM. Each task gets one range
   of memory instead, as large as its budget says, and reserves its blocks inside it. When the task is gone the

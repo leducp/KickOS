@@ -4,6 +4,7 @@
 # These standalone programs and Python checks do not require GTest.
 add_subdirectory(telemetry)
 add_subdirectory(imagecxx)
+add_subdirectory(imagecheck)
 
 if(KICKOS_BUILD_UNIT_TESTS)
   # kickos_add_kseam(<name> [POSTURE <MACRO=VALUE>...] [EXTRA <cc...>] [INCLUDES <dirs...>])
@@ -46,7 +47,7 @@ if(KICKOS_BUILD_UNIT_TESTS)
       consoleown consolering consoletxsmp ctxredirect dcacheplan
       deathspace doorbell drvbringup espuartroute f411pinmux fastrefuse faultline flashmmu frame fusedwake gthrtimed gpio grantaperture grantlookup
       grantnocache
-      heapbreak i2cclass imagecheck imagecrt0 imx8mppinmux imx8mpwdog imxrtgate initwalk irqquiesce isrresume kstring
+      heapbreak i2cclass imagecrt0 imx8mppinmux imx8mpwdog imxrtgate initwalk irqquiesce isrresume kstring
       k64fpinmux k64fsysmpu mapexec mapfence mapshoot mpuoverlap mpuskip mtimeconv padword pinirq placeadmit presync ramalign ramowner regionsync
       reschedowed rp2350gate rp2xxxbringup rv64plic simstack slotpool
       stdoutwrite taskbudget taskcreate uartclass useratomic usersem valuecall vrange windowholder wrapextend)

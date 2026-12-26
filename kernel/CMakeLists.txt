@@ -10,7 +10,6 @@ set(KICKOS_KERNEL_SOURCES
   thread/park.cc
   domain/domain.cc
   task/image.cc
-  task/image_check.cc
   task/task.cc
   grant/grant.cc
   ktrace/ktrace.cc
@@ -67,6 +66,7 @@ endif()
 
 add_library(kickos_kernel STATIC ${KICKOS_KERNEL_SOURCES})
 kickos_apply_freestanding(kickos_kernel)
+target_include_directories(kickos_kernel PRIVATE "${PROJECT_BINARY_DIR}/generated/chip")
 
 if(KICKOS_HAVE_ASPACE)
   kickos_privatise_runtime(kickos_kernel)

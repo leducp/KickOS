@@ -190,7 +190,6 @@ site lx6 * kickos::task_for@indirect              NONE reason: no indirect call 
 site lx6 * kickos::kmain@indirect                 NONE reason: no indirect call in the emitted body
 site lx6 * kickos::task_init@indirect             NONE reason: no indirect call in the emitted body
 site lx6 * kickos::domain_init@indirect           NONE reason: no indirect call in the emitted body
-site lx6 * kickos::image_records_publish@indirect NONE reason: no indirect call in the emitted body
 site lx6 * ?kmain.cc:idle_build@indirect          NONE reason: no indirect call in the emitted body
 site rv32imac * ?Reset_Handler@1/1 NONE reason: the walk calls nothing, the MAIN class's init record refusing any constructor no walk reaches
 site rv64imac * ?Reset_Handler@1/1 NONE reason: the walk calls nothing, the MAIN class's init record refusing any constructor no walk reaches
@@ -217,43 +216,6 @@ site armv8a qemu-arm64-amp2-n1 Reset_Handler@1/1 NONE reason: one core, so no co
 site armv8a qemu-arm64-amp3-n0 Reset_Handler@1/1 NONE reason: one core, so no constructor is linked
 site armv8a qemu-arm64-amp3-n1 Reset_Handler@1/1 NONE reason: one core, so no constructor is linked
 site armv8a qemu-arm64-amp3-n2 Reset_Handler@1/1 NONE reason: one core, so no constructor is linked
-# image_header_check's ImageBounds callbacks, which image.cc:bounds seats where
-# KICKOS_IMAGE_CHECK_SPANS; without it neither the calls nor view exist.
-site armv7m * ?image_check.cc:view@1/1 image.cc:image_view
-site armv7m * ?kickos::image_header_check@1/4 ?image.cc:window_encodable reason: null on a board with no region unit
-site armv7m * ?kickos::image_header_check@2/4 image.cc:device_ok
-site armv7m * ?kickos::image_header_check@3/4 NONE reason: ports_ok is seated only where KICKOS_ARCH_HAS_PORTS, which this arch is not
-site armv7m * ?kickos::image_header_check@4/4 image.cc:line_ok
-site armv6m * ?image_check.cc:view@1/1 image.cc:image_view
-site armv6m * ?kickos::image_header_check@1/4 ?image.cc:window_encodable reason: null on a board with no region unit
-site armv6m * ?kickos::image_header_check@2/4 image.cc:device_ok
-site armv6m * ?kickos::image_header_check@3/4 NONE reason: ports_ok is seated only where KICKOS_ARCH_HAS_PORTS, which this arch is not
-site armv6m * ?kickos::image_header_check@4/4 image.cc:line_ok
-site rxv3 * ?image_check.cc:view@1/1 image.cc:image_view
-site rxv3 * ?kickos::image_header_check@1/4 ?image.cc:window_encodable reason: null on a board with no region unit
-site rxv3 * ?kickos::image_header_check@2/4 image.cc:device_ok
-site rxv3 * ?kickos::image_header_check@3/4 NONE reason: ports_ok is seated only where KICKOS_ARCH_HAS_PORTS, which this arch is not
-site rxv3 * ?kickos::image_header_check@4/4 image.cc:line_ok
-site rv32imac * ?image_check.cc:view@1/1 image.cc:image_view
-site rv32imac * ?kickos::image_header_check@1/4 ?image.cc:window_encodable reason: null where the image check reads no spans
-site rv32imac * ?kickos::image_header_check@2/4 ?image.cc:device_ok reason: null where the image check reads no spans
-site rv32imac * ?kickos::image_header_check@3/4 NONE reason: ports_ok is seated only where KICKOS_ARCH_HAS_PORTS, which this arch is not
-site rv32imac * ?kickos::image_header_check@4/4 ?image.cc:line_ok reason: null where the image check reads no spans
-site rv64imac * ?image_check.cc:view@1/1 image.cc:image_view
-site rv64imac * ?kickos::image_header_check@1/4 NONE reason: window_encodable is seated only where KICKOS_HAVE_ASPACE is 0
-site rv64imac * ?kickos::image_header_check@2/4 image.cc:device_ok
-site rv64imac * ?kickos::image_header_check@3/4 NONE reason: ports_ok is seated only where KICKOS_ARCH_HAS_PORTS, which this arch is not
-site rv64imac * ?kickos::image_header_check@4/4 image.cc:line_ok
-site x86_64 * ?image_check.cc:view@1/1 image.cc:image_view
-site x86_64 * ?kickos::image_header_check@1/4 NONE reason: window_encodable is seated only where KICKOS_HAVE_ASPACE is 0
-site x86_64 * ?kickos::image_header_check@2/4 image.cc:device_ok
-site x86_64 * ?kickos::image_header_check@3/4 image.cc:ports_ok
-site x86_64 * ?kickos::image_header_check@4/4 image.cc:line_ok
-site armv8a * ?image_check.cc:view@1/1 image.cc:image_view
-site armv8a * ?kickos::image_header_check@1/4 NONE reason: window_encodable is seated only where KICKOS_HAVE_ASPACE is 0
-site armv8a * ?kickos::image_header_check@2/4 image.cc:device_ok
-site armv8a * ?kickos::image_header_check@3/4 NONE reason: ports_ok is seated only where KICKOS_ARCH_HAS_PORTS, which this arch is not
-site armv8a * ?kickos::image_header_check@4/4 image.cc:line_ok
 # Node 0's restore of the XIP identity map, called by Reset_Handler before arch_init enables any
 # line, so no level nests on it: the bootrom's lookup and the two routines it returns are ROM code
 # no graph sizes, run on the MSP below Reset_Handler's own frame alone.

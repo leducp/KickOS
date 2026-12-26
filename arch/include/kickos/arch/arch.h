@@ -814,9 +814,17 @@ struct arch_reserved_span arch_port_apertures(void);
 // port the chip does not list or a bit its mask withholds. The caller checks possession.
 int arch_port_reg_write(uint16_t port, uint8_t value);
 
-// Whether Cortex-M bit-band aliases exist. If set, device grants reject both alias
-// windows, but for a window in the peripherals' that is one of arch_window_apertures whole. The default returns zero; chips with aliases return one.
+// Whether Cortex-M bit-band aliases exist. If set, device grants reject both alias windows, but
+// for a window in the peripherals' that is one of arch_window_apertures whole. The default returns
+// zero; a chip with aliases defines it by the macro below, which also states the fact to the link's
+// check of declared devices (image_rules.def).
 int arch_bitband_present(void);
+#define KICKOS_ARCH_BITBAND_PRESENT()                                                              \
+    __asm__(".globl __kickos_bitband_present\n.set __kickos_bitband_present, 1");                  \
+    int arch_bitband_present(void)                                                                 \
+    {                                                                                              \
+        return 1;                                                                                  \
+    }
 
 // Whether the chip's bus gate lets this node reach all of [base, base + size) the way a device
 // window would: 0 refuses the window. A chip whose generated `chip_limits.h` states no silent bus

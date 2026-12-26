@@ -556,10 +556,7 @@ extern "C" void kickos_arch_mpu_commit(void)
 }
 #endif
 
-int arch_bitband_present(void)
-{
-    return 1;
-}
+KICKOS_ARCH_BITBAND_PRESENT()
 
 uint32_t sysmpu_error_read(uintptr_t offset)
 {
