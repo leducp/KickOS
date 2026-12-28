@@ -315,9 +315,10 @@ and gates on CDC host-drain, so app/boot output is dropped; UART0 does not.
 - **`milkv-duo` runs on the CV1800B's main C906 alone.** The second one shares no cache with it and has no
   MMU documented. What its silicon needs that QEMU's `virt` does not:
   - The loader must enter in machine mode, so its U-Boot is not the stock one (`docs/flashing.md`).
-  - The first stage leaves the vendor's page-table memory types on (`mxstatus.MAEE`). An entry with those bits
-    zero is then uncached memory, which reads stale data beside the cached machine-mode stores: `startup.S`
-    turns them off, and the type is the physical address's.
+  - A page entry's memory type is the vendor's extension (`mxstatus.MAEE`), which gives this board uncached memory.
+    A leaf with those bits zero is uncached; a table entry needs none.
+  - The kernel cleans its data cache with the vendor's instructions. The bit that enables them cannot be switched from
+    supervisor mode, so a thread can run the vendor's arithmetic and load/store instructions too, not the cache ones.
   - The core has no Sstc. The timer is the CLINT's supervisor comparator, and a store to it needs a fence
     before the core stops seeing the interrupt it withdrew.
   - Its 16550 drops a write to `LCR` while it is busy, which one unread character makes it, and raises an

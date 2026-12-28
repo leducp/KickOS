@@ -60,11 +60,13 @@ namespace
     constexpr uint64_t PTE_A = 1ull << 6;
     constexpr uint64_t PTE_D = 1ull << 7;
     constexpr uint64_t PTE_RWX = PTE_R | PTE_W | PTE_X;
-    // RSW, which the walk ignores: the entry has no type field, so a device leaf is marked here
-    // for the kernel's own accesses.
+    // RSW, which the walk ignores: a chip whose entries carry no type marks a device leaf here for
+    // the kernel's own accesses.
     constexpr uint64_t PTE_SW_DEVICE = 1ull << 8;
     // PPN at bits 53:10.
     constexpr uint64_t PTE_PPN_MASK = 0x003FFFFFFFFFFC00ull;
+    // Above the PPN, where a chip's entries carry the memory type if they do.
+    constexpr uint64_t PTE_TYPE_MASK = 0xFFC0000000000000ull;
 }
 
 #include "aspace_walk.h"
@@ -83,6 +85,8 @@ namespace
     arch_phys_addr_t g_window_pa_hi = 0;
     // Platform physical address width. Zero rejects every range.
     unsigned g_phys_bits = 0;
+    // The chip's leaf bits for each arch_map_memtype, all 0 where its entries carry no type.
+    uint64_t g_type_bits[3] = {0, 0, 0};
 
     uint64_t read_satp()
     {
@@ -233,8 +237,8 @@ namespace
 #endif
     }
 
-    // The hardware reads no type from an entry: the frames' own attribute is the type, which the
-    // kernel admits per address (arch_aspace_entry_memtype).
+    // Where the entries carry no type the frames' own attribute is it, which the kernel admits per
+    // address (arch_aspace_entry_memtype).
     bool memtype_known(enum arch_map_memtype type)
     {
         return type == ARCH_MAP_NORMAL or type == ARCH_MAP_NOCACHE or type == ARCH_MAP_DEVICE;
@@ -257,7 +261,7 @@ namespace
             return false;
         }
         // Set A and D because this port does not enable hardware updates.
-        uint64_t desc = PTE_V | PTE_U | PTE_A | PTE_D | PTE_R;
+        uint64_t desc = PTE_V | PTE_U | PTE_A | PTE_D | PTE_R | g_type_bits[type];
         if ((rights & ARCH_MAP_W) != 0)
         {
             desc |= PTE_W;
@@ -642,6 +646,11 @@ void* arch_aspace_acquire(struct arch_aspace* space, uintptr_t va,
         return nullptr;
     }
     arch_phys_addr_t const out = entry_pa(desc);
+    if (uncached != nullptr)
+    {
+        *uncached = g_type_bits[ARCH_MAP_NOCACHE] != g_type_bits[ARCH_MAP_NORMAL]
+                    and (desc & PTE_TYPE_MASK) == g_type_bits[ARCH_MAP_NOCACHE];
+    }
     if (frame != nullptr)
     {
         *frame = out;
@@ -685,13 +694,18 @@ arch_phys_addr_t arch_aspace_frame_at(struct arch_aspace* space, uintptr_t va)
 }
 
 void kickos_rv64_aspace_boot(uint64_t* user_root, uintptr_t window_delta, arch_phys_addr_t pa_lo,
-                             arch_phys_addr_t pa_hi, unsigned phys_bits)
+                             arch_phys_addr_t pa_hi, unsigned phys_bits,
+                             uint64_t const* type_bits)
 {
     g_boot_root = user_root;
     g_window_delta = window_delta;
     g_window_pa_lo = pa_lo;
     g_window_pa_hi = pa_hi;
     g_phys_bits = phys_bits;
+    for (unsigned i = 0; i < 3; i++)
+    {
+        g_type_bits[i] = type_bits[i];
+    }
     g_boot_ppn = satp_of(user_root) & SATP_PPN_MASK;
     g_asid_field = measure_asid_field();
     g_asid_capacity = asid_capacity_of(g_asid_field);

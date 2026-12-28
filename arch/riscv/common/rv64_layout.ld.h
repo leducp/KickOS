@@ -11,6 +11,9 @@
  *   KICKOS_RV64_SSTC                1 where the timer is Sstc's stimecmp, else 0
  *   KICKOS_RV64_CHIP_INIT           1 where startup.S defines rv64_chip_machine_init, else 0
  *   KICKOS_RV64_MMIO_GIGAPAGES      how many 1 GiB leaves from physical 0 hold the devices
+ *   KICKOS_RV64_PTE_NORMAL, _NOCACHE, _DEVICE
+ *                                   what a leaf of each memory type carries in bits 63:54, all 0
+ *                                   where the physical address alone gives the type
  *   KICKOS_RV64_TEST_FINISHER_PA    the test finisher, left undefined on a part with none
  */
 #ifndef KICKOS_ARCH_RISCV_COMMON_RV64_LAYOUT_LD_H

@@ -43,7 +43,7 @@ extern "C"
 
     void kickos_rv64_aspace_boot(uint64_t* boot_root, uintptr_t window_delta,
                                  arch_phys_addr_t pa_lo, arch_phys_addr_t pa_hi,
-                                 unsigned phys_bits);
+                                 unsigned phys_bits, uint64_t const* type_bits);
 
     extern uintptr_t _sidata, _sdata, _edata, _sbss, _ebss;
 
@@ -67,6 +67,10 @@ namespace
     // per-space mapping anywhere in the first gigabyte. The physical values are what a grant
     // names.
     constexpr uintptr_t DEV_VA = KICKOS_RV64_VA_BASE;
+
+    // Indexed by arch_map_memtype.
+    constexpr uint64_t LEAF_TYPE_BITS[] = {KICKOS_RV64_PTE_NORMAL, KICKOS_RV64_PTE_NOCACHE,
+                                           KICKOS_RV64_PTE_DEVICE};
 
     namespace ns = kickos::ns16550;
     constexpr uintptr_t UART0_PA = KICKOS_RV64_UART0_PA;
@@ -206,7 +210,7 @@ void arch_init(void)
     kickos_rv64_aspace_boot(kickos_rv64_root, KICKOS_RV64_VA_BASE,
                             KICKOS_RV64_DRAM_BASE,
                             KICKOS_RV64_DRAM_BASE + KICKOS_RV64_KERNEL_WINDOW_SIZE,
-                            KICKOS_RV64_PHYS_ADDR_BITS);
+                            KICKOS_RV64_PHYS_ADDR_BITS, LEAF_TYPE_BITS);
 
 #if KICKOS_NUM_CORES > 1
     // AFTER the boot hart's own supervisor state and address space exist: a secondary released

@@ -10,6 +10,10 @@
 #define KICKOS_ARCH_IRQ_WINDOW 1
 #define KICKOS_ARCH_UGUARD 1
 
+#include <kickos/chip_limits.h>
+
+#define KICKOS_ARCH_ALIAS_DCACHE (KICKOS_CHIP_MEMORY_TYPE and KICKOS_CHIP_DCACHE)
+
 #include <stdint.h>
 
 struct arch_context

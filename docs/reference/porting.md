@@ -1837,11 +1837,14 @@ names a user word and reaches it through one walk this way (`word_open`).
 **The acquire reports the page's type against the pointer's.** Where the returned pointer reaches
 the frame cacheably and the task's leaf maps it `ARCH_MAP_NOCACHE`, the backend says so through the
 acquire's `uncached` argument, read from the leaf the walk already holds: armv8a from `AttrIndx`,
-x86_64 from the leaf's PAT bits against the ones `ARCH_MAP_NOCACHE` selects. rv64imac answers false:
-it has no Svpbmt, the PMAs type a frame for every view of it, and there is no alias to maintain.
+x86_64 from the leaf's PAT bits against the ones `ARCH_MAP_NOCACHE` selects, rv64imac from the bits
+the chip gives that type. On `virt_rv64` those are zero, it answers false, and there is no alias to maintain.
 
 **A chip says whether a page entry carries the memory type** (`arch_aspace_entry_memtype`): true
-on armv8a and x86_64, false on the RV64 chips, whose entries carry none. Where it answers false the
+on armv8a, x86_64 and `cv1800b`, false on `virt_rv64`, whose entries carry none. An RV64 chip states the
+leaf bits of each type in its `boot_layout.ld.h`, and hands them to `kickos_rv64_aspace_boot`. The data
+cache maintenance that goes with a type is its own too (`arch_dcache_flush`, `arch_dcache_invalidate`,
+`cache_c906.cc`). Where it answers false the
 physical address's own attribute is the type, so the kernel admits `ARCH_MAP_NOCACHE` and
 `ARCH_MAP_DEVICE` per address (`grant_memtype_at`, `kernel/grant/grant.cc`): only inside one of
 the chip file's apertures. A `NOCACHE` self-grant, task block, frame map or memory window over RAM
