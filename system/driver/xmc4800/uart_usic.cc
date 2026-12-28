@@ -76,11 +76,11 @@ namespace
     }
 }
 
-extern "C"
+namespace kickos::uart::engine
 {
 
-int32_t kos_uart_open_window(struct kos_uart* u, uint32_t window, char const* device,
-                             struct kos_uart_config const* cfg)
+int32_t open_window(struct kos_uart* u, uint32_t window, char const* device,
+                    struct kos_uart_config const* cfg)
 {
     struct kos_uart found;
     int32_t const bad = kickos::driver::front::uart_open_begin(u, window, cfg, &found);
@@ -156,14 +156,14 @@ int32_t kos_uart_open_window(struct kos_uart* u, uint32_t window, char const* de
     return running;
 }
 
-uint32_t kos_uart_read(struct kos_uart*, unsigned char*, uint32_t)
+uint32_t read(struct kos_uart*, unsigned char*, uint32_t)
 {
     // TX-only channel: CCR_WORD arms MODE_ASC and TBIEN alone, so nothing latches a received
     // byte and 0 is the true count.
     return 0;
 }
 
-uint32_t kos_uart_write(struct kos_uart* u, unsigned char const* src, uint32_t n)
+uint32_t write(struct kos_uart* u, unsigned char const* src, uint32_t n)
 {
     // TBIEN stays as CCR_WORD left it: the transmit-buffer event is edge-per-word, raised
     // when a word is loaded from TBUF into the shift register (RM 18.2.2.4, p.18-18;
@@ -184,12 +184,12 @@ uint32_t kos_uart_write(struct kos_uart* u, unsigned char const* src, uint32_t n
     return i;
 }
 
-int32_t kos_uart_flush(struct kos_uart* u)
+int32_t flush(struct kos_uart* u)
 {
     return kickos::driver::front::uart_flush_spin(u);
 }
 
-int32_t kos_uart_drained(struct kos_uart* u)
+int32_t drained(struct kos_uart* u)
 {
     // THE STRONG CONTRACT ON THIS PART: drained means the last stop bit has left the pin.
     // PSR.BUSY is set from the start-of-frame bit to the end of the last stop bit (RM
@@ -206,7 +206,7 @@ int32_t kos_uart_drained(struct kos_uart* u)
     return -KOS_EBUSY;
 }
 
-int32_t kos_uart_close(struct kos_uart* u)
+int32_t close(struct kos_uart* u)
 {
     if (u->regs == 0u)
     {

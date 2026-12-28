@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Philippe Leduc
 //
 // The <kickos/driver/uart.h> bodies the ESP32 (Xtensa LX6) and the ESP32-C6 (RV32) UART
-// backends share: everything below kos_uart_open_window. The two parts are on DIFFERENT ISAs and
+// backends share: everything below open_window(). The two parts are on DIFFERENT ISAs and
 // link no archive in common, so uart_esp.cc enters each DRIVER's own archive, named by that
 // driver's CMakeLists, and reads the configured chip's own <regs/uart.h>.
 //
@@ -13,7 +13,7 @@
 // PARITY_ERR / FRM_ERR / RXFIFO_OVF interrupt bits, the CONF0 framing fields PARITY, PARITY_EN,
 // BIT_NUM_S / _MASK and STOP_BIT_NUM_S / _MASK, and CLKDIV_INT_MASK with CLKDIV_FRAG_S / _MASK.
 //
-// WHAT IS NOT SHARED, and must not become so: kos_uart_open_window. Both parts program the
+// WHAT IS NOT SHARED, and must not become so: open_window(). Both parts program the
 // divisor and the frame, and the encodings below are the same on both, but the C6 holds them
 // in _SYNC registers a write reaches only across UART_REG_UPDATE, selects its clock in PCR,
 // and keeps its transmitter state in another register; the LX6 writes them directly and
@@ -30,7 +30,7 @@
 
 namespace kickos::espuart
 {
-    // TX-empty is armed on demand by kos_uart_write; an open arms the RX sources alone.
+    // TX-empty is armed on demand by write(); an open arms the RX sources alone.
     constexpr uint32_t RX_INT_MASK = reg::uart::RXFIFO_FULL_INT | reg::uart::RXFIFO_OVF_INT
                                      | reg::uart::FRM_ERR_INT | reg::uart::PARITY_ERR_INT;
 

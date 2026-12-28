@@ -865,7 +865,8 @@ refusing costs the caller an error, ignoring costs it the system.
 
 **Every op needs a right of the caller's badge** (`<kickos/sys/rights.h>`), checked before the
 driver acts on the op, and a missing one is refused `-KOS_EACCES`: `KOS_UART_READ` needs `read`,
-`KOS_UART_SET_MODE` needs `control`, `KOS_UART_CONFIGURE` needs `config`, and `KOS_UART_WRITE`, `KOS_UART_STATS`
+`KOS_UART_SET_MODE` needs `control`, `KOS_UART_CONFIGURE` needs `config` for a request that changes the
+setting and nothing for one that does not, and `KOS_UART_WRITE`, `KOS_UART_STATS`
 and `KOS_UART_DRAIN` need `write`, as does a plain send, which a driver drops without it and counts
 nowhere a writer reads. `KOS_UART_STATS` answers every receive and IRQ counter as 0 to a caller
 without `read`, their timing being the console's input, and states none of them as measured. Every
@@ -881,8 +882,8 @@ mints; a use of the console names the rights it holds, of those the driver decla
 | `KOS_UART_READ` | up to `req.len` bytes, always 0 from a driver with no receive path, as `xmcuartirq` and the sim's `simcon`; `KOS_UART_F_BLOCK` is refused `-KOS_ENOSYS` rather than answered with 0 |
 | `KOS_UART_STATS` | the driver's `struct kos_uart_stats` counters, and in `measured` one bit (`enum kos_uart_stat`) for each counter something on the channel counts: a counter whose bit is clear reads 0 and says nothing. `rx_dropped` is a lower bound: a ring's refusals always, a hardware overrun where the controller flags one |
 | `KOS_UART_SET_MODE` | the write policy below |
-| `KOS_UART_CONFIGURE` | sets the baud rate and the frame (`kos_uart_configure`); the reply carries the rate the channel then runs at. What was queued leaves first at the old setting, `-KOS_EBUSY` where that takes longer than a drain may, and what was received before is dropped. A refused setting leaves the old one running. The receiver stops while the setting changes, refused or not, and a byte that arrives then is lost |
-| `KOS_UART_DRAIN` | `status` 0 once the TX ring and the device's transmit path have drained, `-KOS_EBUSY` where the driver's bound expired first |
+| `KOS_UART_CONFIGURE` | sets the baud rate and the frame (`kos_uart_configure`); the reply carries the rate the channel then runs at. A request for the setting in place answers its rate and touches nothing: baud 0, the rate asked last or the rate the channel runs at, with the same frame. For any other, what was queued leaves first at the old setting, `-KOS_EBUSY` where that takes longer than a drain may, and what was received before is dropped. A refused setting leaves the old one running. The receiver stops while the setting changes, refused or not, and a byte that arrives then is lost |
+| `KOS_UART_DRAIN` | `status` 0 once the TX ring and the device's transmit path have drained, `-KOS_EBUSY` where the driver's bound expired first. With `KOS_UART_F_NONBLOCK` it tests once and answers at once; any other flag is refused `-KOS_EINVAL` |
 
 **`KOS_UART_DRAIN` answers the drain's real result.** The driver replies only once its TX ring
 and the device's transmit path have drained or its bound has expired, and the reply's `status`
@@ -903,7 +904,8 @@ block, ringing it again at each poll, and waits for its answer under the same bo
 thread tests the transmit path once per ring (`kos_uart_drained`) and never waits on the device.
 That bound is `KOS_CONSOLE_FLUSH_MAX` (2000)
 polls at least `KOS_CONSOLE_FLUSH_SLEEP` (100 us) apart for the ring, and as many again for the
-device's half (`<kickos/sys/console_ring.h>`).
+device's half (`<kickos/sys/console_ring.h>`). For a drain with `KOS_UART_F_NONBLOCK` it answers
+`-KOS_EBUSY` with bytes in the ring, and otherwise rings the IRQ thread once and answers its one test.
 
 ### A UART that is not the console
 
@@ -930,13 +932,40 @@ tasks:
     uses: [{ path: /dev/uart1, rights: [read, write, config] }]
 ```
 
-One composition may run the same driver for the console and for other UARTs. A driver that declares no
-`config` has no rate to set and serves the console alone, so the host tool refuses it elsewhere: the
-XMC4800's UART driver, the USB console's and the sim's.
+One composition may run the same driver for the console and for other UARTs. A console driver that
+declares no `config` sets no rate and serves the console alone, so the host tool refuses it elsewhere:
+the XMC4800's UART driver, the USB console's and the sim's `simcon`.
+
+**A client uses it with the calls it would use on a UART of its own** (`<kickos/driver/uart.h>`). The
+same code runs whether the composition gives the task the raw device or a use of the path:
+
+```c
+struct kos_uart gps = {0};
+int32_t rate = kos_uart_open(&gps, "/dev/uart1", &cfg);
+int32_t sent = kos_uart_write(&gps, request, request_len);
+int32_t got = kos_uart_read(&gps, answer, sizeof(answer));
+```
+
+- `kos_uart_open` takes the task's own window of that board device first. Without one it takes the
+  endpoint of that path, which may be any path a driver serves a UART under. It answers `-KOS_EACCES`
+  for a UART of the board the task holds neither way, and `-KOS_ENOENT` for a name it knows neither way.
+- Opening a served UART is a `KOS_UART_CONFIGURE`. An open with the setting in place, or with baud 0 and
+  the same frame, needs no right. One that asks for another setting needs `config` and changes it for
+  every client of that UART. A USB console has no rate, so its open is refused `-KOS_ENOTSUP`.
+- `kos_uart_read` and `kos_uart_write` send as many messages as the length takes and stop at the first
+  one the service answers short. A count below the length therefore says there is nothing more to read,
+  or no more room, now. A refusal is a negative error where nothing moved, and otherwise the next call
+  answers it.
+- `kos_uart_flush` is a `KOS_UART_DRAIN`, `kos_uart_drained` one with `KOS_UART_F_NONBLOCK`.
+- `kos_uart_close` closes the handle. The UART stays open in its driver, at the rate it has.
+- `kos_uart_open_window` opens a window of the calling thread and never a service.
+
+The sim's chip has no UART engine. Its `simuart` driver models a line fixed at 115200 baud, 8N1, and a
+client opens it with the same call.
 
 ### `KOS_UART_SET_MODE` and the write policy
 
-`req.flags` carries `kos_uart_flags`. `KOS_UART_F_NONBLOCK` is `O_NONBLOCK` **for the
+`req.flags` carries `kos_uart_flags`. In this op `KOS_UART_F_NONBLOCK` is `O_NONBLOCK` **for the
 unframed console arm only**: clear, a write waits for ring room and does not give up; set, it
 takes what fits and returns. An unknown bit is refused `-KOS_EINVAL` whole rather than masked,
 so a flag this build does not know cannot read back as accepted, and nothing is stored on a

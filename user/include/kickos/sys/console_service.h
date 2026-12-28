@@ -7,7 +7,9 @@
 //   MODE_REQUIRED: mode bits that cannot be cleared.
 //   flush(Shared*): drain the ring and the device's transmit path, bounded; 0 once drained,
 //     -KOS_EBUSY when the bound expired first. KOS_UART_DRAIN answers it.
-//   configure(Shared*, kos_uart_req const&): KOS_UART_CONFIGURE's rate, or a negative kos_errno.
+//   drained(Shared*): flush's test taken once, for a KOS_UART_DRAIN with KOS_UART_F_NONBLOCK.
+//   configure(Shared*, kos_uart_req const&, bool granted): KOS_UART_CONFIGURE's rate, or a negative
+//     kos_errno, -KOS_EACCES for a change asked without `granted`, the caller's `config` right.
 //   tx_lost(Shared const*): transport TX losses added to reported drops.
 // Shared must contain tx, rx, stats, mode, tx_buf, rx_buf, and the readiness latch `ready`.
 
@@ -129,7 +131,7 @@ size_t serve_one(Shared* sh, uint32_t badge, uint8_t* buf, size_t n)
     }
     case KOS_UART_CONFIGURE:
     {
-        int32_t const rate = Transport::configure(sh, req);
+        int32_t const rate = Transport::configure(sh, req, kos_badge_grants(badge, KOS_RIGHT_CONFIG) != 0);
         if (rate < 0)
         {
             return reply_status(buf, rate, 0);
@@ -140,6 +142,14 @@ size_t serve_one(Shared* sh, uint32_t badge, uint8_t* buf, size_t n)
     }
     case KOS_UART_DRAIN:
     {
+        if ((req.flags & ~static_cast<uint32_t>(KOS_UART_F_NONBLOCK)) != 0u)
+        {
+            return reply_status(buf, -KOS_EINVAL, 0);
+        }
+        if ((req.flags & KOS_UART_F_NONBLOCK) != 0)
+        {
+            return reply_status(buf, Transport::drained(sh), 0);
+        }
         return reply_status(buf, Transport::flush(sh), 0);
     }
     default:

@@ -66,19 +66,19 @@ namespace
     // The bytes that came back of one LINE sent, or -1 where they are not LINE's.
     int echo(struct kos_uart* uart)
     {
-        uint32_t const sent = kos_uart_write(uart, LINE, LINE_LEN);
-        if (sent != LINE_LEN or kos_uart_flush(uart) != 0)
+        int32_t const sent = kos_uart_write(uart, LINE, LINE_LEN);
+        if (sent != static_cast<int32_t>(LINE_LEN) or kos_uart_flush(uart) != 0)
         {
             return -1;
         }
         kos_sleep_for(kos_ns(SETTLE_NS));
         unsigned char got[2u * LINE_LEN];
-        uint32_t const n = kos_uart_read(uart, got, sizeof(got));
-        if (n > LINE_LEN or memcmp(got, LINE, n) != 0)
+        int32_t const n = kos_uart_read(uart, got, sizeof(got));
+        if (n < 0 or n > static_cast<int32_t>(LINE_LEN) or memcmp(got, LINE, static_cast<size_t>(n)) != 0)
         {
             return -1;
         }
-        return static_cast<int>(n);
+        return n;
     }
 }
 

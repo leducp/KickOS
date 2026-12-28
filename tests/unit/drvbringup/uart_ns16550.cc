@@ -25,6 +25,8 @@
 #include <deque>
 #include <vector>
 
+namespace engine = kickos::uart::engine;
+
 namespace
 {
     constexpr uintptr_t BASE = 0x10000000u;
@@ -238,7 +240,7 @@ namespace
 
         int32_t open(struct kos_uart* u, struct kos_uart_config const* cfg, char const* device = nullptr)
         {
-            return kos_uart_open_window(u, PLACE, device, cfg);
+            return engine::open_window(u, PLACE, device, cfg);
         }
 
         // A queued byte over a stopped baud generator: the last thing an open waits on.
@@ -260,7 +262,7 @@ namespace
         {
             cfg_.stats = &stats_;
             cfg_.baud = baud;
-            return kos_uart_open_window(&uart_, PLACE, nullptr, &cfg_);
+            return engine::open_window(&uart_, PLACE, nullptr, &cfg_);
         }
 
         uint32_t count(kos_counter_t const& c) const { return kos_counter_load(&c); }
@@ -400,7 +402,7 @@ namespace
     TEST_F(Ns16550, a_write_past_the_fifo_fills_it_and_arms_transmit_empty)
     {
         ASSERT_GT(open(115200u), 0);
-        EXPECT_EQ(kos_uart_write(&uart_, src_, 40u), TX_FIFO_DEPTH);
+        EXPECT_EQ(engine::write(&uart_, src_, 40u), TX_FIFO_DEPTH);
         EXPECT_EQ(g_part.wire.size(), TX_FIFO_DEPTH);
         EXPECT_EQ(g_part.ier, IER_ERBFI | IER_ELSI | IER_ETBEI);
     }
@@ -408,10 +410,10 @@ namespace
     TEST_F(Ns16550, a_write_the_fifo_holds_whole_leaves_transmit_empty_disarmed)
     {
         ASSERT_GT(open(115200u), 0);
-        EXPECT_EQ(kos_uart_write(&uart_, src_, 10u), 10u);
+        EXPECT_EQ(engine::write(&uart_, src_, 10u), 10u);
         EXPECT_EQ(g_part.ier, IER_ERBFI | IER_ELSI);
         g_part.tx_fifo = 0u;
-        EXPECT_EQ(kos_uart_write(&uart_, src_, TX_FIFO_DEPTH), TX_FIFO_DEPTH)
+        EXPECT_EQ(engine::write(&uart_, src_, TX_FIFO_DEPTH), TX_FIFO_DEPTH)
             << "exactly the depth is whole too";
         EXPECT_EQ(g_part.ier, IER_ERBFI | IER_ELSI);
     }
@@ -419,9 +421,9 @@ namespace
     TEST_F(Ns16550, an_empty_write_disarms_transmit_empty)
     {
         ASSERT_GT(open(115200u), 0);
-        ASSERT_EQ(kos_uart_write(&uart_, src_, 40u), TX_FIFO_DEPTH);
+        ASSERT_EQ(engine::write(&uart_, src_, 40u), TX_FIFO_DEPTH);
         g_part.tx_fifo = 0u;
-        EXPECT_EQ(kos_uart_write(&uart_, src_, 0u), 0u);
+        EXPECT_EQ(engine::write(&uart_, src_, 0u), 0u);
         EXPECT_EQ(g_part.ier, IER_ERBFI | IER_ELSI)
             << "left armed, an idle FIFO interrupts for good";
     }
@@ -430,7 +432,7 @@ namespace
     {
         ASSERT_GT(open(115200u), 0);
         g_part.tx_fifo = 1u;
-        EXPECT_EQ(kos_uart_write(&uart_, src_, 4u), 0u) << "the part reports empty, not room";
+        EXPECT_EQ(engine::write(&uart_, src_, 4u), 0u) << "the part reports empty, not room";
         EXPECT_TRUE(g_part.wire.empty());
         EXPECT_EQ(g_part.ier, IER_ERBFI | IER_ELSI | IER_ETBEI);
     }
@@ -439,7 +441,7 @@ namespace
     {
         ASSERT_GT(open(115200u), 0);
         g_part.tx_shifting = true;
-        EXPECT_EQ(kos_uart_write(&uart_, src_, 4u), 4u) << "THRE is the FIFO alone";
+        EXPECT_EQ(engine::write(&uart_, src_, 4u), 4u) << "THRE is the FIFO alone";
     }
 
     TEST_F(Ns16550, a_read_drains_the_queue_and_counts_its_bytes)
@@ -447,11 +449,11 @@ namespace
         ASSERT_GT(open(115200u), 0);
         g_part.rx = {{'a', 0u}, {'b', 0u}, {'c', 0u}};
         unsigned char dst[8] = {};
-        EXPECT_EQ(kos_uart_read(&uart_, dst, sizeof(dst)), 3u);
+        EXPECT_EQ(engine::read(&uart_, dst, sizeof(dst)), 3u);
         EXPECT_EQ(dst[0], 'a');
         EXPECT_EQ(dst[2], 'c');
         EXPECT_EQ(count(stats_.rx_bytes), 3u);
-        EXPECT_EQ(kos_uart_read(&uart_, dst, sizeof(dst)), 0u);
+        EXPECT_EQ(engine::read(&uart_, dst, sizeof(dst)), 0u);
         EXPECT_EQ(count(stats_.rx_bytes), 3u);
     }
 
@@ -460,7 +462,7 @@ namespace
         ASSERT_GT(open(115200u), 0);
         g_part.rx = {{'a', 0u}, {'b', 0u}, {'c', 0u}};
         unsigned char dst[2] = {};
-        EXPECT_EQ(kos_uart_read(&uart_, dst, sizeof(dst)), 2u);
+        EXPECT_EQ(engine::read(&uart_, dst, sizeof(dst)), 2u);
         EXPECT_EQ(g_part.rx.size(), 1u);
     }
 
@@ -469,7 +471,7 @@ namespace
         ASSERT_GT(open(115200u), 0);
         g_part.rx = {{'a', 0u}, {'b', LSR_FE}, {'c', LSR_PE}, {'d', 0u}};
         unsigned char dst[8] = {};
-        EXPECT_EQ(kos_uart_read(&uart_, dst, sizeof(dst)), 2u);
+        EXPECT_EQ(engine::read(&uart_, dst, sizeof(dst)), 2u);
         EXPECT_EQ(dst[0], 'a');
         EXPECT_EQ(dst[1], 'd');
         EXPECT_EQ(count(stats_.rx_bytes), 2u);
@@ -484,7 +486,7 @@ namespace
         ASSERT_GT(open(115200u), 0);
         g_part.rx = {{0u, LSR_BI | LSR_FE | LSR_PE}, {'a', 0u}};
         unsigned char dst[8] = {};
-        EXPECT_EQ(kos_uart_read(&uart_, dst, sizeof(dst)), 1u);
+        EXPECT_EQ(engine::read(&uart_, dst, sizeof(dst)), 1u);
         EXPECT_EQ(dst[0], 'a');
         EXPECT_EQ(count(stats_.rx_framing), 1u);
         EXPECT_EQ(count(stats_.rx_parity), 0u);
@@ -496,7 +498,7 @@ namespace
         g_part.overrun = true;
         g_part.rx = {{'a', 0u}, {'b', 0u}};
         unsigned char dst[8] = {};
-        EXPECT_EQ(kos_uart_read(&uart_, dst, sizeof(dst)), 2u);
+        EXPECT_EQ(engine::read(&uart_, dst, sizeof(dst)), 2u);
         EXPECT_EQ(count(stats_.rx_dropped), 1u);
         EXPECT_EQ(count(stats_.rx_bytes), 2u);
         EXPECT_EQ(count(stats_.rx_framing), 0u);
@@ -508,7 +510,7 @@ namespace
         ASSERT_GT(open(115200u), 0);
         g_part.rx = {{'a', LSR_FE}, {'b', 0u}, {'c', 0u}};
         unsigned char dst[8] = {};
-        EXPECT_EQ(kos_uart_read(&uart_, dst, 2u), 1u);
+        EXPECT_EQ(engine::read(&uart_, dst, 2u), 1u);
         EXPECT_EQ(dst[0], 'b');
         EXPECT_EQ(g_part.rx.size(), 1u) << "a third word left the FIFO";
     }
@@ -518,11 +520,11 @@ namespace
         ASSERT_GT(open(115200u), 0);
         g_part.overrun = true;
         g_part.rx = {{'a', LSR_PE}, {'b', 0u}};
-        EXPECT_EQ(kos_uart_write(&uart_, src_, 1u), 1u);
+        EXPECT_EQ(engine::write(&uart_, src_, 1u), 1u);
         EXPECT_EQ(count(stats_.rx_dropped), 1u);
         EXPECT_EQ(count(stats_.rx_parity), 1u);
         unsigned char dst[8] = {};
-        EXPECT_EQ(kos_uart_read(&uart_, dst, sizeof(dst)), 1u) << "a byte the write untagged";
+        EXPECT_EQ(engine::read(&uart_, dst, sizeof(dst)), 1u) << "a byte the write untagged";
         EXPECT_EQ(dst[0], 'b');
         EXPECT_EQ(count(stats_.rx_parity), 1u);
     }
@@ -532,7 +534,7 @@ namespace
         ASSERT_GT(open(115200u), 0);
         g_part.overrun = true;
         g_part.rx = {{'a', LSR_FE}};
-        EXPECT_EQ(kos_uart_drained(&uart_), 0);
+        EXPECT_EQ(engine::drained(&uart_), 0);
         EXPECT_EQ(count(stats_.rx_dropped), 1u);
         EXPECT_EQ(count(stats_.rx_framing), 1u);
         EXPECT_TRUE(g_part.rx.empty());
@@ -543,7 +545,7 @@ namespace
         g_part.overrun_at_fcr = true;
         ASSERT_GT(open(115200u), 0);
         unsigned char dst[1] = {};
-        EXPECT_EQ(kos_uart_read(&uart_, dst, 1u), 0u);
+        EXPECT_EQ(engine::read(&uart_, dst, 1u), 0u);
         EXPECT_EQ(count(stats_.rx_dropped), 0u);
     }
 
@@ -554,7 +556,7 @@ namespace
             g_part.tagged_after_fcr = tag;
             ASSERT_GT(open(115200u), 0);
             unsigned char dst[1] = {};
-            EXPECT_EQ(kos_uart_read(&uart_, dst, 1u), 0u) << "delivered as good, tag " << +tag;
+            EXPECT_EQ(engine::read(&uart_, dst, 1u), 0u) << "delivered as good, tag " << +tag;
             EXPECT_TRUE(g_part.rx.empty());
             EXPECT_EQ(count(stats_.rx_bytes), 0u);
             EXPECT_EQ(count(stats_.rx_framing), 0u);
@@ -565,11 +567,11 @@ namespace
     TEST_F(Ns16550, a_flush_waits_for_the_shifter_asleep)
     {
         ASSERT_GT(open(115200u), 0);
-        EXPECT_EQ(kos_uart_flush(&uart_), 0);
+        EXPECT_EQ(engine::flush(&uart_), 0);
         EXPECT_EQ(g_part.sleeps, 0u);
         g_part.tx_shifting = true;
-        EXPECT_EQ(kos_uart_drained(&uart_), -KOS_EBUSY) << "THRE is set and TEMT is not";
-        EXPECT_EQ(kos_uart_flush(&uart_), 0);
+        EXPECT_EQ(engine::drained(&uart_), -KOS_EBUSY) << "THRE is set and TEMT is not";
+        EXPECT_EQ(engine::flush(&uart_), 0);
         EXPECT_EQ(g_part.sleeps, 1u);
         EXPECT_FALSE(g_part.tx_shifting) << "the last stop bit is still on the pin";
     }
@@ -579,20 +581,20 @@ namespace
         ASSERT_GT(open(115200u), 0);
         g_part.tx_fifo = TX_FIFO_DEPTH;
         g_part.tx_shifting = true;
-        EXPECT_EQ(kos_uart_flush(&uart_), 0);
+        EXPECT_EQ(engine::flush(&uart_), 0);
         EXPECT_EQ(g_part.sleeps, TX_FIFO_DEPTH + 1u);
         g_part.tx_fifo = 1u;
         g_part.dll = 0u; // the baud generator is stopped
         g_part.sleeps = 0u;
-        EXPECT_EQ(kos_uart_flush(&uart_), -KOS_EBUSY);
+        EXPECT_EQ(engine::flush(&uart_), -KOS_EBUSY);
         EXPECT_EQ(g_part.sleeps, TX_FIFO_DEPTH + 1u);
     }
 
     TEST_F(Ns16550, a_close_silences_the_part_and_a_reopen_arms_it_again)
     {
         ASSERT_GT(open(115200u), 0);
-        ASSERT_EQ(kos_uart_write(&uart_, src_, 40u), TX_FIFO_DEPTH);
-        EXPECT_EQ(kos_uart_close(&uart_), 0);
+        ASSERT_EQ(engine::write(&uart_, src_, 40u), TX_FIFO_DEPTH);
+        EXPECT_EQ(engine::close(&uart_), 0);
         EXPECT_EQ(g_part.ier, 0u);
         EXPECT_EQ(open(115200u), 115200);
         EXPECT_EQ(g_part.ier, IER_ERBFI | IER_ELSI);

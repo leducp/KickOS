@@ -31,6 +31,8 @@
 
 namespace ru = kickos::xmc::reg::usic;
 
+namespace engine = kickos::uart::engine;
+
 namespace
 {
     constexpr uint32_t SENTINEL = 0xA5A5A5A5u;
@@ -229,7 +231,7 @@ namespace
         cfg.stop_bits = 1u;
         cfg.line_index = index;
         struct kos_uart dev = {};
-        return kos_uart_open_window(&dev, PLACE, nullptr, &cfg);
+        return engine::open_window(&dev, PLACE, nullptr, &cfg);
     }
 }
 
@@ -355,7 +357,7 @@ namespace
 
         int32_t open(struct kos_uart* u, struct kos_uart_config const* cfg, char const* device = nullptr)
         {
-            return kos_uart_open_window(u, PLACE, device, cfg);
+            return engine::open_window(u, PLACE, device, cfg);
         }
 
         // A channel enable the bus discards: the last thing an open learns.
@@ -390,18 +392,18 @@ namespace
 TEST_F(UsicUartRegs, an_open_whose_channel_enable_the_platform_refuses_or_the_bus_discards_is_eperm)
 {
     g_reg_write = RegWrite::REFUSED;
-    EXPECT_EQ(kos_uart_open_window(&uart_, PLACE, nullptr, &cfg_), -KOS_EPERM);
+    EXPECT_EQ(engine::open_window(&uart_, PLACE, nullptr, &cfg_), -KOS_EPERM);
     g_reg_write = RegWrite::DISCARDED;
-    EXPECT_EQ(kos_uart_open_window(&uart_, PLACE, nullptr, &cfg_), -KOS_EPERM);
+    EXPECT_EQ(engine::open_window(&uart_, PLACE, nullptr, &cfg_), -KOS_EPERM);
 }
 
 TEST_F(UsicUartRegs, a_request_that_rounds_to_the_running_setting_is_served_at_its_rate)
 {
     cfg_.baud = 18035156u;
-    EXPECT_EQ(kos_uart_open_window(&uart_, PLACE, nullptr, &cfg_), 18000000)
+    EXPECT_EQ(engine::open_window(&uart_, PLACE, nullptr, &cfg_), 18000000)
         << "72 MHz x 256 / 1024, nearer than the 257 step's rate";
     cfg_.baud = 17964844u;
-    EXPECT_EQ(kos_uart_open_window(&uart_, PLACE, nullptr, &cfg_), 18000000)
+    EXPECT_EQ(engine::open_window(&uart_, PLACE, nullptr, &cfg_), 18000000)
         << "nearer than the 255 step's rate";
     EXPECT_EQ(kos_counter_load(&g_stats.measured), 0u) << "a channel that receives nothing";
 }
@@ -409,12 +411,12 @@ TEST_F(UsicUartRegs, a_request_that_rounds_to_the_running_setting_is_served_at_i
 TEST_F(UsicUartRegs, a_request_that_rounds_to_another_setting_is_refused_before_a_store)
 {
     cfg_.baud = 18035157u;
-    EXPECT_EQ(kos_uart_open_window(&uart_, PLACE, nullptr, &cfg_), -KOS_ENOTSUP);
+    EXPECT_EQ(engine::open_window(&uart_, PLACE, nullptr, &cfg_), -KOS_ENOTSUP);
     cfg_.baud = 17964843u;
-    EXPECT_EQ(kos_uart_open_window(&uart_, PLACE, nullptr, &cfg_), -KOS_ENOTSUP);
+    EXPECT_EQ(engine::open_window(&uart_, PLACE, nullptr, &cfg_), -KOS_ENOTSUP);
     cfg_.baud = 0u;
     g_window[ru::off::FDR / 4u] = 0u;
-    EXPECT_EQ(kos_uart_open_window(&uart_, PLACE, nullptr, &cfg_), -KOS_ENOTSUP)
+    EXPECT_EQ(engine::open_window(&uart_, PLACE, nullptr, &cfg_), -KOS_ENOTSUP)
         << "a rate it cannot read back";
     EXPECT_EQ(word(ru::off::CCR), SENTINEL);
     EXPECT_EQ(word(ru::off::INPR), SENTINEL);
@@ -422,16 +424,16 @@ TEST_F(UsicUartRegs, a_request_that_rounds_to_another_setting_is_refused_before_
 
 TEST_F(UsicUartRegs, a_close_the_platform_denies_keeps_regs_for_a_retry)
 {
-    ASSERT_GT(kos_uart_open_window(&uart_, PLACE, nullptr, &cfg_), 0);
+    ASSERT_GT(engine::open_window(&uart_, PLACE, nullptr, &cfg_), 0);
     uintptr_t const regs = uart_.regs;
     g_reg_write = RegWrite::REFUSED;
-    EXPECT_EQ(kos_uart_close(&uart_), -KOS_EPERM);
+    EXPECT_EQ(engine::close(&uart_), -KOS_EPERM);
     EXPECT_EQ(uart_.regs, regs);
     g_reg_write = RegWrite::DISCARDED;
-    EXPECT_EQ(kos_uart_close(&uart_), -KOS_EPERM);
+    EXPECT_EQ(engine::close(&uart_), -KOS_EPERM);
     EXPECT_EQ(uart_.regs, regs);
     g_reg_write = RegWrite::STORED;
-    EXPECT_EQ(kos_uart_close(&uart_), 0);
+    EXPECT_EQ(engine::close(&uart_), 0);
     EXPECT_EQ(uart_.regs, 0u);
     EXPECT_EQ(word(ru::off::CCR), 0u);
 }

@@ -55,10 +55,11 @@ A raw register window is always under `/raw`, and a task's `devices` list names 
 only. `/dev/<name>` is the class access: a board file's entry where the task runs the engine on
 its own grant, and the same path under `serves` where a driver task holds the device for others.
 The I2C, SPI and UART classes are each opened by that name: `kos_i2c_bus_open`, `kos_spi_bus_open`
-and `kos_uart_open` take the board entry's path, and the SPI one reaches a bus a driver task serves
-under the same path too. Only the task's entry thread opens by name. For a device the task drives
+and `kos_uart_open` take the board entry's path, and the SPI and UART ones reach a device a driver task
+serves under the same path too. `kos_uart_open` picks the task's own window first, then the served path,
+in one image; the SPI choice is made once for a whole build. A served UART may have any path. Only the task's entry thread opens by name. For a device the task drives
 itself, another thread passes the place of a window it was spawned with to the `_open_window` form;
-a served bus has no such form. An endpoint's
+a served device has no such form. An endpoint's
 path is the composition's free choice, each segment of the form `[A-Za-z0-9_][A-Za-z0-9_.-]*`:
 nothing ties it to a board entry, a class or a raw device. Admission refuses the wiring errors, a
 use of a path no task serves and one path served twice, and keeps three prefixes for their

@@ -67,10 +67,10 @@ void kickos::espuart::rx_discard(uintptr_t regs)
     }
 }
 
-extern "C"
+namespace kickos::uart::engine
 {
 
-uint32_t kos_uart_read(struct kos_uart* u, unsigned char* dst, uint32_t n)
+uint32_t read(struct kos_uart* u, unsigned char* dst, uint32_t n)
 {
     // UART_FIFO_REG carries no per-byte error tag: an error is counted and its byte is delivered.
     // These three latches are ungated, so the clear takes immediately.
@@ -113,7 +113,7 @@ uint32_t kos_uart_read(struct kos_uart* u, unsigned char* dst, uint32_t n)
     return cnt;
 }
 
-uint32_t kos_uart_write(struct kos_uart* u, unsigned char const* src, uint32_t n)
+uint32_t write(struct kos_uart* u, unsigned char const* src, uint32_t n)
 {
     uint32_t i = 0;
     while (i < n)
@@ -132,12 +132,12 @@ uint32_t kos_uart_write(struct kos_uart* u, unsigned char const* src, uint32_t n
     return i;
 }
 
-int32_t kos_uart_flush(struct kos_uart* u)
+int32_t flush(struct kos_uart* u)
 {
     return kickos::driver::front::uart_flush_spin(u);
 }
 
-int32_t kos_uart_drained(struct kos_uart* u)
+int32_t drained(struct kos_uart* u)
 {
     // Drained means the last stop bit has left the pin: the FIFO is empty AND the transmitter's
     // state machine is idle, since an empty FIFO still leaves one frame in the shifter.
@@ -160,7 +160,7 @@ int32_t kos_uart_drained(struct kos_uart* u)
     return -KOS_EBUSY;
 }
 
-int32_t kos_uart_close(struct kos_uart* u)
+int32_t close(struct kos_uart* u)
 {
     if (u->regs == 0u)
     {

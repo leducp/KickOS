@@ -67,6 +67,8 @@ namespace
     // call, and what the device held when the receive after the last message was reached.
     constexpr kos_cap_t REPLY_CAP = 40;
     char const* const DRAIN = "drain";
+    char const* const DRAIN_ONCE = "drain once";
+    char const* const DRAIN_UNKNOWN = "drain with an unknown flag";
     char const* const CONFIGURE = "configure";
     char const* g_script[4] = {};
     uint32_t g_script_badge[4] = {};
@@ -191,10 +193,18 @@ extern "C"
         {
             opts->info.badge = g_script_badge[i];
         }
-        if (i < g_script_len and g_script[i] == DRAIN)
+        if (i < g_script_len and (g_script[i] == DRAIN or g_script[i] == DRAIN_ONCE or g_script[i] == DRAIN_UNKNOWN))
         {
             struct kos_uart_req req = {};
             req.op = KOS_UART_DRAIN;
+            if (g_script[i] == DRAIN_ONCE)
+            {
+                req.flags = KOS_UART_F_NONBLOCK;
+            }
+            if (g_script[i] == DRAIN_UNKNOWN)
+            {
+                req.flags = KOS_UART_F_NONBLOCK | 0x80u;
+            }
             memcpy(buf, &req, sizeof(req));
             opts->info.reply_cap = REPLY_CAP;
             return static_cast<int>(sizeof(req));
@@ -273,17 +283,17 @@ extern "C"
         }
     }
 
-    uint32_t kos_uart_read(struct kos_uart*, unsigned char*, uint32_t)
+    int32_t kos_uart_read(struct kos_uart*, unsigned char*, uint32_t)
     {
         if (g_rx_errors != 0u)
         {
             g_rx_errors.store(g_rx_errors.load() - 1u);
             kos_counter_increment(&g_rx_stats->rx_dropped, 1u);
         }
-        return 0u;
+        return 0;
     }
 
-    uint32_t kos_uart_write(struct kos_uart*, unsigned char const* src, uint32_t n)
+    int32_t kos_uart_write(struct kos_uart*, unsigned char const* src, uint32_t n)
     {
         std::lock_guard<std::mutex> lk(g_lock);
         uint32_t took = 0u;
@@ -293,7 +303,7 @@ extern "C"
             g_fifo_used++;
             took++;
         }
-        return took;
+        return static_cast<int32_t>(took);
     }
 
     int32_t kos_uart_drained(struct kos_uart*)
@@ -470,6 +480,9 @@ namespace
         g_sh.device = DEVICE;
         g_sh.ucfg.stats = &g_sh.stats;
         g_sh.ucfg.baud = 115200u;
+        g_sh.ucfg.data_bits = 8u;
+        g_sh.ucfg.stop_bits = 1u;
+        g_sh.rate = 115199;
         g_configure.op = KOS_UART_CONFIGURE;
         g_configure.baud = baud;
         g_configure.data_bits = 8u;
@@ -502,6 +515,7 @@ namespace
         EXPECT_EQ(g_opens, (std::vector<uint32_t>{0u, 9600u}));
         EXPECT_EQ(g_wire_at_close, "old\n") << "the bytes queued first left before the close";
         EXPECT_EQ(g_sh.ucfg.baud, 9600u);
+        EXPECT_EQ(g_sh.rate, 9599) << "what a request for the setting in place is answered";
         EXPECT_EQ(g_sh.ucfg.parity, KOS_UART_PARITY_EVEN);
         EXPECT_EQ(kos_byte_ring_used(&g_sh.rx), 0u) << "a byte of the old setting is still read";
     }
@@ -518,10 +532,12 @@ namespace
     {
         configure_arm(3u);
         g_open_refuses = 3u;
+        g_sh.rate = 1; // not what the device opens at
         run_service();
         EXPECT_EQ(g_reply_status, -KOS_ENOTSUP);
         EXPECT_EQ(g_opens, (std::vector<uint32_t>{0u, 3u, 115200u}));
         EXPECT_EQ(g_sh.ucfg.baud, 115200u);
+        EXPECT_EQ(g_sh.rate, 115199);
         EXPECT_EQ(g_sh.ucfg.parity, KOS_UART_PARITY_NONE);
         EXPECT_EQ(kos_byte_ring_used(&g_sh.rx), 3u) << "a refusal dropped received bytes";
     }
@@ -534,6 +550,111 @@ namespace
         run_service();
         EXPECT_EQ(g_reply_status, -KOS_EBUSY);
         EXPECT_TRUE(g_opens.empty()) << "the device was closed under bytes still leaving";
+    }
+
+    // No IRQ thread runs and no sleep is real: a request that reached for the device would hang.
+    TEST(UartConfigure, the_setting_in_place_is_answered_to_any_client_and_touches_nothing)
+    {
+        for (uint32_t const baud : {0u, 115200u, 115199u})
+        {
+            for (uint32_t const badge : {static_cast<uint32_t>(KOS_BADGE_NONE), static_cast<uint32_t>(KOS_RIGHT_WRITE),
+                                         static_cast<uint32_t>(KOS_RIGHT_CONFIG)})
+            {
+                configure_arm(baud);
+                g_configure.parity = KOS_UART_PARITY_NONE;
+                g_script_badge[1] = badge;
+                EXPECT_EQ(kickos::console::console_serve_loop<uart::Transport>(&g_sh, false), -KOS_EBADF);
+                EXPECT_TRUE(g_replied);
+                EXPECT_EQ(g_reply_status, 0) << baud << " asked with badge " << badge;
+                EXPECT_EQ(g_reply_rate, 115199u);
+                EXPECT_EQ(g_sleeps, 0u);
+                EXPECT_EQ(kos_byte_ring_used(&g_sh.tx), 4u) << "the bytes queued were waited for";
+                EXPECT_EQ(kos_byte_ring_used(&g_sh.rx), 3u) << "a received byte was dropped";
+                EXPECT_EQ(g_sh.configure_req.load(), 0u);
+            }
+        }
+    }
+
+    TEST(UartConfigure, any_other_setting_needs_config)
+    {
+        struct Change
+        {
+            uint32_t baud;
+            uint8_t data_bits;
+            uint8_t parity;
+            uint8_t stop_bits;
+        };
+        for (Change const& ask : {Change{9600u, 8u, KOS_UART_PARITY_NONE, 1u}, Change{0u, 7u, KOS_UART_PARITY_NONE, 1u},
+                                  Change{115200u, 8u, KOS_UART_PARITY_ODD, 1u}, Change{0u, 8u, KOS_UART_PARITY_NONE, 2u}})
+        {
+            configure_arm(ask.baud);
+            g_configure.data_bits = ask.data_bits;
+            g_configure.parity = ask.parity;
+            g_configure.stop_bits = ask.stop_bits;
+            g_script_badge[1] = KOS_RIGHT_WRITE | KOS_RIGHT_READ | KOS_RIGHT_CONTROL;
+            EXPECT_EQ(kickos::console::console_serve_loop<uart::Transport>(&g_sh, false), -KOS_EBADF);
+            EXPECT_EQ(g_reply_status, -KOS_EACCES);
+            EXPECT_EQ(g_sleeps, 0u);
+            EXPECT_EQ(kos_byte_ring_used(&g_sh.rx), 3u);
+            EXPECT_EQ(g_sh.configure_req.load(), 0u);
+            EXPECT_EQ(g_sh.ucfg.baud, 115200u);
+        }
+    }
+
+    TEST(UartFlush, a_drain_asked_not_to_wait_tests_a_busy_transmitter_once)
+    {
+        arm_reset();
+        uart::shared_init(&g_sh);
+        g_flush_rc = -KOS_EBUSY;
+        std::thread irq = start_irq_thread(&g_sh);
+        wait_parked();
+        g_script[0] = DRAIN_ONCE;
+        g_script_len = 1u;
+        EXPECT_EQ(kickos::console::console_serve_loop<uart::Transport>(&g_sh), -KOS_EBADF);
+        EXPECT_EQ(g_reply_status, -KOS_EBUSY);
+        EXPECT_EQ(g_drained_tests, 1u);
+        EXPECT_EQ(g_sleeps, 0u) << "the service waited";
+        wait_parked();
+        retire_irq_thread();
+        irq.detach();
+    }
+
+    TEST(UartFlush, a_drain_asked_not_to_wait_answers_0_once_the_device_drained)
+    {
+        arm_reset();
+        uart::shared_init(&g_sh);
+        std::thread irq = start_irq_thread(&g_sh);
+        g_script[0] = DRAIN_ONCE;
+        g_script_len = 1u;
+        EXPECT_EQ(kickos::console::console_serve_loop<uart::Transport>(&g_sh), -KOS_EBADF);
+        EXPECT_EQ(g_reply_status, 0);
+        EXPECT_EQ(g_sleeps, 0u);
+        wait_parked();
+        retire_irq_thread();
+        irq.detach();
+    }
+
+    // No IRQ thread: bytes in the ring answer without it.
+    TEST(UartFlush, a_drain_asked_not_to_wait_is_busy_with_bytes_still_queued)
+    {
+        arm_reset();
+        uart::shared_init(&g_sh);
+        g_script[0] = "hello\n";
+        g_script[1] = DRAIN_ONCE;
+        g_script_len = 2u;
+        EXPECT_EQ(kickos::console::console_serve_loop<uart::Transport>(&g_sh), -KOS_EBADF);
+        EXPECT_EQ(g_reply_status, -KOS_EBUSY);
+        EXPECT_EQ(g_sleeps, 0u);
+    }
+
+    TEST(UartFlush, a_drain_with_an_unknown_flag_is_refused)
+    {
+        arm_reset();
+        uart::shared_init(&g_sh);
+        g_script[0] = DRAIN_UNKNOWN;
+        g_script_len = 1u;
+        EXPECT_EQ(kickos::console::console_serve_loop<uart::Transport>(&g_sh), -KOS_EBADF);
+        EXPECT_EQ(g_reply_status, -KOS_EINVAL);
     }
 
     TEST(UartFlush, a_request_raised_before_the_irq_thread_first_waits_is_answered)

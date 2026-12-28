@@ -138,7 +138,7 @@ target_compile_definitions(drv_uart_k64_close PRIVATE KICKOS_CHIP_NAMESPACE=kick
 # The NS16550 backend's open, transfers and close over a model of the part, at the QEMU RV64
 # `virt` chip's register spacing and clock. seam/ is searched first: its MMIO accessors call the
 # model.
-# HOST-ONLY: uart_ns16550.cc defines the public kos_uart_* names.
+# HOST-ONLY: uart_ns16550.cc defines public kos_* names.
 kickos_add_unit_test(NAME drv_uart_ns16550
   SOURCES uart_ns16550.cc
           "${PROJECT_SOURCE_DIR}/system/driver/ns16550/uart_ns16550.cc"
@@ -175,7 +175,7 @@ target_include_directories(drv_uart_sci BEFORE PRIVATE "${CMAKE_CURRENT_SOURCE_D
 target_compile_definitions(drv_uart_sci PRIVATE KICKOS_CHIP_NAMESPACE=kickos::boardrows)
 
 # The PL011 backend over a model of the part. seam/ is searched first: its MMIO accessors call
-# the model. HOST-ONLY: uart_pl011.cc defines the public kos_uart_* names.
+# the model. HOST-ONLY: uart_pl011.cc defines public kos_* names.
 kickos_add_unit_test(NAME drv_uart_pl011
   SOURCES uart_pl011.cc
           "${PROJECT_SOURCE_DIR}/system/driver/pl011uart/uart_pl011.cc"
@@ -213,8 +213,9 @@ kickos_add_unit_test(NAME drv_device_window
   INCLUDES "${PROJECT_SOURCE_DIR}/user/include" "${PROJECT_SOURCE_DIR}/system/include"
            "${PROJECT_BINARY_DIR}/generated/include")
 
-# The UART class's open by name over a board device table and a recording engine. uartfront/ holds
-# the board_devices.h the front reads. HOST-ONLY: uart_front.cc defines public kos_* names.
+# The UART class's choice between a window and a service, over a board device table, a recording engine
+# and a recording proxy. uartfront/ holds the board_devices.h the front reads. HOST-ONLY: uart_front.cc
+# defines public kos_* names.
 kickos_add_unit_test(NAME drv_uart_front
   SOURCES uart_front.cc
           "${PROJECT_SOURCE_DIR}/system/driver/front/uart_front.cc"
@@ -222,6 +223,16 @@ kickos_add_unit_test(NAME drv_uart_front
            "${PROJECT_SOURCE_DIR}/user/include" "${PROJECT_SOURCE_DIR}/system/include"
            "${PROJECT_BINARY_DIR}/generated/include")
 target_compile_definitions(drv_uart_front PRIVATE KICKOS_CHIP_NAMESPACE=kickos::testchip)
+
+# The UART class on a served UART, its messages answered by the real service over a fake device.
+# HOST-ONLY: uart_proxy.cc defines public kos_* names.
+kickos_add_unit_test(NAME drv_uart_proxy
+  SOURCES uart_proxy.cc
+          "${PROJECT_SOURCE_DIR}/system/driver/front/uart_proxy.cc"
+          "${PROJECT_SOURCE_DIR}/user/src/uart_service.cc"
+          "${PROJECT_SOURCE_DIR}/user/src/console_ring.cc"
+  INCLUDES "${PROJECT_SOURCE_DIR}/user/include" "${PROJECT_SOURCE_DIR}/system/include"
+           "${PROJECT_BINARY_DIR}/generated/include")
 
 # The staging of a hosted driver's windows over a table written by hand. HOST-ONLY:
 # hosted_stage.cc defines public kos_* names.
@@ -241,7 +252,7 @@ kickos_add_unit_test(NAME drv_witness_serve
 
 # The ESP UART family's open, flush and close over a word model of its window (seam/ is searched
 # first: its MMIO accessors call the model), once per chip.
-# HOST-ONLY: uart_esp.cc defines the public kos_uart_* names.
+# HOST-ONLY: esp_uart_open.cc defines public kos_* names.
 foreach(_esp_chip "esp32c6;riscv;esp32c6/c6uart/uart_c6.cc;1"
                   "esp32;xtensa;esp32/lx6uart/uart_lx6.cc;0")
   list(GET _esp_chip 0 _esp_name)

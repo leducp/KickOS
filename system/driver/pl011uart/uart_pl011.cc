@@ -10,7 +10,7 @@
 //
 // The open routes the pins of the channel's board row, where the chip has pins to route.
 //
-// kos_uart_flush polls FR.BUSY, sleeping between reads: the part raises no interrupt when the
+// flush() polls FR.BUSY, sleeping between reads: the part raises no interrupt when the
 // shifter empties (2.8). Its bound is FIFO_DEPTH + 1 characters at the divisor in place.
 
 #include <kickos/driver/uart.h>
@@ -133,7 +133,7 @@ namespace
         {
             return kos_ns(0);
         }
-        return kos_uart_char_time(div64, 4ull * clk);
+        return kickos::driver::front::uart_char_time(div64, 4ull * clk);
     }
 
     uint32_t fill(uintptr_t regs, unsigned char const* src, uint32_t from, uint32_t n)
@@ -148,11 +148,11 @@ namespace
     }
 }
 
-extern "C"
+namespace kickos::uart::engine
 {
 
-int32_t kos_uart_open_window(struct kos_uart* u, uint32_t window, char const* device,
-                             struct kos_uart_config const* cfg)
+int32_t open_window(struct kos_uart* u, uint32_t window, char const* device,
+                    struct kos_uart_config const* cfg)
 {
     struct kos_uart found;
     int32_t const bad = kickos::driver::front::uart_open_begin(u, window, cfg, &found);
@@ -202,7 +202,7 @@ int32_t kos_uart_open_window(struct kos_uart* u, uint32_t window, char const* de
         return rate;
     }
 
-    if (kos_uart_flush(&found) != 0)
+    if (flush(&found) != 0)
     {
         return -KOS_EBUSY;
     }
@@ -234,7 +234,7 @@ int32_t kos_uart_open_window(struct kos_uart* u, uint32_t window, char const* de
     // Absolute store: clears a previous holder's CTSEN, RTSEN, LBE and SIREN.
     r32(regs + pl011::CR) = pl011::CR_RUN;
 
-    // Bytes held before this open are not counted. Clear first, as kos_uart_read does.
+    // Bytes held before this open are not counted. Clear first, as read() does.
     r32(regs + pl011::ICR) = pl011::INT_ALL;
     for (uint32_t i = 0; i < FIFO_DEPTH and (r32(regs + pl011::FR) & pl011::FR_RXFE) == 0u; i++)
     {
@@ -252,7 +252,7 @@ int32_t kos_uart_open_window(struct kos_uart* u, uint32_t window, char const* de
     return rate;
 }
 
-uint32_t kos_uart_read(struct kos_uart* u, unsigned char* dst, uint32_t n)
+uint32_t read(struct kos_uart* u, unsigned char* dst, uint32_t n)
 {
     // Clear before the drain, and only what was seen: clearing after would lose the receive
     // timeout of a byte that arrived since (2.8.4).
@@ -299,7 +299,7 @@ uint32_t kos_uart_read(struct kos_uart* u, unsigned char* dst, uint32_t n)
     return got;
 }
 
-uint32_t kos_uart_write(struct kos_uart* u, unsigned char const* src, uint32_t n)
+uint32_t write(struct kos_uart* u, unsigned char const* src, uint32_t n)
 {
     uint32_t i = fill(u->regs, src, 0u, n);
     if (i == n)
@@ -320,7 +320,7 @@ uint32_t kos_uart_write(struct kos_uart* u, unsigned char const* src, uint32_t n
 }
 
 // BUSY covers the FIFO and the shifter, stop bits included (Table 3-4).
-int32_t kos_uart_drained(struct kos_uart* u)
+int32_t drained(struct kos_uart* u)
 {
     if ((r32(u->regs + pl011::FR) & pl011::FR_BUSY) == 0u)
     {
@@ -330,9 +330,9 @@ int32_t kos_uart_drained(struct kos_uart* u)
 }
 
 // Each sleep is one character, so FIFO_DEPTH + 1 sleeps empty the FIFO and the shifter.
-int32_t kos_uart_flush(struct kos_uart* u)
+int32_t flush(struct kos_uart* u)
 {
-    if (kos_uart_drained(u) == 0)
+    if (drained(u) == 0)
     {
         return 0;
     }
@@ -342,11 +342,11 @@ int32_t kos_uart_flush(struct kos_uart* u)
     {
         return -KOS_EBUSY;
     }
-    return kos_uart_flush_timed(u, step, FIFO_DEPTH + 1u);
+    return kickos::driver::front::uart_flush_timed(u, step, FIFO_DEPTH + 1u);
 }
 
 // The shifter's character completes after the disable; the FIFO behind it stays (Table 3-12).
-int32_t kos_uart_close(struct kos_uart* u)
+int32_t close(struct kos_uart* u)
 {
     if (u->regs == 0u)
     {

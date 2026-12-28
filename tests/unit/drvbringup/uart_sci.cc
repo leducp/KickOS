@@ -23,6 +23,8 @@
 
 #include <vector>
 
+namespace engine = kickos::uart::engine;
+
 namespace
 {
     namespace rs = kickos::rx::reg::sci;
@@ -161,7 +163,7 @@ namespace
         {
             cfg_.stats = &stats_;
             cfg_.baud = baud;
-            return kos_uart_open_window(&uart_, PLACE, device_, &cfg_);
+            return engine::open_window(&uart_, PLACE, device_, &cfg_);
         }
 
         void receive(uint8_t byte, uint8_t flags)
@@ -200,7 +202,7 @@ namespace
 
         int32_t open(struct kos_uart* u, struct kos_uart_config const* cfg, char const* device = nullptr)
         {
-            return kos_uart_open_window(u, PLACE, device, cfg);
+            return engine::open_window(u, PLACE, device, cfg);
         }
 
         // A modulated divisor in place: refused with the channel already enabled.
@@ -317,7 +319,7 @@ TEST_F(UartSci, a_channel_without_six_base_clocks_per_bit_stops_at_eight)
     {
         ASSERT_GT(open(115200u), 0);
         receive(0x41u, rs::SSR_RDRF | rs::SSR_ORER);
-        EXPECT_EQ(kos_uart_read(&uart_, dst_, 4u), 1u) << "the byte received before the overrun";
+        EXPECT_EQ(engine::read(&uart_, dst_, 4u), 1u) << "the byte received before the overrun";
         EXPECT_EQ(dst_[0], 0x41u);
         EXPECT_EQ(count(stats_.rx_dropped), 1u);
         EXPECT_EQ(count(stats_.rx_bytes), 1u);
@@ -328,7 +330,7 @@ TEST_F(UartSci, a_channel_without_six_base_clocks_per_bit_stops_at_eight)
     {
         ASSERT_GT(open(115200u), 0);
         receive(0x41u, rs::SSR_RDRF | rs::SSR_ORER | rs::SSR_FER | rs::SSR_PER);
-        EXPECT_EQ(kos_uart_read(&uart_, dst_, 4u), 1u);
+        EXPECT_EQ(engine::read(&uart_, dst_, 4u), 1u);
         EXPECT_EQ(dst_[0], 0x41u);
         EXPECT_EQ(count(stats_.rx_dropped), 1u);
         EXPECT_EQ(count(stats_.rx_framing), 1u);
@@ -339,7 +341,7 @@ TEST_F(UartSci, a_channel_without_six_base_clocks_per_bit_stops_at_eight)
     {
         ASSERT_GT(open(115200u), 0);
         receive(0x41u, rs::SSR_ORER);
-        EXPECT_EQ(kos_uart_read(&uart_, dst_, 4u), 0u) << "RDR holds a byte already delivered";
+        EXPECT_EQ(engine::read(&uart_, dst_, 4u), 0u) << "RDR holds a byte already delivered";
         EXPECT_EQ(count(stats_.rx_dropped), 1u);
         EXPECT_EQ(count(stats_.rx_bytes), 0u);
     }
@@ -348,11 +350,11 @@ TEST_F(UartSci, a_channel_without_six_base_clocks_per_bit_stops_at_eight)
     {
         ASSERT_GT(open(115200u), 0);
         receive(0x41u, rs::SSR_RDRF | rs::SSR_FER);
-        EXPECT_EQ(kos_uart_read(&uart_, dst_, 4u), 0u);
+        EXPECT_EQ(engine::read(&uart_, dst_, 4u), 0u);
         receive(0x42u, rs::SSR_RDRF | rs::SSR_PER);
-        EXPECT_EQ(kos_uart_read(&uart_, dst_, 4u), 0u);
+        EXPECT_EQ(engine::read(&uart_, dst_, 4u), 0u);
         receive(0x43u, rs::SSR_RDRF);
-        EXPECT_EQ(kos_uart_read(&uart_, dst_, 4u), 1u);
+        EXPECT_EQ(engine::read(&uart_, dst_, 4u), 1u);
         EXPECT_EQ(dst_[0], 0x43u);
         EXPECT_EQ(count(stats_.rx_framing), 1u);
         EXPECT_EQ(count(stats_.rx_parity), 1u);

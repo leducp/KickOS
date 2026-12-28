@@ -39,7 +39,7 @@ namespace
     // What the engine's open states it measures.
     constexpr uint32_t K_ENGINE_STATS = KOS_UART_STAT_RX_BYTES | KOS_UART_STAT_RX_NOISE;
     // The bind ends the process: 0 where the IRQ thread reached it with g_bind_sees's stats
-    // stating the engine's counters and its own, 5 otherwise.
+    // stating the engine's counters and its own and its rate the one the open returned, 5 otherwise.
     kickos::uart::Shared* volatile g_bind_sees = nullptr;
     // What the bind is to find stated in g_bind_stats, where that is set: 0 or 5 the same way.
     struct kos_uart_stats* volatile g_bind_stats = nullptr;
@@ -130,7 +130,7 @@ extern "C"
             uint32_t const want = K_ENGINE_STATS | KOS_UART_STAT_IRQ_WAKES
                                   | KOS_UART_STAT_IRQ_SPURIOUS | KOS_UART_STAT_RX_DROPPED;
             int status = 5;
-            if (kos_counter_load(&g_bind_sees->stats.measured) == want)
+            if (kos_counter_load(&g_bind_sees->stats.measured) == want and g_bind_sees->rate == g_open_rc)
             {
                 status = 0;
             }

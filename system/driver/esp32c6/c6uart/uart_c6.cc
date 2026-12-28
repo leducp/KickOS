@@ -82,11 +82,11 @@ namespace
     }
 }
 
-extern "C"
+namespace kickos::uart::engine
 {
 
-int32_t kos_uart_open_window(struct kos_uart* u, uint32_t window, char const* device,
-                             struct kos_uart_config const* cfg)
+int32_t open_window(struct kos_uart* u, uint32_t window, char const* device,
+                    struct kos_uart_config const* cfg)
 {
     struct kos_uart found;
     int32_t const bad = kickos::driver::front::uart_open_begin(u, window, cfg, &found);
@@ -156,7 +156,7 @@ int32_t kos_uart_open_window(struct kos_uart* u, uint32_t window, char const* de
     {
         // The divisor and the frame move only on a drained transmitter: a byte still queued
         // would be re-timed or re-framed on the wire.
-        if (kos_uart_flush(&found) != 0)
+        if (flush(&found) != 0)
         {
             return -KOS_EBUSY;
         }

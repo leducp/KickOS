@@ -617,8 +617,8 @@ endfunction()
 #   endpoint. The instance `stdout` names takes the console; any other serves its UART and leaves the
 #   console alone. BAUD 0, the default, keeps the divisor the boot console left. FIXED_RATE says that
 #   the engine sets no rate, so the driver declares no `config` and serves the console alone. UP is
-#   what the driver's first line says, which only the console writes. An engine defines the whole UART class,
-#   so an image links one of these.
+#   what the driver's first line says, which only the console writes. Each brings the UART class
+#   (uart_front.cc) over its one engine, so an image links one of these.
 # ---------------------------------------------------------------------------
 function(kickos_add_uart_console name)
   cmake_parse_arguments(UART "FIXED_RATE" "REGDIR;CLASS;BAUD;UP" "BACKEND;LINES" ${ARGN})
@@ -641,6 +641,7 @@ function(kickos_add_uart_console name)
     "${CMAKE_CURRENT_BINARY_DIR}/${name}.cc" @ONLY)
   kickos_add_driver(${name} SOURCES "${CMAKE_CURRENT_BINARY_DIR}/${name}.cc" ${UART_BACKEND}
                             "${PROJECT_SOURCE_DIR}/system/driver/front/uart_front.cc"
+                            "${PROJECT_SOURCE_DIR}/system/driver/front/uart_proxy.cc"
                     REGDIR ${UART_REGDIR} ${_class}
                     WINDOWS regs LINES ${UART_LINES}
                     BLOCK ${KICKOS_UART_BLOCK_SIZE} INIT block_init BARRIER 1 READY uart::KOS_UART_READY_OFFSET

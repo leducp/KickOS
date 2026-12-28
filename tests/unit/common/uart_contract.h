@@ -28,6 +28,8 @@
 #include <kickos/sys.h>
 #include <kickos/sys/errno.h>
 
+#include "../../../system/driver/front/uart_engine.h"
+
 #include <gtest/gtest.h>
 
 #include <stdint.h>
@@ -37,6 +39,8 @@
 
 namespace kickos::test::uart
 {
+    namespace engine = kickos::uart::engine;
+
     // What the engine asked of kos_pinmux_set, and what the kernel answers.
     struct Pins
     {
@@ -183,9 +187,11 @@ namespace kickos::test::uart
     TYPED_TEST_P(UartContract, a_refused_open_leaves_the_object_unbound)
     {
         this->uart.regs = 0xDEAD0000u;
+        this->uart.ep = 7u;
         this->bench.refuse(&this->cfg);
         EXPECT_LT(this->bench.open(&this->uart, &this->cfg), 0);
         EXPECT_EQ(this->uart.regs, 0u);
+        EXPECT_EQ(this->uart.ep, 0u);
     }
 
     // The first check of every open: nothing of the part is read or written yet.
@@ -203,19 +209,21 @@ namespace kickos::test::uart
     {
         this->uart.regs = 0xDEAD0000u;
         uint32_t const writes = this->bench.writes();
-        EXPECT_EQ(kos_uart_open_window(&this->uart, EMPTY_PLACE, nullptr, &this->cfg), -KOS_EBADF);
+        EXPECT_EQ(engine::open_window(&this->uart, EMPTY_PLACE, nullptr, &this->cfg), -KOS_EBADF);
         EXPECT_EQ(this->uart.regs, 0u);
         EXPECT_EQ(this->bench.writes(), writes);
     }
 
     TYPED_TEST_P(UartContract, a_close_unbinds_the_object_and_a_second_one_writes_nothing)
     {
+        this->uart.ep = 7u;
         ASSERT_GT(this->bench.open(&this->uart, &this->cfg), 0);
         ASSERT_NE(this->uart.regs, 0u);
-        EXPECT_EQ(kos_uart_close(&this->uart), 0);
+        EXPECT_EQ(this->uart.ep, 0u) << "the calls after the open would go to a service";
+        EXPECT_EQ(engine::close(&this->uart), 0);
         EXPECT_EQ(this->uart.regs, 0u);
         uint32_t const writes = this->bench.writes();
-        EXPECT_EQ(kos_uart_close(&this->uart), 0);
+        EXPECT_EQ(engine::close(&this->uart), 0);
         EXPECT_EQ(this->bench.writes(), writes) << "a store through an unbound object";
     }
 
@@ -276,7 +284,7 @@ namespace kickos::test::uart
             ASSERT_GT(this->bench.open(&this->uart, &this->cfg), 0);
             this->bench.receive_noisy(0x41u);
             unsigned char got[2] = {};
-            EXPECT_EQ(kos_uart_read(&this->uart, got, sizeof(got)), 1u);
+            EXPECT_EQ(engine::read(&this->uart, got, sizeof(got)), 1u);
             EXPECT_EQ(got[0], 0x41u);
             EXPECT_EQ(kos_counter_load(&this->stats.rx_noise), 1u);
             EXPECT_EQ(kos_counter_load(&this->stats.rx_bytes), 1u);

@@ -39,11 +39,6 @@ namespace
     {
         uart::Shared* sh;
 
-        uint32_t configure(uint32_t baud, uint8_t, uint8_t, uint8_t)
-        {
-            return baud; // no divisor to program: the host wire has no baud
-        }
-
         // Wakes since boot. The readiness model below is a function of this alone, so it
         // stays deterministic on any host: no wall clock, no host scheduling.
         uint32_t pass = 0;
@@ -122,20 +117,16 @@ namespace
 #endif
         LoopUart dev;
         dev.sh = sh;
-        (void)dev.configure(115200u, 8u, KOS_UART_PARITY_NONE, 1u);
+        sh->rate = static_cast<int32_t>(sh->ucfg.baud);
         kos::print("[simuart] UART service up (loopback over fd 1, IRQ-paced by doorbell)\n");
         kos_uart_stats_measure(&sh->stats, KOS_UART_STAT_RX_BYTES);
         uart::irq_loop(dev, sh); // parks in irq_wait; never returns
     }
 
-    int block_init(void* blk, struct kos_driver_instance const*)
+    // The line runs at KOS_UART_DEFAULT_BAUD, 8N1, and at nothing else.
+    int block_init(void* blk, struct kos_driver_instance const* in)
     {
-        uart::Ctx* const ctx = static_cast<uart::Ctx*>(blk);
-        uart::shared_init(&ctx->sh);
-        // On a loopback line an up line would come back as a client's input.
-        ctx->announce = nullptr;
-        ctx->console = false;
-        return 0;
+        return uart::ctx_init(static_cast<uart::Ctx*>(blk), in, uart::KOS_UART_DEFAULT_BAUD, nullptr);
     }
 
     constexpr drv::Descriptor k_desc = KICKOS_DRIVER_DESCRIPTOR;

@@ -23,10 +23,6 @@ uint32_t op_right(uint8_t op)
     {
         return KOS_RIGHT_CONTROL;
     }
-    case KOS_UART_CONFIGURE:
-    {
-        return KOS_RIGHT_CONFIG;
-    }
     case KOS_UART_WRITE:
     case KOS_UART_STATS:
     case KOS_UART_DRAIN:

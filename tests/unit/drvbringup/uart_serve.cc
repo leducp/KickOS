@@ -63,6 +63,7 @@ namespace
         g_forged_len = 0;
         kos_seam_reset();
         uart::shared_init(&g_sh);
+        g_sh.ucfg.stats = &g_sh.stats;
         memset(g_msg, 0, sizeof(g_msg));
     }
 
@@ -173,6 +174,12 @@ namespace
         EXPECT_EQ(kos_uart_configure(2, 9600u, 8u, KOS_UART_PARITY_SPACE + 1u, 1u), -KOS_EINVAL)
             << "a malformed frame is refused before the device is touched";
         EXPECT_EQ(g_sh.configure_req.load(), 0u);
+    }
+
+    TEST(UartServe, a_malformed_setting_is_refused_whoever_asks)
+    {
+        fresh();
+        EXPECT_EQ(kos_uart_configure(2, 0u, 8u, KOS_UART_PARITY_SPACE + 1u, 1u), -KOS_EINVAL);
     }
 
     TEST(UartClient, a_configure_reply_with_no_rate_is_an_io_error)

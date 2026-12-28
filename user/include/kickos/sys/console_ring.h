@@ -45,8 +45,9 @@ enum
     KOS_CONSOLE_MODE_MASK = KOS_UART_F_NONBLOCK
 };
 
-// The right a framed op needs of its caller's badge (<kickos/sys/rights.h>); an unknown op needs
-// none, and is refused as unknown.
+// The right a framed op needs of its caller's badge (<kickos/sys/rights.h>). KOS_UART_CONFIGURE needs
+// none here: only a request that changes the setting needs `config`, which the transport checks. An
+// unknown op needs none, and is refused as unknown.
 uint32_t op_right(uint8_t op);
 
 // Apply a KOS_UART_SET_MODE request. Returns 0, or the negative KOS_E* to reply with.

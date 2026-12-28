@@ -36,12 +36,12 @@ int main(int, char**)
         kos::print(m);
         exit(1);
     }
-    uint32_t const sent = kos_uart_write(&uart, LINE, LINE_LEN);
+    int32_t const sent = kos_uart_write(&uart, LINE, LINE_LEN);
     int32_t const flushed = kos_uart_flush(&uart);
-    if (sent != LINE_LEN or flushed != 0)
+    if (sent != static_cast<int32_t>(LINE_LEN) or flushed != 0)
     {
-        ksnprintf(m, sizeof(m), "[uartname] FAIL: sent %u flush rc %d\n",
-                  static_cast<unsigned>(sent), static_cast<int>(flushed));
+        ksnprintf(m, sizeof(m), "[uartname] FAIL: sent %d flush rc %d\n",
+                  static_cast<int>(sent), static_cast<int>(flushed));
         kos::print(m);
         exit(1);
     }

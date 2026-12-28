@@ -20,9 +20,12 @@
 
 #include <regs/usic.h>
 
+#include "../../system/driver/front/uart_engine.h"
+
 #include <stdint.h>
 
 namespace drv = kickos::driver;
+namespace engine = kickos::uart::engine;
 namespace ru = kickos::xmc::reg::usic;
 
 namespace
@@ -34,7 +37,7 @@ namespace
     {
         for (uint32_t i = 0; i < TX_POLL_TIMEOUT; i++)
         {
-            if (kos_uart_write(dev, &v, 1u) == 1u)
+            if (engine::write(dev, &v, 1u) == 1u)
             {
                 return;
             }
@@ -82,7 +85,7 @@ namespace
         cfg.rsv = 0;
 
         struct kos_uart dev;
-        if (kos_uart_open_window(&dev, instance->window, instance->device, &cfg) < 0)
+        if (engine::open_window(&dev, instance->window, instance->device, &cfg) < 0)
         {
             // Not stdio: this thread's stdout is the endpoint it serves, which has no receiver yet.
             kos::print("[testusic] ERROR: channel open refused\n");
@@ -128,13 +131,13 @@ namespace
                 if (n == 0)
                 {
                     put_text(&dev, "[testusic] scrambling the channel, its clock gated last\n");
-                    (void)kos_uart_flush(&dev);
+                    (void)engine::flush(&dev);
                     scramble(dev.regs);
                     msg.rsp.status = 0;
                 }
                 else if (static_cast<size_t>(n) >= sizeof(struct kos_uart_req) and msg.bytes[0] == KOS_UART_DRAIN)
                 {
-                    msg.rsp.status = kos_uart_flush(&dev);
+                    msg.rsp.status = engine::flush(&dev);
                 }
                 msg.rsp.len = 0;
                 msg.rsp.rsv = 0;
@@ -150,8 +153,8 @@ namespace
         }
 
         // Close leaves ASC mode, which truncates a frame still shifting.
-        (void)kos_uart_flush(&dev);
-        (void)kos_uart_close(&dev);
+        (void)engine::flush(&dev);
+        (void)engine::close(&dev);
         kos_exit(0);
     }
 

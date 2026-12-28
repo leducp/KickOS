@@ -62,14 +62,25 @@ void announce(Shared* sh, char const* s)
                                  KOS_UART_F_NONBLOCK);
 }
 
+namespace
+{
+    // KOS_WORD_WAITERS stays clear: the number comes back in flush_tested, a word the kernel waits on
+    // and whose bit 31 a wake clears.
+    uint32_t flush_raise(Shared* sh)
+    {
+        uint32_t const req = (sh->flush_req + 1u) & ~KOS_WORD_WAITERS;
+        sh->flush_req = req;
+        return req;
+    }
+}
+
 int32_t flush(Shared* sh)
 {
     if (console::flush(&sh->tx, nullptr) != 0u)
     {
         return -KOS_EBUSY;
     }
-    uint32_t const req = sh->flush_req + 1u;
-    sh->flush_req = req;
+    uint32_t const req = flush_raise(sh);
     for (uint32_t i = 0; i < console::KOS_CONSOLE_FLUSH_MAX; i++)
     {
         if (sh->flush_ack == req)
@@ -86,7 +97,28 @@ int32_t flush(Shared* sh)
     return -KOS_EBUSY;
 }
 
-int32_t configure(Shared* sh, struct kos_uart_req const& req)
+int32_t drained(Shared* sh)
+{
+    if (kos_byte_ring_used(&sh->tx) != 0u)
+    {
+        return -KOS_EBUSY;
+    }
+    uint32_t const req = flush_raise(sh);
+    (void)kos_notify(KOS_UART_CAP_DOORBELL);
+    uint32_t tested = sh->flush_tested.load();
+    while (tested != req)
+    {
+        (void)kos_word_wait(reinterpret_cast<uint32_t*>(&sh->flush_tested), tested, KOS_NEVER);
+        tested = sh->flush_tested.load();
+    }
+    if (sh->flush_ack == req)
+    {
+        return 0;
+    }
+    return -KOS_EBUSY;
+}
+
+int32_t configure(Shared* sh, struct kos_uart_req const& req, bool granted)
 {
     sh->ask = sh->ucfg;
     if (req.baud != 0u)
@@ -101,6 +133,16 @@ int32_t configure(Shared* sh, struct kos_uart_req const& req)
     if (bad != 0)
     {
         return bad;
+    }
+    bool const same_rate = sh->ask.baud == sh->ucfg.baud or sh->ask.baud == static_cast<uint32_t>(sh->rate);
+    if (same_rate and sh->ask.data_bits == sh->ucfg.data_bits and sh->ask.parity == sh->ucfg.parity
+        and sh->ask.stop_bits == sh->ucfg.stop_bits)
+    {
+        return sh->rate;
+    }
+    if (not granted)
+    {
+        return -KOS_EACCES;
     }
     int32_t const left = flush(sh);
     if (left != 0)

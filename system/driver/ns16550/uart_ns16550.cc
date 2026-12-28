@@ -138,7 +138,7 @@ namespace
     // decode (8.6.2): the transmitter shifts on.
     kos_duration_t char_time(uintptr_t regs)
     {
-        return kos_uart_char_time(16ull * read_divisor(regs), ns::CLOCK_HZ);
+        return kickos::driver::front::uart_char_time(16ull * read_divisor(regs), ns::CLOCK_HZ);
     }
 
     void tx_int_set(uintptr_t regs, bool on)
@@ -153,11 +153,11 @@ namespace
     }
 }
 
-extern "C"
+namespace kickos::uart::engine
 {
 
-int32_t kos_uart_open_window(struct kos_uart* u, uint32_t window, char const*,
-                             struct kos_uart_config const* cfg)
+int32_t open_window(struct kos_uart* u, uint32_t window, char const*,
+                    struct kos_uart_config const* cfg)
 {
     struct kos_uart found;
     int32_t const bad = kickos::driver::front::uart_open_begin(u, window, cfg, &found);
@@ -198,7 +198,7 @@ int32_t kos_uart_open_window(struct kos_uart* u, uint32_t window, char const*,
     // What the open reads off LSR belongs to whoever ran before: counted nowhere.
     struct kos_uart_stats before = {};
     found.stats = &before;
-    if (kos_uart_flush(&found) != 0)
+    if (flush(&found) != 0)
     {
         return -KOS_EBUSY;
     }
@@ -222,7 +222,7 @@ int32_t kos_uart_open_window(struct kos_uart* u, uint32_t window, char const*,
     return rate;
 }
 
-uint32_t kos_uart_read(struct kos_uart* u, unsigned char* dst, uint32_t n)
+uint32_t read(struct kos_uart* u, unsigned char* dst, uint32_t n)
 {
     uint32_t got = 0;
     for (uint32_t seen = 0; seen < n; seen++)
@@ -244,7 +244,7 @@ uint32_t kos_uart_read(struct kos_uart* u, unsigned char* dst, uint32_t n)
     return got;
 }
 
-uint32_t kos_uart_write(struct kos_uart* u, unsigned char const* src, uint32_t n)
+uint32_t write(struct kos_uart* u, unsigned char const* src, uint32_t n)
 {
     uint32_t i = 0;
     bool dropped = false;
@@ -264,7 +264,7 @@ uint32_t kos_uart_write(struct kos_uart* u, unsigned char const* src, uint32_t n
 }
 
 // Drained is the strong form here: TEMT is the FIFO and the shift register both empty (8.6.3).
-int32_t kos_uart_drained(struct kos_uart* u)
+int32_t drained(struct kos_uart* u)
 {
     bool dropped = false;
     if ((line_status(u, &dropped) & ns::LSR_TEMT) != 0u)
@@ -276,13 +276,13 @@ int32_t kos_uart_drained(struct kos_uart* u)
 
 // Each sleep lasts a character at least, so the FIFO and the shifter have emptied by the last one
 // unless the baud generator is stopped.
-int32_t kos_uart_flush(struct kos_uart* u)
+int32_t flush(struct kos_uart* u)
 {
-    return kos_uart_flush_timed(u, char_time(u->regs), ns::TX_FIFO_DEPTH + 1u);
+    return kickos::driver::front::uart_flush_timed(u, char_time(u->regs), ns::TX_FIFO_DEPTH + 1u);
 }
 
 // A 16550 has no transmit or receive enable: this only silences its interrupts.
-int32_t kos_uart_close(struct kos_uart* u)
+int32_t close(struct kos_uart* u)
 {
     if (u->regs == 0u)
     {

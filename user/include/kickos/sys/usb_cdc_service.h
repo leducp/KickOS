@@ -761,7 +761,17 @@ void irq_loop(Cdc<UsbDev>& cdc, Shared* sh)
 struct Transport
 {
     static constexpr uint32_t MODE_REQUIRED = KOS_UART_F_NONBLOCK;
-    static int32_t configure(Shared*, struct kos_uart_req const&) { return -KOS_ENOSYS; }
+    static int32_t configure(Shared*, struct kos_uart_req const&, bool) { return -KOS_ENOTSUP; }
+    static int32_t drained(Shared* sh)
+    {
+        if (kos_byte_ring_used(&sh->tx) == 0u and sh->tx_inflight == 0u and sh->tx_zlp == 0u)
+        {
+            return 0;
+        }
+        // The pass it wakes recovers a missed IN completion.
+        (void)kos_notify(console::KOS_CONSOLE_CAP_DOORBELL);
+        return -KOS_EBUSY;
+    }
     static int32_t flush(Shared* sh)
     {
         if (console::flush(&sh->tx, &sh->tx_inflight) != 0u)

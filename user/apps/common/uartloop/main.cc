@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// End-to-end exercise of the buffered userspace UART: the task drives the
-// <kickos/sys/uart.h> wire ABI against the REAL two-thread packaged simuart its composition
-// names, over the sim's loopback "device".
+// End-to-end exercise of the buffered userspace UART: the task drives a served UART through the
+// calls of <kickos/driver/uart.h> against the REAL two-thread packaged simuart its composition
+// names, over the sim's loopback "device". The service's own counters are asked for with a message
+// of <kickos/sys/uart.h>, which no call of the class sends.
 
+#include <kickos/driver/uart.h>
 #include <kickos/kos.h>
 #include <kickos/sys.h>
 #include <kickos/sys/errno.h>
@@ -17,7 +19,10 @@
 
 namespace
 {
-    kos_cap_t g_ep = KOS_CAP_NONE;
+    constexpr char NAME[] = "/svc/simuart";
+    constexpr int32_t RATE = 115200; // the one rate of simuart's line
+    struct kos_uart_stats g_stats = {};
+    struct kos_uart g_uart = {};
     int g_wrote = -99;
     int g_read = -99;
     int g_match = -99;
@@ -29,7 +34,8 @@ namespace
     // Several laps of the 512-byte TX ring, so it reaches FULL repeatedly and the client
     // is forced onto the short-accept retry path.
     constexpr uint32_t SUSTAIN_TOTAL = 4096;
-    constexpr uint32_t SUSTAIN_CHUNK = 200;
+    // More than one message carries, and more than the TX ring holds.
+    constexpr uint32_t SUSTAIN_CHUNK = 600;
     // A zero accept is normal back-pressure; only a RUN of them with no progress between
     // is a stall. Each carries a 1 ms sleep, so this bound is ~400 ms, far past the
     // modelled device's drain time for a full ring.
@@ -67,8 +73,7 @@ namespace
             {
                 want = SUSTAIN_CHUNK;
             }
-            int const took = kos_uart_call(g_ep, KOS_UART_WRITE, 0, static_cast<uint16_t>(want),
-                                           chunk, nullptr, 0);
+            int const took = kos_uart_write(&g_uart, chunk, want);
             if (took < 0)
             {
                 g_sustained = took;
@@ -80,7 +85,7 @@ namespace
                 zeros = 0;
                 // Drain the loopback's RX ring so that IT is never what saturates.
                 unsigned char sink[240];
-                (void)kos_uart_call(g_ep, KOS_UART_READ, 0, 240, nullptr, sink, sizeof(sink));
+                (void)kos_uart_read(&g_uart, sink, sizeof(sink));
                 continue;
             }
             zeros++;
@@ -97,8 +102,7 @@ namespace
     void client()
     {
         int const n = payload_len();
-        g_wrote = kos_uart_call(g_ep, KOS_UART_WRITE, 0, static_cast<uint16_t>(n),
-                                reinterpret_cast<unsigned char const*>(PAYLOAD), nullptr, 0);
+        g_wrote = kos_uart_write(&g_uart, reinterpret_cast<unsigned char const*>(PAYLOAD), static_cast<uint32_t>(n));
 
         // The write returns when the SERVICE thread replies, which can precede the IRQ
         // thread's drain, so the read must be polled. Bounded, so a genuine failure fails
@@ -107,8 +111,7 @@ namespace
         int got = 0;
         for (int spin = 0; spin < 100 and got < n; spin++)
         {
-            int const r = kos_uart_call(g_ep, KOS_UART_READ, 0, static_cast<uint16_t>(n - got),
-                                        nullptr, back + got, static_cast<uint16_t>(64 - got));
+            int const r = kos_uart_read(&g_uart, back + got, static_cast<uint32_t>(n - got));
             if (r < 0)
             {
                 got = r;
@@ -144,7 +147,7 @@ namespace
         sustain();
 
         unsigned char st[sizeof(struct kos_uart_stats)];
-        if (kos_uart_call(g_ep, KOS_UART_STATS, 0, 0, nullptr, st, sizeof(st))
+        if (kos_uart_call(kos_grant_endpoint(NAME), KOS_UART_STATS, 0, 0, nullptr, st, sizeof(st))
             == static_cast<int>(sizeof(st)))
         {
             struct kos_uart_stats s;
@@ -157,10 +160,28 @@ namespace
 
 int main(int, char**)
 {
-    g_ep = kos_grant_endpoint("/svc/simuart");
-    if (g_ep == KOS_CAP_NONE)
+    char line[96];
+    struct kos_uart_config cfg = {};
+    cfg.stats = &g_stats;
+    cfg.baud = RATE;
+    cfg.data_bits = 8u;
+    cfg.parity = KOS_UART_PARITY_NONE;
+    cfg.stop_bits = 1u;
+    int32_t const rate = kos_uart_open(&g_uart, NAME, &cfg);
+    if (rate != RATE)
     {
-        kos_print("[uartloop] ERROR: no UART service endpoint in this task's grants\n");
+        ksnprintf(line, sizeof(line), "[uartloop] ERROR: open of the served UART rc %d\n", static_cast<int>(rate));
+        kos_print(line);
+        exit(1);
+    }
+    // This task holds no `config`, so no open of its own moves the line under its other clients.
+    struct kos_uart other = {};
+    cfg.baud = 9600u;
+    int32_t const moved = kos_uart_open(&other, NAME, &cfg);
+    if (moved != -KOS_EACCES)
+    {
+        ksnprintf(line, sizeof(line), "[uartloop] FAIL (another rate answered %d)\n", static_cast<int>(moved));
+        kos_print(line);
         exit(1);
     }
     client();
@@ -170,7 +191,6 @@ int main(int, char**)
     int const n_read = g_read;
     int const matched = g_match;
     int const sustained = g_sustained;
-    char line[96];
     ksnprintf(line, sizeof(line), "[uartloop] wrote=%d read=%d match=%d wakes=%d\n",
               n_wrote, n_read, matched, g_wakes);
     kos_print(line);
@@ -196,6 +216,11 @@ int main(int, char**)
     if (sustained != static_cast<int>(SUSTAIN_TOTAL))
     {
         kos_print("[uartloop] FAIL (sustained: the channel stopped and did not recover)\n");
+        exit(1);
+    }
+    if (kos_uart_flush(&g_uart) != 0 or kos_uart_close(&g_uart) != 0)
+    {
+        kos_print("[uartloop] FAIL (flush or close)\n");
         exit(1);
     }
     kos_print("[uartloop] PASS (loopback in order; sustained output past a full ring)\n");
