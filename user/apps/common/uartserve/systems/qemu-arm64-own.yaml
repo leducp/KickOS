@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: CECILL-C
+# Copyright (c) 2026 Philippe Leduc
+#
+# The second PL011 driven by the program itself, and the console left to the kernel.
+
+version: 1
+stdout: kernel
+ends: main
+
+tasks:
+  - name: main
+    program: main
+    priority: 2
+    ceiling: 2
+    core: 0
+    devices: [/raw/uart1]
+    lines: { irq: /raw/uart1/global }
+    watches: [/dev/uart1]

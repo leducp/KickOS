@@ -148,6 +148,31 @@ kos_cap_t kos_grant_notify(char const* name)
     return cap_of(name, KOS_GRANT_NOTIFICATION, KOS_GRANT_NOTIFICATION);
 }
 
+kos_cap_t kos_grant_watcher(uint32_t i)
+{
+    kos_self_t const* const self = kos_self();
+    if (self == nullptr)
+    {
+        return KOS_CAP_NONE;
+    }
+    Table const t = table();
+    uint32_t seen = 0u;
+    for (uint16_t k = 0; k < self->grant_count; k++)
+    {
+        kos_table_grant const* const grant = &t.grant[self->first_grant + k];
+        if (grant->kind != KOS_GRANT_WATCHER)
+        {
+            continue;
+        }
+        if (seen == i)
+        {
+            return grant->cap_slot;
+        }
+        seen++;
+    }
+    return KOS_CAP_NONE;
+}
+
 kos_window_t kos_grant_mmio(char const* name)
 {
     return window_named(name, KOS_GRANT_WINDOW, KOS_WINDOW_DEVICE);

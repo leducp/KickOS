@@ -48,7 +48,7 @@ static struct bit_name const line_flag_names[] = {{KOS_IRQ_LEVEL, "level"}, {0, 
 
 static char const* const kind_names[] = {"endpoint_serve", "endpoint_use", "notification", "window",
                                          "ports",          "region",       "line",         "status",
-                                         "port",           "endpoint_hosted"};
+                                         "port",           "endpoint_hosted", "watcher"};
 
 static void print_bits(char const* label, uint32_t word, struct bit_name const* names)
 {
@@ -193,7 +193,8 @@ int main(void)
         {
             launch = "slots";
         }
-        printf(" launch=%s\n", launch);
+        printf(" launch=%s watchers=%u readers=0x%X writers=0x%X\n", launch, (unsigned)in->watchers,
+               (unsigned)in->readers, (unsigned)in->writers);
     }
 
     for (unsigned n = 0; n < h->grant_count; ++n)

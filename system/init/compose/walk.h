@@ -130,7 +130,8 @@ namespace kickos::init
             kos_task_t handle;
             kos_cap_t lines[KICKOS_MAX_SPAWN_GRANTS];
             uint16_t line_count;
-            // The badged endpoint copies its badged uses are delegated from, in grant order.
+            // The badged copies its badged uses and its watchers' signals are delegated from, in grant
+            // order.
             kos_cap_t badged[KICKOS_MAX_SPAWN_GRANTS];
             uint16_t badged_count;
             char const* step; // the step that failed
@@ -146,7 +147,10 @@ namespace kickos::init
         // of the kernel call *step.
         int attempt(uint16_t i, char const** step, kos_task_t* out);
         int take_lines(Start& s);
-        int mint_uses(Start& s);
+        // A copy for each badged use and for each task that watches what this one serves.
+        int mint_copies(Start& s);
+        // Whether task `i` watches a driver it runs, which it then hands signals on its own notification.
+        bool watches_hosted(uint16_t i) const;
         int create(Start& s);
         void release(Start& s);
         void failed(uint16_t i, kos_task_t handle, char const* step, int rc);

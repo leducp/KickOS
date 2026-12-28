@@ -17,7 +17,7 @@ if(KICKOS_SIMCON_WINDOW_THREAD AND NOT KICKOS_SIMCON_IRQ_WEDGE)
 endif()
 kickos_add_driver(simcon BLOCK ${KICKOS_UART_BLOCK_SIZE} INIT block_init
                   BARRIER 1 READY uart::KOS_UART_READY_OFFSET
-                  POSTURE handover CONSOLE START simcon_console_start ${_authority}
+                  POSTURE handover CONSOLE EVENTS START simcon_console_start ${_authority}
                   RIGHTS write read control
                   THREAD uartirq PRIORITY 1 ENTRY simconsole_irq ARG block CAPS notify:wait
                   THREAD service ENTRY ${_service} ARG block CAPS ep:wait notify:signal:doorbell)

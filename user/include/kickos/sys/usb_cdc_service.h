@@ -122,6 +122,7 @@ struct Shared
     // Write policy for the unframed console arm, from kos_uart_flags. The service thread is
     // its only writer.
     Atomic<uint32_t, Order::RELAXED> mode;
+    console::Events events;
     // Link-loss bytes, IRQ THREAD ONLY. Separate from stats.tx_dropped, which the service
     // thread owns: `+=` on one field from both threads is a lost update. STATS sums them.
     Atomic<uint32_t, Order::RELAXED> tx_lost_link;
@@ -745,7 +746,9 @@ void irq_loop(Cdc<UsbDev>& cdc, Shared* sh)
         bool const tx_had_work
             = (kos_byte_ring_used(&sh->tx) != 0u or cdc.identity_pending());
         cdc.service_irq();
-        if (kos_counter_load(&sh->stats.rx_bytes) == rx_before and not tx_had_work)
+        bool const received = kos_counter_load(&sh->stats.rx_bytes) != rx_before;
+        console::events_pass(sh, received);
+        if (not received and not tx_had_work)
         {
             kos_counter_increment(&sh->stats.irq_spurious, 1u);
         }

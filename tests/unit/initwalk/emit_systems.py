@@ -13,8 +13,8 @@ import shutil
 import sys
 
 from kickos_compose import emit, supply
-from test_arms import (C6_MANIFEST, K64F_MANIFEST, MANIFESTS, PLATFORM, REGION_POOLS, RV64_MANIFEST, SENSOR_ALARM,
-                       SYSTEMS, TREE, XMC_PROTECTION, manifest_of, mutate, read, write)
+from test_arms import (ARM64_OWN_UART, C6_MANIFEST, K64F_MANIFEST, MANIFESTS, PLATFORM, REGION_POOLS, RV64_MANIFEST, SENSOR_ALARM,
+                       SYSTEMS, TREE, XMC_HOSTED, XMC_PROTECTION, XMC_SSC_EVENTS, manifest_of, mutate, read, write)
 
 F411_MANIFEST = manifest_of("f411disco", "stm32f411", "armv7m", XMC_PROTECTION, 1, REGION_POOLS,
                             (960, 4096, 512, 4096, "4096"))
@@ -154,6 +154,25 @@ FIXTURES = {
     # The sensor taking the RTC's alarm line on core 1.
     "alarm": (mutate(golden("qemu-arm64.yaml"), [SENSOR_ALARM])[0], MANIFESTS["qemu-arm64.yaml"]),
     "chain": (CHAIN, MANIFESTS["qemu-x86_64.yaml"]),
+    # The sensor watching the UART it drives, and health watching the sensor's endpoint.
+    "watched_paths": (mutate(golden("qemu-arm64.yaml"),
+                             [ARM64_OWN_UART, ("    watches: [/dev/uart1]\n",
+                                               "    watches: [/dev/uart1]\n    lines: { irq: /raw/uart1/global }\n"),
+                              ("    watches: [sensor]\n",
+                               "    watches: [sensor, /svc/sensor]\n    uses: [/svc/sensor]\n")])[0],
+                      MANIFESTS["qemu-arm64.yaml"]),
+    # health watching the packaged console driver's endpoint.
+    "watched_driver": (mutate(golden("xmc4800-relax.yaml"),
+                              [("    watches: [spi0, sensor]\n", "    watches: [spi0, /svc/console]\n"
+                                "    uses: [{ path: /svc/console, rights: [read] }]\n")])[0],
+                       mutate(MANIFESTS["xmc4800-relax.yaml"],
+                              [("    start: xmcuartirq_console_start\n",
+                                "    start: xmcuartirq_console_start\n    events: true\n")])[0]),
+    # The sensor watching the SPI bus driver that runs as its own threads.
+    "watched_hosted": (mutate(golden("xmc4800-relax.yaml"),
+                              XMC_HOSTED + [("    ceiling: 10\n    drivers:\n",
+                                             "    ceiling: 10\n    watches: [/dev/spi0]\n    caps: { width: 16 }\n    drivers:\n")])[0],
+                       mutate(MANIFESTS["xmc4800-relax.yaml"], [XMC_SSC_EVENTS])[0]),
     # The arm64 golden stating the init's priority.
     "init_priority": (golden("qemu-arm64.yaml").replace("heap: 65536\n", "heap: 65536\ninit: { priority: 7 }\n"),
                       MANIFESTS["qemu-arm64.yaml"]),

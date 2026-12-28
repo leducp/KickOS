@@ -49,7 +49,7 @@ A resource is named by a path, and the namespace says who defines it:
 | `/shm/<region>` | composition, `shared` | `/shm/history` |
 | `/amp/<port>` | the partition's port list (`KICKOS_AMP_PORTS`), a crossing between nodes | `/amp/3` |
 | `/init/events` | the init, for a task that `watches` | |
-| `/init/status` | the init, for a task that `watches`: the status of the tasks it watches, in `watches` order, read-only | |
+| `/init/status` | the init, for a task that `watches`: the status of the tasks it watches, and of those serving the paths it watches, in `watches` order, read-only | |
 
 A raw register window is always under `/raw`, and a task's `devices` list names raw windows
 only. `/dev/<name>` is the class access: a board file's entry where the task runs the engine on
@@ -334,7 +334,7 @@ device slots it reaches, and a use of a service whose driver declares rights wri
 `{ path: <path>, rights: [<right>...] }` with the rights of `<kickos/sys/rights.h>` it holds over
 the service, which it must name, both minted into its badge; `maps`, shared region paths each `ro`
 or `rw`;
-`watches`, task names; `pins`, chip-file pins it holds beside those of the board devices over its
+`watches`, task names and paths (*What a task watches*, below); `pins`, chip-file pins it holds beside those of the board devices over its
 raw devices, one task to a pin, the diagnostic LED's among them; `authority`, the kernel authorities it holds; `accepts`, the grant-level
 limitations it runs with; `budgets`, its own figure per budget kind, refused below what the
 composition shows it holding; `caps`, its own `width` and `slots`, the slots refused below its
@@ -399,9 +399,29 @@ descriptor states. The ring block of one listed driver is the task's shared bloc
 at most one driver with a ring block, and none on a build that translates. The driver `stdout`
 names runs as a task of its own, the kernel closing the standard output of every thread of the
 task serving the console. Its endpoint is used by that task alone. A
-listed driver has no `restart` and is never watched or `ends`: it lives and dies with its task,
+listed driver has no `restart`, is never `ends`, and is watched by its own task alone, through the path
+it serves: it lives and dies with its task,
 and the end of any of its threads that waits on one of its roles, by any cause, fails the task with
 `KOS_EXIT_FAULT`.
+
+**What a task watches.** Each entry of `watches` is one bit of the task's notification `/init/events`,
+the first entry bit 0, and `kos_notify_wait` waits for any of them at once. There is no other wait
+call, whatever the entry is:
+
+- a task's name: the bit is raised when that task dies;
+- a path another task serves and this one `uses`, as `/dev/uart1`: the bit is raised when the server says
+  that something happened, and when the serving task dies. What the server tells is its own contract: the
+  UART drivers tell a client with `read` of bytes received, and one with `write` of room after a short
+  write (`reference/console.md`). A packaged driver
+  tells its watchers where its declaration says `EVENTS`, and the tool refuses to watch the path of one
+  that does not. A user task that serves a path tells its watchers with `kos_notify` on
+  `kos_grant_watcher(0)`, `kos_grant_watcher(1)`, up to `KOS_CAP_NONE`;
+- the `/dev` path of a device the task drives itself: the bit is raised by the lines of that device the
+  task names in `lines`. Two paths over the same lines are refused, a line raising one bit.
+
+A bit says where to look and not what happened: two events before one wait are one raise.
+`kos_task_status(i, &status)` reads the deaths of the i-th entry's task, so a change of `deaths` tells
+that a server was restarted.
 
 `stdout` names the endpoint served by a packaged driver that can take the console, or `kernel`. The
 board's console device is granted to that task alone, and to none while `stdout` is `kernel`. A UART
@@ -479,7 +499,9 @@ Each refusal names the rule it breaks, the rules of each class listed after it:
 - **Order**: a `uses` or `watches` naming something not declared above it, so references point
   backward and no dependency graph is solved; an `ends` naming no task; a use of a driver listed
   under another task's `drivers`. `order.undeclared`, `order.forward`, `order.hosted`. A `uses` or
-  `watches` naming a task started on request, which the init never starts. `form.inapplicable`.
+  `watches` naming a task started on request, which the init never starts; a watched path whose driver
+  signals no watcher; a watched path the task does not use; a watched device the task drives itself and
+  holds no line of, or whose lines another watched one has. `form.inapplicable`.
 - **Restart**: `restart` on the task `ends` names, whose one exit ends the system, and on a
   packaged driver of a kernel build without fault isolation, the manifest's `protection` stating
   which, where a failing driver thread's trap ends the system. `restart.ends`,
@@ -587,7 +609,7 @@ task      name u32, block u32 (a packaged driver's ring block in bytes, or 0),
           core_mask u32, authority u32 (the word the spawn seats),
           first_grant u16, grant_count u16, cap_grant_count u16,
           first_use u16, use_count u16      -> ref[]: the tasks whose endpoints it uses
-          first_watch u16, watch_count u16  -> ref[]: the tasks it watches
+          first_watch u16, watch_count u16  -> ref[]: the tasks it watches, a path's being its server
           host u16 (a hosted driver's task, or none),
           program u32 (a program task's program, a string the init finds it by, or
           0xFFFFFFFF for the executable's own),
@@ -595,14 +617,16 @@ task      name u32, block u32 (a packaged driver's ring block in bytes, or 0),
 
 grant     kind u8 (endpoint_serve, endpoint_use, notification, window, ports, region, line,
           status, port, endpoint_hosted: the endpoint of hosted driver `target`, passed to its
-          host), flags u8 (ro, uncached; a packaged driver's line: level), cap_slot u16 (the slot a capability-bearing grant
+          host; watcher: a signal on the `/init/events` of task `target`, which watches the endpoint
+          this task serves), flags u8 (ro, uncached; a packaged driver's line: level), cap_slot u16 (the slot a capability-bearing grant
           lands at, or none), name u32 (what the task looks it up by), path u32,
           target u16 (the served endpoint's task, or the region), window u16 (a window-kind
           grant's place in the spawn's window list, or none),
           base u64 (a window's PHYSICAL base, or a port range's first port),
           size u32 (bytes, or ports), line_index u16, line u16 (the source number the kernel
           takes), badge u32 (an endpoint use's badge, its slot mask and its rights, which the init
-          mints the delegated copy with; 0 for none), rsv0 u32 (zero)
+          mints the delegated copy with; for a watcher, and for a line of a device its holder
+          watches, the bit it raises plus one; 0 for none), rsv0 u32 (zero)
 
 ref       task u16
 region    name u32, size u32, flags u8 (uncached)
@@ -758,7 +782,8 @@ spawn delegates, which the entry passes it.
   is its first port. Privileged ports remain outside the task's direct I/O grant and use
   `kos_port_reg_write`, subject to possession, register allowlist and value mask.
 - `kos_grant_irq` returns `kos_line_t`, including its capability and index within the
-  device. `kos_task_status(i, &status)` reports the i-th watched task's name,
+  device. `kos_task_status(i, &status)` reports the i-th watched task's name, or that of the task serving
+  the i-th watched path, its
   liveness, deaths, restarts left and dependency-down state. On a chip that holds one task no
   task watches, so it answers `-KOS_EINVAL` for every `i`.
 
@@ -784,8 +809,8 @@ A ready report is a hint about one server instance. The server may die before th
 handles it, and notification bits can merge ready and death. The init therefore reads each
 reported task's state rather than its bit, and checks that a pending client's server is still the
 live instance that became ready, the generation being the task handle's, new at each start. A
-restarted server becomes ready again at its own first receive; callers get `-KOS_EAGAIN` in the
-gap.
+restarted server becomes ready again at its own first receive; a call made in the gap waits for it,
+as long as its deadline allows.
 
 ## The init's walk
 

@@ -6,6 +6,7 @@
 
 #include <kickos/sys/driver_service.h>
 
+#include <kickos/board_config.h> // KICKOS_MAX_SPAWN_GRANTS
 #include <kickos/sys/emit.h>
 #include <kickos/sys/trap.h>
 
@@ -67,7 +68,7 @@ kos::thread::Handle spawn(Thread const& t, bool first, Layout const& l,
                           struct kos_driver_start const& st, void (*entry)(void*), void* arg)
 {
     struct kos_driver_instance const& in = *st.instance;
-    kos_cap_grant grants[KOS_DRV_CAPS_MAX] = {};
+    kos_cap_grant grants[KICKOS_MAX_SPAWN_GRANTS] = {};
     for (uint8_t i = 0; i < t.cap_count; i++)
     {
         uint8_t const at = l.at[token_of(t.caps[i])];
@@ -77,6 +78,16 @@ kos::thread::Handle spawn(Thread const& t, bool first, Layout const& l,
             grants[i].source_cap = st.hosted[at];
         }
         grants[i].rights_mask = t.caps[i].rights;
+    }
+    uint8_t count = t.cap_count;
+    if (first)
+    {
+        for (uint8_t i = 0; i < in.watchers; i++)
+        {
+            grants[count].source_cap = st.hosted[count];
+            grants[count].rights_mask = KOS_CAP_SIGNAL;
+            count++;
+        }
     }
     char const* name = t.name;
     if (name == nullptr)
@@ -90,7 +101,7 @@ kos::thread::Handle spawn(Thread const& t, bool first, Layout const& l,
     p.prio = static_cast<uint8_t>(in.task->priority + t.prio_delta);
     p.policy = KOS_POLICY_FIFO;
     p.caps = grants;
-    p.cap_count = t.cap_count;
+    p.cap_count = count;
     p.core_mask = in.task->core_mask;
     if (first)
     {
@@ -105,6 +116,21 @@ kos::thread::Handle spawn(Thread const& t, bool first, Layout const& l,
     kos_thread_t h = KOS_THREAD_NONE;
     int const rc = kos_thread_create(&p, &h);
     return kos::thread::Handle(h, rc);
+}
+
+// The layout with the watchers' signals right after thread 0's own capabilities, where thread 0 finds
+// them in a task of its own as inside another.
+Layout place_watchers(Layout l, Thread const& t0, uint8_t watchers)
+{
+    for (uint8_t& at : l.at)
+    {
+        if (at != KOS_DRV_TOK_NONE and at >= t0.cap_count)
+        {
+            at = static_cast<uint8_t>(at + watchers);
+        }
+    }
+    l.count = static_cast<uint8_t>(l.count + watchers);
+    return l;
 }
 }
 
@@ -122,7 +148,7 @@ int detail::bring_up(Descriptor const& d, struct kos_driver_start const* start)
         return fail(d.tag, "ERROR: block_init refused the instance\n");
     }
 
-    Layout const l = layout_of(d);
+    Layout const l = place_watchers(layout_of(d), d.threads[0], start->instance->watchers);
     uint8_t first = 1;
     if (start->hosted != nullptr)
     {
@@ -172,7 +198,7 @@ int detail::bring_up(Descriptor const& d, struct kos_driver_start const* start)
     {
         (void)kos_cap_narrow(static_cast<kos_cap_t>(KOS_SPAWN_DELEGATED_CAP0 + j), t0.caps[j].rights);
     }
-    for (uint8_t j = t0.cap_count; j < l.count; j++)
+    for (uint8_t j = static_cast<uint8_t>(t0.cap_count + start->instance->watchers); j < l.count; j++)
     {
         (void)kos_handle_close(static_cast<kos_cap_t>(KOS_SPAWN_DELEGATED_CAP0 + j));
     }

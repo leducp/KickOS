@@ -187,6 +187,40 @@ namespace
         EXPECT_TRUE(probes().empty()) << "the handover reads the task's readiness";
     }
 
+    TEST_F(Driver, a_watched_driver_holds_its_watcher_s_signal_past_thread_0_s_own_capabilities)
+    {
+        use("watched_driver");
+        fake::script({step::ready_all(), step::ready_all(), step::ready_all()});
+        Outcome const outcome = run();
+        ASSERT_EQ(outcome.kind, Outcome::Kind::IDLE) << outcome.message;
+
+        std::vector<fake::Cap> const& caps = fake::spawned("console").at(0)->caps;
+        ASSERT_EQ(caps.size(), 5u) << "its notification, its line, the signal, its endpoint and its doorbell";
+        EXPECT_EQ(caps[2].object, fake::spawned("health").at(0)->caps.at(0).object);
+        EXPECT_EQ(caps[2].badge, 1);
+        EXPECT_EQ(caps[2].rights, static_cast<uint32_t>(KOS_CAP_SIGNAL));
+        EXPECT_EQ(fake::objects()[caps[3].object].kind, fake::Kind::ENDPOINT);
+        EXPECT_EQ(caps[4].object, caps[0].object);
+    }
+
+    TEST_F(Driver, a_task_watching_a_driver_it_runs_may_signal_its_own_events)
+    {
+        use("watched_hosted");
+        fake::script({step::ready_all(), step::ready_all(), step::ready_all()});
+        Outcome const outcome = run();
+        ASSERT_EQ(outcome.kind, Outcome::Kind::IDLE) << outcome.message;
+
+        for (fake::Cap const& cap : fake::spawned("sensor").at(0)->caps)
+        {
+            if (fake::objects()[cap.object].kind == fake::Kind::NOTIFY)
+            {
+                EXPECT_EQ(cap.rights, KOS_CAP_WAIT | KOS_CAP_SIGNAL | KOS_CAP_TRANSFER);
+                return;
+            }
+        }
+        FAIL() << "sensor holds no notification";
+    }
+
     TEST_F(Driver, a_driver_runs_on_its_declared_core)
     {
         harness::Patched patched{systems::find("golden_xmc")};

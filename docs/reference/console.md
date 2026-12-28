@@ -914,7 +914,7 @@ An instance that `stdout` does not name takes the same requests, and differs in 
 
 - it writes no first line, and a plain send goes out as it came, no `\n` expanded;
 - it starts at 115200 baud, 8N1, until a client with `config` sets another rate. A restarted driver
-  starts there again, so its client sets the rate again;
+  starts there again, so its client opens it again (*Waiting for a served UART*);
 - the kernel does not take its UART back when it dies.
 
 ```yaml
@@ -930,6 +930,7 @@ tasks:
     priority: 5
     ceiling: 5
     uses: [{ path: /dev/uart1, rights: [read, write, config] }]
+    watches: [/dev/uart1]
 ```
 
 One composition may run the same driver for the console and for other UARTs. A console driver that
@@ -945,6 +946,9 @@ int32_t rate = kos_uart_open(&gps, "/dev/uart1", &cfg);
 int32_t sent = kos_uart_write(&gps, request, request_len);
 int32_t got = kos_uart_read(&gps, answer, sizeof(answer));
 ```
+
+The program links the class whatever its composition: `kickos_link_class_backends(<app> uart)` in its
+`CMakeLists.txt`, before its `KickOS::kernel` line.
 
 - `kos_uart_open` takes the task's own window of that board device first. Without one it takes the
   endpoint of that path, which may be any path a driver serves a UART under. It answers `-KOS_EACCES`
@@ -962,6 +966,52 @@ int32_t got = kos_uart_read(&gps, answer, sizeof(answer));
 
 The sim's chip has no UART engine. Its `simuart` driver models a line fixed at 115200 baud, 8N1, and a
 client opens it with the same call.
+
+#### Waiting for a served UART
+
+A client that names the path in its `watches` has one bit of `/init/events` raised by the driver, and
+waits for it with `kos_notify_wait`, beside whatever else it watches. The bit is raised:
+
+- when bytes came in, for a client with `read`;
+- after a write that took fewer bytes than it was given, once half of the driver's send buffer is free,
+  for a client with `write`;
+- when the driver dies. `kos_task_status` then shows one death more, and the client opens the UART
+  again: the open waits until the restarted driver serves. A call the driver held when it died answers
+  `-KOS_EPIPE`.
+
+The bit does not say which, and one client's short write also wakes the other writers. Bytes that come
+before the client waits are not lost: the bit stays raised until a wait takes it. So a client reads until
+a read returns fewer bytes than it asked for, and only then waits:
+
+```c
+struct kos_task_status st;
+kos_task_status(0, &st); // the first entry of `watches`
+uint16_t deaths = st.deaths;
+kos_notify_bind(kos_grant_notify("/init/events"));
+while (st.alive)
+{
+    int32_t const n = kos_uart_read(&uart, buf, sizeof(buf));
+    if (n > 0)
+    {
+        use(buf, n);
+    }
+    if (n == (int32_t)sizeof(buf))
+    {
+        continue;
+    }
+    kos_notify_wait(1u << 0, KOS_NEVER, NULL);
+    kos_task_status(0, &st);
+    if (st.alive and st.deaths != deaths)
+    {
+        deaths = st.deaths;
+        kos_uart_open(&uart, "/dev/uart1", &cfg);
+    }
+}
+```
+
+`st.alive` is false once the driver is dead with no restart left: no event comes any more. The loop is the
+same for a UART the task drives itself: it names the UART's lines in `lines`, and they raise the bit. A
+console driver tells its watchers in the same way, the USB one included, so a shell waits for its keys.
 
 ### `KOS_UART_SET_MODE` and the write policy
 

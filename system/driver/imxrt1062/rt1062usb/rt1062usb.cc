@@ -783,6 +783,7 @@ namespace
                  offsetof(Block, sh) - offsetof(Block, stage));
         blk->window = instance->window;
         usb::shared_init(&blk->sh);
+        kickos::console::events_init(&blk->sh.events, instance);
         g_blk = blk;
         return 0;
     }

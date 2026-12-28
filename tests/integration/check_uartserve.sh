@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: CECILL-C
 # Copyright (c) 2026 Philippe Leduc
 #
-# The packaged UART driver serving a UART that is not the console, for uartserve
-# (user/apps/common/uartserve) under QEMU. The emulator's second serial must carry the client's bytes
+# A UART that is not the console, served by the packaged UART driver or driven by the program itself, for
+# uartserve (user/apps/common/uartserve) under QEMU. The emulator's second serial must carry the client's bytes
 # and nothing else: no start line of the driver, no carriage return it adds, and not one byte of the
 # console. The bytes this gate sends there must come back.
 #
@@ -53,4 +53,4 @@ if ! cmp -s "$TMP/want" "$TMP/wire"; then
     od -c "$TMP/wire" | head -n 20
     fail "the UART's wire carries other bytes than the client's own"
 fi
-echo "PASS: /dev/uart1 served beside the console, its wire carrying the client's bytes alone"
+echo "PASS: /dev/uart1 used beside the console, its wire carrying the client's bytes alone"

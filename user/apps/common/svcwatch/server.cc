@@ -1,0 +1,41 @@
+// SPDX-License-Identifier: CECILL-C
+// Copyright (c) 2026 Philippe Leduc
+//
+// A server a program writes. It answers each request at once with how many events it has told, then, for a
+// request that asks for one, tells its watchers a while later.
+
+#include <kickos/kos.h>
+#include <kickos/sys.h>
+
+#include <stdint.h>
+
+int main(int, char**)
+{
+    kos_cap_t const ep = kos_grant_endpoint("/svc/note");
+    struct kos_reply_recv_opts opts;
+    kos_reply_recv_opts_init(&opts, ep, 0u, KOS_NEVER);
+    uint32_t told = 0u;
+    while (true)
+    {
+        uint32_t msg = 0u;
+        opts.info.reply_cap = KOS_CAP_NONE;
+        int32_t const n = kos_reply_recv(KOS_CAP_NONE, &msg, kos_call_lens_pack(0u, sizeof(msg)), &opts);
+        if (n < 0 or opts.info.reply_cap == KOS_CAP_NONE)
+        {
+            continue;
+        }
+        uint32_t const asked = msg;
+        msg = told;
+        (void)kos_reply(opts.info.reply_cap, &msg, sizeof(msg));
+        if (asked == 0u)
+        {
+            continue;
+        }
+        kos::sleep_for(std::chrono::milliseconds{20});
+        told++;
+        for (uint32_t i = 0; kos_grant_watcher(i) != KOS_CAP_NONE; i++)
+        {
+            (void)kos_notify(kos_grant_watcher(i));
+        }
+    }
+}

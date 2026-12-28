@@ -33,15 +33,20 @@ namespace kickos::driver_stage
         return rc;
     }
 
-    int stage(kos_table_grant const* grants, uint16_t count, kos_cap_t ep, bool console, Stage* st)
+    void clear(Stage* st)
     {
         *st = {};
         for (kos_cap_t& cap : st->at)
         {
             cap = KOS_CAP_NONE;
         }
-        st->ep = ep;
+        st->ep = KOS_CAP_NONE;
         st->note = KOS_CAP_NONE;
+    }
+
+    int stage(kos_table_grant const* grants, uint16_t count, kos_cap_t ep, bool console, Stage* st)
+    {
+        st->ep = ep;
         st->step = "kos_notify_create";
         for (uint16_t k = 0; k < count; k++)
         {
@@ -116,6 +121,12 @@ namespace kickos::driver_stage
             bit++;
         }
         return 0;
+    }
+
+    int take_watcher(kos_table_grant const& g, kos_cap_t events, Stage* st)
+    {
+        st->step = "kos_notify_badge";
+        return kos_notify_badge(events, g.badge - 1u, &st->at[g.cap_slot - KOS_SPAWN_DELEGATED_CAP0]);
     }
 
     void unstage(Stage const& st)

@@ -531,7 +531,7 @@ endfunction()
 
 # ---------------------------------------------------------------------------
 # kickos_add_driver(<name> [SOURCES <src...>] [CLASS <leaf>] [REGDIR <dir>]
-#                   [TAG <word>] [DEVICE </raw path>] [WINDOWS <role>...] [CHIP_SELECTS]
+#                   [TAG <word>] [DEVICE </raw path>] [WINDOWS <role>...] [CHIP_SELECTS] [EVENTS]
 #                   [LINES <role>:edge|level...]
 #                   [BLOCK <bytes>|none] [BLOCK_CACHE cached|uncached] [INIT <function>]
 #                   [POSTURE handover|retain] [BARRIER <threads before the poll>|none] [READY <expr>]
@@ -555,6 +555,8 @@ endfunction()
 #   and the tool refuses another device bound to that role;
 #   CHIP_SELECTS has its composition grant it, after its window roles, the GPIO port of each chip
 #   select of the board device its first role is, which its entry thread then holds too;
+#   EVENTS says that its first THREAD signals the tasks that watch its endpoint, through the
+#   capabilities it holds past its CAPS;
 #   READY is the latch's offset in the block, polled after BARRIER threads. BLOCK_CACHE uncached
 #   types the ring block KOS_MEM_NOCACHE. USB_DEVICE marks a console served over the board's USB
 #   device controller, whose clock tree chip init brings up in an image whose stdout it is. CLIENT
@@ -645,11 +647,12 @@ function(kickos_add_uart_console name)
                     REGDIR ${UART_REGDIR} ${_class}
                     WINDOWS regs LINES ${UART_LINES}
                     BLOCK ${KICKOS_UART_BLOCK_SIZE} INIT block_init BARRIER 1 READY uart::KOS_UART_READY_OFFSET
-                    POSTURE handover CONSOLE START ${name}_console_start
+                    POSTURE handover CONSOLE EVENTS START ${name}_console_start
                     RIGHTS write read control ${_config}
                     THREAD uartirq PRIORITY 1 ENTRY irq_entry ARG block WINDOW regs CAPS notify:wait ${_waits}
                     THREAD service ENTRY uart::console_thread ARG block CAPS ep:wait notify:signal:doorbell)
   set_target_properties(kickos_${name} PROPERTIES KICKOS_UART_UP "[${name}] device up (${UART_UP})")
+  kickos_select_class_backend(uart KickOS::kickos_${name})
 endfunction()
 
 # ---------------------------------------------------------------------------

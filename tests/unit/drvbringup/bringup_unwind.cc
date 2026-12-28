@@ -405,6 +405,26 @@ namespace
                      "spawn50/p9 essential g20/1 g21/1 g22/1 spawn51/p8 essential g23/1 spawn52/p8 g21/2");
     }
 
+    // A watched driver's signals stand right after thread 0's own capabilities, at 3 and 4 here.
+    TEST_F(DrvBringUp, thread_0_keeps_the_signals_of_its_watchers)
+    {
+        Fake in = instance_of(k_uart);
+        in.watchers = 2u;
+        EXPECT_EQ(run(k_uart, &in), 1000);
+        EXPECT_STREQ(kos_seam_trace(), "spawn50/p8 g5/1 g6/2 narrow1/1 narrow2/1 close5 close6 prio9 body0 exit0");
+    }
+
+    TEST_F(DrvBringUp, a_hosted_thread_0_is_handed_the_signals_of_its_watchers)
+    {
+        Fake in = instance_of(k_three);
+        in.watchers = 1u;
+        kos_cap_t const hosted[] = {20, 21, 22, 23, 24};
+        in.hosted = hosted;
+        EXPECT_EQ(run(k_three, &in), 0);
+        EXPECT_STREQ(kos_seam_trace(),
+                     "spawn50/p9 essential g20/1 g21/1 g22/1 g23/2 spawn51/p8 essential g24/1 spawn52/p8 g21/2");
+    }
+
     // The bus shape with a thread that reads its instance, as a bus driver with no ring block does.
     constexpr drv::Descriptor instance_reader(drv::Descriptor d)
     {

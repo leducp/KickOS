@@ -194,6 +194,46 @@ class Emitted(unittest.TestCase):
         self.assertEqual([(r.name, r.size, r.uncached) for r in table.regions], [("/shm/history", 64, False)])
         self.assertEqual(table.ends_task, None)
 
+    def test_a_watched_path_gives_its_server_a_signal(self):
+        refusals, table, path, manifest = self.table(
+            "qemu-arm64.yaml", [("    watches: [sensor]\n", "    watches: [sensor, /svc/sensor]\n    uses: [/svc/sensor]\n")])
+        self.assertEqual(refusals, [])
+        self.assertEqual([(g.kind, g.name, g.cap_slot, g.target, g.badge) for g in self.grants_of(table, "sensor")
+                          if g.cap_slot is not None],
+                         [("endpoint_serve", "/svc/sensor", 0, 0, 0), ("watcher", "/svc/sensor", 1, 2, 2)])
+        self.assertEqual(table.tasks[0].cap_grant_count, 2)
+        entry = table.tasks[2]
+        self.assertEqual(table.refs[entry.first_watch:entry.first_watch + entry.watch_count], [0, 0])
+
+    def test_a_driver_s_watchers_stand_after_its_thread_0_s_own(self):
+        # Thread 0 holds the notification and the line, and the endpoint and the doorbell move up by one.
+        refusals, table, path, manifest = self.table(
+            "xmc4800-relax.yaml", [("    watches: [spi0, sensor]\n", "    watches: [spi0, /svc/console]\n"
+                                       "    uses: [{ path: /svc/console, rights: [read] }]\n")],
+            [("    start: xmcuartirq_console_start\n", "    start: xmcuartirq_console_start\n    events: true\n")])
+        self.assertEqual(refusals, [])
+        self.assertEqual(sorted((g.cap_slot, g.kind, g.name, g.badge) for g in self.grants_of(table, "console")
+                                if g.cap_slot is not None),
+                         [(0, "notification", "notify", 0), (1, "line", "irq", 0), (2, "watcher", "/svc/console", 2),
+                          (3, "endpoint_serve", "/svc/console", 0), (4, "notification", "doorbell", 2)])
+        self.assertEqual(table.tasks[0].cap_grant_count, 5)
+        # It holds `read` alone, so it is never told of room.
+        source = emit.render(table, path)
+        self.assertIn("    .watchers = 1,", source)
+        self.assertIn("    .readers = 0x1,", source)
+        self.assertIn("    .writers = 0x0,", source)
+
+    def test_a_line_of_a_watched_device_carries_its_bit(self):
+        refusals, table, path, manifest = self.table(
+            "qemu-arm64.yaml", [("    devices: [/raw/rtc]\n", "    devices: [/raw/rtc, /raw/uart1]\n"
+                                 "    watches: [/dev/uart1]\n"
+                                 "    lines: { alarm: /raw/rtc/alarm, irq: /raw/uart1/global }\n")])
+        self.assertEqual(refusals, [])
+        self.assertEqual([(g.name, g.badge) for g in self.grants_of(table, "sensor") if g.kind == "line"],
+                         [("alarm", 0), ("irq", 1)])
+        entry = table.tasks[0]
+        self.assertEqual(table.refs[entry.first_watch:entry.first_watch + entry.watch_count], [0])
+
     def test_a_port_range(self):
         refusals, table, path, manifest = self.table("qemu-x86_64.yaml")
         self.assertEqual(refusals, [])
@@ -278,7 +318,7 @@ class Emitted(unittest.TestCase):
         self.assertEqual(texts, None)
 
     def test_a_table_layout_the_tool_does_not_emit_is_refused(self):
-        edits = [("  table: 9\n", "  table: 8\n")]
+        edits = [("  table: 10\n", "  table: 9\n")]
         refusals, table, path, manifest = self.table("qemu-arm64.yaml", manifest_edits=edits)
         self.assertEqual(table, None)
         self.assertEqual([r.split(": ")[1] for r in refusals], ["form.version"])

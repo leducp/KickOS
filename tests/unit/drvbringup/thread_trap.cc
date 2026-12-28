@@ -11,6 +11,7 @@
 #include <kickos/sys/usb_cdc_service.h>
 
 #include <kickos/sys/errno.h>
+#include <kickos/sys/rights.h>
 
 #include "kos_seam.h"
 
@@ -19,6 +20,8 @@
 #include <signal.h>
 #include <string.h>
 #include <unistd.h>
+
+#include <vector>
 
 namespace drv = kickos::driver;
 namespace uart = kickos::uart;
@@ -48,6 +51,10 @@ namespace
     // announce queued and its transmit counters stated, 5 otherwise.
     kickos::uart::Ctx* volatile g_recv_sees = nullptr;
     volatile uint32_t g_open_place = 0u;
+    // Each capability signalled, in order.
+    std::vector<kos_cap_t> g_raised;
+    // Where set, the second wait ends the process with 0 if this capability was signalled once, else 7.
+    kos_cap_t g_raise_wanted = KOS_CAP_NONE;
     char const* volatile g_open_device = nullptr;
 }
 
@@ -89,9 +96,9 @@ extern "C"
         return g_recv_rc;
     }
 
-    // The doorbell a write rings; nothing writes here.
-    int kos_notify(kos_cap_t)
+    int kos_notify(kos_cap_t cap)
     {
+        g_raised.push_back(cap);
         return 0;
     }
 
@@ -146,6 +153,15 @@ extern "C"
         g_waits++;
         if (g_waits > 1u)
         {
+            if (g_raise_wanted != KOS_CAP_NONE)
+            {
+                int status = 7;
+                if (g_raised == std::vector<kos_cap_t>{g_raise_wanted})
+                {
+                    status = 0;
+                }
+                _exit(status);
+            }
             _exit(6);
         }
         return g_wait_rc;
@@ -367,6 +383,94 @@ namespace
         EXPECT_EXIT(irq_thread(), ::testing::ExitedWithCode(0), "");
         g_bind_sees = nullptr;
         g_open_rc = -KOS_EIO;
+    }
+
+    class Events : public ::testing::Test
+    {
+    protected:
+        void SetUp() override
+        {
+            uart::shared_init(&g_ctx.sh);
+            struct kos_driver_instance in = {};
+            in.line_count = 2u;
+            in.watchers = 2u;
+            in.readers = 1u;
+            in.writers = 3u;
+            kickos::console::events_init(&g_ctx.sh.events, &in);
+            g_raised.clear();
+        }
+
+        uint32_t fill(uint32_t n)
+        {
+            std::vector<uint8_t> const bytes(n, 'x');
+            return kos_byte_ring_push(&g_ctx.sh.tx, bytes.data(), n);
+        }
+
+        // A framed write of `n` bytes, whole or short.
+        void write(uint16_t n)
+        {
+            uint8_t msg[KOS_EP_MSG_MAX] = {};
+            struct kos_uart_req req = {};
+            req.op = KOS_UART_WRITE;
+            req.len = n;
+            memcpy(msg, &req, sizeof(req));
+            (void)kickos::console::serve_one<uart::Transport>(&g_ctx.sh, KOS_RIGHT_WRITE, msg, sizeof(req) + n);
+        }
+
+        // The notification and two lines come first in the IRQ thread's table.
+        std::vector<kos_cap_t> const READERS = {KOS_SPAWN_DELEGATED_CAP0 + 3u};
+        std::vector<kos_cap_t> const WRITERS = {KOS_SPAWN_DELEGATED_CAP0 + 3u, KOS_SPAWN_DELEGATED_CAP0 + 4u};
+    };
+
+    TEST_F(Events, a_pass_that_received_signals_each_watcher_that_reads_and_no_other)
+    {
+        kickos::console::events_pass(&g_ctx.sh, false);
+        EXPECT_TRUE(g_raised.empty());
+        kickos::console::events_pass(&g_ctx.sh, true);
+        EXPECT_EQ(g_raised, READERS);
+    }
+
+    TEST_F(Events, a_short_write_is_told_once_when_half_the_ring_is_free)
+    {
+        ASSERT_EQ(fill(uart::KOS_UART_TX_SIZE - 4u), uart::KOS_UART_TX_SIZE - 4u);
+        write(8u);
+        EXPECT_EQ(g_raised, (std::vector<kos_cap_t>{uart::KOS_UART_CAP_DOORBELL, uart::KOS_UART_CAP_DOORBELL}))
+            << "rung again once the short accept is recorded";
+        g_raised.clear();
+        kos_byte_ring_drop(&g_ctx.sh.tx, kos_byte_ring_used(&g_ctx.sh.tx) - uart::KOS_UART_TX_SIZE / 2u - 1u);
+        kickos::console::events_pass(&g_ctx.sh, false);
+        EXPECT_TRUE(g_raised.empty()) << "less than half is free";
+        kos_byte_ring_drop(&g_ctx.sh.tx, 1u);
+        kickos::console::events_pass(&g_ctx.sh, false);
+        EXPECT_EQ(g_raised, WRITERS);
+        kickos::console::events_pass(&g_ctx.sh, false);
+        EXPECT_EQ(g_raised, WRITERS) << "told once";
+    }
+
+    TEST_F(Events, a_write_taken_whole_asks_for_no_signal)
+    {
+        write(8u);
+        g_raised.clear();
+        kickos::console::events_pass(&g_ctx.sh, false);
+        EXPECT_TRUE(g_raised.empty());
+    }
+
+    TEST(UsbEvents, a_pass_with_room_again_signals_the_watcher_that_writes)
+    {
+        usb::shared_init(&g_usb);
+        struct kos_driver_instance in = {};
+        in.line_count = 1u;
+        in.watchers = 1u;
+        in.writers = 1u;
+        kickos::console::events_init(&g_usb.events, &in);
+        g_usb.events.tx_short = 1u;
+        g_raised.clear();
+        g_wait_rc = 0;
+        // The second wait ends the process, so the first pass's signals are judged there.
+        g_raise_wanted = KOS_SPAWN_DELEGATED_CAP0 + 2u;
+        EXPECT_EXIT(usb_irq_thread(), ::testing::ExitedWithCode(0), "");
+        g_raise_wanted = KOS_CAP_NONE;
+        g_wait_rc = -KOS_EBADF;
     }
 
     TEST(UartAnnounce, a_line_longer_than_the_ring_s_room_is_cut_and_never_waited_for)

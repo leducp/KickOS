@@ -642,6 +642,9 @@ struct kos_task_status
 kos_self_t const* kos_self(void);
 kos_cap_t kos_grant_endpoint(char const* name); // served or used
 kos_cap_t kos_grant_notify(char const* name);
+// The i-th task that watches the endpoint the caller serves, for kos_notify: it raises that task's
+// bit of /init/events. KOS_CAP_NONE past the last.
+kos_cap_t kos_grant_watcher(uint32_t i);
 kos_window_t kos_grant_mmio(char const* name);  // a device window
 kos_window_t kos_grant_mem(char const* name);   // a shared region
 kos_window_t kos_grant_ports(char const* name); // address: the first port
@@ -664,8 +667,8 @@ static inline uint32_t kos_window_index(kos_window_t window)
 {
     return window.index;
 }
-// The i-th task the caller's declaration watches, the one bit i of /init/events stands for, read from record i of
-// its own /init/status. 0, or -KOS_EINVAL (a null `out`, i past the last, or no status window
+// The i-th task the caller's declaration watches, the one bit i of /init/events stands for, or the
+// task that serves the i-th path it watches, itself for a device it drives, read from record i of its own /init/status. 0, or -KOS_EINVAL (a null `out`, i past the last, or no status window
 // held), `out` then untouched. A record the init is writing is slept on until the write ends.
 // It names a function and its struct, as stat does, which GCC's -Wshadow reads in C++ as the
 // function hiding the struct's constructor.

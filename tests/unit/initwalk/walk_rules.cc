@@ -370,6 +370,76 @@ namespace
         EXPECT_EQ(fake::objects()[events].pending, 1u << 0);
     }
 
+    TEST_F(Walk, a_server_is_handed_a_signal_on_the_bit_of_each_task_that_watches_its_endpoint)
+    {
+        use("watched_paths");
+        fake::script({step::ready_all()});
+        expect_idle(run());
+
+        size_t const events = fake::spawned("health").at(0)->caps.at(0).object;
+        fake::Cap const& signal = fake::spawned("sensor").at(0)->caps.back();
+        EXPECT_EQ(signal.object, events);
+        EXPECT_EQ(signal.badge, 1) << "`/svc/sensor` is the second thing health watches";
+        EXPECT_EQ(signal.rights, static_cast<uint32_t>(KOS_CAP_SIGNAL));
+        EXPECT_EQ(fake::spawned("health").at(0)->caps.at(0).rights, static_cast<uint32_t>(KOS_CAP_WAIT));
+    }
+
+    TEST_F(Walk, a_restarted_server_is_handed_its_watchers_signals_again)
+    {
+        use("watched_paths");
+        fake::script({step::ready_all(), step::die("sensor"), step::ready_all()});
+        expect_idle(run());
+
+        ASSERT_EQ(fake::spawned("sensor").size(), 2u);
+        size_t const events = fake::spawned("health").at(0)->caps.at(0).object;
+        EXPECT_EQ(fake::spawned("sensor").at(1)->caps.back().object, events);
+        EXPECT_EQ(fake::objects()[events].pending, 3u) << "the death reaches it under the name and under the path";
+        for (fake::Cap const& cap : fake::spawned("sensor").at(1)->caps)
+        {
+            if (cap.rights == KOS_CAP_WAIT and fake::objects()[cap.object].kind == fake::Kind::NOTIFY)
+            {
+                EXPECT_EQ(fake::objects()[cap.object].pending, 0u) << "its own death is no event of the UART it drives";
+            }
+        }
+    }
+
+    TEST_F(Walk, a_line_of_a_device_its_holder_watches_raises_the_holder_s_events)
+    {
+        use("watched_paths");
+        // The bit of the copy each line is watched through.
+        std::vector<uint64_t> bits;
+        uint64_t minted = 0u;
+        fake::on_call = [&bits, &minted](fake::Call const& c)
+        {
+            if (c.fn == "kos_notify_badge")
+            {
+                minted = c.args.at(1);
+            }
+            if (c.fn == "kos_watch" and c.args.at(0) == KOS_WATCH_IRQ)
+            {
+                bits.push_back(minted);
+            }
+        };
+        fake::script({step::ready_all()});
+        expect_idle(run());
+
+        int64_t bound = -1;
+        int64_t events = -2;
+        for (fake::Cap const& cap : fake::spawned("sensor").at(0)->caps)
+        {
+            if (fake::objects()[cap.object].kind == fake::Kind::LINE)
+            {
+                bound = fake::objects()[cap.object].binding;
+            }
+            if (cap.rights == KOS_CAP_WAIT and fake::objects()[cap.object].kind == fake::Kind::NOTIFY)
+            {
+                events = static_cast<int64_t>(cap.object);
+            }
+        }
+        EXPECT_EQ(bound, events);
+        EXPECT_EQ(bits, std::vector<uint64_t>{0u});
+    }
+
     TEST_F(Walk, a_task_dead_for_good_drops_the_last_handout)
     {
         use("golden_arm64");

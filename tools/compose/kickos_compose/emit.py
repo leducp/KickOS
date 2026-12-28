@@ -25,7 +25,7 @@ STRINGS_LIMIT = 0xFFFFFFFF
 PIN_LIMIT = 0xFF
 EVENTS = "/init/events"
 STATUS = "/init/status"
-CAPABILITY_KINDS = ("endpoint_serve", "endpoint_use", "notification", "line", "port", "endpoint_hosted")
+CAPABILITY_KINDS = ("endpoint_serve", "endpoint_use", "notification", "line", "port", "endpoint_hosted", "watcher")
 WINDOW_KINDS = ("window", "ports", "region", "status")
 # The window kinds a task's declaration carries, which the kernel seats for a packaged driver.
 DECL_WINDOW_KINDS = ("window", "ports")
@@ -68,6 +68,11 @@ class TaskEntry:
         self.ceiling = 0
         self.restart_max = 0
         self.console = False
+        # How many tasks watch the endpoint it serves, and which of them, by place, are told of bytes
+        # received and of room: those that hold `read` and `write`.
+        self.watchers = 0
+        self.readers = 0
+        self.writers = 0
         self.block_uncached = False
         # A driver's threads past its barrier, each of which takes a launch slot.
         self.launch = 0
@@ -104,8 +109,8 @@ class GrantEntry:
         self.size = 0
         self.line_index = None
         self.line = None
-        # An endpoint use's badge, a bus client's slot mask, or a driver doorbell's bit plus one;
-        # 0 for none.
+        # An endpoint use's badge, a bus client's slot mask, or, plus one, the bit a driver's doorbell, a
+        # watcher's signal or a line its holder watches raises; 0 for none.
         self.badge = 0
 
 
@@ -305,6 +310,10 @@ def build(admitted):
             entry.ceiling = task.priority + max(offset for _, offset, _ in task.catalogue.threads)
         entry.restart_max = task.restart_max
         entry.on_request = task.on_request
+        entry.watchers = len(task.watchers)
+        for k, (watcher, bit) in enumerate(task.watchers):
+            entry.readers = entry.readers | int(holds_right(watcher, task, "read")) << k
+            entry.writers = entry.writers | int(holds_right(watcher, task, "write")) << k
         entry.budgets = dict(task.budgets)
         entry.cap_width = task.cap_width
         if task.hosted is not None:
@@ -376,13 +385,16 @@ def build(admitted):
                 lines = task.lines
                 if task.driver is not None:
                     lines = sorted(task.lines, key=lambda held: task.catalogue.lines.index(held.name))
+                bits_of = {id(line): bit + 1 for bit, (watched, node) in enumerate(task.watches)
+                           for line in task.watched_lines.get(watched, ())}
                 for line in lines:
                     made = grant("line", line.name, line.path)
+                    made.badge = bits_of.get(id(line), 0)
                     made.line_index = line.index
                     made.line = line.line
                     if task.driver is not None:
                         k = task.catalogue.lines.index(line.name)
-                        made.cap_slot = task.catalogue.entry.index("line:%d" % k)
+                        made.cap_slot = entry_place(task, "line:%d" % k)
                         entry.cap_grant_count = entry.cap_grant_count + 1
                         if task.catalogue.triggers[k] == "level":
                             made.flags.append("level")
@@ -394,6 +406,16 @@ def build(admitted):
                 made = grant("endpoint_hosted", other.serves[0], other.serves[0])
                 made.target = other.index
 
+        # The signal of each task that watches what this one serves. A driver's thread 0 finds them past
+        # its own capabilities.
+        for k, (watcher, bit) in enumerate(task.watchers):
+            made = grant("watcher", task.serves[0], task.serves[0])
+            made.target = watcher.index
+            made.badge = bit + 1
+            if task.driver is not None:
+                made.cap_slot = task.catalogue.caps[0] + k
+                entry.cap_grant_count = entry.cap_grant_count + 1
+
         entry.grant_count = len(table.grants) - entry.first_grant
         entry.first_use = len(table.refs)
         # A use of a driver this task runs needs no server started before it.
@@ -402,7 +424,7 @@ def build(admitted):
         table.refs.extend(served[used] for used in local)
         entry.use_count = len(local)
         entry.first_watch = len(table.refs)
-        table.refs.extend(index[name] for name, node in task.watches)
+        table.refs.extend(task.watched[name].index for name, node in task.watches)
         entry.watch_count = len(task.watches)
         table.tasks.append(entry)
 
@@ -431,20 +453,37 @@ def hosted_authority(task):
     return held
 
 
+def holds_right(client, server, right):
+    """Whether `client`'s use of what `server` serves holds `right`; one the server never checks is
+    every client's."""
+    if server.catalogue is None or right not in server.catalogue.rights:
+        return True
+    return right in client.use_rights.get(server.serves[0], ((), None))[0]
+
+
+def entry_place(task, token):
+    """Where driver `task`'s entry thread holds `token`: at its place in the declared layout, the signals
+    of its watchers standing between thread 0's own capabilities and the rest."""
+    place = task.catalogue.entry.index(token)
+    if place >= task.catalogue.caps[0]:
+        place = place + len(task.watchers)
+    return place
+
+
 def driver_caps(task, entry, grant, served):
     """A packaged driver's delegated capabilities at the places its entry thread's layout states:
     the endpoint it serves, then the notification and its doorbell copy the init makes for each
     start, the doorbell badged with the first bit above the lines."""
     layout = task.catalogue.entry
-    served.cap_slot = layout.index("ep")
+    served.cap_slot = entry_place(task, "ep")
     made = [served]
     if "notify" in layout:
         note = grant("notification", "notify", "notify")
-        note.cap_slot = layout.index("notify")
+        note.cap_slot = entry_place(task, "notify")
         made.append(note)
     if "doorbell" in layout:
         bell = grant("notification", "doorbell", "doorbell")
-        bell.cap_slot = layout.index("doorbell")
+        bell.cap_slot = entry_place(task, "doorbell")
         bell.badge = len(task.catalogue.lines) + 1
         made.append(bell)
     entry.cap_grant_count = entry.cap_grant_count + len(made)
@@ -553,6 +592,10 @@ def render_instance(table, n, task):
     out.append("    .line_count = %d," % len(lines))
     if task.console:
         out.append("    .console = 1,")
+    if task.watchers:
+        out.append("    .watchers = %d," % task.watchers)
+        out.append("    .readers = 0x%X," % task.readers)
+        out.append("    .writers = 0x%X," % task.writers)
     out.extend(["};", "#endif", ""])
     return out
 
@@ -1195,9 +1238,10 @@ def dump(table):
         launch = "none"
         if task.launch:
             launch = "slots"
-        out.append("instance %d task=%d name=%s device=%s window=%s lines=%s launch=%s"
+        out.append("instance %d task=%d name=%s device=%s window=%s lines=%s launch=%s watchers=%d readers=0x%X writers=0x%X"
                    % (n, n, task.name, device, none_text(place),
-                      names_or_dash(["%d:%d" % (line.line, line.line_index) for line in lines]), launch))
+                      names_or_dash(["%d:%d" % (line.line, line.line_index) for line in lines]), launch, task.watchers,
+                      task.readers, task.writers))
     for n, grant in enumerate(table.grants):
         out.append("grant %d kind=%s flags=%s cap_slot=%s name=%s path=%s target=%s window=%s base=0x%X size=0x%X "
                    "line_index=%s line=%s badge=0x%X"

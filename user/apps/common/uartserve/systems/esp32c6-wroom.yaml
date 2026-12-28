@@ -20,3 +20,4 @@ tasks:
     priority: 2
     ceiling: 2
     uses: [{ path: /dev/uart1, rights: [write, read, config] }]
+    watches: [/dev/uart1]

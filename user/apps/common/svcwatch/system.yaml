@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: CECILL-C
+# Copyright (c) 2026 Philippe Leduc
+#
+# A server a program writes, and the client that watches it by its name and by the path it serves.
+
+version: 1
+stdout: kernel
+ends: main
+heap: 0
+
+tasks:
+  - name: note
+    program: svcwatch_server
+    priority: 3
+    ceiling: 3
+    serves: /svc/note
+    budgets: { threads: 1 }
+
+  - name: main
+    program: main
+    priority: 2
+    ceiling: 2
+    uses: [/svc/note]
+    watches: [note, /svc/note]
+    budgets: { threads: 1 }

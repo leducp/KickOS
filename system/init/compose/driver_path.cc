@@ -33,7 +33,19 @@ namespace kickos::init::driver_path
         bool const console = narrows_at_handover(walk, task);
 
         driver_stage::Stage st;
-        int rc = driver_stage::stage(grants, t.grant_count, r.endpoint, console, &st);
+        driver_stage::clear(&st);
+        int rc = 0;
+        for (uint16_t k = 0; k < t.grant_count and rc == 0; k++)
+        {
+            if (grants[k].kind == KOS_GRANT_WATCHER)
+            {
+                rc = driver_stage::take_watcher(grants[k], walk.record(grants[k].target).notify, &st);
+            }
+        }
+        if (rc == 0)
+        {
+            rc = driver_stage::stage(grants, t.grant_count, r.endpoint, console, &st);
+        }
         // Past every claim but one of the console's own line: a driver whose other lines are held is
         // refused with the console still the kernel's.
         if (rc == 0 and console)
@@ -70,6 +82,10 @@ namespace kickos::init::driver_path
                 else if (g.kind == KOS_GRANT_NOTIFICATION and g.badge != 0u)
                 {
                     caps[at].rights_mask = KOS_CAP_SIGNAL | KOS_CAP_TRANSFER;
+                }
+                else if (g.kind == KOS_GRANT_WATCHER)
+                {
+                    caps[at].rights_mask = KOS_CAP_SIGNAL;
                 }
                 count++;
             }

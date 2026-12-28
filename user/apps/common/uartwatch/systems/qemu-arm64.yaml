@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: CECILL-C
+# Copyright (c) 2026 Philippe Leduc
+#
+# loopuart in a task of its own, restarted once, and the client that watches the path it serves.
+
+version: 1
+stdout: kernel
+ends: main
+
+tasks:
+  - name: loop
+    driver: loopuart
+    serves: /svc/loop
+    priority: 12
+    restart: { max: 1 }
+
+  - name: main
+    program: main
+    priority: 5
+    ceiling: 5
+    uses: [{ path: /svc/loop, rights: [write, read] }]
+    watches: [/svc/loop]

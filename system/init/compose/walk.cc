@@ -481,7 +481,7 @@ namespace kickos::init
             rc = take_lines(s);
             if (rc == 0)
             {
-                rc = mint_uses(s);
+                rc = mint_copies(s);
             }
             if (rc == 0)
             {
@@ -521,23 +521,62 @@ namespace kickos::init
                 return rc;
             }
             s.line_count++;
+            if (g.badge == 0u)
+            {
+                continue;
+            }
+            kos_cap_t copy = KOS_CAP_NONE;
+            s.step = "kos_notify_badge";
+            int bound = kos_notify_badge(record(s.task).notify, g.badge - 1u, &copy);
+            if (bound == 0)
+            {
+                s.step = "kos_watch";
+                bound = kos_watch(KOS_WATCH_IRQ, KOS_IRQ_FIRED, s.lines[s.line_count - 1u], copy, nullptr);
+                close(copy, "kos_handle_close of a line's copy", s.task);
+            }
+            if (bound != 0)
+            {
+                return bound;
+            }
         }
         return 0;
     }
 
-    int Walk::mint_uses(Start& s)
+    bool Walk::watches_hosted(uint16_t i) const
+    {
+        kos_table_task const& t = tasks_[i];
+        for (uint16_t k = 0; k < t.watch_count; k++)
+        {
+            kos_table_task const& watched = tasks_[refs_[t.first_watch + k].task];
+            if ((watched.flags & KOS_TABLE_TASK_HOSTED) != 0u and watched.host == i)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    int Walk::mint_copies(Start& s)
     {
         kos_table_task const& t = tasks_[s.task];
         for (uint16_t k = 0; k < t.grant_count; k++)
         {
             kos_table_grant const& g = grants_[t.first_grant + k];
-            if (g.kind != KOS_GRANT_ENDPOINT_USE or g.badge == KOS_BADGE_NONE)
+            int rc = 0;
+            if (g.kind == KOS_GRANT_WATCHER)
+            {
+                s.step = "kos_notify_badge";
+                rc = kos_notify_badge(record(g.target).notify, g.badge - 1u, &s.badged[s.badged_count]);
+            }
+            else if (g.kind == KOS_GRANT_ENDPOINT_USE and g.badge != KOS_BADGE_NONE)
+            {
+                s.step = "kos_endpoint_badge";
+                rc = kos_endpoint_badge(record(g.target).endpoint, g.badge, &s.badged[s.badged_count]);
+            }
+            else
             {
                 continue;
             }
-            s.step = "kos_endpoint_badge";
-            int const rc = kos_endpoint_badge(record(g.target).endpoint, g.badge,
-                                              &s.badged[s.badged_count]);
             if (rc != 0)
             {
                 return rc;
@@ -594,7 +633,8 @@ namespace kickos::init
                 c.source_cap = r.endpoint;
                 c.rights_mask = KOS_CAP_WAIT;
             }
-            else if (g.kind == KOS_GRANT_ENDPOINT_USE and g.badge != KOS_BADGE_NONE)
+            else if (g.kind == KOS_GRANT_WATCHER
+                     or (g.kind == KOS_GRANT_ENDPOINT_USE and g.badge != KOS_BADGE_NONE))
             {
                 c.source_cap = s.badged[badged];
                 c.rights_mask = KOS_CAP_SIGNAL;
@@ -609,6 +649,10 @@ namespace kickos::init
             {
                 c.source_cap = r.notify;
                 c.rights_mask = KOS_CAP_WAIT;
+                if (watches_hosted(s.task))
+                {
+                    c.rights_mask = KOS_CAP_WAIT | KOS_CAP_SIGNAL | KOS_CAP_TRANSFER;
+                }
             }
             else if (g.kind == KOS_GRANT_PORT)
             {
@@ -658,7 +702,7 @@ namespace kickos::init
         }
         for (uint16_t k = 0; k < s.badged_count; k++)
         {
-            close(s.badged[k], "kos_handle_close of a badged endpoint copy", s.task);
+            close(s.badged[k], "kos_handle_close of a badged copy", s.task);
         }
     }
 
@@ -838,6 +882,11 @@ namespace kickos::init
     {
         for (uint16_t w = 0; w < header_->task_count; w++)
         {
+            // It watches a device it drives itself, whose lines alone raise the bit.
+            if (w == i)
+            {
+                continue;
+            }
             kos_table_task const& t = tasks_[w];
             for (uint16_t k = 0; k < t.watch_count; k++)
             {

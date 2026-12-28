@@ -96,6 +96,12 @@ class Task:
         # Each used path's badge, its slot mask and its rights, once a manifest names the bits.
         self.use_badges = {}
         self.watches = []
+        # Each watched name or path to the Task its bit reports, and each path of a device it drives
+        # itself to its own lines of that device, which raise the bit too.
+        self.watched = {}
+        self.watched_lines = {}
+        # The tasks that watch the endpoint it serves, as (task, bit).
+        self.watchers = []
         self.maps = []
         self.grants = []
         self.lines = []
@@ -307,6 +313,7 @@ def admit_composition(path, text, platform, report, cache, manifest, partition=F
     named = {name: task for name, task in name_tasks(f, tasks).items() if task.hosted is None}
     served = serve_endpoints(f, tasks)
     stdout = check_order(f, top, tasks, named, served, shared, manifest)
+    check_watched_paths(f, tasks, served, board)
     check_slot_owners(f, tasks)
     check_restart(f, top, named)
     if chip is not None:
@@ -318,6 +325,7 @@ def admit_composition(path, text, platform, report, cache, manifest, partition=F
         check_enforcement(f, root, tasks, dynamic, chip, cluster, board, manifest, accepts)
         check_memory_type(f, tasks, dynamic, shared, chip, cluster, manifest, accepts)
         check_drivers(f, tasks, manifest, chip, board)
+        check_watched_drivers(f, tasks)
         check_console_drivers(f, chip, cluster, board, tasks, stdout, manifest)
         check_slots(f, tasks, served, manifest)
         check_priorities(f, tasks, manifest)
@@ -818,13 +826,16 @@ def check_task(f, item, index, chip, cluster, board_less, base_stack, host=None,
     if "watches" in values:
         items = f.sequence(values["watches"], "%s watches" % what)
         for node in items or ():
-            name = f.name(node, "%s watches" % what, IDENTIFIER)
+            if isinstance(node, ScalarNode) and node.value.startswith("/"):
+                name = endpoint_path(f, node, "%s watched path" % what)
+            else:
+                name = f.name(node, "%s watches" % what, IDENTIFIER)
             if name is not None:
                 task.watches.append((name, node))
         unique(f, task.watches, "%s watches" % what)
         if len(items or ()) > WATCH_BITS:
             f.refuse(values["watches"], "encoding.watches",
-                     "%s watches %d tasks, and the i-th it watches raises bit i of its %d-bit notification"
+                     "%s watches %d tasks and paths, and the i-th raises bit i of its %d-bit notification"
                      % (what, len(items), WATCH_BITS))
     if "pins" in values:
         for node in f.sequence(values["pins"], "%s pins" % what) or ():
@@ -1335,6 +1346,78 @@ def name_tasks(f, tasks):
     return named
 
 
+def check_watched_paths(f, tasks, served, board):
+    """Each path a task watches: the board device it drives itself, whose lines it holds raise the bit, or
+    the endpoint of a server that signals its watchers."""
+    rows = {}
+    if board is not None:
+        rows = {row.name: row.path for row in board.devices}
+    for task in tasks:
+        for bit, (path, node) in enumerate(task.watches):
+            if not path.startswith("/"):
+                continue
+            raw = rows.get(path)
+            if raw is not None and any(grant.path == raw for grant in task.grants):
+                task.watched[path] = task
+                lines = lines_of(task, raw)
+                shared = [other for other, held in task.watched_lines.items()
+                          if any(line is mine for line in held for mine in lines)]
+                task.watched_lines[path] = lines
+                if shared:
+                    f.refuse(node, "form.inapplicable",
+                             "%s watches `%s` and `%s`, whose lines are the same ones, and a line raises one bit: "
+                             "watch one of them" % (task.label(), shared[0], path))
+                if not lines:
+                    f.refuse(node, "form.inapplicable",
+                             "%s watches `%s`, which it drives itself, and its `lines` name none of `%s`, so nothing "
+                             "would raise the bit" % (task.label(), path, raw))
+                continue
+            server = served.get(path)
+            if server is None or amp_port(path) is not None:
+                f.refuse(node, "order.undeclared",
+                         "%s watches `%s`, which no task of this composition serves" % (task.label(), path))
+                continue
+            task.watched[path] = server
+            if server is task:
+                f.refuse(node, "order.forward", "%s watches `%s`, which it serves itself" % (task.label(), path))
+            elif server.hosted is not None and server.hosted is not task:
+                f.refuse(node, "order.hosted",
+                         "%s watches `%s`, which %s serves, and only the threads of the task a driver runs in "
+                         "reach it" % (task.label(), path, server.label()))
+            elif server.hosted is None and server.index >= task.index:
+                f.refuse(node, "order.forward",
+                         "%s watches `%s`, which %s serves on line %d, not above it"
+                         % (task.label(), path, server.label(), line_of(server.serves[1])))
+            elif not any(used == path for used, use in task.uses):
+                f.refuse(node, "form.inapplicable",
+                         "%s watches `%s` and does not use it: what its server tells is a client's to know. The end "
+                         "of %s is watched under its name" % (task.label(), path, server.label()))
+            else:
+                # A use of a server started on request is refused on its own.
+                server.watchers.append((task, bit))
+
+
+def check_watched_drivers(f, tasks):
+    """Whether each driver serving a watched path signals its watchers."""
+    for server in tasks:
+        if server.catalogue is None or server.catalogue.events:
+            continue
+        for task, bit in server.watchers:
+            path, node = task.watches[bit]
+            f.refuse(node, "form.inapplicable",
+                     "%s watches `%s`, and driver `%s`, which serves it, signals no watcher; its end is watched "
+                     "under its task's name" % (task.label(), path, server.driver))
+
+
+def lines_of(task, raw):
+    """The lines of the device window `raw` that `task` holds: those under its path, or, for a channel
+    whose lines are its device's, every line of that device."""
+    under_it = [line for line in task.lines if line.path.startswith(raw + "/")]
+    if under_it:
+        return under_it
+    return [line for line in task.lines if line.path.split("/")[2] == raw.split("/")[2]]
+
+
 def serve_endpoints(f, tasks):
     """Each endpoint and crossing a task serves, mapped to that task."""
     served = {}
@@ -1381,7 +1464,11 @@ def check_order(f, top, tasks, named, served, shared, manifest):
                          "%s uses `%s`, and %s, which serves it, starts on request: the init never starts it, "
                          "so %s would wait for it for ever" % (task.label(), path, server.label(), task.label()))
         for name, node in task.watches:
+            if name.startswith("/"):
+                continue
             watched = named.get(name)
+            if watched is not None:
+                task.watched[name] = watched
             if watched is None:
                 f.refuse(node, "order.undeclared", "%s watches `%s`, which no task is named" % (task.label(), name))
             elif watched.index >= task.index:

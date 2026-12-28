@@ -65,6 +65,7 @@ namespace seam
     // The lookups of <kickos/sys.h> as the task `self` runs them, none for a null `self`.
     kos_cap_t grant_endpoint(kos_self_t const* self, char const* name);
     kos_cap_t grant_notify(kos_self_t const* self, char const* name);
+    kos_cap_t grant_watcher(kos_self_t const* self, uint32_t i);
     kos_window_t grant_mmio(kos_self_t const* self, char const* name);
     kos_window_t grant_mem(kos_self_t const* self, char const* name);
     kos_window_t grant_ports(kos_self_t const* self, char const* name);

@@ -28,7 +28,8 @@
 // READ AND WRITE NEVER WAIT FOR THE LINE AND OWN NO BUFFER. Each carries an explicit length and
 // returns what actually moved, so a short transfer is the ordinary case and the retry policy
 // is the caller's. flush is the ONE call that waits for the line. On a served UART every call but
-// close also waits for the service's reply, which the service sends without waiting for the line, or
+// close also waits for the service's reply, which the service sends without waiting for the line, once
+// it has queued another client's plain send, or
 // within its own bound for a flush and for an open that changes the setting.
 
 #ifndef KICKOS_DRIVER_UART_H
@@ -207,7 +208,8 @@ extern "C"
     // answers that refusal.
     //
     // On a served UART a refusal is what the service or kos_call answered: -KOS_EACCES without
-    // `read`, -KOS_ECONNREFUSED for a dead service, -KOS_EIO for a reply that is not one of the
+    // `read`, -KOS_ECONNREFUSED for a service dead for good, -KOS_EPIPE for one that died with the request
+    // in hand, which says nothing of what it did with it, -KOS_EIO for a reply that is not one of the
     // protocol's. The service has read the receiver and handled its errors already, so what follows
     // is of an own UART.
     //

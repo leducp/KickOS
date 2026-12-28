@@ -28,6 +28,10 @@ namespace kickos::driver_stage
         char const* step; // the last kernel call made
     };
 
+    // An empty stage, which take_watcher and stage fill, in that order: admission counts the signals held
+    // while each line is bound.
+    void clear(Stage* st);
+
     // Makes the notification and its doorbell, claims each line and binds it to its bit, and lists
     // the windows of the `count` grants at `grants`, the driver serving `ep`: 0, or the refusal of
     // `step`. With `console` the first line answered -KOS_EBUSY is left in `held`: the kernel holds
@@ -37,6 +41,9 @@ namespace kickos::driver_stage
 
     // Claims line grant `g`, raising bit `bit` of the stage's notification.
     int take_line(kos_table_grant const& g, uint32_t bit, Stage* st);
+
+    // Mints watcher grant `g`'s signal from `events`, its watcher's notification.
+    int take_watcher(kos_table_grant const& g, kos_cap_t events, Stage* st);
 
     // Closes what the stage made, the driver holding its own copies. `ep` stays the caller's.
     void unstage(Stage const& st);

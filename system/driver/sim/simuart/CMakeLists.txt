@@ -12,10 +12,11 @@ kickos_add_driver(simuart
                   SOURCES simuart.cc "${_front}/uart_front.cc" "${_front}/uart_proxy.cc" "${_front}/uart_no_engine.cc"
                   REGDIR arch/sim
                   LINES irq:edge BLOCK ${KICKOS_UART_BLOCK_SIZE} INIT block_init
-                  BARRIER 1 READY uart::KOS_UART_READY_OFFSET POSTURE retain START simuart_start
+                  BARRIER 1 READY uart::KOS_UART_READY_OFFSET POSTURE retain EVENTS START simuart_start
                   RIGHTS write read control
                   THREAD uartirq PRIORITY 1 ENTRY uart_irq_thread ARG block CAPS notify:wait irq:wait
                   THREAD service ENTRY uart::console_thread ARG block CAPS ep:wait notify:signal:doorbell)
+kickos_select_class_backend(uart KickOS::kickos_simuart)
 
 # The knob of tests/integration/check_sim_drvready.sh: `late`, the IRQ thread sets its readiness
 # latch well after the receiver waits on it, or `wedge`, the first instance never sets it.

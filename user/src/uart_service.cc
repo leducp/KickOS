@@ -20,6 +20,7 @@ int ctx_init(Ctx* ctx, struct kos_driver_instance const* in, uint32_t fallback_b
              char const* announce)
 {
     shared_init(&ctx->sh);
+    console::events_init(&ctx->sh.events, in);
     ctx->window = in->window;
     ctx->console = in->console != 0u;
     ctx->announce = announce;

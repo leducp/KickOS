@@ -71,6 +71,7 @@ struct Shared
     // its only writer. Zero, so BLOCKING: a UART drains whether or not anything is
     // listening. A transport whose consumer may never exist must seat KOS_UART_F_NONBLOCK.
     Atomic<uint32_t, Order::RELAXED> mode;
+    console::Events events;
     // The flush handshake: the service thread writes flush_req, the IRQ thread flush_ack.
     // RELAXED suffices because a request is raised only once the ring is empty, and only the
     // IRQ thread empties it.
@@ -234,6 +235,14 @@ inline uint32_t rx_progress(struct kos_uart_stats const* st)
            + kos_counter_load(&st->rx_noise);
 }
 
+// The IRQ thread's wait: 0 to run a pass, or the refusal that ends it. Declared ahead of a backend's own,
+// which paces a device that raises nothing.
+template <typename Uart>
+int irq_wait(Uart&)
+{
+    return kos::notify_wait(KOS_UART_ACCEPT);
+}
+
 // ---------------------------------------------------------------------------------
 // The IRQ thread. It alone touches the device.
 template <typename Uart>
@@ -257,7 +266,7 @@ void irq_loop(Uart& dev, Shared* sh)
         // The FIRST wait is also what arms the line: a claim leaves it masked so no window
         // exists in which it is armed and unowned. One wait covers the lines and the
         // doorbell.
-        waited = kos::notify_wait(KOS_UART_ACCEPT);
+        waited = irq_wait(dev);
         if (waited != 0)
         {
             break; // bound to nothing, or cancelled: this thread has no work
@@ -267,10 +276,12 @@ void irq_loop(Uart& dev, Shared* sh)
         // service thread, so its value says nothing about whether this wake found work. A
         // cleared receive error is work: a wake on an error line may move no byte.
         uint32_t const rx_before = rx_progress(&sh->stats);
+        uint32_t const bytes_before = kos_counter_load(&sh->stats.rx_bytes);
         bool const tx_had_work = (kos_byte_ring_used(&sh->tx) != 0u);
         irq_pass(&dev, sh);
         bool const flushed = flush_answer(dev, sh);
         bool const configured = configure_answer(dev, sh);
+        console::events_pass(sh, kos_counter_load(&sh->stats.rx_bytes) != bytes_before);
         if (rx_progress(&sh->stats) == rx_before and not tx_had_work and not flushed and not configured)
         {
             // A doorbell with an empty ring, or a stray raise.

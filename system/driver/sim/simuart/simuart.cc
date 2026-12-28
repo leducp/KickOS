@@ -31,6 +31,7 @@ namespace
 {
     // Bytes the modelled device accepts on a pass that finds it ready.
     constexpr uint32_t FIFO_DEPTH = 32;
+    constexpr std::chrono::milliseconds LOAD_TIME{1};
 
     // The per-chip class, sim edition. Every method here may be entered ONLY from the IRQ
     // thread: on a real chip they touch the granted register window, which has exactly
@@ -92,6 +93,22 @@ namespace
     // Well past the receiver's first wait on the latch.
     constexpr std::chrono::milliseconds READY_LATE{50};
 #endif
+
+    // With bytes left to send the device comes back by itself, as a transmit interrupt brings a real one
+    // back; an idle one is woken by the doorbell alone.
+    int irq_wait(LoopUart& dev)
+    {
+        if (kos_byte_ring_used(&dev.sh->tx) == 0u)
+        {
+            return kos::notify_wait(uart::KOS_UART_ACCEPT);
+        }
+        int const rc = kos_notify_wait(uart::KOS_UART_ACCEPT, kos::after(LOAD_TIME), nullptr);
+        if (rc == -KOS_ETIMEDOUT)
+        {
+            return 0;
+        }
+        return rc;
+    }
 
     void uart_irq_thread(void* arg)
     {
