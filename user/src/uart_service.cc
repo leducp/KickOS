@@ -21,18 +21,28 @@ int ctx_init(Ctx* ctx, struct kos_driver_instance const* in, uint32_t fallback_b
 {
     shared_init(&ctx->sh);
     ctx->window = in->window;
-    ctx->device = in->device;
+    ctx->console = in->console != 0u;
     ctx->announce = announce;
-    ctx->ucfg.stats = &ctx->sh.stats;
-    ctx->ucfg.baud = fallback_baud;
-    ctx->ucfg.data_bits = 8;
-    ctx->ucfg.parity = KOS_UART_PARITY_NONE;
-    ctx->ucfg.stop_bits = 1;
-    ctx->ucfg.rsv = 0;
-    ctx->ucfg.line_index = 0;
+    ctx->sh.device = in->device;
+    struct kos_uart_config& ucfg = ctx->sh.ucfg;
+    ucfg.stats = &ctx->sh.stats;
+    ucfg.baud = fallback_baud;
+    ucfg.data_bits = 8;
+    ucfg.parity = KOS_UART_PARITY_NONE;
+    ucfg.stop_bits = 1;
+    ucfg.rsv = 0;
+    ucfg.line_index = 0;
     if (in->line_count != 0u)
     {
-        ctx->ucfg.line_index = in->lines[0].index;
+        ucfg.line_index = in->lines[0].index;
+    }
+    if (not ctx->console)
+    {
+        ctx->announce = nullptr;
+        if (fallback_baud == 0u)
+        {
+            ucfg.baud = KOS_UART_DEFAULT_BAUD;
+        }
     }
     return 0;
 }
@@ -76,11 +86,49 @@ int32_t flush(Shared* sh)
     return -KOS_EBUSY;
 }
 
+int32_t configure(Shared* sh, struct kos_uart_req const& req)
+{
+    sh->ask = sh->ucfg;
+    if (req.baud != 0u)
+    {
+        sh->ask.baud = req.baud;
+    }
+    sh->ask.data_bits = req.data_bits;
+    sh->ask.parity = req.parity;
+    sh->ask.stop_bits = req.stop_bits;
+    sh->ask.rsv = req.rsv;
+    int32_t const bad = kos_uart_cfg_check(&sh->ask);
+    if (bad != 0)
+    {
+        return bad;
+    }
+    int32_t const left = flush(sh);
+    if (left != 0)
+    {
+        return left;
+    }
+    uint32_t const before = sh->configure_ack.load();
+    sh->configure_req.store(before + 1u);
+    (void)kos_notify(KOS_UART_CAP_DOORBELL);
+    while (sh->configure_ack.load() == before)
+    {
+        (void)kos_word_wait(reinterpret_cast<uint32_t*>(&sh->configure_ack), before, KOS_NEVER);
+    }
+    if (sh->configured >= 0)
+    {
+        kos_byte_ring_drop(&sh->rx, sh->rx_stale);
+    }
+    return sh->configured;
+}
+
 void console_thread(void* arg)
 {
     Ctx* const ctx = static_cast<Ctx*>(arg);
-    announce(&ctx->sh, ctx->announce);
-    (void)console::console_serve_loop<Transport>(&ctx->sh);
+    if (ctx->announce != nullptr)
+    {
+        announce(&ctx->sh, ctx->announce);
+    }
+    (void)console::console_serve_loop<Transport>(&ctx->sh, ctx->console);
     // Not the entry thread: its exit would end it alone and leave the task alive.
     driver::trap();
 }

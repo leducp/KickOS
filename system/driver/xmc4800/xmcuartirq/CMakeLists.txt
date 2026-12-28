@@ -6,5 +6,5 @@
 #
 # EDGE, with no peripheral-side clear to pair with it: PSR.TBIF has no influence on interrupt
 # generation and does not need clearing (RM 18.2.2.3 p.18-17).
-kickos_add_uart_console(xmcuartirq BACKEND ../uart_usic.cc LINES irq:edge UP "IRQ TX"
+kickos_add_uart_console(xmcuartirq BACKEND ../uart_usic.cc LINES irq:edge UP "IRQ TX" FIXED_RATE
                         REGDIR arch/arm/chip/xmc4800 CLASS kickos_class_xmc4800)

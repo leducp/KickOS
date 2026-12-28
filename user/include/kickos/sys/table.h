@@ -109,6 +109,7 @@ struct kos_driver_instance
                           // drives it, KOS_TABLE_NONE for none
     struct kos_driver_line lines[3]; // its lines by role
     uint8_t line_count;
+    uint8_t console; // 1 where it takes the console, 0 where it serves another device
 };
 
 // A task's entry, a program's main or a packaged driver's instance, as `driver` says.

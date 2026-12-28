@@ -184,7 +184,7 @@ A node's tasks write their own UART, or another node's console as an ordinary cr
   node takes its place: a writer waiting for the peer's answer still gets it, and its next chunk goes
   to the console. A writer waiting for a slot of the peer's ring is not woken by the publish: it goes
   to the console once the peer frees a slot, so a peer that never does holds it. No composed system
-  reaches either case, the host tool refusing a console driver beside `stdout: /amp/N`.
+  reaches either case, the host tool refusing a driver that would take the console beside `stdout: /amp/N`.
 - A write is then far sends of up to `KOS_EP_MSG_MAX` bytes each, and a far
   send is a rendezvous: each returns only once the relay has received it, after waiting for a slot
   of its port's lane of the call ring toward the owner where that lane is full
@@ -865,7 +865,7 @@ refusing costs the caller an error, ignoring costs it the system.
 
 **Every op needs a right of the caller's badge** (`<kickos/sys/rights.h>`), checked before the
 driver acts on the op, and a missing one is refused `-KOS_EACCES`: `KOS_UART_READ` needs `read`,
-`KOS_UART_SET_MODE` and `KOS_UART_CONFIGURE` need `control`, and `KOS_UART_WRITE`, `KOS_UART_STATS`
+`KOS_UART_SET_MODE` needs `control`, `KOS_UART_CONFIGURE` needs `config`, and `KOS_UART_WRITE`, `KOS_UART_STATS`
 and `KOS_UART_DRAIN` need `write`, as does a plain send, which a driver drops without it and counts
 nowhere a writer reads. `KOS_UART_STATS` answers every receive and IRQ counter as 0 to a caller
 without `read`, their timing being the console's input, and states none of them as measured. Every
@@ -873,7 +873,7 @@ task's standard output carries `write` alone: the kernel badges it with `KOS_RIG
 delivers its own held records under that badge. A task that reads the console or sets its mode holds
 a use of the console's path, `uses: [{ path: /svc/console, rights: [read] }]`, whose badge the init
 mints; a use of the console names the rights it holds, of those the driver declares
-(`kickos_add_driver(... RIGHTS write read control)`), and admission refuses one naming none.
+(`kickos_add_driver(... RIGHTS write read control config)`), and admission refuses one naming none.
 
 | op | answer |
 | --- | --- |
@@ -881,7 +881,7 @@ mints; a use of the console names the rights it holds, of those the driver decla
 | `KOS_UART_READ` | up to `req.len` bytes, always 0 from a driver with no receive path, as `xmcuartirq` and the sim's `simcon`; `KOS_UART_F_BLOCK` is refused `-KOS_ENOSYS` rather than answered with 0 |
 | `KOS_UART_STATS` | the driver's `struct kos_uart_stats` counters, and in `measured` one bit (`enum kos_uart_stat`) for each counter something on the channel counts: a counter whose bit is clear reads 0 and says nothing. `rx_dropped` is a lower bound: a ring's refusals always, a hardware overrun where the controller flags one |
 | `KOS_UART_SET_MODE` | the write policy below |
-| `KOS_UART_CONFIGURE` | refused `-KOS_ENOSYS` where the device belongs to another thread |
+| `KOS_UART_CONFIGURE` | sets the baud rate and the frame (`kos_uart_configure`); the reply carries the rate the channel then runs at. What was queued leaves first at the old setting, `-KOS_EBUSY` where that takes longer than a drain may, and what was received before is dropped. A refused setting leaves the old one running. The receiver stops while the setting changes, refused or not, and a byte that arrives then is lost |
 | `KOS_UART_DRAIN` | `status` 0 once the TX ring and the device's transmit path have drained, `-KOS_EBUSY` where the driver's bound expired first |
 
 **`KOS_UART_DRAIN` answers the drain's real result.** The driver replies only once its TX ring
@@ -904,6 +904,35 @@ thread tests the transmit path once per ring (`kos_uart_drained`) and never wait
 That bound is `KOS_CONSOLE_FLUSH_MAX` (2000)
 polls at least `KOS_CONSOLE_FLUSH_SLEEP` (100 us) apart for the ring, and as many again for the
 device's half (`<kickos/sys/console_ring.h>`).
+
+### A UART that is not the console
+
+The packaged UART drivers serve any UART of their chip, and `stdout` alone says which one is the console.
+An instance that `stdout` does not name takes the same requests, and differs in three ways:
+
+- it writes no first line, and a plain send goes out as it came, no `\n` expanded;
+- it starts at 115200 baud, 8N1, until a client with `config` sets another rate. A restarted driver
+  starts there again, so its client sets the rate again;
+- the kernel does not take its UART back when it dies.
+
+```yaml
+tasks:
+  - name: gps_port
+    driver: pl011uart
+    devices: [/raw/uart1]
+    lines: { irq: /raw/uart1/global }
+    serves: /dev/uart1
+    priority: 12
+  - name: main
+    program: main
+    priority: 5
+    ceiling: 5
+    uses: [{ path: /dev/uart1, rights: [read, write, config] }]
+```
+
+One composition may run the same driver for the console and for other UARTs. A driver that declares no
+`config` has no rate to set and serves the console alone, so the host tool refuses it elsewhere: the
+XMC4800's UART driver, the USB console's and the sim's.
 
 ### `KOS_UART_SET_MODE` and the write policy
 

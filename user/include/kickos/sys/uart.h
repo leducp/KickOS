@@ -24,7 +24,11 @@ extern "C"
 
 enum kos_uart_op
 {
-    KOS_UART_CONFIGURE = 0, // baud + frame format
+    // Baud and frame format (kos_uart_configure). The service sends what it holds first; -KOS_EBUSY
+    // where that outlasts its bound. The reply carries the rate the channel then runs at, as a
+    // uint32_t. The bytes received before are dropped. A refusal keeps the old setting. A byte that
+    // arrives while the setting changes, refused or not, is lost.
+    KOS_UART_CONFIGURE = 0,
     KOS_UART_WRITE = 1,     // queue bytes for TX; may accept fewer than offered
     KOS_UART_READ = 2,      // take up to len bytes from RX; may return 0
     KOS_UART_STATS = 3,     // the driver's counters, including what it dropped
@@ -73,7 +77,7 @@ struct kos_uart_req
     uint8_t op;    // enum kos_uart_op
     uint8_t flags; // enum kos_uart_flags
     uint16_t len;  // WRITE: payload bytes that follow; READ: bytes requested
-    uint32_t baud; // CONFIGURE only
+    uint32_t baud; // CONFIGURE only, as are the three below; 0 keeps the rate asked last
     uint8_t data_bits;
     uint8_t parity; // enum kos_uart_parity
     uint8_t stop_bits;
@@ -254,6 +258,45 @@ static inline int kos_uart_call(kos_cap_t ep, uint8_t op, uint8_t flags, uint16_
         return (int)m;
     }
     return n;
+}
+
+// KOS_UART_CONFIGURE, which needs `config`. Returns the rate the channel runs at, or a negative
+// kos_errno: those of kos_uart_open (<kickos/driver/uart.h>) for the rate and the frame, -KOS_EACCES
+// without `config`, which a service with no rate to set gives nobody, and those of kos_call.
+static inline int32_t kos_uart_configure(kos_cap_t ep, uint32_t baud, uint8_t data_bits, uint8_t parity,
+                                         uint8_t stop_bits)
+{
+    union
+    {
+        struct kos_uart_req req;
+        struct
+        {
+            struct kos_uart_rsp rsp;
+            uint32_t rate;
+        } answer;
+    } m;
+    m.req.op = KOS_UART_CONFIGURE;
+    m.req.flags = 0;
+    m.req.len = 0;
+    m.req.baud = baud;
+    m.req.data_bits = data_bits;
+    m.req.parity = parity;
+    m.req.stop_bits = stop_bits;
+    m.req.rsv = 0;
+    int32_t const rc = kos_call(ep, &m, sizeof(m.req), sizeof(m.answer), KOS_NEVER);
+    if (rc < 0)
+    {
+        return rc;
+    }
+    if ((size_t)rc >= sizeof(m.answer.rsp) and m.answer.rsp.status < 0)
+    {
+        return m.answer.rsp.status;
+    }
+    if ((size_t)rc < sizeof(m.answer))
+    {
+        return -KOS_EIO;
+    }
+    return (int32_t)m.answer.rate;
 }
 
 #ifdef __cplusplus

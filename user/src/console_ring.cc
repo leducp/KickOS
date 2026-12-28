@@ -20,9 +20,12 @@ uint32_t op_right(uint8_t op)
         return KOS_RIGHT_READ;
     }
     case KOS_UART_SET_MODE:
-    case KOS_UART_CONFIGURE:
     {
         return KOS_RIGHT_CONTROL;
+    }
+    case KOS_UART_CONFIGURE:
+    {
+        return KOS_RIGHT_CONFIG;
     }
     case KOS_UART_WRITE:
     case KOS_UART_STATS:

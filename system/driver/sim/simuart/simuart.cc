@@ -132,9 +132,9 @@ namespace
     {
         uart::Ctx* const ctx = static_cast<uart::Ctx*>(blk);
         uart::shared_init(&ctx->sh);
-        // Nothing, which rings no doorbell either: on a loopback line an up line would come back
-        // as a client's input.
-        ctx->announce = "";
+        // On a loopback line an up line would come back as a client's input.
+        ctx->announce = nullptr;
+        ctx->console = false;
         return 0;
     }
 

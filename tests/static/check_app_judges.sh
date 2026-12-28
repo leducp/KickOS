@@ -247,6 +247,13 @@ tests/integration/check_uartecho.sh|uartecho.capture||parked|drop|heard no more|
 tests/integration/check_uartecho.sh|uartecho.capture||parked|order|heard on its own pad|heard no more
 tests/integration/check_uartecho.sh|uartecho.capture||fault|after|PASS open|=== THREAD FAULT ===
 tests/integration/check_uartecho.sh|uartecho.capture||pass|cut|[uartecho] PASS receive errors|
+tests/integration/check_uartserve_board.sh|uartserve.capture||configure|drop|PASS configure|
+tests/integration/check_uartserve_board.sh|uartserve.capture||refused|drop|past the divider|
+tests/integration/check_uartserve_board.sh|uartserve.capture||drain|drop|PASS drain|
+tests/integration/check_uartserve_board.sh|uartserve.capture||drain|swap|PASS drain (0)|PASS drain (-16)
+tests/integration/check_uartserve_board.sh|uartserve.capture||error|swap|PASS configure|FAIL configure
+tests/integration/check_uartserve_board.sh|uartserve.capture||fault|after|PASS drain|=== THREAD FAULT ===
+tests/integration/check_uartserve_board.sh|uartserve.capture||pass|cut|[uartserve] PASS last drain|
 tests/integration/check_c6txidle.sh|c6txidle.capture||tail|swap|<<<TXIDLE-END>>>|<<<TXIDLE-END>>
 tests/integration/check_c6txidle.sh|c6txidle.capture||tail|swap|<<<TXIDLE-END>>>|<<<TXIDLE-END>>~
 tests/integration/check_c6txidle.sh|c6txidle.capture||tail|drop|[c6txidle] TAIL|

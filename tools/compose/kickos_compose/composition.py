@@ -12,7 +12,7 @@ from .descriptions import (
 )
 from .manifest import AUTHORITIES, read_manifest
 from .region import ram_size
-from .supply import FarStdout, check_drivers, check_priorities, check_scheduling, check_supply
+from .supply import FarStdout, check_drivers, check_priorities, check_scheduling, check_supply, takes_console
 from .subset import FILE_NAME, IDENTIFIER, PIN, PROGRAM_NAME, File, Report, index_below, line_of, read_utf8
 
 COMPOSITION_VERSIONS = (1,)
@@ -318,7 +318,7 @@ def admit_composition(path, text, platform, report, cache, manifest, partition=F
         check_enforcement(f, root, tasks, dynamic, chip, cluster, board, manifest, accepts)
         check_memory_type(f, tasks, dynamic, shared, chip, cluster, manifest, accepts)
         check_drivers(f, tasks, manifest, chip, board)
-        check_console_drivers(f, chip, cluster, board, tasks, manifest)
+        check_console_drivers(f, chip, cluster, board, tasks, stdout, manifest)
         check_slots(f, tasks, served, manifest)
         check_priorities(f, tasks, manifest)
         check_scheduling(f, top, tasks, stdout, manifest)
@@ -1707,15 +1707,16 @@ def console_device(board, manifest):
     return console
 
 
-def check_console_drivers(f, chip, cluster, board, tasks, manifest):
-    """Every packaged console driver with a device window holds the console device and only its lines."""
+def check_console_drivers(f, chip, cluster, board, tasks, stdout, manifest):
+    """Each packaged driver that takes the console here, where it has a device window, holds the console
+    device and only its lines."""
     console = console_device(board, manifest)
     if console is None:
         return
     numbers = console_lines(chip, cluster, console)
     for task in tasks:
         driver = task.catalogue
-        if driver is None or not driver.console or driver.usb_device or not driver.windows:
+        if not takes_console(task, stdout) or driver.usb_device or not driver.windows:
             continue
         if not any(grant.path == console for grant in task.grants):
             f.refuse(task.nodes.get("devices", task.nodes.get("driver", task.node)), "ownership.console",

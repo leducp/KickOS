@@ -7,6 +7,7 @@
 //   MODE_REQUIRED: mode bits that cannot be cleared.
 //   flush(Shared*): drain the ring and the device's transmit path, bounded; 0 once drained,
 //     -KOS_EBUSY when the bound expired first. KOS_UART_DRAIN answers it.
+//   configure(Shared*, kos_uart_req const&): KOS_UART_CONFIGURE's rate, or a negative kos_errno.
 //   tx_lost(Shared const*): transport TX losses added to reported drops.
 // Shared must contain tx, rx, stats, mode, tx_buf, rx_buf, and the readiness latch `ready`.
 
@@ -128,9 +129,14 @@ size_t serve_one(Shared* sh, uint32_t badge, uint8_t* buf, size_t n)
     }
     case KOS_UART_CONFIGURE:
     {
-        // The device belongs to the IRQ thread, and the baud divisor is unwritable while
-        // TE/RE are set.
-        return reply_status(buf, -KOS_ENOSYS, 0);
+        int32_t const rate = Transport::configure(sh, req);
+        if (rate < 0)
+        {
+            return reply_status(buf, rate, 0);
+        }
+        size_t const at = reply_status(buf, 0, static_cast<uint16_t>(sizeof(rate)));
+        mem_copy(buf + at, &rate, sizeof(rate));
+        return at + sizeof(rate);
     }
     case KOS_UART_DRAIN:
     {
@@ -145,10 +151,11 @@ size_t serve_one(Shared* sh, uint32_t badge, uint8_t* buf, size_t n)
 
 // Recv/dispatch loop with the CONSOLE arm. This endpoint carries TWO protocols: a kos_call is
 // a kos_uart_req frame, a plain send is raw console bytes, and only an info-bearing recv tells
-// them apart. Returns the receive's failure, only once the endpoint dies. Its caller has read the
+// them apart. Without `console` the raw bytes go out as they came, no '\n' expanded. Returns the
+// receive's failure, only once the endpoint dies. Its caller has read the
 // device half up on the latch, which this publishes service-ready before the first receive.
 template <typename Transport, typename Shared>
-int32_t console_serve_loop(Shared* sh)
+int32_t console_serve_loop(Shared* sh, bool console = true)
 {
     uint8_t msg[KOS_EP_MSG_MAX];
     struct kos_reply_recv_opts opts;
@@ -193,8 +200,15 @@ int32_t console_serve_loop(Shared* sh)
         {
             continue;
         }
-        uint32_t const took =
-            write_console(&sh->tx, &sh->stats, msg, static_cast<uint32_t>(n), sh->mode);
+        uint32_t took = 0;
+        if (console)
+        {
+            took = write_console(&sh->tx, &sh->stats, msg, static_cast<uint32_t>(n), sh->mode);
+        }
+        else
+        {
+            took = push_some(&sh->tx, &sh->stats, msg, static_cast<uint32_t>(n), sh->mode);
+        }
         // Disjoint from the in-flight loss the transport counts: these bytes never entered
         // tx_bytes.
         kos_counter_increment(&sh->stats.tx_dropped, static_cast<uint32_t>(n) - took);

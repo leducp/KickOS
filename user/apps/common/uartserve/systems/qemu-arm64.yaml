@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: CECILL-C
+# Copyright (c) 2026 Philippe Leduc
+#
+# The packaged pl011uart serving the second PL011, and the console left to the kernel.
+
+version: 1
+stdout: kernel
+ends: main
+
+tasks:
+  - name: uart1
+    driver: pl011uart
+    devices: [/raw/uart1]
+    lines: { irq: /raw/uart1/global }
+    core: 0
+    serves: /dev/uart1
+    priority: 12
+
+  - name: main
+    program: main
+    priority: 2
+    ceiling: 2
+    uses: [{ path: /dev/uart1, rights: [write, read, config] }]

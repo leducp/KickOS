@@ -14,7 +14,7 @@ from .manifest import AUTHORITIES, read_manifest
 from .partition import admit_partition, derive_gate, place_regions
 from .subset import File, Report, line_of
 from .region import ram_align, ram_size
-from .supply import FarStdout, arena_blocks, ring_block, status_block, task_ranges
+from .supply import FarStdout, arena_blocks, ring_block, status_block, takes_console, task_ranges
 
 # The most entries of one kind, whose last index is then 0xFFFE.
 COUNT_LIMIT = 0xFFFF
@@ -281,7 +281,7 @@ def build(admitted):
             entry.driver = catalogue.index(task.driver)
             symbol = (task.catalogue.start, "driver")
             entry.block = ring_block(task) or 0
-            entry.console = task.catalogue.console
+            entry.console = takes_console(task, admitted.stdout)
             entry.block_uncached = task.catalogue.block_cache == "uncached"
             if task.catalogue.barrier is not None:
                 entry.launch = len(task.catalogue.threads) - task.catalogue.barrier
@@ -551,6 +551,8 @@ def render_instance(table, n, task):
     if lines:
         out.append("    .lines = { %s }," % ", ".join("{ %d, %d }" % (line.line, line.line_index) for line in lines))
     out.append("    .line_count = %d," % len(lines))
+    if task.console:
+        out.append("    .console = 1,")
     out.extend(["};", "#endif", ""])
     return out
 

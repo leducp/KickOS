@@ -164,6 +164,24 @@ namespace
         EXPECT_EQ(call(KOS_UART_SET_MODE, KOS_UART_F_NONBLOCK, 0, 0), 0);
     }
 
+    TEST(UartServe, configure_needs_config_and_no_other_right_gives_it)
+    {
+        fresh();
+        g_badge = KOS_RIGHT_WRITE | KOS_RIGHT_READ | KOS_RIGHT_CONTROL;
+        EXPECT_EQ(kos_uart_configure(2, 9600u, 8u, KOS_UART_PARITY_NONE, 1u), -KOS_EACCES);
+        g_badge = KOS_RIGHT_CONFIG;
+        EXPECT_EQ(kos_uart_configure(2, 9600u, 8u, KOS_UART_PARITY_SPACE + 1u, 1u), -KOS_EINVAL)
+            << "a malformed frame is refused before the device is touched";
+        EXPECT_EQ(g_sh.configure_req.load(), 0u);
+    }
+
+    TEST(UartClient, a_configure_reply_with_no_rate_is_an_io_error)
+    {
+        fresh();
+        forge(0u, static_cast<int32_t>(sizeof(struct kos_uart_rsp)));
+        EXPECT_EQ(kos_uart_configure(2, 9600u, 8u, KOS_UART_PARITY_NONE, 1u), -KOS_EIO);
+    }
+
     TEST(UartServe, write_stats_and_drain_need_write)
     {
         fresh();

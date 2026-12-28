@@ -291,6 +291,11 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/uartname/systems/${KICKOS_BOARD}.yaml"
   add_subdirectory(uartname)
 endif()
 
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/uartserve/systems/${KICKOS_BOARD}.yaml"
+   AND NOT KICKOS_AMP_NODE)
+  add_subdirectory(uartserve)
+endif()
+
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/uartecho/systems/${KICKOS_BOARD}.yaml"
    AND NOT KICKOS_AMP_NODE)
   add_subdirectory(uartecho)

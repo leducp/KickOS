@@ -395,15 +395,17 @@ makes the task declare. Every thread of the driver runs within the task's `ceili
 priority: the task's entry runs once the driver has taken a probe on its endpoint. The task holds the authority the bring-up
 needs: `memory` for the driver's windows and `irq` for its lines, beside what the driver's
 descriptor states. The ring block of one listed driver is the task's shared block, so a task lists
-at most one driver with a ring block, and none on a build that translates. A driver that takes the
-console runs as a task of its own, the kernel closing the standard output of every thread of the
+at most one driver with a ring block, and none on a build that translates. The driver `stdout`
+names runs as a task of its own, the kernel closing the standard output of every thread of the
 task serving the console. Its endpoint is used by that task alone. A
 listed driver has no `restart` and is never watched or `ends`: it lives and dies with its task,
 and the end of any of its threads that waits on one of its roles, by any cause, fails the task with
 `KOS_EXIT_FAULT`.
 
-`stdout` names the endpoint served by a packaged driver that takes the console, or `kernel`. The
-board's console device is granted to that task alone, and to none while `stdout` is `kernel`.
+`stdout` names the endpoint served by a packaged driver that can take the console, or `kernel`. The
+board's console device is granted to that task alone, and to none while `stdout` is `kernel`. A UART
+driver `stdout` does not name serves another UART (`reference/console.md`, *A UART that is not the
+console*).
 
 `accepts` names limitations the host tool **derives** from facts the chip file states -- the chip
 file states what the part is, never a verdict -- and each name says where it may be written.
@@ -517,8 +519,8 @@ Each refusal names the rule it breaks, the rules of each class listed after it:
   the kernel build's priority range; a `ceiling` below its task's `priority` or outside that
   range, and one on a packaged driver, whose ceiling is its priority plus its threads' highest
   offset; a declared `core` the kernel build lacks; a task taking a
-  line not on exactly one core; `stdout` naming an endpoint no console driver serves, or a console
-  driver whose endpoint `stdout` does not name, or one listed under a task's `drivers`; a task that writes standard output declared
+  line not on exactly one core; `stdout` naming an endpoint no console driver serves, or one of a
+  driver listed under a task's `drivers`; a console driver that declares no `config` right and that `stdout` does not name; a task that writes standard output declared
   before the task `stdout` names; the init's priority, stated or defaulted, outside the kernel
   build's range. A thread at or above the init's priority that never blocks starves the init,
   which is the user's choice: the init then handles no death and does not end the system. A
@@ -577,7 +579,7 @@ task      name u32, block u32 (a packaged driver's ring block in bytes, or 0),
           driver u16 (catalogue index, or none), ceiling u8 (the grant's priority ceiling: the
           task's `ceiling`, or a packaged driver's priority plus its highest thread offset),
           stack u32, priority u8, restart_max u8,
-          flags u16 (console: a packaged driver that takes the console; block_uncached: its ring
+          flags u16 (console: the packaged driver that takes the console here; block_uncached: its ring
           block is self-granted KOS_MEM_NOCACHE; on_request; hosted: a driver listed under
           task `host`'s `drivers`, placed after every task, with no declaration; program: its
           entry is a program's `main(argc, argv)`),

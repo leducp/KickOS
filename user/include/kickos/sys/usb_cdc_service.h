@@ -761,6 +761,7 @@ void irq_loop(Cdc<UsbDev>& cdc, Shared* sh)
 struct Transport
 {
     static constexpr uint32_t MODE_REQUIRED = KOS_UART_F_NONBLOCK;
+    static int32_t configure(Shared*, struct kos_uart_req const&) { return -KOS_ENOSYS; }
     static int32_t flush(Shared* sh)
     {
         if (console::flush(&sh->tx, &sh->tx_inflight) != 0u)

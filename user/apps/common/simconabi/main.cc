@@ -81,8 +81,7 @@ namespace
 
     void t_configure_refused()
     {
-        TAP_CHECK(kos_uart_call(CH_EP, KOS_UART_CONFIGURE, 0, 0, nullptr, nullptr, 0)
-                  == -KOS_ENOSYS);
+        TAP_CHECK(kos_uart_configure(CH_EP, 115200u, 8u, KOS_UART_PARITY_NONE, 1u) == -KOS_EACCES);
     }
 
     void t_bogus_op_refused()
