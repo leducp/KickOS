@@ -2,9 +2,8 @@
 // Copyright (c) 2026 Philippe Leduc
 //
 // K64F/DSPI0 silicon validation through the SPI class <kickos/driver/spi.h>, run by the task's
-// entry over the grants its composition hands it. Built BOTH WAYS from this one source: with
-// KICKOS_SPI_LOCAL_ENGINE=ON the client owns the DSPI0 window and links the local engine,
-// otherwise the same calls marshal onto the packaged k64dspi service endpoint.
+// entry over the grants its composition hands it: in `k64dspi` a use of the packaged service's
+// /dev/spi0, in `k64dspi_own` DSPI0's window. Nothing below tells the two apart.
 //
 // Two build modes over the same bus:
 //   DEFAULT: LAN9252 BYTE_TEST probe, EasyCAT shield on the Arduino header.

@@ -442,7 +442,6 @@ KickOS/
   user/
     include/                        # userspace API (kos.h, sys.h, app.h) + driver/ client headers
     src/                            # syscall stubs + newlib stubs
-    lib/spi_proxy/                  # vendor-neutral proxy backend of the SPI class
     apps/common/                    # fleet-wide apps; a sample, not the list: hello, selftest
                                     #   (TAP gate), stress, mpu_fault, fault,
                                     #   fp_switch, mutexbench, userbench, cxxtest, tele_*
@@ -1299,7 +1298,7 @@ peripheral capability it was handed.
 MMIO region granted at spawn, "you hold the device", and holding the region is the authority, so
 single-writer is free. In the service model the cap is an endpoint cap -- "you may ASK the holder"
 -- and the client never touches the MMIO, holding only the right to send requests. Neither is the
-"real" one, and the same driver may be reached both ways in different images.
+"real" one, and one task may hold a device of each kind, opened and used with the same calls.
 
 **This is the microkernel dividend, stated concretely.** Because drivers live in userspace, the
 CONSUMER chooses the coupling and pays only for what it uses: link the class and call it inline
@@ -1506,11 +1505,12 @@ feeds the slave app.
   the section scripts and the boot and kernel-landing objects ride the exported leaves. An app
   whose sources call a driver class
   adds `kickos_link_class_backends(<target> <class>...)` before its `target_link_libraries` line: an
-  app names the class (it is already in its `#include` list); the backend and its position
-  ahead of the rescan group come from `kickos_select_class_backend`, called by
-  `system/CMakeLists.txt` because the choice is the image posture's, since every backend of one
-  class defines the same public symbols, so exactly one links and the ORDER, not the selection,
-  would otherwise decide the engine. In tree, `user/apps` applies this tree's `-Werror` plus
+  app names the class (it is already in its `#include` list), and gets the archive the chip's build
+  selected with `kickos_select_class_backend`, linked ahead of the rescan group. That archive carries
+  the class over the chip's one engine and, for UART and SPI, over the messages to a service too: the
+  open picks one of the two for each device, by what the composition gave the task, so the link line is
+  the same whatever the composition. A chip with no SPI engine has the archive as well, for the buses its
+  tasks serve. In tree, `user/apps` applies this tree's `-Werror` plus
   `C_STANDARD 11` posture to every app at directory scope. Switching sim<->MCU is a one-word
   `BOARD`/toolchain change.
   First-class acceptance criterion, gated both ways (`tests/integration/check_oot_export{,_mcu}.sh`)

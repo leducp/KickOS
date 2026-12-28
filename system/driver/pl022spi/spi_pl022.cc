@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// The Arm PL022 backend of the SPI class <kickos/driver/spi.h>: a master paced by its receive
+// The Arm PL022 engine of the SPI class (../front/spi_engine.h): a master paced by its receive
 // interrupt, for a thread that already holds the block's window, its interrupt line and, where the
 // board wires a chip select, the window of the GPIO port.
 //
@@ -27,6 +27,7 @@
 
 #include <board_devices.h>
 
+#include "../front/spi_engine.h"
 #include "pl022_regs.h"
 
 #include <stdint.h>
@@ -315,11 +316,11 @@ namespace
     }
 }
 
-extern "C"
+namespace kickos::spi::engine
 {
 
-int32_t kos_spi_bus_open_window(struct kos_spi_bus* b, uint32_t window, char const* device,
-                                struct kos_spi_bus_config const* cfg)
+int32_t bus_open_window(struct kos_spi_bus* b, uint32_t window, char const* device,
+                        struct kos_spi_bus_config const* cfg)
 {
     if (b == nullptr or cfg == nullptr)
     {
@@ -385,8 +386,7 @@ int32_t kos_spi_bus_open_window(struct kos_spi_bus* b, uint32_t window, char con
     return 0;
 }
 
-int32_t kos_spi_device_open(struct kos_spi_device* d, struct kos_spi_bus* b,
-                            struct kos_spi_device_config const* cfg)
+int32_t device_open(struct kos_spi_device* d, struct kos_spi_bus* b, struct kos_spi_device_config const* cfg)
 {
     if (b->regs == 0u)
     {
@@ -471,8 +471,8 @@ int32_t kos_spi_device_open(struct kos_spi_device* d, struct kos_spi_bus* b,
     return static_cast<int32_t>(d->hz);
 }
 
-int32_t kos_spi_transfer(struct kos_spi_device* d, struct kos_bus_seg const* seg, uint8_t nseg,
-                         unsigned char* buf, uint32_t len)
+int32_t transfer(struct kos_spi_device* d, struct kos_bus_seg const* seg, uint8_t nseg, unsigned char* buf,
+                 uint32_t len)
 {
     int32_t const bad = kos_spi_seg_check(seg, nseg, len);
     if (bad != 0)
@@ -528,7 +528,7 @@ int32_t kos_spi_transfer(struct kos_spi_device* d, struct kos_bus_seg const* seg
     return static_cast<int32_t>(len);
 }
 
-int32_t kos_spi_bus_close(struct kos_spi_bus* b)
+int32_t bus_close(struct kos_spi_bus* b)
 {
     if (b->regs == 0u)
     {

@@ -38,11 +38,26 @@ kickos_add_unit_test(NAME drv_spi_serve
   INCLUDES "${PROJECT_SOURCE_DIR}/user/include" "${PROJECT_SOURCE_DIR}/system/include"
            "${PROJECT_BINARY_DIR}/generated/include")
 
-# The SPI proxy client over a forged service reply. HOST-ONLY: spi_client.cc defines kos_call.
-kickos_add_unit_test(NAME drv_spi_proxy
-  SOURCES spi_client.cc "${PROJECT_SOURCE_DIR}/user/lib/spi_proxy/spi_proxy.cc"
-  INCLUDES "${PROJECT_SOURCE_DIR}/user/include" "${PROJECT_SOURCE_DIR}/system/include"
+# The SPI class's choice between a window and a service, over a board device table, a recording engine
+# and a recording proxy. classfront/ holds the board_devices.h the front reads. HOST-ONLY: spi_front.cc
+# defines public kos_* names.
+kickos_add_unit_test(NAME drv_spi_front
+  SOURCES spi_front.cc
+          "${PROJECT_SOURCE_DIR}/system/driver/front/spi_front.cc"
+  INCLUDES "${CMAKE_CURRENT_SOURCE_DIR}/classfront"
+           "${PROJECT_SOURCE_DIR}/user/include" "${PROJECT_SOURCE_DIR}/system/include"
            "${PROJECT_BINARY_DIR}/generated/include")
+target_compile_definitions(drv_spi_front PRIVATE KICKOS_CHIP_NAMESPACE=kickos::testchip)
+
+# The SPI class of a chip with no engine, its served bus answered by a forged service reply.
+# HOST-ONLY: spi_client.cc defines public kos_* names.
+kickos_add_unit_test(NAME drv_spi_proxy
+  SOURCES spi_client.cc "${PROJECT_SOURCE_DIR}/system/driver/front/spi_front.cc"
+          "${PROJECT_SOURCE_DIR}/system/driver/front/spi_proxy.cc"
+          "${PROJECT_SOURCE_DIR}/system/driver/front/spi_no_engine.cc"
+  INCLUDES "${CMAKE_CURRENT_SOURCE_DIR}/classfront" "${PROJECT_SOURCE_DIR}/user/include" "${PROJECT_SOURCE_DIR}/system/include"
+           "${PROJECT_BINARY_DIR}/generated/include")
+target_compile_definitions(drv_spi_proxy PRIVATE KICKOS_CHIP_NAMESPACE=kickos::testchip)
 
 # KOS_UART_DRAIN on a buffered UART console answers the drain's result, and the IRQ loop counts
 # the wakes that found nothing: the service and IRQ loops of uart_service.h on two host threads
@@ -62,7 +77,8 @@ set(BOARD_ROWS "${PROJECT_SOURCE_DIR}/tests/unit/common/board_rows")
 # a host buffer for a window, which seam/'s MMIO accessors reach. HOST-ONLY:
 # usic_route.cc defines public kos_* names.
 kickos_add_unit_test(NAME drv_usic_route
-  SOURCES usic_route.cc
+  SOURCES usic_route.cc spi_no_service.cc
+          "${PROJECT_SOURCE_DIR}/system/driver/front/spi_front.cc"
           "${PROJECT_SOURCE_DIR}/system/driver/xmc4800/xmcssc/spi_usic.cc"
           "${PROJECT_SOURCE_DIR}/system/driver/xmc4800/uart_usic.cc"
   INCLUDES "${BOARD_ROWS}" "${PROJECT_SOURCE_DIR}/arch/arm/chip/xmc4800" "${PROJECT_SOURCE_DIR}/arch/arm/chip/xmc4800/class"
@@ -78,7 +94,8 @@ target_compile_definitions(drv_usic_route PRIVATE KICKOS_CHIP_NAMESPACE=kickos::
 # times a word. seam/ is searched first: its MMIO accessors call the model. HOST-ONLY:
 # usic_stall.cc defines public kos_* names.
 kickos_add_unit_test(NAME drv_usic_stall
-  SOURCES usic_stall.cc
+  SOURCES usic_stall.cc spi_no_service.cc
+          "${PROJECT_SOURCE_DIR}/system/driver/front/spi_front.cc"
           "${PROJECT_SOURCE_DIR}/system/driver/xmc4800/xmcssc/spi_usic.cc"
   INCLUDES "${BOARD_ROWS}" "${PROJECT_SOURCE_DIR}/arch/arm/chip/xmc4800"
            "${PROJECT_SOURCE_DIR}/user/include" "${PROJECT_SOURCE_DIR}/system/include"
@@ -108,7 +125,7 @@ target_compile_definitions(drv_riic_engine PRIVATE KICKOS_CHIP_NAMESPACE=kickos:
 include("${PROJECT_SOURCE_DIR}/tests/unit/common/chip_headers.cmake")
 kickos_chip_headers(mk64f frdmk64f armv7m _k64_include _k64_generated)
 kickos_add_unit_test(NAME drv_dspi_stall
-  SOURCES dspi_stall.cc ${KICKOS_CHIP_HEADERS_frdmk64f}
+  SOURCES dspi_stall.cc spi_no_service.cc ${KICKOS_CHIP_HEADERS_frdmk64f}
           "${PROJECT_SOURCE_DIR}/system/driver/front/gpio_front.cc"
           "${PROJECT_SOURCE_DIR}/system/driver/mk64f/k64dspi/spi_dspi.cc"
           "${PROJECT_SOURCE_DIR}/system/driver/front/spi_front.cc"
@@ -125,7 +142,7 @@ target_compile_definitions(drv_dspi_stall PRIVATE KICKOS_CHIP_NAMESPACE=kickos::
 # spi_pl022.cc defines public kos_* names.
 kickos_chip_headers(rp2040 picopi armv6m _pico_include _pico_generated)
 kickos_add_unit_test(NAME drv_spi_pl022
-  SOURCES spi_pl022.cc ${KICKOS_CHIP_HEADERS_picopi}
+  SOURCES spi_pl022.cc spi_no_service.cc ${KICKOS_CHIP_HEADERS_picopi}
           "${PROJECT_SOURCE_DIR}/system/driver/front/gpio_front.cc"
           "${PROJECT_SOURCE_DIR}/system/driver/pl022spi/spi_pl022.cc"
           "${PROJECT_SOURCE_DIR}/system/driver/front/spi_front.cc"
@@ -232,12 +249,12 @@ kickos_add_unit_test(NAME drv_device_window
            "${PROJECT_BINARY_DIR}/generated/include")
 
 # The UART class's choice between a window and a service, over a board device table, a recording engine
-# and a recording proxy. uartfront/ holds the board_devices.h the front reads. HOST-ONLY: uart_front.cc
+# and a recording proxy. classfront/ holds the board_devices.h the front reads. HOST-ONLY: uart_front.cc
 # defines public kos_* names.
 kickos_add_unit_test(NAME drv_uart_front
   SOURCES uart_front.cc
           "${PROJECT_SOURCE_DIR}/system/driver/front/uart_front.cc"
-  INCLUDES "${CMAKE_CURRENT_SOURCE_DIR}/uartfront"
+  INCLUDES "${CMAKE_CURRENT_SOURCE_DIR}/classfront"
            "${PROJECT_SOURCE_DIR}/user/include" "${PROJECT_SOURCE_DIR}/system/include"
            "${PROJECT_BINARY_DIR}/generated/include")
 target_compile_definitions(drv_uart_front PRIVATE KICKOS_CHIP_NAMESPACE=kickos::testchip)

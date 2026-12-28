@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Philippe Leduc
 //
 // The PL022 SPI bus service (<kickos/driver/pl022spi.h>). The registers are spi_pl022.cc's and the
-// protocol <kickos/sys/spi_service.h>'s. The class symbols it calls are renamed by CMakeLists.txt.
+// protocol <kickos/sys/spi_service.h>'s.
 
 #include <kickos/kos.h>
 #include <kickos/libc/fmt.h>

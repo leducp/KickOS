@@ -13,8 +13,8 @@ By the end you will have followed the system from the file that describes it to 
 wire and back: the composition that names the two tasks and their grants, the table the build
 makes of it, the init starting the driver and then the client, the driver bringing the
 controller up, the client opening the bus through the SPI class, one request framed, carried by
-`kos_call`, run by the driver and answered. Then you will build the same client source the other
-way, owning the controller itself, and see what changes. Last, you will read what happens when
+`kos_call`, run by the driver and answered. Then you will read a second image of the same client source,
+one that drives the controller itself, and see what changes. Last, you will read what happens when
 either side fails.
 
 The ideas are in three Book chapters:
@@ -36,12 +36,13 @@ The pieces, all in the tree:
 - **The driver service** (`system/driver/mk64f/k64dspi/k64dspi.cc`): the start shim and the
   driver thread. It owns no register code of its own.
 - **The engine** (`system/driver/mk64f/k64dspi/spi_dspi.cc`): the DSPI register work, written
-  once against the SPI class.
+  once, for whichever task holds the controller.
 - **The SPI class** (`user/include/kickos/driver/spi.h`): five functions, `kos_spi_bus_open`
   (by name), `kos_spi_bus_open_window` (by the place of a window), `kos_spi_device_open`,
-  `kos_spi_transfer`, `kos_spi_bus_close`. Every SPI backend implements exactly these.
-- **The proxy** (`user/lib/spi_proxy/spi_proxy.cc`): a backend of the same class that turns each
-  call into a message to the service.
+  `kos_spi_transfer`, `kos_spi_bus_close`.
+- **The front** (`system/driver/front/spi_front.cc`): the body of those five functions. It sends each
+  call to the engine for a bus the task holds itself, and to the proxy for a bus another task serves.
+- **The proxy** (`system/driver/front/spi_proxy.cc`): turns a call into a message to the service.
 - **The service loop** (`user/include/kickos/sys/spi_service.h`): `serve_loop` and `serve_one`, the
   part of the driver that speaks the wire.
 - **The wire format** (`user/include/kickos/sys/bus.h`): the request and reply structs.
@@ -50,27 +51,24 @@ The pieces, all in the tree:
 No emulator in this tree models the K64F, so nothing in this chapter was run under gdb. Two kinds
 of Try-it follow. The static ones read the linked images with `arm-none-eabi-nm` and
 `arm-none-eabi-objdump` from the KickOS toolchain, or run the composition tool on the host; they
-were all checked on the two builds below, and the addresses come from them. The live ones need a
+were all checked on the build below, and the addresses come from them. The live ones need a
 FRDM-K64F with a debugger attached, and are marked unverified.
 
 `k64dspi` is built only on an enforcing build (its source stops with `#error` without one), so
-the preset is `frdmk64f`, not `frdmk64f-flat`. The option
-`KICKOS_SPI_LOCAL_ENGINE` picks the build: off (the default) is the service and its proxy client,
-on is the client owning the controller (Stop 10).
+the preset is `frdmk64f`, not `frdmk64f-flat`. One configure builds both images: `k64dspi`, the
+service and its client, and `k64dspi_own`, the client driving the controller itself (Stop 10).
 
 ```sh
 cmake --preset frdmk64f -B build/frdmk64f
-cmake --build build/frdmk64f --target k64dspi
-cmake --preset frdmk64f -B build/frdmk64f-local -DKICKOS_SPI_LOCAL_ENGINE=ON
-cmake --build build/frdmk64f-local --target k64dspi
+cmake --build build/frdmk64f --target k64dspi k64dspi_own
 ```
 
-The image is `user/apps/frdmk64f/k64dspi/k64dspi` under each build directory. The Try-its below
-name the two images by shell variables:
+The images are in `user/apps/frdmk64f/k64dspi/` under the build directory. The Try-its below name the
+two by shell variables:
 
 ```sh
 PROXY=build/frdmk64f/user/apps/frdmk64f/k64dspi/k64dspi
-LOCAL=build/frdmk64f-local/user/apps/frdmk64f/k64dspi/k64dspi
+OWN=build/frdmk64f/user/apps/frdmk64f/k64dspi/k64dspi_own
 ```
 
 For a live session, flash and attach with the J-Link GDB server, as the
@@ -185,7 +183,8 @@ ceiling](../book/peripheral-isolation-and-the-hardware-ceiling.md),
 **Where:** `user/apps/CMakeLists.txt`, `kickos_app_system`; `cmake/compose.cmake` (the
 `kickos_compose emit` step); `tools/compose/kickos_compose/emit.py`, `build`, `render`;
 `cmake/kickos.cmake`, `kickos_add_driver`, `kickos_select_class_backend`,
-`kickos_link_class_backends`; `system/driver/mk64f/k64dspi/CMakeLists.txt`
+`kickos_link_class_backends`; `system/driver/mk64f/k64dspi/CMakeLists.txt`;
+`system/driver/front/spi_front.cc`
 
 The application's `CMakeLists.txt` picks the composition (`kickos_app_system(k64dspi COMPOSITION
 systems/proxy.yaml)`), and the configure step runs `kickos_compose emit` on it. `build` in
@@ -203,9 +202,10 @@ place, because the driver's own **descriptor** says where each of its threads re
 That descriptor is the second table. The driver's build line declares its shape:
 
 ```cmake
-kickos_add_driver(k64dspi SOURCES k64dspi.cc spi_dspi.cc CLASS kickos_class_mk64f REGDIR arch/arm/chip/mk64f
+kickos_add_driver(k64dspi SOURCES k64dspi.cc spi_dspi.cc ${KICKOS_SPI_CLASS_SOURCES}
+                  CLASS kickos_class_mk64f REGDIR arch/arm/chip/mk64f
                   WINDOWS regs CHIP_SELECTS BLOCK none BARRIER none
-                  POSTURE retain START k64dspi_spi_start CLIENT kickos_spi_proxy SLOTS 4
+                  POSTURE retain START k64dspi_spi_start SLOTS 4
                   RIGHTS transfer config
                   THREAD service ENTRY bus_thread ARG instance WINDOW regs CAPS ep:wait)
 ```
@@ -219,13 +219,12 @@ writes this as `KICKOS_DRIVER_DESCRIPTOR` into a generated header
 that two `static_assert`s check at compile time: `drv::valid` (the generic shape rules), inside
 `bring_up`, and `spi::desc_ok` (the endpoint sits where `serve_loop` will wait on it).
 
-The third decision the build makes is **which code answers the SPI class**. Every backend of the
-class defines the same five public names, so exactly one may be linked into an image.
-`system/CMakeLists.txt` chooses with `kickos_select_class_backend`: the proxy by default, the
-chip's local engine when `KICKOS_SPI_LOCAL_ENGINE` is on. The application only names the class it
-calls (`kickos_link_class_backends(k64dspi spi)`). And the driver task carries its **own private
-copy** of the engine: its target renames the five class names (`kos_spi_bus_open=k64dspi_bus_open`
-and so on), so the service's engine and the client's proxy can sit in one image without a clash.
+The build also decides **which code answers the SPI class**, and it is the same code everywhere. The
+driver's archive carries the service, the engine and the class (`KICKOS_SPI_CLASS_SOURCES` is the front and
+the proxy), and its `CMakeLists.txt` makes that archive the board's SPI class with
+`kickos_select_class_backend`. The application only names the class it calls
+(`kickos_link_class_backends(k64dspi spi)`). It does not say whether its bus is served: the front finds out
+when the bus is opened (Stop 6).
 
 **Try it:** read the grants in the emitted table, then the symbols in the image.
 
@@ -244,19 +243,25 @@ $ grep -E '\.kind|\.cap_slot|\.base|\.size' build/frdmk64f/kickos_compose/k64dsp
             ...
             .kind = KOS_GRANT_ENDPOINT_USE,
             .cap_slot = KOS_SPAWN_DELEGATED_CAP0 + 0,
-$ arm-none-eabi-nm $PROXY | grep -E ' T (kos_spi|k64dspi)_(bus|device|transfer)'
-00002210 T k64dspi_bus_close
-00001edc T k64dspi_bus_open
-00001f1c T k64dspi_device_open
-00002098 T k64dspi_transfer
-000019e6 T kos_spi_bus_open
-00001a00 T kos_spi_device_open
-00001af0 T kos_spi_transfer
+$ arm-none-eabi-nm -C $PROXY | grep -E ' t (kos_spi_|kickos::spi::engine::transfer|kickos::spi::proxy::transfer)'
+00013038 t kos_spi_bus_close
+00016d54 t kos_spi_bus_open
+00012ff0 t kos_spi_bus_open_window
+00012ff4 t kos_spi_device_open
+00016e30 t kos_spi_device_open
+00013014 t kos_spi_transfer
+00016e50 t kos_spi_transfer
+00013170 t kickos::spi::proxy::transfer(kos_spi_device*, kos_bus_seg const*, unsigned char, unsigned char*, unsigned long)
+00016f90 t kickos::spi::proxy::transfer(kos_spi_device*, kos_bus_seg const*, unsigned char, unsigned char*, unsigned long)
+00013568 t kickos::spi::engine::transfer(kos_spi_device*, kos_bus_seg const*, unsigned char, unsigned char*, unsigned long)
+00017388 t kickos::spi::engine::transfer(kos_spi_device*, kos_bus_seg const*, unsigned char, unsigned char*, unsigned long)
 ```
 
-Two sets of the same functions. The `k64dspi_*` four are the engine, under its private names, used
-by the driver thread. The `kos_spi_*` three are the proxy, used by the client (the proxy's
-`kos_spi_bus_close` is never called by this client, so the linker dropped it).
+Each function is there twice, because each task has its own copy of the code it runs. The addresses from
+`12ff0` to `13568` are the driver's, those from `16d54` on the client's, each in a section of its own that
+the Try-its below name with `-j`. The driver opens its bus by window and the client by name, so each copy
+lacks the other's open. Each copy has the engine and the proxy, though each task uses only one of the two:
+the choice is made when the bus is opened, and the linker cannot know it.
 
 **Why, and the contract:** [Reference: bus-service, the bring-up and the client
 side](../reference/bus-service.md), [Reference: architecture, Driver packaging: class versus
@@ -322,8 +327,7 @@ and `device = "/raw/dspi0"`.
 
 ### Stop 4: the driver thread brings DSPI0 up
 **Where:** `system/driver/mk64f/k64dspi/k64dspi.cc`, `bus_thread`;
-`system/driver/mk64f/k64dspi/spi_dspi.cc`, `kos_spi_bus_open_window` (linked as
-`k64dspi_bus_open_window`),
+`system/driver/mk64f/k64dspi/spi_dspi.cc`, `bus_open_window`,
 `chip_selects_open`, `pins_mux`; `kernel/syscall/syscall.cc`, the `KOS_SYS_PERIPH_ENABLE` arm;
 `kernel/syscall/syscall_mem.cc`, `caller_device_window`; `arch/arm/chip/mk64f/chip_mk64f.cc`,
 `arch_periph_enable`
@@ -350,9 +354,8 @@ its start. Its first act is the bus bring-up, through the class:
         }
 ```
 
-The thread is a *local* user of the class: it holds the window, so it fills `base` and leaves
-`ep` empty. The `kos_spi_bus_open` it calls is the engine's, under its private name. The engine
-does four things, in this order:
+The thread holds the window, so this is its **own bus**: the open goes straight to the engine, which
+fills `regs` and leaves `ep` empty. The engine does four things, in this order:
 
 1. **Chip selects released** (`chip_selects_open`). For each chip select the board wires to this bus,
    it opens the pin through the GPIO class (`kos_gpio_open_window`), as an output that starts at 1.
@@ -386,29 +389,31 @@ is open, it is open for every unprivileged thread on the chip, which is exactly 
 **Try it:** the bring-up's calls, in the image.
 
 ```
-$ arm-none-eabi-objdump -d -C --no-show-raw-insn $PROXY --disassemble=k64dspi_bus_open_window | grep -E 'bl\b|str\b'
-   15264:	str	r1, [r0, #8]
-   1526a:	str	r2, [r0, #0]
-   15270:	bl	13516 <kos_window_get>
-   152d6:	str	r3, [sp, #20]
-   152f6:	bl	13656 <kos_periph_enable>
-   15300:	str	r6, [r5, #0]
-   15306:	str	r4, [r5, #12]
-   15308:	str	r3, [r6, #0]
-   1530e:	str	r3, [r6, #0]
-   15326:	str	r3, [sp, #24]
-   15338:	str	r3, [sp, #12]
-   1533a:	bl	13516 <kos_window_get>
-   15360:	str	r3, [sp, #0]
-   1536a:	bl	15a02 <kos_gpio_open_window>
-   15384:	bl	13542 <kos_pinmux_set>
-$ arm-none-eabi-objdump -d --no-show-raw-insn $PROXY --disassemble=kos_periph_enable | grep -E 'movs|bl'
-   13594:	movs	r3, #0
-   1359e:	movs	r0, #39	@ 0x27
-   135a0:	bl	13688 <arch_syscall>
+$ arm-none-eabi-objdump -d -C --no-show-raw-insn -j .kickos_image1_text $PROXY \
+    --disassemble='kickos::spi::engine::bus_open_window(kos_spi_bus*, unsigned long, char const*, kos_spi_bus_config const*)' \
+    | grep -E 'bl\b|str\b'
+   132d8:	str	r1, [r0, #8]
+   132de:	str	r2, [r0, #0]
+   132e4:	bl	13930 <kos_window_get>
+   1334a:	str	r3, [sp, #20]
+   1336a:	bl	13a56 <kos_periph_enable>
+   13374:	str	r6, [r5, #0]
+   1337a:	str	r4, [r5, #12]
+   1337c:	str	r3, [r6, #0]
+   13382:	str	r3, [r6, #0]
+   1339a:	str	r3, [sp, #24]
+   133ac:	str	r3, [sp, #12]
+   133ae:	bl	13930 <kos_window_get>
+   133d4:	str	r3, [sp, #0]
+   133de:	bl	15b92 <kos_gpio_open_window>
+   133f8:	bl	1395c <kos_pinmux_set>
+$ arm-none-eabi-objdump -d --no-show-raw-insn -j .kickos_image1_text $PROXY --disassemble=kos_periph_enable | grep -E 'movs|bl'
+   13a58:	movs	r3, #0
+   13a62:	movs	r0, #39	@ 0x27
+   13a64:	bl	14018 <arch_syscall>
 ```
 
-The stores through `r0` close the `kos_spi_bus` struct (its base stays 0 until the clock is on);
+The stores through `r0` close the `kos_spi_bus` struct (its `regs` stays 0 until the clock is on);
 the one of `r6` through `r5`, after `kos_periph_enable` returns, records the base; the two stores
 through `r6` after it are the two `MCR` writes. The compiler placed the chip selects and the pins at the
 end, though they run before `kos_periph_enable`. `39` is `KOS_SYS_PERIPH_ENABLE`.
@@ -480,25 +485,34 @@ receive (nothing else in this system receives on a watched endpoint). Then `brea
 
 ### Stop 6: the client opens the bus through the SPI class
 **Where:** `user/apps/frdmk64f/k64dspi/main.cc`, `main`, `open_device`;
-`user/src/grant_lookup.cc`, `kos_grant_endpoint`; `user/lib/spi_proxy/spi_proxy.cc`,
-`kos_spi_bus_open`, `kos_spi_device_open`, `seat_req`
+`system/driver/front/spi_front.cc`, `kos_spi_bus_open`, `served`; `system/driver/front/class_name.h`,
+`resolve`; `user/src/grant_lookup.cc`, `kos_grant_mmio`, `kos_grant_endpoint`;
+`system/driver/front/spi_proxy.cc`, `device_open`, `seat_req`
 
-The client opens the bus by the name the composition used, and the proxy finds its capability
-among the grants of the client's own declaration, which `kos_self()` names:
+The client opens the bus by the name the composition used:
 
 ```cpp
         int32_t const brc = kos_spi_bus_open(bus, "/dev/spi0", bcfg);
 ```
 
-Inside, `kos_grant_endpoint` walks this task's grants in the table, finds the one named
-`/dev/spi0`, and returns its `cap_slot`. No kernel call; the slot was decided at build time. The
-client's source names no endpoint and no address: the same line opens a bus it owns.
+Inside, the front looks in two places, in this order, among the grants of the client's own declaration,
+which `kos_self()` names:
 
-Then `open_device` makes two class calls. Both go to the proxy, because that is what the build
-linked as the class.
+1. **A window.** `resolve` finds the board device called `/dev/spi0`, which is over `/raw/dspi0`, and asks
+   `kos_grant_mmio` for the client's window of it. A task that holds one opens its own bus. This client
+   holds none.
+2. **An endpoint.** `kos_grant_endpoint` finds the grant named `/dev/spi0` and returns its `cap_slot`. The
+   bus is a served one, and the front records the capability in `ep`.
 
-- **`kos_spi_bus_open`** sends nothing. It checks there is an endpoint and records it. Bringing
-  the controller up belongs to whoever holds its window, and that was done in Stop 4.
+No kernel call: the slot was decided at build time. A task with neither gets `-KOS_EACCES`. The client's
+source names no endpoint and no address: the same line opens a bus it owns, and one program may hold a
+bus of each kind.
+
+From here on, the front reads the handle. A bus with `ep` set goes to the proxy, any other to the engine.
+So `open_device`'s two class calls end like this:
+
+- **`kos_spi_bus_open`** sends nothing. Bringing the controller up belongs to whoever holds its window,
+  and that was done in Stop 4.
 - **`kos_spi_device_open`** asks for a device profile: SPI mode 0, 8-bit words, 10 MHz, chip select
   by GPIO, slot 0. The proxy frames it as a `KOS_BUS_OP_CONFIG` request: a 12-byte `kos_bus_req`
   header (`seat_req` writes `proto = KOS_BUS_SPI`, `op`, `device = 0`, `region_cap = -1`, meaning
@@ -512,14 +526,15 @@ The profile itself (the folded `CTAR0` word, the chip-select pin) lives only in 
 `SlotTable`. The client's `kos_spi_device` keeps `prog[0] = prog[1] = 0`: it is a handle naming a
 slot, nothing more.
 
-**Try it:** what the client's entry calls, in each image.
+**Try it:** what the client's entry calls.
 
 ```
-$ arm-none-eabi-objdump -d -C --no-show-raw-insn $PROXY --disassemble=main | grep -E '\bbl\b' | head -3
-     426:	bl	3028 <kos_grant_endpoint>
-     430:	bl	25fe <kos_print>
-     440:	bl	19e6 <kos_spi_bus_open>
-     45a:	bl	1a00 <kos_spi_device_open>
+$ arm-none-eabi-objdump -d -C --no-show-raw-insn $PROXY --disassemble=main | grep -E '\bbl\b' | head -5
+   16662:	bl	16d54 <kos_spi_bus_open>
+   1667c:	bl	16e30 <kos_spi_device_open>
+   16696:	bl	18044 <ksnprintf>
+   1669c:	bl	177d8 <kos_print>
+   166c2:	bl	16e50 <kos_spi_transfer>
 ```
 
 On a board: `break kos_spi_device_open`, `continue`, `finish`. Expect the return value in `$r0` to
@@ -531,8 +546,8 @@ request divides exactly (`/3` then `/2`), so expect `10000000`, and the client's
 side](../reference/bus-service.md)
 
 ### Stop 7: the proxy frames a transfer
-**Where:** `user/apps/frdmk64f/k64dspi/main.cc`, `read_byte_test`; `user/lib/spi_proxy/spi_proxy.cc`,
-`kos_spi_transfer`; `user/include/kickos/driver/spi.h`, `kos_spi_seg_check`, `KOS_SPI_XFER_MAX`
+**Where:** `user/apps/frdmk64f/k64dspi/main.cc`, `read_byte_test`; `system/driver/front/spi_proxy.cc`,
+`transfer`; `user/include/kickos/driver/spi.h`, `kos_spi_seg_check`, `KOS_SPI_XFER_MAX`
 
 The client's test reads the LAN9252's `BYTE_TEST` register: a command byte `0x03`, a 16-bit
 address `0x0064`, then four bytes clocked in, all under one chip-select assertion. It describes
@@ -551,7 +566,7 @@ The proxy's transfer:
              static_cast<size_t>(nseg) * sizeof(struct kos_bus_seg));
     mem_copy(msg + framing, buf, len);
 
-    int32_t const rc = kos_call(b->ep, msg, framing + len, sizeof(msg), KOS_NEVER);
+    int32_t const rc = kos_call(d->bus->ep, msg, framing + len, sizeof(msg), KOS_NEVER);
 ```
 
 The message is `kos_bus_req` (12 bytes), two `kos_bus_seg` (4 bytes each), then the 7 payload
@@ -561,19 +576,21 @@ Before any of that, `kos_spi_seg_check` runs **here, in the client**. It refuses
 whose segment lengths do not add up to `len`, a segment with flags set (those are I2C's), and any
 `len` above `KOS_SPI_XFER_MAX`. That ceiling is 212 bytes: 256 minus the worst-case framing of 44
 bytes. It is checked on the client side because a transfer larger than a message has no message to
-be refused in. Every backend applies the same check, so a client written against the class gets
-the same refusal whichever backend it is linked with.
+be refused in. The engine applies the same check, so a client gets the same refusal on a served bus and
+on its own.
 
 **Try it:** the proxy's transfer, in the image.
 
 ```
-$ arm-none-eabi-objdump -d -C --no-show-raw-insn $PROXY --disassemble=kos_spi_transfer | grep -E '\bbl\b'
-    1b7c:	bl	19d4 <mem_copy(void*, void const*, unsigned int)>
-    1b86:	bl	19d4 <mem_copy(void*, void const*, unsigned int)>
-    1b92:	bl	19d4 <mem_copy(void*, void const*, unsigned int)>
-    1ba4:	bl	22da <kos_call>
-    1bb6:	bl	19d4 <mem_copy(void*, void const*, unsigned int)>
-    1bdc:	bl	19d4 <mem_copy(void*, void const*, unsigned int)>
+$ arm-none-eabi-objdump -d -C --no-show-raw-insn -j .kickos_image2_text $PROXY \
+    --disassemble='kickos::spi::proxy::transfer(kos_spi_device*, kos_bus_seg const*, unsigned char, unsigned char*, unsigned long)' \
+    | grep -E '\bbl\b'
+   1700a:	bl	16e74 <mem_copy(void*, void const*, unsigned int)>
+   17016:	bl	16e74 <mem_copy(void*, void const*, unsigned int)>
+   17022:	bl	16e74 <mem_copy(void*, void const*, unsigned int)>
+   17042:	bl	1761c <kos_call>
+   17054:	bl	16e74 <mem_copy(void*, void const*, unsigned int)>
+   17080:	bl	16e74 <mem_copy(void*, void const*, unsigned int)>
 ```
 
 Three copies in (header, segments, payload), the call, then the copies of the reply header and the
@@ -588,8 +605,8 @@ model](../reference/bus-service.md)
 ### Stop 8: the call carries it, and the driver runs the transaction
 **Where:** `user/src/syscall_stubs.cc`, `kos_call`, `kos_call_generic`; `kernel/syscall/syscall_ipc.cc`,
 `endpoint_call`, `endpoint_reply_recv`; `user/include/kickos/sys/spi_service.h`, `serve_one`;
-`system/driver/mk64f/k64dspi/spi_dspi.cc`, `kos_spi_transfer` (linked as `k64dspi_transfer`),
-`cs_write`; `arch/arm/chip/mk64f/class/dspi_class.cc`, `dspi_rx_count`
+`system/driver/mk64f/k64dspi/spi_dspi.cc`, `transfer`,
+`cs_assert`, `cs_release`; `arch/arm/chip/mk64f/class/dspi_class.cc`, `dspi_rx_count`
 
 `kos_call` has two roads. The Cortex-M build has a register fastpath for small calls: if both the
 message and the reply capacity fit in `KOS_CALL_REG_BYTES` (20), the payload travels in registers
@@ -621,14 +638,14 @@ transfer on the slot's handle:
                                            static_cast<uint8_t>(req.nseg), work, total);
 ```
 
-That `kos_spi_transfer` is the engine's. It halts the controller, writes the slot's profile into
+The slot's handle is on the driver's own bus, so the front takes the engine's `transfer`. It halts the controller, writes the slot's profile into
 `CTAR0` (each transfer re-applies its own device's profile, because the controller has one live
 profile register for all devices), and releases the halt. Then it asserts the chip select with one
 store to the pin's GPIO `PCOR` (clear) register, pumps the bytes, and releases the chip select with
 one store to `PSOR`:
 
 ```cpp
-    cs_write(d, GPIO_PCOR);
+    cs_assert(d);
     // ...
     while (popped < len)
     {
@@ -650,7 +667,7 @@ one store to `PSOR`:
         // halts the controller, releases the chip select and returns -KOS_EIO
     }
 
-    cs_write(d, GPIO_PSOR);
+    cs_release(d);
 ```
 
 This is a **polled** transaction: the driver thread spins on the FIFO counters, it does not
@@ -675,33 +692,33 @@ a notification, the driver sleeping in `notify_wait`, the kernel masking the lin
 acknowledging it. The K64F engine needs none of that, which is why the composition gives it no
 line. The XMC4800 service at the end of this chapter takes that interrupt-paced road.
 
-**Try it:** the service's copy of the engine, in the image.
+**Try it:** the driver's copy of the engine, in the image.
 
 ```
-$ arm-none-eabi-objdump -d -C --no-show-raw-insn $PROXY --disassemble=k64dspi_transfer | grep -E '#12\]|#44|#52|#56|0xc000|rx_count|cs_write'
-    20fe:	str.w	r3, [r8, #12]
-    2108:	str.w	r3, [r9], #44
-    2110:	bl	1e78 <(anonymous namespace)::cs_write(kos_spi_device const*, unsigned int)>
-    2190:	bl	32f8 <kickos::mk64f::driver::dspi_rx_count(unsigned int)>
-    2198:	ldr.w	r2, [r8, #56]	@ 0x38
-    21b4:	ands.w	r2, r2, #49152	@ 0xc000
-    21be:	str.w	r1, [r8, #52]	@ 0x34
-    21d2:	bl	1e78 <(anonymous namespace)::cs_write(kos_spi_device const*, unsigned int)>
-    21f0:	bl	1e78 <(anonymous namespace)::cs_write(kos_spi_device const*, unsigned int)>
-$ arm-none-eabi-objdump -s -j .text --start-address=0x2200 --stop-address=0x2204 $PROXY | tail -1
- 2200 010c0080                             ....
+$ arm-none-eabi-objdump -d -C --no-show-raw-insn -j .kickos_image1_text $PROXY \
+    --disassemble='kickos::spi::engine::transfer(kos_spi_device*, kos_bus_seg const*, unsigned char, unsigned char*, unsigned long)' \
+    | grep -E 'str.*\[r[378]|0x38|0xc000|bl\b'
+   135c2:	str	r3, [r7, #0]
+   135c6:	str	r3, [r7, #12]
+   135ce:	str.w	r3, [r8], #44
+   135e8:	str	r2, [r3, r1]
+   13666:	bl	15868 <kickos::mk64f::driver::dspi_rx_count(unsigned int)>
+   1366e:	ldr	r2, [r7, #56]	@ 0x38
+   1368a:	ands.w	r2, r2, #49152	@ 0xc000
+   13694:	str	r1, [r7, #52]	@ 0x34
+   136aa:	bl	13298 <(anonymous namespace)::cs_release(kos_spi_device const*) [clone .part.0]>
+   136c0:	str	r3, [r7, #0]
+   136d0:	bl	13298 <(anonymous namespace)::cs_release(kos_spi_device const*) [clone .part.0]>
 ```
 
-`r8` is the window base. `#12` is `CTAR0_OFFSET`, `#56` (`0x38`) is `POPR_OFFSET`, `#52`
-(`0x34`) is `PUSHR_OFFSET`; the `MCR` store that releases the halt post-increments `r9` by 44 to
-`SR_OFFSET` (`0x2C`). The compiler turned `((*sr >> 12) & 0xF) < 4` into a test of bits 14 and 15.
-The chip select is `cs_write`, a small function of its own: the first call passes `r1 = 8`
-(`PCOR`), the last passes `r1 = 4` (`PSOR`), and the call at `21f0` is the same release on the
-stall path. The first word of the literal pool, at `2200`, is `0x80000C01` (`MCR_MSTR |
-MCR_CLR_TXF | MCR_CLR_RXF | MCR_HALT`), the store that halts the controller at `20f8` before
-CTAR0 is written and again on the stall path.
+`r7` is the window base. The store at `135c2` halts the controller and flushes its FIFOs, before `CTAR0`
+(`#12`, `CTAR0_OFFSET`) is written. The next one releases the halt and moves `r8` on by 44 to `SR_OFFSET`
+(`0x2C`). The store at `135e8` asserts the chip select: one instruction, to the port's `PCOR`. `#56`
+(`0x38`) is `POPR_OFFSET` and `#52` (`0x34`) is `PUSHR_OFFSET`. The compiler turned
+`((*sr >> 12) & 0xF) < 4` into a test of bits 14 and 15. The chip select is released by `cs_release`, at the
+end of a transfer and again on the stall path, after the store at `136c0` that halts the controller.
 
-On a board: `break k64dspi_transfer`, run until the client's BYTE_TEST call, then
+On a board: `break kickos::spi::engine::transfer`, run until the client's BYTE_TEST call, then
 `set $b = $r3` and `x/7xb $b` (the outgoing buffer: expect `03 00 64 00 00 00 00`), `finish`,
 and `x/7xb $b` again: the last four bytes should read `21 43 65 87`, the LAN9252's `0x87654321`
 least-significant byte first. <!-- unverified: needs a FRDM-K64F with the EasyCAT shield -->
@@ -715,7 +732,7 @@ interrupt-paced alternative)
 ### Stop 9: the reply, and its two status channels
 **Where:** `user/include/kickos/sys/spi_service.h`, `serve_one` (its tail), `reply_error`,
 `serve_loop`; `kernel/syscall/syscall_ipc.cc`, `endpoint_reply_recv`;
-`user/lib/spi_proxy/spi_proxy.cc`, `reply_payload`
+`system/driver/front/spi_proxy.cc`, `reply_payload`
 
 `serve_one` writes a `kos_bus_rsp` over the start of the same buffer: `status = 0`, `len = 7`,
 followed by the 7 received bytes already in place. It returns 11, the reply's length. The reply is
@@ -741,7 +758,7 @@ The client now holds two answers, and they mean different things:
         }
         if (static_cast<size_t>(rc) < sizeof(struct kos_bus_rsp))
         {
-            return -KOS_EINVAL; // reply too short to carry a status header
+            return -KOS_EIO; // reply too short to carry a status header
         }
         struct kos_bus_rsp rsp;
         mem_copy(&rsp, buf, sizeof(rsp));
@@ -760,9 +777,9 @@ The client now holds two answers, and they mean different things:
 A concrete case where they differ: open a device with `cs_policy = KOS_BUS_CS_HW`. The DSPI engine
 refuses hardware chip select (releasing it clocks a trailing byte). The call goes through fine,
 `kos_call` returns 4, and `status` is `-KOS_ENOTSUP`. The proxy folds both into one negative return
-for the class caller, so the client sees the same codes a local engine would return.
+for the class caller, so the client sees the same codes its own engine would return.
 
-`kos_spi_transfer` in the proxy then checks the reply carries exactly `len` bytes (a full-duplex
+The proxy's `transfer` then checks the reply carries exactly `len` bytes (a full-duplex
 transfer that clocked returns as many bytes as it sent), copies them into the caller's `buf`, and
 returns 7.
 
@@ -776,15 +793,13 @@ call instead. On a board: `break kos_call`, `continue` to the transfer (the seco
 discipline](../reference/bus-service.md), [Reference: ipc-call-reply](../reference/ipc-call-reply.md)
 (`KOS_SYS_REPLY_RECV`), [Book: Synchronous call/reply](../book/synchronous-call-and-reply.md)
 
-### Stop 10: the same client, built to own the controller itself
+### Stop 10: the same client, driving the controller itself
 **Where:** `user/apps/frdmk64f/k64dspi/systems/local.yaml`; `user/apps/frdmk64f/k64dspi/CMakeLists.txt`;
-`user/apps/frdmk64f/k64dspi/main.cc`, `run_client`;
-`system/CMakeLists.txt` (`KICKOS_SPI_LOCAL_ENGINE`); `system/driver/mk64f/k64dspi/spi_dspi.cc`,
-`pins_mux`
+`user/apps/frdmk64f/k64dspi/main.cc`, `run_client`; `system/driver/front/spi_front.cc`,
+`kos_spi_bus_open`; `system/driver/mk64f/k64dspi/spi_dspi.cc`, `pins_mux`
 
-With `-DKICKOS_SPI_LOCAL_ENGINE=ON`, two things change at once. `system/CMakeLists.txt` selects
-`kickos_spi_k64dspi`, the engine under its public names, as the SPI class for the image. And the
-application's `CMakeLists.txt` picks the other composition:
+`k64dspi_own` is a second image of the same `main.cc`, linked with the same class. One thing differs, its
+composition:
 
 ```yaml
 tasks:
@@ -799,57 +814,50 @@ tasks:
 One task. No driver, no endpoint. The client holds the window itself, takes the same two
 `accepts`, and holds the bus pins with it, because the engine's open now muxes them in this task.
 
-The source does not change: `run_client` calls the same class names. They now land in
-the engine: `kos_spi_bus_open` runs Stop 4 in the client's own thread, `kos_spi_device_open`
-folds the profile into the client's own handle, `kos_spi_transfer` is the polled loop of Stop 8.
-No frame, no `kos_call`, no context switch, no copy of the payload through the kernel.
+The source does not change: `run_client` calls the same class names. This time the front finds a window
+in its first place, so the calls land in the engine: `kos_spi_bus_open` runs Stop 4 in the client's own
+thread, `kos_spi_device_open` folds the profile into the client's own handle, `kos_spi_transfer` is the
+polled loop of Stop 8. No frame, no `kos_call`, no context switch, no copy of the payload through the kernel.
 
 What moved, and what that says about the trade:
 
 - **Cost.** The service road costs, per transfer, the framing copies, one call and one reply
-  (two context switches) and the kernel's copy of the message both ways. The local road costs the
+  (two context switches) and the kernel's copy of the message both ways. The own-bus road costs the
   register work and nothing else. For a client in a tight cyclic loop, a fieldbus stack for
-  instance, that difference is the point of the local build.
-- **Authority.** In the service build the client's whole power is one `SIGNAL` capability on one
-  endpoint. In the local build it holds the window (and so may call `kos_periph_enable`), and it
+  instance, that difference is the point of driving the bus itself.
+- **Authority.** With the service the client's whole power is one `SIGNAL` capability on one
+  endpoint. On its own bus it holds the window (and so may call `kos_periph_enable`), and it
   holds the bus's four pins, which `kos_pinmux_set` will re-mux for it. That is a larger grant
   than "talk to the SPI bus".
-- **Faults.** In the service build the transaction runs on the driver's stack, between the
-  driver's own two chip-select stores. In the local build it runs in the client, with the
+- **Faults.** With the service the transaction runs on the driver's stack, between the
+  driver's own two chip-select stores. On its own bus it runs in the client, with the
   client's buffer (Stop 11).
 - **What stays the same on this chip.** The register isolation. On the K64F the opened DSPI0 slot
-  is reachable by every unprivileged thread in both builds; both compositions carry the same
-  `accepts`. On a chip whose protection unit covers devices, the service build would also keep
+  is reachable by every unprivileged thread in both images; both compositions carry the same
+  `accepts`. On a chip whose protection unit covers devices, the service would also keep
   the client out of the controller's registers; here it cannot.
 
-The client did not change. Which backend answers the class is the image's decision, made by one
-option, and the composition says who holds which capability. That is the
+The client did not change, and nothing in the build did. The composition alone says who holds which
+capability, bus by bus, so one task may drive one bus and be served another. That is the
 [architecture](../reference/architecture.md#driver-packaging-class-versus-service) rule "the
 consumer chooses the coupling" seen from the code.
 
 **Try it:** compare the two images and the two tables.
 
 ```
-$ arm-none-eabi-nm $LOCAL | grep -E ' T (kos_spi|k64dspi)_'
-00000410 T main
-00001908 T kos_spi_bus_open
-00001948 T kos_spi_device_open
-00001ac4 T kos_spi_transfer
-$ arm-none-eabi-objdump -d -C --no-show-raw-insn $LOCAL --disassemble=main | grep -E '\bbl\b' | head -3
-     42a:	bl	20e0 <kos_grant_mmio>
-     44e:	bl	1908 <kos_spi_bus_open>
-     468:	bl	1948 <kos_spi_device_open>
-$ arm-none-eabi-size $PROXY $LOCAL
+$ arm-none-eabi-nm -C $OWN | grep -E ' [Tt] .*(serve_one|bus_thread|kos_spi_transfer|spi::engine::transfer)'
+00012274 t kos_spi_transfer
+000127ac t kickos::spi::engine::transfer(kos_spi_device*, kos_bus_seg const*, unsigned char, unsigned char*, unsigned long)
+$ arm-none-eabi-size $PROXY $OWN
    text	   data	    bss	    dec	    hex	filename
-  68312	   1544	 149024	 218880	  35700	.../frdmk64f/user/apps/frdmk64f/k64dspi/k64dspi
-  63132	   1544	 149024	 213700	  342c4	.../frdmk64f-local/user/apps/frdmk64f/k64dspi/k64dspi
+ 104488	   1096	  51632	 157216	  26620	.../frdmk64f/user/apps/frdmk64f/k64dspi/k64dspi
+  85048	    752	  31616	 117416	  1caa8	.../frdmk64f/user/apps/frdmk64f/k64dspi/k64dspi_own
 ```
 
-No `k64dspi_transfer`, no `bus_thread`, no `serve_one`: the public `kos_spi_transfer` is now the
-engine itself (it starts with the segment check, then stores `0x80000C01` to `MCR`). In the
-emitted table (`build/frdmk64f-local/kickos_compose/k64dspi_system/table.c`), the one task has
-`.pin_count = 4`, and its window grant has `.window = 0`, a place in the client's
-own spawn list, where the driver's grant had `KOS_TABLE_NONE`.
+One copy of the class, the client's. No `bus_thread` and no `serve_one`: no task serves anything. In the
+emitted table (`build/frdmk64f/kickos_compose/k64dspi_own_system/table.c`), the one task has
+`.pin_count = 4`, and its window grants have `.window = 0` and `.window = 1`, places in the client's own
+spawn list, where the driver's grants had `KOS_TABLE_NONE`.
 
 **Why, and the contract:** [Reference: bus-service, The client side is the
 CLASS](../reference/bus-service.md), [Book: The fast path is the
@@ -860,7 +868,7 @@ capability](../book/the-fast-path-is-the-capability-gpio-direct-mmio.md)
 `serve_transaction_failed`; `kernel/thread/park.cc`, `thread_abort_park`; `kernel/syscall/cap.cc`,
 `cap_reply_thread`, `endpoint_rights_dropped`; `system/init/compose/walk.cc`, `Walk::wake`, `Walk::end`
 
-Ask what a broken client can do to the driver, in the service build. Read it from the driver's
+Ask what a broken client can do to the driver when the bus is served. Read it from the driver's
 side: everything the client can reach is its `SIGNAL` capability, so everything it can do is
 call, or stop calling.
 
@@ -888,18 +896,18 @@ the system. When it exits or faults, `Walk::wake` sees `KOS_TASK_ENDED` on it an
 `Walk::end`, which shuts the system down with the client's exit status. The driver is stopped with
 everything else, but not because of anything the client did to it.
 
-In the local build, the same fault means something else. The transaction runs in the client. If
+When the client drives the bus itself, the same fault means something else. The transaction runs in the client. If
 the client faults inside `kos_spi_transfer`, say on a bad `buf` in the pump loop, it dies between
 the `PCOR` store and the `PSOR` store: nothing releases the chip select, and the device on the bus
-stays selected. In the service build that cannot happen, because the bytes the engine touches are
+stays selected. With the service that cannot happen, because the bytes the engine touches are
 in the driver's own `msg`, copied there by the kernel, and the transaction finishes before the
 reply is sent.
 
 **Try it:** on a board, in a scratch copy of the client, call the endpoint directly with a buffer
 the client was not granted, such as the kernel's `kickos::detail::g_instance` (`nm -C $PROXY`
-gives `1fff27d8 B kickos::detail::g_instance` on this build):
-`kos_call(ep, (void*)0x1fff27d8, 27, 256, KOS_NEVER)`. Expect `-14` (`-KOS_EFAULT`), and the driver to stay
-parked: `break k64dspi_transfer` never fires for that call. <!-- unverified: needs a FRDM-K64F -->
+gives `1fff04b0 B kickos::detail::g_instance` on this build):
+`kos_call(ep, (void*)0x1fff04b0, 27, 256, KOS_NEVER)`. Expect `-14` (`-KOS_EFAULT`), and the driver to stay
+parked: `break kickos::spi::engine::transfer` never fires for that call. <!-- unverified: needs a FRDM-K64F -->
 
 **Why, and the contract:** [Reference: ipc-call-reply, KOS_SYS_REPLY_RECV (the reply half's failures
 are not symmetric)](../reference/ipc-call-reply.md), [09](09-fault-and-kill.md)
@@ -957,7 +965,7 @@ that stops replying *without dying* (a wedged pump loop, say) leaves its client 
 The two wake paths above both need the driver's capabilities to be closed, which only its death
 does.
 
-**Try it:** on a board, start the system, `break k64dspi_transfer`, `continue` to the first
+**Try it:** on a board, start the system, `break kickos::spi::engine::transfer`, `continue` to the first
 BYTE_TEST, then make the driver fault in place with `set $pc = kickos::driver::trap` and
 `continue`. Expect the client to print `xfer ERR rc=-32` and the FAIL verdict.
 <!-- unverified: needs a FRDM-K64F -->
@@ -966,19 +974,20 @@ Statically, the driver's exits in the image: `bus_thread` calls `trap` after a f
 after `serve_loop` returns.
 
 ```
-$ arm-none-eabi-objdump -d -C --no-show-raw-insn $PROXY --start-address=0x1d94 --stop-address=0x1e28 | grep -E '\bbl\b'
-    1dae:	bl	1edc <k64dspi_bus_open>
-    1db8:	bl	25fe <kos_print>
-    1dbc:	bl	29ec <kickos::driver::trap()>
-    1dc2:	bl	25fe <kos_print>
-    1dea:	bl	24f0 <kos_reply_recv>
-    1df8:	bl	2210 <k64dspi_bus_close>
-    1e16:	bl	1c10 <kickos::spi::serve_one(kos_spi_bus*, kickos::spi::SlotTable&, unsigned int, unsigned char*, unsigned int)>
+$ arm-none-eabi-objdump -d -C --no-show-raw-insn $PROXY \
+    --disassemble='(anonymous namespace)::bus_thread(void*)' | grep -E '\bbl\b'
+   12f3c:	bl	12ff0 <kos_spi_bus_open_window>
+   12f4a:	bl	145e8 <ksnprintf>
+   12f50:	bl	13a84 <kos_print>
+   12f54:	bl	13c82 <kickos::driver::trap()>
+   12f5a:	bl	13a84 <kos_print>
+   12f90:	bl	139f6 <kos_reply_recv>
+   12f9e:	bl	13038 <kos_spi_bus_close>
+   12fc0:	bl	12d6e <kickos::spi::serve_one(kos_spi_bus*, kickos::spi::SlotTable&, unsigned long, unsigned char*, unsigned int)>
 ```
 
-(The address range is `bus_thread`'s: `nm -C $PROXY | grep bus_thread` gives its start. There is
-one `trap` call: after `k64dspi_bus_close` the code branches back to it. Between `kos_reply_recv`
-and `k64dspi_bus_close` sit `adds r3, #14` and a `beq`: that is `serve_transaction_failed`, the
+(There is one `trap` call: after `kos_spi_bus_close` the code branches back to it. Between `kos_reply_recv`
+and `kos_spi_bus_close` sit `adds r3, #14` and a `beq`: that is `serve_transaction_failed`, the
 `-KOS_EFAULT` test of Stop 11, which loops back to receive instead.)
 
 **Why, and the contract:** [Reference: ipc-call-reply, the death matrix](../reference/ipc-call-reply.md),
@@ -987,10 +996,10 @@ and `k64dspi_bus_close` sit `adds r3, #14` and a `beq`: that is `serve_transacti
 ## The same contract on another engine
 
 The XMC4800 Relax Kit has a bus service of the same shape: `xmcssc`
-(`system/driver/xmc4800/xmcssc/xmcssc.cc`, engine `spi_usic.cc`), with an application built both
-ways from one source (`user/apps/xmc4800-relax/xmcssc/`, `systems/proxy.yaml` and
-`systems/local.yaml`). Its `bus_thread` opens the bus through the same class, calls the same
-`spi::serve_loop`, and is checked by the same `spi::desc_ok`; a client linked with the proxy sends
+(`system/driver/xmc4800/xmcssc/xmcssc.cc`, engine `spi_usic.cc`), with an application of two
+images of one source, `xmcssc` and `xmcssc_own` (`user/apps/xmc4800-relax/xmcssc/`, `systems/proxy.yaml`
+and `systems/local.yaml`). Its `bus_thread` opens the bus through the same class, calls the same
+`spi::serve_loop`, and is checked by the same `spi::desc_ok`; a client sends
 it the same bytes. What differs is all below the class. The engine drives a USIC channel in SSC
 mode, not a DSPI. It is **interrupt-paced**: its descriptor claims a line (`LINES irq:edge`) and
 gives the thread a notification and the line capability beside the endpoint, so the engine sleeps
@@ -1026,5 +1035,6 @@ same client; a different engine and a different isolation ceiling.
    line ending in ``ownership.device: task `client` holds `/raw/dspi0`, which task `k64dspi`
    holds on line 13``: a device window has one holder, whichever road its owner takes.
 3. **Count the copies.** For the 7-byte BYTE_TEST, count every copy of the payload bytes in the
-   service build: in the proxy, in the kernel, in `serve_one`, back. Then count them in the local
-   build. Check your count against the `mem_copy` calls in `objdump` of both `kos_spi_transfer`s.
+   service: in the proxy, in the kernel, in `serve_one`, back. Then count them in
+   `k64dspi_own`. Check your count against the `mem_copy` calls in `objdump` of the proxy's `transfer`
+   and of the engine's.

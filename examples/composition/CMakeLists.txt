@@ -50,4 +50,7 @@ kickos_emit_image(sensor_system)
 add_executable(health health.cc)
 target_link_libraries(health PRIVATE KickOS::kickos)
 add_executable(sensor ${sensor})
+if(KICKOS_BOARD STREQUAL "xmc4800-relax")
+  kickos_link_class_backends(sensor spi) # the driver class sensor_spi.cc calls
+endif()
 target_link_libraries(sensor PRIVATE KickOS::kickos)

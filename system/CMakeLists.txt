@@ -43,40 +43,5 @@ set_target_properties(kickos_init_drivers PROPERTIES EXPORT_NAME init_drivers)
 set_target_properties(kickos_init_no_drivers PROPERTIES EXPORT_NAME init_no_drivers)
 kickos_export_targets(kickos_init_compose kickos_init_drivers kickos_init_no_drivers)
 
-# ---------------------------------------------------------------------------
-# The SPI class backend for this image, which is the image posture's decision and not any
-# app's: every backend defines the same four kos_spi_* symbols, so exactly one links.
-#
-# DEFAULT, the PROXY: the bus service owns the block and a client reaches it over its
-# endpoint. One library for every chip, because it speaks the chip-agnostic wire protocol
-# (docs/reference/bus-service.md).
-#
-# KICKOS_SPI_LOCAL_ENGINE=ON, the VALIDATION posture: the client owns the peripheral's window,
-# and its line where the engine is interrupt-paced, and clocks the bus inline, with no service
-# and no IPC. A composition naming the bus driver links the proxy as that driver's client
-# whatever this selects, so an app built both ways picks its composition on this same option.
-option(KICKOS_SPI_LOCAL_ENGINE
-  "Answer the SPI class with the chip's LOCAL engine (the client owns the block) instead of the bus-service proxy"
-  OFF)
-
-set(_kickos_spi_local "")
-if(KICKOS_CHIP STREQUAL "mk64f")
-  set(_kickos_spi_local kickos_spi_k64dspi)
-elseif(KICKOS_CHIP STREQUAL "xmc4800")
-  set(_kickos_spi_local kickos_spi_xmcssc)
-elseif(KICKOS_CHIP MATCHES "^(mps2|rp2040|rp2350)$")
-  set(_kickos_spi_local kickos_spi_pl022spi)
-endif()
-
-if(KICKOS_SPI_LOCAL_ENGINE)
-  if(NOT _kickos_spi_local)
-    message(FATAL_ERROR "KICKOS_SPI_LOCAL_ENGINE=ON, but chip '${KICKOS_CHIP}' ships no local "
-      "SPI engine. Unset it to answer the SPI class with the bus-service proxy.")
-  endif()
-  kickos_select_class_backend(spi KickOS::${_kickos_spi_local})
-elseif(TARGET kickos_spi_proxy)
-  kickos_select_class_backend(spi KickOS::kickos_spi_proxy)
-endif()
-
 # kickos_system is INTERFACE: no archive, exported for its headers.
 kickos_export_targets(kickos_system)

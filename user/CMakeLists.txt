@@ -94,5 +94,3 @@ if(NOT KICKOS_ARCH STREQUAL "sim")
     "LINKER:--wrap=sysconf" "LINKER:--wrap=exit")
 endif()
 kickos_export_targets(kickos_user)
-
-add_subdirectory(lib)

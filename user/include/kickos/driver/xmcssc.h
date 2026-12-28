@@ -3,9 +3,7 @@
 //
 // The XMC4800 USIC SSC (SPI) bus SERVICE, the XMC sibling of the K64F DSPI service
 // (<kickos/driver/k64dspi.h>). A client reaches it through the SPI class
-// <kickos/driver/spi.h> with kickos_spi_proxy linked as its backend. Device slots are tracked by
-// the caller's own request byte, so several devices behind ONE client are supported and
-// several mutually-untrusting clients are not.
+// <kickos/driver/spi.h>.
 //
 // Chip select is the controller's own HARDWARE line (KOS_BUS_CS_HW). SCTR.FLE=63 hands the frame
 // end to the software TCSR.SOF/EOF markers, so MSLS asserts on the first word and releases only

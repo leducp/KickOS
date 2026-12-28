@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// K64F/DSPI0 on the local engine, the holder of the slot witness: it owns the window and drives
-// the bus. The AIPS0 slot is the only gate on DSPI0, per privilege and not per thread, so the
-// image witnesses when it is open:
+// K64F/DSPI0 driven by the task that holds it, the holder of the slot witness. The AIPS0 slot is
+// the only gate on DSPI0, per privilege and not per thread, so the image witnesses when it is open:
 //   - a windowless thread of the holder's task sets MCR.HALT under a slow transfer, which must
 //     end -KOS_EIO, and the next transfer must complete;
 //   - a transfer at the slowest divider pair the device open accepts must complete;

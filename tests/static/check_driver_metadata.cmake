@@ -10,7 +10,7 @@ include("${KICKOS_SOURCE_DIR}/cmake/driver_geometry.cmake")
 include("${KICKOS_SOURCE_DIR}/cmake/driver_metadata.cmake")
 
 set(_uart DEVICE /raw/uart0 WINDOWS no LINES n:level false:edge ignore:edge BLOCK 1024 INIT block_init BARRIER 1
-          READY 4u POSTURE handover CONSOLE START uart_console_start CLIENT uart_proxy uart_stats
+          READY 4u POSTURE handover CONSOLE START uart_console_start
           THREAD off PRIORITY 1 ENTRY irq_entry ARG block WINDOW no CAPS notify:wait n:wait false:wait ignore:wait
           THREAD service ENTRY console_thread ARG block CAPS ep:wait notify:signal:doorbell)
 set(_tail BLOCK none POSTURE retain BARRIER none START d_start)
@@ -60,13 +60,8 @@ if(DEFINED CASE)
   elseif(CASE STREQUAL "no_geometry")
     unset(KICKOS_DRIVER_ENDPOINTS)
     kickos_driver_metadata(d _p _j _h ${_tail} ${_one})
-  elseif(CASE STREQUAL "client_empty")
-    kickos_driver_metadata(d _p _j _h ${_tail} CLIENT "" ${_one})
-  elseif(CASE STREQUAL "client_alone")
-    kickos_driver_metadata(d _p _j _h SOURCES d.cc CLIENT d_proxy)
-  elseif(CASE STREQUAL "client_no_target")
-    kickos_driver_metadata(d _p _j _h ${_tail} CLIENT d_proxy ${_one})
-    kickos_driver_clients_exist(d "${_j}")
+  elseif(CASE STREQUAL "lines_empty")
+    kickos_driver_metadata(d _p _j _h ${_tail} LINES "" ${_one})
   elseif(CASE STREQUAL "barrier_zero")
     kickos_driver_metadata(d _p _j _h BLOCK 1024 POSTURE retain BARRIER 0 READY 0u START d_start ${_one})
   elseif(CASE STREQUAL "barrier_no_waiter")
@@ -103,7 +98,7 @@ endif()
 foreach(_check "windows;0;no" "lines;0;n" "lines;1;false" "lines;2;ignore" "threads;0;name;off"
                "threads;1;name;service" "threads;0;caps;4" "threads;1;caps;2"
                "threads;0;priority;1" "notifications;1" "start;uart_console_start"
-               "client;0;uart_proxy" "client;1;uart_stats" "block_cache;cached"
+               "block_cache;cached"
                "triggers;0;level" "triggers;1;edge" "triggers;2;edge" "entry;0;notify" "entry;1;line:0"
                "entry;2;line:1" "entry;3;line:2" "entry;4;ep" "entry;5;doorbell" "device;/raw/uart0")
   list(POP_BACK _check _want)
@@ -142,36 +137,25 @@ if(NOT _first STREQUAL "memory" OR NOT _second STREQUAL "irq")
   message(FATAL_ERROR "FAIL: AUTHORITY reached the entry as '${_first}', '${_second}'")
 endif()
 
-# No CLIENT: nothing to link, so nothing to find. No block and no barrier: no latch is polled.
-kickos_driver_metadata(clientless _p _clientless_json _clientless_header ${_tail}
+# No block and no barrier: no latch is polled.
+kickos_driver_metadata(blockless _p _blockless_json _blockless_header ${_tail}
                        THREAD entry ENTRY e THREAD service ENTRY s CAPS ep:wait)
-kickos_driver_clients_exist(clientless "${_clientless_json}")
 foreach(_want ".ready_offset = ::kickos::driver::KOS_DRV_READY_NONE" ".barrier_after = 2" ".lines = {}"
               ".caps = {}" ".block_init = nullptr \\")
-  string(FIND "${_clientless_header}" "${_want}" _at)
+  string(FIND "${_blockless_header}" "${_want}" _at)
   if(_at EQUAL -1)
-    message(FATAL_ERROR "FAIL: the generated header lacks `${_want}`:\n${_clientless_header}")
+    message(FATAL_ERROR "FAIL: the generated header lacks `${_want}`:\n${_blockless_header}")
   endif()
 endforeach()
-string(JSON _got GET "${_clientless_json}" notifications)
+string(JSON _got GET "${_blockless_json}" notifications)
 if(NOT _got EQUAL 0)
   message(FATAL_ERROR "FAIL: a driver granting no notify declares ${_got} notifications")
 endif()
-string(JSON _entry GET "${_clientless_json}" entry)
-string(JSON _authority GET "${_clientless_json}" authority)
+string(JSON _entry GET "${_blockless_json}" entry)
+string(JSON _authority GET "${_blockless_json}" authority)
 if(NOT _entry STREQUAL "[ \"ep\" ]" OR NOT _authority STREQUAL "[]")
   message(FATAL_ERROR "FAIL: an entry holding nothing lays out ${_entry} with authority ${_authority}")
 endif()
-
-kickos_driver_metadata(cased _cased_packaged _cased_json _cased_header ${_tail}
-                       CLIENT Uart_proxy _uart_proxy THREAD service ENTRY s CAPS ep:wait)
-foreach(_check "client;0;Uart_proxy" "client;1;_uart_proxy")
-  list(POP_BACK _check _want)
-  string(JSON _got GET "${_cased_json}" ${_check})
-  if(NOT _got STREQUAL _want)
-    message(FATAL_ERROR "FAIL: ${_check} is '${_got}', not the declared '${_want}'")
-  endif()
-endforeach()
 
 kickos_driver_metadata(bus _packaged _json _header SOURCES bus.cc ${_tail} WINDOWS regs CHIP_SELECTS
                        THREAD service ENTRY s WINDOW regs CAPS ep:wait)
@@ -199,9 +183,8 @@ foreach(_case_rule "bare_thread;THREAD given with no role" "metadata_alone;besid
                    "device_no_window;DEVICE names what its first window role drives"
                    "window_undeclared;holds window 'regs'" "line_no_trigger;LINES entry 'irq'"
                    "grant_no_rights;grant 'ep' is not" "grant_undeclared;is granted 'irq'"
-                   "no_geometry;no KICKOS_DRIVER_ENDPOINTS" "client_alone;beside its THREADs"
-                   "client_empty;CLIENT given with no value"
-                   "client_no_target;kickos_add_driver(d): CLIENT names 'd_proxy', and no target KickOS::d_proxy")
+                   "no_geometry;no KICKOS_DRIVER_ENDPOINTS"
+                   "lines_empty;LINES given with no value")
   list(GET _case_rule 0 _case)
   list(GET _case_rule 1 _rule)
   execute_process(COMMAND "${CMAKE_COMMAND}" -DKICKOS_SOURCE_DIR=${KICKOS_SOURCE_DIR}

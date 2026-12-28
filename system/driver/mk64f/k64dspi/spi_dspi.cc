@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// The K64F DSPI backend of the SPI class <kickos/driver/spi.h>: the block bring-up plus the
+// The K64F DSPI engine of the SPI class (../../front/spi_engine.h): the block bring-up plus the
 // polled full-duplex FIFO engine, for a thread that ALREADY HOLDS the DSPI register window and the
 // window of each port a chip select is on, and whose task holds the pins the board file wires to
 // that DSPI, which the open muxes.
@@ -13,6 +13,8 @@
 //
 // Register addresses / bit fields are clean-room from the K64 Sub-Family Reference Manual;
 // "RM ch.NN" are its printed chapters.
+
+#include "../../front/spi_engine.h"
 
 #include <kickos/driver/board_lookup.h>
 #include <kickos/driver/gpio.h>
@@ -243,11 +245,11 @@ namespace
     }
 }
 
-extern "C"
+namespace kickos::spi::engine
 {
 
-int32_t kos_spi_bus_open_window(struct kos_spi_bus* b, uint32_t window, char const* device,
-                                struct kos_spi_bus_config const* cfg)
+int32_t bus_open_window(struct kos_spi_bus* b, uint32_t window, char const* device,
+                        struct kos_spi_bus_config const* cfg)
 {
     if (b == nullptr or cfg == nullptr)
     {
@@ -303,8 +305,7 @@ int32_t kos_spi_bus_open_window(struct kos_spi_bus* b, uint32_t window, char con
     return 0;
 }
 
-int32_t kos_spi_device_open(struct kos_spi_device* d, struct kos_spi_bus* b,
-                            struct kos_spi_device_config const* cfg)
+int32_t device_open(struct kos_spi_device* d, struct kos_spi_bus* b, struct kos_spi_device_config const* cfg)
 {
     if (b->regs == 0u)
     {
@@ -409,8 +410,8 @@ int32_t kos_spi_device_open(struct kos_spi_device* d, struct kos_spi_bus* b,
     return static_cast<int32_t>(rate);
 }
 
-int32_t kos_spi_transfer(struct kos_spi_device* d, struct kos_bus_seg const* seg, uint8_t nseg,
-                         unsigned char* buf, uint32_t len)
+int32_t transfer(struct kos_spi_device* d, struct kos_bus_seg const* seg, uint8_t nseg, unsigned char* buf,
+                 uint32_t len)
 {
     int32_t const bad = kos_spi_seg_check(seg, nseg, len);
     if (bad != 0)
@@ -485,7 +486,7 @@ int32_t kos_spi_transfer(struct kos_spi_device* d, struct kos_bus_seg const* seg
     return static_cast<int32_t>(len);
 }
 
-int32_t kos_spi_bus_close(struct kos_spi_bus* b)
+int32_t bus_close(struct kos_spi_bus* b)
 {
     if (b->regs == 0u)
     {

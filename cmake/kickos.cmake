@@ -440,14 +440,13 @@ endfunction()
 
 # ---------------------------------------------------------------------------
 # kickos_select_class_backend(<class> <target>)
-#   Which backend answers a DRIVER CLASS (<kickos/driver/*.h>) in this image. Every backend of
-#   one class defines the same public kos_<class>_* symbols, so an image has exactly one, and
-#   which one is a property of the IMAGE POSTURE the board chose, never of an application: a
-#   client body is identical over a proxy and over a local engine, which is the substitution
-#   property the class exists for.
+#   The archive that answers a DRIVER CLASS (<kickos/driver/*.h>) on this chip. Every archive of
+#   one class defines the same public kos_<class>_* symbols, so an image has exactly one. The
+#   chip decides it, never the application or its composition: whether a device is the task's own
+#   or served is found at its open.
 #
 #   The selection is a GLOBAL property rather than a variable because the deciding site
-#   (system/CMakeLists.txt in tree, KickOSConfig.cmake in a package) is in a different
+#   (the chip's drivers in system/driver in tree, KickOSConfig.cmake in a package) is in a different
 #   directory scope from the apps that consume it. <target> is the backend's KickOS:: name,
 #   which KickOSConfig.cmake replays verbatim.
 #
@@ -535,7 +534,7 @@ endfunction()
 #                   [LINES <role>:edge|level...]
 #                   [BLOCK <bytes>|none] [BLOCK_CACHE cached|uncached] [INIT <function>]
 #                   [POSTURE handover|retain] [BARRIER <threads before the poll>|none] [READY <expr>]
-#                   [START <symbol>] [CONSOLE [USB_DEVICE]] [CLIENT <target>...] [SLOTS <count>]
+#                   [START <symbol>] [CONSOLE [USB_DEVICE]] [SLOTS <count>]
 #                   [RIGHTS <right>...] [LOCAL]
 #                   [THREAD <role> [PRIORITY <offset>] ENTRY <function>
 #                           [ARG none|block|instance] [WINDOW <role>] [CAPS <grant>...]]...)
@@ -559,10 +558,9 @@ endfunction()
 #   capabilities it holds past its CAPS;
 #   READY is the latch's offset in the block, polled after BARRIER threads. BLOCK_CACHE uncached
 #   types the ring block KOS_MEM_NOCACHE. USB_DEVICE marks a console served over the board's USB
-#   device controller, whose clock tree chip init brings up in an image whose stdout it is. CLIENT
-#   names the libraries a task using the driver links, which kickos_compose links in a system
-#   naming it. SLOTS is the device slots a bus service keys on each client's badge, which the
-#   composition hands each client as a slot mask (KICKOS_DRIVER_SLOTS in the generated header).
+#   device controller, whose clock tree chip init brings up in an image whose stdout it is. SLOTS
+#   is the device slots a bus service keys on each client's badge, which the composition hands
+#   each client as a slot mask (KICKOS_DRIVER_SLOTS in the generated header).
 #   RIGHTS names the rights of <kickos/sys/rights.h> the service checks on each client's badge,
 #   which the composition mints above the slot mask, the ones each use names.
 #   ENTRY, INIT and READY are C++ expressions: the driver's TU expands

@@ -78,6 +78,8 @@ if(NOT KICKOS_ARCH STREQUAL "sim")
   kickos_shape_app(restartwit core)
   # A server a program writes, and a client that watches its path.
   kickos_shape_app(svcwatch core)
+  # A client of an SPI bus a program serves.
+  kickos_shape_app(spisvc core)
 endif()
 # A task's pins, on the emulated board whose chip file lists some.
 if(KICKOS_BOARD STREQUAL "qemu-arm64" AND NOT KICKOS_AMP_NODE)
@@ -291,6 +293,10 @@ endif()
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/spiflash/systems/${KICKOS_CHIP}.yaml"
    AND NOT KICKOS_AMP_NODE)
   add_subdirectory(spiflash)
+endif()
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/spiboth/systems/${KICKOS_CHIP}.yaml"
+   AND NOT KICKOS_AMP_NODE)
+  add_subdirectory(spiboth)
 endif()
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/spiloop/systems/${KICKOS_BOARD}.yaml"
    AND NOT KICKOS_AMP_NODE)

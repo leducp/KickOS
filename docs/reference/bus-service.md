@@ -4,13 +4,12 @@
 
 The exact wire contract a client and an unprivileged bus driver exchange 1:1 over a
 `kos_call` endpoint (`ipc-call-reply.md` is the transport). Code source of truth:
-`user/include/kickos/sys/bus.h` (the wire ABI), `user/include/kickos/driver/spi.h` (the SPI
-CLASS this protocol serialises) + `user/lib/spi_proxy/spi_proxy.cc` (the proxy backend of that
-class), `user/include/kickos/sys/spi_service.h` (the transport),
-`system/driver/mk64f/k64dspi/k64dspi.cc`, `system/driver/xmc4800/xmcssc/xmcssc.cc` and
+`user/include/kickos/sys/bus.h` (the wire ABI), `user/include/kickos/driver/spi.h` (the SPI CLASS this
+protocol serialises), `system/driver/front/spi_front.cc` (the class: which of the two kinds a bus is),
+`system/driver/front/spi_proxy.cc` (its calls on a served bus), `user/include/kickos/sys/spi_service.h`
+(the transport), `system/driver/mk64f/k64dspi/k64dspi.cc`, `system/driver/xmc4800/xmcssc/xmcssc.cc` and
 `system/driver/pl022spi/pl022spi.cc` (the three SPI services) and their engines `spi_dspi.cc`,
-`spi_usic.cc` and `spi_pl022.cc`. If a page and the code
-disagree, the page is the bug.
+`spi_usic.cc` and `spi_pl022.cc`. If a page and the code disagree, the page is the bug.
 
 ## Layering
 
@@ -22,7 +21,7 @@ distinct:
 
 - **`kos_call`'s return** -- the kernel-level outcome (delivery, `ECONNREFUSED`,
   `EPIPE`, `EMFILE`, ...),
-  per `ipc-call-reply.md`. The class proxy calls with `KOS_NEVER`, so it waits for as long
+  per `ipc-call-reply.md`. The class calls with `KOS_NEVER`, so it waits for as long
   as a receiver can still come, a restartable driver included, and is refused
   `-KOS_ECONNREFUSED` once none can. A driver that dies holding the request answers
   `-KOS_EPIPE`, and the client cannot tell whether the transfer clocked.
@@ -327,12 +326,11 @@ local, so per-slot state costs driver STACK and no `.bss`) and nothing else.
 
 The slot store holds one `kos_spi_device` HANDLE per slot, and every transfer names its handle:
 with one live profile register set, a transfer that did not name its device would silently clock
-on the previous one's profile, which is exactly the bug the slots fix. The class it calls is
-chosen by the LINK, so the driver thread runs the same engine a local consumer of the same bus
-would run; the driver's own copy carries private symbols (its `CMakeLists.txt`) so a proxy
-consumer in the same image is not a duplicate definition. `k64dspi`, `xmcssc` and `pl022spi` are the
-services in the tree; a new bus driver writes an engine against `<kickos/driver/spi.h>` and calls
-`serve_loop`.
+on the previous one's profile, which is exactly the bug the slots fix. The class it calls is the
+image's own: the driver thread opened its bus by window, so each call goes to the engine, the one a
+task that drives a bus itself runs too. `k64dspi`, `xmcssc` and `pl022spi` are the services in the tree.
+A new bus driver writes an engine against `system/driver/front/spi_engine.h`, builds it with the class
+(`KICKOS_SPI_CLASS_SOURCES`) and calls `serve_loop`.
 
 ## The bring-up (`<kickos/sys/driver_service.h>`)
 
@@ -360,20 +358,42 @@ pins because it holds the DSPI they are wired to.
 
 ## The client side is the CLASS, not a wrapper (`<kickos/driver/spi.h>`)
 
-There is no separate client API. A client calls the SPI class, and WHICH backend answers is the
-image posture's decision rather than the client's: `system/CMakeLists.txt` selects it
-(`kickos_select_class_backend`), an app names only the class it calls
-(`kickos_link_class_backends`), and the selected archive is linked ahead of the `KickOS::kernel`
-rescan group, because every backend of one class defines the same four symbols and the ORDER
-would otherwise decide the engine. The default selection is `KickOS::kickos_spi_proxy`, whose
-four bodies marshal onto this protocol; `-DKICKOS_SPI_LOCAL_ENGINE=ON` selects the chip's local
-engine instead, and a client body is identical either way. An app built both ways carries two
-compositions: the proxy one runs the packaged service on `/dev/spi0`, the local one grants the
-client the peripheral's window, and its line where the engine is interrupt-paced. `k64dspi` picks
-one on the same option, from one source; `xmcssc` emits both in every
-configure, `xmcssc` on the proxy and `xmcssc_local` linking the local engine itself, its source
-reading `XMCSSC_LOCAL`. The mapping IS the
-1:1 rule:
+There is no separate client API. A task calls the SPI class, and each bus it opens is one of two kinds:
+
+- **an own bus**: the task holds the controller's window, and the chip's engine runs the transfer in the
+  calling thread, with no message;
+- **a served bus**: another task holds the window, and the call is a message of this protocol to that
+  task's endpoint.
+
+`kos_spi_bus_open` picks. It looks the name up among the board's SPI devices and opens the task's own
+window of that device. Without one, it takes the endpoint of the path of that name, which may be any path
+a driver serves a bus under. It answers `-KOS_EACCES` for a bus of the board the task holds neither way,
+and `-KOS_ENOENT` for a name it knows neither way. So a task that drives a bus and serves it under the same
+name opens its own window. After the open, each call follows the handle: `regs` is set for an own bus and
+`ep` for a served one.
+
+One program may hold both kinds at once, and its source does not say which is which:
+
+```c
+struct kos_spi_bus flash = {0};
+struct kos_spi_bus sensors = {0};
+kos_spi_bus_open(&flash, "/dev/spi0", &cfg);    // the composition gives the task /raw/spi4
+kos_spi_bus_open(&sensors, "/dev/spi1", &cfg);  // the composition gives it a use of the path
+```
+
+The program links the class whatever its composition: `kickos_link_class_backends(<app> spi)` in its
+`CMakeLists.txt`, before its `KickOS::kernel` line. It links the archive of the chip's packaged SPI driver,
+which carries the class, the engine and the messages. On a chip with no SPI engine it links
+`KickOS::kickos_spi`, where a window opens `-KOS_ENOTSUP` and a served bus works as anywhere else.
+
+Four applications come as two images of one source, one behind the service and one that drives the
+controller: `k64dspi` and `k64dspi_own`, `xmcssc` and `xmcssc_own`, `spiflash` and `spiflash_own`,
+`spiloop` and `spiloop_own`. `spiboth` uses a bus of each kind in one image, with transfers of one between
+the transfers of the other. The emulator attaches a flash to one of its five PL022 only, so `spiboth` drives
+the flash's bus itself and `spiboth_swap` is served it; the other bus reads zeros. `spisvc` is a client of
+a bus that a program serves, on a chip with an SPI engine or with none.
+
+On a served bus the calls and the messages are 1:1:
 
 | class call | request |
 |---|---|
@@ -385,12 +405,12 @@ The wire has exactly those two ops and the class exactly those four calls, so ne
 express something the other cannot. `kos_bus_req.device` is the slot, which is
 `kos_spi_device_config.slot`; a transfer naming a slot no `CONFIG` opened is refused. A client
 holds a `SIGNAL`-bearing cap on the service endpoint; any thread may call, root included. A call
-takes a deadline (`ipc-call-reply.md`), but the SPI class calls name none, so the proxy calls
+takes a deadline (`ipc-call-reply.md`), but the SPI class calls name none, so the class calls
 with `KOS_NEVER`: a transfer parks its caller until the service replies, dies holding the
 request (`-KOS_EPIPE`) or can no longer come (`-KOS_ECONNREFUSED`).
 
-`KOS_SPI_XFER_MAX` (212 B) is this protocol's inline budget stated in the class header, and BOTH
-the proxy and the local engines refuse a longer transfer. That is what keeps an API written
+`KOS_SPI_XFER_MAX` (212 B) is this protocol's inline budget stated in the class header, and a longer
+transfer is refused on both kinds of bus. That is what keeps an API written
 against the class serialisable: an SPI transaction cannot be resumed after its chip select has
 been released, so there is no short-count answer to give.
 
@@ -476,7 +496,9 @@ either, so it reads the flag between two short sleeps.
 **QEMU's flash.** `-device m25p16` puts a serial flash on the PL022 at `0x40027000`, `/dev/spi0` on `qemu`,
 `qemu-m3` and `qemu-m7`. It is selected for good, so only the number of bytes ends a command: six for the
 identity, `0x9F`, and none for a read, `0x03`, which goes on to the next address for ever.
-`tests/integration/check_spiflash.sh` reads one with the content the test wrote.
+`tests/integration/check_spiflash.sh` reads one with the content the test wrote. QEMU attaches a device to
+the first of the five controllers it finds, whatever `bus=` says, so the four others can have none.
+`/dev/spi1` is one of those, at `0x40025000`.
 
 ## Neutrality
 

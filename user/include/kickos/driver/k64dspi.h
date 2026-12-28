@@ -2,9 +2,7 @@
 // Copyright (c) 2026 Philippe Leduc
 //
 // The K64F DSPI SPI bus SERVICE. A client reaches it through the SPI class
-// <kickos/driver/spi.h> with kickos_spi_proxy linked as its backend. Device slots are tracked
-// by the caller's own request byte, so several devices behind ONE client are supported and
-// several mutually-untrusting clients are not.
+// <kickos/driver/spi.h>.
 //
 // Chip select is a SOFTWARE GPIO, one of the chip selects the board file wires to the bus, NOT
 // hardware PCS0: DSPI's CONT/PCS model has no zero-clock CS deassert, so releasing hardware PCS0
