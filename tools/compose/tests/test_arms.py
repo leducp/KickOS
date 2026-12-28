@@ -1062,6 +1062,10 @@ XMC_KERNEL_CONSOLE = [("stdout: /svc/console", "stdout: kernel"),
                       ("  - name: console\n    driver: xmcuartirq\n" + XMC_CONSOLE + "    accepts: [coarse_gate]\n\n", "")]
 # The app holding both channels of USIC1, a module nothing else touches.
 XMC_APP_USIC1 = ("    uses: [/svc/sensor]\n", "    uses: [/svc/sensor]\n    devices: [/raw/usic1/ch0, /raw/usic1/ch1]\n")
+# The console left on the kernel, and its driver serving a channel of the other module.
+XMC_UART_BESIDE = [XMC_CONSOLE_ACCEPTS, ("stdout: /svc/console", "stdout: kernel"), ("/raw/usic0/ch0]", "/raw/usic1/ch0]"),
+                   ("{ irq: /raw/usic0/sr0 }", "{ irq: /raw/usic1/sr0 }")]
+XMC_UART_CONFIG = ("    rights: [write, read, control]\n", "    rights: [write, read, control, config]\n")
 XMC_SPI = "    devices: [/raw/usic0/ch1]\n    lines: { irq: /raw/usic0/sr1 }\n    serves: /dev/spi0\n    priority: 11\n    restart: { max: 3 }\n"
 SENSOR_LINES = ("    maps: { /shm/history: rw }\n", "    maps: { /shm/history: rw }\n    lines: { a: /raw/usic0/sr2, b: /raw/usic0/sr3 }\n")
 
@@ -1105,10 +1109,10 @@ ADMISSION_ARMS = [
     # The console driver serving `stdout` on another channel than the board's console.
     ("ownership.console", "xmc4800-relax.yaml",
      [XMC_CONSOLE_ACCEPTS, ("devices: [/raw/usic0/ch0]", "devices: [/raw/usic1/ch0]")], [], False),
-    # A console driver serving no `stdout` holds the console device all the same.
-    (("ownership.console", "scheduling.console-driver"), "xmc4800-relax.yaml",
-     [XMC_CONSOLE_ACCEPTS, ("stdout: /svc/console", "stdout: kernel"), ("/raw/usic0/ch0]", "/raw/usic1/ch0]"),
-      ("{ irq: /raw/usic0/sr0 }", "{ irq: /raw/usic1/sr0 }")], [], True),
+    # A driver that can take the console serves another device where `stdout` does not name it, if it
+    # has a rate to set.
+    (None, "xmc4800-relax.yaml", XMC_UART_BESIDE, [XMC_UART_CONFIG], False),
+    ("scheduling.console-driver", "xmc4800-relax.yaml", XMC_UART_BESIDE, [], True),
     ("supply.hosted-block", "qemu-arm64.yaml", [ARM64_HOSTED, ARM64_CEILING, ARM64_HOSTED_CORE],
      [PLAIN_DRIVER, PLAIN_BLOCK], False),
     ("encoding.window", "xmc4800-relax.yaml", [], [("  smallest_window: 32\n", "  smallest_window: 0x2000\n")], True),
@@ -1222,8 +1226,7 @@ ADMISSION_ARMS = [
     (None, "xmc4800-relax.yaml", [("    priority: 10\n    ceiling: 10\n", "    priority: 31\n    ceiling: 31\n")], [], False),
     ("scheduling.stdout-order", "xmc4800-relax.yaml",
      [("\ntasks:\n", "\ntasks:\n  - name: early\n    program: early_main\n    stack: 2048\n    priority: 5\n    ceiling: 5\n")], [], False),
-    (("ownership.console", "scheduling.console-driver"), "xmc4800-relax.yaml", [("stdout: /svc/console", "stdout: kernel")],
-     [], True),
+    ("ownership.console", "xmc4800-relax.yaml", [("stdout: /svc/console", "stdout: kernel")], [XMC_UART_CONFIG], True),
     ("scheduling.console-driver", "xmc4800-relax.yaml", [],
      [("posture: handover", "posture: retain"), ("    console: true\n", "    console: false\n")], True),
     # A task's stated budget below what its composition gives it to hold: the sensor serves an

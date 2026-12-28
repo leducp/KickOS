@@ -239,13 +239,13 @@ What the steps M11.8.6 to M11.9.3 of `roadmap.md` still have to settle.
 
 ## Drivers and consoles
 
-- [ ] **A UART is served only as the console (M11.9).** Every UART driver takes the console; a
-      composition refuses one that `stdout` does not name (`scheduling.console-driver`), one listed
-      under a task's `drivers`, and a second driver with a ring block in one task
-      (`supply.hosted-block`). A UART must be servable without being the console, several per
-      composition, and a task must hold more than one ring block.
-- [ ] **The class front serves one engine per image (M11.9).** A chip with two I2C block types (RIIC
-      and SCI simple-I2C, I2C0 and LP_I2C, I2C and FMPI2C) needs the class dispatcher.
+- [ ] **A task runs one UART driver inside itself at most, and none on a board with an MMU (M11.9)**
+      (`supply.hosted-block`): a task must hold more than one ring block.
+- [ ] **A client of a served UART asks for bytes again and again (M11.9).** The driver raises a bit of the
+      client's notification when bytes arrive, so that one `kos_notify_wait` covers it with everything else.
+- [ ] **The class front serves one engine per image.** A chip with two I2C block types (RIIC
+      and SCI simple-I2C, I2C0 and LP_I2C, I2C and FMPI2C) needs the class dispatcher. It comes with the
+      second engine, in the RX72M's pull request.
 - [ ] **M11.9: one image reaches a served bus and an owned bus of the same class.** Ruled: the
       backend follows the bus. A bus with a service is reached only through it, by everyone; a bus
       without one is driven by the image that owns it. Today the choice is one per class per build
@@ -257,9 +257,9 @@ What the steps M11.8.6 to M11.9.3 of `roadmap.md` still have to settle.
         tasks (fan control, IMU reading, fan safety check), and all four tasks read the EEPROM at
         startup.
       - **What KickOS owes for it:** a per-image bus table from the composition, both backends linked,
-        no run-time cost when the bus is a constant; a grant of a DEVICE (bus, chip select, mode,
-        speed, read-only where asked) with the chip select taken from the board and not from CONFIG;
-        a transaction of several transfers under one chip select, its worst wait stated as one whole
+        no run-time cost when the bus is a constant; a grant of a DEVICE with its chip select taken
+        from the board and not from CONFIG, each client with its own mode and speed on it; a
+        transaction of several transfers under one chip select, its worst wait stated as one whole
         transaction; and a deadline on a client's request.
 - [ ] **The other I2C engines** (K64, F411, ESP32, C6, RT1062 LPI2C, XMC USIC, RP DesignWare) move onto
       the class front at their chip PRs: a folder `system/driver/<chip>/i2c/`, a namespace per hardware
@@ -343,8 +343,8 @@ listed only for what no emulator and no host test shows.
 
 - [ ] **A UART's own flow control.** A board row routes RTS and CTS, and no engine turns the controller's
       flow control on: `kos_uart_config` has no field for it.
-- [ ] A UART engine of the ESP parts, the STM32F4, the RX72M and the XMC4800 does not turn its block's clock on:
-      a task that opens a UART the console is not calls `kos_periph_enable` first. The K64F's and the PL011's do.
+- [ ] **`uartserve` and `uartserve_console` on esp32-wroom.** On esp32c6-wroom they have shown the set-up and the
+      transmitter of a UART served beside the console. Its bytes, both ways, need a wire on either board.
 - [ ] `kos_uart_open` by name takes its own board row where two share a UART. The I2C and SPI opens take the
       first row over the device, whichever name they were given.
 - [ ] `rootauth` wherever a capture of it exists, and `selftest` on teensy41, picopi and pizero2350: their
@@ -553,7 +553,7 @@ listed only for what no emulator and no host test shows.
 ### XMC4800 (xmc4800-relax)
 
 - [ ] The USIC UART engine programs a rate and a frame, and receives; today it runs the kernel's divisor
-      at 8N1, transmit only.
+      at 8N1, transmit only, so it opens the console's channel and no other.
 - [ ] A driver granted U1C0 setting its FDR, BRG and CCR through `kos_periph_reg_write` and echoing at
       its own baud through a loopback wire.
 - [ ] **The trace timestamps may be constant.** `arch_trace_now` reads the DWT cycle counter there, and in a bench

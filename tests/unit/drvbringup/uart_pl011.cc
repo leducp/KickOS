@@ -273,15 +273,21 @@ uint32_t kickos::pl011::clock_hz(uint32_t window)
 int32_t kickos::pl011::enable(uint32_t window)
 {
     g_enabled_at = window;
-    if (g_enable_rc == 0)
+    int32_t rc = g_enable_rc;
+    if (rc == 0)
+    {
+        rc = kickos::test::uart::block_enable(window);
+    }
+    if (rc == 0)
     {
         g_part.in_reset = false;
     }
-    return g_enable_rc;
+    return rc;
 }
 
 uint32_t mmio_read(uintptr_t addr, uint32_t width)
 {
+    kickos::test::uart::block_access();
     Part& part = part_at(addr);
     EXPECT_EQ(width, 4u);
     EXPECT_FALSE(part.in_reset) << "a register read of a block held in reset";
@@ -352,6 +358,7 @@ uint32_t mmio_read(uintptr_t addr, uint32_t width)
 
 void mmio_write(uintptr_t addr, uint32_t width, uint32_t value)
 {
+    kickos::test::uart::block_access();
     Part& part = part_at(addr);
     EXPECT_EQ(width, 4u);
     EXPECT_FALSE(part.in_reset) << "a register write of a block held in reset";

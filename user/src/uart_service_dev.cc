@@ -52,4 +52,24 @@ int32_t dev_drained(struct kos_uart* dev)
     return kos_uart_drained(dev);
 }
 
+int32_t dev_configure(struct kos_uart* dev, Shared* sh)
+{
+    uint16_t const window = dev->window;
+    if (kos_uart_close(dev) != 0)
+    {
+        driver::trap();
+    }
+    int32_t const rate = kos_uart_open_window(dev, window, sh->device, &sh->ask);
+    if (rate >= 0)
+    {
+        sh->ucfg = sh->ask;
+        return rate;
+    }
+    if (kos_uart_open_window(dev, window, sh->device, &sh->ucfg) < 0)
+    {
+        driver::trap();
+    }
+    return rate;
+}
+
 }

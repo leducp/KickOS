@@ -162,6 +162,11 @@ namespace kickos::uart
     {
     }
 
+    int32_t dev_configure(struct kos_uart*, Shared*)
+    {
+        return -KOS_ENOSYS;
+    }
+
     int32_t dev_drained(struct kos_uart*)
     {
         return 0;
@@ -302,7 +307,7 @@ namespace
         {
             kos_seam_reset();
             ctx_.window = K_PLACE;
-            ctx_.device = K_DEVICE;
+            ctx_.sh.device = K_DEVICE;
             g_open_place = K_PLACE;
             g_open_device = K_DEVICE;
             g_open_exits = true;
@@ -338,7 +343,7 @@ namespace
     TEST_F(UartWindow, an_instance_with_no_window_opens_no_place)
     {
         ctx_.window = KOS_TABLE_NONE;
-        ctx_.device = nullptr;
+        ctx_.sh.device = nullptr;
         g_open_place = KOS_TABLE_NONE;
         g_open_device = nullptr;
         EXPECT_EXIT(irq_thread(), ::testing::ExitedWithCode(0), "");
@@ -357,7 +362,7 @@ namespace
         g_open_exits = false;
         g_open_rc = 115200;
         uart::shared_init(&ctx_.sh);
-        ctx_.ucfg.stats = &ctx_.sh.stats;
+        ctx_.sh.ucfg.stats = &ctx_.sh.stats;
         g_bind_sees = &ctx_.sh;
         EXPECT_EXIT(irq_thread(), ::testing::ExitedWithCode(0), "");
         g_bind_sees = nullptr;
@@ -383,16 +388,30 @@ namespace
         in.device = K_DEVICE;
         in.line_count = 1;
         in.lines[0] = {40u, 3u};
+        in.console = 1u;
         uart::Ctx ctx;
         char const K_UP[] = "[uart] up\n";
         EXPECT_EQ(uart::ctx_init(&ctx, &in, 0u, K_UP), 0);
         EXPECT_EQ(ctx.announce, K_UP);
         EXPECT_EQ(ctx.window, 2u);
-        EXPECT_EQ(ctx.device, K_DEVICE);
-        EXPECT_EQ(ctx.ucfg.line_index, 3u);
+        EXPECT_EQ(ctx.sh.device, K_DEVICE);
+        EXPECT_EQ(ctx.sh.ucfg.line_index, 3u);
+        EXPECT_EQ(ctx.sh.ucfg.baud, 0u) << "the console keeps the boot console's rate";
 
         in.line_count = 0;
         EXPECT_EQ(uart::ctx_init(&ctx, &in, 0u, K_UP), 0);
-        EXPECT_EQ(ctx.ucfg.line_index, 0u) << "an instance with no line routes onto index 0";
+        EXPECT_EQ(ctx.sh.ucfg.line_index, 0u) << "an instance with no line routes onto index 0";
+    }
+
+    TEST(UartContext, an_instance_beside_the_console_announces_nothing_and_has_a_rate_of_its_own)
+    {
+        struct kos_driver_instance in = {};
+        uart::Ctx ctx;
+        EXPECT_EQ(uart::ctx_init(&ctx, &in, 0u, "[uart] up\n"), 0);
+        EXPECT_FALSE(ctx.console);
+        EXPECT_EQ(ctx.announce, nullptr);
+        EXPECT_EQ(ctx.sh.ucfg.baud, uart::KOS_UART_DEFAULT_BAUD);
+        EXPECT_EQ(uart::ctx_init(&ctx, &in, 9600u, "[uart] up\n"), 0);
+        EXPECT_EQ(ctx.sh.ucfg.baud, 9600u);
     }
 }

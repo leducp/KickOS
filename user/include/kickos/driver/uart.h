@@ -125,16 +125,16 @@ extern "C"
     //                 caller's task does not hold.
     //   -KOS_EBADF    a place that holds no device window.
     //   -KOS_EPERM    a register store the platform refused.
-    //   -KOS_EBUSY    a block the kernel holds, or a transmit path still busy at the bound.
+    //   -KOS_EBUSY    a transmit path still busy at the bound.
     //   -KOS_EIO      a block that does not answer: one that never left reset, or whose register
     //                 update never completes.
     //   -KOS_ENOTSUP  a frame, rate, clock or gate this platform cannot do: a parity its
     //                 controller cannot express, stick parity (MARK, SPACE) included.
-    // The K64's and the RP's PL011 backends turn their block on themselves and answer what
-    // kos_periph_enable does: -KOS_EBADF, -KOS_EBUSY, -KOS_EIO or -KOS_ENOTSUP, as above. ON THE
-    // STM32F411, THE RX72M, THE XMC4800, THE ESP32 AND THE ESP32-C6 A CALLER THAT OPENS A UART
-    // OTHER THAN THE CONSOLE'S CALLS kos_periph_enable ON ITS WINDOW FIRST: a block
-    // with no clock is refused with -KOS_ENOTSUP or -KOS_EBUSY, or opens and moves no byte.
+    // THE OPEN TURNS ITS BLOCK ON, clock and reset, before it reaches a register of it: the
+    // caller prepares nothing. The console's block is on since the boot and opens the same way.
+    // What kos_periph_enable refuses refuses the open: -KOS_EBADF, -KOS_EIO or -KOS_ENOTSUP, as
+    // above. THE XMC4800 BACKEND SETS NO RATE: a channel other than the console's leaves reset
+    // with none and is refused with -KOS_ENOTSUP.
     //
     // THE OPEN ROUTES THE PINS OF ITS BOARD DEVICE, each with the pad the board file states. A
     // channel no board device wires, or one of a board device over a device with no pins, keeps
@@ -267,8 +267,8 @@ extern "C"
     // through.
     //
     // RELEASES NOTHING: the device window and any ring block are still held after this returns. A
-    // block the open enabled through kos_periph_enable is disabled again, which on a chip whose
-    // bus gates it per privilege makes its registers fault until the next open. Flush FIRST,
+    // block the open turned on stays on, except on the K64F, whose bus gates it per privilege:
+    // there it is disabled again, and its registers fault until the next open. Flush FIRST,
     // because stopping the channel truncates a frame that is still shifting.
     int32_t kos_uart_close(struct kos_uart* u);
 

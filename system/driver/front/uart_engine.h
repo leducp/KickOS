@@ -10,6 +10,7 @@
 #include <kickos/driver/window.h>
 
 #include <kickos/poll_bound.h> // KICKOS_POLL_SPIN_MAX
+#include <kickos/sys.h>        // kos_periph_enable
 #include <kickos/sys/errno.h>
 
 #include <stdint.h>
@@ -34,6 +35,18 @@ namespace kickos::driver::front
             return -KOS_EBADF;
         }
         return 0;
+    }
+
+    // Turns the channel's block on, for a chip whose kos_periph_enable answers -KOS_EBUSY for the
+    // console's block alone: the boot started that one, and its driver opens it running.
+    inline int32_t uart_block_on(uint32_t window)
+    {
+        int32_t const enabled = kos_periph_enable(window);
+        if (enabled == -KOS_EBUSY)
+        {
+            return 0;
+        }
+        return enabled;
     }
 
     // kos_uart_flush by polling, KICKOS_POLL_SPIN_MAX tests at most.

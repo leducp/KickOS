@@ -55,6 +55,7 @@ namespace
 
 uint32_t mmio_read(uintptr_t addr, uint32_t width)
 {
+    kickos::test::uart::block_access();
     EXPECT_EQ(width, 4u);
     uintptr_t const reg = addr - BASE;
     if (reg == ru::SR_OFFSET)
@@ -82,6 +83,7 @@ uint32_t mmio_read(uintptr_t addr, uint32_t width)
 
 void mmio_write(uintptr_t addr, uint32_t width, uint32_t value)
 {
+    kickos::test::uart::block_access();
     EXPECT_EQ(width, 4u);
     uintptr_t const reg = addr - BASE;
     g_part.writes++;
@@ -125,6 +127,11 @@ void mmio_write(uintptr_t addr, uint32_t width, uint32_t value)
 
 extern "C"
 {
+    int kos_periph_enable(uint32_t place)
+    {
+        return kickos::test::uart::block_enable(place);
+    }
+
     uint32_t kos_periph_clock_hz(uint32_t place)
     {
         EXPECT_EQ(place, PLACE) << "the rate is asked of the place, never of an address";

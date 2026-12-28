@@ -17,6 +17,9 @@
 //       uint32_t writes();                  // its register writes and platform calls so far
 //       void receive_noisy(unsigned char);  // where flags_noise(PART): a byte with that flag alone
 //   };
+//
+// Where turns_on(PART), the bench's kos_periph_enable answers through block_enable, and its
+// register model reports each access to block_access.
 
 #ifndef KICKOS_TESTS_UNIT_COMMON_UART_CONTRACT_H
 #define KICKOS_TESTS_UNIT_COMMON_UART_CONTRACT_H
@@ -41,6 +44,36 @@ namespace kickos::test::uart
         int rc = 0;
     };
     inline Pins g_pins;
+
+    // The channel's block: off until the engine asks for it, or on since the boot.
+    struct Block
+    {
+        bool on = false;
+        int rc = 0;                    // what the kernel answers
+        uint32_t place = 0xFFFFFFFFu;  // where it was asked
+        uint32_t accesses = 0;
+        uint32_t early = 0;            // accesses made with the block off
+    };
+    inline Block g_block;
+
+    inline int block_enable(uint32_t place)
+    {
+        g_block.place = place;
+        if (g_block.rc == 0)
+        {
+            g_block.on = true;
+        }
+        return g_block.rc;
+    }
+
+    inline void block_access()
+    {
+        g_block.accesses++;
+        if (not g_block.on)
+        {
+            g_block.early++;
+        }
+    }
 
     // The raw device board_rows/board_devices.h wires, by its first row and by its second.
     constexpr char const* WIRED_RAW = "/raw/wired";
@@ -78,6 +111,19 @@ namespace kickos::test::uart
     constexpr bool routes_pins(Part part)
     {
         return part != Part::NS16550;
+    }
+
+    // Whether its block has a gate: the NS16550's machines have none.
+    constexpr bool turns_on(Part part)
+    {
+        return part != Part::NS16550;
+    }
+
+    // Whether its chip answers -KOS_EBUSY for the console's block. The K64F's and the RP's
+    // enable that one for its holder like any other.
+    constexpr bool console_is_busy(Part part)
+    {
+        return turns_on(part) and part != Part::K64 and part != Part::PL011;
     }
 
     // The receive counters its engine measures. The USIC engine receives nothing.
@@ -120,6 +166,7 @@ namespace kickos::test::uart
         {
             bench.power_on();
             g_pins = {};
+            g_block = {};
             cfg.stats = &stats;
             cfg.baud = Bench::BAUD;
             cfg.data_bits = 8u;
@@ -258,7 +305,7 @@ namespace kickos::test::uart
             uint32_t const writes = this->bench.writes();
             EXPECT_EQ(this->bench.open(&this->uart, &this->cfg, WIRED_RAW), -KOS_EACCES);
             EXPECT_EQ(this->uart.regs, 0u);
-            // These two turn their block on to read it, and that counts as a platform call.
+            // These two benches count the enable of the block, a platform call.
             if (TypeParam::PART != Part::K64 and TypeParam::PART != Part::PL011)
             {
                 EXPECT_EQ(this->bench.writes(), writes);
@@ -282,6 +329,50 @@ namespace kickos::test::uart
         EXPECT_TRUE(g_pins.routed.empty());
     }
 
+    TYPED_TEST_P(UartContract, an_open_turns_its_block_on_before_it_reaches_a_register)
+    {
+        if constexpr (turns_on(TypeParam::PART))
+        {
+            ASSERT_GT(this->bench.open(&this->uart, &this->cfg), 0);
+            EXPECT_EQ(g_block.place, this->uart.window) << "the block is named by its place";
+            EXPECT_GT(g_block.accesses, 0u);
+            EXPECT_EQ(g_block.early, 0u);
+            this->SetUp();
+            this->cfg.baud = 0u;
+            (void)this->bench.open(&this->uart, &this->cfg);
+            EXPECT_TRUE(g_block.on);
+            EXPECT_EQ(g_block.early, 0u) << "the divisor in place is read behind the enable too";
+        }
+    }
+
+    TYPED_TEST_P(UartContract, a_block_that_does_not_turn_on_refuses_the_open_with_no_register_reached)
+    {
+        if constexpr (turns_on(TypeParam::PART))
+        {
+            for (int const rc : {-KOS_EBADF, -KOS_EIO, -KOS_ENOTSUP})
+            {
+                this->SetUp();
+                this->uart.regs = 0xDEAD0000u;
+                g_block.rc = rc;
+                EXPECT_EQ(this->bench.open(&this->uart, &this->cfg, WIRED_RAW), rc);
+                EXPECT_EQ(this->uart.regs, 0u);
+                EXPECT_EQ(g_block.accesses, 0u) << rc;
+                EXPECT_TRUE(g_pins.routed.empty()) << rc;
+            }
+        }
+    }
+
+    TYPED_TEST_P(UartContract, the_console_s_block_is_opened_running)
+    {
+        if constexpr (console_is_busy(TypeParam::PART))
+        {
+            g_block.on = true;
+            g_block.rc = -KOS_EBUSY;
+            EXPECT_GT(this->bench.open(&this->uart, &this->cfg), 0);
+            EXPECT_NE(this->uart.regs, 0u);
+        }
+    }
+
     REGISTER_TYPED_TEST_SUITE_P(UartContract, a_refused_open_leaves_the_object_unbound,
                                 a_malformed_request_is_refused_unbound_before_any_write,
                                 a_place_with_no_device_window_is_refused_unbound_before_any_write,
@@ -292,7 +383,10 @@ namespace kickos::test::uart
                                 a_noisy_byte_is_delivered_and_counted_where_the_receiver_flags_it,
                                 an_open_routes_each_pin_of_its_row_with_the_row_s_word,
                                 a_pin_refused_refuses_the_open_with_nothing_written,
-                                a_board_name_no_row_carries_is_refused_with_no_pin_routed, a_channel_no_row_wires_keeps_its_pins);
+                                a_board_name_no_row_carries_is_refused_with_no_pin_routed, a_channel_no_row_wires_keeps_its_pins,
+                                an_open_turns_its_block_on_before_it_reaches_a_register,
+                                a_block_that_does_not_turn_on_refuses_the_open_with_no_register_reached,
+                                the_console_s_block_is_opened_running);
 }
 
 extern "C" int kos_pinmux_set(kos_pin_t pin, uint32_t word)

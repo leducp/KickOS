@@ -7,9 +7,8 @@
 // The instance arrives as a window place, so this one body serves any USART on the part.
 //
 // Clock gating belongs to the kernel: RCC (RM0383 sec.6.3.11, 6.3.12) is an
-// arch_reserved_blocks entry no domain can be granted, and arch_init has already clocked the
-// console channel before open() runs. Neither APB carries a bus-side supervisor-protect
-// register, so a granted window is live the moment it is granted.
+// arch_reserved_blocks entry no domain can be granted, so the open asks for the channel's gate
+// through kos_periph_enable. Neither APB carries a bus-side supervisor-protect register.
 //
 // THE PIN MUX LIVES IN GPIO, OUTSIDE THIS WINDOW: the open routes the pins of the channel's board
 // row through kos_pinmux_set, and leaves those of a channel no row wires as the console set them.
@@ -202,8 +201,7 @@ int32_t kos_uart_open_window(struct kos_uart* u, uint32_t window, char const* de
 
     // Settled before the first write: a rate refused leaves the channel as found.
     uint32_t brr = 0u;
-    // A divisor adopted keeps the oversampling it was written for.
-    uint32_t over8 = r32(regs + ru::CR1_OFFSET) & ru::CR1_OVER8;
+    uint32_t over8 = 0u;
     if (cfg->baud != 0u)
     {
         uint32_t const clk = kos_periph_clock_hz(window);
@@ -220,12 +218,22 @@ int32_t kos_uart_open_window(struct kos_uart* u, uint32_t window, char const* de
             return -KOS_ENOTSUP;
         }
         brr = static_cast<uint32_t>(nearest);
-        over8 = 0u;
         if (nearest < ru::BRR_MIN)
         {
             brr = ru::brr_over8(static_cast<uint32_t>(nearest));
             over8 = ru::CR1_OVER8;
         }
+    }
+
+    int32_t const on = kickos::driver::front::uart_block_on(window);
+    if (on != 0)
+    {
+        return on;
+    }
+    if (cfg->baud == 0u)
+    {
+        // A divisor adopted keeps the oversampling it was written for.
+        over8 = r32(regs + ru::CR1_OFFSET) & ru::CR1_OVER8;
     }
 
     // A divisor or frame change with a byte still in the shifter corrupts it on the wire,

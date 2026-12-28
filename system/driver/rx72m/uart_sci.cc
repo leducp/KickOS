@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// The RX72M SCI backend of the raw UART class <kickos/driver/uart.h>, for a channel the
-// kernel has clocked. The open routes the pins of the channel's board row, and leaves those of a
-// channel no row wires as the console set them.
+// The RX72M SCI backend of the raw UART class <kickos/driver/uart.h>. The open releases the
+// channel's module stop, routes the pins of its board row, and leaves those of a channel no row
+// wires as the console set them.
 //
 // Every function here touches the granted register window, so all of them run in the single
 // thread holding that grant. The register file is BYTE-mapped.
@@ -199,8 +199,12 @@ int32_t kos_uart_open_window(struct kos_uart* u, uint32_t window, char const* de
         }
     }
 
-    // The channel's module stop is released by arch_init, and the module-stop block is
-    // kernel-reserved.
+    // In module stop the registers take no access (sec.42.14.1 p.2314).
+    int32_t const on = kickos::driver::front::uart_block_on(window);
+    if (on != 0)
+    {
+        return on;
+    }
 
     // Wait out the byte in flight: a divisor or frame change with a frame still shifting
     // corrupts it on the wire, and the kernel banner is normally still draining here.

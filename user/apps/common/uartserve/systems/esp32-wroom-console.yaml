@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: CECILL-C
+# Copyright (c) 2026 Philippe Leduc
+#
+# The packaged lx6uart twice: the instance `stdout` names takes the console, the other serves UART1.
+
+version: 1
+stdout: /svc/console
+ends: main
+accepts: [no_protection, no_privilege_split]
+
+tasks:
+  - name: console
+    driver: lx6uart
+    devices: [/raw/console]
+    lines: { irq: /raw/console/irq }
+    core: 0
+    serves: /svc/console
+    priority: 12
+
+  - name: uart1
+    driver: lx6uart
+    devices: [/raw/uart1]
+    lines: { irq: /raw/uart1/irq }
+    core: 0
+    serves: /dev/uart1
+    priority: 12
+
+  - name: main
+    program: main
+    priority: 2
+    ceiling: 2
+    uses: [{ path: /dev/uart1, rights: [write, read, config] }]

@@ -24,7 +24,7 @@ from test_arms import (
     MANIFESTS, ON_REQUEST, ON_REQUEST_SERVING, PLAIN_DRIVER, PLATFORM, PORTS, REGION_POOLS, RIGHTS_HEADER, RIGHT_BITS, RP_AMP,
     RP_CONSOLES, RP_MANIFEST, RP_OWN_CONSOLE, RP_PAIR, RP_WATCHER, SINK_REQUEST, SLOT_BITS, SYSTEMS, TREE, XMC_HOSTED,
     XMC_KERNEL_CONSOLE, XMC_PROTECTION,
-    XMC_SSC_BLOCK, amp_of,
+    XMC_SSC_BLOCK, XMC_UART_BESIDE, XMC_UART_CONFIG, amp_of,
     defaulted, manifest_of, mutate, read, write,
 )
 
@@ -120,6 +120,16 @@ class Emitted(unittest.TestCase):
         # The ready endpoint, by its place in the create's list, which is its place in the layout.
         every = source[source.index("#if KOS_TABLE_ALL\n"):source.index("#elif KOS_TABLE_ONE == 0\n")]
         self.assertEqual(re.findall(r"\.ready = (\d+),", every)[:2], ["3", "1"])
+
+    def test_a_uart_driver_stdout_does_not_name_takes_no_console(self):
+        for edits, console in (([], True), (XMC_UART_BESIDE, False)):
+            with self.subTest(console=console):
+                refusals, table, path, manifest = self.table("xmc4800-relax.yaml", edits, [XMC_UART_CONFIG])
+                self.assertEqual(refusals, [])
+                source = emit.render(table, "xmc4800-relax.yaml")
+                self.assertEqual(table.tasks[0].console, console)
+                for figure in ("KOS_TABLE_TASK_CONSOLE", "KOS_DECL_CONSOLE", "    .console = 1,\n"):
+                    self.assertEqual(figure in source, console, figure)
 
     def test_a_driver_task_carries_its_ring_block_and_whether_it_takes_the_console(self):
         refusals, table, path, manifest = self.table("xmc4800-relax.yaml")

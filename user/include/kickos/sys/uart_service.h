@@ -76,6 +76,16 @@ struct Shared
     // IRQ thread empties it.
     Atomic<uint32_t, Order::RELAXED> flush_req;
     Atomic<uint32_t, Order::RELAXED> flush_ack;
+    // What the IRQ thread opened the device with, and the /raw path of its window, null for none.
+    struct kos_uart_config ucfg;
+    char const* device;
+    // The configure handshake: the service thread writes `ask` then configure_req, the IRQ thread
+    // `configured`, `rx_stale` then configure_ack, on which the service thread parks.
+    driver::Latch configure_req;
+    driver::Latch configure_ack;
+    struct kos_uart_config ask;
+    int32_t configured; // the rate, or the refusal
+    uint32_t rx_stale;  // the bytes in the RX ring from before the new setting
     uint8_t tx_buf[KOS_UART_TX_SIZE];
     uint8_t rx_buf[KOS_UART_RX_SIZE];
 };
@@ -91,15 +101,13 @@ static_assert(KOS_UART_TX_SIZE >= 2 and (KOS_UART_TX_SIZE & (KOS_UART_TX_SIZE - 
 // Lay out the block. Not thread-safe: call it before either thread exists.
 void shared_init(Shared* s);
 
-// The whole granted block: the shared rings plus the class config the IRQ thread opens the
-// device with. Every thread reaches it through its thread ARG.
+// The whole granted block. Every thread reaches it through its thread ARG.
 struct Ctx
 {
     struct Shared sh;
-    struct kos_uart_config ucfg;
     uint16_t window;      // the instance's register window, by place in the IRQ thread's list
-    char const* device;   // that window's /raw path, null for none
-    char const* announce; // the line the service thread writes first
+    bool console;         // the instance takes the console
+    char const* announce; // the line the service thread writes first, null for none
 };
 
 static_assert(sizeof(Ctx) <= KOS_UART_BLOCK_SIZE,
@@ -111,8 +119,13 @@ static_assert(sizeof(Ctx) <= KOS_UART_BLOCK_SIZE,
 constexpr uint16_t KOS_UART_READY_OFFSET =
     static_cast<uint16_t>(offsetof(Ctx, sh) + offsetof(Shared, ready));
 
+// The rate of a UART that is not the console until a client configures it, at 8N1.
+constexpr uint32_t KOS_UART_DEFAULT_BAUD = 115200u;
+
 // Lay out the block and fill the class config from the instance at `fallback_baud`; 0 there
-// means "keep the divisor the boot console left", not "0 baud".
+// means "keep the divisor the boot console left", not "0 baud", and is KOS_UART_DEFAULT_BAUD for an
+// instance that does not take the console, which also writes no `announce`: its line belongs to
+// whatever is wired there.
 int ctx_init(Ctx* ctx, struct kos_driver_instance const* in, uint32_t fallback_baud,
              char const* announce);
 
@@ -158,6 +171,32 @@ template <typename Uart>
 int32_t dev_drained(Uart*)
 {
     return 0;
+}
+
+// Close the device and open it with sh->ask, or with sh->ucfg again where that is refused. Returns
+// the rate or the refusal. Declared ahead of the template for the same reason as irq_pass.
+int32_t dev_configure(struct kos_uart* dev, Shared* sh);
+
+// Pairs with the irq_pass arm above: such a backend has no rate and no frame.
+template <typename Uart>
+int32_t dev_configure(Uart*, Shared*)
+{
+    return -KOS_ENOSYS;
+}
+
+// The IRQ thread's half of the configure handshake. Returns whether a request was pending.
+template <typename Uart>
+bool configure_answer(Uart& dev, Shared* sh)
+{
+    uint32_t const req = sh->configure_req.load();
+    if (req == sh->configure_ack.load())
+    {
+        return false;
+    }
+    sh->configured = dev_configure(&dev, sh);
+    sh->rx_stale = kos_byte_ring_used(&sh->rx);
+    (void)driver::ready_set(&sh->configure_ack, req);
+    return true;
 }
 
 // The IRQ thread's half of the flush handshake, run after each pass: one test of the device
@@ -223,7 +262,8 @@ void irq_loop(Uart& dev, Shared* sh)
         bool const tx_had_work = (kos_byte_ring_used(&sh->tx) != 0u);
         irq_pass(&dev, sh);
         bool const flushed = flush_answer(dev, sh);
-        if (rx_progress(&sh->stats) == rx_before and not tx_had_work and not flushed)
+        bool const configured = configure_answer(dev, sh);
+        if (rx_progress(&sh->stats) == rx_before and not tx_had_work and not flushed and not configured)
         {
             // A doorbell with an empty ring, or a stray raise.
             kos_counter_increment(&sh->stats.irq_spurious, 1u);
@@ -239,7 +279,7 @@ template <typename Uart>
 void irq_thread(Ctx* ctx)
 {
     Uart dev;
-    int32_t const opened = kos_uart_open_window(&dev, ctx->window, ctx->device, &ctx->ucfg);
+    int32_t const opened = kos_uart_open_window(&dev, ctx->window, ctx->sh.device, &ctx->sh.ucfg);
     if (opened < 0)
     {
         driver::trap();
@@ -258,6 +298,11 @@ void announce(Shared* sh, char const* s);
 // both drained, -KOS_EBUSY when either budget expired first, the IRQ thread being dead included.
 int32_t flush(Shared* sh);
 
+// The service thread's configure: what is queued sent at the old setting (flush), the new one
+// opened by the IRQ thread, and the bytes received before it dropped. Returns the rate, or a
+// negative kos_errno with the old setting still in force.
+int32_t configure(Shared* sh, struct kos_uart_req const& req);
+
 // The UART transport of <kickos/sys/console_service.h>. A UART drains whether or not anything
 // is listening, so a blocking write is bounded and no mode bit is required; bytes that left
 // the ring sit in the device's FIFO and shifter, which only the IRQ thread can drain; TX loss
@@ -267,6 +312,7 @@ struct Transport
     static constexpr uint32_t MODE_REQUIRED = 0u;
     static int32_t flush(Shared* sh) { return uart::flush(sh); }
     static uint32_t tx_lost(Shared const*) { return 0u; }
+    static int32_t configure(Shared* sh, struct kos_uart_req const& req) { return uart::configure(sh, req); }
 };
 
 // The service thread entry: its ARG is the Ctx the bring-up granted. Replies out of ring state

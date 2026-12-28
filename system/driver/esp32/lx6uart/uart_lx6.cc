@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// ESP32 (Xtensa LX6) UART open, for a channel the ROM or the kernel has already brought up.
+// ESP32 (Xtensa LX6) UART open, which turns the channel's clock on and releases its reset.
 // Everything below open is the family body in system/driver/espuart. Register facts: ESP32 TRM v5.8
 // ch.19, via arch/xtensa/chip/esp32/regs/uart.h.
 
@@ -76,10 +76,7 @@ int32_t kos_uart_open_window(struct kos_uart* u, uint32_t window, char const* de
     }
 
     // Settled before the first write: a rate refused leaves the channel as found.
-    uint32_t const conf0_found = r32(regs + ru::OFF_CONF0);
-    uint32_t conf0 = (conf0_found & ~eu::CONF0_FRAME_MASK) | frame;
     uint32_t clkdiv16 = 0u;
-    bool divisor_moves = false;
     if (cfg->baud != 0u)
     {
         uint32_t const clk = kos_periph_clock_hz(window);
@@ -93,6 +90,19 @@ int32_t kos_uart_open_window(struct kos_uart* u, uint32_t window, char const* de
         {
             return -KOS_ENOTSUP;
         }
+    }
+
+    int32_t const on = kickos::driver::front::uart_block_on(window);
+    if (on != 0)
+    {
+        return on;
+    }
+
+    uint32_t const conf0_found = r32(regs + ru::OFF_CONF0);
+    uint32_t conf0 = (conf0_found & ~eu::CONF0_FRAME_MASK) | frame;
+    bool divisor_moves = false;
+    if (cfg->baud != 0u)
+    {
         divisor_moves = eu::clkdiv16_of(r32(regs + ru::OFF_CLKDIV)) != clkdiv16;
         // A programmed divisor was computed against APB, the one clock the kernel reports, so
         // the open selects it; an adopted divisor keeps the select it was found with.
