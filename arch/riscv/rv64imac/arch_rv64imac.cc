@@ -44,7 +44,8 @@ extern "C" void kfault_terminate(void) __attribute__((noreturn));
 //   no longer asserted for that line, or 0 where nothing is left to claim.
 // - arch_rv_hw_mask and arch_rv_hw_unmask: the line gated at the controller for this hart.
 // - arch_rv_hw_unmask: the line's claim completed, and every store made before the call ordered
-//   ahead of the store that lets the line interrupt again (arch_irq_unmask in arch.h).
+//   ahead of the store that lets the line interrupt again (arch_irq_unmask in arch.h). It runs on
+//   an open line too, after a handler that did not mask it.
 extern "C" int arch_rv_hw_init(void);
 extern "C" void arch_rv_hw_mask(int line);
 extern "C" void arch_rv_hw_unmask(int line);
@@ -714,6 +715,11 @@ void kickos_rv64_isr_dispatch(void* frame)
         if (line > 0)
         {
             kickos_isr_irq(line);
+            // The line of the pins stays open, and nothing rearms it: its claim ends here.
+            if ((g_irq_row[arch_cpu_id()].unmasked[line_word(line)].load() & line_bit(line)) != 0u)
+            {
+                arch_rv_hw_unmask(line);
+            }
         }
         return;
     }
