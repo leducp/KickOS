@@ -42,7 +42,7 @@ namespace kickos::driver::front
         {
             return bad;
         }
-        *found = {kos_device_window_regs(window), 0u, static_cast<uint16_t>(window), cfg->stats};
+        *found = {kos_device_window_regs(window), 0u, static_cast<uint16_t>(window), 0u, cfg->stats};
         if (found->regs == 0u)
         {
             return -KOS_EBADF;

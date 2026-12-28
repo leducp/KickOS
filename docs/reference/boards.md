@@ -315,8 +315,9 @@ and gates on CDC host-drain, so app/boot output is dropped; UART0 does not.
     turns them off, and the type is the physical address's.
   - The core has no Sstc. The timer is the CLINT's supervisor comparator, and a store to it needs a fence
     before the core stops seeing the interrupt it withdrew.
-  - The part has 101 PLIC sources and the RV64 backend keeps 32 lines, so no device names a line and the console
-    is polled.
+  - Its 16550 drops a write to `LCR` while it is busy, which one unread character makes it, and raises an
+    interrupt `IER` does not gate. The driver and the kernel set the divisor with the receiver off its pin and
+    read each such write back (`arch/riscv/chip/cv1800b/regs/ns16550.h`).
 - **`qemu-riscv64` AND `qemu-riscv64-sv48` ARE EMULATED ONLY, and nothing on this bench can change
   that.** There is no rv64 silicon here, so every rv64 claim in this file is emulator-grade: both
   postures are witnessed by `qemu-system-riscv64` 11.0.3 with `-M virt -bios none` under TCG and by
@@ -1073,7 +1074,7 @@ kernel console). A board with a console driver also builds one composition per d
 `user/apps/common/selftest/console.yaml.in` filled from its row of `consoles.cmake`, with
 the driver at priority 30 and `main` under a ceiling of 30: `k64uartirq` on `frdmk64f`,
 `xmcuartirq` on `xmc4800-relax`, `f4uartirq` on `f411disco` and `blackpill`, `lx6uart` on
-`esp32-wroom`, `c6uart` on `esp32c6-wroom`, `rxsci` on `rx72m`, `ns16550irq` on `qemu-riscv64`,
+`esp32-wroom`, `c6uart` on `esp32c6-wroom`, `rxsci` on `rx72m`, `ns16550irq` on `qemu-riscv64` and `milkv-duo`,
 `pl011uart` on `qemu-arm64`, `picopi` and `pizero2350`,
 the USB device consoles `rpusb` on `picopi` and `pizero2350` and `rt1062usb` on `teensy41`, and
 `simcon` on the sim. Each

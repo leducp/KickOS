@@ -3,6 +3,8 @@
 //
 // The 16550 backend of <kickos/driver/uart.h>; see uart_ns16550.h.
 //
+// kos_uart.engine_word holds the divisor: a flush cannot ask the part for it, whose LCR may be closed.
+//
 // Nothing here reads IIR: that read drops a pending transmit-empty interrupt (Table 5), so one
 // taken between its raise and its service would lose the wake.
 
@@ -70,23 +72,110 @@ namespace
         return true;
     }
 
-    uint32_t read_divisor(uintptr_t regs)
+#if KICKOS_NS16550_LCR_NEEDS_IDLE
+    // The rate in place cannot be read before LCR opens, so these waits are bounded by the slowest
+    // one: a character of the longest frame at DIVISOR_MAX, for each FIFO place and the shifter.
+    constexpr uint32_t IDLE_STEPS_PER_S = 1000u;
+    constexpr uint32_t IDLE_STEPS = static_cast<uint32_t>(
+        (ns::TX_FIFO_DEPTH + 1u) * 12ull * 16u * DIVISOR_MAX * IDLE_STEPS_PER_S / ns::CLOCK_HZ + 1u);
+
+    void idle_step(void)
+    {
+        kos_sleep_for(kos_ms(1000u / IDLE_STEPS_PER_S));
+    }
+
+    // The transmitter drained: the loopback lcr_set needs holds its pin at mark.
+    bool tx_drain(uintptr_t regs)
+    {
+        for (uint32_t steps = 0; (ns::rd(regs, ns::REG_LSR) & ns::LSR_TEMT) == 0u; steps++)
+        {
+            if (steps == IDLE_STEPS)
+            {
+                return false;
+            }
+            idle_step();
+        }
+        return true;
+    }
+
+    // Needs the loopback, and the transmitter drained. The idle check does not replace the read back:
+    // a start bit already in the receiver makes the part busy after it. The receive FIFO is reset and
+    // not read, RBR being the divisor while DLAB is set.
+    bool lcr_set(uintptr_t regs, uint32_t value)
+    {
+        for (uint32_t steps = 0; steps < IDLE_STEPS; steps++)
+        {
+            if ((ns::rd(regs, ns::REG_USR) & ns::USR_BUSY) == 0u)
+            {
+                ns::wr(regs, ns::REG_LCR, value);
+                if (ns::rd(regs, ns::REG_LCR) == value)
+                {
+                    return true;
+                }
+            }
+            // Clears the interrupt of a write the part dropped.
+            (void)ns::rd(regs, ns::REG_USR);
+            ns::wr(regs, ns::REG_FCR, ns::FCR_ENABLE | ns::FCR_RX_RESET);
+            idle_step();
+        }
+        return false;
+    }
+
+    // Takes the receiver off its pin until the caller's store to MCR.
+    uint32_t loopback_enter(uintptr_t regs)
+    {
+        uint32_t const mcr = ns::rd(regs, ns::REG_MCR);
+        ns::wr(regs, ns::REG_MCR, mcr | ns::MCR_LOOP);
+        return mcr;
+    }
+
+    void loopback_leave(uintptr_t regs, uint32_t mcr)
+    {
+        ns::wr(regs, ns::REG_MCR, mcr);
+    }
+#else
+    bool tx_drain(uintptr_t)
+    {
+        return true;
+    }
+
+    uint32_t loopback_enter(uintptr_t)
+    {
+        return 0;
+    }
+
+    void loopback_leave(uintptr_t, uint32_t) {}
+
+    bool lcr_set(uintptr_t regs, uint32_t value)
+    {
+        ns::wr(regs, ns::REG_LCR, value);
+        return true;
+    }
+#endif
+
+    bool read_divisor(uintptr_t regs, uint32_t* out)
     {
         uint32_t const lcr = ns::rd(regs, ns::REG_LCR);
-        ns::wr(regs, ns::REG_LCR, lcr | ns::LCR_DLAB);
+        if (not lcr_set(regs, lcr | ns::LCR_DLAB))
+        {
+            return false;
+        }
         uint32_t const high = ns::rd(regs, ns::REG_DLM);
         uint32_t const divisor = (high << 8) | (ns::rd(regs, ns::REG_DLL) & 0xFFu);
-        ns::wr(regs, ns::REG_LCR, lcr);
-        return divisor & DIVISOR_MAX;
+        *out = divisor & DIVISOR_MAX;
+        return lcr_set(regs, lcr);
     }
 
     // Leaves LCR as `frame`, DLAB clear.
-    void write_divisor_and_frame(uintptr_t regs, uint32_t divisor, uint32_t frame)
+    bool write_divisor_and_frame(uintptr_t regs, uint32_t divisor, uint32_t frame)
     {
-        ns::wr(regs, ns::REG_LCR, frame | ns::LCR_DLAB);
+        if (not lcr_set(regs, frame | ns::LCR_DLAB))
+        {
+            return false;
+        }
         ns::wr(regs, ns::REG_DLL, divisor & 0xFFu);
         ns::wr(regs, ns::REG_DLM, divisor >> 8);
-        ns::wr(regs, ns::REG_LCR, frame);
+        return lcr_set(regs, frame);
     }
 
     int32_t rate_of(uint32_t clk, uint32_t divisor)
@@ -134,12 +223,6 @@ namespace
         return lsr;
     }
 
-    // One character at the divisor in place. Reads it through DLAB, which only moves the address
-    // decode (8.6.2): the transmitter shifts on.
-    kos_duration_t char_time(uintptr_t regs)
-    {
-        return kickos::driver::front::uart_char_time(16ull * read_divisor(regs), ns::CLOCK_HZ);
-    }
 
     void tx_int_set(uintptr_t regs, bool on)
     {
@@ -184,29 +267,51 @@ int32_t open_window(struct kos_uart* u, uint32_t window, char const*,
         }
         divisor = static_cast<uint32_t>(nearest);
     }
-    else
+    if (not tx_drain(regs))
     {
-        divisor = read_divisor(regs);
+        return -KOS_EBUSY;
+    }
+    uint32_t const mcr = loopback_enter(regs);
+    uint32_t in_place = 0;
+    if (not read_divisor(regs, &in_place))
+    {
+        loopback_leave(regs, mcr);
+        return -KOS_EBUSY;
+    }
+    if (cfg->baud == 0u)
+    {
+        divisor = in_place;
     }
     // Ahead of the wait: a stopped baud generator never drains its transmitter.
     int32_t const rate = rate_of(clk, divisor);
     if (rate < 0)
     {
+        loopback_leave(regs, mcr);
         return rate;
     }
 
     // What the open reads off LSR belongs to whoever ran before: counted nowhere.
     struct kos_uart_stats before = {};
     found.stats = &before;
+    found.engine_word = static_cast<uint16_t>(in_place);
     if (flush(&found) != 0)
     {
+        loopback_leave(regs, mcr);
         return -KOS_EBUSY;
     }
 
     // No source is armed until the channel below is configured.
     ns::wr(regs, ns::REG_IER, 0);
-    write_divisor_and_frame(regs, divisor, frame);
+    if (not write_divisor_and_frame(regs, divisor, frame))
+    {
+        loopback_leave(regs, mcr);
+        return -KOS_EBUSY;
+    }
     ns::wr(regs, ns::REG_FCR, ns::FCR_ENABLE | ns::FCR_RX_RESET | ns::FCR_TX_RESET);
+#if KICKOS_NS16550_LCR_NEEDS_IDLE
+    // Clears a character timeout the FIFO reset leaves raised with no character behind it.
+    (void)ns::rd(regs, ns::REG_RBR);
+#endif
     ns::wr(regs, ns::REG_MCR, ns::MCR_DTR | ns::MCR_RTS);
     // An overrun latched before the reset above, and a character framed across the divisor
     // change: its tag would leave on a bare read and the character be delivered as good.
@@ -215,6 +320,7 @@ int32_t open_window(struct kos_uart* u, uint32_t window, char const*,
 
     u->regs = regs;
     u->window = static_cast<uint16_t>(window);
+    u->engine_word = static_cast<uint16_t>(divisor);
     u->stats = cfg->stats;
     kos_uart_stats_measure(u->stats, KOS_UART_STAT_RX_BYTES | KOS_UART_STAT_RX_DROPPED
                                          | KOS_UART_STAT_RX_FRAMING | KOS_UART_STAT_RX_PARITY);
@@ -278,7 +384,9 @@ int32_t drained(struct kos_uart* u)
 // unless the baud generator is stopped.
 int32_t flush(struct kos_uart* u)
 {
-    return kickos::driver::front::uart_flush_timed(u, char_time(u->regs), ns::TX_FIFO_DEPTH + 1u);
+    return kickos::driver::front::uart_flush_timed(
+        u, kickos::driver::front::uart_char_time(16ull * u->engine_word, ns::CLOCK_HZ),
+        ns::TX_FIFO_DEPTH + 1u);
 }
 
 // A 16550 has no transmit or receive enable: this only silences its interrupts.

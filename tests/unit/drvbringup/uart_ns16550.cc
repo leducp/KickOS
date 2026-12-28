@@ -2,10 +2,13 @@
 // Copyright (c) 2026 Philippe Leduc
 //
 // The NS16550 backend of <kickos/driver/uart.h> (system/driver/ns16550/uart_ns16550.cc) over a
-// model of the part at byte spacing, as the PC16550D data sheet SNLS378C states it: DLL and DLM
-// behind LCR.DLAB, a 16-byte transmit FIFO ahead of a shift register, a receive FIFO whose
-// characters carry their PE, FE and BI, and an LSR whose read clears OE and the tags it shows.
-// Time passes in kos_sleep_for alone.
+// model of the part as the PC16550D data sheet SNLS378C states it, at the spacing, width, clock and
+// FIFO depth of the chip the build names: DLL and DLM behind LCR.DLAB, a transmit FIFO ahead of a
+// shift register, a receive FIFO whose characters carry their PE, FE and BI, and an LSR whose read
+// clears OE and the tags it shows. Time passes in kos_sleep_for alone.
+//
+// KICKOS_NS16550_LCR_NEEDS_IDLE adds the CV1800B's rule: a write to LCR on a busy part is dropped
+// and raises an interrupt only a read of USR clears, and the loopback takes the receiver off its pin.
 
 #include <kickos/driver/uart.h>
 #include <kickos/io/mmio.h>
@@ -34,6 +37,28 @@ namespace
     constexpr uint32_t PLACE = 2u;
     using namespace kickos::ns16550;
 
+    // What the chip's clock makes of the rates asked for below.
+    struct Rate
+    {
+        uint32_t divisor;
+        int32_t baud;
+    };
+#if KICKOS_NS16550_LCR_NEEDS_IDLE
+    constexpr Rate AT_115200 = {14u, 111607};
+    constexpr Rate AT_100000 = {16u, 97656};
+    constexpr Rate AT_9600 = {163u, 9585};
+    constexpr Rate AT_50 = {31250u, 50};
+    constexpr uint32_t DIVISOR_0_BAUD = 4000000u;
+    constexpr uint32_t DIVISOR_1_BAUD = 1200000u;
+#else
+    constexpr Rate AT_115200 = {2u, 115200};
+    constexpr Rate AT_100000 = {2u, 115200};
+    constexpr Rate AT_9600 = {24u, 9600};
+    constexpr Rate AT_50 = {4608u, 50};
+    constexpr uint32_t DIVISOR_0_BAUD = 1000000u;
+    constexpr uint32_t DIVISOR_1_BAUD = 230400u;
+#endif
+
     struct Rx
     {
         uint8_t byte;
@@ -56,6 +81,15 @@ namespace
         std::deque<Rx> rx;
         uint32_t writes = 0;
         uint32_t sleeps = 0;
+        // Characters the host still sends, one for each a sleep lasts.
+        uint32_t host_sends = 0;
+        bool busy_interrupt = false;
+        uint32_t lcr_dropped = 0;
+        // A start bit reaches the receiver just after this many more reads of USR.
+        uint32_t starts_after_usr = 0;
+        bool shifting_in = false;
+        // A receive FIFO reset over a character left its timeout raised.
+        bool timeout_left = false;
         // A character received over a full FIFO just before the next FCR write.
         bool overrun_at_fcr = false;
         // A character received with these tags just after the next FCR write.
@@ -68,8 +102,25 @@ namespace
             return static_cast<int64_t>(10u * 16u * divisor * 1000000000ull / CLOCK_HZ);
         }
 
+        bool receiving() const { return host_sends != 0u and (mcr & 0x10u) == 0u; }
+
+        bool busy() const
+        {
+            return tx_fifo != 0u or tx_shifting or not rx.empty() or receiving() or shifting_in;
+        }
+
         void shift_one()
         {
+            if (shifting_in)
+            {
+                shifting_in = false;
+                rx.push_back({0x55u, 0u});
+            }
+            if (receiving())
+            {
+                host_sends--;
+                rx.push_back({0x55u, 0u});
+            }
             tx_shifting = false;
             if (tx_fifo != 0u)
             {
@@ -98,15 +149,28 @@ void kos_sleep_for(kos_duration_t d)
 
 uint32_t mmio_read(uintptr_t addr, uint32_t width)
 {
-    EXPECT_EQ(width, 1u) << "the chip states byte accesses";
+    EXPECT_EQ(width * 8u, REG_BITS);
     uintptr_t const reg = addr - BASE;
     bool const dlab = (g_part.lcr & LCR_DLAB) != 0u;
+#if KICKOS_NS16550_LCR_NEEDS_IDLE
+    if (reg == REG_USR)
+    {
+        g_part.busy_interrupt = false;
+        bool const busy = g_part.busy();
+        if (g_part.starts_after_usr != 0u and --g_part.starts_after_usr == 0u)
+        {
+            g_part.shifting_in = true;
+        }
+        return busy;
+    }
+#endif
     if (reg == REG_THR and dlab)
     {
         return g_part.dll;
     }
     if (reg == REG_THR)
     {
+        g_part.timeout_left = false;
         if (g_part.rx.empty())
         {
             return 0u;
@@ -160,7 +224,7 @@ uint32_t mmio_read(uintptr_t addr, uint32_t width)
 
 void mmio_write(uintptr_t addr, uint32_t width, uint32_t value)
 {
-    EXPECT_EQ(width, 1u) << "the chip states byte accesses";
+    EXPECT_EQ(width * 8u, REG_BITS);
     uintptr_t const reg = addr - BASE;
     uint8_t const v = static_cast<uint8_t>(value);
     bool const dlab = (g_part.lcr & LCR_DLAB) != 0u;
@@ -193,6 +257,10 @@ void mmio_write(uintptr_t addr, uint32_t width, uint32_t value)
         g_part.fcr = v;
         if ((v & 0x02u) != 0u)
         {
+            if (KICKOS_NS16550_LCR_NEEDS_IDLE != 0 and not g_part.rx.empty())
+            {
+                g_part.timeout_left = true;
+            }
             g_part.rx.clear();
         }
         if ((v & 0x04u) != 0u)
@@ -204,6 +272,11 @@ void mmio_write(uintptr_t addr, uint32_t width, uint32_t value)
             g_part.rx.push_back({0x55u, g_part.tagged_after_fcr});
             g_part.tagged_after_fcr = 0u;
         }
+    }
+    else if (reg == REG_LCR and KICKOS_NS16550_LCR_NEEDS_IDLE != 0 and g_part.busy())
+    {
+        g_part.busy_interrupt = true;
+        g_part.lcr_dropped++;
     }
     else if (reg == REG_LCR)
     {
@@ -225,7 +298,7 @@ namespace
     {
         kickos::test::g_window = {PLACE, BASE, 0x100u, KOS_WINDOW_DEVICE, nullptr};
         g_part = Part{};
-        g_part.dll = 2u; // 115200 from the chip's 3686400 Hz
+        g_part.dll = AT_115200.divisor;
         g_part.lcr = LCR_WLS_8;
     }
 
@@ -234,7 +307,11 @@ namespace
         static constexpr kickos::test::uart::Part PART = kickos::test::uart::Part::NS16550;
         static constexpr uint32_t BAUD = 115200u;
         static constexpr kickos::test::uart::RateEdge EDGES[] = {
+#if KICKOS_NS16550_LCR_NEEDS_IDLE
+            {1041666u, 781250, 1041667u}, {24u, 24, 23u}, {90000u, 91911, 0u}};
+#else
             {153600u, 115200, 153601u}, {4u, 4, 3u}, {90000u, 76800, 0u}};
+#endif
 
         void power_on() { part_reset(); }
 
@@ -258,6 +335,15 @@ namespace
       protected:
         void SetUp() override { part_reset(); }
 
+        void TearDown() override
+        {
+            EXPECT_EQ(g_part.lcr_dropped, lcr_drops_) << "a busy part was sent an LCR write";
+            EXPECT_FALSE(g_part.busy_interrupt);
+            EXPECT_FALSE(g_part.timeout_left) << "an interrupt with no character behind it storms";
+        }
+
+        uint32_t divisor() const { return (static_cast<uint32_t>(g_part.dlm) << 8) | g_part.dll; }
+
         int32_t open(uint32_t baud)
         {
             cfg_.stats = &stats_;
@@ -267,6 +353,7 @@ namespace
 
         uint32_t count(kos_counter_t const& c) const { return kos_counter_load(&c); }
 
+        uint32_t lcr_drops_ = 0;
         struct kos_uart_stats stats_ = {};
         struct kos_uart uart_ = {};
         struct kos_uart_config cfg_ = {.stats = nullptr,
@@ -281,7 +368,7 @@ namespace
 
     TEST_F(Ns16550, an_open_arms_receive_and_line_status_alone)
     {
-        EXPECT_EQ(open(115200u), 115200);
+        EXPECT_EQ(open(115200u), AT_115200.baud);
         EXPECT_EQ(count(stats_.measured), KOS_UART_STAT_RX_BYTES | KOS_UART_STAT_RX_DROPPED
                                               | KOS_UART_STAT_RX_FRAMING | KOS_UART_STAT_RX_PARITY)
             << "the part flags no noise";
@@ -290,26 +377,24 @@ namespace
         EXPECT_EQ(g_part.fcr, (FCR_ENABLE | FCR_RX_RESET | FCR_TX_RESET));
         EXPECT_EQ(g_part.mcr, (MCR_DTR | MCR_RTS));
         EXPECT_EQ(g_part.lcr, LCR_WLS_8) << "DLAB left set turns THR into the divisor";
-        EXPECT_EQ(g_part.dll, 2u);
-        EXPECT_EQ(g_part.dlm, 0u);
+        EXPECT_EQ(divisor(), AT_115200.divisor);
     }
 
     TEST_F(Ns16550, an_open_takes_the_nearest_divisor_and_reports_its_rate)
     {
-        EXPECT_EQ(open(100000u), 115200) << "3686400 / (16 x 100000) rounds to 2";
-        EXPECT_EQ(g_part.dll, 2u);
-        EXPECT_EQ(open(9600u), 9600);
-        EXPECT_EQ(g_part.dll, 24u);
-        EXPECT_EQ(open(50u), 50);
-        EXPECT_EQ(g_part.dll, 0x00u);
-        EXPECT_EQ(g_part.dlm, 0x12u) << "4608";
+        EXPECT_EQ(open(100000u), AT_100000.baud);
+        EXPECT_EQ(divisor(), AT_100000.divisor);
+        EXPECT_EQ(open(9600u), AT_9600.baud);
+        EXPECT_EQ(divisor(), AT_9600.divisor);
+        EXPECT_EQ(open(50u), AT_50.baud);
+        EXPECT_EQ(divisor(), AT_50.divisor);
     }
 
     TEST_F(Ns16550, baud_0_keeps_the_divisor_it_finds)
     {
-        g_part.dll = 24u;
-        EXPECT_EQ(open(0u), 9600);
-        EXPECT_EQ(g_part.dll, 24u);
+        g_part.dll = AT_9600.divisor;
+        EXPECT_EQ(open(0u), AT_9600.baud);
+        EXPECT_EQ(divisor(), AT_9600.divisor);
         EXPECT_EQ(g_part.lcr, LCR_WLS_8);
     }
 
@@ -320,20 +405,23 @@ namespace
         EXPECT_EQ(open(0u), -KOS_ENOTSUP);
         g_part.dll = 1u;
         EXPECT_EQ(open(0u), -KOS_ENOTSUP) << "the part divides by 2 at least";
+#if not KICKOS_NS16550_LCR_NEEDS_IDLE
         g_part.dll = 0u;
         g_part.tx_fifo = 1u;
         EXPECT_EQ(open(0u), -KOS_ENOTSUP) << "a stopped generator drains nothing: no retry helps";
+#endif
         EXPECT_EQ(g_part.sleeps, 0u);
+        EXPECT_EQ(g_part.mcr, 0u);
         EXPECT_EQ(g_part.lcr, LCR_WLS_8);
         EXPECT_EQ(g_part.ier, 0u);
     }
 
     TEST_F(Ns16550, a_rate_past_the_divisor_s_reach_is_refused_unwritten)
     {
-        EXPECT_EQ(open(1000000u), -KOS_ENOTSUP) << "the divisor would be 0";
-        EXPECT_EQ(open(230400u), -KOS_ENOTSUP) << "a divisor of 1";
-        EXPECT_EQ(open(1u), -KOS_ENOTSUP) << "230400 is past 16 bits";
-        EXPECT_EQ(g_part.dll, 2u);
+        EXPECT_EQ(open(DIVISOR_0_BAUD), -KOS_ENOTSUP) << "the divisor would be 0";
+        EXPECT_EQ(open(DIVISOR_1_BAUD), -KOS_ENOTSUP) << "a divisor of 1";
+        EXPECT_EQ(open(1u), -KOS_ENOTSUP) << "past 16 bits";
+        EXPECT_EQ(divisor(), AT_115200.divisor);
         EXPECT_EQ(g_part.writes, 0u);
     }
 
@@ -378,10 +466,13 @@ namespace
     {
         g_part.tx_fifo = TX_FIFO_DEPTH;
         g_part.tx_shifting = true;
-        EXPECT_EQ(open(9600u), 9600);
+        EXPECT_EQ(open(9600u), AT_9600.baud);
+#if not KICKOS_NS16550_LCR_NEEDS_IDLE
         EXPECT_EQ(g_part.sleeps, TX_FIFO_DEPTH + 1u)
             << "a character for each FIFO place and the shifter";
-        EXPECT_EQ(g_part.dll, 24u);
+#endif
+        EXPECT_FALSE(g_part.tx_shifting);
+        EXPECT_EQ(divisor(), AT_9600.divisor);
     }
 
     TEST_F(Ns16550, a_transmitter_that_never_drains_refuses_the_open_and_writes_nothing)
@@ -391,7 +482,9 @@ namespace
         g_part.ier = IER_ETBEI;
         g_part.overrun = true;
         EXPECT_EQ(open(9600u), -KOS_EBUSY);
+#if not KICKOS_NS16550_LCR_NEEDS_IDLE
         EXPECT_EQ(g_part.sleeps, TX_FIFO_DEPTH + 1u);
+#endif
         EXPECT_EQ(g_part.ier, IER_ETBEI);
         EXPECT_EQ(g_part.fcr, 0u);
         EXPECT_EQ(g_part.lcr, LCR_WLS_8);
@@ -596,9 +689,60 @@ namespace
         ASSERT_EQ(engine::write(&uart_, src_, 40u), TX_FIFO_DEPTH);
         EXPECT_EQ(engine::close(&uart_), 0);
         EXPECT_EQ(g_part.ier, 0u);
-        EXPECT_EQ(open(115200u), 115200);
+        EXPECT_EQ(open(115200u), AT_115200.baud);
         EXPECT_EQ(g_part.ier, IER_ERBFI | IER_ELSI);
     }
+
+    TEST_F(Ns16550, a_flush_under_way_reads_no_divisor)
+    {
+        ASSERT_GT(open(115200u), 0);
+        ASSERT_EQ(engine::write(&uart_, src_, 10u), 10u);
+        g_part.rx = {{'a', 0u}};
+        uint32_t const before = g_part.writes;
+        EXPECT_EQ(engine::flush(&uart_), 0);
+        EXPECT_EQ(g_part.writes, before);
+        unsigned char dst[2] = {};
+        EXPECT_EQ(engine::read(&uart_, dst, 2u), 1u) << "the flush took a received byte";
+    }
+
+#if KICKOS_NS16550_LCR_NEEDS_IDLE
+    TEST_F(Ns16550, an_open_under_a_host_that_never_stops_reads_the_divisor_right)
+    {
+        g_part.rx = {{'a', 0u}, {'b', LSR_FE}};
+        g_part.tx_fifo = 4u;
+        g_part.host_sends = 1000000u;
+        EXPECT_EQ(open(0u), AT_115200.baud);
+        EXPECT_EQ(divisor(), AT_115200.divisor);
+        EXPECT_EQ(g_part.mcr, (MCR_DTR | MCR_RTS)) << "left in the loopback, the channel is deaf";
+        EXPECT_EQ(count(stats_.rx_framing), 0u);
+    }
+
+    // Four writes reach LCR in an open that keeps the rate; each may meet a character.
+    TEST_F(Ns16550, an_open_retries_an_lcr_write_a_start_bit_made_the_part_drop)
+    {
+        for (uint32_t at = 1u; at <= 4u; at++)
+        {
+            part_reset();
+            g_part.starts_after_usr = at;
+            EXPECT_EQ(open(0u), AT_115200.baud);
+            EXPECT_EQ(g_part.lcr_dropped, 1u) << "the case missed its write, " << at;
+            EXPECT_EQ(g_part.lcr, LCR_WLS_8);
+            EXPECT_EQ(divisor(), AT_115200.divisor);
+            unsigned char dst[1] = {};
+            EXPECT_EQ(engine::read(&uart_, dst, 1u), 0u);
+        }
+        lcr_drops_ = 1u;
+    }
+
+    TEST_F(Ns16550, a_refused_open_leaves_the_loopback)
+    {
+        g_part.dll = 1u;
+        g_part.mcr = MCR_RTS;
+        EXPECT_EQ(open(0u), -KOS_ENOTSUP);
+        EXPECT_EQ(g_part.mcr, MCR_RTS);
+        EXPECT_EQ(g_part.lcr, LCR_WLS_8);
+    }
+#endif
 }
 
 namespace kickos::test::uart

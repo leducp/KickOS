@@ -21,13 +21,17 @@ timebase: { hz: { value: 25000000, ref: "measured against U-Boot's timer; the 25
 family: none
 exits_on_fault: false
 
-# Software lines alone. The part's 101 PLIC sources (Table 3-5, p.115) run past the 32 lines the
-# rv64imac backend keeps, UART0's 44 among them, so no device names a line.
-interrupts: { count: 32, free_from: 1 }
+# A device's line is its PLIC source number, so the lines an app may inject into start above the
+# last source. 128 fills the words the rv64imac backend keeps.
+interrupts:
+  count: 128
+  free_from: { value: 102, ref: "Table 3-5 interrupt sources, p.115" }
 
 devices:
   uart0: # the console
     window: [0x04140000, 0x10000]
+    classes: { uart: [] }
+    lines: { irq: { number: 44, ref: "Table 3-5 interrupt sources, p.115" } }
     ref: "1.5 Memory map, p.31"
   # Its timeout resets the system.
   wdt0: { window: [0x03010000, 0x1000], owner: kernel, ref: "Table 3-8 WDT register overview, p.190" }

@@ -7,6 +7,10 @@
 if(NOT TARGET uartirqwit)
   return()
 endif()
+kickos_qemu_machine("${KICKOS_BOARD}" _uartirq_env _uartirq_machine)
+if(_uartirq_machine STREQUAL "")
+  return()
+endif()
 
 # Bytes one driver pass moves before the emulated transmitter refuses (0: never refuses).
 if(KICKOS_CHIP STREQUAL "virt_rv64")

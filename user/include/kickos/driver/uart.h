@@ -55,6 +55,7 @@ extern "C"
         uintptr_t regs;               // where the opening thread reaches the register window
         kos_cap_t ep;                 // the endpoint of the service, for a served UART
         uint16_t window;              // that window's place in the opening thread's spawn list
+        uint16_t engine_word;         // the engine's own, 0 where it keeps nothing here
         struct kos_uart_stats* stats; // never null after open; see kos_uart_config
     };
 

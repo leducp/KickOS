@@ -289,7 +289,7 @@ namespace
     // A byte written to an idle transmitter is in the FIFO with the state machine still idle.
     TEST_F(EspUartOpen, a_byte_the_transmitter_takes_between_two_reads_is_not_drained)
     {
-        struct kos_uart u = {BASE, 0u, PLACE, &stats_};
+        struct kos_uart u = {BASE, 0u, PLACE, 0u, &stats_};
         reg(ru::OFF_STATUS) = 1u << ru::TXFIFO_CNT_S;
         g_part.shifts_after_a_read = true;
         EXPECT_EQ(engine::drained(&u), -KOS_EBUSY);

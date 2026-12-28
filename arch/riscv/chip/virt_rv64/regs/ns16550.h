@@ -9,6 +9,8 @@
 
 #include <stdint.h>
 
+#define KICKOS_NS16550_LCR_NEEDS_IDLE 0
+
 namespace kickos::ns16550
 {
     // The clock the divisor counts: `clock-frequency` of the `serial@10000000` node in the
@@ -16,6 +18,8 @@ namespace kickos::ns16550
     constexpr uint32_t CLOCK_HZ = 3686400u;
 
     constexpr uint32_t TX_FIFO_DEPTH = 16u; // 8.4.1
+
+    constexpr uint32_t REG_BITS = 8u;
 
     // Register offsets, one byte each (Table 2). DLL and DLM take the places of RBR/THR and IER
     // while LCR.DLAB is set.
