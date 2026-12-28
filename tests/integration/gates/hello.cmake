@@ -197,3 +197,12 @@ endif()
 if(_barriers)
   kickos_image_rule(barrier hello ${_barriers})
 endif()
+
+# tools/uboot-load.py against the machine-mode U-Boot of Debian's u-boot-qemu.
+if(KICKOS_ARCH STREQUAL "rv64imac" AND KICKOS_CONFIG_VARIANT STREQUAL "base")
+  foreach(_transport serial tftp)
+    kickos_add_qemu_test(NAME rv64_uboot_load_${_transport} TARGET hello BOUND 60
+                         SCRIPT "${PROJECT_SOURCE_DIR}/tests/integration/check_uboot_load.py"
+                         ARGS ${_transport})
+  endforeach()
+endif()

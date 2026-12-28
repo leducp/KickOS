@@ -73,7 +73,7 @@ classify() {
         .gitignore|*/.gitignore|.gitattributes|*/.gitattributes)
             printf 'none\n' ;;
         # uv writes the lock whole on every `uv lock`, so a header line would not survive one.
-        uv.lock|*/uv.lock)
+        uv.lock|*/uv.lock|*.py.lock)
             printf 'none\n' ;;
         # `#`.
         *.toml)
