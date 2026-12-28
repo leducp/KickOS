@@ -275,6 +275,18 @@ kickos_add_unit_test(NAME drv_rtusb_block
            "${PROJECT_BINARY_DIR}/generated/include")
 target_include_directories(drv_rtusb_block BEFORE PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/seam")
 
+# The Synopsys OTG engine under the USB CDC class layer, as the CV1800B seats it, over a model of the core
+# and of its host. seam/ is searched first: its MMIO accessors call the model.
+# HOST-ONLY: dw_otg_console.cc defines public kos_* names.
+kickos_add_unit_test(NAME drv_dw_otg_console
+  SOURCES dw_otg_console.cc dw_otg/otg_model.cc
+          "${PROJECT_SOURCE_DIR}/system/driver/dw_otg/dw_otg.cc"
+          "${PROJECT_SOURCE_DIR}/user/src/console_ring.cc"
+  INCLUDES "${PROJECT_SOURCE_DIR}/system/driver/dw_otg" "${PROJECT_SOURCE_DIR}/arch/riscv/chip/cv1800b"
+           "${PROJECT_SOURCE_DIR}/user/include" "${PROJECT_SOURCE_DIR}/system/include"
+           "${PROJECT_BINARY_DIR}/generated/include")
+target_include_directories(drv_dw_otg_console BEFORE PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/seam")
+
 # The window a class engine reads for its place, over window_fake.h.
 kickos_add_unit_test(NAME drv_device_window
   SOURCES device_window.cc

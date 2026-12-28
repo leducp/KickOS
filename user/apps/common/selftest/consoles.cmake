@@ -10,6 +10,7 @@ set(_selftest_console_rows
     "esp32c6-wroom/c6uart|devices: [/raw/console]|lines: { irq: /raw/console/irq }|core: 0|^dynamic_devices: [/raw/uart1]"
     "f411disco/f4uartirq|devices: [/raw/console]|lines: { global: /raw/console/global }|core: 0"
     "frdmk64f/k64uartirq|devices: [/raw/console]|accepts: [coarse_gate, device_not_isolated]|lines: { rxtx: /raw/console/rxtx, err: /raw/console/err }|core: 0"
+    "milkv-duo/dwusb|devices: [/raw/usb0]|accepts: [bus_master]|lines: { irq: /raw/usb0/irq }|core: 0"
     "milkv-duo/ns16550irq|devices: [/raw/console]|lines: { irq: /raw/console/irq }|core: 0"
     "picopi/pl011uart|devices: [/raw/console]|lines: { irq: /raw/console/irq }|core: 0"
     "picopi/rpusb|devices: [/raw/usbctrl]|lines: { irq: /raw/usbctrl/irq }|core: 0"

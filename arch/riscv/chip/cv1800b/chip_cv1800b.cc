@@ -27,6 +27,7 @@
 #include "pinmux.h"
 #include "regs/ns16550.h"
 #include "spi_gate.h"
+#include "usb_gate.h"
 
 #if KICKOS_NUM_CORES != 1
 #error "the CV1800B's second C906 is no peer of the first: one core per kernel"
@@ -115,6 +116,8 @@ namespace
     namespace i2c_gate = kickos::cv1800b::i2c_gate;
     namespace pinmux = kickos::cv1800b::pinmux;
     namespace spi_gate = kickos::cv1800b::spi_gate;
+    namespace usb_gate = kickos::cv1800b::usb_gate;
+    using kickos::cv1800b::mmap::USB0_BASE;
 #define KICKOS_CV1800B_PAD_LISTED(id) and pinmux::plan(id, pinmux::GPIO << pinmux::FUNCTION_SHIFT).rc == 0
     static_assert(true KICKOS_CHIP_PINS(KICKOS_CV1800B_PAD_LISTED), "a pin of the chip file has no row in PADS");
 #undef KICKOS_CV1800B_PAD_LISTED
@@ -312,6 +315,10 @@ int arch_periph_enable(uintptr_t base)
     {
         running = spi_gate::enable(DEV_VA, spi);
     }
+    else if (base == USB0_BASE)
+    {
+        running = usb_gate::enable(DEV_VA);
+    }
     else
     {
         return -KOS_ENOTSUP;
@@ -323,8 +330,9 @@ int arch_periph_enable(uintptr_t base)
     return 0;
 }
 
-// The reset ends a transfer, a dead holder's included, and lets go of an I2C bus. An access still on its
-// way to the block then hangs the system (datasheet, 3.1.2.5).
+// The reset ends a transfer, a dead holder's included, lets go of an I2C bus and takes the USB device off
+// its own. An access still on its way to the block, or the block's own DMA, then hangs the system
+// (datasheet, 3.1.2.5).
 int arch_periph_disable(uintptr_t base)
 {
     uint32_t const i2c = i2c_gate::index_of(base);
@@ -338,6 +346,11 @@ int arch_periph_disable(uintptr_t base)
     {
         device_settle();
         spi_gate::reset(DEV_VA, spi);
+    }
+    else if (base == USB0_BASE)
+    {
+        device_settle();
+        usb_gate::reset(DEV_VA);
     }
     return 0;
 }

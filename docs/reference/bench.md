@@ -263,10 +263,11 @@ skipped.
 
 The console route is derived from the image. Every system target defines
 `kickos_usb_device_console` (`<kickos/usb_console.h>`), 1 where its stdout driver is a USB device
-console, `rpusb` or `rt1062usb`, which is also what brings the USB clock tree up in its chip init;
+console, `rpusb`, `rt1062usb` or `dwusb`, which is also what brings the USB clock tree up in the chip init of
+the RPs and the RT1062;
 `usb_console_image` in `tools/bench/board-rows.sh` reads its value from the ELF, and such an image
 is captured over the device's own ACM. The selftest's `selftest_rpusb` on `picopi` and `pizero2350`
-and `selftest_rt1062usb` on `teensy41`, `usbcdcwit` and `wallclock_usb` are those images.
+`selftest_rt1062usb` on `teensy41` and `selftest_dwusb` on `milkv-duo`, `usbcdcwit` and `wallclock_usb` are those images.
 `CONSOLE_PIN=1` forces the pin console back, for a device-controller backend that dies before it
 publishes.
 

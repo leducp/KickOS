@@ -21,6 +21,7 @@
 //     void     ep_out_arm(uint8_t ep, uint8_t pid);
 //     uint32_t ep_out_read(uint8_t ep, uint8_t* out, uint32_t max);
 //     void     ep_stall(uint8_t ep, bool on);
+//     bool     high_speed() const;            // the bus's speed; a DualSpeed device alone
 // Only the IRQ thread may call these methods because they access device registers.
 //
 // Host configuration may never complete, so the endpoint starts in nonblocking mode. Bulk IN
@@ -146,9 +147,40 @@ void shared_init(Shared* s);
 // this expression locates.
 constexpr uint16_t KOS_USB_READY_OFFSET = static_cast<uint16_t>(offsetof(Shared, ready));
 
+// What the class declares to the host, and the packet its bulk endpoints then move: one full-speed
+// configuration, or the one of the speed the bus came up at.
+template <typename UsbDev>
+struct FullSpeed
+{
+    static constexpr uint32_t BULK_PACKET_MAX = KOS_USB_CDC_BULK_MAX_PACKET;
+    static uint32_t bulk_packet(UsbDev const&) { return BULK_PACKET_MAX; }
+    static uint32_t descriptor(UsbDev const&, uint16_t wValue, uint8_t const** out)
+    {
+        return kos_usb_cdc_descriptor(wValue, out);
+    }
+};
+
+template <typename UsbDev>
+struct DualSpeed
+{
+    static constexpr uint32_t BULK_PACKET_MAX = KOS_USB_CDC_HS_BULK_MAX_PACKET;
+    static uint32_t bulk_packet(UsbDev const& dev)
+    {
+        if (dev.high_speed())
+        {
+            return KOS_USB_CDC_HS_BULK_MAX_PACKET;
+        }
+        return KOS_USB_CDC_FS_BULK_MAX_PACKET;
+    }
+    static uint32_t descriptor(UsbDev const& dev, uint16_t wValue, uint8_t const** out)
+    {
+        return kos_usb_cdc_dual_speed_descriptor(wValue, dev.high_speed(), out);
+    }
+};
+
 // ---------------------------------------------------------------------------------
 // The class layer: the whole USB protocol, IRQ thread only.
-template <typename UsbDev>
+template <typename UsbDev, typename Speed = FullSpeed<UsbDev>>
 class Cdc
 {
 public:
@@ -339,7 +371,7 @@ private:
         case KOS_USB_GET_DESCRIPTOR:
         {
             uint8_t const* p = nullptr;
-            uint32_t const n = kos_usb_cdc_descriptor(s.wValue, &p);
+            uint32_t const n = Speed::descriptor(dev_, s.wValue, &p);
             if (n == 0u)
             {
                 dev_.ep0_stall(); // a short answer reads as a malformed device
@@ -611,7 +643,7 @@ private:
 
     void drain_out()
     {
-        uint8_t buf[KOS_USB_CDC_BULK_MAX_PACKET];
+        uint8_t buf[Speed::BULK_PACKET_MAX];
         uint32_t const n = dev_.ep_out_read(KOS_USB_CDC_EP_DATA, buf, sizeof(buf));
         for (uint32_t i = 0; i < n; i++)
         {
@@ -639,12 +671,13 @@ private:
         {
             return; // one buffer is with the controller; its completion re-enters here
         }
+        uint32_t const packet = Speed::bulk_packet(dev_);
         if (id_left_ != 0u)
         {
             uint32_t n = id_left_;
-            if (n > KOS_USB_CDC_BULK_MAX_PACKET)
+            if (n > packet)
             {
-                n = KOS_USB_CDC_BULK_MAX_PACKET;
+                n = packet;
             }
             uint8_t const* const from
                 = reinterpret_cast<uint8_t const*>(id_) + (id_len_ - id_left_);
@@ -653,7 +686,7 @@ private:
             id_inflight_ = true;
             sh_->tx_inflight = n;
             uint32_t zlp = 0u;
-            if (n == KOS_USB_CDC_BULK_MAX_PACKET)
+            if (n == packet)
             {
                 zlp = 1u;
             }
@@ -661,8 +694,8 @@ private:
             id_left_ -= n;
             return;
         }
-        uint8_t buf[KOS_USB_CDC_BULK_MAX_PACKET];
-        uint32_t const n = kos_byte_ring_peek(&sh_->tx, buf, sizeof(buf));
+        uint8_t buf[Speed::BULK_PACKET_MAX];
+        uint32_t const n = kos_byte_ring_peek(&sh_->tx, buf, packet);
         if (n == 0u)
         {
             if (sh_->tx_zlp != 0u)
@@ -680,7 +713,7 @@ private:
         // bytes leave the ring must also see them in flight, and the transfer they leave open.
         sh_->tx_inflight = n;
         uint32_t zlp = 0u;
-        if (n == KOS_USB_CDC_BULK_MAX_PACKET)
+        if (n == packet)
         {
             zlp = 1u;
         }
@@ -717,8 +750,8 @@ private:
 // The IRQ thread: every register and the whole control endpoint, one pass per wake. A failure
 // traps, never exits: an exited IRQ thread leaves the service thread accepting stdout into a
 // ring nothing drains.
-template <typename UsbDev>
-void irq_loop(Cdc<UsbDev>& cdc, Shared* sh)
+template <typename UsbDev, typename Speed>
+void irq_loop(Cdc<UsbDev, Speed>& cdc, Shared* sh)
 {
     // Counted by this thread. A USB error of either backend lands under framing; a packet has no
     // parity and no noise flag.

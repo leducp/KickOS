@@ -20,7 +20,7 @@
 namespace
 {
     // Cap 0 is this thread's stdout: the console endpoint the driver published, `write` alone; a
-    // READ goes through the task's use, which holds `read`.
+    // READ and the STATS go through the task's use: its `read` is what shows the driver's own counters.
     constexpr int CH_EP = 0;
 
     // Eight laps of the 1024-byte TX ring, so it reaches FULL repeatedly and the client is
@@ -110,7 +110,7 @@ int main(int, char**)
 
     uint8_t st[sizeof(struct kos_uart_stats)];
     struct kos_uart_stats stats = {};
-    if (kos_uart_call(CH_EP, KOS_UART_STATS, 0, 0, nullptr, st, sizeof(st))
+    if (kos_uart_call(kos_grant_endpoint("/svc/console"), KOS_UART_STATS, 0, 0, nullptr, st, sizeof(st))
         == static_cast<int>(sizeof(st)))
     {
         kickos::console::stats_unpack(&stats, st);

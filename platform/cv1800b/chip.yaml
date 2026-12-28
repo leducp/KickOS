@@ -49,6 +49,8 @@ devices:
   spi2: { window: [0x041A0000, 0x10000], classes: { spi: { sck: sck, mosi: sdo, miso: sdi } }, lines: { irq: { number: 56 } }, ref: "1.5 Memory map, p.31; Table 3-5, p.115" }
   # No pad carries it.
   spi3: { window: [0x041B0000, 0x10000], classes: { spi: { sck: sck, mosi: sdo, miso: sdi } }, lines: { irq: { number: 57 } }, ref: "1.5 Memory map, p.31; Table 3-5, p.115" }
+  # A bus master: DMAEn (12.6.3.3, GAHBCFG) makes the core move its transfers through memory itself.
+  usb0: { window: [0x04340000, 0x10000], bus_master: true, lines: { irq: { number: 30 } }, ref: "1.5 Memory map, p.31; Table 3-5, p.115" }
   # Its timeout resets the system.
   wdt0: { window: [0x03010000, 0x1000], owner: kernel, ref: "Table 3-8 WDT register overview, p.190" }
 
