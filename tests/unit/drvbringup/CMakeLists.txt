@@ -139,7 +139,7 @@ target_compile_definitions(drv_dspi_stall PRIVATE KICKOS_CHIP_NAMESPACE=kickos::
 
 # The PL022 engine over a model of two parts, with the Pico's board rows and its chip select through
 # the real GPIO class. gpio/model/ and seam/ are searched first: their accessors call the model. HOST-ONLY:
-# spi_pl022.cc defines public kos_* names.
+# spi_host.h, which spi_pl022.cc includes, defines public kos_* names.
 kickos_chip_headers(rp2040 picopi armv6m _pico_include _pico_generated)
 kickos_add_unit_test(NAME drv_spi_pl022
   SOURCES spi_pl022.cc ${KICKOS_CHIP_HEADERS_picopi}
@@ -147,7 +147,7 @@ kickos_add_unit_test(NAME drv_spi_pl022
           "${PROJECT_SOURCE_DIR}/system/driver/pl022spi/spi_pl022.cc"
           "${PROJECT_SOURCE_DIR}/system/driver/front/spi_open.cc" "${PROJECT_SOURCE_DIR}/user/src/spi_calls.cc"
   INCLUDES "${PROJECT_SOURCE_DIR}/system/driver/pl022spi" "${_pico_generated}"
-           "${PROJECT_SOURCE_DIR}/arch/arm/chip/rp2040/include"
+           "${PROJECT_SOURCE_DIR}/tests/unit/common" "${PROJECT_SOURCE_DIR}/arch/arm/chip/rp2040/include"
            "${PROJECT_SOURCE_DIR}/user/include" "${PROJECT_SOURCE_DIR}/system/include"
            "${PROJECT_BINARY_DIR}/generated/include")
 target_include_directories(drv_spi_pl022 BEFORE PRIVATE "${PROJECT_SOURCE_DIR}/tests/unit/gpio/model"
@@ -169,6 +169,22 @@ kickos_add_unit_test(NAME drv_dw_i2c_engine
            "${PROJECT_BINARY_DIR}/generated/include")
 target_include_directories(drv_dw_i2c_engine BEFORE PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/seam")
 target_compile_definitions(drv_dw_i2c_engine PRIVATE KICKOS_CHIP_NAMESPACE=kickos::cv1800b)
+
+# The DW_apb_ssi engine, as the CV1800B seats it, over a model of two blocks, with the Milk-V Duo's board rows
+# and its chip select through the real GPIO class. gpio/model/ and seam/ are searched first: their accessors
+# call the model. HOST-ONLY: spi_host.h, which spi_dw_ssi.cc includes, defines public kos_* names.
+kickos_add_unit_test(NAME drv_spi_dw_ssi
+  SOURCES spi_dw_ssi.cc ${KICKOS_CHIP_HEADERS_milkv-duo}
+          "${PROJECT_SOURCE_DIR}/system/driver/front/gpio_front.cc"
+          "${PROJECT_SOURCE_DIR}/system/driver/dw_ssi/spi_dw_ssi.cc"
+          "${PROJECT_SOURCE_DIR}/system/driver/front/spi_open.cc" "${PROJECT_SOURCE_DIR}/user/src/spi_calls.cc"
+  INCLUDES "${_duo_generated}" "${PROJECT_SOURCE_DIR}/arch/riscv/chip/cv1800b"
+           "${PROJECT_SOURCE_DIR}/tests/unit/common" "${PROJECT_SOURCE_DIR}/arch/riscv/chip/cv1800b/include"
+           "${PROJECT_SOURCE_DIR}/user/include" "${PROJECT_SOURCE_DIR}/system/include"
+           "${PROJECT_BINARY_DIR}/generated/include")
+target_include_directories(drv_spi_dw_ssi BEFORE PRIVATE "${PROJECT_SOURCE_DIR}/tests/unit/gpio/model"
+                           "${CMAKE_CURRENT_SOURCE_DIR}/seam" "${_duo_include}")
+target_compile_definitions(drv_spi_dw_ssi PRIVATE KICKOS_CHIP_NAMESPACE=kickos::cv1800b)
 
 # The K64F UART backend's close, opens and receive errors over a host buffer for its window, whose
 # S1 receive flags clear the way the part clears them (seam/).

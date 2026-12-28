@@ -224,6 +224,17 @@ tests/integration/check_i2cloop.sh|i2cloop.capture||step|last-drop|a write then 
 tests/integration/check_i2cloop.sh|i2cloop.capture||error|after|400 kHz: every step passed|[i2cloop] ERROR: 72 the bus closes: got -1, want 0
 tests/integration/check_i2cloop.sh|i2cloop.capture||verdict|drop|[i2cloop] PASS|
 tests/integration/check_i2cloop.sh|i2cloop.capture||fault|after|[i2cloop] PASS|=== THREAD FAULT === thread 'target' killed, system continues
+tests/integration/check_ssiloop.sh|ssiloop.capture||open|swap|PASS the bus opens|FAIL the bus opens
+tests/integration/check_ssiloop.sh|ssiloop.capture||receives|drop|without the loop|
+tests/integration/check_ssiloop.sh|ssiloop.capture||modes|swap|PASS mode 2 echoes|FAIL mode 2 echoes
+tests/integration/check_ssiloop.sh|ssiloop.capture||rates|last-swap|PASS its bytes come back|FAIL its bytes come back
+tests/integration/check_ssiloop.sh|ssiloop.capture||step|drop|a write alone|
+tests/integration/check_ssiloop.sh|ssiloop.capture||step|swap|PASS and echoes|FAIL and echoes
+tests/integration/check_ssiloop.sh|ssiloop.capture||step|swap|PASS its chip select is held|FAIL its chip select is held
+tests/integration/check_ssiloop.sh|ssiloop.capture||step|drop|a deadline inside a transfer|
+tests/integration/check_ssiloop.sh|ssiloop.capture||error|swap|PASS a frame of 3 bits|FAIL a frame of 3 bits
+tests/integration/check_ssiloop.sh|ssiloop.capture||verdict|drop|[ssiloop] PASS (|
+tests/integration/check_ssiloop.sh|ssiloop.capture||fault|after|PASS the bus opens|=== THREAD FAULT === thread 'main' killed, system continues
 tests/integration/check_i2cscan.sh|i2cscan-rx72m.capture||open|swap|open rc 0|open rc -11
 tests/integration/check_i2cscan.sh|i2cscan-rx72m.capture||open|swap|with 4 lines|with 0 lines
 tests/integration/check_i2cscan.sh|i2cscan-rx72m.capture||error|after|open rc 0|[i2cscan] ERROR: 0x50 rc -11
@@ -270,6 +281,8 @@ tests/integration/check_spiloop.sh;service|spiloop-unwired.capture||case|drop|tw
 tests/integration/check_spiloop.sh;service|spiloop-unwired.capture||case|drop|two transfers in a transaction|
 tests/integration/check_spiloop.sh;service|spiloop-unwired.capture||loopback|drop|loopback MISMATCH (|
 tests/integration/check_spiloop.sh;service|spiloop-unwired.capture||error|after|bus close|[pl022spi] ERROR: bus open rc -5
+tests/integration/check_spiloop.sh;service|spiloop-milkv-duo.capture||driver-up|drop|SPI service up|
+tests/integration/check_spiloop.sh;service|spiloop-milkv-duo.capture||error|after|bus close|[dwssi] ERROR: bus open rc -5
 tests/integration/check_spiloop.sh;own|spiloop_own.capture||case|drop|zero-tx loopback|
 tests/integration/check_spiloop.sh;own;@spi0-loopback|spiloop_own.capture||own-line|drop|own line|
 tests/integration/check_spiloop.sh;own;@spi0-loopback|spiloop_own.capture||posture|after|own line|[pl022spi] SPI service up (IRQ-paced FIFO)

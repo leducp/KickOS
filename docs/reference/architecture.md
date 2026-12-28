@@ -438,6 +438,7 @@ KickOS/
                                     #   engine a chip's driver lib builds, pl011uart/ the
                                     #   PL011 driver rp2xxx/ and virt_arm64/ build, pl022spi/
                                     #   the PL022 SPI driver of mps2, rp2040 and rp2350,
+                                    #   dw_ssi/ the DW_apb_ssi SPI driver of cv1800b,
                                     #   dw_i2c/ the DW_apb_i2c engine behind cv1800b/i2c.
                                     #   Unprivileged, linked by an app.
   user/
@@ -1456,7 +1457,7 @@ feeds the slave app.
   `sim/{simcon,simuart}`, `stm32f411/f4uartirq`, `{cv1800b,virt_rv64}/ns16550irq` (over the shared 16550
   engine in `system/driver/ns16550/`), `xmc4800/{xmcssc,xmcuartirq}`, and `pl011uart`, which
   `rp2xxx/` and `virt_arm64/` each build from `system/driver/pl011uart/`, and `pl022spi`, built on
-  `mps2`, `rp2040` and `rp2350`), the engines of the I2C class (`rx72m/i2c`, and `cv1800b/i2c` over the
+  `mps2`, `rp2040` and `rp2350`, and `dwssi`, built on `cv1800b` from `system/driver/dw_ssi/`), the engines of the I2C class (`rx72m/i2c`, and `cv1800b/i2c` over the
   shared DW_apb_i2c engine in `system/driver/dw_i2c/`), and `system/init/compose/` carries the init, which
   walks the composition table.
   `kickos_system` carries no archive, so it links separately (never in a RESCAN

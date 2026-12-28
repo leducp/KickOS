@@ -8,9 +8,9 @@ The exact wire contract a client and an unprivileged bus driver exchange 1:1 ove
 protocol serialises), `system/driver/front/spi_open.cc` (the opens of a bus the task drives itself),
 `user/src/spi_connect.cc` (the connect to a served bus, and its calls), `user/src/spi_calls.cc` (the calls on
 either), `user/include/kickos/sys/spi_service.h`
-(the transport), `system/driver/mk64f/k64dspi/k64dspi.cc`, `system/driver/xmc4800/xmcssc/xmcssc.cc` and
-`system/driver/pl022spi/pl022spi.cc` (the three SPI services) and their engines `spi_dspi.cc`,
-`spi_usic.cc` and `spi_pl022.cc`. If a page and the code disagree, the page is the bug.
+(the transport), `system/driver/mk64f/k64dspi/k64dspi.cc`, `system/driver/xmc4800/xmcssc/xmcssc.cc`,
+`system/driver/pl022spi/pl022spi.cc` and `system/driver/dw_ssi/dwssi.cc` (the four SPI services) and their
+engines `spi_dspi.cc`, `spi_usic.cc`, `spi_pl022.cc` and `spi_dw_ssi.cc`. If a page and the code disagree, the page is the bug.
 
 ## Layering
 
@@ -165,10 +165,11 @@ refuse the probe unless it reads this.
 > delays included, have moved no byte, with the module halted, both FIFOs flushed and the chip
 > select released, and the next transfer starts the module again. The XMC USIC engine waits for
 > each word's receive event at most one worst-case frame at the device's achieved rate plus
-> 10 ms; past that it stops the channel, puts the chip select idle and answers `-KOS_EIO`. The PL022
-> engine waits at most the time of eight frames plus 10 ms for the next bytes, counted from the last
-> ones it received, then stops the block, releases the chip select and answers `-KOS_EIO`. A frame the
-> block still holds goes out at the head of the next transfer, before any chip select falls.
+> 10 ms; past that it stops the channel, puts the chip select idle and answers `-KOS_EIO`. The PL022 and
+> DW_apb_ssi engines wait at most the time of eight frames plus 10 ms for the next bytes, counted from the last
+> ones they received, then stop the block, release the chip select and answer `-KOS_EIO`. A frame a PL022
+> still holds goes out at the head of the next transfer, before any chip select falls. The DW_apb_ssi drops
+> its own when it is disabled.
 
 **What a bus service does not carry.** One request is one transaction to one address. A device that needs
 several transactions with nothing between them (a secure element's session), or one transaction to several
@@ -183,7 +184,7 @@ every access.
 nothing selects. Whether that line is a GPIO or the controller's own is a fact of the board file, so no client
 says it. An engine refuses `-KOS_ENOTSUP` one the board does not wire to its bus.
 
-- **A GPIO**, on the K64F DSPI and the PL022. The board file names the pin, `chip_selects: [PTC4]`. The
+- **A GPIO**, on the K64F DSPI, the PL022 and the DW_apb_ssi. The board file names the pin, `chip_selects: [PTC4]`. The
   service's task holds the window of each port a chip select is on, after its controller's:
   `devices: [/raw/dspi0, /raw/gpio/2]`. The build names the one that is missing. A thread holds four windows at
   most (`KICKOS_MAX_THREAD_WINDOWS`), one of them the controller's, so the chip selects of one bus are on
@@ -195,7 +196,8 @@ says it. An engine refuses `-KOS_ENOTSUP` one the board does not wire to its bus
 
 The DSPI's own lines cannot be used: they have no release without a clock, so the end of a transaction would
 clock one more byte. Neither can the PL022's: the block raises its own between two frames when `CPHA` is 0, and
-whenever its transmit FIFO runs dry (RP2040 datasheet 4.4.3.10 and 4.4.3.11).
+whenever its transmit FIFO runs dry (RP2040 datasheet 4.4.3.10 and 4.4.3.11). The DW_apb_ssi's does both too
+(4.10.9.1.3, and measured on the CV1800B).
 
 ## What a client may name
 
@@ -233,7 +235,7 @@ controller words for that request and keeps nothing, so:
 
 The price is that work once per transfer outside a transaction, and once per transaction inside one. The PL022
 engine asks the kernel for its clock, one system call, and divides twice for any rate from 1/512 of the clock up.
-The DSPI engine asks too, and tries eight dividers.
+The DSPI engine asks too, and tries eight dividers. The DW_apb_ssi engine asks and divides once for its divider.
 
 `KOS_BUS_OP_CONFIG` is `kos_spi_device_open` on a served bus: the service checks the request's setting and
 answers the bit clock it gives, rounded DOWN, as a `kos_bus_rsp` header (`status = 0`, `len = 4`) and a
@@ -259,6 +261,9 @@ What is per device depends on where the controller keeps each field, because the
   the request, and refuses (`-KOS_ENOTSUP`) a request under the slowest. Frames are 4 to 8 bits: the
   part goes to 16, and the class buffer has one byte per frame. `LSB_FIRST` is `-KOS_ENOTSUP`: the part
   sends the most significant bit first only. `hz == 0` is refused `-KOS_EINVAL`, as on the K64F.
+- **DW_apb_ssi** (CV1800B) -- the same three are in `CTRLR0` and `BAUDR` and are per device. The rate is the
+  block's clock over an even number from 4 to 65534: off 187.5 MHz, from 46.875 MHz, the most the chip
+  carries, down to 2861 Hz. What it refuses is what the PL022 engine does.
 
 ## Deadlines
 
@@ -275,7 +280,8 @@ At a slow clock the longest transfer does not fit: 204 bytes take a second at ab
   it.
 
 The engine's cleanup past the deadline is a fixed sequence, stated at its definition. The PL022 keeps up to eight
-frames it cannot drop: the next transfer clocks them out first, with no chip select asserted.
+frames it cannot drop: the next transfer clocks them out first, with no chip select asserted. The DW_apb_ssi
+drops its own when it is disabled, so its next transfer waits for nothing.
 
 ## A transaction of several transfers
 
@@ -326,7 +332,7 @@ service runs its own bus through it.
 transfer or by the end.
 
 **What each engine does.** It offers three steps, `select`, `clock` and `release` (`spi_engine.h`), and a
-transfer alone is the three in turn. The K64F and PL022 engines assert the GPIO in `select`. The XMC USIC keeps
+transfer alone is the three in turn. The K64F, PL022 and DW_apb_ssi engines assert the GPIO in `select`. The XMC USIC keeps
 its line asserted between two transfers too: with `PCR.FEM` set, MSLS stays active while the transmit buffer
 is empty, and software ends the frame by clearing `PSR.MSLS` (RM V1.3, 18.4.3.6, p.18-94 and 18-95). Its line
 falls with the first word, not at the begin.
@@ -362,8 +368,8 @@ without looking at its deadline.
 Its only state is the open transaction (`kickos::spi::Hold`): the holder's badge, the deadline and the device it
 began with. The holder's transfers run on that device, whatever setting they name: the class refuses another
 device before it sends, and a client that goes round the class misleads itself alone. The class it calls is the image's own: the driver thread opened its bus by window, so each
-call goes to the engine, the one a task that drives a bus itself runs too. `k64dspi`, `xmcssc` and `pl022spi`
-are the services in the tree.
+call goes to the engine, the one a task that drives a bus itself runs too. `k64dspi`, `xmcssc`, `pl022spi` and
+`dwssi` are the services in the tree.
 A new bus driver writes an engine against `system/driver/front/spi_engine.h`, builds it with
 `system/driver/front/spi_open.cc` and calls `serve_loop`.
 
@@ -434,7 +440,8 @@ controller, as a macro says: `k64dspi` and `k64dspi_own`, `xmcssc` and `xmcssc_o
 `spiloop` and `spiloop_own`. `spiboth` uses a bus of each kind in one image, with transfers of one between
 the transfers of the other. The emulator attaches a flash to one of its five PL022 only, so `spiboth` drives
 the flash's bus itself and `spiboth_swap` is served it; the other bus reads zeros. `spisvc` is a client of
-a bus that a program serves, on a chip with an SPI engine or with none.
+a bus that a program serves, on a chip with an SPI engine or with none. `ssiloop` drives a DW_apb_ssi whose
+output feeds its own input inside the block, so it needs no wire.
 
 On a served bus the calls and the messages are 1:1:
 
@@ -545,11 +552,31 @@ identity, `0x9F`, and none for a read, `0x03`, which goes on to the next address
 the first of the five controllers it finds, whatever `bus=` says, so the four others can have none.
 `/dev/spi1` is one of those, at `0x40025000`.
 
+## The DW_apb_ssi engine
+
+One engine (`system/driver/dw_ssi/`) runs the Synopsys DW_apb_ssi, which the CV1800B has four of. Another chip
+with the block brings a `regs/dw_ssi.h` and the block's clock, as the engine's header comment states. How the
+block behaves is in the RP2040 datasheet, 4.10, whose flash controller is the same one.
+
+**Every transfer sleeps on the receive interrupt**, one of a single byte too. The interrupt comes at four
+frames in the receive FIFO, half of the eight the datasheet gives it, or at the whole of a shorter transfer: the
+level is a register. As with the PL022, at most eight frames are in flight and the last ones are read together.
+
+**The block is enabled for as long as a chip select is asserted, and no longer.** Its clock and frame registers
+take a write only while it is disabled, so `select` writes the device's setting first. It then stays enabled
+between two transfers of a transaction, so nothing disturbs its clock output there. `release` raises the chip
+select, then disables it. A disable stops the clock at once and empties both FIFOs, which is also how the
+deadline of a transfer ends one. The clock output rests at the idle level of the last device either way.
+
+**A chip select's port is found through the caller's grant of it**, the chip translating addresses, and only
+the entry thread of a task has its grants. So on this chip a `dwssi` hosted under another task's `drivers`
+answers `-KOS_EACCES` for a bus with a chip select. As a task of its own it opens it.
+
 ## Neutrality
 
 Nothing in the wire names a FIFO depth, a CTAR, a PCS count, a shift unit or the kind of a chip select: those
 are engine-internal or the board file's. What still differs between controllers is what they REFUSE: the
-XMC service takes no rate and no mode, and the PL022 no bit order.
+XMC service takes no rate and no mode, and the PL022 and the DW_apb_ssi no bit order.
 
 ## Cross-references
 

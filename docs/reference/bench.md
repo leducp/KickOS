@@ -126,10 +126,12 @@ and a rig declaring two of them is refused.
 | `frdmk64f` | `dspi0-loopback` | a PTD2-to-PTD3 (SOUT-to-SIN) jumper, shield off; exclusive with `lan9252` | the loopback cases of a `K64DSPI_LOOPBACK` build |
 | `picopi` | `spi0-loopback` | a GP19-to-GP16 (MOSI-to-MISO) wire | the bytes `spiloop` and `spiloop_own` read back |
 | `pizero2350` | `spi0-loopback` | a GPIO11-to-GPIO12 (MOSI-to-MISO) wire, header pins 19 and 21 | the bytes `spiloop` and `spiloop_own` read back |
+| `milkv-duo` | `spi0-loopback` | a GP7-to-GP8 (MOSI-to-MISO) wire, with `i2cloop`'s two off | the bytes `spiloop` and `spiloop_own` read back |
 
     RIG_WIRED_FRDMK64F="lan9252"
 
-The XMC4800's SSC loopback is internal to the channel and needs no fitting.
+The XMC4800's SSC loopback is internal to the channel and needs no fitting, and neither does `ssiloop`'s on
+`milkv-duo`.
 
 ### Consoles, and why one guess is forbidden
 

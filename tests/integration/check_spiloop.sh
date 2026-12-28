@@ -3,7 +3,7 @@
 # Copyright (c) 2026 Philippe Leduc
 #
 # A silicon capture of spiloop (user/apps/common/spiloop): transfers on the board's /dev/spi0 that must
-# read back what they sent, after the packaged pl022spi's up line (`service`), or with no such line where
+# read back what they sent, after the packaged driver's up line (`service`), or with no such line where
 # the program drives the controller (`own`). The bytes come back over a wire, the bench fitting
 # `spi0-loopback`: where the rig declares none, a completed transfer that read other bytes (MISMATCH) is
 # owed, and a refused open or a failed transfer (FAIL) still fails.
@@ -20,12 +20,12 @@ case "$WHO" in
 esac
 judge_capture spiloop
 
-if has_e '^\[pl022spi\] ERROR|^\[spiloop\] .*FAIL'; then
+if has_e '^\[(pl022spi|dwssi)\] ERROR|^\[spiloop\] .*FAIL'; then
     jfail error "a refused open or a failed transfer"
 fi
-_up='[pl022spi] SPI service up (IRQ-paced FIFO)'
+_up='] SPI service up (IRQ-paced FIFO)'
 if [ "$WHO" = service ]; then
-    jafter driver-up 1 "$_up" "the service's up line"
+    jafter driver-up 1 "$_up" "the service's up line" part
 else
     if has_f "$_up"; then
         jfail posture "a service came up in the image that drives the controller itself"

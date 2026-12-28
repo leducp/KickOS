@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: CECILL-C
+# Copyright (c) 2026 Philippe Leduc
+#
+# The packaged dwssi serving the board's SPI pins, GP7 wired to GP8 with the wires of i2cloop off, and its one
+# client. The port of the chip select drives GP2 to GP8 and GP22 too.
+
+version: 1
+stdout: kernel
+ends: client
+
+tasks:
+  - name: spi0
+    driver: dwssi
+    devices: [/raw/spi2, /raw/gpio4]
+    accepts: [coarse_gate]
+    lines: { irq: /raw/spi2/irq }
+    serves: /dev/spi0
+    priority: 12
+
+  - name: client
+    program: main
+    budgets: { threads: 1 }
+    priority: 9
+    ceiling: 9
+    uses: [{ path: /dev/spi0, chip_selects: [SD1_D3], rights: [transfer] }]

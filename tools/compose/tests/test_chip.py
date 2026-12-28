@@ -995,6 +995,15 @@ class Generated(unittest.TestCase):
             with self.subTest(line=line):
                 self.assertIn(line, text)
 
+    def test_the_milkv_duo_s_spi_bus_is_spi2_with_a_gpio_chip_select(self):
+        text = chip.generate(self.view(os.path.join(PLATFORM, "cv1800b", "milkv-duo.yaml"), "rv64imac"))["board_devices.h"]
+        for line in ("{151u, 0x1000u, 0x3000u, INPUT_SELECT_NONE, \"sck\"}, /* SD1_CLK f1: spi2.sck */",
+                     "{150u, 0x1000u, 0x3000u, INPUT_SELECT_NONE, \"mosi\"}, /* SD1_CMD f1: spi2.sdo */",
+                     "{149u, 0x1000u, 0x3000u, INPUT_SELECT_NONE, \"miso\"}, /* SD1_D0 f1: spi2.sdi */",
+                     '{"/dev/spi0", "/raw/spi2", spi0_pins, 3u, spi0_chip_selects, 1u},'):
+            with self.subTest(line=line):
+                self.assertIn(line, text)
+
     def i2c_board(self, pad="pad: { mask: 0x1F, function: 0x10, class: { i2c: 0x08 }, release: 0x00 }\n"):
         self.write(self.path, SMALL.replace("usic: {", "usic: { classes: { i2c: { scl: sclkout, sda: dout0 } },")
                    + pad + SMALL_PINMUX + "pins:\n  PA1: { alt2: usic.ch1.sclkout, gpio: port.0.1 }\n"

@@ -16,6 +16,11 @@ if(KICKOS_CHIP MATCHES "^(mps2|rp2040|rp2350)$")
   add_subdirectory(pl022spi)
 endif()
 
+# The Synopsys DW_apb_ssi's driver.
+if(KICKOS_CHIP STREQUAL "cv1800b")
+  add_subdirectory(dw_ssi)
+endif()
+
 # The GPIO class, one body over what the chip file states under `gpio` and the chip's own
 # <kickos/driver/gpio_port.h>. REGDIR is what puts the board's generated headers on its path.
 if(KICKOS_CHIP_GPIO)

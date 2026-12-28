@@ -26,6 +26,7 @@
 #include "i2c_gate.h"
 #include "pinmux.h"
 #include "regs/ns16550.h"
+#include "spi_gate.h"
 
 #if KICKOS_NUM_CORES != 1
 #error "the CV1800B's second C906 is no peer of the first: one core per kernel"
@@ -109,6 +110,7 @@ namespace
 
     namespace i2c_gate = kickos::cv1800b::i2c_gate;
     namespace pinmux = kickos::cv1800b::pinmux;
+    namespace spi_gate = kickos::cv1800b::spi_gate;
 #define KICKOS_CV1800B_PAD_LISTED(id) and pinmux::plan(id, pinmux::GPIO << pinmux::FUNCTION_SHIFT).rc == 0
     static_assert(true KICKOS_CHIP_PINS(KICKOS_CV1800B_PAD_LISTED), "a pin of the chip file has no row in PADS");
 #undef KICKOS_CV1800B_PAD_LISTED
@@ -276,14 +278,18 @@ void arch_console_reclaim(void)
     pad_write(CONSOLE_RX);
 }
 
-// The I2C controllers alone: the other blocks run on what the loader left them.
+// The I2C and SPI controllers alone: the other blocks run on what the loader left them.
 uint32_t arch_periph_clock_hz(uintptr_t base)
 {
-    if (i2c_gate::index_of(base) == i2c_gate::COUNT)
+    if (i2c_gate::index_of(base) != i2c_gate::COUNT)
     {
-        return 0;
+        return i2c_gate::clock_hz(DEV_VA);
     }
-    return i2c_gate::clock_hz(DEV_VA);
+    if (spi_gate::index_of(base) != spi_gate::COUNT)
+    {
+        return spi_gate::clock_hz(DEV_VA);
+    }
+    return 0;
 }
 
 int arch_periph_enable(uintptr_t base)
@@ -293,26 +299,42 @@ int arch_periph_enable(uintptr_t base)
         return -KOS_EBUSY;
     }
     uint32_t const i2c = i2c_gate::index_of(base);
-    if (i2c == i2c_gate::COUNT)
+    uint32_t const spi = spi_gate::index_of(base);
+    bool running = false;
+    if (i2c != i2c_gate::COUNT)
+    {
+        running = i2c_gate::enable(DEV_VA, i2c);
+    }
+    else if (spi != spi_gate::COUNT)
+    {
+        running = spi_gate::enable(DEV_VA, spi);
+    }
+    else
     {
         return -KOS_ENOTSUP;
     }
-    if (not i2c_gate::enable(DEV_VA, i2c))
+    if (not running)
     {
         return -KOS_EIO;
     }
     return 0;
 }
 
-// The reset lets go of an I2C bus in the middle of a transfer, a dead holder's included. An access
-// still on its way to the block then hangs the system (datasheet, 3.1.2.5).
+// The reset ends a transfer, a dead holder's included, and lets go of an I2C bus. An access still on its
+// way to the block then hangs the system (datasheet, 3.1.2.5).
 int arch_periph_disable(uintptr_t base)
 {
     uint32_t const i2c = i2c_gate::index_of(base);
+    uint32_t const spi = spi_gate::index_of(base);
     if (i2c != i2c_gate::COUNT)
     {
         device_settle();
         i2c_gate::reset(DEV_VA, i2c);
+    }
+    else if (spi != spi_gate::COUNT)
+    {
+        device_settle();
+        spi_gate::reset(DEV_VA, spi);
     }
     return 0;
 }
