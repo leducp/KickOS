@@ -23,6 +23,7 @@
 #include <stdint.h>
 
 #include "boot_layout.ld.h"
+#include "pinmux.h"
 #include "regs/ns16550.h"
 
 #if KICKOS_NUM_CORES != 1
@@ -104,6 +105,40 @@ namespace
         }
         r32(UART0_BASE + ns::REG_MCR) = mcr;
     }
+
+    namespace pinmux = kickos::cv1800b::pinmux;
+#define KICKOS_CV1800B_PAD_LISTED(id) and pinmux::plan(id, pinmux::GPIO << pinmux::FUNCTION_SHIFT).rc == 0
+    static_assert(true KICKOS_CHIP_PINS(KICKOS_CV1800B_PAD_LISTED), "a pin of the chip file has no row in PADS");
+#undef KICKOS_CV1800B_PAD_LISTED
+
+    // The pad first: a pin never carries its new function on its old pull and drive.
+    void pad_write(pinmux::Plan const& p)
+    {
+        if (p.control != 0u)
+        {
+            r32(DEV_VA + p.control) = p.control_value;
+        }
+        r32(DEV_VA + p.function) = p.function_value;
+    }
+
+    // The console's pins, their pads at the reset value.
+    constexpr pinmux::Plan CONSOLE_TX = pinmux::plan(
+        KICKOS_BOARD_CONSOLE_TX_PORT * KICKOS_CHIP_PORT_PINS + KICKOS_BOARD_CONSOLE_TX_BIT,
+        KICKOS_BOARD_CONSOLE_TX_SELECT << pinmux::FUNCTION_SHIFT);
+    constexpr pinmux::Plan CONSOLE_RX = pinmux::plan(
+        KICKOS_BOARD_CONSOLE_RX_PORT * KICKOS_CHIP_PORT_PINS + KICKOS_BOARD_CONSOLE_RX_BIT,
+        KICKOS_BOARD_CONSOLE_RX_SELECT << pinmux::FUNCTION_SHIFT);
+    static_assert(CONSOLE_TX.rc == 0 and CONSOLE_RX.rc == 0, "the console's pins are none of PADS");
+
+#if defined(KICKOS_BOARD_LED_BIT)
+    constexpr uintptr_t LED_PORT = DEV_VA + KICKOS_BOARD_LED_PORT_BASE;
+    constexpr uintptr_t LED_DR = LED_PORT + 0x00;  // GPIO_SWPORTA_DR (datasheet, 12.5.5)
+    constexpr uintptr_t LED_DDR = LED_PORT + 0x04; // GPIO_SWPORTA_DDR, 1: an output
+    constexpr uint32_t LED_BIT = 1u << KICKOS_BOARD_LED_BIT;
+    constexpr pinmux::Plan LED = pinmux::plan(KICKOS_BOARD_LED_PORT * KICKOS_CHIP_PORT_PINS + KICKOS_BOARD_LED_BIT,
+                                              pinmux::GPIO << pinmux::FUNCTION_SHIFT);
+    static_assert(LED.rc == 0, "the diagnostic LED is none of PADS");
+#endif
 
     console_tx_backend const ns16550_console_backend = {
         ns16550_tx_slot_free, ns16550_tx_push, ns16550_tx_irq_enable, ns16550_tx_irq_disable,
@@ -233,7 +268,42 @@ void arch_console_reclaim(void)
     r32(UART0_BASE + ns::REG_IER) = 0;
     r32(UART0_BASE + ns::REG_FCR) = ns::FCR_ENABLE;
     r32(UART0_BASE + ns::REG_MCR) = ns::MCR_DTR | ns::MCR_RTS; // loopback holds the pin at mark
+    // Last: a task may have given the pins another function.
+    pad_write(CONSOLE_TX);
+    pad_write(CONSOLE_RX);
 }
+
+// KOS_SYS_PINMUX_SET over the pads the chip file lists (pinmux.h holds the func encoding).
+int arch_pinmux_set(uint32_t pin, uint32_t func)
+{
+    pinmux::Plan const p = pinmux::plan(pin, func);
+    if (p.rc == 0)
+    {
+        pad_write(p);
+    }
+    return p.rc;
+}
+
+#if defined(KICKOS_BOARD_LED_BIT)
+// The port has no register for one pin: read-modify-writes, safe only because this runs on the one core
+// with interrupts masked.
+void arch_diag_led_set(int on)
+{
+    uint32_t level = 0;
+    if ((on != 0) == (KICKOS_BOARD_LED_ACTIVE_LOW == 0))
+    {
+        level = LED_BIT;
+    }
+    r32(LED_DR) = (r32(LED_DR) & ~LED_BIT) | level;
+}
+
+void arch_diag_led_init(void)
+{
+    arch_diag_led_set(0);
+    r32(LED_DDR) = r32(LED_DDR) | LED_BIT;
+    pad_write(LED);
+}
+#endif
 
 int arch_rv_hw_init(void)
 {

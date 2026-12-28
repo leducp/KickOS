@@ -2,9 +2,9 @@
 // Copyright (c) 2026 Philippe Leduc
 //
 // Waits on the edges and the levels of two pins it drives itself, through the GPIO class. On most
-// chips a pin set as an output hears itself, so no wire is needed. Where it does not
-// (GPIOWATCH_THROUGH_INPUT), the pin is an output for as long as it takes to set its level, then an
-// input that keeps it.
+// chips a pin set as an output hears itself, so no wire is needed. Where it does not, the pin is an
+// output for as long as it takes to set its level, then an input that keeps it (GPIOWATCH_THROUGH_INPUT),
+// or an input its own pull moves (GPIOWATCH_BY_PULL).
 
 #include <kickos/driver/gpio.h>
 #include <kickos/kos.h>
@@ -61,6 +61,31 @@ namespace
                 check("a pin moves", rc, 0);
             }
         }
+#elif defined(GPIOWATCH_BY_PULL)
+        struct kos_gpio_mode mode = {};
+        mode.direction = KOS_GPIO_INPUT;
+        mode.pull = KOS_GPIO_IS(KOS_GPIO_PULL_DOWN);
+        uint32_t want = 0u;
+        if (level)
+        {
+            mode.pull = KOS_GPIO_IS(KOS_GPIO_PULL_UP);
+            want = mask;
+        }
+        int const rc = kos_gpio_config(&g_pins, mask, &mode);
+        if (rc != 0)
+        {
+            check("a pin moves", rc, 0);
+        }
+        // A pull takes a few microseconds to move the pad.
+        kos_monotonic_t const limit = kos_after(kos_monotonic_now(), kos_ms(QUIET_MS));
+        while ((kos_gpio_read(&g_pins) & mask) != want)
+        {
+            if (kos_monotonic_now().ns > limit.ns)
+            {
+                check("a pin follows its pull", 0, 1);
+                break;
+            }
+        }
 #else
         if (level)
         {
@@ -106,7 +131,13 @@ namespace
         check("the trigger is now the fall", kos_pin_trigger_set(GPIOWATCH_A, KOS_PIN_TRIGGER_FALL), 0);
         check("a fall wakes", (go(g_a, false), heard(WAKE_MS)), BIT_A);
         check("a rise does not", (go(g_a, true), heard(QUIET_MS)), 0);
-        check("the trigger is now both", kos_pin_trigger_set(GPIOWATCH_A, KOS_PIN_TRIGGER_BOTH), 0);
+        int const both = kos_pin_trigger_set(GPIOWATCH_A, KOS_PIN_TRIGGER_BOTH);
+        if (both == -KOS_ENOTSUP)
+        {
+            printf("[gpiowatch] this chip does not hear both edges\n");
+            return;
+        }
+        check("the trigger is now both", both, 0);
         check("a fall wakes", (go(g_a, false), heard(WAKE_MS)), BIT_A);
         check("a rise wakes", (go(g_a, true), heard(WAKE_MS)), BIT_A);
     }

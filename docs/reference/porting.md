@@ -895,10 +895,11 @@ them. A pad setting the word leaves out is written too, so the last holder's doe
 | `rp2040`, `rp2350` | pull-down, 4 mA, slow, Schmitt, the reset value | the level, without the word's; the input enable without `PIN_INPUT`, the output disable without `PIN_DRIVE` |
 | `imxrt1062` | 0x10B0: keeper, R0/6, 150 MHz, slow. `GPIO_EMC_27` and `GPIO_AD_B0_04` to `11` reset to other values | direction and level; the input select, without bit 16 |
 | `imx8mp` | nothing without bit 5: the whole pad is kept, the manual giving no reset value | direction and level; the input select, without bit 15 |
+| `cv1800b` | the pad's own reset value: pulled down on most, up on eight and not at all on `USB_VBUS_DET`; drive 2, fast, no Schmitt trigger | direction and level |
 | `esp32`, `esp32c6` | 0: no pull, push-pull, drive 0, where the reset is 2 | `GPIO_ENABLE` and `GPIO_OUT`, but for a pad that only feeds an input signal, which stops driving |
 
 The pad's settings are written before the function on `rx72m`, `stm32f411`, `xmc4800`, `sam3x8e`,
-`imxrt1062` and both RPs, with it on `mk64f`, whose one register holds both, and after it on `imx8mp`. On
+`imxrt1062`, `cv1800b` and both RPs, with it on `mk64f`, whose one register holds both, and after it on `imx8mp`. On
 the ESP parts the open drain comes before the output signal, and the pull and the drive with the function,
 in the one IO MUX register that holds them.
 
@@ -908,7 +909,7 @@ a task that muxes pins on a chip with no backend fails LOUD rather than silently
 mis-muxing.
 
 Backends exist for `mk64f`, `xmc4800`, `rp2040`, `rp2350`, `esp32c6`, `rx72m`,
-`stm32f411`, `sam3x8e`, `imxrt1062`, `imx8mp`, `esp32` and `virt_arm64`, whose PL061 has no
+`stm32f411`, `sam3x8e`, `imxrt1062`, `imx8mp`, `cv1800b`, `esp32` and `virt_arm64`, whose PL061 has no
 function to select and takes word 0 alone. `nrf51`, `mps2`, `an505`, `q35` and
 the two RISC-V `virt_*` machines keep the declining fallback (no central mux block --
 per-peripheral PSEL, emulated, or virtual). Each word is stated at the top of its chip's
@@ -922,6 +923,10 @@ per-peripheral PSEL, emulated, or virtual). Each word is stated at the top of it
   daisy is reachable only by a task holding that LPUART. The chip file names the pins of ports 1 to 4, the
   three of port 5 being another block's.
 - `imx8mp` names GPIO5's pads 22 to 29 alone, the UART1 to UART4 pads.
+- `cv1800b` has pads of three kinds, and refuses a bit the pad has no field for: the 1.8 V ones have four drives
+  and a bus holder, those of 3.3 V or 1.8 V eight drives, and the Ethernet and audio ones, the blue LED's of
+  the Milk-V Duo among them, no pad control. `pull: none` is a bit of the word, since a word that states no
+  pull leaves the pad's reset one. The Schmitt trigger is in the word, and no setting of a board row names it.
 - `esp32` and `esp32c6` set the IO MUX, the open drain of `GPIO_PINn` and both sides of the GPIO matrix. An
   output signal and an input signal are each armed by a bit of their own. The C6 refuses a pad put on the
   matrix without its output signal; on the ESP32 such a pad is its bit of `GPIO_OUT`, and GPIO34 to 39,
@@ -1028,7 +1033,8 @@ nor a publication record: the first level reads the binding under the kernel loc
 
 **A closed channel must keep an edge.** That is the one rule a backend is built on: the first level closes the channel,
 clears its flag and only then raises the line, so an edge after the clear waits for the ack. Do not take it that a masked interrupt
-latches: find the sentence or the figure of the manual that says so, and cite it in `pin_irq.cc`. Where the flag stops with the enable,
+latches: find the sentence or the figure of the manual that says so, and cite it in `pin_irq.cc`, or measure it on the part and
+say so there, as `cv1800b` does. Where the flag stops with the enable,
 find another way to stop the interrupt alone: `mk64f` turns the interrupt of a closed edge into the DMA request of
 the same edge, whose flag latches as well. Where there is none, or the manual does not say, leave a closed edge enabled, as
 `stm32f411` and `esp32` do: the first edge interrupts once more, the kernel calls `arch_pin_irq_close` for the channel it did
@@ -1039,6 +1045,9 @@ finds, as `sam3x8e` does, and pend the controller line for an open pin whose fla
 **Locks.** The kernel calls every function but `arch_pin_irq_parent` and `arch_pin_irq_fired` under its lock, so a backend shares a
 register between pins with a plain read and write. `arch_pin_irq_fired` looks and changes nothing the
 others read, and `arch_pin_irq_take` looks again.
+
+**The controller line** stays open, and the first level neither masks nor unmasks it. Where the controller holds a line back
+until its handler completes it, as a PLIC does, the arch backend completes it after a handler that left it open.
 
 **Cores.** The controller lines of the pins are routed to the core of the first claim that needs them and stay there. A holder may be on another
 core: the raise crosses as any notification does. A chip whose cores each have their own enables uses

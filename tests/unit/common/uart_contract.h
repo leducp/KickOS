@@ -111,12 +111,6 @@ namespace kickos::test::uart
         return part == Part::STM32F4 or part == Part::K64;
     }
 
-    // Whether its engine routes the pins of its board row: the NS16550's machines have none.
-    constexpr bool routes_pins(Part part)
-    {
-        return part != Part::NS16550;
-    }
-
     // Whether its block has a gate: the NS16550's machines have none.
     constexpr bool turns_on(Part part)
     {
@@ -293,42 +287,35 @@ namespace kickos::test::uart
 
     TYPED_TEST_P(UartContract, an_open_routes_each_pin_of_its_row_with_the_row_s_word)
     {
-        if constexpr (routes_pins(TypeParam::PART))
-        {
-            using Routed = std::vector<std::pair<uint32_t, uint32_t>>;
-            ASSERT_GT(this->bench.open(&this->uart, &this->cfg, WIRED_RAW), 0);
-            EXPECT_EQ(g_pins.routed, (Routed{{5u, 0x1105u}, {6u, 0x1106u}, {7u, 0x1107u}}));
-            this->SetUp();
-            ASSERT_GT(this->bench.open(&this->uart, &this->cfg, WIRED_SECOND), 0);
-            EXPECT_EQ(g_pins.routed, (Routed{{8u, 0x1108u}, {9u, 0x1109u}}))
-                << "two rows over one device: the name picks its own";
-        }
+        using Routed = std::vector<std::pair<uint32_t, uint32_t>>;
+        ASSERT_GT(this->bench.open(&this->uart, &this->cfg, WIRED_RAW), 0);
+        EXPECT_EQ(g_pins.routed, (Routed{{5u, 0x1105u}, {6u, 0x1106u}, {7u, 0x1107u}}));
+        this->SetUp();
+        ASSERT_GT(this->bench.open(&this->uart, &this->cfg, WIRED_SECOND), 0);
+        EXPECT_EQ(g_pins.routed, (Routed{{8u, 0x1108u}, {9u, 0x1109u}}))
+            << "two rows over one device: the name picks its own";
     }
 
     TYPED_TEST_P(UartContract, a_pin_refused_refuses_the_open_with_nothing_written)
     {
-        if constexpr (routes_pins(TypeParam::PART))
+        g_pins.rc = -KOS_EACCES;
+        uint32_t const writes = this->bench.writes();
+        EXPECT_EQ(this->bench.open(&this->uart, &this->cfg, WIRED_RAW), -KOS_EACCES);
+        EXPECT_EQ(this->uart.regs, 0u);
+        // The first two benches count the enable of the block, a platform call, and the NS16550 shows its
+        // divisor to a write alone: its own test looks at what the refusal leaves.
+        if (TypeParam::PART != Part::K64 and TypeParam::PART != Part::PL011
+            and TypeParam::PART != Part::NS16550)
         {
-            g_pins.rc = -KOS_EACCES;
-            uint32_t const writes = this->bench.writes();
-            EXPECT_EQ(this->bench.open(&this->uart, &this->cfg, WIRED_RAW), -KOS_EACCES);
-            EXPECT_EQ(this->uart.regs, 0u);
-            // These two benches count the enable of the block, a platform call.
-            if (TypeParam::PART != Part::K64 and TypeParam::PART != Part::PL011)
-            {
-                EXPECT_EQ(this->bench.writes(), writes);
-            }
+            EXPECT_EQ(this->bench.writes(), writes);
         }
     }
 
     TYPED_TEST_P(UartContract, a_board_name_no_row_carries_is_refused_with_no_pin_routed)
     {
-        if constexpr (routes_pins(TypeParam::PART))
-        {
-            EXPECT_EQ(this->bench.open(&this->uart, &this->cfg, "/dev/uart9"), -KOS_ENOENT);
-            EXPECT_EQ(this->uart.regs, 0u);
-            EXPECT_TRUE(g_pins.routed.empty());
-        }
+        EXPECT_EQ(this->bench.open(&this->uart, &this->cfg, "/dev/uart9"), -KOS_ENOENT);
+        EXPECT_EQ(this->uart.regs, 0u);
+        EXPECT_TRUE(g_pins.routed.empty());
     }
 
     TYPED_TEST_P(UartContract, a_channel_no_row_wires_keeps_its_pins)

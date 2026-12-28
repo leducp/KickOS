@@ -29,8 +29,17 @@ for _step in 'a rise wakes' 'two rises before the ack come as one' 'a fall wakes
         cfail step "the step '$_step' never passed"
     fi
 done
-# The boards whose chip detects no level, or no high one, by its manual (docs/reference/gpio.md).
+# The boards whose chip detects no level, no high one, or no two edges at once, by its manual
+# (docs/reference/gpio.md).
 _board="$(printf '%s\n' "$OUT" | sed -n 's/^ *board  *//p' | head -n 1)"
+if ! has '^\[gpiowatch\] [0-9]* the trigger is now both$'; then
+    if ! has '^\[gpiowatch\] this chip does not hear both edges'; then
+        cfail both "both edges were neither heard nor refused"
+    fi
+    if [ "$_board" != milkv-duo ]; then
+        cfail lacks "the chip of board '$_board' detects both edges, and the kernel refused them"
+    fi
+fi
 for _level in high low; do
     if has "^\[gpiowatch\] [0-9]* the $_level level\$"; then
         continue

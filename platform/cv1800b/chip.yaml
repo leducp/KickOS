@@ -3,7 +3,8 @@
 #
 # Sophgo CV1800B. Values from the CV1800B/CV1801B preliminary datasheet, whose running header names
 # the CV1835, and from the XuanTie C906 user manual. The datasheet's memory map calls the core's own
-# block reserved: its base is what the part's mapbaddr register reads (C906, 16.1.7.9).
+# block reserved: its base is what the part's mapbaddr register reads (C906, 16.1.7.9). It gives no
+# pad's functions: "pinout" is Sophgo's CV180xb-Pinout-v1.xlsx.
 
 version: 1
 chip: cv1800b
@@ -30,14 +31,112 @@ interrupts:
 devices:
   uart0: # the console
     window: [0x04140000, 0x10000]
-    classes: { uart: [] }
+    classes: { uart: [tx, rx] }
     lines: { irq: { number: 44, ref: "Table 3-5 interrupt sources, p.115" } }
     ref: "1.5 Memory map, p.31"
   # Its timeout resets the system.
   wdt0: { window: [0x03010000, 0x1000], owner: kernel, ref: "Table 3-8 WDT register overview, p.190" }
 
+  gpio0: { window: [0x03020000, 0x1000], pins: 32, lines: { irq: { number: 60, symbol: GPIO0_IRQ } }, ref: "Table 12-3, p.537; Table 3-5, p.115" }
+  gpio1: { window: [0x03021000, 0x1000], pins: 32, lines: { irq: { number: 61, symbol: GPIO1_IRQ } }, ref: "Table 12-3, p.537; Table 3-5, p.115" }
+  gpio2: { window: [0x03022000, 0x1000], pins: 32, lines: { irq: { number: 62, symbol: GPIO2_IRQ } }, ref: "Table 12-3, p.537; Table 3-5, p.115" }
+  gpio3: { window: [0x03023000, 0x1000], pins: 32, lines: { irq: { number: 63, symbol: GPIO3_IRQ } }, ref: "Table 12-3, p.537; Table 3-5, p.115" }
+  # RTCSYS_GPIO, whose pins the pinout names PWR_GPIO.
+  gpio4: { window: [0x05021000, 0x1000], pins: 32, lines: { irq: { number: 70, symbol: GPIO4_IRQ } }, ref: "Table 12-3, p.537; Table 3-5, p.115" }
+  # Every pad's function, and the pad control of those outside the RTC domain.
+  pinmux: { window: [0x03001000, 0x1000], owner: kernel, ref: "1.5 Memory map, p.30" }
+  # The pad control of the RTC domain's.
+  rtc_io: { window: [0x05027000, 0x1000], owner: kernel, ref: "1.5 Memory map, p.32" }
+
   plic: { window: [0x70000000, 0x4000000], owner: kernel, ref: "C906 user manual, 10.1; mapbaddr" }
   clint: { window: [0x74000000, 0x10000], owner: kernel, ref: "C906 user manual, 9.1; mapbaddr" }
+
+# The word kos_pinmux_set takes (arch/riscv/chip/cv1800b/pinmux.h): the pad at its reset value, but for what
+# the bits below state, and the function in 14:12.
+pad:
+  mask: 0x7FFC
+  select_shift: 12
+  release: 0x3000
+  settings:
+    pull: { none: 0x010, up: 0x014, down: 0x018, keeper: 0x410 }
+    # DS, 2 at reset: 5.5 to 23.7 mA low, typical, at 3.0 V; 12.8 to 49 mA for the 1.8 V pads, which stop at 3.
+    drive: { 0: 0x40, 1: 0x60, 2: 0x00, 3: 0x20, 4: 0xC0, 5: 0xE0, 6: 0x80, 7: 0xA0 }
+    slew: { 0: 0x000, 1: 0x800 } # fast, slow
+  limits:
+    # The 1.8 V pads.
+    - pins: [PWR_SEQ2, ADC1, USB_VBUS_DET, PAD_MIPIRX4N, PAD_MIPIRX4P, PAD_MIPIRX3N, PAD_MIPIRX3P,
+             PAD_MIPIRX2N, PAD_MIPIRX2P, PAD_MIPIRX1N, PAD_MIPIRX1P, PAD_MIPIRX0N, PAD_MIPIRX0P]
+      drive: [0, 1, 2, 3]
+    # The pads of 3.3 V or 1.8 V have no bus holder.
+    - pins: [SD0_CLK, SD0_CMD, SD0_D0, SD0_D1, SD0_D2, SD0_D3, SD0_CD, SD0_PWR_EN, SPK_EN, UART0_TX,
+             UART0_RX, SPINOR_HOLD_X, SPINOR_SCK, SPINOR_MOSI, SPINOR_WP_X, SPINOR_MISO, SPINOR_CS_X,
+             IIC0_SCL, IIC0_SDA, AUX0, SD1_GPIO1, SD1_GPIO0, SD1_D3, SD1_D2, SD1_D1, SD1_D0, SD1_CMD,
+             SD1_CLK]
+      pull: [none, up, down]
+    # The Ethernet and audio pads: the pinout gives them no control register.
+    - pins: [PAD_ETH_TXP, PAD_ETH_TXM, PAD_ETH_RXP, PAD_ETH_RXM, PAD_AUD_AINL_MIC, PAD_AUD_AOUTR]
+      pull: [none]
+      drive: []
+      slew: []
+  ref: "pinout, sheet 3; datasheet, Tables 2-8 to 2-12, pp.47-50"
+
+# GPIO_SWPORTA_DDR says which way a pin goes, so one word serves both.
+gpio: { input: { word: 0x3000 }, output: { word: 0x3000 }, ref: "pinout, sheet 1" }
+# The block has no trigger on both edges.
+pin_interrupts: { triggers: [rise, fall, high, low], channel: pin, ref: "12.5.5 GPIO Register Description, pp.538-541" }
+
+pinmux: { shift: 12, mask: 0x7, gpio: [3], ref: "pinout, sheet 1" }
+
+# Pins are the pinout's pad names. A selector other than `gpio` is the function the pad's FMUX_GPIO_REG
+# selects. PWR_VBAT_DET and XTAL_XIN have no GPIO.
+pins:
+  SD0_CLK: { gpio: gpio0.7 }
+  SD0_CMD: { gpio: gpio0.8 }
+  SD0_D0: { gpio: gpio0.9 }
+  SD0_D1: { gpio: gpio0.10 }
+  SD0_D2: { gpio: gpio0.11 }
+  SD0_D3: { gpio: gpio0.12 }
+  SD0_CD: { gpio: gpio0.13 }
+  SD0_PWR_EN: { gpio: gpio0.14 }
+  SPK_EN: { gpio: gpio0.15 }
+  UART0_TX: { f0: uart0.tx, gpio: gpio0.16 }
+  UART0_RX: { f0: uart0.rx, gpio: gpio0.17 }
+  SPINOR_HOLD_X: { gpio: gpio0.26 }
+  SPINOR_SCK: { gpio: gpio0.22 }
+  SPINOR_MOSI: { gpio: gpio0.25 }
+  SPINOR_WP_X: { gpio: gpio0.27 }
+  SPINOR_MISO: { gpio: gpio0.23 }
+  SPINOR_CS_X: { gpio: gpio0.24 }
+  IIC0_SCL: { gpio: gpio0.28 }
+  IIC0_SDA: { gpio: gpio0.29 }
+  AUX0: { gpio: gpio0.30 }
+  PWR_SEQ2: { gpio: gpio4.4 }
+  SD1_GPIO1: { gpio: gpio4.26 }
+  SD1_GPIO0: { gpio: gpio4.25 }
+  SD1_D3: { gpio: gpio4.18 }
+  SD1_D2: { gpio: gpio4.19 }
+  SD1_D1: { gpio: gpio4.20 }
+  SD1_D0: { gpio: gpio4.21 }
+  SD1_CMD: { gpio: gpio4.22 }
+  SD1_CLK: { gpio: gpio4.23 }
+  ADC1: { gpio: gpio1.3 }
+  USB_VBUS_DET: { gpio: gpio1.6 }
+  PAD_ETH_TXP: { gpio: gpio1.25 }
+  PAD_ETH_TXM: { gpio: gpio1.24 }
+  PAD_ETH_RXP: { gpio: gpio1.27 }
+  PAD_ETH_RXM: { gpio: gpio1.26 }
+  PAD_MIPIRX4N: { gpio: gpio2.2 }
+  PAD_MIPIRX4P: { gpio: gpio2.3 }
+  PAD_MIPIRX3N: { gpio: gpio2.4 }
+  PAD_MIPIRX3P: { gpio: gpio2.5 }
+  PAD_MIPIRX2N: { gpio: gpio2.6 }
+  PAD_MIPIRX2P: { gpio: gpio2.7 }
+  PAD_MIPIRX1N: { gpio: gpio2.8 }
+  PAD_MIPIRX1P: { gpio: gpio2.9 }
+  PAD_MIPIRX0N: { gpio: gpio2.10 }
+  PAD_MIPIRX0P: { gpio: gpio2.11 }
+  PAD_AUD_AINL_MIC: { gpio: gpio2.23 }
+  PAD_AUD_AOUTR: { gpio: gpio2.24 }
 
 memory:
   dram: { base: 0x80000000, size: 0x4000000, ref: "1.5 Memory map, p.33; the 64 MB in the package" }

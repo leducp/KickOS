@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: CECILL-C
+# Copyright (c) 2026 Philippe Leduc
+#
+# /dev/gpio0 is GP14 and GP15. The port drives the console's pins too.
+
+version: 1
+board: milkv-duo
+stdout: kernel
+ends: main
+heap: 16384
+
+tasks:
+  - name: main
+    program: main
+    stack: 8192
+    priority: 10
+    ceiling: 10
+    devices: [/raw/gpio0]
+    accepts: [coarse_gate]
