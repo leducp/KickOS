@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Philippe Leduc
 //
 // The lookups against qemu-arm64.yaml with the sensor taking the RTC's alarm line and health
-// watching app then sensor, and a two-page /shm/log declared ahead of /shm/history: sensor holds
+// watching app, sensor and the sensor's endpoint, and a two-page /shm/log declared ahead of /shm/history: sensor holds
 // the RTC window at place 0, the alarm at slot 0, its served endpoint at slot 1, the history at
 // place 1 and the log at place 2; health holds /init/events at slot 0, the status block at place
 // 0 and the history at place 1.
@@ -68,6 +68,14 @@ namespace
                              seam::window(history(), PAGE, KOS_WINDOW_MEMORY, KOS_WINDOW_RO)};
         }
     };
+
+    TEST_F(Lookup, a_server_finds_the_signal_of_each_watcher_and_none_past_the_last)
+    {
+        EXPECT_EQ(seam::grant_watcher(seam::task("sensor"), 0u), CAP0 + 2u);
+        EXPECT_EQ(seam::grant_watcher(seam::task("sensor"), 1u), KOS_CAP_NONE);
+        EXPECT_EQ(seam::grant_watcher(seam::task("health"), 0u), KOS_CAP_NONE);
+        EXPECT_EQ(seam::grant_watcher(nullptr, 0u), KOS_CAP_NONE);
+    }
 
     TEST_F(Lookup, an_endpoint_is_found_served_and_used_at_its_slot)
     {
@@ -269,7 +277,7 @@ namespace
         seam::StatusBlock block(PAGE);
         as_health(block);
         struct kos_task_status st;
-        EXPECT_EQ(seam::task_status(seam::task("health"), 2, &st), -KOS_EINVAL);
+        EXPECT_EQ(seam::task_status(seam::task("health"), 3, &st), -KOS_EINVAL);
         EXPECT_EQ(seam::task_status(seam::task("sensor"), 0, &st), -KOS_EINVAL);
         EXPECT_EQ(seam::task_status(seam::task("health"), 0, nullptr), -KOS_EINVAL);
     }

@@ -588,7 +588,7 @@ listed only for what no emulator and no host test shows.
 - [ ] Newlib's string instructions may read up to 3 bytes past a string. A selftest arm with a string
       ending on a granted window's last byte must show whether the MPU faults; if it does, build user
       code and newlib with `-mno-allow-string-insns`, whose multilib `kickos-rx-multilib.patch` removes.
-- [ ] `kos_uart_write` (`system/driver/rx72m/uart_sci.cc`) reads `SSR` right after a `TDR` write, and RX
+- [ ] The UART engine's `write` (`system/driver/rx72m/uart_sci.cc`) reads `SSR` right after a `TDR` write, and RX
       I/O writes are posted. If the read can pass the write, a byte is overwritten. Unproven; a read-back
       of `TDR`'s block closes it.
 - [ ] The SCI engine's modulated divisor (SEMR.BRME and MDDR), which its 16-byte window does not reach.

@@ -676,6 +676,12 @@ constexpr bool ring_doorbell_shape_ok(Descriptor const& d, uint16_t ready_offset
     {
         return false;
     }
+    // Thread 0 raises its watchers through the capabilities past its notification and its lines
+    // (console::events_init).
+    if (svc == 0u or d.threads[0].cap_count != 1u + d.line_count)
+    {
+        return false;
+    }
     // The window belongs to the IRQ thread, never the service thread. L5 catches this only
     // when the line happens to be LEVEL.
     if (d.threads[svc].window_grant)

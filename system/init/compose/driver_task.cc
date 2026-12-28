@@ -73,6 +73,35 @@ namespace
         }
         return KOS_CAP_NONE;
     }
+
+    // The signal of each watcher of hosted driver `h`, all of them its host `t`, off the host's own
+    // /init/events.
+    int stage_watchers(Table const& tb, kos_table_task const& t, kos_table_task const& h,
+                       driver_stage::Stage* st)
+    {
+        kos_cap_t events = KOS_CAP_NONE;
+        for (uint16_t j = 0; j < t.grant_count; j++)
+        {
+            if (tb.grants[t.first_grant + j].kind == KOS_GRANT_NOTIFICATION)
+            {
+                events = static_cast<kos_cap_t>(tb.grants[t.first_grant + j].cap_slot);
+            }
+        }
+        for (uint16_t j = 0; j < h.grant_count; j++)
+        {
+            kos_table_grant const& g = tb.grants[h.first_grant + j];
+            if (g.kind != KOS_GRANT_WATCHER)
+            {
+                continue;
+            }
+            int const rc = driver_stage::take_watcher(g, events, st);
+            if (rc != 0)
+            {
+                return rc;
+            }
+        }
+        return 0;
+    }
 }
 
 extern "C" void kickos_driver_task(kos_table_task const* t, uintptr_t block)
@@ -97,8 +126,13 @@ extern "C" void kickos_driver_hosted(kos_task_args const* args)
         }
         // Its lines are claimed on the host's core, which admission makes the driver's.
         driver_stage::Stage st;
-        int rc = driver_stage::stage(tb.grants + h.first_grant, h.grant_count,
-                                     endpoint_of(tb, tb.tasks[host], i), false, &st);
+        driver_stage::clear(&st);
+        kos_cap_t const ep = endpoint_of(tb, tb.tasks[host], i);
+        int rc = stage_watchers(tb, tb.tasks[host], h, &st);
+        if (rc == 0)
+        {
+            rc = driver_stage::stage(tb.grants + h.first_grant, h.grant_count, ep, false, &st);
+        }
         if (rc != 0)
         {
             rc = hosted_fail(&tb.strings[h.name], st.step, " failed\n");
@@ -122,7 +156,7 @@ extern "C" void kickos_driver_hosted(kos_task_args const* args)
             rc = hosted_fail(&tb.strings[h.name], "its endpoint", " never took the readiness probe\n");
         }
         driver_stage::unstage(st);
-        (void)kos_handle_close(st.ep);
+        (void)kos_handle_close(ep);
         if (rc != 0)
         {
             kos_exit(1);

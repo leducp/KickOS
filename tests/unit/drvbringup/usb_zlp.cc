@@ -237,6 +237,30 @@ TEST(UsbZlp, the_flush_completes_only_once_the_closing_packet_was_taken)
     EXPECT_EQ(usb::Transport::flush(&r.sh), 0);
 }
 
+TEST(UsbZlp, a_drained_test_is_busy_at_each_stage_a_flush_waits_out)
+{
+    Rig r;
+    EXPECT_EQ(usb::Transport::drained(&r.sh), 0);
+    r.queue(KOS_USB_CDC_BULK_MAX_PACKET);
+    EXPECT_EQ(usb::Transport::drained(&r.sh), -KOS_EBUSY) << "bytes in the ring";
+    r.pass();
+    EXPECT_EQ(usb::Transport::drained(&r.sh), -KOS_EBUSY) << "a packet in the controller";
+    r.complete();
+    EXPECT_EQ(usb::Transport::drained(&r.sh), -KOS_EBUSY) << "the host's read is still open";
+    r.complete();
+    EXPECT_EQ(usb::Transport::drained(&r.sh), 0);
+}
+
+TEST(UsbZlp, a_console_with_no_rate_answers_none_whoever_asks)
+{
+    Rig r;
+    for (bool const granted : {false, true})
+    {
+        struct kos_uart_req req = {};
+        EXPECT_EQ(usb::Transport::configure(&r.sh, req, granted), -KOS_ENOTSUP);
+    }
+}
+
 TEST(UsbZlp, a_bus_reset_owes_no_zero_length_packet)
 {
     Rig r;

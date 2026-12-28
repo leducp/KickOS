@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: CECILL-C
+# Copyright (c) 2026 Philippe Leduc
+#
+# The same client running loopuart as threads of its own task.
+
+version: 1
+stdout: kernel
+ends: main
+
+tasks:
+  - name: main
+    program: main
+    priority: 5
+    ceiling: 13
+    core: 0
+    uses: [{ path: /svc/loop, rights: [write, read] }]
+    watches: [/svc/loop]
+    drivers:
+      - driver: loopuart
+        serves: /svc/loop
+        priority: 12

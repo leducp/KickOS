@@ -631,6 +631,7 @@ XMC_SSC_BLOCK = ("    block: none\n    block_cache: cached\n    posture: retain\
 PLAIN_BLOCK = ("    notifications: 0\n    block: none\n", "    notifications: 0\n    block: 64\n")
 ARM64_CEILING = ("    priority: 10\n    ceiling: 10\n", "    priority: 10\n    ceiling: 11\n")
 ARM64_HOSTED_CORE = ("    ceiling: 11\n", "    ceiling: 11\n    core: 3\n")
+XMC_SSC_EVENTS = ("    start: xmc_spi0_start\n", "    start: xmc_spi0_start\n    events: true\n")
 # The plain driver taking the console, and the arm64 golden's task running it on request.
 CONSOLE_DRIVER = ("    posture: retain\n    barrier: none\n    console: false\n    usb_device: false\n"
                   "    start: plain_start\n",
@@ -641,6 +642,13 @@ SINK_REQUEST = ("    maps: { /shm/history: ro }\n",
                 "    priority: 11\n    start: on_request\n")
 SECOND_SINK = ("    start: on_request\n", "    start: on_request\n\n  - name: sink2\n    driver: plain\n"
                "    serves: /svc/sink2\n    priority: 11\n    start: on_request\n")
+
+# The arm64 golden's `sensor` driving the board's second UART, and watching it.
+ARM64_OWN_UART = ("    devices: [/raw/rtc]\n", "    devices: [/raw/rtc, /raw/uart1]\n    watches: [/dev/uart1]\n")
+# The XMC golden's `sensor` watching the SPI bus it uses.
+XMC_WATCHED_BUS = ("    serves: /svc/sensor\n", "    serves: /svc/sensor\n    watches: [/dev/spi0]\n")
+# The arm64 golden's `health` using the sensor it watches, declared past `watches`.
+ARM64_HEALTH_USES = ("    watches: [sensor]\n", "    watches: [sensor]\n    uses: [/svc/sensor]\n")
 
 COMPOSITION_ARMS = [
     ("form.inapplicable", "xmc4800-relax.yaml",
@@ -777,6 +785,22 @@ COMPOSITION_ARMS = [
     ("order.forward", "qemu-x86_64.yaml", [("    serves: /svc/sensor\n", "    serves: /svc/sensor\n    watches: [health]\n")],
      False),
     ("order.forward", "qemu-x86_64.yaml", [("watches: [sensor]", "watches: [sensor, health]")], False),
+    (None, "qemu-arm64.yaml", [ARM64_HEALTH_USES, ("watches: [sensor]", "watches: [/svc/sensor]")], False),
+    (None, "qemu-arm64.yaml", [ARM64_HEALTH_USES, ("watches: [sensor]", "watches: [/svc/sensor, sensor]")], False),
+    # What a server tells is for its clients.
+    ("form.inapplicable", "qemu-arm64.yaml", [("watches: [sensor]", "watches: [/svc/sensor]")], False),
+    ("order.undeclared", "qemu-arm64.yaml", [("watches: [sensor]", "watches: [/svc/sensors]")], False),
+    ("name.reserved", "qemu-arm64.yaml", [("watches: [sensor]", "watches: [/raw/rtc]")], False),
+    ("order.forward", "qemu-arm64.yaml", [("    serves: /svc/sensor\n", "    serves: /svc/sensor\n    watches: [/svc/sensor]\n")],
+     False),
+    ("order.forward", "qemu-arm64.yaml",
+     [("    serves: /svc/sensor\n", "    serves: /svc/sensor\n    watches: [/svc/app]\n"),
+      ("    core: 2\n", "    core: 2\n    serves: /svc/app\n")], False),
+    ("order.hosted", "xmc4800-relax.yaml", XMC_HOSTED + [("    watches: [sensor]\n", "    watches: [/dev/spi0]\n")], False),
+    ("form.inapplicable", "qemu-arm64.yaml", [ON_REQUEST_SERVING, spare_named_by("watches: [/svc/spare]\n    uses: [/svc/spare]")], True),
+    ("form.inapplicable", "qemu-arm64.yaml", [ARM64_OWN_UART], False),
+    (None, "qemu-arm64.yaml",
+     [ARM64_OWN_UART, ("    watches: [/dev/uart1]\n", "    watches: [/dev/uart1]\n    lines: { irq: /raw/uart1/global }\n")], False),
     ("order.undeclared", "qemu-arm64.yaml", [("maps: { /shm/history: ro }", "maps: { /shm/histories: ro }")], False),
     ("order.undeclared", "qemu-arm64.yaml", [("ends: never", "ends: main")], False),
     ("restart.ends", "qemu-arm64.yaml", [("ends: never", "ends: sensor")], True),
@@ -852,7 +876,7 @@ COMPOSITION_ARMS = [
 # A manifest as tools/manifest/genmanifest.py writes it, beside a copy of platform/.
 MANIFEST = """version: 1
 abi:
-  table: 9
+  table: 10
   cap_reserved: 1
   cap_chunk: 8
   cap_width_max: 248
@@ -1104,6 +1128,10 @@ ADMISSION_ARMS = [
        "        lines: { irq: /raw/usic0/sr0 }\n        serves: /svc/console\n        priority: 10\n"
        "        accepts: [coarse_gate]\n")], [], False),
     (None, "xmc4800-relax.yaml", XMC_HOSTED, [XMC_SSC_BLOCK], False),
+    ("form.inapplicable", "xmc4800-relax.yaml", [XMC_WATCHED_BUS], [], False),
+    (None, "xmc4800-relax.yaml", [XMC_WATCHED_BUS], [XMC_SSC_EVENTS], False),
+    ("supply.spawn-grants", "xmc4800-relax.yaml", [XMC_WATCHED_BUS], [XMC_SSC_EVENTS, ("  KICKOS_MAX_SPAWN_GRANTS: 6\n",
+                                                                               "  KICKOS_MAX_SPAWN_GRANTS: 3\n")], True),
     # `/raw/console` names the board's console device, here USIC0's channel 0.
     (None, "xmc4800-relax.yaml", [("devices: [/raw/usic0/ch0]", "devices: [/raw/console]")], [], False),
     # The console driver serving `stdout` on another channel than the board's console.
@@ -1290,6 +1318,9 @@ ADMISSION_ARMS = [
      [("    serves: /svc/sensor\n", "    serves: /svc/sensor\n    budgets: { cap_slots: 8 }\n")], [], False),
     ("supply.budget-kind", "xmc4800-relax.yaml", [("budgets: { threads: 1 }\n", "budgets: { cap_slots: 8 }\n")], [], False),
     (None, "xmc4800-relax.yaml", [("heap: 16384\n", "heap: 16384\nreserve: { cap_slots: 8 }\n")], [], False),
+    # The console driver's entry thread holds the four capabilities of its layout, and each thread two.
+    ("supply.cap-width", "xmc4800-relax.yaml", [("    priority: 12\n", "    priority: 12\n    caps: { width: 4 }\n")],
+     [("  cap_chunk: 8\n", "  cap_chunk: 4\n")], False),
     # A driver's thread takes its task's width, above the reserved indices with every capability its
     # spawn passes.
     ("supply.cap-width", "xmc4800-relax.yaml", [("heap: 16384\n", "heap: 16384\ncaps: { width: 8 }\n")],
@@ -1401,7 +1432,7 @@ ADMISSION_ARMS = [
 # Minimal pairs on MANIFEST.
 MANIFEST_ARMS = [
     ("form.unknown-field", [("version: 1\n", "version: 1\nkernel: 0.5.1\n")], False),
-    ("form.unknown-field", [("  table: 9\n", "  table: 9\n  lookups: 1\n")], False),
+    ("form.unknown-field", [("  table: 10\n", "  table: 10\n  lookups: 1\n")], False),
     ("form.unknown-field", [("  arch: armv7m\n", "  arch: armv7m\n  fpu: true\n")], False),
     ("form.unknown-field", [("    nodes: 2\n", "    nodes: 2\n    peers: [1]\n")], False),
     ("form.unknown-field", [("  enforced: true\n", "  enforced: true\n  unit: pmsav7\n")], False),
@@ -1447,7 +1478,7 @@ MANIFEST_ARMS = [
     ("form.enum", [("window_rule: pow2", "window_rule: napot")], False),
     ("form.enum", [("posture: retain", "posture: publish")], False),
     ("form.version", [("version: 1\n", "version: 2\n")], False),
-    ("form.version", [("  table: 9\n", "  table: 8\n")], False),
+    ("form.version", [("  table: 10\n", "  table: 9\n")], False),
     ("manifest.block-cache", [("    block: none\n    block_cache: cached\n", "    block: none\n    block_cache: uncached\n")],
      False),
     (None, [("    block: 1024\n    block_cache: cached\n", "    block: 1024\n    block_cache: uncached\n")], False),
@@ -1467,7 +1498,7 @@ MANIFEST_ARMS = [
     ("form.integer", [("    endpoints: 1\n    notifications: 1\n    block: 1024\n",
                        "    endpoints: 1\n    notifications: 1\n    block: 1_024\n")], False),
     ("form.integer", [("{ name: uartirq, priority: 1,", "{ name: uartirq, priority: -1,")], False),
-    ("form.range", [("  table: 9\n", "  table: 0x10000\n")], False),
+    ("form.range", [("  table: 10\n", "  table: 0x10000\n")], False),
     ("form.range", [("  thread_windows: 4\n", "  thread_windows: 256\n")], False),
     ("form.name", [("  board: xmc4800-relax\n", "  board: XMC4800\n")], False),
     ("form.name", [("    lines: [irq]\n    triggers: [edge]\n    entry: [notify, \"line:0\", ep, doorbell]\n    threads:\n      - { name: uartirq",
@@ -2699,6 +2730,12 @@ SCENARIOS = [
     ("ownership.line", on_arm64([PIN_PAIR], [("    lines: { a: /pin/GPIO3,", "ownership.line")],
                                 [(PL061_INTERRUPTS, pl061_channels("{ GPIO3: 1, GPIO4: [1, 2] }"))])),
     (None, on_arm64([PIN_PAIR], [], [(PL061_INTERRUPTS, pl061_channels("bit"))])),
+    # Two board devices over one UART, so over the same line.
+    ("form.inapplicable", on_arm64_board([(ARM64_OWN_UART[0], ARM64_OWN_UART[1].replace("/dev/uart1]", "/dev/uart1, /dev/uart2]")
+                                           + "    lines: { irq: /raw/uart1/global }\n")],
+                                         [("    watches: [/dev/uart1", "form.inapplicable")],
+                                         [("  /dev/uart1: { device: /raw/uart1 }\n",
+                                           "  /dev/uart1: { device: /raw/uart1 }\n  /dev/uart2: { device: /raw/uart1 }\n")])),
     (None, on_k64f([], [])),
     (None, on_k64f([("[/raw/dspi0]", "[/raw/gpio/0]")], [])),
     ("name.device-unknown", on_k64f([("[/raw/dspi0]", "[/dev/spi0]")], [("    devices: [/dev/spi0]", "name.device-unknown")],

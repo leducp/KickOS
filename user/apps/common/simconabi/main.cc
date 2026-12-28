@@ -79,9 +79,12 @@ namespace
                   == -KOS_ENOSYS);
     }
 
+    // Neither seat holds `config`: the rate in place is told to both, and no other one is taken.
     void t_configure_refused()
     {
-        TAP_CHECK(kos_uart_configure(CH_EP, 115200u, 8u, KOS_UART_PARITY_NONE, 1u) == -KOS_EACCES);
+        TAP_CHECK(kos_uart_configure(CH_EP, 0u, 8u, KOS_UART_PARITY_NONE, 1u) == 115200);
+        TAP_CHECK(kos_uart_configure(STDOUT_SEAT, 115200u, 8u, KOS_UART_PARITY_NONE, 1u) == 115200);
+        TAP_CHECK(kos_uart_configure(CH_EP, 9600u, 8u, KOS_UART_PARITY_NONE, 1u) == -KOS_EACCES);
     }
 
     void t_bogus_op_refused()
@@ -153,6 +156,8 @@ namespace
         TAP_CHECK(kos_uart_call_in_place(STDOUT_SEAT, buf, KOS_UART_READ, 0, 4, 0) == -KOS_EACCES);
         TAP_CHECK(kos_uart_call_in_place(STDOUT_SEAT, buf, KOS_UART_SET_MODE, 0, 0, 0) == -KOS_EACCES);
         TAP_CHECK(kos_uart_call_in_place(STDOUT_SEAT, buf, KOS_UART_DRAIN, 0, 0, 0) == 0);
+        TAP_CHECK(kos_uart_call_in_place(STDOUT_SEAT, buf, KOS_UART_DRAIN, KOS_UART_F_NONBLOCK, 0, 0) == 0);
+        TAP_CHECK(kos_uart_call_in_place(STDOUT_SEAT, buf, KOS_UART_DRAIN, 0x80, 0, 0) == -KOS_EINVAL);
     }
 }
 

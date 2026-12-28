@@ -32,7 +32,7 @@ THREAD_FIELDS = ("priority", "min_stack", "user_stack", "idle_stack", "root_stac
 INIT_FIELDS = ("status_record_size", "private_record_size", "free_regions")
 THREAD_ENTRY_FIELDS = ("name", "priority", "stack", "caps")
 # The layouts of the emitted table emit.py writes.
-TABLE_LAYOUTS = (9,)
+TABLE_LAYOUTS = (10,)
 
 
 class BudgetKind:
@@ -155,6 +155,8 @@ class Driver:
         self.slots = 0
         # It drives the chip selects of its bus, and holds the GPIO port of each after its window roles.
         self.chip_selects = False
+        # Its first thread signals the tasks that watch its endpoint.
+        self.events = False
         # The authority its entry thread runs START with, by name; its other threads take none.
         self.authority = []
         # The rights its protocol checks on a client's badge, by name; a use naming none holds all.
@@ -499,6 +501,8 @@ def check_driver(f, node, what, manifest):
         driver.usb_device = f.boolean(values["usb_device"], "%s usb_device" % what) is True
     if "chip_selects" in values:
         driver.chip_selects = f.boolean(values["chip_selects"], "%s chip_selects" % what) is True
+    if "events" in values:
+        driver.events = f.boolean(values["events"], "%s events" % what) is True
     if "start" in values:
         driver.start = f.name(values["start"], "%s start" % what, C_IDENTIFIER)
     if "device" in values:

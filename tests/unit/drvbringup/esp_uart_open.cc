@@ -21,6 +21,8 @@
 #include <stdint.h>
 #include <string.h>
 
+namespace engine = kickos::uart::engine;
+
 namespace
 {
     namespace ru = kickos::espuart::reg::uart;
@@ -172,7 +174,7 @@ namespace
 
         int32_t open(struct kos_uart* u, struct kos_uart_config const* cfg, char const* device = nullptr)
         {
-            return kos_uart_open_window(u, PLACE, device, cfg);
+            return engine::open_window(u, PLACE, device, cfg);
         }
 
         // The last refusal an open has, on a request that moves the frame: its own crossing on
@@ -199,7 +201,7 @@ namespace
         {
             cfg_.stats = &stats_;
             cfg_.baud = baud;
-            return kos_uart_open_window(&uart_, PLACE, nullptr, &cfg_);
+            return engine::open_window(&uart_, PLACE, nullptr, &cfg_);
         }
 
         struct kos_uart_stats stats_ = {};
@@ -234,7 +236,7 @@ namespace
             << "the part flags no noise";
         EXPECT_EQ(uart_.regs, BASE);
         EXPECT_NE(reg(ru::OFF_INT_ENA), 0u);
-        EXPECT_EQ(kos_uart_close(&uart_), 0);
+        EXPECT_EQ(engine::close(&uart_), 0);
         EXPECT_EQ(reg(ru::OFF_INT_ENA), 0u);
     }
 
@@ -280,22 +282,22 @@ namespace
         ASSERT_GT(open(0u), 0) << "the frame moves and the rate does not";
         EXPECT_EQ(g_part.fifo_reads, 5u);
         unsigned char got[4] = {};
-        EXPECT_EQ(kos_uart_read(&uart_, got, sizeof(got)), 0u);
+        EXPECT_EQ(engine::read(&uart_, got, sizeof(got)), 0u);
         EXPECT_EQ(kos_counter_load(&stats_.rx_bytes), 0u);
     }
 
     // A byte written to an idle transmitter is in the FIFO with the state machine still idle.
     TEST_F(EspUartOpen, a_byte_the_transmitter_takes_between_two_reads_is_not_drained)
     {
-        struct kos_uart u = {BASE, PLACE, &stats_};
+        struct kos_uart u = {BASE, 0u, PLACE, &stats_};
         reg(ru::OFF_STATUS) = 1u << ru::TXFIFO_CNT_S;
         g_part.shifts_after_a_read = true;
-        EXPECT_EQ(kos_uart_drained(&u), -KOS_EBUSY);
-        EXPECT_EQ(kos_uart_drained(&u), -KOS_EBUSY) << "the frame is on the pin";
-        EXPECT_EQ(kos_uart_flush(&u), -KOS_EBUSY);
+        EXPECT_EQ(engine::drained(&u), -KOS_EBUSY);
+        EXPECT_EQ(engine::drained(&u), -KOS_EBUSY) << "the frame is on the pin";
+        EXPECT_EQ(engine::flush(&u), -KOS_EBUSY);
         reg(ru::OFF_TX_FSM) &= ~(ru::ST_UTX_OUT_MASK << ru::ST_UTX_OUT_S);
-        EXPECT_EQ(kos_uart_drained(&u), 0);
-        EXPECT_EQ(kos_uart_flush(&u), 0);
+        EXPECT_EQ(engine::drained(&u), 0);
+        EXPECT_EQ(engine::flush(&u), 0);
     }
 
 #if KICKOS_TEST_ESP_C6

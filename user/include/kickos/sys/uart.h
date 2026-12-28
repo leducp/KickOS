@@ -24,10 +24,13 @@ extern "C"
 
 enum kos_uart_op
 {
-    // Baud and frame format (kos_uart_configure). The service sends what it holds first; -KOS_EBUSY
-    // where that outlasts its bound. The reply carries the rate the channel then runs at, as a
-    // uint32_t. The bytes received before are dropped. A refusal keeps the old setting. A byte that
-    // arrives while the setting changes, refused or not, is lost.
+    // Baud and frame format (kos_uart_configure). The reply carries the rate the channel then runs
+    // at, as a uint32_t. A REQUEST FOR THE SETTING IN PLACE touches nothing and needs no right: baud 0,
+    // the rate asked last or the rate the channel runs at, with the same frame. Any other needs
+    // `config`. For it the service sends what it holds first; -KOS_EBUSY where that outlasts its bound.
+    // The bytes received before are dropped. A refusal keeps the old setting. A byte that arrives
+    // while the setting changes, refused or not, is lost. A service whose line has no rate at all
+    // answers -KOS_ENOTSUP to every request.
     KOS_UART_CONFIGURE = 0,
     KOS_UART_WRITE = 1,     // queue bytes for TX; may accept fewer than offered
     KOS_UART_READ = 2,      // take up to len bytes from RX; may return 0
@@ -38,7 +41,7 @@ enum kos_uart_op
     KOS_UART_SET_MODE = 4,
     // Wait until every byte the service took before this request has left the device, as far as
     // the device can tell, bounded inside the service: status 0 once drained, -KOS_EBUSY where
-    // the bound expired first.
+    // the bound expired first. With KOS_UART_F_NONBLOCK it tests once and waits for nothing.
     KOS_UART_DRAIN = 5
 };
 
@@ -59,6 +62,9 @@ enum kos_uart_flags
     // flag with -KOS_ENOSYS rather than silently returning 0 bytes, so a client cannot
     // mistake "not supported" for "no data".
     KOS_UART_F_BLOCK = 1 << 0,
+    // KOS_UART_DRAIN: answer -KOS_EBUSY at once with bytes still in flight. Any other flag there is
+    // refused with -KOS_EINVAL.
+    //
     // KOS_UART_SET_MODE: O_NONBLOCK for the unframed console arm. Clear, a write waits for
     // ring room and does not give up; set, it takes what fits and returns.
     //
@@ -260,9 +266,9 @@ static inline int kos_uart_call(kos_cap_t ep, uint8_t op, uint8_t flags, uint16_
     return n;
 }
 
-// KOS_UART_CONFIGURE, which needs `config`. Returns the rate the channel runs at, or a negative
-// kos_errno: those of kos_uart_open (<kickos/driver/uart.h>) for the rate and the frame, -KOS_EACCES
-// without `config`, which a service with no rate to set gives nobody, and those of kos_call.
+// KOS_UART_CONFIGURE. Returns the rate the channel runs at, or a negative kos_errno: those of
+// kos_uart_open (<kickos/driver/uart.h>) for the rate and the frame, -KOS_EACCES for a change asked
+// without `config`, which a service with one fixed rate gives nobody, and those of kos_call.
 static inline int32_t kos_uart_configure(kos_cap_t ep, uint32_t baud, uint8_t data_bits, uint8_t parity,
                                          uint8_t stop_bits)
 {

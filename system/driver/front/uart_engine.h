@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// What every engine of <kickos/driver/uart.h> does the same way.
+// The image's one UART engine, which the front of <kickos/driver/uart.h> calls for a UART the task
+// holds itself, and what every engine does the same way. Each engine function owes what that header
+// states of the kos_uart_* call of its name, for a handle with `ep` 0. A read or a write has no
+// refusal, so it returns the count alone.
 
 #ifndef KICKOS_SYSTEM_DRIVER_FRONT_UART_ENGINE_H
 #define KICKOS_SYSTEM_DRIVER_FRONT_UART_ENGINE_H
@@ -10,26 +13,36 @@
 #include <kickos/driver/window.h>
 
 #include <kickos/poll_bound.h> // KICKOS_POLL_SPIN_MAX
-#include <kickos/sys.h>        // kos_periph_enable
+#include <kickos/sys.h>        // kos_periph_enable, kos_sleep_for
 #include <kickos/sys/errno.h>
 
 #include <stdint.h>
 
+namespace kickos::uart::engine
+{
+    int32_t open_window(struct kos_uart* u, uint32_t window, char const* device, struct kos_uart_config const* cfg);
+    uint32_t read(struct kos_uart* u, unsigned char* dst, uint32_t n);
+    uint32_t write(struct kos_uart* u, unsigned char const* src, uint32_t n);
+    int32_t flush(struct kos_uart* u);
+    int32_t drained(struct kos_uart* u);
+    int32_t close(struct kos_uart* u);
+}
+
 namespace kickos::driver::front
 {
-    // The start of a kos_uart_open_window: `u` closed, the config checked, the window found.
+    // The start of an engine's open_window: `u` closed, the config checked, the window found.
     // 0 with `*found` naming the channel, for the engine to copy into `u` once it accepted the
     // open, or the refusal.
     inline int32_t uart_open_begin(struct kos_uart* u, uint32_t window,
                                    struct kos_uart_config const* cfg, struct kos_uart* found)
     {
-        u->regs = 0u;
+        *u = {};
         int32_t const bad = kos_uart_cfg_check(cfg);
         if (bad != 0)
         {
             return bad;
         }
-        *found = {kos_device_window_regs(window), static_cast<uint16_t>(window), cfg->stats};
+        *found = {kos_device_window_regs(window), 0u, static_cast<uint16_t>(window), cfg->stats};
         if (found->regs == 0u)
         {
             return -KOS_EBADF;
@@ -49,12 +62,38 @@ namespace kickos::driver::front
         return enabled;
     }
 
-    // kos_uart_flush by polling, KICKOS_POLL_SPIN_MAX tests at most.
+    // An engine's flush by polling, KICKOS_POLL_SPIN_MAX tests at most.
     inline int32_t uart_flush_spin(struct kos_uart* u)
     {
         for (uint32_t i = 0; i < KICKOS_POLL_SPIN_MAX; i++)
         {
-            if (kos_uart_drained(u) == 0)
+            if (kickos::uart::engine::drained(u) == 0)
+            {
+                return 0;
+            }
+        }
+        return -KOS_EBUSY;
+    }
+
+    // One character of the longest frame the class opens (start, 8 data, parity, 2 stop), rounded
+    // up, on a generator that takes `bit_clocks` periods of a `hz` clock for each bit.
+    inline kos_duration_t uart_char_time(uint64_t bit_clocks, uint64_t hz)
+    {
+        return kos_ns(static_cast<int64_t>((12u * bit_clocks * 1000000000ull + hz - 1u) / hz));
+    }
+
+    // An engine's flush for a part that raises nothing when its shifter empties: test, then sleep
+    // one `step` and test again, `sleeps` times at most.
+    inline int32_t uart_flush_timed(struct kos_uart* u, kos_duration_t step, uint32_t sleeps)
+    {
+        if (kickos::uart::engine::drained(u) == 0)
+        {
+            return 0;
+        }
+        for (uint32_t i = 0; i < sleeps; i++)
+        {
+            kos_sleep_for(step);
+            if (kickos::uart::engine::drained(u) == 0)
             {
                 return 0;
             }

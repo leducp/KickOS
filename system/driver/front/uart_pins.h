@@ -17,7 +17,7 @@
 
 namespace kickos::driver::front
 {
-    // The board row the `device` of a kos_uart_open_window names, or nullptr.
+    // The board row the `device` of a open_window() names, or nullptr.
     inline KICKOS_CHIP_NAMESPACE::board::device const* uart_row(char const* device)
     {
         namespace board = KICKOS_CHIP_NAMESPACE::board;

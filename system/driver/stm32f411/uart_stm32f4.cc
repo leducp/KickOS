@@ -179,11 +179,11 @@ namespace
     }
 }
 
-extern "C"
+namespace kickos::uart::engine
 {
 
-int32_t kos_uart_open_window(struct kos_uart* u, uint32_t window, char const* device,
-                             struct kos_uart_config const* cfg)
+int32_t open_window(struct kos_uart* u, uint32_t window, char const* device,
+                    struct kos_uart_config const* cfg)
 {
     struct kos_uart found;
     int32_t const bad = kickos::driver::front::uart_open_begin(u, window, cfg, &found);
@@ -270,7 +270,7 @@ int32_t kos_uart_open_window(struct kos_uart* u, uint32_t window, char const* de
     int32_t const rate = achieved_baud(&found);
     if (rate < 0)
     {
-        (void)kos_uart_close(&found); // a refused open must not leave the channel enabled
+        (void)close(&found); // a refused open must not leave the channel enabled
         return rate;
     }
     *u = found;
@@ -280,7 +280,7 @@ int32_t kos_uart_open_window(struct kos_uart* u, uint32_t window, char const* de
     return rate;
 }
 
-uint32_t kos_uart_read(struct kos_uart* u, unsigned char* dst, uint32_t n)
+uint32_t read(struct kos_uart* u, unsigned char* dst, uint32_t n)
 {
     uint32_t got = 0;
     for (uint32_t i = 0; i < n; i++)
@@ -313,7 +313,7 @@ uint32_t kos_uart_read(struct kos_uart* u, unsigned char* dst, uint32_t n)
     return got;
 }
 
-uint32_t kos_uart_write(struct kos_uart* u, unsigned char const* src, uint32_t n)
+uint32_t write(struct kos_uart* u, unsigned char const* src, uint32_t n)
 {
     uint32_t i = 0;
     while (i < n)
@@ -344,12 +344,12 @@ uint32_t kos_uart_write(struct kos_uart* u, unsigned char const* src, uint32_t n
     return i;
 }
 
-int32_t kos_uart_flush(struct kos_uart* u)
+int32_t flush(struct kos_uart* u)
 {
     return kickos::driver::front::uart_flush_spin(u);
 }
 
-int32_t kos_uart_drained(struct kos_uart* u)
+int32_t drained(struct kos_uart* u)
 {
     // THE STRONG CONTRACT ON THIS PART: drained means the last stop bit has left the pin.
     // TXE alone is only DR handing off to the shift register; TC is set after the stop bit
@@ -361,7 +361,7 @@ int32_t kos_uart_drained(struct kos_uart* u)
     return -KOS_EBUSY;
 }
 
-int32_t kos_uart_close(struct kos_uart* u)
+int32_t close(struct kos_uart* u)
 {
     if (u->regs == 0u)
     {

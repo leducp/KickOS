@@ -17,9 +17,9 @@ HISTORY = "  - name: /shm/history\n    size: 64\n"
 SENSOR_MAPS = "    maps: { /shm/history: rw }\n    restart"
 
 FIXTURES = {
-    # A line by its role, two watched tasks whose table order is not their watch order, and a
-    # second region of another size.
-    "arm64": ("qemu-arm64.yaml", [SENSOR_ALARM, ("watches: [sensor]", "watches: [app, sensor]"),
+    # A line by its role, two watched tasks whose table order is not their watch order, one of them by its
+    # endpoint too, and a second region of another size.
+    "arm64": ("qemu-arm64.yaml", [SENSOR_ALARM, ("    watches: [sensor]\n", "    watches: [app, sensor, /svc/sensor]\n    uses: [/svc/sensor]\n"),
                                   (HISTORY, "  - name: /shm/log\n    size: 8192\n    cache: cached\n" + HISTORY),
                                   (SENSOR_MAPS, "    maps: { /shm/history: rw, /shm/log: rw }\n    restart")]),
     # A device window and a port range, ahead of the region.

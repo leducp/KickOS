@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// A client of the packaged UART driver serving /dev/uart1 beside the console. What it says goes to
-// stdout, and what it sends through the driver to the UART's own wire. How many bytes it receives is
-// for whoever holds the other end to judge: on a board with nothing wired it receives none.
+// /dev/uart1 beside the console: served by the packaged UART driver, or driven by this task itself, as
+// its composition says. What the program says goes to stdout, and what it sends to the UART's own wire.
+// How many bytes it receives is for whoever holds the other end to judge: on a board with nothing wired
+// it receives none.
 
+#include <kickos/driver/uart.h>
 #include <kickos/kos.h>
 #include <kickos/libc/fmt.h>
 #include <kickos/sys.h>
@@ -20,9 +22,9 @@ namespace
     constexpr uint32_t BAUD_OFF_BY = BAUD / 100u;
     constexpr uint32_t TOO_SLOW = 1u; // past the divider of every UART with one
     constexpr uint8_t FRAMED[] = "framed\n";
-    constexpr char RAW[] = "raw\n";
-    constexpr uint16_t WANT = 16u;
-    constexpr uint32_t POLLS = 1000u;
+    constexpr uint8_t RAW[] = "raw\n";
+    constexpr uint32_t WANT = 16u;
+    constexpr uint32_t UART_EVENT = 1u << 0; // /dev/uart1 is the first thing the task watches
 
     int g_fails = 0;
 
@@ -42,40 +44,69 @@ namespace
 
 int main(int, char**)
 {
-    kos_cap_t const uart = kos_grant_endpoint("/dev/uart1");
+    struct kos_uart_stats stats = {};
+    struct kos_uart_config cfg = {};
+    cfg.stats = &stats;
+    cfg.baud = BAUD;
+    cfg.data_bits = 8u;
+    cfg.parity = KOS_UART_PARITY_NONE;
+    cfg.stop_bits = 1u;
+    struct kos_uart uart = {};
 
-    int32_t rc = kos_uart_call(uart, KOS_UART_WRITE, 0, sizeof(FRAMED) - 1u, FRAMED, nullptr, 0);
-    verdict("framed write", rc == static_cast<int32_t>(sizeof(FRAMED) - 1u), rc);
-    rc = kos_uart_configure(uart, BAUD, 8u, KOS_UART_PARITY_NONE, 1u);
-    verdict("configure", rc >= static_cast<int32_t>(BAUD - BAUD_OFF_BY) and rc <= static_cast<int32_t>(BAUD + BAUD_OFF_BY),
-            rc);
-    rc = kos_uart_configure(uart, TOO_SLOW, 8u, KOS_UART_PARITY_NONE, 1u);
+    int32_t rc = kos_uart_open(&uart, "/dev/uart1", &cfg);
+    verdict("open", rc >= static_cast<int32_t>(BAUD - BAUD_OFF_BY) and rc <= static_cast<int32_t>(BAUD + BAUD_OFF_BY), rc);
+    if (rc <= 0)
+    {
+        exit(1);
+    }
+    rc = kos_uart_write(&uart, FRAMED, sizeof(FRAMED) - 1u);
+    verdict("write", rc == static_cast<int32_t>(sizeof(FRAMED) - 1u), rc);
+    struct kos_uart slow = {};
+    cfg.baud = TOO_SLOW;
+    rc = kos_uart_open(&slow, "/dev/uart1", &cfg);
     verdict("a rate past the divider refused", rc == -KOS_ENOTSUP, rc);
-    rc = kos_send(uart, RAW, sizeof(RAW) - 1u, KOS_NEVER);
-    verdict("plain send", rc >= 0, rc);
-    rc = kos_uart_call(uart, KOS_UART_DRAIN, 0, 0, nullptr, nullptr, 0);
-    verdict("drain", rc == 0, rc);
+    kos_cap_t const service = kos_grant_endpoint("/dev/uart1");
+    if (service == KOS_CAP_NONE)
+    {
+        rc = kos_uart_write(&uart, RAW, sizeof(RAW) - 1u);
+        verdict("second write", rc == static_cast<int32_t>(sizeof(RAW) - 1u), rc);
+    }
+    else
+    {
+        rc = kos_send(service, RAW, sizeof(RAW) - 1u, KOS_NEVER);
+        verdict("plain send", rc >= 0, rc);
+    }
+    rc = kos_uart_flush(&uart);
+    verdict("flush", rc == 0, rc);
 
+    rc = kos_notify_bind(kos_grant_notify("/init/events"));
+    verdict("bind", rc == 0, rc);
     kos::print("[uartserve] rx ready\n");
     uint8_t got[WANT] = {};
-    uint16_t n = 0u;
-    for (uint32_t i = 0; i < POLLS and n < WANT; i++)
+    uint32_t n = 0u;
+    kos_monotonic_t const until = kos::after(std::chrono::seconds{5});
+    int waited = 0;
+    while (waited == 0 and n < WANT)
     {
-        rc = kos_uart_call(uart, KOS_UART_READ, 0, static_cast<uint16_t>(WANT - n), nullptr, got + n,
-                           static_cast<uint16_t>(WANT - n));
+        rc = kos_uart_read(&uart, got + n, WANT - n);
         if (rc < 0)
         {
             break;
         }
-        n = static_cast<uint16_t>(n + rc);
-        kos_sleep_for(kos_ms(5));
+        n += static_cast<uint32_t>(rc);
+        if (n < WANT)
+        {
+            waited = kos_notify_wait(UART_EVENT, until, nullptr);
+        }
     }
     verdict("read", rc >= 0, rc);
     // Sent back on the wire it came from.
-    rc = kos_uart_call(uart, KOS_UART_WRITE, 0, n, got, nullptr, 0);
+    rc = kos_uart_write(&uart, got, n);
     verdict("received and sent back", rc == static_cast<int32_t>(n), rc);
-    rc = kos_uart_call(uart, KOS_UART_DRAIN, 0, 0, nullptr, nullptr, 0);
-    verdict("last drain", rc == 0, rc);
+    rc = kos_uart_flush(&uart);
+    verdict("last flush", rc == 0, rc);
+    rc = kos_uart_close(&uart);
+    verdict("close", rc == 0, rc);
     if (g_fails != 0)
     {
         kos::print("[uartserve] FAIL\n");

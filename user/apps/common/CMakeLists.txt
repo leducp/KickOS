@@ -76,6 +76,8 @@ add_subdirectory(panicgate)
 # A task restarted from its own image, image 1.
 if(NOT KICKOS_ARCH STREQUAL "sim")
   kickos_shape_app(restartwit core)
+  # A server a program writes, and a client that watches its path.
+  kickos_shape_app(svcwatch core)
 endif()
 # A task's pins, on the emulated board whose chip file lists some.
 if(KICKOS_BOARD STREQUAL "qemu-arm64" AND NOT KICKOS_AMP_NODE)
@@ -294,6 +296,12 @@ endif()
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/uartserve/systems/${KICKOS_BOARD}.yaml"
    AND NOT KICKOS_AMP_NODE)
   add_subdirectory(uartserve)
+endif()
+
+# Its driver has no hardware, so an emulated board shows all of it.
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/uartwatch/systems/${KICKOS_BOARD}.yaml"
+   AND NOT KICKOS_AMP_NODE)
+  add_subdirectory(uartwatch)
 endif()
 
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/uartecho/systems/${KICKOS_BOARD}.yaml"

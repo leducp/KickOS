@@ -62,6 +62,20 @@ namespace
         return false;
     }
 
+    bool hosts_a_driver(systems::System const& system)
+    {
+        kos_table_header const* const header = *system.table;
+        kos_table_task const* const tasks = reinterpret_cast<kos_table_task const*>(header + 1);
+        for (uint16_t i = 0; i < header->task_count; i++)
+        {
+            if ((tasks[i].flags & KOS_TABLE_TASK_HOSTED) != 0u)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
     std::vector<Case> cases()
     {
         std::vector<Case> out;
@@ -69,6 +83,11 @@ namespace
         {
             // Built against the trivial driver path, a system naming a driver is not this walk's.
             if (KICKOS_INITWALK_NO_DRIVERS and names_a_driver(systems::ALL[i]))
+            {
+                continue;
+            }
+            // Its host's entry, which this kernel never runs, spawns the driver's threads.
+            if (hosts_a_driver(systems::ALL[i]))
             {
                 continue;
             }

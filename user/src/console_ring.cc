@@ -7,6 +7,7 @@
 #include <kickos/sys/console_ring.h>
 
 #include <kickos/sys/bytes.h> // mem_copy
+#include <kickos/sys/console_service.h>
 
 namespace kickos::console
 {
@@ -23,10 +24,6 @@ uint32_t op_right(uint8_t op)
     {
         return KOS_RIGHT_CONTROL;
     }
-    case KOS_UART_CONFIGURE:
-    {
-        return KOS_RIGHT_CONFIG;
-    }
     case KOS_UART_WRITE:
     case KOS_UART_STATS:
     case KOS_UART_DRAIN:
@@ -37,6 +34,27 @@ uint32_t op_right(uint8_t op)
     {
         return KOS_RIGHT_NONE;
     }
+    }
+}
+
+void events_init(Events* events, struct kos_driver_instance const* in)
+{
+    events->tx_short = 0u;
+    events->first = KOS_SPAWN_DELEGATED_CAP0 + 1u + in->line_count;
+    events->readers = in->readers;
+    events->writers = in->writers;
+}
+
+void events_raise(Events const* events, uint32_t told)
+{
+    for (uint32_t i = 0; told != 0u; i++)
+    {
+        if ((told & 1u) != 0u)
+        {
+            // -KOS_EALREADY where the watcher has not taken the last one yet.
+            (void)kos_notify(static_cast<kos_cap_t>(events->first + i));
+        }
+        told = told >> 1;
     }
 }
 

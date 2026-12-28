@@ -12,10 +12,10 @@
 // Rev.1.20) sec.42, via arch/rx/chip/rx72m/regs/sci.h. Four shape the whole file:
 //
 //   1. TXI is raised only by a TDR -> TSR transfer taken with TIE ALREADY 1
-//      (sec.42.12.2(1) p.2308), so kos_uart_write arms TIE BEFORE it writes TDR.
+//      (sec.42.12.2(1) p.2308), so write() arms TIE BEFORE it writes TDR.
 //   2. Reception is STOPPED while any of ORER/FER/PER is 1 (sec.42.3.9 p.2241), and
 //      recovering from an overrun requires READING RDR (Fig.42.21 step [6] p.2243), so
-//      kos_uart_read must be called even by a consumer that discards the bytes.
+//      read() must be called even by a consumer that discards the bytes.
 //   3. Clearing a status flag is NOT a read-modify-write: write 0 to a bit that read 1
 //      (Note 1 p.2171), and 1 into the TDRE and RDRF positions (Note 2).
 //   4. SMR, SCMR, SEMR and BRR are writable ONLY with SCR.TE and SCR.RE both 0 (notes on
@@ -160,11 +160,11 @@ namespace
     }
 }
 
-extern "C"
+namespace kickos::uart::engine
 {
 
-int32_t kos_uart_open_window(struct kos_uart* u, uint32_t window, char const* device,
-                             struct kos_uart_config const* cfg)
+int32_t open_window(struct kos_uart* u, uint32_t window, char const* device,
+                    struct kos_uart_config const* cfg)
 {
     struct kos_uart found;
     int32_t const bad = kickos::driver::front::uart_open_begin(u, window, cfg, &found);
@@ -245,7 +245,7 @@ int32_t kos_uart_open_window(struct kos_uart* u, uint32_t window, char const* de
         r8(regs + rs::SEMR_OFFSET) = static_cast<uint8_t>(r8(regs + rs::SEMR_OFFSET) | rs::SEMR_RXDESEL);
     }
 
-    // RIE carries ERI as well as RXI (sec.42.2.10 p.2167). TIE arms in kos_uart_write, on a
+    // RIE carries ERI as well as RXI (sec.42.2.10 p.2167). TIE arms in write(), on a
     // pass the device refused a byte.
     r8(regs + rs::SCR_OFFSET) =
         static_cast<uint8_t>(rs::SCR_RIE | rs::SCR_TE | rs::SCR_RE);
@@ -256,7 +256,7 @@ int32_t kos_uart_open_window(struct kos_uart* u, uint32_t window, char const* de
     int32_t const rate = achieved_baud(&found);
     if (rate < 0)
     {
-        (void)kos_uart_close(&found);
+        (void)close(&found);
         return rate;
     }
     *u = found;
@@ -265,7 +265,7 @@ int32_t kos_uart_open_window(struct kos_uart* u, uint32_t window, char const* de
     return rate;
 }
 
-uint32_t kos_uart_read(struct kos_uart* u, unsigned char* dst, uint32_t n)
+uint32_t read(struct kos_uart* u, unsigned char* dst, uint32_t n)
 {
     uint32_t got = 0;
     // Bounded by n, so a permanently-set status flag costs one pass rather than a hang.
@@ -318,7 +318,7 @@ uint32_t kos_uart_read(struct kos_uart* u, unsigned char* dst, uint32_t n)
     return got;
 }
 
-uint32_t kos_uart_write(struct kos_uart* u, unsigned char const* src, uint32_t n)
+uint32_t write(struct kos_uart* u, unsigned char const* src, uint32_t n)
 {
     uint32_t i = 0;
     while (i < n)
@@ -345,12 +345,12 @@ uint32_t kos_uart_write(struct kos_uart* u, unsigned char const* src, uint32_t n
     return i;
 }
 
-int32_t kos_uart_flush(struct kos_uart* u)
+int32_t flush(struct kos_uart* u)
 {
     return kickos::driver::front::uart_flush_spin(u);
 }
 
-int32_t kos_uart_drained(struct kos_uart* u)
+int32_t drained(struct kos_uart* u)
 {
     // THE STRONG CONTRACT ON THIS PART: drained means the last stop bit has left the pin.
     // TEND covers the shift register, not just TDR (sec.42.2.11 p.2171).
@@ -361,7 +361,7 @@ int32_t kos_uart_drained(struct kos_uart* u)
     return -KOS_EBUSY;
 }
 
-int32_t kos_uart_close(struct kos_uart* u)
+int32_t close(struct kos_uart* u)
 {
     if (u->regs == 0u)
     {

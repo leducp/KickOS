@@ -70,6 +70,7 @@ namespace
         Block* const blk = static_cast<Block*>(raw);
         blk->window = instance->window;
         usb::shared_init(&blk->sh);
+        kickos::console::events_init(&blk->sh.events, instance);
         return 0;
     }
 

@@ -63,7 +63,10 @@ enum kos_grant_kind
     // port and `target` the node the partition list names its server.
     KOS_GRANT_PORT = 8,
     // The endpoint the hosted driver `target` serves, delegated to its host at `cap_slot`.
-    KOS_GRANT_ENDPOINT_HOSTED = 9
+    KOS_GRANT_ENDPOINT_HOSTED = 9,
+    // For the server of an endpoint task `target` watches: a signal on that task's /init/events,
+    // `badge` naming the bit, plus one (kos_grant_watcher).
+    KOS_GRANT_WATCHER = 10
 };
 
 // kos_table_region.flags, beside KOS_MEM_NOCACHE
@@ -110,6 +113,11 @@ struct kos_driver_instance
     struct kos_driver_line lines[3]; // its lines by role
     uint8_t line_count;
     uint8_t console; // 1 where it takes the console, 0 where it serves another device
+    // The tasks that watch its endpoint: thread 0 holds a signal for each, past its descriptor's
+    // capabilities. Bit i of `readers` and of `writers`: watcher i holds `read`, and `write`.
+    uint8_t watchers;
+    uint16_t readers;
+    uint16_t writers;
 };
 
 // A task's entry, a program's main or a packaged driver's instance, as `driver` says.
@@ -179,7 +187,9 @@ struct kos_table_grant
     uint32_t size; // bytes, or ports
     uint16_t line_index;
     uint16_t line;
-    uint32_t badge; // an endpoint use's badge, which the init mints its copy with, or KOS_BADGE_NONE
+    // What the init mints its copy with: an endpoint use's badge, or KOS_BADGE_NONE. For a watcher, and
+    // for a line whose device its holder watches, the bit of /init/events it raises, plus one; 0 for none.
+    uint32_t badge;
     uint32_t rsv0;
 };
 

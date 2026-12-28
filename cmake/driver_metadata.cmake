@@ -6,11 +6,11 @@
 # its descriptor. Script-safe: it creates no target, so tests/static/check_driver_metadata.cmake
 # drives it under cmake -P.
 
-set(KICKOS_DRIVER_OPTIONS CONSOLE USB_DEVICE CHIP_SELECTS LOCAL)
+set(KICKOS_DRIVER_OPTIONS CONSOLE USB_DEVICE CHIP_SELECTS EVENTS LOCAL)
 set(KICKOS_DRIVER_SINGLE CLASS REGDIR TAG DEVICE BLOCK BLOCK_CACHE INIT POSTURE BARRIER READY START SLOTS)
 set(KICKOS_DRIVER_MULTI SOURCES WINDOWS LINES CLIENT THREAD AUTHORITY RIGHTS)
 set(KICKOS_DRIVER_METADATA TAG DEVICE WINDOWS LINES BLOCK BLOCK_CACHE INIT POSTURE BARRIER READY START CONSOLE
-    USB_DEVICE CHIP_SELECTS CLIENT SLOTS AUTHORITY RIGHTS)
+    USB_DEVICE CHIP_SELECTS EVENTS CLIENT SLOTS AUTHORITY RIGHTS)
 # The badge layout a client's slot mask rides: installed beside this file, in the tree under user/.
 set(KICKOS_DRIVER_RIGHTS_HEADER "${CMAKE_CURRENT_LIST_DIR}/rights.h")
 if(NOT EXISTS "${KICKOS_DRIVER_RIGHTS_HEADER}")
@@ -355,6 +355,10 @@ function(kickos_driver_metadata name out_packaged out_json out_header)
   if(M_USB_DEVICE)
     set(_usb_device true)
   endif()
+  set(_jevents "")
+  if(M_EVENTS)
+    set(_jevents ", \"events\": true")
+  endif()
   set(_authority "")
   foreach(_a IN LISTS M_AUTHORITY)
     if(NOT _a IN_LIST KICKOS_DRIVER_AUTHORITIES)
@@ -401,7 +405,7 @@ function(kickos_driver_metadata name out_packaged out_json out_header)
 \"endpoints\": ${KICKOS_DRIVER_ENDPOINTS}, \"notifications\": ${_notifications}, \
 \"block\": ${_qblock}, \"block_cache\": ${_qblock_cache}, \"posture\": ${_qposture}, \"barrier\": ${_qbarrier}, \"console\": ${_console}, \
 \"usb_device\": ${_usb_device}, \"start\": ${_qstart}, \"client\": ${_jclients}, \
-\"slots\": ${M_SLOTS}, \"authority\": ${_jauthority}, \"rights\": ${_jrights}${_jdevice}${_jselects}}"
+\"slots\": ${M_SLOTS}, \"authority\": ${_jauthority}, \"rights\": ${_jrights}${_jdevice}${_jselects}${_jevents}}"
       PARENT_SCOPE)
 
   set(_block_macro "")

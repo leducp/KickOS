@@ -7,9 +7,11 @@
 //   MODE_REQUIRED: mode bits that cannot be cleared.
 //   flush(Shared*): drain the ring and the device's transmit path, bounded; 0 once drained,
 //     -KOS_EBUSY when the bound expired first. KOS_UART_DRAIN answers it.
-//   configure(Shared*, kos_uart_req const&): KOS_UART_CONFIGURE's rate, or a negative kos_errno.
+//   drained(Shared*): flush's test taken once, for a KOS_UART_DRAIN with KOS_UART_F_NONBLOCK.
+//   configure(Shared*, kos_uart_req const&, bool granted): KOS_UART_CONFIGURE's rate, or a negative
+//     kos_errno, -KOS_EACCES for a change asked without `granted`, the caller's `config` right.
 //   tx_lost(Shared const*): transport TX losses added to reported drops.
-// Shared must contain tx, rx, stats, mode, tx_buf, rx_buf, and the readiness latch `ready`.
+// Shared must contain tx, rx, stats, mode, events, tx_buf, rx_buf, and the readiness latch `ready`.
 
 #ifndef KICKOS_SYS_CONSOLE_SERVICE_H
 #define KICKOS_SYS_CONSOLE_SERVICE_H
@@ -38,6 +40,44 @@ enum
 {
     KOS_CONSOLE_CAP_EP = KOS_SPAWN_DELEGATED_CAP0
 };
+
+// What the tasks that watch the endpoint are told of: bytes received, and room for the rest of a
+// framed write that was cut short.
+struct Events
+{
+    // The service thread sets it at a short accept, before it rings the doorbell; the IRQ thread
+    // clears it.
+    Atomic<uint32_t, Order::RELAXED> tx_short;
+    uint32_t first; // the IRQ thread's capability for the first watcher
+    // Bit i for watcher i. Receive timing is a reader's to know, as in KOS_UART_STATS.
+    uint32_t readers; // told of bytes received
+    uint32_t writers; // told of room
+};
+
+// For a driver whose thread 0 is its IRQ thread, holding the notification then every line.
+void events_init(Events* events, struct kos_driver_instance const* in);
+
+// Raises the bit of each watcher in `told`. The IRQ thread's alone: it holds the capabilities.
+void events_raise(Events const* events, uint32_t told);
+
+// The IRQ thread's, after each pass: tells the readers where the pass `received` bytes, and the writers
+// where a short one waits and half the TX ring is free.
+template <typename Shared>
+void events_pass(Shared* sh, bool received)
+{
+    uint32_t told = 0u;
+    if (received)
+    {
+        told = sh->events.readers;
+    }
+    if (sh->events.tx_short != 0u
+        and kos_byte_ring_used(&sh->tx) <= static_cast<uint32_t>(sizeof(sh->tx_buf)) / 2u)
+    {
+        sh->events.tx_short = 0u;
+        told = told | sh->events.writers;
+    }
+    events_raise(&sh->events, told);
+}
 
 // Build a status reply in buf and return its length for the next reply-receive.
 inline size_t reply_status(uint8_t* buf, int32_t status, uint16_t len)
@@ -92,6 +132,12 @@ size_t serve_one(Shared* sh, uint32_t badge, uint8_t* buf, size_t n)
         // A short accept, zero included, is NOT an error: the client sees `len < req.len`
         // and retries.
         uint32_t const took = tx_write(&sh->tx, &sh->stats, payload, req.len);
+        if (took < req.len and sh->events.writers != 0u)
+        {
+            // Rung again: the pass tx_write rang for may have run before the store.
+            sh->events.tx_short = 1u;
+            (void)kos_notify(KOS_CONSOLE_CAP_DOORBELL);
+        }
         return reply_status(buf, 0, static_cast<uint16_t>(took));
     }
     case KOS_UART_READ:
@@ -129,7 +175,7 @@ size_t serve_one(Shared* sh, uint32_t badge, uint8_t* buf, size_t n)
     }
     case KOS_UART_CONFIGURE:
     {
-        int32_t const rate = Transport::configure(sh, req);
+        int32_t const rate = Transport::configure(sh, req, kos_badge_grants(badge, KOS_RIGHT_CONFIG) != 0);
         if (rate < 0)
         {
             return reply_status(buf, rate, 0);
@@ -140,6 +186,14 @@ size_t serve_one(Shared* sh, uint32_t badge, uint8_t* buf, size_t n)
     }
     case KOS_UART_DRAIN:
     {
+        if ((req.flags & ~static_cast<uint32_t>(KOS_UART_F_NONBLOCK)) != 0u)
+        {
+            return reply_status(buf, -KOS_EINVAL, 0);
+        }
+        if ((req.flags & KOS_UART_F_NONBLOCK) != 0)
+        {
+            return reply_status(buf, Transport::drained(sh), 0);
+        }
         return reply_status(buf, Transport::flush(sh), 0);
     }
     default:

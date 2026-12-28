@@ -9,7 +9,7 @@
 // Register facts: Texas Instruments PC16550D data sheet, SNLS378C, sections 8.4.1 (FIFO interrupt
 // mode), 8.5.1 (baud generator) and 8.6 (registers).
 //
-// kos_uart_flush POLLS LSR.TEMT, ASLEEP BETWEEN TWO READS: the part interrupts on its transmit
+// flush() POLLS LSR.TEMT, ASLEEP BETWEEN TWO READS: the part interrupts on its transmit
 // FIFO going empty and on nothing when the shifter does (Table 5), and the class holds no line
 // to wait on. Its bound is a time: TX_FIFO_DEPTH + 1 characters at the divisor in place.
 

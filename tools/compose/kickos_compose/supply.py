@@ -101,11 +101,14 @@ def roles_prose(roles):
 def threads_of(task, manifest):
     if task.driver is None:
         held = held_by(task)
-        return [(task.name, task.priority, task.stack, held.endpoints + held.notifications + held.lines)]
+        return [(task.name, task.priority, task.stack,
+                 held.endpoints + held.notifications + held.lines + held.copies)]
     if task.catalogue is None:
         return []
     threads = []
     for (name, offset, stack), caps in zip(task.catalogue.threads, task.catalogue.caps):
+        if not threads and caps is not None:
+            caps = caps + len(task.watchers)
         priority = None
         if task.priority is not None:
             priority = task.priority + offset
@@ -117,10 +120,11 @@ def threads_of(task, manifest):
 
 def staged_for(task):
     """The capabilities the init prepares to start a driver: its entry thread's whole layout, its
-    lines included, in a task of its own as inside another."""
+    lines included, and the signal of each task that watches it, in a task of its own as inside
+    another."""
     if task.catalogue is None:
         return 0
-    return len(task.catalogue.entry)
+    return len(task.catalogue.entry) + len(task.watchers)
 
 
 def check_priorities(f, tasks, manifest):
@@ -202,6 +206,7 @@ def held_by(task):
     held.endpoints = held.endpoints + len(task.uses) + len(task.hosts)
     if task.watches:
         held.notifications = 1
+    held.copies = len(task.watchers)
     return held
 
 
@@ -227,17 +232,23 @@ def kept_by_init(tasks, manifest):
 
 def start_of(task):
     """What the init holds past what it keeps while it starts or restarts `task`: the badged copy of
-    the init's notification, and for a user task its lines and the badged copy of each endpoint whose
-    use names slots; for a driver, its
-    lines, its notification with its doorbell copy, and the copy each line is bound through, one at a
-    time. The init never starts a driver inside a task."""
+    the init's notification and of each notification of a task that watches it, and for a user task its
+    lines, the copy each line it watches is bound through, one at a time, and the badged copy of
+    each endpoint whose use names slots; for a driver, its lines, its notification with its doorbell
+    copy, and the copy each line is bound through, one at a time. The init never starts a driver
+    inside a task."""
     held = Held()
     if task.hosted is not None:
         return held
-    held.copies = 1
+    held.copies = 1 + len(task.watchers)
     held.lines = len(task.lines)
     if task.catalogue is None:
         held.copies = held.copies + len([badge for badge in task.use_badges.values() if badge])
+        # Its lines come first, and the copy a watched one is bound through is closed before the next.
+        watched = {id(line) for lines in task.watched_lines.values() for line in lines}
+        bound = [k + 1 for k, line in enumerate(task.lines) if id(line) in watched]
+        if bound:
+            held.copies = max(held.copies, 1 + max(bound) + 1 - len(task.lines))
         return held
     if task.catalogue.notifications:
         held.notifications = task.catalogue.notifications
@@ -488,6 +499,15 @@ def check_caps(f, task, tasks, manifest, cap_defaults):
             f.refuse(node, "supply.cap-width",
                      "%s takes capability tables %d slots wide, and its thread `%s` is passed %d capabilities "
                      "above the %d reserved indices" % (task.label(), width, name, caps, manifest.cap_reserved or 0))
+    # The entry thread also holds, until the driver's threads have taken theirs, the driver's whole layout.
+    staged = staged_for(task)
+    for other in task.hosts:
+        # The endpoint is the task's own already, and each line is bound through one more copy.
+        staged = max(staged, runs[0][3] + staged_for(other) - 1 + int(bool(other.lines)))
+    if (manifest.cap_reserved or 0) + staged > width:
+        f.refuse(node, "supply.cap-width",
+                 "%s takes capability tables %d slots wide, and its entry thread holds %d capabilities above the "
+                 "%d reserved indices while its driver starts" % (task.label(), width, staged, manifest.cap_reserved or 0))
     task.cap_width = width
     least = width * max(1, len(runs))
     if "slots" in task.caps:

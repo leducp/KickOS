@@ -626,8 +626,8 @@ over.
 ### Stop 11: servicing the device
 **Where (qemu):** `user/apps/common/selftest/main.cc`, `irq_driver`.
 **Where (f411):** `user/include/kickos/sys/uart_service.h`, `irq_loop`;
-`user/src/uart_service_dev.cc`, `irq_pass`; `system/driver/stm32f411/uart_stm32f4.cc`,
-`kos_uart_read`
+`user/src/uart_service_dev.cc`, `irq_pass`; `system/driver/stm32f411/uart_stm32f4.cc`, `read`,
+which `kos_uart_read` calls
 
 On qemu the "device" is word 0 of the block, and servicing it is one line of user code,
 `dev[1 + i] = dev[0]`, through the memory window the spawn granted. The driver runs unprivileged

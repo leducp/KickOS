@@ -281,13 +281,14 @@ namespace
             kos::sleep_for(WIN_READY_STEP);
         }
 #endif
+        sh->rate = static_cast<int32_t>(sh->ucfg.baud);
         SinkUart dev{.sh = sh};
         uart::irq_loop(dev, sh); // never returns
     }
 
     int block_init(void* blk, struct kos_driver_instance const* in)
     {
-        return uart::ctx_init(static_cast<uart::Ctx*>(blk), in, 0u, "[simcon] driver up (host fd 1)\n");
+        return uart::ctx_init(static_cast<uart::Ctx*>(blk), in, uart::KOS_UART_DEFAULT_BAUD, "[simcon] driver up (host fd 1)\n");
     }
 
     constexpr drv::Descriptor k_desc = KICKOS_DRIVER_DESCRIPTOR;
