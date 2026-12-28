@@ -16,6 +16,7 @@
 #include "bringup_values.h"
 #include "clock_bringup.h"
 #include "family_map.h"
+#include "grants.h"
 #include "pinmux.h"
 #include "regs/clocks.h"
 #include "regs/io_bank0.h"
@@ -252,10 +253,10 @@ void arch_console_reclaim(void)
 #endif
 }
 
-// Both UARTs take clk_peri as UARTCLK (DS 4.2 / 12.1).
+// clk_peri is both UARTs' UARTCLK (DS 4.2 / 12.1) and both SPIs' SSPCLK (DS 4.4 / 12.3).
 uint32_t arch_periph_clock_hz(uintptr_t base)
 {
-    if (base != reg::uart::UART0_BASE and base != reg::uart::UART1_BASE)
+    if (kickos::rp2xxx::grant_reset(kickos::rp2xxx::part::GRANTS, 0u, base) == 0u)
     {
         return 0u;
     }

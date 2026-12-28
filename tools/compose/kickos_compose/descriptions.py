@@ -83,8 +83,9 @@ BOARD_MEMORY_FIELDS = ("size", "base", "cluster", "link", "ref", "symbol")
 # this pin, where the device has one.
 PIN_FUNCTION_FIELDS = ("function", "input_select", "input_bits", "ref")
 # A board device's class is its entry name less `/dev/` and its number. Each class lists its pin
-# roles in the order board_devices.h states them; a class with no roles lists its pins freely.
-DEVICE_CLASSES = {"i2c": ("scl", "sda"), "spi": (), "uart": ("tx", "rx", "rts", "cts"), "gpio": ()}
+# roles in the order board_devices.h states them; a class with no roles lists its pins freely, and so does a
+# device that states none of its class's.
+DEVICE_CLASSES = {"i2c": ("scl", "sda"), "spi": ("sck", "mosi", "miso"), "uart": ("tx", "rx", "rts", "cts"), "gpio": ()}
 # The roles a device may lack. A board may leave any role of such a class unwired.
 OPTIONAL_ROLES = {"uart": ("rts", "cts")}
 # The classes whose engine cannot run a board device that states no pins.
@@ -1430,7 +1431,7 @@ def check_classes(f, node, device, what):
                     signals[role] = role
         optional = OPTIONAL_ROLES.get(device_class, ())
         if tuple(signals) != tuple(r for r in DEVICE_CLASSES[device_class] if r in signals or r not in optional) \
-                and (signals or not optional):
+                and (signals or device_class in PINNED_CLASSES):
             reads = "no pin by role"
             if DEVICE_CLASSES[device_class]:
                 reads = "%s in that order" % ", then ".join("`%s`" % r for r in DEVICE_CLASSES[device_class])

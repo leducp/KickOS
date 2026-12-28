@@ -17,7 +17,7 @@
 #include <kickos/driver/board_lookup.h>
 #include <kickos/driver/gpio.h>
 #include <kickos/driver/spi.h>
-#include <kickos/driver/window.h> // kos_device_block_regs
+#include <kickos/driver/window.h> // kos_device_block_regs, kos_device_window_at
 
 #include <kickos/chip_mmap.h>
 #include <kickos/io/mmio.h>       // r32
@@ -50,20 +50,6 @@ namespace
     uintptr_t gpio_port(uint32_t pin)
     {
         return mmap::GPIOA_BASE + (pin / KICKOS_CHIP_PORT_PINS) * mmap::GPIO_STRIDE;
-    }
-
-    // The place of the window at `base` in the calling thread's spawn list, or KOS_TABLE_NONE.
-    uint32_t window_at(uintptr_t base)
-    {
-        struct kos_window held;
-        for (uint32_t k = 0u; kos_window_get(k, &held) == 0; k++)
-        {
-            if (held.kind == KOS_WINDOW_DEVICE and held.base == base)
-            {
-                return k;
-            }
-        }
-        return KOS_TABLE_NONE;
     }
 
     // The handle of a chip select chip_selects_open opened. The window is at its physical address,
@@ -102,7 +88,7 @@ namespace
         for (uint32_t k = 0u; k < bus->chip_select_count; k++)
         {
             kos_pin_t const pin = bus->chip_selects[k].pin;
-            uint32_t const place = window_at(gpio_port(pin));
+            uint32_t const place = kos_device_window_at(gpio_port(pin));
             if (place == KOS_TABLE_NONE)
             {
                 return -KOS_EACCES;

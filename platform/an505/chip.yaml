@@ -17,7 +17,7 @@ exits_on_fault: true
 stack_limit: true
 timebase: { hz: { value: 20000000, ref: "DAI0505B 5.1.4 SYSCLK" } }
 
-interrupts: { count: { value: 140, ref: "QEMU 11.1 `info qtree`: armv7m_nvic num-irq" } }
+interrupts: { count: { value: 124, ref: "QEMU 11.1 `info qtree`: armv7m_nvic num-irq, less the 16 core exceptions" } }
 
 apertures:
   - { window: [0x40000000, 0x5000], ref: "SSE-200 TRM 101104_0200_00 Table 3-4, Timer0 to MHU1" }

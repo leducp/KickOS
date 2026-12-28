@@ -1125,13 +1125,14 @@ adding one must check this before the datasheet. The K64F PIT is the worked case
 which `arch_reserved_blocks` protects by address. So the PIT gets no entry and
 `pit_clock_init` gates it at boot instead (`arch/arm/chip/mk64f/chip_mk64f.cc`).
 
-Backends exist for **nine** chips. `nrf51`, `sam3x8e`, `rp2040`, `mps2`, `an505`, `q35` and the
+Backends exist for **eleven** chips. `nrf51`, `sam3x8e`, `an505`, `q35` and the
 three `virt_*` machines keep the fallback. Every backend but `mk64f` and the RP2 pair refuses the
 console UART's base with `-KOS_EBUSY`: `arch_init` brought it up, and a holder must not gate a
 block the kernel is using. `mk64f` tables its console UART too, because the userspace console
 driver must open that UART's bridge slot before it can reach it, and the RP2 pair answers 0 for
 it, its reset already released for the console driver that takes it over. A block with nothing to
-gate answers 0: the GPIO of `mk64f` and `esp32c6`, the ports of `xmc4800` and `rx72m`. `esp32c6`'s bus-side APM rows are derived by
+gate answers 0: the GPIO of `mk64f` and `esp32c6`, the ports of `xmc4800` and `rx72m`, the five
+PL022s of `mps2`. `esp32c6`'s bus-side APM rows are derived by
 `arch_init` from the image's composition, not opened per block, and a device window they do not
 open, or over a bus master, is refused at admission.
 
@@ -1149,6 +1150,7 @@ open, or over a bus master, is refused at admission.
 | `imxrt1062` | LPUART1 to LPUART8, but the console | its `CCGR` gate | its AIPSTZ slot's SP bit |
 | `rp2040` | UART0 and UART1, but the console | its `RESETS` bit released, `-KOS_EIO` if it never leaves reset | -- none exists for this bus |
 | `rp2350` | UART0 and UART1, but the console | its `RESETS` bit released, `-KOS_EIO` if it never leaves reset | -- none exists for this bus |
+| `rp2040`, `rp2350` | SPI0 and SPI1 | its `RESETS` bit released, `-KOS_EIO` if it never leaves reset | -- none exists for this bus |
 | `esp32c6` | UART0 and UART1, but the console | its `PCR` bus clock, and its function clock from XTAL | -- |
 | `esp32c6` | RMT `0x60006000` | its `PCR` bus clock out of reset, and its function clock from XTAL | -- |
 | `esp32` | UART0, UART1 and UART2, but the console | its `DPORT` `PERIP_CLK_EN` bit set and `PERIP_RST_EN` bit cleared | -- |

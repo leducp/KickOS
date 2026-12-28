@@ -97,13 +97,14 @@ extern "C"
     // does its whole bring-up here, so the caller already holds the window grant and, where
     // the engine is interrupt-paced, the line cap.
     //
-    //   -KOS_EINVAL   a null argument, or a line or notification the engine needs and cfg lacks.
+    //   -KOS_EINVAL   a null argument, or a line or notification the engine needs and was not handed or
+    //                 cannot bind.
     //   -KOS_ENOENT   a name no SPI row of the board carries, nor any endpoint grant.
     //   -KOS_EACCES   a row whose raw device the caller holds no grant of, or one of its pins, or the
     //                 port of a GPIO chip select that the engine drives itself.
     //   -KOS_EPERM    a bring-up store the platform refused or discarded.
     //   -KOS_EBUSY    a block the kernel holds.
-    //   -KOS_EIO      a block that never left reset.
+    //   -KOS_EIO      a block that never left reset, or never finished the frames a dead driver left.
     //   -KOS_ENOTSUP  a block the chip cannot gate.
     int32_t kos_spi_bus_open(struct kos_spi_bus* b, char const* name,
                              struct kos_spi_bus_config const* cfg);

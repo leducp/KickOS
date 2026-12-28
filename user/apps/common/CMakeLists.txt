@@ -288,6 +288,15 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/i2cscan/systems/${KICKOS_BOARD}.yaml")
   add_subdirectory(i2cscan)
 endif()
 
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/spiflash/systems/${KICKOS_CHIP}.yaml"
+   AND NOT KICKOS_AMP_NODE)
+  add_subdirectory(spiflash)
+endif()
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/spiloop/systems/${KICKOS_BOARD}.yaml"
+   AND NOT KICKOS_AMP_NODE)
+  add_subdirectory(spiloop)
+endif()
+
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/uartname/systems/${KICKOS_BOARD}.yaml"
    AND NOT KICKOS_AMP_NODE)
   add_subdirectory(uartname)

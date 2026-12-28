@@ -14,6 +14,11 @@ console:
 
 devices:
   /dev/gpio0: { device: /raw/sio_gpio, pins: [GPIO25] } # the LED
+  # The Pico's default SPI pins (Raspberry Pi Pico Datasheet, Figure 2, p.4).
+  /dev/spi0:
+    device: /raw/spi0
+    pins: { sck: GPIO18, mosi: GPIO19, miso: GPIO16 }
+    chip_selects: [GPIO17]
 
 leds:
   led: { pin: GPIO25, active: high, diagnostic: true }

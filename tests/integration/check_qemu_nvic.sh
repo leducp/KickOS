@@ -28,5 +28,6 @@ TREE="$(printf 'info qtree\nquit\n' | timeout "$KOS_BOOT_BOUND_S" "$QEMU_BIN" -M
 [ "$?" -ne 124 ] || fail "QEMU's $QEMU_MACHINE ran out its ${KOS_BOOT_BOUND_S}s bound instead of quitting"
 GOT="$(printf '%s\n' "$TREE" | grep -A3 'dev: armv7m_nvic' | sed -n 's/^ *num-irq = \([0-9]*\).*/\1/p' | head -n 1)"
 [ -n "$GOT" ] || fail "QEMU's $QEMU_MACHINE reported no armv7m_nvic num-irq"
+GOT=$((GOT - 16)) # num-irq counts the core's own exceptions
 [ "$GOT" = "$WANT" ] || fail "QEMU's $QEMU_MACHINE models $GOT NVIC lines, and the chip file states $WANT"
 echo "PASS: QEMU's $QEMU_MACHINE models the $WANT NVIC lines the chip file states"

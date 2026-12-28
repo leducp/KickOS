@@ -64,6 +64,8 @@ if(KICKOS_CHIP STREQUAL "mk64f")
   set(_kickos_spi_local kickos_spi_k64dspi)
 elseif(KICKOS_CHIP STREQUAL "xmc4800")
   set(_kickos_spi_local kickos_spi_xmcssc)
+elseif(KICKOS_CHIP MATCHES "^(mps2|rp2040|rp2350)$")
+  set(_kickos_spi_local kickos_spi_pl022spi)
 endif()
 
 if(KICKOS_SPI_LOCAL_ENGINE)

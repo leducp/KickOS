@@ -120,6 +120,23 @@ target_compile_options(drv_dspi_stall PRIVATE -include "${CMAKE_CURRENT_SOURCE_D
                        "SHELL:-include ${_k64_include}/kickos/chip_limits.h")
 target_compile_definitions(drv_dspi_stall PRIVATE KICKOS_CHIP_NAMESPACE=kickos::mk64f)
 
+# The PL022 engine over a model of two parts, with the Pico's board rows and its chip select through
+# the real GPIO class. gpio/model/ and seam/ are searched first: their accessors call the model. HOST-ONLY:
+# spi_pl022.cc defines public kos_* names.
+kickos_chip_headers(rp2040 picopi armv6m _pico_include _pico_generated)
+kickos_add_unit_test(NAME drv_spi_pl022
+  SOURCES spi_pl022.cc ${KICKOS_CHIP_HEADERS_picopi}
+          "${PROJECT_SOURCE_DIR}/system/driver/front/gpio_front.cc"
+          "${PROJECT_SOURCE_DIR}/system/driver/pl022spi/spi_pl022.cc"
+          "${PROJECT_SOURCE_DIR}/system/driver/front/spi_front.cc"
+  INCLUDES "${PROJECT_SOURCE_DIR}/system/driver/pl022spi" "${_pico_generated}"
+           "${PROJECT_SOURCE_DIR}/arch/arm/chip/rp2040/include"
+           "${PROJECT_SOURCE_DIR}/user/include" "${PROJECT_SOURCE_DIR}/system/include"
+           "${PROJECT_BINARY_DIR}/generated/include")
+target_include_directories(drv_spi_pl022 BEFORE PRIVATE "${PROJECT_SOURCE_DIR}/tests/unit/gpio/model"
+                           "${CMAKE_CURRENT_SOURCE_DIR}/seam" "${_pico_include}")
+target_compile_definitions(drv_spi_pl022 PRIVATE KICKOS_CHIP_NAMESPACE=kickos::rp2040)
+
 # The K64F UART backend's close, opens and receive errors over a host buffer for its window, whose
 # S1 receive flags clear the way the part clears them (seam/).
 # HOST-ONLY: uart_k64_close.cc defines public kos_* names.

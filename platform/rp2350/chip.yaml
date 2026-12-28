@@ -18,7 +18,8 @@ interrupts:
   count: { value: 52, ref: "3.2 Interrupts, p.82" }
   # Lines 46 to 51 are hardwired to zero, so only software ever pends them.
   soft_only_from: { value: 46, ref: "3.2 Interrupts, p.83" }
-  # Clear of USBCTRL's line 14, IO_IRQ_BANK0's 21, SIO_IRQ_BELL's 26 and the UARTs', 33 and 34.
+  # Clear of USBCTRL's line 14, IO_IRQ_BANK0's 21, SIO_IRQ_BELL's 26, the SPIs', 31 and 32, and the
+  # UARTs', 33 and 34.
   free_from: 35
 
 # ACCESSCTRL: one register per peripheral at its offset from the gate's base (10.6.3, Table 911,
@@ -79,6 +80,18 @@ devices:
     classes: { uart: [tx, rx, rts, cts] }
     ref: "Table 13 Address map, p.32"
     lines: { irq: { number: 34, ref: "Table 95 System-level interrupts, p.82" } }
+  spi0:
+    window: [0x40080000, 0x4000]
+    gate_register: 0x90
+    classes: { spi: { sck: sck, mosi: tx, miso: rx } }
+    ref: "Table 13 Address map, p.32"
+    lines: { irq: { number: 31, ref: "Table 95 System-level interrupts, p.83" } }
+  spi1:
+    window: [0x40088000, 0x4000]
+    gate_register: 0x94
+    classes: { spi: { sck: sck, mosi: tx, miso: rx } }
+    ref: "Table 13 Address map, p.32"
+    lines: { irq: { number: 32, ref: "Table 95 System-level interrupts, p.83" } }
   # The DPRAM and, 64 KiB above it, the register block.
   usbctrl:
     window: [0x50100000, 0x20000]
@@ -151,7 +164,9 @@ pad:
   mask: 0xFFF1F
   arm: 0x20800
   class:
-    uart: { tx: 0x200, rx: 0x100, rts: 0x200, cts: 0x100 } # the output driver, or the input buffer
+    # The output driver, or the input buffer.
+    uart: { tx: 0x200, rx: 0x100, rts: 0x200, cts: 0x100 }
+    spi: { sck: 0x200, mosi: 0x200, miso: 0x100 }
   release: 0x1F
   settings:
     pull: { none: 0x0000, up: 0x2000, down: 0x1000, keeper: 0x3000 }
@@ -169,51 +184,51 @@ pinmux: { shift: 0, mask: 0x1F, gpio: [5, 31], ref: "9.4 Function select, p.589"
 
 # Pins are GPIOn. A selector other than `gpio` is the function its CTRL.FUNCSEL selects.
 pins:
-  GPIO0: { f2: uart0.tx }
-  GPIO1: { f2: uart0.rx }
-  GPIO2: { f2: uart0.cts, f11: uart0.tx }
-  GPIO3: { f2: uart0.rts, f11: uart0.rx }
-  GPIO4: { f2: uart1.tx }
-  GPIO5: { f2: uart1.rx }
-  GPIO6: { f2: uart1.cts, f11: uart1.tx }
-  GPIO7: { f2: uart1.rts, f11: uart1.rx }
-  GPIO8: { f2: uart1.tx }
-  GPIO9: { f2: uart1.rx }
-  GPIO10: { f2: uart1.cts, f11: uart1.tx }
-  GPIO11: { f2: uart1.rts, f11: uart1.rx }
-  GPIO12: { f2: uart0.tx }
-  GPIO13: { f2: uart0.rx }
-  GPIO14: { f2: uart0.cts, f11: uart0.tx }
-  GPIO15: { f2: uart0.rts, f11: uart0.rx }
-  GPIO16: { f2: uart0.tx }
-  GPIO17: { f2: uart0.rx }
-  GPIO18: { f2: uart0.cts, f11: uart0.tx }
-  GPIO19: { f2: uart0.rts, f11: uart0.rx }
-  GPIO20: { f2: uart1.tx }
-  GPIO21: { f2: uart1.rx }
-  GPIO22: { f2: uart1.cts, f11: uart1.tx }
-  GPIO23: { f2: uart1.rts, f11: uart1.rx }
-  GPIO24: { f2: uart1.tx }
-  GPIO25: { f2: uart1.rx }
-  GPIO26: { f2: uart1.cts, f11: uart1.tx }
-  GPIO27: { f2: uart1.rts, f11: uart1.rx }
-  GPIO28: { f2: uart0.tx }
-  GPIO29: { f2: uart0.rx }
-  GPIO30: { f2: uart0.cts, f11: uart0.tx }
-  GPIO31: { f2: uart0.rts, f11: uart0.rx }
-  GPIO32: { f2: uart0.tx }
-  GPIO33: { f2: uart0.rx }
-  GPIO34: { f2: uart0.cts, f11: uart0.tx }
-  GPIO35: { f2: uart0.rts, f11: uart0.rx }
-  GPIO36: { f2: uart1.tx }
-  GPIO37: { f2: uart1.rx }
-  GPIO38: { f2: uart1.cts, f11: uart1.tx }
-  GPIO39: { f2: uart1.rts, f11: uart1.rx }
-  GPIO40: { f2: uart1.tx }
-  GPIO41: { f2: uart1.rx }
-  GPIO42: { f2: uart1.cts, f11: uart1.tx }
-  GPIO43: { f2: uart1.rts, f11: uart1.rx }
-  GPIO44: { f2: uart0.tx }
-  GPIO45: { f2: uart0.rx }
-  GPIO46: { f2: uart0.cts, f11: uart0.tx }
-  GPIO47: { f2: uart0.rts, f11: uart0.rx }
+  GPIO0: { f1: spi0.rx, f2: uart0.tx }
+  GPIO1: { f1: spi0.csn, f2: uart0.rx }
+  GPIO2: { f1: spi0.sck, f2: uart0.cts, f11: uart0.tx }
+  GPIO3: { f1: spi0.tx, f2: uart0.rts, f11: uart0.rx }
+  GPIO4: { f1: spi0.rx, f2: uart1.tx }
+  GPIO5: { f1: spi0.csn, f2: uart1.rx }
+  GPIO6: { f1: spi0.sck, f2: uart1.cts, f11: uart1.tx }
+  GPIO7: { f1: spi0.tx, f2: uart1.rts, f11: uart1.rx }
+  GPIO8: { f1: spi1.rx, f2: uart1.tx }
+  GPIO9: { f1: spi1.csn, f2: uart1.rx }
+  GPIO10: { f1: spi1.sck, f2: uart1.cts, f11: uart1.tx }
+  GPIO11: { f1: spi1.tx, f2: uart1.rts, f11: uart1.rx }
+  GPIO12: { f1: spi1.rx, f2: uart0.tx }
+  GPIO13: { f1: spi1.csn, f2: uart0.rx }
+  GPIO14: { f1: spi1.sck, f2: uart0.cts, f11: uart0.tx }
+  GPIO15: { f1: spi1.tx, f2: uart0.rts, f11: uart0.rx }
+  GPIO16: { f1: spi0.rx, f2: uart0.tx }
+  GPIO17: { f1: spi0.csn, f2: uart0.rx }
+  GPIO18: { f1: spi0.sck, f2: uart0.cts, f11: uart0.tx }
+  GPIO19: { f1: spi0.tx, f2: uart0.rts, f11: uart0.rx }
+  GPIO20: { f1: spi0.rx, f2: uart1.tx }
+  GPIO21: { f1: spi0.csn, f2: uart1.rx }
+  GPIO22: { f1: spi0.sck, f2: uart1.cts, f11: uart1.tx }
+  GPIO23: { f1: spi0.tx, f2: uart1.rts, f11: uart1.rx }
+  GPIO24: { f1: spi1.rx, f2: uart1.tx }
+  GPIO25: { f1: spi1.csn, f2: uart1.rx }
+  GPIO26: { f1: spi1.sck, f2: uart1.cts, f11: uart1.tx }
+  GPIO27: { f1: spi1.tx, f2: uart1.rts, f11: uart1.rx }
+  GPIO28: { f1: spi1.rx, f2: uart0.tx }
+  GPIO29: { f1: spi1.csn, f2: uart0.rx }
+  GPIO30: { f1: spi1.sck, f2: uart0.cts, f11: uart0.tx }
+  GPIO31: { f1: spi1.tx, f2: uart0.rts, f11: uart0.rx }
+  GPIO32: { f1: spi0.rx, f2: uart0.tx }
+  GPIO33: { f1: spi0.csn, f2: uart0.rx }
+  GPIO34: { f1: spi0.sck, f2: uart0.cts, f11: uart0.tx }
+  GPIO35: { f1: spi0.tx, f2: uart0.rts, f11: uart0.rx }
+  GPIO36: { f1: spi0.rx, f2: uart1.tx }
+  GPIO37: { f1: spi0.csn, f2: uart1.rx }
+  GPIO38: { f1: spi0.sck, f2: uart1.cts, f11: uart1.tx }
+  GPIO39: { f1: spi0.tx, f2: uart1.rts, f11: uart1.rx }
+  GPIO40: { f1: spi1.rx, f2: uart1.tx }
+  GPIO41: { f1: spi1.csn, f2: uart1.rx }
+  GPIO42: { f1: spi1.sck, f2: uart1.cts, f11: uart1.tx }
+  GPIO43: { f1: spi1.tx, f2: uart1.rts, f11: uart1.rx }
+  GPIO44: { f1: spi1.rx, f2: uart0.tx }
+  GPIO45: { f1: spi1.csn, f2: uart0.rx }
+  GPIO46: { f1: spi1.sck, f2: uart0.cts, f11: uart0.tx }
+  GPIO47: { f1: spi1.tx, f2: uart0.rts, f11: uart0.rx }

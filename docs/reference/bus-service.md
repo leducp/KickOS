@@ -7,8 +7,9 @@ The exact wire contract a client and an unprivileged bus driver exchange 1:1 ove
 `user/include/kickos/sys/bus.h` (the wire ABI), `user/include/kickos/driver/spi.h` (the SPI
 CLASS this protocol serialises) + `user/lib/spi_proxy/spi_proxy.cc` (the proxy backend of that
 class), `user/include/kickos/sys/spi_service.h` (the transport),
-`system/driver/mk64f/k64dspi/k64dspi.cc` + `system/driver/xmc4800/xmcssc/xmcssc.cc` (the two
-reference SPI services) and their engines `spi_dspi.cc` / `spi_usic.cc`. If a page and the code
+`system/driver/mk64f/k64dspi/k64dspi.cc`, `system/driver/xmc4800/xmcssc/xmcssc.cc` and
+`system/driver/pl022spi/pl022spi.cc` (the three SPI services) and their engines `spi_dspi.cc`,
+`spi_usic.cc` and `spi_pl022.cc`. If a page and the code
 disagree, the page is the bug.
 
 ## Layering
@@ -166,7 +167,10 @@ refuse the probe unless it reads this.
 > delays included, have moved no byte, with the module halted, both FIFOs flushed and the chip
 > select released, and the next transfer starts the module again. The XMC USIC engine waits for
 > each word's receive event at most one worst-case frame at the device's achieved rate plus
-> 10 ms; past that it stops the channel, puts the chip select idle and answers `-KOS_EIO`.
+> 10 ms; past that it stops the channel, puts the chip select idle and answers `-KOS_EIO`. The PL022
+> engine waits at most the time of eight frames plus 10 ms for the next bytes, counted from the last
+> ones it received, then stops the block, releases the chip select and answers `-KOS_EIO`. A frame the
+> block still holds goes out at the head of the next transfer, before any chip select falls.
 
 **What a bus service does not carry.** One request is one transaction to one address. A device that needs
 several transactions with nothing between them (a secure element's session), or one transaction to several
@@ -187,14 +191,19 @@ its controller:
   but its release clocks a trailing dummy byte -- HW CS on DSPI is for per-frame-CS-tolerant
   devices only.
 - **`CS_GPIO`** -- a software GPIO the driver owns, asserted before the first clock and
-  released after the last drain (the coherent-transaction answer). The K64F DSPI engine
-  drives the chip select the device's `cs_index` names among those the board file wires to its
+  released after the last drain (the coherent-transaction answer). The K64F DSPI engine and the
+  PL022 engine drive the chip select the device's `cs_index` names among those the board file wires to its
   bus, each a handle of the GPIO class (`gpio.md`), whose set and clear are one store. The service's task
   holds the window of each port a chip select is on, after its controller's: `devices: [/raw/dspi0, /raw/gpio/2]`.
   The build names the one that is missing. A thread holds four windows at most (`KICKOS_MAX_THREAD_WINDOWS`), one
   of them the controller's, so the chip selects of one bus are on three ports at most. Each of those ports is then
   closed to every other task.
+  On the RP2040 and the RP2350 one window drives every pin: `devices: [/raw/spi0, /raw/sio_gpio]`.
 - **`CS_NONE`** -- no chip-select managed.
+
+The PL022 engine refuses `CS_HW` with `-KOS_ENOTSUP`. The block pulses its own chip select high between
+two frames when `CPHA` is 0, and raises it whenever its transmit FIFO runs dry (RP2040 datasheet
+4.4.3.10 and 4.4.3.11), so it cannot hold one transaction together.
 
 ## Device slots
 
@@ -254,8 +263,8 @@ naming that slot. The driver folds `{hz, mode, word_bits}` into its controller r
 (DSPI CTAR, USIC BRG/FDR + SCTR, ...), re-derives dividers from `KOS_SYS_PERIPH_CLOCK_HZ`
 (base-keyed, never a baked-in clock), rounds the bit clock DOWN, and replies the ACHIEVED hz
 truthfully. Wire shape of the reply: a `kos_bus_rsp` header (`status = 0`, `len = 4`)
-immediately followed by a 4-byte `uint32_t` achieved-hz value. Both reference services emit
-exactly this.
+immediately followed by a 4-byte `uint32_t` achieved-hz value. Every SPI service emits exactly
+this.
 
 What is actually per-device depends on where the controller keeps each field, because the
 driver thread is UNPRIVILEGED:
@@ -273,6 +282,13 @@ driver thread is UNPRIVILEGED:
   bus shares one rate and mode 0, so the engine REFUSES (`-KOS_ENOTSUP`) any non-zero `cfg.hz`
   and any `CPOL`/`CPHA` bit rather than dropping them. `cfg.hz == 0` asks for the rate the
   channel is already programmed to, which it reads back out of FDR + BRG.
+
+- **PL022** (RP2040, RP2350, QEMU MPS2) -- rate, CPOL/CPHA and word size are in `SSPCR0` and
+  `SSPCPSR` and are per-device. The rate is the block's clock over an even number from 2 to 254, times
+  1 to 256: off 125 MHz, from 62.5 MHz down to 1922 Hz. The engine takes the fastest one at or under
+  the request, and refuses (`-KOS_ENOTSUP`) a request under the slowest. Frames are 4 to 8 bits: the
+  part goes to 16, and the class buffer has one byte per frame. `LSB_FIRST` is `-KOS_ENOTSUP`: the part
+  sends the most significant bit first only. `cfg.hz == 0` is refused `-KOS_EINVAL`, as on the K64F.
 
 Re-applying costs 2 register writes on XMC and 3 on K64F per transfer -- orders of magnitude
 under one SPI byte time -- so no dirty-tracking of the live slot is worth its state.
@@ -314,8 +330,8 @@ with one live profile register set, a transfer that did not name its device woul
 on the previous one's profile, which is exactly the bug the slots fix. The class it calls is
 chosen by the LINK, so the driver thread runs the same engine a local consumer of the same bus
 would run; the driver's own copy carries private symbols (its `CMakeLists.txt`) so a proxy
-consumer in the same image is not a duplicate definition. `k64dspi` and `xmcssc` are the two
-reference services; a new bus driver writes an engine against `<kickos/driver/spi.h>` and calls
+consumer in the same image is not a duplicate definition. `k64dspi`, `xmcssc` and `pl022spi` are the
+services in the tree; a new bus driver writes an engine against `<kickos/driver/spi.h>` and calls
 `serve_loop`.
 
 ## The bring-up (`<kickos/sys/driver_service.h>`)
@@ -435,16 +451,43 @@ window clocks a trailing dummy byte on release, so it suits only per-frame-CS-to
 (see *Chip-select policy* above). The transfer path is polled on `SR.RXCTR` rather than blocking
 on IRQ 26; the IRQ row above is the silicon fact, not a claim that this service arms it.
 
+## The PL022 engine
+
+One engine (`system/driver/pl022spi/`) runs the Arm PL022 of the RP2040, the RP2350 and QEMU's MPS2
+machines. The registers are in the RP2040 datasheet, 4.4.4.
+
+**It serves the controllers a board file wires.** The service answers `-KOS_ENOENT` and stops on one that
+no `/dev/spi` entry is over, as `k64dspi` does.
+
+**It is paced by the receive interrupt.** The block raises it at four frames in its receive FIFO, half of
+the eight it holds. The engine keeps at most eight frames in flight, so the receive FIFO always has room
+for them. It leaves the last four in the FIFO until all of them are there, so one more interrupt says that
+the transfer is over.
+
+**A transfer of one to three bytes sleeps instead.** It never fills half the FIFO, so it raises no receive
+interrupt. The block has a receive timeout for this case, which comes only some time after the last byte,
+and which the PL022 of QEMU 11.1 never raises. The engine sleeps for as long as the frames take, then
+reads them.
+
+**The chip select rises after the last clock edge.** The last byte is received before the clock goes back
+to its idle level. The engine waits for the block's busy flag to clear, and no interrupt reports that
+either, so it reads the flag between two short sleeps.
+
+**QEMU's flash.** `-device m25p16` puts a serial flash on the PL022 at `0x40027000`, `/dev/spi0` on `qemu`,
+`qemu-m3` and `qemu-m7`. It is selected for good, so only the number of bytes ends a command: six for the
+identity, `0x9F`, and none for a read, `0x03`, which goes on to the next address for ever.
+`tests/integration/check_spiflash.sh` reads one with the content the test wrote.
+
 ## Neutrality
 
 Nothing in the wire names a FIFO depth, a CTAR, a PCS count, or a shift unit: those are all
 engine-internal. The abstraction leaks are `cs_index` and `cs_policy`, and both are REFUSED
 rather than interpreted loosely. `k64dspi` bounds `cs_index` by the chip selects the board file
 wires to its bus (one, `PTC4`, on `frdmk64f`) and `xmcssc` drives one fixed `SELO0`, accepting
-`cs_index == 0` only; each answers `-KOS_ENOTSUP` past its bound. `cs_policy` is the real leak:
-the two
+`cs_index == 0` only; each answers `-KOS_ENOTSUP` past its bound. `pl022spi` bounds it as `k64dspi`
+does. `cs_policy` is the real leak: the
 engines accept DISJOINT subsets of it (`KOS_BUS_CS_HW` on the XMC, `KOS_BUS_CS_GPIO` on the
-K64F, each refusing the other with `-KOS_ENOTSUP`), so a consumer moving between them changes
+K64F and the PL022, each refusing the other with `-KOS_ENOTSUP`), so a consumer moving between them changes
 that one field.
 
 ## Cross-references

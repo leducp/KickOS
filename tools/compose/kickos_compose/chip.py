@@ -787,8 +787,9 @@ def emit_devices(view):
              "        uint32_t select;\n        uint32_t release;\n        uint32_t input_select;\n"
              "        char const* role;\n    };\n\n"
              "    // name is the path a class opens the device as, device the grant that reaches its window.\n"
-             "    // An I2C device lists SCL, then SDA; a UART those the board wires of TX, RX, RTS and\n"
-             "    // CTS, in that order. role names each, as `scl`, and is null in a class with no roles.\n"
+             "    // An I2C device lists SCL, then SDA; an SPI one those the board wires of SCK, MOSI and MISO;\n"
+             "    // a UART those of TX, RX, RTS and CTS, in that order. role names each, as `scl`, and is null\n"
+             "    // where the chip states no role.\n"
              "    struct device\n    {\n        char const* name;\n        char const* device;\n"
              "        device_pin const* pins;\n        uint32_t pin_count;\n"
              "        device_pin const* chip_selects;\n        uint32_t chip_select_count;\n    };\n"]
