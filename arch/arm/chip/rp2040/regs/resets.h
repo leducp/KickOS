@@ -22,6 +22,8 @@ namespace kickos::rp2040::reg::resets
     constexpr uint32_t PADS_BANK0 = 1u << 8;
     constexpr uint32_t PLL_SYS = 1u << 12;
     constexpr uint32_t PLL_USB = 1u << 13;
+    constexpr uint32_t SPI0 = 1u << 16;
+    constexpr uint32_t SPI1 = 1u << 17;
     constexpr uint32_t TIMER = 1u << 21;
     constexpr uint32_t UART0 = 1u << 22;
     constexpr uint32_t UART1 = 1u << 23;

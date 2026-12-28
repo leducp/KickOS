@@ -11,6 +11,11 @@ if(IS_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/${_chip_drivers}")
   add_subdirectory(${_chip_drivers})
 endif()
 
+# The PL022's driver, one Arm block on several chips.
+if(KICKOS_CHIP MATCHES "^(mps2|rp2040|rp2350)$")
+  add_subdirectory(pl022spi)
+endif()
+
 # The GPIO class, one body over what the chip file states under `gpio` and the chip's own
 # <kickos/driver/gpio_port.h>. REGDIR is what puts the board's generated headers on its path.
 if(KICKOS_CHIP_GPIO)

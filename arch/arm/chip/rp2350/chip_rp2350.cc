@@ -19,6 +19,7 @@
 #include <stdint.h>
 
 #include "board_pins.h"
+#include "grants.h"
 #include "irq.h"
 #include "accessctrl_rows.h"
 #include "regs/accessctrl.h"
@@ -66,8 +67,6 @@ namespace
                       or KICKOS_BOARD_CONSOLE_BASE == mmap::UART1_BASE,
                   "the board's console is not a UART of this chip");
     constexpr uint32_t CONSOLE_RESET = uart_reset(KICKOS_BOARD_CONSOLE_BASE);
-    constexpr kickos::rp2xxx::UartResets UARTS = {mmap::UART0_BASE, mmap::UART1_BASE,
-                                                  reg::resets::UART0, reg::resets::UART1};
 }
 
 namespace kickos
@@ -206,7 +205,7 @@ console_tx_backend const* arch_console_tx_backend(int* irq_line)
 #endif
 }
 
-// A UART's RESET_DONE asserts only while clk_peri runs (7.5).
+// The RESET_DONE of a UART or an SPI asserts only while clk_peri runs (7.5).
 int arch_periph_enable(uintptr_t base)
 {
 #if KICKOS_RP2XXX_CONSOLE
@@ -216,7 +215,7 @@ int arch_periph_enable(uintptr_t base)
         return 0;
     }
 #endif
-    uint32_t const bit = kickos::rp2xxx::grant_reset(UARTS, 0u, base);
+    uint32_t const bit = kickos::rp2xxx::grant_reset(kickos::rp2xxx::part::GRANTS, 0u, base);
     if (bit == 0u)
     {
         return -KOS_ENOTSUP;

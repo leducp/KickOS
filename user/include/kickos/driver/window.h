@@ -8,6 +8,7 @@
 
 #include <kickos/sys.h>
 #include <kickos/sys/abi.h>
+#include <kickos/sys/table.h> // KOS_TABLE_NONE
 
 #include <stdint.h>
 
@@ -37,6 +38,21 @@ extern "C"
     static inline uintptr_t kos_device_window_regs(uint32_t window)
     {
         return kos_device_block_regs(window, 0u);
+    }
+
+    // The place, in the calling thread's spawn list, of the device window that starts at `base`, or
+    // KOS_TABLE_NONE.
+    static inline uint32_t kos_device_window_at(uintptr_t base)
+    {
+        struct kos_window held;
+        for (uint32_t k = 0u; kos_window_get(k, &held) == 0; k++)
+        {
+            if (held.kind == KOS_WINDOW_DEVICE and held.base == base)
+            {
+                return k;
+            }
+        }
+        return KOS_TABLE_NONE;
     }
 
 #ifdef __cplusplus

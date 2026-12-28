@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: CECILL-C
+# Copyright (c) 2026 Philippe Leduc
+#
+# The board's default composition with packaged driver `pl022spi` serving a service.
+
+version: 1
+board: picopi
+stdout: kernel
+ends: main
+heap: 16384
+accepts: [no_protection] # for the -flat build alone
+
+tasks:
+  - name: main
+    program: main
+    stack: 8192
+    priority: 2
+    ceiling: 2
+    authority: [memory, system, tasks]
+
+  - name: pl022spi
+    driver: pl022spi
+    devices: [/raw/spi0, /raw/sio_gpio]
+    accepts: [coarse_gate] # SIO drives every pin of the chip
+    lines: { irq: /raw/spi0/irq }
+    serves: /svc/pl022spi
+    priority: 12

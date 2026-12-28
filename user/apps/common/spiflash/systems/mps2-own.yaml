@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: CECILL-C
+# Copyright (c) 2026 Philippe Leduc
+#
+# One task holding the PL022 the emulator's flash is on, and its line, with no service.
+
+version: 1
+stdout: kernel
+ends: client
+accepts: [no_protection] # for the -flat build alone
+
+tasks:
+  - name: client
+    program: main
+    budgets: { threads: 1 }
+    priority: 9
+    ceiling: 9
+    devices: [/raw/spi4]
+    lines: { irq: /raw/spi4/irq }

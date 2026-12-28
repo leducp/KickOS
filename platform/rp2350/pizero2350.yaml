@@ -16,6 +16,11 @@ console:
 
 devices:
   /dev/gpio0: { device: /raw/sio_gpio, pins: [GPIO17] } # a free header pin
+  # The header's SPI pins, 23, 19 and 21, with CE0 and CE1 (RP2350-PiZero schematic, J5).
+  /dev/spi0:
+    device: /raw/spi1
+    pins: { sck: GPIO10, mosi: GPIO11, miso: GPIO12 }
+    chip_selects: [GPIO8, GPIO7]
 
 # The board's QSPI flash, a W25Q128JVSI.
 memory:

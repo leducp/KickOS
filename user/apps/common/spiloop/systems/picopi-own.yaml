@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: CECILL-C
+# Copyright (c) 2026 Philippe Leduc
+#
+# One task holding the board's SPI controller, its line and its chip select's port, GPIO19 wired to GPIO16.
+
+version: 1
+stdout: kernel
+ends: client
+accepts: [no_protection] # for the -flat build alone
+
+tasks:
+  - name: client
+    program: main
+    budgets: { threads: 1 }
+    priority: 9
+    ceiling: 9
+    devices: [/raw/spi0, /raw/sio_gpio]
+    accepts: [coarse_gate]
+    lines: { irq: /raw/spi0/irq }

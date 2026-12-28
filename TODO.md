@@ -364,6 +364,9 @@ listed only for what no emulator and no host test shows.
       chip select is now a handle of the GPIO class. On picopi it is the first run of a window made of eighths of an
       MPU region, and on f411disco of the 256-byte bit-band window.
 - [ ] **`selftest` and `userbench` with the interrupt lines that M11.8.3 leaves to an application:** f411disco, picopi and pizero2350.
+- [ ] **`spiloop` and `spiloop_own`** on picopi and pizero2350, with MOSI wired to MISO: GP19 to GP16 on the
+      Pico, GPIO11 to GPIO12, header pins 19 and 21, on the other. No board has run the PL022 SPI driver. A
+      logic analyser then shows the chip select around a whole transfer and the clock in the four modes.
 - [ ] **`reclaimwit_init`**, where the init itself faults: every board with memory protection but xmc4800-relax, rx72m and
       esp32c6-wroom.
 - [ ] **The due** owes all of these as well. Its unit is faulty.
@@ -471,7 +474,7 @@ listed only for what no emulator and no host test shows.
       needs the boot to set that register's `SU` bit, `owner: kernel` dropped, and a run where a task that
       holds it reads one of its registers. The TRNG and SHA256 registers reset the same way and need the same before a chip file describes them.
 - [ ] A task granted `/raw/dma` cannot use it: the block starts in reset, and `kos_periph_enable` releases the
-      UARTs alone (`arch_periph_enable`, the RP2040's too). Release it there, then a run where the holder reads
+      UARTs and the SPIs alone (`arch_periph_enable`, the RP2040's too). Release it there, then a run where the holder reads
       one of its registers.
 
 ### K64F (frdmk64f)
@@ -863,9 +866,9 @@ Owed to a real part:
       composition files as they are, so it is a reference page under the wrong name. Move it once no open
       branch edits it, and drop "M10.1 adds" from its list of authorities. *The Kconfig split* shrinks to its
       one rule: Kconfig configures the kernel, the composition the user side.
-- [ ] **The journey's PL022 capstone.** Chapter 18 walks the K64F `k64dspi` service. The plan is a PL022
-      SPI engine behind the bus-service contract on `qemu`, its service, a client app and an emulator
-      gate: the contract's first emulator run.
+- [ ] **The journey's PL022 capstone.** Chapter 18 walks the K64F `k64dspi` service. The PL022 engine, its
+      service, a client and an emulator gate now run on `qemu` (`spiflash`). What is left is the chapter that
+      walks them.
 - [ ] **At the ABI freeze, one full doc and comment pass.** `tests/static/check_doc_names.sh` proves a
       name exists, never that the sentence around it is true.
 

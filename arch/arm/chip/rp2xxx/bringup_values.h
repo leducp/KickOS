@@ -100,29 +100,24 @@ namespace kickos::rp2xxx
         return clr;
     }
 
-    struct UartResets
+    // A block a task may hold, and its RESETS bit.
+    struct GrantReset
     {
-        uintptr_t uart0_base;
-        uintptr_t uart1_base;
-        uint32_t uart0_reset;
-        uint32_t uart1_reset;
+        uintptr_t base;
+        uint32_t reset;
     };
 
     // The RESETS bit arch_periph_enable releases for `base`, or 0 for a base it refuses: the
-    // console UART and every base that is not a UART's.
-    constexpr uint32_t grant_reset(UartResets const& part, uintptr_t console, uintptr_t base)
+    // console UART and every base that is none of `blocks`.
+    template <uint32_t N>
+    constexpr uint32_t grant_reset(GrantReset const (&blocks)[N], uintptr_t console, uintptr_t base)
     {
-        if (base == console)
+        for (GrantReset const& block : blocks)
         {
-            return 0u;
-        }
-        if (base == part.uart0_base)
-        {
-            return part.uart0_reset;
-        }
-        if (base == part.uart1_base)
-        {
-            return part.uart1_reset;
+            if (base == block.base and base != console)
+            {
+                return block.reset;
+            }
         }
         return 0u;
     }

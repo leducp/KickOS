@@ -111,6 +111,10 @@ and gates on CDC host-drain, so app/boot output is dropped; UART0 does not.
 
 ### Per-board caveats (know before you trust it)
 
+- **`qemu`, `qemu-m3`, `qemu-m7`** -- QEMU 11.1 differs from Arm's AN385 document (DAI0385D) on two points
+  of its five PL022 SPI controllers. The ones at `0x40026000` and `0x40027000` raise line 24, where Table 5-1
+  says 23. And none of them raises the receive timeout interrupt. `/dev/spi0` is the one at `0x40027000`, on
+  which `-device m25p16` puts a serial flash (`bus-service.md`, *The PL022 engine*).
 - **`frdmk64f`** -- **HW-revalidated 2026-07-15** (OpenSDA J-Link): full selftest streamed
   in-order over the buffered console ring; bench re-confirmed on silicon at **77 cyc / 641 ns**
   per switch (=> 120 MHz PLL) and 160 cyc / 1333 ns IRQ-entry; fault-dump path verified

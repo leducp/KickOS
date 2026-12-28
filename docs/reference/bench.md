@@ -124,6 +124,8 @@ and a rig declaring two of them is refused.
 | `f411disco` | `spi1-loopback` | a PA7-to-PA6 jumper | `f411spi`'s four echoed words and its loopback verdict |
 | `frdmk64f` | `lan9252` | the EasyCAT LAN9252 shield, chip select on PTC4 | `k64dspi`'s `BYTE_TEST` signature |
 | `frdmk64f` | `dspi0-loopback` | a PTD2-to-PTD3 (SOUT-to-SIN) jumper, shield off; exclusive with `lan9252` | the loopback cases of a `K64DSPI_LOOPBACK` build |
+| `picopi` | `spi0-loopback` | a GP19-to-GP16 (MOSI-to-MISO) wire | the bytes `spiloop` and `spiloop_own` read back |
+| `pizero2350` | `spi0-loopback` | a GPIO11-to-GPIO12 (MOSI-to-MISO) wire, header pins 19 and 21 | the bytes `spiloop` and `spiloop_own` read back |
 
     RIG_WIRED_FRDMK64F="lan9252"
 

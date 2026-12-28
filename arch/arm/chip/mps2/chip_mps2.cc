@@ -12,6 +12,7 @@
 #include <kickos/arch/wrap_extend.h>
 #include <kickos/chip_limits.h>
 #include <kickos/io/mmio.h>
+#include <kickos/sys/errno.h>
 #include <kickos/units.h>
 #include <chip_layout.h>
 #include "crt_tail.h"
@@ -65,6 +66,17 @@ namespace
     };
     kickos::arch_wrap_extend<dualtimer_wrap_ops> g_clk_wrap;
 
+#if defined(KICKOS_LAYOUT_SPI0_BASE)
+    // SPICON and SPICLCD, the clock of every PL022 (DAI0385D Table 4-2).
+    constexpr uint32_t SPI_CLOCK_HZ = 25000000u;
+
+    constexpr bool is_spi(uintptr_t base)
+    {
+        return base == KICKOS_LAYOUT_SPI0_BASE or base == KICKOS_LAYOUT_SPI1_BASE or base == KICKOS_LAYOUT_SPI2_BASE
+               or base == KICKOS_LAYOUT_SPI3_BASE or base == KICKOS_LAYOUT_SPI4_BASE;
+    }
+#endif
+
     void dualtimer_clock_init()
     {
         r32(dt::TIMER1CONTROL) = 0u;
@@ -94,6 +106,27 @@ uint64_t arch_clock_now(void)
 {
     return g_clk_wrap.read() * NS_PER_TICK;
 }
+
+#if defined(KICKOS_LAYOUT_SPI0_BASE)
+uint32_t arch_periph_clock_hz(uintptr_t base)
+{
+    if (is_spi(base))
+    {
+        return SPI_CLOCK_HZ;
+    }
+    return 0u;
+}
+
+// Nothing gates a block of this machine.
+int arch_periph_enable(uintptr_t base)
+{
+    if (is_spi(base))
+    {
+        return 0;
+    }
+    return -KOS_ENOTSUP;
+}
+#endif
 
 void kickos_mps2_clock_isr(void)
 {

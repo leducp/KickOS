@@ -73,37 +73,38 @@ TEST(Rp2xxxBringup, PadClearPerPart)
     }
 }
 
-TEST(Rp2xxxBringup, GrantResetReleasesOnlyTheUartThatIsNotTheConsole)
+TEST(Rp2xxxBringup, GrantResetReleasesAStatedBlockThatIsNotTheConsole)
 {
     using kickos::rp2xxx::grant_reset;
-    using kickos::rp2xxx::UartResets;
-    // Each part's UART bases (platform/<part>/chip.yaml) and RESETS bits (regs/resets.h).
-    constexpr UartResets RP2040 = {0x40034000u, 0x40038000u, 1u << 22, 1u << 23};
-    constexpr UartResets RP2350 = {0x40070000u, 0x40078000u, 1u << 26, 1u << 27};
+    using kickos::rp2xxx::GrantReset;
+    // Each part's bases (platform/<part>/chip.yaml) and RESETS bits (regs/resets.h).
+    constexpr uintptr_t UART0 = 0x40034000u;
+    constexpr uintptr_t UART1 = 0x40038000u;
+    constexpr uintptr_t SPI0 = 0x4003C000u;
+    constexpr GrantReset RP2040[] = {{UART0, 1u << 22}, {UART1, 1u << 23}, {SPI0, 1u << 16}, {0x40040000u, 1u << 17}};
+    constexpr GrantReset RP2350[] = {{0x40070000u, 1u << 26}, {0x40078000u, 1u << 27}, {0x40080000u, 1u << 18}, {0x40088000u, 1u << 19}};
     struct Case
     {
-        UartResets part;
+        GrantReset const (&part)[4];
         uintptr_t console;
         uintptr_t base;
         uint32_t bit;
         char const* what;
     };
     Case const cases[] = {
-        {RP2040, RP2040.uart0_base, RP2040.uart1_base, RP2040.uart1_reset,
-         "RP2040, UART1 beside a UART0 console"},
-        {RP2040, RP2040.uart1_base, RP2040.uart0_base, RP2040.uart0_reset,
-         "RP2040, UART0 beside a UART1 console"},
-        {RP2040, RP2040.uart0_base, RP2040.uart0_base, 0u, "RP2040, the console UART0"},
-        {RP2040, RP2040.uart1_base, RP2040.uart1_base, 0u, "RP2040, the console UART1"},
-        {RP2040, RP2040.uart0_base, RP2040.uart1_base + 4u, 0u,
-         "RP2040, inside UART1, not its base"},
-        {RP2040, RP2040.uart0_base, 0x4003c000u, 0u, "RP2040, the block after UART1"},
-        {RP2350, RP2350.uart1_base, RP2350.uart0_base, RP2350.uart0_reset,
-         "RP2350, UART0 beside a UART1 console"},
-        {RP2350, RP2350.uart0_base, RP2350.uart1_base, RP2350.uart1_reset,
-         "RP2350, UART1 beside a UART0 console"},
-        {RP2350, RP2350.uart1_base, RP2350.uart1_base, 0u, "RP2350, the console UART1"},
-        {RP2350, RP2350.uart1_base, RP2040.uart0_base, 0u, "RP2350, the RP2040's UART0 base"},
+        {RP2040, UART0, UART1, 1u << 23, "RP2040, UART1 beside a UART0 console"},
+        {RP2040, UART1, UART0, 1u << 22, "RP2040, UART0 beside a UART1 console"},
+        {RP2040, UART0, UART0, 0u, "RP2040, the console UART0"},
+        {RP2040, UART1, UART1, 0u, "RP2040, the console UART1"},
+        {RP2040, UART0, UART1 + 4u, 0u, "RP2040, inside UART1, not its base"},
+        {RP2040, UART0, SPI0, 1u << 16, "RP2040, SPI0"},
+        {RP2040, UART0, 0x40040000u, 1u << 17, "RP2040, SPI1"},
+        {RP2040, UART0, 0x40044000u, 0u, "RP2040, the block after SPI1"},
+        {RP2350, 0x40078000u, 0x40070000u, 1u << 26, "RP2350, UART0 beside a UART1 console"},
+        {RP2350, 0x40070000u, 0x40078000u, 1u << 27, "RP2350, UART1 beside a UART0 console"},
+        {RP2350, 0x40078000u, 0x40078000u, 0u, "RP2350, the console UART1"},
+        {RP2350, 0x40078000u, 0x40088000u, 1u << 19, "RP2350, SPI1"},
+        {RP2350, 0x40078000u, UART0, 0u, "RP2350, the RP2040's UART0 base"},
     };
     for (Case const& c : cases)
     {

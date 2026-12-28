@@ -905,6 +905,19 @@ class Generated(unittest.TestCase):
                     pins = plain % ("{ pin: %s, %s }" % (tx, setting), rx)
                     self.assertEqual(self.words("/dev/uart1", pins, raw, part, arch), [word, words[1]])
 
+    def test_an_spi_row_gives_each_role_its_own_pad_bits(self):
+        for part, arch, board, raw, rows in (
+                ("rp2040", "armv6m", "picopi", "/raw/spi0",
+                 ('{18u, 0x25A01u, 0x1Fu, INPUT_SELECT_NONE, "sck"}', '{19u, 0x25A01u, 0x1Fu, INPUT_SELECT_NONE, "mosi"}',
+                  '{16u, 0x25901u, 0x1Fu, INPUT_SELECT_NONE, "miso"}')),
+                ("rp2350", "armv7m", "pizero2350", "/raw/spi1",
+                 ('{10u, 0x25A01u, 0x1Fu, INPUT_SELECT_NONE, "sck"}', '{11u, 0x25A01u, 0x1Fu, INPUT_SELECT_NONE, "mosi"}',
+                  '{12u, 0x25901u, 0x1Fu, INPUT_SELECT_NONE, "miso"}'))):
+            text = chip.generate(self.view(os.path.join(PLATFORM, part, board + ".yaml"), arch))["board_devices.h"]
+            for line in rows + ('{"/dev/spi0", "%s", spi0_pins, 3u, spi0_chip_selects,' % raw,):
+                with self.subTest(board=board, line=line):
+                    self.assertIn(line, text)
+
     def test_a_chip_select_s_word_is_its_pad_s_settings_alone(self):
         board = self.small_board("PA1: { alt2: usic.ch0.sclk, gpio: port.0.1 }")
         with open(self.path, encoding="ascii") as stream:

@@ -247,6 +247,22 @@ tests/integration/check_uartecho.sh|uartecho.capture||parked|drop|heard no more|
 tests/integration/check_uartecho.sh|uartecho.capture||parked|order|heard on its own pad|heard no more
 tests/integration/check_uartecho.sh|uartecho.capture||fault|after|PASS open|=== THREAD FAULT ===
 tests/integration/check_uartecho.sh|uartecho.capture||pass|cut|[uartecho] PASS receive errors|
+tests/integration/check_spiloop.sh;service;@spi0-loopback|spiloop.capture||driver-up|drop|SPI service up|
+tests/integration/check_spiloop.sh;service;@spi0-loopback|spiloop.capture||error|swap|single-byte loopback: PASS|single-byte loopback: FAIL (rc=-5)
+tests/integration/check_spiloop.sh;service;@spi0-loopback|spiloop.capture||open|drop|[spiloop] bus open|
+tests/integration/check_spiloop.sh;service;@spi0-loopback|spiloop.capture||case|swap|multi-byte loopback: PASS|multi-byte loopback: MISMATCH
+tests/integration/check_spiloop.sh;service;@spi0-loopback|spiloop.capture||case|order|multi-byte loopback: PASS|zero-tx loopback: PASS
+tests/integration/check_spiloop.sh;service;@spi0-loopback|spiloop.capture||case|last-drop|longest transfer: PASS|
+tests/integration/check_spiloop.sh;service;@spi0-loopback|spiloop.capture||fastest|drop|at the fastest: PASS|
+tests/integration/check_spiloop.sh;service;@spi0-loopback|spiloop.capture||close|drop|bus close|
+tests/integration/check_spiloop.sh;service;@spi0-loopback|spiloop.capture||loopback|swap|loopback PASS (the SPI bus echoes tx == rx)|loopback MISMATCH (every transfer completed, rx != tx)
+tests/integration/check_spiloop.sh;service|spiloop-unwired.capture||case|drop|two-segment transaction|
+tests/integration/check_spiloop.sh;service|spiloop-unwired.capture||loopback|drop|loopback MISMATCH (|
+tests/integration/check_spiloop.sh;service|spiloop-unwired.capture||error|after|bus close|[pl022spi] ERROR: bus open rc -5
+tests/integration/check_spiloop.sh;own|spiloop_own.capture||case|drop|zero-tx loopback|
+tests/integration/check_spiloop.sh;own;@spi0-loopback|spiloop_own.capture||own-line|drop|own line|
+tests/integration/check_spiloop.sh;own;@spi0-loopback|spiloop_own.capture||posture|after|own line|[pl022spi] SPI service up (IRQ-paced FIFO)
+tests/integration/check_spiloop.sh;own;@spi0-loopback|spiloop_own.capture||open|drop|[spiloop] device open: PASS|
 tests/integration/check_uartserve_board.sh|uartserve.capture||open|drop|PASS open|
 tests/integration/check_uartserve_board.sh|uartserve.capture||refused|drop|past the divider|
 tests/integration/check_uartserve_board.sh|uartserve.capture||flush|drop|PASS flush|
