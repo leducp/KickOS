@@ -1298,7 +1298,8 @@ peripheral capability it was handed.
 MMIO region granted at spawn, "you hold the device", and holding the region is the authority, so
 single-writer is free. In the service model the cap is an endpoint cap -- "you may ASK the holder"
 -- and the client never touches the MMIO, holding only the right to send requests. Neither is the
-"real" one, and one task may hold a device of each kind, opened and used with the same calls.
+"real" one, and one task may hold a device of each kind: it opens the one and connects to the other, and
+uses both with the same calls.
 
 **This is the microkernel dividend, stated concretely.** Because drivers live in userspace, the
 CONSUMER chooses the coupling and pays only for what it uses: link the class and call it inline
@@ -1503,14 +1504,13 @@ feeds the slave app.
   runs the two guards over every input, links the kernel with `ld -m i386pep`, and writes
   `<image>.map` and `<image>.elf`, an ELF twin of the PE image whose DWARF a debugger can read;
   the section scripts and the boot and kernel-landing objects ride the exported leaves. An app
-  whose sources call a driver class
+  whose sources open a device of a driver class
   adds `kickos_link_class_backends(<target> <class>...)` before its `target_link_libraries` line: an
   app names the class (it is already in its `#include` list), and gets the archive the chip's build
   selected with `kickos_select_class_backend`, linked ahead of the rescan group. That archive carries
-  the class over the chip's one engine and, for UART and SPI, over the messages to a service too: the
-  open picks one of the two for each device, by what the composition gave the task, so the link line is
-  the same whatever the composition. A chip with no SPI engine has the archive as well, for the buses its
-  tasks serve. In tree, `user/apps` applies this tree's `-Werror` plus
+  the opens of the class over the chip's one engine, for a device the task drives itself. An app that only
+  connects to a UART or an SPI bus another task serves names no class: the connect and the calls are in
+  the user library, so it carries no engine and links on a chip that has none. In tree, `user/apps` applies this tree's `-Werror` plus
   `C_STANDARD 11` posture to every app at directory scope. Switching sim<->MCU is a one-word
   `BOARD`/toolchain change.
   First-class acceptance criterion, gated both ways (`tests/integration/check_oot_export{,_mcu}.sh`)

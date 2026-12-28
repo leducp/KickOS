@@ -34,7 +34,7 @@ RC=$?
 set -e
 printf '%s\n' "$OUT"
 
-# First: without the service the app reports a failed open, which names the cause of
+# First: without the service the app reports a failed connect, which names the cause of
 # the missing payload below.
 has '\[simuart\] UART service up' \
   || fail "the UART service never came up (its start failed)"

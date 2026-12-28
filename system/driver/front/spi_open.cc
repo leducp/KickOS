@@ -1,0 +1,63 @@
+// SPDX-License-Identifier: CECILL-C
+// Copyright (c) 2026 Philippe Leduc
+//
+// The opens of <kickos/driver/spi.h>, over the image's one engine (spi_engine.h). The build states
+// KICKOS_CHIP_NAMESPACE, the namespace the chip's generated <board_devices.h> opens.
+
+#include <kickos/driver/spi.h>
+
+#include <kickos/driver/spi_calls.h>
+#include <kickos/sys/errno.h>
+
+#include "class_name.h"
+#include "spi_engine.h"
+
+#include <stdint.h>
+
+namespace
+{
+    namespace engine = kickos::spi::engine;
+
+    constexpr struct kos_spi_calls ENGINE = {
+        .device_open = engine::device_open,
+        .transfer = engine::transfer,
+        .bus_close = engine::bus_close,
+    };
+}
+
+extern "C"
+{
+
+int32_t kos_spi_bus_open(struct kos_spi_bus* b, char const* name, struct kos_spi_bus_config const* cfg)
+{
+    if (b == nullptr or name == nullptr or cfg == nullptr)
+    {
+        return -KOS_EINVAL;
+    }
+    *b = {};
+    kickos::driver::front::Named bus;
+    int32_t const found = kickos::driver::front::resolve("/dev/spi", name, &bus);
+    if (found != 0)
+    {
+        return found;
+    }
+    return kos_spi_bus_open_window(b, bus.window, bus.device, cfg);
+}
+
+int32_t kos_spi_bus_open_window(struct kos_spi_bus* b, uint32_t window, char const* device,
+                                struct kos_spi_bus_config const* cfg)
+{
+    if (b == nullptr or cfg == nullptr)
+    {
+        return -KOS_EINVAL;
+    }
+    *b = {};
+    int32_t const rc = engine::bus_open_window(b, window, device, cfg);
+    if (rc == 0)
+    {
+        b->calls = &ENGINE;
+    }
+    return rc;
+}
+
+}

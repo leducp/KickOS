@@ -167,17 +167,17 @@ int main(int, char**)
     cfg.data_bits = 8u;
     cfg.parity = KOS_UART_PARITY_NONE;
     cfg.stop_bits = 1u;
-    int32_t const rate = kos_uart_open(&g_uart, NAME, &cfg);
+    int32_t const rate = kos_uart_connect(&g_uart, NAME, &cfg);
     if (rate != RATE)
     {
-        ksnprintf(line, sizeof(line), "[uartloop] ERROR: open of the served UART rc %d\n", static_cast<int>(rate));
+        ksnprintf(line, sizeof(line), "[uartloop] ERROR: connect to the served UART rc %d\n", static_cast<int>(rate));
         kos_print(line);
         exit(1);
     }
-    // This task holds no `config`, so no open of its own moves the line under its other clients.
+    // This task holds no `config`, so no connect of its own moves the line under its other clients.
     struct kos_uart other = {};
     cfg.baud = 9600u;
-    int32_t const moved = kos_uart_open(&other, NAME, &cfg);
+    int32_t const moved = kos_uart_connect(&other, NAME, &cfg);
     if (moved != -KOS_EACCES)
     {
         ksnprintf(line, sizeof(line), "[uartloop] FAIL (another rate answered %d)\n", static_cast<int>(moved));

@@ -3,18 +3,18 @@
 //
 // The SPI driver class. It must keep compiling as C.
 //
-// ONE SET OF CALLS, TWO KINDS OF BUS. A handle reaches the task's OWN bus, through the chip's engine on
-// a register window the task holds, or one ANOTHER TASK SERVES, through messages (<kickos/sys/bus.h>) to
-// that task's endpoint. kos_spi_bus_open picks by what the composition gave the caller, and the caller's
-// code is the same for both. Where the two differ, the call below says so: "an own bus", "a served bus".
+// THE CALLER SAYS WHO DRIVES THE CONTROLLER. kos_spi_bus_open opens the task's OWN bus: the chip's engine
+// runs in the calling thread, on a register window the task holds. kos_spi_bus_connect reaches a SERVED
+// bus: another task drives it, and each call is a message (<kickos/sys/bus.h>) to that task's endpoint.
+// Neither tries the other. The calls after them are the same, so code handed an open bus runs on either
+// kind. Where the two differ, the call below says so: "an own bus", "a served bus".
 //
 // A task may hold several buses open at once, of both kinds, each through its own kos_spi_bus: no state
 // is kept outside that object and the devices opened on it.
 //
-// ONE ENGINE PER IMAGE: the chip's packaged SPI driver carries this class and its engine, and on a chip
-// with no SPI engine the class serves the buses of other tasks alone. A SECOND definition of the class in
-// an image goes unreported where it covers every call the image makes: it keeps the driver's archive member
-// out of the link and is driven instead. One that misses a call fails the link on duplicate symbols.
+// ONE ENGINE PER IMAGE. The chip's packaged SPI driver carries the opens and the engine, which a program
+// links by naming the class (kickos_link_class_backends). The connect and the calls are in the user
+// library, so a program that only connects names nothing, and runs on a chip with no SPI engine too.
 
 #ifndef KICKOS_DRIVER_SPI_H
 #define KICKOS_DRIVER_SPI_H
@@ -42,8 +42,7 @@ extern "C"
                            - KOS_SPI_SEG_MAX * (int)sizeof(struct kos_bus_seg)
     };
 
-    // The bus's identity is an argument of the open, never a field here. A served bus uses none of
-    // these: its line is its service's.
+    // The bus's identity is an argument of the open, never a field here.
     struct kos_spi_bus_config
     {
         kos_cap_t irq;  // the pacing IRQ cap, KOS_CAP_NONE when the engine polls
@@ -55,15 +54,17 @@ extern "C"
         uint32_t irq_index;
     };
 
-    // AN OPEN HANDLE has `regs` set for an own bus and `ep` set for a served one, never both, so
-    // `regs` 0 alone does not say closed. A CLOSED HANDLE has `regs` 0 and `ep` KOS_CAP_NONE, or 0 as
-    // a zero-initialised one has: 0 is standard output's capability, which is never a handle's. A
-    // HANDLE IS USED BY THE THREAD THAT OPENED IT (kos_window_index).
+    // IMPLEMENTATION-PRIVATE: what the bus runs its calls on.
+    struct kos_spi_calls;
+
+    // `calls` is null in a CLOSED HANDLE, a zero-initialised one included, and set in an open one. A
+    // HANDLE IS USED BY THE THREAD THAT OPENED IT (kos_window_index). CLOSE AN OPEN HANDLE BEFORE IT IS
+    // OPENED OR CONNECTED AGAIN: neither call closes it, and an own controller would run on with no handle.
     struct kos_spi_bus
     {
+        struct kos_spi_calls const* calls;
         uintptr_t regs;  // where the opening thread reaches the register window, for an own bus
-        uint16_t window; // that window's place in the opening thread's spawn list,
-                         // KOS_TABLE_NONE for a served bus and in a closed handle
+        uint16_t window; // that window's place in the opening thread's spawn list, for an own bus
         kos_cap_t ep;    // the endpoint of the service, for a served bus
         void const* board; // IMPLEMENTATION-PRIVATE: the engine's board device row, or null
         kos_cap_t irq;
@@ -95,45 +96,62 @@ extern "C"
         uint8_t rsv[3];
     };
 
-    // Bind the object to the bus `name` names and bring it up to the point where a device can
-    // be opened against it. Returns 0, or a negative kos_errno. Nothing may transfer before
-    // it returns 0.
+    // Bind the object to the board's bus `name` ("/dev/spi0"), which THE CALLING TASK DRIVES ITSELF, and
+    // bring it up to the point where a device can be opened against it. Returns 0, or a negative
+    // kos_errno. Nothing may transfer before it returns 0.
     //
-    // THE BUS IS OPENED BY ITS NAME, and only the task's entry thread opens by name. In this order:
-    //   1. an OWN bus: the board device of that name ("/dev/spi0") gives the raw device, and the
-    //      caller's grant of that device gives the window (kos_grant_mmio);
-    //   2. a SERVED bus: the caller's use of the path `name` gives the endpoint of the task that serves
-    //      it (kos_grant_endpoint). Any path a composition serves a bus under will do.
-    // So a task that drives a bus and serves it under the same name opens its own window.
+    // The board device of that name gives the raw device, and the caller's grant of that device the window
+    // (kos_grant_mmio). NOTHING ELSE IS TRIED: a bus of that name another task serves is kos_spi_bus_connect's.
+    // Only the task's entry thread opens by name.
     //
-    // On an own bus the engine does its whole bring-up here, so the caller already holds the window
-    // grant and, where the engine is interrupt-paced, the line cap. On a served one the open sends
-    // nothing: the service brought the controller up, and a dead one is reported by the first call that
-    // sends.
+    // The engine does its whole bring-up here, so the caller already holds the window grant and, where the
+    // engine is interrupt-paced, the line cap.
     //
     //   -KOS_EINVAL   a null argument, or a line or notification the engine needs and was not handed or
     //                 cannot bind.
-    //   -KOS_ENOENT   a name no SPI row of the board carries and no endpoint of the caller has.
-    //   -KOS_EACCES   a row the caller holds neither the raw device nor an endpoint of, or one of its
-    //                 pins, or the port of a GPIO chip select that the engine drives itself.
+    //   -KOS_ENOENT   a name no SPI row of the board carries.
+    //   -KOS_EACCES   a row whose raw device the caller does not hold, or one of its pins, or the port of
+    //                 a GPIO chip select that the engine drives itself.
     //   -KOS_EPERM    a bring-up store the platform refused or discarded.
     //   -KOS_EBUSY    a block the kernel holds.
     //   -KOS_EIO      a block that never left reset, or never finished the frames a dead driver left.
-    //   -KOS_ENOTSUP  a block the chip cannot gate, or a window opened on a chip with no SPI engine.
+    //   -KOS_ENOTSUP  a block the chip cannot gate.
     //
     // A refusal but one for a null argument leaves the handle closed.
     int32_t kos_spi_bus_open(struct kos_spi_bus* b, char const* name,
                              struct kos_spi_bus_config const* cfg);
 
     // kos_spi_bus_open for a thread handed its window by its spawn, as every packaged driver's
-    // is. IT NEVER REACHES A SERVICE. `window` is the place of the controller's device window in the
-    // calling thread's spawn list, as kos_window_get takes it: -KOS_EBADF for a place that holds none,
-    // or one shorter than the engine's register block. `device` is that window's /raw path, which
+    // is. `window` is the place of the controller's device window in the calling thread's spawn list,
+    // as kos_window_get takes it: -KOS_EBADF for a place that holds none, or one shorter than the
+    // engine's register block. `device` is that window's /raw path, which
     // finds the board device for an engine that reads one, which muxes the pins it wires and
     // answers -KOS_ENOENT for a path no board device is over; null for a device no board entry
     // wires. A refusal but one for a null `b` or `cfg` leaves the handle closed.
     int32_t kos_spi_bus_open_window(struct kos_spi_bus* b, uint32_t window, char const* device,
                                     struct kos_spi_bus_config const* cfg);
+
+    // Bind the object to the bus ANOTHER TASK SERVES under `path`, any path the composition gives the
+    // caller a use of ("/dev/spi1", "/svc/sensors"). Returns 0, or a negative kos_errno. A window the
+    // caller holds is never tried. Only the task's entry thread connects by path.
+    //
+    // WHAT A SERVED BUS COSTS:
+    //   - Every kos_spi_device_open and kos_spi_transfer is one IPC round trip, and the bytes are copied
+    //     both ways.
+    //   - Other tasks may use the same service. It takes one call at a time, so a call waits behind those
+    //     queued before it. Each client has its own device slots, which the composition gives.
+    //   - The controller, its interrupt and its bring-up are the service's: there is no config here.
+    //   - A call may fail for the service: -KOS_ECONNREFUSED for a dead one, -KOS_EPIPE for one that died
+    //     with the request in hand, -KOS_EACCES for a slot or a right the composition did not give.
+    //
+    // The connect sends nothing, so a dead service is reported by the first call that sends.
+    //
+    //   -KOS_EINVAL   a null argument.
+    //   -KOS_ENOENT   a path no task of the composition serves.
+    //   -KOS_EACCES   a path the caller has no use of, one it serves itself included.
+    //
+    // A refusal but one for a null argument leaves the handle closed.
+    int32_t kos_spi_bus_connect(struct kos_spi_bus* b, char const* path);
 
     // Issue a device handle against an open bus. Returns THE BIT CLOCK THE DEVICE WILL
     // ACTUALLY BE CLOCKED AT, rounded DOWN, or a negative kos_errno. NEVER an echo of
@@ -149,6 +167,9 @@ extern "C"
     // A SERVED BUS adds the refusals of its service, -KOS_EACCES for a slot or a right the
     // composition did not give the caller, and those of kos_call, -KOS_ECONNREFUSED for a dead service
     // among them. A reply the service malformed is -KOS_EIO, one carrying no rate included.
+    //
+    // A refusal leaves the device handle as it was: a device already open keeps its setting. Zero a handle
+    // before its first open, as a transfer on a zeroed one answers -KOS_EINVAL.
     //
     // THE HANDLE IS NOT REVALIDATED ON EVERY TRANSFER: it holds a pointer to its bus and the
     // folded controller words, so it must not outlive the bus and must not be copied to
@@ -228,8 +249,9 @@ extern "C"
 
     // Quiesce the bus: the controller stopped, every interrupt source the engine armed
     // disarmed, the chip select left at its idle level. Returns 0, or a negative kos_errno.
-    // Idempotent. On a served bus it closes the handle alone: the controller runs on for the other
-    // clients of its service.
+    // Idempotent: a closed handle returns 0. A CLOSE THAT FAILS LEAVES THE HANDLE OPEN, so the caller can
+    // retry it. On a served bus it closes the handle alone and never fails: the controller runs on for the
+    // other clients of its service.
     //
     // RELEASES NOTHING. The window grant, the line cap and the endpoint cap belong to the
     // consumer that acquired them and are still held after this returns. A block the open

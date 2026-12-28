@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// /dev/uart1 beside the console: served by the packaged UART driver, or driven by this task itself, as
-// its composition says. What the program says goes to stdout, and what it sends to the UART's own wire.
+// /dev/uart1 beside the console: served by the packaged UART driver, or, with UARTSERVE_OWN, driven by
+// this task itself. What the program says goes to stdout, and what it sends to the UART's own wire.
 // How many bytes it receives is for whoever holds the other end to judge: on a board with nothing wired
 // it receives none.
 
@@ -27,6 +27,15 @@ namespace
     constexpr uint32_t UART_EVENT = 1u << 0; // /dev/uart1 is the first thing the task watches
 
     int g_fails = 0;
+
+    int32_t reach(struct kos_uart* uart, struct kos_uart_config const* cfg)
+    {
+#if UARTSERVE_OWN
+        return kos_uart_open(uart, "/dev/uart1", cfg);
+#else
+        return kos_uart_connect(uart, "/dev/uart1", cfg);
+#endif
+    }
 
     void verdict(char const* what, bool ok, int got)
     {
@@ -53,7 +62,7 @@ int main(int, char**)
     cfg.stop_bits = 1u;
     struct kos_uart uart = {};
 
-    int32_t rc = kos_uart_open(&uart, "/dev/uart1", &cfg);
+    int32_t rc = reach(&uart, &cfg);
     verdict("open", rc >= static_cast<int32_t>(BAUD - BAUD_OFF_BY) and rc <= static_cast<int32_t>(BAUD + BAUD_OFF_BY), rc);
     if (rc <= 0)
     {
@@ -63,19 +72,15 @@ int main(int, char**)
     verdict("write", rc == static_cast<int32_t>(sizeof(FRAMED) - 1u), rc);
     struct kos_uart slow = {};
     cfg.baud = TOO_SLOW;
-    rc = kos_uart_open(&slow, "/dev/uart1", &cfg);
+    rc = reach(&slow, &cfg);
     verdict("a rate past the divider refused", rc == -KOS_ENOTSUP, rc);
-    kos_cap_t const service = kos_grant_endpoint("/dev/uart1");
-    if (service == KOS_CAP_NONE)
-    {
-        rc = kos_uart_write(&uart, RAW, sizeof(RAW) - 1u);
-        verdict("second write", rc == static_cast<int32_t>(sizeof(RAW) - 1u), rc);
-    }
-    else
-    {
-        rc = kos_send(service, RAW, sizeof(RAW) - 1u, KOS_NEVER);
-        verdict("plain send", rc >= 0, rc);
-    }
+#if UARTSERVE_OWN
+    rc = kos_uart_write(&uart, RAW, sizeof(RAW) - 1u);
+    verdict("second write", rc == static_cast<int32_t>(sizeof(RAW) - 1u), rc);
+#else
+    rc = kos_send(kos_grant_endpoint("/dev/uart1"), RAW, sizeof(RAW) - 1u, KOS_NEVER);
+    verdict("plain send", rc >= 0, rc);
+#endif
     rc = kos_uart_flush(&uart);
     verdict("flush", rc == 0, rc);
 

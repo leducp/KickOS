@@ -8,6 +8,6 @@ if(NOT TARGET spiflash)
   return()
 endif()
 kickos_add_qemu_test(TARGET spiflash SCRIPT "${PROJECT_SOURCE_DIR}/tests/integration/check_spiflash.sh"
-  ARGS service)
+  ARGS service "${CMAKE_NM}")
 kickos_add_qemu_test(TARGET spiflash_own SCRIPT "${PROJECT_SOURCE_DIR}/tests/integration/check_spiflash.sh"
-  ARGS own)
+  ARGS own "${CMAKE_NM}")

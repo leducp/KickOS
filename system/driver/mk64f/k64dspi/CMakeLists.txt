@@ -7,7 +7,7 @@
 # The window grant is inert on coarse-AIPS for the peripheral itself, but it is what authorises the
 # driver's kos_periph_enable. The open muxes the bus's pins, which the task holds with DSPI's window.
 # CHIP_SELECTS: it holds the GPIO port of each chip select the board file wires to that DSPI.
-kickos_add_driver(k64dspi SOURCES k64dspi.cc spi_dspi.cc ${KICKOS_SPI_CLASS_SOURCES}
+kickos_add_driver(k64dspi SOURCES k64dspi.cc spi_dspi.cc "${PROJECT_SOURCE_DIR}/system/driver/front/spi_open.cc"
                   CLASS kickos_class_mk64f REGDIR arch/arm/chip/mk64f
                   WINDOWS regs CHIP_SELECTS BLOCK none BARRIER none
                   POSTURE retain START k64dspi_spi_start SLOTS 4

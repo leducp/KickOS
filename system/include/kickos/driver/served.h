@@ -1,0 +1,16 @@
+// SPDX-License-Identifier: CECILL-C
+// Copyright (c) 2026 Philippe Leduc
+
+#ifndef KICKOS_DRIVER_SERVED_H
+#define KICKOS_DRIVER_SERVED_H
+
+#include <stdint.h>
+
+namespace kickos::driver
+{
+    // The capability of the calling task's use of `path`, or -KOS_EACCES for a path of the composition
+    // the task has no use of, one it serves itself included, or -KOS_ENOENT for a path of none.
+    int32_t served_endpoint(char const* path);
+}
+
+#endif

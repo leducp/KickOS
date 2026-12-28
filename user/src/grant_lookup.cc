@@ -3,6 +3,7 @@
 //
 // The lookups of <kickos/sys.h> over the emitted table.
 
+#include <kickos/driver/served.h>
 #include <kickos/sys.h>
 #include <kickos/sys/errno.h>
 #include <kickos/sys/init_status.h>
@@ -113,6 +114,35 @@ namespace
         Table const t = table();
         return window_of(t, find(t, name, grant_kind, grant_kind), window_kind);
     }
+}
+
+namespace kickos::driver
+{
+
+int32_t served_endpoint(char const* path)
+{
+    Table const t = table();
+    kos_self_t const* const self = kos_self();
+    int32_t rc = -KOS_ENOENT;
+    for (uint16_t i = 0; i < kickos_table->grant_count; i++)
+    {
+        kos_table_grant const& grant = t.grant[i];
+        bool const port = grant.kind == KOS_GRANT_PORT;
+        bool const use = grant.kind == KOS_GRANT_ENDPOINT_USE or (port and (grant.flags & KOS_CAP_SIGNAL) != 0u);
+        if ((not use and not port and grant.kind != KOS_GRANT_ENDPOINT_SERVE)
+            or not same_name(&t.strings[grant.name], path))
+        {
+            continue;
+        }
+        rc = -KOS_EACCES;
+        if (use and self != nullptr and i >= self->first_grant and i < self->first_grant + self->grant_count)
+        {
+            return grant.cap_slot;
+        }
+    }
+    return rc;
+}
+
 }
 
 extern "C"

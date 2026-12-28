@@ -163,6 +163,33 @@ require_nonempty() {
     fi
 }
 
+# Of the programs linked into <elf>, one or more carry the chip's engine of the driver class <class>,
+# <clients> the messages to a service of it, and none both: a program carries only what it opens with.
+# A program's symbols are those of its own ELF, or, where one ELF holds them all, of its text section.
+require_one_way_each() { # <nm> <elf> <class> <clients>
+    _owe_engines=0
+    _owe_clients=0
+    _owe_n=0
+    while [ -f "$2.kimg/image$_owe_n.map" ]; do
+        if [ -f "$2.kimg/image$_owe_n.elf" ]; then
+            tool_out "$TMP/one_way" ' [Tt] ' "$1" "$2.kimg/image$_owe_n.elf"
+        else
+            tool_out "$TMP/one_way.all" "[.]kickos_image${_owe_n}_text" "$1" -f sysv "$2"
+            grep "[.]kickos_image${_owe_n}_text" "$TMP/one_way.all" > "$TMP/one_way"
+        fi
+        _owe_e="$(grep -c "_ZN6kickos${#3}${3}6engine" "$TMP/one_way")" || _owe_e=0
+        _owe_c="$(grep -c "_ZN6kickos${#3}${3}5proxy" "$TMP/one_way")" || _owe_c=0
+        if [ "$_owe_e" -ne 0 ] && [ "$_owe_c" -ne 0 ]; then
+            fail "image $_owe_n of $2 carries the $3 engine and the messages to a $3 service"
+        fi
+        [ "$_owe_e" -eq 0 ] || _owe_engines=$((_owe_engines + 1))
+        [ "$_owe_c" -eq 0 ] || _owe_clients=$((_owe_clients + 1))
+        _owe_n=$((_owe_n + 1))
+    done
+    [ "$_owe_engines" -ne 0 ] || fail "no program of $2 carries the $3 engine"
+    [ "$_owe_clients" -eq "$4" ] || fail "$_owe_clients program(s) of $2 carry the messages to a $3 service, not $4"
+}
+
 # An image's link maps, one per line to <outfile>: its final link's <map>, then the map of each
 # image that link placed, image<n>.map beside the kickos_image<n>.o it loads, in the output's
 # per-image folder (tools/image-link.py). An image object with no map beside it is refused: the

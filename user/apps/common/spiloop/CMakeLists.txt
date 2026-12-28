@@ -4,7 +4,6 @@
 # The board's /dev/spi0 with its MOSI pin wired to its MISO pin, behind the packaged PL022 service and
 # driven by the program itself. The parent builds it on the boards systems/ has a composition for.
 add_executable(spiloop main.cc)
-kickos_link_class_backends(spiloop spi)
 target_compile_definitions(spiloop PRIVATE SPILOOP_LOCAL=0)
 kickos_app_system(spiloop COMPOSITION systems/${KICKOS_BOARD}.yaml)
 kickos_app_judge(spiloop tests/integration/check_spiloop.sh ARGS service)

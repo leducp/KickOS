@@ -61,14 +61,14 @@ namespace
 int main(int, char**)
 {
     kickos::apps::spi_loopback::Run run("spiloop");
-    struct kos_spi_bus_config cfg = {};
-    cfg.irq = KOS_CAP_NONE;
-    cfg.notify = KOS_CAP_NONE;
-#if SPILOOP_LOCAL
-    run.report("own line", kickos::apps::spi_own_line(&cfg), true);
-#endif
     struct kos_spi_bus bus = {};
+#if SPILOOP_LOCAL
+    struct kos_spi_bus_config cfg = {};
+    run.report("own line", kickos::apps::spi_own_line(&cfg), true);
     run.report("bus open", kos_spi_bus_open(&bus, "/dev/spi0", &cfg), true);
+#else
+    run.report("bus open", kos_spi_bus_connect(&bus, "/dev/spi0"), true);
+#endif
     struct kos_spi_device dev = {};
     run.report("device open", open_at(&dev, &bus, WORKING_HZ), true);
     run.transfers(&dev);

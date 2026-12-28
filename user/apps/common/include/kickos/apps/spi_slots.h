@@ -53,13 +53,9 @@ namespace kickos::apps::spi_slots
             kos::print(s);
         }
 
-        // Opens the bus over the task's /dev/spi0 endpoint, or answers false.
-        bool bus_open()
+        bool bus_connect()
         {
-            struct kos_spi_bus_config bcfg = {};
-            bcfg.irq = KOS_CAP_NONE;
-            bcfg.notify = KOS_CAP_NONE;
-            int32_t const rc = kos_spi_bus_open(&bus_, "/dev/spi0", &bcfg);
+            int32_t const rc = kos_spi_bus_connect(&bus_, "/dev/spi0");
             report("bus open", rc == 0, rc);
             return rc == 0;
         }
@@ -112,7 +108,7 @@ namespace kickos::apps::spi_slots
     inline int holder(Profile const& profile)
     {
         Run r(profile);
-        if (r.bus_open())
+        if (r.bus_connect())
         {
             struct kos_spi_device dev = {};
             int32_t const hz = r.device_open(&dev, HOLDER_SLOT);
@@ -133,7 +129,7 @@ namespace kickos::apps::spi_slots
     inline int intruder(Profile const& profile)
     {
         Run r(profile);
-        if (r.bus_open())
+        if (r.bus_connect())
         {
             struct kos_spi_device own = {};
             int32_t const hz = r.device_open(&own, INTRUDER_SLOT);

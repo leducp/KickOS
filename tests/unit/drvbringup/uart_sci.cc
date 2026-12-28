@@ -319,7 +319,7 @@ TEST_F(UartSci, a_channel_without_six_base_clocks_per_bit_stops_at_eight)
     {
         ASSERT_GT(open(115200u), 0);
         receive(0x41u, rs::SSR_RDRF | rs::SSR_ORER);
-        EXPECT_EQ(engine::read(&uart_, dst_, 4u), 1u) << "the byte received before the overrun";
+        EXPECT_EQ(engine::read(&uart_, dst_, 4u), 1) << "the byte received before the overrun";
         EXPECT_EQ(dst_[0], 0x41u);
         EXPECT_EQ(count(stats_.rx_dropped), 1u);
         EXPECT_EQ(count(stats_.rx_bytes), 1u);
@@ -330,7 +330,7 @@ TEST_F(UartSci, a_channel_without_six_base_clocks_per_bit_stops_at_eight)
     {
         ASSERT_GT(open(115200u), 0);
         receive(0x41u, rs::SSR_RDRF | rs::SSR_ORER | rs::SSR_FER | rs::SSR_PER);
-        EXPECT_EQ(engine::read(&uart_, dst_, 4u), 1u);
+        EXPECT_EQ(engine::read(&uart_, dst_, 4u), 1);
         EXPECT_EQ(dst_[0], 0x41u);
         EXPECT_EQ(count(stats_.rx_dropped), 1u);
         EXPECT_EQ(count(stats_.rx_framing), 1u);
@@ -341,7 +341,7 @@ TEST_F(UartSci, a_channel_without_six_base_clocks_per_bit_stops_at_eight)
     {
         ASSERT_GT(open(115200u), 0);
         receive(0x41u, rs::SSR_ORER);
-        EXPECT_EQ(engine::read(&uart_, dst_, 4u), 0u) << "RDR holds a byte already delivered";
+        EXPECT_EQ(engine::read(&uart_, dst_, 4u), 0) << "RDR holds a byte already delivered";
         EXPECT_EQ(count(stats_.rx_dropped), 1u);
         EXPECT_EQ(count(stats_.rx_bytes), 0u);
     }
@@ -350,11 +350,11 @@ TEST_F(UartSci, a_channel_without_six_base_clocks_per_bit_stops_at_eight)
     {
         ASSERT_GT(open(115200u), 0);
         receive(0x41u, rs::SSR_RDRF | rs::SSR_FER);
-        EXPECT_EQ(engine::read(&uart_, dst_, 4u), 0u);
+        EXPECT_EQ(engine::read(&uart_, dst_, 4u), 0);
         receive(0x42u, rs::SSR_RDRF | rs::SSR_PER);
-        EXPECT_EQ(engine::read(&uart_, dst_, 4u), 0u);
+        EXPECT_EQ(engine::read(&uart_, dst_, 4u), 0);
         receive(0x43u, rs::SSR_RDRF);
-        EXPECT_EQ(engine::read(&uart_, dst_, 4u), 1u);
+        EXPECT_EQ(engine::read(&uart_, dst_, 4u), 1);
         EXPECT_EQ(dst_[0], 0x43u);
         EXPECT_EQ(count(stats_.rx_framing), 1u);
         EXPECT_EQ(count(stats_.rx_parity), 1u);

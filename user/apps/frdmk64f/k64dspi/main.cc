@@ -3,7 +3,7 @@
 //
 // K64F/DSPI0 silicon validation through the SPI class <kickos/driver/spi.h>, run by the task's
 // entry over the grants its composition hands it: in `k64dspi` a use of the packaged service's
-// /dev/spi0, in `k64dspi_own` DSPI0's window. Nothing below tells the two apart.
+// /dev/spi0, in `k64dspi_own` (K64DSPI_LOCAL) DSPI0's window.
 //
 // Two build modes over the same bus:
 //   DEFAULT: LAN9252 BYTE_TEST probe, EasyCAT shield on the Arduino header.
@@ -33,10 +33,16 @@ namespace
 
     // Open the bus and issue the one device handle this app uses. Returns the achieved bit
     // clock, or a negative kos_errno; *dev is valid on success only.
-    int32_t open_device(struct kos_spi_bus_config const* bcfg, struct kos_spi_bus* bus,
-                        struct kos_spi_device* dev, uint32_t hz, uint8_t cs_policy)
+    int32_t open_device(struct kos_spi_bus* bus, struct kos_spi_device* dev, uint32_t hz, uint8_t cs_policy)
     {
-        int32_t const brc = kos_spi_bus_open(bus, "/dev/spi0", bcfg);
+#if K64DSPI_LOCAL
+        struct kos_spi_bus_config bcfg = {};
+        bcfg.irq = KOS_CAP_NONE; // the DSPI pump polls its FIFOs
+        bcfg.notify = KOS_CAP_NONE;
+        int32_t const brc = kos_spi_bus_open(bus, "/dev/spi0", &bcfg);
+#else
+        int32_t const brc = kos_spi_bus_connect(bus, "/dev/spi0");
+#endif
         if (brc < 0)
         {
             return brc;
@@ -83,11 +89,11 @@ namespace
 #if defined(K64DSPI_LOOPBACK)
 
     // No CS: the loopback jumper has none.
-    int run_client(struct kos_spi_bus_config const* bcfg)
+    int run_client()
     {
         struct kos_spi_bus bus;
         struct kos_spi_device dev;
-        int32_t const hz = open_device(bcfg, &bus, &dev, /*hz=*/1000000u, KOS_BUS_CS_NONE);
+        int32_t const hz = open_device(&bus, &dev, /*hz=*/1000000u, KOS_BUS_CS_NONE);
         kickos::apps::spi_loopback::Run run("k64dspi");
         run.report("device open", print_open(hz, &dev), true);
         run.transfers(&dev);
@@ -128,11 +134,11 @@ namespace
     }
 
     // Open the device (10 MHz, GPIO CS), then the BYTE_TEST probe.
-    int run_client(struct kos_spi_bus_config const* bcfg)
+    int run_client()
     {
         struct kos_spi_bus bus;
         struct kos_spi_device dev;
-        int32_t const hz = open_device(bcfg, &bus, &dev, /*hz=*/10000000u, KOS_BUS_CS_GPIO);
+        int32_t const hz = open_device(&bus, &dev, /*hz=*/10000000u, KOS_BUS_CS_GPIO);
         print_open(hz, &dev);
 
         bool pass = false;
@@ -184,10 +190,5 @@ namespace
 
 int main(int, char**)
 {
-    struct kos_spi_bus_config bcfg;
-    bcfg.irq = KOS_CAP_NONE; // the DSPI pump polls its FIFOs
-    bcfg.notify = KOS_CAP_NONE;
-    bcfg.notify_bit = 0;
-    bcfg.irq_index = 0u;
-    exit(run_client(&bcfg));
+    exit(run_client());
 }

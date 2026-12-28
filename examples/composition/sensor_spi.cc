@@ -41,9 +41,6 @@ namespace
 
 int main(int, char**)
 {
-    struct kos_spi_bus_config bcfg = {};
-    bcfg.irq = KOS_CAP_NONE;
-    bcfg.notify = KOS_CAP_NONE;
     // Delegated by the init before this task ran; the name is the path the composition
     // declares. A name this task was not given answers KOS_CAP_NONE.
     kos_cap_t const served = kos_grant_endpoint("/svc/sensor");
@@ -61,10 +58,10 @@ int main(int, char**)
     dcfg.slot = SPI_SLOT;
     dcfg.mode = 0u;
     dcfg.cs_policy = KOS_BUS_CS_HW;
-    // Two levels: the bus, here the service's endpoint, then one device on it, with its own
-    // chip select and profile. A failed open is a dead sensor: returning ends the task, and
+    // Two levels: the bus, which another task serves here, then one device on it, with its own
+    // chip select and profile. A failure is a dead sensor: returning ends the task, and
     // the restart policy in the composition decides what happens next.
-    if (kos_spi_bus_open(&bus, "/dev/spi0", &bcfg) != 0)
+    if (kos_spi_bus_connect(&bus, "/dev/spi0") != 0)
     {
         return 0;
     }

@@ -84,6 +84,17 @@ namespace
         EXPECT_TRUE(seam::asked.empty());
     }
 
+    TEST_F(Lookup, a_use_of_a_path_is_told_from_a_path_not_granted_and_from_one_nobody_serves)
+    {
+        EXPECT_EQ(seam::served_endpoint(seam::task("app"), "/svc/sensor"), static_cast<int32_t>(CAP0));
+        EXPECT_EQ(seam::served_endpoint(seam::task("sensor"), "/svc/sensor"), -KOS_EACCES) << "its own";
+        EXPECT_EQ(seam::served_endpoint(nullptr, "/svc/sensor"), -KOS_EACCES);
+        EXPECT_EQ(seam::served_endpoint(seam::task("app"), "/svc/sensors"), -KOS_ENOENT);
+        EXPECT_EQ(seam::served_endpoint(seam::task("app"), ""), -KOS_ENOENT);
+        EXPECT_EQ(seam::served_endpoint(seam::task("sensor"), "/raw/rtc"), -KOS_ENOENT) << "a device, not a service";
+        EXPECT_EQ(seam::served_endpoint(seam::task("sensor"), "/shm/history"), -KOS_ENOENT);
+    }
+
     TEST_F(Lookup, a_notification_is_found_at_its_slot)
     {
         EXPECT_EQ(seam::grant_notify(seam::task("health"), "/init/events"), CAP0 + 0u);

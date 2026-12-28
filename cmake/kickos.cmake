@@ -440,10 +440,9 @@ endfunction()
 
 # ---------------------------------------------------------------------------
 # kickos_select_class_backend(<class> <target>)
-#   The archive that answers a DRIVER CLASS (<kickos/driver/*.h>) on this chip. Every archive of
-#   one class defines the same public kos_<class>_* symbols, so an image has exactly one. The
-#   chip decides it, never the application or its composition: whether a device is the task's own
-#   or served is found at its open.
+#   The archive that answers a DRIVER CLASS (<kickos/driver/*.h>) on this chip, for a program that
+#   drives a device itself. Every archive of one class defines the same public kos_<class>_* symbols,
+#   so an image has exactly one. The chip decides it, never the application or its composition.
 #
 #   The selection is a GLOBAL property rather than a variable because the deciding site
 #   (the chip's drivers in system/driver in tree, KickOSConfig.cmake in a package) is in a different
@@ -510,10 +509,11 @@ endfunction()
 # ---------------------------------------------------------------------------
 # kickos_link_class_backends(<target> <class>...)
 #   Links the backend kickos_select_class_backend chose for each DRIVER CLASS the app's own
-#   sources call (spi, i2c, ...), the one thing about a class an application knows. Called
-#   before the app's KickOS::kernel line, which puts each backend archive ahead of the rescan
+#   sources open a device of (spi, i2c, ...), the one thing about a class an application knows.
+#   Called before the app's KickOS::kernel line, which puts each backend archive ahead of the rescan
 #   group. An app that names no class links no backend, which is what keeps a mock-carrying
-#   image free of a second definer.
+#   image free of a second definer. An app that only connects to what another task serves names no
+#   class: the user library carries the connect.
 # ---------------------------------------------------------------------------
 function(kickos_link_class_backends target)
   foreach(_class IN LISTS ARGN)
@@ -521,7 +521,8 @@ function(kickos_link_class_backends target)
     if(NOT _backend)
       message(FATAL_ERROR "kickos_link_class_backends(${target}): no backend of the '${_class}' "
         "class is selected for board '${KICKOS_BOARD}'. A board whose chip has no such block "
-        "cannot host this app; kickos_select_class_backend names the backend where it can.")
+        "cannot host an app that drives one itself; kickos_select_class_backend names the backend "
+        "where it can. An app that only connects to what another task serves names no class.")
     endif()
     target_link_libraries(${target} PRIVATE ${_backend})
     set_property(TARGET ${target} APPEND PROPERTY KICKOS_APP_CLASS_BACKENDS "${_backend}")
@@ -617,8 +618,8 @@ endfunction()
 #   endpoint. The instance `stdout` names takes the console; any other serves its UART and leaves the
 #   console alone. BAUD 0, the default, keeps the divisor the boot console left. FIXED_RATE says that
 #   the engine sets no rate, so the driver declares no `config` and serves the console alone. UP is
-#   what the driver's first line says, which only the console writes. Each brings the UART class
-#   (uart_front.cc) over its one engine, so an image links one of these.
+#   what the driver's first line says, which only the console writes. Each brings the opens of the UART
+#   class (uart_open.cc) over its one engine, so an image links one of these.
 # ---------------------------------------------------------------------------
 function(kickos_add_uart_console name)
   cmake_parse_arguments(UART "FIXED_RATE" "REGDIR;CLASS;BAUD;UP" "BACKEND;LINES" ${ARGN})
@@ -640,8 +641,7 @@ function(kickos_add_uart_console name)
   configure_file("${PROJECT_SOURCE_DIR}/system/driver/front/uart_console.cc.in"
     "${CMAKE_CURRENT_BINARY_DIR}/${name}.cc" @ONLY)
   kickos_add_driver(${name} SOURCES "${CMAKE_CURRENT_BINARY_DIR}/${name}.cc" ${UART_BACKEND}
-                            "${PROJECT_SOURCE_DIR}/system/driver/front/uart_front.cc"
-                            "${PROJECT_SOURCE_DIR}/system/driver/front/uart_proxy.cc"
+                            "${PROJECT_SOURCE_DIR}/system/driver/front/uart_open.cc"
                     REGDIR ${UART_REGDIR} ${_class}
                     WINDOWS regs LINES ${UART_LINES}
                     BLOCK ${KICKOS_UART_BLOCK_SIZE} INIT block_init BARRIER 1 READY uart::KOS_UART_READY_OFFSET

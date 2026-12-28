@@ -298,7 +298,7 @@ static inline int32_t kos_uart_configure(kos_cap_t ep, uint32_t baud, uint8_t da
     {
         return m.answer.rsp.status;
     }
-    if ((size_t)rc < sizeof(m.answer))
+    if ((size_t)rc < sizeof(m.answer) or m.answer.rate > (uint32_t)INT32_MAX)
     {
         return -KOS_EIO;
     }

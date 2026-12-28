@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// The SPI class over a bus another program serves: open, two sizes of transfer, a refusal, close.
+// The SPI class over a bus another program serves: connect, two sizes of transfer, a refusal, close.
 
 #include <kickos/kos.h>
 #include <kickos/driver/spi.h>
@@ -55,11 +55,10 @@ namespace
 
 int main(int, char**)
 {
-    struct kos_spi_bus_config cfg = {};
     struct kos_spi_bus bus = {};
-    int32_t rc = kos_spi_bus_open(&bus, "/svc/none", &cfg);
-    arm("a path nobody gave the task is refused", rc == -KOS_ENOENT, rc);
-    rc = kos_spi_bus_open(&bus, "/svc/spi", &cfg);
+    int32_t rc = kos_spi_bus_connect(&bus, "/svc/none");
+    arm("a path nobody serves is refused", rc == -KOS_ENOENT, rc);
+    rc = kos_spi_bus_connect(&bus, "/svc/spi");
     arm("bus open", rc == 0, rc);
 
     struct kos_spi_device device = {};

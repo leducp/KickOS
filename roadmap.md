@@ -304,7 +304,7 @@ Every peripheral class behind one contract, on every chip that has it.
 | M11.8.4 | Program names, arguments and driver start leave the kernel | landed |
 | M11.8.5 | Program headers checked when the system is built | landed |
 | M11.8.6 | A region board takes memory back when a task ends | landed |
-| M11.9 | A class opened by name reaches a local engine or a service, and a UART that is not the console | planned |
+| M11.9 | A program opens its own device by name or connects to the task that serves it, and a UART that is not the console | planned |
 | M11.9.1 | Rights belong to the task | planned |
 | M11.9.2 | One event says that a task is fully gone | planned |
 | M11.9.3 | A creator gives a new task its budgets out of its own | planned |

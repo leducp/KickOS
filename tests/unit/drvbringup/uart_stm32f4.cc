@@ -285,7 +285,7 @@ namespace
     {
         ASSERT_GT(open(115200u), 0);
         receive(0x42u, ru::SR_RXNE | ru::SR_NF | ru::SR_FE);
-        EXPECT_EQ(engine::read(&uart_, dst_, 4u), 0u);
+        EXPECT_EQ(engine::read(&uart_, dst_, 4u), 0);
         EXPECT_EQ(count(stats_.rx_noise), 1u);
         EXPECT_EQ(g_part.sr & ru::SR_NF, 0u);
     }
@@ -301,10 +301,10 @@ namespace
     {
         open_with_parity();
         receive(0x41u, ru::SR_RXNE | ru::SR_PE);
-        EXPECT_EQ(engine::write(&uart_, src_, 1u), 1u);
+        EXPECT_EQ(engine::write(&uart_, src_, 1u), 1);
         EXPECT_EQ(count(stats_.rx_parity), 1u) << "cleared by the DR write, counted nowhere";
         EXPECT_EQ(g_part.sr & (ru::SR_PE | ru::SR_RXNE), 0u);
-        EXPECT_EQ(engine::read(&uart_, dst_, 4u), 0u) << "the byte was delivered as good";
+        EXPECT_EQ(engine::read(&uart_, dst_, 4u), 0) << "the byte was delivered as good";
         EXPECT_EQ(count(stats_.rx_bytes), 0u);
         ASSERT_EQ(g_part.wire.size(), 1u);
         EXPECT_EQ(g_part.wire[0], 'a');
@@ -314,25 +314,25 @@ namespace
     {
         open_with_parity();
         g_part.sr |= ru::SR_PE;
-        EXPECT_EQ(engine::write(&uart_, src_, 1u), 0u);
+        EXPECT_EQ(engine::write(&uart_, src_, 1u), 0);
         EXPECT_NE(g_part.sr & ru::SR_PE, 0u) << "cleared ahead of RXNE";
         EXPECT_TRUE(g_part.wire.empty());
         EXPECT_NE(g_part.cr1 & ru::CR1_TXEIE, 0u) << "a refused byte arms the source";
         receive(0x41u, ru::SR_RXNE);
-        EXPECT_EQ(engine::read(&uart_, dst_, 4u), 0u) << "the byte was delivered as good";
+        EXPECT_EQ(engine::read(&uart_, dst_, 4u), 0) << "the byte was delivered as good";
         EXPECT_EQ(count(stats_.rx_parity), 1u);
-        EXPECT_EQ(engine::write(&uart_, src_, 1u), 1u);
+        EXPECT_EQ(engine::write(&uart_, src_, 1u), 1);
     }
 
     TEST_F(UartStm32f4, a_read_leaves_a_parity_error_whose_byte_has_not_landed)
     {
         open_with_parity();
         g_part.sr |= ru::SR_PE;
-        EXPECT_EQ(engine::read(&uart_, dst_, 4u), 0u);
+        EXPECT_EQ(engine::read(&uart_, dst_, 4u), 0);
         EXPECT_NE(g_part.sr & ru::SR_PE, 0u) << "cleared ahead of RXNE";
         EXPECT_EQ(count(stats_.rx_parity), 0u);
         receive(0x41u, ru::SR_RXNE);
-        EXPECT_EQ(engine::read(&uart_, dst_, 4u), 0u) << "the byte was delivered as good";
+        EXPECT_EQ(engine::read(&uart_, dst_, 4u), 0) << "the byte was delivered as good";
         EXPECT_EQ(count(stats_.rx_parity), 1u);
         EXPECT_EQ(g_part.sr & (ru::SR_PE | ru::SR_RXNE), 0u);
     }
@@ -342,10 +342,10 @@ namespace
         ASSERT_GT(open(115200u), 0);
         g_part.tx_room = 4u;
         receive(0x41u, ru::SR_RXNE | ru::SR_ORE);
-        EXPECT_EQ(engine::write(&uart_, src_, 2u), 2u);
+        EXPECT_EQ(engine::write(&uart_, src_, 2u), 2);
         EXPECT_EQ(count(stats_.rx_dropped), 0u);
         EXPECT_NE(g_part.sr & ru::SR_ORE, 0u);
-        EXPECT_EQ(engine::read(&uart_, dst_, 4u), 1u) << "DR keeps its byte at an overrun";
+        EXPECT_EQ(engine::read(&uart_, dst_, 4u), 1) << "DR keeps its byte at an overrun";
         EXPECT_EQ(dst_[0], 0x41u);
         EXPECT_EQ(count(stats_.rx_dropped), 1u);
         EXPECT_EQ(count(stats_.rx_bytes), 1u);
@@ -355,11 +355,11 @@ namespace
     {
         open_with_parity();
         receive(0x41u, ru::SR_RXNE | ru::SR_FE);
-        EXPECT_EQ(engine::read(&uart_, dst_, 4u), 0u);
+        EXPECT_EQ(engine::read(&uart_, dst_, 4u), 0);
         receive(0x42u, ru::SR_RXNE | ru::SR_PE);
-        EXPECT_EQ(engine::read(&uart_, dst_, 4u), 0u);
+        EXPECT_EQ(engine::read(&uart_, dst_, 4u), 0);
         receive(0x43u, ru::SR_RXNE);
-        EXPECT_EQ(engine::read(&uart_, dst_, 4u), 1u);
+        EXPECT_EQ(engine::read(&uart_, dst_, 4u), 1);
         EXPECT_EQ(dst_[0], 0x43u);
         EXPECT_EQ(count(stats_.rx_framing), 1u);
         EXPECT_EQ(count(stats_.rx_parity), 1u);

@@ -762,7 +762,7 @@ namespace
         EXPECT_TRUE(g_part.rx.empty());
         EXPECT_FALSE(g_part.interrupt());
         unsigned char dst[4] = {};
-        EXPECT_EQ(engine::read(&uart_, dst, sizeof(dst)), 0u);
+        EXPECT_EQ(engine::read(&uart_, dst, sizeof(dst)), 0);
         EXPECT_EQ(kos_counter_load(&stats_.rx_bytes), 0u);
         EXPECT_EQ(kos_counter_load(&stats_.rx_framing), 0u);
         EXPECT_EQ(kos_counter_load(&stats_.rx_dropped), 0u);
@@ -783,7 +783,7 @@ namespace
         ASSERT_NE(g_part.rx.back() & DR_OE, 0u);
         g_part.line_goes_quiet();
         unsigned char dst[4] = {};
-        EXPECT_EQ(engine::read(&uart_, dst, sizeof(dst)), 1u);
+        EXPECT_EQ(engine::read(&uart_, dst, sizeof(dst)), 1);
         EXPECT_EQ(dst[0], 't');
         EXPECT_EQ(kos_counter_load(&stats_.rx_dropped), 0u);
     }
@@ -810,14 +810,14 @@ namespace
         EXPECT_EQ(g_part.ris & INT_OE, 0u);
         EXPECT_FALSE(g_part.interrupt());
         unsigned char dst[4] = {};
-        EXPECT_EQ(engine::read(&uart_, dst, sizeof(dst)), 0u);
+        EXPECT_EQ(engine::read(&uart_, dst, sizeof(dst)), 0);
         EXPECT_EQ(kos_counter_load(&stats_.rx_dropped), 0u);
     }
 
     TEST_F(Pl011, a_write_the_fifo_holds_whole_leaves_the_transmit_source_disarmed)
     {
         ASSERT_GT(open(115200u), 0);
-        EXPECT_EQ(engine::write(&uart_, src_, 10u), 10u);
+        EXPECT_EQ(engine::write(&uart_, src_, 10u), 10);
         EXPECT_EQ(g_part.imsc, INT_RX_ALL);
         EXPECT_EQ(engine::write(&uart_, src_, DEPTH - 10u), DEPTH - 10u) << "exactly full is whole too";
         EXPECT_EQ(g_part.imsc, INT_RX_ALL);
@@ -883,7 +883,7 @@ namespace
         ASSERT_EQ(engine::write(&uart_, src_, 80u), DEPTH);
         g_part.transmit(DEPTH);
         ASSERT_TRUE(g_part.interrupt());
-        EXPECT_EQ(engine::write(&uart_, src_, 0u), 0u);
+        EXPECT_EQ(engine::write(&uart_, src_, 0u), 0);
         EXPECT_FALSE(g_part.interrupt());
         EXPECT_EQ(g_part.imsc, INT_RX_ALL);
     }
@@ -897,7 +897,7 @@ namespace
         }
         ASSERT_TRUE(g_part.interrupt());
         unsigned char dst[8] = {};
-        EXPECT_EQ(engine::read(&uart_, dst, sizeof(dst)), 5u);
+        EXPECT_EQ(engine::read(&uart_, dst, sizeof(dst)), 5);
         EXPECT_EQ(dst[0], 'a');
         EXPECT_EQ(dst[4], 'e');
         EXPECT_EQ(kos_counter_load(&stats_.rx_bytes), 5u);
@@ -912,7 +912,7 @@ namespace
         g_part.line_goes_quiet();
         ASSERT_TRUE(g_part.interrupt());
         unsigned char dst[8] = {};
-        EXPECT_EQ(engine::read(&uart_, dst, sizeof(dst)), 1u);
+        EXPECT_EQ(engine::read(&uart_, dst, sizeof(dst)), 1);
         EXPECT_EQ(dst[0], 'z');
         EXPECT_FALSE(g_part.interrupt());
     }
@@ -934,13 +934,13 @@ namespace
             }
         };
         unsigned char dst[8] = {};
-        EXPECT_EQ(engine::read(&uart_, dst, sizeof(dst)), 1u);
+        EXPECT_EQ(engine::read(&uart_, dst, sizeof(dst)), 1);
         ASSERT_TRUE(landed);
         EXPECT_TRUE(g_part.interrupt())
             << "the byte sits below the receive level with its timeout cleared: nothing wakes the "
                "driver until another byte comes";
         g_part.after = nullptr;
-        EXPECT_EQ(engine::read(&uart_, dst, sizeof(dst)), 1u);
+        EXPECT_EQ(engine::read(&uart_, dst, sizeof(dst)), 1);
         EXPECT_EQ(dst[0], 'b');
     }
 
@@ -950,7 +950,7 @@ namespace
         g_part.receive('a');
         g_part.line_goes_quiet();
         unsigned char dst[8] = {};
-        EXPECT_EQ(engine::read(&uart_, dst, sizeof(dst)), 1u);
+        EXPECT_EQ(engine::read(&uart_, dst, sizeof(dst)), 1);
         int const cleared = g_part.first(true, ICR);
         ASSERT_GE(cleared, 0);
         EXPECT_LT(cleared, g_part.first(false, DR));
@@ -970,7 +970,7 @@ namespace
             }
         };
         unsigned char dst[8] = {};
-        EXPECT_EQ(engine::read(&uart_, dst, sizeof(dst)), 0u);
+        EXPECT_EQ(engine::read(&uart_, dst, sizeof(dst)), 0);
         ASSERT_TRUE(again);
         EXPECT_EQ(g_part.ris & INT_RT, 0u);
         EXPECT_EQ(kos_counter_load(&stats_.rx_dropped), 1u) << "a latch the driver never saw was cleared";
@@ -996,7 +996,7 @@ namespace
         g_part.receive('n');
         g_part.receive('o');
         ASSERT_NE(g_part.rx.front() & DR_OE, 0u);
-        EXPECT_EQ(engine::read(&uart_, dst, DEPTH), 2u);
+        EXPECT_EQ(engine::read(&uart_, dst, DEPTH), 2);
         EXPECT_EQ(dst[0], 'n') << "the character that carries OE is itself whole";
         EXPECT_EQ(dst[1], 'o');
         EXPECT_EQ(kos_counter_load(&stats_.rx_dropped), 1u) << "the latch and the tag are one overrun";
@@ -1020,7 +1020,7 @@ namespace
             }
         };
         unsigned char dst[8] = {};
-        EXPECT_EQ(engine::read(&uart_, dst, sizeof(dst)), 1u);
+        EXPECT_EQ(engine::read(&uart_, dst, sizeof(dst)), 1);
         ASSERT_TRUE(lost);
         EXPECT_EQ(kos_counter_load(&stats_.rx_dropped), 1u);
         EXPECT_FALSE(g_part.interrupt()) << "a wake that finds an empty FIFO";
@@ -1042,7 +1042,7 @@ namespace
         g_part.receive('d' | DR_FE | DR_PE);
         g_part.receive('e');
         unsigned char dst[8] = {};
-        EXPECT_EQ(engine::read(&uart_, dst, sizeof(dst)), 2u);
+        EXPECT_EQ(engine::read(&uart_, dst, sizeof(dst)), 2);
         EXPECT_EQ(dst[0], 'a');
         EXPECT_EQ(dst[1], 'e');
         EXPECT_EQ(kos_counter_load(&stats_.rx_bytes), 2u);
@@ -1060,7 +1060,7 @@ namespace
         g_part.receive(0x00u | DR_BE);
         g_part.receive('k');
         unsigned char dst[8] = {};
-        EXPECT_EQ(engine::read(&uart_, dst, sizeof(dst)), 1u);
+        EXPECT_EQ(engine::read(&uart_, dst, sizeof(dst)), 1);
         EXPECT_EQ(dst[0], 'k');
         EXPECT_EQ(kos_counter_load(&stats_.rx_framing), 2u);
         EXPECT_EQ(kos_counter_load(&stats_.rx_parity), 0u);
@@ -1075,7 +1075,7 @@ namespace
         g_part.receive('c');
         g_part.receive('d');
         unsigned char dst[3] = {};
-        EXPECT_EQ(engine::read(&uart_, dst, sizeof(dst)), 1u);
+        EXPECT_EQ(engine::read(&uart_, dst, sizeof(dst)), 1);
         EXPECT_EQ(dst[0], 'c');
         EXPECT_EQ(g_part.rx.size(), 1u);
         unsigned char two[2] = {};
@@ -1083,7 +1083,7 @@ namespace
         g_part.receive('e' | DR_FE);
         g_part.receive('f' | DR_FE);
         g_part.receive('g');
-        EXPECT_EQ(engine::read(&uart_, two, sizeof(two)), 0u) << "n words all dropped return 0";
+        EXPECT_EQ(engine::read(&uart_, two, sizeof(two)), 0) << "n words all dropped return 0";
         EXPECT_EQ(g_part.rx.size(), 1u) << "with more behind them";
     }
 
@@ -1091,7 +1091,7 @@ namespace
     {
         ASSERT_GT(open(115200u), 0);
         EXPECT_EQ(engine::drained(&uart_), 0);
-        ASSERT_EQ(engine::write(&uart_, src_, 2u), 2u);
+        ASSERT_EQ(engine::write(&uart_, src_, 2u), 2);
         EXPECT_EQ(engine::drained(&uart_), -KOS_EBUSY);
         g_part.tx_held = 0u;
         g_part.shifting = true;
@@ -1104,7 +1104,7 @@ namespace
         ASSERT_GT(open(115200u), 0);
         EXPECT_EQ(engine::flush(&uart_), 0);
         EXPECT_EQ(g_part.sleeps, 0u) << "a drained transmitter costs no sleep";
-        ASSERT_EQ(engine::write(&uart_, src_, 5u), 5u);
+        ASSERT_EQ(engine::write(&uart_, src_, 5u), 5);
         EXPECT_EQ(engine::flush(&uart_), 0);
         EXPECT_GE(g_part.sleeps, 5u);
         EXPECT_FALSE(g_part.shifting);
@@ -1119,7 +1119,7 @@ namespace
         EXPECT_EQ(engine::flush(&uart_), 0) << "a full FIFO behind a busy shifter drains inside the bound";
         EXPECT_LE(g_part.sleeps, DEPTH + 1u);
         g_part.sleeps = 0;
-        ASSERT_EQ(engine::write(&uart_, src_, 1u), 1u);
+        ASSERT_EQ(engine::write(&uart_, src_, 1u), 1);
         g_part.cr = 0u; // a stopped transmitter never drains
         EXPECT_EQ(engine::flush(&uart_), -KOS_EBUSY);
         EXPECT_EQ(g_part.sleeps, DEPTH + 1u);
@@ -1128,7 +1128,7 @@ namespace
     TEST_F(Pl011, a_flush_with_no_divisor_in_place_refuses_at_once)
     {
         ASSERT_GT(open(115200u), 0);
-        ASSERT_EQ(engine::write(&uart_, src_, 1u), 1u);
+        ASSERT_EQ(engine::write(&uart_, src_, 1u), 1);
         g_part.ibrd = 0u;
         EXPECT_EQ(engine::flush(&uart_), -KOS_EBUSY);
         EXPECT_EQ(g_part.sleeps, 0u) << "a sleep of no time yields and bounds nothing";
@@ -1170,14 +1170,14 @@ namespace kickos::test::uart
         {
             unsigned char const to_gps = static_cast<unsigned char>('a' + round);
             unsigned char const to_modem = static_cast<unsigned char>('A' + round);
-            EXPECT_EQ(engine::write(&uart_, &to_gps, 1u), 1u);
-            EXPECT_EQ(engine::write(&modem, &to_modem, 1u), 1u);
+            EXPECT_EQ(engine::write(&uart_, &to_gps, 1u), 1);
+            EXPECT_EQ(engine::write(&modem, &to_modem, 1u), 1);
             g_part.receive(static_cast<uint32_t>('0' + round));
             g_second_part.receive(static_cast<uint32_t>('5' + round));
             unsigned char got = 0u;
-            ASSERT_EQ(engine::read(&modem, &got, 1u), 1u);
+            ASSERT_EQ(engine::read(&modem, &got, 1u), 1);
             EXPECT_EQ(got, '5' + round) << "the second UART read the first's receive FIFO";
-            ASSERT_EQ(engine::read(&uart_, &got, 1u), 1u);
+            ASSERT_EQ(engine::read(&uart_, &got, 1u), 1);
             EXPECT_EQ(got, '0' + round);
         }
         EXPECT_EQ(g_part.wire, (std::vector<uint8_t>{'a', 'b', 'c'}));

@@ -5,18 +5,12 @@
 # chip file's, raised by the doorbell alone.
 #
 # EDGE, as the relay rule requires of a line whose waiter holds no window.
-#
-# The sim's chip has no UART engine, so this archive carries the UART class for its clients, over none.
-set(_front "${PROJECT_SOURCE_DIR}/system/driver/front")
 kickos_add_driver(simuart
-                  SOURCES simuart.cc "${_front}/uart_front.cc" "${_front}/uart_proxy.cc" "${_front}/uart_no_engine.cc"
-                  REGDIR arch/sim
                   LINES irq:edge BLOCK ${KICKOS_UART_BLOCK_SIZE} INIT block_init
                   BARRIER 1 READY uart::KOS_UART_READY_OFFSET POSTURE retain EVENTS START simuart_start
                   RIGHTS write read control
                   THREAD uartirq PRIORITY 1 ENTRY uart_irq_thread ARG block CAPS notify:wait irq:wait
                   THREAD service ENTRY uart::console_thread ARG block CAPS ep:wait notify:signal:doorbell)
-kickos_select_class_backend(uart KickOS::kickos_simuart)
 
 # The knob of tests/integration/check_sim_drvready.sh: `late`, the IRQ thread sets its readiness
 # latch well after the receiver waits on it, or `wedge`, the first instance never sets it.

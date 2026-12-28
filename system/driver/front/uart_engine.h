@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// The image's one UART engine, which the front of <kickos/driver/uart.h> calls for a UART the task
-// holds itself, and what every engine does the same way. Each engine function owes what that header
-// states of the kos_uart_* call of its name, for a handle with `ep` 0. A read or a write has no
-// refusal, so it returns the count alone.
+// The image's one UART engine, and what every engine does the same way. Each function owes what
+// <kickos/driver/uart.h> states of the kos_uart_* call of its name on an own UART, and all but the open
+// are reached with an open handle alone (<kickos/driver/uart_calls.h>). A read or a write has no refusal.
 
 #ifndef KICKOS_SYSTEM_DRIVER_FRONT_UART_ENGINE_H
 #define KICKOS_SYSTEM_DRIVER_FRONT_UART_ENGINE_H
@@ -21,8 +20,8 @@
 namespace kickos::uart::engine
 {
     int32_t open_window(struct kos_uart* u, uint32_t window, char const* device, struct kos_uart_config const* cfg);
-    uint32_t read(struct kos_uart* u, unsigned char* dst, uint32_t n);
-    uint32_t write(struct kos_uart* u, unsigned char const* src, uint32_t n);
+    int32_t read(struct kos_uart* u, unsigned char* dst, uint32_t n);
+    int32_t write(struct kos_uart* u, unsigned char const* src, uint32_t n);
     int32_t flush(struct kos_uart* u);
     int32_t drained(struct kos_uart* u);
     int32_t close(struct kos_uart* u);
@@ -42,7 +41,10 @@ namespace kickos::driver::front
         {
             return bad;
         }
-        *found = {kos_device_window_regs(window), 0u, static_cast<uint16_t>(window), 0u, cfg->stats};
+        *found = {};
+        found->regs = kos_device_window_regs(window);
+        found->window = static_cast<uint16_t>(window);
+        found->stats = cfg->stats;
         if (found->regs == 0u)
         {
             return -KOS_EBADF;

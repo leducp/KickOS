@@ -3,7 +3,7 @@
 //
 // A client of a served UART that never polls: it waits for its bytes, for room after a short write and
 // for the driver's end on the one bit its composition's `watches` gives it. loopuart sends back what it
-// is sent. Where it runs in a task of its own it is ended once, and its restarted instance is opened
+// is sent. Where it runs in a task of its own it is ended once, and its restarted instance is connected
 // again.
 
 #include <kickos/driver/uart.h>
@@ -42,7 +42,7 @@ namespace
         kos::print(m);
     }
 
-    int32_t open()
+    int32_t connect()
     {
         struct kos_uart_config cfg = {};
         cfg.stats = &g_stats;
@@ -50,7 +50,7 @@ namespace
         cfg.data_bits = 8u;
         cfg.parity = KOS_UART_PARITY_NONE;
         cfg.stop_bits = 1u;
-        return kos_uart_open(&g_uart, NAME, &cfg);
+        return kos_uart_connect(&g_uart, NAME, &cfg);
     }
 
     int wait_event()
@@ -147,7 +147,7 @@ int main(int, char**)
 {
     int32_t rc = kos_notify_bind(kos_grant_notify("/init/events"));
     verdict("bind", rc == 0, rc);
-    rc = open();
+    rc = connect();
     verdict("open", rc == BAUD, rc);
     rc = round_trip(TOTAL);
     verdict("sent and received", rc == static_cast<int32_t>(TOTAL), rc);
@@ -169,7 +169,7 @@ int main(int, char**)
             (void)kos_task_status(0, &st);
         }
         verdict("told of the driver's end", rc == 0 and st.deaths == 1u, rc);
-        rc = open();
+        rc = connect();
         verdict("open again", rc == BAUD, rc);
         rc = round_trip(TOTAL);
         verdict("sent and received again", rc == static_cast<int32_t>(TOTAL), rc);

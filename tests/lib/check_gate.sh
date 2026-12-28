@@ -285,6 +285,47 @@ sensor: 1" 2 "$TMP/none.yaml"; then
     bad "require_drivers_up passes a driver whose source prints no up line"
 fi
 
+# --- require_one_way_each -------------------------------------------------------------------
+# <image> <symbol>...: what the stand-in nm below prints for one linked program.
+mkdir -p "$TMP/two.kimg"
+printf '#!/bin/sh\nfor last; do :; done\ncat "$last"\n' > "$TMP/nm" && chmod +x "$TMP/nm"
+program() {
+    _p_f="$TMP/two.kimg/image$1.elf"
+    : > "$TMP/two.kimg/image$1.map"
+    shift
+    printf '0 T main\n' > "$_p_f"
+    for _p_s in "$@"; do
+        printf '0 t %s\n' "$_p_s" >> "$_p_f"
+    done
+}
+one_way() { ( require_one_way_each "$TMP/nm" "$TMP/two" spi "$1" ) >/dev/null 2>&1; }
+program 0 _ZN6kickos3spi6engine4openEv
+program 1 _ZN6kickos3spi5proxy4callEv
+one_way 1 || bad "require_one_way_each refuses an engine and its client in two programs"
+if one_way 0; then
+    bad "require_one_way_each passes a client nobody expects"
+fi
+program 0 _ZN6kickos3spi6engine4openEv _ZN6kickos3spi5proxy4callEv
+if one_way 2; then
+    bad "require_one_way_each passes a program with both"
+fi
+program 0
+if one_way 1; then
+    bad "require_one_way_each passes programs with no engine"
+fi
+if ( require_one_way_each "$TMP/nm" "$TMP/no_such" spi 0 ) >/dev/null 2>&1; then
+    bad "require_one_way_each passes an image with no program to read"
+fi
+rm "$TMP/two.kimg/"*.elf
+printf '%s|0|t|FUNC|2||.kickos_image%s_text\n' _ZN6kickos3spi6engine4openEv 0 _ZN6kickos3spi5proxy4callEv 1 \
+    > "$TMP/two"
+one_way 1 || bad "require_one_way_each refuses two programs in one ELF"
+printf '%s|0|t|FUNC|2||.kickos_image%s_text\n' _ZN6kickos3spi6engine4openEv 1 _ZN6kickos3spi5proxy4callEv 1 \
+    main 0 > "$TMP/two"
+if one_way 1; then
+    bad "require_one_way_each passes a program with both in one ELF"
+fi
+
 # --- image_raw_set --------------------------------------------------------------------------
 mkdir -p "$TMP/app.kimg"
 printf 'LOAD /lib/crt1.o\nLOAD %s/app.kimg/kickos_image0.o\nLOAD kernel/libk.a\n' "$TMP" \

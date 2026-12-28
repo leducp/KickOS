@@ -4,12 +4,13 @@
 # DSPI0 through the SPI class, two images of one source: k64dspi behind the packaged service, and
 # k64dspi_own driving the controller itself. Each is judged from a silicon capture.
 add_executable(k64dspi main.cc)
-kickos_link_class_backends(k64dspi spi)
+target_compile_definitions(k64dspi PRIVATE K64DSPI_LOCAL=0)
 kickos_app_system(k64dspi COMPOSITION systems/proxy.yaml)
 kickos_app_judge(k64dspi tests/integration/check_k64dspi.sh ARGS service)
 
 add_executable(k64dspi_own main.cc)
 kickos_link_class_backends(k64dspi_own spi)
+target_compile_definitions(k64dspi_own PRIVATE K64DSPI_LOCAL=1)
 kickos_app_system(k64dspi_own COMPOSITION systems/local.yaml)
 kickos_app_judge(k64dspi_own tests/integration/check_k64dspi.sh ARGS own)
 
@@ -24,7 +25,6 @@ add_executable(k64dspi_slots slots.cc)
 add_executable(k64dspi_slots_intruder slots_intruder.cc)
 foreach(_t k64dspi_slots k64dspi_slots_intruder)
   target_include_directories(${_t} PRIVATE "${PROJECT_SOURCE_DIR}/user/apps/common/include")
-  kickos_link_class_backends(${_t} spi)
 endforeach()
 target_link_libraries(k64dspi_slots_intruder PRIVATE kickos)
 kickos_app_system(k64dspi_slots COMPOSITION systems/slots.yaml)

@@ -518,7 +518,7 @@ namespace
     TEST_F(Ns16550, a_write_the_fifo_holds_whole_leaves_transmit_empty_disarmed)
     {
         ASSERT_GT(open(115200u), 0);
-        EXPECT_EQ(engine::write(&uart_, src_, 10u), 10u);
+        EXPECT_EQ(engine::write(&uart_, src_, 10u), 10);
         EXPECT_EQ(g_part.ier, IER_ERBFI | IER_ELSI);
         g_part.tx_fifo = 0u;
         EXPECT_EQ(engine::write(&uart_, src_, TX_FIFO_DEPTH), TX_FIFO_DEPTH)
@@ -531,7 +531,7 @@ namespace
         ASSERT_GT(open(115200u), 0);
         ASSERT_EQ(engine::write(&uart_, src_, 40u), TX_FIFO_DEPTH);
         g_part.tx_fifo = 0u;
-        EXPECT_EQ(engine::write(&uart_, src_, 0u), 0u);
+        EXPECT_EQ(engine::write(&uart_, src_, 0u), 0);
         EXPECT_EQ(g_part.ier, IER_ERBFI | IER_ELSI)
             << "left armed, an idle FIFO interrupts for good";
     }
@@ -540,7 +540,7 @@ namespace
     {
         ASSERT_GT(open(115200u), 0);
         g_part.tx_fifo = 1u;
-        EXPECT_EQ(engine::write(&uart_, src_, 4u), 0u) << "the part reports empty, not room";
+        EXPECT_EQ(engine::write(&uart_, src_, 4u), 0) << "the part reports empty, not room";
         EXPECT_TRUE(g_part.wire.empty());
         EXPECT_EQ(g_part.ier, IER_ERBFI | IER_ELSI | IER_ETBEI);
     }
@@ -549,7 +549,7 @@ namespace
     {
         ASSERT_GT(open(115200u), 0);
         g_part.tx_shifting = true;
-        EXPECT_EQ(engine::write(&uart_, src_, 4u), 4u) << "THRE is the FIFO alone";
+        EXPECT_EQ(engine::write(&uart_, src_, 4u), 4) << "THRE is the FIFO alone";
     }
 
     TEST_F(Ns16550, a_read_drains_the_queue_and_counts_its_bytes)
@@ -557,11 +557,11 @@ namespace
         ASSERT_GT(open(115200u), 0);
         g_part.rx = {{'a', 0u}, {'b', 0u}, {'c', 0u}};
         unsigned char dst[8] = {};
-        EXPECT_EQ(engine::read(&uart_, dst, sizeof(dst)), 3u);
+        EXPECT_EQ(engine::read(&uart_, dst, sizeof(dst)), 3);
         EXPECT_EQ(dst[0], 'a');
         EXPECT_EQ(dst[2], 'c');
         EXPECT_EQ(count(stats_.rx_bytes), 3u);
-        EXPECT_EQ(engine::read(&uart_, dst, sizeof(dst)), 0u);
+        EXPECT_EQ(engine::read(&uart_, dst, sizeof(dst)), 0);
         EXPECT_EQ(count(stats_.rx_bytes), 3u);
     }
 
@@ -570,7 +570,7 @@ namespace
         ASSERT_GT(open(115200u), 0);
         g_part.rx = {{'a', 0u}, {'b', 0u}, {'c', 0u}};
         unsigned char dst[2] = {};
-        EXPECT_EQ(engine::read(&uart_, dst, sizeof(dst)), 2u);
+        EXPECT_EQ(engine::read(&uart_, dst, sizeof(dst)), 2);
         EXPECT_EQ(g_part.rx.size(), 1u);
     }
 
@@ -579,7 +579,7 @@ namespace
         ASSERT_GT(open(115200u), 0);
         g_part.rx = {{'a', 0u}, {'b', LSR_FE}, {'c', LSR_PE}, {'d', 0u}};
         unsigned char dst[8] = {};
-        EXPECT_EQ(engine::read(&uart_, dst, sizeof(dst)), 2u);
+        EXPECT_EQ(engine::read(&uart_, dst, sizeof(dst)), 2);
         EXPECT_EQ(dst[0], 'a');
         EXPECT_EQ(dst[1], 'd');
         EXPECT_EQ(count(stats_.rx_bytes), 2u);
@@ -594,7 +594,7 @@ namespace
         ASSERT_GT(open(115200u), 0);
         g_part.rx = {{0u, LSR_BI | LSR_FE | LSR_PE}, {'a', 0u}};
         unsigned char dst[8] = {};
-        EXPECT_EQ(engine::read(&uart_, dst, sizeof(dst)), 1u);
+        EXPECT_EQ(engine::read(&uart_, dst, sizeof(dst)), 1);
         EXPECT_EQ(dst[0], 'a');
         EXPECT_EQ(count(stats_.rx_framing), 1u);
         EXPECT_EQ(count(stats_.rx_parity), 0u);
@@ -606,7 +606,7 @@ namespace
         g_part.overrun = true;
         g_part.rx = {{'a', 0u}, {'b', 0u}};
         unsigned char dst[8] = {};
-        EXPECT_EQ(engine::read(&uart_, dst, sizeof(dst)), 2u);
+        EXPECT_EQ(engine::read(&uart_, dst, sizeof(dst)), 2);
         EXPECT_EQ(count(stats_.rx_dropped), 1u);
         EXPECT_EQ(count(stats_.rx_bytes), 2u);
         EXPECT_EQ(count(stats_.rx_framing), 0u);
@@ -618,7 +618,7 @@ namespace
         ASSERT_GT(open(115200u), 0);
         g_part.rx = {{'a', LSR_FE}, {'b', 0u}, {'c', 0u}};
         unsigned char dst[8] = {};
-        EXPECT_EQ(engine::read(&uart_, dst, 2u), 1u);
+        EXPECT_EQ(engine::read(&uart_, dst, 2u), 1);
         EXPECT_EQ(dst[0], 'b');
         EXPECT_EQ(g_part.rx.size(), 1u) << "a third word left the FIFO";
     }
@@ -628,11 +628,11 @@ namespace
         ASSERT_GT(open(115200u), 0);
         g_part.overrun = true;
         g_part.rx = {{'a', LSR_PE}, {'b', 0u}};
-        EXPECT_EQ(engine::write(&uart_, src_, 1u), 1u);
+        EXPECT_EQ(engine::write(&uart_, src_, 1u), 1);
         EXPECT_EQ(count(stats_.rx_dropped), 1u);
         EXPECT_EQ(count(stats_.rx_parity), 1u);
         unsigned char dst[8] = {};
-        EXPECT_EQ(engine::read(&uart_, dst, sizeof(dst)), 1u) << "a byte the write untagged";
+        EXPECT_EQ(engine::read(&uart_, dst, sizeof(dst)), 1) << "a byte the write untagged";
         EXPECT_EQ(dst[0], 'b');
         EXPECT_EQ(count(stats_.rx_parity), 1u);
     }
@@ -653,7 +653,7 @@ namespace
         g_part.overrun_at_fcr = true;
         ASSERT_GT(open(115200u), 0);
         unsigned char dst[1] = {};
-        EXPECT_EQ(engine::read(&uart_, dst, 1u), 0u);
+        EXPECT_EQ(engine::read(&uart_, dst, 1u), 0);
         EXPECT_EQ(count(stats_.rx_dropped), 0u);
     }
 
@@ -664,7 +664,7 @@ namespace
             g_part.tagged_after_fcr = tag;
             ASSERT_GT(open(115200u), 0);
             unsigned char dst[1] = {};
-            EXPECT_EQ(engine::read(&uart_, dst, 1u), 0u) << "delivered as good, tag " << +tag;
+            EXPECT_EQ(engine::read(&uart_, dst, 1u), 0) << "delivered as good, tag " << +tag;
             EXPECT_TRUE(g_part.rx.empty());
             EXPECT_EQ(count(stats_.rx_bytes), 0u);
             EXPECT_EQ(count(stats_.rx_framing), 0u);
@@ -711,13 +711,13 @@ namespace
     TEST_F(Ns16550, a_flush_under_way_reads_no_divisor)
     {
         ASSERT_GT(open(115200u), 0);
-        ASSERT_EQ(engine::write(&uart_, src_, 10u), 10u);
+        ASSERT_EQ(engine::write(&uart_, src_, 10u), 10);
         g_part.rx = {{'a', 0u}};
         uint32_t const before = g_part.writes;
         EXPECT_EQ(engine::flush(&uart_), 0);
         EXPECT_EQ(g_part.writes, before);
         unsigned char dst[2] = {};
-        EXPECT_EQ(engine::read(&uart_, dst, 2u), 1u) << "the flush took a received byte";
+        EXPECT_EQ(engine::read(&uart_, dst, 2u), 1) << "the flush took a received byte";
     }
 
 #if KICKOS_NS16550_LCR_NEEDS_IDLE
@@ -744,7 +744,7 @@ namespace
             EXPECT_EQ(g_part.lcr, LCR_WLS_8);
             EXPECT_EQ(divisor(), AT_115200.divisor);
             unsigned char dst[1] = {};
-            EXPECT_EQ(engine::read(&uart_, dst, 1u), 0u);
+            EXPECT_EQ(engine::read(&uart_, dst, 1u), 0);
         }
         lcr_drops_ = 1u;
     }
