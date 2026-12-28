@@ -103,7 +103,7 @@
 #endif
     .endm
 
-/* Its own section so a W^X split of the kernel's half has a boundary here; virt_rv64.ld places
+/* Its own section so a W^X split of the kernel's half has a boundary here; rv64imac.ld.h places
  * it with kernel text.
  */
     .section .text.privtrap, "ax"

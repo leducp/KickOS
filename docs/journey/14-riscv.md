@@ -520,7 +520,7 @@ about that core:
 [Book: Peripheral isolation and the hardware ceiling](../book/peripheral-isolation-and-the-hardware-ceiling.md)
 
 ### Stop 13: RV64, supervisor mode and page tables
-**Where:** `arch/riscv/chip/virt_rv64/startup.S`, `_start`; `arch/riscv/rv64imac/switch.S`,
+**Where:** `arch/riscv/common/rv64_start.inc`, `_start`; `arch/riscv/rv64imac/switch.S`,
 `kickos_rv64_stvec`, `kickos_rv64_switch_now`; `arch/riscv/rv64imac/arch_rv64imac.cc`,
 `arch_switch`; `arch/riscv/rv64imac/aspace_rv64imac.cc`, `arch_aspace_activate`;
 `arch/riscv/chip/virt_rv64/chip_virt_rv64.cc`, `arch_timer_arm`

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// The QEMU RV64 `virt` chip's PLIC glue (arch/riscv/chip/virt_rv64/plic.h), the line functions
+// The RV64 chips' PLIC glue (arch/riscv/common/rv64_plic.h), the line functions
 // its arch_rv_hw_* hooks forward to included, over a model of the controller as the RISC-V PLIC
 // Specification 1.0.0 states it: a gateway forwards one request and then none until its source
 // is completed, and forwards again a level source still asserted at its completion (1.2); a
@@ -11,7 +11,7 @@
 // part has. It looks for a pending source to raise where QEMU's does: at an assertion, a claim,
 // a completion and a threshold or priority write, and not at an enable.
 
-#include "arch/riscv/chip/virt_rv64/plic.h"
+#include "arch/riscv/common/rv64_plic.h"
 
 #include <gtest/gtest.h>
 
@@ -19,7 +19,7 @@
 
 namespace
 {
-    namespace plic = kickos::virt_rv64::plic;
+    namespace plic = kickos::rv64::plic;
 
     constexpr uintptr_t BASE = 0x0C000000u;
     constexpr uint32_t SOURCES = 95u;

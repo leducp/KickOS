@@ -104,7 +104,7 @@
 #define KICKOS_RV64_PANIC_DEPTH 576
 
 /* THE BOOT STACKS, one KICKOS_RV64_HART_STACK_STRIDE slice of the boot reservation per hart,
- * which virt_rv64.ld asserts holds both classes. DEPTH is the deepest root of each level the roots
+ * which rv64imac.ld.h asserts holds both classes. DEPTH is the deepest root of each level the roots
  * file declares, summed.
  *
  * MAIN, hart 0's boot, on which nothing nests: SIE stays clear to the first sret and an S-mode

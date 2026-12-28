@@ -575,7 +575,7 @@ recurse armv8a aspace_armv8a.cc:map_into 3 reason: levels 1 to 3, the leaf level
 # IDLE's frame term is the whole interrupt, so its zone is idle's floor.
 #
 # Two stack=main classes, both on one slice of the boot reservation, KICKOS_RV64_HART_STACK_STRIDE,
-# which virt_rv64.ld exports as the map span: MAIN hart 0's boot, and CORE a secondary's park and
+# which rv64imac.ld.h exports as the map span: MAIN hart 0's boot, and CORE a secondary's park and
 # the doorbell interrupt it takes there.
 arch    rv64imac header=arch/riscv/rv64imac/include/kickos/arch/rv64_trap_stack.h
 
