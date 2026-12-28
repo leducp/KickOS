@@ -7,6 +7,9 @@
 //
 //   struct Bench
 //   {
+//       // What the class leaves to a controller: it clocks SCL alone and reads both lines, it sends
+//       // an address with no byte behind it, it places a NACK exactly.
+//       static constexpr bool RECOVERS_LINES, SENDS_ADDRESS_ALONE, PLACES_NACK;
 //       void power_on();                    // a controller out of reset, its grants held
 //       kickos::test::i2c::Wire& wire();
 //       int32_t open(struct kos_i2c_bus*);  // kos_i2c_bus_open on its bus, with its lines
@@ -126,6 +129,38 @@ namespace kickos::test::i2c
             return kos_i2c_transfer(&device, seg, nseg, buf, len, soon(), &xferred);
         }
 
+        // `xferred` after a NACK at `at`.
+        void expect_nack_at(uint32_t at)
+        {
+            if (Bench::PLACES_NACK)
+            {
+                EXPECT_EQ(xferred, at);
+            }
+            else
+            {
+                EXPECT_LE(xferred, at);
+            }
+        }
+
+        // The open of a held bus on a controller with no recovery: no line moves, and where the open
+        // cannot see it, the first transfer does.
+        void expect_no_recovery()
+        {
+            int32_t const opened = bench.open(&bus);
+            EXPECT_EQ(wire().cycles, 0u);
+            EXPECT_EQ(wire().log, "");
+            if (opened != 0)
+            {
+                EXPECT_EQ(opened, -KOS_EBUSY);
+                return;
+            }
+            open_device(HERE);
+            unsigned char buf[1] = {0x01u};
+            EXPECT_EQ(write(buf, 1u), -KOS_EBUSY);
+            EXPECT_EQ(wire().log, "");
+            EXPECT_EQ(kos_i2c_bus_close(&bus), 0);
+        }
+
         bool ends_with_stop()
         {
             std::string const& log = wire().log;
@@ -155,7 +190,7 @@ namespace kickos::test::i2c
                 this->bring_up(HERE, refused);
                 unsigned char buf[5] = {0x10u, 0x11u, 0x12u, 0x13u, 0x14u};
                 EXPECT_EQ(this->write(buf, n), -KOS_EIO);
-                EXPECT_EQ(this->xferred, refused);
+                this->expect_nack_at(refused);
                 EXPECT_EQ(this->wire().targets[0].received.size(), refused);
                 EXPECT_TRUE(this->ends_with_stop()) << this->wire().log;
 
@@ -178,7 +213,7 @@ namespace kickos::test::i2c
                 this->bench.preempt_after(late_at, 3 * this->bench.byte_ns(this->device));
                 unsigned char buf[4] = {0x10u, 0x11u, 0x12u, 0x13u};
                 EXPECT_EQ(this->write(buf, 4u), -KOS_EIO);
-                EXPECT_EQ(this->xferred, refused);
+                this->expect_nack_at(refused);
                 EXPECT_TRUE(this->ends_with_stop()) << this->wire().log;
             }
         }
@@ -215,7 +250,7 @@ namespace kickos::test::i2c
         seg[1].len = 3u;
         seg[1].flags = KOS_BUS_SEG_STOP;
         EXPECT_EQ(kos_i2c_transfer(&this->device, seg, 2u, buf, 5u, this->soon(), &this->xferred), -KOS_EIO);
-        EXPECT_EQ(this->xferred, 4u) << "the first segment whole, and two bytes of the second";
+        this->expect_nack_at(4u); // the first segment whole, and two bytes of the second
         EXPECT_TRUE(this->ends_with_stop()) << this->wire().log;
     }
 
@@ -410,7 +445,14 @@ namespace kickos::test::i2c
     {
         this->bring_up();
         EXPECT_EQ(kos_i2c_probe(&this->device, this->soon()), 1);
-        EXPECT_EQ(this->wire().log, "S A0+ P");
+        if (TypeParam::SENDS_ADDRESS_ALONE)
+        {
+            EXPECT_EQ(this->wire().log, "S A0+ P");
+        }
+        else
+        {
+            EXPECT_EQ(this->wire().log, "S A1+ FF- P") << "a read of one byte";
+        }
 
         this->bring_up(NOWHERE);
         EXPECT_EQ(kos_i2c_probe(&this->device, this->soon()), 0);
@@ -458,6 +500,14 @@ namespace kickos::test::i2c
             SCOPED_TRACE(stuck);
             this->bench.power_on();
             this->wire().stuck_until_pulses = stuck;
+            if (not TypeParam::RECOVERS_LINES)
+            {
+                if (stuck != 0u)
+                {
+                    this->expect_no_recovery();
+                }
+                continue;
+            }
             int64_t const before = this->bench.now();
             int32_t const opened = this->bench.open(&this->bus);
             EXPECT_LE(this->bench.now() - before, this->bench.open_wait_ns() + SAMPLE_NS);
@@ -476,6 +526,11 @@ namespace kickos::test::i2c
         this->bench.power_on();
         // Low for two cycles, high for one, low again for two, then let go.
         this->wire().stuck_bits = {0u, 0u, 1u, 0u, 0u, 1u};
+        if (not TypeParam::RECOVERS_LINES)
+        {
+            this->expect_no_recovery();
+            return;
+        }
         int64_t const before = this->bench.now();
         ASSERT_EQ(this->bench.open(&this->bus), 0);
         EXPECT_LE(this->bench.now() - before, this->bench.open_wait_ns() + SAMPLE_NS);
@@ -492,6 +547,13 @@ namespace kickos::test::i2c
 
     TYPED_TEST_P(I2cContract, open_answers_ebusy_for_a_line_it_cannot_free)
     {
+        if (not TypeParam::RECOVERS_LINES)
+        {
+            this->bench.power_on();
+            this->wire().scl_stuck = true;
+            this->expect_no_recovery();
+            return;
+        }
         this->bench.power_on();
         this->wire().stuck_until_pulses = 10u;
         int64_t before = this->bench.now();

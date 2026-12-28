@@ -251,14 +251,14 @@ What the steps M11.8.6 to M11.9.3 of `roadmap.md` still have to settle.
       `spiloop` and `k64dspi` with their transaction of two transfers, `k64dspi_selects`, and a scope on a
       chip select held between two transfers. The XMC4800 runs its programs, but its loop-back is inside the
       chip and shows nothing of the line.
-- [ ] **The other I2C engines** (K64, F411, ESP32, C6, RT1062 LPI2C, XMC USIC, RP DesignWare) move onto
-      the class front at their chip PRs: a folder `system/driver/<chip>/i2c/`, a namespace per hardware
+- [ ] **The other I2C engines** (K64, F411, ESP32, C6, RT1062 LPI2C, XMC USIC) move onto the class front at
+      their chip PRs, and the RPs join `system/driver/dw_i2c`: a folder `system/driver/<chip>/i2c/`, a namespace per hardware
       block, `i2c_engine.h` naming it, and a composition for `i2cscan`. The XMC one also needs the
       chip's `pad` in `platform/xmc4800/chip.yaml` and an `i2c` class on its USIC.
 - [ ] **No I2C proxy and no I2C bus service.**
-- [ ] **A stuck I2C bus on a controller with no clock-pulse primitive.** One shared helper on the GPIO
-      class bit-bangs the bus's two pins. Until then such an engine answers `-KOS_EBUSY` at
-      open (`user/include/kickos/driver/i2c.h`).
+- [ ] **A stuck I2C bus on a controller with no clock-pulse primitive**, the DW_apb_i2c's among them. One shared
+      helper on the GPIO class bit-bangs the bus's two pins. Until then such an engine answers `-KOS_EBUSY` at
+      open, or at the first transfer where it cannot read a line (`user/include/kickos/driver/i2c.h`).
 - [ ] **What the clock service (M11.7) takes over:**
       - **A clock retune is refused while a driver owns the console** (`cpu_clock_set` in
         `kernel/time/clock_select.cc`), because the kernel cannot recompute a driver's baud. Other
@@ -653,7 +653,12 @@ Owed to a real part:
 
 ### Milk-V Duo (milkv-duo), CV1800B
 
-- [ ] The devices past UART0: each names its PLIC source in `platform/cv1800b/chip.yaml` (Table 3-5).
+- [ ] The devices past UART0, the GPIO ports and the I2C controllers: each names its PLIC source in
+      `platform/cv1800b/chip.yaml` (Table 3-5).
+- [ ] **What answers at 0x57 on I2C0**, inside the chip: a read gives 32 bits of 0, then 1s. If it is the debug port's way to
+      the registers or the memory, `bus_master` stays on `i2c0` (`platform/cv1800b/chip.yaml`); if not, it goes. I2C3 and
+      I2C4 are not scanned yet, for want of a second pair of wires.
+- [ ] I2C with a device that is not this chip's own, and with resistors on the bus.
 - [ ] `userbench` moves by about a quarter with where the image puts its code and data: 1.5 KiB more kernel data alone
       made a call between tasks 14 % slower, at equal instructions. Find what shares the cache's sets before reading
       a small difference on this board.

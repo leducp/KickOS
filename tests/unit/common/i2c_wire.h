@@ -37,6 +37,8 @@ namespace kickos::test::i2c
         bool ten_bit = false;
         // Payload bytes of one write it acknowledges before it refuses the next.
         uint32_t acks = NO_LIMIT;
+        // Times it acknowledges its 7-bit address before it answers no more.
+        uint32_t answers = NO_LIMIT;
         // The clock stretch before it answers payload byte `stretch_at` of a write or sends
         // that byte of a read.
         uint32_t stretch_at = NO_LIMIT;
@@ -270,8 +272,12 @@ namespace kickos::test::i2c
             }
             for (size_t i = 0u; i < targets.size(); i++)
             {
-                if (not targets[i].ten_bit and targets[i].addr == (byte >> 1))
+                if (not targets[i].ten_bit and targets[i].addr == (byte >> 1) and targets[i].answers != 0u)
                 {
+                    if (targets[i].answers != NO_LIMIT)
+                    {
+                        targets[i].answers--;
+                    }
                     select(i, rd);
                     return Answer::ACK;
                 }

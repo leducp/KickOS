@@ -59,6 +59,9 @@ namespace
     namespace rr = kickos::rx::reg::riic;
     namespace board = kickos::rx::board;
     using kickos::driver::board_text_starts;
+    using timing::counts_for;
+    using timing::NS_PER_S;
+    using timing::period_max_ns;
 
     // kos_i2c_device.prog slots. The rate word packs CKS in bits 2:0, ICBRH in 12:8, ICBRL in
     // 20:16 and ICFER.FMPE in bit 24.
@@ -96,23 +99,12 @@ namespace
     constexpr uint32_t FREE_PERIODS = 1u;
     static_assert(DRAIN_PERIODS + STOP_PERIODS + FREE_PERIODS == CLEANUP_PERIODS);
 
-    // SCL low and high minima, in nanoseconds (NXP UM10204 Rev.7 sec.6.1, Table 11, tLOW and
-    // tHIGH).
-    constexpr uint32_t LOW_STANDARD_NS = 4700u;
-    constexpr uint32_t HIGH_STANDARD_NS = 4000u;
-    constexpr uint32_t LOW_FAST_NS = 1300u;
-    constexpr uint32_t HIGH_FAST_NS = 600u;
-    constexpr uint32_t LOW_FMP_NS = 500u;
-    constexpr uint32_t HIGH_FMP_NS = 260u;
-
     // sec.43.2.13 and sec.43.2.14 both require a value at least one above the noise filter's
     // stage count, and FUNCTION_ENABLE keeps NFE set with ICMR3.NF at its one-stage reset.
     constexpr uint32_t ICBR_MIN = 2u;
     constexpr uint32_t ICBR_MAX = 31u;
     constexpr uint32_t SIDE_MIN = ICBR_MIN + 1u;
     constexpr uint32_t SIDE_MAX = ICBR_MAX + 1u;
-
-    constexpr int64_t NS_PER_S = 1000000000;
 
     // What a wait found, where it is no kos_errno of its own.
     constexpr int32_t FOUND = 0;
@@ -199,33 +191,17 @@ namespace
         r8(win + rr::ICCR1) = static_cast<uint8_t>(rr::ICCR1_IDLE | rr::ICCR1_ICE);
     }
 
-    // Counts of `phi` that last `ns` at least.
-    uint32_t counts_for(uint32_t phi, uint32_t ns)
-    {
-        uint64_t const scaled = static_cast<uint64_t>(phi) * ns + static_cast<uint64_t>(NS_PER_S - 1);
-        return static_cast<uint32_t>(scaled / static_cast<uint64_t>(NS_PER_S));
-    }
-
     // The fastest setting that does not exceed `hz` with SCL's rise and fall taken as nothing,
     // and whose counted low and high periods are no shorter than the I2C-bus minima of the
     // mode `hz` asks for, as every row of Table 43.5 is. The rate formula (sec.43.2.14) adds the
     // two edges to the counted period, so a bus only ever runs under `*reported`.
     int32_t derive_rate(uint32_t pclkb, uint32_t hz, uint32_t* word, uint32_t* reported)
     {
-        uint32_t low_ns = LOW_FMP_NS;
-        uint32_t high_ns = HIGH_FMP_NS;
-        uint32_t mode = RATE_FMP;
-        if (hz <= STANDARD_MAX_HZ)
+        timing::Scl const min = timing::scl_minima(hz);
+        uint32_t mode = 0u;
+        if (hz > timing::FAST_MAX_HZ)
         {
-            low_ns = LOW_STANDARD_NS;
-            high_ns = HIGH_STANDARD_NS;
-            mode = 0u;
-        }
-        else if (hz <= FAST_MAX_HZ)
-        {
-            low_ns = LOW_FAST_NS;
-            high_ns = HIGH_FAST_NS;
-            mode = 0u;
+            mode = RATE_FMP;
         }
 
         bool found = false;
@@ -238,12 +214,12 @@ namespace
             {
                 break;
             }
-            uint32_t low_min = counts_for(phi, low_ns);
+            uint32_t low_min = counts_for(phi, min.low_ns);
             if (low_min < SIDE_MIN)
             {
                 low_min = SIDE_MIN;
             }
-            uint32_t high_min = counts_for(phi, high_ns);
+            uint32_t high_min = counts_for(phi, min.high_ns);
             if (high_min < SIDE_MIN)
             {
                 high_min = SIDE_MIN;
@@ -273,8 +249,8 @@ namespace
             // What the minima leave over goes to both sides in their own proportion.
             uint32_t const spare = n - low_min - high_min;
             uint32_t low = low_min
-                           + static_cast<uint32_t>((static_cast<uint64_t>(spare) * low_ns)
-                                                   / (low_ns + high_ns));
+                           + static_cast<uint32_t>((static_cast<uint64_t>(spare) * min.low_ns)
+                                                   / (min.low_ns + min.high_ns));
             if (low > SIDE_MAX)
             {
                 low = SIDE_MAX;

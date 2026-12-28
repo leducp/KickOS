@@ -987,6 +987,14 @@ class Generated(unittest.TestCase):
             with self.subTest(line=line):
                 self.assertIn(line, text)
 
+    def test_the_milkv_duo_s_i2c_bus_pulls_its_own_lines_up(self):
+        text = chip.generate(self.view(os.path.join(PLATFORM, "cv1800b", "milkv-duo.yaml"), "rv64imac"))["board_devices.h"]
+        for line in ("{28u, 0x4014u, 0x3000u, INPUT_SELECT_NONE, \"scl\"}, /* IIC0_SCL f4: i2c0.scl, pull up */",
+                     "{29u, 0x4014u, 0x3000u, INPUT_SELECT_NONE, \"sda\"}, /* IIC0_SDA f4: i2c0.sda, pull up */",
+                     '{"/dev/i2c0", "/raw/i2c0", i2c0_pins, 2u, nullptr, 0u},'):
+            with self.subTest(line=line):
+                self.assertIn(line, text)
+
     def i2c_board(self, pad="pad: { mask: 0x1F, function: 0x10, class: { i2c: 0x08 }, release: 0x00 }\n"):
         self.write(self.path, SMALL.replace("usic: {", "usic: { classes: { i2c: { scl: sclkout, sda: dout0 } },")
                    + pad + SMALL_PINMUX + "pins:\n  PA1: { alt2: usic.ch1.sclkout, gpio: port.0.1 }\n"

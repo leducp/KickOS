@@ -293,6 +293,10 @@ endif()
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/i2cscan/systems/${KICKOS_BOARD}.yaml")
   add_subdirectory(i2cscan)
 endif()
+# Its composition names the pins two jumper wires join.
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/i2cloop/systems/${KICKOS_BOARD}.yaml")
+  add_subdirectory(i2cloop)
+endif()
 
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/spiflash/systems/${KICKOS_CHIP}.yaml"
    AND NOT KICKOS_AMP_NODE)

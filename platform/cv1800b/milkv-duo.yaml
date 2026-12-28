@@ -23,6 +23,9 @@ console:
 
 devices:
   /dev/gpio0: { device: /raw/gpio0, pins: [SD0_PWR_EN, SPK_EN] } # GP14 and GP15
+  /dev/i2c0: # GP0 and GP1, on the pads' own pull-ups: no resistor of the board is on them
+    device: /raw/i2c0
+    pins: { scl: { pin: IIC0_SCL, pull: up }, sda: { pin: IIC0_SDA, pull: up } }
   /dev/gpio1: { device: /raw/gpio2, pins: [PAD_AUD_AOUTR] } # the blue LED
 
 leds:

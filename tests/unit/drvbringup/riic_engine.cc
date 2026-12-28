@@ -126,6 +126,10 @@ namespace
 
     struct RiicBench
     {
+        static constexpr bool RECOVERS_LINES = true;
+        static constexpr bool SENDS_ADDRESS_ALONE = true;
+        static constexpr bool PLACES_NACK = true;
+
         RiicBench() { power_on(); }
 
         void power_on()
@@ -668,7 +672,7 @@ TEST_F(Riic, the_channel_with_fmpe_serves_fast_mode_plus_and_the_others_round_do
         EXPECT_LE(fast.hz, 400000u);
         EXPECT_EQ(write(&fast, 1u), 1) << "FMPE goes back to 0 with the rate";
         EXPECT_EQ(write(&plus, 1u), 1);
-        EXPECT_LE(bench.cleanup_ns(plus), engine::CLEANUP_PERIODS * (1000000000 / rate + 1 + engine::EDGES_FMP_NS));
+        EXPECT_LE(bench.cleanup_ns(plus), engine::CLEANUP_PERIODS * (1000000000 / rate + 1 + kickos::i2c::timing::EDGES_FMP_NS));
     }
 
     bench.power_on();
@@ -864,7 +868,7 @@ TEST_F(Riic, a_wait_refused_during_the_cleanup_does_not_cut_the_stop_short)
 TEST_F(Riic, the_cleanup_bound_holds_on_the_slowest_edges_the_bus_specification_allows)
 {
     bring_up();
-    model().edge_ns = engine::EDGES_STANDARD_NS;
+    model().edge_ns = kickos::i2c::timing::EDGES_STANDARD_NS;
     for (int forever = 0; forever < 2; forever++)
     {
         SCOPED_TRACE(forever);

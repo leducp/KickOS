@@ -105,9 +105,22 @@ The canonical register access is a write-then-read: `nseg = 2`, segment 0
 `{ len = n, flags = KOS_BUS_SEG_RD | KOS_BUS_SEG_STOP }` (read-then-STOP), with a repeated
 START between them (STOP absent on segment 0). A NACK aborts the transaction and surfaces
 as a negative `kos_bus_rsp.status` with `len` = bytes actually transferred before the NACK,
-a lower bound that never over-counts. No CS concept exists on I2C. The one controller realised in tree is the RX72M's
-dedicated RIICa block (`system/driver/rx72m/i2c/riic.cc`), a local engine behind the I2C class
-front rather than a service. The many-modes blocks the SPI services use (XMC USIC IIC mode, RX SCI
+a lower bound that never over-counts. No CS concept exists on I2C. Two controllers are realised in tree, each
+a local engine behind the I2C class front rather than a service: the RX72M's dedicated RIICa block
+(`system/driver/rx72m/i2c/riic.cc`) and the DW_apb_i2c of the CV1800B (`system/driver/dw_i2c/dw_i2c.cc`),
+of which any chip that has the block can take the engine. They differ where the class leaves it to the
+controller:
+
+| | RIICa | DW_apb_i2c on the CV1800B |
+|---|---|---|
+| a bus held at open | nine SCL pulses and a STOP, then `-KOS_EBUSY` | not seen: it reads no line and clocks no pulse. The first transfer is `-KOS_EBUSY` |
+| an address with no byte behind it | sent | not sent: a probe is a read of one byte that is dropped, and any other zero-length segment is `-KOS_ENOTSUP` |
+| `xferred` at a NACK | exact | a lower bound: the FIFO is emptied with no count |
+| 10-bit addresses | yes | yes |
+| fastest rate | 1 MHz on RIIC0, 400 kHz on the others | 400 kHz |
+| past `until`, at 100 kHz | 0.3 ms at most | 5 ms at most, 2 for a single segment |
+
+The many-modes blocks the SPI services use (XMC USIC IIC mode, RX SCI
 simple-I2C) can carry it too, and there mode-select resolves inside the class, not the wire.
 
 **An I2C service checks its client's rights so** (what its badge says of addresses comes with the first one):
