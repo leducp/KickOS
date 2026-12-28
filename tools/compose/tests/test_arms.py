@@ -622,7 +622,7 @@ PLAIN_DRIVER = ("drivers:\n  xmcssc:\n", "drivers:\n  plain:\n    windows: []\n 
                 "    entry: [ep]\n    threads:\n      - { name: service, priority: 0, stack: default, caps: 1 }\n"
                 "    endpoints: 1\n    notifications: 0\n    block: none\n    block_cache: cached\n"
                 "    posture: retain\n    barrier: none\n    console: false\n    usb_device: false\n"
-                "    start: plain_start\n    client: []\n    slots: 0\n  xmcssc:\n")
+                "    start: plain_start\n    slots: 0\n  xmcssc:\n")
 ARM64_HOSTED = ("    watches: [sensor]\n", "    watches: [sensor]\n    drivers:\n"
                 "      - { driver: plain, serves: /svc/plain, priority: 11 }\n")
 # xmcssc placing a doorbell none of its threads holds.
@@ -955,7 +955,6 @@ drivers:
     console: false
     usb_device: false
     start: xmc_spi0_start
-    client: [kickos_bus_client]
     slots: 4
     rights: [transfer, config]
   xmcuartirq:
@@ -975,7 +974,6 @@ drivers:
     console: true
     usb_device: false
     start: xmcuartirq_console_start
-    client: []
     slots: 0
     rights: [write, read, control]
 """ % ("  slot_bits: %d\n  rights:\n%s"
@@ -1099,7 +1097,7 @@ SENSOR_LINES = ("    maps: { /shm/history: rw }\n", "    maps: { /shm/history: r
 PORT_DRIVER = [("drivers:\n", "drivers:\n  portdrv:\n    windows: [regs]\n    lines: []\n    triggers: []\n    entry: [ep]\n    threads:\n"
                 "      - { name: io, priority: 0, stack: default, caps: 1 }\n    endpoints: 1\n"
                 "    notifications: 0\n    block: none\n    block_cache: cached\n    posture: retain\n    barrier: none\n"
-                "    console: false\n    usb_device: false\n    start: portdrv_start\n    client: []\n    slots: 0\n")]
+                "    console: false\n    usb_device: false\n    start: portdrv_start\n    slots: 0\n")]
 def com2_driver(device):
     return ("    maps: { /shm/history: ro }\n",
             "    maps: { /shm/history: ro }\n\n  - name: uart\n    driver: portdrv\n    devices: [%s]\n"
@@ -1462,12 +1460,6 @@ MANIFEST_ARMS = [
     ("form.missing", [("stack: default, caps: 3 }", "stack: default }")], False),
     ("form.missing", [("stack: default, caps: 3 }", "stack: default }")],
      False),
-    ("form.missing", [("    client: [kickos_bus_client]\n", "")], True),
-    ("form.name", [("client: [kickos_bus_client]", "client: [kickos-bus-client]")], False),
-    ("form.duplicate-entry", [("client: [kickos_bus_client]", "client: [kickos_bus_client, kickos_bus_client]")], False),
-    (None, [("client: [kickos_bus_client]", "client: [Kickos_bus_client, _kickos_bus_client]")], False),
-    ("form.type", [("client: [kickos_bus_client]", "client: kickos_bus_client")], False),
-    ("form.name", [("client: [kickos_bus_client]", 'client: [""]')], False),
     ("form.missing", [("  stack_stride: 4096\n", "")], True),
     ("form.missing", [('  symbol_prefix: ""\n', "")], True),
     ("form.name", [('  symbol_prefix: ""\n', "  symbol_prefix: x\n")], False),
@@ -2176,7 +2168,7 @@ K64F_LEDS_ISOLATED = (K64F_LEDS, "# leds\n    accepts: [device_not_isolated]\n")
 BLOCK_DRIVER = ("drivers:\n", "drivers:\n  blkdrv:\n    windows: []\n    lines: []\n    triggers: []\n    entry: [ep]\n    threads:\n"
                 "      - { name: io, priority: 0, stack: default, caps: 1 }\n    endpoints: 1\n"
                 "    notifications: 0\n    block: 1024\n    block_cache: uncached\n    posture: retain\n"
-                "    barrier: none\n    console: false\n    usb_device: false\n    start: blkdrv_start\n    client: []\n    slots: 0\n")
+                "    barrier: none\n    console: false\n    usb_device: false\n    start: blkdrv_start\n    slots: 0\n")
 K64F_BLOCK_TASK = ("tasks:\n", "tasks:\n  - name: blk\n    driver: blkdrv\n    serves: /svc/blk\n    priority: 9\n")
 # A packaged driver that drives the chip selects of its bus, and the K64F SPI task running it.
 SELECT_MANIFEST = mutate(K64F_MANIFEST, [(BLOCK_DRIVER[0], BLOCK_DRIVER[1].replace("blkdrv", "seldrv").replace(

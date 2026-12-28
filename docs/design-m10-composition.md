@@ -382,9 +382,8 @@ the driver's notification among them, and so the thread that receives on its end
 it uses a notification, its ring block, a power of two, the block's memory type, `BLOCK_CACHE
 cached` or `uncached`, and its initialiser, its endpoint posture, its readiness barrier and latch,
 whether it takes the console, `START`, the C function the init calls to bring it up, at which a
-driver task's `entry` points, `CLIENT`, the libraries a task using it links, each a target the
-manifest's export refuses the driver for lacking, and `SLOTS`, the device slots a bus service keys
-on each client's badge, which makes every use of it name its slots. The build emits it twice, as the driver's
+driver task's `entry` points, and `SLOTS`, the device slots a bus service keys on each client's
+badge, which makes every use of it name its slots. The build emits it twice, as the driver's
 generated `Descriptor` and as its entry in the manifest's catalogue, since a value the build reads
 is never read back out of C. A driver task's `devices` bind in
 order to its window roles, as many as it declares, and its `lines` name exactly its line roles.
@@ -703,7 +702,7 @@ installed beside the package's CMake files, where `kickos_compose` finds it.
 | `descriptions` | the board's chip and board files, by their path beside the manifest, on a board that has them; admission and emission against the manifest read the board and chip there and nowhere else | `platform/<chip>/<board>.yaml` and its chip file, copied beside the manifest |
 | `default` | `composition`, the board's default composition, by its path beside the manifest, on a board that has one, which needs its descriptions | `boards/<board>/composition.yaml`, copied beside the manifest |
 | `init` | `status_record_size`, one watched task's record in a watcher's status block, which sizes the watcher's `/init/status`; `private_record_size`, one record in its private block, which holds one per task and one per shared region; `free_regions`, the regions root's set holds past its static regions and its stack, which the init self-grants into on a region board | `cmake/init_geometry.cmake` beside `cmake/driver_geometry.cmake`; `KICKOS_MPU_MAX_REGIONS` in `cmake/mpu_geometry.cmake` less the static regions root's linker script bounds and its stack |
-| `drivers` | the packaged driver catalogue: window and line roles, threads with their priority offset, stack and capabilities, the endpoints and notifications each creates, ring block and its memory type (`block_cache`, `cached` or `uncached`), endpoint posture, readiness barrier, whether it takes the console and whether that console is a USB device controller (`usb_device`), its start, the libraries its clients link, and the device slots a bus service keys on a client's badge (`slots`, 0 for none) | `kickos_add_driver`, and what the shared bring-up creates as `cmake/driver_geometry.cmake` declares it |
+| `drivers` | the packaged driver catalogue: window and line roles, threads with their priority offset, stack and capabilities, the endpoints and notifications each creates, ring block and its memory type (`block_cache`, `cached` or `uncached`), endpoint posture, readiness barrier, whether it takes the console and whether that console is a USB device controller (`usb_device`), its start, and the device slots a bus service keys on a client's badge (`slots`, 0 for none) | `kickos_add_driver`, and what the shared bring-up creates as `cmake/driver_geometry.cmake` declares it |
 
 The catalogue lists the drivers this build declares, and a composition naming a `driver` the
 catalogue does not list is refused.

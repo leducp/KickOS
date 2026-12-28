@@ -8,9 +8,9 @@
 
 set(KICKOS_DRIVER_OPTIONS CONSOLE USB_DEVICE CHIP_SELECTS EVENTS LOCAL)
 set(KICKOS_DRIVER_SINGLE CLASS REGDIR TAG DEVICE BLOCK BLOCK_CACHE INIT POSTURE BARRIER READY START SLOTS)
-set(KICKOS_DRIVER_MULTI SOURCES WINDOWS LINES CLIENT THREAD AUTHORITY RIGHTS)
+set(KICKOS_DRIVER_MULTI SOURCES WINDOWS LINES THREAD AUTHORITY RIGHTS)
 set(KICKOS_DRIVER_METADATA TAG DEVICE WINDOWS LINES BLOCK BLOCK_CACHE INIT POSTURE BARRIER READY START CONSOLE
-    USB_DEVICE CHIP_SELECTS EVENTS CLIENT SLOTS AUTHORITY RIGHTS)
+    USB_DEVICE CHIP_SELECTS EVENTS SLOTS AUTHORITY RIGHTS)
 # The badge layout a client's slot mask rides: installed beside this file, in the tree under user/.
 set(KICKOS_DRIVER_RIGHTS_HEADER "${CMAKE_CURRENT_LIST_DIR}/rights.h")
 if(NOT EXISTS "${KICKOS_DRIVER_RIGHTS_HEADER}")
@@ -377,12 +377,6 @@ function(kickos_driver_metadata name out_packaged out_json out_header)
     _kickos_json_quote("${_r}" _qr)
     list(APPEND _protocol_rights "${_qr}")
   endforeach()
-  # The libraries a task using the driver links, which kickos_compose links in a system naming it.
-  set(_clients "")
-  foreach(_c IN LISTS M_CLIENT)
-    _kickos_json_quote("${_c}" _qc)
-    list(APPEND _clients "${_qc}")
-  endforeach()
   string(TOUPPER "${M_POSTURE}" _posture)
 
   _kickos_json_array(_jwindows ${_windows})
@@ -390,7 +384,6 @@ function(kickos_driver_metadata name out_packaged out_json out_header)
   _kickos_json_array(_jtriggers ${_line_triggers})
   _kickos_json_array(_jentry ${_jentry})
   _kickos_json_array(_jthreads ${_threads})
-  _kickos_json_array(_jclients ${_clients})
   _kickos_json_array(_jauthority ${_authority})
   _kickos_json_array(_jrights ${_protocol_rights})
   _kickos_json_quote("${M_POSTURE}" _qposture)
@@ -404,7 +397,7 @@ function(kickos_driver_metadata name out_packaged out_json out_header)
 \"entry\": ${_jentry}, \"threads\": ${_jthreads}, \
 \"endpoints\": ${KICKOS_DRIVER_ENDPOINTS}, \"notifications\": ${_notifications}, \
 \"block\": ${_qblock}, \"block_cache\": ${_qblock_cache}, \"posture\": ${_qposture}, \"barrier\": ${_qbarrier}, \"console\": ${_console}, \
-\"usb_device\": ${_usb_device}, \"start\": ${_qstart}, \"client\": ${_jclients}, \
+\"usb_device\": ${_usb_device}, \"start\": ${_qstart}, \
 \"slots\": ${M_SLOTS}, \"authority\": ${_jauthority}, \"rights\": ${_jrights}${_jdevice}${_jselects}${_jevents}}"
       PARENT_SCOPE)
 
@@ -455,23 +448,4 @@ ${_thread_init}        }, \\
 #endif
 " PARENT_SCOPE)
   set(${out_packaged} TRUE PARENT_SCOPE)
-endfunction()
-
-# Refuses packaged driver `name` when its catalogue entry `entry` names a CLIENT that no target
-# KickOS::<client> is: kickos_compose links that target into every system naming the driver. Run
-# once every target is declared, at the manifest's export.
-function(kickos_driver_clients_exist name entry)
-  string(JSON _count ERROR_VARIABLE _none LENGTH "${entry}" client)
-  if(_none OR _count EQUAL 0)
-    return()
-  endif()
-  math(EXPR _last "${_count} - 1")
-  foreach(_i RANGE ${_last})
-    string(JSON _client GET "${entry}" client ${_i})
-    if(NOT TARGET KickOS::${_client})
-      message(FATAL_ERROR "kickos_add_driver(${name}): CLIENT names '${_client}', and no target "
-        "KickOS::${_client} exists once the build is declared; kickos_compose links it into every "
-        "system naming the driver")
-    endif()
-  endforeach()
 endfunction()

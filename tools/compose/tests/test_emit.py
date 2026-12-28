@@ -668,15 +668,9 @@ class Emitted(unittest.TestCase):
         self.assertEqual(source.count("KOS_TABLE_TASK_PROGRAM"), 3)
         self.assertIn('set(KICKOS_COMPOSE_PROGRAMS "0|sensor|sensor;1|app|app-prog;2|health|main")\n', fragment)
 
-    def test_the_fragment_lists_each_client_once_in_the_order_the_drivers_first_name_it(self):
-        edits = [("    client: []\n", "    client: [kickos_zeta, kickos_bus_client]\n"),
-                 ("client: [kickos_bus_client]\n", "client: [kickos_bus_client, kickos_alpha]\n")]
-        refusals, table, path, manifest = self.table("xmc4800-relax.yaml", manifest_edits=edits)
-        self.assertEqual(refusals, [])
-        report, (source, asserts, fragment, gate) = emit.emit_system(path, manifest)
-        self.assertEqual([str(r) for r in report.refusals], [])
+    def test_the_fragment_lists_the_drivers_in_the_order_the_composition_names_them(self):
+        fragment = self.system("xmc4800-relax.yaml")[2]
         self.assertIn('set(KICKOS_COMPOSE_DRIVERS "xmcuartirq;xmcssc")\n', fragment)
-        self.assertIn('set(KICKOS_COMPOSE_CLIENTS "kickos_zeta;kickos_bus_client;kickos_alpha")\n', fragment)
 
     def emit_cli(self, path, manifest, outputs):
         env = dict(os.environ)

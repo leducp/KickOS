@@ -148,8 +148,6 @@ class Driver:
         # A USB device controller serving the console, whose clock tree the chip brings up.
         self.usb_device = False
         self.start = None
-        # The libraries a task using the driver links, by target name.
-        self.client = []
         # The device slots its service keys on each client's badge, the badge a slot mask; 0 for
         # a service keying nothing on one.
         self.slots = 0
@@ -416,11 +414,11 @@ def word_or_integer(f, node, what, word, bits):
     return f.integer(node, "%s, or `%s`," % (what, word), bits)
 
 
-def roles(f, node, what, pattern=IDENTIFIER, kind="a role"):
+def roles(f, node, what):
     items = f.sequence(node, what)
     seen = {}
     for item in items or ():
-        name = f.name(item, "%s in %s" % (kind, what), pattern)
+        name = f.name(item, "a role in %s" % what, IDENTIFIER)
         if name is None:
             continue
         if name in seen:
@@ -507,8 +505,6 @@ def check_driver(f, node, what, manifest):
         driver.start = f.name(values["start"], "%s start" % what, C_IDENTIFIER)
     if "device" in values:
         driver.device = f.name(values["device"], "%s device" % what, DEVICE_PATH)
-    if "client" in values:
-        driver.client = roles(f, values["client"], "%s client" % what, C_IDENTIFIER, "a library")
     if "slots" in values:
         driver.slots = f.integer(values["slots"], "%s slots" % what, 8)
     if "rights" in values:

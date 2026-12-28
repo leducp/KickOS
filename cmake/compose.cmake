@@ -17,11 +17,9 @@
 #                     group its init copy's and its task copies' objects, KickOS::init's,
 #                     KickOS::init_drivers' where the composition names a packaged driver and
 #                     KickOS::init_no_drivers' where it names none, each named packaged
-#                     driver's archive and the libraries its CLIENT declares for the tasks
-#                     using it, the
-#                     link-time asserts script as a link input, and KICKOS_USER_HEAP_SIZE, a
-#                     link symbol and a compile definition, from the composition's `heap`; on
-#                     node 0 of a partition, or on a chip stating a
+#                     driver's archive, the link-time asserts script as a link input, and
+#                     KICKOS_USER_HEAP_SIZE, a link symbol and a compile definition, from
+#                     the composition's `heap`; on node 0 of a partition, or on a chip stating a
 #                     partition gate, the gate assignment too; and in a kernel link group, the
 #                     archive of what the kernel reads of the system.
 #   EXPORT_NAME installs them under KickOS::<name>, KickOS::<name>_init_table and
@@ -352,9 +350,6 @@ function(kickos_compose system)
   set(_archives "")
   foreach(_driver IN LISTS KICKOS_COMPOSE_DRIVERS)
     list(APPEND _archives KickOS::kickos_${_driver})
-  endforeach()
-  foreach(_client IN LISTS KICKOS_COMPOSE_CLIENTS)
-    list(APPEND _archives KickOS::${_client})
   endforeach()
   set(_links "")
   foreach(_o IN LISTS _objects)
