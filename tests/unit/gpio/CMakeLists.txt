@@ -11,7 +11,7 @@ foreach(_row IN ITEMS
     "sam3x8e:due:armv7m:arm:sam3x8e" "imxrt1062:teensy41:armv7m:arm:imxrt1062" "rp2040:picopi:armv6m:arm:rp2040"
     "rp2350:pizero2350:armv7m:arm:rp2350" "rx72m:rx72m:rxv3:rx:rx" "esp32c6:esp32c6-wroom:rv32imac:riscv:esp32c6"
     "esp32:esp32-wroom:lx6:xtensa:esp32" "imx8mp:imx8mp-evk:armv8a:arm64:imx8mp"
-    "virt_arm64:qemu-arm64:armv8a:arm64:virt_arm64")
+    "virt_arm64:qemu-arm64:armv8a:arm64:virt_arm64" "cv1800b:milkv-duo:rv64imac:riscv:cv1800b")
   string(REPLACE ":" ";" _row "${_row}")
   list(GET _row 0 _chip)
   list(GET _row 1 _board)

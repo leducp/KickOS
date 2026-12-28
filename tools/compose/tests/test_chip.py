@@ -295,7 +295,7 @@ class Generated(unittest.TestCase):
 
     def test_tree_diag_led(self):
         led = ("blackpill", "f411disco", "picopi", "teensy41", "frdmk64f", "due",
-               "xmc4800-relax", "esp32-wroom", "esp32c6-wroom")
+               "xmc4800-relax", "esp32-wroom", "esp32c6-wroom", "milkv-duo")
         boards = [path for path in glob.glob(os.path.join(PLATFORM, "*", "*.yaml"))
                   if os.path.basename(path) != "chip.yaml"]
         self.assertTrue(boards)
@@ -893,7 +893,10 @@ class Generated(unittest.TestCase):
                  [("pull: up", 0x09801900), ("open_drain: true", 0x09801801), ("drive: 3", 0x09801C00)]),
                 ("esp32", "lx6", "/raw/uart1", "GPIO4", "GPIO5", [0x1100A800, 0x00112A02],
                  [("pull: down", 0x1100A880), ("drive: 0", 0x1100A000)]),
-                ("esp32", "lx6", "/raw/uart2", "GPIO17", "GPIO16", [0x4800, 0x4A00], [])):
+                ("esp32", "lx6", "/raw/uart2", "GPIO17", "GPIO16", [0x4800, 0x4A00], []),
+                ("cv1800b", "rv64imac", "/raw/uart0", "UART0_TX", "UART0_RX", [0x0000, 0x0000],
+                 [("pull: none", 0x0010), ("pull: up", 0x0014), ("pull: down", 0x0018), ("drive: 2", 0x0000),
+                  ("drive: 7", 0x00A0), ("slew: 1", 0x0800)])):
             with self.subTest(chip=part, stated="nothing"):
                 self.assertEqual(self.words("/dev/uart1", plain % (tx, rx), raw, part, arch), words)
             for setting, word in stated:
@@ -1081,6 +1084,12 @@ class Generated(unittest.TestCase):
                      "#define KICKOS_BOARD_CONSOLE_RX_INPUT_SELECT 4 "):
             with self.subTest(line=line):
                 self.assertIn(line, imx)
+        duo = pins("cv1800b", "milkv-duo", "rv64imac")
+        for line in ("#define KICKOS_BOARD_CONSOLE_TX_PORT 0\n", "#define KICKOS_BOARD_CONSOLE_TX_BIT 16\n",
+                     "#define KICKOS_BOARD_CONSOLE_TX_SELECT 0 ", "#define KICKOS_BOARD_LED_PORT_BASE 0x3022000\n",
+                     "#define KICKOS_BOARD_LED_BIT 24\n"):
+            with self.subTest(line=line):
+                self.assertIn(line, duo)
         teensy = pins("imxrt1062", "teensy41")
         self.assertIn("#define KICKOS_BOARD_CONSOLE_RX_INPUT_SELECT 1 ", teensy)
         self.assertIn("#define KICKOS_BOARD_CONSOLE_LINE_IRQ 25 ", teensy)

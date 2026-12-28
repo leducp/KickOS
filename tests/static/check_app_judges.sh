@@ -661,6 +661,9 @@ tests/integration/check_gpiowatch.sh|gpiowatch.capture||level|drop|the low level
 tests/integration/check_gpiowatch.sh|gpiowatch.capture||lacks|swap|20 the high level|this chip does not hear the high level
 tests/integration/check_gpiowatch.sh|gpiowatch.capture||lacks|swap|26 the low level|this chip does not hear the low level
 tests/integration/check_gpiowatch.sh|gpiowatch.capture||PASS|swap|26 the low level|this chip does not hear the low level|swap|board   qemu-arm64|board   blackpill
+tests/integration/check_gpiowatch.sh|gpiowatch.capture||both|drop|the trigger is now both|
+tests/integration/check_gpiowatch.sh|gpiowatch.capture||lacks|swap|16 the trigger is now both|this chip does not hear both edges
+tests/integration/check_gpiowatch.sh|gpiowatch.capture||PASS|swap|16 the trigger is now both|this chip does not hear both edges|swap|board   qemu-arm64|board   milkv-duo
 tests/integration/check_gpiowatch.sh|gpiowatch.capture||verdict|drop|[gpiowatch] PASS|
 tests/integration/check_gpiowatch.sh|gpiowatch.capture||fault|after|[gpiowatch] PASS|=== THREAD FAULT === thread 'gpiowatch' killed, system continues
 tests/integration/check_specfault.sh|specfault.capture||announce|drop|[specfault] reading|

@@ -1,8 +1,17 @@
 # SPDX-License-Identifier: CECILL-C
 # Copyright (c) 2026 Philippe Leduc
 #
-# Milk-V Duo, 64 MB. The console is on the pads labelled 12 (TX) and 13 (RX), as the loader leaves
-# them.
+# Milk-V Duo, 64 MB. The header is labelled by GP number (duo-schematic-v1.2, sheets 6 and 7):
+#   GP0  IIC0_SCL      GP7  SD1_CMD         GP14 SD0_PWR_EN      GP21 SPINOR_HOLD_X
+#   GP1  IIC0_SDA      GP8  SD1_D0          GP15 SPK_EN          GP22 PWR_SEQ2
+#   GP2  SD1_GPIO1     GP9  SD1_D3          GP16 SPINOR_MISO     GP26 ADC1
+#   GP3  SD1_GPIO0     GP10 PAD_MIPIRX1P    GP17 SPINOR_CS_X     GP27 USB_VBUS_DET
+#   GP4  SD1_D2        GP11 PAD_MIPIRX0N    GP18 SPINOR_SCK
+#   GP5  SD1_D1        GP12 UART0_TX        GP19 SPINOR_MOSI
+#   GP6  SD1_CLK       GP13 UART0_RX        GP20 SPINOR_WP_X
+# GP10, GP11 and GP22 are 1.8 V pads behind a level shifter, 4.7 kOhm pulling each side up: a high level is
+# the pull-up's. GP26 and GP27 reach their pads through a divider by two. GP10 and GP11 are the camera
+# connector's I2C too.
 
 version: 1
 board: milkv-duo
@@ -10,3 +19,11 @@ chip: cv1800b
 
 console:
   device: /raw/uart0
+  pins: { tx: UART0_TX, rx: UART0_RX }
+
+devices:
+  /dev/gpio0: { device: /raw/gpio0, pins: [SD0_PWR_EN, SPK_EN] } # GP14 and GP15
+  /dev/gpio1: { device: /raw/gpio2, pins: [PAD_AUD_AOUTR] } # the blue LED
+
+leds:
+  blue: { pin: PAD_AUD_AOUTR, active: high, diagnostic: true }

@@ -55,7 +55,8 @@ struct Detector
 // Defined by the case: the pin `p` goes to `level`; whether its controller line stands, asked by the
 // core that then takes it; the chip back at reset, every register the backend may not touch holding
 // what model_untouched checks. A case whose part has more than one posture, or whose manual can be
-// read in more than one way, defines MODEL_VARIANTS, and every test runs on each.
+// read in more than one way, defines MODEL_VARIANTS, and every test runs on each. PIN_BOTH_EDGES is 0
+// where the chip has no trigger on both edges.
 void model_drive(Pin const& p, bool level);
 bool model_line(int parent);
 void model_reset(uint32_t variant);

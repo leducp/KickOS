@@ -11,6 +11,8 @@
 
 #if defined(__aarch64__)
 #include "a53.h"
+#elif defined(__riscv) and __riscv_xlen == 64
+#include <rv64_layout.ld.h>
 #endif
 
 namespace kickos::pinreg
@@ -19,6 +21,8 @@ namespace kickos::pinreg
     {
 #if defined(__aarch64__)
         return kickos::arm64::r32p(at);
+#elif defined(__riscv) and __riscv_xlen == 64
+        return reinterpret_cast<uint32_t volatile*>(KICKOS_RV64_VA_BASE + at);
 #else
         return reinterpret_cast<uint32_t volatile*>(at);
 #endif

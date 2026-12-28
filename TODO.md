@@ -660,8 +660,6 @@ Owed to a real part:
 
 ### Milk-V Duo (milkv-duo), CV1800B
 
-- [ ] **GPIO, and the pads with it.** `chip.yaml` names no pin, a pin's number coming from its GPIO port, and the
-      console keeps the function the loader gave its own.
 - [ ] The devices past UART0: each names its PLIC source in `platform/cv1800b/chip.yaml` (Table 3-5).
 - [ ] `userbench` moves by about a quarter with where the image puts its code and data: 1.5 KiB more kernel data alone
       made a call between tasks 14 % slower, at equal instructions. Find what shares the cache's sets before reading

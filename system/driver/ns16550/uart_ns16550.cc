@@ -11,6 +11,7 @@
 #include <kickos/driver/uart.h>
 
 #include "../front/uart_engine.h"
+#include "../front/uart_pins.h"
 
 #include <kickos/sys.h>       // kos_sleep_for
 #include <kickos/sys/errno.h> // KOS_EBADF, KOS_ENOTSUP, KOS_EBUSY
@@ -239,7 +240,7 @@ namespace
 namespace kickos::uart::engine
 {
 
-int32_t open_window(struct kos_uart* u, uint32_t window, char const*,
+int32_t open_window(struct kos_uart* u, uint32_t window, char const* device,
                     struct kos_uart_config const* cfg)
 {
     struct kos_uart found;
@@ -298,6 +299,13 @@ int32_t open_window(struct kos_uart* u, uint32_t window, char const*,
     {
         loopback_leave(regs, mcr);
         return -KOS_EBUSY;
+    }
+
+    int32_t const routed = kickos::driver::front::uart_pins_route(device);
+    if (routed != 0)
+    {
+        loopback_leave(regs, mcr);
+        return routed;
     }
 
     // No source is armed until the channel below is configured.

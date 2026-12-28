@@ -61,7 +61,7 @@ A line that selects a device or holds it in reset must not move while the system
 
 | moment | what the pin does |
 | --- | --- |
-| from reset to the open | what the chip leaves it: an input. Pulled down on the RP2040 and RP2350, pulled up on the SAM3X8E, weakly held on the i.MX RT1062, floating on the others, a few debug and strapping pins aside. The board file has no say yet: a line that must idle at a level from power-on needs a resistor on the board |
+| from reset to the open | what the chip leaves it: an input. Pulled down on the RP2040 and RP2350, pulled up on the SAM3X8E, weakly held on the i.MX RT1062, pulled down or up by pad on the CV1800B, floating on the others, a few debug and strapping pins aside. The board file has no say yet: a line that must idle at a level from power-on needs a resistor on the board |
 | the open, as an output | straight from there to its level. The other level never shows, but on the PL061 |
 | the open, as an input | the pull and the open drain of its board row, from the open on: `pull: up` on the row holds the line from there, but over an output left at 0, below |
 | a new open of an output that already drives its level, as after a restart | it keeps driving, without a gap |
@@ -73,7 +73,7 @@ one pin is set up:
 
 - **PL061:** its data register takes a level only from a pin that is an output. A pin opened at 1 shows 0 between two
   accesses.
-- **K64F, i.MX RT1062, i.MX 8M Plus, ESP32, ESP32-C6, RX72M:** the direction is a register of the port, and the
+- **K64F, i.MX RT1062, i.MX 8M Plus, CV1800B, ESP32, ESP32-C6, RX72M:** the direction is a register of the port, and the
   function is the kernel's. A pin that an earlier holder left as an output at the other level, under another
   function or not, drives its old 0, or lets go of its old 1, until the open writes the new level. An input opened
   over an output left at 0 drives that 0 until it is made an input, whatever its pull. This lasts for the end of one
@@ -97,21 +97,27 @@ and clear are a read and a write of the whole port, whoever drives pins of one p
 | SAM3X8E | one write | read, writes | pad | up | yes | - | - | Atmel-11057, 31.5.1 to 31.5.6, 31.7 |
 | i.MX RT1062 | one write | one write | pad | up (3 strengths), down, keeper | yes | 8 | slew 2, speed 4 | IMXRT1060RM Rev. 3, 12.6.1, 11.6.170 |
 | i.MX 8M Plus | read, write of the port | read, write | pad | up, down | yes | 4 | slew 2 | IMX8MPRM Rev. 3, 8.3.5.1, 8.2.4.284 |
+| CV1800B | read, write of the port | read, write | pad, and an output what it drives | up, down, keeper on the 1.8 V pads | the pad has none | 8, 4 on the 1.8 V pads | slew 2 | CV1800B/CV1801B Preliminary Datasheet, 12.5.5; CV180xb-Pinout-v1.xlsx, sheets 1 and 3 |
 | ESP32-C6 | one write | read, writes | pad | up, down | yes | 4 | - | TRM v1.2, Registers 7.1 to 7.8, 7.13, 7.20 |
 | ESP32 | one write | read, writes | pad | up, down; none on GPIO34 to 39 | yes | 4 | - | TRM v5.8, Registers 6.1 to 6.15, 6.30, 6.34 |
 | RX72M | read, write of the port | read, write | pad | up | yes | up to 3, by pin | - | R01UH0804EJ0120 Rev.1.20, 22.3.1 to 22.3.9 |
 | PL061 (`virt` arm64) | one write | read, write | pad | - | - | - | - | Arm PrimeCell GPIO (PL061) TRM, DDI 0190 |
 
 - P14 and P15 of the XMC4800 and GPIO34 to 39 of the ESP32 have no output: `-KOS_ENOTSUP`.
-- `kos_gpio_write` moves all its pins in one write on the XMC4800, the i.MX 8M Plus, the RX72M and the
-  PL061. Elsewhere it sets some and then clears the others, and on the STM32F411 it moves them one by one.
+- `kos_gpio_write` moves all its pins in one write on the XMC4800, the i.MX 8M Plus, the CV1800B, the RX72M and
+  the PL061. Elsewhere it sets some and then clears the others, and on the STM32F411 it moves them one by one.
 - The PL061 takes a level only from a pin that is an output already, so there an output shows the level it had
   until the next access.
 - The i.MX 8M Plus names the pads of UART1 to UART4 alone, so those are the pins it opens.
+- The Ethernet and audio pads of the CV1800B have no pull, no drive and no slew to set. Its fifth port, `gpio4`, is the
+  RTC domain's, which a watchdog reset leaves alone unless `rtcsys_por_rst_ctrl` says otherwise (3.9): a pin
+  of it that was driven stays so until the next open.
 - Nothing here turns on the clock of the GPIO of the two i.MX, for an open or for a pin's line. It is on from reset:
   `CCM_CCGR11` to `CCM_CCGR15` of the 8M Plus (IMX8MPRM Rev. 3, 5.1.7.6), and `CCM_CCGR0` to `CCM_CCGR3` of the RT1062
   (IMXRT1060RM Rev. 3, 14.7.21 to 14.7.24), whose boot ROM leaves those four gates alone (Table 9-6). A loader that turns
   it off leaves the first access without an answer.
+- Nor that of the CV1800B, on from reset too: `clk_en_0` bits 29 to 31 (3.2.9, p.97), and `rtcsys_clk_en` bits 16 and 18 for
+  `gpio4` (p.221).
 - The nRF51 has no backend: its manual is not among those this project reads from. The other `virt` machines,
   `mps2`, `an505` and `q35` have no GPIO here.
 
@@ -146,7 +152,7 @@ while (rc == 0)
 - **An edge is never lost** from the moment the trigger is set. The first edge wakes the task, and those that come before
   the ack are one event at the ack. A new trigger drops what the old one had not delivered, but a bit it raised already
   stays in the notification until a wait takes it. No chip but the RPs tells a rise from a fall when both are asked for, so the class
-  does not either: read the pin.
+  does not either: read the pin. The CV1800B has no trigger on both.
 - **A level that stands** comes back at each ack. Quiet what drives the pin before the ack.
 - The composition refuses the line of a pin its task does not hold (`ownership.pin`), and two pins that share an
   interrupt channel (`ownership.line`). The kernel refuses both again, `-KOS_EACCES` and `-KOS_EBUSY`.
@@ -170,6 +176,7 @@ while (rc == 0)
 | SAM3X8E | all | none | rise, fall, both, high, low | yes | Atmel-11057, 31.5.10, 31.7 |
 | i.MX RT1062 | all of GPIO1 to GPIO4 | none | rise, fall, both, high, low | yes | IMXRT1060RM Rev. 3, 12.3, 12.6.1 |
 | i.MX 8M Plus | all it names | none | rise, fall, both, high, low | yes | IMX8MPRM Rev. 3, 8.3.5.1 |
+| CV1800B | all | none | rise, fall, high, low | no | CV1800B/CV1801B Preliminary Datasheet, 12.5.5 |
 | ESP32-C6 | all | none | rise, fall, both, high, low | yes | TRM v1.2, Registers 7.9 to 7.13 |
 | ESP32 | all | none | rise, fall, both, high, low | yes | TRM v5.8, Registers 6.16 to 6.30 |
 | RX72M | 53 | sixteen channels, IRQ0 to IRQ15: `platform/rx72m/chip.yaml` | rise, fall, both, low | yes | R01UH0804EJ0120 Rev.1.20, 15.2.9, 15.7.4, 23.2.2 |
@@ -192,6 +199,7 @@ interrupts for each wake, and one more after a discard:
 | RP2040, RP2350 | the flag, ahead of the enable | 2.19.3; 9.5 |
 | SAM3X8E | the flag, ahead of the mask | 31.5.10 |
 | i.MX RT1062, i.MX 8M Plus | the flag, ahead of the mask | 12.6.1.8.4; 8.3.5.1.8.4 |
+| CV1800B | the raw status, ahead of the mask: an edge latches there while it is masked | not said; measured on the part, on `gpio0` and `gpio4` |
 | ESP32-C6 | the flag, ahead of the enable | read from Registers 7.9 and 7.12, no sentence says it; `gpiowatch` shows it on esp32c6-wroom |
 | ESP32 | the flag, with the enable left on: that it latches without is not said. The first edge interrupts once more | Register 6.16 |
 | PL061 | the flag, ahead of the mask | not read: the emulator does so |
@@ -205,7 +213,7 @@ interrupts for each wake, and one more after a discard:
   at about 2.2 V (RP-008373-DS-2, appendix E, RP2350-E9). So a watched pin that only `pull: down` brings low may never fall:
   give it a resistor of 8.2 kOhm or less, or let the line rest high on `pull: up`.
 
-On the i.MX, the PL061 and the ESP32 the window of a port also reaches its interrupt registers, so its holder can disturb
+On the i.MX, the CV1800B, the PL061 and the ESP32 the window of a port also reaches its interrupt registers, so its holder can disturb
 the pins another task waits on. It is part of what `coarse_gate` accepts. An interrupt it opens for a pin nobody
 waits on is closed, and counted as spurious.
 
@@ -226,6 +234,7 @@ its own:
 | RX72M | `/raw/port` | 96 | every pin of the chip | their direction |
 | i.MX RT1062 | `/raw/gpio<n>` | 16 K | the 32 pins of the port | their direction and interrupts |
 | i.MX 8M Plus | `/raw/gpio<n>` | 64 K | the 32 pins of the port | their direction and interrupts |
+| CV1800B | `/raw/gpio<n>` | 4 K | the 32 pins of the port | their direction and interrupts |
 | PL061 | `/raw/gpio` | 4 K | its 8 pins | their direction and interrupts |
 | K64F | `/raw/gpio/<port>` | 64 | the 32 pins of the port | their direction. No unit covers the GPIO: every thread reaches every port, window or not |
 | ESP32 | `/raw/gpio` | 4 K | every pin of the chip | everything of the GPIO matrix. The chip protects nothing |
@@ -262,5 +271,5 @@ A window has one holder, so two tasks cannot both drive pins of one port: the co
 other tasks is not written.
 
 Two threads of one task are in the same case where a unit protects regions, because a window belongs to the one
-thread it was granted to: the thread that opened a handle is the one that uses it. On the i.MX 8M Plus and
+thread it was granted to: the thread that opened a handle is the one that uses it. On the i.MX 8M Plus, the CV1800B and
 the PL061 the whole task reaches the window.

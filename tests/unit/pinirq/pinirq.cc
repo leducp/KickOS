@@ -12,6 +12,11 @@
 #define MODEL_VARIANTS 1
 #endif
 
+// 0 in the case of a chip that detects one edge of a pin, never both.
+#ifndef PIN_BOTH_EDGES
+#define PIN_BOTH_EDGES 1
+#endif
+
 namespace
 {
     struct Line
@@ -78,6 +83,27 @@ namespace
         return entries;
     }
 
+    // Both edges, or the rise where the chip detects one alone.
+    uint32_t widest_edge()
+    {
+        if (PIN_BOTH_EDGES)
+        {
+            return KOS_PIN_TRIGGER_BOTH;
+        }
+        return KOS_PIN_TRIGGER_RISE;
+    }
+
+    // One event of a pin set to widest_edge(): the edge that brings it to `to`, or a rise.
+    void widest_event(Pin const& p, bool to)
+    {
+        if (not PIN_BOTH_EDGES)
+        {
+            model_drive(p, false);
+            to = true;
+        }
+        model_drive(p, to);
+    }
+
     void expect_events(Pin const& p, int want, char const* what)
     {
         (void)run(p.parent);
@@ -122,6 +148,11 @@ TEST_P(PinIrq, each_edge_trigger_fires_on_its_edges_alone)
     {
         for (uint32_t const trigger : {KOS_PIN_TRIGGER_RISE, KOS_PIN_TRIGGER_FALL, KOS_PIN_TRIGGER_BOTH})
         {
+            if (trigger == KOS_PIN_TRIGGER_BOTH and not PIN_BOTH_EDGES)
+            {
+                EXPECT_FALSE(offered(trigger));
+                continue;
+            }
             ASSERT_TRUE(offered(trigger));
             restart();
             set(p, trigger);
@@ -272,10 +303,10 @@ TEST_P(PinIrq, a_close_that_comes_after_its_edge_was_dropped_loses_no_later_edge
 TEST_P(PinIrq, two_channels_do_not_disturb_each_other)
 {
     set(ONE, KOS_PIN_TRIGGER_RISE);
-    set(TWO, KOS_PIN_TRIGGER_BOTH);
+    set(TWO, widest_edge());
     ack(ONE);
     ack(TWO);
-    model_drive(TWO, true);
+    widest_event(TWO, true);
     expect_events(ONE, 0, "the other's edge");
     model_drive(ONE, true);
     expect_events(ONE, 1, "the first");
@@ -288,11 +319,11 @@ TEST_P(PinIrq, two_pins_of_one_line_do_not_disturb_each_other)
 {
     ASSERT_EQ(ONE.parent, TWO.parent);
     set(ONE, KOS_PIN_TRIGGER_RISE);
-    set(TWO, KOS_PIN_TRIGGER_BOTH);
+    set(TWO, widest_edge());
     ack(ONE);
     ack(TWO);
     model_drive(ONE, true);
-    model_drive(TWO, true);
+    widest_event(TWO, true);
     EXPECT_EQ(run(ONE.parent), 1) << "one look finds both";
     expect_events(ONE, 1, "the first");
     expect_events(TWO, 1, "the second");
@@ -301,14 +332,14 @@ TEST_P(PinIrq, two_pins_of_one_line_do_not_disturb_each_other)
     model_drive(ONE, false);
     model_drive(ONE, true);
     expect_events(TWO, 0, "the first's edge");
-    model_drive(TWO, false);
+    widest_event(TWO, false);
     expect_events(TWO, 1, "the second, over the first's edge");
     EXPECT_EQ(g_lines[ONE.channel].events, 0) << "the first is closed still";
     ack(ONE);
     expect_events(ONE, 1, "the first's edge, over the second's open");
 
     ack(TWO);
-    model_drive(TWO, true);
+    widest_event(TWO, true);
     set(ONE, KOS_PIN_TRIGGER_FALL);
     arch_pin_irq_clear(ONE.channel, KOS_PIN_TRIGGER_FALL);
     arch_pin_irq_close(ONE.channel, KOS_PIN_TRIGGER_FALL);
@@ -333,7 +364,7 @@ TEST_P(PinIrq, a_new_trigger_or_a_clear_drops_what_was_latched)
 
 TEST_P(PinIrq, no_trigger_raises_nothing)
 {
-    set(ONE, KOS_PIN_TRIGGER_BOTH);
+    set(ONE, widest_edge());
     ack(ONE);
     set(ONE, KOS_PIN_TRIGGER_NONE);
     for (bool const to : {true, false, true})

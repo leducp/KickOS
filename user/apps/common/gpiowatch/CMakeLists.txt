@@ -15,6 +15,7 @@ set(_pins_picopi GPIO14 GPIO15 GPIO13)
 set(_pins_pizero2350 GPIO17 GPIO27 GPIO22)
 set(_pins_due PB25 PB26 PB14)
 set(_pins_teensy41 GPIO_B0_02 GPIO_B0_01 GPIO_B0_00)
+set(_pins_milkv-duo SD0_PWR_EN SPK_EN SPINOR_MISO)
 set(_pins ${_pins_${KICKOS_BOARD}})
 if(NOT _pins)
   message(FATAL_ERROR "gpiowatch: systems/${KICKOS_BOARD}.yaml has two pins to name here")
@@ -29,6 +30,9 @@ target_compile_definitions(gpiowatch PRIVATE GPIOWATCH_A=KICKOS_PIN_${_a} GPIOWA
 if(KICKOS_BOARD STREQUAL "qemu-arm64")
   # The PL061 of the emulator raises nothing for a pin that is an output.
   target_compile_definitions(gpiowatch PRIVATE GPIOWATCH_THROUGH_INPUT)
+elseif(KICKOS_BOARD STREQUAL "milkv-duo")
+  # Its GPIO block raises nothing for a pin that is an output.
+  target_compile_definitions(gpiowatch PRIVATE GPIOWATCH_BY_PULL)
 endif()
 kickos_link_class_backends(gpiowatch gpio)
 kickos_app_system(gpiowatch COMPOSITION systems/${KICKOS_BOARD}.yaml)

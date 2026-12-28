@@ -425,6 +425,21 @@ namespace
         EXPECT_EQ(g_part.writes, 0u);
     }
 
+    TEST_F(Ns16550, a_pin_refused_leaves_the_part_as_it_was)
+    {
+        g_part.ier = IER_ERBFI;
+        g_part.mcr = MCR_DTR;
+        kickos::test::uart::g_pins.rc = -KOS_EACCES;
+        cfg_.stats = &stats_;
+        cfg_.baud = 9600u;
+        EXPECT_EQ(engine::open_window(&uart_, PLACE, "/dev/uart1", &cfg_), -KOS_EACCES);
+        kickos::test::uart::g_pins = {};
+        EXPECT_EQ(divisor(), AT_115200.divisor);
+        EXPECT_EQ(g_part.lcr, LCR_WLS_8);
+        EXPECT_EQ(g_part.ier, IER_ERBFI);
+        EXPECT_EQ(g_part.mcr, MCR_DTR) << "the loopback is left";
+    }
+
     TEST_F(Ns16550, a_frame_the_part_cannot_make_is_refused)
     {
         cfg_.data_bits = 9u;

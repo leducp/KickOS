@@ -146,7 +146,8 @@ foreach(_chip IN ITEMS virt_rv64 cv1800b)
              "${PROJECT_SOURCE_DIR}/tests/unit/common"
              "${PROJECT_SOURCE_DIR}/user/include" "${PROJECT_SOURCE_DIR}/system/include"
              "${PROJECT_BINARY_DIR}/generated/include")
-  target_include_directories(drv_uart_ns16550_${_chip} BEFORE PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/seam")
+  target_include_directories(drv_uart_ns16550_${_chip} BEFORE PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/seam" ${BOARD_ROWS})
+  target_compile_definitions(drv_uart_ns16550_${_chip} PRIVATE KICKOS_CHIP_NAMESPACE=kickos::boardrows)
 endforeach()
 
 # The STM32F411 USART backend's opens, close and receive errors over a model of its status
