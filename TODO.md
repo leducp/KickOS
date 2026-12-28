@@ -341,6 +341,13 @@ listed only for what no emulator and no host test shows.
 
 ### Several boards
 
+- [ ] **Write KickOS to the storage of a board that boots through U-Boot**, SD card first. `tools/load.sh`
+      starts an image from RAM only. U-Boot's `gzwrite` or `fatwrite` can write the card in place, and `ums`
+      shows it to the host as a USB disk where the board has a USB device port.
+- [ ] **A U-Boot recipe for the next boards that boot through one**, as `tools/uboot/milkv-duo/` is for the
+      Duo: the version, a configuration, and never a vendor's file.
+- [ ] **`tools/load.sh --tftp` on a real board**, and the serial path on an arm64 one, whose caches an emulator
+      does not have.
 - [ ] **A UART's own flow control.** A board row routes RTS and CTS, and no engine turns the controller's
       flow control on: `kos_uart_config` has no field for it.
 - [ ] **`uartserve` and `uartserve_console` on esp32-wroom.** On esp32c6-wroom they have shown the set-up and the

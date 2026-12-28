@@ -89,6 +89,42 @@ cmake --build build/esp32c6-wroom --target hello
 tools/flash.sh esp32c6-wroom                # -> flash-esptool.sh: esptool --chip esp32c6 ...
 ```
 
+## Boards that boot through U-Boot: `tools/load.sh`
+
+Such a board needs no flashing to try an image. `tools/load.sh` sends the app to RAM from the U-Boot
+prompt and starts it. The SD card or eMMC is not written, and a reset brings the prompt back.
+
+```sh
+FLASH_PORT=/dev/ttyUSB0 tools/load.sh <board> [app]          # over the serial console
+FLASH_PORT=/dev/ttyUSB0 tools/load.sh <board> [app] --tftp <dir> [--server <ip>]
+```
+
+Serial is the default, since the console is always there. `--tftp` is faster: `<dir>` is the directory a
+TFTP server already serves, and the board gets its address by DHCP unless it has one. The tool then prints
+the app's console until Ctrl-C, or returns at once with `--no-console`. If no prompt answers, it asks for a
+reset. `tools/uboot-load.py` does the work, and runs under [uv](https://docs.astral.sh/uv/).
+
+U-Boot must start KickOS at a privilege the port accepts: machine mode on RV64, EL1 or EL2 on arm64. A
+U-Boot that runs under OpenSBI is in supervisor mode, and cannot start the RV64 port.
+
+A USB serial adapter whose TX idles high feeds a board that is off through its receive pin, and the board
+may then not start cleanly. The tool holds TX low while it waits for the board.
+
+**Milk-V Duo (64 MB).** Its stock U-Boot runs under OpenSBI. `tools/uboot/milkv-duo/build.sh` builds one that
+runs in machine mode, from the `fip.bin` of the board's own card; copy the result over that file on the
+card's FAT partition, and keep the first one to go back. The console is on the pads labelled 12 (board TX)
+and 13 (board RX), beside a GND. The labels are GP numbers, not places on the header.
+
+Commands it needs, and the option that adds each:
+
+| Command | Option | Use |
+|---|---|---|
+| `loadx` | `CONFIG_CMD_LOADB` | the serial transfer |
+| `dhcp`, `tftpboot` | `CONFIG_CMD_DHCP`, `CONFIG_CMD_TFTPBOOT` | the network transfer |
+| `unzip` | `CONFIG_CMD_UNZIP` | unpacks the image and checks its CRC |
+| `dcache`, `icache` | `CONFIG_CMD_CACHE` | required on arm64, where `go` leaves the MMU and the caches on; on RV64 `icache flush` is the `fence.i` that lets the core fetch the new image |
+| `go` | `CONFIG_CMD_GO` | starts the image |
+
 ## Per-board recipes
 
 ### STM32 with an onboard ST-Link -- `f411disco`

@@ -1,14 +1,15 @@
 # SPDX-License-Identifier: CECILL-C
 # Copyright (c) 2026 Philippe Leduc
 #
-# Shared helpers for the KickOS flash scripts. SOURCED (not run) by flash.sh and
+# Shared helpers for the KickOS flash scripts. SOURCED (not run) by flash.sh, load.sh and
 # every flash-<tool>.sh backend. The sourcing script must set FL_ROOT (repo root)
 # before sourcing.
 #
 # flash_resolve <board> [app] populates, from boards/<board>/board.cmake + the
 # build tree, the globals the backends use:
 #   FL_BOARD FL_APP FL_CHIP FL_ARCH   FL_ELF FL_BIN FL_HEX FL_APPBIN
-# and refuses the QEMU/sim boards (nothing to flash there).
+# and refuses the QEMU/sim boards (nothing to flash there). load.sh sets FL_LOAD to take a board
+# that has an emulator.
 
 have() { command -v "$1" >/dev/null 2>&1; }
 say()  { printf 'flash: %s\n' "$*" >&2; }
@@ -84,7 +85,7 @@ flash_resolve() {
     case "$FL_ARCH:$FL_CHIP" in
         sim:*) die "'$FL_BOARD' is the host sim; run it: ctest --preset sim" ;;
     esac
-    if [ -z "$(candidates_for "$FL_CHIP")" ] && _emulated "$FL_BOARD" "$FL_CHIP"; then
+    if [ -z "${FL_LOAD:-}" ] && [ -z "$(candidates_for "$FL_CHIP")" ] && _emulated "$FL_BOARD" "$FL_CHIP"; then
         die "'$FL_BOARD' is a QEMU target; run it: ctest --preset $FL_BOARD"
     fi
 

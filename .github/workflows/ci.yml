@@ -712,7 +712,7 @@ jobs:
       - uses: ./.github/actions/kconfiglib
       - uses: ./.github/actions/build-tools
         with:
-          packages: cmake ninja-build qemu-system-riscv gdb-multiarch
+          packages: cmake ninja-build qemu-system-riscv gdb-multiarch u-boot-qemu
       - uses: ./.github/actions/kickos-toolchain
         with:
           family: riscv64-none-elf
@@ -721,7 +721,7 @@ jobs:
           cmake --preset qemu-riscv64
           cmake --build --preset qemu-riscv64
           # Require tests that depend on memory enforcement, and the default system's.
-          tests/ci/ctest_named.sh 'rootfault|qemu_riscv64_gdb_space|qemu_riscv64_uaccess|qemu_riscv64_sysdefault_no_eh_runtime|qemu_riscv64_sysdefault_no_driver_path|^qemu_riscv64_cxxterm$|qemu_riscv64_cxxterm_eh_control|^qemu_riscv64_sysdefault$|qemu_riscv64_sysdefault_spin|'"$LINK_REFUSALS" \
+          tests/ci/ctest_named.sh 'rootfault|rv64_uboot_load_serial|rv64_uboot_load_tftp|qemu_riscv64_gdb_space|qemu_riscv64_uaccess|qemu_riscv64_sysdefault_no_eh_runtime|qemu_riscv64_sysdefault_no_driver_path|^qemu_riscv64_cxxterm$|qemu_riscv64_cxxterm_eh_control|^qemu_riscv64_sysdefault$|qemu_riscv64_sysdefault_spin|'"$LINK_REFUSALS" \
             --preset qemu-riscv64 -LE tree
       - name: rv64imac (virt) sv48
         run: |

@@ -73,12 +73,12 @@ classify() {
         .gitignore|*/.gitignore|.gitattributes|*/.gitattributes)
             printf 'none\n' ;;
         # uv writes the lock whole on every `uv lock`, so a header line would not survive one.
-        uv.lock|*/uv.lock)
+        uv.lock|*/uv.lock|*.py.lock)
             printf 'none\n' ;;
         # `#`.
         *.toml)
             printf 'need\n' ;;
-        Kconfig|*/Kconfig|defconfig|*/defconfig)
+        Kconfig|*/Kconfig|defconfig|*/defconfig|*.config)
             printf 'need\n' ;;
         # A configure_file/`.in` template: the substituted copy is a source file, so the
         # template carries the header the copy will.
