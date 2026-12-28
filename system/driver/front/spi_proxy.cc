@@ -1,23 +1,17 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// The PROXY backend of the SPI class <kickos/driver/spi.h>: the same functions, marshalled
-// onto a bus service endpoint (<kickos/sys/bus.h>) instead of onto registers. ONE
-// implementation for every chip, holding no register knowledge at all.
-//
-// kos_spi_bus_open and kos_spi_bus_close send NOTHING: the peripheral lifecycle belongs to
-// whoever holds its window grant, and a client holding only an endpoint cap cannot ask for it.
 // A new call on the class is a new op here and a new op in the service, together or not at all.
 //
 // kos_call is IN-PLACE, the reply overwriting the request buffer, so recv_cap is the full
 // buffer size and the reply is read back from the same buffer.
 
-#include <kickos/driver/spi.h>
+#include "spi_proxy.h"
 
-#include <kickos/sys.h>       // kos_call, KOS_EP_MSG_MAX, KOS_E*
+#include <kickos/sys.h>       // kos_call, KOS_EP_MSG_MAX
 #include <kickos/sys/bus.h>   // kos_bus_req/seg/rsp/cfg wire ABI
 #include <kickos/sys/bytes.h> // mem_copy / mem_zero
-#include <kickos/sys/table.h> // KOS_TABLE_NONE
+#include <kickos/sys/errno.h>
 
 #include <stdint.h>
 #include <stddef.h>
@@ -67,44 +61,14 @@ namespace
     }
 }
 
-extern "C"
+namespace kickos::spi::proxy
 {
 
-int32_t kos_spi_bus_open(struct kos_spi_bus* b, char const* name,
-                         struct kos_spi_bus_config const* cfg)
+int32_t device_open(struct kos_spi_device* d, struct kos_spi_bus* b, struct kos_spi_device_config const* cfg)
 {
-    if (b == nullptr or name == nullptr or cfg == nullptr)
+    if (cfg->rsv[0] != 0u or cfg->rsv[1] != 0u or cfg->rsv[2] != 0u)
     {
-        return -KOS_EINVAL;
-    }
-    b->regs = 0u;
-    b->window = KOS_TABLE_NONE;
-    b->board = nullptr;
-    b->ep = KOS_CAP_NONE;
-    kos_cap_t const ep = kos_grant_endpoint(name);
-    if (ep == KOS_CAP_NONE)
-    {
-        return -KOS_ENOENT;
-    }
-    b->ep = ep;
-    // irq belongs to the local engines: recorded so the POD still carries what it was opened
-    // with, and NEVER used here.
-    b->irq = cfg->irq;
-    return 0;
-}
-
-int32_t kos_spi_bus_open_window(struct kos_spi_bus*, uint32_t, char const*,
-                                struct kos_spi_bus_config const*)
-{
-    return -KOS_ENOTSUP;
-}
-
-int32_t kos_spi_device_open(struct kos_spi_device* d, struct kos_spi_bus* b,
-                            struct kos_spi_device_config const* cfg)
-{
-    if (b->ep == KOS_CAP_NONE)
-    {
-        return -KOS_EINVAL; // no open bus behind this handle
+        return -KOS_EINVAL; // no field of the wire carries them to the service
     }
 
     unsigned char buf[sizeof(struct kos_bus_req) + sizeof(struct kos_bus_cfg)];
@@ -155,8 +119,8 @@ int32_t kos_spi_device_open(struct kos_spi_device* d, struct kos_spi_bus* b,
     return static_cast<int32_t>(hz);
 }
 
-int32_t kos_spi_transfer(struct kos_spi_device* d, struct kos_bus_seg const* seg, uint8_t nseg,
-                         unsigned char* buf, uint32_t len)
+int32_t transfer(struct kos_spi_device* d, struct kos_bus_seg const* seg, uint8_t nseg, unsigned char* buf,
+                 uint32_t len)
 {
     // Checked HERE and not left to the far side: KOS_SPI_XFER_MAX is what the request frame
     // can hold, so an oversized transfer has no message to be refused in.
@@ -164,11 +128,6 @@ int32_t kos_spi_transfer(struct kos_spi_device* d, struct kos_bus_seg const* seg
     if (bad != 0)
     {
         return bad;
-    }
-    struct kos_spi_bus* const b = d->bus;
-    if (b == nullptr or b->ep == KOS_CAP_NONE)
-    {
-        return -KOS_EINVAL;
     }
 
     unsigned char msg[KOS_EP_MSG_MAX];
@@ -179,7 +138,7 @@ int32_t kos_spi_transfer(struct kos_spi_device* d, struct kos_bus_seg const* seg
              static_cast<size_t>(nseg) * sizeof(struct kos_bus_seg));
     mem_copy(msg + framing, buf, len);
 
-    int32_t const rc = kos_call(b->ep, msg, framing + len, sizeof(msg), KOS_NEVER);
+    int32_t const rc = kos_call(d->bus->ep, msg, framing + len, sizeof(msg), KOS_NEVER);
     size_t off = 0u;
     int32_t const got = reply_payload(msg, rc, &off);
     if (got < 0)
@@ -194,16 +153,6 @@ int32_t kos_spi_transfer(struct kos_spi_device* d, struct kos_bus_seg const* seg
     }
     mem_copy(buf, msg + off, len);
     return static_cast<int32_t>(len);
-}
-
-int32_t kos_spi_bus_close(struct kos_spi_bus* b)
-{
-    // The endpoint cap belongs to the consumer that acquired it and is NOT closed here: the
-    // service and its bus outlive every client. Only this handle goes dead.
-    b->regs = 0u;
-    b->ep = KOS_CAP_NONE;
-    b->irq = KOS_CAP_NONE;
-    return 0;
 }
 
 }

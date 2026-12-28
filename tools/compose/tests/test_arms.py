@@ -955,7 +955,7 @@ drivers:
     console: false
     usb_device: false
     start: xmc_spi0_start
-    client: [kickos_spi_proxy]
+    client: [kickos_bus_client]
     slots: 4
     rights: [transfer, config]
   xmcuartirq:
@@ -1462,12 +1462,12 @@ MANIFEST_ARMS = [
     ("form.missing", [("stack: default, caps: 3 }", "stack: default }")], False),
     ("form.missing", [("stack: default, caps: 3 }", "stack: default }")],
      False),
-    ("form.missing", [("    client: [kickos_spi_proxy]\n", "")], True),
-    ("form.name", [("client: [kickos_spi_proxy]", "client: [kickos-spi-proxy]")], False),
-    ("form.duplicate-entry", [("client: [kickos_spi_proxy]", "client: [kickos_spi_proxy, kickos_spi_proxy]")], False),
-    (None, [("client: [kickos_spi_proxy]", "client: [Kickos_spi_proxy, _kickos_spi_proxy]")], False),
-    ("form.type", [("client: [kickos_spi_proxy]", "client: kickos_spi_proxy")], False),
-    ("form.name", [("client: [kickos_spi_proxy]", 'client: [""]')], False),
+    ("form.missing", [("    client: [kickos_bus_client]\n", "")], True),
+    ("form.name", [("client: [kickos_bus_client]", "client: [kickos-bus-client]")], False),
+    ("form.duplicate-entry", [("client: [kickos_bus_client]", "client: [kickos_bus_client, kickos_bus_client]")], False),
+    (None, [("client: [kickos_bus_client]", "client: [Kickos_bus_client, _kickos_bus_client]")], False),
+    ("form.type", [("client: [kickos_bus_client]", "client: kickos_bus_client")], False),
+    ("form.name", [("client: [kickos_bus_client]", 'client: [""]')], False),
     ("form.missing", [("  stack_stride: 4096\n", "")], True),
     ("form.missing", [('  symbol_prefix: ""\n', "")], True),
     ("form.name", [('  symbol_prefix: ""\n', "  symbol_prefix: x\n")], False),

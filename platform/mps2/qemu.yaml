@@ -15,3 +15,5 @@ console:
 devices:
   # The PL022 that `-device m25p16` puts a serial flash on, selected for good.
   /dev/spi0: { device: /raw/spi4 }
+  # One with no device on it, which reads zeros.
+  /dev/spi1: { device: /raw/spi2 }

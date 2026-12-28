@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Philippe Leduc
 //
 // The SPI bus service of the Arm PL022, on the RP2040, the RP2350 and the QEMU MPS2 machines. A client
-// reaches it through the SPI class <kickos/driver/spi.h>, with kickos_spi_proxy as its backend.
+// reaches it through the SPI class <kickos/driver/spi.h>.
 //
 // The engine takes the fastest rate its divider reaches at or under the one asked: the block's clock
 // over an even number from 2 to 254, times 1 to 256. It clocks frames of 4 to 8 bits in the four clock

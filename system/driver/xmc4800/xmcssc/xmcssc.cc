@@ -3,15 +3,6 @@
 //
 // XMC4800 USIC SSC (SPI) bus SERVICE (see <kickos/driver/xmcssc.h>). This file owns NO
 // register: the silicon is spi_usic.cc and the wire choreography is <kickos/sys/spi_service.h>.
-//
-// THE SERVICE'S CLASS INSTANCE IS PRIVATE TO THIS LIBRARY: its five class symbols are renamed
-// by the target's own compile definitions (CMakeLists.txt beside this file), because an image
-// hosting this service may also hold a consumer that reached the public names through the
-// proxy. A SIXTH call that forgets its rename is reported as a duplicate symbol ONLY where
-// another definer of that public name (the proxy, a mock) is in the same link:
-// spi_usic.cc.o is extracted here by its renamed five regardless, so the missed name enters
-// the link as a definition. Forgetting the rename on ALL FIVE is not reported at all; see the
-// shadowing warning in <kickos/driver/spi.h>.
 
 #include <kickos/kos.h>
 #include <kickos/sys.h>

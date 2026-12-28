@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// SPI endpoint service over the linked driver class. CONFIG calls
+// SPI endpoint service over the SPI class. CONFIG calls
 // kos_spi_device_open; XFER calls kos_spi_transfer. The driver owns bus
 // setup and teardown outside this protocol.
 // A client reaches the device slots its badge names, bit d for slot d; the
@@ -40,11 +40,6 @@ enum
 {
     KOS_SPI_BIT_LINE = 1u << 0
 };
-
-// THE BODIES BELOW STAY IN THIS HEADER. A SPI service target renames the class symbols it
-// calls with a private -D (kos_spi_device_open=k64dspi_device_open), so the rename applies
-// only where the caller is compiled: one body in libkickos_user.a would call the PUBLIC name,
-// which such a service never defines.
 
 // Build an error reply without RX data; return its length for reply-receive.
 inline size_t reply_error(unsigned char* buf, int16_t status)

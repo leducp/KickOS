@@ -2,10 +2,10 @@
 // Copyright (c) 2026 Philippe Leduc
 //
 // A board device table in the shape the chip generator emits it: `/dev/uart0` over /raw/uart2,
-// and a `/dev/spi0` of another class.
+// and `/dev/spi0` over /raw/spi0.
 
-#ifndef KICKOS_TESTS_UNIT_DRVBRINGUP_UARTFRONT_BOARD_DEVICES_H
-#define KICKOS_TESTS_UNIT_DRVBRINGUP_UARTFRONT_BOARD_DEVICES_H
+#ifndef KICKOS_TESTS_UNIT_DRVBRINGUP_CLASSFRONT_BOARD_DEVICES_H
+#define KICKOS_TESTS_UNIT_DRVBRINGUP_CLASSFRONT_BOARD_DEVICES_H
 
 #include <stdint.h>
 

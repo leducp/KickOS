@@ -2,11 +2,10 @@
 // Copyright (c) 2026 Philippe Leduc
 //
 // XMC4800/USIC0-CH1 SSC silicon validation through the SPI class <kickos/driver/spi.h>, run by the
-// task's entry over the grants its composition hands it. Built BOTH WAYS from this one source: in
-// `xmcssc_local` (XMCSSC_LOCAL) the client owns the channel window and its line and links the local
-// engine, and in `xmcssc` the same calls marshal onto the packaged xmcssc service endpoint. The
-// data path is the engine's internal loop-back (DX0 = own transmitter), so every byte echoes with
-// no external SPI device on the bench.
+// task's entry over the grants its composition hands it: in `xmcssc` a use of the packaged service's
+// /dev/spi0, in `xmcssc_own` (XMCSSC_LOCAL) the channel's window and its line. The data path is the
+// engine's internal loop-back (DX0 = own transmitter), so every byte echoes with no external SPI
+// device on the bench.
 
 #include <kickos/kos.h>
 #include <kickos/sys.h>

@@ -440,14 +440,13 @@ endfunction()
 
 # ---------------------------------------------------------------------------
 # kickos_select_class_backend(<class> <target>)
-#   Which backend answers a DRIVER CLASS (<kickos/driver/*.h>) in this image. Every backend of
-#   one class defines the same public kos_<class>_* symbols, so an image has exactly one, and
-#   which one is a property of the IMAGE POSTURE the board chose, never of an application: a
-#   client body is identical over a proxy and over a local engine, which is the substitution
-#   property the class exists for.
+#   The archive that answers a DRIVER CLASS (<kickos/driver/*.h>) on this chip. Every archive of
+#   one class defines the same public kos_<class>_* symbols, so an image has exactly one. The
+#   chip decides it, never the application or its composition: whether a device is the task's own
+#   or served is found at its open.
 #
 #   The selection is a GLOBAL property rather than a variable because the deciding site
-#   (system/CMakeLists.txt in tree, KickOSConfig.cmake in a package) is in a different
+#   (the chip's drivers in system/driver in tree, KickOSConfig.cmake in a package) is in a different
 #   directory scope from the apps that consume it. <target> is the backend's KickOS:: name,
 #   which KickOSConfig.cmake replays verbatim.
 #

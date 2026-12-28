@@ -17,9 +17,10 @@
 // A task may hold several channels open at once, of both kinds, each through its own kos_uart: no
 // state is kept outside that object.
 //
-// ONE ENGINE PER IMAGE: the chip's packaged UART driver carries this class and its engine. An image
-// carrying a SECOND definition of the class reports no duplicate symbol; it keeps the driver's
-// archive member out of the link and drives the other definition instead.
+// ONE ENGINE PER IMAGE: the chip's packaged UART driver carries this class and its engine. A SECOND
+// definition of the class in an image goes unreported where it covers every call the image makes: it
+// keeps the driver's archive member out of the link and is driven instead. One that misses a call
+// fails the link on duplicate symbols.
 //
 // THE CLASS MOVES BYTES AND NOTHING ELSE. CRLF expansion, retry-on-full and the console's
 // line discipline belong to each consumer: <kickos/sys/uart_service.h> for the service
@@ -185,7 +186,8 @@ extern "C"
     // Nothing may transfer before open returns non-negative. Several parts also make the
     // divisor unwritable while the transmitter is enabled.
     //
-    // A refusal leaves the handle closed, whatever a close made on the way answered.
+    // A refusal but one for a null argument leaves the handle closed, whatever a close made on the way
+    // answered.
     int32_t kos_uart_open(struct kos_uart* u, char const* name,
                           struct kos_uart_config const* cfg);
 

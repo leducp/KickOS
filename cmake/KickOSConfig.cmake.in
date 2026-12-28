@@ -84,8 +84,7 @@ endif()
 
 # The DRIVER-CLASS backends this package was built to answer with, replayed so an out-of-tree
 # app naming a class (kickos_link_class_backends) links the same one an in-tree app does.
-# Frozen at KickOS build time like the init provider: every backend of one class defines the
-# same public symbols, so the selection belongs to the image posture the package was built for.
+# Frozen at KickOS build time like the init provider: the chip the package was built for decides.
 # After KickOSTargets, so each KickOS:: name is an imported target rather than a bare -l.
 @KICKOS_CLASS_BACKEND_DECLS@
 

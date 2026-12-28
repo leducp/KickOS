@@ -246,18 +246,14 @@ What the steps M11.8.6 to M11.9.3 of `roadmap.md` still have to settle.
 - [ ] **The class front serves one engine per image.** A chip with two I2C block types (RIIC
       and SCI simple-I2C, I2C0 and LP_I2C, I2C and FMPI2C) needs the class dispatcher. It comes with the
       second engine, in the RX72M's pull request.
-- [ ] **M11.9: one image reaches a served bus and an owned bus of the same class.** Ruled: the
-      backend follows the bus. A bus with a service is reached only through it, by everyone; a bus
-      without one is driven by the image that owns it. Today the choice is one per class per build
-      (`kickos_select_class_backend`), and two backends of one class collide on their `kos_spi_*`
-      names. The proxy keeps the class's exact signature, so a driver above it does not know which
-      backing it has.
+- [ ] **M11.9: several tasks share the devices of one served bus, beside a bus a task drives itself.** One
+      image already holds both kinds of bus (`spiboth`): a bus with a service is reached only through it, by
+      everyone, and a bus without one is driven by the task that holds it.
       - **Acceptance scenario:** a KickCAT slave task drives SPI1 itself. SPI0 carries a fan
         controller, a temperature sensor, an IMU and an EEPROM, shared through the service by three
         tasks (fan control, IMU reading, fan safety check), and all four tasks read the EEPROM at
         startup.
-      - **What KickOS owes for it:** a per-image bus table from the composition, both backends linked,
-        no run-time cost when the bus is a constant; a grant of a DEVICE with its chip select taken
+      - **What KickOS owes for it:** a grant of a DEVICE with its chip select taken
         from the board and not from CONFIG, each client with its own mode and speed on it; a
         transaction of several transfers under one chip select, its worst wait stated as one whole
         transaction; and a deadline on a client's request.
