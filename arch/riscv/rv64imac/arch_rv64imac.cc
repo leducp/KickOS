@@ -18,6 +18,7 @@
 #include <kickos/arch/rv64_doorbell.h>
 #include <kickos/arch/rv64_frame.h>
 #include <kickos/arch/rv64_uguard.h>
+#include <kickos/chip_limits.h> // KICKOS_MAX_IRQ
 #include <kickos/diag.h>
 #include <kickos/sys/atomic.h>
 
@@ -77,7 +78,9 @@ namespace
     constexpr uint64_t SIE_SEIE = 1ull << INT_SUPERVISOR_EXTERNAL;
     constexpr uint64_t SIP_SSIP = 1ull << INT_SUPERVISOR_SOFTWARE;
 
-    constexpr int IRQ_LINES = 32;
+    constexpr int IRQ_LINES = KICKOS_MAX_IRQ;
+    constexpr uint32_t LINES_PER_WORD = 32;
+    constexpr uint32_t LINE_WORDS = (KICKOS_MAX_IRQ + LINES_PER_WORD - 1u) / LINES_PER_WORD;
 
     char const* interrupt_name(uint64_t code)
     {
@@ -115,6 +118,22 @@ namespace
     using kickos::Order;
     using RowWord = Atomic<uint32_t, Order::RELAXED>;
 
+    // A line's place in a set of LINE_WORDS words. Two values and no struct: gcc passes one through
+    // memory on the injection path.
+    uint32_t line_word(int line)
+    {
+        if constexpr (LINE_WORDS == 1)
+        {
+            return 0;
+        }
+        return static_cast<uint32_t>(line) / LINES_PER_WORD;
+    }
+
+    uint32_t line_bit(int line)
+    {
+        return 1u << (static_cast<uint32_t>(line) % LINES_PER_WORD);
+    }
+
     // One row per hart, every word written by its own hart alone. A line's state lives in the
     // row of the hart it is routed to (arch_irq_line_core), where every mask, unmask, clear and
     // raise lands. The row's thread-context and ISR-context writers are one hart and
@@ -128,10 +147,10 @@ namespace
     // A set bit in `unmasked` means unmasked, so zero is the arch.h reset state.
     struct alignas(KICKOS_DOORBELL_LINE) IrqRow
     {
-        RowWord unmasked;
-        RowWord pending;
+        RowWord unmasked[LINE_WORDS];
+        RowWord pending[LINE_WORDS];
         // A set, so two raises landing between dispatches both survive.
-        RowWord raised;
+        RowWord raised[LINE_WORDS];
     };
     IrqRow g_irq_row[KICKOS_NUM_CORES] = {};
 
@@ -145,7 +164,7 @@ namespace
     // takes them, so each word keeps one writer and a second raise before the take coalesces.
     struct alignas(KICKOS_DOORBELL_LINE) PostRow
     {
-        Atomic<uint32_t, Order::ACQUIRE | Order::RELEASE> to[KICKOS_NUM_CORES];
+        Atomic<uint32_t, Order::ACQUIRE | Order::RELEASE> to[KICKOS_NUM_CORES][LINE_WORDS];
     };
     PostRow g_posted[KICKOS_NUM_CORES] = {};
     PostRow g_acked[KICKOS_NUM_CORES] = {};
@@ -168,22 +187,22 @@ namespace
         return cell - 1u;
     }
 
-    void raise_here(IrqRow& row, uint32_t bit)
+    void raise_here(IrqRow& row, uint32_t word, uint32_t bit)
     {
-        row.raised = row.raised.load() | bit;
+        row.raised[word] = row.raised[word].load() | bit;
         __asm volatile("csrs sip, %0" ::"r"(SIP_SSIP) : "memory");
     }
 
     // A raise on a masked line latches one-deep and is redelivered at the unmask.
-    void inject_here(IrqRow& row, uint32_t bit)
+    void inject_here(IrqRow& row, uint32_t word, uint32_t bit)
     {
-        if ((row.unmasked.load() & bit) != 0u)
+        if ((row.unmasked[word].load() & bit) != 0u)
         {
-            raise_here(row, bit);
+            raise_here(row, word, bit);
         }
         else
         {
-            row.pending = row.pending.load() | bit;
+            row.pending[word] = row.pending[word].load() | bit;
         }
     }
 
@@ -191,15 +210,15 @@ namespace
     // raise publishes. Without a fence on both sides both reads may be stale at once: this finds
     // the line still owed and coalesces, the owner's handler reads the caller's state from
     // before the raise, and the driver sleeps for good.
-    __attribute__((always_inline)) inline void post_to(uint32_t hart, uint32_t me, uint32_t bit)
+    __attribute__((always_inline)) inline void post_to(uint32_t hart, uint32_t me, uint32_t word, uint32_t bit)
     {
-        uint32_t const posted = g_posted[me].to[hart].load();
+        uint32_t const posted = g_posted[me].to[hart][word].load();
         fence_store_load();
-        if (((posted ^ g_acked[hart].to[me].load()) & bit) != 0u)
+        if (((posted ^ g_acked[hart].to[me][word].load()) & bit) != 0u)
         {
             return;
         }
-        g_posted[me].to[hart] = posted ^ bit;
+        g_posted[me].to[hart][word] = posted ^ bit;
         kickos_rv64_doorbell_send(1u << hart);
     }
 
@@ -207,26 +226,29 @@ namespace
     // line masked here, as pending. Caller's interrupts masked.
     __attribute__((always_inline)) inline void take_posts(uint32_t me, IrqRow& row)
     {
-        uint32_t taken = 0u;
-        for (uint32_t from = 0; from < KICKOS_NUM_CORES; from++)
+        for (uint32_t word = 0; word < LINE_WORDS; word++)
         {
-            uint32_t const posted = g_posted[from].to[me].load();
-            uint32_t const owed = posted ^ g_acked[me].to[from].load();
-            if (owed != 0u)
+            uint32_t taken = 0u;
+            for (uint32_t from = 0; from < KICKOS_NUM_CORES; from++)
             {
-                g_acked[me].to[from] = posted;
-                // Pairs with post_to's fence: this store before any load the handler makes.
-                fence_store_load();
-                taken = taken | owed;
+                uint32_t const posted = g_posted[from].to[me][word].load();
+                uint32_t const owed = posted ^ g_acked[me].to[from][word].load();
+                if (owed != 0u)
+                {
+                    g_acked[me].to[from][word] = posted;
+                    // Pairs with post_to's fence: this store before any load the handler makes.
+                    fence_store_load();
+                    taken = taken | owed;
+                }
             }
+            uint32_t const now = taken & row.unmasked[word].load();
+            row.pending[word] = row.pending[word].load() | (taken & ~now);
+            row.raised[word] = row.raised[word].load() | now;
         }
-        uint32_t const now = taken & row.unmasked.load();
-        row.pending = row.pending.load() | (taken & ~now);
-        row.raised = row.raised.load() | now;
     }
 
-    // Takes this hart's whole set, posts included, and leaves it empty.
-    uint32_t take_raised(void)
+    // Delivers this hart's whole set, posts included, and leaves it empty.
+    void dispatch_raised(void)
     {
         uint32_t const me = arch_cpu_id();
         IrqRow& row = g_irq_row[me];
@@ -234,9 +256,19 @@ namespace
         {
             take_posts(me, row);
         }
-        uint32_t const taken = row.raised.load();
-        row.raised = 0u;
-        return taken;
+        for (uint32_t word = 0; word < LINE_WORDS; word++)
+        {
+            uint32_t raised = row.raised[word].load();
+            row.raised[word] = 0u;
+            for (uint32_t line = word * LINES_PER_WORD; raised != 0u; line++)
+            {
+                if ((raised & 1u) != 0u)
+                {
+                    kickos_isr_irq(static_cast<int>(line));
+                }
+                raised >>= 1;
+            }
+        }
     }
 
     [[noreturn]] void rv64_unexpected_interrupt(uint64_t scause)
@@ -498,7 +530,9 @@ void arch_irq_mask(int line)
     }
     arch_irq_state_t s = arch_irq_save();
     IrqRow& row = g_irq_row[arch_cpu_id()];
-    row.unmasked = row.unmasked.load() & ~(1u << line);
+    uint32_t const word = line_word(line);
+    uint32_t const bit = line_bit(line);
+    row.unmasked[word] = row.unmasked[word].load() & ~bit;
     arch_rv_hw_mask(line);
     arch_irq_restore(s);
 }
@@ -509,15 +543,16 @@ void arch_irq_unmask(int line)
     {
         return;
     }
-    uint32_t const bit = 1u << line;
+    uint32_t const word = line_word(line);
+    uint32_t const bit = line_bit(line);
     arch_irq_state_t s = arch_irq_save();
     arch_rv_hw_unmask(line);
     IrqRow& row = g_irq_row[arch_cpu_id()];
-    row.unmasked = row.unmasked.load() | bit;
-    if ((row.pending.load() & bit) != 0u)
+    row.unmasked[word] = row.unmasked[word].load() | bit;
+    if ((row.pending[word].load() & bit) != 0u)
     {
-        row.pending = row.pending.load() & ~bit;
-        raise_here(row, bit);
+        row.pending[word] = row.pending[word].load() & ~bit;
+        raise_here(row, word, bit);
     }
     arch_irq_restore(s);
 }
@@ -530,7 +565,8 @@ void arch_irq_clear_pending(int line)
     {
         return;
     }
-    uint32_t const bit = 1u << line;
+    uint32_t const word = line_word(line);
+    uint32_t const bit = line_bit(line);
     arch_irq_state_t s = arch_irq_save();
     uint32_t const me = arch_cpu_id();
     IrqRow& row = g_irq_row[me];
@@ -538,12 +574,15 @@ void arch_irq_clear_pending(int line)
     {
         take_posts(me, row);
     }
-    row.pending = row.pending.load() & ~bit;
-    row.raised = row.raised.load() & ~bit;
-    if (row.raised.load() != 0u)
+    row.pending[word] = row.pending[word].load() & ~bit;
+    row.raised[word] = row.raised[word].load() & ~bit;
+    for (uint32_t w = 0; w < LINE_WORDS; w++)
     {
-        // The take may have raised other lines, and only the dispatch delivers them.
-        __asm volatile("csrs sip, %0" ::"r"(SIP_SSIP) : "memory");
+        if (row.raised[w].load() != 0u)
+        {
+            // The take may have raised other lines, and only the dispatch delivers them.
+            __asm volatile("csrs sip, %0" ::"r"(SIP_SSIP) : "memory");
+        }
     }
     arch_irq_restore(s);
 }
@@ -554,7 +593,8 @@ bool arch_irq_inject(int irq)
     {
         return false;
     }
-    uint32_t const bit = 1u << irq;
+    uint32_t const word = line_word(irq);
+    uint32_t const bit = line_bit(irq);
     arch_irq_state_t s = arch_irq_save();
     uint32_t const me = arch_cpu_id();
     if constexpr (KICKOS_KERNEL_CORES > 1)
@@ -562,12 +602,12 @@ bool arch_irq_inject(int irq)
         uint32_t const hart = line_hart(irq);
         if (hart != me)
         {
-            post_to(hart, me, bit);
+            post_to(hart, me, word, bit);
             arch_irq_restore(s);
             return true;
         }
     }
-    inject_here(g_irq_row[me], bit);
+    inject_here(g_irq_row[me], word, bit);
     arch_irq_restore(s);
     return true;
 }
@@ -606,17 +646,20 @@ int arch_irq_line_core(int line)
 int kickos_rv64_inject_owed(void)
 {
     uint32_t const me = arch_cpu_id();
-    if (g_irq_row[me].raised.load() != 0u)
+    for (uint32_t word = 0; word < LINE_WORDS; word++)
     {
-        return 1;
-    }
-    if constexpr (KICKOS_KERNEL_CORES > 1)
-    {
-        for (uint32_t from = 0; from < KICKOS_NUM_CORES; from++)
+        if (g_irq_row[me].raised[word].load() != 0u)
         {
-            if (g_posted[from].to[me].load() != g_acked[me].to[from].load())
+            return 1;
+        }
+        if constexpr (KICKOS_KERNEL_CORES > 1)
+        {
+            for (uint32_t from = 0; from < KICKOS_NUM_CORES; from++)
             {
-                return 1;
+                if (g_posted[from].to[me][word].load() != g_acked[me].to[from][word].load())
+                {
+                    return 1;
+                }
             }
         }
     }
@@ -662,16 +705,7 @@ void kickos_rv64_isr_dispatch(void* frame)
 #endif
         // Fourth, every line in the set: two raises can land between dispatches, and a line
         // left in the set with the cause already cleared is a driver that never wakes.
-        uint32_t raised = take_raised();
-        for (int line = 0; line < IRQ_LINES and raised != 0; line++)
-        {
-            uint32_t const bit = 1u << line;
-            if ((raised & bit) != 0)
-            {
-                raised &= ~bit;
-                kickos_isr_irq(line);
-            }
-        }
+        dispatch_raised();
         return;
     }
     if (code == INT_SUPERVISOR_EXTERNAL)
