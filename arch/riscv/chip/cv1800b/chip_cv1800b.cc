@@ -1,0 +1,281 @@
+// SPDX-License-Identifier: CECILL-C
+// Copyright (c) 2026 Philippe Leduc
+//
+// Sophgo CV1800B, on its C906 main core. "datasheet" below is the CV1800B/CV1801B preliminary
+// datasheet, "C906" the XuanTie C906 user manual (openc906, 2024-06-27).
+//
+// THE MMIO ADDRESSES BELOW ARE VIRTUAL: KICKOS_RV64_VA_BASE plus the physical address, the same
+// delta the kernel window uses (rv64_start.inc). Every leaf that names them is U-clear.
+
+#include <kickos/arch/arch.h>
+#include <arch_reboot_tail.h>
+#include <kickos/diag.h>
+#include <kickos/arch/console_poll.h>
+#include "crt_tail.h"
+#include "rv64_plic.h"
+#include <kickos/console_tx.h>
+#include <kickos/io/mmio.h>
+#include <kickos/sys/abi.h>
+#include <kickos/arch/clk_q32.h> // KICKOS_NS_PER_SEC (canonical 1e9 ns/sec)
+#include <kickos/chip_limits.h>
+#include <kickos/chip_mmap.h>
+
+#include <stdint.h>
+
+#include "boot_layout.ld.h"
+#include "regs/ns16550.h"
+
+#if KICKOS_NUM_CORES != 1
+#error "the CV1800B's second C906 is no peer of the first: one core per kernel"
+#endif
+
+extern "C"
+{
+    void kickos_rv64_init(void);
+
+    extern uint64_t kickos_rv64_root[];
+
+    void kickos_rv64_aspace_boot(uint64_t* boot_root, uintptr_t window_delta,
+                                 arch_phys_addr_t pa_lo, arch_phys_addr_t pa_hi,
+                                 unsigned phys_bits);
+
+    extern uintptr_t _sidata, _sdata, _edata, _sbss, _ebss;
+
+    // The app's zero range, in the app's own VIRTUAL addresses: no space maps that half yet, so
+    // Reset_Handler reaches it through the kernel's alias of the same frames.
+    extern uintptr_t __kickos_appbss_start[], __kickos_appbss_end[];
+}
+
+namespace
+{
+    // LINK-TIME WORDS, VOLATILE: kernel text must not materialise an app-half address, and a
+    // missed one links silently (tests/static/check_riscv_kernel_apphalf.sh).
+    uintptr_t* const volatile g_appbss_lo = __kickos_appbss_start;
+    uintptr_t* const volatile g_appbss_hi = __kickos_appbss_end;
+
+    constexpr uintptr_t DEV_VA = KICKOS_RV64_VA_BASE;
+
+    namespace ns = kickos::ns16550;
+    constexpr uintptr_t UART0_PA = KICKOS_RV64_UART0_PA;
+    constexpr uintptr_t UART0_BASE = DEV_VA + UART0_PA;
+    constexpr uintptr_t UART_LSR = UART0_BASE + ns::REG_LSR;
+    constexpr uint32_t UART_POLL_BOUND = KICKOS_RV64_UART_POLL_BOUND;
+
+    int ns16550_tx_slot_free(void) { return (r32(UART_LSR) & ns::LSR_THRE) != 0; }
+    void ns16550_tx_push(uint8_t b) { r32(UART0_BASE + ns::REG_THR) = b; }
+    void ns16550_tx_irq_enable(void) {}
+    void ns16550_tx_irq_disable(void) {}
+
+    constexpr uintptr_t CONSOLE_WIN_BASE = UART0_PA;
+    constexpr size_t CONSOLE_WIN_SIZE = KICKOS_LAYOUT_UART0_SIZE;
+
+    // The divisor the loader left, captured by Reset_Handler. Both zero = not captured.
+    uint32_t g_console_dll = 0;
+    uint32_t g_console_dlm = 0;
+
+    console_tx_backend const ns16550_console_backend = {
+        ns16550_tx_slot_free, ns16550_tx_push, ns16550_tx_irq_enable, ns16550_tx_irq_disable,
+        &kickos_console_tx_storage};
+
+    namespace plic = kickos::rv64::plic;
+    constexpr uintptr_t PLIC_BASE = DEV_VA + KICKOS_LAYOUT_PLIC_BASE;
+    constexpr uint32_t PLIC_SOURCES = 101; // datasheet, Table 3-5
+    constexpr uint32_t PLIC_CONTEXT = 1;   // hart 0's supervisor context (C906, 10.1)
+
+    constexpr uint64_t TIME_HZ = KICKOS_CHIP_TIMEBASE_HZ;
+    constexpr uint64_t NS_PER_TICK = kickos::KICKOS_NS_PER_SEC / TIME_HZ;
+    static_assert(kickos::KICKOS_NS_PER_SEC % TIME_HZ == 0,
+                  "a timebase that does not divide a second exactly makes NS_PER_TICK lossy");
+
+    // The supervisor comparator (C906, 9.1), two words: STIP is `time > STIMECMP`.
+    constexpr uintptr_t STIMECMPL = DEV_VA + KICKOS_RV64_CLINT_PA + 0xD000;
+    constexpr uintptr_t STIMECMPH = STIMECMPL + 4;
+    constexpr uint32_t STIMECMP_NEVER = 0xFFFFFFFFu;
+
+    // Without it the core still sees the interrupt a store to the comparator has just withdrawn.
+    void stimecmp_settle(void)
+    {
+        __asm volatile("fence iorw, iorw" ::: "memory");
+    }
+
+    // WDT0, whose timeout resets the system (datasheet, 3.8.6).
+    constexpr uintptr_t WDT_CR = DEV_VA + KICKOS_LAYOUT_WDT0_BASE;
+    constexpr uintptr_t WDT_TORR = WDT_CR + 0x04;
+    constexpr uintptr_t WDT_CRR = WDT_CR + 0x0C;
+    constexpr uint32_t WDT_CR_ENABLE = 1u << 0;
+    constexpr uint32_t WDT_CR_PULSE_256 = 7u << 2;
+    constexpr uint32_t WDT_TORR_SHORTEST = 0; // 2^16 cycles of the 25 MHz crystal, 2.6 ms
+    constexpr uint32_t WDT_CRR_RESTART = 0x76;
+}
+
+extern "C"
+{
+
+// An entry carries no memory type: rv64_start.inc's chip step clears mxstatus.MAEE.
+bool arch_aspace_entry_memtype(void)
+{
+    return false;
+}
+
+void arch_init(void)
+{
+    // Ahead of kickos_rv64_init, which enables sie.STIE: a comparator the loader left in the past
+    // would interrupt with no deadline set.
+    arch_timer_disarm();
+
+    kickos_rv64_init();
+
+    kickos_rv64_aspace_boot(kickos_rv64_root, KICKOS_RV64_VA_BASE,
+                            KICKOS_RV64_DRAM_BASE,
+                            KICKOS_RV64_DRAM_BASE + KICKOS_RV64_KERNEL_WINDOW_SIZE,
+                            KICKOS_RV64_PHYS_ADDR_BITS);
+}
+
+uint64_t arch_clock_now(void)
+{
+    uint64_t t = 0;
+    __asm volatile("csrr %0, time" : "=r"(t));
+    return t * NS_PER_TICK;
+}
+
+// Dividing rather than multiplying keeps a UINT64_MAX deadline from overflowing. The high word is
+// parked first, so no pair of old and new halves is a deadline already past.
+void arch_timer_arm(uint64_t deadline_ns)
+{
+    uint64_t const ticks = deadline_ns / NS_PER_TICK;
+    r32(STIMECMPH) = STIMECMP_NEVER;
+    r32(STIMECMPL) = static_cast<uint32_t>(ticks);
+    r32(STIMECMPH) = static_cast<uint32_t>(ticks >> 32);
+    stimecmp_settle();
+}
+
+void arch_timer_disarm(void)
+{
+    r32(STIMECMPH) = STIMECMP_NEVER;
+    r32(STIMECMPL) = STIMECMP_NEVER;
+    stimecmp_settle();
+}
+
+bool arch_console_write_sync(char const* buf, size_t n)
+{
+    return kickos::console_poll::write<ns16550_tx_slot_free, ns16550_tx_push>(buf, n);
+}
+
+console_tx_backend const* arch_console_tx_backend(int* irq_line)
+{
+    *irq_line = -1; // no TX line is routed through the PLIC; the producer drains
+    return &ns16550_console_backend;
+}
+
+// TEMT: the FIFO and the shift register are both idle.
+void arch_console_flush_sync(void)
+{
+    uint32_t spin = 0;
+    while ((r32(UART_LSR) & ns::LSR_TEMT) == 0 and spin < UART_POLL_BOUND)
+    {
+        spin++;
+    }
+}
+
+void arch_console_reclaim_window(uintptr_t* base, size_t* size)
+{
+    *base = CONSOLE_WIN_BASE;
+    *size = CONSOLE_WIN_SIZE;
+}
+
+// Panic-path reclaim: absolute stores only, no read-modify-write, safe to repeat from a nested
+// fault. Each store clears a state that stops the polled writer or garbles its bytes.
+void arch_console_reclaim(void)
+{
+    r32(UART0_BASE + ns::REG_IER) = 0;
+    r32(UART0_BASE + ns::REG_MCR) = ns::MCR_DTR | ns::MCR_RTS; // loopback holds the pin at mark
+    r32(UART0_BASE + ns::REG_FCR) = ns::FCR_ENABLE; // no reset: bytes already queued still leave
+    if (g_console_dll != 0 or g_console_dlm != 0)
+    {
+        r32(UART0_BASE + ns::REG_LCR) = ns::LCR_DLAB | ns::LCR_WLS_8;
+        r32(UART0_BASE + ns::REG_DLL) = g_console_dll;
+        r32(UART0_BASE + ns::REG_DLM) = g_console_dlm;
+    }
+    // Clears DLAB (THR reads as the divisor) and break (the pin held at space).
+    r32(UART0_BASE + ns::REG_LCR) = ns::LCR_WLS_8;
+}
+
+int arch_rv_hw_init(void)
+{
+    plic::init(PLIC_BASE, PLIC_CONTEXT, KICKOS_IRQ_FREE_BASE, PLIC_SOURCES);
+    return 1;
+}
+
+void arch_rv_hw_mask(int line)
+{
+    plic::line_mask(PLIC_BASE, PLIC_CONTEXT, KICKOS_IRQ_FREE_BASE, line);
+}
+
+void arch_rv_hw_unmask(int line)
+{
+    plic::line_unmask(PLIC_BASE, PLIC_CONTEXT, KICKOS_IRQ_FREE_BASE, line);
+}
+
+int arch_rv_hw_take(void)
+{
+    return plic::line_take(PLIC_BASE, PLIC_CONTEXT);
+}
+
+// Nothing on this board stops the machine, so it waits for a reset.
+void arch_shutdown(int status)
+{
+    (void)status;
+    __asm volatile("csrci sstatus, 0x2" ::: "memory");
+    while (true)
+    {
+        __asm volatile("wfi");
+    }
+}
+
+int arch_reboot(uint32_t outcome)
+{
+    if (outcome != KOS_SHUTDOWN_REBOOT)
+    {
+        return -KOS_ENOSYS;
+    }
+    __asm volatile("csrci sstatus, 0x2" ::: "memory");
+    r32(WDT_TORR) = WDT_TORR_SHORTEST;
+    r32(WDT_CR) = WDT_CR_PULSE_256 | WDT_CR_ENABLE;
+    r32(WDT_CRR) = WDT_CRR_RESTART;
+    kickos::arch::reset_settle();
+    kickos::arch::reboot_failed(kickos::diag::kResetNotTaken);
+}
+
+void Reset_Handler(void)
+{
+    uintptr_t* src = &_sidata;
+    uintptr_t* dst = &_sdata;
+    while (dst < &_edata)
+    {
+        *dst++ = *src++;
+    }
+    for (uintptr_t* b = &_sbss; b < &_ebss; b++)
+    {
+        *b = 0;
+    }
+    // The app's .bss is NOLOAD and owes a zero, taken through the kernel window rather than at
+    // the app virtual address, which no root maps yet.
+    uintptr_t const app_alias = KICKOS_RV64_APP_LOAD_DELTA + KICKOS_RV64_VA_BASE;
+    uintptr_t* const abss = reinterpret_cast<uintptr_t*>(
+        reinterpret_cast<uintptr_t>(g_appbss_lo) + app_alias);
+    uintptr_t* const abss_end = reinterpret_cast<uintptr_t*>(
+        reinterpret_cast<uintptr_t>(g_appbss_hi) + app_alias);
+    for (uintptr_t* b = abss; b < abss_end; b++)
+    {
+        *b = 0;
+    }
+    arch_console_flush_sync();
+    uint32_t const lcr = r32(UART0_BASE + ns::REG_LCR);
+    r32(UART0_BASE + ns::REG_LCR) = lcr | ns::LCR_DLAB;
+    g_console_dll = r32(UART0_BASE + ns::REG_DLL);
+    g_console_dlm = r32(UART0_BASE + ns::REG_DLM);
+    r32(UART0_BASE + ns::REG_LCR) = lcr;
+    kickos_crt_tail();
+}
+
+}

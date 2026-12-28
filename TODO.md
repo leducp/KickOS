@@ -658,6 +658,19 @@ Owed to a real part:
 - [ ] The 16550's flush asleep on TEMT for a FIFO still shifting, its divisor read through DLAB under a
       live transmitter, a boot that programmed no divisor, and stick parity.
 
+### Milk-V Duo (milkv-duo), CV1800B
+
+- [ ] **Device interrupts.** The RV64 backend keeps 32 lines (`IRQ_LINES`, `arch_rv64imac.cc`), one word per hart,
+      and the part has 101 PLIC sources: UART0's is 44. Widen the line set, then name each device's line in
+      `platform/cv1800b/chip.yaml`.
+- [ ] **The UART driver, then the other devices.** The packaged 16550 engine reads registers one byte apart, and
+      this part seats them four apart, 32 bits wide.
+- [ ] The pads: `chip.yaml` names no pin, and the console keeps the function the loader gave its own.
+- [ ] `userbench` on the board.
+- [ ] The second C906, as an AMP node (`roadmap.md`).
+- [ ] **A restart from the host.** The board's RUN pad stops the part, and a pulse did not start it again. Until
+      then a run is bounded by a watchdog started from U-Boot (`tools/uboot-load.py --before`).
+
 ### AArch64: any real Cortex-A53, or a later core where named
 
 - [ ] A table detach and a space destroy flush every core's TLB (`invalidate_all` in `aspace_armv8a.cc`).

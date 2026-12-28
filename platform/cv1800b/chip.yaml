@@ -1,0 +1,39 @@
+# SPDX-License-Identifier: CECILL-C
+# Copyright (c) 2026 Philippe Leduc
+#
+# Sophgo CV1800B. Values from the CV1800B/CV1801B preliminary datasheet, whose running header names
+# the CV1835, and from the XuanTie C906 user manual. The datasheet's memory map calls the core's own
+# block reserved: its base is what the part's mapbaddr register reads (C906, 16.1.7.9).
+
+version: 1
+chip: cv1800b
+manual: "CV1800B/CV1801B Preliminary Datasheet (full); XuanTie C906 user manual (openc906, 2024-06-27)"
+arch: rv64imac
+
+# Sv39 is the C906's one paging mode. An entry carries no memory type here: the vendor's extension
+# that gives it one is off (arch/riscv/chip/cv1800b/startup.S).
+protection: { unit: mmu, page: 0x1000, covers_devices: true, memory_type: false }
+
+# The main core alone: the second C906 has no MMU documented and shares no cache with it.
+cores: { count: [1, 1] }
+
+timebase: { hz: { value: 25000000, ref: "measured against U-Boot's timer; the 25 MHz crystal of the board's schematic" } }
+family: none
+exits_on_fault: false
+
+# Software lines alone. The part's 101 PLIC sources (Table 3-5, p.115) run past the 32 lines the
+# rv64imac backend keeps, UART0's 44 among them, so no device names a line.
+interrupts: { count: 32, free_from: 1 }
+
+devices:
+  uart0: # the console
+    window: [0x04140000, 0x10000]
+    ref: "1.5 Memory map, p.31"
+  # Its timeout resets the system.
+  wdt0: { window: [0x03010000, 0x1000], owner: kernel, ref: "Table 3-8 WDT register overview, p.190" }
+
+  plic: { window: [0x70000000, 0x4000000], owner: kernel, ref: "C906 user manual, 10.1; mapbaddr" }
+  clint: { window: [0x74000000, 0x10000], owner: kernel, ref: "C906 user manual, 9.1; mapbaddr" }
+
+memory:
+  dram: { base: 0x80000000, size: 0x4000000, ref: "1.5 Memory map, p.33; the 64 MB in the package" }

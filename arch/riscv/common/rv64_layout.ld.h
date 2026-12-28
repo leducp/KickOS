@@ -1,0 +1,77 @@
+/* SPDX-License-Identifier: CECILL-C
+ * Copyright (c) 2026 Philippe Leduc
+ *
+ * The memory layout every RV64 chip links and boots by. Plain integer constants only: read by both
+ * rv64imac.ld.h and rv64_start.inc. A chip's own boot_layout.ld.h includes this and adds:
+ *
+ *   KICKOS_RV64_PHYS_ADDR_BITS      the physical extent the part implements
+ *   KICKOS_RV64_UART_STRIDE         bytes from one 16550 register to the next: 1, read as bytes,
+ *                                   or 4, read as words
+ *   KICKOS_RV64_CLINT_PA            the CLINT
+ *   KICKOS_RV64_SSTC                1 where the timer is Sstc's stimecmp, else 0
+ *   KICKOS_RV64_CHIP_INIT           1 where startup.S defines rv64_chip_machine_init, else 0
+ *   KICKOS_RV64_MMIO_GIGAPAGES      how many 1 GiB leaves from physical 0 hold the devices
+ *   KICKOS_RV64_TEST_FINISHER_PA    the test finisher, left undefined on a part with none
+ */
+#ifndef KICKOS_ARCH_RISCV_COMMON_RV64_LAYOUT_LD_H
+#define KICKOS_ARCH_RISCV_COMMON_RV64_LAYOUT_LD_H
+
+#include <board_pins.h>
+#include <chip_layout.h>
+
+/* The image's share of the part's DRAM. */
+#define KICKOS_RV64_DRAM_BASE KICKOS_LAYOUT_DRAM_BASE
+#define KICKOS_RV64_DRAM_SIZE KICKOS_LAYOUT_DRAM_SIZE
+
+/* VA = PA + this, so kernel text links at 0xFFFFFFFF_80000000. The top 2 GiB is the one base
+ * the prebuilt medlow libc and libgcc multilibs link against, and it is canonical at every
+ * paging mode the Kconfig choice offers.
+ */
+#define KICKOS_RV64_VA_BASE 0xFFFFFFFF00000000
+
+/* The console, the board's, physical: reached untranslated before paging is on, and at
+ * KICKOS_RV64_VA_BASE plus this once it is.
+ *
+ * The paging mode is a Kconfig choice and lives in <kickos/arch/rv64_paging.h>, which this file
+ * may not include: the linker script reads it with no arch include directory.
+ */
+#define KICKOS_RV64_UART0_PA         KICKOS_BOARD_CONSOLE_BASE
+
+/* The boot/trap stack reservation below _estack, SPLIT PER HART: a secondary runs its early
+ * supervisor C and its park loop on one of these before it reaches an idle thread's stack, and
+ * an interrupt taken while parked builds its frame there too. Hart N's top is _estack minus N
+ * strides, so hart 0 keeps the top of RAM and the one-core carve is the whole reservation.
+ */
+#define KICKOS_RV64_BOOT_STACK_SIZE 0x10000
+#define KICKOS_RV64_HART_STACK_STRIDE (KICKOS_RV64_BOOT_STACK_SIZE / KICKOS_NUM_CORES)
+#define KICKOS_RV64_UART_POLL_BOUND  100000
+/* The app's half. Its text, rodata, data and bss link at KICKOS_RV64_APP_VA_BASE, which a
+ * per-space root names and the boot root leaves empty. Image 0 links low and loads high over
+ * one uniform delta, KICKOS_RV64_APP_LOAD_DELTA.
+ *
+ * The base is one whole level-2 slot, index 1, empty at every level in the boot tables, so a
+ * space built by copying the boot root owns the subtree under it outright.
+ */
+#define KICKOS_RV64_APP_VA_BASE  0x40000000
+#define KICKOS_RV64_APPTEXT_SIZE 0x00100000
+#define KICKOS_RV64_APPDATA_SIZE 0x00100000
+
+/* The kernel's share of DRAM below the app's load window: text, rodata, the ctor arrays, the
+ * TLS template and the boot page tables. Also the write-execute boundary: startup.S maps
+ * exactly this much read-execute and everything above it read-write, so the value must be a
+ * whole number of 2 MiB level-1 leaves, which that file refuses at assembly time.
+ */
+#define KICKOS_RV64_KTEXT_SIZE 0x00200000
+
+/* The app's load window sits directly above the kernel's, so one delta covers both app regions;
+ * added again to KICKOS_RV64_VA_BASE it names the kernel's own alias of that frame.
+ */
+#define KICKOS_RV64_APP_LMA_BASE   (KICKOS_RV64_DRAM_BASE + KICKOS_RV64_KTEXT_SIZE)
+#define KICKOS_RV64_APP_LOAD_DELTA (KICKOS_RV64_APP_LMA_BASE - KICKOS_RV64_APP_VA_BASE)
+
+/* The span of output addresses the kernel-window level-2 slot covers, so an address in it is
+ * reached by adding KICKOS_RV64_VA_BASE. startup.S checks this against the slot's own span.
+ */
+#define KICKOS_RV64_KERNEL_WINDOW_SIZE 0x40000000
+
+#endif

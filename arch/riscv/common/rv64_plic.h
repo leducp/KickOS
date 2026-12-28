@@ -5,14 +5,14 @@
 // them. Register facts: RISC-V Platform-Level Interrupt Controller Specification 1.0.0, chapters
 // 3 (memory map) and 4 to 9.
 
-#ifndef KICKOS_ARCH_RISCV_CHIP_VIRT_RV64_PLIC_H
-#define KICKOS_ARCH_RISCV_CHIP_VIRT_RV64_PLIC_H
+#ifndef KICKOS_ARCH_RISCV_COMMON_RV64_PLIC_H
+#define KICKOS_ARCH_RISCV_COMMON_RV64_PLIC_H
 
 #include <kickos/io/mmio.h>
 
 #include <stdint.h>
 
-namespace kickos::virt_rv64::plic
+namespace kickos::rv64::plic
 {
     constexpr uintptr_t PRIORITY = 0x000000;
     constexpr uintptr_t ENABLE = 0x002000;

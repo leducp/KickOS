@@ -222,6 +222,9 @@ def main(argv):
     parser.add_argument("--staging", type=lambda text: int(text, 0),
                         help="where the compressed image lands (default: just above the image)")
     parser.add_argument("--wait", type=int, default=60, help="seconds to wait for the prompt")
+    parser.add_argument("--before", metavar="COMMAND", action="append", default=[],
+                        help="a U-Boot command to run once the image is in place, as one that "
+                             "starts a watchdog; may be given more than once")
     parser.add_argument("--no-console", action="store_true",
                         help="return once the image is started, instead of printing its console")
     args = parser.parse_args(argv)
@@ -245,6 +248,8 @@ def main(argv):
             send_serial(uboot, data, staging)
         say("%d bytes sent in %.1f s" % (len(data), time.monotonic() - start))
         uboot.must("unzip 0x%x 0x%x" % (staging, image.base), 30)
+        for command in args.before:
+            uboot.must(command)
         prepare_caches(uboot, image.machine)
         uboot.port.write(b"go 0x%x\r" % image.entry)
         text, found = uboot.wait(rb"## Starting application at[^\n]*\n", 5)

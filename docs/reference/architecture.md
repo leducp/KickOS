@@ -83,7 +83,7 @@ nothing loads a program yet.
 isolates on an MPU (PMSA, no address translation), and the **Domain / address-space seam is kept
 backend-agnostic** so that a **VMSA (page-table / MMU)** backend slots in behind the same
 abstraction. **Three such backends ship**: `armv8a` on `virt_arm64` and `imx8mp` (VMSAv8,
-EL0/EL1, a fixed granule and level count), `rv64imac` on `virt_rv64` (Sv39 or Sv48, selected per
+EL0/EL1, a fixed granule and level count), `rv64imac` on `cv1800b` (Sv39) and `virt_rv64` (Sv39 or Sv48, selected per
 config variant) and `x86_64` on `q35`. A chip declares which family it is by its chip file's
 protection unit, a region unit or `mmu`, never both, and the configure holds Kconfig's selection
 to it. What has NOT been witnessed is a translating backend on real application-class silicon:

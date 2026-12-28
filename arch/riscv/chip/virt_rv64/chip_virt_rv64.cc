@@ -20,6 +20,7 @@
 #include <kickos/diag.h>
 #include <kickos/arch/console_poll.h>
 #include "crt_tail.h"
+#include "rv64_plic.h"
 #include <kickos/console_tx.h>
 #include <kickos/io/mmio.h>
 #include <kickos/sys/abi.h>
@@ -32,7 +33,6 @@
 #include <stdint.h>
 
 #include "boot_layout.ld.h"
-#include "plic.h"
 #include "regs/ns16550.h"
 
 extern "C"
@@ -94,7 +94,7 @@ namespace
     uint8_t g_console_dll = 0;
     uint8_t g_console_dlm = 0;
 
-    namespace plic = kickos::virt_rv64::plic;
+    namespace plic = kickos::rv64::plic;
     constexpr uintptr_t PLIC_BASE = DEV_VA + KICKOS_LAYOUT_PLIC_BASE;
     // `riscv,ndev` of the device tree QEMU publishes.
     constexpr uint32_t PLIC_SOURCES = 95;

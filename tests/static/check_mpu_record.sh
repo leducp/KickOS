@@ -91,13 +91,13 @@ DEFN_RE='^[[:space:]]*(static[[:space:]]+)?bool[[:space:]]+g_mpu_held_valid'
 
 # A WRITER THAT KEEPS NO RECORD, each with the reason it is allowed to. Both fields are read:
 # a path with no reason is refused by the loader.
-EXEMPT_PATHS='arch/riscv/rv32imac/arch_rv32imac.cc arch/riscv/chip/virt_rv64/startup.S'
+EXEMPT_PATHS='arch/riscv/rv32imac/arch_rv32imac.cc arch/riscv/common/rv64_start.inc'
 exempt_reason() { # <path>
     case "$1" in
     arch/riscv/rv32imac/arch_rv32imac.cc)
         echo "PMP stays a TOTAL commit: the eight pmpaddr CSRs are individually addressable, but a per-entry skip spends a load and a taken branch where the write spends a load and a csrw, so it costs more than it saves (measured at M8.11)"
         ;;
-    arch/riscv/chip/virt_rv64/startup.S)
+    arch/riscv/common/rv64_start.inc)
         echo "rv64 is a TRANSLATING backend: kickos_arch_mpu_commit is empty and no descriptor set is ever programmed, so this boot PMP write has no record to fall out of step with"
         ;;
     *)

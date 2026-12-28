@@ -52,6 +52,12 @@
       "cacheVariables": { "KICKOS_TEST_SHAPE": "cores", "KICKOS_CONFIG_VARIANT": "smp2" }
     },
     {
+      "name": "milkv-duo",
+      "displayName": "Milk-V Duo 64 MB (Sophgo CV1800B, C906 RV64)",
+      "inherits": "riscv-base",
+      "cacheVariables": { "KICKOS_BOARD": "milkv-duo" }
+    },
+    {
       "name": "esp32c6-wroom",
       "displayName": "ESP32-C6-WROOM-1 (RISC-V RV32IMAC)",
       "inherits": "riscv-base",
@@ -83,6 +89,7 @@
     { "name": "qemu-riscv64-sv48", "configurePreset": "qemu-riscv64-sv48" },
     { "name": "qemu-riscv64-smp", "configurePreset": "qemu-riscv64-smp" },
     { "name": "qemu-riscv64-smp2", "configurePreset": "qemu-riscv64-smp2" },
+    { "name": "milkv-duo", "configurePreset": "milkv-duo" },
     { "name": "esp32c6-wroom", "configurePreset": "esp32c6-wroom" },
     { "name": "esp32c6-wroom-flat", "configurePreset": "esp32c6-wroom-flat" },
     { "name": "esp32c6-wroom-amp2-n0", "configurePreset": "esp32c6-wroom-amp2-n0" },
