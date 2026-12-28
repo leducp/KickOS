@@ -45,7 +45,7 @@ instruction runs, the core already has a stack and knows where the code starts.
 The table is plain data in a section called `.isr_vector`. The linker script places that
 section first in flash (`.isr_vector ORIGIN(FLASH)`), at address 0 on this machine. The first
 16 words are the same on every ARMv7-M chip, so they come from one shared macro. After them come
-the 48 device interrupt lines. All but one point at one generic entry, `kickos_arm_default_irq`,
+the 32 device interrupt lines. All but one point at one generic entry, `kickos_arm_default_irq`,
 which turns an interrupt into a kernel event ([07](07-interrupt-to-a-driver.md)). The exception is
 line 10, the dual timer's, which goes to `kickos_mps2_clock_isr` and keeps the clock counting
 (Stop 11).

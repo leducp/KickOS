@@ -564,7 +564,7 @@ class Generated(unittest.TestCase):
                 with self.subTest(chip=name, line=line):
                     self.assertIn(line, text)
 
-    def test_the_lines_an_app_may_take_are_none_of_the_kernels(self):
+    def test_the_lines_an_app_may_take_are_no_devices(self):
         with open(os.path.join(USER_INCLUDE, "kickos", "sys", "irq_free.h"), encoding="ascii") as stream:
             default = int(re.search(r"#define KICKOS_IRQ_FREE_BASE (\d+)", stream.read()).group(1))
         for name, arch in sorted(ARCHES.items()):
@@ -577,8 +577,12 @@ class Generated(unittest.TestCase):
                 last = first + 7
             kernel = [line for when in (None, "doorbell") for line in chip.kernel_lines(view, when)
                       if first <= int(line.split("=")[1]) <= last]
+            taken = ["%s.%s=%d" % (device.name, line, number + k) for device in view.chip.devices.values()
+                     for line, number in device.sources.items() for k in range(device.count or 1)
+                     if first <= number + k <= last or stated.get("soft_only_from", stated["count"]) <= number + k]
             with self.subTest(chip=name):
                 self.assertEqual(kernel, [])
+                self.assertEqual(taken, [])
                 self.assertLess(last, stated["count"])
 
     def test_a_board_files_memory_joins_its_chips(self):

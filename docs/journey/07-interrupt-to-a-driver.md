@@ -29,8 +29,8 @@ answers line `-1`). There is no driver for the MPS2 UART under `system/driver/`.
 What does run on qemu is the **self-test** (`user/apps/common/selftest/main.cc`), and one of its
 arms, `t_irqdrv`, is a complete userspace driver with a pretend device:
 
-- the **interrupt line** is real: NVIC line 12 (`KICKOS_IRQ_FREE_BASE + 1`; the base is the
-  chip file's `free_from: 11` in `platform/mps2/chip.yaml`, generated into `chip_limits.h`), with
+- the **interrupt line** is real: NVIC line 13 (`KICKOS_IRQ_FREE_BASE + 1`; the base is the
+  chip file's `free_from: 12` in `platform/mps2/chip.yaml`, generated into `chip_limits.h`), with
   its real vector, its real enable and pending bits, and the kernel's real entry path;
 - the **device** is a 16-byte block of RAM, granted to the driver as its data region together
   with the two semaphores the driver posts;
@@ -67,7 +67,7 @@ The arm, trimmed:
     }
 ```
 
-`main` claims line 12 (`TAP_ASK_LINE`), creates a notification and attaches the line to it
+`main` claims line 13 (`TAP_ASK_LINE`), creates a notification and attaches the line to it
 (`notify_for_line`), arms the line, spawns `irqdrv` with a wait-only copy of the line
 capability, the notification, and a memory window over a 24-byte block, then three times writes
 `0x100 + i` into word 0 and raises the line. The driver reads the block's address from its
@@ -96,7 +96,7 @@ recipes are written.
 
 On Cortex-M the **vector table** is an array of addresses. Entry 0 is the initial stack pointer,
 entries 1 to 15 are the core's own exceptions, and entry `16 + n` is the handler for NVIC
-line `n`. On the MPS2 machines every one of the 48 device lines but one gets the same handler, written by one macro:
+line `n`. On the MPS2 machines every one of the 32 device lines but one gets the same handler, written by one macro:
 
 ```
     KICKOS_DEVICE_VECTORS KICKOS_LAYOUT_LINE_DUALTIMER_IRQ, KICKOS_VECTOR(kickos_mps2_clock_isr) /* dual timer 1 (clock wrap) */
@@ -104,8 +104,8 @@ line `n`. On the MPS2 machines every one of the 48 device lines but one gets the
 
 The one exception is line 10, the dual timer the kernel's clock counts on: its wrap interrupt goes
 to the chip's own handler, `kickos_mps2_clock_isr` in `arch/arm/chip/mps2/chip_mps2.cc`. The
-kernel owns that line, and a claim of it is refused. That is why the lines free for an app start
-at 11.
+kernel owns that line, and a claim of it is refused. The lines free for an app start at 12, past
+that one and the first line of the machine's SPI controllers.
 
 `kickos_arm_default_irq` finds out which line it is serving from the `IPSR` register, which holds
 the number of the exception being handled, and subtracts 16:
@@ -129,13 +129,13 @@ edits its own `startup.S`; the kernel does not care which vector it came through
 line.
 
 **Try it:** right after `target remote`, before any `continue`. The table starts at address 0
-(`VTOR`, at `0xE000ED08`, reads 0), so line 12's entry is at `(16 + 12) * 4 = 0x70`, and line
+(`VTOR`, at `0xE000ED08`, reads 0), so line 13's entry is at `(16 + 13) * 4 = 0x74`, and line
 10's at `0x68`:
 
 ```
-(gdb) x/wx 0x70
-0x70 <g_isr_vector+112>:	0x00000871
-(gdb) info symbol *(unsigned *)0x70
+(gdb) x/wx 0x74
+0x74 <g_isr_vector+116>:	0x00000871
+(gdb) info symbol *(unsigned *)0x74
 kickos_arm_default_irq + 1 in section .text
 (gdb) info symbol *(unsigned *)0x68
 kickos_mps2_clock_isr + 1 in section .text
@@ -179,13 +179,13 @@ A row is then taken in one of two ways, the **two tiers**:
   the interrupt into an event that wakes a thread. This is the tier of every userspace driver, and
   the rest of this chapter.
 
-**Try it:** stop after the claim (Stop 3 shows how), then compare row 12 with an unclaimed row:
+**Try it:** stop after the claim (Stop 3 shows how), then compare row 13 with an unclaimed row:
 
 ```
-(gdb) p/x kickos::detail::g_instance.per_instance[0].irq_table[12]
-$5 = {handler = 0xb0e5, arg = 0x20005c64}
 (gdb) p/x kickos::detail::g_instance.per_instance[0].irq_table[13]
-$6 = {handler = 0xb085, arg = 0xd}
+$5 = {handler = 0xb0e5, arg = 0x20005c64}
+(gdb) p/x kickos::detail::g_instance.per_instance[0].irq_table[14]
+$6 = {handler = 0xb085, arg = 0xe}
 (gdb) info symbol 0xb0e5
 kickos::(anonymous namespace)::irq_event_isr(void*) + 1 in section .text
 (gdb) info symbol 0xb085
@@ -230,16 +230,16 @@ the same way. Whoever starts the driver claims them with `kos_irq_claim`, attach
 driver's notification and delegates them: the init for a driver with a task of its own, the entry
 thread of the task otherwise. Both run the same code (`system/init/compose/driver_stage.cc`).
 
-**Try it:** `break kickos::irq_claim if $r1 == 12`, `continue`, `finish`, then look at the
+**Try it:** `break kickos::irq_claim if $r1 == 13`, `continue`, `finish`, then look at the
 binding. (The condition reads the line from `r1`: at that breakpoint gdb cannot name the
 parameter yet.)
 
 ```
-Breakpoint 2, kickos::irq_claim (c=0x20004288 <...>, line=line@entry=12, flags=flags@entry=0, out_cap=...) at .../kernel/irq/irq.cc:783
+Breakpoint 2, kickos::irq_claim (c=0x20004288 <...>, line=line@entry=13, flags=flags@entry=0, out_cap=...) at .../kernel/irq/irq.cc:783
 (gdb) finish
 Value returned is $4 = 0
-(gdb) p *(kickos::IrqBinding*)kickos::detail::g_instance.per_instance[0].irq_table[12].arg
-$7 = {notify = 0x0 <g_isr_vector>, line = 12, next_signaller = 0 '\000', badge = 0 '\000', needs_rearm = true, trigger = 0 '\000', armed_once = false, hold_mark = 0}
+(gdb) p *(kickos::IrqBinding*)kickos::detail::g_instance.per_instance[0].irq_table[13].arg
+$7 = {notify = 0x0 <g_isr_vector>, line = 13, next_signaller = 0 '\000', badge = 0 '\000', needs_rearm = true, trigger = 0 '\000', armed_once = false, hold_mark = 0}
 ```
 
 `flags = 0` is `KOS_IRQ_EDGE`. `notify = 0x0`: the line signals nothing yet. (gdb names any
@@ -299,8 +299,8 @@ Breakpoint 3, kickos::irq_watch_arm (b=b@entry=0x20005c64 <...>, n=0x200059a8 <.
 #3  0x00006e9e in (anonymous namespace)::syscall_body (nr=<optimized out>, a0=33554433, ...) at .../kernel/syscall/syscall.cc:659
 (gdb) finish
 Value returned is $8 = 0
-(gdb) p *(kickos::IrqBinding*)kickos::detail::g_instance.per_instance[0].irq_table[12].arg
-$9 = {notify = 0x200059a8 <kickos::(anonymous namespace)::system_pools+20072>, line = 12, next_signaller = 0 '\000', badge = 0 '\000', needs_rearm = true, trigger = 0 '\000', armed_once = false, hold_mark = 482}
+(gdb) p *(kickos::IrqBinding*)kickos::detail::g_instance.per_instance[0].irq_table[13].arg
+$9 = {notify = 0x200059a8 <kickos::(anonymous namespace)::system_pools+20072>, line = 13, next_signaller = 0 '\000', badge = 0 '\000', needs_rearm = true, trigger = 0 '\000', armed_once = false, hold_mark = 482}
 ```
 
 `spec` 33554433 is `0x02000001`: the kind `KOS_WATCH_IRQ` (2) in its top byte and the event
@@ -352,25 +352,25 @@ completely. It raises `BASEPRI` to `0x20`, which blocks every exception whose pr
 kernel holds its lock no device interrupt can cut in. The NVIC resets every priority to `0x00`,
 the most urgent, which `BASEPRI` cannot block; hence the write before every enable.
 
-**Try it:** `break arch_irq_clear_pending if line == 12`, `break arch_irq_unmask if line == 12`,
+**Try it:** `break arch_irq_clear_pending if line == 13`, `break arch_irq_unmask if line == 13`,
 `continue` twice with `bt 4`, then `finish` and read the line's priority byte and `ISER0`:
 
 ```
-Breakpoint 4, arch_irq_clear_pending (line=12) at .../arch/arm/common/arch_arm_common.cc:234
+Breakpoint 4, arch_irq_clear_pending (line=13) at .../arch/arm/common/arch_arm_common.cc:234
 #1  0x0000b120 in kickos::(anonymous namespace)::rearm_locked (b=0x20005c64 <...>, held=...) at .../kernel/irq/irq.cc:201
 #2  0x0000b5ae in kickos::(anonymous namespace)::rearm_locked (held=..., b=<optimized out>) at .../kernel/irq/irq.cc:198
 #3  kickos::irq_ack (c=0x20004288 <...>, cap_handle=cap_handle@entry=14614542) at .../kernel/irq/irq.cc:1014
-Breakpoint 5, arch_irq_unmask (line=12) at .../arch/arm/common/arch_arm_common.cc:216
+Breakpoint 5, arch_irq_unmask (line=13) at .../arch/arm/common/arch_arm_common.cc:216
 (gdb) info registers basepri
 basepri        0x20                32
 (gdb) finish
-(gdb) x/bx 0xE000E40C
-0xe000e40c:	0x30
+(gdb) x/bx 0xE000E40D
+0xe000e40d:	0x30
 (gdb) x/wx 0xE000E100
-0xe000e100:	0x00001400
+0xe000e100:	0x00002400
 ```
 
-Bit 12 of `ISER0` (`0x1000`) is line 12, enabled. Bit 10 (`0x400`) is the kernel's clock line,
+Bit 13 of `ISER0` (`0x2000`) is line 13, enabled. Bit 10 (`0x400`) is the kernel's clock line,
 enabled since boot.
 
 **Why, and the contract:** [Reference: Invariants](../reference/invariants.md),
@@ -453,22 +453,22 @@ A real device sets the very same bit, through a wire into the NVIC, when its int
 goes active. From here on the two cases are one.
 
 The interrupt does not fire at once. `irq_raise` runs inside the kernel lock, with `BASEPRI` at
-`0x20`, and line 12 is at priority `0x30`. The NVIC holds it **pending** until the lock is dropped
+`0x20`, and line 13 is at priority `0x30`. The NVIC holds it **pending** until the lock is dropped
 at the end of `irq_raise`, and the exception is taken right there.
 
-**Try it:** `break arch_irq_inject if irq == 12`, `continue`, `info registers basepri`, `finish`,
+**Try it:** `break arch_irq_inject if irq == 13`, `continue`, `info registers basepri`, `finish`,
 then read `ISPR0` and `ISER0`:
 
 ```
-Breakpoint 7, arch_irq_inject (irq=12) at .../arch/arm/common/arch_arm_common.cc:246
+Breakpoint 7, arch_irq_inject (irq=13) at .../arch/arm/common/arch_arm_common.cc:246
 (gdb) info registers basepri
 basepri        0x20                32
 (gdb) finish
 Value returned is $11 = true
 (gdb) x/wx 0xE000E200
-0xe000e200:	0x00001000
+0xe000e200:	0x00002000
 (gdb) x/wx 0xE000E100
-0xe000e100:	0x00001400
+0xe000e100:	0x00002400
 ```
 
 Pending and enabled, and held off by `BASEPRI`.
@@ -480,8 +480,8 @@ Pending and enabled, and held off by `BASEPRI`.
 **Where:** `arch/arm/common/arch_arm_common.cc`, `kickos_arm_default_irq`; `kernel/irq/irq.cc`,
 `kickos_isr_irq` and `irq_event_isr`
 
-The lock drops, the core takes exception 28 (16 + 12), pushes the interrupted registers on the
-current stack, and runs `kickos_arm_default_irq` (Stop 1), which calls `kickos_isr_irq(12)`. The
+The lock drops, the core takes exception 29 (16 + 13), pushes the interrupted registers on the
+current stack, and runs `kickos_arm_default_irq` (Stop 1), which calls `kickos_isr_irq(13)`. The
 row of Stop 2 sends it to `irq_event_isr` with the binding:
 
 ```
@@ -502,23 +502,23 @@ driver would never get to run. The second thing is to raise the binding's badge 
 notification. That is all: no device register is touched in handler mode, and no capability is
 looked up.
 
-**Try it:** `break kickos_isr_irq if irq == 12` (the kernel's clock line never comes here, but
+**Try it:** `break kickos_isr_irq if irq == 13` (the kernel's clock line never comes here, but
 another arm's line could), `continue`, `bt 3`, then the active bit (**IABR**, `0xE000E300`) and
 the exception number in `xPSR`:
 
 ```
-Breakpoint 8, kickos_isr_irq (irq=12) at .../kernel/irq/irq.cc:1123
-#0  kickos_isr_irq (irq=12) at .../kernel/irq/irq.cc:1123
+Breakpoint 8, kickos_isr_irq (irq=13) at .../kernel/irq/irq.cc:1123
+#0  kickos_isr_irq (irq=13) at .../kernel/irq/irq.cc:1123
 #1  <signal handler called>
 #2  0x0000b61e in kickos::irq_raise (c=0x20004288 <...>, cap_handle=cap_handle@entry=14614542) at .../kernel/irq/irq.cc:1055
 (gdb) x/wx 0xE000E300
-0xe000e300:	0x00001000
+0xe000e300:	0x00002000
 (gdb) p/x $xpsr
-$12 = 0x2100001c
+$12 = 0x2100001d
 ```
 
 Frame #2 is the closing brace of `irq_raise`: the `IrqLock` destructor lowering `BASEPRI` is the
-instruction that let the interrupt in. The low byte of `xPSR`, `0x1c`, is 28.
+instruction that let the interrupt in. The low byte of `xPSR`, `0x1d`, is 29.
 
 **Why, and the contract:** [Book: A masked interrupt is latched, not lost](../book/a-masked-interrupt-is-latched-not-lost.md)
 ("The window nobody opened on purpose"), [Reference: Invariants](../reference/invariants.md),
@@ -571,7 +571,7 @@ $15 = {v_ = kickos::ThreadState::BLOCKED}
 0xe000e100:	0x00000400
 ```
 
-Line 12's bit in `ISER0` is already clear, only the clock line's is left: Stop 8's mask came
+Line 13's bit in `ISER0` is already clear, only the clock line's is left: Stop 8's mask came
 first. Do not use `finish` here: it would run on past
 the end of the exception.
 
@@ -706,19 +706,19 @@ bit on every re-arm. A level source keeps its signal up until the device is serv
 still up after the clear, it simply pends again; and a stale pending bit from before the service
 would wake the driver for nothing.
 
-**Try it:** continue from Stop 11: `delete`, `break arch_irq_clear_pending if line == 12`,
-`break arch_irq_unmask if line == 12`, `continue`, `bt 3`, `x/wx 0xE000E100`, `finish`,
+**Try it:** continue from Stop 11: `delete`, `break arch_irq_clear_pending if line == 13`,
+`break arch_irq_unmask if line == 13`, `continue`, `bt 3`, `x/wx 0xE000E100`, `finish`,
 `x/wx 0xE000E100`:
 
 ```
-Breakpoint 14, arch_irq_unmask (line=12) at .../arch/arm/common/arch_arm_common.cc:216
+Breakpoint 14, arch_irq_unmask (line=13) at .../arch/arm/common/arch_arm_common.cc:216
 #1  0x0000b5ae in kickos::(anonymous namespace)::rearm_locked (held=..., b=<optimized out>) at .../kernel/irq/irq.cc:198
 #2  kickos::irq_ack (c=0x20004400 <...>, cap_handle=cap_handle@entry=1) at .../kernel/irq/irq.cc:1014
 (gdb) x/wx 0xE000E100
 0xe000e100:	0x00000400
 (gdb) finish
 (gdb) x/wx 0xE000E100
-0xe000e100:	0x00001400
+0xe000e100:	0x00002400
 ```
 
 `arch_irq_clear_pending` was not hit: this is the second arm of an edge line. `irq_ack` is called
@@ -734,7 +734,7 @@ by `c=0x20004400`, the driver, through its own line capability in slot 1, not by
 `arch/arm/common/arch_arm_common.cc`, `arch_irq_inject` and `arch_irq_unmask`
 
 The arm right after `t_irqdrv`, `t_irq_mask`, holds the masked window open on purpose. Its driver
-services one raise on line 11 and then stops before its ack, so the line stays masked. `main` raises
+services one raise on line 12 and then stops before its ack, so the line stays masked. `main` raises
 the line twice in that window, then lets the driver ack.
 
 Nothing in the kernel stores those two raises. The NVIC does: a pending bit in ISPR is kept
@@ -744,22 +744,22 @@ interrupt. That is the contract: a raise during the window is **latched** and de
 however many there were. The driver then has to drain everything the device has, not one item per
 interrupt.
 
-**Try it:** from the `t_irqdrv` start, `delete`, `break arch_irq_inject if irq == 11`. At each of
+**Try it:** from the `t_irqdrv` start, `delete`, `break arch_irq_inject if irq == 12`. At each of
 the three hits, `finish`, then read ISPR0 and ISER0. Then `delete`,
-`break kickos_isr_irq if irq == 11`, `continue`, `bt 4`:
+`break kickos_isr_irq if irq == 12`, `continue`, `bt 4`:
 
 ```
 first raise (line armed, held off by the lock):
-0xe000e200:	0x00000800
-0xe000e100:	0x00000c00
+0xe000e200:	0x00001000
+0xe000e100:	0x00001400
 second raise (line masked by the ISR, driver has not acked):
-0xe000e200:	0x00000800
+0xe000e200:	0x00001000
 0xe000e100:	0x00000400
 third raise:
-0xe000e200:	0x00000800
+0xe000e200:	0x00001000
 0xe000e100:	0x00000400
 
-Breakpoint 3, kickos_isr_irq (irq=11) at .../kernel/irq/irq.cc:1123
+Breakpoint 3, kickos_isr_irq (irq=12) at .../kernel/irq/irq.cc:1123
 #1  <signal handler called>
 #2  0x0000b59a in kickos::irq_ack (c=0x20004400 <...>, cap_handle=cap_handle@entry=1) at .../kernel/irq/irq.cc:1016
 #3  0x00007288 in (anonymous namespace)::syscall_body (nr=<optimized out>, a0=1, ...) at .../kernel/syscall/syscall.cc:1211
@@ -809,7 +809,7 @@ two coalesced ones.
 2. Claim `t_irq_mask`'s line with `KOS_IRQ_LEVEL` instead of `KOS_IRQ_EDGE` (the claim is in
    `irq_claim_await`, `user/apps/common/selftest/selftest_common.cc`). Predict whether the two
    raises in the masked window are still delivered after the ack. Check with
-   `break arch_irq_clear_pending if line == 11` and the ISPR read of Stop 13.
+   `break arch_irq_clear_pending if line == 12` and the ISPR read of Stop 13.
 3. In Stop 9, `accept` was `0xffffffff`. Predict what happens if the driver waits with an accept
    mask of `2` while the line's badge is bit 0. Where does the raise go, and when is it seen?
    Check with `p/x *n` at `kickos::notify_raise`.

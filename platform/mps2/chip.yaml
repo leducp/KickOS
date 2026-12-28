@@ -13,7 +13,11 @@ family: { dir: common, sources: [common/semihost_console.cc] }
 exits_on_fault: true
 timebase: { hz: { value: 25000000, ref: "DAI0385D Table 4-2 SYSCLK" } }
 
-interrupts: { count: { value: 48, ref: "QEMU 11.1 `info qtree`: armv7m_nvic num-irq" }, free_from: 11 }
+interrupts:
+  count: { value: 32, ref: "DAI0385D Table 5-1; QEMU 11.1 `info qtree`: armv7m_nvic num-irq, less the 16 core exceptions" }
+  # GPIO0's in Table 5-1, and QEMU implements no GPIO on these machines.
+  soft_only_from: { value: 25, ref: "QEMU 11.1 `info qtree`: cmsdk-ahb-gpio is an unimplemented-device" }
+  free_from: 12
 
 apertures:
   - { window: [0x40000000, 0xA000], ref: "DAI0385D Table 3-4, Timer0 to UART4" }
