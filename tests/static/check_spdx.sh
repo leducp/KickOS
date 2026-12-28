@@ -78,7 +78,7 @@ classify() {
         # `#`.
         *.toml)
             printf 'need\n' ;;
-        Kconfig|*/Kconfig|defconfig|*/defconfig)
+        Kconfig|*/Kconfig|defconfig|*/defconfig|*.config)
             printf 'need\n' ;;
         # A configure_file/`.in` template: the substituted copy is a source file, so the
         # template carries the header the copy will.
