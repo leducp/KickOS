@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: CECILL-C
+# Copyright (c) 2026 Philippe Leduc
+#
+# Milk-V Duo, 64 MB. The console is on the pads labelled 12 (TX) and 13 (RX), as the loader leaves
+# them.
+
+version: 1
+board: milkv-duo
+chip: cv1800b
+
+console:
+  device: /raw/uart0

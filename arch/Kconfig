@@ -434,6 +434,12 @@ config CHIP_VIRT_RV64
 	select CHIP_SMP_SYMMETRIC
 	select CHIP_SMP_TARGETING
 
+# Translating, one kernel core: the second C906 is no peer of the first.
+config CHIP_CV1800B
+	bool
+	select ARCH_RV64IMAC
+	select HAS_ASPACE
+
 # The QEMU `q35` machine (ICH9). Translating: the firmware's identity map is the kernel half,
 # supervisor-only, and a task reaches its frames and the app window one user slot above their
 # physical address.
@@ -473,6 +479,7 @@ config KICKOS_CHIP
 	default "imx8mp" if CHIP_IMX8MP
 	default "virt_arm64" if CHIP_VIRT_ARM64
 	default "virt_rv64" if CHIP_VIRT_RV64
+	default "cv1800b" if CHIP_CV1800B
 	default "q35" if CHIP_Q35
 	default "rx72m" if CHIP_RX72M
 	default "sim" if CHIP_SIM

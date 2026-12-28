@@ -24,7 +24,7 @@ USER_INCLUDE = os.path.join(TREE, "user", "include")
 # The arch each described chip builds for, and on a multi-architecture part the one cluster it picks.
 ARCHES = {
     "xmc4800": "armv7m", "stm32f411": "armv7m", "mk64f": "armv7m", "esp32c6": "rv32imac", "virt_rv32": "rv32imac",
-    "virt_arm64": "armv8a", "virt_rv64": "rv64imac", "q35": "x86_64", "imx8mp": "armv8a",
+    "virt_arm64": "armv8a", "virt_rv64": "rv64imac", "cv1800b": "rv64imac", "q35": "x86_64", "imx8mp": "armv8a",
     "rp2040": "armv6m", "rp2350": "armv7m", "imxrt1062": "armv7m",
     "sam3x8e": "armv7m", "nrf51": "armv6m", "mps2": "armv7m", "an505": "armv7m", "rx72m": "rxv3",
     "esp32": "lx6", "sim": "sim",
@@ -222,7 +222,7 @@ class Generated(unittest.TestCase):
     def test_tree_reserved_block_in_an_aperture(self):
         # The selftest's grant_reserved spawn names this block; a chip of None runs it partial.
         first = {
-            "an505": "0x50002000 0x1000", "esp32": None, "esp32c6": None, "imx8mp": None,
+            "an505": "0x50002000 0x1000", "cv1800b": None, "esp32": None, "esp32c6": None, "imx8mp": None,
             "imxrt1062": "0x401EC000 0x4000", "mk64f": "0x40037000 0x120", "mps2": "0x40002000 0x1000",
             "nrf51": None, "q35": None, "rp2040": "0x40054000 0x4000", "rp2350": "0x400B0000 0x4000",
             "rx72m": "0x8C060 0xA0", "sam3x8e": "0x40080000 0x4000", "sim": None,
@@ -337,7 +337,7 @@ class Generated(unittest.TestCase):
     def test_tree_region_rule(self):
         rules = {
             "xmc4800": (32, 1), "stm32f411": (32, 1), "mk64f": (32, 0), "esp32c6": (8, 1), "virt_rv32": (8, 1),
-            "virt_arm64": (0, 0), "virt_rv64": (0, 0), "q35": (0, 0), "imx8mp": (0, 0),
+            "virt_arm64": (0, 0), "virt_rv64": (0, 0), "cv1800b": (0, 0), "q35": (0, 0), "imx8mp": (0, 0),
             "rp2040": (256, 1), "rp2350": (32, 0), "imxrt1062": (32, 1), "sam3x8e": (0, 0),
             "nrf51": (0, 0), "mps2": (32, 1), "an505": (32, 0), "rx72m": (16, 0), "esp32": (0, 0), "sim": None,
         }

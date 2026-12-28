@@ -144,7 +144,7 @@ too. Additionally, before a board turns on handover it must supply a real
 `arch_console_reclaim` body (the generic fallback in
 `arch/seam_defaults.cmake` is a no-op -- a silent
 reclaim failure otherwise). Every chip in the tree has one except `an505`, `imx8mp`, `mps2`,
-`nrf51`, `q35`, `sam3x8e`, `virt_arm64`, `virt_rv32` and `virt_rv64`;
+`nrf51`, `q35`, `sam3x8e` and `virt_rv32`;
 the current set is whatever
 `grep -rn "^void arch_console_reclaim(void)" arch/` reports, minus the declaration in
 `arch/include/kickos/arch/arch.h`.
@@ -152,7 +152,7 @@ the current set is whatever
 `kpanic_enter()` prints `=== FATAL ===`, the one line by which a test script knows that the system
 died (`tests/lib/panic.ere`). A reporter that runs with no kernel, as x86_64's raw one can, prints
 `KDIAG_FATAL` itself. A boot refused before the kernel's code runs prints its own message without
-the line: the startup assembly of `virt_rv64` and `virt_arm64`, and x86_64's processor check.
+the line: the startup assembly of the RV64 chips and of `virt_arm64`, and x86_64's processor check.
 
 A terminal fault report calls `kickos_fault_report_begin()` before it prints. A fault inside the
 report re-enters the handler, and the guard sends that second arrival on the same core to
@@ -1828,7 +1828,7 @@ x86_64 from the leaf's PAT bits against the ones `ARCH_MAP_NOCACHE` selects. rv6
 it has no Svpbmt, the PMAs type a frame for every view of it, and there is no alias to maintain.
 
 **A chip says whether a page entry carries the memory type** (`arch_aspace_entry_memtype`): true
-on armv8a and x86_64, false on `virt_rv64`, whose entries carry none. Where it answers false the
+on armv8a and x86_64, false on the RV64 chips, whose entries carry none. Where it answers false the
 physical address's own attribute is the type, so the kernel admits `ARCH_MAP_NOCACHE` and
 `ARCH_MAP_DEVICE` per address (`grant_memtype_at`, `kernel/grant/grant.cc`): only inside one of
 the chip file's apertures. A `NOCACHE` self-grant, task block, frame map or memory window over RAM

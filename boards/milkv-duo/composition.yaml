@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: CECILL-C
+# Copyright (c) 2026 Philippe Leduc
+
+version: 1
+board: milkv-duo
+stdout: kernel
+ends: main
+heap: 65536
+
+tasks:
+  - name: main
+    program: main
+    stack: 20480
+    priority: 2
+    ceiling: 31
+    authority: [memory, system, tasks]

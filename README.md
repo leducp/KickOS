@@ -69,6 +69,7 @@ console pins and wiring.
 | `qemu-riscv` | QEMU `virt` | PMP (NAPOT) |
 | **RV64IMAC** | | |
 | `qemu-riscv64` | QEMU `virt` | MMU, Sv39 or Sv48 page tables |
+| `milkv-duo` | Sophgo CV1800B / C906 | MMU, Sv39 page tables |
 | **RXv3** | | |
 | `rx72m` | Renesas RX72M | RX-MPU |
 | **Xtensa LX6** | | |

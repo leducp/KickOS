@@ -76,6 +76,9 @@ config BOARD_QEMU_RISCV
 config BOARD_QEMU_RISCV64
 	bool "qemu-riscv64 (virt, RV64)"
 	select CHIP_VIRT_RV64
+config BOARD_MILKV_DUO
+	bool "milkv-duo (Sophgo CV1800B, 64 MB)"
+	select CHIP_CV1800B
 config BOARD_QEMU_X86_64
 	bool "qemu-x86_64 (q35, UEFI)"
 	select CHIP_Q35
@@ -117,6 +120,7 @@ config KICKOS_BOARD
 	default "qemu-m7" if BOARD_QEMU_M7
 	default "qemu-riscv" if BOARD_QEMU_RISCV
 	default "qemu-riscv64" if BOARD_QEMU_RISCV64
+	default "milkv-duo" if BOARD_MILKV_DUO
 	default "qemu-x86_64" if BOARD_QEMU_X86_64
 	default "rx72m" if BOARD_RX72M
 	default "sim" if BOARD_SIM

@@ -110,10 +110,16 @@ U-Boot that runs under OpenSBI is in supervisor mode, and cannot start the RV64 
 A USB serial adapter whose TX idles high feeds a board that is off through its receive pin, and the board
 may then not start cleanly. The tool holds TX low while it waits for the board.
 
-**Milk-V Duo (64 MB).** Its stock U-Boot runs under OpenSBI. `tools/uboot/milkv-duo/build.sh` builds one that
+**Milk-V Duo (64 MB), `milkv-duo`.** Its stock U-Boot runs under OpenSBI. `tools/uboot/milkv-duo/build.sh` builds one that
 runs in machine mode, from the `fip.bin` of the board's own card; copy the result over that file on the
 card's FAT partition, and keep the first one to go back. The console is on the pads labelled 12 (board TX)
-and 13 (board RX), beside a GND. The labels are GP numbers, not places on the header.
+and 13 (board RX), beside a GND. The labels are GP numbers, not places on the header. To get the prompt back
+from an image that hangs, start the chip's watchdog on the way, here for 43 s:
+
+```sh
+tools/load.sh milkv-duo selftest --before 'mw.l 0x03010004 0xee' --before 'mw.l 0x0301000c 0x76' \
+    --before 'mw.l 0x03010000 0x1d' --before 'mw.l 0x0301000c 0x76'
+```
 
 Commands it needs, and the option that adds each:
 
