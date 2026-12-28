@@ -131,6 +131,7 @@ namespace
 
 uint32_t mmio_read(uintptr_t addr, uint32_t)
 {
+    kickos::test::uart::block_access();
     g_accesses++;
     if (not in_window(addr))
     {
@@ -152,6 +153,7 @@ uint32_t mmio_read(uintptr_t addr, uint32_t)
 
 void mmio_write(uintptr_t addr, uint32_t, uint32_t value)
 {
+    kickos::test::uart::block_access();
     g_accesses++;
     if (not in_window(addr))
     {
@@ -167,7 +169,7 @@ extern "C"
     {
         g_enables++;
         g_enabled_place = place;
-        return 0;
+        return kickos::test::uart::block_enable(place);
     }
 
     int kos_periph_disable(uint32_t place)

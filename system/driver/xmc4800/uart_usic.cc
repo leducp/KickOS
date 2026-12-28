@@ -2,8 +2,10 @@
 // Copyright (c) 2026 Philippe Leduc
 //
 // XMC4800 USIC backend of <kickos/driver/uart.h>, for a channel kickos_xmc_usic_init has
-// already clocked and given a divisor. The open routes the pins of the channel's board row; the
-// channel only transmits, so the input a row wires is routed to its pad and read by nothing.
+// already given a divisor and a frame: any other leaves reset with no divisor and is refused
+// -KOS_ENOTSUP. The open releases the module's clock gate and reset, and routes the pins of the
+// channel's board row; the channel only transmits, so the input a row wires is routed to its pad
+// and read by nothing.
 //
 // Register addresses / bit fields are clean-room from the XMC4700/XMC4800 Reference Manual
 // (V1.3, 2016-07); no XMCLib/DAVE/CMSIS vendor source. "RM p.NN" are the manual's printed
@@ -96,6 +98,13 @@ int32_t kos_uart_open_window(struct kos_uart* u, uint32_t window, char const* de
     if (cfg->line_index > ru::INPR_SR_LAST)
     {
         return -KOS_EINVAL;
+    }
+
+    // A module in reset answers a read with all ones and no fault.
+    int32_t const on = kickos::driver::front::uart_block_on(window);
+    if (on != 0)
+    {
+        return on;
     }
 
     // FDR and BRG are Write = PV (RM Table 18-20, p.18-155) and the seam's allowlist carries a

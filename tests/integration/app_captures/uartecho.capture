@@ -24,7 +24,6 @@ entry 0x40800000
    heap    30 KiB available
    kstack  1184 B x 5 = 5920 B
 
-[uartecho] PASS clock on (0)
 [uartecho] PASS RXD on the TXD pad before the open (0)
 [uartecho] PASS open (115190)
 [uartecho] PASS the open gave the TXD pad its row's word (0)

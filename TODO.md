@@ -343,8 +343,6 @@ listed only for what no emulator and no host test shows.
 
 - [ ] **A UART's own flow control.** A board row routes RTS and CTS, and no engine turns the controller's
       flow control on: `kos_uart_config` has no field for it.
-- [ ] A UART engine of the ESP parts, the STM32F4, the RX72M and the XMC4800 does not turn its block's clock on:
-      a task that opens a UART the console is not calls `kos_periph_enable` first. The K64F's and the PL011's do.
 - [ ] `kos_uart_open` by name takes its own board row where two share a UART. The I2C and SPI opens take the
       first row over the device, whichever name they were given.
 - [ ] `rootauth` wherever a capture of it exists, and `selftest` on teensy41, picopi and pizero2350: their
@@ -553,7 +551,7 @@ listed only for what no emulator and no host test shows.
 ### XMC4800 (xmc4800-relax)
 
 - [ ] The USIC UART engine programs a rate and a frame, and receives; today it runs the kernel's divisor
-      at 8N1, transmit only.
+      at 8N1, transmit only, so it opens the console's channel and no other.
 - [ ] A driver granted U1C0 setting its FDR, BRG and CCR through `kos_periph_reg_write` and echoing at
       its own baud through a loopback wire.
 - [ ] **The trace timestamps may be constant.** `arch_trace_now` reads the DWT cycle counter there, and in a bench

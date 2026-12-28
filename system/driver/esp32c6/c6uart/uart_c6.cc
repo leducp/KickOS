@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// ESP32-C6 UART open, for a channel the ROM or the kernel has already brought up. Everything
-// below open is the family body in system/driver/espuart. Register facts: ESP32-C6 TRM v1.2 ch.27, via
+// ESP32-C6 UART open, which turns the channel's bus and function clocks on. Everything below
+// open is the family body in system/driver/espuart. Register facts: ESP32-C6 TRM v1.2 ch.27, via
 // arch/riscv/chip/esp32c6/regs/uart.h.
 //
 // A write to a _SYNC register is inert until UART_REG_UPDATE carries it across (TRM section
@@ -99,6 +99,13 @@ int32_t kos_uart_open_window(struct kos_uart* u, uint32_t window, char const* de
     if (not eu::encode_frame(cfg, &frame))
     {
         return -KOS_ENOTSUP;
+    }
+
+    // Ahead of the rate too: kos_periph_clock_hz answers 0 for a gated function clock.
+    int32_t const on = kickos::driver::front::uart_block_on(window);
+    if (on != 0)
+    {
+        return on;
     }
 
     // Settled before the first write: a rate refused leaves the channel as found.

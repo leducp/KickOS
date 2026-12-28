@@ -84,9 +84,6 @@ namespace
 
 int main(int, char**)
 {
-    int const enabled = kos_periph_enable(kos_window_index(kos_grant_mmio(ROW->device)));
-    verdict("clock on", enabled == 0, enabled);
-
     int rc = kos_pinmux_set(TX.pin, HEARS_ITSELF);
     verdict("RXD on the TXD pad before the open", rc == 0, rc);
 

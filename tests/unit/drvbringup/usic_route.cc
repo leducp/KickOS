@@ -12,6 +12,7 @@
 
 #include <kickos/driver/spi.h>
 #include <kickos/driver/uart.h>
+#include <kickos/io/mmio.h>
 #include <kickos/sys.h>
 #include <kickos/sys/errno.h>
 #include <kickos/sys/uart.h>
@@ -79,6 +80,20 @@ namespace
     uint32_t g_stored_first = 0;
 }
 
+uint32_t mmio_read(uintptr_t addr, uint32_t width)
+{
+    EXPECT_EQ(width, 4u);
+    kickos::test::uart::block_access();
+    return *reinterpret_cast<volatile uint32_t*>(addr);
+}
+
+void mmio_write(uintptr_t addr, uint32_t width, uint32_t value)
+{
+    EXPECT_EQ(width, 4u);
+    kickos::test::uart::block_access();
+    *reinterpret_cast<volatile uint32_t*>(addr) = value;
+}
+
 extern "C"
 {
     int kos_notify_bind(kos_cap_t)
@@ -111,7 +126,11 @@ extern "C"
     {
         g_enable_place = window;
         g_kscfg_at_enable = word(ru::off::KSCFG);
-        return g_enable_rc;
+        if (g_enable_rc != 0)
+        {
+            return g_enable_rc;
+        }
+        return kickos::test::uart::block_enable(window);
     }
 
     int kos_periph_reg_write(uint32_t window, uint32_t offset, uint32_t value)
@@ -329,6 +348,7 @@ namespace
             prefill();
             g_window[ru::off::FDR / 4u] = ru::FDR_DM_FRACTIONAL | 0x100u;
             g_window[ru::off::BRG / 4u] = 0u;
+            g_enable_rc = 0;
             g_reg_write = RegWrite::STORED;
             g_stored_first = 0u;
         }

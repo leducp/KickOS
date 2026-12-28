@@ -59,7 +59,7 @@ kickos_add_unit_test(NAME drv_uart_flush
 set(BOARD_ROWS "${PROJECT_SOURCE_DIR}/tests/unit/common/board_rows")
 
 # The USIC SSC engine's and UART backend's routing of their events onto their line's index, over
-# a host buffer for a window. HOST-ONLY:
+# a host buffer for a window, which seam/'s MMIO accessors reach. HOST-ONLY:
 # usic_route.cc defines public kos_* names.
 kickos_add_unit_test(NAME drv_usic_route
   SOURCES usic_route.cc
@@ -69,6 +69,7 @@ kickos_add_unit_test(NAME drv_usic_route
            "${PROJECT_SOURCE_DIR}/tests/unit/common"
            "${PROJECT_SOURCE_DIR}/user/include" "${PROJECT_SOURCE_DIR}/system/include"
            "${PROJECT_BINARY_DIR}/generated/include")
+target_include_directories(drv_usic_route BEFORE PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/seam")
 target_compile_options(drv_usic_route PRIVATE -include "${CMAKE_CURRENT_SOURCE_DIR}/usic_mmap.h")
 target_compile_definitions(drv_usic_route PRIVATE KICKOS_CHIP_NAMESPACE=kickos::boardrows)
 
