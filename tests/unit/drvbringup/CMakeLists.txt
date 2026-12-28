@@ -135,18 +135,19 @@ kickos_add_unit_test(NAME drv_uart_k64_close
 target_include_directories(drv_uart_k64_close BEFORE PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/seam" ${BOARD_ROWS})
 target_compile_definitions(drv_uart_k64_close PRIVATE KICKOS_CHIP_NAMESPACE=kickos::boardrows)
 
-# The NS16550 backend's open, transfers and close over a model of the part, at the QEMU RV64
-# `virt` chip's register spacing and clock. seam/ is searched first: its MMIO accessors call the
-# model.
+# The NS16550 backend's open, transfers and close over a model of the part, as each chip that has one
+# seats it. seam/ is searched first: its MMIO accessors call the model.
 # HOST-ONLY: uart_ns16550.cc defines public kos_* names.
-kickos_add_unit_test(NAME drv_uart_ns16550
-  SOURCES uart_ns16550.cc
-          "${PROJECT_SOURCE_DIR}/system/driver/ns16550/uart_ns16550.cc"
-  INCLUDES "${PROJECT_SOURCE_DIR}/arch/riscv/chip/virt_rv64"
-           "${PROJECT_SOURCE_DIR}/tests/unit/common"
-           "${PROJECT_SOURCE_DIR}/user/include" "${PROJECT_SOURCE_DIR}/system/include"
-           "${PROJECT_BINARY_DIR}/generated/include")
-target_include_directories(drv_uart_ns16550 BEFORE PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/seam")
+foreach(_chip IN ITEMS virt_rv64 cv1800b)
+  kickos_add_unit_test(NAME drv_uart_ns16550_${_chip}
+    SOURCES uart_ns16550.cc
+            "${PROJECT_SOURCE_DIR}/system/driver/ns16550/uart_ns16550.cc"
+    INCLUDES "${PROJECT_SOURCE_DIR}/arch/riscv/chip/${_chip}"
+             "${PROJECT_SOURCE_DIR}/tests/unit/common"
+             "${PROJECT_SOURCE_DIR}/user/include" "${PROJECT_SOURCE_DIR}/system/include"
+             "${PROJECT_BINARY_DIR}/generated/include")
+  target_include_directories(drv_uart_ns16550_${_chip} BEFORE PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/seam")
+endforeach()
 
 # The STM32F411 USART backend's opens, close and receive errors over a model of its status
 # register. seam/ is searched first: its MMIO accessors call the model.

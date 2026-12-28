@@ -73,6 +73,38 @@ namespace
     uint32_t g_console_dll = 0;
     uint32_t g_console_dlm = 0;
 
+    // LCR drops a write while the part is busy (regs/ns16550.h), so each is read back, with the
+    // receiver off its pin by the loopback and its FIFO reset. Caller has flushed.
+    bool lcr_set(uint32_t value)
+    {
+        for (uint32_t spin = 0; spin < UART_POLL_BOUND; spin++)
+        {
+            r32(UART0_BASE + ns::REG_LCR) = value;
+            if (r32(UART0_BASE + ns::REG_LCR) == value)
+            {
+                return true;
+            }
+            uint32_t const seen = r32(UART0_BASE + ns::REG_USR); // clears the dropped write's interrupt
+            (void)seen;
+            r32(UART0_BASE + ns::REG_FCR) = ns::FCR_ENABLE | ns::FCR_RX_RESET;
+        }
+        return false;
+    }
+
+    void capture_divisor(void)
+    {
+        uint32_t const mcr = r32(UART0_BASE + ns::REG_MCR);
+        uint32_t const lcr = r32(UART0_BASE + ns::REG_LCR);
+        r32(UART0_BASE + ns::REG_MCR) = mcr | ns::MCR_LOOP;
+        if (lcr_set(lcr | ns::LCR_DLAB))
+        {
+            g_console_dll = r32(UART0_BASE + ns::REG_DLL);
+            g_console_dlm = r32(UART0_BASE + ns::REG_DLM);
+            (void)lcr_set(lcr);
+        }
+        r32(UART0_BASE + ns::REG_MCR) = mcr;
+    }
+
     console_tx_backend const ns16550_console_backend = {
         ns16550_tx_slot_free, ns16550_tx_push, ns16550_tx_irq_enable, ns16550_tx_irq_disable,
         &kickos_console_tx_storage};
@@ -184,20 +216,23 @@ void arch_console_reclaim_window(uintptr_t* base, size_t* size)
 }
 
 // Panic-path reclaim: absolute stores only, no read-modify-write, safe to repeat from a nested
-// fault. Each store clears a state that stops the polled writer or garbles its bytes.
+// fault. The software reset comes first: LCR would drop its writes with one character unread, and
+// the divisor would then go out as two characters. With no divisor captured the part is not reset.
 void arch_console_reclaim(void)
 {
-    r32(UART0_BASE + ns::REG_IER) = 0;
-    r32(UART0_BASE + ns::REG_MCR) = ns::MCR_DTR | ns::MCR_RTS; // loopback holds the pin at mark
-    r32(UART0_BASE + ns::REG_FCR) = ns::FCR_ENABLE; // no reset: bytes already queued still leave
     if (g_console_dll != 0 or g_console_dlm != 0)
     {
+        r32(UART0_BASE + ns::REG_SRR) = ns::SRR_ALL;
+        r32(UART0_BASE + ns::REG_MCR) = ns::MCR_LOOP;
         r32(UART0_BASE + ns::REG_LCR) = ns::LCR_DLAB | ns::LCR_WLS_8;
         r32(UART0_BASE + ns::REG_DLL) = g_console_dll;
         r32(UART0_BASE + ns::REG_DLM) = g_console_dlm;
     }
     // Clears DLAB (THR reads as the divisor) and break (the pin held at space).
     r32(UART0_BASE + ns::REG_LCR) = ns::LCR_WLS_8;
+    r32(UART0_BASE + ns::REG_IER) = 0;
+    r32(UART0_BASE + ns::REG_FCR) = ns::FCR_ENABLE;
+    r32(UART0_BASE + ns::REG_MCR) = ns::MCR_DTR | ns::MCR_RTS; // loopback holds the pin at mark
 }
 
 int arch_rv_hw_init(void)
@@ -270,11 +305,7 @@ void Reset_Handler(void)
         *b = 0;
     }
     arch_console_flush_sync();
-    uint32_t const lcr = r32(UART0_BASE + ns::REG_LCR);
-    r32(UART0_BASE + ns::REG_LCR) = lcr | ns::LCR_DLAB;
-    g_console_dll = r32(UART0_BASE + ns::REG_DLL);
-    g_console_dlm = r32(UART0_BASE + ns::REG_DLM);
-    r32(UART0_BASE + ns::REG_LCR) = lcr;
+    capture_divisor();
     kickos_crt_tail();
 }
 

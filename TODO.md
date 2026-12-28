@@ -356,7 +356,7 @@ listed only for what no emulator and no host test shows.
       first row over the device, whichever name they were given.
 - [ ] `rootauth` wherever a capture of it exists, and `selftest` on teensy41, picopi and pizero2350: their
       authority arms now claim an interrupt line where they muxed a pin (M11.8).
-- [ ] **UART receive has run on frdmk64f, pizero2350, picopi and rx72m alone**, since the bench tools
+- [ ] **UART receive has run on frdmk64f, pizero2350, picopi, rx72m and milkv-duo alone**, since the bench tools
       send no byte. Give them a host sender, then:
       - run `uartirqwit` on every other board with a UART driver; the cable of f411disco carries no wire
         to the board's receive pin;
@@ -655,18 +655,17 @@ Owed to a real part:
       claim left open by whatever ran before. `tests/unit/rv64plic` holds both on a model.
 - [ ] The barrier ahead of a line's enable: `fence o,o` (PLIC, ESP32-C6), `dsb` (GICv2, GICv3), `extw`
       (LX6). An emulator runs in program order, so no run on one goes red without it.
-- [ ] The 16550's flush asleep on TEMT for a FIFO still shifting, its divisor read through DLAB under a
-      live transmitter, a boot that programmed no divisor, and stick parity.
+- [ ] The 16550's flush asleep on TEMT for a FIFO still shifting, a boot that programmed no divisor, and stick
+      parity.
 
 ### Milk-V Duo (milkv-duo), CV1800B
 
-- [ ] **Device interrupts.** The RV64 backend keeps 32 lines (`IRQ_LINES`, `arch_rv64imac.cc`), one word per hart,
-      and the part has 101 PLIC sources: UART0's is 44. Widen the line set, then name each device's line in
-      `platform/cv1800b/chip.yaml`.
-- [ ] **The UART driver, then the other devices.** The packaged 16550 engine reads registers one byte apart, and
-      this part seats them four apart, 32 bits wide.
-- [ ] The pads: `chip.yaml` names no pin, and the console keeps the function the loader gave its own.
-- [ ] `userbench` on the board.
+- [ ] **GPIO, and the pads with it.** `chip.yaml` names no pin, a pin's number coming from its GPIO port, and the
+      console keeps the function the loader gave its own.
+- [ ] The devices past UART0: each names its PLIC source in `platform/cv1800b/chip.yaml` (Table 3-5).
+- [ ] `userbench` moves by about a quarter with where the image puts its code and data: 1.5 KiB more kernel data alone
+      made a call between tasks 14 % slower, at equal instructions. Find what shares the cache's sets before reading
+      a small difference on this board.
 - [ ] The second C906, as an AMP node (`roadmap.md`).
 - [ ] **A restart from the host.** The board's RUN pad stops the part, and a pulse did not start it again. Until
       then a run is bounded by a watchdog started from U-Boot (`tools/uboot-load.py --before`).
