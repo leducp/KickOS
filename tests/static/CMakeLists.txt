@@ -60,7 +60,7 @@ _add_test(NAME c_headers
           COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/check_public_headers.sh" --tree
                   "${CMAKE_C_COMPILER}" ${_c_hdr_roots}
           WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
-kickos_host_gate(c_headers)
+kickos_host_gate(c_headers TIMEOUT 300)
 
 set(_manifest "${PROJECT_BINARY_DIR}/export/manifest.yaml")
 _add_test(NAME platform_manifest
@@ -108,8 +108,8 @@ kickos_tree_scripts(doc_names extern_c_linkage ascii spdx include_guards ternary
                     ci_named_lists poll_stop_lines irq_line_op_sole)
 # dash_punct, the heaviest corpus scan, has taken 117 s on a contended box.
 kickos_tree_scripts(dash_punct TIMEOUT 300)
-# app_judges runs one judge per planted capture, and has taken 46 s at load 22.
-kickos_tree_scripts(app_judges TIMEOUT 300)
+# app_judges runs one judge per planted capture: 46 s at load 22, over 300 s at load 50.
+kickos_tree_scripts(app_judges TIMEOUT 900)
 kickos_tree_scripts(tap_stream_sets amp_peers sweep_checkout rig_shells TIMEOUT 60)
 # capture_teardown waits out each planted capture's window in real time.
 kickos_tree_scripts(capture_teardown TIMEOUT 180)
