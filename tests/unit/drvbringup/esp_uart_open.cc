@@ -282,14 +282,16 @@ namespace
         ASSERT_GT(open(0u), 0) << "the frame moves and the rate does not";
         EXPECT_EQ(g_part.fifo_reads, 5u);
         unsigned char got[4] = {};
-        EXPECT_EQ(engine::read(&uart_, got, sizeof(got)), 0u);
+        EXPECT_EQ(engine::read(&uart_, got, sizeof(got)), 0);
         EXPECT_EQ(kos_counter_load(&stats_.rx_bytes), 0u);
     }
 
     // A byte written to an idle transmitter is in the FIFO with the state machine still idle.
     TEST_F(EspUartOpen, a_byte_the_transmitter_takes_between_two_reads_is_not_drained)
     {
-        struct kos_uart u = {BASE, 0u, PLACE, 0u, &stats_};
+        struct kos_uart u = {};
+        u.regs = BASE;
+        u.stats = &stats_;
         reg(ru::OFF_STATUS) = 1u << ru::TXFIFO_CNT_S;
         g_part.shifts_after_a_read = true;
         EXPECT_EQ(engine::drained(&u), -KOS_EBUSY);

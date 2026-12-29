@@ -5,7 +5,6 @@
 # service, and xmcssc_own holding the channel's window and its line. Each is judged from a silicon
 # capture.
 add_executable(xmcssc main.cc)
-kickos_link_class_backends(xmcssc spi)
 target_compile_definitions(xmcssc PRIVATE XMCSSC_LOCAL=0)
 kickos_app_system(xmcssc COMPOSITION systems/proxy.yaml)
 kickos_emit_image(xmcssc)
@@ -14,9 +13,7 @@ kickos_app_judge(xmcssc tests/integration/check_xmcssc.sh ARGS service)
 # Two clients of the packaged service on a device slot each, the second refused the first's: the
 # holder is the image xmcssc_slots, the intruder the program xmcssc_slots_intruder.
 add_executable(xmcssc_slots slots.cc)
-kickos_link_class_backends(xmcssc_slots spi)
 add_executable(xmcssc_slots_intruder slots_intruder.cc)
-kickos_link_class_backends(xmcssc_slots_intruder spi)
 target_link_libraries(xmcssc_slots_intruder PRIVATE kickos)
 kickos_app_system(xmcssc_slots COMPOSITION systems/slots.yaml)
 kickos_emit_image(xmcssc_slots)

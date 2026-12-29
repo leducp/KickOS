@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// Two SPI buses open at once with the same calls, whichever of them the task drives itself: /dev/spi0,
-// which has a serial flash on it, and /dev/spi1, which has nothing and reads zeros.
+// Two SPI buses open at once with the same calls, one the task drives itself and one it is served:
+// /dev/spi0, which has a serial flash on it, and /dev/spi1, which has nothing and reads zeros.
+// SPIBOTH_SWAP says that the flash's bus is the served one.
 //
 // QEMU's flash is selected for good and a command on it ends at a count of bytes, so each command here is
 // cut into several transfers with transfers of the other bus between them. A byte that went to the wrong
@@ -59,24 +60,32 @@ namespace
     struct Bus
     {
         char const* name;
+        bool own;
         struct kos_spi_bus bus = {};
         struct kos_spi_device device = {};
 
-        bool own() const
+        int32_t reach()
         {
-            return bus.regs != 0u;
+            if (not own)
+            {
+                return kos_spi_bus_connect(&bus, name);
+            }
+            struct kos_spi_bus_config cfg = {};
+            int32_t const line = kickos::apps::spi_own_line(&cfg);
+            verdict("own line", line == 0, line);
+            return kos_spi_bus_open(&bus, name, &cfg);
         }
 
-        bool open(struct kos_spi_bus_config const* cfg, uint32_t hz)
+        bool open(uint32_t hz)
         {
-            int32_t rc = kos_spi_bus_open(&bus, name, cfg);
+            int32_t rc = reach();
             verdict(name, rc == 0, rc);
             if (rc != 0)
             {
                 return false;
             }
             char const* kind = "served";
-            if (own())
+            if (own)
             {
                 kind = "own";
             }
@@ -99,6 +108,17 @@ namespace
             return kos_spi_transfer(&device, &seg, 1u, buf, len);
         }
     };
+
+    // The call of the other kind on each bus.
+    void mismatches(char const* own, char const* served)
+    {
+        struct kos_spi_bus bus = {};
+        struct kos_spi_bus_config const cfg = {};
+        int32_t rc = kos_spi_bus_open(&bus, served, &cfg);
+        verdict("an open of the served bus refused", rc == -KOS_EACCES, rc);
+        rc = kos_spi_bus_connect(&bus, own);
+        verdict("a connect to the own bus refused", rc == -KOS_ENOENT, rc);
+    }
 
     // What the bus with no device answers to `len` bytes that are not zero.
     bool zeros(Bus& nothing, uint32_t len)
@@ -171,13 +191,16 @@ namespace
 
 int main(int, char**)
 {
-    struct kos_spi_bus_config cfg = {};
-    int32_t const line = kickos::apps::spi_own_line(&cfg);
-    verdict("own line", line == 0, line);
-
-    Bus flash = {.name = "/dev/spi0"};
-    Bus nothing = {.name = "/dev/spi1"};
-    if (flash.open(&cfg, 1000000u) and nothing.open(&cfg, 5000000u))
+#if SPIBOTH_SWAP
+    Bus flash = {.name = "/dev/spi0", .own = false};
+    Bus nothing = {.name = "/dev/spi1", .own = true};
+    mismatches(nothing.name, flash.name);
+#else
+    Bus flash = {.name = "/dev/spi0", .own = true};
+    Bus nothing = {.name = "/dev/spi1", .own = false};
+    mismatches(flash.name, nothing.name);
+#endif
+    if (flash.open(1000000u) and nothing.open(5000000u))
     {
         identity(flash, nothing);
         data(flash, nothing);

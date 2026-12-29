@@ -174,14 +174,6 @@ namespace kickos::spi::engine
 int32_t bus_open_window(struct kos_spi_bus* b, uint32_t window, char const*,
                         struct kos_spi_bus_config const* cfg)
 {
-    if (b == nullptr or cfg == nullptr)
-    {
-        return -KOS_EINVAL;
-    }
-    b->regs = 0u;
-    b->window = KOS_TABLE_NONE;
-    b->board = nullptr;
-    b->ep = KOS_CAP_NONE;
     if (cfg->irq == KOS_CAP_NONE)
     {
         return -KOS_EINVAL; // the engine blocks on the per-word RX-complete line
@@ -210,13 +202,12 @@ int32_t bus_open_window(struct kos_spi_bus* b, uint32_t window, char const*,
     {
         return enabled;
     }
-    struct kos_spi_bus const found = {.regs = win,
-                                      .window = static_cast<uint16_t>(window),
-                                      .ep = KOS_CAP_NONE,
-                                      .board = nullptr,
-                                      .irq = cfg->irq,
-                                      .notify = cfg->notify,
-                                      .notify_bit = cfg->notify_bit};
+    struct kos_spi_bus found = {};
+    found.regs = win;
+    found.window = static_cast<uint16_t>(window);
+    found.irq = cfg->irq;
+    found.notify = cfg->notify;
+    found.notify_bit = cfg->notify_bit;
 
     // The RM fixes the ORDER: KSCFG first (with MODEN=0 the channel is inaccessible except
     // through KSCFG), then every configuration register while CCR.MODE=0, then CCR last.
@@ -267,10 +258,6 @@ int32_t bus_open_window(struct kos_spi_bus* b, uint32_t window, char const*,
 
 int32_t device_open(struct kos_spi_device* d, struct kos_spi_bus* b, struct kos_spi_device_config const* cfg)
 {
-    if (b->regs == 0u)
-    {
-        return -KOS_EINVAL; // no open bus behind this handle
-    }
     if (cfg->slot >= KOS_BUS_DEV_MAX)
     {
         return -KOS_EINVAL;
@@ -379,7 +366,7 @@ int32_t transfer(struct kos_spi_device* d, struct kos_bus_seg const* seg, uint8_
         return bad;
     }
     struct kos_spi_bus* const b = d->bus;
-    if (b == nullptr or b->regs == 0u or d->hz == 0u)
+    if (d->hz == 0u)
     {
         return -KOS_EINVAL;
     }
@@ -463,18 +450,7 @@ int32_t transfer(struct kos_spi_device* d, struct kos_bus_seg const* seg, uint8_
 
 int32_t bus_close(struct kos_spi_bus* b)
 {
-    if (b->regs == 0u)
-    {
-        return 0; // never opened, or already closed
-    }
-    int32_t const stopped = stop_channel(b);
-    if (stopped != 0)
-    {
-        return stopped;
-    }
-    b->regs = 0u;
-    b->window = KOS_TABLE_NONE;
-    return 0;
+    return stop_channel(b);
 }
 
 }

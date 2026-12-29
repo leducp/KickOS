@@ -5,8 +5,9 @@
 The exact wire contract a client and an unprivileged bus driver exchange 1:1 over a
 `kos_call` endpoint (`ipc-call-reply.md` is the transport). Code source of truth:
 `user/include/kickos/sys/bus.h` (the wire ABI), `user/include/kickos/driver/spi.h` (the SPI CLASS this
-protocol serialises), `system/driver/front/spi_front.cc` (the class: which of the two kinds a bus is),
-`system/driver/front/spi_proxy.cc` (its calls on a served bus), `user/include/kickos/sys/spi_service.h`
+protocol serialises), `system/driver/front/spi_open.cc` (the opens of a bus the task drives itself),
+`user/src/spi_connect.cc` (the connect to a served bus, and its calls), `user/src/spi_calls.cc` (the calls on
+either), `user/include/kickos/sys/spi_service.h`
 (the transport), `system/driver/mk64f/k64dspi/k64dspi.cc`, `system/driver/xmc4800/xmcssc/xmcssc.cc` and
 `system/driver/pl022spi/pl022spi.cc` (the three SPI services) and their engines `spi_dspi.cc`,
 `spi_usic.cc` and `spi_pl022.cc`. If a page and the code disagree, the page is the bug.
@@ -329,8 +330,8 @@ with one live profile register set, a transfer that did not name its device woul
 on the previous one's profile, which is exactly the bug the slots fix. The class it calls is the
 image's own: the driver thread opened its bus by window, so each call goes to the engine, the one a
 task that drives a bus itself runs too. `k64dspi`, `xmcssc` and `pl022spi` are the services in the tree.
-A new bus driver writes an engine against `system/driver/front/spi_engine.h`, builds it with the class
-(`KICKOS_SPI_CLASS_SOURCES`) and calls `serve_loop`.
+A new bus driver writes an engine against `system/driver/front/spi_engine.h`, builds it with
+`system/driver/front/spi_open.cc` and calls `serve_loop`.
 
 ## The bring-up (`<kickos/sys/driver_service.h>`)
 
@@ -358,36 +359,43 @@ pins because it holds the DSPI they are wired to.
 
 ## The client side is the CLASS, not a wrapper (`<kickos/driver/spi.h>`)
 
-There is no separate client API. A task calls the SPI class, and each bus it opens is one of two kinds:
+There is no separate client API. A task calls the SPI class, and says which of two kinds each bus is:
 
-- **an own bus**: the task holds the controller's window, and the chip's engine runs the transfer in the
-  calling thread, with no message;
-- **a served bus**: another task holds the window, and the call is a message of this protocol to that
-  task's endpoint.
+- **an own bus**, `kos_spi_bus_open(&bus, name, &cfg)`: the task drives the board device `name` itself. The
+  chip's engine runs the transfer in the calling thread, with no message. It answers `-KOS_ENOENT` for a name
+  no SPI device of the board has, and `-KOS_EACCES` for one whose controller the task does not hold.
+- **a served bus**, `kos_spi_bus_connect(&bus, path)`: another task drives it, and each call is a message of
+  this protocol to that task's endpoint. The path is any path a task serves a bus under. It answers
+  `-KOS_EACCES` for a path of the composition the task has no use of, one it serves itself included, and
+  `-KOS_ENOENT` for a path nobody serves.
 
-`kos_spi_bus_open` picks. It looks the name up among the board's SPI devices and opens the task's own
-window of that device. Without one, it takes the endpoint of the path of that name, which may be any path
-a driver serves a bus under. It answers `-KOS_EACCES` for a bus of the board the task holds neither way,
-and `-KOS_ENOENT` for a name it knows neither way. So a task that drives a bus and serves it under the same
-name opens its own window. After the open, each call follows the handle: `regs` is set for an own bus and
-`ep` for a served one.
+Neither tries the other. A program written for one kind, in a composition that gives it the other, gets the
+error at its first call, and never a bus that works in a way it did not ask for: shared with other tasks,
+with an IPC round trip in each call, or with an interrupt line nobody bound.
 
-One program may hold both kinds at once, and its source does not say which is which:
+One program may hold both kinds at once, and the calls after the open or the connect are the same. A
+function that is handed an open bus works on either:
 
 ```c
 struct kos_spi_bus flash = {0};
 struct kos_spi_bus sensors = {0};
-kos_spi_bus_open(&flash, "/dev/spi0", &cfg);    // the composition gives the task /raw/spi4
-kos_spi_bus_open(&sensors, "/dev/spi1", &cfg);  // the composition gives it a use of the path
+kos_spi_bus_open(&flash, "/dev/spi0", &cfg);  // the composition gives the task /raw/spi4
+kos_spi_bus_connect(&sensors, "/dev/spi1");   // the composition gives it a use of the path
 ```
 
-The program links the class whatever its composition: `kickos_link_class_backends(<app> spi)` in its
-`CMakeLists.txt`, before its `KickOS::kernel` line. It links the archive of the chip's packaged SPI driver,
-which carries the class, the engine and the messages. On a chip with no SPI engine it links
-`KickOS::kickos_spi`, where a window opens `-KOS_ENOTSUP` and a served bus works as anywhere else.
+The open or the connect stores in the handle a pointer to a constant table of functions, the engine's or the
+proxy's, and each call goes through it. A handle whose pointer is null is closed, as a zero-initialised one
+is: a call on it answers `-KOS_EINVAL`, and a close 0.
 
-Four applications come as two images of one source, one behind the service and one that drives the
-controller: `k64dspi` and `k64dspi_own`, `xmcssc` and `xmcssc_own`, `spiflash` and `spiflash_own`,
+A program carries only the side it names. One that opens a bus names the class,
+`kickos_link_class_backends(<app> spi)` in its `CMakeLists.txt`, before its `KickOS::kernel` line. It then links
+the archive of the chip's packaged SPI driver, which has the opens and the engine. On a chip with no SPI
+engine that line stops the configure and says so, and without it the link fails on the missing
+`kos_spi_bus_open`. A program that only connects names nothing: the connect and the calls are in the user
+library, on every chip.
+
+Four applications come as two images of one source, one that connects to the service and one that drives the
+controller, as a macro says: `k64dspi` and `k64dspi_own`, `xmcssc` and `xmcssc_own`, `spiflash` and `spiflash_own`,
 `spiloop` and `spiloop_own`. `spiboth` uses a bus of each kind in one image, with transfers of one between
 the transfers of the other. The emulator attaches a flash to one of its five PL022 only, so `spiboth` drives
 the flash's bus itself and `spiboth_swap` is served it; the other bus reads zeros. `spisvc` is a client of
@@ -397,11 +405,11 @@ On a served bus the calls and the messages are 1:1:
 
 | class call | request |
 |---|---|
-| `kos_spi_bus_open` / `kos_spi_bus_close` | nothing on the wire: the peripheral's lifecycle belongs to whoever holds its window grant, and the driver thread performs it before `serve_loop` |
+| `kos_spi_bus_connect` / `kos_spi_bus_close` | nothing on the wire: the peripheral's lifecycle belongs to whoever holds its window grant, and the driver thread performs it before `serve_loop` |
 | `kos_spi_device_open` | `KOS_BUS_OP_CONFIG`, replying the achieved bit clock |
 | `kos_spi_transfer` | `KOS_BUS_OP_XFER` |
 
-The wire has exactly those two ops and the class exactly those four calls, so neither side can
+The wire has exactly those two ops and the class exactly those calls on a served bus, so neither side can
 express something the other cannot. `kos_bus_req.device` is the slot, which is
 `kos_spi_device_config.slot`; a transfer naming a slot no `CONFIG` opened is refused. A client
 holds a `SIGNAL`-bearing cap on the service endpoint; any thread may call, root included. A call

@@ -156,14 +156,14 @@ int32_t open_window(struct kos_uart* u, uint32_t window, char const* device,
     return running;
 }
 
-uint32_t read(struct kos_uart*, unsigned char*, uint32_t)
+int32_t read(struct kos_uart*, unsigned char*, uint32_t)
 {
     // TX-only channel: CCR_WORD arms MODE_ASC and TBIEN alone, so nothing latches a received
     // byte and 0 is the true count.
     return 0;
 }
 
-uint32_t write(struct kos_uart* u, unsigned char const* src, uint32_t n)
+int32_t write(struct kos_uart* u, unsigned char const* src, uint32_t n)
 {
     // TBIEN stays as CCR_WORD left it: the transmit-buffer event is edge-per-word, raised
     // when a word is loaded from TBUF into the shift register (RM 18.2.2.4, p.18-18;
@@ -181,7 +181,7 @@ uint32_t write(struct kos_uart* u, unsigned char const* src, uint32_t n)
         r32(u->regs + ru::off::TBUF0) = static_cast<uint32_t>(src[i]);
         i++;
     }
-    return i;
+    return static_cast<int32_t>(i);
 }
 
 int32_t flush(struct kos_uart* u)
@@ -208,10 +208,6 @@ int32_t drained(struct kos_uart* u)
 
 int32_t close(struct kos_uart* u)
 {
-    if (u->regs == 0u)
-    {
-        return 0;
-    }
     // TRUNCATES a frame still shifting (RM 18.3.3.8/18.3.3.9, p.18-63), which is why the
     // class contract puts flush before close.
     if (kos_periph_reg_write(u->window, ru::off::CCR, 0u) != 0)
@@ -222,7 +218,6 @@ int32_t close(struct kos_uart* u)
     {
         return -KOS_EPERM;
     }
-    u->regs = 0u;
     return 0;
 }
 

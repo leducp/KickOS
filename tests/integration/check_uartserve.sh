@@ -5,19 +5,28 @@
 # A UART that is not the console, served by the packaged UART driver or driven by the program itself, for
 # uartserve (user/apps/common/uartserve) under QEMU. The emulator's second serial must carry the client's bytes
 # and nothing else: no start line of the driver, no carriage return it adds, and not one byte of the
-# console. The bytes this gate sends there must come back.
+# console. The bytes this gate sends there must come back. The program that drives the UART links nothing
+# of a service's client, and the client nothing of the engine.
 #
-#   check_uartserve.sh <image> <kernel|driver>, who holds the console
+#   check_uartserve.sh <image> <kernel|driver> <service|own> <nm>, who holds the console and who drives
+#   the UART
 
 set -u
 . "$(dirname "$0")/../lib/gate.sh"
-_usage="usage: check_uartserve.sh <image> <kernel|driver>"
+_usage="usage: check_uartserve.sh <image> <kernel|driver> <service|own> <nm>"
 elf="${1:?$_usage}"
 CONSOLE="${2:?$_usage}"
+case "${3:?$_usage}" in
+    service) clients=1 ;;
+    own) clients=0 ;;
+    *) fail "$_usage" ;;
+esac
+NM="${4:?$_usage}"
 [ -f "$elf" ] || fail "no image at $elf"
 need_qemu_machine
 need_qemu
 scratch_dir
+require_one_way_each "$NM" "$elf" uart "$clients"
 
 RX="0123456789ABCDEF"
 mkfifo "$TMP/u.in" "$TMP/u.out" || fail "mkfifo failed in $TMP"

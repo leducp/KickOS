@@ -336,7 +336,7 @@ int32_t open_window(struct kos_uart* u, uint32_t window, char const* device,
     return rate;
 }
 
-uint32_t read(struct kos_uart* u, unsigned char* dst, uint32_t n)
+int32_t read(struct kos_uart* u, unsigned char* dst, uint32_t n)
 {
     uint32_t got = 0;
     for (uint32_t seen = 0; seen < n; seen++)
@@ -355,10 +355,10 @@ uint32_t read(struct kos_uart* u, unsigned char* dst, uint32_t n)
         got++;
     }
     kos_counter_increment(&u->stats->rx_bytes, got);
-    return got;
+    return static_cast<int32_t>(got);
 }
 
-uint32_t write(struct kos_uart* u, unsigned char const* src, uint32_t n)
+int32_t write(struct kos_uart* u, unsigned char const* src, uint32_t n)
 {
     uint32_t i = 0;
     bool dropped = false;
@@ -374,7 +374,7 @@ uint32_t write(struct kos_uart* u, unsigned char const* src, uint32_t n)
         }
     }
     tx_int_set(u->regs, i < n);
-    return i;
+    return static_cast<int32_t>(i);
 }
 
 // Drained is the strong form here: TEMT is the FIFO and the shift register both empty (8.6.3).
@@ -400,12 +400,7 @@ int32_t flush(struct kos_uart* u)
 // A 16550 has no transmit or receive enable: this only silences its interrupts.
 int32_t close(struct kos_uart* u)
 {
-    if (u->regs == 0u)
-    {
-        return 0;
-    }
     ns::wr(u->regs, ns::REG_IER, 0);
-    u->regs = 0;
     return 0;
 }
 

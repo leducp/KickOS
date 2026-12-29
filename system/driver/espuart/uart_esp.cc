@@ -70,7 +70,7 @@ void kickos::espuart::rx_discard(uintptr_t regs)
 namespace kickos::uart::engine
 {
 
-uint32_t read(struct kos_uart* u, unsigned char* dst, uint32_t n)
+int32_t read(struct kos_uart* u, unsigned char* dst, uint32_t n)
 {
     // UART_FIFO_REG carries no per-byte error tag: an error is counted and its byte is delivered.
     // These three latches are ungated, so the clear takes immediately.
@@ -110,10 +110,10 @@ uint32_t read(struct kos_uart* u, unsigned char* dst, uint32_t n)
     kos_counter_increment(&u->stats->rx_bytes, cnt);
     // AFTER the drain: refused while the threshold still holds.
     r32(u->regs + ru::OFF_INT_CLR) = ru::RXFIFO_FULL_INT;
-    return cnt;
+    return static_cast<int32_t>(cnt);
 }
 
-uint32_t write(struct kos_uart* u, unsigned char const* src, uint32_t n)
+int32_t write(struct kos_uart* u, unsigned char const* src, uint32_t n)
 {
     uint32_t i = 0;
     while (i < n)
@@ -129,7 +129,7 @@ uint32_t write(struct kos_uart* u, unsigned char const* src, uint32_t n)
     }
     // The condition is level on occupancy, so arming with nothing left to send is a storm.
     tx_int_set(u->regs, i < n);
-    return i;
+    return static_cast<int32_t>(i);
 }
 
 int32_t flush(struct kos_uart* u)
@@ -162,15 +162,10 @@ int32_t drained(struct kos_uart* u)
 
 int32_t close(struct kos_uart* u)
 {
-    if (u->regs == 0u)
-    {
-        return 0;
-    }
     // Enable belongs to the ROM on the LX6 and to PCR on the C6, and a CONF0 rewrite truncates
     // a frame still shifting.
     r32(u->regs + ru::OFF_INT_ENA) = 0;
     r32(u->regs + ru::OFF_INT_CLR) = 0xFFFFFFFFu;
-    u->regs = 0u;
     return 0;
 }
 

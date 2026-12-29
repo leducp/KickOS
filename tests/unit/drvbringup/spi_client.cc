@@ -1,17 +1,16 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// The SPI class of a chip with no engine, over a kos_call that answers with a service's reply: a served
-// bus works, its requests say what the caller asked, no window opens, and a reply the service malformed is
-// the peer's failure, never the caller's argument.
+// The SPI class on a served bus, over a kos_call that answers with a service's reply: its requests say
+// what the caller asked, and a reply the service malformed is the peer's failure, never the caller's
+// argument.
 
+#include <kickos/driver/served.h>
 #include <kickos/driver/spi.h>
 
 #include <kickos/sys.h>
 #include <kickos/sys/bus.h>
 #include <kickos/sys/errno.h>
-
-#include "window_fake.h"
 
 #include <gtest/gtest.h>
 
@@ -44,15 +43,15 @@ extern "C"
         memcpy(p + sizeof(g_rsp), &g_hz, sizeof(g_hz));
         return g_reply_len;
     }
+}
 
-    kos_cap_t kos_grant_endpoint(char const* name)
+int32_t kickos::driver::served_endpoint(char const* path)
+{
+    if (strcmp(path, BUS) == 0)
     {
-        if (strcmp(name, BUS) == 0)
-        {
-            return BUS_EP;
-        }
-        return KOS_CAP_NONE;
+        return static_cast<int32_t>(BUS_EP);
     }
+    return -KOS_ENOENT;
 }
 
 namespace
@@ -64,9 +63,7 @@ namespace
 
         Proxy()
         {
-            struct kos_spi_bus_config cfg = {};
-            cfg.irq = KOS_CAP_NONE;
-            EXPECT_EQ(kos_spi_bus_open(&bus, BUS, &cfg), 0);
+            EXPECT_EQ(kos_spi_bus_connect(&bus, BUS), 0);
             dev.bus = &bus;
         }
 
@@ -92,25 +89,6 @@ namespace
         g_rsp.len = len;
         g_hz = 1000000u;
         g_reply_len = message_len;
-    }
-
-    TEST(SpiProxy, the_open_finds_the_endpoint_grant_of_the_name)
-    {
-        Proxy p;
-        EXPECT_EQ(p.bus.ep, BUS_EP);
-        EXPECT_EQ(p.bus.regs, 0u) << "a served bus reaches no window";
-
-        struct kos_spi_bus_config cfg = {};
-        cfg.irq = KOS_CAP_NONE;
-        struct kos_spi_bus other;
-        other.ep = BUS_EP;
-        other.regs = 0x1234u;
-        EXPECT_EQ(kos_spi_bus_open(&other, "/dev/spi1", &cfg), -KOS_ENOENT) << "a name the task was not granted";
-        EXPECT_EQ(other.ep, KOS_CAP_NONE);
-        EXPECT_EQ(other.regs, 0u);
-        EXPECT_EQ(kos_spi_bus_open(&other, nullptr, &cfg), -KOS_EINVAL);
-        EXPECT_EQ(kos_spi_bus_open(&other, BUS, nullptr), -KOS_EINVAL);
-        EXPECT_EQ(kos_spi_bus_open(nullptr, BUS, &cfg), -KOS_EINVAL);
     }
 
     // The struct at `offset` of the last request.
@@ -177,26 +155,6 @@ namespace
         EXPECT_EQ(std::vector<unsigned char>(g_request.begin() + static_cast<long>(data), g_request.end()), payload);
     }
 
-    TEST(SpiProxy, a_window_does_not_open_on_a_chip_with_no_engine)
-    {
-        struct kos_spi_bus_config cfg = {};
-        cfg.irq = KOS_CAP_NONE;
-        struct kos_spi_bus bus = {};
-        bus.ep = BUS_EP;
-        bus.regs = 0x1234u;
-        EXPECT_EQ(kos_spi_bus_open_window(&bus, 0u, "/raw/spi0", &cfg), -KOS_ENOTSUP);
-        EXPECT_EQ(bus.ep, KOS_CAP_NONE);
-        EXPECT_EQ(bus.regs, 0u);
-        EXPECT_EQ(kos_spi_bus_open_window(nullptr, 0u, "/raw/spi0", &cfg), -KOS_EINVAL);
-        EXPECT_EQ(kos_spi_bus_open_window(&bus, 0u, "/raw/spi0", nullptr), -KOS_EINVAL);
-
-        unsigned char window[4] = {};
-        kickos::test::g_window = {0u, reinterpret_cast<uintptr_t>(window), sizeof(window), KOS_WINDOW_DEVICE,
-                                  "/raw/spi0"};
-        EXPECT_EQ(kos_spi_bus_open(&bus, BUS, &cfg), -KOS_ENOTSUP) << "the task holds the window";
-        kickos::test::g_window = {};
-    }
-
     TEST(SpiProxy, a_closed_bus_sends_nothing)
     {
         Proxy p;
@@ -240,7 +198,28 @@ namespace
         reply(2u, static_cast<int32_t>(sizeof(struct kos_bus_rsp) + 2u));
         EXPECT_EQ(p.open(), -KOS_EIO);
         reply(4u, static_cast<int32_t>(sizeof(struct kos_bus_rsp) + 4u));
+        for (uint32_t const hz : {0u, 0x80000000u, 0xFFFFFFF3u})
+        {
+            g_hz = hz;
+            EXPECT_EQ(p.open(), -KOS_EIO) << hz;
+        }
+        g_hz = 1000000u;
         EXPECT_EQ(p.open(), 1000000);
+    }
+
+    TEST(SpiProxy, a_refused_device_open_leaves_the_device_as_it_was)
+    {
+        Proxy p;
+        reply(4u, static_cast<int32_t>(sizeof(struct kos_bus_rsp) + 4u));
+        ASSERT_EQ(p.open(), 1000000);
+        g_rsp.status = -KOS_EACCES;
+        ASSERT_EQ(p.open(), -KOS_EACCES);
+        g_rsp.status = 0;
+        EXPECT_EQ(p.transfer(4u), 4);
+        EXPECT_EQ(p.dev.hz, 1000000u);
+        struct kos_spi_device_config const cfg = {};
+        EXPECT_EQ(kos_spi_device_open(nullptr, &p.bus, &cfg), -KOS_EINVAL);
+        EXPECT_EQ(kos_spi_device_open(&p.dev, &p.bus, nullptr), -KOS_EINVAL);
     }
 
     TEST(SpiProxy, a_transfer_answered_short_is_an_io_error)

@@ -4,15 +4,17 @@
 #
 # A serial flash read through the PL022 for spiflash (user/apps/common/spiflash) under QEMU, whose
 # flash holds random bytes this gate wrote. The identity, the two rates and every data byte the program
-# prints must be the flash's and the divider's own.
+# prints must be the flash's and the divider's own. The program that drives the controller links nothing
+# of a service's client, and the client nothing of the engine.
 #
-#   check_spiflash.sh <image> <service|own>, who drives the controller
+#   check_spiflash.sh <image> <service|own> <nm>, who drives the controller
 
 set -u
 . "$(dirname "$0")/../lib/gate.sh"
-_usage="usage: check_spiflash.sh <image> <service|own>"
+_usage="usage: check_spiflash.sh <image> <service|own> <nm>"
 elf="${1:?$_usage}"
 WHO="${2:?$_usage}"
+NM="${3:?$_usage}"
 case "$WHO" in
     service) want_up=1 ;;
     own) want_up=0 ;;
@@ -22,6 +24,7 @@ esac
 need_qemu_machine
 need_qemu
 scratch_dir
+require_one_way_each "$NM" "$elf" spi "$want_up"
 
 # The 2 MiB of an m25p16, and the bytes the program reads: 208 from 0x1F3 on.
 head -c 2097152 /dev/urandom > "$TMP/flash"

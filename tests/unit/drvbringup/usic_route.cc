@@ -434,7 +434,6 @@ TEST_F(UsicUartRegs, a_close_the_platform_denies_keeps_regs_for_a_retry)
     EXPECT_EQ(uart_.regs, regs);
     g_reg_write = RegWrite::STORED;
     EXPECT_EQ(engine::close(&uart_), 0);
-    EXPECT_EQ(uart_.regs, 0u);
     EXPECT_EQ(word(ru::off::CCR), 0u);
 }
 

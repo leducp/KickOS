@@ -299,11 +299,13 @@ TEST_F(DspiStall, close_disables_the_block_after_its_last_access)
     EXPECT_EQ(g_disables, 1u);
 }
 
-TEST_F(DspiStall, close_answers_a_refused_disable)
+TEST_F(DspiStall, a_close_whose_disable_is_refused_leaves_the_bus_open_for_a_retry)
 {
     g_disable_rc = -KOS_EBADF;
     EXPECT_EQ(kos_spi_bus_close(&bus_), -KOS_EBADF);
-    EXPECT_EQ(bus_.regs, 0u) << "the bus is closed all the same";
+    g_disable_rc = 0;
+    EXPECT_EQ(kos_spi_bus_close(&bus_), 0);
+    EXPECT_EQ(g_disables, 2u);
 }
 
 TEST_F(DspiStall, a_refused_enable_leaves_no_open_bus)

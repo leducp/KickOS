@@ -252,7 +252,7 @@ int32_t open_window(struct kos_uart* u, uint32_t window, char const* device,
     return rate;
 }
 
-uint32_t read(struct kos_uart* u, unsigned char* dst, uint32_t n)
+int32_t read(struct kos_uart* u, unsigned char* dst, uint32_t n)
 {
     // Clear before the drain, and only what was seen: clearing after would lose the receive
     // timeout of a byte that arrived since (2.8.4).
@@ -296,17 +296,17 @@ uint32_t read(struct kos_uart* u, unsigned char* dst, uint32_t n)
     }
     kos_counter_increment(&u->stats->rx_dropped, lost);
     kos_counter_increment(&u->stats->rx_bytes, got);
-    return got;
+    return static_cast<int32_t>(got);
 }
 
-uint32_t write(struct kos_uart* u, unsigned char const* src, uint32_t n)
+int32_t write(struct kos_uart* u, unsigned char const* src, uint32_t n)
 {
     uint32_t i = fill(u->regs, src, 0u, n);
     if (i == n)
     {
         // An idle transmitter is at or below its level: TXIM left armed storms the line.
         txim_set(u->regs, false);
-        return i;
+        return static_cast<int32_t>(i);
     }
     // TXINTR fires on a descent through the level, not on the level (2.8.3). Arm before the
     // refusal that ends the call: a full FIFO guarantees a descent still to come.
@@ -316,7 +316,7 @@ uint32_t write(struct kos_uart* u, unsigned char const* src, uint32_t n)
     {
         txim_set(u->regs, false);
     }
-    return i;
+    return static_cast<int32_t>(i);
 }
 
 // BUSY covers the FIFO and the shifter, stop bits included (Table 3-4).
@@ -348,13 +348,8 @@ int32_t flush(struct kos_uart* u)
 // The shifter's character completes after the disable; the FIFO behind it stays (Table 3-12).
 int32_t close(struct kos_uart* u)
 {
-    if (u->regs == 0u)
-    {
-        return 0;
-    }
     r32(u->regs + pl011::IMSC) = 0u;
     r32(u->regs + pl011::CR) = 0u;
-    u->regs = 0u;
     return 0;
 }
 

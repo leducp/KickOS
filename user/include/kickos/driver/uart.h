@@ -2,25 +2,25 @@
 // Copyright (c) 2026 Philippe Leduc
 //
 // The RAW UART driver class. Form is the "object in C": a POD struct plus free functions taking it
-// by pointer, no ctor, no dtor, no vtable. It links under the KERNEL BAR: no exceptions, no STL,
-// explicit init, never implicit lifetime. It compiles as C.
+// by pointer, no ctor, no dtor. An open handle holds a pointer to one const table of functions, which
+// its calls go through. It links under the KERNEL BAR: no exceptions, no STL, explicit init, never
+// implicit lifetime. It compiles as C.
 //
-// ONE SET OF CALLS, TWO KINDS OF UART. A handle reaches the task's OWN UART, through the chip's
-// engine on a register window the task holds, or one ANOTHER TASK SERVES, through messages
-// (<kickos/sys/uart.h>) to that task's endpoint. kos_uart_open picks by what the composition gave
-// the caller, and the caller's code is the same for both. Where the two differ, the call below says
-// so: "an own UART", "a served UART".
+// THE CALLER SAYS WHO DRIVES THE UART. kos_uart_open opens the task's OWN UART: the chip's engine runs in
+// the calling thread, on a register window the task holds. kos_uart_connect reaches a SERVED UART:
+// another task drives it, and each call is a message (<kickos/sys/uart.h>) to that task's endpoint.
+// Neither tries the other. The calls after them are the same, so code handed an open UART runs on either
+// kind. Where the two differ, the call below says so: "an own UART", "a served UART".
 //
-// FIVE CALLS: open, read, write, flush, close. Interrupt arming, status-flag clearing,
-// FIFO recovery and error-latch handling are MECHANISM and stay inside these five.
+// Interrupt arming, status-flag clearing, FIFO recovery and error-latch handling are MECHANISM and stay
+// inside the calls.
 //
 // A task may hold several channels open at once, of both kinds, each through its own kos_uart: no
 // state is kept outside that object.
 //
-// ONE ENGINE PER IMAGE: the chip's packaged UART driver carries this class and its engine. A SECOND
-// definition of the class in an image goes unreported where it covers every call the image makes: it
-// keeps the driver's archive member out of the link and is driven instead. One that misses a call
-// fails the link on duplicate symbols.
+// ONE ENGINE PER IMAGE. The chip's packaged UART driver carries the opens and the engine, which a program
+// links by naming the class (kickos_link_class_backends). The connect and the calls are in the user
+// library, so a program that only connects names nothing, and runs on a chip with no UART engine too.
 //
 // THE CLASS MOVES BYTES AND NOTHING ELSE. CRLF expansion, retry-on-full and the console's
 // line discipline belong to each consumer: <kickos/sys/uart_service.h> for the service
@@ -30,8 +30,8 @@
 // returns what actually moved, so a short transfer is the ordinary case and the retry policy
 // is the caller's. flush is the ONE call that waits for the line. On a served UART every call but
 // close also waits for the service's reply, which the service sends without waiting for the line, once
-// it has queued another client's plain send, or
-// within its own bound for a flush and for an open that changes the setting.
+// it has queued another client's plain send, or within its own bound for a flush and for a connect that
+// changes the setting.
 
 #ifndef KICKOS_DRIVER_UART_H
 #define KICKOS_DRIVER_UART_H
@@ -46,14 +46,16 @@ extern "C"
 {
 #endif
 
-    // The instance. AN OPEN HANDLE has `regs` set for an own UART and `ep` set for a served one,
-    // never both, so `regs` 0 alone does not say closed. A CLOSED HANDLE has both 0, as a
-    // zero-initialised one has: 0 is standard output's capability, which is never a handle's.
-    // A HANDLE IS USED BY THE THREAD THAT OPENED IT (kos_window_index): a window and a capability
-    // both belong to a thread.
+    // IMPLEMENTATION-PRIVATE: what the handle runs its calls on.
+    struct kos_uart_calls;
+
+    // The instance. `calls` is null in a CLOSED HANDLE, a zero-initialised one included, and set in an
+    // open one. A HANDLE IS USED BY THE THREAD THAT OPENED IT (kos_window_index): a window and a
+    // capability both belong to a thread.
     struct kos_uart
     {
-        uintptr_t regs;               // where the opening thread reaches the register window
+        struct kos_uart_calls const* calls;
+        uintptr_t regs;               // where the opening thread reaches the register window, for an own UART
         kos_cap_t ep;                 // the endpoint of the service, for a served UART
         uint16_t window;              // that window's place in the opening thread's spawn list
         uint16_t engine_word;         // the engine's own, 0 where it keeps nothing here
@@ -95,15 +97,13 @@ extern "C"
         return 0;
     }
 
-    // Bind the object to the channel `name` names, program baud and frame, and put the line
-    // live. THE CHANNEL IS OPENED BY ITS NAME, NEVER BY ADDRESS, and only the task's entry thread
-    // opens by name. In this order:
-    //   1. an OWN UART: the board device of that name ("/dev/uart0") gives the raw device, and the
-    //      caller's grant of that device gives the window (kos_grant_mmio);
-    //   2. a SERVED UART: the caller's use of the path `name` gives the endpoint of the task that
-    //      serves it (kos_grant_endpoint). Any path a composition serves a UART under will do,
-    //      "/svc/gps" as well as "/dev/uart1".
-    // So a task that drives a UART and serves it under the same name opens its own window.
+    // Bind the object to the board's UART `name` ("/dev/uart0"), which THE CALLING TASK DRIVES ITSELF,
+    // program baud and frame, and put the line live. THE CHANNEL IS OPENED BY ITS NAME, NEVER BY ADDRESS,
+    // and only the task's entry thread opens by name.
+    //
+    // The board device of that name gives the raw device, and the caller's grant of that device the window
+    // (kos_grant_mmio). NOTHING ELSE IS TRIED: a UART of that name another task serves is
+    // kos_uart_connect's.
     //
     // Returns THE BAUD THE CHANNEL IS ACTUALLY RUNNING AT as a STRICTLY POSITIVE value, or a
     // negative kos_errno. 0 IS NEITHER: a divisor whose achieved rate truncates to zero is
@@ -125,13 +125,6 @@ extern "C"
     // has and open reports that rate. It is not a licence to return an unknown rate; a
     // backend that cannot read its divisor back still refuses.
     //
-    // THE SETTING OF A SERVED UART BELONGS TO ITS SERVICE AND IS SHARED BY EVERY CLIENT. An open that
-    // asks for the setting in place (baud 0, the rate asked last or the rate the channel runs at,
-    // and the same frame) changes nothing, drops no byte and needs no right. An open that asks for
-    // another one sets it for every client and needs the `config` right (KOS_UART_CONFIGURE of
-    // <kickos/sys/uart.h>). The service drives the block, its pins and its line, so what is said
-    // below of those is its engine's.
-    //
     // A BACKEND THAT DOES REPROGRAM WAITS FOR ITS TRANSMIT PATH TO GO IDLE FIRST, and refuses
     // -KOS_EBUSY when its own bound expires with the path still busy. Writing the divisor or
     // the frame into a live shifter corrupts that byte on the wire, and on several parts the
@@ -140,23 +133,18 @@ extern "C"
     // open found it and a caller may retry.
     //
     // Errors, one meaning each; every open runs kos_uart_cfg_check first:
-    //   -KOS_EINVAL   a malformed cfg: what kos_uart_cfg_check rejects, or a line_index the
+    //   -KOS_EINVAL   a null argument, or a malformed cfg: what kos_uart_cfg_check rejects, or a line_index the
     //                 engine's device has no line for.
-    //   -KOS_ENOENT   a name no UART row of the board carries and no endpoint of the caller has.
-    //   -KOS_EACCES   a row the caller holds neither the raw device nor an endpoint of, a pin of it
-    //                 the caller's task does not hold, or another setting asked of a served UART
-    //                 without `config`.
+    //   -KOS_ENOENT   a name no UART row of the board carries.
+    //   -KOS_EACCES   a row whose raw device the caller does not hold, or a pin of it the caller's task
+    //                 does not hold.
     //   -KOS_EBADF    a place that holds no device window.
     //   -KOS_EPERM    a register store the platform refused.
     //   -KOS_EBUSY    a transmit path still busy at the bound.
     //   -KOS_EIO      a block that does not answer: one that never left reset, or whose register
     //                 update never completes.
     //   -KOS_ENOTSUP  a frame, rate, clock or gate this platform cannot do: a parity its
-    //                 controller cannot express, stick parity (MARK, SPACE) included. Also a
-    //                 served line with no rate at all, a USB console's, and a window opened on a
-    //                 chip with no UART engine.
-    // A served UART adds what kos_call answers, -KOS_ECONNREFUSED for a dead service among them, and
-    // -KOS_EIO for a reply that is not one of the protocol's.
+    //                 controller cannot express, stick parity (MARK, SPACE) included.
     // THE OPEN TURNS ITS BLOCK ON, clock and reset, before it reaches a register of it: the
     // caller prepares nothing. The console's block is on since the boot and opens the same way.
     // What kos_periph_enable refuses refuses the open: -KOS_EBADF, -KOS_EIO or -KOS_ENOTSUP, as
@@ -180,9 +168,7 @@ extern "C"
     // supplies a private struct rather than a null pointer. A packaged driver points it at
     // its ring block, where the counters outlive the driver thread. AN ACCEPTED OPEN
     // ADDS TO stats->measured THE RECEIVE COUNTERS ITS CONTROLLER CAN MEASURE
-    // (kos_uart_stats_measure); a refused one adds none. ON A SERVED UART they count this handle
-    // alone, and rx_bytes is the only one measured: the channel's own are the service's
-    // (KOS_UART_STATS).
+    // (kos_uart_stats_measure); a refused one adds none.
     //
     // Nothing may transfer before open returns non-negative. Several parts also make the
     // divisor unwritable while the transmitter is enabled.
@@ -193,16 +179,51 @@ extern "C"
                           struct kos_uart_config const* cfg);
 
     // kos_uart_open for a thread handed its window by its spawn, as every packaged driver's
-    // is. IT NEVER REACHES A SERVICE. `window` is the place of the channel's device window in the
-    // calling thread's spawn list, as kos_window_get takes it. `device` is that window's /raw path,
+    // is. `window` is the place of the channel's device window in the calling thread's spawn list, as
+    // kos_window_get takes it. `device` is that window's /raw path,
     // which finds the first board device over it, or the board device's own /dev name, -KOS_ENOENT
     // where an engine that routes pins finds no such name; null for a device no board entry wires. A
     // packaged driver has the /raw path alone.
     int32_t kos_uart_open_window(struct kos_uart* u, uint32_t window, char const* device,
                                  struct kos_uart_config const* cfg);
 
+    // Bind the object to the UART ANOTHER TASK SERVES under `path`, any path the composition gives the
+    // caller a use of ("/dev/uart1", "/svc/gps"). Returns the baud the channel is actually running at, as
+    // kos_uart_open does, or a negative kos_errno. A window the caller holds is never tried. Only the
+    // task's entry thread connects by path.
+    //
+    // WHAT A SERVED UART COSTS:
+    //   - Every call but the close is one IPC round trip or more (kos_uart_read, kos_uart_write), and the
+    //     bytes are copied both ways.
+    //   - Other tasks may use the same service. They share its line, its receive queue and its transmit
+    //     queue: a byte one client reads is gone for the others, and bytes of several writers mix.
+    //   - The block, its pins and its interrupt are the service's: cfg->line_index is not used.
+    //   - A call may fail for the service: -KOS_ECONNREFUSED for a dead one, -KOS_EPIPE for one that died
+    //     with the request in hand, -KOS_EACCES for a right the composition did not give.
+    //
+    // THE SETTING BELONGS TO THE SERVICE AND IS SHARED BY EVERY CLIENT. A connect that asks for the setting
+    // in place (baud 0, the rate asked last or the rate the channel runs at, and the same frame) changes
+    // nothing, drops no byte and needs no right. A connect that asks for another one sets it for every
+    // client and needs the `config` right (KOS_UART_CONFIGURE of <kickos/sys/uart.h>).
+    //
+    // cfg->stats counts this handle alone, and rx_bytes is the only counter measured: the channel's own are
+    // the service's (KOS_UART_STATS).
+    //
+    //   -KOS_EINVAL   a null argument, or what kos_uart_cfg_check rejects.
+    //   -KOS_ENOENT   a path no task of the composition serves.
+    //   -KOS_EACCES   a path the caller has no use of, one it serves itself included, or another setting
+    //                 asked without `config`.
+    //   -KOS_EIO      a reply that is not one of the protocol's.
+    //   What the service's engine answers for the setting, -KOS_ENOTSUP and -KOS_EBUSY among them, as for
+    //   kos_uart_open. -KOS_ENOTSUP is also a line with no rate at all, a USB console's.
+    //   What kos_call answers, -KOS_ECONNREFUSED for a dead service among them.
+    //
+    // A refusal but one for a null argument leaves the handle closed.
+    int32_t kos_uart_connect(struct kos_uart* u, char const* path, struct kos_uart_config const* cfg);
+
     // Take up to n bytes from the receiver and return how many were delivered, or a negative
-    // kos_errno where none was and the call was refused. AN OWN UART REFUSES NO READ.
+    // kos_errno where none was and the call was refused. AN OWN UART REFUSES NO READ. A closed handle
+    // answers -KOS_EINVAL, here and in the three calls below.
     //
     // A RETURN BELOW n SAYS THERE IS NOTHING MORE NOW, so a caller woken by an event reads until one
     // and then waits. On an own UART that holds unless the call dropped a byte (below). On a served
@@ -291,7 +312,7 @@ extern "C"
     // service's and runs on for the other clients.
     //
     // It takes a kos_uart that was opened or zero-initialised: one never opened and never zeroed
-    // holds an indeterminate address, which a close stores through.
+    // holds an indeterminate pointer, which a close calls through.
     //
     // RELEASES NOTHING: the device window and any ring block are still held after this returns. A
     // block the open turned on stays on, except on the K64F, whose bus gates it per privilege:

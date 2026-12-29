@@ -53,6 +53,14 @@ namespace
         EXPECT_EQ(seam::grant_endpoint(seam::task("sensor"), "/svc/sensor"), CAP0 + 1u);
     }
 
+    TEST_F(Lookup, a_path_a_packaged_driver_serves_is_its_clients_alone)
+    {
+        EXPECT_EQ(seam::served_endpoint(seam::task("sensor"), "/dev/spi0"), static_cast<int32_t>(CAP0));
+        EXPECT_EQ(seam::served_endpoint(seam::task("app"), "/dev/spi0"), -KOS_EACCES);
+        EXPECT_EQ(seam::served_endpoint(seam::task("spi0"), "/dev/spi0"), -KOS_EACCES);
+        EXPECT_EQ(seam::served_endpoint(seam::task("app"), "/dev/spi1"), -KOS_ENOENT);
+    }
+
     // The endpoint a packaged driver serves and its line are at its entry thread's places of them.
     TEST_F(Lookup, a_packaged_driver_s_endpoint_and_line_are_where_its_entry_thread_holds_them)
     {

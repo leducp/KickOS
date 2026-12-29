@@ -914,7 +914,7 @@ An instance that `stdout` does not name takes the same requests, and differs in 
 
 - it writes no first line, and a plain send goes out as it came, no `\n` expanded;
 - it starts at 115200 baud, 8N1, until a client with `config` sets another rate. A restarted driver
-  starts there again, so its client opens it again (*Waiting for a served UART*);
+  starts there again, so its client connects again (*Waiting for a served UART*);
 - the kernel does not take its UART back when it dies.
 
 ```yaml
@@ -937,35 +937,40 @@ One composition may run the same driver for the console and for other UARTs. A c
 declares no `config` sets no rate and serves the console alone, so the host tool refuses it elsewhere:
 the XMC4800's UART driver, the USB console's and the sim's `simcon`.
 
-**A client uses it with the calls it would use on a UART of its own** (`<kickos/driver/uart.h>`). The
-same code runs whether the composition gives the task the raw device or a use of the path:
+**A client connects to it, then uses the calls it would use on a UART of its own**
+(`<kickos/driver/uart.h>`):
 
 ```c
 struct kos_uart gps = {0};
-int32_t rate = kos_uart_open(&gps, "/dev/uart1", &cfg);
+int32_t rate = kos_uart_connect(&gps, "/dev/uart1", &cfg);
 int32_t sent = kos_uart_write(&gps, request, request_len);
 int32_t got = kos_uart_read(&gps, answer, sizeof(answer));
 ```
 
-The program links the class whatever its composition: `kickos_link_class_backends(<app> uart)` in its
-`CMakeLists.txt`, before its `KickOS::kernel` line.
-
-- `kos_uart_open` takes the task's own window of that board device first. Without one it takes the
-  endpoint of that path, which may be any path a driver serves a UART under. It answers `-KOS_EACCES`
-  for a UART of the board the task holds neither way, and `-KOS_ENOENT` for a name it knows neither way.
-- Opening a served UART is a `KOS_UART_CONFIGURE`. An open with the setting in place, or with baud 0 and
+- `kos_uart_connect` is for a UART another task serves, under any path. It answers `-KOS_EACCES` for a path
+  of the composition the task has no use of, one it serves itself included, and `-KOS_ENOENT` for a path
+  nobody serves. It never tries a window the task holds.
+- `kos_uart_open` is for a UART of the board the task drives itself. It answers `-KOS_ENOENT` for a name no
+  UART of the board has, and `-KOS_EACCES` for one whose controller the task does not hold. It never tries a
+  service.
+- The connect is a `KOS_UART_CONFIGURE`. One with the setting in place, or with baud 0 and
   the same frame, needs no right. One that asks for another setting needs `config` and changes it for
-  every client of that UART. A USB console has no rate, so its open is refused `-KOS_ENOTSUP`.
+  every client of that UART. A USB console has no rate, so a connect to it is refused `-KOS_ENOTSUP`.
+- Other tasks may use the same service. They share one receive queue, so a byte one client reads is gone
+  for the others.
 - `kos_uart_read` and `kos_uart_write` send as many messages as the length takes and stop at the first
   one the service answers short. A count below the length therefore says there is nothing more to read,
   or no more room, now. A refusal is a negative error where nothing moved, and otherwise the next call
   answers it.
 - `kos_uart_flush` is a `KOS_UART_DRAIN`, `kos_uart_drained` one with `KOS_UART_F_NONBLOCK`.
 - `kos_uart_close` closes the handle. The UART stays open in its driver, at the rate it has.
-- `kos_uart_open_window` opens a window of the calling thread and never a service.
+
+A program that opens a UART names the class, `kickos_link_class_backends(<app> uart)` in its
+`CMakeLists.txt`, before its `KickOS::kernel` line, and links the engine of the chip's packaged UART driver.
+One that only connects names nothing and carries no engine.
 
 The sim's chip has no UART engine. Its `simuart` driver models a line fixed at 115200 baud, 8N1, and a
-client opens it with the same call.
+client connects to it with the same call.
 
 #### Waiting for a served UART
 
@@ -975,8 +980,8 @@ waits for it with `kos_notify_wait`, beside whatever else it watches. The bit is
 - when bytes came in, for a client with `read`;
 - after a write that took fewer bytes than it was given, once half of the driver's send buffer is free,
   for a client with `write`;
-- when the driver dies. `kos_task_status` then shows one death more, and the client opens the UART
-  again: the open waits until the restarted driver serves. A call the driver held when it died answers
+- when the driver dies. `kos_task_status` then shows one death more, and the client connects
+  again: the connect waits until the restarted driver serves. A call the driver held when it died answers
   `-KOS_EPIPE`.
 
 The bit does not say which, and one client's short write also wakes the other writers. Bytes that come
@@ -1004,7 +1009,7 @@ while (st.alive)
     if (st.alive and st.deaths != deaths)
     {
         deaths = st.deaths;
-        kos_uart_open(&uart, "/dev/uart1", &cfg);
+        kos_uart_connect(&uart, "/dev/uart1", &cfg);
     }
 }
 ```

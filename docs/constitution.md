@@ -119,6 +119,18 @@ than a special case per board. Smaller is better when the guarantee is the same.
 
 *Case:* a device's registers, lines and pins are written once, in its chip file.
 
+## 12. The composition says what is allowed, the code says what it wants
+
+The composition gives each task its rights: its devices, its paths, its priorities. The code names the one
+thing it wants, and gets that thing or an error. A call never picks another way on its own. What it costs is
+written where it is declared: a message to another task, a wait, a device shared with others.
+
+*Ask:* can something happen here that the person who wrote this line did not ask for?
+
+*Case:* opening a UART once gave either the task's own controller or another task's service, whichever the
+composition had. Now one call opens the task's own and another connects to a service. Each answers an error
+when the composition does not allow it.
+
 ## When two articles pull apart
 
 - **Isolation comes first.** A refusal that keeps one task out of another's memory or device is a limit

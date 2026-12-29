@@ -30,15 +30,9 @@ namespace
     constexpr uint32_t U0C1_WINDOW = 0x200u;
 #endif
 
-    // The client body, IDENTICAL in both builds below the bus config it is handed.
-    int run_client(struct kos_spi_bus_config const* bcfg_in)
+    // The client body, IDENTICAL in both builds past the bus.
+    int run_client(kickos::apps::spi_loopback::Run& run, struct kos_spi_bus& bus)
     {
-        struct kos_spi_bus_config bcfg = *bcfg_in;
-        struct kos_spi_bus bus;
-        int32_t const brc = kos_spi_bus_open(&bus, "/dev/spi0", &bcfg);
-        kickos::apps::spi_loopback::Run run("xmcssc");
-        run.report("bus open", brc, true);
-
         // hz = 0 is the only rate this channel accepts: its baud profile is fixed at bring-up
         // and BRG also pins the clock polarity and phase, so kos_spi_device_open reports the
         // rate it read back rather than echoing a request it could not honour.
@@ -88,8 +82,8 @@ namespace
 
 int main(int, char**)
 {
-    struct kos_spi_bus_config bcfg;
-    bcfg.notify_bit = 0;
+    kickos::apps::spi_loopback::Run run("xmcssc");
+    struct kos_spi_bus bus = {};
 #if XMCSSC_LOCAL
     // The client owns the channel: the window and the USIC0 line its composition grants, and a
     // notification it binds the line to.
@@ -118,13 +112,13 @@ int main(int, char**)
         kos::print(e);
         exit(1);
     }
+    struct kos_spi_bus_config bcfg = {};
     bcfg.irq = line.cap;
     bcfg.notify = note;
     bcfg.irq_index = line.index;
+    run.report("bus open", kos_spi_bus_open(&bus, "/dev/spi0", &bcfg), true);
 #else
-    bcfg.irq = KOS_CAP_NONE;
-    bcfg.notify = KOS_CAP_NONE;
-    bcfg.irq_index = 0u;
+    run.report("bus open", kos_spi_bus_connect(&bus, "/dev/spi0"), true);
 #endif
-    exit(run_client(&bcfg));
+    exit(run_client(run, bus));
 }

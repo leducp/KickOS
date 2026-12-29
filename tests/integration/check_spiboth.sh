@@ -38,7 +38,8 @@ fi
 _up="$(printf '%s\n' "$OUT" | grep -c -F '[pl022spi] SPI service up')" || _up=0
 [ "$_up" -eq 1 ] || fail "$_up PL022 service(s) came up, and this image has 1"
 
-for _line in "/dev/spi0 is $flash" "/dev/spi1 is $nothing" 'PASS identity, the buses in turn (0)' \
+for _line in "/dev/spi0 is $flash" "/dev/spi1 is $nothing" 'PASS an open of the served bus refused (-13)' \
+             'PASS a connect to the own bus refused (-2)' 'PASS identity, the buses in turn (0)' \
              'identity 20 20 15' 'PASS data, the buses in turn (0)' \
              'PASS a transfer on the closed bus refused (-22)' 'PASS a transfer on the other bus (5)' \
              'PASS second close (0)' 'PASS'; do

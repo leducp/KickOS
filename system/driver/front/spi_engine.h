@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// The image's one SPI engine, which the front of <kickos/driver/spi.h> calls for a bus the task holds
-// itself. Each function owes what that header states of the kos_spi_* call of its name, for a bus with
-// no `ep`. A closed bus reaches them too, and so does a device on no bus.
+// The image's one SPI engine. Each function owes what <kickos/driver/spi.h> states of the kos_spi_* call
+// of its name on an own bus. The open takes a zeroed handle and fills it only where it returns 0; the
+// others are reached with an open bus alone (<kickos/driver/spi_calls.h>).
 
 #ifndef KICKOS_SYSTEM_DRIVER_FRONT_SPI_ENGINE_H
 #define KICKOS_SYSTEM_DRIVER_FRONT_SPI_ENGINE_H

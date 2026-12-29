@@ -29,9 +29,13 @@ add_custom_command(
   COMMENT "Emitting the lookup tests' tables"
   VERBATIM)
 
-foreach(_fixture IN LISTS _fixtures)
+foreach(_fixture IN LISTS _fixtures ITEMS port)
+  set(_table "${CMAKE_CURRENT_BINARY_DIR}/table_${_fixture}.c")
+  if(_fixture STREQUAL "port") # its source holds the table
+    set(_table "")
+  endif()
   kickos_add_unit_test(NAME grant_lookup_${_fixture}
-    SOURCES lookup_${_fixture}.cc lookup_seam.cc "${CMAKE_CURRENT_BINARY_DIR}/table_${_fixture}.c"
+    SOURCES lookup_${_fixture}.cc lookup_seam.cc ${_table}
             "${PROJECT_SOURCE_DIR}/user/src/grant_lookup.cc"
             "${PROJECT_SOURCE_DIR}/user/src/init_status.cc"
             "${PROJECT_SOURCE_DIR}/user/src/task_enter.cc"

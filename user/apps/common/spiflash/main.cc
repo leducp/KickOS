@@ -3,7 +3,7 @@
 //
 // Reads a serial flash on /dev/spi0 through the SPI class: its JEDEC identity, then its first bytes,
 // which it prints for whoever knows what the flash holds. SPIFLASH_LOCAL says that the task drives the
-// controller itself.
+// controller itself, and not the packaged service.
 //
 // QEMU's flash is selected for good, so only the count of bytes ends a command there: the identity's
 // after six, and a read's never, which makes it the last command.
@@ -182,16 +182,17 @@ namespace
 
 int main(int, char**)
 {
-    struct kos_spi_bus_config cfg = {};
-    cfg.irq = KOS_CAP_NONE;
-    cfg.notify = KOS_CAP_NONE;
+    struct kos_spi_bus bus = {};
 #if SPIFLASH_LOCAL
+    struct kos_spi_bus_config cfg = {};
     int32_t const line = kickos::apps::spi_own_line(&cfg);
     verdict("own line", line == 0, line);
-#endif
-    struct kos_spi_bus bus = {};
     int32_t rc = kos_spi_bus_open(&bus, "/dev/spi0", &cfg);
     verdict("bus open", rc == 0, rc);
+#else
+    int32_t rc = kos_spi_bus_connect(&bus, "/dev/spi0");
+    verdict("bus open", rc == 0, rc);
+#endif
     if (rc == 0)
     {
         run(&bus);

@@ -4,7 +4,6 @@
 # A serial flash on /dev/spi0: behind the packaged PL022 service, and driven by the program itself
 # (tests/integration/check_spiflash.sh).
 add_executable(spiflash main.cc)
-kickos_link_class_backends(spiflash spi)
 target_compile_definitions(spiflash PRIVATE SPIFLASH_LOCAL=0)
 kickos_app_system(spiflash COMPOSITION systems/${KICKOS_CHIP}.yaml)
 

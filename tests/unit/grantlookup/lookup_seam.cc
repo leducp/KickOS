@@ -3,6 +3,8 @@
 
 #include "lookup_seam.h"
 
+#include <kickos/driver/served.h>
+
 #include <kickos/sys/errno.h>
 #include <kickos/sys/init.h>
 #include <kickos/sys/task_enter.h>
@@ -114,6 +116,12 @@ namespace seam
     {
         run_as(self);
         return kos_grant_endpoint(name);
+    }
+
+    int32_t served_endpoint(kos_self_t const* self, char const* path)
+    {
+        run_as(self);
+        return kickos::driver::served_endpoint(path);
     }
 
     kos_cap_t grant_notify(kos_self_t const* self, char const* name)

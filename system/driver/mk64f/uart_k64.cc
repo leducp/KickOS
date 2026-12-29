@@ -238,7 +238,7 @@ int32_t open_window(struct kos_uart* u, uint32_t window, char const* device,
     return rate;
 }
 
-uint32_t read(struct kos_uart* u, unsigned char* dst, uint32_t n)
+int32_t read(struct kos_uart* u, unsigned char* dst, uint32_t n)
 {
     uint32_t got = 0;
     for (uint32_t i = 0; i < n; i++)
@@ -285,10 +285,10 @@ uint32_t read(struct kos_uart* u, unsigned char* dst, uint32_t n)
         got++;
         kos_counter_increment(&u->stats->rx_bytes, 1u);
     }
-    return got;
+    return static_cast<int32_t>(got);
 }
 
-uint32_t write(struct kos_uart* u, unsigned char const* src, uint32_t n)
+int32_t write(struct kos_uart* u, unsigned char const* src, uint32_t n)
 {
     uint32_t i = 0;
     while (i < n)
@@ -303,7 +303,7 @@ uint32_t write(struct kos_uart* u, unsigned char const* src, uint32_t n)
     // TIE is armed only when the device refused a byte: arming it on an idle channel storms,
     // TDRE resetting SET.
     tie_set(u->regs, i < n);
-    return i;
+    return static_cast<int32_t>(i);
 }
 
 int32_t flush(struct kos_uart* u)
@@ -325,10 +325,6 @@ int32_t drained(struct kos_uart* u)
 
 int32_t close(struct kos_uart* u)
 {
-    if (u->regs == 0u)
-    {
-        return 0; // never opened, or already closed
-    }
     // TRUNCATES a frame still shifting. C2 is writable at any time (RM 52.3.4).
     r8(u->regs + ru::C2_OFFSET) = 0u;
     r8(u->regs + ru::C3_OFFSET) = 0u;
@@ -338,7 +334,6 @@ int32_t close(struct kos_uart* u)
     {
         return rc;
     }
-    u->regs = 0u;
     return 0;
 }
 

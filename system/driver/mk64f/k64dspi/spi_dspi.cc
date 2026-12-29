@@ -251,16 +251,6 @@ namespace kickos::spi::engine
 int32_t bus_open_window(struct kos_spi_bus* b, uint32_t window, char const* device,
                         struct kos_spi_bus_config const* cfg)
 {
-    if (b == nullptr or cfg == nullptr)
-    {
-        return -KOS_EINVAL;
-    }
-    b->regs = 0u;
-    b->window = KOS_TABLE_NONE;
-    b->ep = KOS_CAP_NONE;
-    b->irq = cfg->irq; // the pump polls; recorded so the POD carries what it was opened with
-    b->board = nullptr;
-
     uintptr_t const regs = kos_device_block_regs(window, REGS_EXTENT);
     if (regs == 0u)
     {
@@ -296,6 +286,7 @@ int32_t bus_open_window(struct kos_spi_bus* b, uint32_t window, char const* devi
     b->regs = regs;
     b->window = static_cast<uint16_t>(window);
     b->board = row;
+    b->irq = cfg->irq; // the pump polls; recorded so the POD carries what it was opened with
 
     // MCR resets to 0x0000_4001 (MDIS=1, HALT=1): the first write clears MDIS, flushes both
     // FIFOs and sets master, the second releases HALT. CTAR0 keeps its reset value until a
@@ -307,10 +298,6 @@ int32_t bus_open_window(struct kos_spi_bus* b, uint32_t window, char const* devi
 
 int32_t device_open(struct kos_spi_device* d, struct kos_spi_bus* b, struct kos_spi_device_config const* cfg)
 {
-    if (b->regs == 0u)
-    {
-        return -KOS_EINVAL; // no open bus behind this handle
-    }
     if (cfg->slot >= KOS_BUS_DEV_MAX)
     {
         return -KOS_EINVAL;
@@ -419,10 +406,6 @@ int32_t transfer(struct kos_spi_device* d, struct kos_bus_seg const* seg, uint8_
         return bad;
     }
     struct kos_spi_bus* const b = d->bus;
-    if (b == nullptr or b->regs == 0u)
-    {
-        return -KOS_EINVAL;
-    }
     uintptr_t const win = b->regs;
 
     // CTAR0 is writable only while HALTed, and the same write flushes both FIFOs, which must
@@ -488,10 +471,6 @@ int32_t transfer(struct kos_spi_device* d, struct kos_bus_seg const* seg, uint8_
 
 int32_t bus_close(struct kos_spi_bus* b)
 {
-    if (b->regs == 0u)
-    {
-        return 0; // never opened, or already closed
-    }
     halt_flushed(b->regs);
     for (uint32_t k = 0u; row_of(b) != nullptr and k < row_of(b)->chip_select_count; k++)
     {
@@ -499,11 +478,7 @@ int32_t bus_close(struct kos_spi_bus* b)
         kos_gpio_set(&cs, cs.mask);
     }
     // Last: every register access above needs the slot open.
-    int32_t const rc = kos_periph_disable(b->window);
-    b->regs = 0u;
-    b->window = KOS_TABLE_NONE;
-    b->board = nullptr;
-    return rc;
+    return kos_periph_disable(b->window);
 }
 
 }

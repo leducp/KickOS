@@ -322,13 +322,6 @@ namespace kickos::spi::engine
 int32_t bus_open_window(struct kos_spi_bus* b, uint32_t window, char const* device,
                         struct kos_spi_bus_config const* cfg)
 {
-    if (b == nullptr or cfg == nullptr)
-    {
-        return -KOS_EINVAL;
-    }
-    *b = {};
-    b->window = KOS_TABLE_NONE;
-    b->ep = KOS_CAP_NONE;
     if (cfg->irq == KOS_CAP_NONE or cfg->notify == KOS_CAP_NONE)
     {
         return -KOS_EINVAL;
@@ -362,13 +355,13 @@ int32_t bus_open_window(struct kos_spi_bus* b, uint32_t window, char const* devi
     {
         return enabled;
     }
-    struct kos_spi_bus const found = {.regs = regs,
-                                      .window = static_cast<uint16_t>(window),
-                                      .ep = KOS_CAP_NONE,
-                                      .board = row,
-                                      .irq = cfg->irq,
-                                      .notify = cfg->notify,
-                                      .notify_bit = cfg->notify_bit};
+    struct kos_spi_bus found = {};
+    found.regs = regs;
+    found.window = static_cast<uint16_t>(window);
+    found.board = row;
+    found.irq = cfg->irq;
+    found.notify = cfg->notify;
+    found.notify_bit = cfg->notify_bit;
     if (not settle(&found))
     {
         return -KOS_EIO;
@@ -388,10 +381,6 @@ int32_t bus_open_window(struct kos_spi_bus* b, uint32_t window, char const* devi
 
 int32_t device_open(struct kos_spi_device* d, struct kos_spi_bus* b, struct kos_spi_device_config const* cfg)
 {
-    if (b->regs == 0u)
-    {
-        return -KOS_EINVAL; // no open bus behind this handle
-    }
     if (cfg->slot >= KOS_BUS_DEV_MAX)
     {
         return -KOS_EINVAL;
@@ -480,10 +469,6 @@ int32_t transfer(struct kos_spi_device* d, struct kos_bus_seg const* seg, uint8_
         return bad;
     }
     struct kos_spi_bus const* const b = d->bus;
-    if (b == nullptr or b->regs == 0u)
-    {
-        return -KOS_EINVAL;
-    }
     uintptr_t const regs = b->regs;
     if (not settle(b))
     {
@@ -530,20 +515,12 @@ int32_t transfer(struct kos_spi_device* d, struct kos_bus_seg const* seg, uint8_
 
 int32_t bus_close(struct kos_spi_bus* b)
 {
-    if (b->regs == 0u)
-    {
-        return 0; // never opened, or already closed
-    }
     stop(b->regs);
     for (uint32_t i = 0u; row_of(b) != nullptr and i < row_of(b)->chip_select_count; i++)
     {
         chip_select_release(b, i);
     }
-    int32_t const rc = kos_periph_disable(b->window);
-    b->regs = 0u;
-    b->window = KOS_TABLE_NONE;
-    b->board = nullptr;
-    return rc;
+    return kos_periph_disable(b->window);
 }
 
 }
