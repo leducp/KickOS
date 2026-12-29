@@ -123,8 +123,6 @@ case "$ARM" in
         EXPECT='required symbol [^ ]*kickos_link_one_system_target. not defined' ;;
     two)
         PROBE_ARM=two
-        # Two copies of the default, which names no driver: two systems that differ on drivers
-        # would also collide on the init's two driver paths.
         cp "$DEFAULT" "$COMPOSITION"
         EXPECT='multiple definition of [^ ]*kickos_link_one_system_target' ;;
     program)

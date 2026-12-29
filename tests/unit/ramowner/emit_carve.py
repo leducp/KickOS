@@ -20,7 +20,7 @@ BASE, SIZE = 0x20000140, 0x3FEC0
 
 
 def task(budget):
-    return SimpleNamespace(budgets={"ram_bytes": budget}, stated={}, node=None, hosted=None, label=lambda: "t")
+    return SimpleNamespace(budgets={"ram_bytes": budget}, stated={}, node=None, label=lambda: "t")
 
 
 def main(argv):

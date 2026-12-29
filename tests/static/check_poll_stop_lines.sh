@@ -65,6 +65,7 @@ driver_capture() {
         done
         printf "=== THREAD FAULT === thread 'worker' killed, system continues\n"
         printf 'exits: served 5 by /svc/exits\ntraps: served 5 by /svc/traps\n'
+        printf 'fails: no device /raw/none, ending with 13\n'
         if [ "$_dc_i" -eq 1 ]; then
             printf 'watch: exits deaths 1 left 0 alive\nwatch: traps deaths 1 left 0 alive\n'
             printf 'watch: fails deaths 1 left 0 alive\n'

@@ -17,8 +17,8 @@ import tempfile
 import unittest
 
 from kickos_compose import emit, partition
-from test_arms import (ARM64_AMP, ARM64_UNPINNED, MANIFESTS, PLATFORM, PONG, RIGHT_BITS, SELECT_BITS, SYSTEMS, TREE,
-                       XMC_HOSTED, mutate, read, write)
+from test_arms import (ARM64_AMP, ARM64_UNPINNED, MANIFESTS, PLATFORM, PONG, RIGHT_BITS, SELECT_BITS, SYSTEMS, TREE, mutate, read,
+                       write)
 
 # The xmc golden's sensor: the board's first chip select, client 1 of the bus and the right it names.
 SPI0_BADGE = 1 | (1 << SELECT_BITS) | (1 << RIGHT_BITS["transfer"])
@@ -26,7 +26,7 @@ SPI0_BADGE = 1 | (1 << SELECT_BITS) | (1 << RIGHT_BITS["transfer"])
 HERE = os.path.dirname(os.path.abspath(__file__))
 TOOL = os.path.join(HERE, "..")
 
-# A golden system granting what none of the three does: an instance's window and line, an
+# A golden system granting what none of the three does: an
 # uncached region, authority, a task whose return ends the system, and the init's priority; and
 # one on a node of a partition, using a crossing and mapping a partition region. Each is
 # (golden, its name, edits, its manifest or None for the golden's).
@@ -36,13 +36,6 @@ PARTITION_REGION = ("    cache: cached # shared by tasks of this image only, on 
 # The node 1 composition each partitioned variant is emitted with.
 PARTNERS = {"qemu-arm64-node.yaml": PONG % ("qemu-arm64", "", "uncached", 8192)}
 VARIANTS = [
-    ("xmc4800-relax.yaml", "xmc4800-hosted.yaml", XMC_HOSTED, None),
-    # One task running packsvc twice, on two channels.
-    ("xmc4800-relax.yaml", "xmc4800-twice.yaml", XMC_HOSTED + [
-        ("    uses: [{ path: /dev/spi0, rights: [transfer] }]\n", ""),
-        ("        accepts: [coarse_gate]\n", "        accepts: [coarse_gate]\n      - name: spi1\n        driver: packsvc\n"
-         "        devices: [/raw/usic1/ch0]\n        lines: { irq: /raw/usic1/sr0 }\n        serves: /dev/spi1\n"
-         "        priority: 10\n")], None),
     ("qemu-x86_64.yaml", "qemu-x86_64-programs.yaml",
      [("program: main", "program: app-prog"), ("program: health", "program: main")], None),
     ("qemu-arm64.yaml", "qemu-arm64-variant.yaml", [
@@ -76,40 +69,21 @@ EXPECTED = {
          {"target": "1", "cap_slot": "cap0+1", "badge": "0x%X" % SPI0_BADGE}),
         ("grant", {"kind": "endpoint_use", "path": "/svc/sensor"}, {"target": "2", "badge": "0x0"}),
         ("grant", {"kind": "hold_serve"}, {"path": "/dev/spi0", "target": "1", "cap_slot": "cap0+3"}),
-        ("task", {"name": "health"}, {"watches": "3+2", "authority": "-"}),
-        ("ref", {"#": "3"}, {"task": "1"}),
-        ("ref", {"#": "4"}, {"task": "2"}),
-        ("task", {"name": "console"}, {"driver": "1", "entry": "packcon_start", "stack": "0",
-                                       "block": "1024", "flags": "console"}),
-        ("task", {"name": "spi0"}, {"driver": "none", "restart_max": "3", "block": "0", "flags": "program"}),
-        ("task", {"name": "sensor"}, {"block": "0", "flags": "program"}),
+        ("task", {"name": "health"}, {"watches": "4+2", "authority": "-"}),
+        ("ref", {"#": "4"}, {"task": "1"}),
+        ("ref", {"#": "5"}, {"task": "2"}),
+        ("task", {"name": "console"}, {"program": "uart", "entry": "main", "stack": "4096", "flags": "console"}),
+        ("task", {"name": "spi0"}, {"program": "spi", "restart_max": "3", "flags": "-"}),
+        ("grant", {"kind": "line", "path": "/raw/usic0/sr1"}, {"cap_slot": "cap0+1", "line_index": "1", "flags": "-"}),
         ("task", {"#": "0"}, {"name": "console"}),
         ("string", {"offset": "0"}, {"text": "console"}),
-        ("string", {"offset": "16"}, {"text": "regs"}),
-        ("string", {"offset": "21"}, {"text": "/raw/usic0/ch0"}),
+        ("string", {"offset": "8"}, {"text": "uart"}),
+        ("string", {"offset": "13"}, {"text": "/raw/usic0/ch0"}),
         ("region", {"name": "/shm/history"}, {"size": "0x40", "flags": "-"}),
         ("grant", {"kind": "region", "flags": "-"}, {"window": "0", "target": "0"}),
         ("grant", {"kind": "status", "window": "0"}, {"path": "/init/status", "flags": "ro", "cap_slot": "none",
                                                       "size": "0x20"}),
-        ("grant", {"kind": "status", "window": "1"}, {"size": "0x20"}),
         ("grant", {"kind": "region", "flags": "ro"}, {"window": "1"}),
-    ],
-    "xmc4800-hosted.yaml": [
-        ("task", {"#": "4"}, {"name": "packsvc", "driver": "0", "flags": "hosted", "host": "1", "restart_max": "0"}),
-        ("task", {"name": "sensor"}, {"authority": "memory,irq", "uses": "0+0", "host": "none"}),
-        ("grant", {"kind": "endpoint_hosted"}, {"path": "/dev/spi0", "target": "4", "cap_slot": "cap0+2"}),
-        ("grant", {"kind": "line", "path": "/raw/usic0/sr1"}, {"cap_slot": "cap0+2", "flags": "-"}),
-        ("grant", {"kind": "line", "path": "/raw/usic0/sr0"}, {"cap_slot": "cap0+1"}),
-    ],
-    "xmc4800-twice.yaml": [
-        ("task", {"name": "packsvc"}, {"entry": "packsvc_start", "flags": "hosted", "host": "1"}),
-        ("task", {"name": "spi1"}, {"entry": "packsvc_start", "flags": "hosted", "host": "1"}),
-        ("instance", {"name": "packsvc"}, {"task": "4", "device": "/raw/usic0/ch1", "window": "0", "lines": "85:1",
-                                          "launch": "none"}),
-        ("instance", {"name": "spi1"}, {"task": "5", "device": "/raw/usic1/ch0", "window": "0", "lines": "90:0",
-                                        "launch": "none"}),
-        ("instance", {"name": "console"}, {"task": "0", "device": "/raw/usic0/ch0", "window": "0", "lines": "84:0",
-                                           "launch": "slots"}),
     ],
     "qemu-arm64.yaml": [
         ("task", {"name": "app"}, {"core_mask": "0x4"}),
@@ -127,9 +101,9 @@ EXPECTED = {
                                              "window": "0"}),
     ],
     "qemu-x86_64-programs.yaml": [
-        ("task", {"name": "app"}, {"entry": "main", "flags": "program", "program": "app-prog"}),
-        ("task", {"name": "health"}, {"entry": "main", "flags": "program", "program": "main"}),
-        ("task", {"name": "sensor"}, {"entry": "main", "flags": "program", "program": "sensor"}),
+        ("task", {"name": "app"}, {"entry": "main", "program": "app-prog"}),
+        ("task", {"name": "health"}, {"entry": "main", "program": "main"}),
+        ("task", {"name": "sensor"}, {"entry": "main", "program": "sensor"}),
     ],
     "qemu-arm64-variant.yaml": [
         ("task", {"name": "health"}, {"authority": "memory,system"}),
@@ -180,26 +154,6 @@ def records(dump):
                 fields["#"] = word
         found.append((words[0], fields))
     return found
-
-
-def stub_source(table):
-    """Each entry the table names, defined, and the walker's map from its address to its name."""
-    out = ["#include <kickos/sys/table.h>", "", "#include <stddef.h>", "#include <stdint.h>", "",
-           "struct entry_symbol", "{", "    char const* name;", "    uintptr_t address;", "};", ""]
-    # A distinct body each, so no two entries fold to one address.
-    out.extend(["static volatile int entry_sink;", ""])
-    for n, (symbol, kind) in enumerate(table.externs):
-        if kind == "driver":
-            out.append("int %s(struct kos_driver_start const* start)" % symbol)
-            out.extend(["{", "    (void)start;", "    return %d;" % (n + 1), "}", ""])
-        else:
-            # A program's entry is main, the walker's own.
-            out.extend(["int %s(int argc, char** argv);" % symbol, ""])
-    out.append("struct entry_symbol const entry_symbols[] = {")
-    for symbol, kind in table.externs:
-        out.append("    {\"%s\", (uintptr_t)&%s}," % (symbol, symbol))
-    out.append("    {NULL, 0}};")
-    return "\n".join(out) + "\n"
 
 
 def emit_with_seed(paths, manifest, output, seed):
@@ -272,13 +226,11 @@ class RoundTrip(unittest.TestCase):
         self.assertEqual([str(r) for r in report.refusals], [])
         self.assertEqual(emit.render(table, os.path.basename(path), path), outputs[0])
 
-        stubs = os.path.join(work, "stubs.c")
-        write(stubs, stub_source(table))
         walker = os.path.join(work, "walker")
         compile_run = subprocess.run(
             [COMPILER, "-std=c11", "-pedantic-errors", "-Wall", "-Wextra", "-Werror",
              "-I", os.path.join(TREE, "user", "include"), "-I", os.path.join(TREE, "system", "include"),
-             "-I", INCLUDE, os.path.join(work, "seed-0", "table.c"), stubs, os.path.join(HERE, "table_walker.c"),
+             "-I", INCLUDE, os.path.join(work, "seed-0", "table.c"), os.path.join(HERE, "table_walker.c"),
              "-o", walker], capture_output=True, text=True)
         self.assertEqual(compile_run.returncode, 0, compile_run.stdout + compile_run.stderr)
         walk = subprocess.run([walker], capture_output=True, text=True, check=True)

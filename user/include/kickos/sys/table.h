@@ -34,18 +34,11 @@ enum kos_table_flags
 // kos_table_task.flags
 enum kos_table_task_flags
 {
-    // The task that takes the console, a packaged driver or a program: the init hands it over ahead of the
-    // create, and drains it before the system ends. With ON_REQUEST its creator hands it over.
+    // The task that takes the console: the init hands it over ahead of the create, and drains it before the
+    // system ends. With ON_REQUEST its creator hands it over.
     KOS_TABLE_TASK_CONSOLE = 1 << 0,
-    // A packaged driver whose ring block is uncached: the init self-grants it KOS_MEM_NOCACHE.
-    KOS_TABLE_TASK_BLOCK_UNCACHED = 1 << 1,
     // Started by a creator with kos_task_create, never by the init.
-    KOS_TABLE_TASK_ON_REQUEST = 1 << 2,
-    // A packaged driver that runs as threads of task `host`, whose entry brings it up before the
-    // task's own; the init never starts it and the image declares no task for it.
-    KOS_TABLE_TASK_HOSTED = 1 << 3,
-    // A program's task: its entry is the program's main, entry.program.
-    KOS_TABLE_TASK_PROGRAM = 1 << 4
+    KOS_TABLE_TASK_ON_REQUEST = 1 << 1
 };
 
 // kos_table_grant.kind
@@ -62,15 +55,13 @@ enum kos_grant_kind
     // An /amp crossing: `flags` is KOS_CAP_WAIT to serve it or KOS_CAP_SIGNAL to use it, `base` its
     // port and `target` the node the partition list names its server.
     KOS_GRANT_PORT = 8,
-    // The endpoint the hosted driver `target` serves, delegated to its host at `cap_slot`.
-    KOS_GRANT_ENDPOINT_HOSTED = 9,
     // For the server of an endpoint task `target` watches: a signal on that task's /init/events,
     // `badge` naming the bit, plus one (kos_grant_watcher).
-    KOS_GRANT_WATCHER = 10,
+    KOS_GRANT_WATCHER = 9,
     // The second endpoint of a bus service, on which it takes the requests of a transaction: its server's,
     // and a client's under the badge of its use.
-    KOS_GRANT_HOLD_SERVE = 11,
-    KOS_GRANT_HOLD_USE = 12
+    KOS_GRANT_HOLD_SERVE = 10,
+    KOS_GRANT_HOLD_USE = 11
 };
 
 // kos_table_region.flags, beside KOS_MEM_NOCACHE
@@ -80,54 +71,14 @@ enum kos_table_region_flags
     KOS_TABLE_REGION_PARTITION = 1 << 7
 };
 
-struct kos_driver_start;
 struct kos_table_task;
 
 // The entry the init passes each task, which its lookups take.
 typedef struct kos_table_task kos_self_t;
 
-// A line of a driver instance: its number at the interrupt controller, and its index among its
-// device's lines, which a device routing its events onto one of them is programmed with.
-struct kos_driver_line
-{
-    uint16_t number;
-    uint16_t index;
-};
-
-// What a driver thread past the barrier starts with, written by the bring-up.
-struct kos_driver_launch
-{
-    void (*entry)(void*);
-    void* arg;
-    void* latch;
-};
-
-// One instance of a packaged driver, emitted beside the table into the image that runs it.
-struct kos_driver_instance
-{
-    int (*start)(struct kos_driver_start const* start);
-    struct kos_table_task const* task; // its table record: priority, ceiling, core, authority
-    char const* name;   // the task's name, which a descriptor thread naming none takes
-    char const* device; // its window's /raw path, null for none
-    // A slot per thread of its driver past the barrier, in zeroed memory of the image; null for
-    // a driver with no barrier.
-    struct kos_driver_launch* launch;
-    uint16_t window;      // the place of its register window in the spawn list of the thread that
-                          // drives it, KOS_TABLE_NONE for none
-    struct kos_driver_line lines[3]; // its lines by role
-    uint8_t line_count;
-    uint8_t console; // 1 where it takes the console, 0 where it serves another device
-    // The tasks that watch its endpoint: thread 0 holds a signal for each, past its descriptor's
-    // capabilities. Bit i of `readers` and of `writers`: watcher i holds `read`, and `write`.
-    uint8_t watchers;
-    uint16_t readers;
-    uint16_t writers;
-};
-
-// A task's entry, a program's main or a packaged driver's instance, as `driver` says.
+// A task's entry, its program's main.
 union kos_table_entry
 {
-    struct kos_driver_instance const* driver;
     int (*program)(int argc, char** argv);
     uint64_t width;
 };
@@ -151,17 +102,14 @@ struct kos_table_header
 struct kos_table_task
 {
     uint32_t name;
-    uint32_t block; // a packaged driver's ring block in bytes, 0 for none or for user code
+    // The program it runs, a string, as its composition names it: `main` for the executable's own.
+    uint32_t program;
     union kos_table_entry entry;
-    uint16_t driver; // catalogue index, or KOS_TABLE_NONE for user code
-    uint8_t ceiling; // the highest priority the task's threads may take, at least `priority`
-    uint8_t cap_width; // its declaration's capability-table width, 0 for a hosted driver
     uint32_t stack;
-    uint8_t priority;
-    uint8_t restart_max;
-    uint16_t flags; // enum kos_table_task_flags
     uint32_t core_mask;
     uint32_t authority; // KOS_AUTH_* bits
+    uint32_t args; // its struct kos_table_args, in bytes from the header, or 0 for its name alone
+    uint16_t flags; // enum kos_table_task_flags
     uint16_t first_grant;
     uint16_t grant_count;
     uint16_t cap_grant_count;
@@ -169,13 +117,12 @@ struct kos_table_task
     uint16_t use_count;
     uint16_t first_watch; // ref[]: the tasks it watches
     uint16_t watch_count;
-    uint16_t host; // a hosted driver's host task, or KOS_TABLE_NONE
-    // The program it runs, a string, as its composition names it: a program, `main` for the
-    // executable's own, or a packaged driver.
-    uint32_t program;
-    uint16_t first_pin; // pin[]: the pins the init gives it, its hosted drivers' among them
+    uint16_t first_pin; // pin[]: the pins the init gives it
     uint16_t pin_count;
-    uint32_t args; // its struct kos_table_args, in bytes from the header, or 0 for its name alone
+    uint8_t priority;
+    uint8_t ceiling; // the highest priority the task's threads may take, at least `priority`
+    uint8_t cap_width; // its declaration's capability-table width
+    uint8_t restart_max;
 };
 
 // The argv of a task whose composition states `args`, its name first, as KOS_SYS_TASK_CREATE takes
@@ -267,43 +214,41 @@ KOS_STATIC_ASSERT(offsetof(struct kos_table_header, init_priority) == 24,
                   "header.init_priority (table layout)");
 KOS_STATIC_ASSERT(offsetof(struct kos_table_header, rsv0) == 25, "header.rsv0 (table layout)");
 
-KOS_STATIC_ASSERT(sizeof(struct kos_table_task) == 64, "a task is 64 bytes (table layout)");
+KOS_STATIC_ASSERT(sizeof(struct kos_table_task) == 56, "a task is 56 bytes (table layout)");
 KOS_STATIC_ASSERT(offsetof(struct kos_table_task, name) == 0, "task.name (table layout)");
-KOS_STATIC_ASSERT(offsetof(struct kos_table_task, block) == 4, "task.block (table layout)");
+KOS_STATIC_ASSERT(offsetof(struct kos_table_task, program) == 4, "task.program (table layout)");
 KOS_STATIC_ASSERT(offsetof(struct kos_table_task, entry) == 8, "task.entry (table layout)");
-KOS_STATIC_ASSERT(offsetof(struct kos_table_task, driver) == 16, "task.driver (table layout)");
-KOS_STATIC_ASSERT(offsetof(struct kos_table_task, ceiling) == 18, "task.ceiling (table layout)");
-KOS_STATIC_ASSERT(offsetof(struct kos_table_task, cap_width) == 19, "task.cap_width (table layout)");
-KOS_STATIC_ASSERT(offsetof(struct kos_table_task, stack) == 20, "task.stack (table layout)");
-KOS_STATIC_ASSERT(offsetof(struct kos_table_task, priority) == 24, "task.priority (table layout)");
-KOS_STATIC_ASSERT(offsetof(struct kos_table_task, restart_max) == 25,
-                  "task.restart_max (table layout)");
-KOS_STATIC_ASSERT(offsetof(struct kos_table_task, flags) == 26, "task.flags (table layout)");
-KOS_STATIC_ASSERT(offsetof(struct kos_table_task, core_mask) == 28,
+KOS_STATIC_ASSERT(offsetof(struct kos_table_task, stack) == 16, "task.stack (table layout)");
+KOS_STATIC_ASSERT(offsetof(struct kos_table_task, core_mask) == 20,
                   "task.core_mask (table layout)");
-KOS_STATIC_ASSERT(offsetof(struct kos_table_task, authority) == 32,
+KOS_STATIC_ASSERT(offsetof(struct kos_table_task, authority) == 24,
                   "task.authority (table layout)");
-KOS_STATIC_ASSERT(offsetof(struct kos_table_task, first_grant) == 36,
+KOS_STATIC_ASSERT(offsetof(struct kos_table_task, args) == 28, "task.args (table layout)");
+KOS_STATIC_ASSERT(offsetof(struct kos_table_task, flags) == 32, "task.flags (table layout)");
+KOS_STATIC_ASSERT(offsetof(struct kos_table_task, first_grant) == 34,
                   "task.first_grant (table layout)");
-KOS_STATIC_ASSERT(offsetof(struct kos_table_task, grant_count) == 38,
+KOS_STATIC_ASSERT(offsetof(struct kos_table_task, grant_count) == 36,
                   "task.grant_count (table layout)");
-KOS_STATIC_ASSERT(offsetof(struct kos_table_task, cap_grant_count) == 40,
+KOS_STATIC_ASSERT(offsetof(struct kos_table_task, cap_grant_count) == 38,
                   "task.cap_grant_count (table layout)");
-KOS_STATIC_ASSERT(offsetof(struct kos_table_task, first_use) == 42,
+KOS_STATIC_ASSERT(offsetof(struct kos_table_task, first_use) == 40,
                   "task.first_use (table layout)");
-KOS_STATIC_ASSERT(offsetof(struct kos_table_task, use_count) == 44,
+KOS_STATIC_ASSERT(offsetof(struct kos_table_task, use_count) == 42,
                   "task.use_count (table layout)");
-KOS_STATIC_ASSERT(offsetof(struct kos_table_task, first_watch) == 46,
+KOS_STATIC_ASSERT(offsetof(struct kos_table_task, first_watch) == 44,
                   "task.first_watch (table layout)");
-KOS_STATIC_ASSERT(offsetof(struct kos_table_task, watch_count) == 48,
+KOS_STATIC_ASSERT(offsetof(struct kos_table_task, watch_count) == 46,
                   "task.watch_count (table layout)");
-KOS_STATIC_ASSERT(offsetof(struct kos_table_task, host) == 50, "task.host (table layout)");
-KOS_STATIC_ASSERT(offsetof(struct kos_table_task, program) == 52, "task.program (table layout)");
-KOS_STATIC_ASSERT(offsetof(struct kos_table_task, first_pin) == 56,
+KOS_STATIC_ASSERT(offsetof(struct kos_table_task, first_pin) == 48,
                   "task.first_pin (table layout)");
-KOS_STATIC_ASSERT(offsetof(struct kos_table_task, pin_count) == 58,
+KOS_STATIC_ASSERT(offsetof(struct kos_table_task, pin_count) == 50,
                   "task.pin_count (table layout)");
-KOS_STATIC_ASSERT(offsetof(struct kos_table_task, args) == 60, "task.args (table layout)");
+KOS_STATIC_ASSERT(offsetof(struct kos_table_task, priority) == 52, "task.priority (table layout)");
+KOS_STATIC_ASSERT(offsetof(struct kos_table_task, ceiling) == 53, "task.ceiling (table layout)");
+KOS_STATIC_ASSERT(offsetof(struct kos_table_task, cap_width) == 54,
+                  "task.cap_width (table layout)");
+KOS_STATIC_ASSERT(offsetof(struct kos_table_task, restart_max) == 55,
+                  "task.restart_max (table layout)");
 
 KOS_STATIC_ASSERT(sizeof(struct kos_table_grant) == 40, "a grant is 40 bytes (table layout)");
 KOS_STATIC_ASSERT(offsetof(struct kos_table_grant, kind) == 0, "grant.kind (table layout)");

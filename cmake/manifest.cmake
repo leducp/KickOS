@@ -8,7 +8,19 @@
 # The layout version of the table a composition is emitted as. Declared on this side, which
 # exports it; the table's C header takes it from here, through the generated
 # <kickos/sys/table_version.h>.
-set(KICKOS_TABLE_VERSION 12)
+set(KICKOS_TABLE_VERSION 13)
+
+function(_kickos_json_quote value out)
+  string(REPLACE "\\" "\\\\" value "${value}")
+  string(REPLACE "\"" "\\\"" value "${value}")
+  set(${out} "\"${value}\"" PARENT_SCOPE)
+endfunction()
+
+# The JSON array of `items`, each already a JSON value.
+function(_kickos_json_array out)
+  list(JOIN ARGN ", " _body)
+  set(${out} "[${_body}]" PARENT_SCOPE)
+endfunction()
 
 # Writes <export_dir>/manifest.yaml, and copies the board's chip and board files to
 # <export_dir>/platform/<chip>/ and its default composition to <export_dir>/boards/<board>/, so
@@ -65,24 +77,6 @@ function(kickos_export_manifest export_dir)
   configure_file("${PROJECT_SOURCE_DIR}/${_composition}" "${export_dir}/${_composition}" COPYONLY)
   _kickos_json_quote("${_composition}" _default)
 
-  set(_drivers "")
-  get_property(_catalogue GLOBAL PROPERTY KICKOS_DRIVER_CATALOGUE)
-  foreach(_name IN LISTS _catalogue)
-    get_target_property(_entry kickos_${_name} KICKOS_DRIVER_CATALOGUE_ENTRY)
-    _kickos_json_quote("${_name}" _qname)
-    list(APPEND _drivers "${_qname}: ${_entry}")
-  endforeach()
-  # The apps' own drivers, which only manifest_local.yaml lists.
-  set(_drivers_local ${_drivers})
-  get_property(_local_catalogue GLOBAL PROPERTY KICKOS_LOCAL_DRIVER_CATALOGUE)
-  foreach(_name IN LISTS _local_catalogue)
-    get_target_property(_entry kickos_${_name} KICKOS_DRIVER_CATALOGUE_ENTRY)
-    _kickos_json_quote("${_name}" _qname)
-    list(APPEND _drivers_local "${_qname}: ${_entry}")
-  endforeach()
-  list(JOIN _drivers ", " _drivers)
-  list(JOIN _drivers_local ", " _drivers_local)
-
   # Root's region set holds KICKOS_MPU_MAX_REGIONS (cmake/mpu_geometry.cmake). Its static regions
   # and its stack are seated at boot, its domain bringing none, and the init self-grants into the
   # rest.
@@ -107,11 +101,11 @@ function(kickos_export_manifest export_dir)
          "\"irq_bindings\": ${KICKOS_IRQ_BINDING_CEILING}, "
          "\"frame_runs\": ${KICKOS_SLOT_POOL_CEILING}, \"ram_owners\": ${KICKOS_SLOT_POOL_CEILING}}")
   set(_facts "{\"config\": ${_config}, \"abi\": {\"table\": ${KICKOS_TABLE_VERSION}, \"cap_reserved\": ${KICKOS_CAP_FIRST_DYNAMIC}, \"cap_chunk\": ${KICKOS_CAP_CHUNK_TARGET}, \"cap_width_max\": ${KICKOS_CAP_WIDTH_MAX}, \"symbol_prefix\": \"${KICKOS_C_SYMBOL_PREFIX}\"}, \
-\"seams\": ${_seams}, \"amp\": ${_amp}, \"fault_isolation\": ${KICKOS_FAULT_ISOLATION}, \
+\"seams\": ${_seams}, \"amp\": ${_amp}, \
 \"priority\": [${KICKOS_PRIO_MIN}, ${KICKOS_PRIO_MAX}], \"stack_align\": ${KICKOS_STACK_ALIGN}, \"stack_stride\": ${_stride}, \
 \"init\": {\"status_record_size\": ${KICKOS_INIT_STATUS_RECORD_SIZE}, \
 \"private_record_size\": ${KICKOS_INIT_PRIVATE_RECORD_SIZE}, \"free_regions\": ${_free_regions}}, \
-\"ceilings\": ${_ceilings}, \"descriptions\": ${_descriptions}, \"default\": ${_default}, \"drivers\": {${_drivers}}}")
+\"ceilings\": ${_ceilings}, \"descriptions\": ${_descriptions}, \"default\": ${_default}}")
   string(JSON _kind ERROR_VARIABLE _bad TYPE "${_facts}")
   if(_bad)
     message(FATAL_ERROR "KickOS: the manifest's build facts are not JSON: ${_bad}\n${_facts}")
@@ -123,16 +117,6 @@ function(kickos_export_manifest export_dir)
     RESULT_VARIABLE _rc ERROR_VARIABLE _err)
   if(NOT _rc EQUAL 0)
     message(FATAL_ERROR "KickOS: the export manifest was not written:\n${_err}")
-  endif()
-  # Beside the manifest and never installed: the same facts and the local drivers as well.
-  string(REPLACE "\"drivers\": {${_drivers}}}" "\"drivers\": {${_drivers_local}}}" _facts_local "${_facts}")
-  kickos_write_if_changed("${export_dir}/manifest_local.json" "${_facts_local}\n")
-  execute_process(
-    COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/manifest/genmanifest.py"
-            "${export_dir}/manifest_local.json" "${export_dir}/manifest_local.yaml"
-    RESULT_VARIABLE _rc ERROR_VARIABLE _err)
-  if(NOT _rc EQUAL 0)
-    message(FATAL_ERROR "KickOS: the local manifest was not written:\n${_err}")
   endif()
   set_property(DIRECTORY "${PROJECT_SOURCE_DIR}" APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
                "${PROJECT_SOURCE_DIR}/tools/manifest/genmanifest.py"

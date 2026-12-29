@@ -3,7 +3,6 @@
 
 #include "harness.h"
 
-#include "drivers.h"
 
 #include "walk.h"
 

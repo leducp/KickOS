@@ -233,7 +233,7 @@ jobs:
       - run: cmake --build --preset sim
       - name: Run the host suite
         run: |
-          tests/ci/ctest_named.sh 'AmpShare\.|AmpShareWindow\.|aspace_AmpShareType\.|cached_AmpShareType\.|region_AmpShareType\.|C6Apm\.|Rp2350Gate\.|OwnerInstances\.|AliasSync\.' \
+          tests/ci/ctest_named.sh '^sim_drvready$|AmpShare\.|AmpShareWindow\.|aspace_AmpShareType\.|cached_AmpShareType\.|region_AmpShareType\.|C6Apm\.|Rp2350Gate\.|OwnerInstances\.|AliasSync\.' \
             --preset sim -LE tree
       # Build every unit test at the telemetry posture, so each one links there, and run only
       # the two additional telemetry checks and the console reclaim with RTT beside the chip
@@ -306,7 +306,7 @@ jobs:
           cmake --build --preset qemu
           # Two of the tests link systems of different pool sizes over the package's one set of
           # kernel archives.
-          tests/ci/ctest_named.sh 'rootfault|^qemu_sysdefault$|qemu_sysdefault_spin|qemu_sysdefault_no_eh_runtime|qemu_sysdefault_no_driver_path|^qemu_cxxterm$|qemu_cxxterm_eh_control|qemu_nvic|^qemu_svcfp$|^qemu_tlsprobe$|^qemu_gdb_main$|^qemu_pool_abi_two$|^qemu_pool_abi_skew$|^qemu_pspguard_fphi$|^qemu_privwindow_svc$|^qemu_privwindow_fault$|^qemu_privwindow_callreg$|^qemu_privwindow_resume$|^qemu_pspguard_framehi$|'"$LINK_REFUSALS|$CONFIGURE_REFUSALS" \
+          tests/ci/ctest_named.sh 'rootfault|^qemu_sysdefault$|qemu_sysdefault_spin|qemu_sysdefault_no_eh_runtime|^qemu_cxxterm$|qemu_cxxterm_eh_control|qemu_nvic|^qemu_svcfp$|^qemu_tlsprobe$|^qemu_gdb_main$|^qemu_pool_abi_two$|^qemu_pool_abi_skew$|^qemu_pspguard_fphi$|^qemu_privwindow_svc$|^qemu_privwindow_fault$|^qemu_privwindow_callreg$|^qemu_privwindow_resume$|^qemu_pspguard_framehi$|'"$LINK_REFUSALS|$CONFIGURE_REFUSALS" \
             --preset qemu -E "$POLLED" -LE tree
           tests/ci/ctest_named.sh "$POLLED" --preset qemu -R "$POLLED" --repeat until-pass:2
       - name: armv7m with the periodic scheduler tick (mps2-an386)
@@ -324,7 +324,7 @@ jobs:
           cmake --build --preset qemu-m33
           # The stack-limit tests, the splim plant this MPU build registers, and the TLS and reent
           # probes under PMSAv8 are among the required ones.
-          tests/ci/ctest_named.sh 'rootfault|^qemu_m33_sysdefault$|qemu_m33_sysdefault_spin|qemu_m33_sysdefault_no_eh_runtime|qemu_m33_sysdefault_no_driver_path|^qemu_m33_cxxterm$|qemu_m33_cxxterm_eh_control|qemu_m33_nvic|^qemu_m33_svcfp$|^qemu_m33_faultoverflow$|^qemu_m33_faultoverflow_mpu$|^qemu_m33_pspguard$|^qemu_m33_pspguard_svcstkof$|^qemu_m33_pspguard_race$|^qemu_m33_pspguard_fphi$|^qemu_m33_privwindow_svc$|^qemu_m33_privwindow_fault$|^qemu_m33_privwindow_callreg$|^qemu_m33_privwindow_resume$|^qemu_m33_pspguard_framehi$|^qemu_m33_splim_plant$|^qemu_m33_tlsprobe$|^qemu_m33_errnoprobe$|'"$LINK_REFUSALS" \
+          tests/ci/ctest_named.sh 'rootfault|^qemu_m33_sysdefault$|qemu_m33_sysdefault_spin|qemu_m33_sysdefault_no_eh_runtime|^qemu_m33_cxxterm$|qemu_m33_cxxterm_eh_control|qemu_m33_nvic|^qemu_m33_svcfp$|^qemu_m33_faultoverflow$|^qemu_m33_faultoverflow_mpu$|^qemu_m33_pspguard$|^qemu_m33_pspguard_svcstkof$|^qemu_m33_pspguard_race$|^qemu_m33_pspguard_fphi$|^qemu_m33_privwindow_svc$|^qemu_m33_privwindow_fault$|^qemu_m33_privwindow_callreg$|^qemu_m33_privwindow_resume$|^qemu_m33_pspguard_framehi$|^qemu_m33_splim_plant$|^qemu_m33_tlsprobe$|^qemu_m33_errnoprobe$|'"$LINK_REFUSALS" \
             --preset qemu-m33 -E "$POLLED" -LE tree
           tests/ci/ctest_named.sh 'hello|fp_switch|mpu_fault' --preset qemu-m33 -R "$POLLED" --repeat until-pass:2
       - name: armv7m (mps2-an500, Cortex-M7)
@@ -332,7 +332,7 @@ jobs:
         run: |
           cmake --preset qemu-m7
           cmake --build --preset qemu-m7
-          tests/ci/ctest_named.sh 'rootfault|^qemu_m7_sysdefault$|qemu_m7_sysdefault_spin|qemu_m7_sysdefault_no_eh_runtime|qemu_m7_sysdefault_no_driver_path|^qemu_m7_cxxterm$|qemu_m7_cxxterm_eh_control|qemu_m7_nvic|^qemu_m7_svcfp$|^qemu_m7_pspguard_fphi$|^qemu_m7_privwindow_svc$|^qemu_m7_privwindow_fault$|^qemu_m7_privwindow_callreg$|^qemu_m7_privwindow_resume$|^qemu_m7_pspguard_framehi$|'"$LINK_REFUSALS" \
+          tests/ci/ctest_named.sh 'rootfault|^qemu_m7_sysdefault$|qemu_m7_sysdefault_spin|qemu_m7_sysdefault_no_eh_runtime|^qemu_m7_cxxterm$|qemu_m7_cxxterm_eh_control|qemu_m7_nvic|^qemu_m7_svcfp$|^qemu_m7_pspguard_fphi$|^qemu_m7_privwindow_svc$|^qemu_m7_privwindow_fault$|^qemu_m7_privwindow_callreg$|^qemu_m7_privwindow_resume$|^qemu_m7_pspguard_framehi$|'"$LINK_REFUSALS" \
             --preset qemu-m7 -E "$POLLED" -LE tree
           tests/ci/ctest_named.sh 'hello|fp_switch|mpu_fault' --preset qemu-m7 -R "$POLLED" --repeat until-pass:2
       - name: armv7m soft-float (mps2-an385, Cortex-M3)
@@ -340,7 +340,7 @@ jobs:
         run: |
           cmake --preset qemu-m3
           cmake --build --preset qemu-m3
-          tests/ci/ctest_named.sh 'rootfault|^qemu_m3_sysdefault$|qemu_m3_sysdefault_spin|qemu_m3_sysdefault_no_eh_runtime|qemu_m3_sysdefault_no_driver_path|^qemu_m3_cxxterm$|qemu_m3_cxxterm_eh_control|qemu_m3_nvic|^qemu_m3_privwindow_svc$|^qemu_m3_privwindow_fault$|^qemu_m3_privwindow_callreg$|^qemu_m3_privwindow_resume$|^qemu_m3_pspguard_framehi$|'"$LINK_REFUSALS" \
+          tests/ci/ctest_named.sh 'rootfault|^qemu_m3_sysdefault$|qemu_m3_sysdefault_spin|qemu_m3_sysdefault_no_eh_runtime|^qemu_m3_cxxterm$|qemu_m3_cxxterm_eh_control|qemu_m3_nvic|^qemu_m3_privwindow_svc$|^qemu_m3_privwindow_fault$|^qemu_m3_privwindow_callreg$|^qemu_m3_privwindow_resume$|^qemu_m3_pspguard_framehi$|'"$LINK_REFUSALS" \
             --preset qemu-m3 -E "$POLLED" -LE tree
           # The soft-float M3 does not register fp_switch.
           tests/ci/ctest_named.sh 'hello|mpu_fault' --preset qemu-m3 -R "$POLLED" --repeat until-pass:2
@@ -362,6 +362,10 @@ jobs:
           if [ "$b" = qemu-m33 ]; then
             names="$names|^qemu_m33_faultoverflow\$|^qemu_m33_pspguard\$|^qemu_m33_pspguard_svcstkof\$"
           fi
+          # A driver that is slow to start.
+          if [ "$b" = qemu-m3 ]; then
+            names="$names|^qemu_m3_driver_late\$"
+          fi
           cmake --preset "$b-flat"
           cmake --build --preset "$b-flat"
           tests/ci/ctest_named.sh "$names" --preset "$b-flat" -E "$POLLED" -LE tree
@@ -375,7 +379,7 @@ jobs:
           cmake --build build/microbit-debug --target hello
           # Require the stack-block test for this non-enforcing board, the default system's checks
           # and the emulated SRAM's. The Cortex-M0 has no FPU or MPU, so those tests are absent.
-          tests/ci/ctest_named.sh '^microbit_pspguard_block$|^microbit_pspguard_race$|^microbit_pspguard_framehi$|^microbit_sysdefault$|microbit_sysdefault_spin|microbit_sysdefault_no_eh_runtime|microbit_sysdefault_no_driver_path|'"$LINK_REFUSALS" \
+          tests/ci/ctest_named.sh '^microbit_pspguard_block$|^microbit_pspguard_race$|^microbit_pspguard_framehi$|^microbit_sysdefault$|microbit_sysdefault_spin|microbit_sysdefault_no_eh_runtime|'"$LINK_REFUSALS" \
             --preset microbit -E "$POLLED" -LE tree
           tests/ci/ctest_named.sh 'hello|reclaimwit_park' --preset microbit -R "$POLLED" --repeat until-pass:2
 
@@ -402,22 +406,23 @@ jobs:
         run: |
           cmake --preset qemu-arm64
           cmake --build --preset qemu-arm64
-          # Require the TLS tests for this architecture, the default system's, and the GPIO class's.
-          tests/ci/ctest_named.sh 'no_privileged_tls|qemu_arm64_gdb_space|qemu_arm64_tlsprobe|qemu_arm64_uaccess|qemu_arm64_sysdefault_no_eh_runtime|qemu_arm64_sysdefault_no_driver_path|^qemu_arm64_sysdefault$|qemu_arm64_sysdefault_spin|qemu_arm64_system_link_stack|^qemu_arm64_gpioblink$|^qemu_arm64_gpiowatch$|'"$LINK_REFUSALS|$CONFIGURE_REFUSALS" \
+          # Require the TLS tests for this architecture, the default system's, the GPIO class's, and the console
+          # that is ready late.
+          tests/ci/ctest_named.sh 'no_privileged_tls|qemu_arm64_gdb_space|qemu_arm64_tlsprobe|qemu_arm64_uaccess|qemu_arm64_sysdefault_no_eh_runtime|^qemu_arm64_sysdefault$|qemu_arm64_sysdefault_spin|qemu_arm64_system_link_stack|^qemu_arm64_gpioblink$|^qemu_arm64_gpiowatch$|^qemu_arm64_drvready$|'"$LINK_REFUSALS|$CONFIGURE_REFUSALS" \
             --preset qemu-arm64 -LE tree
       # The runner has no i.MX 8M Plus emulator. Check the build and host tests only.
       - name: armv8a (NXP i.MX 8M Plus EVK) link surface
         run: |
           cmake --preset imx8mp-evk
           cmake --build --preset imx8mp-evk
-          tests/ci/ctest_named.sh 'imx8mp_evk_sysdefault_no_eh_runtime|imx8mp_evk_sysdefault_no_driver_path|'"$LINK_REFUSALS" \
+          tests/ci/ctest_named.sh 'imx8mp_evk_sysdefault_no_eh_runtime|'"$LINK_REFUSALS" \
             --preset imx8mp-evk -L host -LE tree
 
   # Four-core AArch64 with and without core isolation. Check the configured
   # isolation mask directly: the expected-skip list is derived from it and
   # cannot detect its accidental removal. The four-core build also runs the golden
   # system, its restart witness with the init's stack depth, the line taker, the driver
-  # restart witness and the console restart witness.
+  # restart witness, two instances of one driver and the console restart witness.
   qemu-arm64-smp:
     needs: [changes, toolchain-aarch64-none-elf]
     if: needs.changes.outputs.arm64 == 'true'
@@ -441,7 +446,7 @@ jobs:
           cmake --preset qemu-arm64-smp
           cmake --build --preset qemu-arm64-smp
           # Require tests that depend on the configured core count, and the default system's.
-          tests/ci/ctest_named.sh 'qemu_arm64_uaccess|qemu_arm64_smp_arrival|qemu_arm64_smp_doorbell|qemu_arm64_smp_threads|qemu_arm64_slaypeer|qemu_arm64_deadstack|qemu_arm64_golden_system|qemu_arm64_restart_witness|qemu_arm64_line_taker|qemu_arm64_driver_restart|qemu_arm64_driver_line|qemu_arm64_console_restart|^qemu_arm64_sysdefault$|qemu_arm64_sysdefault_spin' \
+          tests/ci/ctest_named.sh 'qemu_arm64_uaccess|qemu_arm64_smp_arrival|qemu_arm64_smp_doorbell|qemu_arm64_smp_threads|qemu_arm64_slaypeer|qemu_arm64_deadstack|qemu_arm64_golden_system|qemu_arm64_restart_witness|qemu_arm64_line_taker|qemu_arm64_driver_restart|qemu_arm64_driver_twin|qemu_arm64_console_restart|^qemu_arm64_sysdefault$|qemu_arm64_sysdefault_spin' \
             --preset qemu-arm64-smp -E "_gdb_(main|space)$" -LE tree
       - name: armv8a (virt) four cores, core 3 isolated
         run: |
@@ -721,7 +726,7 @@ jobs:
           cmake --preset qemu-riscv64
           cmake --build --preset qemu-riscv64
           # Require tests that depend on memory enforcement, and the default system's.
-          tests/ci/ctest_named.sh 'rootfault|rv64_uboot_load_serial|rv64_uboot_load_tftp|qemu_riscv64_gdb_space|qemu_riscv64_uaccess|qemu_riscv64_sysdefault_no_eh_runtime|qemu_riscv64_sysdefault_no_driver_path|^qemu_riscv64_cxxterm$|qemu_riscv64_cxxterm_eh_control|^qemu_riscv64_sysdefault$|qemu_riscv64_sysdefault_spin|'"$LINK_REFUSALS" \
+          tests/ci/ctest_named.sh 'rootfault|rv64_uboot_load_serial|rv64_uboot_load_tftp|qemu_riscv64_gdb_space|qemu_riscv64_uaccess|qemu_riscv64_sysdefault_no_eh_runtime|^qemu_riscv64_cxxterm$|qemu_riscv64_cxxterm_eh_control|^qemu_riscv64_sysdefault$|qemu_riscv64_sysdefault_spin|'"$LINK_REFUSALS" \
             --preset qemu-riscv64 -LE tree
       - name: rv64imac (virt) sv48
         run: |
@@ -791,7 +796,7 @@ jobs:
           cmake --build --preset qemu-x86_64
           # Require the architecture-specific boot checks, the debugger's view of the images and the
           # default system's tests.
-          tests/ci/ctest_named.sh 'image_x86_64_kernel_vec_hello|x86_64_entry_cld|x86_64_weak_undef_selftest|^qemu_x86_64_gdb_space$|^qemu_x86_64_sysdefault$|qemu_x86_64_sysdefault_spin|qemu_x86_64_sysdefault_no_eh_runtime|qemu_x86_64_sysdefault_no_driver_path|^qemu_x86_64_cxxterm$|qemu_x86_64_cxxterm_eh_control|'"$LINK_REFUSALS|$CONFIGURE_REFUSALS" \
+          tests/ci/ctest_named.sh 'image_x86_64_kernel_vec_hello|x86_64_entry_cld|x86_64_weak_undef_selftest|^qemu_x86_64_gdb_space$|^qemu_x86_64_sysdefault$|qemu_x86_64_sysdefault_spin|qemu_x86_64_sysdefault_no_eh_runtime|^qemu_x86_64_cxxterm$|qemu_x86_64_cxxterm_eh_control|'"$LINK_REFUSALS|$CONFIGURE_REFUSALS" \
             --preset qemu-x86_64 -LE tree
 
   # Above one core, apart from the one-core job so that neither runs into the job bound.
@@ -998,12 +1003,12 @@ jobs:
       - run: cmake --preset ${{ matrix.preset }}
       - run: cmake --build --preset ${{ matrix.preset }}
       # On xmc4800-relax also require the golden system and the restart witness linked against the
-      # package of a board no emulator runs, and a default package that carries no test driver.
+      # package of a board no emulator runs.
       - name: checks
         run: |
           names="$LINK_REFUSALS|_system_link_heap"
           if [ "${{ matrix.preset }}" = xmc4800-relax ]; then
-            names="$names|xmc4800_relax_golden_link|xmc4800_relax_restart_witness_link|test_drivers_absent"
+            names="$names|xmc4800_relax_golden_link|xmc4800_relax_restart_witness_link"
           fi
           tests/ci/ctest_named.sh "$names" --test-dir build/${{ matrix.preset }} -LE tree
 

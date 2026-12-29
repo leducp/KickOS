@@ -634,6 +634,4 @@ XMC service takes no rate and no mode, and the PL022 and the DW_apb_ssi no bit o
 ## Cross-references
 
 - The call/reply transport + its error codes: `ipc-call-reply.md`.
-- The per-instance bring-up config (base/window/prio as DATA, distinct from the
-  per-device setting): `architecture.md` (the init's compositions) and `kos_driver_instance` in `user/include/kickos/sys/table.h`.
 - The GPIO-CS direct-MMIO reasoning: `../book/the-fast-path-is-the-capability-gpio-direct-mmio.md`.

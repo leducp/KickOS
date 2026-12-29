@@ -2,7 +2,6 @@
 # Copyright (c) 2026 Philippe Leduc
 
 import ast
-import atexit
 import contextlib
 import io
 import os
@@ -36,7 +35,7 @@ def APERTURES_OF(chip):
 # The badge layout every manifest here states, read from the header the export manifest reads.
 SELECT_BITS, CLIENT_BITS, RIGHT_BITS = manifest_fields.badge_layout(RIGHTS_HEADER)
 PLATFORM = os.path.join(TREE, "platform")
-EXAMPLES = os.path.join(TREE, "examples", "composition", "systems")
+SYSTEMS = os.path.join(TREE, "examples", "composition", "systems")
 XMC_DEFAULT = os.path.join("boards", "xmc4800-relax", "composition.yaml")
 SOURCES = tuple(os.path.realpath(module.__file__)
                 for module in (composition, descriptions, emit, manifest, partition, subset, supply))
@@ -55,21 +54,6 @@ def mutate(text, edits):
         for line in range(first, first + new.count("\n") + 1):
             lines.add(line)
     return text, lines
-
-
-def packaged_console():
-    """The example systems in a scratch folder, where a packaged driver of two threads serves the Relax Kit's
-    console in place of the uart program, for the rules only such a driver has."""
-    scratch = tempfile.mkdtemp(prefix="kickos-systems-")
-    atexit.register(shutil.rmtree, scratch, True)
-    systems = os.path.join(scratch, "systems")
-    shutil.copytree(EXAMPLES, systems)
-    path = os.path.join(systems, "xmc4800-relax.yaml")
-    write(path, mutate(read(path), [
-        ("    program: uart\n    args: [/dev/uart0, /svc/console]\n", "    driver: packcon\n"),
-        ("    watches: [/dev/uart0]\n", ""),
-        ("    stack: 4096\n    priority: 12\n    ceiling: 12\n", "    priority: 12\n")])[0])
-    return systems
 
 
 def run(paths):
@@ -644,7 +628,7 @@ def spare_named_by(field):
 
 
 def sensor_args(text):
-    """The XMC golden's `sensor` taking `args: <text>`."""
+    """A golden's `sensor` taking `args: <text>`."""
     return ("    program: sensor\n", "    program: sensor\n    args: %s\n" % text)
 
 
@@ -652,57 +636,6 @@ def sensor_args(text):
 def argv_bounds(strings, size):
     return ("  KICKOS_MAX_SPAWN_GRANTS: 6\n",
             "  KICKOS_MAX_SPAWN_GRANTS: 6\n  KICKOS_MAX_ARGC: %d\n  KICKOS_ARGV_MAX: %d\n" % (strings, size))
-
-
-# The XMC golden's SPI bus service a packaged driver, whose client then names no chip select.
-XMC_PACKED = [
-    ("    program: spi\n    args: [/dev/spi0, /dev/spi0]\n", "    driver: packsvc\n"),
-    ("    watches: [/dev/spi0]\n", ""),
-    ("    stack: 4096\n    priority: 11\n    ceiling: 11\n", "    priority: 11\n"),
-    ("chip_selects: [selo0], rights", "rights"),
-]
-
-# That driver listed under `drivers` of its one client, `sensor`.
-XMC_HOSTED = XMC_PACKED + [
-    ("  - name: spi0\n    driver: packsvc\n    devices: [/raw/usic0/ch1]\n    lines: { irq: /raw/usic0/sr1 }\n"
-     "    serves: /dev/spi0\n    priority: 11\n    restart: { max: 3 }\n    accepts: [coarse_gate]\n\n", ""),
-    ("    ceiling: 9\n", "    ceiling: 10\n    caps: { width: 16 }\n    drivers:\n      - driver: packsvc\n        devices: [/raw/usic0/ch1]\n"
-     "        lines: { irq: /raw/usic0/sr1 }\n        serves: /dev/spi0\n        priority: 10\n"
-     "        accepts: [coarse_gate]\n"),
-    ("    watches: [spi0, sensor]\n", "    watches: [sensor]\n"),
-]
-
-# A catalogue driver of one thread and no window or line, and the arm64 golden's `health`
-# running it, on a core of its own or on none.
-PLAIN_DRIVER = ("drivers:\n  packsvc:\n", "drivers:\n  plain:\n    windows: []\n    lines: []\n"
-                "    entry: [ep]\n    threads:\n      - { name: service, priority: 0, stack: default, caps: 1 }\n"
-                "    endpoints: 1\n    notifications: 0\n    block: none\n    block_cache: cached\n"
-                "    posture: retain\n    barrier: none\n    console: false\n"
-                "    start: plain_start\n  packsvc:\n")
-ARM64_HOSTED = ("    watches: [sensor]\n", "    watches: [sensor]\n    drivers:\n"
-                "      - { driver: plain, serves: /svc/plain, priority: 11 }\n")
-# packsvc placing a doorbell none of its threads holds.
-XMC_SSC_DOORBELL = ("    entry: [ep, notify, \"line:0\"]\n", "    entry: [ep, notify, \"line:0\", doorbell]\n")
-# A ring block for packsvc and for plain.
-XMC_SSC_BLOCK = ("    block: none\n    block_cache: cached\n    posture: retain\n",
-                 "    block: 64\n    block_cache: cached\n    posture: retain\n")
-PLAIN_BLOCK = ("    notifications: 0\n    block: none\n", "    notifications: 0\n    block: 64\n")
-ARM64_CEILING = ("    priority: 10\n    ceiling: 10\n", "    priority: 10\n    ceiling: 11\n")
-ARM64_HOSTED_CORE = ("    ceiling: 11\n", "    ceiling: 11\n    core: 3\n")
-XMC_SSC_EVENTS = ("    start: packsvc_start\n", "    start: packsvc_start\n    events: true\n")
-# The plain driver taking the console, and the arm64 golden's task running it on request.
-CONSOLE_DRIVER = ("    posture: retain\n    barrier: none\n    console: false\n"
-                  "    start: plain_start\n",
-                  "    posture: handover\n    barrier: none\n    console: true\n"
-                  "    start: plain_start\n    rights: [write]\n")
-SINK_REQUEST = ("    maps: { /shm/history: ro }\n",
-                "    maps: { /shm/history: ro }\n\n  - name: sink\n    driver: plain\n    serves: /svc/sink\n"
-                "    priority: 11\n    start: on_request\n")
-SINK_BESIDE_SPARE = ("    serves: /svc/spare\n    start: on_request\n",
-                     "    serves: /svc/spare\n    start: on_request\n\n  - name: sink\n    driver: plain\n"
-                     "    serves: /svc/sink\n    priority: 11\n    start: on_request\n")
-SECOND_SINK = ("    start: on_request\n", "    start: on_request\n\n  - name: sink2\n    driver: plain\n"
-               "    serves: /svc/sink2\n    priority: 11\n    start: on_request\n")
 
 # The arm64 golden's console, held and served by a program.
 ARM64_PROGRAM_CONSOLE = [
@@ -712,17 +645,10 @@ ARM64_PROGRAM_CONSOLE = [
      "    serves: /svc/console\n    restart: { max: 1 }\n")]
 # The arm64 golden's `sensor` driving the board's second UART, and watching it.
 ARM64_OWN_UART = ("    devices: [/raw/rtc]\n", "    devices: [/raw/rtc, /raw/uart1]\n    watches: [/dev/uart1]\n")
-# The XMC golden's `sensor` watching the SPI bus it uses.
-XMC_WATCHED_BUS = ("    serves: /svc/sensor\n", "    serves: /svc/sensor\n    watches: [/dev/spi0]\n")
 # The arm64 golden's `health` using the sensor it watches, declared past `watches`.
 ARM64_HEALTH_USES = ("    watches: [sensor]\n", "    watches: [sensor]\n    uses: [/svc/sensor]\n")
 
 COMPOSITION_ARMS = [
-    ("form.inapplicable", "xmc4800-relax.yaml",
-     XMC_PACKED + [("    driver: packsvc\n", "    driver: packsvc\n    drivers: [{ driver: packsvc, serves: /svc/spi1 }]\n")], False),
-    ("order.hosted", "xmc4800-relax.yaml", XMC_HOSTED + [("    uses: [/svc/sensor]\n", "    uses: [/svc/sensor, /dev/spi0]\n")],
-     False),
-    (None, "xmc4800-relax.yaml", XMC_HOSTED, False),
     ("form.unknown-field", "xmc4800-relax.yaml", [("ends: never\n", "ends: never\nlog: verbose\n")], False),
     ("form.unknown-field", "xmc4800-relax.yaml", [("    priority: 12\n", "    priority: 12\n    weight: 1\n")], False),
     ("form.unknown-field", "qemu-arm64.yaml", [("    size: 64\n", "    size: 64\n    align: 8\n")], False),
@@ -736,15 +662,10 @@ COMPOSITION_ARMS = [
      True),
     ("form.missing", "qemu-arm64.yaml", [("restart: { max: 3 }", "restart: {}")], False),
     ("form.version", "qemu-arm64.yaml", [("version: 1\n", "version: 2\n")], False),
-    ("form.inapplicable", "xmc4800-relax.yaml", XMC_PACKED + [("    driver: packsvc\n", "    driver: packsvc\n    stack: 1024\n")], False),
     ("form.inapplicable", "xmc4800-relax.yaml", [("board: xmc4800-relax\n", "board: xmc4800-relax\ncluster: m4\n")], False),
-    ("form.exclusive", "xmc4800-relax.yaml", XMC_PACKED + [("    driver: packsvc\n", "    driver: packsvc\n    program: spi_main\n")], False),
     (None, "qemu-x86_64.yaml", [("program: main", "program: app.elf-1+")], False),
     ("form.name", "qemu-x86_64.yaml", [("program: main", "program: app/main")], False),
-    ("form.exclusive", "xmc4800-relax.yaml", XMC_PACKED + [("    driver: packsvc\n", "    driver: packsvc\n    program: spi\n")],
-     False),
     ("form.missing", "qemu-x86_64.yaml", [("    program: main\n    stack: 8192\n", "    program: app\n")], True),
-    ("form.name", "xmc4800-relax.yaml", XMC_PACKED + [("driver: packsvc", "driver: PackSvc")], False),
     ("form.name", "qemu-x86_64.yaml", [("  - name: app\n", "  - name: App\n")], False),
     ("form.name", "qemu-arm64.yaml", [("ends: never", "ends: Never")], False),
     ("form.type", "qemu-arm64.yaml", [("uses: [/svc/sensor]", "uses: /svc/sensor")], False),
@@ -801,10 +722,10 @@ COMPOSITION_ARMS = [
     (None, "qemu-arm64.yaml",
      [("devices: [/raw/rtc]", "devices: [/raw/rtc, /raw/virtio/23, /raw/gpio]\n    accepts: [bus_master, coarse_gate]")],
      False),
-    ("name.line-unknown", "xmc4800-relax.yaml", XMC_PACKED + [("lines: { irq: /raw/usic0/sr1 }", "lines: { irq: /raw/usic0/sr9 }")], False),
-    ("name.line-unknown", "xmc4800-relax.yaml", XMC_PACKED + [("lines: { irq: /raw/usic0/sr1 }", "lines: { irq: /raw/usic0/ch1 }")], False),
+    ("name.line-unknown", "xmc4800-relax.yaml", [("    watches: [/dev/spi0]\n    lines: { irq: /raw/usic0/sr1 }", "    lines: { irq: /raw/usic0/sr9 }")], False),
+    ("name.line-unknown", "xmc4800-relax.yaml", [("    watches: [/dev/spi0]\n    lines: { irq: /raw/usic0/sr1 }", "    lines: { irq: /raw/usic0/ch1 }")], False),
     ("name.line-unknown", "xmc4800-relax.yaml",
-     XMC_PACKED + [("lines: { irq: /raw/usic0/sr1 }", "lines: { irq: /raw/usic0/ch1/sr1 }")], False),
+     [("    watches: [/dev/spi0]\n    lines: { irq: /raw/usic0/sr1 }", "    lines: { irq: /raw/usic0/ch1/sr1 }")], False),
     ("name.line-unknown", "qemu-arm64.yaml",
      [("devices: [/raw/rtc]", "devices: [/raw/rtc]\n    lines: { irq: /raw/virtio/irq }")], False),
     ("name.line-unknown", "qemu-arm64.yaml",
@@ -844,8 +765,8 @@ COMPOSITION_ARMS = [
     ("name.duplicate", "qemu-arm64.yaml",
      [("    cache: cached #", "    cache: cached\n  - name: /shm/history\n    size: 32\n    cache: uncached #")], False),
     ("order.undeclared", "qemu-x86_64.yaml", [("uses: [/svc/sensor]", "uses: [/svc/sensors]")], False),
-    (("form.inapplicable", "order.forward"), "xmc4800-relax.yaml",
-     XMC_PACKED + [("    serves: /dev/spi0\n", "    serves: /dev/spi0\n    uses: [/svc/sensor]\n")],
+    ("order.forward", "xmc4800-relax.yaml",
+     [("    serves: /dev/spi0\n", "    serves: /dev/spi0\n    uses: [/svc/sensor]\n")],
      False),
     ("order.forward", "xmc4800-relax.yaml", [("uses: [{ path: /dev/spi0, chip_selects: [selo0], rights: [transfer] }]", "uses: [{ path: /dev/spi0, chip_selects: [selo0], rights: [transfer] }, /svc/sensor]")], False),
     ("order.undeclared", "qemu-x86_64.yaml", [("watches: [sensor]", "watches: [sensors]")], False),
@@ -864,7 +785,6 @@ COMPOSITION_ARMS = [
     ("order.forward", "qemu-arm64.yaml",
      [("    serves: /svc/sensor\n", "    serves: /svc/sensor\n    watches: [/svc/app]\n"),
       ("    core: 2\n", "    core: 2\n    serves: /svc/app\n")], False),
-    ("order.hosted", "xmc4800-relax.yaml", XMC_HOSTED + [("    watches: [sensor]\n", "    watches: [/dev/spi0]\n")], False),
     ("form.inapplicable", "qemu-arm64.yaml", [ON_REQUEST_SERVING, spare_named_by("watches: [/svc/spare]\n    uses: [/svc/spare]")], True),
     # A device it drives itself gives it its lines, named by its /dev or its /raw path, or as its `lines` choose.
     (None, "qemu-arm64.yaml", [ARM64_OWN_UART], False),
@@ -889,7 +809,6 @@ COMPOSITION_ARMS = [
     ("form.type", "xmc4800-relax.yaml", [sensor_args("[~]")], False),
     ("form.text", "xmc4800-relax.yaml", [sensor_args('["a\\0b"]')], False),
     ("form.text", "xmc4800-relax.yaml", [sensor_args('["\\ud800"]')], False),
-    ("form.inapplicable", "xmc4800-relax.yaml", XMC_PACKED + [("    driver: packsvc\n", "    driver: packsvc\n    args: [/dev/spi0]\n")], False),
     ("form.inapplicable", "qemu-arm64.yaml",
      [(ON_REQUEST[0], ON_REQUEST[1].replace("    start: on_request\n", "    start: on_request\n    args: [a]\n"))], True),
     (None, "qemu-arm64.yaml", [ON_REQUEST], False),
@@ -951,8 +870,7 @@ COMPOSITION_ARMS = [
      [("devices: [/raw/rtc]", "devices: [/raw/rtc, /raw/virtio/0]"), ("    core: 2\n", "    core: 2\n    devices: [/raw/virtio/8]\n")],
      False),
     ("ownership.kernel", "xmc4800-relax.yaml", [("devices: [/raw/usic0/ch1]", "devices: [/raw/usic0/ch1, /raw/scu]")], False),
-    ("form.inapplicable", "xmc4800-relax.yaml", XMC_PACKED + [("    serves: /dev/spi0\n", "    serves: /dev/spi0\n    watches: [console]\n")], False),
-    # A task runs a program or a driver; `entry` names neither.
+    # A task runs a program, whose `main` is its entry.
     ("form.unknown-field", "qemu-x86_64.yaml", [("    program: main\n", "    program: main\n    entry: kickos_main\n")], False),
     ("ownership.kernel", "qemu-x86_64.yaml", [("devices: [/raw/cmos_rtc]", "devices: [/raw/cmos_rtc, /raw/pit]")], False),
     ("ownership.console", "qemu-x86_64.yaml", [("devices: [/raw/cmos_rtc]", "devices: [/raw/cmos_rtc, /raw/com1]")], False),
@@ -966,7 +884,7 @@ COMPOSITION_ARMS = [
     (("ownership.console", "ownership.device", "ownership.pin"), "xmc4800-relax.yaml",
      [("devices: [/raw/usic0/ch1]", "devices: [/raw/usic0/ch1, /raw/usic0/ch0]")], False),
     ("ownership.console", "xmc4800-relax.yaml",
-     [("devices: [/raw/usic0/ch0]", "devices: []"),
+     [("    devices: [/raw/usic0/ch0]\n    watches: [/dev/uart0]\n    lines: { irq: /raw/usic0/sr0 }\n", ""),
       ("    uses: [/svc/sensor]\n", "    uses: [/svc/sensor]\n    devices: [/raw/usic0/ch0]\n")], False),
 ]
 
@@ -974,7 +892,7 @@ COMPOSITION_ARMS = [
 # A manifest as tools/manifest/genmanifest.py writes it, beside a copy of platform/.
 MANIFEST = """version: 1
 abi:
-  table: 12
+  table: 13
   cap_reserved: 1
   cap_chunk: 8
   cap_width_max: 248
@@ -997,7 +915,6 @@ protection:
   window_rule: pow2
   smallest_window: 32
   thread_windows: 4
-  fault_isolation: true
 pools:
   KICKOS_MAX_SPAWN_GRANTS: 6
 budgets:
@@ -1034,49 +951,16 @@ init:
 descriptions:
   chip: platform/xmc4800/chip.yaml
   board: platform/xmc4800/xmc4800-relax.yaml
-drivers:
-  packsvc:
-    windows: [regs]
-    lines: [irq]
-    entry: [ep, notify, "line:0"]
-    threads:
-      - { name: bus, priority: 0, stack: default, caps: 3 }
-    endpoints: 1
-    notifications: 1
-    block: none
-    block_cache: cached
-    posture: retain
-    barrier: none
-    console: false
-    start: packsvc_start
-    rights: [transfer]
-  packcon:
-    windows: [regs]
-    lines: [irq]
-    entry: [notify, "line:0", ep, doorbell]
-    threads:
-      - { name: uartirq, priority: 1, stack: default, caps: 2 }
-      - { name: service, priority: 0, stack: default, caps: 2 }
-    endpoints: 1
-    notifications: 1
-    block: 1024
-    block_cache: cached
-    posture: handover
-    barrier: 1
-    console: true
-    start: packcon_start
-    rights: [write, read, control]
 """ % ("  select_bits: %d\n  client_bits: %d\n  rights:\n%s"
        % (SELECT_BITS, CLIENT_BITS, "\n".join("    %s: %d" % (name, bit) for name, bit in RIGHT_BITS.items())))
 
-MANIFEST_DEFAULT = ("drivers:\n  packsvc:", "default:\n  composition: boards/xmc4800-relax/composition.yaml\ndrivers:\n  packsvc:")
+MANIFEST_DEFAULT = ("descriptions:\n", "default:\n  composition: boards/xmc4800-relax/composition.yaml\ndescriptions:\n")
 MANIFEST_AMP = "  amp:\n    node: 0\n    nodes: 2\n    ports: [[0, 2], [1, 3]]\n    share: 0x4000\n    share_cache: uncached\n"
 
 XMC_TARGET = ("  board: xmc4800-relax\n  chip: xmc4800\n  arch: armv7m\n  cores: 2\n  kernel_cores: 1\n"
               "  amp:\n    node: 0\n    nodes: 2\n    ports: [[0, 2], [1, 3]]\n"
               "    share: 0x4000\n    share_cache: uncached\n")
-XMC_PROTECTION = ("protection:\n  enforced: true\n  window_rule: pow2\n  smallest_window: 32\n  thread_windows: 4\n"
-                  "  fault_isolation: true\n")
+XMC_PROTECTION = ("protection:\n  enforced: true\n  window_rule: pow2\n  smallest_window: 32\n  thread_windows: 4\n")
 XMC_POOLS = ("  KICKOS_MAX_SPAWN_GRANTS: 6\nbudgets:\n"
              "  threads: { default: 8, pool: threads }\n  ram_bytes: { default: 0, pool: none }\n"
              "  ram_blocks: { default: 24, pool: ram_owners }\n  pages: none\n"
@@ -1092,7 +976,7 @@ ARM64_SHARE = [("  kernel_cores: 4\n", "  kernel_cores: 1\n" + SHARE_AMP)]
 ARM64_UNPINNED = [("    core: 1\n", ""), ("    core: 2\n", "")]
 # One thread per task, so the init's space is the one a short range count binds.
 ARM64_ONE_THREAD = [("  threads: { default: 16, pool: threads }\n", "  threads: { default: 1, pool: threads }\n")]
-TRANSLATING = "protection:\n  enforced: true\n  window_rule: none\n  thread_windows: 4\n  fault_isolation: true\n"
+TRANSLATING = "protection:\n  enforced: true\n  window_rule: none\n  thread_windows: 4\n"
 
 
 def pools_of(threads, endpoints, translating):
@@ -1157,70 +1041,30 @@ UNENFORCED = [("  enforced: true\n", "  enforced: false\n")]
 NO_PROTECTION = ("ends: never\n", "ends: never\naccepts: [no_protection]\n")
 PORTS = ("    maps: { /shm/history: rw }\n", "    maps: { /shm/history: rw }\n    devices: [/raw/port/3, /raw/port/4, /raw/port/6]\n")
 SENSOR_ALARM = ("devices: [/raw/rtc]", "devices: [/raw/rtc]\n    lines: { alarm: /raw/rtc/alarm }")
-DRIVERS_UNNOTIFIED = [("    notifications: 1\n    block: none\n", "    notifications: 0\n    block: none\n"),
-                      ("    notifications: 1\n    block: 1024\n", "    notifications: 0\n    block: 1024\n")]
-XMC_CONSOLE = "    devices: [/raw/usic0/ch0]\n    lines: { irq: /raw/usic0/sr0 }\n    serves: /svc/console\n    priority: 12\n"
-# Each USIC0 driver's `accepts: [coarse_gate]`, dropped.
+XMC_CONSOLE = ("    devices: [/raw/usic0/ch0]\n    watches: [/dev/uart0]\n    lines: { irq: /raw/usic0/sr0 }\n"
+               "    serves: /svc/console\n    stack: 4096\n    priority: 12\n    ceiling: 12\n")
+# Each USIC0 task's `accepts: [coarse_gate]`, dropped.
 XMC_CONSOLE_ACCEPTS = (XMC_CONSOLE + "    accepts: [coarse_gate]\n", XMC_CONSOLE)
 XMC_SPI_ACCEPTS = ("    restart: { max: 3 }\n    accepts: [coarse_gate]\n", "    restart: { max: 3 }\n")
-# The SPI driver over a channel of the other module, which leaves the console's module to it alone.
-XMC_SPI_ELSEWHERE = [XMC_CONSOLE_ACCEPTS, XMC_SPI_ACCEPTS, ("devices: [/raw/usic0/ch1]", "devices: [/raw/usic1/ch0]")]
 
 
-def XMC_SPI_DEVICE(path):
-    """The packsvc catalogue entry stating the one raw device its window role drives."""
-    return ("    start: packsvc_start\n", "    start: packsvc_start\n    device: %s\n" % path)
 
 # The console left on the kernel: USIC0's channel 0 is then the kernel's.
 XMC_KERNEL_CONSOLE = [("stdout: /svc/console", "stdout: kernel"),
-                      ("  - name: console\n    driver: packcon\n" + XMC_CONSOLE + "    accepts: [coarse_gate]\n\n", "")]
+                      ("  - name: console\n    program: uart\n    args: [/dev/uart0, /svc/console]\n" + XMC_CONSOLE
+                       + "    accepts: [coarse_gate]\n\n", "")]
 # The app holding both channels of USIC1, a module nothing else touches.
 XMC_APP_USIC1 = ("    uses: [/svc/sensor]\n", "    uses: [/svc/sensor]\n    devices: [/raw/usic1/ch0, /raw/usic1/ch1]\n")
-# The console left on the kernel, and its driver serving a channel of the other module.
-XMC_UART_BESIDE = [XMC_CONSOLE_ACCEPTS, ("stdout: /svc/console", "stdout: kernel"), ("/raw/usic0/ch0]", "/raw/usic1/ch0]"),
-                   ("{ irq: /raw/usic0/sr0 }", "{ irq: /raw/usic1/sr0 }")]
-XMC_UART_CONFIG = ("    rights: [write, read, control]\n", "    rights: [write, read, control, config]\n")
 XMC_SPI = ("    devices: [/raw/usic0/ch1]\n    watches: [/dev/spi0]\n    lines: { irq: /raw/usic0/sr1 }\n    serves: /dev/spi0\n"
            "    stack: 4096\n    priority: 11\n    ceiling: 11\n    restart: { max: 3 }\n")
 SENSOR_LINES = ("    maps: { /shm/history: rw }\n", "    maps: { /shm/history: rw }\n    lines: { a: /raw/usic0/sr2, b: /raw/usic0/sr3 }\n")
 
-# A packaged driver of one window role, and a task running it on q35 over `device`.
-PORT_DRIVER = [("drivers:\n", "drivers:\n  portdrv:\n    windows: [regs]\n    lines: []\n    entry: [ep]\n    threads:\n"
-                "      - { name: io, priority: 0, stack: default, caps: 1 }\n    endpoints: 1\n"
-                "    notifications: 0\n    block: none\n    block_cache: cached\n    posture: retain\n    barrier: none\n"
-                "    console: false\n    start: portdrv_start\n")]
-def com2_driver(device):
-    return ("    maps: { /shm/history: ro }\n",
-            "    maps: { /shm/history: ro }\n\n  - name: uart\n    driver: portdrv\n    devices: [%s]\n"
-            "    priority: 11\n" % device)
 
 # A golden system against its control manifest, each with edits: (rules, system, edits, manifest
 # edits, anywhere).
 ADMISSION_ARMS = [
-    (None, "xmc4800-relax.yaml", XMC_HOSTED, [], False),
-    ("scheduling.hosted", "xmc4800-relax.yaml", XMC_HOSTED + [("        priority: 10\n", "        priority: 11\n")], [], False),
-    (None, "xmc4800-relax.yaml", XMC_HOSTED + [("        priority: 10\n", "        priority: 8\n")], [], False),
-    (None, "qemu-arm64.yaml", [ARM64_HOSTED, ARM64_CEILING, ARM64_HOSTED_CORE], [PLAIN_DRIVER], False),
-    ("scheduling.hosted", "qemu-arm64.yaml", [ARM64_HOSTED, ARM64_CEILING], [PLAIN_DRIVER], False),
-    (None, "qemu-arm64.yaml", [SINK_REQUEST], [PLAIN_DRIVER, CONSOLE_DRIVER], False),
-    ("scheduling.console-driver", "qemu-arm64.yaml", [SINK_REQUEST], [PLAIN_DRIVER], False),
-    ("scheduling.console-driver", "qemu-arm64.yaml", [SINK_REQUEST, SECOND_SINK], [PLAIN_DRIVER, CONSOLE_DRIVER],
-     False),
     # A task started on request takes the console `stdout` names, whatever is declared before it.
-    (None, "qemu-arm64.yaml", [SINK_REQUEST, ("stdout: kernel", "stdout: /svc/sink")], [PLAIN_DRIVER, CONSOLE_DRIVER], False),
     (None, "qemu-arm64.yaml", [ON_REQUEST_SERVING, ("stdout: kernel", "stdout: /svc/spare")], [], False),
-    ("scheduling.console-driver", "qemu-arm64.yaml",
-     [ON_REQUEST_SERVING, ("stdout: kernel", "stdout: /svc/spare"), SINK_BESIDE_SPARE],
-     [PLAIN_DRIVER, CONSOLE_DRIVER], False),
-    ("form.inapplicable", "qemu-arm64.yaml",
-     [SINK_REQUEST, ("    serves: /svc/sink\n    priority: 11\n    start", "    serves: /svc/sink\n    uses: [/svc/sensor]\n"
-                                                                          "    priority: 11\n    start")],
-     [PLAIN_DRIVER, CONSOLE_DRIVER], False),
-    ("scheduling.console-driver", "xmc4800-relax.yaml",
-     XMC_PACKED + [("  - name: console\n    driver: packcon\n" + XMC_CONSOLE + "    accepts: [coarse_gate]\n\n", ""),
-      ("    ceiling: 9\n", "    ceiling: 11\n    caps: { width: 16 }\n    drivers:\n      - driver: packcon\n        devices: [/raw/usic0/ch0]\n"
-       "        lines: { irq: /raw/usic0/sr0 }\n        serves: /svc/console\n        priority: 10\n"
-       "        accepts: [coarse_gate]\n")], [], False),
     # A program serves the standard output: on the board's console device, or on none, which leaves the
     # device unused.
     (None, "qemu-arm64.yaml", ARM64_PROGRAM_CONSOLE, [], False),
@@ -1228,29 +1072,12 @@ ADMISSION_ARMS = [
     ("ownership.console", "qemu-arm64.yaml", ARM64_PROGRAM_CONSOLE[1:], [], False),
     (("ownership.console", "scheduling.stdout-order"), "qemu-arm64.yaml",
      [("stdout: kernel", "stdout: /svc/sensor")] + ARM64_PROGRAM_CONSOLE[1:], [], False),
-    # A console from the start, and a driver that would take it on request.
-    ("scheduling.console-driver", "qemu-arm64.yaml", ARM64_PROGRAM_CONSOLE + [SINK_REQUEST],
-     [PLAIN_DRIVER, CONSOLE_DRIVER], False),
     ("scheduling.stdout-order", "qemu-arm64.yaml",
      [ARM64_PROGRAM_CONSOLE[0], ("    watches: [sensor]\n", "    serves: /svc/console\n    watches: [sensor]\n")], [], True),
-    (None, "xmc4800-relax.yaml", XMC_HOSTED, [XMC_SSC_BLOCK], False),
-    ("form.inapplicable", "xmc4800-relax.yaml", XMC_PACKED + [XMC_WATCHED_BUS], [], False),
-    (None, "xmc4800-relax.yaml", XMC_PACKED + [XMC_WATCHED_BUS], [XMC_SSC_EVENTS], False),
-    ("supply.spawn-grants", "xmc4800-relax.yaml", XMC_PACKED + [XMC_WATCHED_BUS], [XMC_SSC_EVENTS, ("  KICKOS_MAX_SPAWN_GRANTS: 6\n",
-                                                                               "  KICKOS_MAX_SPAWN_GRANTS: 3\n")], True),
     # `/raw/console` names the board's console device, here USIC0's channel 0.
     (None, "xmc4800-relax.yaml", [("devices: [/raw/usic0/ch0]", "devices: [/raw/console]")], [], False),
-    # The console driver serving `stdout` on another channel than the board's console.
-    ("ownership.console", "xmc4800-relax.yaml",
-     [XMC_CONSOLE_ACCEPTS, ("devices: [/raw/usic0/ch0]", "devices: [/raw/usic1/ch0]")], [], False),
-    # A driver that can take the console serves another device where `stdout` does not name it, if it
-    # has a rate to set.
-    (None, "xmc4800-relax.yaml", XMC_UART_BESIDE, [XMC_UART_CONFIG], False),
-    ("scheduling.console-driver", "xmc4800-relax.yaml", XMC_UART_BESIDE, [], True),
     ("scheduling.line-core", "qemu-arm64.yaml",
      [("    watches: [sensor]\n", "    devices: [/raw/uart1]\n    watches: [sensor, /dev/uart1]\n")], [], False),
-    ("supply.hosted-block", "qemu-arm64.yaml", [ARM64_HOSTED, ARM64_CEILING, ARM64_HOSTED_CORE],
-     [PLAIN_DRIVER, PLAIN_BLOCK], False),
     ("encoding.window", "xmc4800-relax.yaml", [], [("  smallest_window: 32\n", "  smallest_window: 0x2000\n")], True),
     ("encoding.window", "xmc4800-relax.yaml", [NO_PROTECTION],
      UNENFORCED + [("  smallest_window: 32\n", "  smallest_window: 0x2000\n")], True),
@@ -1287,8 +1114,8 @@ ADMISSION_ARMS = [
     (None, "xmc4800-relax.yaml", XMC_KERNEL_CONSOLE, [], False),
     (None, "xmc4800-relax.yaml", [XMC_APP_USIC1], [], False),
     # spi0 unresolved: it counts as no holder, so the console needs no `coarse_gate`.
-    (("name.device-unknown", "driver.window-role"), "xmc4800-relax.yaml",
-     XMC_PACKED + [XMC_CONSOLE_ACCEPTS, ("devices: [/raw/usic0/ch1]", "devices: [/raw/usic0/ch1, /raw/usic9]")], [], False),
+    ("name.device-unknown", "xmc4800-relax.yaml",
+     [XMC_CONSOLE_ACCEPTS, ("devices: [/raw/usic0/ch1]", "devices: [/raw/usic0/ch1, /raw/usic9]")], [], False),
     # And the chip selects of a bus are not judged by the devices that are left.
     ("name.device-unknown", "xmc4800-relax.yaml", [("devices: [/raw/usic0/ch1]", "devices: [/raw/usic9]")], [], False),
     ("enforcement.coarse-gate", "xmc4800-relax.yaml", XMC_KERNEL_CONSOLE + [(XMC_SPI + "    accepts: [coarse_gate]\n", XMC_SPI)], [],
@@ -1310,29 +1137,6 @@ ADMISSION_ARMS = [
      [("heap: 16384\n", "heap: 16384\naccepts: [coarse_gate]\ndynamic_devices: [/raw/usic1/ch0, /raw/usic1/ch1]\n")], [],
      False),
     (None, "qemu-x86_64.yaml", [("cache: cached", "cache: uncached")], [], False),
-    ("name.driver-unknown", "xmc4800-relax.yaml", XMC_PACKED + [("    driver: packsvc\n", "    driver: packsvcs\n")], [], False),
-    ("driver.line-role", "xmc4800-relax.yaml",
-     XMC_PACKED + [("lines: { irq: /raw/usic0/sr1 }", "lines: { irq: /raw/usic0/sr1, rx: /raw/usic0/sr2 }")], [], False),
-    ("driver.line-role", "xmc4800-relax.yaml", XMC_PACKED + [("    lines: { irq: /raw/usic0/sr1 }\n", "")], [], True),
-    ("driver.line-name", "xmc4800-relax.yaml", XMC_PACKED + [("lines: { irq: /raw/usic0/sr1 }", "lines: { sr2: /raw/usic0/sr1 }")],
-     [("  packsvc:\n    windows: [regs]\n    lines: [irq]\n", "  packsvc:\n    windows: [regs]\n    lines: [sr2]\n")], False),
-    (None, "xmc4800-relax.yaml", XMC_PACKED + [("lines: { irq: /raw/usic0/sr1 }", "lines: { sr1: /raw/usic0/sr1 }")],
-     [("  packsvc:\n    windows: [regs]\n    lines: [irq]\n", "  packsvc:\n    windows: [regs]\n    lines: [sr1]\n")], False),
-    ("driver.window-role", "xmc4800-relax.yaml",
-     XMC_PACKED + [("devices: [/raw/usic0/ch1]", "devices: [/raw/usic0/ch1, /raw/port/3]")], [], False),
-    ("driver.window-role", "xmc4800-relax.yaml", XMC_PACKED + [("    devices: [/raw/usic0/ch1]\n", ""), XMC_CONSOLE_ACCEPTS, XMC_SPI_ACCEPTS],
-     [], True),
-    ("driver.authority", "xmc4800-relax.yaml", XMC_PACKED + [("    driver: packsvc\n", "    driver: packsvc\n    authority: [irq]\n")], [],
-     False),
-    ("driver.device", "xmc4800-relax.yaml", XMC_PACKED + XMC_SPI_ELSEWHERE, [XMC_SPI_DEVICE("/raw/usic0/ch1")], False),
-    (None, "xmc4800-relax.yaml", XMC_PACKED, [XMC_SPI_DEVICE("/raw/usic0/ch1")], False),
-    (None, "xmc4800-relax.yaml", XMC_PACKED + XMC_SPI_ELSEWHERE, [], False),
-    ("driver.port-window", "qemu-x86_64.yaml", [com2_driver("/raw/com2")], PORT_DRIVER, False),
-    (None, "qemu-x86_64.yaml", [com2_driver("/raw/hpet")], PORT_DRIVER, False),
-    ("restart.no-isolation", "xmc4800-relax.yaml", XMC_PACKED, [("  fault_isolation: true\n", "  fault_isolation: false\n")],
-     True),
-    (None, "xmc4800-relax.yaml", XMC_PACKED + [("    priority: 11\n    restart: { max: 3 }\n", "    priority: 11\n")],
-     [("  fault_isolation: true\n", "  fault_isolation: false\n")], False),
     (None, "xmc4800-relax.yaml", [("    stack: 4096\n    priority: 8\n", "    stack: 4096\n    priority: 8\n    authority: [irq]\n")],
      [], False),
     ("scheduling.init-priority-range", "xmc4800-relax.yaml", [("heap: 16384\n", "heap: 16384\ninit: { priority: 32 }\n")], [],
@@ -1346,8 +1150,8 @@ ADMISSION_ARMS = [
     ("form.unknown-field", "xmc4800-relax.yaml",
      [("heap: 16384\n", "heap: 16384\ninit: { priority: 5, stack: 4096 }\n")], [], False),
     ("form.type", "xmc4800-relax.yaml", [("heap: 16384\n", "heap: 16384\ninit: 5\n")], [], False),
-    ("scheduling.priority", "xmc4800-relax.yaml", [("    priority: 12\n", "    priority: 31\n")], [], False),
-    (None, "xmc4800-relax.yaml", [("    priority: 12\n", "    priority: 30\n")], [], False),
+    (("scheduling.priority", "scheduling.ceiling"), "xmc4800-relax.yaml",
+     [("    priority: 10\n    ceiling: 10\n", "    priority: 32\n    ceiling: 32\n")], [], False),
     ("scheduling.priority", "xmc4800-relax.yaml", [("    priority: 8\n", "    priority: 0\n")], [], False),
     (None, "xmc4800-relax.yaml", [("    priority: 8\n", "    priority: 1\n")], [], False),
     ("scheduling.ceiling", "xmc4800-relax.yaml", [("    stack: 4096\n    priority: 8\n    ceiling: 8\n", "    stack: 4096\n    priority: 8\n    ceiling: 7\n")],
@@ -1359,14 +1163,10 @@ ADMISSION_ARMS = [
     (None, "qemu-x86_64.yaml", [("    priority: 8\n    ceiling: 8\n", "    priority: 8\n    ceiling: 31\n")], [], False),
     ("form.missing", "xmc4800-relax.yaml", [("    stack: 4096\n    priority: 8\n    ceiling: 8\n", "    stack: 4096\n    priority: 8\n")],
      [], True),
-    ("form.inapplicable", "xmc4800-relax.yaml", XMC_PACKED + [("    priority: 11\n    restart: { max: 3 }\n", "    priority: 11\n    ceiling: 12\n    restart: { max: 3 }\n")],
-     [], False),
     (None, "xmc4800-relax.yaml", [("    priority: 10\n    ceiling: 10\n", "    priority: 31\n    ceiling: 31\n")], [], False),
     ("scheduling.stdout-order", "xmc4800-relax.yaml",
      [("\ntasks:\n", "\ntasks:\n  - name: early\n    program: early_main\n    stack: 2048\n    priority: 5\n    ceiling: 5\n")], [], False),
-    ("ownership.console", "xmc4800-relax.yaml", [("stdout: /svc/console", "stdout: kernel")], [XMC_UART_CONFIG], True),
-    ("scheduling.console-driver", "xmc4800-relax.yaml", [],
-     [("posture: handover", "posture: retain"), ("    console: true\n", "    console: false\n")], True),
+    ("ownership.console", "xmc4800-relax.yaml", [("stdout: /svc/console", "stdout: kernel")], [], True),
     # A task's stated budget below what its composition gives it to hold: the sensor serves an
     # endpoint and uses another. Its standard output, the console, counts in no budget.
     ("supply.budget", "xmc4800-relax.yaml",
@@ -1428,24 +1228,18 @@ ADMISSION_ARMS = [
      [("    serves: /svc/sensor\n", "    serves: /svc/sensor\n    budgets: { cap_slots: 8 }\n")], [], False),
     ("supply.budget-kind", "xmc4800-relax.yaml", [("budgets: { threads: 1 }\n", "budgets: { cap_slots: 8 }\n")], [], False),
     (None, "xmc4800-relax.yaml", [("heap: 16384\n", "heap: 16384\nreserve: { cap_slots: 8 }\n")], [], False),
-    # The console driver's entry thread holds the four capabilities of its layout, and each thread two.
-    ("supply.cap-width", "xmc4800-relax.yaml", [("    priority: 12\n", "    priority: 12\n    caps: { width: 4 }\n")],
-     [("  cap_chunk: 8\n", "  cap_chunk: 4\n")], False),
-    # A driver's thread takes its task's width, above the reserved indices with every capability its
-    # spawn passes.
-    ("supply.cap-width", "xmc4800-relax.yaml", XMC_PACKED + [("heap: 16384\n", "heap: 16384\ncaps: { width: 8 }\n")],
-     [("  KICKOS_MAX_SPAWN_GRANTS: 6\n", "  KICKOS_MAX_SPAWN_GRANTS: 8\n"),
-      ("{ name: bus, priority: 0, stack: default, caps: 3 }", "{ name: bus, priority: 0, stack: default, caps: 8 }")], False),
-    (None, "xmc4800-relax.yaml", XMC_PACKED + [("heap: 16384\n", "heap: 16384\ncaps: { width: 8 }\n")],
-     [("  KICKOS_MAX_SPAWN_GRANTS: 6\n", "  KICKOS_MAX_SPAWN_GRANTS: 8\n"),
-      ("{ name: bus, priority: 0, stack: default, caps: 3 }", "{ name: bus, priority: 0, stack: default, caps: 7 }")], False),
+    # A task is passed its endpoint, its notification and its line, above the reserved indices.
+    ("supply.cap-width", "xmc4800-relax.yaml", [("    priority: 12\n", "    priority: 12\n    caps: { width: 3 }\n")],
+     [("  cap_chunk: 8\n", "  cap_chunk: 1\n")], False),
+    (None, "xmc4800-relax.yaml", [("    priority: 12\n", "    priority: 12\n    caps: { width: 4 }\n")],
+     [("  cap_chunk: 8\n", "  cap_chunk: 1\n")], False),
     # Three strings and 7 + 11 + 9 bytes, the name and every NUL counted.
-    (None, "xmc4800-relax.yaml", XMC_PACKED + [sensor_args("[/dev/uart1, /svc/gps]")], [argv_bounds(3, 27)], False),
-    ("supply.args", "xmc4800-relax.yaml", XMC_PACKED + [sensor_args("[/dev/uart1, /svc/gps]")], [argv_bounds(2, 27)], False),
-    ("supply.args", "xmc4800-relax.yaml", XMC_PACKED + [sensor_args("[/dev/uart1, /svc/gps]")], [argv_bounds(3, 26)], False),
+    (None, "qemu-arm64.yaml", [sensor_args("[/dev/uart1, /svc/gps]")], [argv_bounds(3, 27)], False),
+    ("supply.args", "qemu-arm64.yaml", [sensor_args("[/dev/uart1, /svc/gps]")], [argv_bounds(2, 27)], False),
+    ("supply.args", "qemu-arm64.yaml", [sensor_args("[/dev/uart1, /svc/gps]")], [argv_bounds(3, 26)], False),
     # In UTF-8, two bytes to the letter.
-    (None, "xmc4800-relax.yaml", XMC_PACKED + [sensor_args('["\\u00e9"]')], [argv_bounds(2, 10)], False),
-    ("supply.args", "xmc4800-relax.yaml", XMC_PACKED + [sensor_args('["\\u00e9"]')], [argv_bounds(2, 9)], False),
+    (None, "qemu-arm64.yaml", [sensor_args('["\\u00e9"]')], [argv_bounds(2, 10)], False),
+    ("supply.args", "qemu-arm64.yaml", [sensor_args('["\\u00e9"]')], [argv_bounds(2, 9)], False),
     ("supply.stack", "xmc4800-relax.yaml", [("    stack: 2048\n    priority: 9\n", "    stack: 2056\n    priority: 9\n")], [], False),
     (None, "xmc4800-relax.yaml", [("    stack: 2048\n    priority: 9\n", "    stack: 2064\n    priority: 9\n")], [], False),
     ("supply.stack", "xmc4800-relax.yaml", [("    stack: 2048\n    priority: 9\n", "    stack: 4112\n    priority: 9\n")], [], False),
@@ -1483,10 +1277,9 @@ ADMISSION_ARMS = [
     ("form.duplicate-entry", "xmc4800-relax.yaml",
      [("uses: [{ path: /dev/spi0, chip_selects: [selo0], rights: [transfer] }]", "uses: [{ path: /dev/spi0, chip_selects: [selo0], rights: [transfer, transfer] }]")],
      [], False),
-    # A bus of a program that holds none of the board's: it wires no chip select. A packaged driver serves none.
+    # A bus of a program that holds none of the board's: it wires no chip select.
     (None, "xmc4800-relax.yaml", [("    uses: [/svc/sensor]\n", "    uses: [{ path: /svc/sensor, chip_selects: [none] }]\n")], [], False),
     ("driver.chip-select", "xmc4800-relax.yaml", [("    uses: [/svc/sensor]\n", "    uses: [{ path: /svc/sensor, chip_selects: [selo0] }]\n")], [], False),
-    ("form.inapplicable", "xmc4800-relax.yaml", XMC_PACKED[:-1] + [("chip_selects: [selo0]", "chip_selects: [none]")], [], False),
     # What a badge holds: chip selects below the bit that stands for none, and the number of the client.
     ("form.range", "xmc4800-relax.yaml", [], [("  select_bits: %d\n" % SELECT_BITS, "  select_bits: 1\n")], True),
     (None, "xmc4800-relax.yaml", [], [("  select_bits: %d\n" % SELECT_BITS, "  select_bits: 2\n")], False),
@@ -1509,22 +1302,13 @@ ADMISSION_ARMS = [
     ("supply.spawn-grants", "xmc4800-relax.yaml", [], [("  KICKOS_MAX_SPAWN_GRANTS: 6\n", "  KICKOS_MAX_SPAWN_GRANTS: 1\n")],
      True),
     ("supply.spawn-grants", "xmc4800-relax.yaml",
-     [("stdout: /svc/console", "stdout: kernel"),
-      ("  - name: console\n    driver: packcon\n" + XMC_CONSOLE + "    accepts: [coarse_gate]\n\n", "")],
+     XMC_KERNEL_CONSOLE,
      [("  KICKOS_MAX_SPAWN_GRANTS: 6\n", "  KICKOS_MAX_SPAWN_GRANTS: 2\n")], True),
     ("supply.spawn-grants", "xmc4800-relax.yaml", [],
      [("  KICKOS_MAX_SPAWN_GRANTS: 6\n", "  KICKOS_MAX_SPAWN_GRANTS: 3\n")], True),
     (None, "xmc4800-relax.yaml", [], [("  KICKOS_MAX_SPAWN_GRANTS: 6\n", "  KICKOS_MAX_SPAWN_GRANTS: 4\n")], False),
     ("supply.spawn-grants", "qemu-arm64.yaml", [("    watches: [sensor]\n", "    watches: [sensor]\n    uses: [/svc/sensor]\n")],
      [("  KICKOS_MAX_SPAWN_GRANTS: 6\n", "  KICKOS_MAX_SPAWN_GRANTS: 1\n")], True),
-    # What the init stages for a driver, no thread of which holds as much: the endpoint, the
-    # notification, the lines and the doorbell, for a task of its own as inside another task.
-    ("supply.spawn-grants", "xmc4800-relax.yaml", [],
-     [("  KICKOS_MAX_SPAWN_GRANTS: 6\n", "  KICKOS_MAX_SPAWN_GRANTS: 3\n"), ("caps: 3", "caps: 2")], True),
-    ("supply.spawn-grants", "xmc4800-relax.yaml", XMC_KERNEL_CONSOLE + XMC_HOSTED,
-     [("  KICKOS_MAX_SPAWN_GRANTS: 6\n", "  KICKOS_MAX_SPAWN_GRANTS: 3\n"), XMC_SSC_DOORBELL], True),
-    (None, "xmc4800-relax.yaml", XMC_KERNEL_CONSOLE + XMC_HOSTED,
-     [("  KICKOS_MAX_SPAWN_GRANTS: 6\n", "  KICKOS_MAX_SPAWN_GRANTS: 4\n"), XMC_SSC_DOORBELL], False),
     ("supply.stack", "xmc4800-relax.yaml", [], [("  min_stack: 960\n", "  min_stack: 4096\n")], True),
     (None, "xmc4800-relax.yaml", [], [("  min_stack: 960\n", "  min_stack: 2048\n")], False),
     ("supply.arena", "xmc4800-relax.yaml", [], [("  user_stack: 4096\n", "  user_stack: 0x10000\n"),
@@ -1536,9 +1320,9 @@ ADMISSION_ARMS = [
      [("budgets: { threads: 1 }\n", "budgets: { threads: 1, ram_bytes: 0x10000 }\n")], [], True),
     ("supply.arena", "xmc4800-relax.yaml",
      [("budgets: { threads: 1 }\n", "budgets: { threads: 1, ram_bytes: 0x8000 }\n")],
-     [("  user_stack: 4096\n", "  user_stack: 0x4000\n"), ("  stack_stride: 4096\n", "  stack_stride: 0x4000\n")], True),
+     [("  user_stack: 4096\n", "  user_stack: 0x8000\n"), ("  stack_stride: 4096\n", "  stack_stride: 0x8000\n")], True),
     (None, "xmc4800-relax.yaml", [],
-     [("  user_stack: 4096\n", "  user_stack: 0x4000\n"), ("  stack_stride: 4096\n", "  stack_stride: 0x4000\n")], False),
+     [("  user_stack: 4096\n", "  user_stack: 0x8000\n"), ("  stack_stride: 4096\n", "  stack_stride: 0x8000\n")], False),
     (None, "xmc4800-relax.yaml",
      [("budgets: { threads: 1 }\n", "budgets: { threads: 1, ram_bytes: 0x4000 }\n")], [], False),
     # On a translating board it is a ceiling, and no arena is asked.
@@ -1568,7 +1352,7 @@ ADMISSION_ARMS = [
 # Minimal pairs on MANIFEST.
 MANIFEST_ARMS = [
     ("form.unknown-field", [("version: 1\n", "version: 1\nkernel: 0.5.1\n")], False),
-    ("form.unknown-field", [("  table: 12\n", "  table: 12\n  lookups: 1\n")], False),
+    ("form.unknown-field", [("  table: 13\n", "  table: 13\n  lookups: 1\n")], False),
     ("form.unknown-field", [("  arch: armv7m\n", "  arch: armv7m\n  fpu: true\n")], False),
     ("form.unknown-field", [("    nodes: 2\n", "    nodes: 2\n    peers: [1]\n")], False),
     ("form.unknown-field", [("  enforced: true\n", "  enforced: true\n  unit: pmsav7\n")], False),
@@ -1586,16 +1370,8 @@ MANIFEST_ARMS = [
     ("form.unknown-field", [("  user_stack: 4096\n", "  user_stack: 4096\n  policies: [fifo]\n")], False),
     ("form.unknown-field", [("  board: platform/xmc4800/xmc4800-relax.yaml\n",
                              "  board: platform/xmc4800/xmc4800-relax.yaml\n  memory: arena\n")], False),
-    ("form.unknown-field", [("    block: 1024\n", "    block: 1024\n    block_flags: 0\n")], False),
-    ("form.unknown-field", [("{ name: bus, priority: 0, stack: default, caps: 3 }",
-                             "{ name: bus, priority: 0, stack: default, caps: 3, core: 0 }")], False),
     ("form.missing", [("  arch: armv7m\n", "")], True),
     ("form.missing", [("pools:\n  KICKOS_MAX_SPAWN_GRANTS: 6\n", "")], True),
-    ("form.missing", [("    console: false\n", "")], True),
-    ("form.missing", [("stack: default, caps: 3 }", "caps: 4 }")], False),
-    ("form.missing", [("stack: default, caps: 3 }", "stack: default }")], False),
-    ("form.missing", [("stack: default, caps: 3 }", "stack: default }")],
-     False),
     ("form.missing", [("  stack_stride: 4096\n", "")], True),
     ("form.missing", [('  symbol_prefix: ""\n', "")], True),
     ("form.name", [('  symbol_prefix: ""\n', "  symbol_prefix: x\n")], False),
@@ -1606,46 +1382,17 @@ MANIFEST_ARMS = [
     ("form.missing", [("  window_rule: pow2\n  smallest_window: 32\n", "")], True),
     ("form.missing", [("  enforced: true\n  window_rule: pow2\n  smallest_window: 32\n", "  enforced: false\n")], True),
     ("form.enum", [("window_rule: pow2", "window_rule: napot")], False),
-    ("form.enum", [("posture: retain", "posture: publish")], False),
     ("form.version", [("version: 1\n", "version: 2\n")], False),
-    ("form.version", [("  table: 12\n", "  table: 9\n")], False),
-    ("manifest.block-cache", [("    block: none\n    block_cache: cached\n", "    block: none\n    block_cache: uncached\n")],
-     False),
-    (None, [("    block: 1024\n    block_cache: cached\n", "    block: 1024\n    block_cache: uncached\n")], False),
-    ("form.enum", [("    block: 1024\n    block_cache: cached\n", "    block: 1024\n    block_cache: nocache\n")], False),
-    ("form.missing", [("    start: packsvc_start\n", "")], True),
-    ("form.name", [("start: packsvc_start", "start: packsvc-start")], False),
+    ("form.version", [("  table: 13\n", "  table: 9\n")], False),
     ("form.boolean", [("  enforced: true\n", "  enforced: yes\n")], False),
-    ("form.type", [("    block: 1024\n", "    block: ring\n")], False),
-    ("manifest.bound", [("    block: 1024\n", "    block: 1000\n")], False),
-    ("manifest.bound", [("    block: 1024\n", "    block: 0\n")], False),
-    (None, [("    block: 1024\n", "    block: 2048\n")], False),
-    ("form.type", [("stack: default, caps: 2 }\n      - { name: service", "stack: big, caps: 2 }\n      - { name: service")],
-     False),
-    ("form.type", [("    barrier: 1\n", "    barrier: after\n")], False),
     ("form.type", [("  KICKOS_MAX_SPAWN_GRANTS: 6\n", "  KICKOS_MAX_SPAWN_GRANTS: six\n")], False),
     ("form.type", [("  chip: platform/xmc4800/chip.yaml\n", "  chip: [platform/xmc4800/chip.yaml]\n")], False),
-    ("form.integer", [("    endpoints: 1\n    notifications: 1\n    block: 1024\n",
-                       "    endpoints: 1\n    notifications: 1\n    block: 1_024\n")], False),
-    ("form.integer", [("{ name: uartirq, priority: 1,", "{ name: uartirq, priority: -1,")], False),
-    ("form.range", [("  table: 12\n", "  table: 0x10000\n")], False),
+    ("form.range", [("  table: 13\n", "  table: 0x10000\n")], False),
     ("form.range", [("  thread_windows: 4\n", "  thread_windows: 256\n")], False),
     ("form.name", [("  board: xmc4800-relax\n", "  board: XMC4800\n")], False),
-    ("form.name", [("    lines: [irq]\n    entry: [notify, \"line:0\", ep, doorbell]\n    threads:\n      - { name: uartirq",
-                    "    lines: [IRQ]\n    entry: [notify, \"line:0\", ep, doorbell]\n    threads:\n      - { name: uartirq")], False),
-    ("form.name", [("  packsvc:\n", "  PackSvc:\n")], False),
-    ("form.name", [XMC_SPI_DEVICE("/dev/spi0")], False),
-    ("form.name", [XMC_SPI_DEVICE("/raw/")], False),
-    ("manifest.right", [("    rights: [transfer]\n", "    rights: [transfer, erase]\n")], False),
     ("form.missing", [("  select_bits: %d\n" % SELECT_BITS, "")], True),
     ("form.missing", [("  client_bits: %d\n" % CLIENT_BITS, "")], True),
     ("form.missing", [("  rights:\n" + "".join("    %s: %d\n" % pair for pair in RIGHT_BITS.items()), "")], True),
-    ("form.duplicate-entry", [("    rights: [transfer]\n", "    rights: [transfer, transfer]\n")], False),
-    ("manifest.console", [("    rights: [write, read, control]\n", "    rights: [read, control]\n")], True),
-    (None, [("    block: 1024\n", "    block: none\n"), ("    barrier: 1\n", "    barrier: none\n")], False),
-    (None, [("stack: default, caps: 2 }\n      - { name: service",
-             "stack: 2048, caps: 2 }\n      - { name: service")], False),
-    (None, [(MANIFEST[MANIFEST.index("drivers:\n"):], "drivers: {}\n")], False),
     (None, [("descriptions:\n  chip: platform/xmc4800/chip.yaml\n  board: platform/xmc4800/xmc4800-relax.yaml\n",
              "")], False),
     (None, [("  kernel_cores: 1\n", "  kernel_cores: 2\n"), (MANIFEST_AMP, "")], False),
@@ -1665,27 +1412,10 @@ MANIFEST_ARMS = [
     ("form.missing", [("  private_record_size: 64\n", "")], True),
     ("form.unknown-field", [("  private_record_size: 64\n", "  private_record_size: 64\n  stack: 4096\n")], False),
     ("form.range", [("  status_record_size: 8\n", "  status_record_size: 0x10000\n")], False),
-    ("manifest.barrier", [("    barrier: none\n", "    barrier: 1\n")], False),
-    ("manifest.console", [("    console: false\n", "    console: true\n")], False),
-    ("manifest.console", [("    console: true\n", "    console: false\n")], False),
-    (None, [("    console: false\n", "    console: true\n"), ("posture: retain", "posture: handover"),
-            ("    rights: [transfer]\n", "    rights: [write]\n")], False),
-    ("form.range", [("{ name: uartirq, priority: 1,", "{ name: uartirq, priority: 128,")], False),
-    (None, [("{ name: uartirq, priority: 1,", "{ name: uartirq, priority: 127,")], False),
-    ("form.range", [("caps: 3 }", "caps: 256 }")], False),
     (None, [("  enforced: true\n", "  enforced: false\n")], False),
     (None, [("  enforced: true\n", "  enforced: false\n"), ("window_rule: pow2", "window_rule: granule")], False),
     (None, [("  enforced: true\n  window_rule: pow2\n  smallest_window: 32\n",
              "  enforced: false\n  window_rule: none\n")], False),
-    (None, [("    lines: [irq]\n    entry: [ep, notify, \"line:0\"]\n    threads:\n"
-             "      - { name: bus",
-             "    lines: [\"off\", \"no\"]\n    entry: [ep, notify, \"line:0\", \"line:1\"]\n"
-             "    threads:\n      - { name: bus")], False),
-    ("form.duplicate-entry", [("    lines: [irq]\n    entry: [notify, \"line:0\", ep, doorbell]\n"
-                               "    threads:\n      - { name: uartirq",
-                               "    lines: [irq, irq]\n    entry: [notify, \"line:0\", ep, doorbell]\n"
-                               "    threads:\n      - { name: uartirq")], False),
-    ("form.duplicate-entry", [("{ name: uartirq, priority: 1,", "{ name: service, priority: 1,")], True),
     ("manifest.description-unknown", [("  board: xmc4800-relax\n", "  board: xmc4800-kit\n"),
                                       ("  board: platform/xmc4800/xmc4800-relax.yaml\n",
                                        "  board: platform/xmc4800/xmc4800-kit.yaml\n")], True),
@@ -1735,9 +1465,6 @@ def write(path, text):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "w", encoding="utf-8") as stream:
         stream.write(text)
-
-
-SYSTEMS = packaged_console()
 
 
 def line_starting(path, prefix):
@@ -2100,7 +1827,6 @@ def on_arm64(edits, expect, chip_edits, manifest=None, names=None):
 with open(os.path.join(PLATFORM, "virt_arm64", "chip.yaml"), encoding="utf-8") as _stream:
     PL061_INTERRUPTS = next(line for line in _stream if line.startswith("pin_interrupts:"))
 PIN_SYNC = ("    core: 2\n", "    core: 2\n    pins: [GPIO3]\n    lines: { sync: /pin/GPIO3 }\n")
-SINK_MANIFEST = mutate(MANIFESTS["qemu-arm64.yaml"], [PLAIN_DRIVER, CONSOLE_DRIVER])[0]
 PIN_PAIR = ("    core: 2\n", "    core: 2\n    pins: [GPIO3, GPIO4]\n    lines: { a: /pin/GPIO3, b: /pin/GPIO4 }\n")
 
 
@@ -2231,26 +1957,7 @@ tasks:
       budgets: { threads: 1 }
 """
 
-ARM64_DRIVER = """version: 1
-board: qemu-arm64
-stdout: kernel
-ends: never
-heap: 0
-tasks:
-    - name: spi
-      driver: packsvc
-      devices: [/raw/gpio]
-      lines: { irq: /raw/gpio/global }
-      serves: /svc/spi
-      priority: 11
-      core: 1
-"""
-# packsvc with three threads and a ring block: its space holds seven ranges, the init's six.
-SSC_WIDE = [("      - { name: bus, priority: 0, stack: default, caps: 3 }\n",
-             "      - { name: bus, priority: 0, stack: default, caps: 3 }\n"
-             "      - { name: rx, priority: 0, stack: default, caps: 1 }\n"
-             "      - { name: tx, priority: 0, stack: default, caps: 1 }\n"),
-            ("    notifications: 1\n    block: none\n", "    notifications: 1\n    block: 1024\n")]
+ARM64_ALONE_DMA = ("heap: 0\n", "heap: 0\ndma: { /raw/dma: 0x2000 }\n")
 
 
 def on_arm64_watcher(ranges, expect):
@@ -2263,29 +1970,13 @@ def on_arm64_watcher(ranges, expect):
                     manifest=manifest)
 
 
-def on_arm64_driver(ranges, expect):
-    manifest = mutate(MANIFESTS["qemu-arm64.yaml"],
-                      SSC_WIDE + [("  KICKOS_ASPACE_RANGES: 64\n", "  KICKOS_ASPACE_RANGES: %d\n" % ranges)])[0]
-    return composed("qemu-arm64.yaml", ARM64_DRIVER, [], expect, manifest=manifest)
-
-
-def on_arm64_dma_driver(ranges, expect):
-    """on_arm64_driver's seven ranges and one more, for the DMA memory of its device."""
-    manifest = mutate(MANIFESTS["qemu-arm64.yaml"],
-                      SSC_WIDE + [("  KICKOS_ASPACE_RANGES: 64\n", "  KICKOS_ASPACE_RANGES: %d\n" % ranges)])[0]
-    return composed("qemu-arm64.yaml", ARM64_DRIVER,
-                    [("devices: [/raw/gpio]", "devices: [/raw/dma]\n      accepts: [bus_master]"),
-                     ("heap: 0\n", "heap: 0\ndma: { /raw/dma: 0x2000 }\n")], expect,
-                    platform_edits=(("virt_arm64/chip.yaml", ARM64_DMA),), manifest=manifest)
-
-
-def on_arm64_alone(ranges, expect, threads=1):
+def on_arm64_alone(ranges, expect, threads=1, edits=()):
     """One task whose space holds seven ranges, its image's two, its stack and four windows, and a
     stack per thread of its THREADS budget past the first, while the init's holds six, its image's
     two, its stack, its two blocks and the task's stack."""
     manifest = MANIFESTS["qemu-arm64.yaml"].replace("  KICKOS_ASPACE_RANGES: 64\n", "  KICKOS_ASPACE_RANGES: %d\n" % ranges)
     text = ARM64_ALONE.replace("budgets: { threads: 1 }", "budgets: { threads: %d }" % threads)
-    return composed("qemu-arm64.yaml", text, [], expect, platform_edits=(("virt_arm64/chip.yaml", ARM64_DMA),),
+    return composed("qemu-arm64.yaml", text, list(edits), expect, platform_edits=(("virt_arm64/chip.yaml", ARM64_DMA),),
                     manifest=manifest)
 
 
@@ -2310,19 +2001,23 @@ def on_xmc_board(edits, expect, board_edits):
                     platform_edits=(("xmc4800/xmc4800-relax.yaml", board_edits),), manifest=XMC_MANIFEST)
 
 
-# The board's console moved to USIC1's channel 0, and the console driver on `/raw/console`.
+# The board's console moved to USIC1's channel 0, and its driver on `/raw/console`.
 XMC_CONSOLE_USIC1 = [("  device: /raw/usic0/ch0\n  pins: { dout0: P1.5, dx0: P1.4 }\n", "  device: /raw/usic1/ch0\n")]
 # A second bus, whose chip selects are others, held by the server of the first and named before it.
 XMC_SPI1 = [("  /dev/uart0: { device: /raw/usic0/ch0,", "  /dev/spi1: { device: /raw/usic1/ch0, chip_selects: [selo2] }\n  /dev/uart0: { device: /raw/usic0/ch0,")]
 XMC_TWO_BUSES = ("    devices: [/raw/usic0/ch1]\n", "    devices: [/raw/usic1/ch0, /raw/usic0/ch1]\n")
-XMC_ALIASED = ("    devices: [/raw/usic0/ch0]\n    lines: { irq: /raw/usic0/sr0 }\n    serves: /svc/console",
-               "    devices: [/raw/console]\n    lines: { irq: /raw/usic0/sr0 }\n    serves: /svc/console")
+XMC_ALIASED = ("    devices: [/raw/usic0/ch0]\n    watches: [/dev/uart0]\n    lines: { irq: /raw/usic0/sr0 }\n",
+               "    devices: [/raw/console]\n    watches: [/raw/console]\n    lines: { irq: /raw/console/sr0 }\n")
+# USIC0 with no interrupt line.
+with open(os.path.join(PLATFORM, "xmc4800", "chip.yaml"), encoding="utf-8") as _stream:
+    _usic0 = _stream.read().split("\n  usic0:\n")[1]
+XMC_NO_LINES = [(_usic0[_usic0.index("    lines:\n"):_usic0.index("    ref: \"Table 18-21")], "")]
 # The board with no console device, its console on semihosting.
 XMC_NO_CONSOLE = [("console:\n  device: /raw/usic0/ch0\n  pins: { dout0: P1.5, dx0: P1.4 }\n",
                    "console:\n  semihosting: true\n")]
 # USIC0's channels and USIC1's, each module's other channel left unheld.
-XMC_UNSHARED = [XMC_SPI_ACCEPTS, ("    serves: /svc/console\n    priority: 12\n    accepts: [coarse_gate]\n",
-                                  "    serves: /svc/console\n    priority: 12\n")]
+XMC_UNSHARED = [XMC_SPI_ACCEPTS, ("    priority: 12\n    ceiling: 12\n    accepts: [coarse_gate]\n",
+                                  "    priority: 12\n    ceiling: 12\n")]
 
 
 K64F_SCRATCH = [("  dspi0: { window: [0x4002C000, 0x40],",
@@ -2332,12 +2027,6 @@ K64F_BESIDE_PIT = [("  dspi0: { window: [0x4002C000, 0x40],",
 K64F_UNRANGED = [("    ranges: [[0x40000000, 0x80000], [0x40080000, 0x7F000]]\n", "")]
 K64F_LEDS = "# leds\n    accepts: [device_not_isolated, coarse_gate]\n"
 K64F_LEDS_ISOLATED = (K64F_LEDS, "# leds\n    accepts: [device_not_isolated]\n")
-# A packaged driver with an uncached ring block and nothing else, and a K64F task running it.
-BLOCK_DRIVER = ("drivers:\n", "drivers:\n  blkdrv:\n    windows: []\n    lines: []\n    entry: [ep]\n    threads:\n"
-                "      - { name: io, priority: 0, stack: default, caps: 1 }\n    endpoints: 1\n"
-                "    notifications: 0\n    block: 1024\n    block_cache: uncached\n    posture: retain\n"
-                "    barrier: none\n    console: false\n    start: blkdrv_start\n")
-K64F_BLOCK_TASK = ("tasks:\n", "tasks:\n  - name: blk\n    driver: blkdrv\n    serves: /svc/blk\n    priority: 9\n")
 K64F_SELECTS = [("chip_selects: [PTC4]", "chip_selects: [PTC4, PTD0]")]
 
 
@@ -2479,7 +2168,7 @@ U0C1 = "    devices: [/raw/usic0/ch1]\n"
 # The app and `health` each holding and watching a channel of USIC1.
 XMC_BOTH_CHANNELS = [("    uses: [/svc/sensor]\n", "    uses: [/svc/sensor]\n    devices: [/raw/usic1/ch0]\n    watches: [/raw/usic1/ch0]\n"),
                      ("    watches: [spi0, sensor]\n", "    devices: [/raw/usic1/ch1]\n    watches: [/raw/usic1/ch1]\n")]
-# The app holding and watching USIC0's channel 1, the SPI driver moved off it.
+# The app holding and watching USIC0's channel 1, the SPI program moved off it.
 XMC_BESIDE_KERNEL = [("    devices: [/raw/usic0/ch1]\n    watches: [/dev/spi0]\n    lines: { irq: /raw/usic0/sr1 }\n",
                       "    devices: [/raw/usic1/ch0]\n    lines: { irq: /raw/usic1/sr0 }\n"),
                      ("    uses: [/svc/sensor]\n", "    uses: [/svc/sensor]\n    devices: [/raw/usic0/ch1]\n    watches: [/raw/usic0/ch1]\n")]
@@ -2516,7 +2205,7 @@ IMX_AMP = amp_of(manifest_of("imx8mp-evk", "imx8mp", "armv8a", XMC_PROTECTION.re
                  "[[0x40000000, 0x4000000], [0x44000000, 0x4000000]]", "[0x48000000, 0x20000]")
 RP_CONSOLES = mutate(RP_AMP, [("    nodes: 2\n", "    nodes: 2\n    consoles: [/raw/uart1, none]\n")])[0]
 RP_OWN_CONSOLE = [("stdout: kernel", "stdout: /svc/console"),
-                  ("tasks:\n", "tasks:\n  - name: con\n    driver: packcon\n    devices: [/raw/uart1]\n"
+                  ("tasks:\n", "tasks:\n  - name: con\n    program: uart\n    stack: 4096\n    ceiling: 12\n    devices: [/raw/uart1]\n"
                    "    lines: { irq: /raw/console/irq }\n    serves: /svc/console\n    priority: 12\n")]
 
 PING = """version: 1
@@ -2597,9 +2286,6 @@ FAR_STDOUT = {0: [("    uses: [/amp/3]\n", "    uses: [/amp/3]\n    serves: /amp
               1: [("stdout: kernel", "stdout: /amp/2")]}
 SPARE = ("    maps: { /shm/book: rw }\n", "    maps: { /shm/book: rw }\n  - name: spare\n    program: spare_main\n"
          "    stack: 8192\n    priority: 8\n    ceiling: 8\n    serves:  /amp/3\n")
-# A hosted driver serving node 1's second crossing.
-HOSTED_CROSSING = ("    serves: /amp/3\n", "    serves: /amp/3\n    drivers:\n"
-                   "      - { driver: plain, serves: /amp/4, priority: 9 }\n")
 C6_HP_SMALL = [("regions: { value: 16,", "regions: { value: 2,")]
 # The HP gate fronting less than timg1.
 C6_HP_NARROW = [("ranges: [[0x60000000, 0xB0000]]", "ranges: [[0x60000000, 0x9000]]")]
@@ -2621,7 +2307,7 @@ ARM64_AMP3 = mutate(ARM64_AMP, [("    nodes: 2\n", "    nodes: 3\n"),
                                 ("[0x48000000, 0x400000]", "[0x4C000000, 0x400000]")])[0]
 # Node 0's console driver holding the node's console UART and serving its stdout.
 OWN_CONSOLE = [("stdout: kernel", "stdout: /svc/console"),
-               ("tasks:\n", "tasks:\n  - name: con\n    driver: packcon\n    devices: [/raw/uart0]\n"
+               ("tasks:\n", "tasks:\n  - name: con\n    program: uart\n    stack: 4096\n    ceiling: 12\n    devices: [/raw/uart0]\n"
                 "    lines: { irq: /raw/uart0/global }\n    serves: /svc/console\n    priority: 12\n")]
 ARM64_CONSOLES = mutate(ARM64_AMP, [("    nodes: 2\n", "    nodes: 2\n    consoles: [/raw/uart0, /raw/uart1]\n")])[0]
 ARM64_NONE1 = ARM64_CONSOLES.replace("[/raw/uart0, /raw/uart1]", "[/raw/uart0, none]")
@@ -2915,8 +2601,9 @@ SCENARIOS = [
      on_arm64([("ends: never\n", "ends: never\ndma:\n  /raw/uart0: 64\n  /raw/console: 64\n")],
               [("  /raw/uart0: ", "memory.dma-device"), ("  /raw/console: ", "form.duplicate-entry")], ARM64_DMA,
               MANIFESTS["qemu-arm64.yaml"])),
-    ("supply.ranges", on_arm64_dma_driver(7, [("    - name: spi", "supply.ranges")])),
-    (None, on_arm64_dma_driver(8, [])),
+    # The DMA memory of a device a task holds is one more range of its space.
+    ("supply.ranges", on_arm64_alone(7, [("    - name: probe", "supply.ranges")], edits=[ARM64_ALONE_DMA])),
+    (None, on_arm64_alone(8, [], edits=[ARM64_ALONE_DMA])),
     ("ownership.kernel", on_c6([("    devices: [/raw/gpio]", "    devices: [/raw/gpio, /raw/gpio_matrix]")],
                                [("    devices: ", "ownership.kernel")])),
     ("ownership.kernel", on_c6([("    devices: [/raw/gpio]", "    devices: [/raw/gpio, /raw/lp_tee]")],
@@ -2944,6 +2631,12 @@ SCENARIOS = [
     (None, on_xmc(XMC_KERNEL_CONSOLE + XMC_BESIDE_KERNEL
                   + [("    watches: [/raw/usic0/ch1]\n", "    watches: [/raw/usic0/ch1]\n    lines: { irq: /raw/usic0/sr1 }\n")],
                   [], [], None)),
+    ("ownership.kernel", on_xmc(XMC_KERNEL_CONSOLE + [("lines: { irq: /raw/usic0/sr1 }", "lines: { irq: /raw/usic0/sr0 }")],
+                                [("    lines: { irq: /raw/usic0/sr0 }", "ownership.kernel")], [], None,
+                                names="task `spi0` takes `/raw/usic0/sr0`, which the kernel holds for its console `/raw/usic0/ch0`")),
+    # A console module with no line states none the kernel could hold.
+    (None, on_xmc(XMC_KERNEL_CONSOLE + [("    watches: [/dev/spi0]\n    lines: { irq: /raw/usic0/sr1 }\n", "")], [],
+                  XMC_NO_LINES, None)),
     (("supply.cap-width", "supply.spawn-grants"),
      on_xmc([XMC_APP_USIC1, ("/raw/usic1/ch1]\n", "/raw/usic1/ch1]\n    watches: [/raw/usic1/ch0]\n")],
             [("  - name: app", "supply.cap-width"),
@@ -2959,13 +2652,6 @@ SCENARIOS = [
     ("ownership.line", on_arm64([("devices: [/raw/rtc]", "devices: [/raw/rtc]\n    lines: { port: /raw/gpio/global }"), PIN_SYNC],
                                 [("    lines: { sync: ", "ownership.line")], [],
                                 names="`/raw/gpio/global`, which task `sensor` takes on line")),
-    # A driver on request beside a console held from the start, and beside one taken on request.
-    ("scheduling.console-driver", on_arm64(ARM64_PROGRAM_CONSOLE + [SINK_REQUEST],
-                                           [("    driver: plain", "scheduling.console-driver")], [], SINK_MANIFEST,
-                                           names="the console is task `console`'s from the start")),
-    ("scheduling.console-driver", on_arm64([ON_REQUEST_SERVING, ("stdout: kernel", "stdout: /svc/spare"), SINK_BESIDE_SPARE],
-                                           [("    driver: plain", "scheduling.console-driver")], [], SINK_MANIFEST,
-                                           names="task `spare`, which `stdout` names, takes the console when it starts")),
     # Two devices that raise one line.
     (None, on_imx([("    lines: { irq: /raw/sai5/shared }\n", "    watches: [/raw/sai6]\n")], [])),
     ("form.inapplicable", on_imx([("    lines: { irq: /raw/sai5/shared }\n", "    watches: [/raw/sai5, /raw/sai6]\n")],
@@ -3035,9 +2721,6 @@ SCENARIOS = [
                                 manifest=K64F_MANIFEST.replace("granule", "pow2"))),
     (None, on_k64f([], [], [("[0x4002C000, 0x40]", "[0x4002C000, 0x20]")], manifest=K64F_MANIFEST.replace("granule", "pow2"))),
     ("memory.uncached", on_k64f([K64F_SHARED], [("    cache: uncached", "memory.uncached")], K64F_CACHED, manifest=K64F_MANIFEST)),
-    ("memory.uncached", on_k64f([K64F_BLOCK_TASK], [("    driver: blkdrv", "memory.uncached")], K64F_CACHED,
-                                manifest=mutate(K64F_MANIFEST, [BLOCK_DRIVER])[0])),
-    (None, on_k64f([K64F_BLOCK_TASK], [], manifest=mutate(K64F_MANIFEST, [BLOCK_DRIVER])[0])),
     # The server of a bus holds the port of each chip select the board wires to it, whichever its clients name.
     (None, on_selects("[/raw/dspi0, /raw/gpio/2]", [])),
     ("driver.chip-select", on_selects("[/raw/dspi0]", ["driver.chip-select"], "is on `/raw/gpio/2`, and its `devices` lack")),
@@ -3156,11 +2839,8 @@ SCENARIOS = [
      on_imx([("ends: never\n", "ends: never\naccepts: [bus_master]\ndynamic_devices: [/raw/sdma1]\n"
               "shared:\n  - name: /shm/ring\n    size: 64\n    cache: cached\n")],
             [("    cache: cached", "memory.cached-incoherent")], IMX_MANIFEST)),
-    # The console's line left on USIC0 when the console moves: refused; named through the alias, it follows.
-    ("ownership.console", on_xmc_board([XMC_ALIASED] + XMC_UNSHARED,
-                                       [("    lines: { irq: /raw/usic0/sr0", "ownership.console")], XMC_CONSOLE_USIC1)),
-    (None, on_xmc_board([XMC_ALIASED, ("{ irq: /raw/usic0/sr0 }", "{ irq: /raw/console/sr0 }")] + XMC_UNSHARED, [],
-                        XMC_CONSOLE_USIC1)),
+    # The alias follows the console the board file names.
+    (None, on_xmc_board([XMC_ALIASED] + XMC_UNSHARED, [], XMC_CONSOLE_USIC1)),
     # `/raw/console` on a board with no console is no device.
     ("name.device-unknown", on_xmc_board(XMC_KERNEL_CONSOLE + [XMC_SPI_ACCEPTS, ("    uses: [/svc/sensor]\n",
                                                                 "    uses: [/svc/sensor]\n    devices: [/raw/console]\n")],
@@ -3174,8 +2854,8 @@ SCENARIOS = [
     ("form.range", composed("imx8mp-evk.yaml", IMX_SYSTEM, [], [("    lines: { irq", "form.range")],
                             ("imx8mp/imx8mp-evk.yaml", IMX_BOARD), imx_sai5_line(0xFFDF))),
     (None, composed("imx8mp-evk.yaml", IMX_SYSTEM, [], [], ("imx8mp/imx8mp-evk.yaml", IMX_BOARD), imx_sai5_line(0xFFDE))),
-    ("encoding.table", table_limits(0, 0, 0, ["5 tasks", "19 grants", "5 refs",
-                                               "1 regions", "holds 2 pins", "bytes of strings", "catalogue driver 1",
+    ("encoding.table", table_limits(0, 0, 0, ["5 tasks", "19 grants", "6 refs",
+                                               "1 regions", "holds 2 pins", "bytes of strings",
                                                "line 1 of a device"])),
     (None, table_limits(19, 1, 0xFFFFFFFF, [])),
     ("supply.budget", on_xmc([("    uses: [/svc/sensor]\n",
@@ -3183,13 +2863,13 @@ SCENARIOS = [
                                "           { path: /svc/console, rights: [write] }]\n"
                                "    budgets: { endpoints: 2 }\n")],
                              [("    budgets: {", "supply.budget")], [], XMC_ENDPOINTS_2, names="holds 4 of them")),
-    ("supply.arena", on_xmc([], [("version: ", "supply.arena")], [(XMC_ARENA, XMC_ARENA.replace("size: 0x40000", "size: 0x7000"))],
+    ("supply.arena", on_xmc([], [("version: ", "supply.arena")], [(XMC_ARENA, XMC_ARENA.replace("size: 0x40000", "size: 0x6000"))],
                             XMC_MANIFEST)),
     ("supply.arena", on_xmc([], [("version: ", "supply.arena")],
-                            [(XMC_ARENA, XMC_ARENA.replace("size: 0x40000", "size: 0x7FF0"))], XMC_MANIFEST)),
+                            [(XMC_ARENA, XMC_ARENA.replace("size: 0x40000", "size: 0x6FF0"))], XMC_MANIFEST)),
+    (None, on_xmc([], [], [(XMC_ARENA, XMC_ARENA.replace("size: 0x40000", "size: 0x7000"))], XMC_MANIFEST)),
     (None, on_xmc([], [], [(XMC_ARENA, XMC_ARENA.replace("size: 0x40000", "size: 0x8000"))], XMC_MANIFEST)),
-    (None, on_xmc([], [], [(XMC_ARENA, XMC_ARENA.replace("size: 0x40000", "size: 0x9000"))], XMC_MANIFEST)),
-    (None, on_xmc([HEAP], [], [(XMC_ARENA, XMC_ARENA.replace("size: 0x40000", "size: 0x9000"))], XMC_MANIFEST)),
+    (None, on_xmc([HEAP], [], [(XMC_ARENA, XMC_ARENA.replace("size: 0x40000", "size: 0x8000"))], XMC_MANIFEST)),
 
     ("supply.ranges", on_arm64_alone(6, [("    - name: probe", "supply.ranges")])),
     (None, on_arm64_alone(7, [])),
@@ -3197,20 +2877,18 @@ SCENARIOS = [
     (None, on_arm64_alone(9, [], threads=3)),
     ("supply.ranges", on_arm64_watcher(8, [("    - name: watcher", "supply.ranges")])),
     (None, on_arm64_watcher(9, [])),
-    ("supply.ranges", on_arm64_driver(6, [("    - name: spi", "supply.ranges")])),
-    (None, on_arm64_driver(7, [])),
     ("supply.init-windows", on_c6(C6_WATCHERS, [("version: ", "supply.init-windows")], manifest=C6_FREE % 2)),
     (None, on_c6(C6_WATCHERS, [], manifest=C6_FREE % 3)),
     ("supply.arena", on_xmc([], [("version: ", "supply.arena")],
-                            [(XMC_ARENA, XMC_ARENA.replace("size: 0x40000", "size: 0xDFE0"))], XMC_ODD_STACKS)),
-    (None, on_xmc([], [], [(XMC_ARENA, XMC_ARENA.replace("size: 0x40000", "size: 0xE000"))], XMC_ODD_STACKS)),
+                            [(XMC_ARENA, XMC_ARENA.replace("size: 0x40000", "size: 0xBFE0"))], XMC_ODD_STACKS)),
+    (None, on_xmc([], [], [(XMC_ARENA, XMC_ARENA.replace("size: 0x40000", "size: 0xC000"))], XMC_ODD_STACKS)),
     (None, edited_platform_beside),
     ("encoding.window", on_k64f(K64F_UNGUARDED, [("    devices: [/raw/dspi0]", "encoding.window")],
                                 [("[0x4002C000, 0x40]", "[0x4002C008, 0x40]")], manifest=K64F_NO_UNIT)),
     (None, on_k64f(K64F_UNGUARDED, [], [("[0x4002C000, 0x40]", "[0x4002C010, 0x40]")], manifest=K64F_NO_UNIT)),
     ("supply.arena", on_xmc(XMC_ODD_REGION, [("version: ", "supply.arena")],
-                            [(XMC_ARENA, XMC_ARENA.replace("size: 0x40000", "size: 0x67E0"))], XMC_NO_UNIT)),
-    (None, on_xmc(XMC_ODD_REGION, [], [(XMC_ARENA, XMC_ARENA.replace("size: 0x40000", "size: 0x67F0"))], XMC_NO_UNIT)),
+                            [(XMC_ARENA, XMC_ARENA.replace("size: 0x40000", "size: 0x53F0"))], XMC_NO_UNIT)),
+    (None, on_xmc(XMC_ODD_REGION, [], [(XMC_ARENA, XMC_ARENA.replace("size: 0x40000", "size: 0x5400"))], XMC_NO_UNIT)),
     ("ownership.device", diagnostic_app("pvprobe", U0C1, [("    devices: ", "ownership.device")])),
     ("ownership.device", diagnostic_app("inprstorm", U0C1, [("    devices: ", "ownership.device")])),
     (None, partitioned("arm64", ARM64_PAIR, {}, [], ARM64_AMP)),
@@ -3282,8 +2960,6 @@ SCENARIOS = [
                                    [(1, "    serves: ", "partition.port")], ARM64_AMP)),
     ("partition.port", partitioned("arm64", ARM64_PAIR, {1: [SPARE]}, [(1, "    serves:  /amp/3", "partition.port")],
                                    ARM64_AMP)),
-    ("partition.port", partitioned("arm64", ARM64_PAIR, {1: [HOSTED_CROSSING]},
-                                   [(1, "      - { driver: plain", "partition.port")], mutate(ARM64_AMP, [PLAIN_DRIVER])[0])),
     (None, partitioned("arm64", ARM64_PAIR, FAR_STDOUT, [], ARM64_AMP)),
     ("partition.port", partitioned("arm64", ARM64_PAIR, {1: [("stdout: kernel", "stdout: /amp/9")]},
                                    [(1, "stdout: ", "partition.port")], ARM64_AMP)),
@@ -3295,14 +2971,6 @@ SCENARIOS = [
                                    [(0, "    uses: ", "partition.port"), (1, "stdout: ", "partition.port"),
                                     (1, "    serves: ", "partition.port")],
                                    ARM64_AMP.replace("[[0, 2], [1, 3], [1, 4]]", "[[0, 3], [1, 3]]"))),
-    ("scheduling.console-driver",
-     partitioned("arm64", ARM64_PAIR,
-                 {0: FAR_STDOUT[0], 1: FAR_STDOUT[1] + [("    maps: { /shm/book: rw }\n",
-                                                          "    maps: { /shm/book: rw }\n\n  - name: sink\n"
-                                                          "    driver: plain\n    serves: /svc/sink\n"
-                                                          "    priority: 11\n    start: on_request\n")]},
-                 [(1, "    driver: plain", "scheduling.console-driver")],
-                 mutate(ARM64_AMP, [PLAIN_DRIVER, CONSOLE_DRIVER])[0])),
     ("partition.unserved", partitioned("arm64", ARM64_PAIR, {1: FAR_STDOUT[1]},
                                        [(1, "stdout: ", "partition.unserved")], ARM64_AMP)),
     # Every node's standard output reaches a console: its UART, or a console driver, through a chain
@@ -3335,10 +3003,6 @@ SCENARIOS = [
     ("partition.port", partitioned("arm64", ARM64_PAIR, {}, [(0, "    uses: ", "partition.port"),
                                                              (1, "    serves: ", "partition.port")],
                                    ARM64_AMP.replace("[[0, 2], [1, 3], [1, 4]]", "[[0, 3], [1, 3]]"))),
-    ("partition.port", composed("xmc4800-relax.yaml", read(os.path.join(SYSTEMS, "xmc4800-relax.yaml")),
-                                XMC_PACKED + [("    serves: /dev/spi0\n", "    serves: /amp/3\n"),
-                                              ("    uses: [{ path: /dev/spi0, rights: [transfer] }]\n", "")],
-                                [("    serves: /amp/3", "partition.port")])),
     ("partition.unserved", partitioned("arm64", ARM64_PAIR, {1: [("    serves: /amp/3\n", "")]},
                                        [(0, "    uses: ", "partition.unserved")], ARM64_AMP)),
     ("partition.region", partitioned("arm64", ARM64_PAIR, {1: [("size: 64", "size: 128")]},
@@ -3563,7 +3227,7 @@ def run_cases():
         shutil.copyfile(os.path.join(TREE, XMC_DEFAULT), os.path.join(scratch, XMC_DEFAULT))
         goldens = [os.path.join(systems, name) for name in sorted(os.listdir(systems))]
         control = run([root]) + run_admit(goldens, root)
-        control = control + run_admit([os.path.join(EXAMPLES, name) for name in sorted(os.listdir(EXAMPLES))], root)
+        control = control + run_admit([os.path.join(SYSTEMS, name) for name in sorted(os.listdir(SYSTEMS))], root)
         for rules, target, edits, anywhere in ARMS:
             path = os.path.join(root, target)
             text = read(path)

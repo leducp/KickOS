@@ -13,11 +13,6 @@ if(NOT KICKOS_ARCH STREQUAL "sim")
     COMMAND "${PROJECT_SOURCE_DIR}/tests/integration/check_no_eh_runtime.sh"
             "$<TARGET_FILE:sysdefault>.map")
   kickos_host_gate(${_tag}_sysdefault_no_eh_runtime TIMEOUT 60)
-  # The default composition names no packaged driver.
-  add_test(NAME ${_tag}_sysdefault_no_driver_path
-    COMMAND "${PROJECT_SOURCE_DIR}/tests/integration/check_no_driver_path.sh"
-            "$<TARGET_FILE:sysdefault>.map")
-  kickos_host_gate(${_tag}_sysdefault_no_driver_path TIMEOUT 60)
 endif()
 
 set(_sysdefault_script "${PROJECT_SOURCE_DIR}/tests/integration/check_system_default.sh")

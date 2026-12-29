@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: CECILL-C
 # Copyright (c) 2026 Philippe Leduc
 #
-# The console restart witness on QEMU `virt`: testpl011 serves stdout over the board's console
+# The console restart witness on QEMU `virt`: the program pl011 serves stdout over the board's console
 # PL011 and is restarted once; the writer's end ends the system.
 
 version: 1
@@ -12,10 +12,13 @@ heap: 65536
 
 tasks:
   - name: console
-    driver: testpl011
+    program: pl011
+    args: [/raw/uart0, /svc/console]
+    stack: 12288
     devices: [/raw/uart0]
     serves: /svc/console
     priority: 12
+    ceiling: 12
     restart: { max: 1 }
 
   - name: writer

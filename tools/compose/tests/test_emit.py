@@ -19,12 +19,10 @@ from kickos_compose.manifest import read_manifest
 from kickos_compose.subset import File, Report
 from kickos_compose.__main__ import REFUSED
 from test_arms import (
-    ARM64_AMP, ARM64_OWN_UART, ARM64_PAIR, ARM64_PROGRAM_CONSOLE, C6_AMP, C6_MANIFEST, C6_PAIR, CONSOLE_DRIVER, FAR_STDOUT, IMX_MANIFEST, IMX_SYSTEM,
+    ARM64_AMP, ARM64_OWN_UART, ARM64_PAIR, ARM64_PROGRAM_CONSOLE, C6_AMP, C6_MANIFEST, C6_PAIR, FAR_STDOUT, IMX_MANIFEST, IMX_SYSTEM,
     K64F_MANIFEST, LOCAL, LONE,
-    MANIFESTS, ON_REQUEST, ON_REQUEST_SERVING, PIN_SYNC, PLAIN_DRIVER, PLATFORM, PORTS, REGION_POOLS, RIGHTS_HEADER, RIGHT_BITS, RP_AMP,
-    RP_CONSOLES, RP_MANIFEST, RP_OWN_CONSOLE, RP_PAIR, RP_WATCHER, CLIENT_BITS, SELECT_BITS, SINK_REQUEST, SYSTEMS, TREE, XMC_HOSTED,
-    XMC_KERNEL_CONSOLE, XMC_PACKED, XMC_PROTECTION,
-    XMC_SSC_BLOCK, XMC_UART_BESIDE, XMC_UART_CONFIG, amp_of,
+    MANIFESTS, ON_REQUEST, ON_REQUEST_SERVING, PIN_SYNC, PLATFORM, PORTS, REGION_POOLS, RIGHTS_HEADER, RIGHT_BITS, RP_AMP,
+    RP_CONSOLES, RP_MANIFEST, RP_OWN_CONSOLE, RP_PAIR, RP_WATCHER, CLIENT_BITS, SELECT_BITS, SYSTEMS, TREE, XMC_KERNEL_CONSOLE, XMC_PROTECTION, amp_of,
     defaulted, manifest_of, mutate, read, write,
 )
 
@@ -105,39 +103,6 @@ class Emitted(unittest.TestCase):
                 self.assertEqual(composition.encodable(coarse, base + at, size), answer)
         self.assertFalse(composition.encodable(fine, base, 0x60))
 
-    def test_a_hosted_driver_s_pins_are_its_host_s(self):
-        host = composition.Task(0, None)
-        driver = composition.Task(1, None)
-        driver.hosted = host
-        driver.grants = [types.SimpleNamespace(path="/raw/dspi0", node=None)]
-        row = types.SimpleNamespace(name="/dev/spi0", path="/raw/dspi0", pins=["PTD1"], select_pins=lambda: ["PTC4"])
-        board = types.SimpleNamespace(console="/raw/uart0", console_pins=[], system={}, devices=[row])
-        composition.check_pins(None, [host, driver], board, "/raw/uart0")
-        self.assertEqual((list(host.pins), driver.pins), (["PTD1", "PTC4"], {}))
-
-    def test_drivers_start_from_the_catalogue_at_their_entry_layout(self):
-        refusals, table, path, manifest = self.table("xmc4800-relax.yaml", XMC_PACKED)
-        self.assertEqual(refusals, [])
-        console, spi = table.tasks[0], table.tasks[1]
-        self.assertEqual((console.entry, console.driver, spi.entry, spi.driver),
-                         ("packcon_start", 1, "packsvc_start", 0))
-        self.assertEqual((console.stack, console.cap_grant_count, spi.cap_grant_count), (0, 4, 3))
-        grants = self.grants_of(table, "spi0")
-        self.assertEqual([(g.kind, g.name, g.path, g.cap_slot) for g in grants],
-                         [("window", "regs", "/raw/usic0/ch1", None), ("line", "irq", "/raw/usic0/sr1", 2),
-                          ("endpoint_serve", "/dev/spi0", "/dev/spi0", 0), ("notification", "notify", "notify", 1)])
-        self.assertEqual((grants[0].base, grants[0].size), (0x40030200, 0x200))
-        self.assertEqual((grants[1].line, grants[1].line_index, grants[1].flags), (85, 1, []))
-        console_caps = [(g.kind, g.cap_slot, g.badge) for g in self.grants_of(table, "console") if g.cap_slot is not None]
-        self.assertEqual(sorted(console_caps, key=lambda cap: cap[1]),
-                         [("notification", 0, 0), ("line", 1, 0), ("endpoint_serve", 2, 0), ("notification", 3, 2)])
-        self.assertEqual(table.externs[:2], [("packcon_start", "driver"), ("packsvc_start", "driver")])
-        source = emit.render(table, "xmc4800-relax.yaml")
-        self.assertIn("{ .kind = KOS_DECL_LINE, .line = 85, .line_index = 1 }", source)
-        # The ready endpoint, by its place in the create's list, which is its place in the layout.
-        every = source[source.index("#if KOS_TABLE_ALL\n"):source.index("#elif KOS_TABLE_ONE == 0\n")]
-        self.assertEqual(re.findall(r"\.ready = (\d+),", every)[:2], ["3", "1"])
-
     def test_a_program_that_serves_a_bus_holds_its_two_endpoints(self):
         refusals, table, path, manifest = self.table("xmc4800-relax.yaml")
         self.assertEqual(refusals, [])
@@ -151,16 +116,6 @@ class Emitted(unittest.TestCase):
         for task in ("spi0", "sensor"):
             self.assertNotIn("hold", " ".join(g.kind for g in self.grants_of(table, task)))
 
-    def test_a_uart_driver_stdout_does_not_name_takes_no_console(self):
-        for edits, console in (([], True), (XMC_UART_BESIDE, False)):
-            with self.subTest(console=console):
-                refusals, table, path, manifest = self.table("xmc4800-relax.yaml", edits, [XMC_UART_CONFIG])
-                self.assertEqual(refusals, [])
-                source = emit.render(table, "xmc4800-relax.yaml")
-                self.assertEqual(table.tasks[0].console, console)
-                for figure in ("KOS_TABLE_TASK_CONSOLE", "KOS_DECL_CONSOLE", "    .console = 1,\n"):
-                    self.assertEqual(figure in source, console, figure)
-
     def test_a_program_stdout_names_takes_the_console(self):
         for edits, console in ((ARM64_PROGRAM_CONSOLE, True), ([ARM64_PROGRAM_CONSOLE[1], ("/raw/console]", "/raw/uart1]"),
                                                                 ("[/dev/uart0]", "[/dev/uart1]")], False)):
@@ -169,12 +124,11 @@ class Emitted(unittest.TestCase):
                 self.assertEqual(refusals, [])
                 self.assertEqual([task.console for task in table.tasks], [console, False, False, False])
                 source = emit.render(table, "qemu-arm64.yaml")
-                self.assertEqual(source.count("KOS_TABLE_TASK_CONSOLE | KOS_TABLE_TASK_PROGRAM"), int(console))
+                self.assertEqual(source.count("KOS_TABLE_TASK_CONSOLE"), int(console))
                 # In the declarations of the whole table and in those of the console's own image.
                 self.assertEqual(source.count("KOS_DECL_CONSOLE"), 2 * int(console))
                 report, (source, asserts, fragment, gate) = emit.emit_system(path, manifest)
                 self.assertIn("set(KICKOS_COMPOSE_STDOUT \"%s\")\n" % ("kernel", "uart")[console], fragment)
-                self.assertIn("set(KICKOS_COMPOSE_DRIVERS \"\")\n", fragment)
 
     def test_the_fragment_says_whether_a_task_may_hold_the_usb_device_controller(self):
         chip_file = os.path.join(self.root, "virt_arm64", "chip.yaml")
@@ -214,47 +168,6 @@ class Emitted(unittest.TestCase):
                 self.assertEqual(refusals, [])
                 self.assertEqual([g.flags for g in self.grants_of(table, task) if g.kind == "line"], [flags])
 
-    def test_a_driver_task_carries_its_ring_block_and_whether_it_takes_the_console(self):
-        refusals, table, path, manifest = self.table("xmc4800-relax.yaml", XMC_PACKED)
-        console, spi, sensor = table.tasks[0], table.tasks[1], table.tasks[2]
-        self.assertEqual((console.block, console.console), (1024, True))
-        self.assertEqual((spi.block, spi.console), (0, False))
-        self.assertEqual((sensor.block, sensor.console), (0, False))
-        source = emit.render(table, "xmc4800-relax.yaml")
-        self.assertEqual(source.count(".flags = KOS_TABLE_TASK_CONSOLE,"), 1)
-        self.assertIn(".block = 1024,", source)
-
-    def test_a_driver_instance_has_a_launch_slot_for_each_thread_past_its_barrier(self):
-        refusals, table, path, manifest = self.table("xmc4800-relax.yaml", XMC_PACKED)
-        source = emit.render(table, "xmc4800-relax.yaml")
-        # The console driver's service thread waits on readiness; the other has no barrier.
-        self.assertIn("static struct kos_driver_launch kickos_driver_launch_0[1];", source)
-        self.assertNotIn("kickos_driver_launch_1", source)
-        self.assertIn("#if KOS_TABLE_ALL or KOS_TABLE_ONE == 1\nstatic struct kos_driver_instance const "
-                      "kickos_driver_1 = {", source)
-
-    def test_a_driver_s_lines_are_emitted_in_the_order_of_its_line_roles(self):
-        refusals, table, path, manifest = self.table(
-            "xmc4800-relax.yaml", XMC_PACKED + [("    lines: { irq: /raw/usic0/sr1 }\n", "    lines: { err: /raw/usic0/sr2, irq: /raw/usic0/sr1 }\n")],
-            [("    windows: [regs]\n    lines: [irq]\n    entry: [ep, notify, \"line:0\"]\n"
-              "    threads:\n      - { name: bus,",
-              "    windows: [regs]\n    lines: [irq, err]\n"
-              "    entry: [ep, notify, \"line:0\", \"line:1\"]\n    threads:\n      - { name: bus,")])
-        self.assertEqual(refusals, [])
-        lines = [(g.name, g.line, g.flags, g.cap_slot) for g in self.grants_of(table, "spi0") if g.kind == "line"]
-        self.assertEqual(lines, [("irq", 85, [], 2), ("err", 86, [], 3)])
-
-    def test_a_driver_task_restarts_and_holds_no_authority(self):
-        refusals, table, path, manifest = self.table("xmc4800-relax.yaml", XMC_PACKED)
-        console, spi = table.tasks[0], table.tasks[1]
-        self.assertEqual((console.restart_max, spi.restart_max), (0, 3))
-        self.assertEqual((console.authority, spi.authority), ([], []))
-
-    def test_the_catalogue_is_written_by_name(self):
-        entry = dict((field, field) for field in genmanifest.DRIVER_FIELDS)
-        written = genmanifest.catalogue({"packcon": entry, "packsvc": entry, "f4uartirq": entry})
-        self.assertEqual(list(written), ["f4uartirq", "packcon", "packsvc"])
-
     def test_a_region_past_32_bits_emits_nothing(self):
         refusals, table, path, manifest = self.table("qemu-arm64.yaml", [("    size: 64\n", "    size: 0xFFFFF001\n")])
         self.assertEqual(table, None)
@@ -287,24 +200,6 @@ class Emitted(unittest.TestCase):
         self.assertEqual(table.tasks[0].cap_grant_count, 2)
         entry = table.tasks[2]
         self.assertEqual(table.refs[entry.first_watch:entry.first_watch + entry.watch_count], [0, 0])
-
-    def test_a_driver_s_watchers_stand_after_its_thread_0_s_own(self):
-        # Thread 0 holds the notification and the line, and the endpoint and the doorbell move up by one.
-        refusals, table, path, manifest = self.table(
-            "xmc4800-relax.yaml", [("    watches: [spi0, sensor]\n", "    watches: [spi0, /svc/console]\n"
-                                       "    uses: [{ path: /svc/console, rights: [read] }]\n")],
-            [("    start: packcon_start\n", "    start: packcon_start\n    events: true\n")])
-        self.assertEqual(refusals, [])
-        self.assertEqual(sorted((g.cap_slot, g.kind, g.name, g.badge) for g in self.grants_of(table, "console")
-                                if g.cap_slot is not None),
-                         [(0, "notification", "notify", 0), (1, "line", "irq", 0), (2, "watcher", "/svc/console", 2),
-                          (3, "endpoint_serve", "/svc/console", 0), (4, "notification", "doorbell", 2)])
-        self.assertEqual(table.tasks[0].cap_grant_count, 5)
-        # It holds `read` alone, so it is never told of room.
-        source = emit.render(table, path)
-        self.assertIn("    .watchers = 1,", source)
-        self.assertIn("    .readers = 0x1,", source)
-        self.assertIn("    .writers = 0x0,", source)
 
     def test_a_line_of_a_watched_device_carries_its_bit(self):
         refusals, table, path, manifest = self.table(
@@ -492,7 +387,7 @@ class Emitted(unittest.TestCase):
         self.assertEqual(texts, None)
 
     def test_a_table_layout_the_tool_does_not_emit_is_refused(self):
-        edits = [("  table: 12\n", "  table: 9\n")]
+        edits = [("  table: 13\n", "  table: 9\n")]
         refusals, table, path, manifest = self.table("qemu-arm64.yaml", manifest_edits=edits)
         self.assertEqual(table, None)
         self.assertEqual([r.split(": ")[1] for r in refusals], ["form.version"])
@@ -558,8 +453,8 @@ class Emitted(unittest.TestCase):
         self.assertIn("ASSERT(4096 >= 960 + 64 + __kickos_image3_tls_carve,", asserts)
         self.assertIn("the 64 bytes of its argv above the 960 bytes of KICKOS_MIN_STACK_SIZE, so "
                       "KICKOS_USER_STACK_SIZE would have to grow", asserts)
-        # The sensor's and the spi program's, whose `args` the golden states.
-        self.assertEqual(asserts.count("_tls_carve,\n"), 2)
+        # The sensor's, and the uart and the spi program's, whose `args` the golden states.
+        self.assertEqual(asserts.count("_tls_carve,\n"), 3)
 
     def test_args_follow_the_name_in_argv(self):
         def edits(text):
@@ -595,16 +490,13 @@ class Emitted(unittest.TestCase):
         ]
         for text, message in rows:
             with self.subTest(args=text):
-                refusals = self.table("xmc4800-relax.yaml", [("    program: sensor\n", "    program: sensor\n    args: %s\n" % text)],
+                refusals = self.table("qemu-arm64.yaml", [("    program: sensor\n", "    program: sensor\n    args: %s\n" % text)],
                                       bounds)[0]
                 self.assertEqual([r.split(": ", 1)[1] for r in refusals], [message])
-        refusals = self.table("xmc4800-relax.yaml", XMC_PACKED + [("    driver: packsvc\n", "    driver: packsvc\n    args: [a]\n")], bounds)[0]
-        self.assertEqual([r.split(": ", 1)[1] for r in refusals],
-                         ["form.inapplicable: task `spi0` runs a packaged driver, which has no `main` to take them, "
-                          "so it has no `args`"])
 
     def test_a_masked_stack_is_the_chip_scripts_to_check_and_the_arena_is_replayed(self):
-        source, asserts, fragment, gate = self.system("xmc4800-relax.yaml", XMC_PACKED)
+        source, asserts, fragment, gate = self.system(
+            "xmc4800-relax.yaml", [("    args: [/dev/uart0, /svc/console]\n", ""), ("    args: [/dev/spi0, /dev/spi0]\n", "")])
         self.assertNotIn("_tls_carve", asserts)
         placed = [line for line in asserts.splitlines() if re.match(r"__kickos_system_arena_\d+ = ", line)]
         self.assertTrue(placed[0].startswith("__kickos_system_arena_0 = "))
@@ -674,7 +566,7 @@ class Emitted(unittest.TestCase):
                                                            ("    stack: 20480\n", "    stack: 24576\n")])[0])
         refusals, table, path, manifest = self.table(
             "qemu-arm64.yaml", [("board: qemu-arm64\n", ""), ("heap: 65536\n", ""), ("    stack: 8192\n", "")],
-            [("drivers:\n  packsvc:", "default:\n  composition: %s\ndrivers:\n  packsvc:" % default)])
+            [("descriptions:\n", "default:\n  composition: %s\ndescriptions:\n" % default)])
         self.assertEqual(refusals, [])
         self.assertEqual([(t.name, t.stack) for t in table.tasks if t.name == "app"], [("app", 24576)])
         report, (source, asserts, fragment, gate) = emit.emit_system(path, manifest)
@@ -686,13 +578,12 @@ class Emitted(unittest.TestCase):
         write(os.path.join(self.scratch, default), read(os.path.join(TREE, default)))
         refusals, table, path, manifest = self.table(
             "qemu-arm64.yaml", [("board: qemu-arm64\n", ""), ("    priority: 8\n    ceiling: 8\n", "    priority: 8\n")],
-            [("drivers:\n  packsvc:", "default:\n  composition: %s\ndrivers:\n  packsvc:" % default)])
+            [("descriptions:\n", "default:\n  composition: %s\ndescriptions:\n" % default)])
         self.assertEqual([r.split(": ")[1] for r in refusals], ["form.missing"])
-        self.assertIn("task `app` runs a `program`, so it needs `ceiling`", refusals[0])
+        self.assertIn("task `app` needs `ceiling`", refusals[0])
 
-    # The kernel seats a driver's windows from its declaration and user code reads the table's
-    # places: the n-th window of the declaration is the grant placed at n, on every task.
-    def test_a_window_s_table_place_is_its_rank_in_the_task_s_declaration(self):
+    # User code reads the table's places: each window of a task has one, from 0 with no gap.
+    def test_each_window_of_a_task_has_a_place_of_its_own(self):
         lined = [("devices: [/raw/rtc]", "devices: [/raw/rtc, /raw/gpio]\n    lines: { irq: /raw/virtio/3/irq }"),
                   ("cache: cached", "cache: uncached"),
                   ("    watches: [sensor]\n", "    watches: [sensor]\n    authority: [system, memory]\n")]
@@ -706,38 +597,10 @@ class Emitted(unittest.TestCase):
                 held = table.grants[task.first_grant:task.first_grant + task.grant_count]
                 windows = [g for g in held if g.window is not None]
                 self.assertEqual(sorted(g.window for g in windows), list(range(len(windows))), task.name)
-                if task.driver is not None:
-                    self.assertEqual([g.window for g in declared], list(range(len(declared))), task.name)
-                    self.assertEqual(len(windows), len(declared), task.name)
-                    placed = placed + len(declared)
+                placed = placed + len(declared)
                 for g in declared:
                     self.assertIsNotNone(g.window, "%s %s" % (task.name, g.path))
-        self.assertGreater(placed, 0, "no driver window was read")
-        refusals, table, path, manifest = self.table("xmc4800-relax.yaml", XMC_HOSTED)
-        self.assertEqual(refusals, [])
-        hosted = [t for t in table.tasks if t.host is not None]
-        self.assertEqual(len(hosted), 1)
-        self.assertEqual([g.window for g in self.grants_of(table, hosted[0].name) if g.kind == "window"], [0])
-
-    def test_a_driver_s_second_window_role_is_placed_after_its_first(self):
-        roles = ("  packsvc:\n    windows: [regs]\n", "  packsvc:\n    windows: [regs, aux]\n")
-        bound = ("    devices: [/raw/usic0/ch1]\n    lines: { irq: /raw/usic0/sr1 }\n    serves: /dev/spi0\n",
-                 "    devices: [/raw/usic0/ch1, /raw/wdt]\n    lines: { irq: /raw/usic0/sr1 }\n    serves: /dev/spi0\n")
-        for manifest_edits in ([roles], [roles, XMC_SSC_BLOCK]):
-            refusals, table, path, manifest = self.table("xmc4800-relax.yaml", XMC_PACKED + [bound], manifest_edits)
-            self.assertEqual(refusals, [])
-            task = [t for t in table.tasks if t.name == "spi0"][0]
-            held = [g for g in self.grants_of(table, "spi0") if g.kind == "window"]
-            self.assertEqual([g.window for g in held], [0, 1])
-            declared = [g for g in emit.decl_grants(table, task) if g.kind in ("window", "ports")]
-            self.assertEqual([g.window for g in declared], [0, 1])
-            self.assertEqual([g.base for g in declared], [g.base for g in held])
-        hosted_bound = ("        devices: [/raw/usic0/ch1]\n", "        devices: [/raw/usic0/ch1, /raw/wdt]\n")
-        refusals, table, path, manifest = self.table("xmc4800-relax.yaml", XMC_HOSTED + [hosted_bound], [roles])
-        self.assertEqual(refusals, [])
-        hosted = [t for t in table.tasks if t.host is not None]
-        self.assertEqual(len(hosted), 1)
-        self.assertEqual([g.window for g in self.grants_of(table, hosted[0].name) if g.kind == "window"], [0, 1])
+        self.assertGreater(placed, 0, "no device window was read")
 
     def test_each_task_is_declared_in_table_order_with_its_static_grants(self):
         edits = [("devices: [/raw/rtc]",
@@ -746,7 +609,7 @@ class Emitted(unittest.TestCase):
                  ("    watches: [sensor]\n", "    watches: [sensor]\n    authority: [system, memory]\n")]
         refusals, table, path, manifest = self.table("qemu-arm64.yaml", edits)
         self.assertEqual(refusals, [])
-        decls = "\n".join(emit.render_decls(table, emit.declared_tasks(table)))
+        decls = "\n".join(emit.render_decls(table, table.tasks))
         self.assertIn("    struct kos_task_decl decl[%d];" % len(table.tasks), decls)
         sensor = [n for n, t in enumerate(table.tasks) if t.name == "sensor"][0]
         held = emit.decl_grants(table, table.tasks[sensor])
@@ -765,7 +628,7 @@ class Emitted(unittest.TestCase):
 
         refusals, table, path, manifest = self.table("xmc4800-relax.yaml")
         self.assertEqual(refusals, [])
-        decls = "\n".join(emit.render_decls(table, emit.declared_tasks(table)))
+        decls = "\n".join(emit.render_decls(table, table.tasks))
         self.assertIn(".flags = KOS_DECL_CONSOLE,", decls)
 
     # The pools KICKOS_SYSTEM_POOLS takes, and the kind whose budgets each sums.
@@ -838,15 +701,12 @@ class Emitted(unittest.TestCase):
         self.assertEqual(kernel[0]["endpoints"],
                          kernel[2]["ENDPOINTS"] + sum(decl["ENDPOINTS"] for decl in kernel[1]))
 
-    # A region board's task takes a domain of its own for a ring block, or for the block a creator
-    # may pass one started on request.
-    def test_a_region_board_sizes_its_domains_by_the_tasks_that_may_hold_a_block(self):
-        no_block = [("    block: 1024\n", "    block: none\n"), ("    barrier: 1\n", "    barrier: none\n")]
-        hosted_block = [("    block: none\n    block_cache: cached\n", "    block: 512\n    block_cache: cached\n")]
-        self.check_sums("xmc4800-relax.yaml", manifest_edits=no_block, blocks=0)
-        self.check_sums("xmc4800-relax.yaml", [ON_REQUEST], manifest_edits=no_block, blocks=1)
-        self.check_sums("xmc4800-relax.yaml", [ON_REQUEST], blocks=2)
-        self.check_sums("xmc4800-relax.yaml", XMC_HOSTED, manifest_edits=hosted_block, blocks=2)
+    # A creator may pass a task started on request a block, which takes a domain of its own on a region board.
+    def test_a_region_board_sizes_its_domains_by_the_tasks_started_on_request(self):
+        second = (ON_REQUEST[0], ON_REQUEST[1] + ON_REQUEST[1][len(ON_REQUEST[0]):].replace("spare", "spare2"))
+        self.check_sums("xmc4800-relax.yaml", blocks=0)
+        self.check_sums("xmc4800-relax.yaml", [ON_REQUEST], blocks=1)
+        self.check_sums("xmc4800-relax.yaml", [second], blocks=2)
 
     def test_a_stated_budget_default_and_reserve_size_the_pools(self):
         edits = [("budgets: { threads: 1 }\n", "budgets: { threads: 3, notifications: 2 }\n"
@@ -855,8 +715,8 @@ class Emitted(unittest.TestCase):
         pools, decls, init = self.check_sums("xmc4800-relax.yaml", edits,
                                              reserve={"THREADS": 5, "ENDPOINTS": 2, "RAM_BLOCKS": 4})
         threads = sorted(decl["THREADS"] for decl in decls)
-        # The packaged console's own thread count, the defaulted tasks' 3, and the sensor's 6.
-        self.assertEqual(threads, [2, 3, 3, 3, 6])
+        # The defaulted tasks' 3, and the sensor's 6.
+        self.assertEqual(threads, [3, 3, 3, 3, 6])
         self.assertIn(9, [decl["ENDPOINTS"] for decl in decls])
         self.assertEqual(init["THREADS"], 1)
 
@@ -885,10 +745,10 @@ class Emitted(unittest.TestCase):
         pools, decls, init = self.check_sums("qemu-x86_64.yaml", cores=2, translating=True)
         self.assertEqual(init["CAP_SLOTS"], (holds + 7) // 8 * 8)
 
-    def test_the_fragment_names_the_driver_serving_stdout(self):
+    def test_the_fragment_names_the_program_serving_stdout(self):
         refusals, table, path, manifest = self.table("xmc4800-relax.yaml")
         report, (source, asserts, fragment, gate) = emit.emit_system(path, manifest)
-        self.assertIn("set(KICKOS_COMPOSE_STDOUT \"packcon\")\n", fragment)
+        self.assertIn("set(KICKOS_COMPOSE_STDOUT \"uart\")\n", fragment)
         source, asserts, fragment, gate = self.system_heap([])
         self.assertIn("set(KICKOS_COMPOSE_STDOUT \"kernel\")\n", fragment)
 
@@ -930,12 +790,7 @@ class Emitted(unittest.TestCase):
         source, asserts, fragment, gate = self.system("qemu-x86_64.yaml", edits)
         self.assertIn("extern int main(int argc, char** argv);\n", source)
         self.assertEqual(source.count(".entry = { .program = main },"), 3)
-        self.assertEqual(source.count("KOS_TABLE_TASK_PROGRAM"), 3)
         self.assertIn('set(KICKOS_COMPOSE_PROGRAMS "0|sensor|sensor;1|app|app-prog;2|health|main")\n', fragment)
-
-    def test_the_fragment_lists_the_drivers_in_the_order_the_composition_names_them(self):
-        fragment = self.system("xmc4800-relax.yaml", XMC_PACKED)[2]
-        self.assertIn('set(KICKOS_COMPOSE_DRIVERS "packcon;packsvc")\n', fragment)
 
     def emit_cli(self, path, manifest, outputs):
         env = dict(os.environ)
@@ -979,23 +834,20 @@ class Emitted(unittest.TestCase):
         self.assertEqual(run.stdout, "cap_slots 8\nendpoints 1\nnotifications 2\nthreads 3\ntasks 3\nirq_handles 0\ndomains 6\n"
                                      "reservations 6\nself_grants 2\n")
 
-    def test_the_init_is_budgeted_for_the_line_of_a_driver_it_starts(self):
-        # No task but its two drivers takes a line, and the init claims one driver's at a time.
+    def test_the_init_is_budgeted_for_the_line_of_a_task_it_starts(self):
+        # Two tasks take a line, and the init claims one task's at a time.
         pools, decls, init, table = self.sized("xmc4800-relax.yaml")
         lines = [grant for grant in table.grants if grant.kind == "line"]
         self.assertEqual(len(lines), 2)
         self.assertEqual(init["IRQ_BINDINGS"], 1)
-        # Its line, its notification, doorbell and the copy the line is bound through.
-        self.assertGreaterEqual(init["CAP_SLOTS"], 1 + 1 + 3 + 1 + 1 + 1 + 1)
+        # What it keeps, its line, and the copy the line is bound through.
+        self.assertGreaterEqual(init["CAP_SLOTS"], 1 + 1 + 3 + 1 + 1)
 
     def test_the_init_holds_nothing_for_a_task_started_on_request(self):
         mains = [("program: sensor", "program: main"), ("program: health", "program: main")]
-        console = [PLAIN_DRIVER, CONSOLE_DRIVER]
-        for name, edits, edit, manifest_edits in (("qemu-x86_64.yaml", mains, ON_REQUEST, ()),
-                                                  ("qemu-x86_64.yaml", mains, ON_REQUEST_SERVING, ()),
-                                                  ("qemu-arm64.yaml", [], SINK_REQUEST, console)):
-            alone = self.cost(name, edits, manifest_edits)
-            run = self.cost(name, edits + [edit], manifest_edits)
+        for edit in (ON_REQUEST, ON_REQUEST_SERVING):
+            alone = self.cost("qemu-x86_64.yaml", mains)
+            run = self.cost("qemu-x86_64.yaml", mains + [edit])
             self.assertEqual(alone.returncode, 0, alone.stdout + alone.stderr)
             self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
             for figure in ("cap_slots", "endpoints"):

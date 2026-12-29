@@ -10,7 +10,7 @@
 # HOST-ONLY: fake_kernel.cc defines public kos_* names.
 
 set(_systems golden_arm64 golden_x86 golden_xmc alarm chain chain_ends driver_restart init_priority
-    packed_xmc program_console pulse watched_driver watched_hosted watched_paths
+    program_console pulse watched_paths
     default_esp32c6_wroom default_f411disco default_frdmk64f default_qemu_arm64 default_qemu_riscv64
     default_qemu_x86_64 default_xmc4800_relax)
 set(_requests "systems=${CMAKE_CURRENT_BINARY_DIR}/systems.cc")
@@ -48,24 +48,13 @@ set(_walk_includes "${CMAKE_CURRENT_SOURCE_DIR}" "${PROJECT_SOURCE_DIR}/system/i
   "${PROJECT_SOURCE_DIR}/include" "${PROJECT_SOURCE_DIR}/lib/include"
   "${PROJECT_BINARY_DIR}/generated/include")
 kickos_add_unit_test(NAME init_walk
-  SOURCES walk_rules.cc walk_cost.cc fake_rules.cc driver_rules.cc harness.cc drivers.cc fake_kernel.cc ${_outputs}
-          ${_walk_sources} "${PROJECT_SOURCE_DIR}/system/init/compose/driver_path.cc"
-          "${PROJECT_SOURCE_DIR}/system/init/compose/driver_stage.cc"
-  INCLUDES ${_walk_includes}
-  DEFINITIONS KICKOS_INITWALK_NO_DRIVERS=0)
-# The systems naming no driver, walked against the trivial driver path a system target links
-# for them.
-kickos_add_unit_test(NAME init_walk_no_drivers TEST_PREFIX no_drivers_
-  SOURCES walk_cost.cc harness.cc drivers.cc fake_kernel.cc ${_outputs}
-          ${_walk_sources} "${PROJECT_SOURCE_DIR}/system/init/compose/driver_path_none.cc"
-  INCLUDES ${_walk_includes}
-  DEFINITIONS KICKOS_INITWALK_NO_DRIVERS=1)
+  SOURCES walk_rules.cc walk_cost.cc fake_rules.cc driver_rules.cc harness.cc fake_kernel.cc ${_outputs}
+          ${_walk_sources}
+  INCLUDES ${_walk_includes})
 
 # The walk's end through the wrap every image of user/apps links on a chip with a bootloader entry.
 kickos_add_unit_test(NAME init_walk_bootloader TEST_PREFIX bootloader_
-  SOURCES ending_rules.cc harness.cc drivers.cc fake_kernel.cc ${_outputs}
-          ${_walk_sources} "${PROJECT_SOURCE_DIR}/system/init/compose/driver_path_none.cc"
+  SOURCES ending_rules.cc harness.cc fake_kernel.cc ${_outputs} ${_walk_sources}
           "${PROJECT_SOURCE_DIR}/user/apps/ending/shutdown.cc"
-  INCLUDES ${_walk_includes}
-  DEFINITIONS KICKOS_INITWALK_NO_DRIVERS=1)
+  INCLUDES ${_walk_includes})
 target_link_options(init_walk_bootloader PRIVATE "LINKER:--wrap=kos_shutdown")

@@ -2,12 +2,11 @@
 # SPDX-License-Identifier: CECILL-C
 # Copyright (c) 2026 Philippe Leduc
 #
-# The twin witness: the system of tests/integration/driver_witness under <composition>, whose one
-# task lists testtwin twice under `drivers`, each on a line at another index of its device, built
-# against the build's installed package and run under QEMU. The task calls both instances in
-# turn, three rounds, once both are up. The run passes when each round shows the first on index
-# 1 and the second on index 2, and the system ends with status 0: each instance's thread reads
-# its own instance.
+# The twin witness: the system of tests/integration/driver_witness under <composition>, in which two
+# tasks run the driver twin, each on a line at another index of its device, built against the build's
+# installed package and run under QEMU. Its client calls both in turn, three rounds. The run passes when
+# each round shows the first on index 1 and the second on index 2, each with its own count of calls, and
+# the system ends with status 0: an instance has its own arguments, line and memory.
 #
 #   check_driver_twin.sh <kickos-build> <kickos-source> <cmake> <composition>
 
@@ -38,11 +37,11 @@ assert_no_panic "a panic in the twin witness"
 if has '^=== THREAD FAULT ==='; then
     fail "a thread faulted"
 fi
-for _round in 0 1 2; do
-    require_on_wire "twins: round $_round, /svc/first drives line index 1" \
-        "round $_round: the first instance did not answer with its own line's index, 1"
-    require_on_wire "twins: round $_round, /svc/second drives line index 2" \
-        "round $_round: the second instance did not answer with its own line's index, 2"
+for _round in 1 2 3; do
+    require_on_wire "twins: /svc/first, line index 1, call $_round" \
+        "round $_round: the first instance did not answer with its own line's index and count"
+    require_on_wire "twins: /svc/second, line index 2, call $_round" \
+        "round $_round: the second instance did not answer with its own line's index and count"
 done
 if [ "$RC" -eq 124 ]; then
     fail "the system never ended (timed out)"
@@ -50,4 +49,4 @@ fi
 if [ "$RC" -ne 0 ]; then
     fail "the system ended with status $RC, not 0"
 fi
-echo "PASS: two instances of one driver in one task each read their own instance"
+echo "PASS: two instances of one driver each have their own line and memory"

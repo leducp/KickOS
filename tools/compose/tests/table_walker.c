@@ -14,15 +14,6 @@
 #include <stdint.h>
 #include <stdio.h>
 
-struct entry_symbol
-{
-    char const* name;
-    uintptr_t address;
-};
-
-// Written by round_trip.py beside the stub of each entry the table names, ending on a null name.
-extern struct entry_symbol const entry_symbols[];
-
 struct bit_name
 {
     uint32_t bit;
@@ -41,15 +32,12 @@ static struct bit_name const region_flag_names[] = {
     {KOS_MEM_NOCACHE, "uncached"}, {KOS_TABLE_REGION_PARTITION, "partition"}, {0, NULL}};
 static struct bit_name const header_flag_names[] = {{KOS_TABLE_ENDS_TASK, "ends_task"}, {0, NULL}};
 static struct bit_name const task_flag_names[] = {
-    {KOS_TABLE_TASK_CONSOLE, "console"}, {KOS_TABLE_TASK_BLOCK_UNCACHED, "block_uncached"},
-    {KOS_TABLE_TASK_ON_REQUEST, "on_request"}, {KOS_TABLE_TASK_HOSTED, "hosted"},
-    {KOS_TABLE_TASK_PROGRAM, "program"}, {0, NULL}};
+    {KOS_TABLE_TASK_CONSOLE, "console"}, {KOS_TABLE_TASK_ON_REQUEST, "on_request"}, {0, NULL}};
 static struct bit_name const line_flag_names[] = {{KOS_IRQ_LEVEL, "level"}, {0, NULL}};
 
 static char const* const kind_names[] = {"endpoint_serve", "endpoint_use", "notification", "window",
                                          "ports",          "region",       "line",         "status",
-                                         "port",           "endpoint_hosted", "watcher",
-                                         "hold_serve",     "hold_use"};
+                                         "port",           "watcher",      "hold_serve",   "hold_use"};
 
 static void print_bits(char const* label, uint32_t word, struct bit_name const* names)
 {
@@ -97,20 +85,10 @@ static char const* text_at(char const* strings, uint32_t size, uint32_t offset)
     return "<no string>";
 }
 
-static char const* symbol_at(uintptr_t address)
+int main(int argc, char** argv)
 {
-    for (struct entry_symbol const* s = entry_symbols; s->name != NULL; ++s)
-    {
-        if (s->address == address)
-        {
-            return s->name;
-        }
-    }
-    return "<no symbol>";
-}
-
-int main(void)
-{
+    (void)argc;
+    (void)argv;
     struct kos_table_header const* h = kickos_table;
     unsigned char const* at = (unsigned char const*)h + sizeof(*h);
     struct kos_table_task const* tasks = (struct kos_table_task const*)at;
@@ -142,22 +120,21 @@ int main(void)
     for (unsigned n = 0; n < h->task_count; ++n)
     {
         struct kos_table_task const* t = &tasks[n];
-        uintptr_t entry = (uintptr_t)t->entry.program;
-        if (t->driver != KOS_TABLE_NONE)
+        // Every program's entry is main, here the walker's own.
+        char const* entry = "other";
+        if (t->entry.program == main)
         {
-            entry = (uintptr_t)t->entry.driver->start;
+            entry = "main";
         }
-        printf("task %u name=%s entry=%s", n, text_at(strings, h->strings_size, t->name), symbol_at(entry));
-        print_index("driver", t->driver);
-        printf(" stack=%" PRIu32 " block=%" PRIu32 " priority=%u ceiling=%u restart_max=%u", t->stack,
-               t->block, (unsigned)t->priority, (unsigned)t->ceiling, (unsigned)t->restart_max);
+        printf("task %u name=%s entry=%s", n, text_at(strings, h->strings_size, t->name), entry);
+        printf(" stack=%" PRIu32 " priority=%u ceiling=%u restart_max=%u", t->stack, (unsigned)t->priority,
+               (unsigned)t->ceiling, (unsigned)t->restart_max);
         print_bits("flags", t->flags, task_flag_names);
         printf(" core_mask=0x%" PRIX32, t->core_mask);
         print_bits("authority", t->authority, authority_names);
         printf(" grants=%u+%u cap_grants=%u uses=%u+%u watches=%u+%u", (unsigned)t->first_grant,
                (unsigned)t->grant_count, (unsigned)t->cap_grant_count, (unsigned)t->first_use,
                (unsigned)t->use_count, (unsigned)t->first_watch, (unsigned)t->watch_count);
-        print_index("host", t->host);
         printf(" pins=%u+%u", (unsigned)t->first_pin, (unsigned)t->pin_count);
         printf(" program=%s\n", text_at(strings, h->strings_size, t->program));
     }
@@ -180,42 +157,6 @@ int main(void)
         {
             printf("arg %u unterminated\n", n);
         }
-    }
-
-    for (unsigned n = 0; n < h->task_count; ++n)
-    {
-        if (tasks[n].driver == KOS_TABLE_NONE)
-        {
-            continue;
-        }
-        struct kos_driver_instance const* in = tasks[n].entry.driver;
-        char const* device = "-";
-        if (in->device != NULL)
-        {
-            device = in->device;
-        }
-        printf("instance %u task=%u name=%s device=%s", n, (unsigned)(in->task - tasks), in->name, device);
-        print_index("window", in->window);
-        printf(" lines=");
-        if (in->line_count == 0)
-        {
-            printf("-");
-        }
-        for (unsigned k = 0; k < in->line_count; ++k)
-        {
-            if (k != 0)
-            {
-                printf(",");
-            }
-            printf("%u:%u", (unsigned)in->lines[k].number, (unsigned)in->lines[k].index);
-        }
-        char const* launch = "none";
-        if (in->launch != NULL)
-        {
-            launch = "slots";
-        }
-        printf(" launch=%s watchers=%u readers=0x%X writers=0x%X\n", launch, (unsigned)in->watchers,
-               (unsigned)in->readers, (unsigned)in->writers);
     }
 
     for (unsigned n = 0; n < h->grant_count; ++n)

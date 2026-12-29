@@ -2,13 +2,11 @@
 # SPDX-License-Identifier: CECILL-C
 # Copyright (c) 2026 Philippe Leduc
 #
-# The driver restart witness: the system of
-# tests/integration/driver_witness under <composition>, built against the build's installed
-# package, whose catalogue carries tests/drivers, and run under QEMU. Three packaged drivers, each
-# restarted once through its descriptor:
-#   exits  serves five requests per instance, then its entry thread exits;
-#   traps  serves five from a thread that is not its entry thread, which then traps;
-#   fails  whose start fails before its first spawn.
+# The driver restart witness: the system of tests/integration/driver_witness under <composition>,
+# built against the build's installed package and run under QEMU. Three drivers, each restarted once:
+#   exits  serves five requests per instance, then returns;
+#   traps  serves five, then a thread that is not its entry thread traps;
+#   fails  ends before its first receive, without the device it drives.
 # The capture passes, for exits and traps, on five answers, five answers of the restarted
 # instance and the client's refusal, in that order, each death after its instance's fourth answer,
 # and for traps on the worker's fault report in each instance after its fourth answer and before
@@ -50,9 +48,6 @@ IMAGE=""
 if [ -z "${KOS_POLL_REPLAY:-}" ]; then
     echo "== building the driver witness against the installed package =="
     package_image "$KICKOS_BUILD" "$CMAKE" "$KICKOS_SRC/tests/integration/driver_witness" driver_witness "$@"
-    # Its composition names packaged drivers, so its system links the init's driver path.
-    "$(dirname "$0")/check_no_driver_path.sh" --control "$IMAGE.map" \
-        || fail "the driver witness's system does not link the init's driver path alone"
 fi
 
 # A driver's second-death line may follow its client's refusal, and the client is refused once
@@ -107,10 +102,14 @@ numbered_matcher_control
 for _who in exits traps; do
     require_numbered "$_who: served ([0-9]+) by /svc/$_who" "answer of $_who" 1 1 2 2 3 3 4 4 5 5
 done
-after 1 'watch: fails deaths 1 left 0 alive' "the watcher told of the first failed start"
+FAILS='fails: no device /raw/none, ending with 13'
+after 1 "$FAILS" "the first start of fails, which gives up with EACCES"
+after "$AT" 'watch: fails deaths 1 left 0 alive' "the watcher told of the first failed start"
+after 1 "$FAILS" "the first start of fails"
+after "$((AT + 1))" "$FAILS" "the second start of fails, which gives up as well"
 after "$AT" 'watch: fails deaths 2 left 0 gone' "the watcher told of the second, for good"
 after "$AT" 'watch: fails_client deaths 0 left 0 down' "the client of fails marked dependency-down"
-echo "PASS: each driver died, restarted through its descriptor, died for good and was refused"
+echo "PASS: each driver died, was restarted, died for good and was refused"
 
 if [ "$DEPTH" = depth ]; then
     require_root_depth

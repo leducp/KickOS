@@ -3,11 +3,9 @@
 
 #include "walk.h"
 
-#include "driver_path.h"
 #include "message.h"
 
 #include <kickos/amp.h>
-#include <kickos/sys/driver_service.h> // KOS_DRV_SEND_WAIT
 #include <kickos/sys/emit.h> // kconsole_offer
 #include <kickos/sys/errno.h>
 #include <kickos/sys/image.h>
@@ -26,7 +24,10 @@ namespace kickos::init
         static_assert(Message::CAPACITY <= KOS_EP_MSG_MAX, "a diagnostic line is one send");
 
         // What the init keeps on an endpoint a task serves.
-        constexpr uint32_t KEPT = kickos::driver::KOS_DRV_HANDOVER_KEPT;
+        constexpr uint32_t KEPT = KOS_CAP_SIGNAL | KOS_CAP_TRANSFER | KOS_CAP_HANDOUT;
+
+        // The bound of a send or a call to the console, on which the init must not park.
+        constexpr std::chrono::seconds CONSOLE_WAIT{1};
 
         // The capability the kernel seated in root for crossing `port` of `node`, or KOS_CAP_NONE.
         kos_cap_t seated_port(uint64_t node, uint64_t port)
@@ -46,7 +47,7 @@ namespace kickos::init
         void say(Message& m)
         {
             char const* const text = m.add("\n").text();
-            kos_monotonic_t const until = kos::after(kickos::driver::KOS_DRV_SEND_WAIT);
+            kos_monotonic_t const until = kos::after(CONSOLE_WAIT);
             size_t done = 0;
             while (done < m.length())
             {
@@ -92,11 +93,6 @@ namespace kickos::init
         }
     }
 
-    kos_table_task const& Walk::task(uint16_t i) const
-    {
-        return tasks_[i];
-    }
-
     char const* Walk::name(uint16_t i) const
     {
         return &strings_[tasks_[i].name];
@@ -111,24 +107,9 @@ namespace kickos::init
         return p;
     }
 
-    uint16_t Walk::task_count() const
-    {
-        return header_->task_count;
-    }
-
-    kos_table_grant const& Walk::grant(uint16_t i, uint16_t k) const
-    {
-        return grants_[tasks_[i].first_grant + k];
-    }
-
     TaskRecord& Walk::record(uint16_t i)
     {
         return private_[i].task;
-    }
-
-    kos_cap_t Walk::notify() const
-    {
-        return notify_;
     }
 
     char const* Walk::program(uint16_t i) const
@@ -261,18 +242,7 @@ namespace kickos::init
         }
         for (uint16_t i = 0; i < count; i++)
         {
-            if (tasks_[i].driver != KOS_TABLE_NONE)
-            {
-                driver_path::reserve(*this, i);
-            }
-        }
-        for (uint16_t i = 0; i < count; i++)
-        {
             kos_table_task const& t = tasks_[i];
-            if (t.driver != KOS_TABLE_NONE)
-            {
-                continue;
-            }
             if (not build_.sp_masked and (t.flags & KOS_TABLE_TASK_ON_REQUEST) == 0u)
             {
                 record(i).block = reserve(t.stack, "kos_ram_alloc of the stack", i);
@@ -382,7 +352,7 @@ namespace kickos::init
             return false;
         }
         kos_table_task const& t = tasks_[i];
-        if ((t.flags & (KOS_TABLE_TASK_ON_REQUEST | KOS_TABLE_TASK_HOSTED)) != 0u)
+        if ((t.flags & KOS_TABLE_TASK_ON_REQUEST) != 0u)
         {
             return false;
         }
@@ -502,22 +472,18 @@ namespace kickos::init
             rc = kos_console_publish(record(i).endpoint);
         }
         bool const published = i == console_ and rc == 0;
-        if (rc == 0 and tasks_[i].driver != KOS_TABLE_NONE)
-        {
-            rc = driver_path::start(*this, i, &s.step, &s.handle);
-        }
-        else if (rc == 0)
+        if (rc == 0)
         {
             rc = take_lines(s);
-            if (rc == 0)
-            {
-                rc = mint_copies(s);
-            }
-            if (rc == 0)
-            {
-                s.step = "kos_task_create";
-                rc = create(s);
-            }
+        }
+        if (rc == 0)
+        {
+            rc = mint_copies(s);
+        }
+        if (rc == 0)
+        {
+            s.step = "kos_task_create";
+            rc = create(s);
         }
         release(s);
         if (published)
@@ -617,15 +583,10 @@ namespace kickos::init
         uint8_t rights = KOS_CAP_WAIT;
         for (uint16_t k = 0; k < t.watch_count; k++)
         {
-            uint16_t const watched = refs_[t.first_watch + k].task;
-            if (watched == i)
+            if (refs_[t.first_watch + k].task == i)
             {
                 // A device it drives itself: the engine raises the bit too (<kickos/driver/eth.h>).
                 rights |= KOS_CAP_SIGNAL;
-            }
-            else if ((tasks_[watched].flags & KOS_TABLE_TASK_HOSTED) != 0u and tasks_[watched].host == i)
-            {
-                rights |= KOS_CAP_SIGNAL | KOS_CAP_TRANSFER;
             }
         }
         return rights;
@@ -702,7 +663,7 @@ namespace kickos::init
                 }
                 window_count++;
             }
-            if (g.cap_slot == KOS_TABLE_NONE or g.kind == KOS_GRANT_ENDPOINT_HOSTED)
+            if (g.cap_slot == KOS_TABLE_NONE)
             {
                 continue;
             }
@@ -764,7 +725,6 @@ namespace kickos::init
             p.block = r.block;
             p.size = t.stack;
         }
-        driver_path::host(*this, s.task, caps, &p);
         // Where SP is masked the kernel gives the thread one whole stride, and the composition's
         // figure is never handed over.
         if (not build_.sp_masked)
@@ -1070,7 +1030,7 @@ namespace kickos::init
         flush();
         if (console_ != KOS_TABLE_NONE)
         {
-            (void)kos_console_flush(kos::after(kickos::driver::KOS_DRV_SEND_WAIT));
+            (void)kos_console_flush(kos::after(CONSOLE_WAIT));
         }
         Message answer;
         refused("kos_shutdown", KOS_TABLE_NONE,

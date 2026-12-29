@@ -19,10 +19,20 @@
 # ---------------------------------------------------------------------------
 get_filename_component(KICKOS_BOARDS_DIR "${CMAKE_CURRENT_LIST_DIR}/../boards" ABSOLUTE)
 
-# List-dir-relative: driver_geometry.cmake, driver_metadata.cmake, heap_symbol.cmake,
-# qemu_cpu.cmake and compose.cmake must be installed beside this file.
-include("${CMAKE_CURRENT_LIST_DIR}/driver_geometry.cmake")
-include("${CMAKE_CURRENT_LIST_DIR}/driver_metadata.cmake")
+# Writes `content` to `path` unless it already holds it, so nothing that depends on the file is
+# rebuilt for an identical configure. No @-reference or ${} in `content` is expanded again.
+function(kickos_write_if_changed path content)
+  if(EXISTS "${path}")
+    file(READ "${path}" _old)
+    if(_old STREQUAL content)
+      return()
+    endif()
+  endif()
+  file(WRITE "${path}" "${content}")
+endfunction()
+
+# List-dir-relative: heap_symbol.cmake, qemu_cpu.cmake and compose.cmake must be installed beside
+# this file.
 include("${CMAKE_CURRENT_LIST_DIR}/heap_symbol.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/qemu_cpu.cmake")
 
@@ -478,21 +488,14 @@ function(kickos_export_name target out)
   set(${out} "KickOS::${_name}" PARENT_SCOPE)
 endfunction()
 
-# kickos_alias_target(<target>...)
-#   Defines each target's kickos_export_name as its in-tree ALIAS, which is all a provider the
-#   link group names needs in tree.
-function(kickos_alias_target)
+# kickos_export_targets(<target>...)
+#   Defines each target's kickos_export_name as its in-tree ALIAS, and installs each target into the
+#   KickOSTargets export set, which names it the same way installed.
+function(kickos_export_targets)
   foreach(_t IN LISTS ARGN)
     kickos_export_name(${_t} _alias)
     add_library(${_alias} ALIAS ${_t})
   endforeach()
-endfunction()
-
-# kickos_export_targets(<target>...)
-#   kickos_alias_target, and installs each target into the KickOSTargets export set, which names
-#   it the same way installed.
-function(kickos_export_targets)
-  kickos_alias_target(${ARGN})
   install(TARGETS ${ARGN} EXPORT KickOSTargets
           ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}"
           OBJECTS DESTINATION "${CMAKE_INSTALL_LIBDIR}/kickos")
@@ -537,105 +540,37 @@ function(kickos_link_class_backends target)
 endfunction()
 
 # ---------------------------------------------------------------------------
-# kickos_add_driver(<name> [SOURCES <src...>] [CLASS <leaf>] [REGDIR <dir>]
-#                   [TAG <word>] [DEVICE </raw path>] [WINDOWS <role>...] [EVENTS]
-#                   [LINES <role>:edge|level...]
-#                   [BLOCK <bytes>|none] [BLOCK_CACHE cached|uncached] [INIT <function>]
-#                   [POSTURE handover|retain] [BARRIER <threads before the poll>|none] [READY <expr>]
-#                   [START <symbol>] [CONSOLE]
-#                   [RIGHTS <right>...] [LOCAL]
-#                   [THREAD <role> [PRIORITY <offset>] ENTRY <function>
-#                           [ARG none|block|instance] [WINDOW <role>] [CAPS <grant>...]]...)
-#   The one shape of an unprivileged chip/device driver library: a freestanding STATIC lib
-#   that links kickos_user, sees system/include, optionally sees a chip register dir (REGDIR,
-#   definitions only), optionally links a chip class leaf (CLASS), and is EXPORTED so an
-#   out-of-tree consumer links it on top of the OS. Its .data/.bss land in .appdata, the lib
-#   being outside the closed kernel set the chip .ld catch-all excludes. The target is
-#   kickos_<name>; SOURCES defaults to <name>.cc.
-#
-#   A THREAD makes it a packaged driver, a composition's `driver:`, and requires BLOCK, POSTURE,
-#   BARRIER and START, the C function the init calls to bring it up. Each THREAD is one spawn, in
-#   order, named by its role but the role `service`, which takes its task's name. A grant is
-#   <ep|notify|line role>:<wait|signal>, or notify:signal:doorbell for the badged copy whose bit
-#   sits above the lines; the thread granted ep:wait receives on the endpoint. TAG prefixes the
-#   diagnostics, the name by default; DEVICE is the /raw device its first window role drives,
-#   and the tool refuses another device bound to that role;
-#   EVENTS says that its first THREAD signals the tasks that watch its endpoint, through the
-#   capabilities it holds past its CAPS;
-#   READY is the latch's offset in the block, polled after BARRIER threads. BLOCK_CACHE uncached
-#   types the ring block KOS_MEM_NOCACHE.
-#   RIGHTS names the rights of <kickos/sys/rights.h> the service checks on each client's badge. A
-#   composition may name any right of that header, whatever this list says.
-#   LINES states each line's trigger for the descriptor's own check, that the thread that takes a level
-#   line holds the window to quiet it; the init claims the line by the trigger its chip file states.
-#   ENTRY, INIT and READY are C++ expressions: the driver's TU expands
-#   KICKOS_DRIVER_DESCRIPTOR from the generated <kickos/driver/declared/<name>.h> where they are in
-#   scope. The catalogue entry joins the KICKOS_DRIVER_CATALOGUE global property for the manifest.
-#   LOCAL declares a driver for the apps of this tree: it is neither installed nor in the manifest
-#   a package carries, and only a composition that kickos_app_system names LOCAL_DRIVERS is
-#   admitted against the manifest_local.yaml that lists it (KICKOS_LOCAL_DRIVER_CATALOGUE).
-function(kickos_add_driver name)
-  cmake_parse_arguments(DRV "${KICKOS_DRIVER_OPTIONS}" "${KICKOS_DRIVER_SINGLE}" "${KICKOS_DRIVER_MULTI}" ${ARGN})
-  kickos_driver_metadata(${name} _packaged _json _header ${ARGN})
-  if(NOT DEFINED DRV_SOURCES)
-    set(DRV_SOURCES "${name}.cc")
-  endif()
-  add_library(kickos_${name} STATIC ${DRV_SOURCES})
-  kickos_apply_freestanding(kickos_${name})
-  target_link_libraries(kickos_${name} PUBLIC kickos_user)
-  target_include_directories(kickos_${name} PRIVATE
-    "${PROJECT_SOURCE_DIR}/system/include")
-  if(DEFINED DRV_REGDIR)
-    target_include_directories(kickos_${name} PRIVATE
-      "${PROJECT_SOURCE_DIR}/${DRV_REGDIR}")
-    target_include_directories(kickos_${name} PRIVATE "${PROJECT_BINARY_DIR}/generated/chip")
-    # The namespace the chip's generated <board_devices.h> opens, which a class front reads.
-    target_compile_definitions(kickos_${name} PRIVATE KICKOS_CHIP_NAMESPACE=${KICKOS_CHIP_NAMESPACE})
-  endif()
-  if(DEFINED DRV_CLASS)
-    target_link_libraries(kickos_${name} PRIVATE ${DRV_CLASS})
-  endif()
-  if(DRV_LOCAL)
-    kickos_alias_target(kickos_${name})
-  else()
-    kickos_export_targets(kickos_${name})
-  endif()
-  if(NOT _packaged)
-    return()
-  endif()
-  set_target_properties(kickos_${name} PROPERTIES KICKOS_DRIVER_CATALOGUE_ENTRY "${_json}")
-  if(DRV_LOCAL)
-    set_property(GLOBAL APPEND PROPERTY KICKOS_LOCAL_DRIVER_CATALOGUE "${name}")
-  else()
-    set_property(GLOBAL APPEND PROPERTY KICKOS_DRIVER_CATALOGUE "${name}")
-  endif()
-  set(_declared_dir "${CMAKE_CURRENT_BINARY_DIR}/kickos_${name}_declared")
-  kickos_write_if_changed("${_declared_dir}/kickos/driver/declared/${name}.h" "${_header}")
-  target_include_directories(kickos_${name} PRIVATE "${_declared_dir}")
-endfunction()
-
-# ---------------------------------------------------------------------------
-# kickos_add_class_engines(<class> SOURCES <src...> [REGDIR <dir>] [CLASS <leaf>])
-#   Builds kickos_<class>: the class front (system/driver/front/<class>_front.cc) over the
-#   engines in the calling folder, and selects it as the image's backend of the class. The
-#   folder's <class>_engine.h names the engine the front calls. REGDIR and CLASS are
-#   kickos_add_driver's.
+# kickos_add_class_engines(<class> [SOURCES <src...>] [REGDIR <dir>] [CLASS <leaf>])
+#   Builds kickos_<class>, the driver class (<kickos/driver/<class>.h>) on this chip: the class
+#   front (system/driver/front/<class>_front.cc) over the engines in the calling folder, whose
+#   <class>_engine.h names the one the front calls. A freestanding STATIC lib that links kickos_user,
+#   sees system/include and, with REGDIR, a chip register dir, optionally links a chip class leaf
+#   (CLASS), and is EXPORTED so an out-of-tree program links it on top of the OS. Selects it as the
+#   image's backend of the class. Its .data/.bss land in .appdata, the lib being outside the closed
+#   kernel set the chip .ld catch-all excludes.
 # ---------------------------------------------------------------------------
 function(kickos_add_class_engines class)
   cmake_parse_arguments(ENG "" "REGDIR;CLASS" "SOURCES" ${ARGN})
-  if(NOT ENG_SOURCES)
-    message(FATAL_ERROR "kickos_add_class_engines(${class}): no engine SOURCES")
+  if(DEFINED ENG_UNPARSED_ARGUMENTS)
+    message(FATAL_ERROR "kickos_add_class_engines(${class}): unknown arguments ${ENG_UNPARSED_ARGUMENTS}")
   endif()
-  set(_args SOURCES ${ENG_SOURCES} "${PROJECT_SOURCE_DIR}/system/driver/front/${class}_front.cc")
+  set(_lib kickos_${class})
+  add_library(${_lib} STATIC ${ENG_SOURCES} "${PROJECT_SOURCE_DIR}/system/driver/front/${class}_front.cc")
+  kickos_apply_freestanding(${_lib})
+  target_link_libraries(${_lib} PUBLIC kickos_user)
+  target_include_directories(${_lib} PRIVATE "${PROJECT_SOURCE_DIR}/system/include")
   if(DEFINED ENG_REGDIR)
-    list(APPEND _args REGDIR "${ENG_REGDIR}")
+    target_include_directories(${_lib} PRIVATE "${PROJECT_SOURCE_DIR}/${ENG_REGDIR}"
+                                               "${PROJECT_BINARY_DIR}/generated/chip")
+    # The namespace the chip's generated <board_devices.h> opens, which a class front reads.
+    target_compile_definitions(${_lib} PRIVATE KICKOS_CHIP_NAMESPACE=${KICKOS_CHIP_NAMESPACE})
   endif()
   if(DEFINED ENG_CLASS)
-    list(APPEND _args CLASS ${ENG_CLASS})
+    target_link_libraries(${_lib} PRIVATE ${ENG_CLASS})
   endif()
-  kickos_add_driver(${class} ${_args})
-  target_include_directories(kickos_${class} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
-  kickos_select_class_backend(${class} KickOS::kickos_${class})
+  target_include_directories(${_lib} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+  kickos_export_targets(${_lib})
+  kickos_select_class_backend(${class} KickOS::${_lib})
 endfunction()
 
 # The processor every x86_64 emulation runs, the application gates and the boot witnesses

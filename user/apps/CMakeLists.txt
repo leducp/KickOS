@@ -4,15 +4,13 @@
 # kickos_app_system(<app> COMPOSITION <file> [SYSTEM <system>])
 # kickos_app_system(<app> PARTITION <node0> <node1>... [SYSTEM <system>])
 # kickos_app_system(<app> DEFAULT [SYSTEM <system>])
-#   Any form takes LOCAL_DRIVERS, which admits the composition against the manifest that also lists
-#   the tree's local drivers (kickos_add_driver LOCAL).
 #   Links <app> against KickOS::kickos and the system composed from <file>, or from this build's
 #   node of the partition the node compositions state, each relative to the app's sources, or
 #   from the board's default composition with its `program: main` bound to <app>. Images naming
 #   one SYSTEM share it. The root CMakeLists.txt composes every system once the manifest is
 #   written, which is after this tree.
 function(kickos_app_system app)
-  cmake_parse_arguments(KAS "DEFAULT;LOCAL_DRIVERS" "SYSTEM;COMPOSITION" "PARTITION" ${ARGN})
+  cmake_parse_arguments(KAS "DEFAULT" "SYSTEM;COMPOSITION" "PARTITION" ${ARGN})
   set(_forms 0)
   foreach(_form IN ITEMS KAS_DEFAULT KAS_COMPOSITION KAS_PARTITION)
     if(${_form})
@@ -56,9 +54,6 @@ function(kickos_app_system app)
   # The DEFAULT binding links the system into <app> itself.
   if(NOT KAS_DEFAULT)
     target_link_libraries(${app} PRIVATE KickOS::kickos ${_system})
-  endif()
-  if(KAS_LOCAL_DRIVERS)
-    set_property(GLOBAL PROPERTY KICKOS_APP_SYSTEM_LOCAL_${_system} ON)
   endif()
   set_target_properties(${app} PROPERTIES KICKOS_APP_SYSTEM ${_system})
 endfunction()

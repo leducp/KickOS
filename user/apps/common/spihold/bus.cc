@@ -11,7 +11,7 @@
 #include <kickos/kos.h>
 #include <kickos/sys/atomic.h>
 #include <kickos/sys/bytes.h>
-#include <kickos/sys/driver_service.h> // trap
+#include <kickos/sys/trap.h>
 
 #include "spihold.h"
 
@@ -48,7 +48,7 @@ namespace
         }
         if (buf[0] == spihold::CRASH)
         {
-            kickos::driver::trap();
+            KOS_TRAP_ILLEGAL();
         }
         if (buf[0] == spihold::DOOM)
         {
@@ -101,7 +101,7 @@ namespace
         {
             kos_sleep_for(kos_ms(5));
         }
-        kickos::driver::trap();
+        KOS_TRAP_ILLEGAL();
     }
 }
 

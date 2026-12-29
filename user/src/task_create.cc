@@ -30,15 +30,14 @@ namespace
     }
 
     // The first declared task from `from` on that runs `program`, and is named `instance` where one
-    // is, or -KOS_ENOENT. A driver hosted in another task has a record and no declaration.
+    // is, or -KOS_ENOENT.
     int find_from(int from, char const* program, char const* instance)
     {
         kos_table_task const* const tasks = reinterpret_cast<kos_table_task const*>(kickos_table + 1);
         char const* const strings = kos_table_strings(kickos_table);
         for (int i = from; i < kickos_table->task_count; i++)
         {
-            if ((tasks[i].flags & KOS_TABLE_TASK_HOSTED) == 0u
-                and same(strings + tasks[i].program, program)
+            if (same(strings + tasks[i].program, program)
                 and (instance == nullptr or same(strings + tasks[i].name, instance)))
             {
                 return i;

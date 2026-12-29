@@ -320,7 +320,7 @@ extern "C"
     // It takes a kos_uart that was opened or zero-initialised: one never opened and never zeroed
     // holds an indeterminate pointer, which a close calls through.
     //
-    // RELEASES NOTHING: the device window and any ring block are still held after this returns. A
+    // RELEASES NOTHING: the device window is still held after this returns. A
     // block the open turned on stays on, except on the K64F, whose bus gates it per privilege:
     // there it is disabled again, and its registers fault until the next open. Flush FIRST,
     // because stopping the channel truncates a frame that is still shifting.

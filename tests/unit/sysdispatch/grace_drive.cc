@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// A packaged driver at two kernel cores over the real dispatch, its line released while core
+// A driver at two kernel cores over the real dispatch, its line released while core
 // one's dispatch holds the grace period open: the create answers the retry with no park, the
 // INSTANCE watch on the driver is raised only by the reclamation, strictly after the grace, which
 // completes with or without a watcher, and the create then starts the driver at once. A user

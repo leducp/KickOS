@@ -14,9 +14,9 @@
 #endif
 #include <kickos/chip_limits.h> // KICKOS_IRQ_FREE_BASE
 #include <kickos/config/priorities.h> // KICKOS_PRIO_MIN
-#include <kickos/sys/driver_service.h>
 #include <kickos/sys/image.h>
 #include <kickos/sys/task_enter.h>
+#include <kickos/sys/trap.h>
 #include <kickos/sys/emit.h> // kickos::kconsole_write_all, kickos::stdout_write
 #include <kickos/sys/user_cas.h>
 
@@ -28,10 +28,11 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
-#include <stdlib.h>
 #include <sys/reent.h>
 #include <unistd.h>
 #endif
+
+#include <stdlib.h>
 
 using namespace selftest;
 
@@ -9050,12 +9051,12 @@ namespace
     }
 
 #if KICKOS_FAULT_ISOLATION
-    // A failing packaged driver thread's trap (kickos::driver::trap): this arch's encoding takes
-    // the fault path, which ends the task with the fault's status.
+    // KOS_TRAP_ILLEGAL in a thread beside the entry: this arch's encoding takes the fault path, which ends
+    // the task with the fault's status.
 #if KICKOS_SELFTEST_PEER
     void tx_driver_traps(void*)
     {
-        kickos::driver::trap();
+        KOS_TRAP_ILLEGAL();
     }
     // The trapping thread, named for the fault it takes, beside the entry.
     int tx_trap_task()

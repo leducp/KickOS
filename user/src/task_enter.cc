@@ -21,17 +21,5 @@ extern "C" kos_table_task const* kickos_task_enter(kos_task_args* a)
     }
     a->argv[a->argc] = nullptr;
     auto const tasks = reinterpret_cast<kos_table_task const*>(kickos_table + 1);
-    if (tasks[a->decl].driver != KOS_TABLE_NONE)
-    {
-        kickos_driver_task(&tasks[a->decl], a->block);
-    }
-    kickos_driver_hosted(a);
     return &tasks[a->decl];
-}
-
-extern "C" void kickos_task_entry(void* args)
-{
-    auto const a = static_cast<kos_task_args*>(args);
-    kickos_task_enter(a);
-    kos_exit(1);
 }

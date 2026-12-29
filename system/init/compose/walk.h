@@ -49,7 +49,7 @@ namespace kickos::init
         kos_cap_t hold;     // a bus service's second one, kept likewise
         kos_cap_t notify;   // a watcher's notification
         kos_cap_t startwait; // the INSTANCE watch a STARTWAIT record holds, or KOS_CAP_NONE
-        void* block;        // its reserved stack or a packaged driver's ring block, or null
+        void* block;        // its reserved stack, or null
         StatusRecord* status; // a watcher's status block, a record per task it watches, or null
         uint16_t deaths;
         uint8_t restarts_left;
@@ -78,20 +78,13 @@ namespace kickos::init
         // Boots, then starts, waits and handles what each wake reports until the system ends.
         [[noreturn]] void run();
 
-        // Task `i`'s table entry.
-        kos_table_task const& task(uint16_t i) const;
+    private:
         // Task `i`'s name, from the table's strings.
         char const* name(uint16_t i) const;
         // What every create of task `i` starts from: its name and its pins.
         kos_task_params params(uint16_t i) const;
-        // The table's task count.
-        uint16_t task_count() const;
-        // Task `i`'s k-th grant.
-        kos_table_grant const& grant(uint16_t i, uint16_t k) const;
         // Task `i`'s record in the private block, which boot reserves.
         TaskRecord& record(uint16_t i);
-        // The init's notification, whose bit i%32 a watch on task i raises.
-        kos_cap_t notify() const;
         // The program task `i` runs, from the table's strings.
         char const* program(uint16_t i) const;
 
@@ -108,7 +101,6 @@ namespace kickos::init
         // Reserves `size` bytes with kos_ram_alloc, refusing a null answer.
         void* reserve(uint32_t size, char const* step, uint16_t task) const;
 
-    private:
         // A diagnostic line, printed once the deaths and starts of the pass that made it are
         // handled (1.6).
         struct Report
@@ -185,7 +177,7 @@ namespace kickos::init
         char const* strings_;
         Build build_;
         uint16_t ends_;
-        // The task the console is handed to, a packaged driver or a program, or KOS_TABLE_NONE.
+        // The task the console is handed to, or KOS_TABLE_NONE.
         uint16_t console_;
         kos_cap_t notify_;
         PrivateRecord* private_;

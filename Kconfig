@@ -584,8 +584,7 @@ config KICKOS_BUDGET_THREADS
 	  task that runs more states its own figure in the composition.
 
 	  The thread pool is the sum of every task's budget, the init's one slot and the
-	  composition's reserve, so a task within its budget always finds a slot. A
-	  packaged driver's default is its own thread count.
+	  composition's reserve, so a task within its budget always finds a slot.
 
 config KICKOS_BUDGET_RAM_BYTES
 	int "Bytes of kos_ram_alloc blocks a task may hold"

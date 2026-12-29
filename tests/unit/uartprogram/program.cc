@@ -1075,7 +1075,6 @@ namespace
         });
     }
 
-    // The readiness probe.
     TEST(UartProgram, ASendOfNothingPutsNothingOnTheWire)
     {
         for (uint16_t flags : {uint16_t{0u}, static_cast<uint16_t>(KOS_TABLE_TASK_CONSOLE)})

@@ -6,7 +6,7 @@
 #include "spihold.h"
 
 #include <kickos/kos.h>
-#include <kickos/sys/driver_service.h> // trap
+#include <kickos/sys/trap.h>
 
 namespace
 {
@@ -22,7 +22,7 @@ namespace
     void bomb(void* arg)
     {
         kos_sleep_for(kos_ms(static_cast<int64_t>(reinterpret_cast<intptr_t>(arg))));
-        kickos::driver::trap();
+        KOS_TRAP_ILLEGAL();
     }
 
     void die_in(intptr_t ms)

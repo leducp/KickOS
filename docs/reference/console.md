@@ -189,7 +189,7 @@ A node's tasks write their own UART, or another node's console as an ordinary cr
   node takes its place: a writer waiting for the peer's answer still gets it, and its next chunk goes
   to the console. A writer waiting for a slot of the peer's ring is not woken by the publish: it goes
   to the console once the peer frees a slot, so a peer that never does holds it. No composed system
-  reaches either case, the host tool refusing a driver that would take the console beside `stdout: /amp/N`.
+  reaches either case: `stdout` names one thing, and only the task it names takes the console.
 - A write is then far sends of up to `KOS_EP_MSG_MAX` bytes each, and a far
   send is a rendezvous: each returns only once the relay has received it, after waiting for a slot
   of its port's lane of the call ring toward the owner where that lane is full
@@ -567,8 +567,7 @@ names the section above or below that carries its mechanism.
 
 ## Capability handover
 
-The task that takes the console is a packaged driver or a program, and this page calls it the console's
-driver either way. Its creator hands the console over by a call of its own, `kos_console_publish(ep)`,
+This page calls the task that takes the console the console's driver. Its creator hands the console over by a call of its own, `kos_console_publish(ep)`,
 then creates the task. The kernel never does one for the other.
 
 | step | what the kernel does | where it fails |
@@ -712,7 +711,8 @@ The chips with a real `arch_console_reclaim` body are what
 `arch/include/kickos/arch/arch.h`. The others keep the no-op fallback, so on their boards the
 state flips and the polled route is restored, but the device is whatever the driver left. The
 real bodies are silicon-only (no emulated board carries one), and `conreclaim`
-is the test of the `xmc4800` one. See
+is the test of the `xmc4800` one: a program of its own holds the console, wrecks the channel, and the panic
+must still reach the wire. See
 [architecture.md](architecture.md), "Object model, capabilities & IPC" ->
 "Console device handover".
 
@@ -797,8 +797,7 @@ line, and `krecord_end`, in the thread's exit, ends the record.
 A publish hands the device away but cannot police what the publisher does next. Three properties
 of the published console are therefore contracts on the PUBLISHER, not things the kernel
 enforces. For the task `stdout` names the publisher is the init, and its walk keeps
-them, the same way for a program and a packaged driver (`system/init/compose/walk.cc`, `Walk::attempt` and
-`Walk::prove`); `user/apps/common/initdemo` writes the same calls out for a
+them (`system/init/compose/walk.cc`, `Walk::attempt` and `Walk::prove`); `user/apps/common/initdemo` writes the same calls out for a
 console that is a plain sink.
 
 **Hand over, claim the driver's lines, and start it at once.** The kernel holds a line of its console until
@@ -818,7 +817,7 @@ driver at its create bumps it to **2**. If the publisher keeps its WAIT, the end
 after the driver's task ends: no answer is delivered, parked senders are never woken, and every
 client hangs for the life of the system. That is strictly WORSE than a dark console, which is why
 the drop is a hard rule and not a tidiness convention.
-The init narrows it to SIGNAL, TRANSFER and HANDOUT (`KOS_DRV_HANDOVER_KEPT`), the rights
+The init narrows it to SIGNAL, TRANSFER and HANDOUT, the rights
 the init's walk (`system/init/compose/walk.cc`) keeps of every endpoint it creates for a server.
 Its task's end then gives the kernel its console back, and a send waits for the restarted driver
 while the init's HANDOUT remains (`endpoint_servable` in `kernel/include/kickos/endpoint.h`). The
@@ -834,16 +833,14 @@ reference on it through the standard output.
 the driver task's watch until the task reads `KOS_TASK_READY`, a member having waited on the
 endpoint, or `KOS_TASK_DEAD`, and no client runs before the wait ends. The wait has no deadline
 (maintainer, 2026-11-25): a slow bring-up is never cut short, and a
-driver that neither serves nor ends holds every later start. The only bound on a bring-up is the
-driver's own: a thread past its readiness barrier traps once the latch's budget
-(`KOS_DRV_READY_WAIT`, 1 s) runs out, which ends the task. A task that ends before it is ready, whose end
-gives the kernel its console back, is waited to its death, then counted a failed start and
-reported there: ``init: `console` failed to start: it ended with status 1 before its first receive``.
-
-**A program has no such bound.** Only a packaged driver has a readiness latch. A program named by `stdout:`
-that neither receives nor ends leaves the init waiting for good: no later task starts, and the wire is silent
-from the hand-over on, a panic aside. A console that starts silent and stays
-so is therefore a program that never reached its first receive on the path it serves.
+driver that neither serves nor ends holds every later start: no later task starts, and the wire is silent
+from the hand-over on, a panic aside. The only bound on a bring-up is the
+driver's own, so a driver that cannot start its device ends with an errno. A task that ends before it is
+ready, whose end gives the kernel its console back, is waited to its death, then counted a failed start and
+reported there: ``init: `console` failed to start: it ended with status 1 before its first receive``. A
+console that starts silent and stays so is a program that never reached its first receive on the path it
+serves. `user/apps/common/drvready` shows both: a first instance that gives up, and a second one that is
+ready late.
 
 **What a console's program prints is lost.** It serves the standard output, so it has none: its own `printf`,
 `kos_print` and exception reports are refused `-KOS_EBUSY` and reach no wire, those just before its death
@@ -907,7 +904,7 @@ status of 0 covers them. `kos_console_flush(until)` (`<kickos/sys.h>`) is that c
 thread's stdout, the whole call bounded by the deadline `until`, and answers the status, so a drain that
 failed or timed out is reported as a failure. It asks again, within `until`, where the driver answers
 `-KOS_EAGAIN`. The init ends the system after exactly that. A zero-length plain send carries
-nothing: it is the readiness probe, and the driver takes it and receives again.
+nothing: the driver takes it and receives again.
 Bytes stdio still buffers were never sent, so an app flushing its output calls
 `fflush(stdout)` first. Drained is as
 strong as the device allows: the last stop bit on every UART, and the host's acknowledgement of

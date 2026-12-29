@@ -1,74 +1,106 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// A packaged console driver of two threads over host fd 1. The interrupt thread of its first instance never
-// sets the readiness latch the service thread waits on. The next one sets it long after that wait began.
+// latecon <the UART> <the path it serves>: a console driver, polled, that is slow to start. Its first
+// instance gives up on its device and ends before its first receive. The next one serves, long after the
+// init started it.
 
-#include <kickos/driver/declared/latecon.h>
-
+#include <kickos/driver/uart.h>
 #include <kickos/kos.h>
 #include <kickos/sys.h>
-#include <kickos/sys/driver_service.h>
+#include <kickos/sys/errno.h>
+#include <kickos/sys/rights.h>
+#include <kickos/sys/uart.h>
 
-#include "../testcon/testcon.h"
+#include "starts.h"
 
-#include <stddef.h>
+#include <chrono>
+
 #include <stdint.h>
-
-namespace drv = kickos::driver;
+#include <string.h>
 
 namespace
 {
-    constexpr std::chrono::milliseconds LATE{50};
+    constexpr std::chrono::milliseconds BUDGET{100};
+    constexpr std::chrono::milliseconds LATE{500};
 
-    struct Block
+    void put(struct kos_uart* uart, char const* bytes, size_t n)
     {
-        drv::Latch ready;
-        uint32_t starts; // over every instance: the init reserves the block once
-    };
-
-    int block_init(void* raw, struct kos_driver_instance const*)
-    {
-        Block* const block = static_cast<Block*>(raw);
-        block->ready.store(0u);
-        block->starts = block->starts + 1u;
-        return 0;
-    }
-
-    void irq(void* raw)
-    {
-        Block* const block = static_cast<Block*>(raw);
-        char const refused[] = "[latecon] a raw kernel write past the publish (must NOT reach the wire)\n";
-        (void)KICKOS_KCONSOLE_MEASURED(ANSWER, refused, sizeof(refused) - 1u);
-        (void)kos_notify_bind(KOS_SPAWN_DELEGATED_CAP0);
-        if (block->starts == 1u)
+        size_t done = 0u;
+        while (done < n)
         {
-            testcon::say("[latecon] ready never set\n");
-            (void)kos::notify_wait(1u);
-            testcon::say("[latecon] ran past the end of its task\n");
-        }
-        kos::sleep_for(LATE);
-        if (drv::ready_publish(&block->ready) == 1)
-        {
-            testcon::say("[latecon] ready woke its parked receiver\n");
-        }
-        while (true)
-        {
-            (void)kos::notify_wait(1u);
+            int32_t const took = kos_uart_write(uart, reinterpret_cast<unsigned char const*>(bytes) + done,
+                                                static_cast<uint32_t>(n - done));
+            if (took < 0)
+            {
+                return;
+            }
+            done += static_cast<size_t>(took);
         }
     }
 
-    void service(void* raw)
+    void say(struct kos_uart* uart, char const* line)
     {
-        (void)drv::service_publish(&static_cast<Block*>(raw)->ready);
-        (void)testcon::serve(KOS_SPAWN_DELEGATED_CAP0, UINT32_MAX);
-        drv::trap();
+        put(uart, line, strlen(line));
+        (void)kos_uart_flush(uart);
     }
-
-    constexpr drv::Descriptor k_desc = KICKOS_DRIVER_DESCRIPTOR;
 }
 
-extern "C" int latecon_start(struct kos_driver_start const* start)
+int main(int, char** argv)
 {
-    return drv::bring_up<k_desc>(start);
+    struct kos_uart_stats stats = {};
+    struct kos_uart_config cfg = {}; // baud 0: the rate the kernel left
+    cfg.stats = &stats;
+    cfg.data_bits = 8;
+    cfg.parity = KOS_UART_PARITY_NONE;
+    cfg.stop_bits = 1;
+    struct kos_uart uart = {};
+    int32_t const rate = kos_uart_open(&uart, argv[1], &cfg);
+    if (rate < 0)
+    {
+        return -rate;
+    }
+    auto const starts = static_cast<drvready::Starts volatile*>(kos_window_addr(kos_grant_mem("/shm/starts")));
+    uint32_t const start = starts->count + 1u;
+    starts->count = start;
+    if (start == 1u)
+    {
+        say(&uart, "[latecon] never ready\r\n");
+        kos::sleep_for(BUDGET);
+        return KOS_ETIMEDOUT;
+    }
+    kos::sleep_for(LATE);
+    say(&uart, "[latecon] ready late\r\n");
+
+    struct kos_reply_recv_opts opts;
+    kos_reply_recv_opts_init(&opts, kos_grant_endpoint(argv[2]), 0u, KOS_NEVER);
+    char msg[KOS_EP_MSG_MAX];
+    starts->ready = 1u;
+    while (true)
+    {
+        int32_t const n = kos_reply_recv(KOS_REPLY_NONE, msg, kos_call_lens_pack(0u, sizeof(msg)), &opts);
+        if (n < 0)
+        {
+            return -n;
+        }
+        bool const writer = kos_badge_grants(opts.info.badge, KOS_RIGHT_WRITE);
+        if (opts.info.reply_to != KOS_REPLY_NONE)
+        {
+            struct kos_uart_rsp rsp = {};
+            rsp.status = -KOS_ENOSYS;
+            if (not writer)
+            {
+                rsp.status = -KOS_EACCES;
+            }
+            else if (static_cast<size_t>(n) >= sizeof(struct kos_uart_req) and msg[0] == KOS_UART_DRAIN)
+            {
+                rsp.status = kos_uart_flush(&uart);
+            }
+            (void)kos_reply(opts.info.reply_to, &rsp, sizeof(rsp));
+        }
+        else if (writer)
+        {
+            put(&uart, msg, static_cast<size_t>(n));
+        }
+    }
 }

@@ -25,13 +25,11 @@
 
 // The image link puts an object marked KOS_IMAGE_INIT_OBJECT() in the init's image alone, one
 // marked KOS_IMAGE_BOTH_OBJECT() in every image, one marked KOS_IMAGE_TASK_OBJECT(k) in the image
-// of declaration k alone, one marked KOS_IMAGE_SYSTEM_OBJECT() in the image of every declaration, a
-// program's included, and any other in the image of every declaration not running a program of
+// of declaration k alone, and any other in the image of every declaration not running a program of
 // another target. Each names a local absolute symbol and costs no byte. Written at file scope, with
 // no semicolon after it; k is an integer literal or a macro expanding to one.
 #define KOS_IMAGE_INIT_OBJECT() __asm__(".set __kickos_image_init_object, 1");
 #define KOS_IMAGE_BOTH_OBJECT() __asm__(".set __kickos_image_both_object, 1");
-#define KOS_IMAGE_SYSTEM_OBJECT() __asm__(".set __kickos_image_system_object, 1");
 #define KOS_IMAGE_TASK_STR_(k) #k
 #define KOS_IMAGE_TASK_STR(k) KOS_IMAGE_TASK_STR_(k)
 #define KOS_IMAGE_TASK_OBJECT(k) __asm__(".set __kickos_image_task_object, " KOS_IMAGE_TASK_STR(k));

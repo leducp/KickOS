@@ -12,7 +12,6 @@
 #include <kickos/sys.h>
 
 #include <kickos/sys/atomic.h>
-#include <kickos/sys/driver_service.h>
 
 #include <stdio.h>
 #include <string.h>
@@ -100,7 +99,7 @@ int main(int, char**)
     }
 
     // Drop main's own WAIT so the sink is the sole receiver; the endpoint stays to ask its count.
-    (void)kos_cap_narrow(ep, kickos::driver::KOS_DRV_HANDOVER_KEPT);
+    (void)kos_cap_narrow(ep, KOS_CAP_SIGNAL | KOS_CAP_TRANSFER | KOS_CAP_HANDOUT);
 
     // Spawned after the publish, so what the worker prints reaches the sink.
     auto const w = kos::thread::create(worker, nullptr, "worker", WORKER_PRIO);

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: CECILL-C
 # Copyright (c) 2026 Philippe Leduc
 
-# kickos_compose(<system> <composition.yaml> [EXPORT_NAME <name>] [DEFAULT <target>] [LOCAL_DRIVERS])
+# kickos_compose(<system> <composition.yaml> [EXPORT_NAME <name>] [DEFAULT <target>])
 # kickos_compose(<system> PARTITION <node0.yaml> <node1.yaml>... [EXPORT_NAME <name>])
 #   Turns a composition into a system target or, with
 #   PARTITION, the composition of this build's node, admitted with every node's. At configure
@@ -14,10 +14,8 @@
 #     <system>_task<k>  for each declaration k, the copy and the image header of that task's
 #                     own image, which name its entry alone and declare it alone;
 #     <system>        an interface library linking KickOS::kernel, carrying ahead of the kernel's
-#                     group its init copy's and its task copies' objects, KickOS::init's,
-#                     KickOS::init_drivers' where the composition names a packaged driver and
-#                     KickOS::init_no_drivers' where it names none, each named packaged
-#                     driver's archive, the link-time asserts script as a link input, and
+#                     group its init copy's and its task copies' objects, KickOS::init's, the
+#                     link-time asserts script as a link input, and
 #                     KICKOS_USER_HEAP_SIZE, a link symbol and a compile definition, from
 #                     the composition's `heap`; on node 0 of a partition, or on a chip stating a
 #                     partition gate, the gate assignment too; and in a kernel link group, the
@@ -74,7 +72,7 @@ function(kickos_compose_inputs out tool)
 endfunction()
 
 function(kickos_compose system)
-  cmake_parse_arguments(KC "LOCAL_DRIVERS" "EXPORT_NAME;DEFAULT" "PARTITION" ${ARGN})
+  cmake_parse_arguments(KC "" "EXPORT_NAME;DEFAULT" "PARTITION" ${ARGN})
   set(_named ${KC_UNPARSED_ARGUMENTS})
   if(KC_PARTITION)
     if(_named)
@@ -114,10 +112,6 @@ function(kickos_compose system)
     set(_source_args --partition ${_compositions})
   endif()
   set(_manifest "${KICKOS_MANIFEST}")
-  if(KC_LOCAL_DRIVERS)
-    get_filename_component(_local_dir "${KICKOS_MANIFEST}" DIRECTORY)
-    set(_manifest "${_local_dir}/manifest_local.yaml")
-  endif()
   if(NOT _manifest OR NOT EXISTS "${_manifest}")
     message(FATAL_ERROR "kickos_compose(${system}): KICKOS_MANIFEST names no manifest "
       "('${_manifest}'). find_package(KickOS) sets it to the package's; the kernel build "
@@ -249,14 +243,6 @@ function(kickos_compose system)
     target_link_libraries(${system}_task${_k} PRIVATE KickOS::kernel)
     target_compile_definitions(${system}_task${_k} PRIVATE KOS_TABLE_IMAGE_TASK=${_k}
                                                            KICKOS_IMAGE_TASK=${_k})
-    # A program's image starts at its main.
-    foreach(_row IN LISTS _programs)
-      string(REPLACE "|" ";" _row "${_row}")
-      list(GET _row 0 _pk)
-      if(_pk EQUAL _k)
-        target_compile_definitions(${system}_task${_k} PRIVATE KICKOS_IMAGE_TASK_PROGRAM=1)
-      endif()
-    endforeach()
     list(APPEND _task_tables ${system}_task${_k})
   endforeach()
   # What of the system the kernel reads, the console's kind, the gate assignment and the storage
@@ -352,21 +338,12 @@ function(kickos_compose system)
   endif()
 
   set(_objects KickOS::init ${_init_table_name} ${_task_tables})
-  if(KICKOS_COMPOSE_DRIVERS)
-    list(APPEND _objects KickOS::init_drivers)
-  else()
-    list(APPEND _objects KickOS::init_no_drivers)
-  endif()
-  set(_archives "")
-  foreach(_driver IN LISTS KICKOS_COMPOSE_DRIVERS)
-    list(APPEND _archives KickOS::kickos_${_driver})
-  endforeach()
   set(_links "")
   foreach(_o IN LISTS _objects)
     list(APPEND _links "$<TARGET_OBJECTS:${_o}>")
   endforeach()
-  # Objects and archives first, so the kernel's group, after them, resolves what they reference.
-  target_link_libraries(${system} INTERFACE ${_links} ${_archives} ${_asserts_link} KickOS::kernel
+  # Objects first, so the kernel's group, after them, resolves what they reference.
+  target_link_libraries(${system} INTERFACE ${_links} ${_asserts_link} KickOS::kernel
                                             ${_gate_links})
   kickos_heap_defsym(_heap "${KICKOS_COMPOSE_HEAP}")
   target_link_options(${system} INTERFACE "LINKER:${_heap}")
@@ -395,12 +372,6 @@ function(kickos_compose system)
     target_link_options(${system} INTERFACE
       "-Wl,--kickos-image-task-program=${_k}:${_task}:${_rec}")
   endforeach()
-  # A program's image takes the system's archives after its program's own inputs.
-  if(_programs)
-    foreach(_a IN LISTS _archives)
-      target_link_options(${system} INTERFACE "-Wl,--kickos-image-system-archive=$<TARGET_FILE:${_a}>")
-    endforeach()
-  endif()
   if(_programs OR KC_DEFAULT)
     # A deferred call reads its arguments when it runs, so they are spelled out here.
     cmake_language(EVAL CODE

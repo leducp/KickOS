@@ -475,14 +475,14 @@ int kos_console_publish(kos_cap_t ep);
 
 // The number of the declared task `instance` of `program`, or of the program's first where
 // `instance` is NULL, or -KOS_ENOENT: what a KOS_WATCH_INSTANCE watch names. Read from the
-// composition's table, which every image holds: no system call. A driver hosted in another task is no
-// instance. `program` NULL faults the caller, as any bad pointer here.
+// composition's table, which every image holds: no system call. `program` NULL faults the caller, as any bad
+// pointer here.
 int kos_instance_find(char const* program, char const* instance);
 
 // Create an instance of `program` and start its entry thread at the declared priority, with the
 // declaration's ceiling, cores and authority; params->caps and params->windows go to the entry
 // thread as a spawn's do. `program` is spelled as the composition spells it: the program a task
-// runs, "main" for the executable's own, or the packaged driver. params->instance names the declared
+// runs, "main" for the executable's own. params->instance names the declared
 // task to start; NULL tries each task of the program in table order and starts the first the kernel
 // takes, so two creators at once may each get a later one than the first free. Only an instance that
 // is itself in the way, live, dying, started for good or not this caller's, sends on to the next: any
@@ -490,11 +490,10 @@ int kos_instance_find(char const* program, char const* instance);
 // KOS_AUTH_TASKS and every authority bit, the ceiling and the cores the declaration names; only the
 // init starts a task declared `start: init`. An instance is live from its create until it is dead.
 // A declaration naming a ready endpoint takes it from params->caps, and a KOS_WATCH_TASK watch
-// reports a first receive on it even when armed after it. A packaged driver is created as any
-// program is: its creator, the init, passes its windows and its claimed lines. One that takes the
+// reports a first receive on it even when armed after it. A task that takes the
 // console is created by the thread that handed it over (kos_console_publish), on the endpoint it
 // handed it over on. Any refusal of this call, -KOS_EAGAIN included, undoes that thread's hand-over:
-// it hands the console over again before it creates the driver again.
+// it hands the console over again before it creates the task again.
 // The task runs its declaration's own image, whose statics start from the image at every create,
 // and only its own threads add threads to it: kos_thread_create naming it from another task
 // answers -KOS_EPERM. A create ends the dead incarnation's creator hold, whose handle then answers

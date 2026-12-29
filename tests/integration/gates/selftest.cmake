@@ -302,7 +302,7 @@ endif()
 if(KICKOS_ARCH STREQUAL "armv7m" AND KICKOS_FAULT_ISOLATION)
   list(APPEND KICKOS_EXPECT_FAULTS peer0)
 endif()
-# task_exit_driver_trap's thread, trapping as a failing packaged driver thread does.
+# task_exit_driver_trap's thread, which traps.
 if(KICKOS_FAULT_ISOLATION)
   list(APPEND KICKOS_EXPECT_FAULTS txtrap)
 endif()

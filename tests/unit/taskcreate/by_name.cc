@@ -19,17 +19,15 @@
 
 namespace
 {
-    constexpr char STRINGS[] = "main\0peer\0left\0right\0uart\0con\0inner";
+    constexpr char STRINGS[] = "main\0peer\0left\0right\0uart\0con";
     constexpr uint32_t AT_MAIN = 0;
     constexpr uint32_t AT_PEER = 5;
     constexpr uint32_t AT_LEFT = 10;
     constexpr uint32_t AT_RIGHT = 15;
     constexpr uint32_t AT_UART = 21;
     constexpr uint32_t AT_CON = 26;
-    constexpr uint32_t AT_INNER = 30;
 
-    // The last is a driver hosted in main, which no declaration names.
-    constexpr uint16_t TASKS = 5;
+    constexpr uint16_t TASKS = 4;
 
     // struct kos_table_args, of the task named `left`.
     constexpr char LEFT_ARGS[] = "left\0/dev/uart1\0";
@@ -53,15 +51,14 @@ namespace
     {
         Image m = {};
         m.header.task_count = TASKS;
-        uint32_t const names[TASKS] = {AT_MAIN, AT_LEFT, AT_RIGHT, AT_CON, AT_INNER};
-        uint32_t const programs[TASKS] = {AT_MAIN, AT_PEER, AT_PEER, AT_UART, AT_UART};
+        uint32_t const names[TASKS] = {AT_MAIN, AT_LEFT, AT_RIGHT, AT_CON};
+        uint32_t const programs[TASKS] = {AT_MAIN, AT_PEER, AT_PEER, AT_UART};
         for (uint16_t i = 0; i < TASKS; i++)
         {
             m.task[i].name = names[i];
             m.task[i].program = programs[i];
         }
         m.task[3].flags = KOS_TABLE_TASK_CONSOLE;
-        m.task[4].flags = KOS_TABLE_TASK_HOSTED;
         memcpy(m.strings, STRINGS, sizeof(STRINGS));
         m.task[1].args = offsetof(Image, args);
         size_t const vector = sizeof(m.args.argv);
@@ -205,7 +202,7 @@ namespace
         ASSERT_EQ(g_creates.size(), 1u);
         EXPECT_EQ(g_creates[0].decl, 2u);
         EXPECT_EQ(g_creates[0].argv, std::vector<std::string>{"right"});
-        EXPECT_EQ(create("uart", "con"), 0) << "a packaged driver by its driver's name";
+        EXPECT_EQ(create("uart", "con"), 0) << "the console, by its program and its name";
         EXPECT_EQ(g_creates[1].decl, 3u);
     }
 
@@ -294,21 +291,6 @@ namespace
         raw[1] = 0xEE;
         EXPECT_EQ(kos_task_create("peer", &params_, reinterpret_cast<kos_task_t*>(raw + 1)), -KOS_EINVAL);
         EXPECT_EQ(raw[1], 0xEE);
-    }
-
-    // A driver hosted in another task has a record under its driver's name, and no declaration.
-    TEST_F(ByName, a_hosted_driver_is_no_instance)
-    {
-        for (int const refusal : {-KOS_EBUSY, -KOS_EAGAIN, -KOS_EPERM})
-        {
-            SetUp();
-            g_answers[3] = refusal;
-            g_answers[4] = -KOS_ENOENT;
-            EXPECT_EQ(create("uart", nullptr), refusal);
-            EXPECT_EQ(tried(), Numbers{3u});
-        }
-        EXPECT_EQ(create("uart", "inner"), -KOS_ENOENT);
-        EXPECT_EQ(kos_instance_find("uart", "inner"), -KOS_ENOENT);
     }
 
     TEST_F(ByName, with_no_instance_named_the_next_is_tried_past_one_that_is_in_use)

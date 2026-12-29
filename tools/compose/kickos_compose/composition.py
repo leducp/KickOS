@@ -12,7 +12,7 @@ from .descriptions import (
 )
 from .manifest import AUTHORITIES, read_manifest
 from .region import dma_align, ram_size
-from .supply import FarStdout, check_drivers, check_priorities, check_scheduling, check_supply, takes_console
+from .supply import FarStdout, check_priorities, check_scheduling, check_supply
 from .subset import (
     FILE_NAME, IDENTIFIER, NULLS, PIN, PROGRAM_NAME, File, Report, index_below, kind_name, line_of, read_utf8,
 )
@@ -22,8 +22,8 @@ COMPOSITION_FIELDS = ("version", "board", "cluster", "stdout", "ends", "accepts"
                       "reserve", "shared", "tasks", "dynamic_devices", "dma", "boot")
 INIT_FIELDS = ("priority",)
 TASK_FIELDS = (
-    "name", "program", "args", "driver", "stack", "priority", "ceiling", "core", "devices", "lines", "serves", "uses",
-    "maps", "watches", "authority", "accepts", "restart", "start", "drivers", "budgets", "caps", "pins",
+    "name", "program", "args", "stack", "priority", "ceiling", "core", "devices", "lines", "serves", "uses",
+    "maps", "watches", "authority", "accepts", "restart", "start", "budgets", "caps", "pins",
 )
 # A declaration's capability tables: the width each thread takes where its spawn asks none, and the
 # sum of the widths of its live threads, its CAP_SLOTS budget.
@@ -32,8 +32,6 @@ CAPS_FIELDS = ("width", "slots")
 BUDGET_BITS = 32
 # The cores a task's 32-bit core mask names.
 CORES = 32
-# A packaged driver listed under a task's `drivers`, which runs as threads of that task.
-HOSTED_FIELDS = ("name", "driver", "priority", "devices", "lines", "serves", "accepts")
 # What YAML reads a plain scalar as.
 YAML_STRING = "tag:yaml.org,2002:str"
 YAML_KINDS = {
@@ -126,37 +124,27 @@ class Task:
         self.maps = []
         self.grants = []
         self.lines = []
-        # The pins it names, as (pin, node), and every pin it holds once admitted, its drivers' too,
-        # each with the node that gives it.
+        # The pins it names, as (pin, node), and every pin it holds once admitted, each with the node
+        # that gives it.
         self.named_pins = []
         self.pins = {}
         self.accepts = []
         self.unresolved = False
-        self.entry = False
-        self.entry_name = None
-        # The CMake target a `program:` task runs, whose entry is its `main`.
+        # The CMake target it runs, whose `main` is its entry.
         self.program = None
         # The strings its `main` takes after its name.
         self.args = []
-        self.driver = None
         self.nodes = {}
         self.stack = None
         self.priority = None
         self.ceiling = None
         self.core = None
-        self.device_count = 0
-        self.line_names = []
         self.modes = {}
         self.authority = []
         # Each held authority's node, for a refusal that names its line.
         self.authority_nodes = {}
         self.restart_max = 0
         self.on_request = False
-        # The task a driver listed under its `drivers` runs in, or None for a task of its own.
-        self.hosted = None
-        # The nodes of this task's `drivers`, and the Task of each.
-        self.driver_items = []
-        self.hosts = []
         # Its `budgets`, by kind: (figure, node). The figure each kind takes once admitted, the
         # composition's defaults and the build's applied.
         self.stated = {}
@@ -166,8 +154,6 @@ class Task:
         self.cap_width = None
 
     def label(self):
-        if self.hosted is not None:
-            return "driver `%s` of %s" % (self.name, self.hosted.label())
         if self.name is None:
             return "task %d" % (self.index + 1)
         return "task `%s`" % self.name
@@ -180,7 +166,6 @@ class DynamicDevices:
     def __init__(self, node):
         self.node = node
         self.grants = []
-        self.hosted = None
 
     def label(self):
         return "the composition's `dynamic_devices`"
@@ -343,18 +328,15 @@ def admit_composition(path, text, platform, report, cache, manifest, partition=F
         for index, item in enumerate(items or ()):
             tasks.append(check_task(f, item, index, chip, cluster, board_less, stack,
                                     console=console_device(board, manifest)))
-    for host in list(tasks):
-        for node in host.driver_items:
-            tasks.append(check_hosted(f, node, len(tasks), host, chip, cluster, console_device(board, manifest)))
     dynamic = check_dynamic_devices(f, top, root, chip, cluster, console_device(board, manifest))
-    # A driver inside a task is no task to watch or end on.
-    named = {name: task for name, task in name_tasks(f, tasks).items() if task.hosted is None}
+    named = name_tasks(f, tasks)
     served = serve_endpoints(f, tasks)
     stdout = check_order(f, top, tasks, named, served, shared, manifest)
     check_watched_paths(f, tasks, served, chip, cluster, board, console_device(board, manifest))
     check_restart(f, top, named)
     if chip is not None:
         check_ownership(f, tasks, dynamic, chip, cluster, board, stdout, manifest)
+        check_kernel_console_line(f, tasks, chip, board)
         kernel_pins = check_pins(f, tasks, board, console_device(board, manifest))
         check_pin_lines(f, chip, tasks, cluster, manifest)
     if chip is not None and manifest is not None:
@@ -362,12 +344,9 @@ def admit_composition(path, text, platform, report, cache, manifest, partition=F
         check_enforcement(f, root, tasks, dynamic, chip, cluster, board, manifest, accepts)
         check_memory_type(f, tasks, dynamic, shared, chip, cluster, manifest, accepts)
         dma = check_dma(f, top, tasks, dynamic, chip, cluster, console_device(board, manifest), manifest)
-        check_drivers(f, tasks, manifest)
-        check_watched_drivers(f, tasks)
-        check_console_drivers(f, chip, cluster, board, tasks, stdout, manifest)
         check_uses(f, tasks, served, manifest, chip, board)
         check_priorities(f, tasks, manifest)
-        check_scheduling(f, top, tasks, stdout, manifest)
+        check_scheduling(f, tasks, stdout, manifest)
         init_priority = check_init_priority(f, root, init_priority, init_node, manifest)
         translating = any(unit.page is not None for view, unit in unit_views(chip, cluster))
         sizing = check_supply(f, root, tasks, shared, chip, cluster, manifest, translating, region_size, defaults,
@@ -744,16 +723,11 @@ def check_shared(f, top):
     return shared
 
 
-def check_task(f, item, index, chip, cluster, board_less, base_stack, host=None, console=None):
-    """The Task `item` declares; where `board_less`, an entry task stating no `stack` takes
-    `base_stack`. With `host`, `item` is an entry of that task's `drivers`. `console` is the device
-    path `/raw/console` stands for."""
+def check_task(f, item, index, chip, cluster, board_less, base_stack, console=None):
+    """The Task `item` declares; where `board_less`, one stating no `stack` takes `base_stack`. `console` is
+    the device path `/raw/console` stands for."""
     task = Task(index, item)
-    task.hosted = host
-    if host is not None:
-        values = f.fields(item, "%s driver" % host.label(), HOSTED_FIELDS, ("driver", "serves", "priority"))
-    else:
-        values = f.fields(item, "task %d" % (index + 1), TASK_FIELDS, ("name", "priority"))
+    values = f.fields(item, "task %d" % (index + 1), TASK_FIELDS, ("name", "program", "priority"))
     if values is None:
         return task
     if "name" in values:
@@ -762,60 +736,27 @@ def check_task(f, item, index, chip, cluster, board_less, base_stack, host=None,
     what = task.label()
     task.nodes = values
 
-    runs = [field for field in ("program", "driver") if field in values]
-    if len(runs) > 1:
-        f.refuse(values[runs[1]], "form.exclusive",
-                 "%s has both `%s` and `%s`; it runs one of them" % (what, runs[0], runs[1]))
-    if not runs:
-        f.refuse(item, "form.missing",
-                 "%s needs `program`, a CMake target, or `driver`, one the package ships" % what)
-    program = "program" in values and "driver" not in values
-    if program:
+    if "program" in values:
         task.program = f.name(values["program"], "%s program" % what, PROGRAM_NAME)
-    elif "program" in values:
-        values = dict(values)
-        values.pop("program")
-        task.nodes = values
-    if program:
-        task.entry_name = "main"
-        task.entry = True
-        if "stack" not in values and "driver" not in values and not board_less:
-            f.refuse(item, "form.missing", "%s runs a `program`, so it needs `stack`" % what)
-        elif "stack" not in values and "driver" not in values:
-            task.stack = base_stack
-    if "driver" in values:
-        task.driver = f.name(values["driver"], "%s driver" % what, IDENTIFIER)
-        for field in ("uses", "watches"):
-            if field in values:
-                f.refuse(values[field], "form.inapplicable",
-                         "%s runs a packaged driver, whose descriptor grants it only its own "
-                         "capabilities, so it has no `%s`" % (what, field))
-        if "args" in values:
-            f.refuse(values["args"], "form.inapplicable",
-                     "%s runs a packaged driver, which has no `main` to take them, so it has no `args`" % what)
-    elif "args" in values:
+    if "stack" not in values and not board_less:
+        f.refuse(item, "form.missing", "%s needs `stack`" % what)
+    elif "stack" not in values:
+        task.stack = base_stack
+    if "args" in values:
         task.args = read_args(f, values["args"], what)
-    if "driver" in values:
-        if "stack" in values:
-            f.refuse(values["stack"], "form.inapplicable",
-                     "%s runs a packaged driver, whose stack its metadata states, so it has no `stack`" % what)
     if "stack" in values:
         task.stack = f.integer(values["stack"], "%s stack" % what, 32)
     if "priority" in values:
         task.priority = f.integer(values["priority"], "%s priority" % what, 8)
-    if "ceiling" in values and "driver" in values:
-        f.refuse(values["ceiling"], "form.inapplicable",
-                 "%s runs a packaged driver, whose ceiling is its priority plus its threads' highest "
-                 "offset, so it has no `ceiling`" % what)
-    elif "ceiling" in values:
+    if "ceiling" in values:
         task.ceiling = f.integer(values["ceiling"], "%s ceiling" % what, 8)
         if task.ceiling is not None and task.priority is not None and task.ceiling < task.priority:
             f.refuse(values["ceiling"], "scheduling.ceiling",
                      "%s ceiling %d, the highest priority its threads may take, is below its priority %d, which "
                      "its entry thread runs at; the usual value is the kernel build's top priority"
                      % (what, task.ceiling, task.priority))
-    elif program:
-        f.refuse(item, "form.missing", "%s runs a `program`, so it needs `ceiling`, the highest priority its threads "
+    else:
+        f.refuse(item, "form.missing", "%s needs `ceiling`, the highest priority its threads "
                  "may take; the usual value is the kernel build's top priority" % what)
     if "core" in values:
         core = f.integer(values["core"], "%s core" % what, 16)
@@ -827,7 +768,6 @@ def check_task(f, item, index, chip, cluster, board_less, base_stack, host=None,
 
     if "devices" in values:
         items = f.sequence(values["devices"], "%s devices" % what)
-        task.device_count = len(items or ())
         for node in items or ():
             grant = resolve_grant(f, chip, cluster, task, node, "%s device" % what, console)
             if grant is None:
@@ -838,19 +778,13 @@ def check_task(f, item, index, chip, cluster, board_less, base_stack, host=None,
     if "lines" in values:
         lines = f.mapping(values["lines"], "%s lines" % what)
         for name, (key, value) in (lines or {}).items():
-            if f.name(key, "%s line name" % what, IDENTIFIER) is not None:
-                task.line_names.append((name, key))
+            f.name(key, "%s line name" % what, IDENTIFIER)
             line = resolve_line(f, chip, cluster, task, value, "%s line `%s`" % (what, name), console)
             if line is not None:
                 line.name = name
                 task.lines.append(line)
     if "serves" in values:
         path = endpoint_path(f, values["serves"], "%s served endpoint" % what)
-        if path is not None and amp_port(path) is not None and "driver" in values:
-            f.refuse(values["serves"], "partition.port",
-                     "%s runs a packaged driver, whose descriptor creates the endpoint it serves, so it "
-                     "serves no crossing `%s`" % (what, path))
-            path = None
         if path is not None:
             task.serves = (path, values["serves"])
     if "uses" in values:
@@ -908,23 +842,13 @@ def check_task(f, item, index, chip, cluster, board_less, base_stack, host=None,
             task.restart_max = f.integer(restart["max"], "%s restart max" % what, 8)
     if "start" in values:
         task.on_request = f.enum(values["start"], "%s start" % what, ("init", "on_request")) == "on_request"
-    if "drivers" in values and ("driver" in values or task.on_request):
-        f.refuse(values["drivers"], "form.inapplicable",
-                 "%s runs no `entry` the init starts, so no driver runs as its threads and it has no "
-                 "`drivers`" % what)
-    elif "drivers" in values:
-        task.driver_items = f.sequence(values["drivers"], "%s drivers" % what) or []
     if "budgets" in values:
         task.stated = read_budgets(f, values["budgets"], "%s `budgets`" % what)
     if "caps" in values:
         task.caps = read_caps(f, values["caps"], "%s `caps`" % what)
     if task.on_request:
-        # A task started on request serves the endpoint its creator passes it: a driver's
-        # declaration publishes it as the console, and a program's reports its first receive.
-        for field in ("driver", "serves", "uses", "maps", "devices", "lines", "watches", "restart", "pins",
-                      "args"):
-            if field == "driver" or (field == "serves" and (program or "driver" in values)):
-                continue
+        # It serves the endpoint its creator passes it.
+        for field in ("uses", "maps", "devices", "lines", "watches", "restart", "pins", "args"):
             if field in values:
                 f.refuse(values[field], "form.inapplicable",
                          "%s starts on request, from a creator that passes it what it holds, so the init "
@@ -954,21 +878,6 @@ def read_args(f, node, what):
         else:
             args[-1] = item.value
     return args
-
-
-def check_hosted(f, node, index, host, chip, cluster, console=None):
-    """The Task of entry `node` of `host`'s `drivers`, which runs on `host`'s core."""
-    task = check_task(f, node, index, chip, cluster, False, None, host, console)
-    host.hosts.append(task)
-    if task.driver is None:
-        return task
-    if task.name is None:
-        task.name = task.driver
-        task.name_node = task.nodes.get("driver", node)
-    task.core = host.core
-    if "core" in host.nodes:
-        task.nodes["core"] = host.nodes["core"]
-    return task
 
 
 def check_use(f, node, task, what):
@@ -1126,7 +1035,7 @@ def select_mask(f, task, path, server, manifest, board):
 
 
 def check_uses(f, tasks, served, manifest, chip, board):
-    """A path a program serves is a bus where a use of it names chip selects: each of its uses then names some,
+    """A served path is a bus where a use of it names chip selects: each of its uses then names some,
     that the board wires to it, and its server holds their ports. A use's badge is its chip selects, its number
     among the uses of that bus and the rights it names, whatever its server checks."""
     # The first use of each bus.
@@ -1134,7 +1043,7 @@ def check_uses(f, tasks, served, manifest, chip, board):
     for task in tasks:
         for path in task.use_selects:
             server = served.get(path)
-            if server is not None and server.driver is None:
+            if server is not None:
                 server.serves_bus = True
                 buses.setdefault(path, task)
     for server in tasks:
@@ -1146,8 +1055,6 @@ def check_uses(f, tasks, served, manifest, chip, board):
         for path, node in task.uses:
             server = served.get(path)
             if server is None or amp_port(path) is not None:
-                continue
-            if server.driver is not None and server.catalogue is None:
                 continue
             badge = 0
             for right, right_node in task.use_rights.get(path, ()):
@@ -1171,10 +1078,6 @@ def check_uses(f, tasks, served, manifest, chip, board):
                 badge = (badge | clients[path] << manifest.select_bits
                          | select_mask(f, task, path, server, manifest, board))
                 task.bus_uses.append(path)
-            elif named is not None and server.driver is not None:
-                f.refuse(named[1], "form.inapplicable",
-                         "%s names chip selects of `%s`, which driver `%s` serves and is no bus"
-                         % (task.label(), path, server.driver))
             task.use_badges[path] = badge
 
 
@@ -1416,7 +1319,6 @@ def check_pin_lines(f, chip, tasks, cluster, manifest):
     if manifest is not None:
         here = node_cluster(chip, cluster, manifest.amp_node)
     for task in tasks:
-        holder = task.hosted or task
         for line in task.lines:
             if line.pin is None:
                 continue
@@ -1426,7 +1328,7 @@ def check_pin_lines(f, chip, tasks, cluster, manifest):
                          "`%s` of %s: the pins of chip `%s` interrupt its `%s` cluster alone, and this node runs on `%s`, "
                          "so the line would never fire" % (line.path, task.label(), chip.name, reached, here))
                 continue
-            if line.pin not in holder.pins:
+            if line.pin not in task.pins:
                 f.refuse(line.node, "ownership.pin",
                          "`%s` of %s is the line of a pin it does not hold: name it in its `pins`, or grant it "
                          "the device whose pin it is" % (line.path, task.label()))
@@ -1572,11 +1474,7 @@ def check_watched_paths(f, tasks, served, chip, cluster, board, console):
             task.watched[path] = server
             if server is task:
                 f.refuse(node, "order.forward", "%s watches `%s`, which it serves itself" % (task.label(), path))
-            elif server.hosted is not None and server.hosted is not task:
-                f.refuse(node, "order.hosted",
-                         "%s watches `%s`, which %s serves, and only the threads of the task a driver runs in "
-                         "reach it" % (task.label(), path, server.label()))
-            elif server.hosted is None and server.index >= task.index:
+            elif server.index >= task.index:
                 f.refuse(node, "order.forward",
                          "%s watches `%s`, which %s serves on line %d, not above it"
                          % (task.label(), path, server.label(), line_of(server.serves[1])))
@@ -1587,18 +1485,6 @@ def check_watched_paths(f, tasks, served, chip, cluster, board, console):
             else:
                 # A use of a server started on request is refused on its own.
                 server.watchers.append((task, bit))
-
-
-def check_watched_drivers(f, tasks):
-    """Whether each driver serving a watched path signals its watchers."""
-    for server in tasks:
-        if server.catalogue is None or server.catalogue.events:
-            continue
-        for task, bit in server.watchers:
-            path, node = task.watches[bit]
-            f.refuse(node, "form.inapplicable",
-                     "%s watches `%s`, and driver `%s`, which serves it, signals no watcher; its end is watched "
-                     "under its task's name" % (task.label(), path, server.driver))
 
 
 def watch_device(f, task, path, node, grant, chip, cluster, board, tasks):
@@ -1679,12 +1565,6 @@ def check_order(f, top, tasks, named, served, shared, manifest):
             server = served.get(path)
             if server is None:
                 f.refuse(node, "order.undeclared", "%s uses `%s`, which no task serves" % (task.label(), path))
-            elif server.hosted is not None and server.hosted is not task:
-                f.refuse(node, "order.hosted",
-                         "%s uses `%s`, which %s serves, and only the threads of the task a driver runs in "
-                         "reach it" % (task.label(), path, server.label()))
-            elif server.hosted is not None:
-                continue
             elif server.index >= task.index:
                 f.refuse(node, "order.forward",
                          "%s uses `%s`, which %s serves on line %d, not above it"
@@ -1996,8 +1876,7 @@ def choose_lines(*lines):
 
 
 def check_pins(f, tasks, board, console):
-    """Gives each task its pins: those of every board device over a raw device it or a driver it
-    hosts holds, and those it names. A pin has one holder, the kernel being one: `console` is the
+    """Gives each task its pins: those of every board device over a raw device it holds, and those it names. A pin has one holder, the kernel being one: `console` is the
     device it drives here. Returns the pins the kernel holds, each with why."""
     kernel = {}
     if console == board.console and not any(grant.path == console for task in tasks for grant in task.grants):
@@ -2007,7 +1886,6 @@ def check_pins(f, tasks, board, console):
         kernel[pin] = "the board keeps for the system (%s)" % reason
     held = {}
     for task in tasks:
-        holder = task.hosted or task
         found = [(pin, node, "") for pin, node in task.named_pins]
         for grant in task.grants:
             for row in board.devices:
@@ -2017,12 +1895,12 @@ def check_pins(f, tasks, board, console):
         for pin, node, row in found:
             if pin in kernel:
                 f.refuse(node, "ownership.pin",
-                         "%s holds pin `%s`%s, which %s" % (holder.label(), pin, row, kernel[pin]))
-            elif held.setdefault(pin, (holder, node))[0] is not holder:
+                         "%s holds pin `%s`%s, which %s" % (task.label(), pin, row, kernel[pin]))
+            elif held.setdefault(pin, (task, node))[0] is not task:
                 f.refuse(node, "ownership.pin", "%s holds pin `%s`%s, which %s holds on line %d"
-                         % (holder.label(), pin, row, held[pin][0].label(), line_of(held[pin][1])))
+                         % (task.label(), pin, row, held[pin][0].label(), line_of(held[pin][1])))
             else:
-                holder.pins.setdefault(pin, node)
+                task.pins.setdefault(pin, node)
     return kernel
 
 
@@ -2037,43 +1915,6 @@ def console_device(board, manifest):
         if own is not None and own < len(manifest.amp_consoles) and manifest.amp_consoles[own] != "none":
             console = manifest.amp_consoles[own]
     return console
-
-
-def check_console_drivers(f, chip, cluster, board, tasks, stdout, manifest):
-    """Each packaged driver that takes the console here, where it has a device window, holds the console
-    device and only its lines."""
-    console = console_device(board, manifest)
-    if console is None:
-        return
-    numbers = console_lines(chip, cluster, console)
-    for task in tasks:
-        driver = task.catalogue
-        if driver is None or not takes_console(task, stdout) or not driver.windows:
-            continue
-        if not any(grant.path == console for grant in task.grants):
-            f.refuse(task.nodes.get("devices", task.nodes.get("driver", task.node)), "ownership.console",
-                     "%s runs console driver `%s` and holds no `%s`, the console device the kernel hands over"
-                     % (task.label(), task.driver, console))
-        for held in task.lines:
-            if held.line not in numbers:
-                f.refuse(held.node, "ownership.console",
-                         "%s runs console driver `%s` and holds line `%s`, which is no line of `%s`, the "
-                         "console device; `/raw/console/<line>` names one" % (task.label(), task.driver,
-                                                                            held.path, console))
-
-
-def console_lines(chip, cluster, console):
-    """The line numbers of the console device, as the cluster numbers them."""
-    parts = console.split("/")
-    device = chip.devices.get(parts[2])
-    if device is None:
-        return set()
-    first = chip.line_offsets.get(cluster, 0)
-    if device.count is not None and len(parts) == 4:
-        k = index_below(parts[3], device.count)
-        if k is not None:
-            first = first + k
-    return set(number + first for number in device.sources.values())
 
 
 def gate_unit(chip, task_views, a, b):
@@ -2192,11 +2033,10 @@ def check_window_encoding(f, holder, grant, chip, cluster, manifest, silent):
 def foreign_pins(chip, board, tasks, grant):
     """[what] of each pin the window of `grant` drives, its holder does not hold, and the board or another
     task uses."""
-    holder = getattr(grant.task, "hosted", None) or grant.task
     held = {pin: task for task in tasks for pin in task.pins}
     foreign = []
     for pin in sorted(chip.pins or {}):
-        if chip.gpio_window(pin) != grant.path or held.get(pin) is holder:
+        if chip.gpio_window(pin) != grant.path or held.get(pin) is grant.task:
             continue
         if pin in held:
             foreign.append("`%s`, %s's" % (pin, held[pin].label()))
@@ -2266,6 +2106,20 @@ def kernel_console_channel(chip, board, tasks):
             if grant.path == board.console:
                 return None
     return (device.name, board.console)
+
+
+def check_kernel_console_line(f, tasks, chip, board):
+    """Refuses the line the kernel holds for its console to a task that names it in its `lines`."""
+    kernel = kernel_console_channel(chip, board, tasks)
+    if kernel is None or not chip.devices[kernel[0]].sources:
+        return
+    held = "/raw/%s/%s" % (kernel[0], next(iter(chip.devices[kernel[0]].sources)))
+    for task in tasks:
+        for line in task.lines:
+            if line.path == held:
+                f.refuse(line.node, "ownership.kernel",
+                         "%s takes `%s`, which the kernel holds for its console `%s`"
+                         % (task.label(), held, kernel[1]))
 
 
 def check_enforcement(f, root, tasks, dynamic, chip, cluster, board, manifest, accepts):
@@ -2352,17 +2206,6 @@ def check_memory_type(f, tasks, dynamic, shared, chip, cluster, manifest, accept
         if grant.device.bus_master and master is None:
             master = grant
     accepted = [name for name, node in accepts]
-    for task in tasks:
-        driver = manifest.drivers.get(task.driver)
-        if driver is None or driver.block_cache != "uncached":
-            continue
-        for view, unit in unit_views(chip, cluster):
-            if nocache_support(chip, unit, manifest) == NOCACHE_REFUSED:
-                f.refuse(task.nodes["driver"], "memory.uncached",
-                         "%s runs driver `%s`, whose ring block is `uncached`, which the unit of %s cannot "
-                         "program over the part's data cache, its descriptor carrying no memory type"
-                         % (task.label(), task.driver, view_name(chip, view)))
-                break
     for region in shared.values():
         if (region.partition and manifest.amp_window is not None and region.cache is not None
                 and region.cache != manifest.amp_share_cache):
