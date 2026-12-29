@@ -23,6 +23,8 @@ tasks:
 
   - name: server
     program: budgetwit_peer
+    # Past the 64 bytes the library packs on a short frame, on 32 bits too.
+    args: [server, /dev/uart1, "", "115200", "two \"words\" \\ ??/7", "caf\u00e9", /svc/a_path_that_only_the_program_reads]
     priority: 11
     ceiling: 11
     core: 0

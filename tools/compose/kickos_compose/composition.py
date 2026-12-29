@@ -13,14 +13,16 @@ from .descriptions import (
 from .manifest import AUTHORITIES, read_manifest
 from .region import ram_size
 from .supply import FarStdout, check_drivers, check_priorities, check_scheduling, check_supply, takes_console
-from .subset import FILE_NAME, IDENTIFIER, PIN, PROGRAM_NAME, File, Report, index_below, line_of, read_utf8
+from .subset import (
+    FILE_NAME, IDENTIFIER, NULLS, PIN, PROGRAM_NAME, File, Report, index_below, kind_name, line_of, read_utf8,
+)
 
 COMPOSITION_VERSIONS = (1,)
 COMPOSITION_FIELDS = ("version", "board", "cluster", "stdout", "ends", "accepts", "heap", "init", "budgets", "caps",
                       "reserve", "shared", "tasks", "dynamic_devices", "boot")
 INIT_FIELDS = ("priority",)
 TASK_FIELDS = (
-    "name", "program", "driver", "stack", "priority", "ceiling", "core", "devices", "lines", "serves", "uses",
+    "name", "program", "args", "driver", "stack", "priority", "ceiling", "core", "devices", "lines", "serves", "uses",
     "maps", "watches", "authority", "accepts", "restart", "start", "drivers", "budgets", "caps", "pins",
 )
 # A declaration's capability tables: the width each thread takes where its spawn asks none, and the
@@ -32,6 +34,13 @@ BUDGET_BITS = 32
 CORES = 32
 # A packaged driver listed under a task's `drivers`, which runs as threads of that task.
 HOSTED_FIELDS = ("name", "driver", "priority", "devices", "lines", "serves", "accepts")
+# What YAML reads a plain scalar as.
+YAML_STRING = "tag:yaml.org,2002:str"
+YAML_KINDS = {
+    "tag:yaml.org,2002:int": "a number", "tag:yaml.org,2002:float": "a number",
+    "tag:yaml.org,2002:bool": "a boolean", "tag:yaml.org,2002:timestamp": "a date",
+}
+SURROGATE = re.compile("[\ud800-\udfff]")
 USE_FIELDS = ("path", "chip_selects", "rights")
 # The chip select of a device nothing selects.
 NO_SELECT = "none"
@@ -119,6 +128,8 @@ class Task:
         self.entry_name = None
         # The CMake target a `program:` task runs, whose entry is its `main`.
         self.program = None
+        # The strings its `main` takes after its name.
+        self.args = []
         self.driver = None
         self.nodes = {}
         self.stack = None
@@ -755,6 +766,11 @@ def check_task(f, item, index, chip, cluster, board_less, base_stack, host=None,
                 f.refuse(values[field], "form.inapplicable",
                          "%s runs a packaged driver, whose descriptor grants it only its own "
                          "capabilities, so it has no `%s`" % (what, field))
+        if "args" in values:
+            f.refuse(values["args"], "form.inapplicable",
+                     "%s runs a packaged driver, which has no `main` to take them, so it has no `args`" % what)
+    elif "args" in values:
+        task.args = read_args(f, values["args"], what)
     if "driver" in values:
         if "stack" in values:
             f.refuse(values["stack"], "form.inapplicable",
@@ -879,7 +895,8 @@ def check_task(f, item, index, chip, cluster, board_less, base_stack, host=None,
     if task.on_request:
         # A task started on request serves the endpoint its creator passes it: a driver's
         # declaration publishes it as the console, and a program's reports its first receive.
-        for field in ("driver", "serves", "uses", "maps", "devices", "lines", "watches", "restart", "pins"):
+        for field in ("driver", "serves", "uses", "maps", "devices", "lines", "watches", "restart", "pins",
+                      "args"):
             if field == "driver" or (field == "serves" and (program or "driver" in values)):
                 continue
             if field in values:
@@ -887,6 +904,30 @@ def check_task(f, item, index, chip, cluster, board_less, base_stack, host=None,
                          "%s starts on request, from a creator that passes it what it holds, so the init "
                          "grants it nothing and it has no `%s`" % (what, field))
     return task
+
+
+def read_args(f, node, what):
+    """The strings of an `args` list. Only what `main` could not be handed is refused."""
+    args = []
+    for item in f.sequence(node, "%s args" % what) or ():
+        where = "%s argv[%d]" % (what, len(args) + 1)
+        args.append("")
+        if not isinstance(item, ScalarNode):
+            f.refuse(item, "form.type", "%s must be a string, not %s" % (where, kind_name(item)))
+        elif item.style is None and item.value in NULLS:
+            f.refuse(item, "form.type",
+                     "%s must be a string, not %s; an empty string is written \"\"" % (where, kind_name(item)))
+        elif item.tag != YAML_STRING:
+            f.refuse(item, "form.type",
+                     "%s is `%s`, which YAML reads as %s; an argument is a string, so quote it: \"%s\""
+                     % (where, item.value, YAML_KINDS.get(item.tag, "no string"), item.value))
+        elif "\0" in item.value:
+            f.refuse(item, "form.text", "%s holds a NUL, which ends the string `main` reads" % where)
+        elif SURROGATE.search(item.value):
+            f.refuse(item, "form.text", "%s holds half of a surrogate pair, which UTF-8 does not carry" % where)
+        else:
+            args[-1] = item.value
+    return args
 
 
 def check_hosted(f, node, index, host, chip, cluster, console=None):

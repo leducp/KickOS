@@ -613,6 +613,17 @@ def spare_named_by(field):
             "    priority: 2\n    ceiling: 2\n    %s\n" % field)
 
 
+def sensor_args(text):
+    """The XMC golden's `sensor` taking `args: <text>`."""
+    return ("    program: sensor\n", "    program: sensor\n    args: %s\n" % text)
+
+
+# The kernel build's bounds on a task's argv.
+def argv_bounds(strings, size):
+    return ("  KICKOS_MAX_SPAWN_GRANTS: 6\n",
+            "  KICKOS_MAX_SPAWN_GRANTS: 6\n  KICKOS_MAX_ARGC: %d\n  KICKOS_ARGV_MAX: %d\n" % (strings, size))
+
+
 # The XMC golden's SPI bus service listed under `drivers` of its one client, `sensor`.
 XMC_HOSTED = [
     ("  - name: spi0\n    driver: xmcssc\n    devices: [/raw/usic0/ch1]\n    lines: { irq: /raw/usic0/sr1 }\n"
@@ -813,6 +824,20 @@ COMPOSITION_ARMS = [
     ("order.undeclared", "qemu-arm64.yaml", [("maps: { /shm/history: ro }", "maps: { /shm/histories: ro }")], False),
     ("order.undeclared", "qemu-arm64.yaml", [("ends: never", "ends: main")], False),
     ("restart.ends", "qemu-arm64.yaml", [("ends: never", "ends: sensor")], True),
+    (None, "xmc4800-relax.yaml", [sensor_args('[/dev/uart1, -v, yes, "115200", \'true\', "", "a b", "\\u00e9\\n"]')], False),
+    (None, "xmc4800-relax.yaml", [sensor_args("[]")], False),
+    ("form.type", "xmc4800-relax.yaml", [sensor_args("/dev/uart1")], False),
+    ("form.type", "xmc4800-relax.yaml", [sensor_args("[[/dev/uart1]]")], False),
+    ("form.type", "xmc4800-relax.yaml", [sensor_args("[115200]")], False),
+    ("form.type", "xmc4800-relax.yaml", [sensor_args("[1.5]")], False),
+    ("form.type", "xmc4800-relax.yaml", [sensor_args("[true]")], False),
+    ("form.type", "xmc4800-relax.yaml", [sensor_args("[2026-12-29]")], False),
+    ("form.type", "xmc4800-relax.yaml", [sensor_args("[~]")], False),
+    ("form.text", "xmc4800-relax.yaml", [sensor_args('["a\\0b"]')], False),
+    ("form.text", "xmc4800-relax.yaml", [sensor_args('["\\ud800"]')], False),
+    ("form.inapplicable", "xmc4800-relax.yaml", [("    driver: xmcssc\n", "    driver: xmcssc\n    args: [/dev/spi0]\n")], False),
+    ("form.inapplicable", "qemu-arm64.yaml",
+     [(ON_REQUEST[0], ON_REQUEST[1].replace("    start: on_request\n", "    start: on_request\n    args: [a]\n"))], True),
     (None, "qemu-arm64.yaml", [ON_REQUEST], False),
     (None, "qemu-arm64.yaml", [ON_REQUEST_SERVING], False),
     ("form.inapplicable", "qemu-arm64.yaml",
@@ -885,7 +910,7 @@ COMPOSITION_ARMS = [
 # A manifest as tools/manifest/genmanifest.py writes it, beside a copy of platform/.
 MANIFEST = """version: 1
 abi:
-  table: 11
+  table: 12
   cap_reserved: 1
   cap_chunk: 8
   cap_width_max: 248
@@ -1336,6 +1361,13 @@ ADMISSION_ARMS = [
     (None, "xmc4800-relax.yaml", [("heap: 16384\n", "heap: 16384\ncaps: { width: 8 }\n")],
      [("  KICKOS_MAX_SPAWN_GRANTS: 6\n", "  KICKOS_MAX_SPAWN_GRANTS: 8\n"),
       ("{ name: bus, priority: 0, stack: default, caps: 4 }", "{ name: bus, priority: 0, stack: default, caps: 7 }")], False),
+    # Three strings and 7 + 11 + 9 bytes, the name and every NUL counted.
+    (None, "xmc4800-relax.yaml", [sensor_args("[/dev/uart1, /svc/gps]")], [argv_bounds(3, 27)], False),
+    ("supply.args", "xmc4800-relax.yaml", [sensor_args("[/dev/uart1, /svc/gps]")], [argv_bounds(2, 27)], False),
+    ("supply.args", "xmc4800-relax.yaml", [sensor_args("[/dev/uart1, /svc/gps]")], [argv_bounds(3, 26)], False),
+    # In UTF-8, two bytes to the letter.
+    (None, "xmc4800-relax.yaml", [sensor_args('["\\u00e9"]')], [argv_bounds(2, 10)], False),
+    ("supply.args", "xmc4800-relax.yaml", [sensor_args('["\\u00e9"]')], [argv_bounds(2, 9)], False),
     ("supply.stack", "xmc4800-relax.yaml", [("    stack: 2048\n    priority: 9\n", "    stack: 2056\n    priority: 9\n")], [], False),
     (None, "xmc4800-relax.yaml", [("    stack: 2048\n    priority: 9\n", "    stack: 2064\n    priority: 9\n")], [], False),
     ("supply.stack", "xmc4800-relax.yaml", [("    stack: 2048\n    priority: 9\n", "    stack: 4112\n    priority: 9\n")], [], False),
@@ -1445,7 +1477,7 @@ ADMISSION_ARMS = [
 # Minimal pairs on MANIFEST.
 MANIFEST_ARMS = [
     ("form.unknown-field", [("version: 1\n", "version: 1\nkernel: 0.5.1\n")], False),
-    ("form.unknown-field", [("  table: 11\n", "  table: 11\n  lookups: 1\n")], False),
+    ("form.unknown-field", [("  table: 12\n", "  table: 12\n  lookups: 1\n")], False),
     ("form.unknown-field", [("  arch: armv7m\n", "  arch: armv7m\n  fpu: true\n")], False),
     ("form.unknown-field", [("    nodes: 2\n", "    nodes: 2\n    peers: [1]\n")], False),
     ("form.unknown-field", [("  enforced: true\n", "  enforced: true\n  unit: pmsav7\n")], False),
@@ -1485,7 +1517,7 @@ MANIFEST_ARMS = [
     ("form.enum", [("window_rule: pow2", "window_rule: napot")], False),
     ("form.enum", [("posture: retain", "posture: publish")], False),
     ("form.version", [("version: 1\n", "version: 2\n")], False),
-    ("form.version", [("  table: 11\n", "  table: 9\n")], False),
+    ("form.version", [("  table: 12\n", "  table: 9\n")], False),
     ("manifest.block-cache", [("    block: none\n    block_cache: cached\n", "    block: none\n    block_cache: uncached\n")],
      False),
     (None, [("    block: 1024\n    block_cache: cached\n", "    block: 1024\n    block_cache: uncached\n")], False),
@@ -1505,7 +1537,7 @@ MANIFEST_ARMS = [
     ("form.integer", [("    endpoints: 1\n    notifications: 1\n    block: 1024\n",
                        "    endpoints: 1\n    notifications: 1\n    block: 1_024\n")], False),
     ("form.integer", [("{ name: uartirq, priority: 1,", "{ name: uartirq, priority: -1,")], False),
-    ("form.range", [("  table: 11\n", "  table: 0x10000\n")], False),
+    ("form.range", [("  table: 12\n", "  table: 0x10000\n")], False),
     ("form.range", [("  thread_windows: 4\n", "  thread_windows: 256\n")], False),
     ("form.name", [("  board: xmc4800-relax\n", "  board: XMC4800\n")], False),
     ("form.name", [("    lines: [irq]\n    triggers: [edge]\n    entry: [notify, \"line:0\", ep, doorbell]\n    threads:\n      - { name: uartirq",

@@ -1586,7 +1586,8 @@ feeds the slave app.
   `decl_start`, `kickos_task_entry`, and its argument is a `struct kos_task_args` at the top of
   its own stack: argc, the declaration's number, the shared block `params.block` names, the argv
   vector and its strings. The library packs argv into bytes, each string named by its offset, at most
-  `KICKOS_MAX_ARGC` strings and `KICKOS_ARGV_MAX` bytes; with no argv it is `{ instance name }`. The
+  `KICKOS_MAX_ARGC` strings and `KICKOS_ARGV_MAX` bytes; with no argv it is the instance's name, then
+  the `args` its composition states, which the table holds already packed. The
   kernel copies the bytes once, onto that stack, and refuses a string that starts or ends outside
   them (`-KOS_EINVAL`); the image's entry turns the offsets into addresses. A declaration naming a ready
   endpoint takes it from `params.caps`, so a `KOS_WATCH_TASK` watch reports a first receive on it

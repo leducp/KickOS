@@ -326,7 +326,8 @@ run-time windows being admitted by the protection unit alone.
 A task has a `name`; exactly one of `program` (a
 CMake target, an executable whose `main` is the task's entry; `main` names the executable
 linking the system, or the target `kickos_compose(... DEFAULT <target>)` names) and `driver` (a
-driver the package ships); `stack` and `priority`; on a `program` task `ceiling`, the highest
+driver the package ships); on a `program` task `args`, the strings its `main` takes after its name
+(*What a program is told*, below); `stack` and `priority`; on a `program` task `ceiling`, the highest
 priority the task's threads may take, at least its `priority` and within the kernel build's range,
 a packaged driver's being derived instead; optionally `core`; `devices`, a list of
 device paths, each a register window or a port range, so one task can hold a DMA engine beside
@@ -343,8 +344,8 @@ limitations it runs with; `budgets`, its own figure per budget kind, refused bel
 composition shows it holding; `caps`, its own `width` and `slots`, the slots refused below its
 threads at that width; `restart: { max: N }`; and `start`, `init` (the default: the init starts
 it) or `on_request`: a creator holding `AUTH_TASKS` starts it with `kos_task_create`, and it holds
-only what that creator passes, so it takes no `uses`, `maps`, `devices`, `lines`, `watches` or
-`restart` and is never `ends`. The one `driver` it may run takes the console and holds no window and
+only what that creator passes, its argv included, so it takes no `args`, `uses`, `maps`, `devices`,
+`lines`, `watches` or `restart` and is never `ends`. The one `driver` it may run takes the console and holds no window and
 no line, and `serves` the endpoint its creator passes it: the kernel console serves until that
 creator hands it over on the endpoint (`kos_console_publish`), just ahead of the create, `stdout`
 stays `kernel`, and no other task takes the console beside it. A `program` may `serves` too: the create takes the
@@ -405,6 +406,21 @@ listed driver has no `restart`, is never `ends`, and is watched by its own task 
 it serves: it lives and dies with its task,
 and the end of any of its threads that waits on one of its roles, by any cause, fails the task with
 `KOS_EXIT_FAULT`.
+
+**What a program is told.** `args` is a list of strings, handed to `main` as a command line is:
+
+```yaml
+- name: gps
+  program: uart
+  args: [/dev/uart1, /svc/gps]
+```
+
+The program's `main` gets `argc` 3 and `argv` `{ "gps", "/dev/uart1", "/svc/gps" }`. `argv[0]` is
+always the task's name, alone without `args`, and `argv[argc]` is null. A restarted task gets the same
+strings again. The tool reads nothing in them: it does not check that a path exists, and a path here
+gives no right to it, which `devices`, `serves` and `uses` do. A number, a boolean or a date is quoted,
+as `"115200"`, or refused, since YAML would not read it as a string. The task's stack holds a copy of
+the strings, and a board's link refuses a stack too small for them.
 
 **What a task watches.** Each entry of `watches` is one bit of the task's notification `/init/events`,
 the first entry bit 0, and `kos_notify_wait` waits for any of them at once. There is no other wait
@@ -529,13 +545,14 @@ Each refusal names the rule it breaks, the rules of each class listed after it:
   `enforcement.*`.
 - **Supply**: counts against the kernel's pools, per-task budgets and capability supply, each
   refusal naming the Kconfig knob that would have to grow; a task's capability-bearing grants,
-  all delegated at its spawn, against `KICKOS_MAX_SPAWN_GRANTS`; on a region board the init's
+  all delegated at its spawn, against `KICKOS_MAX_SPAWN_GRANTS`; a task's name and `args` against
+  `KICKOS_MAX_ARGC` strings and `KICKOS_ARGV_MAX` bytes, each final NUL counted; on a region board the init's
   self-grants against what root's region set holds past its static regions and its stack, and
   its reservations against the RAM owner table size where the build enforces its unit; on a
   translating board each address space's range records, the init's and each task's, against
   `KICKOS_ASPACE_RANGES`; on a region board, the init's blocks, shared regions, ring blocks and
   stacks against the RAM the arena is carved from, the link checking the arena itself.
-  `supply.pool`, `supply.budget`, `supply.cap-table`, `supply.spawn-grants`, `supply.stack`,
+  `supply.pool`, `supply.budget`, `supply.cap-table`, `supply.spawn-grants`, `supply.stack`, `supply.args`,
   `supply.init-windows`, `supply.reservations`, `supply.ranges`, `supply.arena`, `supply.ram-bytes`, `supply.size`;
   a second driver with a ring block under one task's `drivers`, or one on a build that
   translates, `supply.hosted-block`; on a chip that holds one task, a second task beside the
@@ -598,7 +615,8 @@ header    magic u32, version u16, flags u16 (ends: never / on a task),
           ends_task u16, task_count u16, grant_count u16, ref_count u16, region_count u16,
           pin_count u16, strings_size u32, init_priority u8 (the init's `priority`),
           rsv0 u8[7] (zero); the arrays follow in this order:
-          task[], grant[], ref[], region[], pin[] (each a pin's number, u16), then the strings
+          task[], grant[], ref[], region[], pin[] (each a pin's number, u16), then the strings,
+          then each task's args
 
 task      name u32, block u32 (a packaged driver's ring block in bytes, or 0),
           entry (a pointer: user code, or a packaged driver's instance),
@@ -617,6 +635,7 @@ task      name u32, block u32 (a packaged driver's ring block in bytes, or 0),
           program u32 (a program task's program, a string the init finds it by, or
           0xFFFFFFFF for the executable's own),
           first_pin u16, pin_count u16      -> pin[]: the pins the init gives it
+          args u32 (its args, in bytes from the header, or 0 for its name alone)
 
 grant     kind u8 (endpoint_serve, endpoint_use, notification, window, ports, region, line,
           status, port, endpoint_hosted: the endpoint of hosted driver `target`, passed to its
@@ -636,6 +655,8 @@ grant     kind u8 (endpoint_serve, endpoint_use, notification, window, ports, re
 ref       task u16
 region    name u32, size u32, flags u8 (uncached)
 strings   the names, NUL-terminated
+args      its argv as kos_task_create gives it to the kernel, in words of the machine: the count
+          and size, each string's offset and a zero, then the strings
 ```
 
 The composition's `heap` is not in the table: the link carries it.
@@ -703,7 +724,7 @@ installed beside the package's CMake files, where `kickos_compose` finds it.
 | `abi` | `table`, the version of the emitted table's layout; `cap_reserved`, the capability indices the kernel reserves in every table; `symbol_prefix`, what the link spells before a C name, `""` or rx-elf's `_` | declared in `cmake/manifest.cmake`, `KICKOS_CAP_FIRST_DYNAMIC` in `cmake/cap_geometry.cmake`, and the prefix in the toolchain file of an ABI that adds one |
 | `target` | board, chip, arch; cores, kernel cores; on an AMP node, its node, the partition's nodes, its ports and the bytes of its user share | the resolved Kconfig, and the node and port list as `tools/kconfig/genconfig.py` derives them |
 | `protection` | whether the build enforces its unit; the window rule, `pow2` (a power of two, naturally aligned), `granule` (a multiple of the smallest window, 16 bytes on a region build whose seam states no unit) or `none` (a translating build, whose page is its chip file's), and the smallest window, as the seams state them whether or not the build enforces, the kernel rounding every arena block and checking every device window by them either way; `KICKOS_MAX_THREAD_WINDOWS` as `thread_windows`; whether a fault ends its task rather than the system, as `fault_isolation` | `KICKOS_MEMORY_ENFORCED`, `KICKOS_FAULT_ISOLATION`, `KICKOS_HAVE_ASPACE`, the chip file's region rule, and the resolved Kconfig |
-| `pools` | every `KICKOS_MAX_*` but `KICKOS_MAX_THREAD_WINDOWS`, every `KICKOS_BUDGET_*` default, `KICKOS_MAX_SPAWN_GRANTS`, the RAM owner table size, `KICKOS_ASPACE_RANGES` | the resolved Kconfig |
+| `pools` | every `KICKOS_MAX_*` but `KICKOS_MAX_THREAD_WINDOWS`, `KICKOS_ARGV_MAX`, every `KICKOS_BUDGET_*` default, `KICKOS_MAX_SPAWN_GRANTS`, the RAM owner table size, `KICKOS_ASPACE_RANGES` | the resolved Kconfig |
 | `threads` | the priority range; `KICKOS_MIN_STACK_SIZE` as `min_stack`; `KICKOS_USER_STACK_SIZE`, the stack a runtime spawn defaults to, as `user_stack`; the idle and root stacks; `KICKOS_STACK_ALIGN` as `stack_align`; `stack_stride`, the block every stack is where the thread pointer is SP masked, or `none` | declared in `cmake/sched_geometry.cmake` and `cmake/stack_geometry.cmake`, the stride as the top-level `CMakeLists.txt` derives it, and the resolved Kconfig |
 | `descriptions` | the board's chip and board files, by their path beside the manifest, on a board that has them; admission and emission against the manifest read the board and chip there and nowhere else | `platform/<chip>/<board>.yaml` and its chip file, copied beside the manifest |
 | `default` | `composition`, the board's default composition, by its path beside the manifest, on a board that has one, which needs its descriptions | `boards/<board>/composition.yaml`, copied beside the manifest |

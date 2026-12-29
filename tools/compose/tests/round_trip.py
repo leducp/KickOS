@@ -51,6 +51,8 @@ VARIANTS = [
         ("ends: never", "ends: health"),
         ("heap: 65536\n", "heap: 65536\ninit: { priority: 5 }\n"),
         ("    watches: [sensor]\n", "    watches: [sensor]\n    authority: [system, memory]\n"),
+        ("    program: sensor\n", "    program: sensor\n    args: [/dev/uart1, \"\", 'two \"words\" \\ ??/7', \"\\u00e97\"]\n"),
+        ("    program: main\n", "    program: main\n    args: [-v]\n"),
     ], None),
     # Node 0 of a partition, emitted with the node 1 composition PARTNERS names.
     ("qemu-arm64.yaml", "qemu-arm64-node.yaml", ARM64_UNPINNED + [
@@ -130,6 +132,12 @@ EXPECTED = {
     ],
     "qemu-arm64-variant.yaml": [
         ("task", {"name": "health"}, {"authority": "memory,system"}),
+        ("arg", {"task": "0", "#": "0"}, {"text": "sensor"}),
+        ("arg", {"task": "0", "#": "1"}, {"text": "/dev/uart1"}),
+        ("arg", {"task": "0", "#": "2"}, {"text": ""}),
+        ("arg", {"task": "0", "#": "3"}, {"text": "two \"words\" \\ ??/7"}),
+        ("arg", {"task": "0", "#": "4"}, {"text": "\u00e97"}),
+        ("arg", {"task": "1", "#": "1"}, {"text": "-v"}),
         ("grant", {"path": "/raw/gpio"}, {"base": "0x9030000", "size": "0x1000", "window": "1"}),
         ("grant", {"kind": "line"}, {"window": "none", "cap_slot": "cap0+0"}),
         ("grant", {"kind": "line"}, {"path": "/raw/virtio/3/irq", "line": "51", "line_index": "0"}),
@@ -158,6 +166,9 @@ def records(dump):
         words = line.split(" ")
         if words[0] == "string":
             found.append(("string", {"offset": words[1], "text": " ".join(words[2:])}))
+            continue
+        if words[0] == "arg":
+            found.append(("arg", {"task": words[1], "#": words[2], "text": " ".join(words[3:])}))
             continue
         fields = {}
         for word in words[1:]:

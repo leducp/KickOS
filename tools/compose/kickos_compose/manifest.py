@@ -33,7 +33,7 @@ THREAD_FIELDS = ("priority", "min_stack", "user_stack", "idle_stack", "root_stac
 INIT_FIELDS = ("status_record_size", "private_record_size", "free_regions")
 THREAD_ENTRY_FIELDS = ("name", "priority", "stack", "caps")
 # The layouts of the emitted table emit.py writes.
-TABLE_LAYOUTS = (11,)
+TABLE_LAYOUTS = (12,)
 
 
 class BudgetKind:
@@ -226,8 +226,8 @@ def check_manifest(path, text, report):
         for name, (key, value) in (pools or {}).items():
             if not is_pool(name):
                 f.refuse(key, "form.unknown-field",
-                         "`pools` has no field `%s`; it holds every KICKOS_MAX_* but %s, and "
-                         "KICKOS_ASPACE_RANGES" % (name, WINDOWS_KNOB))
+                         "`pools` has no field `%s`; it holds every KICKOS_MAX_* but %s, "
+                         "KICKOS_ASPACE_RANGES and KICKOS_ARGV_MAX" % (name, WINDOWS_KNOB))
                 continue
             manifest.pools[name] = f.integer(value, "pool `%s`" % name, 32)
     if "budgets" in top:

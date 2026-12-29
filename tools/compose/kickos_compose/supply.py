@@ -3,12 +3,15 @@
 #
 # docs/design-m10-composition.md, "What one task costs", counted against the manifest.
 
+from .descriptions import ADDRESS_BITS
 from .region import ArenaModel, RangeModel, ram_align, ram_size, range_align, range_size
 
 U32 = 0xFFFFFFFF
 # The ranges every address space opens with, its image's text and data
 # (kernel/include/kickos/vrange.h, VR_IMAGE_SLOTS).
 IMAGE_RANGES = 2
+# The words of struct kos_task_args ahead of its argv (<kickos/sys/abi.h>).
+ARGS_HEAD_WORDS = 3
 
 
 def check_drivers(f, tasks, manifest, chip, board):
@@ -693,6 +696,7 @@ def check_supply(f, root, tasks, shared, chip, cluster, manifest, translating, r
                      "%s starts driver `%s` with %d capabilities, and the init stages at most %d, so "
                      "KICKOS_MAX_SPAWN_GRANTS would have to grow" % (task.label(), task.driver, staged, bound))
         check_stack(f, task, manifest)
+        check_args(f, task, manifest)
         check_hosted_blocks(f, task, tasks, translating)
 
     for region in shared.values():
@@ -808,6 +812,40 @@ def check_stack(f, task, manifest):
         f.refuse(task.nodes.get("stack", task.node), "supply.stack",
                  "%s has a %d-byte stack, which a spawn refuses unless it is a multiple of %d, "
                  "KICKOS_STACK_ALIGN" % (task.label(), task.stack, align))
+
+
+def argv_of(task):
+    """The argv a program task's `main` takes: its name, then its `args`."""
+    return [task.name or ""] + task.args
+
+
+def argv_bytes(argv):
+    """The bytes of `argv`'s strings, each final NUL included, as the kernel counts them."""
+    return sum(len(text.encode("utf-8")) + 1 for text in argv)
+
+
+def argv_block(task, manifest):
+    """The bytes the kernel takes off the top of `task`'s stack for its argv: struct kos_task_args
+    (<kickos/sys/abi.h>), its null-terminated vector and its strings, rounded to a stack's alignment."""
+    argv = argv_of(task)
+    word = ADDRESS_BITS[manifest.arch] // 8
+    raw = (ARGS_HEAD_WORDS + len(argv) + 1) * word + argv_bytes(argv)
+    align = manifest.stack_align or 1
+    return (raw + align - 1) // align * align
+
+
+def check_args(f, task, manifest):
+    if not task.args:
+        return
+    argv = argv_of(task)
+    for held, knob, counted in (
+            (len(argv), "KICKOS_MAX_ARGC", "strings, its name the first"),
+            (argv_bytes(argv), "KICKOS_ARGV_MAX", "bytes, its name and the NUL of each string counted")):
+        bound = manifest.pools.get(knob)
+        if bound is not None and held > bound:
+            f.refuse(task.nodes["args"], "supply.args",
+                     "%s has an argv of %d %s, and the kernel copies at most %d, so %s would have to grow"
+                     % (task.label(), held, counted, bound, knob))
 
 
 def arena_blocks(tasks, shared, manifest):

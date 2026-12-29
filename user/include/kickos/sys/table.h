@@ -3,7 +3,7 @@
 //
 // The layout of the table a composition is emitted as (docs/design-m10-composition.md, "The
 // emitted table"): a header, then task[], grant[], ref[], region[] and pin[] in that
-// order with no gap between them, then the string pool. A string is an offset into the pool, an
+// order with no gap between them, then the string pool, then each task's `args`. A string is an offset into the pool, an
 // index or a count is 16 bits, KOS_TABLE_NONE standing for none, and a pin is its kos_pin_t in 16
 // bits.
 
@@ -176,7 +176,15 @@ struct kos_table_task
     uint32_t program;
     uint16_t first_pin; // pin[]: the pins the init gives it, its hosted drivers' among them
     uint16_t pin_count;
-    uint32_t rsv0;
+    uint32_t args; // its struct kos_table_args, in bytes from the header, or 0 for its name alone
+};
+
+// The argv of a task whose composition states `args`, its name first, as KOS_SYS_TASK_CREATE takes
+// one: kos_task_args_pack's word, then each string's offset from `argv`, a zero, and the strings.
+struct kos_table_args
+{
+    uintptr_t lens;
+    uintptr_t argv[];
 };
 
 struct kos_table_grant
@@ -294,6 +302,7 @@ KOS_STATIC_ASSERT(offsetof(struct kos_table_task, first_pin) == 56,
                   "task.first_pin (table layout)");
 KOS_STATIC_ASSERT(offsetof(struct kos_table_task, pin_count) == 58,
                   "task.pin_count (table layout)");
+KOS_STATIC_ASSERT(offsetof(struct kos_table_task, args) == 60, "task.args (table layout)");
 
 KOS_STATIC_ASSERT(sizeof(struct kos_table_grant) == 40, "a grant is 40 bytes (table layout)");
 KOS_STATIC_ASSERT(offsetof(struct kos_table_grant, kind) == 0, "grant.kind (table layout)");

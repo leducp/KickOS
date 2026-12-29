@@ -14,7 +14,9 @@ from .manifest import AUTHORITIES, read_manifest
 from .partition import admit_partition, derive_gate, place_regions
 from .subset import File, Report, line_of
 from .region import ram_align, ram_size
-from .supply import FarStdout, arena_blocks, ring_block, status_block, takes_console, task_ranges
+from .supply import (
+    FarStdout, arena_blocks, argv_block, argv_bytes, argv_of, ring_block, status_block, takes_console, task_ranges,
+)
 
 # The most entries of one kind, whose last index is then 0xFFFE.
 COUNT_LIMIT = 0xFFFF
@@ -62,6 +64,8 @@ class TaskEntry:
         self.program = None
         # The name a creator starts it by: that target, or the packaged driver it runs.
         self.runs = None
+        # Its whole argv where its composition states `args`, else none.
+        self.argv = []
         self.driver = None
         self.stack = 0
         self.block = 0
@@ -281,6 +285,8 @@ def build(admitted):
         symbol = (task.entry_name, "program")
         if task.program is not None:
             entry.program = task.program
+        if task.args:
+            entry.argv = argv_of(task)
         entry.runs = task.program or task.driver
         pool.add(entry.runs)
         if task.driver is not None:
@@ -551,6 +557,17 @@ def c_string(text):
     return printable(text).replace("\"", "\\\"")
 
 
+def c_bytes(text):
+    """`text` in UTF-8 inside a C string literal, `?` escaped too, two of which begin a trigraph."""
+    out = []
+    for byte in text.encode("utf-8"):
+        if 0x20 <= byte <= 0x7E and chr(byte) not in "\"\\?":
+            out.append(chr(byte))
+        else:
+            out.append("\\%03o" % byte)
+    return "".join(out)
+
+
 def none_or(value):
     if value is None:
         return "KOS_TABLE_NONE"
@@ -610,6 +627,25 @@ def render_instance(table, n, task):
         out.append("    .readers = 0x%X," % task.readers)
         out.append("    .writers = 0x%X," % task.writers)
     out.extend(["};", "#endif", ""])
+    return out
+
+
+def render_args(n, argv):
+    """Task `n`'s argv, as KOS_SYS_TASK_CREATE takes one."""
+    vector = "%d * sizeof(uintptr_t)" % (len(argv) + 1)
+    out = ["    .args_%d = {" % n,
+           "        .lens = ((uintptr_t)%d << KOS_TASK_ARGC_SHIFT) | (%s + %d)," % (len(argv), vector, argv_bytes(argv)),
+           "        .at = {"]
+    for k in range(len(argv)):
+        out.append("            %s + %d," % (vector, argv_bytes(argv[:k])))
+    out.extend(["        },", "        .text ="])
+    for k, text in enumerate(argv):
+        nul = "\\0"
+        if k == len(argv) - 1:
+            nul = ""
+        out.append("            \"%s%s\"" % (c_bytes(text), nul))
+    out[-1] = out[-1] + ","
+    out.append("    },")
     return out
 
 
@@ -687,6 +723,11 @@ def render(table, source, composition=None, output="table.c"):
     out.append("    struct kos_table_header header;")
     for member, kind, count in present:
         out.append("    %s %s[%d];" % (kind, member, count))
+    for n, task in enumerate(table.tasks):
+        if task.argv:
+            out.extend(["    // struct kos_table_args", "    struct", "    {", "        uintptr_t lens;",
+                        "        uintptr_t at[%d];" % (len(task.argv) + 1),
+                        "        char text[%d];" % argv_bytes(task.argv), "    } args_%d;" % n])
     out.append("};")
     out.append("")
     end = "sizeof(struct kos_table_header)"
@@ -764,6 +805,8 @@ def render(table, source, composition=None, output="table.c"):
             out.append("            .host = %s," % none_or(task.host))
             out.append("            .first_pin = %d," % task.first_pin)
             out.append("            .pin_count = %d," % task.pin_count)
+            if task.argv:
+                out.append("            .args = offsetof(struct kickos_table_image, args_%d)," % n)
             out.append("        },")
         out.append("    },")
     if table.grants:
@@ -815,6 +858,10 @@ def render(table, source, composition=None, output="table.c"):
             if n == len(pool.texts) - 1:
                 nul = ""
             out.append("        \"%s%s\"" % (text.replace("\\", "\\\\").replace("\"", "\\\""), nul))
+        out[-1] = out[-1] + ","
+    for n, task in enumerate(table.tasks):
+        if task.argv:
+            out.extend(render_args(n, task.argv))
     out.append("};")
     out.append("")
     for n, task in enumerate(table.tasks):
@@ -967,18 +1014,31 @@ def c_symbol(manifest, symbol):
 
 
 def stack_asserts(admitted, name):
-    """Each reserved stack holds its task image's thread-local carve, __kickos_image<k + 1>_tls_carve
-    for declaration k, above KICKOS_MIN_STACK_SIZE, where SP is not masked. A link holding one image
-    defines none of those, and its tasks pay __kickos_tls_carve."""
+    """Each task's stack holds its argv and its image's thread-local carve,
+    __kickos_image<k + 1>_tls_carve for declaration k, above KICKOS_MIN_STACK_SIZE. A link holding one
+    image defines none of those, and its tasks pay __kickos_tls_carve. Where SP is masked the stack is
+    the kernel's own and the chip script checks it but for its argv, so only a task with `args` is
+    checked here."""
     manifest = admitted.manifest
     out = []
-    if manifest.stack_stride is not None or manifest.min_stack is None:
+    if manifest.min_stack is None:
         return out
     declared = [task for task in admitted.tasks if task.hosted is None]
     provided = set()
     for task in admitted.tasks:
         if not task.entry or task.stack is None:
             continue
+        stack = task.stack
+        grows = "its `stack` in %s" % name
+        if manifest.stack_stride is not None:
+            stack = manifest.user_stack
+            grows = "KICKOS_USER_STACK_SIZE"
+            if not task.args:
+                continue
+        # The creator of a task started on request chooses its argv.
+        argv = 0
+        if not task.on_request:
+            argv = argv_block(task, manifest)
         owner = task
         if task.hosted is not None:
             owner = task.hosted
@@ -986,11 +1046,10 @@ def stack_asserts(admitted, name):
         if carve not in provided:
             provided.add(carve)
             out.append("PROVIDE(%s = %s);" % (carve, c_symbol(manifest, "__kickos_tls_carve")))
-        out.append("ASSERT(%d >= %d + %s," % (task.stack, manifest.min_stack, carve))
+        out.append("ASSERT(%d >= %d + %d + %s," % (stack, manifest.min_stack, argv, carve))
         out.append("       \"KickOS: %s's %d-byte stack cannot hold its image's thread-local block, "
-                   "%s, above the %d bytes of KICKOS_MIN_STACK_SIZE, so its `stack` in %s "
-                   "would have to grow\")" % (ld_text(task.label()), task.stack, carve, manifest.min_stack,
-                                              name))
+                   "%s, and the %d bytes of its argv above the %d bytes of KICKOS_MIN_STACK_SIZE, so %s "
+                   "would have to grow\")" % (ld_text(task.label()), stack, carve, argv, manifest.min_stack, grows))
     return out
 
 
@@ -1236,6 +1295,9 @@ def dump(table):
                       task.ceiling, task.restart_max, flags, task.core_mask, names_or_dash(task.authority), task.first_grant, task.grant_count,
                       task.cap_grant_count, task.first_use, task.use_count, task.first_watch, task.watch_count,
                       none_text(task.host), task.first_pin, task.pin_count, task.runs))
+    for n, task in enumerate(table.tasks):
+        for k, text in enumerate(task.argv):
+            out.append("arg %d %d %s" % (n, k, text))
     for n, task in enumerate(table.tasks):
         if task.driver is None:
             continue

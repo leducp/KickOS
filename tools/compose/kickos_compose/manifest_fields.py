@@ -10,7 +10,7 @@ import re
 # Every bound the kernel build states, by name rather than by list, so a new knob is exported where
 # it is declared, and the range table a reservation spends. KICKOS_MAX_THREAD_WINDOWS is the
 # protection unit's region budget and sits there.
-POOL = re.compile(r"KICKOS_(MAX_[A-Z0-9_]+|ASPACE_RANGES)")
+POOL = re.compile(r"KICKOS_(MAX_[A-Z0-9_]+|ASPACE_RANGES|ARGV_MAX)")
 WINDOWS_KNOB = "KICKOS_MAX_THREAD_WINDOWS"
 # A kind's default budget, KICKOS_BUDGET_<KIND> for each kind of <kickos/sys/budget.h>.
 BUDGET_KNOB = "KICKOS_BUDGET_%s"
