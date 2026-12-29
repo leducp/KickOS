@@ -127,9 +127,9 @@ another test red, or the entry says what is lost.
 - [ ] **Shared libraries on MMU boards, with dynamic loading.** Goes with loading programs from
       storage. A fixed-address runtime in the boot image would not survive it.
 
-- [ ] **Nothing stops a device's DMA when its driver ends.** On a board with an MMU the pages go back to the common pool, so
-      the device can then write into any task's memory. No driver of the tree is in this case. It must be solved before the
-      first driver with DMA on the i.MX 8M Plus.
+- [ ] **A device's DMA memory (`docs/reference/dma.md`) has run on QEMU and on the milkv-duo.** Owed on silicon, each with the
+      driver killed while the device writes: the uncached region of an MPU board on the teensy41, and a real wire on the
+      frdmk64f with the first Ethernet driver.
 
 - [ ] **The sim sometimes stalls.** `sim_published_console` normally takes about one second. It passed its limit of 60 s in one CI
       run, and 7 of 48 runs started together were still going after 40 s. Each of them was in `mprotect`, at the
@@ -146,6 +146,8 @@ What the steps M11.8.6 to M11.9.3 of `roadmap.md` still have to settle.
       - The invariants on device windows, on capabilities per thread and on the authority word change, with
         the pages that explain them.
       - A switch inside one task could load the stack region alone. It needs a change in each MPU backend.
+      - Every thread of a task then reaches its device's DMA memory on an MPU board too, and `rt1062usb`, whose two threads
+        share a block the init lends, takes that memory instead (`docs/reference/dma.md`).
 - [ ] **M11.9.2:**
       - Above one core `KOS_TASK_DEAD` waits until the task's last line has retired, and a create moves a line to
         the child instead of copying it.

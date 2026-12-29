@@ -37,15 +37,29 @@ devices:
   gpio: { window: [0x09030000, 0x1000], pins: 8, pin_names: { format: "GPIO{bit}" }, lines: { global: { number: 39, trigger: level, symbol: GPIO_IRQ, ref: "a15irqmap[VIRT_GPIO]" } }, symbol: GPIO_BASE, ref: "virt_memmap[VIRT_GPIO]" } # PL061
   # The PCIe host bridge's four legacy interrupts, shared SPIs 3 to 6. Its windows are left out.
   pcie: { lines: { inta: { number: 35, trigger: level }, intb: { number: 36, trigger: level }, intc: { number: 37, trigger: level }, intd: { number: 38, trigger: level } }, ref: "a15irqmap[VIRT_PCIE]" }
-  # 32 virtio-mmio slots, /raw/virtio/0 to /raw/virtio/31: slot k is at the base plus
-  # k * stride and raises the line plus k. Eight share each page, the smallest window the kernel
-  # maps, so admission refuses a grant of one. A virtio device is also a bus master: it reads and
-  # writes its queues in RAM by physical address, which no MMU sees.
+  # The machine has 32 virtio-mmio slots, slot k at the base plus k * stride and raising the line plus
+  # k. Slots 0 to 23 are /raw/virtio/0 to /raw/virtio/23. Eight share each page, the smallest window
+  # the kernel maps, so admission refuses a grant of one. The last page, slots 24 to 31, is one
+  # device, granted whole: QEMU puts the first `-device virtio-*-device` in slot 31, and the next
+  # below it. A virtio device is also a bus master: it reads and writes its queues in RAM by physical
+  # address, which no MMU sees.
   virtio:
     window: [0x0A000000, 0x200]
-    count: 32
+    count: 24
     stride: 0x200
     lines: { irq: { number: 48, trigger: edge } }
+    bus_master: true
+  virtio_page:
+    window: [0x0A003000, 0x1000]
+    lines:
+      irq0: { number: 72, trigger: edge }
+      irq1: { number: 73, trigger: edge }
+      irq2: { number: 74, trigger: edge }
+      irq3: { number: 75, trigger: edge }
+      irq4: { number: 76, trigger: edge }
+      irq5: { number: 77, trigger: edge }
+      irq6: { number: 78, trigger: edge }
+      irq7: { number: 79, trigger: edge }
     bus_master: true
 
   # The GIC version is a QEMU machine option: gicr exists under gic-version=3, gicc under 2.

@@ -35,6 +35,10 @@ namespace kickos
         using WindowHook = void (*)(uint32_t ordinal);
         void on_window(WindowHook fn);
 
+        // Runs at every arch_dcache_invalidate, with its span.
+        using SyncHook = void (*)(void* p, size_t n);
+        void on_sync(SyncHook fn);
+
         // Clears the counters, the hooks, the refusals and the pool's countdown. The pool and
         // the spaces keep what they hold.
         void sys_seam_reset();

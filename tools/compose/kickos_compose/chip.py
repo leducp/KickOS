@@ -186,6 +186,11 @@ def silent_gate(view):
     return any(unit.silent_gate for unit in view.units())
 
 
+def bus_masters(view):
+    """Whether a task of this build may hold a device that writes memory by physical address."""
+    return bool(table_rows(view)["bus_master_apertures"]) and not silent_gate(view)
+
+
 def limit_values(view):
     """[(macro, value, ref)] of chip_limits.h."""
     chip = view.chip
@@ -201,6 +206,7 @@ def limit_values(view):
     values.append(("KICKOS_CHIP_DCACHE", int(chip.data_cache), None))
     values.append(("KICKOS_CHIP_MEMORY_TYPE", int(any(unit.memory_type for unit in view.units())), None))
     values.append(("KICKOS_CHIP_SILENT_BUS_GATE", int(silent_gate(view)), None))
+    values.append(("KICKOS_CHIP_BUS_MASTERS", int(bus_masters(view)), None))
     values.append(("KICKOS_CHIP_GPIO", int(chip.gpio is not None), None))
     rule = region_rule(view)
     if rule is not None:

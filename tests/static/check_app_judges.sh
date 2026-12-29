@@ -677,6 +677,10 @@ tests/integration/check_app_arms.sh;rootauth;4|rootauth.capture||error|after|[ro
 tests/integration/check_app_arms.sh;rootauth;4|rootauth.capture||arms|drop|[rootauth] ok - main narrowed|
 tests/integration/check_app_arms.sh;rootauth;4|rootauth.capture||verdict|swap|PASS (4 arms)|PASS (3 arms)
 tests/integration/check_app_arms.sh;rootauth;4|rootauth.capture||verdict|drop|[rootauth] PASS|
+tests/integration/check_app_arms.sh;dmawit;12|dmawit.capture||error|swap|ok - and the device writes to none of them|ERROR: and the device writes to none of them
+tests/integration/check_app_arms.sh;dmawit;12|dmawit.capture||arms|drop|[dmawit] ok - clear again|
+tests/integration/check_app_arms.sh;dmawit;12|dmawit.capture||verdict|swap|PASS (12 arms)|PASS (11 arms)
+tests/integration/check_app_arms.sh;dmawit;12|dmawit.capture||verdict|drop|[dmawit] PASS|
 tests/integration/check_qemu_fp.sh|fp_switch.capture||error|after|FP OK: 10 rounds|  FP FAIL: s20 = 7, expected 20 (round 11)
 tests/integration/check_qemu_fp.sh|fp_switch.capture||verdict|drop|FP OK:|
 tests/integration/check_trapnest.sh;576;292|trapnest.capture||error|after|worker parks sp|[trapnest] ERROR: ticker spawn refused

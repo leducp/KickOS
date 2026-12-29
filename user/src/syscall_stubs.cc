@@ -281,6 +281,12 @@ int kos_window_get(uint32_t index, struct kos_window* out)
                                          reinterpret_cast<uintptr_t>(out), 0, 0, 0));
 }
 
+int kos_dma_get(uint32_t window, size_t size, struct kos_dma_block* out)
+{
+    return static_cast<int>(arch_syscall(KOS_SYS_DMA_GET, window, size,
+                                         reinterpret_cast<uintptr_t>(out), 0, 0));
+}
+
 int kos_port_reg_write(uint32_t window, uint16_t offset, uint8_t value)
 {
     return static_cast<int>(arch_syscall(KOS_SYS_PERIPH_REG_WRITE, window, offset, value,

@@ -187,7 +187,7 @@ ARMS = [
     ("form.boolean", "stm32f411/chip.yaml", [("covers_devices: true,", "covers_devices: on,")], False),
     ("form.boolean", "stm32f411/chip.yaml", [("covers_devices: true,", "covers_devices: off,")], False),
     ("form.boolean", "stm32f411/chip.yaml", [("covers_devices: true,", "covers_devices: True,")], False),
-    ("form.boolean", "virt_arm64/chip.yaml", [("    bus_master: true\n", "    bus_master: TRUE\n")], False),
+    ("form.boolean", "virt_arm64/chip.yaml", [("    lines: { irq: { number: 48, trigger: edge } }\n    bus_master: true\n", "    lines: { irq: { number: 48, trigger: edge } }\n    bus_master: TRUE\n")], False),
     ("form.anchor", "stm32f411/chip.yaml", [("  spi1: { window", "  spi1: &bus { window")], False),
     (("form.anchor", "form.alias"), "stm32f411/f411disco.yaml",
      [("  pins: { tx: PA2, rx: PA3 }", "  pins: &serial { tx: PA2, rx: PA3 }"),
@@ -216,7 +216,7 @@ ARMS = [
     ("form.range", "stm32f411/chip.yaml", [("[0x40004400, 0x20]", "[0x40004400, 0x100000000]")], False),
     ("form.range", "stm32f411/chip.yaml", [("[0x40004400, 0x20]", "[0x10000000000000000, 0x20]")], False),
     ("form.range", "stm32f411/chip.yaml", [("lines: { global: { number: 35, trigger: level } }", "lines: { global: { number: 65536, trigger: level } }")], False),
-    ("form.range", "virt_arm64/chip.yaml", [("    count: 32\n", "    count: 0x10000\n")], False),
+    ("form.range", "virt_arm64/chip.yaml", [("    count: 24\n", "    count: 0x10000\n")], False),
     ("form.range", "stm32f411/chip.yaml", [("version: 1\n", "version: 65536\n")], False),
     ("form.range", "stm32f411/chip.yaml", [("[0x40004400, 0x20]", "[0xFFFFFFFFFFFFFFF0, 0x20]")], False),
     ("form.range", "virt_arm64/chip.yaml", [("[0x0A000000, 0x200]", "[0xFFFFFFFFFFFFF000, 0x200]")], False),
@@ -235,7 +235,9 @@ ARMS = [
     ("form.text", "xmc4800/chip.yaml", [('ref: "Table 7-2 Memory Map, p.7-5"', 'ref: "Table 7-2 \\\\ p.7-5"')], False),
     ("form.text", "xmc4800/chip.yaml", [('ref: "Table 7-2 Memory Map, p.7-5"', 'ref: "Table 7-2, p.7\u20135"')], False),
     ("form.text", "xmc4800/chip.yaml", [('manual: "XMC4700', 'manual: "\\nXMC4700')], False),
-    (None, "virt_arm64/chip.yaml", [("    count: 32\n", "    count: 0xFFFF\n"), ("    lines: { irq: { number: 48, trigger: edge } }\n", "")], False),
+    (None, "virt_arm64/chip.yaml",
+     [("    count: 24\n", "    count: 0xFFFF\n"), ("    lines: { irq: { number: 48, trigger: edge } }\n", ""),
+      ("window: [0x0A003000, 0x1000]", "window: [0x0D000000, 0x1000]")], False),
     (None, "imx8mp/imx8mp-evk.yaml",
      [("dram: { base: 0x40000000, size: 0x4000000,", "dram: { base: 0x40000000, size: 0x100000000,")], False),
     ("form.inapplicable", "q35/chip.yaml", [("memory_type: true, io_ports: true }", "memory_type: true, io_ports: true, driven: false }")],
@@ -257,7 +259,7 @@ ARMS = [
     ("form.missing", "virt_rv64/chip.yaml",
      [("protection: { unit: mmu, page: 0x1000, covers_devices: true, memory_type: false }\n", "")], True),
     ("form.missing", "esp32c6/chip.yaml", [("arch: rv32imac\n", "")], True),
-    ("form.missing", "virt_arm64/chip.yaml", [("    count: 32\n", "")], True),
+    ("form.missing", "virt_arm64/chip.yaml", [("    count: 24\n", "")], True),
     ("form.missing", "virt_arm64/chip.yaml", [("    stride: 0x200\n", "")], True),
     ("form.missing", "virt_arm64/chip.yaml", [("    window: [0x0A000000, 0x200]\n", "")], True),
     ("form.missing", "imx8mp/chip.yaml", [("ocram: { size: 0x90000, at: { a53: 0x00900000, m7: 0x20200000 },",
@@ -424,7 +426,7 @@ ARMS = [
     ("chip.register-outside", "imx8mp/chip.yaml",
      [("sysreg: true }", "sysreg: true, privileged_registers: { ctl: 0x0 } }")], False),
     ("chip.zero-size", "stm32f411/chip.yaml", [("[0x40004400, 0x20]", "[0x40004400, 0]")], False),
-    ("chip.zero-size", "virt_arm64/chip.yaml", [("    count: 32\n", "    count: 0\n")], False),
+    ("chip.zero-size", "virt_arm64/chip.yaml", [("    count: 24\n", "    count: 0\n")], False),
     ("chip.device-unknown", "mk64f/chip.yaml", [("dspi0.sin", "dspi1.sin")], False),
     ("chip.device-unknown", "imx8mp/chip.yaml", [("device: rdc }", "device: rdc2 }")], False),
     ("chip.device-unknown", "mk64f/chip.yaml", [("  PTC4: { alt3: uart1.tx }\n", "  PTC4: { gpio: gpioc.4 }\n")], False),
@@ -473,10 +475,10 @@ ARMS = [
     ("board.device-unknown", "stm32f411/f411disco.yaml", [("device: /raw/usart2", "device: /raw/usart3")], False),
     ("board.device-unknown", "xmc4800/xmc4800-relax.yaml", [("device: /raw/usic0/ch0", "device: /raw/usic0")], False),
     ("board.device-unknown", "xmc4800/xmc4800-relax.yaml", [("device: /raw/usic0/ch0", "device: /raw/usic0/sr0")], False),
-    ("board.device-unknown", "virt_arm64/qemu-arm64.yaml", [("  device: /raw/uart0", "  device: /raw/virtio/32")], False),
+    ("board.device-unknown", "virt_arm64/qemu-arm64.yaml", [("  device: /raw/uart0", "  device: /raw/virtio/24")], False),
     ("board.device-unknown", "stm32f411/f411disco.yaml", [("bus: /raw/spi1", "bus: /raw/spi2")], False),
     ("board.device-unknown", "virt_arm64/qemu-arm64.yaml", [("  device: /raw/uart0", "  device: /raw/virtio/\u00b2")], False),
-    (None, "virt_arm64/qemu-arm64.yaml", [("  device: /raw/uart0", "  device: /raw/virtio/31")], False),
+    (None, "virt_arm64/qemu-arm64.yaml", [("  device: /raw/uart0", "  device: /raw/virtio/23")], False),
     ("board.pin-unknown", "stm32f411/f411disco.yaml", [("rx: PA3", "rx: PA16")], False),
     ("board.pin-unknown", "stm32f411/f411disco.yaml", [("pin: PD12", "pin: PD16")], False),
     ("board.pin-unknown", "stm32f411/f411disco.yaml", [("chip_select: PE3", "chip_select: PE16")], False),
@@ -542,7 +544,7 @@ ARMS = [
     ("chip.line-range", "stm32f411/chip.yaml", [("lines: { global: { number: 35, trigger: level } }", "lines: { global: { number: 86, trigger: level } }")], False),
     (None, "stm32f411/chip.yaml", [("lines: { global: { number: 35, trigger: level } }", "lines: { global: { number: 85, trigger: level } }")], False),
     ("chip.line-range", "virt_arm64/chip.yaml", [("    lines: { irq: { number: 48, trigger: edge } }\n", "    lines: { irq: { number: 288, trigger: edge } }\n")], False),
-    ("chip.line-range", "virt_arm64/chip.yaml", [("    lines: { irq: { number: 48, trigger: edge } }\n", "    lines: { irq: { number: 257, trigger: edge } }\n")], False),
+    ("chip.line-range", "virt_arm64/chip.yaml", [("    lines: { irq: { number: 48, trigger: edge } }\n", "    lines: { irq: { number: 265, trigger: edge } }\n")], False),
     (None, "virt_arm64/chip.yaml", [("    lines: { irq: { number: 48, trigger: edge } }\n", "    lines: { irq: { number: 256, trigger: edge } }\n")], False),
     ("chip.line-range", "esp32c6/chip.yaml", [("soft_only_from: 26", "soft_only_from: 32")], False),
     (None, "esp32c6/chip.yaml", [("soft_only_from: 26", "soft_only_from: 31")], False),
@@ -756,14 +758,14 @@ COMPOSITION_ARMS = [
     ("name.device-unknown", "qemu-arm64.yaml", [("devices: [/raw/rtc]", "devices: [/raw/rtc9]")], False),
     ("name.device-unknown", "qemu-arm64.yaml", [("devices: [/raw/rtc]", "devices: [/sys/rtc]")], False),
     ("name.device-unknown", "qemu-arm64.yaml", [("devices: [/raw/rtc]", "devices: [/raw/virtio]")], False),
-    ("name.device-unknown", "qemu-arm64.yaml", [("devices: [/raw/rtc]", "devices: [/raw/virtio/32]")], False),
+    ("name.device-unknown", "qemu-arm64.yaml", [("devices: [/raw/rtc]", "devices: [/raw/virtio/24]")], False),
     ("name.device-unknown", "qemu-arm64.yaml", [("devices: [/raw/rtc]", "devices: [/raw/rtc/0]")], False),
     ("name.device-unknown", "xmc4800-relax.yaml", [("devices: [/raw/usic0/ch1]", "devices: [/raw/usic0]")], False),
     ("name.device-unknown", "xmc4800-relax.yaml", [("devices: [/raw/usic0/ch1]", "devices: [/raw/usic0/ch2]")], False),
     ("name.device-unknown", "xmc4800-relax.yaml", [("devices: [/raw/usic0/ch1]", "devices: [/raw/usic0/sr1]")], False),
     ("name.device-unknown", "qemu-x86_64.yaml", [("devices: [/raw/cmos_rtc]", "devices: [/raw/cmos_rtc/0]")], False),
     (None, "qemu-arm64.yaml",
-     [("devices: [/raw/rtc]", "devices: [/raw/rtc, /raw/virtio/31, /raw/gpio]\n    accepts: [bus_master, coarse_gate]")],
+     [("devices: [/raw/rtc]", "devices: [/raw/rtc, /raw/virtio/23, /raw/gpio]\n    accepts: [bus_master, coarse_gate]")],
      False),
     ("name.line-unknown", "xmc4800-relax.yaml", [("lines: { irq: /raw/usic0/sr1 }", "lines: { irq: /raw/usic0/sr9 }")], False),
     ("name.line-unknown", "xmc4800-relax.yaml", [("lines: { irq: /raw/usic0/sr1 }", "lines: { irq: /raw/usic0/ch1 }")], False),
@@ -772,11 +774,11 @@ COMPOSITION_ARMS = [
     ("name.line-unknown", "qemu-arm64.yaml",
      [("devices: [/raw/rtc]", "devices: [/raw/rtc]\n    lines: { irq: /raw/virtio/irq }")], False),
     ("name.line-unknown", "qemu-arm64.yaml",
-     [("devices: [/raw/rtc]", "devices: [/raw/rtc]\n    lines: { irq: /raw/virtio/32/irq }")], False),
+     [("devices: [/raw/rtc]", "devices: [/raw/rtc]\n    lines: { irq: /raw/virtio/24/irq }")], False),
     ("name.line-unknown", "qemu-arm64.yaml",
      [("devices: [/raw/rtc]", "devices: [/raw/rtc]\n    lines: { alarm: /raw/rtc/0/alarm }")], False),
     (None, "qemu-arm64.yaml",
-     [("devices: [/raw/rtc]", "devices: [/raw/rtc]\n    lines: { alarm: /raw/rtc/alarm, irq: /raw/virtio/31/irq }")],
+     [("devices: [/raw/rtc]", "devices: [/raw/rtc]\n    lines: { alarm: /raw/rtc/alarm, irq: /raw/virtio/23/irq }")],
      False),
     ("name.namespace", "qemu-x86_64.yaml", [("    uses: [/svc/sensor]\n", "    uses: [/svc/sensor]\n    serves: /svc//app\n")],
      False),
@@ -1246,10 +1248,10 @@ ADMISSION_ARMS = [
     # A limitation nothing here needs may be accepted, by the composition or by a task.
     (None, "qemu-arm64.yaml", [("ends: never\n", "ends: never\naccepts: [no_protection]\n")], [], False),
     (None, "qemu-arm64.yaml", [("devices: [/raw/rtc]", "devices: [/raw/rtc]\n    accepts: [bus_master]")], [], False),
-    ("encoding.page", "qemu-arm64.yaml", [("devices: [/raw/rtc]", "devices: [/raw/rtc, /raw/virtio/31]\n    accepts: [bus_master]"),
+    ("encoding.page", "qemu-arm64.yaml", [("devices: [/raw/rtc]", "devices: [/raw/rtc, /raw/virtio/23]\n    accepts: [bus_master]"),
                                           ("cache: cached", "cache: uncached")], [], False),
     ("encoding.page", "qemu-arm64.yaml",
-     [("ends: never\n", "ends: never\naccepts: [bus_master, cached_incoherent]\ndynamic_devices: [/raw/virtio/31]\n")], [], False),
+     [("ends: never\n", "ends: never\naccepts: [bus_master, cached_incoherent]\ndynamic_devices: [/raw/virtio/23]\n")], [], False),
     (None, "qemu-arm64.yaml", [("cache: cached", "cache: uncached")], [], False),
     ("enforcement.coarse-gate", "xmc4800-relax.yaml",
      [("heap: 16384\n", "heap: 16384\ndynamic_devices: [/raw/usic1/ch0, /raw/usic1/ch1]\n")], [], False),
@@ -2074,6 +2076,7 @@ F411_MANIFEST = manifest_of("f411disco", "stm32f411", "armv7m", XMC_PROTECTION, 
                             (960, 4096, 512, 4096, "4096"))
 F411_DEFAULT = read(os.path.join(TREE, "boards", "f411disco", "composition.yaml"))
 F411_DMA = ("heap: 8192\n", "heap: 8192\ndynamic_devices: [/raw/dma1]\n")
+F411_RAM_BYTES = ("    ceiling: 31\n", "    ceiling: 31\n    budgets: { ram_bytes: 0xC000 }\n")
 F411_BUS_MASTER = ("accepts: [no_protection]", "accepts: [no_protection, bus_master]")
 
 
@@ -2099,6 +2102,10 @@ tasks:
     devices: [/raw/dspi1]
     accepts: [coarse_gate, device_not_isolated]
 """
+
+
+def F411_HOLDS_DMA(size):
+    return (F411_DMA[0], F411_DMA[1] + "dma: { /raw/dma1: %s }\n" % size)
 
 
 def on_f411(edits, expect, names=None):
@@ -2200,6 +2207,16 @@ def on_arm64_driver(ranges, expect):
     return composed("qemu-arm64.yaml", ARM64_DRIVER, [], expect, manifest=manifest)
 
 
+def on_arm64_dma_driver(ranges, expect):
+    """on_arm64_driver's seven ranges and one more, for the DMA memory of its device."""
+    manifest = mutate(MANIFESTS["qemu-arm64.yaml"],
+                      SSC_WIDE + [("  KICKOS_ASPACE_RANGES: 64\n", "  KICKOS_ASPACE_RANGES: %d\n" % ranges)])[0]
+    return composed("qemu-arm64.yaml", ARM64_DRIVER,
+                    [("devices: [/raw/gpio]", "devices: [/raw/dma]\n      accepts: [bus_master]"),
+                     ("heap: 0\n", "heap: 0\ndma: { /raw/dma: 0x2000 }\n")], expect,
+                    platform_edits=(("virt_arm64/chip.yaml", ARM64_DMA),), manifest=manifest)
+
+
 def on_arm64_alone(ranges, expect, threads=1):
     """One task whose space holds seven ranges, its image's two, its stack and four windows, and a
     stack per thread of its THREADS budget past the first, while the init's holds six, its image's
@@ -2210,8 +2227,15 @@ def on_arm64_alone(ranges, expect, threads=1):
                     manifest=manifest)
 
 
-def on_rv64(edits, expect):
-    return composed("qemu-riscv64.yaml", RV64_SYSTEM, edits, expect, manifest=RV64_MANIFEST)
+RV64_HOLDS_DMA = ("ends: never\n", "ends: never\naccepts: [bus_master, cached_incoherent]\ndynamic_devices: [/raw/virtio/7]\n"
+                  "dma: { /raw/virtio/7: 4096 }\n")
+
+
+def on_rv64(edits, expect, chip_edits=()):
+    platform_edits = ()
+    if chip_edits:
+        platform_edits = (("virt_rv64/chip.yaml", chip_edits),)
+    return composed("qemu-riscv64.yaml", RV64_SYSTEM, edits, expect, platform_edits=platform_edits, manifest=RV64_MANIFEST)
 
 
 def on_xmc(edits, expect, chip_edits, manifest, names=None):
@@ -2272,7 +2296,15 @@ ARM64_SCRATCH = [("  gpio: { window", "  scratch: { window: [0x09020000, 0x100] 
 ARM64_UNCACHED = [("cores: { count", "data_cache: false\ncores: { count")]
 # A bus master whose window is one whole page, which QEMU's machine has none of.
 ARM64_DMA = [("  gpio: { window", "  dma: { window: [0x09020000, 0x1000], bus_master: true }\n  gpio: { window")]
+
+
+def ARM64_DMA_BYTES(size):
+    return ("ends: never\n", "ends: never\naccepts: [cached_incoherent]\ndma: { /raw/dma: %s }\n" % size)
+
+
 ARM64_HOLDS_DMA = ("devices: [/raw/rtc]", "devices: [/raw/rtc, /raw/dma]\n    accepts: [bus_master]")
+K64F_HOLDS_DMA = [("heap: 0\n", "heap: 0\naccepts: [bus_master, device_not_isolated, coarse_gate]\ndynamic_devices: [/raw/dma]\n"
+                   "dma: { /raw/dma: 256 }\n")]
 CACHED_ACCEPT = ("ends: never\n", "ends: never\naccepts: [cached_incoherent]\n")
 C6_BANK = ("    maps: { /shm/state: rw }\n", "    maps: { /shm/state: rw }\n    accepts: [coarse_gate]\n")
 K64F_UNENFORCED = mutate(K64F_MANIFEST, UNENFORCED)[0]
@@ -2786,6 +2818,34 @@ SCENARIOS = [
     ("ownership.kernel", on_f411([("heap: 8192\n", "heap: 8192\ndynamic_devices: [/raw/gpio/3]\n")],
                                  [("dynamic_devices: ", "ownership.kernel")], names="through `/raw/gpio_data/3`")),
     ("form.scope", on_f411([F411_BUS_MASTER], [("accepts: ", "form.scope")])),
+    # A device's DMA memory comes off the arena before the tasks' ranges and stacks are held to it.
+    (None, on_f411([F411_HOLDS_DMA("0x10000"), F411_BUS_MASTER], [])),
+    (None, on_f411([F411_RAM_BYTES], [])),
+    ("supply.arena", on_f411([F411_HOLDS_DMA("0x10000"), F411_BUS_MASTER, F411_RAM_BYTES], [("version: ", "supply.arena")],
+                             names="device `/raw/dma1` 0x10000")),
+    ("supply.dma", on_f411([F411_HOLDS_DMA("0x40000"), F411_BUS_MASTER], [("dma: ", "supply.dma")])),
+    ("supply.dma", on_f411([F411_HOLDS_DMA("0"), F411_BUS_MASTER], [("dma: ", "supply.dma")], names="0 bytes")),
+    ("form.type", on_f411([("heap: 8192\n", "heap: 8192\ndma: 4096\n")], [("dma: ", "form.type")])),
+    ("form.path", on_f411([("heap: 8192\n", "heap: 8192\ndma: { dma1: 4096 }\n")], [("dma: ", "form.path")])),
+    ("memory.dma-device", on_f411([("heap: 8192\n", "heap: 8192\ndma: { /raw/dma1: 4096 }\n")],
+                                  [("dma: ", "memory.dma-device")], names="neither a task's `devices`")),
+    ("memory.dma-device", on_f411([("heap: 8192\n", "heap: 8192\ndynamic_devices: [/raw/usart1]\ndma: { /raw/usart1: 64 }\n")],
+                                  [("dma: ", "memory.dma-device")], names="no `bus_master`")),
+    ("memory.uncached", on_k64f(K64F_HOLDS_DMA, [("dma: ", "memory.uncached")], K64F_CACHED, manifest=K64F_MANIFEST)),
+    (None, on_k64f(K64F_HOLDS_DMA, [], manifest=K64F_MANIFEST)),
+    # A page entry with no memory type: a region cannot be uncached, and with no data cache a DMA block is
+    # reached as it is.
+    (None, on_rv64([RV64_HOLDS_DMA], [])),
+    ("memory.uncached", on_rv64([RV64_HOLDS_DMA], [("dma: ", "memory.uncached")],
+                                [("data_cache: false\n", "")])),
+    # On a board that translates, the kernel's link holds the total against the frame pool.
+    (None, on_arm64([ARM64_HOLDS_DMA, ARM64_DMA_BYTES("0x300000")], [], ARM64_DMA, MANIFESTS["qemu-arm64.yaml"])),
+    ("form.duplicate-entry",
+     on_arm64([("ends: never\n", "ends: never\ndma:\n  /raw/uart0: 64\n  /raw/console: 64\n")],
+              [("  /raw/uart0: ", "memory.dma-device"), ("  /raw/console: ", "form.duplicate-entry")], ARM64_DMA,
+              MANIFESTS["qemu-arm64.yaml"])),
+    ("supply.ranges", on_arm64_dma_driver(7, [("    - name: spi", "supply.ranges")])),
+    (None, on_arm64_dma_driver(8, [])),
     ("ownership.kernel", on_c6([("    devices: [/raw/gpio]", "    devices: [/raw/gpio, /raw/gpio_matrix]")],
                                [("    devices: ", "ownership.kernel")])),
     ("ownership.kernel", on_c6([("    devices: [/raw/gpio]", "    devices: [/raw/gpio, /raw/lp_tee]")],

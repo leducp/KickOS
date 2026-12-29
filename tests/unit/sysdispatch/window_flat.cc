@@ -112,6 +112,11 @@ namespace kickos
                 EXPECT_EQ(call(KOS_SYS_WINDOW_GET, 2, got), -KOS_EBADF);
             }
 
+            TEST_F(WindowFlat, a_chip_with_no_device_that_masters_the_bus_has_no_dma_memory)
+            {
+                EXPECT_EQ(call(KOS_SYS_DMA_GET, PLACE, 1), -KOS_ENOSYS);
+            }
+
             TEST_F(WindowFlat, a_chip_that_numbers_no_pin_muxes_none)
             {
                 EXPECT_EQ(call(KOS_SYS_PINMUX_SET, 0, 0), -KOS_ENOSYS);

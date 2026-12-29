@@ -449,6 +449,32 @@ TEST(Buddy, a_run_that_is_not_a_power_of_two_takes_exactly_its_pages)
     EXPECT_EQ(drain(f), (std::set<size_t>{21u, 35u}));
 }
 
+TEST(Buddy, runs_off_the_end_fit_as_long_as_their_sum_does)
+{
+    kickos::FrameAllocator f;
+    init_shape(f);
+    ASSERT_NE(f.alloc_run(96u), 0u);
+    ASSERT_EQ(f.alloc_run(96u), 0u) << "fixture: no free block holds a second run of 96";
+
+    init_shape(f);
+    uintptr_t const first = f.alloc_last(96u);
+    uintptr_t const second = f.alloc_last(96u);
+    EXPECT_EQ(first, at(USABLE - 96u));
+    EXPECT_EQ(second, at(USABLE - 192u)) << "side by side";
+    constexpr size_t LEFT = USABLE - 192u;
+    EXPECT_EQ(f.frames_free(), LEFT);
+    EXPECT_EQ(f.alloc_last(LEFT + 1u), 0u);
+    EXPECT_EQ(f.alloc_last(0u), 0u);
+    EXPECT_EQ(f.frames_free(), LEFT) << "a refusal takes nothing";
+    EXPECT_EQ(drain(f).size(), LEFT) << "a frame the count promises is not reachable";
+
+    ASSERT_EQ(f.release_run(first, 96u), 96u);
+    EXPECT_EQ(f.alloc_last(96u), 0u) << "the free frames do not end where the count says";
+    ASSERT_EQ(f.release_run(second, 96u), 96u);
+    release_span(f, 0u, LEFT, G);
+    EXPECT_EQ(f.frames_free(), USABLE);
+}
+
 TEST(Buddy, a_released_block_merges_with_its_free_buddy)
 {
     kickos::FrameAllocator f;

@@ -94,6 +94,21 @@ namespace kickos
         return run;
     }
 
+    arch_phys_addr_t frame_pool_alloc_last(size_t pages)
+    {
+        uintptr_t p = 0;
+        {
+            IrqLock lock;
+            p = g_frames.alloc_last(pages);
+        }
+        if (p == 0)
+        {
+            return 0;
+        }
+        kmemset(reinterpret_cast<void*>(p), 0, pages * arch_aspace_granule());
+        return static_cast<arch_phys_addr_t>(p - pool_delta());
+    }
+
     void frame_pool_free_run(arch_phys_addr_t run, size_t pages)
     {
         IrqLock lock;

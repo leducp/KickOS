@@ -13,6 +13,7 @@
 #include <stdint.h>
 
 #include <kickos/cap.h>
+#include <kickos/dma.h>
 #include <kickos/instance.h>
 #include <kickos/pools.h>
 #include <kickos/ramown.h>
@@ -136,6 +137,8 @@ namespace kickos
         h = pool_layout_type<CapEntry>(h);
         h = pool_layout_type<ThreadLinks>(h);
         h = pool_layout_type<TaskLinks>(h);
+        h = pool_layout_type<DmaRow>(h);
+        h = pool_layout_type<DmaBlock>(h);
 #if KICKOS_HAVE_ASPACE
         h = pool_layout_type<FrameRun>(h);
         h = pool_layout_type<aspace::ResidencyRow>(h);

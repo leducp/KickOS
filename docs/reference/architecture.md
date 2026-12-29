@@ -1765,7 +1765,8 @@ shows it holding; else the composition's `budgets`, else the kernel build's Kcon
 (`KICKOS_BUDGET_*`), either raised to at least what the composition shows the task holding;
 root's are the init's. Each kind that names a pool sizes
 that pool, at the same build, to the sum of every task's budget, the init's and the
-composition's `reserve`, with one endpoint more where a console may be published, so **a task within its budget always finds its slot, whatever the other
+composition's `reserve`, with one endpoint more where a console may be published and one frame run more per
+device with DMA memory, so **a task within its budget always finds its slot, whatever the other
 tasks hold.** RAM bytes and pages name no pool. Pages, and RAM bytes on a translating board, bound the
 task and size nothing; on a region board RAM bytes are a range of the arena set aside for the task. A take
 past the budget is refused before any slot is claimed (-KOS_EAGAIN, or NULL from
@@ -1811,19 +1812,22 @@ the arena for each declaration that states some, and it is that task's for the l
 - *The init* never starts again. It has no range, and its blocks come from the arena for the life of the
   system: the stacks, rings and shared regions it lends are counted there.
 - *A device left running.* The kernel stops no DMA when a driver dies, and closing the driver's windows
-  (`arch_periph_disable`) stops a bus master on no chip of the tree. So the device may still write to the
-  block it was given. That block is in the range of the driver, or of the creator that lent it, and never
+  (`arch_periph_disable`) stops a bus master on no chip of the tree. A device's DMA memory (`dma.md`) is made
+  for that: it is carved with the ranges, in none of them, and belongs to the device for the life of the
+  system. A device given any other block may still write to it. That block is in the range of the driver, or
+  of the creator that lent it, and never
   another task's. The next life of the driver finds the device still writing, and any block it reserves may
   lie where the device writes: it stops the device before its first reservation, or a clear is overwritten.
   A creator that lent the block and starts again is exposed too. Its new blocks may lie there, it holds no
   window to stop the device with, and the writes end only once the driver is back and has stopped it. A
   packaged driver's block does not have this limit: the init lends it, and never starts again.
 
-The composer places the same ranges, and refuses with the figures a composition whose `ram_bytes` pass the
-arena (`supply.ram-bytes`) or leave its stacks no room (`supply.arena`); the link repeats both against
-the image's real static footprint. A translating board sets nothing aside: a task's blocks are frames of
-its own space and go with it. A device a dead driver left writing to one then writes to whatever task
-holds the frame next.
+The composer places the same ranges, and refuses with the figures a composition whose `ram_bytes` or `dma`
+pass the arena (`supply.ram-bytes`, `supply.dma`) or leave its stacks no room (`supply.arena`); the link
+repeats them against the image's real static footprint. A translating board sets aside the devices' DMA memory
+alone: a task's blocks are frames of its own space and go with it. A device a dead driver left writing to one
+of those then writes to whatever task holds the frame next, so a driver gives its device the memory
+`kos_dma_get` answers and no other.
 
 - **Per-thread typed handle table, not global ids or fds.** A global object id every thread can name
   is ambient authority -- the opposite of the isolation pillar. Each `Thread` holds a `CapRun`,

@@ -28,6 +28,8 @@ and, for hardware facts, the TRM section.)
 - **`bus-service.md`** -- the SPI/I2C bus-service wire ABI over call/reply: `kos_bus_req`/`seg`/
   `rsp`/`cfg`, the inline budget, the segment model, chip-select policy, and the neutral client
   wrapper.
+- **`dma.md`** -- the memory a device reads and writes by itself: what the composition states, what
+  `kos_dma_get` gives, where it comes from on each kind of board, and the limits.
 - **`gpio.md`** -- the GPIO class: what a program writes, what each chip has, and what the holder of a port's
   window can reach beside its own pins.
 - **`telemetry.md`** -- the trace wire-format: the record layout, the pure encoders/decoders,

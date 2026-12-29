@@ -304,6 +304,7 @@ so two entries may name one pin.
 | `reserve` | mapping | no | a figure per budget kind, added to the pool that kind sizes beside every task's budget and the init's |
 | `shared` | list | no | shared regions: `name` (a `/shm` path), a nonzero `size` and `cache`, and `partition: true` for a partition region, which lives in the partition's user share and every node naming it maps |
 | `tasks` | list | yes | in declaration order; ready tasks start in that order |
+| `dma` | mapping | no | the DMA memory of each device that has some, by device path: its bytes, set aside at boot for the device whoever holds it, used or not. The device is a `bus_master` that a task's `devices` or `dynamic_devices` names. `reference/dma.md` says what the holder gets |
 | `dynamic_devices` | list of device paths | no | device windows no task holds at boot, any of which a task holding `memory` may grant a task it spawns at run time |
 
 A composition naming no board takes what it leaves out of `cluster`, `heap` and `accepts`, and an
@@ -579,7 +580,8 @@ Each refusal names the rule it breaks, the rules of each class listed after it:
   `KICKOS_ASPACE_RANGES`; on a region board, the init's blocks, shared regions, ring blocks and
   stacks against the RAM the arena is carved from, the link checking the arena itself.
   `supply.pool`, `supply.budget`, `supply.cap-table`, `supply.spawn-grants`, `supply.stack`, `supply.args`,
-  `supply.init-windows`, `supply.reservations`, `supply.ranges`, `supply.arena`, `supply.ram-bytes`, `supply.size`;
+  `supply.init-windows`, `supply.reservations`, `supply.ranges`, `supply.arena`, `supply.ram-bytes`, `supply.dma`,
+  `supply.size`;
   a second driver with a ring block under one task's `drivers`, or one on a build that
   translates, `supply.hosted-block`; on a chip that holds one task, a second task beside the
   init, a task's `watches` or a `shared` region, `supply.one-task`.

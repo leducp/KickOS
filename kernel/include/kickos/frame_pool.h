@@ -89,6 +89,10 @@ namespace kickos
     // `pages` consecutive frames with every byte zero, or 0 when no run that long is free.
     arch_phys_addr_t frame_pool_alloc_user_run(size_t pages);
 
+    // The same off the end of a pool nothing else has taken from, where every run that is no longer
+    // than what is left fits (FrameAllocator::alloc_last).
+    arch_phys_addr_t frame_pool_alloc_last(size_t pages);
+
     // Panics unless every frame of the run is allocated.
     void frame_pool_free_run(arch_phys_addr_t run, size_t pages);
 

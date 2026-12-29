@@ -74,6 +74,18 @@ def range_align(size, manifest):
     return align
 
 
+# What dma_block_align (kernel/include/kickos/dma.h) aligns a DMA block to at most, past its region's own.
+DMA_ALIGN_MAX = 4096
+
+
+def dma_align(size, manifest):
+    """dma_block_align(): the alignment of a device's DMA block of `size` bytes, a size ram_size answers."""
+    align = region_unit(manifest)
+    if manifest.window_rule == "pow2":
+        align = size
+    return max(align, min(pow2_ceil(size), DMA_ALIGN_MAX))
+
+
 def pow2_ceil(want):
     power = 1
     while power < want:

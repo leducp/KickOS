@@ -35,3 +35,29 @@ kickos_add_unit_test(NAME ram_owner_instances
   INCLUDES $<TARGET_PROPERTY:kickos_kernel,INCLUDE_DIRECTORIES>
            "${PROJECT_SOURCE_DIR}/tests/unit/common"
   DEFINITIONS $<TARGET_PROPERTY:kickos_kernel,COMPILE_DEFINITIONS>)
+
+# The devices' DMA blocks carved with the ranges, against the composition tool's placement.
+set(_ro_carve "${CMAKE_CURRENT_BINARY_DIR}/carve_table.h")
+file(GLOB _ro_tool CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/tools/compose/kickos_compose/*.py")
+add_custom_command(
+  OUTPUT "${_ro_carve}"
+  COMMAND "${CMAKE_COMMAND}" -DSOURCE=${PROJECT_SOURCE_DIR}
+          -DSTATE=${CMAKE_CURRENT_BINARY_DIR}/compose
+          "-DSCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/emit_carve.py"
+          "-DFIXTURES=${_ro_carve}"
+          -P "${PROJECT_SOURCE_DIR}/tests/unit/grantlookup/emit_fixture.cmake"
+  DEPENDS "${PROJECT_SOURCE_DIR}/tests/unit/grantlookup/emit_fixture.cmake"
+          "${CMAKE_CURRENT_SOURCE_DIR}/emit_carve.py" ${_ro_tool}
+          "${PROJECT_SOURCE_DIR}/tools/compose/pyproject.toml"
+          "${PROJECT_SOURCE_DIR}/tools/compose/uv.lock"
+  COMMENT "Placing seeded task ranges and DMA blocks with the composition tool"
+  VERBATIM)
+kickos_add_unit_test(NAME dma_carve
+  SOURCES dma_carve.cc "${_ro_carve}"
+          "${PROJECT_SOURCE_DIR}/tests/unit/common/region_seam.cc"
+          "${PROJECT_SOURCE_DIR}/tests/unit/common/pools_seam.cc"
+          "${PROJECT_SOURCE_DIR}/kernel/mem/dma.cc"
+          "${PROJECT_SOURCE_DIR}/kernel/mem/ramown.cc"
+  INCLUDES "${CMAKE_CURRENT_BINARY_DIR}" $<TARGET_PROPERTY:kickos_kernel,INCLUDE_DIRECTORIES>
+           "${PROJECT_SOURCE_DIR}/tests/unit/common" "${PROJECT_SOURCE_DIR}/arch/common"
+  DEFINITIONS $<TARGET_PROPERTY:kickos_kernel,COMPILE_DEFINITIONS> KICKOS_HAVE_DMA=1 KICKOS_SEAM_DMA_OWN=1)

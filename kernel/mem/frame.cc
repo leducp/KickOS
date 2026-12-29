@@ -326,6 +326,22 @@ namespace kickos
         return base_ + first * granule_;
     }
 
+    uintptr_t FrameAllocator::alloc_last(size_t pages)
+    {
+        if (pages == 0 or free_ < pages)
+        {
+            return 0;
+        }
+        size_t const first = free_ - pages;
+        if (not spans(first, pages, TAG_FREE))
+        {
+            return 0;
+        }
+        flip_span(first, pages, 0);
+        free_ -= pages;
+        return base_ + first * granule_;
+    }
+
     size_t FrameAllocator::release_run(uintptr_t addr, size_t pages)
     {
         size_t first = 0;

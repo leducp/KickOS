@@ -2528,7 +2528,8 @@ Three link-time checks hold the arena:
   configure `FATAL_ERROR`, and the check reads the script the board links, a board-local override
   included.
 - The composition's own `asserts.ld` (written by `kickos_compose emit`, linked by every image of
-  that system) carves the range each task's `ram_bytes` sets aside from `__kickos_ram_end` down, then
+  that system) carves the range each task's `ram_bytes` and each device's `dma` sets aside from
+  `__kickos_ram_end` down, then
   replays the same blocks and each declared task's default stack below them, naming the range or the
   block that does not fit. `__kickos_system_ranges` in the image's map is where the ranges start.
 

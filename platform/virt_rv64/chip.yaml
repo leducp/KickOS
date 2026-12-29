@@ -14,6 +14,9 @@ arch: rv64imac
 # Svpbmt, so a memory type is the physical address's and an entry carries none.
 protection: { unit: mmu, page: 0x1000, covers_devices: true, memory_type: false }
 
+# QEMU models no data cache, and its devices read and write the memory the cores do.
+data_cache: false
+
 cores: { count: [1, 4], smp: true }
 
 # The rate mtime and the time CSR count at.
@@ -35,6 +38,10 @@ devices:
     ref: "virt_memmap[VIRT_UART0]"
   # A free-running nanosecond clock: a measurement that always moves.
   rtc: { window: [0x00101000, 0x1000], ref: "virt_memmap[VIRT_RTC]" } # goldfish RTC
+
+  # The virtio-mmio transports, a page each and each a DMA master when a device sits behind it:
+  # QEMU puts the first `-device virtio-*-device` in slot 7, and the next below it.
+  virtio: { window: [0x10001000, 0x1000], count: 8, stride: 0x1000, lines: { irq: { number: 1, trigger: level } }, bus_master: true, ref: "virt_memmap[VIRT_VIRTIO]; VIRTIO_IRQ (include/hw/riscv/virt.h)" }
 
   # Machine-mode timer and software interrupts.
   clint: { window: [0x02000000, 0x10000], owner: kernel, ref: "virt_memmap[VIRT_CLINT]" }

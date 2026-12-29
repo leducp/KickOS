@@ -245,7 +245,7 @@ namespace
     bool presync_wanted(uintptr_t nr)
     {
 #if KICKOS_ARCH_ALIAS_DCACHE
-        if (nr == KOS_SYS_MEM_SELF_GRANT or nr == KOS_SYS_FRAME_MAP)
+        if (nr == KOS_SYS_MEM_SELF_GRANT or nr == KOS_SYS_FRAME_MAP or nr == KOS_SYS_DMA_GET)
         {
             return true;
         }
@@ -1149,6 +1149,11 @@ uint64_t syscall_body(uintptr_t nr,
                 return static_cast<uint64_t>(rc);
             }
             return static_cast<uint64_t>(arch_pinmux_set(a0, a1));
+        }
+        case KOS_SYS_DMA_GET:
+        {
+            // UNGATED: holding the device's window is the whole authorisation.
+            return static_cast<uint64_t>(dma_get_call(static_cast<uint32_t>(a0), static_cast<size_t>(a1), a2));
         }
         case KOS_SYS_PIN_TRIGGER_SET:
         {

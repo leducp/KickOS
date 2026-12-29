@@ -28,6 +28,7 @@
 #define KICKOS_ARCH_ARM64_COMMON_ARMV8A_LD_H
 
 #include <sections.ld.h>
+#include <frame_pool.ld.h>
 
 
 #if KICKOS_AMP_OWN_IMAGE
@@ -363,6 +364,7 @@ SECTIONS
 }
 
 KICKOS_STATIC_RELOC_ASSERT()
+KICKOS_FRAME_POOL_ASSERT()
 
 /* The W^X split, on the load addresses: the two code regions end where the writable side
    begins, and the image's code and data sit on their own side of it. */

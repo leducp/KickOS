@@ -7,6 +7,7 @@
 // checked on each region geometry by value.
 
 #include <kickos/arch/arch.h>
+#include <kickos/dma.h>
 
 #include <gtest/gtest.h>
 
@@ -78,6 +79,8 @@ namespace
             EXPECT_EQ(c.align, arch_ram_region_align(c.want))
                 << "align: min " << c.min_region << " pow2 " << c.pow2 << " stride " << c.stride
                 << " want " << c.want;
+            EXPECT_EQ(c.dma_align, kickos::dma_block_align(c.size))
+                << "DMA block: min " << c.min_region << " pow2 " << c.pow2 << " bytes " << c.size;
         }
         EXPECT_NE(rows, 0u) << "the table holds no row at this build's stride";
     }
