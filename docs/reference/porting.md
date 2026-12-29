@@ -3270,6 +3270,14 @@ save-frame, deferred switch.
   `__global_pointer$`, and `tp` from the running context's `tls_base`, the base of the
   carve below that thread's own stack. ONE frame format for a voluntary block and a
   preemptive wake -- the RX/PendSV property.
+- **User trap CSRs (ESP32-C6 HP core)** = `uie`, `utvec`, `uepc` and `ucause` hold what user code
+  writes there, so every switch clears them where it lands (`.Lland`): user code may use them, and
+  loses them at the next switch. `ustatus` is a view of the `mstatus` each frame carries. The core
+  differs from its TRM (v1.2, section 1.5.1) on three, checked on the part: `uscratch` is an illegal
+  instruction in every mode, so the kernel must not touch it, `uip` keeps no write, and `utval`
+  (`0x043`), which the TRM does not list, reads 0 and keeps no write. `mideleg`
+  resets to `0x111`, the user software, timer and external interrupts, and nothing user code
+  reaches raises one of them.
 - **Context switch** = deferred via the **CLINT machine software interrupt
   (`msip`)**. `arch_switch` records `g_arch_next` + pends msip; the physical swap
   ALWAYS happens in the msip trap (`.Lswitch`). Held off while an IrqLock masks

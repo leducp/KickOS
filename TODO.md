@@ -54,9 +54,6 @@ another test red, or the entry says what is lost.
 - [ ] **Attaching an interrupt line to a notification needs `CAP_WAIT`.** `watch_irq` (`kernel/notify/watch.cc`)
       asks for `CAP_SIGNAL` alone, so a holder of a signal copy can put its own line on another task's
       notification: the waiter's waits then answer `-KOS_EPERM` above one core, or it wakes at interrupt rate.
-- [ ] **The ESP32-C6 clears its U-mode trap registers on a switch** (`uscratch`, `utvec`, `uepc`, `ucause`, `uie`,
-      `uip`). No switch saves or clears them today, so two tasks that cooperate can pass data through them.
-      Nothing in `arch/riscv/rv32imac` writes `mideleg` either. Measure what the switch pays.
 - [ ] **A lender that dies before the borrower has finished an uncached mapping of its memory.** The note that a
       cache sync is owed goes with the lender's record, and nobody has traced what the frame pool does with
       such frames: the next user might read stale data. A finished uncached mapping has the same question.

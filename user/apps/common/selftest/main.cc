@@ -515,6 +515,68 @@ namespace
     }
 #endif
 
+#if KICKOS_SELFTEST_U_TRAP_CSRS
+    // --- The user trap CSRs across a switch ------------------------------------------
+    // uie, utvec, uepc and ucause: user code writes them, so what one thread leaves there must
+    // not reach the thread resumed in its place, which may be another task's.
+    constexpr uint32_t UTRAP_MARK = 0xFFFFFFFFu;
+    constexpr uint32_t UTVEC_EMPTY = 1u; // MODE is read-only
+    volatile uint32_t g_utrap_planted = 0;
+    constexpr uint32_t UTRAP_REGS = 4;
+    // How many of the four hold a write.
+    uint32_t utrap_marked()
+    {
+        uint32_t ie = 0;
+        uint32_t tvec = 0;
+        uint32_t epc = 0;
+        uint32_t cause = 0;
+        __asm volatile("csrr %0, 0x004\n csrr %1, 0x005\n csrr %2, 0x041\n csrr %3, 0x042"
+                       : "=r"(ie), "=r"(tvec), "=r"(epc), "=r"(cause));
+        uint32_t marked = 0;
+        if (ie != 0u)
+        {
+            marked++;
+        }
+        if (tvec != UTVEC_EMPTY)
+        {
+            marked++;
+        }
+        if (epc != 0u)
+        {
+            marked++;
+        }
+        if (cause != 0u)
+        {
+            marked++;
+        }
+        return marked;
+    }
+    void utrap_planter(void*)
+    {
+        __asm volatile("csrw 0x004, %0\n csrw 0x005, %0\n csrw 0x041, %0\n csrw 0x042, %0"
+                       ::"r"(UTRAP_MARK));
+        if (utrap_marked() == UTRAP_REGS)
+        {
+            g_utrap_planted = 1;
+        }
+    }
+    void t_utrap_cleared()
+    {
+        TAP_ASK(.workers = 1);
+        g_utrap_planted = 0;
+        kos::thread::Handle w;
+        ArmHold hold;
+        TAP_HOLD(hold.thread(&w));
+        // Above main: it plants and exits before the create returns.
+        w = irq_spawn(utrap_planter, nullptr, "utrapW", 20, nullptr, 0);
+        uint32_t const marked = utrap_marked();
+        TAP_CHECK(w.valid());
+        TAP_CHECK(g_utrap_planted != 0u);
+        TAP_CHECK(marked == 0u);
+        TAP_CHECK(hold.joined());
+    }
+#endif
+
     void t_periph_clock_hz()
     {
         // A place past every spawn list holds no device window on EVERY target.
@@ -11386,6 +11448,9 @@ int main(int, char**)
     TAP_ADD("preempt_on_ready", t_preempt);
 #if defined(__riscv)
     TAP_ADD_PINNED("tp_switched_in", t_tp_switched_in);
+#endif
+#if KICKOS_SELFTEST_U_TRAP_CSRS
+    TAP_ADD_PINNED("utrap_cleared", t_utrap_cleared);
 #endif
     TAP_ADD("periph_clock_hz", t_periph_clock_hz);
     TAP_ADD("cap_dest", t_cap_dest);

@@ -427,6 +427,16 @@ svc_trampoline:
    runs on the trap stack, which no path to this label holds a frame on: no class prices it on
    the incoming thread's stack. */
 .Lland:
+#if KICKOS_RV32_U_TRAP_CSRS
+    /* What the outgoing thread left in the user trap CSRs goes no further. By number, the
+       assembler naming none of them. uscratch (0x040) is in the C6 TRM and not in the core: an
+       access is an illegal instruction in M-mode too. uip and utval (0x043) keep no write, and
+       ustatus is part of the mstatus the frame carries. */
+    csrw    0x004, zero             /* uie */
+    csrw    0x005, zero             /* utvec */
+    csrw    0x041, zero             /* uepc */
+    csrw    0x042, zero             /* ucause */
+#endif
     csrr    sp, mscratch            /* the trap-stack top */
     la      t0, g_arch_current
     lw      a0, 0(t0)
