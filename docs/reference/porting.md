@@ -1602,14 +1602,19 @@ and wrong on every other, and only two live kernels show it.
 
 ### The cross-core doorbell (`arch_ipi_send`, `arch_ipi_wait`, `arch_ipi_answered`, `arch_ipi_raise`)
 
-**A port does nothing here today either, and for the same reason:** at
-`KICKOS_NUM_CORES == 1` both are EMPTY MACROS that consume their argument, so no symbol exists
-and no image carries the seam. The argument is a bitmask of core indices; 0 names nobody.
+**A port of one core owes nothing here:** at `KICKOS_NUM_CORES == 1`, and outside an AMP partition, both are
+EMPTY MACROS that consume their argument, so no symbol exists and no image carries the seam. The argument is a bitmask of core indices; 0 names nobody.
 
 **Two calls and not one, from the first line.** A doorbell that can only be fire-and-forget
 cannot express a rendezvous, and a rendezvous is what a TLB shootdown is on an architecture with
 no broadcast invalidate. So the send is separate from the wait, and an initiator pokes every
 target once and then waits once.
+
+**A node of an AMP partition with an image of its own has the send alone.** Nothing on it waits for a
+peer, so there is no answer: `arch_ipi_send` is `kickos_doorbell_raise`, and the far side runs its
+payload service. Two obligations follow for its backend. The raise makes every
+earlier store visible before the peer wakes. The handler clears or acknowledges the raise, and that is complete before the
+service reads anything.
 
 **`arch_ipi_answered(cores)` reads the rendezvous back without waiting**: whether every core in the
 mask other than the caller has answered the caller's latest send. It is the shared protocol's, so

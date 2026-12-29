@@ -55,12 +55,10 @@
     .amp_shared (NOLOAD) : ALIGN(64)                                          \
     {                                                                         \
         __kickos_amp_shared_start = .;                                        \
-        __kickos_amp_cells_start = .;                                         \
-        KICKOS_KERNEL_KEEP(.amp_shared.cells.request)                         \
-        KICKOS_KERNEL_KEEP(.amp_shared.cells.answer)                          \
+        __kickos_amp_affinity_start = .;                                      \
         KICKOS_KERNEL_KEEP(.amp_shared.affinity)                              \
         KICKOS_KERNEL_KEEP(.amp_shared.affinity_seated)                       \
-        __kickos_amp_cells_end = .;                                           \
+        __kickos_amp_affinity_end = .;                                        \
         . = ALIGN(64);                                                        \
         __kickos_amp_window_start = .;                                        \
         KICKOS_KERNEL_KEEP(.amp_shared.window)                                \
@@ -80,8 +78,6 @@
 /* A KICKOS_AMP_SHARED that expanded to nothing leaves its section EMPTY and every node on a
  * private copy, the failure no run reports. */
 #define KICKOS_AMP_SHARED_FILLED_ASSERT()                                     \
-    ASSERT(__kickos_amp_cells_end > __kickos_amp_cells_start,                 \
-           "KickOS: .amp_shared.cells is empty: the doorbell backend's rendezvous cells are not placed in the shared region, so each node would rendezvous with itself") \
     ASSERT(__kickos_amp_window_end > __kickos_amp_window_start,               \
            "KickOS: .amp_shared.window is empty: kernel/amp/ampwindow.cc's window is not placed in the shared region, so each node would publish into a ring no peer reads") \
     ASSERT(__kickos_amp_counts_end > __kickos_amp_counts_start,               \

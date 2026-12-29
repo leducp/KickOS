@@ -392,6 +392,8 @@ ASSERT(_start == ORIGIN(BOOT),
        "KickOS: this node's entry is not at its own image base, so a peer started at the address the partition derives would fetch something other than _start")
 
 KICKOS_AMP_SHARED_FILLED_ASSERT()
+ASSERT(__kickos_amp_affinity_end > __kickos_amp_affinity_start,
+       "KickOS: .amp_shared.affinity is empty: the GICv3 doorbell's targets are not placed in the shared region, so each node would see no peer to raise")
 #endif
 
 KICKOS_APP_CODE_WINDOW_NONE()

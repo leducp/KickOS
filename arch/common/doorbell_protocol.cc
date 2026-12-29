@@ -10,10 +10,13 @@
 // writer: a request word is written by the asking core, an answer word by the answering core.
 //
 // arch_ipi_fence stays out of service_fence.
+//
+// An own-image AMP node has the raise and the payload service alone, at the end of this file: one
+// core runs its kernel, so nothing there waits for an answer.
 
 #include <kickos/arch/doorbell_protocol.h>
 
-#if (KICKOS_NUM_CORES > 1 || KICKOS_AMP_NODE)
+#if KICKOS_NUM_CORES > 1
 
 #include <kickos/arch/arch.h>
 #include <kickos/arch/klock_owner.h>
@@ -39,8 +42,8 @@ extern "C"
 
 namespace kickos::doorbell
 {
-    KICKOS_AMP_SHARED("cells.request") PartRow g_request[KICKOS_DOORBELL_CORES] = {};
-    KICKOS_AMP_SHARED("cells.answer") PartRow g_answer[KICKOS_DOORBELL_CORES] = {};
+    PartRow g_request[KICKOS_DOORBELL_CORES] = {};
+    PartRow g_answer[KICKOS_DOORBELL_CORES] = {};
 
     namespace
     {
@@ -148,7 +151,7 @@ namespace kickos::doorbell
         return false;
     }
 
-#if KICKOS_NUM_CORES > 1 && defined(KICKOS_WITNESS_DOORBELL) && KICKOS_WITNESS_DOORBELL
+#if defined(KICKOS_WITNESS_DOORBELL) && KICKOS_WITNESS_DOORBELL
     Seq g_contend = {};
     PartCell g_held[KICKOS_NUM_CORES] = {};
     PartCell g_spinning[KICKOS_NUM_CORES] = {};
@@ -445,7 +448,7 @@ bool arch_ipi_answered(uint32_t cores)
     return true;
 }
 
-#if KICKOS_NUM_CORES > 1 && defined(KICKOS_WITNESS_DOORBELL) && KICKOS_WITNESS_DOORBELL
+#if defined(KICKOS_WITNESS_DOORBELL) && KICKOS_WITNESS_DOORBELL
 // The primary's boot check of the doorbell, run once with every secondary parked. Every round
 // holds the kernel lock across a raise and a rendezvous, so the far side answers while the
 // initiator holds what the far side contends for.
@@ -564,6 +567,25 @@ int arch_kernel_lock_held(void)
     return static_cast<int>(kickos::klock::g_owner[arch_cpu_id()]);
 }
 #endif
+
+}
+
+#elif KICKOS_AMP_NODE
+
+#include <kickos/arch/arch.h>
+
+extern "C"
+{
+
+void kickos_doorbell_service(void)
+{
+    kickos_amp_node_service();
+}
+
+void arch_ipi_send(uint32_t cores)
+{
+    kickos_doorbell_raise(cores);
+}
 
 }
 

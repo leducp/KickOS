@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// The RP2350's doorbell under the shared protocol, and the AMP partition's launch of its peer. A
-// SIO doorbell flag carries only the wake.
+// The RP2350's doorbell, and the AMP partition's launch of its peer. A SIO doorbell flag carries
+// only the wake.
 
 #include <kickos/arch/arch.h>
 #include <kickos/chip_limits.h>
@@ -19,9 +19,7 @@
 
 #include <stdint.h>
 
-// Built whenever something rings the doorbell: a shared kernel's peers above one core, an AMP
-// node's peer nodes at one core, where an own-image node drives a single core.
-#if (KICKOS_NUM_CORES > 1 || KICKOS_AMP_NODE)
+#if KICKOS_AMP_NODE
 
 namespace reg = kickos::rp2350::reg;
 
@@ -39,28 +37,17 @@ extern "C"
 namespace
 {
     // One of the eight flags each way (datasheet 3.1.6). A core has exactly one peer here, so
-    // OUT_SET carries no target field and one flag is the whole rendezvous.
+    // OUT_SET carries no target field and one flag is enough.
     constexpr uint32_t DOORBELL_BIT = 1u;
 
-    struct Part
+    // The DSB puts the acknowledge on SIO ahead of the service's reads, so a raise concurrent with
+    // it cannot be both cleared here and missed by the service.
+    void doorbell_clear(void)
     {
-        // The DSB puts the acknowledge on SIO ahead of the request reads, so a raise concurrent
-        // with it cannot be both cleared here and missed by the service.
-        static void clear(void)
-        {
-            uint32_t const raised = r32(reg::sio::DOORBELL_IN_CLR);
-            r32(reg::sio::DOORBELL_IN_CLR) = raised;
-            __asm volatile("dsb" ::: "memory");
-        }
-        static void raise_self(void)
-        {
-            r32(reg::sio::DOORBELL_IN_SET) = DOORBELL_BIT;
-        }
-        static bool inject_owed(void)
-        {
-            return false;
-        }
-    };
+        uint32_t const raised = r32(reg::sio::DOORBELL_IN_CLR);
+        r32(reg::sio::DOORBELL_IN_CLR) = raised;
+        __asm volatile("dsb" ::: "memory");
+    }
 
 #if KICKOS_AMP_OWN_IMAGE
     // FIFO_ST (datasheet Table 37, 3.1.11): bit 0 VLD, this core's RX FIFO holds a word;
@@ -213,29 +200,17 @@ namespace
 #endif
 }
 
-// No barrier: this part has no translation to invalidate and caches only XIP.
-kickos::doorbell::Fenced kickos::doorbell::service_fence(Observed)
-{
-    return Fenced();
-}
-
 extern "C"
 {
 
 // In handler mode on SP_main, a device-level root of the MSP class in trap_redzone_roots.txt.
 void kickos_rp2350_doorbell_service(void)
 {
-    Part::clear();
+    doorbell_clear();
     kickos_doorbell_service();
 }
 
-void kickos_doorbell_poll(void)
-{
-    kickos::doorbell::poll<Part>();
-}
-
-// The calling core's own bit reaches here only on an AMP node, where its own IN flag carries the
-// service once it unmasks.
+// The calling core's own IN flag carries the service once it unmasks.
 void kickos_doorbell_raise(uint32_t cores)
 {
     uint32_t const self = 1u << arch_doorbell_core();
@@ -245,8 +220,8 @@ void kickos_doorbell_raise(uint32_t cores)
     }
     if ((cores & ~self) != 0)
     {
-        // The request cells are Normal memory and SIO is Device, which are reorderable against
-        // each other: without this the raise can reach the peer ahead of the cell it is about.
+        // What the raise announces is Normal memory and SIO is Device, which are reorderable
+        // against each other: without this the raise can reach the peer ahead of it.
         __asm volatile("dsb" ::: "memory");
         r32(reg::sio::DOORBELL_OUT_SET) = DOORBELL_BIT;
     }

@@ -26,9 +26,7 @@ ENTRY(Reset_Handler)
 /* Text executes from XIP flash and data lives in SRAM, so an own-image node takes a slice of
    each: its SRAM slice from the partition's slice list, its text slice its index times
    KICKOS_AMP_TEXT_SHARE into the flash aperture. The region every node
-   writes sits in SRAM and never in flash, because LDREX/STREX succeed only over
-   0x2000_0000..0x2008_2000 (datasheet 2.1.6.2) and the rendezvous cells are the one thing every
-   node read-modify-writes. */
+   writes sits above every SRAM slice. */
 #if KICKOS_AMP_OWN_IMAGE
 #include <amp_partition.ld.h>
 #define KICKOS_RP2350_FLASH_BASE \

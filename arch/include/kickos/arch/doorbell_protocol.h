@@ -19,11 +19,32 @@
 
 #include <atomic>
 
+#if (KICKOS_NUM_CORES > 1 || KICKOS_AMP_NODE)
+
+extern "C"
+{
+
+// The far side of the doorbell, on the calling core. MASKED, and not re-entrant against itself.
+// With several cores in the image: snapshot, fence, route drain, answers. On an own-image AMP
+// node: its payload service alone.
+void kickos_doorbell_service(void);
+
+// The part's lowering of the raise, over every core named in `cores`. The CALLING core's bit
+// reaches here only on an AMP node; everywhere else arch_ipi_send services it inline.
+//
+// Everything the caller stored before it must be visible to a core the raise wakes: an own-image
+// AMP node publishes its payload and then raises, with no cell in between.
+void kickos_doorbell_raise(uint32_t cores);
+
+}
+
+#endif
+
 // ONE guard over everything below, the part header included: this file ships from the
 // always-installed root and <kickos/arch/doorbell_part.h> only for the configured arch, so an
-// image with no doorbell has no part header and must still compile standalone
+// image with no rendezvous has no part header and must still compile standalone
 // (tests/integration/check_oot_export.sh). A second #if agreeing by hand would pass that gate.
-#if (KICKOS_NUM_CORES > 1 || KICKOS_AMP_NODE)
+#if KICKOS_NUM_CORES > 1
 
 #include <kickos/arch/doorbell_part.h>
 #if KICKOS_KERNEL_CORES > 1
@@ -43,9 +64,6 @@ namespace kickos::doorbell
     // A clock that has not moved across this many spins is dead, so a bounded wait ends anyway.
     constexpr uint32_t DEAD_CLOCK_SPINS = 1u << 24;
 
-    // Both nodes write these, so under one image per node they sit in the region the two link
-    // scripts agree on rather than being allocated per image.
-    //
     // g_request[i].seq[t]: how many times core i has asked core t. Written by i, read by t.
     // g_answer[t].seq[i]: how far core t has answered core i. Written by t, read by i.
     extern PartRow g_request[KICKOS_DOORBELL_CORES];
@@ -54,7 +72,7 @@ namespace kickos::doorbell
     // Whether any peer has asked this core for something it has not answered.
     bool pending(void);
 
-#if KICKOS_NUM_CORES > 1 && defined(KICKOS_WITNESS_DOORBELL) && KICKOS_WITNESS_DOORBELL
+#if defined(KICKOS_WITNESS_DOORBELL) && KICKOS_WITNESS_DOORBELL
     // What the boot check asks of a parked secondary. 0 parks it in its sleep; 1 spins it,
     // opening its interrupts on every turn; 2 makes it take the lock under its own mask.
     //
@@ -221,18 +239,10 @@ namespace kickos::doorbell
 extern "C"
 {
 
-// The far side of the doorbell, on the calling core: snapshot, fence, route drain, answers.
-// MASKED, and not re-entrant against itself.
-void kickos_doorbell_service(void);
-
 // The far side of the doorbell run from a spin rather than from the vector: drops this part's
 // pending state, runs the backend's service body, and raises again whatever the same cause
 // still owes. MASKED THROUGHOUT, the service body not being re-entrant against itself.
 void kickos_doorbell_poll(void);
-
-// The part's lowering of the raise, over every core named in `cores`. The CALLING core's bit
-// reaches here only on an AMP node; everywhere else arch_ipi_send services it inline.
-void kickos_doorbell_raise(uint32_t cores);
 
 #if KICKOS_KERNEL_CORES > 1
 // The terminal panic's stop of every other kernel core, masked and for good, returning once each
@@ -244,7 +254,7 @@ void kickos_doorbell_halt_peers(void);
 void kickos_doorbell_reachable(void);
 #endif
 
-#if KICKOS_NUM_CORES > 1 && defined(KICKOS_WITNESS_DOORBELL) && KICKOS_WITNESS_DOORBELL
+#if defined(KICKOS_WITNESS_DOORBELL) && KICKOS_WITNESS_DOORBELL
 // The primary's one-shot boot check of the mechanism the kernel is about to depend on, run once
 // with every secondary parked. Fatal on failure.
 void kickos_doorbell_boot_check(void);
@@ -303,7 +313,6 @@ namespace kickos::doorbell
     }
 #endif
 
-#if KICKOS_NUM_CORES > 1
     // Where a core with no thread to run waits for a doorbell. Part::sleep is entered masked
     // and unmasks and sleeps with nothing landing between the two; Part::open takes a pending
     // raise through the vector; Part::before_start readies this core for its scheduler.
@@ -361,7 +370,6 @@ namespace kickos::doorbell
 #endif
         }
     }
-#endif
 }
 
 #endif

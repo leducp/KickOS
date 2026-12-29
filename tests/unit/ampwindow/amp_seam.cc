@@ -62,6 +62,10 @@ namespace kickos
               {
                 for (uint32_t from = 0; from < amp::NODE_MAX; from++)
                 {
+                    if (from == to)
+                    {
+                        continue;
+                    }
                     amp::Ring& r = amp::ring_for(static_cast<amp::Class>(cls), to, from);
                     for (uint32_t lane = 0; lane < amp::LANE_MAX; lane++)
                     {

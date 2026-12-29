@@ -27,7 +27,7 @@
 g_isr_vector:
     KICKOS_CORE_VECTORS_V8M
 
-#if (KICKOS_NUM_CORES > 1 || KICKOS_AMP_NODE)
+#if KICKOS_AMP_NODE
     /* SIO_IRQ_BELL is dispatched here and never through kickos_isr_irq, so it occupies no
        kernel irq_table slot. KICKOS_KERNEL_LINES (CMakeLists.txt) carries it to irq_claim
        under the same condition, which refuses a capability over the line. */

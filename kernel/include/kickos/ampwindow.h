@@ -9,14 +9,13 @@
 // as a length before it is bounded. BOTH SIDES VALIDATE: the consumer reads a head the
 // producer owns, and the producer reads a tail the consumer owns.
 //
-// The window needs coherency with no software maintenance, or a port owes maintenance at
-// every access here. An A53 cluster in one inner-shareable domain has it.
+// Every node must see the window's bytes with no cache maintenance: coherent memory, or
+// uncached. Nothing here cleans or invalidates a line.
 //
-// PROTOCOL SCAFFOLDING, AND NOT AN ISOLATION BOUNDARY BETWEEN KERNELS. Every node maps the
-// same writable kernel RAM, so a compromised peer KERNEL can rewrite the mint, the counters
-// and every other node's kernel data whatever this file validates. What the validation below
-// defends a node against is a MALFORMED peer, never a hostile one, so nothing here may be read
-// as a privilege boundary.
+// NOT AN ISOLATION BOUNDARY BETWEEN KERNELS. What a node can reach of a peer's own RAM is the
+// port's: some leave the peer's slice unmapped, others do not. The window itself is writable by
+// every node, so a compromised peer kernel can rewrite any ring in it. The validation below
+// defends a node against a MALFORMED peer, never a hostile one.
 
 #ifndef KICKOS_AMPWINDOW_H
 #define KICKOS_AMPWINDOW_H
@@ -212,8 +211,8 @@ namespace kickos
             // it stands; on a reply, KOS_BADGE_NONE for an answer, or a REPLY_* word.
             Atomic<uint32_t, Order::RELAXED> badge;
             // far: set by the producer on a call slot still outstanding whose caller left, and
-            // cleared by its publication. RELAXED: the doorbell request raised after the set,
-            // and the head index after the clear, are what publish it.
+            // cleared by its publication. RELAXED: the doorbell raised after the set, which
+            // orders what precedes it, and the head index after the clear are what publish it.
             Atomic<uint32_t, Order::RELAXED> withdrawn;
             uint8_t payload[SLOT_BYTES];
         };
@@ -337,12 +336,16 @@ namespace kickos
             Slot slot[RING_SLOTS];
         };
 
+        // [class][receiver][sender], the senders being the receiver's peers in node order: a node
+        // has no ring to itself.
         struct Window
         {
-            Ring inbox[static_cast<unsigned>(Class::CLASS_MAX)][NODE_MAX][NODE_MAX];
+            Ring inbox[static_cast<unsigned>(Class::CLASS_MAX)][NODE_MAX][NODE_MAX - 1u];
         };
+        static_assert(NODE_MAX > 1u, "a partition of one node has no peer to hold a ring for");
 
         // The sender's identity is the RING it wrote; no field in the window claims a sender.
+        // `to` and `from` must differ.
         Ring& ring_for(Class cls, uint32_t to, uint32_t from);
 
         // Bind a port of THIS node to one of its own endpoints, so a call arriving on it
@@ -379,13 +382,12 @@ namespace kickos
         // ring its doorbell. A null `payload` publishes the length alone, which a send's answer
         // carries as the count its receiver took.
         //
-        // THE LOCAL NODE IS REFUSED: node_service skips its own self-ring, so a self-send
-        // fills four slots nothing will ever take.
+        // THE LOCAL NODE IS REFUSED: the window holds no ring to it.
         Sent send(uint32_t to, uint32_t port, ReplyTag const& tag, uint32_t badge,
                   void const* payload, uint32_t len);
 
         // Take one REPLY out of the ring `from` writes to THIS node and HOLD its slot; the local
-        // node reads EMPTY, its self-ring being the one no service drains. On TOOK `*out_len`,
+        // node reads EMPTY, no ring being its own. On TOOK `*out_len`,
         // `*out_port`, `*out_tag`, `*out_badge` and `*out_slot` (masked to the ring) are the
         // snapshot and none is touched on any other verdict. The slot is TAKEN AND NOT RELEASED:
         // the caller the tag names lands the payload out of it and releases it, and the service

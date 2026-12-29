@@ -204,13 +204,16 @@ uint32_t arch_cpu_id(void);
 // Handlers must not take the kernel lock; lock acquisition must service
 // pending doorbells to prevent deadlock. Publish data before sending: GICv2
 // SGI generation provides no ordering (IHI 0048B.b).
-// AMP nodes need doorbells even with one local core. The no-op macros below
-// consume their arguments without evaluating them.
+// AMP nodes need doorbells even with one local core. Such a node sends and never waits: no peer
+// answers it, so it has no arch_ipi_wait at all. The no-op macros below consume their arguments
+// without evaluating them.
 #if (KICKOS_NUM_CORES > 1 || KICKOS_AMP_NODE)
 void arch_ipi_send(uint32_t cores);
+#if KICKOS_NUM_CORES > 1
 void arch_ipi_wait(uint32_t cores);
 // Whether every core in the mask other than the caller has answered the caller's latest send.
 bool arch_ipi_answered(uint32_t cores);
+#endif
 
 // Full store-to-load barrier. Release/acquire alone does not order an earlier
 // store against a later load; AMP startup needs this ordering on both nodes.
