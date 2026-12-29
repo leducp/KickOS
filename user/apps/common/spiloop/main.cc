@@ -45,7 +45,7 @@ namespace
             buf[i] = static_cast<unsigned char>(i ^ 0x5Au);
         }
         struct kos_bus_seg const seg = {static_cast<uint16_t>(sizeof(buf)), 0u, 0u};
-        int32_t const n = kos_spi_transfer(dev, &seg, 1u, buf, sizeof(buf), kickos::apps::spi_loopback::deadline());
+        int32_t const n = kos_spi_transfer(dev, &seg, 1u, buf, sizeof(buf));
         bool echoed = true;
         for (uint32_t i = 0u; i < sizeof(buf); i++)
         {

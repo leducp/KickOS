@@ -35,7 +35,7 @@ namespace
     constexpr uint8_t HOLDER_RUN_PRIO = 8;
 
     constexpr uint32_t FAST_HZ = 1000000u;
-    constexpr uint32_t SLOW_HZ = 1000u; // 200 frames take over a second
+    constexpr uint32_t SLOW_HZ = 1000u; // the halt comes long before the last of SLOW_LEN frames
     constexpr uint64_t HALT_AFTER_NS = 20000000ull;
     constexpr uint32_t SLOW_LEN = 200u;
     constexpr uint32_t SHORT_LEN = 4u;
@@ -59,7 +59,7 @@ namespace
             buf[i] = static_cast<unsigned char>(i);
         }
         struct kos_bus_seg seg = {static_cast<uint16_t>(len), 0u, 0u};
-        return kos_spi_transfer(d, &seg, 1u, buf, len, kos_after(kos_monotonic_now(), kos_ms(KOS_SPI_DEADLINE_MAX_MS)));
+        return kos_spi_transfer(d, &seg, 1u, buf, len);
     }
 
     int32_t open_bus(struct kos_spi_bus* b)

@@ -82,7 +82,7 @@ must hold the pins.
   byte. A plain STOP after that byte starts a write of it into the identification page. The safe end is a
   repeated START then a STOP: a zero-length write segment last.
 - **VEML7700, a light sensor, states a lowest bus rate.** Nothing in the class carries one.
-- **A PMBus fan controller's fault log** is 255 bytes in one block that cannot be split, over the 204-byte
+- **A PMBus fan controller's fault log** is 255 bytes in one block that cannot be split, over the 212-byte
   budget of one message. It needs a buffer shared with the service, which the wire has no field for. The part also answers a read past its
   length with a fault, then stops answering until an alert-response cycle.
 - **A slot at address 0x00 reaches every device that answers the general call,** and the SHT3x resets on it.

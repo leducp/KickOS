@@ -15,7 +15,7 @@ tasks:
     driver: spihold_bus
     serves: /svc/spi
     priority: 6
-    restart: { max: 4 }
+    restart: { max: 5 }
 
   - name: rival
     program: spihold_rival

@@ -72,7 +72,7 @@ namespace kickos::apps::spi_selects
         {
             unsigned char buf[1] = {0xA5u};
             struct kos_bus_seg seg = {1u, 0u, 0u};
-            return kos_spi_transfer(dev, &seg, 1u, buf, 1u, kos_after(kos_monotonic_now(), kos_ms(500)));
+            return kos_spi_transfer(dev, &seg, 1u, buf, 1u);
         }
 
         bool failed() const

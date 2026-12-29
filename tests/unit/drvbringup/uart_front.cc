@@ -75,10 +75,10 @@ namespace
             EXPECT_EQ(uart_.ep, 0u);
             g_calls.clear();
             unsigned char b[1] = {};
-            EXPECT_EQ(kos_uart_read(&uart_, b, 1u), -KOS_EINVAL);
-            EXPECT_EQ(kos_uart_write(&uart_, b, 1u), -KOS_EINVAL);
-            EXPECT_EQ(kos_uart_flush(&uart_), -KOS_EINVAL);
-            EXPECT_EQ(kos_uart_drained(&uart_), -KOS_EINVAL);
+            EXPECT_EQ(kos_uart_read(&uart_, b, 1u), -KOS_EBADF);
+            EXPECT_EQ(kos_uart_write(&uart_, b, 1u), -KOS_EBADF);
+            EXPECT_EQ(kos_uart_flush(&uart_), -KOS_EBADF);
+            EXPECT_EQ(kos_uart_drained(&uart_), -KOS_EBADF);
             EXPECT_EQ(kos_uart_close(&uart_), 0);
             EXPECT_TRUE(g_calls.empty()) << "a closed handle reaches neither side";
         }
@@ -269,6 +269,12 @@ TEST_F(UartFront, a_null_argument_is_refused_before_anything_is_asked)
     EXPECT_EQ(kos_uart_connect(nullptr, "/svc/gps", &cfg_), -KOS_EINVAL);
     EXPECT_EQ(kos_uart_connect(&uart_, nullptr, &cfg_), -KOS_EINVAL);
     EXPECT_EQ(kos_uart_connect(&uart_, "/svc/gps", nullptr), -KOS_EINVAL);
+    unsigned char b[1] = {};
+    EXPECT_EQ(kos_uart_read(nullptr, b, 1u), -KOS_EINVAL);
+    EXPECT_EQ(kos_uart_write(nullptr, b, 1u), -KOS_EINVAL);
+    EXPECT_EQ(kos_uart_flush(nullptr), -KOS_EINVAL);
+    EXPECT_EQ(kos_uart_drained(nullptr), -KOS_EINVAL);
+    EXPECT_EQ(kos_uart_close(nullptr), -KOS_EINVAL);
     EXPECT_TRUE(g_calls.empty());
 }
 

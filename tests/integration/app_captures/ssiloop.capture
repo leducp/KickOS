@@ -12,9 +12,9 @@
    mmu     enforce
    uaccess sum clear
    sched   tickless
-   build   2026-12-29 09:51:20 +0100
-   app     ssiloop Dec 28 2026 22:54:34 +0100
-   commit  b4f45caef-dirty
+   build   2026-12-29 10:15:08 +0100
+   app     ssiloop Dec 29 2026 10:15:31 +0100
+   commit  4b56ecfba
    heap    16 KiB available
    kstack  4096 B x 5 = 20480 B
 
@@ -35,33 +35,34 @@
 [ssiloop] 14 PASS as many segments as the class takes
 [ssiloop] 15 PASS a transaction of two transfers echoes
 [ssiloop] 16 PASS its chip select is held to the end, and then released
-[ssiloop]   it returned after 20007 us, for a deadline of 20000 us
-[ssiloop] 17 PASS a deadline inside a transfer ends it
-[ssiloop] 18 PASS on time, the chip select released
-[ssiloop] 19 PASS a transaction past its deadline clocks nothing more
-[ssiloop] 20 PASS and the next transfer echoes
-[ssiloop]   16 bytes at 2861 Hz: 52072 us, 44739 us at least
-[ssiloop] 21 PASS its bytes come back in the time its rate allows
-[ssiloop]   204 bytes at 99946 Hz: 18435 us, 16328 us at least
+[ssiloop]   it returned after 668435 us, for a deadline of 20000 us
+[ssiloop] 17 PASS a transfer running at the deadline of its transaction echoes
+[ssiloop] 18 PASS the end answers that the deadline passed
+[ssiloop] 19 PASS the chip select is held to that end
+[ssiloop] 20 PASS a transaction past its deadline clocks nothing more
+[ssiloop] 21 PASS and the next transfer echoes
+[ssiloop]   16 bytes at 2861 Hz: 52074 us, 44739 us at least
 [ssiloop] 22 PASS its bytes come back in the time its rate allows
-[ssiloop]   204 bytes at 997340 Hz: 1857 us, 1636 us at least
+[ssiloop]   212 bytes at 99946 Hz: 19158 us, 16969 us at least
 [ssiloop] 23 PASS its bytes come back in the time its rate allows
-[ssiloop]   204 bytes at 9375000 Hz: 212 us, 174 us at least
+[ssiloop]   212 bytes at 997340 Hz: 1932 us, 1700 us at least
 [ssiloop] 24 PASS its bytes come back in the time its rate allows
-[ssiloop]   204 bytes at 23437500 Hz: 121 us, 69 us at least
+[ssiloop]   212 bytes at 9375000 Hz: 222 us, 180 us at least
 [ssiloop] 25 PASS its bytes come back in the time its rate allows
-[ssiloop]   204 bytes at 46875000 Hz: 121 us, 34 us at least
+[ssiloop]   212 bytes at 23437500 Hz: 156 us, 72 us at least
 [ssiloop] 26 PASS its bytes come back in the time its rate allows
-[ssiloop] 27 PASS two devices of other modes and rates, in turn
-[ssiloop] 28 PASS a frame of 9 bits is refused
-[ssiloop] 29 PASS a frame of 3 bits is refused
-[ssiloop] 30 PASS a rate under the slowest is refused
-[ssiloop] 31 PASS a rate past the fastest runs at the fastest
-[ssiloop] 32 PASS the least significant bit first is refused
-[ssiloop] 33 PASS a chip select the board does not wire is refused
-[ssiloop] 34 PASS the bus closes
-[ssiloop] 35 PASS a transfer on the closed bus is refused
-[ssiloop] 36 PASS the bus opens again
-[ssiloop] 37 PASS and echoes
-[ssiloop] 38 PASS the bus closes for good
-[ssiloop] PASS (38 steps)
+[ssiloop]   212 bytes at 46875000 Hz: 156 us, 36 us at least
+[ssiloop] 27 PASS its bytes come back in the time its rate allows
+[ssiloop] 28 PASS two devices of other modes and rates, in turn
+[ssiloop] 29 PASS a frame of 9 bits is refused
+[ssiloop] 30 PASS a frame of 3 bits is refused
+[ssiloop] 31 PASS a rate under the slowest is refused
+[ssiloop] 32 PASS a rate past the fastest runs at the fastest
+[ssiloop] 33 PASS the least significant bit first is refused
+[ssiloop] 34 PASS a chip select the board does not wire is refused
+[ssiloop] 35 PASS the bus closes
+[ssiloop] 36 PASS a transfer on the closed bus is refused
+[ssiloop] 37 PASS the bus opens again
+[ssiloop] 38 PASS and echoes
+[ssiloop] 39 PASS the bus closes for good
+[ssiloop] PASS (39 steps)

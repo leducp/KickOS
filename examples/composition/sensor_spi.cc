@@ -31,9 +31,7 @@ namespace
             static_cast<unsigned char>(counter >> 24),
         };
         struct kos_bus_seg seg = {sizeof(buf), 0u, 0u};
-        // The wait for the bus is in it: past 100 ms the reading is of no use.
-        kos_monotonic_t const until = kos_after(kos_monotonic_now(), kos_ms(100));
-        *ok = kos_spi_transfer(dev, &seg, 1u, buf, sizeof(buf), until) == static_cast<int32_t>(sizeof(buf));
+        *ok = kos_spi_transfer(dev, &seg, 1u, buf, sizeof(buf)) == static_cast<int32_t>(sizeof(buf));
         return (static_cast<uint32_t>(buf[0]) << 0) |
                (static_cast<uint32_t>(buf[1]) << 8) |
                (static_cast<uint32_t>(buf[2]) << 16) |

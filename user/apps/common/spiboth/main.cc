@@ -105,7 +105,7 @@ namespace
         int32_t transfer(uint8_t* buf, uint32_t len)
         {
             struct kos_bus_seg const seg = {static_cast<uint16_t>(len), 0u, 0u};
-            return kos_spi_transfer(&device, &seg, 1u, buf, len, kos_after(kos_monotonic_now(), kos_ms(500)));
+            return kos_spi_transfer(&device, &seg, 1u, buf, len);
         }
     };
 
@@ -181,7 +181,7 @@ namespace
         int32_t rc = kos_spi_bus_close(&first.bus);
         verdict("first close", rc == 0, rc);
         rc = first.transfer(buf, sizeof(buf));
-        verdict("a transfer on the closed bus refused", rc == -KOS_EINVAL, rc);
+        verdict("a transfer on the closed bus refused", rc == -KOS_EBADF, rc);
         rc = second.transfer(buf, sizeof(buf));
         verdict("a transfer on the other bus", rc == static_cast<int32_t>(sizeof(buf)), rc);
         rc = kos_spi_bus_close(&second.bus);

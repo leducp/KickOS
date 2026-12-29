@@ -21,11 +21,13 @@ namespace spihold
     constexpr uint32_t SLOW_HZ = 7u;
     constexpr int64_t ENGINE_BEGIN_MS = 80;
 
-    // First bytes the engine takes as a command: never answer before the deadline, end the driver at once, and
-    // end it once the transfer is answered.
+    // First bytes the engine takes as a command: fail the transfer, end the driver at once, end it once the
+    // transfer is answered, and take LONG_MS for the transfer.
     constexpr uint8_t STALL = 0xF1u;
     constexpr uint8_t CRASH = 0xF2u;
     constexpr uint8_t DOOM = 0xF3u;
+    constexpr uint8_t LONG = 0xF4u;
+    constexpr int64_t LONG_MS = 120;
 
     // What the device answers a transfer.
     struct Answer
@@ -87,7 +89,7 @@ namespace spihold
 
     // The bytes the device has seen since its chip select fell, once it was clocked at the rate of `device`, or
     // the refusal.
-    inline int32_t transfer(struct kos_spi_device* device, uint8_t first = 0u, int64_t ms = 100)
+    inline int32_t transfer(struct kos_spi_device* device, uint8_t first = 0u)
     {
         union
         {
@@ -96,7 +98,7 @@ namespace spihold
         } buf = {};
         buf.bytes[0] = first;
         struct kos_bus_seg const seg = {sizeof(buf), 0u, 0u};
-        int32_t const rc = kos_spi_transfer(device, &seg, 1u, buf.bytes, sizeof(buf), in_ms(ms));
+        int32_t const rc = kos_spi_transfer(device, &seg, 1u, buf.bytes, sizeof(buf));
         if (rc < 0)
         {
             return rc;

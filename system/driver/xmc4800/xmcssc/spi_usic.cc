@@ -13,7 +13,7 @@
 // the first word of a frame. With PCR.FEM set the frame stays open while the transmit buffer is empty, however
 // long, until software clears PSR.MSLS (RM 18.4.3.6, p.18-95), which is how a transaction holds it.
 //
-// CLEANUP, past the deadline of a transfer: stop_channel, a fixed sequence of stores and one system call.
+// THE BOUND of a transfer: a word that does not come in word_bound.
 //
 // FDR, BRG and CCR are Write = PV at the bus and an unprivileged store to them is silently
 // discarded with NO fault (measured: user/apps/xmc4800-relax/pvprobe), so those three go
@@ -380,7 +380,7 @@ int32_t select(struct kos_spi_device* d)
     return 0;
 }
 
-int32_t clock(struct kos_spi_device* d, unsigned char* buf, uint32_t len, kos_monotonic_t until, bool last)
+int32_t clock(struct kos_spi_device* d, unsigned char* buf, uint32_t len, bool last)
 {
     struct kos_spi_bus const* const b = d->bus;
     uintptr_t const win = b->regs;
@@ -411,12 +411,7 @@ int32_t clock(struct kos_spi_device* d, unsigned char* buf, uint32_t len, kos_mo
 
         // The wait rearms the line itself, so the ack below is the EARLY rearm and not the only
         // one. A failed wait whose word did land, its event racing the expiry, is still progress.
-        kos_monotonic_t stall = kos_after(kos_monotonic_now(), bound);
-        if (stall.ns > until.ns)
-        {
-            stall = until;
-        }
-        int const waited = kos_notify_wait(note_bit, stall, nullptr);
+        int const waited = kos_notify_wait(note_bit, kos_after(kos_monotonic_now(), bound), nullptr);
         if (waited != 0 and (r32(win + ru::off::PSR) & (ru::PSR_RIF | ru::PSR_AIF)) == 0u)
         {
             int32_t const stopped = stop_channel(b);
@@ -430,10 +425,6 @@ int32_t clock(struct kos_spi_device* d, unsigned char* buf, uint32_t len, kos_mo
             if (waited != -KOS_ETIMEDOUT)
             {
                 return waited;
-            }
-            if (stall.ns == until.ns)
-            {
-                return -KOS_ETIMEDOUT;
             }
             return -KOS_EIO;
         }

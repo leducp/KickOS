@@ -38,6 +38,7 @@ namespace
     int64_t g_now = 0;
     int32_t g_transfer_rc = 0;
     int32_t g_begin_rc = 0;
+    int64_t g_transfer_ns = 0; // how long a transfer takes
 
     using Calls = std::vector<std::string>;
 
@@ -94,18 +95,15 @@ extern "C"
     }
 
     int32_t kos_spi_transfer(struct kos_spi_device* d, struct kos_bus_seg const* seg,
-                             uint8_t nseg, unsigned char* buf, uint32_t len, kos_monotonic_t until)
+                             uint8_t nseg, unsigned char* buf, uint32_t len)
     {
         int32_t const bad = kos_spi_seg_check(seg, nseg, len);
         if (bad != 0)
         {
             return bad;
         }
-        if (until.ns <= g_now)
-        {
-            return -KOS_ETIMEDOUT;
-        }
         g_calls.push_back(named("transfer", d));
+        g_now += g_transfer_ns;
         if (g_transfer_rc < 0)
         {
             return g_transfer_rc;
@@ -116,10 +114,17 @@ extern "C"
 
     int32_t kos_spi_begin(struct kos_spi_device* d, kos_monotonic_t until)
     {
-        int32_t const bad = kos_spi_until_check(until, kos_monotonic_t{g_now});
-        if (bad != 0 or g_begin_rc != 0)
+        if (until.ns > g_now + int64_t{KOS_SPI_DEADLINE_MAX_MS} * 1000000)
         {
-            return bad + g_begin_rc;
+            return -KOS_EINVAL;
+        }
+        if (until.ns <= g_now)
+        {
+            return -KOS_ETIMEDOUT;
+        }
+        if (g_begin_rc != 0)
+        {
+            return g_begin_rc;
         }
         g_calls.push_back(named("begin", d));
         return 0;
@@ -187,7 +192,8 @@ namespace
         uint8_t word_bits = 8u;
     };
 
-    std::vector<unsigned char> request(uint8_t op, Setting const& s, kos_monotonic_t until, size_t len = 0u)
+    // `until` is a BEGIN's alone, and `len` a transfer's.
+    std::vector<unsigned char> request(uint8_t op, Setting const& s, kos_monotonic_t until = {}, size_t len = 0u)
     {
         struct kos_bus_req req = {};
         req.proto = KOS_BUS_SPI;
@@ -196,9 +202,14 @@ namespace
         req.hz = s.hz;
         req.mode = s.mode;
         req.word_bits = s.word_bits;
-        req.until_lo = static_cast<uint32_t>(until.ns);
-        req.until_hi = static_cast<uint32_t>(static_cast<uint64_t>(until.ns) >> 32);
         std::vector<unsigned char> out(sizeof(req));
+        if (op == KOS_BUS_OP_BEGIN)
+        {
+            struct kos_bus_deadline const deadline = {
+                static_cast<uint32_t>(until.ns), static_cast<uint32_t>(static_cast<uint64_t>(until.ns) >> 32)};
+            out.resize(sizeof(req) + sizeof(deadline));
+            memcpy(out.data() + sizeof(req), &deadline, sizeof(deadline));
+        }
         if (op == KOS_BUS_OP_XFER)
         {
             req.nseg = 1u;
@@ -222,6 +233,7 @@ namespace
             g_now = 0x300000000;
             g_transfer_rc = 0;
             g_begin_rc = 0;
+            g_transfer_ns = 0;
             g_queue[0].clear();
             g_queue[1].clear();
             g_passes.clear();
@@ -246,7 +258,7 @@ namespace
 
         int32_t xfer(uint32_t badge, Setting const& s = {}, size_t len = 2u)
         {
-            return serve(badge, request(KOS_BUS_OP_XFER, s, in_ms(10), len));
+            return serve(badge, request(KOS_BUS_OP_XFER, s, {}, len));
         }
 
         int32_t begin(uint32_t badge, Setting const& s = {})
@@ -256,7 +268,7 @@ namespace
 
         int32_t end(uint32_t badge, Setting const& s = {})
         {
-            return serve(badge, request(KOS_BUS_OP_END, s, in_ms(500)));
+            return serve(badge, request(KOS_BUS_OP_END, s));
         }
     };
 
@@ -272,11 +284,11 @@ namespace
 
     TEST_F(SpiServe, a_config_answers_the_rate_and_touches_nothing)
     {
-        ASSERT_EQ(serve(A, request(KOS_BUS_OP_CONFIG, {}, KOS_NEVER)), 4);
+        ASSERT_EQ(serve(A, request(KOS_BUS_OP_CONFIG, {})), 4);
         uint32_t hz = 0u;
         memcpy(&hz, msg + sizeof(struct kos_bus_rsp), sizeof(hz));
         EXPECT_EQ(hz, 1000000u);
-        EXPECT_EQ(serve(A, request(KOS_BUS_OP_CONFIG, {0u, 0u}, KOS_NEVER)), -KOS_EINVAL) << "the engine's refusal";
+        EXPECT_EQ(serve(A, request(KOS_BUS_OP_CONFIG, {0u, 0u})), -KOS_EINVAL) << "the engine's refusal";
         EXPECT_TRUE(g_calls.empty());
     }
 
@@ -300,7 +312,7 @@ namespace
         {
             EXPECT_EQ(xfer(badge), -KOS_EACCES);
             EXPECT_EQ(begin(badge), -KOS_EACCES);
-            EXPECT_EQ(serve(badge, request(KOS_BUS_OP_CONFIG, {}, KOS_NEVER)), -KOS_EACCES);
+            EXPECT_EQ(serve(badge, request(KOS_BUS_OP_CONFIG, {})), -KOS_EACCES);
         }
         EXPECT_TRUE(g_calls.empty());
     }
@@ -308,7 +320,7 @@ namespace
     // Served, it would clock out what the service's buffer still held of another client.
     TEST_F(SpiServe, a_segment_longer_than_its_message_is_refused_before_the_bus)
     {
-        std::vector<unsigned char> sent = request(KOS_BUS_OP_XFER, {}, in_ms(10), 4u);
+        std::vector<unsigned char> sent = request(KOS_BUS_OP_XFER, {}, {}, 4u);
         sent.pop_back();
         EXPECT_EQ(serve(A, sent), -KOS_EINVAL);
         sent.resize(sizeof(struct kos_bus_req));
@@ -319,11 +331,26 @@ namespace
         EXPECT_EQ(xfer(A, {}, KOS_SPI_XFER_MAX), KOS_SPI_XFER_MAX) << "the control: the longest is served";
     }
 
-    TEST_F(SpiServe, a_request_past_its_deadline_is_never_clocked)
+    TEST_F(SpiServe, a_begin_that_arrives_past_its_deadline_holds_nothing)
     {
-        std::vector<unsigned char> const sent = request(KOS_BUS_OP_XFER, {}, in_ms(10), 2u);
-        g_now += 10000000;
+        std::vector<unsigned char> const sent = request(KOS_BUS_OP_BEGIN, {}, in_ms(10));
+        g_now += 10 * 1000000;
         EXPECT_EQ(serve(A, sent), -KOS_ETIMEDOUT);
+        EXPECT_FALSE(hold.active());
+        EXPECT_TRUE(g_calls.empty());
+        EXPECT_EQ(xfer(B), 2) << "the bus is the next client's";
+    }
+
+    // Served, it would take the rest from what the buffer still held of an earlier one.
+    TEST_F(SpiServe, a_begin_with_no_whole_deadline_is_refused)
+    {
+        ASSERT_EQ(begin(A), 0);
+        ASSERT_EQ(end(A), 0);
+        g_calls.clear();
+        std::vector<unsigned char> sent = request(KOS_BUS_OP_BEGIN, {}, in_ms(500));
+        sent.pop_back();
+        EXPECT_EQ(serve(A, sent), -KOS_EINVAL);
+        EXPECT_FALSE(hold.active());
         EXPECT_TRUE(g_calls.empty());
     }
 
@@ -354,7 +381,7 @@ namespace
     TEST_F(SpiServe, a_malformed_request_of_the_holder_ends_its_transaction)
     {
         ASSERT_EQ(begin(B), 0);
-        EXPECT_EQ(serve(B, request(KOS_BUS_OP_CONFIG, {}, KOS_NEVER)), -KOS_EINVAL);
+        EXPECT_EQ(serve(B, request(KOS_BUS_OP_CONFIG, {})), -KOS_EINVAL);
         EXPECT_FALSE(hold.active());
         ASSERT_EQ(begin(B), 0);
         EXPECT_EQ(serve(B, {0u}), -KOS_EINVAL);
@@ -395,10 +422,10 @@ namespace
     TEST_F(SpiServe, the_loop_takes_the_holder_alone_until_its_end)
     {
         int64_t const until = in_ms(500).ns;
-        g_queue[0] = {{A, request(KOS_BUS_OP_BEGIN, {}, in_ms(500))}, {B, request(KOS_BUS_OP_XFER, {1u}, in_ms(900), 1u)}};
-        g_queue[1] = {{B, request(KOS_BUS_OP_XFER, {}, in_ms(10), 1u)},
-                      {A, request(KOS_BUS_OP_XFER, {}, in_ms(10), 1u)},
-                      {A, request(KOS_BUS_OP_END, {}, in_ms(500))}};
+        g_queue[0] = {{A, request(KOS_BUS_OP_BEGIN, {}, in_ms(500))}, {B, request(KOS_BUS_OP_XFER, {1u}, {}, 1u)}};
+        g_queue[1] = {{B, request(KOS_BUS_OP_XFER, {}, {}, 1u)},
+                      {A, request(KOS_BUS_OP_XFER, {}, {}, 1u)},
+                      {A, request(KOS_BUS_OP_END, {})}};
         EXPECT_EQ(spi::serve_loop(&g_bus), -KOS_ECANCELED);
         EXPECT_EQ(g_calls, (Calls{"begin cs0 at 1000000", "transfer cs0 at 1000000", "end cs0 at 1000000",
                                   "transfer cs1 at 1000000"}));
@@ -422,17 +449,31 @@ namespace
     TEST_F(SpiServe, a_silent_holder_loses_the_bus_at_its_deadline)
     {
         int64_t const until = in_ms(500).ns;
-        g_queue[0] = {{A, request(KOS_BUS_OP_BEGIN, {}, in_ms(500))}, {B, request(KOS_BUS_OP_XFER, {1u}, in_ms(900), 1u)}};
+        g_queue[0] = {{A, request(KOS_BUS_OP_BEGIN, {}, in_ms(500))}, {B, request(KOS_BUS_OP_XFER, {1u}, {}, 1u)}};
         EXPECT_EQ(spi::serve_loop(&g_bus), -KOS_ECANCELED);
         EXPECT_EQ(g_calls, (Calls{"begin cs0 at 1000000", "end cs0 at 1000000", "transfer cs1 at 1000000"}));
         EXPECT_EQ(g_now, until);
+    }
+
+    TEST_F(SpiServe, a_transfer_running_at_the_deadline_ends_and_then_the_bus_is_free)
+    {
+        int64_t const until = in_ms(500).ns;
+        g_transfer_ns = 20 * 1000000;
+        g_queue[0] = {{A, request(KOS_BUS_OP_BEGIN, {}, in_ms(500))}, {B, request(KOS_BUS_OP_XFER, {1u}, {}, 1u)}};
+        g_queue[1] = {{A, request(KOS_BUS_OP_XFER, {}, {}, 1u), until - 1},
+                      {A, request(KOS_BUS_OP_XFER, {}, {}, 1u)}};
+        EXPECT_EQ(spi::serve_loop(&g_bus), -KOS_ECANCELED);
+        EXPECT_EQ(g_calls, (Calls{"begin cs0 at 1000000", "transfer cs0 at 1000000", "end cs0 at 1000000",
+                                  "transfer cs1 at 1000000"}));
+        EXPECT_EQ(g_now, until - 1 + 2 * g_transfer_ns) << "one transfer past the deadline, then the other client's";
+        EXPECT_EQ(g_queue[1].size(), 1u) << "and no second one of the holder";
     }
 
     // The client never learns that it holds the bus, and nobody waits for it past the deadline it asked for.
     TEST_F(SpiServe, a_begin_whose_reply_is_refused_holds_the_bus_to_its_deadline)
     {
         int64_t const until = in_ms(500).ns;
-        g_queue[0] = {{A, request(KOS_BUS_OP_BEGIN, {}, in_ms(500))}, {B, request(KOS_BUS_OP_XFER, {1u}, in_ms(900), 1u)}};
+        g_queue[0] = {{A, request(KOS_BUS_OP_BEGIN, {}, in_ms(500))}, {B, request(KOS_BUS_OP_XFER, {1u}, {}, 1u)}};
         g_refused_reply = 2u;
         EXPECT_EQ(spi::serve_loop(&g_bus), -KOS_ECANCELED);
         EXPECT_EQ(g_calls, (Calls{"begin cs0 at 1000000", "end cs0 at 1000000", "transfer cs1 at 1000000"}));
@@ -444,9 +485,9 @@ namespace
     {
         int64_t const until = in_ms(500).ns;
         g_queue[0] = {{A, request(KOS_BUS_OP_BEGIN, {}, in_ms(500))}};
-        g_queue[1] = {{B, request(KOS_BUS_OP_XFER, {}, in_ms(900), 1u), until},
-                      {B, request(KOS_BUS_OP_XFER, {}, in_ms(900), 1u)},
-                      {B, request(KOS_BUS_OP_XFER, {}, in_ms(900), 1u)}};
+        g_queue[1] = {{B, request(KOS_BUS_OP_XFER, {}, {}, 1u), until},
+                      {B, request(KOS_BUS_OP_XFER, {}, {}, 1u)},
+                      {B, request(KOS_BUS_OP_XFER, {}, {}, 1u)}};
         EXPECT_EQ(spi::serve_loop(&g_bus), -KOS_ECANCELED);
         EXPECT_EQ(g_calls, (Calls{"begin cs0 at 1000000", "end cs0 at 1000000"}));
         EXPECT_EQ(g_queue[1].size(), 2u) << "the loop is back on the first endpoint";

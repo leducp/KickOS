@@ -15,8 +15,9 @@
 // asserted. It stays enabled for as long as one is, so that nothing moves its clock output between two
 // transfers of a transaction. RXFTLR takes a write in either state (measured on the CV1800B).
 //
-// CLEANUP, past the deadline of a transfer: nothing after it but stores. A disable stops the block and drops
-// what it still holds (DW 4.10.5), so the next transfer waits for nothing either.
+// THE BOUND of a transfer: a wait of 96 bit clocks and SLACK_US in which no byte came, and two sleeps of
+// TAIL_CLOCKS for the last clock edge. A disable stops the block and drops what it still holds (DW 4.10.5),
+// so the transfer after one that failed waits for nothing.
 //
 // "DW" is the RP2040 datasheet, RP-008371-DS-1, for the same block.
 
@@ -129,8 +130,8 @@ namespace
         r32(regs + reg::REG_SSIENR) = 0u;
     }
 
-    // Waits for the last clock edge, which no interrupt reports: up to two sleeps, none past `until`.
-    bool goes_idle(uintptr_t regs, uint32_t hz, kos_monotonic_t until)
+    // Waits for the last clock edge, which no interrupt reports: up to two sleeps.
+    bool goes_idle(uintptr_t regs, uint32_t hz)
     {
         for (uint32_t slept = 0u; slept < 2u; slept++)
         {
@@ -138,29 +139,13 @@ namespace
             {
                 return true;
             }
-            kos_monotonic_t wake = kos_after(kos_monotonic_now(), kos_us(clocks_us(hz, TAIL_CLOCKS)));
-            if (wake.ns > until.ns)
-            {
-                wake = until;
-            }
-            kos_sleep_until(wake);
+            kos_sleep_for(kos_us(clocks_us(hz, TAIL_CLOCKS)));
         }
         return (r32(regs + reg::REG_SR) & reg::SR_BUSY) == 0u;
     }
 
-    // Why a wait of the engine ended with nothing to show.
-    int32_t gave_up(kos_monotonic_t until)
-    {
-        if (kos_monotonic_now().ns >= until.ns)
-        {
-            return -KOS_ETIMEDOUT;
-        }
-        return -KOS_EIO;
-    }
-
     // Clocks `len` frames, up to RX_LEVEL received ones to an interrupt.
-    int32_t clock_paced(struct kos_spi_bus const* b, uint32_t hz, unsigned char* buf, uint32_t len,
-                        kos_monotonic_t until)
+    int32_t clock_paced(struct kos_spi_bus const* b, uint32_t hz, unsigned char* buf, uint32_t len)
     {
         uintptr_t const regs = b->regs;
         uint32_t const bit = 1u << b->notify_bit;
@@ -188,10 +173,6 @@ namespace
             if (moved)
             {
                 stall = kos_after(kos_monotonic_now(), bound);
-                if (stall.ns > until.ns)
-                {
-                    stall = until;
-                }
             }
             int const waited = kos_notify_wait(bit, stall, nullptr);
             // The interrupt may have raced the expiry.
@@ -199,7 +180,7 @@ namespace
             {
                 if (waited == -KOS_ETIMEDOUT)
                 {
-                    return gave_up(until);
+                    return -KOS_EIO;
                 }
                 return waited;
             }
@@ -223,7 +204,7 @@ namespace
             // A line another block of the chip holds up wakes this thread for ever.
             if (not moved and kos_monotonic_now().ns >= stall.ns)
             {
-                return gave_up(until);
+                return -KOS_EIO;
             }
         }
     }
@@ -410,14 +391,14 @@ int32_t select(struct kos_spi_device* d)
     return 0;
 }
 
-int32_t clock(struct kos_spi_device* d, unsigned char* buf, uint32_t len, kos_monotonic_t until, bool)
+int32_t clock(struct kos_spi_device* d, unsigned char* buf, uint32_t len, bool)
 {
     uintptr_t const regs = d->bus->regs;
-    int32_t rc = clock_paced(d->bus, d->hz, buf, len, until);
+    int32_t rc = clock_paced(d->bus, d->hz, buf, len);
     // The last frame is received half a bit clock or more before its last edge (DW 4.10.10.1).
-    if (rc == 0 and not goes_idle(regs, d->hz, until))
+    if (rc == 0 and not goes_idle(regs, d->hz))
     {
-        rc = gave_up(until);
+        rc = -KOS_EIO;
     }
     if (rc != 0)
     {

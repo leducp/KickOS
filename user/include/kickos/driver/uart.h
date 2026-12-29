@@ -223,7 +223,7 @@ extern "C"
 
     // Take up to n bytes from the receiver and return how many were delivered, or a negative
     // kos_errno where none was and the call was refused. AN OWN UART REFUSES NO READ. A closed handle
-    // answers -KOS_EINVAL, here and in the three calls below.
+    // answers -KOS_EBADF, here and in the three calls below, and a null `u` -KOS_EINVAL.
     //
     // A RETURN BELOW n SAYS THERE IS NOTHING MORE NOW, so a caller woken by an event reads until one
     // and then waits. On an own UART that holds unless the call dropped a byte (below). On a served
@@ -305,7 +305,7 @@ extern "C"
 
     // Quiesce the channel: transmit and receive off, every interrupt source this backend
     // armed disarmed. Returns 0, or a negative kos_errno. Idempotent: a closed handle returns 0 and
-    // nothing is touched, and a close that returns 0 closes the handle. A CLOSE THAT FAILS LEAVES
+    // nothing is touched, a null `u` is -KOS_EINVAL, and a close that returns 0 closes the handle. A CLOSE THAT FAILS LEAVES
     // IT OPEN, so the caller can retry it.
     //
     // ON A SERVED UART IT CLOSES THE HANDLE ALONE, sends nothing and never fails: the UART is its

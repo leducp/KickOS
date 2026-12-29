@@ -31,7 +31,7 @@ extern "C"
     }
 
     int32_t kos_spi_transfer(struct kos_spi_device*, struct kos_bus_seg const*, uint8_t, unsigned char* buf,
-                             uint32_t len, kos_monotonic_t)
+                             uint32_t len)
     {
         for (uint32_t i = 0u; i < len; i++)
         {

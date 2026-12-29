@@ -20,8 +20,8 @@ namespace kickos::spi::engine
     // Applies the setting of `d` and asserts its chip select, or leaves it to the first word.
     int32_t select(struct kos_spi_device* d);
     // Clocks `len` bytes under the chip select, however many calls apart: 0, or the refusal with the controller
-    // stopped, -KOS_ETIMEDOUT for `until`. `last` says that the chip select is released next.
-    int32_t clock(struct kos_spi_device* d, unsigned char* buf, uint32_t len, kos_monotonic_t until, bool last);
+    // stopped. `last` says that the chip select is released next.
+    int32_t clock(struct kos_spi_device* d, unsigned char* buf, uint32_t len, bool last);
     // Releases the chip select, after a failed clock too.
     void release(struct kos_spi_device* d);
     int32_t bus_close(struct kos_spi_bus* b);

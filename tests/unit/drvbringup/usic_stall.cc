@@ -41,8 +41,7 @@ namespace
     // The fake clock, which never moves.
     constexpr int64_t NOW_NS = 1000000;
 
-    // FDR.STEP = 8 and BRG.PDIV = 1023: 144 MHz * 8 / 1024 / (2 * 1024), 549.3 Hz, at which the longest
-    // word just fits in the furthest deadline.
+    // FDR.STEP = 8 and BRG.PDIV = 1023: 144 MHz * 8 / 1024 / (2 * 1024), 549.3 Hz.
     constexpr uint32_t SLOW_STEP = 8u;
     constexpr uint32_t SLOW_FDR = ru::FDR_DM_FRACTIONAL | SLOW_STEP;
     constexpr uint32_t SLOW_BRG = 1023u << ru::BRG_PDIV_SHIFT;
@@ -130,10 +129,10 @@ namespace
             return kos_spi_device_open(d, &bus_, &dcfg);
         }
 
-        int32_t transfer(struct kos_spi_device* d, unsigned char* buf, uint32_t len, int64_t ms = 1000)
+        int32_t transfer(struct kos_spi_device* d, unsigned char* buf, uint32_t len)
         {
             struct kos_bus_seg seg = {static_cast<uint16_t>(len), 0u, 0u};
-            return kos_spi_transfer(d, &seg, 1u, buf, len, in_ms(ms));
+            return kos_spi_transfer(d, &seg, 1u, buf, len);
         }
 
         kos_monotonic_t in_ms(int64_t ms)
@@ -294,15 +293,6 @@ TEST_F(UsicStall, a_silent_line_ends_the_transfer_with_eio_and_the_channel_stopp
     EXPECT_EQ(g_ccr_at_poll, 0u) << "after the stop";
     EXPECT_EQ(g_fmr_at_poll, ru::FMR_MTDV_CLEAR) << "a word not yet shifted was dropped";
     EXPECT_EQ(g_pscr_at_poll & ru::PSCR_MSLS, ru::PSCR_MSLS) << "the chip select is idle";
-}
-
-TEST_F(UsicStall, a_deadline_under_the_word_s_bound_ends_the_transfer_with_etimedout)
-{
-    g_silent_from = 1u;
-    unsigned char buf[3] = {0x11u, 0x22u, 0x33u};
-    EXPECT_EQ(transfer(&dev_, buf, sizeof(buf), 5), -KOS_ETIMEDOUT);
-    EXPECT_EQ(word(ru::off::CCR), 0u);
-    EXPECT_EQ(word(ru::off::PSR) & ru::PSR_MSLS, 0u) << "the chip select is idle";
 }
 
 TEST_F(UsicStall, a_transaction_is_one_frame_and_a_transfer_alone_another)

@@ -208,7 +208,7 @@ namespace
             EXPECT_EQ(bus_.regs, 0u);
             struct kos_spi_device_config dcfg = {};
             struct kos_spi_device d;
-            EXPECT_EQ(kos_spi_device_open(&d, &bus_, &dcfg), -KOS_EINVAL);
+            EXPECT_EQ(kos_spi_device_open(&d, &bus_, &dcfg), -KOS_EBADF);
         }
 
         struct kos_spi_bus_config const cfg_ = spi_config(1u);

@@ -278,34 +278,21 @@ TEST_F(SpiPl022, a_block_that_never_goes_idle_is_not_opened)
     EXPECT_EQ(bus.regs, 0u);
 }
 
-// At 2000 Hz the frames a cut transfer left take 48 ms to go, which the next one waits for.
-TEST_F(SpiPl022, a_deadline_that_passes_while_old_frames_go_out_clocks_nothing)
+// At 2000 Hz the eight frames a stalled transfer left take 48 ms to go, which the next begin waits for.
+TEST_F(SpiPl022, a_deadline_that_passes_while_old_frames_go_out_begins_nothing)
 {
     ASSERT_GT(open_device(2000u), 0);
     std::vector<uint8_t> buf = spi::pattern(60u, 0x80u);
-    ASSERT_EQ(spi::send_by(&device, buf, spi::in_ms(7)), -KOS_ETIMEDOUT);
-    for (bool const begins : {false, true})
+    part().clock_dead = true;
+    ASSERT_EQ(spi::send(&device, buf), -KOS_EIO);
+    part().clock_dead = false;
+    part().wire.clear();
+    EXPECT_EQ(kos_spi_begin(&device, spi::in_ms(5)), -KOS_ETIMEDOUT);
+    EXPECT_FALSE(spi::g_selected);
+    EXPECT_FALSE(part().wire.empty());
+    for (spi::Frame const& f : part().wire)
     {
-        part().wire.clear();
-        std::vector<uint8_t> next = spi::pattern(6u, 0x20u);
-        if (begins)
-        {
-            buf = spi::pattern(60u, 0x80u);
-            ASSERT_EQ(spi::send_by(&device, buf, spi::in_ms(7)), -KOS_ETIMEDOUT);
-            part().wire.clear();
-            EXPECT_EQ(kos_spi_begin(&device, spi::in_ms(5)), -KOS_ETIMEDOUT);
-        }
-        else
-        {
-            EXPECT_EQ(spi::send_by(&device, next, spi::in_ms(5)), -KOS_ETIMEDOUT);
-        }
-        EXPECT_FALSE(spi::g_selected);
-        for (spi::Frame const& f : part().wire)
-        {
-            EXPECT_FALSE(f.selected) << "a byte reached the device";
-        }
-        std::vector<uint8_t> const sent = next = spi::pattern(6u, 0x20u);
-        EXPECT_EQ(spi::send(&device, next), 6) << "the control";
-        EXPECT_EQ(next, spi::complement(sent));
+        EXPECT_FALSE(f.selected) << "a byte reached the device";
     }
+    exchange(6u, 0x20u);
 }

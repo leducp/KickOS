@@ -91,7 +91,7 @@ namespace
     {
         uint8_t buf[LONGEST];
         memcpy(buf, sent, len);
-        int32_t const rc = kos_spi_transfer(d, seg, segs, buf, len, in_ms(KOS_SPI_DEADLINE_MAX_MS));
+        int32_t const rc = kos_spi_transfer(d, seg, segs, buf, len);
         if (rc < 0)
         {
             return rc;
@@ -139,7 +139,7 @@ namespace
         struct kos_bus_seg const seg = {sizeof(buf), 0u, 0u};
         if (rc > 0)
         {
-            rc = kos_spi_transfer(&d, &seg, 1u, buf, sizeof(buf), in_ms(100));
+            rc = kos_spi_transfer(&d, &seg, 1u, buf, sizeof(buf));
         }
         bool level = rc == static_cast<int32_t>(sizeof(buf)) and (buf[0] == 0x00u or buf[0] == 0xFFu);
         for (uint8_t const byte : buf)
@@ -188,7 +188,7 @@ namespace
                 want[i] = static_cast<uint8_t>(buf[i] & ((1u << bits) - 1u));
             }
             struct kos_bus_seg const seg = {sizeof(buf), 0u, 0u};
-            int32_t const moved = kos_spi_transfer(&d, &seg, 1u, buf, sizeof(buf), in_ms(100));
+            int32_t const moved = kos_spi_transfer(&d, &seg, 1u, buf, sizeof(buf));
             bool const whole = moved == static_cast<int32_t>(sizeof(buf));
             rc = static_cast<int32_t>(whole and memcmp(buf, want, sizeof(buf)) == 0);
         }
@@ -263,30 +263,34 @@ namespace
     // At the slowest rate the longest transfer takes more than half a second.
     void deadlines(struct kos_spi_device* d)
     {
-        constexpr int64_t CUT_MS = 20;
+        constexpr int64_t DEADLINE_MS = 20;
         struct kos_spi_device slow;
         int32_t rc = open_looped(&slow, config_of(2861u, 0u));
-        int64_t took_us = 0;
+        int64_t const from = kos_monotonic_now().ns;
         if (rc > 0)
         {
-            uint8_t buf[LONGEST] = {};
-            struct kos_bus_seg const seg = {sizeof(buf), 0u, 0u};
-            kos_monotonic_t const from = kos_monotonic_now();
-            rc = kos_spi_transfer(&slow, &seg, 1u, buf, sizeof(buf), kos_after(from, kos_ms(CUT_MS)));
-            took_us = (kos_monotonic_now().ns - from.ns) / 1000;
+            rc = kos_spi_begin(&slow, in_ms(DEADLINE_MS));
         }
-        printf("[ssiloop]   it returned after %d us, for a deadline of %d us\n", static_cast<int>(took_us),
-               static_cast<int>(CUT_MS * 1000));
-        step("a deadline inside a transfer ends it", rc, -KOS_ETIMEDOUT);
-        step("on time, the chip select released",
-             static_cast<int>(took_us >= CUT_MS * 1000 and took_us < CUT_MS * 1000 + 1000 and not selected()), 1);
+        int32_t ended = rc;
+        bool held = false;
+        if (rc == 0)
+        {
+            rc = echoes_whole(&slow, LONGEST, 0x71u);
+            held = selected();
+            ended = kos_spi_end(&slow);
+        }
+        printf("[ssiloop]   it returned after %d us, for a deadline of %d us\n",
+               static_cast<int>((kos_monotonic_now().ns - from) / 1000), static_cast<int>(DEADLINE_MS * 1000));
+        step("a transfer running at the deadline of its transaction echoes", rc, 1);
+        step("the end answers that the deadline passed", ended, -KOS_ETIMEDOUT);
+        step("the chip select is held to that end", static_cast<int>(held and not selected()), 1);
 
         rc = kos_spi_begin(d, in_ms(2));
         if (rc == 0)
         {
             kos_sleep_for(kos_ms(3));
             rc = echoes_whole(d, 4u, 0u);
-            int32_t const ended = kos_spi_end(d);
+            ended = kos_spi_end(d);
             if (rc == -KOS_ETIMEDOUT)
             {
                 rc = ended;
@@ -376,7 +380,7 @@ namespace
     void closes_and_opens(struct kos_spi_device* d)
     {
         step("the bus closes", kos_spi_bus_close(&g_bus), 0);
-        step("a transfer on the closed bus is refused", echoes_whole(d, 4u, 0u), -KOS_EINVAL);
+        step("a transfer on the closed bus is refused", echoes_whole(d, 4u, 0u), -KOS_EBADF);
         step("the bus opens again", kos_spi_bus_open(&g_bus, BUS, &g_line), 0);
         int32_t rc = open_looped(d, config_of(WORKING_HZ, 0u));
         if (rc > 0)

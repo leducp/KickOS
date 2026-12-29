@@ -34,12 +34,6 @@ namespace kickos::apps::spi_loopback
         return n;
     }
 
-    // The furthest deadline the class takes.
-    inline kos_monotonic_t deadline()
-    {
-        return kos_after(kos_monotonic_now(), kos_ms(KOS_SPI_DEADLINE_MAX_MS));
-    }
-
     class Run
     {
     public:
@@ -80,7 +74,7 @@ namespace kickos::apps::spi_loopback
                 for (unsigned i = 0; i < sizeof(pattern) and rc == 0; i++)
                 {
                     unsigned char buf[1] = {pattern[i]};
-                    rc = xfer_rc(kos_spi_transfer(dev, &seg, 1u, buf, 1u, deadline()), 1u);
+                    rc = xfer_rc(kos_spi_transfer(dev, &seg, 1u, buf, 1u), 1u);
                     if (buf[0] != pattern[i])
                     {
                         echoed = false;
@@ -116,11 +110,11 @@ namespace kickos::apps::spi_loopback
                 struct kos_bus_seg const seg[2] = {{2u, 0u, 0u}, {5u, 0u, 0u}};
                 unsigned char buf[sizeof(tx)];
                 memcpy(buf, tx, sizeof(tx));
-                int32_t rc = kos_spi_begin(dev, deadline());
+                int32_t rc = kos_spi_begin(dev, kos_after(kos_monotonic_now(), kos_ms(KOS_SPI_DEADLINE_MAX_MS)));
                 if (rc == 0)
                 {
-                    rc = xfer_rc(kos_spi_transfer(dev, &seg[0], 1u, buf, 2u, deadline()), 2u);
-                    int32_t const tail = xfer_rc(kos_spi_transfer(dev, &seg[1], 1u, buf + 2, 5u, deadline()), 5u);
+                    rc = xfer_rc(kos_spi_transfer(dev, &seg[0], 1u, buf, 2u), 2u);
+                    int32_t const tail = xfer_rc(kos_spi_transfer(dev, &seg[1], 1u, buf + 2, 5u), 5u);
                     int32_t const ended = kos_spi_end(dev);
                     if (rc == 0)
                     {
@@ -164,7 +158,7 @@ namespace kickos::apps::spi_loopback
         {
             unsigned char buf[ECHO_MAX];
             memcpy(buf, tx, len);
-            int32_t const n = kos_spi_transfer(dev, seg, segs, buf, static_cast<uint32_t>(len), deadline());
+            int32_t const n = kos_spi_transfer(dev, seg, segs, buf, static_cast<uint32_t>(len));
             report(label, xfer_rc(n, len), memcmp(buf, tx, len) == 0);
         }
 
