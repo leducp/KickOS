@@ -122,9 +122,9 @@ the one thing a kernel cannot hand out.
 
 USART2 enters the generic path, and what its row holds depends on who owns the UART.
 At boot the kernel drives it for its console (below), so row 38 is a tier-2 handler
-that feeds the transmitter. When a system starts the userspace UART driver
-`f4uartirq`, the kernel detaches its handler, and the driver's bring-up claims
-line 38: the row becomes tier 1, and the same line now wakes a driver thread. The
+that feeds the transmitter. When a system starts the userspace UART driver,
+the `uart` program, the kernel detaches its handler, and the init claims
+line 38 for it: the row becomes tier 1, and the same line now wakes a driver thread. The
 line changes tier; the vector does not.
 
 ## The life of a tier-1 interrupt
@@ -145,7 +145,7 @@ follows each one in the code.
    the binding at bind time.
 4. **Serve.** The scheduler runs the driver when its priority says so. The driver reads
    and writes the device registers with plain loads and stores, through the register
-   window its task was granted. On the f411, `f4uartirq` reads USART2's status register
+   window its task was granted. On the f411, the `uart` program reads USART2's status register
    at `0x40004400` and its data register at `0x40004404` directly, with no syscall in
    between.
 5. **Re-arm.** The driver's next wait unmasks the line. A raise that arrived while the

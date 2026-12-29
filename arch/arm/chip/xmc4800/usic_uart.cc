@@ -144,8 +144,7 @@ void kickos_xmc_usic_init(void)
     }
 }
 
-// On xmcuartirq the IRQ thread holds this window, NOT the thread whose death notes the console
-// dead.
+// A thread of the dead driver's task may still hold this window past the task's end.
 void arch_console_reclaim_window(uintptr_t* base, size_t* size)
 {
     *base = CONSOLE_WIN_BASE;

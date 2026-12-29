@@ -20,11 +20,15 @@ shared:
 
 tasks:
   - name: console
-    driver: xmcuartirq
+    program: uart
+    args: [/dev/uart0, /svc/console]
     devices: [/raw/console]
+    watches: [/dev/uart0]
     lines: { irq: /raw/console/sr0 }
     serves: /svc/console
+    stack: 4096
     priority: 12
+    ceiling: 12
     accepts: [coarse_gate]
 
   - name: spi0

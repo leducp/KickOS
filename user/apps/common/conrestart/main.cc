@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// A console driver that prints at its start, through both of its instances. The image is built
-// with KICKOS_SIMCON_EXIT_AFTER=2, so each instance serves two lines, then exits; the init
-// restarts it once.
+// A console driver that prints at its start, through both of its instances: testcon, each instance of
+// which serves two lines, then ends. The init restarts it once.
 //
 // Main runs above the driver while the first instance serves, so its third line is parked on the
 // console when the driver exits. The init can still restart the driver, so the line waits and the

@@ -12,6 +12,8 @@
 #             and no undefined symbol of the chip script's comes first
 #   two       two system targets: the symbol is defined twice
 #   program   a composition naming a program no target defines: the configure names it
+#   library   a composition naming the uart program in a project with a library of that name: the
+#             configure says that KickOS ships one and who takes its name
 #   stack     a stack at KICKOS_MIN_STACK_SIZE in an image with a thread-local object: the
 #             thread-local assert
 #   arena     a stack the chip file's arena holds and the linked image's does not: the arena assert
@@ -34,7 +36,7 @@
 set -u
 . "$(dirname "$0")/../lib/gate.sh"
 
-USAGE="usage: check_system_link.sh <kickos-build> <kickos-source> <cmake> none|two|program|stack|arena|heap|noheap|refused|notool|nocc|rerun|capture"
+USAGE="usage: check_system_link.sh <kickos-build> <kickos-source> <cmake> none|two|program|library|stack|arena|heap|noheap|refused|notool|nocc|rerun|capture"
 KICKOS_BUILD="${1:?$USAGE}"
 KICKOS_SRC="${2:?$USAGE}"
 CMAKE="${3:?$USAGE}"
@@ -129,6 +131,11 @@ case "$ARM" in
         edited '^( *program: *)main' '\1kickos_absent_program'
         EXPECT='which is no target of this project'
         ALSO='runs program .kickos_absent_program.' ;;
+    library)
+        PROBE_ARM=library
+        edited '^( *program: *)main' '\1uart'
+        EXPECT='runs program `uart`, a INTERFACE_LIBRARY; a program is an executable'
+        ALSO='KickOS ships a program of that name, and this project.s own target takes the name' ;;
     stack)
         PROBE_ARM=tls
         edited '^( *stack: *)[0-9]+' "\\1$(manifest_number min_stack)"
@@ -220,7 +227,8 @@ else
     configure "$PROBE_ARM" "$COMPOSITION" "$TMP/build"
 fi
 CONFIGURED=$?
-if [ "$ARM" = refused ] || [ "$ARM" = notool ] || [ "$ARM" = nocc ] || [ "$ARM" = program ]; then
+if [ "$ARM" = refused ] || [ "$ARM" = notool ] || [ "$ARM" = nocc ] || [ "$ARM" = program ] \
+        || [ "$ARM" = library ]; then
     [ "$CONFIGURED" -ne 0 ] || fail "the $ARM arm configured"
     # CMake wraps its messages, at a place that moves with the length of the paths they name.
     tr -s '[:space:]' ' ' <"$TMP/build.configure.log" >"$TMP/build.configure.line"

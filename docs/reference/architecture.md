@@ -429,14 +429,10 @@ KickOS/
                                     #   lowers root's priority (root keeps its full authority)
     service/                        # stock programs: amprelay, uart (the UART driver)
     cxx/                            # verbose-terminate handler
-    driver/<chip>/<driver>/         # the driver LIBS, per chip: esp32/lx6uart, esp32c6/c6uart,
-                                    #   imxrt1062/rt1062usb, mk64f/{k64dspi,k64uartirq},
-                                    #   rp2xxx/rpusb, sim/simcon,
-                                    #   stm32f411/f4uartirq, {cv1800b,virt_rv64}/ns16550irq,
-                                    #   cv1800b/dwusb, xmc4800/{xmcssc,xmcuartirq}; ns16550/ is the 16550
-                                    #   engine a chip's driver lib builds, pl011uart/ the
-                                    #   PL011 engine rp2xxx/ and virt_arm64/ build, rx72m/ and
-                                    #   sim/ each their chip's UART engine, pl022spi/
+    driver/<chip>/                  # per chip, its UART engine and the driver LIBS:
+                                    #   imxrt1062/rt1062usb, mk64f/k64dspi, rp2xxx/rpusb,
+                                    #   cv1800b/dwusb, xmc4800/xmcssc; shared by several chips,
+                                    #   the engines espuart/, ns16550/ and pl011uart/, and pl022spi/
                                     #   the PL022 SPI driver of mps2, rp2040 and rp2350,
                                     #   dw_ssi/ the DW_apb_ssi SPI driver of cv1800b,
                                     #   dw_i2c/ the DW_apb_i2c engine behind cv1800b/i2c,
@@ -993,7 +989,7 @@ Each named device app is judged on its bench capture by `tests/integration/check
 **A device grant that looks useless may not be.** On the K64F the SYSMPU does not check a peripheral,
 so a window there seems to add nothing. But holding the window is the only thing that authorises
 `kos_periph_enable` and the other `kos_periph_*` calls. So before removing a grant, ask whether its
-holder makes one of them: `k64uartirq`, `k64dspi` and `k64drv` do, and stop working without it. The
+holder makes one of them: the `uart` program, `k64dspi` and `k64drv` do, and stop working without it. The
 grant of `gpioblink` is the other case: on the K64F it protects nothing, and the GPIO class asks for it all
 the same, so one program and one composition rule hold on every chip.
 
@@ -1453,14 +1449,12 @@ feeds the slave app.
   capability-index convention (`cap_index.h`, renumberable downward only), the init seam
   (`init.h`); and the home of the
   class/service driver layer plus the composed init, both **populated**.
-  `system/driver/<chip>/<name>/` carries the driver libs (`esp32/lx6uart`, `esp32c6/c6uart`,
-  `imxrt1062/rt1062usb`, `mk64f/{k64dspi,k64uartirq}`, `rp2xxx/rpusb`,
-  `sim/simcon`, `stm32f411/f4uartirq`, `{cv1800b,virt_rv64}/ns16550irq` (over the shared 16550
-  engine in `system/driver/ns16550/`), `cv1800b/dwusb` (over the shared Synopsys USB engine in
-  `system/driver/dw_otg/`), `xmc4800/{xmcssc,xmcuartirq}`, and `pl011uart`, which
-  `rp2xxx/` builds from `system/driver/pl011uart/`, and `pl022spi`, built on
-  `mps2`, `rp2040` and `rp2350`, and `dwssi`, built on `cv1800b` from `system/driver/dw_ssi/`), the UART engines the
-  `uart` program (`system/service/uart/`) runs on `virt_arm64`, `rx72m` and `sim`, the engines of the I2C class (`rx72m/i2c`, and `cv1800b/i2c` over the
+  `system/driver/<chip>/<name>/` carries the driver libs (`imxrt1062/rt1062usb`, `mk64f/k64dspi`,
+  `rp2xxx/rpusb`, `cv1800b/dwusb` (over the shared Synopsys USB engine in
+  `system/driver/dw_otg/`), `xmc4800/xmcssc`, and `pl022spi`, built on
+  `mps2`, `rp2040` and `rp2350`, and `dwssi`, built on `cv1800b` from `system/driver/dw_ssi/`), the UART engine of
+  each chip, which the `uart` program (`system/service/uart/`) runs (shared ones in
+  `system/driver/{espuart,ns16550,pl011uart}/`), the engines of the I2C class (`rx72m/i2c`, and `cv1800b/i2c` over the
   shared DW_apb_i2c engine in `system/driver/dw_i2c/`), and `system/init/compose/` carries the init, which
   walks the composition table.
   `kickos_system` carries no archive, so it links separately (never in a RESCAN
@@ -1720,8 +1714,7 @@ feeds the slave app.
   exported driver-lib linking `kickos_user`, its `.data`/`.bss` landing app-side, and with a `THREAD`
   a packaged driver whose declaration generates both its descriptor, the `KICKOS_DRIVER_DESCRIPTOR`
   of `<kickos/driver/declared/<name>.h>`, and the export manifest's catalogue. Every driver a service
-  list carries is packaged. A console UART driver of the tree is declared by `kickos_add_uart_console`,
-  which names the engine and its lines and states the rest of that shape once. A line role is named after the chip file's line it binds, except on a
+  list carries is packaged. A line role is named after the chip file's line it binds, except on a
   module whose channels share their lines, as the XMC's USIC is, where the role is `irq`. A
   composition binds each role to a line, and the driver's `START`, in the task's entry thread, is
   handed a `kos_driver_instance` carrying each line as its number and its index among its

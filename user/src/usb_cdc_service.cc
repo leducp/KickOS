@@ -13,7 +13,7 @@ namespace kickos::usb
 
 void shared_init(Shared* s)
 {
-    console::shared_init<Transport>(s);
+    console::shared_init(s);
 }
 
 void console_serve_loop(Shared* sh)

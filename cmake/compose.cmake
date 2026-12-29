@@ -27,7 +27,8 @@
 #
 #   Each `program:` the composition names is an executable target, resolved once the directory
 #   ends, so it may be declared after the system, and compiled with its main as main. One that is no
-#   target of the project may be a program KickOS ships (kickos_shipped_program). `program:
+#   target of the project then may be a program KickOS ships (kickos_shipped_program), which becomes
+#   a target of that name: CMake refuses another in a directory added later. `program:
 #   main` is the executable linking <system>, or with DEFAULT <target>, which the system is then
 #   linked into and which kickos_emit_image(<system>) emits. A program other than the executable
 #   linking <system> is linked through kickos_program_link, and each image of it replays that
@@ -456,8 +457,13 @@ function(_kickos_compose_bind system)
     endif()
     get_target_property(_type ${_program} TYPE)
     if(NOT _type STREQUAL "EXECUTABLE")
+      set(_shipped "")
+      if(TARGET KickOS::program_${_program})
+        string(CONCAT _shipped ". KickOS ships a program of that name, and this project's own target "
+                               "takes the name: give that target another one to run the shipped program")
+      endif()
       message(FATAL_ERROR "kickos_compose(${system}): task `${_task}` of ${_what} runs program "
-        "`${_program}`, a ${_type}; a program is an executable, add_executable(${_program} ...)")
+        "`${_program}`, a ${_type}; a program is an executable, add_executable(${_program} ...)${_shipped}")
     endif()
     get_target_property(_links ${_program} LINK_LIBRARIES)
     if(_links AND system IN_LIST _links)

@@ -31,6 +31,7 @@ devices:
     pins: { sck: SD1_CLK, mosi: SD1_CMD, miso: SD1_D0 }
     chip_selects: [SD1_D3]
   /dev/gpio1: { device: /raw/gpio2, pins: [PAD_AUD_AOUTR] } # the blue LED
+  /dev/uart0: { device: /raw/uart0, pins: { tx: UART0_TX, rx: UART0_RX } } # the console
 
 leds:
   blue: { pin: PAD_AUD_AOUTR, active: high, diagnostic: true }

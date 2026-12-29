@@ -19,13 +19,12 @@ kickos_add_unit_test(NAME drv_bringup
   INCLUDES "${PROJECT_SOURCE_DIR}/user/include" "${PROJECT_SOURCE_DIR}/system/include"
            "${PROJECT_BINARY_DIR}/generated/include")
 
-# The UART and USB CDC services over the same seam: a failing driver thread, its trap reaching
+# The USB CDC console service over the same seam: a failing driver thread, its trap reaching
 # the host as SIGILL, and serve_one answering the client helpers over a kos_call that hands it the
-# frame. HOST-ONLY: uart_serve.cc defines public kos_* names.
+# frame. HOST-ONLY: console_serve.cc defines public kos_* names.
 kickos_add_unit_test(NAME drv_thread_trap
-  SOURCES thread_trap.cc uart_serve.cc kos_seam.cc
+  SOURCES thread_trap.cc console_serve.cc kos_seam.cc
           "${PROJECT_SOURCE_DIR}/user/src/driver_service.cc"
-          "${PROJECT_SOURCE_DIR}/user/src/uart_service.cc"
           "${PROJECT_SOURCE_DIR}/user/src/usb_cdc_service.cc"
           "${PROJECT_SOURCE_DIR}/user/src/console_ring.cc"
   INCLUDES "${PROJECT_SOURCE_DIR}/user/include" "${PROJECT_SOURCE_DIR}/system/include"
@@ -56,17 +55,6 @@ target_compile_definitions(drv_spi_front PRIVATE KICKOS_CHIP_NAMESPACE=kickos::t
 kickos_add_unit_test(NAME drv_spi_proxy
   SOURCES spi_client.cc "${PROJECT_SOURCE_DIR}/user/src/spi_calls.cc"
           "${PROJECT_SOURCE_DIR}/user/src/spi_connect.cc"
-  INCLUDES "${PROJECT_SOURCE_DIR}/user/include" "${PROJECT_SOURCE_DIR}/system/include"
-           "${PROJECT_BINARY_DIR}/generated/include")
-
-# KOS_UART_DRAIN on a buffered UART console answers the drain's result, and the IRQ loop counts
-# the wakes that found nothing: the service and IRQ loops of uart_service.h on two host threads
-# over a fake device. HOST-ONLY: uart_flush.cc defines public kos_* names.
-kickos_add_unit_test(NAME drv_uart_flush
-  SOURCES uart_flush.cc
-          "${PROJECT_SOURCE_DIR}/user/src/uart_service.cc"
-          "${PROJECT_SOURCE_DIR}/user/src/uart_service_dev.cc"
-          "${PROJECT_SOURCE_DIR}/user/src/console_ring.cc"
   INCLUDES "${PROJECT_SOURCE_DIR}/user/include" "${PROJECT_SOURCE_DIR}/system/include"
            "${PROJECT_BINARY_DIR}/generated/include")
 
@@ -306,13 +294,13 @@ kickos_add_unit_test(NAME drv_uart_front
            "${PROJECT_BINARY_DIR}/generated/include")
 target_compile_definitions(drv_uart_front PRIVATE KICKOS_CHIP_NAMESPACE=kickos::testchip)
 
-# The UART class on a served UART, with no engine in the program, its messages answered by the real
-# service over a fake device. HOST-ONLY: uart_proxy.cc defines public kos_* names.
+# The UART class on a served UART, with no engine in the program, its messages answered by the console
+# service of the USB drivers. HOST-ONLY: uart_proxy.cc defines public kos_* names.
 kickos_add_unit_test(NAME drv_uart_proxy
   SOURCES uart_proxy.cc
           "${PROJECT_SOURCE_DIR}/user/src/uart_calls.cc"
           "${PROJECT_SOURCE_DIR}/user/src/uart_connect.cc"
-          "${PROJECT_SOURCE_DIR}/user/src/uart_service.cc"
+          "${PROJECT_SOURCE_DIR}/user/src/usb_cdc_service.cc"
           "${PROJECT_SOURCE_DIR}/user/src/console_ring.cc"
   INCLUDES "${PROJECT_SOURCE_DIR}/user/include" "${PROJECT_SOURCE_DIR}/system/include"
            "${PROJECT_BINARY_DIR}/generated/include")
@@ -336,8 +324,8 @@ kickos_add_unit_test(NAME drv_witness_serve
 # The ESP UART family's open, flush and close over a word model of its window (seam/ is searched
 # first: its MMIO accessors call the model), once per chip.
 # HOST-ONLY: esp_uart_open.cc defines public kos_* names.
-foreach(_esp_chip "esp32c6;riscv;esp32c6/c6uart/uart_c6.cc;1"
-                  "esp32;xtensa;esp32/lx6uart/uart_lx6.cc;0")
+foreach(_esp_chip "esp32c6;riscv;esp32c6/uart_c6.cc;1"
+                  "esp32;xtensa;esp32/uart_lx6.cc;0")
   list(GET _esp_chip 0 _esp_name)
   list(GET _esp_chip 1 _esp_arch)
   list(GET _esp_chip 2 _esp_open)

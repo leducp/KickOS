@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: CECILL-C
+# Copyright (c) 2026 Philippe Leduc
+#
+# A console program that dies once, and its client.
+
+version: 1
+stdout: /svc/console
+ends: main
+
+tasks:
+  - name: console
+    program: uart_mortal
+    args: [/dev/uart0, /svc/console]
+    priority: 12
+    ceiling: 12
+    devices: [/raw/console]
+    watches: [/dev/uart0]
+    serves: /svc/console
+    restart: { max: 1 }
+    core: 0
+    budgets: { threads: 1 }
+
+  - name: main
+    program: main
+    priority: 5
+    ceiling: 5
+    uses: [{ path: /svc/console, rights: [write] }]
+    watches: [/svc/console]

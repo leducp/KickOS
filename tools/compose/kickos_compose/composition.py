@@ -1344,9 +1344,14 @@ def resolve_pin_line(f, chip, cluster, task, node, what, path):
 
 
 def check_pin_lines(f, chip, tasks, cluster, manifest):
-    """Refuses a line of a pin on a node no pin interrupts, one of a pin its task does not hold, and two
-    pins on one of the chip's detectors."""
+    """Refuses a line of a pin on a node no pin interrupts, one of a pin its task does not hold, two
+    pins on one of the chip's detectors, and a pin of a GPIO device whose every line is taken."""
     taken = {}
+    # The lines taken of each device, by name.
+    ports = {}
+    for line in (line for task in tasks for line in task.lines if line.pin is None):
+        stem, name = line.path.rsplit("/", 1)
+        ports.setdefault(stem, {})[name] = line
     here = None
     if manifest is not None:
         here = node_cluster(chip, cluster, manifest.amp_node)
@@ -1371,6 +1376,16 @@ def check_pin_lines(f, chip, tasks, cluster, manifest):
                          "`%s` of %s shares its interrupt channel %d with `%s`, which %s takes on line %d"
                          % (line.path, task.label(), pin_channel(chip, line.pin), first.path, first.task.label(),
                             line_of(first.node)))
+            port = ports.get("/raw/" + chip.pins[line.pin]["gpio"].rsplit(".", 1)[0].replace(".", "/"), {})
+            if port and not set(next(iter(port.values())).device_lines) - set(port):
+                first = next(iter(port.values()))
+                taking = "which %s takes on line %d" % (first.task.label(), line_of(first.node))
+                if first.watch is not None:
+                    taking = "and %s watches `%s` on line %d, which gives it that line" % (
+                        first.task.label(), first.watch, line_of(first.node))
+                f.refuse(line.node, "ownership.line",
+                         "`%s` of %s interrupts through the line of its port, `%s`, %s: take the port or its pins"
+                         % (line.path, task.label(), first.path, taking))
 
 
 def kernel_line(chip, cluster, line):
@@ -1557,8 +1572,8 @@ def every_line(f, task, path, node, grant, stem, chip, cluster, board, tasks):
     kernel = kernel_console_channel(chip, board, tasks)
     if kernel is not None and kernel[0] == grant.device.name:
         f.refuse(node, "ownership.kernel",
-                 "%s, which gives it every line of `%s`, and the kernel's console `%s` is raised on one of them: name "
-                 "the others it takes in its `lines`" % (what, stem, kernel[1]))
+                 "%s, which gives it every line of `%s`, and the kernel holds `%s/%s` for its console `%s`: name the "
+                 "others it takes in its `lines`" % (what, stem, stem, next(iter(grant.device.sources)), kernel[1]))
         return []
     lines = []
     for name in grant.device.sources:
@@ -2176,7 +2191,8 @@ def grant_limits(chip, cluster, board, tasks, grant, modules):
 
 def kernel_console_channel(chip, board, tasks):
     """(module, path) of the board's console channel when it is a `module_gate` module's and no task
-    holds it, the kernel then holding it; else None."""
+    holds it, the kernel then holding it, and with it the module's first line, which a channel out of
+    reset raises and the kernel keeps; else None."""
     if board is None or board.console is None:
         return None
     parts = board.console.split("/")

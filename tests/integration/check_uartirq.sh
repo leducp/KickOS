@@ -5,16 +5,16 @@
 # Gate on the two device interrupts behind an IRQ-driven UART console, for uartirqwit
 # (user/apps/common/uartirqwit) under QEMU.
 #
-# The image writes three bursts of 240 bytes, one write and so one doorbell each, and sleeps after
-# each. Where a doorbell moves one FIFO of <tx-fifo> bytes, the rest of a burst leaves only on
+# The image writes three bursts of 240 bytes, one write each, and sleeps after
+# each. Where the driver, handed a write, fills one FIFO of <tx-fifo> bytes, the rest of a burst leaves only on
 # transmit interrupts: each burst must reach the wire whole and count at least
-# 240 / <tx-fifo> - 1 wakes of the driver's IRQ thread. It then reads 64 bytes this gate sends
+# 240 / <tx-fifo> - 1 interrupts the driver served. It then reads 64 bytes this gate sends
 # once the image says it is ready, and one more byte sent alone, and prints their count and their
 # sum. Last it counts the wakes of 100 ms in which nothing moves: a source left armed or a latch
 # left set would storm there.
 #
-# <tx-fifo> 0 is an emulated transmitter that never refuses a byte: the doorbell's pass moves a
-# whole burst, so no transmit interrupt is taken, and the last line says so. A burst must then
+# <tx-fifo> 0 is an emulated transmitter that never refuses a byte: the driver moves a
+# whole burst at once, so no transmit interrupt is taken, and the last line says so. A burst must then
 # cost no more wakes than it has bytes.
 #
 # The serial port is a pipe, which is how the bytes are sent; its log file is this boot's
@@ -84,12 +84,12 @@ while [ "$b" -lt "$BURSTS" ]; do
         fail "the driver took '$_took' of the $BURST bytes of burst $b: $_line"
     fi
     if [ "$FIFO" -gt 0 ] && [ "$_wakes" -lt $((BURST / FIFO - 1)) ]; then
-        fail "burst $b woke the driver's IRQ thread $_wakes time(s). Its one doorbell moves $FIFO
+        fail "burst $b interrupted the driver $_wakes time(s). Its one write moves $FIFO
   bytes, and every further FIFO needs a transmit interrupt: the source is not armed, not
   enabled at the controller, or not delivered"
     fi
     if [ "$_wakes" -gt "$BURST" ]; then
-        fail "burst $b woke the driver's IRQ thread $_wakes times for $BURST bytes: a wake that
+        fail "burst $b interrupted the driver $_wakes times for $BURST bytes: a wake that
   moves no byte is a source left armed over an idle transmitter"
     fi
     if [ "$_wakes" -gt 1 ]; then
@@ -111,7 +111,7 @@ _rx="$(printf '%s\n' "$OUT" | grep '^\[uartirqwit\] rx=' | head -n1)"
 [ -n "$_rx" ] || fail "no receive line: the image did not get past its read in ${QEMU_TIMEOUT}s"
 _want="[uartirqwit] rx=$RX_COUNT sum=$RX_SUM err=0 rx_bytes=$RX_COUNT rx_dropped=0"
 if [ "$_rx" != "$_want" ]; then
-    fail "the image read '$_rx' where '$_want' was sent. Nothing rings the doorbell while it
+    fail "the image read '$_rx' where '$_want' was sent. Nothing is written while it
   reads, so only the receive interrupt moves a byte to it"
 fi
 echo "   $RX_COUNT bytes received, their sum the one sent"

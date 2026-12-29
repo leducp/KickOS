@@ -128,7 +128,7 @@ constexpr uint32_t KOS_DRV_READY_SERVICE = 2u;
 
 struct Descriptor
 {
-    char const* tag;         // "[c6uart] ", prefixed to every diagnostic this bring-up prints
+    char const* tag;         // "[k64dspi] ", prefixed to every diagnostic this bring-up prints
     // 0 = no ring block, no arena allocation, no self-grant. The block is the task's shared
     // region and every thread of this driver sees all of it, whatever its arg: a task owns
     // exactly one Domain and a member may bring no grant of its own. Keep here only state the
@@ -456,9 +456,9 @@ constexpr bool valid_l8(Descriptor const& d)
 }
 
 // L10. A half-authored descriptor.
-// A null entry is NOT checked here: an entry only declared at the descriptor, as
-// uart::console_thread is, has no constant address under -fsanitize=undefined, so testing it
-// makes valid() non-constant. bring_up checks it.
+// A null entry is NOT checked here: an entry only declared at the descriptor, one another file
+// defines, has no constant address under -fsanitize=undefined, so testing it makes valid()
+// non-constant. bring_up checks it.
 constexpr bool valid_l10(Descriptor const& d)
 {
     return d.tag != nullptr;
@@ -670,8 +670,8 @@ constexpr bool valid(Descriptor const& d)
 }
 
 // ---------------------------------------------------------------------------------
-// NOT a leg of valid(): the cap layout uart_service.h and usb_cdc_service.h SHARE and
-// spi_service.h does not. A ring plus a doorbell, one service thread receiving on caps[0]
+// NOT a leg of valid(): the cap layout of a driver over usb_cdc_service.h, which one over
+// spi_service.h does not have. A ring plus a doorbell, one service thread receiving on caps[0]
 // and ringing its BADGED notification copy at caps[1], and one IRQ thread bound to that
 // notification at its own caps[0] with the lines it services at caps[1..].
 //

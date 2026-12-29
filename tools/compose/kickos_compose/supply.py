@@ -1023,9 +1023,12 @@ def check_scheduling(f, top, tasks, stdout, manifest):
                  "%s runs driver `%s` on request, which takes the console, and `stdout: %s` sends standard "
                  "output to another node" % (requested[0].label(), requested[0].driver, stdout.path))
     elif requested and stdout is not None and stdout != "kernel":
+        beside = "the console is %s's from the start" % stdout.label()
+        if stdout.on_request:
+            beside = "%s, which `stdout` names, takes the console when it starts" % stdout.label()
         f.refuse(requested[0].nodes["driver"], "scheduling.console-driver",
-                 "%s runs driver `%s` on request, and the console is %s's from the start: one task holds the "
-                 "console at a time" % (requested[0].label(), requested[0].driver, stdout.label()))
+                 "%s runs driver `%s` on request, and %s: one task holds the console at a time"
+                 % (requested[0].label(), requested[0].driver, beside))
     for extra in requested[1:]:
         f.refuse(extra.nodes["driver"], "scheduling.console-driver",
                  "%s runs driver `%s` on request, and %s could hold the console beside it: one task holds the "

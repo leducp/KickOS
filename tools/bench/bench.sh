@@ -294,6 +294,9 @@ if [ -z "$JUDGE" ]; then
   elif [ -n "$APP_VOID" ]; then
     echo "REFUSING: $APP is inapplicable on $PRESET ($APP_VOID): nothing can witness its claim" >&2
     echo "  here (JUDGE=none to waive)" >&2
+  elif [ -z "$APP_ROW" ] && [ -z "${PACKAGE_PROJECT:-}" ]; then
+    echo "REFUSING: this configure of $PRESET builds no image $APP: it may need an option, given in" >&2
+    echo "  EXTRA_CMAKE (LIST_IMAGES=1 lists what it builds)" >&2
   else
     echo "REFUSING: no judge for $APP (JUDGE=none to waive)" >&2
   fi

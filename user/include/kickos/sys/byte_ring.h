@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// Single-producer / single-consumer byte ring for USERSPACE drivers: two instances (TX and
-// RX) in memory a driver shares with its own second thread. No lock and no atomic RMW, so a
-// second writer of either index loses updates.
+// Single-producer / single-consumer byte ring for USERSPACE drivers, one for TX and one for RX. Its two
+// sides may be two threads, as in a USB console driver, or one, as in the uart program. No lock and no
+// atomic RMW, so a second writer of either index loses updates.
 
 #ifndef KICKOS_SYS_BYTE_RING_H
 #define KICKOS_SYS_BYTE_RING_H

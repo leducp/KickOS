@@ -2018,17 +2018,13 @@ grants. That is the rule a new chip's entry is judged against, and the premise i
 see the containment paragraph below.
 
 Two backends exist in-tree. `xmc4800` is the real one. The **sim** is the second, and its
-purpose is a CI gate (`arch/sim/sim.cc`: `SIM_PVREG_BASES`, `SIM_PVREG_WINDOW`,
+purpose is a CI gate (`arch/sim/sim.cc`: `SIM_PVREG_BASE`, `SIM_PVREG_WINDOW`,
 `SIM_PRIV_WRITE_REGS`). It models a write-PV-only block over real host pages: a **64 KiB**
-window (`0x10000`) taken from the FIRST of FIVE candidate bases that `MAP_FIXED_NOREPLACE`
-accepts -- `0x40000000` (1 GiB), `0x100000000` (4 GiB), `0x400000000` (16 GiB),
-`0x10000000000` (1 TiB), `0x100000000000` (16 TiB) -- and PUBLISHED at init, so nothing
-assumes a fixed host address. All five are valid addresses, decades apart, so no host
-mapping or ASLR layout takes the whole set; `selftest`'s `periph_reg_write_mask` walks the
-same list in the same order, and a drift between the two shows up as every candidate
-refused, never as a pass. The allowlist has NO base column -- there is only ever one block
--- and one of its two entries sits deliberately BEYOND the grantable window, reproducing
-the containment hazard on the host. 64 KiB is the window because every host page size in
+window (`0x10000`) at the address the chip file states. The grants and the kernel name it by that
+address. The host maps the block wherever it has room, once for each instance of a multi-instance
+build, and `kos_window_get` tells the holder where, as on a board that translates. The allowlist has NO
+base column -- there is only ever one block -- and one of its two entries sits deliberately BEYOND the
+grantable window, reproducing the containment hazard on the host. 64 KiB is the window because every host page size in
 practice (4, 16 and 64 KiB) divides it, so "`mprotect` describes this exactly" holds by
 construction rather than by the host happening to use 4 KiB pages.
 The block is closed at rest like the arena: a thread reaches only the windows it holds, with the

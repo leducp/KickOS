@@ -111,8 +111,27 @@ namespace
         return true;
     }
 
+    // The counters once every byte sent has come back: a drain is answered before the interrupt that brings
+    // the last ones.
+    bool stats_after_all(struct kos_uart_stats* s)
+    {
+        for (uint32_t i = 0; i < SUSTAIN_STALL_MAX; i++)
+        {
+            if (not service_stats(s))
+            {
+                return false;
+            }
+            if (kos_counter_load(&s->rx_bytes) == kos_counter_load(&s->tx_bytes))
+            {
+                return true;
+            }
+            kos::sleep_for(std::chrono::milliseconds{1});
+        }
+        return false;
+    }
+
     // Plain sends of several times what the service queues, none waiting for the one before to leave.
-    // Returns the bytes that came back by the time a drain answered, or a refusal.
+    // Returns the bytes that came back, or a refusal.
     int raw()
     {
         unsigned char bytes[KOS_EP_MSG_MAX];
@@ -122,7 +141,7 @@ namespace
         }
         struct kos_uart_stats before = {};
         struct kos_uart_stats after = {};
-        if (kos_uart_flush(&g_uart) != 0 or not service_stats(&before))
+        if (kos_uart_flush(&g_uart) != 0 or not stats_after_all(&before))
         {
             return -KOS_EIO;
         }
@@ -139,7 +158,7 @@ namespace
         {
             return left;
         }
-        if (not service_stats(&after)
+        if (not stats_after_all(&after)
             or kos_counter_load(&after.tx_dropped) != kos_counter_load(&before.tx_dropped))
         {
             return -KOS_EIO;

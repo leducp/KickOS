@@ -44,7 +44,7 @@ if(KICKOS_CHIP STREQUAL "virt_arm64")
                     THREAD service ENTRY service ARG instance WINDOW regs CAPS ep:wait notify:wait irq:wait)
 endif()
 
-# The USIC backend uart_usic.cc is the one xmcuartirq compiles, so an image links one of the two.
+# The USIC engine uart_usic.cc is the UART class of the chip too, so an image links one of the two.
 if(KICKOS_CHIP STREQUAL "xmc4800")
   kickos_add_driver(testusic SOURCES testusic.cc "${PROJECT_SOURCE_DIR}/system/driver/xmc4800/uart_usic.cc"
                     CLASS kickos_class_xmc4800 REGDIR arch/arm/chip/xmc4800

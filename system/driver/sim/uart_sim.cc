@@ -3,21 +3,21 @@
 //
 // The host sim's UARTs, each at 115200 baud, 8N1, and at nothing else. What they send goes to host
 // fd 1. The console's receives nothing; the two others receive every byte they send. A loopback UART
-// takes FIFO bytes and interrupts once they had the time to leave (arch/sim/sim.cc). It has room again
-// once its receiver is read, which is where a driver starts serving an interrupt.
+// takes TX_FIFO bytes, which leave together LOAD_NS later and interrupt then (arch/sim/sim.cc). Its state is
+// in its registers, so that each kernel of a host process has its own.
 
 #include <kickos/driver/uart.h>
 
-#include "../front/uart_engine.h"
+#include <kickos/driver/board_lookup.h> // board_text_equal
 
-#include <kickos/chip_limits.h>
+#include "../front/uart_engine.h"
+#include "../front/uart_pins.h" // uart_row
+
 #include <kickos/io/mmio.h> // r32
-#include <kickos/kos.h>     // sleep_for
+#include <kickos/sys.h>     // kos_monotonic_now, kos_sleep_for
 #include <kickos/sys/errno.h>
 
 #include <chip_layout.h>
-
-#include <chrono>
 
 #include <stddef.h>
 #include <stdint.h>
@@ -40,28 +40,38 @@ namespace
     constexpr int HOST_EINTR = 4;
     constexpr int HOST_SIGUSR1 = 10;
     constexpr int32_t BAUD = 115200;
-    constexpr std::chrono::milliseconds LOAD_TIME{1};
+    constexpr int64_t LOAD_NS = 1000000; // arch/sim/sim.cc, UART_LOAD_NS
 
-    // Registers: the bytes taken since the receiver was last read, the receive FIFO's two indices, and
-    // the FIFO, one byte a word.
-    constexpr uint32_t FIFO = 32u;
-    constexpr uintptr_t TAKEN = 0x00u;
-    constexpr uintptr_t RX_IN = 0x04u;
-    constexpr uintptr_t RX_OUT = 0x08u;
-    constexpr uintptr_t RX_DATA = 0x40u;
+    constexpr uint32_t TX_FIFO = 32u;
+    constexpr uint32_t RX_FIFO = 256u;
 
-    // The line of a loopback UART, or -1 for the console.
-    int line_of(uintptr_t regs)
+    // Registers: the bytes of the load under way, when it will have left (a 64-bit time), the receive
+    // FIFO's two indices, the bytes it had no room for, and the FIFO, one byte a word.
+    constexpr uintptr_t TX_LOADED = 0x00u;
+    constexpr uintptr_t TX_LEFT_AT = 0x08u;
+    constexpr uintptr_t RX_IN = 0x10u;
+    constexpr uintptr_t RX_OUT = 0x14u;
+    constexpr uintptr_t RX_LOST = 0x18u;
+    constexpr uintptr_t RX_DATA = 0x400u;
+
+    int64_t volatile& left_at(struct kos_uart const* u)
     {
-        if (regs == KICKOS_LAYOUT_UART1_BASE)
+        return *reinterpret_cast<int64_t volatile*>(u->regs + TX_LEFT_AT);
+    }
+
+    // Kept in the handle's engine word, 0 for the console.
+    int line_of(char const* device)
+    {
+        auto const* const row = kickos::driver::front::uart_row(device);
+        if (row != nullptr and kickos::driver::board_text_equal(row->device, "/raw/uart1"))
         {
             return KICKOS_LAYOUT_LINE_UART1_IRQ;
         }
-        if (regs == KICKOS_LAYOUT_UART2_BASE)
+        if (row != nullptr and kickos::driver::board_text_equal(row->device, "/raw/uart2"))
         {
             return KICKOS_LAYOUT_LINE_UART2_IRQ;
         }
-        return -1;
+        return 0;
     }
 
     // fd 1 is a pipe under a harness, and a scheduling signal (no SA_RESTART) can interrupt the write.
@@ -86,7 +96,8 @@ namespace
 namespace kickos::uart::engine
 {
 
-int32_t open_window(struct kos_uart* u, uint32_t window, char const*, struct kos_uart_config const* cfg)
+int32_t open_window(struct kos_uart* u, uint32_t window, char const* device,
+                    struct kos_uart_config const* cfg)
 {
     struct kos_uart found;
     int32_t const bad = kickos::driver::front::uart_open_begin(u, window, cfg, &found);
@@ -99,13 +110,19 @@ int32_t open_window(struct kos_uart* u, uint32_t window, char const*, struct kos
     {
         return -KOS_ENOTSUP;
     }
-    r32(found.regs + TAKEN) = 0u;
+    if (flush(&found) != 0)
+    {
+        return -KOS_EBUSY;
+    }
+    r32(found.regs + TX_LOADED) = 0u;
     r32(found.regs + RX_IN) = 0u;
     r32(found.regs + RX_OUT) = 0u;
+    r32(found.regs + RX_LOST) = 0u;
+    found.engine_word = static_cast<uint16_t>(line_of(device));
     *u = found;
-    if (line_of(u->regs) >= 0)
+    if (u->engine_word != 0u)
     {
-        kos_uart_stats_measure(u->stats, KOS_UART_STAT_RX_BYTES);
+        kos_uart_stats_measure(u->stats, KOS_UART_STAT_RX_BYTES | KOS_UART_STAT_RX_DROPPED);
     }
     return BAUD;
 }
@@ -117,54 +134,65 @@ int32_t read(struct kos_uart* u, unsigned char* dst, uint32_t n)
     uint32_t got = 0;
     while (got < n and out != in)
     {
-        dst[got] = static_cast<unsigned char>(r32(u->regs + RX_DATA + 4u * (out % FIFO)));
+        dst[got] = static_cast<unsigned char>(r32(u->regs + RX_DATA + 4u * (out % RX_FIFO)));
         got++;
         out++;
     }
     r32(u->regs + RX_OUT) = out;
-    r32(u->regs + TAKEN) = in - out;
+    kos_counter_increment(&u->stats->rx_dropped, r32(u->regs + RX_LOST));
+    r32(u->regs + RX_LOST) = 0u;
     kos_counter_increment(&u->stats->rx_bytes, got);
     return static_cast<int32_t>(got);
 }
 
 int32_t write(struct kos_uart* u, unsigned char const* src, uint32_t n)
 {
-    int const line = line_of(u->regs);
-    if (line < 0)
+    if (u->engine_word == 0u)
     {
         wire(src, n);
         return static_cast<int32_t>(n);
     }
-    uint32_t const taken = r32(u->regs + TAKEN);
-    uint32_t took = n;
-    if (took > FIFO - taken)
+    uint32_t loaded = 0u;
+    if (drained(u) != 0)
     {
-        took = FIFO - taken;
+        loaded = r32(u->regs + TX_LOADED);
+    }
+    uint32_t took = n;
+    if (took > TX_FIFO - loaded)
+    {
+        took = TX_FIFO - loaded;
     }
     if (took == 0u)
     {
         return 0;
     }
     wire(src, took);
-    uint32_t const in = r32(u->regs + RX_IN);
+    uint32_t in = r32(u->regs + RX_IN);
     for (uint32_t i = 0; i < took; i++)
     {
-        r32(u->regs + RX_DATA + 4u * ((in + i) % FIFO)) = src[i];
+        if (in - r32(u->regs + RX_OUT) == RX_FIFO)
+        {
+            r32(u->regs + RX_LOST) = r32(u->regs + RX_LOST) + 1u;
+            continue;
+        }
+        r32(u->regs + RX_DATA + 4u * (in % RX_FIFO)) = src[i];
+        in++;
     }
-    r32(u->regs + RX_IN) = in + took;
-    r32(u->regs + TAKEN) = taken + took;
+    r32(u->regs + RX_IN) = in;
+    r32(u->regs + TX_LOADED) = loaded + took;
     // What joins a load under way leaves with it.
-    if (taken == 0u)
+    if (loaded == 0u)
     {
-        union sigval const loaded = {.sival_int = line};
-        (void)pthread_sigqueue(pthread_self(), HOST_SIGUSR1, loaded);
+        left_at(u) = kos_monotonic_now().ns + LOAD_NS;
+        union sigval const started = {.sival_int = u->engine_word};
+        (void)pthread_sigqueue(pthread_self(), HOST_SIGUSR1, started);
     }
     return static_cast<int32_t>(took);
 }
 
 int32_t drained(struct kos_uart* u)
 {
-    if (r32(u->regs + TAKEN) != 0u)
+    if (kos_monotonic_now().ns < left_at(u))
     {
         return -KOS_EBUSY;
     }
@@ -173,9 +201,11 @@ int32_t drained(struct kos_uart* u)
 
 int32_t flush(struct kos_uart* u)
 {
-    if (drained(u) != 0)
+    int64_t left = left_at(u) - kos_monotonic_now().ns;
+    while (left > 0)
     {
-        kos::sleep_for(LOAD_TIME);
+        kos_sleep_for(kos_ns(left));
+        left = left_at(u) - kos_monotonic_now().ns;
     }
     return 0;
 }

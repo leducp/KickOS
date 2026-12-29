@@ -1,31 +1,30 @@
 # SPDX-License-Identifier: CECILL-C
 # Copyright (c) 2026 Philippe Leduc
 #
-# The packaged simcon serving stdout with no restart, and main, which waits for its start and
-# watches its death.
+# testcon serving stdout with no restart, ending after its first line, and main, which watches its death.
 
 version: 1
 stdout: /svc/console
 ends: main
 
 tasks:
-  - name: simcon
-    driver: simcon
+  - name: console
+    program: testcon
+    args: [/svc/console, "1"]
+    devices: [/raw/console]
     serves: /svc/console
     priority: 12
-    # Under the window knobs the driver's start spawns a window thread its descriptor does not
-    # list.
-    budgets: { threads: 3 }
+    ceiling: 12
 
   - name: main
-    program: drvdeath
+    program: main
     priority: 2
     ceiling: 10
     uses: [{ path: /svc/console, rights: [write] }]
-    watches: [simcon]
+    watches: [console]
     authority: [memory, system, tasks]
 
-  # Started by main once the driver's receiver is gone; it faults at once.
+  # Started by main once the console's receiver is gone; it faults at once.
   - name: dfault
     program: drvdeath_fault
     priority: 9

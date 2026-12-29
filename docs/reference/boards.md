@@ -477,7 +477,7 @@ and gates on CDC host-drain, so app/boot output is dropped; UART0 does not.
   Console is **UART1 on GP4/GP5** -- UART0's pins are not brought out on the Pi-Zero header.
   BOOTSEL-recoverable, so a bad clock or boot-block config cannot brick it.
 - **`xmc4800-relax` and `frdmk64f` print TAP through their userspace UART driver too.** `selftest`
-  runs on the kernel console, and `selftest_xmcuartirq` and `selftest_k64uartirq` run the same suite
+  runs on the kernel console, and `selftest_uart` runs the same suite
   with the console handed to the driver. Each run names its route:
   `# tap route: stdout endpoint -> console driver (the composition's stdout)` or
   `# tap route: kernel debug console (stdout not published)`.
@@ -1097,12 +1097,9 @@ image's text in flash*).
 The selftest is `main` of a composition (`user/apps/common/selftest/system.yaml`, stdout on the
 kernel console). A board with a console driver also builds one composition per driver,
 `user/apps/common/selftest/console.yaml.in` filled from its row of `consoles.cmake`, with
-the driver at priority 30 and `main` under a ceiling of 30: `k64uartirq` on `frdmk64f`,
-`xmcuartirq` on `xmc4800-relax`, `f4uartirq` on `f411disco` and `blackpill`, `lx6uart` on
-`esp32-wroom`, `c6uart` on `esp32c6-wroom`, `ns16550irq` on `qemu-riscv64` and `milkv-duo`,
-`pl011uart` on `picopi` and `pizero2350`,
-the USB device consoles `rpusb` on `picopi` and `pizero2350`, `rt1062usb` on `teensy41` and `dwusb` on `milkv-duo`, and
-the program `uart` on `qemu-arm64`, `rx72m` and the sim. Each
+the driver at priority 30 and `main` under a ceiling of 30: the program `uart` on every board whose chip has a
+UART engine, and the USB device consoles `rpusb` on `picopi` and `pizero2350`, `rt1062usb` on `teensy41` and
+`dwusb` on `milkv-duo`. Each
 driver composition's images are named `selftest_<driver>`, `selftest_<driver>_p2` and so on,
 beside the kernel-console `selftest`, `selftest_p2` and so on. AMP node builds compose the
 selftest per node from `user/apps/common/selftest/systems/<board>/<variant>/node<k>.yaml` and

@@ -58,11 +58,6 @@ macro(kickos_shape_app dir)
   endif()
 endmacro()
 
-# The console program of reclaimwit and initdemo.
-if(KICKOS_HAVE_LIBC)
-  add_subdirectory(sinkdrv)
-endif()
-
 # --- Every posture ---------------------------------------------------------------------------
 add_subdirectory(hello)
 kickos_shape_app(hello_c)
@@ -167,8 +162,10 @@ if(KICKOS_ARCH STREQUAL "sim")
   add_subdirectory(simconabi)
   add_subdirectory(uartloop)
   add_subdirectory(uartpair)
+  add_subdirectory(testcon)
   add_subdirectory(drvdeath)
   add_subdirectory(conrestart)
+  add_subdirectory(drvready)
 endif()
 
 # --- Per-ISA ------------------------------------------------------------------------------
@@ -350,6 +347,11 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/uartwatch/systems/${KICKOS_BOARD}.yaml"
   add_subdirectory(uartwatch)
 endif()
 
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/uartdeath/systems/${KICKOS_BOARD}.yaml"
+   AND NOT KICKOS_AMP_NODE)
+  add_subdirectory(uartdeath)
+endif()
+
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/uartecho/systems/${KICKOS_BOARD}.yaml"
    AND NOT KICKOS_AMP_NODE)
   add_subdirectory(uartecho)
@@ -360,13 +362,12 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/usbcdcwit/systems/${KICKOS_BOARD}.yaml"
    AND NOT KICKOS_AMP_NODE)
   add_subdirectory(usbcdcwit)
 endif()
-# Its composition names the board's packaged IRQ UART console driver.
+# Its composition names the uart program as the console.
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/uartirqwit/systems/${KICKOS_BOARD}.yaml"
    AND NOT KICKOS_AMP_NODE)
   add_subdirectory(uartirqwit)
 endif()
-# Its composition names the board's packaged IRQ UART console driver; it #errors without
-# enforcement.
+# Its composition names the uart program as the console; it #errors without enforcement.
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/uartconsole/systems/${KICKOS_BOARD}.yaml"
    AND KICKOS_HAVE_MPU)
   add_subdirectory(uartconsole)

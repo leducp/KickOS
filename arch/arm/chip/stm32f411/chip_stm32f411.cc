@@ -293,8 +293,7 @@ console_tx_backend const* arch_console_tx_backend(int* irq_line)
     return &f4_console_backend;
 }
 
-// On f4uartirq the IRQ thread holds this grant, not the service thread whose death notes the
-// console dead.
+// A thread of the dead driver's task may still hold this window past the task's end.
 void arch_console_reclaim_window(uintptr_t* base, size_t* size)
 {
     *base = CONSOLE_WIN_BASE;

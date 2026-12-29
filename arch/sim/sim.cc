@@ -31,12 +31,8 @@
 #include <stdlib.h>
 #include <fcntl.h>
 
+#include <kickos/sys/abi.h> // KOS_SYS_WINDOW_GET, kos_window
 #include <kickos/sys/errno.h>
-
-// Pre-4.17 headers: the returned-address check at the mmap call site is the guard.
-#ifndef MAP_FIXED_NOREPLACE
-#define MAP_FIXED_NOREPLACE 0
-#endif
 
 #include <kickos/trace/record.h>
 #if defined(KICKOS_TELEMETRY) && KICKOS_TELEMETRY
@@ -92,7 +88,7 @@ namespace
         getcontext(uc);
     }
 
-    // The loopback UARTs' lines, and the time their transmit FIFO takes to empty.
+    // The loopback UARTs' lines, and the time their transmit FIFO takes to empty (uart_sim.cc, LOAD_NS).
     constexpr int UART_LINE[] = {kickos::sim::irq::UART1_IRQ, kickos::sim::irq::UART2_IRQ};
     constexpr size_t UART_COUNT = sizeof(UART_LINE) / sizeof(UART_LINE[0]);
     constexpr long UART_LOAD_NS = 1000000;
@@ -123,7 +119,7 @@ namespace
         unsigned char* arena = nullptr;
         size_t arena_size = 0;
         kickos::RamArena arena_state;
-        // SIM_PVREG_SPAN bytes outside the arena. Null: the host refused the fixed mapping, so no
+        // SIM_PVREG_SPAN bytes outside the arena. Null: the host refused the mapping, so no
         // DEV window is encodable and the privileged-write seam declines.
         unsigned char* pvreg = nullptr;
         kickos::sim::HostStack* host_stacks = nullptr;
@@ -213,15 +209,9 @@ namespace
 #endif
 
     // --- Fake write-PV-only register block (arch_periph_reg_write's sim backend) ---
-    // The first candidate that maps is published as sim().pvreg, the only base the seam answers
-    // for. user/apps/common/selftest walks the same list in the same order.
-    constexpr uintptr_t SIM_PVREG_BASES[] = {
-        0x40000000u,          // 1 GiB
-        0x100000000ull,       // 4 GiB
-        0x400000000ull,       // 16 GiB
-        0x10000000000ull,     // 1 TiB
-        0x100000000000ull,    // 16 TiB
-    };
+    // Everywhere but in a task's own loads and stores its address is the chip file's, SIM_PVREG_BASE: in
+    // the grants, in the kernel and in this file's seams. The host maps it where it likes, once for each
+    // instance, and kos_window_get answers a task that address, as on a board that translates.
     // Every host page size in practice (4/16/64 KiB) divides it, so mprotect can describe it.
     constexpr size_t SIM_PVREG_WINDOW = 0x10000u;
     // An allowlist entry sits OUTSIDE the first window with host pages still behind it, so a
@@ -230,13 +220,13 @@ namespace
     // leaves the first two to every other task. The two after it are the loopback UARTs'.
     constexpr size_t SIM_PVREG_CONSOLE = 2u * SIM_PVREG_WINDOW;
     constexpr size_t SIM_PVREG_SPAN = 5u * SIM_PVREG_WINDOW;
-    static_assert(SIM_PVREG_BASES[0] + SIM_PVREG_CONSOLE == KICKOS_LAYOUT_CONSOLE_BASE
-                      and SIM_PVREG_BASES[0] + SIM_PVREG_SPAN == KICKOS_LAYOUT_UART2_BASE + KICKOS_LAYOUT_UART2_SIZE,
-                  "the chip file places its devices in the block at its first candidate base");
+    constexpr uintptr_t SIM_PVREG_BASE = KICKOS_LAYOUT_CONSOLE_BASE - SIM_PVREG_CONSOLE;
+    static_assert(SIM_PVREG_BASE + SIM_PVREG_SPAN == KICKOS_LAYOUT_UART2_BASE + KICKOS_LAYOUT_UART2_SIZE,
+                  "the chip file places its devices in the block");
 
     struct SimPrivWriteReg
     {
-        uintptr_t offset; // from the published base
+        uintptr_t offset; // from the block's base
         uint32_t mask;    // the only bits this entry may set
     };
 
@@ -258,13 +248,6 @@ namespace
                   "a sim allowlist entry lies outside the mapped fake register block");
     static_assert(SIM_PRIV_WRITE_REGS[1].offset >= SIM_PVREG_WINDOW,
                   "the containment entry must sit beyond the grantable window");
-    // A base the window does not divide would hand the app a misaligned DEV window.
-    static_assert(SIM_PVREG_BASES[0] % SIM_PVREG_WINDOW == 0
-                      and SIM_PVREG_BASES[1] % SIM_PVREG_WINDOW == 0
-                      and SIM_PVREG_BASES[2] % SIM_PVREG_WINDOW == 0
-                      and SIM_PVREG_BASES[3] % SIM_PVREG_WINDOW == 0
-                      and SIM_PVREG_BASES[4] % SIM_PVREG_WINDOW == 0,
-                  "every candidate base must be window-aligned");
 
     void arena_lower_to_applied();
 
@@ -331,9 +314,17 @@ namespace
         {
             return false;
         }
-        uintptr_t const pv = reinterpret_cast<uintptr_t>(sim().pvreg);
-        return base >= pv and base - pv < SIM_PVREG_SPAN and (base - pv) % SIM_PVREG_WINDOW == 0
-               and size == SIM_PVREG_WINDOW;
+        return base >= SIM_PVREG_BASE and base - SIM_PVREG_BASE < SIM_PVREG_SPAN
+               and (base - SIM_PVREG_BASE) % SIM_PVREG_WINDOW == 0 and size == SIM_PVREG_WINDOW;
+    }
+    // Where the host has the region (base, size): the arena's own address, or its window's mapping.
+    uintptr_t host_address(uintptr_t base, size_t size)
+    {
+        if (not pvreg_window(base, size))
+        {
+            return base;
+        }
+        return reinterpret_cast<uintptr_t>(sim().pvreg) + (base - SIM_PVREG_BASE);
     }
     bool region_enforced(uintptr_t base, size_t size)
     {
@@ -407,7 +398,7 @@ namespace
         kickos::sim::protect_in_slot_order(
             sim().applied, sim().applied_n, region_enforced,
             [](uintptr_t base, size_t size, int prot) {
-                mprotect(reinterpret_cast<void*>(base), size, prot);
+                mprotect(reinterpret_cast<void*>(host_address(base, size)), size, prot);
             });
         sim().arena_open = false;
     }
@@ -773,25 +764,13 @@ void arch_init(void)
     sim().applied_n = 0;
 
     // The fake register block lies outside the arena: it must not be reachable as a RAM grant.
-    // Kept if already mapped: a second arch_init must not drop the block the published base and
-    // every live DEV grant refer to.
+    // Kept if already mapped: a second arch_init must not drop the block every live DEV grant refers to.
     if (sim().pvreg == nullptr)
     {
-        for (uintptr_t cand : SIM_PVREG_BASES)
+        void* const pv = mmap(nullptr, SIM_PVREG_SPAN, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        if (pv != MAP_FAILED)
         {
-            void* pv = mmap(reinterpret_cast<void*>(cand), SIM_PVREG_SPAN,
-                            PROT_READ | PROT_WRITE,
-                            MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
-            if (pv == MAP_FAILED)
-            {
-                continue;
-            }
-            if (reinterpret_cast<uintptr_t>(pv) == cand)
-            {
-                sim().pvreg = static_cast<unsigned char*>(pv);
-                break;
-            }
-            munmap(pv, SIM_PVREG_SPAN); // pre-4.17 kernels ignore the flag and relocate
+            sim().pvreg = static_cast<unsigned char*>(pv);
         }
     }
 
@@ -1360,7 +1339,7 @@ void arch_console_reclaim_window(uintptr_t* base, size_t* size)
     *size = 0;
     if (sim().pvreg != nullptr)
     {
-        *base = reinterpret_cast<uintptr_t>(sim().pvreg) + SIM_PVREG_CONSOLE;
+        *base = SIM_PVREG_BASE + SIM_PVREG_CONSOLE;
         *size = SIM_PVREG_WINDOW;
     }
 }
@@ -1373,7 +1352,7 @@ int arch_periph_reg_write(uintptr_t base, uintptr_t offset, uint32_t value)
     {
         return -KOS_ENOTSUP;
     }
-    if (base != reinterpret_cast<uintptr_t>(sim().pvreg))
+    if (base != SIM_PVREG_BASE)
     {
         return -KOS_EPERM;
     }
@@ -1385,7 +1364,7 @@ int arch_periph_reg_write(uintptr_t base, uintptr_t offset, uint32_t value)
             {
                 return -KOS_EPERM;
             }
-            *reinterpret_cast<volatile uint32_t*>(base + offset) = value;
+            *reinterpret_cast<volatile uint32_t*>(sim().pvreg + offset) = value;
             return 0;
         }
     }
@@ -1488,6 +1467,12 @@ uint64_t arch_syscall64(uintptr_t nr,
         arena_raise_all();
     }
     uint64_t r = syscall_dispatch(nr, a0, a1, a2, a3, a4);
+    // The kernel wrote the window it granted, by the chip file's address.
+    if (nr == KOS_SYS_WINDOW_GET and r == 0u)
+    {
+        auto const w = reinterpret_cast<struct kos_window*>(a1);
+        w->base = host_address(w->base, w->size);
+    }
     if (self != nullptr)
     {
         // Masked: a switch landing between the count and the lowering would resume this

@@ -270,12 +270,12 @@ checks that the buffer is the caller's to read and copies it in; the kernel, not
 the app, stores into the USART2 data register.
 
 Now give the app a console driver, as the selftest does on this board under
-`f4uartirq`. Its composition is a template,
+the `uart` program. Its composition is a template,
 `user/apps/common/selftest/console.yaml.in`, which says `stdout: /svc/console`
-and names a `console` task; the `f411disco/f4uartirq` row of
-`user/apps/common/selftest/consoles.cmake` fills that task with
-`devices: [/raw/console]` and `lines: { global: /raw/console/global }`. On this
-board `/raw/console` is USART2 and that line is its interrupt, 38. Before the init
+and names a `console` task; the `f411disco/uart` row of
+`user/apps/common/selftest/consoles.cmake` and the `CMakeLists.txt` beside it fill that task with
+`devices: [/raw/console]` and `watches: [/dev/uart0]`. On this
+board both name USART2, and the watch gives the task its interrupt, line 38. Before the init
 creates that driver's task, it hands the console over: one call,
 `kos_console_publish`, makes the driver's endpoint the
 console (which

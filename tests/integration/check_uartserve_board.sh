@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: CECILL-C
 # Copyright (c) 2026 Philippe Leduc
 #
-# A silicon capture of uartserve (user/apps/common/uartserve): the packaged UART driver serving UART1
+# A silicon capture of uartserve (user/apps/common/uartserve): the uart program serving UART1
 # beside the console. Nothing is wired to UART1, so the capture shows its set-up and its transmitter
 # running, not its bytes.
 #

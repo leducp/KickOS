@@ -64,6 +64,11 @@ int main(int, char**)
 
     int32_t rc = kos_notify_bind(kos_grant_notify("/init/events"));
     verdict("bind", rc == 0, rc);
+#if UARTSERVE_CONSOLE
+    // -KOS_EBADF from the kernel's console.
+    rc = kos_console_flush(kos::after(std::chrono::seconds{5}));
+    verdict("the console served by its task", rc == 0, rc);
+#endif
 #if UARTSERVE_OWN
     (void)kos_notify_wait(UART_EVENT, KOS_POLL, nullptr); // arms the line, ahead of the open
 #endif

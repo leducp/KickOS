@@ -849,8 +849,8 @@ The same rule classifies each board's own `Kconfig`.
 
 On a translating board the kernel chooses each window's address in the task's own space.
 `kos_window_get` returns that address to the holder; on a region board it returns the
-physical base. Tasks cannot assume that a window has its physical address or the same
-address in another task. Randomized placement is a later policy, separate from kernel
+physical base, and on the sim the address the host gave the device's registers. Tasks cannot
+assume that a window has its physical address or the same address in another task. Randomized placement is a later policy, separate from kernel
 placement.
 
 Shared memory can be mapped at different addresses in different tasks. Data exchanged

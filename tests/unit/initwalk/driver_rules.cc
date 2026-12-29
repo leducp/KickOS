@@ -3,7 +3,7 @@
 //
 // Packaged drivers under the init, each created from its
 // declaration over the scripted kernel, which models what the create applies: `golden_xmc`
-// (console, the xmcuartirq shape, and spi0, the xmcssc shape, then sensor using spi0, app using
+// (console, the packcon shape, and spi0, the xmcssc shape, then sensor using spi0, app using
 // sensor, and health watching spi0 and sensor), and `driver_restart` (drv, an entry thread and a
 // receiving worker with one restart, a client of it and a watcher of it). The console's rules hold for
 // a program too: `program_console`, ahead of the arm64 golden's tasks.

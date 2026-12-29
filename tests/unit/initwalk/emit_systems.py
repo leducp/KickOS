@@ -168,8 +168,8 @@ FIXTURES = {
                               [("    watches: [spi0, sensor]\n", "    watches: [spi0, /svc/console]\n"
                                 "    uses: [{ path: /svc/console, rights: [read] }]\n")])[0],
                        mutate(MANIFESTS["xmc4800-relax.yaml"],
-                              [("    start: xmcuartirq_console_start\n",
-                                "    start: xmcuartirq_console_start\n    events: true\n")])[0]),
+                              [("    start: packcon_start\n",
+                                "    start: packcon_start\n    events: true\n")])[0]),
     # The sensor watching the SPI bus driver that runs as its own threads.
     "watched_hosted": (mutate(golden("xmc4800-relax.yaml"),
                               XMC_HOSTED + [("    ceiling: 10\n    caps: { width: 16 }\n    drivers:\n",

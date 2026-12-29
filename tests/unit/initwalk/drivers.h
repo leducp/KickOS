@@ -11,7 +11,7 @@ struct kos_driver_start;
 
 extern "C"
 {
-    int xmcuartirq_console_start(struct kos_driver_start const* start);
+    int packcon_start(struct kos_driver_start const* start);
     int testdrv_start(struct kos_driver_start const* start);
     int xmc_spi0_start(struct kos_driver_start const* start);
 }

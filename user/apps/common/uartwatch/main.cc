@@ -29,6 +29,12 @@ namespace
 #define UARTWATCH_DEATHS 0u
 #endif
 
+    // The most bytes on their way at once. A driver with a line to receive from loses what comes past its
+    // queue, where loopuart leaves it waiting.
+#ifndef UARTWATCH_AHEAD
+#define UARTWATCH_AHEAD TOTAL
+#endif
+
     struct kos_uart_stats g_stats = {};
     struct kos_uart g_uart = {};
     int g_fails = 0;
@@ -77,7 +83,7 @@ namespace
         {
             unsigned char out[300];
             uint32_t n = 0u;
-            while (n < sizeof(out) and sent + n < total)
+            while (n < sizeof(out) and sent + n < total and sent + n - back < UARTWATCH_AHEAD)
             {
                 out[n] = byte_at(sent + n);
                 n++;
@@ -103,7 +109,7 @@ namespace
                 }
                 back++;
             }
-            if (got == 0 and (cut or sent == total))
+            if (got == 0 and (cut or n == 0u))
             {
                 int const rc = wait_event();
                 if (rc != 0)
@@ -115,8 +121,9 @@ namespace
         return static_cast<int32_t>(back);
     }
 
-    // Sends bytes that never come back, so nothing but room ends its waits. Returns the bytes sent, or a
-    // refusal.
+    // Sends without reading, and waits after each write cut short. loopuart sends no zero byte back, so
+    // over it nothing but room ends a wait. A loopback UART sends all of them back, and those end one too.
+    // Returns the bytes sent, or a refusal.
     int32_t send_only(uint32_t total)
     {
         unsigned char const out[300] = {};
@@ -156,7 +163,7 @@ int main(int, char**)
     rc = round_trip(TOTAL);
     verdict("sent and received", rc == static_cast<int32_t>(TOTAL), rc);
     rc = send_only(TOTAL);
-    verdict("sent, told of room alone", rc == static_cast<int32_t>(TOTAL), rc);
+    verdict("sent, waiting after each short write", rc == static_cast<int32_t>(TOTAL), rc);
 
     struct kos_task_status st = {};
     rc = kos_task_status(0, &st);

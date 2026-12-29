@@ -106,7 +106,7 @@ namespace
         {
             g_core = std::make_unique<otg::Model>();
             g_enable_answer = 0;
-            kickos::console::shared_init<usb::Transport>(&sh_);
+            kickos::console::shared_init(&sh_);
             kos_byte_ring_init(&sh_.rx, rx_, sizeof(rx_));
         }
 

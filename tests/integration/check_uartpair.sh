@@ -14,7 +14,9 @@ assert_no_panic "a panic in uartpair"
 if has_e '^\[uartpair\] FAIL'; then
     fail "uartpair reported a failure"
 fi
-for _arm in "[uartpair] ok - both at once" "[uartpair] ok - both before each wait" "[uartpair] ok - the second alone"; do
+for _arm in "[uartpair] ok - both at once" "[uartpair] ok - both before each wait" "[uartpair] ok - the second alone" \
+            "[uartpair] ok - sent with nothing read" "[uartpair] ok - the others counted lost" \
+            "[uartpair] ok - flushed"; do
     has_f "$_arm" || fail "no line for '$_arm'"
 done
 printf '%s\n' "$OUT" | grep -qxF '[uartpair] PASS' || fail "uartpair did not reach its last line"

@@ -188,6 +188,7 @@ namespace fake
         bool console_receives = true;
         // The status the published console's receiver answers a KOS_UART_DRAIN with.
         int32_t console_drain = 0;
+        uint32_t console_full = 0;
         // The table whose task i is the image's declaration i, as the composer emits both.
         kos_table_header const* table = nullptr;
         Limits limits = {};
@@ -289,6 +290,8 @@ namespace fake
     void set_console_receives(bool receives);
     // The status the published console's receiver answers a KOS_UART_DRAIN with from now on.
     void set_console_drain(int32_t status);
+    // How many drains are answered -KOS_EAGAIN ahead of that status.
+    void set_console_full(uint32_t drains);
     // The endpoint object published as the console, or -1.
     int64_t stdout_object();
     // How many times the kernel took its console back.

@@ -23,7 +23,7 @@ int xmc_spi0_start(struct kos_driver_start const* start)
     return 0;
 }
 
-int xmcuartirq_console_start(struct kos_driver_start const* start)
+int packcon_start(struct kos_driver_start const* start)
 {
     (void)start;
     return 0;

@@ -482,6 +482,28 @@ namespace
         EXPECT_EQ(fake::calls_of("kos_send").size(), sends);
     }
 
+    TEST_F(Fake, a_console_flush_asks_a_console_with_no_place_again_until_its_deadline)
+    {
+        kos_cap_t ep = KOS_CAP_NONE;
+        ASSERT_EQ(kos_endpoint_create(&ep), 0);
+        ASSERT_EQ(fake::publish_console(ep, KOS_TASK_NONE), 0);
+        kos_cap_grant const wait[] = {{ep, KOS_CAP_WAIT}};
+        kos_thread_params p = params(task());
+        p.caps = wait;
+        p.cap_count = 1;
+        ASSERT_EQ(spawn(p), 0);
+        ASSERT_EQ(kos_cap_narrow(ep, KOS_CAP_SIGNAL | KOS_CAP_TRANSFER | KOS_CAP_HANDOUT), 0);
+        kos_duration_t const second = kos_ms(1000);
+        fake::set_console_full(3u);
+        EXPECT_EQ(kos_console_flush(kos_after(kos_monotonic_now(), second)), 0);
+        EXPECT_EQ(fake::calls_of("kos_call").size(), 4u);
+        fake::set_console_full(UINT32_MAX);
+        uint64_t const before = fake::now();
+        EXPECT_EQ(kos_console_flush(kos_after(kos_monotonic_now(), second)), -KOS_ETIMEDOUT);
+        EXPECT_GE(fake::now() - before, 1000000000u);
+        EXPECT_LT(fake::now() - before, 1010000000u);
+    }
+
     // The console's task ends first, so the endpoint answers as any other one does: a send waits
     // while a WAIT or HANDOUT holder remains, and is refused once neither does.
     TEST_F(Fake, an_endpoint_a_holder_can_still_serve_waits_until_its_next_receiver)

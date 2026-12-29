@@ -6,8 +6,9 @@
 // fields, no pointers, no padding holes, payload inline in the KOS_EP_MSG_MAX buffer, sizes
 // pinned by the asserts at the bottom.
 //
-// The driver replies immediately out of ring state and never parks its client on hardware, but for a
-// KOS_UART_DRAIN and a KOS_UART_CONFIGURE, whose replies wait for what was queued to leave.
+// The driver replies out of ring state and never parks a client on hardware, but in two cases: a
+// KOS_UART_DRAIN and a KOS_UART_CONFIGURE are answered once what was queued has left, and while a plain
+// send waits for room in the uart program's queue, that program answers nobody.
 
 #ifndef KICKOS_SYS_UART_H
 #define KICKOS_SYS_UART_H
@@ -27,12 +28,11 @@ enum kos_uart_op
 {
     // Baud and frame format (kos_uart_configure). The reply carries the rate the channel then runs
     // at, as a uint32_t. A REQUEST FOR THE SETTING IN PLACE touches nothing and needs no right: baud 0,
-    // the rate asked last or the rate the channel runs at, with the same frame. Any other needs
-    // `config`. For it the service sends what it holds first, as for a KOS_UART_DRAIN, whose refusals it
-    // answers too.
-    // The bytes received before are dropped. A refusal keeps the old setting. A byte that arrives
-    // while the setting changes, refused or not, is lost. A service whose line has no rate at all
-    // answers -KOS_ENOTSUP to every request.
+    // the rate asked last or the rate the channel runs at, with the same frame, and 115200 on a console
+    // the kernel left within 3 % of it. Any other needs `config`. For it the service sends what it holds
+    // first, as for a KOS_UART_DRAIN, whose refusals it answers too. The bytes received before are
+    // dropped. A refusal keeps the old setting. A byte that arrives while the setting changes, refused or
+    // not, is lost. A service whose line has no rate at all answers -KOS_ENOTSUP to every request.
     KOS_UART_CONFIGURE = 0,
     KOS_UART_WRITE = 1,     // queue bytes for TX; may accept fewer than offered
     KOS_UART_READ = 2,      // take up to len bytes from RX; may return 0
@@ -135,14 +135,15 @@ enum kos_uart_stat
     KOS_UART_STAT_RX_NOISE = 1 << 8
 };
 
-// Read by KOS_UART_STATS, and ALSO the driver's own live counters: they live in the shared
-// ring block, which is arena memory the bring-up allocated, so they OUTLIVE the driver
-// thread and a supervisor can read the final tally after a restart.
+// Read by KOS_UART_STATS, and ALSO the driver's own live counters: they are its memory, and a driver
+// that died takes them along. A restarted one counts from 0. Bytes still queued at a death reach no wire
+// and no counter says so.
 struct kos_uart_stats
 {
     kos_counter_t tx_bytes;
     kos_counter_t rx_bytes;
-    kos_counter_t tx_dropped;   // lost on driver death, or by a client that gave up retrying
+    // Of plain sends: the bytes KOS_UART_F_NONBLOCK found no room for, and those a USB console lost.
+    kos_counter_t tx_dropped;
     // Bytes lost on receive: those the RX ring had no room for, plus one for each hardware
     // overrun flag seen. A LOWER BOUND: the flag says one byte at least was lost, not how many,
     // and a channel with no such flag counts its ring's refusals alone (a USB CDC console, whose

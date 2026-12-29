@@ -33,6 +33,7 @@ namespace
         uint32_t back;
         uint32_t wakes;
     };
+    constexpr int32_t RECEIVE_FIFO = 256; // of the sim's loopback UARTs
     Port g_one = {"/dev/uart1", 1u << 0, 'a', 1000u, {}, {}, 0u, 0u, 0u};
     Port g_two = {"/dev/uart2", 1u << 1, 'A', 1500u, {}, {}, 0u, 0u, 0u};
 
@@ -132,13 +133,54 @@ namespace
             }
         }
     }
+
+    // Sends `total` bytes and reads none of what comes back. Returns the bytes sent, or a wait's refusal.
+    int32_t send_only(Port& p, int32_t total)
+    {
+        int32_t sent = 0;
+        while (sent < total)
+        {
+            unsigned char const bytes[32] = {};
+            int32_t n = total - sent;
+            if (n > static_cast<int32_t>(sizeof(bytes)))
+            {
+                n = sizeof(bytes);
+            }
+            int32_t const took = kos_uart_write(&p.uart, bytes, static_cast<uint32_t>(n));
+            sent += took;
+            if (took < n)
+            {
+                int const rc = kos_notify_wait(p.event, kos::after(LONGEST), nullptr);
+                if (rc != 0)
+                {
+                    return rc;
+                }
+            }
+        }
+        return sent;
+    }
+
+    int32_t read_all(Port& p)
+    {
+        unsigned char bytes[64];
+        int32_t back = 0;
+        int32_t n = 0;
+        do
+        {
+            n = kos_uart_read(&p.uart, bytes, sizeof(bytes));
+            back += n;
+        } while (n == static_cast<int32_t>(sizeof(bytes)));
+        return back;
+    }
 }
 
 int main(int, char**)
 {
     int32_t rc = kos_notify_bind(kos_grant_notify("/init/events"));
     verdict("bind", rc == 0, rc);
-    (void)kos_notify_wait(g_one.event | g_two.event, KOS_POLL, nullptr); // arms both lines, ahead of the opens
+    // The first wait forgets what an edge line raised before it, so it comes ahead of the opens.
+    rc = kos_notify_wait(g_one.event | g_two.event, KOS_POLL, nullptr);
+    verdict("nothing raised yet", rc == -KOS_EAGAIN, rc);
     rc = open(g_one);
     verdict("the first UART open", rc == 115200, rc);
     rc = open(g_two);
@@ -153,7 +195,6 @@ int main(int, char**)
     constexpr std::chrono::milliseconds NONE{0};
     run(g_one.event | g_two.event, NONE);
     verdict("both at once", g_one.wakes > 1u and g_two.wakes > 1u, static_cast<int>(g_one.wakes));
-    // This wait arms both lines, so that both bits come in one wait from here on.
     rc = kos_notify_wait(g_one.event | g_two.event, kos::after(std::chrono::milliseconds{3}), nullptr);
     verdict("nothing from idle UARTs", rc == -KOS_ETIMEDOUT, rc);
     run(g_one.event | g_two.event, std::chrono::milliseconds{3});
@@ -161,6 +202,23 @@ int main(int, char**)
     // A bit of the idle one would end the run.
     run(g_two.event, NONE);
     verdict("the second alone", g_two.back == g_two.total, static_cast<int>(g_two.back));
+    constexpr int32_t LOST = 44;
+    rc = send_only(g_one, RECEIVE_FIFO + LOST);
+    verdict("sent with nothing read", rc == RECEIVE_FIFO + LOST, rc);
+    rc = read_all(g_one);
+    verdict("the first of them received", rc == RECEIVE_FIFO, rc);
+    rc = static_cast<int32_t>(kos_counter_load(&g_one.stats.rx_dropped));
+    verdict("the others counted lost", rc == LOST, rc);
+    // A host that stops this process between the two calls gives the byte the time to leave.
+    rc = 0;
+    for (int i = 0; i < 100 and rc == 0; i++)
+    {
+        (void)send_only(g_one, 1);
+        rc = kos_uart_drained(&g_one.uart);
+    }
+    verdict("busy after a write", rc == -KOS_EBUSY, rc);
+    rc = kos_uart_flush(&g_one.uart);
+    verdict("flushed", rc == 0 and kos_uart_drained(&g_one.uart) == 0, rc);
     kos::print("[uartpair] PASS\n");
     return 0;
 }

@@ -111,7 +111,7 @@ namespace
     unsigned char const LINES[12] = {'a', '\n', 'b', '\n', 'c', '\n',
                                      'd', '\n', 'e', '\n', 'f', '\n'};
 
-    TEST(WriteConsole, a_non_blocking_write_reports_its_short_accept_without_waiting)
+    TEST(WriteConsole, a_write_reports_its_short_accept_without_waiting)
     {
         unsigned char rbuf[8];
         struct kos_byte_ring ring;
@@ -119,9 +119,9 @@ namespace
         struct kos_uart_stats st = {};
         g_drained = &ring;
         g_sleeps = 0u;
-        uint32_t const nb = console::write_console(&ring, &st, LINES, 12, KOS_UART_F_NONBLOCK);
+        uint32_t const nb = console::write_console(&ring, &st, LINES, 12);
         g_drained = nullptr;
-        EXPECT_EQ(g_sleeps, 0u) << "a non-blocking write waited for room";
+        EXPECT_EQ(g_sleeps, 0u) << "it waited for room";
         EXPECT_LT(nb, 12u);
         uint32_t const cooked = kos_counter_load(&st.tx_bytes);
         EXPECT_GT(cooked, 0u);
@@ -135,7 +135,7 @@ namespace
         struct kos_byte_ring ring;
         kos_byte_ring_init(&ring, rbuf, sizeof(rbuf));
         struct kos_uart_stats st = {};
-        uint32_t const nb = console::write_console(&ring, &st, LINES, 12, KOS_UART_F_NONBLOCK);
+        uint32_t const nb = console::write_console(&ring, &st, LINES, 12);
         uint32_t const cooked = kos_counter_load(&st.tx_bytes);
         uint32_t added = 0u;
 #if KICKOS_CONSOLE_CRLF

@@ -8,13 +8,16 @@ stdout: /svc/console
 ends: main
 
 tasks:
-  - name: k64uartirq
-    driver: k64uartirq
+  - name: console
+    program: uart
+    args: [/dev/uart0, /svc/console]
     devices: [/raw/console]
+    watches: [/dev/uart0]
     accepts: [coarse_gate, device_not_isolated]
-    lines: { rxtx: /raw/console/rxtx, err: /raw/console/err }
     serves: /svc/console
     priority: 12
+    ceiling: 12
+    budgets: { threads: 1 }
 
   - name: main
     program: main

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: CECILL-C
 # Copyright (c) 2026 Philippe Leduc
 #
-# The packaged lx6uart serving UART1, and the console left to the kernel.
+# The uart program serving UART1, and the console left to the kernel.
 
 version: 1
 stdout: kernel
@@ -10,12 +10,15 @@ accepts: [no_protection, no_privilege_split]
 
 tasks:
   - name: uart1
-    driver: lx6uart
+    program: uart
+    args: [/dev/uart1, /dev/uart1]
     devices: [/raw/uart1]
-    lines: { irq: /raw/uart1/irq }
+    watches: [/dev/uart1]
     core: 0
     serves: /dev/uart1
     priority: 12
+    ceiling: 12
+    budgets: { threads: 1 }
 
   - name: main
     program: main

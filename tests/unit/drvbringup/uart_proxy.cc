@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// The UART class on a served UART (user/src/uart_connect.cc): its messages answered by the
-// real service (<kickos/sys/uart_service.h>) over a fake device, or by a reply forged here. The
-// doorbell runs the IRQ thread's half of the handshakes in place.
+// The UART class on a served UART (user/src/uart_connect.cc): its messages answered by the console
+// service of <kickos/sys/console_service.h> over two rings, a setting by this file, or by a reply forged here.
 
 #include <kickos/driver/served.h>
 #include <kickos/driver/uart.h>
@@ -11,7 +10,7 @@
 #include <kickos/sys/driver_service.h>
 #include <kickos/sys/errno.h>
 #include <kickos/sys/rights.h>
-#include <kickos/sys/uart_service.h>
+#include <kickos/sys/usb_cdc_service.h>
 
 #include <gtest/gtest.h>
 
@@ -21,7 +20,7 @@
 
 #include <vector>
 
-namespace uart = kickos::uart;
+namespace usb = kickos::usb;
 
 namespace
 {
@@ -30,11 +29,10 @@ namespace
     constexpr uint32_t ALL = KOS_RIGHT_WRITE | KOS_RIGHT_READ | KOS_RIGHT_CONFIG;
     constexpr uint32_t WRITE_MAX = KOS_EP_MSG_MAX - sizeof(struct kos_uart_req);
     constexpr uint32_t READ_MAX = KOS_EP_MSG_MAX - sizeof(struct kos_uart_rsp);
-    constexpr uint32_t TX_ROOM = uart::KOS_UART_TX_SIZE - 1u;
-    constexpr uint32_t RX_ROOM = uart::KOS_UART_RX_SIZE - 1u;
+    constexpr uint32_t TX_ROOM = usb::KOS_USB_TX_SIZE - 1u;
+    constexpr uint32_t RX_ROOM = usb::KOS_USB_RX_SIZE - 1u;
 
-    alignas(16) uart::Shared g_sh;
-    struct kos_uart g_dev = {};
+    alignas(16) usb::Shared g_sh;
     uint32_t g_badge = ALL;
 
     // Every request sent, in order.
@@ -48,32 +46,18 @@ namespace
     int32_t g_forged_size = 0;
     uint32_t g_forged_rate = 0u;
 
-    int32_t g_device_drained = 0;
-    uint32_t g_drained_tests = 0;
-    uint32_t g_device_opens = 0;
-    uint32_t g_sleeps = 0;
-
     class UartProxy : public ::testing::Test
     {
       protected:
         void SetUp() override
         {
-            uart::shared_init(&g_sh);
-            g_sh.ucfg.stats = &g_sh.stats;
-            g_sh.ucfg.baud = 115200u;
-            g_sh.ucfg.data_bits = 8u;
-            g_sh.ucfg.stop_bits = 1u;
-            g_sh.rate = 115199;
+            usb::shared_init(&g_sh);
             g_badge = ALL;
             g_sent.clear();
             g_fail_from = UINT32_MAX;
             g_forge_from = UINT32_MAX;
             g_forged = {};
             g_forged_rate = 0u;
-            g_device_drained = 0;
-            g_drained_tests = 0;
-            g_device_opens = 0;
-            g_sleeps = 0;
             cfg_.stats = &stats_;
             cfg_.baud = 115200u;
             cfg_.data_bits = 8u;
@@ -103,8 +87,8 @@ namespace
         struct kos_uart_stats stats_ = {};
         struct kos_uart_config cfg_ = {};
         struct kos_uart uart_ = {};
-        unsigned char src_[1024];
-        unsigned char dst_[1024] = {};
+        unsigned char src_[TX_ROOM + 1u];
+        unsigned char dst_[TX_ROOM + 1u] = {};
     };
 }
 
@@ -130,8 +114,17 @@ extern "C"
             }
             return g_forged_size;
         }
+        if (req.op == KOS_UART_CONFIGURE)
+        {
+            struct kos_uart_rsp rsp = {};
+            int32_t const rate = static_cast<int32_t>(req.baud) - 1;
+            rsp.len = sizeof(rate);
+            memcpy(buf, &rsp, sizeof(rsp));
+            memcpy(static_cast<unsigned char*>(buf) + sizeof(rsp), &rate, sizeof(rate));
+            return sizeof(rsp) + sizeof(rate);
+        }
         return static_cast<int32_t>(
-            kickos::console::serve_one<uart::Transport>(&g_sh, g_badge, static_cast<uint8_t*>(buf), send_len));
+            kickos::console::serve_one<usb::Transport>(&g_sh, g_badge, static_cast<uint8_t*>(buf), send_len));
     }
 
     // The service's receive loop runs in no case here.
@@ -142,27 +135,16 @@ extern "C"
 
     int kos_notify(kos_cap_t)
     {
-        (void)uart::flush_answer(g_dev, &g_sh);
-        (void)uart::configure_answer(g_dev, &g_sh);
         return 0;
     }
 
-    // Clears the kernel's bit of the word, as a wake with nobody left waiting does.
-    int kos_word_wake(uint32_t* word, uint32_t, uint32_t)
-    {
-        *word &= ~KOS_WORD_WAITERS;
-        return 0;
-    }
-
-    // Reached only where the IRQ thread's half above did not answer.
-    int kos_word_wait(uint32_t*, uint32_t, kos_monotonic_t)
+    int kos_word_wake(uint32_t*, uint32_t, uint32_t)
     {
         abort();
     }
 
     void kos_sleep_for(kos_duration_t)
     {
-        g_sleeps++;
     }
 }
 
@@ -180,23 +162,6 @@ namespace kickos::driver
     }
 }
 
-namespace kickos::uart
-{
-    int32_t dev_drained(struct kos_uart*)
-    {
-        g_drained_tests++;
-        return g_device_drained;
-    }
-
-    int32_t dev_configure(struct kos_uart*, Shared* sh)
-    {
-        g_device_opens++;
-        sh->ucfg = sh->ask;
-        sh->rate = static_cast<int32_t>(sh->ask.baud) - 1;
-        return sh->rate;
-    }
-}
-
 TEST_F(UartProxy, a_connect_returns_the_channel_s_rate_and_binds_the_handle)
 {
     struct kos_uart u = {};
@@ -205,7 +170,6 @@ TEST_F(UartProxy, a_connect_returns_the_channel_s_rate_and_binds_the_handle)
     EXPECT_EQ(u.regs, 0u);
     EXPECT_EQ(u.stats, &stats_);
     EXPECT_EQ(kos_counter_load(&stats_.measured), static_cast<uint32_t>(KOS_UART_STAT_RX_BYTES));
-    EXPECT_EQ(g_device_opens, 0u) << "the setting in place";
 }
 
 TEST_F(UartProxy, a_connect_sends_the_whole_setting)
@@ -216,18 +180,18 @@ TEST_F(UartProxy, a_connect_sends_the_whole_setting)
     cfg_.parity = KOS_UART_PARITY_ODD;
     cfg_.stop_bits = 2u;
     EXPECT_EQ(kos_uart_connect(&u, NAME, &cfg_), 9599);
-    EXPECT_EQ(g_device_opens, 1u);
-    EXPECT_EQ(g_sh.ucfg.baud, 9600u);
-    EXPECT_EQ(g_sh.ucfg.data_bits, 7u);
-    EXPECT_EQ(g_sh.ucfg.parity, KOS_UART_PARITY_ODD);
-    EXPECT_EQ(g_sh.ucfg.stop_bits, 2u);
+    ASSERT_EQ(g_sent.size(), 1u);
+    EXPECT_EQ(g_sent[0].op, KOS_UART_CONFIGURE);
+    EXPECT_EQ(g_sent[0].baud, 9600u);
+    EXPECT_EQ(g_sent[0].data_bits, 7u);
+    EXPECT_EQ(g_sent[0].parity, KOS_UART_PARITY_ODD);
+    EXPECT_EQ(g_sent[0].stop_bits, 2u);
 }
 
 TEST_F(UartProxy, a_refused_connect_leaves_the_handle_closed_and_states_no_counter)
 {
     struct kos_uart u = {};
-    g_badge = KOS_RIGHT_WRITE | KOS_RIGHT_READ;
-    cfg_.baud = 9600u;
+    forge(-KOS_EACCES, 0u, sizeof(struct kos_uart_rsp));
     EXPECT_EQ(kos_uart_connect(&u, NAME, &cfg_), -KOS_EACCES);
     g_fail_from = 0u;
     g_call_rc = -KOS_ECONNREFUSED;
@@ -267,7 +231,7 @@ TEST_F(UartProxy, a_read_past_one_message_asks_again_until_the_service_has_no_mo
     received(RX_ROOM);
     ASSERT_EQ(kos_uart_read(&uart_, dst_, sizeof(dst_)), static_cast<int32_t>(RX_ROOM));
     EXPECT_EQ(memcmp(dst_, src_, RX_ROOM), 0);
-    ASSERT_EQ(g_sent.size(), 2u) << "the second one came back short";
+    ASSERT_EQ(g_sent.size(), RX_ROOM / READ_MAX + 1u) << "the last one came back short";
     EXPECT_EQ(g_sent[0].len, READ_MAX);
     EXPECT_EQ(g_sent[1].len, READ_MAX);
     EXPECT_EQ(kos_counter_load(&stats_.rx_bytes), RX_ROOM);
@@ -293,7 +257,7 @@ TEST_F(UartProxy, a_read_of_an_empty_receiver_returns_0)
 TEST_F(UartProxy, a_write_past_one_message_goes_on_until_the_service_takes_one_short)
 {
     ASSERT_EQ(kos_uart_write(&uart_, src_, sizeof(src_)), static_cast<int32_t>(TX_ROOM));
-    ASSERT_EQ(g_sent.size(), 3u);
+    ASSERT_EQ(g_sent.size(), TX_ROOM / WRITE_MAX + 1u);
     EXPECT_EQ(g_sent[0].len, WRITE_MAX);
     unsigned char queued[TX_ROOM];
     ASSERT_EQ(kos_byte_ring_pop(&g_sh.tx, queued, sizeof(queued)), TX_ROOM);
@@ -374,26 +338,16 @@ TEST_F(UartProxy, a_reply_that_claims_more_than_was_asked_is_an_io_error)
     EXPECT_EQ(kos_uart_write(&uart_, src_, 4u), -KOS_EIO);
 }
 
-// A client that polls for days: the count of its tests must not reach the kernel's bit of the word.
-TEST_F(UartProxy, a_drained_is_answered_past_two_to_the_31_tests)
-{
-    g_sh.flush_req = KOS_WORD_WAITERS - 2u;
-    for (uint32_t i = 0; i < 4u; i++)
-    {
-        EXPECT_EQ(kos_uart_drained(&uart_), 0) << i;
-    }
-}
-
-TEST_F(UartProxy, a_flush_waits_out_the_service_s_budget_and_a_drained_tests_once)
+TEST_F(UartProxy, a_flush_and_a_drained_are_one_drain_each_and_answer_its_status)
 {
     EXPECT_EQ(kos_uart_flush(&uart_), 0);
     EXPECT_EQ(kos_uart_drained(&uart_), 0);
-    g_device_drained = -KOS_EBUSY;
-    g_drained_tests = 0;
-    g_sleeps = 0;
-    EXPECT_EQ(kos_uart_drained(&uart_), -KOS_EBUSY);
-    EXPECT_EQ(g_drained_tests, 1u);
-    EXPECT_EQ(g_sleeps, 0u);
+    ASSERT_EQ(g_sent.size(), 2u);
+    EXPECT_EQ(g_sent[0].op, KOS_UART_DRAIN);
+    EXPECT_EQ(g_sent[0].flags, 0u);
+    EXPECT_EQ(g_sent[1].op, KOS_UART_DRAIN);
+    EXPECT_EQ(g_sent[1].flags, static_cast<uint8_t>(KOS_UART_F_NONBLOCK));
+    forge(-KOS_EBUSY, 0u, sizeof(struct kos_uart_rsp));
     EXPECT_EQ(kos_uart_flush(&uart_), -KOS_EBUSY);
-    EXPECT_EQ(g_sleeps, kickos::console::KOS_CONSOLE_FLUSH_MAX);
+    EXPECT_EQ(kos_uart_drained(&uart_), -KOS_EBUSY);
 }

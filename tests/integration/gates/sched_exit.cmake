@@ -1,12 +1,13 @@
 # SPDX-License-Identifier: CECILL-C
 # Copyright (c) 2026 Philippe Leduc
 
-# The multi-instance gate, whose payload is `sched_exit`.
+# The multi-instance gate, whose payload is `sched_exit`, with the kernel's console and with a program's.
 
 if(NOT TARGET sched_exit)
   return()
 endif()
 kickos_unbooted(sched_exit "sim_multi_instance boots it in a tree of its own")
+kickos_unbooted(sched_exit_served "sim_multi_instance boots it in a tree of its own")
 
 # The gate configures the sim preset's own tree with the knob on and would otherwise recurse.
 if(NOT _fs_preset_key STREQUAL "sim" OR KICKOS_MULTI_INSTANCE)

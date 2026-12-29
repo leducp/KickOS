@@ -3,10 +3,10 @@
 //
 // Witness of the two device interrupts behind an IRQ-driven UART console: the transmit-empty
 // one, which alone moves a burst past the driver's first pass where the transmitter refuses a
-// byte, and the receive one, which alone moves a byte the host sends. Each burst is one write and
-// so one doorbell, and the witness then sleeps: a write or a flush would ring the doorbell again
-// and drain the ring by itself. The host then sends one byte alone, which no receive level
-// reaches. Last, the IRQ thread must not wake while nothing moves.
+// byte, and the receive one, which alone moves a byte the host sends. Each burst is one write,
+// and the witness then sleeps: another write would make the driver fill its transmitter again
+// with no interrupt. The host then sends one byte alone, which no receive level
+// reaches. Last, the driver must not wake while nothing moves.
 
 #include <kickos/kos.h>
 #include <kickos/sys.h>

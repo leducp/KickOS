@@ -79,6 +79,9 @@ namespace
         uint32_t bits = 0u;
         rc = kos_notify_wait(CONSOLE_EVENT | READER_ENDED, kos::after(WAIT), &bits);
         arm("told of no byte received", rc == 0 and bits == READER_ENDED, static_cast<int>(bits));
+        // A loopback UART shares the wire, and what it still sends could land in the last line.
+        rc = kos_uart_call(console, KOS_UART_DRAIN, 0u, 0u, nullptr, nullptr, 0u);
+        arm("drained", rc == 0, rc);
         kos::print("[progconsole] PASS\n");
     }
 }
