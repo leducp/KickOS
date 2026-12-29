@@ -213,12 +213,12 @@ typedef uint32_t kos_task_t;
 // "No task": a task answer that names none, and kos_task_cores' own-task argument.
 #define KOS_TASK_NONE 0u
 
-// KOS_EXIT_FAULT, from <kickos/sys/exit_status.h>, is the exit code a thread killed by a CPU fault
-// reports: its task's status (kos_task_state), and the process status when it was the last
-// thread live. A clean kos_exit(139) aliases it. KOS_EXIT_CANCELLED is the code a CANCELLED thread
-// reports: the kernel ends it, so it never picks a code of its own. Also the status of a task
-// whose members were all cancelled. KOS_EXIT_PANIC is the status of a task one of whose threads
-// called kos_panic without KOS_AUTH_SYSTEM, and of one whose thread called abort().
+// KOS_EXIT_FAULT, from <kickos/sys/exit_status.h>, is the exit code of a thread that a CPU fault or a
+// stack pointer outside its stack ended: its task's status (kos_task_state), and the process status
+// when it was the last thread live. A clean kos_exit(139) aliases it. KOS_EXIT_CANCELLED is the code a CANCELLED thread reports: the kernel ends it, so it
+// never picks a code of its own. Also the status of a task whose members were all cancelled.
+// KOS_EXIT_PANIC is the status of a task one of whose threads called kos_panic without
+// KOS_AUTH_SYSTEM, and of one whose thread called abort().
 
 // KOS_SYS_EXIT's scope: the calling thread (kos_exit), or its whole task (_exit, so exit(),
 // abort() and a fatal signal).
@@ -272,7 +272,7 @@ enum kos_syscall_nr
     KOS_SYS_CALL = 46,           // (ep_cap, buf, kos_call_lens_pack(send_len, recv_cap), deadline lo,
                                  //   deadline hi) -> reply bytes or status
     KOS_SYS_NOTIFY_UNBIND = 47,  // (notify_cap) -> status
-    KOS_SYS_THREAD_JOIN = 48,    // (kos_thread_t, deadline lo, deadline hi) -> status
+    KOS_SYS_THREAD_JOIN = 48,    // (kos_thread_t, deadline lo, deadline hi) -> VALUE the exit status
     KOS_SYS_SEND = 50,           // (cap, buf, len, deadline lo, deadline hi) -> bytes or status
     KOS_SYS_THREAD_CANCEL = 53,  // (kos_thread_t, enum kos_cancel) -> status
     KOS_SYS_TASK_SLAY = 54,      // (kos_task_t) -> status

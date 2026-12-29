@@ -385,7 +385,7 @@ namespace selftest
             {
                 continue;
             }
-            int const rc = kos_thread_join(h.thread->id(), deadline);
+            int const rc = kos_thread_join(h.thread->id(), nullptr, deadline);
             if (rc != 0 and rc != -KOS_EBADF)
             {
                 all = false;
@@ -492,7 +492,7 @@ namespace selftest
             {
                 continue;
             }
-            int const joined = kos_thread_join(h.thread->id(), deadline);
+            int const joined = kos_thread_join(h.thread->id(), nullptr, deadline);
             if (joined == 0 or joined == -KOS_EBADF)
             {
                 continue;

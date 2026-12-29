@@ -8158,9 +8158,11 @@ namespace
     constexpr uint32_t JOIN_GENEROUS_US = 60000;
 
     Atomic<int, Order::RELAXED> g_join_ran{0};
+    constexpr int JOIN_EXIT_CODE = -7; // any int is a code, a negative one included
     void join_target(void*)
     {
         g_join_ran = 1;
+        kos_exit(JOIN_EXIT_CODE);
     }
 
     // caps: none. Exists only to occupy a slot and free it again.
@@ -8173,7 +8175,7 @@ namespace
     void join_sibling(void*)
     {
         char c = 'x';
-        int const rc = kos_thread_join(g_main, after_us(JOIN_SIBLING_US));
+        int const rc = kos_thread_join(g_main, nullptr, after_us(JOIN_SIBLING_US));
         if (rc == -KOS_ETIMEDOUT)
         {
             c = 'T';
@@ -8189,7 +8191,8 @@ namespace
     // A thread of another task, which main's task did not create either, names main.
     int join_foreign_task(char const* who)
     {
-        if (kos_thread_join(static_cast<kos_thread_t>(peer_word(who)), after_us(JOIN_GENEROUS_US))
+        if (kos_thread_join(static_cast<kos_thread_t>(peer_word(who)), nullptr,
+                            after_us(JOIN_GENEROUS_US))
             == -KOS_EPERM)
         {
             return 0;
@@ -8211,23 +8214,30 @@ namespace
         w = irq_spawn(join_target, nullptr, "join", TAP_PRIO_AFTER, nullptr, 0);
         TAP_CHECK(w.valid());
         // The parked path: the target has not run when the join is entered.
-        int const parked_rc = w.join_for(std::chrono::microseconds{STALL_TOLERANT_US});
+        int parked_status = -99;
+        int const parked_rc =
+            w.join_for(std::chrono::microseconds{STALL_TOLERANT_US}, &parked_status);
         int const ran = g_join_ran;
-        TAP_CHECK(parked_rc == 0);
+        TAP_CHECK(parked_rc == 0 and parked_status == JOIN_EXIT_CODE);
         TAP_CHECK(ran == 1);
         // The generation bumps at RECLAIM and not at exit, and main has spawned nothing
         // since, so this handle still names the slot its EXITED occupant holds. The bound
         // is what makes the case total instead of a hang: a kernel that read that state as
         // "still running" answers -KOS_ETIMEDOUT here, and one that read it as a stale
         // handle answers -KOS_EBADF.
-        int const exited_rc = kos_thread_join(w.id(), after_us(JOIN_GENEROUS_US));
-        TAP_CHECK(exited_rc == 0);
+        int exited_status = -99;
+        int const exited_rc =
+            kos_thread_join(w.id(), &exited_status, after_us(JOIN_GENEROUS_US));
+        TAP_CHECK(exited_rc == 0 and exited_status == JOIN_EXIT_CODE);
         w = kos::thread::Handle();
         // Refusals that need no target thread: a handle the pool never seats, one whose
         // index is past every slot, and main naming itself.
-        TAP_CHECK(kos_thread_join(KOS_THREAD_NONE, after_us(JOIN_GENEROUS_US)) == -KOS_EBADF);
-        TAP_CHECK(kos_thread_join(0x7fffffffu, after_us(JOIN_GENEROUS_US)) == -KOS_EBADF);
-        TAP_CHECK(kos_thread_join(g_main, after_us(JOIN_GENEROUS_US)) == -KOS_EDEADLK);
+        TAP_CHECK(kos_thread_join(KOS_THREAD_NONE, nullptr, after_us(JOIN_GENEROUS_US)) == -KOS_EBADF);
+        TAP_CHECK(kos_thread_join(0x7fffffffu, nullptr, after_us(JOIN_GENEROUS_US)) == -KOS_EBADF);
+        int refused_status = -99;
+        TAP_CHECK(kos_thread_join(g_main, &refused_status, after_us(JOIN_GENEROUS_US))
+                      == -KOS_EDEADLK
+                  and refused_status == -99);
         s = kos::thread::create_caps(join_sibling, nullptr, "jsib", 10, nullptr, 0);
         TAP_CHECK(s.valid());
         TAP_CHECK(hold.joined());
@@ -8303,7 +8313,7 @@ namespace
         if (reseated >= 0)
         {
             reseated_id = probes[reseated].id();
-            stale_rc = kos_thread_join(stale, after_us(JOIN_GENEROUS_US));
+            stale_rc = kos_thread_join(stale, nullptr, after_us(JOIN_GENEROUS_US));
         }
         for (int i = 0; i < made; i++)
         {
@@ -8322,6 +8332,59 @@ namespace
         }
         TAP_CHECK(reseated_id != stale); // same index, and the generation moved
         TAP_CHECK(stale_rc == -KOS_EBADF);
+    }
+
+    // --- Join: the freed slot taken before the joiner runs ----------------------
+    // The taker joins the same target from above main, so one exit wakes both and the taker runs
+    // first: it spawns onto the freed slot a thread that exits with a code of its own.
+    constexpr int JOIN_TAKEN_CODE = 6;
+    constexpr uint8_t JOIN_TAKER_PRIO = 10;
+    kos_thread_t g_join_freed = KOS_THREAD_NONE;
+    volatile bool g_join_taken = false;
+
+    void join_occupant(void*)
+    {
+        kos_exit(JOIN_TAKEN_CODE);
+    }
+
+    void join_taker(void*)
+    {
+        if (kos_thread_join(g_join_freed, nullptr, after_us(STALL_TOLERANT_US)) != 0)
+        {
+            return;
+        }
+        kos::thread::Handle const o =
+            irq_spawn(join_occupant, nullptr, "jocc", JOIN_TAKER_PRIO + 1, nullptr, 0);
+        int status = 0;
+        g_join_taken = o.valid()
+                       and (o.id() & JOIN_SLOT_MASK) == (g_join_freed & JOIN_SLOT_MASK)
+                       and kos_thread_join(o.id(), &status, KOS_POLL) == 0
+                       and status == JOIN_TAKEN_CODE;
+    }
+
+    void t_join_slot_taken()
+    {
+        TAP_ASK(.workers = 2);
+        g_join_taken = false;
+        kos::thread::Handle w;
+        kos::thread::Handle taker;
+        ArmHold hold;
+        TAP_HOLD(hold.thread(&w) and hold.thread(&taker));
+        w = irq_spawn(join_target, nullptr, "join", TAP_PRIO_AFTER, nullptr, 0);
+        TAP_CHECK(w.valid());
+        g_join_freed = w.id();
+        taker = irq_spawn(join_taker, nullptr, "jtkr", JOIN_TAKER_PRIO, nullptr, 0);
+        TAP_CHECK(taker.valid());
+        int status = -99;
+        int const rc = w.join_for(std::chrono::microseconds{STALL_TOLERANT_US}, &status);
+        bool const taken = g_join_taken;
+        TAP_CHECK(hold.joined());
+        TAP_CHECK(rc == 0 and status == JOIN_EXIT_CODE);
+        if (not taken)
+        {
+            TAP_SKIP_VACUOUS("no thread took slot 0x%x and exited ahead of the joiner",
+                             static_cast<unsigned>(g_join_freed & JOIN_SLOT_MASK));
+        }
     }
 
     // --- Join: a target that outlives its deadline ------------------------------
@@ -9200,7 +9263,8 @@ namespace
         bool spawned;
         int32_t said;
         int cancelled;
-        int joined;
+        int join_refusal;
+        int ended;
         int state;
         bool dead;
         int got;
@@ -9209,7 +9273,7 @@ namespace
     };
     TxCancelled tx_cancel_entry(bool slay)
     {
-        TxCancelled r = {false, -99, -99, -99, -99, false, -99, -99, -99};
+        TxCancelled r = {false, -99, -99, -99, -99, -99, false, -99, -99, -99};
         kos_cap_t ready = KOS_CAP_NONE;
         kos_task_t t = KOS_TASK_NONE;
         if (kos_endpoint_create(&ready) == 0)
@@ -9226,20 +9290,18 @@ namespace
                 if (slay)
                 {
                     r.cancelled = kos_thread_cancel(entry, KOS_CANCEL_SLAY);
-                    if (r.cancelled == 0)
-                    {
-                        r.cancelled = kos_thread_join(entry, after_us(TX_WAIT_US));
-                    }
+                    // The entry's creator, but of another task: its end is the task's to tell.
+                    r.join_refusal = kos_thread_join(entry, nullptr, after_us(TX_WAIT_US));
                 }
                 else
                 {
                     r.cancelled = kos_thread_cancel(entry, KOS_CANCEL_KILL);
                 }
                 // The entry is gone once its task has ended.
-                r.joined = -KOS_ETIMEDOUT;
+                r.ended = -KOS_ETIMEDOUT;
                 if (tx_await(t, KOS_TASK_ENDED))
                 {
-                    r.joined = 0;
+                    r.ended = 0;
                 }
                 r.state = kos_task_state(t, nullptr);
                 r.dead = tx_await(t, KOS_TASK_DEAD);
@@ -9263,12 +9325,12 @@ namespace
         TxCancelled const slain = tx_cancel_entry(true);
         TAP_CHECK(killed.spawned and slain.spawned);
         TAP_CHECK(killed.said == static_cast<int32_t>(sizeof(kos_thread_t)) and killed.cancelled == 0
-                  and killed.joined == 0);
+                  and killed.ended == 0);
         TAP_CHECK((killed.state & KOS_TASK_ENDED) != 0);
         TAP_CHECK(killed.dead and state_ended(killed.got) and killed.status == KOS_EXIT_CANCELLED);
         TAP_CHECK(killed.released == 0);
         TAP_CHECK(slain.said == static_cast<int32_t>(sizeof(kos_thread_t)) and slain.cancelled == 0
-                  and slain.joined == 0);
+                  and slain.join_refusal == -KOS_EPERM and slain.ended == 0);
         TAP_CHECK((slain.state & KOS_TASK_ENDED) != 0);
         TAP_CHECK(slain.dead and state_ended(slain.got) and slain.status == KOS_EXIT_CANCELLED);
         TAP_CHECK(slain.released == 0);
@@ -10276,7 +10338,7 @@ namespace
         TAP_CHECK(slay_window == 0); // and it never got its window either
         // Irrevocable is the claim, so the same handle must reach GONE with no second
         // request: the timeout gave up on the wait, never on the death.
-        TAP_CHECK(kos_thread_join(victim.id(), after_us(STALL_TOLERANT_US)) == 0);
+        TAP_CHECK(kos_thread_join(victim.id(), nullptr, after_us(STALL_TOLERANT_US)) == 0);
         int const slay_window_after_join = g_slay_window;
         TAP_CHECK(slay_window_after_join == 0);
         TAP_CHECK(hold.joined());
@@ -11068,7 +11130,7 @@ namespace
                                                     KOS_POLICY_FIFO, 0ns, nullptr, 0, nullptr, 0,
                                                     nullptr, 0, KOS_AUTH_TASKS);
         TAP_CHECK(h.valid());
-        TAP_CHECK(kos_thread_join(h.id(), after_us(STALL_TOLERANT_US)) == 0);
+        TAP_CHECK(kos_thread_join(h.id(), nullptr, after_us(STALL_TOLERANT_US)) == 0);
         TAP_CHECK(g_pa_helper.load() == -KOS_EPERM);
 
         kos_task_params p{};
@@ -11566,6 +11628,7 @@ int main(int, char**)
 #endif
     TAP_ADD_PINNED("thread_join", t_thread_join);
     TAP_ADD("join_stale_gen", t_join_stale_gen);
+    TAP_ADD_PINNED("join_slot_taken", t_join_slot_taken);
     TAP_ADD("join_foreign_task", t_join_foreign_task);
     TAP_ADD_PINNED("join_timeout", t_join_timeout);
 #undef TAP_ADD

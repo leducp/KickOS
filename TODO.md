@@ -48,9 +48,6 @@ another test red, or the entry says what is lost.
 
 ## Kernel
 
-- [ ] **A join answers the thread's exit code.** `kos_thread_join` answers 0 for every exit, clean or faulted
-      (the waiter sweep of `sched::exit_current`). Only a task's creator reads a status, the task's, by
-      `kos_task_state`.
 - [ ] **Attaching an interrupt line to a notification needs `CAP_WAIT`.** `watch_irq` (`kernel/notify/watch.cc`)
       asks for `CAP_SIGNAL` alone, so a holder of a signal copy can put its own line on another task's
       notification: the waiter's waits then answer `-KOS_EPERM` above one core, or it wakes at interrupt rate.

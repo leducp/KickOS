@@ -697,7 +697,8 @@ int main(int, char**)
         kos::print("[pspguard] ERROR: wild spawn refused\n");
         return 1;
     }
-    (void)w.join();
+    int wild_status = 0;
+    (void)w.join(&wild_status);
     // Read before the raise below, which would otherwise answer the question it settles.
     uint32_t const woke_by_then = g_woke;
     if (woke_by_then == 0u)
@@ -719,6 +720,11 @@ int main(int, char**)
     {
         kos::print("[pspguard] [race] INTACT: the line taken during the refusal woke the waker "
                    "before the wild thread was gone\n");
+    }
+    if (wild_status != KOS_EXIT_FAULT)
+    {
+        kos::print("[pspguard] ERROR: the wild thread did not end as a fault\n");
+        return 1;
     }
     kos::print("[pspguard] contained: the wild thread was slain and main outlived it\n");
     return 0;
@@ -864,7 +870,8 @@ int main(int, char**)
         kos::print("[pspguard] ERROR: wild spawn refused\n");
         return 1;
     }
-    w.join();
+    int wild_status = 0;
+    (void)w.join(&wild_status);
 #endif
 #if KICKOS_PSPGUARD_MODE == 5
     // Reached only because the trap was ACCEPTED: a refusal that is not contained ends the
@@ -912,6 +919,11 @@ int main(int, char**)
     // thread reached its death point instead of the whole system reaching one. That the
     // thread died SLAIN and not by returning normally is the wild arm's own verdicts, none of
     // which reached the wire. A backend that does not contain never gets here at all.
+    if (wild_status != KOS_EXIT_FAULT)
+    {
+        kos::print("[pspguard] ERROR: the wild thread did not end as a fault\n");
+        return 1;
+    }
     kos::print("[pspguard] contained: the wild thread was slain and main outlived it\n");
     return 0;
 #endif

@@ -259,12 +259,17 @@ extern "C" struct arch_context* kickos_fault_contain_wild_stack(struct arch_cont
 {
     ::kickos::IrqLock lock;
     ::kickos::Thread* const slain = ::kickos::sched::context_owner(offender, lock);
+    bool const cancelled = slain != nullptr and slain->cancel_kind != ::kickos::CANCEL_NONE;
     struct arch_context* const next = kickos_thread_contain_wild_stack(offender, nullptr);
     if (next == nullptr)
     {
         return nullptr;
     }
     slain->wild_stack_contained = 1;
+    if (not cancelled)
+    {
+        slain->slain_by_fault = 1;
+    }
     // `current` is not the offender where a booked switch moved it, so the record names the
     // slain thread itself.
     FaultRecord& r = fault_record();

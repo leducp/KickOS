@@ -635,8 +635,7 @@ The last block of `exit_current`, under the lock again:
 - `task_sweep_done`: this member's sweep is finished. If it was the last member and the last
   sweep, the task is **dead**.
 - Every thread parked in `kos_thread_join` on this thread is woken (`thread_abort_park`) with
-  result 0. A joiner learns that the thread is gone, not how it died; the status is the
-  creator's to read from the task.
+  result 0 and this thread's exit status, which `kos_thread_join` stores for the joiner.
 - `task_report_death` sets the task's `DEAD` and `ENDED` marks and raises its watch. A task its
   creator already slew loses the creator's hold here (Stop 10).
 - If no thread is left at all, `kickos_terminate` ends the system with this exit code.

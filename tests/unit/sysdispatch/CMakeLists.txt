@@ -166,7 +166,7 @@ kickos_add_unit_test(NAME sys_led_terminate
 # The wall clock's set, gated on AUTH_REALTIME alone, and its read over the monotonic clock.
 kickos_add_unit_test(NAME sys_realtime SOURCES wall_clock.cc
   LIBRARIES kickos_kseam_sysdispatch_region)
-# A join of a thread that has already exited, by a sibling and by another task's thread.
+# What a join answers of an exit: the code, to the threads of the target's own task alone.
 kickos_add_unit_test(NAME sys_thread_join SOURCES thread_join.cc
   LIBRARIES kickos_kseam_sysdispatch_region)
 # The peripheral calls' place gate, the register bound and what the seams are handed.

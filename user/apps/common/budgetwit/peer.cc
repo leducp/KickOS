@@ -242,7 +242,7 @@ namespace
     void width_end(Worker* w)
     {
         (void)kos_sem_post(&w->release);
-        (void)kos_thread_join(w->thread, kos::after(CALL_BOUND));
+        (void)kos_thread_join(w->thread, nullptr, kos::after(CALL_BOUND));
     }
 
     // Workers at widths that grow past the declared one and the budget's refusals beside them,

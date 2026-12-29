@@ -1162,7 +1162,8 @@ struct arch_context* kickos_thread_contain_wild_stack(struct arch_context* offen
                                                       char const** slain_name);
 
 // kickos_thread_contain_wild_stack, printing nothing: the slain thread's own exit prints
-// `banner`, then its name and `sp_name`=`sp`.
+// `banner`, then its name and `sp_name`=`sp`, and ends it with KOS_EXIT_FAULT unless it was
+// cancelled before.
 struct arch_context* kickos_fault_contain_wild_stack(struct arch_context* offender,
                                                      char const* banner, char const* sp_name,
                                                      uintptr_t sp);

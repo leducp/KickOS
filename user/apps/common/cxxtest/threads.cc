@@ -465,7 +465,7 @@ namespace
         std::thread b(returns_now);
         kos_thread_t const child = b.native_handle();
         b.detach();
-        g_loose_child_gone = kos_thread_join(child, kos::after(GONE_BOUND)) == 0;
+        g_loose_child_gone = kos_thread_join(child, nullptr, kos::after(GONE_BOUND)) == 0;
         g_loose_ran = true;
     }
 
@@ -477,7 +477,7 @@ namespace
         kos_thread_t const parent = t.native_handle();
         t.detach();
         g_loose_go.post();
-        bool const parent_gone = kos_thread_join(parent, kos::after(GONE_BOUND)) == 0;
+        bool const parent_gone = kos_thread_join(parent, nullptr, kos::after(GONE_BOUND)) == 0;
         bool intact = true;
         for (int i = 0; i < SPRAY; i++)
         {
@@ -716,7 +716,7 @@ namespace
             std::thread t(returns_now);
             kos_thread_t const h = t.native_handle();
             t.detach();
-            if (kos_thread_join(h, kos::after(GONE_BOUND)) != 0)
+            if (kos_thread_join(h, nullptr, kos::after(GONE_BOUND)) != 0)
             {
                 gone = false;
             }
@@ -982,7 +982,7 @@ void cxxtest_threads(void (*report)(char const*, bool))
             int const rc = kos_thread_create(&p, &h);
             if (rc == 0)
             {
-                (void)kos_thread_join(h, KOS_NEVER);
+                (void)kos_thread_join(h, nullptr, KOS_NEVER);
             }
             report("a thread inheriting its priority ignores the one it names", rc == 0);
         }

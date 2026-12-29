@@ -10,6 +10,7 @@
 
 #include <string>
 
+#include <kickos/arch/arch.h>
 #include <kickos/cap.h>
 #include <kickos/console_tx.h>
 #include <kickos/diag.h>
@@ -408,6 +409,29 @@ TEST_F(ConsoleEnding, a_driver_that_exits_after_a_record_does_not_have_it_writte
         run_as(g_driver);
         run_exit_as(0, sched::EXIT_TASK);
         EXPECT_EQ(deviceseam::g_wire, diag::kConsoleReclaimed);
+    });
+}
+
+// Its stack went wild with the record in hand: its task ends as a fault, and it wrote nothing.
+TEST_F(ConsoleEnding, a_driver_with_a_wild_stack_leaves_its_record_to_the_reclaim)
+{
+    run_isolated([]() {
+        stage();
+        Thread* const creator = created_by(kernel().threads.slots(), SLOT_CREATOR);
+        ASSERT_NO_FATAL_FAILURE(stage_driver(creator));
+        g_driver->task_role = TASK_ROLE_ENTRY;
+        fault(created_by(kernel().threads.slots(), SLOT_BESIDE));
+        ASSERT_EQ(std::string(g_taken), RECORD);
+        deviceseam::g_window_free = true;
+        run_as(g_driver);
+        ASSERT_NE(kickos_fault_contain_wild_stack(&g_driver->ctx, "\n=== CONTAINED ===\n", "SP",
+                                                  0x10u),
+                  nullptr);
+        run_as(g_driver);
+        run_noreturn([]() { kickos_thread_slay_exit(nullptr); });
+        EXPECT_EQ(g_driver_task->exit_status, KOS_EXIT_FAULT);
+        EXPECT_NE(deviceseam::g_wire.find(RECORD), std::string::npos) << deviceseam::g_wire;
+        EXPECT_EQ(deviceseam::g_reclaims, 1u);
     });
 }
 

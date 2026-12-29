@@ -298,11 +298,21 @@ int kos_task_slay(kos_task_t task)
     return static_cast<int>(arch_syscall(KOS_SYS_TASK_SLAY, static_cast<uintptr_t>(task), 0, 0, 0, 0));
 }
 
-int kos_thread_join(kos_thread_t thread, kos_monotonic_t until)
+int kos_thread_join(kos_thread_t thread, int* status, kos_monotonic_t until)
 {
+    if (status != nullptr and not out_word_ok(status))
+    {
+        return -KOS_EINVAL;
+    }
     uint64_t const limit = kos_limit_word(until.ns);
-    return static_cast<int>(arch_syscall(KOS_SYS_THREAD_JOIN, static_cast<uintptr_t>(thread),
-                                         kos_u64_lo(limit), kos_u64_hi(limit), 0, 0));
+    uint64_t const r = arch_syscall64(KOS_SYS_THREAD_JOIN, static_cast<uintptr_t>(thread),
+                                      kos_u64_lo(limit), kos_u64_hi(limit), 0, 0);
+    int const rc = static_cast<int32_t>(kos_u64_lo(r));
+    if (status != nullptr and rc == 0)
+    {
+        *status = static_cast<int32_t>(kos_u64_hi(r));
+    }
+    return rc;
 }
 
 int kos_cap_narrow(kos_cap_t cap, uint32_t mask)

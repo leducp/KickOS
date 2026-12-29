@@ -999,9 +999,11 @@ uint64_t syscall_body(uintptr_t nr,
         }
         case KOS_SYS_THREAD_JOIN:
         {
-            // Blocks, so no dispatch IrqLock. Parenthood-gated inside.
-            return static_cast<uint64_t>(
-                thread_join(static_cast<kos_thread_t>(a0), ktime_limit_word(a1, a2)));
+            // Blocks, so no dispatch IrqLock. Gated inside, on the caller's task.
+            int32_t status = 0;
+            int const rc =
+                thread_join(static_cast<kos_thread_t>(a0), ktime_limit_word(a1, a2), &status);
+            return answer(rc, static_cast<uint32_t>(status));
         }
 #if KICKOS_KERNEL_CORES > 1
         case KOS_SYS_CORE_CURRENT:

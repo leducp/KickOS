@@ -1815,7 +1815,7 @@ namespace selftest
         g_ir_stop.store(1);
         if (busy.valid())
         {
-            (void)kos_thread_join(busy.id(), after_us(STALL_TOLERANT_US));
+            (void)kos_thread_join(busy.id(), nullptr, after_us(STALL_TOLERANT_US));
         }
         if (t != KOS_TASK_NONE)
         {

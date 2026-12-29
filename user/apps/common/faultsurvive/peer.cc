@@ -333,8 +333,8 @@ namespace
         {
             return;
         }
-        (void)kos_thread_join(server, KOS_NEVER);
-        (void)kos_thread_join(client, KOS_NEVER);
+        (void)kos_thread_join(server, nullptr, KOS_NEVER);
+        (void)kos_thread_join(client, nullptr, KOS_NEVER);
 
         // Created below this thread's priority, so it has not run when the forge reads its stack.
         void* stack = shared_stack();
@@ -344,7 +344,7 @@ namespace
             return;
         }
         forged_count("first", forge(stack, FS_FORGE_STACK, 0));
-        (void)kos_thread_join(child, KOS_NEVER);
+        (void)kos_thread_join(child, nullptr, KOS_NEVER);
 
         // Spinning in user mode when this thread's wake preempts it, so its context is saved.
         stack = shared_stack();
@@ -355,7 +355,7 @@ namespace
         kos_sleep_for(kos_ms(2));
         forged_count("preempt", forge(stack, FS_FORGE_STACK, FS_PSW_FLAGS));
         g_preempt_stop.store(true, std::memory_order_relaxed);
-        (void)kos_thread_join(child, KOS_NEVER);
+        (void)kos_thread_join(child, nullptr, KOS_NEVER);
     }
 #endif
 
@@ -473,7 +473,7 @@ namespace
         {
             kos::print("[fs] [forge] no first frame on the child's user stack\n");
         }
-        (void)kos_thread_join(child, KOS_NEVER);
+        (void)kos_thread_join(child, nullptr, KOS_NEVER);
     }
 #endif
 
@@ -516,9 +516,17 @@ namespace
             kos::print(line);
             return false;
         }
+        int status = 0;
         for (uint64_t i = 0; i < FS_WILD_WAKES; i++)
         {
-            rc = kos_thread_join(spinner, kos_after(kos_monotonic_now(), kos_ms(1)));
+            rc = kos_thread_join(spinner, &status, kos_after(kos_monotonic_now(), kos_ms(1)));
+            if (rc == 0 and status != KOS_EXIT_FAULT)
+            {
+                char line[64];
+                ksnprintf(line, sizeof(line), "[fs] ERROR: the spinner ended with %d\n", status);
+                kos::print(line);
+                return true;
+            }
             if (rc == 0)
             {
                 kos::print("[fs] [wildspin] the spinner is gone, its task runs on\n");

@@ -11,7 +11,10 @@
 #include <kickos/kernel.h>
 #include <kickos/sched.h>
 #include <kickos/sync.h>
+#include <kickos/task.h>
 #include <kickos/thread.h>
+
+#include <kickos/sys/abi.h>
 
 #include <string.h>
 
@@ -183,6 +186,40 @@ namespace kickos
                 EXPECT_TRUE(printed(KDIAG_F_FAULT_PC_STAT));
                 EXPECT_TRUE(printed(KDIAG_F_FAULT_AT_ENTRY));
                 EXPECT_FALSE(printed(KDIAG_F_THREAD_CONTAINED));
+            }
+
+            void wild_stack_exit(Thread* victim)
+            {
+                ASSERT_NE(kickos_fault_contain_wild_stack(&victim->ctx, "wild", "SP", 0x10u), nullptr);
+                run_noreturn(slay_exit);
+                ASSERT_EQ(victim->state, ThreadState::EXITED);
+            }
+
+            TEST_F(FaultRecordPc, a_contained_wild_stack_ends_the_entry_and_its_task_as_a_fault)
+            {
+                seat_victim();
+                Thread* const victim = kernel().current(kickos_kernel_core());
+                Task* const t = task(0);
+                join_task(victim, t);
+                victim->task_role = TASK_ROLE_ENTRY;
+                ASSERT_NO_FATAL_FAILURE(wild_stack_exit(victim));
+                EXPECT_EQ(victim->ipc.exit_status, KOS_EXIT_FAULT) << "what a join answers";
+                EXPECT_TRUE(task_ended(t));
+                EXPECT_EQ(t->exit_status, KOS_EXIT_FAULT);
+            }
+
+            // The cancel came first, as with any other fault of a cancelled thread.
+            TEST_F(FaultRecordPc, a_cancelled_thread_with_a_wild_stack_ends_cancelled)
+            {
+                seat_victim();
+                Thread* const victim = kernel().current(kickos_kernel_core());
+                Task* const t = task(0);
+                join_task(victim, t);
+                victim->task_role = TASK_ROLE_ENTRY;
+                victim->cancel_kind = CANCEL_KILL;
+                ASSERT_NO_FATAL_FAILURE(wild_stack_exit(victim));
+                EXPECT_EQ(victim->ipc.exit_status, KOS_EXIT_CANCELLED);
+                EXPECT_EQ(t->exit_status, KOS_EXIT_CANCELLED);
             }
 #endif
 

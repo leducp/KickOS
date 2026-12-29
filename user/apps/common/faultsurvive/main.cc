@@ -223,6 +223,14 @@ int main(int, char**)
         {
             break;
         }
+#if KICKOS_FS_MODE != 8 && KICKOS_FS_MODE != 9 && KICKOS_FS_MODE != 11 && KICKOS_FS_MODE != 13
+        if (status != KOS_EXIT_FAULT)
+        {
+            char line[80];
+            ksnprintf(line, sizeof(line), "[fs] ERROR: the faulter's task ended with %d\n", status);
+            kos::print(line);
+        }
+#endif
 #if KICKOS_FS_MODE == 10
         // Read after every trap, so a jump is on the wire before a later trap can end the run.
         // One INT #31 that reaches the clock's wrap handler adds 2^32 counts, minutes at any

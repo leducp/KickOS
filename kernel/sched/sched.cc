@@ -1095,6 +1095,13 @@ namespace kickos
                 // with interrupts unmasked between chunks. `state` cannot be the dying marker,
                 // a switch back in rewrites it to RUNNING.
                 c->dying = true;
+                c->ipc.left_task = task_handle(c->task);
+                c->ipc.exit_status = code;
+                bool const cancelled = c->cancel_kind != CANCEL_NONE and c->slain_by_fault == 0;
+                if (cancelled)
+                {
+                    c->ipc.exit_status = KOS_EXIT_CANCELLED;
+                }
                 // Before the sweep, not inside it: cap_teardown drops and retakes IrqLock
                 // every KCAP_TEARDOWN_CHUNK slots, and a notification still naming this thread
                 // across one of those gaps is a wake into a thread already in teardown.
@@ -1127,7 +1134,7 @@ namespace kickos
                     {
                         console_held_written();
                     }
-                    task_end(ending, code, c->cancel_kind == CANCEL_NONE, lock);
+                    task_end(ending, code, not cancelled, lock);
                 }
                 else if (ending != nullptr)
                 {
@@ -1231,6 +1238,8 @@ namespace kickos
                     Thread* const w = &k.threads.slots()[s];
                     if (w->wait_join_target() == c)
                     {
+                        // The joiner runs once this slot may be another thread's.
+                        w->ipc.exit_status = c->ipc.exit_status;
                         thread_abort_park(w, 0, lock);
                     }
                 }
@@ -1355,5 +1364,10 @@ extern "C" void kickos_thread_slay_exit(void* arg)
         kickos_thread_fault_exit();
     }
     ::kickos::fault_contained_print(::kickos::sched::current());
-    ::kickos::sched::exit_current(KOS_EXIT_CANCELLED, ::kickos::sched::EXIT_RETURN);
+    int status = KOS_EXIT_CANCELLED;
+    if (::kickos::sched::current()->slain_by_fault != 0)
+    {
+        status = KOS_EXIT_FAULT;
+    }
+    ::kickos::sched::exit_current(status, ::kickos::sched::EXIT_RETURN);
 }

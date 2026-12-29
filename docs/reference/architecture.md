@@ -615,13 +615,16 @@ own. The cancel takes no time argument: it answers once the cancel is raised and
 (`KOS_NEVER` = none, `KOS_POLL` = answer at once, `-KOS_EBUSY` while the target runs). The joiner parks **queue-less** tagged `WAIT_JOIN` with `wait_obj`
 naming the target TCB, and `sched::exit_current` sweeps the thread pool for that tag at every
 thread exit -- a scan at an exit and on no other path, which is what buys join **zero per-TCB
-state and no waiter list**, a byte budget the 16 KiB boards care about. The cancel's gate is
+state and no waiter list**, a byte budget the 16 KiB boards care about. The sweep hands each joiner
+the thread's exit status, worded as `kos_task_state` words a task's, in the joiner's own TCB, since
+the slot may be another thread's by the time the joiner runs. The status comes back beside the
+answer and never as it, any int being a legal exit code. The cancel's gate is
 spawn parenthood (`ThreadAttr::spawner_tag` against `ThreadPool::kill_tag_of`), which is
 non-transferable: there is no table entry for a `cap_grant` to copy, and it hands the caller
-nothing it did not already have. The join passes the same gate, and also any thread of the
-target's own task; a target already EXITED answers 0 to any caller ahead of the gate. Cancel
-and join decide ONE state oppositely, and that difference is the
-point -- see `invariants.md` `join-accepts-the-unreclaimed-exit`.
+nothing it did not already have. The join's gate is the task: it admits the threads of the target's
+own task alone, before the exit and after it, so an exit code reaches only them. Another task learns
+how a TASK ended, by a `KOS_WATCH_TASK` watch and `kos_task_state`. Cancel and join decide ONE state
+oppositely, and that difference is the point -- see `invariants.md` `join-accepts-the-unreclaimed-exit`.
 
 **Group death is the TASK layer's, not the thread's.** `KOS_SYS_TASK_CREATE` starts a declared
 instance of a program with its entry thread, the one member a non-member seats; every thread a

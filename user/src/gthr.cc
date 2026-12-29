@@ -626,10 +626,10 @@ int __kickos_gthr_join(__gthread_t thread, void** value)
     {
         return ESRCH;
     }
-    int rc = kos_thread_join(r->handle, KOS_NEVER);
+    int rc = kos_thread_join(r->handle, nullptr, KOS_NEVER);
     while (rc == -KOS_ECANCELED)
     {
-        rc = kos_thread_join(r->handle, KOS_NEVER);
+        rc = kos_thread_join(r->handle, nullptr, KOS_NEVER);
     }
     if (value != nullptr)
     {
