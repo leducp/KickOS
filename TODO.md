@@ -127,19 +127,18 @@ another test red, or the entry says what is lost.
 - [ ] **Shared libraries on MMU boards, with dynamic loading.** Goes with loading programs from
       storage. A fixed-address runtime in the boot image would not survive it.
 
-- [ ] **A device's DMA memory (`docs/reference/dma.md`) has run on QEMU and on the milkv-duo.** Owed on silicon, each with the
-      driver killed while the device writes: the uncached region of an MPU board on the teensy41, and a real wire on the
-      frdmk64f, with the ENET.
+- [ ] **A device's DMA memory (`docs/reference/dma.md`) has run on QEMU and on the milkv-duo.** On the frdmk64f the
+      ENET's driver crashes with frames under way over a real cable (`ethrestart`). Owed on silicon: the same in the
+      uncached region of an MPU board, on the teensy41.
 
 - [ ] **The Ethernet class (`docs/reference/ethernet.md`) runs on QEMU's i.MX 8M Plus and on the frdmk64f.** What follows it,
       in order:
-  - the driver killed and restarted under traffic, and a bit raised at a change of the link, from the PHY's interrupt
-    pin where a board wires it. `kos_eth_open` negotiates anew, so a restarted port is down for seconds: keep a link
-    that is already up;
   - the RT1062, with both coalescing limits measured, which no emulator models;
   - KickCAT's socket over the class;
   - the stamp each descriptor already carries, given to the caller;
-  - a service that shares a port between programs by EtherType, and the connect that reaches it.
+  - a service that shares a port between programs by EtherType, and the connect that reaches it;
+  - a bit raised at a change of the link, on a board that wires the PHY's interrupt pin to its chip. The frdmk64f takes it
+    to J14, a header that is not fitted.
 - [ ] **The ENET's errata are read for one mask of one chip**, the K64F's 1N83J (Rev. 1), which names none. Its other mask, the
       i.MX 8M Plus's and the RT1062's are owed. What matters most: whether a write of `TDAR` or `RDAR` can be lost against
       the controller clearing it, which would leave an armed frame unsent until the next one. NXP lists that for `TDAR` on

@@ -282,8 +282,8 @@ namespace
         // An open port whose link is up at 100 Mbit/s full duplex, with nothing owed to the caller.
         void up(struct kos_eth_config cfg = config())
         {
-            enet.phy.link_up(FULL_100 | HALF_100 | FULL_10 | HALF_10);
             ASSERT_EQ(open(cfg), 0);
+            enet.phy.link_up(FULL_100 | HALF_100 | FULL_10 | HALF_10);
             struct kos_eth_link_state link = {};
             ASSERT_EQ(kos_eth_link(&port, &link), 0);
             ASSERT_EQ(link.up, 1u);
@@ -365,7 +365,7 @@ TEST_F(EthEnet, the_phy_negotiates_anew_whatever_its_last_user_left)
 {
     enet.phy.reg[0] = 0x4C00u; // looped back, powered down and isolated
     ASSERT_EQ(open(), 0);
-    EXPECT_EQ(enet.phy.reg[0], 0x1200u);
+    EXPECT_EQ(enet.phy.writes.back(), std::make_pair(uint32_t{0u}, uint16_t{0x1200u}));
     EXPECT_EQ(enet.phy.reg[4], FULL_100 | HALF_100 | FULL_10 | HALF_10 | 1u);
     EXPECT_EQ(enet.phy.reg[9], 0x0400u) << "RMII carries no gigabit, and the other bits are the PHY's";
     ASSERT_EQ(kos_eth_close(&port), 0);
@@ -378,6 +378,82 @@ TEST_F(EthEnet, the_phy_negotiates_anew_whatever_its_last_user_left)
     {
         EXPECT_NE(w.first, 9u);
     }
+}
+
+TEST_F(EthEnet, a_link_that_is_up_on_the_same_offer_outlives_its_driver)
+{
+    up();
+    enet.phy.writes.clear();
+    ASSERT_EQ(open(), 0) << "the driver before died";
+    EXPECT_TRUE(enet.phy.writes.empty());
+    struct kos_eth_link_state link = {};
+    ASSERT_EQ(kos_eth_link(&port, &link), 0);
+    EXPECT_EQ(link.up, 1u);
+    EXPECT_TRUE(enet.enabled());
+    enet.phy.reg[0] = 0x3140u; // the forced speed and duplex, which a PHY that negotiates ignores
+    ASSERT_EQ(open(), 0);
+    EXPECT_TRUE(enet.phy.writes.empty());
+}
+
+TEST_F(EthEnet, a_link_is_made_anew_where_the_phy_is_not_as_the_open_leaves_it)
+{
+    struct Case
+    {
+        char const* what;
+        void (*spoil)(Phy& phy);
+    };
+    Case const cases[] = {
+        {"the link is down", [](Phy& phy) { phy.reg[1] = static_cast<uint16_t>(phy.reg[1] & ~(1u << 2)); }},
+        {"the negotiation is not over", [](Phy& phy) { phy.reg[1] = static_cast<uint16_t>(phy.reg[1] & ~(1u << 5)); }},
+        {"another offer", [](Phy& phy) { phy.reg[4] = HALF_10 | 1u; }},
+        {"another offer of gigabit", [](Phy& phy) { phy.reg[9] ^= 1u << 8; }},
+        {"a loop", [](Phy& phy) { phy.reg[0] |= 1u << 14; }},
+        {"a forced speed", [](Phy& phy) { phy.reg[0] = 1u << 13; }},
+        {"powered down", [](Phy& phy) { phy.reg[0] |= 1u << 11; }},
+        {"isolated", [](Phy& phy) { phy.reg[0] |= 1u << 10; }},
+        {"its transmitter off, which is the KSZ8081's own bit", [](Phy& phy) { phy.reg[0] |= 1u; }},
+    };
+    up();
+    for (Case const& c : cases)
+    {
+        enet.phy.link_up(FULL_100 | HALF_100 | FULL_10 | HALF_10);
+        c.spoil(enet.phy);
+        enet.phy.writes.clear();
+        ASSERT_EQ(open(), 0) << c.what;
+        ASSERT_FALSE(enet.phy.writes.empty()) << c.what;
+        EXPECT_EQ(enet.phy.writes.back(), std::make_pair(uint32_t{0u}, uint16_t{0x1200u})) << c.what;
+        EXPECT_EQ(enet.phy.reg[4], FULL_100 | HALF_100 | FULL_10 | HALF_10 | 1u) << c.what;
+        struct kos_eth_link_state link = {1u, 1u, 100u};
+        ASSERT_EQ(kos_eth_link(&port, &link), 0) << c.what;
+        EXPECT_EQ(link.up, 0u) << c.what;
+    }
+}
+
+TEST_F(EthEnet, an_open_cut_short_leaves_no_link_on_an_offer_nobody_negotiated)
+{
+    enet.phy.link_up(FULL_100 | HALF_100 | FULL_10 | HALF_10);
+    enet.phy.reg[0] = 0x1000u;
+    enet.phy.reg[4] = HALF_10 | 1u; // the link's
+    enet.phy.reg[9] |= 1u << 8;
+    Phy const before = enet.phy;
+    uint32_t cut = 0;
+    while (true)
+    {
+        enet.phy = before;
+        enet.mdio_left = cut;
+        int32_t const rc = open();
+        enet.mdio_left = ~0u;
+        if (rc == 0)
+        {
+            break;
+        }
+        ASSERT_EQ(rc, -KOS_EIO) << cut;
+        ASSERT_EQ(open(), 0) << cut;
+        EXPECT_EQ(enet.phy.reg[1] & 1u << 2, 0u) << "negotiated anew, cut after " << cut;
+        EXPECT_EQ(enet.phy.writes.back(), std::make_pair(uint32_t{0u}, uint16_t{0x1200u})) << cut;
+        cut++;
+    }
+    EXPECT_GE(cut, 9u) << "five reads and more, and four writes";
 }
 
 TEST_F(EthEnet, the_controller_follows_what_the_two_ends_agreed_on)
@@ -444,8 +520,8 @@ TEST_F(EthEnet, gigabit_is_offered_and_run_where_the_controller_and_the_wiring_h
         EXPECT_FALSE(enet.on);
         return;
     }
-    enet.phy.link_up(FULL_100 | HALF_100, 1u << 11);
     ASSERT_EQ(open(config(), "/dev/eth1"), 0);
+    enet.phy.link_up(FULL_100 | HALF_100, 1u << 11);
     EXPECT_EQ(enet.phy.reg[9], 0x0600u) << "full duplex alone";
     struct kos_eth_link_state link = {};
     ASSERT_EQ(kos_eth_link(&port, &link), 0);

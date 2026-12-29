@@ -10,6 +10,7 @@
 //   H   one of a run as long as the receive ring, kept until it is all lent, then echoed and given back, the
 //       last one first
 //   O   the frames ahead of this one overran the ring: the damage counted so far is no failure
+//   X   the program crashes on it, with the frames around it under way (ethrestart)
 //   Q   the last frame
 //
 // The peer checks the content, the order and the lengths (tests/integration/ethecho_peer.py). Every wait is
@@ -131,6 +132,10 @@ namespace
             or memcmp(frame + 2 * KOS_ETH_ADDR_LEN, ETHERTYPE, sizeof(ETHERTYPE)) != 0)
         {
             return 0;
+        }
+        if (frame[HEADER] == 'X')
+        {
+            __builtin_trap();
         }
         return frame[HEADER];
     }
