@@ -1013,6 +1013,20 @@ or M4 with a bit-band alias, a port whose levels share their region with its fun
 granted through the alias: state the window as an `apertures` row of its own, and the rest of the port as
 the kernel's.
 
+### An Ethernet engine (`system/driver/front/eth_engine.h`)
+
+`ethernet.md` is the class a program uses. The front, `system/driver/front/eth_front.cc`, holds the open by name, the
+refusals every engine shares and the two calls that copy, over the four that lend. `eth_phy.cc` drives any PHY by its standard
+registers, over the MDIO access an engine gives it. An engine owes the rings, the MDIO access, the coalescing and
+the stop, and one rule: **a call that answers `-KOS_EAGAIN` clears its event, then looks at the ring once more**, and
+raises the caller's bit itself for an event of the other direction it cleared. Test an engine with an event planted
+at each of its register accesses, as `tests/unit/drvbringup/eth_enet.cc` does.
+
+A driver of a bus master orders its register accesses and the device's memory with `dma_order()`
+(`<kickos/io/dma_order.h>`): a C++ fence orders for the other cores alone.
+
+A chip with NXP's ENET needs no engine: `ethernet.md`, "What each chip has", lists what it gives.
+
 ### Pin interrupts (`<kickos/arch/pin_irq.h>`)
 
 `gpio.md`, "Waiting on a pin", is what a program sees. The kernel's half is `kernel/irq/irq_pin.cc`, and a chip gives:
@@ -1167,6 +1181,7 @@ open, or over a bus master, is refused at admission.
 | `esp32c6` | RMT `0x60006000` | its `PCR` bus clock out of reset, and its function clock from XTAL | -- |
 | `esp32` | UART0, UART1 and UART2, but the console | its `DPORT` `PERIP_CLK_EN` bit set and `PERIP_RST_EN` bit cleared | -- |
 | `imx8mp` | UART1 to UART4, but the console | its clock root and `CCGR`, then its baud at 115200 | -- |
+| `imx8mp` | ENET1 `0x30BE0000` | `ENET_AXI_CLK_ROOT` set to `SYSTEM_PLL1_DIV3`, 266 MHz, and its `CCGR`; its transmit and timer clocks stay as the boot chain left them | -- |
 | `imx8mp` | WDOG1, WDOG2 and WDOG3 | its `WMCR.PDE` cleared by the kernel's own store, whose refusal by secure firmware on WDOG2 would more likely end the system than the holder | -- |
 
 The `mk64f` PACR register and bit are **computed** from `base` (`slot_of` / `pacr_of` /

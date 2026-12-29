@@ -396,7 +396,7 @@ namespace
         EXPECT_EQ(fake::objects()[events].pending, 3u) << "the death reaches it under the name and under the path";
         for (fake::Cap const& cap : fake::spawned("sensor").at(1)->caps)
         {
-            if (cap.rights == KOS_CAP_WAIT and fake::objects()[cap.object].kind == fake::Kind::NOTIFY)
+            if ((cap.rights & KOS_CAP_WAIT) != 0u and fake::objects()[cap.object].kind == fake::Kind::NOTIFY)
             {
                 EXPECT_EQ(fake::objects()[cap.object].pending, 0u) << "its own death is no event of the UART it drives";
             }
@@ -431,9 +431,11 @@ namespace
             {
                 bound = fake::objects()[cap.object].binding;
             }
-            if (cap.rights == KOS_CAP_WAIT and fake::objects()[cap.object].kind == fake::Kind::NOTIFY)
+            if ((cap.rights & KOS_CAP_WAIT) != 0u and fake::objects()[cap.object].kind == fake::Kind::NOTIFY)
             {
                 events = static_cast<int64_t>(cap.object);
+                EXPECT_EQ(cap.rights, static_cast<uint32_t>(KOS_CAP_WAIT | KOS_CAP_SIGNAL))
+                    << "the engine it runs raises the bit too";
             }
         }
         EXPECT_EQ(bound, events);

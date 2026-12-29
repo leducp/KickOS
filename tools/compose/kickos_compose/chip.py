@@ -9,7 +9,7 @@ import re
 
 from .descriptions import (
     APERTURE_UNITS, POW2_UNITS, check_board, check_chip, device_layout, device_symbols, line_macro, line_symbols, memory_layout,
-    memory_symbol, reaches, setting_text, unit_views, PIN_TRIGGERS,
+    memory_symbol, reaches, setting_text, unit_views, PHY_MODES, PIN_TRIGGERS,
 )
 from .subset import Report, index_below, read_utf8
 
@@ -850,8 +850,27 @@ def emit_devices(view):
     else:
         lines.append("\n    inline constexpr device const* devices = nullptr;\n")
     lines.append("    inline constexpr uint32_t device_count = %du;\n" % len(rows))
+    if any("eth" in device.classes for device in chip.devices.values()):
+        lines.append(eth_ports(entries))
     lines.append("}\n\n#endif\n")
     return "".join(lines)
+
+
+def eth_ports(entries):
+    """The PHY of each Ethernet device, for the engine of a chip that has one."""
+    modes = "".join("        %s = %d,\n" % (mode, value) for value, mode in enumerate(PHY_MODES))
+    rows = "".join('        {"%s", %du, phy_mode::%s},\n' % (entry.name, entry.phy[0], entry.phy[1])
+                   for entry in entries if entry.phy is not None)
+    text = ("\n    // The PHY of each Ethernet device: its MDIO address, and how the board wires it to the controller.\n"
+            "    enum class phy_mode : uint8_t\n    {\n%s    };\n\n"
+            "    struct eth_port\n    {\n        char const* name;\n        uint8_t phy_address;\n"
+            "        phy_mode mode;\n    };\n\n" % modes)
+    if rows:
+        text += ("    inline constexpr eth_port eth_port_rows[] = {\n%s    };\n"
+                 "    inline constexpr eth_port const* eth_ports = eth_port_rows;\n" % rows)
+    else:
+        text += "    inline constexpr eth_port const* eth_ports = nullptr;\n"
+    return text + "    inline constexpr uint32_t eth_port_count = %du;\n" % rows.count("\n")
 
 
 def esptool_size(size):

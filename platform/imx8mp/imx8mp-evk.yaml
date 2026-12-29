@@ -15,6 +15,11 @@ console:
   device: /raw/uart1
   pins: { tx: UART1_TXD, rx: UART1_RXD }
 
+# The PHY's address is the one QEMU's machine answers at, with no pad to route. Neither the real EVK's PHY nor
+# its wiring is stated by a source in the tree.
+devices:
+  /dev/eth0: { device: /raw/enet1, phy: { address: 1, mode: rgmii } }
+
 # The span of the board's DDR the A53 image is linked into.
 memory:
   dram: { base: 0x40000000, size: 0x4000000, cluster: a53, ref: "IMX8MPRM 2.2 Cortex-A53 Memory Map" }

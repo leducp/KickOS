@@ -38,7 +38,9 @@ enum kos_errno
     KOS_ENOSYS = 38,     // syscall or architecture backend unavailable
     KOS_ENOTIFY = 42,    // IRQ notification without a message; service the notified lines
     KOS_EOVERFLOW = 75,  // a count would exceed its field: a refcount or semaphore at its maximum
+    KOS_EMSGSIZE = 90,   // message longer than the device or the protocol takes, e.g. an Ethernet frame
     KOS_ENOTSUP = 95,    // valid request unsupported by the device, e.g. frame format or rate
+    KOS_ENETDOWN = 100,  // the network interface is down: no link
     KOS_ETIMEDOUT = 110, // deadline expired before completion; effects depend on the operation
     KOS_ECONNREFUSED = 111, // endpoint has no receiver and no holder able to seat one
     KOS_EALREADY = 114,  // requested state already present, e.g. an IRQ notification is pending

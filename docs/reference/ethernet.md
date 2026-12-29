@@ -1,0 +1,187 @@
+<!-- SPDX-License-Identifier: CECILL-C -->
+<!-- Copyright (c) 2026 Philippe Leduc -->
+# The Ethernet class
+
+`<kickos/driver/eth.h>` moves whole Ethernet frames, copied or lent, and says how the link is. It knows nothing of IP:
+an IP stack or an EtherCAT master is an ordinary program above it. The header is the exact contract of each call. This
+page says how the parts fit, what each chip has, and what the owner of a port is trusted with.
+
+## What a program writes
+
+The board file names the port and its PHY:
+
+```yaml
+devices:
+  /dev/eth0: { device: /raw/enet1, phy: { address: 1, mode: rgmii } }
+```
+
+`address` is the PHY's on the MDIO bus, 0 to 31. `mode` is how the board wires it: `mii`, `rmii` or `rgmii`. `pins` lists
+the pads, as for any device.
+
+The composition gives the port to one task, with its memory:
+
+```yaml
+dma: { /raw/enet1: 28672 }
+
+tasks:
+  - name: master
+    program: master
+    devices: [/raw/enet1]
+    accepts: [bus_master]
+    lines: { mac: /raw/enet1/mac, frames: /raw/enet1/frames_a } # both raise the one bit
+    watches: [/dev/eth0]
+```
+
+And the program opens it, waits for the link, and moves frames:
+
+```c
+struct kos_eth port;
+struct kos_eth_link_state link = {0};
+struct kos_eth_config cfg = {0};
+cfg.notify = kos_grant_notify("/init/events");
+cfg.notify_bit = 0; /* the place of /dev/eth0 in `watches` */
+cfg.rx_count = 8;
+cfg.tx_count = 8;
+kos_notify_bind(cfg.notify);
+int32_t rc = kos_eth_open(&port, "/dev/eth0", &cfg);
+while (rc == 0 && link.up == 0)
+{
+    kos_sleep_for(kos_ms(100));
+    rc = kos_eth_link(&port, &link);
+}
+while (rc >= 0)
+{
+    rc = kos_eth_receive(&port, frame, sizeof(frame)); /* the length of the frame */
+    if (rc == -KOS_EAGAIN)
+    {
+        rc = kos_notify_wait(1u << 0, KOS_NEVER, NULL);
+        continue;
+    }
+    /* ... */
+}
+```
+
+An image links the class with `kickos_link_class_backends(<app> eth)`. There is no driver task and no service: the
+engine runs in the thread that calls it.
+
+- A frame has no FCS, either way: the controller adds it and checks it. A received one keeps its padding.
+- `kos_eth_send` and `kos_eth_receive` copy. They never wait: a full ring and an empty one answer `-KOS_EAGAIN`.
+- `cfg.mac` all zero takes the address the controller holds, which a boot loader or the last driver left there.
+- The port hears its own address, every broadcast and every group. `promiscuous` hears the rest. There is no filter on
+  the EtherType: no controller here has one.
+
+## Lent frames
+
+The four calls under `send` and `receive` are open too:
+
+```c
+void const* frame;
+void* room;
+int32_t len = kos_eth_rx_take(&port, &frame); /* the oldest received frame, in the ring's memory */
+int32_t size = kos_eth_tx_take(&port, &room); /* an empty room */
+/* ... */
+kos_eth_tx_give(&port, room, len); /* sent, and no longer the program's */
+kos_eth_rx_give(&port, frame);
+```
+
+A buffer is either the program's or the port's, and each call moves one. This is the rule of Linux's AF_XDP. Both ways use
+the same rings, so a program may mix them.
+
+- **Buffers come back in any order**, and frames leave in the order they are given. One frame kept for a long time makes
+  the ring one slot shorter, and stops nothing else.
+- **Lent is not always faster.** The memory is uncached where the chip has a data cache. A program that reads a whole
+  frame several times pays for each read, and one copy may cost less.
+- A give is checked as `free()` checks its pointer: a pointer that is no buffer of the ring is refused, a second give of
+  the same one is not seen.
+
+## Waiting
+
+The class has no wait of its own. One bit of the task's notification covers a received frame and, after a refused send,
+room in the transmit ring. A second port is a second bit of the same wait. The bit does not say what happened, so a
+program looks at both directions it uses.
+
+**No wake is lost.** The interrupt line is a level, up for as long as an event stands in the controller. A call that
+answers `-KOS_EAGAIN` clears the event first and looks at the ring again after it. So:
+
+| the frame comes | what tells the program |
+| --- | --- |
+| before the clear | the second look finds it, and the call returns it |
+| after the clear, before the wait | the event stands and the line is up. `kos_notify_wait` hands the line back on entry, so it raises the bit at once |
+| during the wait | the same line |
+
+An event of the other direction that the call finds there is taken off the line, and the call raises the bit itself.
+
+- **What hands the line back is the wait.** A program that works for long before it waits may do it earlier with
+  `kos_irq_ack`.
+- **What lowers the line is a call that answers `-KOS_EAGAIN`.** A program that waits again with frames not taken is woken
+  at once, for ever. One that only sends is woken by received frames too, until the ring is full of them.
+- A sent frame interrupts only while a send was refused for want of room.
+
+## The link
+
+**The port learns of its link from `kos_eth_link`**, and from nothing else: no thread asks the PHY behind the program's
+back. The open starts the negotiation and returns. It takes seconds, and until a `kos_eth_link` finds the link up the port
+moves nothing and a send answers `-KOS_ENETDOWN`. The program then asks as often as it wants to notice a change. The
+call sleeps through up to eight MDIO accesses of about 26 us.
+
+Where the speed or the duplex changed, the controller has to stop and start: frames received and not taken are lost, as
+are those not yet sent. What is lent stays lent.
+
+The PHY is driven by its standard registers alone, those of IEEE 802.3 clause 22, and always negotiates.
+
+## Interrupt coalescing
+
+Off by default: each frame interrupts. `struct kos_eth_coalesce` gives each direction two limits, a number of frames and
+a time after the first, and the interrupt comes at whichever is reached first. `kos_eth_coalesce_set` changes them on a
+running port.
+
+**The limits mean "no later than".** A value the hardware cannot hit goes to the earlier side, and what was really set is
+written back. A time under one step of the timer turns that direction off. A limit the controller does not have at all is
+refused, `-KOS_ENOTSUP`, and nothing changes.
+
+## What each chip has
+
+| | i.MX 8M Plus, ENET1 |
+| --- | --- |
+| engine | `system/driver/enet` |
+| speeds | 10, 100, and 1000 Mbit/s over RGMII |
+| longest frame | 1518 bytes, one VLAN tag included |
+| memory | 1568 bytes for each frame of depth, and 64 |
+| coalescing, frames | 1 to 255, no more than the ring is deep |
+| coalescing, time | steps of 64 clocks, 0.24 us at 266 MHz; 15.7 ms at most |
+| one limit alone | the hardware needs both: the other is set to its largest, and reads back so |
+| confinement of its DMA | none is programmed |
+| manual | IMX8MPRM Rev. 3, 11.6 |
+
+A new chip with an ENET joins with `arch/<family>/chip/<chip>/regs/enet.h`, a `classes: { eth: [] }` on the device in its
+chip file, and a `kos_periph_enable` and a `kos_periph_clock_hz` that know the block. A chip with another controller writes
+an engine to `system/driver/front/eth_engine.h`. The PHY's code, the open and the two calls that copy are shared.
+
+## What the owner is trusted with
+
+**The controller writes memory by itself, at addresses the program gives it.** No MMU and no MPU sees them (`dma.md`).
+Where nothing on the chip confines it, the owner of the port can reach all of memory, and the composition says so with
+`accepts: [bus_master]`. A port has one owner. A service that shares one between programs would be one more program over
+this class; there is none yet.
+
+The memory belongs to the device and outlives the driver, so a driver that dies with frames under way harms nobody:
+the controller goes on until it meets a slot with no empty buffer, inside its own block. The next open stops it before
+it asks for that block.
+
+## The limits today
+
+- **Nothing here has run on silicon.** `imx8mp-evk` is an emulated board. What QEMU 11.1.4 was seen to leave out of its
+  ENET: the coalescing, the address filter, both loopbacks, the padding of a short frame, and every line but the one of
+  source 118. `TODO.md` lists what is owed.
+- A change of the link raises no bit.
+- No hardware timestamp, no multicast filter, no pause frames, no frame past 1518 bytes.
+
+## What shows it
+
+`tests/unit/drvbringup/eth_enet.cc` runs the class over a model of the block: the rings through their wraps, damaged frames,
+every refusal of the open, and an event planted at each point of a call that finds nothing.
+
+`ethecho` echoes frames on `imx8mp-evk` under QEMU, by the lent calls and by the two that copy. The far end of QEMU's
+network checks the content, the order and every length from 60 to 1518 bytes, then bursts, and a receive ring held full. QEMU sends at once, so a full transmit ring is
+shown by the unit tests alone. The
+emulator of the CI machines has no such board, so there only the unit tests run.

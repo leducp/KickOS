@@ -100,7 +100,17 @@ devices:
   # Bus masters: each moves data to and from memory by physical address, which neither
   # cluster's unit sees.
   sdma1: { window: [0x30BD0000, 0x1000], bus_master: true, ref: "Table 2-5 AIPS3 Memory Map, p.32" }
-  enet1: { window: [0x30BE0000, 0x1000], bus_master: true, ref: "Table 2-5 AIPS3 Memory Map, p.32" }
+  # Source 120 is every event of the MAC ORed. 118 and 119 are each the frame and buffer events of some ring,
+  # which one the RM does not say.
+  enet1:
+    window: [0x30BE0000, 0x1000]
+    bus_master: true
+    classes: { eth: [] }
+    ref: "Table 2-5 AIPS3 Memory Map, p.32"
+    lines:
+      frames_a: { number: 118, trigger: level, ref: "Table 7-1 Arm Domain Interrupt Summary, p.952" }
+      frames_b: { number: 119, trigger: level, ref: "Table 7-1 Arm Domain Interrupt Summary, p.952" }
+      mac: { number: 120, trigger: level, ref: "Table 7-1 Arm Domain Interrupt Summary, pp.952-953" }
 
   # The A53-M7 messaging unit, one side per cluster, each side interrupting its own cluster:
   # a line that exists for one cluster only. Held for an A53-M7 doorbell, which no build drives

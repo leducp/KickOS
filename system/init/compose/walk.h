@@ -154,8 +154,8 @@ namespace kickos::init
         bool prove(uint16_t i, kos_task_t handle, kos_cap_t badged, int* status);
         // A copy for each badged use and for each task that watches what this one serves.
         int mint_copies(Start& s);
-        // Whether task `i` watches a driver it runs, which it then hands signals on its own notification.
-        bool watches_hosted(uint16_t i) const;
+        // The rights of task `i` over its own notification.
+        uint8_t events_rights(uint16_t i) const;
         int create(Start& s);
         void release(Start& s);
         void failed(uint16_t i, kos_task_t handle, char const* step, int rc);

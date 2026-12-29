@@ -87,11 +87,17 @@ PIN_FUNCTION_FIELDS = ("function", "input_select", "input_bits", "ref")
 # A board device's class is its entry name less `/dev/` and its number. Each class lists its pin
 # roles in the order board_devices.h states them; a class with no roles lists its pins freely, and so does a
 # device that states none of its class's.
-DEVICE_CLASSES = {"i2c": ("scl", "sda"), "spi": ("sck", "mosi", "miso"), "uart": ("tx", "rx", "rts", "cts"), "gpio": ()}
+DEVICE_CLASSES = {"i2c": ("scl", "sda"), "spi": ("sck", "mosi", "miso"), "uart": ("tx", "rx", "rts", "cts"), "gpio": (),
+                  "eth": ()}
 # The roles a device may lack. A board may leave any role of such a class unwired.
 OPTIONAL_ROLES = {"uart": ("rts", "cts")}
 # The classes whose engine cannot run a board device that states no pins.
 PINNED_CLASSES = ("i2c",)
+# How a board wires an Ethernet device to its PHY, by the name board_devices.h gives each.
+PHY_MODES = ("mii", "rmii", "rgmii")
+PHY_FIELDS = ("address", "mode")
+# Of an MDIO address, in the frame of IEEE 802.3 clause 22.
+PHY_ADDRESS_BITS = 5
 DEVICE_NAME = re.compile(r"/dev/([a-z][a-z0-9_]*?)[0-9]+")
 PAD_FIELDS = (
     "mask", "select_shift", "arm", "function", "class", "input_select", "release", "settings", "default", "limits", "ref",
@@ -297,6 +303,8 @@ class BoardDevice:
         self.roles = []
         # {pin: {setting: value}} of the pads the row states something of.
         self.settings = {}
+        # (address, mode) of the PHY of an Ethernet device, or None for another class.
+        self.phy = None
 
     def select_pins(self):
         return [name for name in self.chip_selects if name not in self.select_lines]
@@ -2386,7 +2394,7 @@ def check_board(path, text, report, chips, boards):
                 device_class = None
                 if f.path(key, "device") is not None:
                     device_class = check_device_name(f, key, entry_name, what)
-                values = f.fields(value, what, ("device", "pins", "chip_selects"), ("device",))
+                values = f.fields(value, what, ("device", "pins", "chip_selects", "phy"), ("device",))
                 if values is None:
                     continue
                 device = None
@@ -2436,6 +2444,7 @@ def check_board(path, text, report, chips, boards):
                             pin = check_gpio_pin(f, chip, pin_node, "%s chip select" % what, used)
                             check_pad_settings(f, chip, stated, "%s chip select" % what, pin, "gpio", settings)
                             chip_selects.extend(pin for pin, node, pin_what in used[first:])
+                phy = check_phy(f, value, values.get("phy"), what, device_class)
                 for pin, node, pin_what in used[entry_first:]:
                     device_pins[id(node)] = (device, entry_name)
                 if device is not None and device_class is not None:
@@ -2444,6 +2453,7 @@ def check_board(path, text, report, chips, boards):
                     entry.device_class = device_class
                     entry.select_lines = select_lines
                     entry.settings = settings
+                    entry.phy = phy
                     if signals:
                         entry.role_class = device_class
                         entry.roles = roles
@@ -2818,6 +2828,26 @@ def check_device_class(f, chip, node, what, device, device_class):
                  "%s is of class `%s` on `/raw/%s`, %s" % (what, device_class, device.replace(".", "/"), can))
         return None
     return offered[device_class]
+
+
+def check_phy(f, row, node, what, device_class):
+    """(address, mode) of the `phy` an Ethernet row states, or None once refused and for another class."""
+    if device_class != "eth":
+        if node is not None and device_class is not None:
+            f.refuse(node, "form.inapplicable", "%s is of class `%s`, which has no PHY" % (what, device_class))
+        return None
+    if node is None:
+        f.refuse(row, "form.missing", "%s needs `phy`, its MDIO `address` and its `mode`, one of %s"
+                 % (what, ", ".join(PHY_MODES)))
+        return None
+    values = f.fields(node, "%s phy" % what, PHY_FIELDS, PHY_FIELDS)
+    if values is None or len(values) != len(PHY_FIELDS):
+        return None
+    address = f.integer(values["address"], "%s phy address" % what, PHY_ADDRESS_BITS)
+    mode = f.enum(values["mode"], "%s phy mode" % what, PHY_MODES)
+    if address is None or mode is None:
+        return None
+    return address, mode
 
 
 def check_gpio_pins(f, chip, node, what, device, used, settings):

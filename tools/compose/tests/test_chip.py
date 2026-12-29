@@ -986,6 +986,17 @@ class Generated(unittest.TestCase):
         self.assertIn("#define KICKOS_PIN_INPUT_SIGNALS 6, 7, 9, 10,\n", c6)
         self.assertIn("#define KICKOS_PIN_DIRECT_INPUTS {17, 0, 6},\n", c6)
 
+    def test_the_board_s_ethernet_devices_carry_their_phy(self):
+        text = chip.generate(self.view(os.path.join(PLATFORM, "imx8mp", "imx8mp-evk.yaml"), "armv8a"))["board_devices.h"]
+        for line in ('{"/dev/eth0", "/raw/enet1", nullptr, 0u, nullptr, 0u},',
+                     "enum class phy_mode : uint8_t\n    {\n        mii = 0,\n        rmii = 1,\n        rgmii = 2,\n    };",
+                     '{"/dev/eth0", 1u, phy_mode::rgmii},', "eth_port_count = 1u;"):
+            self.assertIn(line, text)
+        alone = chip.generate(self.view(os.path.join(PLATFORM, "imx8mp", "chip.yaml"), "armv8a"))["board_devices.h"]
+        self.assertIn("eth_ports = nullptr;\n    inline constexpr uint32_t eth_port_count = 0u;", alone)
+        other = chip.generate(self.view(os.path.join(PLATFORM, "mk64f", "frdmk64f.yaml")))["board_devices.h"]
+        self.assertNotIn("phy", other)
+
     def test_the_rx72m_board_s_i2c_bus_carries_its_pfs_words(self):
         text = chip.generate(self.view(os.path.join(PLATFORM, "rx72m", "rx72m.yaml"), "rxv3"))["board_devices.h"]
         for line in ("{17u, 0x130Fu, 0x200u, INPUT_SELECT_NONE, \"scl\"}, /* P21 psel15: riic1.scl, drive 1 */",

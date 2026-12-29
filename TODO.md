@@ -131,6 +131,22 @@ another test red, or the entry says what is lost.
       driver killed while the device writes: the uncached region of an MPU board on the teensy41, and a real wire on the
       frdmk64f with the first Ethernet driver.
 
+- [ ] **The Ethernet class (`docs/reference/ethernet.md`) has run on QEMU alone.** What follows it, in order:
+  - the driver killed and restarted under traffic, and a bit raised at a change of the link, from the PHY's interrupt
+    pin where a board wires it. `kos_eth_open` negotiates anew, so a restarted port is down for seconds: keep a link
+    that is already up;
+  - the K64F on a real wire: its pins and clocks, a SYSMPU descriptor that holds the ENET to its DMA block, and its
+    coalescing, which has no register: the `INT` bit of every n-th descriptor counts frames, and a time is refused. Measure
+    a copied frame and a lent one, and the time from the interrupt to the thread, average and worst;
+  - the RT1062, with both coalescing limits measured, which no emulator models;
+  - KickCAT's socket over the class;
+  - the stamp each descriptor already carries, given to the caller;
+  - a service that shares a port between programs by EtherType, and the connect that reaches it.
+- [ ] **The ENET's errata are not read**, for any of its chips. What matters most: whether a write of `TDAR` or `RDAR` can be
+      lost against the controller clearing it, which would leave an armed frame unsent until the next one.
+- [ ] **The Ethernet class gives no filter by group and no frame past 1518 bytes**, and the ENET has both: 64 hash bits
+      (`GAUR`, `GALR`), and buffers up to 2032 bytes.
+
 - [ ] **The sim sometimes stalls.** `sim_published_console` normally takes about one second. It passed its limit of 60 s in one CI
       run, and 7 of 48 runs started together were still going after 40 s. Each of them was in `mprotect`, at the
       entry of a system call, and none was asleep. The cause is not known. To do: catch one alive, and read its CPU time, its
@@ -711,6 +727,11 @@ Owed to a real part:
 - [ ] The UART bring-up: clock root, baud and pads; the console handover with the pads from the board
       file; a console on a UART the loader did not bring up, the boot-span EL refusal printing on it;
       a driver granted UART2 muxing its pads and echoing; UART4's RX with input select 8.
+- [ ] ENET1, of which nothing has run on silicon. Owed there: its pads and their mux, `ENET_REF_CLK_ROOT` and the
+      direction of the transmit clock (`IOMUXC_GPR1`), the PHY's address, wiring and reset on the real EVK, and an address
+      of its own from the fuses. To confirm: `ECR.DBSWP` set, which the manual both asks of a little-endian chip and
+      forbids to change (IMX8MPRM Rev. 3, 11.6.4.1.6.3); which of the sources 118 and 119 is the first ring's;
+      coalescing; the address filter; and a frame shorter than 60 bytes padded by the MAC.
 - [ ] `platform/imx8mp/chip.yaml` names the UART pads alone. Name every pad: its GPIO is ALT0 on some and
       ALT5 on others, which one `gpio` list for the chip cannot say. Goes with this chip's driver work.
 - [ ] The watchdogs: a boot with no firmware still up past 16 s; under the vendor firmware, what
