@@ -50,7 +50,8 @@ if (rc == 0)
   accesses to the port through the task's window. **They check nothing**: not that the handle is open, not
   that a pin is an output. A bit outside the handle is dropped in silence.
 - `kos_gpio_close` makes the pins inputs and gives each pad back its released state. A task that ends without
-  closing leaves its pins as they are, as for every device.
+  closing leaves its pins as they are, as for every device. A call on a closed handle answers `-KOS_EBADF`,
+  and closing it again answers 0.
 - `kos_gpio_watch` has a pin wake its task on an edge or a level: "Waiting on a pin", below.
 
 An image links the class with `kickos_link_class_backends(<app> gpio)`.

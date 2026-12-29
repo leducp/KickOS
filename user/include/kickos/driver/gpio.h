@@ -159,8 +159,9 @@ extern "C"
     // a close: do all three on the pins of one port from one thread at a time.
     //
     // Errors:
-    //   -KOS_EINVAL   a null pointer, a closed handle, a mask with no pin of the handle, or a mode
-    //                 with a value its field does not have.
+    //   -KOS_EINVAL   a null pointer, a mask with no pin of the handle, or a mode with a value its
+    //                 field does not have.
+    //   -KOS_EBADF    a closed handle.
     //   -KOS_ENOTSUP  a setting one of the pads does not have, in that direction, or an output on a
     //                 pin that has none. Nothing was changed.
     //   -KOS_EACCES   the task no longer holds a pin, lent by a task since dead. The pins below it in
@@ -168,7 +169,8 @@ extern "C"
     //                 Where the lender dies during the call itself, its pin may be left open drain.
     int32_t kos_gpio_config(struct kos_gpio* g, uint32_t mask, struct kos_gpio_mode const* mode);
 
-    // What every pin of the handle can do. 0, or -KOS_EINVAL for a null pointer or a closed handle.
+    // What every pin of the handle can do. 0, -KOS_EINVAL for a null pointer, or -KOS_EBADF for a closed
+    // handle.
     int32_t kos_gpio_caps(struct kos_gpio const* g, struct kos_gpio_offer* out);
 
     // Let the pins go: each stops driving and its pad returns to the chip's released state. Returns 0,
@@ -190,8 +192,8 @@ extern "C"
     // A line is watched once. kos_pin_trigger_set changes the trigger of a watched pin, and
     // KOS_PIN_TRIGGER_NONE silences it, as closing its handle does.
     //
-    // Errors: -KOS_EINVAL for a null pointer, a closed handle or a pin that is not the handle's, then
-    // those of kos_watch, then those of kos_pin_trigger_set. After one of the last the line is watched
+    // Errors: -KOS_EINVAL for a null pointer or a pin that is not the handle's, -KOS_EBADF for a closed
+    // handle, then those of kos_watch, then those of kos_pin_trigger_set. After one of the last the line is watched
     // and silent: kos_pin_trigger_set can still give the pin a trigger it has.
     int32_t kos_gpio_watch(struct kos_gpio const* g, kos_pin_t pin, uint32_t trigger, kos_cap_t line,
                            kos_cap_t notify);

@@ -453,7 +453,15 @@ int32_t kos_gpio_open_window(struct kos_gpio* g, uint32_t window, kos_pin_t cons
 int32_t kos_gpio_watch(struct kos_gpio const* g, kos_pin_t pin, uint32_t trigger, kos_cap_t line,
                        kos_cap_t notify)
 {
-    if (g == nullptr or g->regs == 0u or kos_gpio_bit(g, pin) == 0u)
+    if (g == nullptr)
+    {
+        return -KOS_EINVAL;
+    }
+    if (g->regs == 0u)
+    {
+        return -KOS_EBADF;
+    }
+    if (kos_gpio_bit(g, pin) == 0u)
     {
         return -KOS_EINVAL;
     }
@@ -472,7 +480,15 @@ int32_t kos_gpio_watch_ack(kos_cap_t line)
 
 int32_t kos_gpio_config(struct kos_gpio* g, uint32_t mask, struct kos_gpio_mode const* mode)
 {
-    if (g == nullptr or mode == nullptr or g->regs == 0u or (mask & g->mask) == 0u)
+    if (g == nullptr or mode == nullptr)
+    {
+        return -KOS_EINVAL;
+    }
+    if (g->regs == 0u)
+    {
+        return -KOS_EBADF;
+    }
+    if ((mask & g->mask) == 0u)
     {
         return -KOS_EINVAL;
     }
@@ -488,9 +504,13 @@ int32_t kos_gpio_config(struct kos_gpio* g, uint32_t mask, struct kos_gpio_mode 
 
 int32_t kos_gpio_caps(struct kos_gpio const* g, struct kos_gpio_offer* out)
 {
-    if (g == nullptr or out == nullptr or g->regs == 0u)
+    if (g == nullptr or out == nullptr)
     {
         return -KOS_EINVAL;
+    }
+    if (g->regs == 0u)
+    {
+        return -KOS_EBADF;
     }
     struct kos_gpio_offer all = {0xFFFFu, 0xFFFFu};
     for (uint32_t bit = 0u; bit < 32u; bit++)
