@@ -231,7 +231,7 @@ tests/integration/check_ssiloop.sh|ssiloop.capture||rates|last-swap|PASS its byt
 tests/integration/check_ssiloop.sh|ssiloop.capture||step|drop|a write alone|
 tests/integration/check_ssiloop.sh|ssiloop.capture||step|swap|PASS and echoes|FAIL and echoes
 tests/integration/check_ssiloop.sh|ssiloop.capture||step|swap|PASS its chip select is held|FAIL its chip select is held
-tests/integration/check_ssiloop.sh|ssiloop.capture||step|drop|a deadline inside a transfer|
+tests/integration/check_ssiloop.sh|ssiloop.capture||step|drop|a transfer running at the deadline|
 tests/integration/check_ssiloop.sh|ssiloop.capture||error|swap|PASS a frame of 3 bits|FAIL a frame of 3 bits
 tests/integration/check_ssiloop.sh|ssiloop.capture||verdict|drop|[ssiloop] PASS (|
 tests/integration/check_ssiloop.sh|ssiloop.capture||fault|after|PASS the bus opens|=== THREAD FAULT === thread 'main' killed, system continues

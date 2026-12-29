@@ -118,7 +118,7 @@ namespace
 
         struct kos_bus_seg seg[2] = {{3u, 0u, 0u}, {4u, 0u, 0u}};
         *rc = kickos::apps::spi_loopback::xfer_rc(
-            kos_spi_transfer(dev, seg, 2u, buf, sizeof(buf), kickos::apps::spi_loopback::deadline()), sizeof(buf));
+            kos_spi_transfer(dev, seg, 2u, buf, sizeof(buf)), sizeof(buf));
 
         uint32_t val = static_cast<uint32_t>(buf[3]);
         val |= static_cast<uint32_t>(buf[4]) << 8;

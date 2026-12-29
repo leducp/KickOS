@@ -25,8 +25,8 @@ enum kos_bus_proto
 };
 
 // op (kos_bus_req.op). XFER clocks, CONFIG answers the rate the request's setting gives and keeps nothing.
-// BEGIN holds the bus for the caller until END or the request's deadline: between the two the service takes
-// requests on its hold endpoint alone, XFER and END, and from the holder alone.
+// BEGIN holds the bus for the caller until END or the deadline that follows its header: between the two the
+// service takes requests on its hold endpoint alone, XFER and END, and from the holder alone.
 enum kos_bus_op
 {
     KOS_BUS_OP_XFER = 0,
@@ -78,9 +78,13 @@ struct kos_bus_req
     uint16_t addr;     // I2C 7/10-bit address (width flag in mode); SPI 0
     uint8_t mode;      // enum kos_bus_mode
     uint8_t word_bits; // SPI frame size, 0 for 8
-    // kos_monotonic_t of the deadline, in two words so that every ABI lays the struct out alike.
-    uint32_t until_lo;
-    uint32_t until_hi;
+};
+
+// The kos_monotonic_t after the header of a BEGIN, in two words so that every ABI lays the struct out alike.
+struct kos_bus_deadline
+{
+    uint32_t lo;
+    uint32_t hi;
 };
 
 struct kos_bus_seg
@@ -99,9 +103,10 @@ struct kos_bus_rsp
     uint16_t len;   // rx bytes following
 };
 
-// Inline budget: 20 B header + 8 * 4 B segs = 52 B worst-case framing, leaving 204 B of data under
+// Inline budget: 12 B header + 8 * 4 B segs = 44 B worst-case framing, leaving 212 B of data under
 // KOS_EP_MSG_MAX (256).
-KOS_STATIC_ASSERT(sizeof(struct kos_bus_req) == 20, "kos_bus_req must stay 20 bytes (wire ABI)");
+KOS_STATIC_ASSERT(sizeof(struct kos_bus_req) == 12, "kos_bus_req must stay 12 bytes (wire ABI)");
+KOS_STATIC_ASSERT(sizeof(struct kos_bus_deadline) == 8, "kos_bus_deadline must stay 8 bytes (wire ABI)");
 KOS_STATIC_ASSERT(sizeof(struct kos_bus_seg) == 4, "kos_bus_seg must stay 4 bytes (wire ABI)");
 KOS_STATIC_ASSERT(sizeof(struct kos_bus_rsp) == 4, "kos_bus_rsp must stay 4 bytes (wire ABI)");
 

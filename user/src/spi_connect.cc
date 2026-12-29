@@ -28,7 +28,7 @@ namespace
     // kos_spi_device.prog: the rate the device was opened with, which each request carries.
     constexpr unsigned PROG_HZ = 0u;
 
-    struct kos_bus_req request(uint8_t op, struct kos_spi_device const* d, uint8_t nseg, kos_monotonic_t until)
+    struct kos_bus_req request(uint8_t op, struct kos_spi_device const* d, uint8_t nseg)
     {
         struct kos_bus_req req;
         req.proto = KOS_BUS_SPI;
@@ -39,8 +39,6 @@ namespace
         req.addr = 0u;
         req.mode = d->mode;
         req.word_bits = d->word_bits;
-        req.until_lo = static_cast<uint32_t>(until.ns);
-        req.until_hi = static_cast<uint32_t>(static_cast<uint64_t>(until.ns) >> 32);
         return req;
     }
 
@@ -88,13 +86,23 @@ namespace
         return -KOS_EPIPE;
     }
 
-    // A request of its header alone. Returns the bytes answered, at `payload` as far as `size`.
+    // A request with no segment, to be answered by `until`, which a BEGIN carries too. Returns the bytes
+    // answered, at `payload` as far as `size`.
     int32_t ask(kos_cap_t ep, struct kos_bus_req const& req, kos_monotonic_t until, void* payload, size_t size)
     {
-        unsigned char buf[sizeof(req)];
+        unsigned char buf[sizeof(req) + sizeof(struct kos_bus_deadline)];
         mem_copy(buf, &req, sizeof(req));
+        size_t len = sizeof(req);
+        if (req.op == KOS_BUS_OP_BEGIN)
+        {
+            struct kos_bus_deadline deadline;
+            deadline.lo = static_cast<uint32_t>(until.ns);
+            deadline.hi = static_cast<uint32_t>(static_cast<uint64_t>(until.ns) >> 32);
+            mem_copy(buf + len, &deadline, sizeof(deadline));
+            len += sizeof(deadline);
+        }
         size_t off = 0u;
-        int32_t const got = reply_payload(buf, kos_call(ep, buf, sizeof(req), sizeof(buf), until), &off);
+        int32_t const got = reply_payload(buf, kos_call(ep, buf, len, sizeof(buf), until), &off);
         if (got >= 0 and static_cast<size_t>(got) >= size)
         {
             mem_copy(payload, buf + off, size);
@@ -118,7 +126,7 @@ namespace
 
         uint32_t hz = 0u;
         int32_t const got =
-            ask(b->ep, request(KOS_BUS_OP_CONFIG, &made, 0u, KOS_NEVER), KOS_NEVER, &hz, sizeof(hz));
+            ask(b->ep, request(KOS_BUS_OP_CONFIG, &made, 0u), KOS_NEVER, &hz, sizeof(hz));
         if (got < 0)
         {
             return got;
@@ -137,10 +145,10 @@ namespace
     }
 
     int32_t transfer(struct kos_spi_device* d, struct kos_bus_seg const* seg, uint8_t nseg, unsigned char* buf,
-                     uint32_t len, kos_monotonic_t until)
+                     uint32_t len)
     {
         unsigned char msg[KOS_EP_MSG_MAX];
-        struct kos_bus_req const req = request(KOS_BUS_OP_XFER, d, nseg, until);
+        struct kos_bus_req const req = request(KOS_BUS_OP_XFER, d, nseg);
         size_t const segs = static_cast<size_t>(nseg) * sizeof(struct kos_bus_seg);
         size_t const framing = sizeof(req) + segs;
         mem_copy(msg, &req, sizeof(req));
@@ -148,10 +156,10 @@ namespace
         mem_copy(msg + framing, buf, len);
 
         kos_cap_t ep = d->bus->ep;
+        kos_monotonic_t until = KOS_NEVER;
         if (d->bus->held != nullptr)
         {
-            // The service answers at `until`. A call given up then could not tell whether it still holds the
-            // bus for this client.
+            // A service that died and was started again does not receive here for this client's transaction.
             ep = d->bus->hold;
             until = d->bus->held_until;
         }
@@ -181,12 +189,12 @@ namespace
         {
             return -KOS_ENOTSUP;
         }
-        return ask(d->bus->ep, request(KOS_BUS_OP_BEGIN, d, 0u, until), until, nullptr, 0u);
+        return ask(d->bus->ep, request(KOS_BUS_OP_BEGIN, d, 0u), until, nullptr, 0u);
     }
 
     int32_t end(struct kos_spi_device* d, kos_monotonic_t until)
     {
-        return held_answer(d->bus, ask(d->bus->hold, request(KOS_BUS_OP_END, d, 0u, until), until, nullptr, 0u));
+        return held_answer(d->bus, ask(d->bus->hold, request(KOS_BUS_OP_END, d, 0u), until, nullptr, 0u));
     }
 
     int32_t bus_close(struct kos_spi_bus*)

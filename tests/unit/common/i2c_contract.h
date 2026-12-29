@@ -582,7 +582,17 @@ namespace kickos::test::i2c
         EXPECT_LE(this->bench.now() - before, this->bench.close_wait_ns() + SAMPLE_NS);
         EXPECT_EQ(this->bus.regs, 0u);
         EXPECT_EQ(kos_i2c_bus_close(&this->bus), 0) << "close is idempotent";
-        EXPECT_EQ(this->write(buf, 1u), -KOS_EINVAL) << "a handle of a closed bus is dead";
+        EXPECT_EQ(this->write(buf, 1u), -KOS_EBADF) << "a handle of a closed bus is dead";
+        EXPECT_EQ(kos_i2c_probe(&this->device, this->soon()), -KOS_EBADF);
+        struct kos_i2c_device_config cfg = {};
+        cfg.hz = 100000u;
+        cfg.addr = HERE;
+        struct kos_i2c_device d;
+        EXPECT_EQ(kos_i2c_device_open(&d, &this->bus, &cfg), -KOS_EBADF);
+        struct kos_i2c_bus zeroed = {};
+        EXPECT_EQ(kos_i2c_device_open(&d, &zeroed, &cfg), -KOS_EBADF);
+        EXPECT_EQ(kos_i2c_probe(&d, this->soon()), -KOS_EBADF) << "a device no open filled";
+        EXPECT_EQ(kos_i2c_bus_close(&zeroed), 0);
         ASSERT_EQ(this->bench.open(&this->bus), 0);
         this->open_device(HERE);
         EXPECT_EQ(this->write(buf, 1u), 1);

@@ -80,7 +80,7 @@ namespace spishare
         bool piece(uint8_t* buf, uint16_t len)
         {
             struct kos_bus_seg const seg = {len, 0u, 0u};
-            int32_t const rc = kos_spi_transfer(&device_, &seg, 1u, buf, len, in_ms(HOLD_MS));
+            int32_t const rc = kos_spi_transfer(&device_, &seg, 1u, buf, len);
             note(rc);
             return rc == len;
         }

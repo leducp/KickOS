@@ -395,12 +395,14 @@ TEST_F(SpiDwSsi, the_loop_bit_set_in_a_device_s_word_reaches_the_block)
     EXPECT_EQ(buf, sent);
 }
 
-// A disable drops what the block holds, so nothing of a cut transfer delays the next one.
-TEST_F(SpiDwSsi, a_transfer_after_one_its_deadline_cut_starts_at_once)
+// A disable drops what the block holds, so nothing of a stalled transfer delays the next one.
+TEST_F(SpiDwSsi, a_begin_after_a_transfer_that_stalled_starts_at_once)
 {
     ASSERT_GT(open_device(DuoBench::SLOW_HZ), 0);
     std::vector<uint8_t> buf = spi::pattern(60u, 0x80u);
-    ASSERT_EQ(spi::send_by(&device, buf, spi::in_ms(7)), -KOS_ETIMEDOUT);
+    block().clock_dead = true;
+    ASSERT_EQ(spi::send(&device, buf), -KOS_EIO);
+    block().clock_dead = false;
     block().wire.clear();
     int64_t const cut = spi::g_now;
     ASSERT_EQ(kos_spi_begin(&device, spi::in_ms(1)), 0);

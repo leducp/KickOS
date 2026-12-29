@@ -29,8 +29,9 @@ fi
 for _step in 'frames of 4 to 8 bits read back the bits they have' \
              'every length from 1 byte to the longest, past the FIFO' 'a read alone, zeros going out' \
              'a write alone' 'a write then a read, two segments' 'a transaction of two transfers echoes' \
-             'its chip select is held to the end, and then released' 'a deadline inside a transfer ends it' \
-             'on time, the chip select released' 'a transaction past its deadline clocks nothing more' \
+             'its chip select is held to the end, and then released' \
+             'a transfer running at the deadline of its transaction echoes' \
+             'the end answers that the deadline passed' 'the chip select is held to that end' 'a transaction past its deadline clocks nothing more' \
              'and the next transfer echoes' 'two devices of other modes and rates, in turn' \
              'a frame of 9 bits is refused' 'a rate under the slowest is refused' 'the bus opens again' 'and echoes'; do
     if ! has "^\\[ssiloop\\] [0-9]* PASS $_step\$"; then

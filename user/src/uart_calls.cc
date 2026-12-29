@@ -13,42 +13,62 @@ extern "C"
 
 int32_t kos_uart_read(struct kos_uart* u, unsigned char* dst, uint32_t n)
 {
-    if (u->calls == nullptr)
+    if (u == nullptr)
     {
         return -KOS_EINVAL;
+    }
+    if (u->calls == nullptr)
+    {
+        return -KOS_EBADF;
     }
     return u->calls->read(u, dst, n);
 }
 
 int32_t kos_uart_write(struct kos_uart* u, unsigned char const* src, uint32_t n)
 {
-    if (u->calls == nullptr)
+    if (u == nullptr)
     {
         return -KOS_EINVAL;
+    }
+    if (u->calls == nullptr)
+    {
+        return -KOS_EBADF;
     }
     return u->calls->write(u, src, n);
 }
 
 int32_t kos_uart_flush(struct kos_uart* u)
 {
-    if (u->calls == nullptr)
+    if (u == nullptr)
     {
         return -KOS_EINVAL;
+    }
+    if (u->calls == nullptr)
+    {
+        return -KOS_EBADF;
     }
     return u->calls->flush(u);
 }
 
 int32_t kos_uart_drained(struct kos_uart* u)
 {
-    if (u->calls == nullptr)
+    if (u == nullptr)
     {
         return -KOS_EINVAL;
+    }
+    if (u->calls == nullptr)
+    {
+        return -KOS_EBADF;
     }
     return u->calls->drained(u);
 }
 
 int32_t kos_uart_close(struct kos_uart* u)
 {
+    if (u == nullptr)
+    {
+        return -KOS_EINVAL;
+    }
     if (u->calls == nullptr)
     {
         return 0;

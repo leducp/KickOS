@@ -11,9 +11,6 @@
 // length-sensitive LAN9252 mailbox writes. A device's `cs` names one of the board device's
 // chip selects, each a handle of the GPIO class, whose set and clear are one store.
 //
-// CLEANUP, past the deadline of a transfer: the clock is read every CLOCK_POLLS polls, then the module is
-// halted and its FIFOs flushed by one store.
-//
 // Register addresses / bit fields are clean-room from the K64 Sub-Family Reference Manual;
 // "RM ch.NN" are its printed chapters.
 
@@ -153,9 +150,6 @@ namespace
     // The one frame size this engine clocks. The class buffer is one byte per frame, so a
     // wider FMSZ would leave the top bits of every frame unsourced.
     constexpr uint8_t FRAME_WORD_BITS = 8u;
-
-    // Polls between two reads of the clock, each a system call.
-    constexpr uint32_t CLOCK_POLLS = 256u;
 
     // kos_spi_device.prog slots. PROG_CS is a GPIO chip select's pin.
     constexpr unsigned PROG_CTAR = 0u;
@@ -405,14 +399,14 @@ int32_t select(struct kos_spi_device* d)
     return 0;
 }
 
-int32_t clock(struct kos_spi_device* d, unsigned char* buf, uint32_t len, kos_monotonic_t until, bool)
+int32_t clock(struct kos_spi_device* d, unsigned char* buf, uint32_t len, bool)
 {
     uintptr_t const win = d->bus->regs;
     volatile uint32_t* sr = reinterpret_cast<volatile uint32_t*>(win + SR_OFFSET);
     volatile uint32_t* pushr = reinterpret_cast<volatile uint32_t*>(win + PUSHR_OFFSET);
     volatile uint32_t* popr = reinterpret_cast<volatile uint32_t*>(win + POPR_OFFSET);
 
-    // A frame that never completes (the module halted or disabled, a received byte lost) ends
+    // THE BOUND. A frame that never completes (the module halted or disabled, a received byte lost) ends
     // the transfer once this many polls have moved no byte. The frame term is a healthy frame's
     // whole length in bus clocks, delays included, and a poll costs at least one bus clock, so
     // the bound outlasts that frame whatever the divider pair and delays programmed.
@@ -424,15 +418,8 @@ int32_t clock(struct kos_spi_device* d, unsigned char* buf, uint32_t len, kos_mo
     uint32_t pushed = 0u;
     uint32_t popped = 0u;
     uint32_t idle = 0u;
-    uint32_t polls = 0u;
     while (popped < len)
     {
-        polls++;
-        if (polls % CLOCK_POLLS == 0u and kos_monotonic_now().ns >= until.ns)
-        {
-            halt_flushed(win);
-            return -KOS_ETIMEDOUT;
-        }
         bool moved = false;
         if (kickos::mk64f::driver::dspi_rx_count(win) > 0u)
         {

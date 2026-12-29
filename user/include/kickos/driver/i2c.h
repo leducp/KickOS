@@ -81,14 +81,13 @@ extern "C"
         uint32_t notify_bit;
     };
 
-    // A closed handle has `regs` 0 and `ep` KOS_CAP_NONE; an open one never has both. A handle
-    // is used by the thread that opened it (kos_window_index).
+    // A closed handle, a zeroed one included, has `regs` 0. A handle is used by the thread that opened it
+    // (kos_window_index).
     struct kos_i2c_bus
     {
-        uintptr_t regs;  // where a local engine's opening thread reaches its window
-        uint16_t window; // that window's place in the opening thread's spawn list,
-                         // KOS_TABLE_NONE in a proxy's handle and in a closed one
-        kos_cap_t ep;    // a proxy's cap on the bus service endpoint
+        uintptr_t regs;  // where the opening thread reaches the engine's window
+        uint16_t window; // that window's place in the opening thread's spawn list
+        kos_cap_t ep;    // KOS_CAP_NONE once an open wrote the handle: no service has an I2C bus
         uint32_t notify_bit;
         void const* board; // engine-private: the board device row
     };
@@ -232,8 +231,8 @@ extern "C"
     // can change after boot derives the words again at the start of a transfer, with the
     // reported rate as the ceiling, or answers that transfer -KOS_ENOTSUP.
     //
-    // Errors: what kos_i2c_device_cfg_check refuses; -KOS_EINVAL for a null pointer or a closed
-    // bus; -KOS_ENOTSUP for a rate under the slowest the controller reaches or a clock the chip
+    // Errors: what kos_i2c_device_cfg_check refuses; -KOS_EINVAL for a null pointer; -KOS_EBADF for a
+    // closed bus; -KOS_ENOTSUP for a rate under the slowest the controller reaches or a clock the chip
     // cannot report; -KOS_EBUSY for a slot another client holds.
     //
     // The handle is not revalidated on every transfer: it holds a pointer to its bus and the
@@ -297,14 +296,18 @@ extern "C"
             return -KOS_EINVAL;
         }
         *xferred = 0u;
+        if (d == 0)
+        {
+            return -KOS_EINVAL;
+        }
+        if (d->bus == 0 or d->bus->regs == 0u)
+        {
+            return -KOS_EBADF;
+        }
         rc = kos_i2c_seg_check(seg, nseg, len);
         if (rc != 0)
         {
             return rc;
-        }
-        if (d == 0 or d->bus == 0 or (d->bus->regs == 0u and d->bus->ep == KOS_CAP_NONE))
-        {
-            return -KOS_EINVAL;
         }
         if ((len != 0u and buf == 0)
             or until.ns > now.ns + (int64_t)KOS_I2C_DEADLINE_MAX_MS * 1000000)
@@ -370,6 +373,7 @@ extern "C"
     //   -KOS_ENOTSUP    a list this controller cannot express, or a clock it cannot follow,
     //                   with the bus untouched.
     //   -KOS_EINVAL     what kos_i2c_transfer_check refuses.
+    //   -KOS_EBADF      a closed handle: zeroed, or on a bus that is closed.
     //   -KOS_ECANCELED  the thread was cancelled in a wait. The transaction was abandoned as on
     //                   expiry.
     //   -KOS_EPERM      a wait refused the thread, which is not the one kos_i2c_bus_open bound.
@@ -442,7 +446,7 @@ extern "C"
     // transaction, not the segment, is the unit the client asked for. `status` carries the codes
     // of kos_i2c_transfer unchanged, the NACK phase included.
     //
-    // `until` crosses the wire in struct kos_bus_req, and bounds the caller's kos_call too.
+    // `until` does not cross the wire: it bounds the caller's kos_call.
 
 #ifdef __cplusplus
 }

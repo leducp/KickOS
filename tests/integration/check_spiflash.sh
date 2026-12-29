@@ -26,9 +26,9 @@ need_qemu
 scratch_dir
 require_one_way_each "$NM" "$elf" spi "$want_up"
 
-# The 2 MiB of an m25p16, and the bytes the program reads: 200 from 0x1F3 on.
+# The 2 MiB of an m25p16, and the bytes the program reads: 208 from 0x1F3 on.
 head -c 2097152 /dev/urandom > "$TMP/flash"
-tail -c +500 "$TMP/flash" | head -c 200 | od -An -v -tx1 | sed 's/^ *//' > "$TMP/want"
+tail -c +500 "$TMP/flash" | head -c 208 | od -An -v -tx1 | sed 's/^ *//' > "$TMP/want"
 require_nonempty "$TMP/want" "the flash bytes the program must print"
 QEMU_EXTRA="${QEMU_EXTRA:-} -drive if=none,id=kosflash,format=raw,file=$TMP/flash -device m25p16,drive=kosflash"
 
@@ -49,7 +49,7 @@ for _line in 'PASS device open at 1000000 Hz (961538)' 'PASS device open at the 
              'PASS a rate under the slowest refused (-95)' 'PASS no rate refused (-22)' \
              'PASS identity in 20 bytes (20)' 'identity 20 20 15' 'PASS identity in 3 bytes (3)' \
              'PASS one byte (1)' 'PASS three bytes (3)' \
-             'PASS the same identity at the fastest (8)' 'PASS read data (204)'; do
+             'PASS the same identity at the fastest (8)' 'PASS read data (212)'; do
     printf '%s\n' "$OUT" | grep -qxF "[spiflash] $_line" || fail "no line [spiflash] $_line"
 done
 
@@ -58,4 +58,4 @@ if ! cmp -s "$TMP/want" "$TMP/got"; then
     diff "$TMP/want" "$TMP/got"
     fail "the program read other bytes than the flash holds"
 fi
-echo "PASS: 200 flash bytes in one transfer, each the flash's own"
+echo "PASS: 208 flash bytes in one transfer, each the flash's own"

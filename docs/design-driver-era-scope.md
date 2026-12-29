@@ -2,7 +2,7 @@
 <!-- Copyright (c) 2026 Philippe Leduc -->
 # Driver era: the parts not built yet
 
-> **Status: ACTIVE.** Clock selection and the clock service (M11.7) and DMA. `roadmap.md` assigns the work. What is built is described in `reference/`. Section numbers
+> **Status: ACTIVE.** Clock selection and the clock service (M12) and DMA. `roadmap.md` assigns the work. What is built is described in `reference/`. Section numbers
 > are kept from the first version, because other files cite them.
 
 ## G4. Clock selection on more chips

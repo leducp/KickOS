@@ -214,13 +214,16 @@ TEST(I2cClass, transfer_refuses_a_malformed_request)
 
     Request no_bus;
     no_bus.device.bus = nullptr;
-    EXPECT_EQ(no_bus.check(SOON), -KOS_EINVAL);
+    EXPECT_EQ(no_bus.check(SOON), -KOS_EBADF);
 
     Request closed;
     closed.bus.regs = 0u;
-    EXPECT_EQ(closed.check(SOON), -KOS_EINVAL);
-    closed.bus.ep = 5;
-    EXPECT_EQ(closed.check(SOON), 0) << "a proxy's bus has an endpoint and no window";
+    EXPECT_EQ(closed.check(SOON), -KOS_EBADF);
+    closed.bus = {};
+    EXPECT_EQ(closed.check(SOON), -KOS_EBADF) << "a zeroed bus";
+    closed.nseg = 0u;
+    EXPECT_EQ(closed.check(SOON), -KOS_EBADF) << "a closed handle outranks the segments";
+    EXPECT_EQ(closed.xferred, 0u);
 }
 
 TEST(I2cClass, transfer_answers_a_passed_deadline_last)
@@ -230,7 +233,7 @@ TEST(I2cClass, transfer_answers_a_passed_deadline_last)
     EXPECT_EQ(r.check(KOS_POLL), -KOS_ETIMEDOUT);
 
     r.bus.regs = 0u;
-    EXPECT_EQ(r.check(NOW), -KOS_EINVAL) << "a closed bus outranks the deadline";
+    EXPECT_EQ(r.check(NOW), -KOS_EBADF) << "a closed bus outranks the deadline";
 }
 
 extern "C" int32_t kos_i2c_transfer(struct kos_i2c_device*, struct kos_bus_seg const* seg, uint8_t nseg,

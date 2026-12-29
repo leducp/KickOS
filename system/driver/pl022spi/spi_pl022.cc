@@ -8,8 +8,10 @@
 // The block's own chip select cannot bracket a transaction: it pulses high between two frames when
 // SPH is 0, and rises whenever the transmit FIFO runs dry (4.4.3.10, 4.4.3.11). A chip select is a GPIO.
 //
-// CLEANUP, past the deadline of a transfer: nothing after it but stores. The next transfer first clocks out
-// what the block still holds, eight frames at most at the rate they were queued at, two sleeps of 96 bit clocks.
+// THE BOUND of a transfer: a wait of 96 bit clocks and SLACK_US in which no byte came, or, for one of one to
+// three bytes and for the last clock edge, two sleeps of the frames' own length. After one that failed, the
+// next one first clocks out what the block still holds, eight frames at most at the rate they were queued at,
+// two sleeps of 96 bit clocks.
 //
 // Sections and tables are those of the RP2040 datasheet, RP-008371-DS-1.
 
@@ -151,9 +153,8 @@ namespace
         return static_cast<uint32_t>((static_cast<uint64_t>(clocks) * 1000000u + hz - 1u) / hz);
     }
 
-    // Waits for the last clock edge, which no interrupt reports: up to two sleeps of `clocks`, none past
-    // `until`.
-    bool goes_idle(uintptr_t regs, uint32_t hz, uint32_t clocks, kos_monotonic_t until)
+    // Waits for the last clock edge, which no interrupt reports: up to two sleeps of `clocks`.
+    bool goes_idle(uintptr_t regs, uint32_t hz, uint32_t clocks)
     {
         for (uint32_t slept = 0u; slept < 2u; slept++)
         {
@@ -161,24 +162,9 @@ namespace
             {
                 return true;
             }
-            kos_monotonic_t wake = kos_after(kos_monotonic_now(), kos_us(clocks_us(hz, clocks)));
-            if (wake.ns > until.ns)
-            {
-                wake = until;
-            }
-            kos_sleep_until(wake);
+            kos_sleep_for(kos_us(clocks_us(hz, clocks)));
         }
         return (r32(regs + pl022::SR) & pl022::SR_BSY) == 0u;
-    }
-
-    // Why a wait of the engine ended with nothing to show.
-    int32_t gave_up(kos_monotonic_t until)
-    {
-        if (kos_monotonic_now().ns >= until.ns)
-        {
-            return -KOS_ETIMEDOUT;
-        }
-        return -KOS_EIO;
     }
 
     // The bit clock (4.4.3.6.1), rounded down.
@@ -216,7 +202,7 @@ namespace
         {
             uint32_t const hz = rate_in_place(b);
             r32(regs + pl022::CR1) = pl022::CR1_SSE;
-            if (hz == 0u or not goes_idle(regs, hz, pl022::FIFO_DEPTH * FRAME_CLOCKS, KOS_NEVER))
+            if (hz == 0u or not goes_idle(regs, hz, pl022::FIFO_DEPTH * FRAME_CLOCKS))
             {
                 stop(regs);
                 return false;
@@ -233,15 +219,15 @@ namespace
 
     // Clocks fewer frames than INT_RX waits for. INT_RT would cover them, but it comes a timeout after
     // the last one, and QEMU's PL022 never raises it.
-    int32_t clock_few(uintptr_t regs, uint32_t hz, unsigned char* buf, uint32_t len, kos_monotonic_t until)
+    int32_t clock_few(uintptr_t regs, uint32_t hz, unsigned char* buf, uint32_t len)
     {
         for (uint32_t i = 0u; i < len; i++)
         {
             r32(regs + pl022::DR) = buf[i];
         }
-        if (not goes_idle(regs, hz, len * FRAME_CLOCKS, until))
+        if (not goes_idle(regs, hz, len * FRAME_CLOCKS))
         {
-            return gave_up(until);
+            return -KOS_EIO;
         }
         for (uint32_t i = 0u; i < len; i++)
         {
@@ -255,8 +241,7 @@ namespace
     }
 
     // Clocks RX_LEVEL frames or more on INT_RX.
-    int32_t clock_paced(struct kos_spi_bus const* b, uint32_t hz, unsigned char* buf, uint32_t len,
-                        kos_monotonic_t until)
+    int32_t clock_paced(struct kos_spi_bus const* b, uint32_t hz, unsigned char* buf, uint32_t len)
     {
         uintptr_t const regs = b->regs;
         uint32_t const bit = 1u << b->notify_bit;
@@ -278,10 +263,6 @@ namespace
             if (moved)
             {
                 stall = kos_after(kos_monotonic_now(), bound);
-                if (stall.ns > until.ns)
-                {
-                    stall = until;
-                }
             }
             int const waited = kos_notify_wait(bit, stall, nullptr);
             // The interrupt may have raced the expiry.
@@ -289,7 +270,7 @@ namespace
             {
                 if (waited == -KOS_ETIMEDOUT)
                 {
-                    return gave_up(until);
+                    return -KOS_EIO;
                 }
                 return waited;
             }
@@ -314,7 +295,7 @@ namespace
             // A line another block of the chip holds up wakes this thread for ever.
             if (not moved and kos_monotonic_now().ns >= stall.ns)
             {
-                return gave_up(until);
+                return -KOS_EIO;
             }
         }
     }
@@ -494,22 +475,22 @@ int32_t select(struct kos_spi_device* d)
     return 0;
 }
 
-int32_t clock(struct kos_spi_device* d, unsigned char* buf, uint32_t len, kos_monotonic_t until, bool)
+int32_t clock(struct kos_spi_device* d, unsigned char* buf, uint32_t len, bool)
 {
     struct kos_spi_bus const* const b = d->bus;
     int32_t rc = 0;
     if (len < pl022::RX_LEVEL)
     {
-        rc = clock_few(b->regs, d->hz, buf, len, until);
+        rc = clock_few(b->regs, d->hz, buf, len);
     }
     else
     {
-        rc = clock_paced(b, d->hz, buf, len, until);
+        rc = clock_paced(b, d->hz, buf, len);
     }
     // The last frame is received half a bit clock or more before its last edge (4.4.3.10).
-    if (rc == 0 and not goes_idle(b->regs, d->hz, TAIL_CLOCKS, until))
+    if (rc == 0 and not goes_idle(b->regs, d->hz, TAIL_CLOCKS))
     {
-        rc = gave_up(until);
+        rc = -KOS_EIO;
     }
     if (rc != 0)
     {

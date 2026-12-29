@@ -11,13 +11,19 @@
 
 namespace
 {
-    struct kos_spi_bus* open_bus(struct kos_spi_device const* d)
+    // 0 with the open bus of `d` in `b`, or the refusal.
+    int32_t open_bus(struct kos_spi_device const* d, struct kos_spi_bus** b)
     {
-        if (d == nullptr or d->bus == nullptr or d->bus->calls == nullptr)
+        if (d == nullptr)
         {
-            return nullptr;
+            return -KOS_EINVAL;
         }
-        return d->bus;
+        if (d->bus == nullptr or d->bus->calls == nullptr)
+        {
+            return -KOS_EBADF;
+        }
+        *b = d->bus;
+        return 0;
     }
 }
 
@@ -27,7 +33,15 @@ extern "C"
 int32_t kos_spi_device_open(struct kos_spi_device* d, struct kos_spi_bus* b,
                             struct kos_spi_device_config const* cfg)
 {
-    if (d == nullptr or cfg == nullptr or b == nullptr or b->calls == nullptr)
+    if (d == nullptr or b == nullptr)
+    {
+        return -KOS_EINVAL;
+    }
+    if (b->calls == nullptr)
+    {
+        return -KOS_EBADF;
+    }
+    if (cfg == nullptr)
     {
         return -KOS_EINVAL;
     }
@@ -39,26 +53,26 @@ int32_t kos_spi_device_open(struct kos_spi_device* d, struct kos_spi_bus* b,
 }
 
 int32_t kos_spi_transfer(struct kos_spi_device* d, struct kos_bus_seg const* seg, uint8_t nseg,
-                         unsigned char* buf, uint32_t len, kos_monotonic_t until)
+                         unsigned char* buf, uint32_t len)
 {
-    struct kos_spi_bus* const b = open_bus(d);
-    if (b == nullptr or buf == nullptr)
+    struct kos_spi_bus* b = nullptr;
+    int32_t rc = open_bus(d, &b);
+    if (rc != 0)
+    {
+        return rc;
+    }
+    if (buf == nullptr)
     {
         return -KOS_EINVAL;
     }
-    int32_t rc = kos_spi_seg_check(seg, nseg, len);
+    rc = kos_spi_seg_check(seg, nseg, len);
     if (rc != 0)
     {
         return rc;
     }
     if (b->held == nullptr)
     {
-        rc = kos_spi_until_check(until, kos_monotonic_now());
-        if (rc != 0)
-        {
-            return rc;
-        }
-        return b->calls->transfer(d, seg, nseg, buf, len, until);
+        return b->calls->transfer(d, seg, nseg, buf, len);
     }
     if (b->held != d)
     {
@@ -68,23 +82,13 @@ int32_t kos_spi_transfer(struct kos_spi_device* d, struct kos_bus_seg const* seg
     {
         return b->held_rc;
     }
-    kos_monotonic_t const now = kos_monotonic_now();
-    if (b->held_until.ns <= now.ns)
+    if (b->held_until.ns <= kos_monotonic_now().ns)
     {
         (void)b->calls->end(d, b->held_until);
         b->held_rc = -KOS_ETIMEDOUT;
         return b->held_rc;
     }
-    rc = kos_spi_until_check(until, now);
-    if (rc != 0)
-    {
-        return rc;
-    }
-    if (until.ns > b->held_until.ns)
-    {
-        until = b->held_until;
-    }
-    rc = b->calls->transfer(d, seg, nseg, buf, len, until);
+    rc = b->calls->transfer(d, seg, nseg, buf, len);
     if (rc < 0)
     {
         b->held_rc = rc;
@@ -94,19 +98,24 @@ int32_t kos_spi_transfer(struct kos_spi_device* d, struct kos_bus_seg const* seg
 
 int32_t kos_spi_begin(struct kos_spi_device* d, kos_monotonic_t until)
 {
-    struct kos_spi_bus* const b = open_bus(d);
-    if (b == nullptr)
+    struct kos_spi_bus* b = nullptr;
+    int32_t rc = open_bus(d, &b);
+    if (rc != 0)
     {
-        return -KOS_EINVAL;
+        return rc;
     }
     if (b->held != nullptr)
     {
         return -KOS_EDEADLK;
     }
-    int32_t rc = kos_spi_until_check(until, kos_monotonic_now());
-    if (rc != 0)
+    kos_monotonic_t const now = kos_monotonic_now();
+    if (until.ns > now.ns + static_cast<int64_t>(KOS_SPI_DEADLINE_MAX_MS) * 1000000)
     {
-        return rc;
+        return -KOS_EINVAL;
+    }
+    if (until.ns <= now.ns)
+    {
+        return -KOS_ETIMEDOUT;
     }
     rc = b->calls->begin(d, until);
     if (rc != 0)
@@ -121,16 +130,17 @@ int32_t kos_spi_begin(struct kos_spi_device* d, kos_monotonic_t until)
 
 int32_t kos_spi_end(struct kos_spi_device* d)
 {
-    struct kos_spi_bus* const b = open_bus(d);
-    if (b == nullptr)
+    struct kos_spi_bus* b = nullptr;
+    int32_t rc = open_bus(d, &b);
+    if (rc != 0)
     {
-        return -KOS_EINVAL;
+        return rc;
     }
     if (b->held != d)
     {
         return -KOS_EPERM;
     }
-    int32_t rc = b->held_rc;
+    rc = b->held_rc;
     if (rc == 0)
     {
         rc = b->calls->end(d, b->held_until);
@@ -141,6 +151,10 @@ int32_t kos_spi_end(struct kos_spi_device* d)
 
 int32_t kos_spi_bus_close(struct kos_spi_bus* b)
 {
+    if (b == nullptr)
+    {
+        return -KOS_EINVAL;
+    }
     if (b->calls == nullptr)
     {
         return 0;

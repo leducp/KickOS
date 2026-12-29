@@ -64,7 +64,7 @@ another test red, or the entry says what is lost.
 - [ ] **A lender that dies before the borrower has finished an uncached mapping of its memory.** The note that a
       cache sync is owed goes with the lender's record, and nobody has traced what the frame pool does with
       such frames: the next user might read stale data. A finished uncached mapping has the same question.
-- [ ] **Per-space placement on the MMU boards (M11.10).** Today a user address is the physical address
+- [ ] **Per-space placement on the MMU boards (M13).** Today a user address is the physical address
       plus one constant, the same in every space. The kernel picks a free range in each space instead
       (`kos_ram_alloc`, stacks, self-grants), so a multi-page allocation needs no contiguous frames and
       randomisation becomes possible. A pointer into shared memory stays valid only in the process that
@@ -241,8 +241,6 @@ What the steps M11.8.6 to M11.9.3 of `roadmap.md` still have to settle.
 
 - [ ] **A task runs one UART driver inside itself at most, and none on a board with an MMU (M11.9)**
       (`supply.hosted-block`): a task must hold more than one ring block.
-- [ ] **A client of a served UART asks for bytes again and again (M11.9).** The driver raises a bit of the
-      client's notification when bytes arrive, so that one `kos_notify_wait` covers it with everything else.
 - [ ] **The class front serves one engine per image.** A chip with two I2C block types (RIIC
       and SCI simple-I2C, I2C0 and LP_I2C, I2C and FMPI2C) needs the class dispatcher. It comes with the
       second engine, in the RX72M's pull request.
@@ -259,7 +257,7 @@ What the steps M11.8.6 to M11.9.3 of `roadmap.md` still have to settle.
 - [ ] **A stuck I2C bus on a controller with no clock-pulse primitive**, the DW_apb_i2c's among them. One shared
       helper on the GPIO class bit-bangs the bus's two pins. Until then such an engine answers `-KOS_EBUSY` at
       open, or at the first transfer where it cannot read a line (`user/include/kickos/driver/i2c.h`).
-- [ ] **What the clock service (M11.7) takes over:**
+- [ ] **What the clock tree (M12) takes over:**
       - **A clock retune is refused while a driver owns the console** (`cpu_clock_set` in
         `kernel/time/clock_select.cc`), because the kernel cannot recompute a driver's baud. Other
         drivers size their dividers from `kos_periph_clock_hz` too, and a chip whose peripherals have

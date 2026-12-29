@@ -63,11 +63,6 @@ namespace
         kos::print(m);
     }
 
-    kos_monotonic_t soon()
-    {
-        return kos_after(kos_monotonic_now(), kos_ms(500));
-    }
-
     // The emulator's flash is selected for good.
     struct kos_spi_device_config device_at(uint32_t hz, uint8_t cs = KOS_SPI_CS_NONE)
     {
@@ -88,7 +83,7 @@ namespace
     int32_t whole(struct kos_spi_device* dev, uint8_t* buf, uint32_t len)
     {
         struct kos_bus_seg const seg = {static_cast<uint16_t>(len), 0u, 0u};
-        return kos_spi_transfer(dev, &seg, 1u, buf, len, soon());
+        return kos_spi_transfer(dev, &seg, 1u, buf, len);
     }
 
     // The identity at the head of a transaction of `len` bytes, the rest of which clocks zeros. The
@@ -97,7 +92,7 @@ namespace
     {
         uint8_t buf[24] = {READ_IDENTITY};
         struct kos_bus_seg const seg[] = {{1u, 0u, 0u}, {static_cast<uint16_t>(len - 1u), 0u, 0u}};
-        int32_t const rc = kos_spi_transfer(dev, seg, 2u, buf, len, soon());
+        int32_t const rc = kos_spi_transfer(dev, seg, 2u, buf, len);
         for (uint32_t i = 0u; i < ID_BYTES; i++)
         {
             id[i] = buf[1u + i];

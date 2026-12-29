@@ -89,14 +89,18 @@ int32_t kos_i2c_device_open(struct kos_i2c_device* d, struct kos_i2c_bus* b,
         return -KOS_EINVAL;
     }
     *d = {};
+    if (b == nullptr)
+    {
+        return -KOS_EINVAL;
+    }
+    if (b->regs == 0u)
+    {
+        return -KOS_EBADF;
+    }
     int32_t const bad = kos_i2c_device_cfg_check(cfg, engine::ENGINE);
     if (bad != 0)
     {
         return bad;
-    }
-    if (b == nullptr or b->regs == 0u)
-    {
-        return -KOS_EINVAL;
     }
     int32_t const rate = engine::device_open(d, b, cfg);
     if (rate <= 0)

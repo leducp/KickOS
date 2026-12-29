@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Philippe Leduc
 //
 // A host for one SPI engine: a fake clock, controllers that clock frames as it runs, and the kernel calls the
-// engine makes. Frames move only while the clock does, in kos_sleep_until and kos_notify_wait. The device
+// engine makes. Frames move only while the clock does, in kos_sleep_for and kos_notify_wait. The device
 // answers each frame with its complement. It defines public kos_* names and the accessors of
 // drvbringup/seam and gpio/model, so one source of a test program includes it.
 
@@ -378,10 +378,9 @@ extern "C"
         return kickos::test::spi::g_now;
     }
 
-    void kos_sleep_until(kos_monotonic_t until)
+    void kos_sleep_for(kos_duration_t d)
     {
-        EXPECT_GE(until.ns, kickos::test::spi::g_now);
-        kickos::test::spi::advance(until.ns);
+        kickos::test::spi::advance(kickos::test::spi::g_now + d.ns);
     }
 
     int kos_notify_wait(uint32_t mask, kos_monotonic_t until, uint32_t*)

@@ -257,17 +257,17 @@ $ grep -E '\.kind|\.cap_slot|\.base|\.size' build/frdmk64f/kickos_compose/k64dsp
             .kind = KOS_GRANT_HOLD_USE,
             .cap_slot = KOS_SPAWN_DELEGATED_CAP0 + 1,
 $ arm-none-eabi-nm -C $PROXY | grep -E ' t (kos_spi_|kickos::spi::(engine::clock|proxy.*transfer))'
-000176ae t kickos::spi::proxy::(anonymous namespace)::transfer(kos_spi_device*, kos_bus_seg const*, unsigned char, unsigned char*, unsigned long, kos_monotonic_t)
-00015484 t kickos::spi::engine::clock(kos_spi_device*, unsigned char*, unsigned long, kos_monotonic_t, bool)
-00013364 t kos_spi_begin
-000133f4 t kos_spi_bus_close
-0001779c t kos_spi_bus_connect
-00015120 t kos_spi_bus_open_window
-00013208 t kos_spi_device_open
-00017378 t kos_spi_device_open
-000133c0 t kos_spi_end
-00013234 t kos_spi_transfer
-000173a4 t kos_spi_transfer
+0001750a t kickos::spi::proxy::(anonymous namespace)::transfer(kos_spi_device*, kos_bus_seg const*, unsigned char, unsigned char*, unsigned long)
+000153ac t kickos::spi::engine::clock(kos_spi_device*, unsigned char*, unsigned long, bool)
+000132f4 t kos_spi_begin
+00013398 t kos_spi_bus_close
+000175f4 t kos_spi_bus_connect
+00015048 t kos_spi_bus_open_window
+000131f0 t kos_spi_device_open
+00017228 t kos_spi_device_open
+0001335c t kos_spi_end
+0001321e t kos_spi_transfer
+00017256 t kos_spi_transfer
 ```
 
 Each task has its own copy of the code it runs. The addresses below `16000` are the driver's,
@@ -324,7 +324,7 @@ threads would see each spawned into the task first, along the path [08](08-spawn
 
 ```
 $ arm-none-eabi-objdump -d -C --no-show-raw-insn $PROXY --disassemble=k64dspi_spi_start | grep -E 'bl|b\.w'
-   15070:	b.w	15b24 <kickos::driver::detail::bring_up(kickos::driver::Descriptor const&, kos_driver_start const*)>
+   14fbc:	b.w	15a1c <kickos::driver::detail::bring_up(kickos::driver::Descriptor const&, kos_driver_start const*)>
 ```
 
 Expect one branch, to
@@ -407,24 +407,24 @@ is open, it is open for every unprivileged thread on the chip, which is exactly 
 $ arm-none-eabi-objdump -d -C --no-show-raw-insn -j .kickos_image1_text $PROXY \
     --disassemble='kickos::spi::engine::bus_open_window(kos_spi_bus*, unsigned long, char const*, kos_spi_bus_config const*)' \
     | grep -E 'bl\b|str\b'
-   15196:	bl	13036 <kos_window_get>
-   1520a:	str	r3, [sp, #20]
-   15228:	bl	1315c <kos_periph_enable>
-   15234:	str	r3, [r7, #24]
-   15238:	str	r6, [r7, #4]
-   1523e:	str	r4, [r7, #20]
-   15240:	str	r3, [r6, #0]
-   15246:	str	r3, [r6, #0]
-   15256:	str	r3, [sp, #24]
-   15268:	str	r3, [sp, #12]
-   1526a:	bl	13036 <kos_window_get>
-   1528e:	str	r3, [sp, #0]
-   15298:	bl	15936 <kos_gpio_open_window>
-   152b2:	bl	13062 <kos_pinmux_set>
+   150be:	bl	1302e <kos_window_get>
+   15132:	str	r3, [sp, #20]
+   15150:	bl	13154 <kos_periph_enable>
+   1515c:	str	r3, [r7, #24]
+   15160:	str	r6, [r7, #4]
+   15166:	str	r4, [r7, #20]
+   15168:	str	r3, [r6, #0]
+   1516e:	str	r3, [r6, #0]
+   1517e:	str	r3, [sp, #24]
+   15190:	str	r3, [sp, #12]
+   15192:	bl	1302e <kos_window_get>
+   151b6:	str	r3, [sp, #0]
+   151c0:	bl	1582e <kos_gpio_open_window>
+   151da:	bl	1305a <kos_pinmux_set>
 $ arm-none-eabi-objdump -d --no-show-raw-insn -j .kickos_image1_text $PROXY --disassemble=kos_periph_enable | grep -E 'movs|bl'
-   1315e:	movs	r3, #0
-   13168:	movs	r0, #39	@ 0x27
-   1316a:	bl	134c0 <arch_syscall>
+   13156:	movs	r3, #0
+   13160:	movs	r0, #39	@ 0x27
+   13162:	bl	1346c <arch_syscall>
 ```
 
 The three stores through `r7`, after `kos_periph_enable` returns, fill the `kos_spi_bus` struct, the base
@@ -531,10 +531,10 @@ So `open_device`'s two class calls end like this:
 - **`kos_spi_bus_connect`** sends nothing. Bringing the controller up belongs to whoever holds its window,
   and that was done in Stop 4.
 - **`kos_spi_device_open`** asks for a device: SPI mode 0, 8-bit words, 10 MHz, on the board's chip select 0,
-  which is `PTC4`. The proxy sends it as a `KOS_BUS_OP_CONFIG` request, a `kos_bus_req` header of 20 bytes and
-  nothing else (`request` writes `proto = KOS_BUS_SPI`, `op`, `device = 0`, the rate, the mode, the word size
-  and the deadline). It calls with `kos_call(ep, buf, 20, 20, until)`, and `until` is `KOS_NEVER` for this one
-  call. The service tries the setting on its own engine (Stop 8 shows how
+  which is `PTC4`. The proxy sends it as a `KOS_BUS_OP_CONFIG` request, a `kos_bus_req` header of 12 bytes and
+  nothing else (`request` writes `proto = KOS_BUS_SPI`, `op`, `device = 0`, the rate, the mode and the word
+  size). It calls with `kos_call(ep, buf, 12, 20, KOS_NEVER)`. The service tries the setting on its own engine
+  (Stop 8 shows how
   the service dispatches) and replies the bit clock the controller will really run at; the proxy
   stores that in `d->hz` and returns it. The class contract forbids echoing the request back: if
   the far side reports 0 Hz, the proxy returns `-KOS_EIO`.
@@ -546,11 +546,11 @@ transfer carries it again, so the service has nothing to remember and no client 
 
 ```
 $ arm-none-eabi-objdump -d -C --no-show-raw-insn $PROXY --disassemble=main | grep -E '\bbl\b' | head -5
-   16922:	bl	1779c <kos_spi_bus_connect>
-   1693a:	bl	17378 <kos_spi_device_open>
-   16956:	bl	17fa4 <ksnprintf>
-   1695c:	bl	172f8 <kos_print>
-   16978:	bl	172e2 <kickos_monotonic_now>
+   1681a:	bl	175f4 <kos_spi_bus_connect>
+   16832:	bl	17228 <kos_spi_device_open>
+   1684c:	bl	17dfc <ksnprintf>
+   16852:	bl	171b8 <kos_print>
+   16878:	bl	17256 <kos_spi_transfer>
 ```
 
 On a board: `break kos_spi_device_open`, `continue`, `finish`. Expect the return value in `$r0` to
@@ -575,7 +575,7 @@ The proxy's transfer:
 
 ```cpp
     unsigned char msg[KOS_EP_MSG_MAX];
-    struct kos_bus_req const req = request(KOS_BUS_OP_XFER, d, nseg, until);
+    struct kos_bus_req const req = request(KOS_BUS_OP_XFER, d, nseg);
     size_t const segs = static_cast<size_t>(nseg) * sizeof(struct kos_bus_seg);
     size_t const framing = sizeof(req) + segs;
     mem_copy(msg, &req, sizeof(req));
@@ -585,14 +585,14 @@ The proxy's transfer:
     int32_t const got = reply_payload(msg, kos_call(ep, msg, framing + len, sizeof(msg), until), &off);
 ```
 
-The message is `kos_bus_req` (20 bytes), two `kos_bus_seg` (4 bytes each), then the 7 payload
-bytes: 35 bytes in all. The reply capacity is the whole 256-byte buffer, `KOS_EP_MSG_MAX`. `until` is the
-deadline the client gave `kos_spi_transfer`, one second at most. It is there twice: the kernel ends the call at
-it, and the service, which reads it in the request, stops the controller at it.
+The message is `kos_bus_req` (12 bytes), two `kos_bus_seg` (4 bytes each), then the 7 payload
+bytes: 27 bytes in all. The reply capacity is the whole 256-byte buffer, `KOS_EP_MSG_MAX`. `until` is `KOS_NEVER`:
+the client waits its turn, and a dead service ends the call. Inside a transaction it is the deadline the client
+gave `kos_spi_begin`.
 
 Before any of that, `kos_spi_seg_check` runs **here, in the client**, from `user/src/spi_calls.cc`. It refuses a transfer
 whose segment lengths do not add up to `len`, a segment with flags set (those are I2C's), and any
-`len` above `KOS_SPI_XFER_MAX`. That ceiling is 204 bytes: 256 minus the worst-case framing of 52
+`len` above `KOS_SPI_XFER_MAX`. That ceiling is 212 bytes: 256 minus the worst-case framing of 44
 bytes. It is checked on the client side because a transfer larger than a message has no message to
 be refused in. The same check stands in front of the engine, so a client gets the same refusal on a served
 bus and on its own.
@@ -601,15 +601,15 @@ bus and on its own.
 
 ```
 $ arm-none-eabi-objdump -d -C --no-show-raw-insn -j .kickos_image2_text $PROXY \
-    --disassemble='kickos::spi::proxy::(anonymous namespace)::transfer(kos_spi_device*, kos_bus_seg const*, unsigned char, unsigned char*, unsigned long, kos_monotonic_t)' \
+    --disassemble='kickos::spi::proxy::(anonymous namespace)::transfer(kos_spi_device*, kos_bus_seg const*, unsigned char, unsigned char*, unsigned long)' \
     | grep -E '\bbl\b'
-   176ee:	bl	174d4 <mem_copy(void*, void const*, unsigned int)>
-   176f8:	bl	174d4 <mem_copy(void*, void const*, unsigned int)>
-   17704:	bl	174d4 <mem_copy(void*, void const*, unsigned int)>
-   17728:	bl	171ac <kos_call>
-   1773a:	bl	174d4 <mem_copy(void*, void const*, unsigned int)>
-   17756:	bl	172e2 <kickos_monotonic_now>
-   1778c:	bl	174d4 <mem_copy(void*, void const*, unsigned int)>
+   1753a:	bl	1732c <mem_copy(void*, void const*, unsigned int)>
+   17548:	bl	1732c <mem_copy(void*, void const*, unsigned int)>
+   17554:	bl	1732c <mem_copy(void*, void const*, unsigned int)>
+   1757a:	bl	1706c <kos_call>
+   1758c:	bl	1732c <mem_copy(void*, void const*, unsigned int)>
+   175a8:	bl	171a2 <kickos_monotonic_now>
+   175e4:	bl	1732c <mem_copy(void*, void const*, unsigned int)>
 ```
 
 Three copies in (header, segments, payload), the call, then the copies of the reply header and the
@@ -617,7 +617,7 @@ received bytes back out. The clock is read only after a refusal inside a transac
 access at all.
 
 On a board: `break kos_call`, `continue` twice (the first stop is the CONFIG of Stop 6), then
-`p $r2` and `p $r3`. Expect `35` and `256`. <!-- unverified: needs a FRDM-K64F -->
+`p $r2` and `p $r3`. Expect `27` and `256`. <!-- unverified: needs a FRDM-K64F -->
 
 **Why, and the contract:** [Reference: bus-service, Framing and the inline budget, The segment
 model](../reference/bus-service.md)
@@ -631,9 +631,9 @@ model](../reference/bus-service.md)
 `kos_call` has two roads. The Cortex-M build has a register fastpath for small calls: if both the
 message and the reply capacity fit in `KOS_CALL_REG_BYTES` (20), the payload travels in registers
 through `KOS_SYS_CALL_REG` ([05, Stop 11](05-call-and-reply.md)), as long as the call has no deadline. A
-CONFIG of 20 bytes just fits. A transfer never does: it has a deadline, and its reply capacity is 256. So it
+CONFIG of 12 bytes fits. A transfer never does: its reply capacity is 256. So it
 takes `kos_call_generic`, the `KOS_SYS_CALL` syscall, and the path [05](05-call-and-reply.md)
-walks from Stop 4 to Stop 8: the kernel finds the driver parked in its receive, copies the 35
+walks from Stop 4 to Stop 8: the kernel finds the driver parked in its receive, copies the 27
 bytes straight into the driver's `msg`, mints a one-shot **reply capability** into the driver's
 handle table, parks the client and switches to the driver.
 
@@ -641,7 +641,7 @@ The client runs at priority 9 and the driver at 12, so the driver already outran
 The priority the call lends ([05, Stop 6](05-call-and-reply.md)) changes nothing here; it matters
 when a higher-priority client calls a lower-priority service.
 
-The driver wakes in `kos_reply_recv` with `n = 35` and the reply capability in
+The driver wakes in `kos_reply_recv` with `n = 27` and the reply capability in
 `opts.info.reply_cap`, and calls `serve_one`. It checks the header (`proto`, `op`), and that the request's
 badge grants the chip select it names (`select_granted`) and the right it needs (`kos_badge_grants`): a request
 naming a chip select the composition did not give this client is answered `-KOS_EACCES` before any segment is
@@ -653,7 +653,7 @@ that handle:
 ```cpp
     unsigned char* work = buf + sizeof(struct kos_bus_rsp);
     mem_copy(work, buf + framing, total);
-    return kos_spi_transfer(dev, seg, req.nseg, work, total, until);
+    return kos_spi_transfer(dev, seg, req.nseg, work, total);
 ```
 
 The handle is on the driver's own bus, whose table holds the `transfer` of `spi_open.cc`: `select`, `clock`,
@@ -666,12 +666,6 @@ one store to the pin's GPIO `PCOR` (clear) register. `clock` pumps the bytes, an
 ```cpp
     while (popped < len)
     {
-        polls++;
-        if (polls % CLOCK_POLLS == 0u and kos_monotonic_now().ns >= until.ns)
-        {
-            halt_flushed(win);
-            return -KOS_ETIMEDOUT;
-        }
         bool moved = false;
         if (kickos::mk64f::driver::dspi_rx_count(win) > 0u)
         {
@@ -693,9 +687,8 @@ one store to the pin's GPIO `PCOR` (clear) register. `clock` pumps the bytes, an
 
 This is a **polled** transaction: the driver thread spins on the FIFO counters, it does not
 sleep on an interrupt. The spin is bounded: a frame that never completes (the module halted, a
-received byte lost) ends the transfer once a count of polls has moved no byte, with `-KOS_EIO`, and one that
-is only too slow ends at the client's deadline. Reading the clock is a system call, so the loop does it once in
-256 polls. The controller's FIFOs are 4 deep each way. Each turn of the loop first
+received byte lost) ends the transfer once a count of polls has moved no byte, with `-KOS_EIO`. One that is
+only slow goes on to its end. The controller's FIFOs are 4 deep each way. Each turn of the loop first
 drains one received byte if there is one (at `POPR_OFFSET`), then pushes the next byte to send
 (at `PUSHR_OFFSET`) if fewer than four are in flight and the TX FIFO has room. The in-flight
 bound is what keeps the RX FIFO from overflowing: a byte that completes always finds a free slot.
@@ -718,20 +711,18 @@ line. The XMC4800 service at the end of this chapter takes that interrupt-paced 
 
 ```
 $ arm-none-eabi-objdump -d -C --no-show-raw-insn -j .kickos_image1_text $PROXY \
-    --disassemble='kickos::spi::engine::clock(kos_spi_device*, unsigned char*, unsigned long, kos_monotonic_t, bool)' \
-    | grep -E 'str.*\[r9|0x38|0xc000|bl\b'
-   15520:	bl	13130 <kickos_monotonic_now>
-   1552e:	str.w	r3, [r9]
-   1553e:	bl	1560c <kickos::mk64f::driver::dspi_rx_count(unsigned int)>
-   15544:	ldr.w	r1, [r9, #56]	@ 0x38
-   15560:	ands.w	r1, r1, #49152	@ 0xc000
-   1556a:	str.w	r0, [r9, #52]	@ 0x34
-   15584:	str.w	r3, [r9]
+    --disassemble='kickos::spi::engine::clock(kos_spi_device*, unsigned char*, unsigned long, bool)' \
+    | grep -E 'str.*\[r5|0x38|0xc000|bl\b'
+   1543a:	bl	15504 <kickos::mk64f::driver::dspi_rx_count(unsigned int)>
+   15440:	ldr	r3, [r5, #56]	@ 0x38
+   1545a:	ands.w	r3, r3, #49152	@ 0xc000
+   15464:	str	r2, [r5, #52]	@ 0x34
+   1547a:	str	r3, [r5, #0]
 ```
 
-`r9` is the window base. `#56` (`0x38`) is `POPR_OFFSET` and `#52` (`0x34`) is `PUSHR_OFFSET`. The compiler
-turned `((*sr >> 12) & 0xF) < 4` into a test of bits 14 and 15. The first and the last store halt the controller
-and flush its FIFOs, at the client's deadline and at the bound on polls that moved nothing. No store here touches
+`r5` is the window base. `#56` (`0x38`) is `POPR_OFFSET` and `#52` (`0x34`) is `PUSHR_OFFSET`. The compiler
+turned `((*sr >> 12) & 0xF) < 4` into a test of bits 14 and 15. The last store halts the controller
+and flushes its FIFOs, at the bound on polls that moved nothing. No store here touches
 the chip select: that is `select` before it and `release` after it.
 
 On a board: `break kickos::spi::engine::clock`, run until the client's BYTE_TEST call, then
@@ -760,7 +751,7 @@ parks the driver ([05, Stop 8](05-call-and-reply.md)).
 
 Every path through `serve_one` returns a length, the error paths included (`reply_error` builds a
 header with a negative status and no payload). That is the service's half of the call contract:
-a reply capability the loop forgot to answer would leave its client parked to its deadline, and the driver
+a reply capability the loop forgot to answer would leave its client parked for good, and the driver
 unable to take another call.
 
 The client now holds two answers, and they mean different things:
@@ -876,12 +867,12 @@ consumer chooses the coupling" seen from the code.
 
 ```
 $ arm-none-eabi-nm -C $OWN | grep -E ' [Tt] .*(serve_one|bus_thread|kos_spi_transfer|spi::engine::clock)'
-00012730 t kickos::spi::engine::clock(kos_spi_device*, unsigned char*, unsigned long, kos_monotonic_t, bool)
-00012e70 t kos_spi_transfer
+000126cc t kickos::spi::engine::clock(kos_spi_device*, unsigned char*, unsigned long, bool)
+00012dce t kos_spi_transfer
 $ arm-none-eabi-size $PROXY $OWN
    text	   data	    bss	    dec	    hex	filename
- 103136	   1096	  51808	 156040	  26188	build/frdmk64f/user/apps/frdmk64f/k64dspi/k64dspi
-  85084	    752	  31616	 117452	  1cacc	build/frdmk64f/user/apps/frdmk64f/k64dspi/k64dspi_own
+ 102712	   1096	  51808	 155616	  25fe0	build/frdmk64f/user/apps/frdmk64f/k64dspi/k64dspi
+  84828	    752	  31616	 117196	  1c9cc	build/frdmk64f/user/apps/frdmk64f/k64dspi/k64dspi_own
 ```
 
 One copy of the call, the client's, and one engine. No `bus_thread` and no `serve_one`: no task serves anything. In the
@@ -936,7 +927,7 @@ reply is sent.
 **Try it:** on a board, in a scratch copy of the client, call the endpoint directly with a buffer
 the client was not granted, such as the kernel's `kickos::detail::g_instance` (`nm -C $PROXY`
 gives `1fff04b0 B kickos::detail::g_instance` on this build):
-`kos_call(ep, (void*)0x1fff04b0, 35, 256, KOS_NEVER)`. Expect `-14` (`-KOS_EFAULT`), and the driver to stay
+`kos_call(ep, (void*)0x1fff04b0, 27, 256, KOS_NEVER)`. Expect `-14` (`-KOS_EFAULT`), and the driver to stay
 parked: `break kickos::spi::engine::clock` never fires for that call. <!-- unverified: needs a FRDM-K64F -->
 
 **Why, and the contract:** [Reference: ipc-call-reply, KOS_SYS_REPLY_RECV (the reply half's failures
@@ -964,8 +955,8 @@ The kernel's teardown of the dying driver closes every capability it held ([09, 
 2. **The endpoint capability with `WAIT`.** It was the only receive-bearing capability (Stop 3:
    the init narrowed its own away). `endpoint_rights_dropped` takes the receiver count to zero.
    The endpoint can still be served, though: the init holds `KOS_CAP_HANDOUT`, the right to seat
-   a new receiver. So a caller parked waiting for the driver stays parked, under its own
-   deadline, as it would for a busy server, and a new call parks the same way.
+   a new receiver. So a caller parked waiting for the driver stays parked, as it
+   would for a busy server, and a new call parks the same way.
 
 Then the init wakes. `Walk::wake` sees `KOS_TASK_DEAD`, kills the task to reclaim it, and calls
 `Walk::death`. This composition sets no `restart:` on the driver, so its `restart_max` is 0: the
@@ -984,16 +975,16 @@ prints `[k64dspi] BYTE_TEST attempt N: (xfer ERR rc=-32)`, then
 With `restart: { max: 2 }` on the driver task, `Walk::death` puts it back in the `WAITING`
 phase instead, the init keeps the endpoint, and the next `Walk::scan` calls `k64dspi_spi_start`
 again with the same endpoint. Between the death and the new driver's first receive, callers wait
-on the endpoint under their own deadlines, and the new driver takes them in turn. The new driver
+on the endpoint, and the new driver takes them in turn. The new driver
 thread reopens the controller, which muxes the pins again; the old thread's window went back to the kernel when it died. What does not survive
 is a transaction a client had open: the new driver knows nothing of it, and the client's next transfer in it
 answers `-KOS_EPIPE` if another client holds the bus by then, or else `-KOS_ETIMEDOUT` at its deadline. Nothing
 else is lost. Each request carries the setting of its device,
 so the client's old device handle works on the new driver.
 
-A driver that stops replying *without dying* (a wedged pump loop, say) costs its clients their deadlines and no
-more: each transfer answers `-KOS_ETIMEDOUT`. Only `kos_spi_device_open` has no deadline, and would wait for
-the driver's death.
+A driver that stops replying *without dying* is a bug in the driver, and its clients wait for its death. Only a
+begin, and a call inside a transaction, end by themselves, at the deadline, with `-KOS_ETIMEDOUT`. A controller
+that stops does not do this: the engine's own bound ends the transfer.
 
 **Try it:** on a board, start the system, `break kickos::spi::engine::clock`, `continue` to the first
 BYTE_TEST, then make the driver fault in place with `set $pc = kickos::driver::trap` and
@@ -1006,17 +997,17 @@ after `serve_loop` returns.
 ```
 $ arm-none-eabi-objdump -d -C --no-show-raw-insn $PROXY \
     --disassemble='(anonymous namespace)::bus_thread(void*)' | grep -E '\bbl\b'
-   14f8c:	bl	15120 <kos_spi_bus_open_window>
-   14f9a:	bl	13a5c <ksnprintf>
-   14fa0:	bl	13188 <kos_print>
-   14fa4:	bl	15b1e <kickos::driver::trap()>
-   14fac:	bl	13188 <kos_print>
-   14fb6:	bl	12922 <memset>
-   14fcc:	bl	13130 <kickos_monotonic_now>
-   14fdc:	bl	133c0 <kos_spi_end>
-   1501c:	bl	130fc <kos_reply_recv>
-   15030:	bl	133f4 <kos_spi_bus_close>
-   15058:	bl	14d66 <kickos::spi::serve_one(kos_spi_bus*, kickos::spi::Hold&, unsigned long, unsigned char*, unsigned int)>
+   14ed8:	bl	15048 <kos_spi_bus_open_window>
+   14ee6:	bl	13a08 <ksnprintf>
+   14eec:	bl	13180 <kos_print>
+   14ef0:	bl	15a16 <kickos::driver::trap()>
+   14ef8:	bl	13180 <kos_print>
+   14f02:	bl	1291a <memset>
+   14f18:	bl	13128 <kickos_monotonic_now>
+   14f28:	bl	1335c <kos_spi_end>
+   14f68:	bl	130f4 <kos_reply_recv>
+   14f7c:	bl	13398 <kos_spi_bus_close>
+   14fa4:	bl	14d0a <kickos::spi::serve_one(kos_spi_bus*, kickos::spi::Hold&, unsigned long, unsigned char*, unsigned int)>
 ```
 
 (There is one `trap` call: after `kos_spi_bus_close` the code branches back to it. Between `kos_reply_recv`

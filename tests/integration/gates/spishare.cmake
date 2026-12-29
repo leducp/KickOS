@@ -8,5 +8,5 @@ if(TARGET spishare)
 endif()
 if(TARGET spihold)
   kickos_add_qemu_test(TARGET spihold SCRIPT "${PROJECT_SOURCE_DIR}/tests/integration/check_app_arms.sh"
-    ARGS spihold 100 "failed to start")
+    ARGS spihold 119 "failed to start")
 endif()

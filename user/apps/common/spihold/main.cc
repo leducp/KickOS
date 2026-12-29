@@ -137,20 +137,33 @@ namespace
 
     void deadline_in_a_transfer()
     {
-        int64_t const alone = in_ms(40).ns;
-        equal("a stalled transfer", transfer(&g_device, spihold::STALL, 40), -KOS_ETIMEDOUT);
-        just_after("it ended at its deadline", kos_monotonic_now().ns, alone);
+        equal("a long transfer", transfer(&g_device, spihold::LONG), ONE);
+        kos_monotonic_t const until = in_ms(50);
+        equal("begin", kos_spi_begin(&g_device, until), 0);
+        order(spihold::TAKE);
+        int64_t const its_end = in_ms(spihold::LONG_MS).ns;
+        equal("a transfer that runs over the deadline", transfer(&g_device, spihold::LONG), -KOS_ETIMEDOUT);
+        just_after("answered at the deadline", kos_monotonic_now().ns, until.ns);
+        struct spihold::Outcome const rival = outcome();
+        equal("the waiting client's transaction", rival.rc, 0);
+        just_after("it had the bus at the end of that transfer", rival.at, its_end);
+        equal("the rest of the transaction", transfer(&g_device), -KOS_ETIMEDOUT);
+        equal("its end", kos_spi_end(&g_device), -KOS_ETIMEDOUT);
+        equal("a transfer after it", transfer(&g_device), ONE);
+    }
+
+    void controller_stops_in_a_transfer()
+    {
+        equal("a transfer whose controller stops", transfer(&g_device, spihold::STALL), -KOS_EIO);
         kos_monotonic_t const until = in_ms(300);
         equal("begin", kos_spi_begin(&g_device, until), 0);
         order(spihold::TAKE);
-        int64_t const inner = in_ms(40).ns;
-        equal("a stalled transfer inside", transfer(&g_device, spihold::STALL, 40), -KOS_ETIMEDOUT);
+        equal("one inside", transfer(&g_device, spihold::STALL), -KOS_EIO);
         struct spihold::Outcome const rival = outcome();
         equal("the waiting client's transaction", rival.rc, 0);
-        just_after("the bus was free at the transfer's deadline", rival.at, inner);
-        equal("the rest of the transaction", transfer(&g_device), -KOS_ETIMEDOUT);
-        equal("its end", kos_spi_end(&g_device), -KOS_ETIMEDOUT);
-        verdict("all before its own deadline", kos_monotonic_now().ns < until.ns, 0);
+        verdict("before the deadline", rival.at < until.ns, static_cast<int32_t>((until.ns - rival.at) / 1000));
+        equal("the rest of the transaction", transfer(&g_device), -KOS_EIO);
+        equal("its end", kos_spi_end(&g_device), -KOS_EIO);
     }
 
     void intruder()
@@ -236,7 +249,7 @@ namespace
               static_cast<int32_t>(spihold::RIVAL_HZ));
         kos_monotonic_t const until = in_ms(80);
         equal("begin on the first", kos_spi_begin(&g_device, until), 0);
-        equal("a transfer on the second", transfer(&device, 0u, 900), ONE);
+        equal("a transfer on the second", transfer(&device), ONE);
         just_after("it waited for the first's deadline", kos_monotonic_now().ns, until.ns);
         equal("the first's end", kos_spi_end(&g_device), -KOS_ETIMEDOUT);
         equal("begin on the second", kos_spi_begin(&device, in_ms(100)), 0);
@@ -294,6 +307,29 @@ namespace
         equal("begin", kos_spi_begin(&g_device, in_ms(500)), 0);
         equal("end", kos_spi_end(&g_device), 0);
     }
+
+    // Outside a transaction no deadline ends the call. The second death is the last its restart policy allows.
+    void service_dies_for_good()
+    {
+        equal("a transfer alone the service dies in", transfer(&g_device, spihold::CRASH), -KOS_EPIPE);
+        equal("one on the restarted service", transfer(&g_device), ONE);
+        equal("a transfer the service dies in for good", transfer(&g_device, spihold::CRASH), -KOS_EPIPE);
+        equal("a transfer to a dead service", transfer(&g_device), -KOS_ECONNREFUSED);
+        struct kos_spi_device d = {};
+        equal("a device open", spihold::open(&g_bus, &d, spihold::MAIN_HZ), -KOS_ECONNREFUSED);
+        equal("a begin", kos_spi_begin(&g_device, in_ms(500)), -KOS_ECONNREFUSED);
+    }
+
+    void closed()
+    {
+        equal("bus close", kos_spi_bus_close(&g_bus), 0);
+        equal("a transfer on the closed bus", transfer(&g_device), -KOS_EBADF);
+        equal("a begin", kos_spi_begin(&g_device, in_ms(500)), -KOS_EBADF);
+        equal("an end", kos_spi_end(&g_device), -KOS_EBADF);
+        struct kos_spi_device_config const cfg = {};
+        equal("a device open", kos_spi_device_open(&g_other, &g_bus, &cfg), -KOS_EBADF);
+        equal("a second close", kos_spi_bus_close(&g_bus), 0);
+    }
 }
 
 int main(int, char**)
@@ -307,6 +343,7 @@ int main(int, char**)
     waits_for_the_end();
     deadline_between_transfers();
     deadline_in_a_transfer();
+    controller_stops_in_a_transfer();
     intruder();
     two_handles();
     holder_dies();
@@ -316,6 +353,8 @@ int main(int, char**)
     service_dies_between_transfers();
     service_dies_and_another_holds();
     service_dies_in_a_transfer();
+    service_dies_for_good();
+    closed();
     if (g_fails != 0)
     {
         exit(1);

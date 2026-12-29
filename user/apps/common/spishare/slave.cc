@@ -38,7 +38,7 @@ int main(int, char**)
         struct kos_bus_seg const seg = {sizeof(buf), 0u, 0u};
         kos_monotonic_t const began = kos_monotonic_now();
         kos::SpiTransaction const held(device, spishare::in_ms(20));
-        rc = kos_spi_transfer(&device, &seg, 1u, buf, sizeof(buf), spishare::in_ms(20));
+        rc = kos_spi_transfer(&device, &seg, 1u, buf, sizeof(buf));
         int64_t const took = kos_monotonic_now().ns - began.ns;
         if (took > longest)
         {

@@ -19,9 +19,9 @@ The order from here:
 
 1. M11.9, then M11.9.1 to M11.9.3, the rest of the plan for creating tasks.
 2. The shorter IPC round trip.
-3. M11.7 (the clock service) and M11.10 (MMU placement), once the maintainer has answered the decision
-   lists of their designs.
-4. One pull request per chip, one at a time.
+3. One pull request per chip, one at a time, the driver changes alone.
+
+The clock tree is M12's, before KickCAT. MMU placement is M13.
 
 The cuts are done, but for those that `TODO.md`, *Cuts*, says wait for something.
 

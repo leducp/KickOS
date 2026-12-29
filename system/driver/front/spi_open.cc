@@ -19,31 +19,19 @@ namespace
 {
     namespace engine = kickos::spi::engine;
 
-    // The select can wait for frames an earlier transfer left in the controller, past `until`.
-    int32_t select_by(struct kos_spi_device* d, kos_monotonic_t until)
-    {
-        int32_t const rc = engine::select(d);
-        if (rc == 0 and until.ns <= kos_monotonic_now().ns)
-        {
-            engine::release(d);
-            return -KOS_ETIMEDOUT;
-        }
-        return rc;
-    }
-
     int32_t transfer(struct kos_spi_device* d, struct kos_bus_seg const*, uint8_t, unsigned char* buf,
-                     uint32_t len, kos_monotonic_t until)
+                     uint32_t len)
     {
         bool const alone = d->bus->held == nullptr;
         if (alone)
         {
-            int32_t const rc = select_by(d, until);
+            int32_t const rc = engine::select(d);
             if (rc != 0)
             {
                 return rc;
             }
         }
-        int32_t const rc = engine::clock(d, buf, len, until, alone);
+        int32_t const rc = engine::clock(d, buf, len, alone);
         if (alone or rc != 0)
         {
             engine::release(d);
@@ -57,7 +45,14 @@ namespace
 
     int32_t begin(struct kos_spi_device* d, kos_monotonic_t until)
     {
-        return select_by(d, until);
+        // The select can wait for frames an earlier transfer left in the controller, past `until`.
+        int32_t const rc = engine::select(d);
+        if (rc == 0 and until.ns <= kos_monotonic_now().ns)
+        {
+            engine::release(d);
+            return -KOS_ETIMEDOUT;
+        }
+        return rc;
     }
 
     int32_t end(struct kos_spi_device* d, kos_monotonic_t until)

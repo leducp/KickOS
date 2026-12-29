@@ -87,7 +87,7 @@ static_assert(sizeof(struct kos_bus_req) + sizeof(struct kos_bus_seg) > sizeof(s
               "move would be an ASCENDING overlapping copy and would read bytes it has "
               "already overwritten");
 inline int32_t serve_transfer(struct kos_spi_device* dev, struct kos_bus_req const& req, unsigned char* buf,
-                              size_t n, kos_monotonic_t until)
+                              size_t n)
 {
     if (req.nseg < 1u or req.nseg > KOS_BUS_SEG_MAX)
     {
@@ -122,7 +122,29 @@ inline int32_t serve_transfer(struct kos_spi_device* dev, struct kos_bus_req con
     // RX overwrites the gathered TX data after the reply header.
     unsigned char* work = buf + sizeof(struct kos_bus_rsp);
     mem_copy(work, buf + framing, total);
-    return kos_spi_transfer(dev, seg, req.nseg, work, total, until);
+    return kos_spi_transfer(dev, seg, req.nseg, work, total);
+}
+
+// Gives the bus to the client of `badge`, to the deadline after the header in `buf`.
+inline int32_t serve_begin(Hold& hold, struct kos_spi_device const& dev, uint32_t badge, unsigned char const* buf,
+                           size_t n)
+{
+    struct kos_bus_deadline deadline;
+    if (n < sizeof(struct kos_bus_req) + sizeof(deadline))
+    {
+        return -KOS_EINVAL;
+    }
+    mem_copy(&deadline, buf + sizeof(struct kos_bus_req), sizeof(deadline));
+    kos_monotonic_t until = {};
+    until.ns = static_cast<int64_t>((static_cast<uint64_t>(deadline.hi) << 32) | deadline.lo);
+    hold.dev = dev;
+    int32_t const rc = kos_spi_begin(&hold.dev, until);
+    if (rc == 0)
+    {
+        hold.badge = badge;
+        hold.until = until;
+    }
+    return rc;
 }
 
 // Handle one request in place and return its response length. While `hold` is active, the request came on
@@ -153,18 +175,13 @@ inline size_t serve_one(struct kos_spi_bus* bus, Hold& hold, uint32_t badge, uns
             rc = -KOS_EACCES;
         }
     }
-    kos_monotonic_t until = {};
-    if (rc == 0)
-    {
-        until.ns = static_cast<int64_t>((static_cast<uint64_t>(req.until_hi) << 32) | req.until_lo);
-    }
 
     if (hold.active())
     {
         // On the device of the begin, whatever setting the request names.
         if (rc == 0 and req.op == KOS_BUS_OP_XFER)
         {
-            rc = serve_transfer(&hold.dev, req, buf, n, until);
+            rc = serve_transfer(&hold.dev, req, buf, n);
         }
         else if (rc == 0 and req.op == KOS_BUS_OP_END)
         {
@@ -194,7 +211,7 @@ inline size_t serve_one(struct kos_spi_bus* bus, Hold& hold, uint32_t badge, uns
         }
         else if (req.op == KOS_BUS_OP_XFER)
         {
-            rc = serve_transfer(&dev, req, buf, n, until);
+            rc = serve_transfer(&dev, req, buf, n);
         }
         else if (req.op == KOS_BUS_OP_CONFIG)
         {
@@ -203,13 +220,7 @@ inline size_t serve_one(struct kos_spi_bus* bus, Hold& hold, uint32_t badge, uns
         }
         else if (req.op == KOS_BUS_OP_BEGIN)
         {
-            hold.dev = dev;
-            rc = kos_spi_begin(&hold.dev, until);
-            if (rc == 0)
-            {
-                hold.badge = badge;
-                hold.until = until;
-            }
+            rc = serve_begin(hold, dev, badge, buf, n);
         }
         else
         {

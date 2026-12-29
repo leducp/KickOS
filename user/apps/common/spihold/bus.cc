@@ -2,8 +2,9 @@
 // Copyright (c) 2026 Philippe Leduc
 //
 // The SPI service over an engine in software and one device. The device answers what it saw: its clock's
-// rate, and how many bytes came since its chip select fell. Three commands stand for a device that never
-// answers and for a bug in the driver, inside a transfer or between two. A second thread has that last one.
+// rate, and how many bytes came since its chip select fell. Four commands stand for a slow clock, for a
+// controller that stops and for a bug in the driver, inside a transfer or between two. A second thread has
+// that last one.
 
 #include <kickos/driver/declared/spihold_bus.h>
 #include <kickos/driver/spi.h>
@@ -34,7 +35,7 @@ namespace
     }
 
     int32_t transfer(struct kos_spi_device* d, struct kos_bus_seg const*, uint8_t, unsigned char* buf,
-                     uint32_t len, kos_monotonic_t until)
+                     uint32_t len)
     {
         if (d->bus->held == nullptr)
         {
@@ -42,8 +43,11 @@ namespace
         }
         if (buf[0] == spihold::STALL)
         {
-            kos_sleep_until(until);
-            return -KOS_ETIMEDOUT;
+            return -KOS_EIO;
+        }
+        if (buf[0] == spihold::LONG)
+        {
+            kos_sleep_for(kos_ms(spihold::LONG_MS));
         }
         if (buf[0] == spihold::CRASH)
         {

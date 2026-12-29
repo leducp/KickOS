@@ -60,8 +60,7 @@ namespace
             unsigned char buf[8] = {0};
             struct kos_bus_seg seg = {static_cast<uint16_t>(KOS_SPI_XFER_MAX + 1), 0u, 0u};
             int32_t const n =
-                kos_spi_transfer(&dev, &seg, 1u, buf, static_cast<uint32_t>(KOS_SPI_XFER_MAX) + 1u,
-                                 kickos::apps::spi_loopback::deadline());
+                kos_spi_transfer(&dev, &seg, 1u, buf, static_cast<uint32_t>(KOS_SPI_XFER_MAX) + 1u);
             int32_t rc = 0;
             if (n != -KOS_EINVAL)
             {

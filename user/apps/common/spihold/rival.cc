@@ -47,19 +47,16 @@ namespace
     int32_t intrude(struct kos_spi_bus const* bus)
     {
         unsigned char msg[sizeof(struct kos_bus_req) + sizeof(struct kos_bus_seg) + 1u] = {};
-        kos_monotonic_t const until = spihold::in_ms(100);
         struct kos_bus_req req = {};
         req.proto = KOS_BUS_SPI;
         req.op = KOS_BUS_OP_XFER;
         req.device = KOS_SPI_CS_NONE;
         req.nseg = 1u;
         req.hz = 1000000u;
-        req.until_lo = static_cast<uint32_t>(until.ns);
-        req.until_hi = static_cast<uint32_t>(static_cast<uint64_t>(until.ns) >> 32);
         struct kos_bus_seg const seg = {1u, 0u, 0u};
         mem_copy(msg, &req, sizeof(req));
         mem_copy(msg + sizeof(req), &seg, sizeof(seg));
-        int32_t const rc = kos_call(bus->hold, msg, sizeof(msg), sizeof(msg), until);
+        int32_t const rc = kos_call(bus->hold, msg, sizeof(msg), sizeof(msg), spihold::in_ms(100));
         if (rc < 0)
         {
             return rc;
@@ -99,7 +96,7 @@ int main(int, char**)
         }
         if (order == spihold::ALONE)
         {
-            last.rc = spihold::transfer(&device, 0u, 900);
+            last.rc = spihold::transfer(&device);
         }
         if (order == spihold::INTRUDE)
         {
