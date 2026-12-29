@@ -154,6 +154,22 @@ target_include_directories(drv_spi_pl022 BEFORE PRIVATE "${PROJECT_SOURCE_DIR}/t
                            "${CMAKE_CURRENT_SOURCE_DIR}/seam" "${_pico_include}")
 target_compile_definitions(drv_spi_pl022 PRIVATE KICKOS_CHIP_NAMESPACE=kickos::rp2040)
 
+# The DW_apb_i2c engine behind the I2C class front, as the CV1800B seats it, over a model of one
+# controller driving the shared wire of tests/unit/common and the Milk-V Duo's own board rows. seam/ is
+# searched first: its MMIO accessors call the model. HOST-ONLY: dw_i2c_engine.cc defines public kos_*
+# names.
+kickos_chip_headers(cv1800b milkv-duo rv64imac _duo_include _duo_generated)
+kickos_add_unit_test(NAME drv_dw_i2c_engine
+  SOURCES dw_i2c_engine.cc dw_i2c/dw_i2c_model.cc ${KICKOS_CHIP_HEADERS_milkv-duo}
+          "${PROJECT_SOURCE_DIR}/system/driver/dw_i2c/dw_i2c.cc"
+          "${PROJECT_SOURCE_DIR}/system/driver/front/i2c_front.cc"
+  INCLUDES "${_duo_generated}" "${PROJECT_SOURCE_DIR}/arch/riscv/chip/cv1800b"
+           "${PROJECT_SOURCE_DIR}/system/driver/cv1800b/i2c" "${PROJECT_SOURCE_DIR}/tests/unit/common"
+           "${PROJECT_SOURCE_DIR}/user/include" "${PROJECT_SOURCE_DIR}/system/include"
+           "${PROJECT_BINARY_DIR}/generated/include")
+target_include_directories(drv_dw_i2c_engine BEFORE PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/seam")
+target_compile_definitions(drv_dw_i2c_engine PRIVATE KICKOS_CHIP_NAMESPACE=kickos::cv1800b)
+
 # The K64F UART backend's close, opens and receive errors over a host buffer for its window, whose
 # S1 receive flags clear the way the part clears them (seam/).
 # HOST-ONLY: uart_k64_close.cc defines public kos_* names.

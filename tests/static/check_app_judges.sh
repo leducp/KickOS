@@ -215,6 +215,15 @@ tests/integration/check_rxirq.sh|rxirq.capture||quiet|swap|0x1, high rc -110|0x1
 tests/integration/check_rxirq.sh|rxirq.capture||pass|order|[rxirq] cycle 5:|[rxirq] PASS
 tests/integration/check_rxirq.sh|rxirq.capture||pass|drop|[rxirq] PASS|
 tests/integration/check_rxirq.sh|rxirq.capture||error|after|[rxirq] cycle 5:|[rxirq] FAIL
+tests/integration/check_i2cloop.sh|i2cloop.capture||open|drop|the bus opens|
+tests/integration/check_i2cloop.sh|i2cloop.capture||standard|swap|100 kHz: every step passed|100 kHz: 3 steps failed
+tests/integration/check_i2cloop.sh|i2cloop.capture||errors|swap|the errors: every step passed|the errors: 1 steps failed
+tests/integration/check_i2cloop.sh|i2cloop.capture||fast|swap|400 kHz: every step passed|400 kHz: 13 steps failed
+tests/integration/check_i2cloop.sh|i2cloop.capture||step|drop|a write past the FIFO|
+tests/integration/check_i2cloop.sh|i2cloop.capture||step|last-drop|a write then a read|
+tests/integration/check_i2cloop.sh|i2cloop.capture||error|after|400 kHz: every step passed|[i2cloop] ERROR: 72 the bus closes: got -1, want 0
+tests/integration/check_i2cloop.sh|i2cloop.capture||verdict|drop|[i2cloop] PASS|
+tests/integration/check_i2cloop.sh|i2cloop.capture||fault|after|[i2cloop] PASS|=== THREAD FAULT === thread 'target' killed, system continues
 tests/integration/check_i2cscan.sh|i2cscan-rx72m.capture||open|swap|open rc 0|open rc -11
 tests/integration/check_i2cscan.sh|i2cscan-rx72m.capture||open|swap|with 4 lines|with 0 lines
 tests/integration/check_i2cscan.sh|i2cscan-rx72m.capture||error|after|open rc 0|[i2cscan] ERROR: 0x50 rc -11

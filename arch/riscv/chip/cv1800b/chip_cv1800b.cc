@@ -23,6 +23,7 @@
 #include <stdint.h>
 
 #include "boot_layout.ld.h"
+#include "i2c_gate.h"
 #include "pinmux.h"
 #include "regs/ns16550.h"
 
@@ -106,6 +107,7 @@ namespace
         r32(UART0_BASE + ns::REG_MCR) = mcr;
     }
 
+    namespace i2c_gate = kickos::cv1800b::i2c_gate;
     namespace pinmux = kickos::cv1800b::pinmux;
 #define KICKOS_CV1800B_PAD_LISTED(id) and pinmux::plan(id, pinmux::GPIO << pinmux::FUNCTION_SHIFT).rc == 0
     static_assert(true KICKOS_CHIP_PINS(KICKOS_CV1800B_PAD_LISTED), "a pin of the chip file has no row in PADS");
@@ -159,8 +161,8 @@ namespace
     constexpr uintptr_t STIMECMPH = STIMECMPL + 4;
     constexpr uint32_t STIMECMP_NEVER = 0xFFFFFFFFu;
 
-    // Without it the core still sees the interrupt a store to the comparator has just withdrawn.
-    void stimecmp_settle(void)
+    // The device accesses so far are over.
+    void device_settle(void)
     {
         __asm volatile("fence iorw, iorw" ::: "memory");
     }
@@ -206,21 +208,22 @@ uint64_t arch_clock_now(void)
 }
 
 // Dividing rather than multiplying keeps a UINT64_MAX deadline from overflowing. The high word is
-// parked first, so no pair of old and new halves is a deadline already past.
+// parked first, so no pair of old and new halves is a deadline already past. Without the settle the
+// core still sees the interrupt the stores have just withdrawn.
 void arch_timer_arm(uint64_t deadline_ns)
 {
     uint64_t const ticks = deadline_ns / NS_PER_TICK;
     r32(STIMECMPH) = STIMECMP_NEVER;
     r32(STIMECMPL) = static_cast<uint32_t>(ticks);
     r32(STIMECMPH) = static_cast<uint32_t>(ticks >> 32);
-    stimecmp_settle();
+    device_settle();
 }
 
 void arch_timer_disarm(void)
 {
     r32(STIMECMPH) = STIMECMP_NEVER;
     r32(STIMECMPL) = STIMECMP_NEVER;
-    stimecmp_settle();
+    device_settle();
 }
 
 bool arch_console_write_sync(char const* buf, size_t n)
@@ -271,6 +274,47 @@ void arch_console_reclaim(void)
     // Last: a task may have given the pins another function.
     pad_write(CONSOLE_TX);
     pad_write(CONSOLE_RX);
+}
+
+// The I2C controllers alone: the other blocks run on what the loader left them.
+uint32_t arch_periph_clock_hz(uintptr_t base)
+{
+    if (i2c_gate::index_of(base) == i2c_gate::COUNT)
+    {
+        return 0;
+    }
+    return i2c_gate::clock_hz(DEV_VA);
+}
+
+int arch_periph_enable(uintptr_t base)
+{
+    if (base == UART0_PA)
+    {
+        return -KOS_EBUSY;
+    }
+    uint32_t const i2c = i2c_gate::index_of(base);
+    if (i2c == i2c_gate::COUNT)
+    {
+        return -KOS_ENOTSUP;
+    }
+    if (not i2c_gate::enable(DEV_VA, i2c))
+    {
+        return -KOS_EIO;
+    }
+    return 0;
+}
+
+// The reset lets go of an I2C bus in the middle of a transfer, a dead holder's included. An access
+// still on its way to the block then hangs the system (datasheet, 3.1.2.5).
+int arch_periph_disable(uintptr_t base)
+{
+    uint32_t const i2c = i2c_gate::index_of(base);
+    if (i2c != i2c_gate::COUNT)
+    {
+        device_settle();
+        i2c_gate::reset(DEV_VA, i2c);
+    }
+    return 0;
 }
 
 // KOS_SYS_PINMUX_SET over the pads the chip file lists (pinmux.h holds the func encoding).
