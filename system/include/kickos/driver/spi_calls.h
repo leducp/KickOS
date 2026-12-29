@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Philippe Leduc
 //
 // What an open SPI bus runs its calls on: the chip's engine, stored by an open
-// (system/driver/front/spi_open.cc), or the messages to a service, stored by a connect
+// (system/driver/front/spi_front.cc), or the messages to a service, stored by a connect
 // (user/src/spi_connect.cc). user/src/spi_calls.cc keeps the state of a transaction and checks the
 // arguments, so each function is reached with an open bus, good segments or a good deadline, and, for
 // `device_open` and `bus_close`, with no transaction open. `bus_close` leaves the handle to its caller,

@@ -60,11 +60,10 @@ enum
 enum
 {
     KOS_DRV_RES_EP = 0,
-    KOS_DRV_RES_HOLD = 1, // a bus service's second endpoint, for the client in a transaction
-    KOS_DRV_RES_NOTIFY = 2,
-    KOS_DRV_RES_LINE0 = 3,
-    KOS_DRV_RES_LINE1 = 4,
-    KOS_DRV_RES_LINE2 = 5
+    KOS_DRV_RES_NOTIFY = 1,
+    KOS_DRV_RES_LINE0 = 2,
+    KOS_DRV_RES_LINE1 = 3,
+    KOS_DRV_RES_LINE2 = 4
 };
 
 static_assert(sizeof(kos_driver_instance::lines) / sizeof(kos_driver_line) == KOS_DRV_LINES_MAX,
@@ -128,7 +127,7 @@ constexpr uint32_t KOS_DRV_READY_SERVICE = 2u;
 
 struct Descriptor
 {
-    char const* tag;         // "[k64dspi] ", prefixed to every diagnostic this bring-up prints
+    char const* tag;         // "[rpusb] ", prefixed to every diagnostic this bring-up prints
     // 0 = no ring block, no arena allocation, no self-grant. The block is the task's shared
     // region and every thread of this driver sees all of it, whatever its arg: a task owns
     // exactly one Domain and a member may bring no grant of its own. Keep here only state the
@@ -394,20 +393,9 @@ constexpr bool valid_l5(Descriptor const& d)
     return true;
 }
 
-// L6. Two receivers on the request endpoint, or none, or a hold endpoint another thread than its receiver has.
+// L6. Two receivers on the request endpoint, or none.
 constexpr bool valid_l6(Descriptor const& d)
 {
-    for (uint8_t i = 0; i < d.thread_count; i++)
-    {
-        for (uint8_t j = 0; j < d.threads[i].cap_count; j++)
-        {
-            if (d.threads[i].caps[j].resource == KOS_DRV_RES_HOLD
-                and (i != ep_holder(d) or d.threads[i].caps[j].rights != KOS_CAP_WAIT))
-            {
-                return false;
-            }
-        }
-    }
     return ep_holder_count(d) == 1u;
 }
 
@@ -540,14 +528,13 @@ constexpr bool valid_l13(Descriptor const& d)
 
 // ---------------------------------------------------------------------------------
 // The entry thread's capability layout. A token is what a capability of the layout names: the
-// endpoint, the hold endpoint, the unbadged notification, the badged doorbell copy of it, or line k.
+// endpoint, the unbadged notification, the badged doorbell copy of it, or line k.
 enum
 {
     KOS_DRV_TOK_EP = 0,
-    KOS_DRV_TOK_HOLD = 1,
-    KOS_DRV_TOK_NOTIFY = 2,
-    KOS_DRV_TOK_DOORBELL = 3,
-    KOS_DRV_TOK_LINE0 = 4,
+    KOS_DRV_TOK_NOTIFY = 1,
+    KOS_DRV_TOK_DOORBELL = 2,
+    KOS_DRV_TOK_LINE0 = 3,
     KOS_DRV_TOK_COUNT = KOS_DRV_TOK_LINE0 + KOS_DRV_LINES_MAX,
     KOS_DRV_TOK_NONE = 0xFF
 };
@@ -670,10 +657,9 @@ constexpr bool valid(Descriptor const& d)
 }
 
 // ---------------------------------------------------------------------------------
-// NOT a leg of valid(): the cap layout of a driver over usb_cdc_service.h, which one over
-// spi_service.h does not have. A ring plus a doorbell, one service thread receiving on caps[0]
-// and ringing its BADGED notification copy at caps[1], and one IRQ thread bound to that
-// notification at its own caps[0] with the lines it services at caps[1..].
+// NOT a leg of valid(): the cap layout of a driver over usb_cdc_service.h. A ring plus a doorbell,
+// one service thread receiving on caps[0] and ringing its BADGED notification copy at caps[1], and
+// one IRQ thread bound to that notification at its own caps[0] with the lines it services at caps[1..].
 //
 // `ready_offset` and `block_size` are the CALLER's class constants: a descriptor writing
 // either as a literal is what the first arm refuses.
@@ -846,7 +832,7 @@ inline bool ready_wait(Latch* latch)
 
 // The catalogue states what the init creates for a start from the build's declaration of it.
 static_assert(KICKOS_DRIVER_ENDPOINTS == 1 and KICKOS_DRIVER_NOTIFICATIONS == 1,
-              "a start takes one endpoint, one more for a bus service, and one notification for a driver that uses one");
+              "a start takes one endpoint, and one notification for a driver that uses one");
 
 // The bring-up, run by the driver task's entry thread, which is thread 0 and holds the layout
 // layout_of(d) states. Returns a negative failure code having spawned nothing, after printing its

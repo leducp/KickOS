@@ -12,7 +12,7 @@
 // A task may hold several buses open at once, of both kinds, each through its own kos_spi_bus: no state
 // is kept outside that object and the devices opened on it.
 //
-// ONE ENGINE PER IMAGE. The chip's packaged SPI driver carries the opens and the engine, which a program
+// ONE ENGINE PER IMAGE. An archive of the chip carries the opens and the engine, which a program
 // links by naming the class (kickos_link_class_backends). The connect and the calls are in the user
 // library, so a program that only connects names nothing, and runs on a chip with no SPI engine too.
 
@@ -51,13 +51,10 @@ extern "C"
     // The bus's identity is an argument of the open, never a field here.
     struct kos_spi_bus_config
     {
-        kos_cap_t irq;  // the pacing IRQ cap, KOS_CAP_NONE when the engine polls
-        // The notification that line signals, and the bit it signals there. Both are
-        // meaningless when `irq` is KOS_CAP_NONE: the engine then never blocks.
-        kos_cap_t notify;
-        uint32_t notify_bit;
-        // Which of its device's lines `irq` is, for an engine that routes its events onto one.
-        uint32_t irq_index;
+        // The bits the lines of the bus raise in the notification the calling thread has bound
+        // (kos_notify_bind): bit i where the bus is the i-th entry of the task's `watches`. A transfer
+        // waits for any of them and takes it. An engine that polls needs none: leave it 0.
+        uint32_t events;
     };
 
     // IMPLEMENTATION-PRIVATE: what the bus runs its calls on.
@@ -75,9 +72,7 @@ extern "C"
         kos_cap_t ep;    // the endpoint of the service, for a served bus
         kos_cap_t hold;  // the one it takes a transaction's transfers on, KOS_CAP_NONE for none
         void const* board; // IMPLEMENTATION-PRIVATE: the engine's board device row, or null
-        kos_cap_t irq;
-        kos_cap_t notify;
-        uint32_t notify_bit;
+        uint32_t events; // kos_spi_bus_config.events, for an own bus
         // IMPLEMENTATION-PRIVATE: the open transaction. Its device, null for none, its deadline, and the
         // error that ended it before its kos_spi_end, 0 while it runs.
         struct kos_spi_device* held;
@@ -114,14 +109,15 @@ extern "C"
     // Only the task's entry thread opens by name.
     //
     // The engine does its whole bring-up here, so the caller already holds the window grant and, where the
-    // engine is interrupt-paced, the line cap.
+    // engine is interrupt-paced, has bound the notification its lines raise. The open arms those lines first,
+    // so no event of the controller comes before its line is armed. It takes the bits of `events` that are up.
     //
-    //   -KOS_EINVAL   a null argument, or a line or notification the engine needs and was not handed or
-    //                 cannot bind.
+    //   -KOS_EINVAL   a null argument, or no `events` for an engine that waits on them.
     //   -KOS_ENOENT   a name no SPI row of the board carries.
     //   -KOS_EACCES   a row whose raw device the caller does not hold, or one of its pins, or the port of
     //                 a GPIO chip select that the engine drives itself.
-    //   -KOS_EPERM    a bring-up store the platform refused or discarded.
+    //   -KOS_EPERM    `events` in a thread that has bound no notification, or a bring-up store the platform
+    //                 refused or discarded.
     //   -KOS_EBUSY    a block the kernel holds.
     //   -KOS_EIO      a block that never left reset, or never finished the frames a dead driver left.
     //   -KOS_ENOTSUP  a block the chip cannot gate.
@@ -130,13 +126,12 @@ extern "C"
     int32_t kos_spi_bus_open(struct kos_spi_bus* b, char const* name,
                              struct kos_spi_bus_config const* cfg);
 
-    // kos_spi_bus_open for a thread handed its window by its spawn, as every packaged driver's
-    // is. `window` is the place of the controller's device window in the calling thread's spawn list,
-    // as kos_window_get takes it: -KOS_EBADF for a place that holds none, or one shorter than the
-    // engine's register block. `device` is that window's /raw path, which
-    // finds the board device for an engine that reads one, which muxes the pins it wires and
-    // answers -KOS_ENOENT for a path no board device is over; null for a device no board entry
-    // wires. A refusal but one for a null `b` or `cfg` leaves the handle closed.
+    // kos_spi_bus_open for a thread handed its window by its spawn. `window` is the place of the controller's
+    // device window in the calling thread's spawn list, as kos_window_get takes it: -KOS_EBADF for a place that
+    // holds none, or one shorter than the engine's register block. `device` is that window's /raw path, which
+    // finds the board device for an engine that reads one, which muxes the pins it wires and answers
+    // -KOS_ENOENT for a path no board device is over; null for a device no board entry wires. A refusal but one
+    // for a null `b` or `cfg` leaves the handle closed.
     int32_t kos_spi_bus_open_window(struct kos_spi_bus* b, uint32_t window, char const* device,
                                     struct kos_spi_bus_config const* cfg);
 

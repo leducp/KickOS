@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Philippe Leduc
 //
 // K64F/DSPI0 silicon validation through the SPI class <kickos/driver/spi.h>, run by the task's
-// entry over the grants its composition hands it: in `k64dspi` a use of the packaged service's
+// entry over the grants its composition hands it: in `k64dspi` a use of the `spi` program's
 // /dev/spi0, in `k64dspi_own` (K64DSPI_LOCAL) DSPI0's window.
 //
 // Two build modes over the same bus:
@@ -31,17 +31,25 @@ namespace
     // The board device's one chip select: D9, PTC4.
     constexpr uint8_t D9 = 0u;
 
+    // Which of the two calls gave the bus, for the judge.
+    void reached(char const* call, int32_t rc)
+    {
+        char s[48];
+        ksnprintf(s, sizeof(s), "[k64dspi] %s rc=%d\n", call, static_cast<int>(rc));
+        kos::print(s);
+    }
+
     // Open the bus and issue the one device handle this app uses. Returns the achieved bit
     // clock, or a negative kos_errno; *dev is valid on success only.
     int32_t open_device(struct kos_spi_bus* bus, struct kos_spi_device* dev, uint32_t hz, uint8_t cs)
     {
 #if K64DSPI_LOCAL
-        struct kos_spi_bus_config bcfg = {};
-        bcfg.irq = KOS_CAP_NONE; // the DSPI pump polls its FIFOs
-        bcfg.notify = KOS_CAP_NONE;
+        struct kos_spi_bus_config const bcfg = {}; // the engine polls its FIFOs
         int32_t const brc = kos_spi_bus_open(bus, "/dev/spi0", &bcfg);
+        reached("bus open", brc);
 #else
         int32_t const brc = kos_spi_bus_connect(bus, "/dev/spi0");
+        reached("bus connect", brc);
 #endif
         if (brc < 0)
         {

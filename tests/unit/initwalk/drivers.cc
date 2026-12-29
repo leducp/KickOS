@@ -15,7 +15,7 @@ extern "C"
         return -1;
     }
 
-    int xmc_spi0_start(struct kos_driver_start const*)
+    int packsvc_start(struct kos_driver_start const*)
     {
         return -1;
     }

@@ -12,14 +12,13 @@
    mmu     enforce
    uaccess sum clear
    sched   tickless
-   build   2026-12-29 09:32:31 +0100
-   app     spiloop Dec 28 2026 22:54:34 +0100
-   commit  f6d0cd0bc-dirty
+   build   2026-12-29 20:00:26 +0100
+   app     spiloop Dec 29 2026 17:34:11 +0100
+   commit  16cd77fcd
    heap    64 KiB available
    kstack  4096 B x 3 = 12288 B
 
-[dwssi] SPI service up (IRQ-paced FIFO)
-[spiloop] bus open: PASS
+[spiloop] bus connect: PASS
 [spiloop] bit clock 997340 Hz
 [spiloop] device open: PASS
 [spiloop] single-byte loopback: PASS

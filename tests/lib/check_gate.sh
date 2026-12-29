@@ -20,8 +20,6 @@
 #   after               finds a line whole or, with `part`, carried within one;
 #   log_holds           holds every literal it is given or fails, so a poll waiting on them ends;
 #   require_root_depth  reads the last figure and refuses it unreadable;
-#   require_drivers_up  takes each packaged driver's up line, as its source prints it, before a
-#                       given line, and refuses a driver whose source prints none;
 #   image_raw_set       names the object each image's own link wrote, beside the image object
 #                       a link map loads, and refuses a map whose image has none beside it.
 #
@@ -247,36 +245,6 @@ if depth "root: stack high water 7900 of 8192, 100 free above the thread-local b
     bad "require_root_depth passes a figure under KICKOS_MIN_STACK_SIZE"
 fi
 
-# --- require_drivers_up ---------------------------------------------------------------------
-SYSTEM="$TMP/system.yaml"
-printf 'tasks:\n  - name: console\n    program: uart\n  - name: spi0\n    driver: xmcssc\n  - name: app\n    program: main\n' > "$SYSTEM"
-SSC_UP='[xmcssc] SPI service up (SSC, IRQ-paced, HW CS on SELO0)'
-# Whether `require_drivers_up <system> <before>` passes over <capture>, in a subshell.
-up() { # <capture> <before> [<system>]
-    (
-        OUT="$1"
-        require_drivers_up "${3:-$SYSTEM}" "$2"
-    ) >/dev/null 2>&1
-}
-up "$SSC_UP
-sensor: 1" 2 || bad "require_drivers_up misses the driver's up line ahead of the first reading"
-if up "sensor: 1" 1; then
-    bad "require_drivers_up passes a capture missing xmcssc's up line"
-fi
-if up "sensor: 1
-$SSC_UP" 1; then
-    bad "require_drivers_up passes an up line after the first reading"
-fi
-if up "[xmcssc] SPI service up
-sensor: 1" 2; then
-    bad "require_drivers_up passes an up line cut short of what xmcssc's source prints"
-fi
-printf 'tasks:\n  - name: console\n    driver: kos_no_driver\n' > "$TMP/none.yaml"
-if up "[kos_no_driver] device up (IRQ TX/RX)
-sensor: 1" 2 "$TMP/none.yaml"; then
-    bad "require_drivers_up passes a driver whose source prints no up line"
-fi
-
 # --- require_one_way_each -------------------------------------------------------------------
 # <image> <symbol>...: what the stand-in nm below prints for one linked program.
 mkdir -p "$TMP/two.kimg"
@@ -335,5 +303,5 @@ fi
 [ "$rc" -eq 0 ] || exit 1
 echo "PASS: boot_bound charges every boot to its TIMEOUT, a subshell leaves its parent's scratch
   directory, a silence bound stops only a quiet run, no emulator outlives its test, and after,
-  log_holds, require_root_depth, require_drivers_up and image_raw_set read the planted inputs as
+  log_holds, require_root_depth and image_raw_set read the planted inputs as
   the witnesses need"

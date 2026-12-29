@@ -14,8 +14,8 @@
 #     in file order, and one waiting on a server is skipped and revisited;
 #   * a device window or interrupt line held by two tasks, and the board's console device
 #     granted to any task but the one `stdout` names;
-#   * a use of a bus service that names no `chip_selects`, or one the board does not wire to it;
-#   * a use of a service whose driver checks rights that names none of them;
+#   * a use of a bus that names no `chip_selects` where another use of it does, and one the board does not
+#     wire to it;
 #   * `restart` on the task `ends` names, whose one exit ends the system;
 #   * a grant the platform cannot enforce, unless the limitation the chip file names is listed
 #     under `accepts`;
@@ -72,14 +72,18 @@ tasks:
     ceiling: 12
     accepts: [coarse_gate]
 
-  # A packaged driver. `lines` binds each line role its exported metadata declares, `irq` alone here;
-  # admission refuses an unbound role.
+  # The SPI bus service, a program shipped with the kernel package too, over the module's other channel and
+  # another of its lines.
   - name: spi0
-    driver: xmcssc
+    program: spi
+    args: [/dev/spi0, /dev/spi0]
     devices: [/raw/usic0/ch1]
+    watches: [/dev/spi0]
     lines: { irq: /raw/usic0/sr1 }
     serves: /dev/spi0
+    stack: 4096
     priority: 11
+    ceiling: 11
     restart: { max: 3 }
     accepts: [coarse_gate]
 

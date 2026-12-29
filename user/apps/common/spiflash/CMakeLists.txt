@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: CECILL-C
 # Copyright (c) 2026 Philippe Leduc
 
-# A serial flash on /dev/spi0: behind the packaged PL022 service, and driven by the program itself
+# A serial flash on /dev/spi0: behind the `spi` program, and driven by the program itself
 # (tests/integration/check_spiflash.sh).
 add_executable(spiflash main.cc)
 target_compile_definitions(spiflash PRIVATE SPIFLASH_LOCAL=0)

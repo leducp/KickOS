@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// The K64F DSPI engine of the SPI class (../../front/spi_engine.h): the block bring-up plus the
+// The K64F DSPI engine of the SPI class (../front/spi_engine.h): the block bring-up plus the
 // polled full-duplex FIFO engine, for a thread that ALREADY HOLDS the DSPI register window and the
 // window of each port a chip select is on, and whose task holds the pins the board file wires to
 // that DSPI, which the open muxes.
@@ -14,7 +14,7 @@
 // Register addresses / bit fields are clean-room from the K64 Sub-Family Reference Manual;
 // "RM ch.NN" are its printed chapters.
 
-#include "../../front/spi_engine.h"
+#include "../front/spi_engine.h"
 
 #include <kickos/driver/board_lookup.h>
 #include <kickos/driver/gpio.h>
@@ -256,7 +256,7 @@ namespace kickos::spi::engine
 {
 
 int32_t bus_open_window(struct kos_spi_bus* b, uint32_t window, char const* device,
-                        struct kos_spi_bus_config const* cfg)
+                        struct kos_spi_bus_config const*)
 {
     uintptr_t const regs = kos_device_block_regs(window, REGS_EXTENT);
     if (regs == 0u)
@@ -293,7 +293,6 @@ int32_t bus_open_window(struct kos_spi_bus* b, uint32_t window, char const* devi
     b->regs = regs;
     b->window = static_cast<uint16_t>(window);
     b->board = row;
-    b->irq = cfg->irq; // the pump polls; recorded so the POD carries what it was opened with
 
     // MCR resets to 0x0000_4001 (MDIS=1, HALT=1): the first write clears MDIS, flushes both
     // FIFOs and sets master, the second releases HALT. CTAR0 keeps its reset value until a

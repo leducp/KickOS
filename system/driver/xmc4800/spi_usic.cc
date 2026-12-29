@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// The XMC4800 USIC SSC engine of the SPI class (../../front/spi_engine.h): the whole channel
+// The XMC4800 USIC SSC engine of the SPI class (../front/spi_engine.h): the whole channel
 // bring-up plus the IRQ-paced transaction engine, for a thread that ALREADY HOLDS a channel's
-// register window and a service-request line cap of its module.
+// register window and is notified of a service-request line of its module.
 //
 // THE DATA PATH IS INTERNAL LOOP-BACK (DX0 = own transmitter, input "G", RM 18.2.3.5), so
 // rx == tx on-chip and SELO0 is armed but never routed to a pin. A board that wires this
@@ -23,16 +23,16 @@
 // (V1.3, 2016-07); no XMCLib/DAVE/CMSIS vendor source. "RM p.NN" are the manual's printed
 // pages, "RM n.n.n" its printed section numbers.
 
-#include "../../front/spi_engine.h"
+#include "../front/spi_engine.h"
 
 #include <kickos/driver/board_lookup.h>
+#include <kickos/driver/held_line.h>
 #include <kickos/driver/spi.h>
 #include <kickos/driver/window.h> // kos_device_block_regs
 
 #include <kickos/io/mmio.h> // r32
-#include <kickos/sys.h>     // kos_periph_enable, kos_periph_reg_write, kos_periph_clock_hz, kos_notify_wait, ack
+#include <kickos/sys.h>     // kos_periph_enable, kos_periph_reg_write, kos_periph_clock_hz, kos_notify_wait
 #include <kickos/sys/errno.h>
-#include <kickos/sys/table.h> // KOS_TABLE_NONE
 
 #include <board_devices.h>
 #include <regs/usic.h>
@@ -127,6 +127,29 @@ namespace
         return 0;
     }
 
+    // Waits for the word in the shifter: 0 once it is received, or -KOS_ETIMEDOUT past `bound`, or what the
+    // wait refused. A bit may be up with no word: an event that raced an expiry, or another source of it.
+    int wait_word(struct kos_spi_bus const* b, kos_duration_t bound)
+    {
+        kos_monotonic_t const until = kos_after(kos_monotonic_now(), bound);
+        while (true)
+        {
+            int const waited = kos_notify_wait(b->events, until, nullptr);
+            if ((r32(b->regs + ru::off::PSR) & (ru::PSR_RIF | ru::PSR_AIF)) != 0u)
+            {
+                return 0;
+            }
+            if (waited != 0)
+            {
+                return waited;
+            }
+            if (until.ns <= kos_monotonic_now().ns)
+            {
+                return -KOS_ETIMEDOUT;
+            }
+        }
+    }
+
     // A dropped store leaves the register at its previous value with NO fault, so the
     // read-back is the only evidence either way.
     bool priv_write_verify(struct kos_spi_bus const* b, uintptr_t offset, uint32_t value,
@@ -185,27 +208,14 @@ namespace kickos::spi::engine
 int32_t bus_open_window(struct kos_spi_bus* b, uint32_t window, char const* device,
                         struct kos_spi_bus_config const* cfg)
 {
-    if (cfg->irq == KOS_CAP_NONE)
+    if (cfg->events == 0u)
     {
-        return -KOS_EINVAL; // the engine blocks on the per-word RX-complete line
-    }
-    if (cfg->notify == KOS_CAP_NONE)
-    {
-        return -KOS_EINVAL; // a line with nowhere to raise is a line nothing can arm
-    }
-    if (cfg->irq_index > ru::INPR_SR_LAST)
-    {
-        return -KOS_EINVAL;
+        return -KOS_EINVAL; // the engine waits for the receive event of each word
     }
     uintptr_t const win = kos_device_block_regs(window, REGS_EXTENT);
     if (win == 0u)
     {
         return -KOS_EBADF;
-    }
-    // Bind the object the line signals to the thread that opens and uses the bus.
-    if (kos_notify_bind(cfg->notify) != 0)
-    {
-        return -KOS_EINVAL;
     }
     // The module is held in reset after a start-up (RM 18.10).
     int32_t const enabled = kos_periph_enable(window);
@@ -216,9 +226,7 @@ int32_t bus_open_window(struct kos_spi_bus* b, uint32_t window, char const* devi
     struct kos_spi_bus found = {};
     found.regs = win;
     found.window = static_cast<uint16_t>(window);
-    found.irq = cfg->irq;
-    found.notify = cfg->notify;
-    found.notify_bit = cfg->notify_bit;
+    found.events = cfg->events;
     if (device != nullptr)
     {
         found.board = kickos::driver::board_device_over(board::devices, board::device_count, device);
@@ -263,9 +271,9 @@ int32_t bus_open_window(struct kos_spi_bus* b, uint32_t window, char const* devi
     // config must be done while CCR.MODE=0 (RM p.18-57).
     r32(win + ru::off::DX0CR) = ru::DX0CR_INSW | ru::DX0CR_DSEL_G;
 
-    // Receive / alternative-receive interrupts to the service request `irq` is.
-    r32(win + ru::off::INPR) =
-        (cfg->irq_index << ru::INPR_RINP_SHIFT) | (cfg->irq_index << ru::INPR_AINP_SHIFT);
+    // Receive / alternative-receive interrupts to the first of the module's service requests the task holds.
+    uint32_t const line = kickos::driver::held_line(device);
+    r32(win + ru::off::INPR) = (line << ru::INPR_RINP_SHIFT) | (line << ru::INPR_AINP_SHIFT);
 
     if (not priv_write_verify(&found, ru::off::CCR, CCR_WORD, 0xFFFFFFFFu))
     {
@@ -384,8 +392,6 @@ int32_t clock(struct kos_spi_device* d, unsigned char* buf, uint32_t len, bool l
 {
     struct kos_spi_bus const* const b = d->bus;
     uintptr_t const win = b->regs;
-    kos_cap_t const irq = b->irq;
-    uint32_t const note_bit = 1u << b->notify_bit;
     bool const framed = d->cs != KOS_SPI_CS_NONE;
     kos_duration_t const bound = word_bound(d->hz);
 
@@ -409,15 +415,10 @@ int32_t clock(struct kos_spi_device* d, unsigned char* buf, uint32_t len, bool l
 
         r32(win + ru::off::TBUF0) = static_cast<uint32_t>(buf[i]) & 0xFFu; // TDV=1 -> clock one frame
 
-        // The wait rearms the line itself, so the ack below is the EARLY rearm and not the only
-        // one. A failed wait whose word did land, its event racing the expiry, is still progress.
-        int const waited = kos_notify_wait(note_bit, kos_after(kos_monotonic_now(), bound), nullptr);
-        if (waited != 0 and (r32(win + ru::off::PSR) & (ru::PSR_RIF | ru::PSR_AIF)) == 0u)
+        int const waited = wait_word(b, bound);
+        if (waited != 0)
         {
             int32_t const stopped = stop_channel(b);
-            // A word landing between the expiry and the stop banked a bit the next transfer
-            // would take for its own first word.
-            (void)kos_notify_wait(note_bit, KOS_POLL, nullptr);
             if (stopped != 0)
             {
                 return stopped;
@@ -430,15 +431,8 @@ int32_t clock(struct kos_spi_device* d, unsigned char* buf, uint32_t len, bool l
         }
         buf[i] = static_cast<unsigned char>(r32(win + ru::off::RBUF) & 0xFFu); // read releases RBUF
 
-        // W1C AIF/RIF BEFORE re-arm: an un-cleared level re-asserts the line on unmask and
-        // storms it.
+        // Left set, they would tell the next word's wait that its word is there.
         r32(win + ru::off::PSCR) = PSCR_CLEAR_RX;
-        if (waited != 0)
-        {
-            // The late event banked its bit after the expiry; left, the next word's wait takes it.
-            (void)kos_notify_wait(note_bit, KOS_POLL, nullptr);
-        }
-        kos_irq_ack(irq); // unmask the line (flag already clear -> no storm)
     }
 
     return 0;

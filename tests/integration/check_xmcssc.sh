@@ -3,8 +3,8 @@
 # Copyright (c) 2026 Philippe Leduc
 #
 # A silicon capture of xmcssc (user/apps/xmc4800-relax/xmcssc): the client's SSC transfers through
-# the bus, every case passing and the loopback verdict, with no panic. They come after the packaged
-# xmcssc's up line (`service`), or with no such line where the client drives the channel itself (`own`).
+# the bus, every case passing and the loopback verdict, with no panic. The client connected to that bus
+# (`service`), or opened it and drives the channel itself (`own`).
 #
 #   KOS_CAPTURE=<log> check_xmcssc.sh <board-build> <kickos-source> <cmake> <service|own>
 
@@ -21,16 +21,11 @@ judge_capture xmcssc
 if has_e '^\[xmcssc\] ERROR|: FAIL'; then
     jfail error "xmcssc reported a failure"
 fi
-_up='[xmcssc] SPI service up (SSC, IRQ-paced, HW CS on SELO0)'
-if [ "$WHO" = service ]; then
-    jafter driver-up 1 "$_up" "the service's up line"
-else
-    if has_f "$_up"; then
-        jfail posture "a service came up in the image that drives the channel itself"
-    fi
-    AT=1
+_call=connect
+if [ "$WHO" = own ]; then
+    _call=open
 fi
-jafter bus-open "$AT" '[xmcssc] bus open: PASS' "bus open"
+jafter bus 1 "[xmcssc] bus $_call: PASS" "the client's bus $_call"
 for _case in 'device open' 'single-byte loopback' 'multi-byte loopback' 'zero-tx loopback' \
              'two-segment transaction (one CS bracket)' 'two transfers in a transaction' 'oversized transfer refused'; do
     jafter case "$AT" "[xmcssc] $_case: PASS" "case $_case"

@@ -64,9 +64,7 @@ namespace
 
     int32_t open_bus(struct kos_spi_bus* b)
     {
-        struct kos_spi_bus_config cfg = {};
-        cfg.irq = KOS_CAP_NONE;
-        cfg.notify = KOS_CAP_NONE;
+        struct kos_spi_bus_config const cfg = {};
         return kos_spi_bus_open(b, "/dev/spi0", &cfg);
     }
 

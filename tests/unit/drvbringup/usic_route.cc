@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Philippe Leduc
 //
 // The XMC4800 USIC engines route their events onto the service request their config's line index
-// names: the SSC engine (system/driver/xmc4800/xmcssc/spi_usic.cc) its receive events, the UART
+// names: the SSC engine (system/driver/xmc4800/spi_usic.cc) its receive events, the UART
 // backend (system/driver/xmc4800/uart_usic.cc) its transmit-buffer event, onto the first one its task
 // holds where the config names none. Each opens a host buffer
 // as its window, prefilled with a sentinel, over window_fake.h and the fakes below, which hand the
@@ -110,22 +110,12 @@ void mmio_write(uintptr_t addr, uint32_t width, uint32_t value)
 
 extern "C"
 {
-    int kos_notify_bind(kos_cap_t)
-    {
-        return 0;
-    }
-
     int kos_notify_wait(uint32_t, kos_monotonic_t, uint32_t*)
     {
         return 0;
     }
 
     int64_t kickos_monotonic_now(void)
-    {
-        return 0;
-    }
-
-    int kos_irq_ack(kos_cap_t)
     {
         return 0;
     }
@@ -179,22 +169,16 @@ bool kickos::xmc::driver::usic_tx_ready(uintptr_t)
 
 namespace
 {
-    struct kos_spi_bus_config spi_config(uint32_t index)
-    {
-        struct kos_spi_bus_config cfg = {};
-        cfg.irq = 3;
-        cfg.notify = 4;
-        cfg.notify_bit = 0u;
-        cfg.irq_index = index;
-        return cfg;
-    }
+    constexpr struct kos_spi_bus_config SPI_CONFIG = {.events = 1u};
 
-    int32_t spi_open_on(uint32_t index)
+    int32_t spi_open_on(uint16_t index)
     {
         prefill();
-        struct kos_spi_bus_config const cfg = spi_config(index);
+        g_first_held = index;
         struct kos_spi_bus bus = {};
-        return kos_spi_bus_open_window(&bus, PLACE, DEVICE, &cfg);
+        int32_t const rc = kos_spi_bus_open_window(&bus, PLACE, DEVICE, &SPI_CONFIG);
+        g_first_held = 0u;
+        return rc;
     }
 
     class UsicSpiPlace : public ::testing::Test
@@ -223,7 +207,6 @@ namespace
             EXPECT_EQ(kos_spi_device_open(&d, &bus_, &dcfg), -KOS_EBADF);
         }
 
-        struct kos_spi_bus_config const cfg_ = spi_config(1u);
         struct kos_spi_bus bus_ = {};
     };
 
@@ -246,19 +229,24 @@ namespace
     }
 }
 
-TEST(UsicRoute, the_receive_events_go_to_the_service_request_the_line_index_names)
+TEST(UsicRoute, the_receive_events_go_to_the_first_line_the_task_holds)
 {
-    for (uint32_t index = 0; index <= ru::INPR_SR_LAST; index++)
+    for (uint16_t index = 0; index <= ru::INPR_SR_LAST; index++)
     {
+        g_held_of = nullptr;
         EXPECT_EQ(spi_open_on(index), 0) << index;
-        EXPECT_EQ(word(ru::off::INPR), (index << ru::INPR_RINP_SHIFT) | (index << ru::INPR_AINP_SHIFT))
+        EXPECT_STREQ(g_held_of, DEVICE);
+        EXPECT_EQ(word(ru::off::INPR), (uint32_t{index} << ru::INPR_RINP_SHIFT) | (uint32_t{index} << ru::INPR_AINP_SHIFT))
             << index;
     }
 }
 
-TEST(UsicRoute, a_line_index_past_the_module_s_service_requests_is_refused_before_a_store)
+TEST(UsicRoute, an_open_with_no_event_to_wait_for_is_refused_before_a_store)
 {
-    EXPECT_EQ(spi_open_on(ru::INPR_SR_LAST + 1u), -KOS_EINVAL);
+    prefill();
+    struct kos_spi_bus bus = {};
+    struct kos_spi_bus_config const deaf = {};
+    EXPECT_EQ(kos_spi_bus_open_window(&bus, PLACE, DEVICE, &deaf), -KOS_EINVAL);
     EXPECT_EQ(word(ru::off::KSCFG), SENTINEL);
     EXPECT_EQ(word(ru::off::INPR), SENTINEL);
 }
@@ -304,13 +292,13 @@ TEST(UsicRoute, a_uart_line_index_past_the_module_s_service_requests_is_refused_
 TEST_F(UsicSpiPlace, the_peripheral_calls_take_the_place_and_an_empty_one_is_ebadf)
 {
     constexpr uint32_t OTHER_PLACE = 7u;
-    EXPECT_EQ(kos_spi_bus_open_window(&bus_, OTHER_PLACE, DEVICE, &cfg_), -KOS_EBADF);
+    EXPECT_EQ(kos_spi_bus_open_window(&bus_, OTHER_PLACE, DEVICE, &SPI_CONFIG), -KOS_EBADF);
     EXPECT_EQ(bus_.regs, 0u);
     EXPECT_EQ(word(ru::off::KSCFG), SENTINEL);
     EXPECT_EQ(g_reg_writes, 0u);
 
     g_held.place = OTHER_PLACE;
-    ASSERT_EQ(kos_spi_bus_open_window(&bus_, OTHER_PLACE, DEVICE, &cfg_), 0);
+    ASSERT_EQ(kos_spi_bus_open_window(&bus_, OTHER_PLACE, DEVICE, &SPI_CONFIG), 0);
     EXPECT_EQ(bus_.regs, reinterpret_cast<uintptr_t>(g_window));
     EXPECT_EQ(bus_.window, OTHER_PLACE);
     EXPECT_EQ(word(ru::off::KSCFG), ru::KSCFG_MODEN | ru::KSCFG_BPMODEN);
@@ -330,13 +318,13 @@ TEST_F(UsicSpiPlace, the_peripheral_calls_take_the_place_and_an_empty_one_is_eba
 
 TEST_F(UsicSpiPlace, the_module_leaves_reset_before_its_first_register_is_reached)
 {
-    ASSERT_EQ(kos_spi_bus_open_window(&bus_, PLACE, DEVICE, &cfg_), 0);
+    ASSERT_EQ(kos_spi_bus_open_window(&bus_, PLACE, DEVICE, &SPI_CONFIG), 0);
     EXPECT_EQ(g_enable_place, PLACE);
     EXPECT_EQ(g_kscfg_at_enable, SENTINEL);
 
     prefill();
     g_enable_rc = -KOS_EBUSY;
-    EXPECT_EQ(kos_spi_bus_open_window(&bus_, PLACE, DEVICE, &cfg_), -KOS_EBUSY);
+    EXPECT_EQ(kos_spi_bus_open_window(&bus_, PLACE, DEVICE, &SPI_CONFIG), -KOS_EBUSY);
     EXPECT_EQ(word(ru::off::KSCFG), SENTINEL);
     expect_closed();
 }
@@ -351,7 +339,7 @@ TEST_F(UsicSpiPlace, an_open_refused_at_any_store_leaves_the_handle_closed)
             bus_.regs = 0x1234u;
             g_reg_write = how;
             g_stored_first = stored;
-            EXPECT_EQ(kos_spi_bus_open_window(&bus_, PLACE, DEVICE, &cfg_), -KOS_EPERM)
+            EXPECT_EQ(kos_spi_bus_open_window(&bus_, PLACE, DEVICE, &SPI_CONFIG), -KOS_EPERM)
                 << "after " << stored;
             expect_closed();
         }
@@ -361,7 +349,7 @@ TEST_F(UsicSpiPlace, an_open_refused_at_any_store_leaves_the_handle_closed)
 TEST_F(UsicSpiPlace, a_window_shorter_than_the_registers_the_engine_reaches_is_ebadf)
 {
     g_held.size = static_cast<uint32_t>(ru::off::TBUF0);
-    EXPECT_EQ(kos_spi_bus_open_window(&bus_, PLACE, DEVICE, &cfg_), -KOS_EBADF);
+    EXPECT_EQ(kos_spi_bus_open_window(&bus_, PLACE, DEVICE, &SPI_CONFIG), -KOS_EBADF);
     EXPECT_EQ(word(ru::off::KSCFG), SENTINEL);
     expect_closed();
 }

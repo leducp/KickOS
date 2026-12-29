@@ -65,7 +65,7 @@ int32_t kickos::driver::served_endpoint(char const* path)
     return -KOS_ENOENT;
 }
 
-kos_cap_t kickos::driver::hold_endpoint(char const*)
+extern "C" kos_cap_t kos_grant_hold(char const*)
 {
     return HOLD_EP;
 }

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// The XMC4800 USIC SSC engine (system/driver/xmc4800/xmcssc/spi_usic.cc) over a model of its
+// The XMC4800 USIC SSC engine (system/driver/xmc4800/spi_usic.cc) over a model of its
 // channel: the receive buffer is two words deep, a read of RBUF releases the older one (RM
 // 18.2.6.1), and stopping the protocol leaves it alone. The fake kos_notify_wait plays the line: a
 // case decides how long a word takes to raise its receive event, that the line goes silent from
@@ -11,6 +11,7 @@
 //
 // What this cannot witness: the bound's margin over a real word on silicon (xmc4800-relax).
 
+#include <kickos/driver/held_line.h>
 #include <kickos/driver/spi.h>
 #include <kickos/sys.h>
 #include <kickos/sys/errno.h>
@@ -38,8 +39,9 @@ namespace
     constexpr uint32_t CCR_RUNNING = ru::CCR_MODE_SSC | ru::CCR_RIEN | ru::CCR_AIEN;
     constexpr uint32_t RX_FLAGS = ru::PSR_RIF | ru::PSR_AIF;
     constexpr uint32_t NEVER = UINT32_MAX;
-    // The fake clock, which never moves.
-    constexpr int64_t NOW_NS = 1000000;
+    // The fake clock, which only a stray bit moves.
+    constexpr int64_t START_NS = 1000000;
+    int64_t g_now = START_NS;
 
     // FDR.STEP = 8 and BRG.PDIV = 1023: 144 MHz * 8 / 1024 / (2 * 1024), 549.3 Hz.
     constexpr uint32_t SLOW_STEP = 8u;
@@ -64,6 +66,7 @@ namespace
     bool g_dies = false;
 
     constexpr char DEVICE[] = "/raw/usic0/ch1";
+    constexpr uint32_t EVENTS = 1u << 2;
 
     // The frames MSLS brackets, each as its words, and whether the last one is still open.
     std::vector<std::vector<uint32_t>> g_frames;
@@ -77,11 +80,10 @@ namespace
     // A notify bit the line raised after its wait expired, which the next wait takes at once.
     bool g_banked = false;
 
+    // How many waits a bit of no word of the channel ends first, each a millisecond on.
+    uint32_t g_strays = 0;
+
     uint32_t g_words = 0;
-    uint32_t g_polls = 0;
-    uint32_t g_ccr_at_poll = 0;
-    uint32_t g_fmr_at_poll = 0;
-    uint32_t g_pscr_at_poll = 0;
 
     uint32_t& word(uintptr_t offset)
     {
@@ -101,11 +103,9 @@ namespace
             g_silent_from = NEVER;
             g_lands_late = false;
             g_banked = false;
+            g_strays = 0;
+            g_now = START_NS;
             g_words = 0;
-            g_polls = 0;
-            g_ccr_at_poll = 0;
-            g_fmr_at_poll = 0;
-            g_pscr_at_poll = 0;
 
             kickos::test::g_window = {PLACE, BASE, WINDOW_SIZE, KOS_WINDOW_DEVICE, DEVICE};
             ASSERT_EQ(open_bus(&bus_), 0);
@@ -115,10 +115,7 @@ namespace
         int32_t open_bus(struct kos_spi_bus* b)
         {
             struct kos_spi_bus_config cfg = {};
-            cfg.irq = 3;
-            cfg.notify = 4;
-            cfg.notify_bit = 0u;
-            cfg.irq_index = 1u;
+            cfg.events = EVENTS;
             return kos_spi_bus_open_window(b, PLACE, DEVICE, &cfg);
         }
 
@@ -195,32 +192,35 @@ void mmio_write(uintptr_t addr, uint32_t width, uint32_t value)
     }
 }
 
+uint16_t kickos::driver::held_line(char const*)
+{
+    return 1u;
+}
+
 extern "C"
 {
-    int kos_notify_bind(kos_cap_t)
-    {
-        return 0;
-    }
-
     int64_t kickos_monotonic_now(void)
     {
-        return NOW_NS;
+        return g_now;
     }
 
-    int kos_notify_wait(uint32_t, kos_monotonic_t until, uint32_t*)
+    int kos_notify_wait(uint32_t mask, kos_monotonic_t until, uint32_t*)
     {
+        EXPECT_EQ(mask, EVENTS);
         if (g_banked)
         {
             g_banked = false;
             return 0;
         }
-        if (until.ns <= NOW_NS)
+        if (until.ns == kos_monotonic_t(KOS_POLL).ns)
         {
-            g_polls++;
-            g_ccr_at_poll = word(ru::off::CCR);
-            g_fmr_at_poll = word(ru::off::FMR);
-            g_pscr_at_poll = word(ru::off::PSCR);
-            return -KOS_ETIMEDOUT;
+            return -KOS_EAGAIN;
+        }
+        if (g_strays != 0u)
+        {
+            g_strays--;
+            g_now += 1000000;
+            return 0;
         }
 
         uint32_t const w = g_words++;
@@ -234,7 +234,7 @@ extern "C"
             }
             return -KOS_ETIMEDOUT;
         }
-        if (int64_t{g_word_us} * 1000 > until.ns - NOW_NS)
+        if (int64_t{g_word_us} * 1000 > until.ns - g_now)
         {
             return -KOS_ETIMEDOUT;
         }
@@ -252,11 +252,6 @@ extern "C"
             g_banked = true;
             return -KOS_ETIMEDOUT;
         }
-        return 0;
-    }
-
-    int kos_irq_ack(kos_cap_t)
-    {
         return 0;
     }
 
@@ -289,10 +284,22 @@ TEST_F(UsicStall, a_silent_line_ends_the_transfer_with_eio_and_the_channel_stopp
 
     EXPECT_EQ(g_words, 2u) << "the transfer gave up on the first silent word";
     EXPECT_EQ(word(ru::off::CCR), 0u) << "the shift clock and the receive sources are off";
-    ASSERT_EQ(g_polls, 1u) << "a bit banked after the expiry was drained";
-    EXPECT_EQ(g_ccr_at_poll, 0u) << "after the stop";
-    EXPECT_EQ(g_fmr_at_poll, ru::FMR_MTDV_CLEAR) << "a word not yet shifted was dropped";
-    EXPECT_EQ(g_pscr_at_poll & ru::PSCR_MSLS, ru::PSCR_MSLS) << "the chip select is idle";
+    EXPECT_EQ(word(ru::off::FMR), ru::FMR_MTDV_CLEAR) << "a word not yet shifted was dropped";
+    EXPECT_EQ(word(ru::off::PSCR) & ru::PSCR_MSLS, ru::PSCR_MSLS) << "the chip select is idle";
+}
+
+// Another line of the module, or whatever else the task watches.
+TEST_F(UsicStall, a_bit_that_is_no_word_s_ends_no_wait_and_puts_no_bound_off)
+{
+    g_strays = 3u;
+    unsigned char buf[2] = {0xA1u, 0xB2u};
+    EXPECT_EQ(transfer(&dev_, buf, sizeof(buf)), 2);
+    EXPECT_EQ(buf[0], 0xA1u);
+    EXPECT_EQ(buf[1], 0xB2u);
+
+    g_strays = 100000u;
+    EXPECT_EQ(transfer(&dev_, buf, sizeof(buf)), -KOS_EIO);
+    EXPECT_GT(g_strays, 99000u) << "one word's bound, of about ten strays";
 }
 
 TEST_F(UsicStall, a_transaction_is_one_frame_and_a_transfer_alone_another)
@@ -382,7 +389,11 @@ TEST_F(UsicStall, a_word_whose_event_races_the_expiry_is_still_progress)
     EXPECT_EQ(word(ru::off::CCR), CCR_RUNNING);
     EXPECT_EQ(buf[0], 0xA1u);
     EXPECT_EQ(buf[1], 0xB2u) << "the second word is read after its own event, not the first's late bit";
-    EXPECT_FALSE(g_banked) << "no late bit is left for the next transfer";
+    ASSERT_TRUE(g_banked) << "the second's late bit is left";
+    g_lands_late = false;
+    unsigned char next[1] = {0xC3u};
+    EXPECT_EQ(transfer(&dev_, next, sizeof(next)), 1);
+    EXPECT_EQ(next[0], 0xC3u) << "and no word of the next transfer";
 }
 
 TEST_F(UsicStall, a_word_at_the_slowest_clock_and_the_longest_delays_still_completes)

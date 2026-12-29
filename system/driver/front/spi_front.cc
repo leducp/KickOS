@@ -101,6 +101,15 @@ int32_t kos_spi_bus_open_window(struct kos_spi_bus* b, uint32_t window, char con
         return -KOS_EINVAL;
     }
     *b = {};
+    // The first wait forgets what an edge line raised before it, so it comes ahead of the open.
+    if (cfg->events != 0u)
+    {
+        int const armed = kos_notify_wait(cfg->events, KOS_POLL, nullptr);
+        if (armed != 0 and armed != -KOS_EAGAIN)
+        {
+            return armed;
+        }
+    }
     int32_t const rc = engine::bus_open_window(b, window, device, cfg);
     if (rc == 0)
     {

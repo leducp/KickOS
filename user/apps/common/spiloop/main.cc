@@ -9,7 +9,7 @@
 #include <kickos/sys.h>
 
 #include <kickos/apps/spi_loopback.h>
-#include <kickos/apps/spi_own_line.h>
+#include <kickos/apps/spi_own_bus.h>
 #include <kickos/driver/spi.h>
 
 #include <stdint.h>
@@ -63,11 +63,9 @@ int main(int, char**)
     kickos::apps::spi_loopback::Run run("spiloop");
     struct kos_spi_bus bus = {};
 #if SPILOOP_LOCAL
-    struct kos_spi_bus_config cfg = {};
-    run.report("own line", kickos::apps::spi_own_line(&cfg), true);
-    run.report("bus open", kos_spi_bus_open(&bus, "/dev/spi0", &cfg), true);
+    run.report("bus open", kickos::apps::spi_own_bus(&bus, "/dev/spi0"), true);
 #else
-    run.report("bus open", kos_spi_bus_connect(&bus, "/dev/spi0"), true);
+    run.report("bus connect", kos_spi_bus_connect(&bus, "/dev/spi0"), true);
 #endif
     struct kos_spi_device dev = {};
     run.report("device open", open_at(&dev, &bus, WORKING_HZ), true);

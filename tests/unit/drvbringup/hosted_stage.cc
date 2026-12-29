@@ -142,22 +142,18 @@ namespace
         EXPECT_EQ(g_seen.windows[1].size, 0x100u);
     }
 
-    TEST_F(HostedStage, a_bus_driver_is_handed_both_endpoints_its_host_holds_and_the_host_keeps_neither)
+    TEST_F(HostedStage, a_driver_is_handed_the_endpoint_its_host_holds_and_the_host_does_not_keep_it)
     {
         constexpr uint16_t EP = KOS_SPAWN_DELEGATED_CAP0 + 3u;
-        constexpr uint16_t HOLD = KOS_SPAWN_DELEGATED_CAP0 + 4u;
-        g_image.header.grant_count = 4;
         g_image.grant[0] = endpoint_grant(KOS_GRANT_ENDPOINT_SERVE, KOS_SPAWN_DELEGATED_CAP0, 1u);
-        g_image.grant[1] = endpoint_grant(KOS_GRANT_HOLD_SERVE, KOS_SPAWN_DELEGATED_CAP0 + 1u, 1u);
-        g_image.grant[2] = endpoint_grant(KOS_GRANT_HOLD_HOSTED, HOLD, 1u);
-        g_image.grant[3] = endpoint_grant(KOS_GRANT_ENDPOINT_HOSTED, EP, 1u);
-        g_image.task[0].first_grant = 2;
-        g_image.task[0].grant_count = 2;
+        g_image.grant[1] = endpoint_grant(KOS_GRANT_ENDPOINT_HOSTED, EP, 1u);
+        g_image.task[1].grant_count = 1;
+        g_image.task[0].first_grant = 1;
+        g_image.task[0].grant_count = 1;
         run();
         ASSERT_EQ(g_seen.starts, 1u);
         EXPECT_EQ(g_seen.at[0], EP);
-        EXPECT_EQ(g_seen.at[1], HOLD);
-        EXPECT_EQ(g_closed, (std::vector<kos_cap_t>{EP, HOLD})) << "each once";
+        EXPECT_EQ(g_closed, (std::vector<kos_cap_t>{EP})) << "once";
     }
 }
 

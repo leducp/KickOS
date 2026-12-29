@@ -44,6 +44,7 @@ namespace
     struct kos_spi_bus_config const* g_opened_cfg = nullptr;
     kos_cap_t g_called_ep = 0u;
     int32_t g_engine_rc = 0;
+    int g_arm_rc = -KOS_EAGAIN;
     int32_t g_close_rc = 0;
     int32_t g_clock_rc = 0;
     int64_t g_select_ns = 0; // how long the engine's select takes
@@ -79,6 +80,7 @@ namespace
             g_opened_cfg = nullptr;
             g_called_ep = 0u;
             g_engine_rc = 0;
+            g_arm_rc = -KOS_EAGAIN;
             g_close_rc = 0;
             g_clock_rc = 0;
             g_select_ns = 0;
@@ -191,11 +193,19 @@ namespace kickos::driver
         }
         return g_unused_rc;
     }
+}
 
-    kos_cap_t hold_endpoint(char const*)
-    {
-        return g_hold;
-    }
+extern "C" kos_cap_t kos_grant_hold(char const*)
+{
+    return g_hold;
+}
+
+// The arming wait alone: the engine here never waits.
+extern "C" int kos_notify_wait(uint32_t mask, kos_monotonic_t until, uint32_t*)
+{
+    EXPECT_EQ(until.ns, kos_monotonic_t(KOS_POLL).ns);
+    g_calls.push_back("arm " + std::to_string(mask));
+    return g_arm_rc;
 }
 
 extern "C" int64_t kickos_monotonic_now(void)
@@ -302,6 +312,22 @@ TEST_F(SpiFront, an_open_the_engine_refuses_leaves_the_handle_closed)
     expect_closed();
     bus_.regs = 0xDEAD0000u;
     EXPECT_EQ(kos_spi_bus_open_window(&bus_, PLACE, "/raw/spi0", &cfg_), -KOS_EIO);
+    expect_closed();
+}
+
+// An event of the controller the open starts could come before its line is armed.
+TEST_F(SpiFront, the_open_arms_the_lines_before_the_engine_starts_the_controller)
+{
+    cfg_.events = 6u;
+    ASSERT_EQ(kos_spi_bus_open(&bus_, "/dev/spi0", &cfg_), 0);
+    EXPECT_EQ(g_calls, (Calls{"arm 6", "engine open"}));
+    g_calls.clear();
+    g_arm_rc = 0;
+    EXPECT_EQ(kos_spi_bus_open(&bus_, "/dev/spi0", &cfg_), 0) << "a bit was up";
+    g_calls.clear();
+    g_arm_rc = -KOS_EPERM;
+    EXPECT_EQ(kos_spi_bus_open(&bus_, "/dev/spi0", &cfg_), -KOS_EPERM) << "the thread has bound no notification";
+    EXPECT_EQ(g_calls, (Calls{"arm 6"}));
     expect_closed();
 }
 

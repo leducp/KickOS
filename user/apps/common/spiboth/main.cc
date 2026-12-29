@@ -14,7 +14,7 @@
 #include <kickos/sys.h>
 #include <kickos/sys/errno.h>
 
-#include <kickos/apps/spi_own_line.h>
+#include <kickos/apps/spi_own_bus.h>
 #include <kickos/driver/spi.h>
 
 #include <stdint.h>
@@ -70,10 +70,7 @@ namespace
             {
                 return kos_spi_bus_connect(&bus, name);
             }
-            struct kos_spi_bus_config cfg = {};
-            int32_t const line = kickos::apps::spi_own_line(&cfg);
-            verdict("own line", line == 0, line);
-            return kos_spi_bus_open(&bus, name, &cfg);
+            return kickos::apps::spi_own_bus(&bus, name);
         }
 
         bool open(uint32_t hz)

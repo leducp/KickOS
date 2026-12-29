@@ -344,8 +344,10 @@ device paths, each a register window or a port range, so one task can hold a DMA
 its peripheral; `lines`, a mapping from the names the task looks up to line paths, which a task that watches its
 device needs only to choose among that device's lines (*What a task watches*, below); `serves`, an
 endpoint path of the composition's choice or a crossing `/amp/<port>` the partition names this node's; `uses`, endpoint paths
-or crossings, a use of a bus service written `{ path: <path>, chip_selects: [<name>...] }` with the
-chip selects it reaches, each named as the board file names it, or `none` for a device nothing selects, and a use that holds rights over the service written
+or crossings, a use of a bus written `{ path: <path>, chip_selects: [<name>...] }` with the
+chip selects it reaches, each named as the board file names it, or `none` for a device nothing selects, which makes
+the path a bus (`reference/bus-service.md`, *What a client may name*): its server, whatever program it is, holds the
+GPIO port of each chip select of the board's SPI device in its `devices`; and a use that holds rights over the service written
 `{ path: <path>, rights: [<right>...] }` (*What a client may do*, below), both minted into its badge; `maps`, shared region paths each `ro`
 or `rw`;
 `watches`, task names and paths (*What a task watches*, below); `pins`, chip-file pins it holds beside those of the board devices over its
@@ -396,9 +398,8 @@ offset, entry, argument, window and the capabilities each one's spawn delegates,
 the driver's notification among them, and so the thread that receives on its endpoint and whether
 it uses a notification, its ring block, a power of two, the block's memory type, `BLOCK_CACHE
 cached` or `uncached`, and its initialiser, its endpoint posture, its readiness barrier and latch,
-whether it takes the console, `START`, the C function the init calls to bring it up, at which a
-driver task's `entry` points, and `BUS`, a bus service, each use of which names the chip selects it
-reaches and which takes a client's transaction on a second endpoint, its thread's `hold:wait`. The build emits it twice, as the driver's
+whether it takes the console, and `START`, the C function the init calls to bring it up, at which a
+driver task's `entry` points. The build emits it twice, as the driver's
 generated `Descriptor` and as its entry in the manifest's catalogue, since a value the build reads
 is never read back out of C. A driver task's `devices` bind in
 order to its window roles, as many as it declares, and its `lines` name exactly its line roles.
@@ -703,8 +704,8 @@ task      name u32, block u32 (a packaged driver's ring block in bytes, or 0),
 grant     kind u8 (endpoint_serve, endpoint_use, notification, window, ports, region, line,
           status, port, endpoint_hosted: the endpoint of hosted driver `target`, passed to its
           host; watcher: a signal on the `/init/events` of task `target`, which watches the endpoint
-          this task serves; hold_serve, hold_use, hold_hosted: the second endpoint of a bus service, as the
-          three endpoint kinds), flags u8 (ro, uncached; a line: level), cap_slot u16 (the slot a capability-bearing grant
+          this task serves; hold_serve, hold_use: the second endpoint of a bus (`reference/bus-service.md`), as the
+          two endpoint kinds), flags u8 (ro, uncached; a line: level), cap_slot u16 (the slot a capability-bearing grant
           lands at, or none), name u32 (what the task looks it up by), path u32,
           target u16 (the served endpoint's task, or the region), window u16 (a window-kind
           grant's place in the spawn's window list, or none),
@@ -792,7 +793,7 @@ installed beside the package's CMake files, where `kickos_compose` finds it.
 | `descriptions` | the board's chip and board files, by their path beside the manifest, on a board that has them; admission and emission against the manifest read the board and chip there and nowhere else | `platform/<chip>/<board>.yaml` and its chip file, copied beside the manifest |
 | `default` | `composition`, the board's default composition, by its path beside the manifest, on a board that has one, which needs its descriptions | `boards/<board>/composition.yaml`, copied beside the manifest |
 | `init` | `status_record_size`, one watched task's record in a watcher's status block, which sizes the watcher's `/init/status`; `private_record_size`, one record in its private block, which holds one per task and one per shared region; `free_regions`, the regions root's set holds past its static regions and its stack, which the init self-grants into on a region board | `cmake/init_geometry.cmake` beside `cmake/driver_geometry.cmake`; `KICKOS_MPU_MAX_REGIONS` in `cmake/mpu_geometry.cmake` less the static regions root's linker script bounds and its stack |
-| `drivers` | the packaged driver catalogue: window and line roles, threads with their priority offset, stack and capabilities, the endpoints and notifications each creates, ring block and its memory type (`block_cache`, `cached` or `uncached`), endpoint posture, readiness barrier, whether it takes the console and whether that console is a USB device controller (`usb_device`), its start, and whether it is a bus service (`bus`) | `kickos_add_driver`, and what the shared bring-up creates as `cmake/driver_geometry.cmake` declares it |
+| `drivers` | the packaged driver catalogue: window and line roles, threads with their priority offset, stack and capabilities, the endpoints and notifications each creates, ring block and its memory type (`block_cache`, `cached` or `uncached`), endpoint posture, readiness barrier, whether it takes the console and whether that console is a USB device controller (`usb_device`), and its start | `kickos_add_driver`, and what the shared bring-up creates as `cmake/driver_geometry.cmake` declares it |
 
 The catalogue lists the drivers this build declares, and a composition naming a `driver` the
 catalogue does not list is refused.

@@ -45,14 +45,12 @@ namespace kickos::driver_stage
             cap = KOS_CAP_NONE;
         }
         st->ep = KOS_CAP_NONE;
-        st->hold = KOS_CAP_NONE;
         st->note = KOS_CAP_NONE;
     }
 
-    int stage(kos_table_grant const* grants, uint16_t count, kos_cap_t ep, kos_cap_t hold, Stage* st)
+    int stage(kos_table_grant const* grants, uint16_t count, kos_cap_t ep, Stage* st)
     {
         st->ep = ep;
-        st->hold = hold;
         st->step = "kos_notify_create";
         for (uint16_t k = 0; k < count; k++)
         {
@@ -82,10 +80,6 @@ namespace kickos::driver_stage
             if (g.kind == KOS_GRANT_ENDPOINT_SERVE)
             {
                 *at = ep;
-            }
-            else if (g.kind == KOS_GRANT_HOLD_SERVE)
-            {
-                *at = hold;
             }
             else if (g.kind == KOS_GRANT_NOTIFICATION)
             {
@@ -143,7 +137,7 @@ namespace kickos::driver_stage
             {
                 placed = true;
             }
-            if (cap != KOS_CAP_NONE and cap != st.ep and cap != st.hold)
+            if (cap != KOS_CAP_NONE and cap != st.ep)
             {
                 (void)kos_handle_close(cap);
             }

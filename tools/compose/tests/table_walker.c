@@ -49,7 +49,7 @@ static struct bit_name const line_flag_names[] = {{KOS_IRQ_LEVEL, "level"}, {0, 
 static char const* const kind_names[] = {"endpoint_serve", "endpoint_use", "notification", "window",
                                          "ports",          "region",       "line",         "status",
                                          "port",           "endpoint_hosted", "watcher",
-                                         "hold_serve",     "hold_use",     "hold_hosted"};
+                                         "hold_serve",     "hold_use"};
 
 static void print_bits(char const* label, uint32_t word, struct bit_name const* names)
 {

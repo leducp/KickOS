@@ -244,7 +244,6 @@ namespace
     int32_t clock_paced(struct kos_spi_bus const* b, uint32_t hz, unsigned char* buf, uint32_t len)
     {
         uintptr_t const regs = b->regs;
-        uint32_t const bit = 1u << b->notify_bit;
         kos_duration_t const bound = kos_us(static_cast<int64_t>(clocks_us(hz, pl022::FIFO_DEPTH * FRAME_CLOCKS))
                                             + SLACK_US);
         kos_monotonic_t stall = {};
@@ -264,9 +263,9 @@ namespace
             {
                 stall = kos_after(kos_monotonic_now(), bound);
             }
-            int const waited = kos_notify_wait(bit, stall, nullptr);
+            int const waited = kos_notify_wait(b->events, stall, nullptr);
             // The interrupt may have raced the expiry.
-            if (waited != 0 and kos_notify_wait(bit, KOS_POLL, nullptr) != 0)
+            if (waited != 0 and kos_notify_wait(b->events, KOS_POLL, nullptr) != 0)
             {
                 if (waited == -KOS_ETIMEDOUT)
                 {
@@ -333,7 +332,7 @@ namespace kickos::spi::engine
 int32_t bus_open_window(struct kos_spi_bus* b, uint32_t window, char const* device,
                         struct kos_spi_bus_config const* cfg)
 {
-    if (cfg->irq == KOS_CAP_NONE or cfg->notify == KOS_CAP_NONE)
+    if (cfg->events == 0u)
     {
         return -KOS_EINVAL;
     }
@@ -341,10 +340,6 @@ int32_t bus_open_window(struct kos_spi_bus* b, uint32_t window, char const* devi
     if (regs == 0u)
     {
         return -KOS_EBADF;
-    }
-    if (kos_notify_bind(cfg->notify) != 0)
-    {
-        return -KOS_EINVAL;
     }
     board::device const* row = nullptr;
     if (device != nullptr)
@@ -370,9 +365,7 @@ int32_t bus_open_window(struct kos_spi_bus* b, uint32_t window, char const* devi
     found.regs = regs;
     found.window = static_cast<uint16_t>(window);
     found.board = row;
-    found.irq = cfg->irq;
-    found.notify = cfg->notify;
-    found.notify_bit = cfg->notify_bit;
+    found.events = cfg->events;
     if (not settle(&found))
     {
         return -KOS_EIO;

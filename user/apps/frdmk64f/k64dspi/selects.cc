@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// The owner of the two clients of the packaged k64dspi service (selects.h).
+// The owner of the two clients of the bus the `spi` program serves (selects.h).
 
 #include "selects.h"
 

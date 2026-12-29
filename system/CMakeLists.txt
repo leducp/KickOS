@@ -12,7 +12,7 @@ target_include_directories(kickos_system INTERFACE
   "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>"
   "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>")
 
-# Chip-specific board/device drivers (kickos_k64dspi, kickos_xmcssc, ...): exported
+# Chip-specific board/device drivers (kickos_uart, kickos_spi, ...): exported
 # libs that build unprivileged but are system board support.
 add_subdirectory(driver)
 

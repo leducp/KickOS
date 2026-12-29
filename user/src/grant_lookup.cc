@@ -179,11 +179,6 @@ int32_t served_endpoint(char const* path)
     return rc;
 }
 
-kos_cap_t hold_endpoint(char const* path)
-{
-    return cap_of(path, KOS_GRANT_HOLD_USE, KOS_GRANT_HOLD_USE);
-}
-
 uint16_t held_line(char const* device)
 {
     kos_self_t const* const self = kos_self();
@@ -236,6 +231,11 @@ kos_cap_t kos_grant_endpoint(char const* name)
         return cap;
     }
     return cap_of(name, KOS_GRANT_PORT, KOS_GRANT_PORT);
+}
+
+kos_cap_t kos_grant_hold(char const* name)
+{
+    return cap_of(name, KOS_GRANT_HOLD_SERVE, KOS_GRANT_HOLD_USE);
 }
 
 kos_cap_t kos_grant_notify(char const* name)

@@ -1103,6 +1103,26 @@ namespace
         return nullptr;
     }
 
+    TEST_F(Walk, the_server_of_a_bus_receives_on_both_its_endpoints)
+    {
+        use("golden_xmc");
+        fake::script({step::ready_all(), step::ready_all()});
+        expect_idle(run());
+        kickos::init::TaskRecord const& bus = harness::record(index("spi0"));
+        struct Served
+        {
+            uint8_t kind;
+            kos_cap_t kept;
+        };
+        for (Served const& served : {Served{KOS_GRANT_ENDPOINT_SERVE, bus.endpoint}, Served{KOS_GRANT_HOLD_SERVE, bus.hold}})
+        {
+            fake::Cap const* const cap = use_cap(*system_, "spi0", "/dev/spi0", served.kind);
+            ASSERT_NE(cap, nullptr);
+            EXPECT_EQ(static_cast<int64_t>(cap->object), fake::object_of(served.kept)) << int{served.kind};
+            EXPECT_EQ(cap->rights, KOS_CAP_WAIT);
+        }
+    }
+
     // A BUS CLIENT is delegated a copy of both endpoints of the bus under one badge, which the init
     // mints for the spawn and closes after it, so the init holds no client's badge.
     TEST_F(Walk, a_bus_client_is_handed_a_badged_copy_of_both_endpoints_and_the_init_keeps_none)
@@ -1118,7 +1138,7 @@ namespace
         EXPECT_EQ(mints[0].args[0], bus) << "minted from another endpoint than the bus's";
         EXPECT_EQ(mints[1].args[0], hold);
         uint32_t const badge = 1u | (1u << KOS_BADGE_SELECT_BITS) | KOS_RIGHT_TRANSFER;
-        EXPECT_EQ(mints[0].args[1], badge) << "the board's first chip select, client 1, the right xmcssc checks";
+        EXPECT_EQ(mints[0].args[1], badge) << "the board's first chip select, client 1, the right it names";
         EXPECT_EQ(mints[1].args[1], badge);
 
         fake::Cap const* const sensor = use_cap(*system_, "sensor", "/dev/spi0");

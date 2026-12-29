@@ -11,8 +11,7 @@
 #
 # <example-dir> defaults to <kickos-source>/examples/composition, the golden as written. With
 # GOLDEN_LINK_ONLY=1, on a board no emulator runs, it stops once sensor_system has linked. With
-# KOS_CAPTURE=<log>, the last boot in a silicon capture of the system is judged instead. Each
-# packaged driver the composition names prints its up line before the first reading.
+# KOS_CAPTURE=<log>, the last boot in a silicon capture of the system is judged instead.
 #
 # The readings are the half nothing but the whole system produces: the app prints one only
 # when a call to the sensor, which reads its device through the window the init granted, came
@@ -73,8 +72,4 @@ elif [ "$POLL_UNTIL_OK" -ne 1 ]; then
   fi
   fail "$READINGS distinct reading(s) in ${QEMU_TIMEOUT}s, not three"
 fi
-BOARD="$(sed -n 's/^KICKOS_BOARD:[A-Z]*=//p' "$KICKOS_BUILD/CMakeCache.txt")"
-[ -n "$BOARD" ] || fail "$KICKOS_BUILD/CMakeCache.txt names no KICKOS_BOARD"
-FIRST="$(printf '%s\n' "$OUT" | grep -n '^sensor: [0-9][0-9]*$' | head -n 1 | cut -d: -f1)"
-require_drivers_up "$EXAMPLE/systems/$BOARD.yaml" "$FIRST"
 echo "PASS: the golden system read the sensor $READINGS distinct times with no failure line"

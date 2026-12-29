@@ -30,10 +30,9 @@ kickos_add_unit_test(NAME drv_thread_trap
   INCLUDES "${PROJECT_SOURCE_DIR}/user/include" "${PROJECT_SOURCE_DIR}/system/include"
            "${PROJECT_BINARY_DIR}/generated/include")
 
-# The SPI service's requests and its loop over a mock SPI class. HOST-ONLY: spi_serve.cc defines the
-# public kos_spi_* and kos_* names.
-kickos_add_unit_test(NAME drv_spi_serve
-  SOURCES spi_serve.cc
+# The rights a request of a bus service needs of its client's badge.
+kickos_add_unit_test(NAME drv_bus_rights
+  SOURCES bus_rights.cc
   INCLUDES "${PROJECT_SOURCE_DIR}/user/include" "${PROJECT_SOURCE_DIR}/system/include"
            "${PROJECT_BINARY_DIR}/generated/include")
 
@@ -42,7 +41,7 @@ kickos_add_unit_test(NAME drv_spi_serve
 # kos_* names.
 kickos_add_unit_test(NAME drv_spi_front
   SOURCES spi_front.cc
-          "${PROJECT_SOURCE_DIR}/system/driver/front/spi_open.cc"
+          "${PROJECT_SOURCE_DIR}/system/driver/front/spi_front.cc"
           "${PROJECT_SOURCE_DIR}/user/src/spi_calls.cc"
           "${PROJECT_SOURCE_DIR}/user/src/spi_connect.cc"
   INCLUDES "${CMAKE_CURRENT_SOURCE_DIR}/classfront"
@@ -66,8 +65,8 @@ set(BOARD_ROWS "${PROJECT_SOURCE_DIR}/tests/unit/common/board_rows")
 # usic_route.cc defines public kos_* names.
 kickos_add_unit_test(NAME drv_usic_route
   SOURCES usic_route.cc
-          "${PROJECT_SOURCE_DIR}/system/driver/front/spi_open.cc" "${PROJECT_SOURCE_DIR}/user/src/spi_calls.cc"
-          "${PROJECT_SOURCE_DIR}/system/driver/xmc4800/xmcssc/spi_usic.cc"
+          "${PROJECT_SOURCE_DIR}/system/driver/front/spi_front.cc" "${PROJECT_SOURCE_DIR}/user/src/spi_calls.cc"
+          "${PROJECT_SOURCE_DIR}/system/driver/xmc4800/spi_usic.cc"
           "${PROJECT_SOURCE_DIR}/system/driver/xmc4800/uart_usic.cc"
   INCLUDES "${BOARD_ROWS}" "${PROJECT_SOURCE_DIR}/arch/arm/chip/xmc4800" "${PROJECT_SOURCE_DIR}/arch/arm/chip/xmc4800/class"
            "${PROJECT_SOURCE_DIR}/tests/unit/common"
@@ -83,8 +82,8 @@ target_compile_definitions(drv_usic_route PRIVATE KICKOS_CHIP_NAMESPACE=kickos::
 # usic_stall.cc defines public kos_* names.
 kickos_add_unit_test(NAME drv_usic_stall
   SOURCES usic_stall.cc
-          "${PROJECT_SOURCE_DIR}/system/driver/front/spi_open.cc" "${PROJECT_SOURCE_DIR}/user/src/spi_calls.cc"
-          "${PROJECT_SOURCE_DIR}/system/driver/xmc4800/xmcssc/spi_usic.cc"
+          "${PROJECT_SOURCE_DIR}/system/driver/front/spi_front.cc" "${PROJECT_SOURCE_DIR}/user/src/spi_calls.cc"
+          "${PROJECT_SOURCE_DIR}/system/driver/xmc4800/spi_usic.cc"
   INCLUDES "${BOARD_ROWS}" "${PROJECT_SOURCE_DIR}/arch/arm/chip/xmc4800"
            "${PROJECT_SOURCE_DIR}/user/include" "${PROJECT_SOURCE_DIR}/system/include"
            "${PROJECT_BINARY_DIR}/generated/include")
@@ -115,8 +114,8 @@ kickos_chip_headers(mk64f frdmk64f armv7m _k64_include _k64_generated)
 kickos_add_unit_test(NAME drv_dspi_stall
   SOURCES dspi_stall.cc ${KICKOS_CHIP_HEADERS_frdmk64f}
           "${PROJECT_SOURCE_DIR}/system/driver/front/gpio_front.cc"
-          "${PROJECT_SOURCE_DIR}/system/driver/mk64f/k64dspi/spi_dspi.cc"
-          "${PROJECT_SOURCE_DIR}/system/driver/front/spi_open.cc" "${PROJECT_SOURCE_DIR}/user/src/spi_calls.cc"
+          "${PROJECT_SOURCE_DIR}/system/driver/mk64f/spi_dspi.cc"
+          "${PROJECT_SOURCE_DIR}/system/driver/front/spi_front.cc" "${PROJECT_SOURCE_DIR}/user/src/spi_calls.cc"
   INCLUDES "${CMAKE_CURRENT_SOURCE_DIR}/dspi" "${_k64_generated}"
            "${PROJECT_SOURCE_DIR}/arch/arm/chip/mk64f/class" "${PROJECT_SOURCE_DIR}/arch/arm/chip/mk64f/include"
            "${PROJECT_SOURCE_DIR}/user/include" "${PROJECT_SOURCE_DIR}/system/include"
@@ -133,7 +132,7 @@ kickos_add_unit_test(NAME drv_spi_pl022
   SOURCES spi_pl022.cc ${KICKOS_CHIP_HEADERS_picopi}
           "${PROJECT_SOURCE_DIR}/system/driver/front/gpio_front.cc"
           "${PROJECT_SOURCE_DIR}/system/driver/pl022spi/spi_pl022.cc"
-          "${PROJECT_SOURCE_DIR}/system/driver/front/spi_open.cc" "${PROJECT_SOURCE_DIR}/user/src/spi_calls.cc"
+          "${PROJECT_SOURCE_DIR}/system/driver/front/spi_front.cc" "${PROJECT_SOURCE_DIR}/user/src/spi_calls.cc"
   INCLUDES "${PROJECT_SOURCE_DIR}/system/driver/pl022spi" "${_pico_generated}"
            "${PROJECT_SOURCE_DIR}/tests/unit/common" "${PROJECT_SOURCE_DIR}/arch/arm/chip/rp2040/include"
            "${PROJECT_SOURCE_DIR}/user/include" "${PROJECT_SOURCE_DIR}/system/include"
@@ -165,7 +164,7 @@ kickos_add_unit_test(NAME drv_spi_dw_ssi
   SOURCES spi_dw_ssi.cc ${KICKOS_CHIP_HEADERS_milkv-duo}
           "${PROJECT_SOURCE_DIR}/system/driver/front/gpio_front.cc"
           "${PROJECT_SOURCE_DIR}/system/driver/dw_ssi/spi_dw_ssi.cc"
-          "${PROJECT_SOURCE_DIR}/system/driver/front/spi_open.cc" "${PROJECT_SOURCE_DIR}/user/src/spi_calls.cc"
+          "${PROJECT_SOURCE_DIR}/system/driver/front/spi_front.cc" "${PROJECT_SOURCE_DIR}/user/src/spi_calls.cc"
   INCLUDES "${_duo_generated}" "${PROJECT_SOURCE_DIR}/arch/riscv/chip/cv1800b"
            "${PROJECT_SOURCE_DIR}/tests/unit/common" "${PROJECT_SOURCE_DIR}/arch/riscv/chip/cv1800b/include"
            "${PROJECT_SOURCE_DIR}/user/include" "${PROJECT_SOURCE_DIR}/system/include"

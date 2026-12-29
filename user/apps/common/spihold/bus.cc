@@ -1,27 +1,24 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// The SPI service over an engine in software and one device. The device answers what it saw: its clock's
-// rate, and how many bytes came since its chip select fell. Four commands stand for a slow clock, for a
-// controller that stops and for a bug in the driver, inside a transfer or between two. A second thread has
-// that last one.
+// An engine in software and its one device, which the shipped spi program opens as the bus of its board. The
+// device answers what it saw: its clock's rate, and how many bytes came since its chip select fell. Four
+// commands stand for a slow clock, for a controller that stops and for a bug in the program, inside a transfer
+// or between two. A second thread has that last one.
 
-#include <kickos/driver/declared/spihold_bus.h>
 #include <kickos/driver/spi.h>
 #include <kickos/driver/spi_calls.h>
 #include <kickos/kos.h>
 #include <kickos/sys/atomic.h>
 #include <kickos/sys/bytes.h>
-#include <kickos/sys/driver_service.h>
-#include <kickos/sys/spi_service.h>
+#include <kickos/sys/driver_service.h> // trap
 
 #include "spihold.h"
 
-namespace drv = kickos::driver;
-namespace spi = kickos::spi;
-
 namespace
 {
+    constexpr uint8_t PRIO = 6; // the program's
+
     uint32_t g_seen = 0u; // bytes since the chip select fell
     kickos::Atomic<uint32_t, kickos::Order::ACQUIRE | kickos::Order::RELEASE> g_doomed;
 
@@ -51,7 +48,7 @@ namespace
         }
         if (buf[0] == spihold::CRASH)
         {
-            drv::trap();
+            kickos::driver::trap();
         }
         if (buf[0] == spihold::DOOM)
         {
@@ -98,27 +95,25 @@ namespace
         .bus_close = bus_close,
     };
 
-    void bus_thread(void*)
-    {
-        struct kos_spi_bus bus = {};
-        bus.calls = &SOFTWARE;
-        (void)spi::serve_loop(&bus);
-        drv::trap();
-    }
-
     void doom_thread(void*)
     {
         while (g_doomed.load() == 0u)
         {
             kos_sleep_for(kos_ms(5));
         }
-        drv::trap();
+        kickos::driver::trap();
     }
-
-    constexpr drv::Descriptor k_desc = KICKOS_DRIVER_DESCRIPTOR;
 }
 
-extern "C" int spihold_bus_start(struct kos_driver_start const* start)
+extern "C" int32_t kos_spi_bus_open(struct kos_spi_bus* b, char const*, struct kos_spi_bus_config const*)
 {
-    return drv::bring_up<k_desc>(start);
+    *b = {};
+    // Not every build resets a program's globals at a restart.
+    g_doomed.store(0u);
+    if (not kos::thread::create(doom_thread, nullptr, "doom", PRIO).valid())
+    {
+        return -KOS_EAGAIN;
+    }
+    b->calls = &SOFTWARE;
+    return 0;
 }

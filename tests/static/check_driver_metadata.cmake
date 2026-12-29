@@ -72,12 +72,6 @@ if(DEFINED CASE)
     kickos_driver_metadata(d _p _j _h ${_tail} THREAD service ENTRY s CAPS ep:wait ep:signal)
   elseif(CASE STREQUAL "device_no_window")
     kickos_driver_metadata(d _p _j _h ${_tail} DEVICE /raw/uart0 ${_one})
-  elseif(CASE STREQUAL "selects_no_window")
-    kickos_driver_metadata(d _p _j _h ${_tail} CHIP_SELECTS ${_one})
-  elseif(CASE STREQUAL "bus_no_hold")
-    kickos_driver_metadata(d _p _j _h ${_tail} BUS ${_one})
-  elseif(CASE STREQUAL "hold_no_bus")
-    kickos_driver_metadata(d _p _j _h ${_tail} THREAD service ENTRY s CAPS ep:wait hold:wait)
   elseif(CASE STREQUAL "authority_unknown")
     kickos_driver_metadata(d _p _j _h ${_tail} AUTHORITY root ${_one})
   endif()
@@ -159,19 +153,6 @@ if(NOT _entry STREQUAL "[ \"ep\" ]" OR NOT _authority STREQUAL "[]")
   message(FATAL_ERROR "FAIL: an entry holding nothing lays out ${_entry} with authority ${_authority}")
 endif()
 
-kickos_driver_metadata(bus _packaged _json _header SOURCES bus.cc ${_tail} WINDOWS regs CHIP_SELECTS
-                       BUS THREAD service ENTRY s WINDOW regs CAPS ep:wait hold:wait)
-string(JSON _got GET "${_json}" chip_selects)
-if(NOT _got)
-  message(FATAL_ERROR "FAIL: a driver declaring CHIP_SELECTS does not say so in its catalogue entry")
-endif()
-string(JSON _got GET "${_json}" bus)
-string(JSON _endpoints GET "${_json}" endpoints)
-string(JSON _entry GET "${_json}" entry)
-if(NOT _got OR NOT _endpoints EQUAL 2 OR NOT _entry STREQUAL "[ \"ep\", \"hold\" ]")
-  message(FATAL_ERROR "FAIL: a bus service states bus ${_got}, ${_endpoints} endpoints and the entry ${_entry}")
-endif()
-
 foreach(_case_rule "bare_thread;THREAD given with no role" "metadata_alone;beside its THREADs"
                    "option_alone;beside its THREADs" "no_start;declares START"
                    "no_entry;THREAD service is not <role>" "no_receiver;0 threads are granted"
@@ -180,14 +161,11 @@ foreach(_case_rule "bare_thread;THREAD given with no role" "metadata_alone;besid
                    "no_posture;declares POSTURE" "no_barrier;declares BARRIER"
                    "barrier_no_ready;BARRIER 1 with READY" "ready_no_barrier;BARRIER none with READY"
                    "window_unheld;is held by 0"
-                   "selects_no_window;CHIP_SELECTS are those of the bus"
                    "window_twice;THREAD irq holds window"
                    "window_past_entry;THREAD service holds window"
                    "barrier_zero;BARRIER 0 with 1 THREADs"
                    "barrier_no_waiter;BARRIER 1 with 1 THREADs"
                    "entry_token_twice;is granted ep twice"
-                   "bus_no_hold;BUS and a thread's hold:wait go together"
-                   "hold_no_bus;BUS and a thread's hold:wait go together"
                    "authority_unknown;AUTHORITY 'root' is none of"
                    "device_no_window;DEVICE names what its first window role drives"
                    "window_undeclared;holds window 'regs'" "line_no_trigger;LINES entry 'irq'"

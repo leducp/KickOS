@@ -650,6 +650,9 @@ struct kos_task_status
 // The declaration of the task the caller runs in, or NULL outside a declared task.
 kos_self_t const* kos_self(void);
 kos_cap_t kos_grant_endpoint(char const* name); // served or used
+// The second endpoint of a bus that is served or used, on which a transaction runs (<kickos/sys/bus.h>).
+// KOS_CAP_NONE for a path whose uses name no `chip_selects`.
+kos_cap_t kos_grant_hold(char const* name);
 kos_cap_t kos_grant_notify(char const* name);
 // The i-th task that watches the endpoint the caller serves, for kos_notify: it raises that task's
 // bit of /init/events. KOS_CAP_NONE past the last. *badge, where `badge` is not NULL, takes the badge that

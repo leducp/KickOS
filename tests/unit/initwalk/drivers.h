@@ -13,7 +13,7 @@ extern "C"
 {
     int packcon_start(struct kos_driver_start const* start);
     int testdrv_start(struct kos_driver_start const* start);
-    int xmc_spi0_start(struct kos_driver_start const* start);
+    int packsvc_start(struct kos_driver_start const* start);
 }
 
 #endif

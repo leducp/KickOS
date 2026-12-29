@@ -124,7 +124,7 @@ tests/integration/check_uartconsole.sh|uartconsole-frdmk64f.capture||verdict|cac
 tests/integration/check_uartconsole.sh|uartconsole-frdmk64f-scramble.capture|UARTCONSOLE_SCRAMBLE_TEST:BOOL=ON|verdict|drop|KERNEL PANIC|
 tests/integration/check_uartconsole.sh|uartconsole-frdmk64f-scramble.capture|UARTCONSOLE_SCRAMBLE_TEST:BOOL=ON|route|drop|the kernel console refuses a line|
 tests/integration/check_uartconsole.sh|uartconsole-frdmk64f-scramble.capture|UARTCONSOLE_SCRAMBLE_TEST:BOOL=ON|panic|cache||UARTCONSOLE_SCRAMBLE_TEST:BOOL=OFF
-tests/integration/check_k64dspi.sh;service;@dspi0-loopback|k64dspi-loopback.capture|K64DSPI_LOOPBACK:BOOL=ON|driver-up|drop|SPI service up|
+tests/integration/check_k64dspi.sh;service;@dspi0-loopback|k64dspi-loopback.capture|K64DSPI_LOOPBACK:BOOL=ON|bus|drop|bus connect rc=0|
 tests/integration/check_k64dspi.sh;service;@dspi0-loopback|k64dspi-loopback.capture|K64DSPI_LOOPBACK:BOOL=ON|case|drop|zero-tx loopback: PASS|
 tests/integration/check_k64dspi.sh;service;@dspi0-loopback|k64dspi-loopback.capture|K64DSPI_LOOPBACK:BOOL=ON|error|swap|single-byte loopback: PASS|single-byte loopback: FAIL (rc=-5)
 tests/integration/check_k64dspi.sh;service;@dspi0-loopback|k64dspi-loopback.capture|K64DSPI_LOOPBACK:BOOL=ON|case|swap|single-byte loopback: PASS|single-byte loopback: MISMATCH
@@ -134,13 +134,13 @@ tests/integration/check_k64dspi.sh;service;@dspi0-loopback|k64dspi-loopback.capt
 tests/integration/check_k64dspi.sh;service;@lan9252|k64dspi-lan9252.capture||byte-test|drop|BYTE_TEST PASS|
 tests/integration/check_k64dspi.sh;service;@lan9252|k64dspi-lan9252.capture||device-open|drop|device open rc=|
 tests/integration/check_k64dspi.sh;service;@lan9252|k64dspi-lan9252.capture||case|cache||K64DSPI_LOOPBACK:BOOL=ON
-tests/integration/check_k64dspi.sh;own;@lan9252|k64dspi_own-lan9252.capture||posture|after|device open rc=|[k64dspi] SPI service up (polled FIFO, GPIO CS)
+tests/integration/check_k64dspi.sh;own;@lan9252|k64dspi_own-lan9252.capture||bus|swap|bus open rc=0|bus connect rc=0
 tests/integration/check_k64dspi.sh;own;@lan9252|k64dspi_own-lan9252.capture||byte-test|drop|BYTE_TEST PASS|
 tests/integration/check_k64dspi.sh;service;@lan9252|k64dspi-lan9252.capture||error|swap|BYTE_TEST PASS: ESC SPI link OK (read 0x87654321)|BYTE_TEST FAIL: a transfer failed
 tests/integration/check_k64dspi.sh;service;@lan9252|k64dspi-lan9252.capture||byte-test|swap|BYTE_TEST PASS: ESC SPI link OK (read 0x87654321)|BYTE_TEST MISMATCH: no valid signature
 tests/integration/check_k64dspi.sh;service;@lan9252|k64dspi-lan9252.capture||xfer|swap|0x87654321 (xfer OK)|(xfer ERR rc=-5)
 tests/integration/check_k64dspi.sh;service|k64dspi-lan9252.capture||device-open|drop|device open rc=|
-tests/integration/check_k64dspi.sh;service|k64dspi-loopback.capture|K64DSPI_LOOPBACK:BOOL=ON|driver-up|drop|SPI service up|
+tests/integration/check_k64dspi.sh;service|k64dspi-loopback.capture|K64DSPI_LOOPBACK:BOOL=ON|bus|drop|bus connect rc=0|
 tests/integration/check_k64dspi.sh;service|k64dspi-lan9252-unwired.capture||byte-test|drop|BYTE_TEST attempt 1:|
 tests/integration/check_k64dspi.sh;service|k64dspi-lan9252-unwired.capture||byte-test|drop|BYTE_TEST MISMATCH|
 tests/integration/check_k64dspi.sh;service|k64dspi-lan9252-unwired.capture||byte-test|order|BYTE_TEST attempt 1:|BYTE_TEST MISMATCH
@@ -173,7 +173,7 @@ tests/integration/check_k64dspi_witness.sh;close|k64dspi_close.capture||announce
 tests/integration/check_k64dspi_witness.sh;close|k64dspi_close.capture||killed|drop|thread 'k64cprb' killed|
 tests/integration/check_k64dspi_witness.sh;close|k64dspi_close.capture||killed|after|after the close, a thread holding no window|[k64dspi] the holder outlived its probe
 tests/integration/check_k64dspi_witness.sh;death|k64dspi_death.capture||error|after|the holder returns with the bus open|[k64dspi] FAIL: the holder did not end within 30 s
-tests/integration/check_k64dspi.sh;service|k64dspi-lan9252-unwired.capture||driver-up|drop|SPI service up|
+tests/integration/check_k64dspi.sh;service|k64dspi-lan9252-unwired.capture||bus|drop|bus connect rc=0|
 tests/integration/check_k64dspi.sh;service|k64dspi-lan9252-unwired.capture||error|after|BYTE_TEST attempt 2:|[k64dspi] ERROR: planted
 tests/integration/check_k64dspi.sh;service|k64dspi-lan9252-unwired.capture||xfer|swap|0x0 (xfer OK)|(xfer ERR rc=-5)
 tests/integration/check_k64dspi.sh;service|k64dspi-lan9252-unwired.capture||error|swap|0x0 (xfer OK)|(xfer ERR rc=-5)|swap|BYTE_TEST MISMATCH: no valid signature; check CS (D9/PTC4), baud/mode, or shield seating|BYTE_TEST FAIL: a transfer failed
@@ -268,9 +268,9 @@ tests/integration/check_uartecho.sh|uartecho.capture||parked|drop|heard no more|
 tests/integration/check_uartecho.sh|uartecho.capture||parked|order|heard on its own pad|heard no more
 tests/integration/check_uartecho.sh|uartecho.capture||fault|after|PASS open|=== THREAD FAULT ===
 tests/integration/check_uartecho.sh|uartecho.capture||pass|cut|[uartecho] PASS receive errors|
-tests/integration/check_spiloop.sh;service;@spi0-loopback|spiloop.capture||driver-up|drop|SPI service up|
+tests/integration/check_spiloop.sh;service;@spi0-loopback|spiloop.capture||bus|swap|bus connect|bus open|
 tests/integration/check_spiloop.sh;service;@spi0-loopback|spiloop.capture||error|swap|single-byte loopback: PASS|single-byte loopback: FAIL (rc=-5)
-tests/integration/check_spiloop.sh;service;@spi0-loopback|spiloop.capture||open|drop|[spiloop] bus open|
+tests/integration/check_spiloop.sh;service;@spi0-loopback|spiloop.capture||bus|drop|[spiloop] bus connect|
 tests/integration/check_spiloop.sh;service;@spi0-loopback|spiloop.capture||case|swap|multi-byte loopback: PASS|multi-byte loopback: MISMATCH
 tests/integration/check_spiloop.sh;service;@spi0-loopback|spiloop.capture||case|order|multi-byte loopback: PASS|zero-tx loopback: PASS
 tests/integration/check_spiloop.sh;service;@spi0-loopback|spiloop.capture||case|last-drop|longest transfer: PASS|
@@ -280,12 +280,10 @@ tests/integration/check_spiloop.sh;service;@spi0-loopback|spiloop.capture||loopb
 tests/integration/check_spiloop.sh;service|spiloop-unwired.capture||case|drop|two-segment transaction|
 tests/integration/check_spiloop.sh;service|spiloop-unwired.capture||case|drop|two transfers in a transaction|
 tests/integration/check_spiloop.sh;service|spiloop-unwired.capture||loopback|drop|loopback MISMATCH (|
-tests/integration/check_spiloop.sh;service|spiloop-unwired.capture||error|after|bus close|[pl022spi] ERROR: bus open rc -5
-tests/integration/check_spiloop.sh;service|spiloop-milkv-duo.capture||driver-up|drop|SPI service up|
-tests/integration/check_spiloop.sh;service|spiloop-milkv-duo.capture||error|after|bus close|[dwssi] ERROR: bus open rc -5
+tests/integration/check_spiloop.sh;service|spiloop-unwired.capture||error|swap|zero-tx loopback: PASS|zero-tx loopback: FAIL (rc=-5)
+tests/integration/check_spiloop.sh;service|spiloop-milkv-duo.capture||bus|swap|bus connect|bus open|
 tests/integration/check_spiloop.sh;own|spiloop_own.capture||case|drop|zero-tx loopback|
-tests/integration/check_spiloop.sh;own;@spi0-loopback|spiloop_own.capture||own-line|drop|own line|
-tests/integration/check_spiloop.sh;own;@spi0-loopback|spiloop_own.capture||posture|after|own line|[pl022spi] SPI service up (IRQ-paced FIFO)
+tests/integration/check_spiloop.sh;own;@spi0-loopback|spiloop_own.capture||bus|swap|bus open|bus connect
 tests/integration/check_spiloop.sh;own;@spi0-loopback|spiloop_own.capture||open|drop|[spiloop] device open: PASS|
 tests/integration/check_uartserve_board.sh|uartserve.capture||open|drop|PASS open|
 tests/integration/check_uartserve_board.sh|uartserve.capture||refused|drop|past the divider|
@@ -346,10 +344,10 @@ tests/integration/check_conreclaim.sh|conreclaim.capture||verdict|drop|KERNEL PA
 tests/integration/check_conreclaim.sh|conreclaim.capture||verdict|swap|KERNEL PANIC: [conreclaim] PASS|[conreclaim] PASS
 tests/integration/check_conreclaim.sh|conreclaim.capture||error|after|writing through the test console driver|[conreclaim] ERROR: the scramble request was answered -38, status 0
 tests/integration/check_conreclaim.sh|conreclaim.capture||error|after|[testusic] driver up|[testusic] ERROR: channel open refused
-tests/integration/check_xmcssc.sh;service|xmcssc.capture||driver-up|drop|SPI service up|
-tests/integration/check_xmcssc.sh;own|xmcssc_own.capture||posture|after|bus open: PASS|[xmcssc] SPI service up (SSC, IRQ-paced, HW CS on SELO0)
-tests/integration/check_xmcssc.sh;own|xmcssc_own.capture||bus-open|drop|bus open: PASS|
-tests/integration/check_xmcssc.sh;service|xmcssc.capture||bus-open|drop|bus open: PASS|
+tests/integration/check_xmcssc.sh;service|xmcssc.capture||bus|swap|bus connect|bus open
+tests/integration/check_xmcssc.sh;own|xmcssc_own.capture||bus|swap|bus open|bus connect
+tests/integration/check_xmcssc.sh;own|xmcssc_own.capture||bus|drop|bus open: PASS|
+tests/integration/check_xmcssc.sh;service|xmcssc.capture||bus|drop|bus connect: PASS|
 tests/integration/check_xmcssc.sh;service|xmcssc.capture||error|swap|zero-tx loopback: PASS|zero-tx loopback: FAIL
 tests/integration/check_xmcssc.sh;service|xmcssc.capture||case|drop|multi-byte loopback: PASS|
 tests/integration/check_xmcssc.sh;service|xmcssc.capture||case|swap|zero-tx loopback: PASS|zero-tx loopback: MISMATCH

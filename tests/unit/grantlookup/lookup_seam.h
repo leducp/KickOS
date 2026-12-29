@@ -66,7 +66,7 @@ namespace seam
     kos_cap_t grant_endpoint(kos_self_t const* self, char const* name);
     kos_cap_t grant_notify(kos_self_t const* self, char const* name);
     int32_t served_endpoint(kos_self_t const* self, char const* path);
-    kos_cap_t hold_endpoint(kos_self_t const* self, char const* path);
+    kos_cap_t grant_hold(kos_self_t const* self, char const* path);
     uint16_t held_line(kos_self_t const* self, char const* device);
     kos_cap_t grant_watcher(kos_self_t const* self, uint32_t i, uint32_t* badge);
     kos_window_t grant_mmio(kos_self_t const* self, char const* name);

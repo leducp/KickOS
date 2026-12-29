@@ -15,8 +15,7 @@
    heap    15 KiB available
    kstack  1008 B x 3 = 3024 B
 
-[pl022spi] SPI service up (IRQ-paced FIFO)
-[spiloop] bus open: PASS
+[spiloop] bus connect: PASS
 [spiloop] bit clock 992063 Hz
 [spiloop] device open: PASS
 [spiloop] single-byte loopback: PASS

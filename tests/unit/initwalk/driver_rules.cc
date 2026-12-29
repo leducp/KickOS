@@ -2,8 +2,8 @@
 // Copyright (c) 2026 Philippe Leduc
 //
 // Packaged drivers under the init, each created from its
-// declaration over the scripted kernel, which models what the create applies: `golden_xmc`
-// (console, the packcon shape, and spi0, the xmcssc shape, then sensor using spi0, app using
+// declaration over the scripted kernel, which models what the create applies: `packed_xmc`
+// (console, the packcon shape, and spi0, the packsvc shape, then sensor using spi0, app using
 // sensor, and health watching spi0 and sensor), and `driver_restart` (drv, an entry thread and a
 // receiving worker with one restart, a client of it and a watcher of it). The console's rules hold for
 // a program too: `program_console`, ahead of the arm64 golden's tasks.
@@ -138,7 +138,7 @@ namespace
 
     TEST_F(Driver, an_uncached_ring_block_is_self_granted_and_given_to_the_task_uncached)
     {
-        harness::Patched patched(systems::find("golden_xmc"));
+        harness::Patched patched(systems::find("packed_xmc"));
         patched.task("console").flags |= KOS_TABLE_TASK_BLOCK_UNCACHED;
         use(patched);
         fake::script({step::ready_all(), step::ready_all(), step::ready_all()});
@@ -156,14 +156,14 @@ namespace
 
     TEST_F(Driver, a_console_driver_is_created_on_the_init_s_block_and_endpoint_then_handed_over)
     {
-        use("golden_xmc");
+        use("packed_xmc");
         fake::script({step::ready_all(), step::ready_all(), step::ready_all()});
         Outcome const outcome = run();
         ASSERT_EQ(outcome.kind, Outcome::Kind::IDLE) << outcome.message;
 
         EXPECT_EQ(start_of("console", 0), CONSOLE_START);
-        EXPECT_EQ(fake::calls_of("kos_endpoint_create").size(), 4u)
-            << "every endpoint the init's, made at boot: one per server, and the bus's hold endpoint";
+        EXPECT_EQ(fake::calls_of("kos_endpoint_create").size(), 3u)
+            << "every endpoint the init's, made at boot: one per server";
 
         // The ring block the init reserved and self-granted at boot, after the shared region.
         std::vector<fake::Block> const& r = fake::reservations();
@@ -209,30 +209,25 @@ namespace
         EXPECT_EQ(caps[4].object, caps[0].object);
     }
 
-    TEST_F(Driver, the_host_of_a_bus_driver_is_passed_both_endpoints_the_driver_serves)
+    TEST_F(Driver, the_host_of_a_driver_is_passed_the_endpoint_the_driver_serves)
     {
         use("watched_hosted");
         fake::script({step::ready_all(), step::ready_all(), step::ready_all()});
         Outcome const outcome = run();
         ASSERT_EQ(outcome.kind, Outcome::Kind::IDLE) << outcome.message;
 
-        kickos::init::TaskRecord const& bus = harness::record(harness::index_of(*system_, "xmcssc"));
+        kickos::init::TaskRecord const& served = harness::record(harness::index_of(*system_, "packsvc"));
         uint32_t seen = 0u;
         for (fake::Cap const& cap : fake::spawned("sensor").at(0)->caps)
         {
             int64_t const object = static_cast<int64_t>(cap.object);
-            if (object == fake::object_of(bus.endpoint) and (cap.rights & KOS_CAP_WAIT) != 0u)
+            if (object == fake::object_of(served.endpoint) and (cap.rights & KOS_CAP_WAIT) != 0u)
             {
                 EXPECT_EQ(cap.rights, KOS_CAP_WAIT | KOS_CAP_TRANSFER | KOS_CAP_SIGNAL);
                 seen++;
             }
-            if (object == fake::object_of(bus.hold) and (cap.rights & KOS_CAP_WAIT) != 0u)
-            {
-                EXPECT_EQ(cap.rights, KOS_CAP_WAIT | KOS_CAP_TRANSFER);
-                seen++;
-            }
         }
-        EXPECT_EQ(seen, 2u);
+        EXPECT_EQ(seen, 1u);
     }
 
     TEST_F(Driver, a_task_watching_a_driver_it_runs_may_signal_its_own_events)
@@ -255,7 +250,7 @@ namespace
 
     TEST_F(Driver, a_driver_runs_on_its_declared_core)
     {
-        harness::Patched patched{systems::find("golden_xmc")};
+        harness::Patched patched{systems::find("packed_xmc")};
         patched.task("spi0").core_mask = 1u << 0;
         use(patched);
         fake::script({step::ready_all()});
@@ -267,7 +262,7 @@ namespace
 
     TEST_F(Driver, a_create_the_kernel_refuses_is_restarted_then_dead_for_good)
     {
-        use("golden_xmc");
+        use("packed_xmc");
         fake::refuse_if("kos_task_create", -KOS_ENOMEM, 4,
                         [](fake::Call const& c)
                         {
@@ -288,8 +283,8 @@ namespace
                   std::string::npos)
             << fake::console();
         EXPECT_TRUE(fake::calls_of("kos_notify_create").size() >= 4u);
-        // Past those, what spi0 served is closed for good, two endpoints against the two notifications kept.
-        EXPECT_EQ(fake::calls_of("kos_notify_create").size(), fake::calls_of("kos_handle_close").size() - 1u
+        // Past those, what spi0 served is closed for good, one endpoint against the one notification kept.
+        EXPECT_EQ(fake::calls_of("kos_notify_create").size(), fake::calls_of("kos_handle_close").size()
                                                                    - fake::calls_of("kos_notify_badge").size()
                                                                    - fake::calls_of("kos_irq_claim").size())
             << "every notification and line a refused start made goes back";
@@ -297,7 +292,7 @@ namespace
 
     TEST_F(Driver, a_create_answered_eagain_waits_on_the_instance_watch_then_starts_at_its_bit)
     {
-        use("golden_xmc");
+        use("packed_xmc");
         uint16_t const spi = harness::index_of(*system_, "spi0");
         fake::retire("spi0");
         fake::script({[this, spi]
@@ -326,7 +321,7 @@ namespace
 
     TEST_F(Driver, a_second_eagain_after_nothing_in_the_way_is_a_failed_start)
     {
-        use("golden_xmc");
+        use("packed_xmc");
         fake::refuse_if("kos_task_create", -KOS_EAGAIN, 2,
                         [](fake::Call const& c)
                         {
@@ -425,7 +420,7 @@ namespace
     // A start that only waits on its instance's watch gives the console back and keeps no WAIT either.
     TEST_F(Driver, a_console_start_waiting_on_its_instance_watch_leaves_the_init_no_receiver)
     {
-        use("golden_xmc");
+        use("packed_xmc");
         uint16_t const console = harness::index_of(*system_, "console");
         fake::retire("console");
         fake::script({[console]
@@ -457,7 +452,7 @@ namespace
         return "driver";
     }
 
-    INSTANTIATE_TEST_SUITE_P(Kinds, Console, ::testing::Values("golden_xmc", "program_console"), kind_of);
+    INSTANTIATE_TEST_SUITE_P(Kinds, Console, ::testing::Values("packed_xmc", "program_console"), kind_of);
 
     TEST_P(Console, a_restart_repeats_the_hand_over)
     {
@@ -605,9 +600,9 @@ namespace
 
     TEST_F(Driver, a_console_ready_late_is_handed_over)
     {
-        fake::Config c = harness::config(systems::find("golden_xmc"));
+        fake::Config c = harness::config(systems::find("packed_xmc"));
         c.console_receives = false;
-        use("golden_xmc", c);
+        use("packed_xmc", c);
         fake::script({[]
                       {
                           fake::advance(std::chrono::nanoseconds(std::chrono::seconds(10)).count());
@@ -710,7 +705,7 @@ namespace
         EXPECT_LE(fake::now() - ended, probe_ns);
     }
 
-    INSTANTIATE_TEST_SUITE_P(Console, Drain, ::testing::Values(Ending{"golden_xmc", true}, Ending{"golden_xmc", false},
+    INSTANTIATE_TEST_SUITE_P(Console, Drain, ::testing::Values(Ending{"packed_xmc", true}, Ending{"packed_xmc", false},
                                                                Ending{"program_console", true}),
                              [](::testing::TestParamInfo<Ending> const& p)
                              {

@@ -8,7 +8,7 @@
 //
 // A transfer is in place, so an echo alone does not show that anything was received: steps 3 and 9 do.
 
-#include <kickos/apps/spi_own_line.h>
+#include <kickos/apps/spi_own_bus.h>
 #include <kickos/chip_limits.h> // KICKOS_PIN_*
 #include <kickos/driver/gpio.h>
 #include <kickos/driver/spi.h>
@@ -30,7 +30,6 @@ namespace
     constexpr uint8_t MODE_3 = KOS_BUS_MODE_CPOL | KOS_BUS_MODE_CPHA;
 
     struct kos_spi_bus g_bus;
-    struct kos_spi_bus_config g_line;
     int g_steps = 0;
     int g_fails = 0;
 
@@ -381,7 +380,7 @@ namespace
     {
         step("the bus closes", kos_spi_bus_close(&g_bus), 0);
         step("a transfer on the closed bus is refused", echoes_whole(d, 4u, 0u), -KOS_EBADF);
-        step("the bus opens again", kos_spi_bus_open(&g_bus, BUS, &g_line), 0);
+        step("the bus opens again", kickos::apps::spi_own_bus(&g_bus, BUS), 0);
         int32_t rc = open_looped(d, config_of(WORKING_HZ, 0u));
         if (rc > 0)
         {
@@ -394,12 +393,11 @@ namespace
     int run()
     {
         step("GP0 and GP1 are inputs", far_ends_let_go(), 0);
-        int32_t opened = kickos::apps::spi_own_line(&g_line);
-        if (opened == 0 and g_fails == 0)
+        if (g_fails != 0)
         {
-            opened = kos_spi_bus_open(&g_bus, BUS, &g_line);
+            return g_fails;
         }
-        step("the bus opens", opened, 0);
+        step("the bus opens", kickos::apps::spi_own_bus(&g_bus, BUS), 0);
         if (g_fails != 0)
         {
             return g_fails;

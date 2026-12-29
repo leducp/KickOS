@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: CECILL-C
 # Copyright (c) 2026 Philippe Leduc
 
-# USIC0-CH1 in SSC mode through the SPI class, two images of one source: xmcssc behind the packaged
-# service, and xmcssc_own holding the channel's window and its line. Each is judged from a silicon
+# USIC0-CH1 in SSC mode through the SPI class, two images of one source: xmcssc behind the `spi`
+# program, and xmcssc_own holding the channel's window and its line. Each is judged from a silicon
 # capture.
 add_executable(xmcssc main.cc)
 target_compile_definitions(xmcssc PRIVATE XMCSSC_LOCAL=0)
@@ -10,7 +10,7 @@ kickos_app_system(xmcssc COMPOSITION systems/proxy.yaml)
 kickos_emit_image(xmcssc)
 kickos_app_judge(xmcssc tests/integration/check_xmcssc.sh ARGS service)
 
-# Two clients of the packaged service, the second refused the chip select of the first: the
+# Two clients of the `spi` program, the second refused the chip select of the first: the
 # owner is the image xmcssc_selects, the intruder the program xmcssc_selects_intruder.
 add_executable(xmcssc_selects selects.cc)
 add_executable(xmcssc_selects_intruder selects_intruder.cc)
