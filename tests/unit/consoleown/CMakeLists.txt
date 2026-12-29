@@ -59,3 +59,11 @@ kickos_add_unit_test(NAME console_line_sync
           "${PROJECT_SOURCE_DIR}/kernel/init/console.cc"
           "${PROJECT_SOURCE_DIR}/lib/rtt.cc"
   POSTURE KICKOS_CONSOLE_CRLF=1)
+
+# The same translation unit as two kernels of one process have it.
+kickos_add_unit_test(NAME console_two_kernels
+  SOURCES two_kernels.cc ${_console_alone}
+          "${PROJECT_SOURCE_DIR}/kernel/init/console.cc"
+          "${PROJECT_SOURCE_DIR}/lib/rtt.cc"
+  INCLUDES "${PROJECT_SOURCE_DIR}/tests/unit/common"
+  POSTURE KICKOS_MULTI_INSTANCE=1 KICKOS_MAX_INSTANCES=2)

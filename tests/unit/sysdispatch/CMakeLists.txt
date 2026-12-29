@@ -194,3 +194,8 @@ foreach(_gate IN ITEMS sys_ram_clear sys_ram_life spawn_unwind sys_shutdown sys_
                        sys_witness_off sys_spawn_share)
   target_link_options(${_gate} PRIVATE -Wl,--gc-sections)
 endforeach()
+
+# kernel/init/terminal.cc alone, as two kernels of one process have it.
+kickos_add_unit_test(NAME terminal_two_kernels
+  SOURCES two_kernels.cc "${_k}/init/terminal.cc"
+  POSTURE KICKOS_MULTI_INSTANCE=1 KICKOS_MAX_INSTANCES=2)

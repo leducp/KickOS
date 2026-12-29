@@ -5,6 +5,7 @@
 #include <kickos/arch/arch.h>
 #include <kickos/console_tx.h>
 #include <kickos/cap.h>
+#include <kickos/instance_local.h>
 #include <kickos/irqlock.h>
 #include <kickos/kernel.h>
 
@@ -13,7 +14,7 @@
 
 namespace kickos
 {
-    constinit Atomic<uint32_t, Order::ACQUIRE | Order::RELEASE> g_terminal_outcome{0u};
+    constinit InstanceLocal<Atomic<uint32_t, Order::ACQUIRE | Order::RELEASE>> g_terminal_outcome = {0u};
 
     namespace
     {
@@ -48,18 +49,18 @@ namespace kickos
             return -KOS_EPERM;
         }
         IrqLock lock;
-        if (g_terminal_outcome.load() != 0u)
+        if (g_terminal_outcome.get().load() != 0u)
         {
             return -KOS_EALREADY;
         }
-        g_terminal_outcome.store(terminal_word(outcome));
+        g_terminal_outcome.get().store(terminal_word(outcome));
         return 0;
     }
 }
 
 extern "C" void kickos_terminal_outcome_apply(void)
 {
-    uint32_t const word = ::kickos::g_terminal_outcome.load();
+    uint32_t const word = ::kickos::g_terminal_outcome.get().load();
     uint32_t const v = word & 0xFFFFu;
     if (word != ::kickos::terminal_word(v - 1u) or v <= KOS_SHUTDOWN_HALT + 1u
         or not ::kickos::reset_owned_here())

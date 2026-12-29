@@ -278,7 +278,7 @@ namespace kickos
                 EXPECT_EXIT(
                     {
                         dup2(STDERR_FILENO, STDOUT_FILENO);
-                        g_terminal_outcome = 3u | (0xFFFDu << 16);
+                        g_terminal_outcome.get() = 3u | (0xFFFDu << 16);
                         kfault_terminate();
                     },
                     ::testing::ExitedWithCode(0), "^SEAM: arch_shutdown\\(132\\)");
@@ -290,7 +290,7 @@ namespace kickos
                 EXPECT_EXIT(
                     {
                         dup2(STDERR_FILENO, STDOUT_FILENO);
-                        g_terminal_outcome = 3u | (0xFFFCu << 16);
+                        g_terminal_outcome.get() = 3u | (0xFFFCu << 16);
                         kfault_terminate();
                     },
                     ::testing::ExitedWithCode(0),

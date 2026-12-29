@@ -69,7 +69,7 @@ namespace
         RECLAIMED,    // the kernel took the UART back at a driver's death; polled-only
         PANICKED      // a panic took it back for good; polled-only, its writers uncounted
     };
-    constinit Atomic<ConsoleState, Order::RELAXED> g_console_state = ConsoleState::KERNEL_OWNED;
+    constinit kickos::InstanceLocal<Atomic<ConsoleState, Order::RELAXED>> g_console_state = {ConsoleState::KERNEL_OWNED};
 
     // A publish has begun: the device is the driver's, or will be once the drain ends.
     bool published(ConsoleState state)
@@ -104,18 +104,18 @@ namespace
     // Set by the cap layer when the published console's task ends, and sticky until the reclaim
     // goes through: a refused one, and a hand-off still under way, both leave it for a later
     // step to act on.
-    constinit Atomic<bool, Order::RELAXED> g_console_driver_died = false;
+    constinit kickos::InstanceLocal<Atomic<bool, Order::RELAXED>> g_console_driver_died = {false};
 
     // In-flight kernel chip writers. A publish enters HANDING_OFF first and then parks until
     // this is zero, so a writer that raced past a stale device-owning read is off
     // the device before the userspace driver touches it. That argument holds ONLY because
     // nothing increments after that flip, which is what chip_writer_enter enforces.
-    constinit Atomic<int, Order::RELAXED> g_chip_writers = 0;
+    constinit kickos::InstanceLocal<Atomic<int, Order::RELAXED>> g_chip_writers = {0};
 
     // The thread handing the console over, from its publish to the start of the driver's task, and
     // the state its publish found.
-    constinit kickos::Thread* g_publisher = nullptr;
-    constinit ConsoleState g_before_publish = ConsoleState::KERNEL_OWNED;
+    constinit kickos::InstanceLocal<kickos::Thread*> g_publisher = {nullptr};
+    constinit kickos::InstanceLocal<ConsoleState> g_before_publish = {ConsoleState::KERNEL_OWNED};
 
     // An ISR's bracket closes before any switch; a thread's can be ended by a slay, whose exit
     // has to leave it (kconsole_slain). Caller holds IrqLock.
@@ -310,7 +310,7 @@ namespace
     ChipEntry chip_writer_enter(char const* buf, size_t n, uint8_t flags)
     {
         kickos::IrqLock lock;
-        ConsoleState const state = g_console_state;
+        ConsoleState const state = g_console_state.get();
         if ((flags & WRITE_USER) != 0 and not user_admitted(state))
         {
             return ChipEntry::REFUSED;
@@ -328,7 +328,7 @@ namespace
             }
             return ChipEntry::DROPPED;
         }
-        g_chip_writers = g_chip_writers + 1;
+        g_chip_writers.get() = g_chip_writers.get() + 1;
         chip_writer_mark(true);
         if (state == ConsoleState::RECLAIMED)
         {
@@ -341,14 +341,14 @@ namespace
 
 extern "C" int console_owner_is_kernel(void)
 {
-    return static_cast<int>(g_console_state == ConsoleState::KERNEL_OWNED);
+    return static_cast<int>(g_console_state.get() == ConsoleState::KERNEL_OWNED);
 }
 
 // A publish already handing the console over, or a panic, refuses a new one. Caller holds
 // IrqLock across this and console_handover_begin.
 extern "C" int console_handover_refused(void)
 {
-    ConsoleState const state = g_console_state;
+    ConsoleState const state = g_console_state.get();
     return static_cast<int>(state == ConsoleState::HANDING_OFF or state == ConsoleState::PANICKED);
 }
 
@@ -362,9 +362,9 @@ extern "C" void console_handover_begin(void)
     kickos::IrqLock lock;
     KICKOS_ASSERT(console_handover_refused() == 0);
     console_on_driver_death();
-    g_before_publish = g_console_state;
-    g_console_state = ConsoleState::HANDING_OFF;
-    g_publisher = kickos::sched::current();
+    g_before_publish.get() = g_console_state.get();
+    g_console_state.get() = ConsoleState::HANDING_OFF;
+    g_publisher.get() = kickos::sched::current();
     console_tx_deinit();
 }
 
@@ -375,13 +375,13 @@ extern "C" void console_owner_set_user(void)
 {
     KICKOS_ASSERT(console_chip_writers() == 0);
     kickos::IrqLock lock;
-    g_publisher = nullptr;
-    if (g_console_state != ConsoleState::HANDING_OFF)
+    g_publisher.get() = nullptr;
+    if (g_console_state.get() != ConsoleState::HANDING_OFF)
     {
         return;
     }
-    g_console_driver_died = false;
-    g_console_state = ConsoleState::USER_OWNED;
+    g_console_driver_died.get() = false;
+    g_console_state.get() = ConsoleState::USER_OWNED;
     kickos::console_wake(lock);
 }
 
@@ -393,8 +393,8 @@ extern "C" void console_chip_writer_leave(void)
 {
     kickos::IrqLock lock;
     chip_writer_mark(false);
-    g_chip_writers = g_chip_writers - 1;
-    if (g_chip_writers == 0 and g_publisher != nullptr)
+    g_chip_writers.get() = g_chip_writers.get() - 1;
+    if (g_chip_writers.get() == 0 and g_publisher.get() != nullptr)
     {
         kickos::console_wake(lock);
     }
@@ -402,7 +402,7 @@ extern "C" void console_chip_writer_leave(void)
 
 extern "C" void console_note_driver_death(void)
 {
-    g_console_driver_died = true;
+    g_console_driver_died.get() = true;
 }
 
 // The kernel has the device back: what no driver took goes out polled, the open records'
@@ -444,7 +444,7 @@ static void console_reclaimed_line(void)
 
 void console_on_driver_death(void)
 {
-    if (not g_console_driver_died or g_console_state == ConsoleState::HANDING_OFF)
+    if (not g_console_driver_died.get() or g_console_state.get() == ConsoleState::HANDING_OFF)
     {
         return;
     }
@@ -459,14 +459,14 @@ void console_on_driver_death(void)
     {
         return;
     }
-    g_console_driver_died = false;
+    g_console_driver_died.get() = false;
     // Any other state means a panic reclaimed first. RECLAIMED is stored before the body so a
     // fault inside that body cannot recurse.
-    if (g_console_state != ConsoleState::USER_OWNED)
+    if (g_console_state.get() != ConsoleState::USER_OWNED)
     {
         return;
     }
-    g_console_state = ConsoleState::RECLAIMED;
+    g_console_state.get() = ConsoleState::RECLAIMED;
     console_flush_then_reclaim();
     console_reclaimed_line();
 }
@@ -490,7 +490,7 @@ static bool console_window_own(kickos::Thread const* t)
 extern "C" int console_chip_writers(void)
 {
     kickos::IrqLock lock;
-    return g_chip_writers;
+    return g_chip_writers.get();
 }
 
 // CR+LF goes out as its own segment: a cooked buffer here would stand on a descent the trap
@@ -614,7 +614,7 @@ namespace kickos
     {
         // A panic's lines take no lock: a core may hold it bare and never release it. Lines of
         // two failing cores can then interleave byte by byte.
-        if (g_console_state == ConsoleState::PANICKED and (flags & WRITE_USER) == 0)
+        if (g_console_state.get() == ConsoleState::PANICKED and (flags & WRITE_USER) == 0)
         {
             write_line_polled(buf, n);
             return static_cast<int>(n);
@@ -647,7 +647,7 @@ namespace kickos
     // A panic's lines take no lock, as on the chip: a core may hold it bare and never release it.
     static void rtt_write_line(char const* buf, size_t n)
     {
-        if (g_console_state == ConsoleState::PANICKED)
+        if (g_console_state.get() == ConsoleState::PANICKED)
         {
             kickos_rtt_write(buf, n);
             return;
@@ -709,7 +709,7 @@ namespace kickos
         {
 #if !KICKOS_CONSOLE_CHIP
             // No chip gate refuses here: the state is the whole answer.
-            if (not user_admitted(g_console_state))
+            if (not user_admitted(g_console_state.get()))
             {
                 return -KOS_EBUSY;
             }
@@ -921,7 +921,7 @@ namespace kickos
     {
         IrqLock lock;
         record_end(sched::current(), lock);
-        ConsoleState const state = g_console_state;
+        ConsoleState const state = g_console_state.get();
         if (console_held_commit(held_key()) != 0 and state != ConsoleState::RECLAIMED
             and state != ConsoleState::PANICKED and not task_console_ending(ending))
         {
@@ -936,7 +936,7 @@ namespace kickos
 #endif
 #if KICKOS_CONSOLE_CHIP
         IrqLock lock;
-        ConsoleState const state = g_console_state;
+        ConsoleState const state = g_console_state.get();
         if (published(state))
         {
             // Not held_key(): the interrupted thread may have its own record open under it.
@@ -990,7 +990,7 @@ namespace kickos
 
     bool console_handed_over_by(Thread const* t)
     {
-        return g_publisher == t and g_console_state == ConsoleState::HANDING_OFF;
+        return g_publisher.get() == t and g_console_state.get() == ConsoleState::HANDING_OFF;
     }
 
     bool console_handover_undo(Thread const* t)
@@ -1000,10 +1000,10 @@ namespace kickos
         {
             return false;
         }
-        g_publisher = nullptr;
-        g_console_state = g_before_publish;
-        bool const served = g_before_publish == ConsoleState::USER_OWNED and not g_console_driver_died;
-        if (g_before_publish != ConsoleState::USER_OWNED)
+        g_publisher.get() = nullptr;
+        g_console_state.get() = g_before_publish.get();
+        bool const served = g_before_publish.get() == ConsoleState::USER_OWNED and not g_console_driver_died.get();
+        if (g_before_publish.get() != ConsoleState::USER_OWNED)
         {
             // What the hand-over held goes out now. A driver takes it in its receives.
             console_held_flush_sync();
@@ -1023,7 +1023,7 @@ namespace kickos
 
     bool console_window_withheld(uintptr_t base, size_t size, Task const* t)
     {
-        ConsoleState const state = g_console_state;
+        ConsoleState const state = g_console_state.get();
         if (not published(state))
         {
             return false;
@@ -1224,16 +1224,16 @@ extern "C" void kickos_panic_report(char const* msg, char const* file, unsigned 
 namespace
 {
     // Taken once, by whichever panic reclaims the device.
-    constinit uint32_t g_panic_claim = 0u;
+    constinit kickos::InstanceLocal<uint32_t> g_panic_claim = {0u};
 
     // Masked caller. True for the first claimant only.
     bool panic_claim(void)
     {
 #if KICKOS_KERNEL_CORES > 1
-        return arch_swap_u32(&g_panic_claim, 1u) == 0u;
+        return arch_swap_u32(&g_panic_claim.get(), 1u) == 0u;
 #else
-        bool const first = g_panic_claim == 0u;
-        g_panic_claim = 1u;
+        bool const first = g_panic_claim.get() == 0u;
+        g_panic_claim.get() = 1u;
         return first;
 #endif
     }
@@ -1247,7 +1247,7 @@ extern "C" void kpanic_enter(void)
     (void)arch_irq_save(); // never restored: the panic/fault path does not return
     // Both paths disarm before they store PANICKED, so a panic that reads it returns without the
     // lock another core may hold bare.
-    ConsoleState const seen = g_console_state;
+    ConsoleState const seen = g_console_state.get();
 #if KICKOS_KERNEL_CORES > 1
     std::atomic_thread_fence(std::memory_order_acquire);
 #endif
@@ -1264,7 +1264,7 @@ extern "C" void kpanic_enter(void)
     // truncate the byte in the shift register. Every chip body is idempotent absolute stores
     // (arch.h), safe on a device no driver ever touched. Only a TERMINAL fault exit may
     // reclaim: a kill-and-resume path must gate this on "this fault terminates the system".
-    if (panic_claim() and g_console_state != ConsoleState::RECLAIMED)
+    if (panic_claim() and g_console_state.get() != ConsoleState::RECLAIMED)
     {
         console_flush_then_reclaim();
     }
@@ -1274,7 +1274,7 @@ extern "C" void kpanic_enter(void)
     // A line written polled on reading PANICKED must follow this flush on the device.
     kickos::fence_release();
 #endif
-    g_console_state = ConsoleState::PANICKED;
+    g_console_state.get() = ConsoleState::PANICKED;
     kickos::kputs(KDIAG_FATAL);
 }
 
@@ -1282,8 +1282,8 @@ extern "C" void kickos_fault_report_begin(void)
 {
     // Never cleared: the report ends in a terminal outcome, which never returns. A third arrival
     // is a fault inside that outcome itself, which can only stop.
-    static uint8_t arrivals[KICKOS_KERNEL_CORES];
-    uint8_t& mine = arrivals[kickos_kernel_core()];
+    static constinit kickos::InstanceLocal<uint8_t[KICKOS_KERNEL_CORES]> arrivals = {};
+    uint8_t& mine = arrivals.get()[kickos_kernel_core()];
     if (mine >= 2u)
     {
         while (true)
@@ -1305,8 +1305,8 @@ extern "C" void kpanic_enter_unlocked(void)
 #if KICKOS_KERNEL_CORES > 1
     kickos::fence_release();
 #endif
-    ConsoleState const state = g_console_state;
-    g_console_state = ConsoleState::PANICKED;
+    ConsoleState const state = g_console_state.get();
+    g_console_state.get() = ConsoleState::PANICKED;
     if (panic_claim() and state != ConsoleState::RECLAIMED)
     {
         arch_console_flush_sync();
@@ -1335,9 +1335,9 @@ static void console_write_unwritten(void)
     arch_irq_state_t const s = arch_irq_save();
     {
         kickos::IrqLock lock;
-        if (published(g_console_state) and console_held_any() != 0)
+        if (published(g_console_state.get()) and console_held_any() != 0)
         {
-            g_console_state = ConsoleState::RECLAIMED;
+            g_console_state.get() = ConsoleState::RECLAIMED;
             console_flush_then_reclaim();
             return;
         }
