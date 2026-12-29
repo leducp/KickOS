@@ -132,7 +132,7 @@ extern "C" void kickos_driver_hosted(kos_task_args const* args)
         int rc = stage_watchers(tb, tb.tasks[host], h, &st);
         if (rc == 0)
         {
-            rc = driver_stage::stage(tb.grants + h.first_grant, h.grant_count, ep, hold, false, &st);
+            rc = driver_stage::stage(tb.grants + h.first_grant, h.grant_count, ep, hold, &st);
         }
         if (rc != 0)
         {

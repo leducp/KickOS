@@ -149,8 +149,7 @@ int main(int, char**)
         *dr = tx;
 
         (void)kos_notify_wait(1u, KOS_NEVER, nullptr);
-        // The only way to clear RXNE: without it the level storms once the next wait rearms the
-        // edge-claimed line.
+        // The only way to clear RXNE: without it the level storms once the next wait rearms the line.
         uint32_t const rx = *dr & 0xFFu;
 
         char s[64];

@@ -650,8 +650,10 @@ kos_self_t const* kos_self(void);
 kos_cap_t kos_grant_endpoint(char const* name); // served or used
 kos_cap_t kos_grant_notify(char const* name);
 // The i-th task that watches the endpoint the caller serves, for kos_notify: it raises that task's
-// bit of /init/events. KOS_CAP_NONE past the last.
-kos_cap_t kos_grant_watcher(uint32_t i);
+// bit of /init/events. KOS_CAP_NONE past the last. *badge, where `badge` is not NULL, takes the badge that
+// task's requests carry, KOS_BADGE_NONE where its use names no right, so the test a server puts to a
+// request, kos_badge_grants (<kickos/sys/rights.h>), also says what it may tell the task.
+kos_cap_t kos_grant_watcher(uint32_t i, uint32_t* badge);
 kos_window_t kos_grant_mmio(char const* name);  // a device window
 kos_window_t kos_grant_mem(char const* name);   // a shared region
 kos_window_t kos_grant_ports(char const* name); // address: the first port

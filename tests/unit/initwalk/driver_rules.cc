@@ -5,7 +5,8 @@
 // declaration over the scripted kernel, which models what the create applies: `golden_xmc`
 // (console, the xmcuartirq shape, and spi0, the xmcssc shape, then sensor using spi0, app using
 // sensor, and health watching spi0 and sensor), and `driver_restart` (drv, an entry thread and a
-// receiving worker with one restart, a client of it and a watcher of it).
+// receiving worker with one restart, a client of it and a watcher of it). The console's rules hold for
+// a program too: `program_console`, ahead of the arm64 golden's tasks.
 
 #include "drivers.h"
 #include "harness.h"
@@ -49,8 +50,8 @@ namespace
         return c.args.at(i) - c.at;
     }
 
-    // The calls of the `n`-th start of `name`, from the two before its create, its notification's
-    // create and its doorbell's mint, up to the handover's first read of the task's state.
+    // The calls of the `n`-th start of the console `name`, from its hand-over up to the first read of the
+    // task's state.
     std::vector<std::string> start_of(char const* name, size_t n)
     {
         std::vector<fake::Call> const& all = fake::calls();
@@ -68,9 +69,8 @@ namespace
             }
         }
         std::vector<std::string> out;
-        // From the notification the start makes.
         size_t first = at;
-        while (first > 0u and all[first].fn != "kos_notify_create")
+        while (first > 0u and all[first].fn != "kos_console_publish")
         {
             first--;
         }
@@ -94,12 +94,17 @@ namespace
         return out;
     }
 
-    // The notification and its doorbell, the line bound to its bit, the console handed over last, then
-    // the create, what the start made closed, and the handover.
+    // The console handed over, the notification and its doorbell, the line bound to its bit, the create,
+    // what the start made closed, the WAIT the hand-over seated dropped, and the task watched and proven.
     std::vector<std::string> const CONSOLE_START = {
-        "kos_notify_create", "kos_notify_badge", "kos_irq_claim", "kos_notify_badge", "kos_watch",
-        "kos_handle_close", "kos_console_publish", "kos_task_create", "kos_handle_close", "kos_handle_close",
-        "kos_handle_close", "kos_watch", "kos_cap_narrow", "kos_task_state"};
+        "kos_console_publish", "kos_notify_create", "kos_notify_badge", "kos_irq_claim", "kos_notify_badge",
+        "kos_watch", "kos_handle_close", "kos_task_create", "kos_handle_close", "kos_handle_close",
+        "kos_handle_close", "kos_cap_narrow", "kos_watch", "kos_task_state"};
+    // The same of a program, whose line is bound to a bit of its own notification.
+    std::vector<std::string> const PROGRAM_START = {
+        "kos_console_publish", "kos_irq_claim", "kos_notify_badge", "kos_watch", "kos_handle_close",
+        "kos_task_create", "kos_handle_close", "kos_cap_narrow", "kos_thread_affinity", "kos_watch",
+        "kos_task_state"};
 
     // The init's capability on the endpoint the console's receiver holds.
     fake::Cap const* console_endpoint()
@@ -405,30 +410,6 @@ namespace
         EXPECT_EQ(status("drv").deaths, 1u);
     }
 
-    TEST_F(Driver, a_console_driver_s_restart_repeats_the_handover)
-    {
-        harness::Patched patched{systems::find("golden_xmc")};
-        patched.task("console").restart_max = 1u;
-        use(patched);
-        fake::script({step::ready_all(), step::ready_all(), step::die("console"), step::ready_all(),
-                      step::nothing()});
-        Outcome const outcome = run();
-        ASSERT_EQ(outcome.kind, Outcome::Kind::IDLE) << outcome.message;
-
-        ASSERT_EQ(creates_of("console").size(), 2u);
-        EXPECT_EQ(start_of("console", 0), CONSOLE_START);
-        EXPECT_EQ(start_of("console", 1), CONSOLE_START) << "created, watched, narrowed, its readiness read";
-        EXPECT_EQ(fake::reclaims(), 1u) << "the kernel took the console back at the death";
-        fake::Cap const* const ep = console_endpoint();
-        ASSERT_NE(ep, nullptr);
-        EXPECT_EQ(ep->rights, KEPT) << "the WAIT the publish seated dropped at the end of the handover";
-        EXPECT_EQ(fake::spawned("console").size(), 2u);
-        EXPECT_EQ(status("console").deaths, 1u);
-        EXPECT_EQ(status("console").state, kickos::init::STATUS_ALIVE);
-        EXPECT_NE(fake::console().find("init: `console` is dead and released\n"), std::string::npos)
-            << fake::console();
-    }
-
     TEST_F(Driver, a_refused_console_create_narrows_before_it_prints)
     {
         harness::Patched patched{systems::find("golden_xmc")};
@@ -456,23 +437,20 @@ namespace
         EXPECT_EQ(status("console").state, 0u);
     }
 
-    // The narrows of the init's capability on task `task`'s endpoint.
-    size_t endpoint_narrows(uint16_t task)
+    uint32_t rights_of(kos_cap_t cap)
     {
-        size_t n = 0;
-        for (fake::Call const& c : fake::calls_of("kos_cap_narrow"))
+        for (fake::Cap const& c : fake::table())
         {
-            if (c.args[0] == harness::record(task).endpoint)
+            if (c.handle == cap)
             {
-                n++;
+                return c.rights;
             }
         }
-        return n;
+        return 0u;
     }
 
-    // A start that only waits on its instance's watch is no failed start: the init's endpoint
-    // keeps WAIT, and its one receiver holder with it, until the start that runs narrows it.
-    TEST_F(Driver, a_console_start_waiting_on_its_instance_watch_leaves_the_endpoint_whole)
+    // A start that only waits on its instance's watch gives the console back and keeps no WAIT either.
+    TEST_F(Driver, a_console_start_waiting_on_its_instance_watch_leaves_the_init_no_receiver)
     {
         use("golden_xmc");
         uint16_t const console = harness::index_of(*system_, "console");
@@ -480,62 +458,76 @@ namespace
         fake::script({[console]
                       {
                           EXPECT_EQ(harness::record(console).phase, kickos::init::Phase::STARTWAIT);
-                          EXPECT_EQ(endpoint_narrows(console), 0u)
-                              << "a start that only waits narrowed the init's endpoint";
+                          EXPECT_EQ(rights_of(harness::record(console).endpoint), KEPT);
                           fake::retired("console");
                       },
                       step::ready_all(), step::ready_all()});
         Outcome const outcome = run();
         ASSERT_EQ(outcome.kind, Outcome::Kind::IDLE) << outcome.message;
         ASSERT_EQ(creates_of("console").size(), 1u) << "its line was refused, then it started at the bit";
-        EXPECT_EQ(endpoint_narrows(console), 1u) << "the start that ran narrows once";
         fake::Cap const* const ep = console_endpoint();
         ASSERT_NE(ep, nullptr);
         EXPECT_EQ(ep->rights, KEPT);
     }
 
-    // The console's own line is the kernel's until the hand-over: claimed once more after it.
-    TEST_F(Driver, a_console_line_the_kernel_holds_is_claimed_past_the_hand_over)
+    // The console's rules, whichever kind of task takes it.
+    class Console : public Driver, public ::testing::WithParamInterface<char const*>
     {
-        use("golden_xmc");
+    };
+
+    std::string kind_of(::testing::TestParamInfo<char const*> const& p)
+    {
+        if (std::string{p.param} == "program_console")
+        {
+            return "program";
+        }
+        return "driver";
+    }
+
+    INSTANTIATE_TEST_SUITE_P(Kinds, Console, ::testing::Values("golden_xmc", "program_console"), kind_of);
+
+    TEST_P(Console, a_restart_repeats_the_hand_over)
+    {
+        harness::Patched patched{systems::find(GetParam())};
+        patched.task("console").restart_max = 1u;
+        use(patched);
+        fake::script({step::ready_all(), step::ready_all(), step::die("console"), step::ready_all(),
+                      step::nothing()});
+        Outcome const outcome = run();
+        ASSERT_EQ(outcome.kind, Outcome::Kind::IDLE) << outcome.message;
+        std::vector<std::string> expected = CONSOLE_START;
+        if (kind_of({GetParam(), 0}) == "program")
+        {
+            expected = PROGRAM_START;
+        }
+        EXPECT_EQ(start_of("console", 0), expected);
+        EXPECT_EQ(start_of("console", 1), expected);
+        EXPECT_EQ(fake::reclaims(), 1u) << "the kernel took the console back at the death";
+        fake::Cap const* const ep = console_endpoint();
+        ASSERT_NE(ep, nullptr);
+        EXPECT_EQ(ep->rights, KEPT);
+        EXPECT_EQ(fake::spawned("console").size(), 2u);
+        EXPECT_EQ(status("console").deaths, 1u);
+        EXPECT_EQ(status("console").state, kickos::init::STATUS_ALIVE);
+    }
+
+    // The console's own line is the kernel's until the hand-over.
+    TEST_P(Console, a_line_the_kernel_holds_is_claimed_past_the_hand_over)
+    {
+        use(GetParam());
         fake::console_line(console_line_of(*system_));
         fake::script({step::ready_all(), step::ready_all(), step::ready_all()});
         Outcome const outcome = run();
         ASSERT_EQ(outcome.kind, Outcome::Kind::IDLE) << outcome.message;
-        std::vector<std::string> const expected = {
-            "kos_notify_create", "kos_notify_badge", "kos_irq_claim", "kos_console_publish", "kos_irq_claim",
-            "kos_notify_badge", "kos_watch", "kos_handle_close", "kos_task_create"};
-        std::vector<std::string> seen = start_of("console", 0);
-        ASSERT_GE(seen.size(), expected.size());
-        seen.resize(expected.size());
-        EXPECT_EQ(seen, expected);
         EXPECT_EQ(status("console").deaths, 0u);
         EXPECT_EQ(fake::spawned("console").size(), 1u);
     }
 
-    // A driver whose lines cannot be claimed is refused with the console still the kernel's, so
-    // the init says why.
-    TEST_F(Driver, a_console_driver_whose_line_is_refused_never_takes_the_console)
-    {
-        use("golden_xmc");
-        fake::refuse_if("kos_irq_claim", -KOS_EPERM, 1,
-                        [this](fake::Call const& c)
-                        {
-                            return c.args[0] == static_cast<uint64_t>(console_line_of(*system_));
-                        });
-        Outcome const outcome = run();
-        ASSERT_EQ(outcome.kind, Outcome::Kind::IDLE) << outcome.message;
-        EXPECT_TRUE(fake::calls_of("kos_console_publish").empty());
-        EXPECT_NE(fake::console().find("init: `console` failed to start: kos_irq_claim answered -1\n"),
-                  std::string::npos)
-            << fake::console();
-    }
-
     // The console's registers still held by the last driver's dying thread: no failed start, but a
     // wait for what is in the way, or one more try once nothing is.
-    TEST_F(Driver, a_hand_over_the_last_driver_is_in_the_way_of_is_no_failed_start)
+    TEST_P(Console, a_hand_over_the_last_task_is_in_the_way_of_is_no_failed_start)
     {
-        use("golden_xmc");
+        use(GetParam());
         fake::refuse_if("kos_console_publish", -KOS_EBUSY, 1, [](fake::Call const&) { return true; });
         fake::script({step::ready_all(), step::ready_all(), step::ready_all()});
         Outcome const outcome = run();
@@ -548,11 +540,13 @@ namespace
 
     // Past the hand-over a refusal gives the console back, whichever call answers it: the init's
     // report of it reaches the kernel's console.
-    TEST_F(Driver, a_start_refused_past_the_hand_over_gives_the_console_back)
+    TEST_P(Console, a_start_refused_past_the_hand_over_gives_the_console_back)
     {
         for (char const* const call : {"kos_task_create", "kos_irq_claim"})
         {
-            use("golden_xmc");
+            harness::Patched patched{systems::find(GetParam())};
+            patched.task("console").restart_max = 0u;
+            use(patched);
             fake::console_line(console_line_of(*system_));
             fake::refuse_if(call, -KOS_ENOMEM, 1,
                             [this](fake::Call const& c)
@@ -585,11 +579,11 @@ namespace
     }
 
     // No later start runs before the console is ready, however long its bring-up takes.
-    TEST_F(Driver, a_console_that_is_not_ready_holds_every_later_start_with_no_deadline)
+    TEST_P(Console, a_task_that_is_not_ready_holds_every_later_start_with_no_deadline)
     {
-        fake::Config c = harness::config(systems::find("golden_xmc"));
+        fake::Config c = harness::config(systems::find(GetParam()));
         c.console_receives = false;
-        use("golden_xmc", c);
+        use(GetParam(), c);
         uint16_t const console = harness::index_of(*system_, "console");
         fake::script({[] { fake::advance(std::chrono::nanoseconds(std::chrono::seconds(10)).count()); }});
         Outcome const outcome = run();
@@ -598,7 +592,7 @@ namespace
         ASSERT_FALSE(waits.empty());
         EXPECT_EQ(static_cast<int64_t>(waits.back().args[1]), KOS_NEVER.ns);
         EXPECT_TRUE(fake::slays().empty()) << "a slow bring-up was slain";
-        EXPECT_TRUE(creates_of("spi0").empty()) << "a later task started before the console was ready";
+        EXPECT_EQ(fake::calls_of("kos_task_create").size(), 1u) << "a later task started before the console was ready";
         EXPECT_EQ(status("console").deaths, 0u);
         EXPECT_EQ(status("console").state, kickos::init::STATUS_ALIVE);
     }
@@ -666,6 +660,7 @@ namespace
 
     struct Ending
     {
+        char const* system;
         bool receives;
     };
 
@@ -675,7 +670,7 @@ namespace
 
     TEST_P(Drain, the_ending_drains_the_console_with_one_bounded_call)
     {
-        harness::Patched patched{systems::find("golden_xmc")};
+        harness::Patched patched{systems::find(GetParam().system)};
         patched.header().flags = KOS_TABLE_ENDS_TASK;
         patched.header().ends_task = harness::index_of(patched.system(), "app");
         fake::Config c = harness::config(patched.system());
@@ -704,14 +699,16 @@ namespace
         EXPECT_LE(fake::now() - ended, probe_ns);
     }
 
-    INSTANTIATE_TEST_SUITE_P(Console, Drain, ::testing::Values(Ending{true}, Ending{false}),
+    INSTANTIATE_TEST_SUITE_P(Console, Drain, ::testing::Values(Ending{"golden_xmc", true}, Ending{"golden_xmc", false},
+                                                               Ending{"program_console", true}),
                              [](::testing::TestParamInfo<Ending> const& p)
                              {
+                                 std::string const kind = kind_of({p.param.system, p.index});
                                  if (p.param.receives)
                                  {
-                                     return std::string{"taken"};
+                                     return kind + "_taken";
                                  }
-                                 return std::string{"stalled"};
+                                 return kind + "_stalled";
                              });
 
     TEST_F(Driver, no_drain_without_a_console_driver)

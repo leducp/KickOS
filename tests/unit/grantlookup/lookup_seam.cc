@@ -136,10 +136,10 @@ namespace seam
         return kos_grant_notify(name);
     }
 
-    kos_cap_t grant_watcher(kos_self_t const* self, uint32_t i)
+    kos_cap_t grant_watcher(kos_self_t const* self, uint32_t i, uint32_t* badge)
     {
         run_as(self);
-        return kos_grant_watcher(i);
+        return kos_grant_watcher(i, badge);
     }
 
     kos_window_t grant_mmio(kos_self_t const* self, char const* name)

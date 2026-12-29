@@ -34,8 +34,8 @@ enum kos_table_flags
 // kos_table_task.flags
 enum kos_table_task_flags
 {
-    // A packaged driver that takes the console: the init narrows its endpoint at the end of its
-    // handover rather than at boot, and drains it before the system ends.
+    // The task that takes the console, a packaged driver or a program: the init hands it over ahead of the
+    // create, and drains it before the system ends.
     KOS_TABLE_TASK_CONSOLE = 1 << 0,
     // A packaged driver whose ring block is uncached: the init self-grants it KOS_MEM_NOCACHE.
     KOS_TABLE_TASK_BLOCK_UNCACHED = 1 << 1,
@@ -190,7 +190,9 @@ struct kos_table_args
 struct kos_table_grant
 {
     uint8_t kind; // enum kos_grant_kind
-    uint8_t flags; // KOS_WINDOW_RO and KOS_WINDOW_UNCACHED, or a port grant's KOS_CAP_WAIT or KOS_CAP_SIGNAL
+    // KOS_WINDOW_RO and KOS_WINDOW_UNCACHED, a line's KOS_IRQ_LEVEL, or a port grant's KOS_CAP_WAIT or
+    // KOS_CAP_SIGNAL
+    uint8_t flags;
     uint16_t cap_slot; // KOS_SPAWN_DELEGATED_CAP0 + i, or KOS_TABLE_NONE
     uint32_t name;
     uint32_t path;

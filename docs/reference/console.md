@@ -561,14 +561,14 @@ names the section above or below that carries its mechanism.
 
 ## Capability handover
 
-A console driver's creator hands the console over by a call of its own, `kos_console_publish(ep)`,
-then creates the driver. The kernel never does one for the other.
+The task that takes the console is a packaged driver or a program, and this page calls it the console's
+driver either way. Its creator hands the console over by a call of its own, `kos_console_publish(ep)`,
+then creates the task. The kernel never does one for the other.
 
 | step | what the kernel does | where it fails |
 | --- | --- | --- |
-| the creator claims the driver's lines | nothing for the console: the one line the kernel holds for it answers `-KOS_EBUSY`, which the creator sets aside | any other refusal ends the start, the console never touched |
 | `kos_console_publish(ep)` | under one lock, standard output moves to `ep` and `console_tx_deinit` gives up the ring (flush, TX interrupt off, `irq_detach`, disarm), in `HANDING_OFF`; then it waits for the kernel's writers to leave and for the console's line to be free of any other core's dispatch | a refusal changes nothing |
-| the creator claims the line set aside | an ordinary claim | the creator undoes the hand-over |
+| the creator claims the driver's lines | an ordinary claim, the console's own line being free by now | the creator undoes the hand-over |
 | `kos_task_create` | refuses `-KOS_EBUSY` a console driver whose creator has no hand-over under way, and `-KOS_EINVAL` one whose ready endpoint is not the published one; else, as its last step before the entry thread can run, marks the new task as the console's, moves the writers parked on the endpoint before to `ep`, and stores `USER_OWNED` | the library undoes the hand-over, whatever the refusal and the program |
 
 **Undone, a hand-over leaves the console as it found it**, whichever way: `KOS_CAP_NONE` in place of the
@@ -790,16 +790,14 @@ line, and `krecord_end`, in the thread's exit, ends the record.
 
 A publish hands the device away but cannot police what the publisher does next. Three properties
 of the published console are therefore contracts on the PUBLISHER, not things the kernel
-enforces. For a packaged console driver the publisher is the init, and its driver path keeps
-them (`system/init/compose/driver_path.cc`); `user/apps/common/initdemo` writes the same calls out for a
+enforces. For the task `stdout` names the publisher is the init, and its walk keeps
+them, the same way for a program and a packaged driver (`system/init/compose/walk.cc`, `Walk::attempt` and
+`Walk::prove`); `user/apps/common/initdemo` writes the same calls out for a
 console that is a plain sink.
 
-**Hand over last, then start the driver at once.** Everything that can be known to fail comes before
-the publish: the init has claimed the driver's other lines and made its notification by then, so a
-driver whose lines are held is refused with the console still the kernel's. The init tells the
-console's own line from another holder's by counting: the kernel holds one line at most, so a second
-`-KOS_EBUSY` is a refusal. With a kernel console that holds no line, polled or reclaimed, one line held
-by another task is found only at the second claim, and the hand-over is undone. From the publish to the
+**Hand over, claim the driver's lines, and start it at once.** The kernel holds a line of its console until
+the publish, so the claims come after it, and whatever is refused from there on undoes the hand-over, so
+the init's report of it reaches the console it found. From the publish to the
 driver's first receive, every task that writes standard output waits, so the publisher starts no
 console-dependent task before the wait below ends. The publisher itself is one of them: it holds WAIT on
 the endpoint, so a line it writes there before the driver receives waits on itself.
@@ -873,8 +871,7 @@ without `read`, their timing being the console's input, and states none of them 
 task's standard output carries `write` alone: the kernel badges it with `KOS_RIGHT_WRITE` and
 delivers its own held records under that badge. A task that reads the console or sets its mode holds
 a use of the console's path, `uses: [{ path: /svc/console, rights: [read] }]`, whose badge the init
-mints; a use of the console names the rights it holds, of those the driver declares
-(`kickos_add_driver(... RIGHTS write read control config)`), and admission refuses one naming none.
+mints. A use that names no right holds none.
 
 | op | answer |
 | --- | --- |

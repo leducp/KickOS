@@ -31,12 +31,12 @@ devices:
   # of the block an app may inject into, from KICKOS_IRQ_FREE_BASE.
   console:
     host: true
-    lines: { tx: 30 }
+    lines: { tx: { number: 30, trigger: level } }
   # The loopback UART: host fd 1, every byte transmitted arriving back on receive.
   uart:
     host: true
     classes: { uart: [] }
-    lines: { irq: 29 }
+    lines: { irq: { number: 29, trigger: edge } }
 
 memory:
   arena: { size: 0x200000, arena: true }

@@ -563,8 +563,10 @@ endfunction()
 #   makes it a bus service: each use of it names the board's chip selects it reaches, which the
 #   composition mints as the low bits of the client's badge, and it takes the client in a transaction
 #   on a second endpoint, its thread's hold:wait.
-#   RIGHTS names the rights of <kickos/sys/rights.h> the service checks on each client's badge,
-#   which the composition mints as the badge's high bits, the ones each use names.
+#   RIGHTS names the rights of <kickos/sys/rights.h> the service checks on each client's badge. A
+#   composition may name any right of that header, whatever this list says.
+#   LINES states each line's trigger for the descriptor's own check, that the thread that takes a level
+#   line holds the window to quiet it; the init claims the line by the trigger its chip file states.
 #   ENTRY, INIT and READY are C++ expressions: the driver's TU expands
 #   KICKOS_DRIVER_DESCRIPTOR from the generated <kickos/driver/declared/<name>.h> where they are in
 #   scope. The catalogue entry joins the KICKOS_DRIVER_CATALOGUE global property for the manifest.

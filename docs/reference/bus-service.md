@@ -220,8 +220,8 @@ The badge (`<kickos/sys/rights.h>`) holds, from bit 0:
 - bit `d` for the board's chip select `d`, 15 of them, and bit 15 for `none`;
 - the client's number among the uses of that bus, from 1, in 8 bits. Two clients with the same chip selects
   and rights so hold two badges, and the service knows which one holds the bus;
-- one bit per right. A bus service checks one for SPI, `transfer`, which every op needs. `rights: [transfer]`
-  must be written, as for every service that checks rights.
+- one bit per right. A bus service checks one for SPI, `transfer`, which every op needs, so a use without
+  `rights: [transfer]` is refused every op.
 
 The init mints each client's copies with `kos_endpoint_badge` from the endpoints it keeps `HANDOUT` on,
 delegates them `SIGNAL` only, and closes its own once the spawn holds them. A client cannot pass its copy on,

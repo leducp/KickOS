@@ -17,7 +17,7 @@ BUDGET_KNOB = "KICKOS_BUDGET_%s"
 # One kind of <kickos/sys/budget.h>'s KOS_BUDGET_KINDS: X(NAME, key, pool).
 BUDGET_KIND = re.compile(r"^\s*X\(\s*([A-Z0-9_]+)\s*,\s*([a-z0-9_]+)\s*,\s*([a-z0-9_]+)\s*\)\s*\\?\s*$")
 
-DRIVER_FIELDS = ("windows", "lines", "triggers", "entry", "threads", "endpoints", "notifications", "block",
+DRIVER_FIELDS = ("windows", "lines", "entry", "threads", "endpoints", "notifications", "block",
                  "block_cache", "posture", "barrier", "console", "usb_device", "start",
                  "authority", "rights", "device", "chip_selects", "events", "bus")
 # A catalogue entry may leave these out.

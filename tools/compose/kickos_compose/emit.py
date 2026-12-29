@@ -276,7 +276,8 @@ def build(admitted):
         table.ends_task = index[admitted.ends.value]
     table.init_priority = admitted.init_priority
     if admitted.stdout != "kernel" and not isinstance(admitted.stdout, FarStdout):
-        table.usb_device_console = admitted.stdout.catalogue.usb_device
+        usb = [driver.device for driver in manifest.drivers.values() if driver.usb_device]
+        table.usb_device_console = any(grant.path in usb for grant in admitted.stdout.grants)
     tasks = admitted.tasks
 
     for task in tasks:
@@ -288,12 +289,12 @@ def build(admitted):
         if task.args:
             entry.argv = argv_of(task)
         entry.runs = task.program or task.driver
+        entry.console = takes_console(task, admitted.stdout)
         pool.add(entry.runs)
         if task.driver is not None:
             entry.driver = catalogue.index(task.driver)
             symbol = (task.catalogue.start, "driver")
             entry.block = ring_block(task) or 0
-            entry.console = takes_console(task, admitted.stdout)
             entry.block_uncached = task.catalogue.block_cache == "uncached"
             if task.catalogue.barrier is not None:
                 entry.launch = len(task.catalogue.threads) - task.catalogue.barrier
@@ -403,12 +404,12 @@ def build(admitted):
                     made.badge = bits_of.get(id(line), 0)
                     made.line_index = line.index
                     made.line = line.line
+                    if line.trigger == "level":
+                        made.flags.append("level")
                     if task.driver is not None:
                         k = task.catalogue.lines.index(line.name)
                         made.cap_slot = entry_place(task, "line:%d" % k)
                         entry.cap_grant_count = entry.cap_grant_count + 1
-                        if task.catalogue.triggers[k] == "level":
-                            made.flags.append("level")
 
         # The endpoint each driver listed under `drivers` serves, which its threads take from this
         # task's entry thread.
@@ -468,11 +469,8 @@ def hosted_authority(task):
 
 
 def holds_right(client, server, right):
-    """Whether `client`'s use of what `server` serves holds `right`; one the server never checks is
-    every client's."""
-    if server.catalogue is None or right not in server.catalogue.rights:
-        return True
-    return right in client.use_rights.get(server.serves[0], ((), None))[0]
+    """Whether `client`'s use of what `server` serves holds `right`."""
+    return right in dict(client.use_rights.get(server.serves[0], ()))
 
 
 def entry_place(task, token):
@@ -1216,7 +1214,7 @@ def init_budget_list(admitted):
 
 def render_fragment(admitted, table, source, gate=False):
     """The CMake fragment kickos_compose reads: the packaged drivers the composition names, the
-    driver serving stdout or `kernel`, its heap, the conduit PSCI answers on for an armv8a kernel entered
+    driver or program serving stdout or `kernel`, its heap, the conduit PSCI answers on for an armv8a kernel entered
     at EL1, and the sizes of the kernel's pools."""
     drivers = []
     stdout = "kernel"
@@ -1224,7 +1222,7 @@ def render_fragment(admitted, table, source, gate=False):
     if isinstance(admitted.stdout, FarStdout):
         stdout_port = admitted.stdout.port
     elif admitted.stdout != "kernel":
-        stdout = admitted.stdout.driver
+        stdout = admitted.stdout.driver or admitted.stdout.program
     for task in admitted.tasks:
         if task.driver is not None and task.driver not in drivers:
             drivers.append(task.driver)

@@ -57,8 +57,8 @@ int main(int, char**)
         rc = ask(0u);
         arm("the event is there", rc == i + 1, rc);
     }
-    rc = static_cast<int>(kos_grant_watcher(0u));
-    arm("nobody watches the client", kos_grant_watcher(0u) == KOS_CAP_NONE, rc);
+    kos_cap_t const watcher = kos_grant_watcher(0u, nullptr);
+    arm("nobody watches the client", watcher == KOS_CAP_NONE, static_cast<int>(watcher));
     char m[64];
     ksnprintf(m, sizeof(m), "[svcwatch] PASS (%d arms)\n", g_arms);
     kos::print(m);

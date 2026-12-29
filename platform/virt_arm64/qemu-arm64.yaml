@@ -23,6 +23,7 @@ console:
 devices:
   # Lines of the machine's PL061 that QEMU ties to nothing: GPIO3 is its power button.
   /dev/gpio0: { device: /raw/gpio, pins: [GPIO0, GPIO1] }
+  /dev/uart0: { device: /raw/uart0 } # the console
   /dev/uart1: { device: /raw/uart1 }
 
 # `virt` answers PSCI itself, on HVC for a kernel it enters at EL1.

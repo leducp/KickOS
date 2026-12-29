@@ -1218,12 +1218,23 @@ namespace
         EXPECT_EQ(pins[1].args[1], 0u) << "the init's default set again";
         std::vector<fake::Call> const claims = fake::calls_of("kos_irq_claim");
         ASSERT_EQ(claims.size(), 1u);
-        EXPECT_EQ(claims[0].args[1], static_cast<uint64_t>(KOS_IRQ_EDGE));
+        EXPECT_EQ(claims[0].args[1], static_cast<uint64_t>(KOS_IRQ_LEVEL)) << "the PL031 holds its line";
         // The init keeps no line: the thread holds the only capability.
         for (fake::Cap const& c : fake::table())
         {
             EXPECT_NE(fake::objects()[c.object].kind, fake::Kind::LINE);
         }
+    }
+
+    TEST_F(Walk, a_program_s_line_the_device_pulses_is_claimed_as_an_edge)
+    {
+        use("pulse");
+        fake::script({step::ready_all(), step::ready_all(), step::ready_all()});
+        expect_idle(run());
+        std::vector<fake::Call> const claims = fake::calls_of("kos_irq_claim");
+        ASSERT_EQ(claims.size(), 3u) << "the two drivers' and the sensor's";
+        EXPECT_EQ(claims[2].args[0], 86u);
+        EXPECT_EQ(claims[2].args[1], static_cast<uint64_t>(KOS_IRQ_EDGE));
     }
 
     // --- diagnostics -------------------------------------------------------------------------

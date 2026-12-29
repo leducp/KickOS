@@ -23,9 +23,6 @@ namespace kickos::driver_stage
         kos_cap_t note;
         kos_window windows[KICKOS_MAX_THREAD_WINDOWS];
         uint8_t window_count;
-        // A line another holder has, left for take_line, and the bit it raises.
-        kos_table_grant const* held;
-        uint32_t held_bit;
         char const* step; // the last kernel call made
     };
 
@@ -35,14 +32,8 @@ namespace kickos::driver_stage
 
     // Makes the notification and its doorbell, claims each line and binds it to its bit, and lists
     // the windows of the `count` grants at `grants`, the driver serving `ep` and `hold`: 0, or the refusal of
-    // `step`. With `console` the first line answered -KOS_EBUSY is left in `held`: the kernel holds
-    // one line of its console until it is handed over. The caller unstages *st whatever the
-    // answer.
-    int stage(kos_table_grant const* grants, uint16_t count, kos_cap_t ep, kos_cap_t hold, bool console,
-              Stage* st);
-
-    // Claims line grant `g`, raising bit `bit` of the stage's notification.
-    int take_line(kos_table_grant const& g, uint32_t bit, Stage* st);
+    // `step`. The caller unstages *st whatever the answer.
+    int stage(kos_table_grant const* grants, uint16_t count, kos_cap_t ep, kos_cap_t hold, Stage* st);
 
     // Mints watcher grant `g`'s signal from `events`, its watcher's notification.
     int take_watcher(kos_table_grant const& g, kos_cap_t events, Stage* st);

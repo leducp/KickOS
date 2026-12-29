@@ -30,7 +30,6 @@ namespace kickos::init::driver_path
         kos_table_task const& t = walk.task(task);
         TaskRecord& r = walk.record(task);
         kos_table_grant const* const grants = &walk.grant(task, 0);
-        bool const console = narrows_at_handover(walk, task);
 
         driver_stage::Stage st;
         driver_stage::clear(&st);
@@ -44,22 +43,7 @@ namespace kickos::init::driver_path
         }
         if (rc == 0)
         {
-            rc = driver_stage::stage(grants, t.grant_count, r.endpoint, r.hold, console, &st);
-        }
-        // Past every claim but one of the console's own line: a driver whose other lines are held is
-        // refused with the console still the kernel's.
-        if (rc == 0 and console)
-        {
-            st.step = "kos_console_publish";
-            rc = kos_console_publish(r.endpoint);
-            if (rc == 0 and st.held != nullptr)
-            {
-                rc = driver_stage::take_line(*st.held, st.held_bit, &st);
-                if (rc != 0)
-                {
-                    walk.check(kos_console_publish(KOS_CAP_NONE), "kos_console_publish", task);
-                }
-            }
+            rc = driver_stage::stage(grants, t.grant_count, r.endpoint, r.hold, &st);
         }
         if (rc == 0)
         {
@@ -105,50 +89,6 @@ namespace kickos::init::driver_path
         return rc;
     }
 
-    int handover(Walk& walk, uint16_t task, int started, kos_task_t handle, kos_cap_t badged)
-    {
-        if (not narrows_at_handover(walk, task))
-        {
-            return started;
-        }
-        TaskRecord& r = walk.record(task);
-        (void)kos_cap_narrow(r.endpoint, kickos::driver::KOS_DRV_HANDOVER_KEPT);
-        if (started != 0)
-        {
-            return started;
-        }
-        uint32_t const bit = 1u << (task % 32u);
-        bool taken = false;
-        int state = 0;
-        while (true)
-        {
-            state = kos_task_state(handle, nullptr);
-            if (state < 0)
-            {
-                walk.check(state, "kos_task_state", task);
-            }
-            if ((state & KOS_TASK_DEAD) != 0
-                or ((state & KOS_TASK_READY) != 0 and (state & KOS_TASK_ENDED) == 0))
-            {
-                break;
-            }
-            uint32_t bits = 0u;
-            walk.check(kos_notify_wait(bit, KOS_NEVER, &bits), "kos_notify_wait", task);
-            taken = true;
-        }
-        // The bit is also every other task's that shares it, and the walk's next wake reads a
-        // task's state only where its bit is raised.
-        if (taken)
-        {
-            (void)kos_notify(badged);
-        }
-        if ((state & KOS_TASK_DEAD) != 0)
-        {
-            return -KOS_ECONNREFUSED;
-        }
-        return 0;
-    }
-
     void host(Walk& walk, uint16_t task, kos_cap_grant* caps, kos_task_params* p)
     {
         kos_table_task const& t = walk.task(task);
@@ -178,29 +118,5 @@ namespace kickos::init::driver_path
                 p->flags = block_flags(h);
             }
         }
-    }
-
-    bool narrows_at_handover(Walk const& walk, uint16_t task)
-    {
-        uint16_t const flags = walk.task(task).flags;
-        return (flags & KOS_TABLE_TASK_CONSOLE) != 0u and (flags & KOS_TABLE_TASK_HOSTED) == 0u;
-    }
-
-    void drain(Walk const& walk)
-    {
-        bool console = false;
-        for (uint16_t i = 0; i < walk.task_count(); i++)
-        {
-            uint16_t const flags = walk.task(i).flags;
-            if ((flags & KOS_TABLE_TASK_CONSOLE) != 0u and (flags & KOS_TABLE_TASK_ON_REQUEST) == 0u)
-            {
-                console = true;
-            }
-        }
-        if (not console)
-        {
-            return;
-        }
-        (void)kos_console_flush(kos::after(kickos::driver::KOS_DRV_SEND_WAIT));
     }
 }

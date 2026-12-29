@@ -439,8 +439,10 @@ class FarStdout:
 
 
 def takes_console(task, stdout):
-    """Whether `task` runs a driver that can take the console and here does: the one `stdout` names,
-    or one started on request."""
+    """Whether the console is handed to `task`: the one `stdout` names, or a driver that can take the
+    console, started on request."""
+    if task.driver is None:
+        return task is stdout
     driver = task.catalogue
     return driver is not None and driver.console and (task.on_request or task is stdout)
 
@@ -940,11 +942,15 @@ def check_scheduling(f, top, tasks, stdout, manifest):
     console = None
     if stdout is not None and stdout != "kernel" and not isinstance(stdout, FarStdout):
         console = stdout
-        if console.catalogue is None or not console.catalogue.console:
+        if console.driver is not None and (console.catalogue is None or not console.catalogue.console):
             f.refuse(top["stdout"], "scheduling.console-driver",
-                     "`stdout` names `%s`, served by %s, which is no packaged driver that can take the console"
-                     % (console.serves[0], console.label()))
+                     "`stdout` names `%s`, which %s serves with driver `%s`, and that driver cannot take the console"
+                     % (console.serves[0], console.label(), console.driver))
             console = None
+        elif console.on_request:
+            f.refuse(top["stdout"], "scheduling.console-driver",
+                     "`stdout` names `%s`, which %s serves, and it starts on request: the init hands the console "
+                     "over from the start, to a task it starts itself" % (console.serves[0], console.label()))
     for task in tasks:
         if task.hosted is not None and takes_console(task, stdout):
             f.refuse(task.nodes["driver"], "scheduling.console-driver",
@@ -968,7 +974,7 @@ def check_scheduling(f, top, tasks, stdout, manifest):
             f.refuse(task.nodes["driver"], "scheduling.console-driver",
                      "%s runs driver `%s`, which declares no `config` right and so serves the console alone, "
                      "and `stdout` does not name its endpoint" % (task.label(), task.driver))
-    requested = [task for task in tasks if task.on_request and takes_console(task, stdout)]
+    requested = [task for task in tasks if task.on_request and task is not stdout and takes_console(task, stdout)]
     if requested and isinstance(stdout, FarStdout):
         f.refuse(requested[0].nodes["driver"], "scheduling.console-driver",
                  "%s runs driver `%s` on request, which takes the console, and `stdout: %s` sends standard "

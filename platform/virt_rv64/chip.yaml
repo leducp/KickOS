@@ -31,7 +31,7 @@ devices:
   uart0: # ns16550a, the console
     window: [0x10000000, 0x1000]
     classes: { uart: [] }
-    lines: { irq: { number: 10, ref: "UART0_IRQ (include/hw/riscv/virt.h)" } }
+    lines: { irq: { number: 10, trigger: level, ref: "UART0_IRQ (include/hw/riscv/virt.h)" } }
     ref: "virt_memmap[VIRT_UART0]"
   # A free-running nanosecond clock: a measurement that always moves.
   rtc: { window: [0x00101000, 0x1000], ref: "virt_memmap[VIRT_RTC]" } # goldfish RTC

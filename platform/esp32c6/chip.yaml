@@ -83,12 +83,12 @@ devices:
     window: [0x60000000, 0x1000]
     classes: { uart: [tx, rx, rts, cts] }
     ref: "Table 5.3-2, p.175"
-    lines: { irq: 16 }
+    lines: { irq: { number: 16, trigger: level } }
   uart1:
     window: [0x60001000, 0x1000]
     classes: { uart: [tx, rx, rts, cts] }
     ref: "Table 5.3-2, p.175"
-    lines: { irq: 17 }
+    lines: { irq: { number: 17, trigger: level } }
 
   # The pin bank is one register block: its set/clear and direction registers are
   # whole-port, so whoever holds it drives the latch of every pin in the port. The unit of

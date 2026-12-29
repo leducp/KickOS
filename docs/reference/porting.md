@@ -578,7 +578,7 @@ lists, the conversion buffer, the signal table) allocated in its task's heap.
    drives the LED from those values. Every other UART of the
    chip is grantable. A driver holding one brings it up through `arch_periph_enable`, so the chip
    tables each UART whose clock or reset gate sits in a kernel-owned block, and its chip file
-   states each UART's interrupt line (see *Peripheral enable* below). A mux value per pin that the selector does not
+   states each UART's interrupt line and its `trigger` (see *Peripheral enable* below). A mux value per pin that the selector does not
    carry, such as the i.MX RT's daisy input, goes in the chip file's pin function. The chip file
    names every pin the part has (`pin_names` on each port device) and states where a pin word
    carries its function (`pinmux`), which the kernel judges a task's word by: see *Pin-function

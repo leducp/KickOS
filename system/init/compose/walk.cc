@@ -25,6 +25,9 @@ namespace kickos::init
 
         static_assert(Message::CAPACITY <= KOS_EP_MSG_MAX, "a diagnostic line is one send");
 
+        // What the init keeps on an endpoint a task serves.
+        constexpr uint32_t KEPT = kickos::driver::KOS_DRV_HANDOVER_KEPT;
+
         // The capability the kernel seated in root for crossing `port` of `node`, or KOS_CAP_NONE.
         kos_cap_t seated_port(uint64_t node, uint64_t port)
         {
@@ -71,6 +74,7 @@ namespace kickos::init
         , strings_{kos_table_strings(table)}
         , build_{build}
         , ends_{KOS_TABLE_NONE}
+        , console_{KOS_TABLE_NONE}
         , notify_{KOS_CAP_NONE}
         , private_{nullptr}
         , reports_{}
@@ -79,6 +83,14 @@ namespace kickos::init
         if ((table->flags & KOS_TABLE_ENDS_TASK) != 0u)
         {
             ends_ = table->ends_task;
+        }
+        for (uint16_t i = 0; i < table->task_count; i++)
+        {
+            uint32_t const asked = KOS_TABLE_TASK_CONSOLE | KOS_TABLE_TASK_ON_REQUEST;
+            if ((tasks_[i].flags & asked) == KOS_TABLE_TASK_CONSOLE)
+            {
+                console_ = i;
+            }
         }
     }
 
@@ -277,10 +289,10 @@ namespace kickos::init
             {
                 continue;
             }
-            record(i).endpoint = endpoint(i, driver_path::narrows_at_handover(*this, i));
+            record(i).endpoint = endpoint(i);
             if (grant_of(i, KOS_GRANT_HOLD_SERVE) != nullptr)
             {
-                record(i).hold = endpoint(i, false);
+                record(i).hold = endpoint(i);
             }
         }
         for (uint16_t i = 0; i < count; i++)
@@ -296,16 +308,13 @@ namespace kickos::init
         }
     }
 
-    kos_cap_t Walk::endpoint(uint16_t i, bool keeps_wait)
+    kos_cap_t Walk::endpoint(uint16_t i)
     {
         kos_cap_t made = KOS_CAP_NONE;
         check(kos_endpoint_create(&made), "kos_endpoint_create", i);
-        if (not keeps_wait)
-        {
-            // The init never receives, so a caller waits until a server does, and the
-            // endpoint outlives every instance of its server.
-            check(kos_cap_narrow(made, KOS_CAP_SIGNAL | KOS_CAP_TRANSFER | KOS_CAP_HANDOUT), "kos_cap_narrow", i);
-        }
+        // The init never receives, so a caller waits until a server does, and the
+        // endpoint outlives every instance of its server.
+        check(kos_cap_narrow(made, KEPT), "kos_cap_narrow", i);
         return made;
     }
 
@@ -433,11 +442,11 @@ namespace kickos::init
             // The task runs already: a watch armed after its end or its readiness reports it, and
             // a refused one would leave its death unreported.
             check(watch(i, handle, copy), "kos_watch", i);
-            step = "the driver's start";
-        }
-        if (rc != PARKED)
-        {
-            rc = driver_path::handover(*this, i, rc, handle, copy);
+            if (i == console_)
+            {
+                step = "its first receive";
+                rc = prove(i, handle, copy);
+            }
         }
         close(copy, "kos_handle_close of the badged copy", i);
         if (rc == PARKED)
@@ -482,11 +491,18 @@ namespace kickos::init
                 return mask;
             }
         }
-        if (tasks_[i].driver != KOS_TABLE_NONE)
+        // Ahead of the claims: the kernel holds a line of its console until then.
+        if (i == console_)
+        {
+            s.step = "kos_console_publish";
+            rc = kos_console_publish(record(i).endpoint);
+        }
+        bool const published = i == console_ and rc == 0;
+        if (rc == 0 and tasks_[i].driver != KOS_TABLE_NONE)
         {
             rc = driver_path::start(*this, i, &s.step, &s.handle);
         }
-        else
+        else if (rc == 0)
         {
             rc = take_lines(s);
             if (rc == 0)
@@ -500,6 +516,16 @@ namespace kickos::init
             }
         }
         release(s);
+        if (published)
+        {
+            if (rc != 0)
+            {
+                // -KOS_EPERM where the refused create gave the console back already.
+                (void)kos_console_publish(KOS_CAP_NONE);
+            }
+            // The publish seated WAIT, which would leave the init a receiver.
+            check(kos_cap_narrow(record(i).endpoint, KEPT), "kos_cap_narrow", i);
+        }
         if (pinned)
         {
             int const unpinned = kos_thread_affinity(kos_thread_self(), 0u);
@@ -523,9 +549,8 @@ namespace kickos::init
             {
                 continue;
             }
-            // The table carries no trigger, so a user task takes its lines edge-triggered.
             s.step = "kos_irq_claim";
-            int const rc = kos_irq_claim(g.line, KOS_IRQ_EDGE, &s.lines[s.line_count]);
+            int const rc = kos_irq_claim(g.line, g.flags & KOS_IRQ_LEVEL, &s.lines[s.line_count]);
             if (rc != 0)
             {
                 return rc;
@@ -548,6 +573,40 @@ namespace kickos::init
             {
                 return bound;
             }
+        }
+        return 0;
+    }
+
+    int Walk::prove(uint16_t i, kos_task_t handle, kos_cap_t badged)
+    {
+        uint32_t const bit = 1u << (i % 32u);
+        bool taken = false;
+        int state = 0;
+        while (true)
+        {
+            state = kos_task_state(handle, nullptr);
+            if (state < 0)
+            {
+                check(state, "kos_task_state", i);
+            }
+            if ((state & KOS_TASK_DEAD) != 0
+                or ((state & KOS_TASK_READY) != 0 and (state & KOS_TASK_ENDED) == 0))
+            {
+                break;
+            }
+            uint32_t bits = 0u;
+            check(kos_notify_wait(bit, KOS_NEVER, &bits), "kos_notify_wait", i);
+            taken = true;
+        }
+        // The bit is also every other task's that shares it, and the walk's next wake reads a
+        // task's state only where its bit is raised.
+        if (taken)
+        {
+            (void)kos_notify(badged);
+        }
+        if ((state & KOS_TASK_DEAD) != 0)
+        {
+            return -KOS_ECONNREFUSED;
         }
         return 0;
     }
@@ -999,7 +1058,10 @@ namespace kickos::init
     void Walk::end(int status)
     {
         flush();
-        driver_path::drain(*this);
+        if (console_ != KOS_TABLE_NONE)
+        {
+            (void)kos_console_flush(kos::after(kickos::driver::KOS_DRV_SEND_WAIT));
+        }
         Message answer;
         refused("kos_shutdown", KOS_TABLE_NONE,
                 answer.add(kos_shutdown(status, KOS_SHUTDOWN_HALT)).text());

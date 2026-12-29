@@ -130,8 +130,6 @@ class Driver:
         # The raw device its first window role drives and no other, or None for any.
         self.device = None
         self.lines = []
-        # Each line's trigger, "edge" or "level", in the order of `lines`.
-        self.triggers = []
         # The entry thread's capability layout from its first delegated index: "ep", "notify",
         # "doorbell" or "line:<k>" (<kickos/sys/driver_service.h>, layout_of).
         self.entry = []
@@ -443,9 +441,6 @@ def check_driver(f, node, what, manifest):
     for field in ("windows", "lines"):
         if field in values:
             setattr(driver, field, roles(f, values[field], "%s %s" % (what, field)))
-    if "triggers" in values:
-        items = f.sequence(values["triggers"], "%s triggers" % what) or ()
-        driver.triggers = [f.enum(item, "%s trigger" % what, ("edge", "level")) for item in items]
     if "entry" in values:
         driver.entry = [f.string(item, "%s entry" % what)
                         for item in f.sequence(values["entry"], "%s entry" % what) or ()]

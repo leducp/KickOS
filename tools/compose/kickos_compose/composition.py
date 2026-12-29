@@ -85,6 +85,9 @@ class Line:
         # The line's position among its device's lines, and their names in that order.
         self.index = index
         self.device_lines = []
+        # "edge" or "level", how the init claims it. A pin's is `edge`, what raises it being the program's
+        # own choice (kos_pin_trigger_set).
+        self.trigger = "edge"
         self.path = path
         self.node = node
         self.name = None
@@ -102,7 +105,7 @@ class Task:
         self.uses = []
         # Each used path whose use names chip selects, mapped to (their names, their node).
         self.use_selects = {}
-        # Each used path whose use names rights, mapped to (the rights, their node).
+        # Each used path whose use names rights, mapped to them as (right, its node).
         self.use_rights = {}
         # Each used path's badge, once a manifest names the bits, and the paths a bus serves, each of
         # which has a second endpoint for a client's transaction.
@@ -976,21 +979,18 @@ def check_use(f, node, task, what):
         if selects_node is not None:
             task.use_selects[path] = (selects or [], selects_node)
         if rights_node is not None:
-            task.use_rights[path] = (rights or [], rights_node)
+            task.use_rights[path] = rights
     task.uses.append((path, path_node))
 
 
 def read_rights(f, node, what):
-    """The rights a `rights` list names, or None once refused."""
-    items = f.sequence(node, what)
-    if items is None:
-        return None
-    if not items:
-        f.refuse(node, "form.range", "%s names no right, so the badge it is handed reaches nothing" % what)
-        return None
+    """The rights a `rights` list names, as (right, its node)."""
     rights = []
+    items = f.sequence(node, what)
+    if items is not None and not items:
+        f.refuse(node, "form.range", "%s names no right, so the badge it is handed reaches nothing" % what)
     seen = {}
-    for item in items:
+    for item in items or ():
         name = f.name(item, "a right in %s" % what, IDENTIFIER)
         if name is None:
             continue
@@ -999,7 +999,7 @@ def read_rights(f, node, what):
                      "%s lists right `%s` twice, first on line %d" % (what, name, seen[name]))
         else:
             seen[name] = line_of(item)
-            rights.append(name)
+            rights.append((name, item))
     return rights
 
 
@@ -1056,9 +1056,9 @@ def select_mask(f, task, path, server, manifest, board):
 
 
 def check_uses(f, tasks, served, manifest, board):
-    """Each use of a bus names chip selects the board wires to it, and no other use names any; a use of a
-    server whose driver checks rights names the ones it holds, each one the driver checks. A use's badge is
-    its chip selects, its number among the uses of that bus and its rights."""
+    """Each use of a bus names chip selects the board wires to it, and no other use names any. A use's badge
+    is its chip selects, its number among the uses of that bus and the rights it names, whatever its server
+    checks."""
     clients = {}
     for task in tasks:
         for path, node in task.uses:
@@ -1067,24 +1067,14 @@ def check_uses(f, tasks, served, manifest, board):
                 continue
             if server.driver is not None and server.catalogue is None:
                 continue
-            declared = []
-            if server.catalogue is not None:
-                declared = server.catalogue.rights
-            rights = []
-            if declared and path not in task.use_rights:
-                f.refuse(node, "driver.rights-missing",
-                         "%s uses `%s` naming no rights, and %s checks %s; a use names the ones it holds, "
-                         "`{ path: %s, rights: [...] }`" % (task.label(), path, server.label(),
-                                                             ", ".join("`%s`" % right for right in declared), path))
-            if path in task.use_rights:
-                named, rights_node = task.use_rights[path]
-                for right in named:
-                    if right not in declared:
-                        f.refuse(rights_node, "driver.right",
-                                 "%s names right `%s` of `%s`, which %s does not check%s"
-                                 % (task.label(), right, path, server.label(), rights_prose(declared)))
-                rights = [right for right in named if right in declared]
-            badge = sum(1 << manifest.rights[right] for right in rights if right in (manifest.rights or {}))
+            badge = 0
+            for right, right_node in task.use_rights.get(path, ()):
+                if right in manifest.rights:
+                    badge = badge | 1 << manifest.rights[right]
+                else:
+                    f.refuse(right_node, "name.right-unknown",
+                             "%s names right `%s` of `%s`; the rights are %s (<kickos/sys/rights.h>)"
+                             % (task.label(), right, path, ", ".join("`%s`" % known for known in manifest.rights)))
             bus = server.catalogue is not None and server.catalogue.bus
             named = task.use_selects.get(path)
             if bus and named is None:
@@ -1105,12 +1095,6 @@ def check_uses(f, tasks, served, manifest, board):
                          "%s names chip selects of `%s`, which %s serves and is no bus driver"
                          % (task.label(), path, server.label()))
             task.use_badges[path] = badge
-
-
-def rights_prose(declared):
-    if not declared:
-        return ""
-    return "; it checks %s" % ", ".join("`%s`" % right for right in declared)
 
 
 def from_cluster(cluster):
@@ -1261,6 +1245,7 @@ def resolve_line(f, chip, cluster, task, node, what, console=None):
         return None
     line = Line(task, number, list(device.sources).index(parts[-1]), path, node)
     line.device_lines = list(device.sources)
+    line.trigger = device.triggers.get(parts[-1])
     return line
 
 
@@ -1858,7 +1843,7 @@ def check_console_drivers(f, chip, cluster, board, tasks, stdout, manifest):
     numbers = console_lines(chip, cluster, console)
     for task in tasks:
         driver = task.catalogue
-        if not takes_console(task, stdout) or driver.usb_device or not driver.windows:
+        if driver is None or not takes_console(task, stdout) or driver.usb_device or not driver.windows:
             continue
         if not any(grant.path == console for grant in task.grants):
             f.refuse(task.nodes.get("devices", task.nodes.get("driver", task.node)), "ownership.console",

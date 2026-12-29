@@ -42,7 +42,7 @@ c: { namespace: kickos::sm, line_enum: "node : int" }
 apertures:
   - { window: [0x40000000, 0x20000000], ref: "p.2" }
 devices:
-  uart: { window: [0x40001000, 0x100], ref: "p.10", lines: { rx: 5, tx: { number: 6, ref: "p.11", symbol: UART_TX_IRQ } } }
+  uart: { window: [0x40001000, 0x100], ref: "p.10", lines: { rx: { number: 5, trigger: edge }, tx: { number: 6, trigger: level, ref: "p.11", symbol: UART_TX_IRQ } } }
   port: { window: [0x40002000, 0x100], count: 3, stride: 0x100, pins: 16, symbol: PORTA_BASE }
   gap: { window: [0x40010000, 0x100], count: 2, stride: 0x400 }
   usic: { channels: { ch0: { window: [0x40020000, 0x200] }, ch1: { window: [0x40020200, 0x200], symbol: U0C1 } } }
@@ -478,7 +478,7 @@ class Generated(unittest.TestCase):
         irq = os.path.join(chip_dir, "irq.h")
         os.utime(mmap, (1, 1))
         os.utime(irq, (1, 1))
-        self.write(self.path, SMALL.replace("lines: { rx: 5,", "lines: { rx: 4,"))
+        self.write(self.path, SMALL.replace("lines: { rx: { number: 5,", "lines: { rx: { number: 4,"))
         self.assertEqual(main(arguments), 0)
         self.assertEqual(os.stat(mmap).st_mtime, 1)
         self.assertNotEqual(os.stat(irq).st_mtime, 1)

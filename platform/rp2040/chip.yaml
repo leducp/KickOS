@@ -33,28 +33,28 @@ devices:
     window: [0x40034000, 0x4000]
     classes: { uart: [tx, rx, rts, cts] }
     ref: "2.2.2 Detail, p.25"
-    lines: { irq: { number: 20, ref: "Table 80 Interrupts, p.60" } }
+    lines: { irq: { number: 20, trigger: level, ref: "Table 80 Interrupts, p.60" } }
   uart1:
     window: [0x40038000, 0x4000]
     classes: { uart: [tx, rx, rts, cts] }
     ref: "2.2.2 Detail, p.25"
-    lines: { irq: { number: 21, ref: "Table 80 Interrupts, p.60" } }
+    lines: { irq: { number: 21, trigger: level, ref: "Table 80 Interrupts, p.60" } }
   spi0:
     window: [0x4003C000, 0x4000]
     classes: { spi: { sck: sck, mosi: tx, miso: rx } }
     ref: "2.2.2 Detail, p.25"
-    lines: { irq: { number: 18, ref: "Table 80 Interrupts, p.60" } }
+    lines: { irq: { number: 18, trigger: level, ref: "Table 80 Interrupts, p.60" } }
   spi1:
     window: [0x40040000, 0x4000]
     classes: { spi: { sck: sck, mosi: tx, miso: rx } }
     ref: "2.2.2 Detail, p.25"
-    lines: { irq: { number: 19, ref: "Table 80 Interrupts, p.60" } }
+    lines: { irq: { number: 19, trigger: level, ref: "Table 80 Interrupts, p.60" } }
   # The DPRAM and, 64 KiB above it, the register block.
   usbctrl:
     window: [0x50100000, 0x20000]
     symbol: USBCTRL_DPRAM_BASE
     ref: "2.2.2 Detail, p.26"
-    lines: { irq: { number: 5, ref: "Table 80 Interrupts, p.60" } }
+    lines: { irq: { number: 5, trigger: level, ref: "Table 80 Interrupts, p.60" } }
     blocks: { regs: { offset: 0x10000, symbol: USBCTRL_REGS_BASE, ref: "2.2.2 Detail, p.26" } }
 
   # The one master beside the cores (2.1 Bus Fabric, p.14). Its whole AHB-Lite slot, the

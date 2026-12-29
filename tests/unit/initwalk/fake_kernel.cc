@@ -1534,7 +1534,7 @@ static int create_declared(char const* program, struct kos_task_params const* pa
     {
         return finish(call, -KOS_ENOENT);
     }
-    bool const console = t.driver != KOS_TABLE_NONE and (t.flags & KOS_TABLE_TASK_CONSOLE) != 0u;
+    bool const console = (t.flags & KOS_TABLE_TASK_CONSOLE) != 0u;
     // kernel/syscall/syscall_thread.cc: the kernel's console until its creator hands it over.
     if (console and g_owner != Owner::HANDING)
     {

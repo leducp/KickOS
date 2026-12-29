@@ -33,7 +33,7 @@ devices:
     classes: { uart: [tx, rx] }
     bus_master: true
     ref: "Figure 7-1 SAM3X/A Product Mapping, p.31"
-    lines: { irq: { number: 8, ref: "Table 9-1 Peripheral Identifiers, p.38" } }
+    lines: { irq: { number: 8, trigger: level, ref: "Table 9-1 Peripheral Identifiers, p.38" } }
   # The masters with no peripheral of their own (Table 21-1 List of Bus Matrix Masters, p.323).
   dmac: { window: [0x400C4000, 0x4000], bus_master: true, ref: "Figure 7-1 SAM3X/A Product Mapping, p.31" }
   uotghs: { window: [0x400AC000, 0x4000], bus_master: true, ref: "Figure 7-1 SAM3X/A Product Mapping, p.31" }

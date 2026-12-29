@@ -101,7 +101,7 @@ foreach(_check "windows;0;no" "lines;0;n" "lines;1;false" "lines;2;ignore" "thre
                "threads;1;name;service" "threads;0;caps;4" "threads;1;caps;2"
                "threads;0;priority;1" "notifications;1" "start;uart_console_start"
                "block_cache;cached"
-               "triggers;0;level" "triggers;1;edge" "triggers;2;edge" "entry;0;notify" "entry;1;line:0"
+               "entry;0;notify" "entry;1;line:0"
                "entry;2;line:1" "entry;3;line:2" "entry;4;ep" "entry;5;doorbell" "device;/raw/uart0")
   list(POP_BACK _check _want)
   string(JSON _got GET "${_json}" ${_check})

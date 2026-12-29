@@ -1596,9 +1596,9 @@ feeds the slave app.
 - **A packaged driver's start.** To the kernel a packaged driver is any program: it is created with the
   windows, capabilities and pins its creator passes, and there is no other path. Its creator is the
   init, which reads the driver's table record (`system/init/compose/driver_stage.cc`): it makes the
-  notification and its doorbell, claims each line at its trigger, on the core the driver runs on,
+  notification and its doorbell, claims each line at the trigger its chip file states, on the core the driver runs on,
   binds line `k` to bit `k`, lists the windows, and passes each capability at the place the driver's
-  layout states. A driver that takes the console gets it by the init's own call ahead of the create
+  layout states. The task that takes the console, a driver or a program, gets it by the init's own call ahead of the create
   (`console.md`, *Capability handover*). The init holds one driver's lines while it starts it, which the
   composition tool counts in its budget. The kernel still reads the declaration's devices and lines, to
   know which authority the creator needs and which retiring line holds an instance watch back. The

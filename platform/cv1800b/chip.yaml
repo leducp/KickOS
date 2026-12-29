@@ -32,34 +32,34 @@ devices:
   uart0: # the console
     window: [0x04140000, 0x10000]
     classes: { uart: [tx, rx] }
-    lines: { irq: { number: 44, ref: "Table 3-5 interrupt sources, p.115" } }
+    lines: { irq: { number: 44, trigger: level, ref: "Table 3-5 interrupt sources, p.115" } }
     ref: "1.5 Memory map, p.31"
   # Two devices inside the chip answer on this bus, 0x56 and 0x57 (measured). 0x56 is the address the datasheet
   # gives the debug firewall (13.2.3). What 0x57 reaches is not documented, so the holder of this bus is
   # trusted as a bus master until it is known.
-  i2c0: { window: [0x04000000, 0x10000], classes: { i2c: [scl, sda] }, bus_master: true, lines: { irq: { number: 49 } }, ref: "1.5 Memory map, p.31; Table 3-5, p.115" }
-  i2c1: { window: [0x04010000, 0x10000], classes: { i2c: [scl, sda] }, lines: { irq: { number: 50 } }, ref: "1.5 Memory map, p.31; Table 3-5, p.115" }
+  i2c0: { window: [0x04000000, 0x10000], classes: { i2c: [scl, sda] }, bus_master: true, lines: { irq: { number: 49, trigger: level } }, ref: "1.5 Memory map, p.31; Table 3-5, p.115" }
+  i2c1: { window: [0x04010000, 0x10000], classes: { i2c: [scl, sda] }, lines: { irq: { number: 50, trigger: level } }, ref: "1.5 Memory map, p.31; Table 3-5, p.115" }
   # No pad carries it.
-  i2c2: { window: [0x04020000, 0x10000], classes: { i2c: [scl, sda] }, lines: { irq: { number: 51 } }, ref: "1.5 Memory map, p.31; Table 3-5, p.115" }
-  i2c3: { window: [0x04030000, 0x10000], classes: { i2c: [scl, sda] }, lines: { irq: { number: 52 } }, ref: "1.5 Memory map, p.31; Table 3-5, p.115" }
-  i2c4: { window: [0x04040000, 0x10000], classes: { i2c: [scl, sda] }, lines: { irq: { number: 53 } }, ref: "1.5 Memory map, p.31; Table 3-5, p.115" }
+  i2c2: { window: [0x04020000, 0x10000], classes: { i2c: [scl, sda] }, lines: { irq: { number: 51, trigger: level } }, ref: "1.5 Memory map, p.31; Table 3-5, p.115" }
+  i2c3: { window: [0x04030000, 0x10000], classes: { i2c: [scl, sda] }, lines: { irq: { number: 52, trigger: level } }, ref: "1.5 Memory map, p.31; Table 3-5, p.115" }
+  i2c4: { window: [0x04040000, 0x10000], classes: { i2c: [scl, sda] }, lines: { irq: { number: 53, trigger: level } }, ref: "1.5 Memory map, p.31; Table 3-5, p.115" }
   # The table names these four lines SPI1 to SPI4. Measured: 54 is SPI0's, and the others follow.
-  spi0: { window: [0x04180000, 0x10000], classes: { spi: { sck: sck, mosi: sdo, miso: sdi } }, lines: { irq: { number: 54 } }, ref: "1.5 Memory map, p.31; Table 3-5, p.115" }
-  spi1: { window: [0x04190000, 0x10000], classes: { spi: { sck: sck, mosi: sdo, miso: sdi } }, lines: { irq: { number: 55 } }, ref: "1.5 Memory map, p.31; Table 3-5, p.115" }
-  spi2: { window: [0x041A0000, 0x10000], classes: { spi: { sck: sck, mosi: sdo, miso: sdi } }, lines: { irq: { number: 56 } }, ref: "1.5 Memory map, p.31; Table 3-5, p.115" }
+  spi0: { window: [0x04180000, 0x10000], classes: { spi: { sck: sck, mosi: sdo, miso: sdi } }, lines: { irq: { number: 54, trigger: level } }, ref: "1.5 Memory map, p.31; Table 3-5, p.115" }
+  spi1: { window: [0x04190000, 0x10000], classes: { spi: { sck: sck, mosi: sdo, miso: sdi } }, lines: { irq: { number: 55, trigger: level } }, ref: "1.5 Memory map, p.31; Table 3-5, p.115" }
+  spi2: { window: [0x041A0000, 0x10000], classes: { spi: { sck: sck, mosi: sdo, miso: sdi } }, lines: { irq: { number: 56, trigger: level } }, ref: "1.5 Memory map, p.31; Table 3-5, p.115" }
   # No pad carries it.
-  spi3: { window: [0x041B0000, 0x10000], classes: { spi: { sck: sck, mosi: sdo, miso: sdi } }, lines: { irq: { number: 57 } }, ref: "1.5 Memory map, p.31; Table 3-5, p.115" }
+  spi3: { window: [0x041B0000, 0x10000], classes: { spi: { sck: sck, mosi: sdo, miso: sdi } }, lines: { irq: { number: 57, trigger: level } }, ref: "1.5 Memory map, p.31; Table 3-5, p.115" }
   # A bus master: DMAEn (12.6.3.3, GAHBCFG) makes the core move its transfers through memory itself.
-  usb0: { window: [0x04340000, 0x10000], bus_master: true, lines: { irq: { number: 30 } }, ref: "1.5 Memory map, p.31; Table 3-5, p.115" }
+  usb0: { window: [0x04340000, 0x10000], bus_master: true, lines: { irq: { number: 30, trigger: level } }, ref: "1.5 Memory map, p.31; Table 3-5, p.115" }
   # Its timeout resets the system.
   wdt0: { window: [0x03010000, 0x1000], owner: kernel, ref: "Table 3-8 WDT register overview, p.190" }
 
-  gpio0: { window: [0x03020000, 0x1000], pins: 32, lines: { irq: { number: 60, symbol: GPIO0_IRQ } }, ref: "Table 12-3, p.537; Table 3-5, p.115" }
-  gpio1: { window: [0x03021000, 0x1000], pins: 32, lines: { irq: { number: 61, symbol: GPIO1_IRQ } }, ref: "Table 12-3, p.537; Table 3-5, p.115" }
-  gpio2: { window: [0x03022000, 0x1000], pins: 32, lines: { irq: { number: 62, symbol: GPIO2_IRQ } }, ref: "Table 12-3, p.537; Table 3-5, p.115" }
-  gpio3: { window: [0x03023000, 0x1000], pins: 32, lines: { irq: { number: 63, symbol: GPIO3_IRQ } }, ref: "Table 12-3, p.537; Table 3-5, p.115" }
+  gpio0: { window: [0x03020000, 0x1000], pins: 32, lines: { irq: { number: 60, trigger: level, symbol: GPIO0_IRQ } }, ref: "Table 12-3, p.537; Table 3-5, p.115" }
+  gpio1: { window: [0x03021000, 0x1000], pins: 32, lines: { irq: { number: 61, trigger: level, symbol: GPIO1_IRQ } }, ref: "Table 12-3, p.537; Table 3-5, p.115" }
+  gpio2: { window: [0x03022000, 0x1000], pins: 32, lines: { irq: { number: 62, trigger: level, symbol: GPIO2_IRQ } }, ref: "Table 12-3, p.537; Table 3-5, p.115" }
+  gpio3: { window: [0x03023000, 0x1000], pins: 32, lines: { irq: { number: 63, trigger: level, symbol: GPIO3_IRQ } }, ref: "Table 12-3, p.537; Table 3-5, p.115" }
   # RTCSYS_GPIO, whose pins the pinout names PWR_GPIO.
-  gpio4: { window: [0x05021000, 0x1000], pins: 32, lines: { irq: { number: 70, symbol: GPIO4_IRQ } }, ref: "Table 12-3, p.537; Table 3-5, p.115" }
+  gpio4: { window: [0x05021000, 0x1000], pins: 32, lines: { irq: { number: 70, trigger: level, symbol: GPIO4_IRQ } }, ref: "Table 12-3, p.537; Table 3-5, p.115" }
   # Every clock gate and divider, and every block's reset.
   clkgen: { window: [0x03002000, 0x1000], owner: kernel, ref: "1.5 Memory map, p.30" }
   rstgen: { window: [0x03003000, 0x1000], owner: kernel, ref: "1.5 Memory map, p.30" }

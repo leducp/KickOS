@@ -140,14 +140,11 @@ function(kickos_driver_metadata name out_packaged out_json out_header)
 
   set(_line_roles "")
   set(_line_init "")
-  set(_line_triggers "")
   foreach(_l IN LISTS M_LINES)
     if(NOT _l MATCHES "^([^:]+):(edge|level)$")
       message(FATAL_ERROR "kickos_add_driver(${name}): LINES entry '${_l}' is not <role>:edge or <role>:level")
     endif()
     list(APPEND _line_roles "${CMAKE_MATCH_1}")
-    _kickos_json_quote("${CMAKE_MATCH_2}" _qtrigger)
-    list(APPEND _line_triggers "${_qtrigger}")
     string(TOUPPER "${CMAKE_MATCH_2}" _trigger)
     list(APPEND _line_init "{KOS_IRQ_${_trigger}}")
   endforeach()
@@ -379,7 +376,6 @@ function(kickos_driver_metadata name out_packaged out_json out_header)
 
   _kickos_json_array(_jwindows ${_windows})
   _kickos_json_array(_jlines ${_lines})
-  _kickos_json_array(_jtriggers ${_line_triggers})
   _kickos_json_array(_jentry ${_jentry})
   _kickos_json_array(_jthreads ${_threads})
   _kickos_json_array(_jauthority ${_authority})
@@ -391,7 +387,7 @@ function(kickos_driver_metadata name out_packaged out_json out_header)
     set(_block_flags KOS_MEM_NOCACHE)
   endif()
   _kickos_json_quote("${M_START}" _qstart)
-  set(${out_json} "{\"windows\": ${_jwindows}, \"lines\": ${_jlines}, \"triggers\": ${_jtriggers}, \
+  set(${out_json} "{\"windows\": ${_jwindows}, \"lines\": ${_jlines}, \
 \"entry\": ${_jentry}, \"threads\": ${_jthreads}, \
 \"endpoints\": ${_endpoints}, \"notifications\": ${_notifications}, \
 \"block\": ${_qblock}, \"block_cache\": ${_qblock_cache}, \"posture\": ${_qposture}, \"barrier\": ${_qbarrier}, \"console\": ${_console}, \
