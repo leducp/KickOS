@@ -293,7 +293,7 @@ rule_barrier() {
     done
 }
 ctl_barrier() {
-    grep -vE "${TAB}(fence|dmb|isb|mfence|tlbi)" "$D" > "$TMP/d.p"
+    grep -vE "${TAB}(fence|dmb|dsb|isb|mfence|tlbi)" "$D" > "$TMP/d.p"
     D="$TMP/d.p"
 }
 

@@ -183,11 +183,13 @@ void kickos_armv8a_gic_doorbell_send(uint32_t cores)
 }
 
 // Write-1-to-clear over all eight source bits of this core's byte: an SGI's pending state is
-// per target and per source core, and GICD_CPENDSGIR is banked to the accessing core.
+// per target and per source core, and GICD_CPENDSGIR is banked to the accessing core. The DSB ends it
+// before the caller reads what was asked: a clear that lands later takes a raise nobody saw.
 void kickos_armv8a_gic_doorbell_clear(void)
 {
     *gicd32(GICD_CPENDSGIR + (GIC_SGI_DOORBELL / 4) * 4)
         = 0xFFu << ((GIC_SGI_DOORBELL % 4) * 8);
+    __asm volatile("dsb sy" ::: "memory");
 }
 
 // This core's banked enable word, doorbell bit excepted. Word 0 covers the SGI and PPI IDs,
@@ -325,7 +327,10 @@ void kickos_armv8a_gic_dispatch(void)
     else if (intid == static_cast<uint32_t>(GIC_SGI_DOORBELL))
     {
         // SGIs are edge-triggered (GICD_ICFGR0's SGI config bits are RAO/WI), and the
-        // acknowledge above cleared the pending state.
+        // acknowledge above cleared the pending state. It is a read of device memory, which
+        // orders none of the service's reads after it: one of those done first would miss what a
+        // raise that still merges into this one announces.
+        __asm volatile("dsb sy" ::: "memory");
         kickos_doorbell_service();
     }
 #endif

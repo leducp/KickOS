@@ -160,6 +160,7 @@ endif()
 #   rv64 lines        above one kernel core a raise is posted to the line's hart.
 #   rv64 lock         taken by a load and a fence, given back by a fence and a store.
 #   rv64 harts        the trap and the parked hart drop the ring before they read what it announces.
+#   the ARM64 ring    acknowledged or cleared, and that seen by the controller, ahead of the same read.
 #   service_fence     armv8a alone: on rv64 its SFENCE.VMA orders later fetches too.
 #   the TLB flushes   armv8a above one kernel core: the broadcast forms, no run seeing a local one
 #                     where the host suite (tests/unit/mapexec) stops at the wrapper's call.
@@ -167,7 +168,11 @@ set(_barriers "")
 if(KICKOS_ARCH STREQUAL "armv8a" AND KICKOS_NUM_CORES GREATER 1)
   list(APPEND _barriers "_ZN6kickos8doorbell13service_fenceENS0_8ObservedE=^isb$")
 endif()
+if(KICKOS_ARCH STREQUAL "armv8a" AND (KICKOS_AMP_NODE OR KICKOS_NUM_CORES GREATER 1))
+  list(APPEND _barriers "kickos_armv8a_gic_dispatch=^dsb sy$=^bl .*<kickos_doorbell_service>$")
+endif()
 if(KICKOS_ARCH STREQUAL "armv8a" AND KICKOS_KERNEL_CORES GREATER 1)
+  list(APPEND _barriers "kickos_armv8a_gic_doorbell_clear=^dsb sy$")
   list(APPEND _barriers "arch_aspace_destroy=^tlbi vmalle1is$"
        "_ZN12_GLOBAL__N_1L18invalidate_page_ifEmb=^tlbi vaae1is,")
 endif()

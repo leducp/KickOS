@@ -494,10 +494,12 @@ void kickos_armv8a_gic_doorbell_send(uint32_t cores)
     __asm volatile("isb" ::: "memory");
 }
 
-// A GICv3 SGI has one pending bit per target, so one store drops the whole doorbell.
+// A GICv3 SGI has one pending bit per target, so one store drops the whole doorbell. The DSB ends it
+// before the caller reads what was asked: a clear that lands later takes a raise nobody saw.
 void kickos_armv8a_gic_doorbell_clear(void)
 {
     *gicr32(my_rd_base(), GICR_ICPENDR0) = 1u << (GIC_SGI_DOORBELL % 32);
+    __asm volatile("dsb sy" ::: "memory");
 }
 
 // This core's banked enable word, doorbell bit excepted.
@@ -664,7 +666,10 @@ void kickos_armv8a_gic_dispatch(void)
 #if (KICKOS_NUM_CORES > 1 || KICKOS_AMP_NODE)
     else if (intid == static_cast<uint32_t>(GIC_SGI_DOORBELL))
     {
-        // SGIs are edge-triggered, and the acknowledge above cleared the pending state.
+        // SGIs are edge-triggered, and the acknowledge above cleared the pending state. The
+        // redistributor is only sure to observe it at a DSB (IHI 0069H.b, 12.1.6): until then a
+        // new raise merges into this one, after the service may have read what it announces.
+        __asm volatile("dsb sy" ::: "memory");
         kickos_doorbell_service();
     }
 #endif
