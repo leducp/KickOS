@@ -232,7 +232,7 @@ field of `mstatus` (bits 12:11), and picks where the 128-byte frame goes. There 
 places:
 
 - **From user mode**: the interrupted `sp` must be aligned and inside the thread's own stack
-  (`stack_lo` to `stack_hi`); a stack pointer that fails is refused and the thread is contained.
+  (`stack_lo` to `stack_hi`); a stack pointer that fails is refused, and the thread's task ends.
   Then the frame goes on the thread's own **kernel stack** (`ctx.kernel_sp`), never on the user
   stack. This arch selects `ARCH_KERNEL_STACKS_MANDATORY`, so every thread has one.
 - **From machine mode, for the switch interrupt or an `ecall`**: the frame stays on the

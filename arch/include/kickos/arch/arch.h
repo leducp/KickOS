@@ -1162,7 +1162,7 @@ struct arch_context* kickos_thread_contain_wild_stack(struct arch_context* offen
                                                       char const** slain_name);
 
 // kickos_thread_contain_wild_stack, printing nothing: the slain thread's own exit prints
-// `banner`, then its name and `sp_name`=`sp`.
+// `banner`, then its name and `sp_name`=`sp`, and ends its task as any other fault does.
 struct arch_context* kickos_fault_contain_wild_stack(struct arch_context* offender,
                                                      char const* banner, char const* sp_name,
                                                      uintptr_t sp);
@@ -1175,8 +1175,8 @@ struct arch_context* kickos_fault_contain_wild_psp(struct arch_context* offender
                                                    uint32_t lo, uint32_t hi);
 
 // Exit stub for arch_ctx_redirect: privileged thread mode at the stack top.
-// Prints only the refusal of a thread kickos_fault_contain_wild_stack slew. arg is always null
-// and matches the context entry signature.
+// A thread that owes a fault, a refused stack pointer included, goes on to
+// kickos_thread_fault_exit. arg is always null and matches the context entry signature.
 void kickos_thread_slay_exit(void* arg) __attribute__((noreturn));
 
 #if defined(KICKOS_TELEMETRY) && KICKOS_TELEMETRY

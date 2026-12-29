@@ -218,7 +218,7 @@ extern "C" int kos_thread_create(kos_thread_params const*, kos_thread_t*)
     return -KOS_ENOMEM;
 }
 
-extern "C" int kos_thread_join(kos_thread_t, kos_monotonic_t)
+extern "C" int kos_thread_join(kos_thread_t, int*, kos_monotonic_t)
 {
     return 0;
 }

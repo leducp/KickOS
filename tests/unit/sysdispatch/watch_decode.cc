@@ -348,6 +348,10 @@ namespace kickos
                 << "a disarm of an unwatched line";
             EXPECT_EQ(watch(spec(KOS_WATCH_IRQ, KOS_IRQ_FIRED), line, KOS_CAP_NONE), -KOS_EBADF);
             EXPECT_EQ(watch(spec(KOS_WATCH_IRQ, KOS_IRQ_FIRED), line, wait_only_), -KOS_EACCES);
+            EXPECT_EQ(watch(spec(KOS_WATCH_IRQ, KOS_IRQ_FIRED), line,
+                            alias(obj_, CapType::CAP_NOTIFY, CAP_SIGNAL)),
+                      -KOS_EACCES)
+                << "a holder of a signal copy put its line on another's notification";
             int32_t const armed = watch(spec(KOS_WATCH_IRQ, KOS_IRQ_FIRED), line, note_);
             EXPECT_GE(armed, 0);
             EXPECT_EQ(armed, 0);

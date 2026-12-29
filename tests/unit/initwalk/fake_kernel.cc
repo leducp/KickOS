@@ -1787,7 +1787,8 @@ static int watch_line(uint32_t events, uintptr_t source, kos_cap_t notify_cap)
     {
         return -KOS_EBADF;
     }
-    if ((note->rights & KOS_CAP_SIGNAL) == 0u)
+    uint8_t const need = KOS_CAP_SIGNAL | KOS_CAP_WAIT;
+    if ((note->rights & need) != need)
     {
         return -KOS_EACCES;
     }

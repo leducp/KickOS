@@ -2,8 +2,8 @@
 // Copyright (c) 2026 Philippe Leduc
 //
 // KOS_SYS_THREAD_JOIN over the REAL kernel/syscall/syscall_thread.cc at the region posture, for a
-// target that has already exited: a sibling of its task that did not create it is told it is
-// gone, and a thread of another task learns no more than KOS_SYS_THREAD_CANCEL tells it.
+// target that has already exited: a sibling of its task is told it is gone and how it ended, and a
+// thread of another task is told neither, whether it created the target or not.
 
 #include <kickos/cap.h>
 #include <kickos/instance.h>
@@ -51,19 +51,31 @@ namespace kickos
                     }
                 }
 
-                void exit_target()
+                void exit_target(int code = 0)
                 {
                     kernel().current(kickos_kernel_core()) = target_;
-                    run_exit(0);
+                    run_exit(code);
                     ASSERT_EQ(target_->state, ThreadState::EXITED) << "fixture: the target lives";
+                }
+
+                uint64_t join_raw(Thread* caller, uint64_t deadline)
+                {
+                    kernel().current(kickos_kernel_core()) = caller;
+                    return syscall_dispatch(KOS_SYS_THREAD_JOIN, handle_, kos_u64_lo(deadline),
+                                            kos_u64_hi(deadline), 0, 0);
                 }
 
                 int32_t join_as(Thread* caller, uint64_t deadline)
                 {
-                    kernel().current(kickos_kernel_core()) = caller;
-                    return static_cast<int32_t>(
-                        syscall_dispatch(KOS_SYS_THREAD_JOIN, handle_, kos_u64_lo(deadline),
-                                         kos_u64_hi(deadline), 0, 0));
+                    return static_cast<int32_t>(join_raw(caller, deadline));
+                }
+
+                // The answer of a join that answers 0 carries the status `want`, twice.
+                void expect_status(Thread* caller, int32_t want)
+                {
+                    uint64_t const answer = kos_u64_join(0u, static_cast<uint32_t>(want));
+                    EXPECT_EQ(join_raw(caller, 0u), answer);
+                    EXPECT_EQ(join_raw(caller, 0u), answer) << "the second join";
                 }
 
                 int32_t cancel_as(Thread* caller)
@@ -89,15 +101,58 @@ namespace kickos
             EXPECT_EQ(join_as(joiner_, 0u), 0);
         }
 
-        TEST_F(SysThreadJoin, another_task_s_thread_learns_of_an_exit_only_what_a_cancel_tells_it)
+        TEST_F(SysThreadJoin, a_join_answers_the_code_the_thread_exited_with)
+        {
+            exit_target(5);
+            expect_status(joiner_, 5);
+        }
+
+        // Any int is a code, one that reads as an error of the join included.
+        TEST_F(SysThreadJoin, a_negative_code_is_not_taken_for_a_refusal)
+        {
+            exit_target(-KOS_EBADF);
+            expect_status(joiner_, -KOS_EBADF);
+        }
+
+        // As the creator of the target's task is to its entry thread, which it may cancel.
+        TEST_F(SysThreadJoin, a_creator_in_another_task_is_refused_before_the_exit_and_after_it)
+        {
+            target_->spawner_tag = kernel().threads.kill_tag_of(stranger_);
+            EXPECT_EQ(join_as(stranger_, 0u), -KOS_EPERM) << "a live thread of another task";
+
+            exit_target(5);
+
+            EXPECT_EQ(join_raw(stranger_, 0u), static_cast<uint64_t>(-KOS_EPERM))
+                << "an exit code went to another task";
+        }
+
+        // As its task's status: a cancelled thread was ended, whatever it did on its way.
+        TEST_F(SysThreadJoin, a_cancelled_thread_answers_cancelled_whatever_code_it_gave)
+        {
+            target_->cancel_kind = CANCEL_KILL;
+            exit_target(5);
+            expect_status(joiner_, KOS_EXIT_CANCELLED);
+        }
+
+        // Handed over at the wake: the joiner runs once the slot may be another thread's.
+        TEST_F(SysThreadJoin, a_parked_joiner_is_handed_the_code_at_its_wake)
+        {
+            park_join(joiner_, target_);
+            exit_target(7);
+            EXPECT_EQ(joiner_->wait_result, 0);
+            EXPECT_EQ(joiner_->ipc.exit_status, 7);
+        }
+
+        TEST_F(SysThreadJoin, another_task_s_thread_is_refused_before_the_exit_and_after_it)
         {
             EXPECT_EQ(join_as(stranger_, 0u), -KOS_EPERM) << "a live thread of another task";
             EXPECT_EQ(cancel_as(stranger_), -KOS_EPERM);
 
-            exit_target();
+            exit_target(5);
 
-            EXPECT_EQ(cancel_as(stranger_), -KOS_EBADF) << "the cancel already tells an exit";
-            EXPECT_EQ(join_as(stranger_, 0u), 0);
+            EXPECT_EQ(join_raw(stranger_, 0u), static_cast<uint64_t>(-KOS_EPERM))
+                << "an exit code went to another task";
+            EXPECT_EQ(cancel_as(stranger_), -KOS_EBADF) << "nothing is left to cancel";
         }
 
         // The cancel answers once it is raised, the target still alive; the join is what waits.

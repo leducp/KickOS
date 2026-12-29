@@ -285,10 +285,10 @@ namespace kickos
     // IrqLock: each takes its own for the gate and the park, then releases it before the
     // resume barrier and the wait_result read.
     //
-    // Waits for a thread the caller spawned to be gone, until the monotonic `deadline`. Returns 0 (including for
-    // a target that had already exited), -KOS_ETIMEDOUT, -KOS_ECANCELED, -KOS_EBADF, -KOS_EPERM
-    // or -KOS_EDEADLK.
-    int thread_join(kos_thread_t thread, uint64_t deadline);
+    // Waits for a thread of the caller's task to be gone, until the monotonic `deadline`. Returns 0
+    // with the thread's exit status in *status (a target that had already exited included),
+    // -KOS_ETIMEDOUT, -KOS_EBUSY, -KOS_ECANCELED, -KOS_EBADF, -KOS_EPERM or -KOS_EDEADLK.
+    int thread_join(kos_thread_t thread, uint64_t deadline, int32_t* status);
 
     // Cancels a thread the caller spawned with `kind`, a kos_cancel, and answers once the cancel
     // is raised: a kill breaks whatever park it is in with -KOS_ECANCELED so it reaches its own

@@ -2115,7 +2115,7 @@ namespace kickos
 
     // The exit sweep in sched::exit_current is the only thing that wakes this park, apart from
     // the timeout.
-    int thread_join(kos_thread_t thread, uint64_t deadline)
+    int thread_join(kos_thread_t thread, uint64_t deadline, int32_t* status)
     {
         WaitLimit const limit(deadline);
         Thread* const c = sched::current();
@@ -2136,16 +2136,21 @@ namespace kickos
             {
                 return -KOS_EDEADLK; // nothing would ever wake this park
             }
-            // Its exit sweep has already run, so a park here would never be woken. Ahead of the
-            // task check: an exited thread names no task, and thread_cancel_call already answers
-            // its exit to any caller.
-            if (t->state == ThreadState::EXITED)
+            bool const exited = t->state == ThreadState::EXITED;
+            bool sibling = t->task != nullptr and t->task == c->task;
+            if (exited)
             {
-                return 0;
+                sibling = t->ipc.left_task == task_handle(c->task);
             }
-            if (not caller_spawned(t, c) and (t->task == nullptr or t->task != c->task))
+            if (not sibling)
             {
                 return -KOS_EPERM;
+            }
+            // Its exit sweep has already run, so a park here would never be woken.
+            if (exited)
+            {
+                *status = t->ipc.exit_status;
+                return 0;
             }
             if (limit.poll())
             {
@@ -2162,6 +2167,7 @@ namespace kickos
         wq_confirm_resume(c, epoch); // the lock is released across this: see sync.h
         // 0 (target exited), -KOS_ETIMEDOUT (the timer arm), or -KOS_ECANCELED (the joiner
         // itself was cancelled, e.g. a task group kill; thread_abort_park handles WAIT_JOIN)
+        *status = c->ipc.exit_status; // the sweep's, where the result is 0
         return static_cast<int>(c->wait_result);
     }
 }

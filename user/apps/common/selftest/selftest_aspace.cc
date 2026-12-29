@@ -1629,7 +1629,7 @@ namespace selftest
             }
             for (int i = 0; i < n; i++)
             {
-                (void)kos_thread_join(held[i], after_us(STALL_TOLERANT_US));
+                (void)kos_thread_join(held[i], nullptr, after_us(STALL_TOLERANT_US));
             }
         }
         (void)kos_send(child_cap(0), rep, sizeof(rep), KOS_NEVER);

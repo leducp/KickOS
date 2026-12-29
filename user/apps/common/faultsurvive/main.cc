@@ -48,8 +48,8 @@
 //      print.
 //  13  RX only: a thread of the faulter points its USP just above MAIN's word (as mode 3) and
 //      spins until the faulter's wake preempts it. The switcher's guard must slay that thread
-//      before the save stores through that USP, and the faulter, which outlives it, says so;
-//      main reads the word back after the join.
+//      before the save stores through that USP, and the faulter must end with it; main reads the
+//      word back after the join.
 //  14  the worker points SP just above MAIN's word (as mode 3) and executes `svc`. The entry's
 //      stacking is refused, so the fault runs ahead of the SVCall, which stays pending; the
 //      worker's task must die by the fault alone, with no SVCall run in its place.
@@ -223,6 +223,14 @@ int main(int, char**)
         {
             break;
         }
+#if KICKOS_FS_MODE != 8 && KICKOS_FS_MODE != 9 && KICKOS_FS_MODE != 11
+        if (status != KOS_EXIT_FAULT)
+        {
+            char line[80];
+            ksnprintf(line, sizeof(line), "[fs] ERROR: the faulter's task ended with %d\n", status);
+            kos::print(line);
+        }
+#endif
 #if KICKOS_FS_MODE == 10
         // Read after every trap, so a jump is on the wire before a later trap can end the run.
         // One INT #31 that reaches the clock's wrap handler adds 2^32 counts, minutes at any

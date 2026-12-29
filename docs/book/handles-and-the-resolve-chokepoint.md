@@ -152,8 +152,8 @@ Two properties make this a *chokepoint* and not merely a check:
    Binding an interrupt line to a notification shows how an arm that must outlive the
    call still goes through it. An ISR may never resolve a capability (the last section of
    this chapter says why), so the binding resolves the notification once, at bind time,
-   with `CAP_SIGNAL` required, and keeps the object with a reference of its own; the ISR
-   then reaches the object through the binding and never through a name. That is the
+   with `CAP_WAIT` and `CAP_SIGNAL` required, and keeps the object with a reference of its
+   own; the ISR then reaches the object through the binding and never through a name. That is the
    property to hold onto. The chokepoint is a *sequence* that nothing is allowed to skip,
    and the single function is how it is reached. An arm that ever needs the entry rather
    than the object owes the reader the same steps, spelled out, and owes the auditor a

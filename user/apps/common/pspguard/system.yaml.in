@@ -1,8 +1,7 @@
 # SPDX-License-Identifier: CECILL-C
 # Copyright (c) 2026 Philippe Leduc
 #
-# main, which outlives the refusal, and the wild thread's program, which main creates on a core
-# with a stack limit so that its fault ends that task alone.
+# main, which outlives the refusal, and the wild thread's program, whose task the refusal ends.
 
 version: 1
 stdout: kernel
@@ -13,12 +12,12 @@ tasks:
     program: @PG_APP@
     priority: 2
     ceiling: 31
-    authority: [memory, system, tasks]
-    budgets: { ram_bytes: 4096 }
+    authority: [@PG_AUTHORITY@]
+    budgets: { threads: @PG_MAIN_THREADS@@PG_MAIN_RAM@ }
 
   - name: wild
     program: @PG_APP@_peer
     priority: 10
     ceiling: 20
     start: on_request
-    budgets: { threads: 2 }
+    budgets: { threads: @PG_WILD_THREADS@ }

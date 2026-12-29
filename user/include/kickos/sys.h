@@ -397,9 +397,10 @@ void kos_exit(int code) __attribute__((noreturn));
 //   KOS_CANCEL_SLAY  forced. The target gets no device-cleanup window and must be scheduled for
 //                    teardown.
 // Answers 0 once the cancel is raised, never waiting, which does not confirm death: the target's
-// end is kos_thread_join's. Errors: -KOS_EBADF for an invalid or exited handle, -KOS_EPERM for a
-// different parent, -KOS_EINVAL for self (use kos_exit), idle or an unknown kind. A task's entry
-// thread dying this way ends its task (kos_task_slay).
+// end is kos_thread_join's, or kos_task_state's for the entry thread of another task. Errors:
+// -KOS_EBADF for an invalid or exited handle, -KOS_EPERM for a different parent, -KOS_EINVAL for
+// self (use kos_exit), idle or an unknown kind. A task's entry thread dying this way ends its task
+// (kos_task_slay).
 int kos_thread_cancel(kos_thread_t thread, enum kos_cancel kind);
 
 // Set the cores a thread of the caller's task may run on, and answer the mask it now runs on;
@@ -555,7 +556,8 @@ int kos_task_create(char const* program, struct kos_task_params const* params,
 //   -KOS_ENOTSUP    IRQ: a disarm.
 //   -KOS_EBUSY      IRQ: the line already signals something.
 //   -KOS_EALREADY   INSTANCE: nothing is in the way of a create, and nothing is armed.
-//   -KOS_EBADF, -KOS_EACCES  no such notification capability, or it lacks KOS_CAP_SIGNAL.
+//   -KOS_EBADF, -KOS_EACCES  no such notification capability, or it lacks KOS_CAP_SIGNAL, or for
+//                   IRQ KOS_CAP_WAIT.
 //   -KOS_EPERM      IRQ: the notification carries a line claimed on another core.
 //   -KOS_EAGAIN     IRQ: a holding task's notification budget.
 //   -KOS_EOVERFLOW  the notification's reference count.
@@ -570,8 +572,10 @@ int kos_task_create(char const* program, struct kos_task_params const* params,
 //     `out_watch` may be NULL.
 //   KOS_WATCH_IRQ: `source` is a line capability with KOS_CAP_WAIT, the event
 //     KOS_IRQ_FIRED. The ISR raises the bit, one signaller among others on the object, so badge
-//     the capability first if the object carries more than one source. ONE-WAY and once per line;
-//     the binding holds a reference on the notification. `out_watch` may be NULL.
+//     the capability first if the object carries more than one source. `notify_cap` needs
+//     KOS_CAP_WAIT beside KOS_CAP_SIGNAL: a line wakes the object's waiter at its own rate and
+//     ties it to the line's core, so a holder of a signal copy may not attach one. ONE-WAY and
+//     once per line; the binding holds a reference on the notification. `out_watch` may be NULL.
 //   KOS_WATCH_INSTANCE: `source` is the number of a declared task (kos_instance_find)
 //     which the caller may create, the event KOS_INSTANCE_STARTABLE. Raised
 //     ONCE, when nothing of a past incarnation is in the way of a create any more: no member
@@ -716,13 +720,18 @@ int kos_port_reg_write(uint32_t window, uint16_t offset, uint8_t value);
 // did not create it, a member of the task included. Error codes are negative.
 int kos_task_slay(kos_task_t task);
 
-// Wait for a thread of the caller's task, or one the caller created, until `until`, for it to be
-// gone by any path: its slot and its task's thread budget are free again on return. Returns 0 if
-// exited, including before this call, whoever asks. Returns -KOS_E*: EBUSY if still running under
-// KOS_POLL, ETIMEDOUT if still running at any other deadline, ECANCELED if the caller is
-// cancelled, EBADF for an invalid/reused slot, EPERM for another task's running thread the caller
-// did not create, EDEADLK for self. Handles remain valid after exit until the slot is reused.
-int kos_thread_join(kos_thread_t thread, kos_monotonic_t until);
+// Wait for a thread of the caller's task, until `until`, for it to be gone by any path: its slot
+// and its task's thread budget are free again on return. Returns 0 if exited, including before this
+// call, and where `status` is not NULL stores the thread's exit status there: the code it gave
+// kos_exit (0 when it returned), or KOS_EXIT_CANCELLED when it was cancelled. A thread that faults,
+// panics or calls _exit takes the whole task with it, the joiner included: that status is the
+// task's (kos_task_state). Any int is a status, so no answer of this call carries it. Returns
+// -KOS_E*, `status` untouched: EBUSY if still running under KOS_POLL, ETIMEDOUT if still running at
+// any other deadline, ECANCELED if the caller is cancelled, EBADF for an invalid/reused slot, EPERM
+// for a thread of another task, whose end is that task's to tell (KOS_WATCH_TASK, kos_task_state),
+// EDEADLK for self, EINVAL for a misaligned `status`. Handles remain valid after exit until the
+// slot is reused, and every join until then answers the same status.
+int kos_thread_join(kos_thread_t thread, int* status, kos_monotonic_t until);
 
 // End the WHOLE system with `status`, by `outcome`: drain the kernel console, then halt
 // (what a returning kickos_init_entry does, see <kickos/sys/init.h>), reset, or reset into the

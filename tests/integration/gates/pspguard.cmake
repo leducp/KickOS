@@ -90,7 +90,7 @@ if(KICKOS_ARCH STREQUAL "armv6m")
   # The armv6m pair, and they are opposite claims now: mode 2 is refused at the SVC class's
   # whole extent, mode 5 is ACCEPTED at the low edge of that same extent and answers with the
   # band verdict instead of a refusal. Both declare `contained`, the refusal costing this
-  # backend the offending thread and not the system since it gained the seam.
+  # backend the wild thread's task and not the system.
   kickos_add_qemu_test(TARGET pspguard_svc
     SCRIPT "${_pg_gate}" ARGS 2 ${_pg_svc_need} SVCall "no room below" ${_pg_banner}
                          contained)

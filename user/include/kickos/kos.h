@@ -660,22 +660,24 @@ namespace kos::thread
         {
             return kos_thread_cancel(id_, kind);
         }
-        // Wait for the thread to be gone (see kos_thread_join): 0 also for a thread that
-        // had already exited, and -KOS_EBADF on a failed create.
-        int join() const
+        // Wait for the thread, of the caller's task, to be gone, its exit status in *status (see
+        // kos_thread_join): 0 also for a thread that had already exited, and -KOS_EBADF on a
+        // failed create.
+        int join(int* status = nullptr) const
         {
-            return kos_thread_join(id_, KOS_NEVER);
+            return kos_thread_join(id_, status, KOS_NEVER);
         }
         template <class Rep, class Period>
-        int join_for(std::chrono::duration<Rep, Period> d) const
+        int join_for(std::chrono::duration<Rep, Period> d, int* status = nullptr) const
         {
-            return kos_thread_join(id_, after(d));
+            return kos_thread_join(id_, status, after(d));
         }
 #if __STDC_HOSTED__
         template <class Duration>
-        int join_until(std::chrono::time_point<std::chrono::steady_clock, Duration> t) const
+        int join_until(std::chrono::time_point<std::chrono::steady_clock, Duration> t,
+                       int* status = nullptr) const
         {
-            return kos_thread_join(id_, to_kos(t));
+            return kos_thread_join(id_, status, to_kos(t));
         }
 #endif
 

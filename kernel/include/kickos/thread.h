@@ -191,6 +191,9 @@ namespace kickos
         // Printed a whole fault record, which its exit is to end (krecord_close). Here for the spare
         // bit, written as the two above under IrqLock.
         uint8_t console_kept : 1 = 0;
+        // Its CANCEL_SLAY is a contained wild stack's, with no cancel before it: it dies of a fault.
+        // Written with wild_stack_contained; here for the spare bit.
+        uint8_t slain_by_fault : 1 = 0;
 
         // This thread's addressable capacity, 0 when it holds no run: root's the init's width,
         // another's its task's declared width or the one its spawn asked, so no reader may assume
@@ -307,6 +310,7 @@ namespace kickos
         // recv_waiters), or as WAIT_EP_FAR_SEND. The arriving peer reads it privileged under the
         // lock to copy into or out of this thread's buffer, which was bound-checked at park entry.
         // As WAIT_EP_FAR_REPLY it names the far call's slot and holds no buffer.
+        // From its exit on, a thread's own says what a join of it answers.
         struct IpcDesc
         {
             union
@@ -314,11 +318,13 @@ namespace kickos
                 uintptr_t buf;        // this thread's own message buffer (already bound-checked)
                 uintptr_t far_ticket; // WAIT_EP_FAR_SEND: its place in the order of the parks
                 uintptr_t far_at;     // WAIT_EP_FAR_REPLY: the index its call was published at
+                kos_task_t left_task; // an exit's: the task it was in
             };
             union
             {
                 size_t len;      // sender: bytes to send; receiver: buffer capacity
                 size_t far_node; // WAIT_EP_FAR_SEND and _REPLY: the node of that call ring
+                int32_t exit_status; // an exit's own, and the target's where a WAIT_JOIN ended
             };
             union
             {

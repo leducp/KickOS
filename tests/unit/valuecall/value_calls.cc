@@ -167,6 +167,30 @@ namespace
         EXPECT_EQ(kos_task_state(1, reinterpret_cast<int*>(1u)), -KOS_EINVAL);
         EXPECT_EQ(g_traps, 0);
     }
+
+    class ThreadJoin : public TaskState
+    {
+    };
+
+    TEST_F(ThreadJoin, any_status_an_ended_thread_left_lands_beside_the_answer)
+    {
+        int status = 11;
+        g_result = kos_u64_join(0u, static_cast<uint32_t>(-KOS_EPERM));
+        EXPECT_EQ(kos_thread_join(1, &status, KOS_NEVER), 0);
+        EXPECT_EQ(status, -KOS_EPERM);
+        EXPECT_EQ(kos_thread_join(1, nullptr, KOS_NEVER), 0);
+    }
+
+    TEST_F(ThreadJoin, a_refusal_leaves_the_status_alone_and_a_misaligned_one_never_traps)
+    {
+        int status = 11;
+        g_result = static_cast<uint64_t>(-KOS_ETIMEDOUT);
+        EXPECT_EQ(kos_thread_join(1, &status, KOS_POLL), -KOS_ETIMEDOUT);
+        EXPECT_EQ(status, 11);
+        g_traps = 0;
+        EXPECT_EQ(kos_thread_join(1, reinterpret_cast<int*>(1u), KOS_NEVER), -KOS_EINVAL);
+        EXPECT_EQ(g_traps, 0);
+    }
 }
 
 namespace kickos

@@ -353,8 +353,8 @@ void kickos_arm_default_irq(void)
 // From switch.S (PendSV and the SVC entry), when the running thread's live PSP lacks room
 // BELOW it for the callee block about to be pushed there. Runs in handler mode on the MSP.
 //
-// RETURNS TO RESUME ANOTHER THREAD when the offending one could be contained; only the thread
-// that chose the pointer dies. CONTAINS BEFORE REPORTING because kpanic_enter is one-way: it
+// RETURNS TO RESUME ANOTHER THREAD when the offending one could be contained; its own exit then
+// ends its task. CONTAINS BEFORE REPORTING because kpanic_enter is one-way: it
 // masks this core's IRQs and never restores them, so a system resumed after it has no timer.
 void kickos_arm_bad_psp(uint32_t psp, uint32_t need, uint32_t lo, uint32_t hi)
 {

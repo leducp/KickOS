@@ -323,7 +323,9 @@ no line attached is a complete notification.
   badge in (*The sender's badge* below).
 - **A line is one signaller among others.** `kos_watch(KOS_WATCH_IRQ, KOS_IRQ_FIRED, irq_cap,
   notify_cap, 0, NULL)` attaches the line, copying that capability's badge INTO the binding, because ISR context may resolve
-  no capability, walk no pool and allocate nothing. It is ONE-WAY: nothing detaches a live
+  no capability, walk no pool and allocate nothing. The capability needs `CAP_WAIT` beside
+  `CAP_SIGNAL`: a line wakes the waiter at its own rate and ties its waits to one core, which a
+  holder of a signal copy may not impose. It is ONE-WAY: nothing detaches a live
   binding, which is what makes the binding's raw pointer to the object sound. A holder of a
   `CAP_SIGNAL` copy calling `kos_notify` is another signaller, and it touches no controller.
 - **Above one kernel core, a notification's lines share ONE claim core.** A line is routed to

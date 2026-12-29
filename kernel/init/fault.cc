@@ -259,12 +259,17 @@ extern "C" struct arch_context* kickos_fault_contain_wild_stack(struct arch_cont
 {
     ::kickos::IrqLock lock;
     ::kickos::Thread* const slain = ::kickos::sched::context_owner(offender, lock);
+    bool const cancelled = slain != nullptr and slain->cancel_kind != ::kickos::CANCEL_NONE;
     struct arch_context* const next = kickos_thread_contain_wild_stack(offender, nullptr);
     if (next == nullptr)
     {
         return nullptr;
     }
     slain->wild_stack_contained = 1;
+    if (not cancelled)
+    {
+        slain->slain_by_fault = 1;
+    }
     // `current` is not the offender where a booked switch moved it, so the record names the
     // slain thread itself.
     FaultRecord& r = fault_record();
@@ -301,14 +306,12 @@ extern "C" struct arch_context* kickos_fault_contain_wild_psp(struct arch_contex
     return next;
 }
 
-namespace kickos
+namespace
 {
-    __attribute__((noinline)) void fault_contained_print(Thread const* t)
+    // The refusal kickos_fault_contain_wild_stack made of `t`, as its record. noinline, as
+    // fault_record_print.
+    __attribute__((noinline)) void fault_contained_print(::kickos::Thread const* t)
     {
-        if (t->wild_stack_contained == 0)
-        {
-            return;
-        }
         char const* banner = nullptr;
         char const* sp_name = nullptr;
         unsigned long long sp = 0;
@@ -318,7 +321,7 @@ namespace kickos
         unsigned lo = 0;
         unsigned hi = 0;
         {
-            IrqLock lock;
+            ::kickos::IrqLock lock;
             FaultRecord* const r = owned_record(t);
             if (r != nullptr and r->banner != nullptr)
             {
@@ -335,19 +338,18 @@ namespace kickos
         }
         if (banner != nullptr)
         {
-            kprintf_record("%s", banner);
-            kprintf_record(KDIAG_F_FAULT_SP, t->name, sp_name, sp);
+            ::kickos::kprintf_record("%s", banner);
+            ::kickos::kprintf_record(KDIAG_F_FAULT_SP, t->name, sp_name, sp);
             if (why != nullptr)
             {
-                kprintf_record(KDIAG_F_FAULT_WILD_PSP, why, site, need, lo, hi);
+                ::kickos::kprintf_record(KDIAG_F_FAULT_WILD_PSP, why, site, need, lo, hi);
             }
         }
         else
         {
-            kprintf_record(KDIAG_F_THREAD_CONTAINED, t->name);
-            kprintf_record(KDIAG_F_FAULT_SP_LOST);
+            ::kickos::kprintf_record(KDIAG_F_THREAD_CONTAINED, t->name);
+            ::kickos::kprintf_record(KDIAG_F_FAULT_SP_LOST);
         }
-        krecord_close();
     }
 }
 
@@ -486,7 +488,14 @@ extern "C" void kickos_thread_fault_exit(void)
     KICKOS_ASSERT(c == nullptr or c->ctx.kernel_sp == 0
                   or kickos_fault_frame_on_kernel_stack(__builtin_stack_address(), 0));
 #endif
-    fault_record_print(c);
+    if (c != nullptr and c->wild_stack_contained != 0)
+    {
+        fault_contained_print(c);
+    }
+    else
+    {
+        fault_record_print(c);
+    }
     ::kickos::krecord_close();
     ::kickos::sched::exit_current(KOS_EXIT_FAULT, ::kickos::sched::EXIT_FAULTED);
 }

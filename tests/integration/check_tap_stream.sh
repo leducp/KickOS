@@ -64,7 +64,10 @@ bail="$(printf '%s\n' "$out" | sed -n 's/^.*\(Bail out!.*\)$/\1/p' | head -1)"
 # not finished: rx72m's uartirq capture reads `ok 1`, the record, then `04 - irq_discard`, and
 # the numbering clause below reads 103->1.
 #
-# Held to exactly what kernel/init/fault.cc emits (include/kickos/diag.h): the banner, then at most one PC line, then an ADDR line only after a PC. The record opens with its
+# Held to exactly what kernel/init/fault.cc emits (include/kickos/diag.h): the banner, then at
+# most one PC line, then an ADDR line only after a PC. A thread stopped for a wild stack pointer
+# has a record of its own: its banner, the line that names it, and on an M-profile core the
+# refusal's. Each record opens with its
 # own newline, so one landing between two lines leaves an empty line before its banner and
 # nothing to join; a non-empty line there is the head the record cut. The thread must be on the
 # expected-fault list, and the head and the line after the record must make a whole test-point
@@ -85,6 +88,20 @@ rejoin_fault_splits() { # <expected fault names> [notes]
             r = substr(s, index(s, "thread \047") + 8)
             nm = substr(r, 1, index(r, "\047") - 1)
             return 1
+        }
+        # 1 for the banner of a thread stopped for a wild stack pointer.
+        function wild_banner(s) {
+            return s ~ /^=== (ARMV[67]M CONTAINED \(wild PSP\)|(RX|RISC-V) CONTAINED \(wild stack\)) ===$/
+        }
+        # 1 for the line under it, else 0; sets nm.
+        function wild_name(s,   r) {
+            if (s !~ /^  thread [\047][^\047]*[\047] [A-Za-z]+=0x[0-9a-f]+$/) return 0
+            r = substr(s, index(s, "\047") + 1)
+            nm = substr(r, 1, index(r, "\047") - 1)
+            return 1
+        }
+        function wild_why(s) {
+            return s ~ /^  [^,]+, in [A-Za-z0-9_ ]+ need=[0-9]+ stack=\[0x[0-9a-f]+,0x[0-9a-f]+\)$/
         }
         # 1 for the lost-PC line, 2 for a PC an ADDR may follow, 0 for neither.
         function pc_line(s) {
@@ -109,8 +126,12 @@ rejoin_fault_splits() { # <expected fault names> [notes]
                     p = pc_line(line[e + 1])
                     if (p) e++
                     if (p == 2 && addr_line(line[e + 1])) e++
-                    if (e + 1 > n || line[e + 1] == "" || !tap_line(line[i] line[e + 1])) e = 0
+                } else if (i + 3 <= n && line[i] != "" && wild_banner(line[i + 1]) \
+                           && wild_name(line[i + 2]) && (nm in want)) {
+                    e = i + 2
+                    if (wild_why(line[e + 1])) e++
                 }
+                if (e && (e + 1 > n || line[e + 1] == "" || !tap_line(line[i] line[e + 1]))) e = 0
                 if (!e) {
                     if (mode != "notes") print line[i]
                     i++
@@ -149,7 +170,24 @@ ok 105 - irq_autorearm" ] \
     || fail "the fault-split re-join does not restore a planted line split by an expected
   thread's whole record (got:
 $_probe)"
+_rj_wild="=== ARMV7M CONTAINED (wild PSP) ===
+  thread 'wro' PSP=0x20018fe0
+  under stack_lo, in PendSV need=32 stack=[0x20019180,0x20019800)"
+for _rj_kept in "$_rj_wild" "=== RX CONTAINED (wild stack) ===
+  thread 'wro' USP=0x1234"; do
+    _probe="$(printf '%s\n' "ok 1
+$_rj_kept
+04 - irq_discard" | rejoin_fault_splits wro)"
+    [ "$_probe" = "ok 104 - irq_discard
+
+$_rj_kept" ] || fail "the re-join does not restore a line split by a wild stack's record (got:
+$_probe)"
+done
 for _rj_case in \
+    "a wild stack's record cut in its name line|ok 1
+=== RX CONTAINED (wild stack) ===
+  thread 'wro' US
+04 - irq_discard" \
     "nothing: the record landed between two lines|ok 104 - irq_discard
 
 $_rj_record

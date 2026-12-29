@@ -176,7 +176,7 @@
   - Some calls also answer one 32-bit value, for instance a new capability. The value comes back in the result registers, beside the status, and the library stores it through the caller's pointer. A null or misaligned pointer answers -KOS_EINVAL, and nothing is done. When the caller cannot write through the pointer, the caller faults where the library stores the value, as far as the board protects that memory.
   - A call that creates a capability stores `KOS_CAP_NONE` through that pointer before it enters the kernel. So that fault leaves nothing created. A capability whose handle was never stored ends with the thread that holds it.
   - For `kos_thread_create`, `kos_task_create`, `kos_frame_map` and `kos_window_get`, the kernel writes through the pointer itself. When it cannot, it takes back what it did and answers -KOS_EFAULT.
-  - `kos_task_state` accepts a null pointer from a caller that wants no exit status.
+  - `kos_task_state` and `kos_thread_join` accept a null pointer from a caller that wants no exit status.
   - These calls do not answer an error code: `kos_ram_alloc` answers NULL on failure. `kos_cpu_clock_hz`, `kos_cpu_clock_set` and `kos_periph_clock_hz` answer a rate in Hz, and 0 means unknown or not done.
   - -KOS_ETIMEDOUT means that what the caller waited for did not come in time. It does not undo what was done before: a server may have taken the request of a call, a receiver may have taken a far send, and `kos_reply_recv` may have delivered its reply.
   - -KOS_ENOMEM, -KOS_EAGAIN, -KOS_EOVERFLOW and -KOS_EMFILE each name a different shortage. They are never merged into one.
@@ -375,7 +375,7 @@
   - *applies:* IRQ dispatch, capability layer; kernel
   - *source:* kernel/include/kickos/cap.h (CapType); kernel/irq/irq.cc (irq_claim, irq_ref_drop); kernel/syscall/cap.cc (the CAP_IRQ arms); ipc-call-reply.md
 
-- **`notification-is-the-delivery-object`** -- A raise goes to a notification object, never to a thread. So pending bits survive the death of the bound thread, and a driver handover loses no event. A badged capability reaches its own bit and no other, and it cannot be badged again. The bind and each attached IRQ binding keep the notification alive, and count against the task's budget. No authority bit controls the use of a notification: `CAP_WAIT` binds, `CAP_SIGNAL` signals.
+- **`notification-is-the-delivery-object`** -- A raise goes to a notification object, never to a thread. So pending bits survive the death of the bound thread, and a driver handover loses no event. A badged capability reaches its own bit and no other, and it cannot be badged again. The bind and each attached IRQ binding keep the notification alive, and count against the task's budget. No authority bit controls the use of a notification: `CAP_WAIT` binds, `CAP_SIGNAL` signals, and attaching an interrupt line needs both.
   - *applies:* IRQ dispatch, IPC, capability layer; kernel
   - *source:* kernel/include/kickos/notify.h; kernel/notify/notify.cc; kernel/irq/irq.cc (irq_event_isr); kernel/notify/watch.cc; tests/unit/irqbindown; tests/unit/capbadge
 
@@ -469,7 +469,7 @@
   - *applies:* AMP far IPC; every AMP node
   - *source:* kernel/syscall/syscall_ipc.cc (far_call_land, far_reply_land); kernel/syscall/cap.cc (cap_teardown); kernel/amp/ampwindow.cc; tests/unit/amphold/hold.cc; tests/unit/ampwindow/window.cc; ipc-call-reply.md "A FAR call"
 
-- **`join-accepts-the-unreclaimed-exit`** -- A join of a thread that has already exited returns 0 at once, for as long as its slot has not been reused. A cancel of such a thread answers -KOS_EBADF. A thread handle goes stale only when its slot is reused.
+- **`join-accepts-the-unreclaimed-exit`** -- Any thread of a task may join another thread of the same task, before or after its exit, and no other task may. A join of a thread that has already exited returns 0 and its exit status at once, for as long as its slot has not been reused. A cancel of such a thread answers -KOS_EBADF. A thread handle goes stale only when its slot is reused.
   - *applies:* thread join and cancel; kernel (all arches)
   - *source:* kernel/include/kickos/thread.h (ThreadPool::alloc, ThreadPool::resolve); kernel/syscall/syscall_thread.cc; selftest (t_thread_join)
 
