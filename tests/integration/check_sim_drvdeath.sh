@@ -5,7 +5,7 @@
 # CI gate for CONSOLE RECLAIM ON DRIVER DEATH: build drvdeath, whose composition names the
 # packaged simcon as stdout with no restart, with the console driver bounded to ONE served
 # message (-DKICKOS_SIMCON_EXIT_AFTER=1), and require the kernel console comes BACK to the
-# KERNEL when that driver exits, and to nobody else.
+# KERNEL when that driver exits, and to no user but the init, which says there what became of the driver.
 #
 # What it defends: while a userspace driver owns the console, console_emit DROPS every
 # kernel write (USER_OWNED). Without the reclaim hook a driver that exits leaves the
@@ -19,8 +19,8 @@
 # A record held for a driver that never comes back reaches no wire, so its presence is the
 # reclaim. The app waits for the init's report of the death on /init/events and then requires
 # -KOS_ECONNREFUSED from a send, so no timing assumption stands in for proof the driver is
-# gone; every verdict after the death is its exit status. The init's own report of the death is
-# a user line too, and absent.
+# gone; every verdict after the death is its exit status. The init holds the console authority, which main
+# does not, so its own report of the death is on the wire.
 #
 # What this witnesses is the OWNERSHIP STATE MACHINE. The sim's "device" is host fd 1, with
 # no register state a dead driver could garble, so arch_console_reclaim is the no-op
@@ -39,8 +39,7 @@ CMAKE="${2:-cmake}"
 # grep -c exits 1 on zero matches, which under `set -e` kills the script before its fail
 # message prints: red for the right reason, with no diagnostic.
 count_of() { printf '%s\n' "$OUT" | grep -c "$1" || true; }
-# The init's one line per death it releases and per start that failed, user lines the console
-# whose driver is gone refuses.
+# The init's one line per death it releases and per start that failed.
 DEATH_LINE='init: `simcon` is dead and released'
 FAILED_LINE='init: `simcon` failed to start'
 # The kernel's own line on the device its console driver's death gave back.
@@ -90,8 +89,8 @@ has '\[simcon\] driver exiting (bounded serve)' \
 if has '\[drvdeath\] kernel console AFTER death' || has '\[drvdeath\] stdout AFTER death'; then
     fail "a user line reached the console the kernel took back from the dead driver"
 fi
-[ "$(count_of "$DEATH_LINE")" -eq 0 ] \
-  || fail "the init's report of the death reached a console whose driver is gone"
+[ "$(count_of "$DEATH_LINE")" -eq 1 ] \
+  || fail "the init's report of the death did not reach the reclaimed console exactly once"
 [ "$(count_of "$RECLAIMED_LINE")" -eq 1 ] \
   || fail "the kernel's line on the driver's death did not reach the reclaimed console exactly once"
 
@@ -112,7 +111,7 @@ _reclaimed="$(after_line "$RECLAIMED_LINE")"
 # Case 2: the driver dies BEFORE it ever receives, i.e. its start fails. Its task ends before it
 # is ready, and the init counts a failed start and, with no restart, marks main, which uses the
 # console, dependency-down: no app runs on a console nobody serves, and the system ends with
-# KOS_EXIT_CANCELLED. The init's report is a user line, refused.
+# KOS_EXIT_CANCELLED. The init says why on the console the kernel took back.
 echo "== case 2: the driver dies during its start =="
 ( cd "$KICKOS_SRC" && "$CMAKE" --preset sim -B "$TMP/build2" \
     -DKICKOS_SIMCON_DIE_AT_BRINGUP=1 >/dev/null ) \
@@ -131,8 +130,8 @@ printf '%s\n' "$OUT"
 
 has '\[simcon\] driver dying during bring-up' \
   || fail "case 2: the driver never reached its bring-up death"
-[ "$(count_of "$FAILED_LINE")" -eq 0 ] \
-  || fail "case 2: the init's report of the failed start reached a console whose driver is gone"
+[ "$(count_of "$FAILED_LINE: it ended with status")" -eq 1 ] \
+  || fail "case 2: the init did not say on the reclaimed console, exactly once, why the driver failed to start"
 [ "$(count_of "$RECLAIMED_LINE")" -eq 1 ] \
   || fail "case 2: the kernel's line on the driver's death did not reach the reclaimed console exactly once"
 # The app must not have run at all: the server it uses is dead for good.
@@ -210,8 +209,8 @@ _record="$(after_line "$(thread_fault_re dfault)")"
 _reclaimed="$(after_line "$RECLAIMED_LINE")"
 [ -n "$_reclaimed" ] && [ "$_reclaimed" -gt "$_record" ] \
   || fail "case 3: the kernel's line on the driver's death came before the held record it follows"
-[ "$(count_of "$DEATH_LINE")" -eq 0 ] \
-  || fail "case 3: the init's report of the death reached a console whose driver is gone"
+[ "$(count_of "$DEATH_LINE")" -eq 1 ] \
+  || fail "case 3: the init's report of the death did not reach the reclaimed console exactly once"
 
 [ "$RC" -eq 0 ] || fail "case 3: expected a clean exit 0, got $RC (drvdeath/main.cc names each status)"
 
@@ -274,8 +273,8 @@ COUNT="$(count_of "$(thread_fault_re simcon)")"
   || fail "case 4: the driver's fault record never reached the wire: the console was not given back"
 [ "$COUNT" -eq 1 ] \
   || fail "case 4: the driver's fault record reached the wire $COUNT times (double-routed?)"
-[ "$(count_of "$FAILED_LINE")" -eq 0 ] \
-  || fail "case 4: the init's report of the failed start reached a console whose driver is gone"
+[ "$(count_of "$FAILED_LINE: it ended with status")" -eq 1 ] \
+  || fail "case 4: the init did not say on the reclaimed console, exactly once, why the driver failed to start"
 [ "$(count_of "$RECLAIMED_LINE")" -eq 1 ] \
   || fail "case 4: the kernel's line on the driver's death did not reach the reclaimed console exactly once"
 
@@ -295,4 +294,4 @@ if has '\[drvdeath\]'; then
     fail "case 4: the app ran anyway, on a console nothing serves"
 fi
 
-echo "PASS: the console returns to the kernel alone when its driver's task ends, a failed handover ends the system, a receiver-less live driver parks its writers, the reclaim waits for its register owner, and a ready-timeout is bounded"
+echo "PASS: the console returns to the kernel when its driver's task ends, a failed handover ends the system, a receiver-less live driver parks its writers, the reclaim waits for its register owner, and a ready-timeout is bounded"

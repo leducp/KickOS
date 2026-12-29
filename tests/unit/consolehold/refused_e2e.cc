@@ -3,7 +3,8 @@
 //
 // A user write once the console is published, end to end: the REAL kernel/init/console.cc
 // refusing it, over the K-seam with nothing of the console stubbed but the device, while the
-// driver lives, between its task's end and the reclaim, and once the kernel took the device back.
+// driver lives, between its task's end and the reclaim, and once the kernel took the device back,
+// where a holder of AUTH_CONSOLE alone is admitted.
 
 #include <string.h>
 
@@ -124,6 +125,34 @@ TEST_F(ConsoleRefused, the_reclaimed_console_takes_kernel_lines_and_refuses_user
         kputs("kernel\n");
         EXPECT_EQ(deviceseam::g_wire, std::string(diag::kConsoleReclaimed) + "kernel\n")
             << "the kernel's line on the driver's death did not open the reclaimed device";
+    });
+}
+
+// The holder of AUTH_CONSOLE, who hands the console over, is refused as anyone while a task has the
+// device or its reclaim is owed, and writes at the reclaimed one, after the kernel's own line.
+TEST_F(ConsoleRefused, the_console_authority_s_holder_writes_at_the_reclaimed_console_alone)
+{
+    run_isolated([]() {
+        ASSERT_NO_FATAL_FAILURE(stage_published());
+        cap_seat_authority(g_writer, AUTH_CONSOLE);
+        EXPECT_EQ(write_user("live\n"), -KOS_EBUSY);
+        end_served_task();
+        ASSERT_EQ(deviceseam::g_reclaims, 0u) << "fixture: the reclaim did not wait for the window";
+        EXPECT_EQ(write_user("owed\n"), -KOS_EBUSY);
+        deviceseam::g_window_free = true;
+        {
+            IrqLock lock;
+            console_on_driver_death();
+        }
+        ASSERT_EQ(deviceseam::g_reclaims, 1u);
+        EXPECT_EQ(write_user("why\n"), 4);
+        EXPECT_EQ(console_chip_writers(), 0) << "the writer is still counted, and a publish would wait for it";
+        Endpoint* const ep = cap_console_endpoint();
+        ASSERT_NE(ep, nullptr);
+        ASSERT_TRUE(deviceseam::publish(ep, task(1)));
+        EXPECT_EQ(write_user("again\n"), -KOS_EBUSY);
+        EXPECT_FALSE(g_writer_parked);
+        EXPECT_EQ(deviceseam::g_wire, std::string(diag::kConsoleReclaimed) + "why\n");
     });
 }
 

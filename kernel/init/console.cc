@@ -77,6 +77,16 @@ namespace
         return state == ConsoleState::USER_OWNED or state == ConsoleState::HANDING_OFF;
     }
 
+    // Whether the current thread's own write may go to the kernel console: any thread's until a publish,
+    // and a holder of AUTH_CONSOLE's once a dead driver's device is back, so whoever hands the console over
+    // can say why its driver did not start. That writer is counted and waits as before the first publish.
+    bool user_admitted(ConsoleState state)
+    {
+        return state == ConsoleState::KERNEL_OWNED
+               or (state == ConsoleState::RECLAIMED
+                   and kickos::cap_check_authority(kickos::sched::current(), kickos::AUTH_CONSOLE));
+    }
+
     // The registers arch_console_reclaim writes, size 0 where a chip names none.
     struct ConsoleWindow
     {
@@ -301,7 +311,7 @@ namespace
     {
         kickos::IrqLock lock;
         ConsoleState const state = g_console_state;
-        if ((flags & WRITE_USER) != 0 and state != ConsoleState::KERNEL_OWNED)
+        if ((flags & WRITE_USER) != 0 and not user_admitted(state))
         {
             return ChipEntry::REFUSED;
         }
@@ -699,7 +709,7 @@ namespace kickos
         {
 #if !KICKOS_CONSOLE_CHIP
             // No chip gate refuses here: the state is the whole answer.
-            if (g_console_state != ConsoleState::KERNEL_OWNED)
+            if (not user_admitted(g_console_state))
             {
                 return -KOS_EBUSY;
             }

@@ -41,7 +41,8 @@ namespace kickos::init
         }
 
         // One diagnostic line on stdout, then `m` emptied for the next. Bounded: a console driver
-        // the init holds slain or stalled never parks it, and its line is lost.
+        // the init holds slain or stalled never parks it. What stdout refuses is offered to the kernel
+        // console, which takes it unless a task holds that console.
         void say(Message& m)
         {
             char const* const text = m.add("\n").text();
@@ -50,12 +51,9 @@ namespace kickos::init
             while (done < m.length())
             {
                 int32_t const sent = kos_send(KOS_CAP_STDOUT, text + done, m.length() - done, until);
-                if (sent == -KOS_EBADF)
-                {
-                    (void)kickos::kconsole_offer(text + done, m.length() - done);
-                }
                 if (sent < 0)
                 {
+                    (void)kickos::kconsole_offer(text + done, m.length() - done);
                     break;
                 }
                 done += static_cast<size_t>(sent);
@@ -425,6 +423,8 @@ namespace kickos::init
 
         kos_task_t handle = KOS_TASK_NONE;
         char const* step = nullptr;
+        int status = 0;
+        bool proven = true;
         int rc = attempt(i, &step, &handle);
         if (rc == -KOS_EAGAIN or rc == -KOS_EBUSY)
         {
@@ -444,8 +444,7 @@ namespace kickos::init
             check(watch(i, handle, copy), "kos_watch", i);
             if (i == console_)
             {
-                step = "its first receive";
-                rc = prove(i, handle, copy);
+                proven = prove(i, handle, copy, &status);
             }
         }
         close(copy, "kos_handle_close of the badged copy", i);
@@ -457,6 +456,11 @@ namespace kickos::init
         if (rc != 0)
         {
             failed(i, handle, step, rc);
+            return;
+        }
+        if (not proven)
+        {
+            failed(i, handle, nullptr, status);
             return;
         }
         r.handle = handle;
@@ -577,14 +581,14 @@ namespace kickos::init
         return 0;
     }
 
-    int Walk::prove(uint16_t i, kos_task_t handle, kos_cap_t badged)
+    bool Walk::prove(uint16_t i, kos_task_t handle, kos_cap_t badged, int* status)
     {
         uint32_t const bit = 1u << (i % 32u);
         bool taken = false;
         int state = 0;
         while (true)
         {
-            state = kos_task_state(handle, nullptr);
+            state = kos_task_state(handle, status);
             if (state < 0)
             {
                 check(state, "kos_task_state", i);
@@ -604,11 +608,7 @@ namespace kickos::init
         {
             (void)kos_notify(badged);
         }
-        if ((state & KOS_TASK_DEAD) != 0)
-        {
-            return -KOS_ECONNREFUSED;
-        }
-        return 0;
+        return (state & KOS_TASK_DEAD) == 0;
     }
 
     bool Walk::watches_hosted(uint16_t i) const
@@ -940,7 +940,11 @@ namespace kickos::init
             Report const& r = reports_[k];
             Message m;
             m.add("init: `").add(name(r.task)).add("` ");
-            if (r.kind == Report::Kind::FAILED)
+            if (r.kind == Report::Kind::FAILED and r.step == nullptr)
+            {
+                m.add("failed to start: it ended with status ").add(r.rc).add(" before its first receive");
+            }
+            else if (r.kind == Report::Kind::FAILED)
             {
                 m.add("failed to start: ").add(r.step).add(" answered ").add(r.rc);
             }

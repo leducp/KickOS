@@ -120,8 +120,8 @@ namespace kickos::init
             };
             Kind kind;
             uint16_t task;
-            int32_t rc;
-            char const* step;
+            int32_t rc;       // what the refused call answered, or the status the task ended with
+            char const* step; // the refused call, null where the task ended before its first receive
         };
         static constexpr uint16_t REPORTS = 8;
 
@@ -149,9 +149,9 @@ namespace kickos::init
         int attempt(uint16_t i, char const** step, kos_task_t* out);
         int take_lines(Start& s);
         // Past the create of the task that takes the console: waits on its watch, armed through `badged`,
-        // until the task `handle` receives, or is dead: -KOS_ECONNREFUSED. An ended task is waited to its
-        // death, so its failed start is reported once the kernel has its console back.
-        int prove(uint16_t i, kos_task_t handle, kos_cap_t badged);
+        // until the task `handle` receives, or is dead: false, with the status it ended with. An ended task
+        // is waited to its death, so its failed start is reported once the kernel has its console back.
+        bool prove(uint16_t i, kos_task_t handle, kos_cap_t badged, int* status);
         // A copy for each badged use and for each task that watches what this one serves.
         int mint_copies(Start& s);
         // Whether task `i` watches a driver it runs, which it then hands signals on its own notification.

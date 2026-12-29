@@ -7,3 +7,5 @@ if(NOT TARGET progconsole)
   return()
 endif()
 kickos_add_qemu_test(TARGET progconsole SCRIPT "${PROJECT_SOURCE_DIR}/tests/integration/check_progconsole.sh")
+kickos_add_qemu_test(TARGET progconsole_badname
+  SCRIPT "${PROJECT_SOURCE_DIR}/tests/integration/check_progconsole_badname.sh")

@@ -20,5 +20,7 @@ tasks:
     core: 1
     uses: [/svc/first, /svc/second]
     drivers:
-      - { name: first, driver: testtwin, lines: { irq: /raw/pcie/intb }, serves: /svc/first, priority: 7 }
-      - { name: second, driver: testtwin, lines: { irq: /raw/pcie/intc }, serves: /svc/second, priority: 7 }
+      - { name: first, driver: testtwin, devices: [/raw/rtc], lines: { irq: /raw/pcie/intb },
+          serves: /svc/first, priority: 7 }
+      - { name: second, driver: testtwin, devices: [/raw/uart1], lines: { irq: /raw/pcie/intc },
+          serves: /svc/second, priority: 7 }

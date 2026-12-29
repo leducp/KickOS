@@ -410,33 +410,6 @@ namespace
         EXPECT_EQ(status("drv").deaths, 1u);
     }
 
-    TEST_F(Driver, a_refused_console_create_narrows_before_it_prints)
-    {
-        harness::Patched patched{systems::find("golden_xmc")};
-        patched.task("console").restart_max = 1u;
-        use(patched);
-        // The second instance is refused, so the WAIT the first create's publish seated must go
-        // before the init prints the failure.
-        fake::refuse_if("kos_task_create", -KOS_ENOMEM, 1,
-                        [](fake::Call const& c)
-                        {
-                            return c.text == "console" and fake::spawned("console").size() == 1u;
-                        });
-        fake::script({step::ready_all(), step::ready_all(), step::die("console"), step::nothing()});
-        Outcome const outcome = run();
-        ASSERT_EQ(outcome.kind, Outcome::Kind::IDLE) << outcome.message;
-        std::vector<std::string> const second = start_of("console", 1);
-        auto const narrow = std::find(second.begin(), second.end(), "kos_cap_narrow");
-        ASSERT_NE(narrow, second.end()) << "the failure narrows the init's capability";
-        std::vector<std::string> const seq = fake::sequence({"kos_cap_narrow", "kos_send"});
-        ASSERT_FALSE(seq.empty());
-        EXPECT_EQ(seq.back(), "kos_send") << "the failure was reported before the narrow";
-        EXPECT_EQ(fake::console().find("failed to start"), std::string::npos)
-            << "a user line reached a console whose driver is gone: " << fake::console();
-        EXPECT_EQ(status("console").deaths, 2u);
-        EXPECT_EQ(status("console").state, 0u);
-    }
-
     uint32_t rights_of(kos_cap_t cap)
     {
         for (fake::Cap const& c : fake::table())
@@ -564,6 +537,39 @@ namespace
         }
     }
 
+    // The same on a restart: the hand-over undone leaves the console a dead task's, which the kernel took
+    // back. The init's own WAIT goes before it says why, on that console.
+    TEST_P(Console, a_restart_refused_past_the_hand_over_says_why_on_the_reclaimed_console)
+    {
+        for (char const* const call : {"kos_task_create", "kos_irq_claim"})
+        {
+            harness::Patched patched{systems::find(GetParam())};
+            patched.task("console").restart_max = 1u;
+            use(patched);
+            uint64_t const line = static_cast<uint64_t>(console_line_of(*system_));
+            fake::refuse_if(call, -KOS_ENOMEM, 1,
+                            [line](fake::Call const& c)
+                            {
+                                return fake::spawned("console").size() == 1u
+                                       and (c.text == "console" or (c.fn == "kos_irq_claim" and c.args[0] == line));
+                            });
+            fake::script({step::ready_all(), step::ready_all(), step::die("console"), step::nothing()});
+            Outcome const outcome = run();
+            ASSERT_EQ(outcome.kind, Outcome::Kind::IDLE) << outcome.message;
+            EXPECT_EQ(fake::reclaims(), 1u) << "the restart did not begin at a reclaimed console";
+            EXPECT_EQ(fake::spawned("console").size(), 1u) << call;
+            std::vector<std::string> const seq = fake::sequence({"kos_cap_narrow", "kos_send"});
+            ASSERT_FALSE(seq.empty());
+            EXPECT_EQ(seq.back(), "kos_send") << "the failure was reported before the narrow";
+            EXPECT_NE(fake::console().find(std::string{"init: `console` failed to start: "} + call
+                                           + " answered -12\n"),
+                      std::string::npos)
+                << fake::console();
+            EXPECT_EQ(status("console").deaths, 2u);
+            EXPECT_EQ(status("console").state, 0u);
+        }
+    }
+
     // The handover's waits on the console's watch bit.
     std::vector<fake::Call> handover_waits(uint16_t console)
     {
@@ -615,11 +621,12 @@ namespace
         EXPECT_EQ(status("console").deaths, 0u);
     }
 
-    TEST_F(Driver, a_console_that_ends_before_it_is_ready_is_a_failed_start_reported_after_its_death)
+    TEST_P(Console, a_task_that_ends_before_it_is_ready_is_a_failed_start_reported_after_its_death)
     {
-        fake::Config c = harness::config(systems::find("golden_xmc"));
-        c.console_receives = false;
-        use("golden_xmc", c);
+        harness::Patched patched{systems::find(GetParam())};
+        patched.task("console").restart_max = 0u;
+        use(patched);
+        fake::set_console_receives(false);
         uint16_t const console = harness::index_of(*system_, "console");
         fake::on_spawn = [](fake::Thread const&)
         {
@@ -633,7 +640,7 @@ namespace
             []
             {
                 fake::on_spawn = nullptr;
-                fake::cancel("console", KOS_EXIT_FAULT);
+                fake::cancel("console", 1);
             },
             [&died]
             {
@@ -656,6 +663,10 @@ namespace
         EXPECT_TRUE(probes().empty());
         EXPECT_EQ(status("console").deaths, 1u);
         EXPECT_EQ(status("console").state, 0u);
+        EXPECT_NE(fake::console().find("init: `console` failed to start: it ended with status 1 before its first "
+                                       "receive\n"),
+                  std::string::npos)
+            << fake::console();
     }
 
     struct Ending

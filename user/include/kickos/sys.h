@@ -31,7 +31,8 @@ extern "C"
 // is published. NOT stdout: ordinary output is libc stdio over a userspace console driver. The
 // write(2) shape: returns bytes written (a len-0 write is a legitimate 0), or with none completed
 // -KOS_EBUSY once a console was published or a panic took the device, a driver's death and its
-// reclaim included, -KOS_EFAULT for a buffer the caller cannot read, or -KOS_ECANCELED for a
+// reclaim included, but for a caller holding KOS_AUTH_CONSOLE, which a reclaimed console takes until the next
+// publish; -KOS_EFAULT for a buffer the caller cannot read, or -KOS_ECANCELED for a
 // writer cancelled while it waited. A full transmit ring makes it WAIT, with no bound, as a pipe's
 // writer waits. THE COUNT CAN BE SHORT: the walk stops at the first byte the console cannot take.
 // A page unmapped mid-write stops it too, the chunks spanning no lock. With KOS_KCONSOLE_NOWAIT in

@@ -463,7 +463,10 @@ that a server was restarted.
 
 `stdout` names the endpoint of the task that takes the console, a program or a packaged driver that can, or
 `kernel`. The init hands the console over just before it creates that task, so the kernel has left the UART
-by the time the task opens it (`reference/console.md`, *Capability handover*). The
+by the time the task opens it (`reference/console.md`, *Capability handover*). A program that takes the
+console has no standard output of its own, so what it prints is lost. If it ends before it serves, as it may
+for a wrong name in its `args`, the kernel takes the console back and the init prints the status the program
+ended with. If it neither serves nor ends, nothing is printed and no later task starts. The
 board's console device is granted to that task alone, and to none while `stdout` is `kernel`. A program may
 take the console and hold no such device, and then its output goes where the program sends it. A UART
 driver `stdout` does not name serves another UART (`reference/console.md`, *A UART that is not the

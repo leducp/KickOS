@@ -2006,8 +2006,9 @@ drivers cannot share one peripheral, an ownership axis `g_console_state`
 (KERNEL_OWNED / HANDING_OFF / USER_OWNED / RECLAIMED / PANICKED) gates `console_emit` ahead of its buffered-vs-sync
 decision: in USER_OWNED the kernel touches the device on no path (RTT still carries kernel
 output). From the publish on, a user write to the kernel console is refused (`-KOS_EBUSY`), a
-reclaim and a panic included: the device comes back to the kernel alone, unless the hand-over is
-undone before a driver took it. The driver's creator
+reclaim and a panic included: the device comes back to the kernel, unless the hand-over is
+undone before a driver took it. After a reclaim, a holder of `AUTH_CONSOLE` may write there too, so the init
+can say why a console did not start. The driver's creator
 hands the console over by its own call, `kos_console_publish`, gated on `AUTH_CONSOLE`, and then
 creates the driver: the call **relinquishes** the buffered
 path via `console_tx_deinit` (flush, disable the TX interrupt, detach/NVIC-mask, disarm), takes a

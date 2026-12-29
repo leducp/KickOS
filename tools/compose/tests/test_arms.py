@@ -1444,6 +1444,11 @@ ADMISSION_ARMS = [
     ("form.unknown-field", "xmc4800-relax.yaml", [("chip_selects: [selo0], rights", "chip_selects: [selo0], slots: [0], rights")], [], False),
     (("form.inapplicable", "partition.port"), "xmc4800-relax.yaml",
      [("    uses: [/svc/sensor]\n", "    uses: [/svc/sensor, { path: /amp/3, chip_selects: [none] }]\n")], [], False),
+    # A crossing hands its server no badge, so a right of one is refused whether or not it exists.
+    (("form.inapplicable", "partition.port"), "xmc4800-relax.yaml",
+     [("    uses: [/svc/sensor]\n", "    uses: [/svc/sensor, { path: /amp/3, rights: [write] }]\n")], [], False),
+    (("form.inapplicable", "partition.port"), "xmc4800-relax.yaml",
+     [("    uses: [/svc/sensor]\n", "    uses: [/svc/sensor, { path: /amp/3, rights: [wriet] }]\n")], [], False),
     ("supply.spawn-grants", "xmc4800-relax.yaml", [], [("  KICKOS_MAX_SPAWN_GRANTS: 6\n", "  KICKOS_MAX_SPAWN_GRANTS: 1\n")],
      True),
     ("supply.spawn-grants", "xmc4800-relax.yaml",

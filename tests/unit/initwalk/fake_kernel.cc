@@ -2442,8 +2442,9 @@ void kos_print(char const* s)
 int32_t kos_kconsole_write(void const* buf, size_t len, uint32_t)
 {
     size_t const call = record("kos_kconsole_write", {len});
-    // A user line once a console is published, its reclaim included (kernel/init/console.cc).
-    if (g_owner != Owner::KERNEL)
+    // A user line once a console is published (kernel/init/console.cc). The init holds AUTH_CONSOLE, so it
+    // may write at the one a dead driver gave back.
+    if (g_owner != Owner::KERNEL and g_owner != Owner::RECLAIMED)
     {
         return finish(call, -KOS_EBUSY);
     }

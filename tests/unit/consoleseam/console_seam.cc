@@ -357,6 +357,8 @@ namespace kickos
         consoleseam::g_deliveries = consoleseam::g_deliveries + 1;
     }
 
+    bool cap_check_authority(Thread* t, uint32_t need) { return (t->authority & need) == need; }
+
     namespace sched
     {
         Thread* current()

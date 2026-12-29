@@ -4,7 +4,7 @@
 # Packaged drivers the driver witnesses compose: four
 # with no window and no line, one of them settling before its first receive, testpl011, a console
 # driver over a PL011's window that only the console restart witness on QEMU `virt` composes,
-# testline, whose lines only the line witness on QEMU `virt` binds and whose raiser holds line 0
+# testline, whose window and lines only the line witness on QEMU `virt` binds and whose raiser holds line 0
 # for SIGNAL alone, testtwin, which one task of the twin witness there runs twice, and testusic,
 # a console driver over an XMC4800 USIC channel that scrambles it on request, which only
 # conreclaim composes. Built under KICKOS_TEST_DRIVERS alone, which only a witness preset or an
@@ -31,16 +31,17 @@ if(KICKOS_CHIP STREQUAL "virt_arm64")
                     POSTURE handover CONSOLE START testpl011_start RIGHTS write
                     THREAD service ENTRY service WINDOW regs CAPS ep:wait)
 
-  kickos_add_driver(testline SOURCES testline.cc LINES routed:edge held:edge
+  # Its lines are levels, which only a thread that holds a window may wait on.
+  kickos_add_driver(testline SOURCES testline.cc WINDOWS regs LINES routed:level held:level
                     BLOCK none BARRIER none POSTURE retain START testline_start
-                    THREAD irq PRIORITY 1 ENTRY irq ARG instance
+                    THREAD irq PRIORITY 1 ENTRY irq ARG instance WINDOW regs
                            CAPS notify:wait routed:wait held:wait
                     THREAD service ENTRY service CAPS ep:wait
                     THREAD raiser ENTRY raiser CAPS routed:signal)
 
-  kickos_add_driver(testtwin SOURCES testtwin.cc LINES irq:edge
+  kickos_add_driver(testtwin SOURCES testtwin.cc WINDOWS regs LINES irq:level
                     BLOCK none BARRIER none POSTURE retain START testtwin_start
-                    THREAD service ENTRY service ARG instance CAPS ep:wait notify:wait irq:wait)
+                    THREAD service ENTRY service ARG instance WINDOW regs CAPS ep:wait notify:wait irq:wait)
 endif()
 
 # The USIC backend uart_usic.cc is the one xmcuartirq compiles, so an image links one of the two.

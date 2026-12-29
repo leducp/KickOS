@@ -343,7 +343,7 @@
 
 - **`console-returns-to-the-kernel`** -- A console handed to a userspace driver comes back to the kernel when the driver's task ends, and on any panic.
   - If a driver dies while its replacement is being started, the console goes to the replacement, or back to the kernel if that start fails.
-  - Once the console is handed over, a user write to the kernel console is refused -KOS_EBUSY.
+  - Once the console is handed over, a user write to the kernel console is refused -KOS_EBUSY. One exception: after a driver's death, once the kernel has the device back, a thread that holds `AUTH_CONSOLE` may write there until the next publish.
   - The kernel prints a line when a console driver dies.
   - If a driver fails before it starts running, the console goes back to what it was, for users too.
   - A publish points the standard output of every thread outside the driver's own task at the console. This standard output uses one entry that belongs to the kernel. No task's budget pays for it, and no budget can refuse it. A dead console is charged to nobody.
