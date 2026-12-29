@@ -16,6 +16,10 @@ namespace kickos::dw_mac
     // A step of the receive interrupt watchdog, in clocks of fSYS: 256 of fETH, which is half of it (p.15-324;
     // measured).
     constexpr uint32_t WATCHDOG_CLOCKS = 512u;
+    // HW_FEATURE.ENHDESSEL (p.15-331).
+    constexpr bool ENHANCED_DESCRIPTORS = true;
+    // BUS_MODE as the port runs: fixed bursts of 32 at most (p.15-300).
+    constexpr uint32_t BUS_MODE_RUN = 1u << 16 | 32u << 8;
 }
 
 #endif

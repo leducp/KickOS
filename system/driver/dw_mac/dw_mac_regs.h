@@ -2,11 +2,16 @@
 // Copyright (c) 2026 Philippe Leduc
 //
 // The Synopsys DesignWare MAC with its own DMA, the generation whose DMA registers start at 0x1000: the
-// registers, and the enhanced descriptors of four words. XMC4700/XMC4800 Reference Manual V1.3, 15.6 and Tables
-// 15-19 to 15-28. What differs is the chip's <regs/dw_mac.h>.
+// registers, and the descriptors of four words. XMC4700/XMC4800 Reference Manual V1.3, 15.6. What differs is the
+// chip's <regs/dw_mac.h>.
+//
+// A block has one of two descriptors, as HW_FEATURE.ENHDESSEL says (p.15-331): the default one (Tables 15-4 to 15-12)
+// or the enhanced one (15-19 to 15-28).
 
 #ifndef KICKOS_SYSTEM_DRIVER_DW_MAC_DW_MAC_REGS_H
 #define KICKOS_SYSTEM_DRIVER_DW_MAC_DW_MAC_REGS_H
+
+#include <regs/dw_mac.h>
 
 #include <stdint.h>
 
@@ -57,8 +62,6 @@ namespace kickos::dw_mac
 
     constexpr uint32_t INTERRUPT_MASK_ALL = 1u << 9 | 1u << 3;
 
-    constexpr uint32_t BUS_FB = 1u << 16;
-    constexpr uint32_t BUS_PBL_SHIFT = 8;
     constexpr uint32_t BUS_SWR = 1u << 0;
 
     constexpr uint32_t ST_NIS = 1u << 16;
@@ -94,12 +97,30 @@ namespace kickos::dw_mac
     constexpr uint32_t RX_FS = 1u << 9;
     constexpr uint32_t RX_LS = 1u << 8;
     constexpr uint32_t RXC_DIC = 1u << 31; // raises no interrupt
-    constexpr uint32_t RXC_RER = 1u << 15; // the last of the ring
 
-    constexpr uint32_t TX_IC = 1u << 30; // interrupts
-    constexpr uint32_t TX_LS = 1u << 29;
-    constexpr uint32_t TX_FS = 1u << 28;
-    constexpr uint32_t TX_TER = 1u << 21; // the last of the ring
+    // What differs between the two descriptors.
+    struct Layout
+    {
+        uint32_t rxc_rer; // the last of the ring
+        uint32_t tx_word; // which word of a transmit descriptor the flags below are in
+        uint32_t tx_ic;   // interrupts
+        uint32_t tx_ls;
+        uint32_t tx_fs;
+        uint32_t tx_ter; // the last of the ring
+    };
+    constexpr Layout DEFAULT = {1u << 25, BD_CONTROL, 1u << 31, 1u << 30, 1u << 29, 1u << 25};
+    constexpr Layout ENHANCED = {1u << 15, BD_STATUS, 1u << 30, 1u << 29, 1u << 28, 1u << 21};
+
+    constexpr Layout layout_of(bool enhanced)
+    {
+        if (enhanced)
+        {
+            return ENHANCED;
+        }
+        return DEFAULT;
+    }
+
+    constexpr Layout BD = layout_of(ENHANCED_DESCRIPTORS);
 }
 
 #endif

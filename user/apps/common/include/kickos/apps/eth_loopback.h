@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// An Ethernet port whose PHY returns what it is sent, so no cable is needed: what every board with one is asked, over
+// An Ethernet port that returns what it is sent, in its PHY or in the MAC, so no cable is needed: what every board with one is asked, over
 // <kickos/driver/eth.h> alone. The figures at its end are printed, and nothing judges them.
 
 #ifndef KICKOS_APPS_ETH_LOOPBACK_H
@@ -41,11 +41,12 @@ namespace kickos::apps
         char const* name;
         uint8_t address[KOS_ETH_ADDR_LEN];
         EthEvents events;
+        uint8_t loopback = KOS_ETH_LOOP_PHY; // an enum kos_eth_loopback, for the opens that name none
 
         struct kos_eth port = {};
         uint8_t* block = nullptr; // the controller's memory, the same at every open
-        alignas(4) uint8_t out[KOS_ETH_FRAME_MAX + 1u] = {};
-        alignas(4) uint8_t in[KOS_ETH_FRAME_MAX + 1u] = {};
+        alignas(8) uint8_t out[KOS_ETH_FRAME_MAX + 1u] = {};
+        alignas(8) uint8_t in[KOS_ETH_FRAME_MAX + 1u] = {};
 
         uint32_t volatile* reg(uintptr_t offset)
         {
@@ -99,14 +100,17 @@ namespace kickos::apps
             return drain();
         }
 
-        // `loopback` is an enum kos_eth_loopback.
-        int32_t open_looped(struct kos_eth_coalesce const& coalesce, uint16_t tx_count = DEPTH, uint16_t rx_count = DEPTH,
-                            uint8_t loopback = KOS_ETH_LOOP_PHY)
+        int32_t open_looped(struct kos_eth_coalesce const& coalesce, uint16_t tx_count = DEPTH, uint16_t rx_count = DEPTH)
+        {
+            return open_looped(coalesce, tx_count, rx_count, loopback);
+        }
+
+        int32_t open_looped(struct kos_eth_coalesce const& coalesce, uint16_t tx_count, uint16_t rx_count, uint8_t where)
         {
             struct kos_eth_config cfg = {};
             cfg.rx_count = rx_count;
             cfg.tx_count = tx_count;
-            cfg.loopback = loopback;
+            cfg.loopback = where;
             cfg.coalesce = coalesce;
             return open(cfg);
         }
@@ -167,6 +171,29 @@ namespace kickos::apps
             return memcmp(in, out, len) == 0;
         }
 
+        // Sends a frame that has to wake, and takes it. No event stands past the drain, so the wake is this frame's.
+        int32_t send_and_take(uint32_t len, uint32_t seed, void const** frame)
+        {
+            (void)drain();
+            if (not send(len, seed) or not told(QUIET_US))
+            {
+                return -KOS_EIO;
+            }
+            return kos_eth_rx_take(&port, frame);
+        }
+
+        // The next frame, whether it interrupts or not. An event that stands since the last frame wakes ahead of it.
+        int32_t take(void const** frame)
+        {
+            int32_t rc = -KOS_EAGAIN;
+            for (uint32_t i = 0; i < 3u and rc == -KOS_EAGAIN; i++)
+            {
+                (void)told(QUIET_US);
+                rc = kos_eth_rx_take(&port, frame);
+            }
+            return rc;
+        }
+
         bool every_length()
         {
             for (uint32_t len = SHORTEST; len <= KOS_ETH_FRAME_MAX; len++)
@@ -182,11 +209,13 @@ namespace kickos::apps
 
         bool padded()
         {
-            if (not send(20u, 3u) or not told(QUIET_US)
-                or kos_eth_receive(&port, in, sizeof(in)) != static_cast<int32_t>(SHORTEST))
+            void const* frame = nullptr;
+            if (send_and_take(20u, 3u, &frame) != static_cast<int32_t>(SHORTEST))
             {
                 return false;
             }
+            memcpy(in, frame, SHORTEST);
+            (void)kos_eth_rx_give(&port, frame);
             for (uint32_t i = 20u; i < SHORTEST; i++)
             {
                 if (in[i] != 0u)
@@ -197,7 +226,8 @@ namespace kickos::apps
             return memcmp(in, out, 20u) == 0;
         }
 
-        // Sends as fast as the ring takes them, with never more under way than the receive ring holds.
+        // Sends as fast as the ring takes them, with never more under way than the receive ring holds. Every frame there is
+        // taken before the next is sent: a program slower than the wire finds the transmit ring full too.
         bool full_ring()
         {
             constexpr uint32_t FRAMES = 1000u;
@@ -236,7 +266,7 @@ namespace kickos::apps
                     harness.note_rc("no wake after the frame", static_cast<int64_t>(came));
                     return false;
                 }
-                if (len > 0)
+                while (len > 0)
                 {
                     uint8_t const* const at = static_cast<uint8_t const*>(frame);
                     if (len != KOS_ETH_FRAME_MAX or at[14] != static_cast<uint8_t>(came)
@@ -247,6 +277,7 @@ namespace kickos::apps
                     }
                     came++;
                     (void)kos_eth_rx_give(&port, frame);
+                    len = kos_eth_rx_take(&port, &frame);
                 }
             }
             return refused != 0u;
@@ -346,12 +377,7 @@ namespace kickos::apps
             void const* kept[DEPTH - 2] = {};
             for (void const*& frame : kept)
             {
-                if (not send(SHORTEST, 1u))
-                {
-                    return false;
-                }
-                (void)told(QUIET_US);
-                if (kos_eth_rx_take(&port, &frame) != static_cast<int32_t>(SHORTEST))
+                if (not send(SHORTEST, 1u) or take(&frame) != static_cast<int32_t>(SHORTEST))
                 {
                     return false;
                 }

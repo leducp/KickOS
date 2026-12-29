@@ -1,0 +1,72 @@
+# SPDX-License-Identifier: CECILL-C
+# Copyright (c) 2026 Philippe Leduc
+#
+# A real capture on the milkv-duo.
+
+  ==============================================
+                  KickOS unknown
+  ==============================================
+   board   milkv-duo
+   arch    rv64imac
+   cpu     rv64imac_zicsr_zifencei_zmmul_zaamo_zalrsc_zca
+   mmu     enforce
+   uaccess sum clear
+   sched   tickless
+   build   2026-12-30 01:10:00 +0100
+   app     duoethrestart Dec 30 2026 00:30:54 +0100
+   commit  e3760dd62-dirty
+   heap    none
+   kstack  4096 B x 6 = 24576 B
+
+
+=== THREAD FAULT === thread 'port' killed, system continues
+  PC=0x400005d2 scause=0x3
+init: `port` is dead and released
+
+=== THREAD FAULT === thread 'port' killed, system continues
+  PC=0x400005d2 scause=0x3
+init: `port` is dead and released
+
+=== THREAD FAULT === thread 'port' killed, system continues
+  PC=0x400005d2 scause=0x3
+init: `port` is dead and released
+
+=== THREAD FAULT === thread 'port' killed, system continues
+  PC=0x400005d2 scause=0x3
+init: `port` is dead and released
+
+=== THREAD FAULT === thread 'port' killed, system continues
+  PC=0x400005d2 scause=0x3
+init: `port` is dead and released
+
+=== THREAD FAULT === thread 'port' killed, system continues
+  PC=0x400005d2 scause=0x3
+init: `port` is dead and released
+
+=== THREAD FAULT === thread 'port' killed, system continues
+  PC=0x400005d2 scause=0x3
+init: `port` is dead and released
+
+=== THREAD FAULT === thread 'port' killed, system continues
+  PC=0x400005d2 scause=0x3
+init: `port` is dead and released
+
+=== THREAD FAULT === thread 'port' killed, system continues
+  PC=0x400005d2 scause=0x3
+init: `port` is dead and released
+
+=== THREAD FAULT === thread 'port' killed, system continues
+  PC=0x400005d2 scause=0x3
+init: `port` is dead and released
+
+=== THREAD FAULT === thread 'port' killed, system continues
+  PC=0x400005d2 scause=0x3
+init: `port` is dead and released
+[duoethrestart] ok - the driver is watched to its last death
+[duoethrestart] ok - it died as often as it may be started
+[duoethrestart] ok - and each life had its port back and moved frames
+[duoethrestart] ok - each restart finds the controller still sending
+[duoethrestart]   from a crash to the next frame, at best, in us rc=15205
+[duoethrestart]   and at worst rc=15221
+[duoethrestart] ok - a frame comes back within a second of each crash
+[duoethrestart] PASS (5 arms)

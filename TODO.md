@@ -119,7 +119,7 @@ another test red, or the entry says what is lost.
       uncached region of an MPU board, on the teensy41.
 
 - [ ] **The Ethernet class (`docs/reference/ethernet.md`) runs on QEMU's i.MX 8M Plus, on the frdmk64f and on the
-      xmc4800-relax.** What follows it, in order:
+      xmc4800-relax, and looped back on the milkv-duo.** What follows it, in order:
   - the RT1062, with both coalescing limits measured, which no emulator models;
   - KickCAT's socket over the class;
   - the stamp each descriptor already carries, given to the caller;
@@ -657,12 +657,22 @@ Owed to a real part:
 
 ### Milk-V Duo (milkv-duo), CV1800B
 
-- [ ] The devices past UART0, the GPIO ports, the I2C and SPI controllers and the USB core: each names its PLIC source in
+- [ ] The devices past UART0, the GPIO ports, the I2C and SPI controllers, the USB core and the Ethernet MAC: each names its PLIC source in
       `platform/cv1800b/chip.yaml` (Table 3-5).
 - [ ] **What answers at 0x57 on I2C0**, inside the chip: a read gives 32 bits of 0, then 1s, and it refuses
       a 4-byte address in both byte orders. If it is the debug port's way to the registers or the memory, `bus_master`
       stays on `i2c0` (`platform/cv1800b/chip.yaml`); if not, it goes. I2C3 and I2C4 are not scanned yet, for want of a
       second pair of wires.
+- [ ] **The Ethernet PHY is started by the boot loader alone.** After a reset of the PHY its clock does not come back, and the
+      MAC then never leaves its own reset. BMCR's reset, a negotiation and a loopback do not help (measured). What is missing is
+      what to write to the PHY's own registers, which the datasheet does not list (5.2 has no register, and the memory map
+      calls 0x03009000 reserved). Without it, no loader but one that starts the PHY gives this port.
+- [ ] Ethernet over a cable, which takes a board that carries the PHY's pins to a connector: 10 Mbit/s, half duplex and a
+      negotiation. Nor was its DMA aimed outside memory. Measured looped back at 100 Mbit/s, on an idle system: a send that copies
+      takes 5 us for 60 bytes and 96 us for 1518, a receive 13 and 294; a lent frame takes 1.2 us to send and 1 to receive at
+      any length; from the interrupt to the thread, 1.2 us, 1.6 at worst.
+- [ ] **`memcpy` moves one byte at a time in a program on this board**: newlib is built for size there. By words of 8 bytes the
+      same 1518 bytes out of uncached memory take 37 us in place of 294, and into it 7 in place of 96.
 - [ ] I2C with a device that is not this chip's own, and with resistors on the bus.
 - [ ] SPI with a real device, and at 46.875 MHz: the datasheet asks for 9.5 ns of input setup (Table 2-24), and a slow
       device needs `RX_SAMPLE_DLY`, which the class has no setting for.
@@ -670,6 +680,8 @@ Owed to a real part:
 - [ ] `spiloop` on the `spi` program, `spiloop_own` and `ssiloop`: the open arms the interrupt line of the block.
 - [ ] **The USB console across an unplug and a replug, and a host suspend.** It reads no VBUS, so an unplug is a
       suspend to it. Nor has a run shown an endpoint stopped with a packet in it, but by a reset of the core.
+- [ ] **The kernel resets the USB core as its driver dies, and a DMA of the core under way would then hang the system** (datasheet,
+      3.1.2.5). `usbcon` never starts that DMA, but a program that holds `usb0` can.
 - [ ] A host that sends faster than the app reads fills `usbcon`'s 4 KiB receive queue, and the newest bytes are dropped and
       counted, as on every USB console. The core can hold the host back instead: arm the bulk OUT endpoint only with room
       for a packet.

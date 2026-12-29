@@ -42,11 +42,6 @@ namespace kickos::test::dw_mac
     constexpr uint32_t RX_FS = 1u << 9;
     constexpr uint32_t RX_LS = 1u << 8;
     constexpr uint32_t RX_DIC = 1u << 31;
-    constexpr uint32_t RX_RER = 1u << 15;
-    constexpr uint32_t TX_IC = 1u << 30;
-    constexpr uint32_t TX_LS = 1u << 29;
-    constexpr uint32_t TX_FS = 1u << 28;
-    constexpr uint32_t TX_TER = 1u << 21;
 
     struct Bd
     {
@@ -57,12 +52,99 @@ namespace kickos::test::dw_mac
     };
     static_assert(sizeof(Bd) == 16);
 
+    // The two descriptors of the block: the enhanced one (Tables 15-19 to 15-28) and the default one (Tables 15-4 to
+    // 15-12).
+    struct Enhanced
+    {
+        static constexpr uint32_t RX_RER = 1u << 15;
+        static constexpr uint32_t TX_IC = 1u << 30;
+        static constexpr uint32_t TX_LS = 1u << 29;
+        static constexpr uint32_t TX_FS = 1u << 28;
+        static constexpr uint32_t TX_TER = 1u << 21;
+        static constexpr uint32_t TX_LENGTH = 0x1FFFu;
+
+        static uint32_t tx_word(Bd const& bd)
+        {
+            return bd.status;
+        }
+    };
+
+    struct Default
+    {
+        static constexpr uint32_t RX_RER = 1u << 25;
+        static constexpr uint32_t TX_IC = 1u << 31;
+        static constexpr uint32_t TX_LS = 1u << 30;
+        static constexpr uint32_t TX_FS = 1u << 29;
+        static constexpr uint32_t TX_TER = 1u << 25;
+        static constexpr uint32_t TX_LENGTH = 0x7FFu;
+
+        static uint32_t tx_word(Bd const& bd)
+        {
+            return bd.control;
+        }
+    };
+
+    // Limits asked for, what they become, and the steps of the timer that is.
+    struct Rounded
+    {
+        uint32_t frames;
+        uint32_t usecs;
+        uint32_t is_frames;
+        uint32_t is_usecs;
+        uint32_t steps;
+    };
+
+    // What the parts were measured to do.
+    struct xmc4800
+    {
+        using Layout = Enhanced;
+        static constexpr uint32_t CLOCK_HZ = 144000000u;
+        static constexpr uint32_t CLOCK_MIN_HZ = 100000000u;
+        static constexpr uint32_t WATCHDOG_CLOCKS = 512u;
+        static constexpr bool RESET_BY_KERNEL = true; // by kos_periph_disable, else it runs on
+        static constexpr bool PHY_ALWAYS_CLOCKS = false; // powered down too
+        static constexpr uint32_t BUS_MODE = 1u << 16 | 32u << 8;
+
+        // Steps of 3.56 us.
+        static std::vector<Rounded> rounded()
+        {
+            return {{0u, 0u, 0u, 0u, 0u},        {1u, 0u, 0u, 0u, 0u},       {1u, 500u, 0u, 0u, 0u},
+                    {8u, 3u, 0u, 0u, 0u},        {8u, 4u, 8u, 4u, 1u},       {0u, 100u, 0u, 100u, 28u},
+                    {5u, 100u, 5u, 100u, 28u},   {5u, 0u, 5u, 0u, 0u},       {99u, 906u, 8u, 904u, 254u},
+                    {0u, 907u, 0u, 907u, 255u},  {0u, 4000000000u, 0u, 907u, 255u}};
+        }
+    };
+
+    struct cv1800b
+    {
+        using Layout = Default;
+        static constexpr uint32_t CLOCK_HZ = 300000000u;
+        static constexpr uint32_t CLOCK_MIN_HZ = 1u;
+        static constexpr uint32_t WATCHDOG_CLOCKS = 256u;
+        static constexpr bool RESET_BY_KERNEL = false;
+        static constexpr bool PHY_ALWAYS_CLOCKS = true;
+        static constexpr uint32_t BUS_MODE = 32u << 8;
+
+        // Steps of 0.853 us.
+        static std::vector<Rounded> rounded()
+        {
+            return {{0u, 0u, 0u, 0u, 0u},        {1u, 0u, 0u, 0u, 0u},       {1u, 500u, 0u, 0u, 0u},
+                    {8u, 1u, 8u, 1u, 1u},        {8u, 3u, 8u, 3u, 3u},       {0u, 100u, 0u, 100u, 117u},
+                    {5u, 100u, 5u, 100u, 117u},  {5u, 0u, 5u, 0u, 0u},       {99u, 217u, 8u, 217u, 254u},
+                    {0u, 218u, 0u, 218u, 255u},  {0u, 4000000000u, 0u, 218u, 255u}};
+        }
+    };
+
+    using Chip = KICKOS_TEST_DW_MAC_CHIP;
+    using Layout = Chip::Layout;
+
     struct DwMac
     {
         static constexpr uint32_t DEVICE = 0x58000000u; // where the controller finds the DMA memory
         static constexpr uint32_t WINDOW = 0x4000u;
         static constexpr bool COUNTS_IN_SLOTS = true;
-        static constexpr bool KEEPS_ADDRESS = false; // past a kos_periph_disable
+        static constexpr bool KEEPS_ADDRESS = not Chip::RESET_BY_KERNEL; // past a kos_periph_disable
+        static constexpr bool TURNS_OFF = Chip::RESET_BY_KERNEL;
         static constexpr uint32_t TX_FAILS = ES | 1u << 1;
 
         struct Damage
@@ -216,7 +298,7 @@ namespace kickos::test::dw_mac
                 memcpy(at(read.buffer, part), whole.data() + from, part);
                 from += part;
                 Bd* const bd = rx_bd(rx_at);
-                rx_at = next(rx_at, (read.control & RX_RER) != 0u);
+                rx_at = next(rx_at, (read.control & Layout::RX_RER) != 0u);
                 // Read ahead of the end of the last one (Table 15-4, p.15-42), so a ring of one reads itself.
                 rx_read = *rx_bd(rx_at);
                 if (from < total and (rx_read.status & OWN) != 0u)
@@ -238,7 +320,7 @@ namespace kickos::test::dw_mac
                 }
                 else if (watchdog_clocks == 0u)
                 {
-                    watchdog_clocks = reg[0x1024] * 512u;
+                    watchdog_clocks = reg[0x1024] * Chip::WATCHDOG_CLOCKS;
                 }
                 break;
             }
@@ -315,14 +397,15 @@ namespace kickos::test::dw_mac
                     tx_suspended = true;
                     break;
                 }
-                EXPECT_EQ(bd->status & (TX_LS | TX_FS), TX_LS | TX_FS) << "one buffer a frame";
-                uint32_t const len = bd->control & 0x1FFFu;
+                uint32_t const word = Layout::tx_word(*bd);
+                EXPECT_EQ(word & (Layout::TX_LS | Layout::TX_FS), Layout::TX_LS | Layout::TX_FS) << "one buffer a frame";
+                uint32_t const len = bd->control & Layout::TX_LENGTH;
                 uint8_t const* const from = at(bd->buffer, len);
                 wire.emplace_back(from, from + len);
                 uint32_t const status = bd->status;
                 bd->status = (status & ~OWN) | errors;
-                tx_at = next(tx_at, (status & TX_TER) != 0u);
-                if ((status & TX_IC) != 0u)
+                tx_at = next(tx_at, (word & Layout::TX_TER) != 0u);
+                if ((word & Layout::TX_IC) != 0u)
                 {
                     raise(TI);
                 }
@@ -348,7 +431,7 @@ namespace kickos::test::dw_mac
             uint32_t i = tx_at;
             while ((tx_bd(i)->status & OWN) != 0u)
             {
-                i = next(i, (tx_bd(i)->status & TX_TER) != 0u);
+                i = next(i, (Layout::tx_word(*tx_bd(i)) & Layout::TX_TER) != 0u);
                 n++;
                 if (i == tx_at)
                 {
@@ -395,14 +478,25 @@ namespace kickos::test::dw_mac
             reg[0x0010] &= ~1u;
         }
 
-        // The PHY makes the clock of the RMII, and none while it is powered down (measured) or absent.
-        bool clocked() { return phy.present and (phy.reg[0] & 1u << 11) == 0u; }
+        // The PHY makes the clock of the RMII, and none while it is absent, or powered down on some chips (measured).
+        bool clocked() { return phy.present and (Chip::PHY_ALWAYS_CLOCKS or (phy.reg[0] & 1u << 11) == 0u); }
 
-        // kos_periph_disable, which on this chip is a reset of the block.
+        // kos_periph_disable: a reset of the block, or nothing.
         void turn_off()
         {
-            wipe();
-            on = false;
+            if (Chip::RESET_BY_KERNEL)
+            {
+                wipe();
+                on = false;
+            }
+        }
+
+        // Whether the DMA may be on the bus. One that never stops waits for the wire, off it.
+        bool dma_moves()
+        {
+            bool const sends = tx_runs() or (wire_left != 0u and wire_takes != ~0u);
+            bool const receives = rx_runs() or (reception_left != 0u and reception_takes != ~0u);
+            return not faulted and (sends or receives);
         }
 
         void wipe()
@@ -503,6 +597,7 @@ namespace kickos::test::dw_mac
                 {
                     if ((value & 1u) != 0u)
                     {
+                        EXPECT_FALSE(dma_moves()) << "a reset under a transfer hangs some chips";
                         resetting = true;
                         faulted = true; // nothing moves from here on
                         reset_left = reset_takes;
