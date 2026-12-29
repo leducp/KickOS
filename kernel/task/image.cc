@@ -26,9 +26,9 @@ extern "C"
 
 #if not KICKOS_ARCH_SIM
     extern unsigned char __kickos_build_id[] KICKOS_LINK_BOUND;
+#endif
 #if not KICKOS_HAVE_ASPACE
     extern unsigned char __kickos_image_data_in_place[] KICKOS_LINK_BOUND;
-#endif
 #endif
 
 #if KICKOS_IMAGE_CAS
@@ -48,9 +48,9 @@ namespace kickos
         kos_image_header const* const* const volatile g_table_end = __kickos_image_table_end;
 #if not KICKOS_ARCH_SIM
         unsigned char* const volatile g_build_id = __kickos_build_id;
+#endif
 #if not KICKOS_HAVE_ASPACE
         unsigned char* const volatile g_data_in_place = __kickos_image_data_in_place;
-#endif
 #endif
 
         // One limit this kernel was built with, by name: what the host holds each program to
@@ -261,7 +261,7 @@ namespace kickos
             }
 #if KICKOS_HAVE_ASPACE
             pool_local(kickos_kernel_pools.image_headers)[r.count] = h;
-#elif not KICKOS_ARCH_SIM
+#else
             // Where the loader placed .data where it runs, its template is filled here, before
             // anything writes it, for the image's start stub to copy back at every start.
             if (addr(g_data_in_place) != 0 and h->data_load != h->data_start)

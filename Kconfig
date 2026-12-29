@@ -514,6 +514,10 @@ config KICKOS_MULTI_INSTANCE
 	  call at all, which is why an AMP image needs a core count above one to have an
 	  identity to key on.
 
+	  Under the sim the kernels share ONE COPY OF EACH IMAGE'S DATA: a static of a program is
+	  the same word in every instance, the process runs its constructors once, and a task
+	  that restarts keeps what its last start left there.
+
 	  Off, kickos_instance_index() folds to the literal 0, so the image carries one
 	  literal for it and no load, multiply, branch or symbol.
 

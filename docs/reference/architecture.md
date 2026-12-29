@@ -1558,7 +1558,14 @@ feeds the slave app.
   0's code over image 0's window. Every other task runs the image that holds its declaration; its threads get that image's window as their data region, are primed
   from that image's libc state and return into that image's exit path. An image's constructors
   run once, in the first of its threads to enter it (`kickos_image_start_once`): the init's in
-  root before the walk, the app's in the entry thread of the first task the init starts. The app's
+  root before the walk, the app's in the entry thread of the first task the init starts. Where no
+  backend translates, each start of a task first copies its image's data from the first values the
+  image keeps and zeroes its `.bss` (`kickos_image_crt0`), so its constructors run again. The sim
+  does the same: its link puts each image's data, `.bss` and constructors between bounds of its own,
+  and the kernel keeps each image's first values at boot. What belongs to the host process is in no
+  image, so no start resets it: the host's libraries with their heap and streams, and `thread_local`
+  data. Under `KICKOS_MULTI_INSTANCE` the sim's kernels share one copy of each image, which the
+  process constructs once and no start resets. The app's
   header points at the image's declarations, one per task of the composition in its table order,
   which the composer emits beside the table: name, priority, ceiling, cores, stack, authority,
   and the device windows, port windows and lines; the declarations of every image are numbered in

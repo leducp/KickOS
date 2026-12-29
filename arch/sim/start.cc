@@ -8,6 +8,7 @@
 
 #if KICKOS_MULTI_INSTANCE
 #include <kickos/instance_local.h>
+#include <kickos/sys/image.h>
 
 #include <pthread.h>
 #include <stdio.h>
@@ -15,6 +16,9 @@
 
 extern "C" int arch_sim_instance_run(int argc, char** argv);
 extern "C" void arch_sim_instance_hosting(unsigned count);
+// The final link's table of the images' headers (tools/image-link.py).
+extern "C" kos_image_header const* const __kickos_image_table[];
+extern "C" kos_image_header const* const __kickos_image_table_end[];
 #else
 namespace kickos
 {
@@ -81,6 +85,20 @@ namespace
         }
         return static_cast<unsigned>(n);
     }
+
+    // Every instance runs over the one copy of each image, so no instance may construct it.
+    void construct_images()
+    {
+        for (kos_image_header const* const* h = __kickos_image_table; h != __kickos_image_table_end;
+             h++)
+        {
+            auto const end = reinterpret_cast<void (**)()>((*h)->ctor_end);
+            for (auto fn = reinterpret_cast<void (**)()>((*h)->ctor_start); fn != end; fn++)
+            {
+                (*fn)();
+            }
+        }
+    }
 }
 
 int main(int argc, char** argv)
@@ -91,6 +109,7 @@ int main(int argc, char** argv)
         return 1;
     }
     arch_sim_instance_hosting(count);
+    construct_images();
 
     static Node nodes[KICKOS_MAX_INSTANCES];
     static pthread_t threads[KICKOS_MAX_INSTANCES];

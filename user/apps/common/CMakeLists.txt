@@ -74,16 +74,14 @@ add_subdirectory(userbench)
 add_subdirectory(fault)
 add_subdirectory(panicgate)
 # A task restarted from its own image, image 1.
-if(NOT KICKOS_ARCH STREQUAL "sim")
-  kickos_shape_app(restartwit core)
-  # A server a program writes, and a client that watches its path.
-  kickos_shape_app(svcwatch core)
-  # A client of an SPI bus a program serves.
-  kickos_shape_app(spisvc core)
-  # Clients that share the device of an SPI service, which a fault ends alone.
-  if(KICKOS_FAULT_OUTCOME STREQUAL "thread-kill")
-    kickos_shape_app(spihold core)
-  endif()
+kickos_shape_app(restartwit core)
+# A server a program writes, and a client that watches its path.
+kickos_shape_app(svcwatch core)
+# A client of an SPI bus a program serves.
+kickos_shape_app(spisvc core)
+# Clients that share the device of an SPI service, which a fault ends alone.
+if(KICKOS_FAULT_OUTCOME STREQUAL "thread-kill")
+  kickos_shape_app(spihold core)
 endif()
 # A task's pins, on the emulated board whose chip file lists some.
 if(KICKOS_BOARD STREQUAL "qemu-arm64" AND NOT KICKOS_AMP_NODE)
