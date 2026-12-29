@@ -75,6 +75,15 @@ class Wire:
         except TimeoutError as late:
             raise Failure("no echo of %s" % what) from late
 
+    def forget(self):
+        """Drops what came so far: over a cable, frames of the board's last program."""
+        self.link.settimeout(0.05)
+        try:
+            while True:
+                self.next()
+        except TimeoutError:
+            self.link.settimeout(10)
+
     def expect(self, sent, what):
         got = self.get(what)
         want = MINE + PORT + sent[12:]
@@ -249,6 +258,8 @@ def main():
         time.sleep(0.05)
     try:
         wire = Wire(link, window, longest)
+        if window is not None:
+            wire.forget()
         if "crash" in sys.argv[4:]:
             crashes(wire)
             print("ethecho_peer: every life came back whole and in order")

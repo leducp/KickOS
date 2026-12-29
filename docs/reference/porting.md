@@ -943,7 +943,10 @@ per-peripheral PSEL, emulated, or virtual). Each word is stated at the top of it
 - `rp2350` states the RP2350B's 48 pins, of which the RP2350A bonds out 30, and both RP parts write the SIO
   output enable on every call, set or cleared.
 - `sam3x8e` has every pull-up on at reset, so its bit turns one off.
-- `xmc4800` has no pad driver on P14 and P15, which are inputs alone.
+- `xmc4800` has no pad driver on P14 and P15, which are inputs alone. Their digital input is off at reset. Any word but the
+  release turns it on, and the release turns it off again. A pin whose peripheral drives it and listens in turn, as
+  ETH0's MDIO, has a word of its own (`hw5` in the chip file), which only a holder of that peripheral may give. The next
+  word of the pin takes it back.
 
 A task muxes the pins it holds and no
 other. The compose tool derives them: the pins and chip selects of every board device over a raw
@@ -1122,7 +1125,7 @@ its UART back after its driver's death. A backend needs one only where the enabl
 that is per privilege rather than per thread: `mk64f`'s `AIPS0` and `AIPS1` slots and
 `imxrt1062`'s AIPSTZ slots, which open to every unprivileged thread. Those two chips define it
 over the enable's own table, `imxrt1062` refusing the console's base, `rx72m` stops its RIIC
-channels again, and `cv1800b` puts an I2C or SPI controller or the USB core back in reset, which lets go of an I2C bus and takes the USB device off its own. Every other chip keeps the fallback, which answers 0 with nothing to undo, its
+channels again, `cv1800b` puts an I2C or SPI controller or the USB core back in reset, which lets go of an I2C bus and takes the USB device off its own, and `xmc4800` puts ETH0 back in reset, which stops its DMA. Every other chip keeps the fallback, which answers 0 with nothing to undo, its
 core MPU gating each unprivileged access per thread already. It is idempotent and an untabled
 base touches nothing.
 
@@ -1197,6 +1200,7 @@ open, or over a bus master, is refused at admission.
 | `rx72m` | RIIC0, RIIC1, RIIC2 | `MSTPCRB` bits 21 and 20, `MSTPCRC` bit 17, `-KOS_EIO` if it reads back set; `arch_periph_disable` sets the bit again, which stops the channel and its clock | none exists for this bus |
 | `rx72m` | each SCI channel but the console | its module-stop bit, `-KOS_EIO` if it reads back set | -- none exists for this bus |
 | `xmc4800` | each USIC channel but the console | its module's clock gate and reset, released | -- none exists for this bus |
+| `xmc4800` | ETH0 `0x5000C000` | `CLKSET` and `CGATCLR2` bit 2, its clock kept in sleep by `SLEEPCR` bit 18, and its reset, `PRCLR2` bit 2. Before that `ETH0_CON` takes the inputs and the interface the board file states. `arch_periph_disable` puts it back in reset | -- none exists for this bus |
 | `imxrt1062` | USB1 `0x402E0000` | already done by `usb_clock_init` | `AIPSTZ3` OPACR, the USB1 slot's SP bit |
 | `imxrt1062` | LPUART1 to LPUART8, but the console | its `CCGR` gate | its AIPSTZ slot's SP bit |
 | `rp2040` | UART0 and UART1, but the console | its `RESETS` bit released, `-KOS_EIO` if it never leaves reset | -- none exists for this bus |

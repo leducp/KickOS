@@ -32,6 +32,7 @@ namespace kickos::sam3x8e::mmap
 namespace kickos::xmc::mmap
 {
     constexpr uintptr_t SCU_TRAP_BASE = 0x50004160u;
+    constexpr uintptr_t SCU_BASE = 0x50004000u;
     constexpr uintptr_t SCU_RCU_BASE = 0x50004400u;
     constexpr uintptr_t SCU_CLK_BASE = 0x50004600u;
     constexpr uintptr_t SCU_OSC_BASE = 0x50004700u;

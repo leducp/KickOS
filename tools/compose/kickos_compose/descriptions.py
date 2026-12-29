@@ -100,7 +100,7 @@ PHY_FIELDS = ("address", "mode")
 PHY_ADDRESS_BITS = 5
 DEVICE_NAME = re.compile(r"/dev/([a-z][a-z0-9_]*?)[0-9]+")
 PAD_FIELDS = (
-    "mask", "select_shift", "arm", "function", "class", "input_select", "release", "settings", "default", "limits", "ref",
+    "mask", "select_shift", "arm", "function", "class", "selectors", "input_select", "release", "settings", "default", "limits", "ref",
 )
 # What a board row may state of a pin's pad, in the order a word is put together from them. A level is the chip's
 # own index.
@@ -320,6 +320,8 @@ class Pad:
         self.release = 0
         # {class: bits, or {role: bits}}
         self.classes = {}
+        # {selector: bits} beside the selector's own value.
+        self.selectors = {}
         # {setting: {value: bits}} of what the chip's pads can be set to.
         self.settings = {}
         # {setting: value} where a row states none.
@@ -1509,6 +1511,13 @@ def check_pad(f, node):
             if word is not None:
                 pad.classes[device_class][role] = word
                 words.append((rvalue, "class `%s` role `%s`" % (device_class, role), word))
+    if "selectors" in values:
+        for name, (key, value) in value_pairs(f, values["selectors"], "`pad` selectors"):
+            selector = f.name(key, "`pad` selector", SELECTOR)
+            word = f.integer(value, "`pad` selector `%s`" % name, 32)
+            if selector is not None and word is not None:
+                pad.selectors[selector] = word
+                words.append((value, "selector `%s`" % selector, word))
     if "settings" in values:
         for name, (key, value) in value_pairs(f, values["settings"], "`pad` settings"):
             if f.enum(key, "`pad` setting", PAD_SETTINGS) is None:

@@ -74,9 +74,10 @@ extern "C"
     // direction off. A count above the depth of the ring becomes that depth.
     // Where the hardware needs both limits, the one left out is set to its largest.
     //
-    // A CONTROLLER WITH NO REGISTER FOR IT, as the K64F's, marks the frames that interrupt in its rings. It has no
-    // time, and counts received frames alone: `tx_frames` becomes 0. With a count of received frames, and no time
-    // beside it, the last frames of a burst wait for the next ones.
+    // A CONTROLLER WITH NO REGISTER FOR A COUNT marks the frames that interrupt in its rings. With a count of received
+    // frames, and no time beside it, the last frames of a burst wait for the next ones. The K64F's has no time, and
+    // counts received frames alone: `tx_frames` becomes 0. The XMC4800's has a time for received frames, and tells of
+    // sent ones after a count or once its transmit ring runs empty.
     struct kos_eth_coalesce
     {
         uint32_t rx_frames;
@@ -89,7 +90,7 @@ extern "C"
     enum kos_eth_loopback
     {
         KOS_ETH_LOOP_NONE = 0,
-        KOS_ETH_LOOP_MAC = 1, // inside the controller, which still needs both MII clocks of its PHY: not over RMII
+        KOS_ETH_LOOP_MAC = 1, // inside the controller, which still needs the clocks of its PHY: NXP's not over RMII
         KOS_ETH_LOOP_PHY = 2  // the PHY's standard loopback bit, which some PHYs need a bit of their own beside
     };
 
@@ -100,9 +101,11 @@ extern "C"
         // place in `watches`. For another, kos_watch binds it.
         kos_cap_t notify;
         uint32_t notify_bit;
-        uint16_t rx_count; // the depth of each ring in frames, 1 at least
+        uint16_t rx_count; // the depth of each ring in frames, 1 at least; some controllers receive into 2
         uint16_t tx_count;
-        uint8_t mac[KOS_ETH_ADDR_LEN]; // all zero: the address the controller holds, from its last user
+        // All zero: the address the controller holds, where a boot loader or its last user left one. The XMC4800's loses
+        // it at each close.
+        uint8_t mac[KOS_ETH_ADDR_LEN];
         uint8_t promiscuous;           // 1: every frame, whoever it is for
         uint8_t loopback;              // enum kos_eth_loopback
         struct kos_eth_coalesce coalesce;
@@ -166,8 +169,10 @@ extern "C"
     //
     // It raises the caller's bit once.
     //
-    // THE DMA MEMORY IS SIZED BY THE COMPOSITION, `dma: { /raw/enet1: 32768 }`: 1568 bytes for each frame of
-    // either ring, and 64 more.
+    // THE DMA MEMORY IS SIZED BY THE COMPOSITION, `dma: { /raw/enet1: 32768 }`: at most 1568 bytes for each frame of
+    // either ring, and 64 more (docs/reference/ethernet.md has each chip's).
+    //
+    // An open takes up to a second where the PHY is slow to come out of a power on, or absent.
     //
     //   -KOS_EINVAL   a null argument, no notification or a bit past 31, a ring of no frame, a group address as
     //                 `mac`, no address at all, or a field with a value it does not have.
@@ -179,8 +184,8 @@ extern "C"
     //   -KOS_ENOMEM   the composition gives the port less DMA memory than the rings need, or none.
     //   -KOS_ENXIO    no PHY answers at the address the board file states.
     //   -KOS_EIO      a block that never left reset, or whose MDIO never ends.
-    //   -KOS_ENOTSUP  a block the chip cannot turn on, a wiring to the PHY, a loopback or a limit of `coalesce` that
-    //                 its controller does not have, or DMA memory past the addresses it reaches.
+    //   -KOS_ENOTSUP  a block the chip cannot turn on or clocks too slowly, a wiring to the PHY, a loopback or a limit
+    //                 of `coalesce` that its controller does not have, or DMA memory past the addresses it reaches.
     //   What else kos_periph_enable and kos_dma_get answer.
     //
     // A refusal but one for a null `e` leaves the handle closed and the controller stopped.
@@ -242,11 +247,12 @@ extern "C"
     // it until the link is up, and then as often as it wants to notice a change. It takes up to eight MDIO
     // accesses, about 26 us each, in which the thread sleeps.
     //
-    // Where the speed or the duplex is another than before, the controller restarts: the frames received and
-    // not taken and those not yet sent are lost, what is lent stays lent, and the bit is raised.
+    // Where the speed or the duplex is another than before, the controller stops and starts: the frames received and
+    // not taken and those not yet sent may be lost, what is lent stays lent, and the bit is raised.
     //
     //   -KOS_ENXIO    the PHY no longer answers.
-    //   -KOS_EIO      the MDIO access never ended, or as kos_eth_send.
+    //   -KOS_EIO      the MDIO access never ended, or as kos_eth_send. Or a frame on the wire that never ends keeps the
+    //                 controller from a new speed: it is stopped, and the next call tries again.
     int32_t kos_eth_link(struct kos_eth* e, struct kos_eth_link_state* out);
 
     // The port's own address. 0, or a refusal.
@@ -255,13 +261,16 @@ extern "C"
     // Change when the port interrupts, on an open port and under traffic. `*c` comes back as it was really set.
     // It raises the bit once, so that no frame the old setting held back stays unseen.
     //
-    // On a controller with no register for it, a smaller `rx_frames` restarts the controller, for the new count to hold
-    // from the next frame on. What was received, queued or lent stays. A frame coming in at that moment is lost, and
-    // one on its way out is cut: it may be sent again, or lost with those the controller had already read.
+    // On a controller with no register for a count, the controller stops and starts, for the new count to hold from the
+    // next frame on. What was received, queued or lent stays. The K64F's does so for a smaller `rx_frames`: a frame
+    // coming in at that moment is lost, and one on its way out is cut: it may be sent again, or lost with those the
+    // controller had already read. The XMC4800's does so at each call, which waits for the end of the frames on the wire,
+    // 250 us at 100 Mbit/s. What comes in while its receiver is stopped waits in a memory of 2048 bytes, and is lost past
+    // that: a caller kept off the core just then may lose frames.
     //
     //   -KOS_ENOTSUP  a limit the controller does not have: a time on one that only counts frames, or two
     //                 settings where one serves both directions. Nothing was changed.
-    //   -KOS_EIO      as kos_eth_send.
+    //   -KOS_EIO      as kos_eth_send, or a frame on the wire that never ends: nothing was changed.
     int32_t kos_eth_coalesce_set(struct kos_eth* e, struct kos_eth_coalesce* c);
 
     // The setting in force, a time rounded up to a whole microsecond.

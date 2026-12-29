@@ -358,3 +358,15 @@ foreach(_facts IN ITEMS imx8mp mk64f)
   target_include_directories(drv_eth_enet_${_facts} BEFORE PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/seam")
   target_compile_definitions(drv_eth_enet_${_facts} PRIVATE KICKOS_CHIP_NAMESPACE=kickos::testchip)
 endforeach()
+
+# The same cases over the DesignWare MAC's engine and a model of its block, with the XMC4800's facts.
+kickos_add_unit_test(NAME drv_eth_dw_mac
+  SOURCES eth_dw_mac.cc
+          "${PROJECT_SOURCE_DIR}/system/driver/front/eth_front.cc"
+          "${PROJECT_SOURCE_DIR}/system/driver/front/eth_phy.cc"
+          "${PROJECT_SOURCE_DIR}/system/driver/dw_mac/eth_dw_mac.cc"
+  INCLUDES "${CMAKE_CURRENT_SOURCE_DIR}/enet" "${PROJECT_SOURCE_DIR}/arch/arm/chip/xmc4800"
+           "${PROJECT_SOURCE_DIR}/user/include" "${PROJECT_SOURCE_DIR}/system/include"
+           "${PROJECT_SOURCE_DIR}/lib/include" "${PROJECT_BINARY_DIR}/generated/include")
+target_include_directories(drv_eth_dw_mac BEFORE PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/seam")
+target_compile_definitions(drv_eth_dw_mac PRIVATE KICKOS_CHIP_NAMESPACE=kickos::testchip)

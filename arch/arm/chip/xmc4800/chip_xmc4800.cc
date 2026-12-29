@@ -9,6 +9,7 @@
 #include "regs.h"
 #include <kickos/chip_limits.h>
 #include <kickos/chip_mmap.h>
+#include "board_devices.h"
 #include "board_pins.h"
 #include "chip_tables.h"
 #include "pinmux.h"
@@ -253,6 +254,80 @@ namespace
     static_assert(every_priv_register_in_a_module(),
                   "arch_periph_reg_write reads the gate of a USIC module alone");
 
+    // --- ETH0: what the board file wires it to ----------------------------------
+
+    constexpr bool same_name(char const* a, char const* b)
+    {
+        while (*a != '\0' and *a == *b)
+        {
+            a++;
+            b++;
+        }
+        return *a == *b;
+    }
+
+    struct Eth0Wiring
+    {
+        bool wired;
+        uint32_t con; // ETH0_CON
+    };
+
+    constexpr Eth0Wiring eth0_wiring()
+    {
+        namespace board = kickos::xmc::board;
+        for (uint32_t i = 0; i < board::device_count; i++)
+        {
+            board::device const& row = board::devices[i];
+            if (not same_name(row.device, "/raw/eth0"))
+            {
+                continue;
+            }
+            Eth0Wiring wiring = {true, 0u};
+            for (uint32_t k = 0; k < row.pin_count; k++)
+            {
+                if (row.pins[k].input_select != board::INPUT_SELECT_NONE)
+                {
+                    wiring.con |= row.pins[k].input_select;
+                }
+            }
+            for (uint32_t k = 0; k < board::eth_port_count; k++)
+            {
+                board::eth_port const& port = board::eth_ports[k];
+                if (same_name(port.name, row.name) and port.mode == board::phy_mode::rmii)
+                {
+                    wiring.con |= scu::ETH0_CON_INFSEL_RMII;
+                }
+            }
+            return wiring;
+        }
+        return {false, 0u};
+    }
+
+    constexpr Eth0Wiring ETH0_WIRING = eth0_wiring();
+
+    // From a block in reset, as arch_periph_disable leaves it: ETH0_CON takes a store there alone (RM 15.2.7.1). One
+    // that is out already keeps what it holds.
+    int eth0_enable()
+    {
+        if (not ETH0_WIRING.wired)
+        {
+            return -KOS_ENOTSUP;
+        }
+        bool const in_reset = (r32(scu::PRSTAT2) & scu::ETH0_GATE_BIT) != 0u;
+        if (in_reset)
+        {
+            r32(scu::ETH0_CON) = ETH0_WIRING.con;
+        }
+        r32(scu::CLKSET) = scu::CLKSET_ETH0CEN;
+        r32(scu::SLEEPCR) |= scu::SLEEPCR_ETH0CR;
+        r32(scu::CGATCLR2) = scu::ETH0_GATE_BIT;
+        if (in_reset)
+        {
+            r32(scu::PRCLR2) = scu::ETH0_GATE_BIT;
+        }
+        return 0;
+    }
+
     constexpr uint32_t led_omr(bool level)
     {
         if (level)
@@ -348,17 +423,21 @@ uint64_t arch_cpu_clock_set(uint32_t target)
     return want_hz;
 }
 
-// A USIC channel's fPERIPH; any other block returns 0.
+// A USIC channel's fPERIPH, and ETH0's fSYS; any other block returns 0.
 uint32_t arch_periph_clock_hz(uintptr_t base)
 {
     if (kickos::xmc::usic::module_of(base).bit != 0u)
     {
         return clocktree::fperiph_hz(SystemCoreClock);
     }
+    if (base == mmap::ETH0_BASE)
+    {
+        return SystemCoreClock;
+    }
     return 0;
 }
 
-// Releases the module gate and reset of a USIC channel the caller holds, the console's refused.
+// Releases the module gate and reset of ETH0 or of a USIC channel the caller holds, the console's refused.
 // A sibling of the console shares its module, already released at boot, and the release repeats
 // harmlessly.
 int arch_periph_enable(uintptr_t base)
@@ -372,12 +451,28 @@ int arch_periph_enable(uintptr_t base)
     {
         return 0;
     }
+    if (base == mmap::ETH0_BASE)
+    {
+        return eth0_enable();
+    }
     kickos::xmc::usic::Module const m = kickos::xmc::usic::module_of(base);
     if (m.bit == 0u)
     {
         return -KOS_ENOTSUP;
     }
     kickos::xmc::usic::module_clock_enable(m.cgatclr, m.prclr, m.bit);
+    return 0;
+}
+
+// Puts ETH0 back in reset, which stops its DMA. Its own software reset is not enough: a received frame it was sent to
+// write where it reaches no memory leaves its interrupt line up, which that reset does not lower (measured). A USIC
+// module stays as it is, its other channel being another task's.
+int arch_periph_disable(uintptr_t base)
+{
+    if (base == mmap::ETH0_BASE)
+    {
+        r32(scu::PRSET2) = scu::ETH0_GATE_BIT;
+    }
     return 0;
 }
 

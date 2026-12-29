@@ -19,6 +19,13 @@ devices:
   /dev/gpio0: { device: /raw/port/5, pins: [P5.8] } # LED2
   /dev/spi0: { device: /raw/usic0/ch1, chip_selects: [selo0] }
   /dev/uart0: { device: /raw/usic0/ch0, pins: { tx: P1.5, rx: P1.4 } } # the console
+  # RMII to a KSZ8081RNA (Figure 10 and Table 10), which no pin straps off address 0. It has a crystal of its own and
+  # makes the 50 MHz of the RMII, which nothing else of the board runs from.
+  /dev/eth0:
+    device: /raw/eth0
+    phy: { address: 0, mode: rmii }
+    pins: [P2.0, P2.2, P2.3, P2.4, { pin: P2.5, drive: 1 }, P2.7, { pin: P2.8, drive: 1 }, { pin: P2.9, drive: 1 },
+           P15.8, P15.9]
 
 leds:
   led1: { pin: P5.9, active: high, diagnostic: true }

@@ -118,14 +118,14 @@ another test red, or the entry says what is lost.
       ENET's driver crashes with frames under way over a real cable (`ethrestart`). Owed on silicon: the same in the
       uncached region of an MPU board, on the teensy41.
 
-- [ ] **The Ethernet class (`docs/reference/ethernet.md`) runs on QEMU's i.MX 8M Plus and on the frdmk64f.** What follows it,
-      in order:
+- [ ] **The Ethernet class (`docs/reference/ethernet.md`) runs on QEMU's i.MX 8M Plus, on the frdmk64f and on the
+      xmc4800-relax.** What follows it, in order:
   - the RT1062, with both coalescing limits measured, which no emulator models;
   - KickCAT's socket over the class;
   - the stamp each descriptor already carries, given to the caller;
   - a service that shares a port between programs by EtherType, and the connect that reaches it;
   - a bit raised at a change of the link, on a board that wires the PHY's interrupt pin to its chip. The frdmk64f takes it
-    to J14, a header that is not fitted.
+    to J14, a header that is not fitted, and the xmc4800-relax to P1.3 through R401, a jumper that is open.
 - [ ] **The ENET's errata are read for one mask of one chip**, the K64F's 1N83J (Rev. 1), which names none. Its other mask, the
       i.MX 8M Plus's and the RT1062's are owed. What matters most: whether a write of `TDAR` or `RDAR` can be lost against
       the controller clearing it, which would leave an armed frame unsent until the next one. NXP lists that for `TDAR` on
@@ -136,8 +136,19 @@ another test red, or the entry says what is lost.
       or a receive that copies takes 6 us for 60 bytes and 28 us for 1518, or 81 us from a buffer off a word boundary; a
       lent frame takes 5 us each way at any length; from the interrupt to the thread, 22 us, 25 at worst; 60 bytes to a PC's
       program and back, 93 us at best.
-- [ ] **The Ethernet class gives no filter by group and no frame past 1518 bytes**, and the ENET has both: 64 hash bits
-      (`GAUR`, `GALR`), and buffers up to 2032 bytes.
+- [ ] **Ethernet on the xmc4800-relax: what has not run.** A power on with the PHY still in its own reset (the board never lost
+      its power on the bench; the wait for it is shown by the unit tests, and on the board by a PHY powered down), a cable
+      pulled, frames of 1515 to 1518 bytes over a cable, and the worst time from the interrupt to the thread beside other
+      work. The errata sheet of the XMC4700 and XMC4800 was not found. The XMC4500's (Rel. 1.6), whose MAC is of the same
+      version, says a received frame may corrupt others where the FIFO gives it before it is whole (`ETH_CM.002`), and the
+      engine never has it do so. In half duplex a frame that collides 16 times is lost and counted in `tx_errors`, 2 or 3 of
+      4000 as `ethecho` overran it. Measured at 144 MHz, on an idle system: a send that copies takes 4 us for 60 bytes and
+      24 us for 1518, a receive 5 and 23, and three times as long from a buffer off a word boundary; a lent frame takes 3 us
+      to send and 4 to receive at any length; from the interrupt to the thread, 12 us, 14 at worst; 60 bytes to a PC's
+      program and back, 80 us at best.
+- [ ] **The Ethernet class gives no filter by group and no frame past 1518 bytes**, and both controllers have them. The ENET: 64
+      hash bits (`GAUR`, `GALR`), and buffers up to 2032 bytes. The DesignWare MAC: 64 hash bits and three addresses more,
+      and frames to 2000 bytes, or to 9018 over several buffers.
 
 - [ ] **The sim sometimes stalls.** `sim_published_console` normally takes about one second. It passed its limit of 60 s in one CI
       run, and 7 of 48 runs started together were still going after 40 s. Each of them was in `mprotect`, at the

@@ -13,6 +13,10 @@
 
 namespace kickos::xmc::reg::scu
 {
+    // GCU sub-unit: ETH0's inputs and its interface, written while it is in reset (RM 15.2.7.1, p.11-75).
+    constexpr uintptr_t ETH0_CON = mmap::SCU_BASE + 0x40;
+    constexpr uint32_t ETH0_CON_INFSEL_RMII = 1u << 26;
+
     // TRAP sub-unit.
     constexpr uintptr_t TRAPDIS = mmap::SCU_TRAP_BASE + 0x08;
     constexpr uintptr_t TRAPCLR = mmap::SCU_TRAP_BASE + 0x0C;
@@ -25,6 +29,9 @@ namespace kickos::xmc::reg::scu
     constexpr uintptr_t PRCLR0 = mmap::SCU_RCU_BASE + 0x14;
     constexpr uintptr_t PRSTAT1 = mmap::SCU_RCU_BASE + 0x18; // RM p.11-149
     constexpr uintptr_t PRCLR1 = mmap::SCU_RCU_BASE + 0x20; // RM p.11-151
+    constexpr uintptr_t PRSTAT2 = mmap::SCU_RCU_BASE + 0x24; // RM p.11-153
+    constexpr uintptr_t PRSET2 = mmap::SCU_RCU_BASE + 0x28; // RM p.11-154
+    constexpr uintptr_t PRCLR2 = mmap::SCU_RCU_BASE + 0x2C; // RM p.11-155
 
     // CLK sub-unit.
     constexpr uintptr_t CLKSET = mmap::SCU_CLK_BASE + 0x04;
@@ -37,6 +44,7 @@ namespace kickos::xmc::reg::scu
     constexpr uintptr_t CGATCLR0 = mmap::SCU_CLK_BASE + 0x48; // peripheral clock gating clear
     constexpr uintptr_t CGATSTAT1 = mmap::SCU_CLK_BASE + 0x4C; // RM p.11-178
     constexpr uintptr_t CGATCLR1 = mmap::SCU_CLK_BASE + 0x54; // RM p.11-181
+    constexpr uintptr_t CGATCLR2 = mmap::SCU_CLK_BASE + 0x60; // RM p.11-185
 
     // OSC sub-unit (RM): MODE[5:4]=0 external crystal; OSCVAL[19:16].
     constexpr uintptr_t OSCHPCTRL = mmap::SCU_OSC_BASE + 0x04;
@@ -82,9 +90,13 @@ namespace kickos::xmc::reg::scu
     // SLEEPCR.CCUCR(20)=1 keeps fCCU running through SLEEP (else the CCU4 time
     // base freezes on every tickless idle).
     constexpr uint32_t SLEEPCR_CCUCR = 1u << 20;
+    // SLEEPCR.ETH0CR(18)=1 keeps fETH running through SLEEP (else ETH0 hears nothing while the core
+    // idles).
+    constexpr uint32_t SLEEPCR_ETH0CR = 1u << 18;
 
     // CLKSET.CCUCEN(4)=1 enables fCCU generation; CCUCLKCR.CCUDIV(0)=0 -> fCCU=fSYS.
     constexpr uint32_t CLKSET_CCUCEN = 1u << 4;
+    constexpr uint32_t CLKSET_ETH0CEN = 1u << 2; // fETH, half of fSYS (RM Figure 11-20)
     constexpr uint32_t CCUCLKCR_CCUDIV = 1u << 0;
 
     // Peripheral gate/reset bits, each module's the same bit in its CGATSTATn, CGATCLRn, PRSTATn
@@ -93,6 +105,7 @@ namespace kickos::xmc::reg::scu
     constexpr uint32_t USIC1_GATE_BIT = 1u << 7;  // CGATCLR1 and PRCLR1
     constexpr uint32_t USIC2_GATE_BIT = 1u << 8;  // CGATCLR1 and PRCLR1
     constexpr uint32_t CCU40_GATE_BIT = 1u << 2;  // CCU40 clock-gate bit (CGATCLR0)
+    constexpr uint32_t ETH0_GATE_BIT = 1u << 2;   // CGATCLR2, PRSET2 and PRCLR2 (RM pp.11-154, 11-155, 11-185)
     constexpr uint32_t ERU1_GATE_BIT = 1u << 16;  // CGATCLR0 and PRCLR0 (RM pp.11-174, 11-177)
     constexpr uint32_t CCU40_RESET_BIT = 1u << 2; // CCU40 reset bit (PRCLR0)
 }

@@ -26,6 +26,11 @@ if(KICKOS_CHIP MATCHES "^(imx8mp|mk64f)$")
   add_subdirectory(enet)
 endif()
 
+# The Synopsys DesignWare MAC with its own DMA.
+if(KICKOS_CHIP STREQUAL "xmc4800")
+  add_subdirectory(dw_mac)
+endif()
+
 # The GPIO class, one body over what the chip file states under `gpio` and the chip's own
 # <kickos/driver/gpio_port.h>. REGDIR is what puts the board's generated headers on its path.
 if(KICKOS_CHIP_GPIO)
