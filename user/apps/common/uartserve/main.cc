@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// /dev/uart1 beside the console: served by the packaged UART driver, or, with UARTSERVE_OWN, driven by
+// /dev/uart1 beside the console: served by a UART driver, or, with UARTSERVE_OWN, driven by
 // this task itself. What the program says goes to stdout, and what it sends to the UART's own wire.
 // How many bytes it receives is for whoever holds the other end to judge: on a board with nothing wired
 // it receives none.

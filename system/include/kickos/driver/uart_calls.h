@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Philippe Leduc
 //
 // What an open UART runs its calls on: the chip's engine, stored by an open
-// (system/driver/front/uart_open.cc), or the messages to a service, stored by a connect
+// (system/driver/front/uart_front.cc), or the messages to a service, stored by a connect
 // (user/src/uart_connect.cc). Each function owes what <kickos/driver/uart.h> states of the kos_uart_*
 // call of its name, and is reached with an open handle alone. `close` leaves the handle to its
 // caller, which clears it on 0.

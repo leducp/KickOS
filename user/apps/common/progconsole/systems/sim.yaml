@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: CECILL-C
+# Copyright (c) 2026 Philippe Leduc
+#
+# The uart program over a loopback UART, which takes no more bytes than its queue holds, and two clients of
+# it: one that may only read and one that may only write.
+
+version: 1
+stdout: kernel
+ends: writer
+
+tasks:
+  - name: uart1
+    program: uart
+    args: [/dev/uart1, /svc/loop]
+    priority: 12
+    ceiling: 12
+    devices: [/raw/uart1]
+    lines: { irq: /raw/uart1/irq }
+    watches: [/dev/uart1]
+    serves: /svc/loop
+
+  - name: reader
+    program: main
+    args: [/svc/loop, read]
+    priority: 3
+    ceiling: 3
+    uses: [{ path: /svc/loop, rights: [read] }]
+    watches: [/svc/loop]
+
+  - name: writer
+    program: main
+    args: [/svc/loop, write]
+    priority: 2
+    ceiling: 2
+    uses: [{ path: /svc/loop, rights: [write] }]
+    watches: [/svc/loop, reader]

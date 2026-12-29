@@ -17,6 +17,13 @@
 namespace drv = kickos::driver;
 namespace uart = kickos::uart;
 
+#ifndef KICKOS_LOOPUART_READY_WEDGE
+#define KICKOS_LOOPUART_READY_WEDGE 0
+#endif
+#ifndef KICKOS_LOOPUART_READY_LATE
+#define KICKOS_LOOPUART_READY_LATE 0
+#endif
+
 namespace
 {
     constexpr uint32_t LOAD = 32u;
@@ -50,6 +57,28 @@ namespace
         }
     };
 
+#if KICKOS_LOOPUART_READY_WEDGE
+    // The instances started, counted past the context in the ring block, which the init reserves
+    // once and no start lays out again.
+    constexpr size_t STARTS_AT = (sizeof(uart::Ctx) + 3u) & ~size_t{3u};
+    static_assert(STARTS_AT + sizeof(uint32_t) <= uart::KOS_UART_BLOCK_SIZE,
+                  "the start count fits the ring block past the context");
+
+    void wedge_first(void* block)
+    {
+        uint32_t* const starts = reinterpret_cast<uint32_t*>(static_cast<unsigned char*>(block) + STARTS_AT);
+        *starts = *starts + 1u;
+        if (*starts == 1u)
+        {
+            kos::print("[loopuart] wedge: ready never set\n");
+            while (true)
+            {
+                kos::sleep_for(std::chrono::seconds{1});
+            }
+        }
+    }
+#endif
+
     int irq_wait(LoopUart& dev)
     {
         if (kos_byte_ring_used(&dev.sh->tx) == 0u)
@@ -67,6 +96,17 @@ namespace
     void irq_entry(void* arg)
     {
         uart::Shared* const sh = &static_cast<uart::Ctx*>(arg)->sh;
+#if KICKOS_LOOPUART_READY_WEDGE
+        wedge_first(arg);
+#endif
+#if KICKOS_LOOPUART_READY_LATE
+        // Well past the receiver's first wait on the latch.
+        kos::sleep_for(std::chrono::milliseconds{50});
+        if (drv::ready_publish(&sh->ready) == 1)
+        {
+            kos::print("[loopuart] ready woke its parked receiver\n");
+        }
+#endif
         LoopUart dev{sh};
         sh->rate = static_cast<int32_t>(sh->ucfg.baud);
         kos_uart_stats_measure(&sh->stats, KOS_UART_STAT_RX_BYTES);

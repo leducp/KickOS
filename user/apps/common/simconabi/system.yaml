@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: CECILL-C
 # Copyright (c) 2026 Philippe Leduc
 #
-# The packaged simcon serving stdout, then main, which calls the endpoint simcon serves through a
+# The uart program serving stdout, then main, which calls the endpoint it serves through a
 # use holding `read` and `control`, and through its stdout seat, which holds `write` alone.
 
 version: 1
@@ -9,10 +9,15 @@ stdout: /svc/console
 ends: main
 
 tasks:
-  - name: simcon
-    driver: simcon
+  - name: console
+    program: uart
+    args: [/dev/uart0, /svc/console]
+    devices: [/raw/console]
+    lines: { tx: /raw/console/tx }
+    watches: [/dev/uart0]
     serves: /svc/console
     priority: 12
+    ceiling: 12
 
   - name: main
     program: simconabi_main

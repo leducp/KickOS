@@ -298,7 +298,7 @@ kickos_add_unit_test(NAME drv_device_window
 # kos_* names.
 kickos_add_unit_test(NAME drv_uart_front
   SOURCES uart_front.cc
-          "${PROJECT_SOURCE_DIR}/system/driver/front/uart_open.cc"
+          "${PROJECT_SOURCE_DIR}/system/driver/front/uart_front.cc"
           "${PROJECT_SOURCE_DIR}/user/src/uart_calls.cc"
           "${PROJECT_SOURCE_DIR}/user/src/uart_connect.cc"
   INCLUDES "${CMAKE_CURRENT_SOURCE_DIR}/classfront"

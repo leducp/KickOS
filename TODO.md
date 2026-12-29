@@ -301,14 +301,10 @@ What the steps M11.8.6 to M11.9.3 of `roadmap.md` still have to settle.
 - [ ] **The USB CDC console's identity has no override.** `user/include/kickos/sys/usb_cdc.h` fixes
       VID:PID 1209:0001, a test pair. A product needs its own VID, PID and strings, by Kconfig or by
       the composition.
-- [ ] **A blocking console write on a full ring polls at 10 kHz.** `push_all` in
-      `user/src/console_ring.cc` sleeps `KOS_CONSOLE_FLUSH_SLEEP` and rings the doorbell on every
-      retry. Add a word the IRQ thread wakes once it has made room, and park on it.
-- [ ] **`KOS_UART_DRAIN` holds the console service for the whole flush bound.**
-      `user/include/kickos/sys/console_service.h` runs the flush inline, so one drain (about 200 ms on
-      USB CDC with no reading host) parks every other client, and any write holder can repeat it. A server
-      may keep a call's reply address and go on receiving: keep the drain's, and answer it once the ring
-      is drained or at the bound.
+- [ ] **The packaged UART and USB console drivers poll at 10 kHz for a blocking write on a full ring**
+      (`push_all`, `user/src/console_ring.cc`) **and serve nobody else during a drain**
+      (`user/include/kickos/sys/console_service.h`), about 200 ms on USB CDC with no reading host. The
+      `uart` program does neither. Both go with the last of these drivers.
 
 ## C library and C++ runtime
 
@@ -461,7 +457,7 @@ listed only for what no emulator and no host test shows.
 - [ ] A J-Link finds the debug port of a running KickOS and cannot power it up, so a reflash needs
       a power cycle into BOOTSEL. The cause is unknown; that both cores asleep gate the debug bus is a
       guess.
-- [ ] Under `pl011uart`: the flush asleep on BUSY, and stick parity. QEMU's PL011 never sets BUSY.
+- [ ] On the PL011: the flush asleep on BUSY, and stick parity. QEMU's PL011 never sets BUSY.
 - [ ] A driver granted UART1 echoing bytes through a loopback wire: its reset released by
       `kos_periph_enable`, its clock from `kos_periph_clock_hz`.
 

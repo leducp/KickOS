@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: CECILL-C
 # Copyright (c) 2026 Philippe Leduc
 
-# The terminal-reporting arm riding the three `pubpanic` images, each on the packaged simcon its
+# The terminal-reporting arm riding the three `pubpanic` images, each on the uart program its
 # composition names as stdout: kos_panic, an illegal instruction through the arch fault
 # reporter, and a shutdown on another task's fault.
 

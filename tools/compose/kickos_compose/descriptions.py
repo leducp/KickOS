@@ -46,7 +46,7 @@ CLUSTER_FIELDS = ("arch", "count", "smp", "protection", "line_offset", "release"
 # alone starting one (`psci`), or a mechanism of the chip's own (`chip`).
 CORE_RELEASES = ("psci", "chip")
 DEVICE_FIELDS = (
-    "window", "ports", "channels", "blocks", "count", "stride", "lines", "bus_master", "owner", "sysreg", "host",
+    "window", "ports", "channels", "blocks", "count", "stride", "lines", "bus_master", "owner", "sysreg",
     "privileged_registers", "cluster", "ref", "symbol", "gate_register", "module_gate", "classes", "select_lines", "pins",
     "pin_names", "group", "drives",
 )
@@ -177,7 +177,6 @@ class Device:
         self.triggers = {}
         self.owner = None
         self.sysreg = False
-        self.host = False
         self.bus_master = False
         # Its channels are one gate: a register inside each channel's window reaches them all.
         self.module_gate = False
@@ -664,7 +663,7 @@ def check_apertures(f, top, root, chip, windows):
         if w.space != "mem" or not w.label.startswith("/raw/") or not set(w.reach) & set(views):
             continue
         device = chip.devices.get(w.label.split("/")[2])
-        if device is None or device.owner == "kernel" or device.host:
+        if device is None or device.owner == "kernel":
             continue
         for k in range(w.count):
             start = w.start(k)
@@ -1368,7 +1367,7 @@ def check_device(f, chip, key, value, windows):
             f.refuse(lkey, "chip.name-collision",
                      "`/raw/%s/%s` names both a channel and a line of %s" % (name, line, what))
 
-    for flag in ("bus_master", "sysreg", "host", "module_gate"):
+    for flag in ("bus_master", "sysreg", "module_gate"):
         if flag in values:
             if f.boolean(values[flag], "%s `%s`" % (what, flag)):
                 setattr(device, flag, True)
@@ -1378,13 +1377,6 @@ def check_device(f, chip, key, value, windows):
     if device.sysreg and shapes:
         f.refuse(values["sysreg"], "form.exclusive",
                  "%s is reached through system registers alone, so it has no `%s`" % (what, shapes[0]))
-    if device.host and (shapes or device.sysreg):
-        f.refuse(values["host"], "form.exclusive",
-                 "%s is reached through the host, so it has no `%s`" % (what, (shapes + ["sysreg"])[0]))
-    if device.host and not host_runs(chip):
-        f.refuse(values["host"], "form.inapplicable",
-                 "%s is reached through the host, and only a part the host runs, whose unit is `mprotect`, "
-                 "has such a device" % what)
     if "owner" in values:
         device.owner = f.enum(values["owner"], "%s owner" % what, ("kernel",))
     if device.owner == "kernel" and "window" not in values and "ports" not in values and not device.sysreg:
@@ -2716,7 +2708,7 @@ def resolve_device(f, chip, node, what):
     if len(parts) == 3:
         if device.window is not None and device.count is None:
             return device.name
-        if device.ports is not None or device.host:
+        if device.ports is not None:
             return device.name
         f.refuse(node, "board.device-unknown",
                  "%s `%s` names a device with no window of its own; name one of its %s"

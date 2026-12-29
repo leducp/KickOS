@@ -2,8 +2,7 @@
 # Copyright (c) 2026 Philippe Leduc
 
 # A client that waits on what it watches, over a UART driver with no hardware
-# (tests/integration/check_uartwatch.sh): the driver in a task of its own, and inside the client's where
-# the build lets a task run a driver with a ring block.
+# (tests/integration/check_uartwatch.sh).
 kickos_add_driver(loopuart SOURCES loopuart.cc LOCAL
                   BLOCK ${KICKOS_UART_BLOCK_SIZE} INIT block_init
                   BARRIER 1 READY uart::KOS_UART_READY_OFFSET POSTURE retain EVENTS START loopuart_start
@@ -11,13 +10,19 @@ kickos_add_driver(loopuart SOURCES loopuart.cc LOCAL
                   THREAD uartirq PRIORITY 1 ENTRY irq_entry ARG block CAPS notify:wait
                   THREAD service ENTRY uart::console_thread ARG block CAPS ep:wait notify:signal:doorbell)
 
-foreach(_form IN ITEMS "" -intask)
-  set(_system "systems/${KICKOS_BOARD}${_form}.yaml")
-  if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/${_system}")
-    continue()
-  endif()
-  string(REPLACE "-" "_" _t "uartwatch${_form}")
-  add_executable(${_t} main.cc)
-  kickos_app_system(${_t} COMPOSITION ${_system} LOCAL_DRIVERS)
-  kickos_emit_image(${_t})
-endforeach()
+# The knob of tests/integration/check_sim_drvready.sh: `late`, the IRQ thread sets its readiness
+# latch well after the receiver waits on it, or `wedge`, the first instance never sets it.
+if("${KICKOS_LOOPUART_READY}" STREQUAL "late")
+  target_compile_definitions(kickos_loopuart PRIVATE KICKOS_LOOPUART_READY_LATE=1)
+elseif("${KICKOS_LOOPUART_READY}" STREQUAL "wedge")
+  target_compile_definitions(kickos_loopuart PRIVATE KICKOS_LOOPUART_READY_WEDGE=1)
+elseif(NOT "${KICKOS_LOOPUART_READY}" STREQUAL "")
+  message(FATAL_ERROR "KICKOS_LOOPUART_READY is '${KICKOS_LOOPUART_READY}', not late or wedge")
+endif()
+
+add_executable(uartwatch main.cc)
+if("${KICKOS_LOOPUART_READY}" STREQUAL "wedge")
+  target_compile_definitions(uartwatch PRIVATE UARTWATCH_DEATHS=1)
+endif()
+kickos_app_system(uartwatch COMPOSITION systems/${KICKOS_BOARD}.yaml LOCAL_DRIVERS)
+kickos_emit_image(uartwatch)

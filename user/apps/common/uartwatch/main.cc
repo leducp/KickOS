@@ -3,8 +3,7 @@
 //
 // A client of a served UART that never polls: it waits for its bytes, for room after a short write and
 // for the driver's end on the one bit its composition's `watches` gives it. loopuart sends back what it
-// is sent. Where it runs in a task of its own it is ended once, and its restarted instance is connected
-// again.
+// is sent. It is ended once, and its restarted instance is connected again.
 
 #include <kickos/driver/uart.h>
 #include <kickos/kos.h>
@@ -24,6 +23,11 @@ namespace
     // Several times what the driver queues, each way.
     constexpr uint32_t TOTAL = 4000u;
     constexpr uint8_t END = 0x18u;
+
+    // The driver's deaths before this task starts, which leave it no restart.
+#ifndef UARTWATCH_DEATHS
+#define UARTWATCH_DEATHS 0u
+#endif
 
     struct kos_uart_stats g_stats = {};
     struct kos_uart g_uart = {};
@@ -156,7 +160,7 @@ int main(int, char**)
 
     struct kos_task_status st = {};
     rc = kos_task_status(0, &st);
-    verdict("status", rc == 0 and st.deaths == 0u, rc);
+    verdict("status", rc == 0 and st.deaths == UARTWATCH_DEATHS, rc);
     if (st.restarts_left != 0u)
     {
         rc = kos_uart_write(&g_uart, &END, 1u);

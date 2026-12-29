@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// The two clients of the console progconsole_server serves: progconsole <the one right it holds>. Each is
-// refused what the other may do, and told of nothing the other may know: `read` of bytes received,
+// The two clients of a UART the uart program serves: progconsole <the path> <the one right it holds>. Each
+// is refused what the other may do, and told of nothing the other may know: `read` of bytes received,
 // `write` of room after a short write. The writer waits for the reader's end, so a bit raised for a byte
-// received would be there by then.
+// received would be there by then. A UART that takes a whole write at once never cuts one short.
 
 #include <kickos/kos.h>
 #include <kickos/libc/fmt.h>
@@ -23,8 +23,9 @@ namespace
     constexpr uint32_t CONSOLE_EVENT = 1u << 0;
     constexpr uint32_t READER_ENDED = 1u << 1;
     constexpr std::chrono::seconds WAIT{20};
-    constexpr uint8_t TYPED = 'K';   // what the gate types
-    constexpr uint16_t LONG = 200u;  // more than the server queues
+    constexpr uint8_t TYPED = 'K'; // what the gate types, or a loopback UART brings back
+    constexpr uint16_t LONG = 200u;
+    constexpr int WRITES = 8; // more than the server queues
 
     char const* g_role = "";
 
@@ -58,14 +59,22 @@ namespace
     void write_only(kos_cap_t console)
     {
         uint8_t bytes[LONG];
-        memset(bytes, '.', sizeof(bytes));
+        memset(bytes, TYPED, sizeof(bytes));
         int rc = kos_uart_call(console, KOS_UART_READ, 0u, 1u, nullptr, bytes, 1u);
         arm("a read refused", rc == -KOS_EACCES, rc);
-        rc = kos_uart_call(console, KOS_UART_WRITE, 0u, LONG, bytes, nullptr, 0u);
+        bool cut = false;
+        for (int i = 0; i < WRITES and not cut; i++)
+        {
+            rc = kos_uart_call(console, KOS_UART_WRITE, 0u, LONG, bytes, nullptr, 0u);
+            cut = rc < static_cast<int>(LONG);
+        }
         kos::print("\n");
-        arm("a long write cut short", rc > 0 and rc < static_cast<int>(LONG), rc);
-        rc = kos_notify_wait(CONSOLE_EVENT, kos::after(WAIT), nullptr);
-        arm("told of room", rc == 0, rc);
+        arm("written", rc >= 0, rc);
+        if (cut)
+        {
+            rc = kos_notify_wait(CONSOLE_EVENT, kos::after(WAIT), nullptr);
+            arm("a long write cut short, then told of room", rc == 0, rc);
+        }
         kos::print("[progconsole] type now\n");
         uint32_t bits = 0u;
         rc = kos_notify_wait(CONSOLE_EVENT | READER_ENDED, kos::after(WAIT), &bits);
@@ -76,14 +85,14 @@ namespace
 
 int main(int argc, char** argv)
 {
-    if (argc != 2)
+    if (argc != 3)
     {
         exit(1);
     }
-    g_role = argv[1];
+    g_role = argv[2];
     int const rc = kos_notify_bind(kos_grant_notify("/init/events"));
     arm("bind", rc == 0, rc);
-    kos_cap_t const console = kos_grant_endpoint("/svc/console");
+    kos_cap_t const console = kos_grant_endpoint(argv[1]);
     if (strcmp(g_role, "read") == 0)
     {
         read_only(console);

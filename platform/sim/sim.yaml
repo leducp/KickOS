@@ -9,3 +9,8 @@ chip: sim
 
 console:
   device: /raw/console
+
+devices:
+  /dev/uart0: { device: /raw/console } # the console
+  /dev/uart1: { device: /raw/uart1 }
+  /dev/uart2: { device: /raw/uart2 }

@@ -142,8 +142,7 @@ number (a line private to each core, as the GIC's below 32, is still one), with 
 when it writes memory by physical address; `owner: kernel` when the kernel holds it for life, in
 which case its `window` or `ports` is required, so its reserved range is checked from this file,
 and a device reached through system registers alone, as the generic timer is, says so with
-`sysreg: true` instead; `host: true` for a device the host reaches for it, with no window, which
-only a part the host runs has, its unit being `mprotect`; `privileged_registers` for registers
+`sysreg: true` instead; `privileged_registers` for registers
 inside a device window only privilege can write; `module_gate: true` when a register inside each
 channel's window reaches the whole module; `classes`, on a device a board may wire, a mapping
 from each class the device can run (`i2c`, `spi`, `uart`) to the roles of its pins, in the
@@ -335,7 +334,8 @@ run-time windows being admitted by the protection unit alone.
 
 A task has a `name`; exactly one of `program` (a
 CMake target, an executable whose `main` is the task's entry; `main` names the executable
-linking the system, or the target `kickos_compose(... DEFAULT <target>)` names) and `driver` (a
+linking the system, or the target `kickos_compose(... DEFAULT <target>)` names; a name that is no target of
+the project may be a program KickOS ships, as `uart`, the UART driver) and `driver` (a
 driver the package ships); on a `program` task `args`, the strings its `main` takes after its name
 (*What a program is told*, below); `stack` and `priority`; on a `program` task `ceiling`, the highest
 priority the task's threads may take, at least its `priority` and within the kernel build's range,

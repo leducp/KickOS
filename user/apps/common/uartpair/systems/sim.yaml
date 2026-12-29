@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: CECILL-C
+# Copyright (c) 2026 Philippe Leduc
+#
+# One task that holds both loopback UARTs of the sim.
+
+version: 1
+stdout: kernel
+ends: main
+
+tasks:
+  - name: main
+    program: main
+    priority: 5
+    ceiling: 5
+    devices: [/raw/uart1, /raw/uart2]
+    lines: { first: /raw/uart1/irq, second: /raw/uart2/irq }
+    watches: [/dev/uart1, /dev/uart2]

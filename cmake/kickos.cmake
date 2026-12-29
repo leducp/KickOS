@@ -304,7 +304,8 @@ function(kickos_image_link target)
                   "${CMAKE_NM}" "${KICKOS_IMAGE_NAMES}" "${_kernel_objects}"
                   ${KICKOS_IMAGE_KERNEL_ENTRIES} ${_calls} --link)
   endif()
-  set_target_properties(${target} PROPERTIES C_LINKER_LAUNCHER "${_launcher}"
+  set_target_properties(${target} PROPERTIES KICKOS_IMAGE TRUE
+                                             C_LINKER_LAUNCHER "${_launcher}"
                                              CXX_LINKER_LAUNCHER "${_launcher}")
   set_property(TARGET ${target} APPEND PROPERTY LINK_DEPENDS
     "${KICKOS_IMAGE_LINK_TOOL}" "${KICKOS_IMAGE_NAMES}"
@@ -322,8 +323,8 @@ endfunction()
 #   for each image of it. kickos_compose calls it for each program it binds.
 # ---------------------------------------------------------------------------
 function(kickos_program_link target)
-  get_target_property(_was ${target} C_LINKER_LAUNCHER)
-  if(_was AND NOT _was MATCHES "--program")
+  get_target_property(_image ${target} KICKOS_IMAGE)
+  if(_image)
     message(FATAL_ERROR "kickos_program_link(${target}): ${target} is an image of its own "
       "(kickos_emit_image), so no system runs it as a program")
   endif()
@@ -524,7 +525,13 @@ function(kickos_link_class_backends target)
         "cannot host an app that drives one itself; kickos_select_class_backend names the backend "
         "where it can. An app that only connects to what another task serves names no class.")
     endif()
-    target_link_libraries(${target} PRIVATE ${_backend})
+    # The sim's system call is a function of the arch archive, which the kernel's link alone may take,
+    # and the backend's own links would bring that archive into a program's.
+    if(KICKOS_ARCH STREQUAL "sim")
+      target_link_libraries(${target} PRIVATE "$<TARGET_FILE:${_backend}>")
+    else()
+      target_link_libraries(${target} PRIVATE ${_backend})
+    endif()
     set_property(TARGET ${target} APPEND PROPERTY KICKOS_APP_CLASS_BACKENDS "${_backend}")
   endforeach()
 endfunction()
@@ -622,7 +629,7 @@ endfunction()
 #   console alone. BAUD 0, the default, keeps the divisor the boot console left. FIXED_RATE says that
 #   the engine sets no rate, so the driver declares no `config` and serves the console alone. UP is
 #   what the driver's first line says, which only the console writes. Each brings the opens of the UART
-#   class (uart_open.cc) over its one engine, so an image links one of these.
+#   class (uart_front.cc) over its one engine, so an image links one of these.
 # ---------------------------------------------------------------------------
 function(kickos_add_uart_console name)
   cmake_parse_arguments(UART "FIXED_RATE" "REGDIR;CLASS;BAUD;UP" "BACKEND;LINES" ${ARGN})
@@ -644,7 +651,7 @@ function(kickos_add_uart_console name)
   configure_file("${PROJECT_SOURCE_DIR}/system/driver/front/uart_console.cc.in"
     "${CMAKE_CURRENT_BINARY_DIR}/${name}.cc" @ONLY)
   kickos_add_driver(${name} SOURCES "${CMAKE_CURRENT_BINARY_DIR}/${name}.cc" ${UART_BACKEND}
-                            "${PROJECT_SOURCE_DIR}/system/driver/front/uart_open.cc"
+                            "${PROJECT_SOURCE_DIR}/system/driver/front/uart_front.cc"
                     REGDIR ${UART_REGDIR} ${_class}
                     WINDOWS regs LINES ${UART_LINES}
                     BLOCK ${KICKOS_UART_BLOCK_SIZE} INIT block_init BARRIER 1 READY uart::KOS_UART_READY_OFFSET

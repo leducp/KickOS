@@ -1,16 +1,16 @@
 # SPDX-License-Identifier: CECILL-C
 # Copyright (c) 2026 Philippe Leduc
 
-# The packaged driver's startup barrier, riding `uartloop` over simuart.
+# The packaged driver's startup barrier, riding `uartwatch` over loopuart.
 
-if(NOT TARGET uartloop)
+if(NOT TARGET uartwatch)
   return()
 endif()
 
-# The gate builds a tree of its own per knob of simuart, so register it only in the sim preset's
+# The gate builds a tree of its own per knob of loopuart, so register it only in the sim preset's
 # tree, which sets none; registering it in the trees the script configures would recurse.
 if(NOT _fs_preset_key STREQUAL "sim"
-   OR (DEFINED KICKOS_SIMUART_READY AND NOT KICKOS_SIMUART_READY STREQUAL ""))
+   OR NOT "${KICKOS_LOOPUART_READY}" STREQUAL "")
   return()
 endif()
 add_test(

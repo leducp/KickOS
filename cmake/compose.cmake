@@ -26,7 +26,8 @@
 #   KickOS::<name>_task<k>.
 #
 #   Each `program:` the composition names is an executable target, resolved once the directory
-#   ends, so it may be declared after the system, and compiled with its main as main. `program:
+#   ends, so it may be declared after the system, and compiled with its main as main. One that is no
+#   target of the project may be a program KickOS ships (kickos_shipped_program). `program:
 #   main` is the executable linking <system>, or with DEFAULT <target>, which the system is then
 #   linked into and which kickos_emit_image(<system>) emits. A program other than the executable
 #   linking <system> is linked through kickos_program_link, and each image of it replays that
@@ -406,6 +407,21 @@ function(kickos_compose system)
   endif()
 endfunction()
 
+# kickos_shipped_program(<name> <out>)
+#   Declares the executable <name> of a program KickOS ships, KickOS::program_<name>, with the
+#   chip's engine of the class it is named after. <out> says whether there is one on this board.
+function(kickos_shipped_program name out)
+  set(${out} FALSE PARENT_SCOPE)
+  if(NOT TARGET KickOS::program_${name})
+    return()
+  endif()
+  add_executable(${name} $<TARGET_OBJECTS:KickOS::program_${name}>)
+  set_target_properties(${name} PROPERTIES LINKER_LANGUAGE CXX)
+  kickos_link_class_backends(${name} ${name})
+  target_link_libraries(${name} PRIVATE KickOS::kickos)
+  set(${out} TRUE PARENT_SCOPE)
+endfunction()
+
 # _kickos_compose_bind(<system>)
 #   At the end of the directory composing <system>: links <system> into its DEFAULT target, and
 #   resolves each program it runs to an executable target compiled as a program. A program the
@@ -429,9 +445,14 @@ function(_kickos_compose_bind system)
     if(_program STREQUAL "main")
       continue()
     endif()
+    set(_known TRUE)
     if(NOT TARGET ${_program})
+      kickos_shipped_program(${_program} _known)
+    endif()
+    if(NOT _known)
       message(FATAL_ERROR "kickos_compose(${system}): task `${_task}` of ${_what} runs program "
-        "`${_program}`, which is no target of this project")
+        "`${_program}`, which is no target of this project and no program KickOS ships for board "
+        "'${KICKOS_BOARD}'")
     endif()
     get_target_property(_type ${_program} TYPE)
     if(NOT _type STREQUAL "EXECUTABLE")

@@ -107,7 +107,8 @@ K64F_I2C = [K64F_PAD, (K64F_CLASSES, K64F_ROLES % "{ scl: sck, sda: sout }")]
 
 ARMS = [
     (None, "mk64f/chip.yaml", K64F_I2C, False),
-    ("chip.pad-word", "sim/chip.yaml", [("classes: { uart: [] }", "classes: { uart: [tx, rx] }")], True),
+    ("chip.pad-word", "sim/chip.yaml", [("0x40040000, 0x10000], classes: { uart: [] }",
+                                         "0x40040000, 0x10000], classes: { uart: [tx, rx] }")], True),
     ("form.enum", "mk64f/chip.yaml",
      [K64F_PAD, (K64F_CLASSES, "classes: { spi: [], i2c: { scl: sck, sda: sout }, can: [tx, rx] }")], False),
     ("form.enum", "mk64f/chip.yaml", [("  release: 0x000\n", "  class: { can: 0x20 }\n  release: 0x000\n")], False),
@@ -328,9 +329,6 @@ ARMS = [
     ("board.link-duplicate", "rp2040/picopi.yaml",
      [("link: { region: FLASH, access: rx }", "link: { region: RAM, access: rx }")], False),
     ("board.symbol-collision", "rp2040/picopi.yaml", [("  xip_flash:\n", "  sram:\n")], False),
-    ("form.exclusive", "sim/chip.yaml",
-     [("  console:\n    host: true\n", "  console:\n    host: true\n    window: [0x1000, 0x100]\n")], False),
-    ("form.inapplicable", "stm32f411/chip.yaml", [("  usart2:\n", "  console: { host: true }\n  usart2:\n")], False),
     ("form.inapplicable", "sim/chip.yaml",
      [("arena: { size: 0x200000, arena: true }",
        "arena: { size: 0x200000, arena: true, link: { region: RAM, access: rwx } }")], False),

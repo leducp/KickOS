@@ -1001,7 +1001,7 @@ class Generated(unittest.TestCase):
         text = chip.generate(self.view(os.path.join(PLATFORM, "rx72m", "rx72m.yaml"), "rxv3"))["board_devices.h"]
         for line in ("{17u, 0x130Fu, 0x200u, INPUT_SELECT_NONE, \"scl\"}, /* P21 psel15: riic1.scl, drive 1 */",
                      "{16u, 0x130Fu, 0x200u, INPUT_SELECT_NONE, \"sda\"}, /* P20 psel15: riic1.sda, drive 1 */",
-                     '{"/dev/i2c0", "/raw/riic1", i2c0_pins, 2u, nullptr, 0u},', "device_count = 2u;",
+                     '{"/dev/i2c0", "/raw/riic1", i2c0_pins, 2u, nullptr, 0u},', "device_count = 3u;",
                      "namespace kickos::rx::board"):
             with self.subTest(line=line):
                 self.assertIn(line, text)

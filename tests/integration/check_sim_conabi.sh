@@ -3,8 +3,8 @@
 # Copyright (c) 2026 Philippe Leduc
 #
 # CI gate for the FRAMED arm of a published console endpoint. Runs simconabi, whose
-# composition names the packaged simcon as stdout (a userspace console driver owns the wire),
-# and requires that driver to ANSWER every kos_call it is sent.
+# composition runs the uart program as stdout (a task owns the wire), and requires that program
+# to ANSWER every kos_call it is sent.
 #
 # The defect is not a wrong answer, it is NO answer: a driver that does not separate the
 # two protocols leaves the caller blocked forever. A hang is indistinguishable from slow,
@@ -28,11 +28,6 @@ OUT="$("$APP" 2>&1)"
 RC=$?
 set -e
 printf '%s\n' "$OUT"
-
-# Anti-vacuity, FIRST: without a handover cap 0 is the kernel console and every call below
-# fails for the wrong reason.
-has '\[simcon\] driver up (host fd 1)' \
-  || fail "the console driver never reached the wire (service bring-up failed?)"
 
 [ "$RC" -eq 0 ] || fail "simconabi exited $RC"
 

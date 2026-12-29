@@ -1,24 +1,26 @@
 # SPDX-License-Identifier: CECILL-C
 # Copyright (c) 2026 Philippe Leduc
 #
-# The packaged simuart over the sim's loopback line, restarted once, and main, its client.
+# The uart program over a loopback UART of the sim, and main, its client.
 
 version: 1
 stdout: kernel
 ends: main
 
 tasks:
-  - name: simuart
-    driver: simuart
-    lines: { irq: /raw/uart/irq }
-    core: 0
-    serves: /svc/simuart
+  - name: uart1
+    program: uart
+    args: [/dev/uart1, /svc/loop]
+    devices: [/raw/uart1]
+    lines: { irq: /raw/uart1/irq }
+    watches: [/dev/uart1]
+    serves: /svc/loop
     priority: 12
-    restart: { max: 1 }
+    ceiling: 12
 
   - name: main
     program: uartloop
     priority: 10
     ceiling: 10
-    uses: [{ path: /svc/simuart, rights: [write, read] }]
+    uses: [{ path: /svc/loop, rights: [write, read] }]
     authority: [memory, system]

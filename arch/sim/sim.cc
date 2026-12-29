@@ -92,6 +92,11 @@ namespace
         getcontext(uc);
     }
 
+    // The loopback UARTs' lines, and the time their transmit FIFO takes to empty.
+    constexpr int UART_LINE[] = {kickos::sim::irq::UART1_IRQ, kickos::sim::irq::UART2_IRQ};
+    constexpr size_t UART_COUNT = sizeof(UART_LINE) / sizeof(UART_LINE[0]);
+    constexpr long UART_LOAD_NS = 1000000;
+
 #if KICKOS_MULTI_INSTANCE
     // Longest line held before it is emitted unterminated. A cap, not a limit on output:
     // a longer line is simply split across two writes.
@@ -132,11 +137,15 @@ namespace
         bool arena_open = true;
 
         // --- emulated device IRQ hand-off (async-signal to ISR) ---
-        Atomic<sig_atomic_t, Order::RELAXED> pending_irq = -1;
+        // Bit L set: line L is raised and unmasked, for the SIGUSR1 sent with it to deliver.
+        Atomic<sig_atomic_t, Order::RELAXED> irq_raised = 0;
         // Bit L set: line L masked, a raise latches in irq_pending. Every line starts masked.
         Atomic<sig_atomic_t, Order::RELAXED> irq_masked = static_cast<sig_atomic_t>(0xFFFFFFFFu);
         // Bit L set: a raise landed on line L while masked, one deep, redelivered at unmask.
         Atomic<sig_atomic_t, Order::RELAXED> irq_pending = 0;
+
+        // --- the loopback UARTs: each one's interrupt comes one load after its driver starts one ---
+        timer_t uart_timer[UART_COUNT] = {};
 
         // --- emulated buffered-console TX-empty interrupt source ---
         // tx_enabled is the peripheral-level enable, tx_asserted the level line. tx_budget is a
@@ -218,9 +227,12 @@ namespace
     // An allowlist entry sits OUTSIDE the first window with host pages still behind it, so a
     // store there is refused by the kernel's containment check, never faulted on. The third
     // window is the console's registers: a published console's task alone may hold it, which
-    // leaves the first two to every other task.
+    // leaves the first two to every other task. The two after it are the loopback UARTs'.
     constexpr size_t SIM_PVREG_CONSOLE = 2u * SIM_PVREG_WINDOW;
-    constexpr size_t SIM_PVREG_SPAN = 3u * SIM_PVREG_WINDOW;
+    constexpr size_t SIM_PVREG_SPAN = 5u * SIM_PVREG_WINDOW;
+    static_assert(SIM_PVREG_BASES[0] + SIM_PVREG_CONSOLE == KICKOS_LAYOUT_CONSOLE_BASE
+                      and SIM_PVREG_BASES[0] + SIM_PVREG_SPAN == KICKOS_LAYOUT_UART2_BASE + KICKOS_LAYOUT_UART2_SIZE,
+                  "the chip file places its devices in the block at its first candidate base");
 
     struct SimPrivWriteReg
     {
@@ -320,7 +332,7 @@ namespace
             return false;
         }
         uintptr_t const pv = reinterpret_cast<uintptr_t>(sim().pvreg);
-        return (base == pv or base == pv + SIM_PVREG_WINDOW or base == pv + SIM_PVREG_CONSOLE)
+        return base >= pv and base - pv < SIM_PVREG_SPAN and (base - pv) % SIM_PVREG_WINDOW == 0
                and size == SIM_PVREG_WINDOW;
     }
     bool region_enforced(uintptr_t base, size_t size)
@@ -598,21 +610,46 @@ namespace
         isr_frame_leave(interrupted);
     }
 
-    void on_sigusr1(int, siginfo_t*, void*)
+    // The driver of a loopback UART filled its FIFO, and queued the UART's line to say so.
+    void uart_load(int line)
+    {
+        for (size_t i = 0; i < UART_COUNT; i++)
+        {
+            if (UART_LINE[i] == line)
+            {
+                struct itimerspec one_load = {};
+                one_load.it_value.tv_nsec = UART_LOAD_NS;
+                timer_settime(sim().uart_timer[i], 0, &one_load, nullptr);
+            }
+        }
+    }
+
+    void on_sigusr1(int, siginfo_t* si, void*)
     {
         SimContext* interrupted = sim().current;
         isr_frame_enter();
+        if (si->si_code == SI_QUEUE)
+        {
+            uart_load(si->si_value.sival_int);
+        }
+        else if (si->si_code == SI_TIMER)
+        {
+            (void)arch_irq_inject(si->si_value.sival_int);
+        }
         // The emulated TX-empty line shares this signal.
         if (sim().tx_asserted != 0)
         {
             sim().tx_asserted = 0;
             console_tx_service();
         }
-        int irq = sim().pending_irq;
-        sim().pending_irq = -1;
-        if (irq >= 0)
+        unsigned const raised = static_cast<unsigned>(static_cast<sig_atomic_t>(sim().irq_raised));
+        sim().irq_raised = 0;
+        for (int line = 0; line < KICKOS_MAX_IRQ; line++)
         {
-            kickos_isr_irq(irq);
+            if ((raised & (1u << line)) != 0u)
+            {
+                kickos_isr_irq(line);
+            }
         }
         isr_frame_leave(interrupted);
     }
@@ -813,10 +850,14 @@ void arch_init(void)
 #else
     sev.sigev_notify = SIGEV_SIGNAL;
 #endif
-    if (timer_create(CLOCK_MONOTONIC, &sev, &sim().timer) == 0)
+    bool created = timer_create(CLOCK_MONOTONIC, &sev, &sim().timer) == 0;
+    sev.sigev_signo = SIGUSR1;
+    for (size_t i = 0; i < UART_COUNT; i++)
     {
-        sim().timer_created = true;
+        sev.sigev_value.sival_int = UART_LINE[i];
+        created = timer_create(CLOCK_MONOTONIC, &sev, &sim().uart_timer[i]) == 0 and created;
     }
+    sim().timer_created = created;
 }
 
 #if defined(KICKOS_TELEMETRY) && KICKOS_TELEMETRY
@@ -922,11 +963,15 @@ int arch_sim_instance_run(int argc, char** argv)
     if (sim().exit_armed)
     {
         // Resumed from arch_shutdown, which restored the capture-time signal mask: block this
-        // instance's interrupts and drop its timer.
+        // instance's interrupts and drop its timers.
         sigprocmask(SIG_BLOCK, &sim().irq_signals, nullptr);
         if (sim().timer_created)
         {
             timer_delete(sim().timer);
+            for (timer_t uart : sim().uart_timer)
+            {
+                timer_delete(uart);
+            }
             sim().timer_created = false;
         }
         return sim().exit_status;
@@ -1497,7 +1542,7 @@ void arch_irq_unmask(int line)
     if (static_cast<unsigned>(sim().irq_pending) & (1u << line))
     {
         sim().irq_pending = sim().irq_pending & static_cast<sig_atomic_t>(~(1u << line));
-        sim().pending_irq = line;
+        sim().irq_raised = sim().irq_raised | static_cast<sig_atomic_t>(1u << line);
         raise(SIGUSR1);
     }
     arch_irq_restore(s);
@@ -1529,7 +1574,7 @@ bool arch_irq_inject(int irq)
     }
     else
     {
-        sim().pending_irq = irq;
+        sim().irq_raised = sim().irq_raised | static_cast<sig_atomic_t>(1u << irq);
         raise(SIGUSR1);
     }
     arch_irq_restore(s);

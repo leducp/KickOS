@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: CECILL-C
 # Copyright (c) 2026 Philippe Leduc
 
-# The board's /dev/uart1: served by the packaged UART driver beside the kernel's console, beside a second
-# instance of the same driver that takes the console, and driven by the program itself
+# The board's /dev/uart1: served beside the kernel's console, beside a second instance of the same driver
+# that takes the console, and driven by the program itself
 # (tests/integration/check_uartserve.sh, and check_uartserve_board.sh on a board).
 foreach(_form IN ITEMS "" -console -own)
   if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/systems/${KICKOS_BOARD}${_form}.yaml")

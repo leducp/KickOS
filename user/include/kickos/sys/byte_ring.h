@@ -116,7 +116,21 @@ static inline uint32_t kos_byte_ring_peek(struct kos_byte_ring const* r, unsigne
     return n;
 }
 
-// Consumer side: release n bytes a preceding peek copied out. Clamped to what the ring
+// Consumer side: the oldest bytes where they lie, with no copy. *n is how many lie in one piece, less
+// than the ring holds where they wrap. They stay until kos_byte_ring_drop.
+static inline unsigned char const* kos_byte_ring_front(struct kos_byte_ring const* r, uint32_t* n)
+{
+    uint32_t const tail = r->tail.load();
+    uint32_t used = (r->head.load() - tail) & r->mask;
+    if (used > r->size - tail)
+    {
+        used = r->size - tail;
+    }
+    *n = used;
+    return r->buf + tail;
+}
+
+// Consumer side: release n bytes a preceding peek or front gave out. Clamped to what the ring
 // holds, so a caller that over-reports cannot drive the tail past the head.
 static inline void kos_byte_ring_drop(struct kos_byte_ring* r, uint32_t n)
 {

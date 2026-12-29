@@ -18,13 +18,13 @@
 // A task may hold several channels open at once, of both kinds, each through its own kos_uart: no
 // state is kept outside that object.
 //
-// ONE ENGINE PER IMAGE. The chip's packaged UART driver carries the opens and the engine, which a program
+// ONE ENGINE PER IMAGE. The chip's UART library carries the opens and the engine, which a program
 // links by naming the class (kickos_link_class_backends). The connect and the calls are in the user
 // library, so a program that only connects names nothing, and runs on a chip with no UART engine too.
 //
 // THE CLASS MOVES BYTES AND NOTHING ELSE. CRLF expansion, retry-on-full and the console's
-// line discipline belong to each consumer: <kickos/sys/uart_service.h> for the service
-// route, kernel/init/console.cc for the panic route.
+// line discipline belong to each consumer: system/service/uart or <kickos/sys/uart_service.h> for the
+// service route, kernel/init/console.cc for the panic route.
 //
 // READ AND WRITE NEVER WAIT FOR THE LINE AND OWN NO BUFFER. Each carries an explicit length and
 // returns what actually moved, so a short transfer is the ordinary case and the retry policy

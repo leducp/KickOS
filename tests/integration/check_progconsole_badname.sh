@@ -14,7 +14,7 @@ elf="${1:?usage: check_progconsole_badname.sh <image>}"
 run_image "$elf"
 assert_no_panic "a panic in progconsole_badname"
 count_of() { printf '%s\n' "$OUT" | grep -cxF "$1"; }
-_why='init: `console` failed to start: it ended with status 1 before its first receive'
+_why='init: `console` failed to start: it ended with status 2 before its first receive'
 _n="$(count_of "$_why")" || _n=0
 [ "$_n" -eq 2 ] || fail "the init said why the console failed $_n time(s), and it failed twice"
 _n="$(count_of 'kernel: console driver task ended, console reclaimed')" || _n=0

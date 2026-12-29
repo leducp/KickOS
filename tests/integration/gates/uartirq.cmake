@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: CECILL-C
 # Copyright (c) 2026 Philippe Leduc
 
-# The transmit-empty and receive interrupts of the board's packaged IRQ UART console driver,
+# The transmit-empty and receive interrupts of the board's interrupt-driven UART console,
 # riding `uartirqwit`.
 
 if(NOT TARGET uartirqwit)

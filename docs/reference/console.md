@@ -894,7 +894,7 @@ mints. A use that names no right holds none.
 | op | answer |
 | --- | --- |
 | `KOS_UART_WRITE` | queues bytes; `rsp.len` is the count ACCEPTED, which may be short, and the client retries the remainder |
-| `KOS_UART_READ` | up to `req.len` bytes, always 0 from a driver with no receive path, as `xmcuartirq` and the sim's `simcon`; `KOS_UART_F_BLOCK` is refused `-KOS_ENOSYS` rather than answered with 0 |
+| `KOS_UART_READ` | up to `req.len` bytes, always 0 from a UART with no receive path, as the XMC4800's and the sim's console; `KOS_UART_F_BLOCK` is refused `-KOS_ENOSYS` rather than answered with 0 |
 | `KOS_UART_STATS` | the driver's `struct kos_uart_stats` counters, and in `measured` one bit (`enum kos_uart_stat`) for each counter something on the channel counts: a counter whose bit is clear reads 0 and says nothing. `rx_dropped` is a lower bound: a ring's refusals always, a hardware overrun where the controller flags one |
 | `KOS_UART_SET_MODE` | the write policy below |
 | `KOS_UART_CONFIGURE` | sets the baud rate and the frame (`kos_uart_configure`); the reply carries the rate the channel then runs at. A request for the setting in place answers its rate and touches nothing: baud 0, the rate asked last or the rate the channel runs at, with the same frame. For any other, what was queued leaves first at the old setting, `-KOS_EBUSY` where that takes longer than a drain may, and what was received before is dropped. A refused setting leaves the old one running. The receiver stops while the setting changes, refused or not, and a byte that arrives then is lost |
@@ -912,8 +912,17 @@ Bytes stdio still buffers were never sent, so an app flushing its output calls
 strong as the device allows: the last stop bit on every UART, and the host's acknowledgement of
 the last bulk IN packet on USB CDC, where a transfer ending on a full packet is closed by a
 zero-length one. The wait is bounded inside the driver, so a device that never drains costs that bound and
-never the endpoint. The sim's `simcon` writes to the host's standard output, and the bytes the host refuses are lost
-and counted nowhere, their writer having been told they were taken. In a two-thread driver only the IRQ thread may touch the device, so the
+never the endpoint. The sim's console writes to the host's standard output, and the bytes the host refuses are lost
+and counted nowhere, their writer having been told they were taken.
+
+The `uart` program keeps the drain's client and goes on serving the others. Bytes it takes after the drain
+stay in its queue until the drain is answered, so a client that writes without a pause cannot make another's
+drain fail. Its bound is 200 ms. It keeps four clients at a time, a `KOS_UART_CONFIGURE` that waits for the
+queue being one too, and answers a fifth `-KOS_EAGAIN` at once. It cannot tell two clients of one task or of
+the same rights apart, so the four places are everyone's. A client that gave up keeps its place until the
+bytes have left or the bound has passed.
+
+A packaged driver has two threads and serves nobody else during a drain. Only its IRQ thread may touch the device, so the
 service thread drains the ring, then asks the IRQ thread for the device's half through the shared
 block, ringing it again at each poll, and waits for its answer under the same bound. The IRQ
 thread tests the transmit path once per ring (`kos_uart_drained`) and never waits on the device.
@@ -924,31 +933,57 @@ device's half (`<kickos/sys/console_ring.h>`). For a drain with `KOS_UART_F_NONB
 
 ### A UART that is not the console
 
-The packaged UART drivers serve any UART of their chip, and `stdout` alone says which one is the console.
-An instance that `stdout` does not name takes the same requests, and differs in three ways:
+A UART driver serves any UART of its chip, and `stdout` alone says which one is the console.
+One that `stdout` does not name takes the same requests, and differs in three ways:
 
-- it writes no first line, and a plain send goes out as it came, no `\n` expanded;
-- it starts at 115200 baud, 8N1, until a client with `config` sets another rate. A restarted driver
+- a plain send goes out as it came, no `\n` expanded;
+- it starts at 115200 baud, 8N1, until a client with `config` sets another rate. The console starts at the
+  rate the kernel left, or at 115200 where the board booted with none. A restarted driver
   starts there again, so its client connects again (*Waiting for a served UART*);
 - the kernel does not take its UART back when it dies.
+
+On `qemu-arm64`, `rx72m` and the sim the driver is `uart`, a program KickOS ships
+(`system/service/uart/uart.cc`). Its first argument is the UART it opens, a `/dev/uart` name of the board
+file, and its second the path it serves:
 
 ```yaml
 tasks:
   - name: gps_port
-    driver: pl011uart
+    program: uart
+    args: [/dev/uart1, /svc/gps]
     devices: [/raw/uart1]
     lines: { irq: /raw/uart1/global }
-    serves: /dev/uart1
+    watches: [/dev/uart1]
+    serves: /svc/gps
     priority: 12
+    ceiling: 12
+    budgets: { threads: 1 }
   - name: main
     program: main
     priority: 5
     ceiling: 5
-    uses: [{ path: /dev/uart1, rights: [read, write, config] }]
-    watches: [/dev/uart1]
+    uses: [{ path: /svc/gps, rights: [read, write, config] }]
+    watches: [/svc/gps]
 ```
 
-One composition may run the same driver for the console and for other UARTs. A console driver that
+- `lines` takes every line of the UART its chip file has for `irq`, `rxi`, `txi` or `eri`, under any name, and
+  `watches` names the UART first, so that one bit of the task's notification is its interrupt.
+- `budgets: { threads: 1 }` is not required. It is all the program uses, and leaving it out sets kernel memory
+  aside for the build's default number of threads. `stack` may be stated too: the program's
+  own calls take under 1 KiB of it.
+- `core` is needed on a build of several kernel cores, as for any task that takes a line.
+- Nothing is linked by hand: a composition that says `program: uart` gets the program, with the chip's engine.
+  A project with a target of its own named `uart` runs that one.
+- One that cannot start ends with the errno as its status, which the init prints for a console: 2 for a
+  name the board does not have, 13 for a UART the task does not hold, 22 for wrong arguments.
+
+One thread does it all, so a byte received waits for the request in hand. A UART with no FIFO loses bytes
+when both directions are full at a high rate: the RX72M's SCI loses none at 115200 baud and loses some at
+460800 baud. All requests are served at the task's priority.
+
+The other chips have a packaged driver, `driver: <name>`, which takes no `args`, no `ceiling` and no
+`watches`. Their consoles write a first line, which says which driver is up. One composition may run the
+same driver for the console and for other UARTs. A console driver that
 declares no `config` sets no rate and serves the console alone, so the host tool refuses it elsewhere:
 the XMC4800's UART driver, the USB console's and the sim's `simcon`.
 
@@ -957,7 +992,7 @@ the XMC4800's UART driver, the USB console's and the sim's `simcon`.
 
 ```c
 struct kos_uart gps = {0};
-int32_t rate = kos_uart_connect(&gps, "/dev/uart1", &cfg);
+int32_t rate = kos_uart_connect(&gps, "/svc/gps", &cfg);
 int32_t sent = kos_uart_write(&gps, request, request_len);
 int32_t got = kos_uart_read(&gps, answer, sizeof(answer));
 ```
@@ -981,11 +1016,14 @@ int32_t got = kos_uart_read(&gps, answer, sizeof(answer));
 - `kos_uart_close` closes the handle. The UART stays open in its driver, at the rate it has.
 
 A program that opens a UART names the class, `kickos_link_class_backends(<app> uart)` in its
-`CMakeLists.txt`, before its `KickOS::kernel` line, and links the engine of the chip's packaged UART driver.
+`CMakeLists.txt`, before its `KickOS::kernel` line, and links the chip's engine.
 One that only connects names nothing and carries no engine.
 
-The sim's chip has no UART engine. Its `simuart` driver models a line fixed at 115200 baud, 8N1, and a
-client connects to it with the same call.
+A task may drive several UARTs itself. It opens each by its name, names their lines in `lines` and the UARTs
+in `watches`, and one `kos_notify_wait` waits for all of them, each UART raising its own bit.
+
+The sim has three UARTs, fixed at 115200 baud, 8N1. `/dev/uart0` is the console and receives nothing.
+`/dev/uart1` and `/dev/uart2` receive every byte they send. All three write to the host's standard output.
 
 #### Waiting for a served UART
 
@@ -1024,7 +1062,7 @@ while (st.alive)
     if (st.alive and st.deaths != deaths)
     {
         deaths = st.deaths;
-        kos_uart_connect(&uart, "/dev/uart1", &cfg);
+        kos_uart_connect(&uart, "/svc/gps", &cfg);
     }
 }
 ```

@@ -9,6 +9,9 @@
 
 #include <kickos/kos.h>
 #include <kickos/sys.h>
+#include <kickos/sys/cap_index.h>
+#include <kickos/sys/console_ring.h> // stats_unpack
+#include <kickos/sys/uart.h>
 
 #include <errno.h>
 #include <fcntl.h>
@@ -48,6 +51,23 @@ namespace
         }
         buf[n] = '\n';
         return n + 1;
+    }
+
+    // Says how much the task serving this console sent, where one does and answers for itself.
+    void say_service()
+    {
+        uint8_t wire[sizeof(struct kos_uart_stats)];
+        if (kos_uart_call(KOS_CAP_STDOUT, KOS_UART_STATS, 0u, 0u, nullptr, wire, sizeof(wire))
+            != static_cast<int>(sizeof(wire)))
+        {
+            return;
+        }
+        struct kos_uart_stats stats = {};
+        kickos::console::stats_unpack(&stats, wire);
+        char text[64];
+        (void)snprintf(text, sizeof(text), "ampcon: a console service sent %u bytes\n",
+                       static_cast<unsigned>(kos_counter_load(&stats.tx_bytes)));
+        say(text);
     }
 
     void writer(void* arg)
@@ -166,6 +186,7 @@ int main(void)
     {
         say("ampcon: a writer killed in its write did not end\n");
     }
+    say_service();
     say("ampcon: end\n");
     return 0;
 }

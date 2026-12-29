@@ -127,8 +127,8 @@ if(NOT _selftest_first EQUAL 1)
 endif()
 list(APPEND _selftest_bound "${_selftest_prev}-${_selftest_regions}")
 
-# The suite runs under the kernel's console and under each console driver of this build's
-# catalogue that consoles.cmake gives this board, each as its own run of images. An AMP node runs
+# The suite runs under the kernel's console and under each console driver that consoles.cmake gives
+# this board, a packaged one where this build's catalogue has it, each as its own run of images. An AMP node runs
 # it under the kernel's console, as this node of a partition whose other nodes run ampecho, or as
 # the shared image's one composition.
 set(_selftest_consoles "")
@@ -138,8 +138,16 @@ foreach(_row IN LISTS _selftest_console_rows)
   string(REPLACE "|" ";" _row "${_row}")
   list(POP_FRONT _row _console)
   get_filename_component(_driver "${_console}" NAME)
-  if(KICKOS_AMP_NODE OR NOT _console STREQUAL "${KICKOS_BOARD}/${_driver}"
-     OR NOT _driver IN_LIST _selftest_catalogue)
+  if(KICKOS_AMP_NODE OR NOT _console STREQUAL "${KICKOS_BOARD}/${_driver}")
+    continue()
+  endif()
+  if(_driver STREQUAL "uart")
+    set(_console_run "program: uart")
+    list(APPEND _row "args: [/dev/uart0, /svc/console]" "watches: [/dev/uart0]" "ceiling: 30"
+         "budgets: { threads: 1 }")
+  elseif(_driver IN_LIST _selftest_catalogue)
+    set(_console_run "driver: ${_driver}")
+  else()
     continue()
   endif()
   list(APPEND _selftest_consoles ${_driver})
