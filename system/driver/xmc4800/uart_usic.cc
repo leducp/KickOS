@@ -16,6 +16,7 @@
 #include "../front/uart_engine.h"
 #include "../front/uart_pins.h"
 
+#include <kickos/driver/held_line.h>
 #include <kickos/io/mmio.h>    // r32
 #include <kickos/sys.h>        // kos_periph_reg_write, kos_periph_clock_hz
 #include <kickos/sys/errno.h>  // KOS_EBADF, KOS_EPERM, KOS_ENOTSUP, KOS_EBUSY
@@ -73,6 +74,17 @@ namespace
             return -KOS_ENOTSUP; // STEP=0 stops the divider
         }
         return static_cast<int32_t>(rate);
+    }
+
+    // The first of its module's service requests the task holds, `device` being what open_window() takes.
+    uint16_t line_held(char const* device)
+    {
+        KICKOS_CHIP_NAMESPACE::board::device const* const row = kickos::driver::front::uart_row(device);
+        if (row != nullptr)
+        {
+            return kickos::driver::held_line(row->device);
+        }
+        return kickos::driver::held_line(device);
     }
 }
 
@@ -136,10 +148,15 @@ int32_t open_window(struct kos_uart* u, uint32_t window, char const* device,
         return routed;
     }
 
+    uint16_t line = cfg->line_index;
+    if (line == 0u)
+    {
+        line = line_held(device);
+    }
     // The transmit-buffer event to the service request the line index names.
     uint32_t inpr = r32(regs + ru::off::INPR);
     inpr &= ~ru::INPR_TBINP_MASK;
-    inpr |= (static_cast<uint32_t>(cfg->line_index) << ru::INPR_TBINP_SHIFT) & ru::INPR_TBINP_MASK;
+    inpr |= (static_cast<uint32_t>(line) << ru::INPR_TBINP_SHIFT) & ru::INPR_TBINP_MASK;
     r32(regs + ru::off::INPR) = inpr;
 
     // CCR is Write = PV: an unprivileged store is discarded by the bus with NO fault, so the

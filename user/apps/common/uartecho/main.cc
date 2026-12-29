@@ -109,6 +109,7 @@ int main(int, char**)
     cfg.parity = KOS_UART_PARITY_NONE;
     cfg.stop_bits = 1u;
     struct kos_uart uart = {};
+    (void)kos_notify_wait(UART_EVENT, KOS_POLL, nullptr); // arms the line, ahead of the open
     int32_t const opened = kos_uart_open(&uart, "/dev/uart1", &cfg);
     verdict("open", opened > 0, static_cast<int>(opened));
     if (opened <= 0)

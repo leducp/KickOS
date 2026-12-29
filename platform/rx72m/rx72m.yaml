@@ -20,6 +20,7 @@ devices:
   /dev/i2c0:
     device: /raw/riic1
     pins: { scl: { pin: P21, drive: 1 }, sda: { pin: P20, drive: 1 } }
+  /dev/uart0: { device: /raw/sci6, pins: { tx: PB1, rx: PB0 } } # the console
 
 leds:
   led6: { pin: P80, active: low } # the CPU Card's user LED (board Table 5-9)

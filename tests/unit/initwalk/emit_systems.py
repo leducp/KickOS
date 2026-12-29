@@ -153,9 +153,7 @@ FIXTURES = {
     "chain": (CHAIN, MANIFESTS["qemu-x86_64.yaml"]),
     # The sensor watching the UART it drives, and health watching the sensor's endpoint.
     "watched_paths": (mutate(golden("qemu-arm64.yaml"),
-                             [ARM64_OWN_UART, ("    watches: [/dev/uart1]\n",
-                                               "    watches: [/dev/uart1]\n    lines: { irq: /raw/uart1/global }\n"),
-                              ("    watches: [sensor]\n",
+                             [ARM64_OWN_UART, ("    watches: [sensor]\n",
                                "    watches: [sensor, /svc/sensor]\n    uses: [/svc/sensor]\n")])[0],
                       MANIFESTS["qemu-arm64.yaml"]),
     # A program holding and serving the console, restarted once.
@@ -170,8 +168,8 @@ FIXTURES = {
                               [("    watches: [spi0, sensor]\n", "    watches: [spi0, /svc/console]\n"
                                 "    uses: [{ path: /svc/console, rights: [read] }]\n")])[0],
                        mutate(MANIFESTS["xmc4800-relax.yaml"],
-                              [("    start: xmcuartirq_console_start\n",
-                                "    start: xmcuartirq_console_start\n    events: true\n")])[0]),
+                              [("    start: packcon_start\n",
+                                "    start: packcon_start\n    events: true\n")])[0]),
     # The sensor watching the SPI bus driver that runs as its own threads.
     "watched_hosted": (mutate(golden("xmc4800-relax.yaml"),
                               XMC_HOSTED + [("    ceiling: 10\n    caps: { width: 16 }\n    drivers:\n",

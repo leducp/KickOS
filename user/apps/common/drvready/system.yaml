@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: CECILL-C
+# Copyright (c) 2026 Philippe Leduc
+
+version: 1
+stdout: /svc/console
+ends: main
+
+tasks:
+  - name: console
+    driver: latecon
+    devices: [/raw/console]
+    serves: /svc/console
+    priority: 12
+    restart: { max: 1 }
+
+  - name: main
+    program: main
+    priority: 2
+    ceiling: 2
+    watches: [console]

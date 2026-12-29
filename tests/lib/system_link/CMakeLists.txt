@@ -6,6 +6,7 @@
 #   none      KickOS::kernel and no system target;
 #   two       KickOS::system_default and a second system target of KICKOS_PROBE_COMPOSITION;
 #   composed  one system target of KICKOS_PROBE_COMPOSITION;
+#   library   the same, in a project with a library named `uart`;
 #   tls       the same, the image declaring a thread-local object;
 #   noheap    the same, its link options, which define the heap, taken away;
 #   capture   the same, the image holding one live object in each section KICKOS_PROBE_SECTIONS
@@ -55,7 +56,10 @@ if(KICKOS_PROBE_ARM STREQUAL "none")
 elseif(KICKOS_PROBE_ARM STREQUAL "two")
   kickos_compose(second_system "${KICKOS_PROBE_COMPOSITION}")
   target_link_libraries(probe PRIVATE KickOS::kickos KickOS::system_default second_system)
-elseif(KICKOS_PROBE_ARM MATCHES "^(composed|tls|noheap|capture)$")
+elseif(KICKOS_PROBE_ARM MATCHES "^(composed|library|tls|noheap|capture)$")
+  if(KICKOS_PROBE_ARM STREQUAL "library")
+    add_library(uart INTERFACE)
+  endif()
   kickos_compose(probe_system "${KICKOS_PROBE_COMPOSITION}")
   target_link_libraries(probe PRIVATE KickOS::kickos probe_system)
   if(KICKOS_PROBE_ARM STREQUAL "noheap")
@@ -63,6 +67,6 @@ elseif(KICKOS_PROBE_ARM MATCHES "^(composed|tls|noheap|capture)$")
   endif()
 else()
   message(FATAL_ERROR "KICKOS_PROBE_ARM is '${KICKOS_PROBE_ARM}', not none, two, composed, "
-                      "tls, noheap or capture")
+                      "library, tls, noheap or capture")
 endif()
 kickos_emit_image(probe)

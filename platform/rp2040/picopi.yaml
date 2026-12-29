@@ -19,6 +19,7 @@ devices:
     device: /raw/spi0
     pins: { sck: GPIO18, mosi: GPIO19, miso: GPIO16 }
     chip_selects: [GPIO17]
+  /dev/uart0: { device: /raw/uart0, pins: { tx: GPIO0, rx: GPIO1 } } # the console
 
 leds:
   led: { pin: GPIO25, active: high, diagnostic: true }

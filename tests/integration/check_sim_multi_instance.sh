@@ -23,6 +23,9 @@
 #     such counter, which is why it is the app used.
 #   - a build that writes to stdout by any path other than the tagged, line-atomic one.
 #
+# The same payload then runs with the uart program for its console (sched_exit_served): each kernel's program
+# writes to the one stdout, untagged, so every line of a one-instance run must come out once for each.
+#
 # usage: check_sim_multi_instance.sh <kickos-source-dir> <cmake>
 
 set -eu
@@ -40,38 +43,43 @@ echo "== configuring the sim with KICKOS_MULTI_INSTANCE=ON =="
   || fail "configure with KICKOS_MULTI_INSTANCE=ON failed"
 
 echo "== building sched_exit =="
-"$CMAKE" --build "$TMP/build" --target sched_exit >/dev/null \
+"$CMAKE" --build "$TMP/build" --target sched_exit sched_exit_served >/dev/null \
   || fail "sched_exit build failed"
 
 APP="$TMP/build/user/apps/common/sched_exit/sched_exit"
 [ -x "$APP" ] || fail "sched_exit binary not produced at $APP"
+[ -x "${APP}_served" ] || fail "sched_exit_served binary not produced at ${APP}_served"
 
-# The reference run: the same image at one instance, so any difference below is
-# co-residence and nothing else.
-set +e
-KICKOS_SIM_INSTANCES=1 timeout "${SIM_TIMEOUT:-60}" "$APP" > "$TMP/one.log" 2>&1
-RC_ONE=$?
-KICKOS_SIM_INSTANCES="$INSTANCES" timeout "${SIM_TIMEOUT:-60}" "$APP" > "$TMP/many.log" 2>&1
-RC_MANY=$?
-set -e
+# One reference run at one instance into one.log, so any difference below is co-residence and nothing else,
+# and one at all of them into many.log.
+run_both() { # <image>
+    set +e
+    KICKOS_SIM_INSTANCES=1 timeout "${SIM_TIMEOUT:-60}" "$1" > "$TMP/one.log" 2>&1
+    RC_ONE=$?
+    KICKOS_SIM_INSTANCES="$INSTANCES" timeout "${SIM_TIMEOUT:-60}" "$1" > "$TMP/many.log" 2>&1
+    RC_MANY=$?
+    set -e
 
-if [ "$RC_ONE" -ge 124 ]; then
-    fail "the one-instance reference run timed out (rc=$RC_ONE)"
-fi
-if [ "$RC_MANY" -ge 124 ]; then
-    fail "the $INSTANCES-instance run timed out (rc=$RC_MANY)"
-fi
-if [ "$RC_MANY" -ne "$RC_ONE" ]; then
-    fail "status $RC_MANY at $INSTANCES instances, $RC_ONE at one: the same image ended differently"
-fi
+    if [ "$RC_ONE" -ge 124 ]; then
+        fail "the one-instance reference run timed out (rc=$RC_ONE)"
+    fi
+    if [ "$RC_MANY" -ge 124 ]; then
+        fail "the $INSTANCES-instance run timed out (rc=$RC_MANY)"
+    fi
+    if [ "$RC_MANY" -ne "$RC_ONE" ]; then
+        fail "status $RC_MANY at $INSTANCES instances, $RC_ONE at one: the same image ended differently"
+    fi
 
-# A shared arena, a shared capability slab and a shared sigaltstack all present as a fault
-# rather than as missing output, so this comes before the content checks.
-if grep -qE 'SIGSEGV|SIGILL|MPU FAULT|PANIC|KERNEL PANIC' "$TMP/many.log"; then
-    echo "--- offending output ---"
-    grep -E 'SIGSEGV|SIGILL|MPU FAULT|PANIC|KERNEL PANIC' "$TMP/many.log" | head -5
-    fail "a fault or panic during the $INSTANCES-instance run"
-fi
+    # A shared arena, a shared capability slab and a shared sigaltstack all present as a fault
+    # rather than as missing output, so this comes before the content checks.
+    if grep -qE 'SIGSEGV|SIGILL|FAULT|PANIC' "$TMP/many.log"; then
+        echo "--- offending output ---"
+        grep -E 'SIGSEGV|SIGILL|FAULT|PANIC' "$TMP/many.log" | head -5
+        fail "a fault or panic during the $INSTANCES-instance run"
+    fi
+}
+
+run_both "$APP"
 
 # Every line carries its instance, so the run splits cleanly even though the instances
 # interleave. An untagged line means output escaped the per-instance path.
@@ -112,4 +120,16 @@ while [ "$i" -lt "$INSTANCES" ]; do
 done
 
 echo "== $INSTANCES instances each ran identically to a one-instance run of the same image =="
+
+run_both "${APP}_served"
+# What a kernel writes itself carries its instance.
+sed -n 's/^\[0\] //p' "$TMP/many.log" > "$TMP/kernel.txt"
+grep -vxF -f "$TMP/kernel.txt" "$TMP/one.log" | sort | uniq -c \
+  | awk -v n="$INSTANCES" '{ $1 = $1 * n; print }' > "$TMP/ref.txt"
+[ -s "$TMP/ref.txt" ] || fail "the one-instance run printed nothing through its console program"
+grep -vE '^\[[0-9]+\] ' "$TMP/many.log" | sort | uniq -c | awk '{ $1 = $1; print }' > "$TMP/served.txt" || true
+if ! diff -u "$TMP/ref.txt" "$TMP/served.txt"; then
+    fail "the lines of $INSTANCES console programs are not those of one, $INSTANCES times"
+fi
+echo "== $INSTANCES instances each had a console program of their own =="
 echo "PASS: sim multi-instance"

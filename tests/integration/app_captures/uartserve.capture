@@ -24,12 +24,12 @@ entry 0x40800000
    heap    30 KiB available
    kstack  1184 B x 5 = 5920 B
 
+[uartserve] PASS bind (0)
 [uartserve] PASS open (57603)
 [uartserve] PASS write (7)
 [uartserve] PASS a rate past the divider refused (-95)
 [uartserve] PASS plain send (4)
 [uartserve] PASS flush (0)
-[uartserve] PASS bind (0)
 [uartserve] rx ready
 [uartserve] PASS read (0)
 [uartserve] PASS received and sent back (0)

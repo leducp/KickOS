@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// /dev/uart1 beside the console: served by the packaged UART driver, or, with UARTSERVE_OWN, driven by
+// /dev/uart1 beside the console: served by a UART driver, or, with UARTSERVE_OWN, driven by
 // this task itself. What the program says goes to stdout, and what it sends to the UART's own wire.
 // How many bytes it receives is for whoever holds the other end to judge: on a board with nothing wired
 // it receives none.
@@ -62,7 +62,17 @@ int main(int, char**)
     cfg.stop_bits = 1u;
     struct kos_uart uart = {};
 
-    int32_t rc = reach(&uart, &cfg);
+    int32_t rc = kos_notify_bind(kos_grant_notify("/init/events"));
+    verdict("bind", rc == 0, rc);
+#if UARTSERVE_CONSOLE
+    // -KOS_EBADF from the kernel's console.
+    rc = kos_console_flush(kos::after(std::chrono::seconds{5}));
+    verdict("the console served by its task", rc == 0, rc);
+#endif
+#if UARTSERVE_OWN
+    (void)kos_notify_wait(UART_EVENT, KOS_POLL, nullptr); // arms the line, ahead of the open
+#endif
+    rc = reach(&uart, &cfg);
     verdict("open", rc >= static_cast<int32_t>(BAUD - BAUD_OFF_BY) and rc <= static_cast<int32_t>(BAUD + BAUD_OFF_BY), rc);
     if (rc <= 0)
     {
@@ -83,9 +93,6 @@ int main(int, char**)
 #endif
     rc = kos_uart_flush(&uart);
     verdict("flush", rc == 0, rc);
-
-    rc = kos_notify_bind(kos_grant_notify("/init/events"));
-    verdict("bind", rc == 0, rc);
     kos::print("[uartserve] rx ready\n");
     uint8_t got[WANT] = {};
     uint32_t n = 0u;

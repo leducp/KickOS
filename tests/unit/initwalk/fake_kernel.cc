@@ -1096,6 +1096,11 @@ namespace fake
         g_config.console_drain = status;
     }
 
+    void set_console_full(uint32_t drains)
+    {
+        g_config.console_full = drains;
+    }
+
     int64_t stdout_object()
     {
         return g_stdout;
@@ -2400,6 +2405,11 @@ int32_t kos_call(kos_cap_t ep, void* buf, size_t send_len, size_t recv_cap, kos_
     {
         struct kos_uart_rsp rsp = {};
         rsp.status = g_config.console_drain;
+        if (g_config.console_full != 0u)
+        {
+            g_config.console_full--;
+            rsp.status = -KOS_EAGAIN;
+        }
         memcpy(buf, &rsp, sizeof(rsp));
         return finish(call, static_cast<int>(sizeof(rsp)));
     }

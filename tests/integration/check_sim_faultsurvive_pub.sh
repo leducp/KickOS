@@ -3,8 +3,8 @@
 # Copyright (c) 2026 Philippe Leduc
 #
 # Fault-isolation witness ON A PUBLISHED CONSOLE: run faultsurvive_published, whose composition
-# names the packaged simcon as stdout (a userspace driver owns the "wire"; see
-# system/driver/sim/simcon/simcon.cc), and require the `survive' arm to hold there too.
+# runs the uart program as stdout (a task owns the "wire"; see system/service/uart/uart.cc),
+# and require the `survive' arm to hold there too.
 #
 # The claim is ORDERING through the driver's own queue. The record is held whole for the driver
 # and handed to it either at once, popping it out of recv so main's later line parks in
@@ -29,9 +29,6 @@ OUT="$(timeout "${SIM_TIMEOUT:-30}" "$APP" 2>&1)"
 RC=$?
 set -e
 printf '%s\n' "$OUT"
-
-printf '%s\n' "$OUT" | grep -q '\[simcon\] driver up (host fd 1)' \
-  || fail "the console driver never reached the wire (service bring-up failed?)"
 
 # The arm logic is check_faultsurvive.sh's, so the record, the survivor line, their order and
 # the exit status are judged in one place. It re-runs the image, which is deterministic here.

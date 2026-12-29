@@ -8,13 +8,16 @@ stdout: /svc/console
 ends: main
 
 tasks:
-  - name: pl011uart
-    driver: pl011uart
+  - name: console
+    program: uart
+    args: [/dev/uart0, /svc/console]
     devices: [/raw/console]
-    lines: { irq: /raw/console/irq }
+    watches: [/dev/uart0]
     core: 0
     serves: /svc/console
     priority: 12
+    ceiling: 12
+    budgets: { threads: 1 }
 
   - name: main
     program: main

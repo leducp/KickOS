@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: CECILL-C
 # Copyright (c) 2026 Philippe Leduc
 
-add_subdirectory(simcon)
-add_subdirectory(simuart)
+kickos_add_class_engines(uart SOURCES uart_sim.cc REGDIR arch/sim)

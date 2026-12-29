@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: CECILL-C
 # Copyright (c) 2026 Philippe Leduc
 #
-# The init arm: the sink driver serves stdout and main serves an endpoint of its own, the two the
+# The init arm: the sink serves stdout and main serves an endpoint of its own, the two the
 # init's budget then holds.
 
 version: 1
@@ -10,9 +10,11 @@ ends: main
 
 tasks:
   - name: sink
-    driver: appsink
+    program: appsink
     serves: /svc/console
     priority: 12
+    ceiling: 12
+    budgets: { threads: 1 }
 
   - name: main
     program: main

@@ -35,7 +35,7 @@ enum kos_table_flags
 enum kos_table_task_flags
 {
     // The task that takes the console, a packaged driver or a program: the init hands it over ahead of the
-    // create, and drains it before the system ends.
+    // create, and drains it before the system ends. With ON_REQUEST its creator hands it over.
     KOS_TABLE_TASK_CONSOLE = 1 << 0,
     // A packaged driver whose ring block is uncached: the init self-grants it KOS_MEM_NOCACHE.
     KOS_TABLE_TASK_BLOCK_UNCACHED = 1 << 1,

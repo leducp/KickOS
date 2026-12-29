@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: CECILL-C
 # Copyright (c) 2026 Philippe Leduc
 #
-# The console's program told a UART the board does not have: it ends before it serves, and the init says so.
+# The uart program, as the console, told a UART the board does not have: it ends before it serves, and the init says so.
 
 version: 1
 stdout: /svc/console
@@ -9,21 +9,20 @@ ends: writer
 
 tasks:
   - name: console
-    program: progconsole_server
+    program: uart
     args: [/dev/uart9, /svc/console]
     stack: 8192
     priority: 12
     ceiling: 12
     core: 0
     devices: [/raw/console]
-    lines: { irq: /raw/console/global }
     watches: [/dev/uart0]
     serves: /svc/console
     restart: { max: 1 }
 
   - name: writer
     program: main
-    args: [write]
+    args: [/svc/console, write]
     stack: 8192
     priority: 2
     ceiling: 2

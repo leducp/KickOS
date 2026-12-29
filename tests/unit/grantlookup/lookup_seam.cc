@@ -3,6 +3,7 @@
 
 #include "lookup_seam.h"
 
+#include <kickos/driver/held_line.h>
 #include <kickos/driver/served.h>
 
 #include <kickos/sys/errno.h>
@@ -128,6 +129,12 @@ namespace seam
     {
         run_as(self);
         return kickos::driver::hold_endpoint(path);
+    }
+
+    uint16_t held_line(kos_self_t const* self, char const* device)
+    {
+        run_as(self);
+        return kickos::driver::held_line(device);
     }
 
     kos_cap_t grant_notify(kos_self_t const* self, char const* name)

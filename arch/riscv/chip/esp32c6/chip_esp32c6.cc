@@ -151,7 +151,7 @@ namespace
     constexpr uint32_t CONSOLE_TXFIFO_EMPTY_THRHD = 32;
 
     // The window arch_console_reclaim rewrites, and the one a userspace console driver is
-    // granted (c6uart). ONE constant: a reclaim reaching outside the window it reports would
+    // granted. ONE constant: a reclaim reaching outside the window it reports would
     // rewrite registers whose holder was never checked.
     constexpr uintptr_t CONSOLE_WIN_BASE = con::BASE;
     constexpr size_t CONSOLE_WIN_SIZE = KICKOS_BOARD_CONSOLE_SIZE;
@@ -440,8 +440,7 @@ console_tx_backend const* arch_console_tx_backend(int* irq_line)
     return &kickos::espuart::console::backend;
 }
 
-// The whole console UART block c6uart is granted; the IRQ thread holds the grant, not the service
-// thread whose death notes the console dead.
+// A thread of the dead driver's task may still hold this window past the task's end.
 void arch_console_reclaim_window(uintptr_t* base, size_t* size)
 {
     *base = CONSOLE_WIN_BASE;

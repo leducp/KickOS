@@ -7882,11 +7882,9 @@ namespace
     // Sim models a privileged-write register block to test allowlist and mask
     // checks. It cannot model the bus privilege rule, so use read-back to check
     // the helper's writes. Other than XMC4800, hardware targets return ENOTSUP.
-    // Keep candidate addresses, order, and PVS constants equal to sim.cc's
-    // SIM_PVREG_BASES, SIM_PVREG_WINDOW, and allowlist.
-    constexpr uintptr_t PVS_BASES[] = {
-        0x40000000u, 0x100000000ull, 0x400000000ull, 0x10000000000ull, 0x100000000000ull,
-    };
+    // Keep the PVS constants equal to sim.cc's SIM_PVREG_WINDOW and allowlist. The block's address is
+    // the chip file's, and a holder reaches it where kos_window_get says.
+    constexpr uintptr_t PVS_BASE = KICKOS_SELFTEST_DEV_BASE;
     constexpr uint32_t PVS_WIN = 0x10000u;       // the only DEV window shape the sim admits
     constexpr uint32_t PVS_REG = 0x010u;         // the masked entry, inside the window
     constexpr uint32_t PVS_UNLISTED = 0x014u;    // inside the window, not on the table
@@ -7906,14 +7904,16 @@ namespace
     constexpr unsigned PVS_BEYOND_OK = 1u << 7;     // tabled but uncontained: -KOS_EINVAL
     // Sim-only, so this byte costs no static RAM on a board with an arena floor.
     Atomic<unsigned char, Order::RELAXED> g_pvs{0};
-    void pvs_worker(void* arg)
+    void pvs_worker(void*)
     {
-        uintptr_t const PVS_BASE = reinterpret_cast<uintptr_t>(arg);
+        kos_window held = {};
+        if (kos_window_get(0, &held) != 0)
+        {
+            return;
+        }
         unsigned seen = PVS_RAN;
-        volatile uint32_t* const reg =
-            reinterpret_cast<volatile uint32_t*>(PVS_BASE + PVS_REG);
-        volatile uint32_t* const unlisted =
-            reinterpret_cast<volatile uint32_t*>(PVS_BASE + PVS_UNLISTED);
+        volatile uint32_t* const reg = reinterpret_cast<volatile uint32_t*>(held.base + PVS_REG);
+        volatile uint32_t* const unlisted = reinterpret_cast<volatile uint32_t*>(held.base + PVS_UNLISTED);
         if (kos_periph_reg_write(0, PVS_REG, PVS_IN) == 0)
         {
             seen |= PVS_STORE_OK;
@@ -7955,35 +7955,14 @@ namespace
     void t_periph_reg_write_mask()
     {
         TAP_ASK(.workers = 1);
-        // Try every candidate, in the sim's own order: exactly one is mapped, and which
-        // one depends on the host's address space, not on this test.
         kos::thread::Handle w;
         ArmHold hold;
         TAP_HOLD(hold.thread(&w));
-        for (uintptr_t b : PVS_BASES)
-        {
-            w = kos::thread::create(pvs_worker, reinterpret_cast<void*>(b), "pvsW", 10,
-                                    KOS_POLICY_FIFO, 0ns, nullptr, 0,
-                                    DeviceWindow(b, PVS_WIN).list(), 1, nullptr, 0,
-                                    KOS_AUTH_MEMORY);
-            if (w.valid())
-            {
-                break;
-            }
-            if (w.error() == -KOS_ENOMEM)
-            {
-                break; // thread pool, not the window: no later candidate can succeed
-            }
-        }
+        w = kos::thread::create(pvs_worker, nullptr, "pvsW", 10, KOS_POLICY_FIFO, 0ns, nullptr, 0,
+                                DeviceWindow(PVS_BASE, PVS_WIN).list(), 1, nullptr, 0, KOS_AUTH_MEMORY);
         if (not w.valid())
         {
-            // Fails rather than skips: the sim maps the block at one of PVS_BASES, so a
-            // refusal points at the grant path, the sim's mapping loop, or a drift between
-            // the two lists. A skip would fail the sim gate anyway
-            // (FAIL_REGULAR_EXPRESSION "# skipped: [1-9]").
-            tap::fail("no candidate DEV window at the sim's fake register block "
-                      "(last rc %d): PVS_BASES drifted from SIM_PVREG_BASES, or the "
-                      "host owns every candidate", w.error());
+            tap::fail("no DEV window at the sim's fake register block (rc %d)", w.error());
             return;
         }
         TAP_CHECK(hold.joined());
@@ -8008,9 +7987,8 @@ namespace
     constexpr unsigned WL_ADDR_OK = 1u << 2; // each window answers at its place, nothing past
 
     Atomic<unsigned char, Order::RELAXED> g_wl{0};
-    void wl_holder(void* arg)
+    void wl_holder(void*)
     {
-        uintptr_t const pv = reinterpret_cast<uintptr_t>(arg);
         unsigned seen = 0;
         if (kos_periph_reg_write(0, PVS_REG, PVS_IN) == 0)
         {
@@ -8024,8 +8002,8 @@ namespace
         kos_window first = {};
         kos_window second = {};
         kos_window none = {};
-        if (kos_window_get(0, &first) == 0 and first.base == pv and first.size == PVS_WIN
-            and kos_window_get(1, &second) == 0 and second.base == pv + PVS_WIN
+        if (kos_window_get(0, &first) == 0 and first.base != 0u and first.size == PVS_WIN
+            and kos_window_get(1, &second) == 0 and second.base == first.base + PVS_WIN
             and kos_window_get(2, &none) == -KOS_EBADF)
         {
             seen |= WL_ADDR_OK;
@@ -8047,13 +8025,12 @@ namespace
         (void)kos_reply_recv(KOS_REPLY_NONE, b, kos_call_lens_pack(0, sizeof(b)), &o);
         kos_exit(0); // holding the call, whose caller the teardown answers -KOS_EPIPE
     }
-    void wl_caller(void* arg) // caps: E(SIGNAL)@0
+    void wl_caller(void*) // caps: E(SIGNAL)@0
     {
-        uintptr_t const pv = reinterpret_cast<uintptr_t>(arg);
         char b[4] = {};
         g_wl_call = kos_call(child_cap(0), b, sizeof(b), sizeof(b), after_us(STALL_TOLERANT_US));
         auto const again = kos::thread::create(wl_noop, nullptr, "wlN", 10, KOS_POLICY_FIFO, 0ns,
-                                               nullptr, 0, DeviceWindow(pv, PVS_WIN).list(), 1);
+                                               nullptr, 0, DeviceWindow(PVS_BASE, PVS_WIN).list(), 1);
         g_wl_respawn = again.error();
         if (again.valid())
         {
@@ -8074,27 +8051,18 @@ namespace
         TAP_ASK(.workers = 2, .endpoints = 1);
         TAP_CHECK(kos_sem_init(&g_devhold, 0) == 0);
         g_wl = 0;
-        uintptr_t pv = 0;
-        for (uintptr_t b : PVS_BASES)
-        {
-            kos_window const dup[] = {DeviceWindow(b, PVS_WIN).w, DeviceWindow(b, PVS_WIN).w};
-            twice = kos::thread::create(wl_holder, nullptr, "wltwice", 10, KOS_POLICY_FIFO, 0ns,
-                                        nullptr, 0, dup, 2, nullptr, 0, KOS_AUTH_MEMORY);
-            if (twice.error() != -KOS_EINVAL)
-            {
-                pv = b; // the mapped candidate: every other one is unencodable
-                break;
-            }
-        }
+        kos_window const dup[] = {DeviceWindow(PVS_BASE, PVS_WIN).w, DeviceWindow(PVS_BASE, PVS_WIN).w};
+        twice = kos::thread::create(wl_holder, nullptr, "wltwice", 10, KOS_POLICY_FIFO, 0ns, nullptr, 0, dup, 2,
+                                    nullptr, 0, KOS_AUTH_MEMORY);
         TAP_CHECK(twice.error() == -KOS_EBUSY);
-        kos_window const both[] = {DeviceWindow(pv, PVS_WIN).w,
-                                   DeviceWindow(pv + PVS_WIN, PVS_WIN).w};
-        h = kos::thread::create(wl_holder, reinterpret_cast<void*>(pv), "wlboth", 10,
+        kos_window const both[] = {DeviceWindow(PVS_BASE, PVS_WIN).w,
+                                   DeviceWindow(PVS_BASE + PVS_WIN, PVS_WIN).w};
+        h = kos::thread::create(wl_holder, nullptr, "wlboth", 10,
                                 KOS_POLICY_FIFO, 0ns, nullptr, 0, both, 2, nullptr, 0,
                                 KOS_AUTH_MEMORY);
         TAP_CHECK(h.valid());
         second = kos::thread::create(wl_holder, nullptr, "wlsecond", 10, KOS_POLICY_FIFO, 0ns,
-                                     nullptr, 0, DeviceWindow(pv + PVS_WIN, PVS_WIN).list(), 1,
+                                     nullptr, 0, DeviceWindow(PVS_BASE + PVS_WIN, PVS_WIN).list(), 1,
                                      nullptr, 0, KOS_AUTH_MEMORY);
         TAP_CHECK(second.error() == -KOS_EBUSY);
         TAP_CHECK(kos_sem_post(&g_devhold) == 0);
@@ -8111,8 +8079,8 @@ namespace
         kos_cap_grant scaps[] = {{ep, EP_WAIT_ONLY}};
         kos_cap_grant ccaps[] = {{ep, EP_SIGNAL_ONLY}};
         sv = kos::thread::create(wl_server, nullptr, "wlS", 10, KOS_POLICY_FIFO, 0ns, nullptr, 0,
-                                 DeviceWindow(pv, PVS_WIN).list(), 1, scaps, 1, KOS_AUTH_MEMORY);
-        cl = kos::thread::create(wl_caller, reinterpret_cast<void*>(pv), "wlC", 12,
+                                 DeviceWindow(PVS_BASE, PVS_WIN).list(), 1, scaps, 1, KOS_AUTH_MEMORY);
+        cl = kos::thread::create(wl_caller, nullptr, "wlC", 12,
                                  KOS_POLICY_FIFO, 0ns, nullptr, 0, nullptr, 0, ccaps, 1,
                                  KOS_AUTH_MEMORY);
         TAP_CHECK(sv.valid() and cl.valid());
@@ -9344,7 +9312,6 @@ namespace
     // Whether the child answered `list` window by window and nothing past it.
     bool wg_answered(kos_window const* list, int n)
     {
-        bool const moved = KICKOS_HAVE_ASPACE;
         bool ok = g_wg.past == -KOS_EBADF and g_wg.bad_out == -KOS_EFAULT;
         for (int i = 0; i < n; i++)
         {
@@ -9357,6 +9324,8 @@ namespace
             }
             else
             {
+                // The sim's host places the device's registers.
+                bool const moved = KICKOS_HAVE_ASPACE or (KICKOS_ARCH_SIM and list[i].kind == KOS_WINDOW_DEVICE);
                 ok = ok and (got.base != list[i].base) == moved;
             }
         }
@@ -9416,16 +9385,9 @@ namespace
         kos_window first[] = {dev, mem};
         h = wg_spawn(wg_child, first, 2);
 #elif KICKOS_ARCH_SIM
+        dev = {PVS_BASE, PVS_WIN, KOS_WINDOW_DEVICE, 0};
         kos_window first[] = {dev, mem};
-        for (uintptr_t b : PVS_BASES)
-        {
-            first[0] = {b, PVS_WIN, KOS_WINDOW_DEVICE, 0};
-            h = wg_spawn(wg_child, first, 2);
-            if (h.valid())
-            {
-                break;
-            }
-        }
+        h = wg_spawn(wg_child, first, 2);
 #else
         constexpr uint32_t WIN = 0x100u;
         kos_window first[] = {dev, mem};
@@ -11198,8 +11160,15 @@ namespace
     }
 
 #if KICKOS_ARCH_SIM
-    void pvs_idle(void*)
+    // Where the block's first window is, for tasks that hold none of it.
+    uintptr_t volatile g_pvs_at = 0;
+    void pvs_at(void*)
     {
+        kos_window held = {};
+        if (kos_window_get(0, &held) == 0)
+        {
+            g_pvs_at = held.base;
+        }
     }
 
     // The fake register block answers only a holder of its window: a task holding none faults on
@@ -11207,22 +11176,15 @@ namespace
     void t_pvreg_unheld()
     {
         TAP_ASK(.workers = 1, .tasks = 1);
-        uintptr_t base = 0;
-        for (uintptr_t b : PVS_BASES)
-        {
-            kos::thread::Handle w;
-            ArmHold hold;
-            TAP_HOLD(hold.thread(&w));
-            w = kos::thread::create(pvs_idle, nullptr, "pvsI", 10, KOS_POLICY_FIFO, 0ns, nullptr,
-                                    0, DeviceWindow(b, PVS_WIN).list(), 1, nullptr, 0,
-                                    KOS_AUTH_MEMORY);
-            if (w.valid())
-            {
-                TAP_CHECK(hold.joined());
-                base = b;
-                break;
-            }
-        }
+        kos::thread::Handle w;
+        ArmHold hold;
+        TAP_HOLD(hold.thread(&w));
+        g_pvs_at = 0;
+        w = kos::thread::create(pvs_at, nullptr, "pvsA", 10, KOS_POLICY_FIFO, 0ns, nullptr, 0,
+                                DeviceWindow(PVS_BASE, PVS_WIN).list(), 1, nullptr, 0, KOS_AUTH_MEMORY);
+        TAP_CHECK(w.valid());
+        TAP_CHECK(hold.joined());
+        uintptr_t const base = g_pvs_at;
         TAP_CHECK(base != 0);
         if (base == 0)
         {

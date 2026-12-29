@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: CECILL-C
 # Copyright (c) 2026 Philippe Leduc
 #
-# The packaged simcon serving stdout with one restart, and main, which prints through each of its
+# testcon serving stdout for two lines, with one restart, and main, which prints through each of its
 # two instances and runs above the first while it serves.
 
 version: 1
@@ -9,16 +9,19 @@ stdout: /svc/console
 ends: main
 
 tasks:
-  - name: simcon
-    driver: simcon
+  - name: console
+    program: testcon
+    args: [/svc/console, "2"]
     serves: /svc/console
     priority: 12
+    ceiling: 12
+    budgets: { threads: 1 }
     restart: { max: 1 }
 
   - name: main
-    program: conrestart
+    program: main
     priority: 2
     ceiling: 13
     uses: [{ path: /svc/console, rights: [write] }]
-    watches: [simcon]
+    watches: [console]
     authority: [memory, system, tasks]

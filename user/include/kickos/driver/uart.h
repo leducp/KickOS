@@ -18,13 +18,13 @@
 // A task may hold several channels open at once, of both kinds, each through its own kos_uart: no
 // state is kept outside that object.
 //
-// ONE ENGINE PER IMAGE. The chip's packaged UART driver carries the opens and the engine, which a program
+// ONE ENGINE PER IMAGE. The chip's UART library carries the opens and the engine, which a program
 // links by naming the class (kickos_link_class_backends). The connect and the calls are in the user
 // library, so a program that only connects names nothing, and runs on a chip with no UART engine too.
 //
 // THE CLASS MOVES BYTES AND NOTHING ELSE. CRLF expansion, retry-on-full and the console's
-// line discipline belong to each consumer: <kickos/sys/uart_service.h> for the service
-// route, kernel/init/console.cc for the panic route.
+// line discipline belong to each consumer: system/service/uart for the
+// service route, kernel/init/console.cc for the panic route.
 //
 // READ AND WRITE NEVER WAIT FOR THE LINE AND OWN NO BUFFER. Each carries an explicit length and
 // returns what actually moved, so a short transfer is the ordinary case and the retry policy
@@ -73,8 +73,8 @@ extern "C"
         uint8_t parity; // enum kos_uart_parity
         uint8_t stop_bits;
         uint8_t rsv; // reserved zero
-        // Which of its device's lines the engine routes its events onto, for an engine that can.
-        // Not used on a served UART.
+        // Which of its device's lines the engine routes its events onto, for an engine that can (the
+        // XMC4800's). 0: the first of them the task holds. Not used on a served UART.
         uint16_t line_index;
     };
 
@@ -104,6 +104,12 @@ extern "C"
     // The board device of that name gives the raw device, and the caller's grant of that device the window
     // (kos_grant_mmio). NOTHING ELSE IS TRIED: a UART of that name another task serves is
     // kos_uart_connect's.
+    //
+    // OPEN THE INTERRUPT FIRST, THEN THE UART. A line the composition gives the task is claimed and not yet
+    // armed: the first wait arms it, and drops what an edge line raised before. So a program that waits
+    // for its UART binds its notification, waits once with KOS_POLL, which returns at once, and then calls
+    // kos_uart_open, which enables the UART. From there the kernel keeps every interrupt until a wait takes
+    // it. In the other order a byte that came between the two raises an interrupt the first wait drops.
     //
     // Returns THE BAUD THE CHANNEL IS ACTUALLY RUNNING AT as a STRICTLY POSITIVE value, or a
     // negative kos_errno. 0 IS NEITHER: a divisor whose achieved rate truncates to zero is
@@ -165,8 +171,7 @@ extern "C"
     // is a break, counted in stats.rx_framing where the engine measures it.
     //
     // cfg->stats is validated ONCE here and never again: a consumer that wants no counters
-    // supplies a private struct rather than a null pointer. A packaged driver points it at
-    // its ring block, where the counters outlive the driver thread. AN ACCEPTED OPEN
+    // supplies a private struct rather than a null pointer. AN ACCEPTED OPEN
     // ADDS TO stats->measured THE RECEIVE COUNTERS ITS CONTROLLER CAN MEASURE
     // (kos_uart_stats_measure); a refused one adds none.
     //
@@ -178,12 +183,11 @@ extern "C"
     int32_t kos_uart_open(struct kos_uart* u, char const* name,
                           struct kos_uart_config const* cfg);
 
-    // kos_uart_open for a thread handed its window by its spawn, as every packaged driver's
-    // is. `window` is the place of the channel's device window in the calling thread's spawn list, as
-    // kos_window_get takes it. `device` is that window's /raw path,
-    // which finds the first board device over it, or the board device's own /dev name, -KOS_ENOENT
-    // where an engine that routes pins finds no such name; null for a device no board entry wires. A
-    // packaged driver has the /raw path alone.
+    // kos_uart_open for a thread handed its window by its spawn. `window` is the place of the channel's
+    // device window in the calling thread's spawn list, as kos_window_get takes it. `device` is that
+    // window's /raw path, which finds the first board device over it, or the board device's own /dev
+    // name, -KOS_ENOENT where an engine that routes pins finds no such name; null for a device no board
+    // entry wires.
     int32_t kos_uart_open_window(struct kos_uart* u, uint32_t window, char const* device,
                                  struct kos_uart_config const* cfg);
 
@@ -216,6 +220,7 @@ extern "C"
     //   -KOS_EIO      a reply that is not one of the protocol's.
     //   What the service's engine answers for the setting, -KOS_ENOTSUP and -KOS_EBUSY among them, as for
     //   kos_uart_open. -KOS_ENOTSUP is also a line with no rate at all, a USB console's.
+    //   -KOS_EAGAIN   another setting asked while too many drains and settings wait in the service already.
     //   What kos_call answers, -KOS_ECONNREFUSED for a dead service among them.
     //
     // A refusal but one for a null argument leaves the handle closed.
@@ -285,7 +290,8 @@ extern "C"
     int32_t kos_uart_write(struct kos_uart* u, unsigned char const* src, uint32_t n);
 
     // Wait until the transmit path has drained, then return 0. -KOS_EBUSY when the backend's
-    // own bound expired with bytes still in flight. On a served UART (KOS_UART_DRAIN) it covers every
+    // own bound expired with bytes still in flight, and on a served UART -KOS_EAGAIN at once where too
+    // many drains and settings wait in the service already. On a served UART (KOS_UART_DRAIN) it covers every
     // byte the service took before it, any client's, the service's queue included, and is refused
     // as a write is.
     //

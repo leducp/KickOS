@@ -1,0 +1,39 @@
+# SPDX-License-Identifier: CECILL-C
+# Copyright (c) 2026 Philippe Leduc
+#
+# testcon serving stdout with no restart, which gives up its endpoint first and its registers last, and main, which watches its death.
+
+version: 1
+stdout: /svc/console
+ends: main
+
+shared:
+  - name: /shm/release # main sets it, for testcon to end
+    size: 64
+    cache: cached
+
+tasks:
+  - name: console
+    program: testcon
+    args: [/svc/console, "1", hold]
+    devices: [/raw/console]
+    serves: /svc/console
+    maps: { /shm/release: ro }
+    priority: 12
+    ceiling: 12
+
+  - name: main
+    program: main
+    priority: 2
+    ceiling: 10
+    uses: [{ path: /svc/console, rights: [write] }]
+    maps: { /shm/release: rw }
+    watches: [console]
+    authority: [memory, system, tasks]
+
+  # Started by main once the console's receiver is gone; it faults at once.
+  - name: dfault
+    program: drvdeath_fault
+    priority: 9
+    ceiling: 9
+    start: on_request

@@ -608,7 +608,7 @@ class Generated(unittest.TestCase):
         for line in ("{97u, 0x200u, 0x0u, INPUT_SELECT_NONE, nullptr}, /* PTD1 alt2: dspi0.sck */",
                      "{99u, 0x200u, 0x0u, INPUT_SELECT_NONE, nullptr}, /* PTD3 alt2: dspi0.sin */",
                      "spi0_chip_selects[] = {\n        {68u, 0x0u, 0x0u, INPUT_SELECT_NONE, nullptr}, /* PTC4 */",
-                     '{"/dev/spi0", "/raw/dspi0", spi0_pins, 3u, spi0_chip_selects, 1u},', "device_count = 2u;",
+                     '{"/dev/spi0", "/raw/dspi0", spi0_pins, 3u, spi0_chip_selects, 1u},', "device_count = 3u;",
                      "gpio0_pins[] = {\n        {53u, 0x0u, 0x0u, INPUT_SELECT_NONE, nullptr}, /* PTB21 */",
                      '{"/dev/gpio0", "/raw/gpio/1", gpio0_pins, 1u, nullptr, 0u},',
                      "namespace kickos::mk64f::board", "and platform/mk64f/frdmk64f.yaml"):
@@ -752,7 +752,10 @@ class Generated(unittest.TestCase):
                 if entry.device_class == "gpio":
                     continue
                 for index, pin in enumerate(entry.pins):
-                    word = chip.device_route(part, entry, index)[2]
+                    selector, _, word = chip.device_route(part, entry, index)
+                    # The peripheral picks its input, and the pad is any input's.
+                    if selector == "in":
+                        continue
                     reached = []
                     for place, mux in enumerate(muxes):
                         value = routed(mux, word)
@@ -1001,7 +1004,7 @@ class Generated(unittest.TestCase):
         text = chip.generate(self.view(os.path.join(PLATFORM, "rx72m", "rx72m.yaml"), "rxv3"))["board_devices.h"]
         for line in ("{17u, 0x130Fu, 0x200u, INPUT_SELECT_NONE, \"scl\"}, /* P21 psel15: riic1.scl, drive 1 */",
                      "{16u, 0x130Fu, 0x200u, INPUT_SELECT_NONE, \"sda\"}, /* P20 psel15: riic1.sda, drive 1 */",
-                     '{"/dev/i2c0", "/raw/riic1", i2c0_pins, 2u, nullptr, 0u},', "device_count = 2u;",
+                     '{"/dev/i2c0", "/raw/riic1", i2c0_pins, 2u, nullptr, 0u},', "device_count = 3u;",
                      "namespace kickos::rx::board"):
             with self.subTest(line=line):
                 self.assertIn(line, text)

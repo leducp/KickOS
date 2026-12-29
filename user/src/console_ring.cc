@@ -116,46 +116,14 @@ uint32_t flush(struct kos_byte_ring* tx, Atomic<uint32_t, Order::RELAXED> const*
 {
     for (uint32_t i = 0; i < KOS_CONSOLE_FLUSH_MAX; i++)
     {
-        uint32_t left = kos_byte_ring_used(tx);
-        if (inflight != nullptr)
-        {
-            left += *inflight;
-        }
-        if (left == 0u)
+        if (kos_byte_ring_used(tx) + *inflight == 0u)
         {
             return 0;
         }
         (void)kos_notify(KOS_CONSOLE_CAP_DOORBELL);
         kos::sleep_for(KOS_CONSOLE_FLUSH_SLEEP);
     }
-    uint32_t left = kos_byte_ring_used(tx);
-    if (inflight != nullptr)
-    {
-        left += *inflight;
-    }
-    return left;
-}
-
-uint32_t push_all(struct kos_byte_ring* tx, struct kos_uart_stats* stats,
-                         uint8_t const* p, uint32_t n)
-{
-    uint32_t off = tx_write(tx, stats, p, n);
-    while (off < n)
-    {
-        kos::sleep_for(KOS_CONSOLE_FLUSH_SLEEP);
-        off += tx_write(tx, stats, p + off, n - off);
-    }
-    return off;
-}
-
-uint32_t push_some(struct kos_byte_ring* tx, struct kos_uart_stats* stats,
-                          uint8_t const* p, uint32_t n, uint32_t mode)
-{
-    if ((mode & static_cast<uint32_t>(KOS_UART_F_NONBLOCK)) != 0u)
-    {
-        return tx_write(tx, stats, p, n);
-    }
-    return push_all(tx, stats, p, n);
+    return kos_byte_ring_used(tx) + *inflight;
 }
 
 uint32_t cook_crlf(uint8_t const* in, uint32_t in_n, uint8_t* out,
@@ -188,15 +156,14 @@ uint32_t cook_crlf(uint8_t const* in, uint32_t in_n, uint8_t* out,
     return c;
 }
 
-uint32_t write_console(struct kos_byte_ring* tx, struct kos_uart_stats* stats,
-                             uint8_t const* p, uint32_t n, uint32_t mode)
+uint32_t write_console(struct kos_byte_ring* tx, struct kos_uart_stats* stats, uint8_t const* p, uint32_t n)
 {
 #if KICKOS_CONSOLE_CRLF
     // n == 0 must reach the pump in BOTH postures: the doorbell count must not depend on
     // the CRLF posture.
     if (n == 0u)
     {
-        return push_some(tx, stats, p, 0u, mode);
+        return tx_write(tx, stats, p, 0u);
     }
     uint8_t cooked[KOS_CONSOLE_COOK_CHUNK];
     uint32_t in_done = 0;
@@ -205,7 +172,7 @@ uint32_t write_console(struct kos_byte_ring* tx, struct kos_uart_stats* stats,
         uint32_t take = 0;
         uint32_t const c =
             cook_crlf(p + in_done, n - in_done, cooked, KOS_CONSOLE_COOK_CHUNK, &take);
-        if (push_some(tx, stats, cooked, c, mode) < c)
+        if (tx_write(tx, stats, cooked, c) < c)
         {
             return in_done;
         }
@@ -213,7 +180,7 @@ uint32_t write_console(struct kos_byte_ring* tx, struct kos_uart_stats* stats,
     }
     return n;
 #else
-    return push_some(tx, stats, p, n, mode);
+    return tx_write(tx, stats, p, n);
 #endif
 }
 

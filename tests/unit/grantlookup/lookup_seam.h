@@ -62,11 +62,12 @@ namespace seam
 
     // The table record named `name`, which must exist.
     kos_self_t const* task(char const* name);
-    // The lookups of <kickos/sys.h> and <kickos/driver/served.h> as the task `self` runs them, none for a null `self`.
+    // The lookups of <kickos/sys.h>, <kickos/driver/served.h> and <kickos/driver/held_line.h> as the task `self` runs them, none for a null `self`.
     kos_cap_t grant_endpoint(kos_self_t const* self, char const* name);
     kos_cap_t grant_notify(kos_self_t const* self, char const* name);
     int32_t served_endpoint(kos_self_t const* self, char const* path);
     kos_cap_t hold_endpoint(kos_self_t const* self, char const* path);
+    uint16_t held_line(kos_self_t const* self, char const* device);
     kos_cap_t grant_watcher(kos_self_t const* self, uint32_t i, uint32_t* badge);
     kos_window_t grant_mmio(kos_self_t const* self, char const* name);
     kos_window_t grant_mem(kos_self_t const* self, char const* name);

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: CECILL-C
 # Copyright (c) 2026 Philippe Leduc
 #
-# Node 2's standard output through pl011uart, on the UART the partition gives its kernel.
+# Node 2's standard output through the uart program, on the UART the partition gives its kernel.
 
 version: 1
 board: qemu-arm64
@@ -11,11 +11,14 @@ heap: 16384
 
 tasks:
   - name: console
-    driver: pl011uart
+    program: uart
+    args: [/dev/uart1, /svc/console]
     devices: [/raw/console]
-    lines: { irq: /raw/console/global }
+    watches: [/dev/uart1]
     serves: /svc/console
+    stack: 12288
     priority: 12
+    ceiling: 12
 
   - name: main
     program: main

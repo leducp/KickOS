@@ -301,14 +301,9 @@ What the steps M11.8.6 to M11.9.3 of `roadmap.md` still have to settle.
 - [ ] **The USB CDC console's identity has no override.** `user/include/kickos/sys/usb_cdc.h` fixes
       VID:PID 1209:0001, a test pair. A product needs its own VID, PID and strings, by Kconfig or by
       the composition.
-- [ ] **A blocking console write on a full ring polls at 10 kHz.** `push_all` in
-      `user/src/console_ring.cc` sleeps `KOS_CONSOLE_FLUSH_SLEEP` and rings the doorbell on every
-      retry. Add a word the IRQ thread wakes once it has made room, and park on it.
-- [ ] **`KOS_UART_DRAIN` holds the console service for the whole flush bound.**
-      `user/include/kickos/sys/console_service.h` runs the flush inline, so one drain (about 200 ms on
-      USB CDC with no reading host) parks every other client, and any write holder can repeat it. A server
-      may keep a call's reply address and go on receiving: keep the drain's, and answer it once the ring
-      is drained or at the bound.
+- [ ] **The packaged USB console drivers serve nobody else during a drain**
+      (`user/include/kickos/sys/console_service.h`), about 200 ms with no reading host. The
+      `uart` program does not. It goes with the last of these drivers.
 
 ## C library and C++ runtime
 
@@ -416,9 +411,6 @@ listed only for what no emulator and no host test shows.
       `GPIORIS` latches an edge that `GPIOIE` masks, which the emulator alone shows.
 - [ ] **By eye, the terminal panic's LED blink:** teensy41, esp32-wroom, esp32c6-wroom, xmc4800-relax,
       f411disco, blackpill, and picopi on an official Pico (the bench's clone has no LED on GPIO25).
-- [ ] **The console driver's bring-up line with no client writing** (`uartquiet`): every board with a
-      UART console driver but rx72m, xmc4800-relax, esp32c6-wroom, esp32-wroom, f411disco, frdmk64f and
-      picopi.
 - [ ] **The USB console of teensy41 under the current driver class** (`usbcdcwit`,
       `wallclock_usb`), opening its device by window place.
 - [ ] **A rate at each end of the divisor's range**, on every UART engine that programs one.
@@ -456,19 +448,19 @@ listed only for what no emulator and no host test shows.
       (RP2350) and PRIMASK 0. A second banner passes. A control image does the same after moving clk_sys to
       clk_ref by hand: silence counts against the PLL's reset only where the control prints its banner.
 - [ ] **On the RP parts a crystal that never starts leaves the console garbled.** clk_peri then runs off
-      the ring oscillator while `uart_frame_set` programs the crystal's divisors, and `pl011uart`
+      the ring oscillator while `uart_frame_set` programs the crystal's divisors, and the UART engine
       refuses its open.
 - [ ] A J-Link finds the debug port of a running KickOS and cannot power it up, so a reflash needs
       a power cycle into BOOTSEL. The cause is unknown; that both cores asleep gate the debug bus is a
       guess.
-- [ ] Under `pl011uart`: the flush asleep on BUSY, and stick parity. QEMU's PL011 never sets BUSY.
+- [ ] On the PL011: the flush asleep on BUSY, and stick parity. QEMU's PL011 never sets BUSY.
 - [ ] A driver granted UART1 echoing bytes through a loopback wire: its reset released by
       `kos_periph_enable`, its clock from `kos_periph_clock_hz`.
 
 ### RP2350 (pizero2350)
 
 - [ ] pizero2350-amp2: node 1 faulting on the UART that ACCESSCTRL gives to node 0. No composition puts
-      `pl011uart` on a node of that partition yet.
+      the `uart` program on a node of that partition yet.
 - [ ] **One boot in several hundred ran 4 to 5 times slower**, its baud rate and sleeps right, and never
       again. The first suspect is the flash read mode the boot ROM settles on by trial: EBh, BBh, 0Bh
       and 03h at divisor 3, then at 6, 12 and 24 (datasheet 5.2.7, Table 452). A PLL_SYS that never locks
@@ -597,8 +589,7 @@ listed only for what no emulator and no host test shows.
       fewer could be luck.
 - [ ] A rate above pclk/16 (OVER8), and a parity error the transmit path meets.
 - [ ] blackpill, no capture since its probe failed: the clock bring-up reaching the PLL, a whole last
-      line of a panic dump, `rebootdemo` through AIRCR, and the console handover with a selftest under
-      `f4uartirq`.
+      line of a panic dump, `rebootdemo` through AIRCR, and the console handover with `selftest_uart`.
 
 ### RX72M (rx72m)
 
@@ -872,9 +863,6 @@ Owed to a real part:
       the RX72M console must write itself, no read-back wait on the RX CMTW start bit, the MPU before
       the cache on the RT1062, the TOR entry in place of an all-ones NAPOT on the ESP32-C6, and the
       GPIO-matrix half of that chip's pin mux refusals. Each wants a test where a host can hold it.
-- [ ] **The sim's fake register bases are written twice:** `SIMCON_WIN_BASES`
-      (`system/driver/sim/simcon/simcon.cc`) copies `SIM_PVREG_BASES` (`arch/sim/sim.cc`), order
-      included, with no check.
 - [ ] **On the sim a raw mutex call on an unmapped word kills the host process** (`word_on_host` in
       `kernel/syscall/word.cc`). Every other pointer syscall there refuses host memory.
 - [ ] **On the multi-instance sim a static mutex word contended across instances** resolves another

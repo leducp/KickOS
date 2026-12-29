@@ -5,7 +5,7 @@
 
 extern "C"
 {
-    int xmcuartirq_console_start(struct kos_driver_start const*)
+    int packcon_start(struct kos_driver_start const*)
     {
         return -1;
     }

@@ -14,6 +14,7 @@ console:
 
 devices:
   /dev/gpio0: { device: /raw/gpio_data/2, pins: [PC13] } # the LED
+  /dev/uart0: { device: /raw/usart2, pins: { tx: PA2, rx: PA3 } } # the console
 
 leds:
   led: { pin: PC13, active: low, diagnostic: true }

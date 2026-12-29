@@ -22,6 +22,33 @@ namespace
         EXPECT_EQ(kos_byte_ring_space(&r), 3u);
     }
 
+    // Where the bytes wrap, the front is the first piece, and the rest once it is dropped.
+    TEST(ByteRing, the_front_is_one_piece_of_the_oldest_bytes)
+    {
+        unsigned char buf[8];
+        struct kos_byte_ring r;
+        kos_byte_ring_init(&r, buf, sizeof(buf));
+        uint32_t n = 9u;
+        (void)kos_byte_ring_front(&r, &n);
+        EXPECT_EQ(n, 0u);
+        ASSERT_EQ(kos_byte_ring_push(&r, SRC, 4), 4u);
+        ASSERT_EQ(kos_byte_ring_push(&r, SRC, 2), 2u);
+        kos_byte_ring_drop(&r, 5u);
+        ASSERT_EQ(kos_byte_ring_push(&r, SRC, 4), 4u);
+
+        unsigned char const* front = kos_byte_ring_front(&r, &n);
+        ASSERT_EQ(n, 3u);
+        EXPECT_EQ(front[0], 'b');
+        EXPECT_EQ(front[1], 'a');
+        EXPECT_EQ(front[2], 'b');
+        EXPECT_EQ(kos_byte_ring_used(&r), 5u) << "the front was taken";
+        kos_byte_ring_drop(&r, n);
+        front = kos_byte_ring_front(&r, &n);
+        ASSERT_EQ(n, 2u);
+        EXPECT_EQ(front[0], 'c');
+        EXPECT_EQ(front[1], 'd');
+    }
+
     TEST(ByteRing, a_full_ring_accepts_short_rather_than_failing_or_dropping)
     {
         unsigned char buf[8];

@@ -19,7 +19,7 @@ from kickos_compose.manifest import read_manifest
 from kickos_compose.subset import File, Report
 from kickos_compose.__main__ import REFUSED
 from test_arms import (
-    ARM64_AMP, ARM64_PAIR, ARM64_PROGRAM_CONSOLE, C6_AMP, C6_MANIFEST, C6_PAIR, CONSOLE_DRIVER, FAR_STDOUT, IMX_MANIFEST, IMX_SYSTEM,
+    ARM64_AMP, ARM64_OWN_UART, ARM64_PAIR, ARM64_PROGRAM_CONSOLE, C6_AMP, C6_MANIFEST, C6_PAIR, CONSOLE_DRIVER, FAR_STDOUT, IMX_MANIFEST, IMX_SYSTEM,
     K64F_MANIFEST, LOCAL, LONE,
     MANIFESTS, ON_REQUEST, ON_REQUEST_SERVING, PIN_SYNC, PLAIN_DRIVER, PLATFORM, PORTS, REGION_POOLS, RIGHTS_HEADER, RIGHT_BITS, RP_AMP,
     RP_CONSOLES, RP_MANIFEST, RP_OWN_CONSOLE, RP_PAIR, RP_WATCHER, CLIENT_BITS, SELECT_BITS, SINK_REQUEST, SYSTEMS, TREE, XMC_HOSTED,
@@ -30,6 +30,23 @@ from test_arms import (
 
 sys.path.insert(0, os.path.join(TREE, "tools", "manifest"))
 import genmanifest  # noqa: E402
+
+RX_UART_SYSTEM = """version: 1
+board: rx72m
+stdout: /svc/console
+ends: never
+heap: 0
+tasks:
+  - name: console
+    program: uart
+    args: [/dev/uart0, /svc/console]
+    stack: 2048
+    priority: 12
+    ceiling: 12
+    devices: [/raw/console]
+    watches: [/dev/uart0]
+    serves: /svc/console
+"""
 
 
 class Emitted(unittest.TestCase):
@@ -103,7 +120,7 @@ class Emitted(unittest.TestCase):
         self.assertEqual(refusals, [])
         console, spi = table.tasks[0], table.tasks[1]
         self.assertEqual((console.entry, console.driver, spi.entry, spi.driver),
-                         ("xmcuartirq_console_start", 1, "xmc_spi0_start", 0))
+                         ("packcon_start", 1, "xmc_spi0_start", 0))
         self.assertEqual((console.stack, console.cap_grant_count, spi.cap_grant_count), (0, 4, 4))
         grants = self.grants_of(table, "spi0")
         self.assertEqual([(g.kind, g.name, g.path, g.cap_slot) for g in grants],
@@ -115,7 +132,7 @@ class Emitted(unittest.TestCase):
         console_caps = [(g.kind, g.cap_slot, g.badge) for g in self.grants_of(table, "console") if g.cap_slot is not None]
         self.assertEqual(sorted(console_caps, key=lambda cap: cap[1]),
                          [("notification", 0, 0), ("line", 1, 0), ("endpoint_serve", 2, 0), ("notification", 3, 2)])
-        self.assertEqual(table.externs[:2], [("xmcuartirq_console_start", "driver"), ("xmc_spi0_start", "driver")])
+        self.assertEqual(table.externs[:2], [("packcon_start", "driver"), ("xmc_spi0_start", "driver")])
         source = emit.render(table, "xmc4800-relax.yaml")
         self.assertIn("{ .kind = KOS_DECL_LINE, .line = 85, .line_index = 1 }", source)
         # The ready endpoint, by its place in the create's list, which is its place in the layout.
@@ -134,7 +151,6 @@ class Emitted(unittest.TestCase):
 
     def test_a_program_stdout_names_takes_the_console(self):
         for edits, console in ((ARM64_PROGRAM_CONSOLE, True), ([ARM64_PROGRAM_CONSOLE[1], ("/raw/console]", "/raw/uart1]"),
-                                                                ("/raw/console/global", "/raw/uart1/global"),
                                                                 ("[/dev/uart0]", "[/dev/uart1]")], False)):
             with self.subTest(console=console):
                 refusals, table, path, manifest = self.table("qemu-arm64.yaml", edits)
@@ -149,9 +165,9 @@ class Emitted(unittest.TestCase):
                 self.assertIn("set(KICKOS_COMPOSE_DRIVERS \"\")\n", fragment)
 
     def test_a_console_on_the_usb_device_controller_of_a_usb_driver_is_one_whoever_serves_it(self):
-        usb = [("    usb_device: false\n    start: xmcuartirq_console_start\n",
-                "    usb_device: true\n    device: /raw/usic0/ch0\n    start: xmcuartirq_console_start\n")]
-        program = [("    driver: xmcuartirq\n", "    program: uart\n    stack: 2048\n    ceiling: 12\n")]
+        usb = [("    usb_device: false\n    start: packcon_start\n",
+                "    usb_device: true\n    device: /raw/usic0/ch0\n    start: packcon_start\n")]
+        program = [("    driver: packcon\n", "    program: uart\n    stack: 2048\n    ceiling: 12\n")]
         for edits, manifest_edits, answer in (([], [], False), ([], usb, True), (program, [], False), (program, usb, True)):
             with self.subTest(edits=edits, manifest=manifest_edits):
                 refusals, table, path, manifest = self.table("xmc4800-relax.yaml", edits, manifest_edits)
@@ -217,8 +233,8 @@ class Emitted(unittest.TestCase):
 
     def test_the_catalogue_is_written_by_name(self):
         entry = dict((field, field) for field in genmanifest.DRIVER_FIELDS)
-        written = genmanifest.catalogue({"xmcuartirq": entry, "xmcssc": entry, "f4uartirq": entry})
-        self.assertEqual(list(written), ["f4uartirq", "xmcssc", "xmcuartirq"])
+        written = genmanifest.catalogue({"packcon": entry, "xmcssc": entry, "f4uartirq": entry})
+        self.assertEqual(list(written), ["f4uartirq", "packcon", "xmcssc"])
 
     def test_a_region_past_32_bits_emits_nothing(self):
         refusals, table, path, manifest = self.table("qemu-arm64.yaml", [("    size: 64\n", "    size: 0xFFFFF001\n")])
@@ -258,7 +274,7 @@ class Emitted(unittest.TestCase):
         refusals, table, path, manifest = self.table(
             "xmc4800-relax.yaml", [("    watches: [spi0, sensor]\n", "    watches: [spi0, /svc/console]\n"
                                        "    uses: [{ path: /svc/console, rights: [read] }]\n")],
-            [("    start: xmcuartirq_console_start\n", "    start: xmcuartirq_console_start\n    events: true\n")])
+            [("    start: packcon_start\n", "    start: packcon_start\n    events: true\n")])
         self.assertEqual(refusals, [])
         self.assertEqual(sorted((g.cap_slot, g.kind, g.name, g.badge) for g in self.grants_of(table, "console")
                                 if g.cap_slot is not None),
@@ -281,6 +297,62 @@ class Emitted(unittest.TestCase):
                          [("alarm", 0), ("irq", 1)])
         entry = table.tasks[0]
         self.assertEqual(table.refs[entry.first_watch:entry.first_watch + entry.watch_count], [0])
+
+    def lines_of(self, table, task):
+        return [(g.name, g.line, g.line_index, g.flags, g.badge) for g in self.grants_of(table, task) if g.kind == "line"]
+
+    def test_a_watched_device_gives_every_line_its_chip_file_states(self):
+        refusals, table, path, manifest = self.table("qemu-arm64.yaml", [ARM64_OWN_UART])
+        self.assertEqual(refusals, [])
+        self.assertEqual(self.lines_of(table, "sensor"), [("/raw/uart1/global", 40, 0, ["level"], 1)])
+        grants = [("  KICKOS_MAX_SPAWN_GRANTS: 6\n", "  KICKOS_MAX_SPAWN_GRANTS: 9\n")]
+        held = ("    watches: [spi0, sensor]\n", "    devices: [/raw/usic1/ch1]\n    watches: [sensor, /raw/usic1/ch1]\n")
+        refusals, table, path, manifest = self.table("xmc4800-relax.yaml", [held], grants)
+        self.assertEqual(refusals, [])
+        self.assertEqual(self.lines_of(table, "health"),
+                         [("/raw/usic1/sr%d" % k, 90 + k, k, [], 2) for k in range(6)])
+        self.assertEqual(table.tasks[4].cap_grant_count, 7)
+
+    def test_the_lines_a_task_names_of_a_watched_device_are_all_it_gets(self):
+        held = ("    watches: [spi0, sensor]\n", "    devices: [/raw/usic1/ch1]\n    watches: [sensor, /raw/usic1/ch1]\n"
+                "    lines: { rx: /raw/usic1/sr2, tx: /raw/usic1/sr4 }\n")
+        refusals, table, path, manifest = self.table("xmc4800-relax.yaml", [held])
+        self.assertEqual(refusals, [])
+        self.assertEqual(self.lines_of(table, "health"), [("rx", 92, 2, [], 2), ("tx", 94, 4, [], 2)])
+        # A line of another device leaves the watched one's alone.
+        refusals, table, path, manifest = self.table(
+            "qemu-arm64.yaml", [ARM64_OWN_UART, ("    watches: [/dev/uart1]\n", "    watches: [/dev/uart1]\n    lines: { irq: /raw/rtc/alarm }\n")])
+        self.assertEqual(refusals, [])
+        self.assertEqual(self.lines_of(table, "sensor"),
+                         [("/raw/uart1/global", 40, 0, ["level"], 1), ("irq", 34, 0, ["level"], 0)])
+
+    def test_the_lines_of_an_instance_are_its_own(self):
+        # Eight instances share a page there, so the window is refused, and the lines are given all the same.
+        edits = [("    devices: [/raw/rtc]\n", "    devices: [/raw/virtio/3]\n    watches: [/raw/virtio/3]\n"
+                  "    lines: { other: /raw/virtio/4/irq }\n    accepts: [bus_master]\n")]
+        with mock.patch.object(composition, "check_encoding"), mock.patch.object(composition, "check_enforcement"), \
+             mock.patch.object(composition, "check_memory_type"):
+            refusals, table, path, manifest = self.table("qemu-arm64.yaml", edits)
+        self.assertEqual(refusals, [])
+        self.assertEqual(self.lines_of(table, "sensor"),
+                         [("/raw/virtio/3/irq", 51, 0, [], 1), ("other", 52, 0, [], 0)])
+
+    def test_the_uart_program_of_the_rx72m_is_given_its_three_lines(self):
+        path = os.path.join(self.systems, "rx72m.yaml")
+        write(path, RX_UART_SYSTEM)
+        manifest = os.path.join(self.scratch, "manifest.yaml")
+        write(manifest, manifest_of("rx72m", "rx72m", "rxv3", XMC_PROTECTION.replace("pow2", "granule").replace("32", "16"), 1,
+                                    REGION_POOLS, (960, 4096, 512, 4096, "none")))
+        report, table = emit.table_of(path, manifest)
+        self.assertEqual([str(r) for r in report.refusals], [])
+        self.assertEqual(self.lines_of(table, "console"),
+                         [("/raw/sci6/rxi", 86, 0, [], 1), ("/raw/sci6/txi", 87, 1, [], 1), ("/raw/sci6/eri", 269, 2, ["level"], 1)])
+
+    def test_a_program_started_on_request_takes_the_console_stdout_names(self):
+        refusals, table, path, manifest = self.table("qemu-arm64.yaml", [ON_REQUEST_SERVING, ("stdout: kernel", "stdout: /svc/spare")])
+        self.assertEqual(refusals, [])
+        self.assertEqual([(t.name, t.console, t.on_request) for t in table.tasks if t.console], [("spare", True, True)])
+        self.assertIn(".flags = KOS_DECL_CONSOLE | KOS_DECL_ON_REQUEST,", emit.render(table, path))
 
     def test_a_port_range(self):
         refusals, table, path, manifest = self.table("qemu-x86_64.yaml")
@@ -784,7 +856,7 @@ class Emitted(unittest.TestCase):
     def test_the_fragment_names_the_driver_serving_stdout(self):
         refusals, table, path, manifest = self.table("xmc4800-relax.yaml")
         report, (source, asserts, fragment, gate) = emit.emit_system(path, manifest)
-        self.assertIn("set(KICKOS_COMPOSE_STDOUT \"xmcuartirq\")\n", fragment)
+        self.assertIn("set(KICKOS_COMPOSE_STDOUT \"packcon\")\n", fragment)
         source, asserts, fragment, gate = self.system_heap([])
         self.assertIn("set(KICKOS_COMPOSE_STDOUT \"kernel\")\n", fragment)
 
@@ -831,7 +903,7 @@ class Emitted(unittest.TestCase):
 
     def test_the_fragment_lists_the_drivers_in_the_order_the_composition_names_them(self):
         fragment = self.system("xmc4800-relax.yaml")[2]
-        self.assertIn('set(KICKOS_COMPOSE_DRIVERS "xmcuartirq;xmcssc")\n', fragment)
+        self.assertIn('set(KICKOS_COMPOSE_DRIVERS "packcon;xmcssc")\n', fragment)
 
     def emit_cli(self, path, manifest, outputs):
         env = dict(os.environ)

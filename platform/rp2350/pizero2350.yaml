@@ -21,6 +21,7 @@ devices:
     device: /raw/spi1
     pins: { sck: GPIO10, mosi: GPIO11, miso: GPIO12 }
     chip_selects: [GPIO8, GPIO7]
+  /dev/uart0: { device: /raw/uart1, pins: { tx: GPIO4, rx: GPIO5 } } # the console
 
 # The board's QSPI flash, a W25Q128JVSI.
 memory:

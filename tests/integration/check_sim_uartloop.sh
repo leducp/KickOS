@@ -2,23 +2,9 @@
 # SPDX-License-Identifier: CECILL-C
 # Copyright (c) 2026 Philippe Leduc
 #
-# CI gate for the BUFFERED USERSPACE UART: run uartloop, whose composition names the packaged
-# simuart over the sim's loopback line, and require its bytes to come back through the real
-# two-thread driver.
-#
-# This runs the ACTUAL two-thread driver, where the host suite drvbringup covers the wire ABI
-# and the rings by driving kickos::console::serve_one in a single thread:
-#   - the TX DOORBELL crosses threads. Nothing raises this line: the sim has no
-#     hardware source for it, so the only thing that can move a byte is the service
-#     thread's doorbell raise waking the IRQ thread out of its notification wait. If the doorbell
-#     is broken, no byte is ever transmitted and the read returns nothing.
-#   - both rings stay SPSC with one writer per index in a DIFFERENT thread.
-#   - content, not just counts: the loopback must return every byte in order, so a mask or
-#     wrap bug surfaces as a mismatch rather than a plausible length.
-#
-# Three things stay xmc4800's: a hardware TX-empty interrupt driving
-# the drain, asynchronous RX from a real line, and a TX-empty source that raises only on a
-# transition (a host write cannot fail to raise).
+# CI gate for a SERVED UART: run uartloop, a client of the uart program over a loopback UART of the
+# sim, and require its bytes to come back in order. The UART takes 32 bytes, then no more until its
+# interrupt is served, so everything past those leaves on interrupts alone.
 #
 # usage: check_sim_uartloop.sh <uartloop>
 
@@ -34,35 +20,31 @@ RC=$?
 set -e
 printf '%s\n' "$OUT"
 
-# First: without the service the app reports a failed connect, which names the cause of
-# the missing payload below.
-has '\[simuart\] UART service up' \
-  || fail "the UART service never came up (its start failed)"
 if has '\[uartloop\] ERROR'; then
     fail "the app could not reach the service: see its ERROR line above"
 fi
 
-# The IRQ thread write(2)s each byte it drains, so the payload on the wire is the transmit
-# half seen directly rather than through a counter.
+# The payload on the wire is the transmit half seen directly rather than through a counter.
 has 'KickOS UART loopback' \
-  || fail "the payload never reached the wire: the IRQ thread drained nothing, so the TX doorbell did not wake it"
+  || fail "the payload never reached the wire"
 
-# SUSTAINED OUTPUT: the arm that fails when a producer stops ringing the doorbell once the
-# TX ring is full. The short payload above never fills the ring, so it passes against a
-# driver whose channel dies permanently on the first refused write. Asserted on the reported
-# byte count and not on a timeout, so a wedged channel FAILS the gate rather than hanging it.
+# SUSTAINED OUTPUT: the short payload above never fills the queue, so it passes against a driver
+# whose channel dies for good on the first refused byte. Asserted on the reported byte count and not
+# on a timeout, so a wedged channel FAILS the gate rather than hanging it.
 printf '%s\n' "$OUT" | grep -q '\[uartloop\] sustained=4096 of 4096' \
-  || fail "sustained output stopped short: the channel wedged with a full ring and never restarted; see the sustained= line above"
+  || fail "sustained output stopped short: the channel wedged with a full queue and never restarted; see the sustained= line above"
 
-has '\[uartloop\] PASS (loopback in order; sustained output past a full ring)' \
+# PLAIN SENDS past a full queue: each waits for room, none is lost, and the drain after them answers.
+has_f '[uartloop] raw=2048 of 2048' \
+  || fail "plain sends were lost, or never left: see the raw= line above"
+
+has '\[uartloop\] PASS (loopback in order; sustained and raw output past a full queue)' \
   || fail "the loopback did not return the payload intact: see the wrote/read/match line above"
 
-# irq_wakes counts every wait return, so it is the doorbell's own footprint. A PASS above
-# is impossible at zero today, and this keeps it so if a change satisfies the read another
-# way.
+# irq_wakes counts the interrupts served, without which nothing past the first bytes may move.
 printf '%s\n' "$OUT" | grep -q 'wakes=0' \
-  && fail "the IRQ thread never woke: the bytes moved without the doorbell, so this gate stopped testing it"
+  && fail "no interrupt was served: the bytes moved without one, so this gate stopped testing it"
 
 [ "$RC" -eq 0 ] || fail "expected a clean exit 0, got $RC"
 
-echo "PASS: the two-thread UART driver moves bytes, doorbell-paced, over the loopback"
+echo "PASS: the uart program moves bytes on interrupts over the loopback"

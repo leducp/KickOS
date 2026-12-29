@@ -212,10 +212,11 @@ line someone already holds (`-KOS_EBUSY`), then seats a binding:
         b->next_signaller = NOTIFY_SIGNALLER_NONE;
         b->badge = 0;
         b->line = line;
-        // The first wait over the line's bit arms it: a claim leaves it masked, so there is no
-        // window in which the line is armed and unowned.
+        // The first wait over the line's bit arms it: a claim leaves it masked, so there is
+        // no window in which the line is armed and unowned.
         b->needs_rearm = true;
         b->armed_once = false;
+        b->fired = false;
         b->trigger = IRQ_EDGE;
 ```
 
@@ -323,11 +324,16 @@ lost. `rearm_locked`:
 
 ```
             b->needs_rearm = false;
-            if (not b->armed_once or b->trigger == IRQ_LEVEL)
+            if (not b->armed_once)
+            {
+                // ...
+                b->armed_once = true;
+                irq_line_op(b->line, LineOp::CLEAR, held);
+            }
+            else if (b->trigger == IRQ_LEVEL)
             {
                 irq_line_op(b->line, LineOp::CLEAR, held);
             }
-            b->armed_once = true;
             irq_line_op(b->line, LineOp::UNMASK, held);
 ```
 
@@ -625,9 +631,8 @@ over.
 
 ### Stop 11: servicing the device
 **Where (qemu):** `user/apps/common/selftest/main.cc`, `irq_driver`.
-**Where (f411):** `user/include/kickos/sys/uart_service.h`, `irq_loop`;
-`user/src/uart_service_dev.cc`, `irq_pass`; `system/driver/stm32f411/uart_stm32f4.cc`, `read`,
-which `kos_uart_read` calls
+**Where (f411):** `system/service/uart/uart.cc`, `main` and `serve_interrupt`;
+`system/driver/stm32f411/uart_stm32f4.cc`, `read`, which `kos_uart_read` calls
 
 On qemu the "device" is word 0 of the block, and servicing it is one line of user code,
 `dev[1 + i] = dev[0]`, through the memory window the spawn granted. The driver runs unprivileged
@@ -646,39 +651,37 @@ Breakpoint 12, kickos::irq_ack (c=0x20004400 <...>, cap_handle=cap_handle@entry=
 
 Word 0 is what `main` wrote, word 1 is the driver's copy.
 
-On the f411 the same place is held by a real UART driver, `f4uartirq`
-(`system/driver/stm32f411/uart_stm32f4.cc` under the shared service). Its
-interrupt thread is `irq_loop`:
+On the f411 the same place is held by a real UART driver, the `uart` program
+(`system/service/uart/uart.cc` over the chip's engine, `system/driver/stm32f411/uart_stm32f4.cc`). It has one
+thread, whose loop waits for a client's message and for the interrupt in one call. The interrupt raises
+one bit of the program's notification, and the program accepts any bit:
 
 ```
-    while (true)
-    {
-        // The FIRST wait is also what arms the line: a claim leaves it masked so no window
-        // exists in which it is armed and unowned. One wait covers the lines and the
-        // doorbell.
-        waited = kos::notify_wait(KOS_UART_ACCEPT);
-        if (waited != 0)
-        {
-            break; // bound to nothing, or cancelled: this thread has no work
-        }
+        opts.until = kept_until();
+        opts.notify = ANY_EVENT;
+        int32_t const n = kos_reply_recv(client, msg, kos_call_lens_pack(answer, sizeof(msg)), &opts);
         // ...
-        irq_pass(&dev, sh);
+        // A request may come back with the interrupt.
+        if (opts.notify != 0u)
+        {
+            serve_interrupt();
+        }
 ```
 
-`irq_pass` moves received bytes from the device into a ring and queued bytes from a ring into the
+`serve_interrupt` moves received bytes from the device into a queue and queued bytes from a queue into the
 device. The device access is plain loads and stores: `kos_uart_read` reads the USART status
-register `SR`, then the data register `DR`, at `u->base + ru::SR_OFFSET` and
-`u->base + ru::DR_OFFSET`. `u->base` is the USART2 register block, which the driver holds as a
+register `SR`, then the data register `DR`, at `u->regs + ru::SR_OFFSET` and
+`u->regs + ru::DR_OFFSET`. `u->regs` is the USART2 register block, which the driver holds as a
 **device window** ([06](06-shared-memory.md) Stop 11): an MPU row of exactly the block's size, with
 device memory attributes and execute-never. No syscall stands between the driver and the device
 registers. Reading `DR` also clears the device's receive flag, which drops its interrupt signal;
 that is why the line must stay masked until this pass is done.
 
 The f411 also shows the one moment the two tiers meet. Until a userspace console driver takes over,
-the kernel itself drives USART2 through tier 2 (Stop 2). The driver's bring-up publishes the
-console endpoint first, which makes the kernel detach its own handler (`console_tx_deinit`), and
-only then claims the line, since a claim is refused while any handler other than the default holds
-it.
+the kernel itself drives USART2 through tier 2 (Stop 2). The init publishes the console
+endpoint first, which makes the kernel detach its own handler (`console_tx_deinit`), and only then
+claims the line for the driver, since a claim is refused while any handler other than the default
+holds it.
 
 <!-- unverified: the f411 half of this stop runs on silicon only; qemu has no UART driver. -->
 
@@ -695,7 +698,7 @@ The `t_irqdrv` driver re-arms explicitly with `irq.ack()`, which is `kos_irq_ack
 so it does **not** clear the pending bit; it only unmasks. Clearing would throw away a raise that
 arrived while the driver worked (Stop 13).
 
-The `f411` UART loop never calls `kos_irq_ack`. Its next `kos::notify_wait` re-arms the line on the
+The `f411` UART loop never calls `kos_irq_ack`. Its next receive, a wait too, re-arms the line on the
 way in, through `irq_signallers_rearm`, because Stop 10 left `needs_rearm` set. A driver that only
 ever loops "wait, service" cannot forget to re-arm. `kos_irq_ack` is an early re-arm, for a
 driver that wants the line open again before its next wait. Calling both is harmless: the second

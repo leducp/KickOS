@@ -61,7 +61,7 @@ if(KICKOS_ARCH MATCHES "^(armv7m|armv6m|rv32imac|rxv3)$")
     faultsurvive_image(faultsurvive_off 2)
   endif()
 endif()
-# The published console of the sim is simcon's, which the composition names.
+# On the sim, a published console too, the uart program's.
 if(KICKOS_ARCH STREQUAL "sim")
   add_executable(faultsurvive_published main.cc)
   target_include_directories(faultsurvive_published PRIVATE

@@ -18,6 +18,7 @@ console:
 devices:
   /dev/gpio0: { device: /raw/port/5, pins: [P5.8] } # LED2
   /dev/spi0: { device: /raw/usic0/ch1, chip_selects: [selo0] }
+  /dev/uart0: { device: /raw/usic0/ch0, pins: { tx: P1.5, rx: P1.4 } } # the console
 
 leds:
   led1: { pin: P5.9, active: high, diagnostic: true }

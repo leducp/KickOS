@@ -55,20 +55,25 @@ shared:
 # stack and globals are fresh, its image starting over.
 
 tasks:
-  # A driver shipped with the kernel package. `devices` grants the channel's register window.
-  # `lines` binds each line role the driver's exported metadata declares, `irq` alone for both
-  # drivers here, to the line it takes. The chip lets either USIC0 channel raise either module
-  # line, so nothing else says which is whose; admission refuses an unbound role and a line
-  # two tasks take. USIC0 is one gate, so each of the two drivers holding one of its channels
+  # The UART driver, a program shipped with the kernel package: `args` names the UART it opens and the path it
+  # serves. `devices` grants the channel's register window, and `watches` its interrupt. The chip lets
+  # either USIC0 channel raise any line of the module, so `lines` says which one this task takes; admission
+  # refuses a line two tasks take. USIC0 is one gate, so each of the two tasks holding one of its channels
   # accepts `coarse_gate`: either can stop or signal the other's channel.
   - name: console
-    driver: xmcuartirq
+    program: uart
+    args: [/dev/uart0, /svc/console]
     devices: [/raw/usic0/ch0]
+    watches: [/dev/uart0]
     lines: { irq: /raw/usic0/sr0 }
     serves: /svc/console
+    stack: 4096
     priority: 12
+    ceiling: 12
     accepts: [coarse_gate]
 
+  # A packaged driver. `lines` binds each line role its exported metadata declares, `irq` alone here;
+  # admission refuses an unbound role.
   - name: spi0
     driver: xmcssc
     devices: [/raw/usic0/ch1]

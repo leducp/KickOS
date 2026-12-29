@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: CECILL-C
 # Copyright (c) 2026 Philippe Leduc
 
-# The console endpoint's framed arm, riding `simconabi` against the packaged simcon its
+# The console endpoint's framed arm, riding `simconabi` against the uart program its
 # composition names as stdout.
 
 if(NOT TARGET simconabi)

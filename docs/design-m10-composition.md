@@ -142,8 +142,7 @@ number (a line private to each core, as the GIC's below 32, is still one), with 
 when it writes memory by physical address; `owner: kernel` when the kernel holds it for life, in
 which case its `window` or `ports` is required, so its reserved range is checked from this file,
 and a device reached through system registers alone, as the generic timer is, says so with
-`sysreg: true` instead; `host: true` for a device the host reaches for it, with no window, which
-only a part the host runs has, its unit being `mprotect`; `privileged_registers` for registers
+`sysreg: true` instead; `privileged_registers` for registers
 inside a device window only privilege can write; `module_gate: true` when a register inside each
 channel's window reaches the whole module; `classes`, on a device a board may wire, a mapping
 from each class the device can run (`i2c`, `spi`, `uart`) to the roles of its pins, in the
@@ -335,13 +334,15 @@ run-time windows being admitted by the protection unit alone.
 
 A task has a `name`; exactly one of `program` (a
 CMake target, an executable whose `main` is the task's entry; `main` names the executable
-linking the system, or the target `kickos_compose(... DEFAULT <target>)` names) and `driver` (a
+linking the system, or the target `kickos_compose(... DEFAULT <target>)` names; a name that is no target of
+the project may be a program KickOS ships, as `uart`, the UART driver) and `driver` (a
 driver the package ships); on a `program` task `args`, the strings its `main` takes after its name
 (*What a program is told*, below); `stack` and `priority`; on a `program` task `ceiling`, the highest
 priority the task's threads may take, at least its `priority` and within the kernel build's range,
 a packaged driver's being derived instead; optionally `core`; `devices`, a list of
 device paths, each a register window or a port range, so one task can hold a DMA engine beside
-its peripheral; `lines`, a mapping from the names the task looks up to line paths; `serves`, an
+its peripheral; `lines`, a mapping from the names the task looks up to line paths, which a task that watches its
+device needs only to choose among that device's lines (*What a task watches*, below); `serves`, an
 endpoint path of the composition's choice or a crossing `/amp/<port>` the partition names this node's; `uses`, endpoint paths
 or crossings, a use of a bus service written `{ path: <path>, chip_selects: [<name>...] }` with the
 chip selects it reaches, each named as the board file names it, or `none` for a device nothing selects, and a use that holds rights over the service written
@@ -354,12 +355,13 @@ composition shows it holding; `caps`, its own `width` and `slots`, the slots ref
 threads at that width; `restart: { max: N }`; and `start`, `init` (the default: the init starts
 it) or `on_request`: a creator holding `AUTH_TASKS` starts it with `kos_task_create`, and it holds
 only what that creator passes, its argv included, so it takes no `args`, `uses`, `maps`, `devices`,
-`lines`, `watches` or `restart` and is never `ends`. The one `driver` it may run takes the console and holds no window and
-no line, and `serves` the endpoint its creator passes it: the kernel console serves until that
-creator hands it over on the endpoint (`kos_console_publish`), just ahead of the create, `stdout`
-stays `kernel`, and no other task takes the console beside it. A `program` may `serves` too: the create takes the
+`lines`, `watches` or `restart` and is never `ends`. A `program` may `serves`: the create takes the
 endpoint from the creator's capabilities, and a `KOS_WATCH_TASK` watch reports the task's first
-receive on it. A creator also passes it pins, lending it those the creator itself holds
+receive on it. `stdout` may name that path. The kernel prints until the creator hands the console over on
+the endpoint (`kos_console_publish`), just ahead of the create, and it takes the console back when the task
+ends. Such a creator holds `console`, and the task may be declared before or after the tasks that print. The one
+`driver` a task started on request may run takes the console and holds no window and no line. It may take it with
+`stdout: kernel` too. No other task takes the console beside it. A creator also passes it pins, lending it those the creator itself holds
 (`kos_task_params.pins`): this is how a driver started at run time gets its pins, from a task whose
 `pins:` or devices name them. The lender cannot use a pin while it is lent. The loan ends when either
 task does: at the borrower's end the pin is its lender's again, and at the lender's end it leaves the
@@ -455,15 +457,49 @@ call, whatever the entry is:
   that does not. A program that serves a path tells its watchers with `kos_notify` on
   `kos_grant_watcher(0, &badge)`, `kos_grant_watcher(1, &badge)`, up to `KOS_CAP_NONE`. `badge` is the one
   that watcher's requests carry, so the program tells each only what its rights let it know;
-- the `/dev` path of a device the task drives itself: the bit is raised by the lines of that device the
-  task names in `lines`. Two paths over the same lines are refused, a line raising one bit.
+- a device the task drives itself, one its `devices` name, by its `/dev` or its `/raw` path: the task is given
+  every interrupt line the chip file states for that device, and each of them raises the bit.
+
+```yaml
+- name: gps
+  program: gps
+  devices: [/raw/sci5]
+  watches: [/raw/sci5]
+```
+
+On the RX72M this task gets the three lines of SCI5 on bit 0 and names none. A line given this way is looked up
+under its path, `kos_grant_irq("/raw/sci5/rxi")`, though a task that waits on the bit does not need it. A program
+that polls its device does not watch it, and gets no line.
+
+`lines` is for a task that must choose. Where it names lines of the watched device, the task gets those and no
+others. The XMC4800 needs it: the two channels of a USIC share six lines, and a watched channel gives all six.
+Two tasks that hold a channel each name the ones they take:
+
+```yaml
+- name: gps
+  program: gps
+  devices: [/raw/usic1/ch0]
+  lines: { irq: /raw/usic1/sr0 }
+  watches: [/raw/usic1/ch0]
+```
+
+Each line given is a capability of the task and counts in its `irq_bindings` budget, which grows to hold them
+where the task states none. One start passes at most `KICKOS_MAX_SPAWN_GRANTS` capabilities: the notification,
+what the task serves and uses, each task that watches it, and its lines. A build allows 9 unless its board says
+otherwise, so six lines leave little room, and a task that uses one of them names it.
+
+The tool refuses a watched device whose chip file states no line, since nothing would raise the bit. It refuses one
+with a line another task takes, or a line the kernel takes: `lines` then names the others. It refuses two watched
+paths over the same lines, as the two channels of a USIC in one task are, a line raising one bit: the task watches
+one of them, and the bit speaks for both.
 
 A bit says where to look and not what happened: two events before one wait are one raise.
 `kos_task_status(i, &status)` reads the deaths of the i-th entry's task, so a change of `deaths` tells
 that a server was restarted.
 
 `stdout` names the endpoint of the task that takes the console, a program or a packaged driver that can, or
-`kernel`. The init hands the console over just before it creates that task, so the kernel has left the UART
+`kernel`. For a task started on request, its creator hands the console over (`start: on_request`, above). For any
+other the init does so just before it creates that task, so the kernel has left the UART
 by the time the task opens it (`reference/console.md`, *Capability handover*). A program that takes the
 console has no standard output of its own, so what it prints is lost. If it ends before it serves, as it may
 for a wrong name in its `args`, the kernel takes the console back and the init prints the status the program
@@ -545,8 +581,8 @@ Each refusal names the rule it breaks, the rules of each class listed after it:
   backward and no dependency graph is solved; an `ends` naming no task; a use of a driver listed
   under another task's `drivers`. `order.undeclared`, `order.forward`, `order.hosted`. A `uses` or
   `watches` naming a task started on request, which the init never starts; a watched path whose driver
-  signals no watcher; a watched path the task does not use; a watched device the task drives itself and
-  holds no line of, or whose lines another watched one has. `form.inapplicable`.
+  signals no watcher; a watched path the task does not use; a watched device the task drives itself that
+  has no line, or whose lines another watched one has. `form.inapplicable`.
 - **Restart**: `restart` on the task `ends` names, whose one exit ends the system, and on a
   packaged driver of a kernel build without fault isolation, the manifest's `protection` stating
   which, where a failing driver thread's trap ends the system. `restart.ends`,
@@ -589,9 +625,9 @@ Each refusal names the rule it breaks, the rules of each class listed after it:
   the kernel build's priority range; a `ceiling` below its task's `priority` or outside that
   range, and one on a packaged driver, whose ceiling is its priority plus its threads' highest
   offset; a declared `core` the kernel build lacks; a task taking a
-  line not on exactly one core; `stdout` naming the endpoint of a driver that cannot take the console, of a
-  driver listed under a task's `drivers`, or of a task that starts on request; a console driver that declares no `config` right and that `stdout` does not name; a task that writes standard output declared
-  before the task `stdout` names; the init's priority, stated or defaulted, outside the kernel
+  line not on exactly one core; `stdout` naming the endpoint of a driver that cannot take the console, or of a
+  driver listed under a task's `drivers`; a console driver that declares no `config` right and that `stdout` does not name; a task that writes standard output declared
+  before the task `stdout` names, which the init starts; the init's priority, stated or defaulted, outside the kernel
   build's range. A thread at or above the init's priority that never blocks starves the init,
   which is the user's choice: the init then handles no death and does not end the system. A
   stdout writer above the driver thread receiving on the console's endpoint is the user's choice
@@ -813,8 +849,8 @@ The same rule classifies each board's own `Kconfig`.
 
 On a translating board the kernel chooses each window's address in the task's own space.
 `kos_window_get` returns that address to the holder; on a region board it returns the
-physical base. Tasks cannot assume that a window has its physical address or the same
-address in another task. Randomized placement is a later policy, separate from kernel
+physical base, and on the sim the address the host gave the device's registers. Tasks cannot
+assume that a window has its physical address or the same address in another task. Randomized placement is a later policy, separate from kernel
 placement.
 
 Shared memory can be mapped at different addresses in different tasks. Data exchanged
@@ -835,7 +871,7 @@ spawn delegates, which the entry passes it.
   is its first port. Privileged ports remain outside the task's direct I/O grant and use
   `kos_port_reg_write`, subject to possession, register allowlist and value mask.
 - `kos_grant_irq` returns `kos_line_t`, including its capability and index within the
-  device. `kos_task_status(i, &status)` reports the i-th watched task's name, or that of the task serving
+  device. It takes the name a line has in `lines`, or the path of one a watched device gave. `kos_task_status(i, &status)` reports the i-th watched task's name, or that of the task serving
   the i-th watched path, its
   liveness, deaths, restarts left and dependency-down state. On a chip that holds one task no
   task watches, so it answers `-KOS_EINVAL` for every `i`.

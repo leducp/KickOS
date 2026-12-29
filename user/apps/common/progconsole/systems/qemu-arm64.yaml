@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: CECILL-C
 # Copyright (c) 2026 Philippe Leduc
 #
-# The console UART driven and served by a program, and two clients of it: one that may only read and one
-# that may only write.
+# The uart program as the console, and two clients of it: one that may only read and one that may only
+# write.
 
 version: 1
 stdout: /svc/console
@@ -10,20 +10,19 @@ ends: writer
 
 tasks:
   - name: console
-    program: progconsole_server
+    program: uart
     args: [/dev/uart0, /svc/console]
     stack: 8192
     priority: 12
     ceiling: 12
     core: 0
     devices: [/raw/console]
-    lines: { irq: /raw/console/global }
     watches: [/dev/uart0]
     serves: /svc/console
 
   - name: reader
     program: main
-    args: [read]
+    args: [/svc/console, read]
     stack: 8192
     priority: 2
     ceiling: 2
@@ -32,7 +31,7 @@ tasks:
 
   - name: writer
     program: main
-    args: [write]
+    args: [/svc/console, write]
     stack: 8192
     priority: 2
     ceiling: 2

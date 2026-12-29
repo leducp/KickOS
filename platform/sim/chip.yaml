@@ -17,26 +17,19 @@ family: none
 exits_on_fault: false
 interrupts: { count: 32 }
 
-# The candidate bases of the fake register block, each its whole span (SIM_PVREG_BASES,
-# SIM_PVREG_SPAN): a device window is admitted only on the one that maps.
+# The fake register block (SIM_PVREG_BASE, SIM_PVREG_SPAN). The host maps it elsewhere, and a task learns
+# where from kos_window_get.
 apertures:
-  - { window: [0x40000000, 0x30000] }
-  - { window: [0x100000000, 0x30000] }
-  - { window: [0x400000000, 0x30000] }
-  - { window: [0x10000000000, 0x30000] }
-  - { window: [0x100000000000, 0x30000] }
+  - { window: [0x40000000, 0x50000] }
 
 devices:
   # The kernel console's buffered drain runs on a signal raised as this line, which stays clear
-  # of the block an app may inject into, from KICKOS_IRQ_FREE_BASE.
-  console:
-    host: true
-    lines: { tx: { number: 30, trigger: level } }
-  # The loopback UART: host fd 1, every byte transmitted arriving back on receive.
-  uart:
-    host: true
-    classes: { uart: [] }
-    lines: { irq: { number: 29, trigger: edge } }
+  # of the block an app may inject into, from KICKOS_IRQ_FREE_BASE. A task that holds it writes to
+  # host fd 1, and nothing arrives.
+  console: { window: [0x40020000, 0x10000], classes: { uart: [] }, lines: { tx: { number: 30, trigger: level } } }
+  # Two loopback UARTs: host fd 1, every byte transmitted arriving back on receive.
+  uart1: { window: [0x40030000, 0x10000], classes: { uart: [] }, lines: { irq: { number: 29, trigger: edge } } }
+  uart2: { window: [0x40040000, 0x10000], classes: { uart: [] }, lines: { irq: { number: 28, trigger: edge } } }
 
 memory:
   arena: { size: 0x200000, arena: true }

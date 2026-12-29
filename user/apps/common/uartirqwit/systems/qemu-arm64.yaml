@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: CECILL-C
 # Copyright (c) 2026 Philippe Leduc
 #
-# The packaged pl011uart serving stdout, and main, which also reads from it.
+# The uart program serving stdout, and main, which also reads from it.
 
 version: 1
 board: qemu-arm64
@@ -10,13 +10,16 @@ ends: main
 heap: 65536
 
 tasks:
-  - name: pl011uart
-    driver: pl011uart
+  - name: console
+    program: uart
+    args: [/dev/uart0, /svc/console]
     devices: [/raw/console]
-    lines: { irq: /raw/console/global }
+    watches: [/dev/uart0]
     core: 0
     serves: /svc/console
+    stack: 12288
     priority: 12
+    ceiling: 12
 
   - name: main
     program: main

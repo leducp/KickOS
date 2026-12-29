@@ -2,62 +2,44 @@
 # SPDX-License-Identifier: CECILL-C
 # Copyright (c) 2026 Philippe Leduc
 #
-# CI gate for a packaged driver's STARTUP BARRIER: build uartloop, whose composition names the
-# packaged simuart with one restart, in two trees of its own (KICKOS_SIMUART_READY).
+# A packaged driver's READINESS LATCH: drvready, whose console is the packaged driver latecon
+# (user/apps/common/drvready), with one restart.
 #
-#   late   the IRQ thread sets its readiness latch 50 ms after the service thread waits on it.
-#          Passes on the publish waking that parked waiter, then the loopback.
-#   wedge  the first instance's IRQ thread never sets its latch. Its service thread's wait
-#          expires and its trap ends the whole task, its entry included; the init restarts it,
-#          which takes the line and the declaration back, and the second instance serves.
-#          Passes on the wedge, one fault, one death, and the loopback.
+# The interrupt thread of the first instance never sets the latch. The service thread's wait runs out
+# (KOS_DRV_READY_WAIT) and its trap ends the whole task, the stuck thread with it: the console goes back
+# to the kernel, which writes the trap's record. The init waits on the task with no deadline of its own, so the
+# driver's budget is the only bound. The second instance sets the latch 50 ms after its service
+# thread began to wait, wakes it, and serves the client.
 #
-# usage: check_sim_drvready.sh <kickos-source-dir> <cmake>
+# usage: check_sim_drvready.sh <drvready>
 
-set -eu
+set -u
 . "$(dirname "$0")/../lib/gate.sh"
+APP="${1:?usage: check_sim_drvready.sh <drvready>}"
+[ -x "$APP" ] || fail "no image at $APP"
 
-KICKOS_SRC="$1"
-CMAKE="${2:-cmake}"
+OUT="$(timeout "${SIM_TIMEOUT:-30}" "$APP" 2>&1)"
+RC=$?
+printf '%s\n' "$OUT"
 
-count_of() { printf '%s\n' "$OUT" | grep -c "$1" || true; }
-PASS_LINE='\[uartloop\] PASS (loopback in order; sustained output past a full ring)'
-DEATH_LINE='init: `simuart` is dead and released'
-
-scratch_dir
-
-run_case() { # <knob>
-    ( cd "$KICKOS_SRC" && "$CMAKE" --preset sim -B "$TMP/$1" -DKICKOS_SIMUART_READY="$1" >/dev/null ) \
-      || fail "$1: configure failed"
-    "$CMAKE" --build "$TMP/$1" --target uartloop >/dev/null || fail "$1: uartloop build failed"
-    APP="$TMP/$1/user/apps/common/uartloop/uartloop"
-    [ -x "$APP" ] || fail "$1: uartloop binary not produced at $APP"
-    set +e
-    OUT="$(timeout "${SIM_TIMEOUT:-30}" "$APP" 2>&1)"
-    RC=$?
-    set -e
-    printf '%s\n' "$OUT"
+once() { # <pattern> <why not>
+    [ "$(printf '%s\n' "$OUT" | grep -c -- "$1")" -eq 1 ] || fail "$2"
 }
+if has 'must NOT reach the wire'; then
+    fail "the console was never published, so the record below would prove no reclaim"
+fi
+if has 'KERNEL PANIC'; then
+    fail "the system panicked, so the reclaim cannot be attributed to the timeout path"
+fi
+once '\[latecon\] ready never set' "the first instance did not stop exactly once"
+once "$(thread_fault_re console)" "the expired wait did not end in exactly one trap, written once by the kernel"
+once 'kernel: console driver task ended, console reclaimed' "the console was not given back exactly once"
+if has '\[latecon\] ran past the end of its task'; then
+    fail "the stuck thread ran its own code past its wait, so the task's end did not stop it at once"
+fi
+once '\[latecon\] ready woke its parked receiver' \
+  "the publish woke no parked receiver, so the latch was never waited on or never woken"
+once '^\[drvready\] PASS$' "the restarted instance did not serve the client"
+[ "$RC" -eq 0 ] || fail "expected a clean exit 0, got $RC"
 
-echo "== late: the receiver waits on the latch before its IRQ thread sets it =="
-run_case late
-has '\[simuart\] ready woke its parked receiver' \
-  || fail "late: the publish woke no parked receiver, so the barrier was never waited on or never woken"
-[ "$(count_of "$DEATH_LINE")" -eq 0 ] || fail "late: the driver died: its receiver's wait expired"
-has "$PASS_LINE" || fail "late: the loopback did not pass behind the barrier"
-[ "$RC" -eq 0 ] || fail "late: expected a clean exit 0, got $RC"
-
-echo "== wedge: the first instance never sets its latch =="
-run_case wedge
-[ "$(count_of '\[simuart\] wedge: ready never set')" -eq 1 ] \
-  || fail "wedge: the first instance did not wedge exactly once"
-[ "$(count_of "$(thread_fault_re simuart)")" -eq 1 ] \
-  || fail "wedge: the expired wait did not end in exactly one trap"
-[ "$(count_of "$DEATH_LINE")" -eq 1 ] \
-  || fail "wedge: the trap did not end the whole task exactly once"
-[ "$(count_of '\[simuart\] UART service up')" -eq 1 ] \
-  || fail "wedge: the restarted instance never came up: its line or its declaration was kept"
-has "$PASS_LINE" || fail "wedge: the restarted instance did not serve the loopback"
-[ "$RC" -eq 0 ] || fail "wedge: expected a clean exit 0, got $RC"
-
-echo "PASS: a receiver parked on the readiness latch is woken by its publish, and an expired wait ends its task, which restarts"
+echo "PASS: a wait on the latch that runs out ends its task, which restarts, and a late publish wakes its receiver"

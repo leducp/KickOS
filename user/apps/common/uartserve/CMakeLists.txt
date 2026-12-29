@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: CECILL-C
 # Copyright (c) 2026 Philippe Leduc
 
-# The board's /dev/uart1: served by the packaged UART driver beside the kernel's console, beside a second
-# instance of the same driver that takes the console, and driven by the program itself
+# The board's /dev/uart1: served beside the kernel's console, beside a second instance of the same driver
+# that takes the console, and driven by the program itself
 # (tests/integration/check_uartserve.sh, and check_uartserve_board.sh on a board).
 foreach(_form IN ITEMS "" -console -own)
   if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/systems/${KICKOS_BOARD}${_form}.yaml")
@@ -16,6 +16,7 @@ foreach(_form IN ITEMS "" -console -own)
   else()
     target_compile_definitions(${_t} PRIVATE UARTSERVE_OWN=0)
   endif()
+  target_compile_definitions(${_t} PRIVATE "UARTSERVE_CONSOLE=$<STREQUAL:${_form},-console>")
   kickos_app_system(${_t} COMPOSITION systems/${KICKOS_BOARD}${_form}.yaml)
   kickos_emit_image(${_t})
   if(KICKOS_BOARD MATCHES "^esp32")

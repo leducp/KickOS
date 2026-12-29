@@ -29,3 +29,4 @@ devices:
     device: /raw/spi1
     pins: [{ pin: PA5, speed: 2 }, PA6, { pin: PA7, speed: 2 }]
     chip_selects: [PE3]
+  /dev/uart0: { device: /raw/usart2, pins: { tx: PA2, rx: PA3 } } # the console

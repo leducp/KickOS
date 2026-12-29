@@ -15,9 +15,9 @@
    heap    15 KiB available
    kstack  1008 B x 9 = 9072 B
 
-[pl011uart] device up (IRQ TX/RX)
-[init] pre-publish ctor line
-[main] post-publish line via the userspace driver
+[init] constructor line
+[main] the kernel console refuses a line, a service holds it
+[main] line via the userspace driver
 [worker] line 0 via the userspace console driver
 [worker] line 1 via the userspace console driver
 [worker] line 2 via the userspace console driver

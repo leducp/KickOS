@@ -24,3 +24,4 @@ devices:
     device: /raw/dspi0
     pins: [PTD1, PTD2, PTD3]
     chip_selects: [PTC4]
+  /dev/uart0: { device: /raw/uart0, pins: { tx: PTB17, rx: PTB16 } } # the console

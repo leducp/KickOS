@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: CECILL-C
 # Copyright (c) 2026 Philippe Leduc
 #
-# Captured on frdmk64f; the NUL byte the garbled transmitter left ahead of the panic is cut.
+# Captured on frdmk64f; the NUL byte the garbled transmitter left ahead of the panic is cut, and main's line
+# is written by hand.
 
   ==============================================
                   KickOS unknown
@@ -17,8 +18,8 @@
    heap    16 KiB available
    kstack  1008 B x 7 = 7056 B
 
-[k64uartirq] device up (IRQ TX/RX)
-[init] pre-publish ctor line
+[init] constructor line
+[main] the kernel console refuses a line, a service holds it
 
 === FATAL ===
 

@@ -110,20 +110,20 @@ tests/integration/check_clockretune.sh|clockretune-frdmk64f.capture||ratio|swap|
 tests/integration/check_clockretune.sh|clockretune-frdmk64f.capture||sleep|swap|LOW measured 200|LOW measured 199
 tests/integration/check_clockretune.sh|clockretune-frdmk64f.capture||sleep|swap|LOW measured 200|LOW measured 211
 tests/integration/check_clockretune.sh|clockretune-frdmk64f.capture||fault|after|clock retune test done|=== THREAD FAULT === thread 'main' killed, system continues
-tests/integration/check_uartconsole.sh;[k64uartirq] device up (IRQ TX/RX)|uartconsole-frdmk64f.capture||ctor-line|drop|pre-publish ctor line|
-tests/integration/check_uartconsole.sh;[k64uartirq] device up (IRQ TX/RX)|uartconsole-frdmk64f.capture||driver-up|drop|[k64uartirq] device up|
-tests/integration/check_uartconsole.sh;[k64uartirq] device up (IRQ TX/RX)|uartconsole-frdmk64f.capture||main-line|drop|post-publish line|
-tests/integration/check_uartconsole.sh;[k64uartirq] device up (IRQ TX/RX)|uartconsole-frdmk64f.capture||main-line|order|[k64uartirq] device up|post-publish line
-tests/integration/check_uartconsole.sh;[k64uartirq] device up (IRQ TX/RX)|uartconsole-frdmk64f.capture||main-line|order|pre-publish ctor line|post-publish line
-tests/integration/check_uartconsole.sh;[k64uartirq] device up (IRQ TX/RX)|uartconsole-frdmk64f.capture||worker-line|drop|[worker] line 3|
-tests/integration/check_uartconsole.sh;[k64uartirq] device up (IRQ TX/RX)|uartconsole-frdmk64f.capture||worker-line|order|[worker] line 1|[worker] line 2
-tests/integration/check_uartconsole.sh;[k64uartirq] device up (IRQ TX/RX)|uartconsole-frdmk64f.capture||worker-done|drop|[worker] done|
-tests/integration/check_uartconsole.sh;[k64uartirq] device up (IRQ TX/RX)|uartconsole-frdmk64f.capture||error|after|[worker] line 1|[uartconsole] ERROR: planted
-tests/integration/check_uartconsole.sh;[k64uartirq] device up (IRQ TX/RX)|uartconsole-frdmk64f.capture||panic|after|[worker] done|=== FATAL ===
-tests/integration/check_uartconsole.sh;[k64uartirq] device up (IRQ TX/RX)|uartconsole-frdmk64f.capture||verdict|cache||UARTCONSOLE_SCRAMBLE_TEST:BOOL=ON
-tests/integration/check_uartconsole.sh;[k64uartirq] device up (IRQ TX/RX)|uartconsole-frdmk64f-scramble.capture|UARTCONSOLE_SCRAMBLE_TEST:BOOL=ON|verdict|drop|KERNEL PANIC|
-tests/integration/check_uartconsole.sh;[k64uartirq] device up (IRQ TX/RX)|uartconsole-frdmk64f-scramble.capture|UARTCONSOLE_SCRAMBLE_TEST:BOOL=ON|driver-up|drop|[k64uartirq] device up|
-tests/integration/check_uartconsole.sh;[k64uartirq] device up (IRQ TX/RX)|uartconsole-frdmk64f-scramble.capture|UARTCONSOLE_SCRAMBLE_TEST:BOOL=ON|panic|cache||UARTCONSOLE_SCRAMBLE_TEST:BOOL=OFF
+tests/integration/check_uartconsole.sh|uartconsole-frdmk64f.capture||ctor-line|drop|constructor line|
+tests/integration/check_uartconsole.sh|uartconsole-frdmk64f.capture||route|drop|the kernel console refuses a line|
+tests/integration/check_uartconsole.sh|uartconsole-frdmk64f.capture||route|order|constructor line|the kernel console refuses a line
+tests/integration/check_uartconsole.sh|uartconsole-frdmk64f.capture||main-line|drop|[main] line|
+tests/integration/check_uartconsole.sh|uartconsole-frdmk64f.capture||main-line|order|the kernel console refuses a line|[main] line
+tests/integration/check_uartconsole.sh|uartconsole-frdmk64f.capture||worker-line|drop|[worker] line 3|
+tests/integration/check_uartconsole.sh|uartconsole-frdmk64f.capture||worker-line|order|[worker] line 1|[worker] line 2
+tests/integration/check_uartconsole.sh|uartconsole-frdmk64f.capture||worker-done|drop|[worker] done|
+tests/integration/check_uartconsole.sh|uartconsole-frdmk64f.capture||error|after|[worker] line 1|[uartconsole] ERROR: planted
+tests/integration/check_uartconsole.sh|uartconsole-frdmk64f.capture||panic|after|[worker] done|=== FATAL ===
+tests/integration/check_uartconsole.sh|uartconsole-frdmk64f.capture||verdict|cache||UARTCONSOLE_SCRAMBLE_TEST:BOOL=ON
+tests/integration/check_uartconsole.sh|uartconsole-frdmk64f-scramble.capture|UARTCONSOLE_SCRAMBLE_TEST:BOOL=ON|verdict|drop|KERNEL PANIC|
+tests/integration/check_uartconsole.sh|uartconsole-frdmk64f-scramble.capture|UARTCONSOLE_SCRAMBLE_TEST:BOOL=ON|route|drop|the kernel console refuses a line|
+tests/integration/check_uartconsole.sh|uartconsole-frdmk64f-scramble.capture|UARTCONSOLE_SCRAMBLE_TEST:BOOL=ON|panic|cache||UARTCONSOLE_SCRAMBLE_TEST:BOOL=OFF
 tests/integration/check_k64dspi.sh;service;@dspi0-loopback|k64dspi-loopback.capture|K64DSPI_LOOPBACK:BOOL=ON|driver-up|drop|SPI service up|
 tests/integration/check_k64dspi.sh;service;@dspi0-loopback|k64dspi-loopback.capture|K64DSPI_LOOPBACK:BOOL=ON|case|drop|zero-tx loopback: PASS|
 tests/integration/check_k64dspi.sh;service;@dspi0-loopback|k64dspi-loopback.capture|K64DSPI_LOOPBACK:BOOL=ON|error|swap|single-byte loopback: PASS|single-byte loopback: FAIL (rc=-5)
@@ -324,22 +324,20 @@ tests/integration/check_pvprobe.sh|pvprobe.capture||announce|drop|poking UNGRANT
 tests/integration/check_pvprobe.sh|pvprobe.capture||killed|drop|=== THREAD FAULT ===|
 tests/integration/check_pvprobe.sh|pvprobe.capture||kill-address|swap|ADDR=0x50004648|ADDR=0x50004640
 tests/integration/check_pvprobe.sh|pvprobe.capture||kill-address|swap|ADDR=0x50004648|ADDR=0x50004640|after|poking UNGRANTED|  ADDR=0x50004648
-tests/integration/check_uartconsole.sh;[xmcuartirq] device up (IRQ TX)|uartconsole-xmc4800-relax.capture||error|after|[worker] line 2|[uartconsole] ERROR: planted
-tests/integration/check_uartconsole.sh;[xmcuartirq] device up (IRQ TX)|uartconsole-xmc4800-relax.capture||ctor-line|drop|pre-publish ctor line|
-tests/integration/check_uartconsole.sh;[xmcuartirq] device up (IRQ TX)|uartconsole-xmc4800-relax.capture||driver-up|drop|[xmcuartirq] device up|
-tests/integration/check_uartconsole.sh;[xmcuartirq] device up (IRQ TX)|uartconsole-xmc4800-relax.capture||main-line|drop|post-publish line|
-tests/integration/check_uartconsole.sh;[xmcuartirq] device up (IRQ TX)|uartconsole-xmc4800-relax.capture||main-line|order|[xmcuartirq] device up|post-publish line
-tests/integration/check_uartconsole.sh;[xmcuartirq] device up (IRQ TX)|uartconsole-xmc4800-relax.capture||main-line|order|pre-publish ctor line|post-publish line
-tests/integration/check_uartconsole.sh;[xmcuartirq] device up (IRQ TX)|uartconsole-xmc4800-relax.capture||worker-line|drop|[worker] line 3|
-tests/integration/check_uartconsole.sh;[xmcuartirq] device up (IRQ TX)|uartconsole-xmc4800-relax.capture||worker-done|drop|[worker] done|
-tests/integration/check_uartconsole.sh;[pl011uart] device up (IRQ TX/RX)|uartconsole-picopi.capture||error|after|[worker] line 2|[uartconsole] ERROR: planted
-tests/integration/check_uartconsole.sh;[pl011uart] device up (IRQ TX/RX)|uartconsole-picopi.capture||ctor-line|drop|pre-publish ctor line|
-tests/integration/check_uartconsole.sh;[pl011uart] device up (IRQ TX/RX)|uartconsole-picopi.capture||driver-up|drop|[pl011uart] device up|
-tests/integration/check_uartconsole.sh;[pl011uart] device up (IRQ TX/RX)|uartconsole-picopi.capture||main-line|drop|post-publish line|
-tests/integration/check_uartconsole.sh;[pl011uart] device up (IRQ TX/RX)|uartconsole-picopi.capture||main-line|order|[pl011uart] device up|post-publish line
-tests/integration/check_uartconsole.sh;[pl011uart] device up (IRQ TX/RX)|uartconsole-picopi.capture||main-line|order|pre-publish ctor line|post-publish line
-tests/integration/check_uartconsole.sh;[pl011uart] device up (IRQ TX/RX)|uartconsole-picopi.capture||worker-line|drop|[worker] line 3|
-tests/integration/check_uartconsole.sh;[pl011uart] device up (IRQ TX/RX)|uartconsole-picopi.capture||worker-done|drop|[worker] done|
+tests/integration/check_uartconsole.sh|uartconsole-xmc4800-relax.capture||error|after|[worker] line 2|[uartconsole] ERROR: planted
+tests/integration/check_uartconsole.sh|uartconsole-xmc4800-relax.capture||ctor-line|drop|constructor line|
+tests/integration/check_uartconsole.sh|uartconsole-xmc4800-relax.capture||route|drop|the kernel console refuses a line|
+tests/integration/check_uartconsole.sh|uartconsole-xmc4800-relax.capture||main-line|drop|[main] line|
+tests/integration/check_uartconsole.sh|uartconsole-xmc4800-relax.capture||main-line|order|the kernel console refuses a line|[main] line
+tests/integration/check_uartconsole.sh|uartconsole-xmc4800-relax.capture||worker-line|drop|[worker] line 3|
+tests/integration/check_uartconsole.sh|uartconsole-xmc4800-relax.capture||worker-done|drop|[worker] done|
+tests/integration/check_uartconsole.sh|uartconsole-picopi.capture||error|after|[worker] line 2|[uartconsole] ERROR: planted
+tests/integration/check_uartconsole.sh|uartconsole-picopi.capture||ctor-line|drop|constructor line|
+tests/integration/check_uartconsole.sh|uartconsole-picopi.capture||route|drop|the kernel console refuses a line|
+tests/integration/check_uartconsole.sh|uartconsole-picopi.capture||main-line|drop|[main] line|
+tests/integration/check_uartconsole.sh|uartconsole-picopi.capture||main-line|order|the kernel console refuses a line|[main] line
+tests/integration/check_uartconsole.sh|uartconsole-picopi.capture||worker-line|drop|[worker] line 3|
+tests/integration/check_uartconsole.sh|uartconsole-picopi.capture||worker-done|drop|[worker] done|
 tests/integration/check_conreclaim.sh|conreclaim.capture||driver-up|drop|[testusic] driver up|
 tests/integration/check_conreclaim.sh|conreclaim.capture||writer|drop|writing through the test console driver|
 tests/integration/check_conreclaim.sh|conreclaim.capture||writer|order|[testusic] driver up|[conreclaim] writing through

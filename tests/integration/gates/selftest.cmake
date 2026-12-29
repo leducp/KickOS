@@ -357,16 +357,16 @@ if(KICKOS_ARCH STREQUAL "sim")
   set_property(TEST selftest APPEND PROPERTY ENVIRONMENT ${_selftest_env})
 
   # The sim's only coverage of the published console route.
-  get_target_property(_simcon_arms selftest_simcon KICKOS_TAP_ARMS)
-  _selftest_image_sets(selftest_simcon "${_selftest_skips_list}" "${_selftest_partials_list}"
-                       _simcon_skips _simcon_partials)
+  get_target_property(_uart_arms selftest_uart KICKOS_TAP_ARMS)
+  _selftest_image_sets(selftest_uart "${_selftest_skips_list}" "${_selftest_partials_list}"
+                       _uart_skips _uart_partials)
   add_test(
     NAME    sim_published_console
     COMMAND "${PROJECT_SOURCE_DIR}/tests/integration/check_sim_published.sh"
-            "$<TARGET_FILE:selftest_simcon>" ${_simcon_arms})
+            "$<TARGET_FILE:selftest_uart>" ${_uart_arms})
   set_tests_properties(sim_published_console PROPERTIES TIMEOUT 60)
   set_property(TEST sim_published_console APPEND PROPERTY ENVIRONMENT
-    "EXPECT_SKIPS=${_simcon_skips}" "EXPECT_PARTIALS=${_simcon_partials}"
+    "EXPECT_SKIPS=${_uart_skips}" "EXPECT_PARTIALS=${_uart_partials}"
     "EXPECT_FAULTS=${KICKOS_EXPECT_FAULTS}")
 
 endif()

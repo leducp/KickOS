@@ -75,7 +75,8 @@ enum
     KOS_USB_CAP_LINE = KOS_SPAWN_DELEGATED_CAP0 + 1
 };
 
-// EVERY bit of the object, for the reason KOS_UART_ACCEPT gives.
+// EVERY bit of the object: the pass services whatever the device has, so a mask naming
+// particular bits could only drift from the lines the descriptor claims.
 constexpr uint32_t KOS_USB_ACCEPT = 0xFFFFFFFFu;
 
 // Controller events the class layer reacts to. A backend reports only what it saw and
@@ -96,8 +97,8 @@ enum kos_usb_event
 };
 
 // One power-of-two naturally-aligned allocation: the RAM arm of grant_region_admissible
-// requires it of every caller, privileged included. TX is larger than the UART's: the dark
-// window before a host attaches is unbounded.
+// requires it of every caller, privileged included. TX is large: the dark window before a host
+// attaches is unbounded.
 enum
 {
     KOS_USB_TX_SIZE = 1024,
@@ -120,9 +121,6 @@ struct Shared
     // 1 while the last bulk IN packet was full-sized and no short one has closed its transfer:
     // the host's read stays open until one does. IRQ thread only; the flush waits for 0.
     Atomic<uint32_t, Order::RELAXED> tx_zlp;
-    // Write policy for the unframed console arm, from kos_uart_flags. The service thread is
-    // its only writer.
-    Atomic<uint32_t, Order::RELAXED> mode;
     console::Events events;
     // Link-loss bytes, IRQ THREAD ONLY. Separate from stats.tx_dropped, which the service
     // thread owns: `+=` on one field from both threads is a lost update. STATS sums them.
@@ -135,11 +133,11 @@ static_assert(sizeof(struct Shared) <= KOS_USB_BLOCK_SIZE,
               "the USB CDC shared block must fit one 2 KiB power-of-two grant");
 
 // kos_byte_ring_init REFUSES a non-power-of-two or sub-2 size and leaves the ring reporting
-// empty-and-full forever, which a blocking (unbounded) console write would spin on.
+// empty-and-full forever.
 static_assert(KOS_USB_TX_SIZE >= 2 and (KOS_USB_TX_SIZE & (KOS_USB_TX_SIZE - 1)) == 0,
               "the TX ring size must be a power of two >= 2 or it never accepts a byte");
 
-// Call before either thread exists, so it races nothing. Seats Transport::MODE_REQUIRED.
+// Call before either thread exists, so it races nothing.
 void shared_init(Shared* s);
 
 // The offset a generic bring-up polls the readiness latch through, it being unable to name
@@ -788,16 +786,14 @@ void irq_loop(Cdc<UsbDev, Speed>& cdc, Shared* sh)
     }
 }
 
-// USB CDC uses console_service.h with nonblocking mode required: the host
-// may never enumerate or read, and a configured host may still never read.
+// The USB CDC transport of <kickos/sys/console_service.h>: the host may never enumerate, and a configured
+// host may still never read.
 // Flush also waits for tx_inflight because an empty ring may leave a packet
 // in controller memory: drained means the host acknowledged the last bulk IN packet, and the
 // zero-length packet closing a transfer that ended on a full one.
 // Rechecking controller status recovers a missed IN completion when the ring is full.
 struct Transport
 {
-    static constexpr uint32_t MODE_REQUIRED = KOS_UART_F_NONBLOCK;
-    static int32_t configure(Shared*, struct kos_uart_req const&, bool) { return -KOS_ENOTSUP; }
     static int32_t drained(Shared* sh)
     {
         if (kos_byte_ring_used(&sh->tx) == 0u and sh->tx_inflight == 0u and sh->tx_zlp == 0u)

@@ -2,10 +2,11 @@
 // Copyright (c) 2026 Philippe Leduc
 //
 // The ring side of a published console: the TX ring, the doorbell, the CRLF posture and the
-// flush protocol. No register and no device class. Every buffered console service layer
-// binds to THIS, so a second copy of any rule below is a bug.
+// flush protocol. No register and no device class. The uart program takes from it the rules that need no
+// second thread: the rights, the mode, the counters' wire image and the CRLF expansion. The ring, the
+// doorbell and the flush are for a USB console driver, which has two threads.
 //
-// A caller owns TX `head`, the driver's IRQ thread owns TX `tail`. One writer per index is
+// There the service thread owns TX `head` and the IRQ thread owns TX `tail`. One writer per index is
 // what keeps the ring SPSC with no lock, which <byte_ring.h> requires and cannot check.
 
 #ifndef KICKOS_SYS_CONSOLE_RING_H
@@ -32,7 +33,7 @@ namespace kickos::console
 {
 
 // The BADGED notification copy the service thread rings to wake the consumer. Every
-// buffered console driver's two-thread spawn puts it at this index.
+// two-thread console driver's spawn puts it at this index.
 enum
 {
     KOS_CONSOLE_CAP_DOORBELL = KOS_SPAWN_DELEGATED_CAP0 + 1
@@ -86,48 +87,19 @@ uint32_t tx_write(struct kos_byte_ring* tx, struct kos_uart_stats* stats,
                          uint8_t const* p, uint32_t n);
 
 constexpr std::chrono::microseconds KOS_CONSOLE_FLUSH_SLEEP{100}; // ~1 byte time at 115200 baud
-// Bounds a flush ONLY. A write does not get a budget: see push_all.
 constexpr uint32_t KOS_CONSOLE_FLUSH_MAX = 2000u;        // ~200 ms total
 
 // ---------------------------------------------------------------------------------
 // Block until nothing is left to send, or the budget runs out. Returns what is STILL
 // outstanding, so 0 means drained.
 //
-// BOUNDED, unlike push_all, and the difference is the return value. This reports what it
-// could not drain, so a caller CAN tell "drained" from "gave up with N left"; that is the
-// property whose absence makes a capped write incoherent. It also sits on the ORDERED
-// shutdown path, where waiting forever costs the ability to halt at all, and losing a tail
-// is the lesser failure.
+// BOUNDED: it sits on the ORDERED shutdown path, where waiting forever costs the ability to halt at
+// all, and losing a tail is the lesser failure.
 //
-// `inflight`, when non-null, counts bytes the consumer took OUT of the ring and handed to
-// the device without seeing them complete. On such a device an empty ring is not an empty
-// channel, and what it hides is the tail of the stream. Pass nullptr where no such state
-// exists.
+// `inflight` counts bytes the consumer took OUT of the ring and handed to the device without
+// seeing them complete: an empty ring is not an empty channel, and what it hides is the tail
+// of the stream.
 uint32_t flush(struct kos_byte_ring* tx, Atomic<uint32_t, Order::RELAXED> const* inflight);
-
-// ---------------------------------------------------------------------------------
-// Queue ALL of a raw console write. Always returns n: it does not give up.
-//
-// UNBOUNDED, and that is the contract rather than an oversight. A capped "blocking" write
-// stalls its caller AND still loses the tail, and the caller cannot tell which happened, so
-// it offers neither guarantee. A caller that must not wait sets KOS_UART_F_NONBLOCK and
-// takes the short count instead.
-//
-// TERMINATION IS THE CONSUMER, not a counter, so this is only safe where a consumer is
-// guaranteed to exist. On a transport whose consumer may never appear the service seats
-// KOS_UART_F_NONBLOCK as the endpoint's initial mode; see each shared_init.
-//
-// The retry has to live on this side: a plain send has no reply, so the sender can neither
-// be told about a short accept nor retry it, and the stream would be spliced mid-token.
-// Staying out of kos_reply_recv until the ring has taken everything also blocks the NEXT send on
-// the endpoint, which is the console path's only backpressure.
-uint32_t push_all(struct kos_byte_ring* tx, struct kos_uart_stats* stats,
-                         uint8_t const* p, uint32_t n);
-
-// One segment of a console write under the caller's chosen policy. Blocking is the default
-// because a console that silently truncates is worse than one that paces its producer.
-uint32_t push_some(struct kos_byte_ring* tx, struct kos_uart_stats* stats,
-                          uint8_t const* p, uint32_t n, uint32_t mode);
 
 // Staging window for the CRLF expansion. Any size is correct because the loop chunks.
 constexpr uint32_t KOS_CONSOLE_COOK_CHUNK = 64;
@@ -140,12 +112,9 @@ constexpr uint32_t KOS_CONSOLE_COOK_CHUNK = 64;
 uint32_t cook_crlf(uint8_t const* in, uint32_t in_n, uint8_t* out,
                           uint32_t out_cap, uint32_t* taken);
 
-// The CONSOLE write: push p under `mode`, cooking '\n' to "\r\n" where the board asks for
+// The CONSOLE write: push what fits of p, cooking '\n' to "\r\n" where the board asks for
 // it. Returns the INPUT bytes accepted, so a caller's `n - took` stays input-byte
 // accounting.
-//
-// The CRLF posture does NOT depend on the mode: a non-blocking write loses bytes, it does
-// not change what the wire looks like.
 //
 // The console arm cooks; a KOS_UART_WRITE op goes through tx_write and stays
 // byte-transparent, because a client sending binary over the wire ABI must get its bytes
@@ -154,8 +123,7 @@ uint32_t cook_crlf(uint8_t const* in, uint32_t in_n, uint8_t* out,
 // EVERY '\n' is expanded, so an app writing "\r\n" gets "\r\r\n". On a short accept the
 // input-to-cooked mapping is reported at the last CHUNK boundary, so tx_dropped can
 // over-count by up to one chunk.
-uint32_t write_console(struct kos_byte_ring* tx, struct kos_uart_stats* stats,
-                             uint8_t const* p, uint32_t n, uint32_t mode);
+uint32_t write_console(struct kos_byte_ring* tx, struct kos_uart_stats* stats, uint8_t const* p, uint32_t n);
 
 }
 

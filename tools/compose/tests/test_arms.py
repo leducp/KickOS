@@ -2,6 +2,7 @@
 # Copyright (c) 2026 Philippe Leduc
 
 import ast
+import atexit
 import contextlib
 import io
 import os
@@ -35,7 +36,7 @@ def APERTURES_OF(chip):
 # The badge layout every manifest here states, read from the header the export manifest reads.
 SELECT_BITS, CLIENT_BITS, RIGHT_BITS = manifest_fields.badge_layout(RIGHTS_HEADER)
 PLATFORM = os.path.join(TREE, "platform")
-SYSTEMS = os.path.join(TREE, "examples", "composition", "systems")
+EXAMPLES = os.path.join(TREE, "examples", "composition", "systems")
 XMC_DEFAULT = os.path.join("boards", "xmc4800-relax", "composition.yaml")
 SOURCES = tuple(os.path.realpath(module.__file__)
                 for module in (composition, descriptions, emit, manifest, partition, subset, supply))
@@ -54,6 +55,21 @@ def mutate(text, edits):
         for line in range(first, first + new.count("\n") + 1):
             lines.add(line)
     return text, lines
+
+
+def packaged_console():
+    """The example systems in a scratch folder, where a packaged driver of two threads serves the Relax Kit's
+    console in place of the uart program, for the rules only such a driver has."""
+    scratch = tempfile.mkdtemp(prefix="kickos-systems-")
+    atexit.register(shutil.rmtree, scratch, True)
+    systems = os.path.join(scratch, "systems")
+    shutil.copytree(EXAMPLES, systems)
+    path = os.path.join(systems, "xmc4800-relax.yaml")
+    write(path, mutate(read(path), [
+        ("    program: uart\n    args: [/dev/uart0, /svc/console]\n", "    driver: packcon\n"),
+        ("    watches: [/dev/uart0]\n", ""),
+        ("    stack: 4096\n    priority: 12\n    ceiling: 12\n", "    priority: 12\n")])[0])
+    return systems
 
 
 def run(paths):
@@ -107,7 +123,8 @@ K64F_I2C = [K64F_PAD, (K64F_CLASSES, K64F_ROLES % "{ scl: sck, sda: sout }")]
 
 ARMS = [
     (None, "mk64f/chip.yaml", K64F_I2C, False),
-    ("chip.pad-word", "sim/chip.yaml", [("classes: { uart: [] }", "classes: { uart: [tx, rx] }")], True),
+    ("chip.pad-word", "sim/chip.yaml", [("0x40040000, 0x10000], classes: { uart: [] }",
+                                         "0x40040000, 0x10000], classes: { uart: [tx, rx] }")], True),
     ("form.enum", "mk64f/chip.yaml",
      [K64F_PAD, (K64F_CLASSES, "classes: { spi: [], i2c: { scl: sck, sda: sout }, can: [tx, rx] }")], False),
     ("form.enum", "mk64f/chip.yaml", [("  release: 0x000\n", "  class: { can: 0x20 }\n  release: 0x000\n")], False),
@@ -278,7 +295,7 @@ ARMS = [
     ("form.integer", "stm32f411/chip.yaml", [("lines: { global: { number: 35, trigger: level } }", "lines: { global: { number: 3.8e1, trigger: level } }")], False),
     ("form.integer", "stm32f411/chip.yaml", [("lines: { global: { number: 35, trigger: level } }", "lines: { global: { number: -38, trigger: level } }")], False),
     ("form.integer", "stm32f411/chip.yaml", [("lines: { global: { number: 35, trigger: level } }", "lines: { global: { number: 0b100110, trigger: level } }")], False),
-    ("form.path", "stm32f411/f411disco.yaml", [("device: /raw/usart2", "device: dev/usart2")], False),
+    ("form.path", "stm32f411/f411disco.yaml", [("  device: /raw/usart2\n", "  device: dev/usart2\n")], False),
     ("form.name", "stm32f411/chip.yaml", [("arch: armv7m", "arch: ARMv7-M")], False),
     ("form.name", "stm32f411/chip.yaml", [("lines: { global: { number: 35, trigger: level } }", "lines: { Global: { number: 35, trigger: level } }")], False),
     ("form.name", "mk64f/chip.yaml", [("PTD3: { alt2: dspi0.sin,", "PTD3: { alt2: dspi0,")], False),
@@ -309,7 +326,7 @@ ARMS = [
     ("board.pin-reused", "stm32f411/f411disco.yaml",
      [("    pins: [PA5, PA6, PA7]\n", "    pins: [PA5, PA6, PA7]\n  baro:\n    bus: /raw/spi1\n    chip_select: PE3\n"
                                      "    pins: [PA5, PA6, PA7]\n")], False),
-    ("board.pin-signal", "stm32f411/f411disco.yaml", [("pins: { tx: PA2, rx: PA3 }", "pins: { tx: PA3, rx: PA2 }")], False),
+    ("board.pin-signal", "stm32f411/f411disco.yaml", [("  pins: { tx: PA2, rx: PA3 }\n", "  pins: { tx: PA3, rx: PA2 }\n")], False),
     ("board.memory-overlap", "rp2040/picopi.yaml", [("    base: 0x10000000\n", "    base: 0x20000000\n")], False),
     ("board.flash-size", "esp32/esp32-wroom.yaml", [("flash: { size: 0x400000,", "flash: { size: 0x401000,")],
      False),
@@ -328,9 +345,6 @@ ARMS = [
     ("board.link-duplicate", "rp2040/picopi.yaml",
      [("link: { region: FLASH, access: rx }", "link: { region: RAM, access: rx }")], False),
     ("board.symbol-collision", "rp2040/picopi.yaml", [("  xip_flash:\n", "  sram:\n")], False),
-    ("form.exclusive", "sim/chip.yaml",
-     [("  console:\n    host: true\n", "  console:\n    host: true\n    window: [0x1000, 0x100]\n")], False),
-    ("form.inapplicable", "stm32f411/chip.yaml", [("  usart2:\n", "  console: { host: true }\n  usart2:\n")], False),
     ("form.inapplicable", "sim/chip.yaml",
      [("arena: { size: 0x200000, arena: true }",
        "arena: { size: 0x200000, arena: true, link: { region: RAM, access: rwx } }")], False),
@@ -472,14 +486,14 @@ ARMS = [
     ("chip.pad-word", "esp32/chip.yaml", [("  input_only: [GPIO34,", "  input_only: [GPIO24,")], False),
     ("board.name-mismatch", "stm32f411/f411disco.yaml", [("board: f411disco", "board: blackpill")], False),
     ("board.chip-unknown", "stm32f411/f411disco.yaml", [("chip: stm32f411", "chip: stm32f412")], False),
-    ("board.device-unknown", "stm32f411/f411disco.yaml", [("device: /raw/usart2", "device: /raw/usart3")], False),
-    ("board.device-unknown", "xmc4800/xmc4800-relax.yaml", [("device: /raw/usic0/ch0", "device: /raw/usic0")], False),
-    ("board.device-unknown", "xmc4800/xmc4800-relax.yaml", [("device: /raw/usic0/ch0", "device: /raw/usic0/sr0")], False),
+    ("board.device-unknown", "stm32f411/f411disco.yaml", [("  device: /raw/usart2\n", "  device: /raw/usart3\n")], False),
+    ("board.device-unknown", "xmc4800/xmc4800-relax.yaml", [("  device: /raw/usic0/ch0\n", "  device: /raw/usic0\n")], False),
+    ("board.device-unknown", "xmc4800/xmc4800-relax.yaml", [("  device: /raw/usic0/ch0\n", "  device: /raw/usic0/sr0\n")], False),
     ("board.device-unknown", "virt_arm64/qemu-arm64.yaml", [("  device: /raw/uart0", "  device: /raw/virtio/24")], False),
     ("board.device-unknown", "stm32f411/f411disco.yaml", [("bus: /raw/spi1", "bus: /raw/spi2")], False),
     ("board.device-unknown", "virt_arm64/qemu-arm64.yaml", [("  device: /raw/uart0", "  device: /raw/virtio/\u00b2")], False),
     (None, "virt_arm64/qemu-arm64.yaml", [("  device: /raw/uart0", "  device: /raw/virtio/23")], False),
-    ("board.pin-unknown", "stm32f411/f411disco.yaml", [("rx: PA3", "rx: PA16")], False),
+    ("board.pin-unknown", "stm32f411/f411disco.yaml", [("  pins: { tx: PA2, rx: PA3 }\n", "  pins: { tx: PA2, rx: PA16 }\n")], False),
     ("board.pin-unknown", "stm32f411/f411disco.yaml", [("pin: PD12", "pin: PD16")], False),
     ("board.pin-unknown", "stm32f411/f411disco.yaml", [("chip_select: PE3", "chip_select: PE16")], False),
     ("board.pin-unknown", "mk64f/frdmk64f.yaml", [("chip_selects: [PTC4]", "chip_selects: [PTC32]")], False),
@@ -494,7 +508,7 @@ ARMS = [
     ("board.pin-unknown", "virt_arm64/qemu-arm64.yaml",
      [("  device: /raw/uart0\n", "  device: /raw/uart0\n  pins: { tx: TX0 }\n")], False),
     ("board.pin-reused", "xmc4800/xmc4800-relax.yaml", [("pin: P5.8,", "pin: P1.4,")], False),
-    ("board.pin-function", "stm32f411/f411disco.yaml", [("tx: PA2", "tx: PC13")], False),
+    ("board.pin-function", "stm32f411/f411disco.yaml", [("  pins: { tx: PA2, rx: PA3 }\n", "  pins: { tx: PC13, rx: PA3 }\n")], False),
     ("board.led-diagnostic", "xmc4800/xmc4800-relax.yaml",
      [("led2: { pin: P5.8, active: high }", "led2: { pin: P5.8, active: high, diagnostic: true }")], False),
     ("form.inapplicable", "esp32/chip.yaml", [("\npins:\n", "\npins:\n  GPIO2: { gpio: { function: gpio.2 } }\n")], False),
@@ -507,7 +521,7 @@ ARMS = [
     ("form.inapplicable", "imx8mp/chip.yaml", [("uart4.tx, gpio:", "{ function: uart4.tx, input_bits: 4 }, gpio:")], False),
     ("board.pin-function", "mk64f/frdmk64f.yaml", [("[PTD1, PTD2, PTD3]", "[PTD1, PTD2, PTB16]")],
      False),
-    ("board.pin-function", "xmc4800/xmc4800-relax.yaml", [("device: /raw/usic0/ch0", "device: /raw/usic0/ch1")], True),
+    ("board.pin-function", "xmc4800/xmc4800-relax.yaml", [("  device: /raw/usic0/ch0\n", "  device: /raw/usic0/ch1\n")], True),
     ("board.pin-function", "stm32f411/f411disco.yaml", [("pins: [PA5, PA6, PA7]", "pins: [PA5, PA6, PC13]")], False),
     ("board.reserved-pin-used", "esp32c6/esp32c6-wroom.yaml", [("led2: { pin: GPIO8,", "led2: { pin: GPIO24,")], False),
     ("board.reserved-pin-used", "esp32c6/esp32c6-wroom.yaml", [("led2: { pin: GPIO8,", "led2: { pin: GPIO9,")], False),
@@ -675,6 +689,9 @@ CONSOLE_DRIVER = ("    posture: retain\n    barrier: none\n    console: false\n 
 SINK_REQUEST = ("    maps: { /shm/history: ro }\n",
                 "    maps: { /shm/history: ro }\n\n  - name: sink\n    driver: plain\n    serves: /svc/sink\n"
                 "    priority: 11\n    start: on_request\n")
+SINK_BESIDE_SPARE = ("    serves: /svc/spare\n    start: on_request\n",
+                     "    serves: /svc/spare\n    start: on_request\n\n  - name: sink\n    driver: plain\n"
+                     "    serves: /svc/sink\n    priority: 11\n    start: on_request\n")
 SECOND_SINK = ("    start: on_request\n", "    start: on_request\n\n  - name: sink2\n    driver: plain\n"
                "    serves: /svc/sink2\n    priority: 11\n    start: on_request\n")
 
@@ -682,7 +699,7 @@ SECOND_SINK = ("    start: on_request\n", "    start: on_request\n\n  - name: si
 ARM64_PROGRAM_CONSOLE = [
     ("stdout: kernel", "stdout: /svc/console"),
     ("\ntasks:\n", "\ntasks:\n  - name: console\n    program: uart\n    stack: 4096\n    priority: 12\n    ceiling: 12\n"
-     "    core: 1\n    devices: [/raw/console]\n    lines: { irq: /raw/console/global }\n    watches: [/dev/uart0]\n"
+     "    core: 1\n    devices: [/raw/console]\n    watches: [/dev/uart0]\n"
      "    serves: /svc/console\n    restart: { max: 1 }\n")]
 # The arm64 golden's `sensor` driving the board's second UART, and watching it.
 ARM64_OWN_UART = ("    devices: [/raw/rtc]\n", "    devices: [/raw/rtc, /raw/uart1]\n    watches: [/dev/uart1]\n")
@@ -831,7 +848,8 @@ COMPOSITION_ARMS = [
     # What a server tells is for its clients.
     ("form.inapplicable", "qemu-arm64.yaml", [("watches: [sensor]", "watches: [/svc/sensor]")], False),
     ("order.undeclared", "qemu-arm64.yaml", [("watches: [sensor]", "watches: [/svc/sensors]")], False),
-    ("name.reserved", "qemu-arm64.yaml", [("watches: [sensor]", "watches: [/raw/rtc]")], False),
+    ("order.undeclared", "qemu-arm64.yaml", [("watches: [sensor]", "watches: [/raw/rtc]")], False),
+    ("order.undeclared", "qemu-arm64.yaml", [("watches: [sensor]", "watches: [/dev/uart1]")], False),
     ("order.forward", "qemu-arm64.yaml", [("    serves: /svc/sensor\n", "    serves: /svc/sensor\n    watches: [/svc/sensor]\n")],
      False),
     ("order.forward", "qemu-arm64.yaml",
@@ -839,7 +857,13 @@ COMPOSITION_ARMS = [
       ("    core: 2\n", "    core: 2\n    serves: /svc/app\n")], False),
     ("order.hosted", "xmc4800-relax.yaml", XMC_HOSTED + [("    watches: [sensor]\n", "    watches: [/dev/spi0]\n")], False),
     ("form.inapplicable", "qemu-arm64.yaml", [ON_REQUEST_SERVING, spare_named_by("watches: [/svc/spare]\n    uses: [/svc/spare]")], True),
-    ("form.inapplicable", "qemu-arm64.yaml", [ARM64_OWN_UART], False),
+    # A device it drives itself gives it its lines, named by its /dev or its /raw path, or as its `lines` choose.
+    (None, "qemu-arm64.yaml", [ARM64_OWN_UART], False),
+    (None, "qemu-arm64.yaml", [ARM64_OWN_UART, ("watches: [/dev/uart1]", "watches: [/raw/uart1, /raw/rtc]")], False),
+    ("form.inapplicable", "qemu-arm64.yaml", [ARM64_OWN_UART, ("watches: [/dev/uart1]", "watches: [/dev/uart1, /raw/uart1]")],
+     False),
+    ("form.inapplicable", "qemu-x86_64.yaml",
+     [("    devices: [/raw/cmos_rtc]", "    watches: [/raw/cmos_rtc]\n    devices: [/raw/cmos_rtc]")], False),
     (None, "qemu-arm64.yaml",
      [ARM64_OWN_UART, ("    watches: [/dev/uart1]\n", "    watches: [/dev/uart1]\n    lines: { irq: /raw/uart1/global }\n")], False),
     ("order.undeclared", "qemu-arm64.yaml", [("maps: { /shm/history: ro }", "maps: { /shm/histories: ro }")], False),
@@ -889,6 +913,16 @@ COMPOSITION_ARMS = [
      [("    core: 2\n", "    core: 2\n    pins: [GPIO3]\n    lines: { a: /pin/GPIO3, b: /pin/GPIO3 }\n")], False),
     ("name.line-unknown", "qemu-arm64.yaml",
      [("    core: 2\n", "    core: 2\n    pins: [GPIO3]\n    lines: { sync: /pin/GPIO9 }\n")], False),
+    # A GPIO device's line, taken by a watch or by name, carries the interrupts of every pin of it.
+    ("ownership.line", "qemu-arm64.yaml",
+     [("    core: 2\n", "    core: 2\n    devices: [/raw/gpio]\n    watches: [/raw/gpio]\n    lines: { sync: /pin/GPIO0 }\n")],
+     False),
+    ("ownership.line", "qemu-arm64.yaml",
+     [("devices: [/raw/rtc]", "devices: [/raw/rtc]\n    lines: { port: /raw/gpio/global }"),
+      ("    core: 2\n", "    core: 2\n    pins: [GPIO3]\n    lines: { sync: /pin/GPIO3 }\n")], False),
+    (None, "qemu-arm64.yaml", [("    core: 2\n", "    core: 2\n    devices: [/raw/gpio]\n    watches: [/raw/gpio]\n")], False),
+    (None, "qemu-arm64.yaml",
+     [("    core: 2\n", "    core: 2\n    devices: [/raw/gpio]\n    lines: { sync: /pin/GPIO0 }\n")], False),
     (None, "qemu-x86_64.yaml", [("    uses: [/svc/sensor]\n", "    uses: [/svc/sensor]\n    devices: [/raw/com2]\n")], False),
     ("ownership.line", "xmc4800-relax.yaml", [("lines: { irq: /raw/usic0/sr1 }", "lines: { irq: /raw/usic0/sr0 }")], False),
     ("ownership.line", "xmc4800-relax.yaml",
@@ -918,9 +952,9 @@ COMPOSITION_ARMS = [
      [("devices: [/raw/rtc]", "devices: [/raw/rtc]\n    lines: { tick: /raw/timer/el1_phys }")], False),
     ("ownership.console", "qemu-arm64.yaml", [("devices: [/raw/rtc]", "devices: [/raw/rtc, /raw/uart0]")], False),
     (None, "xmc4800-relax.yaml", [("devices: [/raw/usic0/ch0]", "devices: [/raw/usic0/ch0] # stdout's own")], False),
-    (("ownership.console", "ownership.device"), "xmc4800-relax.yaml",
+    (("ownership.console", "ownership.device", "ownership.pin"), "xmc4800-relax.yaml",
      [("    uses: [/svc/sensor]\n", "    uses: [/svc/sensor]\n    devices: [/raw/usic0/ch0]\n")], False),
-    (("ownership.console", "ownership.device"), "xmc4800-relax.yaml",
+    (("ownership.console", "ownership.device", "ownership.pin"), "xmc4800-relax.yaml",
      [("devices: [/raw/usic0/ch1]", "devices: [/raw/usic0/ch1, /raw/usic0/ch0]")], False),
     ("ownership.console", "xmc4800-relax.yaml",
      [("devices: [/raw/usic0/ch0]", "devices: []"),
@@ -1009,7 +1043,7 @@ drivers:
     start: xmc_spi0_start
     bus: true
     rights: [transfer]
-  xmcuartirq:
+  packcon:
     windows: [regs]
     lines: [irq]
     entry: [notify, "line:0", ep, doorbell]
@@ -1024,7 +1058,7 @@ drivers:
     barrier: 1
     console: true
     usb_device: false
-    start: xmcuartirq_console_start
+    start: packcon_start
     rights: [write, read, control]
 """ % ("  select_bits: %d\n  client_bits: %d\n  rights:\n%s"
        % (SELECT_BITS, CLIENT_BITS, "\n".join("    %s: %d" % (name, bit) for name, bit in RIGHT_BITS.items())))
@@ -1134,7 +1168,7 @@ def XMC_SPI_DEVICE(path):
 
 # The console left on the kernel: USIC0's channel 0 is then the kernel's.
 XMC_KERNEL_CONSOLE = [("stdout: /svc/console", "stdout: kernel"),
-                      ("  - name: console\n    driver: xmcuartirq\n" + XMC_CONSOLE + "    accepts: [coarse_gate]\n\n", "")]
+                      ("  - name: console\n    driver: packcon\n" + XMC_CONSOLE + "    accepts: [coarse_gate]\n\n", "")]
 # The app holding both channels of USIC1, a module nothing else touches.
 XMC_APP_USIC1 = ("    uses: [/svc/sensor]\n", "    uses: [/svc/sensor]\n    devices: [/raw/usic1/ch0, /raw/usic1/ch1]\n")
 # The console left on the kernel, and its driver serving a channel of the other module.
@@ -1166,16 +1200,19 @@ ADMISSION_ARMS = [
     ("scheduling.console-driver", "qemu-arm64.yaml", [SINK_REQUEST], [PLAIN_DRIVER], False),
     ("scheduling.console-driver", "qemu-arm64.yaml", [SINK_REQUEST, SECOND_SINK], [PLAIN_DRIVER, CONSOLE_DRIVER],
      False),
-    (("scheduling.console-driver", "scheduling.stdout-order"), "qemu-arm64.yaml",
-     [SINK_REQUEST, ("stdout: kernel", "stdout: /svc/sink")],
-     [PLAIN_DRIVER, CONSOLE_DRIVER], True),
+    # A task started on request takes the console `stdout` names, whatever is declared before it.
+    (None, "qemu-arm64.yaml", [SINK_REQUEST, ("stdout: kernel", "stdout: /svc/sink")], [PLAIN_DRIVER, CONSOLE_DRIVER], False),
+    (None, "qemu-arm64.yaml", [ON_REQUEST_SERVING, ("stdout: kernel", "stdout: /svc/spare")], [], False),
+    ("scheduling.console-driver", "qemu-arm64.yaml",
+     [ON_REQUEST_SERVING, ("stdout: kernel", "stdout: /svc/spare"), SINK_BESIDE_SPARE],
+     [PLAIN_DRIVER, CONSOLE_DRIVER], False),
     ("form.inapplicable", "qemu-arm64.yaml",
      [SINK_REQUEST, ("    serves: /svc/sink\n    priority: 11\n    start", "    serves: /svc/sink\n    uses: [/svc/sensor]\n"
                                                                           "    priority: 11\n    start")],
      [PLAIN_DRIVER, CONSOLE_DRIVER], False),
     ("scheduling.console-driver", "xmc4800-relax.yaml",
-     [("  - name: console\n    driver: xmcuartirq\n" + XMC_CONSOLE + "    accepts: [coarse_gate]\n\n", ""),
-      ("    ceiling: 9\n", "    ceiling: 11\n    caps: { width: 16 }\n    drivers:\n      - driver: xmcuartirq\n        devices: [/raw/usic0/ch0]\n"
+     [("  - name: console\n    driver: packcon\n" + XMC_CONSOLE + "    accepts: [coarse_gate]\n\n", ""),
+      ("    ceiling: 9\n", "    ceiling: 11\n    caps: { width: 16 }\n    drivers:\n      - driver: packcon\n        devices: [/raw/usic0/ch0]\n"
        "        lines: { irq: /raw/usic0/sr0 }\n        serves: /svc/console\n        priority: 10\n"
        "        accepts: [coarse_gate]\n")], [], False),
     # A program serves the standard output: on the board's console device, or on none, which leaves the
@@ -1190,10 +1227,6 @@ ADMISSION_ARMS = [
      [PLAIN_DRIVER, CONSOLE_DRIVER], False),
     ("scheduling.stdout-order", "qemu-arm64.yaml",
      [ARM64_PROGRAM_CONSOLE[0], ("    watches: [sensor]\n", "    serves: /svc/console\n    watches: [sensor]\n")], [], True),
-    ("scheduling.console-driver", "qemu-arm64.yaml",
-     [("stdout: kernel", "stdout: /svc/console"),
-      ("\ntasks:\n", "\ntasks:\n  - name: console\n    program: uart\n    stack: 4096\n    priority: 12\n    ceiling: 12\n"
-       "    serves: /svc/console\n    start: on_request\n")], [], True),
     (None, "xmc4800-relax.yaml", XMC_HOSTED, [XMC_SSC_BLOCK], False),
     ("form.inapplicable", "xmc4800-relax.yaml", [XMC_WATCHED_BUS], [], False),
     (None, "xmc4800-relax.yaml", [XMC_WATCHED_BUS], [XMC_SSC_EVENTS], False),
@@ -1208,6 +1241,8 @@ ADMISSION_ARMS = [
     # has a rate to set.
     (None, "xmc4800-relax.yaml", XMC_UART_BESIDE, [XMC_UART_CONFIG], False),
     ("scheduling.console-driver", "xmc4800-relax.yaml", XMC_UART_BESIDE, [], True),
+    ("scheduling.line-core", "qemu-arm64.yaml",
+     [("    watches: [sensor]\n", "    devices: [/raw/uart1]\n    watches: [sensor, /dev/uart1]\n")], [], False),
     ("supply.hosted-block", "qemu-arm64.yaml", [ARM64_HOSTED, ARM64_CEILING, ARM64_HOSTED_CORE],
      [PLAIN_DRIVER, PLAIN_BLOCK], False),
     ("encoding.window", "xmc4800-relax.yaml", [], [("  smallest_window: 32\n", "  smallest_window: 0x2000\n")], True),
@@ -1463,7 +1498,7 @@ ADMISSION_ARMS = [
      True),
     ("supply.spawn-grants", "xmc4800-relax.yaml",
      [("stdout: /svc/console", "stdout: kernel"),
-      ("  - name: console\n    driver: xmcuartirq\n" + XMC_CONSOLE + "    accepts: [coarse_gate]\n\n", "")],
+      ("  - name: console\n    driver: packcon\n" + XMC_CONSOLE + "    accepts: [coarse_gate]\n\n", "")],
      [("  KICKOS_MAX_SPAWN_GRANTS: 6\n", "  KICKOS_MAX_SPAWN_GRANTS: 2\n")], True),
     ("supply.spawn-grants", "xmc4800-relax.yaml", [],
      [("  KICKOS_MAX_SPAWN_GRANTS: 6\n", "  KICKOS_MAX_SPAWN_GRANTS: 3\n")], True),
@@ -1694,6 +1729,9 @@ def write(path, text):
         stream.write(text)
 
 
+SYSTEMS = packaged_console()
+
+
 def line_starting(path, prefix):
     starts = [n + 1 for n, line in enumerate(read(path).split("\n")) if line.startswith(prefix)]
     if len(starts) != 1:
@@ -1766,7 +1804,7 @@ def board_alone_broken_chip(root):
 
 def console_on_instance(root):
     board = os.path.join(root, "stm32f411", "f411disco.yaml")
-    write(board, read(board).replace("device: /raw/usart2", "device: /raw/gpio/0"))
+    write(board, read(board).replace("\n  device: /raw/usart2", "\n  device: /raw/gpio/0"))
     line = line_starting(board, "  pins: ")
     return run([os.path.join(root, "stm32f411", "chip.yaml"), board]), [
         (board, line, "board.pin-function"), (board, line, "board.pin-function")]
@@ -2039,14 +2077,15 @@ def on_rx(edits, expect):
     return composed("rx72m.yaml", RX_SYSTEM, edits, expect)
 
 
-def on_arm64(edits, expect, chip_edits, manifest=None):
+def on_arm64(edits, expect, chip_edits, manifest=None, names=None):
     return composed("qemu-arm64.yaml", read(os.path.join(SYSTEMS, "qemu-arm64.yaml")), edits, expect,
-                    platform_edits=(("virt_arm64/chip.yaml", chip_edits),), manifest=manifest)
+                    platform_edits=(("virt_arm64/chip.yaml", chip_edits),), names=names, manifest=manifest)
 
 
 with open(os.path.join(PLATFORM, "virt_arm64", "chip.yaml"), encoding="utf-8") as _stream:
     PL061_INTERRUPTS = next(line for line in _stream if line.startswith("pin_interrupts:"))
 PIN_SYNC = ("    core: 2\n", "    core: 2\n    pins: [GPIO3]\n    lines: { sync: /pin/GPIO3 }\n")
+SINK_MANIFEST = mutate(MANIFESTS["qemu-arm64.yaml"], [PLAIN_DRIVER, CONSOLE_DRIVER])[0]
 PIN_PAIR = ("    core: 2\n", "    core: 2\n    pins: [GPIO3, GPIO4]\n    lines: { a: /pin/GPIO3, b: /pin/GPIO4 }\n")
 
 
@@ -2421,6 +2460,14 @@ def table_limits(counts, fields, strings, names):
 
 U0C1 = "    devices: [/raw/usic0/ch1]\n"
 
+# The app and `health` each holding and watching a channel of USIC1.
+XMC_BOTH_CHANNELS = [("    uses: [/svc/sensor]\n", "    uses: [/svc/sensor]\n    devices: [/raw/usic1/ch0]\n    watches: [/raw/usic1/ch0]\n"),
+                     ("    watches: [spi0, sensor]\n", "    devices: [/raw/usic1/ch1]\n    watches: [/raw/usic1/ch1]\n")]
+# The app holding and watching USIC0's channel 1, the SPI driver moved off it.
+XMC_BESIDE_KERNEL = [("    devices: [/raw/usic0/ch1]\n    lines: { irq: /raw/usic0/sr1 }\n",
+                      "    devices: [/raw/usic1/ch0]\n    lines: { irq: /raw/usic1/sr0 }\n"),
+                     ("    uses: [/svc/sensor]\n", "    uses: [/svc/sensor]\n    devices: [/raw/usic0/ch1]\n    watches: [/raw/usic0/ch1]\n")]
+
 
 def imx_sai5_line(number):
     """The imx8mp chip file with every source a 16-bit count reaches and SAI5 raising `number`."""
@@ -2453,7 +2500,7 @@ IMX_AMP = amp_of(manifest_of("imx8mp-evk", "imx8mp", "armv8a", XMC_PROTECTION.re
                  "[[0x40000000, 0x4000000], [0x44000000, 0x4000000]]", "[0x48000000, 0x20000]")
 RP_CONSOLES = mutate(RP_AMP, [("    nodes: 2\n", "    nodes: 2\n    consoles: [/raw/uart1, none]\n")])[0]
 RP_OWN_CONSOLE = [("stdout: kernel", "stdout: /svc/console"),
-                  ("tasks:\n", "tasks:\n  - name: con\n    driver: xmcuartirq\n    devices: [/raw/uart1]\n"
+                  ("tasks:\n", "tasks:\n  - name: con\n    driver: packcon\n    devices: [/raw/uart1]\n"
                    "    lines: { irq: /raw/console/irq }\n    serves: /svc/console\n    priority: 12\n")]
 
 PING = """version: 1
@@ -2558,7 +2605,7 @@ ARM64_AMP3 = mutate(ARM64_AMP, [("    nodes: 2\n", "    nodes: 3\n"),
                                 ("[0x48000000, 0x400000]", "[0x4C000000, 0x400000]")])[0]
 # Node 0's console driver holding the node's console UART and serving its stdout.
 OWN_CONSOLE = [("stdout: kernel", "stdout: /svc/console"),
-               ("tasks:\n", "tasks:\n  - name: con\n    driver: xmcuartirq\n    devices: [/raw/uart0]\n"
+               ("tasks:\n", "tasks:\n  - name: con\n    driver: packcon\n    devices: [/raw/uart0]\n"
                 "    lines: { irq: /raw/uart0/global }\n    serves: /svc/console\n    priority: 12\n")]
 ARM64_CONSOLES = mutate(ARM64_AMP, [("    nodes: 2\n", "    nodes: 2\n    consoles: [/raw/uart0, /raw/uart1]\n")])[0]
 ARM64_NONE1 = ARM64_CONSOLES.replace("[/raw/uart0, /raw/uart1]", "[/raw/uart0, none]")
@@ -2859,6 +2906,48 @@ SCENARIOS = [
     ("ownership.kernel", on_c6([("    devices: [/raw/gpio]", "    devices: [/raw/gpio, /raw/lp_tee]")],
                                [("    devices: ", "ownership.kernel")])),
     ("ownership.kernel", on_rx([("[/raw/port]", "[/raw/port, /raw/mpc]")], [("    devices: ", "ownership.kernel")])),
+    # A watched channel gives its task every line of the module, which one task at a time takes.
+    ("ownership.line", on_xmc(XMC_BOTH_CHANNELS, [("    watches: [/raw/usic1/ch1]", "ownership.line")], [], None,
+                              names="name the ones it takes in its `lines`")),
+    (None, on_xmc(XMC_BOTH_CHANNELS + [("    watches: [/raw/usic1/ch0]\n", "    watches: [/raw/usic1/ch0]\n    lines: { irq: /raw/usic1/sr0 }\n"),
+                                       ("    watches: [/raw/usic1/ch1]\n", "    watches: [/raw/usic1/ch1]\n    lines: { irq: /raw/usic1/sr1 }\n")],
+                  [], [], None)),
+    ("form.inapplicable", on_xmc([XMC_APP_USIC1, ("    devices: [/raw/usic1/ch0, /raw/usic1/ch1]\n",
+                                                  "    devices: [/raw/usic1/ch0, /raw/usic1/ch1]\n"
+                                                  "    watches: [/raw/usic1/ch0, /raw/usic1/ch1]\n")],
+                                 [("    watches: [/raw/usic1/ch0, ", "form.inapplicable")], [], None, names="watch one of them")),
+    # The kernel's console, on USIC0's channel 0, is raised on a line of the module.
+    ("ownership.kernel", on_xmc(XMC_KERNEL_CONSOLE + XMC_BESIDE_KERNEL, [("    watches: [/raw/usic0/ch1]", "ownership.kernel")], [],
+                                None, names="the kernel holds `/raw/usic0/sr0` for its console `/raw/usic0/ch0`: name the others")),
+    (None, on_xmc(XMC_KERNEL_CONSOLE + XMC_BESIDE_KERNEL
+                  + [("    watches: [/raw/usic0/ch1]\n", "    watches: [/raw/usic0/ch1]\n    lines: { irq: /raw/usic0/sr1 }\n")],
+                  [], [], None)),
+    (("supply.cap-width", "supply.spawn-grants"),
+     on_xmc([XMC_APP_USIC1, ("/raw/usic1/ch1]\n", "/raw/usic1/ch1]\n    watches: [/raw/usic1/ch0]\n")],
+            [("  - name: app", "supply.cap-width"),
+             ("  - name: app", "supply.spawn-grants")], [], XMC_MANIFEST,
+            names="a watched device gives it every line, 6 here: name the ones it takes in its `lines`")),
+    ("ownership.kernel", on_arm64([ARM64_OWN_UART], [("    watches: [/dev/uart1]", "ownership.kernel")],
+                                  [("lines: { global: { number: 40, ", "lines: { global: { number: 30, ")])),
+    # The line of a pin's port, taken by a watch or by name.
+    ("ownership.line", on_arm64([("    core: 2\n", "    core: 2\n    devices: [/raw/gpio]\n    watches: [/raw/gpio]\n"
+                                                   "    lines: { sync: /pin/GPIO0 }\n")],
+                                [("    lines: { sync: ", "ownership.line")], [],
+                                names="and task `app` watches `/raw/gpio` on line")),
+    ("ownership.line", on_arm64([("devices: [/raw/rtc]", "devices: [/raw/rtc]\n    lines: { port: /raw/gpio/global }"), PIN_SYNC],
+                                [("    lines: { sync: ", "ownership.line")], [],
+                                names="`/raw/gpio/global`, which task `sensor` takes on line")),
+    # A driver on request beside a console held from the start, and beside one taken on request.
+    ("scheduling.console-driver", on_arm64(ARM64_PROGRAM_CONSOLE + [SINK_REQUEST],
+                                           [("    driver: plain", "scheduling.console-driver")], [], SINK_MANIFEST,
+                                           names="the console is task `console`'s from the start")),
+    ("scheduling.console-driver", on_arm64([ON_REQUEST_SERVING, ("stdout: kernel", "stdout: /svc/spare"), SINK_BESIDE_SPARE],
+                                           [("    driver: plain", "scheduling.console-driver")], [], SINK_MANIFEST,
+                                           names="task `spare`, which `stdout` names, takes the console when it starts")),
+    # Two devices that raise one line.
+    (None, on_imx([("    lines: { irq: /raw/sai5/shared }\n", "    watches: [/raw/sai6]\n")], [])),
+    ("form.inapplicable", on_imx([("    lines: { irq: /raw/sai5/shared }\n", "    watches: [/raw/sai5, /raw/sai6]\n")],
+                                 [("    watches: ", "form.inapplicable")])),
     ("ownership.line", on_imx([("    lines: { irq: /raw/sai5/shared }\n",
                                 "    lines: { irq: /raw/sai5/shared }\n  - name: echo\n    program: echo_main\n"
                                 "    stack: 4096\n    priority: 8\n    ceiling: 8\n    lines: { irq: /raw/sai6/shared }\n")],
@@ -3060,7 +3149,7 @@ SCENARIOS = [
                             ("imx8mp/imx8mp-evk.yaml", IMX_BOARD), imx_sai5_line(0xFFDF))),
     (None, composed("imx8mp-evk.yaml", IMX_SYSTEM, [], [], ("imx8mp/imx8mp-evk.yaml", IMX_BOARD), imx_sai5_line(0xFFDE))),
     ("encoding.table", table_limits(0, 0, 0, ["5 tasks", "18 grants", "4 refs",
-                                               "1 regions", "bytes of strings", "catalogue driver 1",
+                                               "1 regions", "holds 2 pins", "bytes of strings", "catalogue driver 1",
                                                "line 1 of a device"])),
     (None, table_limits(18, 1, 0xFFFFFFFF, [])),
     ("supply.budget", on_xmc([("    uses: [/svc/sensor]\n",
@@ -3447,6 +3536,7 @@ def run_cases():
         shutil.copyfile(os.path.join(TREE, XMC_DEFAULT), os.path.join(scratch, XMC_DEFAULT))
         goldens = [os.path.join(systems, name) for name in sorted(os.listdir(systems))]
         control = run([root]) + run_admit(goldens, root)
+        control = control + run_admit([os.path.join(EXAMPLES, name) for name in sorted(os.listdir(EXAMPLES))], root)
         for rules, target, edits, anywhere in ARMS:
             path = os.path.join(root, target)
             text = read(path)

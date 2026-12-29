@@ -3,8 +3,8 @@
 # Copyright (c) 2026 Philippe Leduc
 #
 # CI gate for TERMINAL REPORTING on a published console: run the three pubpanic images, whose
-# composition names the packaged simcon as stdout (a userspace driver owns the "wire"; see
-# system/driver/sim/simcon/simcon.cc), and require each terminal report to still reach the
+# composition runs the uart program as stdout (a task owns the "wire"; see
+# system/service/uart/uart.cc), and require each terminal report to still reach the
 # wire:
 #   pubpanic1  kos_panic  -> "KERNEL PANIC: [pubpanic] banner after handover"
 #   pubpanic2  ud2/SIGILL -> "=== SIM FAULT (illegal instruction)", exactly once
@@ -52,8 +52,6 @@ common_asserts() {
     if has '\[pubpanic\] kernel-console witness'; then
         fail "$1: the kernel debug console is STILL live: no handover, this gate proved nothing"
     fi
-    has '\[simcon\] driver up (host fd 1)' \
-      || fail "$1: the console driver never reached the wire (service bring-up failed?)"
     has '\[pubpanic\] published route live' \
       || fail "$1: the app's marker never took the published endpoint route"
     if has '\[pubpanic\] ERROR'; then

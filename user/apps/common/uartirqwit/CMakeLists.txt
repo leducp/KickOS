@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: CECILL-C
 # Copyright (c) 2026 Philippe Leduc
 
-# Witness of the transmit-empty and receive interrupts behind the board's packaged IRQ UART
-# console driver (tests/integration/check_uartirq.sh). Above one kernel core the driver runs on
+# Witness of the transmit-empty and receive interrupts behind the board's interrupt-driven UART
+# console (tests/integration/check_uartirq.sh). Above one kernel core the driver runs on
 # core 1.
 set(_uartirqwit_system "systems/${KICKOS_BOARD}.yaml")
 if(KICKOS_KERNEL_CORES GREATER 1

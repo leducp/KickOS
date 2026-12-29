@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// Console demo. The board's composition names its packaged IRQ UART driver as stdout, so the init
-// hands the UART to that unprivileged driver, and main and a worker print through it. The driver's
-// up line and a constructor's line reach the wire in either order.
+// Console demo. The board's composition names the uart program as stdout, so the init hands the UART to
+// that unprivileged driver, and a constructor, main and a worker print through it. main first sees that the
+// kernel console refuses it, as it does only once a service holds the console.
 //
 // UARTCONSOLE_SCRAMBLE_TEST instead garbles the K64's console UART from a thread holding no grant
 // and panics: the panic must still reach the wire, the kernel reclaiming the console out of the
@@ -11,6 +11,7 @@
 
 #include <kickos/kos.h>
 #include <kickos/sys.h>
+#include <kickos/sys/errno.h>
 
 #include <stdint.h>
 #include <stdio.h>
@@ -21,13 +22,27 @@
 
 namespace
 {
-    // Runs in main's entry thread before main, with the driver's bring-up before or after it.
     // _write classifies stdout per thread: a process-wide probe cached here would poison the
     // worker's printfs.
-    __attribute__((constructor)) void prepublish_ctor()
+    __attribute__((constructor)) void line_ctor()
     {
-        printf("[init] pre-publish ctor line\n");
+        printf("[init] constructor line\n");
         fflush(stdout);
+    }
+
+    bool console_served()
+    {
+        constexpr char LINE[] = "[uartconsole] a line the kernel console took\n";
+        int32_t const rc = KICKOS_KCONSOLE_MEASURED(ANSWER, LINE, sizeof(LINE) - 1u);
+        if (rc != -KOS_EBUSY)
+        {
+            printf("[uartconsole] ERROR: the kernel console answered %ld\n", static_cast<long>(rc));
+            fflush(stdout);
+            return false;
+        }
+        printf("[main] the kernel console refuses a line, a service holds it\n");
+        fflush(stdout);
+        return true;
     }
 
 #if !UARTCONSOLE_SCRAMBLE_TEST
@@ -79,8 +94,12 @@ namespace
 
 int main(int, char**)
 {
+    if (not console_served())
+    {
+        return 1;
+    }
 #if UARTCONSOLE_SCRAMBLE_TEST
-    // The driver's up line first, then the garble under it.
+    // The lines above first, then the garble under them.
     kos_sleep_for(kos_ms(200));
     auto const s = kos::thread::create_caps(scrambler, nullptr, "scrambler", SCRAMBLER_PRIO, nullptr,
                                             0, KOS_POLICY_FIFO, std::chrono::nanoseconds{0},
@@ -93,7 +112,7 @@ int main(int, char**)
     (void)s.join();
     return 1;
 #else
-    printf("[main] post-publish line via the userspace driver\n");
+    printf("[main] line via the userspace driver\n");
     fflush(stdout);
     auto const w = kos::thread::create(worker, nullptr, "worker", WORKER_PRIO);
     if (not w.valid())

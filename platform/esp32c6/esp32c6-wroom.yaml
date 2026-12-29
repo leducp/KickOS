@@ -12,9 +12,10 @@ console:
   device: /raw/uart0
   pins: { tx: GPIO16, rx: GPIO17 } # the USB bridge
 
-# On header J3 with nothing wired: the pull-up keeps an open RXD idle.
+# UART1 is on header J3 with nothing wired: the pull-up keeps an open RXD idle.
 devices:
   /dev/gpio0: { device: /raw/gpio, pins: [GPIO10] } # a free header pin
+  /dev/uart0: { device: /raw/uart0, pins: { tx: GPIO16, rx: GPIO17 } } # the console
   /dev/uart1: { device: /raw/uart1, pins: { tx: GPIO18, rx: { pin: GPIO19, pull: up } } }
 
 leds:

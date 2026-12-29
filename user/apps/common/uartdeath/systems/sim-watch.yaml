@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: CECILL-C
+# Copyright (c) 2026 Philippe Leduc
+#
+# The program over a loopback UART, dying once, and the client that watches the path it serves. Its UART
+# comes second in what the program watches, after a task that only has to be there.
+
+version: 1
+stdout: kernel
+ends: main
+
+tasks:
+  - name: other
+    program: uart
+    args: [/dev/uart2, /svc/other]
+    priority: 12
+    ceiling: 12
+    devices: [/raw/uart2]
+    watches: [/dev/uart2]
+    serves: /svc/other
+
+  - name: loop
+    program: uart_mortal
+    args: [/dev/uart1, /svc/loop]
+    priority: 12
+    ceiling: 12
+    devices: [/raw/uart1]
+    watches: [other, /dev/uart1]
+    serves: /svc/loop
+    restart: { max: 1 }
+
+  - name: main
+    program: main
+    priority: 5
+    ceiling: 5
+    uses: [{ path: /svc/loop, rights: [write, read] }]
+    watches: [/svc/loop]

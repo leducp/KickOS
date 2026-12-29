@@ -304,7 +304,8 @@ function(kickos_image_link target)
                   "${CMAKE_NM}" "${KICKOS_IMAGE_NAMES}" "${_kernel_objects}"
                   ${KICKOS_IMAGE_KERNEL_ENTRIES} ${_calls} --link)
   endif()
-  set_target_properties(${target} PROPERTIES C_LINKER_LAUNCHER "${_launcher}"
+  set_target_properties(${target} PROPERTIES KICKOS_IMAGE TRUE
+                                             C_LINKER_LAUNCHER "${_launcher}"
                                              CXX_LINKER_LAUNCHER "${_launcher}")
   set_property(TARGET ${target} APPEND PROPERTY LINK_DEPENDS
     "${KICKOS_IMAGE_LINK_TOOL}" "${KICKOS_IMAGE_NAMES}"
@@ -322,8 +323,8 @@ endfunction()
 #   for each image of it. kickos_compose calls it for each program it binds.
 # ---------------------------------------------------------------------------
 function(kickos_program_link target)
-  get_target_property(_was ${target} C_LINKER_LAUNCHER)
-  if(_was AND NOT _was MATCHES "--program")
+  get_target_property(_image ${target} KICKOS_IMAGE)
+  if(_image)
     message(FATAL_ERROR "kickos_program_link(${target}): ${target} is an image of its own "
       "(kickos_emit_image), so no system runs it as a program")
   endif()
@@ -524,7 +525,13 @@ function(kickos_link_class_backends target)
         "cannot host an app that drives one itself; kickos_select_class_backend names the backend "
         "where it can. An app that only connects to what another task serves names no class.")
     endif()
-    target_link_libraries(${target} PRIVATE ${_backend})
+    # The system call of the sim and of the lx6 is a function of the arch archive, which the kernel's link
+    # alone may take, and the backend's own links would bring that archive into a program's.
+    if(KICKOS_ARCH STREQUAL "sim" OR KICKOS_ARCH STREQUAL "lx6")
+      target_link_libraries(${target} PRIVATE "$<TARGET_FILE:${_backend}>")
+    else()
+      target_link_libraries(${target} PRIVATE ${_backend})
+    endif()
     set_property(TARGET ${target} APPEND PROPERTY KICKOS_APP_CLASS_BACKENDS "${_backend}")
   endforeach()
 endfunction()
@@ -614,62 +621,23 @@ function(kickos_add_driver name)
 endfunction()
 
 # ---------------------------------------------------------------------------
-# kickos_add_uart_console(<name> BACKEND <src>... LINES <role>:<edge|level>... UP <text>
-#                         REGDIR <dir> [CLASS <leaf>] [BAUD <rate>] [FIXED_RATE])
-#   Builds kickos_<name>, the UART driver over the engine in BACKEND: an interrupt thread
-#   `uartirq` holding the register window and every line, and a service thread holding the
-#   endpoint. The instance `stdout` names takes the console; any other serves its UART and leaves the
-#   console alone. BAUD 0, the default, keeps the divisor the boot console left. FIXED_RATE says that
-#   the engine sets no rate, so the driver declares no `config` and serves the console alone. UP is
-#   what the driver's first line says, which only the console writes. Each brings the opens of the UART
-#   class (uart_open.cc) over its one engine, so an image links one of these.
-# ---------------------------------------------------------------------------
-function(kickos_add_uart_console name)
-  cmake_parse_arguments(UART "FIXED_RATE" "REGDIR;CLASS;BAUD;UP" "BACKEND;LINES" ${ARGN})
-  if(NOT DEFINED UART_BAUD)
-    set(UART_BAUD 0)
-  endif()
-  if(NOT DEFINED UART_UP)
-    message(FATAL_ERROR "kickos_add_uart_console(${name}): no UP, the text of its first line")
-  endif()
-  set(_class "")
-  if(DEFINED UART_CLASS)
-    set(_class CLASS ${UART_CLASS})
-  endif()
-  set(_config config)
-  if(UART_FIXED_RATE)
-    set(_config "")
-  endif()
-  list(TRANSFORM UART_LINES REPLACE ":.*" ":wait" OUTPUT_VARIABLE _waits)
-  configure_file("${PROJECT_SOURCE_DIR}/system/driver/front/uart_console.cc.in"
-    "${CMAKE_CURRENT_BINARY_DIR}/${name}.cc" @ONLY)
-  kickos_add_driver(${name} SOURCES "${CMAKE_CURRENT_BINARY_DIR}/${name}.cc" ${UART_BACKEND}
-                            "${PROJECT_SOURCE_DIR}/system/driver/front/uart_open.cc"
-                    REGDIR ${UART_REGDIR} ${_class}
-                    WINDOWS regs LINES ${UART_LINES}
-                    BLOCK ${KICKOS_UART_BLOCK_SIZE} INIT block_init BARRIER 1 READY uart::KOS_UART_READY_OFFSET
-                    POSTURE handover CONSOLE EVENTS START ${name}_console_start
-                    RIGHTS write read control ${_config}
-                    THREAD uartirq PRIORITY 1 ENTRY irq_entry ARG block WINDOW regs CAPS notify:wait ${_waits}
-                    THREAD service ENTRY uart::console_thread ARG block CAPS ep:wait notify:signal:doorbell)
-  set_target_properties(kickos_${name} PROPERTIES KICKOS_UART_UP "[${name}] device up (${UART_UP})")
-  kickos_select_class_backend(uart KickOS::kickos_${name})
-endfunction()
-
-# ---------------------------------------------------------------------------
-# kickos_add_class_engines(<class> SOURCES <src...> [REGDIR <dir>])
+# kickos_add_class_engines(<class> SOURCES <src...> [REGDIR <dir>] [CLASS <leaf>])
 #   Builds kickos_<class>: the class front (system/driver/front/<class>_front.cc) over the
 #   engines in the calling folder, and selects it as the image's backend of the class. The
-#   folder's <class>_engine.h names the engine the front calls.
+#   folder's <class>_engine.h names the engine the front calls. REGDIR and CLASS are
+#   kickos_add_driver's.
 # ---------------------------------------------------------------------------
 function(kickos_add_class_engines class)
-  cmake_parse_arguments(ENG "" "REGDIR" "SOURCES" ${ARGN})
+  cmake_parse_arguments(ENG "" "REGDIR;CLASS" "SOURCES" ${ARGN})
   if(NOT ENG_SOURCES)
     message(FATAL_ERROR "kickos_add_class_engines(${class}): no engine SOURCES")
   endif()
   set(_args SOURCES ${ENG_SOURCES} "${PROJECT_SOURCE_DIR}/system/driver/front/${class}_front.cc")
   if(DEFINED ENG_REGDIR)
     list(APPEND _args REGDIR "${ENG_REGDIR}")
+  endif()
+  if(DEFINED ENG_CLASS)
+    list(APPEND _args CLASS ${ENG_CLASS})
   endif()
   kickos_add_driver(${class} ${_args})
   target_include_directories(kickos_${class} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")

@@ -1,14 +1,19 @@
 # SPDX-License-Identifier: CECILL-C
 # Copyright (c) 2026 Philippe Leduc
 
-# Console reclaim on driver death, against the packaged simcon its composition names as stdout.
-# The death knobs are simcon's (system/driver/sim/simcon); the app carries the window-thread one.
-add_executable(drvdeath main.cc)
-target_include_directories(drvdeath PRIVATE "${PROJECT_SOURCE_DIR}/user/apps/common/include")
+# Console reclaim on driver death, against the console program testcon, in three systems: it ends after a
+# line, before it receives, and with a thread still holding the console's registers
+# (tests/integration/check_sim_drvdeath.sh).
 add_executable(drvdeath_fault fault.cc)
 target_link_libraries(drvdeath_fault PRIVATE kickos)
-kickos_app_system(drvdeath COMPOSITION system.yaml)
-kickos_emit_image(drvdeath)
-if(KICKOS_SIMCON_WINDOW_THREAD)
-  target_compile_definitions(drvdeath PRIVATE KICKOS_SIMCON_WINDOW_THREAD=1)
-endif()
+foreach(_form IN ITEMS "" _unserved _held)
+  set(_held 0)
+  if(_form STREQUAL "_held")
+    set(_held 1)
+  endif()
+  add_executable(drvdeath${_form} main.cc)
+  target_include_directories(drvdeath${_form} PRIVATE "${PROJECT_SOURCE_DIR}/user/apps/common/include")
+  target_compile_definitions(drvdeath${_form} PRIVATE DRVDEATH_HELD=${_held})
+  kickos_app_system(drvdeath${_form} COMPOSITION system${_form}.yaml)
+  kickos_emit_image(drvdeath${_form})
+endforeach()

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: CECILL-C
 # Copyright (c) 2026 Philippe Leduc
 #
-# As qemu-riscv64.yaml with the driver on core 1: its line is enabled and taken in that hart's
+# As qemu-riscv64.yaml with the uart program on core 1: its line is enabled and taken in that hart's
 # PLIC context.
 
 version: 1
@@ -11,13 +11,17 @@ ends: main
 heap: 16384
 
 tasks:
-  - name: ns16550irq
-    driver: ns16550irq
+  - name: console
+    program: uart
+    args: [/dev/uart0, /svc/console]
     devices: [/raw/console]
-    lines: { irq: /raw/console/irq }
+    watches: [/dev/uart0]
     core: 1
     serves: /svc/console
+    stack: 8192
     priority: 12
+    ceiling: 12
+    budgets: { threads: 1 }
 
   - name: main
     program: main

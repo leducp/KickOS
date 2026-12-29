@@ -894,70 +894,119 @@ mints. A use that names no right holds none.
 | op | answer |
 | --- | --- |
 | `KOS_UART_WRITE` | queues bytes; `rsp.len` is the count ACCEPTED, which may be short, and the client retries the remainder |
-| `KOS_UART_READ` | up to `req.len` bytes, always 0 from a driver with no receive path, as `xmcuartirq` and the sim's `simcon`; `KOS_UART_F_BLOCK` is refused `-KOS_ENOSYS` rather than answered with 0 |
+| `KOS_UART_READ` | up to `req.len` bytes, always 0 from a UART with no receive path, as the XMC4800's and the sim's console; `KOS_UART_F_BLOCK` is refused `-KOS_ENOSYS` rather than answered with 0 |
 | `KOS_UART_STATS` | the driver's `struct kos_uart_stats` counters, and in `measured` one bit (`enum kos_uart_stat`) for each counter something on the channel counts: a counter whose bit is clear reads 0 and says nothing. `rx_dropped` is a lower bound: a ring's refusals always, a hardware overrun where the controller flags one |
 | `KOS_UART_SET_MODE` | the write policy below |
-| `KOS_UART_CONFIGURE` | sets the baud rate and the frame (`kos_uart_configure`); the reply carries the rate the channel then runs at. A request for the setting in place answers its rate and touches nothing: baud 0, the rate asked last or the rate the channel runs at, with the same frame. For any other, what was queued leaves first at the old setting, `-KOS_EBUSY` where that takes longer than a drain may, and what was received before is dropped. A refused setting leaves the old one running. The receiver stops while the setting changes, refused or not, and a byte that arrives then is lost |
-| `KOS_UART_DRAIN` | `status` 0 once the TX ring and the device's transmit path have drained, `-KOS_EBUSY` where the driver's bound expired first. With `KOS_UART_F_NONBLOCK` it tests once and answers at once; any other flag is refused `-KOS_EINVAL` |
+| `KOS_UART_CONFIGURE` | sets the baud rate and the frame (`kos_uart_configure`); the reply carries the rate the channel then runs at. A request for the setting in place answers its rate and touches nothing: baud 0, the rate asked last or the rate the channel runs at, with the same frame. On a console still at the rate the kernel left, 115200 is that setting too where the rate is within 3 % of it. For any other, what was queued leaves first at the old setting, `-KOS_EBUSY` where that takes longer than a drain may, `-KOS_EAGAIN` as for a drain, and what was received before is dropped. While another change waits, a request is judged only once that one is done, against the setting it left. A refused setting leaves the old one running. The receiver stops while the setting changes, refused or not, and a byte that arrives then is lost |
+| `KOS_UART_DRAIN` | `status` 0 once the TX ring and the device's transmit path have drained, `-KOS_EBUSY` where the driver's bound expired first, `-KOS_EAGAIN` at once where the driver holds too many of them already. With `KOS_UART_F_NONBLOCK` it tests once and answers at once; any other flag is refused `-KOS_EINVAL` |
 
 **`KOS_UART_DRAIN` answers the drain's real result.** The driver replies only once its TX ring
 and the device's transmit path have drained or its bound has expired, and the reply's `status`
 says which. Every byte a sender's earlier sends delivered was taken before the request, so a
 status of 0 covers them. `kos_console_flush(until)` (`<kickos/sys.h>`) is that call on a
 thread's stdout, the whole call bounded by the deadline `until`, and answers the status, so a drain that
-failed or timed out is reported as a failure. The init ends the system after exactly that. A zero-length plain send carries
+failed or timed out is reported as a failure. It asks again, within `until`, where the driver answers
+`-KOS_EAGAIN`. The init ends the system after exactly that. A zero-length plain send carries
 nothing: it is the readiness probe, and the driver takes it and receives again.
 Bytes stdio still buffers were never sent, so an app flushing its output calls
 `fflush(stdout)` first. Drained is as
 strong as the device allows: the last stop bit on every UART, and the host's acknowledgement of
 the last bulk IN packet on USB CDC, where a transfer ending on a full packet is closed by a
 zero-length one. The wait is bounded inside the driver, so a device that never drains costs that bound and
-never the endpoint. The sim's `simcon` writes to the host's standard output, and the bytes the host refuses are lost
-and counted nowhere, their writer having been told they were taken. In a two-thread driver only the IRQ thread may touch the device, so the
-service thread drains the ring, then asks the IRQ thread for the device's half through the shared
-block, ringing it again at each poll, and waits for its answer under the same bound. The IRQ
-thread tests the transmit path once per ring (`kos_uart_drained`) and never waits on the device.
-That bound is `KOS_CONSOLE_FLUSH_MAX` (2000)
-polls at least `KOS_CONSOLE_FLUSH_SLEEP` (100 us) apart for the ring, and as many again for the
-device's half (`<kickos/sys/console_ring.h>`). For a drain with `KOS_UART_F_NONBLOCK` it answers
-`-KOS_EBUSY` with bytes in the ring, and otherwise rings the IRQ thread once and answers its one test.
+never the endpoint. The sim's console writes to the host's standard output, and the bytes the host refuses are lost
+and counted nowhere, their writer having been told they were taken.
+
+The `uart` program keeps the drain's client and goes on serving the others, but for the two cases below. Bytes
+it takes after the drain stay in its queue until the drain is answered, so a client that writes without a pause
+cannot make another's drain fail. Its bound is 400 ms, for its queue and the device together. It keeps four
+clients at a time, a `KOS_UART_CONFIGURE` that waits being one too, and answers a fifth `-KOS_EAGAIN` at once.
+It cannot tell two clients of one task or of the same rights apart, so the four places are everyone's. A client
+that gave up keeps its place until the bytes have left or the bound has passed. A change of setting whose client
+has gone while it waited is still made.
+
+The others wait all the same in two cases:
+
+- A plain send does not fit in the queue, and `KOS_UART_F_NONBLOCK` is not set. The program receives nothing
+  more until all of that send is in the queue, so every other client waits, a reader too. Bytes taken after a
+  kept drain leave only once it is answered, so this wait can last as long as the drain does.
+- A kept client has a higher priority than they have. It lends the program its priority until it is answered or
+  gives up, and the program serves everyone at that priority meanwhile.
+
+A packaged USB console driver has two threads and serves nobody else during a drain. Only its IRQ thread may
+touch the device, so the service thread wakes it at each poll until the ring is empty and the host has taken the
+last packet. Its bound is `KOS_CONSOLE_FLUSH_MAX` (2000)
+polls at least `KOS_CONSOLE_FLUSH_SLEEP` (100 us) apart, and as many again for the zero-length packet that closes
+a transfer (`<kickos/sys/console_ring.h>`). A drain with `KOS_UART_F_NONBLOCK` tests once.
 
 ### A UART that is not the console
 
-The packaged UART drivers serve any UART of their chip, and `stdout` alone says which one is the console.
-An instance that `stdout` does not name takes the same requests, and differs in three ways:
+A UART driver serves any UART of its chip, and `stdout` alone says which one is the console.
+One that `stdout` does not name takes the same requests, and differs in three ways:
 
-- it writes no first line, and a plain send goes out as it came, no `\n` expanded;
-- it starts at 115200 baud, 8N1, until a client with `config` sets another rate. A restarted driver
+- a plain send goes out as it came, no `\n` expanded;
+- it starts at 115200 baud, 8N1, until a client with `config` sets another rate. The console starts at the
+  rate the kernel left, or at 115200 where the board booted with none. A restarted driver
   starts there again, so its client connects again (*Waiting for a served UART*);
 - the kernel does not take its UART back when it dies.
+
+The driver is `uart`, a program KickOS ships (`system/service/uart/uart.cc`), on every chip that has a UART
+engine (`system/driver/`). On the others the configure refuses the composition that names it. Its first argument
+is the UART it opens, a `/dev/uart` name of the board file, and its second the path it serves:
 
 ```yaml
 tasks:
   - name: gps_port
-    driver: pl011uart
+    program: uart
+    args: [/dev/uart1, /svc/gps]
     devices: [/raw/uart1]
-    lines: { irq: /raw/uart1/global }
-    serves: /dev/uart1
+    watches: [/dev/uart1]
+    serves: /svc/gps
+    stack: 4096
     priority: 12
+    ceiling: 12
+    budgets: { threads: 1 }
   - name: main
     program: main
+    stack: 4096
     priority: 5
     ceiling: 5
-    uses: [{ path: /dev/uart1, rights: [read, write, config] }]
-    watches: [/dev/uart1]
+    uses: [{ path: /svc/gps, rights: [read, write, config] }]
+    watches: [/svc/gps]
 ```
 
-One composition may run the same driver for the console and for other UARTs. A console driver that
-declares no `config` sets no rate and serves the console alone, so the host tool refuses it elsewhere:
-the XMC4800's UART driver, the USB console's and the sim's `simcon`.
+- `watches` names the UART, anywhere in its list. That gives the task every interrupt line the chip file
+  states for it, on one bit of its notification, and the program waits for any bit. The UART must be there: a
+  program that watches only something else starts, and never gets an interrupt.
+- `budgets: { threads: 1 }` is not required. It is all the program uses, and leaving it out sets kernel memory
+  aside for the build's default number of threads.
+- `stack` is required, but in a composition that names no `board`, where the board's default is taken. The
+  program's queues and its own calls take under 3 KiB of it.
+- `core` is needed on a build of several kernel cores, as for any task that takes a line.
+- Nothing is linked by hand: a composition that says `program: uart` gets the program, with the chip's engine.
+  A project with an executable of its own named `uart` runs that one. It is declared before the end of the
+  directory that composes the system: after that the name is taken, and CMake refuses it.
+- One that cannot start ends with the errno as its status, which the init prints for a console: 2 for a
+  name the board does not have, 9 for a task with no `watches`, 13 for a UART the task does not hold, 22 for
+  wrong arguments.
+
+One thread does it all, so a byte received waits for the request in hand. A UART with no FIFO loses bytes
+when both directions are full at a high rate: the RX72M's SCI loses none at 115200 baud and loses some at
+460800 baud. The program serves everyone at its task's priority, or at that of a client that waits for its
+answer where it is higher, a kept one included.
+
+The XMC4800's engine sends and does not receive, and it sets no rate: a request for another one is refused
+`-KOS_ENOTSUP`, and only the console's UART can be opened, which the kernel gave its rate.
+
+A USB console is a packaged driver, `driver: <name>`, which takes no `args`, no `ceiling` and no
+`watches`. It declares no `config`, having no rate, and serves the console alone, so the host tool refuses it
+elsewhere.
 
 **A client connects to it, then uses the calls it would use on a UART of its own**
 (`<kickos/driver/uart.h>`):
 
 ```c
 struct kos_uart gps = {0};
-int32_t rate = kos_uart_connect(&gps, "/dev/uart1", &cfg);
+int32_t rate = kos_uart_connect(&gps, "/svc/gps", &cfg);
 int32_t sent = kos_uart_write(&gps, request, request_len);
 int32_t got = kos_uart_read(&gps, answer, sizeof(answer));
 ```
@@ -981,11 +1030,30 @@ int32_t got = kos_uart_read(&gps, answer, sizeof(answer));
 - `kos_uart_close` closes the handle. The UART stays open in its driver, at the rate it has.
 
 A program that opens a UART names the class, `kickos_link_class_backends(<app> uart)` in its
-`CMakeLists.txt`, before its `KickOS::kernel` line, and links the engine of the chip's packaged UART driver.
+`CMakeLists.txt`, before its `KickOS::kernel` line, and links the chip's engine.
 One that only connects names nothing and carries no engine.
 
-The sim's chip has no UART engine. Its `simuart` driver models a line fixed at 115200 baud, 8N1, and a
-client connects to it with the same call.
+A task that drives a UART itself opens its interrupt first, then the UART:
+
+```c
+kos_notify_bind(kos_grant_notify("/init/events"));
+kos_notify_wait(UART_EVENT, KOS_POLL, NULL);
+int32_t rate = kos_uart_open(&uart, "/dev/uart1", &cfg);
+```
+
+Nothing arms the line before the first wait, and that wait drops what an edge line raised earlier. Under
+`KOS_POLL` it returns at once. The open then enables the UART, and from there the kernel keeps every interrupt
+until a wait takes it. With the open first, an interrupt that came between the two would be dropped.
+
+The two channels of an XMC4800 USIC share six lines, so a task that drives one of them names the line it uses,
+`lines: { irq: /raw/usic1/sr0 }`. The open then sends the UART's interrupt to the first line of that USIC the task
+holds, unless `cfg.line_index` says which.
+
+A task may drive several UARTs itself. It names them in `devices` and in `watches`, opens each by its name, and one
+`kos_notify_wait` waits for all of them, each UART raising its own bit.
+
+The sim has three UARTs, fixed at 115200 baud, 8N1. `/dev/uart0` is the console and receives nothing.
+`/dev/uart1` and `/dev/uart2` receive every byte they send. All three write to the host's standard output.
 
 #### Waiting for a served UART
 
@@ -1024,13 +1092,13 @@ while (st.alive)
     if (st.alive and st.deaths != deaths)
     {
         deaths = st.deaths;
-        kos_uart_connect(&uart, "/dev/uart1", &cfg);
+        kos_uart_connect(&uart, "/svc/gps", &cfg);
     }
 }
 ```
 
 `st.alive` is false once the driver is dead with no restart left: no event comes any more. The loop is the
-same for a UART the task drives itself: it names the UART's lines in `lines`, and they raise the bit. A
+same for a UART the task drives itself, whose lines raise the bit. A
 console driver tells its watchers in the same way, the USB one included, so a shell waits for its keys.
 
 ### `KOS_UART_SET_MODE` and the write policy

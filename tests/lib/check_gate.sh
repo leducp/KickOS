@@ -249,8 +249,7 @@ fi
 
 # --- require_drivers_up ---------------------------------------------------------------------
 SYSTEM="$TMP/system.yaml"
-printf 'tasks:\n  - name: console\n    driver: xmcuartirq\n  - name: spi0\n    driver: xmcssc\n  - name: app\n    program: main\n' > "$SYSTEM"
-UART_UP='[xmcuartirq] device up (IRQ TX)'
+printf 'tasks:\n  - name: console\n    program: uart\n  - name: spi0\n    driver: xmcssc\n  - name: app\n    program: main\n' > "$SYSTEM"
 SSC_UP='[xmcssc] SPI service up (SSC, IRQ-paced, HW CS on SELO0)'
 # Whether `require_drivers_up <system> <before>` passes over <capture>, in a subshell.
 up() { # <capture> <before> [<system>]
@@ -259,26 +258,19 @@ up() { # <capture> <before> [<system>]
         require_drivers_up "${3:-$SYSTEM}" "$2"
     ) >/dev/null 2>&1
 }
-up "$UART_UP
-$SSC_UP
-sensor: 1" 3 || bad "require_drivers_up misses both drivers' up lines ahead of the first reading"
-if up "$UART_UP
-sensor: 1" 2; then
+up "$SSC_UP
+sensor: 1" 2 || bad "require_drivers_up misses the driver's up line ahead of the first reading"
+if up "sensor: 1" 1; then
     bad "require_drivers_up passes a capture missing xmcssc's up line"
 fi
-if up "$UART_UP
-sensor: 1
-$SSC_UP" 2; then
+if up "sensor: 1
+$SSC_UP" 1; then
     bad "require_drivers_up passes an up line after the first reading"
 fi
-if up "[xmcuartirq] device up
-$SSC_UP
-sensor: 1" 3; then
-    bad "require_drivers_up passes an up line cut short of what xmcuartirq's source prints"
+if up "[xmcssc] SPI service up
+sensor: 1" 2; then
+    bad "require_drivers_up passes an up line cut short of what xmcssc's source prints"
 fi
-printf 'tasks:\n  - name: console\n    driver: k64uartirq\n' > "$TMP/k64.yaml"
-up "[k64uartirq] device up (IRQ TX/RX)
-sensor: 1" 2 "$TMP/k64.yaml" || bad "require_drivers_up misses k64uartirq's up line"
 printf 'tasks:\n  - name: console\n    driver: kos_no_driver\n' > "$TMP/none.yaml"
 if up "[kos_no_driver] device up (IRQ TX/RX)
 sensor: 1" 2 "$TMP/none.yaml"; then

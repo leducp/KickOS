@@ -157,6 +157,8 @@ while (rc == 0)
 - **A level that stands** comes back at each ack. Quiet what drives the pin before the ack.
 - The composition refuses the line of a pin its task does not hold (`ownership.pin`), and two pins that share an
   interrupt channel (`ownership.line`). The kernel refuses both again, `-KOS_EACCES` and `-KOS_EBUSY`.
+- A port that has interrupt lines of its own gives them to one user: a task that takes them all, by watching the
+  port or by naming them, or the pins of the port. The composition refuses both together (`ownership.line`).
 - When the pin's holder ends, or lends the pin to another task, its trigger is gone and the pin raises nothing, whoever
   has the line. A create that is refused lends nothing.
 - `kos_irq_raise` answers `-KOS_ENOTSUP` for the line of a pin.

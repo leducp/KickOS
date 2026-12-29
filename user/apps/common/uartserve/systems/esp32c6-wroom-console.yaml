@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: CECILL-C
 # Copyright (c) 2026 Philippe Leduc
 #
-# The packaged c6uart twice: the instance `stdout` names takes the console, the other serves UART1.
+# The uart program twice: the task `stdout` names takes the console, the other serves UART1.
 
 version: 1
 stdout: /svc/console
@@ -9,18 +9,24 @@ ends: main
 
 tasks:
   - name: console
-    driver: c6uart
+    program: uart
+    args: [/dev/uart0, /svc/console]
     devices: [/raw/console]
-    lines: { irq: /raw/console/irq }
+    watches: [/dev/uart0]
     serves: /svc/console
     priority: 12
+    ceiling: 12
+    budgets: { threads: 1 }
 
   - name: uart1
-    driver: c6uart
+    program: uart
+    args: [/dev/uart1, /dev/uart1]
     devices: [/raw/uart1]
-    lines: { irq: /raw/uart1/irq }
+    watches: [/dev/uart1]
     serves: /dev/uart1
     priority: 12
+    ceiling: 12
+    budgets: { threads: 1 }
 
   - name: main
     program: main

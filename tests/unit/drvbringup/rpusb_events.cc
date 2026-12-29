@@ -324,7 +324,7 @@ namespace
       protected:
         void SetUp() override
         {
-            kickos::console::shared_init<usb::Transport>(&sh_);
+            kickos::console::shared_init(&sh_);
             g_bus = Bus{};
             g_buffers = Buffers{};
             ASSERT_EQ(cdc_.bring_up(), 0);

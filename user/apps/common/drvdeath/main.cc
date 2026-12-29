@@ -7,9 +7,8 @@
 // exit_current AFTER cap_teardown. The reclaimed console is the kernel's alone: a user write
 // there is refused, as it is from the publish on.
 //
-// The composition names the packaged simcon as stdout, with no restart, and main watches it.
-// Sequenced by the wire and the init's death report, not by sleeps. The image is built with
-// KICKOS_SIMCON_EXIT_AFTER=1, so the driver serves one message, then exits:
+// The composition names testcon (user/apps/common/testcon) as stdout, with no restart, and main watches it.
+// Sequenced by the wire and the init's death report, not by sleeps. The driver writes one line, then ends:
 //
 //   0. a raw kernel console write, refused because the console is published. Its ABSENCE is
 //      the anti-vacuity witness: a line on the wire here means the console was never
@@ -25,12 +24,10 @@
 //
 // Every verdict after the death is main's exit status, no user line reaching the wire then.
 //
-// Under KICKOS_SIMCON_WINDOW_THREAD the driver is THREE threads: a service thread that
-// receives, a window thread at the lowest priority holding the register window, and the
-// task's entry. The receiver's exit leaves a live driver with no receiver, where a send parks,
-// and a thread faulting then leaves its record held for that driver. The entry's release then
-// ends the task while the window is still held: a writer parked across that end is refused, and
-// the reclaim writes the record.
+// With DRVDEATH_HELD the driver closes its endpoint after the line and lives on, its entry thread, at the
+// lowest priority, holding the register window. A send parks there, and a thread faulting then leaves its record
+// held for that driver. The release then ends the task while the window is still held: a writer parked
+// across that end is refused, and the reclaim writes the record.
 
 #include <kickos/apps/peer_run.h>
 #include <kickos/config/priorities.h> // KICKOS_PRIO_MIN
@@ -68,7 +65,7 @@ namespace
 
     char const BLOCKED_LINE[] = "[drvdeath] blocked line, refused at the driver's death\n";
 
-    // Blocks until the init reports the driver's death: bit 0, simcon being the one task main
+    // Blocks until the init reports the driver's death: bit 0, the console being the one task main
     // watches.
     bool wait_driver_death()
     {
@@ -77,8 +74,7 @@ namespace
     }
 }
 
-#if defined(KICKOS_SIMCON_WINDOW_THREAD) && KICKOS_SIMCON_WINDOW_THREAD
-extern "C" void kickos_simcon_window_release(void);
+#if DRVDEATH_HELD
 
 namespace
 {
@@ -231,7 +227,7 @@ int main(int, char**)
     int32_t const before_rc =
         kconsole_raw("[drvdeath] kernel console BEFORE death (must NOT reach the wire)\n");
 
-#if defined(KICKOS_SIMCON_WINDOW_THREAD) && KICKOS_SIMCON_WINDOW_THREAD
+#if DRVDEATH_HELD
     int bad_handle_rc = 0;
     int big_handle_rc = 0;
     int stranger_rc = 0;
@@ -241,11 +237,11 @@ int main(int, char**)
                      &child_twice_rc);
 #endif
 
-    // Served by the driver, which then exits (KICKOS_SIMCON_EXIT_AFTER=1). kos_send is a
+    // Served by the driver, which then ends. kos_send is a
     // rendezvous, so this returns only once the driver has taken the message.
     kos::print("[drvdeath] published route live\n");
 
-#if defined(KICKOS_SIMCON_WINDOW_THREAD) && KICKOS_SIMCON_WINDOW_THREAD
+#if DRVDEATH_HELD
     // The receiver runs above main and has exited by now, and its task lives on: a send would
     // park, so a polling send and a non-blocking write take nothing, at once.
     int32_t const nowait_rc = kos_send(KOS_CAP_STDOUT, "x", 1, KOS_POLL);
@@ -261,9 +257,9 @@ int main(int, char**)
     // The receiver is gone but its task is not, so the console is still published.
     int32_t const held_rc = kconsole_raw("[drvdeath] kernel console AFTER death, window HELD "
                                          "(must NOT reach the wire)\n");
-    // The entry's exit ends the driver's task while the window thread still holds the
+    // Its second thread ends the driver's task while the entry thread still holds the
     // registers: the reclaim lands at that thread's exit.
-    kickos_simcon_window_release();
+    *static_cast<uint32_t volatile*>(kos_window_addr(kos_grant_mem("/shm/release"))) = 1u;
 #endif
 
     if (not wait_driver_death())
@@ -293,7 +289,7 @@ int main(int, char**)
         exit(17);
     }
 
-#if defined(KICKOS_SIMCON_WINDOW_THREAD) && KICKOS_SIMCON_WINDOW_THREAD
+#if DRVDEATH_HELD
     if (nowait_rc != -KOS_EAGAIN or tried.sent != 0u or tried.error != -KOS_EAGAIN)
     {
         exit(10);
