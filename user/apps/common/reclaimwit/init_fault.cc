@@ -26,9 +26,9 @@ namespace
         }
     }
 
-    void create(char const* program, char const* instance, kos_cap_t ep, uint8_t rights)
+    void create(char const* program, char const* instance, kos_cap_t ep)
     {
-        kos_cap_grant const caps[1] = {{ep, rights}};
+        kos_cap_grant const caps[1] = {{ep, KOS_CAP_WAIT}};
         kos_task_params params = {};
         params.instance = instance;
         params.caps = caps;
@@ -47,8 +47,8 @@ namespace
             check(kos_endpoint_create(&console), "[reclaimwit] init arm: endpoint_create refused");
             check(kos_endpoint_create(&parked), "[reclaimwit] init arm: endpoint_create refused");
             check(kos_console_publish(console), "[reclaimwit] init arm: console_publish refused");
-            create("appsink", "sink", console, KOS_CAP_WAIT | KOS_CAP_TRANSFER);
-            create("main", "main", parked, KOS_CAP_WAIT);
+            create("appsink", "sink", console);
+            create("main", "main", parked);
 
             char const mute[] = "[reclaimwit] MUTE kernel console while the driver holds it\n";
             (void)KICKOS_KCONSOLE_MEASURED(ANSWER, mute, sizeof(mute) - 1u);

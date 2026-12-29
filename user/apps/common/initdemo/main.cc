@@ -3,9 +3,9 @@
 //
 // Check that main's failed stdout send before publication does not redirect
 // later workers away from their valid console capability.
-// The counting console driver does not print, so exit status reports whether
+// The console program counts and does not print, so exit status reports whether
 // it received the expected payload. QEMU reads the semihosting exit code.
-// The sink is a console driver, whose byte count main asks for with a one-byte call.
+// The sink is that program, whose byte count main asks for with a one-byte call.
 
 #include <kickos/board_config.h>
 #include <kickos/kos.h>
@@ -26,7 +26,7 @@ namespace
     // inheritance.
     constexpr uint8_t WORKER_PRIO = 10;
 
-    // Byte count is known at compile time: the driver must receive exactly this many
+    // Byte count is known at compile time: the sink must receive exactly this many
     // bytes over the endpoint.
     constexpr char WORKER_PAYLOAD[] =
         "[worker] initdemo payload line 1\n"
@@ -80,7 +80,7 @@ int main(int, char**)
     // The sink serves the console from a task of its own: a thread of the serving task gets no
     // stdout, so the worker below must live outside it.
     kos_cap_grant const caps[1] = {
-        { .source_cap = ep, .rights_mask = KOS_CAP_WAIT | KOS_CAP_TRANSFER },
+        { .source_cap = ep, .rights_mask = KOS_CAP_WAIT },
     };
     kos_task_params params = {};
     params.instance = "sink";

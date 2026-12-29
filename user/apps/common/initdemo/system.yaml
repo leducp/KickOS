@@ -1,11 +1,11 @@
 # SPDX-License-Identifier: CECILL-C
 # Copyright (c) 2026 Philippe Leduc
 #
-# Main holds console in place of tasks: it publishes its own console endpoint, which
-# stdout: kernel leaves free.
+# The console is served by a task main starts itself: main publishes the endpoint, so it holds console and
+# tasks. Until then the kernel prints.
 
 version: 1
-stdout: kernel
+stdout: /svc/console
 ends: main
 
 tasks:
@@ -16,7 +16,9 @@ tasks:
     authority: [memory, system, console, tasks]
 
   - name: sink
-    driver: appsink
+    program: appsink
     serves: /svc/console
     priority: 12
+    ceiling: 12
+    budgets: { threads: 1 }
     start: on_request

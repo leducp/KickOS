@@ -21,17 +21,17 @@ covers where a stack comes from. The exact rules are in the
 
 We use `initdemo` (`user/apps/common/initdemo/main.cc`). Its composition
 (`user/apps/common/initdemo/system.yaml`) declares two tasks. `main` runs at priority 2 with a
-priority ceiling of 12 and the authorities `memory, system, console, tasks`. `sink` is a
-packaged console driver, `appsink` (`user/apps/common/sinkdrv/appsink.cc`), at priority 12. It
-serves `/svc/console` and starts only when another task asks for it (`start: on_request`). The
-init starts `main`. `main` then does, in order:
+priority ceiling of 12 and the authorities `memory, system, console, tasks`. `sink` runs
+another program, `appsink` (`user/apps/common/sinkdrv/appsink.cc`), at priority 12. It
+serves `/svc/console`, the path `stdout` names, so it takes the console, and it starts only when
+another task asks for it (`start: on_request`). The init starts `main`. `main` then does, in order:
 
 1. a `printf` before any console is published: its stdout, capability 0, names nothing, so the
    line goes to the kernel's own debug console.
 2. `kos_endpoint_create`: a new endpoint, and a capability to it in `main`'s own table.
 3. `kos_console_publish`: `main` hands the console over, on its endpoint capability. Then
-   `kos_task_create("appsink", ...)`: the declared task `sink`, which runs that driver, with one
-   capability granted, the endpoint with `WAIT | TRANSFER`.
+   `kos_task_create("appsink", ...)`: the declared task `sink`, which runs that program, with one
+   capability granted, the endpoint with `WAIT`.
 4. `kos_cap_narrow` of the endpoint: `main` gives up `WAIT`, so `sink` is the only receiver.
 5. `kos::thread::create`: a thread called `worker`, whose `printf` now reaches `sink`.
 6. `kos_call` on the endpoint: `sink` answers how many bytes it counted.
@@ -467,7 +467,7 @@ instance of a declaration the composer wrote into an image. `main` asks for the 
    check, and the parameters are copied in after it (`task_params_in`).
 2. **May this caller start it?** `decl_admit` refuses a declaration that does not start on
    request unless the caller is root, and every authority bit the declaration needs that the
-   caller lacks: its own bits, and `AUTH_CONSOLE` for a console driver like `sink`. It also
+   caller lacks: its own bits, and `AUTH_CONSOLE` for a task that takes the console, like `sink`. It also
    refuses a ceiling above the caller's.
 3. **Is the instance free?** `task_decl_state` asks `task_decl_in_the_way`:
 
@@ -682,15 +682,15 @@ kickos::spawn_locked (...) at .../kernel/syscall/syscall_thread.cc:1273
 (gdb) p $k->dest_stage[0]
 $6 = 1
 (gdb) p/x $k->grant_stage[0].rights_mask
-$7 = 0x5
+$7 = 0x1
 (gdb) p/d $P->endpoints.arrays.refs[0]
-$8 = 2
+$8 = 3
 ```
 
 The child's table is 16 wide. The task has no member yet. The stack is the block the kernel
 picked in Stop 7, and the argument is the `kos_task_args` block at its top. The single grant
-goes to child slot 1 with the rights `0x5`, `WAIT | TRANSFER`. It names endpoint 0, which now
-has two references: `main`'s and the one taken for `sink`.
+goes to child slot 1 with the rights `0x1`, `WAIT`. It names endpoint 0, which now
+has three references: `main`'s, the published console's and the one taken for `sink`.
 
 **Why, and the contract:** [Book: The syscall path](../book/the-syscall-path-trap-dispatch-return.md)
 (validate, then use), [Reference: architecture, "Object model, capabilities & IPC"](../reference/architecture.md#object-model-capabilities--ipc)
@@ -729,23 +729,23 @@ stack, and `npriv = 1` makes the thread unprivileged.
 (gdb) set $t = t
 (gdb) finish
 (gdb) p/x $t->ctx
-$1 = {sp = 0x20027fa0, npriv = 0x1, resting_npriv = 0x1, stack_lo = 0x20026180, stack_hi = 0x20027fe0, kernel_sp = 0x200016c0, exc_return = 0xfffffffd}
+$1 = {sp = 0x20027fa0, npriv = 0x1, resting_npriv = 0x1, stack_lo = 0x20026180, stack_hi = 0x20027fe0, kernel_sp = 0x20001660, exc_return = 0xfffffffd}
 (gdb) x/16wx $t->ctx.sp
 0x20027fa0:	0x00000000	0x00000000	0x00000000	0x00000000
 0x20027fb0:	0x00000000	0x00000000	0x00000000	0x00000000
 0x20027fc0:	0x20027fe0	0x00000000	0x00000000	0x00000000
-0x20027fd0:	0x00000000	0x00017261	0x000173c4	0x01000000
-(gdb) info symbol 0x17260
+0x20027fd0:	0x00000000	0x000158c7	0x00015a18	0x01000000
+(gdb) info symbol 0x158c6
 kickos_user_thread_return in section .kickos_image2_text
-(gdb) info symbol 0x173c4
-kickos_task_entry in section .kickos_image2_text
+(gdb) info symbol 0x15a18
+kickos_program_entry in section .kickos_image2_text
 (gdb) p $t->mpu.regions_
 $2 = {{base = 0, size = 4194304, attr = 5}, {base = 536969216, size = 32768, attr = 3}, {base = 537026560, size = 8192, attr = 3}, {base = 0, size = 0, attr = 0}, ...}
 ```
 
 Read the frame from the bottom up: eight zeros for r4-r11, r0 = `0x20027fe0` (the argument
-block), three zeros and r12, LR = `0x17261` (the image's `kickos_user_thread_return`, Thumb
-bit set), PC = `0x173c4` (`kickos_task_entry`, the entry of a packaged driver's task), and xPSR
+block), three zeros and r12, LR = `0x158c7` (the image's `kickos_user_thread_return`, Thumb
+bit set), PC = `0x15a18` (`kickos_program_entry`, which calls the program's `main`), and xPSR
 with only the Thumb bit. The usable stack starts at `0x20026180`, above the carve, and ends at
 `0x20027fe0`, below the argument block. The MPU set has three regions: flash, read and execute
 (`0x0`, 4 MiB); the static data of `sink`'s image, read and write (`0x20018000`, 32 KiB); and
@@ -837,14 +837,13 @@ then runs at once: it narrows its grant and parks in its first receive. Only aft
 (where a spawn grant lands, and the reserved slots), [Reference: architecture, "Scheduler (the core constraint)"](../reference/architecture.md#scheduler-the-core-constraint)
 
 ### Stop 11: the child uses its grant through the resolve
-**Where:** `user/src/driver_service.cc`, `bring_up`; `kernel/syscall/syscall_ipc.cc`,
+**Where:** `user/apps/common/sinkdrv/appsink.cc`, `main`; `kernel/syscall/syscall_ipc.cc`,
 `endpoint_reply_recv`, `endpoint_recv_locked`; `kernel/syscall/cap.cc`, `cap_resolve_e`,
 `cap_lookup`
 
-`sink`'s entry thread runs the driver library's `bring_up`, which keeps on each grant only the
-rights its descriptor names (here `WAIT`, with `kos_cap_narrow`) and then runs the service loop
-of `appsink.cc`. That loop calls `kos_reply_recv` on handle 1 to wait for a message. The kernel
-turns that handle into an endpoint through `cap_resolve_e`, the one function every syscall that
+`sink`'s entry thread runs the `main` of `appsink.cc`. It finds its endpoint by the path it serves,
+`kos_grant_endpoint("/svc/console")`, which answers handle 1, and its loop calls `kos_reply_recv` on it to
+wait for a message. The kernel turns that handle into an endpoint through `cap_resolve_e`, the one function every syscall that
 names an object goes through. [The first syscall, Stop 8](02-first-syscall.md) walks it line by
 line. In short: `cap_lookup` checks that the index is inside this thread's table, that the slot
 is not empty, and that the generation matches; `cap_resolve_e` then checks the type, then the
@@ -853,7 +852,7 @@ asks the object pool, which checks the object's own generation. The caller holds
 the resolve through the use, so no close can free the object in between.
 
 The point to notice here is whose table is searched: `c`, the calling thread's own. The same
-number 1 names `main`'s endpoint capability in `main`'s table and `sink`'s narrowed copy in
+number 1 names `main`'s endpoint capability in `main`'s table and `sink`'s own copy in
 `sink`'s table. Possession is per thread.
 
 **Try it:**
@@ -880,8 +879,8 @@ $5 = {obj = 0, obj_gen = 0, type = 0 '\000', rights = 0 '\000', watch_decl = 0 '
 Value returned is $6 = (void *) 0x20003450 <kickos::(anonymous namespace)::system_pools+10592>
 ```
 
-A receive needs `WAIT` (1), and `sink`'s slot 1 carries exactly that: the create granted
-`WAIT | TRANSFER`, and `bring_up` gave back `TRANSFER`. `sink` has no authority at all: its
+A receive needs `WAIT` (1), and `sink`'s slot 1 carries exactly that, as the create
+granted it. `sink` has no authority at all: its
 declaration names none. Its slot 0 is empty, as in every table (Stop 12).
 
 **Why, and the contract:** [Book: Naming a kernel object](../book/handles-and-the-resolve-chokepoint.md),
@@ -1044,7 +1043,7 @@ it holds into another thread's table. The other ways a table changes are narrowe
   It never widens. Dropping `WAIT` or `HANDOUT` from an endpoint capability moves the
   endpoint's counts exactly as a close of those rights would. With the pseudo-handle
   `KOS_CAP_AUTHORITY` it narrows the authority word instead. The init narrows its server
-  endpoints this way (Stop 4), `sink`'s driver library its grant (Stop 11), and `main` its
+  endpoints this way (Stop 4), and `main` its
   endpoint, to `SIGNAL | TRANSFER | HANDOUT`, so `sink` is the only receiver.
 - **A badged copy in your own table.** `kos_notify_badge` mints a second capability to the
   same notification with a badge, so the bit a holder raises says who raised it. The init uses
@@ -1120,7 +1119,7 @@ then the reference.
    (`-KOS_EACCES` is -13).
 2. **Widening is refused.** Change the grant mask to `KOS_CAP_WAIT | KOS_CAP_SIGNAL` and keep
    `main`'s full capability. Predict whether the create succeeds, then predict `sink`'s slot 1
-   rights before and after `bring_up`'s narrow. Then narrow `main`'s capability to
+   rights. Then narrow `main`'s capability to
    `KOS_CAP_SIGNAL | KOS_CAP_TRANSFER` first and predict again.
 3. **A stale handle.** At the end of `main`, call `kos_handle_close(ep)` twice.
    Predict the answer, then stop in `cap_lookup` and print `cap_handle >> 16` and the slot's

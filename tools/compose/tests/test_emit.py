@@ -282,6 +282,12 @@ class Emitted(unittest.TestCase):
         entry = table.tasks[0]
         self.assertEqual(table.refs[entry.first_watch:entry.first_watch + entry.watch_count], [0])
 
+    def test_a_program_started_on_request_takes_the_console_stdout_names(self):
+        refusals, table, path, manifest = self.table("qemu-arm64.yaml", [ON_REQUEST_SERVING, ("stdout: kernel", "stdout: /svc/spare")])
+        self.assertEqual(refusals, [])
+        self.assertEqual([(t.name, t.console, t.on_request) for t in table.tasks if t.console], [("spare", True, True)])
+        self.assertIn(".flags = KOS_DECL_CONSOLE | KOS_DECL_ON_REQUEST,", emit.render(table, path))
+
     def test_a_port_range(self):
         refusals, table, path, manifest = self.table("qemu-x86_64.yaml")
         self.assertEqual(refusals, [])

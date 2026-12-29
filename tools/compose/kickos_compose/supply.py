@@ -984,10 +984,6 @@ def check_scheduling(f, top, tasks, stdout, manifest):
                      "`stdout` names `%s`, which %s serves with driver `%s`, and that driver cannot take the console"
                      % (console.serves[0], console.label(), console.driver))
             console = None
-        elif console.on_request:
-            f.refuse(top["stdout"], "scheduling.console-driver",
-                     "`stdout` names `%s`, which %s serves, and it starts on request: the init hands the console "
-                     "over from the start, to a task it starts itself" % (console.serves[0], console.label()))
     for task in tasks:
         if task.hosted is not None and takes_console(task, stdout):
             f.refuse(task.nodes["driver"], "scheduling.console-driver",
@@ -1024,7 +1020,8 @@ def check_scheduling(f, top, tasks, stdout, manifest):
         f.refuse(extra.nodes["driver"], "scheduling.console-driver",
                  "%s runs driver `%s` on request, and %s could hold the console beside it: one task holds the "
                  "console at a time" % (extra.label(), extra.driver, requested[0].label()))
-    if console is None:
+    # Before a task started on request takes the console, the kernel prints what is written.
+    if console is None or console.on_request:
         return
     first = console
     if console.hosted is not None:

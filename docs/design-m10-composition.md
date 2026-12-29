@@ -354,12 +354,13 @@ composition shows it holding; `caps`, its own `width` and `slots`, the slots ref
 threads at that width; `restart: { max: N }`; and `start`, `init` (the default: the init starts
 it) or `on_request`: a creator holding `AUTH_TASKS` starts it with `kos_task_create`, and it holds
 only what that creator passes, its argv included, so it takes no `args`, `uses`, `maps`, `devices`,
-`lines`, `watches` or `restart` and is never `ends`. The one `driver` it may run takes the console and holds no window and
-no line, and `serves` the endpoint its creator passes it: the kernel console serves until that
-creator hands it over on the endpoint (`kos_console_publish`), just ahead of the create, `stdout`
-stays `kernel`, and no other task takes the console beside it. A `program` may `serves` too: the create takes the
+`lines`, `watches` or `restart` and is never `ends`. A `program` may `serves`: the create takes the
 endpoint from the creator's capabilities, and a `KOS_WATCH_TASK` watch reports the task's first
-receive on it. A creator also passes it pins, lending it those the creator itself holds
+receive on it. `stdout` may name that path. The kernel prints until the creator hands the console over on
+the endpoint (`kos_console_publish`), just ahead of the create, and it takes the console back when the task
+ends. Such a creator holds `console`, and the task may be declared before or after the tasks that print. The one
+`driver` a task started on request may run takes the console and holds no window and no line. It may take it with
+`stdout: kernel` too. No other task takes the console beside it. A creator also passes it pins, lending it those the creator itself holds
 (`kos_task_params.pins`): this is how a driver started at run time gets its pins, from a task whose
 `pins:` or devices name them. The lender cannot use a pin while it is lent. The loan ends when either
 task does: at the borrower's end the pin is its lender's again, and at the lender's end it leaves the
@@ -463,7 +464,8 @@ A bit says where to look and not what happened: two events before one wait are o
 that a server was restarted.
 
 `stdout` names the endpoint of the task that takes the console, a program or a packaged driver that can, or
-`kernel`. The init hands the console over just before it creates that task, so the kernel has left the UART
+`kernel`. For a task started on request, its creator hands the console over (`start: on_request`, above). For any
+other the init does so just before it creates that task, so the kernel has left the UART
 by the time the task opens it (`reference/console.md`, *Capability handover*). A program that takes the
 console has no standard output of its own, so what it prints is lost. If it ends before it serves, as it may
 for a wrong name in its `args`, the kernel takes the console back and the init prints the status the program
@@ -589,9 +591,9 @@ Each refusal names the rule it breaks, the rules of each class listed after it:
   the kernel build's priority range; a `ceiling` below its task's `priority` or outside that
   range, and one on a packaged driver, whose ceiling is its priority plus its threads' highest
   offset; a declared `core` the kernel build lacks; a task taking a
-  line not on exactly one core; `stdout` naming the endpoint of a driver that cannot take the console, of a
-  driver listed under a task's `drivers`, or of a task that starts on request; a console driver that declares no `config` right and that `stdout` does not name; a task that writes standard output declared
-  before the task `stdout` names; the init's priority, stated or defaulted, outside the kernel
+  line not on exactly one core; `stdout` naming the endpoint of a driver that cannot take the console, or of a
+  driver listed under a task's `drivers`; a console driver that declares no `config` right and that `stdout` does not name; a task that writes standard output declared
+  before the task `stdout` names, which the init starts; the init's priority, stated or defaulted, outside the kernel
   build's range. A thread at or above the init's priority that never blocks starves the init,
   which is the user's choice: the init then handles no death and does not end the system. A
   stdout writer above the driver thread receiving on the console's endpoint is the user's choice

@@ -1164,9 +1164,14 @@ ADMISSION_ARMS = [
     ("scheduling.console-driver", "qemu-arm64.yaml", [SINK_REQUEST], [PLAIN_DRIVER], False),
     ("scheduling.console-driver", "qemu-arm64.yaml", [SINK_REQUEST, SECOND_SINK], [PLAIN_DRIVER, CONSOLE_DRIVER],
      False),
-    (("scheduling.console-driver", "scheduling.stdout-order"), "qemu-arm64.yaml",
-     [SINK_REQUEST, ("stdout: kernel", "stdout: /svc/sink")],
-     [PLAIN_DRIVER, CONSOLE_DRIVER], True),
+    # A task started on request takes the console `stdout` names, whatever is declared before it.
+    (None, "qemu-arm64.yaml", [SINK_REQUEST, ("stdout: kernel", "stdout: /svc/sink")], [PLAIN_DRIVER, CONSOLE_DRIVER], False),
+    (None, "qemu-arm64.yaml", [ON_REQUEST_SERVING, ("stdout: kernel", "stdout: /svc/spare")], [], False),
+    ("scheduling.console-driver", "qemu-arm64.yaml",
+     [ON_REQUEST_SERVING, ("stdout: kernel", "stdout: /svc/spare"),
+      ("    serves: /svc/spare\n    start: on_request\n", "    serves: /svc/spare\n    start: on_request\n\n"
+       "  - name: sink\n    driver: plain\n    serves: /svc/sink\n    priority: 11\n    start: on_request\n")],
+     [PLAIN_DRIVER, CONSOLE_DRIVER], False),
     ("form.inapplicable", "qemu-arm64.yaml",
      [SINK_REQUEST, ("    serves: /svc/sink\n    priority: 11\n    start", "    serves: /svc/sink\n    uses: [/svc/sensor]\n"
                                                                           "    priority: 11\n    start")],
@@ -1188,10 +1193,6 @@ ADMISSION_ARMS = [
      [PLAIN_DRIVER, CONSOLE_DRIVER], False),
     ("scheduling.stdout-order", "qemu-arm64.yaml",
      [ARM64_PROGRAM_CONSOLE[0], ("    watches: [sensor]\n", "    serves: /svc/console\n    watches: [sensor]\n")], [], True),
-    ("scheduling.console-driver", "qemu-arm64.yaml",
-     [("stdout: kernel", "stdout: /svc/console"),
-      ("\ntasks:\n", "\ntasks:\n  - name: console\n    program: uart\n    stack: 4096\n    priority: 12\n    ceiling: 12\n"
-       "    serves: /svc/console\n    start: on_request\n")], [], True),
     (None, "xmc4800-relax.yaml", XMC_HOSTED, [XMC_SSC_BLOCK], False),
     ("form.inapplicable", "xmc4800-relax.yaml", [XMC_WATCHED_BUS], [], False),
     (None, "xmc4800-relax.yaml", [XMC_WATCHED_BUS], [XMC_SSC_EVENTS], False),

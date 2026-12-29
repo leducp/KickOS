@@ -58,7 +58,7 @@ macro(kickos_shape_app dir)
   endif()
 endmacro()
 
-# The console driver reclaimwit and initdemo create on request, declared once.
+# The console program of reclaimwit and initdemo.
 if(KICKOS_HAVE_LIBC)
   add_subdirectory(sinkdrv)
 endif()

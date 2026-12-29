@@ -88,7 +88,7 @@ int main(int, char**)
     // The driver is a task of its own: the console's death is its task's end, and main's task
     // never ends before the verdict. A refused create gives the kernel its console back, so either
     // refusal is reported on it.
-    kos_cap_grant const caps[1] = {{ep, KOS_CAP_WAIT | KOS_CAP_TRANSFER}};
+    kos_cap_grant const caps[1] = {{ep, KOS_CAP_WAIT}};
     kos_task_params params = {};
     params.instance = "sink";
     params.caps = caps;
