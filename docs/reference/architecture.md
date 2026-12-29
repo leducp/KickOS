@@ -1586,7 +1586,8 @@ feeds the slave app.
   `decl_start`, `kickos_task_entry`, and its argument is a `struct kos_task_args` at the top of
   its own stack: argc, the declaration's number, the shared block `params.block` names, the argv
   vector and its strings. The library packs argv into bytes, each string named by its offset, at most
-  `KICKOS_MAX_ARGC` strings and `KICKOS_ARGV_MAX` bytes; with no argv it is `{ instance name }`. The
+  `KICKOS_MAX_ARGC` strings and `KICKOS_ARGV_MAX` bytes; with no argv it is the instance's name, then
+  the `args` its composition states, which the table holds already packed. The
   kernel copies the bytes once, onto that stack, and refuses a string that starts or ends outside
   them (`-KOS_EINVAL`); the image's entry turns the offsets into addresses. A declaration naming a ready
   endpoint takes it from `params.caps`, so a `KOS_WATCH_TASK` watch reports a first receive on it
@@ -1595,9 +1596,9 @@ feeds the slave app.
 - **A packaged driver's start.** To the kernel a packaged driver is any program: it is created with the
   windows, capabilities and pins its creator passes, and there is no other path. Its creator is the
   init, which reads the driver's table record (`system/init/compose/driver_stage.cc`): it makes the
-  notification and its doorbell, claims each line at its trigger, on the core the driver runs on,
+  notification and its doorbell, claims each line at the trigger its chip file states, on the core the driver runs on,
   binds line `k` to bit `k`, lists the windows, and passes each capability at the place the driver's
-  layout states. A driver that takes the console gets it by the init's own call ahead of the create
+  layout states. The task that takes the console, a driver or a program, gets it by the init's own call ahead of the create
   (`console.md`, *Capability handover*). The init holds one driver's lines while it starts it, which the
   composition tool counts in its budget. The kernel still reads the declaration's devices and lines, to
   know which authority the creator needs and which retiring line holds an instance watch back. The
@@ -2005,8 +2006,9 @@ drivers cannot share one peripheral, an ownership axis `g_console_state`
 (KERNEL_OWNED / HANDING_OFF / USER_OWNED / RECLAIMED / PANICKED) gates `console_emit` ahead of its buffered-vs-sync
 decision: in USER_OWNED the kernel touches the device on no path (RTT still carries kernel
 output). From the publish on, a user write to the kernel console is refused (`-KOS_EBUSY`), a
-reclaim and a panic included: the device comes back to the kernel alone, unless the hand-over is
-undone before a driver took it. The driver's creator
+reclaim and a panic included: the device comes back to the kernel, unless the hand-over is
+undone before a driver took it. After a reclaim, a holder of `AUTH_CONSOLE` may write there too, so the init
+can say why a console did not start. The driver's creator
 hands the console over by its own call, `kos_console_publish`, gated on `AUTH_CONSOLE`, and then
 creates the driver: the call **relinquishes** the buffered
 path via `console_tx_deinit` (flush, disable the TX interrupt, detach/NVIC-mask, disarm), takes a

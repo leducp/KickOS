@@ -125,6 +125,16 @@ namespace
         return create_from<LONGEST_ARGS>(decl, a, params, out);
     }
 
+    // The declared argv of `decl`, which the table holds as the kernel takes it.
+    int create_declared(int decl, uint32_t at, kos_task_params const* params, kos_task_t* out)
+    {
+        kos_table_args const* const a =
+            reinterpret_cast<kos_table_args const*>(reinterpret_cast<uintptr_t>(kickos_table) + at);
+        return static_cast<int>(arch_syscall(
+            KOS_SYS_TASK_CREATE, static_cast<uintptr_t>(decl), reinterpret_cast<uintptr_t>(params),
+            reinterpret_cast<uintptr_t>(out), reinterpret_cast<uintptr_t>(a->argv), a->lens));
+    }
+
     // Whether instance `decl` is what refused: live, dying, started for good or not this caller's.
     // The same codes also answer the parameters, a budget and a pool. The watch for an instance to
     // come free tells them apart ahead of missing its notification.
@@ -147,13 +157,20 @@ namespace
         int i = find_from(0, program, params->instance);
         while (i >= 0)
         {
-            char const* const own[] = {strings + tasks[i].name, nullptr};
-            char const* const* argv = params->argv;
-            if (argv == nullptr)
+            int rc = 0;
+            if (params->argv != nullptr)
             {
-                argv = own;
+                rc = create(i, params->argv, params, out);
             }
-            int const rc = create(i, argv, params, out);
+            else if (tasks[i].args != 0u)
+            {
+                rc = create_declared(i, tasks[i].args, params, out);
+            }
+            else
+            {
+                char const* const own[] = {strings + tasks[i].name, nullptr};
+                rc = create(i, own, params, out);
+            }
             if (rc == 0 or params->instance != nullptr
                 or (rc != -KOS_EAGAIN and rc != -KOS_EBUSY and rc != -KOS_EPERM) or not taken(i))
             {

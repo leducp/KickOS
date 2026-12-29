@@ -13,7 +13,7 @@ import shutil
 import sys
 
 from kickos_compose import emit, supply
-from test_arms import (ARM64_OWN_UART, C6_MANIFEST, K64F_MANIFEST, MANIFESTS, PLATFORM, REGION_POOLS, RV64_MANIFEST, SENSOR_ALARM,
+from test_arms import (ARM64_OWN_UART, ARM64_PROGRAM_CONSOLE, C6_MANIFEST, K64F_MANIFEST, MANIFESTS, PLATFORM, REGION_POOLS, RV64_MANIFEST, SENSOR_ALARM,
                        SYSTEMS, TREE, XMC_HOSTED, XMC_PROTECTION, XMC_SSC_EVENTS, manifest_of, mutate, read, write)
 
 F411_MANIFEST = manifest_of("f411disco", "stm32f411", "armv7m", XMC_PROTECTION, 1, REGION_POOLS,
@@ -89,7 +89,6 @@ tasks:
 TESTDRV = """  testdrv:
     windows: []
     lines: []
-    triggers: []
     entry: [ep]
     threads:
       - { name: entry, priority: 0, stack: default, caps: 0 }
@@ -159,6 +158,13 @@ FIXTURES = {
                               ("    watches: [sensor]\n",
                                "    watches: [sensor, /svc/sensor]\n    uses: [/svc/sensor]\n")])[0],
                       MANIFESTS["qemu-arm64.yaml"]),
+    # A program holding and serving the console, restarted once.
+    "program_console": (mutate(golden("qemu-arm64.yaml"), ARM64_PROGRAM_CONSOLE)[0], MANIFESTS["qemu-arm64.yaml"]),
+    # The Relax Kit's sensor taking a service request of the USIC, which is a pulse.
+    "pulse": (mutate(golden("xmc4800-relax.yaml"),
+                     [("    maps: { /shm/history: rw }\n",
+                       "    maps: { /shm/history: rw }\n    lines: { pulse: /raw/usic0/sr2 }\n")])[0],
+              MANIFESTS["xmc4800-relax.yaml"]),
     # health watching the packaged console driver's endpoint.
     "watched_driver": (mutate(golden("xmc4800-relax.yaml"),
                               [("    watches: [spi0, sensor]\n", "    watches: [spi0, /svc/console]\n"

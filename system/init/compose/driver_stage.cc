@@ -12,25 +12,29 @@ KOS_IMAGE_SYSTEM_OBJECT()
 
 namespace kickos::driver_stage
 {
-    int take_line(kos_table_grant const& g, uint32_t bit, Stage* st)
+    namespace
     {
-        kos_cap_t* const line = &st->at[g.cap_slot - KOS_SPAWN_DELEGATED_CAP0];
-        st->step = "kos_irq_claim";
-        int rc = kos_irq_claim(g.line, g.flags & KOS_IRQ_LEVEL, line);
-        if (rc != 0 or st->note == KOS_CAP_NONE)
+        // Claims line grant `g`, raising bit `bit` of the stage's notification.
+        int take_line(kos_table_grant const& g, uint32_t bit, Stage* st)
         {
+            kos_cap_t* const line = &st->at[g.cap_slot - KOS_SPAWN_DELEGATED_CAP0];
+            st->step = "kos_irq_claim";
+            int rc = kos_irq_claim(g.line, g.flags & KOS_IRQ_LEVEL, line);
+            if (rc != 0 or st->note == KOS_CAP_NONE)
+            {
+                return rc;
+            }
+            kos_cap_t copy = KOS_CAP_NONE;
+            st->step = "kos_notify_badge";
+            rc = kos_notify_badge(st->note, bit, &copy);
+            if (rc == 0)
+            {
+                st->step = "kos_watch";
+                rc = kos_watch(KOS_WATCH_IRQ, KOS_IRQ_FIRED, *line, copy, nullptr);
+                (void)kos_handle_close(copy);
+            }
             return rc;
         }
-        kos_cap_t copy = KOS_CAP_NONE;
-        st->step = "kos_notify_badge";
-        rc = kos_notify_badge(st->note, bit, &copy);
-        if (rc == 0)
-        {
-            st->step = "kos_watch";
-            rc = kos_watch(KOS_WATCH_IRQ, KOS_IRQ_FIRED, *line, copy, nullptr);
-            (void)kos_handle_close(copy);
-        }
-        return rc;
     }
 
     void clear(Stage* st)
@@ -45,8 +49,7 @@ namespace kickos::driver_stage
         st->note = KOS_CAP_NONE;
     }
 
-    int stage(kos_table_grant const* grants, uint16_t count, kos_cap_t ep, kos_cap_t hold, bool console,
-              Stage* st)
+    int stage(kos_table_grant const* grants, uint16_t count, kos_cap_t ep, kos_cap_t hold, Stage* st)
     {
         st->ep = ep;
         st->hold = hold;
@@ -116,12 +119,7 @@ namespace kickos::driver_stage
                 continue;
             }
             int const rc = take_line(g, bit, st);
-            if (rc == -KOS_EBUSY and console and st->held == nullptr)
-            {
-                st->held = &g;
-                st->held_bit = bit;
-            }
-            else if (rc != 0)
+            if (rc != 0)
             {
                 return rc;
             }

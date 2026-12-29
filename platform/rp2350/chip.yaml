@@ -73,31 +73,31 @@ devices:
     gate_register: 0xA0
     classes: { uart: [tx, rx, rts, cts] }
     ref: "Table 13 Address map, p.32"
-    lines: { irq: { number: 33, ref: "Table 95 System-level interrupts, p.82" } }
+    lines: { irq: { number: 33, trigger: level, ref: "Table 95 System-level interrupts, p.82" } }
   uart1:
     window: [0x40078000, 0x4000]
     gate_register: 0xA4
     classes: { uart: [tx, rx, rts, cts] }
     ref: "Table 13 Address map, p.32"
-    lines: { irq: { number: 34, ref: "Table 95 System-level interrupts, p.82" } }
+    lines: { irq: { number: 34, trigger: level, ref: "Table 95 System-level interrupts, p.82" } }
   spi0:
     window: [0x40080000, 0x4000]
     gate_register: 0x90
     classes: { spi: { sck: sck, mosi: tx, miso: rx } }
     ref: "Table 13 Address map, p.32"
-    lines: { irq: { number: 31, ref: "Table 95 System-level interrupts, p.83" } }
+    lines: { irq: { number: 31, trigger: level, ref: "Table 95 System-level interrupts, p.83" } }
   spi1:
     window: [0x40088000, 0x4000]
     gate_register: 0x94
     classes: { spi: { sck: sck, mosi: tx, miso: rx } }
     ref: "Table 13 Address map, p.32"
-    lines: { irq: { number: 32, ref: "Table 95 System-level interrupts, p.83" } }
+    lines: { irq: { number: 32, trigger: level, ref: "Table 95 System-level interrupts, p.83" } }
   # The DPRAM and, 64 KiB above it, the register block.
   usbctrl:
     window: [0x50100000, 0x20000]
     symbol: USBCTRL_DPRAM_BASE
     ref: "Table 14 Address map, p.33"
-    lines: { irq: { number: 14, ref: "Table 95 System-level interrupts, p.83" } }
+    lines: { irq: { number: 14, trigger: level, ref: "Table 95 System-level interrupts, p.83" } }
     gate_register: 0x48
     blocks: { regs: { offset: 0x10000, symbol: USBCTRL_REGS_BASE, ref: "Table 14 Address map, p.33" } }
 

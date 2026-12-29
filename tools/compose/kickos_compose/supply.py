@@ -3,12 +3,15 @@
 #
 # docs/design-m10-composition.md, "What one task costs", counted against the manifest.
 
+from .descriptions import ADDRESS_BITS
 from .region import ArenaModel, RangeModel, ram_align, ram_size, range_align, range_size
 
 U32 = 0xFFFFFFFF
 # The ranges every address space opens with, its image's text and data
 # (kernel/include/kickos/vrange.h, VR_IMAGE_SLOTS).
 IMAGE_RANGES = 2
+# The words of struct kos_task_args ahead of its argv (<kickos/sys/abi.h>).
+ARGS_HEAD_WORDS = 3
 
 
 def check_drivers(f, tasks, manifest, chip, board):
@@ -436,8 +439,10 @@ class FarStdout:
 
 
 def takes_console(task, stdout):
-    """Whether `task` runs a driver that can take the console and here does: the one `stdout` names,
-    or one started on request."""
+    """Whether the console is handed to `task`: the one `stdout` names, or a driver that can take the
+    console, started on request."""
+    if task.driver is None:
+        return task is stdout
     driver = task.catalogue
     return driver is not None and driver.console and (task.on_request or task is stdout)
 
@@ -693,6 +698,7 @@ def check_supply(f, root, tasks, shared, chip, cluster, manifest, translating, r
                      "%s starts driver `%s` with %d capabilities, and the init stages at most %d, so "
                      "KICKOS_MAX_SPAWN_GRANTS would have to grow" % (task.label(), task.driver, staged, bound))
         check_stack(f, task, manifest)
+        check_args(f, task, manifest)
         check_hosted_blocks(f, task, tasks, translating)
 
     for region in shared.values():
@@ -810,6 +816,40 @@ def check_stack(f, task, manifest):
                  "KICKOS_STACK_ALIGN" % (task.label(), task.stack, align))
 
 
+def argv_of(task):
+    """The argv a program task's `main` takes: its name, then its `args`."""
+    return [task.name or ""] + task.args
+
+
+def argv_bytes(argv):
+    """The bytes of `argv`'s strings, each final NUL included, as the kernel counts them."""
+    return sum(len(text.encode("utf-8")) + 1 for text in argv)
+
+
+def argv_block(task, manifest):
+    """The bytes the kernel takes off the top of `task`'s stack for its argv: struct kos_task_args
+    (<kickos/sys/abi.h>), its null-terminated vector and its strings, rounded to a stack's alignment."""
+    argv = argv_of(task)
+    word = ADDRESS_BITS[manifest.arch] // 8
+    raw = (ARGS_HEAD_WORDS + len(argv) + 1) * word + argv_bytes(argv)
+    align = manifest.stack_align or 1
+    return (raw + align - 1) // align * align
+
+
+def check_args(f, task, manifest):
+    if not task.args:
+        return
+    argv = argv_of(task)
+    for held, knob, counted in (
+            (len(argv), "KICKOS_MAX_ARGC", "strings, its name the first"),
+            (argv_bytes(argv), "KICKOS_ARGV_MAX", "bytes, its name and the NUL of each string counted")):
+        bound = manifest.pools.get(knob)
+        if bound is not None and held > bound:
+            f.refuse(task.nodes["args"], "supply.args",
+                     "%s has an argv of %d %s, and the kernel copies at most %d, so %s would have to grow"
+                     % (task.label(), held, counted, bound, knob))
+
+
 def arena_blocks(tasks, shared, manifest):
     """Each block arch_ram_alloc places in the arena as (what, bytes, the figure that sizes it): the
     boot stacks, the init's reservations in the order it makes them, then the kernel's default
@@ -902,11 +942,15 @@ def check_scheduling(f, top, tasks, stdout, manifest):
     console = None
     if stdout is not None and stdout != "kernel" and not isinstance(stdout, FarStdout):
         console = stdout
-        if console.catalogue is None or not console.catalogue.console:
+        if console.driver is not None and (console.catalogue is None or not console.catalogue.console):
             f.refuse(top["stdout"], "scheduling.console-driver",
-                     "`stdout` names `%s`, served by %s, which is no packaged driver that can take the console"
-                     % (console.serves[0], console.label()))
+                     "`stdout` names `%s`, which %s serves with driver `%s`, and that driver cannot take the console"
+                     % (console.serves[0], console.label(), console.driver))
             console = None
+        elif console.on_request:
+            f.refuse(top["stdout"], "scheduling.console-driver",
+                     "`stdout` names `%s`, which %s serves, and it starts on request: the init hands the console "
+                     "over from the start, to a task it starts itself" % (console.serves[0], console.label()))
     for task in tasks:
         if task.hosted is not None and takes_console(task, stdout):
             f.refuse(task.nodes["driver"], "scheduling.console-driver",
@@ -930,7 +974,7 @@ def check_scheduling(f, top, tasks, stdout, manifest):
             f.refuse(task.nodes["driver"], "scheduling.console-driver",
                      "%s runs driver `%s`, which declares no `config` right and so serves the console alone, "
                      "and `stdout` does not name its endpoint" % (task.label(), task.driver))
-    requested = [task for task in tasks if task.on_request and takes_console(task, stdout)]
+    requested = [task for task in tasks if task.on_request and task is not stdout and takes_console(task, stdout)]
     if requested and isinstance(stdout, FarStdout):
         f.refuse(requested[0].nodes["driver"], "scheduling.console-driver",
                  "%s runs driver `%s` on request, which takes the console, and `stdout: %s` sends standard "

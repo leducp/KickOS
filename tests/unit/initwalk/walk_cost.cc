@@ -127,6 +127,19 @@ namespace
         return c.system + "_first";
     }
 
+    size_t publishes_of_an_endpoint()
+    {
+        size_t n = 0;
+        for (fake::Call const& call : fake::calls_of("kos_console_publish"))
+        {
+            if (call.args[0] != KOS_CAP_NONE)
+            {
+                n++;
+            }
+        }
+        return n;
+    }
+
     class Cost : public ::testing::TestWithParam<Case>
     {
     };
@@ -206,9 +219,10 @@ namespace
         }
         if (KICKOS_INITWALK_NO_DRIVERS)
         {
-            // With no console driver to take one at its handover, the boot narrows every
-            // endpoint it creates.
-            EXPECT_EQ(fake::calls_of("kos_cap_narrow").size(), fake::calls_of("kos_endpoint_create").size());
+            // The boot narrows every endpoint it creates, and each start of the task that takes the console
+            // its own again, whose publish seated WAIT.
+            EXPECT_EQ(fake::calls_of("kos_cap_narrow").size(),
+                      fake::calls_of("kos_endpoint_create").size() + publishes_of_an_endpoint());
         }
         if (c.scenario == Scenario::DRIVER_RESTART)
         {

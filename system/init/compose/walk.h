@@ -120,8 +120,8 @@ namespace kickos::init
             };
             Kind kind;
             uint16_t task;
-            int32_t rc;
-            char const* step;
+            int32_t rc;       // what the refused call answered, or the status the task ended with
+            char const* step; // the refused call, null where the task ended before its first receive
         };
         static constexpr uint16_t REPORTS = 8;
 
@@ -148,6 +148,10 @@ namespace kickos::init
         // of the kernel call *step.
         int attempt(uint16_t i, char const** step, kos_task_t* out);
         int take_lines(Start& s);
+        // Past the create of the task that takes the console: waits on its watch, armed through `badged`,
+        // until the task `handle` receives, or is dead: false, with the status it ended with. An ended task
+        // is waited to its death, so its failed start is reported once the kernel has its console back.
+        bool prove(uint16_t i, kos_task_t handle, kos_cap_t badged, int* status);
         // A copy for each badged use and for each task that watches what this one serves.
         int mint_copies(Start& s);
         // Whether task `i` watches a driver it runs, which it then hands signals on its own notification.
@@ -168,8 +172,8 @@ namespace kickos::init
         void end_if_cancelled();
         [[noreturn]] void end(int status);
         void close(kos_cap_t cap, char const* step, uint16_t task);
-        // A new endpoint of task `i`, narrowed to what the init keeps for life unless `keeps_wait`.
-        kos_cap_t endpoint(uint16_t i, bool keeps_wait);
+        // A new endpoint of task `i`, narrowed to what the init keeps for life.
+        kos_cap_t endpoint(uint16_t i);
         kos_table_grant const* grant_of(uint16_t i, uint8_t kind) const;
 
         kos_table_header const* header_;
@@ -181,6 +185,8 @@ namespace kickos::init
         char const* strings_;
         Build build_;
         uint16_t ends_;
+        // The task the console is handed to, a packaged driver or a program, or KOS_TABLE_NONE.
+        uint16_t console_;
         kos_cap_t notify_;
         PrivateRecord* private_;
         Report reports_[REPORTS];

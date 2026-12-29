@@ -3,7 +3,7 @@
 //
 // The layout of the table a composition is emitted as (docs/design-m10-composition.md, "The
 // emitted table"): a header, then task[], grant[], ref[], region[] and pin[] in that
-// order with no gap between them, then the string pool. A string is an offset into the pool, an
+// order with no gap between them, then the string pool, then each task's `args`. A string is an offset into the pool, an
 // index or a count is 16 bits, KOS_TABLE_NONE standing for none, and a pin is its kos_pin_t in 16
 // bits.
 
@@ -34,8 +34,8 @@ enum kos_table_flags
 // kos_table_task.flags
 enum kos_table_task_flags
 {
-    // A packaged driver that takes the console: the init narrows its endpoint at the end of its
-    // handover rather than at boot, and drains it before the system ends.
+    // The task that takes the console, a packaged driver or a program: the init hands it over ahead of the
+    // create, and drains it before the system ends.
     KOS_TABLE_TASK_CONSOLE = 1 << 0,
     // A packaged driver whose ring block is uncached: the init self-grants it KOS_MEM_NOCACHE.
     KOS_TABLE_TASK_BLOCK_UNCACHED = 1 << 1,
@@ -176,13 +176,23 @@ struct kos_table_task
     uint32_t program;
     uint16_t first_pin; // pin[]: the pins the init gives it, its hosted drivers' among them
     uint16_t pin_count;
-    uint32_t rsv0;
+    uint32_t args; // its struct kos_table_args, in bytes from the header, or 0 for its name alone
+};
+
+// The argv of a task whose composition states `args`, its name first, as KOS_SYS_TASK_CREATE takes
+// one: kos_task_args_pack's word, then each string's offset from `argv`, a zero, and the strings.
+struct kos_table_args
+{
+    uintptr_t lens;
+    uintptr_t argv[];
 };
 
 struct kos_table_grant
 {
     uint8_t kind; // enum kos_grant_kind
-    uint8_t flags; // KOS_WINDOW_RO and KOS_WINDOW_UNCACHED, or a port grant's KOS_CAP_WAIT or KOS_CAP_SIGNAL
+    // KOS_WINDOW_RO and KOS_WINDOW_UNCACHED, a line's KOS_IRQ_LEVEL, or a port grant's KOS_CAP_WAIT or
+    // KOS_CAP_SIGNAL
+    uint8_t flags;
     uint16_t cap_slot; // KOS_SPAWN_DELEGATED_CAP0 + i, or KOS_TABLE_NONE
     uint32_t name;
     uint32_t path;
@@ -294,6 +304,7 @@ KOS_STATIC_ASSERT(offsetof(struct kos_table_task, first_pin) == 56,
                   "task.first_pin (table layout)");
 KOS_STATIC_ASSERT(offsetof(struct kos_table_task, pin_count) == 58,
                   "task.pin_count (table layout)");
+KOS_STATIC_ASSERT(offsetof(struct kos_table_task, args) == 60, "task.args (table layout)");
 
 KOS_STATIC_ASSERT(sizeof(struct kos_table_grant) == 40, "a grant is 40 bytes (table layout)");
 KOS_STATIC_ASSERT(offsetof(struct kos_table_grant, kind) == 0, "grant.kind (table layout)");

@@ -131,7 +131,8 @@ ARMS = [
     ("form.name", "mk64f/chip.yaml", [("up: 0x3", "above: 0x3")], False),
     ("form.missing", "xmc4800/chip.yaml", [("as: an output, ", "")], False),
     ("form.name", "esp32/chip.yaml", [("lacks: [GPIO34,", "lacks: [gpio-34,")], False),
-    ("chip.line-order", "xmc4800/chip.yaml", [("      sr1: 85\n      sr2: 86\n", "      sr2: 86\n      sr1: 85\n")], False),
+    ("chip.line-order", "xmc4800/chip.yaml", [("      sr1: { number: 85, trigger: edge }\n      sr2: { number: 86, trigger: edge }\n",
+      "      sr2: { number: 86, trigger: edge }\n      sr1: { number: 85, trigger: edge }\n")], False),
     (None, "rx72m/chip.yaml", [("      rxi: { number: 86", "      rx0: { number: 86")], False),
     ("form.unknown-field", "stm32f411/chip.yaml", [("chip: stm32f411\n", "chip: stm32f411\nvendor: st\n")], False),
     ("form.unknown-field", "stm32f411/chip.yaml",
@@ -194,27 +195,27 @@ ARMS = [
     ("form.alias", "stm32f411/f411disco.yaml", [("    pins: [PA5, PA6, PA7]", "    pins: *serial")], False),
     ("form.merge-key", "xmc4800/xmc4800-relax.yaml",
      [("  led2: { pin: P5.8, active: high }", "  led2: { pin: P5.8, active: high, <<: { diagnostic: true } }")], False),
-    ("form.duplicate-key", "stm32f411/chip.yaml", [("lines: { global: 35 }", "lines: { global: 35, global: 39 }")], False),
+    ("form.duplicate-key", "stm32f411/chip.yaml", [("lines: { global: { number: 35, trigger: level } }", "lines: { global: { number: 35, trigger: level }, global: 39 }")], False),
     ("form.duplicate-key", "stm32f411/chip.yaml", [("arch: armv7m\n", "arch: armv7m\narch: armv7m\n")], False),
     ("form.tag", "stm32f411/chip.yaml", [("chip: stm32f411", "chip: !!str stm32f411")], False),
     ("form.directive", "stm32f411/chip.yaml", [("# SPDX", "%YAML 1.1\n---\n# SPDX")], False),
     ("form.documents", "stm32f411/f411disco.yaml", [("version: 1\n", "version: 1\n---\nversion: 1\n")], False),
-    ("form.syntax", "stm32f411/chip.yaml", [("lines: { global: 35 }, ref", "lines: { global: 35 , ref")], True),
+    ("form.syntax", "stm32f411/chip.yaml", [("lines: { global: { number: 35, trigger: level } }, ref", "lines: { global: 35 , ref")], True),
     ("form.directive", "stm32f411/chip.yaml", [("# SPDX", "%TAG !e! tag:example.com,2000:\n---\n# SPDX")], False),
     ("form.directive", "stm32f411/chip.yaml", [("# SPDX", "%FOO bar\n---\n# SPDX")], False),
     ("form.anchor", "stm32f411/chip.yaml", [("chip: stm32f411", "chip: &name stm32f411")], False),
     ("form.anchor", "stm32f411/f411disco.yaml", [("pins: [PA5, PA6, PA7]", "pins: &spi [PA5, PA6, PA7]")], False),
     ("form.anchor", "stm32f411/chip.yaml", [("arch: armv7m", "&key arch: armv7m")], False),
-    ("form.tag", "stm32f411/chip.yaml", [("lines: { global: 35 }", "lines: !!map { global: 35 }")], False),
+    ("form.tag", "stm32f411/chip.yaml", [("lines: { global: { number: 35, trigger: level } }", "lines: !!map { global: { number: 35, trigger: level } }")], False),
     ("form.tag", "stm32f411/f411disco.yaml", [("pins: [PA5, PA6, PA7]", "pins: !!seq [PA5, PA6, PA7]")], False),
-    ("form.type", "stm32f411/chip.yaml", [("lines: { global: 35 }", "lines: [35]")], False),
-    ("form.type", "stm32f411/chip.yaml", [("lines: { global: 35 }", "lines: { [global]: 35 }")], False),
+    ("form.type", "stm32f411/chip.yaml", [("lines: { global: { number: 35, trigger: level } }", "lines: [35]")], False),
+    ("form.type", "stm32f411/chip.yaml", [("lines: { global: { number: 35, trigger: level } }", "lines: { [global]: { number: 35, trigger: level } }")], False),
     ("form.type", "stm32f411/f411disco.yaml", [("pins: [PA5, PA6, PA7]", "pins: PA5")], False),
     ("form.type", "stm32f411/chip.yaml", [("[0x40004400, 0x20]", "[0x40004400, 0x20, 4]")], False),
     ("form.type", "stm32f411/chip.yaml", [("covers_devices: true,", "covers_devices: 1,")], False),
     ("form.range", "stm32f411/chip.yaml", [("[0x40004400, 0x20]", "[0x40004400, 0x100000000]")], False),
     ("form.range", "stm32f411/chip.yaml", [("[0x40004400, 0x20]", "[0x10000000000000000, 0x20]")], False),
-    ("form.range", "stm32f411/chip.yaml", [("lines: { global: 35 }", "lines: { global: 65536 }")], False),
+    ("form.range", "stm32f411/chip.yaml", [("lines: { global: { number: 35, trigger: level } }", "lines: { global: { number: 65536, trigger: level } }")], False),
     ("form.range", "virt_arm64/chip.yaml", [("    count: 32\n", "    count: 0x10000\n")], False),
     ("form.range", "stm32f411/chip.yaml", [("version: 1\n", "version: 65536\n")], False),
     ("form.range", "stm32f411/chip.yaml", [("[0x40004400, 0x20]", "[0xFFFFFFFFFFFFFFF0, 0x20]")], False),
@@ -234,7 +235,7 @@ ARMS = [
     ("form.text", "xmc4800/chip.yaml", [('ref: "Table 7-2 Memory Map, p.7-5"', 'ref: "Table 7-2 \\\\ p.7-5"')], False),
     ("form.text", "xmc4800/chip.yaml", [('ref: "Table 7-2 Memory Map, p.7-5"', 'ref: "Table 7-2, p.7\u20135"')], False),
     ("form.text", "xmc4800/chip.yaml", [('manual: "XMC4700', 'manual: "\\nXMC4700')], False),
-    (None, "virt_arm64/chip.yaml", [("    count: 32\n", "    count: 0xFFFF\n"), ("    lines: { irq: 48 }\n", "")], False),
+    (None, "virt_arm64/chip.yaml", [("    count: 32\n", "    count: 0xFFFF\n"), ("    lines: { irq: { number: 48, trigger: edge } }\n", "")], False),
     (None, "imx8mp/imx8mp-evk.yaml",
      [("dram: { base: 0x40000000, size: 0x4000000,", "dram: { base: 0x40000000, size: 0x100000000,")], False),
     ("form.inapplicable", "q35/chip.yaml", [("memory_type: true, io_ports: true }", "memory_type: true, io_ports: true, driven: false }")],
@@ -272,12 +273,12 @@ ARMS = [
     ("form.integer", "stm32f411/chip.yaml", [("[0x40004400, 0x20]", "[0x40004400, 0o40]")], False),
     ("form.integer", "stm32f411/chip.yaml", [("[0x40004400, 0x20]", "[0x40004400, 032]")], False),
     ("form.integer", "stm32f411/chip.yaml", [("[0x40004400, 0x20]", "[0x4000_4400, 0x20]")], False),
-    ("form.integer", "stm32f411/chip.yaml", [("lines: { global: 35 }", "lines: { global: 3.8e1 }")], False),
-    ("form.integer", "stm32f411/chip.yaml", [("lines: { global: 35 }", "lines: { global: -38 }")], False),
-    ("form.integer", "stm32f411/chip.yaml", [("lines: { global: 35 }", "lines: { global: 0b100110 }")], False),
+    ("form.integer", "stm32f411/chip.yaml", [("lines: { global: { number: 35, trigger: level } }", "lines: { global: { number: 3.8e1, trigger: level } }")], False),
+    ("form.integer", "stm32f411/chip.yaml", [("lines: { global: { number: 35, trigger: level } }", "lines: { global: { number: -38, trigger: level } }")], False),
+    ("form.integer", "stm32f411/chip.yaml", [("lines: { global: { number: 35, trigger: level } }", "lines: { global: { number: 0b100110, trigger: level } }")], False),
     ("form.path", "stm32f411/f411disco.yaml", [("device: /raw/usart2", "device: dev/usart2")], False),
     ("form.name", "stm32f411/chip.yaml", [("arch: armv7m", "arch: ARMv7-M")], False),
-    ("form.name", "stm32f411/chip.yaml", [("lines: { global: 35 }", "lines: { Global: 35 }")], False),
+    ("form.name", "stm32f411/chip.yaml", [("lines: { global: { number: 35, trigger: level } }", "lines: { Global: { number: 35, trigger: level } }")], False),
     ("form.name", "mk64f/chip.yaml", [("PTD3: { alt2: dspi0.sin,", "PTD3: { alt2: dspi0,")], False),
     ("form.name", "stm32f411/chip.yaml", [("\npins:\n", "\npins:\n  PD12: { gpio: gpio.d.12 }\n")], False),
     ("form.name", "stm32f411/chip.yaml", [("\npins:\n", "\npins:\n  PD12: { gpio: gpio }\n")], False),
@@ -340,7 +341,7 @@ ARMS = [
     ("form.exclusive", "stm32f411/chip.yaml",
      [("  spi1: { window", "  spi1: { sysreg: true, window")], False),
     ("chip.name-mismatch", "stm32f411/chip.yaml", [("chip: stm32f411", "chip: stm32f401")], False),
-    ("chip.name-collision", "xmc4800/chip.yaml", [("      sr1: 85\n", "      ch1: 85\n")], False),
+    ("chip.name-collision", "xmc4800/chip.yaml", [("      sr1: { number: 85,", "      ch1: { number: 85,")], False),
     ("chip.overlap", "stm32f411/chip.yaml", [("[0x40013000, 0x20]", "[0x40004410, 0x20]")], False),
     ("chip.overlap", "xmc4800/chip.yaml", [("[0x40030200, 0x200]", "[0x40030100, 0x200]")], False),
     ("chip.overlap", "q35/chip.yaml", [("ports: [0x70, 2]", "ports: [0x3FF, 2]")], False),
@@ -412,9 +413,9 @@ ARMS = [
     ("form.missing", "mk64f/chip.yaml", [("ranges: [[0x40000000, 0x80000], [0x40080000, 0x7F000]]", "ranges: []")], False),
     ("chip.gate-straddle", "mk64f/chip.yaml", [("[[0x40000000, 0x80000], [", "[[0x40000000, 0x6A010], [")], True),
     (None, "mk64f/chip.yaml", [("[[0x40000000, 0x80000], [", "[[0x40000000, 0x6A020], [")], False),
-    ("form.range", "stm32f411/chip.yaml", [("lines: { global: 35 }", "lines: { global: %s }" % BIG)], False),
+    ("form.range", "stm32f411/chip.yaml", [("lines: { global: { number: 35, trigger: level } }", "lines: { global: { number: %s, trigger: level } }" % BIG)], False),
     ("chip.device-unknown", "stm32f411/chip.yaml", [("\npins:\n", "\npins:\n  PE3: { gpio: gpio.%s.3 }\n" % BIG)], False),
-    ("board.device-unknown", "virt_arm64/qemu-arm64.yaml", [("device: /raw/uart0", "device: /raw/virtio/%s" % BIG)], False),
+    ("board.device-unknown", "virt_arm64/qemu-arm64.yaml", [("  device: /raw/uart0", "  device: /raw/virtio/%s" % BIG)], False),
     ("chip.zero-size", "virt_rv64/chip.yaml", [("page: 0x1000,", "page: 0,")], False),
     ("chip.page-size", "virt_rv64/chip.yaml", [("page: 0x1000,", "page: 0x1800,")], False),
     ("chip.register-outside", "xmc4800/chip.yaml", [("ccr: 0x040 }\n  usic1:", "ccr: 0x200 }\n  usic1:")], False),
@@ -472,10 +473,10 @@ ARMS = [
     ("board.device-unknown", "stm32f411/f411disco.yaml", [("device: /raw/usart2", "device: /raw/usart3")], False),
     ("board.device-unknown", "xmc4800/xmc4800-relax.yaml", [("device: /raw/usic0/ch0", "device: /raw/usic0")], False),
     ("board.device-unknown", "xmc4800/xmc4800-relax.yaml", [("device: /raw/usic0/ch0", "device: /raw/usic0/sr0")], False),
-    ("board.device-unknown", "virt_arm64/qemu-arm64.yaml", [("device: /raw/uart0", "device: /raw/virtio/32")], False),
+    ("board.device-unknown", "virt_arm64/qemu-arm64.yaml", [("  device: /raw/uart0", "  device: /raw/virtio/32")], False),
     ("board.device-unknown", "stm32f411/f411disco.yaml", [("bus: /raw/spi1", "bus: /raw/spi2")], False),
-    ("board.device-unknown", "virt_arm64/qemu-arm64.yaml", [("device: /raw/uart0", "device: /raw/virtio/\u00b2")], False),
-    (None, "virt_arm64/qemu-arm64.yaml", [("device: /raw/uart0", "device: /raw/virtio/31")], False),
+    ("board.device-unknown", "virt_arm64/qemu-arm64.yaml", [("  device: /raw/uart0", "  device: /raw/virtio/\u00b2")], False),
+    (None, "virt_arm64/qemu-arm64.yaml", [("  device: /raw/uart0", "  device: /raw/virtio/31")], False),
     ("board.pin-unknown", "stm32f411/f411disco.yaml", [("rx: PA3", "rx: PA16")], False),
     ("board.pin-unknown", "stm32f411/f411disco.yaml", [("pin: PD12", "pin: PD16")], False),
     ("board.pin-unknown", "stm32f411/f411disco.yaml", [("chip_select: PE3", "chip_select: PE16")], False),
@@ -538,18 +539,22 @@ ARMS = [
     ("form.missing", "stm32f411/chip.yaml",
      [("  rcc: { window: [0x40023800, 0x400],", "  rcc: { window: [0x40023800, 0x400], blocks: { cr: { ref: p.2 } },")],
      False),
-    ("chip.line-range", "stm32f411/chip.yaml", [("lines: { global: 35 }", "lines: { global: 86 }")], False),
-    (None, "stm32f411/chip.yaml", [("lines: { global: 35 }", "lines: { global: 85 }")], False),
-    ("chip.line-range", "virt_arm64/chip.yaml", [("    lines: { irq: 48 }\n", "    lines: { irq: 288 }\n")], False),
-    ("chip.line-range", "virt_arm64/chip.yaml", [("    lines: { irq: 48 }\n", "    lines: { irq: 257 }\n")], False),
-    (None, "virt_arm64/chip.yaml", [("    lines: { irq: 48 }\n", "    lines: { irq: 256 }\n")], False),
+    ("chip.line-range", "stm32f411/chip.yaml", [("lines: { global: { number: 35, trigger: level } }", "lines: { global: { number: 86, trigger: level } }")], False),
+    (None, "stm32f411/chip.yaml", [("lines: { global: { number: 35, trigger: level } }", "lines: { global: { number: 85, trigger: level } }")], False),
+    ("chip.line-range", "virt_arm64/chip.yaml", [("    lines: { irq: { number: 48, trigger: edge } }\n", "    lines: { irq: { number: 288, trigger: edge } }\n")], False),
+    ("chip.line-range", "virt_arm64/chip.yaml", [("    lines: { irq: { number: 48, trigger: edge } }\n", "    lines: { irq: { number: 257, trigger: edge } }\n")], False),
+    (None, "virt_arm64/chip.yaml", [("    lines: { irq: { number: 48, trigger: edge } }\n", "    lines: { irq: { number: 256, trigger: edge } }\n")], False),
     ("chip.line-range", "esp32c6/chip.yaml", [("soft_only_from: 26", "soft_only_from: 32")], False),
     (None, "esp32c6/chip.yaml", [("soft_only_from: 26", "soft_only_from: 31")], False),
     ("chip.line-range", "virt_arm64/chip.yaml", [("free_from: 200", "free_from: 288")], False),
     (None, "virt_arm64/chip.yaml", [("free_from: 200", "free_from: 287")], False),
     (None, "stm32f411/chip.yaml",
-     [("lines: { global: 35 }", "lines: { global: { number: 35, ref: p.3, symbol: SPI1_IRQ } }")], False),
-    ("form.missing", "stm32f411/chip.yaml", [("lines: { global: 35 }", "lines: { global: { ref: p.3 } }")], False),
+     [("lines: { global: { number: 35, trigger: level } }", "lines: { global: { number: 35, trigger: level, ref: p.3, symbol: SPI1_IRQ } }")], False),
+    ("form.missing", "stm32f411/chip.yaml", [("lines: { global: { number: 35, trigger: level } }", "lines: { global: { trigger: level, ref: p.3 } }")], False),
+    # Every line a task may take states how its device raises it.
+    ("form.missing", "stm32f411/chip.yaml", [("lines: { global: { number: 35, trigger: level } }", "lines: { global: 35 }")], False),
+    ("form.missing", "stm32f411/chip.yaml", [("lines: { global: { number: 35, trigger: level } }", "lines: { global: { number: 35 } }")], False),
+    ("form.enum", "stm32f411/chip.yaml", [("{ number: 35, trigger: level }", "{ number: 35, trigger: pulse }")], False),
     ("form.missing", "stm32f411/chip.yaml", [('manual: "RM0383 STM32F411xC/E Reference Manual, Rev 4 (May 2025)"\n', "")],
      True),
     ("form.missing", "stm32f411/chip.yaml", [('interrupts: { count: { value: 86, ref: "Table 37 Vector table, p.205" }, free_from: 11 }\n', "")],
@@ -568,15 +573,15 @@ ARMS = [
     ("chip.symbol-collision", "stm32f411/chip.yaml",
      [("  spi1: { window: [0x40013000, 0x20],", "  spi1: { window: [0x40013000, 0x20], symbol: USART2_BASE,")], False),
     ("chip.symbol-collision", "stm32f411/chip.yaml",
-     [("lines: { global: 35 }", "lines: { global: { number: 35, symbol: USART2_IRQ } }")], False),
+     [("lines: { global: { number: 35, trigger: level } }", "lines: { global: { number: 35, trigger: level, symbol: USART2_IRQ } }")], False),
     ("chip.symbol-collision", "stm32f411/chip.yaml",
      [("  sram: { base: 0x20000000,", "  sram: { symbol: TIM2_BASE, base: 0x20000000,")], False),
     ("chip.symbol-collision", "stm32f411/chip.yaml",
-     [("lines: { global: 35 }", "lines: { global: { number: 35, symbol: SPI_BASE } }"),
+     [("lines: { global: { number: 35, trigger: level } }", "lines: { global: { number: 35, trigger: level, symbol: SPI_BASE } }"),
       ("  tim2:\n", "  line_spi: { window: [0x40013400, 0x20] }\n  tim2:\n")],
      False),
     (None, "stm32f411/chip.yaml",
-     [("lines: { global: 35 }", "lines: { global: { number: 35, symbol: SPI_LINE } }"),
+     [("lines: { global: { number: 35, trigger: level } }", "lines: { global: { number: 35, trigger: level, symbol: SPI_LINE } }"),
       ("  tim2:\n", "  line_spi: { window: [0x40013400, 0x20] }\n  tim2:\n")],
      False),
     ("chip.symbol-collision", "stm32f411/chip.yaml",
@@ -613,6 +618,17 @@ def spare_named_by(field):
             "    priority: 2\n    ceiling: 2\n    %s\n" % field)
 
 
+def sensor_args(text):
+    """The XMC golden's `sensor` taking `args: <text>`."""
+    return ("    program: sensor\n", "    program: sensor\n    args: %s\n" % text)
+
+
+# The kernel build's bounds on a task's argv.
+def argv_bounds(strings, size):
+    return ("  KICKOS_MAX_SPAWN_GRANTS: 6\n",
+            "  KICKOS_MAX_SPAWN_GRANTS: 6\n  KICKOS_MAX_ARGC: %d\n  KICKOS_ARGV_MAX: %d\n" % (strings, size))
+
+
 # The XMC golden's SPI bus service listed under `drivers` of its one client, `sensor`.
 XMC_HOSTED = [
     ("  - name: spi0\n    driver: xmcssc\n    devices: [/raw/usic0/ch1]\n    lines: { irq: /raw/usic0/sr1 }\n"
@@ -625,7 +641,7 @@ XMC_HOSTED = [
 
 # A catalogue driver of one thread and no window or line, and the arm64 golden's `health`
 # running it, on a core of its own or on none.
-PLAIN_DRIVER = ("drivers:\n  xmcssc:\n", "drivers:\n  plain:\n    windows: []\n    lines: []\n    triggers: []\n"
+PLAIN_DRIVER = ("drivers:\n  xmcssc:\n", "drivers:\n  plain:\n    windows: []\n    lines: []\n"
                 "    entry: [ep]\n    threads:\n      - { name: service, priority: 0, stack: default, caps: 1 }\n"
                 "    endpoints: 1\n    notifications: 0\n    block: none\n    block_cache: cached\n"
                 "    posture: retain\n    barrier: none\n    console: false\n    usb_device: false\n"
@@ -652,6 +668,12 @@ SINK_REQUEST = ("    maps: { /shm/history: ro }\n",
 SECOND_SINK = ("    start: on_request\n", "    start: on_request\n\n  - name: sink2\n    driver: plain\n"
                "    serves: /svc/sink2\n    priority: 11\n    start: on_request\n")
 
+# The arm64 golden's console, held and served by a program.
+ARM64_PROGRAM_CONSOLE = [
+    ("stdout: kernel", "stdout: /svc/console"),
+    ("\ntasks:\n", "\ntasks:\n  - name: console\n    program: uart\n    stack: 4096\n    priority: 12\n    ceiling: 12\n"
+     "    core: 1\n    devices: [/raw/console]\n    lines: { irq: /raw/console/global }\n    watches: [/dev/uart0]\n"
+     "    serves: /svc/console\n    restart: { max: 1 }\n")]
 # The arm64 golden's `sensor` driving the board's second UART, and watching it.
 ARM64_OWN_UART = ("    devices: [/raw/rtc]\n", "    devices: [/raw/rtc, /raw/uart1]\n    watches: [/dev/uart1]\n")
 # The XMC golden's `sensor` watching the SPI bus it uses.
@@ -813,6 +835,20 @@ COMPOSITION_ARMS = [
     ("order.undeclared", "qemu-arm64.yaml", [("maps: { /shm/history: ro }", "maps: { /shm/histories: ro }")], False),
     ("order.undeclared", "qemu-arm64.yaml", [("ends: never", "ends: main")], False),
     ("restart.ends", "qemu-arm64.yaml", [("ends: never", "ends: sensor")], True),
+    (None, "xmc4800-relax.yaml", [sensor_args('[/dev/uart1, -v, yes, "115200", \'true\', "", "a b", "\\u00e9\\n"]')], False),
+    (None, "xmc4800-relax.yaml", [sensor_args("[]")], False),
+    ("form.type", "xmc4800-relax.yaml", [sensor_args("/dev/uart1")], False),
+    ("form.type", "xmc4800-relax.yaml", [sensor_args("[[/dev/uart1]]")], False),
+    ("form.type", "xmc4800-relax.yaml", [sensor_args("[115200]")], False),
+    ("form.type", "xmc4800-relax.yaml", [sensor_args("[1.5]")], False),
+    ("form.type", "xmc4800-relax.yaml", [sensor_args("[true]")], False),
+    ("form.type", "xmc4800-relax.yaml", [sensor_args("[2026-12-29]")], False),
+    ("form.type", "xmc4800-relax.yaml", [sensor_args("[~]")], False),
+    ("form.text", "xmc4800-relax.yaml", [sensor_args('["a\\0b"]')], False),
+    ("form.text", "xmc4800-relax.yaml", [sensor_args('["\\ud800"]')], False),
+    ("form.inapplicable", "xmc4800-relax.yaml", [("    driver: xmcssc\n", "    driver: xmcssc\n    args: [/dev/spi0]\n")], False),
+    ("form.inapplicable", "qemu-arm64.yaml",
+     [(ON_REQUEST[0], ON_REQUEST[1].replace("    start: on_request\n", "    start: on_request\n    args: [a]\n"))], True),
     (None, "qemu-arm64.yaml", [ON_REQUEST], False),
     (None, "qemu-arm64.yaml", [ON_REQUEST_SERVING], False),
     ("form.inapplicable", "qemu-arm64.yaml",
@@ -885,7 +921,7 @@ COMPOSITION_ARMS = [
 # A manifest as tools/manifest/genmanifest.py writes it, beside a copy of platform/.
 MANIFEST = """version: 1
 abi:
-  table: 11
+  table: 12
   cap_reserved: 1
   cap_chunk: 8
   cap_width_max: 248
@@ -949,7 +985,6 @@ drivers:
   xmcssc:
     windows: [regs]
     lines: [irq]
-    triggers: [edge]
     entry: [ep, hold, notify, "line:0"]
     threads:
       - { name: bus, priority: 0, stack: default, caps: 4 }
@@ -967,7 +1002,6 @@ drivers:
   xmcuartirq:
     windows: [regs]
     lines: [irq]
-    triggers: [edge]
     entry: [notify, "line:0", ep, doorbell]
     threads:
       - { name: uartirq, priority: 1, stack: default, caps: 2 }
@@ -1101,7 +1135,7 @@ XMC_SPI = "    devices: [/raw/usic0/ch1]\n    lines: { irq: /raw/usic0/sr1 }\n  
 SENSOR_LINES = ("    maps: { /shm/history: rw }\n", "    maps: { /shm/history: rw }\n    lines: { a: /raw/usic0/sr2, b: /raw/usic0/sr3 }\n")
 
 # A packaged driver of one window role, and a task running it on q35 over `device`.
-PORT_DRIVER = [("drivers:\n", "drivers:\n  portdrv:\n    windows: [regs]\n    lines: []\n    triggers: []\n    entry: [ep]\n    threads:\n"
+PORT_DRIVER = [("drivers:\n", "drivers:\n  portdrv:\n    windows: [regs]\n    lines: []\n    entry: [ep]\n    threads:\n"
                 "      - { name: io, priority: 0, stack: default, caps: 1 }\n    endpoints: 1\n"
                 "    notifications: 0\n    block: none\n    block_cache: cached\n    posture: retain\n    barrier: none\n"
                 "    console: false\n    usb_device: false\n    start: portdrv_start\n")]
@@ -1134,6 +1168,22 @@ ADMISSION_ARMS = [
       ("    ceiling: 9\n", "    ceiling: 11\n    caps: { width: 16 }\n    drivers:\n      - driver: xmcuartirq\n        devices: [/raw/usic0/ch0]\n"
        "        lines: { irq: /raw/usic0/sr0 }\n        serves: /svc/console\n        priority: 10\n"
        "        accepts: [coarse_gate]\n")], [], False),
+    # A program serves the standard output: on the board's console device, or on none, which leaves the
+    # device unused.
+    (None, "qemu-arm64.yaml", ARM64_PROGRAM_CONSOLE, [], False),
+    (None, "qemu-arm64.yaml", [("stdout: kernel", "stdout: /svc/sensor")], [], False),
+    ("ownership.console", "qemu-arm64.yaml", ARM64_PROGRAM_CONSOLE[1:], [], False),
+    (("ownership.console", "scheduling.stdout-order"), "qemu-arm64.yaml",
+     [("stdout: kernel", "stdout: /svc/sensor")] + ARM64_PROGRAM_CONSOLE[1:], [], False),
+    # A console from the start, and a driver that would take it on request.
+    ("scheduling.console-driver", "qemu-arm64.yaml", ARM64_PROGRAM_CONSOLE + [SINK_REQUEST],
+     [PLAIN_DRIVER, CONSOLE_DRIVER], False),
+    ("scheduling.stdout-order", "qemu-arm64.yaml",
+     [ARM64_PROGRAM_CONSOLE[0], ("    watches: [sensor]\n", "    serves: /svc/console\n    watches: [sensor]\n")], [], True),
+    ("scheduling.console-driver", "qemu-arm64.yaml",
+     [("stdout: kernel", "stdout: /svc/console"),
+      ("\ntasks:\n", "\ntasks:\n  - name: console\n    program: uart\n    stack: 4096\n    priority: 12\n    ceiling: 12\n"
+       "    serves: /svc/console\n    start: on_request\n")], [], True),
     (None, "xmc4800-relax.yaml", XMC_HOSTED, [XMC_SSC_BLOCK], False),
     ("form.inapplicable", "xmc4800-relax.yaml", [XMC_WATCHED_BUS], [], False),
     (None, "xmc4800-relax.yaml", [XMC_WATCHED_BUS], [XMC_SSC_EVENTS], False),
@@ -1336,6 +1386,13 @@ ADMISSION_ARMS = [
     (None, "xmc4800-relax.yaml", [("heap: 16384\n", "heap: 16384\ncaps: { width: 8 }\n")],
      [("  KICKOS_MAX_SPAWN_GRANTS: 6\n", "  KICKOS_MAX_SPAWN_GRANTS: 8\n"),
       ("{ name: bus, priority: 0, stack: default, caps: 4 }", "{ name: bus, priority: 0, stack: default, caps: 7 }")], False),
+    # Three strings and 7 + 11 + 9 bytes, the name and every NUL counted.
+    (None, "xmc4800-relax.yaml", [sensor_args("[/dev/uart1, /svc/gps]")], [argv_bounds(3, 27)], False),
+    ("supply.args", "xmc4800-relax.yaml", [sensor_args("[/dev/uart1, /svc/gps]")], [argv_bounds(2, 27)], False),
+    ("supply.args", "xmc4800-relax.yaml", [sensor_args("[/dev/uart1, /svc/gps]")], [argv_bounds(3, 26)], False),
+    # In UTF-8, two bytes to the letter.
+    (None, "xmc4800-relax.yaml", [sensor_args('["\\u00e9"]')], [argv_bounds(2, 10)], False),
+    ("supply.args", "xmc4800-relax.yaml", [sensor_args('["\\u00e9"]')], [argv_bounds(2, 9)], False),
     ("supply.stack", "xmc4800-relax.yaml", [("    stack: 2048\n    priority: 9\n", "    stack: 2056\n    priority: 9\n")], [], False),
     (None, "xmc4800-relax.yaml", [("    stack: 2048\n    priority: 9\n", "    stack: 2064\n    priority: 9\n")], [], False),
     ("supply.stack", "xmc4800-relax.yaml", [("    stack: 2048\n    priority: 9\n", "    stack: 4112\n    priority: 9\n")], [], False),
@@ -1351,17 +1408,21 @@ ADMISSION_ARMS = [
     (None, "xmc4800-relax.yaml", [("    uses: [/svc/sensor]\n", "    uses: [/svc/sensor, { path: /dev/spi0, chip_selects: [none], rights: [transfer] }]\n")], [], False),
     (None, "xmc4800-relax.yaml", [("chip_selects: [selo0], rights", "chip_selects: [selo0, none], rights")], [], False),
     ("form.missing", "xmc4800-relax.yaml", [("    uses: [/svc/sensor]\n", "    uses: [/svc/sensor, { path: /dev/spi0, rights: [transfer] }]\n")], [], False),
-    (("driver.rights-missing", "form.missing"), "xmc4800-relax.yaml", [("uses: [{ path: /dev/spi0, chip_selects: [selo0], rights: [transfer] }]", "uses: [{ path: /dev/spi0 }]")], [], False),
-    ("driver.right", "xmc4800-relax.yaml",
+    ("form.missing", "xmc4800-relax.yaml", [("uses: [{ path: /dev/spi0, chip_selects: [selo0], rights: [transfer] }]", "uses: [{ path: /dev/spi0 }]")], [], False),
+    # The rights of a use are the ones <kickos/sys/rights.h> names, whatever serves the path and whatever
+    # it checks, and a use may name none.
+    (None, "xmc4800-relax.yaml",
      [("uses: [{ path: /dev/spi0, chip_selects: [selo0], rights: [transfer] }]", "uses: [{ path: /dev/spi0, chip_selects: [selo0], rights: [read] }]")], [],
      False),
-    ("driver.right", "xmc4800-relax.yaml",
-     [("uses: [{ path: /dev/spi0, chip_selects: [selo0], rights: [transfer] }]", "uses: [{ path: /dev/spi0, chip_selects: [selo0], rights: [config] }]")], [],
-     False),
-    ("driver.right", "xmc4800-relax.yaml",
-     [("    uses: [/svc/sensor]\n", "    uses: [{ path: /svc/sensor, rights: [write] }]\n")], [], False),
-    ("driver.rights-missing", "xmc4800-relax.yaml",
+    (None, "xmc4800-relax.yaml",
+     [("    uses: [/svc/sensor]\n", "    uses: [{ path: /svc/sensor, rights: [write, read] }]\n")], [], False),
+    (None, "xmc4800-relax.yaml",
      [("    uses: [/svc/sensor]\n", "    uses: [/svc/sensor, /svc/console]\n")], [], False),
+    ("name.right-unknown", "xmc4800-relax.yaml",
+     [("uses: [{ path: /dev/spi0, chip_selects: [selo0], rights: [transfer] }]", "uses: [{ path: /dev/spi0, chip_selects: [selo0], rights: [erase] }]")], [],
+     False),
+    ("name.right-unknown", "xmc4800-relax.yaml",
+     [("    uses: [/svc/sensor]\n", "    uses: [{ path: /svc/sensor, rights: [write, erase] }]\n")], [], False),
     (None, "xmc4800-relax.yaml", [("    uses: [/svc/sensor]\n", "    uses: [{ path: /svc/sensor }]\n")], [], False),
     ("form.range", "xmc4800-relax.yaml",
      [("uses: [{ path: /dev/spi0, chip_selects: [selo0], rights: [transfer] }]", "uses: [{ path: /dev/spi0, chip_selects: [selo0], rights: [] }]")], [], False),
@@ -1383,6 +1444,11 @@ ADMISSION_ARMS = [
     ("form.unknown-field", "xmc4800-relax.yaml", [("chip_selects: [selo0], rights", "chip_selects: [selo0], slots: [0], rights")], [], False),
     (("form.inapplicable", "partition.port"), "xmc4800-relax.yaml",
      [("    uses: [/svc/sensor]\n", "    uses: [/svc/sensor, { path: /amp/3, chip_selects: [none] }]\n")], [], False),
+    # A crossing hands its server no badge, so a right of one is refused whether or not it exists.
+    (("form.inapplicable", "partition.port"), "xmc4800-relax.yaml",
+     [("    uses: [/svc/sensor]\n", "    uses: [/svc/sensor, { path: /amp/3, rights: [write] }]\n")], [], False),
+    (("form.inapplicable", "partition.port"), "xmc4800-relax.yaml",
+     [("    uses: [/svc/sensor]\n", "    uses: [/svc/sensor, { path: /amp/3, rights: [wriet] }]\n")], [], False),
     ("supply.spawn-grants", "xmc4800-relax.yaml", [], [("  KICKOS_MAX_SPAWN_GRANTS: 6\n", "  KICKOS_MAX_SPAWN_GRANTS: 1\n")],
      True),
     ("supply.spawn-grants", "xmc4800-relax.yaml",
@@ -1445,7 +1511,7 @@ ADMISSION_ARMS = [
 # Minimal pairs on MANIFEST.
 MANIFEST_ARMS = [
     ("form.unknown-field", [("version: 1\n", "version: 1\nkernel: 0.5.1\n")], False),
-    ("form.unknown-field", [("  table: 11\n", "  table: 11\n  lookups: 1\n")], False),
+    ("form.unknown-field", [("  table: 12\n", "  table: 12\n  lookups: 1\n")], False),
     ("form.unknown-field", [("  arch: armv7m\n", "  arch: armv7m\n  fpu: true\n")], False),
     ("form.unknown-field", [("    nodes: 2\n", "    nodes: 2\n    peers: [1]\n")], False),
     ("form.unknown-field", [("  enforced: true\n", "  enforced: true\n  unit: pmsav7\n")], False),
@@ -1485,7 +1551,7 @@ MANIFEST_ARMS = [
     ("form.enum", [("window_rule: pow2", "window_rule: napot")], False),
     ("form.enum", [("posture: retain", "posture: publish")], False),
     ("form.version", [("version: 1\n", "version: 2\n")], False),
-    ("form.version", [("  table: 11\n", "  table: 9\n")], False),
+    ("form.version", [("  table: 12\n", "  table: 9\n")], False),
     ("manifest.block-cache", [("    block: none\n    block_cache: cached\n", "    block: none\n    block_cache: uncached\n")],
      False),
     (None, [("    block: 1024\n    block_cache: cached\n", "    block: 1024\n    block_cache: uncached\n")], False),
@@ -1505,11 +1571,11 @@ MANIFEST_ARMS = [
     ("form.integer", [("    endpoints: 1\n    notifications: 1\n    block: 1024\n",
                        "    endpoints: 1\n    notifications: 1\n    block: 1_024\n")], False),
     ("form.integer", [("{ name: uartirq, priority: 1,", "{ name: uartirq, priority: -1,")], False),
-    ("form.range", [("  table: 11\n", "  table: 0x10000\n")], False),
+    ("form.range", [("  table: 12\n", "  table: 0x10000\n")], False),
     ("form.range", [("  thread_windows: 4\n", "  thread_windows: 256\n")], False),
     ("form.name", [("  board: xmc4800-relax\n", "  board: XMC4800\n")], False),
-    ("form.name", [("    lines: [irq]\n    triggers: [edge]\n    entry: [notify, \"line:0\", ep, doorbell]\n    threads:\n      - { name: uartirq",
-                    "    lines: [IRQ]\n    triggers: [edge]\n    entry: [notify, \"line:0\", ep, doorbell]\n    threads:\n      - { name: uartirq")], False),
+    ("form.name", [("    lines: [irq]\n    entry: [notify, \"line:0\", ep, doorbell]\n    threads:\n      - { name: uartirq",
+                    "    lines: [IRQ]\n    entry: [notify, \"line:0\", ep, doorbell]\n    threads:\n      - { name: uartirq")], False),
     ("form.name", [("  xmcssc:\n", "  XmcSsc:\n")], False),
     ("form.name", [XMC_SPI_DEVICE("/dev/spi0")], False),
     ("form.name", [XMC_SPI_DEVICE("/raw/")], False),
@@ -1558,15 +1624,14 @@ MANIFEST_ARMS = [
     (None, [("  enforced: true\n", "  enforced: false\n"), ("window_rule: pow2", "window_rule: granule")], False),
     (None, [("  enforced: true\n  window_rule: pow2\n  smallest_window: 32\n",
              "  enforced: false\n  window_rule: none\n")], False),
-    (None, [("    lines: [irq]\n    triggers: [edge]\n    entry: [ep, hold, notify, \"line:0\"]\n    threads:\n"
+    (None, [("    lines: [irq]\n    entry: [ep, hold, notify, \"line:0\"]\n    threads:\n"
              "      - { name: bus",
-             "    lines: [\"off\", \"no\"]\n    triggers: [edge, edge]\n    entry: [ep, hold, notify, \"line:0\", \"line:1\"]\n"
+             "    lines: [\"off\", \"no\"]\n    entry: [ep, hold, notify, \"line:0\", \"line:1\"]\n"
              "    threads:\n      - { name: bus")], False),
-    ("form.duplicate-entry", [("    lines: [irq]\n    triggers: [edge]\n    entry: [notify, \"line:0\", ep, doorbell]\n"
+    ("form.duplicate-entry", [("    lines: [irq]\n    entry: [notify, \"line:0\", ep, doorbell]\n"
                                "    threads:\n      - { name: uartirq",
-                               "    lines: [irq, irq]\n    triggers: [edge, edge]\n    entry: [notify, \"line:0\", ep, doorbell]\n"
+                               "    lines: [irq, irq]\n    entry: [notify, \"line:0\", ep, doorbell]\n"
                                "    threads:\n      - { name: uartirq")], False),
-    ("form.enum", [("    triggers: [edge]\n    entry: [notify", "    triggers: [pulse]\n    entry: [notify")], False),
     ("form.duplicate-entry", [("{ name: uartirq, priority: 1,", "{ name: service, priority: 1,")], True),
     ("manifest.description-unknown", [("  board: xmc4800-relax\n", "  board: xmc4800-kit\n"),
                                       ("  board: platform/xmc4800/xmc4800-relax.yaml\n",
@@ -2179,7 +2244,7 @@ K64F_UNRANGED = [("    ranges: [[0x40000000, 0x80000], [0x40080000, 0x7F000]]\n"
 K64F_LEDS = "# leds\n    accepts: [device_not_isolated, coarse_gate]\n"
 K64F_LEDS_ISOLATED = (K64F_LEDS, "# leds\n    accepts: [device_not_isolated]\n")
 # A packaged driver with an uncached ring block and nothing else, and a K64F task running it.
-BLOCK_DRIVER = ("drivers:\n", "drivers:\n  blkdrv:\n    windows: []\n    lines: []\n    triggers: []\n    entry: [ep]\n    threads:\n"
+BLOCK_DRIVER = ("drivers:\n", "drivers:\n  blkdrv:\n    windows: []\n    lines: []\n    entry: [ep]\n    threads:\n"
                 "      - { name: io, priority: 0, stack: default, caps: 1 }\n    endpoints: 1\n"
                 "    notifications: 0\n    block: 1024\n    block_cache: uncached\n    posture: retain\n"
                 "    barrier: none\n    console: false\n    usb_device: false\n    start: blkdrv_start\n")
@@ -2320,8 +2385,8 @@ U0C1 = "    devices: [/raw/usic0/ch1]\n"
 def imx_sai5_line(number):
     """The imx8mp chip file with every source a 16-bit count reaches and SAI5 raising `number`."""
     return (("imx8mp/chip.yaml", [("count: { value: 160,", "count: { value: 0xFFFF,"),
-                                  ("sai5: { window: [0x30C50000, 0x1000], lines: { shared: 90 }",
-                                   "sai5: { window: [0x30C50000, 0x1000], lines: { shared: %d }" % number)]),)
+                                  ("sai5: { window: [0x30C50000, 0x1000], lines: { shared: { number: 90, trigger: level } }",
+                                   "sai5: { window: [0x30C50000, 0x1000], lines: { shared: { number: %d, trigger: level } }" % number)]),)
 
 
 def amp_of(text, kernel_cores, ports, share, cache, slices, window):
@@ -2438,7 +2503,7 @@ C6_HP_NARROW = [("ranges: [[0x60000000, 0xB0000]]", "ranges: [[0x60000000, 0x900
 # Two UART0 instances one ACCESSCTRL register assigns.
 RP_UART_REPEAT = [("    window: [0x40070000, 0x4000]\n    gate_register: 0xA0\n",
                    "    window: [0x40070000, 0x4000]\n    count: 2\n    stride: 0x4000\n    gate_register: 0xA0\n"),
-                  ('    lines: { irq: { number: 33, ref: "Table 95 System-level interrupts, p.82" } }\n', "")]
+                  ('    lines: { irq: { number: 33, trigger: level, ref: "Table 95 System-level interrupts, p.82" } }\n', "")]
 # A node composition with neither crossing nor partition region.
 LONE = [("shared:\n  - name: /shm/book\n    size: 64\n    cache: cached\n    partition: true\n", ""),
         ("    uses: [/amp/3]\n", ""), ("    maps: { /shm/book: rw }\n", "")]
@@ -2756,7 +2821,7 @@ SCENARIOS = [
                                [("    devices: [/raw/scratch]", "ownership.gate")], K64F_BESIDE_PIT, "`pit`")),
     ("ownership.kernel", on_arm64([("devices: [/raw/rtc]", "devices: [/raw/rtc]\n    lines: { alarm: /raw/rtc/alarm }")],
                                   [("    lines: { alarm", "ownership.kernel")],
-                                  [("lines: { alarm: 34 }", "lines: { alarm: 30 }")])),
+                                  [("alarm: { number: 34,", "alarm: { number: 30,")])),
     ("form.name", on_arm64([], [("virt_arm64/chip.yaml", "  Rtc: ", "form.name")],
                            [("  rtc: { window", "  Rtc: { window")])),
     ("ownership.device", on_k64f([("[/raw/dspi0]", "[/raw/gpio/3]"), ("[/raw/gpio/1] #", "[/raw/gpio/3] #")],

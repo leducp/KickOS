@@ -31,7 +31,8 @@ extern "C"
 // is published. NOT stdout: ordinary output is libc stdio over a userspace console driver. The
 // write(2) shape: returns bytes written (a len-0 write is a legitimate 0), or with none completed
 // -KOS_EBUSY once a console was published or a panic took the device, a driver's death and its
-// reclaim included, -KOS_EFAULT for a buffer the caller cannot read, or -KOS_ECANCELED for a
+// reclaim included, but for a caller holding KOS_AUTH_CONSOLE, which a reclaimed console takes until the next
+// publish; -KOS_EFAULT for a buffer the caller cannot read, or -KOS_ECANCELED for a
 // writer cancelled while it waited. A full transmit ring makes it WAIT, with no bound, as a pipe's
 // writer waits. THE COUNT CAN BE SHORT: the walk stops at the first byte the console cannot take.
 // A page unmapped mid-write stops it too, the chunks spanning no lock. With KOS_KCONSOLE_NOWAIT in
@@ -650,8 +651,10 @@ kos_self_t const* kos_self(void);
 kos_cap_t kos_grant_endpoint(char const* name); // served or used
 kos_cap_t kos_grant_notify(char const* name);
 // The i-th task that watches the endpoint the caller serves, for kos_notify: it raises that task's
-// bit of /init/events. KOS_CAP_NONE past the last.
-kos_cap_t kos_grant_watcher(uint32_t i);
+// bit of /init/events. KOS_CAP_NONE past the last. *badge, where `badge` is not NULL, takes the badge that
+// task's requests carry, KOS_BADGE_NONE where its use names no right, so the test a server puts to a
+// request, kos_badge_grants (<kickos/sys/rights.h>), also says what it may tell the task.
+kos_cap_t kos_grant_watcher(uint32_t i, uint32_t* badge);
 kos_window_t kos_grant_mmio(char const* name);  // a device window
 kos_window_t kos_grant_mem(char const* name);   // a shared region
 kos_window_t kos_grant_ports(char const* name); // address: the first port

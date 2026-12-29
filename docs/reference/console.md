@@ -23,8 +23,11 @@ distinction -- much of the design below exists to protect the *debug* console's
 **The console is the kernel's until a userspace service holds it.** From the publish on, user
 output goes to that service alone, and the kernel console refuses a user write with
 `-KOS_EBUSY`, in every state that follows: the hand-off, the driver's ownership, the reclaim
-after its death and a panic. The kernel takes the device back for itself only: its panic, its
-fault records and its own lines. No user output falls back to the kernel console.
+after its death and a panic. The kernel takes the device back for itself: its panic, its
+fault records and its own lines. No standard output falls back to the kernel console. One writer has
+more: once the kernel has the device back from a dead driver, a thread that holds `AUTH_CONSOLE` may write
+there with `kos_kconsole_write`. That is who hands the console over, the init first of all, and it is how
+the init says why a console did not start.
 
 ## The user's console contract
 
@@ -92,9 +95,10 @@ dev/bring-up transport, never the sole panic path in the field (see "The contrac
 
 ## The routing guard: `console_emit`
 
-A user write is admitted in `KERNEL_OWNED` alone. In every other state it is refused
-`-KOS_EBUSY` under the same masked read that counts a writer, before it reaches the device or
-RTT, so a publish racing it hands the device over with no user byte behind it. That holds after a
+A user write is admitted in `KERNEL_OWNED`, and in `RECLAIMED` from a holder of `AUTH_CONSOLE`. Otherwise
+it is refused `-KOS_EBUSY` under the same masked read that counts a writer, before it reaches the device or
+RTT, so a publish racing it hands the device over with no user byte behind it. The writer admitted in
+`RECLAIMED` is counted as any other, so the next publish waits until it has left the device. That holds after a
 panic too, on a board that never published: the panic takes the console for the kernel's lines
 alone.
 
@@ -103,7 +107,8 @@ consults the **ownership axis** `g_console_state` (who owns the UART TX register
 because in the middle value the kernel must touch the device on *no* path at all:
 
 ```
-a user write  ->  REFUSED -KOS_EBUSY in every state but KERNEL_OWNED, under the same read
+a user write  ->  REFUSED -KOS_EBUSY in every state but KERNEL_OWNED, and RECLAIMED for a holder of
+                  AUTH_CONSOLE, under the same read
 USER_OWNED    ->  DROP: the kernel touches nothing (RTT still carries the bytes)
 RECLAIMED     ->  console_write_line_owned (a driver death, or the system's end with a record
                   held, reclaimed the UART -> polled only)
@@ -529,7 +534,8 @@ names the section above or below that carries its mechanism.
    console's window, runs once, writes what the driver never took, then the kernel's own line
    on the death, `kernel: console driver task ended, console reclaimed`. From the publish on, until
    the next publish and after it, a user write to the kernel console is refused `-KOS_EBUSY` at
-   once, so no user thread waits on the device's return. A hand-over undone before a driver took
+   once, so no user thread waits on the device's return. A holder of `AUTH_CONSOLE` is refused too until
+   the reclaim, and admitted from it to the next publish. A hand-over undone before a driver took
    the console is the one exception: a kernel console it found takes user writes again
    ("Capability handover", "The publisher's obligations").
 8. **Panic output depends on neither the buffered path nor a debug probe.** `kpanic_enter` masks,
@@ -561,14 +567,14 @@ names the section above or below that carries its mechanism.
 
 ## Capability handover
 
-A console driver's creator hands the console over by a call of its own, `kos_console_publish(ep)`,
-then creates the driver. The kernel never does one for the other.
+The task that takes the console is a packaged driver or a program, and this page calls it the console's
+driver either way. Its creator hands the console over by a call of its own, `kos_console_publish(ep)`,
+then creates the task. The kernel never does one for the other.
 
 | step | what the kernel does | where it fails |
 | --- | --- | --- |
-| the creator claims the driver's lines | nothing for the console: the one line the kernel holds for it answers `-KOS_EBUSY`, which the creator sets aside | any other refusal ends the start, the console never touched |
 | `kos_console_publish(ep)` | under one lock, standard output moves to `ep` and `console_tx_deinit` gives up the ring (flush, TX interrupt off, `irq_detach`, disarm), in `HANDING_OFF`; then it waits for the kernel's writers to leave and for the console's line to be free of any other core's dispatch | a refusal changes nothing |
-| the creator claims the line set aside | an ordinary claim | the creator undoes the hand-over |
+| the creator claims the driver's lines | an ordinary claim, the console's own line being free by now | the creator undoes the hand-over |
 | `kos_task_create` | refuses `-KOS_EBUSY` a console driver whose creator has no hand-over under way, and `-KOS_EINVAL` one whose ready endpoint is not the published one; else, as its last step before the entry thread can run, marks the new task as the console's, moves the writers parked on the endpoint before to `ep`, and stores `USER_OWNED` | the library undoes the hand-over, whatever the refusal and the program |
 
 **Undone, a hand-over leaves the console as it found it**, whichever way: `KOS_CAP_NONE` in place of the
@@ -790,16 +796,15 @@ line, and `krecord_end`, in the thread's exit, ends the record.
 
 A publish hands the device away but cannot police what the publisher does next. Three properties
 of the published console are therefore contracts on the PUBLISHER, not things the kernel
-enforces. For a packaged console driver the publisher is the init, and its driver path keeps
-them (`system/init/compose/driver_path.cc`); `user/apps/common/initdemo` writes the same calls out for a
+enforces. For the task `stdout` names the publisher is the init, and its walk keeps
+them, the same way for a program and a packaged driver (`system/init/compose/walk.cc`, `Walk::attempt` and
+`Walk::prove`); `user/apps/common/initdemo` writes the same calls out for a
 console that is a plain sink.
 
-**Hand over last, then start the driver at once.** Everything that can be known to fail comes before
-the publish: the init has claimed the driver's other lines and made its notification by then, so a
-driver whose lines are held is refused with the console still the kernel's. The init tells the
-console's own line from another holder's by counting: the kernel holds one line at most, so a second
-`-KOS_EBUSY` is a refusal. With a kernel console that holds no line, polled or reclaimed, one line held
-by another task is found only at the second claim, and the hand-over is undone. From the publish to the
+**Hand over, claim the driver's lines, and start it at once.** The kernel holds a line of its console until
+the publish, so the claims come after it, and whatever is refused from there on undoes the hand-over. The
+init then says which call was refused, on the console it found: the kernel's at a first start, the one the
+kernel took back from the dead driver at a restart. From the publish to the
 driver's first receive, every task that writes standard output waits, so the publisher starts no
 console-dependent task before the wait below ends. The publisher itself is one of them: it holds WAIT on
 the endpoint, so a line it writes there before the driver receives waits on itself.
@@ -833,7 +838,17 @@ driver that neither serves nor ends holds every later start. The only bound on a
 driver's own: a thread past its readiness barrier traps once the latch's budget
 (`KOS_DRV_READY_WAIT`, 1 s) runs out, which ends the task. A task that ends before it is ready, whose end
 gives the kernel its console back, is waited to its death, then counted a failed start and
-reported, a user line the console no longer carries.
+reported there: ``init: `console` failed to start: it ended with status 1 before its first receive``.
+
+**A program has no such bound.** Only a packaged driver has a readiness latch. A program named by `stdout:`
+that neither receives nor ends leaves the init waiting for good: no later task starts, and the wire is silent
+from the hand-over on, a panic aside. A console that starts silent and stays
+so is therefore a program that never reached its first receive on the path it serves.
+
+**What a console's program prints is lost.** It serves the standard output, so it has none: its own `printf`,
+`kos_print` and exception reports are refused `-KOS_EBUSY` and reach no wire, those just before its death
+included. To say why it stops it writes on the UART it opened, or ends with a status, which the init prints
+when the program ends before it serves.
 
 **Two windows are dark on the wire.** The first runs from the publish to the driver
 serving capability 0: `console_emit`'s chip path already drops (RTT
@@ -845,9 +860,10 @@ The second runs from the driver's task ending to the reclaim, which waits for th
 holding the device, or to a restart's publish. The kernel may not touch the device in it either.
 A send there waits for the restarted driver where the init can still restart it, and is refused
 `-KOS_ECONNREFUSED` where it cannot; a user write to the kernel console is refused `-KOS_EBUSY` at
-once: no user line waits for the device. The kernel's own lines are what reach the wire once the
-reclaim lands: the fault records held for the dead driver, the kernel's line on the death, then
-every kernel line after them.
+once: no user line waits for the device. Once the reclaim lands the wire carries the fault records held for
+the dead driver, the kernel's line on the death, then every kernel line after them and what a holder of
+`AUTH_CONSOLE` writes. The init's reports go there where standard output refuses them: it is out of restarts,
+or the wait for the restarted driver ran past the second the init gives a line.
 
 ## The two protocols a published console endpoint carries
 
@@ -873,8 +889,7 @@ without `read`, their timing being the console's input, and states none of them 
 task's standard output carries `write` alone: the kernel badges it with `KOS_RIGHT_WRITE` and
 delivers its own held records under that badge. A task that reads the console or sets its mode holds
 a use of the console's path, `uses: [{ path: /svc/console, rights: [read] }]`, whose badge the init
-mints; a use of the console names the rights it holds, of those the driver declares
-(`kickos_add_driver(... RIGHTS write read control config)`), and admission refuses one naming none.
+mints. A use that names no right holds none.
 
 | op | answer |
 | --- | --- |

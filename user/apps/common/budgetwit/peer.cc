@@ -353,11 +353,41 @@ namespace
         return 0;
     }
 
-    // Each start creates an endpoint of its own and calls main with its code, ending once main
-    // replies.
-    int role_server()
+    // Whether argv is the server's name, the `args` system.yaml states and a null.
+    bool args_hold(int argc, char** argv)
+    {
+        constexpr char const* STATED[] = {"server", "server", "/dev/uart1", "", "115200",
+                                          "two \"words\" \\ ?\?/7", "caf\303\251",
+                                          "/svc/a_path_that_only_the_program_reads"};
+        constexpr int COUNT = sizeof(STATED) / sizeof(STATED[0]);
+        if (argc != COUNT or argv[argc] != nullptr)
+        {
+            return false;
+        }
+        for (int i = 0; i < argc; i++)
+        {
+            if (strcmp(argv[i], STATED[i]) != 0)
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    // Each start creates an endpoint of its own and calls main with its code and whether its argv
+    // held, ending once main replies. It overwrites its argv, which the next start must not see.
+    int role_server(int argc, char** argv)
     {
         Report r{};
+        if (args_hold(argc, argv))
+        {
+            r.count = 1;
+        }
+        for (int i = 0; i < argc; i++)
+        {
+            memset(argv[i], 'x', strlen(argv[i]));
+            argv[i] = nullptr;
+        }
         kos_cap_t own = KOS_CAP_NONE;
         r.rc = kos_endpoint_create(&own);
         (void)kos_call(kos_grant_endpoint("/svc/report"), &r, sizeof(r), sizeof(r), KOS_NEVER);
@@ -515,7 +545,7 @@ int main(int argc, char** argv)
     }
     if (is(role, "server"))
     {
-        return role_server();
+        return role_server(argc, argv);
     }
 #if KICKOS_HAVE_ASPACE
     if (is(role, "pager"))

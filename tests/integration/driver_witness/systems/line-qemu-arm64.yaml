@@ -14,6 +14,7 @@ heap: 65536
 tasks:
   - name: line
     driver: testline
+    devices: [/raw/gpio]
     lines: { routed: /raw/pcie/intc, held: /raw/gpio/global }
     serves: /svc/line
     priority: 10

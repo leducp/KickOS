@@ -33,9 +33,9 @@ int main(int, char**)
         }
         kos::sleep_for(std::chrono::milliseconds{20});
         told++;
-        for (uint32_t i = 0; kos_grant_watcher(i) != KOS_CAP_NONE; i++)
+        for (uint32_t i = 0; kos_grant_watcher(i, nullptr) != KOS_CAP_NONE; i++)
         {
-            (void)kos_notify(kos_grant_watcher(i));
+            (void)kos_notify(kos_grant_watcher(i, nullptr));
         }
     }
 }

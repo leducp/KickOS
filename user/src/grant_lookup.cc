@@ -109,6 +109,20 @@ namespace
         return kos_window_t{reinterpret_cast<void*>(window.base), window.size, grant->window};
     }
 
+    // The badge `client` reaches the endpoint of task `server` under.
+    uint32_t badge_of(Table const& t, kos_table_task const& client, uint16_t server)
+    {
+        for (uint16_t k = 0; k < client.grant_count; k++)
+        {
+            kos_table_grant const& grant = t.grant[client.first_grant + k];
+            if (grant.kind == KOS_GRANT_ENDPOINT_USE and grant.target == server)
+            {
+                return grant.badge;
+            }
+        }
+        return KOS_BADGE_NONE;
+    }
+
     kos_window_t window_named(char const* name, uint8_t grant_kind, uint8_t window_kind)
     {
         Table const t = table();
@@ -183,8 +197,12 @@ kos_cap_t kos_grant_notify(char const* name)
     return cap_of(name, KOS_GRANT_NOTIFICATION, KOS_GRANT_NOTIFICATION);
 }
 
-kos_cap_t kos_grant_watcher(uint32_t i)
+kos_cap_t kos_grant_watcher(uint32_t i, uint32_t* badge)
 {
+    if (badge != nullptr)
+    {
+        *badge = KOS_BADGE_NONE;
+    }
     kos_self_t const* const self = kos_self();
     if (self == nullptr)
     {
@@ -201,6 +219,10 @@ kos_cap_t kos_grant_watcher(uint32_t i)
         }
         if (seen == i)
         {
+            if (badge != nullptr)
+            {
+                *badge = badge_of(t, t.task[grant->target], static_cast<uint16_t>(self - t.task));
+            }
             return grant->cap_slot;
         }
         seen++;

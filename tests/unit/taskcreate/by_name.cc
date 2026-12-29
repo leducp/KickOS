@@ -30,11 +30,23 @@ namespace
 
     // The last is a driver hosted in main, which no declaration names.
     constexpr uint16_t TASKS = 5;
+
+    // struct kos_table_args, of the task named `left`.
+    constexpr char LEFT_ARGS[] = "left\0/dev/uart1\0";
+    constexpr uint32_t LEFT_ARGC = 3;
+    struct Args
+    {
+        uintptr_t lens;
+        uintptr_t argv[LEFT_ARGC + 1];
+        char text[sizeof(LEFT_ARGS)];
+    };
+
     struct Image
     {
         kos_table_header header;
         kos_table_task task[TASKS];
         char strings[sizeof(STRINGS)];
+        Args args;
     };
 
     Image make_image()
@@ -51,6 +63,13 @@ namespace
         m.task[3].flags = KOS_TABLE_TASK_CONSOLE;
         m.task[4].flags = KOS_TABLE_TASK_HOSTED;
         memcpy(m.strings, STRINGS, sizeof(STRINGS));
+        m.task[1].args = offsetof(Image, args);
+        size_t const vector = sizeof(m.args.argv);
+        m.args.lens = kos_task_args_pack(LEFT_ARGC, static_cast<uint32_t>(vector + sizeof(LEFT_ARGS)));
+        m.args.argv[0] = vector;
+        m.args.argv[1] = vector + 5u;
+        m.args.argv[2] = vector + 16u;
+        memcpy(m.args.text, LEFT_ARGS, sizeof(LEFT_ARGS));
         return m;
     }
 
@@ -234,6 +253,19 @@ namespace
         params_.argv = many.data();
         EXPECT_EQ(create("main", "main"), -KOS_EINVAL);
         EXPECT_EQ(g_creates.size(), made + 1u) << "a refused argv reached the kernel";
+    }
+
+    TEST_F(ByName, with_no_argv_a_task_takes_the_args_of_its_composition)
+    {
+        std::vector<std::string> const declared = {"left", "/dev/uart1", ""};
+        EXPECT_EQ(create("peer", "left"), 0);
+        EXPECT_EQ(g_creates.back().argv, declared);
+        EXPECT_EQ(create("peer", "left"), 0);
+        EXPECT_EQ(g_creates.back().argv, declared) << "a second start";
+        char const* const own[] = {"mine", nullptr};
+        params_.argv = own;
+        EXPECT_EQ(create("peer", "left"), 0);
+        EXPECT_EQ(g_creates.back().argv, std::vector<std::string>{"mine"});
     }
 
     // Another thread of the caller lengthens a string between its measure and its copy: the bytes

@@ -19,6 +19,7 @@ tasks:
 
   - name: testline
     driver: testline
+    devices: [/raw/gpio]
     lines: { routed: /raw/pcie/intc, held: /raw/gpio/global }
     core: 0
     serves: /svc/testline

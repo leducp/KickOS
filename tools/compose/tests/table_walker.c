@@ -164,6 +164,26 @@ int main(void)
 
     for (unsigned n = 0; n < h->task_count; ++n)
     {
+        if (tasks[n].args == 0)
+        {
+            continue;
+        }
+        struct kos_table_args const* a = (struct kos_table_args const*)((uintptr_t)h + tasks[n].args);
+        char const* bytes = (char const*)a->argv;
+        unsigned argc = (unsigned)(a->lens >> KOS_TASK_ARGC_SHIFT);
+        uint32_t size = (uint32_t)(a->lens & 0xFFFFu);
+        for (unsigned k = 0; k < argc; ++k)
+        {
+            printf("arg %u %u %s\n", n, k, text_at(bytes, size, (uint32_t)a->argv[k]));
+        }
+        if (a->argv[argc] != 0 or bytes[size - 1] != '\0')
+        {
+            printf("arg %u unterminated\n", n);
+        }
+    }
+
+    for (unsigned n = 0; n < h->task_count; ++n)
+    {
         if (tasks[n].driver == KOS_TABLE_NONE)
         {
             continue;

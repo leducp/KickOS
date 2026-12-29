@@ -54,6 +54,8 @@ namespace kickos
 
     void console_wake(Held, Thread*) {}
 
+    bool cap_check_authority(Thread* t, uint32_t need) { return (t->authority & need) == need; }
+
     namespace sched
     {
         Thread* current() { return &g_writer; }

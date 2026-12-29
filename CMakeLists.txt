@@ -1060,7 +1060,7 @@ if(TARGET kickos_kernel_leaf)
   endforeach()
 endif()
 # Every image this configure emits as `<image>|<stdout>|<judge>|<args>|<window>`: the stdout is
-# `kernel`, the packaged driver its system names, or `-` for an image composing no system of its
+# `kernel`, the driver or program its system names, or `-` for an image composing no system of its
 # own; the judge is the gate script KICKOS_IMAGE_JUDGE names, `emulator` or `emulator-owed` for an
 # image kickos_emulator_judged marks, by whether a test this build runs names it, `inapplicable`
 # for one kickos_inapplicable marks, or `-`; the args are the

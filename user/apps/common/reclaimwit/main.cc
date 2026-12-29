@@ -107,6 +107,9 @@ int main(int, char**)
         return 1;
     }
 
+    // From here main writes as a task that may hand no console over, which a reclaimed console refuses.
+    int const narrow_rc = kos_cap_narrow(KOS_CAP_AUTHORITY, KOS_AUTH_MEMORY | KOS_AUTH_TASKS);
+
     // Main's own WAIT and HANDOUT must go, or the endpoint still receives, or may again, once
     // the driver is dead. The kernel's stdout ref keeps the endpoint alive.
     int const close_rc = kos_handle_close(ep);
@@ -130,7 +133,7 @@ int main(int, char**)
 
     kconsole_raw("[reclaimwit] MUTE kernel console after the driver died\n");
 
-    bool const ok = (close_rc == 0 and serve_rc == static_cast<int32_t>(sizeof(served) - 1u)
+    bool const ok = (narrow_rc == 0 and close_rc == 0 and serve_rc == static_cast<int32_t>(sizeof(served) - 1u)
                      and slay_rc == 0 and refused_rc == -KOS_ECONNREFUSED);
     if (not ok)
     {

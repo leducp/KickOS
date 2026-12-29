@@ -7,6 +7,7 @@
 // the init restarting a server beside a task at its ENDPOINTS budget, that budget given back at
 // a release and bounding no notification, capability tables of mixed widths within a
 // declaration's CAP_SLOTS across a restart, and where the backend translates, the PAGES budget.
+// The server also takes the `args` its composition states, at each of its starts.
 // Emulator images only.
 
 #include <kickos/kos.h>
@@ -154,6 +155,8 @@ int main(int, char**)
     harness.note_rc("the restarted server's endpoint_create", second.rc);
     harness.check(restarted and first.rc == 0 and second.rc == 0,
                   "the init restarts a server, which creates its endpoint");
+    harness.check(first.count == 1, "a task's main takes the args of its composition after its name");
+    harness.check(second.count == 1, "a restarted task's main takes them again");
     (void)kos_reply(second_reply, &second, sizeof(second));
 
     // --- THREADS through a member's sweep ---------------------------------------------------

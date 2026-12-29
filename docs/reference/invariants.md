@@ -343,7 +343,7 @@
 
 - **`console-returns-to-the-kernel`** -- A console handed to a userspace driver comes back to the kernel when the driver's task ends, and on any panic.
   - If a driver dies while its replacement is being started, the console goes to the replacement, or back to the kernel if that start fails.
-  - Once the console is handed over, a user write to the kernel console is refused -KOS_EBUSY.
+  - Once the console is handed over, a user write to the kernel console is refused -KOS_EBUSY. One exception: after a driver's death, once the kernel has the device back, a thread that holds `AUTH_CONSOLE` may write there until the next publish.
   - The kernel prints a line when a console driver dies.
   - If a driver fails before it starts running, the console goes back to what it was, for users too.
   - A publish points the standard output of every thread outside the driver's own task at the console. This standard output uses one entry that belongs to the kernel. No task's budget pays for it, and no budget can refuse it. A dead console is charged to nobody.
@@ -361,7 +361,7 @@
   - A publish needs HANDOUT (-KOS_EACCES otherwise). It leaves its caller with WAIT and HANDOUT on the endpoint. So from the publish on, the endpoint counts as served, and a send parks until the driver takes it.
   - If the handover is cancelled, waiting prints go back to the previous console. A sender with its own capability on the endpoint keeps waiting.
   - *applies:* console handover; every board with a userspace console service
-  - *source:* system/init/compose/driver_path.cc (start, handover); kernel/syscall/cap.cc (cap_console_publish_through); kernel/syscall/syscall_thread.cc (console_publish_call, task_name_and_start); kernel/task/task.cc (KOS_TASK_READY); tests/unit/initwalk/driver_rules.cc; tests/unit/consolepub/publish_through.cc; tests/integration/check_sim_drvdeath.sh; console.md "The publisher's obligations" (was: console-publish-leaves-a-wait)
+  - *source:* system/init/compose/walk.cc (attempt, prove); kernel/syscall/cap.cc (cap_console_publish_through); kernel/syscall/syscall_thread.cc (console_publish_call, task_name_and_start); kernel/task/task.cc (KOS_TASK_READY); tests/unit/initwalk/driver_rules.cc; tests/unit/consolepub/publish_through.cc; tests/integration/check_sim_drvdeath.sh; console.md "The publisher's obligations" (was: console-publish-leaves-a-wait)
 
 - **`irq-line-is-a-capability`** -- An IRQ line binding is reached only through a `CAP_IRQ` capability. Creating this capability needs `AUTH_IRQ`. The watch, the ack and the discard need it with `CAP_WAIT`, and a raise needs it with `CAP_SIGNAL`. The task that holds a pin chooses what triggers the pin's interrupt, even when another task waits on it. This choice is lost when that task ends or lends the pin. When the last capability is dropped, by a close, an exit or a fault, the line is detached, and every stale capability that names it does nothing. If a driver waits at that moment, this is safe: it waits on its notification, which still exists. The ISR does no lookup, except one table read for a pin.
   - *applies:* IRQ dispatch, capability layer; kernel

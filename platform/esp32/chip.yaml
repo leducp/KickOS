@@ -34,22 +34,22 @@ devices:
     window: [0x3FF40000, 0x1000]
     classes: { uart: [tx, rx, rts, cts] }
     ref: "Table 3.3-6 Peripheral Address Mapping, p.72"
-    lines: { irq: 30 }
+    lines: { irq: { number: 30, trigger: level } }
   uart1:
     window: [0x3FF50000, 0x1000]
     classes: { uart: [tx, rx, rts, cts] }
     ref: "Table 3.3-6 Peripheral Address Mapping, p.72"
-    lines: { irq: 28 }
+    lines: { irq: { number: 28, trigger: level } }
   uart2:
     window: [0x3FF6E000, 0x1000]
     classes: { uart: [tx, rx, rts, cts] }
     ref: "Table 3.3-6 Peripheral Address Mapping, p.73"
-    lines: { irq: 29 }
+    lines: { irq: { number: 29, trigger: level } }
   # The window also holds every pad's GPIO matrix routing. The pins are those with an IO_MUX
   # register. The ESP32-PICO-V3 parts alone bring GPIO20 out (6.12, p.137, note 1).
   gpio:
     window: [0x3FF44000, 0x1000]
-    lines: { irq: { number: 27, symbol: GPIO_IRQ } }
+    lines: { irq: { number: 27, trigger: level, symbol: GPIO_IRQ } }
     pins: 40
     group: 32
     pin_names: { format: "GPIO{bit}", bits: [0xFF0EFFFFFF], ref: "Register 6.34 IO_MUX_x_REG, p.149" }

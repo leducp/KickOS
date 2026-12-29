@@ -12,6 +12,7 @@
 #include <kickos/sys.h>
 #include <kickos/sys/errno.h>
 #include <kickos/sys/init_status.h>
+#include <kickos/sys/rights.h>
 #include <kickos/sys/task_enter.h>
 
 #include <gtest/gtest.h>
@@ -71,10 +72,25 @@ namespace
 
     TEST_F(Lookup, a_server_finds_the_signal_of_each_watcher_and_none_past_the_last)
     {
-        EXPECT_EQ(seam::grant_watcher(seam::task("sensor"), 0u), CAP0 + 2u);
-        EXPECT_EQ(seam::grant_watcher(seam::task("sensor"), 1u), KOS_CAP_NONE);
-        EXPECT_EQ(seam::grant_watcher(seam::task("health"), 0u), KOS_CAP_NONE);
-        EXPECT_EQ(seam::grant_watcher(nullptr, 0u), KOS_CAP_NONE);
+        EXPECT_EQ(seam::grant_watcher(seam::task("sensor"), 0u, nullptr), CAP0 + 2u);
+        EXPECT_EQ(seam::grant_watcher(seam::task("sensor"), 1u, nullptr), CAP0 + 3u);
+        EXPECT_EQ(seam::grant_watcher(seam::task("sensor"), 2u, nullptr), KOS_CAP_NONE);
+        EXPECT_EQ(seam::grant_watcher(seam::task("health"), 0u, nullptr), KOS_CAP_NONE);
+        EXPECT_EQ(seam::grant_watcher(nullptr, 0u, nullptr), KOS_CAP_NONE);
+    }
+
+    TEST_F(Lookup, a_server_learns_each_watcher_s_rights_as_its_requests_carry_them)
+    {
+        uint32_t badge = ~0u;
+        EXPECT_EQ(seam::grant_watcher(seam::task("sensor"), 0u, &badge), CAP0 + 2u);
+        EXPECT_EQ(badge, static_cast<uint32_t>(KOS_RIGHT_WRITE)) << "app's";
+        EXPECT_EQ(seam::grant_watcher(seam::task("sensor"), 1u, &badge), CAP0 + 3u);
+        EXPECT_EQ(badge, static_cast<uint32_t>(KOS_RIGHT_READ)) << "health's";
+        EXPECT_EQ(seam::grant_watcher(seam::task("sensor"), 2u, &badge), KOS_CAP_NONE);
+        EXPECT_EQ(badge, KOS_BADGE_NONE) << "past the last";
+        badge = ~0u;
+        EXPECT_EQ(seam::grant_watcher(nullptr, 0u, &badge), KOS_CAP_NONE);
+        EXPECT_EQ(badge, KOS_BADGE_NONE);
     }
 
     TEST_F(Lookup, an_endpoint_is_found_served_and_used_at_its_slot)
@@ -178,7 +194,7 @@ namespace
         EXPECT_EQ(seam::grant_endpoint(app, "/svc/sens"), KOS_CAP_NONE);
         EXPECT_EQ(seam::grant_endpoint(app, ""), KOS_CAP_NONE);
         EXPECT_EQ(seam::grant_endpoint(app, nullptr), KOS_CAP_NONE);
-        EXPECT_EQ(seam::grant_notify(app, "/init/events"), KOS_CAP_NONE);
+        EXPECT_EQ(seam::grant_notify(seam::task("sensor"), "/init/events"), KOS_CAP_NONE);
         expect_no_window(seam::grant_mmio(app, "/raw/rtc"));
         expect_no_window(seam::grant_mem(app, "/shm/history"));
         EXPECT_EQ(seam::grant_irq(app, "alarm").cap, KOS_CAP_NONE);

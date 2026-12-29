@@ -31,6 +31,7 @@ devices:
   # register points at. So the lines belong to the module, named /raw/usic0/sr0 and so on,
   # and a composition binds one to a driver explicitly; admission refuses a line bound twice.
   # The driver learns which line it was given from its lookup and programs INPR to match.
+  # Each request is a pulse (Table 4-2 Interrupt and DMA services per Module, p.4-4).
   # The module clock gate and reset sit in the SCU, which the kernel owns.
   # A module is one gate all the same: KSCFG.MODEN in each channel window stops the whole module
   # (RM 18.9, p.18-165), and FMR and INPR there raise any of its lines.
@@ -39,12 +40,12 @@ devices:
     classes: { uart: { tx: dout0, rx: dx0 }, spi: [] }
     select_lines: [selo0, selo1, selo2, selo3, selo4, selo5, selo6, selo7] # RM 18.4.1.4, PCR.SELO p.18-100
     lines:
-      sr0: { number: 84, ref: "Table 4-3 Interrupt Node assignment, p.4-7" }
-      sr1: 85
-      sr2: 86
-      sr3: 87
-      sr4: 88
-      sr5: 89
+      sr0: { number: 84, trigger: edge, ref: "Table 4-3 Interrupt Node assignment, p.4-7" }
+      sr1: { number: 85, trigger: edge }
+      sr2: { number: 86, trigger: edge }
+      sr3: { number: 87, trigger: edge }
+      sr4: { number: 88, trigger: edge }
+      sr5: { number: 89, trigger: edge }
     ref: "Table 18-21, p.18-157"
     channels:
       ch0: { window: [0x40030000, 0x200] }
@@ -58,12 +59,12 @@ devices:
     classes: { uart: { tx: dout0, rx: dx0 }, spi: [] }
     select_lines: [selo0, selo1, selo2, selo3, selo4, selo5, selo6, selo7] # RM 18.4.1.4, PCR.SELO p.18-100
     lines:
-      sr0: { number: 90, ref: "Table 4-3 Interrupt Node assignment, p.4-7" }
-      sr1: 91
-      sr2: 92
-      sr3: 93
-      sr4: 94
-      sr5: 95
+      sr0: { number: 90, trigger: edge, ref: "Table 4-3 Interrupt Node assignment, p.4-7" }
+      sr1: { number: 91, trigger: edge }
+      sr2: { number: 92, trigger: edge }
+      sr3: { number: 93, trigger: edge }
+      sr4: { number: 94, trigger: edge }
+      sr5: { number: 95, trigger: edge }
     ref: "Table 18-21, p.18-157"
     channels:
       ch0: { window: [0x48020000, 0x200] }
@@ -74,12 +75,12 @@ devices:
     classes: { uart: { tx: dout0, rx: dx0 }, spi: [] }
     select_lines: [selo0, selo1, selo2, selo3, selo4, selo5, selo6, selo7] # RM 18.4.1.4, PCR.SELO p.18-100
     lines:
-      sr0: { number: 96, ref: "Table 4-3 Interrupt Node assignment, p.4-7" }
-      sr1: 97
-      sr2: 98
-      sr3: 99
-      sr4: 100
-      sr5: 101
+      sr0: { number: 96, trigger: edge, ref: "Table 4-3 Interrupt Node assignment, p.4-7" }
+      sr1: { number: 97, trigger: edge }
+      sr2: { number: 98, trigger: edge }
+      sr3: { number: 99, trigger: edge }
+      sr4: { number: 100, trigger: edge }
+      sr5: { number: 101, trigger: edge }
     ref: "Table 18-21, p.18-157"
     channels:
       ch0: { window: [0x48024000, 0x200] }

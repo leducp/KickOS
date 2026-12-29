@@ -52,6 +52,8 @@ DEVICE_FIELDS = (
 )
 PIN_NAMES_FIELDS = ("format", "ports", "first", "bits", "ref")
 MEMORY_FIELDS = ("size", "base", "at", "cluster", "arena", "bank_line", "link", "ref", "symbol")
+# How a device raises a line: with a pulse, or by holding it until its driver has served the device.
+LINE_TRIGGERS = ("edge", "level")
 # What a line's `when` may state: `doorbell`, a line the kernel takes only where a doorbell rings,
 # above one core or on a node of a partition.
 LINE_CONDITIONS = ("doorbell",)
@@ -165,6 +167,8 @@ class Device:
         self.drives_node = None
         self.lines = {}
         self.sources = {}
+        # {line: its trigger}, for each line that states one.
+        self.triggers = {}
         self.owner = None
         self.sysreg = False
         self.host = False
@@ -1336,12 +1340,14 @@ def check_device(f, chip, key, value, windows):
                 lwhat = "line `%s/%s`" % (name, line_name)
                 named = Named()
                 if isinstance(lvalue, MappingNode):
-                    lvalues = f.fields(lvalue, lwhat, ("number", "ref", "symbol", "when"), ("number",))
+                    lvalues = f.fields(lvalue, lwhat, ("number", "trigger", "ref", "symbol", "when"), ("number",))
                     if lvalues is None or "number" not in lvalues:
                         continue
                     named = check_named(f, lvalues, lwhat)
                     if "when" in lvalues:
                         named.when = f.enum(lvalues["when"], "%s `when`" % lwhat, LINE_CONDITIONS)
+                    if line is not None and "trigger" in lvalues:
+                        device.triggers[line] = f.enum(lvalues["trigger"], "%s `trigger`" % lwhat, LINE_TRIGGERS)
                     lvalue = lvalues["number"]
                 number = f.integer(lvalue, lwhat, 16)
                 if line is not None and number is not None:
@@ -1376,6 +1382,11 @@ def check_device(f, chip, key, value, windows):
     if device.owner == "kernel" and "window" not in values and "ports" not in values and not device.sysreg:
         f.refuse(key, "chip.kernel-window",
                  "%s is kernel-owned, so it states its `window` or `ports`, or `sysreg: true`" % what)
+    for line, lkey in device.lines.items():
+        if device.owner != "kernel" and line not in device.triggers:
+            f.refuse(lkey, "form.missing",
+                     "line `%s/%s` needs `trigger`: `edge` where the device sends a pulse, `level` where it holds "
+                     "the line until its driver has served it" % (name, line))
 
     named = check_named(f, values, what)
     device.ref = named.ref

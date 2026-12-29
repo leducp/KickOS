@@ -73,7 +73,7 @@ set -u
 #
 # WHICH IMAGES THIS BOARD'S BUILD SHIPS IS A PROPERTY OF ITS CONFIGURE, and LIST_IMAGES=1 is how a
 # caller asks: configure, print one `<image>|<stdout>|<judge>|<args>` row per image, flash nothing.
-# The stdout is `kernel`, the packaged console driver the image's composition names, or `-`. The
+# The stdout is `kernel`, the console driver or program the image's composition names, or `-`. The
 # judge is a gate script relative to the tree; `emulator` or `emulator-owed` for an image whose
 # verdict an emulator gate holds, by whether this build registers that gate; `inapplicable` for one
 # whose claim this posture voids; or `-`. The

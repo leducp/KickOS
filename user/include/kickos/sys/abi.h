@@ -776,7 +776,8 @@ KOS_STATIC_ASSERT(offsetof(struct kos_thread_params, policy)
 struct kos_task_params
 {
     // NULL-terminated, at most KICKOS_MAX_ARGC strings and KICKOS_ARGV_MAX bytes with their NULs,
-    // copied to the entry thread's stack. NULL: { the instance's name, NULL }.
+    // copied to the entry thread's stack. NULL: the instance's name, then the `args` its
+    // composition states.
     char const* const* argv;
     // A block the caller reserved, granted to every member, or NULL; `flags` its kos_mem_flags.
     void* block;

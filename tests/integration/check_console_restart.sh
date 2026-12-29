@@ -12,8 +12,8 @@
 # repeat; on two instances, each marking its start and its end on the wire itself, the second
 # starting after the first ended; on a line of the writer between each instance's marks, which
 # only that instance can have written; on NO line of the writer after the second end, the kernel
-# console given back at that death carrying no user line; on the init's report of that death
-# reaching no wire either; and on the system ending with the writer's status, 0, which says its
+# console given back at that death carrying no line of a user but the init; on the init's report of that
+# death reaching that console; and on the system ending with the writer's status, 0, which says its
 # lines past the driver's end were refused, each with ECONNREFUSED.
 #
 # Each instance stops the UART and writes one byte into it, which QEMU's guest-error log names.
@@ -81,10 +81,10 @@ for _mark in "$SERVING" "$EXITING"; do
     count_literal "$_mark"
     [ "$KOS_COUNT" -eq 2 ] || fail "'$_mark' reached the wire $KOS_COUNT time(s), not once per instance"
 done
-# The init's report of the first death is served by the restarted instance; the report of the
-# second has no console to go to.
+# The init's report of the first death is served by the restarted instance, and that of the second goes to
+# the console the kernel took back.
 count_literal 'init: `console` is dead and released'
-[ "$KOS_COUNT" -eq 1 ] || fail "the init reported $KOS_COUNT death(s) of the console driver, not the first alone"
+[ "$KOS_COUNT" -eq 2 ] || fail "the init reported $KOS_COUNT death(s) of the console driver, not one per instance"
 # The kernel's line on each death, on the device each reclaim gave back.
 count_literal 'kernel: console driver task ended, console reclaimed'
 [ "$KOS_COUNT" -eq 2 ] || fail "the kernel's line on a driver's death reached the wire $KOS_COUNT time(s), not once per death"
@@ -102,6 +102,7 @@ after "$SERVED2" 'init: `console` is dead and released' "the init's report of th
 after "$EXITED1" 'kernel: console driver task ended, console reclaimed' "the kernel's line on the first death"
 [ "$AT" -lt "$SERVED2" ] || fail "the kernel's line on the first death came after the restart"
 after "$EXITED2" 'kernel: console driver task ended, console reclaimed' "the kernel's line on the second death"
+after "$AT" 'init: `console` is dead and released' "the init's report of the second death"
 
 # The line of `conwit: line <k> out`, or 0.
 line_of() { # <k>
