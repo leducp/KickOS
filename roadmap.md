@@ -308,6 +308,7 @@ Every peripheral class behind one contract, on every chip that has it.
 | M11.9.1 | Rights belong to the task | planned |
 | M11.9.2 | One event says that a task is fully gone | planned |
 | M11.9.3 | A creator gives a new task its budgets out of its own | planned |
+| M11.10 | Raw Ethernet frames, copied or lent, on the NXP ENET | landed |
 
 **After M11.9.3, one pull request per chip**, one at a time. Each moves its engines onto M11.4 to M11.9: the
 K64F, the XMC4800, the STM32F411, the RP2040 and RP2350, the ESP32, the ESP32-C6, the i.MX RT1062, the RX72M

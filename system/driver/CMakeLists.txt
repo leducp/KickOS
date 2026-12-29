@@ -21,6 +21,11 @@ if(KICKOS_CHIP STREQUAL "cv1800b")
   add_subdirectory(dw_ssi)
 endif()
 
+# NXP's ENET, one block on several chips.
+if(KICKOS_CHIP STREQUAL "imx8mp")
+  add_subdirectory(enet)
+endif()
+
 # The GPIO class, one body over what the chip file states under `gpio` and the chip's own
 # <kickos/driver/gpio_port.h>. REGDIR is what puts the board's generated headers on its path.
 if(KICKOS_CHIP_GPIO)

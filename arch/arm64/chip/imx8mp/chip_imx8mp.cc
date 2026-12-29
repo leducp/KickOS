@@ -145,6 +145,14 @@ namespace
         return REF_24M_HZ / pre / post;
     }
 
+    // ENET1's gate, CCM_CCGR10 (Table 5-9, p.283), and the root of its module and bus clocks,
+    // ENET_AXI_CLK_ROOT (Table 5-1, slice 17; Table 5-2, ENETn), on SYSTEM_PLL1_DIV3 undivided
+    // (section 5.1.5.1), its 266 MHz ceiling. The kernel alone writes the root, so its rate is stated and not read back.
+    constexpr uint32_t ENET1_CCGR = 10u;
+    constexpr uint32_t ENET_AXI_ROOT = 17u;
+    constexpr uint32_t ENET_AXI_MUX_PLL1_DIV3 = 1u;
+    constexpr uint32_t ENET_AXI_HZ = 800000000u / 3u;
+
     // The console is the UART the board file names. QEMU backs UART1 alone with a chardev, so a
     // console on another UART is silent there rather than faulting.
     constexpr uintptr_t CONSOLE_BASE = KICKOS_BOARD_CONSOLE_BASE;
@@ -316,9 +324,13 @@ void arch_console_flush_sync(void)
     }
 }
 
-// A UART's live root rate; 0 for every other block.
+// A UART's live root rate, ENET1's stated one; 0 for every other block.
 uint32_t arch_periph_clock_hz(uintptr_t base)
 {
+    if (base == kickos::imx8mp::mmap::ENET1_BASE)
+    {
+        return ENET_AXI_HZ;
+    }
     uart_clock const u = uart_clock_of(base);
     if (u.base == 0u)
     {
@@ -329,9 +341,16 @@ uint32_t arch_periph_clock_hz(uintptr_t base)
 
 // A UART that is not the console, which arch_init brought up: its root, gate and baud. A WDOG:
 // its power-down counter off. On WDOG2 secure firmware may refuse the store, which is the kernel's
-// own, so that fault would end the system and not the holder.
+// own, so that fault would end the system and not the holder. ENET1: its module and bus clocks. Its transmit
+// and timer clocks stay as the boot chain left them.
 int arch_periph_enable(uintptr_t base)
 {
+    if (base == kickos::imx8mp::mmap::ENET1_BASE)
+    {
+        *r32p(target_root(ENET_AXI_ROOT)) = ROOT_ENABLE | ENET_AXI_MUX_PLL1_DIV3 << ROOT_MUX_SHIFT;
+        *r32p(ccgr_set(ENET1_CCGR)) = CCGR_DOMAIN0_ALWAYS;
+        return 0;
+    }
     if (kickos::imx8mp::wdog::is_wdog(base))
     {
         wdog_powerdown_off(base);

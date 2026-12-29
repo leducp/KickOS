@@ -29,7 +29,9 @@
     X(KOS_ENOSYS,     "not implemented on this chip")                                             \
     X(KOS_ENOTIFY,    "an interrupt notification ended the wait, no message")                     \
     X(KOS_EOVERFLOW,  "a count is at its maximum and cannot take one more")                       \
+    X(KOS_EMSGSIZE,   "longer than the device or the protocol takes")                             \
     X(KOS_ENOTSUP,    "well formed, but this backend cannot express it")                          \
+    X(KOS_ENETDOWN,   "the network interface is down")                                            \
     X(KOS_ETIMEDOUT,  "the deadline passed and nothing happened")                                 \
     X(KOS_ECONNREFUSED, "endpoint has no receiver and none can be seated")                        \
     X(KOS_EALREADY,   "already in that state, so the call changed nothing")                       \

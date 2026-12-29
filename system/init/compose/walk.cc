@@ -611,18 +611,24 @@ namespace kickos::init
         return (state & KOS_TASK_DEAD) == 0;
     }
 
-    bool Walk::watches_hosted(uint16_t i) const
+    uint8_t Walk::events_rights(uint16_t i) const
     {
         kos_table_task const& t = tasks_[i];
+        uint8_t rights = KOS_CAP_WAIT;
         for (uint16_t k = 0; k < t.watch_count; k++)
         {
-            kos_table_task const& watched = tasks_[refs_[t.first_watch + k].task];
-            if ((watched.flags & KOS_TABLE_TASK_HOSTED) != 0u and watched.host == i)
+            uint16_t const watched = refs_[t.first_watch + k].task;
+            if (watched == i)
             {
-                return true;
+                // A device it drives itself: the engine raises the bit too (<kickos/driver/eth.h>).
+                rights |= KOS_CAP_SIGNAL;
+            }
+            else if ((tasks_[watched].flags & KOS_TABLE_TASK_HOSTED) != 0u and tasks_[watched].host == i)
+            {
+                rights |= KOS_CAP_SIGNAL | KOS_CAP_TRANSFER;
             }
         }
-        return false;
+        return rights;
     }
 
     int Walk::mint_copies(Start& s)
@@ -723,11 +729,7 @@ namespace kickos::init
             else if (g.kind == KOS_GRANT_NOTIFICATION)
             {
                 c.source_cap = r.notify;
-                c.rights_mask = KOS_CAP_WAIT;
-                if (watches_hosted(s.task))
-                {
-                    c.rights_mask = KOS_CAP_WAIT | KOS_CAP_SIGNAL | KOS_CAP_TRANSFER;
-                }
+                c.rights_mask = events_rights(s.task);
             }
             else if (g.kind == KOS_GRANT_PORT)
             {

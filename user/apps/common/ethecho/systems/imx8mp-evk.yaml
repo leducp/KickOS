@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: CECILL-C
+# Copyright (c) 2026 Philippe Leduc
+#
+# main drives ENET1, which nothing on this chip confines: it is trusted with all of memory. Two rings of 8
+# frames take 25088 bytes.
+
+version: 1
+board: imx8mp-evk
+cluster: a53
+stdout: kernel
+ends: main
+heap: 65536
+dma: { /raw/enet1: 28672 }
+
+tasks:
+  - name: main
+    program: main
+    stack: 20480
+    priority: 10
+    ceiling: 10
+    devices: [/raw/enet1]
+    accepts: [bus_master]
+    # Source 120 is every event of the MAC; QEMU raises 118 alone. Both raise the one bit.
+    lines: { mac: /raw/enet1/mac, frames: /raw/enet1/frames_a }
+    watches: [/dev/eth0]

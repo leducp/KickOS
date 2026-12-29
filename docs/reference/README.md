@@ -30,6 +30,8 @@ and, for hardware facts, the TRM section.)
   wrapper.
 - **`dma.md`** -- the memory a device reads and writes by itself: what the composition states, what
   `kos_dma_get` gives, where it comes from on each kind of board, and the limits.
+- **`ethernet.md`** -- the Ethernet class: raw frames copied or lent, how a wait misses none, the link, interrupt
+  coalescing, and what the owner of a port is trusted with.
 - **`gpio.md`** -- the GPIO class: what a program writes, what each chip has, and what the holder of a port's
   window can reach beside its own pins.
 - **`telemetry.md`** -- the trace wire-format: the record layout, the pure encoders/decoders,
