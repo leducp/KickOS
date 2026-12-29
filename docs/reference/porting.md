@@ -1081,7 +1081,7 @@ its UART back after its driver's death. A backend needs one only where the enabl
 that is per privilege rather than per thread: `mk64f`'s `AIPS0` and `AIPS1` slots and
 `imxrt1062`'s AIPSTZ slots, which open to every unprivileged thread. Those two chips define it
 over the enable's own table, `imxrt1062` refusing the console's base, `rx72m` stops its RIIC
-channels again, and `cv1800b` puts an I2C or SPI controller back in reset, which lets go of an I2C bus. Every other chip keeps the fallback, which answers 0 with nothing to undo, its
+channels again, and `cv1800b` puts an I2C or SPI controller or the USB core back in reset, which lets go of an I2C bus and takes the USB device off its own. Every other chip keeps the fallback, which answers 0 with nothing to undo, its
 core MPU gating each unprivileged access per thread already. It is idempotent and an untabled
 base touches nothing.
 
@@ -1162,6 +1162,7 @@ open, or over a bus master, is refused at admission.
 | `rp2040`, `rp2350` | SPI0 and SPI1 | its `RESETS` bit released, `-KOS_EIO` if it never leaves reset | -- none exists for this bus |
 | `cv1800b` | I2C0 to I2C4 | `clk_en_1` bit 6 and `clk_en_3` bits 7 and 17 to 21, the 25 MHz crystal chosen in `clk_byp_0` bit 31, and its `SOFT_RSTN_0` bit released, `-KOS_EIO` if it reads back clear; `arch_periph_disable` clears that bit again | -- none exists for this bus |
 | `cv1800b` | SPI0 to SPI3 | `clk_en_1` bits 9 to 12 and `clk_en_3` bit 6, the clock all four share set to FPLL over 8, 187.5 MHz, in `div_clk_spi` and `clk_byp_0` bit 30 where it is not that already, and its `SOFT_RSTN_1` bit, 8 to 11, released, `-KOS_EIO` if it reads back clear; `arch_periph_disable` clears that bit again | -- none exists for this bus |
+| `cv1800b` | USB0 `0x04340000` | `clk_en_1` bits 28 and 29, and the PHY's reset (`SOFT_RSTN_1` bit 26) then the core's (`SOFT_RSTN_0` bit 11) released, `-KOS_EIO` if either reads back clear; `arch_periph_disable` clears the core's again | -- none exists for this bus |
 | `esp32c6` | UART0 and UART1, but the console | its `PCR` bus clock, and its function clock from XTAL | -- |
 | `esp32c6` | RMT `0x60006000` | its `PCR` bus clock out of reset, and its function clock from XTAL | -- |
 | `esp32` | UART0, UART1 and UART2, but the console | its `DPORT` `PERIP_CLK_EN` bit set and `PERIP_RST_EN` bit cleared | -- |

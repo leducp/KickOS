@@ -1040,7 +1040,8 @@ It waits for no DTR rise and no line coding: bytes that reach the host before it
 the terminal are read in the terminal's default mode, and an integrator who wants a host ready
 first delays its own output. Each configuration opens the stream with the banner's identity rows,
 ahead of what the ring holds. Until a host reads, a write takes what the ring has room for and
-drops the rest. A TAP image waits up to 10 s after its plan line for its console to
+drops the rest. The controller of the Milk-V Duo answers at high speed as well: its bulk packets are 512 bytes there
+and 64 at full speed, where the other USB consoles have 32. A TAP image waits up to 10 s after its plan line for its console to
 drain (`tests/tap/tap.cc`), and then runs its arms whether or not a host read it.
 
 **Where the lost count is reported, and why it is not a return value.** The unframed arm is a

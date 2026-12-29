@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: CECILL-C
+# Copyright (c) 2026 Philippe Leduc
+#
+# The board's default composition with the packaged dwusb serving stdout, the USB CDC
+# console the marks go out through.
+
+version: 1
+board: milkv-duo
+stdout: /svc/console
+ends: main
+heap: 16384
+
+tasks:
+  - name: dwusb
+    driver: dwusb
+    devices: [/raw/usb0]
+    accepts: [bus_master]
+    lines: { irq: /raw/usb0/irq }
+    core: 0
+    serves: /svc/console
+    priority: 12
+
+  - name: main
+    program: main
+    stack: 8192
+    priority: 2
+    ceiling: 2
+    authority: [memory, system, tasks, realtime]

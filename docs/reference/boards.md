@@ -337,6 +337,10 @@ and gates on CDC host-drain, so app/boot output is dropped; UART0 does not.
     of `spiloop` on: it first makes GP0 and GP1 inputs, and then GP7, since each pad keeps the function it has at power-up until a program sets it.
   - GPIO4's port has no register that sets one pin alone. A task that drives the chip select on GP9 has GP2 to GP8 and
     GP22 in its reach too, and no other task can hold that port.
+  - The USB-C port is a serial console too, under a composition with `dwusb`: at high speed, or at full speed behind a
+    host or a hub that has no more. The kernel's console stays UART0. The driver takes the core from the loader's host mode
+    and does not read VBUS, so an unplug is a suspend to it. It moves 2.2 MiB/s each way at once at high speed, 560 KiB/s at
+    full speed. `usb0` is marked `bus_master`, though the driver never starts the core's DMA: its registers can.
   - A pin that is an output raises no interrupt, so `gpiowatch` moves its two pins, GP14 and GP15, by their pulls:
     nothing may be wired to them.
 - **`qemu-riscv64` AND `qemu-riscv64-sv48` ARE EMULATED ONLY, and nothing on this bench can change
@@ -1097,7 +1101,7 @@ the driver at priority 30 and `main` under a ceiling of 30: `k64uartirq` on `frd
 `xmcuartirq` on `xmc4800-relax`, `f4uartirq` on `f411disco` and `blackpill`, `lx6uart` on
 `esp32-wroom`, `c6uart` on `esp32c6-wroom`, `rxsci` on `rx72m`, `ns16550irq` on `qemu-riscv64` and `milkv-duo`,
 `pl011uart` on `qemu-arm64`, `picopi` and `pizero2350`,
-the USB device consoles `rpusb` on `picopi` and `pizero2350` and `rt1062usb` on `teensy41`, and
+the USB device consoles `rpusb` on `picopi` and `pizero2350`, `rt1062usb` on `teensy41` and `dwusb` on `milkv-duo`, and
 `simcon` on the sim. Each
 driver composition's images are named `selftest_<driver>`, `selftest_<driver>_p2` and so on,
 beside the kernel-console `selftest`, `selftest_p2` and so on. AMP node builds compose the

@@ -653,7 +653,7 @@ Owed to a real part:
 
 ### Milk-V Duo (milkv-duo), CV1800B
 
-- [ ] The devices past UART0, the GPIO ports and the I2C and SPI controllers: each names its PLIC source in
+- [ ] The devices past UART0, the GPIO ports, the I2C and SPI controllers and the USB core: each names its PLIC source in
       `platform/cv1800b/chip.yaml` (Table 3-5).
 - [ ] **What answers at 0x57 on I2C0**, inside the chip: a read gives 32 bits of 0, then 1s, and it refuses
       a 4-byte address in both byte orders. If it is the debug port's way to the registers or the memory, `bus_master`
@@ -665,6 +665,11 @@ Owed to a real part:
 - [ ] SPI1 on the camera connector's pads goes through a second selector, which `kos_pinmux_set` does not write.
 - [ ] A `dwssi` hosted under another task's `drivers` cannot find the port of its chip select, `kos_grant_mmio` answering
       for the entry thread alone (`docs/reference/bus-service.md`, *The DW_apb_ssi engine*).
+- [ ] **The USB console (`dwusb`) across an unplug and a replug, and a host suspend.** It reads no VBUS, so an unplug is a
+      suspend to it. Nor has a run shown an endpoint stopped with a packet in it, but by a reset of the core.
+- [ ] A host that sends faster than the app reads fills `dwusb`'s 4 KiB receive ring, and the newest bytes are dropped and
+      counted, as on every USB console. The core can hold the host back instead: arm the bulk OUT endpoint only with room
+      for a packet, which needs the service's read to wake the IRQ thread.
 - [ ] `userbench` moves by about a quarter with where the image puts its code and data: 1.5 KiB more kernel data alone
       made a call between tasks 14 % slower, at equal instructions. Find what shares the cache's sets before reading
       a small difference on this board.
