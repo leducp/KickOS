@@ -41,8 +41,8 @@ does something *per type*, and none of them is the resolve chokepoint:
    fall, and the object must be freed at zero.
 3. **The close-time protocol** -- some object types must *do something* when a
    capability to them goes away, before the refcount drops. A frame run does not. An
-   endpoint must wake blocked senders with a broken-pipe error when the last receiver
-   leaves, and a reply capability must answer the caller still waiting on it.
+   endpoint must answer blocked senders with an error when the last receiver leaves, and a
+   watch must leave the list it is armed on.
 
 Left as scattered `if (type == ...)` tests, each new type edits each site, and the
 "additive" claim quietly becomes false.
@@ -241,13 +241,13 @@ All four steps assume the type *has* an object. Two of KickOS's types do not, in
 different degrees, and what the recipe does with them says more about its shape than
 the ordinary cases do.
 
-**A type whose `obj` names something that is not a pool slot.** The reply capability
-([Chapter 8.5](synchronous-call-and-reply.md)) packs a *parked caller* into its `obj` word as a generational thread
-handle. There is no reply pool and no reply refcount array, so steps 1, 2 and 4 do not
-apply -- but its close-time work is very real, because a reply capability that goes
-away without being used must wake the caller it named with a broken-pipe error. Its
-three arms are therefore: reference up, nothing; reference down, nothing; close
-protocol, the full stale-resolve-and-wake.
+**A type whose `obj` names something that is not a pool slot.** An address-space
+capability names the *domain* of a task by a generational handle, and holds no reference on
+it: a task's death takes its space away whoever still holds a name for it. There is no pool of
+address spaces and no refcount array, so steps 1, 2 and 4 do not apply. Its three arms are
+therefore: reference up, nothing; reference down, nothing; close protocol, nothing. The
+generation in the handle is what makes that sound: a name kept past the task's death resolves
+to nothing.
 
 **A type with no object at all** is the limit of that same direction, and arriving there
 is a signal rather than a milestone. If `obj` is unused, nothing is allocated, nothing
@@ -260,8 +260,7 @@ nothing is just state, and belongs on the thread; axis-3 authority is where that
 argument is made in full (Chapter 7.4,
 *[Privilege is three axes, not one bit](privilege-is-three-axes-not-one-bit.md)*).
 
-Two details make the reply capability a variant of the recipe rather than an exception
-to it.
+Two details make a poolless type a variant of the recipe rather than an exception to it.
 
 **An empty arm must be written out, not left to the `default`.** The `default` asserts,
 and that assertion is load-bearing: it is what catches a type somebody added to the enum
@@ -272,15 +271,12 @@ identically in release. That is the general rule for any trapping `default`: **a
 legitimately empty case has to state its emptiness, or the trap stops meaning
 anything.**
 
-**A poolless type must not go through the object-resolving chokepoint.** That chokepoint
-exists to turn a validated handle into a pool object; handed a capability with no pool
-behind it, it would look up `obj`, find nothing, and correctly return nothing -- so the
-type would be permanently unusable through the very path that makes every other type
-work. A poolless type is looked up type-agnostically instead, with an **explicit type
-test** at the use site. That test is the whole safety argument, and it is not a
-formality: the reply capability's `obj` is a packed thread handle, so a reader that
-skipped the test and treated it as a pool index would not fail -- it would name an
-unrelated live object. The type test is what makes reinterpreting the field sound.
+**A poolless type needs its own resolve arm, behind the same type test.** The chokepoint turns a
+validated handle into an object, and for this type the object is found by another route than a
+pool. The type test in front of it is the whole safety argument, and it is not a formality: `obj`
+is a number, so a reader that skipped the test and treated a domain handle as a pool index would
+not fail -- it would name an unrelated live object. The type test is what makes reinterpreting the
+field sound.
 
 So the recipe generalises by one word: *at most* one pool, one refcount array, and one
 resolve case. The three switches are the invariant; the pool is the common case.

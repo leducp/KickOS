@@ -10,6 +10,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include <kickos/sys/abi.h>
+
 namespace kickos
 {
     namespace testfix
@@ -31,7 +33,7 @@ namespace kickos
         // What the dispatch handed the reply alone (it answers -KOS_ESRCH), and how often the
         // fused reply and receive was reached (it answers STUB_REPLY_RECV_RC).
         extern uint32_t g_replies;
-        extern uint32_t g_reply_cap;
+        extern kos_reply_t g_reply_to;
         extern uintptr_t g_reply_buf;
         extern size_t g_reply_len;
         extern uint32_t g_reply_recvs;

@@ -60,7 +60,7 @@ namespace kickos::testfix
             return nullptr;
         }
         CapEntry* const e = cap_slot(th.caps, index);
-        if (e->type != static_cast<uint8_t>(CapType::CAP_WATCH) or cap_watch_decl(*e) != decl)
+        if (e->type != static_cast<uint8_t>(CapType::CAP_WATCH) or e->watch_decl != decl)
         {
             return nullptr;
         }

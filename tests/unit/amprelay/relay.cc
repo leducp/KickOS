@@ -19,20 +19,20 @@ extern "C" int amprelay_main(void);
 namespace
 {
     constexpr kos_cap_t EP = 0x41u;
-    constexpr kos_cap_t REPLY = 0x77u;
+    constexpr kos_reply_t REPLY = 0x77u;
     constexpr uint32_t PORT = 6u;
 
-    // A message, or with `error` set the answer itself; a call carries its reply capability.
+    // A message, or with `error` set the answer itself; a call carries its reply address.
     struct Arrival
     {
         int32_t error;
         std::string bytes;
-        kos_cap_t reply_cap;
+        kos_reply_t reply_to;
     };
 
     struct Receive
     {
-        kos_cap_t reply_cap;
+        kos_reply_t reply_to;
         size_t reply_len;
         kos_cap_t ep;
         uint32_t flags;
@@ -103,9 +103,9 @@ extern "C"
         return EP;
     }
 
-    int kos_reply_recv(kos_cap_t reply_cap, void* buf, uintptr_t lens, struct kos_reply_recv_opts* opts)
+    int kos_reply_recv(kos_reply_t reply_to, void* buf, uintptr_t lens, struct kos_reply_recv_opts* opts)
     {
-        g_receives.push_back({reply_cap, kos_call_lens_send(lens), opts->ep, opts->flags});
+        g_receives.push_back({reply_to, kos_call_lens_send(lens), opts->ep, opts->flags});
         if (g_script.empty())
         {
             std::longjmp(g_spun, 1);
@@ -122,10 +122,10 @@ extern "C"
             n = kos_call_lens_recv(lens);
         }
         std::memcpy(buf, a.bytes.data(), n);
-        opts->info.reply_cap = KOS_CAP_NONE;
+        opts->info.reply_to = KOS_REPLY_NONE;
         if ((opts->flags & KOS_RECV_NO_INFO) == 0u)
         {
-            opts->info.reply_cap = a.reply_cap;
+            opts->info.reply_to = a.reply_to;
         }
         return static_cast<int>(n);
     }
@@ -159,7 +159,7 @@ namespace
 {
     TEST(AmpRelay, ARefusedReceiveEndsTheRelayWithADiagnostic)
     {
-        reset({{-KOS_EBADF, "", KOS_CAP_NONE}}, KOS_CAP_WAIT);
+        reset({{-KOS_EBADF, "", KOS_REPLY_NONE}}, KOS_CAP_WAIT);
         EXPECT_EQ(run(), 1) << "the relay received again on an endpoint that refused it";
         EXPECT_EQ(g_out.rfind("amprelay: ", 0), 0u) << g_out;
         EXPECT_EQ(g_receives.size(), 1u);
@@ -167,7 +167,7 @@ namespace
 
     TEST(AmpRelay, ACancelledReceiveIsAskedAgain)
     {
-        reset({{-KOS_ECANCELED, "", KOS_CAP_NONE}, {0, "line\n", KOS_CAP_NONE}, {-KOS_EBADF, "", KOS_CAP_NONE}},
+        reset({{-KOS_ECANCELED, "", KOS_REPLY_NONE}, {0, "line\n", KOS_REPLY_NONE}, {-KOS_EBADF, "", KOS_REPLY_NONE}},
               KOS_CAP_WAIT);
         EXPECT_EQ(run(), 1);
         EXPECT_EQ(g_out.rfind("line\n", 0), 0u) << g_out;
@@ -178,35 +178,35 @@ namespace
     // and answers with what that answered, writing nothing.
     TEST(AmpRelay, ACallIsForwardedAsACallAndItsAnswerIsTheReply)
     {
-        reset({{0, std::string("\x02\0\0\0req", 7), REPLY}, {0, "next\n", KOS_CAP_NONE},
-               {-KOS_EBADF, "", KOS_CAP_NONE}},
+        reset({{0, std::string("\x02\0\0\0req", 7), REPLY}, {0, "next\n", KOS_REPLY_NONE},
+               {-KOS_EBADF, "", KOS_REPLY_NONE}},
               KOS_CAP_WAIT);
         g_call_answer = std::string("\0\0\0\0ans", 7);
         EXPECT_EQ(run(), 1);
         ASSERT_EQ(g_calls.size(), 1u) << "the call was not forwarded as a call";
         EXPECT_EQ(g_calls[0], std::string("\x02\0\0\0req", 7));
         ASSERT_GE(g_receives.size(), 3u);
-        EXPECT_EQ(g_receives[1].reply_cap, REPLY) << "the call was never answered";
+        EXPECT_EQ(g_receives[1].reply_to, REPLY) << "the call was never answered";
         EXPECT_EQ(g_receives[1].reply_len, 7u) << "the answer was not relayed whole";
-        EXPECT_EQ(g_receives[2].reply_cap, KOS_CAP_NONE) << "a send was answered as a call";
+        EXPECT_EQ(g_receives[2].reply_to, KOS_REPLY_NONE) << "a send was answered as a call";
         EXPECT_EQ(g_out.rfind("next\n", 0), 0u) << "the call's bytes reached the console: " << g_out;
     }
 
     // A forward the relay's standard output refuses is answered empty.
     TEST(AmpRelay, ARefusedForwardIsAnsweredEmpty)
     {
-        reset({{0, "req", REPLY}, {-KOS_EBADF, "", KOS_CAP_NONE}}, KOS_CAP_WAIT);
+        reset({{0, "req", REPLY}, {-KOS_EBADF, "", KOS_REPLY_NONE}}, KOS_CAP_WAIT);
         g_call_error = -KOS_EBADF;
         EXPECT_EQ(run(), 1);
         ASSERT_GE(g_receives.size(), 2u);
-        EXPECT_EQ(g_receives[1].reply_cap, REPLY);
+        EXPECT_EQ(g_receives[1].reply_to, REPLY);
         EXPECT_EQ(g_receives[1].reply_len, 0u);
         EXPECT_EQ(g_out.find("req"), std::string::npos) << g_out;
     }
 
     TEST(AmpRelay, EveryReceiveIsOnTheServedEndpoint)
     {
-        reset({{0, "abc", KOS_CAP_NONE}, {0, "\n", KOS_CAP_NONE}, {-KOS_EBADF, "", KOS_CAP_NONE}}, KOS_CAP_WAIT);
+        reset({{0, "abc", KOS_REPLY_NONE}, {0, "\n", KOS_REPLY_NONE}, {-KOS_EBADF, "", KOS_REPLY_NONE}}, KOS_CAP_WAIT);
         EXPECT_EQ(run(), 1);
         EXPECT_EQ(g_out.rfind("abc\n", 0), 0u) << g_out;
         for (Receive const& r : g_receives)
@@ -217,7 +217,7 @@ namespace
 
     TEST(AmpRelay, APortGrantHoldingWaitAmongOtherRightsIsServed)
     {
-        reset({{-KOS_EBADF, "", KOS_CAP_NONE}}, KOS_CAP_WAIT | KOS_CAP_SIGNAL);
+        reset({{-KOS_EBADF, "", KOS_REPLY_NONE}}, KOS_CAP_WAIT | KOS_CAP_SIGNAL);
         EXPECT_EQ(run(), 1);
         EXPECT_EQ(g_endpoint_name, "/amp/6");
         EXPECT_EQ(g_receives.size(), 1u) << "the relay found no port to serve";

@@ -53,9 +53,9 @@ int main(void)
         unsigned char msg[KOS_EP_MSG_MAX];
         struct kos_reply_recv_opts opts;
         kos_reply_recv_opts_init(&opts, ep, 0, KOS_NEVER);
-        int32_t const got = kos_reply_recv(KOS_CAP_NONE, msg, kos_call_lens_pack(0, sizeof(msg)), &opts);
-        kos_cap_t const reply = opts.info.reply_cap;
-        if (reply == KOS_CAP_NONE)
+        int32_t const got = kos_reply_recv(KOS_REPLY_NONE, msg, kos_call_lens_pack(0, sizeof(msg)), &opts);
+        kos_reply_t const reply = opts.info.reply_to;
+        if (reply == KOS_REPLY_NONE)
         {
             continue;
         }

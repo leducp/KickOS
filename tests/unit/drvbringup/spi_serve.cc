@@ -142,10 +142,10 @@ extern "C"
     }
 
     // Takes a message before it looks at the deadline, as the kernel does.
-    int32_t kos_reply_recv(kos_cap_t reply_cap, void* buf, uintptr_t, struct kos_reply_recv_opts* opts)
+    int32_t kos_reply_recv(kos_reply_t reply_to, void* buf, uintptr_t, struct kos_reply_recv_opts* opts)
     {
         Pass pass = {opts->ep, opts->until.ns, 1};
-        if (reply_cap != KOS_CAP_NONE)
+        if (reply_to != KOS_REPLY_NONE)
         {
             struct kos_bus_rsp rsp;
             memcpy(&rsp, buf, sizeof(rsp));
@@ -177,7 +177,7 @@ extern "C"
         g_now = std::max(g_now, got.at);
         memcpy(buf, got.request.data(), got.request.size());
         opts->info.badge = got.badge;
-        opts->info.reply_cap = 77u;
+        opts->info.reply_to = 77u;
         return static_cast<int32_t>(got.request.size());
     }
 }

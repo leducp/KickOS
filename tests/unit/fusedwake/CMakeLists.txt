@@ -13,6 +13,10 @@ kickos_add_kseam(kickos_kseam_ipc_smp
 kickos_add_unit_test(NAME fused_wake SOURCES owed_set.cc
   LIBRARIES kickos_kseam_ipc_smp)
 
+# Which caller a reply address reaches, and what each one kept lends its server.
+kickos_add_unit_test(NAME reply_address SOURCES reply_address.cc
+  LIBRARIES kickos_kseam_ipc_smp)
+
 # The refusals of a send and of a call, in order.
 kickos_add_unit_test(NAME rendezvous SOURCES rendezvous.cc
   LIBRARIES kickos_kseam_ipc_smp)

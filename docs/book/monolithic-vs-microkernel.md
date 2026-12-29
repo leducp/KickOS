@@ -352,7 +352,7 @@ KickOS follows seL4's design principles:
   rights ([Chapter 8.1](handles-and-the-resolve-chokepoint.md))
 - drivers, and any file system or network stack, as unprivileged servers reached by
   IPC
-- synchronous endpoints with a one-shot **reply capability** (Chapters 8.3 and 8.5)
+- synchronous endpoints whose calls carry a **reply address** (Chapters 8.3 and 8.5)
 - each thread handed, at start, the capabilities it needs.
 
 It deliberately does not take seL4's verification machinery: **no formal proof**.
@@ -389,7 +389,7 @@ interrupt bit may claim any free line.
   chokepoint](handles-and-the-resolve-chokepoint.md)*.
 - IPC, the microkernel's central primitive: Chapter 8.3, *[Endpoints: synchronous
   IPC by rendezvous](endpoints-synchronous-ipc-by-rendezvous.md)*, and Chapter 8.5,
-  *[Synchronous call/reply: the reply capability](synchronous-call-and-reply.md)*.
+  *[Synchronous call/reply: the reply address](synchronous-call-and-reply.md)*.
 - The exact contracts, in the Reference: the [KickOS
   architecture](../reference/architecture.md), the [kernel
   console](../reference/console.md), and [synchronous call/reply

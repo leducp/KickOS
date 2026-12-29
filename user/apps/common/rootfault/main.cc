@@ -119,7 +119,7 @@ int main(int, char**)
     uint8_t mark = 0;
     struct kos_reply_recv_opts opts;
     kos_reply_recv_opts_init(&opts, done, KOS_RECV_NO_INFO, KOS_NEVER);
-    (void)kos_reply_recv(KOS_CAP_NONE, &mark, kos_call_lens_pack(0, sizeof(mark)), &opts);
+    (void)kos_reply_recv(KOS_REPLY_NONE, &mark, kos_call_lens_pack(0, sizeof(mark)), &opts);
 
     // %p, not %x: the sim is a 64-bit host, and a truncated pointer would not match the
     // kernel's address.

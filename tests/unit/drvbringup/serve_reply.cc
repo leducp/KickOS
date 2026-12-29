@@ -15,7 +15,7 @@
 
 namespace
 {
-    constexpr kos_cap_t REPLY_CAP = 40u;
+    constexpr kos_reply_t REPLY_TO = 40u;
 
     // How many replies answer -KOS_ESRCH before the callers wait for theirs.
     uint32_t g_gone = 0u;
@@ -26,20 +26,20 @@ namespace
 
 extern "C"
 {
-    int kos_reply_recv(kos_cap_t, void*, uintptr_t, struct kos_reply_recv_opts* opts)
+    int kos_reply_recv(kos_reply_t, void*, uintptr_t, struct kos_reply_recv_opts* opts)
     {
         g_receives++;
         if (g_receives > 32u)
         {
             return -KOS_EBADF;
         }
-        opts->info.reply_cap = REPLY_CAP;
+        opts->info.reply_to = REPLY_TO;
         return 0;
     }
 
-    int kos_reply(kos_cap_t reply_cap, void const* buf, size_t len)
+    int kos_reply(kos_reply_t reply_to, void const* buf, size_t len)
     {
-        EXPECT_EQ(reply_cap, REPLY_CAP);
+        EXPECT_EQ(reply_to, REPLY_TO);
         EXPECT_EQ(len, sizeof(uint32_t));
         if (g_gone != 0u)
         {

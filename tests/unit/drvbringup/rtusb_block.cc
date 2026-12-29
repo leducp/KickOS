@@ -107,7 +107,7 @@ extern "C"
         return 0;
     }
 
-    int kos_reply_recv(kos_cap_t, void*, uintptr_t, struct kos_reply_recv_opts*)
+    int kos_reply_recv(kos_reply_t, void*, uintptr_t, struct kos_reply_recv_opts*)
     {
         return -KOS_EBADF;
     }

@@ -246,7 +246,7 @@ inline int32_t serve_loop(struct kos_spi_bus* bus)
     unsigned char msg[KOS_EP_MSG_MAX];
     struct kos_reply_recv_opts opts;
     // Send this reply when receiving the next request.
-    kos_cap_t reply_cap = KOS_CAP_NONE;
+    kos_reply_t reply_to = KOS_REPLY_NONE;
     size_t reply_len = 0;
     while (true)
     {
@@ -261,12 +261,12 @@ inline int32_t serve_loop(struct kos_spi_bus* bus)
             // The other clients wait on the first endpoint, in the kernel's queue.
             kos_reply_recv_opts_init(&opts, KOS_SPI_CAP_HOLD, 0u, hold.until);
         }
-        opts.info.reply_cap = KOS_CAP_NONE;
+        opts.info.reply_to = KOS_REPLY_NONE;
         // Never the previous client's: a receive that wrote no info grants nothing.
         opts.info.badge = KOS_BADGE_NONE;
-        long const n = kos_reply_recv(reply_cap, msg,
+        long const n = kos_reply_recv(reply_to, msg,
                                       kos_call_lens_pack(reply_len, sizeof(msg)), &opts);
-        reply_cap = KOS_CAP_NONE;
+        reply_to = KOS_REPLY_NONE;
         reply_len = 0;
         if (n < 0)
         {
@@ -278,12 +278,12 @@ inline int32_t serve_loop(struct kos_spi_bus* bus)
             }
             return static_cast<int32_t>(n);
         }
-        if (opts.info.reply_cap == KOS_CAP_NONE)
+        if (opts.info.reply_to == KOS_REPLY_NONE)
         {
             continue; // plain send: not part of the bus call/reply protocol
         }
         reply_len = serve_one(bus, hold, opts.info.badge, msg, static_cast<size_t>(n));
-        reply_cap = opts.info.reply_cap;
+        reply_to = opts.info.reply_to;
     }
 }
 

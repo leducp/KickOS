@@ -23,6 +23,8 @@ namespace kickos
     {
         namespace
         {
+            constexpr kos_reply_t BOTH_WORDS = 0x1234567889ABCDEFull;
+
             class SysReplyAlone : public KSeam
             {
               protected:
@@ -34,12 +36,14 @@ namespace kickos
                     kernel().current(kickos_kernel_core()) = caller;
                     g_replies = 0;
                     g_reply_recvs = 0;
+                    g_reply_to = KOS_REPLY_NONE;
                 }
 
-                int reply_recv(uint32_t cap, uintptr_t buf, uintptr_t lens, uintptr_t opts)
+                int reply_recv(kos_reply_t reply_to, uintptr_t buf, uintptr_t lens, uintptr_t opts)
                 {
                     return static_cast<int>(
-                        syscall_dispatch(KOS_SYS_REPLY_RECV, cap, buf, lens, opts, 0));
+                        syscall_dispatch(KOS_SYS_REPLY_RECV, kos_u64_lo(reply_to), buf, lens, opts,
+                                         kos_u64_hi(reply_to)));
                 }
             };
 
@@ -47,10 +51,10 @@ namespace kickos
             {
                 unsigned char buf[8] = {};
                 uintptr_t const b = reinterpret_cast<uintptr_t>(buf);
-                EXPECT_EQ(reply_recv(5u, b, kos_call_lens_pack(3u, 0u), 0u), -KOS_ESRCH)
+                EXPECT_EQ(reply_recv(BOTH_WORDS, b, kos_call_lens_pack(3u, 0u), 0u), -KOS_ESRCH)
                     << "the reply's own answer, never -KOS_EINVAL";
                 ASSERT_EQ(g_replies, 1u);
-                EXPECT_EQ(g_reply_cap, 5u);
+                EXPECT_EQ(g_reply_to, BOTH_WORDS);
                 EXPECT_EQ(g_reply_buf, b);
                 EXPECT_EQ(g_reply_len, 3u);
                 EXPECT_EQ(g_reply_recvs, 0u);
@@ -61,11 +65,12 @@ namespace kickos
                 unsigned char buf[8] = {};
                 struct kos_reply_recv_opts opts;
                 kos_reply_recv_opts_init(&opts, KOS_CAP_NONE, 0u, KOS_NEVER);
-                EXPECT_EQ(reply_recv(5u, reinterpret_cast<uintptr_t>(buf),
+                EXPECT_EQ(reply_recv(BOTH_WORDS, reinterpret_cast<uintptr_t>(buf),
                                      kos_call_lens_pack(3u, sizeof(buf)),
                                      reinterpret_cast<uintptr_t>(&opts)),
                           STUB_REPLY_RECV_RC);
                 EXPECT_EQ(g_reply_recvs, 1u);
+                EXPECT_EQ(g_reply_to, BOTH_WORDS);
                 EXPECT_EQ(g_replies, 0u);
             }
         }

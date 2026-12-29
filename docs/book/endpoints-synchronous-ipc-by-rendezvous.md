@@ -270,7 +270,7 @@ omissions are deliberate, not unfinished:
   state, not the queue it is on.
 - **No call/reply in the primitive itself.** Send and receive are one-way, and neither
   carries the notion of a reply owed. Request-then-await-response is a *separate* layer
-  with its own syscalls and its own reply capability ([Chapter 8.5](synchronous-call-and-reply.md)); what the endpoint
+  with its own syscalls and its own reply address ([Chapter 8.5](synchronous-call-and-reply.md)); what the endpoint
   omits is any awareness of it, which is what keeps a plain send/receive pair free of
   transaction state it would never use.
 - **No mutual exclusion, and no ordering beyond the rendezvous.** An endpoint moves one

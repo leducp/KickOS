@@ -60,7 +60,7 @@ namespace
 
 extern "C"
 {
-    int kos_reply_recv(kos_cap_t, void*, uintptr_t, struct kos_reply_recv_opts*)
+    int kos_reply_recv(kos_reply_t, void*, uintptr_t, struct kos_reply_recv_opts*)
     {
         if (g_recv_sees != nullptr)
         {

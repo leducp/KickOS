@@ -170,42 +170,29 @@ namespace kickos
             PORT    // the target port is outside the mint width, or no lane of the ring
         };
 
-        // A caller's reply route, carried across and handed straight back. Neither field is
-        // ever spent as an index or a length here, which is the whole of why an unvalidated
-        // one may cross.
+        // A caller's reply route, carried across and handed straight back: its Thread::call_id in
+        // two halves. Neither field is ever spent as an index or a length here, which is the whole
+        // of why an unvalidated one may cross.
+        //
+        // A peer that REPLAYS the tag of a call still open answers it, and always will: the
+        // validation defends a node against a MALFORMED peer and not a hostile one.
         struct ReplyTag
         {
-            uint32_t thread; // far
-            uint32_t seq;    // far
+            uint32_t thread; // far: the caller's slot, and the low bits of its count of calls
+            uint32_t seq;    // far: the high bits of that count, and REPLY_SEND
         };
 
-        // THE WIRE WIDTH OF A REPLY SEQUENCE, and the ONE conversion to it: the publisher,
-        // the validator and the selftest forge all take their sequence from here, so the
-        // width cannot be changed at one site and left standing at another.
-        //
-        // This is the WHOLE of Thread::call_seq, so no retry count aliases a live call: the
-        // sequence comes round again only once the caller has wrapped its own field. A peer
-        // that REPLAYS a tag it kept still aliases, and always will: the validation defends a
-        // node against a MALFORMED peer and not a hostile one.
-        //
-        // NOT the width the local arm validates. A CAP_REPLY carries its sequence in the
-        // spare bits beside CapType and CapRights, which hold 8 (KCAP_REPLY_SEQ_BITS), so
-        // cap_reply_thread takes the width it must compare as an argument and both arms run
-        // the one body.
-        constexpr uint32_t REPLY_SEQ_MASK = 0xFFFFu;
-
-        constexpr uint16_t reply_seq(uint32_t seq)
-        {
-            return static_cast<uint16_t>(seq & REPLY_SEQ_MASK);
-        }
-
-        // A SEND's route, in the half of `seq` reply_seq leaves out: the calling node's writing,
-        // read by the serving node's landing alone, which then installs no reply capability and
+        // A SEND's route, in the one bit of the count the tag gives up: the calling node's writing,
+        // read by the serving node's landing alone, which then discloses no reply address and
         // answers the record with the count its receiver took. A malformed peer flipping it costs
         // its own caller alone.
-        constexpr uint32_t REPLY_SEND = 1u << 16;
-        static_assert((REPLY_SEND & REPLY_SEQ_MASK) == 0u,
-                      "the send route must sit outside the sequence the reply validates");
+        constexpr uint32_t REPLY_SEND = 1u << 31;
+
+        constexpr ReplyTag reply_tag(kos_reply_t call_id)
+        {
+            return ReplyTag{static_cast<uint32_t>(call_id),
+                            static_cast<uint32_t>(call_id >> 32) & ~REPLY_SEND};
+        }
 
         // ATOMIC BECAUSE A TAKE VALIDATES THEM AND THEN SPENDS THEM, and a producer that
         // rewrites a slot it wrongly believes free may land between the two: a plain field lets
@@ -241,10 +228,9 @@ namespace kickos
         constexpr uint32_t REPLY_FAULTED = 2u;
         static_assert(REPLY_FAULTED != KOS_BADGE_NONE and REPLY_FAULTED != REPLY_REFUSED,
                       "a fault is neither an answer nor a refusal");
-        // A reply's badge where the receiver the call met holds its bound of reply capabilities, or
-        // took no metadata: the caller is answered -KOS_EMFILE, or -KOS_ENOTSUP, as a local one is.
-        constexpr uint32_t REPLY_NO_ROOM = 3u;
-        constexpr uint32_t REPLY_NO_CALLS = 4u;
+        // A reply's badge where the receiver the call met took no metadata: the caller is answered
+        // -KOS_ENOTSUP, as a local one is.
+        constexpr uint32_t REPLY_NO_CALLS = 3u;
 
         // A CALL ring is split into LANES, one per port the partition names its receiving node,
         // each owning an equal power-of-two run of the ring's slots with a head and a tail of its
@@ -448,15 +434,15 @@ namespace kickos
         //
         // `gen` counts the deaths of this slot's record. The record IS the ring slot,
         // and the resynchronisation in depth_ok is the one path
-        // that frees one whose capability is still live; the generation bump is the only thing
-        // that invalidates it there. The table slot is keyed by ring position, so without the
-        // count that holder's token would name the slot's NEXT tenant and would answer a
-        // stranger's caller and release a stranger's slot.
+        // that frees one a server still keeps the address of; the generation bump is the only
+        // thing that invalidates it there. The table slot is keyed by ring position, so without
+        // the count that address would name the slot's NEXT tenant and would answer a stranger's
+        // caller and release a stranger's slot.
         struct Inbound
         {
             ReplyTag tag;
             uint32_t badge; // the caller's, as its slot carried it
-            uint32_t gen; // a token carries its low 16 bits, a far reply capability all 32
+            uint64_t gen; // a token carries its low 16 bits, a reply address its low 48
             uint8_t from;
             uint8_t slot;
             uint8_t live;
@@ -480,12 +466,14 @@ namespace kickos
             // The deferred answer's badge word: KOS_BADGE_NONE or a REPLY_* word.
             // Meaningless unless pending.
             uint8_t word;
+            // The one thread that may answer, its pool slot plus one: 0 until a receive landed the
+            // call, and once the record is dead or pending.
+            uint8_t taker;
         };
 
         // Seat a record for a held call and answer a TOKEN for it, or FAR_RECORD_NONE where the
         // table has none free. Kernel only, from the doorbell service. The token is the record's
-        // generation in its upper half and the flat table index in its lower, the encoding
-        // kickos::ThreadPool::far_reply_handle carries through a reply capability.
+        // generation in its upper half and the flat table index in its lower.
         constexpr uint32_t FAR_RECORD_NONE = 0xFFFFFFFFu;
         uint32_t inbound_seat(uint32_t from, uint32_t slot, ReplyTag const& tag, uint32_t badge);
 
@@ -493,13 +481,21 @@ namespace kickos
         // table, a free record, or a record whose generation has moved past this token's.
         Inbound const* inbound_at(uint32_t token);
 
-        // The whole generation of the record `token` indexes, whether or not it still names it:
-        // every death moves it. 0 for an index outside the table.
-        uint32_t inbound_generation(uint32_t token);
+        // Makes the record `token` names `taker`'s to answer, a pool slot plus one, and answers its
+        // reply address: KOS_REPLY_NONE over a token naming nothing.
+        kos_reply_t inbound_take(uint32_t token, uint8_t taker);
+
+        // The token of the record `reply_to` names, an address with REPLY_FAR in its low byte, or
+        // FAR_RECORD_NONE where `taker` owes no answer of that address.
+        uint32_t inbound_of(kos_reply_t reply_to, uint8_t taker);
+
+        // The token of a record of this node that `taker` still owes an answer, or
+        // FAR_RECORD_NONE. O(the records of this node).
+        uint32_t inbound_owed_by(uint8_t taker);
 
         // Free the record `token` names WITHOUT answering and WITHOUT releasing its call slot.
-        // For the one path that seats a record and then cannot hand anyone a capability for it:
-        // the slot is the caller's answer and stays the taker's to release.
+        // For a path that seats a record and then can hand it to nobody: the slot is the caller's
+        // answer and stays the taker's to release.
         void inbound_forget(uint32_t token);
 
         // Send `payload` as the reply the record `token` names, release its call slot, and
@@ -508,7 +504,7 @@ namespace kickos
         // by then and its caller is gone, so nothing is sent and nothing is released.
         //
         // A REFUSED PUBLICATION IS COUNTED (KOS_AMP_COUNT_REPLY_UNSENT) AND ITS CALLER IS STILL
-        // ANSWERED. The answer's BYTES cannot be remade from here, the reply capability being spent, so
+        // ANSWERED. The answer's BYTES cannot be remade from here, the reply address being spent, so
         // what outlives the refusal is the obligation alone: the record is left pending with
         // its call slot held, and node_service publishes an empty answer for it once that ring
         // is believable again. The payload is NOT retained: that would make the kernel the
@@ -518,7 +514,7 @@ namespace kickos
         // peer read a ring it has stopped reading.
         void inbound_reply(uint32_t token, void const* payload, uint32_t len);
 
-        // Answer the record `token` names `word`: REPLY_REFUSED, REPLY_NO_ROOM or REPLY_NO_CALLS.
+        // Answer the record `token` names `word`: REPLY_REFUSED or REPLY_NO_CALLS.
         void inbound_refuse(uint32_t token, uint32_t word);
 
         // Answer the record `token` names REPLY_FAULTED.

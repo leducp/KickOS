@@ -796,18 +796,19 @@ namespace kickos
         return access_copy(dspace, dst, sspace, src, n);
     }
 
-    // `out` == 0 is an info-less recv, which answers true. KCAP_INVALID marks a plain send
-    // and a real handle marks a call.
+    // `out` == 0 is an info-less recv, which answers true. KOS_REPLY_NONE marks a plain send
+    // and an address a call.
     [[gnu::hot]]
-    bool write_recv_info(UserOwner ospace, uintptr_t out, uint32_t badge, uint32_t reply_cap)
+    bool write_recv_info(UserOwner ospace, uintptr_t out, uint32_t badge, kos_reply_t reply_to)
     {
         if (out == 0)
         {
             return true;
         }
         kos_recv_info info;
+        info.reply_to = reply_to;
         info.badge = badge;
-        info.reply_cap = reply_cap;
+        info.rsv0 = 0u;
         return kaccess_to_user(ospace, out, &info, sizeof(info));
     }
 #if KICKOS_HAVE_ASPACE

@@ -280,11 +280,11 @@ int kos_amp_count(uint32_t node, uint32_t which, uint32_t* out);
 // after the payload landed answers the same, and the message is lost.
 // See docs/reference/ipc-call-reply.md for partial-copy behavior.
 int32_t kos_send(kos_cap_t ep, void const* buf, size_t len, kos_monotonic_t until);
-// Receive through kos_reply_recv with KOS_CAP_NONE as the reply capability.
+// Receive through kos_reply_recv with KOS_REPLY_NONE as the reply address.
 
 // Synchronous call/reply. Delivers `send_len` request bytes and blocks until the server
-// replies into the SAME buffer, in place, up to `recv_cap`; a one-shot reply cap is minted
-// in the server's recv info. The call gives up at `until`, and the deadline bounds the WHOLE
+// replies into the SAME buffer, in place, up to `recv_cap`; the server's recv info carries
+// the call's reply address. The call gives up at `until`, and the deadline bounds the WHOLE
 // call, both phases: the wait for a server to take the request AND the wait for its reply. A far
 // endpoint's call first waits, within that deadline, for a slot of its port's share of the peer's
 // call ring while that share is full, and with no deadline for as long as it stays full, as
@@ -295,12 +295,11 @@ int32_t kos_send(kos_cap_t ep, void const* buf, size_t len, kos_monotonic_t unti
 // that gives up before a receiver took its request withdraws it, as a local one does.
 // -> reply bytes (>= 0), or a negative -KOS_E*: EINVAL (request > KOS_EP_MSG_MAX), EFAULT (bad
 // buffer), EBADF/EACCES (bad cap / no SIGNAL), ECONNREFUSED (the endpoint is dead for good,
-// whatever the deadline: nothing sent), EPIPE (the server died holding the request), EMFILE (the
-// SERVER's cap table is full, so the reply cap cannot be minted), ENOTSUP (server took an info-less
-// recv, so it hosts no calls), EAGAIN (KOS_POLL, which a call always waits under: nothing sent),
-// ETIMEDOUT (any other deadline passed and NO reply was received) or ECANCELED (the caller was
+// whatever the deadline: nothing sent), EPIPE (the server died holding the request), ENOTSUP
+// (server took an info-less recv, so it hosts no calls), EAGAIN (KOS_POLL, which a call always
+// waits under: nothing sent), ETIMEDOUT (any other deadline passed and NO reply was received) or ECANCELED (the caller was
 // cancelled while it waited). A request already taken by a server stays
-// taken: its eventual kos_reply gets -KOS_ESRCH and the reply cap is consumed there. Nothing is
+// taken: its eventual kos_reply gets -KOS_ESRCH and reaches no later call. Nothing is
 // retried and no bytes land in the buffer after a timeout returns.
 // The reply is in `buf` once the call returns, and is promised there no earlier, whatever kos_reply
 // answered the server. Until then `buf` is the call's: another thread that reads it may still see
@@ -316,27 +315,35 @@ int32_t kos_call(kos_cap_t ep, void* buf, size_t send_len, size_t recv_cap,
 int32_t kos_call_generic(kos_cap_t ep, void* buf, size_t send_len, size_t recv_cap,
                          kos_monotonic_t until);
 
-// Complete the call named by `reply_cap` (from kos_recv_info.reply_cap): copy `len` reply
-// bytes to the parked caller and wake it. The cap is ONE-SHOT, consumed here; a server loop
-// must reply or kos_handle_close it on EVERY path, else the caller parks forever.
+// Answer the call `reply_to` names (kos_recv_info.reply_to): copy `len` reply bytes to the parked
+// caller and wake it. Only the thread that received the call can answer it. A server may keep as
+// many addresses as it likes and answer them in any order; each caller lends it its priority until
+// it is answered or gives up. The kernel puts no bound on them: a server that wants one stops
+// receiving, and later callers wait in the kernel's queue.
+// To refuse a call, answer it with an error of your own protocol. A request dropped without an
+// answer leaves a caller under KOS_NEVER parked until the server dies, which answers it -KOS_EPIPE.
 // 0 does not say the bytes are in the caller's buffer: they are once its kos_call returns, and may
 // never be where the caller is killed before that.
-// -> 0, or a negative -KOS_E*: EBADF (bad / non-reply cap), EFAULT (bad reply buffer),
-// ESRCH (the caller is already gone, aborted or its slot reused; cap consumed anyway).
-int kos_reply(kos_cap_t reply_cap, void const* buf, size_t len);
+// -> 0, or a negative -KOS_E*: EFAULT (bad reply buffer; the caller is answered -KOS_EFAULT), or
+// ESRCH (no call of that address waits for this thread: it was answered, timed out or died, or
+// the number never was an address; nothing is touched). A caller on another node that gave up is not
+// seen from here: its reply answers 0, and its own node drops it.
+int kos_reply(kos_reply_t reply_to, void const* buf, size_t len);
 // Reply and receive using one buffer. lens packs reply_len and recv_cap.
-// KOS_CAP_NONE skips the reply. Returns received bytes, -KOS_ENOTIFY for an
+// KOS_REPLY_NONE skips the reply. Returns received bytes, -KOS_ENOTIFY for an
 // accepted IRQ without a message, or -KOS_E*: -KOS_EAGAIN under KOS_POLL with nothing to receive,
 // -KOS_ETIMEDOUT for any other deadline that passed with none, -KOS_ECANCELED, EINVAL (`opts`
 // misaligned, an undefined flag or `rsv0` not 0), EFAULT (`opts` or `buf` out of reach, or a copy
 // refused), EBADF/EACCES (bad endpoint cap / no WAIT), EPERM (`opts->notify` accepts a line claimed on
 // a core the caller is not pinned to) or, on an AMP node, EPIPE (a far call whose slot a
-// resynchronisation took back while it was being received). Reply errors EBADF and EFAULT abort
-// receiving; ESRCH allows it because that transaction has already ended.
-// A null `opts` is a reply with no receive, answered as kos_reply answers. On a received
-// message and on -KOS_ENOTIFY, `opts->notify` holds exactly the bits consumed, 0 for none; a
-// bit it could not report stays pending (struct kos_reply_recv_opts).
-int kos_reply_recv(kos_cap_t reply_cap, void* buf, uintptr_t lens,
+// resynchronisation took back while it was being received). A reply's EFAULT aborts
+// receiving; its ESRCH does not, that call having ended already, and is not reported.
+// A null `opts` is a reply with no receive, answered as kos_reply answers.
+// `opts->notify` is written 0 before anything else is done and can be read after EVERY return but
+// one that refuses `opts` itself: it holds exactly the bits this call consumed. A message, a call
+// included, can come back TOGETHER with bits, so look at both. A bit it could not report stays
+// pending (struct kos_reply_recv_opts).
+int kos_reply_recv(kos_reply_t reply_to, void* buf, uintptr_t lens,
                    struct kos_reply_recv_opts* opts);
 
 // Wait until the console driver holding this thread's stdout has written every byte sent to it

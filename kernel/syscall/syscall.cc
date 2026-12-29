@@ -927,15 +927,15 @@ uint64_t syscall_body(uintptr_t nr,
         }
         case KOS_SYS_REPLY_RECV:
         {
+            kos_reply_t const reply_to =
+                kos_u64_join(static_cast<uint32_t>(a0), static_cast<uint32_t>(a4));
             // A null opts is a reply alone, which never blocks the replier, so
             // endpoint_reply's own lock covers the whole job.
             if (a3 == 0)
             {
-                return static_cast<uint64_t>(
-                    endpoint_reply(static_cast<uint32_t>(a0), a1, kos_call_lens_send(a2)));
+                return static_cast<uint64_t>(endpoint_reply(reply_to, a1, kos_call_lens_send(a2)));
             }
-            return static_cast<uint64_t>(endpoint_reply_recv(static_cast<uint32_t>(a0), a1, a2,
-                                                             a3));
+            return static_cast<uint64_t>(endpoint_reply_recv(reply_to, a1, a2, a3));
         }
         case KOS_SYS_CPU_CLOCK_SET:
         {

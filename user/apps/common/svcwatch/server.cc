@@ -18,15 +18,15 @@ int main(int, char**)
     while (true)
     {
         uint32_t msg = 0u;
-        opts.info.reply_cap = KOS_CAP_NONE;
-        int32_t const n = kos_reply_recv(KOS_CAP_NONE, &msg, kos_call_lens_pack(0u, sizeof(msg)), &opts);
-        if (n < 0 or opts.info.reply_cap == KOS_CAP_NONE)
+        opts.info.reply_to = KOS_REPLY_NONE;
+        int32_t const n = kos_reply_recv(KOS_REPLY_NONE, &msg, kos_call_lens_pack(0u, sizeof(msg)), &opts);
+        if (n < 0 or opts.info.reply_to == KOS_REPLY_NONE)
         {
             continue;
         }
         uint32_t const asked = msg;
         msg = told;
-        (void)kos_reply(opts.info.reply_cap, &msg, sizeof(msg));
+        (void)kos_reply(opts.info.reply_to, &msg, sizeof(msg));
         if (asked == 0u)
         {
             continue;

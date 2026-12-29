@@ -22,7 +22,7 @@ namespace selftest
     {
         struct kos_reply_recv_opts opts;
         kos_reply_recv_opts_init(&opts, ep, KOS_RECV_NO_INFO, after_us(STALL_TOLERANT_US));
-        return kos_reply_recv(KOS_CAP_NONE, rep, kos_call_lens_pack(0, len), &opts)
+        return kos_reply_recv(KOS_REPLY_NONE, rep, kos_call_lens_pack(0, len), &opts)
                == static_cast<int>(len);
     }
 

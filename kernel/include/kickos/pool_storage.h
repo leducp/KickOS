@@ -196,9 +196,6 @@ namespace kickos
         static_assert(Threads >= 1 and Threads <= KICKOS_THREAD_SLOT_CEILING,
                       "the thread pool holds root's slot and stays within the thread-slot "
                       "ceiling that Task::refcount and the lock id are sized for");
-        static_assert(Threads < ThreadPool::FAR_REPLY_BASE,
-                      "the thread pool reaches into the reply-record band, so a far reply "
-                      "capability could resolve to a local thread");
         static_assert(Tasks >= 2,
                       "the task pool must seat idle's task and root's, which boot cannot refuse");
         static_assert(Tasks <= KICKOS_TASK_SLOT_CEILING and KICKOS_TASK_SLOT_CEILING < UINT8_MAX,

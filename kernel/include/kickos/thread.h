@@ -15,17 +15,12 @@
 #include <kickos/lock_id.h>
 #include <kickos/mpuset.h>
 #include <kickos/pools.h>
+#include <kickos/reply.h>
 #include <kickos/notify.h> // KOS_NOTIFY_UNBOUND, and the Notification the wait edge names
 #include <kickos/slotpool.h> // the handle codec, slot_index_of
 #include <kickos/task.h>
 
-#include <kickos/sys/abi.h> // KOS_THREAD_NONE, KOS_AMP_RING_SLOTS
-
-// The partition's width, which the reply-record band below is sized by. A standalone TU has no
-// board config, and one node is the width at which no record crosses a kernel boundary.
-#ifndef KICKOS_AMP_NODES
-#define KICKOS_AMP_NODES 1
-#endif
+#include <kickos/sys/abi.h> // KOS_THREAD_NONE, KOS_EP_MSG_MAX
 #include <kickos/sys/atomic.h>
 #include <kickos/held.h>
 
@@ -197,6 +192,11 @@ namespace kickos
         // bit, written as the two above under IrqLock.
         uint8_t console_kept : 1 = 0;
 
+        // This thread's addressable capacity, 0 when it holds no run: root's the init's width,
+        // another's its task's declared width or the one its spawn asked, so no reader may assume
+        // one. In the padding before `id`.
+        uint8_t cap_width = 0;
+
         // Assigned in thread_create (KICKOS_TID_* above); 0 is idle-only after wrap.
         uint16_t id = 0;
 
@@ -210,7 +210,7 @@ namespace kickos
         // Set where a slay claim rebuilds the context, or at the top of exit_current, and never
         // cleared: this thread is on its way into its own capability teardown. `state` cannot
         // serve as the marker, the sweep releasing IrqLock between chunks. Gates the
-        // cross-thread reply mint and the wake-during-teardown switch deferral, which is
+        // take of a call by it and the wake-during-teardown switch deferral, which is
         // priority-conditional: sched::wake admits a strictly higher peer.
         bool dying = false;
         // Count of CAP_IRQ entries in this thread's table; cap_teardown's pre-pass is the only
@@ -263,6 +263,10 @@ namespace kickos
         // its four bytes.
         uint32_t authority = 0;
         uint64_t slice_deadline_ns = 0;
+        // The reply address of this thread's latest call (kickos/reply.h), moved on by each call
+        // before it is delivered. It belongs to the SLOT: a zeroing for the next occupant keeps it,
+        // or an address a server kept would name that occupant's calls.
+        kos_reply_t call_id = 0;
 
         void* stack_base = nullptr;
         size_t stack_size = 0;
@@ -322,12 +326,10 @@ namespace kickos
         };
         IpcDesc ipc = {};
 
-        // Valid while parked in a kos_call. call_rx_cap is the reply capacity in place; call_seq
-        // is bumped per call and its low 8 bits ride the minted reply cap as the one-shot
-        // late-reply ABA guard. Written by the caller before parking and by the popper/replier
-        // under IrqLock, single-writer at every stage.
-        size_t call_rx_cap = 0;
-        uint16_t call_seq = 0;
+        // The reply capacity in place, valid while parked in a kos_call. Written by the caller before
+        // parking and by the popper under IrqLock, single-writer at every stage.
+        uint16_t call_rx_cap = 0;
+        static_assert(KOS_EP_MSG_MAX <= UINT16_MAX, "a reply capacity must fit call_rx_cap");
         // One bitfield byte, and it has to stay one: the four bytes here are saturated against
         // `wait_obj`'s alignment, so a separate byte for a flag would cost every TCB four.
         // CallState spends two bits; the console's flags take spare ones without growing any TCB.
@@ -374,10 +376,9 @@ namespace kickos
         // block/unblock sites.
         WordRecord* held_list = nullptr;
 
-        // Callers parked in CALL_REPLY_WAIT on a reply cap THIS thread holds: one entry per live
-        // CAP_REPLY in its table, linked through the caller's own `link`. The donor enumeration
-        // for thread_effective_prio. The reply, close and teardown arms all empty it, so a dying
-        // server never strands a donor.
+        // Callers parked in CALL_REPLY_WAIT for a reply from THIS thread, linked through the caller's
+        // own `link`: as many as the server keeps unanswered. The donor enumeration for
+        // thread_effective_prio, and what cap_teardown answers -KOS_EPIPE.
         HeadList reply_waiters;
 
         // Its task's member list (task_member_join), and its spawner slot's `children`. `reclaim`
@@ -399,13 +400,6 @@ namespace kickos
         // is 0, so the thread_create kmemset leaves it EMPTY and not "slot 0": a thread whose
         // list was never threaded refuses every mint.
         uint16_t cap_free_head = KCAP_FREE_NONE;
-        // This thread's addressable capacity, 0 when it holds no run: root's the init's width,
-        // another's its task's declared width or the one its spawn asked, so no reader may assume
-        // one.
-        uint16_t cap_width = 0;
-        // Live inbound CAP_REPLY entries, bounded by KICKOS_CAP_REPLY_MAX. Keep the uint16_t
-        // group CONTIGUOUS after `caps`.
-        uint16_t cap_reply_live = 0;
         // Endpoints where ep->server == this thread, chained through Endpoint::next_served
         // (endpoint.h). The SEND_WAIT donor enumeration for thread_effective_prio, which runs
         // interrupt-masked and may walk neither the capability table nor the endpoint pool.
@@ -497,15 +491,10 @@ namespace kickos
     // target.
     constexpr size_t thread_scalar_bytes()
     {
-        size_t bytes = 148;
+        size_t bytes = 152;
         if (sizeof(void*) == 8)
         {
             bytes = 232;
-        }
-        // cap_width + cap_reply_live, which a 64-bit TCB holds in tail padding it has anyway.
-        if (sizeof(void*) == 4)
-        {
-            bytes = bytes + 2 * sizeof(uint16_t);
         }
 #if KICKOS_KERNEL_CORES > 1
         // Thread::affinity and the core bytes after it. The RXv3 figure is derived from the
@@ -564,12 +553,10 @@ namespace kickos
     }
 
     // Return t's run to the slab and clear everything that travels with it: a stale width
-    // answers thread_cap_capacity for a table that no longer exists, and a stale reply count
-    // makes the slot's next occupant refuse its first caller. Caller holds IrqLock.
+    // answers thread_cap_capacity for a table that no longer exists. Caller holds IrqLock.
     inline void thread_cap_release(Thread* t)
     {
         cap_slab_detach(t->caps, &t->cap_free_head, &t->cap_width);
-        t->cap_reply_live = 0;
     }
 
     // Whether `t`'s slay claim is still OUTSTANDING: it has been slain, or its fault deferred,
@@ -646,7 +633,7 @@ namespace kickos
         // capacity travel with it: a run seated without its head refuses every mint.
         CapEntry** cap_dir = nullptr;
         uint16_t cap_free_head = KCAP_FREE_NONE;
-        uint16_t cap_width = 0;
+        uint8_t cap_width = 0;
 #if KICKOS_MEMORY_ENFORCED and KICKOS_HAVE_MPU and not KICKOS_HAVE_ASPACE
         // The region set staged and judged for this thread: thread_regions_stage for a spawn,
         // thread_regions_boot for idle and root. thread_create seats it as staged.
@@ -684,48 +671,9 @@ namespace kickos
         static_assert(handle_index(KOS_THREAD_NONE) == HANDLE_INDEX_MASK,
                       "KOS_THREAD_NONE must carry the reserved all-ones index");
 
-        // A far caller's reply record is named through a band of indices this pool never seats:
-        // a reply capability for a peer's caller is an ordinary CAP_REPLY whose handle index
-        // lies here, the reservation KOS_THREAD_NONE already makes for one index widened to one
-        // record per held call slot.
-        //
-        // Squared in the node count: under the shared image this kernel serves every node of
-        // the partition, so a record is keyed by the RECEIVING node as well as the sending one.
-        static constexpr uint32_t FAR_REPLY_RECORDS =
-            static_cast<uint32_t>(KICKOS_AMP_NODES) * static_cast<uint32_t>(KICKOS_AMP_NODES)
-            * KOS_AMP_RING_SLOTS;
-        static constexpr uint32_t FAR_REPLY_BASE = HANDLE_INDEX_MASK - FAR_REPLY_RECORDS;
-
-        // cap_reply_thread refuses an index at or above `next`, so a band handle resolves to no
-        // thread only while the pool stays below the band. A pool grown into it stops
-        // discriminating silently, on the one path where a mistake completes a stranger's call.
-        // The band lies below the all-ones index and the boot kill tag, so this bound is theirs
-        // too: KOS_THREAD_NONE stays unmintable by ANY generation, and no slot's tag is idle's.
-        static_assert(KICKOS_THREAD_SLOT_CEILING < FAR_REPLY_BASE,
-                      "the thread pool reaches into the reply-record band, so a far reply "
-                      "capability could resolve to a local thread, or the pool would seat the "
-                      "index KOS_THREAD_NONE reserves");
-
-        // The generation half carries the RECORD's own, not the capability's. A ring
-        // resynchronisation destroys the slot a record IS while the capability naming it is
-        // still live, and the table slot is reseated by the next call to land there, so the
-        // window layer compares this half. Only the index half is a range check, which is why
-        // far_reply_is masks to it.
-        static constexpr uint32_t far_reply_handle(uint32_t record)
-        {
-            return handle_pack(handle_gen(record), FAR_REPLY_BASE + handle_index(record));
-        }
-
-        static constexpr bool far_reply_is(uint32_t handle)
-        {
-            uint32_t const index = handle_index(handle);
-            return index >= FAR_REPLY_BASE and index < FAR_REPLY_BASE + FAR_REPLY_RECORDS;
-        }
-
-        static constexpr uint32_t far_reply_record(uint32_t handle)
-        {
-            return handle_pack(handle_gen(handle), handle_index(handle) - FAR_REPLY_BASE);
-        }
+        static_assert(KICKOS_THREAD_SLOT_CEILING < HANDLE_INDEX_MASK,
+                      "a slot would seat the index KOS_THREAD_NONE reserves, or carry idle's kill "
+                      "tag");
 
         // Kill-gate identity, DERIVED from the slot index. KILL_TAG_BOOT names idle and only
         // idle, the one TCB outside the pool: every other thread, root included, has a slot and
@@ -764,12 +712,6 @@ namespace kickos
         }
 
         int next = 0;
-
-        // A CAP_REPLY carries this handle in CapEntry::obj, whole and unmasked (cap.h). At
-        // 16 + 16 the fit is EXACT: a widening would truncate the GENERATION from the top and
-        // collapse cap_reply_caller's late-reply guard with nothing at runtime to report it.
-        static_assert(INDEX_BITS + 8 * sizeof(uint16_t) <= 8 * sizeof(CapEntry::obj),
-                      "a thread handle no longer fits CAP_REPLY's obj word");
 
         // Free list of reclaimed kernel-default stacks: a SINGLE size class
         // (KICKOS_USER_STACK_SIZE), so it cannot fragment and the link lives in the dead block

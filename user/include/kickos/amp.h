@@ -98,9 +98,9 @@ static inline uint32_t kos_amp_entry_port(uint32_t i)
 // Root's capability for `port` of `node`, or KOS_CAP_NONE where the partition names no such
 // crossing.
 //
-// A LOCAL entry answers an endpoint to RECEIVE on (kos_reply_recv with KOS_CAP_NONE as the
-// reply cap); a far entry answers one to CALL (kos_send / kos_call). kos_amp_port_is_local says which, and a caller that does
-// not care need not ask.
+// A LOCAL entry answers an endpoint to RECEIVE on (kos_reply_recv with KOS_REPLY_NONE); a far
+// entry answers one to CALL (kos_send / kos_call). kos_amp_port_is_local says which, and a caller
+// that does not care need not ask.
 static inline kos_cap_t kos_amp_port(uint32_t node, uint32_t port)
 {
     static const uint8_t k_node[KOS_AMP_PORT_COUNT] = {KICKOS_AMP_PORT_NODE_LIST};

@@ -54,12 +54,12 @@ namespace
         struct kos_reply_recv_opts opts = {};
         opts.ep = child_cap(0);
         opts.until = KOS_NEVER;
-        int const n = kos_reply_recv(KOS_CAP_NONE, buf, kos_call_lens_pack(0, sizeof(buf)), &opts);
+        int const n = kos_reply_recv(KOS_REPLY_NONE, buf, kos_call_lens_pack(0, sizeof(buf)), &opts);
         peek();
         g_ran = true;
-        if (n >= 0 and opts.info.reply_cap != KOS_CAP_NONE)
+        if (n >= 0 and opts.info.reply_to != KOS_REPLY_NONE)
         {
-            (void)kos_reply(opts.info.reply_cap, buf, 0);
+            (void)kos_reply(opts.info.reply_to, buf, 0);
         }
     }
 

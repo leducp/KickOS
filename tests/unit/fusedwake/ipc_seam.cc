@@ -83,13 +83,13 @@ namespace kickos
         return true;
     }
 
-    bool write_recv_info(UserOwner ospace, uintptr_t out, uint32_t badge, uint32_t cap)
+    bool write_recv_info(UserOwner ospace, uintptr_t out, uint32_t badge, kos_reply_t reply_to)
     {
         if (out == 0)
         {
             return true;
         }
-        kos_recv_info const info{badge, cap};
+        kos_recv_info const info{reply_to, badge, 0u};
         return kaccess_to_user(ospace, out, &info, sizeof(info));
     }
 }

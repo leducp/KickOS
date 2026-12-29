@@ -194,15 +194,11 @@ namespace kickos
     // A waiter leaves the record it parked on: its last waiter frees it. Caller holds IrqLock.
     void word_waiter_left(WordRecord* m);
 
-    // Link/unlink a CALL_REPLY_WAIT caller on the server's reply-donor list. Must be
-    // called at every reply-cap mint site and at every site that consumes a CAP_REPLY
-    // entry, or the list and the table entries drift apart. Caller holds IrqLock.
+    // Puts `caller`, parked in CALL_REPLY_WAIT, on the list of those `server` owes a reply, where
+    // it lends its priority, and takes it off: O(1) both. The wait edge moves with the list: a
+    // thread is on it exactly while its wait_server() is `server`. Caller holds IrqLock.
     void reply_donor_park(Thread* server, Thread* caller);
-    // False means `caller` was not on this server's list and nothing was touched: a stale reply
-    // cap can resolve to a caller parked on a different server. A false return forbids every
-    // step that follows an unpark (delivering into the caller's buffer, writing its wait_result
-    // or call_state, waking it): the caller is still parked there and `link` is that list's.
-    bool reply_donor_unpark(Thread* server, Thread* caller);
+    void reply_donor_unpark(Thread* caller);
 
     // The only writers of Endpoint::server on a live endpoint, keeping that field and the
     // server's served-endpoint chain in step; endpoint_create seats both itself. set()
@@ -223,7 +219,8 @@ namespace kickos
     // on, and, once that task has ended, every thread parked on a notification bit a watch on its
     // death raises. Never a restore-to-base: a mutex unlock mid-transaction must not
     // deflate a live call donation. Every term is O(donors) and none is bounded by a configured
-    // pool capacity, and this runs interrupt-masked on every mutex unlock, reply and close.
+    // pool capacity: the callers a server keeps unanswered are one. It runs interrupt-masked on
+    // every mutex unlock, reply and close.
     // Caller holds IrqLock.
     uint8_t thread_effective_prio(Thread* t);
 }

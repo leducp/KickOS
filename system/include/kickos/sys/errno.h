@@ -21,7 +21,7 @@ enum kos_errno
 {
     KOS_EPERM = 1,       // privilege or authority denied, or not the owner
     KOS_ENOENT = 2,      // no such name: a program or a declared instance
-    KOS_ESRCH = 3,       // reply target gone: a one-shot reply cap's caller is stale (aborted/reused)
+    KOS_ESRCH = 3,       // no such caller: no call of that reply address waits for this thread
     KOS_EIO = 5,         // input/output error: a device or its controller failed the transfer
     KOS_ENXIO = 6,       // no such device or address: nothing answers there
     KOS_EBADF = 9,       // handle names nothing valid: bad index, empty, stale gen, wrong type
@@ -32,7 +32,7 @@ enum kos_errno
     KOS_EFAULT = 14,     // user buffer/pointer not owned by the caller (isolation reject)
     KOS_EBUSY = 16,      // resource held/in-use: a polled lock or join, a claim of an owned line
     KOS_EINVAL = 22,     // malformed argument: bad prio/stack/mask/count/irq line/alignment/size
-    KOS_EMFILE = 24,     // capability table full; kos_call refers to the server's table
+    KOS_EMFILE = 24,     // capability table full
     KOS_EPIPE = 32,      // the server died holding the request, or a far node could not take it
     KOS_EDEADLK = 35,    // self/recursive lock, a cycle-closing lock, a join of oneself
     KOS_ENOSYS = 38,     // syscall or architecture backend unavailable

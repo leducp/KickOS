@@ -141,7 +141,7 @@ another test red, or the entry says what is lost.
 What the steps M11.8.6 to M11.9.3 of `roadmap.md` still have to settle.
 
 - [ ] **M11.9.1:**
-      - A reply capability lives in the task's table, and only the thread that received the call may use it.
+      - Only the thread that received a call may answer it. A reply by another thread of its task is this step's.
       - The death of one thread still answers its open call and leaves the endpoints it serves.
       - The invariants on device windows, on capabilities per thread and on the authority word change, with
         the pages that explain them.
@@ -288,8 +288,9 @@ What the steps M11.8.6 to M11.9.3 of `roadmap.md` still have to settle.
       retry. Add a word the IRQ thread wakes once it has made room, and park on it.
 - [ ] **`KOS_UART_DRAIN` holds the console service for the whole flush bound.**
       `user/include/kickos/sys/console_service.h` runs the flush inline, so one drain (about 200 ms on
-      USB CDC with no reading host) parks every other client, and any write holder can repeat it. Keep
-      the reply capability, keep receiving, and answer once drained or at the bound.
+      USB CDC with no reading host) parks every other client, and any write holder can repeat it. A server
+      may keep a call's reply address and go on receiving: keep the drain's, and answer it once the ring
+      is drained or at the bound.
 
 ## C library and C++ runtime
 

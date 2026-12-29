@@ -1374,15 +1374,14 @@ namespace
         EXPECT_EQ(TAG_CARRIED.seq, back.slot[0].tag.seq);
     }
 
-    // THE VALIDATED REPLY SEQUENCE IS THE WHOLE OF Thread::call_seq. Narrower and a caller's
-    // 256th retry brings the sequence round again while it still holds the tag, so a late
-    // reply lands on a call the caller has already given up on.
-    TEST_F(AmpWindow, a_reply_sequence_carries_the_whole_callers_field)
+    // Every bit of a caller's call id but the top one, which a send's route takes, crosses: a
+    // narrower tag lets a caller's own later call read a late answer.
+    TEST_F(AmpWindow, a_reply_tag_carries_the_whole_call_id)
     {
-        EXPECT_EQ(0xFFFFu, amp::REPLY_SEQ_MASK);
-        EXPECT_EQ(0x1234u, amp::reply_seq(0xABCD1234u));
-        // The bits a narrower width would drop, which is what makes two calls alias.
-        EXPECT_NE(amp::reply_seq(0x0034u), amp::reply_seq(0x1234u));
+        constexpr kos_reply_t ID = 0x123456789ABCDEF0ull;
+        EXPECT_EQ(amp::reply_tag(ID).thread, 0x9ABCDEF0u);
+        EXPECT_EQ(amp::reply_tag(ID).seq, 0x12345678u);
+        EXPECT_EQ(amp::reply_tag(~KOS_REPLY_NONE).seq & amp::REPLY_SEND, 0u);
     }
 
     // A NODE THE PARTITION DOES NOT HOLD HAS NO CORE, and the answer says so rather than
@@ -1817,7 +1816,7 @@ namespace
         // it to the peer would let a later call land on it with that obligation standing.
         EXPECT_NE(amp::ring_for(amp::Class::CALL, NODE_A, NODE_B).head.v[0].load(),
                   amp::ring_for(amp::Class::CALL, NODE_A, NODE_B).tail.v[0].load());
-        // The token dies either way: the reply capability was spent to reach the publication.
+        // The token dies either way: the reply address was spent to reach the publication.
         EXPECT_EQ(nullptr, amp::inbound_at(token));
     }
 

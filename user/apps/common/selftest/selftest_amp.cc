@@ -241,7 +241,7 @@ namespace selftest
         char rbuf[AMP_FAR_LEN];
         struct kos_reply_recv_opts fo;
         kos_reply_recv_opts_init(&fo, eps[first], KOS_RECV_NO_INFO, after_us(STALL_TOLERANT_US));
-        TAP_CHECK(kos_reply_recv(KOS_CAP_NONE, rbuf, kos_call_lens_pack(0, sizeof(rbuf)), &fo)
+        TAP_CHECK(kos_reply_recv(KOS_REPLY_NONE, rbuf, kos_call_lens_pack(0, sizeof(rbuf)), &fo)
                   == -KOS_EACCES);
 
         unsigned echoed = 0;
@@ -367,7 +367,7 @@ namespace selftest
                 struct kos_reply_recv_opts opts = {};
                 opts.until = after_us(AMP_SEAT_PROBE_US);
                 opts.ep = cap;
-                TAP_CHECK(kos_reply_recv(KOS_CAP_NONE, probe, kos_call_lens_pack(0, sizeof(probe)), &opts) == -KOS_ETIMEDOUT);
+                TAP_CHECK(kos_reply_recv(KOS_REPLY_NONE, probe, kos_call_lens_pack(0, sizeof(probe)), &opts) == -KOS_ETIMEDOUT);
                 local++;
             }
             else
@@ -376,7 +376,7 @@ namespace selftest
                 // Far endpoints have only CAP_SIGNAL, so receive resolution must fail.
                 struct kos_reply_recv_opts po;
                 kos_reply_recv_opts_init(&po, cap, KOS_RECV_NO_INFO, after_us(STALL_TOLERANT_US));
-                TAP_CHECK(kos_reply_recv(KOS_CAP_NONE, probe,
+                TAP_CHECK(kos_reply_recv(KOS_REPLY_NONE, probe,
                                          kos_call_lens_pack(0, sizeof(probe)), &po)
                           == -KOS_EACCES);
                 far++;
@@ -427,7 +427,7 @@ namespace selftest
         TAP_CHECK(kos_send(KOS_CAP_NONE, body, sizeof(body), KOS_NEVER) == -KOS_EBADF);
         struct kos_reply_recv_opts uo;
         kos_reply_recv_opts_init(&uo, KOS_CAP_NONE, KOS_RECV_NO_INFO, after_us(STALL_TOLERANT_US));
-        TAP_CHECK(kos_reply_recv(KOS_CAP_NONE, body, kos_call_lens_pack(0, sizeof(body)), &uo)
+        TAP_CHECK(kos_reply_recv(KOS_REPLY_NONE, body, kos_call_lens_pack(0, sizeof(body)), &uo)
                   == -KOS_EBADF);
         tap::diag("unnamed crossing: port %u is named for no node, and its capability is none",
                   static_cast<unsigned>(unnamed));

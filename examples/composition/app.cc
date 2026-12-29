@@ -48,6 +48,10 @@ int main(int, char**)
         {
             printf("sensor: no reading (%d)\n", static_cast<int>(n));
         }
+        else if (s.error != 0)
+        {
+            printf("sensor: no reading (%d)\n", static_cast<int>(s.error));
+        }
         else if (s.value == last)
         {
             same++;

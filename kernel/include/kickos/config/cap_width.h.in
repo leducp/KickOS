@@ -7,10 +7,6 @@
 #ifndef KICKOS_CONFIG_CAP_WIDTH_H
 #define KICKOS_CONFIG_CAP_WIDTH_H
 
-// The most CONCURRENT inbound CAP_REPLY entries one thread may hold. Never below 1, or no
-// kos_call in the fleet could complete. It reserves NO slot: it bounds, it does not carve.
-#define KICKOS_CAP_REPLY_MAX @KICKOS_CAP_REPLY_MAX@
-
 // The structural constants of the capability table. They are declared in
 // cmake/cap_geometry.cmake, which is the side that has to read them, and emitted here for
 // C. They are not configuration: nothing selects one, Kconfig declares no symbol for any

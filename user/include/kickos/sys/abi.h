@@ -291,9 +291,9 @@ enum kos_syscall_nr
     KOS_SYS_THREAD_AFFINITY = 63, // (kos_thread_t, core mask or KOS_AFFINITY_QUERY) -> mask or status
     KOS_SYS_CORE_CURRENT = 65,   // () -> core
     KOS_SYS_TASK_CORES = 67,     // (kos_task_t) -> mask or status
-    KOS_SYS_REPLY_RECV = 68,     // (reply_cap, buf, kos_call_lens_pack(reply_len, recv_cap),
-                                 //   kos_reply_recv_opts* in-out) -> received bytes or status. A
-                                 //   null opts is kos_reply
+    KOS_SYS_REPLY_RECV = 68,     // (reply address lo, buf, kos_call_lens_pack(reply_len, recv_cap),
+                                 //   kos_reply_recv_opts* in-out, reply address hi) -> received
+                                 //   bytes or status. A null opts is kos_reply
     KOS_SYS_NOTIFY_BADGE = 69,   // (source notify_cap, bit) -> VALUE kos_cap_t
     KOS_SYS_WINDOW_GET = 74,     // (index, struct kos_window* out) -> status
     KOS_SYS_TASK_STATE = 76,     // (kos_task_t) -> enum kos_task_state bits in the low half, with the
@@ -420,8 +420,7 @@ enum kos_amp_count_id
     KOS_AMP_COUNT_DELIVER_FAULT = 13 // arrivals it could not put in a local thread's buffer
 };
 
-/* Slots in ONE ring of an ordered pair. The reply-record band the thread pool reserves is sized
-   by it, so a second spelling would size that band against a ring the window does not have. */
+/* Slots in ONE ring of an ordered pair. */
 #define KOS_AMP_RING_SLOTS 4
 
 /* The window layer's own port, which every node mints and no node binds. Every OTHER port is
@@ -468,18 +467,22 @@ enum kos_mem_flags
 // What kos_recv_info.badge carries for a sender holding no badge, and so a badge no mint takes.
 #define KOS_BADGE_NONE 0u
 
-// Receive metadata: 8 bytes, aligned to 4. Plain sends have KOS_CAP_NONE;
-// calls supply a one-shot reply cap that the receiver must reply to or close.
-// Receiving without metadata rejects calls with -KOS_ENOTSUP.
+// A reply address: which call kos_reply answers. An opaque number, no capability: nothing holds a
+// place for it and nothing is to be closed. No two calls ever have the same one.
+typedef uint64_t kos_reply_t;
+
+// "No call". A zeroed kos_recv_info names none.
+#define KOS_REPLY_NONE 0ull
+
+// Receive metadata. Receiving without it rejects calls with -KOS_ENOTSUP.
 struct kos_recv_info
 {
-    uint32_t badge;      // the badge of the capability the sender sent through, or
-                         // KOS_BADGE_NONE for an unbadged one
-    kos_cap_t reply_cap; // KOS_CAP_NONE for a plain send; else a one-shot CAP_REPLY handle
-                         // in the receiver's table. Test it against KOS_CAP_NONE: a live
-                         // reply cap can have bit 31 set, so no sign test works.
+    kos_reply_t reply_to; // the call to answer, or KOS_REPLY_NONE for a plain send
+    uint32_t badge;       // the badge of the capability the sender sent through, or
+                          // KOS_BADGE_NONE for an unbadged one
+    uint32_t rsv0;        // 0
 };
-KOS_STATIC_ASSERT(sizeof(struct kos_recv_info) == 8, "kos_recv_info must stay 8 bytes (ABI)");
+KOS_STATIC_ASSERT(sizeof(struct kos_recv_info) == 16, "kos_recv_info must stay 16 bytes (ABI)");
 
 // Receive flags; unknown bits return -KOS_EINVAL.
 // KOS_RECV_NO_INFO leaves info untouched and rejects calls with -KOS_ENOTSUP.
@@ -494,7 +497,8 @@ KOS_STATIC_ASSERT(sizeof(struct kos_recv_info) == 8, "kos_recv_info must stay 8 
 // takes a bit only once written. A write of the consumed bits refused mid-call takes none:
 // they stay pending, notify reads 0, and the call answers -KOS_EFAULT, or the byte count of
 // a message it received.
-// The deadline leads so the layout is one on every target, RX's int64_t aligning to 4.
+// Every 64-bit field sits at a multiple of 8, so the layout is one on every target, RX's aligning
+// to 4.
 struct kos_reply_recv_opts
 {
     kos_monotonic_t until;     // IN: the receive's deadline, KOS_NEVER for none
@@ -505,8 +509,8 @@ struct kos_reply_recv_opts
     uint32_t rsv0;             // IN: 0, else -KOS_EINVAL
     struct kos_recv_info info; // OUT: the arrival, whole-struct
 };
-KOS_STATIC_ASSERT(sizeof(struct kos_reply_recv_opts) == 32,
-                  "kos_reply_recv_opts must stay 32 bytes (ABI)");
+KOS_STATIC_ASSERT(sizeof(struct kos_reply_recv_opts) == 40,
+                  "kos_reply_recv_opts must stay 40 bytes (ABI)");
 KOS_STATIC_ASSERT(offsetof(struct kos_reply_recv_opts, ep) == 8,
                   "ep must sit at offset 8 (ABI)");
 KOS_STATIC_ASSERT(offsetof(struct kos_reply_recv_opts, flags) == 12,
@@ -528,8 +532,9 @@ static inline void kos_reply_recv_opts_init(struct kos_reply_recv_opts* o, kos_c
     o->flags = flags;
     o->notify = 0u;
     o->rsv0 = 0u;
-    o->info.badge = 0u;
-    o->info.reply_cap = KOS_CAP_NONE;
+    o->info.reply_to = KOS_REPLY_NONE;
+    o->info.badge = KOS_BADGE_NONE;
+    o->info.rsv0 = 0u;
 }
 
 // P-state selector for KOS_SYS_CPU_CLOCK_SET, NOT a raw Hz: the landed Hz is the syscall's

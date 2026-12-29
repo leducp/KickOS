@@ -1,14 +1,14 @@
 <!-- SPDX-License-Identifier: CECILL-C -->
 <!-- Copyright (c) 2026 Philippe Leduc -->
-# Synchronous call/reply: the reply capability
+# Synchronous call/reply: the reply address
 
 > A device driver in a microkernel is an unprivileged server: a client asks it to do a
 > transaction and waits for the result. The endpoint of [Chapter 8.3](endpoints-synchronous-ipc-by-rendezvous.md) gives one-way send and
 > one-way receive; a request-then-await-response needs a second half. This chapter teaches
-> that half -- the one-shot reply capability -- as a minimal delta over the rendezvous, why
+> that half -- the reply address -- as a minimal delta over the rendezvous, why
 > it needs no new kernel object, why it must carry priority with it, and how a bus driver is
-> built from it. It builds on [Chapter 8.3](endpoints-synchronous-ipc-by-rendezvous.md) (the endpoint it extends), [Chapter 8.1](handles-and-the-resolve-chokepoint.md) (the
-> handle that names the reply), [Chapter 2.3](priority-inheritance-lending-urgency.md) (the priority-donation vocabulary it reuses),
+> built from it. It builds on [Chapter 8.3](endpoints-synchronous-ipc-by-rendezvous.md) (the endpoint it extends), [Chapter 8.1](handles-and-the-resolve-chokepoint.md) (what a
+> handle is, and why this name is not one), [Chapter 2.3](priority-inheritance-lending-urgency.md) (the priority-donation vocabulary it reuses),
 > and points into `../reference/ipc-call-reply.md` and `../reference/bus-service.md` for the
 > exact contracts.
 
@@ -29,7 +29,7 @@ SPI, I2C, block, and network transaction is a call -- that it deserves a primiti
 *Further reading: the L4 microkernel family, whose call/reply "fastpath" this follows;
 Liedtke, "Improving IPC by Kernel Design."*
 
-## The options: a reply endpoint, or a reply capability
+## The options: a reply endpoint, a reply capability, or a reply address
 
 **A reply endpoint per client.** Give every client a private endpoint the server sends the
 answer on. It works, but it is heavy: an endpoint object per client, a way to tell the
@@ -40,35 +40,39 @@ is a convention, not a mechanism.
 **A reply capability.** Observe what the kernel already knows at the moment a call is
 delivered: the caller is *blocked*, waiting for exactly this answer. A blocked thread is
 not running, so its control block -- where its buffer pointer, its capacity, its priority
-all live -- is stable, kernel-visible state. If the kernel hands the server a one-shot
-*capability that names that blocked caller*, the server can complete it once and only
-once, and the kernel guarantees the answer lands in that caller's buffer and wakes that
-caller. No per-client endpoint, no addressing convention, no trust.
+all live -- is stable, kernel-visible state. The kernel can place in the server's handle table a
+one-shot capability that names that blocked caller. No per-client endpoint, no trust. But the
+table is finite, and a client's call now takes a slot of the *server's*. So there is a bound on
+how many callers a server may hold, a refusal for the call that meets it, and an entry to
+close on every path that does not reply.
+
+**A reply address.** Look again at who is protected from whom. The danger is a server answering
+somebody who never called it. The kernel can rule that out at the moment of the reply, from the
+*caller's* side: is this thread blocked, waiting for a reply from this very server? Then the
+name the server presents needs no protection of its own. It can be a plain number, handed over with the
+request as a network packet carries its sender's address, and kept by the server wherever it likes.
 
 ## What KickOS chose: the parked caller IS the reply object
 
-KickOS takes the reply capability, and pushes the observation to its conclusion: **there
-is no reply-object pool at all.** The reply capability is an ordinary entry in the
-server's handle table ([Chapter 8.1](handles-and-the-resolve-chokepoint.md)) whose object field *names the parked caller* by its
-generational thread handle. The caller's own blocked control block is the reply object;
-the capability is the server's one-shot right to complete it.
+KickOS gives every received call a reply address, `kos_reply_t`, a 64-bit number naming the calling
+thread and which of its calls this is. The caller's own blocked control block is the reply object;
+the number is how the server says which one it means.
 
-This costs almost nothing and breaks no existing invariant:
-
-- **No new pool, no new allocation.** The caller already exists and is already parked; the
-  kernel spends one handle-table slot in the server, which it was going to spend on
-  *some* naming of the reply anyway.
-- **It names by handle, not by address.** Like every capability, it stores a generational
-  handle, never a raw pointer -- so it inherits the resolve chokepoint's staleness
-  guarantee ([Chapter 8.1](handles-and-the-resolve-chokepoint.md)). If the caller somehow went away and its thread slot were
-  reused, the generation would not match and the reply would resolve to nothing.
-- **It is rights-less and one-shot.** The capability carries no send/receive/transfer
-  rights: it cannot be delegated, duplicated, or waited on -- only replied through once,
-  or closed. Completing it consumes it (the slot is emptied and its generation bumped), so
-  a second reply on the same handle simply finds nothing.
+- **No object, no allocation, no slot.** The caller already exists and is already parked. A server
+  may keep as many addresses as it has memory for and answer them in any order: a driver can keep a
+  slow request and go on serving.
+- **A made-up number is harmless.** The kernel answers only a thread that waits for a reply from the
+  thread that replies, in the call the number names. A server that invents numbers can at best answer
+  one of its own callers.
+- **A late reply reaches nobody.** A caller may give up while the server still keeps its address, and
+  call again. The number counts the calls, so the old one names a call that is over, and the reply is
+  refused. The count goes on when a new thread takes a dead one's place, and it is wide enough never
+  to come round.
+- **Nothing to close.** To refuse a request, a server answers it with an error of its own protocol. A
+  refusal is an answer like any other.
 
 The caller does not park on a wait queue the way a plain sender does. Once its request has
-been picked up it is blocked but *queue-less*, bound to the reply capability rather than to
+been picked up it is blocked but *queue-less*, waiting for the server rather than on
 the endpoint. Parking on no list at all is a general primitive rather than a special case
 built for this path: a thread waiting for another to exit, or for a task to empty, is
 queue-less in the same way. What they share is that the only thing able to find such a
@@ -78,9 +82,9 @@ kernel, and code that walks waiters must ask the edge rather than assume a list.
 
 ## Why the fast path is the isolation
 
-The elegant part is what the reply capability buys structurally. When the server is
+The elegant part is what the blocked caller buys structurally. When the server is
 already waiting to receive, a call is a direct handoff: under one critical section the
-kernel copies the request into the server's buffer, mints the reply capability, and
+kernel copies the request into the server's buffer, tells it the reply address, and
 switches straight to the server. The server runs the transaction -- touching its device
 registers -- *under its own MMIO grant*, because it is an ordinary unprivileged thread
 whose memory-protection regions include exactly that device window and nothing else
@@ -91,9 +95,8 @@ translation (Armv6-M, Armv7-M, RXv3 and RV32IMAC) and one kernel core: the whole
 completes inside the trap (`kickos_ipc_fastpath` in `kernel/syscall/syscall_ipc_fast.cc`).
 It applies only when every condition holds: the call is untimed; the request and the
 reply fit in the caller's argument registers; the endpoint is served on this core; a
-server thread is already parked receiving, with interest in replying; the caller does
-not outrank it, since that would need the donation of the next section; and the
-server's table can take the reply capability. Every test runs before the first write,
+server thread is already parked receiving, with interest in replying; and the caller does
+not outrank it, since that would need the donation of the next section. Every test runs before the first write,
 so a call that fails one falls through to the general path with nothing changed, and
 that path gives the answer. `../reference/ipc-call-reply.md` has the exact contract.
 
@@ -124,45 +127,33 @@ The danger with any such scheme is withdrawing wrongly. If you "restore the serv
 base priority" on reply, you clobber a boost it legitimately still holds -- from a mutex it
 owns, or another caller queued behind this one. [Chapter 2.3](priority-inheritance-lending-urgency.md) already solved this for mutexes
 with a single rule: never restore, always *recompute* the effective priority from all live
-reasons to be boosted. KickOS extends that one function to also account for reply
-capabilities and queued callers, and routes the mutex path through it too. There is exactly
+reasons to be boosted. KickOS extends that one function to also account for callers
+waiting for a reply and queued callers, and routes the mutex path through it too. There is exactly
 one place that computes a thread's effective priority, and it looks at every source at once:
-the thread's base, the mutexes it holds that others wait on, the callers behind its reply
-capabilities, and the callers queued on the endpoint it serves. Withdraw a donation and the recompute simply stops
+the thread's base, the mutexes it holds that others wait on, the callers it has not answered
+yet, and the callers queued on the endpoint it serves. A server that keeps several callers runs at the
+highest of their priorities until that one is answered. Withdraw a donation and the recompute simply stops
 counting that source; anything else still boosting the thread survives. Two separate
 recompute paths would eventually disagree and let a driver deflate below a donation it still
 owes -- one funnel or the invariant rots.
 
-## Refusing a call the server cannot host
+## Calls a server does not take, and calls it never answers
 
-A reply capability is minted into the *server's* handle table, and that table is finite.
-Two failure shapes have to be honest, and both are resolved by probing before committing:
+A server that receives with no interest in replying -- an info-less receive, the shape of a pure
+listener -- is told no reply address, so a call must not be delivered to it at all: its caller would
+wait for an answer nobody knows to send. The kernel finds out *before* it pops the waiting server or
+copies anything, so such a call fails with no side effect.
 
-- A server that receives with no interest in replying -- an info-less receive, the shape a
-  byte-stream server like the console uses -- must not be handed a reply capability at all.
-  A call against such a server fails cleanly rather than minting a capability the server
-  will never complete. This also closes a denial-of-service path: every task holds a send
-  right on the console, and if a call could force a reply capability into the console's
-  table, hostile clients could fill it and pin its priority. Because the console receives
-  info-less, their calls simply bounce.
-- A server that cannot mint refuses the call. Two things stop it: its table has no free slot,
-  or it already holds as many parked callers as it was provisioned for. The second is what keeps
-  the first from being reachable by peers alone -- without a bound on inbound replies, enough
-  simultaneous callers could fill a server's table and leave it unable to create anything of its
-  own, which is a failure its own code never asked for. Either way the kernel discovers it
-  *before* it pops the waiting server or copies anything, so a call that cannot be hosted fails
-  with no side effect rather than stranding a half-served server off its queue.
+How many callers a server keeps is the server's own affair. When it has enough, it stops receiving:
+the callers behind them wait in the kernel's queue, highest priority first, and nothing is refused.
 
-Everything else is the death matrix in the Reference: a server that dies mid-transaction,
-a reply capability closed instead of replied, a stale caller -- each wakes the caller with
-a broken-pipe error or is a cheap no-op, and each consumes the capability exactly once. The
-guarantee a client gets from that matrix is narrower than "a call always returns", and the
-difference matters: every way the reply capability can be *destroyed* wakes the caller. A
-server that dies, a table swept at exit, a capability closed rather than replied through:
-each of those is a wake with a broken-pipe error.
+Everything else is the death matrix in the Reference. A server that dies wakes every caller it had
+not answered with a broken-pipe error. A caller that gave up is simply gone, and the late reply is
+refused. The guarantee a client gets is narrower than "a call always returns", and the difference
+matters.
 
-What the kernel does not do is bound a server that stays alive and simply holds the
-capability. Nothing in the call path arms a timer of its own, so a server stuck in a loop,
+What the kernel does not do is bound a server that stays alive and simply never
+answers. Nothing in the call path arms a timer of its own, so a server stuck in a loop,
 or one whose error path forgets to reply, leaves its caller parked with no bound at all.
 The same is true of a cycle a client builds itself, calling itself or two servers calling
 each other: there is no cycle detection on this path. The one bound over all of these is
@@ -196,8 +187,8 @@ naming any controller's registers. The exact layout, the segment model (full-dup
 SPI, addressed phases for I2C), and the chip-select policy live in
 `../reference/bus-service.md`. The one discipline worth stating here because it is a
 correctness rule, not a detail: **the service replies on every path, including the error
-paths.** A reply capability the service drops instead of completing is a client blocked
-forever. The loop must consume it -- with a real result or with an error status -- every
+paths.** A request the service drops instead of answering is a client blocked
+forever. The loop must answer it -- with a real result or with an error status -- every
 time.
 
 ## How a driver reaches its client
@@ -226,7 +217,7 @@ publication) and `../reference/bus-service.md`.
 
 - The endpoint rendezvous this extends, and its deliberate one-way minimalism:
   [Chapter 8.3](endpoints-synchronous-ipc-by-rendezvous.md), *Endpoints: synchronous IPC by rendezvous*.
-- The handle that names a reply, and the resolve chokepoint every use passes through:
+- The handles that name everything else, and the resolve chokepoint every use passes through:
   [Chapter 8.1](handles-and-the-resolve-chokepoint.md), *Naming a kernel object*.
 - The priority-donation vocabulary and the recompute-not-restore rule the funnel unifies:
   [Chapter 2.3](priority-inheritance-lending-urgency.md), *Priority inheritance*.

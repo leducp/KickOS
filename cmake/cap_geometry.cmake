@@ -23,9 +23,5 @@ set(KICKOS_CAP_CHUNK_TARGET 8)
 # the kernel counts a table's IRQ capabilities in (KCAP_WIDTH_CEILING, cap.h).
 set(KICKOS_CAP_WIDTH_MAX 248)
 
-# The most concurrent inbound reply capabilities one thread may hold. It reserves no slot, and
-# a thread that may hold none could never serve a kos_call.
-set(KICKOS_CAP_REPLY_MAX 1)
-
 # The bytes of one capability entry. cap.h asserts sizeof(CapEntry) against it.
 set(KICKOS_CAP_ENTRY_BYTES 16)

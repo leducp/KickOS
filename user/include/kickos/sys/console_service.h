@@ -215,34 +215,32 @@ int32_t console_serve_loop(Shared* sh, bool console = true)
     struct kos_reply_recv_opts opts;
     kos_reply_recv_opts_init(&opts, KOS_CONSOLE_CAP_EP, 0u, KOS_NEVER);
     // Send this reply when receiving the next request.
-    kos_cap_t reply_cap = KOS_CAP_NONE;
+    kos_reply_t reply_to = KOS_REPLY_NONE;
     size_t reply_len = 0;
     // Counted by this thread's writes.
     kos_uart_stats_measure(&sh->stats, KOS_UART_STAT_TX_BYTES | KOS_UART_STAT_TX_DROPPED);
     (void)driver::service_publish(&sh->ready);
     while (true)
     {
-        // reply_cap SEATED: the kernel writes it only where the copy out succeeds, and a
-        // ZEROED one is stdout's reserved index rather than the empty capability.
-        opts.info.reply_cap = KOS_CAP_NONE;
+        opts.info.reply_to = KOS_REPLY_NONE;
         opts.info.badge = KOS_BADGE_NONE;
-        int32_t const n = kos_reply_recv(reply_cap, msg,
+        int32_t const n = kos_reply_recv(reply_to, msg,
                                          kos_call_lens_pack(reply_len, sizeof(msg)), &opts);
-        reply_cap = KOS_CAP_NONE;
+        reply_to = KOS_REPLY_NONE;
         reply_len = 0;
         if (n < 0)
         {
-            // Continue after a client-buffer fault. The syscall has consumed the reply cap.
+            // Continue after a client-buffer fault. The syscall has answered that client.
             if (kos::serve_transaction_failed(n))
             {
                 continue;
             }
             return n;
         }
-        if (opts.info.reply_cap != KOS_CAP_NONE)
+        if (opts.info.reply_to != KOS_REPLY_NONE)
         {
             reply_len = serve_one<Transport>(sh, opts.info.badge, msg, static_cast<size_t>(n));
-            reply_cap = opts.info.reply_cap;
+            reply_to = opts.info.reply_to;
             continue;
         }
         // A zero-length plain send is a readiness probe and carries nothing.

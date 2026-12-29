@@ -622,8 +622,8 @@ TEST(CapTable, default_delegation_fills_the_first_dynamic_slots)
     uint16_t head = KCAP_FREE_NONE;
     ASSERT_NO_FATAL_FAILURE(fresh(&list, &run, &head));
 
-    // A full grant list of the narrower run, beside its inbound reply bound.
-    constexpr uint32_t GRANTS = CHILD - FIRST - KICKOS_CAP_REPLY_MAX;
+    // A grant list that leaves the narrower run one slot.
+    constexpr uint32_t GRANTS = CHILD - FIRST - 1u;
     constexpr uint32_t CAP0 = KOS_SPAWN_DELEGATED_CAP0;
     for (uint32_t i = 0; i < GRANTS; i++)
     {

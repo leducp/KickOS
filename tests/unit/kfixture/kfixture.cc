@@ -640,8 +640,9 @@ namespace kickos
                 exit(1);
             }
             Kernel& k = kernel();
-#if KICKOS_KERNEL_CORES > 1
             // The slot's own state survives its reuse, as it does across thread_create.
+            kos_reply_t const call_id = k.threads.slots()[slot].call_id;
+#if KICKOS_KERNEL_CORES > 1
             uint8_t const reseat_owed = k.threads.slots()[slot].reseat_owed;
 #endif
             Thread* w = new (&k.threads.slots()[slot]) Thread{};
@@ -652,6 +653,7 @@ namespace kickos
             w->prio = prio;
             w->id = static_cast<uint16_t>(10 + slot);
             w->lock_id = k.threads.lock_id_for(slot);
+            w->call_id = call_id | static_cast<uint32_t>(slot + 1);
             // A slot's directory row, as thread_create seats it.
             w->caps = cap_directory(slot);
 #if KICKOS_KERNEL_CORES > 1

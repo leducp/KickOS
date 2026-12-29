@@ -68,8 +68,8 @@ is stopped in kernel code. Every recipe here stops in a kernel function unless i
 otherwise.
 
 Two decoding tables help with the output. `CapEntry::type` prints as a number:
-0 empty, 1 endpoint, 2 reply, 3 IRQ, 4 frame, 5 address space, 6 notification, 7 program,
-8 instance watch (`CapType` in `kernel/include/kickos/cap.h`). `CapEntry::rights` is a bit set:
+0 empty, 1 endpoint, 2 IRQ, 3 frame, 4 address space, 5 notification,
+6 instance watch (`CapType` in `kernel/include/kickos/cap.h`). `CapEntry::rights` is a bit set:
 1 `WAIT` (receive, or wait), 2 `SIGNAL` (send, or signal), 4 `TRANSFER` (may be granted onward),
 8 `HANDOUT` (an endpoint only, see Stop 8).
 
@@ -85,9 +85,8 @@ which object, what kind of object, and what this thread may do with it.
 ```
     struct alignas(8) CapEntry
     {
-        // A full 32-bit generational handle: an object-pool one, or a THREAD one for a
-        // CAP_REPLY. A DEAD entry holds the run's free-list links here instead
-        // (kcap_free_link below).
+        // A full 32-bit generational handle. A DEAD entry holds the run's free-list links here
+        // instead (kcap_free_link below).
         int32_t obj;
         // The whole generation of the object `obj` names, at the install; a pool handle
         // carries its low 16 bits. Read through cap_resolve_e, cap_obj_live or cap_obj. A
@@ -95,12 +94,9 @@ which object, what kind of object, and what this thread may do with it.
         // armed or raised.
         uint32_t obj_gen;
         uint8_t type : KCAP_TYPE_BITS;
-        // CAP_REPLY's call sequence, low half. cap_install_at zeroes both halves, so no entry
-        // inherits the slot's last occupant.
-        uint8_t seq_lo : KCAP_REPLY_SEQ_LO_BITS;
         uint8_t rights : KCAP_RIGHTS_BITS;
-        uint8_t seq_hi : KCAP_REPLY_SEQ_HI_BITS; // the same field's high half
-        uint16_t gen;                            // per-slot cap generation
+        uint8_t watch_decl; // a CAP_WATCH's declaration index, stale on any other kind
+        uint16_t gen;       // per-slot cap generation
         // CAP_ENDPOINT's badge, or CAP_NOTIFY's and CAP_WATCH's as bit + 1; KCAP_BADGE_NONE
         // unbadged. Seated by cap_install_at and never inherited.
         uint32_t badge;
@@ -119,7 +115,7 @@ Read the fields one by one:
 - `gen` is the slot's own generation. It goes up by one each time the slot is emptied.
 - `badge` says who holds this copy: an endpoint's badge reaches the server with every message,
   and a notification copy's badge is the bit its holder raises.
-- `seq_lo`/`seq_hi` hold a reply capability's call sequence.
+- `watch_decl` says which declaration a watch is armed on.
 
 The handle user code holds is `(gen << 16) | index` (`KCAP_INDEX_BITS` is 16). A fresh slot
 has generation 0, so on a fresh table the handle equals the index. That is why `sink`'s
@@ -149,9 +145,8 @@ type = struct kickos::CapEntry {
     int32_t obj;
     uint32_t obj_gen;
     uint8_t type : 4;
-    uint8_t seq_lo : 4;
     uint8_t rights : 4;
-    uint8_t seq_hi : 4;
+    uint8_t watch_decl;
     uint16_t gen;
     uint32_t badge;
 }
@@ -190,9 +185,8 @@ spawn asks for another (`spawn_cap_width`). Each task's `CAP_SLOTS` budget is ch
 chunks a spawn takes (`kcap_width_for`), and a spawn over that budget answers `-KOS_EAGAIN`.
 
 The table never grows after the spawn. `cap_install` takes the head of the free list or
-refuses with `-KOS_EMFILE`. That matters for servers: a client's call mints a reply
-capability into the server's table, and a client must not be able to make the kernel
-allocate on a server's behalf.
+refuses with `-KOS_EMFILE`. And only the thread itself fills it: a client's call takes no slot of
+its server's table ([Call and reply](05-call-and-reply.md)).
 
 **Try it:** stop where the scheduler starts, before any thread has run, and look at root:
 
@@ -211,7 +205,7 @@ $3 = 8
 (gdb) p $r->cap_free_head
 $4 = 2
 (gdb) p $r->caps[0][1]
-$5 = {obj = 524291, obj_gen = 0, type = 0 '\000', seq_lo = 0 '\000', rights = 0 '\000', seq_hi = 0 '\000', gen = 0, badge = 0}
+$5 = {obj = 524291, obj_gen = 0, type = 0 '\000', rights = 0 '\000', watch_decl = 0 '\000', gen = 0, badge = 0}
 ```
 
 One chunk, and no second one. The free head is 2, which is index 1 biased by one: slot 1 is the
@@ -261,8 +255,8 @@ $7 = 0x3ff
 (gdb) p $r->privileged
 $8 = false
 (gdb) p *$r->caps[0]@2
-$9 = {{obj = 0, obj_gen = 0, type = 0 '\000', seq_lo = 0 '\000', rights = 0 '\000', seq_hi = 0 '\000', gen = 0, badge = 0},
-      {obj = 524291, obj_gen = 0, type = 0 '\000', seq_lo = 0 '\000', rights = 0 '\000', seq_hi = 0 '\000', gen = 0, badge = 0}}
+$9 = {{obj = 0, obj_gen = 0, type = 0 '\000', rights = 0 '\000', watch_decl = 0 '\000', gen = 0, badge = 0},
+      {obj = 524291, obj_gen = 0, type = 0 '\000', rights = 0 '\000', watch_decl = 0 '\000', gen = 0, badge = 0}}
 ```
 
 The authority word has all ten bits. Slot 0 is empty (type 0), and so is slot 1, whose `obj`
@@ -349,9 +343,9 @@ init does not need the capability any more.
 
 ```
 (gdb) p c->caps[0][1]
-$2 = {obj = 0, obj_gen = 0, type = 6 '\006', seq_lo = 0 '\000', rights = 7 '\a', seq_hi = 0 '\000', gen = 0, badge = 0}
+$2 = {obj = 0, obj_gen = 0, type = 5 '\005', rights = 7 '\a', watch_decl = 0 '\000', gen = 0, badge = 0}
 (gdb) p c->caps[0][2]
-$3 = {obj = 0, obj_gen = 0, type = 6 '\006', seq_lo = 0 '\000', rights = 7 '\a', seq_hi = 0 '\000', gen = 0, badge = 1}
+$3 = {obj = 0, obj_gen = 0, type = 5 '\005', rights = 7 '\a', watch_decl = 0 '\000', gen = 0, badge = 1}
 (gdb) p/x $P->tasks[3]
 $4 = {domain = 0x20003244, free_node = {next = 0x0, prev = 0x0}, members = {head = 0x20002ad8}, refcount = 0x1, creator_tag = 0x1, gen = 0x0, prio_ceiling = 0xc, marks = 0x80, watch_bit = 0xc0, sweeping = 0x0, image = 0x1, watch_notify = 0x1, watch_ep = 0x0, exit_status = 0x82, reent_seat = 0x20010424}
 (gdb) p $P->threads[1].name
@@ -441,7 +435,7 @@ Value returned is $4 = 0
 (gdb) p/x *out_cap
 $5 = 0x1
 (gdb) p $k->currents.cells[0]->caps[0][1]
-$6 = {obj = 0, obj_gen = 0, type = 1 '\001', seq_lo = 0 '\000', rights = 15 '\017', seq_hi = 0 '\000', gen = 0, badge = 0}
+$6 = {obj = 0, obj_gen = 0, type = 1 '\001', rights = 15 '\017', watch_decl = 0 '\000', gen = 0, badge = 0}
 (gdb) p $k->currents.cells[0]->cap_free_head
 $7 = 3
 (gdb) p/d $P->endpoints.arrays.refs[0]
@@ -872,15 +866,15 @@ $1 = kickos::CapType::CAP_ENDPOINT
 (gdb) p need
 $2 = 1 '\001'
 (gdb) p c->caps[0][1]
-$3 = {obj = 0, obj_gen = 0, type = 1 '\001', seq_lo = 0 '\000', rights = 1 '\001', seq_hi = 0 '\000', gen = 0, badge = 0}
+$3 = {obj = 0, obj_gen = 0, type = 1 '\001', rights = 1 '\001', watch_decl = 0 '\000', gen = 0, badge = 0}
 (gdb) p/x c->authority
 $4 = 0x0
 (gdb) p c->caps[0][0]
-$5 = {obj = 0, obj_gen = 0, type = 0 '\000', seq_lo = 0 '\000', rights = 0 '\000', seq_hi = 0 '\000', gen = 0, badge = 0}
+$5 = {obj = 0, obj_gen = 0, type = 0 '\000', rights = 0 '\000', watch_decl = 0 '\000', gen = 0, badge = 0}
 (gdb) bt 4
 #0  kickos::cap_resolve_e (c=c@entry=0x20002b00 <...>, cap_handle=cap_handle@entry=1, want=want@entry=kickos::CapType::CAP_ENDPOINT, need=need@entry=1 '\001', ...)
 #1  0x00008034 in kickos::endpoint_recv_locked (ask=<synthetic pointer>..., c=0x20002b00 <...>, cap=1, ...)
-#2  kickos::endpoint_reply_recv (reply_cap=reply_cap@entry=4294967295, ...)
+#2  kickos::endpoint_reply_recv (reply_to=reply_to@entry=0, ...)
 #3  0x00006dd2 in (anonymous namespace)::syscall_body (nr=68, ...)
 (gdb) finish
 Value returned is $6 = (void *) 0x20003450 <kickos::(anonymous namespace)::system_pools+10592>
@@ -941,9 +935,9 @@ Value returned is $3 = 0
 (gdb) p/d $P->endpoints.arrays.refs[0]
 $4 = 3
 (gdb) p 'kickos::(anonymous namespace)::g_cap_all'.per_instance[0].stdout_entry
-$5 = {obj = 0, obj_gen = 0, type = 1 '\001', seq_lo = 0 '\000', rights = 2 '\002', seq_hi = 0 '\000', gen = 0, badge = 16777216}
+$5 = {obj = 0, obj_gen = 0, type = 1 '\001', rights = 2 '\002', watch_decl = 0 '\000', gen = 0, badge = 16777216}
 (gdb) p $k->currents.cells[0]->caps[0][0]
-$6 = {obj = 0, obj_gen = 0, type = 0 '\000', seq_lo = 0 '\000', rights = 0 '\000', seq_hi = 0 '\000', gen = 0, badge = 0}
+$6 = {obj = 0, obj_gen = 0, type = 0 '\000', rights = 0 '\000', watch_decl = 0 '\000', gen = 0, badge = 0}
 ```
 
 The entry is a send-only (`SIGNAL`, 2) copy of endpoint 0, which has one more reference, and
@@ -1018,13 +1012,13 @@ slot 2 is reused, its new handle is `0x00010002`, not 2.
 (gdb) p cap_handle
 $1 = 2
 (gdb) p c->caps[0][2]
-$2 = {obj = 0, obj_gen = 0, type = 6 '\006', seq_lo = 0 '\000', rights = 7 '\a', seq_hi = 0 '\000', gen = 0, badge = 1}
+$2 = {obj = 0, obj_gen = 0, type = 5 '\005', rights = 7 '\a', watch_decl = 0 '\000', gen = 0, badge = 1}
 (gdb) p c->cap_free_head
 $3 = 4
 (gdb) finish
 Value returned is $4 = 0
 (gdb) p $k->currents.cells[0]->caps[0][2]
-$5 = {obj = 524292, obj_gen = 0, type = 0 '\000', seq_lo = 0 '\000', rights = 0 '\000', seq_hi = 0 '\000', gen = 1, badge = 1}
+$5 = {obj = 524292, obj_gen = 0, type = 0 '\000', rights = 0 '\000', watch_decl = 0 '\000', gen = 1, badge = 1}
 (gdb) p $k->currents.cells[0]->cap_free_head
 $6 = 4
 ```
@@ -1040,7 +1034,7 @@ went to the tail.
 (the close protocol before the reference drop)
 
 ### Stop 14: the other ways a capability changes hands
-**Where:** `kernel/syscall/cap.cc`, `cap_narrow`, `cap_install_reply`, `cap_teardown`;
+**Where:** `kernel/syscall/cap.cc`, `cap_narrow`, `cap_teardown`;
 `kernel/notify/notify.cc`, `notify_badge`
 
 The spawn's grant list, and the create's, are the paths by which a thread copies a capability
@@ -1055,9 +1049,6 @@ it holds into another thread's table. The other ways a table changes are narrowe
 - **A badged copy in your own table.** `kos_notify_badge` mints a second capability to the
   same notification with a badge, so the bit a holder raises says who raised it. The init uses
   one per task it starts. `kos_endpoint_badge` does the same for an endpoint.
-- **A reply capability**, minted by the kernel into a server's table when a client calls
-  (`cap_install_reply`). It names the waiting caller, not an object, and is used once.
-  [Call and reply](05-call-and-reply.md) follows it.
 - **Everything at once on exit.** `cap_teardown` closes every slot of a dying thread through
   the same protocol and reference drop as `handle_close`. [Fault and kill](09-fault-and-kill.md)
   follows it.
@@ -1073,7 +1064,7 @@ carries one.
 (gdb) p/x mask
 $1 = 0xe
 (gdb) p c->caps[0][1]
-$2 = {obj = 0, obj_gen = 0, type = 1 '\001', seq_lo = 0 '\000', rights = 15 '\017', seq_hi = 0 '\000', gen = 0, badge = 0}
+$2 = {obj = 0, obj_gen = 0, type = 1 '\001', rights = 15 '\017', watch_decl = 0 '\000', gen = 0, badge = 0}
 (gdb) p $P->endpoints.slots[0].recv_holders
 $3 = 2 '\002'
 (gdb) p $P->endpoints.slots[0].handout_holders
@@ -1081,7 +1072,7 @@ $4 = 1 '\001'
 (gdb) finish
 Value returned is $5 = 0
 (gdb) p $k->currents.cells[0]->caps[0][1]
-$6 = {obj = 0, obj_gen = 0, type = 1 '\001', seq_lo = 0 '\000', rights = 14 '\016', seq_hi = 0 '\000', gen = 0, badge = 0}
+$6 = {obj = 0, obj_gen = 0, type = 1 '\001', rights = 14 '\016', watch_decl = 0 '\000', gen = 0, badge = 0}
 (gdb) p $P->endpoints.slots[0].recv_holders
 $7 = 1 '\001'
 (gdb) p $P->endpoints.slots[0].handout_holders
@@ -1113,8 +1104,8 @@ then the reference.
 - [9. Fault and kill](09-fault-and-kill.md): the next chapter, and the reverse of this one: a
   thread and a task torn down.
 - [2. The first syscall](02-first-syscall.md), Stop 8: the resolve chokepoint in full.
-- [5. Call and reply](05-call-and-reply.md): the reply capability, the one minted into
-  someone else's table.
+- [5. Call and reply](05-call-and-reply.md): how a server answers the call it took, with no
+  capability at all.
 - [6. Shared memory](06-shared-memory.md): the MPU region set staged in Stop 9, committed at
   the switch.
 - [10. The MMU](10-the-mmu.md): the same spawn on `qemu-arm64`, where a task gets its own

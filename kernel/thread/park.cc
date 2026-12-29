@@ -50,15 +50,10 @@ namespace kickos
                 // clears it as it unlinks.
                 Thread* const server = t->wait_server();
                 KICKOS_ASSERT(server != nullptr); // reply_donor_park never seats a null
-                bool const unlinked = reply_donor_unpark(server, t);
-                // The edge names the list this thread is on, so a miss is a kernel bug.
-                KICKOS_ASSERT(unlinked);
+                reply_donor_unpark(t);
                 t->call_state = CALL_NONE;
                 // D3, after the unlink and the CALL_NONE for the same reason as above.
                 pi_settle(server, held);
-                // The server keeps the reply capability: reclaiming it would reach into
-                // another thread's table. Its eventual reply consumes it and answers
-                // -KOS_ESRCH.
                 break;
             }
             case WAIT_EP_FAR_REPLY:

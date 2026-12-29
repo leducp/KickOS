@@ -570,13 +570,13 @@ What the close protocol does, type by type:
 
 - **An endpoint.** As on a close: if this was the last capability that could receive or hand
   out a receiver, every sender parked on it is answered `-KOS_ECONNREFUSED` at once.
-- **A reply capability.** If the thread was a server holding a caller's reply capability, the
-  caller is woken with `-KOS_EPIPE` ([Call and reply](05-call-and-reply.md)).
 - **An IRQ capability.** These are released first, all in one locked pass, so a supervisor
   woken by this death can claim the line again at once.
 
 The rest is swept `KCAP_TEARDOWN_CHUNK` (4) slots at a time, with the lock dropped between
-chunks: a big table must not keep interrupts masked for long. And `obj_ref_drop` with
+chunks: a big table must not keep interrupts masked for long. After the table come the callers the
+thread had taken a call from and not answered, as many to a chunk: each is woken with `-KOS_EPIPE`
+(`reply_orphan_one`, [Call and reply](05-call-and-reply.md)). And `obj_ref_drop` with
 `teardown = true` follows one more rule: if this was the last reference but a waiter is still
 parked on the object, the object is **leaked** (kept with one reference) rather than freed
 under the waiter.
@@ -599,7 +599,7 @@ its id in the word, and the next thread to take it finds that id dead and is tol
 (gdb) p c->cap_width
 $1 = 16
 (gdb) p *c->caps[0]@2
-$2 = {{obj = 0, obj_gen = 0, type = 0 '\000', seq_lo = 0 '\000', rights = 0 '\000', seq_hi = 0 '\000', gen = 0, badge = 0}, {obj = 1048579, obj_gen = 0, type = 0 '\000', seq_lo = 0 '\000', rights = 0 '\000', seq_hi = 0 '\000', gen = 0, badge = 0}}
+$2 = {{obj = 0, obj_gen = 0, type = 0 '\000', rights = 0 '\000', watch_decl = 0 '\000', gen = 0, badge = 0}, {obj = 1048579, obj_gen = 0, type = 0 '\000', rights = 0 '\000', watch_decl = 0 '\000', gen = 0, badge = 0}}
 (gdb) p c->held_list
 $3 = (kickos::WordRecord *) 0x0 <g_isr_vector>
 (gdb) p $k->word_active

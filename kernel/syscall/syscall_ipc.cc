@@ -209,10 +209,10 @@ namespace kickos
             return oldest;
         }
 
-        // The word a far request `tag` routes is answered where receiver `r`, its metadata at
-        // `badge_out`, can answer no call, as a local call is refused; KOS_BADGE_NONE where `r`
+        // The word a far request `tag` routes is answered where a receiver, its metadata at
+        // `badge_out`, can answer no call, as a local call is refused; KOS_BADGE_NONE where it
         // takes the request.
-        uint32_t far_call_refusal(Thread* r, uintptr_t badge_out, amp::ReplyTag const& tag)
+        uint32_t far_call_refusal(uintptr_t badge_out, amp::ReplyTag const& tag)
         {
             if ((tag.seq & amp::REPLY_SEND) != 0u)
             {
@@ -221,10 +221,6 @@ namespace kickos
             if (badge_out == 0)
             {
                 return amp::REPLY_NO_CALLS;
-            }
-            if (not cap_can_take_reply(r))
-            {
-                return amp::REPLY_NO_ROOM;
             }
             return KOS_BADGE_NONE;
         }
@@ -259,8 +255,7 @@ namespace kickos
                     amp::inbound_withdraw(record);
                     continue;
                 }
-                uint32_t const refusal =
-                    far_call_refusal(c, badge_out, amp::inbound_at(record)->tag);
+                uint32_t const refusal = far_call_refusal(badge_out, amp::inbound_at(record)->tag);
                 if (refusal != KOS_BADGE_NONE)
                 {
                     amp::inbound_refuse(record, refusal);
@@ -427,22 +422,19 @@ namespace kickos
         // answers, a receiver taking a send or replying to a call, or park it for a slot of a full
         // lane. Always PARKED unless the publication is refused. A send's answer is the count its
         // receiver took, at most `len`, so it seats `len` as the most its answer may claim. The
-        // sequence is committed only once the publication is taken.
+        // call id is committed only once the publication is taken.
         int32_t far_rendezvous(Thread* c, Endpoint* e, uintptr_t buf, size_t len,
                                size_t recv_cap, bool send, uint32_t badge, WaitLimit const& limit,
                                ParkToken const& ask, uint32_t* out_epoch, bool* out_far_slot,
                                FarSlotRelay* relay, Held held)
         {
-            int const idx = kernel().threads.index_of(c);
-            KICKOS_ASSERT(idx >= 0); // The idle thread is outside the pool and cannot call.
-            uint16_t const seq = static_cast<uint16_t>(c->call_seq + 1u);
-            uint32_t route = amp::reply_seq(seq);
+            kos_reply_t const call_id = c->call_id + REPLY_CALL_STEP;
+            amp::ReplyTag tag = amp::reply_tag(call_id);
             if (send)
             {
-                route = route | amp::REPLY_SEND;
+                tag.seq = tag.seq | amp::REPLY_SEND;
                 recv_cap = len;
             }
-            amp::ReplyTag const tag = {kernel().threads.handle_for(idx), route};
             int32_t const sent =
                 far_send_or_park(c, e, buf, len, tag, badge, limit, ask, out_epoch, held);
             if (sent == PARKED)
@@ -456,7 +448,7 @@ namespace kickos
                 return sent;
             }
             relay->settled();
-            c->call_seq = seq;
+            c->call_id = call_id;
             reply_wait_seat(c, buf, recv_cap);
             uint32_t const node = endpoint_far_node(e);
             uint32_t const lane = amp::lane_for(amp::Class::CALL, node, e->far_port).index;
@@ -507,23 +499,13 @@ namespace kickos
                 badge = in->badge;
                 send = (in->tag.seq & amp::REPLY_SEND) != 0u;
             }
-            // A capability is disclosed only beside the bytes it answers for, and never for a send.
-            uint32_t rcap = KCAP_INVALID;
+            // An address is disclosed only beside the bytes it answers for, and never for a send.
+            kos_reply_t reply_to = KOS_REPLY_NONE;
             if (copied and in != nullptr and not send)
             {
-                // Outside the assert, as the local mint. far_call_refusal admitted the call.
-                int const minted = cap_install_far_reply(c, record, &rcap);
-                KICKOS_ASSERT(minted == 0);
-                (void)minted;
+                reply_to = amp::inbound_take(record, reply_who(c->call_id));
             }
-            bool const info_ok = write_recv_info(user_space_of(c), badge_out, badge, rcap);
-            if (not info_ok and rcap != KCAP_INVALID)
-            {
-                bool const undone = cap_uninstall_far_reply(c, rcap, record);
-                KICKOS_ASSERT(undone);
-                (void)undone;
-                rcap = KCAP_INVALID;
-            }
+            bool const info_ok = write_recv_info(user_space_of(c), badge_out, badge, reply_to);
             if (not copied or not info_ok)
             {
                 amp::inbound_fault(record);
@@ -531,7 +513,7 @@ namespace kickos
                 amp::count_deliver_fault();
                 return -KOS_EFAULT;
             }
-            if (rcap == KCAP_INVALID)
+            if (reply_to == KOS_REPLY_NONE)
             {
                 // A send landed whole is answered the count its receiver took.
                 uint32_t taken = 0u;
@@ -656,9 +638,6 @@ namespace kickos
                   "a node index plus one must fit Endpoint::far_node, whose 0 is the local "
                   "sentinel");
     static_assert(amp::PORT_MAX <= 0xFFu, "a port must fit Endpoint::far_port");
-    // Keep the wire sequence as wide as call_seq to prevent premature wraparound.
-    static_assert(amp::REPLY_SEQ_MASK == (1u << (8u * sizeof(Thread::call_seq))) - 1u,
-                  "the reply tag's validated width must be the whole of Thread::call_seq");
 #endif
 
 #if KICKOS_AMP_NODE
@@ -691,8 +670,7 @@ namespace kickos
 
         // The transfer of `s`'s message, in its ipc fields, into receiver `r`'s buffer and
         // metadata, whichever of the two runs: the bytes taken, truncated as a datagram, with the
-        // reply capability of a call. -KOS_EFAULT leaves `r` no capability, which it would never
-        // be told of.
+        // reply address of a call.
         __attribute__((always_inline)) inline int32_t message_move(Thread* s, bool call, Thread* r,
                                                                    UserOwner space, uintptr_t buf,
                                                                    size_t cap_len,
@@ -703,25 +681,16 @@ namespace kickos
             {
                 return -KOS_EFAULT;
             }
-            uint32_t rcap = KCAP_INVALID;
+            kos_reply_t reply_to = KOS_REPLY_NONE;
             if (call)
             {
-                // Not inside the assert: a compiled-out condition would drop the mint.
-                int const minted = cap_install_reply(r, s, &rcap);
-                KICKOS_ASSERT(minted == 0);
-                (void)minted;
+                reply_to = s->call_id;
             }
-            if (write_recv_info(user_space_of(r), badge_out, s->ipc.badge, rcap))
+            if (not write_recv_info(user_space_of(r), badge_out, s->ipc.badge, reply_to))
             {
-                return static_cast<int32_t>(n);
+                return -KOS_EFAULT;
             }
-            if (call)
-            {
-                bool const undone = cap_uninstall_reply(r, rcap, s);
-                KICKOS_ASSERT(undone);
-                (void)undone;
-            }
-            return -KOS_EFAULT;
+            return static_cast<int32_t>(n);
         }
 
         // One attempt of a send or a call, under the lock: its answer, or PARKED with the park's
@@ -798,11 +767,7 @@ namespace kickos
                 {
                     return -KOS_ENOTSUP; // Calls require receive metadata.
                 }
-                if (w != nullptr and not cap_can_take_reply(w))
-                {
-                    return -KOS_EMFILE;
-                }
-                c->call_seq++; // Before the mint that packs it, here or in the receiver's take.
+                c->call_id += REPLY_CALL_STEP;
             }
             c->ipc.buf = buf;
             c->ipc.len = len;
@@ -840,12 +805,12 @@ namespace kickos
             else
             {
                 c->sent_to_stdout = static_cast<uint8_t>(cap == KOS_CAP_STDOUT);
-                // One wait kind for a sender and a caller, whose mint and transfer the receive
-                // completes: call_state separates the two.
+                // One wait kind for a sender and a caller, whose transfer the receive completes:
+                // call_state separates the two.
                 c->call_state = CALL_NONE;
                 if (call)
                 {
-                    c->call_rx_cap = recv_cap;
+                    c->call_rx_cap = static_cast<uint16_t>(recv_cap);
                     c->call_state = CALL_SEND_WAIT;
                 }
                 // On send_waiters before the donation, whose recomputes count it there.
@@ -954,9 +919,11 @@ namespace kickos
             dw->wake(s);
         }
 
-        // Refuses with `answer` every SEND_WAIT caller on `e` that a pop would reach before the
+        // Refuses -KOS_ENOTSUP every SEND_WAIT caller on `e` that a pop would reach before the
         // highest plain sender, and drops the donation they gave `r`.
-        void callers_refuse_above_plain(Endpoint* e, Thread* r, int32_t answer, DeferredWake* dw)
+        // noinline: inlined, it widens the frame of every take.
+        __attribute__((noinline)) void callers_refuse_above_plain(Endpoint* e, Thread* r,
+                                                                  DeferredWake* dw)
         {
             Thread* top = nullptr;
             Thread* plain = nullptr;
@@ -993,7 +960,7 @@ namespace kickos
                     e->send_waiters.unlink(&s->link);
                     s->clear_wait_edge();
                     s->call_state = CALL_NONE;
-                    s->wait_result = answer;
+                    s->wait_result = -KOS_ENOTSUP;
                     dw->wake(s);
                 }
                 n = after;
@@ -1033,7 +1000,7 @@ namespace kickos
             }
             int32_t result = static_cast<int32_t>(n);
             if (not kaccess_to_user(buf_space, buf, console_held_data(), n)
-                or not write_recv_info(info_space, badge_out, KOS_RIGHT_WRITE, KCAP_INVALID))
+                or not write_recv_info(info_space, badge_out, KOS_RIGHT_WRITE, KOS_REPLY_NONE))
             {
                 result = -KOS_EFAULT;
             }
@@ -1062,15 +1029,11 @@ namespace kickos
             {
                 return held_copy(space, user_space_of(r), buf, cap_len, badge_out, foreign);
             }
-            // A receive without metadata cannot return a reply cap, nor one at the reply-cap
-            // bound: the callers it would reach first are refused and a plain send still taken.
+            // A receive without metadata is told no reply address: the callers it would reach
+            // first are refused and a plain send still taken.
             if (badge_out == 0)
             {
-                callers_refuse_above_plain(e, r, -KOS_ENOTSUP, dw);
-            }
-            else if (not cap_can_take_reply(r))
-            {
-                callers_refuse_above_plain(e, r, -KOS_EMFILE, dw);
+                callers_refuse_above_plain(e, r, dw);
             }
             Thread* const s = wq_pop_highest(e->send_waiters);
             if (s != nullptr)
@@ -1303,13 +1266,12 @@ namespace kickos
 
     // Send a request and receive its reply in one buffer. Returns reply bytes
     // or -KOS_E*: EINVAL for length, EFAULT for buffers, EBADF/EACCES for capability
-    // access, EPIPE for endpoint/server death, EMFILE for server reply-cap capacity,
-    // ENOTSUP for a receiver without metadata, ECONNREFUSED for an endpoint dead for good,
-    // EAGAIN, ETIMEDOUT, or ECANCELED. One deadline covers both send and reply waits, and a
-    // passed one takes nothing: KOS_POLL answers EAGAIN and any other ETIMEDOUT before a
-    // receiver is taken or a far ring is read, the reply being a park. A far call whose port's
-    // lane of the peer ring is full parks until a slot of it frees, publishing nothing and
-    // spending no sequence before then.
+    // access, EPIPE for endpoint/server death, ENOTSUP for a receiver without metadata,
+    // ECONNREFUSED for an endpoint dead for good, EAGAIN, ETIMEDOUT, or ECANCELED. One deadline
+    // covers both send and reply waits, and a passed one takes nothing: KOS_POLL answers EAGAIN
+    // and any other ETIMEDOUT before a receiver is taken or a far ring is read, the reply being a
+    // park. A far call whose port's lane of the peer ring is full parks until a slot of it frees,
+    // publishing nothing and spending no call id before then.
     [[gnu::hot]]
     int32_t endpoint_call(uint32_t cap, uintptr_t buf, size_t send_len, size_t recv_cap,
                           uint64_t deadline)
@@ -1328,31 +1290,44 @@ namespace kickos
         return rendezvous(cap, buf, send_len, recv_cap, deadline);
     }
 
-    // Reply with IrqLock held. Consumes the reply cap and adds wakes to dw.
-    // Returns 0 or -KOS_E* (EBADF, EFAULT, or ESRCH). A server buffer the boundary check
-    // refused (`readable` false) is copied from nowhere: the caller is answered -KOS_EFAULT.
+    namespace
+    {
+        // The caller `reply_to` names while it waits in that very call for a reply from `c`, else
+        // nullptr. The address is the server's own number, so nothing in it is trusted.
+        [[gnu::hot]]
+        Thread* reply_caller(Thread* c, kos_reply_t reply_to)
+        {
+            // The low byte 0 names no slot and wraps out of range.
+            uint32_t const index = reply_who(reply_to) - 1u;
+            ThreadPool const& tp = kernel().threads;
+            if (index >= static_cast<uint32_t>(tp.next))
+            {
+                return nullptr;
+            }
+            Thread* const t = &tp.slots()[index];
+            if (t->call_id != reply_to or t->wait_server() != c)
+            {
+                return nullptr;
+            }
+            return t;
+        }
+    }
+
+    // Reply with IrqLock held, adding wakes to dw. Returns 0, -KOS_EFAULT, or -KOS_ESRCH where
+    // `reply_to` names no call waiting on `c`, whose refusal touches nothing. A server buffer the
+    // boundary check refused (`readable` false) is copied from nowhere: the caller is answered
+    // -KOS_EFAULT.
     [[gnu::hot]]
-    int endpoint_reply_locked(Thread* c, uint32_t reply_cap, uintptr_t buf, size_t len,
+    int endpoint_reply_locked(Thread* c, kos_reply_t reply_to, uintptr_t buf, size_t len,
                               bool readable, DeferredWake* dw)
     {
-        CapEntry* e = cap_lookup(c, reply_cap);
-        if (e == nullptr or e->type != static_cast<uint8_t>(CapType::CAP_REPLY))
-        {
-            return -KOS_EBADF;
-        }
 #if KICKOS_AMP_NODE
-        // Reply to a caller in another kernel using the reserved reply-record range.
         // The wire carries bytes and length, not errno; protocols must distinguish
         // empty replies from service failure in their payload.
-        if (ThreadPool::far_reply_is(cap_reply_handle(*e)))
+        if (reply_who(reply_to) == REPLY_FAR)
         {
-            uint32_t const record =
-                ThreadPool::far_reply_record(cap_reply_handle(*e));
-            // A record that died and seated again since the install is a stranger's call.
-            bool const current = cap_obj(*e) == e->obj;
-            // Consume the reply capability on every exit.
-            cap_slot_vacate(c, reply_cap & KCAP_INDEX_MASK, e);
-            if (not current)
+            uint32_t const record = amp::inbound_of(reply_to, reply_who(c->call_id));
+            if (record == amp::FAR_RECORD_NONE)
             {
                 return -KOS_ESRCH;
             }
@@ -1366,32 +1341,17 @@ namespace kickos
             return 0;
         }
 #endif
-        // The vacate overwrites `obj`, so the caller is resolved first.
-        Thread* caller = cap_reply_caller(*e);
-        cap_slot_vacate(c, reply_cap & KCAP_INDEX_MASK, e);
-        // A far caller's ipc names its call's slot, not a buffer to copy into.
-        if (caller != nullptr and caller->wait_kind == WAIT_EP_FAR_REPLY)
-        {
-            caller = nullptr;
-        }
-        // Unlink the donor before recomputing priority. A caller now waiting on another
-        // server no longer belongs to this reply.
-        if (caller != nullptr and not reply_donor_unpark(c, caller))
-        {
-            caller = nullptr;
-        }
+        Thread* const caller = reply_caller(c, reply_to);
         if (caller == nullptr)
         {
-            // Timeout leaves CALL_NONE and an outstanding server capability.
-            // Remove its donation even though the caller is already awake.
-            sched::set_prio(c, thread_effective_prio(c), dw->held());
-            return -KOS_ESRCH; // caller aborted or reused; the cap is consumed regardless
+            return -KOS_ESRCH;
         }
+        reply_donor_unpark(caller);
         size_t const n = ipc_len_min(len, caller->call_rx_cap);
         bool const ok =
             readable
             and ep_copy(ipc_buf_space(caller), caller->ipc.buf, user_space_of(c), buf, n);
-        // The capability is consumed and the caller is off its queue; wake it on error.
+        // The caller is off the server's list; wake it on error too.
         caller->wait_result = static_cast<intptr_t>(n);
         if (not ok)
         {
@@ -1410,37 +1370,37 @@ namespace kickos
 
     namespace
     {
-        int reply_alone(uint32_t reply_cap, uintptr_t buf, size_t len, bool readable)
+        int reply_alone(kos_reply_t reply_to, uintptr_t buf, size_t len, bool readable)
         {
             Thread* c = sched::current();
             IrqLock lock;
             int rc;
             {
                 DeferredWake dw(lock);
-                rc = endpoint_reply_locked(c, reply_cap, buf, len, readable, &dw);
+                rc = endpoint_reply_locked(c, reply_to, buf, len, readable, &dw);
             }
             return rc;
         }
     }
 
-    int endpoint_reply(uint32_t reply_cap, uintptr_t buf, size_t len)
+    int endpoint_reply(kos_reply_t reply_to, uintptr_t buf, size_t len)
     {
         len = ipc_len_min(len, KOS_EP_MSG_MAX); // the caller's capacity clamps it anyway
-        return reply_alone(reply_cap, buf, len, user_readable_ok(buf, len));
+        return reply_alone(reply_to, buf, len, user_readable_ok(buf, len));
     }
 
     // Reply and receive using one syscall, lock, and shared buffer. The reply
     // is copied before the receive can overwrite it. lens packs two 9-bit lengths.
     // Defer wakes until receiving finishes or parks, so a resumed client can
     // find the server waiting for its next request.
-    // ESRCH still allows receiving: that transaction has already ended. EBADF
-    // and EFAULT abort receiving so its result cannot hide the reply error.
+    // ESRCH still allows receiving: that transaction has already ended. EFAULT
+    // aborts receiving so its result cannot hide the reply error.
     // After server-buffer validation, a reply EFAULT can be a client-buffer fault;
     // service loops must handle it without terminating the shared service.
     // opts->notify reads 0 from entry until a leave writes the consumed bits, which it takes
     // only once written. A refused leave answers -KOS_EFAULT, except after a received message.
     [[gnu::hot]]
-    int32_t endpoint_reply_recv(uint32_t reply_cap, uintptr_t buf, uintptr_t lens,
+    int32_t endpoint_reply_recv(kos_reply_t reply_to, uintptr_t buf, uintptr_t lens,
                                 uintptr_t opts)
     {
         size_t reply_len = kos_call_lens_send(lens);
@@ -1484,11 +1444,10 @@ namespace kickos
         }
         if (not user_readable_and_writable_ok(buf, reply_len, recv_cap))
         {
-            // The reply half still consumes its cap and answers its caller.
-            if (reply_cap != KOS_CAP_NONE
-                and reply_alone(reply_cap, buf, reply_len, false) == -KOS_EBADF)
+            // The reply half still answers its caller.
+            if (reply_to != KOS_REPLY_NONE)
             {
-                return -KOS_EBADF;
+                (void)reply_alone(reply_to, buf, reply_len, false);
             }
             return -KOS_EFAULT;
         }
@@ -1523,10 +1482,10 @@ namespace kickos
             {
                 // Complete the wake while IrqLock is held.
                 DeferredWake dw(lock);
-                if (reply_cap != KOS_CAP_NONE)
+                if (reply_to != KOS_REPLY_NONE)
                 {
                     int const rrc =
-                        endpoint_reply_locked(c, reply_cap, buf, reply_len, true, &dw);
+                        endpoint_reply_locked(c, reply_to, buf, reply_len, true, &dw);
                     if (rrc != 0 and rrc != -KOS_ESRCH)
                     {
                         rc = rrc;
@@ -1608,13 +1567,18 @@ namespace kickos
     bool endpoint_far_reply_deliver(uint32_t from, amp::ReplyTag const& tag, uint32_t hold,
                                     uint32_t len, uint32_t word, Held held)
     {
-        Thread* caller =
-            cap_reply_thread(tag.thread, amp::reply_seq(tag.seq), amp::REPLY_SEQ_MASK);
-        if (caller == nullptr)
+        // The low byte 0 names no slot and wraps out of range. A node that runs no kernel has an
+        // empty pool and refuses every tag here.
+        uint32_t const index = reply_who(tag.thread) - 1u;
+        ThreadPool const& tp = kernel().threads;
+        if (index >= static_cast<uint32_t>(tp.next))
         {
             return false;
         }
-        if (caller->wait_kind != WAIT_EP_FAR_REPLY or caller->ipc.far_node != from)
+        Thread* const caller = &tp.slots()[index];
+        amp::ReplyTag const own = amp::reply_tag(caller->call_id);
+        if (caller->wait_kind != WAIT_EP_FAR_REPLY or caller->ipc.far_node != from
+            or own.thread != tag.thread or own.seq != (tag.seq & ~amp::REPLY_SEND))
         {
             return false;
         }
@@ -1626,10 +1590,6 @@ namespace kickos
         else if (word == amp::REPLY_FAULTED)
         {
             result = -KOS_EFAULT;
-        }
-        else if (word == amp::REPLY_NO_ROOM)
-        {
-            result = -KOS_EMFILE;
         }
         else if (word == amp::REPLY_NO_CALLS)
         {
@@ -1737,7 +1697,7 @@ namespace kickos
         {
             return false;
         }
-        uint32_t const refusal = far_call_refusal(w, w->ipc.badge_out, tag);
+        uint32_t const refusal = far_call_refusal(w->ipc.badge_out, tag);
         if (refusal != KOS_BADGE_NONE)
         {
             amp::inbound_refuse(record, refusal);

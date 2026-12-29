@@ -82,7 +82,7 @@ kernel needs a rule that keeps their updates ordered.
 
 A **big kernel lock** (BKL) is the simplest rule: one core at a time changes
 shared kernel state. A CALL can resolve a cap, take a waiting receiver, copy
-the request, mint a reply cap, park the caller and wake the server in one
+the request, tell its reply address, park the caller and wake the server in one
 ordered span. Timeout, close and death cannot free or reassign those objects
 halfway through. A resolved pointer remains valid until the span ends.
 

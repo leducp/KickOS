@@ -946,15 +946,15 @@ namespace selftest
         struct kos_reply_recv_opts opts;
         kos_reply_recv_opts_init(&opts, child_cap(0), 0, KOS_NEVER);
         int32_t const got =
-            kos_reply_recv(KOS_CAP_NONE, buf, kos_call_lens_pack(0, sizeof(buf)), &opts);
-        if (got < 0 or opts.info.reply_cap == KOS_CAP_NONE)
+            kos_reply_recv(KOS_REPLY_NONE, buf, kos_call_lens_pack(0, sizeof(buf)), &opts);
+        if (got < 0 or opts.info.reply_to == KOS_REPLY_NONE)
         {
             g_xc_serve_rc = -1;
             return;
         }
         // Reply only once the caller is parked for it and the spinner holds the caller's core.
         kos_sem_wait(&g_xc_gate, KOS_NEVER);
-        kos_cap_t const reply = opts.info.reply_cap;
+        kos_reply_t const reply = opts.info.reply_to;
         kos_reply_recv_opts_init(&opts, child_cap(0), 0, KOS_NEVER);
         memcpy(buf, "pong!", 5);
         g_xc_serve_rc = kos_reply_recv(reply, buf, kos_call_lens_pack(5, sizeof(buf)), &opts);

@@ -160,12 +160,11 @@ int32_t kos_call_generic(kos_cap_t ep, void* buf, size_t send_len, size_t recv_c
                                              kos_u64_lo(limit), kos_u64_hi(limit)));
 }
 
-int kos_reply(kos_cap_t reply_cap, void const* buf, size_t len)
+int kos_reply(kos_reply_t reply_to, void const* buf, size_t len)
 {
-    return static_cast<int>(arch_syscall(KOS_SYS_REPLY_RECV,
-                                         static_cast<uintptr_t>(reply_cap),
+    return static_cast<int>(arch_syscall(KOS_SYS_REPLY_RECV, kos_u64_lo(reply_to),
                                          reinterpret_cast<uintptr_t>(buf),
-                                         kos_call_lens_pack(len, 0), 0, 0));
+                                         kos_call_lens_pack(len, 0), 0, kos_u64_hi(reply_to)));
 }
 
 int kos_thread_cancel(kos_thread_t thread, enum kos_cancel kind)
@@ -380,13 +379,13 @@ int kos_irq_claim(int line, unsigned int flags, kos_cap_t* out_cap)
     return mint_call(out_cap, KOS_SYS_IRQ_CLAIM, static_cast<uintptr_t>(line), flags);
 }
 
-int kos_reply_recv(kos_cap_t reply_cap, void* buf, uintptr_t lens,
+int kos_reply_recv(kos_reply_t reply_to, void* buf, uintptr_t lens,
                    struct kos_reply_recv_opts* opts)
 {
     return static_cast<int>(
-        arch_syscall(KOS_SYS_REPLY_RECV, static_cast<uintptr_t>(reply_cap),
+        arch_syscall(KOS_SYS_REPLY_RECV, kos_u64_lo(reply_to),
                      reinterpret_cast<uintptr_t>(buf), lens,
-                     reinterpret_cast<uintptr_t>(opts), 0));
+                     reinterpret_cast<uintptr_t>(opts), kos_u64_hi(reply_to)));
 }
 
 int kos_notify_create(kos_cap_t* out_cap)

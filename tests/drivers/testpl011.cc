@@ -92,15 +92,15 @@ namespace
         } msg;
         struct kos_reply_recv_opts opts;
         kos_reply_recv_opts_init(&opts, KOS_SPAWN_DELEGATED_CAP0, 0u, KOS_NEVER);
-        kos_cap_t reply_cap = KOS_CAP_NONE;
+        kos_reply_t reply_to = KOS_REPLY_NONE;
         size_t reply_len = 0;
         uint32_t served = 0;
         while (served < WRITES)
         {
             // Seated: a zeroed one is stdout's reserved index rather than the empty capability.
-            opts.info.reply_cap = KOS_CAP_NONE;
-            int32_t const n = kos_reply_recv(reply_cap, msg.bytes, kos_call_lens_pack(reply_len, sizeof(msg)), &opts);
-            reply_cap = KOS_CAP_NONE;
+            opts.info.reply_to = KOS_REPLY_NONE;
+            int32_t const n = kos_reply_recv(reply_to, msg.bytes, kos_call_lens_pack(reply_len, sizeof(msg)), &opts);
+            reply_to = KOS_REPLY_NONE;
             reply_len = 0;
             if (n < 0)
             {
@@ -108,17 +108,17 @@ namespace
             }
             if (not kos_badge_grants(opts.info.badge, KOS_RIGHT_WRITE))
             {
-                if (opts.info.reply_cap != KOS_CAP_NONE)
+                if (opts.info.reply_to != KOS_REPLY_NONE)
                 {
                     msg.rsp.status = -KOS_EACCES;
                     msg.rsp.len = 0;
                     msg.rsp.rsv = 0;
                     reply_len = sizeof(msg.rsp);
-                    reply_cap = opts.info.reply_cap;
+                    reply_to = opts.info.reply_to;
                 }
                 continue;
             }
-            if (opts.info.reply_cap != KOS_CAP_NONE)
+            if (opts.info.reply_to != KOS_REPLY_NONE)
             {
                 int32_t status = -KOS_ENOSYS;
                 if (static_cast<size_t>(n) >= sizeof(struct kos_uart_req) and msg.bytes[0] == KOS_UART_DRAIN)
@@ -129,7 +129,7 @@ namespace
                 msg.rsp.len = 0;
                 msg.rsp.rsv = 0;
                 reply_len = sizeof(msg.rsp);
-                reply_cap = opts.info.reply_cap;
+                reply_to = opts.info.reply_to;
                 continue;
             }
             if (n == 0)

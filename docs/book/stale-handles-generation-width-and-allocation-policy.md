@@ -257,19 +257,18 @@ what a task actually spends, is refused for 2^32 reuses of the slot where the ba
 65536 (`cap_resolve_e`, `kernel/syscall/cap.cc`). Escape probability, one in 2^32 per erroneous use
 of a capability.
 
-**The thread generation carried inside a reply capability** is the interesting one. A reply
-capability names the parked caller by its generational thread handle. That handle is held by
-the *server* -- a peer -- and it is held for as long as the server chooses to hold it. You
+**The thread generation** is the interesting one. A thread handle is held by the thread that
+spawned it, or by any other it was passed to, and it is held for as long as the holder chooses. You
 cannot make it drop the thing. Reachability is cross-task, retention is holder-controlled
-and unbounded, and the consequence of a wrap is a reply delivered into a thread slot that has
+and unbounded, and the consequence of a wrap is a cancel or a join aimed at a thread slot that has
 since been recycled into an unrelated thread. It is the most exposed of the three by every one
 of the first three questions -- and by the fourth it is not one bit better funded than the
 other two: 16 index bits, a 16-bit generation, a full word, and its own reserved all-ones
 index to keep "no thread" unmintable (`kernel/include/kickos/thread.h`).
 
-Two interfaces press on that word, and both of them had to be pushed back for it to stay
-whole. The first is the calling convention, and it is worth seeing what it costs in the
-concrete rather than the abstract, because the failure is uglier than the arithmetic suggests.
+The calling convention presses on that word, and it had to be pushed back for the word to stay
+whole. It is worth seeing what it costs in the concrete rather than the abstract, because the
+failure is uglier than the arithmetic suggests.
 Spend the whole word on index plus generation and the handle goes negative on the far side of
 its own wrap; a caller reading `< 0` as failure then cannot tell a live handle from an errno.
 Run the numbers on one slot churned in a loop: past its 32768th recycle every handle it mints
@@ -281,17 +280,14 @@ times is seconds of work, and nothing about it is exotic. So a thread handle tra
 out-parameter, exactly like a capability handle, and the minting call returns a status: **a
 value that spends its whole word cannot also carry a failure signal.**
 
-The second is the packing, and the pair is the instructive part. A reply capability names its
-caller in one 32-bit entry field, and the thread handle fills that field exactly -- while the
-reply protocol also needs the caller's 8-bit call sequence stored in the same entry, or a
-late reply from a previous call could not be told from a live one. Take those eight bits out
-of the handle's field and they come out of the *generation*, from the top, silently, with
-nothing at runtime to report it. So they are not taken from there. They ride in the spare bits
-beside the entry's type and its rights, each of which uses three of its eight
-(`KCAP_REPLY_SEQ_LO_BITS`, `KCAP_REPLY_SEQ_HI_BITS`), and the handle keeps its own field
-whole. Worth extracting, because it recurs: **when a field is exactly full, look for unspent
-bits in its neighbours before you conclude the width is the constraint.** The reply entry was
-never short of space; it was short of *packing*.
+**A name a peer keeps can also be made wide enough never to wrap.** The reply address of
+[Chapter 8.5](synchronous-call-and-reply.md) is the case. A server keeps it for as long as it likes, and
+a wrong match would hand one caller the answer meant for another, which nobody would see. It lives in
+the server's own memory and not in a table entry, so nothing holds it to one word: it spends 8 bits on
+the thread's slot and 56 on a count of that slot's calls. At a call each microsecond that lasts two
+thousand years. The count belongs to the *slot*, and goes on when a new thread takes it, so one number
+does the work of a generation and a sequence. Worth extracting: **when a name is not stored where every
+bit is spent, buy the width and drop the argument about wrapping.**
 
 The general lesson gets two edges. The first is what the three exposure questions were for:
 **reachability and consequence can point in opposite directions, so the widest counter is not
@@ -303,11 +299,10 @@ from one guarding a handle a peer holds and that you cannot make it drop.
 The second edge is arithmetic rather than judgement, and it cuts the other way: **rank the
 three by exposure and you have learned nothing about what any of them can be paid.** The
 capability generation, whose stale handles never leave one task's own table, and the thread
-generation inside a reply capability, held by a peer for as long as that peer likes, sit at
+generation, held by a peer for as long as that peer likes, sit at
 the two ends of the exposure scale -- and they are the same sixteen bits in an equally full
 word. The width was settled by the size of a machine word, and kept whole against a return
-convention and a packing decision; not one of the three parties to that was answering a
-question about ABA. Sized by the hazard, the room would not have come out equal.
+convention; neither was answering a question about ABA. Sized by the hazard, the room would not have come out equal.
 
 So a sizing pass has two halves that are easy to run together and must not be: work out what
 each counter is *exposed* to, and separately work out what each counter can actually be
@@ -316,10 +311,9 @@ widening means a 64-bit handle -- and that answer is the useful result, not a di
 one, because it says the width is not the lever. The rest of this chapter is about what is.
 
 This also disposes of a tempting economy, wherever an encoding really is shared. Where two
-fields sit in one word -- a call sequence beside a type, or beside a rights mask -- widening
-either narrows the other, so bits "spent" on sequence numbers are bits a wider rights mask
-cannot have, and the assertion that catches the collision has to sit beside the *type* width
-rather than beside the packing. Price such a change against every field in the word, not just
+fields sit in one word -- a type beside a rights mask -- widening
+either narrows the other, so bits "spent" on more types are bits a wider rights mask
+cannot have, and an assertion has to catch the collision. Price such a change against every field in the word, not just
 the one you were thinking about; the field with the least visible failure mode is frequently
 the one that pays.
 
@@ -336,7 +330,7 @@ parameter -- **which free slot the allocator hands back.**
 The obvious allocator scans from the bottom and returns the lowest free slot. First-fit. It
 is three lines, it has no state, and it is what almost everyone writes first. Look at what it
 does to a steady create/destroy workload -- a task that holds one object at a time, or a
-server minting a reply capability per request:
+task that opens and closes one per request:
 
 - Create: slot 0 is free, take slot 0.
 - Destroy: slot 0's generation goes to 1.
@@ -505,12 +499,11 @@ detector, and a detector is graded on probabilities, not guarantees.
 - The refcount discipline that decides *when* a pool slot is freed, and therefore how often a
   pool generation advances at all: Chapter 8.2,
   *[Adding a kernel object type: the additive recipe](adding-a-kernel-object-type-the-additive-recipe.md)*.
-- The reply capability whose object word carries the most exposed of the three counters, and
-  the call sequence that guards the same path independently: Chapter 8.5,
-  *[Synchronous call/reply: the reply capability](synchronous-call-and-reply.md)*.
+- The reply address, whose count is wide enough never to come round: Chapter 8.5,
+  *[Synchronous call/reply: the reply address](synchronous-call-and-reply.md)*.
 - The exact widths and the handle codec: `kernel/include/kickos/cap.h` (`KCAP_GEN_BITS`,
-  `KCAP_INDEX_BITS`, the table widths), the reply entry's call-sequence packing
-  (`KCAP_REPLY_SEQ_BITS`), the capability table's free list (`KCAP_FREE_NONE`), and the two
+  `KCAP_INDEX_BITS`, the table widths), the reply address (`kernel/include/kickos/reply.h`), the
+  capability table's free list (`KCAP_FREE_NONE`), and the two
   pools -- `kernel/include/kickos/slotpool.h` and `kernel/include/kickos/thread.h`.
 - The contract these guards are part of: `../reference/architecture.md` ("Object model,
   capabilities & IPC") and `../reference/invariants.md`.

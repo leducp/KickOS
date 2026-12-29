@@ -29,9 +29,9 @@
 // The root CMakeLists refuses this combination at configure; this catches a translation unit
 // compiled outside that block, a tests/unit posture library setting both macros itself.
 static_assert(KICKOS_KERNEL_CORES == 1,
-              "the fastpath holds no lock object: it mutates a peer's thread control block, "
-              "its endpoint and its capability table under the local interrupt mask the trap "
-              "took, which is exclusion on one core and nothing on another");
+              "the fastpath holds no lock object: it mutates a peer's thread control block and "
+              "its endpoint under the local interrupt mask the trap took, which is exclusion on "
+              "one core and nothing on another");
 
 namespace kickos
 {
@@ -102,10 +102,6 @@ namespace kickos
             // refuses.
             return nullptr;
         }
-        if (not cap_can_take_reply(w))
-        {
-            return nullptr; // the RECEIVER's table or its reply bound, and no side effect yet
-        }
 
         size_t const n = ipc_len_min(send_len, w->ipc.len);
         // The request end is the caller's SAVED TRAP FRAME and so kernel storage, which
@@ -127,12 +123,9 @@ namespace kickos
 
         // Every refusal is behind us. From here the call completes.
         (void)wq_pop_highest(e->recv_waiters); // == w, nothing mutates under this mask
-        c->call_seq++; // new epoch BEFORE the mint: the reply cap rides this seq
-        uint32_t rcap = KCAP_INVALID;
-        int const minted = cap_install_reply(w, c, &rcap);
-        KICKOS_ASSERT(minted == 0); // cap_can_take_reply probed w above
-        (void)minted;
-        (void)write_recv_info(user_space_of(w), w->ipc.badge_out, sender_badge(c, args[1]), rcap);
+        c->call_id += REPLY_CALL_STEP;
+        (void)write_recv_info(user_space_of(w), w->ipc.badge_out, sender_badge(c, args[1]),
+                              c->call_id);
         w->wait_result = static_cast<intptr_t>(n);
 
         // The reply target is the caller's own saved frame, so endpoint_reply's ep_copy lands

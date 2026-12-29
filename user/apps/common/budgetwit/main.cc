@@ -24,16 +24,16 @@ namespace
 
     constexpr std::chrono::seconds DEAD_BOUND{5};
 
-    // The server's call: its report, and the reply capability that ends that start.
-    bool server_call(kos_cap_t svc, Report* out, kos_cap_t* reply)
+    // The server's call: its report, and the reply address that ends that start.
+    bool server_call(kos_cap_t svc, Report* out, kos_reply_t* reply)
     {
         struct kos_reply_recv_opts opts;
         kos_reply_recv_opts_init(&opts, svc, 0u, kos::after(CALL_BOUND));
-        bool const heard = kos_reply_recv(KOS_CAP_NONE, out, kos_call_lens_pack(0, sizeof(*out)),
+        bool const heard = kos_reply_recv(KOS_REPLY_NONE, out, kos_call_lens_pack(0, sizeof(*out)),
                                           &opts)
                            == static_cast<int32_t>(sizeof(*out));
-        *reply = opts.info.reply_cap;
-        return heard and *reply != KOS_CAP_NONE;
+        *reply = opts.info.reply_to;
+        return heard and *reply != KOS_REPLY_NONE;
     }
 
     template <class R>
@@ -41,7 +41,7 @@ namespace
     {
         struct kos_reply_recv_opts opts;
         kos_reply_recv_opts_init(&opts, ep, KOS_RECV_NO_INFO, kos::after(CALL_BOUND));
-        return kos_reply_recv(KOS_CAP_NONE, out, kos_call_lens_pack(0, sizeof(R)), &opts)
+        return kos_reply_recv(KOS_REPLY_NONE, out, kos_call_lens_pack(0, sizeof(R)), &opts)
                == static_cast<int32_t>(sizeof(R));
     }
 
@@ -111,7 +111,7 @@ int main(int, char**)
     // The server's first start, which the init makes once this receive makes main ready.
     kos_cap_t const svc = kos_grant_endpoint("/svc/report");
     Report first{-1, -1, 0, 0, 0, 0, 0};
-    kos_cap_t first_reply = KOS_CAP_NONE;
+    kos_reply_t first_reply = KOS_REPLY_NONE;
     bool const server_up = server_call(svc, &first, &first_reply);
 
     kos_cap_t ep = KOS_CAP_NONE;
@@ -148,7 +148,7 @@ int main(int, char**)
                   "the endpoint ceiling does not refuse a notification: the count is per pool");
     // The reply ends the server's first start, and the init starts it again.
     Report second{-1, -1, 0, 0, 0, 0, 0};
-    kos_cap_t second_reply = KOS_CAP_NONE;
+    kos_reply_t second_reply = KOS_REPLY_NONE;
     bool const restarted = server_up and kos_reply(first_reply, &first, sizeof(first)) == 0
                            and server_call(svc, &second, &second_reply);
     harness.note_rc("the restarted server's endpoint_create", second.rc);

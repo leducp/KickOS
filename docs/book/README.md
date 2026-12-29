@@ -53,6 +53,6 @@ Part 0 teaches the basic ideas. The later parts show how KickOS is built. Start 
 | 8.2 | [Adding a kernel object type: the additive recipe](adding-a-kernel-object-type-the-additive-recipe.md) | The steps to add a new kind of kernel object. |
 | 8.3 | [Endpoints: synchronous IPC by rendezvous](endpoints-synchronous-ipc-by-rendezvous.md) | How Inter-Process Communication (IPC) works when the sender and the receiver must meet. |
 | 8.4 | [The fast path is the capability: why a chip-select toggle is direct MMIO, not a syscall](the-fast-path-is-the-capability-gpio-direct-mmio.md) | Why a driver toggles a pin with a direct write to memory-mapped I/O (MMIO), and not with a syscall. |
-| 8.5 | [Synchronous call/reply: the reply capability](synchronous-call-and-reply.md) | How a client calls a server and waits for its answer. |
+| 8.5 | [Synchronous call/reply: the reply address](synchronous-call-and-reply.md) | How a client calls a server and waits for its answer. |
 | 8.6 | [Rebooting into the bootloader, and who may ask](rebooting-into-the-bootloader-and-who-may-ask.md) | What "reboot" can mean, and which program may ask for it. |
 | 8.7 | [A stale handle must not be usable: generations, width, and allocation policy](stale-handles-generation-width-and-allocation-policy.md) | How the kernel detects an old handle to an object that is gone. |

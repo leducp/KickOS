@@ -13,6 +13,6 @@ int main(int, char**)
     {
         struct kos_reply_recv_opts opts;
         kos_reply_recv_opts_init(&opts, KOS_SPAWN_DELEGATED_CAP0, KOS_RECV_NO_INFO, KOS_NEVER);
-        (void)kos_reply_recv(KOS_CAP_NONE, &byte, kos_call_lens_pack(0, sizeof(byte)), &opts);
+        (void)kos_reply_recv(KOS_REPLY_NONE, &byte, kos_call_lens_pack(0, sizeof(byte)), &opts);
     }
 }

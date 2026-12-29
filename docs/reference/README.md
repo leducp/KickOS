@@ -22,9 +22,8 @@ and, for hardware facts, the TRM section.)
   `arch_*` entry point must guarantee.
 - **`console.md`** -- the console model: polled vs buffered ring, the sync (panic) path, the
   arch forwarding seam.
-- **`ipc-call-reply.md`** -- the synchronous call/reply contract: the one-shot `CAP_REPLY`
-  capability, `KOS_SYS_CALL`/`KOS_SYS_REPLY_RECV`, the
-  widened `kos_recv_info`, the priority-donation funnel, the death matrix, and the documented
+- **`ipc-call-reply.md`** -- the synchronous call/reply contract: the reply
+  address, `KOS_SYS_CALL`/`KOS_SYS_REPLY_RECV`, `kos_recv_info`, the priority-donation funnel, the death matrix, and the documented
   limits.
 - **`bus-service.md`** -- the SPI/I2C bus-service wire ABI over call/reply: `kos_bus_req`/`seg`/
   `rsp`/`cfg`, the inline budget, the segment model, chip-select policy, and the neutral client

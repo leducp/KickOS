@@ -114,30 +114,18 @@ int main(void)
     while (true)
     {
         unsigned char msg[KOS_EP_MSG_MAX];
-        struct kos_recv_info info = {0};
+        struct kos_recv_info info;
         int32_t got;
-        // NOT the zero the initialiser leaves: KOS_CAP_NONE is all-ones and zero is a real
-        // capability index, KOS_CAP_STDOUT. A path where the kernel never reaches the info
-        // write leaves exactly what is here.
-        info.reply_cap = KOS_CAP_NONE;
         struct kos_reply_recv_opts opts;
         kos_reply_recv_opts_init(&opts, ep, 0, KOS_NEVER);
-        got = kos_reply_recv(KOS_CAP_NONE, msg, kos_call_lens_pack(0, sizeof(msg)), &opts);
+        got = kos_reply_recv(KOS_REPLY_NONE, msg, kos_call_lens_pack(0, sizeof(msg)), &opts);
         info = opts.info;
         if (got < 0)
         {
-            // A REPLY CAPABILITY CAN OUTLIVE A REFUSED ARRIVAL, and <kickos/sys.h> asks this
-            // loop to answer or close on EVERY path: a far caller under KOS_NEVER has
-            // no deadline to fall back on. Tested against KOS_CAP_NONE and never for a sign,
-            // per struct kos_recv_info.
-            if (info.reply_cap != KOS_CAP_NONE)
-            {
-                (void)kos_reply(info.reply_cap, msg, 0);
-            }
             continue;
         }
         uint32_t word = AMP_SEEN_WORD;
-        if (info.reply_cap == KOS_CAP_NONE)
+        if (info.reply_to == KOS_REPLY_NONE)
         {
             word = AMP_SENT_WORD;
         }
@@ -146,7 +134,7 @@ int main(void)
             uint32_t* const seen = (uint32_t*)(view + KOS_AMP_SELF_NODE * AMP_SHARE_LINE + word);
             __atomic_store_n(seen, __atomic_load_n(seen, __ATOMIC_RELAXED) + 1u, __ATOMIC_RELEASE);
         }
-        if (info.reply_cap == KOS_CAP_NONE)
+        if (info.reply_to == KOS_REPLY_NONE)
         {
             continue; // a send and not a call: there is nothing to answer
         }
@@ -162,7 +150,7 @@ int main(void)
             msg[3] = (unsigned char)ampecho_hold(view, msg[1]);
         }
         // The caller's own bytes, unchanged: the far-call arms check the payload.
-        (void)kos_reply(info.reply_cap, msg, (size_t)got);
+        (void)kos_reply(info.reply_to, msg, (size_t)got);
         if (got >= 2 and msg[0] == AMP_BUSY_MARK)
         {
             (void)ampecho_hold(view, msg[1]);
