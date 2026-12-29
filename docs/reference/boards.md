@@ -341,10 +341,10 @@ and gates on CDC host-drain, so app/boot output is dropped; UART0 does not.
     of `spiloop` on: it first makes GP0 and GP1 inputs, and then GP7, since each pad keeps the function it has at power-up until a program sets it.
   - GPIO4's port has no register that sets one pin alone. A task that drives the chip select on GP9 has GP2 to GP8 and
     GP22 in its reach too, and no other task can hold that port.
-  - The USB-C port is a serial console too, under a composition with `dwusb`: at high speed, or at full speed behind a
+  - The USB-C port is a serial console too, under a composition with `usbcon`: at high speed, or at full speed behind a
     host or a hub that has no more. The kernel's console stays UART0. The driver takes the core from the loader's host mode
     and does not read VBUS, so an unplug is a suspend to it. It moves 2.2 MiB/s each way at once at high speed, 560 KiB/s at
-    full speed. `usb0` is marked `bus_master`, though the driver never starts the core's DMA: its registers can.
+    full speed. `usb0` is marked `bus_master`, though the program never starts the core's DMA: its registers can.
   - A pin that is an output raises no interrupt, so `gpiowatch` moves its two pins, GP14 and GP15, by their pulls:
     nothing may be wired to them.
 - **`qemu-riscv64` AND `qemu-riscv64-sv48` ARE EMULATED ONLY, and nothing on this bench can change
@@ -1102,8 +1102,7 @@ The selftest is `main` of a composition (`user/apps/common/selftest/system.yaml`
 kernel console). A board with a console driver also builds one composition per driver,
 `user/apps/common/selftest/console.yaml.in` filled from its row of `consoles.cmake`, with
 the driver at priority 30 and `main` under a ceiling of 30: the program `uart` on every board whose chip has a
-UART engine, and the USB device consoles `rpusb` on `picopi` and `pizero2350`, `rt1062usb` on `teensy41` and
-`dwusb` on `milkv-duo`. Each
+UART engine, and the program `usbcon` on `picopi`, `pizero2350`, `teensy41` and `milkv-duo`. Each
 driver composition's images are named `selftest_<driver>`, `selftest_<driver>_p2` and so on,
 beside the kernel-console `selftest`, `selftest_p2` and so on. AMP node builds compose the
 selftest per node from `user/apps/common/selftest/systems/<board>/<variant>/node<k>.yaml` and

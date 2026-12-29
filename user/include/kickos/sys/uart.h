@@ -151,7 +151,7 @@ struct kos_uart_stats
     kos_counter_t rx_dropped;
     kos_counter_t rx_framing;   // framing errors seen (FER / FE / FRM_ERR)
     kos_counter_t rx_parity;    // parity errors seen (PER / PF / PARITY_ERR)
-    kos_counter_t irq_wakes;    // interrupts served, and a two-thread driver's doorbell notifies
+    kos_counter_t irq_wakes;    // interrupts served
     kos_counter_t irq_spurious; // of those, the ones that found nothing asserted
     kos_counter_t rx_noise;     // noise flags seen (NF); such a byte is delivered
     // enum kos_uart_stat: the counters this channel can measure. A COUNTER WHOSE BIT IS CLEAR

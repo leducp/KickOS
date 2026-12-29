@@ -21,7 +21,7 @@
 #ifndef KICKOS_SYSTEM_DRIVER_DW_OTG_DW_OTG_H
 #define KICKOS_SYSTEM_DRIVER_DW_OTG_DW_OTG_H
 
-#include <kickos/sys/usb_cdc_service.h>
+#include <kickos/driver/usb_cdc_device.h>
 
 #include <regs/dw_otg.h>
 
@@ -42,7 +42,7 @@ namespace kickos::usb::dw
     constexpr uint32_t TX1_START = TX0_START + TX_WORDS[0];
     constexpr uint32_t TX2_START = TX1_START + TX_WORDS[1];
 
-    // The packets between the FIFOs and the class layer, one each way. IRQ thread only.
+    // The packets between the FIFOs and the class layer, one each way.
     struct Packets
     {
         alignas(4) uint8_t ep0_in[KOS_USB_CDC_EP0_MAX_PACKET];
@@ -54,20 +54,10 @@ namespace kickos::usb::dw
     class Otg
     {
     public:
-        // `window` is the place of the core's register window in the calling thread's spawn list, and
-        // `regs` its address.
-        Otg(uintptr_t regs, uint32_t window, Packets* packets, Shared* sh)
-            : regs_(regs)
-            , window_(window)
-            , packets_(packets)
-            , sh_(sh)
-        {
-        }
-
         // The UsbDev interface. bring_up sleeps through the core's change to device mode, and answers
         // kos_periph_enable's refusal, -KOS_EIO for a core that does not end its reset or a flush of its
         // FIFOs, or -KOS_ETIMEDOUT for one that stays a host.
-        int bring_up();
+        int32_t bring_up(kos_window_t window, struct kos_uart_stats* stats);
         void attach();
         uint32_t take_events();
         uint32_t take_buff_status();
@@ -112,10 +102,9 @@ namespace kickos::usb::dw
         void in_event(uint32_t ep);
         void out_event(uint32_t ep);
 
-        uintptr_t regs_;
-        uint32_t window_;
-        Packets* packets_;
-        Shared* sh_;
+        uintptr_t regs_ = 0u;
+        struct kos_uart_stats* stats_ = nullptr;
+        Packets packets_ = {};
         uint32_t setup_[2] = {0u, 0u};
         uint32_t held_[EP_COUNT] = {};     // bytes of an IN packet that wait for room in its FIFO
         uint32_t received_[EP_COUNT] = {}; // bytes of the OUT packet not read yet

@@ -96,6 +96,7 @@ devices:
   usbctrl:
     window: [0x50100000, 0x20000]
     symbol: USBCTRL_DPRAM_BASE
+    usb_device: true
     ref: "Table 14 Address map, p.33"
     lines: { irq: { number: 14, trigger: level, ref: "Table 95 System-level interrupts, p.83" } }
     gate_register: 0x48

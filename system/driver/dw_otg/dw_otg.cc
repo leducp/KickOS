@@ -167,9 +167,11 @@ bool Otg::fifos_lay_out()
            and fifo_flush(reg::GRSTCTL_RXF_FLSH);
 }
 
-int Otg::bring_up()
+int32_t Otg::bring_up(kos_window_t window, struct kos_uart_stats* stats)
 {
-    int const rc = kos_periph_enable(window_);
+    regs_ = reinterpret_cast<uintptr_t>(kos_window_addr(window));
+    stats_ = stats;
+    int32_t const rc = kos_periph_enable(kos_window_index(window));
     if (rc != 0)
     {
         return rc;
@@ -229,20 +231,20 @@ uint8_t* Otg::in_buffer(uint32_t ep)
 {
     if (ep == EP0)
     {
-        return packets_->ep0_in;
+        return packets_.ep0_in;
     }
-    return packets_->bulk_in;
+    return packets_.bulk_in;
 }
 
 uint8_t* Otg::out_buffer(uint32_t ep, uint32_t* size)
 {
     if (ep == EP0)
     {
-        *size = sizeof(packets_->ep0_out);
-        return packets_->ep0_out;
+        *size = sizeof(packets_.ep0_out);
+        return packets_.ep0_out;
     }
-    *size = sizeof(packets_->bulk_out);
-    return packets_->bulk_out;
+    *size = sizeof(packets_.bulk_out);
+    return packets_.bulk_out;
 }
 
 // The top entry of the receive FIFO, with its packet.
@@ -434,7 +436,7 @@ void Otg::in_event(uint32_t ep)
     }
     if ((taken & reg::DIEPINT_TIMEOUT) != 0u)
     {
-        kos_counter_increment(&sh_->stats.rx_framing, 1u);
+        kos_counter_increment(&stats_->rx_framing, 1u);
         // The host may have taken the packet and its ACK been lost: it then goes to the status stage
         // (XMC 17.8.6.3).
         if (ep == EP0 and data_in_)
@@ -458,7 +460,7 @@ void Otg::out_event(uint32_t ep)
     }
     if ((taken & reg::DOEPINT_BBLE_ERR) != 0u)
     {
-        kos_counter_increment(&sh_->stats.rx_framing, 1u);
+        kos_counter_increment(&stats_->rx_framing, 1u);
     }
     if ((taken & reg::EPINT_XFER_COMPL) != 0u)
     {

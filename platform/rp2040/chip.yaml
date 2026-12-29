@@ -53,6 +53,7 @@ devices:
   usbctrl:
     window: [0x50100000, 0x20000]
     symbol: USBCTRL_DPRAM_BASE
+    usb_device: true
     ref: "2.2.2 Detail, p.26"
     lines: { irq: { number: 5, trigger: level, ref: "Table 80 Interrupts, p.60" } }
     blocks: { regs: { offset: 0x10000, symbol: USBCTRL_REGS_BASE, ref: "2.2.2 Detail, p.26" } }

@@ -143,7 +143,8 @@ class Table:
         self.externs = []
         # Each entry symbol's line in the composition, where the task first naming it names it.
         self.extern_lines = {}
-        self.usb_device_console = False
+        # Whether a task may hold the chip's USB device controller.
+        self.usb_device = False
 
 
 def emit_system(path, manifest_path, output="table.c", partition=None, name=None):
@@ -275,10 +276,9 @@ def build(admitted):
     if admitted.ends.value != "never":
         table.ends_task = index[admitted.ends.value]
     table.init_priority = admitted.init_priority
-    if admitted.stdout != "kernel" and not isinstance(admitted.stdout, FarStdout):
-        usb = [driver.device for driver in manifest.drivers.values() if driver.usb_device]
-        table.usb_device_console = any(grant.path in usb for grant in admitted.stdout.grants)
     tasks = admitted.tasks
+    held = [grant for task in tasks for grant in task.grants] + admitted.dynamic.grants
+    table.usb_device = any(grant.device.usb_device for grant in held)
 
     for task in tasks:
         entry = TaskEntry()
@@ -1263,7 +1263,7 @@ def render_fragment(admitted, table, source, gate=False):
         "set(KICKOS_COMPOSE_PSCI_EL1 \"%s\")" % (admitted.psci_el1 or ""),
         "set(KICKOS_COMPOSE_HEAP %d)" % admitted.heap,
         "set(KICKOS_COMPOSE_GATE %d)" % int(gate),
-        "set(KICKOS_COMPOSE_USB_DEVICE_CONSOLE %d)" % int(table.usb_device_console),
+        "set(KICKOS_COMPOSE_USB_DEVICE %d)" % int(table.usb_device),
         "set(KICKOS_COMPOSE_DECLS %d)" % len(declared_tasks(table)),
         "set(KICKOS_COMPOSE_PROGRAMS \"%s\")" % ";".join(programs),
         "set(KICKOS_COMPOSE_POOLS \"%s\")" % ";".join(str(n) for n in pool_sizes(admitted)),

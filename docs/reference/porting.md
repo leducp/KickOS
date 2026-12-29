@@ -1038,6 +1038,22 @@ What it programs is in no thread's set: the commit of a switch leaves it alone. 
 `mk64f` holds the ENET, the only bus master a task can turn on there: region descriptor 11 of the SYSMPU is its own, and
 the commit writes 1 to 10.
 
+### A USB device controller for `usbcon`
+
+`usbcon` (`console.md`, *The USB console*) is one program for every chip. `system/include/kickos/driver/usb_cdc_device.h`
+holds the whole USB protocol, and states what it asks of a controller: a class with about fifteen calls. A chip gives:
+
+- that class, in `system/driver/<chip>/`, or in a folder of its own where several chips have the block;
+- `usbcon_engine.h` in the same folder, which names the class, the speeds it declares to a host, the raw device it
+  drives and the size of the receive queue;
+- in that folder's `CMakeLists.txt`, the global property `KICKOS_USBCON_ENGINE`: the folder, then the sources to
+  compile with the program;
+- `usb_device: true` on the device in its chip file. Where nothing but the boot can start the USB clocks, chip init reads
+  `kickos_usb_device` (`<kickos/usb_device.h>`), 1 where a task may hold that device.
+
+The Synopsys OTG core is there already (`system/driver/dw_otg/dw_otg.h` says what a chip with it adds). Test a controller
+over a model of it and of its host, as `tests/unit/drvbringup/rt_usb.cc` does.
+
 ### Pin interrupts (`<kickos/arch/pin_irq.h>`)
 
 `gpio.md`, "Waiting on a pin", is what a program sees. The kernel's half is `kernel/irq/irq_pin.cc`, and a chip gives:

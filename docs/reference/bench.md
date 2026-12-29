@@ -261,17 +261,12 @@ that image's TAP stream against its manifest row less the peer arms the row lets
 alone, and `tests/integration/check_amp_peer_arms.sh` requires each of those to report `ok`, not
 skipped.
 
-The console route is derived from the image. Every system target defines
-`kickos_usb_device_console` (`<kickos/usb_console.h>`), 1 where its stdout driver is a USB device
-console, `rpusb`, `rt1062usb` or `dwusb`, which is also what brings the USB clock tree up in the chip init of
-the RPs and the RT1062;
-`usb_console_image` in `tools/bench/board-rows.sh` reads its value from the ELF, and such an image
-is captured over the device's own ACM. The selftest's `selftest_rpusb` on `picopi` and `pizero2350`
-`selftest_rt1062usb` on `teensy41` and `selftest_dwusb` on `milkv-duo`, `usbcdcwit` and `wallclock_usb` are those images.
-`CONSOLE_PIN=1` forces the pin console back, for a device-controller backend that dies before it
-publishes.
+The console route is derived from the image: one whose `stdout` is the program `usbcon`, as the build's list of
+images says, is captured over the USB device's own ACM. `selftest_usbcon`, `usbcdcwit` and `wallclock_usb` are those
+images.
+`CONSOLE_PIN=1` forces the pin console back, for a `usbcon` that ends before a host sees it.
 
-The kernel banner never reaches that console, so the driver opens the host's stream, at each
+The kernel banner never reaches that console, so `usbcon` opens the host's stream, at each
 configuration, with the banner's identity rows: title, board, build, app and commit, in `kbanner`'s
 formats from the same version, board, app stamp and stamped build time and label
 (`<kickos/sys/banner_identity.h>`); an image with no app stamp prints no app row. The rows go out
@@ -280,9 +275,9 @@ rest of the output once the host configures the device (the USB CDC part of
 [console.md](console.md)). `bench.sh`
 refuses a capture on that route whose last identity block does not name the image it flashed, its
 build and app stamps read out of that image (`identity_verdict`, `tools/bench/banner.sh`), so
-another image of the same build and commit is refused too, the app stamp naming its image beside
-the second it was compiled in; and a judge's capture reads from that block as it would from a
-banner.
+a capture of another build is refused even at the same commit. The app row names the program that
+prints the rows, `usbcon`, so two images of one build are told apart by what their apps print. A
+judge's capture reads from that block as it would from a banner.
 
 ## `chaincheck`, the whole-chain app, on every board
 

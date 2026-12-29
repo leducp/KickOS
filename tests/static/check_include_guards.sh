@@ -126,11 +126,11 @@ header_verdict() { # <content file> <path> <adjacent 0|1> <first-directive 0|1> 
     || fail "the guard derivation is broken on a private header"
 [ "$(expected_guard kernel/include/kickos/config/cap_width.h.in)" = "KICKOS_CONFIG_CAP_WIDTH_H" ] \
     || fail "the guard derivation is broken on a .in template"
-[ "$(expected_guard system/driver/rp2xxx/rpusb/rp_usb_regs.h)" = "KICKOS_DRIVER_RP2XXX_RP_USB_REGS_H" ] \
+[ "$(expected_guard system/driver/cv1800b/i2c/i2c_engine.h)" = "KICKOS_DRIVER_CV1800B_I2C_ENGINE_H" ] \
     || fail "the guard derivation is broken on a driver's private header"
 # Both sides of rule 3's boundary. The nested path is synthetic and is the only input here
 # that reaches rule 3's fallthrough to rule 4.
-[ "$(expected_guard system/driver/imxrt1062/rt1062usb/include/kickos/driver/rt1062usb.h)" = "KICKOS_DRIVER_RT1062USB_H" ] \
+[ "$(expected_guard system/driver/cv1800b/i2c/include/kickos/driver/plugin.h)" = "KICKOS_DRIVER_PLUGIN_H" ] \
     || fail "the guard derivation is broken on a driver's public header"
 [ "$(expected_guard system/driver/rx72m/rxsci/regs/sci.h)" = "KICKOS_SYSTEM_DRIVER_RX72M_RXSCI_REGS_SCI_H" ] \
     || fail "the guard derivation applies rule 3 below the flat driver shape"

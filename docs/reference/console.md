@@ -916,9 +916,9 @@ zero-length one. The wait is bounded inside the driver, so a device that never d
 never the endpoint. The sim's console writes to the host's standard output, and the bytes the host refuses are lost
 and counted nowhere, their writer having been told they were taken.
 
-The `uart` program keeps the drain's client and goes on serving the others, but for the two cases below. Bytes
-it takes after the drain stay in its queue until the drain is answered, so a client that writes without a pause
-cannot make another's drain fail. Its bound is 400 ms, for its queue and the device together. It keeps four
+The program that serves the console, `uart` or `usbcon`, keeps the drain's client and goes on serving the
+others, but for the two cases below. Bytes it takes after the drain stay in its queue until the drain is
+answered, so a client that writes without a pause cannot make another's drain fail. Its bound is 400 ms, for its queue and the device together. It keeps four
 clients at a time, a `KOS_UART_CONFIGURE` that waits being one too, and answers a fifth `-KOS_EAGAIN` at once.
 It cannot tell two clients of one task or of the same rights apart, so the four places are everyone's. A client
 that gave up keeps its place until the bytes have left or the bound has passed. A change of setting whose client
@@ -926,17 +926,11 @@ has gone while it waited is still made.
 
 The others wait all the same in two cases:
 
-- A plain send does not fit in the queue, and `KOS_UART_F_NONBLOCK` is not set. The program receives nothing
-  more until all of that send is in the queue, so every other client waits, a reader too. Bytes taken after a
+- With `uart`, a plain send does not fit in the queue, and `KOS_UART_F_NONBLOCK` is not set. The program receives
+  nothing more until all of that send is in the queue, so every other client waits, a reader too. Bytes taken after a
   kept drain leave only once it is answered, so this wait can last as long as the drain does.
 - A kept client has a higher priority than they have. It lends the program its priority until it is answered or
   gives up, and the program serves everyone at that priority meanwhile.
-
-A packaged USB console driver has two threads and serves nobody else during a drain. Only its IRQ thread may
-touch the device, so the service thread wakes it at each poll until the ring is empty and the host has taken the
-last packet. Its bound is `KOS_CONSOLE_FLUSH_MAX` (2000)
-polls at least `KOS_CONSOLE_FLUSH_SLEEP` (100 us) apart, and as many again for the zero-length packet that closes
-a transfer (`<kickos/sys/console_ring.h>`). A drain with `KOS_UART_F_NONBLOCK` tests once.
 
 ### A UART that is not the console
 
@@ -997,9 +991,7 @@ answer where it is higher, a kept one included.
 The XMC4800's engine sends and does not receive, and it sets no rate: a request for another one is refused
 `-KOS_ENOTSUP`, and only the console's UART can be opened, which the kernel gave its rate.
 
-A USB console is a packaged driver, `driver: <name>`, which takes no `args`, no `ceiling` and no
-`watches`. It declares no `config`, having no rate, and serves the console alone, so the host tool refuses it
-elsewhere.
+The board's own USB port is served by another program, `usbcon` (*The USB console*).
 
 **A client connects to it, then uses the calls it would use on a UART of its own**
 (`<kickos/driver/uart.h>`):
@@ -1099,7 +1091,61 @@ while (st.alive)
 
 `st.alive` is false once the driver is dead with no restart left: no event comes any more. The loop is the
 same for a UART the task drives itself, whose lines raise the bit. A
-console driver tells its watchers in the same way, the USB one included, so a shell waits for its keys.
+console tells its watchers in the same way, the USB one included, so a shell waits for its keys.
+
+### The USB console
+
+`usbcon` is a program KickOS ships (`system/service/usbcon/usbcon.cc`) for the chips whose USB device controller
+it drives: the CV1800B, the RP2040, the RP2350 and the i.MX RT1062. The board is then a serial port of the host its
+USB cable goes to. The program serves that port on a path, as `uart` serves a UART. Its first argument is the
+controller, by the name `devices` gives it, and its second the path:
+
+```yaml
+stdout: /svc/console
+dma: { /raw/usb1: 2048 }      # on the RT1062 alone
+tasks:
+  - name: console
+    program: usbcon
+    args: [/raw/usb1, /svc/console]
+    devices: [/raw/usb1]
+    watches: [/raw/usb1]
+    accepts: [bus_master]     # on the CV1800B and the RT1062
+    serves: /svc/console
+    stack: 4096
+    priority: 12
+    ceiling: 12
+    budgets: { threads: 1 }
+```
+
+- The controller is `/raw/usb0` on the CV1800B, `/raw/usbctrl` on the RPs and `/raw/usb1` on the RT1062.
+- `watches` names the controller, which gives the task its interrupt. Where `watches`
+  names only other things the program starts, but no host can use the port.
+- The RT1062's controller reads its descriptors and its packets in memory by itself, so the composition gives it 2048
+  bytes of DMA memory (`dma.md`). The others move their packets through their registers.
+- The program's queues are static, so they are in the image and not in its `stack`.
+- On the RPs and the RT1062 the USB clocks start at boot, in an image where a task may hold the controller and in no
+  other. The chip file says which device that is (`usb_device: true`).
+- The program serves any path, the console's or another. As on a UART, only the console expands `\n`, and only the
+  console opens the host's stream with the banner's identity rows.
+- One that cannot start ends with the errno as its status: 2 for a device that is not the chip's USB controller, or,
+  on the RT1062, one with no `dma` line; 5 for a controller that does not end its reset; 9 for a task with no
+  `watches`; 13 for a device the task does not hold; 22 for wrong arguments, or a `dma` line that is too small; 110 for a
+  core that stays a USB host, on the CV1800B.
+- It also ends, with status 5, when the controller reports an error it cannot recover from. `restart` in the
+  composition starts it again, and the host sees the port leave and come back.
+
+It answers the requests of the table above, with three differences:
+
+- **No write waits.** A plain send takes what the queue of 1023 bytes has room for, drops the rest and counts it in
+  `tx_dropped`. A `KOS_UART_WRITE` answers how much it took, and its client is told when there is room again.
+- `KOS_UART_CONFIGURE` is refused `-KOS_ENOTSUP`: there is no rate. The line coding a host sets is kept and given back
+  to the host, and does nothing.
+- A drain is answered once the host has acknowledged the last packet, `-KOS_EBUSY` after 400 ms with bytes left, as on a
+  board with no host, and `-KOS_EIO` where a bus reset or a new configuration took a packet away before the host had it.
+  With `KOS_UART_F_NONBLOCK` it answers 0 after such a loss too: nothing is left to send. `tx_dropped` counts it.
+
+One thread does it all. An interrupt says that a packet was taken, but none says that the controller is idle, so each
+write looks at the controller and sends before it is answered.
 
 ### `KOS_UART_SET_MODE` and the write policy
 
@@ -1118,7 +1164,7 @@ One refusal is contract rather than omission:
   caller asking for back-pressure it cannot have is told so instead of being given a hang.
 
 **The USB CDC console's output flows once a host configures the device**
-(`user/include/kickos/sys/usb_cdc_service.h`; maintainer, 2026-11-25).
+(`system/include/kickos/driver/usb_cdc_device.h`).
 It waits for no DTR rise and no line coding: bytes that reach the host before its opener sets
 the terminal are read in the terminal's default mode, and an integrator who wants a host ready
 first delays its own output. Each configuration opens the stream with the banner's identity rows,

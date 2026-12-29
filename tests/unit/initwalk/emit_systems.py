@@ -100,7 +100,6 @@ TESTDRV = """  testdrv:
     posture: retain
     barrier: none
     console: false
-    usb_device: false
     start: testdrv_start
 """
 DRIVER_RESTART_MANIFEST = MANIFESTS["xmc4800-relax.yaml"].replace("drivers:\n", "drivers:\n" + TESTDRV)

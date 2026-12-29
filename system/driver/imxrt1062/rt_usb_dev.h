@@ -1,92 +1,50 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// i.MX RT1062 (Teensy 4.1) USB CDC-ACM console driver on the
-// <kickos/sys/usb_cdc_service.h> substrate. Registers from IMXRT1060RM Rev. 3 ch.42, via
-// rt_usb_regs.h. Four chip facts bind:
+// The i.MX RT1062 (Teensy 4.1) USB device controller behind usb::Cdc. Registers from IMXRT1060RM Rev. 3
+// ch.42, via rt_usb_regs.h. Four chip facts bind:
 //
 //   - The controller is a BUS MASTER and reads descriptors AND data buffers out of RAM, so
-//     every payload is copied into the granted block first: a stack buffer would be read
+//     every payload is copied into the device's DMA memory first: a stack buffer would be read
 //     after the frame died, a flash pointer would go through FlexSPI.
 //   - The data toggle is HARDWARE-owned (RM 42.7.40): the class layer's `pid` argument is
 //     ignored and the sequence is reset with ENDPTCTRLn TXR/RXR.
 //   - A SETUP packet is extracted under the USBCMD.SUTW tripwire (RM 42.5.6.4.2.1), and a
 //     setup can arrive while a previous control transfer is still primed.
 //   - Descriptor writes are Normal memory and the doorbell is Device, so the M7 may
-//     reorder them; every prime is preceded by a DSB.
+//     reorder them; every prime is preceded by a dma_order.
 //
 // One transfer per endpoint direction at a time: every add is RM 42.5.6.6.3 Case 1.
 
-#include <kickos/sys.h>
+#ifndef KICKOS_SYSTEM_DRIVER_IMXRT1062_RT_USB_DEV_H
+#define KICKOS_SYSTEM_DRIVER_IMXRT1062_RT_USB_DEV_H
 
-#include <kickos/driver/declared/rt1062usb.h>
-#include <kickos/driver/window.h>
+#include <kickos/driver/usb_cdc_device.h>
+#include <kickos/io/dma_order.h>
 #include <kickos/io/mmio.h>
-#include <kickos/sys/atomic.h>
+#include <kickos/sys.h>
 #include <kickos/sys/bytes.h>
-#include <kickos/sys/driver_service.h>
-#include <kickos/sys/errno.h> // KOS_EPERM
-#include <kickos/sys/usb_cdc_service.h>
+#include <kickos/sys/errno.h>
 
 #include "rt_usb_regs.h"
 
 #include <stddef.h>
 #include <stdint.h>
 
-namespace drv = kickos::driver;
-namespace reg = kickos::rtusb::reg;
-namespace usb = kickos::usb;
-
-namespace
+namespace kickos::rtusb
 {
-    using kickos::Atomic;
-    using kickos::Order;
-
-    constexpr uint32_t BLOCK_SIZE = KICKOS_DRIVER_BLOCK_SIZE;
-
     // One packet per dTD, and the largest is the 64-byte EP0 packet.
     constexpr uint32_t MAX_XFER = KOS_USB_CDC_EP0_MAX_PACKET;
 
     // RM 42.5.6.6.5 warns the ENDPTFLUSH wait can be long under bus activity; every spin
-    // here is capped so a wedged controller does not wedge the IRQ thread with it.
+    // here is capped so a wedged controller does not wedge its driver with it.
     constexpr uint32_t SPIN_MAX = 200000u;
     constexpr uint32_t SUTW_TRIES = 16u;
 
-    // How far the IRQ thread got, reported before it traps. The report reaches the wire only
-    // where the kernel console is live.
-    enum stage
-    {
-        STAGE_NONE = 0,
-        STAGE_ENTERED = 1,
-        // Every value below STAGE_RST_WRITE must mean probe_id was never read: ROOT prints the
-        // clock verdict from that comparison alone.
-        STAGE_DECLINED = 2,
-        STAGE_PROBE = 3,
-        STAGE_RST_WRITE = 4,
-        STAGE_RST_WAIT = 5,
-        STAGE_MODE = 6,
-        STAGE_PORT = 7,
-        STAGE_ARMED = 8,
-        STAGE_FLUSHED = 9,
-        STAGE_EP_OPEN = 10,
-        STAGE_ATTACHED = 11
-    };
-
-    // Bounded spins that EXPIRED, one bit each in Block::stalls: a spin that gives up still
-    // reaches the loop. Each slot needs its STALL_TEXT line, and the order is report priority:
-    // the first slot set wins.
-    enum stall_slot
-    {
-        STALL_RESET,
-        STALL_UNSAFE,
-        STALL_PRIME,
-        STALL_FLUSH,
-        STALL_SUTW,
-        STALL_COUNT
-    };
-
-    // Memory the CONTROLLER reads, laid out so the dQH list lands on the block base.
-    struct alignas(BLOCK_SIZE) Block
+    // The device's DMA memory. ENDPTLISTADDR reads bits 10:0 as zero, so the list base is 2 KiB aligned
+    // (RM 42.7.25).
+    constexpr uint32_t LIST_ALIGN = 2048u;
+    struct alignas(LIST_ALIGN) Block
     {
         reg::Dqh qh[reg::QH_COUNT]; // MUST BE FIRST: this address goes in ENDPTLISTADDR
         reg::Dtd td[reg::QH_COUNT]; // one per queue head
@@ -94,71 +52,30 @@ namespace
         uint8_t ep0_out_buf[KOS_USB_CDC_EP0_MAX_PACKET];
         uint8_t bulk_in_buf[KOS_USB_CDC_BULK_MAX_PACKET];
         uint8_t bulk_out_buf[KOS_USB_CDC_BULK_MAX_PACKET];
-        Atomic<uint32_t, Order::RELAXED> stage;
-        Atomic<uint32_t, Order::RELAXED> stalls;
-        // What the window answered to the ID read, valid from STAGE_RST_WRITE.
-        Atomic<uint32_t, Order::RELAXED> probe_id;
-        uint32_t window; // the register window's place in the IRQ thread's spawn list
-        usb::Shared sh;
     };
 
     static_assert(offsetof(Block, qh) == 0,
                   "the dQH list must sit at the block base or ENDPTLISTADDR cannot name it");
-    static_assert((BLOCK_SIZE & (BLOCK_SIZE - 1u)) == 0u,
-                  "the RAM arm of grant_region_admissible takes only a power of two");
-    static_assert(BLOCK_SIZE % 2048u == 0u,
-                  "ENDPTLISTADDR reads bits 10:0 as zero, so the list base is 2 KiB aligned "
-                  "(RM 42.7.25)");
-    static_assert(alignof(Block) % 64u == 0u and sizeof(reg::Dqh) % 64u == 0u,
-                  "every dQH must be 64 B aligned (RM 42.5.5.1)");
+    static_assert(sizeof(Block) == LIST_ALIGN,
+                  "a block of its own alignment, below 4 KiB, spans no 4 KiB page boundary (RM 42.5.5)");
+    static_assert(sizeof(reg::Dqh) % 64u == 0u, "every dQH must be 64 B aligned (RM 42.5.5.1)");
     static_assert(offsetof(Block, td) % 32u == 0u and sizeof(reg::Dtd) % 32u == 0u,
                   "every dTD must be 32 B aligned (RM 42.5.6.6.2)");
-    // alignas pads sizeof(Block) UP to 4096, so the CONTENT end is what has to be checked.
-    static_assert(offsetof(Block, sh) + sizeof(usb::Shared) <= BLOCK_SIZE,
-                  "the descriptor block plus the rings must fit one 4 KiB grant");
-    // block_init zeroes [stage, sh), bring_up what precedes it and shared_init owns the rest, so a
-    // breadcrumb moved out of that range would start as arena garbage or be lost.
-    static_assert(offsetof(Block, stage) < offsetof(Block, stalls)
-                      and offsetof(Block, stage) < offsetof(Block, probe_id)
-                      and offsetof(Block, stalls) < offsetof(Block, sh)
-                      and offsetof(Block, probe_id) < offsetof(Block, sh),
-                  "the breadcrumbs must lie from stage to sh to be zeroed by block_init");
-    static_assert(BLOCK_SIZE <= 4096u,
-                  "a naturally aligned block this size cannot span a 4 KiB page boundary");
     static_assert(KOS_USB_CDC_BULK_MAX_PACKET <= MAX_XFER
                       and KOS_USB_CDC_EP0_MAX_PACKET <= MAX_XFER,
                   "a transfer longer than MAX_XFER could walk past the dTD's page 0");
 
-    constexpr uint16_t READY_OFFSET =
-        static_cast<uint16_t>(offsetof(Block, sh) + usb::KOS_USB_READY_OFFSET);
-
-    // Every method touches the granted window: IRQ thread only.
     struct RtUsb
     {
-        Block* blk;
-        uintptr_t regs;
-        uint32_t window;
+        struct kos_uart_stats* stats = nullptr;
+        Block* blk = nullptr;
+        uintptr_t blk_at_device = 0u; // where the controller reaches it
+        uintptr_t regs = 0u;
 
-        usb::Shared* stats_block() { return &blk->sh; }
-
-        void set_stage(uint32_t s) { blk->stage = s; }
-
-        // Read then write, not a fetch_or: that is a libcall in a freestanding link.
-        void note_stall(stall_slot which)
+        uint32_t addr_of(void const* p) const
         {
-            uint32_t const seen = blk->stalls;
-            blk->stalls = seen | (1u << static_cast<uint32_t>(which));
-        }
-
-        // A descriptor (Normal memory) must be visible before the prime (Device) doorbell.
-        static void order_before_doorbell() { __asm volatile("dsb" ::: "memory"); }
-
-        // The mirror: ENDPTCOMPLETE is a Device read, the retired dTD is Normal memory.
-        static void order_after_doorbell() { __asm volatile("dsb" ::: "memory"); }
-
-        static uint32_t addr_of(void const* p)
-        {
-            return static_cast<uint32_t>(reinterpret_cast<uintptr_t>(p));
+            return static_cast<uint32_t>(reinterpret_cast<uintptr_t>(p) - reinterpret_cast<uintptr_t>(blk)
+                                         + blk_at_device);
         }
 
         // USBCMD carries ITC in 23:16 and RS in bit 0, so no write to it may be absolute.
@@ -233,7 +150,7 @@ namespace
             uint32_t const bit = ep_bit(qi);
             if (not own_overlay(bit))
             {
-                return; // flush() noted it; the host retries a transfer this one drops
+                return; // the host retries a transfer this one drops
             }
             reg::Dtd& t = blk->td[qi];
             t.next = reg::DTD_TERMINATE;
@@ -259,7 +176,7 @@ namespace
 
         void prime(uint8_t qi)
         {
-            order_before_doorbell();
+            dma_order();
             // Write-to-set: a read-modify-write would race the bits hardware is clearing.
             r32(regs + reg::ENDPTPRIME) = ep_bit(qi);
         }
@@ -268,7 +185,7 @@ namespace
         // transferred (RM 42.5.6.6.4), so the residual is what is left of the request.
         uint32_t retired_len(uint8_t qi, uint32_t requested)
         {
-            order_after_doorbell();
+            dma_order();
             uint32_t const tok = blk->td[qi].token;
             // ACTIVE is part of this test: an unretired dTD's residual means nothing yet, and
             // a FLUSHED one keeps ACTIVE set for ever, RM 42.7.36 de-priming the buffer
@@ -279,7 +196,7 @@ namespace
                 {
                     // The wire ABI carries no USB error counter, so a halted or errored
                     // transfer lands under framing.
-                    kos_counter_increment(&stats_block()->stats.rx_framing, 1u);
+                    kos_counter_increment(&stats->rx_framing, 1u);
                 }
                 return 0;
             }
@@ -304,18 +221,10 @@ namespace
                 while ((r32(regs + reg::ENDPTPRIME) & bits) != 0u and ++spin < SPIN_MAX)
                 {
                 }
-                if (spin >= SPIN_MAX)
-                {
-                    note_stall(STALL_PRIME);
-                }
                 r32(regs + reg::ENDPTFLUSH) = bits;
                 spin = 0;
                 while ((r32(regs + reg::ENDPTFLUSH) & bits) != 0u and ++spin < SPIN_MAX)
                 {
-                }
-                if (spin >= SPIN_MAX)
-                {
-                    note_stall(STALL_FLUSH);
                 }
                 uint32_t const live =
                     (r32(regs + reg::ENDPTSTAT) | r32(regs + reg::ENDPTPRIME)) & bits;
@@ -326,45 +235,45 @@ namespace
             }
             // RM 42.5.6.6.5: the controller refuses a flush while a packet is in progress.
             // Two rounds did not clear it, so the caller must not touch the overlay.
-            note_stall(STALL_UNSAFE);
             return false;
         }
 
         // ------------------------------------------------------------------------------
         // The UsbDev interface.
 
-        int bring_up()
+        int32_t bring_up(kos_window_t window, struct kos_uart_stats* counters)
         {
+            stats = counters;
+            regs = reinterpret_cast<uintptr_t>(kos_window_addr(window));
             // Every access below is refused at the bridge until this returns: the AIPS slot
             // resets supervisor-protected and RM 32.8.2 terminates the access.
-            if (kos_periph_enable(window) != 0)
+            int32_t rc = kos_periph_enable(kos_window_index(window));
+            if (rc != 0)
             {
-                // The refusal reaches ROOT as a stalled ready latch, so the reason has to be
-                // in the block: nothing this thread prints has a receiver yet.
-                set_stage(STAGE_DECLINED);
-                return -KOS_EPERM;
+                return rc;
             }
-
-            set_stage(STAGE_PROBE);
-            uint32_t const id = r32(regs + reg::ID);
-            blk->probe_id = id;
-
-            set_stage(STAGE_RST_WRITE);
-            // The boot ROM drives OTG1 for serial download (RM 9.9.1), so this block can
-            // arrive already in device mode against the ROM's queue heads, and USBMODE.CM is
+            // The boot ROM drives OTG1 for serial download (RM 9.9.1), and a driver that died leaves its
+            // own queue heads, so this block can arrive already in device mode, and USBMODE.CM is
             // write-once after a controller reset (RM 42.7.33): the reset comes first.
             cmd_clear(reg::USBCMD_RS);
             r32(regs + reg::USBCMD) = r32(regs + reg::USBCMD) | reg::USBCMD_RST;
-            set_stage(STAGE_RST_WAIT);
             uint32_t spin = 0;
             while ((r32(regs + reg::USBCMD) & reg::USBCMD_RST) != 0u and ++spin < SPIN_MAX)
             {
             }
             if (spin >= SPIN_MAX)
             {
-                note_stall(STALL_RESET);
+                return -KOS_EIO;
             }
-            mem_zero(blk, offsetof(Block, stage)); // see block_init
+            // Only now, the controller stopped: the call clears the block.
+            struct kos_dma_block block;
+            rc = kos_dma_get(kos_window_index(window), sizeof(Block), &block);
+            if (rc != 0)
+            {
+                return rc;
+            }
+            blk = static_cast<Block*>(block.at);
+            blk_at_device = static_cast<uintptr_t>(block.device);
 
             // Device mode, little endian, setup lockout OFF so the SUTW tripwire is the
             // extraction protocol (RM 42.5.6.4.2.1). USBMODE resets to 0x5000, so two bits
@@ -373,7 +282,6 @@ namespace
                 r32(regs + reg::USBMODE)
                 & ~(reg::USBMODE_CM_MASK | reg::USBMODE_ES_BIG_ENDIAN | reg::USBMODE_SDIS);
             r32(regs + reg::USBMODE) = mode | reg::USBMODE_CM_DEVICE | reg::USBMODE_SLOM;
-            set_stage(STAGE_MODE);
 
             // Full speed forced: the shared descriptor table declares a 32-byte bulk endpoint
             // (usb_cdc.h) and a high-speed bulk endpoint must declare 512, so a successful
@@ -384,7 +292,6 @@ namespace
             // RM 42.7.32: OT must be set in device mode, it being what pulls DM down.
             uint32_t const otg = r32(regs + reg::OTGSC) & ~reg::OTGSC_W1C;
             r32(regs + reg::OTGSC) = otg | reg::OTGSC_OT;
-            set_stage(STAGE_PORT);
 
             r32(regs + reg::ENDPTLISTADDR) = addr_of(blk) & reg::ENDPTLISTADDR_MASK;
 
@@ -394,14 +301,12 @@ namespace
                                        | reg::USBINTR_SEE | reg::USBINTR_URE | reg::USBINTR_SLE;
             // RS stays clear: RM 42.5.6.1 wants the endpoint-zero queue heads built before
             // the device attaches.
-            set_stage(STAGE_ARMED);
             return 0;
         }
 
         void attach()
         {
             cmd_set(reg::USBCMD_RS);
-            set_stage(STAGE_ATTACHED);
         }
 
         void ep_open_all()
@@ -411,7 +316,6 @@ namespace
             // also wants an un-primed endpoint before TXR/RXR.
             (void)flush(reg::EP_BIT_ALL);
             pending_complete_ = 0; // the transfers those bits described are cancelled
-            set_stage(STAGE_FLUSHED);
 
             // Endpoint 0 needs no ENDPTCTRL0 write (RM 42.5.6.1: always enabled, fixed
             // control), but both its queue heads must exist. Only the RX head receives
@@ -425,7 +329,7 @@ namespace
                     KOS_USB_CDC_BULK_MAX_PACKET, false);
             qh_init(reg::qh_in(KOS_USB_CDC_EP_DATA),
                     KOS_USB_CDC_BULK_MAX_PACKET, false);
-            order_before_doorbell(); // the enables below let the controller read them
+            dma_order(); // the enables below let the controller read them
 
             // RM 42.5.6.3.1 Table 42-66: toggle reset set, toggle inhibit clear, type, no
             // stall, enable. Absolute writes: ENDPTCTRLn resets to zero, and RM 42.5.6.3.2's
@@ -442,7 +346,6 @@ namespace
             r32(regs + reg::endptctrl(KOS_USB_CDC_EP_DATA)) =
                 reg::EPCTRL_TXE | reg::EPCTRL_TXR | (data_type << reg::EPCTRL_TXT_SHIFT)
                 | reg::EPCTRL_RXE | reg::EPCTRL_RXR | (data_type << reg::EPCTRL_RXT_SHIFT);
-            set_stage(STAGE_EP_OPEN);
         }
 
         uint32_t take_events()
@@ -469,7 +372,7 @@ namespace
             if ((act & reg::USBSTS_UEI) != 0u)
             {
                 // The wire ABI has no USB error counter, so it lands under framing.
-                kos_counter_increment(&stats_block()->stats.rx_framing, 1u);
+                kos_counter_increment(&stats->rx_framing, 1u);
             }
 
             // SLI on entering suspend, PCI on reaching FS or HS again, a resume included
@@ -571,7 +474,7 @@ namespace
             for (uint32_t tries = 0; tries < SUTW_TRIES and not intact; tries++)
             {
                 cmd_set(reg::USBCMD_SUTW);
-                order_after_doorbell();
+                dma_order();
                 w[0] = q.setup[0];
                 w[1] = q.setup[1];
                 // Hardware clears the tripwire when a new setup arrives mid-copy, so the
@@ -589,8 +492,7 @@ namespace
                 // a VENDOR request, which on_setup stalls outright; the host retries.
                 mem_zero(out, sizeof(*out));
                 out->bmRequestType = KOS_USB_REQ_TYPE_VENDOR;
-                note_stall(STALL_SUTW);
-                kos_counter_increment(&stats_block()->stats.rx_framing, 1u);
+                kos_counter_increment(&stats->rx_framing, 1u);
             }
 
             // RM 42.5.6.5.2 step 3: a status or data stage from the previous control
@@ -736,224 +638,6 @@ namespace
         // ENDPTCOMPLETE, sampled by take_events and consumed by take_buff_status.
         uint32_t pending_complete_ = 0;
     };
-
-    void report_stage();
-
-    void rtusb_irq_thread(void* arg)
-    {
-        Block* blk = static_cast<Block*>(arg);
-        // FIRST statement, before anything that can fault: it separates a thread that never
-        // ran from one that ran and died.
-        blk->stage = STAGE_ENTERED;
-        RtUsb dev;
-        dev.blk = blk;
-        dev.window = blk->window;
-        dev.regs = kos_device_window_regs(blk->window);
-        usb::Cdc<RtUsb> cdc(dev, &blk->sh);
-        if (cdc.bring_up() != 0)
-        {
-            // Leaving the ready latch clear ends the task: the service thread's wait expires.
-            report_stage();
-            drv::trap();
-        }
-        usb::irq_loop(cdc, &blk->sh); // never returns
-    }
-
-    void rtusb_service_thread(void* arg)
-    {
-        usb::console_serve_loop(&static_cast<Block*>(arg)->sh);
-    }
-
-    // The instance's block once block_init has laid it out.
-    Block* g_blk = nullptr;
-
-    int block_init(void* raw, struct kos_driver_instance const* instance)
-    {
-        // A bus master pointed at a mis-aligned list corrupts memory rather than faulting,
-        // so the allocator's alignment is checked rather than assumed.
-        if ((reinterpret_cast<uintptr_t>(raw) & (BLOCK_SIZE - 1u)) != 0u)
-        {
-            return -1;
-        }
-        Block* blk = static_cast<Block*>(raw);
-        // From the breadcrumbs on: the controller of a driver that died may still run on the queue
-        // heads and descriptors before them, and no software may write those of a live transfer
-        // (RM 42.5.5.1.2). bring_up zeroes them once it has reset the controller.
-        mem_zero(static_cast<unsigned char*>(raw) + offsetof(Block, stage),
-                 offsetof(Block, sh) - offsetof(Block, stage));
-        blk->window = instance->window;
-        usb::shared_init(&blk->sh);
-        kickos::console::events_init(&blk->sh.events, instance);
-        g_blk = blk;
-        return 0;
-    }
-
-    char const* stage_reason(uint32_t s)
-    {
-        switch (s)
-        {
-        case STAGE_NONE:
-        {
-            return "the thread never ran (spawn or scheduling, not the device)\n";
-        }
-        case STAGE_ENTERED:
-        {
-            return "died before touching the window at all (thread prologue, in RAM)\n";
-        }
-        case STAGE_DECLINED:
-        {
-            return "declined at the bridge: kos_periph_enable refused, the window stayed off\n";
-        }
-        case STAGE_PROBE:
-        {
-            return "died on the FIRST window READ: the window is unreachable or dead\n";
-        }
-        case STAGE_RST_WRITE:
-        {
-            return "read the window, then died on the first WRITE (USBCMD)\n";
-        }
-        case STAGE_RST_WAIT:
-        {
-            return "died waiting out the controller reset (USBCMD.RST)\n";
-        }
-        case STAGE_MODE:
-        {
-            return "died after USBMODE, at PORTSC1 or OTGSC\n";
-        }
-        case STAGE_PORT:
-        {
-            return "died at the list address or the interrupt enables\n";
-        }
-        case STAGE_ARMED:
-        {
-            return "died quiescing the endpoints (ENDPTFLUSH)\n";
-        }
-        case STAGE_FLUSHED:
-        {
-            return "died building the queue heads or enabling the endpoints\n";
-        }
-        case STAGE_EP_OPEN:
-        {
-            return "died attaching (USBCMD.RS)\n";
-        }
-        case STAGE_ATTACHED:
-        {
-            return "attached, then died before the ready latch\n";
-        }
-        default:
-        {
-            return "left an unrecognised stage in the block\n";
-        }
-        }
-    }
-
-    // The VALUE is the clock verdict: the controller cannot return its own identification
-    // constant without a bus clock.
-    char const* probe_reason(uint32_t id)
-    {
-        if (id == reg::ID_RESET)
-        {
-            return "  window answered ID correctly: mapped, clocked and alive\n";
-        }
-        if (id == 0u)
-        {
-            return "  window read back ZERO: address decodes, nothing drives it "
-                   "(CCGR6 usboh3 gate did not take)\n";
-        }
-        if (id == 0xFFFFFFFFu)
-        {
-            return "  window read back ALL-ONES: nothing is answering on the bus\n";
-        }
-        return "  window answered an UNEXPECTED id (see the hex below)\n";
-    }
-
-    void print_hex(uint32_t v)
-    {
-        static char const digits[] = "0123456789abcdef";
-        char buf[11];
-        buf[0] = '0';
-        buf[1] = 'x';
-        for (uint32_t i = 0; i < 8u; i++)
-        {
-            buf[2u + i] = digits[(v >> (28u - 4u * i)) & 0xFu];
-        }
-        buf[10] = '\0';
-        drv::report(buf);
-    }
-
-    // Indexed by stall_slot.
-    constexpr char const* STALL_TEXT[] = {
-        "  a bounded wait EXPIRED: USBCMD.RST never cleared\n",
-        "  the endpoints would not QUIESCE: two flush rounds left them primed\n",
-        "  a bounded wait EXPIRED: ENDPTPRIME never drained\n",
-        "  a bounded wait EXPIRED: ENDPTFLUSH never cleared\n",
-        "  a TORN setup: the SUTW tripwire never held for one extraction\n"
-    };
-
-    constexpr uint32_t STALL_SLOTS = static_cast<uint32_t>(STALL_COUNT);
-
-    static_assert(sizeof(STALL_TEXT) / sizeof(STALL_TEXT[0]) == STALL_SLOTS,
-                  "every stall_slot needs its own line, or a stall would print another's reason");
-
-    char const* stall_reason(uint32_t bits)
-    {
-        for (uint32_t slot = 0; slot < STALL_SLOTS; slot++)
-        {
-            if ((bits & (1u << slot)) != 0u)
-            {
-                return STALL_TEXT[slot];
-            }
-        }
-        return nullptr;
-    }
-
-    constexpr drv::Descriptor k_desc = KICKOS_DRIVER_DESCRIPTOR;
-    // usb::desc_ok is the same check spelled for a 2 KiB block with Shared at offset 0,
-    // which this driver cannot use: the dQH list has to sit at offset 0.
-    static_assert(drv::ring_doorbell_shape_ok(k_desc, READY_OFFSET, BLOCK_SIZE),
-                  "the rtusb cap positions do not match KOS_USB_CAP_*");
 }
 
-extern "C"
-{
-
-int rtusb_console_start(struct kos_driver_start const* start)
-{
-    return drv::bring_up<k_desc>(start);
-}
-
-}
-
-namespace
-{
-    void report_stage()
-    {
-        if (g_blk == nullptr)
-        {
-            return;
-        }
-        uint32_t const stage = g_blk->stage;
-        uint32_t const stalls = g_blk->stalls;
-        drv::report(k_desc.tag);
-        drv::report("  irq thread: ");
-        drv::report(stage_reason(stage));
-        // Before STAGE_RST_WRITE the field is still zero, and printing it would invent a
-        // clock verdict out of an unread register.
-        if (stage >= STAGE_RST_WRITE)
-        {
-            uint32_t const id = g_blk->probe_id;
-            drv::report(k_desc.tag);
-            drv::report(probe_reason(id));
-            drv::report(k_desc.tag);
-            drv::report("  id=");
-            print_hex(id);
-            drv::report("\n");
-        }
-        char const* stall = stall_reason(stalls);
-        if (stall != nullptr)
-        {
-            drv::report(k_desc.tag);
-            drv::report(stall);
-        }
-    }
-}
+#endif

@@ -19,14 +19,10 @@ kickos_add_unit_test(NAME drv_bringup
   INCLUDES "${PROJECT_SOURCE_DIR}/user/include" "${PROJECT_SOURCE_DIR}/system/include"
            "${PROJECT_BINARY_DIR}/generated/include")
 
-# The USB CDC console service over the same seam: a failing driver thread, its trap reaching
-# the host as SIGILL, and serve_one answering the client helpers over a kos_call that hands it the
-# frame. HOST-ONLY: console_serve.cc defines public kos_* names.
-kickos_add_unit_test(NAME drv_thread_trap
-  SOURCES thread_trap.cc console_serve.cc kos_seam.cc
-          "${PROJECT_SOURCE_DIR}/user/src/driver_service.cc"
-          "${PROJECT_SOURCE_DIR}/user/src/usb_cdc_service.cc"
-          "${PROJECT_SOURCE_DIR}/user/src/console_ring.cc"
+# The client calls of <kickos/sys/uart.h>, over a reply forged there. HOST-ONLY: uart_client.cc defines
+# public kos_* names.
+kickos_add_unit_test(NAME drv_uart_client
+  SOURCES uart_client.cc
   INCLUDES "${PROJECT_SOURCE_DIR}/user/include" "${PROJECT_SOURCE_DIR}/system/include"
            "${PROJECT_BINARY_DIR}/generated/include")
 
@@ -241,26 +237,15 @@ kickos_add_unit_test(NAME drv_uart_pl011
 target_include_directories(drv_uart_pl011 BEFORE PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/seam" ${BOARD_ROWS})
 target_compile_definitions(drv_uart_pl011 PRIVATE KICKOS_CHIP_NAMESPACE=kickos::boardrows)
 
-# The RT1062 USB console's block over a restart: its queue heads wait for the controller's reset.
-# The driver's declaration is rendered here, no host build configuring its chip. seam/ is searched
-# first: its MMIO accessors call the model. HOST-ONLY: rtusb_block.cc defines public kos_* names.
-set(_rtusb_dir "${PROJECT_SOURCE_DIR}/system/driver/imxrt1062/rt1062usb")
-set(_rtusb_declared "${CMAKE_CURRENT_BINARY_DIR}/rtusb/kickos/driver/declared/rt1062usb.h")
-add_custom_command(OUTPUT "${_rtusb_declared}"
-  COMMAND "${CMAKE_COMMAND}" "-DROOT=${PROJECT_SOURCE_DIR}" "-DDECLARATION=${_rtusb_dir}/CMakeLists.txt"
-          "-DOUT=${_rtusb_declared}" -P "${CMAKE_CURRENT_SOURCE_DIR}/declared_header.cmake"
-  DEPENDS "${_rtusb_dir}/CMakeLists.txt" declared_header.cmake
-          "${PROJECT_SOURCE_DIR}/cmake/driver_metadata.cmake" "${PROJECT_SOURCE_DIR}/cmake/driver_geometry.cmake"
-  VERBATIM)
-kickos_add_unit_test(NAME drv_rtusb_block
-  SOURCES rtusb_block.cc kos_seam.cc "${_rtusb_declared}"
-          "${PROJECT_SOURCE_DIR}/user/src/driver_service.cc"
-          "${PROJECT_SOURCE_DIR}/user/src/usb_cdc_service.cc"
-          "${PROJECT_SOURCE_DIR}/user/src/console_ring.cc"
-  INCLUDES "${CMAKE_CURRENT_BINARY_DIR}/rtusb" "${_rtusb_dir}"
+# The RT1062 USB controller under the USB CDC class layer, over a model of it, of the memory it masters and of
+# its host. seam/ is searched first: its MMIO accessors and its barrier call the model. HOST-ONLY: rt_usb.cc
+# defines public kos_* names.
+kickos_add_unit_test(NAME drv_rt_usb
+  SOURCES rt_usb.cc
+  INCLUDES "${PROJECT_SOURCE_DIR}/system/driver/imxrt1062"
            "${PROJECT_SOURCE_DIR}/user/include" "${PROJECT_SOURCE_DIR}/system/include"
            "${PROJECT_BINARY_DIR}/generated/include")
-target_include_directories(drv_rtusb_block BEFORE PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/seam")
+target_include_directories(drv_rt_usb BEFORE PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/seam")
 
 # The Synopsys OTG engine under the USB CDC class layer, as the CV1800B seats it, over a model of the core
 # and of its host. seam/ is searched first: its MMIO accessors call the model.
@@ -268,7 +253,6 @@ target_include_directories(drv_rtusb_block BEFORE PRIVATE "${CMAKE_CURRENT_SOURC
 kickos_add_unit_test(NAME drv_dw_otg_console
   SOURCES dw_otg_console.cc dw_otg/otg_model.cc
           "${PROJECT_SOURCE_DIR}/system/driver/dw_otg/dw_otg.cc"
-          "${PROJECT_SOURCE_DIR}/user/src/console_ring.cc"
   INCLUDES "${PROJECT_SOURCE_DIR}/system/driver/dw_otg" "${PROJECT_SOURCE_DIR}/arch/riscv/chip/cv1800b"
            "${PROJECT_SOURCE_DIR}/user/include" "${PROJECT_SOURCE_DIR}/system/include"
            "${PROJECT_BINARY_DIR}/generated/include")
@@ -293,14 +277,12 @@ kickos_add_unit_test(NAME drv_uart_front
            "${PROJECT_BINARY_DIR}/generated/include")
 target_compile_definitions(drv_uart_front PRIVATE KICKOS_CHIP_NAMESPACE=kickos::testchip)
 
-# The UART class on a served UART, with no engine in the program, its messages answered by the console
-# service of the USB drivers. HOST-ONLY: uart_proxy.cc defines public kos_* names.
+# The UART class on a served UART, with no engine in the program, its messages answered by a service of two
+# queues. HOST-ONLY: uart_proxy.cc defines public kos_* names.
 kickos_add_unit_test(NAME drv_uart_proxy
   SOURCES uart_proxy.cc
           "${PROJECT_SOURCE_DIR}/user/src/uart_calls.cc"
           "${PROJECT_SOURCE_DIR}/user/src/uart_connect.cc"
-          "${PROJECT_SOURCE_DIR}/user/src/usb_cdc_service.cc"
-          "${PROJECT_SOURCE_DIR}/user/src/console_ring.cc"
   INCLUDES "${PROJECT_SOURCE_DIR}/user/include" "${PROJECT_SOURCE_DIR}/system/include"
            "${PROJECT_BINARY_DIR}/generated/include")
 
@@ -343,22 +325,20 @@ foreach(_esp_chip "esp32c6;riscv;esp32c6/uart_c6.cc;1"
     KICKOS_TEST_ESP_C6=${_esp_c6} KICKOS_CHIP_NAMESPACE=kickos::boardrows)
 endforeach()
 
-# The USB CDC class layer's bulk IN pump, held while the bus is suspended, and the service's flush
-# over a recording fake controller. HOST-ONLY: usb_zlp.cc defines public kos_* names.
-kickos_add_unit_test(NAME drv_usb_zlp
-  SOURCES usb_zlp.cc "${PROJECT_SOURCE_DIR}/user/src/console_ring.cc"
+# The USB CDC class layer over a recording fake controller.
+kickos_add_unit_test(NAME drv_usb_cdc_device
+  SOURCES usb_cdc_device.cc
   INCLUDES "${PROJECT_SOURCE_DIR}/user/include" "${PROJECT_SOURCE_DIR}/system/include"
            "${PROJECT_BINARY_DIR}/generated/include")
 
-# The RP USB backend's suspend and resume report, and its bulk OUT endpoint under the class layer,
-# over a model of its controller. seam/ is searched first: its MMIO accessors call the model, so a
-# case can act between two register accesses. HOST-ONLY: rpusb_events.cc defines public kos_* names.
-kickos_add_unit_test(NAME drv_rpusb_events
-  SOURCES rpusb_events.cc "${PROJECT_SOURCE_DIR}/user/src/console_ring.cc"
-  INCLUDES "${PROJECT_SOURCE_DIR}/system/driver/rp2xxx/rpusb"
+# The RP USB controller alone and under the class layer, over a model of it. seam/ is searched first: its MMIO
+# accessors call the model, so a case can act between two register accesses.
+kickos_add_unit_test(NAME drv_rp_usb
+  SOURCES rp_usb.cc
+  INCLUDES "${PROJECT_SOURCE_DIR}/system/driver/rp2xxx"
            "${PROJECT_SOURCE_DIR}/user/include" "${PROJECT_SOURCE_DIR}/system/include"
            "${PROJECT_BINARY_DIR}/generated/include")
-target_include_directories(drv_rpusb_events BEFORE PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/seam")
+target_include_directories(drv_rp_usb BEFORE PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/seam")
 
 # The Ethernet class over the ENET engine and a model of the block, with the facts of each chip that has it.
 # HOST-ONLY: eth_enet.cc defines public kos_* names and the accessors of seam/.

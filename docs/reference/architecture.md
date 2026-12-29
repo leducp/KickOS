@@ -428,15 +428,14 @@ KickOS/
     init/compose/                   # the composed init, which walks the composition's table and
                                     #   lowers root's priority (root keeps its full authority)
     service/                        # stock programs: amprelay, uart (the UART driver), spi (the SPI
-                                    #   bus service)
+                                    #   bus service), usbcon (the USB console)
     cxx/                            # verbose-terminate handler
-    driver/<chip>/                  # per chip, its UART and SPI engines and the driver LIBS:
-                                    #   imxrt1062/rt1062usb, rp2xxx/rpusb, cv1800b/dwusb; shared by
-                                    #   several chips, the engines espuart/, ns16550/, pl011uart/ and
+    driver/<chip>/                  # per chip, its UART and SPI engines and its USB controller's; shared
+                                    #   by several chips, the engines espuart/, ns16550/, pl011uart/ and
                                     #   pl022spi/, the PL022 of mps2, rp2040 and rp2350,
                                     #   dw_ssi/ the DW_apb_ssi of cv1800b,
                                     #   dw_i2c/ the DW_apb_i2c engine behind cv1800b/i2c,
-                                    #   dw_otg/ the Synopsys USB core's behind cv1800b/dwusb.
+                                    #   dw_otg/ the Synopsys USB core's behind cv1800b's usbcon.
                                     #   Unprivileged, linked by an app.
   user/
     include/                        # userspace API (kos.h, sys.h, app.h) + driver/ client headers
@@ -1449,11 +1448,9 @@ feeds the slave app.
   capability-index convention (`cap_index.h`, renumberable downward only), the init seam
   (`init.h`); and the home of the
   class/service driver layer plus the composed init, both **populated**.
-  `system/driver/<chip>/<name>/` carries the driver libs (`imxrt1062/rt1062usb`,
-  `rp2xxx/rpusb`, `cv1800b/dwusb` over the shared Synopsys USB engine in
-  `system/driver/dw_otg/`), the UART and SPI engines of
-  each chip, which the `uart` and `spi` programs (`system/service/`) run (shared ones in
-  `system/driver/{espuart,ns16550,pl011uart,pl022spi,dw_ssi}/`), the engines of the I2C class (`rx72m/i2c`, and `cv1800b/i2c` over the
+  `system/driver/<chip>/` carries the UART, SPI and USB device engines of
+  each chip, which the `uart`, `spi` and `usbcon` programs (`system/service/`) run (shared ones in
+  `system/driver/{espuart,ns16550,pl011uart,pl022spi,dw_ssi,dw_otg}/`), the engines of the I2C class (`rx72m/i2c`, and `cv1800b/i2c` over the
   shared DW_apb_i2c engine in `system/driver/dw_i2c/`), and `system/init/compose/` carries the init, which
   walks the composition table.
   `kickos_system` carries no archive, so it links separately (never in a RESCAN

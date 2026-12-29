@@ -6,11 +6,11 @@
 # its descriptor. Script-safe: it creates no target, so tests/static/check_driver_metadata.cmake
 # drives it under cmake -P.
 
-set(KICKOS_DRIVER_OPTIONS CONSOLE USB_DEVICE EVENTS LOCAL)
+set(KICKOS_DRIVER_OPTIONS CONSOLE EVENTS LOCAL)
 set(KICKOS_DRIVER_SINGLE CLASS REGDIR TAG DEVICE BLOCK BLOCK_CACHE INIT POSTURE BARRIER READY START)
 set(KICKOS_DRIVER_MULTI SOURCES WINDOWS LINES THREAD AUTHORITY RIGHTS)
 set(KICKOS_DRIVER_METADATA TAG DEVICE WINDOWS LINES BLOCK BLOCK_CACHE INIT POSTURE BARRIER READY START CONSOLE
-    USB_DEVICE EVENTS AUTHORITY RIGHTS)
+    EVENTS AUTHORITY RIGHTS)
 # The authority a driver's entry thread may run START with (<kickos/sys/cap_rights.h>).
 set(KICKOS_DRIVER_AUTHORITIES memory pstate irq system console tasks bus_master bootloader)
 
@@ -320,10 +320,6 @@ function(kickos_driver_metadata name out_packaged out_json out_header)
   if(M_CONSOLE)
     set(_console true)
   endif()
-  set(_usb_device false)
-  if(M_USB_DEVICE)
-    set(_usb_device true)
-  endif()
   set(_jevents "")
   if(M_EVENTS)
     set(_jevents ", \"events\": true")
@@ -365,7 +361,7 @@ function(kickos_driver_metadata name out_packaged out_json out_header)
 \"entry\": ${_jentry}, \"threads\": ${_jthreads}, \
 \"endpoints\": ${KICKOS_DRIVER_ENDPOINTS}, \"notifications\": ${_notifications}, \
 \"block\": ${_qblock}, \"block_cache\": ${_qblock_cache}, \"posture\": ${_qposture}, \"barrier\": ${_qbarrier}, \"console\": ${_console}, \
-\"usb_device\": ${_usb_device}, \"start\": ${_qstart}, \
+\"start\": ${_qstart}, \
 \"authority\": ${_jauthority}, \"rights\": ${_jrights}${_jdevice}${_jevents}}"
       PARENT_SCOPE)
 

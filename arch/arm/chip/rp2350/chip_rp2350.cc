@@ -14,7 +14,7 @@
 #include <kickos/console_tx.h>
 #include <kickos/sys/abi.h>
 #include <kickos/sys/atomic.h>
-#include <kickos/usb_console.h>
+#include <kickos/usb_device.h>
 
 #include <stdint.h>
 
@@ -174,7 +174,7 @@ void arch_init(void)
     if (KICKOS_AMP_NODE_ID == 0)
 #endif
     {
-        if (kickos_usb_device_console != 0)
+        if (kickos_usb_device != 0)
         {
             kickos::rp2xxx::usb_clock_init();
         }

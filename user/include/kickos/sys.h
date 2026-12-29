@@ -352,7 +352,8 @@ int kos_reply_recv(kos_reply_t reply_to, void* buf, uintptr_t lens,
 // bounded by `until` as kos_call bounds it (docs/reference/console.md). Bytes stdio still
 // buffers were never sent: fflush(stdout) first. -> 0 once drained, the driver's -KOS_EBUSY where
 // its own bound expired first, or the call's -KOS_E*: EBADF where stdout is the kernel console,
-// ETIMEDOUT where no answer came in time, EAGAIN for KOS_POLL, EIO for an answer shorter than a reply.
+// ETIMEDOUT where no answer came in time, EAGAIN for KOS_POLL, EIO for an answer shorter than a reply or
+// for bytes a USB host never got.
 // A driver that holds too many drains answers one more -KOS_EAGAIN at once: this asks again until `until`.
 int32_t kos_console_flush(kos_monotonic_t until);
 

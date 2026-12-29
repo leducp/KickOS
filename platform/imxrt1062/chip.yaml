@@ -84,6 +84,7 @@ devices:
   usb1:
     window: [0x402E0000, 0x200]
     bus_master: true
+    usb_device: true
     ref: "42.7 USB Core Memory Map/Register Definition, p.2433"
     lines: { irq: { number: 113, trigger: level, symbol: USB_OTG1_IRQ, ref: "Table 4-2 CM7 domain interrupt summary, p.48" } }
   # The masters beside the core: eDMA, DCP and the "others" sharing one index (Table 32-6 Master

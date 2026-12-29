@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: CECILL-C
 # Copyright (c) 2026 Philippe Leduc
 #
-# The board's default composition with the packaged rpusb serving stdout, the USB CDC
+# The board's default composition with the usbcon program serving stdout, the USB CDC
 # console the marks go out through.
 
 version: 1
@@ -12,13 +12,17 @@ heap: 16384
 accepts: [no_protection] # for the -flat build alone
 
 tasks:
-  - name: rpusb
-    driver: rpusb
+  - name: usbcon
+    program: usbcon
+    args: [/raw/usbctrl, /svc/console]
     devices: [/raw/usbctrl]
-    lines: { irq: /raw/usbctrl/irq }
+    watches: [/raw/usbctrl]
     core: 0
     serves: /svc/console
+    stack: 4096
     priority: 12
+    ceiling: 12
+    budgets: { threads: 1 }
 
   - name: main
     program: main

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: CECILL-C
 # Copyright (c) 2026 Philippe Leduc
 #
-# The board's default composition with the packaged dwusb serving stdout, the USB CDC
+# The board's default composition with the usbcon program serving stdout, the USB CDC
 # console the witness writes through.
 
 version: 1
@@ -11,14 +11,18 @@ ends: main
 heap: 16384
 
 tasks:
-  - name: dwusb
-    driver: dwusb
+  - name: usbcon
+    program: usbcon
+    args: [/raw/usb0, /svc/console]
     devices: [/raw/usb0]
+    watches: [/raw/usb0]
     accepts: [bus_master]
-    lines: { irq: /raw/usb0/irq }
     core: 0
     serves: /svc/console
+    stack: 4096
     priority: 12
+    ceiling: 12
+    budgets: { threads: 1 }
 
   - name: main
     program: main

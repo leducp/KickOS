@@ -4,6 +4,8 @@
 #include <kickos/sys/console_ring.h>
 
 #include <kickos/sys/errno.h>
+#include <kickos/sys/rights.h>
+#include <kickos/sys/uart.h>
 
 #include <gtest/gtest.h>
 
@@ -12,34 +14,6 @@
 #include <string>
 
 namespace console = kickos::console;
-
-namespace
-{
-    // The consumer a sleeping producer waits on: it empties the ring, so a write that
-    // blocks returns whole instead of hanging the suite.
-    struct kos_byte_ring* g_drained = nullptr;
-    uint32_t g_sleeps = 0u;
-}
-
-extern "C"
-{
-    int kos_notify(kos_cap_t)
-    {
-        return 0;
-    }
-
-    void kos_sleep_for(kos_duration_t)
-    {
-        g_sleeps++;
-        if (g_drained != nullptr)
-        {
-            unsigned char sink[64];
-            while (kos_byte_ring_pop(g_drained, sink, sizeof(sink)) != 0u)
-            {
-            }
-        }
-    }
-}
 
 namespace
 {
@@ -108,42 +82,47 @@ namespace
         EXPECT_EQ(mode, static_cast<uint32_t>(KOS_UART_F_NONBLOCK));
     }
 
-    unsigned char const LINES[12] = {'a', '\n', 'b', '\n', 'c', '\n',
-                                     'd', '\n', 'e', '\n', 'f', '\n'};
-
-    TEST(WriteConsole, a_write_reports_its_short_accept_without_waiting)
+    // A counter in each word, and which of them something measures.
+    struct kos_uart_stats counted(uint32_t measured)
     {
-        unsigned char rbuf[8];
-        struct kos_byte_ring ring;
-        kos_byte_ring_init(&ring, rbuf, sizeof(rbuf));
-        struct kos_uart_stats st = {};
-        g_drained = &ring;
-        g_sleeps = 0u;
-        uint32_t const nb = console::write_console(&ring, &st, LINES, 12);
-        g_drained = nullptr;
-        EXPECT_EQ(g_sleeps, 0u) << "it waited for room";
-        EXPECT_LT(nb, 12u);
-        uint32_t const cooked = kos_counter_load(&st.tx_bytes);
-        EXPECT_GT(cooked, 0u);
-        EXPECT_LE(cooked, static_cast<uint32_t>(sizeof(rbuf)));
-        EXPECT_GE(cooked, nb);
+        struct kos_uart_stats s = {};
+        kos_counter_increment(&s.tx_bytes, 11u);
+        kos_counter_increment(&s.rx_bytes, 12u);
+        kos_counter_increment(&s.tx_dropped, 13u);
+        kos_counter_increment(&s.rx_dropped, 14u);
+        kos_counter_increment(&s.rx_framing, 15u);
+        kos_counter_increment(&s.rx_parity, 16u);
+        kos_counter_increment(&s.irq_wakes, 17u);
+        kos_counter_increment(&s.irq_spurious, 18u);
+        kos_counter_increment(&s.rx_noise, 19u);
+        kos_uart_stats_measure(&s, measured);
+        return s;
     }
 
-    TEST(WriteConsole, the_return_counts_input_bytes_and_tx_bytes_counts_wire_bytes)
+    // The KOS_UART_STATS payload is ten 32-bit words in this order, whatever the struct is.
+    TEST(StatsPack, each_counter_has_its_own_word_of_the_wire_image)
     {
-        unsigned char rbuf[32];
-        struct kos_byte_ring ring;
-        kos_byte_ring_init(&ring, rbuf, sizeof(rbuf));
-        struct kos_uart_stats st = {};
-        uint32_t const nb = console::write_console(&ring, &st, LINES, 12);
-        uint32_t const cooked = kos_counter_load(&st.tx_bytes);
-        uint32_t added = 0u;
-#if KICKOS_CONSOLE_CRLF
-        added = 6u;
-#endif
-        EXPECT_EQ(nb, 12u);
-        EXPECT_EQ(cooked - nb, added);
-        unsigned char wire[32] = {0};
-        EXPECT_EQ(kos_byte_ring_pop(&ring, wire, sizeof(wire)), cooked);
+        struct kos_uart_stats const live = counted(20u);
+        uint32_t word[10] = {};
+        console::stats_pack(reinterpret_cast<unsigned char*>(word), &live, KOS_RIGHT_READ);
+        for (uint32_t i = 0; i < 10u; i++)
+        {
+            EXPECT_EQ(word[i], 11u + i) << "word " << i;
+        }
+    }
+
+    TEST(StatsPack, receive_activity_is_shown_only_to_a_reader)
+    {
+        struct kos_uart_stats const live
+            = counted(KOS_UART_STAT_TX_BYTES | KOS_UART_STAT_RX_BYTES | KOS_UART_STAT_IRQ_WAKES);
+        unsigned char wire[sizeof(struct kos_uart_stats)];
+        struct kos_uart_stats seen;
+        console::stats_pack(wire, &live, KOS_RIGHT_WRITE);
+        console::stats_unpack(&seen, wire);
+        EXPECT_EQ(kos_counter_load(&seen.tx_bytes), 11u);
+        EXPECT_EQ(kos_counter_load(&seen.rx_bytes), 0u) << "a writer saw the console's input";
+        EXPECT_EQ(kos_counter_load(&seen.irq_wakes), 0u) << "a writer saw the console's input timing";
+        EXPECT_EQ(kos_counter_load(&seen.measured), static_cast<uint32_t>(KOS_UART_STAT_TX_BYTES))
+            << "a counter answered as 0 is stated as measured";
     }
 }

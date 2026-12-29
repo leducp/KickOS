@@ -222,17 +222,6 @@ elf_section_image() {
         | awk '{ print $1; exit }' | sed -n 's/^\(\.kickos_image[0-9]*_\).*/\1/p'
 }
 
-# usb_console_image <elf>
-#
-# Succeeds where the image's kickos_usb_device_console (<kickos/usb_console.h>) is 1: its stdout
-# is a USB device console, so its console is the device's own ACM.
-usb_console_image() {
-    local span byte
-    span=$(elf_symbol_at "$1" kickos_usb_device_console) || return 1
-    byte=$(dd if="$1" bs=1 skip="${span% *}" count=1 2>/dev/null | od -An -tu1 | tr -d ' ')
-    [ "$byte" = 1 ]
-}
-
 # image_string <elf> <symbol> [<anchor ERE>]
 #
 # Prints the string <symbol> holds in <elf>, up to its NUL: with <anchor ERE>, the one in the

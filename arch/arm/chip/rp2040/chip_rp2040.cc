@@ -12,7 +12,7 @@
 #include <kickos/diag.h>
 #include <kickos/console_tx.h>
 #include <kickos/sys/abi.h>
-#include <kickos/usb_console.h>
+#include <kickos/usb_device.h>
 
 #include <stdint.h>
 
@@ -83,7 +83,7 @@ void arch_init(void)
     kickos::rp2xxx::clocks_init();
     unreset(CONSOLE_RESET);
     kickos::rp2xxx::console_uart_init();
-    if (kickos_usb_device_console != 0)
+    if (kickos_usb_device != 0)
     {
         kickos::rp2xxx::usb_clock_init();
     }

@@ -17,7 +17,7 @@
 #include <kickos/console_tx.h>
 #include <kickos/io/mmio.h>
 #include <kickos/sys/abi.h>
-#include <kickos/usb_console.h>
+#include <kickos/usb_device.h>
 
 #include "mpu.h"
 #include "regs.h"
@@ -452,7 +452,7 @@ void arch_init(void)
     clock_init();
     gpt_clock_init();
     console_uart_init();
-    if (kickos_usb_device_console != 0)
+    if (kickos_usb_device != 0)
     {
         usb_clock_init();
     }

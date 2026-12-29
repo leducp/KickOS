@@ -46,7 +46,7 @@ CLUSTER_FIELDS = ("arch", "count", "smp", "protection", "line_offset", "release"
 # alone starting one (`psci`), or a mechanism of the chip's own (`chip`).
 CORE_RELEASES = ("psci", "chip")
 DEVICE_FIELDS = (
-    "window", "ports", "channels", "blocks", "count", "stride", "lines", "bus_master", "owner", "sysreg",
+    "window", "ports", "channels", "blocks", "count", "stride", "lines", "bus_master", "usb_device", "owner", "sysreg",
     "privileged_registers", "cluster", "ref", "symbol", "gate_register", "module_gate", "classes", "select_lines", "pins",
     "pin_names", "group", "drives",
 )
@@ -178,6 +178,7 @@ class Device:
         self.owner = None
         self.sysreg = False
         self.bus_master = False
+        self.usb_device = False
         # Its channels are one gate: a register inside each channel's window reaches them all.
         self.module_gate = False
         self.cluster = None
@@ -1367,7 +1368,7 @@ def check_device(f, chip, key, value, windows):
             f.refuse(lkey, "chip.name-collision",
                      "`/raw/%s/%s` names both a channel and a line of %s" % (name, line, what))
 
-    for flag in ("bus_master", "sysreg", "module_gate"):
+    for flag in ("bus_master", "usb_device", "sysreg", "module_gate"):
         if flag in values:
             if f.boolean(values[flag], "%s `%s`" % (what, flag)):
                 setattr(device, flag, True)

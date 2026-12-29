@@ -1,26 +1,22 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// The UART class on a served UART (user/src/uart_connect.cc): its messages answered by the console
-// service of <kickos/sys/console_service.h> over two rings, a setting by this file, or by a reply forged here.
+// The UART class on a served UART (user/src/uart_connect.cc): its messages answered by a service of two queues,
+// or by a reply forged here.
 
 #include <kickos/driver/served.h>
 #include <kickos/driver/uart.h>
 
-#include <kickos/sys/driver_service.h>
+#include <kickos/sys/byte_ring.h>
 #include <kickos/sys/errno.h>
 #include <kickos/sys/rights.h>
-#include <kickos/sys/usb_cdc_service.h>
 
 #include <gtest/gtest.h>
 
 #include <stdint.h>
-#include <stdlib.h>
 #include <string.h>
 
 #include <vector>
-
-namespace usb = kickos::usb;
 
 namespace
 {
@@ -29,10 +25,13 @@ namespace
     constexpr uint32_t ALL = KOS_RIGHT_WRITE | KOS_RIGHT_READ | KOS_RIGHT_CONFIG;
     constexpr uint32_t WRITE_MAX = KOS_EP_MSG_MAX - sizeof(struct kos_uart_req);
     constexpr uint32_t READ_MAX = KOS_EP_MSG_MAX - sizeof(struct kos_uart_rsp);
-    constexpr uint32_t TX_ROOM = usb::KOS_USB_TX_SIZE - 1u;
-    constexpr uint32_t RX_ROOM = usb::KOS_USB_RX_SIZE - 1u;
+    constexpr uint32_t TX_ROOM = 1023u;
+    constexpr uint32_t RX_ROOM = 511u;
 
-    alignas(16) usb::Shared g_sh;
+    unsigned char g_tx_bytes[TX_ROOM + 1u];
+    unsigned char g_rx_bytes[RX_ROOM + 1u];
+    struct kos_byte_ring g_tx;
+    struct kos_byte_ring g_rx;
     uint32_t g_badge = ALL;
 
     // Every request sent, in order.
@@ -51,7 +50,8 @@ namespace
       protected:
         void SetUp() override
         {
-            usb::shared_init(&g_sh);
+            kos_byte_ring_init(&g_tx, g_tx_bytes, sizeof(g_tx_bytes));
+            kos_byte_ring_init(&g_rx, g_rx_bytes, sizeof(g_rx_bytes));
             g_badge = ALL;
             g_sent.clear();
             g_fail_from = UINT32_MAX;
@@ -73,7 +73,7 @@ namespace
 
         void received(uint32_t n)
         {
-            ASSERT_EQ(kos_byte_ring_push(&g_sh.rx, src_, n), n);
+            ASSERT_EQ(kos_byte_ring_push(&g_rx, src_, n), n);
         }
 
         void forge(int32_t status, uint32_t len, int32_t size)
@@ -90,11 +90,40 @@ namespace
         unsigned char src_[TX_ROOM + 1u];
         unsigned char dst_[TX_ROOM + 1u] = {};
     };
+
+    // The service: the reply to `req` in place of it, its length.
+    int32_t answered(struct kos_uart_req const& req, unsigned char* msg)
+    {
+        struct kos_uart_rsp rsp = {};
+        uint32_t right = KOS_RIGHT_WRITE;
+        if (req.op == KOS_UART_READ)
+        {
+            right = KOS_RIGHT_READ;
+        }
+        if (not kos_badge_grants(g_badge, right))
+        {
+            rsp.status = -KOS_EACCES;
+        }
+        else if (req.op == KOS_UART_WRITE)
+        {
+            rsp.len = static_cast<uint16_t>(kos_byte_ring_push(&g_tx, msg + sizeof(req), req.len));
+        }
+        else if (req.op == KOS_UART_READ)
+        {
+            rsp.len = static_cast<uint16_t>(kos_byte_ring_pop(&g_rx, msg + sizeof(rsp), req.len));
+        }
+        memcpy(msg, &rsp, sizeof(rsp));
+        if (req.op == KOS_UART_READ)
+        {
+            return static_cast<int32_t>(sizeof(rsp) + rsp.len);
+        }
+        return sizeof(rsp);
+    }
 }
 
 extern "C"
 {
-    int32_t kos_call(kos_cap_t ep, void* buf, size_t send_len, size_t, kos_monotonic_t)
+    int32_t kos_call(kos_cap_t ep, void* buf, size_t, size_t, kos_monotonic_t)
     {
         EXPECT_EQ(ep, EP);
         uint32_t const at = static_cast<uint32_t>(g_sent.size());
@@ -123,28 +152,7 @@ extern "C"
             memcpy(static_cast<unsigned char*>(buf) + sizeof(rsp), &rate, sizeof(rate));
             return sizeof(rsp) + sizeof(rate);
         }
-        return static_cast<int32_t>(
-            kickos::console::serve_one<usb::Transport>(&g_sh, g_badge, static_cast<uint8_t*>(buf), send_len));
-    }
-
-    // The service's receive loop runs in no case here.
-    int kos_reply_recv(kos_reply_t, void*, uintptr_t, struct kos_reply_recv_opts*)
-    {
-        abort();
-    }
-
-    int kos_notify(kos_cap_t)
-    {
-        return 0;
-    }
-
-    int kos_word_wake(uint32_t*, uint32_t, uint32_t)
-    {
-        abort();
-    }
-
-    void kos_sleep_for(kos_duration_t)
-    {
+        return answered(req, static_cast<unsigned char*>(buf));
     }
 }
 
@@ -154,11 +162,6 @@ namespace kickos::driver
     {
         EXPECT_STREQ(path, NAME);
         return static_cast<int32_t>(EP);
-    }
-
-    void trap()
-    {
-        abort();
     }
 }
 
@@ -245,7 +248,7 @@ TEST_F(UartProxy, a_read_stops_at_n)
     EXPECT_EQ(g_sent[1].len, 2u);
     EXPECT_EQ(memcmp(dst_, src_, READ_MAX + 2u), 0);
     EXPECT_EQ(dst_[READ_MAX + 2u], 0u);
-    EXPECT_EQ(kos_byte_ring_used(&g_sh.rx), RX_ROOM - READ_MAX - 2u);
+    EXPECT_EQ(kos_byte_ring_used(&g_rx), RX_ROOM - READ_MAX - 2u);
 }
 
 TEST_F(UartProxy, a_read_of_an_empty_receiver_returns_0)
@@ -260,7 +263,7 @@ TEST_F(UartProxy, a_write_past_one_message_goes_on_until_the_service_takes_one_s
     ASSERT_EQ(g_sent.size(), TX_ROOM / WRITE_MAX + 1u);
     EXPECT_EQ(g_sent[0].len, WRITE_MAX);
     unsigned char queued[TX_ROOM];
-    ASSERT_EQ(kos_byte_ring_pop(&g_sh.tx, queued, sizeof(queued)), TX_ROOM);
+    ASSERT_EQ(kos_byte_ring_pop(&g_tx, queued, sizeof(queued)), TX_ROOM);
     EXPECT_EQ(memcmp(queued, src_, TX_ROOM), 0) << "a message carried other bytes than the caller's next ones";
     EXPECT_EQ(kos_counter_load(&stats_.tx_bytes), 0u) << "the service counts them";
 }

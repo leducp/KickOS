@@ -127,7 +127,7 @@ constexpr uint32_t KOS_DRV_READY_SERVICE = 2u;
 
 struct Descriptor
 {
-    char const* tag;         // "[rpusb] ", prefixed to every diagnostic this bring-up prints
+    char const* tag;         // "[testdrv] ", prefixed to every diagnostic this bring-up prints
     // 0 = no ring block, no arena allocation, no self-grant. The block is the task's shared
     // region and every thread of this driver sees all of it, whatever its arg: a task owns
     // exactly one Domain and a member may bring no grant of its own. Keep here only state the
@@ -654,80 +654,6 @@ constexpr bool valid(Descriptor const& d)
     return valid_l1(d) and valid_l2(d) and valid_l3(d) and valid_l4(d) and valid_l5(d)
            and valid_l6(d) and valid_l7(d) and valid_l8(d) and valid_l10(d) and valid_l12(d)
            and valid_l13(d) and valid_l14(d);
-}
-
-// ---------------------------------------------------------------------------------
-// NOT a leg of valid(): the cap layout of a driver over usb_cdc_service.h. A ring plus a doorbell,
-// one service thread receiving on caps[0] and ringing its BADGED notification copy at caps[1], and
-// one IRQ thread bound to that notification at its own caps[0] with the lines it services at caps[1..].
-//
-// `ready_offset` and `block_size` are the CALLER's class constants: a descriptor writing
-// either as a literal is what the first arm refuses.
-constexpr bool ring_doorbell_shape_ok(Descriptor const& d, uint16_t ready_offset,
-                                      uint32_t block_size)
-{
-    if (d.ready_offset != ready_offset or d.block_size != block_size)
-    {
-        return false;
-    }
-    uint8_t const svc = ep_holder(d);
-    if (svc >= d.thread_count)
-    {
-        return false;
-    }
-    // Thread 0 raises its watchers through the capabilities past its notification and its lines
-    // (console::events_init).
-    if (svc == 0u or d.threads[0].cap_count != 1u + d.line_count)
-    {
-        return false;
-    }
-    // The window belongs to the IRQ thread, never the service thread. L5 catches this only
-    // when the line happens to be LEVEL.
-    if (d.threads[svc].window_grant)
-    {
-        return false;
-    }
-    if (d.threads[svc].cap_count != 2u)
-    {
-        return false;
-    }
-    if (d.threads[svc].caps[0].resource != KOS_DRV_RES_EP)
-    {
-        return false;
-    }
-    // The doorbell: a BADGED copy of the notification, so its raise is one bit and not the
-    // bit a line owns. An unbadged copy here would ring bit 0, which is line 0's.
-    if (d.threads[svc].caps[1].resource != KOS_DRV_RES_NOTIFY
-        or d.threads[svc].caps[1].badge == 0u
-        or (d.threads[svc].caps[1].rights & KOS_CAP_SIGNAL) == 0u)
-    {
-        return false;
-    }
-    for (uint8_t i = 0; i < d.thread_count; i++)
-    {
-        if (i == svc)
-        {
-            continue;
-        }
-        // The waiter takes the UNBADGED capability: it binds and waits on the whole object,
-        // and a badge would say it signals one bit instead.
-        if (d.threads[i].cap_count < 2u
-            or d.threads[i].caps[0].resource != KOS_DRV_RES_NOTIFY
-            or d.threads[i].caps[0].badge != 0u
-            or (d.threads[i].caps[0].rights & KOS_CAP_WAIT) == 0u)
-        {
-            return false;
-        }
-        for (uint8_t j = 1; j < d.threads[i].cap_count; j++)
-        {
-            if (d.threads[i].caps[j].resource < KOS_DRV_RES_LINE0
-                or (d.threads[i].caps[j].rights & KOS_CAP_WAIT) == 0u)
-            {
-                return false;
-            }
-        }
-    }
-    return true;
 }
 
 // A thread that waits on one of its roles, the endpoint, the notification or a line: a service or

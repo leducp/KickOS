@@ -28,6 +28,7 @@ namespace
     using otg::Speed;
 
     constexpr uint32_t PLACE = 2u;
+    kos_window_t const WINDOW = {reinterpret_cast<void*>(otg::REGS), 0x10000u, PLACE};
     constexpr uint32_t DATA = KOS_USB_CDC_EP_DATA;
     constexpr uint8_t ADDRESS = 21u;
 
@@ -53,11 +54,6 @@ void mmio_write(uintptr_t addr, uint32_t width, uint32_t value)
 
 extern "C"
 {
-    int kos_notify(kos_cap_t)
-    {
-        return 0;
-    }
-
     void kos_sleep_for(kos_duration_t d)
     {
         g_now += d.ns;
@@ -77,18 +73,6 @@ extern "C"
     }
 }
 
-namespace
-{
-    struct Trapped
-    {
-    };
-}
-
-void kickos::driver::trap()
-{
-    throw Trapped{};
-}
-
 size_t kickos::banner_identity(char* out, size_t cap)
 {
     size_t const n = sizeof(IDENTITY) - 1u;
@@ -106,29 +90,40 @@ namespace
         {
             g_core = std::make_unique<otg::Model>();
             g_enable_answer = 0;
-            kickos::console::shared_init(&sh_);
-            kos_byte_ring_init(&sh_.rx, rx_, sizeof(rx_));
+            kos_byte_ring_init(&tx_, tx_bytes_, sizeof(tx_bytes_));
+            kos_byte_ring_init(&rx_, rx_bytes_, sizeof(rx_bytes_));
         }
 
-        // The IRQ thread: a pass for every wake, and the line falls once nothing is left to do.
+        uint32_t pass()
+        {
+            return cdc_.pass(kos_byte_ring_used(&tx_));
+        }
+
+        int32_t bring_up()
+        {
+            return cdc_.bring_up(WINDOW, true);
+        }
+
+        // A pass for every interrupt, and the line falls once nothing is left to do.
         void serve()
         {
-            for (int pass = 0; pass < 32 and g_core->line(); pass++)
+            for (int i = 0; i < 32 and g_core->line(); i++)
             {
-                cdc_.service_irq();
+                (void)pass();
             }
             EXPECT_FALSE(g_core->line()) << "the line stays up";
         }
 
-        void doorbell()
+        // What a write runs.
+        void look()
         {
-            cdc_.service_irq();
+            (void)pass();
             serve();
         }
 
         void start(Speed speed)
         {
-            ASSERT_EQ(cdc_.bring_up(), 0);
+            ASSERT_EQ(bring_up(), 0);
             ASSERT_TRUE(g_core->attached());
             reset(speed);
         }
@@ -235,7 +230,7 @@ namespace
         std::string drain()
         {
             std::string all;
-            doorbell();
+            look();
             while (true)
             {
                 otg::In const got = take(DATA);
@@ -253,15 +248,15 @@ namespace
 
         void print(std::string const& s)
         {
-            ASSERT_EQ(kos_byte_ring_push(&sh_.tx, reinterpret_cast<uint8_t const*>(s.data()),
+            ASSERT_EQ(kos_byte_ring_push(&tx_, reinterpret_cast<uint8_t const*>(s.data()),
                                          static_cast<uint32_t>(s.size())),
                       s.size());
         }
 
         std::string received()
         {
-            std::string s(sizeof(rx_), '\0');
-            s.resize(kos_byte_ring_pop(&sh_.rx, reinterpret_cast<uint8_t*>(s.data()),
+            std::string s(sizeof(rx_bytes_), '\0');
+            s.resize(kos_byte_ring_pop(&rx_, reinterpret_cast<uint8_t*>(s.data()),
                                        static_cast<uint32_t>(s.size())));
             return s;
         }
@@ -276,11 +271,13 @@ namespace
             return s;
         }
 
-        usb::Shared sh_;
-        usb::dw::Packets packets_mem_;
-        uint8_t rx_[4096];
-        Otg dev_{otg::REGS, PLACE, &packets_mem_, &sh_};
-        usb::Cdc<Otg, usb::DualSpeed<Otg>> cdc_{dev_, &sh_};
+        uint8_t tx_bytes_[1024];
+        uint8_t rx_bytes_[4096];
+        struct kos_byte_ring tx_;
+        struct kos_byte_ring rx_;
+        struct kos_uart_stats stats_ = {};
+        Otg dev_;
+        usb::Cdc<Otg, usb::DualSpeed<Otg>> cdc_{dev_, &tx_, &rx_, &stats_};
         uint8_t address_ = 0u;
         uint32_t bulk_in_pid_ = 0u;
         std::vector<size_t> packets_;
@@ -316,7 +313,7 @@ namespace
 
 TEST_F(DwOtgCore, a_bring_up_leaves_a_device_the_host_sees_only_once_it_is_ready)
 {
-    ASSERT_EQ(dev_.bring_up(), 0);
+    ASSERT_EQ(dev_.bring_up(WINDOW, &stats_), 0);
     EXPECT_FALSE(g_core->attached());
     EXPECT_EQ(g_core->core_resets, 1u);
     EXPECT_FALSE(g_core->line());
@@ -326,7 +323,7 @@ TEST_F(DwOtgCore, a_bring_up_leaves_a_device_the_host_sees_only_once_it_is_ready
 
 TEST_F(DwOtgCore, the_core_moves_nothing_through_memory_and_asks_for_the_highest_speed)
 {
-    ASSERT_EQ(cdc_.bring_up(), 0);
+    ASSERT_EQ(bring_up(), 0);
     EXPECT_EQ(g_core->value(0x008u) & (1u << 5), 0u) << "GAHBCFG.DMAEn";
     EXPECT_EQ(g_core->value(0x800u) & (1u << 23), 0u) << "DCFG.DescDMA";
     EXPECT_EQ(g_core->value(0x800u) & 3u, 0u) << "DCFG.DevSpd";
@@ -336,7 +333,7 @@ TEST_F(DwOtgCore, the_core_moves_nothing_through_memory_and_asks_for_the_highest
 TEST_F(DwOtgCore, a_reset_that_clears_itself_is_a_reset_too)
 {
     g_core->reset_end = otg::ResetEnd::SELF_CLEAR;
-    EXPECT_EQ(cdc_.bring_up(), 0);
+    EXPECT_EQ(bring_up(), 0);
     EXPECT_TRUE(g_core->attached());
 }
 
@@ -344,23 +341,23 @@ TEST_F(DwOtgCore, a_reset_that_never_ends_is_refused_and_does_not_hang)
 {
     g_core->reset_end = otg::ResetEnd::NEVER;
     int64_t const from = g_now;
-    EXPECT_EQ(cdc_.bring_up(), -KOS_EIO);
+    EXPECT_EQ(bring_up(), -KOS_EIO);
     EXPECT_LT(g_now - from, 5000000);
     EXPECT_FALSE(g_core->attached());
 }
 
-TEST_F(DwOtgCore, a_core_that_stays_a_host_is_refused_ahead_of_the_readiness_budget)
+TEST_F(DwOtgCore, a_core_that_stays_a_host_is_refused_inside_half_a_second)
 {
     g_core->stays_host = true;
     int64_t const from = g_now;
-    EXPECT_EQ(cdc_.bring_up(), -KOS_ETIMEDOUT);
+    EXPECT_EQ(bring_up(), -KOS_ETIMEDOUT);
     EXPECT_LT(g_now - from, 500000000);
 }
 
 TEST_F(DwOtgCore, a_refused_gate_leaves_the_registers_alone)
 {
     g_enable_answer = -KOS_ENOTSUP;
-    EXPECT_EQ(cdc_.bring_up(), -KOS_ENOTSUP);
+    EXPECT_EQ(bring_up(), -KOS_ENOTSUP);
     EXPECT_EQ(g_core->core_resets, 0u);
 }
 
@@ -368,8 +365,8 @@ TEST_F(DwOtgCore, a_restart_takes_the_dead_drivers_device_off_the_bus_first)
 {
     configured(Speed::HIGH);
     ASSERT_TRUE(g_core->attached());
-    Otg next(otg::REGS, PLACE, &packets_mem_, &sh_);
-    ASSERT_EQ(next.bring_up(), 0);
+    Otg next;
+    ASSERT_EQ(next.bring_up(WINDOW, &stats_), 0);
     EXPECT_FALSE(g_core->attached());
     EXPECT_GE(g_core->detached_ns, 25000000u) << "long enough for the host to see it leave";
 }
@@ -484,7 +481,7 @@ TEST_F(DwOtgCore, a_lost_ack_of_the_last_packet_does_not_hold_the_status_stage)
     EXPECT_EQ(g_core->out(address_, 0u, ""), Reply::ACK) << "the host went on to the status stage";
     serve();
     EXPECT_EQ(control_in(s), std::string("\x01", 1u));
-    EXPECT_EQ(kos_counter_load(&sh_.stats.rx_framing), 1u);
+    EXPECT_EQ(kos_counter_load(&stats_.rx_framing), 1u);
 }
 
 // ---------------------------------------------------------------------------------
@@ -498,8 +495,7 @@ TEST_P(DwOtgSpeed, a_transfer_of_full_packets_is_closed_by_a_zero_length_one)
     print(s);
     EXPECT_EQ(drain(), s);
     EXPECT_EQ(bulk_sizes_, (std::vector<size_t>{packet(), 0u}));
-    EXPECT_EQ(sh_.tx_inflight, 0u);
-    EXPECT_EQ(sh_.tx_zlp, 0u);
+    EXPECT_TRUE(cdc_.all_acknowledged());
 }
 
 TEST_P(DwOtgSpeed, what_was_printed_arrives_in_order_whatever_its_length)
@@ -525,7 +521,7 @@ TEST_P(DwOtgSpeed, what_the_host_sends_arrives_in_order_whatever_its_length)
         EXPECT_EQ(give(DATA, text(n)), Reply::ACK);
         EXPECT_EQ(received(), text(n));
     }
-    EXPECT_EQ(kos_counter_load(&sh_.stats.rx_dropped), 0u);
+    EXPECT_EQ(kos_counter_load(&stats_.rx_dropped), 0u);
 }
 
 TEST_F(DwOtgCore, a_second_packet_waits_until_the_first_is_read)
@@ -545,7 +541,7 @@ TEST_F(DwOtgCore, a_packet_the_transmit_fifo_has_no_room_for_leaves_once_it_empt
     g_core->in_fifo_busy(DATA, 1u);
     std::string const s = text(512u);
     print(s);
-    doorbell();
+    look();
     EXPECT_EQ(g_core->in(address_, DATA).reply, Reply::NAK) << "a packet is never written in part";
     g_core->in_fifo_busy(DATA, 0u);
     EXPECT_TRUE(g_core->line()) << "the FIFO that empties wakes the driver";
@@ -573,14 +569,14 @@ TEST_F(DwOtgCore, a_configuration_set_with_packets_both_ways_drops_them_and_work
 {
     configured(Speed::HIGH);
     print("lost");
-    doorbell();
+    look();
     EXPECT_EQ(g_core->out(address_, DATA, "lost too"), Reply::ACK);
     // Both found by the pass that reads the request.
     EXPECT_EQ(control_out(request(0x00u, KOS_USB_SET_CONFIGURATION, 1u, 0u, 0u)), Reply::ACK);
     (void)received();
     bulk_in_pid_ = 0u;
     EXPECT_EQ(drain(), IDENTITY);
-    EXPECT_EQ(sh_.tx_lost_link, 4u);
+    EXPECT_EQ(kos_counter_load(&stats_.tx_dropped), 4u);
     EXPECT_EQ(give(DATA, "typed"), Reply::ACK);
     EXPECT_EQ(received(), "typed");
 }
@@ -594,8 +590,8 @@ TEST_F(DwOtgCore, nothing_leaves_the_ring_while_the_bus_is_suspended)
     g_core->suspend();
     serve();
     print("asleep");
-    doorbell();
-    EXPECT_EQ(kos_byte_ring_used(&sh_.tx), 6u);
+    look();
+    EXPECT_EQ(kos_byte_ring_used(&tx_), 6u);
     g_core->resume();
     serve();
     EXPECT_EQ(drain(), "asleep");
@@ -615,7 +611,7 @@ TEST_P(DwOtgSpeed, a_reset_in_the_middle_of_transfers_starts_again_at_either_spe
 {
     configured(GetParam());
     print(text(100u));
-    doorbell();
+    look();
     EXPECT_EQ(g_core->out(address_, DATA, "half a line"), Reply::ACK);
     struct kos_usb_setup const s = request(0x80u, KOS_USB_GET_DESCRIPTOR, 0x0200u, 0u, 67u);
     g_core->setup(address_, &s);
@@ -633,7 +629,7 @@ TEST_P(DwOtgSpeed, a_reset_in_the_middle_of_transfers_starts_again_at_either_spe
     bulk_in_pid_ = 0u;
     std::string const after = drain();
     EXPECT_EQ(after.substr(0u, sizeof(IDENTITY) - 1u), IDENTITY);
-    EXPECT_EQ(sh_.tx_lost_link + (after.size() - (sizeof(IDENTITY) - 1u)), 100u);
+    EXPECT_EQ(kos_counter_load(&stats_.tx_dropped) + (after.size() - (sizeof(IDENTITY) - 1u)), 100u);
     EXPECT_EQ(give(DATA, "typed"), Reply::ACK);
     EXPECT_EQ(received(), "typed");
 }
@@ -650,18 +646,18 @@ TEST_F(DwOtgCore, a_setup_the_reset_overtook_is_not_served)
 
 TEST_F(DwOtgCore, a_first_reset_found_late_keeps_the_hosts_setup)
 {
-    ASSERT_EQ(cdc_.bring_up(), 0);
+    ASSERT_EQ(bring_up(), 0);
     g_core->bus_reset();
     g_core->enumerated(Speed::FULL);
     EXPECT_EQ(control_in(request(0x80u, KOS_USB_GET_DESCRIPTOR, 0x0100u, 0u, 18u)).size(), 18u);
     EXPECT_FALSE(dev_.high_speed());
 }
 
-TEST_F(DwOtgCore, an_erratic_phy_leaves_the_bus_and_ends_the_driver)
+TEST_F(DwOtgCore, an_erratic_phy_leaves_the_bus_and_is_reported_as_the_end)
 {
     configured(Speed::HIGH);
     g_core->erratic();
-    EXPECT_THROW(cdc_.service_irq(), Trapped);
+    EXPECT_EQ(pass(), static_cast<uint32_t>(usb::KOS_USB_EV_FATAL));
     EXPECT_FALSE(g_core->attached());
 }
 
@@ -669,8 +665,16 @@ TEST_F(DwOtgCore, an_endpoint_the_core_does_not_give_back_ends_the_driver)
 {
     configured(Speed::HIGH);
     print("stuck");
-    doorbell();
+    look();
     g_core->keeps_in_ep = true;
-    EXPECT_THROW((void)control_out(request(0x00u, KOS_USB_SET_CONFIGURATION, 1u, 0u, 0u)), Trapped);
+    struct kos_usb_setup const s = request(0x00u, KOS_USB_SET_CONFIGURATION, 1u, 0u, 0u);
+    g_core->setup(address_, &s);
+    EXPECT_EQ(g_core->in(address_, 0u).reply, Reply::NAK);
+    uint32_t seen = 0u;
+    for (int i = 0; i < 4 and seen != usb::KOS_USB_EV_FATAL; i++)
+    {
+        seen = pass();
+    }
+    EXPECT_EQ(seen, static_cast<uint32_t>(usb::KOS_USB_EV_FATAL));
     EXPECT_FALSE(g_core->attached());
 }

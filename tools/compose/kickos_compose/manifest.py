@@ -145,8 +145,6 @@ class Driver:
         # The ring block's memory type: "cached", or "uncached" for KOS_MEM_NOCACHE.
         self.block_cache = "cached"
         self.console = False
-        # A USB device controller serving the console, whose clock tree the chip brings up.
-        self.usb_device = False
         self.start = None
         # Its first thread signals the tasks that watch its endpoint.
         self.events = False
@@ -488,8 +486,6 @@ def check_driver(f, node, what, manifest):
         posture = f.enum(values["posture"], "%s posture" % what, ("handover", "retain"))
     if "console" in values:
         driver.console = f.boolean(values["console"], "%s console" % what) is True
-    if "usb_device" in values:
-        driver.usb_device = f.boolean(values["usb_device"], "%s usb_device" % what) is True
     if "events" in values:
         driver.events = f.boolean(values["events"], "%s events" % what) is True
     if "start" in values:
@@ -516,9 +512,6 @@ def check_driver(f, node, what, manifest):
     if driver.console and "write" not in driver.rights:
         f.refuse(values["console"], "manifest.console",
                  "%s serves the console and checks no `write`, the one right every stdout seat carries" % what)
-    if driver.usb_device and not driver.console:
-        f.refuse(values["usb_device"], "manifest.console",
-                 "%s serves the console over the board's USB device controller and takes no console" % what)
     if "barrier" in values:
         barrier = word_or_integer(f, values["barrier"], "%s barrier" % what, "none", 8)
         if isinstance(barrier, int):

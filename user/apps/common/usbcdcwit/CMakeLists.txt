@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: CECILL-C
 # Copyright (c) 2026 Philippe Leduc
 
-# Sustained-output witness for a published USB CDC console, the packaged driver its composition
+# Sustained-output witness for a published USB CDC console, the usbcon program its composition
 # names as stdout.
 add_executable(usbcdcwit main.cc)
 kickos_app_system(usbcdcwit COMPOSITION systems/${KICKOS_BOARD}.yaml)

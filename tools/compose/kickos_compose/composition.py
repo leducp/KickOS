@@ -2048,7 +2048,7 @@ def check_console_drivers(f, chip, cluster, board, tasks, stdout, manifest):
     numbers = console_lines(chip, cluster, console)
     for task in tasks:
         driver = task.catalogue
-        if driver is None or not takes_console(task, stdout) or driver.usb_device or not driver.windows:
+        if driver is None or not takes_console(task, stdout) or not driver.windows:
             continue
         if not any(grant.path == console for grant in task.grants):
             f.refuse(task.nodes.get("devices", task.nodes.get("driver", task.node)), "ownership.console",

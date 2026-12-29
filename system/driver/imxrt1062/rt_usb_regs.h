@@ -6,8 +6,8 @@
 // and the CCGR6 gate are the kernel's (arch/arm/chip/imxrt1062/).
 //
 //   - The controller is a BUS MASTER, so a wrong field corrupts memory at DMA time instead
-//     of faulting at the poke site. Coherency rests on the driver's block being uncached
-//     (BLOCK_CACHE in its declaration), the L1 D-cache being on by default.
+//     of faulting at the poke site. Coherency rests on the device's DMA memory being uncached
+//     (kos_dma_get), the L1 D-cache being on by default.
 //   - Three per-endpoint bit conventions meet here. ENDPTPRIME / ENDPTFLUSH /
 //     ENDPTSTAT / ENDPTCOMPLETE put OUT endpoint n at bit n and IN at bit 16 + n
 //     (RM 42.7.35, 42.7.38); the dQH list puts OUT at index 2n and IN at 2n + 1
@@ -16,8 +16,8 @@
 //     enabled, RM 42.7.40). Software resets it with TXR/RXR and never sets a PID.
 //   - No structure the controller reads may span a 4 KiB page boundary (RM 42.5.5).
 
-#ifndef KICKOS_DRIVER_IMXRT1062_RT_USB_REGS_H
-#define KICKOS_DRIVER_IMXRT1062_RT_USB_REGS_H
+#ifndef KICKOS_SYSTEM_DRIVER_IMXRT1062_RT_USB_REGS_H
+#define KICKOS_SYSTEM_DRIVER_IMXRT1062_RT_USB_REGS_H
 
 #include <stddef.h>
 #include <stdint.h>

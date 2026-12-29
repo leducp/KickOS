@@ -362,7 +362,7 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/uartecho/systems/${KICKOS_BOARD}.yaml"
   add_subdirectory(uartecho)
 endif()
 
-# Its composition names the board's packaged USB CDC console driver.
+# Its composition names the usbcon program as the console.
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/usbcdcwit/systems/${KICKOS_BOARD}.yaml"
    AND NOT KICKOS_AMP_NODE)
   add_subdirectory(usbcdcwit)
