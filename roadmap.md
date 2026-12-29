@@ -296,7 +296,7 @@ Every peripheral class behind one contract, on every chip that has it.
 | M11.6 | A driver names its device by its place in the spawn list | landed |
 | M11.6.1 | The UART class rules: rate, noise, counters, parity | landed |
 | M11.6.2 | One task runs one driver several times | landed |
-| M11.7 | The clock and reset service in userspace | planned |
+| M11.7 | The clock and reset service in userspace | moved to M12 |
 | M11.8 | Pins owned by a task | landed |
 | M11.8.1 | Pad settings in the board file, and the UART pin roles | landed |
 | M11.8.2 | One GPIO class for every chip | landed |
@@ -308,12 +308,11 @@ Every peripheral class behind one contract, on every chip that has it.
 | M11.9.1 | Rights belong to the task | planned |
 | M11.9.2 | One event says that a task is fully gone | planned |
 | M11.9.3 | A creator gives a new task its budgets out of its own | planned |
-| M11.10 | The kernel places every mapping on MMU boards | planned |
 
-**After M11.10, one pull request per chip**, one at a time. Each moves its engines onto M11.4 to M11.9
-and runs the silicon tests `TODO.md` lists for it: the K64F, the XMC4800, the STM32F411, the RP2040 and
-RP2350, the ESP32, the ESP32-C6, the i.MX RT1062, the RX72M and the i.MX 8M Plus. Each gets its number
-here when it opens.
+**After M11.9.3, one pull request per chip**, one at a time. Each moves its engines onto M11.4 to M11.9: the
+K64F, the XMC4800, the STM32F411, the RP2040 and RP2350, the ESP32, the ESP32-C6, the i.MX RT1062, the RX72M
+and the i.MX 8M Plus. Each gets its number here when it opens. The silicon runs `TODO.md` lists go on beside
+them and do not hold M11 open.
 
 **Creating a task, M11.8.6 to M11.9.3.** The target: the kernel knows tasks, and nothing about programs;
 the static composition is data the init reads. A loader for programs the build did not declare then uses
@@ -358,10 +357,21 @@ start one program is then an endpoint to the service that starts it. Each step i
 
 ## Next
 
-### M12: KickCAT as the reality check
+### M12: the clock tree, then KickCAT as the reality check
+
+**The clock tree first**, from a design spike: what sets a gate, a divider and the CPU clock, how a driver
+learns that its input clock changes, and what of it the kernel must do itself because its own time runs from
+that clock. The driver APIs may change for it.
 
 KickCAT, an EtherCAT stack, is ported to the driver APIs. If it needs an API to change, the API changes.
 It waits for the end of M11, because it judges a finished surface.
+
+### M13: the kernel places every mapping on MMU boards
+
+The kernel picks a free address range in each address space, and the frames behind it need not be contiguous.
+An allocation of many pages then succeeds wherever enough frames are free, and addresses can be random. A
+pointer into shared memory is valid only in the task that made it. The API may change for it. `TODO.md`
+(*Kernel*) holds the detail.
 
 ## Later
 
@@ -369,7 +379,7 @@ It waits for the end of M11, because it judges a finished surface.
   interface. Periods, deadlines and execution budgets in a composition come with them, and wait for a
   kernel that meters budgets at every switch.
 - **A power manager.** Clock states, idle and voltage policy in a userspace service. Waits for the
-  clock service (M11.7).
+  clock tree (M12).
 - **Services found by name at run time.** Today the composition fixes the names.
 - **Programs loaded at run time**, each isolated. Waits for storage and for M11.9.3.
 - **A run loop library**, over the notifications.
