@@ -43,6 +43,12 @@ devices:
   i2c2: { window: [0x04020000, 0x10000], classes: { i2c: [scl, sda] }, lines: { irq: { number: 51 } }, ref: "1.5 Memory map, p.31; Table 3-5, p.115" }
   i2c3: { window: [0x04030000, 0x10000], classes: { i2c: [scl, sda] }, lines: { irq: { number: 52 } }, ref: "1.5 Memory map, p.31; Table 3-5, p.115" }
   i2c4: { window: [0x04040000, 0x10000], classes: { i2c: [scl, sda] }, lines: { irq: { number: 53 } }, ref: "1.5 Memory map, p.31; Table 3-5, p.115" }
+  # The table names these four lines SPI1 to SPI4. Measured: 54 is SPI0's, and the others follow.
+  spi0: { window: [0x04180000, 0x10000], classes: { spi: { sck: sck, mosi: sdo, miso: sdi } }, lines: { irq: { number: 54 } }, ref: "1.5 Memory map, p.31; Table 3-5, p.115" }
+  spi1: { window: [0x04190000, 0x10000], classes: { spi: { sck: sck, mosi: sdo, miso: sdi } }, lines: { irq: { number: 55 } }, ref: "1.5 Memory map, p.31; Table 3-5, p.115" }
+  spi2: { window: [0x041A0000, 0x10000], classes: { spi: { sck: sck, mosi: sdo, miso: sdi } }, lines: { irq: { number: 56 } }, ref: "1.5 Memory map, p.31; Table 3-5, p.115" }
+  # No pad carries it.
+  spi3: { window: [0x041B0000, 0x10000], classes: { spi: { sck: sck, mosi: sdo, miso: sdi } }, lines: { irq: { number: 57 } }, ref: "1.5 Memory map, p.31; Table 3-5, p.115" }
   # Its timeout resets the system.
   wdt0: { window: [0x03010000, 0x1000], owner: kernel, ref: "Table 3-8 WDT register overview, p.190" }
 
@@ -100,14 +106,15 @@ pin_interrupts: { triggers: [rise, fall, high, low], channel: pin, ref: "12.5.5 
 pinmux: { shift: 12, mask: 0x7, gpio: [3], ref: "pinout, sheet 1" }
 
 # Pins are the pinout's pad names. A selector other than `gpio` is the function the pad's FMUX_GPIO_REG
-# selects. PWR_VBAT_DET and XTAL_XIN have no GPIO.
+# selects. PWR_VBAT_DET and XTAL_XIN have no GPIO. Function 7 of PAD_MIPIRX4N to PAD_MIPIRX3P is SPI1 behind a
+# second selector, FMUX_GPIO_REG_IOCTRL_MUX_SPI1_*, which kos_pinmux_set does not reach.
 pins:
-  SD0_CLK: { f1: i2c1.sda, gpio: gpio0.7 }
-  SD0_CMD: { f1: i2c1.scl, gpio: gpio0.8 }
-  SD0_D0: { gpio: gpio0.9 }
+  SD0_CLK: { f1: i2c1.sda, f2: spi0.sck, gpio: gpio0.7 }
+  SD0_CMD: { f1: i2c1.scl, f2: spi0.sdo, gpio: gpio0.8 }
+  SD0_D0: { f2: spi0.sdi, gpio: gpio0.9 }
   SD0_D1: { f1: i2c1.sda, gpio: gpio0.10 }
   SD0_D2: { f1: i2c1.scl, gpio: gpio0.11 }
-  SD0_D3: { gpio: gpio0.12 }
+  SD0_D3: { f2: spi0.cs_x, gpio: gpio0.12 }
   SD0_CD: { gpio: gpio0.13 }
   SD0_PWR_EN: { gpio: gpio0.14 }
   SPK_EN: { gpio: gpio0.15 }
@@ -125,18 +132,18 @@ pins:
   PWR_SEQ2: { gpio: gpio4.4 }
   SD1_GPIO1: { gpio: gpio4.26 }
   SD1_GPIO0: { gpio: gpio4.25 }
-  SD1_D3: { f2: i2c1.scl, gpio: gpio4.18 }
+  SD1_D3: { f1: spi2.cs_x, f2: i2c1.scl, gpio: gpio4.18 }
   SD1_D2: { f1: i2c1.scl, gpio: gpio4.19 }
   SD1_D1: { f1: i2c1.sda, gpio: gpio4.20 }
-  SD1_D0: { f2: i2c1.sda, gpio: gpio4.21 }
-  SD1_CMD: { f2: i2c3.scl, gpio: gpio4.22 }
-  SD1_CLK: { f2: i2c3.sda, gpio: gpio4.23 }
+  SD1_D0: { f1: spi2.sdi, f2: i2c1.sda, gpio: gpio4.21 }
+  SD1_CMD: { f1: spi2.sdo, f2: i2c3.scl, gpio: gpio4.22 }
+  SD1_CLK: { f1: spi2.sck, f2: i2c3.sda, gpio: gpio4.23 }
   ADC1: { gpio: gpio1.3 }
   USB_VBUS_DET: { gpio: gpio1.6 }
-  PAD_ETH_TXP: { f2: i2c1.scl, gpio: gpio1.25 }
-  PAD_ETH_TXM: { f2: i2c1.sda, gpio: gpio1.24 }
-  PAD_ETH_RXP: { gpio: gpio1.27 }
-  PAD_ETH_RXM: { gpio: gpio1.26 }
+  PAD_ETH_TXP: { f2: i2c1.scl, gpio: gpio1.25, f6: spi1.sdo }
+  PAD_ETH_TXM: { f2: i2c1.sda, gpio: gpio1.24, f6: spi1.sdi }
+  PAD_ETH_RXP: { gpio: gpio1.27, f6: spi1.sck }
+  PAD_ETH_RXM: { gpio: gpio1.26, f6: spi1.cs_x }
   PAD_MIPIRX4N: { f2: i2c0.scl, gpio: gpio2.2, f4: i2c1.sda }
   PAD_MIPIRX4P: { f2: i2c0.sda, gpio: gpio2.3, f4: i2c1.scl }
   PAD_MIPIRX3N: { gpio: gpio2.4 }

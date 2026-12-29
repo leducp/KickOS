@@ -315,6 +315,11 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/spiloop/systems/${KICKOS_BOARD}.yaml"
   add_subdirectory(spiloop)
 endif()
 
+# It needs a DW_apb_ssi, whose test loop it closes.
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/ssiloop/systems/${KICKOS_BOARD}.yaml")
+  add_subdirectory(ssiloop)
+endif()
+
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/uartname/systems/${KICKOS_BOARD}.yaml"
    AND NOT KICKOS_AMP_NODE)
   add_subdirectory(uartname)

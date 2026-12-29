@@ -1,43 +1,50 @@
 # SPDX-License-Identifier: CECILL-C
 # Copyright (c) 2026 Philippe Leduc
 #
-# Written from the app's own print statements: no board has run it.
+# A real capture on the milkv-duo.
 
   ==============================================
                   KickOS unknown
   ==============================================
    board   milkv-duo
    arch    rv64imac
+   cpu     rv64imac_zicsr_zifencei_zmmul_zaamo_zalrsc_zca
    mmu     enforce
+   uaccess sum clear
    sched   tickless
+   build   2026-12-28 22:55:03 +0100
+   app     i2cloop Dec 28 2026 22:55:42 +0100
+   commit  fc12c124a-dirty
+   heap    16 KiB available
+   kstack  4096 B x 9 = 36864 B
 
 [i2cloop] 1 the target is on the bus
 [i2cloop] 2 the bus opens
 [i2cloop] 3 a device opens
 [i2cloop] 4 a write of 8 bytes
-[i2cloop]   9 bytes at 100000 Hz: 823 us, 810 us at least
+[i2cloop]   9 bytes at 100000 Hz: 875 us, 810 us at least
 [i2cloop] 5 no faster than the rate it reports
 [i2cloop] 6 the target heard as many
 [i2cloop] 7 byte for byte
 [i2cloop] 8 and lost none
 [i2cloop] 9 a read of 8 bytes
-[i2cloop]   9 bytes at 100000 Hz: 823 us, 810 us at least
+[i2cloop]   9 bytes at 100000 Hz: 868 us, 810 us at least
 [i2cloop] 10 no faster than the rate it reports
 [i2cloop] 11 the bytes the target supplied
 [i2cloop] 12 a write then a read
-[i2cloop]   7 bytes at 100000 Hz: 656 us, 630 us at least
+[i2cloop]   7 bytes at 100000 Hz: 699 us, 630 us at least
 [i2cloop] 13 no faster than the rate it reports
 [i2cloop] 14 the target heard the write
 [i2cloop] 15 with no STOP ahead of the read
 [i2cloop] 16 the bytes the target supplied
 [i2cloop] 17 a write past the FIFO
-[i2cloop]   151 bytes at 100000 Hz: 13603 us, 13590 us at least
+[i2cloop]   151 bytes at 100000 Hz: 13957 us, 13590 us at least
 [i2cloop] 18 no faster than the rate it reports
 [i2cloop] 19 the target heard as many
 [i2cloop] 20 byte for byte
 [i2cloop] 21 and lost none
 [i2cloop] 22 a read past the FIFO
-[i2cloop]   151 bytes at 100000 Hz: 13603 us, 13590 us at least
+[i2cloop]   151 bytes at 100000 Hz: 13953 us, 13590 us at least
 [i2cloop] 23 no faster than the rate it reports
 [i2cloop] 24 the bytes the target supplied
 [i2cloop] 25 a device opens
@@ -57,10 +64,10 @@
 [i2cloop] 39 is waited for
 [i2cloop] 40 and answers
 [i2cloop] 41 a target that never lets the clock go
-[i2cloop]   it returned after 5900 us, for a deadline of 5000 us
+[i2cloop]   it returned after 5598 us, for a deadline of 5000 us
 [i2cloop] 42 with nothing counted
 [i2cloop] 43 the next transfer on a held bus
-[i2cloop]   it returned after 50 us
+[i2cloop]   it returned after 53 us
 [i2cloop] 44 does not wait for its deadline
 [i2cloop] 45 the bus is free again
 [i2cloop] 46 the target heard it
@@ -71,29 +78,29 @@
 [i2cloop] 51 the target heard it
 [i2cloop] 52 a device opens
 [i2cloop] 53 a write of 8 bytes
-[i2cloop]   9 bytes at 396826 Hz: 217 us, 204 us at least
+[i2cloop]   9 bytes at 396826 Hz: 250 us, 204 us at least
 [i2cloop] 54 no faster than the rate it reports
 [i2cloop] 55 the target heard as many
 [i2cloop] 56 byte for byte
 [i2cloop] 57 and lost none
 [i2cloop] 58 a read of 8 bytes
-[i2cloop]   9 bytes at 396826 Hz: 217 us, 204 us at least
+[i2cloop]   9 bytes at 396826 Hz: 253 us, 204 us at least
 [i2cloop] 59 no faster than the rate it reports
 [i2cloop] 60 the bytes the target supplied
 [i2cloop] 61 a write then a read
-[i2cloop]   7 bytes at 396826 Hz: 184 us, 158 us at least
+[i2cloop]   7 bytes at 396826 Hz: 207 us, 158 us at least
 [i2cloop] 62 no faster than the rate it reports
 [i2cloop] 63 the target heard the write
 [i2cloop] 64 with no STOP ahead of the read
 [i2cloop] 65 the bytes the target supplied
 [i2cloop] 66 a write past the FIFO
-[i2cloop]   151 bytes at 396826 Hz: 3437 us, 3424 us at least
+[i2cloop]   151 bytes at 396826 Hz: 3759 us, 3424 us at least
 [i2cloop] 67 no faster than the rate it reports
 [i2cloop] 68 the target heard as many
 [i2cloop] 69 byte for byte
 [i2cloop] 70 and lost none
 [i2cloop] 71 a read past the FIFO
-[i2cloop]   151 bytes at 396826 Hz: 3437 us, 3424 us at least
+[i2cloop]   151 bytes at 396826 Hz: 3765 us, 3424 us at least
 [i2cloop] 72 no faster than the rate it reports
 [i2cloop] 73 the bytes the target supplied
 [i2cloop] 74 the bus closes

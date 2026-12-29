@@ -1,0 +1,35 @@
+# SPDX-License-Identifier: CECILL-C
+# Copyright (c) 2026 Philippe Leduc
+#
+# A real capture on the milkv-duo, GP7 wired to GP8.
+
+  ==============================================
+                  KickOS unknown
+  ==============================================
+   board   milkv-duo
+   arch    rv64imac
+   cpu     rv64imac_zicsr_zifencei_zmmul_zaamo_zalrsc_zca
+   mmu     enforce
+   uaccess sum clear
+   sched   tickless
+   build   2026-12-29 09:32:31 +0100
+   app     spiloop Dec 28 2026 22:54:34 +0100
+   commit  f6d0cd0bc-dirty
+   heap    64 KiB available
+   kstack  4096 B x 3 = 12288 B
+
+[dwssi] SPI service up (IRQ-paced FIFO)
+[spiloop] bus open: PASS
+[spiloop] bit clock 997340 Hz
+[spiloop] device open: PASS
+[spiloop] single-byte loopback: PASS
+[spiloop] multi-byte loopback: PASS
+[spiloop] zero-tx loopback: PASS
+[spiloop] two-segment transaction (one CS bracket): PASS
+[spiloop] two transfers in a transaction: PASS
+[spiloop] longest transfer: PASS
+[spiloop] bit clock 46875000 Hz
+[spiloop] device open at the fastest: PASS
+[spiloop] longest transfer: PASS
+[spiloop] bus close: PASS
+[spiloop] loopback PASS (the SPI bus echoes tx == rx)

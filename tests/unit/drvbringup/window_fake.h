@@ -12,8 +12,6 @@
 #include <kickos/sys/errno.h>
 #include <kickos/sys/table.h>
 
-#include <initializer_list>
-
 #include <stdint.h>
 #include <string.h>
 
@@ -73,7 +71,12 @@ extern "C"
 
     kos_window_t kos_grant_mmio(char const* name)
     {
-        for (kickos::test::WindowFake const* w : {&kickos::test::g_window, &kickos::test::g_second})
+        std::vector<kickos::test::WindowFake const*> held = {&kickos::test::g_window, &kickos::test::g_second};
+        for (kickos::test::WindowFake const& w : kickos::test::g_added)
+        {
+            held.push_back(&w);
+        }
+        for (kickos::test::WindowFake const* w : held)
         {
             if (w->size != 0u and w->granted != nullptr and strcmp(name, w->granted) == 0)
             {

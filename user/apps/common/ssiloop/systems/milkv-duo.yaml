@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: CECILL-C
+# Copyright (c) 2026 Philippe Leduc
+#
+# SPI2 on GP6, GP7 and GP8, with GP9 its chip select. The wires of i2cloop, GP0 to GP9 and GP1 to GP8, may stay
+# on: main holds GP0 and GP1 to make them inputs. GPIO0 drives the console's pins too.
+
+version: 1
+board: milkv-duo
+stdout: kernel
+ends: main
+heap: 16384
+
+tasks:
+  - name: main
+    program: main
+    stack: 8192
+    priority: 10
+    ceiling: 10
+    devices: [/raw/spi2, /raw/gpio4, /raw/gpio0]
+    accepts: [coarse_gate]
+    pins: [IIC0_SCL, IIC0_SDA] # GP0 and GP1
+    lines: { irq: /raw/spi2/irq }

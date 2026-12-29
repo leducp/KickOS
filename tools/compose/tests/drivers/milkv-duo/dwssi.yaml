@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: CECILL-C
+# Copyright (c) 2026 Philippe Leduc
+#
+# The board's default composition with packaged driver `dwssi` serving a service.
+
+version: 1
+board: milkv-duo
+stdout: kernel
+ends: main
+heap: 16384
+
+tasks:
+  - name: main
+    program: main
+    stack: 8192
+    priority: 2
+    ceiling: 2
+    authority: [memory, system, tasks]
+
+  - name: dwssi
+    driver: dwssi
+    devices: [/raw/spi2, /raw/gpio4]
+    accepts: [coarse_gate] # the port drives other pins of the header
+    lines: { irq: /raw/spi2/irq }
+    serves: /svc/dwssi
+    priority: 12

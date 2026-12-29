@@ -653,12 +653,18 @@ Owed to a real part:
 
 ### Milk-V Duo (milkv-duo), CV1800B
 
-- [ ] The devices past UART0, the GPIO ports and the I2C controllers: each names its PLIC source in
+- [ ] The devices past UART0, the GPIO ports and the I2C and SPI controllers: each names its PLIC source in
       `platform/cv1800b/chip.yaml` (Table 3-5).
-- [ ] **What answers at 0x57 on I2C0**, inside the chip: a read gives 32 bits of 0, then 1s. If it is the debug port's way to
-      the registers or the memory, `bus_master` stays on `i2c0` (`platform/cv1800b/chip.yaml`); if not, it goes. I2C3 and
-      I2C4 are not scanned yet, for want of a second pair of wires.
+- [ ] **What answers at 0x57 on I2C0**, inside the chip: a read gives 32 bits of 0, then 1s, and it refuses
+      a 4-byte address in both byte orders. If it is the debug port's way to the registers or the memory, `bus_master`
+      stays on `i2c0` (`platform/cv1800b/chip.yaml`); if not, it goes. I2C3 and I2C4 are not scanned yet, for want of a
+      second pair of wires.
 - [ ] I2C with a device that is not this chip's own, and with resistors on the bus.
+- [ ] SPI with a real device, and at 46.875 MHz: the datasheet asks for 9.5 ns of input setup (Table 2-24), and a slow
+      device needs `RX_SAMPLE_DLY`, which the class has no setting for.
+- [ ] SPI1 on the camera connector's pads goes through a second selector, which `kos_pinmux_set` does not write.
+- [ ] A `dwssi` hosted under another task's `drivers` cannot find the port of its chip select, `kos_grant_mmio` answering
+      for the entry thread alone (`docs/reference/bus-service.md`, *The DW_apb_ssi engine*).
 - [ ] `userbench` moves by about a quarter with where the image puts its code and data: 1.5 KiB more kernel data alone
       made a call between tasks 14 % slower, at equal instructions. Find what shares the cache's sets before reading
       a small difference on this board.

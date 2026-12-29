@@ -26,6 +26,10 @@ devices:
   /dev/i2c0: # GP0 and GP1, on the pads' own pull-ups: no resistor of the board is on them
     device: /raw/i2c0
     pins: { scl: { pin: IIC0_SCL, pull: up }, sda: { pin: IIC0_SDA, pull: up } }
+  /dev/spi0: # GP6, GP7 and GP8, and GP9 as the chip select
+    device: /raw/spi2
+    pins: { sck: SD1_CLK, mosi: SD1_CMD, miso: SD1_D0 }
+    chip_selects: [SD1_D3]
   /dev/gpio1: { device: /raw/gpio2, pins: [PAD_AUD_AOUTR] } # the blue LED
 
 leds:

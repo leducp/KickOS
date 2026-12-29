@@ -331,6 +331,11 @@ and gates on CDC host-drain, so app/boot output is dropped; UART0 does not.
   - **0x56 and 0x57 are taken on I2C0**, by two devices inside the CV1800B: a scan of GP0 and GP1 finds them with nothing
     wired, and I2C1 does not. A part at either address needs another bus. `i2c0` is marked `bus_master`, since what 0x57
     reaches is not documented.
+  - `/dev/spi0` is the chip's SPI2: GP6 (SCK), GP7 (MOSI) and GP8 (MISO), with GP9 as its chip select. `ssiloop`
+    runs it through the controller's own loop, with no wire and no device. It may run with the wires of `i2cloop` or
+    of `spiloop` on: it first makes GP0 and GP1 inputs, and then GP7, since each pad keeps the function it has at power-up until a program sets it.
+  - GPIO4's port has no register that sets one pin alone. A task that drives the chip select on GP9 has GP2 to GP8 and
+    GP22 in its reach too, and no other task can hold that port.
   - A pin that is an output raises no interrupt, so `gpiowatch` moves its two pins, GP14 and GP15, by their pulls:
     nothing may be wired to them.
 - **`qemu-riscv64` AND `qemu-riscv64-sv48` ARE EMULATED ONLY, and nothing on this bench can change
