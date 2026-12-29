@@ -32,6 +32,7 @@ namespace kickos::boardrows::board
     };
 
     inline constexpr uint32_t INPUT_SELECT_NONE = 0xFFFFFFFFu;
+    inline constexpr uint32_t PIN_NONE = 0xFFFFFFFFu;
 
     inline constexpr device_pin uart1_pins[] = {
         {5u, 0x1105u, 0u, INPUT_SELECT_NONE, "tx"},
@@ -47,12 +48,17 @@ namespace kickos::boardrows::board
         {10u, 0x110Au, 0u, INPUT_SELECT_NONE, "tx"},
     };
 
+    inline constexpr device_pin spi0_chip_selects[] = {
+        {PIN_NONE, 0u, 0u, INPUT_SELECT_NONE, nullptr},
+        {PIN_NONE, 3u, 0u, INPUT_SELECT_NONE, nullptr},
+    };
+
     inline constexpr device device_rows[] = {
         {"/dev/uart1", "/raw/wired", uart1_pins, 3u, nullptr, 0u},
         {"/dev/uart2", "/raw/wired", uart2_pins, 2u, nullptr, 0u},
         {"/dev/uart3", "/raw/sci1", uart3_pins, 1u, nullptr, 0u},
         {"/dev/uart4", "/raw/sci12", nullptr, 0u, nullptr, 0u},
-        {"/dev/spi0", "/raw/usic0/ch1", nullptr, 0u, nullptr, 0u},
+        {"/dev/spi0", "/raw/usic0/ch1", nullptr, 0u, spi0_chip_selects, 2u},
     };
     inline constexpr device const* devices = device_rows;
     inline constexpr uint32_t device_count = 5u;

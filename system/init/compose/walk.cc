@@ -212,6 +212,7 @@ namespace kickos::init
             r.handle = KOS_TASK_NONE;
             r.ready = KOS_TASK_NONE;
             r.endpoint = KOS_CAP_NONE;
+            r.hold = KOS_CAP_NONE;
             r.notify = KOS_CAP_NONE;
             r.startwait = KOS_CAP_NONE;
             r.block = nullptr;
@@ -276,14 +277,10 @@ namespace kickos::init
             {
                 continue;
             }
-            TaskRecord& r = record(i);
-            check(kos_endpoint_create(&r.endpoint), "kos_endpoint_create", i);
-            if (not driver_path::narrows_at_handover(*this, i))
+            record(i).endpoint = endpoint(i, driver_path::narrows_at_handover(*this, i));
+            if (grant_of(i, KOS_GRANT_HOLD_SERVE) != nullptr)
             {
-                // The init never receives, so a caller waits until a server does, and the
-                // endpoint outlives every instance of its server.
-                check(kos_cap_narrow(r.endpoint, KOS_CAP_SIGNAL | KOS_CAP_TRANSFER | KOS_CAP_HANDOUT),
-                      "kos_cap_narrow", i);
+                record(i).hold = endpoint(i, false);
             }
         }
         for (uint16_t i = 0; i < count; i++)
@@ -297,6 +294,19 @@ namespace kickos::init
         {
             write_status(i);
         }
+    }
+
+    kos_cap_t Walk::endpoint(uint16_t i, bool keeps_wait)
+    {
+        kos_cap_t made = KOS_CAP_NONE;
+        check(kos_endpoint_create(&made), "kos_endpoint_create", i);
+        if (not keeps_wait)
+        {
+            // The init never receives, so a caller waits until a server does, and the
+            // endpoint outlives every instance of its server.
+            check(kos_cap_narrow(made, KOS_CAP_SIGNAL | KOS_CAP_TRANSFER | KOS_CAP_HANDOUT), "kos_cap_narrow", i);
+        }
+        return made;
     }
 
     void Walk::check_crossings(uint16_t i)
@@ -573,6 +583,11 @@ namespace kickos::init
                 s.step = "kos_endpoint_badge";
                 rc = kos_endpoint_badge(record(g.target).endpoint, g.badge, &s.badged[s.badged_count]);
             }
+            else if (g.kind == KOS_GRANT_HOLD_USE)
+            {
+                s.step = "kos_endpoint_badge";
+                rc = kos_endpoint_badge(record(g.target).hold, g.badge, &s.badged[s.badged_count]);
+            }
             else
             {
                 continue;
@@ -622,7 +637,8 @@ namespace kickos::init
                 }
                 window_count++;
             }
-            if (g.cap_slot == KOS_TABLE_NONE or g.kind == KOS_GRANT_ENDPOINT_HOSTED)
+            if (g.cap_slot == KOS_TABLE_NONE or g.kind == KOS_GRANT_ENDPOINT_HOSTED
+                or g.kind == KOS_GRANT_HOLD_HOSTED)
             {
                 continue;
             }
@@ -633,7 +649,7 @@ namespace kickos::init
                 c.source_cap = r.endpoint;
                 c.rights_mask = KOS_CAP_WAIT;
             }
-            else if (g.kind == KOS_GRANT_WATCHER
+            else if (g.kind == KOS_GRANT_WATCHER or g.kind == KOS_GRANT_HOLD_USE
                      or (g.kind == KOS_GRANT_ENDPOINT_USE and g.badge != KOS_BADGE_NONE))
             {
                 c.source_cap = s.badged[badged];
@@ -915,6 +931,11 @@ namespace kickos::init
         {
             close(r.endpoint, "kos_handle_close of the endpoint", i);
             r.endpoint = KOS_CAP_NONE;
+        }
+        if (r.hold != KOS_CAP_NONE)
+        {
+            close(r.hold, "kos_handle_close of the hold endpoint", i);
+            r.hold = KOS_CAP_NONE;
         }
         narrow_crossing(i, false);
     }

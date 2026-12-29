@@ -42,14 +42,12 @@ namespace
     // The slowest CTAR pair: PBR /7 and BR /32768.
     constexpr uint32_t SLOWEST_DIV = 7u * 32768u;
 
-    int32_t open_device(struct kos_spi_device* d, struct kos_spi_bus* b, uint8_t slot, uint32_t hz)
+    int32_t open_device(struct kos_spi_device* d, struct kos_spi_bus* b, uint32_t hz)
     {
         struct kos_spi_device_config cfg = {};
         cfg.hz = hz;
-        cfg.slot = slot;
         cfg.word_bits = 8u;
-        cfg.cs_policy = KOS_BUS_CS_GPIO;
-        cfg.cs_index = 0u;
+        cfg.cs = 0u;
         return kos_spi_device_open(d, b, &cfg);
     }
 
@@ -61,7 +59,7 @@ namespace
             buf[i] = static_cast<unsigned char>(i);
         }
         struct kos_bus_seg seg = {static_cast<uint16_t>(len), 0u, 0u};
-        return kos_spi_transfer(d, &seg, 1u, buf, len);
+        return kos_spi_transfer(d, &seg, 1u, buf, len, kos_after(kos_monotonic_now(), kos_ms(KOS_SPI_DEADLINE_MAX_MS)));
     }
 
     int32_t open_bus(struct kos_spi_bus* b)
@@ -83,7 +81,7 @@ namespace
     void halted_transfer(struct kos_spi_bus* bus, uintptr_t win)
     {
         struct kos_spi_device slow;
-        int32_t const hz = open_device(&slow, bus, 1u, SLOW_HZ);
+        int32_t const hz = open_device(&slow, bus, SLOW_HZ);
         if (hz <= 0)
         {
             give_up("slow device open", hz);
@@ -120,7 +118,7 @@ int main(int, char**)
         give_up("bus open", rc);
     }
     struct kos_spi_device fast;
-    rc = open_device(&fast, &bus, 0u, FAST_HZ);
+    rc = open_device(&fast, &bus, FAST_HZ);
     if (rc <= 0)
     {
         give_up("device open", rc);
@@ -133,7 +131,7 @@ int main(int, char**)
 
     struct kos_spi_device slowest;
     uint32_t const f = kos_periph_clock_hz(kos_window_index(window));
-    rc = open_device(&slowest, &bus, 2u, f / SLOWEST_DIV);
+    rc = open_device(&slowest, &bus, f / SLOWEST_DIV);
     if (rc <= 0)
     {
         give_up("slowest device open", rc);
@@ -158,7 +156,7 @@ int main(int, char**)
     {
         give_up("bus reopen", rc);
     }
-    rc = open_device(&fast, &bus, 0u, FAST_HZ);
+    rc = open_device(&fast, &bus, FAST_HZ);
     if (rc <= 0)
     {
         give_up("device reopen", rc);

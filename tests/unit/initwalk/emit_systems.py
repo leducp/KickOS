@@ -103,7 +103,6 @@ TESTDRV = """  testdrv:
     console: false
     usb_device: false
     start: testdrv_start
-    slots: 0
 """
 DRIVER_RESTART_MANIFEST = MANIFESTS["xmc4800-relax.yaml"].replace("drivers:\n", "drivers:\n" + TESTDRV)
 DRIVER_RESTART = """version: 1
@@ -169,7 +168,7 @@ FIXTURES = {
                                 "    start: xmcuartirq_console_start\n    events: true\n")])[0]),
     # The sensor watching the SPI bus driver that runs as its own threads.
     "watched_hosted": (mutate(golden("xmc4800-relax.yaml"),
-                              XMC_HOSTED + [("    ceiling: 10\n    drivers:\n",
+                              XMC_HOSTED + [("    ceiling: 10\n    caps: { width: 16 }\n    drivers:\n",
                                              "    ceiling: 10\n    watches: [/dev/spi0]\n    caps: { width: 16 }\n    drivers:\n")])[0],
                        mutate(MANIFESTS["xmc4800-relax.yaml"], [XMC_SSC_EVENTS])[0]),
     # The arm64 golden stating the init's priority.

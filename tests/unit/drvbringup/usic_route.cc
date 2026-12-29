@@ -207,7 +207,6 @@ namespace
         {
             EXPECT_EQ(bus_.regs, 0u);
             struct kos_spi_device_config dcfg = {};
-            dcfg.cs_policy = KOS_BUS_CS_HW;
             struct kos_spi_device d;
             EXPECT_EQ(kos_spi_device_open(&d, &bus_, &dcfg), -KOS_EINVAL);
         }
@@ -287,7 +286,6 @@ TEST_F(UsicSpiPlace, the_peripheral_calls_take_the_place_and_an_empty_one_is_eba
     EXPECT_EQ(g_reg_write_place, OTHER_PLACE);
 
     struct kos_spi_device_config dcfg = {};
-    dcfg.cs_policy = KOS_BUS_CS_HW;
     struct kos_spi_device d;
     EXPECT_GT(kos_spi_device_open(&d, &bus_, &dcfg), 0);
     EXPECT_EQ(g_clock_place, OTHER_PLACE);

@@ -8,7 +8,7 @@
 kickos_add_driver(xmcssc SOURCES xmcssc.cc spi_usic.cc "${PROJECT_SOURCE_DIR}/system/driver/front/spi_open.cc"
                   REGDIR arch/arm/chip/xmc4800
                   WINDOWS regs LINES irq:edge BLOCK none BARRIER none
-                  POSTURE retain START xmc_spi0_start SLOTS 4
-                  RIGHTS transfer config
-                  THREAD service ENTRY bus_thread ARG instance WINDOW regs CAPS ep:wait notify:wait irq:wait)
+                  POSTURE retain START xmc_spi0_start BUS
+                  RIGHTS transfer
+                  THREAD service ENTRY bus_thread ARG instance WINDOW regs CAPS ep:wait hold:wait notify:wait irq:wait)
 kickos_select_class_backend(spi KickOS::kickos_xmcssc)

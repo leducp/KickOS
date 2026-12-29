@@ -22,7 +22,7 @@ from test_arms import (
     ARM64_AMP, ARM64_PAIR, C6_AMP, C6_MANIFEST, C6_PAIR, CONSOLE_DRIVER, FAR_STDOUT, IMX_MANIFEST, IMX_SYSTEM,
     K64F_MANIFEST, LOCAL, LONE,
     MANIFESTS, ON_REQUEST, ON_REQUEST_SERVING, PLAIN_DRIVER, PLATFORM, PORTS, REGION_POOLS, RIGHTS_HEADER, RIGHT_BITS, RP_AMP,
-    RP_CONSOLES, RP_MANIFEST, RP_OWN_CONSOLE, RP_PAIR, RP_WATCHER, SINK_REQUEST, SLOT_BITS, SYSTEMS, TREE, XMC_HOSTED,
+    RP_CONSOLES, RP_MANIFEST, RP_OWN_CONSOLE, RP_PAIR, RP_WATCHER, CLIENT_BITS, SELECT_BITS, SINK_REQUEST, SYSTEMS, TREE, XMC_HOSTED,
     XMC_KERNEL_CONSOLE, XMC_PROTECTION,
     XMC_SSC_BLOCK, XMC_UART_BESIDE, XMC_UART_CONFIG, amp_of,
     defaulted, manifest_of, mutate, read, write,
@@ -93,7 +93,7 @@ class Emitted(unittest.TestCase):
         driver = composition.Task(1, None)
         driver.hosted = host
         driver.grants = [types.SimpleNamespace(path="/raw/dspi0", node=None)]
-        row = types.SimpleNamespace(name="/dev/spi0", path="/raw/dspi0", pins=["PTD1"], chip_selects=["PTC4"])
+        row = types.SimpleNamespace(name="/dev/spi0", path="/raw/dspi0", pins=["PTD1"], select_pins=lambda: ["PTC4"])
         board = types.SimpleNamespace(console="/raw/uart0", console_pins=[], system={}, devices=[row])
         composition.check_pins(None, [host, driver], board, "/raw/uart0")
         self.assertEqual((list(host.pins), driver.pins), (["PTD1", "PTC4"], {}))
@@ -104,11 +104,12 @@ class Emitted(unittest.TestCase):
         console, spi = table.tasks[0], table.tasks[1]
         self.assertEqual((console.entry, console.driver, spi.entry, spi.driver),
                          ("xmcuartirq_console_start", 1, "xmc_spi0_start", 0))
-        self.assertEqual((console.stack, console.cap_grant_count, spi.cap_grant_count), (0, 4, 3))
+        self.assertEqual((console.stack, console.cap_grant_count, spi.cap_grant_count), (0, 4, 4))
         grants = self.grants_of(table, "spi0")
         self.assertEqual([(g.kind, g.name, g.path, g.cap_slot) for g in grants],
-                         [("window", "regs", "/raw/usic0/ch1", None), ("line", "irq", "/raw/usic0/sr1", 2),
-                          ("endpoint_serve", "/dev/spi0", "/dev/spi0", 0), ("notification", "notify", "notify", 1)])
+                         [("window", "regs", "/raw/usic0/ch1", None), ("line", "irq", "/raw/usic0/sr1", 3),
+                          ("endpoint_serve", "/dev/spi0", "/dev/spi0", 0),
+                          ("hold_serve", "/dev/spi0", "/dev/spi0", 1), ("notification", "notify", "notify", 2)])
         self.assertEqual((grants[0].base, grants[0].size), (0x40030200, 0x200))
         self.assertEqual((grants[1].line, grants[1].line_index, grants[1].flags), (85, 1, []))
         console_caps = [(g.kind, g.cap_slot, g.badge) for g in self.grants_of(table, "console") if g.cap_slot is not None]
@@ -153,13 +154,13 @@ class Emitted(unittest.TestCase):
     def test_a_driver_s_lines_are_emitted_in_the_order_of_its_line_roles(self):
         refusals, table, path, manifest = self.table(
             "xmc4800-relax.yaml", [("    lines: { irq: /raw/usic0/sr1 }\n", "    lines: { err: /raw/usic0/sr2, irq: /raw/usic0/sr1 }\n")],
-            [("    windows: [regs]\n    lines: [irq]\n    triggers: [edge]\n    entry: [ep, notify, \"line:0\"]\n"
+            [("    windows: [regs]\n    lines: [irq]\n    triggers: [edge]\n    entry: [ep, hold, notify, \"line:0\"]\n"
               "    threads:\n      - { name: bus,",
               "    windows: [regs]\n    lines: [irq, err]\n    triggers: [edge, level]\n"
-              "    entry: [ep, notify, \"line:0\", \"line:1\"]\n    threads:\n      - { name: bus,")])
+              "    entry: [ep, hold, notify, \"line:0\", \"line:1\"]\n    threads:\n      - { name: bus,")])
         self.assertEqual(refusals, [])
         lines = [(g.name, g.line, g.flags, g.cap_slot) for g in self.grants_of(table, "spi0") if g.kind == "line"]
-        self.assertEqual(lines, [("irq", 85, [], 2), ("err", 86, ["level"], 3)])
+        self.assertEqual(lines, [("irq", 85, [], 3), ("err", 86, ["level"], 4)])
 
     def test_a_driver_task_restarts_and_holds_no_authority(self):
         refusals, table, path, manifest = self.table("xmc4800-relax.yaml")
@@ -181,7 +182,7 @@ class Emitted(unittest.TestCase):
         refusals, table, path, manifest = self.table("xmc4800-relax.yaml")
         sensor = self.grants_of(table, "sensor")
         self.assertEqual([(g.kind, g.cap_slot, g.target) for g in sensor],
-                         [("endpoint_use", 0, 1), ("endpoint_serve", 1, 2), ("region", None, 0)])
+                         [("endpoint_use", 0, 1), ("hold_use", 1, 1), ("endpoint_serve", 2, 2), ("region", None, 0)])
         health = self.grants_of(table, "health")
         self.assertEqual([(g.kind, g.name, g.cap_slot, g.window, g.flags) for g in health],
                          [("notification", "/init/events", 0, None, []), ("status", "/init/status", None, 0, ["ro"]),
@@ -262,21 +263,44 @@ class Emitted(unittest.TestCase):
         port = [g for g in self.grants_of(table, "sensor") if g.path == "/raw/port/6"][0]
         self.assertEqual((port.base, port.size), (0x48028000 + 6 * 0x100, 0x100))
 
-    def test_a_use_s_badge_carries_its_slots_and_its_rights(self):
-        transfer, config, write, read, control = (1 << RIGHT_BITS[name]
-                                                  for name in ("transfer", "config", "write", "read", "control"))
+    def test_a_use_s_badge_carries_its_chip_selects_its_client_and_its_rights(self):
+        transfer, write, read, control = (1 << RIGHT_BITS[name] for name in ("transfer", "write", "read", "control"))
         refusals, table, path, manifest = self.table(
             "xmc4800-relax.yaml", [("    uses: [/svc/sensor]\n",
                                     "    uses: [/svc/sensor, { path: /svc/console, rights: [read] }]\n")])
         self.assertEqual(refusals, [])
         uses = [(g.path, g.badge) for task in ("sensor", "app") for g in self.grants_of(table, task)
                 if g.kind == "endpoint_use"]
-        self.assertEqual(uses, [("/dev/spi0", 1 | transfer | config), ("/svc/sensor", 0), ("/svc/console", read)])
+        self.assertEqual(uses, [("/dev/spi0", 1 | 1 << SELECT_BITS | transfer), ("/svc/sensor", 0), ("/svc/console", read)])
         refusals, table, path, manifest = self.table(
             "xmc4800-relax.yaml", [("    uses: [/svc/sensor]\n",
                                     "    uses: [/svc/sensor, { path: /svc/console, rights: [write, read, control] }]\n")])
         self.assertEqual([g.badge for g in self.grants_of(table, "app") if g.path == "/svc/console"],
                          [write | read | control])
+
+    def test_two_clients_of_one_chip_select_hold_two_badges_each_on_both_endpoints(self):
+        transfer, none = 1 << RIGHT_BITS["transfer"], 1 << (SELECT_BITS - 1)
+        refusals, table, path, manifest = self.table(
+            "xmc4800-relax.yaml", [("    uses: [/svc/sensor]\n",
+                                    "    uses: [/svc/sensor, { path: /dev/spi0, chip_selects: [none, selo0], "
+                                    "rights: [transfer] }]\n")])
+        self.assertEqual(refusals, [])
+        held = {task: [(g.kind, g.cap_slot, g.badge) for g in self.grants_of(table, task) if g.path == "/dev/spi0"]
+                for task in ("sensor", "app")}
+        first, second = 1 | 1 << SELECT_BITS | transfer, none | 1 | 2 << SELECT_BITS | transfer
+        self.assertEqual(held, {"sensor": [("endpoint_use", 0, first), ("hold_use", 1, first)],
+                                "app": [("endpoint_use", 1, second), ("hold_use", 2, second)]})
+
+    def test_a_chip_select_s_bit_is_its_place_in_the_board_s_row(self):
+        row = types.SimpleNamespace(path="/raw/spi1", chip_selects=["GPIO8", "GPIO7"])
+        other = types.SimpleNamespace(path="/raw/spi0", chip_selects=["GPIO7"])
+        board = types.SimpleNamespace(devices=[other, row, types.SimpleNamespace(path="/raw/spi1", chip_selects=["GPIO1"])])
+        server = types.SimpleNamespace(grants=[types.SimpleNamespace(path="/raw/spi1")],
+                                       catalogue=types.SimpleNamespace(windows=["regs"]))
+        manifest = types.SimpleNamespace(select_bits=SELECT_BITS)
+        for names, mask in ((["GPIO8"], 1), (["GPIO7"], 2), (["GPIO7", "GPIO8"], 3), (["none"], 1 << (SELECT_BITS - 1))):
+            task = types.SimpleNamespace(use_selects={"/dev/spi0": (names, None)})
+            self.assertEqual(composition.select_mask(None, task, "/dev/spi0", server, manifest, board), mask)
 
     def test_a_line_grant_is_emitted_as_its_cluster_numbers_it(self):
         m7 = manifest_of("imx8mp-evk", "imx8mp", "armv7m", XMC_PROTECTION, 1, REGION_POOLS,
@@ -318,7 +342,7 @@ class Emitted(unittest.TestCase):
         self.assertEqual(texts, None)
 
     def test_a_table_layout_the_tool_does_not_emit_is_refused(self):
-        edits = [("  table: 10\n", "  table: 9\n")]
+        edits = [("  table: 11\n", "  table: 9\n")]
         refusals, table, path, manifest = self.table("qemu-arm64.yaml", manifest_edits=edits)
         self.assertEqual(table, None)
         self.assertEqual([r.split(": ")[1] for r in refusals], ["form.version"])
@@ -995,18 +1019,20 @@ class BadgeLayout(unittest.TestCase):
     def test_the_writer_reads_the_header_the_services_include(self):
         self.assertEqual(os.path.realpath(genmanifest.RIGHTS_HEADER), os.path.realpath(RIGHTS_HEADER))
 
-    def test_a_moved_bit_or_slot_mask_reaches_the_manifest(self):
+    def test_a_moved_bit_or_a_wider_field_reaches_the_manifest(self):
         text = read(RIGHTS_HEADER)
-        slot_bits, rights = self.layout_of(mutate(text, [("X(TRANSFER, transfer, 4)", "X(TRANSFER, transfer, 6)")])[0])
-        self.assertEqual((slot_bits, rights["transfer"]), (SLOT_BITS, SLOT_BITS + 6))
-        slot_bits, rights = self.layout_of(mutate(text, [("#define KOS_BADGE_SLOT_BITS %du" % SLOT_BITS,
-                                                          "#define KOS_BADGE_SLOT_BITS 20u")])[0])
-        self.assertEqual((slot_bits, rights["write"]), (20, 20))
+        first = SELECT_BITS + CLIENT_BITS
+        found = self.layout_of(mutate(text, [("X(TRANSFER, transfer, 4)", "X(TRANSFER, transfer, 6)")])[0])
+        self.assertEqual((found[0], found[1], found[2]["transfer"]), (SELECT_BITS, CLIENT_BITS, first + 6))
+        found = self.layout_of(mutate(text, [("#define KOS_BADGE_SELECT_BITS %du" % SELECT_BITS,
+                                              "#define KOS_BADGE_SELECT_BITS 12u")])[0])
+        self.assertEqual((found[0], found[2]["write"]), (12, 12 + CLIENT_BITS))
 
-    def test_a_header_stating_no_slot_mask_is_refused_by_name(self):
-        text = mutate(read(RIGHTS_HEADER), [("#define KOS_BADGE_SLOT_BITS %du\n" % SLOT_BITS, "")])[0]
-        with self.assertRaises(manifest_fields.BadgeLayoutError):
-            self.layout_of(text)
+    def test_a_header_missing_a_field_of_the_badge_is_refused_by_name(self):
+        for field, width in (("SELECT", SELECT_BITS), ("CLIENT", CLIENT_BITS)):
+            text = mutate(read(RIGHTS_HEADER), [("#define KOS_BADGE_%s_BITS %du\n" % (field, width), "")])[0]
+            with self.assertRaisesRegex(manifest_fields.BadgeLayoutError, "KOS_BADGE_%s_BITS" % field):
+                self.layout_of(text)
 
 
 class Reserved(unittest.TestCase):

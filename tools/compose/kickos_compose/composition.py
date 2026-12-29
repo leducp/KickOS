@@ -32,7 +32,9 @@ BUDGET_BITS = 32
 CORES = 32
 # A packaged driver listed under a task's `drivers`, which runs as threads of that task.
 HOSTED_FIELDS = ("name", "driver", "priority", "devices", "lines", "serves", "accepts")
-USE_FIELDS = ("path", "slots", "rights")
+USE_FIELDS = ("path", "chip_selects", "rights")
+# The chip select of a device nothing selects.
+NO_SELECT = "none"
 SHARED_FIELDS = ("name", "size", "cache", "partition")
 SHARED_REQUIRED = ("name", "size", "cache")
 NOCACHE_REFUSED = "refused"
@@ -89,12 +91,14 @@ class Task:
         self.name_node = None
         self.serves = None
         self.uses = []
-        # Each used path whose use names device slots, mapped to (the slots, their node).
-        self.use_slots = {}
+        # Each used path whose use names chip selects, mapped to (their names, their node).
+        self.use_selects = {}
         # Each used path whose use names rights, mapped to (the rights, their node).
         self.use_rights = {}
-        # Each used path's badge, its slot mask and its rights, once a manifest names the bits.
+        # Each used path's badge, once a manifest names the bits, and the paths a bus serves, each of
+        # which has a second endpoint for a client's transaction.
         self.use_badges = {}
+        self.bus_uses = []
         self.watches = []
         # Each watched name or path to the Task its bit reports, and each path of a device it drives
         # itself to its own lines of that device, which raise the bit too.
@@ -314,7 +318,6 @@ def admit_composition(path, text, platform, report, cache, manifest, partition=F
     served = serve_endpoints(f, tasks)
     stdout = check_order(f, top, tasks, named, served, shared, manifest)
     check_watched_paths(f, tasks, served, board)
-    check_slot_owners(f, tasks)
     check_restart(f, top, named)
     if chip is not None:
         check_ownership(f, tasks, dynamic, chip, cluster, board, stdout, manifest)
@@ -327,7 +330,7 @@ def admit_composition(path, text, platform, report, cache, manifest, partition=F
         check_drivers(f, tasks, manifest, chip, board)
         check_watched_drivers(f, tasks)
         check_console_drivers(f, chip, cluster, board, tasks, stdout, manifest)
-        check_slots(f, tasks, served, manifest)
+        check_uses(f, tasks, served, manifest, board)
         check_priorities(f, tasks, manifest)
         check_scheduling(f, top, tasks, stdout, manifest)
         init_priority = check_init_priority(f, root, init_priority, init_node, manifest)
@@ -902,11 +905,11 @@ def check_hosted(f, node, index, host, chip, cluster, console=None):
 
 
 def check_use(f, node, task, what):
-    """One item of `uses`: a path, or `{ path, slots, rights }` naming the device slots of a bus it
-    uses or the rights it holds over the service, or neither."""
+    """One item of `uses`: a path, or `{ path, chip_selects, rights }` naming the chip selects of a bus it
+    reaches or the rights it holds over the service, or neither."""
     path_node = node
-    slots = None
-    slots_node = None
+    selects = None
+    selects_node = None
     rights = None
     rights_node = None
     if isinstance(node, MappingNode):
@@ -914,23 +917,23 @@ def check_use(f, node, task, what):
         if use is None or "path" not in use:
             return
         path_node = use["path"]
-        if "slots" in use:
-            slots_node = use["slots"]
-            slots = read_slots(f, slots_node, "%s slots" % what)
+        if "chip_selects" in use:
+            selects_node = use["chip_selects"]
+            selects = read_selects(f, selects_node, "%s chip selects" % what)
         if "rights" in use:
             rights_node = use["rights"]
             rights = read_rights(f, rights_node, "%s rights" % what)
     path = endpoint_path(f, path_node, "%s used endpoint" % what)
     if path is None:
         return
-    for named, kind in ((slots_node, "slots"), (rights_node, "rights")):
+    for named, kind in ((selects_node, "chip selects"), (rights_node, "rights")):
         if named is not None and amp_port(path) is not None:
             f.refuse(named, "form.inapplicable",
                      "%s names %s of crossing `%s`, whose server runs on another node and is handed no "
                      "client's badge" % (what, kind, path))
     if amp_port(path) is None:
-        if slots_node is not None:
-            task.use_slots[path] = (slots or [], slots_node)
+        if selects_node is not None:
+            task.use_selects[path] = (selects or [], selects_node)
         if rights_node is not None:
             task.use_rights[path] = (rights or [], rights_node)
     task.uses.append((path, path_node))
@@ -959,50 +962,63 @@ def read_rights(f, node, what):
     return rights
 
 
-def read_slots(f, node, what):
-    """The device slots a `slots` list names, each below the bits of a badge, or None once refused."""
+def read_selects(f, node, what):
+    """The names a `chip_selects` list has, or None once refused."""
     items = f.sequence(node, what)
     if items is None:
         return None
     if not items:
-        f.refuse(node, "form.range", "%s names no slot, so the badge it is handed reaches no device" % what)
+        f.refuse(node, "form.range", "%s name none, so the use reaches no device; `%s` stands for a device "
+                 "nothing selects" % (what, NO_SELECT))
         return None
-    slots = []
+    selects = []
     seen = {}
     for item in items:
-        slot = f.integer(item, "a slot in %s" % what, 8)
-        if slot is None:
+        name = f.string(item, "one of %s" % what)
+        if name is None:
             continue
-        if slot in seen:
-            f.refuse(item, "form.duplicate-entry", "%s lists slot %d twice, first on line %d" % (what, slot, seen[slot]))
+        if name in seen:
+            f.refuse(item, "form.duplicate-entry", "%s list `%s` twice, first on line %d" % (what, name, seen[name]))
         else:
-            seen[slot] = line_of(item)
-            slots.append(slot)
-    if not slots:
-        return None
-    return slots
+            seen[name] = line_of(item)
+            selects.append(name)
+    return selects
 
 
-def check_slot_owners(f, tasks):
-    """A device slot of a bus is one client's: the badge it is handed is the only thing the service
-    tells clients apart by."""
-    owners = {}
-    for task in tasks:
-        for path, (slots, node) in task.use_slots.items():
-            for slot in slots:
-                first = owners.get((path, slot))
-                if first is None:
-                    owners[(path, slot)] = (task, node)
-                    continue
-                f.refuse(node, "ownership.slot",
-                         "%s uses slot %d of `%s`, which %s uses on line %d, and a bus service hands one "
-                         "client each slot" % (task.label(), slot, path, first[0].label(), line_of(first[1])))
+def select_mask(f, task, path, server, manifest, board):
+    """The badge bits of the chip selects `task` names on the bus `server` drives: bit d for the d-th of the
+    board device over it, the last bit of the mask for none."""
+    names, node = task.use_selects[path]
+    if server.catalogue.windows and not server.grants:
+        return 0
+    wired = []
+    if board is not None and server.grants:
+        rows = [row for row in board.devices if row.path == server.grants[0].path]
+        # The first row, as the driver's own lookup takes it.
+        for row in rows[:1]:
+            wired = row.chip_selects
+    mask = 0
+    for name in names:
+        if name == NO_SELECT:
+            mask = mask | 1 << (manifest.select_bits - 1)
+        elif name not in wired:
+            f.refuse(node, "driver.chip-select",
+                     "%s names chip select `%s` of `%s`, and the board wires %s to that bus"
+                     % (task.label(), name, path, ", ".join("`%s`" % pin for pin in wired) or "none"))
+        elif wired.index(name) >= manifest.select_bits - 1:
+            f.refuse(node, "form.range",
+                     "%s names chip select `%s` of `%s`, the board's number %d on that bus, and a client's badge "
+                     "has %d" % (task.label(), name, path, wired.index(name) + 1, manifest.select_bits - 1))
+        else:
+            mask = mask | 1 << wired.index(name)
+    return mask
 
 
-def check_slots(f, tasks, served, manifest):
-    """Each use of a bus names its slots, within what the bus keys, and no other use names any; a use
-    of a server whose driver checks rights names the ones it holds, each one the driver checks. Each
-    use's badge is its slot mask and its rights."""
+def check_uses(f, tasks, served, manifest, board):
+    """Each use of a bus names chip selects the board wires to it, and no other use names any; a use of a
+    server whose driver checks rights names the ones it holds, each one the driver checks. A use's badge is
+    its chip selects, its number among the uses of that bus and its rights."""
+    clients = {}
     for task in tasks:
         for path, node in task.uses:
             server = served.get(path)
@@ -1028,28 +1044,26 @@ def check_slots(f, tasks, served, manifest):
                                  % (task.label(), right, path, server.label(), rights_prose(declared)))
                 rights = [right for right in named if right in declared]
             badge = sum(1 << manifest.rights[right] for right in rights if right in (manifest.rights or {}))
-            if path in task.use_slots:
-                badge = badge | sum(1 << slot for slot in task.use_slots[path][0])
-            task.use_badges[path] = badge
-            bus = 0
-            if server.catalogue is not None:
-                bus = server.catalogue.slots
-            named = task.use_slots.get(path)
+            bus = server.catalogue is not None and server.catalogue.bus
+            named = task.use_selects.get(path)
             if bus and named is None:
                 f.refuse(node, "form.missing",
-                         "%s uses `%s`, which %s serves keying each client's %d device slots on its badge, "
-                         "so the use is `{ path: %s, slots: [...] }`" % (task.label(), path, server.label(), bus, path))
-            elif not bus and named is not None:
-                f.refuse(named[1], "form.inapplicable",
-                         "%s names slots of `%s`, which %s serves keying nothing on a client's badge"
-                         % (task.label(), path, server.label()))
+                         "%s uses `%s`, a bus %s serves, so the use names the chip selects it reaches, "
+                         "`{ path: %s, chip_selects: [...] }`" % (task.label(), path, server.label(), path))
+            elif bus:
+                clients[path] = clients.get(path, 0) + 1
+                if clients[path] >= 1 << manifest.client_bits:
+                    f.refuse(node, "form.range",
+                             "%s is client %d of `%s`, and a badge numbers %d" % (task.label(), clients[path], path,
+                                                                                (1 << manifest.client_bits) - 1))
+                badge = (badge | clients[path] << manifest.select_bits
+                         | select_mask(f, task, path, server, manifest, board))
+                task.bus_uses.append(path)
             elif named is not None:
-                for slot in named[0]:
-                    if slot >= bus:
-                        f.refuse(named[1], "form.range",
-                                 "%s names slot %d of `%s`, which %s keys %d device slots of, at most the "
-                                 "%d of a client's badge" % (task.label(), slot, path, server.label(), bus,
-                                                             manifest.slot_bits))
+                f.refuse(named[1], "form.inapplicable",
+                         "%s names chip selects of `%s`, which %s serves and is no bus driver"
+                         % (task.label(), path, server.label()))
+            task.use_badges[path] = badge
 
 
 def rights_prose(declared):
@@ -1768,7 +1782,7 @@ def check_pins(f, tasks, board, console):
             for row in board.devices:
                 if row.path == grant.path:
                     found.extend((pin, grant.node, " of board device `%s`" % row.name)
-                                 for pin in row.pins + row.chip_selects)
+                                 for pin in row.pins + row.select_pins())
         for pin, node, row in found:
             if pin in kernel:
                 f.refuse(node, "ownership.pin",

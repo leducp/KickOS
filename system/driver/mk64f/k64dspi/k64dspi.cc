@@ -53,8 +53,6 @@ namespace
 
     constexpr drv::Descriptor k_desc = KICKOS_DRIVER_DESCRIPTOR;
     static_assert(spi::desc_ok(k_desc), "the k64dspi cap positions do not match KOS_SPI_CAP_*");
-    static_assert(KICKOS_DRIVER_SLOTS == KOS_BUS_DEV_MAX,
-                  "the composition hands each client a mask of the slots serve_one keys");
 }
 
 extern "C"

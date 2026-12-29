@@ -56,7 +56,7 @@ _v_mm='[k64dspi] loopback MISMATCH (every transfer completed, rx != tx)'
 _bt_pass='[k64dspi] LAN9252 BYTE_TEST PASS: ESC SPI link OK (read 0x87654321)'
 _bt_mm='[k64dspi] LAN9252 BYTE_TEST MISMATCH: no valid signature'
 
-_cases="single-byte loopback|multi-byte loopback|zero-tx loopback|two-segment transaction (one CS bracket)"
+_cases="single-byte loopback|multi-byte loopback|zero-tx loopback|two-segment transaction (one CS bracket)|two transfers in a transaction"
 if [ "$LOOPBACK" -eq 1 ]; then
     jafter case "$AT" '[k64dspi] device open: PASS' "loopback case device open"
     _ifs="$IFS"

@@ -19,11 +19,11 @@ BUDGET_KIND = re.compile(r"^\s*X\(\s*([A-Z0-9_]+)\s*,\s*([a-z0-9_]+)\s*,\s*([a-z
 
 DRIVER_FIELDS = ("windows", "lines", "triggers", "entry", "threads", "endpoints", "notifications", "block",
                  "block_cache", "posture", "barrier", "console", "usb_device", "start",
-                 "slots", "authority", "rights", "device", "chip_selects", "events")
+                 "authority", "rights", "device", "chip_selects", "events", "bus")
 # A catalogue entry may leave these out.
-DRIVER_OPTIONAL = ("authority", "rights", "device", "chip_selects", "events")
-# <kickos/sys/rights.h>'s slot-mask width, and one right of its KOS_RIGHTS: X(NAME, name, bit).
-SLOT_BITS = re.compile(r"^#define KOS_BADGE_SLOT_BITS ([0-9]+)u$")
+DRIVER_OPTIONAL = ("authority", "rights", "device", "chip_selects", "events", "bus")
+# The widths of a badge's low fields in <kickos/sys/rights.h>, and one right of its KOS_RIGHTS: X(NAME, name, bit).
+BADGE_FIELD = re.compile(r"^#define KOS_BADGE_(SELECT|CLIENT)_BITS ([0-9]+)u$")
 RIGHT = re.compile(r"^\s*X\(\s*[A-Z0-9_]+\s*,\s*([a-z0-9_]+)\s*,\s*([0-9]+)\s*\)\s*\\?\s*$")
 
 
@@ -47,19 +47,22 @@ class BadgeLayoutError(Exception):
 
 
 def badge_layout(header):
-    """(the slot mask's width, {right: its badge bit}) <kickos/sys/rights.h> states."""
-    slot_bits = None
+    """(the chip-select mask's width, the client number's above it, {right: its badge bit}) <kickos/sys/rights.h>
+    states."""
+    widths = {}
     rights = {}
     with open(header, encoding="utf-8") as stream:
         for line in stream:
-            match = SLOT_BITS.match(line.rstrip("\n"))
+            match = BADGE_FIELD.match(line.rstrip("\n"))
             if match is not None:
-                slot_bits = int(match.group(1))
+                widths[match.group(1)] = int(match.group(2))
             match = RIGHT.match(line)
             if match is not None:
                 rights[match.group(1)] = int(match.group(2))
-    if slot_bits is None:
-        raise BadgeLayoutError("%s states no `#define KOS_BADGE_SLOT_BITS <n>u`" % header)
+    for field in ("SELECT", "CLIENT"):
+        if field not in widths:
+            raise BadgeLayoutError("%s states no `#define KOS_BADGE_%s_BITS <n>u`" % (header, field))
     if not rights:
         raise BadgeLayoutError("%s lists no right in KOS_RIGHTS" % header)
-    return slot_bits, {name: slot_bits + bit for name, bit in rights.items()}
+    first = widths["SELECT"] + widths["CLIENT"]
+    return widths["SELECT"], widths["CLIENT"], {name: first + bit for name, bit in rights.items()}

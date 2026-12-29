@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// Two clients of one SPI bus service, each handed the bus endpoint badged with its own device
-// slot by its composition: the holder opens slot 0 and transfers on it, the intruder opens its own
-// slot 1 and is refused slot 0 on both ops, then prints the verdict. Judged by
-// tests/integration/check_spi_slots.sh.
+// Two clients of one SPI bus service whose board wires one chip select. The composition gives it to the
+// owner alone, and the intruder a device nothing selects: the owner transfers on its chip select, the
+// intruder is refused it by a device open and by a transfer, then prints the verdict. Judged by
+// tests/integration/check_spi_selects.sh.
 
-#ifndef KICKOS_APPS_SPI_SLOTS_H
-#define KICKOS_APPS_SPI_SLOTS_H
+#ifndef KICKOS_APPS_SPI_SELECTS_H
+#define KICKOS_APPS_SPI_SELECTS_H
 
 #include <stdint.h>
 
@@ -17,18 +17,15 @@
 
 #include <kickos/driver/spi.h>
 
-namespace kickos::apps::spi_slots
+namespace kickos::apps::spi_selects
 {
-    // The slots the composition's `uses` hands each client.
-    constexpr uint8_t HOLDER_SLOT = 0u;
-    constexpr uint8_t INTRUDER_SLOT = 1u;
+    constexpr uint8_t OWNED = 0u; // the board row's one chip select
 
     // How the board's engine opens a device.
     struct Profile
     {
         char const* tag;
         uint32_t hz;
-        uint8_t cs_policy;
     };
 
     class Run
@@ -61,15 +58,13 @@ namespace kickos::apps::spi_slots
         }
 
         // The achieved clock, or a negative kos_errno.
-        int32_t device_open(struct kos_spi_device* dev, uint8_t slot)
+        int32_t device_open(struct kos_spi_device* dev, uint8_t cs)
         {
             struct kos_spi_device_config dcfg = {};
             dcfg.hz = profile_.hz;
-            dcfg.slot = slot;
+            dcfg.cs = cs;
             dcfg.mode = 0u;
             dcfg.word_bits = 8u;
-            dcfg.cs_policy = profile_.cs_policy;
-            dcfg.cs_index = 0u;
             return kos_spi_device_open(dev, &bus_, &dcfg);
         }
 
@@ -77,7 +72,7 @@ namespace kickos::apps::spi_slots
         {
             unsigned char buf[1] = {0xA5u};
             struct kos_bus_seg seg = {1u, 0u, 0u};
-            return kos_spi_transfer(dev, &seg, 1u, buf, 1u);
+            return kos_spi_transfer(dev, &seg, 1u, buf, 1u, kos_after(kos_monotonic_now(), kos_ms(500)));
         }
 
         bool failed() const
@@ -105,18 +100,18 @@ namespace kickos::apps::spi_slots
         int failures_ = 0;
     };
 
-    inline int holder(Profile const& profile)
+    inline int owner(Profile const& profile)
     {
         Run r(profile);
         if (r.bus_connect())
         {
             struct kos_spi_device dev = {};
-            int32_t const hz = r.device_open(&dev, HOLDER_SLOT);
-            r.report("holder opens its slot 0", hz > 0, hz);
+            int32_t const hz = r.device_open(&dev, OWNED);
+            r.report("owner opens its chip select", hz > 0, hz);
             if (hz > 0)
             {
                 int32_t const n = r.transfer(&dev);
-                r.report("holder transfers on its slot 0", n == 1, n);
+                r.report("owner transfers on its chip select", n == 1, n);
             }
         }
         if (r.failed())
@@ -132,16 +127,16 @@ namespace kickos::apps::spi_slots
         if (r.bus_connect())
         {
             struct kos_spi_device own = {};
-            int32_t const hz = r.device_open(&own, INTRUDER_SLOT);
-            r.report("intruder opens its slot 1", hz > 0, hz);
+            int32_t const hz = r.device_open(&own, KOS_SPI_CS_NONE);
+            r.report("intruder opens a device with none", hz > 0, hz);
             struct kos_spi_device stolen = {};
-            int32_t const taken = r.device_open(&stolen, HOLDER_SLOT);
-            r.report("intruder is refused the holder's slot 0", taken == -KOS_EACCES, taken);
-            // A handle naming slot 0, as a client that skips the open would send it.
+            int32_t const taken = r.device_open(&stolen, OWNED);
+            r.report("intruder is refused the owner's chip select", taken == -KOS_EACCES, taken);
+            // A handle naming it, as a client that skips the open would send it.
             stolen = own;
-            stolen.slot = HOLDER_SLOT;
+            stolen.cs = OWNED;
             int32_t const n = r.transfer(&stolen);
-            r.report("intruder is refused a transfer on slot 0", n == -KOS_EACCES, n);
+            r.report("intruder is refused a transfer on it", n == -KOS_EACCES, n);
         }
         return r.verdict();
     }

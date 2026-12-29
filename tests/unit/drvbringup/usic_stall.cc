@@ -28,6 +28,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <vector>
+
 namespace ru = kickos::xmc::reg::usic;
 
 namespace
@@ -39,13 +41,15 @@ namespace
     // The fake clock, which never moves.
     constexpr int64_t NOW_NS = 1000000;
 
-    // FDR.STEP = 1 and BRG.PDIV = 1023: 144 MHz / 1024 / (2 * 1024), 68.66 Hz.
-    constexpr uint32_t SLOW_FDR = ru::FDR_DM_FRACTIONAL | 1u;
+    // FDR.STEP = 8 and BRG.PDIV = 1023: 144 MHz * 8 / 1024 / (2 * 1024), 549.3 Hz, at which the longest
+    // word just fits in the furthest deadline.
+    constexpr uint32_t SLOW_STEP = 8u;
+    constexpr uint32_t SLOW_FDR = ru::FDR_DM_FRACTIONAL | SLOW_STEP;
     constexpr uint32_t SLOW_BRG = 1023u << ru::BRG_PDIV_SHIFT;
-    constexpr int32_t SLOW_RATE = 68;
+    constexpr int32_t SLOW_RATE = 549;
 
     // Eight bits plus four slave-select delays of 4 x 32 shift clocks each, at the exact rate.
-    constexpr uint64_t SLOW_WORD_US = (520ull * 1000000ull * 2097152ull + PERIPH_HZ - 1u) / PERIPH_HZ;
+    constexpr uint64_t SLOW_WORD_US = (520ull * 1000000ull * (2097152ull / SLOW_STEP) + PERIPH_HZ - 1u) / PERIPH_HZ;
 
     // The channel's registers but RBUF, at the address the window names.
     constexpr uintptr_t BASE = 0x40030200u;
@@ -59,6 +63,11 @@ namespace
     {
     };
     bool g_dies = false;
+
+    constexpr char DEVICE[] = "/raw/usic0/ch1";
+
+    // The frames MSLS brackets, each as its words, and whether the last one is still open.
+    std::vector<std::vector<uint32_t>> g_frames;
 
     // The one place of the calling thread's spawn list that holds a window.
     constexpr uint32_t PLACE = 1u;
@@ -87,6 +96,7 @@ namespace
         {
             memset(g_window, 0, sizeof(g_window));
             g_rbuf.clear();
+            g_frames.clear();
             g_dies = false;
             g_word_us = 0;
             g_silent_from = NEVER;
@@ -98,7 +108,7 @@ namespace
             g_fmr_at_poll = 0;
             g_pscr_at_poll = 0;
 
-            kickos::test::g_window = {PLACE, BASE, WINDOW_SIZE, KOS_WINDOW_DEVICE, nullptr};
+            kickos::test::g_window = {PLACE, BASE, WINDOW_SIZE, KOS_WINDOW_DEVICE, DEVICE};
             ASSERT_EQ(open_bus(&bus_), 0);
             ASSERT_GT(open_device(&dev_), 0);
         }
@@ -110,21 +120,25 @@ namespace
             cfg.notify = 4;
             cfg.notify_bit = 0u;
             cfg.irq_index = 1u;
-            return kos_spi_bus_open_window(b, PLACE, nullptr, &cfg);
+            return kos_spi_bus_open_window(b, PLACE, DEVICE, &cfg);
         }
 
         int32_t open_device(struct kos_spi_device* d)
         {
             struct kos_spi_device_config dcfg = {};
             dcfg.word_bits = 8u;
-            dcfg.cs_policy = KOS_BUS_CS_HW;
             return kos_spi_device_open(d, &bus_, &dcfg);
         }
 
-        int32_t transfer(struct kos_spi_device* d, unsigned char* buf, uint32_t len)
+        int32_t transfer(struct kos_spi_device* d, unsigned char* buf, uint32_t len, int64_t ms = 1000)
         {
             struct kos_bus_seg seg = {static_cast<uint16_t>(len), 0u, 0u};
-            return kos_spi_transfer(d, &seg, 1u, buf, len);
+            return kos_spi_transfer(d, &seg, 1u, buf, len, in_ms(ms));
+        }
+
+        kos_monotonic_t in_ms(int64_t ms)
+        {
+            return kos_after(kos_monotonic_now(), kos_ms(ms));
         }
 
         struct kos_spi_bus bus_;
@@ -156,7 +170,29 @@ void mmio_write(uintptr_t addr, uint32_t width, uint32_t value)
     word(reg) = value;
     if (reg == ru::off::PSCR)
     {
-        word(ru::off::PSR) &= ~(value & RX_FLAGS);
+        word(ru::off::PSR) &= ~(value & (RX_FLAGS | ru::PSR_MSLS));
+    }
+    // A word starts a frame when it is marked first or when none is open, and FEM keeps one open past the
+    // word unless it is marked last (RM 18.4.3.6).
+    // Without a chip select each word is a frame (SCTR.FLE), whose trailing delay keeps MSLS set after the
+    // receive event (RM 18.4.3.2).
+    if (reg == ru::off::TBUF0 and (word(ru::off::PCR) & ru::PCR_FEM) == 0u)
+    {
+        g_frames.push_back({value});
+        word(ru::off::PSR) |= ru::PSR_MSLS;
+    }
+    if (reg == ru::off::TBUF0 and (word(ru::off::PCR) & ru::PCR_FEM) != 0u)
+    {
+        if ((word(ru::off::PSR) & ru::PSR_MSLS) == 0u or (word(ru::off::TCSR) & ru::TCSR_SOF) != 0u)
+        {
+            g_frames.push_back({});
+        }
+        g_frames.back().push_back(value);
+        word(ru::off::PSR) |= ru::PSR_MSLS;
+        if ((word(ru::off::TCSR) & ru::TCSR_EOF) != 0u)
+        {
+            word(ru::off::PSR) &= ~ru::PSR_MSLS;
+        }
     }
 }
 
@@ -258,6 +294,59 @@ TEST_F(UsicStall, a_silent_line_ends_the_transfer_with_eio_and_the_channel_stopp
     EXPECT_EQ(g_ccr_at_poll, 0u) << "after the stop";
     EXPECT_EQ(g_fmr_at_poll, ru::FMR_MTDV_CLEAR) << "a word not yet shifted was dropped";
     EXPECT_EQ(g_pscr_at_poll & ru::PSCR_MSLS, ru::PSCR_MSLS) << "the chip select is idle";
+}
+
+TEST_F(UsicStall, a_deadline_under_the_word_s_bound_ends_the_transfer_with_etimedout)
+{
+    g_silent_from = 1u;
+    unsigned char buf[3] = {0x11u, 0x22u, 0x33u};
+    EXPECT_EQ(transfer(&dev_, buf, sizeof(buf), 5), -KOS_ETIMEDOUT);
+    EXPECT_EQ(word(ru::off::CCR), 0u);
+    EXPECT_EQ(word(ru::off::PSR) & ru::PSR_MSLS, 0u) << "the chip select is idle";
+}
+
+TEST_F(UsicStall, a_transaction_is_one_frame_and_a_transfer_alone_another)
+{
+    unsigned char a[2] = {1u, 2u};
+    unsigned char b[3] = {3u, 4u, 5u};
+    ASSERT_EQ(kos_spi_begin(&dev_, in_ms(100)), 0);
+    ASSERT_EQ(transfer(&dev_, a, 2u), 2);
+    EXPECT_NE(word(ru::off::PSR) & ru::PSR_MSLS, 0u) << "held between two transfers";
+    ASSERT_EQ(transfer(&dev_, b, 3u), 3);
+    ASSERT_EQ(kos_spi_end(&dev_), 0);
+    EXPECT_EQ(word(ru::off::PSR) & ru::PSR_MSLS, 0u);
+    ASSERT_EQ(transfer(&dev_, a, 1u), 1);
+    ASSERT_EQ(transfer(&dev_, a, 1u), 1);
+    EXPECT_EQ(g_frames, (std::vector<std::vector<uint32_t>>{{1u, 2u, 3u, 4u, 5u}, {1u}, {1u}}));
+}
+
+TEST_F(UsicStall, a_selected_transfer_after_one_with_no_chip_select_starts_its_own_frame)
+{
+    struct kos_spi_device_config cfg = {};
+    cfg.cs = KOS_SPI_CS_NONE;
+    struct kos_spi_device none;
+    ASSERT_GT(kos_spi_device_open(&none, &bus_, &cfg), 0);
+    unsigned char a[2] = {1u, 2u};
+    unsigned char b[2] = {3u, 4u};
+    ASSERT_EQ(transfer(&none, a, 2u), 2);
+    ASSERT_EQ(transfer(&dev_, b, 2u), 2);
+    EXPECT_EQ(g_frames, (std::vector<std::vector<uint32_t>>{{1u}, {2u}, {3u, 4u}}));
+}
+
+TEST_F(UsicStall, a_chip_select_is_a_line_the_board_names)
+{
+    struct kos_spi_device_config cfg = {};
+    struct kos_spi_device d;
+    ASSERT_GT(kos_spi_device_open(&d, &bus_, &cfg), 0);
+    EXPECT_EQ(d.prog[1] >> 16, 1u << 0) << "SELO0";
+    cfg.cs = 1u;
+    ASSERT_GT(kos_spi_device_open(&d, &bus_, &cfg), 0);
+    EXPECT_EQ(d.prog[1] >> 16, 1u << 3) << "SELO3";
+    cfg.cs = 2u;
+    EXPECT_EQ(kos_spi_device_open(&d, &bus_, &cfg), -KOS_ENOTSUP) << "past the row";
+    cfg.cs = KOS_SPI_CS_NONE;
+    ASSERT_GT(kos_spi_device_open(&d, &bus_, &cfg), 0);
+    EXPECT_EQ(d.prog[1], ru::PCR_MSLSEN);
 }
 
 TEST_F(UsicStall, the_transfer_after_a_stall_restarts_the_channel)

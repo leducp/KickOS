@@ -258,6 +258,7 @@ tests/integration/check_spiloop.sh;service;@spi0-loopback|spiloop.capture||faste
 tests/integration/check_spiloop.sh;service;@spi0-loopback|spiloop.capture||close|drop|bus close|
 tests/integration/check_spiloop.sh;service;@spi0-loopback|spiloop.capture||loopback|swap|loopback PASS (the SPI bus echoes tx == rx)|loopback MISMATCH (every transfer completed, rx != tx)
 tests/integration/check_spiloop.sh;service|spiloop-unwired.capture||case|drop|two-segment transaction|
+tests/integration/check_spiloop.sh;service|spiloop-unwired.capture||case|drop|two transfers in a transaction|
 tests/integration/check_spiloop.sh;service|spiloop-unwired.capture||loopback|drop|loopback MISMATCH (|
 tests/integration/check_spiloop.sh;service|spiloop-unwired.capture||error|after|bus close|[pl022spi] ERROR: bus open rc -5
 tests/integration/check_spiloop.sh;own|spiloop_own.capture||case|drop|zero-tx loopback|
@@ -334,22 +335,22 @@ tests/integration/check_xmcssc.sh;service|xmcssc.capture||case|drop|multi-byte l
 tests/integration/check_xmcssc.sh;service|xmcssc.capture||case|swap|zero-tx loopback: PASS|zero-tx loopback: MISMATCH
 tests/integration/check_xmcssc.sh;service|xmcssc.capture||case|order|single-byte loopback: PASS|zero-tx loopback: PASS
 tests/integration/check_xmcssc.sh;service|xmcssc.capture||loopback|drop|loopback PASS (the SPI|
-tests/integration/check_spi_slots.sh;xmcslots|xmcssc_slots.capture||case|drop|holder opens its slot 0|
-tests/integration/check_spi_slots.sh;xmcslots|xmcssc_slots.capture||case|drop|holder transfers on its slot 0|
-tests/integration/check_spi_slots.sh;xmcslots|xmcssc_slots.capture||case|drop|intruder opens its slot 1|
-tests/integration/check_spi_slots.sh;xmcslots|xmcssc_slots.capture||error|swap|intruder opens its slot 1: PASS|intruder opens its slot 1: FAIL
-tests/integration/check_spi_slots.sh;xmcslots|xmcssc_slots.capture||refused|swap|holder's slot 0: PASS (rc=-13)|holder's slot 0: PASS (rc=-22)
-tests/integration/check_spi_slots.sh;xmcslots|xmcssc_slots.capture||refused-xfer|drop|refused a transfer on slot 0|
-tests/integration/check_spi_slots.sh;xmcslots|xmcssc_slots.capture||refused-xfer|order|refused a transfer on slot 0|refused the holder's slot 0
-tests/integration/check_spi_slots.sh;xmcslots|xmcssc_slots.capture||verdict|drop|[xmcslots] PASS|
-tests/integration/check_spi_slots.sh;k64slots|k64dspi_slots.capture||case|drop|holder opens its slot 0|
-tests/integration/check_spi_slots.sh;k64slots|k64dspi_slots.capture||case|drop|holder transfers on its slot 0|
-tests/integration/check_spi_slots.sh;k64slots|k64dspi_slots.capture||case|drop|intruder opens its slot 1|
-tests/integration/check_spi_slots.sh;k64slots|k64dspi_slots.capture||error|swap|intruder opens its slot 1: PASS|intruder opens its slot 1: FAIL
-tests/integration/check_spi_slots.sh;k64slots|k64dspi_slots.capture||refused|swap|holder's slot 0: PASS (rc=-13)|holder's slot 0: PASS (rc=-22)
-tests/integration/check_spi_slots.sh;k64slots|k64dspi_slots.capture||refused-xfer|drop|refused a transfer on slot 0|
-tests/integration/check_spi_slots.sh;k64slots|k64dspi_slots.capture||refused-xfer|order|refused a transfer on slot 0|refused the holder's slot 0
-tests/integration/check_spi_slots.sh;k64slots|k64dspi_slots.capture||verdict|drop|[k64slots] PASS|
+tests/integration/check_spi_selects.sh;xmcselects|xmcssc_selects.capture||case|drop|owner opens its chip select|
+tests/integration/check_spi_selects.sh;xmcselects|xmcssc_selects.capture||case|drop|owner transfers on its chip select|
+tests/integration/check_spi_selects.sh;xmcselects|xmcssc_selects.capture||case|drop|intruder opens a device with none|
+tests/integration/check_spi_selects.sh;xmcselects|xmcssc_selects.capture||error|swap|intruder opens a device with none: PASS|intruder opens a device with none: FAIL
+tests/integration/check_spi_selects.sh;xmcselects|xmcssc_selects.capture||refused|swap|owner's chip select: PASS (rc=-13)|owner's chip select: PASS (rc=-22)
+tests/integration/check_spi_selects.sh;xmcselects|xmcssc_selects.capture||refused-xfer|drop|refused a transfer on it|
+tests/integration/check_spi_selects.sh;xmcselects|xmcssc_selects.capture||refused-xfer|order|refused a transfer on it|refused the owner's chip select
+tests/integration/check_spi_selects.sh;xmcselects|xmcssc_selects.capture||verdict|drop|[xmcselects] PASS|
+tests/integration/check_spi_selects.sh;k64selects|k64dspi_selects.capture||case|drop|owner opens its chip select|
+tests/integration/check_spi_selects.sh;k64selects|k64dspi_selects.capture||case|drop|owner transfers on its chip select|
+tests/integration/check_spi_selects.sh;k64selects|k64dspi_selects.capture||case|drop|intruder opens a device with none|
+tests/integration/check_spi_selects.sh;k64selects|k64dspi_selects.capture||error|swap|intruder opens a device with none: PASS|intruder opens a device with none: FAIL
+tests/integration/check_spi_selects.sh;k64selects|k64dspi_selects.capture||refused|swap|owner's chip select: PASS (rc=-13)|owner's chip select: PASS (rc=-22)
+tests/integration/check_spi_selects.sh;k64selects|k64dspi_selects.capture||refused-xfer|drop|refused a transfer on it|
+tests/integration/check_spi_selects.sh;k64selects|k64dspi_selects.capture||refused-xfer|order|refused a transfer on it|refused the owner's chip select
+tests/integration/check_spi_selects.sh;k64selects|k64dspi_selects.capture||verdict|drop|[k64selects] PASS|
 tests/integration/check_inprstorm.sh|inprstorm.capture||root-up|drop|MARKER: root up|
 tests/integration/check_inprstorm.sh|inprstorm.capture||reroute|drop|rerouting INPR|
 tests/integration/check_inprstorm.sh|inprstorm.capture||reroute|order|rerouting INPR|MARKER: root up

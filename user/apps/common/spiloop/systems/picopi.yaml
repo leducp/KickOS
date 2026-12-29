@@ -23,4 +23,4 @@ tasks:
     budgets: { threads: 1 }
     priority: 9
     ceiling: 9
-    uses: [{ path: /dev/spi0, slots: [0], rights: [transfer, config] }]
+    uses: [{ path: /dev/spi0, chip_selects: [GPIO17], rights: [transfer] }]

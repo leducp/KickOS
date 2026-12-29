@@ -2,7 +2,8 @@
 // Copyright (c) 2026 Philippe Leduc
 //
 // The connect of <kickos/driver/spi.h> and the calls of a bus another task serves, as messages of
-// <kickos/sys/bus.h> to its endpoint, the `ep` of the bus. The connect and the close send nothing.
+// <kickos/sys/bus.h> to its endpoint, the `ep` of the bus, or in a transaction to its `hold`. The connect and
+// the close send nothing.
 //
 // A new call on the class is a new op here and a new op in the service, together or not at all.
 //
@@ -13,8 +14,8 @@
 #include <kickos/driver/spi_calls.h>
 
 #include <kickos/sys.h>       // kos_call, KOS_EP_MSG_MAX
-#include <kickos/sys/bus.h>   // kos_bus_req/seg/rsp/cfg wire ABI
-#include <kickos/sys/bytes.h> // mem_copy / mem_zero
+#include <kickos/sys/bus.h>   // kos_bus_req/seg/rsp wire ABI
+#include <kickos/sys/bytes.h> // mem_copy
 #include <kickos/sys/errno.h>
 
 #include <stdint.h>
@@ -24,18 +25,23 @@ namespace kickos::spi::proxy
 {
 namespace
 {
-    // The region path is specified in kos_bus_req.region_cap and DEFERRED, so region_cap is
-    // always the inline selector here.
-    void seat_req(unsigned char* buf, uint8_t op, uint8_t device, uint8_t nseg)
+    // kos_spi_device.prog: the rate the device was opened with, which each request carries.
+    constexpr unsigned PROG_HZ = 0u;
+
+    struct kos_bus_req request(uint8_t op, struct kos_spi_device const* d, uint8_t nseg, kos_monotonic_t until)
     {
         struct kos_bus_req req;
         req.proto = KOS_BUS_SPI;
         req.op = op;
-        req.device = device;
+        req.device = d->cs;
         req.nseg = nseg;
-        req.region_cap = -1;
-        req.offset = 0u;
-        mem_copy(buf, &req, sizeof(req));
+        req.hz = d->prog[PROG_HZ];
+        req.addr = 0u;
+        req.mode = d->mode;
+        req.word_bits = d->word_bits;
+        req.until_lo = static_cast<uint32_t>(until.ns);
+        req.until_hi = static_cast<uint32_t>(static_cast<uint64_t>(until.ns) >> 32);
+        return req;
     }
 
     // TWO statuses to split: the kernel-level one is kos_call's own return, the service-level
@@ -66,83 +72,95 @@ namespace
         return static_cast<int32_t>(got);
     }
 
+    // The answer to a request on the hold endpoint. -KOS_EPERM says that another client holds the bus. One that
+    // came past the deadline of this transaction is late, and one before it is from a new service, which
+    // never had it.
+    int32_t held_answer(struct kos_spi_bus const* b, int32_t rc)
+    {
+        if (rc != -KOS_EPERM)
+        {
+            return rc;
+        }
+        if (b->held_until.ns <= kos_monotonic_now().ns)
+        {
+            return -KOS_ETIMEDOUT;
+        }
+        return -KOS_EPIPE;
+    }
+
+    // A request of its header alone. Returns the bytes answered, at `payload` as far as `size`.
+    int32_t ask(kos_cap_t ep, struct kos_bus_req const& req, kos_monotonic_t until, void* payload, size_t size)
+    {
+        unsigned char buf[sizeof(req)];
+        mem_copy(buf, &req, sizeof(req));
+        size_t off = 0u;
+        int32_t const got = reply_payload(buf, kos_call(ep, buf, sizeof(req), sizeof(buf), until), &off);
+        if (got >= 0 and static_cast<size_t>(got) >= size)
+        {
+            mem_copy(payload, buf + off, size);
+        }
+        return got;
+    }
+
     int32_t device_open(struct kos_spi_device* d, struct kos_spi_bus* b, struct kos_spi_device_config const* cfg)
     {
-        if (cfg->rsv[0] != 0u or cfg->rsv[1] != 0u or cfg->rsv[2] != 0u)
+        if (cfg->rsv != 0u)
         {
-            return -KOS_EINVAL; // no field of the wire carries them to the service
+            return -KOS_EINVAL; // no field of the wire carries it to the service
         }
 
-        unsigned char buf[sizeof(struct kos_bus_req) + sizeof(struct kos_bus_cfg)];
-        seat_req(buf, KOS_BUS_OP_CONFIG, cfg->slot, /*nseg=*/0u);
+        struct kos_spi_device made = {};
+        made.bus = b;
+        made.prog[PROG_HZ] = cfg->hz;
+        made.cs = cfg->cs;
+        made.mode = cfg->mode;
+        made.word_bits = cfg->word_bits;
 
-        // addr is I2C's and stays 0: the class carries SPI vocabulary only, so this mapping is a
-        // copy and not a cast.
-        struct kos_bus_cfg wire;
-        mem_zero(&wire, sizeof(wire));
-        wire.hz = cfg->hz;
-        wire.addr = 0u;
-        wire.mode = cfg->mode;
-        wire.word_bits = cfg->word_bits;
-        wire.cs_policy = cfg->cs_policy;
-        wire.cs_index = cfg->cs_index;
-        mem_copy(buf + sizeof(struct kos_bus_req), &wire, sizeof(wire));
-
-        int32_t const rc = kos_call(b->ep, buf, sizeof(buf), sizeof(buf), KOS_NEVER);
-        size_t off = 0u;
-        int32_t const got = reply_payload(buf, rc, &off);
+        uint32_t hz = 0u;
+        int32_t const got =
+            ask(b->ep, request(KOS_BUS_OP_CONFIG, &made, 0u, KOS_NEVER), KOS_NEVER, &hz, sizeof(hz));
         if (got < 0)
         {
             return got;
         }
-        if (static_cast<size_t>(got) < sizeof(uint32_t))
+        if (static_cast<size_t>(got) < sizeof(hz))
         {
             return -KOS_EIO; // a CONFIG reply without an achieved rate is not an answer
         }
-        uint32_t hz = 0u;
-        mem_copy(&hz, buf + off, sizeof(hz));
         if (hz == 0u or hz > static_cast<uint32_t>(INT32_MAX))
         {
             return -KOS_EIO; // the far side reported no rate: never echo the request
         }
-
-        d->bus = b;
-        d->hz = hz;
-        d->prog[0] = 0u; // the folded controller words live in the SERVICE's own handle
-        d->prog[1] = 0u;
-        d->slot = cfg->slot;
-        d->mode = cfg->mode;
-        d->word_bits = cfg->word_bits;
-        d->cs_policy = cfg->cs_policy;
-        d->cs_index = cfg->cs_index;
-        d->rsv[0] = 0u;
-        d->rsv[1] = 0u;
-        d->rsv[2] = 0u;
+        made.hz = hz;
+        *d = made;
         return static_cast<int32_t>(hz);
     }
 
     int32_t transfer(struct kos_spi_device* d, struct kos_bus_seg const* seg, uint8_t nseg, unsigned char* buf,
-                     uint32_t len)
+                     uint32_t len, kos_monotonic_t until)
     {
-        // Checked HERE and not left to the far side: KOS_SPI_XFER_MAX is what the request frame
-        // can hold, so an oversized transfer has no message to be refused in.
-        int32_t const bad = kos_spi_seg_check(seg, nseg, len);
-        if (bad != 0)
-        {
-            return bad;
-        }
-
         unsigned char msg[KOS_EP_MSG_MAX];
-        size_t const framing =
-            sizeof(struct kos_bus_req) + static_cast<size_t>(nseg) * sizeof(struct kos_bus_seg);
-        seat_req(msg, KOS_BUS_OP_XFER, d->slot, nseg);
-        mem_copy(msg + sizeof(struct kos_bus_req), seg,
-                 static_cast<size_t>(nseg) * sizeof(struct kos_bus_seg));
+        struct kos_bus_req const req = request(KOS_BUS_OP_XFER, d, nseg, until);
+        size_t const segs = static_cast<size_t>(nseg) * sizeof(struct kos_bus_seg);
+        size_t const framing = sizeof(req) + segs;
+        mem_copy(msg, &req, sizeof(req));
+        mem_copy(msg + sizeof(req), seg, segs);
         mem_copy(msg + framing, buf, len);
 
-        int32_t const rc = kos_call(d->bus->ep, msg, framing + len, sizeof(msg), KOS_NEVER);
+        kos_cap_t ep = d->bus->ep;
+        if (d->bus->held != nullptr)
+        {
+            // The service answers at `until`. A call given up then could not tell whether it still holds the
+            // bus for this client.
+            ep = d->bus->hold;
+            until = d->bus->held_until;
+        }
         size_t off = 0u;
-        int32_t const got = reply_payload(msg, rc, &off);
+        int32_t const got = reply_payload(msg, kos_call(ep, msg, framing + len, sizeof(msg), until), &off);
+        if (got < 0 and d->bus->held != nullptr)
+        {
+            return held_answer(d->bus, got);
+        }
         if (got < 0)
         {
             return got;
@@ -157,6 +175,20 @@ namespace
         return static_cast<int32_t>(len);
     }
 
+    int32_t begin(struct kos_spi_device* d, kos_monotonic_t until)
+    {
+        if (d->bus->hold == KOS_CAP_NONE)
+        {
+            return -KOS_ENOTSUP;
+        }
+        return ask(d->bus->ep, request(KOS_BUS_OP_BEGIN, d, 0u, until), until, nullptr, 0u);
+    }
+
+    int32_t end(struct kos_spi_device* d, kos_monotonic_t until)
+    {
+        return held_answer(d->bus, ask(d->bus->hold, request(KOS_BUS_OP_END, d, 0u, until), until, nullptr, 0u));
+    }
+
     int32_t bus_close(struct kos_spi_bus*)
     {
         return 0;
@@ -165,6 +197,8 @@ namespace
     constexpr struct kos_spi_calls SERVICE = {
         .device_open = device_open,
         .transfer = transfer,
+        .begin = begin,
+        .end = end,
         .bus_close = bus_close,
     };
 }
@@ -183,6 +217,7 @@ extern "C" int32_t kos_spi_bus_connect(struct kos_spi_bus* b, char const* path)
         return ep;
     }
     b->ep = static_cast<kos_cap_t>(ep);
+    b->hold = kickos::driver::hold_endpoint(path);
     b->calls = &kickos::spi::proxy::SERVICE;
     return 0;
 }

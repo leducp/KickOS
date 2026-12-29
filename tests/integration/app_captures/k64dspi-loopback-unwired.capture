@@ -22,4 +22,5 @@
 [k64dspi] multi-byte loopback: MISMATCH
 [k64dspi] zero-tx loopback: MISMATCH
 [k64dspi] two-segment transaction (one CS bracket): MISMATCH
+[k64dspi] two transfers in a transaction: MISMATCH
 [k64dspi] loopback MISMATCH (every transfer completed, rx != tx)

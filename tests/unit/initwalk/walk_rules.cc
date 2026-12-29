@@ -1083,10 +1083,9 @@ namespace
         EXPECT_EQ(health->windows[1].base, reinterpret_cast<uintptr_t>(fake::reservations()[2].base));
     }
 
-    // A BUS CLIENT is delegated a copy of the bus endpoint badged with its slot mask, which the init
-    // mints for the spawn and closes after it, so the init holds no client's badge.
-    // The capability a spawn of `task` was handed for its use of `path`.
-    fake::Cap const* use_cap(systems::System const& system, char const* task, char const* path)
+    // The capability a spawn of `task` was handed for its use of `path`, or for the hold endpoint of it.
+    fake::Cap const* use_cap(systems::System const& system, char const* task, char const* path,
+                             uint8_t kind = KOS_GRANT_ENDPOINT_USE)
     {
         TableView const v = view(system);
         kos_table_task const& t = v.tasks[harness::index_of(system, task)];
@@ -1094,7 +1093,7 @@ namespace
         for (uint16_t k = 0; k < t.grant_count; k++)
         {
             kos_table_grant const& g = v.grants[t.first_grant + k];
-            if (g.kind == KOS_GRANT_ENDPOINT_USE and std::string{strings + g.path} == path)
+            if (g.kind == kind and std::string{strings + g.path} == path)
             {
                 return &fake::spawned(task).at(0)->caps.at(g.cap_slot - CAP0);
             }
@@ -1102,28 +1101,37 @@ namespace
         return nullptr;
     }
 
-    // A BUS CLIENT is delegated a copy of the bus endpoint badged with its slot mask, which the init
+    // A BUS CLIENT is delegated a copy of both endpoints of the bus under one badge, which the init
     // mints for the spawn and closes after it, so the init holds no client's badge.
-    TEST_F(Walk, a_bus_client_is_handed_a_copy_badged_with_its_slots_and_rights_and_the_init_keeps_none)
+    TEST_F(Walk, a_bus_client_is_handed_a_badged_copy_of_both_endpoints_and_the_init_keeps_none)
     {
         use("golden_xmc");
         fake::script({step::ready_all(), step::ready_all()});
         expect_idle(run());
         kos_cap_t const bus = harness::record(index("spi0")).endpoint;
+        kos_cap_t const hold = harness::record(index("spi0")).hold;
+        EXPECT_NE(hold, bus);
         std::vector<fake::Call> const mints = fake::calls_of("kos_endpoint_badge");
-        ASSERT_EQ(mints.size(), 1u) << "one badged use, minted once";
+        ASSERT_EQ(mints.size(), 2u) << "one use, minted once from each";
         EXPECT_EQ(mints[0].args[0], bus) << "minted from another endpoint than the bus's";
-        uint32_t const badge = 1u | KOS_RIGHT_TRANSFER | KOS_RIGHT_CONFIG;
-        EXPECT_EQ(mints[0].args[1], badge) << "slot 0 is bit 0 of the mask, every right xmcssc checks above it";
+        EXPECT_EQ(mints[1].args[0], hold);
+        uint32_t const badge = 1u | (1u << KOS_BADGE_SELECT_BITS) | KOS_RIGHT_TRANSFER;
+        EXPECT_EQ(mints[0].args[1], badge) << "the board's first chip select, client 1, the right xmcssc checks";
+        EXPECT_EQ(mints[1].args[1], badge);
 
         fake::Cap const* const sensor = use_cap(*system_, "sensor", "/dev/spi0");
         ASSERT_NE(sensor, nullptr);
         EXPECT_EQ(static_cast<int64_t>(sensor->object), fake::object_of(bus));
         EXPECT_EQ(sensor->rights, KOS_CAP_SIGNAL);
-        EXPECT_EQ(sensor->badge, static_cast<int64_t>(badge)) << "the sensor holds no copy badged with its slot";
+        EXPECT_EQ(sensor->badge, static_cast<int64_t>(badge)) << "the sensor's copy";
+        fake::Cap const* const held = use_cap(*system_, "sensor", "/dev/spi0", KOS_GRANT_HOLD_USE);
+        ASSERT_NE(held, nullptr);
+        EXPECT_EQ(static_cast<int64_t>(held->object), fake::object_of(hold));
+        EXPECT_EQ(held->rights, KOS_CAP_SIGNAL);
+        EXPECT_EQ(held->badge, static_cast<int64_t>(badge));
         fake::Cap const* const app = use_cap(*system_, "app", "/svc/sensor");
         ASSERT_NE(app, nullptr);
-        EXPECT_EQ(app->badge, -1) << "a use naming no slots was handed a badge";
+        EXPECT_EQ(app->badge, -1) << "a use of what is no bus was handed a badge";
         for (fake::Cap const& c : fake::table())
         {
             EXPECT_FALSE(fake::objects()[c.object].kind == fake::Kind::ENDPOINT and c.badge >= 0)
@@ -1137,7 +1145,7 @@ namespace
         fake::refuse("kos_endpoint_badge", -KOS_EMFILE);
         fake::script({step::ready_all(), step::ready_all(), step::ready_all()});
         expect_idle(run());
-        EXPECT_EQ(fake::calls_of("kos_endpoint_badge").size(), 2u) << "its restart mints again";
+        EXPECT_EQ(fake::calls_of("kos_endpoint_badge").size(), 3u) << "its restart mints both";
         EXPECT_EQ(status("sensor").deaths, 1u);
         EXPECT_EQ(starts("sensor"), 1u) << "the refused start spawned a thread";
         for (fake::Cap const& c : fake::table())

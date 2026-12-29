@@ -143,6 +143,11 @@ int32_t served_endpoint(char const* path)
     return rc;
 }
 
+kos_cap_t hold_endpoint(char const* path)
+{
+    return cap_of(path, KOS_GRANT_HOLD_USE, KOS_GRANT_HOLD_USE);
+}
+
 }
 
 extern "C"

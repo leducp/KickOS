@@ -19,17 +19,17 @@ foreach(_t k64dspi k64dspi_own)
   kickos_emit_image(${_t})
 endforeach()
 
-# Two clients of the packaged service on a device slot each, the second refused the first's: the
-# holder is the image k64dspi_slots, the intruder the program k64dspi_slots_intruder.
-add_executable(k64dspi_slots slots.cc)
-add_executable(k64dspi_slots_intruder slots_intruder.cc)
-foreach(_t k64dspi_slots k64dspi_slots_intruder)
+# Two clients of the packaged service, the second refused the chip select of the first: the
+# owner is the image k64dspi_selects, the intruder the program k64dspi_selects_intruder.
+add_executable(k64dspi_selects selects.cc)
+add_executable(k64dspi_selects_intruder selects_intruder.cc)
+foreach(_t k64dspi_selects k64dspi_selects_intruder)
   target_include_directories(${_t} PRIVATE "${PROJECT_SOURCE_DIR}/user/apps/common/include")
 endforeach()
-target_link_libraries(k64dspi_slots_intruder PRIVATE kickos)
-kickos_app_system(k64dspi_slots COMPOSITION systems/slots.yaml)
-kickos_emit_image(k64dspi_slots)
-kickos_app_judge(k64dspi_slots tests/integration/check_spi_slots.sh ARGS k64slots)
+target_link_libraries(k64dspi_selects_intruder PRIVATE kickos)
+kickos_app_system(k64dspi_selects COMPOSITION systems/selects.yaml)
+kickos_emit_image(k64dspi_selects)
+kickos_app_judge(k64dspi_selects tests/integration/check_spi_selects.sh ARGS k64selects)
 
 # What is on the wire, which the operator states. Default: the LAN9252 BYTE_TEST probe (EasyCAT
 # shield, GPIO CS on D9/PTC4). ON: the SOUT->SIN loopback self-test (shield off, PTD2 to PTD3

@@ -1275,8 +1275,8 @@ never the reverse.** A driver is packaged as an in-process CLASS, as a shared SE
   multiplexes clients over a `CAP_ENDPOINT` (call/reply, reply-cap). Sharing and arbitration live
   here and ONLY here. It tells its clients apart by the badge on each one's copy of its endpoint
   (*Service publication* below), so a bus service fronts several mutually untrusting clients, each
-  on device slots of its own ([bus-service.md](bus-service.md), *Device slots*). Above the slot
-  mask the badge carries the rights the client's use declares (`KOS_RIGHT_*`,
+  on the chip selects its use names, which several may share ([bus-service.md](bus-service.md), *What a
+  client may name*). Above them the badge carries the rights the client's use declares (`KOS_RIGHT_*`,
   `<kickos/sys/rights.h>`), and the service checks the right each op needs.
 
 The class is written first and DEFINES the API; the service is a transport over that same API and

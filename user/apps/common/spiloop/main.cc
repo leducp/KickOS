@@ -25,7 +25,7 @@ namespace
         struct kos_spi_device_config cfg = {};
         cfg.hz = hz;
         cfg.word_bits = 8u;
-        cfg.cs_policy = KOS_BUS_CS_GPIO;
+        cfg.cs = 0u;
         int32_t const rate = kos_spi_device_open(dev, bus, &cfg);
         char m[64];
         ksnprintf(m, sizeof(m), "[spiloop] bit clock %d Hz\n", static_cast<int>(rate));
@@ -45,7 +45,7 @@ namespace
             buf[i] = static_cast<unsigned char>(i ^ 0x5Au);
         }
         struct kos_bus_seg const seg = {static_cast<uint16_t>(sizeof(buf)), 0u, 0u};
-        int32_t const n = kos_spi_transfer(dev, &seg, 1u, buf, sizeof(buf));
+        int32_t const n = kos_spi_transfer(dev, &seg, 1u, buf, sizeof(buf), kickos::apps::spi_loopback::deadline());
         bool echoed = true;
         for (uint32_t i = 0u; i < sizeof(buf); i++)
         {

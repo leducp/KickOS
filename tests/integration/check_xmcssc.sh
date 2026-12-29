@@ -32,7 +32,7 @@ else
 fi
 jafter bus-open "$AT" '[xmcssc] bus open: PASS' "bus open"
 for _case in 'device open' 'single-byte loopback' 'multi-byte loopback' 'zero-tx loopback' \
-             'two-segment transaction (one CS bracket)' 'oversized transfer refused'; do
+             'two-segment transaction (one CS bracket)' 'two transfers in a transaction' 'oversized transfer refused'; do
     jafter case "$AT" "[xmcssc] $_case: PASS" "case $_case"
 done
 jafter loopback "$AT" '[xmcssc] loopback PASS (the SPI bus echoes tx == rx)' "loopback verdict"

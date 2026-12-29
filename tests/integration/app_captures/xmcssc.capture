@@ -23,5 +23,6 @@
 [xmcssc] multi-byte loopback: PASS
 [xmcssc] zero-tx loopback: PASS
 [xmcssc] two-segment transaction (one CS bracket): PASS
+[xmcssc] two transfers in a transaction: PASS
 [xmcssc] oversized transfer refused: PASS
 [xmcssc] loopback PASS (the SPI bus echoes tx == rx)

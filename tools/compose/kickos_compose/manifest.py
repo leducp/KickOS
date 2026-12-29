@@ -24,7 +24,8 @@ CEILING_POOLS = ("threads", "tasks", "domains", "endpoints", "notifies", "irq_bi
                  "ram_owners")
 TARGET_FIELDS = ("board", "chip", "arch", "cores", "kernel_cores", "amp")
 PROTECTION_FIELDS = ("enforced", "window_rule", "smallest_window", "thread_windows", "fault_isolation")
-ABI_FIELDS = ("table", "cap_reserved", "cap_chunk", "cap_width_max", "symbol_prefix", "slot_bits", "rights")
+ABI_FIELDS = ("table", "cap_reserved", "cap_chunk", "cap_width_max", "symbol_prefix", "select_bits", "client_bits",
+              "rights")
 # What the C ABI puts before a C name in the link: none, or rx-elf's one underscore.
 SYMBOL_PREFIX = re.compile(r"_*")
 DEVICE_PATH = re.compile(r"/raw(/[a-z0-9][a-z0-9_]*)+")
@@ -32,7 +33,7 @@ THREAD_FIELDS = ("priority", "min_stack", "user_stack", "idle_stack", "root_stac
 INIT_FIELDS = ("status_record_size", "private_record_size", "free_regions")
 THREAD_ENTRY_FIELDS = ("name", "priority", "stack", "caps")
 # The layouts of the emitted table emit.py writes.
-TABLE_LAYOUTS = (10,)
+TABLE_LAYOUTS = (11,)
 
 
 class BudgetKind:
@@ -85,9 +86,10 @@ class Manifest:
         self.cap_chunk = None
         self.cap_width_max = None
         self.symbol_prefix = None
-        # The badge's slot-mask width, and the badge bit of each right a service checks
-        # (<kickos/sys/rights.h>).
-        self.slot_bits = None
+        # The widths of the badge's chip-select mask and of its client number, and the badge bit of each
+        # right a service checks (<kickos/sys/rights.h>).
+        self.select_bits = None
+        self.client_bits = None
         self.rights = None
         self.table = None
         self.enforced = None
@@ -148,9 +150,9 @@ class Driver:
         # A USB device controller serving the console, whose clock tree the chip brings up.
         self.usb_device = False
         self.start = None
-        # The device slots its service keys on each client's badge, the badge a slot mask; 0 for
-        # a service keying nothing on one.
-        self.slots = 0
+        # A bus service: the badge of each client says which chip selects of the board it may name, and a
+        # second endpoint takes the one that holds the bus.
+        self.bus = False
         # It drives the chip selects of its bus, and holds the GPIO port of each after its window roles.
         self.chip_selects = False
         # Its first thread signals the tasks that watch its endpoint.
@@ -210,8 +212,9 @@ def check_manifest(path, text, report):
             manifest.cap_width_max = f.integer(abi["cap_width_max"], "`abi` cap_width_max", 16)
         if abi is not None and "symbol_prefix" in abi:
             manifest.symbol_prefix = f.name(abi["symbol_prefix"], "`abi` symbol_prefix", SYMBOL_PREFIX)
-        if abi is not None and "slot_bits" in abi:
-            manifest.slot_bits = f.integer(abi["slot_bits"], "`abi` slot_bits", 8)
+        for field in ("select_bits", "client_bits"):
+            if abi is not None and field in abi:
+                setattr(manifest, field, f.integer(abi[field], "`abi` %s" % field, 8))
         if abi is not None and "rights" in abi:
             check_rights(f, abi["rights"], manifest)
     if "target" in top:
@@ -505,8 +508,8 @@ def check_driver(f, node, what, manifest):
         driver.start = f.name(values["start"], "%s start" % what, C_IDENTIFIER)
     if "device" in values:
         driver.device = f.name(values["device"], "%s device" % what, DEVICE_PATH)
-    if "slots" in values:
-        driver.slots = f.integer(values["slots"], "%s slots" % what, 8)
+    if "bus" in values:
+        driver.bus = f.boolean(values["bus"], "%s bus" % what) is True
     if "rights" in values:
         for item in f.sequence(values["rights"], "%s rights" % what) or ():
             name = f.name(item, "a right in %s rights" % what, IDENTIFIER)

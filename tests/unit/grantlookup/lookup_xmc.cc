@@ -2,8 +2,8 @@
 // Copyright (c) 2026 Philippe Leduc
 //
 // The lookups against xmc4800-relax.yaml as written: two packaged drivers, whose grants record
-// no slot and whose window sits at place 0, a sensor that uses /dev/spi0 at slot 0 before serving
-// /svc/sensor at slot 1, and health watching spi0 then sensor through a 32-byte status block of
+// no slot and whose window sits at place 0, a sensor that uses /dev/spi0 at slots 0 and 1, the second its
+// hold endpoint, before serving /svc/sensor at slot 2, and health watching spi0 then sensor through a 32-byte status block of
 // its own.
 
 #include "lookup_seam.h"
@@ -50,7 +50,8 @@ namespace
     TEST_F(Lookup, a_used_endpoint_ahead_of_the_served_one_takes_the_first_slot)
     {
         EXPECT_EQ(seam::grant_endpoint(seam::task("sensor"), "/dev/spi0"), CAP0 + 0u);
-        EXPECT_EQ(seam::grant_endpoint(seam::task("sensor"), "/svc/sensor"), CAP0 + 1u);
+        EXPECT_EQ(seam::hold_endpoint(seam::task("sensor"), "/dev/spi0"), CAP0 + 1u);
+        EXPECT_EQ(seam::grant_endpoint(seam::task("sensor"), "/svc/sensor"), CAP0 + 2u);
     }
 
     TEST_F(Lookup, a_path_a_packaged_driver_serves_is_its_clients_alone)
@@ -59,6 +60,9 @@ namespace
         EXPECT_EQ(seam::served_endpoint(seam::task("app"), "/dev/spi0"), -KOS_EACCES);
         EXPECT_EQ(seam::served_endpoint(seam::task("spi0"), "/dev/spi0"), -KOS_EACCES);
         EXPECT_EQ(seam::served_endpoint(seam::task("app"), "/dev/spi1"), -KOS_ENOENT);
+        EXPECT_EQ(seam::hold_endpoint(seam::task("app"), "/dev/spi0"), KOS_CAP_NONE);
+        EXPECT_EQ(seam::hold_endpoint(seam::task("spi0"), "/dev/spi0"), KOS_CAP_NONE);
+        EXPECT_EQ(seam::hold_endpoint(seam::task("app"), "/svc/sensor"), KOS_CAP_NONE) << "a server that is no bus";
     }
 
     // The endpoint a packaged driver serves and its line are at its entry thread's places of them.

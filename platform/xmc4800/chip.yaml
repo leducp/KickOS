@@ -37,6 +37,7 @@ devices:
   usic0:
     module_gate: true
     classes: { uart: { tx: dout0, rx: dx0 }, spi: [] }
+    select_lines: [selo0, selo1, selo2, selo3, selo4, selo5, selo6, selo7] # RM 18.4.1.4, PCR.SELO p.18-100
     lines:
       sr0: { number: 84, ref: "Table 4-3 Interrupt Node assignment, p.4-7" }
       sr1: 85
@@ -55,6 +56,7 @@ devices:
   usic1:
     module_gate: true
     classes: { uart: { tx: dout0, rx: dx0 }, spi: [] }
+    select_lines: [selo0, selo1, selo2, selo3, selo4, selo5, selo6, selo7] # RM 18.4.1.4, PCR.SELO p.18-100
     lines:
       sr0: { number: 90, ref: "Table 4-3 Interrupt Node assignment, p.4-7" }
       sr1: 91
@@ -70,6 +72,7 @@ devices:
   usic2:
     module_gate: true
     classes: { uart: { tx: dout0, rx: dx0 }, spi: [] }
+    select_lines: [selo0, selo1, selo2, selo3, selo4, selo5, selo6, selo7] # RM 18.4.1.4, PCR.SELO p.18-100
     lines:
       sr0: { number: 96, ref: "Table 4-3 Interrupt Node assignment, p.4-7" }
       sr1: 97

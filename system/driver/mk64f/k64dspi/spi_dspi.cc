@@ -8,8 +8,11 @@
 //
 // CHIP SELECT IS A SOFTWARE GPIO, NOT hardware PCS: DSPI's CONT/PCS model has no zero-clock CS
 // deassert, so releasing hardware PCS0 clocked a trailing dummy byte that corrupted
-// length-sensitive LAN9252 mailbox writes. A device's cs_index names one of the board device's
+// length-sensitive LAN9252 mailbox writes. A device's `cs` names one of the board device's
 // chip selects, each a handle of the GPIO class, whose set and clear are one store.
+//
+// CLEANUP, past the deadline of a transfer: the clock is read every CLOCK_POLLS polls, then the module is
+// halted and its FIFOs flushed by one store.
 //
 // Register addresses / bit fields are clean-room from the K64 Sub-Family Reference Manual;
 // "RM ch.NN" are its printed chapters.
@@ -151,6 +154,9 @@ namespace
     // wider FMSZ would leave the top bits of every frame unsourced.
     constexpr uint8_t FRAME_WORD_BITS = 8u;
 
+    // Polls between two reads of the clock, each a system call.
+    constexpr uint32_t CLOCK_POLLS = 256u;
+
     // kos_spi_device.prog slots. PROG_CS is a GPIO chip select's pin.
     constexpr unsigned PROG_CTAR = 0u;
     constexpr unsigned PROG_CS = 1u;
@@ -202,24 +208,31 @@ namespace
     // The CTAR baud fields for the FASTEST rate not exceeding `hz`. A `hz` below the slowest
     // pair keeps that pair, so the caller sees a rate ABOVE its request and must refuse it.
     // Every single rate is tried before a doubled one, which must beat it: DBR skews the duty
-    // cycle at an odd prescaler (RM Table 50-2).
+    // cycle at an odd prescaler (RM Table 50-2). A served bus runs this for every transfer, so each
+    // prescaler takes one rate alone, of the smallest scaler that is enough.
     uint32_t derive_baud_fields(uint32_t f_periph, uint32_t hz)
     {
         uint32_t best_rate = 0u;
         uint32_t best = (3u << CTAR_PBR_SHIFT) | 15u; // slowest pair, /7 and /32768
         for (uint32_t dbr = 0u; dbr < 2u; dbr++)
         {
+            // rate <= hz exactly where PBR * BR is above this
+            uint32_t const above = static_cast<uint32_t>((static_cast<uint64_t>(f_periph) * (1u + dbr))
+                                                         / (static_cast<uint64_t>(hz) + 1u));
             for (uint32_t p = 0u; p < 4u; p++)
             {
-                for (uint32_t b = 0u; b < 16u; b++)
+                uint32_t const scaler = above / PBR_DIV[p];
+                uint32_t b = 0u;
+                while (b < 15u and BR_DIV[b] <= scaler)
                 {
-                    uint32_t const fields = (dbr * CTAR_DBR) | (p << CTAR_PBR_SHIFT) | b;
-                    uint32_t const rate = ctar_rate(f_periph, fields);
-                    if (rate <= hz and rate > best_rate)
-                    {
-                        best_rate = rate;
-                        best = fields;
-                    }
+                    b++;
+                }
+                uint32_t const fields = (dbr * CTAR_DBR) | (p << CTAR_PBR_SHIFT) | b;
+                uint32_t const rate = ctar_rate(f_periph, fields);
+                if (rate <= hz and rate > best_rate)
+                {
+                    best_rate = rate;
+                    best = fields;
                 }
             }
         }
@@ -228,7 +241,7 @@ namespace
 
     void cs_assert(struct kos_spi_device const* d)
     {
-        if (d->cs_policy == KOS_BUS_CS_GPIO)
+        if (d->cs != KOS_SPI_CS_NONE)
         {
             struct kos_gpio const cs = chip_select(d->prog[PROG_CS]);
             kos_gpio_clear(&cs, cs.mask);
@@ -237,7 +250,7 @@ namespace
 
     void cs_release(struct kos_spi_device const* d)
     {
-        if (d->cs_policy == KOS_BUS_CS_GPIO)
+        if (d->cs != KOS_SPI_CS_NONE)
         {
             struct kos_gpio const cs = chip_select(d->prog[PROG_CS]);
             kos_gpio_set(&cs, cs.mask);
@@ -298,11 +311,7 @@ int32_t bus_open_window(struct kos_spi_bus* b, uint32_t window, char const* devi
 
 int32_t device_open(struct kos_spi_device* d, struct kos_spi_bus* b, struct kos_spi_device_config const* cfg)
 {
-    if (cfg->slot >= KOS_BUS_DEV_MAX)
-    {
-        return -KOS_EINVAL;
-    }
-    if (cfg->rsv[0] != 0u or cfg->rsv[1] != 0u or cfg->rsv[2] != 0u)
+    if (cfg->rsv != 0u)
     {
         return -KOS_EINVAL;
     }
@@ -322,25 +331,15 @@ int32_t device_open(struct kos_spi_device* d, struct kos_spi_bus* b, struct kos_
         return -KOS_ENOTSUP;
     }
 
-    if (cfg->cs_policy == KOS_BUS_CS_HW)
-    {
-        // Hardware PCS0 has no zero-clock deassert, so it cannot bracket a transaction
-        // without clocking a trailing byte.
-        return -KOS_ENOTSUP;
-    }
-    if (cfg->cs_policy != KOS_BUS_CS_GPIO and cfg->cs_policy != KOS_BUS_CS_NONE)
-    {
-        return -KOS_EINVAL;
-    }
     uint32_t cs = 0u;
-    if (cfg->cs_policy == KOS_BUS_CS_GPIO)
+    if (cfg->cs != KOS_SPI_CS_NONE)
     {
         board::device const* const bus = row_of(b);
-        if (bus == nullptr or cfg->cs_index >= bus->chip_select_count)
+        if (bus == nullptr or cfg->cs >= bus->chip_select_count)
         {
             return -KOS_ENOTSUP; // a chip select the board file does not wire to this DSPI
         }
-        cs = bus->chip_selects[cfg->cs_index].pin;
+        cs = bus->chip_selects[cfg->cs].pin;
     }
 
     if (cfg->hz == 0u)
@@ -386,40 +385,32 @@ int32_t device_open(struct kos_spi_device* d, struct kos_spi_bus* b, struct kos_
     d->hz = rate;
     d->prog[PROG_CTAR] = ctar;
     d->prog[PROG_CS] = cs;
-    d->slot = cfg->slot;
+    d->cs = cfg->cs;
     d->mode = cfg->mode;
     d->word_bits = bits;
-    d->cs_policy = cfg->cs_policy;
-    d->cs_index = cfg->cs_index;
-    d->rsv[0] = 0u;
-    d->rsv[1] = 0u;
-    d->rsv[2] = 0u;
+    d->rsv = 0u;
     return static_cast<int32_t>(rate);
 }
 
-int32_t transfer(struct kos_spi_device* d, struct kos_bus_seg const* seg, uint8_t nseg, unsigned char* buf,
-                 uint32_t len)
+int32_t select(struct kos_spi_device* d)
 {
-    int32_t const bad = kos_spi_seg_check(seg, nseg, len);
-    if (bad != 0)
-    {
-        return bad;
-    }
-    struct kos_spi_bus* const b = d->bus;
-    uintptr_t const win = b->regs;
-
+    uintptr_t const win = d->bus->regs;
     // CTAR0 is writable only while HALTed, and the same write flushes both FIFOs, which must
     // already be drained here (the pump below pops all it pushes). SCK idles at the PREVIOUS
     // profile's CPOL, so a CPOL=1 device sees one idle-level change before its own CS asserts.
     halt_flushed(win);
     r32(win + CTAR0_OFFSET) = d->prog[PROG_CTAR];
     r32(win + MCR_OFFSET) = MCR_MSTR; // release HALT -> RUNNING
+    cs_assert(d);
+    return 0;
+}
 
+int32_t clock(struct kos_spi_device* d, unsigned char* buf, uint32_t len, kos_monotonic_t until, bool)
+{
+    uintptr_t const win = d->bus->regs;
     volatile uint32_t* sr = reinterpret_cast<volatile uint32_t*>(win + SR_OFFSET);
     volatile uint32_t* pushr = reinterpret_cast<volatile uint32_t*>(win + PUSHR_OFFSET);
     volatile uint32_t* popr = reinterpret_cast<volatile uint32_t*>(win + POPR_OFFSET);
-
-    cs_assert(d);
 
     // A frame that never completes (the module halted or disabled, a received byte lost) ends
     // the transfer once this many polls have moved no byte. The frame term is a healthy frame's
@@ -433,8 +424,15 @@ int32_t transfer(struct kos_spi_device* d, struct kos_bus_seg const* seg, uint8_
     uint32_t pushed = 0u;
     uint32_t popped = 0u;
     uint32_t idle = 0u;
+    uint32_t polls = 0u;
     while (popped < len)
     {
+        polls++;
+        if (polls % CLOCK_POLLS == 0u and kos_monotonic_now().ns >= until.ns)
+        {
+            halt_flushed(win);
+            return -KOS_ETIMEDOUT;
+        }
         bool moved = false;
         if (kickos::mk64f::driver::dspi_rx_count(win) > 0u)
         {
@@ -459,14 +457,17 @@ int32_t transfer(struct kos_spi_device* d, struct kos_bus_seg const* seg, uint8_
             if (idle >= stall_polls)
             {
                 halt_flushed(win);
-                cs_release(d);
                 return -KOS_EIO;
             }
         }
     }
 
+    return 0;
+}
+
+void release(struct kos_spi_device* d)
+{
     cs_release(d);
-    return static_cast<int32_t>(len);
 }
 
 int32_t bus_close(struct kos_spi_bus* b)

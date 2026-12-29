@@ -1,13 +1,9 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// The SPI/I2C bus-service wire ABI: the request/reply/config structs a client
-// and a bus driver exchange 1:1 over a kos_call endpoint. Offset-based from day
-// one (region_cap == -1 selects the inline path; the region path is DEFERRED, so
-// a driver returns a service-level error for region_cap != -1 and this header only
-// defines the field). Fixed-width, naturally aligned, no compiler pragmas; native
-// endianness is fine, the payload is kernel-copied within one machine and never
-// crosses a link.
+// The SPI/I2C bus-service wire ABI: the request and reply structs a client and a bus driver exchange 1:1
+// over a kos_call endpoint. Fixed-width, naturally aligned, no compiler pragmas; native endianness is
+// fine, the payload is kernel-copied within one machine and never crosses a link.
 
 #ifndef KICKOS_SYS_BUS_H
 #define KICKOS_SYS_BUS_H
@@ -28,11 +24,15 @@ enum kos_bus_proto
     KOS_BUS_I2C = 1
 };
 
-// op (kos_bus_req.op): a data transfer, or a per-device config.
+// op (kos_bus_req.op). XFER clocks, CONFIG answers the rate the request's setting gives and keeps nothing.
+// BEGIN holds the bus for the caller until END or the request's deadline: between the two the service takes
+// requests on its hold endpoint alone, XFER and END, and from the holder alone.
 enum kos_bus_op
 {
     KOS_BUS_OP_XFER = 0,
-    KOS_BUS_OP_CONFIG = 1
+    KOS_BUS_OP_CONFIG = 1,
+    KOS_BUS_OP_BEGIN = 2,
+    KOS_BUS_OP_END = 3
 };
 
 // Max segments in one request (bounds the inline framing arithmetic below).
@@ -41,9 +41,7 @@ enum
     KOS_BUS_SEG_MAX = 8
 };
 
-// Device slots a bus service tracks: kos_bus_req.device names one of
-// 0 .. KOS_BUS_DEV_MAX-1. A service keeps one folded profile per slot; the ceiling
-// bounds that storage, it is not part of the wire format (the field stays 8-bit).
+// The device slots of an I2C bus.
 enum
 {
     KOS_BUS_DEV_MAX = 4
@@ -57,15 +55,7 @@ enum kos_bus_seg_flags
     KOS_BUS_SEG_STOP = 1 << 1 // I2C: STOP after this segment (absent = repeated START)
 };
 
-// kos_bus_cfg.cs_policy. Driver-internal choice; the client never sees CS.
-enum kos_bus_cs_policy
-{
-    KOS_BUS_CS_NONE = 0,
-    KOS_BUS_CS_HW = 1,  // the controller's own chip-select line
-    KOS_BUS_CS_GPIO = 2 // a software GPIO the driver owns across the transaction
-};
-
-// kos_bus_cfg.mode bits. SPI: clock polarity/phase + bit order. I2C: address width.
+// kos_bus_req.mode bits. SPI: clock polarity/phase + bit order. I2C: address width.
 enum kos_bus_mode
 {
     KOS_BUS_MODE_CPOL = 1 << 0,      // SPI clock idle level
@@ -79,12 +69,18 @@ enum kos_bus_mode
 // full duplex; I2C: wr-segment bytes only, rd segments carry no request bytes).
 struct kos_bus_req
 {
-    uint8_t proto;      // enum kos_bus_proto
-    uint8_t op;         // enum kos_bus_op
-    uint8_t device;     // device slot on this bus, < KOS_BUS_DEV_MAX (CS index / I2C address slot)
-    uint8_t nseg;       // 1 .. KOS_BUS_SEG_MAX
-    int32_t region_cap; // -1 = inline payload follows; else granted-region cap (DEFERRED)
-    uint32_t offset;    // byte offset into the region (region path); 0 inline
+    uint8_t proto;  // enum kos_bus_proto
+    uint8_t op;     // enum kos_bus_op
+    uint8_t device; // SPI: the chip select, a place in the board's row or KOS_SPI_CS_NONE; I2C: 0
+    uint8_t nseg;   // 1 .. KOS_BUS_SEG_MAX, 0 where the op clocks nothing
+    // The setting of the device, which the service applies to this request alone.
+    uint32_t hz;       // target clock, rounded down
+    uint16_t addr;     // I2C 7/10-bit address (width flag in mode); SPI 0
+    uint8_t mode;      // enum kos_bus_mode
+    uint8_t word_bits; // SPI frame size, 0 for 8
+    // kos_monotonic_t of the deadline, in two words so that every ABI lays the struct out alike.
+    uint32_t until_lo;
+    uint32_t until_hi;
 };
 
 struct kos_bus_seg
@@ -103,29 +99,11 @@ struct kos_bus_rsp
     uint16_t len;   // rx bytes following
 };
 
-// Per-device config (op == KOS_BUS_OP_CONFIG): stored against req.device and
-// re-applied before every transfer naming that slot. A transfer naming a slot with
-// no config yet is refused.
-struct kos_bus_cfg
-{
-    uint32_t hz;       // target clock; driver rounds down, replies achieved hz in rsp
-    uint16_t addr;     // I2C 7/10-bit address (width flag in mode); SPI 0
-    uint8_t mode;      // enum kos_bus_mode
-    uint8_t word_bits; // SPI frame size (8 default)
-    uint8_t cs_policy; // enum kos_bus_cs_policy
-    // The controller's CS line, or under KOS_BUS_CS_GPIO one of the board device's chip selects.
-    // An engine refuses -KOS_ENOTSUP an index its controller or board does not wire (xmcssc
-    // has one CS line, SELO0).
-    uint8_t cs_index;
-    uint8_t rsv[2];
-};
-
-// Inline budget: 12 B header + 8 * 4 B segs = 44 B worst-case framing, leaving
-// ~212 B inline data under KOS_EP_MSG_MAX (256). Covers every first consumer.
-KOS_STATIC_ASSERT(sizeof(struct kos_bus_req) == 12, "kos_bus_req must stay 12 bytes (wire ABI)");
+// Inline budget: 20 B header + 8 * 4 B segs = 52 B worst-case framing, leaving 204 B of data under
+// KOS_EP_MSG_MAX (256).
+KOS_STATIC_ASSERT(sizeof(struct kos_bus_req) == 20, "kos_bus_req must stay 20 bytes (wire ABI)");
 KOS_STATIC_ASSERT(sizeof(struct kos_bus_seg) == 4, "kos_bus_seg must stay 4 bytes (wire ABI)");
 KOS_STATIC_ASSERT(sizeof(struct kos_bus_rsp) == 4, "kos_bus_rsp must stay 4 bytes (wire ABI)");
-KOS_STATIC_ASSERT(sizeof(struct kos_bus_cfg) == 12, "kos_bus_cfg must stay 12 bytes (wire ABI)");
 
 #ifdef __cplusplus
 }

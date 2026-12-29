@@ -3,7 +3,7 @@
 //
 // The PL022 engine (system/driver/pl022spi/spi_pl022.cc) with the RP2040's Pico board rows, over a
 // model of two of the parts on a fake clock (RP2040 datasheet RP-008371-DS-1, 4.4). Frames move only
-// while the clock does, in kos_sleep_for and kos_notify_wait. The device answers each byte with its
+// while the clock does, in kos_sleep_until and kos_notify_wait. The device answers each byte with its
 // complement.
 //
 // What this cannot witness: a real part's timing (picopi and pizero2350).
@@ -254,12 +254,12 @@ namespace
         return nullptr;
     }
 
-    struct kos_spi_device_config config_of(uint32_t hz, uint8_t mode = 0u, uint8_t cs = KOS_BUS_CS_GPIO)
+    struct kos_spi_device_config config_of(uint32_t hz, uint8_t mode = 0u, uint8_t cs = 0u)
     {
         struct kos_spi_device_config cfg = {};
         cfg.hz = hz;
         cfg.mode = mode;
-        cfg.cs_policy = cs;
+        cfg.cs = cs;
         return cfg;
     }
 
@@ -272,10 +272,20 @@ namespace
         return cfg;
     }
 
-    int32_t send(struct kos_spi_device* d, std::vector<uint8_t>& buf)
+    kos_monotonic_t in_ms(int64_t ms)
+    {
+        return kos_after(kos_monotonic_now(), kos_ms(ms));
+    }
+
+    int32_t send_by(struct kos_spi_device* d, std::vector<uint8_t>& buf, kos_monotonic_t until)
     {
         struct kos_bus_seg const seg = {static_cast<uint16_t>(buf.size()), 0u, 0u};
-        return kos_spi_transfer(d, &seg, 1u, buf.data(), static_cast<uint32_t>(buf.size()));
+        return kos_spi_transfer(d, &seg, 1u, buf.data(), static_cast<uint32_t>(buf.size()), until);
+    }
+
+    int32_t send(struct kos_spi_device* d, std::vector<uint8_t>& buf)
+    {
+        return send_by(d, buf, in_ms(KOS_SPI_DEADLINE_MAX_MS));
     }
 
     std::vector<uint8_t> pattern(size_t n, uint8_t first)
@@ -529,10 +539,10 @@ extern "C"
         return g_now;
     }
 
-    void kos_sleep_for(kos_duration_t d)
+    void kos_sleep_until(kos_monotonic_t until)
     {
-        EXPECT_GT(d.ns, 0);
-        advance(g_now + d.ns);
+        EXPECT_GE(until.ns, g_now);
+        advance(until.ns);
     }
 
     int kos_notify_wait(uint32_t mask, kos_monotonic_t until, uint32_t*)
@@ -741,27 +751,20 @@ TEST_F(SpiPl022, what_the_part_or_the_board_lacks_is_refused)
 {
     struct kos_spi_device_config cfg = config_of(1000000u, KOS_BUS_MODE_LSB_FIRST);
     EXPECT_EQ(device_rc(cfg), -KOS_ENOTSUP) << "least significant bit first";
-    EXPECT_EQ(device_rc(config_of(1000000u, 0u, KOS_BUS_CS_HW)), -KOS_ENOTSUP) << "its own chip select";
-    cfg = config_of(1000000u);
-    cfg.cs_index = 1u;
-    EXPECT_EQ(device_rc(cfg), -KOS_ENOTSUP) << "a chip select the board does not wire";
-    EXPECT_EQ(device_rc(config_of(1000000u, 0u, 3u)), -KOS_EINVAL) << "no chip-select policy";
+    EXPECT_EQ(device_rc(config_of(1000000u, 0u, 1u)), -KOS_ENOTSUP) << "a chip select the board does not wire";
     EXPECT_EQ(device_rc(config_of(1000000u, 0x08u)), -KOS_EINVAL) << "no mode bit";
     cfg = config_of(1000000u);
-    cfg.slot = KOS_BUS_DEV_MAX;
-    EXPECT_EQ(device_rc(cfg), -KOS_EINVAL) << "a slot past the last";
-    cfg = config_of(1000000u);
-    cfg.rsv[1] = 1u;
+    cfg.rsv = 1u;
     EXPECT_EQ(device_rc(cfg), -KOS_EINVAL) << "a reserved byte";
 }
 
 TEST_F(SpiPl022, every_length_arrives_whole_in_order_in_one_chip_select_bracket)
 {
-    for (uint32_t hz : {62500000u, 1000000u, 2000u})
+    for (uint32_t hz : {62500000u, 1000000u, 20000u})
     {
         ASSERT_GT(open_device(hz), 0);
         // How long after its interrupt the thread runs: at once, or once every FIFO is full.
-        for (int64_t latency : {int64_t{0}, int64_t{200000000}})
+        for (int64_t latency : {int64_t{0}, int64_t{10000000}})
         {
             g_wake_latency = latency;
             for (size_t n = 1u; n <= static_cast<size_t>(KOS_SPI_XFER_MAX); n++)
@@ -803,14 +806,14 @@ TEST_F(SpiPl022, two_segments_share_one_bracket)
     std::vector<uint8_t> buf = pattern(13u, 3u);
     std::vector<uint8_t> const sent = buf;
     struct kos_bus_seg const seg[2] = {{3u, 0u, 0u}, {10u, 0u, 0u}};
-    ASSERT_EQ(kos_spi_transfer(&dev_, seg, 2u, buf.data(), 13u), 13);
+    ASSERT_EQ(kos_spi_transfer(&dev_, seg, 2u, buf.data(), 13u, in_ms(100)), 13);
     EXPECT_EQ(buf, complement(sent));
     EXPECT_EQ(g_edges.size(), 2u);
 }
 
 TEST_F(SpiPl022, a_silent_line_ends_the_transfer_with_eio_and_the_next_one_works)
 {
-    for (size_t n : {4u, 8u, 9u, 212u})
+    for (size_t n : {4u, 8u, 9u, uint32_t{KOS_SPI_XFER_MAX}})
     {
         g_edges.clear();
         g_part[0].line_dead = true;
@@ -875,6 +878,160 @@ TEST_F(SpiPl022, a_driver_opened_after_one_that_died_in_a_transfer_reads_its_own
     exchange(9u, 1u);
 }
 
+// At 2000 Hz a frame of 8 bits takes 4 ms and more.
+TEST_F(SpiPl022, a_deadline_inside_a_transfer_stops_the_block_and_frees_the_bus)
+{
+    ASSERT_GT(open_device(2000u), 0);
+    for (size_t n : {3u, 8u, 60u})
+    {
+        g_edges.clear();
+        g_part[0].wire.clear();
+        kos_monotonic_t const until = in_ms(7);
+        std::vector<uint8_t> buf = pattern(n, 0x80u);
+        EXPECT_EQ(send_by(&dev_, buf, until), -KOS_ETIMEDOUT) << n;
+        EXPECT_EQ(g_now, until.ns) << "at the deadline, " << n;
+        EXPECT_EQ(g_part[0].cr1, 0u);
+        EXPECT_EQ(g_part[0].imsc, 0u);
+        ASSERT_EQ(g_edges.size(), 2u);
+        EXPECT_FALSE(g_selected);
+
+        std::vector<uint8_t> next = pattern(6u, 0x20u);
+        std::vector<uint8_t> const sent = next;
+        ASSERT_EQ(send(&dev_, next), 6) << n;
+        EXPECT_EQ(next, complement(sent)) << "the transfer reads its own bytes, " << n;
+        size_t selected = 0u;
+        for (Frame const& f : g_part[0].wire)
+        {
+            if (f.selected)
+            {
+                selected++;
+            }
+        }
+        EXPECT_LE(selected, n + 6u) << "what the block kept reaches no device";
+    }
+}
+
+// At 2000 Hz the frames a cut transfer left take 48 ms to go, which the next one waits for.
+TEST_F(SpiPl022, a_deadline_that_passes_while_old_frames_go_out_clocks_nothing)
+{
+    ASSERT_GT(open_device(2000u), 0);
+    std::vector<uint8_t> buf = pattern(60u, 0x80u);
+    ASSERT_EQ(send_by(&dev_, buf, in_ms(7)), -KOS_ETIMEDOUT);
+    for (bool const begins : {false, true})
+    {
+        g_part[0].wire.clear();
+        std::vector<uint8_t> next = pattern(6u, 0x20u);
+        if (begins)
+        {
+            buf = pattern(60u, 0x80u);
+            ASSERT_EQ(send_by(&dev_, buf, in_ms(7)), -KOS_ETIMEDOUT);
+            g_part[0].wire.clear();
+            EXPECT_EQ(kos_spi_begin(&dev_, in_ms(5)), -KOS_ETIMEDOUT);
+        }
+        else
+        {
+            EXPECT_EQ(send_by(&dev_, next, in_ms(5)), -KOS_ETIMEDOUT);
+        }
+        EXPECT_FALSE(g_selected);
+        for (Frame const& f : g_part[0].wire)
+        {
+            EXPECT_FALSE(f.selected) << "a byte reached the device";
+        }
+        std::vector<uint8_t> const sent = next = pattern(6u, 0x20u);
+        EXPECT_EQ(send(&dev_, next), 6) << "the control";
+        EXPECT_EQ(next, complement(sent));
+    }
+}
+
+TEST_F(SpiPl022, a_transaction_is_one_chip_select_bracket_around_its_transfers)
+{
+    ASSERT_EQ(kos_spi_begin(&dev_, in_ms(500)), 0);
+    EXPECT_TRUE(g_selected);
+    for (size_t n : {1u, 4u, 40u, 3u})
+    {
+        advance(g_now + 20000000);
+        exchange(n, static_cast<uint8_t>(n));
+        for (Frame const& f : g_part[0].wire)
+        {
+            EXPECT_TRUE(f.selected);
+        }
+        EXPECT_TRUE(g_selected) << "held after " << n;
+    }
+    EXPECT_EQ(kos_spi_end(&dev_), 0);
+    EXPECT_FALSE(g_selected);
+    ASSERT_EQ(g_edges.size(), 2u);
+    EXPECT_FALSE(g_edges[1].busy);
+    exchange(5u, 9u);
+    EXPECT_EQ(g_edges.size(), 4u) << "a transfer after it has a bracket of its own";
+}
+
+TEST_F(SpiPl022, a_transaction_s_deadline_between_two_transfers_clocks_nothing_more)
+{
+    ASSERT_EQ(kos_spi_begin(&dev_, in_ms(5)), 0);
+    exchange(4u, 1u);
+    advance(g_now + 6000000);
+    g_part[0].wire.clear();
+    std::vector<uint8_t> buf = pattern(4u, 1u);
+    EXPECT_EQ(send(&dev_, buf), -KOS_ETIMEDOUT);
+    EXPECT_FALSE(g_selected);
+    EXPECT_EQ(send(&dev_, buf), -KOS_ETIMEDOUT) << "to the end of it";
+    EXPECT_TRUE(g_part[0].wire.empty());
+    EXPECT_EQ(kos_spi_end(&dev_), -KOS_ETIMEDOUT);
+    exchange(4u, 2u);
+}
+
+TEST_F(SpiPl022, a_transaction_s_deadline_cuts_a_transfer_that_asks_for_more)
+{
+    ASSERT_GT(open_device(2000u), 0);
+    kos_monotonic_t const until = in_ms(30);
+    ASSERT_EQ(kos_spi_begin(&dev_, until), 0);
+    std::vector<uint8_t> buf = pattern(40u, 1u);
+    EXPECT_EQ(send_by(&dev_, buf, in_ms(900)), -KOS_ETIMEDOUT);
+    EXPECT_EQ(g_now, until.ns);
+    EXPECT_FALSE(g_selected);
+    EXPECT_EQ(kos_spi_end(&dev_), -KOS_ETIMEDOUT);
+}
+
+TEST_F(SpiPl022, a_stall_inside_a_transaction_ends_it)
+{
+    ASSERT_EQ(kos_spi_begin(&dev_, in_ms(500)), 0);
+    g_part[0].clock_dead = true;
+    std::vector<uint8_t> buf = pattern(9u, 1u);
+    EXPECT_EQ(send(&dev_, buf), -KOS_EIO);
+    EXPECT_FALSE(g_selected);
+    g_part[0].clock_dead = false;
+    g_part[0].wire.clear();
+    EXPECT_EQ(send(&dev_, buf), -KOS_EIO) << "the rest of a command is not sent as a new one";
+    EXPECT_TRUE(g_part[0].wire.empty());
+    EXPECT_EQ(kos_spi_end(&dev_), -KOS_EIO);
+    std::vector<uint8_t> const sent = buf = pattern(9u, 2u);
+    EXPECT_EQ(send(&dev_, buf), 9);
+    EXPECT_EQ(buf, complement(sent));
+}
+
+TEST_F(SpiPl022, the_guard_releases_at_the_end_of_its_scope_and_once)
+{
+    {
+        kos::SpiTransaction const held(dev_, in_ms(100));
+        ASSERT_EQ(held.status(), 0);
+        EXPECT_TRUE(g_selected);
+        kos::SpiTransaction const second(dev_, in_ms(100));
+        EXPECT_EQ(second.status(), -KOS_EDEADLK);
+    }
+    EXPECT_FALSE(g_selected);
+    EXPECT_EQ(g_edges.size(), 2u) << "the one that took nothing released nothing";
+    exchange(4u, 1u);
+    {
+        kos::SpiTransaction const late(dev_, in_ms(1));
+        advance(g_now + 2000000);
+        std::vector<uint8_t> buf = pattern(4u, 1u);
+        EXPECT_EQ(send(&dev_, buf), -KOS_ETIMEDOUT);
+        g_edges.clear();
+    }
+    EXPECT_TRUE(g_edges.empty()) << "the deadline had released it";
+    exchange(4u, 1u);
+}
+
 TEST_F(SpiPl022, an_interrupt_that_races_the_expiry_is_progress)
 {
     g_late_events = 2u;
@@ -908,7 +1065,7 @@ TEST_F(SpiPl022, two_buses_run_at_once_each_on_its_own_profile)
     struct kos_spi_bus_config const cfg = bus_config(1u);
     ASSERT_EQ(kos_spi_bus_open_window(&second, SPI1_PLACE, nullptr, &cfg), 0);
     struct kos_spi_device_config const dcfg =
-        config_of(4000000u, KOS_BUS_MODE_CPOL | KOS_BUS_MODE_CPHA, KOS_BUS_CS_NONE);
+        config_of(4000000u, KOS_BUS_MODE_CPOL | KOS_BUS_MODE_CPHA, KOS_SPI_CS_NONE);
     struct kos_spi_device other;
     ASSERT_EQ(kos_spi_device_open(&other, &second, &dcfg), 3906250);
 

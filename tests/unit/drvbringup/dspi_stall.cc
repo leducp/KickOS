@@ -80,6 +80,8 @@ namespace
     // The register block the last fill-level read named.
     uintptr_t g_rx_regs = 0;
     uint32_t g_clock_hz = 60000000u;
+    int64_t g_now = 0;
+    int64_t g_clock_step = 0;
 
     // A pin muxed, and what the chip selects' port and the block had been given by then.
     struct Muxed
@@ -104,11 +106,12 @@ namespace
     }
 
     // The pre-fix pump never returns here, so the arm ends the process rather than hang ctest.
-    int32_t transfer_or_die(struct kos_spi_device* d, unsigned char* buf, uint32_t len)
+    int32_t transfer_or_die(struct kos_spi_device* d, unsigned char* buf, uint32_t len,
+                            int64_t ms = KOS_SPI_DEADLINE_MAX_MS)
     {
         struct kos_bus_seg seg = {static_cast<uint16_t>(len), 0u, 0u};
-        std::packaged_task<int32_t()> job([d, &seg, buf, len]() {
-            return kos_spi_transfer(d, &seg, 1u, buf, len);
+        std::packaged_task<int32_t()> job([d, &seg, buf, len, ms]() {
+            return kos_spi_transfer(d, &seg, 1u, buf, len, kos_after(kos_monotonic_now(), kos_ms(ms)));
         });
         std::future<int32_t> done = job.get_future();
         std::thread runner(std::move(job));
@@ -135,8 +138,7 @@ namespace
         struct kos_spi_device_config dcfg = {};
         dcfg.hz = hz;
         dcfg.word_bits = 8u;
-        dcfg.cs_policy = KOS_BUS_CS_GPIO;
-        dcfg.cs_index = 0u;
+        dcfg.cs = 0u;
         return kos_spi_device_open(d, b, &dcfg);
     }
 
@@ -166,6 +168,8 @@ namespace
             g_rx_on_read = 0;
             g_rx_regs = 0;
             g_clock_hz = 60000000u;
+            g_now = 1000000;
+            g_clock_step = 0;
             g_muxed.clear();
             g_refused_pin = NO_PIN;
             g_outputs_at_enable = 0;
@@ -208,6 +212,13 @@ extern "C"
         g_mcr_at_disable = reg(g_held.base + MCR);
         g_psor_at_disable = reg(gpioc() + PSOR);
         return g_disable_rc;
+    }
+
+    // Moves by g_clock_step at each read, so that a poll takes no time unless a case says so.
+    int64_t kickos_monotonic_now(void)
+    {
+        g_now += g_clock_step;
+        return g_now;
     }
 
     uint32_t kos_periph_clock_hz(uint32_t window)
@@ -256,6 +267,40 @@ TEST_F(DspiStall, a_frame_that_never_completes_ends_the_transfer_with_eio)
         << "the module is left halted with both FIFOs flushed";
     EXPECT_EQ(reg(gpioc() + PCOR), CS_BIT) << "the chip select was asserted";
     EXPECT_EQ(reg(gpioc() + PSOR), CS_BIT) << "and is released before the error returns";
+}
+
+// Each read of the clock moves it by 1 ms, and no frame ever completes.
+TEST_F(DspiStall, a_deadline_inside_a_transfer_halts_the_module_and_releases_the_chip_select)
+{
+    g_clock_step = 1000000;
+    reg(gpioc() + PSOR) = 0u;
+    unsigned char buf[7] = {1u, 2u, 3u, 4u, 5u, 6u, 7u};
+    EXPECT_EQ(transfer_or_die(&dev_, buf, sizeof(buf), 10), -KOS_ETIMEDOUT);
+    EXPECT_LT(g_rx_reads, 5000u) << "long before the stall bound";
+    EXPECT_EQ(reg(mmap_k64::DSPI0_BASE + MCR), MCR_HALTED);
+    EXPECT_EQ(reg(gpioc() + PSOR), CS_BIT);
+}
+
+TEST_F(DspiStall, a_transaction_holds_the_chip_select_across_transfers)
+{
+    unsigned char buf[1] = {0x5Au};
+    reg(gpioc() + PSOR) = 0u;
+    reg(gpioc() + PCOR) = 0u;
+    ASSERT_EQ(kos_spi_begin(&dev_, kos_after(kos_monotonic_now(), kos_ms(100))), 0);
+    EXPECT_EQ(reg(gpioc() + PCOR), CS_BIT) << "asserted by the begin";
+    for (int round = 0; round < 2; round++)
+    {
+        reg(gpioc() + PCOR) = 0u;
+        reg(mmap_k64::DSPI0_BASE + MCR) = 0u;
+        g_rx_reads = 0u;
+        g_rx_on_read = 2u;
+        ASSERT_EQ(transfer_or_die(&dev_, buf, sizeof(buf)), 1);
+        EXPECT_EQ(reg(gpioc() + PCOR), 0u);
+        EXPECT_EQ(reg(gpioc() + PSOR), 0u) << "a transfer inside moves no chip select, round " << round;
+        EXPECT_EQ(reg(mmap_k64::DSPI0_BASE + MCR), 0u) << "and leaves the setting alone";
+    }
+    EXPECT_EQ(kos_spi_end(&dev_), 0);
+    EXPECT_EQ(reg(gpioc() + PSOR), CS_BIT);
 }
 
 // One frame at this pair is more bus clocks than KICKOS_POLL_SPIN_MAX, and a poll costs at least
@@ -396,14 +441,14 @@ TEST_F(DspiStall, an_open_without_the_window_of_its_chip_select_s_port_is_eacces
     EXPECT_EQ(g_enables, 1u) << "the fixture's own open alone";
 }
 
-TEST_F(DspiStall, a_device_opened_at_rate_zero_is_refused_after_another_slot_transferred)
+TEST_F(DspiStall, a_device_opened_at_rate_zero_is_refused_after_another_transferred)
 {
     g_rx_on_read = 1u;
     unsigned char buf[1] = {0x3Cu};
     ASSERT_EQ(transfer_or_die(&dev_, buf, sizeof(buf)), 1);
 
     struct kos_spi_device other;
-    EXPECT_EQ(open_device(&other, &bus_, 0u), -KOS_EINVAL) << "the live CTAR0 holds the other slot's rate";
+    EXPECT_EQ(open_device(&other, &bus_, 0u), -KOS_EINVAL) << "the live CTAR0 holds the other device's rate";
 }
 
 TEST_F(DspiStall, a_device_opened_at_rate_zero_is_refused_before_the_clock_is_asked)
@@ -600,7 +645,7 @@ TEST_F(DspiStall, a_rate_only_the_double_baud_bit_reaches_sets_it)
     ASSERT_EQ(open_device(&d, &bus_, 20000000u), 20000000);
     unsigned char buf[1] = {0x5Au};
     struct kos_bus_seg const seg = {1u, 0u, 0u};
-    (void)kos_spi_transfer(&d, &seg, 1u, buf, 1u);
+    (void)kos_spi_transfer(&d, &seg, 1u, buf, 1u, kos_after(kos_monotonic_now(), kos_ms(100)));
     EXPECT_EQ(reg(bus_.regs + 0x0Cu), d.prog[0]) << "CTAR0 of the transfer";
 }
 
@@ -615,4 +660,32 @@ TEST_F(DspiStall, a_rate_a_single_baud_reaches_keeps_the_even_clock)
     }
     struct kos_spi_device d;
     EXPECT_EQ(open_device(&d, &bus_, 200u), -KOS_ENOTSUP) << "below the slowest pair";
+}
+
+// Every pair of the two tables (RM Table 50-4) with and without DBR, tried one by one.
+TEST_F(DspiStall, the_rate_is_the_fastest_the_dividers_reach_at_or_under_the_request)
+{
+    constexpr uint32_t PBR[] = {2u, 3u, 5u, 7u};
+    constexpr uint32_t BR[] = {2u,   4u,   6u,    8u,    16u,   32u,   64u,    128u,
+                               256u, 512u, 1024u, 2048u, 4096u, 8192u, 16384u, 32768u};
+    for (uint32_t hz = 100u; hz < 70000000u; hz += hz / 53u + 1u)
+    {
+        int32_t best = -KOS_ENOTSUP;
+        for (uint32_t const pbr : PBR)
+        {
+            for (uint32_t const br : BR)
+            {
+                for (uint32_t const mult : {1u, 2u})
+                {
+                    uint32_t const rate = g_clock_hz * mult / (pbr * br);
+                    if (rate <= hz and static_cast<int32_t>(rate) > best)
+                    {
+                        best = static_cast<int32_t>(rate);
+                    }
+                }
+            }
+        }
+        struct kos_spi_device d;
+        ASSERT_EQ(open_device(&d, &bus_, hz), best) << hz;
+    }
 }

@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: CECILL-C
+// Copyright (c) 2026 Philippe Leduc
+//
+// The owner of the two clients of the packaged xmcssc service (selects.h).
+
+#include "selects.h"
+
+#include <stdlib.h>
+
+int main(int, char**)
+{
+    exit(kickos::apps::spi_selects::owner(PROFILE));
+}

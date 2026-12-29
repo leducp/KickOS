@@ -124,6 +124,12 @@ namespace seam
         return kickos::driver::served_endpoint(path);
     }
 
+    kos_cap_t hold_endpoint(kos_self_t const* self, char const* path)
+    {
+        run_as(self);
+        return kickos::driver::hold_endpoint(path);
+    }
+
     kos_cap_t grant_notify(kos_self_t const* self, char const* name)
     {
         run_as(self);

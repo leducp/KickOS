@@ -23,9 +23,6 @@
 
 namespace
 {
-    // The single device on the bench's bus; a slot is per device and stays < KOS_BUS_DEV_MAX.
-    constexpr uint8_t SPI_SLOT = 0u;
-
 #if XMCSSC_LOCAL
     constexpr uint32_t U0C1_WINDOW = 0x200u;
 #endif
@@ -36,16 +33,11 @@ namespace
         // hz = 0 is the only rate this channel accepts: its baud profile is fixed at bring-up
         // and BRG also pins the clock polarity and phase, so kos_spi_device_open reports the
         // rate it read back rather than echoing a request it could not honour.
-        struct kos_spi_device_config dcfg;
+        struct kos_spi_device_config dcfg = {};
         dcfg.hz = 0u;
-        dcfg.slot = SPI_SLOT;
+        dcfg.cs = 0u; // the board row's selo0, held across the frame
         dcfg.mode = 0u; // SPI mode 0, MSB first
         dcfg.word_bits = 8u;
-        dcfg.cs_policy = KOS_BUS_CS_HW; // hardware MSLS/SELO0, held across the frame
-        dcfg.cs_index = 0u;             // SELO0, the channel's only CS line
-        dcfg.rsv[0] = 0u;
-        dcfg.rsv[1] = 0u;
-        dcfg.rsv[2] = 0u;
 
         struct kos_spi_device dev;
         int32_t const hz = kos_spi_device_open(&dev, &bus, &dcfg);
@@ -68,7 +60,8 @@ namespace
             unsigned char buf[8] = {0};
             struct kos_bus_seg seg = {static_cast<uint16_t>(KOS_SPI_XFER_MAX + 1), 0u, 0u};
             int32_t const n =
-                kos_spi_transfer(&dev, &seg, 1u, buf, static_cast<uint32_t>(KOS_SPI_XFER_MAX) + 1u);
+                kos_spi_transfer(&dev, &seg, 1u, buf, static_cast<uint32_t>(KOS_SPI_XFER_MAX) + 1u,
+                                 kickos::apps::spi_loopback::deadline());
             int32_t rc = 0;
             if (n != -KOS_EINVAL)
             {

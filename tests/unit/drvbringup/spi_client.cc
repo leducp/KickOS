@@ -29,10 +29,18 @@ namespace
 
     constexpr char BUS[] = "/dev/spi0";
     constexpr kos_cap_t BUS_EP = 2;
+    // Past 32 bits, so that the wire carries both words of a deadline.
+    constexpr int64_t NOW = 0x500000007;
+    constexpr kos_monotonic_t UNTIL = {NOW + 1000000};
 }
 
 extern "C"
 {
+    int64_t kickos_monotonic_now(void)
+    {
+        return NOW;
+    }
+
     int32_t kos_call(kos_cap_t ep, void* buf, size_t len, size_t, kos_monotonic_t)
     {
         g_calls++;
@@ -52,6 +60,11 @@ int32_t kickos::driver::served_endpoint(char const* path)
         return static_cast<int32_t>(BUS_EP);
     }
     return -KOS_ENOENT;
+}
+
+kos_cap_t kickos::driver::hold_endpoint(char const*)
+{
+    return KOS_CAP_NONE;
 }
 
 namespace
@@ -79,7 +92,7 @@ namespace
             unsigned char buf[8] = {};
             struct kos_bus_seg seg = {};
             seg.len = static_cast<uint16_t>(len);
-            return kos_spi_transfer(&dev, &seg, 1u, buf, len);
+            return kos_spi_transfer(&dev, &seg, 1u, buf, len, UNTIL);
         }
     };
 
@@ -104,42 +117,39 @@ namespace
         return out;
     }
 
+    // The rate asked and not the one answered, so that the service derives the same divider each time.
+    void expect_setting(struct kos_bus_req const& req)
+    {
+        EXPECT_EQ(req.hz, 1234567u);
+        EXPECT_EQ(req.addr, 0u);
+        EXPECT_EQ(req.mode, KOS_BUS_MODE_CPHA | KOS_BUS_MODE_LSB_FIRST);
+        EXPECT_EQ(req.word_bits, 7u);
+    }
+
     TEST(SpiProxy, the_requests_carry_what_the_caller_asked)
     {
         Proxy p;
         reply(4u, static_cast<int32_t>(sizeof(struct kos_bus_rsp) + 4u));
         struct kos_spi_device_config cfg = {};
         cfg.hz = 1234567u;
-        cfg.slot = 3u;
+        cfg.cs = 3u;
         cfg.mode = KOS_BUS_MODE_CPHA | KOS_BUS_MODE_LSB_FIRST;
         cfg.word_bits = 7u;
-        cfg.cs_policy = KOS_BUS_CS_GPIO;
-        cfg.cs_index = 5u;
         ASSERT_EQ(kos_spi_device_open(&p.dev, &p.bus, &cfg), 1000000);
         EXPECT_EQ(g_ep, BUS_EP);
-        ASSERT_EQ(g_request.size(), sizeof(struct kos_bus_req) + sizeof(struct kos_bus_cfg));
+        ASSERT_EQ(g_request.size(), sizeof(struct kos_bus_req));
         struct kos_bus_req req = sent<struct kos_bus_req>(0u);
         EXPECT_EQ(req.proto, KOS_BUS_SPI);
         EXPECT_EQ(req.op, KOS_BUS_OP_CONFIG);
         EXPECT_EQ(req.device, 3u);
         EXPECT_EQ(req.nseg, 0u);
-        EXPECT_EQ(req.region_cap, -1);
-        EXPECT_EQ(req.offset, 0u);
-        struct kos_bus_cfg const wire = sent<struct kos_bus_cfg>(sizeof(req));
-        EXPECT_EQ(wire.hz, 1234567u);
-        EXPECT_EQ(wire.addr, 0u);
-        EXPECT_EQ(wire.mode, KOS_BUS_MODE_CPHA | KOS_BUS_MODE_LSB_FIRST);
-        EXPECT_EQ(wire.word_bits, 7u);
-        EXPECT_EQ(wire.cs_policy, KOS_BUS_CS_GPIO);
-        EXPECT_EQ(wire.cs_index, 5u);
-        EXPECT_EQ(wire.rsv[0], 0u);
-        EXPECT_EQ(wire.rsv[1], 0u);
+        expect_setting(req);
 
         reply(5u, static_cast<int32_t>(sizeof(struct kos_bus_rsp) + 5u));
         unsigned char buf[5] = {0x11u, 0x22u, 0x33u, 0x44u, 0x55u};
         std::vector<unsigned char> const payload(buf, buf + sizeof(buf));
         struct kos_bus_seg const seg[] = {{3u, 0u, 0u}, {2u, 0u, 0u}};
-        ASSERT_EQ(kos_spi_transfer(&p.dev, seg, 2u, buf, sizeof(buf)), 5);
+        ASSERT_EQ(kos_spi_transfer(&p.dev, seg, 2u, buf, sizeof(buf), UNTIL), 5);
         EXPECT_EQ(g_ep, BUS_EP);
         size_t const data = sizeof(struct kos_bus_req) + sizeof(seg);
         ASSERT_EQ(g_request.size(), data + sizeof(buf));
@@ -148,8 +158,9 @@ namespace
         EXPECT_EQ(req.op, KOS_BUS_OP_XFER);
         EXPECT_EQ(req.device, 3u);
         EXPECT_EQ(req.nseg, 2u);
-        EXPECT_EQ(req.region_cap, -1);
-        EXPECT_EQ(req.offset, 0u);
+        expect_setting(req);
+        EXPECT_EQ(req.until_lo, static_cast<uint32_t>(UNTIL.ns));
+        EXPECT_EQ(req.until_hi, 5u);
         EXPECT_EQ(sent<struct kos_bus_seg>(sizeof(req)).len, 3u);
         EXPECT_EQ(sent<struct kos_bus_seg>(sizeof(req) + sizeof(seg[0])).len, 2u);
         EXPECT_EQ(std::vector<unsigned char>(g_request.begin() + static_cast<long>(data), g_request.end()), payload);
@@ -173,13 +184,10 @@ namespace
         Proxy p;
         reply(4u, static_cast<int32_t>(sizeof(struct kos_bus_rsp) + 4u));
         uint32_t const calls = g_calls;
-        for (unsigned i = 0u; i < 3u; i++)
-        {
-            struct kos_spi_device_config cfg = {};
-            cfg.hz = 1000000u;
-            cfg.rsv[i] = 1u;
-            EXPECT_EQ(kos_spi_device_open(&p.dev, &p.bus, &cfg), -KOS_EINVAL);
-        }
+        struct kos_spi_device_config cfg = {};
+        cfg.hz = 1000000u;
+        cfg.rsv = 1u;
+        EXPECT_EQ(kos_spi_device_open(&p.dev, &p.bus, &cfg), -KOS_EINVAL);
         EXPECT_EQ(p.transfer(KOS_SPI_XFER_MAX + 1u), -KOS_EINVAL);
         EXPECT_EQ(g_calls, calls);
     }
