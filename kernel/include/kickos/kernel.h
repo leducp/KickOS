@@ -70,9 +70,6 @@ namespace kickos
     // A thread ended inside its record or its kernel console write never reaches their ends: its
     // open record is dropped, its line and its chip-writer bracket left.
     void kconsole_slain(void);
-    // The wild-stack refusal kickos_fault_contain_wild_stack made of `t`, as its record; nothing
-    // for a thread it did not contain. Thread context, no lock held.
-    void fault_contained_print(Thread const* t);
 
     // Whether a live thread holds the console's registers. Caller holds IrqLock.
     bool console_window_held(void);

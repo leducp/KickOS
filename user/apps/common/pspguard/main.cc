@@ -37,8 +37,10 @@
 //      lazy save the switcher's own FP push fires would write them. Refusal PendSV.
 //  10  a basic frame that crosses stack_hi, its PC and xPSR words above it in a granted pad,
 //      where the switch-in's handler-mode scrub would write them. Refusal PendSV.
-// On such a core modes 0, 1, 4 and 6 die by STKOF instead, and the wild thread is the entry of a
-// program of its own (the same file, KICKOS_PSPGUARD_PEER) so that the fault ends it and not main.
+// On such a core modes 0, 1, 4 and 6 die by STKOF instead.
+//
+// The refusal ends the wild thread's whole task, so that thread is the entry of a program of its
+// own (the same file, KICKOS_PSPGUARD_PEER), and main outlives it.
 //
 // Modes 0, 1, 3, 4, 6, 9 and 10 provoke the switch with a HIGHER-priority ticker, not a fault,
 // the store under test being the SWITCHER's; the ticker's counter advancing separates "PendSV
@@ -73,15 +75,13 @@
 #else
 #define PG_SPLIM 0
 #endif
-// The wild thread is the entry thread of a program of its own on a core with a stack limit, which
-// KICKOS_PSPGUARD_PEER builds from this file, and a thread of main's task elsewhere.
+// The wild thread's program, which KICKOS_PSPGUARD_PEER builds from this file.
 #ifndef KICKOS_PSPGUARD_PEER
 #define KICKOS_PSPGUARD_PEER 0
 #endif
 #ifndef KICKOS_PSPGUARD_PEER_NAME
 #error "KICKOS_PSPGUARD_PEER_NAME must be set by this app's CMakeLists"
 #endif
-#define PG_WILD_HERE (!PG_SPLIM || KICKOS_PSPGUARD_PEER || KICKOS_PSPGUARD_MODE == 8)
 #if KICKOS_PSPGUARD_MODE == 7 && !PG_SPLIM
 #error "pspguard mode 7 needs a stack limit register for the SVC entry to violate"
 #endif
@@ -275,11 +275,9 @@ namespace
     };
 #if KICKOS_PSPGUARD_MODE == 6
     Arm g_arm = {0, 0, 0, 0, 0};
-#if PG_SPLIM
     // The wild program's arm: a block main reserves and grants it, and reads back once it is dead.
     constexpr uint32_t ARM_BLOCK_BYTES = 32;
     static_assert(sizeof(Arm) <= ARM_BLOCK_BYTES, "the arm must fit the block the peer is granted");
-#endif
 #else
     Arm g_arm = {0, 0, 0};
 #endif
@@ -288,7 +286,7 @@ namespace
     // own failure instead of hanging the runner out to the ctest timeout.
     constexpr uint32_t SPIN_LIMIT = 20000000u;
 
-#if PG_WILD_HERE && KICKOS_PSPGUARD_MODE != 2 && KICKOS_PSPGUARD_MODE != 5 \
+#if KICKOS_PSPGUARD_PEER && KICKOS_PSPGUARD_MODE != 2 && KICKOS_PSPGUARD_MODE != 5 \
     && KICKOS_PSPGUARD_MODE != 7 && KICKOS_PSPGUARD_MODE != 8
     volatile uint32_t g_ticks = 0;
 
@@ -356,7 +354,7 @@ namespace
     }
 #endif
 
-#if PG_WILD_HERE
+#if KICKOS_PSPGUARD_PEER
     void wild(void* arg)
     {
         Arm const* const a = static_cast<Arm const*>(arg);
@@ -592,7 +590,8 @@ int main(int argc, char** argv)
     arm->stack_hi = (reinterpret_cast<uintptr_t>(argv) - 3u * sizeof(uintptr_t)) & ~uintptr_t{7};
     arm->target = arm->stack_hi + ABOVE_HI;
 #endif
-#if KICKOS_PSPGUARD_MODE != 2 && KICKOS_PSPGUARD_MODE != 5 && KICKOS_PSPGUARD_MODE != 7
+#if KICKOS_PSPGUARD_MODE != 2 && KICKOS_PSPGUARD_MODE != 5 && KICKOS_PSPGUARD_MODE != 7 \
+    && KICKOS_PSPGUARD_MODE != 8
     kos::thread::Handle const tk = kos::thread::create(ticker, nullptr, "ticker", 20);
     if (not tk.valid())
     {
@@ -603,7 +602,49 @@ int main(int argc, char** argv)
     wild(arm);
     return 0;
 }
-#elif KICKOS_PSPGUARD_MODE == 8
+#else
+namespace
+{
+    // Starts the wild thread's program on `st`, with `mem` as its block, and waits until its task
+    // is dead. False, having said so, where it did not start or did not end as a fault.
+    bool run_wild(void* st, void* mem, uint32_t mem_size)
+    {
+        char arg_text[4][24];
+        ksnprintf(arg_text[0], sizeof(arg_text[0]), "%p", reinterpret_cast<void*>(g_arm.stack_lo));
+        ksnprintf(arg_text[1], sizeof(arg_text[1]), "%p", reinterpret_cast<void*>(g_arm.stack_hi));
+        ksnprintf(arg_text[2], sizeof(arg_text[2]), "%p", reinterpret_cast<void*>(g_arm.target));
+        ksnprintf(arg_text[3], sizeof(arg_text[3]), "%p", mem);
+        char const* const argv[] = {"wild", arg_text[0], arg_text[1], arg_text[2], arg_text[3],
+                                    nullptr};
+        kos_task_params params = {};
+        params.argv = argv;
+        params.block = mem;
+        params.size = mem_size;
+        params.stack = st;
+        params.stack_size = STACK_BYTES;
+        kos_task_t victim = KOS_TASK_NONE;
+        if (kickos::apps::create_peer(KICKOS_PSPGUARD_PEER_NAME, params, &victim) != 0)
+        {
+            kos::print("[pspguard] ERROR: wild spawn refused\n");
+            return false;
+        }
+        int status = 0;
+        while (kickos::apps::wait_dead(victim, &status, std::chrono::seconds{1}) == -KOS_ETIMEDOUT)
+        {
+        }
+        (void)kos_task_slay(victim);
+#if KICKOS_PSPGUARD_MODE != 5
+        if (status != KOS_EXIT_FAULT)
+        {
+            kos::print("[pspguard] ERROR: the wild thread's task did not end as a fault\n");
+            return false;
+        }
+#endif
+        return true;
+    }
+}
+
+#if KICKOS_PSPGUARD_MODE == 8
 namespace
 {
     // Masked except while the waker sits in its wait, so nothing on the board fires it. The
@@ -643,8 +684,8 @@ int main(int, char**)
         st = blk_b;
         landing = blk_a;
     }
-    kos_window pad = {reinterpret_cast<uintptr_t>(landing), STACK_BYTES, KOS_WINDOW_MEMORY, 0};
-    uint16_t const pad_count = 1;
+    void* const mem = landing;
+    uint32_t const mem_size = STACK_BYTES;
 #else
     void* const st = kos_ram_alloc(STACK_BYTES);
     if (st == nullptr)
@@ -652,14 +693,13 @@ int main(int, char**)
         kos::print("[pspguard] ERROR: arena ram_alloc refused (main AUTH_MEMORY seat?)\n");
         return 1;
     }
-    kos_window const* const pad_list = nullptr;
-    uint16_t const pad_count = 0;
+    void* const mem = nullptr;
+    uint32_t const mem_size = 0;
 #endif
     g_arm.stack_lo =
         reinterpret_cast<uintptr_t>(st) + reinterpret_cast<uintptr_t>(__kickos_tls_carve);
     g_arm.stack_hi = reinterpret_cast<uintptr_t>(st) + STACK_BYTES;
 #if defined(PG_SVC_ABOVE)
-    kos_window const* const pad_list = &pad;
     g_arm.target = reinterpret_cast<uintptr_t>(landing) + STACK_BYTES;
 #else
     g_arm.target = g_arm.stack_lo + SP_OFFSET;
@@ -689,16 +729,10 @@ int main(int, char**)
     char msg[96];
     ksnprintf(msg, sizeof(msg), "[pspguard] [race] waker parked on line %d\n", RACE_LINE);
     kos::print(msg);
-    kos::thread::Handle const w =
-        kos::thread::create(wild, &g_arm, "wild", 10, KOS_POLICY_FIFO, std::chrono::nanoseconds{0},
-                            st, STACK_BYTES, pad_list, pad_count);
-    if (not w.valid())
+    if (not run_wild(st, mem, mem_size))
     {
-        kos::print("[pspguard] ERROR: wild spawn refused\n");
         return 1;
     }
-    int wild_status = 0;
-    (void)w.join(&wild_status);
     // Read before the raise below, which would otherwise answer the question it settles.
     uint32_t const woke_by_then = g_woke;
     if (woke_by_then == 0u)
@@ -721,28 +755,13 @@ int main(int, char**)
         kos::print("[pspguard] [race] INTACT: the line taken during the refusal woke the waker "
                    "before the wild thread was gone\n");
     }
-    if (wild_status != KOS_EXIT_FAULT)
-    {
-        kos::print("[pspguard] ERROR: the wild thread did not end as a fault\n");
-        return 1;
-    }
-    kos::print("[pspguard] contained: the wild thread was slain and main outlived it\n");
+    kos::print("[pspguard] contained: the wild thread's task ended and main outlived it\n");
     return 0;
 }
 #else
 int main(int, char**)
 {
-#if KICKOS_PSPGUARD_MODE == 10 && !PG_SPLIM
-    // ONE block, so the pad lies directly above the stack: the frame's top words land in it.
-    void* const blk = kos_ram_alloc(2u * STACK_BYTES);
-    if (blk == nullptr)
-    {
-        kos::print("[pspguard] ERROR: arena ram_alloc refused the stack and its pad\n");
-        return 1;
-    }
-    void* const st = blk;
-    void* const landing = static_cast<char*>(blk) + STACK_BYTES;
-#elif KICKOS_PSPGUARD_MODE == 3 || KICKOS_PSPGUARD_MODE == 4 || defined(PG_SVC_ABOVE)
+#if KICKOS_PSPGUARD_MODE == 3 || KICKOS_PSPGUARD_MODE == 4 || defined(PG_SVC_ABOVE)
     // Allocation order does not place a block: the arena fills an earlier alignment run-up
     // first. The stack and its landing pad are told apart by address.
     void* const blk_a = kos_ram_alloc(STACK_BYTES);
@@ -779,23 +798,19 @@ int main(int, char**)
     g_arm.stack_hi = reinterpret_cast<uintptr_t>(st) + STACK_BYTES;
 
     // Granted, so hardware stacking into the pad SUCCEEDS and the push below it is refused: the
-    // wild thread's own window, or the peer's block.
+    // peer's block.
     void* mem = nullptr;
     uint32_t mem_size = 0;
 #if KICKOS_PSPGUARD_MODE == 3 || KICKOS_PSPGUARD_MODE == 4 || defined(PG_SVC_ABOVE)
     mem = landing;
     mem_size = STACK_BYTES;
     g_arm.target = reinterpret_cast<uintptr_t>(landing) + STACK_BYTES;
-#elif KICKOS_PSPGUARD_MODE == 10 && !PG_SPLIM
-    mem = landing;
-    mem_size = STACK_BYTES;
-    g_arm.target = g_arm.stack_hi + ABOVE_HI;
 #elif KICKOS_PSPGUARD_MODE == 9 || KICKOS_PSPGUARD_MODE == 10
     g_arm.target = g_arm.stack_hi + ABOVE_HI;
 #else
     g_arm.target = g_arm.stack_lo + SP_OFFSET;
 #endif
-#if KICKOS_PSPGUARD_MODE == 6 and PG_SPLIM
+#if KICKOS_PSPGUARD_MODE == 6
     mem = kos_ram_alloc(ARM_BLOCK_BYTES);
     if (mem == nullptr)
     {
@@ -810,68 +825,14 @@ int main(int, char**)
         kos::print("[pspguard] ERROR: no arm target computed\n");
         return 1;
     }
-#if !PG_SPLIM && KICKOS_PSPGUARD_MODE != 2 && KICKOS_PSPGUARD_MODE != 5 && KICKOS_PSPGUARD_MODE != 7
-    kos::thread::Handle const tk = kos::thread::create(ticker, nullptr, "ticker", 20);
-    if (not tk.valid())
+    if (not run_wild(st, mem, mem_size))
     {
-        kos::print("[pspguard] ERROR: ticker spawn refused\n");
         return 1;
     }
-#endif
-#if PG_SPLIM
-    char arg_text[4][24];
-    ksnprintf(arg_text[0], sizeof(arg_text[0]), "%p", reinterpret_cast<void*>(g_arm.stack_lo));
-    ksnprintf(arg_text[1], sizeof(arg_text[1]), "%p", reinterpret_cast<void*>(g_arm.stack_hi));
-    ksnprintf(arg_text[2], sizeof(arg_text[2]), "%p", reinterpret_cast<void*>(g_arm.target));
-#if KICKOS_PSPGUARD_MODE == 6
-    ksnprintf(arg_text[3], sizeof(arg_text[3]), "%p", mem);
-    char const* const argv[] = {"wild", arg_text[0], arg_text[1], arg_text[2], arg_text[3],
-                                nullptr};
-#else
-    char const* const argv[] = {"wild", arg_text[0], arg_text[1], arg_text[2], nullptr};
-#endif
-    kos_task_params params = {};
-    params.argv = argv;
-    params.block = mem;
-    params.size = mem_size;
-    params.stack = st;
-    params.stack_size = STACK_BYTES;
-    kos_task_t victim = KOS_TASK_NONE;
-    if (kickos::apps::create_peer(KICKOS_PSPGUARD_PEER_NAME, params, &victim) != 0)
-    {
-        kos::print("[pspguard] ERROR: wild spawn refused\n");
-        return 1;
-    }
-    int wild_status = 0;
-    while (kickos::apps::wait_dead(victim, &wild_status, std::chrono::seconds{1}) == -KOS_ETIMEDOUT)
-    {
-    }
-    (void)kos_task_slay(victim);
 #if KICKOS_PSPGUARD_MODE == 6
     Arm volatile const* const back = static_cast<Arm volatile const*>(mem);
     g_arm.canary_at = back->canary_at;
     g_arm.canary_was = back->canary_was;
-#endif
-#else
-    kos_window pad = {};
-    pad.base = reinterpret_cast<uintptr_t>(mem);
-    pad.size = mem_size;
-    pad.kind = KOS_WINDOW_MEMORY;
-    uint16_t pad_count = 0;
-    if (mem != nullptr)
-    {
-        pad_count = 1;
-    }
-    kos::thread::Handle const w =
-        kos::thread::create(wild, &g_arm, "wild", 10, KOS_POLICY_FIFO, std::chrono::nanoseconds{0},
-                            st, STACK_BYTES, &pad, pad_count);
-    if (not w.valid())
-    {
-        kos::print("[pspguard] ERROR: wild spawn refused\n");
-        return 1;
-    }
-    int wild_status = 0;
-    (void)w.join(&wild_status);
 #endif
 #if KICKOS_PSPGUARD_MODE == 5
     // Reached only because the trap was ACCEPTED: a refusal that is not contained ends the
@@ -879,7 +840,7 @@ int main(int, char**)
     return 0;
 #else
 #if KICKOS_PSPGUARD_MODE == 1
-    // THE INNOCENT FP THREAD, spawned only once the join above says containment is done, so
+    // THE INNOCENT FP THREAD, spawned only once the wait above says the wild task is dead, so
     // the ordering is main's and not a race. It is granted the dead thread's stack as its
     // DOMAIN region because that is the one way to read the reservation: main has no grant on
     // it and faults (MMFSR DACCVIOL), the wild thread that owned it is gone, and the
@@ -915,17 +876,12 @@ int main(int, char**)
     }
     kos::print("[pspguard] [kcanary] INTACT: the block leg refused the PSP before the save\n");
 #endif
-    // MAIN OUTLIVING THE REFUSAL IS THE CLAIM, and the join is what carries it: the wild
-    // thread reached its death point instead of the whole system reaching one. That the
-    // thread died SLAIN and not by returning normally is the wild arm's own verdicts, none of
-    // which reached the wire. A backend that does not contain never gets here at all.
-    if (wild_status != KOS_EXIT_FAULT)
-    {
-        kos::print("[pspguard] ERROR: the wild thread did not end as a fault\n");
-        return 1;
-    }
-    kos::print("[pspguard] contained: the wild thread was slain and main outlived it\n");
+    // MAIN OUTLIVING THE REFUSAL IS THE CLAIM: the refusal cost the wild thread's task and not the
+    // system. That the task ended as a fault is run_wild's to check, and that nothing accepted the
+    // PSP is the wild arm's own verdicts, none of which reached the wire.
+    kos::print("[pspguard] contained: the wild thread's task ended and main outlived it\n");
     return 0;
 #endif
 }
+#endif
 #endif

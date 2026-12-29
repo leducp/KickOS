@@ -860,9 +860,6 @@ tests/integration/check_faultsurvive.sh;wildspin;rxv3;contained|faultsurvive-rx-
 tests/integration/check_faultsurvive.sh;wildspin;rxv3;contained|faultsurvive-rx-wildspin.capture||usp|drop|USP=|
 tests/integration/check_faultsurvive.sh;wildspin;rxv3;contained|faultsurvive-rx-wildspin.capture||redirected|after|[fs] worker about to fault|=== THREAD FAULT === thread 'fs_wild' killed, system continues
 tests/integration/check_faultsurvive.sh;wildspin;rxv3;contained|faultsurvive-rx-wildspin.capture||error|after|[fs] worker about to fault|[fs] ERROR: worker did not fault
-tests/integration/check_faultsurvive.sh;wildspin;rxv3;contained|faultsurvive-rx-wildspin.capture||gone|drop|[fs] [wildspin] the spinner is gone|
-tests/integration/check_faultsurvive.sh;wildspin;rxv3;contained|faultsurvive-rx-wildspin.capture||order|order|=== RX CONTAINED|[fs] [wildspin] the spinner is gone
-tests/integration/check_faultsurvive.sh;wildspin;rxv3;contained|faultsurvive-rx-wildspin.capture||order|order|[fs] [wildspin] the spinner is gone|[fs] survivor ran
 tests/integration/check_faultsurvive.sh;swtrap;rxv3;killed|faultsurvive-rx-swtrap.capture||reached|drop|[fs] worker about to fault|
 tests/integration/check_faultsurvive.sh;swtrap;rxv3;killed|faultsurvive-rx-swtrap.capture||killed|drop|=== THREAD FAULT|
 tests/integration/check_faultsurvive.sh;swtrap;rxv3;killed|faultsurvive-rx-swtrap.capture||killed|last-drop|=== THREAD FAULT|

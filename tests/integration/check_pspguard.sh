@@ -9,8 +9,8 @@
 # that never reached the arm otherwise reads the same as one whose PSP was accepted.
 #
 # <outcome> IS WHAT THE REFUSAL COSTS, and it is carried by the caller because it is a per-
-# backend fact and not something to sniff: `contained` says the offending thread alone dies
-# and main outlives it, `terminated` says the whole system ends. A backend gaining containment
+# backend fact and not something to sniff: `contained` says the offending thread's task alone
+# ends and main, another task, outlives it, `terminated` says the whole system ends. A backend gaining containment
 # changes its call site, so this gate never silently accepts the weaker outcome.
 #
 # MODE 5 IS THE OPPOSITE CLAIM and has its own clause set below. Its PSP is parked with
@@ -244,11 +244,11 @@ if [ "$mode" = 8 ]; then
     fi
 fi
 
-contained="\[pspguard\] contained: the wild thread was slain and main outlived it"
+contained="\[pspguard\] contained: the wild thread's task ended and main outlived it"
 if [ "$outcome" = contained ] || [ "$outcome" = stkof ]; then
     if ! has "$contained"; then
         fail "the refusal was not contained: main never ran again, so the whole system paid
-    for one thread's pointer"
+    for one task's pointer"
     fi
     if [ "$RC" -ne 0 ]; then
         fail "main outlived the refusal and the image still exited $RC"

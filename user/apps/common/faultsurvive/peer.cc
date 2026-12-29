@@ -498,9 +498,9 @@ namespace
         __builtin_unreachable();
     }
 
-    // Containment slays the spinner alone, so this thread outlives it and joins it. Each join
-    // deadline is a wake that preempts the spinner.
-    bool wildspin()
+    // The refusal ends the whole task, so no join here ever answers 0. Each join deadline is a wake
+    // that preempts the spinner.
+    void wildspin()
     {
         kos_thread_params p = {};
         p.entry = wild_spin;
@@ -509,38 +509,20 @@ namespace
         p.policy = KOS_POLICY_FIFO;
         kos_thread_t spinner = KOS_THREAD_NONE;
         int rc = kos_thread_create(&p, &spinner);
+        char line[64];
         if (rc != 0)
         {
-            char line[64];
             ksnprintf(line, sizeof(line), "[fs] ERROR: the spinner was refused (%d)\n", rc);
             kos::print(line);
-            return false;
+            return;
         }
-        int status = 0;
-        for (uint64_t i = 0; i < FS_WILD_WAKES; i++)
+        rc = -KOS_ETIMEDOUT;
+        for (uint64_t i = 0; i < FS_WILD_WAKES and rc == -KOS_ETIMEDOUT; i++)
         {
-            rc = kos_thread_join(spinner, &status, kos_after(kos_monotonic_now(), kos_ms(1)));
-            if (rc == 0 and status != KOS_EXIT_FAULT)
-            {
-                char line[64];
-                ksnprintf(line, sizeof(line), "[fs] ERROR: the spinner ended with %d\n", status);
-                kos::print(line);
-                return true;
-            }
-            if (rc == 0)
-            {
-                kos::print("[fs] [wildspin] the spinner is gone, its task runs on\n");
-                return true;
-            }
-            if (rc != -KOS_ETIMEDOUT)
-            {
-                char line[64];
-                ksnprintf(line, sizeof(line), "[fs] ERROR: the spinner's join failed (%d)\n", rc);
-                kos::print(line);
-                return false;
-            }
+            rc = kos_thread_join(spinner, nullptr, kos_after(kos_monotonic_now(), kos_ms(1)));
         }
-        return false;
+        ksnprintf(line, sizeof(line), "[fs] ERROR: the faulter runs on, its join says %d\n", rc);
+        kos::print(line);
     }
 #endif
 
@@ -720,10 +702,7 @@ namespace
 #elif KICKOS_FS_MODE == 12
         forge();
 #elif KICKOS_FS_MODE == 13
-        if (wildspin())
-        {
-            return;
-        }
+        wildspin();
 #else
         KOS_TRAP_ILLEGAL();
 #endif

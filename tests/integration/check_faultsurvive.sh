@@ -5,7 +5,7 @@
 # Fault-isolation witness. One arm per image: survive and lowedge keep the system up, and the
 # refusal arms turn on what a REFUSED sp costs, which <outcome> carries.
 #
-# Where the TRAP ENTRY refuses the sp, it contains the offending thread and the system runs on
+# Where the TRAP ENTRY refuses the sp, the thread's task ends and the system runs on
 # (`contained`). Where the fault path meets it instead, the kill rests on registers alone and
 # reads nothing of the frame, so the thread's task dies and the system runs on (`killed`). On
 # rv32imac all four arms enter through trap_entry; on the ARM backends the hardware or the MPU
@@ -119,8 +119,8 @@
 # `wildspin' (faultsurvive_wildspin, KICKOS_FS_MODE 13, rxv3): a thread of the faulter points its
 # USP just above a word of main's and spins until preempted, so the SWINT switcher meets the USP
 # with no syscall or fault before it. Judged as kwrite: a contained refusal by the bounds leg and
-# main's word intact. Containment slays that thread alone, so the faulter must also report it
-# gone between the refusal and main's line.
+# main's word intact. The refusal ends the thread's whole task, so the faulter, its entry and joined
+# on it, prints an ERROR where it runs on, and main one where the task did not end as a fault.
 #
 # `mppforge' (faultsurvive_mppforge, KICKOS_FS_MODE 12, rv32imac): the faulter plants MPP=M in
 # every frame of a READY child it finds on a block it can write, then lets the child run. The
@@ -590,20 +590,10 @@ case "$arm" in
             survived="$(line_of "\[fs\] survivor ran after the fault")"
             if [ -z "$survived" ]; then
                 cfail survived "$arm: the refusal ended the system, so the whole image paid for one
-    thread's sp"
+    task's sp"
             fi
             if [ "$survived" -le "$refused" ]; then
                 cfail order "$arm: main's line is at $survived, not after the refusal at $refused"
-            fi
-            if [ "$arm" = wildspin ]; then
-                gone="$(line_of "\[fs\] \[wildspin\] the spinner is gone")"
-                if [ -z "$gone" ]; then
-                    cfail gone "wildspin: the faulter never saw its spinner end"
-                fi
-                if [ "$gone" -le "$refused" ] || [ "$gone" -ge "$survived" ]; then
-                    cfail order "wildspin: the spinner's end at $gone is not between the refusal at
-    $refused and main's line at $survived"
-                fi
             fi
             # A missing verdict is main reaching the readback and printing neither, the silent
             # arm this pair exists to refuse.

@@ -1359,15 +1359,10 @@ extern "C" void kickos_thread_slay_exit(void* arg)
                   or kickos_fault_frame_on_kernel_stack(__builtin_stack_address(), 0));
 #endif
     ::kickos::kconsole_slain();
-    if (::kickos::sched::current()->fault_deferred != 0)
+    ::kickos::Thread const* const c = ::kickos::sched::current();
+    if (c->fault_deferred != 0 or c->wild_stack_contained != 0)
     {
         kickos_thread_fault_exit();
     }
-    ::kickos::fault_contained_print(::kickos::sched::current());
-    int status = KOS_EXIT_CANCELLED;
-    if (::kickos::sched::current()->slain_by_fault != 0)
-    {
-        status = KOS_EXIT_FAULT;
-    }
-    ::kickos::sched::exit_current(status, ::kickos::sched::EXIT_RETURN);
+    ::kickos::sched::exit_current(KOS_EXIT_CANCELLED, ::kickos::sched::EXIT_RETURN);
 }

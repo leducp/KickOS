@@ -203,9 +203,26 @@ namespace kickos
                 join_task(victim, t);
                 victim->task_role = TASK_ROLE_ENTRY;
                 ASSERT_NO_FATAL_FAILURE(wild_stack_exit(victim));
-                EXPECT_EQ(victim->ipc.exit_status, KOS_EXIT_FAULT) << "what a join answers";
                 EXPECT_TRUE(task_ended(t));
                 EXPECT_EQ(t->exit_status, KOS_EXIT_FAULT);
+            }
+
+            // As any fault of a member does: its siblings are slain, the entry included.
+            TEST_F(FaultRecordPc, a_contained_wild_stack_of_a_worker_ends_its_whole_task)
+            {
+                seat_victim();
+                Thread* const victim = kernel().current(kickos_kernel_core());
+                Task* const t = task(0);
+                join_task(victim, t);
+                join_task(g_peer, t);
+                g_peer->task_role = TASK_ROLE_ENTRY;
+                ASSERT_NE(kickos_fault_contain_wild_stack(&victim->ctx, "wild", "SP", 0x10u), nullptr);
+                EXPECT_FALSE(task_ended(t)) << "the task ended inside the trap";
+                EXPECT_EQ(g_peer->cancel_kind, CANCEL_NONE);
+                run_noreturn(slay_exit);
+                EXPECT_TRUE(task_ended(t));
+                EXPECT_EQ(t->exit_status, KOS_EXIT_FAULT);
+                EXPECT_EQ(g_peer->cancel_kind, CANCEL_SLAY) << "a sibling outlived the fault";
             }
 
             // The cancel came first, as with any other fault of a cancelled thread.
@@ -218,8 +235,23 @@ namespace kickos
                 victim->task_role = TASK_ROLE_ENTRY;
                 victim->cancel_kind = CANCEL_KILL;
                 ASSERT_NO_FATAL_FAILURE(wild_stack_exit(victim));
-                EXPECT_EQ(victim->ipc.exit_status, KOS_EXIT_CANCELLED);
+                EXPECT_TRUE(task_ended(t));
                 EXPECT_EQ(t->exit_status, KOS_EXIT_CANCELLED);
+            }
+
+            TEST_F(FaultRecordPc, a_cancelled_worker_with_a_wild_stack_still_ends_its_task)
+            {
+                seat_victim();
+                Thread* const victim = kernel().current(kickos_kernel_core());
+                Task* const t = task(0);
+                join_task(victim, t);
+                join_task(g_peer, t);
+                g_peer->task_role = TASK_ROLE_ENTRY;
+                victim->cancel_kind = CANCEL_KILL;
+                ASSERT_NO_FATAL_FAILURE(wild_stack_exit(victim));
+                EXPECT_TRUE(task_ended(t));
+                EXPECT_EQ(t->exit_status, KOS_EXIT_CANCELLED);
+                EXPECT_EQ(g_peer->cancel_kind, CANCEL_SLAY);
             }
 #endif
 

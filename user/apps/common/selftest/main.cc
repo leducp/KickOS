@@ -9132,15 +9132,14 @@ namespace
         *static_cast<volatile uint32_t*>(g_txs.absent) = 1u;
         kos_exit(TX_SIBLING_EXIT); // unreachable: the store faults
     }
-    int tx_entry_waits(char const* absent) // caps: E(SIGNAL | TRANSFER)@0
+    int tx_entry_waits(void (*faults)(void*)) // caps: E(SIGNAL | TRANSFER)@0
     {
         peer_seat(10, TX_ONE_CORE);
-        g_txs.absent = reinterpret_cast<void*>(peer_word(absent));
         kos_cap_grant const caps[] = {{child_cap(0), KOS_CAP_SIGNAL}};
         (void)kos::thread::create(tx_spins_marked, nullptr, "txs", KICKOS_PRIO_MIN,
                                   KOS_POLICY_FIFO, 0ns, nullptr, 0, nullptr, 0, nullptr, 0, 0,
                                   nullptr, TX_ONE_CORE);
-        (void)kos::thread::create(tx_touches_once_spinning, nullptr, "txf", 9, KOS_POLICY_FIFO, 0ns,
+        (void)kos::thread::create(faults, nullptr, "txf", 9, KOS_POLICY_FIFO, 0ns,
                                   nullptr, 0, nullptr, 0, caps, 1, 0, nullptr, TX_ONE_CORE);
         // nothing posts it, and the sibling's fault slays this thread in it
         kos_sem_wait(&g_tx_never, KOS_NEVER);
@@ -9148,6 +9147,31 @@ namespace
         (void)kos_send(child_cap(0), &woke, 1, after_us(TX_WAIT_US));
         return TX_ENTRY_EXIT;
     }
+    int tx_member_touches(char const* absent) // caps: E(SIGNAL | TRANSFER)@0
+    {
+        g_txs.absent = reinterpret_cast<void*>(peer_word(absent));
+        return tx_entry_waits(tx_touches_once_spinning);
+    }
+#if KICKOS_SELFTEST_WILD_SP
+    // Off the thread's stack and inside the task's own data, so an entry that stacks a frame there
+    // completes and the kernel's own test of the stack pointer is what refuses it.
+    alignas(16) volatile unsigned char g_tx_off_stack[128];
+    void tx_goes_wild_once_spinning(void*) // caps: E(SIGNAL)@0
+    {
+        tx_spun_send();
+        uintptr_t const top = reinterpret_cast<uintptr_t>(&g_tx_off_stack[sizeof(g_tx_off_stack)]);
+        // The syscall is KOS_SYS_MONOTONIC_NOW, and nothing runs on the moved SP behind it.
+#if defined(__thumb__)
+        __asm volatile("mov sp, %0\n movs r0, #12\n svc #0\n1: b 1b" ::"r"(top) : "r0", "memory");
+#elif defined(__riscv)
+        __asm volatile("mv sp, %0\n li a7, 12\n ecall\n1: j 1b" ::"r"(top) : "a7", "memory");
+#elif defined(__RX__)
+        __asm volatile("mov.l %0, r0\n mov.l #12, r1\n int #1\n1: bra 1b" ::"r"(top) : "r1", "memory");
+#else
+#error "KICKOS_SELFTEST_WILD_SP needs this ISA's spelling for moving SP"
+#endif
+    }
+#endif
     // Tells main the spinner had spun, so the entry is parked.
     void tx_parked_send(void*) // caps: E(SIGNAL)@0
     {
@@ -9171,7 +9195,7 @@ namespace
         return TX_ENTRY_EXIT; // unreachable: the store faults
     }
 #endif
-    void t_task_exit_member_fault()
+    void tx_member_fault(char const* role)
     {
         TAP_ASK(.tasks = 1, .endpoints = 1, .peer_workers = 2);
         kos_task_t t = KOS_TASK_NONE;
@@ -9182,7 +9206,7 @@ namespace
         TAP_CHECK(absent != nullptr and kos_endpoint_create(&ep) == 0);
         PeerHex const at = peer_hex(reinterpret_cast<uintptr_t>(absent));
         kos_cap_grant const caps[] = {{ep, KOS_CAP_SIGNAL | KOS_CAP_TRANSFER}};
-        TAP_CHECK(PeerRun("txmf", at.s).caps(caps, 1).start(&t) == 0);
+        TAP_CHECK(PeerRun(role, at.s).caps(caps, 1).start(&t) == 0);
         char spun = 0;
         bool const heard = report_await(ep, &spun, 1);
         bool const dead = tx_await(t, KOS_TASK_DEAD);
@@ -9204,6 +9228,18 @@ namespace
         TAP_CHECK(killed == 0);
         TAP_CHECK(not late);
     }
+    void t_task_exit_member_fault()
+    {
+        tx_member_fault("txmf");
+    }
+#if KICKOS_SELFTEST_WILD_SP
+    // The same end where the kernel, and not a fault handler, stops the sibling: its system call
+    // enters on a stack pointer outside its stack.
+    void t_task_exit_member_wild_sp()
+    {
+        tx_member_fault("txws");
+    }
+#endif
 
     // The entry, killed by main while parked, faults on its way out: the task ends, but the
     // fault is the canceller's doing and gives it no status. The fault stops the spinning
@@ -10973,8 +11009,14 @@ namespace
 #endif
         if (argc == 3 and peer_is(role, "txmf"))
         {
-            return tx_entry_waits(a0);
+            return tx_member_touches(a0);
         }
+#if KICKOS_SELFTEST_WILD_SP
+        if (argc == 3 and peer_is(role, "txws"))
+        {
+            return tx_entry_waits(tx_goes_wild_once_spinning);
+        }
+#endif
         if (argc == 3 and peer_is(role, "txcf"))
         {
             return tx_killed_faults(a0);
@@ -11692,6 +11734,9 @@ int main(int, char**)
 #if KICKOS_MEMORY_ENFORCED && KICKOS_FAULT_ISOLATION
     TAP_ADD("window_memory_ro", t_window_memory_ro, WRO_RAM);
     TAP_ADD("task_exit_member_fault", t_task_exit_member_fault, TX_RAM);
+#if KICKOS_SELFTEST_WILD_SP
+    TAP_ADD("task_exit_member_wild_sp", t_task_exit_member_wild_sp, TX_RAM);
+#endif
     TAP_ADD("task_exit_entry_killed", t_task_exit_entry_killed);
     TAP_ADD("task_exit_cancelled_fault", t_task_exit_cancelled_fault, TX_RAM);
 #endif

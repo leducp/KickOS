@@ -81,6 +81,15 @@ if(KICKOS_CHIP STREQUAL "esp32c6")
 else()
   list(APPEND _selftest_defs KICKOS_SELFTEST_U_TRAP_CSRS=0)
 endif()
+# The kernel tests a thread's own stack pointer before it enters or saves the thread, and stops the
+# one whose pointer is off its stack. A stack limit register faults the move first, so there the arm
+# would show a plain fault.
+if(KICKOS_ARCH MATCHES "^(rv32imac|rxv3)$"
+   OR (KICKOS_ARCH MATCHES "^armv[67]m$" AND KICKOS_KERNEL_STACKS AND NOT KICKOS_HAVE_STACK_LIMIT))
+  list(APPEND _selftest_defs KICKOS_SELFTEST_WILD_SP=1)
+else()
+  list(APPEND _selftest_defs KICKOS_SELFTEST_WILD_SP=0)
+endif()
 # A bus master no driver of the selftest's composition holds: virtio-mmio slots 0 to 7.
 if(KICKOS_CHIP STREQUAL "virt_arm64")
   list(APPEND _selftest_defs KICKOS_SELFTEST_BUS_MASTER_DEV=0x0A000000)

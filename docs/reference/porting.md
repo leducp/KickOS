@@ -327,8 +327,8 @@ believe before it reads them, and this is the part that is easy to get wrong.
   cancelled instruction (RXv3 ISA UM sec.5.3.1), so after an overflow the USP is wherever the
   last completed instruction left it, in bounds or not, and its frame is on the kernel ISP,
   which no thread can invalidate. rxv3 therefore tests neither: its redirect seats the stub on
-  `kickos_fault_stack_top` (the thread's kernel block), so an overflow or a wild USP kills the
-  thread alone, and it declines only where that answers 0. A port on any instruction-cancelling
+  `kickos_fault_stack_top` (the thread's kernel block), so an overflow or a wild USP ends the
+  thread's task and not the system, and it declines only where that answers 0. A port on any instruction-cancelling
   ISA should do the same rather than judge the faulting address against the stack base, which
   misreads a cross-domain access below the stack as an overflow.
 - Worth one line of history: an earlier implementation read the stacked IPSR field straight

@@ -309,20 +309,23 @@ faults while pushing the exception frame itself (`MSTKERR`). The thread is still
 `0x92` is `MSTKERR` (bit 4) and `MMARVALID` (bit 7). There is no frame to believe, so the PC is
 unknown, and `ADDR` is the address below `faulter`'s stack where the push was refused.
 
-A wild PSP can also meet the kernel before any fault: the context switch and the system call
-entry check the PSP of the thread they save before they write a frame through it
-(`kickos_arm_bad_psp` in `arch/arm/common/arch_arm_common.cc`). A PSP that leaves no room
-for the frame is refused, and the kernel slays that thread alone. Nothing prints at the
-refusal. The slain thread's own exit (`kickos_thread_slay_exit` in `kernel/sched/sched.cc`)
-prints the record, which names the thread, its PSP, which test refused it, where, the bytes it
-needed and the stack's bounds. `pspguard_below` (`user/apps/common/pspguard/main.cc`) points a
-thread's PSP under its stack and spins until a switch:
+A wild PSP can also meet the kernel before any fault: the context switch and the system call entry
+check the PSP of the thread they save before they write a frame through it (`kickos_arm_bad_psp`
+in `arch/arm/common/arch_arm_common.cc`). A PSP that leaves no room for the frame is refused, and
+the thread's whole task ends, as after any fault. The refusal itself only marks the thread and
+picks what runs next: it prints nothing and ends nothing. The thread keeps its priority, so its task
+ends once it is scheduled again. The thread's own exit
+(`kickos_thread_slay_exit` in `kernel/sched/sched.cc`, which goes on to
+`kickos_thread_fault_exit`) prints the record and ends the task. The record names the thread, its
+PSP, which test refused it, where, the bytes it needed and the stack's bounds. `pspguard_below`
+(`user/apps/common/pspguard/main.cc`) points a thread's PSP under its stack and spins until a
+switch:
 
 ```
 === ARMV7M CONTAINED (wild PSP) ===
   thread 'wild' PSP=0x20018fe0
   under stack_lo, in PendSV need=32 stack=[0x20019180,0x20019800)
-[pspguard] contained: the wild thread was slain and main outlived it
+[pspguard] contained: the wild thread's task ended and main outlived it
 ```
 
 **Why, and the contract:** [Reference: invariants, `fault-kills-the-unprivileged-thread-task` and `fault-frame-untrusted-until-proved`](../reference/invariants.md),
@@ -485,17 +488,19 @@ has been popped.
 - **End the task.**
 
 ```
-                if (cause == EXIT_FAULTED or cause == EXIT_TASK or c->task_role == TASK_ROLE_ENTRY)
+                if (ends_with)
                 {
-                    task_end(c->task, code, c->cancel_kind == CANCEL_NONE, lock);
+                    ...
+                    task_end(ending, code, not cancelled, lock);
                 }
-                else if (c->task_role == TASK_ROLE_ESSENTIAL)
+                else if (ending != nullptr)
                 {
-                    task_end(c->task, KOS_EXIT_FAULT, true, lock);
+                    task_end(ending, KOS_EXIT_FAULT, true, lock);
                 }
 ```
 
-  `task_end` calls `mark_ended`, which sets the task's `ENDED` mark, stores the exit status
+  `ends_with` is true for a fault, for an exit of the whole task, and for the task's entry thread.
+  The other arm is an essential thread that ended by itself. `task_end` calls `mark_ended`, which sets the task's `ENDED` mark, stores the exit status
   (139), and raises the task's watch if anyone set one (Stop 9). If the task has other
   members, `task_cancel_mark` marks every one of them slain and `task_cancel_parks` ends their
   parks. A faulting thread takes the rest of its task with it. `faulter` is alone in its task,
