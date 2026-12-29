@@ -30,6 +30,7 @@ set(KICKOS_SEAM_DEFAULTS_COMMON
   ${KICKOS_SEAM_DEFAULTS_DIR}/arch_cpu_clock_set_default.cc
   ${KICKOS_SEAM_DEFAULTS_DIR}/arch_diag_led_init_default.cc
   ${KICKOS_SEAM_DEFAULTS_DIR}/arch_diag_led_set_default.cc
+  ${KICKOS_SEAM_DEFAULTS_DIR}/arch_dma_confine_default.cc
   common/arch_irq_line_core_default.cc
   ${KICKOS_SEAM_DEFAULTS_DIR}/arch_irq_line_kernel_owned_default.cc
   ${KICKOS_SEAM_DEFAULTS_DIR}/arch_irq_route_default.cc

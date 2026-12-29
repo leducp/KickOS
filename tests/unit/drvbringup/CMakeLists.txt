@@ -360,12 +360,12 @@ kickos_add_unit_test(NAME drv_rpusb_events
            "${PROJECT_BINARY_DIR}/generated/include")
 target_include_directories(drv_rpusb_events BEFORE PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/seam")
 
-# The Ethernet class over the ENET engine and a model of the block, with the i.MX 8M Plus's facts and with those
-# of a chip without gigabit. HOST-ONLY: eth_enet.cc defines public kos_* names and the accessors of seam/.
-foreach(_facts IN ITEMS imx8mp fast_ethernet)
-  set(_regs "${CMAKE_CURRENT_SOURCE_DIR}/enet/${_facts}")
-  if(_facts STREQUAL "imx8mp")
-    set(_regs "${PROJECT_SOURCE_DIR}/arch/arm64/chip/imx8mp")
+# The Ethernet class over the ENET engine and a model of the block, with the facts of each chip that has it.
+# HOST-ONLY: eth_enet.cc defines public kos_* names and the accessors of seam/.
+foreach(_facts IN ITEMS imx8mp mk64f)
+  set(_regs "${PROJECT_SOURCE_DIR}/arch/arm64/chip/imx8mp")
+  if(_facts STREQUAL "mk64f")
+    set(_regs "${PROJECT_SOURCE_DIR}/arch/arm/chip/mk64f")
   endif()
   kickos_add_unit_test(NAME drv_eth_enet_${_facts}
     SOURCES eth_enet.cc

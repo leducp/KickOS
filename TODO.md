@@ -129,21 +129,27 @@ another test red, or the entry says what is lost.
 
 - [ ] **A device's DMA memory (`docs/reference/dma.md`) has run on QEMU and on the milkv-duo.** Owed on silicon, each with the
       driver killed while the device writes: the uncached region of an MPU board on the teensy41, and a real wire on the
-      frdmk64f with the first Ethernet driver.
+      frdmk64f, with the ENET.
 
-- [ ] **The Ethernet class (`docs/reference/ethernet.md`) has run on QEMU alone.** What follows it, in order:
+- [ ] **The Ethernet class (`docs/reference/ethernet.md`) runs on QEMU's i.MX 8M Plus and on the frdmk64f.** What follows it,
+      in order:
   - the driver killed and restarted under traffic, and a bit raised at a change of the link, from the PHY's interrupt
     pin where a board wires it. `kos_eth_open` negotiates anew, so a restarted port is down for seconds: keep a link
     that is already up;
-  - the K64F on a real wire: its pins and clocks, a SYSMPU descriptor that holds the ENET to its DMA block, and its
-    coalescing, which has no register: the `INT` bit of every n-th descriptor counts frames, and a time is refused. Measure
-    a copied frame and a lent one, and the time from the interrupt to the thread, average and worst;
   - the RT1062, with both coalescing limits measured, which no emulator models;
   - KickCAT's socket over the class;
   - the stamp each descriptor already carries, given to the caller;
   - a service that shares a port between programs by EtherType, and the connect that reaches it.
-- [ ] **The ENET's errata are not read**, for any of its chips. What matters most: whether a write of `TDAR` or `RDAR` can be
-      lost against the controller clearing it, which would leave an armed frame unsent until the next one.
+- [ ] **The ENET's errata are read for one mask of one chip**, the K64F's 1N83J (Rev. 1), which names none. Its other mask, the
+      i.MX 8M Plus's and the RT1062's are owed. What matters most: whether a write of `TDAR` or `RDAR` can be lost against
+      the controller clearing it, which would leave an armed frame unsent until the next one. NXP lists that for `TDAR` on
+      other chips (e6358). On the frdmk64f `k64eth` puts 10000 of each across that moment and loses none.
+- [ ] **Ethernet on the frdmk64f: what has not run.** 10 Mbit/s and half duplex, a change of the link's speed under traffic, a
+      cable pulled, frames of 1515 to 1518 bytes over a cable (the PC sent 1514 at most; the PHY's loopback carries them),
+      and the worst time from the interrupt to the thread beside other work. Measured at 120 MHz, on an idle system: a send
+      or a receive that copies takes 6 us for 60 bytes and 28 us for 1518, or 81 us from a buffer off a word boundary; a
+      lent frame takes 5 us each way at any length; from the interrupt to the thread, 22 us, 25 at worst; 60 bytes to a PC's
+      program and back, 93 us at best.
 - [ ] **The Ethernet class gives no filter by group and no frame past 1518 bytes**, and the ENET has both: 64 hash bits
       (`GAUR`, `GALR`), and buffers up to 2032 bytes.
 

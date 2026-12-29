@@ -608,7 +608,8 @@ class Generated(unittest.TestCase):
         for line in ("{97u, 0x200u, 0x0u, INPUT_SELECT_NONE, nullptr}, /* PTD1 alt2: dspi0.sck */",
                      "{99u, 0x200u, 0x0u, INPUT_SELECT_NONE, nullptr}, /* PTD3 alt2: dspi0.sin */",
                      "spi0_chip_selects[] = {\n        {68u, 0x0u, 0x0u, INPUT_SELECT_NONE, nullptr}, /* PTC4 */",
-                     '{"/dev/spi0", "/raw/dspi0", spi0_pins, 3u, spi0_chip_selects, 1u},', "device_count = 3u;",
+                     '{"/dev/spi0", "/raw/dspi0", spi0_pins, 3u, spi0_chip_selects, 1u},', "device_count = 4u;",
+                     "{32u, 0x403u, 0x0u, INPUT_SELECT_NONE, nullptr}, /* PTB0 alt4: enet.mdio, pull up */",
                      "gpio0_pins[] = {\n        {53u, 0x0u, 0x0u, INPUT_SELECT_NONE, nullptr}, /* PTB21 */",
                      '{"/dev/gpio0", "/raw/gpio/1", gpio0_pins, 1u, nullptr, 0u},',
                      "namespace kickos::mk64f::board", "and platform/mk64f/frdmk64f.yaml"):
@@ -997,7 +998,9 @@ class Generated(unittest.TestCase):
             self.assertIn(line, text)
         alone = chip.generate(self.view(os.path.join(PLATFORM, "imx8mp", "chip.yaml"), "armv8a"))["board_devices.h"]
         self.assertIn("eth_ports = nullptr;\n    inline constexpr uint32_t eth_port_count = 0u;", alone)
-        other = chip.generate(self.view(os.path.join(PLATFORM, "mk64f", "frdmk64f.yaml")))["board_devices.h"]
+        rmii = chip.generate(self.view(os.path.join(PLATFORM, "mk64f", "frdmk64f.yaml")))["board_devices.h"]
+        self.assertIn('{"/dev/eth0", 0u, phy_mode::rmii},', rmii)
+        other = chip.generate(self.view(os.path.join(PLATFORM, "stm32f411", "f411disco.yaml")))["board_devices.h"]
         self.assertNotIn("phy", other)
 
     def test_the_rx72m_board_s_i2c_bus_carries_its_pfs_words(self):

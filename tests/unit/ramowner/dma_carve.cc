@@ -18,6 +18,8 @@
 
 #include "carve_table.h"
 
+#include <vector>
+
 namespace
 {
     kickos::RamArena g_arena;
@@ -27,6 +29,14 @@ namespace
     uint32_t g_budgets[CARVE_TASKS];
     kickos::DmaRow g_rows[CARVE_BLOCKS];
     kickos::DmaBlock g_blocks[CARVE_BLOCKS];
+
+    struct Confined
+    {
+        uintptr_t device;
+        uintptr_t base;
+        size_t size;
+    };
+    std::vector<Confined> g_confined; // what the chip was asked to hold, in order
 }
 
 RegionSeam g_region_seam = {.ram_base = CARVE_BASE, .ram_size = CARVE_SIZE, .pow2 = 1};
@@ -37,6 +47,11 @@ extern "C"
     {
         return kickos::ram_arena_alloc(g_arena, CARVE_BASE, CARVE_SIZE, arch_ram_region_size(size),
                                        arch_ram_region_align(size));
+    }
+
+    void arch_dma_confine(uintptr_t device, uintptr_t base, size_t size)
+    {
+        g_confined.push_back({device, base, size});
     }
 
     void* arch_ram_carve(size_t size, size_t align)
@@ -92,6 +107,7 @@ TEST(DmaCarve, TheBootPlacesEverySetWhereTheCompositionToolDoes)
     for (CarveSet const& set : CARVE_SETS)
     {
         g_arena = kickos::RamArena{};
+        g_confined.clear();
         g_region_seam.min_region = 32u;
         g_region_seam.pow2 = set.pow2;
         for (int i = 0; i < CARVE_TASKS; i++)
@@ -119,6 +135,16 @@ TEST(DmaCarve, TheBootPlacesEverySetWhereTheCompositionToolDoes)
         {
             EXPECT_EQ(g_blocks[i].at, set.block[i]) << "block " << i;
             EXPECT_TRUE(arch_ram_region_admissible(g_blocks[i].at, set.bytes[i])) << "block " << i;
+        }
+        // Each device is held to its own block, once.
+        ASSERT_EQ(g_confined.size(), static_cast<size_t>(CARVE_BLOCKS));
+        for (Confined const& c : g_confined)
+        {
+            size_t const i = (c.device - 0x40000000u) / 0x1000u;
+            ASSERT_LT(i, static_cast<size_t>(CARVE_BLOCKS));
+            EXPECT_EQ(c.device, g_rows[i].base);
+            EXPECT_EQ(c.base, set.block[i]) << "block " << i;
+            EXPECT_EQ(c.size, set.bytes[i]) << "block " << i;
         }
     }
     EXPECT_GT(fitted, 0);

@@ -28,7 +28,7 @@ ready_then_last_line() { # <log>
         : > "$TMP/ready"
     fi
     # A far end that gave up says nothing more, and the program waits for good.
-    if ! kill -0 "$_peer" 2> /dev/null && grep -q -v 'came back whole' "$TMP/peer"; then
+    if ! kill -0 "$_peer" 2> /dev/null && ! grep -q 'came back whole' "$TMP/peer"; then
         return 0
     fi
     grep -q -E '^\[ethecho\] (PASS|FAIL).?$' "$1"

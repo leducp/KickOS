@@ -264,7 +264,7 @@ namespace
         k64_tx_slot_free, k64_tx_push, k64_tx_irq_enable, k64_tx_irq_disable,
         &kickos_console_tx_storage};
 
-    // K64 SYSMPU (RM section 19), not the ARM core MPU. RGD0 supplies supervisor access; RGD1..11
+    // K64 SYSMPU (RM section 19), not the ARM core MPU. RGD0 supplies supervisor access; RGD1..10
     // hold user regions (sysmpu_rights.h); permissions are the union of matching descriptors.
 
     // The blocks the periph seam opens, by exact base: the SIM gate of each and its AIPS0 slot.
@@ -284,6 +284,14 @@ namespace
     bool periph_gate_of(uintptr_t base, PeriphGate* g)
     {
         g->bridge = mmap::AIPS0_BASE;
+        if (base == mmap::ENET_BASE)
+        {
+            g->scgc = reg::sim::SCGC2;
+            g->scgc_bit = reg::sim::SCGC2_ENET;
+            g->bridge = mmap::AIPS1_BASE;
+            g->slot = reg::aips::aips1_slot_of(base);
+            return g->slot != reg::aips::SLOT_NONE;
+        }
         uart_row const uart = uart_of(base);
         if (uart.base != 0u)
         {
@@ -406,7 +414,7 @@ void arch_console_retune(void)
 uint32_t arch_periph_clock_hz(uintptr_t base)
 {
     uart_row const uart = uart_of(base);
-    if (uart.base != 0u and uart.core_clocked)
+    if ((uart.base != 0u and uart.core_clocked) or base == mmap::ENET_BASE) // the ENET: RM 3.9.1.1
     {
         return SystemCoreClock;
     }
@@ -417,7 +425,22 @@ uint32_t arch_periph_clock_hz(uintptr_t base)
     return 0;
 }
 
-// Ungates the block's SIM clock and clears its AIPS0 Supervisor-Protect bit. Exact-base match,
+// The ENET alone: no other bus master of the chip has a clock gate arch_periph_enable opens. A block's
+// end off the granule is cut down to it.
+void arch_dma_confine(uintptr_t device, uintptr_t base, size_t size)
+{
+    if (device != mmap::ENET_BASE)
+    {
+        return;
+    }
+    uintptr_t const rgd = reg::sysmpu::RGD + reg::sysmpu::RGD_ENET * reg::sysmpu::RGD_STRIDE;
+    r32(rgd + reg::sysmpu::RGD_WORD0) = base;
+    r32(rgd + reg::sysmpu::RGD_WORD1) = ((base + size) & ~static_cast<uintptr_t>(reg::sysmpu::GRANULE - 1u)) - 1u;
+    r32(rgd + reg::sysmpu::RGD_WORD2) = SYSMPU_WORD2_ENET_RW;
+    r32(rgd + reg::sysmpu::RGD_WORD3) = reg::sysmpu::RGD_WORD3_VLD;
+}
+
+// Ungates the block's SIM clock and clears its AIPS Supervisor-Protect bit. Exact-base match,
 // never a range.
 int arch_periph_enable(uintptr_t base)
 {
@@ -504,8 +527,9 @@ extern "C" void kickos_arch_mpu_commit(void)
     }
     // Read AFTER the bring-up above, which invalidates the record.
     bool const total = not g_mpu_held_valid;
+    static_assert(ARCH_MPU_ENCODED_SLOTS < reg::sysmpu::RGD_ENET);
     // Writing WORD2 clears VLD, so WORD0/1/2 go first and WORD3=VLD last.
-    for (size_t i = 0; i + 1 < reg::sysmpu::RGD_COUNT; i++)
+    for (size_t i = 0; i + 1 < reg::sysmpu::RGD_ENET; i++)
     {
         uintptr_t const rgd = reg::sysmpu::RGD + (i + 1) * reg::sysmpu::RGD_STRIDE;
         if (i >= ARCH_MPU_ENCODED_SLOTS)
@@ -536,8 +560,8 @@ extern "C" void kickos_arch_mpu_commit(void)
         }
         if (word2 != 0u)
         {
-            r32(rgd + 0x0) = word0;                                         // SRTADDR
-            r32(rgd + 0x4) = word1;                                         // ENDADDR
+            r32(rgd + reg::sysmpu::RGD_WORD0) = word0;
+            r32(rgd + reg::sysmpu::RGD_WORD1) = word1;
             r32(rgd + reg::sysmpu::RGD_WORD2) = word2;
             r32(rgd + reg::sysmpu::RGD_WORD3) = reg::sysmpu::RGD_WORD3_VLD;
         }

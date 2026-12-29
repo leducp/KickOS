@@ -25,3 +25,9 @@ devices:
     pins: [PTD1, PTD2, PTD3]
     chip_selects: [PTC4]
   /dev/uart0: { device: /raw/uart0, pins: { tx: PTB17, rx: PTB16 } } # the console
+  # RMII to a KSZ8081RNA (user's guide, Figure 12), which is at address 0 with no strap (its datasheet, DS00002199A,
+  # Table 2-2). Its 50 MHz clock is the chip's EXTAL0 too (docs/reference/boards.md). MDIO has no pull-up on the board.
+  /dev/eth0:
+    device: /raw/enet
+    phy: { address: 0, mode: rmii }
+    pins: [PTA5, PTA12, PTA13, PTA14, PTA15, PTA16, PTA17, { pin: PTB0, pull: up }, PTB1]

@@ -85,7 +85,7 @@ of our progress, and they do not drift.
 | `f411disco` | STM32F411 / M4F | PD12 (LD4 grn) | USART2, PA2/PA3, 115200 (ext adapter) | onboard ST-Link (`st-flash`) | [x] full selftest, and the `mpu_fault` and `rootfault` denials, under PMSAv7 enforcement; all apps, fault dump, bench and LED; `f411spi` drives SPI1 through its granted window and is killed for a read outside it |
 | `blackpill` | STM32F411 / M4F | PC13 (active-low) | USART2, PA2/PA3, 115200 (ext adapter) | USB-DFU / SWD | [x] full selftest + bench (2nd F411; 25 MHz HSE); MPU backend is the shared `stm32f411` one, silicon-witnessed on `f411disco` 2026-07-29 (not re-run on this board) |
 | `picopi` | RP2040 / M0+ | GP25 | UART0, GP0/GP1, 115200 | `picotool` (BOOTSEL) | [x] LED + UART0 + full selftest with `sched_exit` (2026-07-09, 125 MHz PLL); PMSAv6 cross-domain denial silicon-proven 2026-07-19 (M0+ has no MemManage -- it escalates to HardFault) -- the fleet's only armv6m enforcement proof; `cxxtest` |
-| `frdmk64f` | MK64FN1M0 / M4F | PTB22 (RGB red, active-low) | UART0, PTB16/PTB17, 115200 -> OpenSDA VCOM | J-Link (OpenSDA) | [x] full selftest at 120 MHz, over the kernel's buffered console and through the userspace UART driver; `mpu_fault` and `rootfault` denials under SYSMPU enforcement; `k64dspi` reads a LAN9252's test register over SPI |
+| `frdmk64f` | MK64FN1M0 / M4F | PTB22 (RGB red, active-low) | UART0, PTB16/PTB17, 115200 -> OpenSDA VCOM | J-Link (OpenSDA) | [x] full selftest at 120 MHz, over the kernel's buffered console and through the userspace UART driver; `mpu_fault` and `rootfault` denials under SYSMPU enforcement; `k64dspi` reads a LAN9252's test register over SPI; Ethernet at 100 Mbit/s over a cable (`ethecho`) and the ENET's DMA held to its block (`k64eth`) |
 | `teensy41` | i.MX RT1062 / M7 @396 MHz | pin 13 (GPIO2.IO03) | LPUART6 ("Serial1", pins 0/1), 115200 | `teensy_loader_cli` (HalfKay, `.hex`) | [x] full selftest + soak under PMSAv7 enforcement, after the M7 anti-speculation fix (ERR011573; *what the M7 may speculate into*, below) |
 | `pizero2350` | RP2350 / M33 @150 MHz (armv7m backend) | -- (none on the Pi-Zero header) | UART1, GP4/GP5, 115200 | `picotool` (BOOTSEL) | [x] full selftest, `mpu_fault` and `rootfault` denials under PMSAv8 enforcement, bench and soak; the bootloader outcome (BOOTSEL handover), from thread mode and from a fault handler -- see *Terminal dead-ends and BOOTSEL handover* below |
 | `due` | AT91SAM3X8E / M3 @84 MHz | PB27 ("L") | UART, PA9/PA8, 115200 -> Programming port | `bossac` | (!) the port passed its selftest on silicon on 2026-07-09 (84 MHz PLL); the bench's unit has since had a peripheral-I/O fault, so nothing later is tested on hardware |
@@ -136,6 +136,10 @@ and gates on CDC host-drain, so app/boot output is dropped; UART0 does not.
   the console* below).
   A SYSMPU denial reaches the core as an imprecise bus fault, so `PC` and `LR` do not name the store.
   The `SYSMPU ISOLATION FAULT` line of the dump does: `addr` is the address and `master=0` the core.
+  `master=3` is the ENET, whose refused access stays latched until the next fault of the core prints it.
+  **Its Ethernet PHY makes the core's clock.** The KSZ8081 gives the 50 MHz of the RMII to EXTAL0, which the PLL runs from: a
+  program that has the PHY drop it, by its power-down or its slow oscillator, takes the clock from under the whole system.
+  The PHY's registers are open to the holder of `/raw/enet`, and `kos_eth_open` uses neither.
 - **`teensy41`** -- the fleet's only **Cortex-M7**, and the M7 is the one core here that
   speculates. Under enforcement a dropped (non-pow2) whole-arena grant leaves a privileged
   thread on the PRIVDEFENA background, which types the whole 1 GiB FlexSPI/SEMC aperture as

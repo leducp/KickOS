@@ -1027,6 +1027,17 @@ A driver of a bus master orders its register accesses and the device's memory wi
 
 A chip with NXP's ENET needs no engine: `ethernet.md`, "What each chip has", lists what it gives.
 
+### Holding a bus master to its memory (`arch_dma_confine`)
+
+A chip whose protection unit checks other bus masters than the core defines
+`void arch_dma_confine(uintptr_t device, uintptr_t base, size_t size)`. The boot of a board without an MMU calls it once for
+each device of the composition's `dma`, with the block it just set aside, before any task runs. The chip gives the bus
+master behind `device` read and write there and nothing elsewhere, for good, and does nothing for a device it cannot hold.
+What it programs is in no thread's set: the commit of a switch leaves it alone. The fallback does nothing.
+
+`mk64f` holds the ENET, the only bus master a task can turn on there: region descriptor 11 of the SYSMPU is its own, and
+the commit writes 1 to 10.
+
 ### Pin interrupts (`<kickos/arch/pin_irq.h>`)
 
 `gpio.md`, "Waiting on a pin", is what a program sees. The kernel's half is `kernel/irq/irq_pin.cc`, and a chip gives:
@@ -1164,6 +1175,7 @@ open, or over a bus master, is refused at admission.
 | `mk64f` | UART0 to UART5 | its `SIM_SCGC4` or `SIM_SCGC1` bit | its `AIPS0` or `AIPS1` slot's SP bit |
 | `mk64f` | DSPI0 `0x4002C000` | `SIM_SCGC6` bit 12 | `AIPS0` slot 44, PACR `0x40000044` bit 14 |
 | `mk64f` | LPTMR0 `0x40040000` | `SIM_SCGC5` bit 0 | `AIPS0` slot 64, PACR `0x40000050` bit 30 |
+| `mk64f` | ENET `0x400C0000` | `SIM_SCGC2` bit 0; its RMII clock is EXTAL0, as `SIM_SOPT2` resets | `AIPS1` slot 64, PACR `0x40080050` bit 30 |
 | `stm32f411` | SPI1 `0x40013000` | `RCC_APB2ENR` bit 12 | -- none exists for this bus |
 | `stm32f411` | USART1, USART2 and USART6, but the console | its `RCC_APB2ENR` or `RCC_APB1ENR` bit | -- none exists for this bus |
 | `rx72m` | RIIC0, RIIC1, RIIC2 | `MSTPCRB` bits 21 and 20, `MSTPCRC` bit 17, `-KOS_EIO` if it reads back set; `arch_periph_disable` sets the bit again, which stops the channel and its clock | none exists for this bus |

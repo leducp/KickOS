@@ -5,6 +5,7 @@
 # frdmk64f).
 
 add_subdirectory(k64drv)
+add_subdirectory(k64eth)
 
 # It #errors without enforcement.
 if(KICKOS_HAVE_MPU)

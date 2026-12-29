@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// A board with one Ethernet controller wired in two ways, in the shape kickos_compose emits.
+// A board with one Ethernet controller wired in three ways, in the shape kickos_compose emits.
 
 #ifndef KICKOS_TESTS_UNIT_DRVBRINGUP_ENET_BOARD_DEVICES_H
 #define KICKOS_TESTS_UNIT_DRVBRINGUP_ENET_BOARD_DEVICES_H
@@ -42,9 +42,10 @@ namespace kickos::testchip::board
         {"/dev/eth1", "/raw/enet1", nullptr, 0u, nullptr, 0u},
         {"/dev/eth2", "/raw/enet2", nullptr, 0u, nullptr, 0u},
         {"/dev/spi0", "/raw/spi0", nullptr, 0u, nullptr, 0u},
+        {"/dev/eth3", "/raw/enet1", nullptr, 0u, nullptr, 0u},
     };
     inline constexpr device const* devices = device_rows;
-    inline constexpr uint32_t device_count = 4u;
+    inline constexpr uint32_t device_count = 5u;
 
     enum class phy_mode : uint8_t
     {
@@ -64,9 +65,10 @@ namespace kickos::testchip::board
         {"/dev/eth0", 5u, phy_mode::rmii},
         {"/dev/eth1", 5u, phy_mode::rgmii},
         {"/dev/eth2", 5u, phy_mode::mii},
+        {"/dev/eth3", 5u, phy_mode::mii},
     };
     inline constexpr eth_port const* eth_ports = eth_port_rows;
-    inline constexpr uint32_t eth_port_count = 3u;
+    inline constexpr uint32_t eth_port_count = 4u;
 }
 
 #endif
