@@ -95,7 +95,7 @@ namespace
                               {drv::KOS_DRV_RES_NOTIFY, KOS_CAP_SIGNAL, drv::doorbell_badge(1)}}}},
         .block_init = block_init
     };
-    static_assert(drv::valid(k_uart) and drv::ring_doorbell_shape_ok(k_uart, K_READY_OFF, K_BLOCK),
+    static_assert(drv::valid(k_uart),
                   "the UART-shaped gate descriptor is not a driver shape");
 
     // The line witness's shape: two lines on thread 0, a receiver, and a raiser holding line 0 for
@@ -251,7 +251,7 @@ namespace
         return d;
     }
     constexpr drv::Descriptor k_sci = on_three_lines(k_uart);
-    static_assert(drv::valid(k_sci) and drv::ring_doorbell_shape_ok(k_sci, K_READY_OFF, K_BLOCK),
+    static_assert(drv::valid(k_sci),
                   "a UART shape on three lines is not a driver shape");
     constexpr drv::Layout L_SCI = drv::layout_of(k_sci);
     static_assert(L_SCI.count == 6 and L_SCI.at[drv::KOS_DRV_TOK_LINE0 + 2] == 3

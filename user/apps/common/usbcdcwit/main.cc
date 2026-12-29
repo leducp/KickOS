@@ -30,10 +30,10 @@ namespace
     constexpr uint32_t PHASES = 26;
     // A zero accept is ordinary back-pressure; only a RUN of them with no progress is a
     // stall. The bound is set by the HOST, not the wire: no IN token is issued until
-    // something OPENS the tty, and that node appears about a second after boot, so a
+    // something OPENS the tty, which a host may take seconds to do after the boot, so a
     // budget under that reports an idle reader as a stalled channel.
     constexpr uint64_t RETRY_SLEEP_NS = 200000;  // 0.2 ms, well under a USB frame
-    constexpr uint32_t STALL_BUDGET_MS = 2000;
+    constexpr uint32_t STALL_BUDGET_MS = 10000;
     constexpr uint32_t STALL_MAX =
         static_cast<uint32_t>((STALL_BUDGET_MS * 1000000ull) / RETRY_SLEEP_NS);
 

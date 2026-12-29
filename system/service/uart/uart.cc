@@ -393,7 +393,7 @@ namespace
                 case KOS_UART_STATS:
                 {
                     size_t const at = status_reply(msg, 0, sizeof(stats_));
-                    console::stats_pack(msg + at, &stats_, 0u, from.badge);
+                    console::stats_pack(msg + at, &stats_, from.badge);
                     return at + sizeof(stats_);
                 }
                 case KOS_UART_SET_MODE:

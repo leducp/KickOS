@@ -205,6 +205,7 @@ ARMS = [
     ("form.boolean", "stm32f411/chip.yaml", [("covers_devices: true,", "covers_devices: off,")], False),
     ("form.boolean", "stm32f411/chip.yaml", [("covers_devices: true,", "covers_devices: True,")], False),
     ("form.boolean", "virt_arm64/chip.yaml", [("    lines: { irq: { number: 48, trigger: edge } }\n    bus_master: true\n", "    lines: { irq: { number: 48, trigger: edge } }\n    bus_master: TRUE\n")], False),
+    ("form.type", "cv1800b/chip.yaml", [("usb_device: true", "usb_device: device")], False),
     ("form.anchor", "stm32f411/chip.yaml", [("  spi1: { window", "  spi1: &bus { window")], False),
     (("form.anchor", "form.alias"), "stm32f411/f411disco.yaml",
      [("  pins: { tx: PA2, rx: PA3 }", "  pins: &serial { tx: PA2, rx: PA3 }"),
@@ -676,7 +677,7 @@ XMC_HOSTED = XMC_PACKED + [
 PLAIN_DRIVER = ("drivers:\n  packsvc:\n", "drivers:\n  plain:\n    windows: []\n    lines: []\n"
                 "    entry: [ep]\n    threads:\n      - { name: service, priority: 0, stack: default, caps: 1 }\n"
                 "    endpoints: 1\n    notifications: 0\n    block: none\n    block_cache: cached\n"
-                "    posture: retain\n    barrier: none\n    console: false\n    usb_device: false\n"
+                "    posture: retain\n    barrier: none\n    console: false\n"
                 "    start: plain_start\n  packsvc:\n")
 ARM64_HOSTED = ("    watches: [sensor]\n", "    watches: [sensor]\n    drivers:\n"
                 "      - { driver: plain, serves: /svc/plain, priority: 11 }\n")
@@ -690,9 +691,9 @@ ARM64_CEILING = ("    priority: 10\n    ceiling: 10\n", "    priority: 10\n    c
 ARM64_HOSTED_CORE = ("    ceiling: 11\n", "    ceiling: 11\n    core: 3\n")
 XMC_SSC_EVENTS = ("    start: packsvc_start\n", "    start: packsvc_start\n    events: true\n")
 # The plain driver taking the console, and the arm64 golden's task running it on request.
-CONSOLE_DRIVER = ("    posture: retain\n    barrier: none\n    console: false\n    usb_device: false\n"
+CONSOLE_DRIVER = ("    posture: retain\n    barrier: none\n    console: false\n"
                   "    start: plain_start\n",
-                  "    posture: handover\n    barrier: none\n    console: true\n    usb_device: false\n"
+                  "    posture: handover\n    barrier: none\n    console: true\n"
                   "    start: plain_start\n    rights: [write]\n")
 SINK_REQUEST = ("    maps: { /shm/history: ro }\n",
                 "    maps: { /shm/history: ro }\n\n  - name: sink\n    driver: plain\n    serves: /svc/sink\n"
@@ -1047,7 +1048,6 @@ drivers:
     posture: retain
     barrier: none
     console: false
-    usb_device: false
     start: packsvc_start
     rights: [transfer]
   packcon:
@@ -1064,7 +1064,6 @@ drivers:
     posture: handover
     barrier: 1
     console: true
-    usb_device: false
     start: packcon_start
     rights: [write, read, control]
 """ % ("  select_bits: %d\n  client_bits: %d\n  rights:\n%s"
@@ -1189,7 +1188,7 @@ SENSOR_LINES = ("    maps: { /shm/history: rw }\n", "    maps: { /shm/history: r
 PORT_DRIVER = [("drivers:\n", "drivers:\n  portdrv:\n    windows: [regs]\n    lines: []\n    entry: [ep]\n    threads:\n"
                 "      - { name: io, priority: 0, stack: default, caps: 1 }\n    endpoints: 1\n"
                 "    notifications: 0\n    block: none\n    block_cache: cached\n    posture: retain\n    barrier: none\n"
-                "    console: false\n    usb_device: false\n    start: portdrv_start\n")]
+                "    console: false\n    start: portdrv_start\n")]
 def com2_driver(device):
     return ("    maps: { /shm/history: ro }\n",
             "    maps: { /shm/history: ro }\n\n  - name: uart\n    driver: portdrv\n    devices: [%s]\n"
@@ -1671,9 +1670,6 @@ MANIFEST_ARMS = [
     ("manifest.console", [("    console: true\n", "    console: false\n")], False),
     (None, [("    console: false\n", "    console: true\n"), ("posture: retain", "posture: handover"),
             ("    rights: [transfer]\n", "    rights: [write]\n")], False),
-    ("manifest.console", [("    console: false\n    usb_device: false\n", "    console: false\n    usb_device: true\n")],
-     False),
-    (None, [("    console: true\n    usb_device: false\n", "    console: true\n    usb_device: true\n")], False),
     ("form.range", [("{ name: uartirq, priority: 1,", "{ name: uartirq, priority: 128,")], False),
     (None, [("{ name: uartirq, priority: 1,", "{ name: uartirq, priority: 127,")], False),
     ("form.range", [("caps: 3 }", "caps: 256 }")], False),
@@ -2340,7 +2336,7 @@ K64F_LEDS_ISOLATED = (K64F_LEDS, "# leds\n    accepts: [device_not_isolated]\n")
 BLOCK_DRIVER = ("drivers:\n", "drivers:\n  blkdrv:\n    windows: []\n    lines: []\n    entry: [ep]\n    threads:\n"
                 "      - { name: io, priority: 0, stack: default, caps: 1 }\n    endpoints: 1\n"
                 "    notifications: 0\n    block: 1024\n    block_cache: uncached\n    posture: retain\n"
-                "    barrier: none\n    console: false\n    usb_device: false\n    start: blkdrv_start\n")
+                "    barrier: none\n    console: false\n    start: blkdrv_start\n")
 K64F_BLOCK_TASK = ("tasks:\n", "tasks:\n  - name: blk\n    driver: blkdrv\n    serves: /svc/blk\n    priority: 9\n")
 K64F_SELECTS = [("chip_selects: [PTC4]", "chip_selects: [PTC4, PTD0]")]
 

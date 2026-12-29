@@ -4,7 +4,7 @@
 #
 # Copy a USB CDC console to stdout until the device leaves. Usage: cap_cdc.py <tty>
 #
-# A KickOS console sends as soon as the host configures it (kickos/sys/usb_cdc_service.h), so
+# A KickOS console sends as soon as the host configures it (docs/reference/console.md), so
 # what arrives before the tty is raw may be turned from CR to LF, which Uncook undoes, or echoed
 # back to it.
 import os

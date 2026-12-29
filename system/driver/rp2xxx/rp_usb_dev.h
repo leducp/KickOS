@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// The RP2040 / RP2350 USB device controller behind usb::Cdc: every register access of the
-// rpusb backend. Every register write is an absolute value, which absorbs the two parts'
-// reset-value differences. Three chip facts bind:
+// The RP2040 / RP2350 USB device controller behind usb::Cdc. Every register write is an absolute
+// value, which absorbs the two parts' reset-value differences. Three chip facts bind:
 //
 //   - The data PID is SOFTWARE-OWNED (buffer control bit 13); the controller never
 //     toggles it. Every queue site here therefore carries the toggle, and a missed
@@ -14,33 +13,36 @@
 //   - EP_ABORT must never be set, on either part: RP2040-E2 makes the device NAK forever on
 //     ALL endpoints once it is.
 
-#ifndef KICKOS_DRIVER_RP2XXX_RP_USB_DEV_H
-#define KICKOS_DRIVER_RP2XXX_RP_USB_DEV_H
+#ifndef KICKOS_SYSTEM_DRIVER_RP2XXX_RP_USB_DEV_H
+#define KICKOS_SYSTEM_DRIVER_RP2XXX_RP_USB_DEV_H
 
+#include <kickos/driver/usb_cdc_device.h>
+#include <kickos/io/mmio.h>
 #include <kickos/kos.h>
 #include <kickos/sys.h>
-
-#include <kickos/io/mmio.h>
 #include <kickos/sys/bytes.h>
-#include <kickos/sys/usb_cdc_service.h>
 
 #include "rp_usb_regs.h"
+
+#include <chrono>
 
 #include <stdint.h>
 
 namespace kickos::rpusb
 {
+    // How long the host sees no device, far past the 2.5 us a hub needs (USB 2.0 7.1.7.3).
+    constexpr std::chrono::milliseconds DETACHED{1};
+
     // 64-byte slots: the endpoint control word carries only bits 15:6 of the offset.
     constexpr uint32_t BULK_IN_BUF = reg::DP_DATA_BASE;       // 0x180
     constexpr uint32_t BULK_OUT_BUF = reg::DP_DATA_BASE + 64; // 0x1C0
     constexpr uint32_t NOTIFY_BUF = reg::DP_DATA_BASE + 128;  // 0x200
 
-    // Every method touches the granted window: IRQ thread only.
     struct RpUsb
     {
-        usb::Shared* sh;
-        uintptr_t dpram; // the granted base; the register block sits 0x10000 above it
-        uintptr_t regs;
+        struct kos_uart_stats* stats = nullptr;
+        uintptr_t dpram = 0u; // the granted base; the register block sits 0x10000 above it
+        uintptr_t regs = 0u;
 
         // The AVAILABLE / STALL bits go in a SECOND write, at least one clk_usb cycle
         // after the rest of the word. Three nops covers the documented worst case at
@@ -75,11 +77,22 @@ namespace kickos::rpusb
             }
         }
 
-        int bring_up()
+        int32_t bring_up(kos_window_t window, struct kos_uart_stats* counters)
         {
+            stats = counters;
+            // One window: the DPRAM, and the register block above it.
+            dpram = reinterpret_cast<uintptr_t>(kos_window_addr(window));
+            regs = dpram + (reg::REGS_BASE - reg::DPRAM_BASE);
             // RESETS and CLOCKS are the kernel's. If chip init refused (the crystal did not
-            // come up) the block is still in reset, and the first DPRAM access below faults
-            // this thread.
+            // come up) the block is still in reset, and the first access below faults this thread.
+            //
+            // Nothing here resets the block, so a driver that died left the device on the bus with its
+            // address and its latches: the host must see it leave, or it keeps the old configuration.
+            r32(regs + reg::SIE_CTRL) = reg::SIE_CTRL_EP0_INT_1BUF;
+            kos::sleep_for(DETACHED);
+            r32(regs + reg::ADDR_ENDP) = 0;
+            r32(regs + reg::SIE_STATUS) = reg::SIE_STATUS_LATCHES;
+            r32(regs + reg::BUFF_STATUS) = 0xFFFFFFFFu;
             for (uint32_t off = 0; off < reg::DPRAM_SIZE; off += 4u)
             {
                 r32(dpram + off) = 0;
@@ -92,7 +105,6 @@ namespace kickos::rpusb
             // Absolute, not a set-alias: this write is also what clears the RP2350's
             // MAIN_CTRL.PHY_ISO, which resets SET and is the one mandatory chip delta.
             r32(regs + reg::MAIN_CTRL) = reg::MAIN_CTRL_CONTROLLER_EN;
-            r32(regs + reg::SIE_CTRL) = reg::SIE_CTRL_EP0_INT_1BUF;
             r32(regs + reg::INTE) = reg::INT_BUFF_STATUS | reg::INT_BUS_RESET
                                     | reg::INT_SETUP_REQ | reg::INT_DEV_SUSPEND
                                     | reg::INT_DEV_RESUME_FROM_HOST;
@@ -139,24 +151,24 @@ namespace kickos::rpusb
             uint32_t err_clr = 0;
             if ((st & reg::SIE_STATUS_CRC_ERROR) != 0u)
             {
-                kos_counter_increment(&sh->stats.rx_framing, 1u);
+                kos_counter_increment(&stats->rx_framing, 1u);
                 err_clr |= reg::SIE_STATUS_CRC_ERROR;
             }
             if ((st & reg::SIE_STATUS_BIT_STUFF_ERROR) != 0u)
             {
-                kos_counter_increment(&sh->stats.rx_framing, 1u);
+                kos_counter_increment(&stats->rx_framing, 1u);
                 err_clr |= reg::SIE_STATUS_BIT_STUFF_ERROR;
             }
             if ((st & reg::SIE_STATUS_RX_OVERFLOW) != 0u)
             {
-                kos_counter_increment(&sh->stats.rx_dropped, 1u);
+                kos_counter_increment(&stats->rx_dropped, 1u);
                 err_clr |= reg::SIE_STATUS_RX_OVERFLOW;
             }
             if ((st & reg::SIE_STATUS_DATA_SEQ_ERROR) != 0u)
             {
                 // A data-PID mismatch, counted under framing because the wire ABI has no
                 // PID counter.
-                kos_counter_increment(&sh->stats.rx_framing, 1u);
+                kos_counter_increment(&stats->rx_framing, 1u);
                 err_clr |= reg::SIE_STATUS_DATA_SEQ_ERROR;
             }
             if (err_clr != 0u)

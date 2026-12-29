@@ -10,9 +10,11 @@ heap: 0
 @_console_top@
 tasks:
   - name: console
-    @_console_run@
+    program: @_console@
 @_console_task@    serves: /svc/console
     priority: 30
+    ceiling: 30
+    budgets: { threads: 1 }
 
   - name: main
     program: main

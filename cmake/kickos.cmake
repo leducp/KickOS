@@ -542,7 +542,7 @@ endfunction()
 #                   [LINES <role>:edge|level...]
 #                   [BLOCK <bytes>|none] [BLOCK_CACHE cached|uncached] [INIT <function>]
 #                   [POSTURE handover|retain] [BARRIER <threads before the poll>|none] [READY <expr>]
-#                   [START <symbol>] [CONSOLE [USB_DEVICE]]
+#                   [START <symbol>] [CONSOLE]
 #                   [RIGHTS <right>...] [LOCAL]
 #                   [THREAD <role> [PRIORITY <offset>] ENTRY <function>
 #                           [ARG none|block|instance] [WINDOW <role>] [CAPS <grant>...]]...)
@@ -563,8 +563,7 @@ endfunction()
 #   EVENTS says that its first THREAD signals the tasks that watch its endpoint, through the
 #   capabilities it holds past its CAPS;
 #   READY is the latch's offset in the block, polled after BARRIER threads. BLOCK_CACHE uncached
-#   types the ring block KOS_MEM_NOCACHE. USB_DEVICE marks a console served over the board's USB
-#   device controller, whose clock tree chip init brings up in an image whose stdout it is.
+#   types the ring block KOS_MEM_NOCACHE.
 #   RIGHTS names the rights of <kickos/sys/rights.h> the service checks on each client's badge. A
 #   composition may name any right of that header, whatever this list says.
 #   LINES states each line's trigger for the descriptor's own check, that the thread that takes a level

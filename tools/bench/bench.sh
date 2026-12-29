@@ -406,12 +406,10 @@ if [ -z "$IMG" ]; then
 fi
 [ -n "$IMG" ] || { echo "REFUSING: $APP built but no image under $BUILD/user/apps/{$BOARD,common}/$APP" >&2; exit 1; }
 
-# An image whose stdout driver is a USB device console blinds the pin UART, so the route is the
-# device's own ACM. Derived from the image, not asked for: its composition is what moves the
-# console.
+# The usbcon program as stdout blinds the pin UART, so the route is the USB device's own ACM.
+# Derived from the image, not asked for: its composition is what moves the console.
 CONSOLE_USB_CDC=0
-if [ -n "$APP_STDOUT" ] && [ "$APP_STDOUT" != kernel ] && [ "$APP_STDOUT" != - ] \
-     && usb_console_image "$IMG"; then
+if [ "$APP_STDOUT" = usbcon ]; then
   CONSOLE_USB_CDC=1
 fi
 # CONSOLE_PIN=1 forces the PIN console back. A device-controller backend that dies before it

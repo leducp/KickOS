@@ -220,7 +220,7 @@ check_cdc_capture() {
   fi
   refuse "the USB CDC console produced nothing (looked for $PATTERN).
   Either it never enumerated, or it enumerated and said nothing, and this bench cannot
-  tell those apart. Check the image's composition really names the USB console driver."
+  tell those apart. Check the image's composition really runs \`usbcon\`."
 }
 
 if [ "${CONSOLE_USB_CDC:-0}" != "1" ]; then

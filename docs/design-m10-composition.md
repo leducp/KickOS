@@ -139,7 +139,8 @@ its own window; `count` and `stride` for a device repeated at a fixed step, inst
 `/raw/<device>/<k>` at the base plus k times the stride and raising each line plus k; `lines`, a mapping from a line's name to the source number the kernel takes,
 listed in the device's order so a line's index within its device is its position, and always a
 number (a line private to each core, as the GIC's below 32, is still one), with its `trigger` below; `bus_master`
-when it writes memory by physical address; `owner: kernel` when the kernel holds it for life, in
+when it writes memory by physical address; `usb_device: true` on the USB device controller, whose clocks the chip's
+init starts only in an image where a task may hold it; `owner: kernel` when the kernel holds it for life, in
 which case its `window` or `ports` is required, so its reserved range is checked from this file,
 and a device reached through system registers alone, as the generic timer is, says so with
 `sysreg: true` instead; `privileged_registers` for registers
@@ -657,8 +658,7 @@ a use of a bus naming a chip select the board does not wire
 to it (`driver.chip-select`), a right `<kickos/sys/rights.h>` does not list is `name.right-unknown`, and a manifest's own are
 `manifest.*`, a driver declaring a right `<kickos/sys/rights.h>` does not list among them
 (`manifest.right`) and a console driver declaring no `write`, the right every stdout seat carries
-(`manifest.console`, which also holds a console driver to the `handover` posture and a USB device
-console to `console`).
+(`manifest.console`, which also holds a console driver to the `handover` posture).
 
 ## The emitted table
 
@@ -793,7 +793,7 @@ installed beside the package's CMake files, where `kickos_compose` finds it.
 | `descriptions` | the board's chip and board files, by their path beside the manifest, on a board that has them; admission and emission against the manifest read the board and chip there and nowhere else | `platform/<chip>/<board>.yaml` and its chip file, copied beside the manifest |
 | `default` | `composition`, the board's default composition, by its path beside the manifest, on a board that has one, which needs its descriptions | `boards/<board>/composition.yaml`, copied beside the manifest |
 | `init` | `status_record_size`, one watched task's record in a watcher's status block, which sizes the watcher's `/init/status`; `private_record_size`, one record in its private block, which holds one per task and one per shared region; `free_regions`, the regions root's set holds past its static regions and its stack, which the init self-grants into on a region board | `cmake/init_geometry.cmake` beside `cmake/driver_geometry.cmake`; `KICKOS_MPU_MAX_REGIONS` in `cmake/mpu_geometry.cmake` less the static regions root's linker script bounds and its stack |
-| `drivers` | the packaged driver catalogue: window and line roles, threads with their priority offset, stack and capabilities, the endpoints and notifications each creates, ring block and its memory type (`block_cache`, `cached` or `uncached`), endpoint posture, readiness barrier, whether it takes the console and whether that console is a USB device controller (`usb_device`), and its start | `kickos_add_driver`, and what the shared bring-up creates as `cmake/driver_geometry.cmake` declares it |
+| `drivers` | the packaged driver catalogue: window and line roles, threads with their priority offset, stack and capabilities, the endpoints and notifications each creates, ring block and its memory type (`block_cache`, `cached` or `uncached`), endpoint posture, readiness barrier, whether it takes the console, and its start | `kickos_add_driver`, and what the shared bring-up creates as `cmake/driver_geometry.cmake` declares it |
 
 The catalogue lists the drivers this build declares, and a composition naming a `driver` the
 catalogue does not list is refused.

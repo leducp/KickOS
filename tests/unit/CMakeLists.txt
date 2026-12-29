@@ -52,7 +52,7 @@ if(KICKOS_BUILD_UNIT_TESTS)
       k64fpinmux k64fsysmpu mapexec mapfence mapshoot mpuoverlap mpuskip mtimeconv padword pinirq placeadmit presync ramalign ramowner regionsync
       reschedowed rp2350gate rp2xxxbringup rv64plic simstack slotpool
       spiprogram
-      stdoutwrite taskbudget taskcreate uartclass uartprogram useratomic usersem valuecall vrange windowholder wrapextend)
+      stdoutwrite taskbudget taskcreate uartclass uartprogram usbconprogram useratomic usersem valuecall vrange windowholder wrapextend)
     add_subdirectory(${_unit})
   endforeach()
 

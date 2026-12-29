@@ -13,8 +13,8 @@
 //     first, then AVAILABLE after at least one clk_usb cycle has passed (RP2350 DS
 //     12.7.3.7.1 / RP2040 DS 4.1.2.7.1). Mandatory on the RP2040.
 
-#ifndef KICKOS_DRIVER_RP2XXX_RP_USB_REGS_H
-#define KICKOS_DRIVER_RP2XXX_RP_USB_REGS_H
+#ifndef KICKOS_SYSTEM_DRIVER_RP2XXX_RP_USB_REGS_H
+#define KICKOS_SYSTEM_DRIVER_RP2XXX_RP_USB_REGS_H
 
 #include <stdint.h>
 
@@ -103,6 +103,11 @@ namespace kickos::rpusb::reg
     // RP2040 types it WC as it does SPEED, the RP2350 RO (RP2040 DS 4.1.4 Table 404 / RP2350 DS
     // 12.7.5 Table 1202).
     constexpr uint32_t SIE_STATUS_SUSPENDED = 1u << 4;
+    // Every latch the driver acts on.
+    constexpr uint32_t SIE_STATUS_LATCHES = SIE_STATUS_DATA_SEQ_ERROR | SIE_STATUS_RX_OVERFLOW
+                                            | SIE_STATUS_BIT_STUFF_ERROR | SIE_STATUS_CRC_ERROR
+                                            | SIE_STATUS_BUS_RESET | SIE_STATUS_SETUP_REC
+                                            | SIE_STATUS_RESUME | SIE_STATUS_SUSPENDED;
 
     // USB_MUXING: connect the controller to the on-chip PHY. TO_PHY resets SET on the
     // RP2350 and clear on the RP2040, so this too is written absolutely.

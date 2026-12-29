@@ -1,41 +1,22 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// The USB CDC class layer's bulk IN pump and the service's flush over a recording fake
-// controller: a transfer that ends on a full packet is closed by a zero-length one, the flush
-// completes only once the host has taken it, each configuration opens the stream with the
-// identity rows, output flows once a host configures the device, nothing leaves the ring
-// while the bus is suspended, an unplug included, and an endpoint halt reaches only the
-// endpoints the configuration declares.
+// The USB CDC class layer (system/include/kickos/driver/usb_cdc_device.h) over a recording fake
+// controller: a transfer that ends on a full packet is closed by a zero-length one, each configuration
+// opens the stream with the identity rows, output flows once a host configures the device, nothing leaves
+// the ring while the bus is suspended, an unplug included, nor past what its caller lets leave, and an
+// endpoint halt reaches only the endpoints the configuration declares.
 
-#include <kickos/sys/usb_cdc_service.h>
+#include <kickos/driver/usb_cdc_device.h>
+#include <kickos/sys/errno.h>
 
 #include <stdint.h>
-#include <stdlib.h>
 #include <string.h>
 
 #include <string>
 #include <vector>
 
 #include <gtest/gtest.h>
-
-extern "C"
-{
-    int kos_notify(kos_cap_t)
-    {
-        return 0;
-    }
-
-    void kos_sleep_for(kos_duration_t)
-    {
-    }
-}
-
-// A pass over a controller that cannot go on traps; no case here makes one.
-void kickos::driver::trap()
-{
-    abort();
-}
 
 namespace
 {
@@ -64,8 +45,8 @@ namespace
         uint32_t events = 0u;
         uint32_t buff = 0u;
 
-        int bring_up() { return 0; }
-        void attach() {}
+        int32_t bring_up(kos_window_t, struct kos_uart_stats*) { return refusal; }
+        void attach() { attached = true; }
         uint32_t take_events()
         {
             uint32_t const e = events;
@@ -81,7 +62,7 @@ namespace
         void setup_read(struct kos_usb_setup* out) { *out = setup; }
         void bus_reset_recover() {}
         void set_address(uint8_t) {}
-        void ep_open_all() {}
+        void ep_open_all() { opened++; }
         void ep0_in(uint8_t const*, uint32_t, uint8_t) {}
         void ep0_out_arm(uint32_t, uint8_t) {}
         uint32_t ep0_out_read(uint8_t* out, uint32_t max)
@@ -101,33 +82,49 @@ namespace
             }
         }
         void ep_out_arm(uint8_t, uint8_t) {}
-        uint32_t ep_out_read(uint8_t, uint8_t*, uint32_t) { return 0u; }
+        uint32_t ep_out_read(uint8_t, uint8_t* out, uint32_t max)
+        {
+            memset(out, 0, max);
+            return 0u;
+        }
         void ep_stall(uint8_t ep, bool) { halted.push_back(ep); }
 
         uint32_t ep0_stalls = 0u;
         std::vector<uint8_t> halted;
+        int32_t refusal = 0;
+        bool attached = false;
+        uint32_t opened = 0u;
     };
 
     struct Rig
     {
-        usb::Shared sh;
+        uint8_t tx_bytes[1024];
+        uint8_t rx_bytes[512];
+        struct kos_byte_ring tx;
+        struct kos_byte_ring rx;
+        struct kos_uart_stats stats = {};
         FakeDev dev;
-        usb::Cdc<FakeDev> cdc{dev, &sh};
+        usb::Cdc<FakeDev> cdc{dev, &tx, &rx, &stats};
 
         Rig()
         {
-            kickos::console::shared_init(&sh);
+            kos_byte_ring_init(&tx, tx_bytes, sizeof(tx_bytes));
+            kos_byte_ring_init(&rx, rx_bytes, sizeof(rx_bytes));
             configure();
         }
+
+        int32_t bring_up(bool rows = true) { return cdc.bring_up({nullptr, 0u, 0u}, rows); }
+
+        bool drained() const { return kos_byte_ring_used(&tx) == 0u and cdc.all_acknowledged(); }
 
         void queue(uint32_t n)
         {
             uint8_t bytes[256];
             memset(bytes, 'x', sizeof(bytes));
-            ASSERT_EQ(kos_byte_ring_push(&sh.tx, bytes, n), n);
+            ASSERT_EQ(kos_byte_ring_push(&tx, bytes, n), n);
         }
 
-        void pass() { cdc.service_irq(); }
+        uint32_t pass() { return cdc.pass(kos_byte_ring_used(&tx)); }
 
         // The host selects configuration 1.
         void configure()
@@ -137,7 +134,7 @@ namespace
             dev.setup.bRequest = KOS_USB_SET_CONFIGURATION;
             dev.setup.wValue = 1u;
             dev.events = usb::KOS_USB_EV_SETUP;
-            cdc.service_irq();
+            (void)pass();
         }
 
         void line_state(uint16_t bits)
@@ -147,7 +144,7 @@ namespace
             dev.setup.bRequest = KOS_CDC_SET_CONTROL_LINE_STATE;
             dev.setup.wValue = bits;
             dev.events = usb::KOS_USB_EV_SETUP;
-            cdc.service_irq();
+            (void)pass();
         }
 
         // The host takes every buffer until the controller holds none.
@@ -169,13 +166,13 @@ namespace
             dev.setup.wValue = KOS_USB_FEATURE_ENDPOINT_HALT;
             dev.setup.wIndex = ep;
             dev.events = usb::KOS_USB_EV_SETUP;
-            cdc.service_irq();
+            (void)pass();
         }
 
         void bus(uint32_t event)
         {
             dev.events = event;
-            cdc.service_irq();
+            (void)pass();
         }
 
         // The host takes the bulk IN buffer the controller holds.
@@ -183,7 +180,7 @@ namespace
         {
             dev.events = usb::KOS_USB_EV_BUFFER;
             dev.buff = 1u << (2u * KOS_USB_CDC_EP_DATA);
-            cdc.service_irq();
+            (void)pass();
         }
     };
 }
@@ -192,12 +189,12 @@ TEST(UsbZlp, a_transfer_ending_on_a_full_packet_is_closed_by_a_zero_length_one)
 {
     Rig r;
     r.queue(KOS_USB_CDC_BULK_MAX_PACKET);
-    r.pass();
+    (void)r.pass();
     r.complete();
     std::vector<uint32_t> const want = {KOS_USB_CDC_BULK_MAX_PACKET, 0u};
     EXPECT_EQ(r.dev.in_lens, want);
     r.complete();
-    r.pass();
+    (void)r.pass();
     EXPECT_EQ(r.dev.in_lens, want) << "one zero-length packet closes the transfer";
 }
 
@@ -205,10 +202,10 @@ TEST(UsbZlp, a_short_last_packet_needs_no_zero_length_one)
 {
     Rig r;
     r.queue(KOS_USB_CDC_BULK_MAX_PACKET + 1u);
-    r.pass();
+    (void)r.pass();
     r.complete();
     r.complete();
-    r.pass();
+    (void)r.pass();
     std::vector<uint32_t> const want = {KOS_USB_CDC_BULK_MAX_PACKET, 1u};
     EXPECT_EQ(r.dev.in_lens, want);
 }
@@ -217,60 +214,93 @@ TEST(UsbZlp, bytes_queued_behind_a_full_packet_continue_the_transfer)
 {
     Rig r;
     r.queue(KOS_USB_CDC_BULK_MAX_PACKET);
-    r.pass();
+    (void)r.pass();
     r.queue(10u);
     r.complete();
     r.complete();
-    r.pass();
+    (void)r.pass();
     std::vector<uint32_t> const want = {KOS_USB_CDC_BULK_MAX_PACKET, 10u};
     EXPECT_EQ(r.dev.in_lens, want);
 }
 
-TEST(UsbZlp, the_flush_completes_only_once_the_closing_packet_was_taken)
+TEST(UsbZlp, all_is_acknowledged_only_once_the_closing_packet_was_taken)
 {
     Rig r;
+    EXPECT_TRUE(r.drained());
     r.queue(KOS_USB_CDC_BULK_MAX_PACKET);
-    r.pass();
+    EXPECT_FALSE(r.drained()) << "bytes in the ring";
+    (void)r.pass();
+    EXPECT_FALSE(r.drained()) << "a packet in the controller";
     r.complete();
-    EXPECT_EQ(usb::Transport::flush(&r.sh), -KOS_EBUSY) << "the host's read is still open";
+    EXPECT_FALSE(r.drained()) << "the host's read is still open";
     r.complete();
-    EXPECT_EQ(usb::Transport::flush(&r.sh), 0);
-}
-
-TEST(UsbZlp, a_drained_test_is_busy_at_each_stage_a_flush_waits_out)
-{
-    Rig r;
-    EXPECT_EQ(usb::Transport::drained(&r.sh), 0);
-    r.queue(KOS_USB_CDC_BULK_MAX_PACKET);
-    EXPECT_EQ(usb::Transport::drained(&r.sh), -KOS_EBUSY) << "bytes in the ring";
-    r.pass();
-    EXPECT_EQ(usb::Transport::drained(&r.sh), -KOS_EBUSY) << "a packet in the controller";
-    r.complete();
-    EXPECT_EQ(usb::Transport::drained(&r.sh), -KOS_EBUSY) << "the host's read is still open";
-    r.complete();
-    EXPECT_EQ(usb::Transport::drained(&r.sh), 0);
+    EXPECT_TRUE(r.drained());
 }
 
 TEST(UsbZlp, a_bus_reset_owes_no_zero_length_packet)
 {
     Rig r;
     r.queue(KOS_USB_CDC_BULK_MAX_PACKET);
-    r.pass();
+    (void)r.pass();
     r.dev.events = usb::KOS_USB_EV_BUS_RESET;
-    r.pass();
-    EXPECT_EQ(usb::Transport::flush(&r.sh), 0);
+    (void)r.pass();
+    EXPECT_TRUE(r.drained());
     r.configure();
-    r.pass();
+    (void)r.pass();
     std::vector<uint32_t> const want = {KOS_USB_CDC_BULK_MAX_PACKET};
     EXPECT_EQ(r.dev.in_lens, want);
+}
+
+TEST(UsbPass, no_byte_leaves_past_what_the_caller_lets_leave)
+{
+    Rig r;
+    r.queue(KOS_USB_CDC_BULK_MAX_PACKET + 10u);
+    (void)r.cdc.pass(KOS_USB_CDC_BULK_MAX_PACKET);
+    r.dev.events = usb::KOS_USB_EV_BUFFER;
+    r.dev.buff = 1u << (2u * KOS_USB_CDC_EP_DATA);
+    (void)r.cdc.pass(0u);
+    std::vector<uint32_t> const want = {KOS_USB_CDC_BULK_MAX_PACKET, 0u};
+    EXPECT_EQ(r.dev.in_lens, want) << "what may leave ends its transfer";
+    EXPECT_EQ(kos_byte_ring_used(&r.tx), 10u);
+}
+
+TEST(UsbPass, a_controller_that_cannot_go_on_is_touched_no_more)
+{
+    Rig r;
+    r.queue(10u);
+    r.dev.events = usb::KOS_USB_EV_FATAL;
+    EXPECT_NE(r.pass() & usb::KOS_USB_EV_FATAL, 0u);
+    EXPECT_TRUE(r.dev.in_lens.empty());
+    EXPECT_EQ(r.pass(), 0u);
+}
+
+TEST(UsbPass, a_bus_reset_counts_the_packet_it_lost)
+{
+    Rig r;
+    r.queue(10u);
+    (void)r.pass();
+    EXPECT_EQ(r.cdc.lost(), 0u);
+    r.bus(usb::KOS_USB_EV_BUS_RESET);
+    EXPECT_EQ(kos_counter_load(&r.stats.tx_dropped), 10u);
+    EXPECT_EQ(r.cdc.lost(), 10u);
+}
+
+TEST(UsbBringUp, a_refused_controller_is_neither_opened_nor_shown_to_the_host)
+{
+    Rig r;
+    r.dev.opened = 0u;
+    r.dev.refusal = -KOS_EIO;
+    EXPECT_EQ(r.bring_up(), -KOS_EIO);
+    EXPECT_EQ(r.dev.opened, 0u);
+    EXPECT_FALSE(r.dev.attached);
 }
 
 TEST(UsbIdentity, each_configuration_opens_the_stream_with_the_rows_ahead_of_the_ring)
 {
     Rig r;
-    ASSERT_EQ(r.cdc.bring_up(), 0);
+    ASSERT_EQ(r.bring_up(), 0);
     r.queue(10u);
-    r.pass();
+    (void)r.pass();
     EXPECT_TRUE(r.dev.in_lens.empty()) << "nothing goes before a host configures the device";
     r.configure();
     r.drain();
@@ -285,13 +315,14 @@ TEST(UsbIdentity, each_configuration_opens_the_stream_with_the_rows_ahead_of_the
 TEST(UsbIdentity, a_bus_reset_restarts_the_rows_and_counts_them_as_no_lost_byte)
 {
     Rig r;
-    ASSERT_EQ(r.cdc.bring_up(), 0);
+    ASSERT_EQ(r.bring_up(), 0);
     r.configure();
     ASSERT_EQ(r.dev.in_lens.size(), 1u);
     r.dev.events = usb::KOS_USB_EV_BUS_RESET;
-    r.pass();
-    EXPECT_EQ(static_cast<uint32_t>(r.sh.tx_lost_link), 0u);
-    EXPECT_EQ(usb::Transport::flush(&r.sh), 0);
+    (void)r.pass();
+    EXPECT_EQ(kos_counter_load(&r.stats.tx_dropped), 0u);
+    EXPECT_EQ(r.cdc.lost(), 0u);
+    EXPECT_TRUE(r.drained());
     r.dev.in_bytes.clear();
     r.configure();
     r.drain();
@@ -301,14 +332,14 @@ TEST(UsbIdentity, a_bus_reset_restarts_the_rows_and_counts_them_as_no_lost_byte)
 TEST(UsbOutput, a_host_raising_dtr_does_not_stop_the_stream)
 {
     Rig r;
-    ASSERT_EQ(r.cdc.bring_up(), 0);
+    ASSERT_EQ(r.bring_up(), 0);
     r.configure();
     r.drain();
     r.dev.in_bytes.clear();
     r.line_state(0u);
     r.line_state(KOS_CDC_CTRL_DTR | KOS_CDC_CTRL_RTS);
     r.queue(10u);
-    r.pass();
+    (void)r.pass();
     r.drain();
     EXPECT_EQ(r.dev.in_bytes, std::string(10u, 'x'));
 }
@@ -316,18 +347,18 @@ TEST(UsbOutput, a_host_raising_dtr_does_not_stop_the_stream)
 TEST(UsbUnplug, an_unplug_holds_the_ring_and_the_replug_opens_with_the_rows)
 {
     Rig r;
-    ASSERT_EQ(r.cdc.bring_up(), 0);
+    ASSERT_EQ(r.bring_up(), 0);
     r.configure();
     r.drain();
     ASSERT_EQ(r.dev.in_bytes, IDENTITY);
     size_t const sent = r.dev.in_lens.size();
     r.bus(usb::KOS_USB_EV_SUSPEND);
     r.queue(10u);
-    r.pass();
+    (void)r.pass();
     EXPECT_EQ(r.dev.in_lens.size(), sent) << "a packet went to a bus with no host";
     r.bus(usb::KOS_USB_EV_BUS_RESET);
-    EXPECT_EQ(static_cast<uint32_t>(r.sh.tx_lost_link), 0u) << "the replug lost the held bytes";
-    r.pass();
+    EXPECT_EQ(kos_counter_load(&r.stats.tx_dropped), 0u) << "the replug lost the held bytes";
+    (void)r.pass();
     EXPECT_EQ(r.dev.in_lens.size(), sent) << "nothing goes before the new host configures";
     r.configure();
     r.drain();
@@ -338,12 +369,12 @@ TEST(UsbUnplug, an_unplug_holds_the_ring_and_the_replug_opens_with_the_rows)
 TEST(UsbUnplug, a_resume_continues_the_stream_without_the_rows)
 {
     Rig r;
-    ASSERT_EQ(r.cdc.bring_up(), 0);
+    ASSERT_EQ(r.bring_up(), 0);
     r.configure();
     r.drain();
     r.bus(usb::KOS_USB_EV_SUSPEND);
     r.queue(10u);
-    r.pass();
+    (void)r.pass();
     size_t const sent = r.dev.in_lens.size();
     r.bus(usb::KOS_USB_EV_RESUME);
     ASSERT_EQ(r.dev.in_lens.size(), sent + 1u) << "the resume itself restarts the pump";

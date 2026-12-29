@@ -293,7 +293,7 @@ extern "C"
     // own bound expired with bytes still in flight, and on a served UART -KOS_EAGAIN at once where too
     // many drains and settings wait in the service already. On a served UART (KOS_UART_DRAIN) it covers every
     // byte the service took before it, any client's, the service's queue included, and is refused
-    // as a write is.
+    // as a write is. The USB console answers -KOS_EIO where the host never got a packet the drain waited for.
     //
     // "DRAINED" IS AS STRONG AS THE SILICON ALLOWS AND NO STRONGER. With a shifter or
     // frame-finished indication it means the last stop bit left the pin; with only FIFO

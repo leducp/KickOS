@@ -5,7 +5,7 @@
 # image_start.cc stays its own TU: the app's image links it, and root's entry names the init's.
 set(KICKOS_USER_SOURCES src/syscall_stubs.cc src/task_create.cc src/mutex.cc src/mutex_take.cc src/sem.cc
                         src/cond.cc src/print.cc src/init_args.cc src/root_entry.cc src/image_start.cc src/console_ring.cc
-                        src/driver_service.cc src/usb_cdc_service.cc
+                        src/driver_service.cc
                         src/uart_calls.cc src/uart_connect.cc src/spi_calls.cc src/spi_connect.cc
                         src/grant_lookup.cc src/init_status.cc src/task_enter.cc
                         src/program_entry.cc

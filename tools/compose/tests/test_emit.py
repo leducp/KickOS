@@ -176,15 +176,22 @@ class Emitted(unittest.TestCase):
                 self.assertIn("set(KICKOS_COMPOSE_STDOUT \"%s\")\n" % ("kernel", "uart")[console], fragment)
                 self.assertIn("set(KICKOS_COMPOSE_DRIVERS \"\")\n", fragment)
 
-    def test_a_console_on_the_usb_device_controller_of_a_usb_driver_is_one_whoever_serves_it(self):
-        usb = [("    usb_device: false\n    start: packcon_start\n",
-                "    usb_device: true\n    device: /raw/usic0/ch0\n    start: packcon_start\n")]
-        program = [("    driver: packcon\n", "    program: uart\n    stack: 2048\n    ceiling: 12\n")]
-        for edits, manifest_edits, answer in (([], [], False), ([], usb, True), (program, [], False), (program, usb, True)):
-            with self.subTest(edits=edits, manifest=manifest_edits):
-                refusals, table, path, manifest = self.table("xmc4800-relax.yaml", edits, manifest_edits)
-                self.assertEqual(refusals, [])
-                self.assertEqual(table.usb_device_console, answer)
+    def test_the_fragment_says_whether_a_task_may_hold_the_usb_device_controller(self):
+        chip_file = os.path.join(self.root, "virt_arm64", "chip.yaml")
+        text = read(chip_file)
+        rtc = ("  rtc: { window", "  rtc: { usb_device: true, window")
+        console = ("  uart0: { window", "  uart0: { usb_device: true, window")
+        spare = ("ends: never\n", "ends: never\ndynamic_devices: [/raw/uart1]\n")
+        for chip_edits, edits, held in (([], ARM64_PROGRAM_CONSOLE, 0), ([rtc], [], 1), ([console], [], 0),
+                                        ([console], ARM64_PROGRAM_CONSOLE, 1),
+                                        ([("  uart1: { window", "  uart1: { usb_device: true, window")], [spare], 1)):
+            with self.subTest(chip=chip_edits, edits=edits):
+                write(chip_file, mutate(text, chip_edits)[0])
+                try:
+                    source, asserts, fragment, gate = self.system("qemu-arm64.yaml", edits)
+                finally:
+                    write(chip_file, text)
+                self.assertIn("set(KICKOS_COMPOSE_USB_DEVICE %d)\n" % held, fragment)
 
     def test_a_use_of_a_program_s_path_carries_the_rights_it_names(self):
         for use, badge in (("/svc/sensor", 0), ("{ path: /svc/sensor }", 0),

@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// USB CDC-ACM service over a controller-specific device class. Reuses the UART
-// rings, protocol (uart.h), and counters; accesses hardware through UsbDev.
+// A USB CDC-ACM device over a chip's controller: the whole USB protocol between that controller and two byte
+// rings. The usbcon program (system/service/usbcon) runs it.
 //
 // The UsbDev class supplies the implicit interface:
-//     int      bring_up();                    // 0, or negative: nothing else may be called
+//     int32_t  bring_up(kos_window_t window, struct kos_uart_stats* stats);
+//                                             // 0, or negative: nothing else may be called
 //     void     attach();                      // present the device to the bus, LAST
 //     uint32_t take_events();                 // KOS_USB_EV_* ; clears what it reports
 //     uint32_t take_buff_status();            // bit 2n = EPn IN, 2n+1 = EPn OUT
@@ -22,14 +23,12 @@
 //     uint32_t ep_out_read(uint8_t ep, uint8_t* out, uint32_t max);
 //     void     ep_stall(uint8_t ep, bool on);
 //     bool     high_speed() const;            // the bus's speed; a DualSpeed device alone
-// Only the IRQ thread may call these methods because they access device registers.
 //
-// Host configuration may never complete, so the endpoint starts in nonblocking mode. Bulk IN
-// runs only while a configuration is selected and the bus is not suspended. An unplug reads as
+// Bulk IN runs only while a configuration is selected and the bus is not suspended. An unplug reads as
 // the suspend or the bus reset that a bus with no host decays into, and the replug's bus reset
 // drops the configuration.
 //
-// Each configuration opens the host's stream with the banner's identity rows
+// On the console each configuration opens the host's stream with the banner's identity rows
 // (<kickos/sys/banner_identity.h>), ahead of anything the ring holds: the kernel's own
 // banner never reaches this console. A resume continues the stream without them.
 //
@@ -37,47 +36,23 @@
 // terminal is read in the terminal's default mode.
 //
 // Bulk IN completion sends the next packet. If the host stops reading without
-// a bus reset, tx_inflight stays set and the ring can remain full; a software
-// doorbell cannot complete the pending USB transfer.
+// a bus reset, the packet in flight never completes and the ring can remain full.
 
-#ifndef KICKOS_SYS_USB_CDC_SERVICE_H
-#define KICKOS_SYS_USB_CDC_SERVICE_H
+#ifndef KICKOS_DRIVER_USB_CDC_DEVICE_H
+#define KICKOS_DRIVER_USB_CDC_DEVICE_H
 
-#include <kickos/kos.h>
 #include <kickos/sys.h>
 
+#include <kickos/sys/banner_identity.h>
 #include <kickos/sys/byte_ring.h>
-#include <kickos/sys/bytes.h> // mem_copy, mem_zero
-#include <kickos/sys/console_ring.h>
-#include <kickos/sys/console_service.h>
-#include <kickos/sys/driver_geometry.h> // KICKOS_USB_BLOCK_SIZE (generated)
-#include <kickos/sys/driver_service.h>
-#include <kickos/sys/errno.h>
 #include <kickos/sys/uart.h>
 #include <kickos/sys/usb_cdc.h>
-
-#include <kickos/sys/atomic.h>
-#include <kickos/sys/banner_identity.h>
 
 #include <stdint.h>
 #include <stddef.h>
 
 namespace kickos::usb
 {
-
-// Child cap indices the two threads read.
-enum
-{
-    KOS_USB_CAP_EP = console::KOS_CONSOLE_CAP_EP,
-    KOS_USB_CAP_DOORBELL = console::KOS_CONSOLE_CAP_DOORBELL,
-    // IRQ thread: the notification it binds and waits on (WAIT), and the line it acks (WAIT).
-    KOS_USB_CAP_NOTIFY = KOS_SPAWN_DELEGATED_CAP0,
-    KOS_USB_CAP_LINE = KOS_SPAWN_DELEGATED_CAP0 + 1
-};
-
-// EVERY bit of the object: the pass services whatever the device has, so a mask naming
-// particular bits could only drift from the lines the descriptor claims.
-constexpr uint32_t KOS_USB_ACCEPT = 0xFFFFFFFFu;
 
 // Controller events the class layer reacts to. A backend reports only what it saw and
 // clears the source before returning.
@@ -92,58 +67,9 @@ enum kos_usb_event
     KOS_USB_EV_BUFFER = 1u << 2,
     KOS_USB_EV_SUSPEND = 1u << 3,
     KOS_USB_EV_RESUME = 1u << 4,
-    // The controller cannot go on and needs the reset a bring-up gives it: the IRQ thread traps.
+    // The controller cannot go on and needs the reset a bring-up gives it.
     KOS_USB_EV_FATAL = 1u << 5
 };
-
-// One power-of-two naturally-aligned allocation: the RAM arm of grant_region_admissible
-// requires it of every caller, privileged included. TX is large: the dark window before a host
-// attaches is unbounded.
-enum
-{
-    KOS_USB_TX_SIZE = 1024,
-    KOS_USB_RX_SIZE = 512,
-    KOS_USB_BLOCK_SIZE = KICKOS_USB_BLOCK_SIZE
-};
-
-struct Shared
-{
-    struct kos_byte_ring tx;
-    struct kos_byte_ring rx;
-    struct kos_uart_stats stats;
-    // One-way latch: the IRQ thread reached its loop (driver::ready_publish), which the service
-    // thread waits on before its first receive (driver::ready_wait).
-    driver::Latch ready;
-    // Bytes taken OUT of the tx ring and handed to the controller, not yet completed. The
-    // IRQ thread is its only writer; it sits in the shared block because the flush protocol
-    // runs on the SERVICE thread, which cannot see the Cdc class.
-    Atomic<uint32_t, Order::RELAXED> tx_inflight;
-    // 1 while the last bulk IN packet was full-sized and no short one has closed its transfer:
-    // the host's read stays open until one does. IRQ thread only; the flush waits for 0.
-    Atomic<uint32_t, Order::RELAXED> tx_zlp;
-    console::Events events;
-    // Link-loss bytes, IRQ THREAD ONLY. Separate from stats.tx_dropped, which the service
-    // thread owns: `+=` on one field from both threads is a lost update. STATS sums them.
-    Atomic<uint32_t, Order::RELAXED> tx_lost_link;
-    uint8_t tx_buf[KOS_USB_TX_SIZE];
-    uint8_t rx_buf[KOS_USB_RX_SIZE];
-};
-
-static_assert(sizeof(struct Shared) <= KOS_USB_BLOCK_SIZE,
-              "the USB CDC shared block must fit one 2 KiB power-of-two grant");
-
-// kos_byte_ring_init REFUSES a non-power-of-two or sub-2 size and leaves the ring reporting
-// empty-and-full forever.
-static_assert(KOS_USB_TX_SIZE >= 2 and (KOS_USB_TX_SIZE & (KOS_USB_TX_SIZE - 1)) == 0,
-              "the TX ring size must be a power of two >= 2 or it never accepts a byte");
-
-// Call before either thread exists, so it races nothing.
-void shared_init(Shared* s);
-
-// The offset a generic bring-up polls the readiness latch through, it being unable to name
-// Shared. Never write the offset as a literal in a descriptor: the latch must be the atomic
-// this expression locates.
-constexpr uint16_t KOS_USB_READY_OFFSET = static_cast<uint16_t>(offsetof(Shared, ready));
 
 // What the class declares to the host, and the packet its bulk endpoints then move: one full-speed
 // configuration, or the one of the speed the bus came up at.
@@ -177,29 +103,34 @@ struct DualSpeed
 };
 
 // ---------------------------------------------------------------------------------
-// The class layer: the whole USB protocol, IRQ thread only.
+// The class layer. `stats` counts what it and the controller see.
 template <typename UsbDev, typename Speed = FullSpeed<UsbDev>>
 class Cdc
 {
 public:
-    Cdc(UsbDev& dev, Shared* sh) : dev_(dev), sh_(sh)
+    Cdc(UsbDev& dev, struct kos_byte_ring* tx, struct kos_byte_ring* rx, struct kos_uart_stats* stats)
+        : dev_(dev)
+        , tx_(tx)
+        , rx_(rx)
+        , stats_(stats)
     {
-        line_coding_.dwDTERate = 115200u;
-        line_coding_.bCharFormat = 0;
-        line_coding_.bParityType = 0;
-        line_coding_.bDataBits = 8;
     }
 
     // 0, or the backend's negative code. A refusal must NOT fall through to ep_open_all:
-    // the window may still be unreachable, and its first read is what faults.
-    int bring_up()
+    // the window may still be unreachable, and its first read is what faults. `rows` is whether the
+    // stream opens with the banner's identity rows.
+    int32_t bring_up(kos_window_t window, bool rows)
     {
-        int const rc = dev_.bring_up();
+        int32_t const rc = dev_.bring_up(window, stats_);
         if (rc != 0)
         {
             return rc;
         }
-        id_len_ = static_cast<uint32_t>(banner_identity(id_, sizeof(id_)));
+        id_len_ = 0;
+        if (rows)
+        {
+            id_len_ = static_cast<uint32_t>(banner_identity(id_, sizeof(id_)));
+        }
         reset_state();
         dev_.ep_open_all();
         // The bus pull-up goes on LAST. A host that sees the device before EP0 can
@@ -208,14 +139,15 @@ public:
         return 0;
     }
 
-    // One pass. A wake is NOT proof of a hardware event (the doorbell is a pure post), so
-    // finding nothing asserted must be harmless and must still pump TX.
-    void service_irq()
+    // One pass over what the controller raised, whether or not it raised anything, then the next
+    // packet, with at most `may_leave` bytes of the TX ring. Returns the events it found: after
+    // KOS_USB_EV_FATAL the controller is off the bus, and nothing else may be called.
+    uint32_t pass(uint32_t may_leave)
     {
         uint32_t const ev = dev_.take_events();
         if ((ev & KOS_USB_EV_FATAL) != 0u)
         {
-            driver::trap();
+            return ev;
         }
         if ((ev & KOS_USB_EV_BUS_RESET) != 0u)
         {
@@ -242,11 +174,17 @@ public:
         {
             suspended_ = false;
         }
-        pump_tx();
+        pump_tx(may_leave);
+        return ev;
     }
 
-    // Identity bytes still owed to the host, or one of their packets with the controller.
-    bool identity_pending() const { return id_left_ != 0u or id_inflight_; }
+    // Whether the host acknowledged every packet it was sent, the zero-length one that closes a transfer
+    // of full packets included: until that one its read stays open.
+    bool all_acknowledged() const { return tx_inflight_ == 0u and not tx_open_; }
+
+    // Bytes of the TX ring given to the controller and never acknowledged: a bus reset, a configuration
+    // or a cleared halt took their packet away. They count as acknowledged above.
+    uint32_t lost() const { return lost_; }
 
 private:
     enum ep0_state
@@ -279,27 +217,24 @@ private:
         zlp_inflight_ = false;
         id_left_ = 0;
         id_inflight_ = false;
-        sh_->tx_inflight = 0;
-        sh_->tx_zlp = 0;
-        // `mode` is deliberately NOT reset: it is the caller's choice, not link state, so a
-        // bus reset must not silently restore back-pressure a caller opted out of.
+        tx_inflight_ = 0;
+        tx_open_ = false;
     }
 
     // Abandon a bulk IN buffer the controller still holds. Those bytes already left the
     // ring, so the loss must be counted here or it is invisible.
     void drop_in_flight()
     {
-        // Not stats.tx_dropped: that is the service thread's, and this would race it. Identity
-        // bytes were never the ring's, so they are not counted.
+        // Identity bytes were never the ring's, so they are not counted.
         if (not id_inflight_)
         {
-            uint32_t const lost = sh_->tx_lost_link + sh_->tx_inflight;
-            sh_->tx_lost_link = lost;
+            kos_counter_increment(&stats_->tx_dropped, tx_inflight_);
+            lost_ += tx_inflight_;
         }
         id_inflight_ = false;
-        sh_->tx_inflight = 0;
+        tx_inflight_ = 0;
         zlp_inflight_ = false;
-        sh_->tx_zlp = 0;
+        tx_open_ = false;
     }
 
     void on_bus_reset()
@@ -578,12 +513,12 @@ private:
             if (zlp_inflight_)
             {
                 zlp_inflight_ = false;
-                sh_->tx_zlp = 0;
+                tx_open_ = false;
             }
             else
             {
                 id_inflight_ = false;
-                sh_->tx_inflight = 0;
+                tx_inflight_ = 0;
             }
         }
         if ((bits & bit_out(KOS_USB_CDC_EP_DATA)) != 0u)
@@ -643,31 +578,23 @@ private:
     {
         uint8_t buf[Speed::BULK_PACKET_MAX];
         uint32_t const n = dev_.ep_out_read(KOS_USB_CDC_EP_DATA, buf, sizeof(buf));
-        for (uint32_t i = 0; i < n; i++)
-        {
-            // A full RX ring drops the NEWEST byte and counts it, as on the UART.
-            if (kos_byte_ring_push(&sh_->rx, &buf[i], 1u) == 0u)
-            {
-                kos_counter_increment(&sh_->stats.rx_dropped, 1u);
-            }
-            else
-            {
-                kos_counter_increment(&sh_->stats.rx_bytes, 1u);
-            }
-        }
+        // A full RX ring drops the NEWEST bytes and counts them, as on the UART.
+        uint32_t const took = kos_byte_ring_push(rx_, buf, n);
+        kos_counter_increment(&stats_->rx_bytes, took);
+        kos_counter_increment(&stats_->rx_dropped, n - took);
         bulk_out_pid_ = static_cast<uint8_t>(bulk_out_pid_ ^ 1u);
         dev_.ep_out_arm(KOS_USB_CDC_EP_DATA, bulk_out_pid_);
     }
 
-    void pump_tx()
+    void pump_tx(uint32_t may_leave)
     {
         if (config_ == 0u or suspended_)
         {
             return; // no host is reading: the bytes wait in the ring
         }
-        if (sh_->tx_inflight != 0u or zlp_inflight_)
+        if (tx_inflight_ != 0u or zlp_inflight_)
         {
-            return; // one buffer is with the controller; its completion re-enters here
+            return; // one buffer is with the controller; its completion comes back here
         }
         uint32_t const packet = Speed::bulk_packet(dev_);
         if (id_left_ != 0u)
@@ -682,21 +609,21 @@ private:
             dev_.ep_in(KOS_USB_CDC_EP_DATA, from, n, bulk_in_pid_);
             bulk_in_pid_ = static_cast<uint8_t>(bulk_in_pid_ ^ 1u);
             id_inflight_ = true;
-            sh_->tx_inflight = n;
-            uint32_t zlp = 0u;
-            if (n == packet)
-            {
-                zlp = 1u;
-            }
-            sh_->tx_zlp = zlp;
+            tx_inflight_ = n;
+            tx_open_ = n == packet;
             id_left_ -= n;
             return;
         }
         uint8_t buf[Speed::BULK_PACKET_MAX];
-        uint32_t const n = kos_byte_ring_peek(&sh_->tx, buf, packet);
+        uint32_t most = packet;
+        if (most > may_leave)
+        {
+            most = may_leave;
+        }
+        uint32_t const n = kos_byte_ring_peek(tx_, buf, most);
         if (n == 0u)
         {
-            if (sh_->tx_zlp != 0u)
+            if (tx_open_)
             {
                 dev_.ep_in(KOS_USB_CDC_EP_DATA, nullptr, 0u, bulk_in_pid_);
                 bulk_in_pid_ = static_cast<uint8_t>(bulk_in_pid_ ^ 1u);
@@ -706,22 +633,16 @@ private:
         }
         dev_.ep_in(KOS_USB_CDC_EP_DATA, buf, n, bulk_in_pid_);
         bulk_in_pid_ = static_cast<uint8_t>(bulk_in_pid_ ^ 1u);
-        // One count carries both "a buffer is with the controller" and "how many bytes it
-        // holds", n being nonzero here. Both stored BEFORE the drop: a flush that sees the
-        // bytes leave the ring must also see them in flight, and the transfer they leave open.
-        sh_->tx_inflight = n;
-        uint32_t zlp = 0u;
-        if (n == packet)
-        {
-            zlp = 1u;
-        }
-        sh_->tx_zlp = zlp;
-        kos_byte_ring_drop(&sh_->tx, n);
+        tx_inflight_ = n;
+        tx_open_ = n == packet;
+        kos_byte_ring_drop(tx_, n);
     }
 
     UsbDev& dev_;
-    Shared* sh_;
-    struct kos_cdc_line_coding line_coding_;
+    struct kos_byte_ring* tx_;
+    struct kos_byte_ring* rx_;
+    struct kos_uart_stats* stats_;
+    struct kos_cdc_line_coding line_coding_ = {115200u, 0u, 0u, 8u};
     // Sized by the largest EP0 payload either direction: one 64-byte control packet.
     uint8_t scratch_[KOS_USB_CDC_EP0_MAX_PACKET];
     uint8_t const* ep0_src_ = nullptr;
@@ -736,6 +657,11 @@ private:
     bool ep0_zlp_ = false;
     bool addr_pending_ = false;
     bool zlp_inflight_ = false;
+    // The last bulk IN packet was a full one and no short one has closed its transfer.
+    bool tx_open_ = false;
+    // Bytes of the packet with the controller, taken out of the ring and not acknowledged.
+    uint32_t tx_inflight_ = 0;
+    uint32_t lost_ = 0;
     bool suspended_ = false;
     // The identity rows, rendered once; id_left_ of them are still to go to the host.
     char id_[BANNER_IDENTITY_MAX] = {};
@@ -743,106 +669,6 @@ private:
     uint32_t id_left_ = 0;
     bool id_inflight_ = false;
 };
-
-// ---------------------------------------------------------------------------------
-// The IRQ thread: every register and the whole control endpoint, one pass per wake. A failure
-// traps, never exits: an exited IRQ thread leaves the service thread accepting stdout into a
-// ring nothing drains.
-template <typename UsbDev, typename Speed>
-void irq_loop(Cdc<UsbDev, Speed>& cdc, Shared* sh)
-{
-    // Counted by this thread. A USB error of either backend lands under framing; a packet has no
-    // parity and no noise flag.
-    kos_uart_stats_measure(&sh->stats, KOS_UART_STAT_RX_BYTES | KOS_UART_STAT_RX_DROPPED
-                                           | KOS_UART_STAT_RX_FRAMING | KOS_UART_STAT_IRQ_WAKES
-                                           | KOS_UART_STAT_IRQ_SPURIOUS);
-    // Bind before signaling readiness and waiting: a raise before the bind is LATCHED in the
-    // object and delivered to whoever binds next, so nothing is lost either way.
-    if (kos_notify_bind(KOS_USB_CAP_NOTIFY) != 0)
-    {
-        driver::trap();
-    }
-    (void)driver::ready_publish(&sh->ready);
-    while (true)
-    {
-        // The FIRST wait is also what arms the line: a claim leaves it masked so no
-        // window exists in which it is armed and unowned.
-        int const rc = kos_notify_wait(KOS_USB_ACCEPT, KOS_NEVER, nullptr);
-        if (rc != 0)
-        {
-            driver::trap();
-        }
-        kos_counter_increment(&sh->stats.irq_wakes, 1u);
-        uint32_t const rx_before = kos_counter_load(&sh->stats.rx_bytes);
-        bool const tx_had_work
-            = (kos_byte_ring_used(&sh->tx) != 0u or cdc.identity_pending());
-        cdc.service_irq();
-        bool const received = kos_counter_load(&sh->stats.rx_bytes) != rx_before;
-        console::events_pass(sh, received);
-        if (not received and not tx_had_work)
-        {
-            kos_counter_increment(&sh->stats.irq_spurious, 1u);
-        }
-    }
-}
-
-// The USB CDC transport of <kickos/sys/console_service.h>: the host may never enumerate, and a configured
-// host may still never read.
-// Flush also waits for tx_inflight because an empty ring may leave a packet
-// in controller memory: drained means the host acknowledged the last bulk IN packet, and the
-// zero-length packet closing a transfer that ended on a full one.
-// Rechecking controller status recovers a missed IN completion when the ring is full.
-struct Transport
-{
-    static int32_t drained(Shared* sh)
-    {
-        if (kos_byte_ring_used(&sh->tx) == 0u and sh->tx_inflight == 0u and sh->tx_zlp == 0u)
-        {
-            return 0;
-        }
-        // The pass it wakes recovers a missed IN completion.
-        (void)kos_notify(console::KOS_CONSOLE_CAP_DOORBELL);
-        return -KOS_EBUSY;
-    }
-    static int32_t flush(Shared* sh)
-    {
-        if (console::flush(&sh->tx, &sh->tx_inflight) != 0u)
-        {
-            return -KOS_EBUSY;
-        }
-        for (uint32_t i = 0; i < console::KOS_CONSOLE_FLUSH_MAX and sh->tx_zlp != 0u; i++)
-        {
-            (void)kos_notify(console::KOS_CONSOLE_CAP_DOORBELL);
-            kos::sleep_for(console::KOS_CONSOLE_FLUSH_SLEEP);
-        }
-        if (sh->tx_zlp != 0u)
-        {
-            return -KOS_EBUSY;
-        }
-        return 0;
-    }
-    static uint32_t tx_lost(Shared const* sh) { return sh->tx_lost_link; }
-};
-
-// ---------------------------------------------------------------------------------
-// The service thread. Parks in recv and replies out of ring state.
-// A kos_call is a <kickos/sys/uart.h> frame; a plain send is a raw console write. Traps once
-// its receive fails: this is not the entry thread, so its exit would leave the task alive.
-[[noreturn]] void console_serve_loop(Shared* sh);
-
-// ---------------------------------------------------------------------------------
-// The class-side half of the descriptor check. The generic validator cannot know that the
-// loops above read KOS_USB_CAP_EP == 1, KOS_USB_CAP_DOORBELL == 2 and KOS_USB_CAP_LINE ==
-// 1, so a descriptor that grants the right caps in the wrong ORDER passes valid() and
-// stalls silently.
-//
-// valid() only RANGE-checks ready_offset, so a literal there can land on a field already
-// non-zero when the poll first reads it, which turns the barrier into a silent no-op.
-constexpr bool desc_ok(driver::Descriptor const& d)
-{
-    return driver::ring_doorbell_shape_ok(d, KOS_USB_READY_OFFSET,
-                                          static_cast<uint32_t>(KOS_USB_BLOCK_SIZE));
-}
 
 }
 

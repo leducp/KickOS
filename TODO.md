@@ -154,8 +154,7 @@ What the steps M11.8.6 to M11.9.3 of `roadmap.md` still have to settle.
       - The invariants on device windows, on capabilities per thread and on the authority word change, with
         the pages that explain them.
       - A switch inside one task could load the stack region alone. It needs a change in each MPU backend.
-      - Every thread of a task then reaches its device's DMA memory on an MPU board too, and `rt1062usb`, whose two threads
-        share a block the init lends, takes that memory instead (`docs/reference/dma.md`).
+      - Every thread of a task then reaches its device's DMA memory on an MPU board too (`docs/reference/dma.md`).
 - [ ] **M11.9.2:**
       - Above one core `KOS_TASK_DEAD` waits until the task's last line has retired, and a create moves a line to
         the child instead of copying it.
@@ -277,12 +276,6 @@ What the steps M11.8.6 to M11.9.3 of `roadmap.md` still have to settle.
       - The PL011 clock on qemu-arm64 and the 16550's on qemu-riscv64 are constants, no chip backend
         answering `kos_periph_clock_hz` there.
       - The ESP32-C6 UART's rates under its 12-bit divisor (9600 at 80 MHz) need PCR's own divider.
-- [ ] **Move the driver readiness latch out of the driver block.** The kernel refuses `kos_word_wait` in
-      an uncached block, so `rt1062usb`'s service thread polls every `KOS_DRV_READY_POLL`
-      (`user/include/kickos/sys/driver_service.h`). First settle whether an MPU board needs that
-      refusal, its NOCACHE region governing the kernel's access too. If it does: a static latch per
-      driver beside its launch records, named by the descriptor in place of `ready_offset` and zeroed
-      in `bring_up` before any spawn, and any refusal but EAGAIN and ETIMEDOUT returned as an error.
 - [ ] **No class yet** for a USB host, a USB device beyond the CDC console, a timer, PWM and one-wire.
 - [ ] **A panic never shows on a USB console.** The kernel has no USB writer, so the report goes to
       the pin UART alone, which most users of a USB console do not wire. A writer puts bytes in the
@@ -291,9 +284,10 @@ What the steps M11.8.6 to M11.9.3 of `roadmap.md` still have to settle.
 - [ ] **The USB CDC console's identity has no override.** `user/include/kickos/sys/usb_cdc.h` fixes
       VID:PID 1209:0001, a test pair. A product needs its own VID, PID and strings, by Kconfig or by
       the composition.
-- [ ] **The packaged USB console drivers serve nobody else during a drain**
-      (`user/include/kickos/sys/console_service.h`), about 200 ms with no reading host. The
-      `uart` program does not. It goes with the last of these drivers.
+- [ ] **A USB console on node 1 of a partitioned RP2350 has no clock.** Node 0's boot alone starts the USB clocks, and only for a
+      device of its own tasks, so `usbcon` faults on its first access. The composition tool should refuse it, or node 0 start them.
+- [ ] **The app row a USB console opens the host's stream with names `usbcon`.** The program prints its own stamp and
+      has no way to the app's, so the bench tells two images of one build apart by what the app prints alone.
 
 ## C library and C++ runtime
 
@@ -401,8 +395,8 @@ listed only for what no emulator and no host test shows.
       `GPIORIS` latches an edge that `GPIOIE` masks, which the emulator alone shows.
 - [ ] **By eye, the terminal panic's LED blink:** teensy41, esp32-wroom, esp32c6-wroom, xmc4800-relax,
       f411disco, blackpill, and picopi on an official Pico (the bench's clone has no LED on GPIO25).
-- [ ] **The USB console of teensy41 under the current driver class** (`usbcdcwit`,
-      `wallclock_usb`), opening its device by window place.
+- [ ] **The `usbcon` program on picopi, pizero2350 and teensy41** (`usbcdcwit`, `wallclock_usb`, `selftest_usbcon`), and there
+      killed with a `restart` while the host sends. Host tests alone have run its controllers' code.
 - [ ] **A rate at each end of the divisor's range**, on every UART engine that programs one.
 - [ ] **A capture crossing a 32-bit wrap of the clock** on f411disco, teensy41 and rx72m, whose wrap is
       now counted by the overflow interrupt; `sam3x8e` once a due works.
@@ -412,7 +406,8 @@ listed only for what no emulator and no host test shows.
       teensy41), unless a capture of it is on record.
 - [ ] **A plain reboot on teensy41 (AIRCR).**
       `rebootdemo` lands in the boot device there and never reaches it.
-- [ ] **A failed CDC bring-up traps** (a planted failure): teensy41.
+- [ ] **A failed USB bring-up ends the console, and the kernel says so on the pin UART** (`dma` left out of the
+      composition): teensy41.
 - [ ] **The USB console across an unplug, a replug and a host suspend** (picopi, pizero2350, teensy41).
       Waits for a bench that powers the board from another supply. After a replug the stream resumes
       with the identity rows and loses at most one packet, counted in `tx_dropped`; after a suspend it
@@ -502,10 +497,10 @@ listed only for what no emulator and no host test shows.
 - [ ] Idle spins: `arch_idle_wait` is a `nop`, since WFI stops SysTick, the wake source. Move the next
       event to a GPT1 compare and restore WFI. Power only.
 - [ ] Each task's code window is the whole 8 MiB of flash, kernel constants and boot header included.
-- [ ] `rt1062usb` trapping on USBSTS.SEI and coming back through its supervisor. Nothing here makes the
+- [ ] `usbcon` ending on USBSTS.SEI and coming back by its `restart`. Nothing here makes the
       controller's bus-master read fail.
-- [ ] `rt1062usb` with the descriptors of a driver that died left alone until the controller's reset
-      (`block_init`): an enumeration from power-on, then the driver killed in a loop while the host sends.
+- [ ] `usbcon` taking its DMA memory again after the controller's reset: an enumeration from power-on, then the
+      program killed in a loop while the host sends.
 - [ ] LPUART6's RX daisy routing its input to the console's RX pin. Needs a reader, so it goes with the
       LPUART engine.
 
@@ -662,11 +657,11 @@ Owed to a real part:
       device needs `RX_SAMPLE_DLY`, which the class has no setting for.
 - [ ] SPI1 on the camera connector's pads goes through a second selector, which `kos_pinmux_set` does not write.
 - [ ] `spiloop` on the `spi` program, `spiloop_own` and `ssiloop`: the open arms the interrupt line of the block.
-- [ ] **The USB console (`dwusb`) across an unplug and a replug, and a host suspend.** It reads no VBUS, so an unplug is a
+- [ ] **The USB console across an unplug and a replug, and a host suspend.** It reads no VBUS, so an unplug is a
       suspend to it. Nor has a run shown an endpoint stopped with a packet in it, but by a reset of the core.
-- [ ] A host that sends faster than the app reads fills `dwusb`'s 4 KiB receive ring, and the newest bytes are dropped and
+- [ ] A host that sends faster than the app reads fills `usbcon`'s 4 KiB receive queue, and the newest bytes are dropped and
       counted, as on every USB console. The core can hold the host back instead: arm the bulk OUT endpoint only with room
-      for a packet, which needs the service's read to wake the IRQ thread.
+      for a packet.
 - [ ] `userbench` moves by about a quarter with where the image puts its code and data: 1.5 KiB more kernel data alone
       made a call between tasks 14 % slower, at equal instructions. Find what shares the cache's sets before reading
       a small difference on this board.
