@@ -35,9 +35,9 @@ extern "C"
     // Non-kernel (app / libstdc++ / newlib / library) global ctors. The linker script routes them
     // here, OUT of .init_array, which keeps only the kernel ctors Reset_Handler runs before kmain.
     //
-    // STRONG on purpose: every target must STATE its window (the sim states an explicitly EMPTY
-    // one, arch/sim/start.cc). Absent is an undefined symbol and the link fails, so a script that
-    // forgot to partition .init_array cannot silently run every app ctor privileged.
+    // STRONG on purpose: every target must STATE its window. Absent is an undefined symbol and the
+    // link fails, so a script that forgot to partition .init_array cannot silently run every app
+    // ctor privileged.
     extern void (*__kickos_app_init_array_start[])();
     extern void (*__kickos_app_init_array_end[])();
 
@@ -117,6 +117,10 @@ extern "C" void kickos_image_crt0(void)
 // forever. A starter that dies inside leaves the lock to a dead owner, whose next taker traps.
 extern "C" void kickos_image_start_once(void)
 {
+#if KICKOS_ARCH_SIM and KICKOS_MULTI_INSTANCE
+    // The kernels of the process share one copy of the image, which its main constructed.
+    return;
+#endif
     if (__atomic_load_n(&s_start, __ATOMIC_ACQUIRE) == START_DONE)
     {
         return;

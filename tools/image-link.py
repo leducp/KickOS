@@ -45,8 +45,9 @@
 # group, so nothing it defines merges with another input's. Its `main` becomes <name>_main, <name>
 # the output's file stem, past image 1 <name>_main<n>, and its header __kickos_image<n>_header,
 # the two names it keeps global;
-# a generated table names each header. --partial writes one image's object as the command's
-# output and links nothing else.
+# a generated table names each header, and a generated script, added to the host linker's own,
+# places each image's data, bss and constructors between its bounds. --partial writes one image's
+# object as the command's output and links nothing else.
 #
 # With --embed, every image of the partition above is a program: its own full link, with the
 # script the command names as -Wl,--kickos-image-program=<script>, writes <out>.kimg/image<n>.elf
@@ -114,6 +115,7 @@ SYSTEM_ARCHIVE = '--kickos-image-system-archive='
 TASK_OBJECT = '__kickos_image_task_object'
 RESTARTS_OBJECT = '__kickos_image_task_restarts'
 HEADER = 'kickos_image_header'
+HEADER_SECTION = '.kickos_image_header'
 REENT_CARVE = '__kickos_reent_carve'
 TEMPLATE = '--kickos-image-template='
 TASK_PROGRAM = '--kickos-image-task-program='
@@ -643,8 +645,7 @@ def host_image(cc, objcopy, nm, flags, inputs, names_file, name, index, raw, obj
 
 
 def host_table(cc, kimg, count):
-    """The image table the kernel reads, and each image's empty constructor window: the host
-    runtime runs every constructor before the kernel boots."""
+    """The image table the kernel reads."""
     src = os.path.join(kimg, 'image_table.s')
     out = os.path.join(kimg, 'image_table.o')
     lines = ['.pushsection .data.rel.ro.kickos_image_table,"aw"', '.balign 8',
@@ -652,16 +653,48 @@ def host_table(cc, kimg, count):
     for i in range(count):
         lines.append('.quad __kickos_image' + str(i) + '_header')
     lines += ['.globl __kickos_image_table_end', '__kickos_image_table_end:', '.popsection',
-              '.pushsection .kickos_app_init_array,"a"']
-    for i in range(count):
-        for edge in ('start', 'end'):
-            label = '__kickos_image' + str(i) + '_app_init_array_' + edge
-            lines += ['.globl ' + label, label + ':']
-    lines += ['.popsection', '.section .note.GNU-stack,"",@progbits']
+              '.section .note.GNU-stack,"",@progbits']
     with open(src, 'w') as fh:
         fh.write('\n'.join(lines) + '\n')
     run([cc, '-c', '-x', 'assembler', src, '-o', out], 'the image table')
     return out
+
+
+def host_script(kimg, objs):
+    """What the final link adds to the host linker's own script: each image's data then its bss,
+    and its constructors, between bounds of its own, and room for its data's first values, which
+    the kernel fills at boot. What the loader makes read-only stays where the host's script puts
+    it, and so do the kernel's own data and constructors, which are in no image's object."""
+    windows, templates = [], []
+    for n, obj in enumerate(objs):
+        own = '__kickos_image%d_' % n
+        inside = '*' + os.path.basename(obj)
+        data, bss = [], []
+        for name, held in image_check.Elf(obj).writable:
+            if name.startswith('.data.rel.ro') or name == HEADER_SECTION:
+                continue
+            into = bss
+            if held:
+                into = data
+            into.append('    %s("%s")' % (inside, name))
+        windows += ['  .kickos_image%d_ctors : ALIGN(8)' % n, '  {',
+                    '    %sctor_start = .; %sapp_init_array_start = .;' % (own, own),
+                    '    KEEP(%s(SORT_BY_INIT_PRIORITY(.init_array.*)))' % inside,
+                    '    KEEP(%s(.init_array))' % inside,
+                    '    %sctor_end = .; %sapp_init_array_end = .;' % (own, own), '  }',
+                    '  .kickos_image%d_window :' % n, '  {', '    %sdata_start = .;' % own]
+        windows += data + ['    %sdata_end = .;' % own] + bss
+        windows += ['    %s(COMMON)' % inside, '    %sbss_end = .;' % own, '  }']
+        templates += ['    %sdata_load = .;' % own,
+                      '    . += %sdata_end - %sdata_start;' % (own, own)]
+    path = os.path.join(kimg, 'kickos_images.ld')
+    with open(path, 'w') as fh:
+        fh.write('\n'.join(['/* Written by tools/image-link.py. */',
+                            '__kickos_image_data_in_place = 1;', 'SECTIONS', '{'] + windows
+                           + ['}', 'INSERT AFTER .data;', 'SECTIONS', '{',
+                              '  .kickos_image_templates (NOLOAD) :', '  {'] + templates
+                           + ['  }', '}', 'INSERT AFTER .bss;']) + '\n')
+    return path
 
 
 def host_main(own, cmd, programs):
@@ -713,7 +746,8 @@ def host_main(own, cmd, programs):
         objs.append(obj)
 
     table = host_table(cc, kimg, len(objs))
-    run([cc] + both + final_only + objs + [table, '-o', out] + kernel_inputs + libs,
+    layout = ['-Wl,-T,' + host_script(kimg, objs)]
+    run([cc] + both + final_only + layout + objs + [table, '-o', out] + kernel_inputs + libs,
         'the final link')
     check_programs(nm, out, tasks=tasks)
 

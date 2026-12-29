@@ -29,7 +29,10 @@ PAGE = 0x1000
 FRAMES_ROW = 48
 # What a board whose protection unit names no region aligns a block to.
 NO_UNIT_GRANULE = 16
+SHF_WRITE = 1
 SHF_ALLOC = 2
+SHF_TLS = 0x400
+SHT_PROGBITS = 1
 SHT_NOBITS = 8
 SHT_RELA = 4
 # R_X86_64_RELATIVE and R_AARCH64_RELATIVE, by e_machine: a host executable is relocated when
@@ -137,10 +140,16 @@ class Elf:
         rows = [struct.unpack_from(form, self.data, shoff + i * entry) for i in range(count)]
         self.spans = []
         self.sections = {}
+        # (name, whether the file holds its bytes) of each section of data and bss.
+        self.writable = []
         relocated = []
         for name, kind, flags, addr, offset, size in rows:
             at = rows[names][4] + name
-            self.sections[self.data[at:self.data.index(b'\0', at)].decode()] = (offset, size)
+            label = self.data[at:self.data.index(b'\0', at)].decode()
+            self.sections[label] = (offset, size)
+            if flags & (SHF_WRITE | SHF_ALLOC | SHF_TLS) == SHF_WRITE | SHF_ALLOC \
+                    and kind in (SHT_PROGBITS, SHT_NOBITS):
+                self.writable.append((label, kind == SHT_PROGBITS))
             if flags & SHF_ALLOC and kind != SHT_NOBITS and size:
                 self.spans.append((addr, offset, size))
             if flags & SHF_ALLOC and kind == SHT_RELA:
