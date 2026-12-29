@@ -45,9 +45,7 @@ namespace kickos::test::spi
     inline struct kos_spi_bus_config bus_config(uint32_t bit)
     {
         struct kos_spi_bus_config cfg = {};
-        cfg.irq = 3;
-        cfg.notify = 4;
-        cfg.notify_bit = bit;
+        cfg.events = 1u << bit;
         return cfg;
     }
 
@@ -535,12 +533,8 @@ namespace kickos::test::spi
     TYPED_TEST_P(SpiContract, a_refused_open_leaves_the_bus_closed)
     {
         struct kos_spi_bus_config const good = bus_config(0u);
-        struct kos_spi_bus_config cfg = good;
-        cfg.irq = KOS_CAP_NONE;
-        EXPECT_EQ(kos_spi_bus_open(&this->bus, "/dev/spi0", &cfg), -KOS_EINVAL) << "no line";
-        cfg = good;
-        cfg.notify = KOS_CAP_NONE;
-        EXPECT_EQ(kos_spi_bus_open(&this->bus, "/dev/spi0", &cfg), -KOS_EINVAL) << "no notification";
+        struct kos_spi_bus_config const deaf = {};
+        EXPECT_EQ(kos_spi_bus_open(&this->bus, "/dev/spi0", &deaf), -KOS_EINVAL) << "no event to wait for";
         EXPECT_EQ(this->bus.regs, 0u);
 
         EXPECT_EQ(kos_spi_bus_open(&this->bus, "/dev/spi1", &good), -KOS_ENOENT) << "no such row";

@@ -175,9 +175,8 @@ namespace
                      .prio_delta = 0,
                      .arg = drv::KOS_DRV_ARG_NONE,
                      .window_grant = true,
-                     .cap_count = 4,
+                     .cap_count = 3,
                      .caps = {{drv::KOS_DRV_RES_EP, KOS_CAP_WAIT, 0},
-                              {drv::KOS_DRV_RES_HOLD, KOS_CAP_WAIT, 0},
                               {drv::KOS_DRV_RES_NOTIFY, KOS_CAP_WAIT, 0},
                               {drv::KOS_DRV_RES_LINE0, KOS_CAP_WAIT, 0}}}},
         .block_init = nullptr
@@ -232,9 +231,8 @@ namespace
                       and L_THREE.at[drv::KOS_DRV_TOK_DOORBELL] == drv::KOS_DRV_TOK_NONE,
                   "the line shape's entry layout is notify, line 0, line 1, ep");
     constexpr drv::Layout L_BUS = drv::layout_of(k_bus);
-    static_assert(L_BUS.count == 4 and L_BUS.at[drv::KOS_DRV_TOK_EP] == 0
-                      and L_BUS.at[drv::KOS_DRV_TOK_HOLD] == 1 and L_BUS.at[drv::KOS_DRV_TOK_NOTIFY] == 2
-                      and L_BUS.at[drv::KOS_DRV_TOK_LINE0] == 3,
+    static_assert(L_BUS.count == 3 and L_BUS.at[drv::KOS_DRV_TOK_EP] == 0
+                      and L_BUS.at[drv::KOS_DRV_TOK_NOTIFY] == 1 and L_BUS.at[drv::KOS_DRV_TOK_LINE0] == 2,
                   "the bus shape's entry layout is its own order");
     constexpr drv::Layout L_IDLE = drv::layout_of(k_idle);
     static_assert(L_IDLE.count == 1 and L_IDLE.at[drv::KOS_DRV_TOK_EP] == 0,
@@ -259,17 +257,6 @@ namespace
     static_assert(L_SCI.count == 6 and L_SCI.at[drv::KOS_DRV_TOK_LINE0 + 2] == 3
                       and L_SCI.at[drv::KOS_DRV_TOK_EP] == 4 and L_SCI.at[drv::KOS_DRV_TOK_DOORBELL] == 5,
                   "the three-line entry layout is notify, lines 0 to 2, ep, doorbell");
-
-    // L6: the hold endpoint is the receiver's, which waits on one endpoint or the other.
-    constexpr drv::Descriptor hold_as(drv::Descriptor d, uint8_t thread, uint8_t rights)
-    {
-        d.threads[thread].caps[d.threads[thread].cap_count] = {drv::KOS_DRV_RES_HOLD, rights, 0};
-        d.threads[thread].cap_count++;
-        return d;
-    }
-    static_assert(drv::valid(hold_as(k_uart, 1, KOS_CAP_WAIT)), "the control: the receiver of k_uart takes one");
-    static_assert(not drv::valid(hold_as(k_uart, 0, KOS_CAP_WAIT)), "L6 must refuse one on another thread");
-    static_assert(not drv::valid(hold_as(k_uart, 1, KOS_CAP_SIGNAL)), "L6 must refuse one no thread waits on");
 
     // L3: a window is the entry thread's, which the kernel seats it on.
     constexpr drv::Descriptor window_on(drv::Descriptor d, uint8_t i)

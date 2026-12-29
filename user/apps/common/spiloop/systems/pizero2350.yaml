@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: CECILL-C
 # Copyright (c) 2026 Philippe Leduc
 #
-# The packaged pl022spi serving the board's SPI pins, GPIO11 wired to GPIO12, pins 19 and 21 of the header, and its one client. SIO
+# The spi program serving the board's SPI pins, GPIO11 wired to GPIO12, pins 19 and 21 of the header, and its one client. SIO
 # drives every pin of the chip, the chip select's too.
 
 version: 1
@@ -11,12 +11,15 @@ accepts: [no_protection] # for the -flat build alone
 
 tasks:
   - name: spi0
-    driver: pl022spi
+    program: spi
+    args: [/dev/spi0, /dev/spi0]
     devices: [/raw/spi1, /raw/sio_gpio]
     accepts: [coarse_gate]
-    lines: { irq: /raw/spi1/irq }
+    watches: [/dev/spi0]
     serves: /dev/spi0
     priority: 12
+    ceiling: 12
+    budgets: { threads: 1 }
 
   - name: client
     program: main

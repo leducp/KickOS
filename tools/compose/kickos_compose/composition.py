@@ -114,6 +114,8 @@ class Task:
         # which has a second endpoint for a client's transaction.
         self.use_badges = {}
         self.bus_uses = []
+        # Whether what it serves is a bus: a use of it names chip selects.
+        self.serves_bus = False
         self.watches = []
         # Each watched name or path to the Task its bit reports, and each path of a device it drives
         # itself to its own lines of that device, which raise the bit too.
@@ -360,10 +362,10 @@ def admit_composition(path, text, platform, report, cache, manifest, partition=F
         check_enforcement(f, root, tasks, dynamic, chip, cluster, board, manifest, accepts)
         check_memory_type(f, tasks, dynamic, shared, chip, cluster, manifest, accepts)
         dma = check_dma(f, top, tasks, dynamic, chip, cluster, console_device(board, manifest), manifest)
-        check_drivers(f, tasks, manifest, chip, board)
+        check_drivers(f, tasks, manifest)
         check_watched_drivers(f, tasks)
         check_console_drivers(f, chip, cluster, board, tasks, stdout, manifest)
-        check_uses(f, tasks, served, manifest, board)
+        check_uses(f, tasks, served, manifest, chip, board)
         check_priorities(f, tasks, manifest)
         check_scheduling(f, top, tasks, stdout, manifest)
         init_priority = check_init_priority(f, root, init_priority, init_node, manifest)
@@ -1047,18 +1049,65 @@ def read_selects(f, node, what):
     return selects
 
 
+def bus_rows(server, board):
+    """The board devices `server` may serve the bus of: the SPI ones over its `devices` that its `args` name, or where
+    they name none the first over each. None for a bus of the program's own making."""
+    held = [grant.path for grant in server.grants]
+    rows = []
+    if board is not None:
+        rows = [row for row in board.devices if row.device_class == "spi" and row.path in held]
+    named = [row for row in rows if row.name in server.args]
+    if named:
+        return named
+    first = {}
+    for row in rows:
+        first.setdefault(row.path, row)
+    return list(first.values())
+
+
+def bus_row(server, board):
+    """The board device of the bus `server` serves, or None: check_served_bus refuses several."""
+    rows = bus_rows(server, board)
+    if len(rows) != 1:
+        return None
+    return rows[0]
+
+
+def check_served_bus(f, server, board):
+    """Which bus `server` serves is known, a chip select being a number on one bus."""
+    rows = bus_rows(server, board)
+    if len(rows) > 1:
+        f.refuse(server.nodes.get("devices", server.node), "driver.chip-select",
+                 "%s serves `%s`, whose uses name chip selects, and holds the buses of board devices %s: name the one "
+                 "it serves in its `args`, and no other"
+                 % (server.label(), server.serves, ", ".join("`%s`" % row.name for row in rows)))
+
+
+def check_chip_select_ports(f, server, chip, board):
+    """The GPIO port of each chip select of the bus `server` serves is among its `devices`."""
+    row = bus_row(server, board)
+    if row is None or server.unresolved:
+        return
+    held = [grant.path for grant in server.grants]
+    for pin in row.select_pins():
+        port = chip.gpio_window(pin)
+        if port not in held:
+            f.refuse(server.nodes.get("devices", server.node), "driver.chip-select",
+                     "%s serves the bus of board device `%s`, whose chip select `%s` is on `%s`, and its `devices` "
+                     "lack that port" % (server.label(), row.name, pin, port))
+            held.append(port)
+
+
 def select_mask(f, task, path, server, manifest, board):
-    """The badge bits of the chip selects `task` names on the bus `server` drives: bit d for the d-th of the
-    board device over it, the last bit of the mask for none."""
+    """The badge bits of the chip selects `task` names on the bus `server` serves: bit d for the d-th of its
+    board device, the last bit of the mask for none."""
     names, node = task.use_selects[path]
-    if server.catalogue.windows and not server.grants:
+    if server.unresolved or len(bus_rows(server, board)) > 1:
         return 0
+    row = bus_row(server, board)
     wired = []
-    if board is not None and server.grants:
-        rows = [row for row in board.devices if row.path == server.grants[0].path]
-        # The first row, as the driver's own lookup takes it.
-        for row in rows[:1]:
-            wired = row.chip_selects
+    if row is not None:
+        wired = row.chip_selects
     mask = 0
     for name in names:
         if name == NO_SELECT:
@@ -1076,10 +1125,22 @@ def select_mask(f, task, path, server, manifest, board):
     return mask
 
 
-def check_uses(f, tasks, served, manifest, board):
-    """Each use of a bus names chip selects the board wires to it, and no other use names any. A use's badge
-    is its chip selects, its number among the uses of that bus and the rights it names, whatever its server
-    checks."""
+def check_uses(f, tasks, served, manifest, chip, board):
+    """A path a program serves is a bus where a use of it names chip selects: each of its uses then names some,
+    that the board wires to it, and its server holds their ports. A use's badge is its chip selects, its number
+    among the uses of that bus and the rights it names, whatever its server checks."""
+    # The first use of each bus.
+    buses = {}
+    for task in tasks:
+        for path in task.use_selects:
+            server = served.get(path)
+            if server is not None and server.driver is None:
+                server.serves_bus = True
+                buses.setdefault(path, task)
+    for server in tasks:
+        if server.serves_bus:
+            check_served_bus(f, server, board)
+            check_chip_select_ports(f, server, chip, board)
     clients = {}
     for task in tasks:
         for path, node in task.uses:
@@ -1096,13 +1157,12 @@ def check_uses(f, tasks, served, manifest, board):
                     f.refuse(right_node, "name.right-unknown",
                              "%s names right `%s` of `%s`; the rights are %s (<kickos/sys/rights.h>)"
                              % (task.label(), right, path, ", ".join("`%s`" % known for known in manifest.rights)))
-            bus = server.catalogue is not None and server.catalogue.bus
             named = task.use_selects.get(path)
-            if bus and named is None:
+            if path in buses and named is None:
                 f.refuse(node, "form.missing",
-                         "%s uses `%s`, a bus %s serves, so the use names the chip selects it reaches, "
-                         "`{ path: %s, chip_selects: [...] }`" % (task.label(), path, server.label(), path))
-            elif bus:
+                         "%s uses `%s`, a bus, %s naming chip selects of it, so the use names those it reaches, "
+                         "`{ path: %s, chip_selects: [...] }`" % (task.label(), path, buses[path].label(), path))
+            elif path in buses:
                 clients[path] = clients.get(path, 0) + 1
                 if clients[path] >= 1 << manifest.client_bits:
                     f.refuse(node, "form.range",
@@ -1111,10 +1171,10 @@ def check_uses(f, tasks, served, manifest, board):
                 badge = (badge | clients[path] << manifest.select_bits
                          | select_mask(f, task, path, server, manifest, board))
                 task.bus_uses.append(path)
-            elif named is not None:
+            elif named is not None and server.driver is not None:
                 f.refuse(named[1], "form.inapplicable",
-                         "%s names chip selects of `%s`, which %s serves and is no bus driver"
-                         % (task.label(), path, server.label()))
+                         "%s names chip selects of `%s`, which driver `%s` serves and is no bus"
+                         % (task.label(), path, server.driver))
             task.use_badges[path] = badge
 
 
@@ -1492,9 +1552,11 @@ def check_watched_paths(f, tasks, served, chip, cluster, board, console):
                 task.watched[path] = task
                 watch_device(f, task, path, node, held[0], chip, cluster, board, tasks)
                 continue
+            # A device it holds and the tool refused is refused on its own.
+            if raw is not None and task.unresolved:
+                continue
             if path.startswith("/raw/"):
-                # A device it holds and the tool refused is refused on its own.
-                if chip is not None and not task.unresolved:
+                if chip is not None:
                     f.refuse(node, "order.undeclared",
                              "%s watches `%s`, which its `devices` do not name: a task watches the lines of a device "
                              "it drives itself" % (task.label(), path))

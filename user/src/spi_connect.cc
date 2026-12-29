@@ -225,7 +225,7 @@ extern "C" int32_t kos_spi_bus_connect(struct kos_spi_bus* b, char const* path)
         return ep;
     }
     b->ep = static_cast<kos_cap_t>(ep);
-    b->hold = kickos::driver::hold_endpoint(path);
+    b->hold = kos_grant_hold(path);
     b->calls = &kickos::spi::proxy::SERVICE;
     return 0;
 }

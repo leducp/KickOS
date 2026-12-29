@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: CECILL-C
 # Copyright (c) 2026 Philippe Leduc
 
-# DSPI0 through the SPI class, two images of one source: k64dspi behind the packaged service, and
+# DSPI0 through the SPI class, two images of one source: k64dspi behind the `spi` program, and
 # k64dspi_own driving the controller itself. Each is judged from a silicon capture.
 add_executable(k64dspi main.cc)
 target_compile_definitions(k64dspi PRIVATE K64DSPI_LOCAL=0)
@@ -19,7 +19,7 @@ foreach(_t k64dspi k64dspi_own)
   kickos_emit_image(${_t})
 endforeach()
 
-# Two clients of the packaged service, the second refused the chip select of the first: the
+# Two clients of the `spi` program, the second refused the chip select of the first: the
 # owner is the image k64dspi_selects, the intruder the program k64dspi_selects_intruder.
 add_executable(k64dspi_selects selects.cc)
 add_executable(k64dspi_selects_intruder selects_intruder.cc)

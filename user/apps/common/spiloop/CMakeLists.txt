@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: CECILL-C
 # Copyright (c) 2026 Philippe Leduc
 
-# The board's /dev/spi0 with its MOSI pin wired to its MISO pin, behind the packaged PL022 service and
+# The board's /dev/spi0 with its MOSI pin wired to its MISO pin, behind the `spi` program and
 # driven by the program itself. The parent builds it on the boards systems/ has a composition for.
 add_executable(spiloop main.cc)
 target_compile_definitions(spiloop PRIVATE SPILOOP_LOCAL=0)

@@ -15,4 +15,4 @@ tasks:
     priority: 9
     ceiling: 9
     devices: [/raw/spi4]
-    lines: { irq: /raw/spi4/irq }
+    watches: [/dev/spi0]

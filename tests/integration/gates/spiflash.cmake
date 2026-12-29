@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: CECILL-C
 # Copyright (c) 2026 Philippe Leduc
 
-# The emulator's serial flash, read through the packaged PL022 service and by a task that drives the
+# The emulator's serial flash, read through the `spi` program and by a task that drives the
 # controller itself.
 
 if(NOT TARGET spiflash)

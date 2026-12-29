@@ -26,7 +26,7 @@ This chapter assumes [2. The first syscall](02-first-syscall.md) (how a `svc` re
 
 The console receives without an info buffer, so the kernel has nowhere to write a reply
 address (Stop 3). A `kos_call` to it returns `-KOS_ENOTSUP` (Stop 5 shows the test).
-The bus service of this board, `pl022spi`, needs a device to talk to, which QEMU adds only when asked.
+The bus service of this board, the `spi` program, needs a device to talk to, which QEMU adds only when asked.
 Instead, we use a selftest arm with a client and an echo server in
 `user/apps/common/selftest/main.cc`:
 

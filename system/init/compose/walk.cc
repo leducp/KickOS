@@ -702,8 +702,7 @@ namespace kickos::init
                 }
                 window_count++;
             }
-            if (g.cap_slot == KOS_TABLE_NONE or g.kind == KOS_GRANT_ENDPOINT_HOSTED
-                or g.kind == KOS_GRANT_HOLD_HOSTED)
+            if (g.cap_slot == KOS_TABLE_NONE or g.kind == KOS_GRANT_ENDPOINT_HOSTED)
             {
                 continue;
             }
@@ -712,6 +711,11 @@ namespace kickos::init
             {
                 // WAIT from the HANDOUT the init holds.
                 c.source_cap = r.endpoint;
+                c.rights_mask = KOS_CAP_WAIT;
+            }
+            else if (g.kind == KOS_GRANT_HOLD_SERVE)
+            {
+                c.source_cap = r.hold;
                 c.rights_mask = KOS_CAP_WAIT;
             }
             else if (g.kind == KOS_GRANT_WATCHER or g.kind == KOS_GRANT_HOLD_USE

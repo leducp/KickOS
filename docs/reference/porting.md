@@ -2068,7 +2068,7 @@ per-entry VALUE MASK.** `(value & ~mask) != 0` answers `-KOS_EPERM` **before the
 `PRIV_WRITE_REGS`): REFUSED WHOLE, never trimmed and never read-modify-written, because a
 silently dropped configuration bit is the failure class the read-back exists to catch. On
 `xmc4800`, `CCR` grants `MODE[3:0]`, `RIEN` and `AIEN` -- 6 bits of 32, with `RIEN`/`AIEN`
-deliberate because `xmcssc` arms them last -- and withholds `TBIEN`, `HPCEN`, `PM`,
+deliberate because the SSC engine arms them last -- and withholds `TBIEN`, `HPCEN`, `PM`,
 `RSIEN`, `DLIEN`, `TSIEN` and `BRGIEN`. `FDR` grants `STEP` and `DM`. `BRG` grants every
 writable field, where the mask withholds only read-only and reserved bits and so buys
 little; it is there so no entry carries a blanket word. A `static_assert` pins each

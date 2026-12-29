@@ -68,10 +68,9 @@ enum kos_grant_kind
     // `badge` naming the bit, plus one (kos_grant_watcher).
     KOS_GRANT_WATCHER = 10,
     // The second endpoint of a bus service, on which it takes the requests of a transaction: its server's,
-    // a client's under the badge of its use, and that of the hosted driver `target`, for its host.
+    // and a client's under the badge of its use.
     KOS_GRANT_HOLD_SERVE = 11,
-    KOS_GRANT_HOLD_USE = 12,
-    KOS_GRANT_HOLD_HOSTED = 13
+    KOS_GRANT_HOLD_USE = 12
 };
 
 // kos_table_region.flags, beside KOS_MEM_NOCACHE

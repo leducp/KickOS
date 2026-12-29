@@ -151,7 +151,7 @@ namespace
     // back every bit of a register the bus withholds entirely. A value with a bit outside its
     // entry's mask is REFUSED (-KOS_EINVAL): the seam never masks and never read-modify-writes.
     //
-    // CCR: MODE[3:0], RIEN and AIEN (the receive interrupt enables xmcssc arms last). WITHHELD:
+    // CCR: MODE[3:0], RIEN and AIEN (the receive interrupt enables the SSC engine arms last). WITHHELD:
     // HPCEN, PM, RSIEN, DLIEN, TSIEN, TBIEN, BRGIEN and the read-only bits.
     constexpr uint32_t CCR_GRANT = ru::CCR_MODE_MASK | ru::CCR_RIEN | ru::CCR_AIEN;
     // The console channel's holder additionally needs TBIEN. BRGIEN stays WITHHELD: the baud

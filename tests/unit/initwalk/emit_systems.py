@@ -14,7 +14,7 @@ import sys
 
 from kickos_compose import emit, supply
 from test_arms import (ARM64_OWN_UART, ARM64_PROGRAM_CONSOLE, C6_MANIFEST, K64F_MANIFEST, MANIFESTS, PLATFORM, REGION_POOLS, RV64_MANIFEST, SENSOR_ALARM,
-                       SYSTEMS, TREE, XMC_HOSTED, XMC_PROTECTION, XMC_SSC_EVENTS, manifest_of, mutate, read, write)
+                       SYSTEMS, TREE, XMC_HOSTED, XMC_PACKED, XMC_PROTECTION, XMC_SSC_EVENTS, manifest_of, mutate, read, write)
 
 F411_MANIFEST = manifest_of("f411disco", "stm32f411", "armv7m", XMC_PROTECTION, 1, REGION_POOLS,
                             (960, 4096, 512, 4096, "4096"))
@@ -148,6 +148,7 @@ FIXTURES = {
     "golden_arm64": (golden("qemu-arm64.yaml"), MANIFESTS["qemu-arm64.yaml"]),
     "golden_x86": (golden("qemu-x86_64.yaml"), MANIFESTS["qemu-x86_64.yaml"]),
     "golden_xmc": (golden("xmc4800-relax.yaml"), MANIFESTS["xmc4800-relax.yaml"]),
+    "packed_xmc": (mutate(golden("xmc4800-relax.yaml"), XMC_PACKED)[0], MANIFESTS["xmc4800-relax.yaml"]),
     # The sensor taking the RTC's alarm line on core 1.
     "alarm": (mutate(golden("qemu-arm64.yaml"), [SENSOR_ALARM])[0], MANIFESTS["qemu-arm64.yaml"]),
     "chain": (CHAIN, MANIFESTS["qemu-x86_64.yaml"]),
@@ -170,7 +171,7 @@ FIXTURES = {
                        mutate(MANIFESTS["xmc4800-relax.yaml"],
                               [("    start: packcon_start\n",
                                 "    start: packcon_start\n    events: true\n")])[0]),
-    # The sensor watching the SPI bus driver that runs as its own threads.
+    # The sensor watching a driver that runs as its own threads.
     "watched_hosted": (mutate(golden("xmc4800-relax.yaml"),
                               XMC_HOSTED + [("    ceiling: 10\n    caps: { width: 16 }\n    drivers:\n",
                                              "    ceiling: 10\n    watches: [/dev/spi0]\n    caps: { width: 16 }\n    drivers:\n")])[0],

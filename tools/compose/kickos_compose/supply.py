@@ -14,7 +14,7 @@ IMAGE_RANGES = 2
 ARGS_HEAD_WORDS = 3
 
 
-def check_drivers(f, tasks, manifest, chip, board):
+def check_drivers(f, tasks, manifest):
     for task in tasks:
         task.catalogue = None
         if task.driver is None:
@@ -46,9 +46,7 @@ def check_drivers(f, tasks, manifest, chip, board):
             if role not in bound:
                 f.refuse(task.nodes.get("lines", task.node), "driver.line-role",
                          "%s leaves line role `%s` of driver `%s` unbound" % (what, role, task.driver))
-        if driver.chip_selects and len(task.grants) == task.device_count >= len(driver.windows):
-            check_chip_select_ports(f, task, driver, chip, board)
-        elif task.device_count != len(driver.windows):
+        if task.device_count != len(driver.windows):
             f.refuse(task.nodes.get("devices", task.node), "driver.window-role",
                      "%s grants %d device(s), and driver `%s` binds its devices in order to its window "
                      "roles, %s" % (what, task.device_count, task.driver, roles_prose(driver.windows)))
@@ -70,29 +68,6 @@ def check_drivers(f, tasks, manifest, chip, board):
             f.refuse(task.nodes["restart"], "restart.no-isolation",
                      "%s runs driver `%s` with a `restart`, and on a kernel build without fault isolation a "
                      "failing driver thread's trap ends the system, so it never dies alone" % (what, task.driver))
-
-
-def check_chip_select_ports(f, task, driver, chip, board):
-    """The devices of a driver that drives the chip selects of its bus: its window roles, then the port of
-    each chip select of the first board device over the first of them, in any order."""
-    if chip is None or board is None:
-        return
-    rows = [row for row in board.devices if row.path == task.grants[0].path]
-    ports = {}
-    for row in rows[:1]:
-        for pin in row.select_pins():
-            ports.setdefault(chip.gpio_window(pin), pin)
-    held = task.grants[len(driver.windows):]
-    for path, pin in ports.items():
-        if path not in [grant.path for grant in held]:
-            f.refuse(task.nodes.get("devices", task.node), "driver.window-role",
-                     "%s runs driver `%s`, which drives chip select `%s` of board device `%s`, and lacks `%s`, the "
-                     "port that pin is on" % (task.label(), task.driver, pin, rows[0].name, path))
-    for grant in held:
-        if grant.path not in ports:
-            f.refuse(grant.node, "driver.window-role",
-                     "%s runs driver `%s` with `%s`, and no chip select of its bus is there"
-                     % (task.label(), task.driver, grant.path))
 
 
 def roles_prose(roles):
@@ -211,7 +186,7 @@ def held_by(task):
     if task.driver is not None:
         return held
     if task.serves is not None:
-        held.endpoints = 1
+        held.endpoints = 1 + int(task.serves_bus)
     # Its spawn passes it the endpoint of each driver it runs.
     held.endpoints = (held.endpoints + len(task.uses) + len(task.bus_uses)
                       + sum(host_endpoints(other) for other in task.hosts))
@@ -235,7 +210,7 @@ def kept_by_init(tasks, manifest):
                 kept.endpoints = kept.endpoints + task.catalogue.endpoints
         elif task.driver is None:
             if task.serves is not None and not task.serves[0].startswith("/amp/") and not task.on_request:
-                kept.endpoints = kept.endpoints + 1
+                kept.endpoints = kept.endpoints + 1 + int(task.serves_bus)
             if task.watches:
                 kept.notifications = kept.notifications + 1
     return kept

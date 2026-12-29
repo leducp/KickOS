@@ -11,12 +11,12 @@ if(IS_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/${_chip_drivers}")
   add_subdirectory(${_chip_drivers})
 endif()
 
-# The PL022's driver, one Arm block on several chips.
+# The PL022's engine, one Arm block on several chips.
 if(KICKOS_CHIP MATCHES "^(mps2|rp2040|rp2350)$")
   add_subdirectory(pl022spi)
 endif()
 
-# The Synopsys DW_apb_ssi's driver.
+# The Synopsys DW_apb_ssi's engine.
 if(KICKOS_CHIP STREQUAL "cv1800b")
   add_subdirectory(dw_ssi)
 endif()

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: CECILL-C
 # Copyright (c) 2026 Philippe Leduc
 #
-# The packaged k64dspi serving the SPI bus over DSPI0, then the client using its endpoint.
+# The spi program serving the SPI bus over DSPI0, then the client using its endpoint.
 
 version: 1
 stdout: kernel
@@ -9,11 +9,14 @@ ends: client
 
 tasks:
   - name: k64dspi
-    driver: k64dspi
+    program: spi
+    args: [/dev/spi0, /dev/spi0]
     devices: [/raw/dspi0, /raw/gpio/2]
     accepts: [coarse_gate, device_not_isolated]
     serves: /dev/spi0
     priority: 12
+    ceiling: 12
+    budgets: { threads: 1 }
 
   - name: client
     program: main

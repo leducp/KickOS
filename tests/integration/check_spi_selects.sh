@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: CECILL-C
 # Copyright (c) 2026 Philippe Leduc
 #
-# A silicon capture of a chip-select witness (<kickos/apps/spi_selects.h>): two clients of one packaged
+# A silicon capture of a chip-select witness (<kickos/apps/spi_selects.h>): two clients of one
 # SPI service, the board's chip select given to the first alone. The owner opens and transfers on it, the
 # intruder opens a device with none and is refused the owner's on a CONFIG and on a transfer, and no
 # panic. The clients run in their own order, so only the intruder's verdict is read as the last.

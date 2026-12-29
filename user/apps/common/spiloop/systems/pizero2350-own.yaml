@@ -16,4 +16,4 @@ tasks:
     ceiling: 9
     devices: [/raw/spi1, /raw/sio_gpio]
     accepts: [coarse_gate]
-    lines: { irq: /raw/spi1/irq }
+    watches: [/dev/spi0]

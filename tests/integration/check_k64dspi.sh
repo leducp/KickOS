@@ -3,8 +3,8 @@
 # Copyright (c) 2026 Philippe Leduc
 #
 # A silicon capture of k64dspi or k64dspi_own (user/apps/frdmk64f/k64dspi): the client's verdicts
-# through the SPI class, after the packaged k64dspi's up line (`service`), or with no such line where
-# the client drives the controller itself (`own`). A build with K64DSPI_LOOPBACK
+# through the SPI class, on a bus it connected to (`service`) or on one it opened and drives itself
+# (`own`). A build with K64DSPI_LOOPBACK
 # owes every loopback case and the loopback verdict, otherwise the LAN9252 BYTE_TEST verdict. Both
 # replies come from a bench fitting, a SOUT-to-SIN jumper (`dspi0-loopback`) or the EasyCAT shield
 # (`lan9252`): where the rig declares none, a completed transfer reading back the wrong bytes
@@ -40,15 +40,11 @@ fi
 if has_e '^\[k64dspi\] BYTE_TEST attempt [0-9]+: .*\(xfer ERR'; then
     jfail xfer "a BYTE_TEST transfer failed"
 fi
-_up='[k64dspi] SPI service up (polled FIFO, GPIO CS)'
-if [ "$WHO" = service ]; then
-    jafter driver-up 1 "$_up" "k64dspi's up line"
-else
-    if has_f "$_up"; then
-        jfail posture "a service came up in the image that drives the controller itself"
-    fi
-    AT=1
+_call=connect
+if [ "$WHO" = own ]; then
+    _call=open
 fi
+jafter bus 1 "[k64dspi] bus $_call rc=0" "the client's bus $_call"
 jafter device-open "$AT" '[k64dspi] device open rc=0 achieved=' "the client's successful device open" part
 
 _v_pass='[k64dspi] loopback PASS (the SPI bus echoes tx == rx)'

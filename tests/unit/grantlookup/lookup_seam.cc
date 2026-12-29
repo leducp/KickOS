@@ -125,10 +125,10 @@ namespace seam
         return kickos::driver::served_endpoint(path);
     }
 
-    kos_cap_t hold_endpoint(kos_self_t const* self, char const* path)
+    kos_cap_t grant_hold(kos_self_t const* self, char const* path)
     {
         run_as(self);
-        return kickos::driver::hold_endpoint(path);
+        return kos_grant_hold(path);
     }
 
     uint16_t held_line(kos_self_t const* self, char const* device)

@@ -427,14 +427,14 @@ KickOS/
                                     #   seam)
     init/compose/                   # the composed init, which walks the composition's table and
                                     #   lowers root's priority (root keeps its full authority)
-    service/                        # stock programs: amprelay, uart (the UART driver)
+    service/                        # stock programs: amprelay, uart (the UART driver), spi (the SPI
+                                    #   bus service)
     cxx/                            # verbose-terminate handler
-    driver/<chip>/                  # per chip, its UART engine and the driver LIBS:
-                                    #   imxrt1062/rt1062usb, mk64f/k64dspi, rp2xxx/rpusb,
-                                    #   cv1800b/dwusb, xmc4800/xmcssc; shared by several chips,
-                                    #   the engines espuart/, ns16550/ and pl011uart/, and pl022spi/
-                                    #   the PL022 SPI driver of mps2, rp2040 and rp2350,
-                                    #   dw_ssi/ the DW_apb_ssi SPI driver of cv1800b,
+    driver/<chip>/                  # per chip, its UART and SPI engines and the driver LIBS:
+                                    #   imxrt1062/rt1062usb, rp2xxx/rpusb, cv1800b/dwusb; shared by
+                                    #   several chips, the engines espuart/, ns16550/, pl011uart/ and
+                                    #   pl022spi/, the PL022 of mps2, rp2040 and rp2350,
+                                    #   dw_ssi/ the DW_apb_ssi of cv1800b,
                                     #   dw_i2c/ the DW_apb_i2c engine behind cv1800b/i2c,
                                     #   dw_otg/ the Synopsys USB core's behind cv1800b/dwusb.
                                     #   Unprivileged, linked by an app.
@@ -989,7 +989,7 @@ Each named device app is judged on its bench capture by `tests/integration/check
 **A device grant that looks useless may not be.** On the K64F the SYSMPU does not check a peripheral,
 so a window there seems to add nothing. But holding the window is the only thing that authorises
 `kos_periph_enable` and the other `kos_periph_*` calls. So before removing a grant, ask whether its
-holder makes one of them: the `uart` program, `k64dspi` and `k64drv` do, and stop working without it. The
+holder makes one of them: the `uart` and `spi` programs and `k64drv` do, and stop working without it. The
 grant of `gpioblink` is the other case: on the K64F it protects nothing, and the GPIO class asks for it all
 the same, so one program and one composition rule hold on every chip.
 
@@ -1449,12 +1449,11 @@ feeds the slave app.
   capability-index convention (`cap_index.h`, renumberable downward only), the init seam
   (`init.h`); and the home of the
   class/service driver layer plus the composed init, both **populated**.
-  `system/driver/<chip>/<name>/` carries the driver libs (`imxrt1062/rt1062usb`, `mk64f/k64dspi`,
-  `rp2xxx/rpusb`, `cv1800b/dwusb` (over the shared Synopsys USB engine in
-  `system/driver/dw_otg/`), `xmc4800/xmcssc`, and `pl022spi`, built on
-  `mps2`, `rp2040` and `rp2350`, and `dwssi`, built on `cv1800b` from `system/driver/dw_ssi/`), the UART engine of
-  each chip, which the `uart` program (`system/service/uart/`) runs (shared ones in
-  `system/driver/{espuart,ns16550,pl011uart}/`), the engines of the I2C class (`rx72m/i2c`, and `cv1800b/i2c` over the
+  `system/driver/<chip>/<name>/` carries the driver libs (`imxrt1062/rt1062usb`,
+  `rp2xxx/rpusb`, `cv1800b/dwusb` over the shared Synopsys USB engine in
+  `system/driver/dw_otg/`), the UART and SPI engines of
+  each chip, which the `uart` and `spi` programs (`system/service/`) run (shared ones in
+  `system/driver/{espuart,ns16550,pl011uart,pl022spi,dw_ssi}/`), the engines of the I2C class (`rx72m/i2c`, and `cv1800b/i2c` over the
   shared DW_apb_i2c engine in `system/driver/dw_i2c/`), and `system/init/compose/` carries the init, which
   walks the composition table.
   `kickos_system` carries no archive, so it links separately (never in a RESCAN

@@ -6,7 +6,7 @@
 
 #include "spishare.h"
 
-#include <kickos/apps/spi_own_line.h>
+#include <kickos/apps/spi_own_bus.h>
 #include <kickos/kos.h>
 #include <kickos/libc/fmt.h>
 
@@ -15,17 +15,12 @@ int main(int, char**)
     spishare::Eeprom eeprom;
     eeprom.identities(3u, 0);
 
-    struct kos_spi_bus_config cfg = {};
     struct kos_spi_bus own = {};
     struct kos_spi_device device = {};
     struct kos_spi_device_config device_cfg = {};
     device_cfg.hz = 5000000u;
     device_cfg.cs = KOS_SPI_CS_NONE;
-    int32_t rc = kickos::apps::spi_own_line(&cfg);
-    if (rc == 0)
-    {
-        rc = kos_spi_bus_open(&own, "/dev/spi1", &cfg);
-    }
+    int32_t rc = kickos::apps::spi_own_bus(&own, "/dev/spi1");
     if (rc == 0)
     {
         rc = kos_spi_device_open(&device, &own, &device_cfg);

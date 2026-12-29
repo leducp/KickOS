@@ -128,11 +128,10 @@ extern "C" void kickos_driver_hosted(kos_task_args const* args)
         driver_stage::Stage st;
         driver_stage::clear(&st);
         kos_cap_t const ep = endpoint_of(tb, tb.tasks[host], i, KOS_GRANT_ENDPOINT_HOSTED);
-        kos_cap_t const hold = endpoint_of(tb, tb.tasks[host], i, KOS_GRANT_HOLD_HOSTED);
         int rc = stage_watchers(tb, tb.tasks[host], h, &st);
         if (rc == 0)
         {
-            rc = driver_stage::stage(tb.grants + h.first_grant, h.grant_count, ep, hold, &st);
+            rc = driver_stage::stage(tb.grants + h.first_grant, h.grant_count, ep, &st);
         }
         if (rc != 0)
         {
@@ -158,10 +157,6 @@ extern "C" void kickos_driver_hosted(kos_task_args const* args)
         }
         driver_stage::unstage(st);
         (void)kos_handle_close(ep);
-        if (hold != KOS_CAP_NONE)
-        {
-            (void)kos_handle_close(hold);
-        }
         if (rc != 0)
         {
             kos_exit(1);

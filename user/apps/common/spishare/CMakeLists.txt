@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: CECILL-C
 # Copyright (c) 2026 Philippe Leduc
 
-# A task on an SPI bus of its own, and a second bus the packaged PL022 service shares between it and three
+# A task on an SPI bus of its own, and a second bus the `spi` program shares between it and three
 # others (tests/integration/check_spishare.sh). The image is the task that collects their results.
 add_executable(spishare main.cc)
 add_executable(spishare_slave slave.cc)

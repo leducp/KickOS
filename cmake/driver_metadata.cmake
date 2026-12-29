@@ -6,11 +6,11 @@
 # its descriptor. Script-safe: it creates no target, so tests/static/check_driver_metadata.cmake
 # drives it under cmake -P.
 
-set(KICKOS_DRIVER_OPTIONS CONSOLE USB_DEVICE CHIP_SELECTS EVENTS BUS LOCAL)
+set(KICKOS_DRIVER_OPTIONS CONSOLE USB_DEVICE EVENTS LOCAL)
 set(KICKOS_DRIVER_SINGLE CLASS REGDIR TAG DEVICE BLOCK BLOCK_CACHE INIT POSTURE BARRIER READY START)
 set(KICKOS_DRIVER_MULTI SOURCES WINDOWS LINES THREAD AUTHORITY RIGHTS)
 set(KICKOS_DRIVER_METADATA TAG DEVICE WINDOWS LINES BLOCK BLOCK_CACHE INIT POSTURE BARRIER READY START CONSOLE
-    USB_DEVICE CHIP_SELECTS EVENTS BUS AUTHORITY RIGHTS)
+    USB_DEVICE EVENTS AUTHORITY RIGHTS)
 # The authority a driver's entry thread may run START with (<kickos/sys/cap_rights.h>).
 set(KICKOS_DRIVER_AUTHORITIES memory pstate irq system console tasks bus_master bootloader)
 
@@ -117,18 +117,6 @@ function(kickos_driver_metadata name out_packaged out_json out_header)
     _kickos_json_quote("${M_DEVICE}" _qdevice)
     set(_jdevice ", \"device\": ${_qdevice}")
   endif()
-  set(_jselects "")
-  if(M_CHIP_SELECTS)
-    if(NOT DEFINED M_WINDOWS)
-      message(FATAL_ERROR "kickos_add_driver(${name}): CHIP_SELECTS are those of the bus its first window role "
-        "is, and it declares no WINDOWS")
-    endif()
-    set(_jselects ", \"chip_selects\": true")
-  endif()
-  set(_jbus "")
-  if(M_BUS)
-    set(_jbus ", \"bus\": true")
-  endif()
   set(_barrier_count FALSE)
   if(M_BARRIER MATCHES "^[0-9]+$")
     set(_barrier_count TRUE)
@@ -164,7 +152,6 @@ function(kickos_driver_metadata name out_packaged out_json out_header)
   set(_entry "")
   set(_unbadged FALSE)
   set(_doorbell_held FALSE)
-  set(_hold FALSE)
   foreach(_i RANGE 1 ${_thread_count})
     set(_t ${_thread_${_i}})
     list(LENGTH _t _n)
@@ -200,7 +187,7 @@ function(kickos_driver_metadata name out_packaged out_json out_header)
     foreach(_g IN LISTS T_CAPS)
       if(NOT _g MATCHES "^([^:]+):(wait|signal)(:doorbell)?$")
         message(FATAL_ERROR "kickos_add_driver(${name}): THREAD ${_role} grant '${_g}' is not "
-          "<ep|hold|notify|line role>:<wait|signal>, or notify:signal:doorbell")
+          "<ep|notify|line role>:<wait|signal>, or notify:signal:doorbell")
       endif()
       set(_res "${CMAKE_MATCH_1}")
       set(_doorbell "${CMAKE_MATCH_3}")
@@ -212,10 +199,6 @@ function(kickos_driver_metadata name out_packaged out_json out_header)
         if(_rights STREQUAL "WAIT")
           list(APPEND _receivers "${_role}")
         endif()
-      elseif(_res STREQUAL "hold")
-        set(_resource "${_drv}KOS_DRV_RES_HOLD")
-        set(_token "hold")
-        set(_hold TRUE)
       elseif(_res STREQUAL "notify")
         set(_resource "${_drv}KOS_DRV_RES_NOTIFY")
         set(_notify TRUE)
@@ -230,7 +213,7 @@ function(kickos_driver_metadata name out_packaged out_json out_header)
         list(FIND _line_roles "${_res}" _k)
         if(_k EQUAL -1)
           message(FATAL_ERROR "kickos_add_driver(${name}): THREAD ${_role} is granted '${_res}', which is "
-            "neither ep, hold, notify nor a role LINES declares")
+            "neither ep, notify nor a role LINES declares")
         endif()
         set(_resource "${_drv}KOS_DRV_RES_LINE${_k}")
         set(_token "line:${_k}")
@@ -267,16 +250,7 @@ function(kickos_driver_metadata name out_packaged out_json out_header)
     list(APPEND _threads "{\"name\": ${_qrole}, \"priority\": ${_qprio}, \"stack\": \"default\", \
 \"caps\": ${_cap_count}}")
   endforeach()
-  if((_hold AND NOT M_BUS) OR (M_BUS AND NOT _hold))
-    message(FATAL_ERROR "kickos_add_driver(${name}): BUS and a thread's hold:wait go together: a bus service "
-      "takes the client in a transaction on its hold endpoint")
-  endif()
-  set(_endpoints ${KICKOS_DRIVER_ENDPOINTS})
   set(_rest ep)
-  if(_hold)
-    math(EXPR _endpoints "${_endpoints} + 1")
-    list(APPEND _rest hold)
-  endif()
   if(_unbadged)
     list(APPEND _rest notify)
   endif()
@@ -389,10 +363,10 @@ function(kickos_driver_metadata name out_packaged out_json out_header)
   _kickos_json_quote("${M_START}" _qstart)
   set(${out_json} "{\"windows\": ${_jwindows}, \"lines\": ${_jlines}, \
 \"entry\": ${_jentry}, \"threads\": ${_jthreads}, \
-\"endpoints\": ${_endpoints}, \"notifications\": ${_notifications}, \
+\"endpoints\": ${KICKOS_DRIVER_ENDPOINTS}, \"notifications\": ${_notifications}, \
 \"block\": ${_qblock}, \"block_cache\": ${_qblock_cache}, \"posture\": ${_qposture}, \"barrier\": ${_qbarrier}, \"console\": ${_console}, \
 \"usb_device\": ${_usb_device}, \"start\": ${_qstart}, \
-\"authority\": ${_jauthority}, \"rights\": ${_jrights}${_jdevice}${_jselects}${_jevents}${_jbus}}"
+\"authority\": ${_jauthority}, \"rights\": ${_jrights}${_jdevice}${_jevents}}"
       PARENT_SCOPE)
 
   set(_block_macro "")

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: CECILL-C
 # Copyright (c) 2026 Philippe Leduc
 #
-# The packaged pl022spi serving the bus the emulator's flash is on, and its one client.
+# The spi program serving the bus the emulator's flash is on, and its one client.
 
 version: 1
 stdout: kernel
@@ -10,11 +10,14 @@ accepts: [no_protection] # for the -flat build alone
 
 tasks:
   - name: spi0
-    driver: pl022spi
+    program: spi
+    args: [/dev/spi0, /dev/spi0]
     devices: [/raw/spi4]
-    lines: { irq: /raw/spi4/irq }
+    watches: [/dev/spi0]
     serves: /dev/spi0
     priority: 12
+    ceiling: 12
+    budgets: { threads: 1 }
 
   - name: client
     program: main

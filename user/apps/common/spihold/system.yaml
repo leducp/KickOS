@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: CECILL-C
 # Copyright (c) 2026 Philippe Leduc
 #
-# An SPI service over an engine in software, which dies when it is told to and is started again, and three
+# The spi program over an engine in software, which dies when it is told to and is started again, and three
 # clients of its one device: main, a rival above it, and a victim that dies in several ways and is
 # started again.
 
@@ -12,9 +12,12 @@ heap: 0
 
 tasks:
   - name: bus
-    driver: spihold_bus
+    program: spihold_bus
+    args: [/dev/spi0, /svc/spi] # its engine opens any name
     serves: /svc/spi
     priority: 6
+    ceiling: 6
+    budgets: { threads: 2 }
     restart: { max: 5 }
 
   - name: rival

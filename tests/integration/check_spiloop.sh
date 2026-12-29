@@ -3,8 +3,8 @@
 # Copyright (c) 2026 Philippe Leduc
 #
 # A silicon capture of spiloop (user/apps/common/spiloop): transfers on the board's /dev/spi0 that must
-# read back what they sent, after the packaged driver's up line (`service`), or with no such line where
-# the program drives the controller (`own`). The bytes come back over a wire, the bench fitting
+# read back what they sent, on a bus the program connected to (`service`) or on one it opened and drives
+# itself (`own`). The bytes come back over a wire, the bench fitting
 # `spi0-loopback`: where the rig declares none, a completed transfer that read other bytes (MISMATCH) is
 # owed, and a refused open or a failed transfer (FAIL) still fails.
 #
@@ -20,19 +20,14 @@ case "$WHO" in
 esac
 judge_capture spiloop
 
-if has_e '^\[(pl022spi|dwssi)\] ERROR|^\[spiloop\] .*FAIL'; then
+if has_e '^\[spiloop\] .*FAIL'; then
     jfail error "a refused open or a failed transfer"
 fi
-_up='] SPI service up (IRQ-paced FIFO)'
-if [ "$WHO" = service ]; then
-    jafter driver-up 1 "$_up" "the service's up line" part
-else
-    if has_f "$_up"; then
-        jfail posture "a service came up in the image that drives the controller itself"
-    fi
-    jafter own-line 1 '[spiloop] own line: PASS' "the program's own line"
+_call=connect
+if [ "$WHO" = own ]; then
+    _call=open
 fi
-jafter open "$AT" '[spiloop] bus open: PASS' "bus open"
+jafter bus 1 "[spiloop] bus $_call: PASS" "the program's bus $_call"
 jafter open "$AT" '[spiloop] device open: PASS' "device open"
 
 echo_case() { # <label>

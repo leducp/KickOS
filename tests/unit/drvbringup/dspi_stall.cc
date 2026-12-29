@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: CECILL-C
 // Copyright (c) 2026 Philippe Leduc
 //
-// The K64F DSPI engine (system/driver/mk64f/k64dspi/spi_dspi.cc) over host buffers for DSPI0's
+// The K64F DSPI engine (system/driver/mk64f/spi_dspi.cc) over host buffers for DSPI0's
 // window and the GPIO ports. The RX fill level is this file's dspi_rx_count, so a case decides
 // on which read a received frame arrives: never, and the transfer must end -KOS_EIO with the
 // module halted, its FIFOs flushed and the chip select released, and must not spin; or only past
@@ -125,8 +125,6 @@ namespace
     struct kos_spi_bus_config bus_config()
     {
         struct kos_spi_bus_config cfg = {};
-        cfg.irq = KOS_CAP_NONE;
-        cfg.notify = KOS_CAP_NONE;
         return cfg;
     }
 
@@ -229,6 +227,12 @@ extern "C"
     int kos_watch(enum kos_watch_kind, uint32_t, uintptr_t, kos_cap_t, kos_cap_t*)
     {
         ADD_FAILURE() << "a chip select is not watched";
+        return -KOS_EINVAL;
+    }
+
+    int kos_notify_wait(uint32_t, kos_monotonic_t, uint32_t*)
+    {
+        ADD_FAILURE() << "the engine polls";
         return -KOS_EINVAL;
     }
 

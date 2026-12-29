@@ -10,11 +10,14 @@ accepts: [no_protection] # for the -flat build alone
 
 tasks:
   - name: bus
-    driver: pl022spi
+    program: spi
+    args: [/dev/spi1, /dev/spi1]
     devices: [/raw/spi2]
-    lines: { irq: /raw/spi2/irq }
+    watches: [/dev/spi1]
     serves: /dev/spi1
     priority: 12
+    ceiling: 12
+    budgets: { threads: 1 }
 
   - name: client
     program: main
@@ -22,5 +25,5 @@ tasks:
     priority: 9
     ceiling: 9
     devices: [/raw/spi4]
-    lines: { irq: /raw/spi4/irq }
+    watches: [/dev/spi0]
     uses: [{ path: /dev/spi1, chip_selects: [none], rights: [transfer] }]

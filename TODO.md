@@ -495,7 +495,7 @@ listed only for what no emulator and no host test shows.
       which the reference manual leaves open.
 - [ ] The K64 data sheet (K64P144M120SF5) gives the highest DSPI clock as a master and the input setup time.
       Read both against the 17 ns half of 30 and 20 MHz, and state them in
-      `user/include/kickos/driver/k64dspi.h`.
+      `docs/reference/bus-service.md`.
 - [ ] Its presets carry one console transport. `CONFIG_CONSOLE_BOTH`, as on `xmc4800-relax`, would keep
       RTT when a driver takes the UART.
 - [ ] The UART overrun recovery (`C3.ORIE`, `system/driver/mk64f/uart_k64.cc`): after a host flood at 115200
@@ -671,8 +671,7 @@ Owed to a real part:
 - [ ] SPI with a real device, and at 46.875 MHz: the datasheet asks for 9.5 ns of input setup (Table 2-24), and a slow
       device needs `RX_SAMPLE_DLY`, which the class has no setting for.
 - [ ] SPI1 on the camera connector's pads goes through a second selector, which `kos_pinmux_set` does not write.
-- [ ] A `dwssi` hosted under another task's `drivers` cannot find the port of its chip select, `kos_grant_mmio` answering
-      for the entry thread alone (`docs/reference/bus-service.md`, *The DW_apb_ssi engine*).
+- [ ] `spiloop` on the `spi` program, `spiloop_own` and `ssiloop`: the open arms the interrupt line of the block.
 - [ ] **The USB console (`dwusb`) across an unplug and a replug, and a host suspend.** It reads no VBUS, so an unplug is a
       suspend to it. Nor has a run shown an endpoint stopped with a packet in it, but by a reset of the core.
 - [ ] A host that sends faster than the app reads fills `dwusb`'s 4 KiB receive ring, and the newest bytes are dropped and
@@ -899,8 +898,8 @@ Owed to a real part:
       composition files as they are, so it is a reference page under the wrong name. Move it once no open
       branch edits it, and drop "M10.1 adds" from its list of authorities. *The Kconfig split* shrinks to its
       one rule: Kconfig configures the kernel, the composition the user side.
-- [ ] **The journey's PL022 capstone.** Chapter 18 walks the K64F `k64dspi` service. The PL022 engine, its
-      service, a client and an emulator gate now run on `qemu` (`spiflash`). What is left is the chapter that
+- [ ] **The journey's PL022 capstone.** Chapter 18 walks the `spi` program on the K64F. The PL022 engine, a
+      client and an emulator gate now run on `qemu` (`spiflash`). What is left is the chapter that
       walks them.
 - [ ] **At the ABI freeze, one full doc and comment pass.** `tests/static/check_doc_names.sh` proves a
       name exists, never that the sentence around it is true.

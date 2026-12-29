@@ -148,11 +148,6 @@ class Driver:
         # A USB device controller serving the console, whose clock tree the chip brings up.
         self.usb_device = False
         self.start = None
-        # A bus service: the badge of each client says which chip selects of the board it may name, and a
-        # second endpoint takes the one that holds the bus.
-        self.bus = False
-        # It drives the chip selects of its bus, and holds the GPIO port of each after its window roles.
-        self.chip_selects = False
         # Its first thread signals the tasks that watch its endpoint.
         self.events = False
         # The authority its entry thread runs START with, by name; its other threads take none.
@@ -495,16 +490,12 @@ def check_driver(f, node, what, manifest):
         driver.console = f.boolean(values["console"], "%s console" % what) is True
     if "usb_device" in values:
         driver.usb_device = f.boolean(values["usb_device"], "%s usb_device" % what) is True
-    if "chip_selects" in values:
-        driver.chip_selects = f.boolean(values["chip_selects"], "%s chip_selects" % what) is True
     if "events" in values:
         driver.events = f.boolean(values["events"], "%s events" % what) is True
     if "start" in values:
         driver.start = f.name(values["start"], "%s start" % what, C_IDENTIFIER)
     if "device" in values:
         driver.device = f.name(values["device"], "%s device" % what, DEVICE_PATH)
-    if "bus" in values:
-        driver.bus = f.boolean(values["bus"], "%s bus" % what) is True
     if "rights" in values:
         for item in f.sequence(values["rights"], "%s rights" % what) or ():
             name = f.name(item, "a right in %s rights" % what, IDENTIFIER)

@@ -2,8 +2,8 @@
 // Copyright (c) 2026 Philippe Leduc
 //
 // XMC4800/USIC0-CH1 SSC silicon validation through the SPI class <kickos/driver/spi.h>, run by the
-// task's entry over the grants its composition hands it: in `xmcssc` a use of the packaged service's
-// /dev/spi0, in `xmcssc_own` (XMCSSC_LOCAL) the channel's window and its line. The data path is the
+// task's entry over the grants its composition hands it: in `xmcssc` a use of the `spi`
+// program's /dev/spi0, in `xmcssc_own` (XMCSSC_LOCAL) the channel's window and its line. The data path is the
 // engine's internal loop-back (DX0 = own transmitter), so every byte echoes with no external SPI
 // device on the bench.
 
@@ -12,6 +12,7 @@
 #include <kickos/libc/fmt.h>
 
 #include <kickos/apps/spi_loopback.h>
+#include <kickos/apps/spi_own_bus.h>
 #include <kickos/driver/spi.h>
 
 #include <stdint.h>
@@ -23,10 +24,6 @@
 
 namespace
 {
-#if XMCSSC_LOCAL
-    constexpr uint32_t U0C1_WINDOW = 0x200u;
-#endif
-
     // The client body, IDENTICAL in both builds past the bus.
     int run_client(kickos::apps::spi_loopback::Run& run, struct kos_spi_bus& bus)
     {
@@ -77,40 +74,9 @@ int main(int, char**)
     kickos::apps::spi_loopback::Run run("xmcssc");
     struct kos_spi_bus bus = {};
 #if XMCSSC_LOCAL
-    // The client owns the channel: the window and the USIC0 line its composition grants, and a
-    // notification it binds the line to.
-    kos_window_t const window = kos_grant_mmio("/raw/usic0/ch1");
-    kos_line_t const line = kos_grant_irq("irq");
-    uintptr_t const win = reinterpret_cast<uintptr_t>(kos_window_addr(window));
-    if (win == 0u or kos_window_size(window) < U0C1_WINDOW or line.cap == KOS_CAP_NONE)
-    {
-        kos::print("[xmcssc] ERROR: no /raw/usic0/ch1 window or irq line\n");
-        exit(1);
-    }
-    kos_cap_t note = KOS_CAP_NONE;
-    int rc = kos_notify_create(&note);
-    if (rc == 0)
-    {
-        rc = kos_notify_bind(note);
-    }
-    if (rc == 0)
-    {
-        rc = kos_watch(KOS_WATCH_IRQ, KOS_IRQ_FIRED, line.cap, note, nullptr);
-    }
-    if (rc != 0)
-    {
-        char e[64];
-        ksnprintf(e, sizeof(e), "[xmcssc] ERROR: the line's notification rc %d\n", rc);
-        kos::print(e);
-        exit(1);
-    }
-    struct kos_spi_bus_config bcfg = {};
-    bcfg.irq = line.cap;
-    bcfg.notify = note;
-    bcfg.irq_index = line.index;
-    run.report("bus open", kos_spi_bus_open(&bus, "/dev/spi0", &bcfg), true);
+    run.report("bus open", kickos::apps::spi_own_bus(&bus, "/dev/spi0"), true);
 #else
-    run.report("bus open", kos_spi_bus_connect(&bus, "/dev/spi0"), true);
+    run.report("bus connect", kos_spi_bus_connect(&bus, "/dev/spi0"), true);
 #endif
     exit(run_client(run, bus));
 }

@@ -5,12 +5,11 @@
 The exact wire contract a client and an unprivileged bus driver exchange 1:1 over a
 `kos_call` endpoint (`ipc-call-reply.md` is the transport). Code source of truth:
 `user/include/kickos/sys/bus.h` (the wire ABI), `user/include/kickos/driver/spi.h` (the SPI CLASS this
-protocol serialises), `system/driver/front/spi_open.cc` (the opens of a bus the task drives itself),
+protocol serialises), `system/driver/front/spi_front.cc` (the opens of a bus the task drives itself),
 `user/src/spi_connect.cc` (the connect to a served bus, and its calls), `user/src/spi_calls.cc` (the calls on
-either), `user/include/kickos/sys/spi_service.h`
-(the transport), `system/driver/mk64f/k64dspi/k64dspi.cc`, `system/driver/xmc4800/xmcssc/xmcssc.cc`,
-`system/driver/pl022spi/pl022spi.cc` and `system/driver/dw_ssi/dwssi.cc` (the four SPI services) and their
-engines `spi_dspi.cc`, `spi_usic.cc`, `spi_pl022.cc` and `spi_dw_ssi.cc`. If a page and the code disagree, the page is the bug.
+either), `system/service/spi/spi.cc` (the `spi` program, which serves a bus) and the engines `spi_dspi.cc`,
+`spi_usic.cc`, `spi_pl022.cc` and `spi_dw_ssi.cc` under `system/driver/`. If a page and the code disagree, the page
+is the bug.
 
 ## Layering
 
@@ -129,9 +128,8 @@ The many-modes blocks the SPI services use (XMC USIC IIC mode, RX SCI
 simple-I2C) can carry it too, and there mode-select resolves inside the class, not the wire.
 
 **An I2C service checks its client's rights so** (what its badge says of addresses comes with the first one):
-`KOS_BUS_OP_CONFIG` needs `config`, and a transfer needs `write` if any segment writes and `read`
-if any reads, so a client holding `read` alone cannot write a register. Its driver declares
-`RIGHTS read write config`, and it checks them with `kickos::bus::request_rights`
+`KOS_BUS_OP_CONFIG` needs `config`, and a transfer needs `write` if any segment writes and `read` if any reads,
+so a client holding `read` alone cannot write a register. It checks them with `kickos::bus::request_rights`
 (`<kickos/sys/bus_rights.h>`), whose I2C arm is that rule; no service calls it yet.
 
 **`kos_bus_rsp.len` is read against the SIGN of `status`, and an error reply carries no
@@ -189,12 +187,12 @@ every access.
 nothing selects. Whether that line is a GPIO or the controller's own is a fact of the board file, so no client
 says it. An engine refuses `-KOS_ENOTSUP` one the board does not wire to its bus.
 
-- **A GPIO**, on the K64F DSPI, the PL022 and the DW_apb_ssi. The board file names the pin, `chip_selects: [PTC4]`. The
-  service's task holds the window of each port a chip select is on, after its controller's:
-  `devices: [/raw/dspi0, /raw/gpio/2]`. The build names the one that is missing. A thread holds four windows at
-  most (`KICKOS_MAX_THREAD_WINDOWS`), one of them the controller's, so the chip selects of one bus are on
-  three ports at most. Each of those ports is then closed to every other task.
-  On the RP2040 and the RP2350 one window drives every pin: `devices: [/raw/spi0, /raw/sio_gpio]`.
+- **A GPIO**, on the K64F DSPI, the PL022 and the DW_apb_ssi. The board file names the pin, `chip_selects:
+  [PTC4]`. The task that serves the bus holds the window of each port a chip select is on, beside its
+  controller's: `devices: [/raw/dspi0, /raw/gpio/2]`. The build names the one that is missing, whatever program
+  serves it. A thread holds four windows at most (`KICKOS_MAX_THREAD_WINDOWS`), one of them the controller's, so
+  the chip selects of one bus are on three ports at most. Each of those ports is then closed to every other
+  task. On the RP2040 and the RP2350 one window drives every pin: `devices: [/raw/spi0, /raw/sio_gpio]`.
 - **The controller's own line**, on the XMC USIC. The chip file lists the lines a channel has,
   `select_lines: [selo0, ...]`, and the board file names one, `chip_selects: [selo0]`. No pin is spent.
 - **None.** A board that wires no chip select, as the QEMU MPS2 ones, or a loopback with no device.
@@ -206,14 +204,20 @@ whenever its transmit FIFO runs dry (RP2040 datasheet 4.4.3.10 and 4.4.3.11). Th
 
 ## What a client may name
 
-**A client reaches the chip selects its BADGE names, and no other.** A use of a path that a bus driver
-serves names them as the board file does:
+**A path a program serves is a bus where a use of it names chip selects.** The bus is the SPI device of the
+board that the server holds in its `devices`, and none for a program that makes its own. Where it holds several,
+its `args` name the one it serves, and admission refuses a server whose `args` do not name just one
+(`driver.chip-select`).
+
+**A client reaches the chip selects its BADGE names, and no other.** Its use names them as the board file does:
 
     uses: [{ path: /dev/spi0, chip_selects: [PTC4], rights: [transfer] }]
 
 `chip_selects: [none]` is a device nothing selects. Several tasks may name the same chip select, and share its
-device. Admission refuses a use of a bus that names none (`form.missing`) and a chip select that the board does
-not wire to that bus (`driver.chip-select`).
+device. Admission refuses a use that names none where another use of the same path does (`form.missing`), and a
+chip select that the board does not wire to that bus (`driver.chip-select`). Where no use names any, the path is
+no bus: the `spi` program then answers every request `-KOS_EACCES`. The `spi` program tells its clients
+nothing by a notification, so a `watches` of the path it serves never wakes.
 
 The badge (`<kickos/sys/rights.h>`) holds, from bit 0:
 
@@ -247,7 +251,7 @@ answers the bit clock it gives, rounded DOWN, as a `kos_bus_rsp` header (`status
 `uint32_t`. It stores nothing and touches no register. No highest speed and no mode is enforced: what suits a
 device is its clients' to know.
 
-What is per device depends on where the controller keeps each field, because the driver thread is UNPRIVILEGED:
+What is per device depends on where the controller keeps each field, because the task that drives it is UNPRIVILEGED:
 
 - **K64F DSPI0** -- rate, CPOL/CPHA and bit order are all in `CTAR0`, inside the granted window once AIPS
   slot 44 is open, so all are per device. A device opened at `hz == 0` is refused `-KOS_EINVAL` before the
@@ -307,12 +311,12 @@ The chip select stays asserted from the first clock to the end, and no other cli
 `until` bounds the whole of it, the wait for the bus included. `kos::SpiTransaction` is the same as a C++ scope.
 The calls work on an own bus too.
 
-**How the service holds the bus.** The init gives a bus driver a second endpoint, the HOLD endpoint, and each
-client a copy of it under the badge of its use. `KOS_BUS_OP_BEGIN` comes on the first endpoint. From then to
-the `KOS_BUS_OP_END` or the deadline, the service receives on the hold endpoint alone, with the deadline of the
-transaction as the deadline of its receive. The requests of the other clients stay in the kernel's queue on the
-first endpoint, in its priority order, neither copied nor answered. A call on the hold endpoint always has a
-deadline, so nobody waits there for good.
+**How the service holds the bus.** The init gives the server of a bus a second endpoint, the HOLD endpoint, and
+each client a copy of it under the badge of its use. `kos_grant_hold(path)` finds it, on both sides.
+`KOS_BUS_OP_BEGIN` comes on the first endpoint. From then to the `KOS_BUS_OP_END` or the deadline, the service
+receives on the hold endpoint alone, with the deadline of the transaction as the deadline of its receive. The
+requests of the other clients stay in the kernel's queue on the first endpoint, in its priority order, neither
+copied nor answered. A call on the hold endpoint always has a deadline, so nobody waits there for good.
 
 **What it costs the others.** A client waits, whatever its priority, for the longest transaction of any other
 client: its deadline plus ONE transfer. The longest is 212 bytes, 1696 bit clocks and what the controller leaves
@@ -336,7 +340,7 @@ the holder, so a task between the two in priority can use up the holder's time. 
 | a service that dies between two transfers, and another client holds the bus on the new one | `-KOS_EPIPE`, at once |
 | a service that dies between two transfers, and nobody does | `-KOS_ETIMEDOUT`, at the deadline of the transaction |
 | a call on a second handle of the same path, in the same task | it waits as another client does |
-| a bus that a program serves, with no hold endpoint | `-KOS_ENOTSUP` from the begin |
+| a path whose uses name no chip select, so with no hold endpoint | `-KOS_ENOTSUP` from the begin |
 
 The service says `-KOS_EPERM` to whoever does not hold the bus. The class turns it into `-KOS_EPIPE` for a client
 that had begun: the service that knew it is gone.
@@ -366,61 +370,75 @@ ignore;
 otherwise run the class transaction under the MMIO grant and answer a `kos_bus_rsp` on the
 next pass.
 
-## The transport (`<kickos/sys/spi_service.h>`)
+## The `spi` program
 
-The service is a THIN TRANSPORT over the SPI class and there is no engine interface and no
-template: `kickos::spi::serve_loop(bus)` blocks on the delegated WAIT caps, the first endpoint or in a
-transaction the hold endpoint, drops plain sends (no reply address), and hands every call to
-`serve_one` with the badge its `kos_recv_info` carried, which parses the `kos_bus_req` / `seg`
-framing, enforces the inline budget, refuses a chip select the badge does not grant and an op
-whose right it does not carry, calls the class, and builds the `kos_bus_rsp` reply OVER the
-request in the loop's one buffer, ALWAYS answering a length (the invariant above: an arm
-answering zero would leave the client parked). The LOOP completes the call, on the
-`KOS_SYS_REPLY_RECV` that takes the next request, and returns when its receive fails
-(`n < 0`) so the driver thread can exit and let root respawn. `-KOS_EFAULT`, a copy a client's
-buffer refused, is the exception, as is the end of a transaction's time: the loop goes on to the next call.
-It reads the clock before each receive of a transaction, since a receive takes a message already queued
-without looking at its deadline.
+A bus is served by `spi`, a program KickOS ships (`system/service/spi/spi.cc`), on every chip that has an SPI
+engine. On the others the configure refuses the composition that names it. Its first argument is the bus it
+opens, a `/dev/spi` name of the board file, and its second the path it serves:
 
-Its only state is the open transaction (`kickos::spi::Hold`): the holder's badge, the deadline and the device it
-began with. The holder's transfers run on that device, whatever setting they name: the class refuses another
-device before it sends, and a client that goes round the class misleads itself alone. The class it calls is the image's own: the driver thread opened its bus by window, so each
-call goes to the engine, the one a task that drives a bus itself runs too. `k64dspi`, `xmcssc`, `pl022spi` and
-`dwssi` are the services in the tree.
-A new bus driver writes an engine against `system/driver/front/spi_engine.h`, builds it with
-`system/driver/front/spi_open.cc` and calls `serve_loop`.
+```yaml
+tasks:
+  - name: sensors
+    program: spi
+    args: [/dev/spi0, /svc/sensors]
+    devices: [/raw/spi0, /raw/sio_gpio]
+    accepts: [coarse_gate]
+    watches: [/dev/spi0]
+    serves: /svc/sensors
+    priority: 12
+    ceiling: 12
+    budgets: { threads: 1 }
+  - name: main
+    program: main
+    priority: 5
+    ceiling: 5
+    uses: [{ path: /svc/sensors, chip_selects: [GPIO17], rights: [transfer] }]
+```
 
-## The bring-up (`<kickos/sys/driver_service.h>`)
+- `devices` holds the controller and the port of each chip select.
+- `watches` names the bus. That gives the task every interrupt line the chip file states for it. The engine of
+  the K64F polls, so there it is left out.
+- `lines` chooses among those lines. The XMC4800 needs it where USIC0 carries the console too: the six lines of
+  the module serve both channels, and `lines: { irq: /raw/usic0/sr1 }` beside the watch takes one. The engine
+  routes its events to the first line of the module that the task holds.
+- `budgets: { threads: 1 }` is not required. It is all the program uses.
+- `core` is needed on a build of several kernel cores, as for any task that takes a line.
+- Nothing is linked by hand: a composition that says `program: spi` gets the program, with the chip's engine.
 
-A bus service's whole bring-up is `kickos::driver::bring_up<desc>(start)` over a
-`constexpr Descriptor` authored in the driver's own TU, which is also the only TU that sees the
-chip's register directory, run by the service task's entry thread, the descriptor's thread 0. The
-descriptor is checked in the build, by that call: one that breaks a leg of `valid()`, or that is
-not a constant, does not compile.
-The task's create has already claimed its IRQ lines (the ones its composition binds) into that
-thread and attached each to the ONE notification the init made for the start (line `i` on BIT
-`i`), seated its MMIO window on it, and delegated the endpoint, the notification and its doorbell
-copy at the places the entry thread's layout states. `bring_up` spawns every other thread into
-the task with its cap list, `caps[i]` landing at child cap index `KOS_SPAWN_DELEGATED_CAP0 + i`,
-then runs thread 0's body; a failing step traps the driver thread. A thread that routes its device's events onto one of the device's lines, as
-`xmcssc` programs a USIC channel's INPR, takes `KOS_DRV_ARG_INSTANCE` and reads
-`lines[0].index`, line 0's index among its device's lines, which the engine is handed as
-`kos_spi_bus_config::irq_index`. A driver's badge space therefore starts at bit `line_count`, and leg L13 refuses
-a doorbell badge below it: a badge inside the lines' range would read as a device interrupt. A bus takes
-the `KOS_DRV_EP_RETAIN` posture and is declared `BUS`, with a `hold:wait` beside its `ep:wait`: the init keeps
-SIGNAL, TRANSFER and HANDOUT on both endpoints, so
-it can delegate a narrowed copy per client, and never receives; a failing step traps the driver
-thread and never exits it. The per-class bring-up is
-the engine's open, on the thread that holds the window: `kos_spi_bus_open_window` muxes the pins the
-board file wires to its DSPI there, reading the generated `board_devices.h`. The task holds those
-pins because it holds the DSPI they are wired to.
+It is one thread and one loop: receive a request, run it on the bus, and send the answer with the receive of the
+next one. While a transfer waits for its interrupt, the requests that come stay in the kernel's queue. It is a
+thin transport over the SPI class: the bus it opened is its own, so each class call it makes goes to the engine.
+
+What it does in the cases that are not a transfer:
+
+- **It cannot start.** It ends, and its exit status is the errno: 13 for a device or a port its task does not
+  hold, 2 for a name no board row carries, 22 for a missing argument or for no `watches` where the engine needs
+  its interrupt.
+- **A client's buffer is refused by the kernel** (`-KOS_EFAULT`). The loop goes on to the next request.
+- **A plain send** is dropped. Only a call is a request.
+- **It is started again.** The engine's open resets the controller and releases every chip select, and the program
+  kept nothing of its clients.
+
+Its only state is the open transaction: the holder's badge, the deadline and the device it began with. The
+holder's transfers run on that device, whatever setting they name: the class refuses another device before it
+sends, and a client that goes round the class misleads itself alone. The program reads the clock before each
+receive of a transaction, since a receive takes a message already queued without looking at its deadline.
+
+**A bus of your own.** The program reaches its bus through `kos_spi_bus_open` alone, so a program made of its
+source and another definition of that call serves a bus in software (`user/apps/common/spihold/`). A program may
+also speak the protocol itself, with `<kickos/sys/bus.h>` and nothing else (`user/apps/common/spisvc/server.cc`). A
+new controller is an engine written against `system/driver/front/spi_engine.h` and built with
+`kickos_add_class_engines(spi ...)`.
 
 ## The client side is the CLASS, not a wrapper (`<kickos/driver/spi.h>`)
 
 There is no separate client API. A task calls the SPI class, and says which of two kinds each bus is:
 
 - **an own bus**, `kos_spi_bus_open(&bus, name, &cfg)`: the task drives the board device `name` itself. The
-  chip's engine runs the transfer in the calling thread, with no message. It answers `-KOS_ENOENT` for a name
+  chip's engine runs the transfer in the calling thread, with no message. `cfg.events` is the bits the lines of
+  the bus raise in the notification the thread has bound: a task that names the bus first in its `watches` binds
+  `kos_grant_notify("/init/events")` and passes `1u << 0`. An engine that polls reads none. The open arms those
+  lines before it starts the controller. It answers `-KOS_ENOENT` for a name
   no SPI device of the board has, and `-KOS_EACCES` for one whose controller the task does not hold.
 - **a served bus**, `kos_spi_bus_connect(&bus, path)`: another task drives it, and each call is a message of
   this protocol to that task's endpoint. The path is any path a task serves a bus under. It answers
@@ -447,7 +465,7 @@ is: a call on it answers `-KOS_EBADF`, and a close 0.
 
 A program carries only the side it names. One that opens a bus names the class,
 `kickos_link_class_backends(<app> spi)` in its `CMakeLists.txt`, before its `KickOS::kernel` line. It then links
-the archive of the chip's packaged SPI driver, which has the opens and the engine. On a chip with no SPI
+the archive of the chip's SPI engine, with the opens. On a chip with no SPI
 engine that line stops the configure and says so, and without it the link fails on the missing
 `kos_spi_bus_open`. A program that only connects names nothing: the connect and the calls are in the user
 library, on every chip.
@@ -464,7 +482,7 @@ On a served bus the calls and the messages are 1:1:
 
 | class call | request |
 |---|---|
-| `kos_spi_bus_connect` / `kos_spi_bus_close` | nothing on the wire: the peripheral's lifecycle belongs to whoever holds its window grant, and the driver thread performs it before `serve_loop` |
+| `kos_spi_bus_connect` / `kos_spi_bus_close` | nothing on the wire: the controller's bring-up belongs to the task that holds its window, before it serves |
 | `kos_spi_device_open` | `KOS_BUS_OP_CONFIG`, replying the achieved bit clock |
 | `kos_spi_transfer` | `KOS_BUS_OP_XFER`, in a transaction on the hold endpoint |
 | `kos_spi_begin` / `kos_spi_end` | `KOS_BUS_OP_BEGIN` / `KOS_BUS_OP_END`, the second on the hold endpoint |
@@ -478,16 +496,16 @@ transfer is refused on both kinds of bus. That is what keeps an API written
 against the class serialisable.
 
 `spishare` has four tasks read one flash on a served bus while one of them drives another bus itself, and
-`spihold` runs the cases of the table above over an engine in software, on every emulated board.
+`spihold` runs the cases of the table above on the `spi` program over an engine in software, on every emulated board.
 
-## K64F DSPI0 -- the register map behind the reference service
+## K64F DSPI0 -- the register map behind its engine
 
 Everything below is instance-relative to `DSPI0_BASE = 0x4002_C000` (K64 Sub-Family RM Rev.4
-Oct 2019, chapter 50), which is the whole window `k64dspi` is granted. Reset values are the RM's
-and they are load-bearing twice over: they are what the bring-up shim must undo, and they are
+Oct 2019, chapter 50), the whole window of `/raw/dspi0`. Reset values are the RM's
+and they are load-bearing twice over: they are what the open must undo, and they are
 what a read-back is compared against.
 
-| Register | Offset | Reset | Fields the service uses |
+| Register | Offset | Reset | Fields the engine uses |
 |---|---|---|---|
 | `MCR` | `0x00` | `0000_4001h` | `MSTR` b31, `CONT_SCKE` b30, `DCONF` [29:28], `FRZ` b27, `MTFE` b26, `PCSSE` b25, `ROOE` b24, `PCSIS` [21:16], `DOZE` b15, `MDIS` b14, `DIS_TXF` b13, `DIS_RXF` b12, `CLR_TXF` b11, `CLR_RXF` b10, `SMPL_PT` [9:8], `HALT` b0 |
 | `TCR` | `0x08` | `0000_0000h` | transfer counter |
@@ -499,10 +517,10 @@ what a read-back is compared against.
 | `TXFR0..3` | `0x3C..0x48` | `0000_0000h` | TX FIFO shadow, read-only (debug visibility) |
 | `RXFR0..3` | `0x7C..0x88` | `0000_0000h` | RX FIFO shadow, read-only (debug visibility) |
 
-**`MCR` resets to `MDIS = 1, HALT = 1`**: the module boots DISABLED and HALTED. A shim must clear
+**`MCR` resets to `MDIS = 1, HALT = 1`**: the module boots DISABLED and HALTED. The open must clear
 `MDIS`, flush both FIFOs (`CLR_TXF | CLR_RXF`) and only then release `HALT`. `PCSIS` bit 16 set
 makes `PCS0` inactive-HIGH, which is what a CS-idle-high target wants. Both FIFOs are 4 entries
-deep on SPI0, so `SR.TXCTR`/`SR.RXCTR` are how the service paces a multi-word transfer.
+deep on SPI0, so `SR.TXCTR`/`SR.RXCTR` are how the engine paces a multi-word transfer.
 
 **`SR` flags are w1c and must be cleared BEFORE a line is re-armed.** An uncleared level
 re-asserts on unmask and STORMS the line -- the same hazard the PIT `TIF` case teaches. `TXRXS` is
@@ -513,7 +531,7 @@ the reason: `TCF` fires per frame (N interrupts for an N-frame command) while `E
 last frame fires ONCE per logical transfer, so the wake model does not change when a FIFO-burst
 optimisation lands.
 
-**Enable and reach**, all outside the granted window and therefore the shim's or the seam's:
+**Enable and reach**, all outside the granted window and therefore the kernel's:
 
 | What | Register | Value |
 |---|---|---|
@@ -528,22 +546,44 @@ the derivation itself is in `architecture.md` under *Memory domains*. `SIM_SCGC6
 stay privileged permanently and are the escalation surfaces: the first could ungate any
 peripheral, the second could re-mux SPI onto or off arbitrary pins.
 
-The shipped service deviates from the design brief in two places, and the CODE is the contract:
-the granted window is **`0x40`**, not `0x100` (it still covers `MCR..SR` and the `PUSHR`/`POPR`
-pair the transfer path uses, and it is pow2 and 32-aligned so the same grant encodes on
-PMSA/PMP too), and CS is a **GPIO**, a chip select the board file wires (`PTC4` on
-`frdmk64f`), not hardware `PCS0`, since a DSPI HW-PCS `CONT`
-window clocks a trailing dummy byte on release, so it suits only per-frame-CS-tolerant devices
-(see *Chip selects* above). The transfer path is polled on `SR.RXCTR` rather than blocking
-on IRQ 26; the IRQ row above is the silicon fact, not a claim that this service arms it.
+The chip file's window is **`0x40`** bytes: it covers `MCR..SR` and the `PUSHR`/`POPR` pair the transfer path uses.
+The chip select is a **GPIO** the board file wires (`PTC4` on `frdmk64f`), not hardware `PCS0`: a `CONT` window of
+the DSPI clocks a trailing dummy byte on release, which corrupts the writes to a LAN9252's mailbox. The transfer
+path polls `SR.RXCTR` and does not use IRQ 26; the row above is the silicon fact.
+
+**The two halves of the clock.** The engine takes the fastest rate its divider reaches at or under the one asked,
+half the bus clock at most. Both halves last the same at every rate but those only the double baud rate bit
+reaches with an odd prescaler (Table 50-2, *SPI SCK Duty Cycle*). Off the 60 MHz bus clock:
+
+| rate | the two halves | the short one |
+|---|---|---|
+| 30 MHz | 50 and 50 percent | 17 ns |
+| 20 MHz | 33 and 67 | 17 ns |
+| 12 MHz | 40 and 60 | 33 ns |
+| 8.57 MHz | 43 and 57 | 50 ns |
+
+6.67, 4 and 2.86 MHz are split as 20, 12 and 8.57 MHz are. The table swaps the halves between `CPHA` 0 and 1, names
+no `CPOL` and does not say which half is which, so take either as the short one in all four modes. A device whose
+data sheet asks for a longer half is opened at a lower rate: at 20 MHz it must accept the short half of a 30 MHz
+clock.
+
+## The XMC4800's USIC engine
+
+**The data path is the channel's internal loop-back** (DX0 = its own transmitter, RM 18.2.3.5): what a transfer
+sends comes back, and no pin moves, `SELO0` included. A board that wires the channel to a device needs a change of
+the engine.
+
+**A frame ends where the software says**, not at a count of bits (`SCTR.FLE` = 63): `TCSR.SOF` marks its first word
+and `TCSR.EOF` its last. `PCR.FEM` holds the select line in between, however late the next word is. On the board, a
+frame of four words gives two edges of `MSLS` with `FEM` set, and eight with it clear, one pulse for each word.
+
+**It is paced by the receive interrupt of each word.** The six interrupt lines of a USIC module serve its two
+channels, and the engine routes its events to the first one the task holds.
 
 ## The PL022 engine
 
 One engine (`system/driver/pl022spi/`) runs the Arm PL022 of the RP2040, the RP2350 and QEMU's MPS2
 machines. The registers are in the RP2040 datasheet, 4.4.4.
-
-**It serves the controllers a board file wires.** The service answers `-KOS_ENOENT` and stops on one that
-no `/dev/spi` entry is over, as `k64dspi` does.
 
 **It is paced by the receive interrupt.** The block raises it at four frames in its receive FIFO, half of
 the eight it holds. The engine keeps at most eight frames in flight, so the receive FIFO always has room
@@ -583,8 +623,7 @@ select, then disables it. A disable stops the clock at once and empties both FIF
 ends a transfer that no longer moves. The clock output rests at the idle level of the last device either way.
 
 **A chip select's port is found through the caller's grant of it**, the chip translating addresses, and only
-the entry thread of a task has its grants. So on this chip a `dwssi` hosted under another task's `drivers`
-answers `-KOS_EACCES` for a bus with a chip select. As a task of its own it opens it.
+the entry thread of a task has its grants.
 
 ## Neutrality
 

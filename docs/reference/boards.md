@@ -895,7 +895,7 @@ waiting only on `RIF` never wakes. Every USIC-SSC consumer in the tree arms and 
 input **"G"** (`DX0CR.DSEL` = G, with `INSW` set), which is the channel's own transmitter, so a
 byte shifts out DOUT0 and is received on DIN0 entirely inside the chip (RM 18.2.3.5, Loop Back
 Mode). No port pin is muxed, no external MISO-MOSI wire exists, and the port `IOCR` mux therefore
-stays outside the driver's window as an escalation surface -- which is what lets `xmcssc` run a
+stays outside the driver's window as an escalation surface -- which is what lets the SSC engine run a
 real SPI transfer from a thread holding nothing but the 512-byte channel window.
 
 **A write to `TBUF0` bypasses the transmit FIFO.** The FIFO is filled through the `INx` aperture

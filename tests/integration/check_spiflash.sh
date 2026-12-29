@@ -16,15 +16,15 @@ elf="${1:?$_usage}"
 WHO="${2:?$_usage}"
 NM="${3:?$_usage}"
 case "$WHO" in
-    service) want_up=1 no_select=-13 ;;
-    own) want_up=0 no_select=-95 ;;
+    service) clients=1 call=connect no_select=-13 ;;
+    own) clients=0 call=open no_select=-95 ;;
     *) fail "$_usage" ;;
 esac
 [ -f "$elf" ] || fail "no image at $elf"
 need_qemu_machine
 need_qemu
 scratch_dir
-require_one_way_each "$NM" "$elf" spi "$want_up"
+require_one_way_each "$NM" "$elf" spi "$clients"
 
 # The 2 MiB of an m25p16, and the bytes the program reads: 208 from 0x1F3 on.
 head -c 2097152 /dev/urandom > "$TMP/flash"
@@ -40,11 +40,8 @@ if has_e '^\[spiflash\] FAIL'; then
 fi
 printf '%s\n' "$OUT" | grep -qxF '[spiflash] PASS' || fail "spiflash did not reach its last line"
 
-_up="$(printf '%s\n' "$OUT" | grep -c -F '[pl022spi] SPI service up')" || _up=0
-[ "$_up" -eq "$want_up" ] || fail "$_up PL022 service(s) came up, and this image has $want_up"
-
 # 25 MHz over 26, the first even divider at or above 25, and over 2.
-for _line in 'PASS device open at 1000000 Hz (961538)' 'PASS device open at the fastest (12500000)' \
+for _line in "PASS bus $call (0)" 'PASS device open at 1000000 Hz (961538)' 'PASS device open at the fastest (12500000)' \
              'PASS least significant bit first refused (-95)' "PASS a chip select refused ($no_select)" \
              'PASS a rate under the slowest refused (-95)' 'PASS no rate refused (-22)' \
              'PASS identity in 20 bytes (20)' 'identity 20 20 15' 'PASS identity in 3 bytes (3)' \

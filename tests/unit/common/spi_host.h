@@ -368,11 +368,6 @@ extern "C"
         return kickos::test::spi::g_board->port_read(at);
     }
 
-    int kos_notify_bind(kos_cap_t)
-    {
-        return 0;
-    }
-
     int64_t kickos_monotonic_now(void)
     {
         return kickos::test::spi::g_now;

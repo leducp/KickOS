@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: CECILL-C
 # Copyright (c) 2026 Philippe Leduc
 
-# One program on two SPI buses, one it drives itself and one the packaged PL022 service serves, with the
+# One program on two SPI buses, one it drives itself and one the `spi` program serves, with the
 # emulator's flash on the first (spiboth) and on the second (spiboth_swap)
 # (tests/integration/check_spiboth.sh).
 foreach(_form IN ITEMS "" -swap)

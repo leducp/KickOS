@@ -28,7 +28,7 @@ PIN_LIMIT = 0xFF
 EVENTS = "/init/events"
 STATUS = "/init/status"
 CAPABILITY_KINDS = ("endpoint_serve", "endpoint_use", "notification", "line", "port", "endpoint_hosted", "watcher",
-                    "hold_serve", "hold_use", "hold_hosted")
+                    "hold_serve", "hold_use")
 WINDOW_KINDS = ("window", "ports", "region", "status")
 # The window kinds a task's declaration carries, which the kernel seats for a packaged driver.
 DECL_WINDOW_KINDS = ("window", "ports")
@@ -357,6 +357,9 @@ def build(admitted):
                 made.target = task.index
                 if task.driver is not None:
                     driver_caps(task, entry, grant, made)
+                if task.serves_bus:
+                    made = grant("hold_serve", task.serves[0], task.serves[0])
+                    made.target = task.index
             elif field == "uses":
                 for used, node in task.uses:
                     if amp_port(used) is not None:
@@ -415,9 +418,6 @@ def build(admitted):
             if other.serves is not None:
                 made = grant("endpoint_hosted", other.serves[0], other.serves[0])
                 made.target = other.index
-                if other.catalogue is not None and other.catalogue.bus:
-                    made = grant("hold_hosted", other.serves[0], other.serves[0])
-                    made.target = other.index
 
         # The signal of each task that watches what this one serves. A driver's thread 0 finds them past
         # its own capabilities.
@@ -493,16 +493,11 @@ def entry_place(task, token):
 
 def driver_caps(task, entry, grant, served):
     """A packaged driver's delegated capabilities at the places its entry thread's layout states:
-    the endpoint it serves, a bus service's hold endpoint, then the notification and its doorbell copy
-    the init makes for each start, the doorbell badged with the first bit above the lines."""
+    the endpoint it serves, then the notification and its doorbell copy the init makes for each start, the
+    doorbell badged with the first bit above the lines."""
     layout = task.catalogue.entry
     served.cap_slot = entry_place(task, "ep")
     made = [served]
-    if "hold" in layout:
-        hold = grant("hold_serve", task.serves[0], task.serves[0])
-        hold.target = task.index
-        hold.cap_slot = entry_place(task, "hold")
-        made.append(hold)
     if "notify" in layout:
         note = grant("notification", "notify", "notify")
         note.cap_slot = entry_place(task, "notify")
