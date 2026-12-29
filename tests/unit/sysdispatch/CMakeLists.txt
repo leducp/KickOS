@@ -13,13 +13,13 @@ set(_k "${PROJECT_SOURCE_DIR}/kernel")
 set(_common "${PROJECT_SOURCE_DIR}/tests/unit/common")
 set(_sys_aspace "${_k}/syscall/syscall.cc" "${_k}/syscall/syscall_thread.cc"
                 "${_k}/init/terminal.cc"
-                "${_k}/syscall/syscall_mem.cc"
+                "${_k}/syscall/syscall_mem.cc" "${_k}/syscall/syscall_dma.cc" "${_k}/mem/dma.cc"
                 "${_k}/mem/aspace.cc" "${_k}/mem/vrange.cc" "${_k}/mem/ustack.cc"
                 "${_k}/domain/domain.cc" "${_k}/thread/thread.cc" "${_k}/thread/tls.cc"
                 "${_k}/grant/grant.cc" "${_k}/syscall/word.cc" "${_k}/time/realtime.cc")
 set(_sys_region "${_k}/syscall/syscall.cc" "${_k}/syscall/syscall_thread.cc"
                 "${_k}/init/terminal.cc"
-                "${_k}/syscall/syscall_mem.cc"
+                "${_k}/syscall/syscall_mem.cc" "${_k}/syscall/syscall_dma.cc" "${_k}/mem/dma.cc"
                 "${_k}/mem/ramown.cc" "${_k}/thread/thread.cc" "${_k}/thread/tls.cc"
                 "${_k}/grant/grant.cc" "${_k}/time/realtime.cc")
 set_source_files_properties(${_sys_aspace} ${_sys_region} DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
@@ -30,7 +30,10 @@ kickos_add_kseam(kickos_kseam_sysdispatch
   INCLUDES "${_k}/syscall" "${_common}" "${CMAKE_CURRENT_SOURCE_DIR}"
   POSTURE KICKOS_HAVE_ASPACE=1
           KICKOS_ARCH_ALIAS_DCACHE=1 KICKOS_ARCH_IRQ_WINDOW=1
-          KSEAM_REAL_DOMAIN=1)
+          KSEAM_REAL_DOMAIN=1
+          # The stub's two devices, the first with a block wider than one pass of a map.
+          KICKOS_HAVE_DMA=1 KICKOS_SEAM_DMA_PAGES=40
+          "KICKOS_SEAM_DMA={0x50000000u,0x1000u,KICKOS_SEAM_DMA_PAGES*4096u},{0x60000000u,0x40000u,4096u}")
 set(KICKOS_SYSDISPATCH_IMAGE_BYTES 8192 CACHE INTERNAL "")
 set(_image_bytes ${KICKOS_SYSDISPATCH_IMAGE_BYTES})
 # The link of a gate over kickos_kseam_sysdispatch: its code span starts at `text`, `text_bytes`
@@ -77,6 +80,11 @@ kickos_add_unit_test(NAME sys_memtype_admit SOURCES memtype_admit.cc
   DEFINITIONS SYS_IMAGE_BYTES=${_image_bytes}
   LIBRARIES kickos_kseam_sysdispatch)
 kickos_sysdispatch_link(sys_memtype_admit g_sys_image 0)
+# A device's DMA memory: its frames across every holder, its clear, its refusals.
+kickos_add_unit_test(NAME sys_dma_space SOURCES dma_space.cc
+  DEFINITIONS SYS_IMAGE_BYTES=${_image_bytes}
+  LIBRARIES kickos_kseam_sysdispatch)
+kickos_sysdispatch_link(sys_dma_space g_sys_image 0)
 
 # The translating posture over the real console: a console driver's creator killed between two
 # passes of its create.
@@ -123,7 +131,9 @@ kickos_add_kseam(kickos_kseam_sysdispatch_region
           KICKOS_PIN_INTERRUPTS=1 KICKOS_PIN_CHANNEL_COUNT=6 "KICKOS_PIN_CHANNEL_ROWS={1,1,0},{2,2,0}"
           KICKOS_PIN_TRIGGERS=0x11E
           "KICKOS_PINMUX_SELECTORS={1,1,4,7},{0x80,0x80,8,15},"
-          "KICKOS_PIN_FUNCTIONS={0xFFFF,0,0,0},{0xFFFF,1,0,0},{0xFFFF,1,3,0x50000000},{1,0,2,0x50000000},")
+          "KICKOS_PIN_FUNCTIONS={0xFFFF,0,0,0},{0xFFFF,1,0,0},{0xFFFF,1,3,0x50000000},{1,0,2,0x50000000},"
+          # The stub's device, with a block of two regions.
+          KICKOS_HAVE_DMA=1 "KICKOS_SEAM_DMA={0x50000000u,0x1000u,512u}")
 kickos_add_unit_test(NAME sys_ram_clear SOURCES ram_clear.cc
   LIBRARIES kickos_kseam_sysdispatch_region)
 kickos_add_unit_test(NAME sys_ram_life SOURCES ram_life.cc

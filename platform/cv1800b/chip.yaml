@@ -15,7 +15,8 @@ arch: rv64imac
 # arch/riscv/chip/cv1800b/startup.S keeps on.
 protection: { unit: mmu, page: 0x1000, covers_devices: true, memory_type: true }
 
-# The main core alone: the second C906 has no MMU documented and shares no cache with it.
+# The main core alone. The second C906 has an Sv39 MMU and 8 PMP entries (measured on the board), and its
+# caches are not coherent with this one's.
 cores: { count: [1, 1] }
 
 timebase: { hz: { value: 25000000, ref: "measured against U-Boot's timer; the 25 MHz crystal of the board's schematic" } }
@@ -51,6 +52,8 @@ devices:
   spi3: { window: [0x041B0000, 0x10000], classes: { spi: { sck: sck, mosi: sdo, miso: sdi } }, lines: { irq: { number: 57, trigger: level } }, ref: "1.5 Memory map, p.31; Table 3-5, p.115" }
   # A bus master: DMAEn (12.6.3.3, GAHBCFG) makes the core move its transfers through memory itself.
   usb0: { window: [0x04340000, 0x10000], bus_master: true, lines: { irq: { number: 30, trigger: level } }, ref: "1.5 Memory map, p.31; Table 3-5, p.115" }
+  # Eight channels, each between any two addresses.
+  dma: { window: [0x04330000, 0x10000], bus_master: true, lines: { irq: { number: 29, trigger: level } }, ref: "1.5 Memory map, p.31; Table 3-5, p.115" }
   # Its timeout resets the system.
   wdt0: { window: [0x03010000, 0x1000], owner: kernel, ref: "Table 3-8 WDT register overview, p.190" }
 

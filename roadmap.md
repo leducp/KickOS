@@ -392,7 +392,8 @@ pointer into shared memory is valid only in the task that made it. The API may c
   does not replace the MPU. Waits for the kernel to run under an MPU map of its own; `TODO.md` holds
   both.
 - **x86_64 on a real PC.** Waits for a disk bootloader and the device drivers.
-- **An AMP pair where only one core has an MMU.** The Milk-V Duo (CV1800B) is the candidate.
+- **An AMP pair where only one core has an MMU.** No candidate yet.
+- **The Milk-V Duo (CV1800B) as an AMP pair**, of two C906 cores that each have an MMU.
 - **The end of the KickOS journey** (`docs/journey/`): an SPI driver chapter on QEMU, and a test that
   runs every stop.
 

@@ -15,7 +15,7 @@ from .partition import admit_partition, derive_gate, place_regions
 from .subset import File, Report, line_of
 from .region import ram_align, ram_size
 from .supply import (
-    FarStdout, arena_blocks, argv_block, argv_bytes, argv_of, ring_block, status_block, takes_console, task_ranges,
+    FarStdout, arena_blocks, argv_block, argv_bytes, argv_of, carves, pool_blocks, ring_block, status_block, takes_console,
 )
 
 # The most entries of one kind, whose last index is then 0xFFFE.
@@ -1129,25 +1129,26 @@ def range_step(tag, prev, size, align, line=None):
 
 
 def range_asserts(admitted, start, end, line):
-    """The ld statements that carve each task's range from the linked arena's end down, as
-    ram_ranges_carve does: __kickos_system_range_<declaration> is where one starts, and
-    __kickos_system_ranges where the lowest does."""
+    """The ld statements that carve each task's range and each device's DMA block from the linked
+    arena's end down, as ram_ranges_carve does: __kickos_system_range_<declaration> and
+    __kickos_system_range_dma<row> are where one starts, and __kickos_system_ranges where the
+    lowest does."""
     out = ["__kickos_system_range_%s_start = %s;" % (kind, end) for kind in ("t", "ss", "se")]
     prev = "start"
-    for decl, task, size, align in task_ranges(admitted.tasks, admitted.manifest):
-        why = ("       \"KickOS: the arena cannot hold the %d bytes %s sets aside with its `ram_bytes` budget, "
-               "below the tasks before it and above __kickos_ram_start; the budget would have to shrink, or "
-               "the image's static footprint\")" % (size, ld_text(task.label())))
-        out.extend(range_step(str(decl), prev, size, align, line))
-        out.extend(["ASSERT(__kickos_system_range_f_%d + (__kickos_system_range_t_%s - %s >= 0x%X) > 0,"
-                    % (decl, prev, start, size), why])
-        out.extend(["ASSERT(__kickos_system_range_%d >= %s," % (decl, start), why])
-        prev = str(decl)
+    for piece in carves(admitted.tasks, admitted.manifest, admitted.dma):
+        why = ("       \"KickOS: the arena cannot hold the %d bytes %s sets aside with its `%s`, "
+               "below what is set aside before it and above __kickos_ram_start; the figure would have to shrink, or "
+               "the image's static footprint\")" % (piece.size, ld_text(piece.what), piece.field))
+        out.extend(range_step(piece.tag, prev, piece.size, piece.align, line))
+        out.extend(["ASSERT(__kickos_system_range_f_%s + (__kickos_system_range_t_%s - %s >= 0x%X) > 0,"
+                    % (piece.tag, prev, start, piece.size), why])
+        out.extend(["ASSERT(__kickos_system_range_%s >= %s," % (piece.tag, start), why])
+        prev = piece.tag
     out.append("__kickos_system_ranges = __kickos_system_range_t_%s;" % prev)
     if prev != "start":
         out.append("ASSERT(__kickos_boot_top <= __kickos_system_ranges,")
-        out.append("       \"KickOS: past the tasks' `ram_bytes`, the arena cannot back a default stack for every "
-                   "thread slot the THREADS budgets size; a `ram_bytes` or a `threads` budget would have to "
+        out.append("       \"KickOS: past every `ram_bytes` and `dma`, the arena cannot back a default stack for every "
+                   "thread slot the THREADS budgets size; a `ram_bytes`, a `dma` or a `threads` would have to "
                    "shrink, or the image's static footprint\")")
     return out
 
@@ -1174,8 +1175,8 @@ def arena_asserts(admitted):
         out.extend(arena_step(str(n), prev, ram_size(want, manifest), ram_align(want, manifest), line))
         out.append("ASSERT(%s <= __kickos_system_ranges," % placed)
         out.append("       \"KickOS: the arena cannot hold %s, placed as arch_ram_alloc places it after every "
-                   "block before it, from __kickos_ram_start to __kickos_system_ranges, below the tasks' "
-                   "`ram_bytes`; %s, or a block before it, would have to shrink, or the image's static "
+                   "block before it, from __kickos_ram_start to __kickos_system_ranges, below every "
+                   "`ram_bytes` and `dma`; %s, or a block before it, would have to shrink, or the image's static "
                    "footprint\")" % (ld_text(what), ld_text(figure)))
         prev = str(n)
     return out
@@ -1205,6 +1206,23 @@ def pool_sizes(admitted):
     included, then a directory row's chunks and the init's table width."""
     sizing = admitted.sizing
     return sizing.pool_sizes() + [sizing.cap_dir, sizing.init.get("cap_slots", 0)]
+
+
+def dma_rows(admitted):
+    """The rows KICKOS_SYSTEM_DMA takes (kernel/include/kickos/dma.h): each device window, its size and its
+    block's bytes, largest block first, or nothing."""
+    return ", ".join("{0x%Xu, 0x%Xu, 0x%Xu}" % (block.base, block.window, block.size) for block in admitted.dma)
+
+
+def pool_frames(admitted):
+    """The bytes the frame pool must hold where a device has DMA memory on a translating board, which the
+    kernel's link asserts (arch/common/frame_pool.ld.h): its blocks, and every block the boot is sure to take."""
+    if not admitted.translating or not admitted.dma:
+        return 0
+    manifest = admitted.manifest
+    held = sum(region_size(size, admitted.chip, admitted.cluster, manifest)
+               for size in pool_blocks(admitted.tasks, admitted.shared, manifest))
+    return held + sum(block.size for block in admitted.dma)
 
 
 def init_budget_list(admitted):
@@ -1245,6 +1263,8 @@ def render_fragment(admitted, table, source, gate=False):
         "set(KICKOS_COMPOSE_DECLS %d)" % len(declared_tasks(table)),
         "set(KICKOS_COMPOSE_PROGRAMS \"%s\")" % ";".join(programs),
         "set(KICKOS_COMPOSE_POOLS \"%s\")" % ";".join(str(n) for n in pool_sizes(admitted)),
+        "set(KICKOS_COMPOSE_DMA \"%s\")" % dma_rows(admitted),
+        "set(KICKOS_COMPOSE_POOL_FRAMES %d)" % pool_frames(admitted),
         "set(KICKOS_COMPOSE_INIT_BUDGETS \"%s\")" % ";".join(str(n) for n in init_budget_list(admitted)),
     ]
     return "\n".join(out) + "\n"

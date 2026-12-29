@@ -520,6 +520,42 @@ class Emitted(unittest.TestCase):
         self.assertIn("ASSERT(__kickos_boot_top <= __kickos_system_ranges,", asserts)
         self.assertRegex(asserts, r"the 24576 bytes task `\w+` sets aside")
 
+    DMA = [("ends: never\n", "ends: never\naccepts: [cached_incoherent]\ndma: { /raw/dma: 0x1800, /raw/dma2: 0x5001 }\n"),
+           ("devices: [/raw/rtc]", "devices: [/raw/rtc, /raw/dma, /raw/dma2]\n    accepts: [bus_master]")]
+    DMA_CHIP = ("  gpio: { window", "  dma: { window: [0x09020000, 0x1000], bus_master: true }\n"
+                "  dma2: { window: [0x09050000, 0x2000], bus_master: true }\n  gpio: { window")
+
+    def test_each_dma_block_is_a_row_of_whole_pages_and_a_run_no_budget_pays_for(self):
+        chip_file = os.path.join(self.root, "virt_arm64", "chip.yaml")
+        text = read(chip_file)
+        write(chip_file, mutate(text, [self.DMA_CHIP])[0])
+        try:
+            source, asserts, fragment, gate = self.system("qemu-arm64.yaml", self.DMA)
+            pools = self.sized("qemu-arm64.yaml", self.DMA)[0]
+        finally:
+            write(chip_file, text)
+        self.assertIn('set(KICKOS_COMPOSE_DMA "{0x9050000u, 0x2000u, 0x6000u}, {0x9020000u, 0x1000u, 0x2000u}")', fragment)
+        frames = int(re.search(r"set\(KICKOS_COMPOSE_POOL_FRAMES (\d+)\)", fragment).group(1))
+        self.assertGreater(frames, 0x8000)
+        self.assertEqual(frames % 0x1000, 0)
+        self.assertEqual(pools["frame_runs"], self.sized("qemu-arm64.yaml")[0]["frame_runs"] + 2)
+        source, asserts, fragment, gate = self.system("qemu-arm64.yaml")
+        self.assertIn('set(KICKOS_COMPOSE_DMA "")', fragment)
+        self.assertIn("set(KICKOS_COMPOSE_POOL_FRAMES 0)", fragment)
+
+    def test_a_region_board_carves_the_dma_blocks_with_the_ranges_the_largest_alignment_first(self):
+        source, asserts, fragment, gate = self.system(
+            "xmc4800-relax.yaml",
+            [("budgets: { threads: 1 }\n", "budgets: { threads: 1, ram_bytes: 0x6000 }\n"),
+             ("ends: never\n", "ends: never\naccepts: [bus_master]\ndynamic_devices: [/raw/gpdma0, /raw/gpdma1]\n"
+              "dma: { /raw/gpdma0: 100, /raw/gpdma1: 0x5000 }\n")])
+        self.assertIn('set(KICKOS_COMPOSE_DMA "{0x50018000u, 0x8000u, 0x8000u}, {0x50014000u, 0x4000u, 0x80u}")', fragment)
+        order = re.findall(r"^__kickos_system_range_(dma\d+|\d+) = ", asserts, re.M)
+        self.assertEqual((order[0], order[-1]), ("dma0", "dma1"))
+        self.assertGreater(len(order), 2)
+        self.assertIn("__kickos_system_ranges = __kickos_system_range_t_dma1;", asserts)
+        self.assertIn("the 32768 bytes device `/raw/gpdma1` sets aside with its `dma`", asserts)
+
     def system_heap(self, edits, manifest_edits=()):
         refusals, table, path, manifest = self.table("qemu-arm64.yaml", edits, manifest_edits)
         self.assertEqual(refusals, [])

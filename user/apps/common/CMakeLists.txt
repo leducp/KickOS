@@ -87,6 +87,11 @@ endif()
 if(KICKOS_BOARD STREQUAL "qemu-arm64" AND NOT KICKOS_AMP_NODE)
   kickos_shape_app(pinown core)
 endif()
+# A device that writes to memory after its driver's death: a virtio disk on the emulated machines whose
+# chip file lists the transports one page at a time, the DMA controller on the Duo.
+if(KICKOS_CHIP MATCHES "^(virt_arm64|virt_rv64|cv1800b)$" AND NOT KICKOS_AMP_NODE)
+  kickos_shape_app(dmawit core)
+endif()
 
 # --- A C library on the target -----------------------------------------------------------
 if(KICKOS_HAVE_LIBC)

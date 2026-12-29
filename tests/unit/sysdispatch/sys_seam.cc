@@ -13,6 +13,7 @@ using kickos::testfix::SYS_GRANULE;
 namespace
 {
     kickos::testfix::WindowHook g_hook = nullptr;
+    kickos::testfix::SyncHook g_sync_hook = nullptr;
     uint32_t g_hook_ordinal = 0;
     bool g_in_hook = false;
 }
@@ -42,6 +43,11 @@ namespace kickos
             g_in_hook = false;
         }
 
+        void on_sync(SyncHook fn)
+        {
+            g_sync_hook = fn;
+        }
+
         void sys_seam_reset()
         {
             host_pool_reset_counters();
@@ -49,6 +55,7 @@ namespace kickos
             g_syncs = 0;
             g_windows = 0;
             on_window(nullptr);
+            on_sync(nullptr);
         }
     }
 }
@@ -61,9 +68,13 @@ extern "C"
         *size = static_cast<size_t>(1ull << 30);
     }
 
-    void arch_dcache_invalidate(void*, size_t)
+    void arch_dcache_invalidate(void* p, size_t n)
     {
         kickos::testfix::g_syncs++;
+        if (g_sync_hook != nullptr)
+        {
+            g_sync_hook(p, n);
+        }
     }
 
     void arch_irq_window(void)

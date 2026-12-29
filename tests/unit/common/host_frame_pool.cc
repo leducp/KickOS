@@ -164,6 +164,8 @@ namespace kickos
         return run;
     }
 
+    arch_phys_addr_t frame_pool_alloc_last(size_t pages) { return frame_pool_alloc_user_run(pages); }
+
     void frame_pool_free_run(arch_phys_addr_t run, size_t pages)
     {
         for (size_t i = 0; i < pages; i++)

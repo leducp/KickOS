@@ -69,8 +69,9 @@ namespace kickos
 #endif
     };
 
-    // The range of every declaration that states RAM_BYTES, those on the largest alignment first,
-    // from the top of the arena down. False where the arena does not hold them. Boot, once.
+    // The range of every declaration that states RAM_BYTES and every device's DMA block
+    // (<kickos/dma.h>), those on the largest alignment first, from the top of the arena down. False
+    // where the arena does not hold them. Boot, once.
     bool ram_ranges_carve();
 
     // Every block of `owner`'s range goes back at once. O(its blocks). Caller holds IrqLock and

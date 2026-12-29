@@ -850,6 +850,26 @@ int kos_periph_enable(uint32_t window);
 // block that would not stop) or -KOS_ENOTSUP, as kos_periph_enable does.
 int kos_periph_disable(uint32_t window);
 
+// The DMA memory of the device window the caller holds at place `window`: the memory the device may
+// read and write by itself. The composition sets it aside (`dma: { /raw/enet1: 32768 }`), and it
+// belongs to the device: no other task is given it when a driver dies, and the next task that holds
+// the window finds it at the same device address. It is one contiguous run, aligned on 4096, or on its
+// size rounded up to a power of two if that is smaller. `size` is what the caller needs; the block
+// may be larger, and a program divides it as it likes.
+// STOP THE DEVICE FIRST. The kernel stops no DMA: a device still running writes over the zeroes this
+// call leaves. The first call of a task clears the block. A later one answers the same block and
+// clears nothing. Interrupts stay open while it clears and maps.
+// Returns 0, or the first refusal in this order:
+//   -KOS_ENOSYS  a chip with no such device a task can hold.
+//   -KOS_EFAULT  a null, misaligned or unwritable `out`.
+//   -KOS_EBADF   the place holds no device window.
+//   -KOS_ENOENT  the composition gives this device no DMA memory.
+//   -KOS_EINVAL  `size` is 0, or more than the block.
+//   -KOS_EBUSY   another task still maps the block, one that is dying included.
+//   -KOS_EAGAIN  on MMU systems, the page tables the map needs pass the task's PAGES budget.
+//   -KOS_ENOMEM  no region descriptor, or on MMU systems no address range, is left for it.
+int kos_dma_get(uint32_t window, size_t size, struct kos_dma_block* out);
+
 // Write a chip-allowlisted register at `offset` of the window with kernel privilege, for a
 // register whose unprivileged writes the bus ignores, such as XMC USIC FDR/BRG/CCR.
 // kos_periph_enable comes first: a block still gated or in reset is refused, and nothing written.

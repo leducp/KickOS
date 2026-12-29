@@ -8,6 +8,7 @@
 #include <kickos/ampshare.h>
 #include <kickos/arch/arch.h>
 #include <kickos/budget.h>
+#include <kickos/dma.h>
 #include <kickos/image.h>
 #include <kickos/kruntime.h> // kmemset
 #include <kickos/pools.h>
@@ -129,6 +130,12 @@ namespace kickos
                 }
                 *task_ram_base(t) = reinterpret_cast<uintptr_t>(at);
             }
+#if KICKOS_HAVE_DMA
+            if (not dma_blocks_carve(align))
+            {
+                return false;
+            }
+#endif
         }
         return true;
     }

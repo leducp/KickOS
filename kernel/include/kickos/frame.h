@@ -27,6 +27,10 @@ namespace kickos
         // there. Released with release_run, or frame by frame.
         uintptr_t alloc_run(size_t pages);
 
+        // The last `pages` free frames, or 0 where they are not consecutive: so any run no longer
+        // than what is free, as long as nothing but this call has taken from the range.
+        uintptr_t alloc_last(size_t pages);
+
         // `pages`, or 0 and nothing changed unless every frame of [addr, addr + pages
         // granules) is allocated and not the record's.
         size_t release_run(uintptr_t addr, size_t pages);

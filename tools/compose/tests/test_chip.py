@@ -293,6 +293,13 @@ class Generated(unittest.TestCase):
             facts = chip.generate(view)["chip.cmake"]
             self.assertIn("\nset(KICKOS_CHIP_SILENT_BUS_GATE %s)\n" % fact, facts, name)
 
+    def test_a_device_that_masters_the_bus_reaches_the_limits_where_a_task_may_hold_one(self):
+        # The ESP32-C6 lists bus masters behind a gate that refuses in silence, so admission refuses each.
+        for name, arch, value in (("stm32f411", "armv7m", 1), ("nrf51", "armv6m", 0), ("esp32c6", "rv32imac", 0),
+                                  ("virt_arm64", "armv8a", 1)):
+            view = self.view(os.path.join(PLATFORM, name, "chip.yaml"), arch)
+            self.assertIn(("KICKOS_CHIP_BUS_MASTERS", value, None), chip.limit_values(view), name)
+
     def test_tree_diag_led(self):
         led = ("blackpill", "f411disco", "picopi", "teensy41", "frdmk64f", "due",
                "xmc4800-relax", "esp32-wroom", "esp32c6-wroom", "milkv-duo")
@@ -401,8 +408,9 @@ class Generated(unittest.TestCase):
 
     def test_bus_master_apertures(self):
         rows = chip.table_rows(self.view(os.path.join(PLATFORM, "virt_arm64", "chip.yaml"), "armv8a"))
-        self.assertEqual([(b, s) for b, s, r in rows["bus_master_apertures"]], [(0x0A000000, 0x200 * 32)])
-        self.assertIn((0x0A000000, 0x200 * 32), [(b, s) for b, s, r in rows["window_apertures"]])
+        self.assertEqual([(b, s) for b, s, r in rows["bus_master_apertures"]],
+                         [(0x0A000000, 0x200 * 24), (0x0A003000, 0x1000)])
+        self.assertIn((0x0A000000, 0x200 * 24), [(b, s) for b, s, r in rows["window_apertures"]])
         rows = chip.table_rows(self.view(os.path.join(PLATFORM, "imx8mp", "chip.yaml"), "armv8a"))
         self.assertEqual([(b, s) for b, s, r in rows["bus_master_apertures"]],
                          [(0x30BD0000, 0x1000), (0x30BE0000, 0x1000)])

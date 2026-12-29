@@ -4,9 +4,11 @@
 // A task's range of the arena over its incarnations, through the REAL kos_ram_alloc, create and
 // exit at the region posture: a restart finds the whole range again, no thread of any incarnation
 // names a byte the last one left, and the range stays as it was while a thread that could reach it
-// is still there.
+// is still there. And a device's DMA block, which is in no task's range: every life of every task
+// that holds the device's window gets the same one, cleared.
 
 #include <kickos/cap.h>
+#include <kickos/dma.h>
 #include <kickos/instance.h>
 #include <kickos/irqlock.h>
 #include <kickos/kernel.h>
@@ -24,6 +26,7 @@
 #include "create_args.h"
 #include "kseam_test.h"
 #include "region_seam.h"
+#include "stub_seam.h"
 #include "syscall_internal.h"
 
 #if KICKOS_HAVE_ASPACE or not KICKOS_HAVE_MPU
@@ -76,6 +79,7 @@ namespace
         kos_window window;
         uintptr_t args[4];
         kos_task_t out;
+        kos_dma_block dma;
     };
     Params g_params;
 }
@@ -169,10 +173,10 @@ namespace kickos
                     current(creator_);
                 }
 
-                static bool clear(uintptr_t at)
+                static bool clear(uintptr_t at, size_t bytes = BLOCK)
                 {
                     unsigned char const* const b = reinterpret_cast<unsigned char const*>(at);
-                    for (size_t i = 0; i < BLOCK; i++)
+                    for (size_t i = 0; i < bytes; i++)
                     {
                         if (b[i] != 0)
                         {
@@ -181,6 +185,34 @@ namespace kickos
                     }
                     return true;
                 }
+
+                static void hold_device(Thread* t)
+                {
+                    ASSERT_TRUE(t->mpu.add_window(STUB_DEVICE_BASE, STUB_DEVICE_SIZE,
+                                                  ARCH_MPU_R | ARCH_MPU_W | ARCH_MPU_DEV, PLACE, 0));
+                }
+
+                static int dma_get(Thread* t, size_t size = 1, uintptr_t place = PLACE,
+                                   uintptr_t out = reinterpret_cast<uintptr_t>(&g_params.dma))
+                {
+                    current(t);
+                    return static_cast<int>(syscall_dispatch(KOS_SYS_DMA_GET, place, size, out, 0, 0));
+                }
+
+                static arch_mpu_region const* region_at(Thread const* t, uintptr_t base)
+                {
+                    for (arch_mpu_region const& r : t->mpu)
+                    {
+                        if (r.base == base)
+                        {
+                            return &r;
+                        }
+                    }
+                    return nullptr;
+                }
+
+                static constexpr uintptr_t PLACE = 3;
+                static constexpr size_t DMA_BYTES = 2u * BLOCK;
 
                 Decls decls_ = {};
                 Thread* creator_ = nullptr;
@@ -301,6 +333,86 @@ namespace kickos
                 ASSERT_EQ(at, reinterpret_cast<uintptr_t>(g_arena));
                 EXPECT_EQ(g_arena_used, BLOCK);
                 EXPECT_GE(g_arena_carved, BLOCKS * BLOCK);
+            }
+
+            TEST_F(RamLife, a_device_s_block_is_one_uncached_region_outside_every_range)
+            {
+                Thread* t = nullptr;
+                ASSERT_EQ(create(creator_, 0, &t), 0);
+                hold_device(t);
+                ASSERT_EQ(dma_get(t), 0);
+                uintptr_t const at = reinterpret_cast<uintptr_t>(g_params.dma.at);
+                EXPECT_EQ(g_params.dma.size, DMA_BYTES);
+                EXPECT_EQ(g_params.dma.device, at);
+                EXPECT_TRUE(clear(at, DMA_BYTES));
+                arch_mpu_region const* const r = region_at(t, at);
+                ASSERT_NE(r, nullptr);
+                EXPECT_EQ(r->size, DMA_BYTES);
+                EXPECT_EQ(r->attr, ARCH_MPU_R | ARCH_MPU_W | ARCH_MPU_NOCACHE);
+                uintptr_t const range = *task_ram_base(t->task);
+                EXPECT_TRUE(at + DMA_BYTES <= range or range + BLOCKS * BLOCK <= at);
+                IrqLock lock;
+                EXPECT_FALSE(ram_owner_nameable(t->task, at, DMA_BYTES))
+                    << "a grant could give the block another memory type, or another task";
+            }
+
+            TEST_F(RamLife, a_device_s_block_is_cleared_for_each_new_task_and_not_again)
+            {
+                uintptr_t at = 0;
+                for (uint32_t life = 0; life < 6; life++)
+                {
+                    // Two lives of one declaration, then two of the other.
+                    Thread* t = nullptr;
+                    ASSERT_EQ(create(creator_, (life / 2u) % 2u, &t), 0) << "life " << life;
+                    hold_device(t);
+                    ASSERT_EQ(dma_get(t), 0) << "life " << life;
+                    if (at == 0)
+                    {
+                        at = reinterpret_cast<uintptr_t>(g_params.dma.at);
+                    }
+                    EXPECT_EQ(reinterpret_cast<uintptr_t>(g_params.dma.at), at) << "life " << life;
+                    EXPECT_TRUE(clear(at, DMA_BYTES)) << "life " << life << " read what the last one left";
+                    memset(reinterpret_cast<void*>(at), 0xA5, DMA_BYTES);
+                    ASSERT_EQ(dma_get(t, DMA_BYTES), 0);
+                    EXPECT_EQ(*reinterpret_cast<unsigned char const*>(at), 0xA5) << "a later call cleared";
+                    end(t);
+                    EXPECT_EQ(*reinterpret_cast<unsigned char const*>(at), 0xA5)
+                        << "cleared at the death, when the device may still run";
+                }
+            }
+
+            TEST_F(RamLife, a_block_with_no_region_left_is_enomem_and_still_owes_its_clear)
+            {
+                Thread* t = nullptr;
+                ASSERT_EQ(create(creator_, 1, &t), 0);
+                hold_device(t);
+                MpuSet const held = t->mpu;
+                while (t->mpu.add(reinterpret_cast<uintptr_t>(&g_params), sizeof(g_params), ARCH_MPU_R | ARCH_MPU_W))
+                {
+                }
+                EXPECT_EQ(dma_get(t), -KOS_ENOMEM);
+                t->mpu = held;
+                uintptr_t const at = dma_block(0).at;
+                memset(reinterpret_cast<void*>(at), 0xA5, DMA_BYTES);
+                ASSERT_EQ(dma_get(t), 0);
+                EXPECT_TRUE(clear(at, DMA_BYTES));
+            }
+
+            TEST_F(RamLife, a_dma_call_s_refusals_answer_in_the_order_the_header_gives)
+            {
+                Thread* t = nullptr;
+                ASSERT_EQ(create(creator_, 1, &t), 0);
+                uintptr_t const out = reinterpret_cast<uintptr_t>(&g_params.dma);
+                EXPECT_EQ(dma_get(t, 0, PLACE, 0), -KOS_EFAULT);
+                EXPECT_EQ(dma_get(t, 0, PLACE, out + 1u), -KOS_EFAULT);
+                EXPECT_EQ(dma_get(t, 0, PLACE, STUB_DEVICE_BASE), -KOS_EFAULT);
+                EXPECT_EQ(dma_get(t, 0), -KOS_EBADF);
+                ASSERT_TRUE(t->mpu.add_window(STUB_DEVICE_BASE, STUB_DEVICE_SIZE / 2u,
+                                              ARCH_MPU_R | ARCH_MPU_W | ARCH_MPU_DEV, 0, 0));
+                EXPECT_EQ(dma_get(t, 0, 0), -KOS_ENOENT) << "a part of the window is another window";
+                hold_device(t);
+                EXPECT_EQ(dma_get(t, 0), -KOS_EINVAL);
+                EXPECT_EQ(dma_get(t, DMA_BYTES + 1u), -KOS_EINVAL);
             }
         }
     }

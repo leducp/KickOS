@@ -32,6 +32,7 @@
 #define KICKOS_ARCH_RISCV_COMMON_RV64IMAC_LD_H
 
 #include <sections.ld.h>
+#include <frame_pool.ld.h>
 #include <kickos/arch/rv64_trap_stack.h>
 
 #define KICKOS_RV64_APP_WINDOW (KICKOS_RV64_APPTEXT_SIZE + KICKOS_RV64_APPDATA_SIZE)
@@ -363,6 +364,7 @@ SECTIONS
 }
 
 KICKOS_STATIC_RELOC_ASSERT()
+KICKOS_FRAME_POOL_ASSERT()
 
 ASSERT(__kickos_ram_start <= __kickos_ram_end,
        "KickOS: static data overflows RAM (no room for the user-RAM pool + boot stack)")

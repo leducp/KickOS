@@ -322,7 +322,8 @@ enum kos_syscall_nr
     KOS_SYS_REALTIME_SET = 88,   // (ns lo, ns hi) -> status
     KOS_SYS_WATCH = 89,          // (spec, source, notify_cap) -> status, or for an INSTANCE
                                  //   VALUE kos_cap_t
-    KOS_SYS_PIN_TRIGGER_SET = 90 // (kos_pin_t, enum kos_pin_trigger) -> status
+    KOS_SYS_PIN_TRIGGER_SET = 90, // (kos_pin_t, enum kos_pin_trigger) -> status
+    KOS_SYS_DMA_GET = 91         // (window place, size, struct kos_dma_block* out) -> status
 };
 // The raw console write's number, refused in an app as kos_kconsole_write is (<kickos/sys.h>).
 #if defined(KICKOS_APP_IMAGE)
@@ -676,6 +677,14 @@ struct kos_window
     uint32_t size;
     uint8_t kind;  // enum kos_window_kind
     uint8_t flags; // enum kos_window_flags
+};
+
+// The DMA memory of a device, as kos_dma_get answers it.
+struct kos_dma_block
+{
+    void* at;        // where the caller reaches it, uncached where the chip has a data cache
+    size_t size;     // the whole block, at least what was asked
+    uint64_t device; // the address to give this device
 };
 
 // Thread-creation parameters (kernel allocates TCB + stack from a static pool).

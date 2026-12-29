@@ -20,6 +20,7 @@ set(KICKOS_KERNEL_SOURCES
   init/instance.cc
   init/kmain.cc
   mem/aspace.cc
+  mem/dma.cc
   mem/frame.cc
   mem/frame_pool.cc
   mem/ramown.cc
@@ -36,6 +37,7 @@ set(KICKOS_KERNEL_SOURCES
   time/clock_select.cc
   syscall/syscall.cc
   syscall/syscall_mem.cc
+  syscall/syscall_dma.cc
   syscall/syscall_ipc.cc
   syscall/syscall_ipc_fast.cc
   syscall/syscall_thread.cc

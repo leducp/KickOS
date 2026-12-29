@@ -1,0 +1,46 @@
+# SPDX-License-Identifier: CECILL-C
+# Copyright (c) 2026 Philippe Leduc
+#
+# main creates every other task, gives the device's window to one at a time and ends the system.
+
+version: 1
+board: qemu-arm64
+stdout: kernel
+ends: main
+heap: 0
+accepts: [bus_master]
+dynamic_devices: [/raw/virtio_page]
+dma: { /raw/virtio_page: 0x100000 }
+
+tasks:
+  - name: main
+    program: main
+    stack: 16384
+    priority: 2
+    ceiling: 9
+    authority: [memory, tasks, bus_master]
+
+  - name: driver
+    program: dmawit_driver
+    stack: 16384
+    priority: 3
+    ceiling: 9
+    start: on_request
+    budgets: { threads: 1 }
+
+  - name: other
+    program: dmawit_driver
+    stack: 16384
+    priority: 3
+    ceiling: 9
+    start: on_request
+    budgets: { threads: 1 }
+
+  - name: hog
+    program: dmawit_hog
+    stack: 16384
+    priority: 3
+    ceiling: 9
+    start: on_request
+    authority: [memory]
+    budgets: { threads: 1, pages: 32768 }

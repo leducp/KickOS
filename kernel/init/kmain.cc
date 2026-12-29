@@ -5,6 +5,7 @@
 #include <kickos/sched.h>
 #include <kickos/cap.h>
 #include <kickos/corestart.h>
+#include <kickos/dma.h>
 #include <kickos/domain.h>
 #include <kickos/endpoint.h>
 #include <kickos/frame_pool.h>
@@ -295,6 +296,13 @@ namespace kickos
         {
             kpanic(diag::kBootFramePool);
         }
+#if KICKOS_HAVE_DMA
+        // Before anything splits the pool: each block is one run of consecutive frames.
+        if (not dma_blocks_seat())
+        {
+            kpanic(diag::kBootDmaBlock);
+        }
+#endif
 #else
         void* const root_stack =
             boot_stack_alloc(KICKOS_ROOT_STACK_SIZE, diag::kBootRootStack);

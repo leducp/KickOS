@@ -581,7 +581,8 @@ def check_budget_kinds(f, stated, what, manifest):
                      "%s names budget `%s`, and the kernel build's kinds are %s" % (what, name, ", ".join(known)))
 
 
-def check_budgets(f, root, tasks, shared, manifest, translating, defaults, cap_defaults, reserve, rounded, stdout):
+def check_budgets(f, root, tasks, shared, manifest, translating, defaults, cap_defaults, reserve, rounded, stdout,
+                  dma):
     """Each task's budgets, the init's and the pools they size, every pool past its type ceiling
     refused. `rounded` is the bytes the kernel records a reservation of a want at."""
     sizing = Sizing()
@@ -635,6 +636,9 @@ def check_budgets(f, root, tasks, shared, manifest, translating, defaults, cap_d
             # budget pays for it.
             total = total + 1
         sizing.pools[kind.pool] = sizing.pools.get(kind.pool, 0) + total
+    if translating and dma:
+        # The kernel's own run per block, which no budget pays for.
+        sizing.pools["frame_runs"] = sizing.pools.get("frame_runs", 0) + len(dma)
     kernel = manifest.kernel_cores or 1
     sizing.pools["tasks"] = kernel + 1 + len(own)
     if translating:
@@ -674,14 +678,14 @@ def stating(root, pool, own, defaults, reserve, manifest):
 
 
 def check_supply(f, root, tasks, shared, chip, cluster, manifest, translating, region_size, defaults, cap_defaults,
-                 reserve, stdout):
+                 reserve, stdout, dma):
     def rounded(want):
         if translating:
             return region_size(want, chip, cluster, manifest)
         return ram_size(want, manifest)
 
     sizing = check_budgets(f, root, tasks, shared, manifest, translating, defaults, cap_defaults, reserve, rounded,
-                           stdout)
+                           stdout, dma)
     bound = manifest.pools.get("KICKOS_MAX_SPAWN_GRANTS")
     for task in tasks:
         for name, priority, stack, caps in threads_of(task, manifest):
@@ -712,7 +716,7 @@ def check_supply(f, root, tasks, shared, chip, cluster, manifest, translating, r
 
     reserved = init_reservations(tasks, shared, manifest)
     if translating:
-        check_ranges(f, root, tasks, reserved, manifest)
+        check_ranges(f, root, tasks, reserved, manifest, dma)
         return sizing
     windows = init_self_grants(tasks)
     if manifest.free_regions is not None and windows > manifest.free_regions:
@@ -720,8 +724,14 @@ def check_supply(f, root, tasks, shared, chip, cluster, manifest, translating, r
                  "the init self-grants %d regions, its private block, each watcher's status block and each "
                  "ring block, and root's region set, KICKOS_MPU_MAX_REGIONS less its static regions and its "
                  "stack, holds %d more" % (windows, manifest.free_regions))
-    check_arena(f, root, shared, tasks, chip, cluster, manifest)
+    check_arena(f, root, shared, tasks, chip, cluster, manifest, dma)
     return sizing
+
+
+def pool_blocks(tasks, shared, manifest):
+    """The bytes of each block a translating boot is sure to take from the frame pool beside the DMA blocks:
+    root's stack, the init's reservations and the default stacks."""
+    return [size for what, size, figure in arena_blocks(tasks, shared, manifest)[1:] if size]
 
 
 def check_hosted_blocks(f, task, tasks, translating):
@@ -743,7 +753,7 @@ def hosted_block_prose(translating):
     return "the task has one, which another driver it runs takes"
 
 
-def check_ranges(f, root, tasks, reserved, manifest):
+def check_ranges(f, root, tasks, reserved, manifest, dma):
     """Each address space's range records on a translating board: the init's, its image, its stack
     and every reservation, a self-grant taking none of its own, and each task's own."""
     ranges = manifest.pools.get("KICKOS_ASPACE_RANGES")
@@ -763,10 +773,14 @@ def check_ranges(f, root, tasks, reserved, manifest):
         for other in task.hosts:
             if held is not None and space_of(other) is not None:
                 held = held + space_of(other) - IMAGE_RANGES
+        if held is not None:
+            holders = [task] + task.hosts
+            held = held + len([block for block in dma for holder in holders for grant in holder.grants
+                               if grant.path == block.path])
         if held is not None and held > ranges:
             f.refuse(task.node, "supply.ranges",
-                     "%s's address space holds %d ranges, its image's %d, its data, each thread's stack and "
-                     "one per window, and a space holds %d, so KICKOS_ASPACE_RANGES would have to grow"
+                     "%s's address space holds %d ranges, its image's %d, its data, each thread's stack, "
+                     "one per window and one per device's DMA block, and a space holds %d, so KICKOS_ASPACE_RANGES would have to grow"
                      % (task.label(), held, IMAGE_RANGES, ranges))
 
 
@@ -880,11 +894,35 @@ def task_ranges(tasks, manifest):
     return sorted(ranges, key=lambda entry: -entry[3])
 
 
-def check_arena(f, root, shared, tasks, chip, cluster, manifest):
+class Carve:
+    """One piece the boot carves off the top of the arena: a task's range or a device's DMA block."""
+
+    def __init__(self, tag, what, field, size, align, node):
+        # What names it in the emitted asserts, whose it is, and the composition's field stating it.
+        self.tag = tag
+        self.what = what
+        self.field = field
+        self.size = size
+        self.align = align
+        self.node = node
+
+
+def carves(tasks, manifest, dma):
+    """Every Carve in the order ram_ranges_carve takes them: the largest alignment first, and on one
+    alignment the tasks' ranges ahead of the DMA blocks."""
+    pieces = [Carve(str(decl), task.label(), "ram_bytes", size, align, task.stated.get("ram_bytes", (0, task.node))[1])
+              for decl, task, size, align in task_ranges(tasks, manifest)]
+    pieces.extend(Carve("dma%d" % k, "device `%s`" % block.path, "dma", block.size, block.align, block.node)
+                  for k, block in enumerate(dma))
+    return sorted(pieces, key=lambda piece: -piece.align)
+
+
+def check_arena(f, root, shared, tasks, chip, cluster, manifest, dma):
     """Replays arch_ram_carve and arch_ram_alloc over the arena entry."""
     blocks = [size for what, size, figure in arena_blocks(tasks, shared, manifest)]
-    ranges = task_ranges(tasks, manifest)
-    aside = ", ".join("%s 0x%X" % (task.label(), size) for decl, task, size, align in ranges)
+    ranges = carves(tasks, manifest, dma)
+    aside = ", ".join("%s 0x%X" % (piece.what, piece.size) for piece in ranges)
+    rules = {"ram_bytes": "supply.ram-bytes", "dma": "supply.dma"}
     for view, (base, size) in sorted(chip.arena.items(), key=lambda item: str(item[0])):
         if cluster is not None and view != cluster:
             continue
@@ -895,13 +933,12 @@ def check_arena(f, root, shared, tasks, chip, cluster, manifest):
             where = "the arena at 0x%X" % base
         line = chip.arena_line.get(view)
         aside_at = RangeModel(base, base + size, line)
-        for decl, task, held, align in ranges:
-            if aside_at.carve(held, align) is None:
-                node = task.stated.get("ram_bytes", (0, task.node))[1]
-                f.refuse(node, "supply.ram-bytes",
-                         "%s sets 0x%X bytes aside with its `ram_bytes` budget on 0x%X, and %s holds 0x%X, "
-                         "0x%X of them left below the tasks before it; in all: %s"
-                         % (task.label(), held, align, where, size, aside_at.top - base, aside))
+        for piece in ranges:
+            if aside_at.carve(piece.size, piece.align) is None:
+                f.refuse(piece.node, rules[piece.field],
+                         "%s sets 0x%X bytes aside with its `%s` on 0x%X, and %s holds 0x%X, "
+                         "0x%X of them left below what is set aside before it; in all: %s"
+                         % (piece.what, piece.size, piece.field, piece.align, where, size, aside_at.top - base, aside))
                 return
         top = aside_at.top
         arena = ArenaModel(base, line)
@@ -913,7 +950,7 @@ def check_arena(f, root, shared, tasks, chip, cluster, manifest):
         if cursor > top:
             beside = ""
             if ranges:
-                beside = ", 0x%X of them set aside for the tasks' `ram_bytes`: %s" % (base + size - top, aside)
+                beside = ", 0x%X of them set aside with `ram_bytes` and `dma`: %s" % (base + size - top, aside)
             f.refuse(root, "supply.arena",
                      "the composition carves 0x%X bytes from %s, its boot stacks, the init's "
                      "private block, the watchers' status blocks, shared regions, ring blocks and stacks, and the "

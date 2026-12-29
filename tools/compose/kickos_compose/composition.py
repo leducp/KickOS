@@ -11,7 +11,7 @@ from .descriptions import (
     PART, check_board, check_boot, chip_pin, cluster_views, has_gpio, node_cluster, reaches, unit_views,
 )
 from .manifest import AUTHORITIES, read_manifest
-from .region import ram_size
+from .region import dma_align, ram_size
 from .supply import FarStdout, check_drivers, check_priorities, check_scheduling, check_supply, takes_console
 from .subset import (
     FILE_NAME, IDENTIFIER, NULLS, PIN, PROGRAM_NAME, File, Report, index_below, kind_name, line_of, read_utf8,
@@ -19,7 +19,7 @@ from .subset import (
 
 COMPOSITION_VERSIONS = (1,)
 COMPOSITION_FIELDS = ("version", "board", "cluster", "stdout", "ends", "accepts", "heap", "init", "budgets", "caps",
-                      "reserve", "shared", "tasks", "dynamic_devices", "boot")
+                      "reserve", "shared", "tasks", "dynamic_devices", "dma", "boot")
 INIT_FIELDS = ("priority",)
 TASK_FIELDS = (
     "name", "program", "args", "driver", "stack", "priority", "ceiling", "core", "devices", "lines", "serves", "uses",
@@ -181,6 +181,19 @@ class DynamicDevices:
         return "the composition's `dynamic_devices`"
 
 
+class DmaBlock:
+    """The DMA memory of one device window, which the boot sets aside."""
+
+    def __init__(self, grant, node):
+        self.path = grant.path
+        self.base = grant.base
+        self.window = grant.size
+        self.node = node
+        # Its bytes as the kernel hands them out, whole regions or whole pages, and its alignment.
+        self.size = 0
+        self.align = 0
+
+
 class Region:
     def __init__(self, path, node):
         self.path = path
@@ -203,11 +216,13 @@ class Admitted:
     """What a composition checked against a manifest leaves for the emitter."""
 
     def __init__(self, root, tasks, shared, stdout, ends, heap, init_priority, chip, board, cluster, manifest,
-                 translating, accepts, sizing, dynamic):
+                 translating, accepts, sizing, dynamic, dma):
         self.root = root
         self.tasks = tasks
         # The DynamicDevices, whose grants the gate opens beside the tasks'.
         self.dynamic = dynamic
+        # Each DmaBlock, in the order the kernel lists them.
+        self.dma = dma
         self.shared = shared
         # `stdout`: "kernel", the task serving it, or a FarStdout.
         self.stdout = stdout
@@ -341,6 +356,7 @@ def admit_composition(path, text, platform, report, cache, manifest, partition=F
         check_encoding(f, tasks, dynamic, chip, cluster, manifest)
         check_enforcement(f, root, tasks, dynamic, chip, cluster, board, manifest, accepts)
         check_memory_type(f, tasks, dynamic, shared, chip, cluster, manifest, accepts)
+        dma = check_dma(f, top, tasks, dynamic, chip, cluster, console_device(board, manifest), manifest)
         check_drivers(f, tasks, manifest, chip, board)
         check_watched_drivers(f, tasks)
         check_console_drivers(f, chip, cluster, board, tasks, stdout, manifest)
@@ -350,11 +366,11 @@ def admit_composition(path, text, platform, report, cache, manifest, partition=F
         init_priority = check_init_priority(f, root, init_priority, init_node, manifest)
         translating = any(unit.page is not None for view, unit in unit_views(chip, cluster))
         sizing = check_supply(f, root, tasks, shared, chip, cluster, manifest, translating, region_size, defaults,
-                              cap_defaults, reserve, stdout)
+                              cap_defaults, reserve, stdout, dma)
         check_ports(f, tasks, manifest)
         check_partitioned(f, tasks, shared, manifest, partition)
         admitted = Admitted(root, tasks, shared, stdout, top.get("ends"), heap, init_priority, chip, board, cluster,
-                            manifest, translating, accepts, sizing, dynamic)
+                            manifest, translating, accepts, sizing, dynamic, dma)
         admitted.psci_el1, admitted.psci_node, admitted.psci_from = psci
         admitted.kernel_pins = kernel_pins
         check_psci(f, admitted)
@@ -1148,6 +1164,53 @@ def check_dynamic_devices(f, top, root, chip, cluster, console):
             dynamic.grants.append(grant)
     unique(f, [(g.path, g.node) for g in dynamic.grants], "`dynamic_devices`")
     return dynamic
+
+
+def check_dma(f, top, tasks, dynamic, chip, cluster, console, manifest):
+    """Each DmaBlock, one per line of `dma`, the largest first."""
+    grants = [grant for task in tasks for grant in task.grants] + dynamic.grants
+    pairs = {}
+    if "dma" in top:
+        pairs = f.mapping(top["dma"], "`dma`") or {}
+    wants = {}
+    for name, (key, value) in pairs.items():
+        path = f.path(key, "a device in `dma`")
+        size = f.integer(value, "`dma` of `%s`" % name, 32)
+        if path is None or size is None:
+            continue
+        path = console_path(chip, path, console)
+        if path in wants:
+            f.refuse(key, "form.duplicate-entry", "`dma` names `%s` twice" % path)
+            continue
+        wants[path] = (size, key)
+        if size == 0:
+            f.refuse(value, "supply.dma", "`dma` gives `%s` 0 bytes; a device with no DMA memory has no line" % path)
+    blocks = []
+    for path, (size, node) in wants.items():
+        held = [grant for grant in grants if grant.path == path]
+        if not held:
+            f.refuse(node, "memory.dma-device",
+                     "`dma` names `%s`, a device window that neither a task's `devices` nor `dynamic_devices` names"
+                     % path)
+            continue
+        if held[0].space != "mem" or not held[0].device.bus_master:
+            f.refuse(node, "memory.dma-device",
+                     "`%s` is given DMA memory, and its device is no `bus_master` in the chip file: it never "
+                     "reads or writes memory" % path)
+            continue
+        for view, unit in unit_views(chip, cluster):
+            # Asked uncached only where a data cache sits over the RAM (kernel/syscall/syscall_dma.cc).
+            if chip.data_cache and nocache_support(chip, unit, manifest) == NOCACHE_REFUSED:
+                f.refuse(node, "memory.uncached",
+                         "`%s` is given DMA memory, which is uncached, and the unit of %s cannot program that over "
+                         "the part's data cache, its descriptor carrying no memory type"
+                         % (path, view_name(chip, view)))
+                break
+        block = DmaBlock(held[0], node)
+        block.size = region_size(size, chip, cluster, manifest)
+        block.align = dma_align(block.size, manifest)
+        blocks.append(block)
+    return sorted(blocks, key=lambda block: -block.size)
 
 
 def raw_hint(path):
@@ -2126,11 +2189,15 @@ def check_enforcement(f, root, tasks, dynamic, chip, cluster, board, manifest, a
 
 
 def nocache_support(chip, unit, manifest):
-    """arch_mpu_nocache_support() as the chip file and the kernel build state it."""
+    """What a mapping of RAM asked uncached gets, as the chip file and the kernel build state it:
+    arch_mpu_nocache_support(), and grant_memtype_at() where the unit translates, which refuses the type
+    where a page entry carries none, data cache or not."""
     if not manifest.enforced or unit.unit == "none":
         return NOCACHE_ALREADY
     if unit.memory_type:
         return NOCACHE_PROGRAMMED
+    if unit.page is not None:
+        return NOCACHE_REFUSED
     if not chip.data_cache:
         return NOCACHE_ALREADY
     return NOCACHE_REFUSED

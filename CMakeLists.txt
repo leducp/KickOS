@@ -680,6 +680,12 @@ set(KICKOS_KERNEL_HALF_FLAGS -D_GLIBCXX_NO_ASSERTIONS)
 if(KICKOS_ARCH STREQUAL "armv7m")
   list(APPEND KICKOS_KERNEL_HALF_FLAGS -mgeneral-regs-only)
 endif()
+# A system's kernel archive is compiled under these flags alone, and a KickOS archive emits no
+# gp-relative small data (kickos_apply_freestanding).
+if((KICKOS_ARCH STREQUAL "rv32imac" AND KICKOS_HAVE_MPU)
+   OR (KICKOS_ARCH STREQUAL "rv64imac" AND KICKOS_HAVE_ASPACE))
+  list(APPEND KICKOS_KERNEL_HALF_FLAGS -msmall-data-limit=0)
+endif()
 
 foreach(_dir lib arch kernel user system)
   add_subdirectory(${_dir})

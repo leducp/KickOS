@@ -86,6 +86,11 @@ namespace kickos
     // seam's answer, and -KOS_ENOSYS where the arch has no ports.
     int port_reg_write_call(uint32_t place, uint32_t offset, uint32_t value);
 
+    // KOS_SYS_DMA_GET (syscall_dma.cc): maps, or adds to the caller's regions, the DMA memory of the
+    // device at `window`, cleared on a task's first call, and writes a struct kos_dma_block to
+    // `out`. The refusals and their order are kos_dma_get's (<kickos/sys.h>).
+    int dma_get_call(uint32_t window, size_t size, uintptr_t out);
+
 #if KICKOS_HAVE_ASPACE
     // --- Frame runs and address spaces (syscall_mem.cc) ------------------------
     // A run of fresh, zeroed frames covering `bytes` in whole pages, charged to the caller's

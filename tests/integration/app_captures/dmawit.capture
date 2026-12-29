@@ -1,0 +1,33 @@
+# SPDX-License-Identifier: CECILL-C
+# Copyright (c) 2026 Philippe Leduc
+#
+# A real capture on the milkv-duo.
+
+  ==============================================
+                  KickOS unknown
+  ==============================================
+   board   milkv-duo
+   arch    rv64imac
+   cpu     rv64imac_zicsr_zifencei_zmmul_zaamo_zalrsc_zca
+   mmu     enforce
+   uaccess sum clear
+   sched   tickless
+   build   2026-12-29 12:08:11 +0100
+   app     dmawit Dec 29 2026 12:00:53 +0100
+   commit  d6b4017ae-dirty
+   heap    none
+   kstack  4096 B x 8 = 32768 B
+
+[dmawit] ok - the report page
+[dmawit] ok - a driver gets its device's block, clear
+[dmawit] ok - it is killed with a read under way
+[dmawit] ok - another task takes every free frame
+[dmawit] ok - before the device answers the read
+[dmawit] ok - and the device writes to none of them
+[dmawit] ok - that task ends
+[dmawit] ok - the device answered the read after its driver's death
+[dmawit] ok - the next life gets the same block
+[dmawit] ok - clear again
+[dmawit] ok - it is killed
+[dmawit] ok - another task given the window gets that block, clear
+[dmawit] PASS (12 arms)
