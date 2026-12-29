@@ -8,6 +8,7 @@
 #include <stdint.h>
 
 #include <kickos/diag.h>
+#include <kickos/instance_local.h>
 #include <kickos/thread.h>
 #include <kickos/held.h>
 
@@ -32,7 +33,7 @@ namespace kickos
     // KOS_SYS_TERMINAL_OUTCOME's word: 0 unset, else the outcome plus one in the low half-word
     // and its complement in the high one. It outlives the thread that set it, so a dying system
     // reads it only when the halves agree, and halts otherwise.
-    extern Atomic<uint32_t, Order::ACQUIRE | Order::RELEASE> g_terminal_outcome;
+    extern InstanceLocal<Atomic<uint32_t, Order::ACQUIRE | Order::RELEASE>> g_terminal_outcome;
 
     // KOS_SYS_TERMINAL_OUTCOME for `caller`.
     int terminal_outcome_set(Thread* caller, uint32_t outcome);
