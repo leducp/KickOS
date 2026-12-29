@@ -157,8 +157,9 @@ extern "C"
     // opens by name.
     //
     // The open turns the block on, stops it, takes its DMA memory (kos_dma_get), routes the pins of its
-    // board row, and has the PHY negotiate anew. It returns ahead of the link, which takes seconds: NOTHING
-    // MOVES UNTIL kos_eth_link HAS FOUND IT UP, but in a loopback, which is up at once.
+    // board row, and has the PHY negotiate, which takes seconds. A link that is up on the same
+    // offer stays up. The open returns ahead of the link: NOTHING MOVES UNTIL kos_eth_link HAS FOUND IT UP, but
+    // in a loopback, which is up at once.
     //
     // The port receives what is sent to its address, to every station, and to any group. Pause frames are
     // neither obeyed nor given.

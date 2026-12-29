@@ -121,12 +121,16 @@ An event of the other direction that the call finds there is taken off the line,
 ## The link
 
 **The port learns of its link from `kos_eth_link`**, and from nothing else: no thread asks the PHY behind the program's
-back. The open starts the negotiation and returns. It takes seconds, and until a `kos_eth_link` finds the link up the port
+back. The open has the PHY negotiate and returns. That takes seconds, and until a `kos_eth_link` finds the link up the port
 moves nothing and a send answers `-KOS_ENETDOWN`. The program then asks as often as it wants to notice a change. The
 call sleeps through up to eight MDIO accesses of about 26 us.
 
 Where the speed or the duplex changed, the controller has to stop and start: frames received and not taken are lost, as
 are those not yet sent. What is lent stays lent.
+
+**A link that is already up stays up.** The open leaves the PHY alone where its link is up on the same offer, and the first
+`kos_eth_link` finds it. So a program that crashed and was restarted has its port back at once: on the frdmk64f it echoes
+again within 22 ms, where a negotiation makes it 1.8 s. The frames under way at the crash are lost.
 
 The PHY is driven by its standard registers alone, those of IEEE 802.3 clause 22, and always negotiates.
 
@@ -200,7 +204,7 @@ it asks for that block.
 - **Of the i.MX 8M Plus nothing has run on silicon.** `imx8mp-evk` is an emulated board. What QEMU 11.1.4 was seen to leave out of its
   ENET: the coalescing, the address filter, both loopbacks, the padding of a short frame, and every line but the one of
   source 118. `TODO.md` lists what is owed.
-- A change of the link raises no bit.
+- A change of the link raises no bit. It would take the PHY's interrupt pin, which no board here wires to its chip.
 - No hardware timestamp, no multicast filter, no pause frames, no frame past 1518 bytes.
 
 ## What shows it
@@ -216,6 +220,9 @@ emulator of the CI machines has no such board, so there only the unit tests run.
 On the frdmk64f the same program answers a PC over a cable, whose far end is the same script with `cable` behind its
 arguments. A cable holds nothing back, so that end has never more frames under way than the ring takes. Then it overruns
 the ring on purpose: part of a run of short frames is lost, what comes back is whole and in order, and the port goes on.
+
+`ethrestart` runs that program as a task the init restarts. The far end crashes it ten times with frames under way, on both
+boards, and each life must echo again, whole and in order. Over a cable it must do so without a new negotiation.
 
 `k64eth` needs no cable: the PHY returns what it is sent. It moves every length, fills the transmit ring, counts frames, gives
 a frame and a buffer at each point of the end of the one before, and aims the ENET's DMA out of its block. Its last lines

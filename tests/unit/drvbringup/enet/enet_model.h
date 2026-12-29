@@ -103,6 +103,7 @@ namespace kickos::test::enet
         bool on = false;      // its clock runs
         bool deaf = false;    // no store takes
         bool mdio_dead = false;
+        uint32_t mdio_left = ~0u; // the accesses it answers before it dies
         uint32_t reset_takes = 0u; // the reads of ECR until a reset is over
         uint32_t reset_left = 0u;
         uint32_t rx_at = 0u; // the slot each pointer is at
@@ -348,10 +349,11 @@ namespace kickos::test::enet
             EXPECT_EQ(frame >> 30, 1u) << "clause 22";
             EXPECT_EQ((frame >> 16) & 3u, 2u) << "the turn-around";
             EXPECT_NE(reg[0x44] & 0x7Eu, 0u) << "MDC is off";
-            if (mdio_dead)
+            if (mdio_dead or mdio_left == 0u)
             {
                 return;
             }
+            mdio_left--;
             bool const answers = phy.present and ((frame >> 23) & 31u) == phy.address;
             uint32_t const r = (frame >> 18) & 31u;
             if (((frame >> 28) & 3u) == 2u)
@@ -367,6 +369,11 @@ namespace kickos::test::enet
             {
                 phy.writes.emplace_back(r, static_cast<uint16_t>(frame));
                 phy.reg[r] = static_cast<uint16_t>(frame);
+                if (r == 0u and (frame & 1u << 9) != 0u)
+                {
+                    phy.reg[0] = static_cast<uint16_t>(phy.reg[0] & ~(1u << 9)); // clears itself
+                    phy.link_down();
+                }
             }
             reg[0x04] |= MII;
         }

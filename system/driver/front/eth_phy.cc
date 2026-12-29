@@ -25,6 +25,8 @@ namespace
     constexpr uint16_t BMCR_AN_ENABLE = 1u << 12;
     constexpr uint16_t BMCR_AN_RESTART = 1u << 9;
     constexpr uint16_t BMCR_FULL_DUPLEX = 1u << 8;
+    // What a PHY that negotiates ignores: both speed bits and the duplex.
+    constexpr int32_t BMCR_FORCED = 1 << 13 | 1 << 8 | 1 << 6;
 
     constexpr int32_t BMSR_EXT_STATUS = 1 << 8; // register 15 is there
     constexpr int32_t BMSR_AN_COMPLETE = 1 << 5;
@@ -58,25 +60,26 @@ namespace
         return bmsr;
     }
 
-    // Advertises 1000 Mbit/s full duplex or nothing in register 9, whose other bits are the PHY's.
-    int32_t offer_gigabit(Mdio const& mdio, uint32_t address, bool gigabit)
+    // Register 9 as it is to be: 1000 Mbit/s full duplex advertised or nothing, its other bits the PHY's.
+    // `*held` is what it holds. Or a refusal.
+    int32_t gigabit_offer(Mdio const& mdio, uint32_t address, bool gigabit, int32_t* held)
     {
-        int32_t control = mdio.read(mdio.ctx, address, GIG_CONTROL);
-        if (control < 0)
+        *held = mdio.read(mdio.ctx, address, GIG_CONTROL);
+        if (*held < 0)
         {
-            return control;
+            return *held;
         }
         int32_t const ability = mdio.read(mdio.ctx, address, EXT_STATUS);
         if (ability < 0)
         {
             return ability;
         }
-        control &= ~(GIG_ADVERTISE_FULL | GIG_ADVERTISE_HALF);
+        int32_t const control = *held & ~(GIG_ADVERTISE_FULL | GIG_ADVERTISE_HALF);
         if (gigabit and (ability & EXT_1000T_FULL) != 0)
         {
-            control |= GIG_ADVERTISE_FULL;
+            return control | GIG_ADVERTISE_FULL;
         }
-        return mdio.write(mdio.ctx, address, GIG_CONTROL, static_cast<uint16_t>(control));
+        return control;
     }
 
     struct Way
@@ -97,7 +100,12 @@ namespace
 
 int32_t start(Mdio const& mdio, uint32_t address, bool gigabit, bool loopback)
 {
-    int32_t const bmsr = status(mdio, address);
+    // A link that went down reads so once, whatever it is by now.
+    int32_t bmsr = status(mdio, address);
+    if (bmsr >= 0)
+    {
+        bmsr = status(mdio, address);
+    }
     if (bmsr < 0)
     {
         return bmsr;
@@ -106,17 +114,44 @@ int32_t start(Mdio const& mdio, uint32_t address, bool gigabit, bool loopback)
     {
         return mdio.write(mdio.ctx, address, BMCR, BMCR_LOOPBACK | BMCR_SPEED_100 | BMCR_FULL_DUPLEX);
     }
+    int32_t gig_held = 0;
+    int32_t gig = 0;
     if ((bmsr & BMSR_EXT_STATUS) != 0)
     {
-        int32_t const rc = offer_gigabit(mdio, address, gigabit);
-        if (rc < 0)
+        gig = gigabit_offer(mdio, address, gigabit, &gig_held);
+        if (gig < 0)
         {
-            return rc;
+            return gig;
         }
     }
-    int32_t const offered = (bmsr >> BMSR_TO_AN) & (AN_100_FULL | AN_100_HALF | AN_10_FULL | AN_10_HALF);
-    int32_t const rc = mdio.write(mdio.ctx, address, ANAR, static_cast<uint16_t>(offered | AN_802_3));
-    if (rc < 0)
+    int32_t const offer = ((bmsr >> BMSR_TO_AN) & (AN_100_FULL | AN_100_HALF | AN_10_FULL | AN_10_HALF)) | AN_802_3;
+    int32_t const held = mdio.read(mdio.ctx, address, ANAR);
+    if (held < 0)
+    {
+        return held;
+    }
+    int32_t const bmcr = mdio.read(mdio.ctx, address, BMCR);
+    if (bmcr < 0)
+    {
+        return bmcr;
+    }
+    if ((bmsr & BMSR_LINK) != 0 and (bmsr & BMSR_AN_COMPLETE) != 0 and gig == gig_held and offer == held
+        and (bmcr & ~BMCR_FORCED) == BMCR_AN_ENABLE)
+    {
+        return 0;
+    }
+    // An open that dies between here and the restart leaves an offer nobody negotiated. With the negotiation off, the
+    // next open does not take it for the link's.
+    int32_t rc = mdio.write(mdio.ctx, address, BMCR, BMCR_SPEED_100);
+    if (rc == 0 and gig != gig_held)
+    {
+        rc = mdio.write(mdio.ctx, address, GIG_CONTROL, static_cast<uint16_t>(gig));
+    }
+    if (rc == 0)
+    {
+        rc = mdio.write(mdio.ctx, address, ANAR, static_cast<uint16_t>(offer));
+    }
+    if (rc != 0)
     {
         return rc;
     }

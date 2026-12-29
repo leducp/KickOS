@@ -21,9 +21,10 @@ namespace kickos::eth::phy
         int32_t (*write)(void const* ctx, uint32_t address, uint32_t reg, uint16_t value);
     };
 
-    // Has the PHY at `address` negotiate anew, whatever its last user made of it, offering 10 and 100 Mbit/s
-    // and, for `gigabit`, 1000 full duplex. With `loopback` it returns what it is sent instead, at 100 Mbit/s
-    // full duplex. 0, -KOS_ENXIO where nothing answers, or the MDIO's refusal.
+    // Has the PHY at `address` negotiate, whatever its last user made of it, offering 10 and 100 Mbit/s and,
+    // for `gigabit`, 1000 full duplex. A link that is up on the same offer stays up. With `loopback` it returns
+    // what it is sent instead, at 100 Mbit/s full duplex. 0, -KOS_ENXIO where nothing answers, or the MDIO's
+    // refusal.
     int32_t start(Mdio const& mdio, uint32_t address, bool gigabit, bool loopback);
 
     // The link as it is now, and what both ends agreed on: down until the negotiation is over. As start.

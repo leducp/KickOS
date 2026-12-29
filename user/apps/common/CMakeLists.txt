@@ -295,6 +295,11 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/ethecho/systems/${KICKOS_BOARD}.yaml"
    AND NOT KICKOS_AMP_NODE)
   add_subdirectory(ethecho)
 endif()
+# Where a crash ends its task alone.
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/ethrestart/systems/${KICKOS_BOARD}.yaml"
+   AND KICKOS_FAULT_ISOLATION AND NOT KICKOS_AMP_NODE)
+  add_subdirectory(ethrestart)
+endif()
 
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/i2cscan/systems/${KICKOS_BOARD}.yaml")
   add_subdirectory(i2cscan)
