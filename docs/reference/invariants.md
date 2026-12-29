@@ -378,7 +378,7 @@
 - **`isr-mask-then-wake-wait-rearm`** -- A claimed line is masked when it fires. The driver's next `kos_notify_wait` over its bit unmasks it. So a plain loop that waits and then services keeps receiving interrupts with no ack. `irq_ack` is optional. Calling it twice has the same effect as calling it once.
   - A pin's line works the same way: one wake per wait. An edge that comes before the wait is kept, and several edges are kept as one.
   - A raise on a masked line is latched once and delivered at the next unmask.
-  - A claim does not arm the line. The first wait arms it, and drops any raise from before the claim.
+  - A claim does not arm the line. The first wait arms it, and drops any raise from before that wait.
   - A level line drops its latch at every re-arm, after the driver has cleared its device.
   - When a thread takes pending bits, only the lines whose own raise it took are re-armed.
   - A line tied to no notification cannot be armed (-KOS_EINVAL).

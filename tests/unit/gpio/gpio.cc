@@ -537,7 +537,7 @@ TEST_F(Gpio, a_malformed_mode_or_mask_is_einval)
     ASSERT_EQ(kos_gpio_open_pins(&g_, CASE.pins, 2u, nullptr), 0);
     g_muxed.clear();
     struct kos_gpio closed = {};
-    EXPECT_EQ(kos_gpio_config(&closed, ALL, &good), -KOS_EINVAL);
+    EXPECT_EQ(kos_gpio_config(&closed, ALL, &good), -KOS_EBADF);
     EXPECT_TRUE(g_muxed.empty());
 }
 
@@ -549,7 +549,7 @@ TEST_F(Gpio, the_offer_is_what_every_pin_of_the_handle_can_do)
     EXPECT_EQ(got.pulls, CASE.offer.pulls);
     EXPECT_EQ(got.flags, CASE.offer.flags);
     struct kos_gpio closed = {};
-    EXPECT_EQ(kos_gpio_caps(&closed, &got), -KOS_EINVAL);
+    EXPECT_EQ(kos_gpio_caps(&closed, &got), -KOS_EBADF);
 }
 
 TEST_F(Gpio, a_pin_with_no_output_refuses_to_be_one)
@@ -703,5 +703,5 @@ TEST_F(Gpio, a_watch_binds_the_line_then_sets_the_trigger)
         EXPECT_EQ(c.b, KOS_PIN_TRIGGER_NONE);
     }
 #endif
-    EXPECT_EQ(kos_gpio_watch(&g_, pin, KOS_PIN_TRIGGER_RISE, LINE, NOTE), -KOS_EINVAL) << "closed";
+    EXPECT_EQ(kos_gpio_watch(&g_, pin, KOS_PIN_TRIGGER_RISE, LINE, NOTE), -KOS_EBADF) << "closed";
 }
